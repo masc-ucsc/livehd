@@ -77,6 +77,12 @@ Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu,
         return fail("cut not enclosed by via metal");
       }
     }
+    // MINIMUMCUT: a wide landing needs more cuts than a signal via has.
+    const auto width_um = [&](const Shape& s) { return std::min(s.rect.xh - s.rect.xl, s.rect.yh - s.rect.yl) / double(dbu); };
+    const bool swapped  = b < a;
+    if (minimum_cuts(tech, *std::min(a, b), *std::max(a, b), width_um(landings[swapped]), width_um(landings[!swapped])) > 1) {
+      return fail("MINIMUMCUT needs a multi-cut via");
+    }
     const auto&                  rule    = tech.cut_layers.at(cut->layer);
     const auto                   spacing = signal_cut_spacing(rule, dbu);
     std::set<std::string>        single_cut;

@@ -93,7 +93,12 @@ int site_cb(lefrCallbackType_e, lefiSite* site, lefiUserData data) {
   c.tech.sites[site->name()] = std::move(def);
   return 0;
 }
-constexpr size_t  max_geometry_pieces = 1000000;
+// Rectangles of one pin or of one macro's obstructions. A compiled memory lists a few million (sky130 OpenRAM:
+// 0.45 M rectangles and 43 k chamfered polygons); the bound stops a runaway ITERATE, not a large abstract.
+constexpr size_t  max_geometry_pieces = 8000000;
+// Strips per diagonal polygon edge. A longer edge (an inductor turn, a guard ring corner) gets taller strips: that
+// only widens the enclosure of an obstruction and narrows the landing of a pin.
+constexpr int64_t max_diagonal_strips = 1024;
 std::vector<Rect> polygon_rectangles(int n, const double* x, const double* y, int64_t dbu, bool require_dbu = true,
                                      std::vector<Rect>* fringe = nullptr);
 bool              manhattan_polygon(int n, const double* x, const double* y) {
@@ -448,8 +453,11 @@ Metal_rules metal_rules(lefiLayer* layer) {
     if (layer->hasMinimumcutNumCuts(i)) {
       rule.length_within.emplace(layer->minimumcutLength(i), layer->minimumcutDistance(i));
     }
+    // The plain form counts the cuts of a via on a wide wire: the via builders enforce it (minimum_cuts).
+    if (rule.within || rule.length_within) {
+      rules.unsupported.insert("MINIMUMCUT WITHIN/LENGTH");
+    }
     rules.minimum_cut.push_back(rule);
-    rules.unsupported.insert("MINIMUMCUT");
   }
   for (int i = 0; i < layer->numMinenclosedarea(); ++i) {
     rules.min_enclosed_area.emplace_back(
@@ -676,9 +684,7 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
         }
       }
     }
-    if (layer->numPreferEnclosure()) {
-      cut.unsupported.insert("PREFERENCLOSURE");
-    }
+    // PREFERENCLOSURE is a yield recommendation above the minimum ENCLOSURE, not a rule: it restricts nothing.
 
     if (layer->hasArea()) {
       cut.unsupported.insert("AREA");
@@ -880,8 +886,9 @@ std::vector<Rect> polygon_rectangles(int n, const double* x, const double* y, in
       if (std::abs(y[i] - y[j]) * dbu > max_geometry_pieces) {
         throw std::invalid_argument("oversized diagonal obstruction");
       }
-      for (int64_t k = static_cast<int64_t>(std::floor(std::min(y[i], y[j]) * dbu)) + 1; k < std::max(y[i], y[j]) * dbu - 1e-9;
-           ++k) {
+      const auto step = std::max<int64_t>(1, std::ceil(std::abs(y[i] - y[j]) * dbu / max_diagonal_strips));
+      for (int64_t k  = static_cast<int64_t>(std::floor(std::min(y[i], y[j]) * dbu)) + step; k < std::max(y[i], y[j]) * dbu - 1e-9;
+           k         += step) {
         levels.insert(double(k) / dbu);
         if (levels.size() > max_geometry_pieces) {
           throw std::invalid_argument("oversized LEF polygon");
@@ -893,9 +900,13 @@ std::vector<Rect> polygon_rectangles(int n, const double* x, const double* y, in
   if (levels.size() < 2) {
     throw std::invalid_argument("empty LEF polygon");
   }
+  // Exact pieces of the slab below, by x interval: a piece with the same interval continues it. Vertices elsewhere
+  // in the polygon then do not cut every piece at their level (a memory macro's obstruction has thousands).
+  std::map<std::pair<double, double>, size_t> below;
   for (auto next = std::next(levels.begin()); next != levels.end(); ++next) {
-    const double                           lo = *std::prev(next), hi = *next, mid = (lo + hi) / 2;
-    std::vector<std::pair<double, double>> edges;
+    const double                                lo = *std::prev(next), hi = *next, mid = (lo + hi) / 2;
+    std::map<std::pair<double, double>, size_t> exact;
+    std::vector<std::pair<double, double>>      edges;
     for (int i = 0, j = n - 1; i < n; j = i++) {
       if (mid <= std::min(y[i], y[j]) || mid >= std::max(y[i], y[j])) {
         continue;
@@ -915,7 +926,13 @@ std::vector<Rect> polygon_rectangles(int n, const double* x, const double* y, in
       const auto [right_lo, right_hi] = edges[i + 1];
       if (left_lo == left_hi && right_lo == right_hi) {
         if (left_lo < right_lo) {
-          result.push_back({left_lo, lo, right_lo, hi});
+          if (const auto piece = below.find({left_lo, right_lo}); piece != below.end()) {
+            result[piece->second].yh = hi;
+            exact.emplace(piece->first, piece->second);
+          } else {
+            exact.emplace(std::pair{left_lo, right_lo}, result.size());
+            result.push_back({left_lo, lo, right_lo, hi});
+          }
         }
         continue;
       }
@@ -942,6 +959,7 @@ std::vector<Rect> polygon_rectangles(int n, const double* x, const double* y, in
         fringe->push_back({inner.xh, lo, outer.xh, hi});
       }
     }
+    below = std::move(exact);
   }
   return result;
 }

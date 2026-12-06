@@ -604,6 +604,68 @@ TEST(Physical, AbuttingImplantsShareWidthAndRespectBothSpacingDirections) {
   ++fp.components.back().place.x;
   EXPECT_NO_THROW(check_implant_rules(tech, fp));
 }
+TEST(Physical, PolygonPiecesContinueAcrossForeignLevelsAndLongDiagonalsUseTallerStrips) {
+  const auto    path = routing_lef();
+  std::ifstream input(path);
+  std::string   text((std::istreambuf_iterator<char>(input)), {});
+  input.close();
+  // A U whose right arm narrows half way up: that level must not cut the left arm. Then a 5 um diagonal.
+  text.insert(text.find("END inv"),
+              "OBS\nLAYER M1 ; POLYGON 0 0 0.05 0 0.05 0.06 0.04 0.06 0.04 0.10 0.03 0.10 0.03 0.02 0.01 0.02 0.01 0.10 0 0.10 ;\n"
+              "LAYER M2 ; POLYGON 0 0 5 0 0 5 ;\nEND\n");
+  {
+    std::ofstream output(path);
+    output << text;
+  }
+  const auto  tech   = read_lef({path.string()});
+  const auto& shapes = tech.macros.at("inv").obstructions;
+  ASSERT_GT(shapes.size(), 4u);
+  EXPECT_EQ(shapes[0].rect, (Rect{0, 0, .05, .02}));
+  EXPECT_EQ(shapes[1].rect, (Rect{0, .02, .01, .10}));
+  EXPECT_EQ(shapes[2].rect, (Rect{.03, .02, .05, .06}));
+  EXPECT_EQ(shapes[3].rect, (Rect{.03, .06, .04, .10}));
+  // A memory or an inductor abstract has thousands of such edges: each takes at most 1024 strips, and every strip
+  // still encloses the polygon over its height.
+  EXPECT_EQ(shapes.size() - 4, 1000u);
+  double top = 0;
+  for (size_t i = 4; i < shapes.size(); ++i) {
+    const auto& r = shapes[i].rect;
+    EXPECT_EQ(shapes[i].layer, "M2");
+    EXPECT_DOUBLE_EQ(r.yl, top);
+    EXPECT_DOUBLE_EQ(r.xl, 0);
+    EXPECT_GE(r.xh, 5 - r.yl - 1e-9);
+    EXPECT_LE(r.xh, 5 - r.yl + .001 + 1e-9);
+    top = r.yh;
+  }
+  EXPECT_DOUBLE_EQ(top, 5);
+}
+TEST(Physical, PlainMinimumCutIsModeledAndCountsCutsFromItsSide) {
+  const auto path = std::filesystem::path(testing::TempDir()) / "minimum_cut.lef";
+  std::ofstream(path) << R"(VERSION 5.7 ;
+LAYER M1 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.56 ; WIDTH 0.28 ; SPACING 0.28 ; END M1
+LAYER V1 TYPE CUT ; WIDTH 0.26 ; SPACING 0.26 ; ENCLOSURE 0 0.05 ; PREFERENCLOSURE 0.05 0.05 ; END V1
+LAYER M2 TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 4 ; WIDTH 2.2 ; SPACING 1.8 ;
+  MINIMUMCUT 4 WIDTH 1.79 FROMBELOW ;
+END M2
+LAYER V2 TYPE CUT ; WIDTH 0.26 ; SPACING 0.26 ; END V2
+LAYER M3 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 4 ; WIDTH 2.2 ; SPACING 1.8 ;
+  MINIMUMCUT 2 WIDTH 1.0 LENGTH 2.0 WITHIN 3.0 ;
+END M3
+END LIBRARY
+)";
+  const auto tech = read_lef({path.string()});
+  EXPECT_TRUE(tech.layers.at("M2").rules.unsupported.empty());
+  EXPECT_EQ(tech.layers.at("M3").rules.unsupported, (std::set<std::string>{"MINIMUMCUT WITHIN/LENGTH"}));
+  // A preferred enclosure is advice: the cut layer stays usable and its minimum enclosure is the rule.
+  EXPECT_TRUE(tech.cut_layers.at("V1").unsupported.empty());
+  EXPECT_EQ(tech.cut_layers.at("V1").enclosure[0], (std::array<double, 2>{0, .05}));
+  EXPECT_EQ(signal_cut_spacing(tech.cut_layers.at("V1"), 1000), 260);
+  EXPECT_EQ(minimum_cuts(tech, "M1", "M2", .28, 2.2), 4);
+  EXPECT_EQ(minimum_cuts(tech, "M1", "M2", .28, 1.79), 1);  // the rule is for wires wider than its width
+  Technology plain = tech;
+  plain.layers.at("M3").rules.minimum_cut.clear();
+  EXPECT_EQ(minimum_cuts(plain, "M2", "M3", 2.2, 2.2), 1);  // FROMBELOW does not count a via from above
+}
 TEST(Physical, PolygonExtensionsOutsideCellRemainBlocked) {
   const auto        path = routing_lef();
   std::ifstream     input(path);

@@ -40,6 +40,10 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer&, int64_t dbu
                                                    const std::array<int64_t, 2>& cut_size, bool above, const Layer&,
                                                    const std::array<int64_t, 2>& metal_extent,
                                                    Cut_enclosure_policy policy = Cut_enclosure_policy::lef);
+// Cuts a via between two neighbouring routing layers needs: classic MINIMUMCUT numCuts WIDTH width
+// [FROMABOVE|FROMBELOW] applies to a wire wider than its width (microns), for a via from the stated side.
+int minimum_cuts(const Technology&, const std::string& lower, const std::string& upper, double lower_width_um,
+                 double upper_width_um);
 // Largest unqualified cut SPACING as a DBU rule distance (0 without any). Empty,
 // with *error set when given, for a negative or non-finite spacing ("invalid cut
 // spacing") or a result beyond the signed 32-bit range ("unrepresentable cut spacing").

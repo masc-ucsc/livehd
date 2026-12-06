@@ -171,6 +171,60 @@ TEST(PowerGridVias, LengthQualifiedEnclosureBindsAShortLandingThatHasNoOtherRule
                 {50, 20}
   }));
 }
+TEST(PowerGridVias, EolEnclosureKeepsTheOverhangTowardTheEndsOfANarrowWire) {
+  const auto    t = technology();
+  ph::Cut_layer cut;
+  cut.spacing                          = {.26};
+  cut.enclosure[0]                     = {0, .06};
+  cut.enclosure[1]                     = {.12, .25};
+  cut.properties["LEF58_EOLENCLOSURE"] = {"\n\tEOLENCLOSURE 0.34 0.06 ;", "EOLENCLOSURE 2.5 ABOVE 0.250 ;"};
+  cut.unsupported                      = {"PROPERTY LEF58_EOLENCLOSURE"};
+  using Enclosures                     = std::vector<std::array<int64_t, 2>>;
+  const std::map<std::string, std::array<int64_t, 2>> classes;
+  const std::array<int64_t, 2>                        size{260, 260};
+  const auto one = [](int64_t x, int64_t y) { return Enclosures(1, std::array<int64_t, 2>{x, y}); };
+  const auto below
+      = [&](int64_t x, int64_t y) { return ph::cut_enclosures(cut, 1000, classes, size, false, t.layers.at("M2"), {x, y}); };
+  const auto above
+      = [&](int64_t x, int64_t y) { return ph::cut_enclosures(cut, 1000, classes, size, true, t.layers.at("M3"), {x, y}); };
+  // M2 runs horizontally: the classic rule alone puts the 60 nm on the x sides.
+  EXPECT_EQ(below(600, 400), one(60, 0));
+  EXPECT_EQ(below(400, 600), one(60, 0));   // 400 nm wide: not an end-of-line edge
+  EXPECT_EQ(below(300, 600), one(60, 60));  // a narrow wrong-way piece ends in y
+  EXPECT_EQ(below(300, 300), one(60, 60));
+  // The ABOVE rule binds the upper metal only, here up to 2.5 um wide.
+  EXPECT_EQ(above(1000, 3000), one(120, 250));
+  EXPECT_EQ(above(3000, 1000), one(250, 250));
+  EXPECT_EQ(above(3000, 2500), one(120, 250));
+  EXPECT_EQ(ph::signal_cut_spacing(cut, 1000), 260);
+  cut.properties["LEF58_EOLENCLOSURE"] = {"EOLENCLOSURE 0.34 CUTCLASS VA 0.06 ;"};
+  EXPECT_THROW(below(300, 600), std::invalid_argument);
+}
+TEST(PowerGridVias, MinimumCutRefusesACrossingWithTooFewCuts) {
+  auto                 t = technology();
+  const Pg_via_request crossing{
+      "M2",
+      "M3",
+      {12852, 18},
+      {  120, 34},
+      false,
+      true
+  };
+  const auto cuts = [&] {
+    const auto a = make_pg_via(t, 1000, crossing);
+    return a.rows * a.columns;
+  };
+  const auto plain = cuts();
+  auto&      rules = t.layers.at("M3").rules.minimum_cut;
+  rules.push_back({int(plain), .02, "FROMBELOW"});  // the 34 nm strap is wider than 20 nm
+  EXPECT_EQ(cuts(), plain);
+  rules.front().cuts = int(plain) + 1;
+  EXPECT_THROW(cuts(), Pg_via_no_fit);
+  rules.front().connection = "FROMABOVE";  // not this via: it reaches M3 from below
+  EXPECT_EQ(cuts(), plain);
+  rules.front() = {int(plain) + 1, .034, ""};  // not wider than the rule width
+  EXPECT_EQ(cuts(), plain);
+}
 TEST(PowerGridVias, FixedMacroContactKeepsMinimumEnclosureAndFitsCrossing) {
   const auto t = technology();
   auto       a = make_pg_via(t, 1000, {"M4", "M5", {58320, 96}, {120, 10000}, false, false, true, false});

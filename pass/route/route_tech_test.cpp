@@ -125,6 +125,23 @@ TEST(RouteTech, WrongDirectionSpacingSeparatesWireEndsUnlessTheyAreEndOfLineEdge
   EXPECT_EQ(e2e(), 31);
 }
 
+TEST(RouteTech, MinimumCutEndsTheSingleCutStackBelowTheWideLayer) {
+  auto       tech  = asap7_like();
+  const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };
+  // Default M6 wires (32 nm) are wider than the rule width: every via up to M6 needs two cuts.
+  tech.layers.at("M6").rules.minimum_cut.push_back({2, .03, "FROMBELOW"});
+  const auto cut = stack();
+  ASSERT_EQ(cut.layers.size(), 4u);
+  EXPECT_EQ(cut.layers.back().name, "M5");
+  EXPECT_EQ(cut.cuts.size(), 4u);
+  EXPECT_EQ(cut.unused, (std::vector<std::string>{"M6", "M7"}));
+  tech.layers.at("M6").rules.minimum_cut.front().width = .032;  // not wider than the rule width
+  EXPECT_EQ(stack().layers.size(), 6u);
+  // Without two routed layers below it there is nothing left to route on.
+  tech.layers.at("M3").rules.minimum_cut.push_back({2, .01, ""});
+  EXPECT_THROW(stack(), std::runtime_error);
+}
+
 TEST(RouteTech, WidthMapSelectsNamedNondefaultViaAtTheWidthBoundary) {
   auto tech                            = asap7_like();
   tech.vias["VIA23_MAP"]               = tech.vias.at("VIA23");

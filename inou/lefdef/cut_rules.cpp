@@ -252,8 +252,44 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
   }
   const auto small = exact_units(min_enc[0], dbu), large = exact_units(min_enc[1], dbu);
   const std::array<int64_t, 2> classic = metal.direction == "HORIZONTAL" ? std::array{large, small} : std::array{small, large};
+  // LEF58_EOLENCLOSURE: a cut on a wire narrower than eolWidth keeps the overhang toward the ends of the wire,
+  // whichever alternative supplies the rest. The supported form is "EOLENCLOSURE eolWidth [ABOVE|BELOW] overhang ;".
+  int64_t                      toward_end = 0;
+  if (const auto eol = cut.properties.find("LEF58_EOLENCLOSURE"); eol != cut.properties.end()) {
+    for (const auto& text : eol->second) {
+      const auto w = lef58_tokens(text);
+      for (size_t i = 0; i < w.size();) {
+        if (w[i++] != "EOLENCLOSURE" || i == w.size()) {
+          throw std::invalid_argument("unsupported EOL enclosure syntax");
+        }
+        const auto eol_width  = number(w[i++]) * dbu;
+        bool       applicable = true;
+        if (i < w.size() && (w[i] == "ABOVE" || w[i] == "BELOW")) {
+          applicable = (w[i++] == "ABOVE") == above;
+        }
+        if (i + 1 >= w.size() || w[i + 1] != ";") {
+          throw std::invalid_argument("unsupported EOL enclosure modifiers");
+        }
+        const auto overhang  = exact_units(number(w[i]), dbu);
+        i                   += 2;
+        if (applicable && std::min(extent[0], extent[1]) < eol_width) {
+          toward_end = std::max(toward_end, overhang);
+        }
+      }
+    }
+  }
+  const auto with_eol = [&](std::vector<std::array<int64_t, 2>> alternatives) {
+    for (auto& e : alternatives) {
+      for (int axis = 0; axis < 2; ++axis) {
+        if (extent[axis] >= extent[1 - axis]) {  // the wire runs along this axis; a square landing ends both ways
+          e[axis] = std::max(e[axis], toward_end);
+        }
+      }
+    }
+    return alternatives;
+  };
   if (!cut.properties.contains("LEF58_ENCLOSURE")) {
-    return {classic};
+    return with_eol({classic});
   }
   for (const auto& text : cut.properties.at("LEF58_ENCLOSURE")) {
     const auto w = lef58_tokens(text);
@@ -328,7 +364,25 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
   if (result.empty()) {
     result.push_back(classic);
   }
-  return result;
+  return with_eol(std::move(result));
+}
+int minimum_cuts(const Technology& tech, const std::string& lower, const std::string& upper, double lower_width,
+                 double upper_width) {
+  int        cuts  = 1;
+  const auto apply = [&](const std::string& layer, double width, const char* other_side) {
+    const auto it = tech.layers.find(layer);
+    if (it == tech.layers.end()) {
+      return;
+    }
+    for (const auto& rule : it->second.rules.minimum_cut) {
+      if (rule.connection != other_side && width > rule.width + 1e-9) {
+        cuts = std::max(cuts, rule.cuts);
+      }
+    }
+  };
+  apply(lower, lower_width, "FROMBELOW");  // the via reaches the lower layer from above
+  apply(upper, upper_width, "FROMABOVE");
+  return cuts;
 }
 std::optional<int64_t> unqualified_cut_spacing(const Cut_layer& cut, int64_t dbu, std::string* error) {
   const auto reject = [&](const char* reason) -> std::optional<int64_t> {
@@ -371,7 +425,8 @@ int64_t conditional_cut_spacing_bound(const Cut_layer& cut, int64_t dbu) {
 }
 int64_t signal_cut_spacing(const Cut_layer& cut, int64_t dbu) {
   const auto supported = [](const std::string& property) {
-    return property == "LEF58_CUTCLASS" || property == "LEF58_SPACINGTABLE" || property == "LEF58_ENCLOSURE";
+    return property == "LEF58_CUTCLASS" || property == "LEF58_SPACINGTABLE" || property == "LEF58_ENCLOSURE"
+           || property == "LEF58_EOLENCLOSURE";
   };
   for (const auto& feature : cut.unsupported) {
     if (!feature.starts_with("PROPERTY ") || !supported(feature.substr(9))) {

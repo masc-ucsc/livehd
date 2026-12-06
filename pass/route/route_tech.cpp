@@ -289,6 +289,19 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
     // The pin via's landing lies on the pin shapes: across them is what has to be narrow, whatever the LEF calls the
     // pin layer's direction (nangate45: horizontal metal1, vertical pin bars).
     const bool              lower_h = k == 0 ? out.pin_horiz : direction(lower), upper_h = direction(upper);
+    // MINIMUMCUT: where default-width wires need a multi-cut via, the single-cut model stops below that layer.
+    if (const int cuts = ph::minimum_cuts(tech, lower, upper, tech.layers.at(lower).width, tech.layers.at(upper).width); cuts > 1) {
+      if (k < 2) {
+        throw std::runtime_error(
+            "a via between " + lower + " and " + upper + " needs " + std::to_string(cuts)
+            + " cuts (MINIMUMCUT) and the router places single-cut vias; fewer than two routing layers remain");
+      }
+      for (size_t l = k; l < out.layers.size(); ++l) {
+        out.unused.push_back(out.layers[l].name);
+      }
+      out.layers.resize(k);
+      break;
+    }
     std::optional<Tech_cut> best;
     double                  best_score = 0;
     for (const auto& [name, via] : tech.vias) {

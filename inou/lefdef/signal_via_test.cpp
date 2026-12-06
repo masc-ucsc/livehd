@@ -69,6 +69,17 @@ TEST(SignalVia, ChecksWidthMapInStackOrderForSwappedLandings) {
   f.tech.width_via_rules["V2"].front().via = "VIA23";
   EXPECT_TRUE(f.check().legal) << f.check().reason;
 }
+TEST(SignalVia, MinimumCutRejectsASingleCutOnAWideLanding) {
+  Fixture f;
+  f.tech.layers.at("M3").rules.minimum_cut.push_back({2, .02, "FROMBELOW"});
+  EXPECT_TRUE(f.intrinsic().check.legal) << f.intrinsic().check.reason;  // the M3 landing is 18 nm wide
+  f.tech.layers.at("M3").rules.minimum_cut.front().width = .017;
+  EXPECT_EQ(f.intrinsic().check.reason, "MINIMUMCUT needs a multi-cut via");
+  std::swap(f.landings[0], f.landings[1]);
+  EXPECT_EQ(f.intrinsic().check.reason, "MINIMUMCUT needs a multi-cut via");
+  f.tech.layers.at("M3").rules.minimum_cut.front().connection = "FROMABOVE";
+  EXPECT_TRUE(f.intrinsic().check.legal) << f.intrinsic().check.reason;
+}
 TEST(SignalVia, RequiresLegalCompleteLandings) {
   Fixture f;
   ASSERT_TRUE(f.check().legal) << f.check().reason;

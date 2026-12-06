@@ -296,6 +296,13 @@ cc_binary(
 )
 
 cc_binary(
+    name = "lef_coverage",
+    srcs = ["lef_coverage.cpp"],
+    copts = COPTS,
+    deps = ["//inou/lefdef:inou_lefdef", "//pass/place:power_grid", "//pass/route:route_tech"],
+)
+
+cc_binary(
     name = "pin_access",
     srcs = ["pin_access.cpp"],
     copts = COPTS,

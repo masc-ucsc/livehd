@@ -16,7 +16,7 @@ cc_library(
     name = "route_tech",
     srcs = ["route_tech.cpp"],
     hdrs = ["route_tech.hpp"],
-    visibility = ["//lhd:__pkg__", "//pass/place:__pkg__"],
+    visibility = ["//lhd:__pkg__", "//pass/place:__pkg__", "//tools:__pkg__"],
     deps = ["//inou/lefdef:inou_lefdef"],
 )
 

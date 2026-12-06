@@ -64,8 +64,8 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
       spacing = std::max(spacing, exact_units(s, dbu));
     }
     for (const auto& feature : cut.unsupported) {
-      if (feature != "PROPERTY LEF58_CUTCLASS" && feature != "PROPERTY LEF58_SPACINGTABLE"
-          && feature != "PROPERTY LEF58_ENCLOSURE" && feature != "ENCLOSURE") {
+      if (feature != "PROPERTY LEF58_CUTCLASS" && feature != "PROPERTY LEF58_SPACINGTABLE" && feature != "PROPERTY LEF58_ENCLOSURE"
+          && feature != "PROPERTY LEF58_EOLENCLOSURE" && feature != "ENCLOSURE") {
         throw std::invalid_argument("unsupported PG cut layer rule: " + feature);
       }
     }
@@ -123,6 +123,14 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
   }
   if (count[0] > 1000000 || count[1] > 1000000 / count[0]) {
     throw std::invalid_argument("oversized PG via array");
+  }
+  // MINIMUMCUT: a strap wider than the rule width takes at least that many cuts, or no via at this crossing.
+  if (count[0] * count[1] < ph::minimum_cuts(tech,
+                                             req.lower,
+                                             req.upper,
+                                             double(std::min(req.lower_size[0], req.lower_size[1])) / double(dbu),
+                                             double(std::min(req.upper_size[0], req.upper_size[1])) / double(dbu))) {
+    return {};
   }
   std::array<int64_t, 2> span{(count[0] - 1) * c.pitch[0] + c.size[0], (count[1] - 1) * c.pitch[1] + c.size[1]};
   if (span[0] % 2 || span[1] % 2) {
