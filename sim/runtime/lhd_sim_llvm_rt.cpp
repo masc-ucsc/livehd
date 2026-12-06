@@ -41,13 +41,12 @@
 #include "hlop/readmem.hpp"
 #include "json_util.hpp"
 #include "lhd_sim_observe.hpp"
-#include "llvm/ADT/SmallString.h"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 #include "sim_native_abi.hpp"
 #include "sim_native_rt.hpp"
-#include "sim_program.hpp"
+#include "sv_initial.hpp"
 #include "tb_abi.hpp"
 #include "tb_integer.hpp"
 #include "wide_decimal.hpp"
@@ -96,392 +95,6 @@ bool natural_less(const std::string& a, const std::string& b) {
     }
   }
   return a.size() - i < b.size() - j;
-}
-
-// ---- simulation-only initialization: `initial` blocks with $display / $value$plusargs / $fatal ------------------------
-// A tiny interpreter of core/sim_program.hpp, run once per DUT instance at power-on. Variables are private to the
-// program; a `$fatal` (or a failed assert) is the test's error.
-struct Sv_val {
-  bool        is_str = false;
-  int         bits   = 0;      // 0 for a string
-  bool        sign   = false;
-  llvm::APInt value{1, 0};
-  std::string text;
-};
-
-Sv_val sv_fit(Sv_val v, int bits, bool sign) {
-  if (v.is_str || bits == 0) {
-    return v;
-  }
-  if (bits < 1 || bits > static_cast<int>(livehd::kMaxIntTypeWidth)) {
-    throw std::runtime_error("unsupported simulation integer width");
-  }
-  v.value = v.sign ? v.value.sextOrTrunc(bits) : v.value.zextOrTrunc(bits);
-  v.bits = bits;
-  v.sign = sign;
-  return v;
-}
-
-struct Sv_env {
-  const std::vector<std::string>*     tokens   = nullptr;  // every `+...` as given, in order
-  std::set<std::string>*              consumed = nullptr;
-  std::map<std::string, Sv_val>       vars;
-  bool                               quiet = false;
-};
-
-const std::string* sv_match(Sv_env& env, const std::string& prefix) {
-  for (const auto& arg : *env.tokens) {
-    if (arg.size() >= prefix.size() + 1 && arg.compare(1, prefix.size(), prefix) == 0) {
-      const auto eq = arg.find('=');
-      env.consumed->insert(arg.substr(1, eq == std::string::npos ? eq : eq - 1));
-      return &arg;
-    }
-  }
-  return nullptr;
-}
-
-std::pair<std::string, char> sv_spec(const std::string& format) {
-  std::string prefix;
-  for (size_t i = 0; i < format.size(); ++i) {
-    if (format[i] != '%') {
-      prefix += format[i];
-      continue;
-    }
-    if (++i == format.size()) {
-      break;
-    }
-    if (format[i] == '%') {
-      prefix += '%';
-      continue;
-    }
-    if (format[i] == '0' && ++i == format.size()) {
-      break;
-    }
-    const char kind = static_cast<char>(std::tolower(static_cast<unsigned char>(format[i])));
-    if (std::string("dbhxos").find(kind) != std::string::npos) {
-      return {prefix, kind};
-    }
-    break;
-  }
-  throw std::runtime_error("unsupported $value$plusargs format: " + format);
-}
-
-std::string sv_format(const std::string& fmt, const std::vector<Sv_val>& args) {
-  std::string out;
-  size_t      next = 0;
-  for (size_t i = 0; i < fmt.size(); ++i) {
-    if (fmt[i] != '%') {
-      out += fmt[i];
-      continue;
-    }
-    if (++i == fmt.size()) {
-      throw std::runtime_error("incomplete SV debug format");
-    }
-    if (fmt[i] == '%') {
-      out += '%';
-      continue;
-    }
-    bool     compact = false;
-    unsigned width   = 0;
-    if (fmt[i] == '0') {
-      compact = true;
-      ++i;
-    }
-    while (i < fmt.size() && std::isdigit(static_cast<unsigned char>(fmt[i])) != 0) {
-      width = width * 10 + unsigned(fmt[i++] - '0');
-      if (width > 100000) {
-        throw std::runtime_error("SV debug format width too large");
-      }
-    }
-    if (i == fmt.size() || next == args.size()) {
-      throw std::runtime_error("SV debug format argument mismatch");
-    }
-    const char  kind = static_cast<char>(std::tolower(static_cast<unsigned char>(fmt[i])));
-    const auto& a    = args[next++];
-    std::string text;
-    if (kind == 's') {
-      if (a.is_str) {
-        text = a.text;
-      } else {
-        for (int bit = ((a.bits + 7) / 8 - 1) * 8; bit >= 0; bit -= 8) {
-          const auto available = std::min(8, a.bits - bit);
-          const char c = static_cast<char>(a.value.extractBitsAsZExtValue(available, bit));
-          if (c != 0) {
-            text += c;
-          }
-        }
-      }
-    } else if (kind == 'd') {
-      llvm::SmallString<32> digits;
-      a.value.toString(digits, 10, a.sign);
-      text.assign(digits.begin(), digits.end());
-      if (!compact && width == 0) {
-        width = unsigned((a.bits * 30103) / 100000 + 1 + (a.sign ? 1 : 0));
-      }
-    } else if (kind == 'h' || kind == 'x' || kind == 'b' || kind == 'o') {
-      const unsigned shift = kind == 'b' ? 1 : kind == 'o' ? 3 : 4;
-      llvm::SmallString<32> digits;
-      a.value.toString(digits, 1U << shift, false);
-      for (const auto digit : digits) {
-        text += static_cast<char>(std::tolower(static_cast<unsigned char>(digit)));
-      }
-      if (!compact && width == 0) {
-        width = unsigned(a.bits + shift - 1) / shift;
-      }
-      if (text.size() < width) {
-        text.insert(0, width - text.size(), '0');
-      }
-    } else {
-      throw std::runtime_error("unsupported SV debug display format");
-    }
-    if (text.size() < width) {
-      text.insert(0, width - text.size(), ' ');
-    }
-    out += text;
-  }
-  if (next != args.size()) {
-    throw std::runtime_error("extra SV debug format arguments");
-  }
-  return out;
-}
-
-Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env);
-std::optional<llvm::APInt> parse_int(std::string_view text);
-
-void sv_assign(const livehd::sim_ir::Node& dest, Sv_val v, Sv_env& env) {
-  if (dest.op != "var") {
-    throw std::runtime_error("simulation assignment target is not a variable");
-  }
-  auto& slot = env.vars[dest.text];
-  slot       = v.is_str ? v : sv_fit(v, dest.bits, dest.sign);
-}
-
-Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env) {
-  const auto arg = [&](size_t i) { return sv_eval(n.kids.at(i), env); };
-  Sv_val     r;
-  if (n.op == "str") {
-    r.is_str = true;
-    r.text   = n.text;
-    return r;
-  }
-  if (n.op == "num") {
-    const auto parsed = parse_int(n.text);
-    if (!parsed) {
-      throw std::runtime_error("invalid simulation integer");
-    }
-    r.value = *parsed;
-    r.sign = parsed->isNegative();
-    return sv_fit(r, n.bits == 0 ? 64 : n.bits, n.sign);
-  }
-  if (n.op == "var") {
-    return env.vars[n.text];
-  }
-  if (n.op == "cast") {
-    return sv_fit(arg(0), n.bits, n.sign);
-  }
-  if (n.op == "test") {
-    r.value = llvm::APInt(1, sv_match(env, n.text) != nullptr);
-    return sv_fit(r, 32, true);
-  }
-  if (n.op == "value") {
-    const auto [prefix, kind] = sv_spec(n.text);
-    const auto* match         = sv_match(env, prefix);
-    r.value                   = llvm::APInt(1, match != nullptr);
-    if (match == nullptr) {
-      return sv_fit(r, 32, true);  // the destination stays untouched on a miss
-    }
-    const std::string text = match->substr(prefix.size() + 1);
-    const auto&       dest = n.kids.at(0);
-    if (env.vars[dest.text].is_str) {
-      if (kind != 's') {
-        throw std::runtime_error("string $value$plusargs requires %s");
-      }
-      Sv_val s;
-      s.is_str = true;
-      s.text   = text;
-      sv_assign(dest, s, env);
-      return sv_fit(r, 32, true);
-    }
-    if (dest.bits < 1 || dest.bits > static_cast<int>(livehd::kMaxIntTypeWidth)) {
-      throw std::runtime_error("unsupported simulation integer width");
-    }
-    llvm::APInt value(dest.bits, 0);
-    if (kind == 's') {
-      for (const unsigned char c : text) {
-        value = (value << std::min(8, dest.bits)) | c;
-      }
-    } else if (kind == 'd') {
-      const auto start = text.find_first_not_of(" \r\t\n");
-      if (start != std::string::npos) {
-        const bool neg = text[start] == '-';
-        const auto first = start + (neg || text[start] == '+');
-        for (size_t i = first; i < text.size() && text[i] >= '0' && text[i] <= '9'; ++i) {
-          value = value * llvm::APInt(dest.bits, 10) + llvm::APInt(dest.bits, static_cast<unsigned>(text[i] - '0'));
-        }
-        if (neg) {
-          value = -value;
-        }
-      }
-    } else {
-      const unsigned shift = kind == 'b' ? 1 : kind == 'o' ? 3 : 4;
-      for (const unsigned char c : text) {
-        if (c == '_' || std::isspace(c) != 0) {
-          continue;
-        }
-        unsigned digit;
-        if (c >= '0' && c <= '9') {
-          digit = c - '0';
-        } else if (c >= 'a' && c <= 'f') {
-          digit = c - 'a' + 10;
-        } else if (c >= 'A' && c <= 'F') {
-          digit = c - 'A' + 10;
-        } else if (c == 'x' || c == 'X' || c == 'z' || c == 'Z' || c == '?') {
-          digit = 0;
-        } else {
-          break;
-        }
-        if (digit >= (1u << shift)) {
-          break;
-        }
-        value = (value << std::min(shift, static_cast<unsigned>(dest.bits))) | digit;
-      }
-    }
-    Sv_val num;
-    num.value = value;
-    sv_assign(dest, num, env);
-    return sv_fit(r, 32, true);
-  }
-  if (n.op == "unary") {
-    auto a = arg(0);
-    if (n.text == "!") {
-      r.value = llvm::APInt(1, a.value.isZero());
-      return sv_fit(r, n.bits == 0 ? 64 : n.bits, n.sign);
-    }
-    a = sv_fit(std::move(a), n.bits == 0 ? 64 : n.bits, n.sign);
-    if (n.text == "~") {
-      a.value = ~a.value;
-    } else if (n.text == "-") {
-      a.value = -a.value;
-    } else if (n.text != "+") {
-      throw std::runtime_error("invalid simulation unary op");
-    }
-    return a;
-  }
-  if (n.op == "binary") {
-    const Sv_val a = arg(0), b = arg(1);
-    if (a.is_str || b.is_str) {
-      if (!(a.is_str && b.is_str) || (n.text != "==" && n.text != "!=")) {
-        throw std::runtime_error("invalid simulation string operation");
-      }
-      r.value = llvm::APInt(1, (a.text == b.text) == (n.text == "=="));
-      return sv_fit(r, 32, true);
-    }
-    const bool both_signed = a.sign && b.sign;
-    const int result_bits = n.bits == 0 ? 64 : n.bits;
-    const auto width = std::max({a.bits, b.bits, result_bits});
-    const auto lhs = both_signed ? a.value.sextOrTrunc(width) : a.value.zextOrTrunc(width);
-    const auto rhs = both_signed ? b.value.sextOrTrunc(width) : b.value.zextOrTrunc(width);
-    if (n.text == "+") {
-      r.value = lhs + rhs;
-    } else if (n.text == "-") {
-      r.value = lhs - rhs;
-    } else if (n.text == "*") {
-      r.value = lhs * rhs;
-    } else if (n.text == "&") {
-      r.value = lhs & rhs;
-    } else if (n.text == "|") {
-      r.value = lhs | rhs;
-    } else if (n.text == "^") {
-      r.value = lhs ^ rhs;
-    } else if (n.text == "<<") {
-      const auto v = sv_fit(a, result_bits, n.sign).value;
-      r.value = v.shl(static_cast<unsigned>(b.value.getLimitedValue(result_bits)));
-    } else if (n.text == ">>") {
-      const auto v = sv_fit(a, result_bits, n.sign).value;
-      const auto shift = static_cast<unsigned>(b.value.getLimitedValue(result_bits));
-      r.value = a.sign ? v.ashr(shift) : v.lshr(shift);
-    } else if (n.text == "==") {
-      r.value = llvm::APInt(1, lhs == rhs);
-    } else if (n.text == "!=") {
-      r.value = llvm::APInt(1, lhs != rhs);
-    } else if (n.text == "<") {
-      r.value = llvm::APInt(1, both_signed ? lhs.slt(rhs) : lhs.ult(rhs));
-    } else if (n.text == "<=") {
-      r.value = llvm::APInt(1, both_signed ? lhs.sle(rhs) : lhs.ule(rhs));
-    } else if (n.text == ">") {
-      r.value = llvm::APInt(1, both_signed ? lhs.sgt(rhs) : lhs.ugt(rhs));
-    } else if (n.text == ">=") {
-      r.value = llvm::APInt(1, both_signed ? lhs.sge(rhs) : lhs.uge(rhs));
-    } else if (n.text == "&&") {
-      r.value = llvm::APInt(1, !lhs.isZero() && !rhs.isZero());
-    } else if (n.text == "||") {
-      r.value = llvm::APInt(1, !lhs.isZero() || !rhs.isZero());
-    } else {
-      throw std::runtime_error("invalid simulation binary op");
-    }
-    return sv_fit(r, result_bits, n.sign);
-  }
-  throw std::runtime_error("unsupported simulation expression " + n.op);
-}
-
-void sv_exec(const livehd::sim_ir::Node& n, Sv_env& env) {
-  if (n.op == "seq") {
-    for (const auto& k : n.kids) {
-      sv_exec(k, env);
-    }
-  } else if (n.op == "decl") {
-    Sv_val v = sv_eval(n.kids.at(0), env);
-    if (n.bits == 0) {
-      Sv_val s;
-      s.is_str = true;
-      s.text   = v.is_str ? v.text : std::string{};
-      env.vars[n.text] = s;
-    } else {
-      env.vars[n.text] = sv_fit(v, n.bits, n.sign);
-    }
-  } else if (n.op == "set") {
-    sv_assign(n.kids.at(0), sv_eval(n.kids.at(1), env), env);
-  } else if (n.op == "expr") {
-    (void)sv_eval(n.kids.at(0), env);
-  } else if (n.op == "if") {
-    if (sv_eval(n.kids.at(0), env).value != 0) {
-      sv_exec(n.kids.at(1), env);
-    } else if (n.kids.size() > 2) {
-      sv_exec(n.kids.at(2), env);
-    }
-  } else if (n.op == "assert") {
-    if (sv_eval(n.kids.at(0), env).value == 0) {
-      throw std::runtime_error(n.text);
-    }
-  } else if (n.op == "display" || n.op == "write" || n.op == "fatal") {
-    std::vector<Sv_val> args;
-    for (const auto& k : n.kids) {
-      args.push_back(sv_eval(k, env));
-    }
-    const std::string text = sv_format(n.text, args);
-    if (n.op == "fatal") {
-      throw std::runtime_error(text);
-    }
-    if (!env.quiet) {
-      std::fputs(text.c_str(), stdout);
-      if (n.op == "display") {
-        std::fputc('\n', stdout);
-      }
-    }
-  } else {
-    throw std::runtime_error("unsupported simulation statement " + n.op);
-  }
-}
-
-void run_sim_init(const Dut& d, const std::vector<std::string>& tokens, std::set<std::string>& consumed, bool quiet) {
-  if (d.sim_init.empty()) {
-    return;
-  }
-  Sv_env env;
-  env.tokens   = &tokens;
-  env.consumed = &consumed;
-  env.quiet    = quiet;
-  sv_exec(livehd::sim_ir::decode(d.sim_init), env);
 }
 
 // ---- the state-word layout of one field (lnast_sim_rt.hpp's `put`, kept in step with it) --------------
@@ -574,12 +187,6 @@ void power_on(uint64_t* st, const Dut& d, bool zero_uninitialized, bool unknown_
   }
 }
 
-// ---- parameters --------------------------------------------------------------------------------------
-std::optional<llvm::APInt> parse_int(std::string_view text) {
-  const auto literal = livehd::parse_pyrope_integer_spelling(text);
-  return literal ? prp_tb::integer_value(*literal) : std::nullopt;
-}
-
 struct Site {
   std::string loc, cond, lhs, op, rhs, msg;
   int         line = 0;
@@ -608,6 +215,21 @@ struct Print_site {
   bool                   newline = true;
   std::vector<Print_seg> segs;
 };
+
+std::vector<Print_seg> read_segments(const rapidjson::Value& site) {
+  std::vector<Print_seg> segments;
+  for (const auto& g : site["segs"].GetArray()) {
+    Print_seg sg;
+    sg.hole = g["hole"].GetBool();
+    sg.text.assign(g["text"].GetString(), g["text"].GetStringLength());
+    sg.base  = g["base"].GetString()[0];
+    sg.width = g["width"].GetUint64();
+    sg.sep   = g["sep"].GetBool();
+    sg.bits  = g["bits"].GetUint();
+    segments.push_back(std::move(sg));
+  }
+  return segments;
+}
 
 struct Fail_info {
   bool        has   = false;
@@ -684,13 +306,35 @@ struct Replay_capture {
   }
 };
 
+// The testbench ABI encodes a string as its one-based position in the checkpoint's string list.
+class String_pool {
+  std::vector<std::string>       values_;
+  std::map<std::string, int64_t> handles_;
+
+public:
+  const std::vector<std::string>& values() const { return values_; }
+  int64_t                         intern(const std::string& text) {
+    const auto [it, fresh] = handles_.try_emplace(text, static_cast<int64_t>(values_.size() + 1));
+    if (fresh) {
+      values_.push_back(text);
+    }
+    return it->second;
+  }
+  void restore(const std::vector<std::string>& saved) {
+    values_ = saved;
+    handles_.clear();
+    for (size_t i = 0; i < values_.size(); ++i) {
+      handles_.emplace(values_[i], static_cast<int64_t>(i + 1));
+    }
+  }
+};
+
 struct Rt_ctx : prp_tb::Rt {
   const std::vector<Site>*         sites    = nullptr;
   const std::vector<Print_site>*   prints   = nullptr;
   const std::vector<Unknown_site>* unknowns = nullptr;
   const std::vector<Print_site>*   strings  = nullptr;
-  std::vector<std::string>         pool;  // interned string values: a handle is an index + 1
-  std::map<std::string, int64_t>   interned;
+  String_pool                      pool;
   uint64_t                         seed         = 1;
   bool                             unknown_zero = false;
   Fail_info*                       first        = nullptr;
@@ -780,7 +424,7 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
     w.String(rt.args_id.data(), static_cast<rapidjson::SizeType>(rt.args_id.size()));
     w.Key("strings");
     w.StartArray();
-    for (const auto& str : rt.pool) {
+    for (const auto& str : rt.pool.values()) {
       w.String(str.data(), static_cast<rapidjson::SizeType>(str.size()));
     }
     w.EndArray();
@@ -877,7 +521,7 @@ std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle,
       }
       continue;
     }
-    Checkpoint ck{cycle, md["stmt"].GetInt64(), cycle, cycle, path, rt.pool, {}, 0, {}};
+    Checkpoint ck{cycle, md["stmt"].GetInt64(), cycle, cycle, path, rt.pool.values(), {}, 0, {}};
     if (has("tick_index") && md["tick_index"].IsInt64() && has("period") && md["period"].IsInt64() && has("strings")
         && md["strings"].IsArray()) {
       ck.tick_index = md["tick_index"].GetInt64();
@@ -961,11 +605,7 @@ bool restore_checkpoint(Rt_ctx& rt, const Checkpoint& ck, std::vector<uint64_t>&
       std::fill(seen.begin(), seen.end(), uint8_t{0});
     }
   }
-  rt.pool = ck.pool;
-  rt.interned.clear();
-  for (size_t k = 0; k < rt.pool.size(); ++k) {
-    rt.interned.emplace(rt.pool[k], static_cast<int64_t>(k + 1));
-  }
+  rt.pool.restore(ck.pool);
   return true;
 }
 
@@ -1277,7 +917,8 @@ std::string format_site(const Rt_ctx& rt, const Print_site& s, const uint64_t* w
     }
     if (g.base == 's') {
       const auto id = static_cast<int64_t>(words[off]);
-      line += id >= 1 && static_cast<size_t>(id) <= rt.pool.size() ? rt.pool[static_cast<size_t>(id) - 1] : std::string{};
+      line          += id >= 1 && static_cast<size_t>(id) <= rt.pool.values().size() ? rt.pool.values()[static_cast<size_t>(id) - 1]
+                                                                                     : std::string{};
     } else {
       line += render_hole(g, words + off);
     }
@@ -1302,29 +943,14 @@ void print_cb(prp_tb::Rt* base, uint32_t site, const uint64_t* words) {
 // A string value: formatted now, interned so equal text has an equal handle (a comparison is an integer compare).
 int64_t str_cb(prp_tb::Rt* base, uint32_t site, const uint64_t* words) {
   auto*       rt   = static_cast<Rt_ctx*>(base);
-  const auto  text = format_site(*rt, (*rt->strings)[site], words);
-  const auto [it, fresh] = rt->interned.try_emplace(text, 0);
-  if (fresh) {
-    rt->pool.push_back(text);
-    it->second = static_cast<int64_t>(rt->pool.size());
-  }
-  return it->second;
-}
-
-int64_t intern(Rt_ctx& rt, const std::string& text) {
-  const auto [it, fresh] = rt.interned.try_emplace(text, 0);
-  if (fresh) {
-    rt.pool.push_back(text);
-    it->second = static_cast<int64_t>(rt.pool.size());
-  }
-  return it->second;
+  return rt->pool.intern(format_site(*rt, (*rt->strings)[site], words));
 }
 
 // `std.testplusarg` / `std.valueplusarg` (mode 0 presence, 1 integer, 2 string, 3 Bool): first occurrence of a `+key` wins,
 // a bare `+key` carries no value, and the first problem is the test's error.
 int64_t plusarg_cb(prp_tb::Rt* base, int64_t mode, int64_t key_handle, int64_t fallback, int64_t has_default) {
   auto*       rt  = static_cast<Rt_ctx*>(base);
-  const auto& key = rt->pool[static_cast<size_t>(key_handle - 1)];
+  const auto& key = rt->pool.values()[static_cast<size_t>(key_handle - 1)];
   rt->consumed->insert(key);
   const auto it = rt->plus->find(key);
   if (mode == 0) {
@@ -1347,7 +973,7 @@ int64_t plusarg_cb(prp_tb::Rt* base, int64_t mode, int64_t key_handle, int64_t f
     return mode == 3 ? 1 : fail("+" + key + " requires a value");
   }
   if (mode == 2) {
-    return intern(*rt, it->second);
+    return rt->pool.intern(it->second);
   }
   if (mode == 3) {
     if (it->second == "true" || it->second == "1") {
@@ -1358,7 +984,7 @@ int64_t plusarg_cb(prp_tb::Rt* base, int64_t mode, int64_t key_handle, int64_t f
     }
     return fail("+" + key + " expects true, false, 1 or 0");
   }
-  const auto value = parse_int(it->second);
+  const auto value = prp_tb::parse_integer(it->second);
   if (!value || !value->isSignedIntN(64)) {
     return fail("+" + key + " expects an integer, got '" + it->second + "'");
   }
@@ -1372,11 +998,11 @@ void integer_plusarg_cb(prp_tb::Rt* base, int64_t key_handle, uint32_t bits, uin
       rt->plusarg_err = std::move(message);
     }
   };
-  if (key_handle < 1 || static_cast<size_t>(key_handle) > rt->pool.size() || bits == 0 || bits > prp_tb::kMaxTbWidth) {
+  if (key_handle < 1 || static_cast<size_t>(key_handle) > rt->pool.values().size() || bits == 0 || bits > prp_tb::kMaxTbWidth) {
     fail("invalid typed simulation argument binding");
     return;
   }
-  const auto& key = rt->pool[static_cast<size_t>(key_handle - 1)];
+  const auto& key = rt->pool.values()[static_cast<size_t>(key_handle - 1)];
   rt->consumed->insert(key);
   const auto it = rt->plus->find(key);
   if (it == rt->plus->end()) {
@@ -1389,7 +1015,7 @@ void integer_plusarg_cb(prp_tb::Rt* base, int64_t key_handle, uint32_t bits, uin
     fail("+" + key + " requires a value");
     return;
   }
-  const auto number = parse_int(it->second);
+  const auto number    = prp_tb::parse_integer(it->second);
   const bool is_signed = (flags & prp_tb::kPlusargSigned) != 0;
   if (!number || (is_signed ? !number->isSignedIntN(bits) : number->isNegative() || !number->isIntN(bits))) {
     fail(std::format("+{} expects an integer within {}{} range, got '{}'", key, is_signed ? 'S' : 'U', bits, it->second));
@@ -2180,16 +1806,7 @@ int main(int argc, char** argv) {
     if (!only.empty() && std::find(only.begin(), only.end(), name) == only.end()) {
       continue;
     }
-    std::vector<std::string>       pre_pool;  // interned string parameters: a handle is an index + 1 (the run's pool starts as this)
-    std::map<std::string, int64_t> pre_interned;
-    const auto                     intern_pre = [&](const std::string& text) -> int64_t {
-      const auto [it, fresh] = pre_interned.try_emplace(text, 0);
-      if (fresh) {
-        pre_pool.push_back(text);
-        it->second = static_cast<int64_t>(pre_pool.size());
-      }
-      return it->second;
-    };
+    String_pool          parameter_strings;
     std::string err;
     // parameters
     std::string          args_id;  // supplied tokens (length framed) + resolved parameters
@@ -2240,7 +1857,7 @@ int main(int argc, char** argv) {
             shown = shown.substr(1, shown.size() - 2);  // older object/manifest
           }
         }
-        value = intern_pre(shown);
+        value = parameter_strings.intern(shown);
       } else if (is_bool) {
         if (bare) {
           shown = "true";
@@ -2252,7 +1869,7 @@ int main(int argc, char** argv) {
           break;
         }
       } else {
-        auto integer = parse_int(shown);
+        auto integer = prp_tb::parse_integer(shown);
         if (!integer) {
           err = "+" + pname + " expects an integer, got '" + shown + "'";
           break;
@@ -2292,7 +1909,7 @@ int main(int argc, char** argv) {
         auto*       base = state.data() + in["base"].GetUint64();
         try {
           power_on(base, d, init_zero, unknown_zero, seed);
-          run_sim_init(d, arg_tokens, consumed, observation.has_value());
+          livehd::sim::run_sv_initial(d.sim_init, arg_tokens, consumed, observation.has_value());
         } catch (const std::exception& ex) {
           err = ex.what();  // e.g. `readmem: <file>: cannot open image`
           break;
@@ -2335,31 +1952,13 @@ int main(int argc, char** argv) {
           Print_site ps;
           ps.prefix  = a["prefix"].GetString();
           ps.newline = a["newline"].GetBool();
-          for (const auto& g : a["segs"].GetArray()) {
-            Print_seg sg;
-            sg.hole  = g["hole"].GetBool();
-            sg.text.assign(g["text"].GetString(), g["text"].GetStringLength());
-            sg.base  = g["base"].GetString()[0];
-            sg.width = g["width"].GetUint64();
-            sg.sep   = g["sep"].GetBool();
-            sg.bits  = g["bits"].GetUint();
-            ps.segs.push_back(std::move(sg));
-          }
+          ps.segs    = read_segments(a);
           prints.push_back(std::move(ps));
         }
         std::vector<Print_site> strings;
         for (const auto& a : t["strings"].GetArray()) {
           Print_site ps;
-          for (const auto& g : a["segs"].GetArray()) {
-            Print_seg sg;
-            sg.hole  = g["hole"].GetBool();
-            sg.text.assign(g["text"].GetString(), g["text"].GetStringLength());
-            sg.base  = g["base"].GetString()[0];
-            sg.width = g["width"].GetUint64();
-            sg.sep   = g["sep"].GetBool();
-            sg.bits  = g["bits"].GetUint();
-            ps.segs.push_back(std::move(sg));
-          }
+          ps.segs = read_segments(a);
           strings.push_back(std::move(ps));
         }
         std::vector<Unknown_site> unknowns;
@@ -2401,10 +2000,7 @@ int main(int argc, char** argv) {
           rt.undefined   = undefined_cb;
           rt.plusarg     = plusarg_cb;
           rt.integer_plusarg = integer_plusarg_cb;
-          rt.pool        = pre_pool;
-          for (size_t h = 0; h < pre_pool.size(); ++h) {
-            rt.interned.emplace(pre_pool[h], static_cast<int64_t>(h + 1));
-          }
+          rt.pool            = std::move(parameter_strings);
           rt.plus           = &plus;
           rt.flags          = &plus_flags;
           rt.consumed       = &consumed;
@@ -2538,8 +2134,8 @@ int main(int argc, char** argv) {
                 auto&       shown = displayed[&p - t["params"].Begin()];
                 const auto* data  = resolved.data() + offset;
                 if (p["string"].GetBool()) {
-                  if (*data > 0 && *data <= rt.pool.size()) {
-                    shown = rt.pool[*data - 1];
+                  if (*data > 0 && *data <= rt.pool.values().size()) {
+                    shown = rt.pool.values()[*data - 1];
                   }
                 } else if (std::string_view(p["type"].GetString()) == "Bool") {
                   shown = *data ? "true" : "false";

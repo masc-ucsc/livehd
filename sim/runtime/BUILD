@@ -24,13 +24,14 @@ cc_library(
 
 cc_library(
     name = "runtime",
-    srcs = ["lhd_sim_llvm_rt.cpp"],
+    srcs = ["lhd_sim_llvm_rt.cpp", "sv_initial.cpp", "sv_initial.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
     deps = [
         "//core:debug_env",
         "//core:file_utils",
         "//core:serialization_hdrs",
+        "//core:integer_limits",
         "//core:sim_program",
         "//core:sim_values",
         "//core:sim_native_abi",

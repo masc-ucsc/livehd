@@ -20,4 +20,9 @@ inline std::optional<llvm::APInt> integer_value(const livehd::Pyrope_integer_spe
   value <<= literal.scale_bits;
   return literal.negate ? -value : value;
 }
+
+inline std::optional<llvm::APInt> parse_integer(std::string_view text) {
+  const auto literal = livehd::parse_pyrope_integer_spelling(text);
+  return literal ? integer_value(*literal) : std::nullopt;
+}
 }  // namespace prp_tb
