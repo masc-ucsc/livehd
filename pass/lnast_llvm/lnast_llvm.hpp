@@ -19,7 +19,6 @@ struct Field {
   uint32_t bits = 0;
   bool sign = false;  // signed carrier (min < 0)
   size_t word = 0;    // first state word (little endian, whole words)
-  uint64_t init = 0;  // registers: power-on value (low word)
   // Registers only. `has_init`: the register declares an initial/reset value (`init_words`, two's
   // complement over `bits`, little endian). `entries` > 0: a memory of that many entries of
   // `entry_bits` bits each, stored in the natural layout (Cgen_llvm::array_state_words); `bits` is
@@ -95,17 +94,17 @@ struct Result {
   int64_t undefined_any_word = -1;
 };
 
-// Writes `<dir>/kernel*.llvm.o` and `<dir>/kernel.json` (the layout and the kernel lists, for
-// lnast_llvm_run). `lib` holds every lowered module (instances are inlined).
+// Writes `<dir>/kernel*.llvm.o`. `lib` holds every lowered module (instances are inlined). `lhd pass
+// lnast-llvm` writes the descriptor beside them, `<dir>/kernel.dut.json` (sim::write_dut of
+// describe_kernels, sim/dut/lnast_sim.hpp), which lnast_llvm_run reads.
 Result generate(const Lnast& ln, const std::vector<std::shared_ptr<Lnast>>& lib, const std::string& dir);
 
 // The `lhd sim` form. `object` is the path stem of the objects: `<stem minus .llvm.o>-e<N>.llvm.o`
 // (edge), `-c.llvm.o` (commit) and `-s<N>.llvm.o` (settle); kernels are named `<symbol>_e<N>` and so
-// on. `json`: optional layout file.
+// on.
 struct Sim_objects {
   std::string symbol;
   std::string object;
-  std::string json;
   // true: every `?` bit of a literal is 0 (sim.unknown_zero). false (the `lhd sim` default): each `?`
   // literal is drawn ONCE per run from the seeded PRNG, so an unspecified bit cannot be relied on.
   bool incremental = true;

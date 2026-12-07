@@ -31,6 +31,64 @@ namespace fs = std::filesystem;
 
 }  // namespace
 
+sim::Dut describe_kernels(const Result& gen, std::string_view stem, std::string_view module) {
+  sim::Dut dut;
+  dut.stem = stem;
+  dut.module = module;
+  dut.words = gen.words;
+  dut.gate_word = gen.gate_word;
+  dut.gate_bits = gen.gate_bits;
+  dut.edge = gen.edge_functions;
+  dut.fall = gen.fall_functions;
+  dut.settle = gen.settle_functions;
+  dut.commit = gen.commit_function;
+  dut.fall_commit = gen.fall_commit_function;
+  dut.clocks = gen.clocks;
+  for (const auto& guard : gen.edge_guards) {
+    dut.edge_guards.push_back({guard.word, guard.shift, guard.width, guard.neg});
+  }
+  for (const auto& object : gen.objects) {
+    dut.objects.push_back(fs::path(object).filename().string());
+  }
+  const auto add_field = [&](const Field& f, sim::Dut_field::Kind kind) {
+    sim::Dut_field field;
+    field.name = f.name;
+    field.bits = kind == sim::Dut_field::memory ? f.entry_bits : f.bits;
+    field.word = f.word;
+    field.kind = kind;
+    field.sign = f.sign;
+    field.entries = f.entries;
+    field.fill = f.fill;
+    field.marks = f.marks;
+    field.image = {f.image_path, f.image_radix};
+    field.has_init = f.entries == 0 ? f.has_init : !f.init_words.empty();
+    if (field.has_init) {
+      field.init = f.init_words;
+      if (f.entries == 0) {
+        field.init.resize((f.bits + 63) / 64);
+        if (f.sign && f.bits % 64 != 0 && ((field.init.back() >> ((f.bits - 1) % 64)) & 1) != 0) {
+          field.init.back() |= ~((uint64_t{1} << (f.bits % 64)) - 1);
+        }
+      }
+    }
+    dut.fields.push_back(std::move(field));
+  };
+  for (const auto& f : gen.inputs) {
+    add_field(f, sim::Dut_field::input);
+  }
+  for (const auto& f : gen.outputs) {
+    add_field(f, sim::Dut_field::output);
+  }
+  for (const auto& f : gen.regs) {
+    add_field(f, f.entries != 0 ? sim::Dut_field::memory : sim::Dut_field::reg);
+  }
+  dut.undefined_any_word = gen.undefined_any_word;
+  for (const auto& site : gen.undefined) {
+    dut.undefined.push_back({site.what, site.where, site.word, site.fatal});
+  }
+  return dut;
+}
+
 Sim_emitted emit_sim(const Sim_request& request) {
   Sim_emitted result;
   // LHD_SIM_LNAST_TIME (debug): where the time before and after the kernels goes.
@@ -367,62 +425,11 @@ Sim_emitted emit_sim(const Sim_request& request) {
       }
       return fail(gen.why);
     }
-    sim::Dut dut;
-    dut.stem = stem;
-    dut.module = root;
-    dut.words = gen.words;
-    dut.gate_word = gen.gate_word;
-    dut.gate_bits = gen.gate_bits;
-    dut.edge = gen.edge_functions;
-    dut.fall = gen.fall_functions;
-    dut.settle = gen.settle_functions;
-    dut.commit = gen.commit_function;
-    dut.fall_commit = gen.fall_commit_function;
-    dut.clocks = gen.clocks;
+    sim::Dut dut = describe_kernels(gen, stem, root);
     if (const auto it = init_programs.find(graph->get_gid()); it != init_programs.end()) {
       dut.sim_init = std::move(it->second);
     }
-    for (const auto& guard : gen.edge_guards) {
-      dut.edge_guards.push_back({guard.word, guard.shift, guard.width, guard.neg});
-    }
-    for (const auto& object : gen.objects) {
-      dut.objects.push_back(fs::path(object).filename().string());
-    }
-    const auto add_field = [&](const Field& f, sim::Dut_field::Kind kind) {
-      sim::Dut_field field;
-      field.name = f.name;
-      field.bits = kind == sim::Dut_field::memory ? f.entry_bits : f.bits;
-      field.word = f.word;
-      field.kind = kind;
-      field.sign = f.sign;
-      field.entries = f.entries;
-      field.fill = f.fill;
-      field.marks = f.marks;
-      field.image = {f.image_path, f.image_radix};
-      field.has_init = f.entries == 0 ? f.has_init : !f.init_words.empty();
-      if (field.has_init) {
-        field.init = f.init_words;
-        if (f.entries == 0) {
-          field.init.resize((f.bits + 63) / 64);
-          if (f.sign && f.bits % 64 != 0 && ((field.init.back() >> ((f.bits - 1) % 64)) & 1) != 0) {
-            field.init.back() |= ~((uint64_t{1} << (f.bits % 64)) - 1);
-          }
-        }
-      }
-      dut.fields.push_back(std::move(field));
-    };
-    for (const auto& f : gen.inputs) {
-      add_field(f, sim::Dut_field::input);
-    }
-    for (const auto& f : gen.outputs) {
-      add_field(f, sim::Dut_field::output);
-    }
-    for (const auto& f : gen.regs) {
-      add_field(f, f.entries != 0 ? sim::Dut_field::memory : sim::Dut_field::reg);
-    }
-    dut.undefined_any_word = gen.undefined_any_word;
-    for (const auto& site : gen.undefined) {
-      dut.undefined.push_back({site.what, site.where, site.word, site.fatal});
+    for (const auto& site : dut.undefined) {
       result.invalid_checks += site.fatal;
     }
     if (!sim::write_dut(request.odir, dut)) {

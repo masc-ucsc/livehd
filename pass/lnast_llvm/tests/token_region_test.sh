@@ -26,7 +26,7 @@ mkdir -p "$W"
 
 # fixture KIND MIN_KEPT IDLE NEG SEAM RETRY: MIN_KEPT region kernels at least with REGION=1 (CHUNK=8); IDLE=1:
 # some region kernel must never be called (a token that never comes in the run); NEG=1: some region kernel
-# runs while its predicate is ZERO (edge_guards neg 1 in kernel.json and the lhd sim descriptor), and
+# runs while its predicate is ZERO (edge_guards neg 1 in kernel.dut.json and the lhd sim descriptor), and
 # it runs on some cycles and is skipped on others; SEAM=1, RETRY=<share>: see the auto variants below.
 one_design() {
   local design=$1 kind=$2 min_kept=$3 idle=$4 neg=$5 seam=$6 retry=$7 top d lgflag=()
@@ -58,7 +58,7 @@ one_design() {
         "$RUN" "$d/k_$v" "$CYCLES" "$d/calls_$v.txt" >"$d/$v.trace" || { fail "run ($v) failed"; return 1; }
         cmp -s "$d/$v.trace" "$d/base.trace" || { diff "$d/$v.trace" "$d/base.trace" | head -6 >&2; fail "traces differ ($v)"; return 1; }
         if [ "$region" = 1 ]; then
-          python3 -I - "$d/calls_$v.txt" "$CYCLES" "$min_kept" "$idle" "$chunk" "$neg" "$d/k_$v/kernel.json" <<'CHECK_CALLS' || { cat "$d/calls_$v.txt" >&2; fail "region kernel calls ($v)"; return 1; }
+          python3 -I - "$d/calls_$v.txt" "$CYCLES" "$min_kept" "$idle" "$chunk" "$neg" "$d/k_$v/kernel.dut.json" <<'CHECK_CALLS' || { cat "$d/calls_$v.txt" >&2; fail "region kernel calls ($v)"; return 1; }
 import json, sys
 calls_file, cycles, min_kept, idle, chunk, neg = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "1", int(sys.argv[5]), sys.argv[6] == "1"
 rows = [line.split() for line in open(calls_file)]
@@ -87,7 +87,7 @@ CHECK_CALLS
   #   seam   spill cost 50 (LHD_SIM_LNAST_REGION_COST) at chunk 8, gated: SEAM=1 designs drop regions at their seams
   #          (the order restored, the regions placed again) and keep some region kernels;
   #   agate  LHD_SIM_LNAST_GATE_WORDS=0,10 makes the design "too large to gate", cheap region kernels: auto gates it
-  #          for its regions (kernel.json gate_bits) and keeps some region kernels;
+  #          for its regions (kernel.dut.json gate_bits) and keeps some region kernels;
   #   anogate the same, a share no region set reaches: auto does not gate it;
   #   aretry RETRY=<share> designs (a region fails qualify_regions at chunk 1): the trial's share passes, the qualified
   #          share does not, so the design is planned again ungated.
@@ -114,7 +114,7 @@ CHECK_CALLS
       || { cat "$d/g_$tv.log" >&2; fail "lnast-llvm ($tv) failed"; return 1; }
     "$RUN" "$d/k_$tv" "$CYCLES" "$d/calls_$tv.txt" >"$d/$tv.trace" || { fail "run ($tv) failed"; return 1; }
     cmp -s "$d/$tv.trace" "$d/base.trace" || { diff "$d/$tv.trace" "$d/base.trace" | head -6 >&2; fail "traces differ ($tv)"; return 1; }
-    python3 -I - "$d/g_$tv.log" "$d/k_$tv/kernel.json" "$want_gate" "$want_text" <<'CHECK_AUTO' || { cat "$d/g_$tv.log" >&2; fail "sim.tune.region=auto ($tv)"; return 1; }
+    python3 -I - "$d/g_$tv.log" "$d/k_$tv/kernel.dut.json" "$want_gate" "$want_text" <<'CHECK_AUTO' || { cat "$d/g_$tv.log" >&2; fail "sim.tune.region=auto ($tv)"; return 1; }
 import json, re, sys
 log, k, want_gate, want_text = open(sys.argv[1]).read(), json.load(open(sys.argv[2])), sys.argv[3], sys.argv[4]
 guards = k.get("edge_guards", [])
@@ -133,9 +133,9 @@ CHECK_AUTO
   done
   # The Pyrope testbench (lhd sim, the tb_llvm dispatcher): plain, then regions gated and not.
   if [ "$kind" = sv ]; then
-    python3 -I "$SRC/gen_tb.py" "$d/k/kernel.json" "$top" "$top" "$CYCLES" >"$d/tb.prp" || { fail "testbench generation"; return 1; }
+    python3 -I "$SRC/gen_tb.py" "$d/k/kernel.dut.json" "$top" "$top" "$CYCLES" >"$d/tb.prp" || { fail "testbench generation"; return 1; }
   else
-    python3 -I "$SRC/gen_tb.py" "$d/k/kernel.json" "$top" "$top" "$CYCLES" 1 >"$d/tb.prp" || { fail "testbench generation"; return 1; }
+    python3 -I "$SRC/gen_tb.py" "$d/k/kernel.dut.json" "$top" "$top" "$CYCLES" 1 >"$d/tb.prp" || { fail "testbench generation"; return 1; }
   fi
   for v in plain r1g0 r1g1; do
     region=0; gate=0

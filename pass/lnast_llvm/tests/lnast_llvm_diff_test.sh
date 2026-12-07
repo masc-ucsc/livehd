@@ -26,14 +26,14 @@ one_design() {
       || { cat "$d/c.log" >&2; fail "$design: compile to lg failed"; return 1; }
     "$LHD_ABS" pass lnast-llvm --top "$top" "lg:$d/lg" --set pass.lg2lnast.passes=balance --emit-dir "sim:$d/k" -q >"$d/g.log" 2>&1 \
       || { cat "$d/g.log" >&2; fail "$design: lnast-llvm failed"; return 1; }
-    python3 -I "$SRC/gen_tb.py" "$d/k/kernel.json" "$top" "$top" "$CYCLES" >"$d/tb.prp" || { fail "$design: testbench generation"; return 1; }
+    python3 -I "$SRC/gen_tb.py" "$d/k/kernel.dut.json" "$top" "$top" "$CYCLES" >"$d/tb.prp" || { fail "$design: testbench generation"; return 1; }
   else
     top="$design.$design"
     "$LHD_ABS" compile "$SRC/$design.prp" --top "$design" --emit-dir "lg:$d/lg" --workdir "$d/tw" -q >"$d/c.log" 2>&1 \
       || { cat "$d/c.log" >&2; fail "$design: compile to lg failed"; return 1; }
     "$LHD_ABS" pass lnast-llvm --top "$top" "lg:$d/lg" --emit-dir "sim:$d/k" -q >"$d/g.log" 2>&1 \
       || { cat "$d/g.log" >&2; fail "$design: lnast-llvm failed"; return 1; }
-    python3 -I "$SRC/gen_tb.py" "$d/k/kernel.json" "$top" "$top" "$CYCLES" 1 >"$d/tb.prp" || { fail "$design: testbench generation"; return 1; }
+    python3 -I "$SRC/gen_tb.py" "$d/k/kernel.dut.json" "$top" "$top" "$CYCLES" 1 >"$d/tb.prp" || { fail "$design: testbench generation"; return 1; }
   fi
   "$RUN" "$d/k" "$CYCLES" >"$d/new.trace" || { fail "$design: kernel run failed"; return 1; }
   # the reference: the same design driven by the generated Pyrope testbench through `lhd sim` (a different driver than
@@ -45,7 +45,7 @@ one_design() {
   cmp -s "$d/new.trace" "$d/ref.trace" || { diff "$d/new.trace" "$d/ref.trace" | head -10 >&2; fail "$design: traces differ"; return 1; }
   case "${LHD_EXTERNAL_SIM:-}:$design" in
     ?*:comb_reg|?*:reduce_shift|?*:setmask|?*:repeated_state|?*:near_dup_tiles)
-      python3 -I "$SRC/gen_tb.py" "$d/k/kernel.json" "$top" "$top" "$CYCLES" --iverilog >"$d/oracle.sv" &&
+      python3 -I "$SRC/gen_tb.py" "$d/k/kernel.dut.json" "$top" "$top" "$CYCLES" --iverilog >"$d/oracle.sv" &&
         iverilog -g2012 -s oracle -o "$d/oracle" "$SRC/$design.sv" "$d/oracle.sv" &&
         vvp "$d/oracle" >"$d/rtl.trace" &&
         diff -u "$d/rtl.trace" "$d/ref.trace" || { fail "$design: Icarus RTL trace differs"; return 1; }
@@ -73,14 +73,14 @@ one_design() {
       || { diff "$d/gated$chunk.trace" "$d/ref.trace" | head -10 >&2; fail "$design: gated traces differ (chunk $chunk)"; return 1; }
   done
   if [ "$design" = repeated_state ]; then
-    python3 -I - "$d/kg1/kernel.json" <<'CHECK_LAYOUT' || { fail "$design: expected shared code and distinct instance frames"; return 1; }
+    python3 -I - "$d/kg1/kernel.dut.json" <<'CHECK_LAYOUT' || { fail "$design: expected shared code and distinct instance frames"; return 1; }
 import json
 import sys
 
 with open(sys.argv[1]) as f:
     dut = json.load(f)
 assert len(dut["objects"]) < len(dut["edge"]) + len(dut["settle"])
-words = {reg["name"]: reg["word"] for reg in dut["regs"]}
+words = {f["name"]: f["word"] for f in dut["fields"] if f["kind"] in (2, 3)}
 frames = [(words[f"lanes_{i}_lane.acc"], words[f"lanes_{i}_lane.prev"]) for i in range(4)]
 assert len({word for frame in frames for word in frame}) == 8, frames
 assert len({previous - accumulator for accumulator, previous in frames}) == 1, frames
@@ -93,7 +93,7 @@ CHECK_LAYOUT
     "$RUN" "$d/kg4" "$CYCLES" >"$d/gated4.trace" || { fail "$design: gated run (chunk 4) failed"; return 1; }
     cmp -s "$d/gated4.trace" "$d/ref.trace" \
       || { diff "$d/gated4.trace" "$d/ref.trace" | head -10 >&2; fail "$design: gated traces differ (chunk 4)"; return 1; }
-    python3 -I - "$d/kg4/kernel.json" <<'CHECK_NEAR_DUP' || { fail "$design: expected shared kernel objects across near-duplicate tiles"; return 1; }
+    python3 -I - "$d/kg4/kernel.dut.json" <<'CHECK_NEAR_DUP' || { fail "$design: expected shared kernel objects across near-duplicate tiles"; return 1; }
 import json
 import sys
 

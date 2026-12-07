@@ -2,11 +2,12 @@
 import json
 import sys
 
-ports = json.load(open(sys.argv[1]))
+# argv[1]: the kernel.dut.json `lhd pass lnast-llvm` writes (sim/formats/dut.md): field kind 0 input, 1 output
+fields = json.load(open(sys.argv[1]))["fields"]
 lg_name, top, cycles = sys.argv[2:5]
 external = "--iverilog" in sys.argv[5:]
 every = int(next((a for a in sys.argv[5:] if a != "--iverilog"), "1"))
-inputs, outputs = ports["inputs"], ports["outputs"]
+inputs, outputs = [f for f in fields if f["kind"] == 0], [f for f in fields if f["kind"] == 1]
 
 
 def stimulus(i, cycle):

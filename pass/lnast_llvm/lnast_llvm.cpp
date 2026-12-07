@@ -9,7 +9,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <functional>
 #include <future>
 #include <limits>
@@ -7824,7 +7823,6 @@ Result Gen::run(const Sim_objects& out) {
         f.has_init = true;
         if (r.mem_size == 0) {
           f.init_words = twos_words(*r.initial, std::max<uint32_t>(f.bits, 1));
-          f.init = f.init_words.empty() ? 0 : f.init_words[0];
         } else if (r.image) {
           // Entry-major little-endian words, (entry_bits + 63) / 64 per entry: power_on puts each entry.
           const uint32_t whole = static_cast<uint32_t>(r.mem_size * r.field.bits);
@@ -7868,57 +7866,6 @@ Result Gen::run(const Sim_objects& out) {
       f.init_words.assign(1, 0);
       reg_fields.push_back(f);
     }
-    if (!out.json.empty()) {
-      std::ofstream js(out.json);
-      auto dump = [&](const char* key, const std::vector<Field>& v, bool with_init) {
-        js << "  \"" << key << "\": [";
-        for (size_t i = 0; i < v.size(); ++i) {
-          js << (i ? ", " : "") << "{\"name\":\"" << v[i].name << "\",\"bits\":" << v[i].bits << ",\"sign\":" << (v[i].sign ? 1 : 0)
-             << ",\"word\":" << v[i].word;
-          if (!v[i].marks.empty()) {  // activity gating: the kernel bits to set when this input changes
-            js << ",\"marks\":\"";
-            for (size_t m = 0; m < v[i].marks.size(); ++m) {
-              js << (m ? " " : "") << v[i].marks[m];
-            }
-            js << "\"";
-          }
-          if (with_init) {
-            js << ",\"init\":" << v[i].init;
-          }
-          js << "}";
-        }
-        js << "]";
-      };
-      auto list = [&](const char* key, const std::vector<std::string>& v) {
-        js << "  \"" << key << "\": [";
-        for (size_t i = 0; i < v.size(); ++i) {
-          js << (i ? ", " : "") << "\"" << v[i] << "\"";
-        }
-        js << "],\n";
-      };
-      js << "{\n  \"words\": " << words << ",\n  \"gate_word\": " << gate.dirty_word << ",\n  \"gate_bits\": " << (gate.on ? gate.bits : 0)
-         << ",\n  \"commit\": \"" << res.commit_function << "\",\n";
-      list("edge", res.edge_functions);
-      list("fall", res.fall_functions);
-      js << "  \"fall_commit\": \"" << res.fall_commit_function << "\",\n";
-      list("settle", res.settle_functions);
-      if (!res.edge_guards.empty()) {  // 3f-fluid TG: word, shift, width, neg per edge kernel (word -1: none)
-        js << "  \"edge_guards\": [";
-        for (size_t i = 0; i < res.edge_guards.size(); ++i) {
-          const auto& g = res.edge_guards[i];
-          js << (i ? ", " : "") << g.word << "," << g.shift << "," << g.width << "," << (g.neg ? 1 : 0);
-        }
-        js << "],\n";
-      }
-      list("objects", res.objects);
-      dump("inputs", state_inputs, false);
-      js << ",\n";
-      dump("outputs", top_->out, false);
-      js << ",\n";
-      dump("regs", reg_fields, true);
-      js << "\n}\n";
-    }
-
     res.inputs = state_inputs;
     res.outputs = top_->out;
     res.regs = reg_fields;
@@ -7953,7 +7900,7 @@ std::string symbol_of(const Lnast& ln) {
 Result generate(const Lnast& ln, const std::vector<std::shared_ptr<Lnast>>& lib, const std::string& dir) {
   std::filesystem::create_directories(dir);
   const auto symbol = symbol_of(ln);
-  return generate_sim(ln, lib, Sim_objects{symbol, dir + "/kernel.llvm.o", dir + "/kernel.json"});
+  return generate_sim(ln, lib, Sim_objects{symbol, dir + "/kernel.llvm.o"});
 }
 
 Result generate_sim(const Lnast& ln, const std::vector<std::shared_ptr<Lnast>>& lib, const Sim_objects& out) {

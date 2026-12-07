@@ -128,14 +128,20 @@ cc_library(
     ],
 )
 
-# Runs a generated kernel.o against a deterministic stimulus and prints one
-# `TRACE` line per cycle (the same lines the Pyrope testbench prints).
+# Runs the kernels `lhd pass lnast-llvm` writes against a deterministic stimulus and prints one
+# `TRACE` line per cycle (the same lines the Pyrope testbench prints). It reads their
+# kernel.dut.json with sim::read_dut: //sim/dut:descriptor depends on //core only, so no cycle.
 cc_binary(
     name = "lnast_llvm_run",
     srcs = ["lnast_llvm_run.cpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = ["//core:sim_values", "//core:sim_native_rt"],
+    deps = [
+        "//core:sim_native_abi",
+        "//core:sim_native_rt",
+        "//core:sim_values",
+        "//sim/dut:descriptor",
+    ],
 )
 
 sh_test(

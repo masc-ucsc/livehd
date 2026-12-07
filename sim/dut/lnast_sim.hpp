@@ -43,4 +43,11 @@ struct Sim_emitted {
 
 Sim_emitted emit_sim(const Sim_request& request);
 
+// The descriptor of the kernels `gen` describes, as `<stem>.dut.json` holds it (sim/formats/dut.md): the
+// schedule, every field's state words, the undefined-value sites, and the objects by file name.
+// `emit_sim` writes it for each DUT, adding the DUT's `initial` program; `lhd pass lnast-llvm` writes
+// it beside the standalone kernels (stem `kernel`), for `lnast_llvm_run`.
+struct Result;
+sim::Dut describe_kernels(const Result& gen, std::string_view stem, std::string_view module);
+
 }  // namespace livehd::lnast_llvm

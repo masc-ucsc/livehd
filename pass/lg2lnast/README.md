@@ -109,7 +109,8 @@ Lowering such an array as an `old`-ordering register memory instead reads last c
 registers with `attr_set` clock/reset, memories, `fcall` instances) to native state kernels built with
 `Cgen_llvm`, with no lgraph, color plan or cgen_sim involved. Two front doors:
 
-- `lhd pass lnast-llvm --top T lg:IN --emit-dir sim:OUT` writes the kernels and `kernel.json`;
+- `lhd pass lnast-llvm --top T lg:IN --emit-dir sim:OUT` writes the kernels and their descriptor
+  `kernel.dut.json` (the format `lhd sim` writes, [sim/formats/dut.md](../../sim/formats/dut.md));
   `lnast_llvm_run OUT CYCLES` drives them with a closed-form stimulus.
 - `lhd sim` simulates a Pyrope testbench on them. It is the only flow: there is no `LHD_SIM_LNAST`
   switch and no inou.cgen.sim fallback any more, and a design outside the subset is an error.
@@ -158,7 +159,7 @@ How a design becomes kernels (`lnast_llvm.cpp`):
 
 Acceptance: `//pass/lnast_llvm:lnast_llvm_diff_test` drives the same closed-form stimulus into the
 kernels (`lnast_llvm_run`) and into `lhd sim` (the lg with a Pyrope testbench that `tests/gen_tb.py`
-generates from `kernel.json`, run with `sim.init_zero=true`), and compares the per-cycle `TRACE`
+generates from `kernel.dut.json`, run with `sim.init_zero=true`), and compares the per-cycle `TRACE`
 lines byte for byte. The kernels are also run cut into small kernels (`LHD_SIM_LNAST_CHUNK=1`) and
 with activity gating (`LHD_SIM_LNAST_GATE=1`) against the same reference; with `LHD_EXTERNAL_SIM`,
 a few designs are also checked against Icarus Verilog.

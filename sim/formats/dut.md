@@ -3,7 +3,8 @@
 `lhd sim` prepares each design under test (DUT) once: native kernel objects, and this file to
 describe them. The file names the objects and the order to call their kernels in. It lists every
 input, output, register and memory, and where each one lives in the DUT's state words. The
-testbench emitter, the runtime and the checkpoint importer all take the layout from it.
+testbench emitter, the runtime, the checkpoint importer and `lnast_llvm_run` all take the layout
+from it.
 
 The file is `<stem>.dut.json` in the simulator directory (`<workdir>/sim/`), beside the objects it
 names. `drv.tb.json` ([tb.md](tb.md)) lists the stems its tests use.
@@ -15,8 +16,8 @@ This page is written from the code. When the two disagree, the code is right: fi
 | Role | Code |
 | --- | --- |
 | In memory | `sim::Dut` and `sim::Dut_field` in [`sim/dut/descriptor.hpp`](../dut/descriptor.hpp). |
-| Writer | `write_dut`, with `emit_field` for each field, in [`sim/dut/descriptor.cpp`](../dut/descriptor.cpp). `emit_sim` in [`sim/dut/lnast_sim.cpp`](../dut/lnast_sim.cpp) fills a `Dut` from the kernel emitter's result (`lnast_llvm::Result`) and calls it. |
-| Reader | `read_dut`, with `decode` and `read_field`, in the same file. Callers: `lhd_simrt`'s `main` ([`sim/runtime/lhd_sim_llvm_rt.cpp`](../runtime/lhd_sim_llvm_rt.cpp)) and `compile_cache_restore_sim_artifact` ([`lhd/lhd_compile_cache.cpp`](../../lhd/lhd_compile_cache.cpp)). |
+| Writer | `write_dut`, with `emit_field` for each field, in [`sim/dut/descriptor.cpp`](../dut/descriptor.cpp). `describe_kernels` in [`sim/dut/lnast_sim.cpp`](../dut/lnast_sim.cpp) fills a `Dut` from the kernel emitter's result (`lnast_llvm::Result`). Callers: `emit_sim` (same file) for each DUT of `lhd sim`, and `pass_command` ([`lhd/lhd_kernel_passes.cpp`](../../lhd/lhd_kernel_passes.cpp)) for the standalone kernels (below). |
+| Reader | `read_dut`, with `decode` and `read_field`, in the same file. Callers: `lhd_simrt`'s `main` ([`sim/runtime/lhd_sim_llvm_rt.cpp`](../runtime/lhd_sim_llvm_rt.cpp)), `compile_cache_restore_sim_artifact` ([`lhd/lhd_compile_cache.cpp`](../../lhd/lhd_compile_cache.cpp)) and `lnast_llvm_run`'s `main` ([`pass/lnast_llvm/lnast_llvm_run.cpp`](../../pass/lnast_llvm/lnast_llvm_run.cpp)). |
 | Users of the layout | The testbench emitter: `Test` in [`sim/tb_llvm/elaborated.cpp`](../tb_llvm/elaborated.cpp) and `Module_gen::emit_dut` in [`sim/tb_llvm/sim_tb_module.cpp`](../tb_llvm/sim_tb_module.cpp). The runtime: `power_on`, `put`, `make_catalog`, `undefined_cb` and the VCD writer (`vcd_begin`, `vcd_sample`). |
 | Lean reader | `lhd_ckpt import-lhd` (`readSnapState` in [`pass/lean/tools/sim/lhd_ckpt.lean`](../../pass/lean/tools/sim/lhd_ckpt.lean)) reads `fields` (`name`, `kind`, `bits`, `word`, `entries`) to import a native checkpoint ([ckpt.md](ckpt.md)). |
 | Test | [`sim/dut/descriptor_test.cpp`](../dut/descriptor_test.cpp) |
@@ -194,31 +195,16 @@ An error names the file and the key: `<path>: invalid or missing '<key>' field`.
   inside `words`; `image` is on a memory only, with a non-empty path; `init` holds `0x` hex words,
   and a memory's holds `entries` times `ceil(bits / 64)` of them; each mark is below `gate_bits`.
 
-## `kernel.json`: the standalone kernel layout
+## The standalone kernels: `kernel.dut.json`
 
 `lhd pass lnast-llvm --top T lg:IN --emit-dir sim:OUT` runs the same kernel emitter outside
-`lhd sim`. It writes `OUT/kernel*.llvm.o` and `OUT/kernel.json`. `lnast_llvm_run OUT CYCLES` runs
-them with a closed-form stimulus and prints one `TRACE` line per cycle.
+`lhd sim` (`lnast_llvm::generate`). It writes `OUT/kernel*.llvm.o` and, through `describe_kernels`
+and `write_dut`, `OUT/kernel.dut.json`: this format, with stem `kernel` and `module` the top's
+name. It has no `sim_init` and no `undefined` sites: the standalone run neither carries `initial`
+programs nor instruments undefined values. `lnast_llvm_run OUT CYCLES` reads it with `read_dut` and runs
+the kernels with a closed-form stimulus, printing one `TRACE` line per cycle. The tests in
+`pass/lnast_llvm/tests/` and their testbench generator `gen_tb.py` read it too.
 
-- **Writer:** `Gen::run` in [`pass/lnast_llvm/lnast_llvm.cpp`](../../pass/lnast_llvm/lnast_llvm.cpp),
-  when `Sim_objects::json` is set. Only `lnast_llvm::generate` sets it; `lhd sim`'s `emit_sim` does
-  not. The command is `pass_command` in [`lhd/lhd_kernel_passes.cpp`](../../lhd/lhd_kernel_passes.cpp).
-- **Reader:** `lnast_llvm_run` (`main` and `parse_list` in
-  [`pass/lnast_llvm/lnast_llvm_run.cpp`](../../pass/lnast_llvm/lnast_llvm_run.cpp)). It is a string
-  scanner, not a JSON parser. The tests in `pass/lnast_llvm/tests/` run it.
-- **No schema version,** and no `kind`. It is written with stream output, and names are not
-  escaped.
-- **Keys:** `words`, `gate_word`, `gate_bits`, `commit`, `edge`, `fall`, `fall_commit`, `settle`,
-  `edge_guards` (only when there are guards), `objects`, then `inputs`, `outputs` and `regs`. They
-  mean what the same keys mean in `dut.json`, except that `objects` are the paths as written, not
-  bare file names.
-- **A field** is `name`, `bits`, `sign` (0 or 1) and `word`. It also has `marks`, a string of
-  space-separated bit numbers, when it has marks; and, in `regs`, `init`, the low word of the
-  power-on value in decimal.
-- **What it lacks** next to `dut.json`: `clocks`, `sim_init`, `undefined_any_word`, `undefined`;
-  and per field `kind`, `entries`, `fill`, `image` and the whole initial value. A memory is listed
-  in `regs`, with `bits` its whole footprint and no depth (`Field` in `lnast_llvm.hpp`).
-
-Phase 2 of the `sim/` reorganization plans to replace it: the standalone command would write
-`dut.json` through `write_dut`, and `lnast_llvm_run`'s scanner would be retired (or `kernel.json`
-kept and marked deprecated, if a tool still needs it).
+It replaces `kernel.json`, which `Gen::run` wrote with stream output for `lnast_llvm_run`'s string
+scanner: no version, names not escaped, a memory listed among the registers with its whole
+footprint as `bits` and no depth. Nothing reads `kernel.json` any more, and nothing writes it.

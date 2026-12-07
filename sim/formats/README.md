@@ -17,11 +17,10 @@ disagree, the code is right: fix the doc.
 
 | File | What it holds | Written by | Read by | Version | Doc |
 | --- | --- | --- | --- | --- | --- |
-| `<stem>.dut.json` | One DUT: its objects, kernel schedule, ports, registers, memories and their state words | `write_dut` (`sim/dut/descriptor.cpp`), called by `emit_sim` (`sim/dut/lnast_sim.cpp`) | `read_dut` (`sim/dut/descriptor.cpp`), called by `lhd_simrt` and the compile cache; `lhd_ckpt import-lhd` | `schema_version` 2, `kind` `sim_dut`; `layout_version` 1, the state layout's | [dut.md](dut.md) |
-| `kernel.json` | The same layout, for the standalone `lhd pass lnast-llvm` | `Gen::run` (`pass/lnast_llvm/lnast_llvm.cpp`), through `lnast_llvm::generate` | `lnast_llvm_run` (`pass/lnast_llvm/lnast_llvm_run.cpp`) | none | [dut.md](dut.md#kerneljson-the-standalone-kernel-layout) |
+| `<stem>.dut.json` | One DUT: its objects, kernel schedule, ports, registers, memories and their state words | `write_dut` (`sim/dut/descriptor.cpp`), called by `emit_sim` (`sim/dut/lnast_sim.cpp`), and by the standalone `lhd pass lnast-llvm` as `kernel.dut.json` | `read_dut` (`sim/dut/descriptor.cpp`), called by `lhd_simrt`, the compile cache and `lnast_llvm_run`; `lhd_ckpt import-lhd` | `schema_version` 2, `kind` `sim_dut`; `layout_version` 1, the state layout's | [dut.md](dut.md) |
 | `drv.tb.json` | The testbench: its tests, their parameters, state and frame sizes, DUT instances, and the assert, print, string and unknown-literal tables | `emit_elaborated` (`sim/tb_llvm/elaborated.cpp`) | `lhd_simrt`; `sim::run` (`sim/driver/run.cpp`); `lhd_ckpt import-lhd` | `schema_version` 4 (`prp_tb::kNullableCheckpointSchema`), `kind` `sim_tb` | [tb.md](tb.md) |
 | `drv.tb.o`, `drv.tb.trace.o` | The testbench's native object, and the one a replay runs | `emit_elaborated`, through `emit_object` (`sim/tb_llvm/sim_tb_module.cpp`) | `lhd_simrt`, through OrcJIT | the `Rt` struct in `sim/runtime/tb_abi.hpp` | [tb.md](tb.md) |
-| DUT kernel objects (`*.llvm.o`) | Kernels `void k(uint64_t* state, void**)` over the DUT's state words | `pass/lnast_llvm` (`Cgen_llvm`), called by `emit_sim` | `lhd_simrt`, through OrcJIT; `lnast_llvm_run` (the standalone `kernel*.llvm.o`) | named by `<stem>.dut.json` | [dut.md](dut.md#the-kernel-schedule) |
+| DUT kernel objects (`*.llvm.o`) | Kernels `void k(uint64_t* state, void**)` over the DUT's state words | `pass/lnast_llvm` (`Cgen_llvm`), called by `emit_sim` | `lhd_simrt`, through OrcJIT; `lnast_llvm_run` (the standalone `kernel*.llvm.o`, named by `kernel.dut.json`) | named by `<stem>.dut.json` | [dut.md](dut.md#the-kernel-schedule) |
 | `ckpt/<test>/c<cycle>/` | A checkpoint: `state.bin`, `frame.bin`, `meta.json`, `complete` | `checkpoint_cb`, `write_checkpoint_files` (`sim/runtime/lhd_sim_llvm_rt.cpp`) | `compatible_checkpoints`, `restore_checkpoint` (same file); `lhd_ckpt import-lhd` | `layout_version` 1 in `meta.json`; matched by design identity and sizes | [ckpt.md](ckpt.md) |
 | `sim_tests.json` | Each test's result, from `--result-json` | `lhd_simrt`'s `main` | `sim::run` (`sim/driver/run.cpp`); `replay_run` (`--replay-results`) | none | not yet |
 | VCD | Waveforms from a replay: one scope per DUT instance, dotted field names as nested scopes, the clocks | `vcd_begin`, `vcd_sample` (`sim/runtime/lhd_sim_llvm_rt.cpp`) | waveform viewers | VCD | not yet (Phase 4) |
@@ -74,13 +73,13 @@ The same facts are written down more than once. Each item says where, and which 
    misreads without an error. Since Phase 2, `write_dut` records each memory's storage width,
    packed flag, stride and words and the layout version in `dut.json`; Phase 2 plans that
    `lhd_ckpt` reads them from there.
-2. **Three descriptions of a compiled design's interface.** `<stem>.dut.json` (by state word),
-   `kernel.json` (by state word, written with stream output, no version) and `<top>_io.json` (by certificate
-   ordinal; `lean_export::io_meta_json`, `pass/lean/Exporter/Frontend/design_io_meta.cpp`). Native
-   and Lean checkpoints can only be matched by names and shapes, for flat designs (the Lean
-   [ckpt.md](../../pass/lean/tools/formats/ckpt.md#importing-an-lhd-sim-checkpoint)). Phase 2
-   plans to replace `kernel.json` with `dut.json`; Phase 3, to cross-reference `dut.json` and
-   `_io.json`.
+2. **Two descriptions of a compiled design's interface.** `<stem>.dut.json` (by state word) and
+   `<top>_io.json` (by certificate ordinal; `lean_export::io_meta_json`,
+   `pass/lean/Exporter/Frontend/design_io_meta.cpp`). Native and Lean checkpoints can only be
+   matched by names and shapes, for flat designs (the Lean
+   [ckpt.md](../../pass/lean/tools/formats/ckpt.md#importing-an-lhd-sim-checkpoint)). There were
+   three: Phase 2 replaced the standalone flow's `kernel.json` (by state word, written with stream
+   output, no version) with `dut.json`. Phase 3 plans to cross-reference `dut.json` and `_io.json`.
 3. **Two VCD writers.** Native: `vcd_begin` and `vcd_sample` in
    `sim/runtime/lhd_sim_llvm_rt.cpp` (a scope per instance, nested scopes, every field but memories
    and `__unknown` ones). Lean: `pass/lean/tools/HDLProof/Run/Vcd.lean` (ports only, one `top`
