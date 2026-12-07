@@ -17,15 +17,46 @@ cannot compile.
 
 `drv.tb.json` identifies the testbench and the DUT stems used by its tests.
 Each `<stem>.dut.json` names the DUT's native objects, port widths, state word
-offsets and kernel schedule. `--setup-only` can pass its descriptors directly
-to the emitter. Disk readers use the saved DUT list to locate and validate
-the descriptors.
+offsets and kernel schedule, and records each memory's state layout and the
+version of the rule that computed it (`layout_version`). `--setup-only` can
+pass its descriptors directly to the emitter. Disk readers use the saved DUT
+list to locate and validate the descriptors, and refuse an older schema or an
+unknown layout version by name.
 
-The native state ABI and array layout live in `//core:sim_native_abi`.
-The shared kernel emitter also supports the standalone
-`lhd pass lnast-llvm` command.
+The native state ABI and the array layout rule live in `//core:sim_native_abi`
+(`Native_array_layout`, versioned by `native_layout_version`). Readers take a
+memory's layout from the descriptor, not from their own copy of the rule.
+The shared kernel emitter also supports the standalone `lhd pass lnast-llvm`
+command, which writes the same descriptor (`kernel.dut.json`, through
+`describe_kernels` and `write_dut`); `lnast_llvm_run` reads it.
 
 [`sim/formats`](formats/README.md) lists every simulation file format, native and Lean.
+
+## Native and Lean simulators
+
+`lhd sim` and the Lean simulators (`cert_run`, from the certificate `pass.lean`
+exports) run the same design, and these pieces keep their runs comparable:
+
+- **One name per state element.** `graph/sim_names.hpp` holds the rules
+  `lhd sim` names registers and memories by. `pass/lg2lnast` and the Lean
+  exporter both call them, and `<top>_io.json` records each flop's and memory's
+  `lhd sim` name as `sim`. `lhd_ckpt import-lhd` matches a native checkpoint to
+  the certificate by these names, hierarchical designs included.
+- **One VCD layout and the trace instants.** `cert_run vcd:` writes the layout
+  `lhd sim` writes ([vcd.md](formats/vcd.md)); [trace.md](formats/trace.md)
+  says when each trace record is sampled (Lean's `STEP` lines before the clock
+  edge, native records after it).
+- **A cross-check.** `pass/lean/tools/scripts/sim_compare.py stim` turns an
+  `lhd sim` VCD into `cert_run`'s `stim v1` inputs, and `sim_compare.py diff`
+  reports the first cycle where a native and a Lean run differ. The quick tier's
+  `sim_compare_test` runs one design both ways.
+- **One memory-port numbering.** `graph/memory_ports.hpp` numbers a memory's
+  ports for lg2lnast, `inou/cgen` and the Lean exporter.
+
+Loop unrolling, reduction lowering, hierarchy and some memory-port refusals
+differ between the two flows on purpose, and a read during a write that the
+design leaves undefined may read differently in each: item 5 of the
+[duplication list](formats/README.md#known-duplication) says what and why.
 
 ## Integer widths
 
