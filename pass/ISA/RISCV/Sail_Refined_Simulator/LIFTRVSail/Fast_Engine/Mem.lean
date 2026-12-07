@@ -10,10 +10,10 @@ the start, so the 2 GiB of RAM in Sail's memory map cost nothing until they are 
 Two forms of each access:
 - the fast form (`rd8`, `rd32`, `wr32`, ...) indexes with `USize` and `uget`/`uset`, with no `Nat`;
   a write takes its page out of the array first, so the page is not shared and is changed in place;
-- the proof form, `viewMem`, is `Arch`'s memory (`LIFT.Mem`): the byte at each address below 2^32
-  from its page, and 0 at and above 2^32 (`Arch` never reads or writes there).
+- the proof form, `viewMem`, is `Arch_Model`'s memory (`LIFT.Mem`): the byte at each address below 2^32
+  from its page, and 0 at and above 2^32 (`Arch_Model` never reads or writes there).
 
-The proofs (`Proof/ArchFast.lean`) relate the two.
+The proofs (`Fast_Arch_Proof/ArchFast.lean`) relate the two.
 -/
 import LIFT.Mem
 
@@ -114,7 +114,7 @@ def byteAt (pages : Pages) (a : Nat) : UInt8 :=
     if h2 : a % 4096 < p.size then p[a % 4096] else 0
   else 0
 
-/-- The memory as `Arch` sees it: the pages below 2^32, zero above. -/
+/-- The memory as `Arch_Model` sees it: the pages below 2^32, zero above. -/
 def viewMem (pages : Pages) : LIFT.Mem :=
   fun a => if a < 2 ^ 32 then (byteAt pages a).toBitVec else 0
 

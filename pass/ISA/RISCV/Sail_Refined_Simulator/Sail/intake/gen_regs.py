@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gen_regs.py DEFS_LEAN OUT_LEAN: write the oracle's initial register map (LIFTRVSail/Oracle/Regs.lean).
+"""gen_regs.py DEFS_LEAN OUT_LEAN: write the oracle's initial register map (LIFTRVSail/Sail_Oracle/Regs.lean).
 
 Sail's Lean state keeps registers in a dependent hash map; a register never inserted cannot be
 read. The C emulator starts every register at zero, so the map holds `default` for each register
@@ -20,13 +20,13 @@ out = [
     "",
     "open PreSail Sail LeanRV32IMC.Functions",
     "",
-    "namespace LIFTRVSail.Oracle",
+    "namespace LIFTRVSail.Sail_Oracle",
     "",
     f"/-- The {len(regs)} registers, each `default` (the C emulator starts them at zero). -/",
     "def initRegs : Std.ExtDHashMap Register RegisterType :=",
     "  (∅ : Std.ExtDHashMap Register RegisterType)",
 ]
 out += [f"  |>.insert Register.{r} (default : RegisterType Register.{r})" for r in regs]
-out += ["", "end LIFTRVSail.Oracle", ""]
+out += ["", "end LIFTRVSail.Sail_Oracle", ""]
 open(sys.argv[2], "w").write("\n".join(out))
 print(len(regs), "registers")

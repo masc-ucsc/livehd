@@ -6,10 +6,10 @@ generated model `LeanRV32IMC` (Sail/model), which only lake builds. Each line fa
 any axiom beyond `propext`, `Classical.choice` and `Quot.sound` (`Projection/AxiomGate`): the
 decoder, the instruction semantics, one step, Sail's top-level loop and its fuel loop
 `loop.while_0` (Sail's `while`, emitted total by the backend patch 0002), the oracle's entry, and
-its start (`Oracle/Start.lean`: the start memory, the start state, the start sequence).
+its start (`Sail_Oracle/Start.lean`: the start memory, the start state, the start sequence).
 -/
 import LeanRV32IMC
-import LIFTRVSail.Oracle.Main
+import LIFTRVSail.Sail_Oracle.Main
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LeanRV32IMC.Functions.encdec_backwards
@@ -18,7 +18,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LeanRV32IMC.Functions.try_step
 #audit_axioms LeanRV32IMC.Functions.loop
 #audit_axioms LeanRV32IMC.Functions.loop.while_0
-#audit_axioms LIFTRVSail.Oracle.run
-#audit_axioms LIFTRVSail.Oracle.initMem
-#audit_axioms LIFTRVSail.Oracle.startState
-#audit_axioms LIFTRVSail.Oracle.startSeq
+#audit_axioms LIFTRVSail.Sail_Oracle.run
+#audit_axioms LIFTRVSail.Sail_Oracle.initMem
+#audit_axioms LIFTRVSail.Sail_Oracle.startState
+#audit_axioms LIFTRVSail.Sail_Oracle.startSeq

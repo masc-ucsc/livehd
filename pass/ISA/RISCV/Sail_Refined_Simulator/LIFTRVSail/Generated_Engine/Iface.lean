@@ -75,7 +75,7 @@ def rvForm : Ty → FForm
   | _ => fun _ _ => none
 
 /-- `Fast_Engine`'s state as the compiler's target. -/
-@[inline] def fastIface : FIface isemSig Arch.ExceptionType M CS where
+@[inline] def fastIface : FIface isemSig Arch_Model.ExceptionType M CS where
   pc m _ := (m.pc : UInt32)
   npc _ s := (s.npc : UInt32)
   setPc _ s v := { s with npc := (v : UInt32) }

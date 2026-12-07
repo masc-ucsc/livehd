@@ -5,59 +5,59 @@
 Every theorem of the route gets an `#audit_axioms` line here (only `propext`, `Classical.choice`,
 `Quot.sound`). A root of `.build-proj.sh`; nothing imports it.
 
-It also imports `Arch` (`LIFTRVSail/Arch/*.lean`), the simulator `Fast_Engine` (`LIFTRVSail/Fast_Engine/*.lean`)
-and the proof that `Fast_Engine` refines `Arch` (`LIFTRVSail/Proof/*.lean`), so `.build-proj.sh` builds
-them, and gates their entry points: `Arch`'s step, its driver step with the clock, its decoder and
+It also imports `Arch_Model` (`LIFTRVSail/Arch_Model/*.lean`), the simulator `Fast_Engine` (`LIFTRVSail/Fast_Engine/*.lean`)
+and the proof that `Fast_Engine` refines `Arch_Model` (`LIFTRVSail/Fast_Arch_Proof/*.lean`), so `.build-proj.sh` builds
+them, and gates their entry points: `Arch_Model`'s step, its driver step with the clock, its decoder and
 its reset state, and `Fast_Engine`'s step, run loop and start state rest on no axiom outside the three (no
 `sorry`, no native evaluation).
 -/
-import LIFTRVSail.Profile
-import LIFTRVSail.Arch.Step
+import LIFTRVSail.ISA_Profile
+import LIFTRVSail.Arch_Model.Step
 import LIFTRVSail.Fast_Engine.Step
 import LIFTRVSail.Fast_Engine.Lockstep
-import LIFTRVSail.Proof.ArchFast
-import LIFTRVSail.Proof.Loader
+import LIFTRVSail.Fast_Arch_Proof.ArchFast
+import LIFTRVSail.Fast_Arch_Proof.Loader
 import LIFTRVSail.Engine
 import LIFTRVSail.EngineSound
 import LIFTRVSail.ISemTerms
-import LIFTRVSail.ISemTermsC
+import LIFTRVSail.ISemTerms_Compressed
 import LIFTRVSail.EngineLockstep
 import LIFTRVSail.Generated_Engine.IfaceSound
 import LIFTRVSail.Generated_Engine.Funs
 import LIFTRVSail.Generated_Engine.Sound
-import LIFTRVSail.RTL
+import LIFTRVSail.RTL_Link
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFTRVSail.rv32i_eq
-#audit_axioms LIFTRVSail.Arch.try_step
-#audit_axioms LIFTRVSail.Arch.driverStep
-#audit_axioms LIFTRVSail.Arch.tick_clock
-#audit_axioms LIFTRVSail.Arch.ext_decode
-#audit_axioms LIFTRVSail.Arch.init
+#audit_axioms LIFTRVSail.Arch_Model.try_step
+#audit_axioms LIFTRVSail.Arch_Model.driverStep
+#audit_axioms LIFTRVSail.Arch_Model.tick_clock
+#audit_axioms LIFTRVSail.Arch_Model.ext_decode
+#audit_axioms LIFTRVSail.Arch_Model.init
 #audit_axioms LIFTRVSail.Fast_Engine.step
 #audit_axioms LIFTRVSail.Fast_Engine.runN
 #audit_axioms LIFTRVSail.Fast_Engine.loop
 #audit_axioms LIFTRVSail.Fast_Engine.init
 #audit_axioms LIFTRVSail.FastLockstep.stepK_map
--- `Fast_Engine` refines `Arch` (milestone M2.3, `Proof/ArchFast.lean`)
+-- `Fast_Engine` refines `Arch_Model` (milestone M2.3, `Fast_Arch_Proof/ArchFast.lean`)
 #audit_axioms LIFTRVSail.Fast_Engine.step_view
 #audit_axioms LIFTRVSail.Fast_Engine.runN_view
 #audit_axioms LIFTRVSail.Fast_Engine.loop_eq_runN
 #audit_axioms LIFTRVSail.Fast_Engine.run_init
 #audit_axioms LIFTRVSail.Fast_Engine.init_inv
 #audit_axioms LIFTRVSail.Fast_Engine.view_init
-#audit_axioms LIFTRVSail.Proof.stepF_spec
-#audit_axioms LIFTRVSail.Proof.slowF_spec
-#audit_axioms LIFTRVSail.Proof.driverStep_frame
-#audit_axioms LIFTRVSail.Proof.view_ofArch
-#audit_axioms LIFTRVSail.Proof.decode_spec
--- the loader (`Proof/Loader.lean`): `pagesOf` builds well-formed pages whose view is the image's memory
-#audit_axioms LIFTRVSail.Proof.imageMem
-#audit_axioms LIFTRVSail.Proof.writeBytesFrom_eq
-#audit_axioms LIFTRVSail.Proof.memWrites_range
-#audit_axioms LIFTRVSail.Proof.segsWrite_apply
-#audit_axioms LIFTRVSail.Proof.pagesOf_ok
-#audit_axioms LIFTRVSail.Proof.viewMem_pagesOf
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.stepF_spec
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.slowF_spec
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.driverStep_frame
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.view_ofArch
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.decode_spec
+-- the loader (`Fast_Arch_Proof/Loader.lean`): `pagesOf` builds well-formed pages whose view is the image's memory
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.imageMem
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.writeBytesFrom_eq
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.memWrites_range
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.segsWrite_apply
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.pagesOf_ok
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.viewMem_pagesOf
 #audit_axioms LIFTRVSail.Fast_Engine.load_inv
 #audit_axioms LIFTRVSail.Fast_Engine.view_load
 #audit_axioms LIFTRVSail.Fast_Engine.run_load
@@ -79,8 +79,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.selectEngine_run
 #audit_axioms LIFTRVSail.fastEngine
 #audit_axioms LIFTRVSail.archEngine
--- milestone G1, `ISem` (`ISemIface.lean`, `ISemTerms.lean`): `Arch`'s helpers as `ISem` operators; each
--- instruction kind's term equals `Arch.execute` (made and proved by `isem_table`); the dispatch `semOf`
+-- milestone G1, `ISem` (`ISemIface.lean`, `ISemTerms.lean`): `Arch_Model`'s helpers as `ISem` operators; each
+-- instruction kind's term equals `Arch_Model.execute` (made and proved by `isem_table`); the dispatch `semOf`
 #audit_axioms LIFTRVSail.ISem.translateAddr_eq
 #audit_axioms LIFTRVSail.ISem.access_eq
 #audit_axioms LIFTRVSail.ISem.bool_to_bits_eq
@@ -222,7 +222,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Generated_Engine.gen_REM.eq
 #audit_axioms LIFTRVSail.Generated_Engine.gen_REMU.eq
 -- milestone G3: the engine `generated` (`Generated_Engine/Step.lean`, `Generated_Engine/Sound.lean`, `EngineSound.lean`): every arm of its step
--- from the compiler's theorem and `semOf.sound`, its step as `Arch`'s driver step on the view, its loops,
+-- from the compiler's theorem and `semOf.sound`, its step as `Arch_Model`'s driver step on the view, its loops,
 -- and its contract
 #audit_axioms LIFTRVSail.Generated_Engine.genFin_spec
 #audit_axioms LIFTRVSail.Generated_Engine.genK_spec
@@ -258,26 +258,26 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.generatedEngine_sound
 #audit_axioms LIFTRVSail.generatedEngine_run_view
 #audit_axioms LIFTRVSail.generatedEngine_load_inv
--- the RTL link for `lift_run`'s engines (`RTL.lean`, milestone M3a)
+-- the RTL link for `lift_run`'s engines (`RTL_Link.lean`, milestone M3a)
 #audit_axioms LIFTRVSail.lift_rtl_streams
--- milestone M4, C: `Arch` decodes and executes the compressed instructions (`Arch/Decode.lean`,
--- `Arch/Exec.lean`): each compressed instruction executes as its base instruction (`expandC`); every
--- parcel decodes to a compressed instruction, never to `C_UNSUPPORTED`, so `Arch`'s step never stops; the
--- frame of a step with a compressed store (`Proof/Frame.lean`)
-#audit_axioms LIFTRVSail.Arch.ext_decode_compressed
-#audit_axioms LIFTRVSail.Arch.execute_expandC
-#audit_axioms LIFTRVSail.Proof.isC_expandC
-#audit_axioms LIFTRVSail.Proof.execute_mem_base
-#audit_axioms LIFTRVSail.Proof.execute_mem
-#audit_axioms LIFTRVSail.Proof.isC_ext_decode_compressed
-#audit_axioms LIFTRVSail.Proof.expandC_ext_decode
-#audit_axioms LIFTRVSail.Proof.ext_decode_compressed_ne_store
-#audit_axioms LIFTRVSail.Proof.ext_decode_compressed_ne_unsupported
-#audit_axioms LIFTRVSail.Proof.run_hart_active_mem
-#audit_axioms LIFTRVSail.Proof.run_hart_active_ne_unsupported
-#audit_axioms LIFTRVSail.Proof.try_step_ne_unsupported
-#audit_axioms LIFTRVSail.Proof.driverStep_isSome
--- milestone M4, C: G1 for the compressed instructions (`ISemTermsC.lean`): each one's term is its base
+-- milestone M4, C: `Arch_Model` decodes and executes the compressed instructions (`Arch_Model/Decode.lean`,
+-- `Arch_Model/Exec.lean`): each compressed instruction executes as its base instruction (`expandC`); every
+-- parcel decodes to a compressed instruction, never to `C_UNSUPPORTED`, so `Arch_Model`'s step never stops; the
+-- frame of a step with a compressed store (`Fast_Arch_Proof/Frame.lean`)
+#audit_axioms LIFTRVSail.Arch_Model.ext_decode_compressed
+#audit_axioms LIFTRVSail.Arch_Model.execute_expandC
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.isC_expandC
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.execute_mem_base
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.execute_mem
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.isC_ext_decode_compressed
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.expandC_ext_decode
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.ext_decode_compressed_ne_store
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.ext_decode_compressed_ne_unsupported
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.run_hart_active_mem
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.run_hart_active_ne_unsupported
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.try_step_ne_unsupported
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.driverStep_isSome
+-- milestone M4, C: G1 for the compressed instructions (`ISemTerms_Compressed.lean`): each one's term is its base
 -- instruction's row (`expandC`); no new row, no new term
 #audit_axioms LIFTRVSail.ISem.semOf_expandC_isSome
 #audit_axioms LIFTRVSail.ISem.execute_C_eq_isem

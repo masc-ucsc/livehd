@@ -5,7 +5,7 @@
 An ISA has several simulators: a reference model written for proofs, a fast interpreter, later a
 decode cache, basic blocks, generated code. Each is an engine, `IsaEngine Ref σ`:
 - `σ` is the engine's own state (a fast interpreter keeps machine words and pages);
-- `Ref` is the ISA's reference state, the one the proofs speak about (RISC-V route 1: `Arch`'s
+- `Ref` is the ISA's reference state, the one the proofs speak about (RISC-V route 1: `Arch_Model`'s
   machine and the driver's tick count).
 
 A driver (`lift_run`), a lockstep harness and the proofs use only these fields:
@@ -36,7 +36,7 @@ with the contract, loaded from the same image, run to the same reference state.
 
 What follows from the contract is proved once, here or per ISA, not per engine. For RISC-V route
 1, every engine with the contract equals Sail's model on ClassI runs
-(`LIFTRVSail.Bridge.engine_eq_sail_on_classI`).
+(`LIFTRVSail.Sail_Bridge.engine_eq_sail_on_classI`).
 
 `select engines name` picks an engine by its name. An engine's state type is part of the engine,
 so `AnyEngine` lives in `Type 1`; a driver matches on `select`'s result and passes the engine to a

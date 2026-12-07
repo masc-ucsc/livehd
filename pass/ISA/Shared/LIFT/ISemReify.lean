@@ -3,7 +3,7 @@
 # LIFT: the reifier, from a reference model's instruction to an `ISem` term and its proof
 
 `isem_reify cfg name := fun (f₁ : BitVec w₁) … (s : σ) => body` reads one instruction of an ISA's
-reference model (`body`, for example RISC-V's `Arch.execute s (.ITYPE imm rs1 rd .ADDI)`) and adds
+reference model (`body`, for example RISC-V's `Arch_Model.execute s (.ITYPE imm rs1 rd .ADDI)`) and adds
 two declarations:
 - `name : Stmt S C Γ`, the instruction's `ISem` term, where `Γ` lists the fields' sorts;
 - `name.eq : ∀ f₁ … s, body = run name (Env.cons f₁ … Env.nil) s`, proved in the kernel.

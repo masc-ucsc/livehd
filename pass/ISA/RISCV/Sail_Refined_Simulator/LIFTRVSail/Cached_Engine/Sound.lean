@@ -20,7 +20,7 @@ its pc, with `misa.M` from `k`: for every 4-aligned `pc`, `cget c pc` is `.slow`
   `CacheOK` (`cacheOK_empty`).
 
 **The run:** `loopC_eq`, by induction on the fuel, with `Fast_Engine`'s invariant kept by `stepF_spec`;
-then `run_eq`: **`Cached_Engine.run m n = Fast_Engine.run m n` for every state with `Proof.Inv`**, and
+then `run_eq`: **`Cached_Engine.run m n = Fast_Engine.run m n` for every state with `Fast_Arch_Proof.Inv`**, and
 `runStats_run` (the counting run is the run). So `cached` has `fast`'s contract
 (`EngineSound.lean`: `cachedEngine_sound`).
 
@@ -29,13 +29,13 @@ then `run_eq`: **`Cached_Engine.run m n = Fast_Engine.run m n` for every state w
 that can change it. That is why `loopC` tests `done` only after a slow step.
 -/
 import LIFTRVSail.Cached_Engine.Step
-import LIFTRVSail.Proof.FastPath
-import LIFTRVSail.Proof.Bytes
-import LIFTRVSail.Proof.Store
+import LIFTRVSail.Fast_Arch_Proof.FastPath
+import LIFTRVSail.Fast_Arch_Proof.Bytes
+import LIFTRVSail.Fast_Arch_Proof.Store
 
 namespace LIFTRVSail.Cached_Engine
 
-open LIFT LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Proof
+open LIFT LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Fast_Arch_Proof
 
 /-! ## `Fast_Engine.stepF`'s arms on a decoded instruction -/
 

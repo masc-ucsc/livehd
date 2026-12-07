@@ -20,7 +20,7 @@ per-step counter update and no per-step fuel test.
 - **One interrupt test per run of blocks**, by a budget of steps (`irqBudget`): when interrupts are
   off in Machine mode, or no enabled interrupt is pending and the timer's is masked (MTIE off), no
   interrupt can become takeable on the fast path (a fast step changes only `mip.MTI`, `Fast_Engine.fin`);
-  with MTIE on, the run stops before `mtime` can reach `mtimecmp` (`Arch`'s `tick_clock` every
+  with MTIE on, the run stops before `mtime` can reach `mtimecmp` (`Arch_Model`'s `tick_clock` every
   second step, `clint_dispatch`: `mip.MTI := mtimecmp ≤ mtime`).
 - **Fuel** is a `UInt64` budget counted down per instruction, at most the run's fuel less one.
 - **The counters** (`minstret`, `mcycle`, `mtime`, `mip.MTI`, `minc`, the clock's parity) are updated
@@ -30,7 +30,7 @@ per-step counter update and no per-step fuel test.
   word with no entry changes no entry. A slow step drops the whole cache.
 
 After each run of blocks, the loop `loopB` takes one step of `cached` (`Cached_Engine.stepC`) exactly as
-`Cached_Engine.loopC` does: a miss fills the cache, a slow step runs `Arch`'s step and drops the cache, and
+`Cached_Engine.loopC` does: a miss fills the cache, a slow step runs `Arch_Model`'s step and drops the cache, and
 HTIF's `done` is tested only after a slow step. The proof that `run` is `Cached_Engine.run`, so `Fast_Engine.run`:
 `Block_Engine/Sound.lean`.
 -/
@@ -51,7 +51,7 @@ structure Ctr where
   minc     : Bool
   cnt      : Bool
 
-/-- `mip` after a clock tick to `mtime`: `mip.MTI := mtimecmp ≤ mtime` (`Fast_Engine.fin`, `Arch`'s
+/-- `mip` after a clock tick to `mtime`: `mip.MTI := mtimecmp ≤ mtime` (`Fast_Engine.fin`, `Arch_Model`'s
 `clint_dispatch`). -/
 @[inline] def mipT (k : K) (mip : UInt32) (mtime : UInt64) : UInt32 :=
   if k.mtimecmp ≤ mtime then mip ||| 0x80 else mip &&& 0xFFFFFF7F

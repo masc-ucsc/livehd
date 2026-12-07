@@ -1,23 +1,23 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# `Fast_Engine` against `Arch`, step by step
+# `Fast_Engine` against `Arch_Model`, step by step
 
 The harness of `fast_lockstep` (`tests/fast_lockstep.lean`): route 1's lockstep harness
 (`EngineLockstep.lean`, written once over the engine interface) on the engines `fast` and `arch`
-(`Engine.lean`). It runs `Fast_Engine` and `Arch` side by side on one program, as `lift_lockstep` runs
-`Arch` and Sail (`Oracle/Lockstep.lean`), with no Sail.
+(`Engine.lean`). It runs `Fast_Engine` and `Arch_Model` side by side on one program, as `lift_lockstep` runs
+`Arch_Model` and Sail (`Sail_Oracle/Lockstep.lean`), with no Sail.
 
-Start: each engine's `load` (`Fast_Engine.load`: the program's pages, `Fast_Engine.init`; `arch`: `Arch.init` on
-pages of its own). Steps: `Fast_Engine.run` and `Arch.driverStep` (which includes the clock), one at a
+Start: each engine's `load` (`Fast_Engine.load`: the program's pages, `Fast_Engine.init`; `arch`: `Arch_Model.init` on
+pages of its own). Steps: `Fast_Engine.run` and `Arch_Model.driverStep` (which includes the clock), one at a
 time. It stops when HTIF says done, at `max` steps, or at the first difference.
 
-Compared after every step (and after the start), `view` of `Fast_Engine`'s state against `Arch`'s:
-- pc and nextPC, the 32 stored registers (x0 included: `Arch` keeps it, `Fast_Engine` keeps it in entry
+Compared after every step (and after the start), `view` of `Fast_Engine`'s state against `Arch_Model`'s:
+- pc and nextPC, the 32 stored registers (x0 included: `Arch_Model` keeps it, `Fast_Engine` keeps it in entry
   32), the privilege;
 - every CSR, `minstret_increment`, the HTIF state, and the driver's tick count;
 - the bytes the step can write (the bytes of the instruction's store, `Fast_Engine.footprint`).
 At the end, every byte of every store, and every byte of the image and of the first 64 KiB of RAM
-that `Fast_Engine` changed from its start value (reading `Arch`'s memory, a chain of closures, at every
+that `Fast_Engine` changed from its start value (reading `Arch_Model`'s memory, a chain of closures, at every
 address would dominate the run; a store `Fast_Engine` missed is caught at its step).
 
 A run also counts the steps `Fast_Engine` took on its fast path (the `fast` engine's first counter).
@@ -52,7 +52,7 @@ structure Outcome where
   steps    : Nat := 0
   fast     : Nat := 0
 
-/-- `Fast_Engine` and `Arch` in lockstep on an image, with HTIF at `tohost` when given, for at most
+/-- `Fast_Engine` and `Arch_Model` in lockstep on an image, with HTIF at `tohost` when given, for at most
 `maxSteps` steps (`EngineLockstep.runImage` on `fast` and `arch`). `perturb` changes `Fast_Engine`'s
 state after the given step (the harness's control). -/
 def runImage (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (maxSteps : Nat)

@@ -12,15 +12,15 @@ This folder holds the design and, later, the generator's scripts.
 
 Route 1 for RISC-V has three layers (`../RISCV/Sail_Refined_Simulator/README.md`):
 1. Sail's model, the reference;
-2. `Arch`, a plain model over `BitVec`, proved equal to Sail per instruction (M2.4);
-3. `Fast_Engine`, the simulator over machine words, proved equal to `Arch` (M2.3).
+2. `Arch_Model`, a plain model over `BitVec`, proved equal to Sail per instruction (M2.4);
+3. `Fast_Engine`, the simulator over machine words, proved equal to `Arch_Model` (M2.3).
 
 Each layer was written by hand, and each proof was written instruction by instruction. The plan
 (milestones G1 to G5) makes the flow a compiler, as LiveHD does for RTL: an IR, its meaning, and
 passes proved once for all terms. Sail models exist for RISC-V, Arm (from Arm's ASL), CHERI, MIPS
 and others, so a generator would give each of them a proved simulator.
 
-## G1 (done): `ISem`, and `Arch`'s instructions read into it
+## G1 (done): `ISem`, and `Arch_Model`'s instructions read into it
 
 ### The IR (`../Shared/LIFT/ISem.lean`)
 
@@ -74,7 +74,7 @@ constructors.
   WFI, FENCE.I, FENCE.TSO, the reserved fences, ILLEGAL). They build, with their proofs, the table,
   `semOf` and its proof, in about 12 s.
 - Each theorem holds for every machine and every field value, with no assumption. The terms keep
-  every case `Arch` has: a jump to a target with bit 1 set while `misa.C` is off traps; loads and
+  every case `Arch_Model` has: a jump to a target with bit 1 set while `misa.C` is off traps; loads and
   stores check alignment, then go through the platform (RAM, ROM, CLINT, HTIF, or an access fault)
   behind the interface; division by zero.
 - Term sizes (nodes): 1 for FENCE, 7 to 14 for the operations (14: DIV and DIVU), 24 to 33 for
@@ -85,22 +85,22 @@ constructors.
     compares on `toInt`/`toNat`; an alignment test `x.toNat % n == 0`; Sail's arithmetic shift
     (sign extension, then extract); the low product and the three high products taken on `Int`;
     `-1` as all ones;
-  - about `Arch`'s helpers (`LIFTRVSail/ISemIface.lean`, 8 lemmas): Bare translation, `access`,
+  - about `Arch_Model`'s helpers (`LIFTRVSail/ISemIface.lean`, 8 lemmas): Bare translation, `access`,
     `bool_to_bits`, `shift_right_arith`, and the four quotient and remainder formulas of Sail
     RISC-V's DIV, DIVU, REM, REMU (on `Int`, with Sail's division by zero and its clamp).
 - The compressed instructions (M4: C) add no row: each one's `execute` is its base instruction's
-  (`Arch.expandC`, the call in its `execute_C_*`), so its term is that row's (`execute_C_eq_isem`,
-  `RISCV/Sail_Refined_Simulator/LIFTRVSail/ISemTermsC.lean`), and Sail's `execute` on it is Sail's on the
-  base instruction (`sail_execute_C_isem`, `Bridge/ExecCmp.lean`). Not covered (`semOf` gives `none`):
+  (`Arch_Model.expandC`, the call in its `execute_C_*`), so its term is that row's (`execute_C_eq_isem`,
+  `RISCV/Sail_Refined_Simulator/LIFTRVSail/ISemTerms_Compressed.lean`), and Sail's `execute` on it is Sail's on the
+  base instruction (`sail_execute_C_isem`, `Sail_Bridge/ExecCmp.lean`). Not covered (`semOf` gives `none`):
   `C_UNSUPPORTED` (decoded by nothing since M4's C slice) and LWU.
 
 ## G2 (done): the bridge to Sail through `ISem`
 
-M2.4 proved `Arch` equal to Sail's model with one lemma per instruction family (`Bridge/Exec*.lean`,
+M2.4 proved `Arch_Model` equal to Sail's model with one lemma per instruction family (`Sail_Bridge/Exec*.lean`,
 about 290 lines, plus the shared `Rel` and memory lemmas). G2 proves it through the `ISem` terms, in
 two parts that compose with G1. The code is `../Shared/LIFT/ISemSim.lean` and
 `../Shared/LIFT/ISemBridge.lean` (ISA-independent), and for RISC-V
-`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Bridge/ISemSail*.lean` (lake: they import the Sail model).
+`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Sail_Bridge/ISemSail*.lean` (lake: they import the Sail model).
 
 ### Once, for every term: the simulation (`LIFT/ISemSim.lean`)
 
@@ -127,14 +127,14 @@ two parts that compose with G1. The code is `../Shared/LIFT/ISemSim.lean` and
   to unfold in the hypotheses (the instruction's side condition) and lemmas to apply to them
   (each primitive action's value and state under the relation); their instances become rewrite
   rules.
-- RISC-V (`Bridge/ISemSailReify.lean`, `sailBridge`): `Arch`'s simp set (so both sides end in G1's
+- RISC-V (`Sail_Bridge/ISemSailReify.lean`, `sailBridge`): `Arch_Model`'s simp set (so both sides end in G1's
   normal form), Sail's instructions and spellings, the monad by rewriting (`sail_bind_apply`: a
   `bind` applied to a state is a `match` on the first result; `bind` is never unfolded in the
   proof, so the kernel checks rewrites and computes no hash-map operation), and Sail's actions
   under `Rel` and `ExecSide` (`rX_bits`, the pc reads, `jump_to`, `update_elp_state`,
   `is_fiom_active`, `vmem_read`/`vmem_write` on a `MemOK` access, `sailIface`'s reads).
 - The rows are G1's: `sail_semOf_sound` splits `semOf` into its 46 cases and runs the tactic on
-  each (`Bridge/ISemSailTerms.lean`). Every case closes; about 8 s for the 46 and the control. The
+  each (`Sail_Bridge/ISemSailTerms.lean`). Every case closes; about 8 s for the 46 and the control. The
   program is not trusted: the kernel checks each case, and `#isem_bridge_refuses` (the control,
   built with the proofs) fails the build if the tactic proves Sail's ADD against SUB's term or LW
   against LH's.
@@ -145,7 +145,7 @@ two parts that compose with G1. The code is `../Shared/LIFT/ISemSim.lean` and
 
 ### The composition
 
-`exec_isem`: `Arch.execute = archRun term` (G1, `execute_eq_isem`), `archRun term ~ sailRun term`
+`exec_isem`: `Arch_Model.execute = archRun term` (G1, `execute_eq_isem`), `archRun term ~ sailRun term`
 (`sail_sim_run`), `sailRun term = Sail's execute` (`sail_semOf_sound`). It gives M2.4's `ExecRel`
 for every instruction in the table, under `Rel` and M2.4's `ExecSide`:
 - **new:** the 8 kinds of M (`exec_M`), with no side condition;
@@ -153,7 +153,7 @@ for every instruction in the table, under `Rel` and M2.4's `ExecSide`:
   decoded). M2.4's lemmas and `exec_classI` are unchanged.
 
 Since M4's first slice the table's instructions are in the step and run theorems too, M included
-(`Bridge/ClassIM.lean`: `StepIM`, `ClassIMRun`, `try_step_eq_classIM` to
+(`Sail_Bridge/ClassIM.lean`: `StepIM`, `ClassIMRun`, `try_step_eq_classIM` to
 `lift_eq_sail_from_image_classIM`). Those theorems are proved once for any steps with `StepSound`
 (each step retires, has its execute lemma and an even `nextPC`, and leaves HTIF alone); ClassI and
 ClassI with M are its instances.
@@ -162,28 +162,28 @@ Since M4's device accesses the same route covers the loads and stores that succe
 HTIF (`DevOK`: LW, SW at a device register): the simulation with a wider memory predicate (`accOK`,
 `MemOK` or `DevOK`; its memory fields proved on the device paths from `Rel`, `sailSimAcc`) and the
 per-kind theorem for the loads and stores at a device, made by the same bridge tactic with the device
-lemmas (`sail_semOf_sound_dev`, `Bridge/ISemSailDev.lean`). The run theorems are proved once for steps
+lemmas (`sail_semOf_sound_dev`, `Sail_Bridge/ISemSailDev.lean`). The run theorems are proved once for steps
 that may write HTIF (`StepRun`: HTIF still running after each step; `StepSound`'s forms are its
 instances), and once more for the last step, which sets HTIF's `done`: from a program image, `lift_run`
-and Sail's own `loop` end together with the same exit code (`Bridge/ClassIMD.lean`,
+and Sail's own `loop` end together with the same exit code (`Sail_Bridge/ClassIMD.lean`,
 `lift_eq_sail_to_end_from_image_classIMD`).
 
 Since M4's traps the route covers the loads and stores that trap too: misaligned (`MisOK`; the terms
 test the alignment and trap before the access, so the simulation needs nothing for them) and faulting
 (`FaultOK`; the simulation's memory predicate `accOKT` adds them, both interfaces giving the same
 fault), with the per-kind theorems made by the same bridge tactic (`sail_semOf_sound_mis`,
-`sail_semOf_sound_fault`, `Bridge/ISemSailTrap.lean`). Sail's trap entry is proved equal to `Arch`'s
-once (`Rel.handle_exception`, `Bridge/Trap.lean`), and the run theorems are proved once for any steps
-`Arch` and Sail agree on, retiring or trapping (`StepAgree`, `StepRunAny`; the `StepRun` forms are its
+`sail_semOf_sound_fault`, `Sail_Bridge/ISemSailTrap.lean`). Sail's trap entry is proved equal to `Arch_Model`'s
+once (`Rel.handle_exception`, `Sail_Bridge/Trap.lean`), and the run theorems are proved once for any steps
+`Arch_Model` and Sail agree on, retiring or trapping (`StepAgree`, `StepRunAny`; the `StepRun` forms are its
 instances): runs whose steps may trap go from a program image to the program's end with Sail
-(`Bridge/ClassIMT.lean`, `lift_eq_sail_to_end_from_image_classIMT`).
+(`Sail_Bridge/ClassIMT.lean`, `lift_eq_sail_to_end_from_image_classIMT`).
 
 Since M4's CSR and system instructions the table's 16 new kinds are in the step and run theorems too:
 G1 gives each kind's result as its term's outcome (`exec_result_isem`: retire, illegal, a trap with or
-without a value, wait), and each result is a step `Arch` and Sail take alike (`StepAgree`): the new ones
+without a value, wait), and each result is a step `Arch_Model` and Sail take alike (`StepAgree`): the new ones
 are an illegal instruction (`StepIllegal`), ECALL's `Trap` (`StepCtl`) and WFI's wait (`StepWait`), with
 no change to the run. Runs of ClassS steps go from a program image to the program's end with Sail
-(`Bridge/ClassS.lean`, `lift_eq_sail_to_end_from_image_classS`).
+(`Sail_Bridge/ClassS.lean`, `lift_eq_sail_to_end_from_image_classS`).
 
 ### What is left
 
@@ -193,12 +193,12 @@ no change to the run. Runs of ClassS steps go from a program image to the progra
   through its base instruction's row (no new row). Since M4's interrupts and fetch faults a pending interrupt is a step of
   its own (`handle_interrupt`, not an instruction's `execute`) that enters the run theorems through
   `StepAgree`, with no change to the run, and so is a fetch that fails (route README;
-  `Bridge/ClassSI.lean`).
+  `Sail_Bridge/ClassSI.lean`).
 
 ## G3 (done): the verified compiler `ISem` → fast code, and the engine `generated`
 
 Today `Fast_Engine`'s fast path is written by hand and proved per instruction class (M2.3:
-`Proof/{Rtype,Itype,Branch,Load,Store,MulDiv}.lean`). With `ISem`:
+`Fast_Arch_Proof/{Rtype,Itype,Branch,Load,Store,MulDiv}.lean`). With `ISem`:
 
 - **The compiler** maps each node to machine-word code: a 32-bit `add` to `UInt32` addition, `slt`
   to an `Int32` compare, `mulhss` to an `Int64` product shifted, `udiv` to `UInt32` division,
@@ -227,7 +227,7 @@ Today `Fast_Engine`'s fast path is written by hand and proved per instruction cl
   theorem, once for every term (`compileRun_sound`): when the code returns an outcome and a state, the
   term run on the view gives the same. The shape is the code's: a load or store the target declines
   makes the code return `none`, and the caller runs the step another way. RISC-V's target on `Fast_Engine`'s
-  state, proved against `Arch`: `../RISCV/Sail_Refined_Simulator/LIFTRVSail/Generated_Engine/IfaceSound.lean`
+  state, proved against `Arch_Model`: `../RISCV/Sail_Refined_Simulator/LIFTRVSail/Generated_Engine/IfaceSound.lean`
   (`fastIface_sound`, `compileRun_arch`).
 - **The specializer** (`../Shared/LIFT/ISemGen.lean`): `isem_gen F forms P unfolding <helpers> for
   <terms>` partially evaluates `compileRunK F ρ fm sem_NAME (REnv.cons f0 …) c s k kf` (`fm`: the
@@ -298,26 +298,26 @@ Today `Fast_Engine`'s fast path is written by hand and proved per instruction cl
   - DIV and DIVU are an `ite` on a zero test around `sdiv`/`udiv`, M2.2's `div32` shape;
   - jumps read `misa.C` through `csr 0x301`: a profile with C fixed folds it away (G4).
 
-## Can `Arch` itself be generated from Sail's Lean output?
+## Can `Arch_Model` itself be generated from Sail's Lean output?
 
-G1 shows that `Arch`'s instructions follow a small set of shapes (state passing, result pairs,
+G1 shows that `Arch_Model`'s instructions follow a small set of shapes (state passing, result pairs,
 matches on `Result`) that an 18-field configuration describes. A generator that emits code in those
 shapes is plausible. Item by item:
 
 | step | mechanical? | what is hard |
 |---|---|---|
-| monad → state passing | yes for the instruction bodies: each `readReg r` becomes a field read, each `writeReg r v` a record update, each `throw` a `Result` value | early exits through exceptions inside loops; Sail's `assert` and internal errors, where `Arch` must pick a value and say so (`tvec_addr` of a reserved mode, `privLevel_of_bits 0b10`) |
+| monad → state passing | yes for the instruction bodies: each `readReg r` becomes a field read, each `writeReg r v` a record update, each `throw` a `Result` value | early exits through exceptions inside loops; Sail's `assert` and internal errors, where `Arch_Model` must pick a value and say so (`tvec_addr` of a reserved mode, `privLevel_of_bits 0b10`) |
 | register map → fields | yes: the register list comes from Sail's `Register` type (`gen_regs.py` already reads it) | which registers become state and which constants is a property of the configuration, to be proved or checked (M2.4's `Rel` holds the constants) |
 | config reads → constants | yes, from the configuration file | the same: a register set once by `sail_model_init` must be shown never written again (no instruction reaches a write: an accessibility argument per CSR) |
 | decode chain → one match | the match is mechanical (split on the opcode, then on the fields each pattern compares) | its proof: M2.4's decoder lemma covers 2^30 words by evaluation per opcode, about 500 lines; a generator would emit that proof too |
 | integer arithmetic | Sail computes on `Int` (multiply, divide, compare) | each spelling needs a lemma that lowers it to a bit-vector operator; G1 needed 8 such lemmas for M |
 | loops | Sail's `while` is now a total loop with fuel (patch 0002); `foreach` is bounded | `ISem` has no loops yet (G6 adds bounded ones) |
-| recursion | Sail's `currentlyEnabled` calls itself with a termination measure | `Arch` writes each call out; a generator must unfold it |
+| recursion | Sail's `currentlyEnabled` calls itself with a termination measure | `Arch_Model` writes each call out; a generator must unfold it |
 | size | — | the full model has 342 instruction constructors, above Lean's runtime limit of 243: route 1 uses a module subset |
 
-A shorter path for the instruction bodies: skip generating `Arch`'s `execute_*` source, and reify
+A shorter path for the instruction bodies: skip generating `Arch_Model`'s `execute_*` source, and reify
 Sail's own `execute_*` into `ISem` (a reading with G2's second configuration; G2 itself only proves
-Sail's `execute` equal to `Arch`'s terms). `Arch.execute` would then be
+Sail's `execute` equal to `Arch_Model`'s terms). `Arch_Model.execute` would then be
 `exec archIface (semOf i)` by definition, as the plan's G1 line says, and the bridge lemma per
 instruction would be the reifier's proof. The control layer (`try_step`, traps, interrupts, fetch,
 the decoder) is small and stays written by hand, mirroring Sail by name as now.
@@ -325,6 +325,6 @@ the decoder) is small and stays written by hand, mirroring Sail by name as now.
 ## When
 
 - G2 is done (above).
-- G3 starts with or right after M4 (`Fast_Engine` covers what `Arch` covers).
-- An ISA without a formal spec cannot use the generator. It gets a hand-written `Arch` as its spec,
+- G3 starts with or right after M4 (`Fast_Engine` covers what `Arch_Model` covers).
+- An ISA without a formal spec cannot use the generator. It gets a hand-written `Arch_Model` as its spec,
   or route 2, which derives the model from the RTL and needs no ISA spec.

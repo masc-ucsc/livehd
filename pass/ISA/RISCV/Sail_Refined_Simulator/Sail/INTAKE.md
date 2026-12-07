@@ -121,14 +121,14 @@ and after (total):
     let loop_vars ← (while_0 (2 ^ 62) (i, step_no))
 ```
 The bridge proves `loop () = (loop.while_0 (2 ^ 62) (0, 0) >>= fun _ => pure ())` by `rfl`
-(`LIFTRVSail/Bridge/Loop.lean`).
+(`LIFTRVSail/Sail_Bridge/Loop.lean`).
 
 ## Memory semantics
 
 - lean-sail's `readByte` fails on a byte never written.
 - The oracle writes zeros into the first `fill` KiB of RAM before loading a program.
 - The proofs state the relation "every RAM byte is present"; the runtime is not patched for it. The
-  start theorem (`LIFTRVSail/Bridge/OracleStart.lean`) speaks of the oracle's start with the whole
+  start theorem (`LIFTRVSail/Sail_Bridge/OracleStart.lean`) speaks of the oracle's start with the whole
   RAM filled (`fill:2097152`); the default fill is 64 KiB.
 
 ## Checks done at intake (2026-12-02)
@@ -161,7 +161,7 @@ The bridge proves `loop () = (loop.while_0 (2 ^ 62) (0, 0) >>= fun _ => pure ())
 export SAIL_ROOT=<Sail at 0f70ee47, patched, built> SAIL_RISCV=<sail-riscv at e4e8d7d>
 PATH=<dir with z3>:$PATH bash intake/generate.sh <out> --install   # replaces model/
 bash intake/check_intake.sh <out2>                                  # must PASS byte for byte
-python3 intake/gen_regs.py model/LeanRV32IMC/Defs.lean ../LIFTRVSail/Oracle/Regs.lean   # if the registers changed
+python3 intake/gen_regs.py model/LeanRV32IMC/Defs.lean ../LIFTRVSail/Sail_Oracle/Regs.lean   # if the registers changed
 ```
 
 Moving to a newer Sail or sail-riscv is a new intake. Update the commits above, rebase the patches,

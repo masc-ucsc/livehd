@@ -5,7 +5,7 @@ that a log of LIFT, of Spike and of Sail's C emulator can be compared line by li
 (`tests/commit_diff.py`).
 
 Every engine writes the same log (`lift_run <elf> engine:fast|arch|generated|cached|block log:commits:<file>`): each line
-is `Fast_Engine.commitLineOf` on `Arch`'s state before the step, the engine's view
+is `Fast_Engine.commitLineOf` on `Arch_Model`'s state before the step, the engine's view
 (`pass/ISA/formats/isa_engine.md`). `tests/engine_riscv_tests.sh` compares the two engines' logs.
 
 ## A line
@@ -18,7 +18,7 @@ core   0: <priv> 0x<pc> (0x<insn>)[ x<rd> 0x<value>][ c<number>_<name> 0x<value>
 - `<priv>` is the privilege the instruction ran in: 3 for Machine, 0 for User.
 - `<pc>` has 8 hex digits. `<insn>` has 8 hex digits, or 4 for a compressed instruction (its 16-bit
   parcel, as Spike prints it). A compressed instruction's items are those of the instruction it
-  executes as (its base instruction, `Arch.expandC`): C.LW and C.LWSP a load, C.SW and C.SWSP a store
+  executes as (its base instruction, `Arch_Model.expandC`): C.LW and C.LWSP a load, C.SW and C.SWSP a store
   of 4 bytes, C.JAL and C.JALR `x1`, C.MV, C.LI, C.LUI, C.ADDI and the other arithmetic their register
   (none for x0), C.NOP, C.J, C.JR and the branches none.
 - ` x<rd> 0x<value>`: the register the instruction writes, unless it is x0, with its new value (8

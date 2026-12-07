@@ -1,14 +1,14 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1: `Arch`'s machine as an `ISem` state
+# LIFT route 1: `Arch_Model`'s machine as an `ISem` state
 
 `ISem` (`pass/ISA/Shared/LIFT/ISem.lean`) runs a term on any state given by an interface. This
-module gives `Arch`'s machine that interface, so that an `ISem` term can be compared with `Arch`'s
+module gives `Arch_Model`'s machine that interface, so that an `ISem` term can be compared with `Arch_Model`'s
 own `execute`:
 - the pc is `PC`, the fall-through pc is Sail's `nextPC`, a pc update is `set_next_pc`;
 - registers are `rX_bits` and `wX_bits` (`x0` reads 0 and ignores writes there);
 - a memory read is a data read (`mem_read`, `Read`) at the address zero-extended to 34 bits, and a
-  write is `mem_write_value`. Both go through `Arch`'s memory map: RAM, ROM, the CLINT, HTIF, or an
+  write is `mem_write_value`. Both go through `Arch_Model`'s memory map: RAM, ROM, the CLINT, HTIF, or an
   access fault. Translation is always Bare in this configuration (`translateAddr_eq`);
 - CSRs are `read_CSR` and `write_CSR`;
 - the privilege is `privLevel_to_bits` (User 0, Supervisor 1, Machine 3), the CSR access check is
@@ -19,20 +19,20 @@ own `execute`:
   a wait `Enter_Wait WAIT_WFI`, a trap with no value (ECALL) Sail's `Trap` from the privilege its cause
   names (`trapPriv`).
 
-It also holds the lemmas about `Arch`'s own helpers that the reifier rewrites with
+It also holds the lemmas about `Arch_Model`'s own helpers that the reifier rewrites with
 (`ISemTerms.lean`): each says that a helper is one of `ISem`'s operators. The lemmas about Sail's
 operator spellings that do not depend on RISC-V are in `LIFT/ISemOps.lean`.
 -/
 import LIFT.ISemOps
 import LIFT.ISemReify
 import LIFTRV.ISem
-import LIFTRVSail.Arch.Exec
+import LIFTRVSail.Arch_Model.Exec
 
 namespace LIFTRVSail.ISem
 
-open LIFT.ISem LIFTRVSail.Arch LIFTRV
+open LIFT.ISem LIFTRVSail.Arch_Model LIFTRV
 
-/-- `Arch`'s machine, seen through `ISem`'s interface. -/
+/-- `Arch_Model`'s machine, seen through `ISem`'s interface. -/
 def archIface : Iface isemSig ExceptionType Machine where
   pc m := m.pc
   npc m := m.nextPC
@@ -69,13 +69,13 @@ def toResult : Outcome ExceptionType 32 → ExecutionResult
   | .wait => .Enter_Wait .WAIT_WFI
   | .trapAt e pc => .Trap (trapPriv e) (.CTL_TRAP { trap := e, excinfo := none }) pc
 
-/-- An `ISem` term run on `Arch`'s machine, in the form of `Arch.execute`'s result. -/
+/-- An `ISem` term run on `Arch_Model`'s machine, in the form of `Arch_Model.execute`'s result. -/
 def archRun {Γ : List Ty} (t : Stmt isemSig ExceptionType Γ) (env : Env Γ) (m : Machine) :
     ExecutionResult × Machine :=
   let r := t.run archIface env m
   (toResult r.1, r.2)
 
-/-! ## `Arch`'s helpers as `ISem` operators -/
+/-! ## `Arch_Model`'s helpers as `ISem` operators -/
 
 /-- Translation is Bare in this configuration: the physical address is the virtual one,
 zero-extended. -/
@@ -184,9 +184,9 @@ theorem get_Mstatus_TW_eq (m : Machine) :
   subst this
   simp [_get_Mstatus_TW, read_CSR]
 
-/-! ## The reifier's configuration for `Arch` -/
+/-! ## The reifier's configuration for `Arch_Model` -/
 
-/-- What `isem_reify` needs to know about `Arch` (`LIFT/ISemReify.lean`): its widths, causes,
+/-- What `isem_reify` needs to know about `Arch_Model` (`LIFT/ISemReify.lean`): its widths, causes,
 interface and run function; the helpers to unfold and the lemmas to rewrite with; and the names of
 its register and pc writes and of its memory calls. -/
 def archReify : LIFT.ISemReify.Config where
@@ -196,7 +196,7 @@ def archReify : LIFT.ISemReify.Config where
   iface := ``archIface
   run := ``archRun
   simp := #[
-    -- `Arch`'s instructions and the helpers they call
+    -- `Arch_Model`'s instructions and the helpers they call
     ``execute, ``execute_UTYPE, ``execute_JAL, ``execute_JALR, ``execute_BTYPE, ``execute_ITYPE,
     ``execute_SHIFTIOP, ``execute_RTYPE, ``execute_LOAD, ``execute_STORE, ``execute_FENCE, ``execute_MUL,
     ``execute_DIV, ``execute_REM, ``RETIRE_SUCCESS, ``jump_to, ``currentlyEnabled, ``hartSupports,
@@ -208,7 +208,7 @@ def archReify : LIFT.ISemReify.Config where
     ``_get_Misa_C, ``extend_value, ``shift_bits_right_arith, ``to_bits_truncate, ``vmem_read, ``vmem_write,
     ``vmem_write_addr, ``ext_data_get_addr, ``check_misaligned, ``is_aligned_vaddr,
     ``plat_enable_misaligned_access, ``updateSubrange, ``BitVec.zeroExtend, ``BitVec.extractLsb, ``bne,
-    -- `Arch`'s helpers as `ISem` operators (this module)
+    -- `Arch_Model`'s helpers as `ISem` operators (this module)
     ``translateAddr_eq, ``access_eq, ``bool_to_bits_eq, ``shift_right_arith_eq, ``sail_divu, ``sail_remu,
     ``sail_rem, ``sail_div32,
     -- Sail's spellings as `ISem` operators (`LIFT/ISemOps.lean`)

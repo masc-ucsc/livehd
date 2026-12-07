@@ -26,7 +26,7 @@ read and write of `n` bytes (each may fault), CSR read and write, the privilege,
 and the return from a trap handler. Expressions read the state as it was before the instruction
 (`s0`); effects change the current state. A load and a CSR read (`rdcsr`) read the current state.
 
-**Why this shape.** An ISA's reference model (RISC-V: `LIFTRVSail.Arch`) is one instance of the
+**Why this shape.** An ISA's reference model (RISC-V: `LIFTRVSail.Arch_Model`) is one instance of the
 interface. A fast simulator is another. A compiler from `ISem` to fast code then needs one theorem
 for all terms, not one per instruction (`pass/ISA/Generator/README.md`).
 

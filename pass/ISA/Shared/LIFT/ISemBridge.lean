@@ -6,7 +6,7 @@ G1's reifier (`ISemReify.lean`) reads a reference model's instruction into an `I
 proves `model s instr = run t env s`. The bridge proves the same kind of equation for the same
 term against a *second* model: its step on the instruction equals the term run on the second
 model's state through its own interface (RISC-V: Sail's `execute` and `sailIface`,
-`LIFTRVSail/Bridge/ISemSailTerms.lean`). The term is not read again: the bridge only proves.
+`LIFTRVSail/Sail_Bridge/ISemSailTerms.lean`). The term is not read again: the bridge only proves.
 
 A second model may be monadic and partial (Sail's model is a state-and-exception monad over hash
 maps; a read of a register missing from the map fails, an assertion may fail), so its equation

@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine`: the state, its view as `Arch`'s state, and the way back
+# LIFT route 1, `Fast_Engine`: the state, its view as `Arch_Model`'s state, and the way back
 
-`Fast_Engine`'s state holds the same information as `Arch`'s (`Arch.Machine`, plus the driver's count of
+`Fast_Engine`'s state holds the same information as `Arch_Model`'s (`Arch_Model.Machine`, plus the driver's count of
 steps since the last clock tick), in machine words:
 
 - `pc`, and the registers in an `Array UInt32` of 33 entries: entries 0..31 are x0..x31, with
-  entry 0 always 0, so a read needs no test for x0; entry 32 keeps `Arch`'s stored `x 0`, which
-  `Arch` never reads (its `readX` gives 0 for x0), so that the conversion back from `Arch` loses
+  entry 0 always 0, so a read needs no test for x0; entry 32 keeps `Arch_Model`'s stored `x 0`, which
+  `Arch_Model` never reads (its `readX` gives 0 for x0), so that the conversion back from `Arch_Model` loses
   nothing;
 - memory in pages (`Fast_Engine/Mem.lean`);
 - the fields the fast path changes: `minstret`, `mcycle`, `mtime`, `mip`, Sail's
@@ -18,11 +18,11 @@ steps since the last clock tick), in machine words:
 
 Sail's `nextPC` is not kept: after every step it equals `pc` (`tick_pc`).
 
-`view` gives `Arch`'s state; `ofArch` goes back. The slow path (`Fast_Engine/Step.lean`) is `ofArch` of
-`Arch`'s own step on the `view`.
+`view` gives `Arch_Model`'s state; `ofArch` goes back. The slow path (`Fast_Engine/Step.lean`) is `ofArch` of
+`Arch_Model`'s own step on the `view`.
 -/
 import LIFTRVSail.Fast_Engine.Mem
-import LIFTRVSail.Arch.Step
+import LIFTRVSail.Arch_Model.Step
 
 namespace LIFTRVSail.Fast_Engine
 
@@ -42,7 +42,7 @@ structure K where
   mtimecmp      : UInt64
   tselect       : UInt32
   priv          : Priv
-  htif          : Arch.Htif
+  htif          : Arch_Model.Htif
   /-- an access `[a, a + 4)` with `a + 4 < hlo` or `a ≥ hhi` is outside the HTIF window -/
   hlo           : UInt64
   hhi           : UInt64
@@ -75,11 +75,11 @@ structure M where
   let i := r.toUSize
   if h : i < x.usize then x.uset i v (ar_lt h) else x
 
-/-- `Arch`'s registers: x1..x31 from entries 1..31, and its stored `x 0` from entry 32. -/
+/-- `Arch_Model`'s registers: x1..x31 from entries 1..31, and its stored `x 0` from entry 32. -/
 def viewX (x : Array UInt32) : Fin 32 → BitVec 32 :=
   fun i => if i.val = 0 then (x[32]?.getD 0).toBitVec else (x[i.val]?.getD 0).toBitVec
 
-/-- The registers from `Arch`'s: entry 0 is 0, entry 32 is `Arch`'s stored `x 0`. -/
+/-- The registers from `Arch_Model`'s: entry 0 is 0, entry 32 is `Arch_Model`'s stored `x 0`. -/
 def xOfArch (f : Fin 32 → BitVec 32) : Array UInt32 :=
   Array.ofFn (n := 33) fun i =>
     if h : i.val = 32 then ⟨f 0⟩ else if i.val = 0 then 0 else ⟨f ⟨i.val, by omega⟩⟩
@@ -97,9 +97,9 @@ def hBounds : Option (BitVec 34) → UInt64 × UInt64
 @[inline] def hOK (k : K) (a : UInt32) : Bool :=
   a.toUInt64 + 4 < k.hlo || a.toUInt64 ≥ k.hhi
 
-/-! ## The view as `Arch`'s state -/
+/-! ## The view as `Arch_Model`'s state -/
 
-/-- The CSRs as `Arch` keeps them. -/
+/-- The CSRs as `Arch_Model` keeps them. -/
 def viewCsr (m : M) : Csr :=
   { mstatus := m.k.mstatus.toBitVec, misa := m.k.misa.toBitVec, mie := m.k.mie.toBitVec,
     mip := m.mip.toBitVec, mtvec := m.k.mtvec.toBitVec, mscratch := m.k.mscratch.toBitVec,
@@ -108,34 +108,34 @@ def viewCsr (m : M) : Csr :=
     minstret := m.minstret.toBitVec, mtime := m.mtime.toBitVec, mtimecmp := m.k.mtimecmp.toBitVec,
     tselect := m.k.tselect.toBitVec }
 
-/-- `Arch`'s state, and the driver's count of steps since the last tick. -/
-def view (m : M) : Arch.Machine × Nat :=
+/-- `Arch_Model`'s state, and the driver's count of steps since the last tick. -/
+def view (m : M) : Arch_Model.Machine × Nat :=
   ({ pc := m.pc.toBitVec, x := viewX m.x, csr := viewCsr m, priv := m.k.priv,
      nextPC := m.pc.toBitVec, minstret_increment := m.minc, htif := m.k.htif,
      mem := viewMem m.pages },
    if m.cnt then 1 else 0)
 
-/-- `K` from `Arch`'s state. -/
-def kOfArch (a : Arch.Machine) : K :=
+/-- `K` from `Arch_Model`'s state. -/
+def kOfArch (a : Arch_Model.Machine) : K :=
   { mstatus := ⟨a.csr.mstatus⟩, misa := ⟨a.csr.misa⟩, mie := ⟨a.csr.mie⟩, mtvec := ⟨a.csr.mtvec⟩,
     mscratch := ⟨a.csr.mscratch⟩, mepc := ⟨a.csr.mepc⟩, mcause := ⟨a.csr.mcause⟩,
     mtval := ⟨a.csr.mtval⟩, mcountinhibit := ⟨a.csr.mcountinhibit⟩, mtimecmp := ⟨a.csr.mtimecmp⟩,
     tselect := ⟨a.csr.tselect⟩, priv := a.priv, htif := a.htif,
     hlo := (hBounds a.htif.tohost_base).1, hhi := (hBounds a.htif.tohost_base).2 }
 
-/-- The state from `Arch`'s state, with the given pages (the caller brings the pages up to date:
-`Arch`'s memory is a function and cannot be read back whole). -/
-def ofArch (pages : Pages) (a : Arch.Machine) (n : Nat) : M :=
+/-- The state from `Arch_Model`'s state, with the given pages (the caller brings the pages up to date:
+`Arch_Model`'s memory is a function and cannot be read back whole). -/
+def ofArch (pages : Pages) (a : Arch_Model.Machine) (n : Nat) : M :=
   { pc := ⟨a.pc⟩, x := xOfArch a.x, pages := pages, minstret := ⟨a.csr.minstret⟩,
     mcycle := ⟨a.csr.mcycle⟩, mtime := ⟨a.csr.mtime⟩, mip := ⟨a.csr.mip⟩,
     minc := a.minstret_increment, cnt := n == 1, k := kOfArch a }
 
 /-! ## The start -/
 
-/-- The start state: `Arch.init entry tohost (viewMem pages)` (the reset of Sail's
+/-- The start state: `Arch_Model.init entry tohost (viewMem pages)` (the reset of Sail's
 `init_sail` sequence), with x10 = mhartid = 0 and x11 = 4096 (`init_boot_requirements`). -/
 def init (entry : UInt32) (tohost : Option UInt64) (pages : Pages) : M :=
-  let a := Arch.init entry.toBitVec (tohost.map (·.toBitVec)) (viewMem pages)
+  let a := Arch_Model.init entry.toBitVec (tohost.map (·.toBitVec)) (viewMem pages)
   ofArch pages a 0
 
 end LIFTRVSail.Fast_Engine

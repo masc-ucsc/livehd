@@ -2,7 +2,7 @@
 /-
 # LIFT route 1, `Fast_Engine`: one step, the fast path and the slow path, and the run loop
 
-One step of `Fast_Engine` is one step of `Arch`'s driver (`Arch.driverStep`: Sail's `try_step`, then
+One step of `Fast_Engine` is one step of `Arch_Model`'s driver (`Arch_Model.driverStep`: Sail's `try_step`, then
 `tick_clock` every second step).
 
 **The fast path** runs the base-integer and M instructions that do not trap, on machine words. It
@@ -15,19 +15,19 @@ is taken when all of these hold:
   jump or taken branch lands on a 4-aligned address, or C is on (`misa.C`).
 
 Then the step is the instruction, Sail's `minstret` update (`minc` is `mcountinhibit.IR` off) and,
-every second step, the clock tick (`mcycle`, `mtime`, `mip.MTI`), as `Arch` does them.
+every second step, the clock tick (`mcycle`, `mtime`, `mip.MTI`), as `Arch_Model` does them.
 
 **The slow path** is everything else: CSR instructions, ECALL, EBREAK, MRET, WFI, FENCE.I, traps,
 interrupts, accesses to the CLINT, HTIF and ROM, misaligned and faulting accesses, illegal and
 compressed instructions (no fast path for C yet), and 32-bit instructions at a pc that is not
-4-aligned. It converts the state to `Arch`'s (`view`), runs `Arch.driverStep`, and converts the result
-back (`ofArch`). `Arch`'s memory is a function, so the pages are brought up to
+4-aligned. It converts the state to `Arch_Model`'s (`view`), runs `Arch_Model.driverStep`, and converts the result
+back (`ofArch`). `Arch_Model`'s memory is a function, so the pages are brought up to
 date from it only at the bytes the step can write: the bytes of the instruction's store, when it
 is a store (`footprint`). The proofs show that no other byte changes.
 
 **The run loop** `loop` takes the state's fields as its arguments, so every step of the fast path
 is a jump back to the loop's start, with no allocation. `runN` is the same loop over the record
-`M`, for the proofs; `loop_eq_runN` (`Proof/ArchFast.lean`) states that they are equal.
+`M`, for the proofs; `loop_eq_runN` (`Fast_Arch_Proof/ArchFast.lean`) states that they are equal.
 -/
 import LIFTRVSail.Fast_Engine.State
 import LIFTRVSail.Fast_Engine.Decode
@@ -38,8 +38,8 @@ namespace LIFTRVSail.Fast_Engine
 open LIFTRV
 
 /-- The result of a step on the state's fields: the next state, from the fast path (`next`) or the
-slow path (`nextS`), or `stop` with the state unchanged when `Arch` stops (a compressed instruction
-it did not model before M4's C slice; `Arch` never stops since, `Proof/Frame.lean`). `stop` carries the state back so that the loop holds no reference to the pages
+slow path (`nextS`), or `stop` with the state unchanged when `Arch_Model` stops (a compressed instruction
+it did not model before M4's C slice; `Arch_Model` never stops since, `Fast_Arch_Proof/Frame.lean`). `stop` carries the state back so that the loop holds no reference to the pages
 during a step, and a write to them never copies the page table. -/
 inductive R where
   | next (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
@@ -93,18 +93,18 @@ HTIF window (the CLINT and ROM are outside RAM). -/
 
 /-! ## The slow path -/
 
-/-- The addresses a step of `Arch` from `a` can write: the bytes of the store at `a.pc`, when the
+/-- The addresses a step of `Arch_Model` from `a` can write: the bytes of the store at `a.pc`, when the
 instruction there is a store (a 32-bit one, or C.SW or C.SWSP, whose base instruction `expandC` is
 a store); else none. -/
-def footprint (a : Arch.Machine) : List Nat :=
-  match Arch.fetch a with
+def footprint (a : Arch_Model.Machine) : List Nat :=
+  match Arch_Model.fetch a with
   | .F_Base w =>
-    match Arch.ext_decode a w with
-    | .STORE imm _ rs1 width => (List.range width).map ((Arch.rX_bits a rs1 + imm.signExtend 32).toNat + ·)
+    match Arch_Model.ext_decode a w with
+    | .STORE imm _ rs1 width => (List.range width).map ((Arch_Model.rX_bits a rs1 + imm.signExtend 32).toNat + ·)
     | _ => []
   | .F_RVC h =>
-    match Arch.expandC (Arch.ext_decode_compressed h) with
-    | .STORE imm _ rs1 width => (List.range width).map ((Arch.rX_bits a rs1 + imm.signExtend 32).toNat + ·)
+    match Arch_Model.expandC (Arch_Model.ext_decode_compressed h) with
+    | .STORE imm _ rs1 width => (List.range width).map ((Arch_Model.rX_bits a rs1 + imm.signExtend 32).toNat + ·)
     | _ => []
   | _ => []
 
@@ -113,21 +113,21 @@ def footprint (a : Arch.Machine) : List Nat :=
 def copyBack (pages : Pages) (ws : List (Nat × UInt8)) : Pages :=
   ws.foldl (fun p (a, b) => if a < 2 ^ 32 then wr8 p a.toUInt32 b else p) pages
 
-/-- The state after `Arch`'s step (its pages left empty), and the bytes to copy into the pages. -/
+/-- The state after `Arch_Model`'s step (its pages left empty), and the bytes to copy into the pages. -/
 structure SlowOut where
   m      : M
   writes : List (Nat × UInt8)
 
-/-- `Arch`'s step on the view of `m`. Not inlined: when it returns, `Arch`'s state (whose memory
+/-- `Arch_Model`'s step on the view of `m`. Not inlined: when it returns, `Arch_Model`'s state (whose memory
 reads the pages) is gone, so the pages are no longer shared and `copyBack` changes them in place. -/
 @[noinline] def slowA (m : M) : Option SlowOut :=
   let (a, n) := view m
-  match Arch.driverStep a n with
+  match Arch_Model.driverStep a n with
   | none => none
   | some (a', n') =>
     some { m := ofArch #[] a' n', writes := (footprint a).map fun addr => (addr, ⟨a'.mem addr⟩) }
 
-/-- The slow path: `Arch`'s step, then the copy-back. -/
+/-- The slow path: `Arch_Model`'s step, then the copy-back. -/
 @[noinline] def slowF (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
   match slowA ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ with
@@ -238,7 +238,7 @@ reads the pages) is gone, so the pages are no longer shared and `copyBack` chang
 
 /-! ## The step and the run, on the record -/
 
-/-- One step: `none` when `Arch` stops (never since M4's C slice: `Arch.driverStep_isSome`). -/
+/-- One step: `none` when `Arch_Model` stops (never since M4's C slice: `Arch_Model.driverStep_isSome`). -/
 def step (m : M) : Option M :=
   match stepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k with
   | .next pc x pages minstret mcycle mtime mip minc cnt k => some ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩
@@ -246,11 +246,11 @@ def step (m : M) : Option M :=
   | .stop .. => none
 
 /-- Why a run stopped: LIFT's stop reasons, shared by every engine (`LIFT/Engine.lean`). Here
-`done` is HTIF reporting the end (Sail's `htif_done`), `unsupported` a step `Arch` does not model
+`done` is HTIF reporting the end (Sail's `htif_done`), `unsupported` a step `Arch_Model` does not model
 (a compressed instruction before M4's C slice; none since), `fuel` the step budget run out. -/
 abbrev Stop := LIFT.Stop
 
-/-- At most `n` steps, as the driver loop runs them: stop when HTIF is done, or at a step `Arch`
+/-- At most `n` steps, as the driver loop runs them: stop when HTIF is done, or at a step `Arch_Model`
 does not model. Returns the state and the number of steps left. -/
 def runN : Nat → M → M × Stop × Nat
   | 0, m => (m, .fuel, 0)

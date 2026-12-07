@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # isem_test.sh OUT_DIR: the ISem terms of RV32I, M and the CSR and system instructions (milestone G1,
-# widened in M4) against Arch, as compiled code.
+# widened in M4) against Arch_Model, as compiled code.
 #   1. build-opt.sh builds the native isem_random (NO_DEFAULT_ROOTS=1: only its own modules, among
 #      them LIFTRVSail/ISemTerms.lean, where isem_table makes the 62 terms and their proofs) into
 #      NATROOT (default OUT_DIR/natroot); check_fresh.sh checks it is a build of the current sources;
 #   2. `isem_random trials:500 seed:1`: each of the 62 rows of archTable on 500 random machines and
-#      fields, Arch.execute against the row's term (archRun), and against the term semOf finds; every
+#      fields, Arch_Model.execute against the row's term (archRun), and against the term semOf finds; every
 #      run the same; the control (six wrong pairs: SLT/SLTU, ADD/SUB, BEQ/BNE, LW/LH, CSRRS/CSRRC,
 #      MRET/SRET) caught; and the 28 rows that can end otherwise than retiring did on some state (the
 #      jumps, branches, loads and stores trap; the CSR instructions, MRET, SRET, WFI and ILLEGAL can be
@@ -13,7 +13,7 @@
 #   3. the proof's control, on formal/lean/.olean-dev (.build-proj.sh): the reifier's proof step
 #      (`isem_prove`) closes SLT against its own term, and fails on SLT against SLTU's term.
 # The theorem semOf.sound already proves the equality; this checks the executable path. The terms
-# are not files: they are made from Arch when ISemTerms.lean builds, so they cannot be out of date.
+# are not files: they are made from Arch_Model when ISemTerms.lean builds, so they cannot be out of date.
 # Prints `PASS isem_test: ...` (exit 0), else a FAIL line (exit 1).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,7 +46,7 @@ bash "$ROOT/pass/lean/tools/tests/check_fresh.sh" "$ROOT" \
 control() { # <file> <term>
   cat > "$OUT/$1.lean" <<EOF
 import LIFTRVSail.ISemTerms
-open LIFTRVSail.Arch LIFTRVSail.ISem LIFT.ISem
+open LIFTRVSail.Arch_Model LIFTRVSail.ISem LIFT.ISem
 example (rs2 rs1 rd : BitVec 5) (m : Machine) :
     execute m (.RTYPE rs2 rs1 rd .SLT) = archRun $2 (.cons rs2 (.cons rs1 (.cons rd .nil))) m := by
   isem_prove archReify [$2]

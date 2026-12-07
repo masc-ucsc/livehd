@@ -2,7 +2,7 @@
 /-
 # LIFT route 1, `Fast_Engine`: loading a program, and the commit log
 
-`load` puts a program image into pages and starts `Fast_Engine` as `Arch.init` does (`Fast_Engine.init`).
+`load` puts a program image into pages and starts `Fast_Engine` as `Arch_Model.init` does (`Fast_Engine.init`).
 
 `logRun` runs `Fast_Engine` one step at a time and writes one line per retired instruction, in the format
 of Spike's `--log-commits` (`formats/commit_log.md`):
@@ -19,13 +19,13 @@ of Spike's `--log-commits` (`formats/commit_log.md`):
   stored, two each).
 
 A compressed instruction (milestone M4) has `<insn>` of 4 hex digits, and the items of its base
-instruction (`Arch.expandC`: C.LW is a load, C.SW a store, C.JAL and C.JALR write x1, C.MV, C.LI, ...
+instruction (`Arch_Model.expandC`: C.LW is a load, C.SW a store, C.JAL and C.JALR write x1, C.MV, C.LI, ...
 write their register).
 
 A step that does not retire an instruction (an interrupt, or an instruction that traps) has no
-line, as in Spike. The line is `commitLineOf` on `Arch`'s state before the step, so every engine
-(`LIFTRVSail/Engine.lean`) writes the same log; `lift_run` writes it with `IsaEngine.logRun`. The state comes from `Fast_Engine`; `Arch` only says which instruction the step ran
-and whether it retired (`Arch.run_hart_active` on the view), and gives the CSR values (Sail's
+line, as in Spike. The line is `commitLineOf` on `Arch_Model`'s state before the step, so every engine
+(`LIFTRVSail/Engine.lean`) writes the same log; `lift_run` writes it with `IsaEngine.logRun`. The state comes from `Fast_Engine`; `Arch_Model` only says which instruction the step ran
+and whether it retired (`Arch_Model.run_hart_active` on the view), and gives the CSR values (Sail's
 `write_CSR` on the state before the instruction, before the step's clock tick, as Sail's trace
 prints them).
 -/
@@ -65,11 +65,11 @@ def xOf (m : M) (r : Nat) : UInt32 := rget m.x r.toUInt32
 def privNum : Priv → Nat
   | .user => 0 | .supervisor => 1 | .machine => 3
 
-/-- The log line of a step from `Arch`'s state `a`, if it retired an instruction; `xAfter r` is
+/-- The log line of a step from `Arch_Model`'s state `a`, if it retired an instruction; `xAfter r` is
 register `r` after the step (1 ≤ r ≤ 31). Every engine's log line is this one, on its view. -/
-def commitLineOf (a : Arch.Machine) (xAfter : Nat → UInt32) : Option String :=
-  let a0 : Arch.Machine := { a with minstret_increment := Arch.should_inc_minstret a a.priv }
-  match Arch.run_hart_active a0 with
+def commitLineOf (a : Arch_Model.Machine) (xAfter : Nat → UInt32) : Option String :=
+  let a0 : Arch_Model.Machine := { a with minstret_increment := Arch_Model.should_inc_minstret a a.priv }
+  match Arch_Model.run_hart_active a0 with
   | (.Step_Execute r w, a1) =>
     let retired := match r with
       | .Retire_Success => true
@@ -80,31 +80,31 @@ def commitLineOf (a : Arch.Machine) (xAfter : Nat → UInt32) : Option String :=
     let head := s!"core   0: {privNum a.priv} {hexW a.pc.toNat 8} ({insn})"
     let rvc := w.toNat < 0x10000 && w.toNat &&& 3 != 3
     -- the instruction, as the step decoded it; a compressed one by its base instruction
-    let i := if rvc then Arch.expandC (Arch.ext_decode_compressed (w.extractLsb 15 0)) else Arch.ext_decode a0 w
+    let i := if rvc then Arch_Model.expandC (Arch_Model.ext_decode_compressed (w.extractLsb 15 0)) else Arch_Model.ext_decode a0 w
     let reg (rd : BitVec 5) : String :=
       if rd.toNat == 0 then "" else
       let r := s!"x{rd.toNat}"
       s!" {r}{String.ofList (List.replicate (3 - r.length) ' ')} {hexW (xAfter rd.toNat).toNat 8}"
-    let csrR (c : BitVec 12) : String := s!" c{c.toNat}_{csrName c.toNat} {hexW (Arch.read_CSR a1 c).toNat 8}"
+    let csrR (c : BitVec 12) : String := s!" c{c.toNat}_{csrName c.toNat} {hexW (Arch_Model.read_CSR a1 c).toNat 8}"
     -- Sail's `doCSR`: the value written, then `write_CSR`'s result, on the state before `execute`
-    let pre := Arch.set_next_pc a0 (a0.pc + 4#32)
-    let csrW (c : BitVec 12) (src : BitVec 32) (rd : BitVec 5) (op : Arch.csrop) (write : Bool) : String :=
+    let pre := Arch_Model.set_next_pc a0 (a0.pc + 4#32)
+    let csrW (c : BitVec 12) (src : BitVec 32) (rd : BitVec 5) (op : Arch_Model.csrop) (write : Bool) : String :=
       if !write then "" else
-      let old := if op == .CSRRW && rd == 0#5 then 0#32 else Arch.read_CSR pre c
+      let old := if op == .CSRRW && rd == 0#5 then 0#32 else Arch_Model.read_CSR pre c
       let v := match op with
         | .CSRRW => src
         | .CSRRS => old ||| src
         | .CSRRC => old &&& ~~~src
-      s!" c{c.toNat}_{csrName c.toNat} {hexW (Arch.write_CSR pre c v).1.toNat 8}"
-    let ea (rs1 : BitVec 5) (imm : BitVec 12) : Nat := (Arch.rX_bits a rs1 + imm.signExtend 32).toNat
+      s!" c{c.toNat}_{csrName c.toNat} {hexW (Arch_Model.write_CSR pre c v).1.toNat 8}"
+    let ea (rs1 : BitVec 5) (imm : BitVec 12) : Nat := (Arch_Model.rX_bits a rs1 + imm.signExtend 32).toNat
     let items : String := match i with
       | .UTYPE _ rd _ | .JAL _ rd | .JALR _ _ rd | .ITYPE _ _ rd _ | .SHIFTIOP _ _ rd _
       | .RTYPE _ _ rd _ | .MUL _ _ rd _ | .DIV _ _ rd _ | .REM _ _ rd _ => reg rd
       | .LOAD imm rs1 rd _ _ => reg rd ++ s!" mem {hexW (ea rs1 imm) 8}"
       | .STORE imm rs2 rs1 width =>
-        let v := (Arch.rX_bits a rs2).toNat % 2 ^ (8 * width)
+        let v := (Arch_Model.rX_bits a rs2).toNat % 2 ^ (8 * width)
         s!" mem {hexW (ea rs1 imm) 8} {hexW v (2 * width)}"
-      | .CSRReg csr rs1 rd op => reg rd ++ csrW csr (Arch.rX_bits a rs1) rd op (op == .CSRRW || rs1 != 0#5)
+      | .CSRReg csr rs1 rd op => reg rd ++ csrW csr (Arch_Model.rX_bits a rs1) rd op (op == .CSRRW || rs1 != 0#5)
       | .CSRImm csr imm rd op => reg rd ++ csrW csr (imm.zeroExtend 32) rd op (op == .CSRRW || imm != 0#5)
       | .MRET => csrR 0x300#12 ++ csrR 0x310#12
       | _ => ""

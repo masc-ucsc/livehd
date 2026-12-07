@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# lockstep_test.sh OUT_DIR: LIFT's `Arch` model against Sail's model, step by step (lift_lockstep,
-# LIFTRVSail/Oracle/Lockstep.lean).
+# lockstep_test.sh OUT_DIR: LIFT's `Arch_Model` against Sail's model, step by step (lift_lockstep,
+# LIFTRVSail/Sail_Oracle/Lockstep.lean).
 #   1. Sail/intake/fetch_runtime.sh fetches lean-sail (network on the first run); lake builds
-#      lift_lockstep (the Sail model, Arch, the harness);
-#   2. `lift_lockstep control`: five perturbations of Arch's state must each be reported;
+#      lift_lockstep (the Sail model, Arch_Model, the harness);
+#   2. `lift_lockstep control`: five perturbations of Arch_Model's state must each be reported;
 #   3. `lift_lockstep selftest`: the directed programs, the same at every step, verdicts as expected;
 #   4. `lift_lockstep random`: 100 random programs (seeds 1 to 100, 1000 body instructions each,
 #      at most 2000 steps each), the same at every step;
-#   5. `lift_lockstep decode`: Arch's decoder against Sail's on every opcode, funct3 and funct7 and on
+#   5. `lift_lockstep decode`: Arch_Model's decoder against Sail's on every opcode, funct3 and funct7 and on
 #      200000 random words (seed 1), with misa.M on and off.
 # Prints `PASS lift_lockstep: ...` (exit 0), else one FAIL line per part that failed (exit 1).
 set -uo pipefail

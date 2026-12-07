@@ -48,15 +48,15 @@ The format, the theorems and how to add an engine: `../formats/isa_engine.md`.
   any engine), `select` (an engine by name).
 
 What follows from the contract is proved once per ISA, not per engine. RISC-V route 1: every engine
-with the contract equals Sail's model on ClassI runs (`LIFTRVSail.Bridge.engine_eq_sail_on_classI`),
-on runs of ClassI and M steps (`LIFTRVSail.Bridge.engine_eq_sail_on_classIM`), on runs with the
+with the contract equals Sail's model on ClassI runs (`LIFTRVSail.Sail_Bridge.engine_eq_sail_on_classI`),
+on runs of ClassI and M steps (`LIFTRVSail.Sail_Bridge.engine_eq_sail_on_classIM`), on runs with the
 device accesses that succeed, to the program's end, where it stops with `.done` as Sail's loop stops
-(`LIFTRVSail.Bridge.engine_eq_sail_to_end_classIMD`), and on runs whose steps may trap (misaligned or
+(`LIFTRVSail.Sail_Bridge.engine_eq_sail_to_end_classIMD`), and on runs whose steps may trap (misaligned or
 faulting loads and stores, entering the trap handler as Sail does), to the program's end
-(`LIFTRVSail.Bridge.engine_eq_sail_to_end_classIMT`), and on runs with the CSR and system instructions
+(`LIFTRVSail.Sail_Bridge.engine_eq_sail_to_end_classIMT`), and on runs with the CSR and system instructions
 (CSR accesses, ECALL, EBREAK, MRET, WFI, the fences, illegal instructions), to the program's end
-(`LIFTRVSail.Bridge.engine_eq_sail_to_end_classS`), and on runs with interrupts and fetch faults, to the
-program's end (`LIFTRVSail.Bridge.engine_eq_sail_to_end_classSI`).
+(`LIFTRVSail.Sail_Bridge.engine_eq_sail_to_end_classS`), and on runs with interrupts and fetch faults, to the
+program's end (`LIFTRVSail.Sail_Bridge.engine_eq_sail_to_end_classSI`).
 
 ## `ISem`: what one instruction does (`LIFT/ISem.lean`, milestone G1)
 
@@ -106,7 +106,7 @@ same fault) where `ok` accepts the access. Then, by induction on `Stmt` and `Exp
   gives the same outcome on both and related final states.
 
 An instance proves one lemma per operation, never one per instruction. RISC-V route 1's is
-`Arch`'s machine and Sail's state under `Rel` (`LIFTRVSail.Bridge.sailSim`).
+`Arch_Model`'s machine and Sail's state under `Rel` (`LIFTRVSail.Sail_Bridge.sailSim`).
 
 **The bridge tactic** (`LIFT/ISemBridge.lean`). `isem_bridge cfg` is the reifier's proof procedure
 for a second model: on `model s instr = run t env s`, with hypotheses in context, it simplifies both
@@ -116,7 +116,7 @@ definitions to unfold in the hypotheses and the lemmas to apply to them (a primi
 and state under the relation), whose instances become rewrite rules. The term is not read again: the
 bridge only proves, and the kernel checks each proof. `#isem_bridge_refuses cfg goal` is its
 control: it fails the build if the tactic proves a wrong pairing. RISC-V route 1 uses it for Sail's
-`execute` against `Arch`'s 46 terms (`LIFTRVSail/Bridge/ISemSailTerms.lean`).
+`execute` against `Arch_Model`'s 46 terms (`LIFTRVSail/Sail_Bridge/ISemSailTerms.lean`).
 
 ## The compiler to machine-word code (milestone G3)
 

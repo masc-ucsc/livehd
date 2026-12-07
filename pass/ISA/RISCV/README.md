@@ -12,14 +12,14 @@ RISC-V is LIFT's first ISA. This folder holds its shared modules and one folder 
 
 - Misaligned loads and stores trap in every profile, as on Spike and PicoRV32.
 - RV64, the S and U modes and virtual memory come later, in a route of their own.
-- The profiles are defined in `Sail_Refined_Simulator/LIFTRVSail/Profile.lean`.
+- The profiles are defined in `Sail_Refined_Simulator/LIFTRVSail/ISA_Profile.lean`.
 
 ## Folders
 
 | folder | prefix | what | state |
 |---|---|---|---|
 | `Shared/` | `LIFTRV` | what both routes share: the RV32 architectural state (`LIFTRV.Arch`), RV32's widths for `ISem` (`LIFTRV.ISem`) | state type and its register lemmas |
-| `Sail_Refined_Simulator/` | `LIFTRVSail` | route 1: Sail's model, refined into a fast interpreter, proved | Sail model and oracle done (M1); `Arch`, the simulator `Fast_Engine` (`lift_run`), the proof that `Fast_Engine` refines `Arch`, and `Arch` = Sail on ClassI done (M2.1 to M2.4, M2); the engines `fast` and `arch` behind one interface, the Sail result once for every engine (M2.5); `Arch`'s 46 RV32I and M instruction kinds as `ISem` terms, each proved equal to `Arch.execute` (G1) |
+| `Sail_Refined_Simulator/` | `LIFTRVSail` | route 1: Sail's model, refined into a fast interpreter, proved | Sail model and oracle done (M1); `Arch_Model`, the simulator `Fast_Engine` (`lift_run`), the proof that `Fast_Engine` refines `Arch_Model`, and `Arch_Model` = Sail on ClassI done (M2.1 to M2.4, M2); the engines `fast` and `arch` behind one interface, the Sail result once for every engine (M2.5); `Arch_Model`'s 46 RV32I and M instruction kinds as `ISem` terms, each proved equal to `Arch_Model.execute` (G1) |
 | `RTL_Derived_ILA_Simulator/` | `LIFTRVIla` | route 2: an instruction-level abstraction derived from a core's RTL | expression language only, embedded in `ISem`'s with its value kept (G1) |
 
 ## The two routes
@@ -27,7 +27,7 @@ RISC-V is LIFT's first ISA. This folder holds its shared modules and one folder 
 | | route 1: Sail refined | route 2: derived from the RTL |
 |---|---|---|
 | starts from | Sail's RISC-V model (the ISA) | a core's certificate (the RTL) |
-| proof of the simulator | kernel proofs: Fast_Engine = Arch = Sail, per instruction | SAT per instruction class (F1 axioms), then a kernel proof of the fast code |
+| proof of the simulator | kernel proofs: Fast_Engine = Arch_Model = Sail, per instruction | SAT per instruction class (F1 axioms), then a kernel proof of the fast code |
 | link to the RTL | one generic theorem for every design that passes a refinement check; PicoRV32 through the ISA spec S, other cores through their RVFI commit port | direct: the classes are checked on the RTL |
 | covers | the ISA as Sail defines it | exactly what the RTL implements, custom instructions included |
 | trusts | the Sail → Lean translation | the RTL → certificate front end |
@@ -46,7 +46,7 @@ theorem takes it as a hypothesis. Two kinds of spec plug into it:
 | instance | spec | per core | gives |
 |---|---|---|---|
 | A: bus level | the ISA spec S of PicoRV32 | the refinement check against S | equal bus traffic, prefetches included |
-| B: commit level | LIFT's `Arch`, one commit record per instruction; one spec per profile | an observation map from the core's RVFI port, and the refinement check | equal instruction streams; no new spec for a new core |
+| B: commit level | LIFT's `Arch_Model`, one commit record per instruction; one spec per profile | an observation map from the core's RVFI port, and the refinement check | equal instruction streams; no new spec for a new core |
 
 RVFI (the RISC-V Formal Interface) is a port that reports each retired instruction: pc, instruction
 word, register write, memory access, trap. PicoRV32 has it (behind `RISCV_FORMAL`). Ibex,
@@ -65,6 +65,6 @@ About instance A:
 ## Test programs and external references
 
 - No firmware lives here (`../README.md`, Rules).
-- Unit programs are assembled in Lean at test time (`Sail_Refined_Simulator/LIFTRVSail/Oracle/Asm.lean`).
+- Unit programs are assembled in Lean at test time (`Sail_Refined_Simulator/LIFTRVSail/Sail_Oracle/Asm.lean`).
 - riscv-tests come in through `RISCV_TESTS` (their `build/isa` folder).
 - Spike and Sail's C emulator are references for differential runs (`SPIKE`, `SAIL_SIM`).

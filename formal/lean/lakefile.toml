@@ -61,20 +61,20 @@ leanOptions.weak.linter.style.nameCheck = false
 moreLeanArgs = ["--tstack=400000"]
 moreLeancArgs = ["-fbracket-depth=500"]
 
-# The Sail model as a test oracle (LIFTRVSail/Oracle/Main.lean): `lift_oracle <elf>` or
+# The Sail model as a test oracle (LIFTRVSail/Sail_Oracle/Main.lean): `lift_oracle <elf>` or
 # `lift_oracle selftest`.
 [[lean_exe]]
 name = "lift_oracle"
 srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
-root = "LIFTRVSail.Oracle.Main"
+root = "LIFTRVSail.Sail_Oracle.Main"
 moreLeancArgs = ["-O3", "-DNDEBUG"]
 
-# LIFT route 1's `Arch` model against the Sail model, step by step (LIFTRVSail/Oracle/Lockstep.lean):
+# LIFT route 1's `Arch_Model` against the Sail model, step by step (LIFTRVSail/Sail_Oracle/Lockstep.lean):
 # `lift_lockstep <elf>`, `lift_lockstep selftest`, `lift_lockstep random`, `lift_lockstep decode`.
 [[lean_exe]]
 name = "lift_lockstep"
 srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
-root = "LIFTRVSail.Oracle.Lockstep"
+root = "LIFTRVSail.Sail_Oracle.Lockstep"
 moreLeancArgs = ["-O3", "-DNDEBUG"]
 
 # Generated per-design simulator launchers (pass/lean/Lgraph_IR_Semantics_Simulator/scripts/make_sim_launcher.py).

@@ -3,8 +3,8 @@
 # ($RISCV_TESTS/<test>, riscv-tests' build/isa).
 #   1. `lift_run <test>`: the verdict, steps and minstret of oracle_riscv_tests.tsv (those of Sail's
 #      model), on every test; rv32uc-p-rvc and rv32mi-p-ma_fetch run compressed instructions, which
-#      Arch and Fast_Engine run since milestone M4's C slice (before, they stopped UNSUPPORTED there);
-#   2. `fast_lockstep <test>`: Fast_Engine and Arch the same at every step, to the end.
+#      Arch_Model and Fast_Engine run since milestone M4's C slice (before, they stopped UNSUPPORTED there);
+#   2. `fast_lockstep <test>`: Fast_Engine and Arch_Model the same at every step, to the end.
 # Needs NATROOT/nat/{lift_run,fast_lockstep} (NATROOT default OUT_DIR/natroot; fast_lockstep_test.sh
 # builds them). Prints `PASS fast_riscv_tests: ...` (exit 0) or one `FAIL ...` line per difference.
 set -uo pipefail

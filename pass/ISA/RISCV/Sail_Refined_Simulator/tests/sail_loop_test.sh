@@ -8,7 +8,7 @@
 #   - `lift_oracle <elf> loop:fuel` runs `loop.while_0 max (0, 0)`, the definition the bridge's
 #     theorems speak of, with the step limit as fuel.
 # All three must give the same verdict and the same minstret. The proofs say that `loop` starts
-# with `loop.while_0`'s iterations (LIFTRVSail/Bridge/Loop.lean, `loop_prefix`); this test ties
+# with `loop.while_0`'s iterations (LIFTRVSail/Sail_Bridge/Loop.lean, `loop_prefix`); this test ties
 # the step driver, which the tests use, to the loop the proofs use, and runs the generated loop.
 # Needs formal/lean/.lake/build/bin/lift_oracle (sail_oracle_test.sh builds it).
 # Prints `PASS sail_loop_test: ...` (exit 0) or one `FAIL ...` line per difference (exit 1).

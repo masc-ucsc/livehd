@@ -4,7 +4,7 @@
 # Always (no tools needed):
 #   - the model has no `partial def`, `axiom`, `sorry` or `implemented_by` line;
 #   - the licence files are present;
-#   - LIFTRVSail/Oracle/Regs.lean is what gen_regs.py makes from the model's register list.
+#   - LIFTRVSail/Sail_Oracle/Regs.lean is what gen_regs.py makes from the model's register list.
 # With the Sail toolchain (SAIL_ROOT, SAIL_RISCV, z3; see generate.sh): the model regenerated into
 # OUT_DIR equals ../model byte for byte. Without it that part is SKIP, which STRICT=1 fails.
 # --text-only does the first part only (the quick tier; the full tier regenerates).
@@ -16,7 +16,7 @@ OUT="${1:?usage: check_intake.sh OUT_DIR [--text-only]}"
 MODE="${2:-}"
 S="$(cd "$HERE/.." && pwd)"
 M="$S/model"
-REGS="$(cd "$S/.." && pwd)/LIFTRVSail/Oracle/Regs.lean"
+REGS="$(cd "$S/.." && pwd)/LIFTRVSail/Sail_Oracle/Regs.lean"
 fail() { echo "FAIL check_intake: $*"; exit 1; }
 mkdir -p "$OUT"
 

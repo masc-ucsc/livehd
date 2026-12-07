@@ -1,11 +1,11 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `generated`: its step is `Arch`'s driver step on the view (milestone G3)
+# LIFT route 1, `generated`: its step is `Arch_Model`'s driver step on the view (milestone G3)
 
 `genStepF_spec`: one step of `generated` (`Generated_Engine/Step.lean`) satisfies M2.3's `RSpec` from every state with
-`Fast_Engine`'s invariant: its next state keeps the invariant and is `Arch.driverStep` on the view, or `Arch`
+`Fast_Engine`'s invariant: its next state keeps the invariant and is `Arch_Model.driverStep` on the view, or `Arch_Model`
 stops and the state is unchanged. One lemma does every arm (`genK_spec`, from `genFin_spec`):
-- the fetched word decodes to the instruction `i` (`Arch.ext_decode`; the decoder's facts are M2.3's,
+- the fetched word decodes to the instruction `i` (`Arch_Model.ext_decode`; the decoder's facts are M2.3's,
   `decode_spec`), and `semOf i` is the kind's term with the decoder's fields (`rfl`);
 - the generated function is the compiler's code of the term in continuation style (`gen_NAME.eq`, from
   the specializer), which is the direct code with the arm's continuations (`compileRunK_eq`);
@@ -19,11 +19,11 @@ Then `genStep_view`, `genLoop_eq` (the loop on fields is `runByStep` on `genStep
 -/
 import LIFTRVSail.Generated_Engine.Step
 import LIFTRVSail.Generated_Engine.IfaceSound
-import LIFTRVSail.Proof.ArchFast
+import LIFTRVSail.Fast_Arch_Proof.ArchFast
 
 namespace LIFTRVSail.Generated_Engine
 
-open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Proof LIFTRVSail.ISem LIFTRVSail.Arch
+open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Fast_Arch_Proof LIFTRVSail.ISem LIFTRVSail.Arch_Model
 
 /-! ## The fields: the low bits of the decoder's words -/
 
@@ -369,7 +369,7 @@ end Arms
 
 /-! ## The step -/
 
-/-- **One step of `generated`, on the state's fields, is `Arch`'s driver step on the view** (M2.3's `RSpec`). -/
+/-- **One step of `generated`, on the state's fields, is `Arch_Model`'s driver step on the view** (M2.3's `RSpec`). -/
 theorem genStepF_spec (m : M) (h : Inv m) :
     RSpec m (genStepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
   unfold genStepF
@@ -591,9 +591,9 @@ theorem genStepF_stop (m : M) (pc' x' pages' minstret' mcycle' mtime' mip' minc'
          exact armK_stop h)
   · exact slowF_stop h
 
-/-- One step of `generated` is one step of `Arch`'s driver on the view, and keeps the invariant. -/
+/-- One step of `generated` is one step of `Arch_Model`'s driver on the view, and keeps the invariant. -/
 theorem genStep_view (m : M) (h : Inv m) :
-    (∀ m', genStep m = some m' → Inv m') ∧ (genStep m).map view = Arch.driverStep (view m).1 (view m).2 := by
+    (∀ m', genStep m = some m' → Inv m') ∧ (genStep m).map view = Arch_Model.driverStep (view m).1 (view m).2 := by
   have hs := genStepF_spec m h
   unfold genStep
   revert hs

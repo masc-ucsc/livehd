@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# bridge_test.sh OUT_DIR [--text-only]: the bridge, `Arch` equal to Sail's model on ClassI
-# (milestone M2.4, LIFTRVSail/Bridge).
-#   1. LIFTRVSail/Bridge/Gen/*.lean is what Bridge/gen_bridge.py makes (the 32-way register
+# bridge_test.sh OUT_DIR [--text-only]: the bridge, `Arch_Model` equal to Sail's model on ClassI
+# (milestone M2.4, LIFTRVSail/Sail_Bridge).
+#   1. LIFTRVSail/Sail_Bridge/Gen/*.lean is what Sail_Bridge/gen_bridge.py makes (the 32-way register
 #      lemmas come from one template);
-#   2. no Bridge module has a `sorry`, `native_decide`, `bv_decide`, `axiom` or `implemented_by`;
+#   2. no Sail_Bridge module has a `sorry`, `native_decide`, `bv_decide`, `axiom` or `implemented_by`;
 #   (--text-only stops here: the quick tier)
-#   3. Sail/intake/fetch_runtime.sh, then lake builds LIFTRVSail.Bridge.Audit: the bridge and its
+#   3. Sail/intake/fetch_runtime.sh, then lake builds LIFTRVSail.Sail_Bridge.Audit: the bridge and its
 #      `#audit_axioms` lines, each of which fails the build on an axiom beyond the standard three;
 #   4. the build printed every gate line of Audit.lean, each naming only axioms among propext,
 #      Classical.choice and Quot.sound.
@@ -14,7 +14,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SR="$(cd "$HERE/.." && pwd)"
 ROOT="$(cd "$SR/../../../.." && pwd)"
-B="$SR/LIFTRVSail/Bridge"
+B="$SR/LIFTRVSail/Sail_Bridge"
 OUT="${1:?usage: bridge_test.sh OUT_DIR [--text-only]}"
 MODE="${2:-}"
 fail() { echo "FAIL bridge_test: $*"; exit 1; }
@@ -27,7 +27,7 @@ for f in "$OUT"/gen/*.lean; do
   cmp -s "$f" "$B/Gen/$(basename "$f")" || fail "$B/Gen/$(basename "$f") is not what gen_bridge.py makes (diff $f)"
 done
 [[ $n -gt 0 ]] || fail "gen_bridge.py wrote no file"
-[[ $(ls "$B"/Gen/*.lean | wc -l) -eq $n ]] || fail "Bridge/Gen has a file gen_bridge.py does not make"
+[[ $(ls "$B"/Gen/*.lean | wc -l) -eq $n ]] || fail "Sail_Bridge/Gen has a file gen_bridge.py does not make"
 bad=$(grep -rn -E '\bsorry\b|native_decide|bv_decide|^\s*axiom\b|implemented_by' "$B" --include=*.lean | head -3)
 [[ -z "$bad" ]] || fail "a forbidden word in the bridge: $bad"
 texts="Gen ($n files) is gen_bridge.py's, no sorry/native_decide/bv_decide/axiom"
@@ -37,11 +37,11 @@ if [[ "$MODE" == --text-only ]]; then
 fi
 
 bash "$SR/Sail/intake/fetch_runtime.sh" > "$OUT/fetch_runtime.log" 2>&1 || fail "fetch_runtime.sh failed ($OUT/fetch_runtime.log)"
-(cd "$ROOT/formal/lean" && lake build LIFTRVSail.Bridge.Audit) > "$OUT/build.log" 2>&1 ||
-  fail "lake build LIFTRVSail.Bridge.Audit failed ($OUT/build.log)"
+(cd "$ROOT/formal/lean" && lake build LIFTRVSail.Sail_Bridge.Audit) > "$OUT/build.log" 2>&1 ||
+  fail "lake build LIFTRVSail.Sail_Bridge.Audit failed ($OUT/build.log)"
 want=$(grep -c '^#audit_axioms' "$B/Audit.lean")
 std='(propext|Classical\.choice|Quot\.sound)'
-got=$(grep -cE "Bridge/Audit\.lean:.*(depends on axioms: \[$std(, $std)*\]|does not depend on any axioms)" "$OUT/build.log")
+got=$(grep -cE "Sail_Bridge/Audit\.lean:.*(depends on axioms: \[$std(, $std)*\]|does not depend on any axioms)" "$OUT/build.log")
 # lake replays a cached build's messages, so the lines are there on a rebuild too
 [[ $want -gt 0 && $got -eq $want ]] || fail "$got of $want gate lines name only standard axioms ($OUT/build.log)"
 echo "PASS bridge_test: $texts; lake built the bridge, $got gate lines with only propext, Classical.choice, Quot.sound"

@@ -4,16 +4,16 @@
 
 Kernel-only, gated in `LIFTRVSail/Audit.lean`.
 
-- `archRef_runN`: the reference's loop (`IsaRef.runN archRef`, LIFT's `runByStep` on `Arch`'s driver
+- `archRef_runN`: the reference's loop (`IsaRef.runN archRef`, LIFT's `runByStep` on `Arch_Model`'s driver
   step) is M2.3's `Fast_Engine.archRunN`.
-- `fastEngine_sound`: `fast` has the contract (`IsaEngine.SoundWith archRef Proof.Inv`): its load is
-  `archStart` on the view (M2.3's `view_init`), its run is `Arch`'s driver loop on the view and
+- `fastEngine_sound`: `fast` has the contract (`IsaEngine.SoundWith archRef Fast_Arch_Proof.Inv`): its load is
+  `archStart` on the view (M2.3's `view_init`), its run is `Arch_Model`'s driver loop on the view and
   keeps the invariant (M2.3's `step_view` and `loop_eq_runN`, through LIFT's `runByStep_view`), and
   its counting run `Fast_Engine.runStats` runs as `Fast_Engine.run` (`runStats_run`).
-- `archEngine_sound`: `arch` has the contract, with no invariant: `Arch`'s step is the reference's
+- `archEngine_sound`: `arch` has the contract, with no invariant: `Arch_Model`'s step is the reference's
   step, and `compactX a = a`.
 - `generatedEngine_sound` (milestone G3): `generated` has the contract, with `Fast_Engine`'s invariant: its step is
-  `Arch`'s driver step on the view (`Generated_Engine.genStep_view`, from the compiler's theorem, `semOf.sound` and
+  `Arch_Model`'s driver step on the view (`Generated_Engine.genStep_view`, from the compiler's theorem, `semOf.sound` and
   the slow path's lemma, `Generated_Engine/Sound.lean`), its loop is `runByStep` on that step (`Generated_Engine.genLoop_eq`),
   and its counting run is its run (`Generated_Engine.genRunStats_run`).
 - `cachedEngine_sound` (milestone M5b): `cached` has the contract, with `Fast_Engine`'s invariant: its run is
@@ -27,16 +27,16 @@ Kernel-only, gated in `LIFTRVSail/Audit.lean`.
   `blockEngine_run_view`: each engine's run in the form of M2.3's `Fast_Engine.runN_view`:
   `(view (run s n).1, (run s n).2) = Fast_Engine.archRunN n (view s)`.
 - `selectEngine_sound`, `selectEngine_run`: every engine the selector returns has the contract, and
-  `lift_run engine:<name>` runs `Arch`'s driver loop from `archStart`, assuming the loaded pages are
+  `lift_run engine:<name>` runs `Arch_Model`'s driver loop from `archStart`, assuming the loaded pages are
   well formed (`PagesOK`: `fast`, `generated`, `cached` and `block` need it for their invariant, `arch` does
   not).
 - `selectEngine_loaded`, `selectEngine_run_image`: the same with no assumption. The loader is proved
-  (`Proof/Loader.lean`: `pagesOf_ok`), so every loaded state has its engine's invariant, and the
-  start is `Arch.init` on the image's memory (`archStart_image`, `imageMem`).
+  (`Fast_Arch_Proof/Loader.lean`: `pagesOf_ok`), so every loaded state has its engine's invariant, and the
+  start is `Arch_Model.init` on the image's memory (`archStart_image`, `imageMem`).
 -/
 import LIFTRVSail.Engine
-import LIFTRVSail.Proof.ArchFast
-import LIFTRVSail.Proof.Loader
+import LIFTRVSail.Fast_Arch_Proof.ArchFast
+import LIFTRVSail.Fast_Arch_Proof.Loader
 import LIFTRVSail.Generated_Engine.Sound
 import LIFTRVSail.Cached_Engine.Sound
 import LIFTRVSail.Block_Engine.Sound
@@ -55,7 +55,7 @@ theorem archRef_runN : ∀ (n : Nat) (s : RefState), archRef.runN n s = Fast_Eng
     by_cases hd : a.htif.done = true
     · simp only [hd, ite_true]
     · simp only [hd]
-      cases Arch.driverStep a c with
+      cases Arch_Model.driverStep a c with
       | none => rfl
       | some s' => exact archRef_runN n s'
 
@@ -100,11 +100,11 @@ theorem fastEngine_run (m : Fast_Engine.M) (n : Nat) : fastEngine.run m n = Fast
   Fast_Engine.loop_eq_runN n m
 
 /-- **`fast` has the contract**, with `Fast_Engine`'s invariant (M2.3). -/
-theorem fastEngine_sound : fastEngine.SoundWith archRef Proof.Inv where
+theorem fastEngine_sound : fastEngine.SoundWith archRef Fast_Arch_Proof.Inv where
   load img tohost := Fast_Engine.view_init _ _ _
   run m h n := by
     rw [fastEngine_run, Fast_Engine.runN_eq_runByStep]
-    exact runByStep_view Fast_Engine.step (fun m => m.k.htif.done) Fast_Engine.view archRef Proof.Inv
+    exact runByStep_view Fast_Engine.step (fun m => m.k.htif.done) Fast_Engine.view archRef Fast_Arch_Proof.Inv
       (fun m h => Fast_Engine.step_view m h) (fun _ => rfl) n m h
   stats m n := by
     show (match Fast_Engine.runStats m n with
@@ -112,27 +112,27 @@ theorem fastEngine_sound : fastEngine.SoundWith archRef Proof.Inv where
     rw [← Fast_Engine.runStats_run m n]
   ckpt _ _ h := by simp [fastEngine] at h
 
-/-- `fast`'s run in M2.3's form: `n` steps are `n` steps of `Arch`'s driver loop on the view. -/
-theorem fastEngine_run_view (m : Fast_Engine.M) (h : Proof.Inv m) (n : Nat) :
+/-- `fast`'s run in M2.3's form: `n` steps are `n` steps of `Arch_Model`'s driver loop on the view. -/
+theorem fastEngine_run_view (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat) :
     (fastEngine.view (fastEngine.run m n).1, (fastEngine.run m n).2) =
       Fast_Engine.archRunN n (fastEngine.view m) := by
   rw [(fastEngine_sound.run m h n).2, archRef_runN]
 
 /-- `fast`'s loaded state has the invariant when the loaded pages are well formed. -/
 theorem fastEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat)
-    (hp : Proof.PagesOK (Fast_Engine.pagesOf img)) : Proof.Inv (fastEngine.load img tohost) :=
+    (hp : Fast_Arch_Proof.PagesOK (Fast_Engine.pagesOf img)) : Fast_Arch_Proof.Inv (fastEngine.load img tohost) :=
   Fast_Engine.init_inv _ _ _ hp
 
 /-! ## `arch` -/
 
 /-- Compacting the registers changes nothing. -/
-theorem compactX_eq (a : Arch.Machine) : compactX a = a := by
+theorem compactX_eq (a : Arch_Model.Machine) : compactX a = a := by
   simp [compactX]
 
-/-- `archStep` is `Arch`'s driver step. -/
-theorem archStep_eq (s : RefState) : archStep s = Arch.driverStep s.1 s.2 := by
+/-- `archStep` is `Arch_Model`'s driver step. -/
+theorem archStep_eq (s : RefState) : archStep s = Arch_Model.driverStep s.1 s.2 := by
   simp only [archStep, compactX_eq]
-  cases Arch.driverStep s.1 s.2 <;> rfl
+  cases Arch_Model.driverStep s.1 s.2 <;> rfl
 
 /-- **`arch` has the contract**, with no invariant. -/
 theorem archEngine_sound : archEngine.SoundWith archRef (fun _ => True) :=
@@ -140,7 +140,7 @@ theorem archEngine_sound : archEngine.SoundWith archRef (fun _ => True) :=
     (fun _ => True) (fun _ _ => rfl)
     (fun s _ => ⟨fun _ _ => trivial, by simp only [Option.map_id, id_eq]; exact archStep_eq s⟩) (fun _ => rfl)
 
-/-- `arch`'s run in M2.3's form: it is `Arch`'s driver loop. -/
+/-- `arch`'s run in M2.3's form: it is `Arch_Model`'s driver loop. -/
 theorem archEngine_run_view (s : RefState) (n : Nat) :
     (archEngine.view (archEngine.run s n).1, (archEngine.run s n).2) = Fast_Engine.archRunN n (archEngine.view s) := by
   rw [(archEngine_sound.run s trivial n).2, archRef_runN]
@@ -153,11 +153,11 @@ theorem generatedEngine_run (m : Fast_Engine.M) (n : Nat) :
   Generated_Engine.genLoop_eq n m
 
 /-- **`generated` has the contract**, with `Fast_Engine`'s invariant. -/
-theorem generatedEngine_sound : generatedEngine.SoundWith archRef Proof.Inv where
+theorem generatedEngine_sound : generatedEngine.SoundWith archRef Fast_Arch_Proof.Inv where
   load img tohost := Fast_Engine.view_init _ _ _
   run m h n := by
     rw [generatedEngine_run]
-    exact runByStep_view Generated_Engine.genStep (fun m => m.k.htif.done) Fast_Engine.view archRef Proof.Inv
+    exact runByStep_view Generated_Engine.genStep (fun m => m.k.htif.done) Fast_Engine.view archRef Fast_Arch_Proof.Inv
       (fun m h => Generated_Engine.genStep_view m h) (fun _ => rfl) n m h
   stats m n := by
     show (match Generated_Engine.genRunStats m n with
@@ -165,26 +165,26 @@ theorem generatedEngine_sound : generatedEngine.SoundWith archRef Proof.Inv wher
     rw [← Generated_Engine.genRunStats_run m n]
   ckpt _ _ h := by simp [generatedEngine] at h
 
-/-- `generated`'s run in M2.3's form: `n` steps are `n` steps of `Arch`'s driver loop on the view. -/
-theorem generatedEngine_run_view (m : Fast_Engine.M) (h : Proof.Inv m) (n : Nat) :
+/-- `generated`'s run in M2.3's form: `n` steps are `n` steps of `Arch_Model`'s driver loop on the view. -/
+theorem generatedEngine_run_view (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat) :
     (generatedEngine.view (generatedEngine.run m n).1, (generatedEngine.run m n).2) = Fast_Engine.archRunN n (generatedEngine.view m) := by
   rw [(generatedEngine_sound.run m h n).2, archRef_runN]
 
 /-- `generated`'s loaded state has the invariant when the loaded pages are well formed. -/
 theorem generatedEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat)
-    (hp : Proof.PagesOK (Fast_Engine.pagesOf img)) : Proof.Inv (generatedEngine.load img tohost) :=
+    (hp : Fast_Arch_Proof.PagesOK (Fast_Engine.pagesOf img)) : Fast_Arch_Proof.Inv (generatedEngine.load img tohost) :=
   Fast_Engine.init_inv _ _ _ hp
 
 /-! ## `cached` (milestone M5b) -/
 
 /-- `cached`'s run is `fast`'s, from every state with `Fast_Engine`'s invariant (`Cached_Engine.run_eq`: the simulation
 under `CacheOK`). -/
-theorem cachedEngine_run (m : Fast_Engine.M) (h : Proof.Inv m) (n : Nat) : cachedEngine.run m n = fastEngine.run m n :=
+theorem cachedEngine_run (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat) : cachedEngine.run m n = fastEngine.run m n :=
   Cached_Engine.run_eq m h n
 
 /-- **`cached` has the contract**, with `Fast_Engine`'s invariant: its run is `fast`'s (`cachedEngine_run`), so
 `fastEngine_sound` gives the rest. -/
-theorem cachedEngine_sound : cachedEngine.SoundWith archRef Proof.Inv where
+theorem cachedEngine_sound : cachedEngine.SoundWith archRef Fast_Arch_Proof.Inv where
   load img tohost := Fast_Engine.view_init _ _ _
   run m h n := by
     rw [cachedEngine_run m h n]
@@ -195,26 +195,26 @@ theorem cachedEngine_sound : cachedEngine.SoundWith archRef Proof.Inv where
     rw [← Cached_Engine.runStats_run m n]
   ckpt _ _ h := by simp [cachedEngine] at h
 
-/-- `cached`'s run in M2.3's form: `n` steps are `n` steps of `Arch`'s driver loop on the view. -/
-theorem cachedEngine_run_view (m : Fast_Engine.M) (h : Proof.Inv m) (n : Nat) :
+/-- `cached`'s run in M2.3's form: `n` steps are `n` steps of `Arch_Model`'s driver loop on the view. -/
+theorem cachedEngine_run_view (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat) :
     (cachedEngine.view (cachedEngine.run m n).1, (cachedEngine.run m n).2) = Fast_Engine.archRunN n (cachedEngine.view m) := by
   rw [(cachedEngine_sound.run m h n).2, archRef_runN]
 
 /-- `cached`'s loaded state has the invariant when the loaded pages are well formed. -/
 theorem cachedEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat)
-    (hp : Proof.PagesOK (Fast_Engine.pagesOf img)) : Proof.Inv (cachedEngine.load img tohost) :=
+    (hp : Fast_Arch_Proof.PagesOK (Fast_Engine.pagesOf img)) : Fast_Arch_Proof.Inv (cachedEngine.load img tohost) :=
   Fast_Engine.init_inv _ _ _ hp
 
 /-! ## `block` (milestone M5c) -/
 
 /-- `block`'s run is `fast`'s, from every state with `Fast_Engine`'s invariant: it is `cached`'s run
 (`Block_Engine.run_eq_cache`, for every state), which is `fast`'s (`Cached_Engine.run_eq`). -/
-theorem blockEngine_run (m : Fast_Engine.M) (h : Proof.Inv m) (n : Nat) : blockEngine.run m n = fastEngine.run m n :=
+theorem blockEngine_run (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat) : blockEngine.run m n = fastEngine.run m n :=
   Block_Engine.run_eq m h n
 
 /-- **`block` has the contract**, with `Fast_Engine`'s invariant: its run is `fast`'s (`blockEngine_run`), so
 `fastEngine_sound` gives the rest. -/
-theorem blockEngine_sound : blockEngine.SoundWith archRef Proof.Inv where
+theorem blockEngine_sound : blockEngine.SoundWith archRef Fast_Arch_Proof.Inv where
   load img tohost := Fast_Engine.view_init _ _ _
   run m h n := by
     rw [blockEngine_run m h n]
@@ -225,14 +225,14 @@ theorem blockEngine_sound : blockEngine.SoundWith archRef Proof.Inv where
     rw [← Block_Engine.runStats_run m n]
   ckpt _ _ h := by simp [blockEngine] at h
 
-/-- `block`'s run in M2.3's form: `n` steps are `n` steps of `Arch`'s driver loop on the view. -/
-theorem blockEngine_run_view (m : Fast_Engine.M) (h : Proof.Inv m) (n : Nat) :
+/-- `block`'s run in M2.3's form: `n` steps are `n` steps of `Arch_Model`'s driver loop on the view. -/
+theorem blockEngine_run_view (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat) :
     (blockEngine.view (blockEngine.run m n).1, (blockEngine.run m n).2) = Fast_Engine.archRunN n (blockEngine.view m) := by
   rw [(blockEngine_sound.run m h n).2, archRef_runN]
 
 /-- `block`'s loaded state has the invariant when the loaded pages are well formed. -/
 theorem blockEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat)
-    (hp : Proof.PagesOK (Fast_Engine.pagesOf img)) : Proof.Inv (blockEngine.load img tohost) :=
+    (hp : Fast_Arch_Proof.PagesOK (Fast_Engine.pagesOf img)) : Fast_Arch_Proof.Inv (blockEngine.load img tohost) :=
   Fast_Engine.init_inv _ _ _ hp
 
 /-! ## The selector -/
@@ -241,21 +241,21 @@ theorem blockEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat)
 when the loaded pages are well formed. -/
 theorem selectEngine_sound {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b) :
     ∃ Inv, b.engine.SoundWith archRef Inv ∧
-      ∀ img tohost, Proof.PagesOK (Fast_Engine.pagesOf img) → Inv (b.engine.load img tohost) := by
+      ∀ img tohost, Fast_Arch_Proof.PagesOK (Fast_Engine.pagesOf img) → Inv (b.engine.load img tohost) := by
   have hm := (select_mem h).1
   simp only [engines, List.mem_cons, List.mem_nil_iff, or_false] at hm
   rcases hm with rfl | rfl | rfl | rfl | rfl
-  · exact ⟨Proof.Inv, fastEngine_sound, fun img tohost hp => fastEngine_load_inv img tohost hp⟩
+  · exact ⟨Fast_Arch_Proof.Inv, fastEngine_sound, fun img tohost hp => fastEngine_load_inv img tohost hp⟩
   · exact ⟨fun _ => True, archEngine_sound, fun _ _ _ => trivial⟩
-  · exact ⟨Proof.Inv, generatedEngine_sound, fun img tohost hp => generatedEngine_load_inv img tohost hp⟩
-  · exact ⟨Proof.Inv, cachedEngine_sound, fun img tohost hp => cachedEngine_load_inv img tohost hp⟩
-  · exact ⟨Proof.Inv, blockEngine_sound, fun img tohost hp => blockEngine_load_inv img tohost hp⟩
+  · exact ⟨Fast_Arch_Proof.Inv, generatedEngine_sound, fun img tohost hp => generatedEngine_load_inv img tohost hp⟩
+  · exact ⟨Fast_Arch_Proof.Inv, cachedEngine_sound, fun img tohost hp => cachedEngine_load_inv img tohost hp⟩
+  · exact ⟨Fast_Arch_Proof.Inv, blockEngine_sound, fun img tohost hp => blockEngine_load_inv img tohost hp⟩
 
 /-- **`lift_run engine:<name>`**: whatever engine the selector returns, its run from the loaded image
-is `Arch`'s driver loop from `archStart` (the plain run and the counting run alike), when the
+is `Arch_Model`'s driver loop from `archStart` (the plain run and the counting run alike), when the
 loaded pages are well formed. -/
 theorem selectEngine_run {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b)
-    (img : HDLProof.Run.Image) (tohost : Option Nat) (hp : Proof.PagesOK (Fast_Engine.pagesOf img)) (n : Nat) :
+    (img : HDLProof.Run.Image) (tohost : Option Nat) (hp : Fast_Arch_Proof.PagesOK (Fast_Engine.pagesOf img)) (n : Nat) :
     (b.engine.view (b.engine.run (b.engine.load img tohost) n).1, (b.engine.run (b.engine.load img tohost) n).2) =
         Fast_Engine.archRunN n (archStart img tohost) ∧
       (b.engine.runStats (b.engine.load img tohost) n).1 = b.engine.run (b.engine.load img tohost) n := by
@@ -266,17 +266,17 @@ theorem selectEngine_run {name : String} {b : AnyEngine RefState} (h : selectEng
 
 /-! ## With the loader proved: no assumption -/
 
-/-- The reference's start for an image is `Arch.init` on the image's memory (`imageMem`: the last
+/-- The reference's start for an image is `Arch_Model.init` on the image's memory (`imageMem`: the last
 segment's byte at each address below 2^32 that a segment covers, 0 elsewhere). -/
 theorem archStart_image (img : HDLProof.Run.Image) (tohost : Option Nat) :
     archStart img tohost =
-      (Arch.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec)) (Proof.imageMem img), 0) := by
+      (Arch_Model.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec)) (Fast_Arch_Proof.imageMem img), 0) := by
   unfold archStart
-  rw [Proof.viewMem_pagesOf]
+  rw [Fast_Arch_Proof.viewMem_pagesOf]
 
 /-- `fast`'s loaded state has its invariant, for every image. -/
 theorem fastEngine_load_inv_image (img : HDLProof.Run.Image) (tohost : Option Nat) :
-    Proof.Inv (fastEngine.load img tohost) :=
+    Fast_Arch_Proof.Inv (fastEngine.load img tohost) :=
   Fast_Engine.load_inv img tohost
 
 /-- **Every engine the selector returns has the contract, and its loaded state has the invariant**,
@@ -284,26 +284,26 @@ for every image (`selectEngine_sound` with the loader's assumption discharged). 
 theorem selectEngine_loaded {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b) :
     ∃ Inv, b.engine.SoundWith archRef Inv ∧ ∀ img tohost, Inv (b.engine.load img tohost) := by
   obtain ⟨Inv, hs, hl⟩ := selectEngine_sound h
-  exact ⟨Inv, hs, fun img tohost => hl img tohost (Proof.pagesOf_ok img)⟩
+  exact ⟨Inv, hs, fun img tohost => hl img tohost (Fast_Arch_Proof.pagesOf_ok img)⟩
 
 /-- **`lift_run engine:<name>`, from any image**: whatever engine the selector returns, its run from
-the loaded image is `Arch`'s driver loop from `Arch.init` on the image's memory (the plain run and
+the loaded image is `Arch_Model`'s driver loop from `Arch_Model.init` on the image's memory (the plain run and
 the counting run alike). `selectEngine_run` with no assumption. -/
 theorem selectEngine_run_image {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b)
     (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
     (b.engine.view (b.engine.run (b.engine.load img tohost) n).1, (b.engine.run (b.engine.load img tohost) n).2) =
-        Fast_Engine.archRunN n (Arch.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec))
-          (Proof.imageMem img), 0) ∧
+        Fast_Engine.archRunN n (Arch_Model.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec))
+          (Fast_Arch_Proof.imageMem img), 0) ∧
       (b.engine.runStats (b.engine.load img tohost) n).1 = b.engine.run (b.engine.load img tohost) n := by
   rw [← archStart_image]
-  exact selectEngine_run h img tohost (Proof.pagesOf_ok img) n
+  exact selectEngine_run h img tohost (Fast_Arch_Proof.pagesOf_ok img) n
 
 /-! ## No engine stops at a compressed instruction (milestone M4: C)
 
-Before M4's C slice, `Arch`'s driver step was `none` at a compressed instruction it did not model, and
-every engine stopped there (`.unsupported`). `Arch` now models them all (`Proof.driverStep_isSome`), so
+Before M4's C slice, `Arch_Model`'s driver step was `none` at a compressed instruction it did not model, and
+every engine stopped there (`.unsupported`). `Arch_Model` now models them all (`Fast_Arch_Proof.driverStep_isSome`), so
 its driver loop never stops `.unsupported`, and neither does any engine with the contract: `fast` and
-`generated` run compressed instructions through their slow path, which is `Arch`'s step. -/
+`generated` run compressed instructions through their slow path, which is `Arch_Model`'s step. -/
 
 /-- A loop of a step that never returns `none` never stops `.unsupported`. -/
 theorem runByStep_ne_unsupported {α : Type} (step : α → Option α) (done : α → Bool)
@@ -318,9 +318,9 @@ theorem runByStep_ne_unsupported {α : Type} (step : α → Option α) (done : �
       · have := hs s; rw [h] at this; cases this
       · exact runByStep_ne_unsupported step done hs n s'
 
-/-- `Arch`'s driver loop never stops `.unsupported`. -/
+/-- `Arch_Model`'s driver loop never stops `.unsupported`. -/
 theorem archRef_runN_ne_unsupported (n : Nat) (s : RefState) : (archRef.runN n s).2.1 ≠ .unsupported :=
-  runByStep_ne_unsupported archRef.step archRef.done (fun s => Proof.driverStep_isSome s.1 s.2) n s
+  runByStep_ne_unsupported archRef.step archRef.done (fun s => Fast_Arch_Proof.driverStep_isSome s.1 s.2) n s
 
 /-- **No engine with the contract stops `.unsupported`**, from any state with its invariant. -/
 theorem engine_ne_unsupported {σ : Type} {E : Engine σ} {Inv : σ → Prop} (hE : E.SoundWith archRef Inv)
@@ -346,16 +346,16 @@ theorem fastEngine_ne_unsupported (img : HDLProof.Run.Image) (tohost : Option Na
 /-- `generated` never stops `.unsupported` from a loaded image. -/
 theorem generatedEngine_ne_unsupported (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
     (generatedEngine.run (generatedEngine.load img tohost) n).2.1 ≠ .unsupported :=
-  engine_ne_unsupported generatedEngine_sound _ (generatedEngine_load_inv img tohost (Proof.pagesOf_ok img)) n
+  engine_ne_unsupported generatedEngine_sound _ (generatedEngine_load_inv img tohost (Fast_Arch_Proof.pagesOf_ok img)) n
 
 /-- `cached` never stops `.unsupported` from a loaded image. -/
 theorem cachedEngine_ne_unsupported (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
     (cachedEngine.run (cachedEngine.load img tohost) n).2.1 ≠ .unsupported :=
-  engine_ne_unsupported cachedEngine_sound _ (cachedEngine_load_inv img tohost (Proof.pagesOf_ok img)) n
+  engine_ne_unsupported cachedEngine_sound _ (cachedEngine_load_inv img tohost (Fast_Arch_Proof.pagesOf_ok img)) n
 
 /-- `block` never stops `.unsupported` from a loaded image. -/
 theorem blockEngine_ne_unsupported (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
     (blockEngine.run (blockEngine.load img tohost) n).2.1 ≠ .unsupported :=
-  engine_ne_unsupported blockEngine_sound _ (blockEngine_load_inv img tohost (Proof.pagesOf_ok img)) n
+  engine_ne_unsupported blockEngine_sound _ (blockEngine_load_inv img tohost (Fast_Arch_Proof.pagesOf_ok img)) n
 
 end LIFTRVSail

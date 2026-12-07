@@ -3,18 +3,18 @@
 # LIFT route 1: the RISC-V engines (`IsaEngine`) and how to choose one
 
 Route 1's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_engine.md`):
-- the reference state `RefState` is `Arch`'s machine and the driver's count of steps since the last
+- the reference state `RefState` is `Arch_Model`'s machine and the driver's count of steps since the last
   clock tick, what `Fast_Engine.view` gives;
-- the reference `archRef` is `Arch`'s driver loop: the start of `lift_oracle` (`Arch.init` on the
-  image's bytes), `Arch.driverStep` (Sail's `try_step`, then `tick_clock` every second step), and
+- the reference `archRef` is `Arch_Model`'s driver loop: the start of `lift_oracle` (`Arch_Model.init` on the
+  image's bytes), `Arch_Model.driverStep` (Sail's `try_step`, then `tick_clock` every second step), and
   the end when HTIF reports it;
 - `fastEngine` is the simulator `Fast_Engine`, unchanged: its run is `Fast_Engine.run`, the tail-recursive loop;
   its counters are the steps on the fast path and on the slow path; its commit line is
   `Fast_Engine.commitLine`;
-- `archEngine` is `Arch` itself, run by `runByStep` on `Arch.driverStep`: the reference, and slow.
+- `archEngine` is `Arch_Model` itself, run by `runByStep` on `Arch_Model.driverStep`: the reference, and slow.
   Its state is the reference state. After each step it reads the 32 registers into an array
   (`compactX`), so a register read never walks back through every earlier write; `compactX a = a`
-  (`EngineSound.lean`). Memory stays `Arch`'s function of writes, so a read walks back through the
+  (`EngineSound.lean`). Memory stays `Arch_Model`'s function of writes, so a read walks back through the
   stores: a run of millions of stores is slow. Its one counter, `arch`, counts the steps.
 - `generatedEngine` (milestone G3) runs `Fast_Engine`'s state with a step made of `Fast_Engine`'s guards and decoder, then
   the functions `isem_gen` generated from the `ISem` terms (`Generated_Engine/Step.lean`), else `Fast_Engine`'s slow path;
@@ -43,7 +43,7 @@ be removed with G4's knob engine (`pass/ISA/formats/isa_engine.md`).
 
 The contract of each engine, the M2.3 form `view (run s n) = Fast_Engine.archRunN n (view s)`, and the
 selector's: `EngineSound.lean`. What the contract gives on Sail's model:
-`Bridge/FastSail.lean`, `engine_eq_sail_on_classI`.
+`Sail_Bridge/FastSail.lean`, `engine_eq_sail_on_classI`.
 -/
 import LIFT.Engine
 import LIFTRVSail.Fast_Engine.Log
@@ -55,20 +55,20 @@ namespace LIFTRVSail
 
 open LIFT LIFTRV
 
-/-- The reference state of route 1's engines: `Arch`'s machine, and the driver's count of steps
+/-- The reference state of route 1's engines: `Arch_Model`'s machine, and the driver's count of steps
 since the last clock tick (0 or 1). -/
-abbrev RefState := Arch.Machine × Nat
+abbrev RefState := Arch_Model.Machine × Nat
 
-/-- The start of a program image as `Fast_Engine.load` makes it, seen as `Arch`'s state: `Arch.init` at
+/-- The start of a program image as `Fast_Engine.load` makes it, seen as `Arch_Model`'s state: `Arch_Model.init` at
 the image's entry, HTIF at `tohost`, memory the image's bytes below 2^32 (0 elsewhere). -/
 def archStart (img : HDLProof.Run.Image) (tohost : Option Nat) : RefState :=
-  (Arch.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec))
+  (Arch_Model.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec))
     (Fast_Engine.viewMem (Fast_Engine.pagesOf img)), 0)
 
-/-- **Route 1's reference: `Arch`'s driver loop.** -/
+/-- **Route 1's reference: `Arch_Model`'s driver loop.** -/
 def archRef : IsaRef RefState where
   start := archStart
-  step s := Arch.driverStep s.1 s.2
+  step s := Arch_Model.driverStep s.1 s.2
   done s := s.1.htif.done
 
 /-- A RISC-V engine of route 1: an engine over `RefState`. -/
@@ -88,24 +88,24 @@ def fastEngine : Engine Fast_Engine.M where
   view := Fast_Engine.view
   commitLine := Fast_Engine.commitLine
 
-/-! ## `arch`: `Arch` itself -/
+/-! ## `arch`: `Arch_Model` itself -/
 
 /-- The same machine with its 32 registers read once into an array: a register read is then one
 array access, not a walk back through every earlier write. -/
-def compactX (a : Arch.Machine) : Arch.Machine :=
+def compactX (a : Arch_Model.Machine) : Arch_Model.Machine :=
   let arr : Array (BitVec 32) := Array.ofFn (n := 32) fun j => a.x j
   { a with x := fun j => arr[j.val]'(by simp [arr, j.isLt]) }
 
-/-- `Arch`'s driver step, with the registers compacted after it. -/
+/-- `Arch_Model`'s driver step, with the registers compacted after it. -/
 def archStep (s : RefState) : Option RefState :=
-  (Arch.driverStep s.1 s.2).map fun p => (compactX p.1, p.2)
+  (Arch_Model.driverStep s.1 s.2).map fun p => (compactX p.1, p.2)
 
-/-- The commit line of a step of `Arch`: `Fast_Engine.commitLineOf` on the state before it, with the
+/-- The commit line of a step of `Arch_Model`: `Fast_Engine.commitLineOf` on the state before it, with the
 registers after it. -/
 def archCommitLine (s s' : RefState) : Option String :=
   Fast_Engine.commitLineOf s.1 fun r => UInt32.ofBitVec (s'.1.x ⟨r % 32, Nat.mod_lt _ (by decide)⟩)
 
-/-- `Arch` as an engine: its state is the reference state, its run `runByStep` on `archStep`. -/
+/-- `Arch_Model` as an engine: its state is the reference state, its run `runByStep` on `archStep`. -/
 def archEngine : Engine RefState :=
   IsaEngine.ofStep "arch" archStart archStep (fun s => s.1.htif.done) id archCommitLine
 

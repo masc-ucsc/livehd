@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# engine_riscv_tests.sh OUT_DIR: LIFT's engine `arch` (Arch itself, run as lift_run's engine) on every
+# engine_riscv_tests.sh OUT_DIR: LIFT's engine `arch` (Arch_Model itself, run as lift_run's engine) on every
 # riscv-tests program of oracle_riscv_tests.tsv ($RISCV_TESTS/<test>, riscv-tests' build/isa).
 #   1. `lift_run <test> engine:arch stats`: the verdict, steps and minstret of oracle_riscv_tests.tsv
 #      (those of Sail's model), and the counter arch=<steps>, on every test; rv32uc-p-rvc and
-#      rv32mi-p-ma_fetch run compressed instructions, which Arch runs since milestone M4's C slice
+#      rv32mi-p-ma_fetch run compressed instructions, which Arch_Model runs since milestone M4's C slice
 #      (before, they stopped UNSUPPORTED there);
 #   2. `lift_run <test> engine:arch log:commits:<file>` against `engine:fast`'s: the same text;
 #   3. `engine_lockstep arch fast <test>`: arch and fast the same at every step, the harness the

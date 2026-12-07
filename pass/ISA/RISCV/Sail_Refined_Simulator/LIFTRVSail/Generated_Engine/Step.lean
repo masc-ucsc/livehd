@@ -15,13 +15,13 @@ The engine `generated` runs `Fast_Engine`'s state (`Fast_Engine.M`) with a step 
   write is pending (the function hands it over as the register and the value, and `doneR` does the
   step's one `rset`, as `fast`'s `r` does), else `done`; on anything else (a trap, including the term's
   own misaligned-jump and alignment traps, or a load or store that is not a plain RAM access) and on
-  every word the decoder does not know, `Fast_Engine`'s slow path (`slowF`: `Arch`'s own step on the view). So
+  every word the decoder does not know, `Fast_Engine`'s slow path (`slowF`: `Arch_Model`'s own step on the view). So
   a branch ends in `done` with the next pc, as `fast`'s step does, no state record is built, and no arm
   writes a register itself (`genFin` is the same end in direct style, the form the proofs use).
 
 Nothing here is hand-written instruction semantics: the semantics come from the terms through the
 compiler. `genLoop` and `genLoopStats` are `Fast_Engine.loop` and `Fast_Engine.loopStats` with this step. The proof
-that it is `Arch`'s driver step on the view is `Generated_Engine/Sound.lean`.
+that it is `Arch_Model`'s driver step on the view is `Generated_Engine/Sound.lean`.
 -/
 import LIFTRVSail.Generated_Engine.Funs
 
@@ -32,7 +32,7 @@ open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast_Engine
 /-- The end of a step from a generated function's result: on `retire`, `Fast_Engine`'s end of a step at the
 function's next pc, registers (with its pending write, `CS.regs`) and pages; on anything else, the slow
 path. -/
-@[inline] def genFin (r : Option (Outcome Arch.ExceptionType 32 × CS)) (pc : UInt32) (x : Array UInt32)
+@[inline] def genFin (r : Option (Outcome Arch_Model.ExceptionType 32 × CS)) (pc : UInt32) (x : Array UInt32)
     (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
   match r with
   | some (.retire, s') => fin s'.npc s'.regs s'.pages minstret mcycle mtime mip cnt k
@@ -46,7 +46,7 @@ whether a write is pending a literal: the branch jumps to `doneR` or `done` with
 and the state is never built. -/
 @[inline] def retK (done : UInt32 → Array UInt32 → Pages → R)
     (doneR : UInt32 → Array UInt32 → Pages → UInt32 → UInt32 → R) (slow : Unit → R) :
-    Outcome Arch.ExceptionType 32 → CS → R
+    Outcome Arch_Model.ExceptionType 32 → CS → R
   | .retire, s' => bif s'.w then doneR s'.npc s'.x s'.pages s'.rd s'.v else done s'.npc s'.x s'.pages
   | _, _ => slow ()
 
@@ -127,7 +127,7 @@ set_option linter.unusedVariables false in
     | .slow => slowF pc x pages minstret mcycle mtime mip minc cnt k
   else slowF pc x pages minstret mcycle mtime mip minc cnt k
 
-/-- One step of `generated` on the record: `none` when `Arch` stops (a compressed instruction it does not
+/-- One step of `generated` on the record: `none` when `Arch_Model` stops (a compressed instruction it does not
 model yet). -/
 def genStep (m : M) : Option M :=
   match genStepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k with

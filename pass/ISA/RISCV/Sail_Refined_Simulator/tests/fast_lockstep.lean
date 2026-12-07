@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# fast_lockstep: LIFT's `Fast_Engine` against `Arch`, step by step (no Sail)
+# fast_lockstep: LIFT's `Fast_Engine` against `Arch_Model`, step by step (no Sail)
 
     fast_lockstep <elf> [max:N]
     fast_lockstep selftest
@@ -8,13 +8,13 @@
     fast_lockstep random [count:N] [steps:N] [seed:S] [body:N]
 
 The harness is `LIFTRVSail/Fast_Engine/Lockstep.lean`; the programs are `lift_lockstep`'s
-(`Oracle/Programs.lean`: the directed self-tests and the random programs from a seed), assembled in
+(`Sail_Oracle/Programs.lean`: the directed self-tests and the random programs from a seed), assembled in
 Lean at run time.
 
 Output, one line per program:
 - `<name> SAME steps=… verdict=… minstret=… fast=…`: no difference (`fast`: steps on `Fast_Engine`'s
   fast path);
-- `<name> UNSUPPORTED step=… pc=… half=…`: both stopped at a step `Arch` does not model, every step
+- `<name> UNSUPPORTED step=… pc=… half=…`: both stopped at a step `Arch_Model` does not model, every step
   before it the same (a compressed instruction before milestone M4's C slice; none since, and an
   ELF run that stops so fails);
 - `<name> DIFF step=… pc=… insn=…`, then one line per differing field (`  <field> fast=… arch=…`).
@@ -27,7 +27,7 @@ interpreted (`lean --run`), which the SLT/SLTU mutant check uses.
 -/
 import HDLProof.Run.Image
 import LIFTRVSail.Fast_Engine.Lockstep
-import LIFTRVSail.Oracle.Programs
+import LIFTRVSail.Sail_Oracle.Programs
 
 open LIFTRVSail.Fast_Engine LIFTRVSail.FastLockstep
 

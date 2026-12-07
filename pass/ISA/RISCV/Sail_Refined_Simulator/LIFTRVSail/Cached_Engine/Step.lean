@@ -18,7 +18,7 @@ step, and two changes to the loop:
   as `misa`, traps, interrupts, devices, the slow path's own stores) drops the whole cache.
 - **HTIF's `done` is tested only after a slow step** (and once at the start): a fast step never
   changes `k`, so it cannot change `done` (`Cached_Engine/Sound.lean`: `stepF_next_k`). `minc` is not
-  hoisted: after a slow step it is `Arch`'s value, which a write of `minstret` clears.
+  hoisted: after a slow step it is `Arch_Model`'s value, which a write of `minstret` clears.
 
 The cache lives inside one run (`run` starts it empty), so the engine's state, load, view and commit
 line are `fast`'s. The proof that `run` is `Fast_Engine.run`, by a simulation under `CacheOK` (every entry is

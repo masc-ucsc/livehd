@@ -12,7 +12,7 @@
 `<A>` and `<B>` name engines (`LIFTRVSail/Engine.lean`: `fast`, `arch`, `generated`, `cached`, `block`). The harness
 is `LIFTRVSail/EngineLockstep.lean`; `A` is the engine under test (its memory is read at the end), `B`
 the one whose view gives each step's pc, instruction and store bytes. The programs are
-`lift_lockstep`'s (`Oracle/Programs.lean`), assembled in Lean at run time.
+`lift_lockstep`'s (`Sail_Oracle/Programs.lean`), assembled in Lean at run time.
 
 - `selftest`, `random`, `<elf>`: one line per program, in the format of every lockstep of route 1
   (`SAME`, `UNSUPPORTED`, `DIFF` with one line per differing field;

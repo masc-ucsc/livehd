@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# fast_lockstep_test.sh OUT_DIR: LIFT's simulator `Fast_Engine` against `Arch`, step by step, with no Sail.
+# fast_lockstep_test.sh OUT_DIR: LIFT's simulator `Fast_Engine` against `Arch_Model`, step by step, with no Sail.
 #   1. build-opt.sh builds the natives lift_run and fast_lockstep (NO_DEFAULT_ROOTS=1: only their own
 #      modules) into NATROOT (default OUT_DIR/natroot); check_fresh.sh checks they are builds of the
 #      current sources;
 #   2. `fast_lockstep control`: nine perturbations of Fast_Engine's state must each be reported in their field;
-#   3. `fast_lockstep selftest`: the directed programs of Oracle/Programs.lean, the same at every step,
+#   3. `fast_lockstep selftest`: the directed programs of Sail_Oracle/Programs.lean, the same at every step,
 #      verdicts as expected;
 #   4. `fast_lockstep random`: 100 random programs (seeds 1 to 100, 1000 body instructions each, at
 #      most 2000 steps each), the same at every step;
 #   5. the negative control: a mutant of Fast_Engine with the bodies of SLT and SLTU swapped
 #      (LIFTRVSail/Fast_Engine/Step.lean, and every route module that comes after it in the import closure
 #      of tests/fast_lockstep.lean, lean_modules.py's order, compiled into a separate olean folder),
-#      run interpreted on 3 random programs, must differ from Arch at an SLT or SLTU instruction in
+#      run interpreted on 3 random programs, must differ from Arch_Model at an SLT or SLTU instruction in
 #      every program.
 # Needs formal/lean/.olean-dev (.build-proj.sh) for step 5. Prints `PASS fast_lockstep: ...` (exit 0),
 # else one FAIL line per part that failed (exit 1).

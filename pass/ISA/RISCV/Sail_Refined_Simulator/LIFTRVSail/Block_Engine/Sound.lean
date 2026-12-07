@@ -27,14 +27,14 @@ reads are those of its pc, so the entry it runs is `cget c pc`.
 
 **The run:** `loopB_eq` (by strong induction on the fuel: a run of blocks, then `cached`'s step as
 `loopC` takes it), `run_eq_cache`: **`Block_Engine.run m n = Cached_Engine.run m n` for every state**, and with
-`Cached_Engine.run_eq`, **`Block_Engine.run m n = Fast_Engine.run m n` under `Proof.Inv`** (`run_eq`); `runStats_run`.
+`Cached_Engine.run_eq`, **`Block_Engine.run m n = Fast_Engine.run m n` under `Fast_Arch_Proof.Inv`** (`run_eq`); `runStats_run`.
 -/
 import LIFTRVSail.Block_Engine.Step
 import LIFTRVSail.Cached_Engine.Sound
 
 namespace LIFTRVSail.Block_Engine
 
-open LIFT LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Cached_Engine LIFTRVSail.Proof
+open LIFT LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Cached_Engine LIFTRVSail.Fast_Arch_Proof
 
 /-! ## The fetch guard: every entry is at a pc that passes `ramOK` -/
 

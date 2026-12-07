@@ -1,37 +1,37 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `generated`: the compiler's target proved against `Arch` (milestone G3)
+# LIFT route 1, `generated`: the compiler's target proved against `Arch_Model` (milestone G3)
 
 `fastIface` (`Generated_Engine/Iface.lean`) is the compiler's target on `Fast_Engine`'s state. This module proves its
 interface lemmas against `archIface` (`ISemIface.lean`), once per operation, under `Fast_Engine`'s invariant
 (M2.3's `Inv`, `PagesOK`), and from them, by the compiler's theorem (`LIFT.ISem.compileRun_sound`),
 the compiler's theorem for RISC-V on `Fast_Engine`'s state:
-- the view `cview m s` is `Arch`'s machine as an instruction of the fast path leaves it so far
+- the view `cview m s` is `Arch_Model`'s machine as an instruction of the fast path leaves it so far
   (`afterExec`, M2.3): the state before the instruction `m`, with the next pc, the registers (with the
   pending write, `CS.regs`) and the memory of `s`; at the start (`start m`) it is `preExec m`, the
-  machine `Arch`'s step runs `execute` on;
+  machine `Arch_Model`'s step runs `execute` on;
 - `COk m s`: `Inv m`, and the registers (`CS.regs`) and pages of `s` in shape;
 - `fastIface_sound`: `fastIface.Sound archIface cview COk`. Registers are M2.3's `rX_bits_view` and
   `wX_bits_view`; a load or store that `fastIface` makes (`ramOK`) is a plain RAM access
   (`mem_read_ram`, `mem_write_ram`) of the pages' bytes (`rd8_view` …, `viewMem_wr8` …); `misa` is the
   view's;
 - `compileRun_arch`: when the code of a term returns, the term run on `preExec m` (as `archRun`, in the
-  form of `Arch.execute`'s result) gives the same outcome and `afterExec (view m).1 pc' x' pages'` of the
+  form of `Arch_Model.execute`'s result) gives the same outcome and `afterExec (view m).1 pc' x' pages'` of the
   code's state (its registers `CS.regs`, with the pending write): exactly what M2.3's `fast_retire`
   takes for a step on the fast path.
 Kernel-only; gated in `LIFTRVSail/Audit.lean`.
 -/
 import LIFTRVSail.Generated_Engine.Iface
 import LIFTRVSail.ISemIface
-import LIFTRVSail.Proof.Branch
-import LIFTRVSail.Proof.Load
-import LIFTRVSail.Proof.Store
+import LIFTRVSail.Fast_Arch_Proof.Branch
+import LIFTRVSail.Fast_Arch_Proof.Load
+import LIFTRVSail.Fast_Arch_Proof.Store
 
 namespace LIFTRVSail.Generated_Engine
 
-open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Proof LIFTRVSail.ISem LIFTRVSail.Arch
+open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Fast_Arch_Proof LIFTRVSail.ISem LIFTRVSail.Arch_Model
 
-/-- The view of compiled code's state `s` from the state before the instruction `m`: `Arch`'s machine
+/-- The view of compiled code's state `s` from the state before the instruction `m`: `Arch_Model`'s machine
 as an instruction of the fast path leaves it so far (`afterExec`). -/
 def cview (m : M) (s : CS) : Machine := afterExec (view m).1 s.npc s.regs s.pages
 
@@ -240,8 +240,8 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
 
 /-- **The compiler's theorem for RISC-V on `Fast_Engine`'s state.** When the code of a term `t` with the fields
 `env` (keeping their forms `fm`) returns an outcome `o` and a state `s'` from the start of an
-instruction at `m`, the term run on the fields' values (`env.absF fm`) on `Arch`'s machine `preExec m`
-(the machine `Arch`'s step runs `execute` on) gives `o` and `Arch`'s machine
+instruction at `m`, the term run on the fields' values (`env.absF fm`) on `Arch_Model`'s machine `preExec m`
+(the machine `Arch_Model`'s step runs `execute` on) gives `o` and `Arch_Model`'s machine
 `afterExec (view m).1 s'.npc s'.regs s'.pages` (the registers with the pending write); and `s'` keeps
 its registers and pages in shape. -/
 theorem compileRun_arch (m : M) (h : Inv m) {fm : List FForm} {Γ : List Ty} (t : Stmt isemSig ExceptionType Γ)
