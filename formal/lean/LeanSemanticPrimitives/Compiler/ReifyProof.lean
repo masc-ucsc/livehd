@@ -80,8 +80,11 @@ namespace Compiler
 
 /-- The axioms a D3 proof may depend on.  Anything else -- `sorryAx` from an
 unfinished proof, `ofReduceBool` from `native_decide` -- is a FAILURE, not a
-footnote: both would make the theorem claim more than the kernel checked. -/
-def d3AllowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
+footnote: both would make the theorem claim more than the kernel checked.
+
+The axiom gate's list (`Projection.AxiomGate.stdAxioms`, the one `#audit_axioms` admits, in LIFT's
+audit files too), so the RTL and LIFT gates admit one list. -/
+def d3AllowedAxioms : List Name := Projection.AxiomGate.stdAxioms.toList
 
 namespace ReifyProof
 
@@ -286,12 +289,7 @@ syntax (name := proveReified) "prove_reified " ident " as " ident : command
 def elabProveReified : CommandElab := fun stx => do
   match stx with
   | `(command| prove_reified $d:ident as $f:ident) => do
-    let R ← liftTermElabM do
-      let dExpr ← Term.elabTerm d none
-      let cert ← unsafe evalExpr DesignCert (mkConst ``DesignCert) dExpr
-      match compileDesign cert with
-      | .error _ => throwError "prove_reified: compileDesign refused {d}"
-      | .ok R    => pure R
+    let R ← residualOf "prove_reified" d
     let bindsLit ← liftTermElabM (qBindings R.bindings)
     -- A memory WITH a commit table (decision #9) is rewritten to `memPick`, the
     -- form the generated model has; without one, `memNext` unfolds as before.
@@ -399,12 +397,7 @@ syntax (name := compileChunkFact) "compile_chunk_fact " ident
 def elabCompileChunkFact : CommandElab := fun stx => do
   match stx with
   | `(command| compile_chunk_fact $d:ident from $lo:num take $len:num as $nm:ident) => do
-    let (cert, R) ← liftTermElabM do
-      let dExpr ← Term.elabTerm d none
-      let cert ← unsafe evalExpr DesignCert (mkConst ``DesignCert) dExpr
-      match compileDesign cert with
-      | .error _ => throwError "compile_chunk_fact: compileDesign refused {d}"
-      | .ok R    => pure (cert, R)
+    let (cert, R) ← certAndResidualOf "compile_chunk_fact" d
     let lo' := lo.getNat
     let len' := len.getNat
     if lo' + len' > R.bindings.size then
@@ -729,12 +722,7 @@ def elabProveReifiedChunked : CommandElab := fun stx => do
         $[facts_imported%$fi]? $[design_facts_imported%$dfi]?) => do
     let factsImported := fi.isSome
     let designFactsImported := dfi.isSome
-    let (cert, R) ← liftTermElabM do
-      let dExpr ← Term.elabTerm d none
-      let cert ← unsafe evalExpr DesignCert (mkConst ``DesignCert) dExpr
-      match compileDesign cert with
-      | .error _ => throwError "prove_reified_chunked: compileDesign refused {d}"
-      | .ok R    => pure (cert, R)
+    let R ← residualOf "prove_reified_chunked" d
     if o.isSome || tb.isSome then
       if ns.isSome || factsImported || designFactsImported then
         throwError "prove_reified_chunked … opt/tables: `using`, `facts_imported` and \
@@ -1311,12 +1299,7 @@ syntax (name := proveReifiedIncr) "prove_reified_incr " ident " as " ident : com
 def elabProveReifiedIncr : CommandElab := fun stx => do
   match stx with
   | `(command| prove_reified_incr $d:ident as $f:ident) => do
-    let R ← liftTermElabM do
-      let dExpr ← Term.elabTerm d none
-      let cert ← unsafe evalExpr DesignCert (mkConst ``DesignCert) dExpr
-      match compileDesign cert with
-      | .error e => throwError "prove_reified_incr: compileDesign refused {d}"
-      | .ok R    => pure R
+    let R ← residualOf "prove_reified_incr" d
     let nsrc  := R.sources.size
     let nb    := R.bindings.size
     let base  := f.getId

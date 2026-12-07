@@ -358,6 +358,21 @@ def valRefAt (base : Name) (nsrc : Nat) (r : ResidualRef) (env : Term) : MetaM T
 
 end NamedModel
 
+/-- The certificate an identifier names, as a value (`evalExpr`), and `compileDesign` on it, or the
+error `<who>: compileDesign refused <d>`. The one place where the reify and prove commands
+(here, `ReifyProof`, `ReifyOpt`) turn their certificate argument into the residual program. -/
+def certAndResidualOf (who : String) (d : Ident) : CommandElabM (DesignCert × ResidualProgram) :=
+  liftTermElabM do
+    let dExpr ← Term.elabTerm d none
+    let cert ← unsafe evalExpr DesignCert (mkConst ``DesignCert) dExpr
+    match compileDesign cert with
+    | .error _ => throwError "{who}: compileDesign refused {d}"
+    | .ok R    => pure (cert, R)
+
+/-- `compileDesign` on the certificate an identifier names, or an error (`certAndResidualOf`). -/
+def residualOf (who : String) (d : Ident) : CommandElabM ResidualProgram :=
+  return (← certAndResidualOf who d).2
+
 open NamedModel in
 /-- `reify_design_named <designCert> as <name>` — the named model.
 
@@ -371,12 +386,7 @@ syntax (name := reifyDesignNamed) "reify_design_named " ident " as " ident : com
 def elabReifyDesignNamed : CommandElab := fun stx => do
   match stx with
   | `(command| reify_design_named $d:ident as $f:ident) => do
-    let R ← liftTermElabM do
-      let dExpr ← Term.elabTerm d none
-      let cert ← unsafe evalExpr DesignCert (mkConst ``DesignCert) dExpr
-      match compileDesign cert with
-      | .error _ => throwError "reify_design_named: compileDesign refused {d}"
-      | .ok R    => pure R
+    let R ← residualOf "reify_design_named" d
     let nsrc := R.sources.size
     let base := f.getId
     let e0   := mkIdent (Name.mkSimple "e0")
@@ -647,15 +657,6 @@ def emitCertRoots (d f : Ident) : CommandElabM Unit := do
         flopUpdates := ($d).flops.map Compiler.compileFlop,
         memoryUpdates := ($d).memories.map Compiler.compileMemory }))
 
-/-- `compileDesign` on the certificate an identifier names, or an error. -/
-def residualOf (who : String) (d : Ident) : CommandElabM ResidualProgram :=
-  liftTermElabM do
-    let dExpr ← Term.elabTerm d none
-    let cert ← unsafe evalExpr DesignCert (mkConst ``DesignCert) dExpr
-    match compileDesign cert with
-    | .error _ => throwError "{who}: compileDesign refused {d}"
-    | .ok R    => pure R
-
 @[command_elab reifyDesignChunked]
 def elabReifyDesignChunked : CommandElab := fun stx => do
   match stx with
@@ -811,12 +812,7 @@ syntax (name := reifyDesignShared) "reify_design_shared " ident " as " ident : c
 def elabReifyDesignShared : CommandElab := fun stx => do
   match stx with
   | `(command| reify_design_shared $d:ident as $f:ident) => do
-    let R ← liftTermElabM do
-      let dExpr ← Term.elabTerm d none
-      let cert ← unsafe evalExpr DesignCert (mkConst ``DesignCert) dExpr
-      match compileDesign cert with
-      | .error _ => throwError "reify_design_shared: compileDesign refused {d}"
-      | .ok R    => pure R
+    let R ← residualOf "reify_design_shared" d
     let nsrc := R.sources.size
     let iId  := mkIdent (Name.mkSimple "i")
     let stId := mkIdent (Name.mkSimple "st")
@@ -954,12 +950,7 @@ syntax (name := reifyDesign) "reify_design " ident " as " ident : command
 def elabReifyDesign : CommandElab := fun stx => do
   match stx with
   | `(command| reify_design $d:ident as $f:ident) => do
-    let R ← liftTermElabM do
-      let dExpr ← Term.elabTerm d none
-      let cert ← unsafe evalExpr DesignCert (mkConst ``DesignCert) dExpr
-      match compileDesign cert with
-      | .error _ => throwError "reify_design: compileDesign refused {d}"
-      | .ok R    => pure R
+    let R ← residualOf "reify_design" d
     let nsrc := R.sources.size
     let body ← liftTermElabM (reifiedModel R (← `(($d).sources)))
     elabCommand (← `(command|
