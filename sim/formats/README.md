@@ -63,10 +63,22 @@ a proof format (`sym_refmap`'s refinement maps), not a simulation one.
 
 ## Known duplication
 
-The same facts are written down more than once. Each item says where, and which phase of the
-`sim/` reorganization plans to address it.
+The `sim/` reorganization's audit found the same facts or mechanisms written more than once. This
+is each item's status after the reorganization's phases, then the details. "By design" means the
+two copies serve different flows on purpose and merging them would change an output, a refusal or
+a proof's shape.
 
-1. **Two copies of the state-layout rule (one since Phase 2).** `Native_array_layout` in
+| # | Duplication | Status | What remains |
+| --- | --- | --- | --- |
+| 1 | The state-layout rule | **Resolved** (Phase 2) | Nothing: one rule; `read_dut` only checks recorded values against it |
+| 2 | Descriptions of a compiled design's interface | **Partly resolved** (Phase 3) | Two files by design (`dut.json` by state word, `_io.json` by certificate ordinal), joined by one identity per element; the third (`kernel.json`) is retired |
+| 3 | VCD writers | **Partly resolved** (Phase 4) | One layout; still two writers (C++ and Lean), by design |
+| 4 | Stimuli and trace formats | **Bridged, not unified** (Phase 4) | Both stimulus forms and both trace formats stay (their tests compare them byte for byte); a converter and a comparison tool connect them |
+| 5 | The walkers' pre-lowering | **Partly resolved** (Phase 5) | One memory-port numbering; loops, reductions, hierarchy, memory refusals and undefined reads differ by design |
+| 6 | The Lean specializers (`ReifyGen`, `ISemGen`) | **Not a duplication** (Phase 6a) | Different mechanisms by design; the shared part, the axiom gate, was already one |
+| 7 | Engine interfaces and lockstep harnesses | **In progress** (Phase 6b) | Three engine interfaces (native `Rt`/`Native_state_image`, Lean RTL `Engine σ`, LIFT `IsaEngine`) and three lockstep harnesses |
+
+1. **The state-layout rule. Resolved (Phase 2).** `Native_array_layout` in
    `core/sim_native_abi.hpp` is the rule, version `native_layout_version`; the kernels
    (`Cgen_llvm`), the runtime (`put`) and `write_dut` use it, and `read_dut` checks a descriptor
    against it. `lhd_ckpt` used to re-derive it (`storeBits` and a packed-stride test in
@@ -74,7 +86,7 @@ The same facts are written down more than once. Each item says where, and which 
    made the importer misread without an error. Since Phase 2, `write_dut` records each memory's
    storage width, packed flag, stride and words, and the layout version, in `dut.json`;
    `lhd_ckpt import-lhd` takes the stride from there and refuses a layout version it does not know.
-2. **Two descriptions of a compiled design's interface (cross-referenced since Phase 3).**
+2. **Descriptions of a compiled design's interface. Partly resolved (Phase 3): two files by design, one identity.**
    `<stem>.dut.json` (by state word) and `<top>_io.json` (by certificate ordinal;
    `lean_export::io_meta_json`, `pass/lean/Exporter/Frontend/design_io_meta.cpp`). They name each
    state element with one identity: `dut.json`'s field `name`, which `lhd sim` shows users, and
@@ -87,12 +99,12 @@ The same facts are written down more than once. Each item says where, and which 
    descriptions: Phase 2 replaced the standalone flow's `kernel.json` (by state word, written with
    stream output, no version) with `dut.json`. Traces are Phase 4's: a `STEP` line's outputs map
    to native `TRACE` names through `_io.json`'s output `name`.
-3. **Two VCD writers, one layout (since Phase 4).** Native: `vcd_begin` and `vcd_sample` in
+3. **VCD writers. Partly resolved (Phase 4): one layout, two writers by design.** Native: `vcd_begin` and `vcd_sample` in
    `sim/runtime/lhd_sim_llvm_rt.cpp`. Lean: `pass/lean/tools/HDLProof/Run/Vcd.lean`, which wrote
    ports only, in one `top` scope, before the edge. Both now write [vcd.md](vcd.md)'s layout,
    `lhd sim`'s: the clocks, then the ports and the state by `lhd sim`'s names, sampled after the
    edge. The writers stay two (C++ and Lean); the layout is one.
-4. **Two stimuli and two trace formats (bridged since Phase 4).** The Lean tools read `stim v1`
+4. **Stimuli and trace formats. Bridged, not unified (Phase 4).** The Lean tools read `stim v1`
    and `edges v1` (`HDLProof/Run/Stim.lean`) and print `STEP` lines (`HDLProof/Run/Trace.lean`).
    The native simulator takes its inputs from a compiled Pyrope testbench, and `lnast_llvm_run`
    from a closed-form stimulus with `TRACE` lines. Each line format stays, since its own tests
@@ -101,8 +113,8 @@ The same facts are written down more than once. Each item says where, and which 
    become `stim v1` (`pass/lean/tools/scripts/sim_compare.py stim`, [vcd.md](vcd.md)), and
    `sim_compare.py diff` compares a native and a Lean run cycle by cycle, not only through
    checkpoints.
-5. **The walkers' pre-lowering (one memory-port numbering since Phase 5; the rest differs by
-   design).** Three C++ walkers read an LGraph:
+5. **The walkers' pre-lowering. Partly resolved (Phase 5): one memory-port numbering; the rest
+   differs by design.** Three C++ walkers read an LGraph:
    - `pass/lg2lnast`, for the native kernels of `lhd sim`;
    - pass.lean's `scan_design`, for the certificates;
    - `inou/cgen`, for Verilog.
@@ -143,3 +155,19 @@ The same facts are written down more than once. Each item says where, and which 
 
    Making any of these the same would change the native kernels, `dut.json` or what `lhd sim`
    accepts, or the certificates.
+6. **The Lean specializers. Not a duplication (Phase 6a).** LIFT's `isem_gen`
+   (`pass/ISA/Shared/LIFT/ISemGen.lean`) partially evaluates the `ISem` compiler as a Lean `Expr`
+   and the kernel checks each generated function by `rfl`. The RTL route's `reify_design`
+   (`formal/lean/LeanSemanticPrimitives/Compiler/ReifyGen.lean`) runs a proved function,
+   `compileDesign`, on a data IR and ties each design's model to it by tactic proofs
+   (`ReifyProof.lean`). They share the overall shape, not a mechanism: about three lines of logic
+   are common, and moving either onto the other's mechanism would change every declaration it
+   emits. The one shared piece, the axiom check, was already one (`AxiomGate`: `#audit_axioms`,
+   `audit_axioms`, `d3_proof_gate` and `auditOrThrow` all use its walk, and one allowed-axiom
+   list). Phase 6a also put the RTL side's seven copies of "evaluate the certificate, then
+   `compileDesign`" into one helper (`residualOf`).
+7. **Engine interfaces and lockstep harnesses. In progress (Phase 6b).** The native runtime
+   (`Native_state_image` and the `Rt` ABI, `core/sim_native_abi.hpp`, `sim/runtime/tb_abi.hpp`),
+   the Lean RTL engines (`Engine σ`, [engine.md](../../pass/lean/tools/formats/engine.md)) and
+   LIFT's engines (`IsaEngine`, [isa_engine.md](../../pass/ISA/formats/isa_engine.md)) each define
+   load, run, view and statistics their own way, and three lockstep harnesses compare engines.
