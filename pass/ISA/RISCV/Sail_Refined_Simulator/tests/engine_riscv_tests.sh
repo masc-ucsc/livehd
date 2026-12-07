@@ -19,7 +19,10 @@
 #      engine:block stats` gives the same verdict, steps and minstret as 1 and the same slow-path count
 #      as engine:fast's (a whole run: runs of blocks, their budgets, chaining, in-block store
 #      invalidation, then `cached`'s step), its commit log equals engine:fast's, and `engine_lockstep
-#      block fast <test>` is the same at every step (each step a run of one step: `cached`'s step).
+#      block fast <test>` is the same at every step (each step a run of one step: `cached`'s step);
+#   7. the knob settings generated+cache and generated+block (milestone G4: the cache and block dispatch
+#      over the generated instruction code): each as 5 and 6, against engine:fast's run, slow-path
+#      count and commit log, and `engine_lockstep <setting> fast <test>` the same at every step.
 # Needs NATROOT/nat/{lift_run,engine_lockstep} (NATROOT default OUT_DIR/natroot;
 # engine_lockstep_test.sh builds them). Prints `PASS engine_riscv_tests: ...` (exit 0) or one
 # `FAIL ...` line per difference (exit 1).
@@ -37,7 +40,34 @@ bash "$ROOT/pass/lean/tools/tests/check_fresh.sh" "$ROOT" "$NATROOT/nat" lift_ru
   || { echo "FAIL engine_riscv_tests: the natives are not builds of the current sources"; exit 1; }
 mkdir -p "$OUT/logs"
 : > "$OUT/runs.txt"
-n=0; bad=0; nsame=0; ngsame=0; ncsame=0; nbsame=0
+n=0; bad=0; nsame=0; ngsame=0; ncsame=0; nbsame=0; ngcsame=0; ngbsame=0
+# dispatch_leg SETTING TAG COUNTER: the checks of 5 and 6 for one knob setting, on the current test
+dispatch_leg() {
+  local w=$1 tag=$2; local -n cnt=$3
+  local l v s m slow
+  l=$("$X" "$T/$test" "engine:$w" stats 2>&1 | tail -1)
+  echo "$l" >> "$OUT/runs.txt"
+  read -r v s m slow <<< "$(awk '{sub("steps=","",$3); sub("minstret=","",$4); print $2, $3, $4, $8}' <<< "$l")"
+  if [[ "$v $s $m" != "$want" || "$slow" != "$fslow" || "$slow" != slow=* ]]; then
+    echo "FAIL engine_riscv_tests: lift_run engine:$w $test: '$l', expected '$want' and engine:fast's $fslow"
+    bad=$((bad + 1))
+  fi
+  "$X" "$T/$test" "engine:$w" "log:commits:$d.$tag" > /dev/null 2>&1
+  if [[ ! -s "$d.$tag" ]] || ! cmp -s "$d.fast" "$d.$tag"; then
+    echo "FAIL engine_riscv_tests: $test: the commit logs of engine:fast and engine:$w differ ($d.fast, $d.$tag)"
+    bad=$((bad + 1))
+  fi
+  "$Y" "$w" fast "$T/$test" > "$OUT/$test.lockstep_$tag.txt" 2>&1
+  l=$(head -1 "$OUT/$test.lockstep_$tag.txt")
+  echo "$l" >> "$OUT/runs.txt"
+  if [[ "$l" == "$test SAME steps=$steps verdict=$verdict minstret=$minstret "* ]]; then
+    cnt=$((cnt + 1))
+  else
+    echo "FAIL engine_riscv_tests: engine_lockstep $w fast $test: '$l'"
+    sed -n '2,12p' "$OUT/$test.lockstep_$tag.txt"
+    bad=$((bad + 1))
+  fi
+}
 while IFS=$'\t' read -r test verdict steps minstret; do
   [[ -z "$test" || "$test" == \#* ]] && continue
   n=$((n + 1))
@@ -141,6 +171,9 @@ while IFS=$'\t' read -r test verdict steps minstret; do
     sed -n '2,12p' "$OUT/$test.lockstep_block.txt"
     bad=$((bad + 1))
   fi
+  # generated+cache and generated+block (G4)
+  dispatch_leg generated+cache generated_cache ngcsame
+  dispatch_leg generated+block generated_block ngbsame
 done < "$HERE/oracle_riscv_tests.tsv"
 [[ $n -gt 0 && $bad -eq 0 ]] || { [[ $n -gt 0 ]] || echo "FAIL engine_riscv_tests: no test listed"; exit 1; }
-echo "PASS engine_riscv_tests: $n tests: lift_run engine:arch gives the table's verdict, steps and minstret on all (rv32uc-p-rvc and rv32mi-p-ma_fetch run compressed instructions); its commit logs equal engine:fast's; arch and fast the same at every step to the end on $nsame; generated: the same verdicts, steps and minstret, commit logs equal to engine:fast's, and generated and fast the same at every step to the end on $ngsame; cached: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and cached and fast the same at every step to the end on $ncsame; block: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and block and fast the same at every step to the end on $nbsame"
+echo "PASS engine_riscv_tests: $n tests: lift_run engine:arch gives the table's verdict, steps and minstret on all (rv32uc-p-rvc and rv32mi-p-ma_fetch run compressed instructions); its commit logs equal engine:fast's; arch and fast the same at every step to the end on $nsame; generated: the same verdicts, steps and minstret, commit logs equal to engine:fast's, and generated and fast the same at every step to the end on $ngsame; cached: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and cached and fast the same at every step to the end on $ncsame; block: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and block and fast the same at every step to the end on $nbsame; generated+cache and generated+block: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and the same as fast at every step to the end on $ngcsame and $ngbsame"
