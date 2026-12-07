@@ -39,10 +39,13 @@ Route 1's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_
 The engines' commit lines are `Fast_Engine.commitLineOf` on the state before the step, so their logs are
 the same text for the same run.
 
-`selectEngine name` picks one by name (`lift_run engine:<name>`); `defaultEngine` is `fast`. The words
-`gen` and `cache`, the names of `generated` and `cached` before they were renamed, are deprecated
-aliases (`engineAliases`): `selectEngine` takes them, `engines` does not list them, and they are to
-be removed with G4's knob engine (`pass/ISA/formats/isa_engine.md`).
+`selectEngine name` picks one by name (`lift_run engine:<name>`): the engines are composed of two knobs
+(`Engine_Knobs.lean`), the instruction code (`fast`: the hand-written arms; `generated`) and the dispatch
+(`step`, `cache`, `block`), spelled with `+` (`engine:generated+cache`); `knobEngine` maps the knobs to the six
+engines above, and `arch` is the reference. `defaultEngine` is `fast`. The canonical names are the knobs'
+spellings: `cachedEngine` is called `fast+cache` and `blockEngine` `fast+block`. The words `gen` and `cached`
+are deprecated aliases (`engineAliases`), kept for one census cycle; `cache` and `block` are knob spellings
+(the default code with that dispatch).
 
 The contract of each engine, the M2.3 form `view (run s n) = Fast_Engine.archRunN n (view s)`, and the
 selector's: `EngineSound.lean`. What the contract gives on Sail's model:
@@ -54,6 +57,7 @@ import LIFTRVSail.Generated_Engine.Step
 import LIFTRVSail.Cached_Engine.Step
 import LIFTRVSail.Cache_Dispatch.Step
 import LIFTRVSail.Block_Dispatch.Step
+import LIFTRVSail.Engine_Knobs
 import LIFTRVSail.Block_Engine.Step
 
 namespace LIFTRVSail
@@ -130,69 +134,109 @@ def generatedEngine : Engine Fast_Engine.M where
 
 /-! ## The cache dispatch (milestone M5b; any instruction code since G4) -/
 
-/-- The cache dispatch (`Cache_Dispatch`) over the instruction code `code`, called `name`: `Fast_Engine.load`, the
+/-- The cache dispatch (`Cache_Dispatch`) over the instruction code `code`, called by its knobs
+(`<code>+cache`): `Fast_Engine.load`, the
 run loop `Cache_Dispatch.run code` (the code's step with a decode cache, HTIF's `done` tested only after a
 slow step), the counting loop `Cache_Dispatch.runStats code`, `Fast_Engine.view`, `Fast_Engine.commitLine`; its
-counters are the steps on the fast path (named `name`) and on the slow path (`slow`). `@[inline]`, so the
+counters are the steps on the fast path (named as the engine) and on the slow path (`slow`). `@[inline]`, so the
 loop of each engine below is compiled for its literal code. -/
-@[inline] def cacheDispatchEngine (code : Instruction_Code.CodeKnob) (name : String) : Engine Fast_Engine.M where
-  name := name
+@[inline] def cacheDispatchEngine (code : Instruction_Code.CodeKnob) : Engine Fast_Engine.M where
+  name := Knobs.name ⟨code, .cache⟩
   load := Fast_Engine.load
   run m n := Cache_Dispatch.run code m n
   runStats m n :=
     match Cache_Dispatch.runStats code m n with
-    | (m', st, left, slow) => ((m', st, left), #[(name, n - left - slow), ("slow", slow)])
+    | (m', st, left, slow) => ((m', st, left), #[(Knobs.name ⟨code, .cache⟩, n - left - slow), ("slow", slow)])
   view := Fast_Engine.view
   commitLine := Fast_Engine.commitLine
 
-/-- `cached` (milestone M5b): the cache dispatch over the hand-written arms (`Fast_Engine`'s). -/
-def cachedEngine : Engine Fast_Engine.M := cacheDispatchEngine .hand "cached"
+/-- `fast+cache` (milestone M5b's `cached`): the cache dispatch over the hand-written arms (`Fast_Engine`'s). -/
+def cachedEngine : Engine Fast_Engine.M := cacheDispatchEngine .hand
 
 /-- `generated+cache` (G4): the cache dispatch over the generated arms (G3's). -/
-def generatedCacheEngine : Engine Fast_Engine.M := cacheDispatchEngine .generated "generated+cache"
+def generatedCacheEngine : Engine Fast_Engine.M := cacheDispatchEngine .generated
 
 /-! ## The block dispatch (milestone M5c; any instruction code since G4) -/
 
-/-- The block dispatch (`Block_Dispatch`) over the instruction code `code`, called `name`: `Fast_Engine.load`, the
+/-- The block dispatch (`Block_Dispatch`) over the instruction code `code`, called by its knobs
+(`<code>+block`): `Fast_Engine.load`, the
 run loop `Block_Dispatch.run code` (runs of basic blocks over the cache dispatch's decode cache, then the
 cache dispatch's step), the counting loop `Block_Dispatch.runStats code`, `Fast_Engine.view`,
 `Fast_Engine.commitLine`; its counters are the steps on the fast path, in blocks or by the cache dispatch's
-step (named `name`), and on the slow path (`slow`). `@[inline]`, so the loop of each engine below is
+step (named as the engine), and on the slow path (`slow`). `@[inline]`, so the loop of each engine below is
 compiled for its literal code. -/
-@[inline] def blockDispatchEngine (code : Instruction_Code.CodeKnob) (name : String) : Engine Fast_Engine.M where
-  name := name
+@[inline] def blockDispatchEngine (code : Instruction_Code.CodeKnob) : Engine Fast_Engine.M where
+  name := Knobs.name ⟨code, .block⟩
   load := Fast_Engine.load
   run m n := Block_Dispatch.run code m n
   runStats m n :=
     match Block_Dispatch.runStats code m n with
-    | (m', st, left, slow) => ((m', st, left), #[(name, n - left - slow), ("slow", slow)])
+    | (m', st, left, slow) => ((m', st, left), #[(Knobs.name ⟨code, .block⟩, n - left - slow), ("slow", slow)])
   view := Fast_Engine.view
   commitLine := Fast_Engine.commitLine
 
-/-- `block` (milestone M5c): the block dispatch over the hand-written arms (`Fast_Engine`'s). -/
-def blockEngine : Engine Fast_Engine.M := blockDispatchEngine .hand "block"
+/-- `fast+block` (milestone M5c's `block`): the block dispatch over the hand-written arms (`Fast_Engine`'s). -/
+def blockEngine : Engine Fast_Engine.M := blockDispatchEngine .hand
 
 /-- `generated+block` (G4): the block dispatch over the generated arms (G3's). -/
-def generatedBlockEngine : Engine Fast_Engine.M := blockDispatchEngine .generated "generated+block"
+def generatedBlockEngine : Engine Fast_Engine.M := blockDispatchEngine .generated
 
-/-! ## Choosing one -/
+/-! ## Choosing one: the knobs -/
 
-/-- The engines `lift_run` can run, by name. -/
+/-- **The engine composed by the knobs** (`Engine_Knobs.lean`): the instruction code (`fast`, the hand-written
+arms; `generated`) and the dispatch (`step`, `cache`, `block`). Each branch names its code as a literal, so
+each engine's loop is compiled for that code alone (the dispatches are `@[specialize code]`). The step
+dispatch's engines are `fast` and `generated` themselves, whose loops are the step dispatch's
+(`Step_Dispatch.loop_hand`, `Step_Dispatch.loop_generated`). -/
+def knobEngine : Knobs → Engine Fast_Engine.M
+  | ⟨.hand, .step⟩ => fastEngine
+  | ⟨.generated, .step⟩ => generatedEngine
+  | ⟨.hand, .cache⟩ => cachedEngine
+  | ⟨.generated, .cache⟩ => generatedCacheEngine
+  | ⟨.hand, .block⟩ => blockEngine
+  | ⟨.generated, .block⟩ => generatedBlockEngine
+
+/-- Each knob engine is called by its knobs' canonical spelling. -/
+theorem knobEngine_name : ∀ kn : Knobs, (knobEngine kn).name = kn.name
+  | ⟨.hand, .step⟩ | ⟨.generated, .step⟩ | ⟨.hand, .cache⟩ | ⟨.generated, .cache⟩ | ⟨.hand, .block⟩
+  | ⟨.generated, .block⟩ => rfl
+
+/-- The engines `lift_run` can run, by their canonical names: the six knob engines and `arch`. -/
 def engines : List (AnyEngine RefState) :=
-  [⟨_, fastEngine⟩, ⟨_, archEngine⟩, ⟨_, generatedEngine⟩, ⟨_, cachedEngine⟩, ⟨_, blockEngine⟩,
-    ⟨_, generatedCacheEngine⟩, ⟨_, generatedBlockEngine⟩]
+  [⟨_, knobEngine ⟨.hand, .step⟩⟩, ⟨_, archEngine⟩, ⟨_, knobEngine ⟨.generated, .step⟩⟩,
+    ⟨_, knobEngine ⟨.hand, .cache⟩⟩, ⟨_, knobEngine ⟨.generated, .cache⟩⟩, ⟨_, knobEngine ⟨.hand, .block⟩⟩,
+    ⟨_, knobEngine ⟨.generated, .block⟩⟩]
 
 /-- The engine `lift_run` runs when none is named. -/
 def defaultEngine : String := "fast"
 
-/-- The deprecated engine names, each with the name of the engine it stands for: `gen` and `cache` were
-the names of `generated` and `cached`. `selectEngine` takes them; `engines` does not list them. To be
-removed with G4's knob engine (`pass/ISA/formats/isa_engine.md`). -/
-def engineAliases : List (String × String) := [("gen", "generated"), ("cache", "cached")]
+/-- The deprecated engine names, each with the canonical name of the engine it stands for: `gen` was
+`generated`'s name before the explicit names, `cached` was M5b's engine, now `fast+cache`. Kept for one
+census cycle. (`cache` and `block`, the other old words, are knob spellings now: the knob word on the
+default code, so they select `fast+cache` and `fast+block` with no alias.) -/
+def engineAliases : List (String × String) := [("gen", "generated"), ("cached", "fast+cache")]
 
-/-- The engine called `name` (a deprecated alias, `engineAliases`, stands for its engine's name), or a
-message naming the engines there are. -/
+/-- The canonical name `lift_run engine:<name>` stands for: a deprecated alias stands for its engine's
+name, and a knob spelling (`Knobs.parse`) for its knobs' canonical spelling; any other name stands for
+itself (`arch`, or a name no engine has). -/
+def canonicalEngineName (name : String) : String :=
+  let name := (List.lookup name engineAliases).getD name
+  match Knobs.parse name with
+  | some kn => kn.name
+  | none => name
+
+/-- The engine `lift_run engine:<name>` selects, or a message naming the engines there are. -/
 def selectEngine (name : String) : Except String (AnyEngine RefState) :=
-  select engines ((List.lookup name engineAliases).getD name)
+  select engines (canonicalEngineName name)
+
+#guard canonicalEngineName "cached" = "fast+cache"
+#guard canonicalEngineName "cache" = "fast+cache"
+#guard canonicalEngineName "block" = "fast+block"
+#guard canonicalEngineName "gen" = "generated"
+#guard canonicalEngineName "fast+step+block" = "fast+block"
+#guard canonicalEngineName "arch" = "arch"
+#guard canonicalEngineName "nope" = "nope"
+#guard engines.map (·.engine.name) =
+  ["fast", "arch", "generated", "fast+cache", "generated+cache", "fast+block", "generated+block"]
 
 end LIFTRVSail

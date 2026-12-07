@@ -28,13 +28,16 @@ Kernel-only, gated in `LIFTRVSail/Audit.lean`.
   so the step dispatch's. `blockEngine_sound` (milestone M5c) and `generatedBlockEngine_sound` are its
   instances; `blockEngine_run`: `block`'s run is `fast`'s, `generatedBlockEngine_run`: `generated+block`'s is
   `generated`'s.
+- `knobEngine_sound` (G4): every engine the knobs compose (`knobEngine kn`, `Engine_Knobs.lean`) has the
+  contract: `fast` and `generated` for the step dispatch, the cache and block dispatches' instances for the
+  others; `knobEngine_load_inv`: its loaded state has the invariant.
 - `fastEngine_run_view`, `archEngine_run_view`, `generatedEngine_run_view`, `cachedEngine_run_view`,
   `blockEngine_run_view`: each engine's run in the form of M2.3's `Fast_Engine.runN_view`:
   `(view (run s n).1, (run s n).2) = Fast_Engine.archRunN n (view s)`.
-- `selectEngine_sound`, `selectEngine_run`: every engine the selector returns has the contract, and
-  `lift_run engine:<name>` runs `Arch_Model`'s driver loop from `archStart`, assuming the loaded pages are
-  well formed (`PagesOK`: `fast`, `generated`, `cached` and `block` need it for their invariant, `arch` does
-  not).
+- `selectEngine_sound`, `selectEngine_run`: every engine the selector returns (`arch`, or a knob engine by
+  its spelling or a deprecated alias) has the contract, and `lift_run engine:<name>` runs `Arch_Model`'s
+  driver loop from `archStart`, assuming the loaded pages are well formed (`PagesOK`: the knob engines
+  need it for their invariant, `arch` does not).
 - `selectEngine_loaded`, `selectEngine_run_image`: the same with no assumption. The loader is proved
   (`Fast_Arch_Proof/Loader.lean`: `pagesOf_ok`), so every loaded state has its engine's invariant, and the
   start is `Arch_Model.init` on the image's memory (`archStart_image`, `imageMem`).
@@ -186,25 +189,25 @@ theorem generatedEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat
 
 /-- The cache dispatch's run is the step dispatch's, from every state with `Fast_Engine`'s invariant
 (`Cache_Dispatch.run_eq`: the simulation under `CacheOK`), for every code with the contract. -/
-theorem cacheDispatchEngine_run (code : Instruction_Code.CodeKnob) (name : String)
+theorem cacheDispatchEngine_run (code : Instruction_Code.CodeKnob)
     (hc : Instruction_Code.Contract code) (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat) :
-    (cacheDispatchEngine code name).run m n = Step_Dispatch.run code m n :=
+    (cacheDispatchEngine code).run m n = Step_Dispatch.run code m n :=
   Cache_Dispatch.run_eq hc m h n
 
 /-- **The cache dispatch over any code with the contract has the engine contract**, with `Fast_Engine`'s
 invariant: its run is the step dispatch's (`cacheDispatchEngine_run`), which is `runByStep` on the code's
 step (`Step_Dispatch.run_eq_runByStep`), `Arch_Model`'s driver step on the view (`Step_Dispatch.step_view`). -/
-theorem cacheDispatchEngine_sound (code : Instruction_Code.CodeKnob) (name : String)
+theorem cacheDispatchEngine_sound (code : Instruction_Code.CodeKnob)
     (hc : Instruction_Code.Contract code) :
-    (cacheDispatchEngine code name).SoundWith archRef Fast_Arch_Proof.Inv where
+    (cacheDispatchEngine code).SoundWith archRef Fast_Arch_Proof.Inv where
   load img tohost := Fast_Engine.view_init _ _ _
   run m h n := by
-    rw [cacheDispatchEngine_run code name hc m h n, Step_Dispatch.run_eq_runByStep hc]
+    rw [cacheDispatchEngine_run code hc m h n, Step_Dispatch.run_eq_runByStep hc]
     exact runByStep_view (Step_Dispatch.step code) (fun m => m.k.htif.done) Fast_Engine.view archRef
       Fast_Arch_Proof.Inv (fun m h => Step_Dispatch.step_view hc m h) (fun _ => rfl) n m h
   stats m n := by
     show (match Cache_Dispatch.runStats code m n with
-      | (m', st, left, slow) => ((m', st, left), #[(name, n - left - slow), ("slow", slow)])).1 =
+      | (m', st, left, slow) => ((m', st, left), #[(Knobs.name ⟨code, .cache⟩, n - left - slow), ("slow", slow)])).1 =
         Cache_Dispatch.run code m n
     rw [← Cache_Dispatch.runStats_run m n]
   ckpt _ _ h := by simp [cacheDispatchEngine] at h
@@ -220,7 +223,7 @@ theorem cachedEngine_run (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Na
 /-- **`cached` has the contract**, with `Fast_Engine`'s invariant: the cache dispatch's contract at the
 hand-written arms' (`Instruction_Code.handContract`). -/
 theorem cachedEngine_sound : cachedEngine.SoundWith archRef Fast_Arch_Proof.Inv :=
-  cacheDispatchEngine_sound .hand "cached" Instruction_Code.handContract
+  cacheDispatchEngine_sound .hand Instruction_Code.handContract
 
 /-- `cached`'s run in M2.3's form: `n` steps are `n` steps of `Arch_Model`'s driver loop on the view. -/
 theorem cachedEngine_run_view (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat) :
@@ -244,7 +247,7 @@ theorem generatedCacheEngine_run (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m)
 /-- **`generated+cache` has the contract**, with `Fast_Engine`'s invariant: the cache dispatch's contract at
 the generated arms' (`Instruction_Code.generatedContract`). -/
 theorem generatedCacheEngine_sound : generatedCacheEngine.SoundWith archRef Fast_Arch_Proof.Inv :=
-  cacheDispatchEngine_sound .generated "generated+cache" Instruction_Code.generatedContract
+  cacheDispatchEngine_sound .generated Instruction_Code.generatedContract
 
 /-- `generated+cache`'s loaded state has the invariant when the loaded pages are well formed. -/
 theorem generatedCacheEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat)
@@ -256,24 +259,24 @@ theorem generatedCacheEngine_load_inv (img : HDLProof.Run.Image) (tohost : Optio
 /-- The block dispatch's run is the step dispatch's, from every state with `Fast_Engine`'s invariant
 (`Block_Dispatch.run_eq`: a run of blocks is that many steps of the cache dispatch, whose run is the step
 dispatch's), for every code with the contract. -/
-theorem blockDispatchEngine_run (code : Instruction_Code.CodeKnob) (name : String)
+theorem blockDispatchEngine_run (code : Instruction_Code.CodeKnob)
     (hc : Instruction_Code.Contract code) (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat) :
-    (blockDispatchEngine code name).run m n = Step_Dispatch.run code m n :=
+    (blockDispatchEngine code).run m n = Step_Dispatch.run code m n :=
   Block_Dispatch.run_eq hc m h n
 
 /-- **The block dispatch over any code with the contract has the engine contract**, with `Fast_Engine`'s
 invariant: its run is the step dispatch's (`blockDispatchEngine_run`). -/
-theorem blockDispatchEngine_sound (code : Instruction_Code.CodeKnob) (name : String)
+theorem blockDispatchEngine_sound (code : Instruction_Code.CodeKnob)
     (hc : Instruction_Code.Contract code) :
-    (blockDispatchEngine code name).SoundWith archRef Fast_Arch_Proof.Inv where
+    (blockDispatchEngine code).SoundWith archRef Fast_Arch_Proof.Inv where
   load img tohost := Fast_Engine.view_init _ _ _
   run m h n := by
-    rw [blockDispatchEngine_run code name hc m h n, Step_Dispatch.run_eq_runByStep hc]
+    rw [blockDispatchEngine_run code hc m h n, Step_Dispatch.run_eq_runByStep hc]
     exact runByStep_view (Step_Dispatch.step code) (fun m => m.k.htif.done) Fast_Engine.view archRef
       Fast_Arch_Proof.Inv (fun m h => Step_Dispatch.step_view hc m h) (fun _ => rfl) n m h
   stats m n := by
     show (match Block_Dispatch.runStats code m n with
-      | (m', st, left, slow) => ((m', st, left), #[(name, n - left - slow), ("slow", slow)])).1 =
+      | (m', st, left, slow) => ((m', st, left), #[(Knobs.name ⟨code, .block⟩, n - left - slow), ("slow", slow)])).1 =
         Block_Dispatch.run code m n
     rw [← Block_Dispatch.runStats_run m n]
   ckpt _ _ h := by simp [blockDispatchEngine] at h
@@ -288,7 +291,7 @@ theorem blockEngine_run (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat
 /-- **`block` has the contract**, with `Fast_Engine`'s invariant: the block dispatch's contract at the
 hand-written arms' (`Instruction_Code.handContract`). -/
 theorem blockEngine_sound : blockEngine.SoundWith archRef Fast_Arch_Proof.Inv :=
-  blockDispatchEngine_sound .hand "block" Instruction_Code.handContract
+  blockDispatchEngine_sound .hand Instruction_Code.handContract
 
 /-- `block`'s run in M2.3's form: `n` steps are `n` steps of `Arch_Model`'s driver loop on the view. -/
 theorem blockEngine_run_view (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat) :
@@ -310,12 +313,32 @@ theorem generatedBlockEngine_run (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m)
 /-- **`generated+block` has the contract**, with `Fast_Engine`'s invariant: the block dispatch's contract at
 the generated arms' (`Instruction_Code.generatedContract`). -/
 theorem generatedBlockEngine_sound : generatedBlockEngine.SoundWith archRef Fast_Arch_Proof.Inv :=
-  blockDispatchEngine_sound .generated "generated+block" Instruction_Code.generatedContract
+  blockDispatchEngine_sound .generated Instruction_Code.generatedContract
 
 /-- `generated+block`'s loaded state has the invariant when the loaded pages are well formed. -/
 theorem generatedBlockEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat)
     (hp : Fast_Arch_Proof.PagesOK (Fast_Engine.pagesOf img)) : Fast_Arch_Proof.Inv (generatedBlockEngine.load img tohost) :=
   Fast_Engine.init_inv _ _ _ hp
+
+/-! ## The knob engine -/
+
+/-- **Every engine the knobs compose has the contract**, with `Fast_Engine`'s invariant: the step dispatch's
+engines are `fast` and `generated` (M2.3, G3); the cache and block dispatches have the contract over any
+code with the instruction-code contract (`cacheDispatchEngine_sound`, `blockDispatchEngine_sound`), here at
+the hand-written arms' and the generated arms' (`handContract`, `generatedContract`). -/
+theorem knobEngine_sound : ∀ kn : Knobs, (knobEngine kn).SoundWith archRef Fast_Arch_Proof.Inv
+  | ⟨.hand, .step⟩ => fastEngine_sound
+  | ⟨.generated, .step⟩ => generatedEngine_sound
+  | ⟨.hand, .cache⟩ => cachedEngine_sound
+  | ⟨.generated, .cache⟩ => generatedCacheEngine_sound
+  | ⟨.hand, .block⟩ => blockEngine_sound
+  | ⟨.generated, .block⟩ => generatedBlockEngine_sound
+
+/-- Every knob engine's loaded state is `Fast_Engine.load`'s, so it has the invariant when the loaded pages
+are well formed. -/
+theorem knobEngine_load_inv (kn : Knobs) (img : HDLProof.Run.Image) (tohost : Option Nat)
+    (hp : Fast_Arch_Proof.PagesOK (Fast_Engine.pagesOf img)) : Fast_Arch_Proof.Inv ((knobEngine kn).load img tohost) := by
+  rcases kn with ⟨_ | _, _ | _ | _⟩ <;> exact Fast_Engine.init_inv _ _ _ hp
 
 /-! ## The selector -/
 
@@ -327,15 +350,13 @@ theorem selectEngine_sound {name : String} {b : AnyEngine RefState} (h : selectE
   have hm := (select_mem h).1
   simp only [engines, List.mem_cons, List.mem_nil_iff, or_false] at hm
   rcases hm with rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · exact ⟨Fast_Arch_Proof.Inv, fastEngine_sound, fun img tohost hp => fastEngine_load_inv img tohost hp⟩
+  · exact ⟨_, knobEngine_sound ⟨.hand, .step⟩, knobEngine_load_inv ⟨.hand, .step⟩⟩
   · exact ⟨fun _ => True, archEngine_sound, fun _ _ _ => trivial⟩
-  · exact ⟨Fast_Arch_Proof.Inv, generatedEngine_sound, fun img tohost hp => generatedEngine_load_inv img tohost hp⟩
-  · exact ⟨Fast_Arch_Proof.Inv, cachedEngine_sound, fun img tohost hp => cachedEngine_load_inv img tohost hp⟩
-  · exact ⟨Fast_Arch_Proof.Inv, blockEngine_sound, fun img tohost hp => blockEngine_load_inv img tohost hp⟩
-  · exact ⟨Fast_Arch_Proof.Inv, generatedCacheEngine_sound,
-      fun img tohost hp => generatedCacheEngine_load_inv img tohost hp⟩
-  · exact ⟨Fast_Arch_Proof.Inv, generatedBlockEngine_sound,
-      fun img tohost hp => generatedBlockEngine_load_inv img tohost hp⟩
+  · exact ⟨_, knobEngine_sound ⟨.generated, .step⟩, knobEngine_load_inv ⟨.generated, .step⟩⟩
+  · exact ⟨_, knobEngine_sound ⟨.hand, .cache⟩, knobEngine_load_inv ⟨.hand, .cache⟩⟩
+  · exact ⟨_, knobEngine_sound ⟨.generated, .cache⟩, knobEngine_load_inv ⟨.generated, .cache⟩⟩
+  · exact ⟨_, knobEngine_sound ⟨.hand, .block⟩, knobEngine_load_inv ⟨.hand, .block⟩⟩
+  · exact ⟨_, knobEngine_sound ⟨.generated, .block⟩, knobEngine_load_inv ⟨.generated, .block⟩⟩
 
 /-- **`lift_run engine:<name>`**: whatever engine the selector returns, its run from the loaded image
 is `Arch_Model`'s driver loop from `archStart` (the plain run and the counting run alike), when the

@@ -2,23 +2,24 @@
 /-
 # lift_run: LIFT's RISC-V simulator (route 1)
 
-    lift_run <elf> [engine:fast|arch|generated|cached|block] [max:N] [stats] [log:commits:<file>]
+    lift_run <elf> [engine:<spelling>] [max:N] [stats] [log:commits:<file>]
 
 Runs a RISC-V ELF on one of route 1's engines (`LIFTRVSail/Engine.lean`,
-`pass/ISA/formats/isa_engine.md`), chosen by `engine:<name>`:
-- `fast` (the default): `Fast_Engine` (`LIFTRVSail/Fast_Engine`), the simulator, proved to step as `Arch_Model`
-  (`Fast_Arch_Proof/ArchFast.lean`);
-- `arch`: `Arch_Model` itself, the reference, slow (its memory is a function of the writes);
-- `generated` (milestone G3): `Fast_Engine`'s state and decoder, with the functions generated from the `ISem` terms
-  (`Generated_Engine/Step.lean`), proved to step as `Arch_Model` through the compiler's theorem (`EngineSound.lean`);
-- `cached` (milestone M5b): `Fast_Engine` with a decode cache, HTIF's `done` tested only after slow steps
-  (`Cached_Engine/Step.lean`), proved to run as `Fast_Engine` (`Cached_Engine/Sound.lean`, `Cached_Engine.run_eq`);
-- `block` (milestone M5c): basic blocks over `cached`'s decode cache, the guards, the interrupt test,
-  the fuel test and the counters once per run of blocks, then `cached`'s step (`Block_Engine/Step.lean`),
-  proved to run as `cached` (`Block_Engine/Sound.lean`, `Block_Engine.run_eq_cache`), so as `Fast_Engine`.
-`gen` and `cache`, the names of `generated` and `cached` before they were renamed, are still taken as
-deprecated aliases (`engineAliases`, listed on the usage message's second line), to be removed with
-G4's knob engine.
+`pass/ISA/formats/isa_engine.md`), chosen by `engine:<spelling>`. Since G4 the engines are composed of two
+knobs (`LIFTRVSail/Engine_Knobs.lean`), spelled as words joined by `+` and applied in order to the defaults
+(a later word overrides an earlier one of the same knob):
+- the instruction code: `fast` (the default: `Fast_Engine`'s hand-written arms, proved to step as `Arch_Model`
+  by M2.3) or `generated` (milestone G3: the functions generated from the `ISem` terms, proved through the
+  compiler's theorem);
+- the dispatch: `step` (the default: fetch and decode every step), `cache` (milestone M5b: a decode cache,
+  HTIF's `done` tested only after slow steps) or `block` (milestone M5c: basic blocks over the decode
+  cache, the guards, the interrupt test, the fuel test and the counters once per run of blocks).
+The engines are `fast` (`Fast_Engine`, the simulator), `generated`, `fast+cache`, `generated+cache`, `fast+block`,
+`generated+block`, and `arch` (`Arch_Model` itself, the reference, slow). Each cache and block engine is proved
+once for every instruction code with the contract (`Cache_Dispatch/Sound.lean`, `Block_Dispatch/Sound.lean`,
+`Instruction_Code/Contract.lean`); `engine:cache` and `engine:block` (the old engines' words) are knob spellings
+of `fast+cache` and `fast+block`; `cached` and `gen` are deprecated aliases of `fast+cache` and `generated`
+(`engineAliases`, listed on the usage message's second line), kept for one census cycle.
 `Arch_Model` mirrors Sail RISC-V's RV32IMC configuration (`Sail/intake/configs/rv32imc_lift.json`). Every
 engine the selector returns runs `Arch_Model`'s driver loop (`EngineSound.lean`, `selectEngine_run`).
 
@@ -42,9 +43,10 @@ Options:
 - `stats` adds the engine's counters, ` <name>=<n>` each, then the first one's share of the steps,
   ` <name>_pct=<p>`. `fast`: ` fast=<n> slow=<n> fast_pct=<p>`, the steps taken on the fast path and
   on the slow path (`Arch_Model`'s own step). `arch`: ` arch=<n> arch_pct=<p>`. `generated`:
-  ` generated=<n> slow=<n> generated_pct=<p>`. `cached`: ` cached=<n> slow=<n> cached_pct=<p>`. `block`:
-  ` block=<n> slow=<n> block_pct=<p>`, the steps on the fast path (in blocks or by `cached`'s step) and
-  on the slow path.
+  ` generated=<n> slow=<n> generated_pct=<p>`. The cache and block engines name their first counter as
+  themselves: `fast+cache`: ` fast+cache=<n> slow=<n> fast+cache_pct=<p>`, `fast+block`:
+  ` fast+block=<n> slow=<n> fast+block_pct=<p>` (the steps on the fast path, in blocks or by the cache's
+  step, and on the slow path), and the same for `generated+cache` and `generated+block`.
 - `log:commits:<file>` writes the commit log, one line per retired instruction, in Spike's
   `--log-commits` format (`formats/commit_log.md`), the same text on every engine. It runs one step
   at a time (`IsaEngine.logRun`), so it is slower.
@@ -61,7 +63,8 @@ open LIFTRVSail.Fast_Engine (hexW)
 
 def usage : String :=
   s!"usage: lift_run <elf> [engine:{"|".intercalate (engines.map (·.engine.name))}] [max:N] [stats] [log:commits:<file>]
-  aliases (deprecated): {", ".intercalate (engineAliases.map fun (a, e) => s!"{a} = {e}")}"
+  aliases (deprecated): {", ".intercalate (engineAliases.map fun (a, e) => s!"{a} = {e}")}
+  knobs: <code>[+<dispatch>], code fast|generated, dispatch step|cache|block (a later word overrides)"
 
 /-- The start state, before the timer starts. -/
 @[noinline] def loadIO {σ : Type} (E : Engine σ) (img : HDLProof.Run.Image) (tohost : Option Nat) : IO σ :=

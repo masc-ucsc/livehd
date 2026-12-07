@@ -1,8 +1,9 @@
 # LIFT's ISA engines (`IsaEngine`)
 
-An ISA has several simulators in LIFT. RISC-V route 1 has five today: `Arch_Model`, the model written for
-proofs; `Fast_Engine`, the simulator; `generated` (G3), `Fast_Engine` with the code generated from the `ISem` terms;
-`cached` (M5b), `Fast_Engine` with a decode cache; and `block` (M5c), basic blocks over `cached`'s decode cache.
+An ISA has several simulators in LIFT. RISC-V route 1 has seven today: `Arch_Model`, the model written for
+proofs, and six engines composed of two knobs (G4): an instruction code, `Fast_Engine`'s hand-written arms (`fast`)
+or the code generated from the `ISem` terms (`generated`, G3), and a dispatch, fetch and decode every step,
+a decode cache (`+cache`, M5b) or basic blocks over the decode cache (`+block`, M5c).
 More will come: route 2's generated code. Each one is an **engine**. Drivers, tests and proofs use every engine through one
 interface, so each of them is written once.
 
@@ -65,7 +66,8 @@ abbrev Counters := Array (String × Nat)
 
 The fields:
 
-- `name` is the word that selects the engine: `fast`, `arch`, `generated`, `cached` or `block`.
+- `name` is the word that selects the engine: `fast`, `arch`, `generated`, `fast+cache`, `generated+cache`,
+  `fast+block` or `generated+block` (route 1's knob spellings, section 2).
 - `load img tohost` is the start state for a program image. `img` comes from `HDLProof.Run.Image`
   (`parseElf`, `imageOfBin`, `imageOfHex`). `tohost` is the address of the program's exit device:
   for RISC-V, HTIF's `tohost` symbol (`HDLProof.Run.elfSymbol? b "tohost"`).
@@ -109,21 +111,56 @@ structure AnyEngine (Ref : Type) where
 
 def select (engines : List (AnyEngine Ref)) (name : String) : Except String (AnyEngine Ref)
 
+-- LIFTRVSail/Engine_Knobs.lean
+inductive DispatchKnob where | step | cache | block
+structure Knobs where
+  code     : Instruction_Code.CodeKnob := .hand        -- words: fast (.hand), generated
+  dispatch : DispatchKnob := .step                     -- words: step, cache, block
+def Knobs.apply? (kn : Knobs) (word : String) : Option Knobs
+def Knobs.parse (spelling : String) : Option Knobs      -- '+'-separated words over the defaults
+def Knobs.name (kn : Knobs) : String                    -- the canonical spelling
+
 -- LIFTRVSail/Engine.lean
-def engines : List (AnyEngine RefState) := [⟨_, fastEngine⟩, ⟨_, archEngine⟩, ⟨_, generatedEngine⟩]
+def knobEngine : Knobs → Engine Fast_Engine.M
+def engines : List (AnyEngine RefState) :=              -- fast, arch, generated, fast+cache, generated+cache,
+  ...                                                   -- fast+block, generated+block
 def defaultEngine : String := "fast"
-def engineAliases : List (String × String) := [("gen", "generated"), ("cache", "cached")]
+def engineAliases : List (String × String) := [("gen", "generated"), ("cached", "fast+cache")]
+def canonicalEngineName (name : String) : String
 def selectEngine (name : String) : Except String (AnyEngine RefState) :=
-  select engines ((List.lookup name engineAliases).getD name)
+  select engines (canonicalEngineName name)
 ```
 
-- `selectEngine name` returns the engine called `name`.
-- **Deprecated aliases:** `gen` and `cache`, the names of `generated` and `cached` before they were
-  renamed, still select those engines (`engineAliases`). They are not in `engines`, so no list of the
-  engines names them; `lift_run`'s usage message names them on its own line,
-  `aliases (deprecated): gen = generated, cache = cached`. They are to be removed with G4's knob
-  engine.
-- An unknown name gives the message `unknown engine <name> (engines: fast, arch, generated, cached, block)`.
+- **The knobs (G4)**, as the RTL engines' `Knobs` (`pass/lean/tools/formats/engine.md` §2): an engine of
+  route 1 is an **instruction code**, which runs one decoded instruction, and a **dispatch**, which finds
+  it and runs the steps.
+
+  | knob | default | words | what it selects |
+  |---|---|---|---|
+  | `code` | `.hand` | `fast` (`.hand`), `generated` | `Fast_Engine`'s hand-written arms, or G3's functions generated from the `ISem` terms (`Instruction_Code/`) |
+  | `dispatch` | `.step` | `step`, `cache`, `block` | fetch and decode every step (`Step_Dispatch/`), a decode cache (`Cache_Dispatch/`, M5b), basic blocks over the decode cache (`Block_Dispatch/`, M5c) |
+
+  `Knobs.parse` applies the words of a spelling, joined by `+`, in order to the defaults; a later word
+  overrides an earlier one of the same knob (`fast+cache`, `cache` and `fast+step+cache` are the same
+  knobs). `Knobs.name` is the canonical spelling, the engine's `name`. `knobEngine` maps the knobs to
+  the six engines; `arch` is the reference and takes no knobs.
+- **Each dispatch is proved once, for every instruction code with the contract**
+  (`Instruction_Code/Contract.lean`: the code's arms in continuation style are their direct form's
+  `elim`, `miss` only at the unknown instruction, a store changes only its own word, the code's step is
+  `Arch_Model`'s driver step on the view). Each code proves the contract once (`handContract`,
+  `generatedContract`), and every combination has the engine contract by instantiation
+  (`knobEngine_sound`, section 3).
+- `selectEngine name` returns the engine whose name is `name`'s canonical name: a deprecated alias
+  stands for its engine's name, a knob spelling for its canonical spelling.
+- **Deprecated aliases:** `gen` (`generated`'s name before the explicit names) and `cached` (M5b's
+  engine, now `fast+cache`) still select those engines (`engineAliases`), kept for one census cycle.
+  They are not in `engines`; `lift_run`'s usage message names them on its own line,
+  `aliases (deprecated): gen = generated, cached = fast+cache`. The other old words, `cache` and
+  `block`, are knob spellings: they select `fast+cache` and `fast+block` with no alias. An engine
+  selected by an old word is called by its canonical name (in the lockstep lines and the `stats`
+  counters).
+- An unknown name gives the message `unknown engine <name> (engines: fast, arch, generated, fast+cache,
+  generated+cache, fast+block, generated+block)`.
 - `AnyEngine` holds a type, so it lives in `Type 1`, and an `IO` action cannot return it. Match on
   `selectEngine`'s result, and hand the engine to a function that is generic in `σ`:
 
@@ -133,9 +170,6 @@ match selectEngine name with
 | .ok sel => runWith sel.engine ...      -- runWith {σ : Type} (E : Engine σ) ... : IO UInt32
 ```
 
-There are no knobs yet. An engine's modes, when one has some (a decode cache size, a block
-length), will be its own words, as `Knobs` are on the RTL side.
-
 ### The engines of RISC-V route 1
 
 | name | engine | `σ` | its run | speed |
@@ -143,8 +177,10 @@ length), will be its own words, as `Knobs` are on the RTL side.
 | `fast` (the default) | `fastEngine` | `Fast_Engine.M` | `Fast_Engine.run`, the tail-recursive loop, unchanged | 40 to 60 MIPS on M0's workloads |
 | `arch` | `archEngine` | `RefState` | `runByStep` on `Arch_Model.driverStep` | slow: tens of thousands of instructions per second on riscv-tests; its memory is a function of the writes, so a read walks back through every store |
 | `generated` (G3) | `generatedEngine` | `Fast_Engine.M` | `Generated_Engine.genRun`: `Fast_Engine.loop` with `Generated_Engine.genStepF` (`Fast_Engine`'s guards and decoder, then the functions generated from the `ISem` terms, else `Fast_Engine`'s slow path) | of `fast`'s order; not yet measured on the server |
-| `cached` (M5b) | `cachedEngine` | `Fast_Engine.M` | `Cached_Engine.run`: `Fast_Engine`'s guards, arms and slow path with a decode cache; HTIF's `done` tested only after a slow step | 1.23 to 1.36 times `fast` on M0's workloads (indicative, a development machine); not yet measured on the server |
-| `block` (M5c) | `blockEngine` | `Fast_Engine.M` | `Block_Engine.run`: runs of basic blocks over `cached`'s decode cache (the guards, the interrupt test, the fuel test and the counters once per run of blocks), then `cached`'s step | 2.56 to 4.60 times `fast` and 2.04 to 3.40 times `cached` on M0's workloads, 0.98 to 1.30 times M0's v8 probe (indicative, a development machine); not yet measured on the server |
+| `fast+cache` (M5b's `cached`) | `cachedEngine` = `knobEngine ⟨.hand, .cache⟩` | `Fast_Engine.M` | `Cache_Dispatch.run .hand` (`Cached_Engine.run`): `Fast_Engine`'s guards, arms and slow path with a decode cache; HTIF's `done` tested only after a slow step | 1.23 to 1.36 times `fast` on M0's workloads (indicative, a development machine); as the cache dispatch's instance (G4), 0.96 to 1.04 times M5b's engine; not yet measured on the server |
+| `fast+block` (M5c's `block`) | `blockEngine` = `knobEngine ⟨.hand, .block⟩` | `Fast_Engine.M` | `Block_Dispatch.run .hand` (`Block_Engine.run`): runs of basic blocks over the decode cache (the guards, the interrupt test, the fuel test and the counters once per run of blocks), then the cache's step | 2.56 to 4.60 times `fast` and 2.04 to 3.40 times `cached` on M0's workloads, 0.98 to 1.30 times M0's v8 probe (indicative, a development machine); as the block dispatch's instance (G4), 0.95 to 1.00 times M5c's engine; not yet measured on the server |
+| `generated+cache` (G4) | `generatedCacheEngine` = `knobEngine ⟨.generated, .cache⟩` | `Fast_Engine.M` | `Cache_Dispatch.run .generated`: the decode cache over the generated arms | 1.26 to 1.47 times `generated` and 1.15 to 1.20 times `fast+cache` on M0's workloads (G4, indicative, a development machine); not yet measured on the server |
+| `generated+block` (G4) | `generatedBlockEngine` = `knobEngine ⟨.generated, .block⟩` | `Fast_Engine.M` | `Block_Dispatch.run .generated`: basic blocks over the generated arms | 2.35 to 3.91 times `generated` and 0.94 to 1.10 times `fast+block` on M0's workloads (G4, indicative); not yet measured on the server |
 
 - `fast` is the simulator. Its counters are `fast` and `slow`. Its commit line is
   `Fast_Engine.commitLine`.
@@ -156,16 +192,19 @@ length), will be its own words, as `Knobs` are on the RTL side.
   `ISem` terms, compiled and specialized (`Generated_Engine/Funs.lean`), proved through the compiler's theorem. Its
   counters are `generated` (steps on the generated functions) and `slow`. Its commit line is
   `Fast_Engine.commitLine`.
-- `cached` (milestone M5b) runs `Fast_Engine`'s state with a decode cache (`Cached_Engine/Step.lean`): for each RAM
+- `fast+cache` (milestone M5b's `cached`; since G4 the cache dispatch `Cache_Dispatch` over the hand-written arms,
+  and `generated+cache` the same dispatch over the generated arms) runs `Fast_Engine`'s state with a decode cache
+  (`Cache_Dispatch/Step.lean`): for each RAM
   word a fast step has run, `fastDecode`'s result, in a table of RAM pages (an array of 1024 entries
   per page that has any); a step runs the recorded instruction, or on a miss fetches and decodes as
   `Fast_Engine` does and records it. A store on the fast path drops the entry of the word it writes; every
   slow step drops the whole cache. HTIF's `done` is tested once at the start and then only after a
-  slow step (a fast step never changes `k`: `Cached_Engine.stepF_next_k`). The cache lives inside one `run`
+  slow step (a fast step never changes `k`: `Step_Dispatch.stepOf_next_k`, for every code). The cache lives inside one `run`
   (it starts empty), so the state, `load`, `view` and commit line are `fast`'s. Its counters are
-  `cached` (steps on the fast path) and `slow`.
-- `block` (milestone M5c) runs `Fast_Engine`'s state with `cached`'s decode cache and step, and basic blocks
-  over the cache (`Block_Engine/Step.lean`). A block is the run of cache entries from a pc to the first taken
+  `fast+cache` (steps on the fast path) and `slow`.
+- `fast+block` (milestone M5c's `block`; since G4 the block dispatch `Block_Dispatch` over the hand-written arms,
+  and `generated+block` the same dispatch over the generated arms) runs `Fast_Engine`'s state with the decode
+  cache and the cache's step, and basic blocks over the cache (`Block_Dispatch/Step.lean`). A block is the run of cache entries from a pc to the first taken
   branch or jump, word with no entry, instruction whose own guard fails, store to a word with an entry,
   or page end; a taken branch or jump to a 4-aligned target goes straight into the target's block. A
   run of blocks tests no guard per instruction: the fetch guard is the cache's (an entry exists only
@@ -173,22 +212,24 @@ length), will be its own words, as `Knobs` are on the RTL side.
   budget of steps covers interrupts (`irqBudget`: unlimited when interrupts are off in Machine mode or
   the timer's is masked and none is pending, else up to `mtime` reaching `mtimecmp`) and fuel; the
   counters (`minstret`, `mcycle`, `mtime`, `mip.MTI`, the clock's parity) are updated once at its end
-  (`adv`). Then one step of `cached`, as `cached`'s loop takes it. Invalidation is `cached`'s: a store
+  (`adv`). Then one step of the cache, as the cache's loop takes it. Invalidation is the cache's: a store
   drops its word's entry (and ends the run of blocks when there was one), a slow step drops the cache.
-  Its state, `load`, `view` and commit line are `fast`'s. Its counters are `block` (steps on the fast
-  path, in blocks or by `cached`'s step) and `slow`; they do not split the two kinds of fast step,
+  Its state, `load`, `view` and commit line are `fast`'s. Its counters are `fast+block` (steps on the
+  fast path, in blocks or by the cache's step) and `slow`; they do not split the two kinds of fast step,
   because `logRun` runs one step at a time and its counters must equal `runStats`'.
 
 ### `lift_run`
 
 ```
-lift_run <elf> [engine:fast|arch|generated|cached|block] [max:N] [stats] [log:commits:<file>]
+lift_run <elf> [engine:<spelling>] [max:N] [stats] [log:commits:<file>]
 ```
 
-- `engine:<name>` selects the engine; the default is `fast`.
-- `engine:gen` and `engine:cache` select `generated` and `cached` (the deprecated aliases above).
+- `engine:<spelling>` selects the engine by its knobs (`engine:generated+block`) or `engine:arch`; the
+  default is `fast`.
+- `engine:gen` and `engine:cached` select `generated` and `fast+cache` (the deprecated aliases above);
+  `engine:cache` and `engine:block` are knob spellings of `fast+cache` and `fast+block`.
 - An unknown engine exits 2, before the file is read, with the message above and the usage message
-  (its second line names the aliases).
+  (its second line names the aliases, its third the knob words).
 - Every engine prints the same line (section 5).
 
 ## 3. What is proved
@@ -258,16 +299,20 @@ RISC-V route 1 (`LIFTRVSail/EngineSound.lean`, gate in `LIFTRVSail/Audit.lean`):
 | `generatedEngine_sound` | `generatedEngine.SoundWith archRef Fast_Arch_Proof.Inv` (the contract, with `Fast_Engine`'s invariant; from `Generated_Engine.genStep_view`, the compiler's theorem and `semOf.sound`) | nothing |
 | `generatedEngine_run_view` | the same form as `fastEngine_run_view` for `generated` | `Fast_Arch_Proof.Inv m` |
 | `generatedEngine_load_inv` | `generated`'s loaded state has `Fast_Arch_Proof.Inv` | `PagesOK (Fast_Engine.pagesOf img)` |
-| `Cached_Engine.run_eq` | `Cached_Engine.run m n = Fast_Engine.run m n`: `cached`'s run is `fast`'s (a simulation against `Fast_Engine.stepF` under `CacheOK`: `Cached_Engine.stepC_sim`, `Cached_Engine.stepC_ok`, `Cached_Engine.loopC_eq`, `Cached_Engine/Sound.lean`) | `Fast_Arch_Proof.Inv m` |
-| `Cached_Engine.stepF_next_k` | a step of `Fast_Engine.stepF` that ends on the fast path (`.next`) leaves `k`, so HTIF's `done`, unchanged | nothing |
-| `cachedEngine_sound` | `cachedEngine.SoundWith archRef Fast_Arch_Proof.Inv` (the contract, with `Fast_Engine`'s invariant; its run is `fast`'s, `cachedEngine_run`) | nothing |
+| `Instruction_Code.handContract`, `Instruction_Code.generatedContract` (G4) | the hand-written arms and the generated arms meet the instruction-code contract (`Instruction_Code/Contract.lean`); `stepOf_hand`: the hand code's step is `Fast_Engine.stepF`; `stepOf_generated`: the generated code's is `Generated_Engine.genStepF` | nothing |
+| `Step_Dispatch.loop_eq`, `Step_Dispatch.step_view`, `Step_Dispatch.loop_hand`, `Step_Dispatch.loop_generated` (G4) | for any code with the contract, the step dispatch's loop is `runByStep` on the code's step, `Arch_Model`'s driver step on the view; it is `Fast_Engine.loop` for the hand code and `genLoop` for the generated code | the contract |
+| `Cache_Dispatch.run_eq` (G4; M5b) | `Cache_Dispatch.run code m n = Step_Dispatch.run code m n`, for any code with the contract (a simulation under `CacheOK`: `Cache_Dispatch.stepC_sim`, `stepC_ok`, `loopC_eq`) | the contract; `Fast_Arch_Proof.Inv m` |
+| `Block_Dispatch.run_eq_cache` (G4; M5c) | `Block_Dispatch.run code m n = Cache_Dispatch.run code m n`, for any code with the contract (`loopB_eq`: a run of blocks is that many fast steps of the cache's loop, `execBlock_sim`; the mtime bound `irq_adv`; `FetchOK`, `stepC_fok`) | the contract |
+| `cacheDispatchEngine_sound`, `blockDispatchEngine_sound` (G4) | the cache and the block dispatch over any code with the contract have the contract, with `Fast_Engine`'s invariant | the code's contract |
+| `knobEngine_sound` (G4) | every engine the knobs compose (`knobEngine kn`) has the contract, with `Fast_Engine`'s invariant | nothing |
+| `Cached_Engine.run_eq` | `Cached_Engine.run m n = Fast_Engine.run m n`: `fast+cache`'s run is `fast`'s (`Cache_Dispatch.run_eq` at `handContract`, then `Step_Dispatch.run_hand`) | `Fast_Arch_Proof.Inv m` |
+| `Cached_Engine.stepF_next_k` | a step of `Fast_Engine.stepF` that ends on the fast path (`.next`) leaves `k`, so HTIF's `done`, unchanged (`Step_Dispatch.stepOf_next_k` at the hand code) | nothing |
+| `cachedEngine_sound`, `generatedCacheEngine_sound` | `cachedEngine` (`fast+cache`) and `generatedCacheEngine` have the contract (`cacheDispatchEngine_sound` at `handContract` and `generatedContract`; `cachedEngine_run`: its run is `fast`'s; `generatedCacheEngine_run`: `generated`'s) | nothing |
 | `cachedEngine_run_view` | the same form as `fastEngine_run_view` for `cached` | `Fast_Arch_Proof.Inv m` |
 | `cachedEngine_load_inv` | `cached`'s loaded state has `Fast_Arch_Proof.Inv` | `PagesOK (Fast_Engine.pagesOf img)` |
-| `Block_Engine.run_eq_cache` | `Block_Engine.run m n = Cached_Engine.run m n`: `block`'s run is `cached`'s (`Block_Engine.loopB_eq`; a run of blocks is that many fast steps of `cached`'s loop, `Block_Engine.execBlock_sim`, `Block_Engine/Sound.lean`) | nothing |
+| `Block_Engine.run_eq_cache` | `Block_Engine.run m n = Cached_Engine.run m n`: `fast+block`'s run is `fast+cache`'s (`Block_Dispatch.run_eq_cache` at `handContract`) | nothing |
 | `Block_Engine.run_eq` | `Block_Engine.run m n = Fast_Engine.run m n` (with `Cached_Engine.run_eq`) | `Fast_Arch_Proof.Inv m` |
-| `Block_Engine.irq_adv` | below `irqBudget`, every step of a run of blocks starts with `Fast_Engine`'s `noIrq` true (the mtime bound) | nothing |
-| `Block_Engine.stepC_fok` | every fast step of `cached` keeps `FetchOK` (every entry is at a pc that passes `ramOK k pc 3`) | nothing |
-| `blockEngine_sound` | `blockEngine.SoundWith archRef Fast_Arch_Proof.Inv` (the contract, with `Fast_Engine`'s invariant; its run is `fast`'s, `blockEngine_run`) | nothing |
+| `blockEngine_sound`, `generatedBlockEngine_sound` | `blockEngine` (`fast+block`) and `generatedBlockEngine` have the contract (`blockDispatchEngine_sound` at `handContract` and `generatedContract`; `blockEngine_run`: its run is `fast`'s; `generatedBlockEngine_run`: `generated`'s) | nothing |
 | `blockEngine_run_view` | the same form as `fastEngine_run_view` for `block` | `Fast_Arch_Proof.Inv m` |
 | `blockEngine_load_inv` | `block`'s loaded state has `Fast_Arch_Proof.Inv` | `PagesOK (Fast_Engine.pagesOf img)` |
 | `Fast_Engine.runStats_run`, `Fast_Engine.loopStats_loop`, `Fast_Engine.runN_eq_runByStep` | `Fast_Engine`'s counting loop runs as its loop; `Fast_Engine.runN` is `runByStep` on `Fast_Engine.step` | nothing |
@@ -395,8 +440,10 @@ Every engine, through `lift_run`, prints one line:
 - `time_s`: the run alone, not the loading; `mips`: `minstret` per microsecond.
 - With `stats`: each counter as `<name>=<n>`, then the first counter's share of the steps, in percent.
   `fast`: ` fast=<n> slow=<n> fast_pct=<p>`. `arch`: ` arch=<n> arch_pct=<p>`. `generated`:
-  ` generated=<n> slow=<n> generated_pct=<p>`. `cached`: ` cached=<n> slow=<n> cached_pct=<p>`. `block`:
-  ` block=<n> slow=<n> block_pct=<p>`.
+  ` generated=<n> slow=<n> generated_pct=<p>`. The cache and block engines name their first counter as
+  themselves: `fast+cache`: ` fast+cache=<n> slow=<n> fast+cache_pct=<p>`; `fast+block`:
+  ` fast+block=<n> slow=<n> fast+block_pct=<p>`; the same for `generated+cache` and `generated+block`. (Before G4,
+  M5b's and M5c's engines printed ` cached=…` and ` block=…`.)
 
 `lift_oracle`, the Sail model run as a test oracle (lake only), prints the same fields, with
 `ERROR(<msg>)` as a further verdict and no counters.
@@ -434,6 +481,14 @@ do. No engine has them yet: both are `none`, and the field holds trivially. The 
 `lift-ckpt v1`, with `restore (save m)` proved, is milestone M6.
 
 ## 7. How to add an engine (RISC-V route 1)
+
+**A new instruction code or dispatch (G4).** A new instruction code is a constructor of `CodeKnob` and its
+arms in continuation style (`Instruction_Code/`), with its contract (`Contract code`) proved once: every
+dispatch then gives its engine, with the engine contract by instantiation. A new dispatch is stated
+over any code with the contract and proved once. Either way, extend `knobEngine` and `engines` with
+literal codes (each engine's loop is specialized for its code) and the knob words in `Engine_Knobs.lean`.
+
+For any other engine:
 
 1. Write the engine: an `IsaEngine RefState σ` value in `LIFTRVSail/Engine*.lean`. Either give it
    a step and use `IsaEngine.ofStep`, or write its own loop as `fast` does.

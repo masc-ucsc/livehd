@@ -477,3 +477,9 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.generatedBlockEngine_sound
 #audit_axioms LIFTRVSail.generatedBlockEngine_load_inv
 #audit_axioms LIFTRVSail.generatedBlockEngine_ne_unsupported
+-- milestone G4, the knob engine (`Engine_Knobs.lean`, `Engine.lean`, `EngineSound.lean`): each knob engine is
+-- called by its knobs' spelling, and every engine the knobs compose has the contract
+#audit_axioms LIFTRVSail.knobEngine
+#audit_axioms LIFTRVSail.knobEngine_name
+#audit_axioms LIFTRVSail.knobEngine_sound
+#audit_axioms LIFTRVSail.knobEngine_load_inv

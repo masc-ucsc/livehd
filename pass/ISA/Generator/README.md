@@ -298,6 +298,30 @@ Today `Fast_Engine`'s fast path is written by hand and proved per instruction cl
   - DIV and DIVU are an `ite` on a zero test around `sdiv`/`udiv`, M2.2's `div32` shape;
   - jumps read `misa.C` through `csr 0x301`: a profile with C fixed folds it away (G4).
 
+## G4 (the knob engine done; more passes open): proved passes as knobs, every combination by instantiation
+
+The plan's G4 is "proved optimization passes on ISem and on blocks"; with M5 it became one engine
+composed of knobs (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine_Knobs.lean`, `pass/ISA/formats/isa_engine.md`
+§2), each knob a pass proved once:
+
+- **The instruction code** (`fast`: `Fast_Engine`'s hand-written arms; `generated`: G3's functions from the
+  `ISem` terms). What a dispatch needs from a code is one contract (`Instruction_Code/Contract.lean`): the
+  code's arms in continuation style are their direct form's `elim` (so every dispatch's arms run the same
+  instruction), `miss` only at the unknown instruction, a store changes only its own word, and the code's
+  step is `Arch_Model`'s driver step on the view. The generated arms meet it through G3's theorems alone
+  (their step is `genStepF`, arm by arm, `stepOf_generated`); `isem_gen`'s output is unchanged.
+- **The dispatch** (`step`; `cache`, M5b's decode cache; `block`, M5c's basic blocks), each proved once over
+  any code with the contract (`Step_Dispatch/`, `Cache_Dispatch/`, `Block_Dispatch/`).
+- **Every combination** has the engine contract by instantiation (`knobEngine_sound`), so every theorem
+  about the selected engine (Sail, end to end, the RTL link) covers `generated+cache` and `generated+block`
+  with no proof about them.
+- **The code is specialized at compile time**: the code is a knob value, not a type class, and the
+  dispatches' loops are `@[specialize code]`; through a class this toolchain's code generator turns the
+  continuations into closures allocated at every step (`Instruction_Code/Code_Knob.lean`).
+
+Open: register promotion, profile folding (`misa.C` fixed, above), check hoisting beyond what `block`
+hoists (the guards, the interrupt test, the fuel test and the counters once per run of blocks).
+
 ## Can `Arch_Model` itself be generated from Sail's Lean output?
 
 G1 shows that `Arch_Model`'s instructions follow a small set of shapes (state passing, result pairs,
