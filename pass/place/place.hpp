@@ -804,6 +804,11 @@ struct Options {
   // Geometry-only replay: retain characterized imported shared tie masters/nets.
   // Logical constants still receive real per-load physical sources.
   bool preserve_imported_ties = false;
+  // Opt-in: when Liberty/LEF offer no usable tie master for a constant value, leave
+  // those constant loads as logical constants (no tie cell placed or timed) instead
+  // of refusing placement. Off keeps the refusal. Estimate only: cell inputs on those
+  // constants stay physically unconnected (floating) in the DEF/routed result.
+  bool ignore_tie = false;
 };
 // pass.pcrs is in effect: on, with a reset fanout cap, and no domino storage resets (those keep the legacy tree).
 inline bool pcrs_active(const Options& o) { return o.pcrs && o.reset_fanout >= 2 && o.reset_pins.empty(); }

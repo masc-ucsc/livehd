@@ -745,7 +745,12 @@ GP/legalization positions rather than following an arbitrary single load. The
 default remains per-load splitting; logical constants still materialize real
 per-load sources under either setting. The option participates in cache identity.
 Missing characterization or geometry produces an explicit error for the required
-constant value. Library contents participate in placement-cache identity.
+constant value. `synth.place.ignore_tie=true` (off by default) is an estimate-only
+escape for a LEF without tie cells: the constants without a usable master stay logical
+(no tie cell, no area, no timing). Cell inputs on them are left unconnected in the
+physical view; a constant top output keeps a PIN-only net whose `Net::tie` value (DEF
+`PROPERTY LHD_TIE`) restores the constant when DEF is imported back into a graph. The
+log warns with the number of loads per value. The option participates in cache identity. Library contents participate in placement-cache identity.
 
 Full mode checks site/row alignment, cell overlap and core bounds independently,
 then writes and reads back `synth/place/out.def`. GP mode may overlap, reports

@@ -639,7 +639,9 @@ TEST(LecState, UnknownWriteEnableMergesWriteAndHoldKnowledge) {
   }
 }
 
-TEST(LecState, ConstantResetIsAnAssertedOrDisabledPredicate) {
+// A constant reset is a LEVEL like a driven one: `negreset` applies (user ruling 2026-12-06; a
+// specialized active-low reset tied high never fires, tied low it always does).
+TEST(LecState, ConstantResetIsALevelUnderNegreset) {
   for (bool reset : {false, true}) {
     for (bool negative : {false, true}) {
       hhds::GraphLibrary lib;
@@ -670,7 +672,7 @@ TEST(LecState, ConstantResetIsAnAssertedOrDisabledPredicate) {
       lec::Encoder encoder(tm);
       auto encoded = encoder.encode(graph.get(), &inputs);
       ASSERT_TRUE(encoded.ok) << encoded.error;
-      EXPECT_EQ(solver.simplify(encoded.outputs.at("\x01nxt:state").term), tm.mkBitVector(4, reset ? 10 : 3));
+      EXPECT_EQ(solver.simplify(encoded.outputs.at("\x01nxt:state").term), tm.mkBitVector(4, reset != negative ? 10 : 3));
     }
   }
 }

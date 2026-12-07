@@ -127,6 +127,22 @@ std::vector<bool> known_zero_bits(const hhds::Pin_class& pin, int width) {
   return facts(pin, width, 0, budget, ctx);
 }
 
+std::vector<bool> known_zero_bits(const hhds::Pin_class& pin, int width, const std::vector<hhds::Node_class>& instances) {
+  if (instances.empty()) {
+    return known_zero_bits(pin, width);
+  }
+  std::vector<bool> zero(static_cast<size_t>(std::max(width, 0)), true);
+  for (const auto& inst : instances) {
+    int budget = kVisitBudget;
+    Ctx ctx{inst};
+    const auto z = facts(pin, width, 0, budget, ctx);
+    for (size_t i = 0; i < zero.size(); ++i) {
+      zero[i] = zero[i] && z[i];
+    }
+  }
+  return zero;
+}
+
 Known known_bits(const hhds::Pin_class& pin, int width) {
   Known k;
   int budget = kVisitBudget;

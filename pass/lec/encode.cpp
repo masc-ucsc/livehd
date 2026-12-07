@@ -4476,18 +4476,20 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     bool has_reset = false;
     Term rst_hot;
     Term initv;
-    if (auto rst_d = hier_sink_driver(node, "reset_pin"); !rst_d.is_invalid() && !rst_d.is_known_false()) {
+    // The reset is a LEVEL and `negreset` applies to a constant one too, as in cgen and the
+    // simulator: a specialized active-low reset tied high (reset_pin=1, negreset=1) never fires,
+    // and one tied low (reset_pin=0, negreset=1) is always asserted.
+    const auto rst_d = hier_sink_driver(node, "reset_pin");
+    bool negreset = false;
+    if (auto neg_d = hier_sink_driver(node, "negreset"); neg_d.is_const()) {
+      negreset = !gu::const_of(neg_d).is_known_false();
+    }
+    if (!rst_d.is_invalid() && (negreset || !rst_d.is_known_false())) {
       Val rv = driver_val(rst_d, ok);
       if (!ok) {
         return fail("flop '" + gu::debug_name(node) + "' reset not encodable");
       }
       Term rbit = tm_.mkTerm(Kind::DISTINCT, {rv.term, bv_const(tm_, rv.width, 0)});
-      bool negreset = false;
-      // Constant reset pins are asserted/disabled predicates, as in cgen;
-      // polarity applies only to a dynamically driven reset level.
-      if (auto neg_d = hier_sink_driver(node, "negreset"); !rst_d.is_const() && neg_d.is_const()) {
-        negreset = !gu::const_of(neg_d).is_known_false();
-      }
       rst_hot = negreset ? tm_.mkTerm(Kind::NOT, {rbit}) : rbit;
       initv = bv_const(tm_, w, 0);
       if (auto init_d = hier_sink_driver(node, "initial"); !init_d.is_invalid()) {

@@ -52,7 +52,11 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   }
   std::vector<synth::Memory_row> memory_table;
   if (*memory_mode != synth::Memory_fold::Never) {
-    const auto modules = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, &memory_table);
+    // prune_reads as pass.abc does by default (memory_prune_reads): the write-enable lanes and address bits the
+    // parent drives with a constant 0 enter the module as constants, and unread dout bits are cleared. Without it
+    // every write port may write every lane of its enable vector, and the per-lane write muxes stay (gemmini's
+    // 16-write-port mem_64x128 mapped ~4x the area of pass.abc's).
+    const auto modules = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, &memory_table, true);
     prepared->resolve_graphs.insert(prepared->resolve_graphs.end(), modules.begin(), modules.end());
     for (const auto& row : memory_table) {
       std::println("[pass.usyn.tmap] memory {}.{}: {} x {} bits, {} port(s) -> {} ({})", row.graph, row.name, row.size, row.bits, row.ports, row.realization,

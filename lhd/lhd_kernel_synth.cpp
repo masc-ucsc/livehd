@@ -1362,6 +1362,7 @@ livehd::placement::Options placement_options(const Options& opts) {
   }
   out.unknown_const_zero = unknown_const == "zero";
   out.preserve_imported_ties = truthy(synth_set(opts, "place.preserve_imported_ties", "false"));
+  out.ignore_tie = truthy(synth_set(opts, "place.ignore_tie", "false"));
   out.routability = truthy(synth_set(opts, "place.routability", plain("true")));
   out.route_model = synth_set(opts, "place.route.model", "rsmt");
   out.route_degree = integer("place.route.degree", "40");

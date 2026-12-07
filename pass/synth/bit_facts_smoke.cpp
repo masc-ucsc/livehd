@@ -89,6 +89,31 @@ TEST(BitFacts, DeclaredWidthOfAnUnsignedValueBoundsIt) {
   EXPECT_EQ(bf::known_zero_bits(g->get_input_pin("c"), 3), expect("zz?"));
 }
 
+// A memory's enable port driven straight from a module input (a usyn region boundary): read through what every
+// instance of the module drives that input with, a bit is zero only when it is zero at all of them.
+TEST(BitFacts, ADefinitionInputReadsThroughEveryInstance) {
+  auto g = make_graph("lgdb_bit_facts_instances");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bit_facts_instances");
+  auto cio = lib.create_io("region");
+  cio->add_input("e", 1);
+  cio->set_bits("e", 4);
+  cio->set_unsign("e", true);
+  auto child = cio->create_graph();
+  auto e = child->get_input_pin("e");
+  gu::set_ubits(e, 4);
+  const auto instance = [&](int64_t lanes) {
+    auto inst = gu::create_typed_node(*g, Ntype_op::Sub);
+    inst.set_subnode(cio);
+    cell(*g, Ntype_op::Mult, 4, {g->get_input_pin("c"), constant(*g, lanes)}).connect_sink(inst.create_sink_pin(1));
+    return inst;
+  };
+  const auto a = instance(0b0100);
+  const auto b = instance(0b0110);
+  EXPECT_EQ(bf::known_zero_bits(e, 4), expect("????"));  // no instance context: the input is unknown
+  EXPECT_EQ(bf::known_zero_bits(e, 4, {a}), expect("z?zz"));
+  EXPECT_EQ(bf::known_zero_bits(e, 4, {a, b}), expect("z??z"));
+}
+
 // ---- known ones, word selects and the color-boundary rewrites ----
 
 std::string text(const bf::Known& k) {  // MSB first: '0' / '1' known, '?' not

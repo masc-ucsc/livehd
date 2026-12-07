@@ -11,11 +11,8 @@
 # No latch may stay native (no latch-native diagnostic, no always_latch in the netlist), the
 # constant outputs must be constants, the latch cells must be exactly the expected plain and
 # reset cells, and the netlist must be equivalent to the source RTL: lgcheck (yosys, source vs
-# netlist with the gensim cell models) on both tops, the graph LEC on the active-high top.
-# The graph LEC is not run on latch_const_ctrl_n: pass/lec/encode.cpp reads a CONSTANT reset pin
-# as the asserted predicate and ignores negreset, so it misreads a specialized active-low reset
-# held high (lgcheck against the source RTL is the oracle there). A broken twin (one constant
-# output changed) must refute, so the lgcheck verdict is not vacuous.
+# netlist with the gensim cell models) and the graph LEC, on both tops. A broken twin (one
+# constant output changed) must refute, so the lgcheck verdict is not vacuous.
 set -u
 
 MAPPER="${MAPPER:-abc}"
@@ -92,5 +89,5 @@ check() {
 check latch_const_ctrl prove 8 4 q_on q_shut q_dc
 grep -q 'assign q_onv = r;' "$W/latch_const_ctrl/net.v" || fail "q_onv is not the wire r"
 # u_noff becomes a plain latch cell (4).
-check latch_const_ctrl_n skip 4 0 q_non q_nshut
+check latch_const_ctrl_n prove 4 0 q_non q_nshut
 echo PASS

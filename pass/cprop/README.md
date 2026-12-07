@@ -177,6 +177,18 @@ a clock is idled (enable 0); an asynchronous read is left alone. A `Clock_cell`
 that never opens becomes the constant 0, so `pass.specialize` gives a callee
 clocked through it its own copy.
 
+A constant reset is folded by the same region passes (`fold_constant_resets`,
+user ruling 2026-12-06), so no later reader decides what a constant
+`reset_pin` means next to `negreset`. The level decides, polarity applied:
+asserted = (reset != 0) XOR negreset (a specialized active-low reset tied high
+never fires). A released reset is removed with its `negreset` and `async`; a
+register with an `initial` keeps it (it is also the power-on value) next to the
+canonical never-asserted `reset_pin=0` without `negreset`. An asserted reset folds a
+latch, or a flop with an asynchronous reset, to its reset value; a flop with a
+synchronous reset too when that value is a constant. A synchronous load of a
+signal stays a register with the canonical `reset_pin=1` and no `negreset`.
+A `?` reset is left alone, and so is a fluid flop's.
+
 Regression coverage includes exhaustive small control spaces, decoded and
 unproven Hotmuxes, implicit-zero defaults, signed data, wide selectors, shared
 cones, pipeline holds, and a 2048-level chain with a linear generated-size bound.

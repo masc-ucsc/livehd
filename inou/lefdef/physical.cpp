@@ -1410,6 +1410,11 @@ int net_cb(defrCallbackType_e kind, defiNet* net, defiUserData data) {
   if (net->hasUse()) {
     n.use = net->use();
   }
+  for (int i = 0; i < net->numProps(); ++i) {
+    if (std::string_view(net->propName(i)) == "LHD_TIE") {
+      n.tie = net->propNumber(i) != 0 ? 1 : 0;
+    }
+  }
   for (int i = 0; i < net->numConnections(); ++i) {
     n.connections.push_back({plain_divider(net->instance(i)), plain_divider(net->pin(i))});
   }
@@ -2042,8 +2047,11 @@ void write_def(const Floorplan& fp, std::ostream& out) {
   // "/" like every ORFS/Yosys netlist: OpenROAD splits `inst/pin` (findITerm,
   // the SDC and platform scripts) on the divider, and LiveHD's flattened
   // instance names keep their own `.` path inside one name, as Yosys's do.
-  out << "VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN " << identifier(fp.design) << " ;\nUNITS DISTANCE MICRONS " << fp.dbu
-      << " ;\nDIEAREA " << corners(fp.die) << " ;\n";
+  out << "VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN " << identifier(fp.design) << " ;\nUNITS DISTANCE MICRONS " << fp.dbu << " ;\n";
+  if (std::ranges::any_of(fp.nets, [](const Net& n) { return n.tie >= 0; })) {
+    out << "PROPERTYDEFINITIONS\n  NET LHD_TIE INTEGER ;\nEND PROPERTYDEFINITIONS\n";  // synth.place.ignore_tie constants
+  }
+  out << "DIEAREA " << corners(fp.die) << " ;\n";
   for (const auto& row : fp.rows) {
     out << "ROW " << identifier(row.name) << ' ' << identifier(row.site) << ' ' << row.x << ' ' << row.y << ' ' << orientation_name(row.orientation) << " DO "
         << row.count << " BY 1 STEP " << row.step << " 0 ;\n";
@@ -2127,6 +2135,9 @@ void write_def(const Floorplan& fp, std::ostream& out) {
       }
       if (!net.use.empty()) {
         out << " + USE " << net.use;
+      }
+      if (net.tie >= 0) {
+        out << " + PROPERTY LHD_TIE " << net.tie;
       }
       for (const auto& wire : net.wires) {
         for (size_t i = 0; i < wire.paths.size(); ++i) {

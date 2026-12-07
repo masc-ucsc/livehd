@@ -435,8 +435,11 @@ hhds::Pin_class replicate_enable(hhds::Graph& g, const hhds::Pin_class& cond, co
   return out;
 }
 
+// `instances`: every Sub node that instantiates `parent` (prune_reads only). A port the parent drives from one of its
+// own inputs is then read through what each instance drives that input with, so the zeros a parent of `parent`
+// provably feeds still reach the lowering (a usyn region boundary between the enable logic and the memory).
 std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class& mem, bool lower, const fs::path& scratch, const fs::path& rtl_dir,
-                                     bool prune_reads) {
+                                     bool prune_reads, const std::vector<hhds::Node_class>& instances = {}) {
   std::map<int, bool> read;
   std::map<int, std::string> port_names;
   hhds::Pin_class clock;
@@ -570,7 +573,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
         // narrower than its port, ...) are fed to the memory as constants, so
         // the lowering drops the per-bit write logic they would have kept.
         const int width = std::max(gu::bits_of(in_drv), 1);
-        const auto zero = bit_facts::known_zero_bits(in_drv, width);
+        const auto zero = bit_facts::known_zero_bits(in_drv, width, instances);
         if (std::ranges::any_of(zero, [](bool z) { return z; })) {
           std::vector<bool> keep(zero.size());
           for (size_t i = 0; i < zero.size(); ++i) {
@@ -860,10 +863,29 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
   std::vector<std::shared_ptr<hhds::Graph>> modules;
   std::unique_ptr<Scratch> scratch;
   fs::path rtl;
+  // prune_reads: who instantiates each definition, for the facts a port reads across its parent's inputs.
+  std::map<const hhds::Graph*, std::vector<hhds::Node_class>> instances_of;
+  if (prune_reads) {
+    for (const auto& graph : graphs) {
+      if (!graph) {
+        continue;
+      }
+      for (const auto node : graph->body().nodes()) {
+        if (gu::type_op_of(node) == Ntype_op::Sub && !node.is_loop_subnode()) {
+          if (const auto callee = node.get_subnode_graph()) {
+            instances_of[callee.get()].push_back(node);
+          }
+        }
+      }
+    }
+  }
+  static const std::vector<hhds::Node_class> no_instances;
   for (const auto& graph : graphs) {
     if (!graph || graph->get_input_node().attr(attrs::memory_module).has()) {
       continue;
     }
+    const auto inst_it = instances_of.find(graph.get());
+    const auto& instances = inst_it == instances_of.end() ? no_instances : inst_it->second;
     std::vector<hhds::Node_class> memories;
     for (const auto node : graph->body().nodes()) {
       if (gu::type_op_of(node) == Ntype_op::Memory) {
@@ -1045,7 +1067,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
         fs::create_directory_symlink(memory_rtl_dir(), scratch->path / "rtl");
         rtl = scratch->path / "rtl";
       }
-      modules.push_back(enclose(*graph, mem, map, scratch ? scratch->path : fs::path{}, rtl, prune_reads));
+      modules.push_back(enclose(*graph, mem, map, scratch ? scratch->path : fs::path{}, rtl, prune_reads, instances));
     }
   }
   return modules;

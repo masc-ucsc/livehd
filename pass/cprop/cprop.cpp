@@ -23,6 +23,7 @@
 #include "debug_env.hpp"
 #include "hhds/graph.hpp"
 #include "hlop/dlop.hpp"
+#include "inline_sub.hpp"
 #include "mask_eval.hpp"
 #include "node_util.hpp"
 
@@ -4740,6 +4741,118 @@ static void fold_constant_clock_state(hhds::Graph* graph) {
   }
 }
 
+// User ruling 2026-12-06: a constant reset is folded at compile, so no later reader has to
+// decide what a constant `reset_pin` means next to `negreset` (a specialized instance whose
+// active-low reset is tied high carries `reset_pin=1, negreset=1`: a reset that never fires).
+// The level decides, polarity applied: asserted = (reset != 0) XOR negreset.
+//   released: the reset goes with its `negreset` and `async`. A register with an `initial`
+//             keeps it and the canonical never-asserted `reset_pin=0` instead: `initial` is
+//             also the power-on value (`reg r = 90` next to a reset, a Pyrope `reg n = 0` whose
+//             reset is `false`), which sim and LEC must keep seeing.
+//   asserted: a latch, or a flop with an asynchronous reset, shows its reset value at all
+//             times (`initial`, else 0); a flop with a synchronous one too once a constant reset
+//             value has landed (before that edge it is undefined, which that constant refines).
+//             A synchronous load of a signal is a real register: its reset is only rewritten
+//             to the canonical `reset_pin=1` without `negreset`.
+// A `?` reset is left alone, and so is a fluid flop's (no `negreset`: a constant is already
+// canonical).
+static void fold_constant_resets(hhds::Graph* graph) {
+  namespace gu = livehd::graph_util;
+  struct Tied {
+    hhds::Node_class node;
+    bool asserted;
+  };
+  std::vector<Tied> tied;
+  for (auto node : graph->body().nodes()) {
+    const auto op = type_op_of(node);
+    if (op != Ntype_op::Flop && op != Ntype_op::Latch) {
+      continue;
+    }
+    const auto rst = gu::get_driver_of_sink_name(node, "reset_pin");
+    if (rst.is_invalid() || !rst.is_const() || const_of(rst).has_unknowns()) {
+      continue;
+    }
+    const auto nr = gu::get_driver_of_sink_name(node, "negreset");
+    if (!nr.is_invalid() && (!nr.is_const() || const_of(nr).has_unknowns())) {
+      continue;
+    }
+    const bool neg = !nr.is_invalid() && !const_of(nr).is_known_false();
+    const bool asserted = !const_of(rst).is_known_zero() != neg;
+    const bool has_initial = !gu::get_driver_of_sink_name(node, "initial").is_invalid();
+    if (!asserted && has_initial && nr.is_invalid() && const_of(rst).is_known_zero()) {
+      continue;  // already the canonical never-asserted reset
+    }
+    tied.push_back({node, asserted});
+  }
+  const auto drop = [](const hhds::Node_class& node, std::string_view name) {
+    const auto pid = Ntype::get_sink_pid(type_op_of(node), name);
+    std::vector<hhds::Pin_class> doomed;  // snapshot, then delete
+    for (auto sink : node.inp_sorted_pins()) {
+      if (sink.get_port_id() == pid) {
+        doomed.push_back(sink);
+      }
+    }
+    for (const auto& sink : doomed) {
+      sink.del_sink();
+    }
+  };
+  for (const auto& t : tied) {
+    const auto node = t.node;
+    const auto op = type_op_of(node);
+    if (!t.asserted) {
+      drop(node, "reset_pin");
+      drop(node, "negreset");
+      if (gu::get_driver_of_sink_name(node, "initial").is_invalid()) {
+        drop(node, "async");
+      } else {
+        create_const(*graph, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_by_name(node, "reset_pin"));
+      }
+      continue;
+    }
+    const auto q = node.get_driver_pin(0);
+    const auto bits = gu::bits_of(q);
+    const auto initial = gu::get_driver_of_sink_name(node, "initial");
+    const auto async = gu::get_driver_of_sink_name(node, "async");
+    const bool level = op == Ntype_op::Latch || (async.is_const() && !const_of(async).is_known_false());
+    if (bits <= 0 || initial == q || (!level && !initial.is_invalid() && !initial.is_const())) {
+      // Keep the register, with the canonical asserted reset every reader agrees on.
+      if (gu::get_driver_of_sink_name(node, "negreset").is_invalid()) {
+        continue;  // already canonical: a non-zero constant, no polarity
+      }
+      drop(node, "reset_pin");
+      drop(node, "negreset");
+      create_const(*graph, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_by_name(node, "reset_pin"));
+      continue;
+    }
+    // The reset value as Q reads it: Q's width and sign (a constant keeps its `?` bits).
+    const bool is_signed = !gu::is_unsign(q);
+    hhds::Pin_class value;
+    if (initial.is_invalid() || initial.is_const()) {
+      std::string txt(static_cast<size_t>(bits), '0');
+      if (!initial.is_invalid()) {
+        const auto& c = const_of(initial);
+        for (int b = 0; b < bits; ++b) {
+          txt[static_cast<size_t>(bits - 1 - b)] = c.unknown_bit_test(b) ? '?' : c.bit_test(b) ? '1' : '0';
+        }
+      }
+      value = create_const(*graph, *Dlop::from_binary(txt, !is_signed));
+    } else if (gu::bits_of(initial) == bits && gu::is_unsign(initial) == !is_signed) {
+      value = initial;
+    } else {
+      value = gu::fit_to_port(*graph, initial, bits, is_signed);
+    }
+    std::vector<hhds::Pin_class> sinks;
+    for (const auto& e : q.out_edges()) {
+      sinks.push_back(e.sink);
+    }
+    for (auto& sink : sinks) {
+      sink.del_sink(q);
+      value.connect_sink(sink);
+    }
+    livehd::cprop_value::retire(node);
+  }
+}
+
 // The region passes that follow the forward scalar sweep, in classic order.
 // pass.aegraph reuses them verbatim as its post steps (vector-mux narrowing,
 // muxctx, flop-enable folding, ...) until each becomes a native rule, so the
@@ -4767,6 +4880,7 @@ void Cprop::region_passes() {
       merge_concat_slices(node);
     }
   }
+  fold_constant_resets(current_graph);
   fold_constant_flop_enables(current_graph);
   fold_constant_clock_state(current_graph);
   cleanup_dead_nodes(current_graph, post_nodes_);

@@ -1024,6 +1024,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   if (o.unknown_const_zero) {
     h = hash_text("unknown-const-zero", h);
   }
+  if (o.ignore_tie) {
+    h = hash_text("ignore-tie", h);
+  }
   if (o.macro_mode == "h2d") {
     h = hash_text(mp::parameter_key(o.macro_parameters), h);
   }
@@ -1511,6 +1514,9 @@ struct View {
   std::vector<Cell> cells;
   size_t terminal_begin = 0;  // after cells and placement-only mask geometry
   std::set<std::string> constant_masters;
+  // synth.place.ignore_tie: top output ports left driven by a logical constant (no tie
+  // master), with that value; their PIN-only nets carry it so a DEF round trip keeps it.
+  std::map<std::string, int> tied_off_ports;
   std::vector<Endpoint> pins;
   std::shared_ptr<const Rc_layout> rc_layout;
   std::vector<uint64_t> rc_pin_types;
@@ -1880,6 +1886,15 @@ color::Floorplan_coloring analyze_floorplan_colors(const View& v, const ph::Tech
   return color::floorplan_color(nodes, edges, v.frozen_centroids && v.placement_colors ? &preserved : nullptr,
                                 {v.memory_colors, v.color_maximum * dp::detail::centroid_cell_area(v.design), scopes});
 }
+// A PIN-only net for a terminal no mapped net reaches (an unconnected input, or an
+// output whose constant source ignore_tie left logical: that net records the value).
+ph::Net terminal_net(const View& v, const std::string& net, const std::string& terminal) {
+  ph::Net n{net, {{"PIN", terminal}}};
+  if (const auto it = v.tied_off_ports.find(terminal); it != v.tied_off_ports.end()) {
+    n.tie = it->second;
+  }
+  return n;
+}
 // Timing and repair callbacks need the same connectivity as the placement
 // objective. v.fp contains only the frame until final DEF export; v.nets owns
 // the current mapped connectivity, including changes accepted by FP repair.
@@ -1913,7 +1928,7 @@ void snapshot_nets(ph::Floorplan& frame, const View& v) {
   for (auto& terminal : frame.terminals) {
     if (terminal.net.empty()) {
       terminal.net = terminal.name;
-      frame.nets.push_back({terminal.name, {{"PIN", terminal.name}}});
+      frame.nets.push_back(terminal_net(v, terminal.name, terminal.name));
     }
   }
 }
@@ -2729,7 +2744,7 @@ void append_previous_boundary(std::vector<int>& previous, const View& current, c
 }
 // Rebuild a topology trial at the current overlapping GP coordinates. Stable
 // names carry all surviving positions; inserted buffers have Steiner seeds.
-void refresh_floorplan_view(View& v, const View& baseline, Result& state, const ph::Technology& tech, bool unknown_zero) {
+void refresh_floorplan_view(View& v, const View& baseline, Result& state, const ph::Technology& tech, bool unknown_zero, bool ignore_tie) {
   v = baseline;
   std::map<std::string, Cell> previous;
   for (const auto& cell : baseline.cells) {
@@ -2806,12 +2821,23 @@ void refresh_floorplan_view(View& v, const View& baseline, Result& state, const 
   Resolver resolve(tech, memories, unknown_zero);
   collect_control_roles(*state.graph, resolve, v.prects);
   state.prects = v.prects;
-  const auto endpoint = [&](Pin p, int bit) {
+  // ignore_tie leaves constants without a tie master logical: no physical net for them.
+  const auto endpoint = [&](Pin p, int bit) -> std::optional<Endpoint> {
     auto e = resolve.bit(p, bit);
     if (e.constant >= 0) {
+      if (ignore_tie) {
+        return std::nullopt;
+      }
       throw std::runtime_error("FP repair introduced an unmaterialized constant driver");
     }
     return e;
+  };
+  const auto connect = [&](Pin p, int bit, Endpoint sink) {
+    if (const auto e = endpoint(p, bit)) {
+      v.nets[*e].push_back(std::move(sink));
+    } else if (sink.instance == "PIN") {
+      v.tied_off_ports.insert_or_assign(sink.pin.str(), resolve.bit(p, bit).constant);
+    }
   };
   for (const auto& decl : state.graph->get_io()->get_output_pin_decls()) {
     const auto drivers = state.graph->get_output_pin(decl.name).get_driver_pins();
@@ -2819,7 +2845,7 @@ void refresh_floorplan_view(View& v, const View& baseline, Result& state, const 
       throw std::runtime_error("FP repair changed top output drivers");
     }
     for (int b = 0; b < std::max(1, int(decl.bits)); ++b) {
-      v.nets[endpoint(drivers.front(), b)].push_back({"PIN", bit_name(decl.name, std::max(1, int(decl.bits)), b), -1});
+      connect(drivers.front(), b, {"PIN", bit_name(decl.name, std::max(1, int(decl.bits)), b), -1});
     }
   }
   for (const auto& cell : v.cells) {
@@ -2834,17 +2860,17 @@ void refresh_floorplan_view(View& v, const View& baseline, Result& state, const 
       }
       if (memory) {
         for (int b = 0; b < std::max(1, gu::bits_of(drivers.front())); ++b) {
-          v.nets[endpoint(drivers.front(), b)].push_back({cell.name, memory_pin(sink.get_port_id(), b, false), -1});
+          connect(drivers.front(), b, {cell.name, memory_pin(sink.get_port_id(), b, false), -1});
         }
       } else {
         const auto pin = pin_name(sink);
         const auto& pins = tech.macros.at(cell.macro).pins;
         if (pins.contains(pin)) {
-          v.nets[endpoint(drivers.front(), 0)].push_back({cell.name, pin, -1});
+          connect(drivers.front(), 0, {cell.name, pin, -1});
         } else {
           unsigned count = 0;
           for (int b = 0; pins.contains(std::format("{}[{}]", pin, b)); ++b, ++count) {
-            v.nets[endpoint(drivers.front(), b)].push_back({cell.name, std::format("{}[{}]", pin, b), -1});
+            connect(drivers.front(), b, {cell.name, std::format("{}[{}]", pin, b), -1});
           }
           if (!count) {
             throw std::runtime_error("FP repair input absent from LEF: " + cell.name + ":" + pin);
@@ -9594,7 +9620,12 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     if (driver.constant >= 0) {
       const auto& selected = tie_cells[driver.constant];
       if (!selected) {
-        throw std::runtime_error(std::format("no usable Liberty/LEF constant-{} driver; provide matching synth.liberty and synth.lef cells", driver.constant));
+        if (options.ignore_tie) {
+          continue;  // left as a logical constant: no tie area
+        }
+        throw std::runtime_error(std::format(
+            "no usable Liberty/LEF constant-{} driver; provide matching synth.liberty and synth.lef cells (or synth.place.ignore_tie=true to estimate without ties)",
+            driver.constant));
       }
       const auto& master = tech.macros.at(selected->cell.name);
       area += sinks.size() * selected->area * tech.dbu * tech.dbu;
@@ -10300,9 +10331,36 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   }
   std::map<Endpoint, Pin> tie_drivers;
   std::map<Endpoint, std::vector<Endpoint>> constant_nets;
-  for (const auto& [driver, sinks] : v.nets) {
-    if (driver.constant >= 0 || (characterized_ties.contains(driver) && !preserved_ties.contains(driver))) {
+  // A constant bit gets a physical source unless ignore_tie leaves it logical
+  // (no usable tie master for its value). Without ignore_tie a missing master throws below.
+  const auto tied = [&](const Endpoint& e) {
+    if (e.constant >= 0) {
+      return !options.ignore_tie || tie_cells[e.constant].has_value();
+    }
+    return characterized_ties.contains(e) && !preserved_ties.contains(e);
+  };
+  std::array<size_t, 2> untied_loads{0, 0};
+  for (auto it = v.nets.begin(); it != v.nets.end();) {
+    const auto& [driver, sinks] = *it;
+    if (driver.constant >= 0 && !tied(driver)) {
+      untied_loads[driver.constant] += sinks.size();
+      for (const auto& sink : sinks) {
+        if (sink.instance == "PIN") {
+          v.tied_off_ports.insert_or_assign(sink.pin.str(), driver.constant);
+        }
+      }
+      it = v.nets.erase(it);
+      continue;
+    }
+    if (tied(driver)) {
       constant_nets.emplace(driver, sinks);
+    }
+    ++it;
+  }
+  for (int value = 0; value < 2; ++value) {
+    if (untied_loads[value]) {
+      std::println("warning: synth.place.ignore_tie: no usable constant-{} master; {} load(s) stay logical constants (not placed, not timed)", value,
+                   untied_loads[value]);
     }
   }
   // A large design can need thousands of single-load ties. Index existing
@@ -10433,7 +10491,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       bool changed = false;
       for (int b = 0; b < width; ++b) {
         const auto endpoint = resolver.bit(original, b);
-        const bool constant = endpoint.constant >= 0 || (characterized_ties.contains(endpoint) && !preserved_ties.contains(endpoint));
+        const bool constant = tied(endpoint);
         constants.push_back(constant);
         if (constant) {
           const auto physical_pin = tie_sink_pin(b);
@@ -10486,7 +10544,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     bool changed = false;
     for (int b = 0; b < width; ++b) {
       const auto endpoint = resolver.bit(original, b);
-      const bool constant = endpoint.constant >= 0 || (characterized_ties.contains(endpoint) && !preserved_ties.contains(endpoint));
+      const bool constant = tied(endpoint);
       constants.push_back(constant);
       if (constant) {
         const auto driver = tie_drivers.at(Endpoint{"PIN", bit_name(decl.name, width, b), -1});
@@ -11874,7 +11932,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           for (auto& terminal : frame.terminals) {
             if (terminal.net.empty()) {
               terminal.net = terminal.name;
-              frame.nets.push_back({terminal.net, {{"PIN", terminal.name}}});
+              frame.nets.push_back(terminal_net(v, terminal.net, terminal.name));
             }
           }
           const std::string name = stage == dp::PlacementStage::global_placement ? "before_legalization.def"
@@ -12027,7 +12085,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           const auto baseline = v;
           const auto baseline_owner = result.fp_library;
           const auto refresh = [&](Result& state) {
-            refresh_floorplan_view(v, baseline, state, tech, options.unknown_const_zero);
+            refresh_floorplan_view(v, baseline, state, tech, options.unknown_const_zero, options.ignore_tie);
             state.pin_locations.clear();
             auto rc_options = options;
             rc_options.full = false;
@@ -16584,7 +16642,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   for (auto& t : v.fp.terminals) {
     if (t.net.empty()) {
       t.net = t.name;
-      v.fp.nets.push_back({t.net, {{"PIN", t.name}}});
+      v.fp.nets.push_back(terminal_net(v, t.net, t.name));
     }
   }
   // A macro-to-cell handoff freezes coordinates only for that solve. Do not

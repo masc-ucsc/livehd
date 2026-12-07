@@ -2026,7 +2026,16 @@ sh_test(
 
 # Latches with a constant reset (held asserted or released), enable (held open or shut) or data are simplified
 # before mapping (pass/synth rewrite_unplaceable_latches): constants, wires, muxes and plain latch cells, never a
-# native latch; lgcheck proves each netlist against the source RTL, the graph LEC the active-high top.
+# native latch; lgcheck and the graph LEC prove each netlist against the source.
+# A constant reset (async/sync, active-high/low, held asserted/released through an instance tie-off) is folded at
+# compile with its polarity applied (pass/cprop fold_constant_resets); graph LEC and lgcheck prove the result.
+sh_test(
+    name = "lhd_const_reset_fold_test",
+    size = "small",
+    srcs = ["lhd_const_reset_fold_test.sh"],
+    data = _FLOW_DATA + ["const_reset_fold.v"],
+)
+
 [sh_test(
     name = "lhd_abc_latch_const_test" + suffix,
     size = "small",

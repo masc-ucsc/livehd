@@ -23,6 +23,11 @@ namespace livehd::synth::bit_facts {
 // memoized), after which the remaining shapes are unknown too.
 [[nodiscard]] std::vector<bool> known_zero_bits(const hhds::Pin_class& pin, int width);
 
+// As above, for a `pin` inside a definition that every node of `instances` (Sub nodes in the parents) instantiates:
+// an input of the definition reads what each instance drives it with, and a bit is known zero only when it is at
+// every instance. With no instances the definition's inputs are unknown (the plain query).
+[[nodiscard]] std::vector<bool> known_zero_bits(const hhds::Pin_class& pin, int width, const std::vector<hhds::Node_class>& instances);
+
 // Both polarities: `zero` as above, `one` the bits provably 1 (never both). Ones are claimed only for an unsigned
 // value, inside its declared width, through constants, And/Or, Mux arms, Concat lanes, a constant left shift and
 // constant Get_mask / Set_mask windows.

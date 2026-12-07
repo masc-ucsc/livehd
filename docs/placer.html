@@ -306,6 +306,7 @@ A <strong>bin</strong> is a uniform legalization tile with usable capacity, befo
 <tr><th scope="row"><code>macro.pdn_origin</code></th><td><code>core</code></td><td>strap grid origin for macro.pdn alignment: core (row core lower-left) or X,Y microns in the placement frame</td></tr>
 <tr><th scope="row"><code>macro.refine_iterations</code></th><td><code>30</code></td><td>GP steps of each macro.refine_rounds burst</td></tr>
 <tr><th scope="row"><code>macro.refine_rounds</code></th><td><code>0</code></td><td>after native macro legalization (edge snap, dead-space collapse), resume macro-stage GP for refine_iterations steps with the macros movable and legalize again, this many times. 0 disables it</td></tr>
+<tr><th scope="row"><code>ignore_tie</code></th><td><code>false</code></td><td>with no usable Liberty/LEF tie master, leave those constant loads unplaced and untimed instead of failing (estimate only)</td></tr>
 <tr><th scope="row"><code>preserve_imported_ties</code></th><td><code>false</code></td><td>keep the characterized imported shared tie masters and nets for fixed-netlist physical replay</td></tr>
 
 <tr><th scope="row"><code>tracks</code></th><td><code>(empty)</code></td><td>routing grid file: literal make_tracks data; overrides the DEF/LEF track grids</td></tr>

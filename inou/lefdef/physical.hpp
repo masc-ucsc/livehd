@@ -535,6 +535,9 @@ struct Net {
   std::vector<Connection> connections;
   std::vector<Wire>       wires{};
   Name                    use{};
+  // synth.place.ignore_tie: 0/1 when this driverless net (top output PINs only) stands
+  // for a logical constant with no tie master; -1 otherwise. DEF: + PROPERTY LHD_TIE.
+  int                     tie = -1;
   friend bool             operator==(const Net&, const Net&) = default;
 };
 // Unwired ordinary net with at least two endpoints: a signal-routing candidate.

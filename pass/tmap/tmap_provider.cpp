@@ -56,7 +56,9 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     return {Tmap_status::invalid, {}, "technology-mapping memory mode must be false|true|auto, got " + request.memory};
   }
   if (*memory_mode != synth::Memory_fold::Never) {
-    const auto modules = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, nullptr);
+    // prune_reads as pass.abc does by default (memory_prune_reads): constant-0 enable lanes / address bits enter the
+    // module as constants and unread dout bits are cleared, so the mapper drops their write and read-mux logic.
+    const auto modules = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, nullptr, true);
     prepared->resolve_graphs.insert(prepared->resolve_graphs.end(), modules.begin(), modules.end());
   }
   auto output = std::make_unique<synth::Mapped_design>();

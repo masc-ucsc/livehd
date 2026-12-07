@@ -23,6 +23,7 @@
 #include "growth_budget.hpp"
 #include "gtest/gtest.h"
 #include "inou/lefdef/lef_writer.hpp"
+#include "inou/lefdef/mapped_graph.hpp"
 #include "macro_tracks.hpp"
 #include "memory_proxy.hpp"
 #include "node_util.hpp"
@@ -3943,6 +3944,56 @@ TEST(Placement, GrowthReportShowsMaterializedConstantsAndDoesNotChargeThem) {
   EXPECT_GT(growth["constant_area_um2"].GetDouble(), 0);
   EXPECT_LT(growth["constant_area_um2"].GetDouble(), growth["area_um2"].GetDouble());
   EXPECT_TRUE(growth["within_budget"].GetBool());  // the tie cells placement minted are not repair growth
+}
+// synth.place.ignore_tie: with no usable tie master (characterized but absent from the
+// LEF) placement refuses by default; the opt-in leaves the constants logical. No tie cell
+// is placed, cell inputs stay unconnected, and the constant top outputs keep their values
+// through the DEF round trip and the DEF-to-graph import.
+TEST(Placement, IgnoreTieLeavesConstantsLogicalWithoutAUsableMaster) {
+  hhds::GraphLibrary source;
+  const auto graph = both_constants(source);
+  auto options = tie_options("ignore_tie", {
+                                               {"absent_high",  {{"H", true}}, 0.46, false},
+                                               { "absent_low", {{"L", false}}, 0.46, false},
+  });
+  try {
+    hhds::GraphLibrary flat;
+    (void)place(*graph, flat, options);
+    ADD_FAILURE() << "expected the missing tie master to refuse placement";
+  } catch (const std::runtime_error& e) {
+    EXPECT_NE(std::string(e.what()).find("synth.place.ignore_tie"), std::string::npos) << e.what();
+  }
+  options.ignore_tie = true;
+  hhds::GraphLibrary flat;
+  const auto placed = place(*graph, flat, options);
+  EXPECT_EQ(placed.floorplan.components.size(), 2u);  // nand and inv only
+  std::map<std::string, int> tie_of;
+  for (const auto& net : placed.floorplan.nets) {
+    for (const auto& pin : net.connections) {
+      EXPECT_FALSE(pin.instance == "nand" && pin.pin == "B") << "an ignored constant input stays unconnected";
+      if (pin.instance == "PIN") {
+        tie_of[pin.pin] = net.tie;
+      }
+    }
+  }
+  EXPECT_EQ(tie_of.at("k"), 1);
+  EXPECT_EQ(tie_of.at("low"), 0);
+  EXPECT_EQ(tie_of.at("y"), -1);
+  const auto def = std::filesystem::path(options.output_dir) / "ignore_tie_roundtrip.def";
+  physical::write_def(placed.floorplan, def.string());
+  const auto reread = physical::read_def(def.string());
+  EXPECT_EQ(reread.nets, placed.floorplan.nets);
+  hhds::GraphLibrary imported;
+  const auto rebuilt = physical::mapped_graph(imported, reread, physical::read_lef(options.lefs), nullptr);
+  for (const auto& [port, value] : {
+           std::pair{  "k", 1},
+           std::pair{"low", 0}
+  }) {
+    const auto drivers = rebuilt->get_output_pin(port).get_driver_pins();
+    ASSERT_EQ(drivers.size(), 1u) << port;
+    ASSERT_TRUE(drivers.front().is_const()) << port;
+    EXPECT_EQ(drivers.front().const_value()->is_known_zero(), value == 0) << port;
+  }
 }
 TEST(Placement, ConstantDriversUseLibertyPolarityAndPhysicalCandidates) {
   hhds::GraphLibrary source, flat;

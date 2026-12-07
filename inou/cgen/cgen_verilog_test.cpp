@@ -605,4 +605,53 @@ TEST(CgenVerilog, AttrlessIoWidthInProceduralEmission) {
   EXPECT_NE(verilog.find("$signed(s[1:0])"), std::string::npos) << verilog;
 }
 
+// A constant reset is a LEVEL: `negreset` applies to it as to a signal (pass.cprop folds known
+// ones at compile; a graph that skipped compile still has them). A specialized active-low reset
+// tied high never fires; tied low it always does.
+TEST(CgenVerilog, ConstantResetHonorsNegreset) {
+  const std::string name = "constant_reset_negreset";
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
+  io->add_input("clk", 1);
+  io->set_bits("clk", 1);
+  io->set_unsign("clk", true);
+  io->add_input("d", 2);
+  io->set_bits("d", 4);
+  io->set_unsign("d", true);
+  io->add_output("q_released", 3);
+  io->set_bits("q_released", 4);
+  io->set_unsign("q_released", true);
+  io->add_output("q_asserted", 4);
+  io->set_bits("q_asserted", 4);
+  io->set_unsign("q_asserted", true);
+  auto graph = io->create_graph();
+  gu::set_ubits(graph->get_input_pin("clk"), 1);
+  gu::set_ubits(graph->get_input_pin("d"), 4);
+  for (const auto& [output, level] : {
+           std::pair{"q_released", 1},
+           std::pair{"q_asserted", 0}
+  }) {
+    auto flop = gu::create_typed_node(*graph, Ntype_op::Flop);
+    graph->get_input_pin("clk").connect_sink(gu::setup_sink_by_name(flop, "clock_pin"));
+    graph->get_input_pin("d").connect_sink(gu::setup_sink_by_name(flop, "din"));
+    gu::create_const(*graph, *Dlop::create_integer(level)).connect_sink(gu::setup_sink_by_name(flop, "reset_pin"));
+    gu::create_const(*graph, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_by_name(flop, "negreset"));
+    gu::create_const(*graph, *Dlop::create_integer(5)).connect_sink(gu::setup_sink_by_name(flop, "initial"));
+    gu::set_ubits(flop.create_driver_pin(0), 4);
+    flop.create_driver_pin(0).connect_sink(graph->get_output_pin(output));
+  }
+  std::filesystem::create_directories(name);
+  Cgen_verilog{name}.do_from_graph(graph);
+  std::ifstream input(name + "/" + name + ".v");
+  const std::string verilog{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+  // Exactly one reset test (the asserted flop's), spelled as the always-true level.
+  size_t tests = 0;
+  for (auto pos = verilog.find("if ("); pos != std::string::npos; pos = verilog.find("if (", pos + 1)) {
+    ++tests;
+  }
+  EXPECT_EQ(tests, 1U) << verilog;
+  EXPECT_NE(verilog.find("if (1'b1)"), std::string::npos) << verilog;
+  EXPECT_EQ(verilog.find("if (!"), std::string::npos) << verilog;
+}
+
 }  // namespace

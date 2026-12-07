@@ -3757,9 +3757,22 @@ void Cgen_verilog::create_registers(std::shared_ptr<File_output> fout, hhds::Gra
     auto reset_dpin = get_driver(reset_sink);
     if (!reset_dpin.is_invalid()) {
       if (reset_dpin.is_const()) {
+        // A constant reset is a LEVEL like any other: `negreset` applies (a specialized active-low
+        // reset tied high never fires). pass.cprop folds known ones away; this keeps a graph that
+        // skipped compile (an lg: input) honest. A known level is spelled `1'b1` or dropped.
         const auto& reset_const = const_of(reset_dpin);
-        if (!reset_const.is_known_false() && !reset_const.same_repr(*Dlop::from_string("false"))) {
-          reset = const_to_verilog(reset_const);
+        const bool nonzero = !reset_const.is_known_false() && !reset_const.same_repr(*Dlop::from_string("false"));
+        bool neg = false;
+        if (auto negreset_dpin = get_driver(find_sink_pin(node, "negreset")); negreset_dpin.is_const()) {
+          neg = !const_of(negreset_dpin).is_known_false();
+        }
+        if (reset_const.has_unknowns()) {
+          if (nonzero) {
+            reset = const_to_verilog(reset_const);
+            negreset = neg;
+          }
+        } else if (nonzero != neg) {
+          reset = "1'b1";
         }
       } else {
         reset = get_wire_or_const(reset_dpin);
