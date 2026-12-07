@@ -97,7 +97,7 @@ this order:
 | `sim` | the `def` ran on one stimulus |
 | `checker` | the mutation controls were rejected, so the check can fail |
 | `agree` | the `def` equals `denoteResidual` on every sampled stimulus |
-| `proof` | `d3_fast.correct` was kernel-checked with allowed axioms (`na` unless `--prove`) |
+| `proof` | `d3_fast.correct` was kernel-checked with allowed axioms (`na` unless `--prove`); `d3_proof_gate` takes its axioms from the axiom gate's own walk (`Projection/AxiomGate.lean`), not from `#print axioms`' stored sets |
 
 A row's verdict is the last gate it passed. A resource stop (`timeout`,
 `rss_killed`, `deferred`) means no gate was judged. It is not a design

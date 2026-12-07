@@ -48,4 +48,4 @@ build_one ProvedControl "$tmp" "$tmp/ProvedControl.lean" "$tmp/o/ProvedControl.o
 if [ "$rc" != 0 ] || ! grep -q ' ok ' "$tmp/proved.out"; then
   cat "$tmp/proved.out"; echo "axiom_gate_controls: FAIL (build_one failed a module with no sorry)"; exit 1
 fi
-echo "axiom_gate_controls: PASS (9 controls; build_one fails a module with a sorry and passes it proved)"
+echo "axiom_gate_controls: PASS (11 controls; build_one fails a module with a sorry and passes it proved)"

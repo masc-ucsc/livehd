@@ -72,6 +72,7 @@ import LeanSemanticPrimitives.Compiler.CompileDesign
 import LeanSemanticPrimitives.Compiler.ReifyGen
 import LeanSemanticPrimitives.Compiler.Reify
 import LeanSemanticPrimitives.Compiler.SeqCompile
+import LeanSemanticPrimitives.Projection.AxiomGate
 
 open Lean Elab Command Meta
 
@@ -238,9 +239,14 @@ Both emitters used to `logInfo "... proved"` unconditionally, because
 throwing. On a flop design `prove_reified` therefore announced "proved" for a
 theorem resting on `sorryAx`. The gate downstream caught it -- so nothing was
 ever credited -- but the log said the opposite of the truth, and a log that
-lies about the one thing it reports is worse than no log. -/
+lies about the one thing it reports is worse than no log.
+
+The axioms come from the axiom gate's own walk (`Projection.AxiomGate.walkAxioms`), as for
+`audit_axioms` and `d3_proof_gate` below, not from Lean's `collectAxioms`, whose stored axiom
+sets of imported declarations can miss an axiom (`Projection/AxiomGate.lean`'s header says
+when). -/
 def auditOrThrow (what : Name) (where_ : String) : CommandElabM Unit := do
-  let cs ← liftCoreM (collectAxioms what)
+  let cs ← liftCoreM (Projection.AxiomGate.walkAxioms what)
   let bad := cs.filter fun a => !(d3AllowedAxioms.contains a)
   if !bad.isEmpty then
     throwError "{where_}: the generated `{what}` depends on DISALLOWED axiom(s) \
@@ -1193,7 +1199,8 @@ def elabProveReifiedChunked : CommandElab := fun stx => do
     markPhase "correct"
     -- The `correct` marker fires when its `elabCommand` RETURNS, and Lean
     -- checks theorem bodies asynchronously, so reaching it means the proof was
-    -- dispatched, not checked. `collectAxioms` forces that checking. These two
+    -- dispatched, not checked. The audit forces that checking: its walk reads the
+    -- kernel's environment (`checked.get`), which waits for it. These two
     -- markers are what separate "elaborated" from "checked and audited".
     markPhase "audit_start"
     auditOrThrow (base ++ `correct) "prove_reified_chunked"
@@ -1207,7 +1214,7 @@ def elabProveReifiedChunked : CommandElab := fun stx => do
 emit `<name>.seg{j}` and `<name>.chunk{j}_eq` for `j` in `[lo, hi)`.
 
 The MODEL counterpart of `compile_chunk_fact`. The compiler facts were moved
-into their own modules because `collectAxioms` forces the kernel to check what
+into their own modules because the axiom audit forces the kernel to check what
 elaboration only dispatched, and an IMPORTED theorem is checked when its module
 is built instead. The model facts were left behind in the composition, and the
 phase markers say that is where the remaining cost is: on `serdiv_gate` every
@@ -1793,7 +1800,10 @@ def elabProveReifiedIncr : CommandElab := fun stx => do
 
 `#print axioms` only prints; a probe that merely printed `sorryAx` would still
 exit 0 and could still be read as a pass.  This throws, so the gate line below
-it is unreachable unless the audit really held. -/
+it is unreachable unless the audit really held.
+
+The axioms come from the axiom gate's walk (`Projection.AxiomGate.walkAxioms`), not from
+`#print axioms`' stored sets, which can miss an axiom behind an imported declaration. -/
 syntax (name := auditAxioms) "audit_axioms " ident : command
 
 @[command_elab auditAxioms]
@@ -1802,7 +1812,7 @@ def elabAuditAxioms : CommandElab := fun stx => do
   | `(command| audit_axioms $t:ident) => do
     let cs ← liftCoreM do
       let n ← resolveGlobalConstNoOverload t
-      collectAxioms n
+      Projection.AxiomGate.walkAxioms n
     let bad := cs.filter fun a => !(d3AllowedAxioms.contains a)
     if bad.isEmpty then
       logInfo m!"audit_axioms: {t} depends on axioms: {cs.toList}"
@@ -1817,7 +1827,10 @@ Audit and report are one command on purpose.  Two commands would not do: Lean
 keeps elaborating after an error, so a separate `#eval IO.println` would still
 print its line when the audit above it had thrown, and the runner would credit
 `proof=1` for a theorem resting on `sorryAx`.  Here the print is in the same
-elaboration that throws, so it cannot be reached. -/
+elaboration that throws, so it cannot be reached.
+
+The axioms come from the axiom gate's walk (`Projection.AxiomGate.walkAxioms`), as for
+`audit_axioms`. -/
 syntax (name := d3ProofGate) "d3_proof_gate " ident : command
 
 @[command_elab d3ProofGate]
@@ -1827,7 +1840,7 @@ def elabD3ProofGate : CommandElab := fun stx => do
     markPhase "gate_start"
     let (n, cs) ← liftCoreM do
       let n ← resolveGlobalConstNoOverload t
-      pure (n, ← collectAxioms n)
+      pure (n, ← Projection.AxiomGate.walkAxioms n)
     markPhase "gate_axioms_collected"
     let bad := cs.filter fun a => !(d3AllowedAxioms.contains a)
     if !bad.isEmpty then

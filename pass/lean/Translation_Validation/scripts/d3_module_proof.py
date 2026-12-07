@@ -3,9 +3,9 @@
 into a PROJECT-LOCAL run directory.
 
 Proving all chunk facts of a large design in one process dies in the audit:
-`collectAxioms` forces the kernel to check what elaboration only dispatched.
-Auditing an IMPORTED theorem costs ~7 MB instead, because the body was checked
-when its module was built. So the facts are built as modules and a composition
+the audit forces the kernel to check what elaboration only dispatched.
+Auditing an IMPORTED theorem costs ~7 MB instead (measured when the audit was
+Lean's `collectAxioms`), because the body was checked when its module was built. So the facts are built as modules and a composition
 imports them.
 
 Everything this produces -- per-group build logs with time and RSS, the

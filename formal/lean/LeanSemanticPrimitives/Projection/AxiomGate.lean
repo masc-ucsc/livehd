@@ -49,6 +49,10 @@
   is not in the environment. The printed line keeps `#print axioms`' wording
   and order (`Name.lt`), so logs and the controls read as before.
 
+  The repository's other axiom checks (`auditOrThrow`, `audit_axioms` and
+  `d3_proof_gate` in `Compiler/ReifyProof.lean`) use the same walk, through
+  `walkAxioms`: it returns the axioms and leaves what to admit to its caller.
+
   The negative controls (a `sorry`, a `native_decide`, an explicit axiom, and a
   user axiom that `#print axioms` misses behind an imported structure) live in
   `pass/lean/specialization/tests/axiom_gate_controls.lean`, outside the
@@ -108,6 +112,25 @@ def reachableAxioms (env : Kernel.Environment) (c : Name) : Except Name (Array N
         visited := visited.insert d
         todo := todo.push d
   return .ok (axs.qsort Name.lt)
+
+/-- The axioms `c` rests on by the gate's walk (`reachableAxioms`), sorted by `Name.lt` as
+`collectAxioms` returns them, for the checks that decide themselves what to admit
+(`Compiler/ReifyProof.lean`'s `auditOrThrow`, `audit_axioms`, `d3_proof_gate`). It reads the
+kernel's environment as `collectAxioms` does (`checked.get`, which waits until the kernel has
+checked every declaration of this file, also one elaborated in parallel), so a caller may rely
+on it to force that check. It throws where the gate refuses: in a `module` file, and when the walk
+reaches a constant that is not in the environment. -/
+def walkAxioms {m : Type → Type} [Monad m] [MonadEnv m] [MonadError m] (c : Name) :
+    m (Array Name) := do
+  let env ← getEnv
+  if env.header.isModule then
+    throwError "axiom gate: cannot audit '{c}' in a `module` file: its imports export \
+      theorems and unexposed definitions as axioms, so their bodies cannot be walked"
+  match reachableAxioms (env.setExporting false).checked.get c with
+  | .ok axs => return axs
+  | .error n =>
+    throwError "axiom gate: cannot audit '{c}': it reaches '{n}', which is not in the \
+      environment, so its declaration cannot be walked"
 
 /-- Print as `#print axioms` does, then refuse anything not admitted. -/
 def gate (id : Syntax) (native : Bool) : CommandElabM Unit := do

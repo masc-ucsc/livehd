@@ -2,8 +2,8 @@
 """Generate the per-group chunk-fact modules for one design.
 
 A chunk fact is checked by the kernel when its module is BUILT, and auditing it
-afterwards through an import costs ~7 MB -- measured -- because `collectAxioms`
-walks dependency names rather than re-checking imported bodies. Proving all 38
+afterwards through an import costs ~7 MB -- measured when the audit was Lean's
+`collectAxioms` -- because the audit does not re-check imported bodies. Proving all 38
 of a 1,186-binding design in one process instead dies in `auditOrThrow` at
 >14 GB. So the facts are split across modules and the composition imports them.
 

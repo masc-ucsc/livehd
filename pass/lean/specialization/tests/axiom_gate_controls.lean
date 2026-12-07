@@ -13,6 +13,9 @@
       (fixtures/axiom_gate_import/AxGateStruct.lean): `#print axioms` misses
       it (Lean 4.36 reads the structure's incomplete stored axiom set), the
       gate's own walk finds it -> printed AND an error
+    * `walkAxioms`, the walk Compiler/ReifyProof's `auditOrThrow`,
+      `audit_axioms` and `d3_proof_gate` call, finds that axiom too, and
+      throws on a name that is not in the environment
 
   Run with `pass/lean/specialization/tests/axiom_gate_controls.sh`, which
   compiles the fixture module first.
@@ -94,3 +97,16 @@ info: 'AxiomGateControls.ctlImported' depends on axioms: [ctlImportAx]
 error: axiom gate: 'AxiomGateControls.ctlImported' depends on non-admitted axioms [AxiomGateControls.ctlImportAx]
 -/
 #guard_msgs in #audit_axioms ctlImported
+
+/-! The walk the repository's other axiom checks call (`walkAxioms`, for `auditOrThrow`,
+`audit_axioms` and `d3_proof_gate` in Compiler/ReifyProof.lean, which refuse any axiom outside the
+standard three) finds the same axiom, and refuses a name that is not in the environment
+(`collectAxioms` returns no axioms for one). -/
+
+/-- info: #[`AxiomGateControls.ctlImportAx] -/
+#guard_msgs in #eval Projection.AxiomGate.walkAxioms (m := Lean.CoreM) ``ctlImported
+
+/--
+error: axiom gate: cannot audit 'AxiomGateControls.ctlMissing': it reaches 'AxiomGateControls.ctlMissing', which is not in the environment, so its declaration cannot be walked
+-/
+#guard_msgs in #eval Projection.AxiomGate.walkAxioms (m := Lean.CoreM) `AxiomGateControls.ctlMissing
