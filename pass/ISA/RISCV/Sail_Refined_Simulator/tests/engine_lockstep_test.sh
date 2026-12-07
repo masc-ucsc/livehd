@@ -37,7 +37,11 @@
 #      generated: `engine_lockstep generated+cache arch selftest`, `generated+cache fast random count:20`,
 #      `generated+cache arch runs count:5`, `generated+cache generated runs count:20` and
 #      `generated+cache arch smc` (the self-modifying programs);
-#   9. the selector: `lift_run <file> engine:nope` and `engine_lockstep nope arch selftest` exit 2
+#   9. the engine generated+block (G4: the block dispatch over the generated arms) against arch, fast,
+#      generated and generated+cache: `engine_lockstep generated+block arch selftest`, `generated+block fast
+#      random count:20`, `generated+block arch runs count:5`, `generated+block generated runs count:20`,
+#      `generated+block generated+cache runs count:20` and `generated+block arch smc`;
+#  10. the selector: `lift_run <file> engine:nope` and `engine_lockstep nope arch selftest` exit 2
 #      and name the engines there are, before reading any file.
 # Prints `PASS engine_lockstep: ...` (exit 0), else one FAIL line per part that failed (exit 1).
 set -uo pipefail
@@ -96,8 +100,17 @@ part runs_gencache_arch '^PASS engine_lockstep_runs: generated\+cache against ar
 part runs_gencache_generated '^PASS engine_lockstep_runs: generated\+cache against generated: ' generated+cache generated runs count:20 steps:2000 seed:1 body:1000
 part smc_gencache_arch '^PASS engine_lockstep_smc: generated\+cache against arch: ' generated+cache arch smc
 
+# generated+block (G4: the block dispatch over the generated arms) against arch, fast, generated and
+# generated+cache; the self-modifying programs on it
+part selftest_genblock_arch '^PASS engine_lockstep_selftest: generated\+block against arch: ' generated+block arch selftest
+part random_genblock_fast '^PASS engine_lockstep_random: generated\+block against fast: ' generated+block fast random count:20 steps:2000 seed:1 body:1000
+part runs_genblock_arch '^PASS engine_lockstep_runs: generated\+block against arch: ' generated+block arch runs count:5 steps:2000 seed:1 body:1000
+part runs_genblock_generated '^PASS engine_lockstep_runs: generated\+block against generated: ' generated+block generated runs count:20 steps:2000 seed:1 body:1000
+part runs_genblock_gencache '^PASS engine_lockstep_runs: generated\+block against generated\+cache: ' generated+block generated+cache runs count:20 steps:2000 seed:1 body:1000
+part smc_genblock_arch '^PASS engine_lockstep_smc: generated\+block against arch: ' generated+block arch smc
+
 # the selector refuses an unknown engine (exit 2, naming the engines) before it reads the file
-want='unknown engine nope (engines: fast, arch, generated, cached, block, generated+cache)'
+want='unknown engine nope (engines: fast, arch, generated, cached, block, generated+cache, generated+block)'
 "$NATROOT/nat/lift_run" "$OUT/no_such.elf" engine:nope > "$OUT/select_lift_run.txt" 2>&1; rc=$?
 if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_lift_run.txt"; then
   echo "FAIL engine_lockstep: lift_run engine:nope (exit $rc; $OUT/select_lift_run.txt)"; bad=1
@@ -107,4 +120,4 @@ if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_engine_lockstep.txt"; the
   echo "FAIL engine_lockstep: engine_lockstep nope (exit $rc; $OUT/select_engine_lockstep.txt)"; bad=1
 fi
 [[ $bad -eq 0 ]] || exit 1
-echo "PASS engine_lockstep: the harness's control on both orders, the self-tests with arch under test, whole runs of 30 programs on both engines (run, runStats, logRun), generated against arch (self-tests, whole runs) and fast (20 random programs), cached against arch (self-tests, whole runs, 6 self-modifying programs) and fast (20 random programs, whole runs of 30), block against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs, whole runs of 30) and cached (whole runs of 30), generated+cache against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs) and generated (whole runs of 30), and the selector's refusal (results in $OUT)"
+echo "PASS engine_lockstep: the harness's control on both orders, the self-tests with arch under test, whole runs of 30 programs on both engines (run, runStats, logRun), generated against arch (self-tests, whole runs) and fast (20 random programs), cached against arch (self-tests, whole runs, 6 self-modifying programs) and fast (20 random programs, whole runs of 30), block against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs, whole runs of 30) and cached (whole runs of 30), generated+cache against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs) and generated (whole runs of 30), generated+block against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs), generated and generated+cache (whole runs of 30), and the selector's refusal (results in $OUT)"

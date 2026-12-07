@@ -294,38 +294,9 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 -- milestone M5b, the engine `cached` (`Cached_Engine/Sound.lean`, `EngineSound.lean`): a fast step leaves `k`, so
 -- HTIF's `done`, unchanged; the cache's reads, fills and drops; `CacheOK` kept by every step; one step of
 -- `cached` is `Fast_Engine.stepF` under `CacheOK`; its run is `Fast_Engine.run`; its contract, from `fast`'s
-#audit_axioms LIFTRVSail.Cached_Engine.stepF_eq
-#audit_axioms LIFTRVSail.Cached_Engine.fin_next_k
-#audit_axioms LIFTRVSail.Cached_Engine.slowF_ne_next
-#audit_axioms LIFTRVSail.Cached_Engine.execF_next_k
 #audit_axioms LIFTRVSail.Cached_Engine.stepF_next_k
 #audit_axioms LIFTRVSail.Cached_Engine.stepF_next_done
-#audit_axioms LIFTRVSail.Cached_Engine.key_of_word
-#audit_axioms LIFTRVSail.Cached_Engine.word_of_key
-#audit_axioms LIFTRVSail.Cached_Engine.cget_key
-#audit_axioms LIFTRVSail.Cached_Engine.pageOf_grow
-#audit_axioms LIFTRVSail.Cached_Engine.pageOf_modTable
-#audit_axioms LIFTRVSail.Cached_Engine.cget_cset
-#audit_axioms LIFTRVSail.Cached_Engine.cget_cclear
-#audit_axioms LIFTRVSail.Cached_Engine.cget_cinval
-#audit_axioms LIFTRVSail.Cached_Engine.cget_empty
-#audit_axioms LIFTRVSail.Cached_Engine.cacheOK_empty
-#audit_axioms LIFTRVSail.Cached_Engine.cacheOK_cset
-#audit_axioms LIFTRVSail.Cached_Engine.cacheOK_store
-#audit_axioms LIFTRVSail.Cached_Engine.cacheOK_wr8
-#audit_axioms LIFTRVSail.Cached_Engine.cacheOK_wr16
-#audit_axioms LIFTRVSail.Cached_Engine.cacheOK_wr32
-#audit_axioms LIFTRVSail.Cached_Engine.forget_finC
-#audit_axioms LIFTRVSail.Cached_Engine.cok_finC
-#audit_axioms LIFTRVSail.Cached_Engine.execC_forget
-#audit_axioms LIFTRVSail.Cached_Engine.execC_cok
-#audit_axioms LIFTRVSail.Cached_Engine.missC_forget
-#audit_axioms LIFTRVSail.Cached_Engine.missC_cok
-#audit_axioms LIFTRVSail.Cached_Engine.stepC_sim
-#audit_axioms LIFTRVSail.Cached_Engine.stepC_ok
-#audit_axioms LIFTRVSail.Cached_Engine.loopC_eq
 #audit_axioms LIFTRVSail.Cached_Engine.run_eq
-#audit_axioms LIFTRVSail.Cached_Engine.loopCStats_loopC
 #audit_axioms LIFTRVSail.Cached_Engine.runStats_run
 #audit_axioms LIFTRVSail.cachedEngine_run
 #audit_axioms LIFTRVSail.cachedEngine_sound
@@ -334,56 +305,13 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.cachedEngine_ne_unsupported
 -- milestone M5c, the engine block (`Block_Engine/Step.lean`): a page's array is read within its bound; a run of
 -- blocks ends (its budget goes down at each instruction)
-#audit_axioms LIFTRVSail.Block_Engine.pageEnd_le
-#audit_axioms LIFTRVSail.Block_Engine.lt_of_lt_pageEnd
-#audit_axioms LIFTRVSail.Block_Engine.sub_one_lt
 -- milestone M5c, the engine block (`Block_Engine/Sound.lean`, `EngineSound.lean`): every entry of the cache passes
 -- the fetch guard (FetchOK, kept by every fast step of `cached`); the counters of s steps at once (adv);
 -- the mtime bound (no interrupt takeable below irqBudget); an instruction in a block is `cached`'s arm;
 -- a run of blocks is that many fast steps of `cached`'s loop; the loop and the run are `cached`'s, so Fast_Engine's;
 -- the contract, from fast's
-#audit_axioms LIFTRVSail.Block_Engine.fetchOK_empty
-#audit_axioms LIFTRVSail.Block_Engine.fetchOK_cset
-#audit_axioms LIFTRVSail.Block_Engine.fetchOK_cclear
-#audit_axioms LIFTRVSail.Block_Engine.fetchOK_cinval
-#audit_axioms LIFTRVSail.Block_Engine.fok_finC
-#audit_axioms LIFTRVSail.Block_Engine.fok_slow
-#audit_axioms LIFTRVSail.Block_Engine.execC_fok
-#audit_axioms LIFTRVSail.Block_Engine.missC_fok
-#audit_axioms LIFTRVSail.Block_Engine.stepC_fok
-#audit_axioms LIFTRVSail.Block_Engine.finC_eq
-#audit_axioms LIFTRVSail.Block_Engine.or80_and
-#audit_axioms LIFTRVSail.Block_Engine.and7f_or
-#audit_axioms LIFTRVSail.Block_Engine.mipT_mipT
-#audit_axioms LIFTRVSail.Block_Engine.adv_zero
-#audit_axioms LIFTRVSail.Block_Engine.ticks_succ
-#audit_axioms LIFTRVSail.Block_Engine.ofNat_succ
-#audit_axioms LIFTRVSail.Block_Engine.adv_succ
-#audit_axioms LIFTRVSail.Block_Engine.and_mie_or80
-#audit_axioms LIFTRVSail.Block_Engine.and_mie_and7f
-#audit_axioms LIFTRVSail.Block_Engine.mipT_and_mie
-#audit_axioms LIFTRVSail.Block_Engine.noIrq_of_and
-#audit_axioms LIFTRVSail.Block_Engine.noIrq_eq
-#audit_axioms LIFTRVSail.Block_Engine.irqBudget_eq
-#audit_axioms LIFTRVSail.Block_Engine.irq_adv
-#audit_axioms LIFTRVSail.Block_Engine.budget_le_irq
-#audit_axioms LIFTRVSail.Block_Engine.budget_le
-#audit_axioms LIFTRVSail.Block_Engine.storeEnd_res
-#audit_axioms LIFTRVSail.Block_Engine.execI_res
-#audit_axioms LIFTRVSail.Block_Engine.blockOK_get
-#audit_axioms LIFTRVSail.Block_Engine.blockOK_cont
-#audit_axioms LIFTRVSail.Block_Engine.blockOK_same
-#audit_axioms LIFTRVSail.Block_Engine.blockOK_page
-#audit_axioms LIFTRVSail.Block_Engine.loopC_fin
-#audit_axioms LIFTRVSail.Block_Engine.stepC_hit
-#audit_axioms LIFTRVSail.Block_Engine.simR_stay
-#audit_axioms LIFTRVSail.Block_Engine.simR_step
-#audit_axioms LIFTRVSail.Block_Engine.execBlock_sim
-#audit_axioms LIFTRVSail.Block_Engine.enterBlock_sim
-#audit_axioms LIFTRVSail.Block_Engine.loopB_eq
 #audit_axioms LIFTRVSail.Block_Engine.run_eq_cache
 #audit_axioms LIFTRVSail.Block_Engine.run_eq
-#audit_axioms LIFTRVSail.Block_Engine.loopBStats_loopB
 #audit_axioms LIFTRVSail.Block_Engine.runStats_run
 #audit_axioms LIFTRVSail.blockEngine_run
 #audit_axioms LIFTRVSail.blockEngine_sound
@@ -488,3 +416,64 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.generatedCacheEngine_sound
 #audit_axioms LIFTRVSail.generatedCacheEngine_load_inv
 #audit_axioms LIFTRVSail.generatedCacheEngine_ne_unsupported
+-- milestone G4, the block dispatch (`Block_Dispatch/*.lean`), M5c's proof stated once for any code with the
+-- contract: a page's array read within its bound, a run of blocks ends; FetchOK kept by every fast step of
+-- the cache dispatch; the counters of s steps at once (adv); the mtime bound; an instruction in a block is
+-- the cache's arm; a run of blocks is that many steps of the cache dispatch's loop; the run is the cache
+-- dispatch's, so the step dispatch's; the engine contract by instantiation (`block` at the hand-written arms,
+-- `generated+block` at the generated arms, `EngineSound.lean`)
+#audit_axioms LIFTRVSail.Block_Dispatch.execBlock
+#audit_axioms LIFTRVSail.Block_Dispatch.loopB
+#audit_axioms LIFTRVSail.Block_Dispatch.fetchOK_empty
+#audit_axioms LIFTRVSail.Block_Dispatch.fetchOK_cset
+#audit_axioms LIFTRVSail.Block_Dispatch.fetchOK_cclear
+#audit_axioms LIFTRVSail.Block_Dispatch.fetchOK_cinval
+#audit_axioms LIFTRVSail.Block_Dispatch.fok_finC
+#audit_axioms LIFTRVSail.Block_Dispatch.fok_slow
+#audit_axioms LIFTRVSail.Block_Dispatch.fok_elim
+#audit_axioms LIFTRVSail.Block_Dispatch.missC_fok
+#audit_axioms LIFTRVSail.Block_Dispatch.stepC_fok
+#audit_axioms LIFTRVSail.Block_Dispatch.finC_eq
+#audit_axioms LIFTRVSail.Block_Dispatch.or80_and
+#audit_axioms LIFTRVSail.Block_Dispatch.and7f_or
+#audit_axioms LIFTRVSail.Block_Dispatch.mipT_mipT
+#audit_axioms LIFTRVSail.Block_Dispatch.adv_zero
+#audit_axioms LIFTRVSail.Block_Dispatch.ticks_succ
+#audit_axioms LIFTRVSail.Block_Dispatch.ofNat_succ
+#audit_axioms LIFTRVSail.Block_Dispatch.adv_succ
+#audit_axioms LIFTRVSail.Block_Dispatch.and_mie_or80
+#audit_axioms LIFTRVSail.Block_Dispatch.and_mie_and7f
+#audit_axioms LIFTRVSail.Block_Dispatch.mipT_and_mie
+#audit_axioms LIFTRVSail.Block_Dispatch.noIrq_of_and
+#audit_axioms LIFTRVSail.Block_Dispatch.noIrq_eq
+#audit_axioms LIFTRVSail.Block_Dispatch.irqBudget_eq
+#audit_axioms LIFTRVSail.Block_Dispatch.irq_adv
+#audit_axioms LIFTRVSail.Block_Dispatch.budget_le_irq
+#audit_axioms LIFTRVSail.Block_Dispatch.budget_le
+#audit_axioms LIFTRVSail.Block_Dispatch.pageEnd_le
+#audit_axioms LIFTRVSail.Block_Dispatch.lt_of_lt_pageEnd
+#audit_axioms LIFTRVSail.Block_Dispatch.sub_one_lt
+#audit_axioms LIFTRVSail.Block_Dispatch.storeEnd_res
+#audit_axioms LIFTRVSail.Block_Dispatch.execI_res
+#audit_axioms LIFTRVSail.Block_Dispatch.execI_unknown
+#audit_axioms LIFTRVSail.Block_Dispatch.blockOK_get
+#audit_axioms LIFTRVSail.Block_Dispatch.blockOK_cont
+#audit_axioms LIFTRVSail.Block_Dispatch.blockOK_same
+#audit_axioms LIFTRVSail.Block_Dispatch.blockOK_page
+#audit_axioms LIFTRVSail.Block_Dispatch.loopC_fin
+#audit_axioms LIFTRVSail.Block_Dispatch.stepC_hit
+#audit_axioms LIFTRVSail.Block_Dispatch.simR_stay
+#audit_axioms LIFTRVSail.Block_Dispatch.simR_step
+#audit_axioms LIFTRVSail.Block_Dispatch.execBlock_sim
+#audit_axioms LIFTRVSail.Block_Dispatch.enterBlock_sim
+#audit_axioms LIFTRVSail.Block_Dispatch.loopB_eq
+#audit_axioms LIFTRVSail.Block_Dispatch.run_eq_cache
+#audit_axioms LIFTRVSail.Block_Dispatch.run_eq
+#audit_axioms LIFTRVSail.Block_Dispatch.loopBStats_loopB
+#audit_axioms LIFTRVSail.Block_Dispatch.runStats_run
+#audit_axioms LIFTRVSail.blockDispatchEngine_run
+#audit_axioms LIFTRVSail.blockDispatchEngine_sound
+#audit_axioms LIFTRVSail.generatedBlockEngine_run
+#audit_axioms LIFTRVSail.generatedBlockEngine_sound
+#audit_axioms LIFTRVSail.generatedBlockEngine_load_inv
+#audit_axioms LIFTRVSail.generatedBlockEngine_ne_unsupported

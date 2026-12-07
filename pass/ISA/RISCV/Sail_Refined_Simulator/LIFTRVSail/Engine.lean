@@ -27,8 +27,10 @@ Route 1's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_
   drops the whole cache; HTIF's `done` is tested only after a slow step. Its load, view and commit
   line are `fast`'s; its counters are the steps on the fast path (`cached`) and on the slow path
   (`slow`).
-- `blockEngine` (milestone M5c) runs `Fast_Engine`'s state with `cached`'s decode cache and step, and basic
-  blocks over the cache (`Block_Engine/Step.lean`): runs of cached instructions with the guards, the
+- `blockEngine` (milestone M5c; since G4 `blockDispatchEngine .hand`, the block dispatch `Block_Dispatch` over the
+  hand-written arms; `generatedBlockEngine` is the same dispatch over the generated arms) runs `Fast_Engine`'s
+  state with the cache dispatch's decode cache and step, and basic blocks over the cache
+  (`Block_Dispatch/Step.lean`): runs of cached instructions with the guards, the
   interrupt test, the fuel test and the counter updates done once per run of blocks (an interrupt
   budget from `mtime` and `mtimecmp`), then one step of `cached`. Its load, view and commit line are
   `fast`'s; its counters are the steps on the fast path, in blocks or by `cached`'s step (`block`), and on
@@ -51,6 +53,7 @@ import LIFTRVSail.Fast_Engine.Log
 import LIFTRVSail.Generated_Engine.Step
 import LIFTRVSail.Cached_Engine.Step
 import LIFTRVSail.Cache_Dispatch.Step
+import LIFTRVSail.Block_Dispatch.Step
 import LIFTRVSail.Block_Engine.Step
 
 namespace LIFTRVSail
@@ -148,26 +151,36 @@ def cachedEngine : Engine Fast_Engine.M := cacheDispatchEngine .hand "cached"
 /-- `generated+cache` (G4): the cache dispatch over the generated arms (G3's). -/
 def generatedCacheEngine : Engine Fast_Engine.M := cacheDispatchEngine .generated "generated+cache"
 
-/-! ## `block`: basic blocks over `cached`'s decode cache (milestone M5c) -/
+/-! ## The block dispatch (milestone M5c; any instruction code since G4) -/
 
-/-- `block`: `Fast_Engine.load`, the run loop `Block_Engine.run` (runs of blocks over `cached`'s decode cache, then
-`cached`'s step), the counting loop `Block_Engine.runStats`, `Fast_Engine.view`, `Fast_Engine.commitLine`. -/
-def blockEngine : Engine Fast_Engine.M where
-  name := "block"
+/-- The block dispatch (`Block_Dispatch`) over the instruction code `code`, called `name`: `Fast_Engine.load`, the
+run loop `Block_Dispatch.run code` (runs of basic blocks over the cache dispatch's decode cache, then the
+cache dispatch's step), the counting loop `Block_Dispatch.runStats code`, `Fast_Engine.view`,
+`Fast_Engine.commitLine`; its counters are the steps on the fast path, in blocks or by the cache dispatch's
+step (named `name`), and on the slow path (`slow`). `@[inline]`, so the loop of each engine below is
+compiled for its literal code. -/
+@[inline] def blockDispatchEngine (code : Instruction_Code.CodeKnob) (name : String) : Engine Fast_Engine.M where
+  name := name
   load := Fast_Engine.load
-  run m n := Block_Engine.run m n
+  run m n := Block_Dispatch.run code m n
   runStats m n :=
-    match Block_Engine.runStats m n with
-    | (m', st, left, slow) => ((m', st, left), #[("block", n - left - slow), ("slow", slow)])
+    match Block_Dispatch.runStats code m n with
+    | (m', st, left, slow) => ((m', st, left), #[(name, n - left - slow), ("slow", slow)])
   view := Fast_Engine.view
   commitLine := Fast_Engine.commitLine
+
+/-- `block` (milestone M5c): the block dispatch over the hand-written arms (`Fast_Engine`'s). -/
+def blockEngine : Engine Fast_Engine.M := blockDispatchEngine .hand "block"
+
+/-- `generated+block` (G4): the block dispatch over the generated arms (G3's). -/
+def generatedBlockEngine : Engine Fast_Engine.M := blockDispatchEngine .generated "generated+block"
 
 /-! ## Choosing one -/
 
 /-- The engines `lift_run` can run, by name. -/
 def engines : List (AnyEngine RefState) :=
   [⟨_, fastEngine⟩, ⟨_, archEngine⟩, ⟨_, generatedEngine⟩, ⟨_, cachedEngine⟩, ⟨_, blockEngine⟩,
-    ⟨_, generatedCacheEngine⟩]
+    ⟨_, generatedCacheEngine⟩, ⟨_, generatedBlockEngine⟩]
 
 /-- The engine `lift_run` runs when none is named. -/
 def defaultEngine : String := "fast"
