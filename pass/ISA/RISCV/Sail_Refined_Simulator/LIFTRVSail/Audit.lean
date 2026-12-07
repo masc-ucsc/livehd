@@ -439,3 +439,52 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Step_Dispatch.loop_generated
 #audit_axioms LIFTRVSail.Step_Dispatch.run_hand
 #audit_axioms LIFTRVSail.Step_Dispatch.run_generated
+-- milestone G4, the cache dispatch (`Cache_Dispatch/*.lean`), M5b's proof stated once for any code with the
+-- contract: the cache's reads, fills and drops; `CacheOK` kept by every step; one step is the code's step
+-- under `CacheOK`; the run is the step dispatch's; the engine contract by instantiation (`cached` at the
+-- hand-written arms, `generated+cache` at the generated arms, `EngineSound.lean`)
+#audit_axioms LIFTRVSail.Cache_Dispatch.stepC
+#audit_axioms LIFTRVSail.Cache_Dispatch.loopC
+#audit_axioms LIFTRVSail.Cache_Dispatch.pageIdx_toNat
+#audit_axioms LIFTRVSail.Cache_Dispatch.slotIdx_toNat
+#audit_axioms LIFTRVSail.Cache_Dispatch.key_of_word
+#audit_axioms LIFTRVSail.Cache_Dispatch.word_of_key
+#audit_axioms LIFTRVSail.Cache_Dispatch.slotOf_empty
+#audit_axioms LIFTRVSail.Cache_Dispatch.cget_eq
+#audit_axioms LIFTRVSail.Cache_Dispatch.cget_key
+#audit_axioms LIFTRVSail.Cache_Dispatch.slotOf_replicate
+#audit_axioms LIFTRVSail.Cache_Dispatch.usize_uset
+#audit_axioms LIFTRVSail.Cache_Dispatch.uget_uset
+#audit_axioms LIFTRVSail.Cache_Dispatch.pageOf_uset
+#audit_axioms LIFTRVSail.Cache_Dispatch.slotOf_uset
+#audit_axioms LIFTRVSail.Cache_Dispatch.pageOf_grow
+#audit_axioms LIFTRVSail.Cache_Dispatch.pageOf_modTable
+#audit_axioms LIFTRVSail.Cache_Dispatch.modTable_out
+#audit_axioms LIFTRVSail.Cache_Dispatch.pageOf_out
+#audit_axioms LIFTRVSail.Cache_Dispatch.slotOf_fillSlot
+#audit_axioms LIFTRVSail.Cache_Dispatch.slotOf_clearSlot
+#audit_axioms LIFTRVSail.Cache_Dispatch.cget_cset
+#audit_axioms LIFTRVSail.Cache_Dispatch.cget_cclear
+#audit_axioms LIFTRVSail.Cache_Dispatch.cget_cinval
+#audit_axioms LIFTRVSail.Cache_Dispatch.cget_empty
+#audit_axioms LIFTRVSail.Cache_Dispatch.cacheOK_empty
+#audit_axioms LIFTRVSail.Cache_Dispatch.cacheOK_cset
+#audit_axioms LIFTRVSail.Cache_Dispatch.cacheOK_store
+#audit_axioms LIFTRVSail.Cache_Dispatch.forget_finC
+#audit_axioms LIFTRVSail.Cache_Dispatch.cok_finC
+#audit_axioms LIFTRVSail.Cache_Dispatch.forget_elim
+#audit_axioms LIFTRVSail.Cache_Dispatch.cok_elim
+#audit_axioms LIFTRVSail.Cache_Dispatch.missC_forget
+#audit_axioms LIFTRVSail.Cache_Dispatch.missC_cok
+#audit_axioms LIFTRVSail.Cache_Dispatch.stepC_sim
+#audit_axioms LIFTRVSail.Cache_Dispatch.stepC_ok
+#audit_axioms LIFTRVSail.Cache_Dispatch.loopC_eq
+#audit_axioms LIFTRVSail.Cache_Dispatch.run_eq
+#audit_axioms LIFTRVSail.Cache_Dispatch.loopCStats_loopC
+#audit_axioms LIFTRVSail.Cache_Dispatch.runStats_run
+#audit_axioms LIFTRVSail.cacheDispatchEngine_run
+#audit_axioms LIFTRVSail.cacheDispatchEngine_sound
+#audit_axioms LIFTRVSail.generatedCacheEngine_run
+#audit_axioms LIFTRVSail.generatedCacheEngine_sound
+#audit_axioms LIFTRVSail.generatedCacheEngine_load_inv
+#audit_axioms LIFTRVSail.generatedCacheEngine_ne_unsupported
