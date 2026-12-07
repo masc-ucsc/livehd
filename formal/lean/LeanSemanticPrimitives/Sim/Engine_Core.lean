@@ -42,9 +42,10 @@ view the same (`step_agree`) and run alike from one start (`SoundWith.agree`, `t
 What a lockstep harness checks step by step is `step_agree`'s conclusion
 (`Sim/Engine_Lockstep.lean`).
 
-Mathlib-free. The native simulator's counterpart: `sim/formats/engine-interfaces.md`.
+Mathlib-free, and free of Lean's own modules (it imports nothing), so an engine that maps into it
+keeps its import closure; the axiom gate of its theorems is `Sim/Audit.lean`. The native simulator's
+counterpart: `sim/formats/engine-interfaces.md`.
 -/
-import LeanSemanticPrimitives.Projection.AxiomGate
 
 namespace Sim
 
@@ -255,12 +256,3 @@ theorem Engine_Core.trace_agree_exact (h₁ : E₁.SoundWith R I₁) (x₁ : E�
 end
 
 end Sim
-
-#audit_axioms Sim.Engine_Core.trace_inv
-#audit_axioms Sim.Engine_Core.SoundWith.trace_load
-#audit_axioms Sim.Engine_Core.trace_halts
-#audit_axioms Sim.Engine_Core.trace_exact
-#audit_axioms Sim.Engine_Core.stepView_eq
-#audit_axioms Sim.Engine_Core.step_agree
-#audit_axioms Sim.Engine_Core.SoundWith.agree
-#audit_axioms Sim.Engine_Core.trace_agree_exact

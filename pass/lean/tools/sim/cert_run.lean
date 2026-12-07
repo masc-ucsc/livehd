@@ -87,6 +87,7 @@ import HDLProof.Run.Kit
 import HDLProof.Run.Vcd
 import LeanSemanticPrimitives.Compiler.Ckpt
 import LeanSemanticPrimitives.Compiler.CertIOCodec
+import LeanSemanticPrimitives.Sim.Engine_Lockstep
 
 open Compiler Compiler.Direct HDLProof HDLProof.Run
 
@@ -235,6 +236,22 @@ structure VcdOut where
   flops  : Array Nat
   clocks : Array Nat
 
+/-- `lockstep:<route>`'s checker: LiveHD's one lockstep harness (`Sim.lockstepCompare`,
+`formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean`) on the run's applied step (its outputs;
+its state stays the run's) and the lockstep engine `L`'s step on the same tick. A refusal of `L`, or an
+output of `L` that differs, is the message the run prints; the run then stops with `lockstep`. -/
+def lockstepChecker {σ2 : Type} (io : IoMeta) (name : String) :
+    Sim.Lockstep_Checker (Array BV) String Unit (Array BV) String σ2 Unit String where
+  stepped k _ outs _ _ o2 q2' :=
+    if o2 != outs then
+      let bad := (List.range outs.size).find? (fun j => o2[j]? != outs[j]?)
+      .error s!"lockstep: cycle {k}: {name} output {(bad.map io.outputName).getD "?"} differs"
+    else .ok ((), q2', ())
+  stopped k _ _ r2 :=
+    match r2 with
+    | .error (e, _) => s!"lockstep {name}, cycle {k}: {e}"
+    | .ok _ => s!"lockstep {name}, cycle {k}: the run's step stopped"
+
 /-- Cycles from `st` until a status stops the run: checkpoints due, the limit, compaction, one
 `cycleStep`, the traces, lockstep (engine `L` on state `s2`). A recursive function rather than a
 loop over a mutable variable, so each cycle holds the only reference to the engine's state
@@ -285,19 +302,15 @@ partial def runLoop {σ σ2 : Type} (o : Opts) (ctx : Ctx) (io : IoMeta) (c0 : N
         let flops := (E.view co.next.s).flops
         vo.v.sample k (vo.clocks.map fun c => co.tick.edges[c]?.getD false)
           (vo.ins.map (fun i => co.tick.input[i]?.bind val) ++ post ++ vo.flops.map (fun i => flops[i]?.bind val))
-    -- lockstep: the second engine on the applied tick
+    -- lockstep: the second engine on the applied tick (`lockstepChecker`)
     let lock : Except Unit (Option σ2) ← match L, s2, co.applied with
       | some l, some q2, true =>
-        match l.step co.tick.edges co.tick.input q2 with
-        | .error (e, _) => do
-          IO.eprintln s!"lockstep {l.name}, cycle {k}: {e}"
+        match Sim.lockstepCompare (lockstepChecker io l.name) k () (.ok (co.outs, ()), #[])
+            (l.toEngineCore.step (co.tick.edges, co.tick.input) q2) with
+        | .ok (_, q2', _) => pure (.ok (some q2'))
+        | .error msg => do
+          IO.eprintln msg
           pure (.error ())
-        | .ok (o2, q2') =>
-          if o2 != co.outs then do
-            let bad := (List.range co.outs.size).find? (fun j => o2[j]? != co.outs[j]?)
-            IO.eprintln s!"lockstep: cycle {k}: {l.name} output {(bad.map io.outputName).getD "?"} differs"
-            pure (.error ())
-          else pure (.ok (some q2'))
       | _, s2, _ => pure (.ok s2)
     match lock with
     | .error () => return (co.next, { t with status := "lockstep" })

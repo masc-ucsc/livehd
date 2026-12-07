@@ -19,7 +19,13 @@ elsewhere).
 
 Steps: the oracle's loop. Each step is Sail's `try_step` and `Arch_Model.try_step`; every
 `plat_insns_per_tick` = 2 steps that did not wait, both get `tick_clock`. It stops when HTIF says
-done (Sail's `htif_done`), at `max` steps (default 10^6), or at the first difference.
+done (Sail's `htif_done`), at `max` steps (default 10^6), or at the first difference. The loop is
+LiveHD's one lockstep harness (`Sim.lockstepLoop`, `formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean`)
+on the two models as core engines (`sailLockstepEngine`, `archLockstepEngine`: one `try_step` each, a
+stop when HTIF says done), with this file's checker (`lockstepChecker`: the waiting flags, the clock,
+the control's perturbation, the comparison) and end (`finish`). Each model tests its own HTIF `done`;
+the two are compared after every step, so they stop together (a step where only one of them reports
+it would be a difference of the stops).
 
 Compared after every step (and after the start):
 - pc and nextPC, x1..x31, the privilege;
@@ -56,6 +62,7 @@ import LIFTRVSail.Sail_Oracle.Regs
 import LIFTRVSail.Sail_Oracle.Programs
 import LIFTRVSail.Arch_Model.Step
 import LIFTRVSail.EngineLockstep
+import LeanSemanticPrimitives.Sim.Engine_Lockstep
 
 open PreSail Sail LeanRV32IMC.Functions
 
@@ -251,76 +258,78 @@ def verdictOf (s : St) : String :=
     if c == 0 then "PASS" else s!"FAIL({c})"
   else "RUNNING"
 
-/-- Run `img` on both models, in lockstep. `sailMem` and `archMem` are its start memory
-(`initMem`, `initMemArch`). -/
-def run (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKiB maxSteps : Nat)
-    (sailMem : Std.ExtHashMap Nat (BitVec 8)) (archMem : Std.HashMap Nat (BitVec 8))
-    (perturb : Option (Nat × (Arch_Model.Machine → Arch_Model.Machine)) := none) : Outcome := Id.run do
-  let s0 : St := { regs := LIFTRVSail.Sail_Oracle.initRegs, choiceState := (), mem := sailMem,
-                   tags := (), cycleCount := 0, sailOutput := #[] }
-  let init : SailM Unit := do
-    sail_model_init ()
-    set_pc_reset_address (BitVec.ofNat 64 img.entry)
-    if let some th := tohost then enable_htif (BitVec.ofNat 64 th)
-    init_model ""
-    init_boot_requirements ()
-  let mut st ← match runM init s0 with
-    | (.ok (), s) => pure s
-    | (.error e, _) => return { status := "ERROR", line := s!"{name} ERROR init: {e}" }
-  let mut m := Arch_Model.init (BitVec.ofNat 32 img.entry) (tohost.map (BitVec.ofNat 64 ·)) (memOfMap archMem)
-  let d0 := diffs st m
-  if !d0.isEmpty then
-    return { status := "DIFF", line := s!"{name} DIFF step=0 (after the start)", details := d0 }
-  let mut steps := 0
-  let mut insnCnt := 0
-  let mut touched : Array Nat := #[]
-  for i in [0:maxSteps] do
-    if get st .htif_done (fun b => if b then 1 else 0) == 1 then break
-    let pc := m.pc.toNat
-    let insn := insnText m
-    let fp := storeFootprint m
-    let (r, s') := runM (try_step steps true) st
-    st := s'
-    let waiting ← match r with
-      | .ok w => pure w
-      | .error e => return { status := "ERROR", line := s!"{name} ERROR step={i + 1} pc={Fast_Engine.hexW pc 8} insn={insn}: Sail: {e}" }
+/-- Why Sail's model did not step: HTIF said done, or Sail failed (its message). -/
+inductive SailStop where
+  | done
+  | failed (msg : String)
+
+/-- One step of Sail's model in the oracle's loop, as a core engine's step: its state is Sail's and the
+count of steps that did not wait (`try_step` takes it); the output is whether the step waited. It stops
+when HTIF says done, or when Sail fails. -/
+def sailLockstepStep (p : St × Nat) : Except (SailStop × (St × Nat)) (Bool × (St × Nat)) :=
+  let (st, steps) := p
+  if get st .htif_done (fun b => if b then 1 else 0) == 1 then .error (.done, (st, steps))
+  else
+    match runM (try_step steps true) st with
+    | (.ok w, s') => .ok (w, (s', if w then steps else steps + 1))
+    | (.error e, s') => .error (.failed e, (s', steps))
+
+/-- Sail's model as a core engine (`Sim.Engine_Core`) for the harness: one `try_step`
+(`sailLockstepStep`); loaded already (`run` starts it). -/
+def sailLockstepEngine : Sim.Engine_Core (St × Nat) Unit Bool SailStop St (St × Nat) where
+  name := "sail"
+  load p := p
+  step _ p := sailLockstepStep p
+  stepStats _ p := (sailLockstepStep p, #[])
+  view p := p.1
+  logLine _ _ := none
+  save? := none
+  restore? := none
+
+/-- Why `Arch_Model` did not step: HTIF said done, or a step it does not model (the half-word). -/
+inductive ArchStop where
+  | done
+  | unsupported (half : Nat)
+
+/-- One step of `Arch_Model` in the oracle's loop: `try_step`; the output is whether it waited. It stops
+when HTIF says done, or at a step it does not model. -/
+def archLockstepStep (m : Arch_Model.Machine) : Except (ArchStop × Arch_Model.Machine) (Bool × Arch_Model.Machine) :=
+  if m.htif.done then .error (.done, m)
+  else
     match Arch_Model.try_step m with
-    | .unsupported h =>
-      return { status := "UNSUPPORTED", line := EngineLockstep.unsupportedLine name (i + 1) pc h.toNat none }
-    | .stepped aw m' =>
-      m := m'
-      if aw != waiting then
-        return { status := "DIFF", line := EngineLockstep.diffLine name (i + 1) pc insn,
-                 details := #[s!"  waiting sail={waiting} arch={aw}"] }
-    if !waiting then
-      steps := steps + 1
-      insnCnt := insnCnt + 1
-    if insnCnt == Arch_Model.plat_insns_per_tick then
-      insnCnt := 0
-      let (r2, s2) := runM (tick_clock ()) st
-      st := s2
-      if let .error e := r2 then
-        return { status := "ERROR", line := s!"{name} ERROR step={i + 1} tick_clock: Sail: {e}" }
-      m := Arch_Model.tick_clock m
-    -- `control` only: change Arch_Model's state after step k, before the comparison
-    if let some (k, f) := perturb then
-      if i + 1 == k then m := f m
-    -- keep Arch_Model's register function short: the same 32 values, read once (a function built by
-    -- `writeX` grows by one closure per write)
-    if (i + 1) % 64 == 0 then
-      let xs := m.x
-      let arr : Array (BitVec 32) := Array.ofFn (n := 32) fun j => xs j
-      m := { m with x := fun j => arr[j.val]! }
-    let mut d := diffs st m
-    if let some (a, w) := fp then
-      for k in [0:w] do
-        touched := touched.push (a + k)
-        let sb := sailByte st (a + k)
-        let ab := (m.mem (a + k)).toNat
-        if sb != ab then d := d.push (EngineLockstep.memLine (a + k) "sail" sb "arch" ab)
-    if !d.isEmpty then
-      return { status := "DIFF", line := EngineLockstep.diffLine name (i + 1) pc insn, details := d }
-  -- every byte of the start image and of every store
+    | .unsupported h => .error (.unsupported h.toNat, m)
+    | .stepped aw m' => .ok (aw, m')
+
+/-- `Arch_Model` as a core engine for the harness: one `try_step` (`archLockstepStep`). -/
+def archLockstepEngine : Sim.Engine_Core Arch_Model.Machine Unit Bool ArchStop Arch_Model.Machine
+    Arch_Model.Machine where
+  name := "arch"
+  load m := m
+  step _ m := archLockstepStep m
+  stepStats _ m := (archLockstepStep m, #[])
+  view m := m
+  logLine _ _ := none
+  save? := none
+  restore? := none
+
+/-- What the harness keeps from one step to the next: the next step's pc, instruction and store
+(from `Arch_Model`'s state before it), the steps that did not wait since the last clock tick, and the
+addresses the stores wrote. -/
+structure Carry where
+  pc      : Nat
+  insn    : String
+  fp      : Option (Nat × Nat)
+  insnCnt : Nat
+  touched : Array Nat
+
+def carryOf (m : Arch_Model.Machine) (insnCnt : Nat) (touched : Array Nat) : Carry :=
+  { pc := m.pc.toNat, insn := insnText m, fp := storeFootprint m, insnCnt, touched }
+
+/-- The end of a run with no difference: every byte of the start image and of every store, then the
+`SAME` line. -/
+def finish (name : String) (img : HDLProof.Run.Image) (fillKiB : Nat) (p : St × Nat) (m : Arch_Model.Machine)
+    (touched : Array Nat) : Outcome := Id.run do
+  let st := p.1
   let mut d := #[]
   let mut addrs : Array Nat := touched
   for k in [0:fillKiB * 1024] do addrs := addrs.push (0x80000000 + k)
@@ -334,7 +343,101 @@ def run (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKi
     return { status := "DIFF", line := s!"{name} DIFF at the end (memory)", details := d }
   let v := verdictOf st
   return { status := "SAME", verdict := v,
-           line := EngineLockstep.sameLine name steps v (get st .minstret (·.toNat)) none }
+           line := EngineLockstep.sameLine name p.2 v (get st .minstret (·.toNat)) none }
+
+/-- The two stops' names in a report. -/
+def sailStopText {σ : Type} : Except (SailStop × σ) (Bool × σ) → String
+  | .ok _ => "stepped"
+  | .error (.done, _) => "stopped (done)"
+  | .error (.failed _, _) => "failed"
+
+def archStopText {σ : Type} : Except (ArchStop × σ) (Bool × σ) → String
+  | .ok _ => "stepped"
+  | .error (.done, _) => "stopped (done)"
+  | .error (.unsupported _, _) => "stopped (unsupported)"
+
+/-- The harness's checker (`Sim.Lockstep_Checker`). After a step of both: the waiting flags compared,
+then the clock (every `plat_insns_per_tick` steps that did not wait, both models tick), the control's
+perturbation of `Arch_Model` after step `k`, the registers of `Arch_Model` read into an array every 64
+steps (a function built by `writeX` grows by one closure per write), and the comparison: every field,
+and the bytes of the step's store. Stops: Sail's failure is `ERROR`; `Arch_Model`'s step it does not
+model is `UNSUPPORTED`; both at HTIF's done is the run's end (`finish`). -/
+def lockstepChecker (name : String) (img : HDLProof.Run.Image) (fillKiB : Nat)
+    (perturb : Option (Nat × (Arch_Model.Machine → Arch_Model.Machine))) :
+    Sim.Lockstep_Checker Bool SailStop (St × Nat) Bool ArchStop Arch_Model.Machine Carry Outcome where
+  stepped i c waiting p _ aw m :=
+    if aw != waiting then
+      .error { status := "DIFF", line := EngineLockstep.diffLine name (i + 1) c.pc c.insn,
+               details := #[s!"  waiting sail={waiting} arch={aw}"] }
+    else
+      let insnCnt := if !waiting then c.insnCnt + 1 else c.insnCnt
+      let ticked : Except Outcome ((St × Nat) × Arch_Model.Machine × Nat) :=
+        if insnCnt == Arch_Model.plat_insns_per_tick then
+          match runM (tick_clock ()) p.1 with
+          | (.error e, _) => .error { status := "ERROR", line := s!"{name} ERROR step={i + 1} tick_clock: Sail: {e}" }
+          | (.ok _, s2) => .ok ((s2, p.2), Arch_Model.tick_clock m, 0)
+        else .ok (p, m, insnCnt)
+      match ticked with
+      | .error o => .error o
+      | .ok (p, m, insnCnt) =>
+        -- `control` only: change Arch_Model's state after step k, before the comparison
+        let m := match perturb with
+          | some (k, f) => if i + 1 == k then f m else m
+          | none => m
+        -- keep Arch_Model's register function short: the same 32 values, read once
+        let m := if (i + 1) % 64 == 0 then
+            let xs := m.x
+            let arr : Array (BitVec 32) := Array.ofFn (n := 32) fun j => xs j
+            { m with x := fun j => arr[j.val]! }
+          else m
+        let st := p.1
+        let (d, touched) := Id.run do
+          let mut d := diffs st m
+          let mut touched := c.touched
+          if let some (a, w) := c.fp then
+            for k in [0:w] do
+              touched := touched.push (a + k)
+              let sb := sailByte st (a + k)
+              let ab := (m.mem (a + k)).toNat
+              if sb != ab then d := d.push (EngineLockstep.memLine (a + k) "sail" sb "arch" ab)
+          return (d, touched)
+        if !d.isEmpty then
+          .error { status := "DIFF", line := EngineLockstep.diffLine name (i + 1) c.pc c.insn, details := d }
+        else .ok (p, m, carryOf m insnCnt touched)
+  stopped i c r₁ r₂ :=
+    match r₁, r₂ with
+    | .error (.failed e, _), _ =>
+      { status := "ERROR",
+        line := s!"{name} ERROR step={i + 1} pc={Fast_Engine.hexW c.pc 8} insn={c.insn}: Sail: {e}" }
+    | .ok _, .error (.unsupported h, _) =>
+      { status := "UNSUPPORTED", line := EngineLockstep.unsupportedLine name (i + 1) c.pc h none }
+    | .error (.done, p), .error (.done, m) => finish name img fillKiB p m c.touched
+    | a, b =>
+      { status := "DIFF", line := EngineLockstep.diffLine name (i + 1) c.pc c.insn,
+        details := #[s!"  Sail {sailStopText a}, Arch {archStopText b}"] }
+
+/-- Run `img` on both models, in lockstep (`Sim.lockstepLoop` with `lockstepChecker`). `sailMem` and
+`archMem` are its start memory (`initMem`, `initMemArch`). -/
+def run (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKiB maxSteps : Nat)
+    (sailMem : Std.ExtHashMap Nat (BitVec 8)) (archMem : Std.HashMap Nat (BitVec 8))
+    (perturb : Option (Nat × (Arch_Model.Machine → Arch_Model.Machine)) := none) : Outcome := Id.run do
+  let s0 : St := { regs := LIFTRVSail.Sail_Oracle.initRegs, choiceState := (), mem := sailMem,
+                   tags := (), cycleCount := 0, sailOutput := #[] }
+  let init : SailM Unit := do
+    sail_model_init ()
+    set_pc_reset_address (BitVec.ofNat 64 img.entry)
+    if let some th := tohost then enable_htif (BitVec.ofNat 64 th)
+    init_model ""
+    init_boot_requirements ()
+  let st ← match runM init s0 with
+    | (.ok (), s) => pure s
+    | (.error e, _) => return { status := "ERROR", line := s!"{name} ERROR init: {e}" }
+  let m := Arch_Model.init (BitVec.ofNat 32 img.entry) (tohost.map (BitVec.ofNat 64 ·)) (memOfMap archMem)
+  let d0 := diffs st m
+  if !d0.isEmpty then
+    return { status := "DIFF", line := s!"{name} DIFF step=0 (after the start)", details := d0 }
+  return Sim.lockstepLoop sailLockstepEngine archLockstepEngine (lockstepChecker name img fillKiB perturb)
+    (fun _ => ()) (fun _ c p m => finish name img fillKiB p m c.touched) maxSteps 0 (st, 0) m (carryOf m 0 #[])
 
 /-- `run`, with the start memory built first. -/
 def runIO (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKiB maxSteps : Nat)

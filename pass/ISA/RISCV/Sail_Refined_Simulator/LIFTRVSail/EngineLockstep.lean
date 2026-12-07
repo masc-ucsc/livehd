@@ -4,7 +4,10 @@
 
 The lockstep harness of route 1, written once over the engine interface (`Engine.lean`): it runs
 two engines `E₁` and `E₂` side by side on one program and compares their views (`Arch_Model`'s state
-and the driver's tick count) after every step. `fast_lockstep` (`Fast_Engine/Lockstep.lean`,
+and the driver's tick count) after every step. It is an instance of LiveHD's one lockstep harness
+(`Sim.lockstepLoop`, `formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean`) on the two engines
+as core engines (`IsaEngine.toEngineCore`): this file gives its checker (`lockstepChecker`: what is
+compared after a step, how two stops are reported) and its end (`finish`). `fast_lockstep` (`Fast_Engine/Lockstep.lean`,
 `tests/fast_lockstep.lean`) is this harness on (`fast`, `arch`); `engine_lockstep`
 (`tests/engine_lockstep.lean`) runs it on any pair. The Sail oracle's lockstep (`lift_lockstep`,
 `Sail_Oracle/Lockstep.lean`, lake-only) is separate code with the same output format: it prints its
@@ -55,6 +58,7 @@ or the instruction right after it), each checking its own result: an engine with
 drop the old instruction.
 -/
 import HDLProof.Run.Image
+import LeanSemanticPrimitives.Sim.Engine_Lockstep
 import LIFTRVSail.Engine
 import LIFTRVSail.Sail_Oracle.Programs
 
@@ -204,42 +208,57 @@ def finish {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (nam
   return { status := "SAME", verdict := vd, steps, counters := cs,
            line := sameLine name steps vd v₂.1.csr.minstret.toNat cs[0]? }
 
-/-- The steps: at most `fuel` more, from step `i`. The states go from one step to the next as
-arguments, and no view is kept across a step. -/
-def go {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (name : String) (init : LIFT.Mem) (addrs : Array Nat)
-    (perturb : Option (Nat × (σ₁ → σ₁))) (pv : Option (Nat × (RefState → RefState))) :
-    Nat → Nat → σ₁ → σ₂ → Pre → Nat → Counters → Array Nat → Outcome
-  | 0, i, s₁, s₂, _, steps, cs, touched => finish E₁ E₂ name init addrs pv i s₁ s₂ steps cs touched
-  | fuel + 1, i, s₁, s₂, pre, steps, cs, touched =>
-    let ((s₁', st₁, _), c) := E₁.runStats s₁ 1
-    let (s₂', st₂, _) := E₂.run s₂ 1
-    match st₁, st₂ with
-    | .done, .done => finish E₁ E₂ name init addrs pv i s₁' s₂' steps cs touched
-    | .unsupported, .unsupported =>
-      let h := match pre.fetch with | .F_RVC h => h.toNat | _ => 0
-      { status := "UNSUPPORTED", steps, counters := cs, line := unsupportedLine name (i + 1) pre.pc h cs[0]? }
-    | .fuel, .fuel =>
-      let s₁ := match perturb with
-        | some (k, f) => if i + 1 == k then f s₁' else s₁'
-        | none => s₁'
-      let cs := addCounters cs c
-      let v₁ := viewAt pv (i + 1) (E₁.view s₁)
-      let v₂ := E₂.view s₂'
-      let d := pre.fp.foldl (init := diffs E₁.name E₂.name v₁ v₂) fun d addr =>
-        let u := (v₁.1.mem addr).toNat
-        let v := (v₂.1.mem addr).toNat
-        if u != v then d.push (memLine addr E₁.name u E₂.name v) else d
-      if d.isEmpty then
-        go E₁ E₂ name init addrs perturb pv fuel (i + 1) s₁ s₂' (preOf v₂.1) (steps + 1) cs
-          (touched ++ pre.fp.toArray)
-      else
-        { status := "DIFF", line := diffLine name (i + 1) pre.pc (fetchText pre.fetch), details := d }
-    | a, b =>
-      { status := "DIFF", line := diffLine name (i + 1) pre.pc (fetchText pre.fetch),
-        details := #[s!"  {E₁.name.capitalize} {stopText a}, {E₂.name.capitalize} {stopText b}"] }
+/-- What the harness keeps from one step to the next, as plain values: what the report of the next
+step needs (`Pre`, from `E₂`'s view after this step), the steps so far, `E₁`'s counters so far, and the
+addresses the stores wrote. -/
+structure Carry where
+  pre      : Pre
+  steps    : Nat
+  counters : Counters
+  touched  : Array Nat
 
-/-- Run `E₁` from `s₁` and `E₂` from `s₂` in lockstep, for at most `maxSteps` steps. `init` is the
-start memory, `addrs` the addresses compared at the end where `E₁` changed them. `perturb` changes
+/-- How a core step ended, as `run s 1`'s stop: `fuel` when it stepped. -/
+def stopOf {σ : Type} : Except (Stop × σ) (Unit × σ) → Stop
+  | .ok _ => .fuel
+  | .error (st, _) => st
+
+/-- The harness's checker (`Sim.Lockstep_Checker`). After a step of both: `E₁`'s state changed by
+`perturb` and its view by `pv` (the controls), then the views compared field by field and at the bytes
+the step's store can write (`Pre`). Two stops: both at the program's end, the run's end (`finish`);
+both at a step they do not model, `UNSUPPORTED`; otherwise a `DIFF` naming how each stopped. -/
+def lockstepChecker {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (name : String) (init : LIFT.Mem)
+    (addrs : Array Nat) (perturb : Option (Nat × (σ₁ → σ₁))) (pv : Option (Nat × (RefState → RefState))) :
+    Sim.Lockstep_Checker Unit Stop σ₁ Unit Stop σ₂ Carry Outcome where
+  stepped i c _ s₁' k _ s₂' :=
+    let s₁ := match perturb with
+      | some (j, f) => if i + 1 == j then f s₁' else s₁'
+      | none => s₁'
+    let cs := addCounters c.counters k
+    let v₁ := viewAt pv (i + 1) (E₁.view s₁)
+    let v₂ := E₂.view s₂'
+    let d := c.pre.fp.foldl (init := diffs E₁.name E₂.name v₁ v₂) fun d addr =>
+      let u := (v₁.1.mem addr).toNat
+      let v := (v₂.1.mem addr).toNat
+      if u != v then d.push (memLine addr E₁.name u E₂.name v) else d
+    if d.isEmpty then
+      .ok (s₁, s₂', { pre := preOf v₂.1, steps := c.steps + 1, counters := cs,
+                      touched := c.touched ++ c.pre.fp.toArray })
+    else
+      .error { status := "DIFF", line := diffLine name (i + 1) c.pre.pc (fetchText c.pre.fetch), details := d }
+  stopped i c r₁ r₂ :=
+    match r₁, r₂ with
+    | .error (.done, s₁'), .error (.done, s₂') =>
+      finish E₁ E₂ name init addrs pv i s₁' s₂' c.steps c.counters c.touched
+    | .error (.unsupported, _), .error (.unsupported, _) =>
+      let h := match c.pre.fetch with | .F_RVC h => h.toNat | _ => 0
+      { status := "UNSUPPORTED", steps := c.steps, counters := c.counters,
+        line := unsupportedLine name (i + 1) c.pre.pc h c.counters[0]? }
+    | a, b =>
+      { status := "DIFF", line := diffLine name (i + 1) c.pre.pc (fetchText c.pre.fetch),
+        details := #[s!"  {E₁.name.capitalize} {stopText (stopOf a)}, {E₂.name.capitalize} {stopText (stopOf b)}"] }
+
+/-- Run `E₁` from `s₁` and `E₂` from `s₂` in lockstep (`Sim.lockstepLoop` with `lockstepChecker`), for at
+most `maxSteps` steps. `init` is the start memory, `addrs` the addresses compared at the end where `E₁` changed them. `perturb` changes
 `E₁`'s state after the given step; `pv` perturbs `E₁`'s view from the given step on (the controls). -/
 def run {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (name : String) (s₁ : σ₁) (s₂ : σ₂) (init : LIFT.Mem)
     (addrs : Array Nat) (maxSteps : Nat) (perturb : Option (Nat × (σ₁ → σ₁)) := none)
@@ -250,7 +269,9 @@ def run {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (name :
   if !d0.isEmpty then
     { status := "DIFF", line := s!"{name} DIFF step=0 (after the start)", details := d0 }
   else
-    go E₁ E₂ name init addrs perturb pv maxSteps 0 s₁ s₂ (preOf v₂.1) 0 cs #[]
+    Sim.lockstepLoop E₁.toEngineCore E₂.toEngineCore (lockstepChecker E₁ E₂ name init addrs perturb pv)
+      (fun _ => ()) (fun i c s₁ s₂ => finish E₁ E₂ name init addrs pv i s₁ s₂ c.steps c.counters c.touched)
+      maxSteps 0 s₁ s₂ { pre := preOf v₂.1, steps := 0, counters := cs, touched := #[] }
 
 /-- The addresses compared at the end: an image's bytes, and the first 64 KiB of RAM. -/
 def imageAddrs (img : HDLProof.Run.Image) : Array Nat := Id.run do

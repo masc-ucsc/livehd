@@ -97,8 +97,9 @@ runtime state given and never stops. This structure's contract gives the core's
 (`Engine.SoundWith.toEngineCore`), and the runs below are proved from the core's
 (`Sim.Engine_Core.trace_inv`). -/
 
-/-- The engine as a core engine (section header). -/
-def Engine.toEngineCore {σ : Type} (E : Engine σ) :
+/-- The engine as a core engine (section header). Inlined, so a loop that steps an engine through it
+(`cert_run`'s lockstep) calls the engine's `step` directly. -/
+@[inline] def Engine.toEngineCore {σ : Type} (E : Engine σ) :
     Sim.Engine_Core RuntimeState (ClockEdges × RuntimeInput) (Array BV) String RuntimeState σ where
   name := E.name
   load := E.load

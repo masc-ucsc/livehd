@@ -41,6 +41,9 @@ ROOTS=(
   # the routes as engines (a route's step on a state of its own kind) and their soundness
   LeanSemanticPrimitives.Compiler.Engine
   LeanSemanticPrimitives.Compiler.VcEngine
+  # the core engine structure every Lean simulation engine maps into, its lockstep harness, their
+  # axiom gate (Sim/Audit.lean; the modules themselves import nothing)
+  LeanSemanticPrimitives.Sim.Audit
   # the axiom gate of vc's chain to interpretDesign, its Mathlib-free links (the optimizer's
   # theorems, Engine.Sound.of_ref_eq, the full-step engine); the lake side gates the rest
   # (CompileOpt, HDLProof.Run.EngineInterp)
