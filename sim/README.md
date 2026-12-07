@@ -52,6 +52,12 @@ exports) run the same design, and these pieces keep their runs comparable:
   `sim_compare_test` runs one design both ways.
 - **One memory-port numbering.** `graph/memory_ports.hpp` numbers a memory's
   ports for lg2lnast, `inou/cgen` and the Lean exporter.
+- **What an engine is.** The Lean engines (the RTL routes' `Engine σ`, LIFT's
+  `IsaEngine`) map into one core structure, `Sim.Engine_Core`
+  (`formal/lean/LeanSemanticPrimitives/Sim/Engine_Core.lean`), with one lockstep
+  harness for all of them (`Sim/Engine_Lockstep.lean`).
+  [engine-interfaces.md](formats/engine-interfaces.md) relates it, field by
+  field, to this folder's `Native_state_image` and `Rt` ABI.
 
 Loop unrolling, reduction lowering, hierarchy and some memory-port refusals
 differ between the two flows on purpose, and a read during a write that the

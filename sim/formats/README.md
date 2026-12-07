@@ -52,6 +52,7 @@ the objects and the kernel profile `eval_kernels.txt` (`read_kernel_profile` in
 | VCD | `lhd sim`'s layout: the clocks, the inputs, the outputs and the flops by their `sim` name, in one `top` scope, after each edge | `Vcd.create`, `Vcd.sample` (`pass/lean/tools/HDLProof/Run/Vcd.lean`), sampled by `cert_run vcd:` | waveform viewers | VCD | [vcd.md](vcd.md); the module comment of [`Vcd.lean`](../../pass/lean/tools/HDLProof/Run/Vcd.lean) |
 | LIFT run and lockstep lines | The line every ISA engine prints through `lift_run`, and the lockstep harness's lines | `lift_run` (`pass/ISA/RISCV/Sail_Refined_Simulator/sim/lift_run.lean`), the lockstep harness | people and tests | none | [isa_engine.md, section 5](../../pass/ISA/formats/isa_engine.md#5-the-output-formats) |
 | LIFT commit log | One line per retired instruction, in Spike's `--log-commits` syntax | `lift_run <elf> log:commits:<file>` (`Fast_Engine.commitLineOf`) | the route's `tests/commit_diff.py` and `tests/engine_riscv_tests.sh` | none | [commit_log.md](../../pass/ISA/RISCV/Sail_Refined_Simulator/formats/commit_log.md) |
+| Engine interfaces (not a file) | What an engine is on each side: the Lean core `Sim.Engine_Core`, the RTL `Engine σ`, LIFT's `IsaEngine`, and the native `Native_state_image`, `Native_instance` and `Rt`, field by field, with the one Lean lockstep harness | `formal/lean/LeanSemanticPrimitives/Sim/Engine_Core.lean`, `Sim/Engine_Lockstep.lean`; `core/sim_native_abi.hpp`, `sim/runtime/tb_abi.hpp` | every Lean engine's instance (`Compiler.Engine.toEngineCore`, `LIFT.IsaEngine.toEngineCore`), the lockstep harnesses | none | [engine-interfaces.md](engine-interfaces.md) |
 
 Two interfaces, not files, are documented beside them: the RTL engine `Engine σ`
 ([engine.md](../../pass/lean/tools/formats/engine.md)) and LIFT's `IsaEngine`
@@ -76,7 +77,7 @@ a proof's shape.
 | 4 | Stimuli and trace formats | **Bridged, not unified** (Phase 4) | Both stimulus forms and both trace formats stay (their tests compare them byte for byte); a converter and a comparison tool connect them |
 | 5 | The walkers' pre-lowering | **Partly resolved** (Phase 5) | One memory-port numbering; loops, reductions, hierarchy, memory refusals and undefined reads differ by design |
 | 6 | The Lean specializers (`ReifyGen`, `ISemGen`) | **Not a duplication** (Phase 6a) | Different mechanisms by design; the shared part, the axiom gate, was already one |
-| 7 | Engine interfaces and lockstep harnesses | **In progress** (Phase 6b) | Three engine interfaces (native `Rt`/`Native_state_image`, Lean RTL `Engine σ`, LIFT `IsaEngine`) and three lockstep harnesses |
+| 7 | Engine interfaces and lockstep harnesses | **Partly resolved** (Phase 6b) | One Lean core engine (`Sim.Engine_Core`, its contract stated once) that both Lean structures map into, and one lockstep harness with the four harnesses as its instances; three structures stay by design (the native ABI, RTL's `Engine σ` with `peek?` and `reload`, LIFT's `IsaEngine` with its run with a budget), related field by field in [engine-interfaces.md](engine-interfaces.md) |
 
 1. **The state-layout rule. Resolved (Phase 2).** `Native_array_layout` in
    `core/sim_native_abi.hpp` is the rule, version `native_layout_version`; the kernels
@@ -166,8 +167,26 @@ a proof's shape.
    `audit_axioms`, `d3_proof_gate` and `auditOrThrow` all use its walk, and one allowed-axiom
    list). Phase 6a also put the RTL side's seven copies of "evaluate the certificate, then
    `compileDesign`" into one helper (`residualOf`).
-7. **Engine interfaces and lockstep harnesses. In progress (Phase 6b).** The native runtime
-   (`Native_state_image` and the `Rt` ABI, `core/sim_native_abi.hpp`, `sim/runtime/tb_abi.hpp`),
-   the Lean RTL engines (`Engine σ`, [engine.md](../../pass/lean/tools/formats/engine.md)) and
-   LIFT's engines (`IsaEngine`, [isa_engine.md](../../pass/ISA/formats/isa_engine.md)) each define
-   load, run, view and statistics their own way, and three lockstep harnesses compare engines.
+7. **Engine interfaces and lockstep harnesses. Partly resolved (Phase 6b): one Lean core and one
+   lockstep harness; three structures by design.** The native runtime (`Native_state_image` and the
+   `Rt` ABI, `core/sim_native_abi.hpp`, `sim/runtime/tb_abi.hpp`), the Lean RTL engines (`Engine σ`,
+   [engine.md](../../pass/lean/tools/formats/engine.md)) and LIFT's engines (`IsaEngine`,
+   [isa_engine.md](../../pass/ISA/formats/isa_engine.md)) each define load, run, view and statistics
+   their own way. Since Phase 6b:
+   - both Lean structures map into one core structure, `Sim.Engine_Core`
+     (`formal/lean/LeanSemanticPrimitives/Sim/Engine_Core.lean`: name, load, one step with an input,
+     an output or a stop, the counting step, view, log line, checkpoint bytes), through
+     `Compiler.Engine.toEngineCore` and `LIFT.IsaEngine.toEngineCore`. Its contract and what follows
+     (a run is the reference's run; two engines with the contract take the same step) are stated
+     and proved once; each side's contract gives the core's, and RTL's run theorems are proved from
+     it;
+   - one lockstep harness (`Sim/Engine_Lockstep.lean`) has the four harnesses as its instances:
+     `cert_run lockstep:<route>`, LIFT's `EngineLockstep` (and through it `Fast_Engine/Lockstep`),
+     and the Sail oracle's `lift_lockstep`; their outputs are unchanged.
+
+   What stays, by design: the two Lean structures keep their own fields and names (a structure
+   extending the core would change every statement that names a field, and add a load to every
+   field access in the run loops), because each has entry points the other lacks: RTL's `peek?`
+   and `reload` (closed loops, compaction), LIFT's run with a budget (the whole budget in one
+   call). The native interface stays separate: it is C++ over state words, with no contract.
+   [engine-interfaces.md](engine-interfaces.md) says, field by field, what of the core each has.

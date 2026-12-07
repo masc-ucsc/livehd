@@ -104,6 +104,25 @@ the current inputs produce. The edge then commits the next state.
    call to a jump (`goto _start` in the C), so a long run needs no stack. `cert_run`'s `runLoop`,
    `traceLoop` (`Run/Trace`) and the example's `runSteps` (section 7) are such loops.
 
+### The core engine: one structure for every Lean engine
+
+`Engine σ` is the RTL side's interface and does not change. LIFT's ISA engines have their own
+(`IsaEngine`, [`pass/ISA/formats/isa_engine.md`](../../../ISA/formats/isa_engine.md)). Both map into
+one core structure, `Sim.Engine_Core` (`formal/lean/LeanSemanticPrimitives/Sim/Engine_Core.lean`),
+which a lockstep harness or a theorem uses to see any engine one step at a time:
+
+- `Engine.toEngineCore E` is `E` as a core engine. Its input is a tick (`(edges, inputs)`), its
+  output the outputs before the edge, and its stop a refusal's message. It has no counters, no
+  log line and no checkpoint bytes: a checkpoint is `Ckpt.save` of `view` (section 5). `reload`
+  and `peek?` stay this structure's own.
+- `engineReferenceOf ref` is the reference step as a core reference: it starts from the runtime
+  state given and never stops.
+- `Engine.SoundWith.toEngineCore`: a sound engine is a sound core engine. The run theorems of
+  section 3 are proved from the core's (`Sim.Engine_Core.trace_inv`).
+
+[`sim/formats/engine-interfaces.md`](../../../../sim/formats/engine-interfaces.md) compares the
+core, both Lean structures and the native simulator's `Native_state_image` and `Rt`, field by field.
+
 ### Other functions on engines
 
 - `Engine.ofStep name f` is the engine of a step `f` on runtime states
@@ -356,6 +375,14 @@ Whole runs of one engine (`Compiler/Engine.lean`):
 | `Engine.trace_sound` | `E.trace (E.load s) ticks = .ok (rs, qf)` gives every step's result (outputs and next state) as `refRun ref s ticks`'s, and `E.view qf` as its last state | `E.Sound ref` |
 | `Engine.runFinal_sound` | `E.runFinal (E.load s) ticks = .ok qf` gives `E.view qf` as `refRun ref s ticks`'s last state | `E.Sound ref` |
 | `Engine.Sound.of_ref_eq` | a proof against one reference holds against an equal one | `∀ e i s, ref e i s = ref' e i s` |
+| `Engine.SoundWith.toEngineCore`, `Engine.Sound.toEngineCore` (gate) | the engine as a core engine (`Engine.toEngineCore`) is sound against `engineReferenceOf ref` | `E.SoundWith ref Inv`, `E.Sound ref` |
+
+The three run theorems above come from the core's, stated once for every Lean engine
+(`Sim/Engine_Core.lean`, all gate, in `Sim/Audit.lean`): `Sim.Engine_Core.trace_inv` and
+`SoundWith.trace_load` (a completed run is the reference's run), `trace_halts` and `trace_exact`
+(with exact stops, `Halts_As`, which RTL engines do not have: they may refuse any step),
+`step_agree` (two engines with the contract and exact stops take the same step from states that view
+the same), `SoundWith.agree` and `trace_agree_exact` (two engines run alike from one start).
 
 The engines (`Compiler/Engine.lean`, `Compiler/VcEngine.lean`, `Compiler/Moore.lean`):
 

@@ -31,9 +31,12 @@ The code:
 | file | what |
 |---|---|
 | `pass/ISA/Shared/LIFT/Engine.lean` | the interface, ISA-independent: `Stop`, `IsaRef`, `IsaEngine`, the contract `IsaEngine.SoundWith`, `runByStep`, `IsaEngine.ofStep`, `logRun`, `select` |
+| `pass/ISA/Shared/LIFT/Engine_Core_Instance.lean` | an engine as a core engine (`IsaEngine.toEngineCore`), its contract as the core's |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine.lean` | route 1's reference `archRef`, the engines `fastEngine`, `archEngine` and `generatedEngine`, the selector `selectEngine` |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineSound.lean` | each engine's contract, and the selector's |
-| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineLockstep.lean` | the lockstep harness over any two engines, and the output lines |
+| `formal/lean/LeanSemanticPrimitives/Sim/Engine_Core.lean` | the core engine structure every Lean engine maps into (`Sim.Engine_Core`), its contract and what follows, stated once |
+| `formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean` | the one lockstep harness over core engines (`Sim.lockstepLoop`, `Sim.lockstepCompare`) |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineLockstep.lean` | route 1's instance of the lockstep harness, over any two engines, and the output lines |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Sail_Bridge/FastSail.lean` | every engine with the contract equals Sail's model on ClassI (lake) |
 
 Lean names below are written as they read with `open LIFT LIFTRVSail`.
@@ -100,6 +103,24 @@ The fields:
    `EngineLockstep.loadIO` and `lift_run`'s `loadIO` are not inlined for this reason.
 4. The fast path of a driver is one call: `run s n` with the whole budget. The engine's own loop
    runs inside it. `lift_run` does this.
+
+### The core engine
+
+`IsaEngine` does not change. The RTL routes have their own interface (`Compiler.Engine σ`,
+[`pass/lean/tools/formats/engine.md`](../../lean/tools/formats/engine.md)). Both map into one core
+structure, `Sim.Engine_Core` (`formal/lean/LeanSemanticPrimitives/Sim/Engine_Core.lean`), which a
+lockstep harness or a theorem uses to see any engine one step at a time:
+
+- `IsaEngine.toEngineCore E` (`LIFT/Engine_Core_Instance.lean`, apart from `Engine.lean` so that
+  `lift_run` does not import the core) is `E` as a core engine. Its start is `(img, tohost)`. Its step takes
+  no input and gives no output: it is `run s 1`, which either took the step (`fuel`: the budget of
+  one is spent) or stopped (`done`, `unsupported`). Its counting step is `runStats s 1`, its log
+  line `commitLine`, its checkpoints `save?` and `restore?`.
+- `IsaRef.toEngineReference R` is the reference as a core reference: one step of `R.runN`.
+- `run s n`, the whole budget in one call, stays `IsaEngine`'s: the core has no run with a budget.
+
+[`sim/formats/engine-interfaces.md`](../../../sim/formats/engine-interfaces.md) compares the core,
+both Lean structures and the native simulator's `Native_state_image` and `Rt`, field by field.
 
 ## 2. How to choose an engine
 
@@ -284,6 +305,14 @@ ISA-independent (`LIFT/Engine.lean`, gate in `LIFT/Audit.lean`):
 | `IsaEngine.SoundWith.run_load` | from a loaded state with `Inv`, a run is the reference's loop from its start | the contract |
 | `IsaEngine.SoundWith.agree` | two engines with the contract, loaded from the same image, end `n` steps in the same reference state, stop reason and steps left | the contracts; each loaded state has its `Inv` |
 | `select_mem` | `select` returns an engine of the list, with the name asked for | nothing |
+| `IsaEngine.SoundWith.toEngineCore` | the engine as a core engine has the core's contract (`Sim.Engine_Core.SoundWith`) against `R.toEngineReference` | the contract |
+| `IsaEngine.SoundWith.halts_as` | the engine as a core engine stops exactly where and why the reference does (`Sim.Engine_Core.Halts_As`) | the contract |
+
+What follows from the core's contract is stated once for every Lean engine, RTL or ISA
+(`Sim/Engine_Core.lean`, gate in `Sim/Audit.lean`): a run is the reference's run (`trace_inv`,
+`SoundWith.trace_load`, `trace_halts`, `trace_exact`), and two engines with the contract and exact
+stops take the same step from states that view the same (`step_agree`: what the lockstep harness
+checks) and run alike from one start (`SoundWith.agree`, `trace_agree_exact`).
 
 RISC-V route 1 (`LIFTRVSail/EngineSound.lean`, gate in `LIFTRVSail/Audit.lean`):
 
@@ -391,7 +420,10 @@ the file's `putStrLn`; a test passes a buffer.
 ### The lockstep harness (RISC-V route 1)
 
 `EngineLockstep.runImage E₁ E₂ name img tohost max` runs two engines side by side, one step each at
-a time, and compares their views after every step.
+a time, and compares their views after every step. It is route 1's instance of LiveHD's one lockstep
+harness (`Sim.lockstepLoop`, `formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean`) on the
+two engines as core engines (`IsaEngine.toEngineCore`): the harness steps both and hands the results
+to route 1's checker (`EngineLockstep.lockstepChecker`), which compares them and reports.
 
 - `E₁` is the engine under test. At the end its memory is read at the image's bytes and the first
   64 KiB of RAM: cheap for `fast`, slower for `arch`.
@@ -421,9 +453,14 @@ Drivers:
     only whole runs reach its hits. For `block`, a run of one step has a budget of 0, so step by step
     it is `cached`'s step; only whole runs reach its blocks.
 - The Sail oracle's lockstep, `lift_lockstep` (`Sail_Oracle/Lockstep.lean`, lake only), compares `Arch_Model`
-  with Sail's model. It is separate code, because the Sail model is built by lake only and cannot be
-  an engine of `.build-proj.sh`'s build. It prints its lines with the harness's line functions, so
-  its output has the same format.
+  with Sail's model. It is another instance of the same harness (`Sim.lockstepLoop`), on Sail's model
+  and `Arch_Model` as core engines of its own (`sailLockstepEngine`, `archLockstepEngine`: one
+  `try_step` each, as the oracle's loop runs them; the Sail model is built by lake only, so it is not
+  an `IsaEngine` of `.build-proj.sh`'s build), with its own checker (the waiting flags, the oracle's
+  clock, the Sail registers). It prints its lines with the harness's line functions, so its output
+  has the same format.
+- `cert_run lockstep:<route>`, on the RTL side, is a third instance: its run steps the design itself
+  (a closed loop with a host), and `Sim.lockstepCompare` compares that step with the second route's.
 
 ## 5. The output formats
 

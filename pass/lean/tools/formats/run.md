@@ -92,7 +92,10 @@ cert_run <cert> [bind:<file>] [stim:<file>] [edges:all|edges:third|edges:file:<p
 - `max:` bounds the run (default 1,000,000 cycles). `stop:<output>=<value>` stops when the
   output has the value, sampled before the edge, like a bind `stop-output`.
 - `lockstep:<route>` runs a second route on the same ticks and stops with `lockstep` at the
-  first cycle whose outputs differ.
+  first cycle whose outputs differ (or that the second route refuses). It is an instance of the
+  one lockstep harness of LiveHD's Lean engines (`Sim.lockstepCompare`,
+  `formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean`): the run's applied step against
+  the second route's step on the same tick.
 - `vcd:<file>` writes a VCD in `lhd sim`'s layout
   ([`sim/formats/vcd.md`](../../../../sim/formats/vcd.md)): the clocks (`_io.json` `clocks`), the
   inputs that are not clocks, the outputs, and every flop `lhd sim` names (`_io.json` `sim`), by
