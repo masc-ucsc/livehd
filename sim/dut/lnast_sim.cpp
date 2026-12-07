@@ -349,8 +349,8 @@ Sim_emitted emit_sim(const Sim_request& request) {
     if (const auto tie = graph->get_input_node().attr(livehd::attrs::valid_port_inputs); tie.has() && !tie.get().empty()) {
       objects.valid_tie_inputs = absl::StrSplit(tie.get(), '\n');
     }
-    // sim.warn_undefined is a run-time switch (drv.bin --set sim.warn_undefined=false), so the sites
-    // are always instrumented, as inou.cgen.sim does.
+    // sim.warn_undefined is a run-time switch (lhd_simrt --set sim.warn_undefined=false), so the sites
+    // are always instrumented; the runtime decides whether to report them (undefined_cb).
     objects.warn_undefined = true;
     const auto gen = generate_sim(*top, lnasts, objects);
     lap("kernels (lnast_llvm)");

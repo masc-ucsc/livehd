@@ -97,7 +97,7 @@ bool natural_less(const std::string& a, const std::string& b) {
   return a.size() - i < b.size() - j;
 }
 
-// ---- the state-word layout of one field (lnast_sim_rt.hpp's `put`, kept in step with it) --------------
+// ---- the state-word layout of one field (a memory's: Native_array_layout in core/sim_native_abi.hpp, as the kernels lay it out) ----
 using livehd::sim::Native_array_layout;
 
 void put(uint64_t* st, const Field& f, uint64_t e, const uint64_t* in) {
@@ -127,7 +127,7 @@ void put(uint64_t* st, const Field& f, uint64_t e, const uint64_t* in) {
   }
 }
 
-// Power-on, as lnast_sim_rt.hpp defines it: every word zero, a register with an initializer at that value,
+// Power-on, defined here (each field's `fill` in <stem>.dut.json; sim/formats/dut.md): every word zero, a register with an initializer at that value,
 // unknown state drawn from the seed and the field NAME (never the layout order).
 void power_on(uint64_t* st, const Dut& d, bool zero_uninitialized, bool unknown_zero, uint64_t seed) {
   std::memset(st, 0, (d.words + 1) * sizeof(uint64_t));

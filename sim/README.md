@@ -25,6 +25,8 @@ The native state ABI and array layout live in `//core:sim_native_abi`.
 The shared kernel emitter also supports the standalone
 `lhd pass lnast-llvm` command.
 
+[`sim/formats`](formats/README.md) lists every simulation file format, native and Lean.
+
 ## Integer widths
 
 Testbench integer ranges are inferred or bounded at compile time. Integer

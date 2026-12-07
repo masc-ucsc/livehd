@@ -1,0 +1,195 @@
+# `<stem>.dut.json`: the DUT descriptor
+
+`lhd sim` prepares each design under test (DUT) once: native kernel objects, and this file to
+describe them. The file names the objects and the order to call their kernels in. It lists every
+input, output, register and memory, and where each one lives in the DUT's state words. The
+testbench emitter, the runtime and the checkpoint importer all take the layout from it.
+
+The file is `<stem>.dut.json` in the simulator directory (`<workdir>/sim/`), beside the objects it
+names. `drv.tb.json` ([tb.md](tb.md)) lists the stems its tests use.
+
+This page is written from the code. When the two disagree, the code is right: fix this page.
+
+## Code
+
+| Role | Code |
+| --- | --- |
+| In memory | `sim::Dut` and `sim::Dut_field` in [`sim/dut/descriptor.hpp`](../dut/descriptor.hpp). |
+| Writer | `write_dut`, with `emit_field` for each field, in [`sim/dut/descriptor.cpp`](../dut/descriptor.cpp). `emit_sim` in [`sim/dut/lnast_sim.cpp`](../dut/lnast_sim.cpp) fills a `Dut` from the kernel emitter's result (`lnast_llvm::Result`) and calls it. |
+| Reader | `read_dut`, with `decode` and `read_field`, in the same file. Callers: `lhd_simrt`'s `main` ([`sim/runtime/lhd_sim_llvm_rt.cpp`](../runtime/lhd_sim_llvm_rt.cpp)) and `compile_cache_restore_sim_artifact` ([`lhd/lhd_compile_cache.cpp`](../../lhd/lhd_compile_cache.cpp)). |
+| Users of the layout | The testbench emitter: `Test` in [`sim/tb_llvm/elaborated.cpp`](../tb_llvm/elaborated.cpp) and `Module_gen::emit_dut` in [`sim/tb_llvm/sim_tb_module.cpp`](../tb_llvm/sim_tb_module.cpp). The runtime: `power_on`, `put`, `make_catalog`, `undefined_cb` and the VCD writer (`vcd_begin`, `vcd_sample`). |
+| Lean reader | `lhd_ckpt import-lhd` (`readSnapState` in [`pass/lean/tools/sim/lhd_ckpt.lean`](../../pass/lean/tools/sim/lhd_ckpt.lean)) reads `fields` (`name`, `kind`, `bits`, `word`, `entries`) to import a native checkpoint ([ckpt.md](ckpt.md)). |
+| Test | [`sim/dut/descriptor_test.cpp`](../dut/descriptor_test.cpp) |
+
+## Version
+
+`schema_version` is 1 and `kind` is `"sim_dut"`. `read_dut` refuses any other value of either, and
+a file whose `stem` is not the stem it was asked for. There is no older version to read.
+
+## Writing
+
+`write_dut` writes one compact JSON object and a newline, atomically
+(`file_utils::write_file_atomic`). A file that already holds the same bytes is left untouched. It
+refuses a stem that is not a plain file name (empty, `.`, `..`, or holding `/`, `\` or NUL).
+
+## Top-level keys
+
+In the order `write_dut` writes them.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `schema_version` | number | 1. |
+| `kind` | string | `"sim_dut"`. |
+| `stem` | string | The file's stem. |
+| `module` | string | The DUT's module. A testbench names a DUT by its module or its stem (`resolve_dut_module`). |
+| `words` | number | Size of the DUT's state, in 64-bit words. |
+| `gate_word` | number | First state word of the activity-gating dirty bits. |
+| `gate_bits` | number | Number of dirty bits. 0: the kernels are not gated. |
+| `edge` | strings | Edge kernels, in call order. |
+| `fall` | strings | Falling-edge kernels, in call order. Empty unless the design has negedge registers or latches open while the clock is high. |
+| `settle` | strings | Settle kernels, in call order. |
+| `edge_guards` | numbers | Token-region guards: four numbers per `edge` kernel (below). Written only when there are guards. |
+| `commit` | string | The rising-edge commit kernel. May be empty. |
+| `fall_commit` | string | The falling-edge commit kernel. May be empty. |
+| `clocks` | strings | Top inputs that are clocks. A clock has no state word. |
+| `sim_init` | string | The simulation-only `initial` program (`$display`, `$value$plusargs`, `$fatal`). The runtime interprets it at each instance's power-on (`run_sv_initial`). Written only when not empty. |
+| `objects` | strings | File names of the native objects, in the simulator directory. |
+| `fields` | objects | Every input, output, register and memory (below). |
+| `undefined_any_word` | number | A state word set non-zero whenever any `undefined` site fires. Written only when there are sites. |
+| `undefined` | objects | The sites that can compute an undefined value (below). |
+
+### The kernel schedule
+
+The kernels are functions `void k(uint64_t* state, void**)` over the DUT's state words. One clock
+period is (the `Result` comment in [`pass/lnast_llvm/lnast_llvm.hpp`](../../pass/lnast_llvm/lnast_llvm.hpp)):
+
+1. write the inputs;
+2. call every `edge` kernel in order (clock low: the next state, memory writes);
+3. call `commit` when it is not empty (the rising edge: registers take their next or reset value);
+4. call the `fall` kernels, then `fall_commit` (clock high, then the falling edge);
+5. call every `settle` kernel in order (clock low again: the outputs, on the new state).
+
+The settle kernels alone settle the outputs on the current state without an edge: at power-on and
+after a checkpoint is loaded.
+
+### Activity gating
+
+When `gate_bits` is not 0, kernel number `g`, counting through `edge`, then `fall`, then `settle`,
+owns bit `g` of the `gate_bits` dirty bits that start at state word `gate_word`. The caller runs a
+kernel only when its bit is set, and clears the bit before the call. The commit kernels always run.
+The kernels set bits themselves when they change what another kernel reads. The caller sets every
+bit after it wrote state on its own (power-on, a loaded checkpoint), and sets the bits of an
+input's `marks` whenever it stores a different value into that input.
+
+### `edge_guards`
+
+A flat array, four numbers per `edge` kernel, in order: `word shift width neg`. A kernel with
+`word` -1 is dispatched as usual. A kernel with `word` >= 0 is a token-region kernel: the caller runs
+it exactly when bits `[shift, shift + width)` of state word `word` are not all zero (all zero when
+`neg` is 1), read right before the call. Its dirty bit is ignored.
+
+## Fields
+
+Each entry of `fields`, keys in the order `emit_field` writes them.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | The field's name. Dots separate hierarchy levels (the VCD writer makes them nested scopes). |
+| `bits` | number | Width in bits. For a memory, the width of one entry. |
+| `word` | number | First state word. |
+| `kind` | number | 0 input, 1 output, 2 register, 3 memory. |
+| `sign` | bool | A signed carrier: a negative value is sign-extended to whole words. |
+| `entries` | number | A memory's depth. 0 for every other kind. |
+| `fill` | number | Power-on value of state without an initializer: 0 zero; 1 unknown, or zero with `sim.init_zero`; 2 unknown. |
+| `init` | strings or null | The initial value, as `"0x<hex>"` 64-bit words, low word first. A register has `ceil(bits / 64)` words, sign-extended when `sign`. A memory has that many words per entry, entry 0 first. `null` when there is no initializer. |
+| `image` | object or null | A memory preloaded from a file (`std.readmemh`, `std.readmemb`): `path`, and `radix` 16 or 2. The runtime reads the file at power-on, so a change to its contents needs no new setup. `null` otherwise. |
+| `marks` | numbers | Inputs only, with activity gating: the dirty bits to set when the input changes. Empty otherwise. |
+
+### Where a value lies
+
+- An input, output or register takes `ceil(bits / 64)` whole words from `word`, low word first.
+  With `sign`, a negative value fills the unused high bits of its last word with ones (`put`).
+- A memory follows `Native_array_layout(bits, entries)` in
+  [`core/sim_native_abi.hpp`](../../core/sim_native_abi.hpp), the rule the kernels use too:
+  - an entry's storage width is 8, 16 or 32 bits when `bits` fits, else whole 64-bit words;
+  - the memory is packed when the storage width is not `bits` and `entries <= 128 / bits`: then
+    entries lie `bits` apart; otherwise they lie one storage width apart;
+  - entry `e` starts `e` strides after the first bit of word `word`;
+  - the memory takes `ceil(entries * stride / 64)` words.
+- A width or depth of 0 counts as 1 in this rule.
+
+### Power-on
+
+`power_on` in [`sim/runtime/lhd_sim_llvm_rt.cpp`](../runtime/lhd_sim_llvm_rt.cpp) sets every word to
+zero, then:
+
+- a register with `init` takes it;
+- a memory with `image` is read from the file; a memory with `init` takes it;
+- any other register or memory with `fill` 0, or `fill` 1 under `sim.init_zero`, stays zero;
+- under `sim.unknown_zero`, a register whose name starts with `__unknown` stays zero;
+- the rest is drawn from the run's seed and the field's name, never from the layout order.
+
+## `undefined` sites
+
+Each statement that can compute a value the source leaves undefined (a division or remainder by
+zero, a memory access outside its array) owns one state word. The edge kernels set it non-zero when
+that happens. The words are consecutive, in the order of the array. `emit_sim` always asks for
+these sites; `sim.warn_undefined` is a run-time switch. After a step, `undefined_cb` clears each
+word that is set, and reports its site once, unless `sim.warn_undefined` is off.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `what` | string | What happened, for example `division by zero`. |
+| `where` | string | `file:line`, else `module.value`. |
+| `word` | number | The site's state word. |
+| `fatal` | bool | `true`: an invalid read, which fails the test. Written only when `true`. |
+
+## What `read_dut` checks
+
+An error names the file and the key: `<path>: invalid or missing '<key>' field`.
+
+- The file parses as one JSON object.
+- Identity: `stem` is the stem asked for, `kind` is `"sim_dut"`, `schema_version` is 1.
+- Required keys: `schema_version`, `kind`, `stem`, `module`, `words`, `objects` and `fields`; in
+  each field `name`, `bits`, `word` and `kind`; in an `image` its `path` and `radix`; in each
+  `undefined` site `what`, `where` and `word`. Any other key may be absent: it reads as 0, `false`,
+  empty or `null`.
+- `objects` are plain file names. No name in `edge`, `fall`, `settle`, `clocks` or `objects` is
+  empty.
+- The gate bits fit inside `words`.
+- `edge_guards` has four numbers per `edge` kernel. A guard's `word` is -1, or a state word with
+  `shift < 64` and `width <= 64 - shift`.
+- `undefined_any_word` is -1 or a state word. Each `undefined` site's `word` is a state word.
+- Each field: `bits` is between 1 and 2^32 - 64; `kind` is at most 3; `fill` is at most 2;
+  `entries` is not 0 exactly when the field is a memory; `word` is a state word and the field fits
+  inside `words`; `image` is on a memory only, with a non-empty path; `init` holds `0x` hex words,
+  and a memory's holds `entries` times `ceil(bits / 64)` of them; each mark is below `gate_bits`.
+
+## `kernel.json`: the standalone kernel layout
+
+`lhd pass lnast-llvm --top T lg:IN --emit-dir sim:OUT` runs the same kernel emitter outside
+`lhd sim`. It writes `OUT/kernel*.llvm.o` and `OUT/kernel.json`. `lnast_llvm_run OUT CYCLES` runs
+them with a closed-form stimulus and prints one `TRACE` line per cycle.
+
+- **Writer:** `Gen::run` in [`pass/lnast_llvm/lnast_llvm.cpp`](../../pass/lnast_llvm/lnast_llvm.cpp),
+  when `Sim_objects::json` is set. Only `lnast_llvm::generate` sets it; `lhd sim`'s `emit_sim` does
+  not. The command is `pass_command` in [`lhd/lhd_kernel_passes.cpp`](../../lhd/lhd_kernel_passes.cpp).
+- **Reader:** `lnast_llvm_run` (`main` and `parse_list` in
+  [`pass/lnast_llvm/lnast_llvm_run.cpp`](../../pass/lnast_llvm/lnast_llvm_run.cpp)). It is a string
+  scanner, not a JSON parser. The tests in `pass/lnast_llvm/tests/` run it.
+- **No schema version,** and no `kind`. It is written with stream output, and names are not
+  escaped.
+- **Keys:** `words`, `gate_word`, `gate_bits`, `commit`, `edge`, `fall`, `fall_commit`, `settle`,
+  `edge_guards` (only when there are guards), `objects`, then `inputs`, `outputs` and `regs`. They
+  mean what the same keys mean in `dut.json`, except that `objects` are the paths as written, not
+  bare file names.
+- **A field** is `name`, `bits`, `sign` (0 or 1) and `word`. It also has `marks`, a string of
+  space-separated bit numbers, when it has marks; and, in `regs`, `init`, the low word of the
+  power-on value in decimal.
+- **What it lacks** next to `dut.json`: `clocks`, `sim_init`, `undefined_any_word`, `undefined`;
+  and per field `kind`, `entries`, `fill`, `image` and the whole initial value. A memory is listed
+  in `regs`, with `bits` its whole footprint and no depth (`Field` in `lnast_llvm.hpp`).
+
+Phase 2 of the `sim/` reorganization plans to replace it: the standalone command would write
+`dut.json` through `write_dut`, and `lnast_llvm_run`'s scanner would be retired (or `kernel.json`
+kept and marked deprecated, if a tool still needs it).

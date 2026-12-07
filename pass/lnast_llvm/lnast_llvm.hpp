@@ -25,8 +25,8 @@ struct Field {
   // `entry_bits` bits each, stored in the natural layout (Cgen_llvm::array_state_words); `bits` is
   // then the whole footprint.
   bool has_init = false;
-  // Power-on value of state without an initializer (lnast_sim_rt.hpp, `fill`): 0 zero, 1 unknown or
-  // zero under sim.init_zero, 2 unknown.
+  // Power-on value of state without an initializer (`fill` in <stem>.dut.json, applied by power_on in
+  // sim/runtime/lhd_sim_llvm_rt.cpp; sim/formats/dut.md): 0 zero, 1 unknown or zero under sim.init_zero, 2 unknown.
   uint8_t fill = 0;
   std::vector<uint64_t> init_words;
   // A memory preloaded from a file (`std.readmemh/b`): the runtime reads it at power-on (radix 16 or 2).

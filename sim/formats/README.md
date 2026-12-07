@@ -1,0 +1,89 @@
+# Simulation file formats
+
+Every file format LiveHD's simulators write or read, in one list. There are two families:
+
+- the native simulator behind `lhd sim` (the `sim/` packages and `pass/lnast_llvm`);
+- the Lean simulators (`pass/lean/tools`, `pass/ISA`).
+
+The native formats are documented in this folder, from the code. The Lean formats are documented
+beside their code, and the tables below link to them. Those docs stay where they are because tests
+read them: the quick tier's `engine_example` (`pass/lean/tools/tests/run_tier.sh`) diffs a listing
+in `pass/lean/tools/formats/engine.md`.
+
+Each row names the code that writes the file and the code that reads it. When a doc and the code
+disagree, the code is right: fix the doc.
+
+## Native simulator
+
+| File | What it holds | Written by | Read by | Version | Doc |
+| --- | --- | --- | --- | --- | --- |
+| `<stem>.dut.json` | One DUT: its objects, kernel schedule, ports, registers, memories and their state words | `write_dut` (`sim/dut/descriptor.cpp`), called by `emit_sim` (`sim/dut/lnast_sim.cpp`) | `read_dut` (`sim/dut/descriptor.cpp`), called by `lhd_simrt` and the compile cache; `lhd_ckpt import-lhd` | `schema_version` 1, `kind` `sim_dut` | [dut.md](dut.md) |
+| `kernel.json` | The same layout, for the standalone `lhd pass lnast-llvm` | `Gen::run` (`pass/lnast_llvm/lnast_llvm.cpp`), through `lnast_llvm::generate` | `lnast_llvm_run` (`pass/lnast_llvm/lnast_llvm_run.cpp`) | none | [dut.md](dut.md#kerneljson-the-standalone-kernel-layout) |
+| `drv.tb.json` | The testbench: its tests, their parameters, state and frame sizes, DUT instances, and the assert, print, string and unknown-literal tables | `emit_elaborated` (`sim/tb_llvm/elaborated.cpp`) | `lhd_simrt`; `sim::run` (`sim/driver/run.cpp`); `lhd_ckpt import-lhd` | `schema_version` 4 (`prp_tb::kNullableCheckpointSchema`), `kind` `sim_tb` | [tb.md](tb.md) |
+| `drv.tb.o`, `drv.tb.trace.o` | The testbench's native object, and the one a replay runs | `emit_elaborated`, through `emit_object` (`sim/tb_llvm/sim_tb_module.cpp`) | `lhd_simrt`, through OrcJIT | the `Rt` struct in `sim/runtime/tb_abi.hpp` | [tb.md](tb.md) |
+| DUT kernel objects (`*.llvm.o`) | Kernels `void k(uint64_t* state, void**)` over the DUT's state words | `pass/lnast_llvm` (`Cgen_llvm`), called by `emit_sim` | `lhd_simrt`, through OrcJIT; `lnast_llvm_run` (the standalone `kernel*.llvm.o`) | named by `<stem>.dut.json` | [dut.md](dut.md#the-kernel-schedule) |
+| `ckpt/<test>/c<cycle>/` | A checkpoint: `state.bin`, `frame.bin`, `meta.json`, `complete` | `checkpoint_cb`, `write_checkpoint_files` (`sim/runtime/lhd_sim_llvm_rt.cpp`) | `compatible_checkpoints`, `restore_checkpoint` (same file); `lhd_ckpt import-lhd` | none: matched by design identity and sizes | [ckpt.md](ckpt.md) |
+| `sim_tests.json` | Each test's result, from `--result-json` | `lhd_simrt`'s `main` | `sim::run` (`sim/driver/run.cpp`); `replay_run` (`--replay-results`) | none | not yet |
+| VCD | Waveforms from a replay: one scope per DUT instance, dotted field names as nested scopes, the clocks | `vcd_begin`, `vcd_sample` (`sim/runtime/lhd_sim_llvm_rt.cpp`) | waveform viewers | VCD | not yet (Phase 4) |
+| `TRACE` lines | `lnast_llvm_run`'s output: `TRACE <cycle> name=value ...`, one line per cycle | `lnast_llvm_run` (`main`) | `pass/lnast_llvm/tests/lnast_llvm_diff_test.sh` | none | the header comment of [`lnast_llvm_run.cpp`](../../pass/lnast_llvm/lnast_llvm_run.cpp) |
+
+The rule that places a memory's entries in state words is `Native_array_layout` in
+[`core/sim_native_abi.hpp`](../../core/sim_native_abi.hpp) ([dut.md](dut.md#where-a-value-lies)).
+The same header defines `Native_state_image`, an object's state descriptor with ABI number
+`native_state_abi` (1): `Cgen_llvm::encode_kernel` writes it and `Native_objects::instantiate`
+(`core/sim_native_rt.cpp`) reads it.
+
+Not listed: files private to one tool, such as the `*.llvm.k` reuse sidecars `emit_sim` keeps beside
+the objects and the kernel profile `eval_kernels.txt` (`read_kernel_profile` in
+`sim/tb_llvm/sim_tb_module.cpp`).
+
+## Lean simulators
+
+| File | What it holds | Written by | Read by | Version | Doc |
+| --- | --- | --- | --- | --- | --- |
+| `<top>.dcert` | A design certificate: the design the Lean simulators and proofs take | `Pass_lean::emit_for_graph` with `lean_export::render_dcert` (`pass/lean/Exporter/Frontend/pass_lean.cpp`), in `verified_compiler` mode | `CertIO.loadCert`, `CertIO.readCertChecked` (`formal/lean/LeanSemanticPrimitives/Compiler/CertIOCodec.lean`) | DCERT4. DCERT3 is refused (`dcert_upgrade` converts it); DCERT1 is refused | [engine.md, section 5](../../pass/lean/tools/formats/engine.md#certificates-dcert4-only) |
+| `<top>_io.json` | A certificate's ports, flops and memories by ordinal, with their names and widths | `lean_export::io_meta_json` (`pass/lean/Exporter/Frontend/design_io_meta.cpp`), in the same pass | `IoMeta.load` (`pass/lean/tools/HDLProof/Run/IoMeta.lean`) | `schema_version` 1 | the header comment of [`design_io_meta.hpp`](../../pass/lean/Exporter/Frontend/design_io_meta.hpp); [engine.md](../../pass/lean/tools/formats/engine.md) |
+| checkpoint | One design state at one cycle; every route writes the same bytes | `Ckpt.render` (`formal/lean/LeanSemanticPrimitives/Compiler/Ckpt.lean`), through the routes and `lhd_ckpt` | `Ckpt.parse`, `Ckpt.validate`, `Ckpt.restore` (same file) | `lhdcert-ckpt v1` | [ckpt.md](../../pass/lean/tools/formats/ckpt.md) |
+| bind file | How `cert_run` drives a design and serves its memory buses | by hand | `Bind.parse` (`pass/lean/tools/HDLProof/Run/Host.lean`); `Run/Loop.lean` runs it | `bind v1` | [bind.md](../../pass/lean/tools/formats/bind.md) |
+| stimulus, edge schedule | Input values per cycle; which clocks fire per cycle | by hand; `cert_run trace:<dir>` writes `inputs.stim` and `edges.edges` | `parseStim`, `parseEdges` (`pass/lean/tools/HDLProof/Run/Stim.lean`) | `stim v1`, `edges v1` | the module comment of [`Stim.lean`](../../pass/lean/tools/HDLProof/Run/Stim.lean); [run.md](../../pass/lean/tools/formats/run.md) |
+| `STEP` lines (`steps.trace`) | Each cycle's outputs, before the edge | `cert_trace`, `cert_run`, `traceMain` (`pass/lean/tools/HDLProof/Run/Trace.lean`) | compared line by line between routes | none | the module comment of [`Trace.lean`](../../pass/lean/tools/HDLProof/Run/Trace.lean); [run.md](../../pass/lean/tools/formats/run.md) |
+| `cert_run` output | The summary and `RESULT:` lines, and the `trace:<dir>` files | `cert_run` (`pass/lean/tools/sim/cert_run.lean`) | people and tests | none | [run.md](../../pass/lean/tools/formats/run.md) |
+| VCD | Every input and output by its `_io.json` name, in one `top` scope, at time `10 * cycle` | `Vcd.create`, `Vcd.sample` (`pass/lean/tools/HDLProof/Run/Vcd.lean`) | waveform viewers | VCD | the module comment of [`Vcd.lean`](../../pass/lean/tools/HDLProof/Run/Vcd.lean) |
+| LIFT run and lockstep lines | The line every ISA engine prints through `lift_run`, and the lockstep harness's lines | `lift_run` (`pass/ISA/RISCV/Sail_Refined_Simulator/sim/lift_run.lean`), the lockstep harness | people and tests | none | [isa_engine.md, section 5](../../pass/ISA/formats/isa_engine.md#5-the-output-formats) |
+| LIFT commit log | One line per retired instruction, in Spike's `--log-commits` syntax | `lift_run <elf> log:commits:<file>` (`Fast.commitLineOf`) | the route's `tests/commit_diff.py` and `tests/engine_riscv_tests.sh` | none | [commit_log.md](../../pass/ISA/RISCV/Sail_Refined_Simulator/formats/commit_log.md) |
+
+Two interfaces, not files, are documented beside them: the RTL engine `Engine σ`
+([engine.md](../../pass/lean/tools/formats/engine.md)) and LIFT's `IsaEngine`
+([isa_engine.md](../../pass/ISA/formats/isa_engine.md)). LIFT's checkpoint format, `lift-ckpt v1`,
+is planned for milestone M6 (isa_engine.md, section 6).
+
+[`refmap.md`](../../pass/lean/tools/formats/refmap.md), in the same folder as the Lean formats, is
+a proof format (`sym_refmap`'s refinement maps), not a simulation one.
+
+## Known duplication
+
+The same facts are written down more than once. Each item says where, and which phase of the
+`sim/` reorganization plans to address it.
+
+1. **Two copies of the state-layout rule.** `Native_array_layout` in `core/sim_native_abi.hpp` is
+   the rule; the kernels (`Cgen_llvm`), the runtime (`put`) and `read_dut` use it. `lhd_ckpt`
+   re-derives it to read native checkpoints: `storeBits` and the packed-stride test in
+   `readSnapState` (`pass/lean/tools/sim/lhd_ckpt.lean`). If the C++ rule changes, the importer
+   misreads without an error. Phase 2 plans that `write_dut` records each memory's storage width,
+   packed flag and entries and a layout version, and that `lhd_ckpt` reads them from `dut.json`.
+2. **Three descriptions of a compiled design's interface.** `<stem>.dut.json` (by state word),
+   `kernel.json` (by state word, written with stream output, no version) and `<top>_io.json` (by certificate
+   ordinal; `lean_export::io_meta_json`, `pass/lean/Exporter/Frontend/design_io_meta.cpp`). Native
+   and Lean checkpoints can only be matched by names and shapes, for flat designs (the Lean
+   [ckpt.md](../../pass/lean/tools/formats/ckpt.md#importing-an-lhd-sim-checkpoint)). Phase 2
+   plans to replace `kernel.json` with `dut.json`; Phase 3, to cross-reference `dut.json` and
+   `_io.json`.
+3. **Two VCD writers.** Native: `vcd_begin` and `vcd_sample` in
+   `sim/runtime/lhd_sim_llvm_rt.cpp` (a scope per instance, nested scopes, every field but memories
+   and `__unknown` ones). Lean: `pass/lean/tools/HDLProof/Run/Vcd.lean` (ports only, one `top`
+   scope). They agree on no layout. Phase 4 plans one documented layout, `sim/formats/vcd.md`, for both.
+4. **No shared stimulus or trace format.** The Lean tools read `stim v1` and `edges v1`
+   (`HDLProof/Run/Stim.lean`) and print `STEP` lines (`HDLProof/Run/Trace.lean`). The native
+   simulator takes its inputs from a compiled Pyrope testbench, and `lnast_llvm_run` from a
+   closed-form stimulus with `TRACE` lines. A native and a Lean run can only be compared through
+   checkpoints. Phase 4 plans one trace line format, and a `stim v1` bridge for `lhd sim`.

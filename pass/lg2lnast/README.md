@@ -111,12 +111,14 @@ registers with `attr_set` clock/reset, memories, `fcall` instances) to native st
 
 - `lhd pass lnast-llvm --top T lg:IN --emit-dir sim:OUT` writes the kernels and `kernel.json`;
   `lnast_llvm_run OUT CYCLES` drives them with a closed-form stimulus.
-- `lhd sim` with the developer switch `LHD_SIM_LNAST=1` (or `auto`: fall back to inou.cgen.sim when the
-  design is outside the subset) simulates a Pyrope testbench on them. `lnast_sim.cpp` writes one thin
-  class per DUT (`__in`/`__out` Slop ports, `step()`, power-on, checkpoint and probe hooks answered
-  from a field table by the design-independent `lnast_sim_rt.hpp`) plus the `<stem>.iface.json` the
-  driver generator reads, so `inou/prp/prp_sim` drives it exactly like a class inou.cgen.sim wrote.
-  No per-module C++ exists: the host compiler builds the driver and that one class.
+- `lhd sim` simulates a Pyrope testbench on them. It is the only flow: there is no `LHD_SIM_LNAST`
+  switch and no inou.cgen.sim fallback any more, and a design outside the subset is an error.
+  `sim/dut/lnast_sim.cpp` (`emit_sim`) lowers each DUT through this pass into kernel objects and
+  writes its `<stem>.dut.json` descriptor: the objects, the kernel schedule and every field's state
+  words. `sim/tb_llvm` compiles the testbench to a native object too, and `lhd_simrt`
+  (`sim/runtime`) loads both through OrcJIT; power-on and observation read the descriptor's field
+  table. No C++ is generated. See [the simulator architecture](../../sim/README.md) and
+  [the simulation formats](../../sim/formats/README.md).
 
 How a design becomes kernels (`lnast_llvm.cpp`):
 
@@ -155,8 +157,11 @@ How a design becomes kernels (`lnast_llvm.cpp`):
    one (every step has an edge and the testbench samples after it).
 
 Acceptance: `//pass/lnast_llvm:lnast_llvm_diff_test` drives the same closed-form stimulus into the
-kernels (`lnast_llvm_run`) and into the inou.cgen.sim llvm flow (a generated Pyrope testbench
-importing the lg) and compares the per-cycle `TRACE` lines byte for byte.
+kernels (`lnast_llvm_run`) and into `lhd sim` (the lg with a Pyrope testbench that `tests/gen_tb.py`
+generates from `kernel.json`, run with `sim.init_zero=true`), and compares the per-cycle `TRACE`
+lines byte for byte. The kernels are also run cut into small kernels (`LHD_SIM_LNAST_CHUNK=1`) and
+with activity gating (`LHD_SIM_LNAST_GATE=1`) against the same reference; with `LHD_EXTERNAL_SIM`,
+a few designs are also checked against Icarus Verilog.
 
 8. **Clock phases.** The root clock is a value on the tape (a constant in each view), so what reads
    it folds: three views make one period -- *rise* (clock low, ending in the rising edge: posedge
@@ -208,7 +213,9 @@ importing the lg) and compares the per-cycle `TRACE` lines byte for byte.
      of 1,500 stores and compares on boom that took as long to compile as forty other kernels.
    - A small design is a kernel or two that run every clock anyway, and cut small enough to skip
      anything it loses more at the cuts (picorv32 6.5M -> 2.3M cycles/s): it is not gated.
-   `LHD_SIM_LNAST_STATS=1` makes the simulator print how often each kernel ran.
+   To see how often each kernel ran: `lhd sim --set sim.eval_counts=true` writes each kernel's calls
+   (and cycle-counter ticks) per instance to `<workdir>/sim/eval_kernels.txt`, and
+   `lnast_llvm_run DIR CYCLES CALLS_FILE` writes the calls per kernel of a standalone run.
    - *Token regions* (3f-fluid TG, TG2; `--set sim.tune.region=off|on|auto`, default `auto` since 2026-11-29 (owner-approved; measured: no design regresses); the debug
      variable `LHD_SIM_LNAST_REGION=0|1|auto` overrides it; minimum size `LHD_SIM_LNAST_REGION_MIN`, 32 words
      gated and 64 not under `on`). A register that loads only under a runtime
@@ -275,9 +282,12 @@ importing the lg) and compares the per-cycle `TRACE` lines byte for byte.
    the block itself and the effect is noise in both directions (dino +6%, picorv32 -4%), so a view
    that stays one kernel keeps the recorded order. `LHD_SIM_LNAST_ORDER=rec|deep` forces either.
 
-Power-on follows inou.cgen.sim: a register with an initializer takes it; with neither an
-initializer nor a reset it is unknown, or zero under `sim.init_zero`; with a reset alone it is
-unknown under both. A memory with neither is zero under both (what a 2-state simulator reads back).
+Power-on is `power_on` in `sim/runtime/lhd_sim_llvm_rt.cpp`, from each field's `fill` in the DUT
+descriptor, which `Gen::run` sets ([`sim/formats/dut.md`](../../sim/formats/dut.md#power-on)): a
+register with an initializer takes it; with neither an initializer nor a reset it is unknown, or
+zero under `sim.init_zero` (`fill` 1); with a reset alone it is unknown under both (`fill` 2). A
+memory with neither is zero under both (`fill` 0: what a 2-state simulator reads back); a memory
+with a reset alone is unknown (`fill` 2).
 Unknown bits are drawn from the seed and the register's *name*, never from its position: an edit
 elsewhere, or another order of the same design, does not change a register's power-on value.
 
@@ -358,12 +368,30 @@ byte load and store where the unrolled code is a few moves) and reading the 256-
 right after it was written a byte at a time. Code size is the same either way here (23 kB vs
 24 kB): the loop bodies are small.
 
-Not covered yet (the run is declined, or falls back under `auto`): several root clocks, a register
-on an inverted clock gate or on a clock that is not a gate of the root clock (or a `latch & clock` AND
-whose latch can be open while the clock is high), negedge memories, `fcall` under a condition,
-probe/query/observation runs, testbench access
-below the DUT's top level, and the random power-on fill of inou.cgen.sim for an unknown (`?`)
-initializer (read as 0 here, i.e. `sim.unknown_zero=true`).
+Not covered yet. The run is declined with an error that names the construct:
+- a register on a clock that is not a gate of the root clock: "`<what>` is clocked by a signal that
+  is neither the clock nor a clock gate of it" (`Gen::clock_enables`);
+- a `latch & clock` AND whose latch can be open while the clock is high: "a clock ANDed with latch
+  '`<name>`' that is not closed while that clock is high (not a clean clock gate)"
+  (`Gen::check_and_gates`);
+- an `fcall` under a condition: "module instance under a condition" (`Gen::exec_stmt`);
+- a testbench that drives a clock port of a DUT with several clocks: "independent clock waveforms
+  are unsupported for ..." (`Test::configure_clocks` in `sim/tb_llvm/elaborated.cpp`);
+- testbench access below the DUT's top level to a memory: "unknown scalar field '`<field>`' on DUT
+  '`<module>`'" (`Test::port`). A testbench drives input ports only: "cannot drive
+  '`<instance>.<path>`': not an input port".
+
+Covered now:
+- several root clock ports: they are one root clock that `lhd sim` steps together, and `Gen::run`
+  warns `shared-tick-clock` ("tick drives these root clock ports together: ...");
+- a register on an inverted (`clk | !latch`) clock gate: `Gen::exec_clock_gate` builds the gate and
+  `Gen::clock_enables` follows it;
+- negedge memories: their writes run in the `fall` view (`Gen::run`);
+- observation runs (VCD, `--probe`, `--break-when`, state queries): `run_replay` in
+  `sim/runtime/lhd_sim_llvm_rt.cpp` replays the test with `drv.tb.trace.o` between checkpoints;
+- a testbench reading a register below the DUT's top level, by its dotted path (`Test::port`);
+- an unknown (`?`) literal in the design: a `__unknown<N>` state element with `fill` 2 (`Gen::run`),
+  drawn once per run from the seed by `power_on`; 0 with `sim.unknown_zero=true`.
 
 ## Compact loops: a `for`, never a call
 
