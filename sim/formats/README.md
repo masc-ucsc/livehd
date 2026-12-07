@@ -66,13 +66,14 @@ a proof format (`sym_refmap`'s refinement maps), not a simulation one.
 The same facts are written down more than once. Each item says where, and which phase of the
 `sim/` reorganization plans to address it.
 
-1. **Two copies of the state-layout rule.** `Native_array_layout` in `core/sim_native_abi.hpp` is
-   the rule; the kernels (`Cgen_llvm`), the runtime (`put`) and `read_dut` use it. `lhd_ckpt`
-   re-derives it to read native checkpoints: `storeBits` and the packed-stride test in
-   `readSnapState` (`pass/lean/tools/sim/lhd_ckpt.lean`). If the C++ rule changes, the importer
-   misreads without an error. Since Phase 2, `write_dut` records each memory's storage width,
-   packed flag, stride and words and the layout version in `dut.json`; Phase 2 plans that
-   `lhd_ckpt` reads them from there.
+1. **Two copies of the state-layout rule (one since Phase 2).** `Native_array_layout` in
+   `core/sim_native_abi.hpp` is the rule, version `native_layout_version`; the kernels
+   (`Cgen_llvm`), the runtime (`put`) and `write_dut` use it, and `read_dut` checks a descriptor
+   against it. `lhd_ckpt` used to re-derive it (`storeBits` and a packed-stride test in
+   `readSnapState`, `pass/lean/tools/sim/lhd_ckpt.lean`), so a change to the C++ rule would have
+   made the importer misread without an error. Since Phase 2, `write_dut` records each memory's
+   storage width, packed flag, stride and words, and the layout version, in `dut.json`;
+   `lhd_ckpt import-lhd` takes the stride from there and refuses a layout version it does not know.
 2. **Two descriptions of a compiled design's interface.** `<stem>.dut.json` (by state word) and
    `<top>_io.json` (by certificate ordinal; `lean_export::io_meta_json`,
    `pass/lean/Exporter/Frontend/design_io_meta.cpp`). Native and Lean checkpoints can only be

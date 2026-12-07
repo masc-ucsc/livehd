@@ -163,19 +163,26 @@ lhd_ckpt import-lhd <cert> <ckpt dir> <out.ckpt> [inst:<name>] [map:<file>] [fil
 
 It reads `lhd sim`'s checkpoint folder (the layout LiveHD has written since 2026-11-21):
 `<workdir>/ckpt/<test>/c<N>/` with `state.bin` (the DUT state, 64-bit little-endian words),
-`frame.bin` (the testbench's; not read) and `meta.json` (`cycle`, `words`). Where each value lies
-comes from `<workdir>/sim/drv.tb.json` (each test's instances: `var`, `stem`, and `base`, the
-instance's first word) and `<workdir>/sim/<stem>.dut.json` (each field's `name`, `kind` (2 a flop,
-3 a memory), `bits`, `word` and `entries`). A value is `bits` bits from bit `(base + word) * 64`,
-low bits first. Memory entry `e` lies `e * stride` bits further: the stride is the entry's storage
-width (8, 16, 32 bits or whole words), or `bits` for a memory of at most 128 bits whose width is
-not a storage width (packed). `sim:<dir>` names the `sim` folder when the checkpoint was moved
-(the folder above the checkpoint must keep the test's name). The layout carries no version, so
-every key named here must be there, `words` matching `state.bin`'s size: a missing key is a layout
-this reader does not know, refused (exit 2) with the file and the key named and nothing written,
-never read as 0. The earlier layout (`ckp<N>/` with `regs.json` and one `.hex` file per memory),
-which `lhd sim` has not written since 2026-11-21, is refused the same way, with a message that
-names the current one.
+`frame.bin` (the testbench's; not read) and `meta.json` (`cycle`, `words`, `layout_version`).
+Where each value lies comes from `<workdir>/sim/drv.tb.json` (each test's instances: `var`, `stem`,
+and `base`, the instance's first word) and `<workdir>/sim/<stem>.dut.json` (its `layout_version`,
+and each field's `name`, `kind` (2 a flop, 3 a memory), `bits`, `word` and `entries`, and a
+memory's `stride_bits`; [LiveHD's dut.md](../../../../sim/formats/dut.md)). A value is `bits` bits
+from bit `(base + word) * 64`, low bits first. Memory entry `e` lies `e * stride_bits` bits
+further. The stride is lhd sim's own, written into the `.dut.json` by its state layout rule
+(`Native_array_layout`); `import-lhd` takes it from there and does not re-derive it. `sim:<dir>`
+names the `sim` folder when the checkpoint was moved (the folder above the checkpoint must keep the
+test's name).
+
+The layout has a version, `layout_version`, in `meta.json` and in each `.dut.json`. `import-lhd`
+reads layout 1 (`knownLayout`); any other is refused (exit 2) with the file and the version named
+(``<file>: `layout_version` 2: not a layout import-lhd knows (it reads 1)``) and nothing written. Every
+key named here must be there, `words` matching `state.bin`'s size: a missing key, `layout_version`
+included, is a layout this reader does not know, refused (exit 2) with the file and the key named
+and nothing written, never read as 0. So a checkpoint or `.dut.json` from an lhd that recorded no
+layout version is refused, not read as layout 1. The earlier layout (`ckp<N>/` with `regs.json`
+and one `.hex` file per memory), which `lhd sim` has not written since 2026-11-21, is refused the
+same way, with a message that names the current one.
 
 - Names come from the `_io.json` beside the certificate. Flop `n` is the key `<inst>.<n>`: the
   field `n` of instance `<inst>`. Memory `k` is the field `<inst>.<i>`, `i` being the sidecar's

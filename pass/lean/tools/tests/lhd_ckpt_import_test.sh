@@ -22,8 +22,9 @@ set -euo pipefail
 # Controls (12 x 8): a flipped register value resumes to a different state; a key no field has is
 # refused, and imported with `fill` (a note names it); a memory word changed in state.bin resumes
 # to a different state; a map file that names a missing memory is refused; a layout import-lhd
-# does not know is refused with nothing written (a meta.json without `words`, a .dut.json field
-# whose `bits` is renamed), while the unmodified copy imports; the earlier layout (`ckp<N>/` with
+# does not know is refused with nothing written (a meta.json without `words` or without
+# `layout_version`, a .dut.json field whose `bits` is renamed, a .dut.json with `layout_version` 2,
+# a memory without `stride_bits`), while the unmodified copy imports; the earlier layout (`ckp<N>/` with
 # regs.json, which lhd sim has not written since 2026-11-21) and a folder without state.bin are
 # refused with a message that names the current layout, and nothing is written.
 # emit-map and fill (RS-17): the map `emit-map` prints, given back as map:, reproduces the import;
@@ -52,14 +53,13 @@ man = json.load(open(f'{sim}/drv.tb.json'))
 t = next(t for t in man['tests'] if ''.join(c if c.isalnum() else '_' for c in t['name']) == test)
 raw = open(f'{ck}/state.bin', 'rb').read()
 whole = int.from_bytes(raw, 'little')
-store = lambda b: 8 if b <= 8 else 16 if b <= 16 else 32 if b <= 32 else (b + 63) // 64 * 64
 for i in t['instances']:
     for f in json.load(open(f"{sim}/{i['stem']}.dut.json"))['fields']:
         if f"{i['var']}.{f['name']}" != key:
             continue
         b, off = f['bits'], (i['base'] + f['word']) * 64
         if entry != '-':
-            off += int(entry) * (b if store(b) != b and b * f['entries'] <= 128 else store(b))
+            off += int(entry) * f['stride_bits']  # where lhd sim's .dut.json says entries lie
         whole = (whole & ~(((1 << b) - 1) << off)) | ((int(value) & ((1 << b) - 1)) << off)
         open(f'{ck}/state.bin', 'wb').write(whole.to_bytes(len(raw), 'little'))
         sys.exit(0)
@@ -217,7 +217,38 @@ EOF
 expect 2 "no \`bits\`: not a layout import-lhd knows" \
   ck import-lhd "$C" "$K/plain/top_run/c20" "$K/nobits.ckpt" sim:"$K/simbits"
 [[ ! -e "$K/nobits.ckpt" ]] || { echo "FAIL: import-lhd wrote $K/nobits.ckpt for a layout it refused"; exit 1; }
-echo "ok: a checkpoint layout import-lhd does not know is refused (meta.json without words, a field without bits)"
+# the layout's version (layout_version, in meta.json and each .dut.json) is one import-lhd knows,
+# and a memory's entries lie where its .dut.json's stride_bits says: a version it does not know,
+# or a missing version or stride, is refused the same way
+mkdir -p "$K/simlv"; cp "$SIM"/*.json "$K/simlv/"
+python3 - "$K/simlv" <<'EOF' || { echo "FAIL: the layout_version 2 control was not made"; exit 1; }
+import glob, json, sys
+for p in glob.glob(f'{sys.argv[1]}/*.dut.json'):
+    d = json.load(open(p)); d['layout_version'] = 2; json.dump(d, open(p, 'w'))
+EOF
+expect 2 "\`layout_version\` 2: not a layout import-lhd knows (it reads 1)" \
+  ck import-lhd "$C" "$K/plain/top_run/c20" "$K/lv2.ckpt" sim:"$K/simlv"
+[[ ! -e "$K/lv2.ckpt" ]] || { echo "FAIL: import-lhd wrote $K/lv2.ckpt for a layout version it does not know"; exit 1; }
+cpy nolv
+python3 - "$K/nolv/top_run/c20/meta.json" <<'EOF' || { echo "FAIL: the no-layout_version control was not made"; exit 1; }
+import json, sys
+m = json.load(open(sys.argv[1])); del m['layout_version']; json.dump(m, open(sys.argv[1], 'w'))
+EOF
+expect 2 "meta.json: no \`layout_version\`: not a layout import-lhd knows" \
+  ck import-lhd "$C" "$K/nolv/top_run/c20" "$K/nolv.ckpt" sim:"$SIM"
+[[ ! -e "$K/nolv.ckpt" ]] || { echo "FAIL: import-lhd wrote $K/nolv.ckpt for a meta.json without layout_version"; exit 1; }
+mkdir -p "$K/simstride"; cp "$SIM"/*.json "$K/simstride/"
+python3 - "$K/simstride" <<'EOF' || { echo "FAIL: the no-stride control was not made"; exit 1; }
+import glob, json, sys
+for p in glob.glob(f'{sys.argv[1]}/*.dut.json'):
+    d = json.load(open(p))
+    next(f for f in d['fields'] if f['kind'] == 3).pop('stride_bits')
+    json.dump(d, open(p, 'w'))
+EOF
+expect 2 "no \`stride_bits\`: not a layout import-lhd knows" \
+  ck import-lhd "$C" "$K/plain/top_run/c20" "$K/nostride.ckpt" sim:"$K/simstride"
+[[ ! -e "$K/nostride.ckpt" ]] || { echo "FAIL: import-lhd wrote $K/nostride.ckpt for a memory without stride_bits"; exit 1; }
+echo "ok: a checkpoint layout import-lhd does not know is refused (meta.json without words or layout_version, a field without bits, layout_version 2, a memory without stride_bits)"
 # the earlier layout (`ckp<N>/`: regs.json, one .hex per memory, meta.json with the cycle as a
 # string), which lhd sim has not written since 2026-11-21: refused (exit 2), naming the current
 # layout, with nothing written; so is a folder with neither state.bin nor regs.json
