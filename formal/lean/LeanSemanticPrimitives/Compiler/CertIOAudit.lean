@@ -5,8 +5,9 @@ The DCERT4 codec's theorems import Mathlib, so `.build-proj.sh` (Mathlib-free) d
 them; `lake build LeanSemanticPrimitives.Compiler.CertIOAudit` does (the full test tier runs it,
 `pass/lean/tools/tests/run_tier.sh full`). Their own modules only PRINT their axioms
 (`#print axioms`), which passes whatever it prints. Each line here is `#audit_axioms`
-(`Projection.AxiomGate`): it prints the same line and fails the build on any axiom outside
-`propext`, `Classical.choice`, `Quot.sound` (a `sorry`, a `native_decide`, a declared axiom).
+(`Projection.AxiomGate`): it prints a line of the same form (from its own walk of the
+declarations) and fails the build on any axiom outside `propext`, `Classical.choice`,
+`Quot.sound` (a `sorry`, a `native_decide`, a declared axiom).
 
 - `parseCert_renderCert` (`CertIORoundTrip`): the reader inverts the writer, for every
   certificate;

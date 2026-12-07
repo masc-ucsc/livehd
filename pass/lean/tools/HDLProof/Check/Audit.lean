@@ -3,9 +3,10 @@
 
   The same gate as `Projection/Audit.lean`: every theorem a checker's verdict
   rests on must use only `propext`, `Classical.choice` and `Quot.sound`.
-  `#audit_axioms` (`Projection.AxiomGate`) prints what `#print axioms` prints
-  and FAILS the build on anything else, so a `sorry` or a native axiom under
-  an audited theorem stops the build. This is the last tools module the build
+  `#audit_axioms` (`Projection.AxiomGate`) prints them in `#print axioms`'
+  format (from its own walk of the declarations) and FAILS the build on
+  anything else, so a `sorry` or a native axiom under an audited theorem stops
+  the build. This is the last tools module the build
   script compiles; a new checker adds its soundness theorems here. -/
 
 import LeanSemanticPrimitives.Projection.AxiomGate

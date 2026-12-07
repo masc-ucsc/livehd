@@ -3,9 +3,10 @@
 
 vc's engine is `interpretDesign`'s through a chain of theorems in two builds. The Mathlib-free
 links are gated here; their own modules only PRINT their axioms (`#print axioms`), or nothing.
-Each line is `#audit_axioms` (`Projection.AxiomGate`): it prints what `#print axioms` prints and
-fails the build on any axiom outside `propext`, `Classical.choice`, `Quot.sound` (a `sorry`, a
-`native_decide`, a declared axiom). `.build-proj.sh` builds it (a root).
+Each line is `#audit_axioms` (`Projection.AxiomGate`): it prints the axioms in `#print axioms`'
+format (from its own walk of the declarations) and fails the build on any axiom outside `propext`,
+`Classical.choice`, `Quot.sound` (a `sorry`, a `native_decide`, a declared axiom). `.build-proj.sh`
+builds it (a root).
 
 - `ResidualOpt.validate_sound`, `ResidualOpt.optimize_correct` (`ResidualOptSound`): a program
   the optimizer's certificate validates, and so the optimizer's program, denotes what the

@@ -4,8 +4,9 @@
 
 Every `@[csimp]` theorem of `Translation/LegacyFast` swaps a fast form into the compiled legacy
 model, so each must be a real proof. Each line here is `#audit_axioms` (`Projection.AxiomGate`):
-it prints what `#print axioms` prints and fails the build on any axiom outside `propext`,
-`Classical.choice`, `Quot.sound` (a `sorry`, a `native_decide`, a declared axiom). The last command
+it prints the axioms in `#print axioms`' format (from its own walk of the declarations) and fails
+the build on any axiom outside `propext`, `Classical.choice`, `Quot.sound` (a `sorry`, a
+`native_decide`, a declared axiom). The last command
 fails the build when LegacyFast declares a `@[csimp]` theorem that is not listed here, or when a
 name listed here is not one, so a new fast form cannot skip the gate. `.build-proj.sh` builds this
 module (Mathlib-free), and the quick tier runs `.build-proj.sh`.

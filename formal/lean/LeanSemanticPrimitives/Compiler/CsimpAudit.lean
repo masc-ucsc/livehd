@@ -6,8 +6,9 @@ A `@[csimp]` theorem `@f = @g` makes the compiler emit `g` wherever code compile
 `f`, so the compiled simulators run `g` on the strength of that theorem alone. If it rested on a
 `sorry` or a `native_decide`, they would run unproven code, and `.build-proj.sh` would not
 notice: a `sorry` there is a warning, not an error. Each line here is `#audit_axioms`
-(`Projection.AxiomGate`): it prints what `#print axioms` prints and fails the build on any axiom
-outside `propext`, `Classical.choice`, `Quot.sound`.
+(`Projection.AxiomGate`): it prints the axioms in `#print axioms`' format (from its own walk of
+the declarations) and fails the build on any axiom outside `propext`, `Classical.choice`,
+`Quot.sound`.
 
 The lines are every `@[csimp]` theorem of the library that no other module gates. The others are
 gated in `Translation/LegacyFastAudit` (the 27 of `Translation/LegacyFast`) and in

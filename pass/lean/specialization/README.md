@@ -116,7 +116,9 @@ $ROOT/nat/dcert2_memroute --fixture twomem 200000 5000 4    # also: full, mixed,
 `.build-proj.sh` fails if an audited theorem rests on any axiom other than `propext`,
 `Classical.choice` and `Quot.sound` (the gate is `#audit_axioms`, in
 `Projection/AxiomGate.lean`). The theorems are audited in `Projection/Audit.lean` and
-at the end of the module that proves them (`MemFused.lean`, `MemProjection.lean`).
+at the end of the module that proves them (`MemFused.lean`, `MemProjection.lean`). The gate
+walks every declaration a theorem reaches itself: Lean 4.36's `#print axioms` reads the axiom
+sets stored in imported oleans, which can miss an axiom (the module header says when).
 
 ## Run
 
@@ -317,7 +319,7 @@ One rule decides where a file goes:
 |---|---|
 | `fp_cov_dcert2_reuse_test.sh`: the runner's identity, reuse and attempt rules | `bash pass/lean/specialization/tests/fp_cov_dcert2_reuse_test.sh` |
 | `fp_replay_controls.py`: `fp_replay.py`'s admission rules | `python pass/lean/specialization/tests/fp_replay_controls.py` |
-| `axiom_gate_controls.sh`: the axiom gate refuses `sorry`, `native_decide` and an explicit axiom; `.build-proj.sh` fails a module with a `sorry` | `bash pass/lean/specialization/tests/axiom_gate_controls.sh` |
+| `axiom_gate_controls.sh`: the axiom gate refuses `sorry`, `native_decide` and an explicit axiom, also one that `#print axioms` misses behind an imported structure; `.build-proj.sh` fails a module with a `sorry` | `bash pass/lean/specialization/tests/axiom_gate_controls.sh` |
 | `check_overlay.sh`: the shared semantics have not drifted from their base | `bash pass/lean/specialization/tests/check_overlay.sh [--semantic]` |
 | `check_certio.sh`: the provenance of the DCERT1 codec (`Compiler/CertIOV1.lean`) | `bash pass/lean/specialization/tests/check_certio.sh` |
 | `fp_sext_controls.lean`, `fp_dcert1_admission_controls.lean` (fp history: no driver admits DCERT1) | from `formal/lean`: `LEAN_PATH=.olean-dev lean ../../pass/lean/specialization/tests/<file>` |

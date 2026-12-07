@@ -9,12 +9,13 @@
   rather than about one fixed graph.
 
   ENFORCED, not merely printed.  Each line is `#audit_axioms`
-  (`Projection.AxiomGate`), which prints exactly what `#print axioms` prints and
-  then FAILS the build on any axiom outside `propext`, `Classical.choice`,
-  `Quot.sound`.  This is the last module the build script compiles, so a
-  `sorry` or a native axiom anywhere under an audited theorem stops the build
-  instead of scrolling past in its output.  The gate's own negative controls
-  are `pass/lean/specialization/tests/axiom_gate_controls.lean`. -/
+  (`Projection.AxiomGate`), which prints the axioms in `#print axioms`' format
+  (from its own walk of the declarations) and then FAILS the build on any axiom
+  outside `propext`, `Classical.choice`, `Quot.sound`.  This is the last module
+  the build script compiles, so a `sorry` or a native axiom anywhere under an
+  audited theorem stops the build instead of scrolling past in its output.
+  The gate's own negative controls are
+  `pass/lean/specialization/tests/axiom_gate_controls.lean`. -/
 
 import LeanSemanticPrimitives.Projection.AxiomGate
 import LeanSemanticPrimitives.Projection.Encoding

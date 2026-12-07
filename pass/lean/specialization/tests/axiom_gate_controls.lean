@@ -9,10 +9,16 @@
     * no axioms / standard axioms             -> printed, accepted
     * `sorryAx`, a user axiom, a `_native` one -> printed AND an error
     * `#audit_axioms_native` admits the `_native` axiom and nothing else
+    * a user axiom reached only through an imported structure's constructor
+      (fixtures/axiom_gate_import/AxGateStruct.lean): `#print axioms` misses
+      it (Lean 4.36 reads the structure's incomplete stored axiom set), the
+      gate's own walk finds it -> printed AND an error
 
-  Run with `pass/lean/specialization/tests/axiom_gate_controls.sh`.
+  Run with `pass/lean/specialization/tests/axiom_gate_controls.sh`, which
+  compiles the fixture module first.
 -/
 import LeanSemanticPrimitives.Projection.AxiomGate
+import AxGateStruct
 
 namespace AxiomGateControls
 
@@ -29,6 +35,10 @@ theorem ctlUser : (3 : Nat) = 4 := ctlAx
 theorem ctlNative : (2 : Nat) + 2 = 4 := by native_decide
 
 theorem ctlNativeSorry : (5 : Nat) = 5 ∧ (2 : Nat) + 2 = 4 := ⟨sorry, ctlNative⟩
+
+/-- Mentions only the imported structure `Capsule`, whose constructor's field type uses
+`ctlImportAx`. -/
+theorem ctlImported (c : Capsule) : c = c := rfl
 
 end AxiomGateControls
 
@@ -70,3 +80,17 @@ info: 'AxiomGateControls.ctlNativeSorry' depends on axioms: [sorryAx, ctlNative.
 error: axiom gate: 'AxiomGateControls.ctlNativeSorry' depends on non-admitted axioms [sorryAx]
 -/
 #guard_msgs in #audit_axioms_native ctlNativeSorry
+
+/-! What the gate used to print (`collectAxioms`, as `#print axioms`): the imported structure's
+stored set is empty, so the axiom is missed. If a Lean release fixes the stored sets, this pin
+fails: then the fixture no longer exercises the gap and needs a new look. -/
+
+/-- info: 'AxiomGateControls.ctlImported' does not depend on any axioms -/
+#guard_msgs in #print axioms ctlImported
+
+/--
+info: 'AxiomGateControls.ctlImported' depends on axioms: [ctlImportAx]
+---
+error: axiom gate: 'AxiomGateControls.ctlImported' depends on non-admitted axioms [AxiomGateControls.ctlImportAx]
+-/
+#guard_msgs in #audit_axioms ctlImported
