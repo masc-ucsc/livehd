@@ -73,7 +73,9 @@ cert_run <cert> [bind:<file>] [stim:<file>] [edges:all|edges:third|edges:file:<p
 - `bind:` adds a host: reset, constants, buses, memory, console, exit, registers, stop
   conditions.
 - `stim:` gives inputs from a `stim v1` file (`cert_trace`'s format, absolute cycles). The bind
-  file's constants, reset and bus inputs override it.
+  file's constants, reset and bus inputs override it. `scripts/sim_compare.py stim` writes the
+  inputs an `lhd sim` test drove, from its VCD
+  ([`sim/formats/vcd.md`](../../../../sim/formats/vcd.md#the-inputs-of-a-native-vcd-as-a-stimulus)).
 - `edges:` says which clocks fire each cycle, as in `cert_trace`. The default fires every clock.
 - `init:reset` (the default) starts every flop at its reset value and every memory at its
   power-on image. `init:zero` starts everything at 0. `ckpt-in:` starts from a checkpoint and

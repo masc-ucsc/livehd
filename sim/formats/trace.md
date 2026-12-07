@@ -74,3 +74,31 @@ such is Moore: `Compiler/Moore`'s `isMoore`, which a `cert_run` with a bus repor
 and for any output when `in_{k+1} = in_k`. So `STEP k+1`
 compares with the native record of cycle k on those outputs only; for the others compare the
 VCDs, which `cert_run vcd:` samples after the edge.
+
+## Comparing a native and a Lean run
+
+[`pass/lean/tools/scripts/sim_compare.py`](../../pass/lean/tools/scripts/sim_compare.py) compares
+one design's runs under `lhd sim` and `cert_run`:
+
+```
+sim_compare.py stim <native.vcd> <top>_io.json > inputs.stim         the native run's inputs (vcd.md)
+cert_run <top>.dcert stim:inputs.stim max:<n> trace:<dir> vcd:<lean.vcd>
+sim_compare.py diff <native> <lean> [--io <top>_io.json] [--signals a,b,...]
+```
+
+- `<native>`: an `lhd sim` VCD, or `TRACE` lines (`lnast_llvm_run`'s output, or `lhd sim`'s with
+  a testbench's `puts:TRACE` lines). `<lean>`: a `cert_run` VCD, or `STEP` lines (`steps.trace`,
+  named through `--io`'s outputs).
+- Variables match by name: the VCDs name state by `lhd sim`'s names (the outer scope dropped), and
+  a port has one name in both flows. Values compare at their width (a negative `TRACE` value is
+  its two's complement).
+- After the edge against after the edge (a VCD or `TRACE` against a Lean VCD): cycle by cycle.
+  `STEP` against a native record: `STEP k+1` against native cycle k, on the outputs (above); when
+  that finds a difference, the tool says so, and with a native VCD it names the inputs that changed
+  between the two cycles.
+- Prints `same: <n> cycles (...), <m> variables: <names>` and the names on one side only, exit 0;
+  or the first difference, `DIFFER: cycle <k> <name>: native <v> lean <v>`, exit 1. Exit 2 on a
+  usage or format error, or when no cycle or no variable is common to both.
+
+`pass/lean/tools/tests/sim_compare_test.sh` (the Lean tools' quick tier) runs it on one design: a
+register, a memory, a sub-instance and an output that reads an input.

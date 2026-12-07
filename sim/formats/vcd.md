@@ -4,7 +4,7 @@ Both simulators write waveforms in one layout: `lhd sim`'s replay (`--set sim.vc
 `--vcd-from`, `--vcd-to`, `--vcd-on-fail`) and `cert_run vcd:<file>` (the Lean simulators). The
 layout is `lhd sim`'s; the Lean writer follows it. A native and a Lean VCD of one design, run on
 the same inputs, then hold the same variables under the same names and the same values at the same
-times, so they compare cycle by cycle.
+times, so they compare cycle by cycle (`pass/lean/tools/scripts/sim_compare.py diff`, [trace.md](trace.md#comparing-a-native-and-a-lean-run)).
 
 This page is written from the code. When the two disagree, the code is right: fix this page.
 
@@ -14,8 +14,8 @@ This page is written from the code. When the two disagree, the code is right: fi
 | --- | --- |
 | Native writer | `vcd_begin`, `vcd_sample` and `vcd_id` in [`sim/runtime/lhd_sim_llvm_rt.cpp`](../runtime/lhd_sim_llvm_rt.cpp); `trace_cb` calls `vcd_sample` after each step of a replay of `drv.tb.trace.o` ([tb.md](tb.md)); `Vcd_merge` joins the replay's intervals in cycle order. `run_replay` names the files. |
 | Lean writer | `Vcd.create`, `Vcd.sample` and `vcdId` in [`pass/lean/tools/HDLProof/Run/Vcd.lean`](../../pass/lean/tools/HDLProof/Run/Vcd.lean); `cert_run` ([`pass/lean/tools/sim/cert_run.lean`](../../pass/lean/tools/sim/cert_run.lean), `runWith` and `runLoop`) chooses the variables and samples them. |
-| Readers | Waveform viewers. |
-| Tests | `lhd/tests/lhd_sim_vcd_hier_test.sh`, `lhd_sim_llvm_tb_test.sh`, `lhd_sim_observe_test.sh`, `lhd_sim_clock_reset_test.sh` (native); `pass/lean/tools/tests/run_selftest.sh`, check `vcd` (Lean). |
+| Readers | Waveform viewers; [`pass/lean/tools/scripts/sim_compare.py`](../../pass/lean/tools/scripts/sim_compare.py): `diff` (a native against a Lean run) and `stim` (a native VCD's inputs as `stim v1`, below). |
+| Tests | `lhd/tests/lhd_sim_vcd_hier_test.sh`, `lhd_sim_llvm_tb_test.sh`, `lhd_sim_observe_test.sh`, `lhd_sim_clock_reset_test.sh` (native); `pass/lean/tools/tests/run_selftest.sh`, check `vcd` (Lean); `pass/lean/tools/tests/sim_compare_test.sh` (both, on one design). |
 
 ## Files
 
@@ -102,3 +102,22 @@ k is not written at `#10k`.
 
 This is not the instant of a `STEP` line, which is before the edge; [trace.md](trace.md) states
 the sampling points of every trace and how they relate.
+
+## The inputs of a native VCD as a stimulus
+
+A native VCD records each input of its instance at every cycle, by its `dut.json` name, which is
+the port's `_io.json` name too. `sim_compare.py stim <native.vcd> <top>_io.json` writes them as
+`stim v1` for `cert_run stim:<file>` ([run.md](../../pass/lean/tools/formats/run.md)), so a Lean
+run takes the inputs an `lhd sim` test drove:
+
+- `at <k> in <ordinal> <width> <value>` for each input that is not 0 in cycle k (an unlisted input
+  is 0), the line `cert_run trace:` writes in `inputs.stim`; the ordinal and the width are the
+  `_io.json` input's of the same name;
+- a clock is left out (the edge schedule drives clocks), and so is an input with `free_value` (not
+  a port);
+- an `_io.json` input the VCD does not have, or declares with another width, is refused (exit 2).
+
+`lhd sim` needs no option for it: the VCD is what it already writes (`--set sim.vcd=true`). One VCD
+holds one instance's inputs, so a test with several instances gives one stimulus per instance. A
+windowed VCD gives the inputs of its window, at their absolute cycles; a run on them starts at the
+window's first cycle (from a checkpoint of it, `lhd_ckpt import-lhd`).

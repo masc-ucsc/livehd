@@ -5,7 +5,9 @@ manifest beside it in the simulator directory (`<workdir>/sim/`). The manifest n
 function and parameters, its state and frame sizes, and the DUT instances it binds. It also holds
 the tables the runtime needs to report asserts, to print, to build strings and to draw unknown
 literals. With observation options the setup also writes `drv.tb.trace.o`, the object a replay
-runs.
+runs. A replay's VCD records the inputs a test drives at every cycle, which is how they reach a
+Lean run as `stim v1` ([vcd.md](vcd.md#the-inputs-of-a-native-vcd-as-a-stimulus)); the runtime has
+no option of its own for it.
 
 This page is written from the code. When the two disagree, the code is right: fix this page.
 

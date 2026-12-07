@@ -46,7 +46,7 @@ the objects and the kernel profile `eval_kernels.txt` (`read_kernel_profile` in
 | `<top>_io.json` | A certificate's ports, flops and memories by ordinal, with their names and widths, and each flop's and memory's `sim`: the name `lhd sim` gives it (its `<stem>.dut.json` field), computed by `lhd sim`'s own rules (`graph/sim_names.hpp`) | `lean_export::io_meta_json` (`pass/lean/Exporter/Frontend/design_io_meta.cpp`), in the same pass | `IoMeta.load` (`pass/lean/tools/HDLProof/Run/IoMeta.lean`); `lhd_ckpt import-lhd` | `schema_version` 2 (1 had no `sim`) | the header comment of [`design_io_meta.hpp`](../../pass/lean/Exporter/Frontend/design_io_meta.hpp); [engine.md](../../pass/lean/tools/formats/engine.md) |
 | checkpoint | One design state at one cycle; every route writes the same bytes | `Ckpt.render` (`formal/lean/LeanSemanticPrimitives/Compiler/Ckpt.lean`), through the routes and `lhd_ckpt` | `Ckpt.parse`, `Ckpt.validate`, `Ckpt.restore` (same file) | `lhdcert-ckpt v1` | [ckpt.md](../../pass/lean/tools/formats/ckpt.md) |
 | bind file | How `cert_run` drives a design and serves its memory buses | by hand | `Bind.parse` (`pass/lean/tools/HDLProof/Run/Host.lean`); `Run/Loop.lean` runs it | `bind v1` | [bind.md](../../pass/lean/tools/formats/bind.md) |
-| stimulus, edge schedule | Input values per cycle; which clocks fire per cycle | by hand; `cert_run trace:<dir>` writes `inputs.stim` and `edges.edges` | `parseStim`, `parseEdges` (`pass/lean/tools/HDLProof/Run/Stim.lean`) | `stim v1`, `edges v1` | the module comment of [`Stim.lean`](../../pass/lean/tools/HDLProof/Run/Stim.lean); [run.md](../../pass/lean/tools/formats/run.md) |
+| stimulus, edge schedule | Input values per cycle; which clocks fire per cycle | by hand; `cert_run trace:<dir>` writes `inputs.stim` and `edges.edges`; `sim_compare.py stim` writes an `lhd sim` VCD's inputs ([vcd.md](vcd.md#the-inputs-of-a-native-vcd-as-a-stimulus)) | `parseStim`, `parseEdges` (`pass/lean/tools/HDLProof/Run/Stim.lean`) | `stim v1`, `edges v1` | the module comment of [`Stim.lean`](../../pass/lean/tools/HDLProof/Run/Stim.lean); [run.md](../../pass/lean/tools/formats/run.md) |
 | `STEP` lines (`steps.trace`) | Each cycle's outputs, before the edge | `cert_trace`, `cert_run`, `traceMain` (`pass/lean/tools/HDLProof/Run/Trace.lean`) | compared line by line between routes | none | [trace.md](trace.md); the module comment of [`Trace.lean`](../../pass/lean/tools/HDLProof/Run/Trace.lean); [run.md](../../pass/lean/tools/formats/run.md) |
 | `cert_run` output | The summary and `RESULT:` lines, and the `trace:<dir>` files | `cert_run` (`pass/lean/tools/sim/cert_run.lean`) | people and tests | none | [run.md](../../pass/lean/tools/formats/run.md) |
 | VCD | `lhd sim`'s layout: the clocks, the inputs, the outputs and the flops by their `sim` name, in one `top` scope, after each edge | `Vcd.create`, `Vcd.sample` (`pass/lean/tools/HDLProof/Run/Vcd.lean`), sampled by `cert_run vcd:` | waveform viewers | VCD | [vcd.md](vcd.md); the module comment of [`Vcd.lean`](../../pass/lean/tools/HDLProof/Run/Vcd.lean) |
@@ -92,8 +92,12 @@ The same facts are written down more than once. Each item says where, and which 
    ports only, in one `top` scope, before the edge. Both now write [vcd.md](vcd.md)'s layout,
    `lhd sim`'s: the clocks, then the ports and the state by `lhd sim`'s names, sampled after the
    edge. The writers stay two (C++ and Lean); the layout is one.
-4. **No shared stimulus or trace format.** The Lean tools read `stim v1` and `edges v1`
-   (`HDLProof/Run/Stim.lean`) and print `STEP` lines (`HDLProof/Run/Trace.lean`). The native
-   simulator takes its inputs from a compiled Pyrope testbench, and `lnast_llvm_run` from a
-   closed-form stimulus with `TRACE` lines. A native and a Lean run can only be compared through
-   checkpoints. Phase 4 plans one trace line format, and a `stim v1` bridge for `lhd sim`.
+4. **Two stimuli and two trace formats (bridged since Phase 4).** The Lean tools read `stim v1`
+   and `edges v1` (`HDLProof/Run/Stim.lean`) and print `STEP` lines (`HDLProof/Run/Trace.lean`).
+   The native simulator takes its inputs from a compiled Pyrope testbench, and `lnast_llvm_run`
+   from a closed-form stimulus with `TRACE` lines. Each line format stays, since its own tests
+   compare it byte for byte; [trace.md](trace.md) states the instant each samples (`STEP` before
+   the edge; `TRACE` and both VCDs after it) and how the instants relate. An `lhd sim` VCD's inputs
+   become `stim v1` (`pass/lean/tools/scripts/sim_compare.py stim`, [vcd.md](vcd.md)), and
+   `sim_compare.py diff` compares a native and a Lean run cycle by cycle, not only through
+   checkpoints.

@@ -35,7 +35,10 @@
 #          fixtures, lgraph-sim's command line), the operator corpus on every engine against ref
 #          (opcorpus_test.sh, interpreted), sym_observe_test, LIFT's RTL theorem on a toy design
 #          (rtl_toy_test.sh: the refinement-map check on fixtures/rtl_toy, passing and failing, and
-#          LIFT.RTLToy.rtl_streams applied to the emitted verdicts), reach_selftest and judge_selftest.
+#          LIFT.RTLToy.rtl_streams applied to the emitted verdicts), reach_selftest, judge_selftest, and
+#          one design under lhd sim and cert_run from the same inputs, compared cycle by cycle
+#          (sim_compare_test.sh: scripts/sim_compare.py's stimulus bridge and comparison, and their
+#          controls).
 #   full   nightly (about 4 h): quick, then the sym, refmap, run, ckpt and lhd_ckpt_import
 #          self-tests, xpatch, the certificates lhd writes (lhd_dcert_test.sh: DCERT4, admitted,
 #          and byte for byte the Lean literal's, dcert_parity.py), the lake side (LgraphSim, and
@@ -283,9 +286,12 @@ run_test rtl_toy_test '^PASS rtl_toy_test' env OUT="$OUT/out_rtl_toy" bash "$SCR
 if [[ -x "$LHD" ]]; then
   run_test reach_selftest '^PASS reach_selftest' env LHD="$LHD" OUT="$OUT/out_reach" bash "$SCRIPT_DIR/reach_selftest.sh"
   run_test judge_selftest 'judge self-test: all passed' env LHD="$LHD" OUT="$OUT/out_judge" bash "$SCRIPT_DIR/judge_selftest.sh"
+  # lhd sim and cert_run on one design from the same inputs (sim/formats/vcd.md, trace.md)
+  run_test sim_compare_test '^PASS sim_compare_test' env LHD="$LHD" OUT="$OUT/out_sim_compare" bash "$SCRIPT_DIR/sim_compare_test.sh"
 else
   record reach_selftest SKIP 0 "no lhd at $LHD"
   record judge_selftest SKIP 0 "no lhd at $LHD"
+  record sim_compare_test SKIP 0 "no lhd at $LHD"
 fi
 
 # ---- full
