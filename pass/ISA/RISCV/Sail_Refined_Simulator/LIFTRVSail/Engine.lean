@@ -26,6 +26,12 @@ Route 1's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_
   drops the whole cache; HTIF's `done` is tested only after a slow step. Its load, view and commit
   line are `fast`'s; its counters are the steps on the fast path (`cache`) and on the slow path
   (`slow`).
+- `blockEngine` (milestone M5c) runs `Fast`'s state with `cache`'s decode cache and step, and basic
+  blocks over the cache (`Block/Step.lean`): runs of cached instructions with the guards, the
+  interrupt test, the fuel test and the counter updates done once per run of blocks (an interrupt
+  budget from `mtime` and `mtimecmp`), then one step of `cache`. Its load, view and commit line are
+  `fast`'s; its counters are the steps on the fast path, in blocks or by `cache`'s step (`block`), and on
+  the slow path (`slow`).
 
 The engines' commit lines are `Fast.commitLineOf` on the state before the step, so their logs are
 the same text for the same run.
@@ -40,6 +46,7 @@ import LIFT.Engine
 import LIFTRVSail.Fast.Log
 import LIFTRVSail.Gen.Step
 import LIFTRVSail.Cache.Step
+import LIFTRVSail.Block.Step
 
 namespace LIFTRVSail
 
@@ -124,6 +131,20 @@ def cacheEngine : Engine Fast.M where
   runStats m n :=
     match Cache.runStats m n with
     | (m', st, left, slow) => ((m', st, left), #[("cache", n - left - slow), ("slow", slow)])
+  view := Fast.view
+  commitLine := Fast.commitLine
+
+/-! ## `block`: basic blocks over `cache`'s decode cache (milestone M5c) -/
+
+/-- `block`: `Fast.load`, the run loop `Block.run` (runs of blocks over `cache`'s decode cache, then
+`cache`'s step), the counting loop `Block.runStats`, `Fast.view`, `Fast.commitLine`. -/
+def blockEngine : Engine Fast.M where
+  name := "block"
+  load := Fast.load
+  run m n := Block.run m n
+  runStats m n :=
+    match Block.runStats m n with
+    | (m', st, left, slow) => ((m', st, left), #[("block", n - left - slow), ("slow", slow)])
   view := Fast.view
   commitLine := Fast.commitLine
 

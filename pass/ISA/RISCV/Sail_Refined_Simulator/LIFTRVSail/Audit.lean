@@ -329,3 +329,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.cacheEngine_run_view
 #audit_axioms LIFTRVSail.cacheEngine_load_inv
 #audit_axioms LIFTRVSail.cacheEngine_ne_unsupported
+-- milestone M5c, the engine block (`Block/Step.lean`): a page's array is read within its bound; a run of
+-- blocks ends (its budget goes down at each instruction)
+#audit_axioms LIFTRVSail.Block.pageEnd_le
+#audit_axioms LIFTRVSail.Block.lt_of_lt_pageEnd
+#audit_axioms LIFTRVSail.Block.sub_one_lt
