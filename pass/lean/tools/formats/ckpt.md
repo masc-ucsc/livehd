@@ -184,25 +184,41 @@ layout version is refused, not read as layout 1. The earlier layout (`ckp<N>/` w
 and one `.hex` file per memory), which `lhd sim` has not written since 2026-11-21, is refused the
 same way, with a message that names the current one.
 
-- Names come from the `_io.json` beside the certificate. Flop `n` is the key `<inst>.<n>`: the
-  field `n` of instance `<inst>`. Memory `k` is the field `<inst>.<i>`, `i` being the sidecar's
-  `inst` for it (the cell's instance name), else its `name`. These are the names
-  `lhd sim --list-signals` prints.
+- Flops and memories are matched by identity. The `_io.json` beside the certificate
+  (`schema_version` 2) gives each flop and memory `sim`: the name `lhd sim` gives it, its
+  `.dut.json` field's `name`, computed by lhd sim's own naming rules (LiveHD's
+  `graph/sim_names.hpp`) on the graph the certificate was exported from. Flop `k` is the flop
+  field (kind 2) `<inst>.<sim>`, memory `k` the memory field (kind 3) `<inst>.<sim>`: the names
+  `lhd sim --list-signals` prints. The sidecar's `name` (and a memory's `inst`) are the
+  exporter's own and are not used: a register whose name starts with `_` is `flop_<id>` there, a
+  memory's `name` is a wire's.
+- Hierarchical designs: `lhd sim` names an instance's state `<instance>.<name>` (nested:
+  `<a>.<b>.<name>`), and pass.lean exports a flattened design (`--set compile.flatten=true`, or a
+  Yosys reader), whose splice names it the same way. So a design whose instances are named (every
+  instance Pyrope and SystemVerilog name) imports with no `map:` line. Below an instance with no
+  name (`lhd sim`: `__inst<n>`) or with `\` or a backquote in its name, `sim` is a name `lhd sim`
+  does not have: that element is refused by name, and `map:` names it.
+- A sidecar without `schema_version` 2 is refused (exit 2) with nothing written: schema 1 has no
+  `sim` (``<file>: `schema_version` 1 has no `sim` (...): export the certificate again``), as is an
+  entry without `sim`. A `null` `sim` (an element with no name, which `lhd sim` numbers by a
+  counter of its own, or a name two elements would share) gives no key: that flop or memory is
+  refused (``REFUSED: flop <k> (<name>): the sidecar gives no lhd sim name``) unless `map:` names
+  it.
 - `<inst>` is the testbench's instance name (`var`). It is found when the test has one instance
   unless `inst:` gives it.
 - `map:<file>` overrides names, one line each: `flop <ordinal> <key>` or `mem <ordinal> <key>`.
   `emit-map` prints the mapping used, in that format.
-- A flop or memory with no match is refused, by name. With `fill` it takes its power-on value,
-  and a note says so. Flop keys that no flop claims are listed in a note. A field whose width is
-  not the certificate's is refused.
+- A flop or memory with no key, or whose key the checkpoint does not have, is refused, by name.
+  With `fill` it takes its power-on value, and a note says so. Flop keys that no flop claims are
+  listed in a note. A field whose width is not the certificate's is refused.
 - A memory word at or past the memory's depth must be 0.
 - The result is validated like any other checkpoint before it is written.
 
-`lhd sim`'s design hash is not the certificate's, so the match is by names and shapes. This
-version handles a flat design: registers of sub-instances need `map:` lines.
-`tests/lhd_ckpt_import_test.sh` runs a design under `lhd sim`, imports every checkpoint, and
-checks that a Lean run from power-on reaches the first one and that a Lean run of 10 cycles from
-each reaches the next.
+`lhd sim`'s design hash is not the certificate's, so the match is by identity and shape.
+`tests/lhd_ckpt_import_test.sh` runs designs under `lhd sim` (five RAM shapes, and a hierarchical
+design with a sub-instance register and RAM and two instances of one module), imports every
+checkpoint, and checks that a Lean run from power-on reaches the first one and that a Lean run of
+10 cycles from each reaches the next.
 
 A state built outside `lhd sim` is written as an `lhdcert-ckpt v1` checkpoint directly: write the
 lines (the `design` line from `lhd_ckpt init` on the certificate), run `lhd_ckpt seal`, then

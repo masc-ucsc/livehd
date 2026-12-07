@@ -13,8 +13,9 @@ set -euo pipefail
 #   12 x 5    a small RAM lhd sim bit-packs (stride = width)
 #   12 x 72   two state words per entry
 # Checks, per shape:
-#   import     every checkpoint imports (names from the certificate's _io.json: flops by name, the
-#              memory by its cell's instance name) to a checkpoint that passes `lhd_ckpt check`
+#   import     every checkpoint imports (each flop and memory matched by identity: the `sim` the
+#              certificate's _io.json gives it, lhd sim's name for it) to a checkpoint that passes
+#              `lhd_ckpt check`
 #   power-on   cert_trace from power-on for 10 cycles on the testbench's inputs ends in the
 #              imported cycle-10 checkpoint
 #   resume     from each imported checkpoint N, cert_trace (ir and vc) runs 10 cycles and ends
@@ -30,6 +31,15 @@ set -euo pipefail
 # emit-map and fill (RS-17): the map `emit-map` prints, given back as map:, reproduces the import;
 # a map naming a missing memory is imported with `fill` (a note names it) and the memory is then
 # the power-on image, not the testbench's (it wrote word 3).
+# A hierarchical design (`hier`): a sub-instance `s` holding a register and a RAM, two instances
+# `a` and `b` of one module, and a top-level register `_cnt`, which the sidecar's own `name` calls
+# `flop_<id>` (so a match by `name` refuses it). lhd sim runs the hierarchy; the certificate is of
+# the flattened design (compile.flatten). With no map: line, checkpoints 10..40 import and pass
+# the same power-on and resume checks; emit-map prints t._cnt, t.s.acc, t.a.r, t.b.r and t.s.arr.
+# Its controls, on copies of the certificate and its sidecar: a schema 1 sidecar (no `sim`) is
+# refused with nothing written; a `null` sim is refused by ordinal, imported with a map: line,
+# and with `fill` (power-on value, so the state differs); `a.r` and `b.r` swapped in `sim` give a
+# different state, while every `name` and `inst` renamed gives the same one.
 #
 # Needs an lhd from 2026-11-21 or later (the state.bin layout). CK_NAT=<dir with native lhd_ckpt
 # and cert_trace> uses them; otherwise the drivers run interpreted against formal/lean/.olean-dev.
@@ -264,5 +274,113 @@ expect 2 "has no state.bin; import-lhd reads lhd sim's checkpoint folder, the cu
   ck import-lhd "$C" "$K/empty/top_run/c20" "$K/empty.ckpt"
 [[ ! -e "$K/empty.ckpt" ]] || { echo "FAIL: import-lhd wrote $K/empty.ckpt for a folder without state.bin"; exit 1; }
 echo "ok: the earlier layout (regs.json) and a folder without state.bin are refused, naming the current layout"
+
+# the hierarchical design: matched by `sim`, with no map: line
+HV="$OUT/hier"; mkdir -p "$HV"
+cat > "$HV/ck.prp" <<'EOF'
+/*
+:name: ck
+:type: simulation
+*/
+mod leaf(en:Bool, d:U8) -> (q:U8@[0]) {
+  reg r:U8 = 1
+  if en { wrap r += d }
+  q = r
+}
+mod sub(en:Bool, d:U8, wa:U4, wd:U8, we:Bool) -> (q:U8@[0], m:U8@[0]) {
+  reg acc:U8 = 5
+  if en { wrap acc += d }
+  q = acc
+  reg arr:[12]U8 = nil
+  if we { arr[wa] = wd }
+  m = arr[3]
+}
+mod top(en:Bool, din:U8, wa:U4, wd:U8, we:Bool) -> (o1:U8@[0], o2:U8@[0], o3:U8@[0], o4:U8@[0], o5:U8@[0]) {
+  reg _cnt:U8 = 0
+  wrap _cnt += 1
+  const s = sub(en=en, d=din, wa=wa, wd=wd, we=we)
+  const a = leaf(en=en, d=din)
+  const b = leaf(en=we, d=_cnt)
+  o1 = s.q
+  o2 = s.m
+  o3 = a.q
+  o4 = b.q
+  o5 = _cnt
+}
+test top.run {
+  mut t = top
+  tick 45 {
+    t.en = true; t.din = 3; t.wa = 3; t.wd = 3; t.we = true
+    step
+  }
+}
+EOF
+(cd "$HV" && "$LHD" compile ck.prp --top top --emit-dir lg:top_lg --workdir cw > compile.log 2>&1) \
+  || { tail -5 "$HV/compile.log"; echo "FAIL: compile (hier)"; exit 1; }
+(cd "$HV" && "$LHD" compile lg:top_lg --top top --workdir lw --emit-dir lean:top_lean \
+   --set formal.lean.mode=verified_compiler --set compile.flatten=true > lean.log 2>&1) \
+  || { grep -o '"message":"[^"]*' "$HV/lean.log" | head -3; echo "FAIL: certificate (hier)"; exit 1; }
+HC="$HV/top_lean/top.dcert"; HIO="$HV/top_lean/top_io.json"
+# the sidecar's `name` of the `_cnt` flop is not lhd sim's; its `sim` is
+python3 - "$HIO" <<'EOF' || { cat "$HIO"; echo "FAIL: the sidecar does not name _cnt as expected (hier)"; exit 1; }
+import json, sys
+f = [f for f in json.load(open(sys.argv[1]))['flops'] if f['sim'] == '_cnt']
+sys.exit(0 if len(f) == 1 and f[0]['name'] != '_cnt' else 1)
+EOF
+python3 "$OUT/stim.py" "$HIO" din=3 en=1 wa=3 wd=3 we=1 > "$HV/tb.stim"
+(cd "$HV" && "$LHD" sim ck.prp --workdir sim --set sim.checkpoint_every=10 --set sim.checkpoint_max=10 \
+   --set sim.checkpoint_min_secs=0 > sim.log 2>&1) \
+  || { tail -5 "$HV/sim.log"; echo "FAIL: lhd sim (hier)"; exit 1; }
+HS="$HV/sim/ckpt/top_run"; HI="$HV/imp"; mkdir -p "$HI"
+for n in 10 20 30 40; do
+  expect 0 "OK: imported cycle $n: 4 flops, 1 memories (instance \`t\`)" ck import-lhd "$HC" "$HS/c$n" "$HI/$n.ckpt"
+  expect 0 "OK: cycle $n" ck check "$HC" "$HI/$n.ckpt"
+done
+expect 0 "" ct "$HC" 10 "$HV/tb.stim" ckpt-out:"$HI/lean10.ckpt"
+expect 0 "SAME" ck diff "$HI/lean10.ckpt" "$HI/10.ckpt"
+for n in 10 20 30; do
+  for rt in ir vc; do
+    expect 0 "" ct "$HC" 10 "$HV/tb.stim" route:$rt ckpt-in:"$HI/$n.ckpt" ckpt-out:"$HI/r$n.$rt.ckpt"
+    expect 0 "SAME" ck diff "$HI/r$n.$rt.ckpt" "$HI/$((n + 10)).ckpt"
+  done
+done
+expect 0 "OK: imported cycle 20" ck import-lhd "$HC" "$HS/c20" "$HI/em.ckpt" emit-map
+keys=$(grep -E '^(flop|mem) ' "$LOG" | awk '{print $1 " " $3}' | sort | tr '\n' ' ')
+[[ "$keys" == "flop t._cnt flop t.a.r flop t.b.r flop t.s.acc mem t.s.arr " ]] \
+  || { cat "$LOG"; echo "FAIL: emit-map on the hierarchical design printed: $keys"; exit 1; }
+echo "ok: hier (a sub-instance register and RAM, two instances of one module, _cnt): checkpoints 10..40 imported with no map:, power-on and resume match"
+# its controls: a copy of the certificate beside an edited sidecar
+HK="$OUT/hier_ctl"
+sidecar() { # <case> <python on d, the sidecar's JSON>: sets HCC, the copy's certificate
+  mkdir -p "$HK/$1"; cp "$HC" "$HK/$1/top.dcert"; HCC="$HK/$1/top.dcert"
+  python3 -c "import json, sys
+d = json.load(open(sys.argv[1]))
+$2
+json.dump(d, open(sys.argv[2], 'w'))" "$HIO" "$HK/$1/top_io.json" || { echo "FAIL: the $1 sidecar was not made"; exit 1; }
+}
+sidecar s1 "d['schema_version'] = 1
+for e in d['flops'] + d['memories']: e.pop('sim')"
+expect 2 "\`schema_version\` 1 has no \`sim\`" ck import-lhd "$HCC" "$HS/c20" "$HK/s1.ckpt"
+[[ ! -e "$HK/s1.ckpt" ]] || { echo "FAIL: import-lhd wrote $HK/s1.ckpt for a schema 1 sidecar"; exit 1; }
+sidecar null "next(f for f in d['flops'] if f['sim'] == '_cnt')['sim'] = None"
+k=$(python3 -c "import json, sys; print(next(f['ordinal'] for f in json.load(open(sys.argv[1]))['flops'] if f['sim'] is None))" "$HK/null/top_io.json")
+expect 1 "REFUSED: flop $k (" ck import-lhd "$HCC" "$HS/c20" "$HK/null.ckpt"
+grep -qF "the sidecar gives no lhd sim name" "$LOG" || { cat "$LOG"; echo "FAIL: the null-sim refusal does not say why"; exit 1; }
+[[ ! -e "$HK/null.ckpt" ]] || { echo "FAIL: import-lhd wrote $HK/null.ckpt for a flop it refused"; exit 1; }
+printf 'flop %s t._cnt\n' "$k" > "$HK/null.map"
+expect 0 "OK: imported cycle 20" ck import-lhd "$HCC" "$HS/c20" "$HK/nullmap.ckpt" map:"$HK/null.map"
+expect 0 "SAME" ck diff "$HK/nullmap.ckpt" "$HI/20.ckpt"
+expect 0 "note: flop $k (" ck import-lhd "$HCC" "$HS/c20" "$HK/nullfill.ckpt" fill
+grep -qF "the sidecar gives no lhd sim name, took its power-on value" "$LOG" || { cat "$LOG"; echo "FAIL: the fill note does not say why"; exit 1; }
+expect 1 "DIFFER: flop" ck diff "$HK/nullfill.ckpt" "$HI/20.ckpt"
+sidecar swap "a = next(f for f in d['flops'] if f['sim'] == 'a.r'); b = next(f for f in d['flops'] if f['sim'] == 'b.r')
+a['sim'], b['sim'] = 'b.r', 'a.r'"
+expect 0 "OK: imported cycle 20" ck import-lhd "$HCC" "$HS/c20" "$HK/swap.ckpt"
+expect 1 "DIFFER: flop" ck diff "$HK/swap.ckpt" "$HI/20.ckpt"
+sidecar names "for i, e in enumerate(d['flops'] + d['memories']): e['name'] = f'x{i}'
+for m in d['memories']: m['inst'] = 'y'"
+expect 0 "OK: imported cycle 20" ck import-lhd "$HCC" "$HS/c20" "$HK/names.ckpt"
+expect 0 "SAME" ck diff "$HK/names.ckpt" "$HI/20.ckpt"
+echo "ok: hier controls: a schema 1 sidecar is refused; a null sim is refused, imported with map: and with fill; swapped sims differ, renamed names do not"
 
 echo "PASS lhd_ckpt_import_test: $N driver runs"

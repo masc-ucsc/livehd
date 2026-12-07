@@ -24,17 +24,21 @@ is lhd sim's, recorded in the `.dut.json` by its state layout rule (`Native_arra
 LiveHD's core/sim_native_abi.hpp); this reader does not re-derive it. `sim:<dir>` gives the
 `sim` folder when the checkpoint was moved. The earlier layout (`ckp<N>/` with `regs.json`), which
 `lhd sim` has not written since 2026-11-21, is refused (exit 2), naming the current one.
-Names come from the `_io.json` beside the certificate:
-- flop `n` is the key `<inst>.<n>`, the field `n` of instance `inst`; memory `m` is the field
-  `<inst>.<i>`, `i` being the sidecar's `inst` for it (the cell's instance name), else its `name`.
-  `inst` is the testbench's instance name (`var`), found when the checkpoint holds one instance
-  unless given.
+Flops and memories are matched by identity: the `_io.json` beside the certificate (schema 2) gives
+each one's `sim`, the name `lhd sim` gives it (its `.dut.json` field's `name`, computed by lhd sim's
+own rules, LiveHD's graph/sim_names.hpp), hierarchical designs included:
+- flop `k` is the flop field (kind 2) `<inst>.<sim>`, memory `k` the memory field (kind 3)
+  `<inst>.<sim>`: the keys `lhd sim --list-signals` prints. `inst` is the testbench's instance name
+  (`var`), found when the checkpoint holds one instance unless given.
+- A sidecar without `schema_version` 2 (schema 1 has no `sim`) is refused (exit 2), naming the file
+  and what is missing, with nothing written. A `null` `sim` (the exporter could not know lhd sim's
+  name: an element with no name, or a name two elements share) gives no key.
 - `map:<file>` overrides names, one line each: `flop <ordinal> <key>` or `mem <ordinal> <key>` (a
   key as `lhd sim --list-signals` names it, `<inst>.<field>`). `emit-map` prints the mapping used,
   in that format.
-- A flop or memory with no match is refused, naming it; `fill` takes its power-on value
-  instead and says so. Flop keys no flop claims are listed. A field whose width is not the
-  certificate's is refused.
+- A flop or memory with no key, or whose key the checkpoint does not have, is refused, naming it;
+  `fill` takes its power-on value instead and says so. Flop keys no flop claims are listed. A
+  field whose width is not the certificate's is refused.
 - A memory word past the memory's depth must be 0. The cycle is `meta.json`'s `cycle`.
 - The layout's version, `layout_version` in `meta.json` and in each `.dut.json`, must be one this
   reader knows (1, `knownLayout`); another is refused (exit 2), naming the file and the version.
@@ -81,10 +85,6 @@ structure Snap where
   bits   : Array (String × Nat)
   /-- the instances the checkpoint holds -/
   insts  : List String
-  /-- the key of a memory of instance `inst` with one of these names, when there is one -/
-  memKey : String → List String → Option String
-  /-- the key a memory with name `n` of instance `inst` would have (for the refusal) -/
-  memDefault : String → String → String
   /-- a memory's nonzero words (address, value) and its word width; `none` when there is no
   memory with that key -/
   memWords : String → Option (Except String (Array (Nat × Nat) × Nat))
@@ -201,9 +201,6 @@ def readSnapState (dir : System.FilePath) (simDir : Option String) : IO (Except 
         mems := mems.push (key, { fd with stride := stride }, base)
   return .ok {
     cycle, src := "state.bin", regs, bits, insts := vars
-    memKey := fun inst cands => cands.findSome? fun c =>
-      if mems.any (·.1 == s!"{inst}.{c}") then some s!"{inst}.{c}" else none
-    memDefault := fun inst c => s!"{inst}.{c}"
     memWords := fun key => (mems.find? (·.1 == key)).map fun (_, fd, base) => Id.run do
       let stride := fd.stride
       let start := (base + fd.word) * 64
@@ -214,6 +211,34 @@ def readSnapState (dir : System.FilePath) (simDir : Option String) : IO (Except 
         let v := bitsAt st (start + e * stride) fd.bits
         if v != 0 then ws := ws.push (e, v)
       return .ok (ws, fd.bits) }
+
+/-- The sidecar's identities (`_io.json` schema 2): each flop's and each memory's `sim`, lhd sim's
+name for it, by ordinal; `none` for a `null` one. A sidecar without `schema_version` 2, or an entry
+without `sim`, is an error that names what is missing. -/
+def readSimNames (p : System.FilePath) :
+    IO (Except String (Array (Nat × Option String) × Array (Nat × Option String))) := do
+  let j ← match ← readJson p with
+    | .ok j => pure j
+    | .error e => return .error e
+  match (j.getObjValAs? Nat "schema_version").toOption with
+  | some 2 => pure ()
+  | some v => return .error (s!"{p}: `schema_version` {v} has no `sim` (lhd sim's name of each flop and " ++
+      "memory, schema 2): export the certificate again with an lhd that writes it")
+  | none => return .error s!"{p}: no `schema_version`: not a sidecar import-lhd knows (it reads 2)"
+  let table (key : String) : Except String (Array (Nat × Option String)) := do
+    let some arr := (j.getObjValAs? (Array Lean.Json) key).toOption
+      | throw s!"{p}: no `{key}`"
+    arr.mapM fun e => do
+      let some k := (e.getObjValAs? Nat "ordinal").toOption
+        | throw s!"{p}: an entry of `{key}` without `ordinal`"
+      match e.getObjVal? "sim" with
+      | .ok .null => pure (k, none)
+      | .ok (.str s) => pure (k, some s)
+      | _ => throw s!"{p}: `{key}` {k}: no `sim` (lhd sim's name, or null)"
+  match table "flops", table "memories" with
+  | .ok f, .ok m => return .ok (f, m)
+  | .error e, _ => return .error e
+  | _, .error e => return .error e
 
 def importLhd (cert dir out : String) (opts : List String) : IO UInt32 := do
   let D ← loadCert cert
@@ -231,6 +256,12 @@ def importLhd (cert dir out : String) (opts : List String) : IO UInt32 := do
   let S ← match ← readSnapState d simDir with
     | .ok s => pure s
     | .error e => do IO.eprintln s!"import-lhd: {e}"; return 2
+  -- each flop's and memory's identity, lhd sim's name for it
+  let sims ← match ← readSimNames (HDLProof.Run.ioPath cert) with
+    | .ok t => pure t
+    | .error e => do IO.eprintln s!"import-lhd: {e}"; return 2
+  let flopSim : Array (Nat × Option String) := sims.1
+  let memSim : Array (Nat × Option String) := sims.2
   let cycle := S.cycle
   let regs := S.regs
   let fill := opts.contains "fill"
@@ -265,7 +296,19 @@ def importLhd (cert dir out : String) (opts : List String) : IO UInt32 := do
   for k in [0:D.flops.size] do
     let f := D.flops[k]!
     let nm := (io.flops.find? (·.ordinal == k)).map (·.name) |>.getD s!"flop_{k}"
-    let key := (flopKey.find? (·.1 == k)).map (·.2) |>.getD s!"{inst}.{nm}"
+    -- a map: line, else the field lhd sim names `sim`
+    let key? : Option String := match flopKey.find? (·.1 == k) with
+      | some (_, key) => some key
+      | none => ((flopSim.find? (·.1 == k)).bind (·.2)).map (s!"{inst}.{·}")
+    let some key := key?
+      | if fill then
+          flops := flops.push (f.width, (f.resetValue % (2 ^ f.width : Int)).toNat)
+          notes := notes.push s!"flop {k} ({nm}): the sidecar gives no lhd sim name, took its power-on value"
+          continue
+        else
+          IO.eprintln (s!"REFUSED: flop {k} ({nm}): the sidecar gives no lhd sim name (`sim` is null) " ++
+            "(map:<file> names it; fill takes the power-on value)")
+          return 1
     mapOut := mapOut.push s!"flop {k} {key}"
     match regs.find? (·.1 == key) with
     | some (_, v) =>
@@ -289,11 +332,19 @@ def importLhd (cert dir out : String) (opts : List String) : IO UInt32 := do
     let md := D.memories[k]!
     let mp := io.memories.find? (·.ordinal == k)
     let nm := (mp.map (·.name)).getD s!"mem_{k}"
-    -- the field is named after the cell's instance name; the sidecar's `name` is a wire's
-    let cands := ((mp.map (·.inst)).toList.filter (· ≠ "")) ++ [nm]
-    let key := match memKeys.find? (·.1 == k) with
-      | some (_, f) => f
-      | none => (S.memKey inst cands).getD (S.memDefault inst cands.head!)
+    -- a map: line, else the field lhd sim names `sim` (the sidecar's `name` is a wire's)
+    let key? : Option String := match memKeys.find? (·.1 == k) with
+      | some (_, f) => some f
+      | none => ((memSim.find? (·.1 == k)).bind (·.2)).map (s!"{inst}.{·}")
+    let some key := key?
+      | if fill then
+          mems := mems.push (Ckpt.saveMem md md.powerOnImg)
+          notes := notes.push s!"memory {k} ({nm}): the sidecar gives no lhd sim name, took its power-on image"
+          continue
+        else
+          IO.eprintln (s!"REFUSED: memory {k} ({nm}): the sidecar gives no lhd sim name (`sim` is null) " ++
+            "(map:<file> names it; fill takes the power-on image)")
+          return 1
     mapOut := mapOut.push s!"mem {k} {key}"
     match S.memWords key with
     | some (.error e) => IO.eprintln s!"import-lhd: {e}"; return 3

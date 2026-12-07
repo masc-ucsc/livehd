@@ -74,13 +74,19 @@ The same facts are written down more than once. Each item says where, and which 
    made the importer misread without an error. Since Phase 2, `write_dut` records each memory's
    storage width, packed flag, stride and words, and the layout version, in `dut.json`;
    `lhd_ckpt import-lhd` takes the stride from there and refuses a layout version it does not know.
-2. **Two descriptions of a compiled design's interface.** `<stem>.dut.json` (by state word) and
-   `<top>_io.json` (by certificate ordinal; `lean_export::io_meta_json`,
-   `pass/lean/Exporter/Frontend/design_io_meta.cpp`). Native and Lean checkpoints can only be
-   matched by names and shapes, for flat designs (the Lean
-   [ckpt.md](../../pass/lean/tools/formats/ckpt.md#importing-an-lhd-sim-checkpoint)). There were
-   three: Phase 2 replaced the standalone flow's `kernel.json` (by state word, written with stream
-   output, no version) with `dut.json`. Phase 3 plans to cross-reference `dut.json` and `_io.json`.
+2. **Two descriptions of a compiled design's interface (cross-referenced since Phase 3).**
+   `<stem>.dut.json` (by state word) and `<top>_io.json` (by certificate ordinal;
+   `lean_export::io_meta_json`, `pass/lean/Exporter/Frontend/design_io_meta.cpp`). They name each
+   state element with one identity: `dut.json`'s field `name`, which `lhd sim` shows users, and
+   `_io.json`'s `sim` (schema 2), computed by the same naming functions
+   (`graph/sim_names.hpp`, [dut.md](dut.md#identity)). Ports have the same `name` in both.
+   `lhd_ckpt import-lhd` matches native and Lean checkpoints by it, hierarchical designs included
+   (the Lean [ckpt.md](../../pass/lean/tools/formats/ckpt.md#importing-an-lhd-sim-checkpoint));
+   before, it matched by the exporter's own names, which differed for a register named with a
+   leading `_`, a synchronous read's register and a pipeline stage. There were three
+   descriptions: Phase 2 replaced the standalone flow's `kernel.json` (by state word, written with
+   stream output, no version) with `dut.json`. Traces are Phase 4's: a `STEP` line's outputs map
+   to native `TRACE` names through `_io.json`'s output `name`.
 3. **Two VCD writers.** Native: `vcd_begin` and `vcd_sample` in
    `sim/runtime/lhd_sim_llvm_rt.cpp` (a scope per instance, nested scopes, every field but memories
    and `__unknown` ones). Lean: `pass/lean/tools/HDLProof/Run/Vcd.lean` (ports only, one `top`

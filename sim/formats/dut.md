@@ -19,7 +19,8 @@ This page is written from the code. When the two disagree, the code is right: fi
 | Writer | `write_dut`, with `emit_field` for each field, in [`sim/dut/descriptor.cpp`](../dut/descriptor.cpp). `describe_kernels` in [`sim/dut/lnast_sim.cpp`](../dut/lnast_sim.cpp) fills a `Dut` from the kernel emitter's result (`lnast_llvm::Result`). Callers: `emit_sim` (same file) for each DUT of `lhd sim`, and `pass_command` ([`lhd/lhd_kernel_passes.cpp`](../../lhd/lhd_kernel_passes.cpp)) for the standalone kernels (below). |
 | Reader | `read_dut`, with `decode` and `read_field`, in the same file. Callers: `lhd_simrt`'s `main` ([`sim/runtime/lhd_sim_llvm_rt.cpp`](../runtime/lhd_sim_llvm_rt.cpp)), `compile_cache_restore_sim_artifact` ([`lhd/lhd_compile_cache.cpp`](../../lhd/lhd_compile_cache.cpp)) and `lnast_llvm_run`'s `main` ([`pass/lnast_llvm/lnast_llvm_run.cpp`](../../pass/lnast_llvm/lnast_llvm_run.cpp)). |
 | Users of the layout | The testbench emitter: `Test` in [`sim/tb_llvm/elaborated.cpp`](../tb_llvm/elaborated.cpp) and `Module_gen::emit_dut` in [`sim/tb_llvm/sim_tb_module.cpp`](../tb_llvm/sim_tb_module.cpp). The runtime: `power_on`, `put`, `make_catalog`, `undefined_cb` and the VCD writer (`vcd_begin`, `vcd_sample`). |
-| Lean reader | `lhd_ckpt import-lhd` (`readSnapState` in [`pass/lean/tools/sim/lhd_ckpt.lean`](../../pass/lean/tools/sim/lhd_ckpt.lean)) reads `layout_version` (it knows 1) and `fields` (`name`, `kind`, `bits`, `word`, `entries`, and a memory's `stride_bits`) to import a native checkpoint ([ckpt.md](ckpt.md)). It takes where a memory's entries lie from `stride_bits`, never from the rule. |
+| Lean reader | `lhd_ckpt import-lhd` (`readSnapState` in [`pass/lean/tools/sim/lhd_ckpt.lean`](../../pass/lean/tools/sim/lhd_ckpt.lean)) reads `layout_version` (it knows 1) and `fields` (`name`, `kind`, `bits`, `word`, `entries`, and a memory's `stride_bits`) to import a native checkpoint ([ckpt.md](ckpt.md)). It takes where a memory's entries lie from `stride_bits`, never from the rule, and matches each certificate flop and memory to the field whose `name` is its `sim` in the certificate's `_io.json` ([Identity](#identity)). |
+| Naming rules | [`graph/sim_names.hpp`](../../graph/sim_names.hpp): the names `pass/lg2lnast` declares a module's registers, memories and instances by, which the Lean exporter also records ([Identity](#identity)). |
 | Test | [`sim/dut/descriptor_test.cpp`](../dut/descriptor_test.cpp) |
 
 ## Version
@@ -110,7 +111,7 @@ Each entry of `fields`, keys in the order `emit_field` writes them.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `name` | string | The field's name. Dots separate hierarchy levels (the VCD writer makes them nested scopes). |
+| `name` | string | The field's name, and the field's identity across simulators ([Identity](#identity)). Dots separate hierarchy levels (the VCD writer makes them nested scopes). |
 | `bits` | number | Width in bits. For a memory, the width of one entry. |
 | `word` | number | First state word. |
 | `kind` | number | 0 input, 1 output, 2 register, 3 memory. |
@@ -124,6 +125,30 @@ Each entry of `fields`, keys in the order `emit_field` writes them.
 | `init` | strings or null | The initial value, as `"0x<hex>"` 64-bit words, low word first. A register has `ceil(bits / 64)` words, sign-extended when `sign`. A memory has that many words per entry, entry 0 first. `null` when there is no initializer. |
 | `image` | object or null | A memory preloaded from a file (`std.readmemh`, `std.readmemb`): `path`, and `radix` 16 or 2. The runtime reads the file at power-on, so a change to its contents needs no new setup. `null` otherwise. |
 | `marks` | numbers | Inputs only, with activity gating: the dirty bits to set when the input changes. Empty otherwise. |
+
+### Identity
+
+A field's `name` is the identity of that input, output, register or memory, and the only one:
+`lhd sim --list-signals` prints it after the testbench's instance (`<var>.<name>`), a testbench
+names a field by it, and the Lean flow records it. It is composed as:
+
+- a register (flop or latch) of a module: its Q pin's name, else its node's name, else
+  `__reg<n>`; a pipeline stage of a register `q`: `q__p<i>`, stage 0 taking `din`; the register a
+  memory `m`'s synchronous read port loads: `m__rd<slot>`, the slot counting the memory's port
+  blocks that have an address; a memory: its node's name, else `__mem<n>`. The functions are in
+  [`graph/sim_names.hpp`](../../graph/sim_names.hpp); `pass/lg2lnast` declares the state under
+  them, and the counters `n` are its own;
+- a field of an instance: `<instance>.<name>`, the instance named by its node, else `__inst<n>`
+  (`pass/lnast_llvm` gives each instance a frame with this prefix; nested: `<a>.<b>.<name>`);
+- an input or output: the top's port name.
+
+The Lean exporter writes, in the certificate's `<top>_io.json` (schema 2), each flop's and memory's
+`sim`: this name, computed by the same functions on the graph it exports (the header comment of
+[`design_io_meta.hpp`](../../pass/lean/Exporter/Frontend/design_io_meta.hpp)), or `null` when that
+graph cannot give it (no name: `n` is a counter of lhd sim's lowering). A port's `_io.json` `name`
+is this name. A flatten names an instance's state `<instance>.<name>` too, so a certificate of the
+flattened design gives the names `lhd sim` gives the hierarchy, for instances whose names are not
+empty and have no `\` or backquote. `lhd_ckpt import-lhd` matches by it.
 
 ### Where a value lies
 
