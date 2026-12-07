@@ -29,6 +29,12 @@ sufficient one. A sidecar advertising a larger arity would not be rejected by
 Lean; it would just make callers build longer arrays than necessary, and it
 would not be what this emitter produced.
 
+SCHEMA 2 (`sim`). Every flop and memory names the element as `lhd sim` names
+it, as the last key of its entry: a non-empty string, or null when the
+exporter cannot know it. Two flops (or two memories) never share one: a shared
+name is no identity, and the exporter writes null for both. Schema 1 (no `sim`)
+is not what this emitter writes, so it is rejected.
+
 Usage: check_io_sidecar.py <io.json> [<io.json> ...]
 Exit 0 iff every file is valid.
 """
@@ -96,6 +102,33 @@ def _check_port_list(doc, key, where_kind, bad) -> list:
     return ports
 
 
+def _check_state_list(doc, key, bad) -> None:
+    """`flops` / `memories`: each entry an object with `name` and `sim` (schema 2)."""
+    raw = doc.get(key)
+    if not isinstance(raw, list):
+        bad.append(f"`{key}` is {type(raw).__name__ if key in doc else 'missing'}, expected a list")
+        return
+    seen = set()
+    for i, e in enumerate(raw):
+        where = f"{key}[{i}]"
+        if not isinstance(e, dict):
+            bad.append(f"{where} is {type(e).__name__}, expected an object")
+            continue
+        _field(e, where, "name", "str", bad)
+        if "sim" not in e:
+            bad.append(f"{where}: missing `sim` (lhd sim's name, or null; schema 2)")
+            continue
+        sim = e["sim"]
+        if sim is None:
+            continue
+        if not isinstance(sim, str) or not sim:
+            bad.append(f"{where}.sim is {sim!r}, expected a non-empty string or null")
+        elif sim in seen:
+            bad.append(f"{where}.sim {sim!r} is also another entry's: a shared name is no identity (null for both)")
+        else:
+            seen.add(sim)
+
+
 def check(path: str) -> list:
     bad: list = []
     try:
@@ -108,8 +141,8 @@ def check(path: str) -> list:
     if not isinstance(doc, dict):
         return [f"top level is {type(doc).__name__}, expected an object"]
 
-    if doc.get("schema_version") != 1 or not _is_int(doc.get("schema_version")):
-        bad.append(f"schema_version is {doc.get('schema_version')!r}, expected the integer 1")
+    if doc.get("schema_version") != 2 or not _is_int(doc.get("schema_version")):
+        bad.append(f"schema_version is {doc.get('schema_version')!r}, expected the integer 2")
     if doc.get("kind") != "lean_design_io":
         bad.append(f"kind is {doc.get('kind')!r}, expected 'lean_design_io' -- a consumer "
                    f"identifies the sidecar by this, not by filename")
@@ -119,6 +152,8 @@ def check(path: str) -> list:
 
     inputs = _check_port_list(doc, "inputs", "input", bad)
     _check_port_list(doc, "outputs", "output", bad)
+    _check_state_list(doc, "flops", bad)
+    _check_state_list(doc, "memories", bad)
 
     arity = _field(doc, "<doc>", "runtime_input_arity", "int", bad)
     if arity is not None:

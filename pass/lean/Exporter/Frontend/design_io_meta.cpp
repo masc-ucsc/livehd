@@ -78,15 +78,24 @@ DesignIoMeta build_io_meta(const DesignScan& design, const CertificateIR& cert) 
   for (uint32_t k = 0; k < cert.flops.size(); ++k) {
     const auto& f = cert.flops[k];
     std::string name;
+    std::string sim;  // lhd sim's name, "" when the scan has none
     if (f.read_port) {
       const auto it = design.memories.find(f.origin);
       const auto mem = it == design.memories.end() || it->second.raw_name.empty() ? "mem_" + std::to_string(f.origin) : it->second.raw_name;
       name = mem + ".rd" + std::to_string(*f.read_port);
+      if (it != design.memories.end()) {
+        for (const auto& p : it->second.ports) {
+          if (p.port_id == *f.read_port) {
+            sim = p.sim_read_name;
+          }
+        }
+      }
     } else {
       const auto it = flop_of.find(f.origin);
       name = it == flop_of.end() || it->second->raw_name.empty() ? "flop_" + std::to_string(f.origin) : it->second->raw_name;
+      sim = it == flop_of.end() ? std::string{} : it->second->sim_name;
     }
-    meta.flops.push_back({name, k, f.width});
+    meta.flops.push_back({name, k, f.width, sim.empty() ? std::nullopt : std::optional<std::string>{sim}});
   }
 
   // Memories in the CERTIFICATE's order; `origin` is the scan id of the array.
@@ -96,8 +105,27 @@ DesignIoMeta build_io_meta(const DesignScan& design, const CertificateIR& cert) 
     const auto name = it == design.memories.end() || it->second.raw_name.empty() ? "mem_" + std::to_string(m.origin) : it->second.raw_name;
     const uint64_t depth = m.depth != 0 ? m.depth : (m.addr_w < 64 ? (uint64_t{1} << m.addr_w) : 0);
     const auto inst = it == design.memories.end() ? std::string{} : it->second.inst_name;
-    meta.memories.push_back({name, inst, k, m.addr_w, m.data_w, depth});
+    const auto sim = it == design.memories.end() ? std::string{} : it->second.sim_name;
+    meta.memories.push_back({name, inst, k, m.addr_w, m.data_w, depth, sim.empty() ? std::nullopt : std::optional<std::string>{sim}});
   }
+
+  // `sim` is an identity: a name two flops (or two memories) would share names
+  // neither, so a reader can never match one to the other's state.
+  const auto drop_shared = [](auto& entries) {
+    std::map<std::string, size_t> uses;
+    for (const auto& e : entries) {
+      if (e.sim) {
+        ++uses[*e.sim];
+      }
+    }
+    for (auto& e : entries) {
+      if (e.sim && uses.at(*e.sim) > 1) {
+        e.sim.reset();
+      }
+    }
+  };
+  drop_shared(meta.flops);
+  drop_shared(meta.memories);
   return meta;
 }
 
@@ -129,6 +157,9 @@ std::string json_str(std::string_view s) {
   return out;
 }
 
+// A string, or JSON null for none.
+std::string json_opt(const std::optional<std::string>& s) { return s ? json_str(*s) : std::string("null"); }
+
 void emit_ports(std::ostringstream& o, const char* field, const std::vector<IoPortMeta>& ports) {
   o << "  \"" << field << "\": [";
   for (size_t i = 0; i < ports.size(); ++i) {
@@ -142,7 +173,7 @@ void emit_ports(std::ostringstream& o, const char* field, const std::vector<IoPo
 std::string io_meta_json(const DesignIoMeta& meta) {
   std::ostringstream o;
   o << "{\n";
-  o << "  \"schema_version\": 1,\n";
+  o << "  \"schema_version\": 2,\n";
   // The historical discriminator. A consumer that reads several sidecar kinds
   // distinguishes them by this, not by filename, so dropping it would make the
   // file unidentifiable to anything already written against the contract.
@@ -162,14 +193,14 @@ std::string io_meta_json(const DesignIoMeta& meta) {
   o << ",\n  \"flops\": [";
   for (size_t i = 0; i < meta.flops.size(); ++i) {
     o << (i ? ",\n    " : "\n    ") << "{\"name\": " << json_str(meta.flops[i].name) << ", \"ordinal\": " << meta.flops[i].ordinal
-      << ", \"width\": " << meta.flops[i].width << "}";
+      << ", \"width\": " << meta.flops[i].width << ", \"sim\": " << json_opt(meta.flops[i].sim) << "}";
   }
   o << (meta.flops.empty() ? "]" : "\n  ]");
   o << ",\n  \"memories\": [";
   for (size_t i = 0; i < meta.memories.size(); ++i) {
     const auto& m = meta.memories[i];
     o << (i ? ",\n    " : "\n    ") << "{\"name\": " << json_str(m.name) << ", \"inst\": " << json_str(m.inst) << ", \"ordinal\": " << m.ordinal
-      << ", \"aw\": " << m.aw << ", \"dw\": " << m.dw << ", \"depth\": " << m.depth << "}";
+      << ", \"aw\": " << m.aw << ", \"dw\": " << m.dw << ", \"depth\": " << m.depth << ", \"sim\": " << json_opt(m.sim) << "}";
   }
   o << (meta.memories.empty() ? "]" : "\n  ]");
   o << "\n}\n";

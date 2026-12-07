@@ -18,11 +18,13 @@ rc=0
 
 ok_doc() {  # a valid document, as a base to corrupt
   cat <<'JSON'
-{"schema_version": 1, "kind": "lean_design_io", "top": "t",
+{"schema_version": 2, "kind": "lean_design_io", "top": "t",
  "runtime_input_arity": 1,
  "inputs":  [{"name": "a", "ordinal": 0, "width": 8, "used_by_model": true}],
  "outputs": [{"name": "z", "ordinal": 0, "width": 8}],
- "clocks":  [{"name": "clk", "ordinal": 0, "implicit": false}]}
+ "clocks":  [{"name": "clk", "ordinal": 0, "implicit": false}],
+ "flops":   [{"name": "r", "ordinal": 0, "width": 8, "sim": "r"}, {"name": "flop_3", "ordinal": 1, "width": 8, "sim": null}],
+ "memories": [{"name": "m_1", "inst": "m", "ordinal": 0, "aw": 2, "dw": 8, "depth": 4, "sim": "m"}]}
 JSON
 }
 reject() {  # <name> <json-text>
@@ -57,6 +59,14 @@ reject empty_clocks      "$(ok_doc | sed 's/\[{"name": "clk", "ordinal": 0, "imp
 reject nonobject_port    "$(ok_doc | sed 's/{"name": "a", "ordinal": 0, "width": 8, "used_by_model": true}/"oops"/')"
 # json.load keeps the LAST duplicate silently, so the document says two things.
 reject duplicate_top     "$(ok_doc | sed 's/"top": "t",/"top": "t", "top": "other",/')"
+# schema 2: each flop and memory names lhd sim's element (`sim`), or null
+reject schema_1          "$(ok_doc | sed 's/"schema_version": 2/"schema_version": 1/')"
+reject flop_without_sim  "$(ok_doc | sed 's/, "sim": "r"}/}/')"
+reject mem_without_sim   "$(ok_doc | sed 's/, "sim": "m"}/}/')"
+reject empty_sim         "$(ok_doc | sed 's/"sim": "r"/"sim": ""/')"
+reject numeric_sim       "$(ok_doc | sed 's/"sim": "r"/"sim": 7/')"
+reject shared_sim        "$(ok_doc | sed 's/"sim": null/"sim": "r"/')"
+reject no_flops          "$(ok_doc | sed 's/"flops": /"flopz": /')"
 reject not_json          'this is not json at all'
 reject top_level_array   '[1, 2, 3]'
 

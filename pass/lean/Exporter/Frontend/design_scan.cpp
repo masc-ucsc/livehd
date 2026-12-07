@@ -9,6 +9,7 @@
 
 #include "graph/latch_contract.hpp"
 #include "graph_access.hpp"
+#include "sim_names.hpp"
 
 namespace lean_export {
 namespace {
@@ -813,6 +814,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
     m.id = info.nid;
     m.raw_name = state_name(node, "mem_");
     m.inst_name = livehd::graph_util::default_instance_name(node);
+    m.sim_name = livehd::sim_names::state(node);
     m.bits = info.bits;
     m.addr_width = info.addr_width;
     m.size = info.size;
@@ -934,6 +936,11 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
         p.clock_ordinal = intern_domain(clock_table, clock_index, cc, domain_name(cc));
         p.has_domain = true;
       }
+      // lhd sim's name for the register a synchronous read loads (sim_names.hpp): kept for every
+      // read port, since which ones the certificate registers is decided when it is built.
+      if (port.rdport && !m.sim_name.empty()) {
+        p.sim_read_name = livehd::sim_names::sync_read(m.sim_name, livehd::sim_names::memory_port_slot(node, port.port_id));
+      }
       m.ports.push_back(p);
     }
     // A free input per read with an undefined window (decision #8), named after
@@ -972,6 +979,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
     int64_t depth = 1;
     f.id = node_id(node);
     f.raw_name = state_name(node, "flop_");
+    f.sim_name = livehd::sim_names::state(node);
     f.width = ctx.flop_width.at(f.id);
     for (const auto& e : inp_edges_ordered(node)) {
       const auto name = sink_pin_name(e);
@@ -1068,6 +1076,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
         Flop stage = f;
         stage.id = static_cast<uint32_t>(next_lowered_id++);
         stage.raw_name = f.raw_name + "___pipe" + std::to_string(i) + "_";
+        stage.sim_name = f.sim_name.empty() ? std::string{} : livehd::sim_names::pipe_stage(f.sim_name, static_cast<int>(i));
         stage.din = prev;
         ctx.flop_width[stage.id] = f.width;
         PinRef q;

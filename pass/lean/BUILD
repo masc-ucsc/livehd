@@ -26,7 +26,7 @@ cc_library(
     copts = COPTS,
     includes = ["Exporter/Frontend"],
     visibility = ["//visibility:public"],
-    deps = ["//graph", "@abseil-cpp//absl/container:flat_hash_set", "@hhds//hhds:graph"],
+    deps = ["//graph", "//graph:sim_names", "@abseil-cpp//absl/container:flat_hash_set", "@hhds//hhds:graph"],
 )
 
 cc_library(
@@ -197,6 +197,14 @@ cc_test(
     deps = [":lean_graph_scan", ":lean_dcert", ":lean_emitters", "//graph", "@googletest//:gtest_main"],
 )
 
+# `sim` in <top>_io.json against lhd sim's own names: the ones pass/lg2lnast declares.
+cc_test(
+    name = "design_io_meta_test",
+    srcs = ["Exporter/Frontend/design_io_meta_test.cpp"],
+    copts = COPTS,
+    deps = [":lean_graph_scan", ":lean_certificate_ir", "//graph", "//lnast", "//pass/lg2lnast:pass_lg2lnast", "@googletest//:gtest_main"],
+)
+
 cc_test(
     name = "legacy_model_test",
     srcs = ["Legacy_Fast_Model_Simulator/legacy_model_test.cpp"],
@@ -216,6 +224,7 @@ test_suite(
     tests = [
         ":certificate_ir_test",
         ":emit_dcert_test",
+        ":design_io_meta_test",
         ":design_scan_test",
         ":legacy_model_test",
     ],

@@ -134,6 +134,9 @@ struct Flop {
   // whether the cone holds an unhandled resize wrapper or real logic.
   std::string reset_block;
   std::string raw_name;
+  // The name `lhd sim` gives this register (graph/sim_names.hpp; a pipeline stage's is its
+  // `<q>__p<i>`), or "" when the graph gives it none. `raw_name` stays every other output's name.
+  std::string sim_name;
 };
 struct MemoryPort {
   size_t port_id = 0;
@@ -145,6 +148,9 @@ struct MemoryPort {
   // clock pin of its own takes the memory's first port clock (scan_design).
   uint32_t clock_ordinal = 0;
   bool has_domain = false;
+  // A read port: the name `lhd sim` gives the register a synchronous read loads
+  // (`<memory>__rd<slot>`, graph/sim_names.hpp), or "" when the memory has no name.
+  std::string sim_read_name;
 };
 struct Memory {
   uint32_t id = 0;
@@ -192,6 +198,9 @@ struct Memory {
   // the array, so `lhd sim` checkpoints name its dump `<inst>.<inst_name>.hex`.
   // `raw_name` (a wire's name) stays the name every other output uses.
   std::string inst_name;
+  // The name `lhd sim` gives the array (graph/sim_names.hpp: the cell's name), or "" when it has
+  // none.
+  std::string sim_name;
 };
 // No graph handles or formatting state survive scanning. Safe to use after the
 // graph is closed, and reusable by consumers that do not link HHDS or EPRP.

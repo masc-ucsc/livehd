@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,27 @@ namespace lean_export {
 // never from the graph: a sidecar reconstructed from HHDS could disagree with
 // the certificate it is supposed to describe, and the disagreement would only
 // show at runtime.
+//
+// THE FILE, `<top>_io.json` (`io_meta_json`), `schema_version` 2, `kind`
+// "lean_design_io": `top`, `runtime_input_arity`, then `inputs`, `outputs`,
+// `clocks`, `flops` and `memories`, each entry with the keys of the structs
+// below in their order. Readers: `IoMeta.load` (pass/lean/tools/HDLProof/Run/
+// IoMeta.lean), `lhd_ckpt import-lhd`, scripts/check_io_sidecar.py.
+//
+// `sim` (schema 2): every flop and memory, as the last key of its entry, gives
+// the name `lhd sim` gives that element: the `name` of its field in
+// `<stem>.dut.json` (kind 2 a flop, 3 a memory; sim/formats/dut.md), which
+// `lhd sim --list-signals` prints after the testbench's instance. It is computed
+// by the functions lhd sim's lowering names them with (graph/sim_names.hpp), on
+// the graph this certificate was exported from. A flatten (compile.flatten, a
+// Yosys reader) names an instance's state `<instance>.<name>`, as lhd sim does
+// for an instance it keeps, so it is also lhd sim's name for a hierarchy whose
+// instances have names without `\` or a backquote. JSON null when the graph
+// cannot give it: the element has no name (lhd sim numbers it `__reg<n>` /
+// `__mem<n>`, counters of its own lowering), or two flops, or two memories,
+// would get the same one. It is never guessed. A port has no `sim`: its `name`
+// is lhd sim's too (both are the top's port declarations); an input with
+// `free_value` is not a port. Schema 1 had no `sim`.
 struct IoPortMeta {
   std::string name;
   uint32_t ordinal = 0;  // index into RuntimeInput / the output array
@@ -49,6 +71,7 @@ struct FlopMeta {
   std::string name;
   uint32_t ordinal = 0;
   uint32_t width = 0;
+  std::optional<std::string> sim;  // lhd sim's name (above); nullopt is JSON null
 };
 
 // A certificate memory by its RUNTIME ordinal (the index into `DesignCert.memories`),
@@ -65,6 +88,7 @@ struct MemoryMeta {
   uint32_t aw = 0;
   uint32_t dw = 0;
   uint64_t depth = 0;
+  std::optional<std::string> sim;  // lhd sim's name (above); nullopt is JSON null
 };
 
 struct DesignIoMeta {
