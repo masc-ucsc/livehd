@@ -7,16 +7,18 @@ interface lemmas against `archIface` (`ISemIface.lean`), once per operation, und
 (M2.3's `Inv`, `PagesOK`), and from them, by the compiler's theorem (`LIFT.ISem.compileRun_sound`),
 the compiler's theorem for RISC-V on `Fast`'s state:
 - the view `cview m s` is `Arch`'s machine as an instruction of the fast path leaves it so far
-  (`afterExec`, M2.3): the state before the instruction `m`, with the next pc, the registers and the
-  memory of `s`; at the start (`start m`) it is `preExec m`, the machine `Arch`'s step runs `execute` on;
-- `COk m s`: `Inv m`, and the registers and pages of `s` in shape;
+  (`afterExec`, M2.3): the state before the instruction `m`, with the next pc, the registers (with the
+  pending write, `CS.regs`) and the memory of `s`; at the start (`start m`) it is `preExec m`, the
+  machine `Arch`'s step runs `execute` on;
+- `COk m s`: `Inv m`, and the registers (`CS.regs`) and pages of `s` in shape;
 - `fastIface_sound`: `fastIface.Sound archIface cview COk`. Registers are M2.3's `rX_bits_view` and
   `wX_bits_view`; a load or store that `fastIface` makes (`ramOK`) is a plain RAM access
   (`mem_read_ram`, `mem_write_ram`) of the pages' bytes (`rd8_view` …, `viewMem_wr8` …); `misa` is the
   view's;
 - `compileRun_arch`: when the code of a term returns, the term run on `preExec m` (as `archRun`, in the
   form of `Arch.execute`'s result) gives the same outcome and `afterExec (view m).1 pc' x' pages'` of the
-  code's state: exactly what M2.3's `fast_retire` takes for a step on the fast path.
+  code's state (its registers `CS.regs`, with the pending write): exactly what M2.3's `fast_retire`
+  takes for a step on the fast path.
 Kernel-only; gated in `LIFTRVSail/Audit.lean`.
 -/
 import LIFTRVSail.Gen.Iface
@@ -31,11 +33,11 @@ open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast LIFTRVSail.Proof LIFTRVSail.ISem LIFT
 
 /-- The view of compiled code's state `s` from the state before the instruction `m`: `Arch`'s machine
 as an instruction of the fast path leaves it so far (`afterExec`). -/
-def cview (m : M) (s : CS) : Machine := afterExec (view m).1 s.npc s.x s.pages
+def cview (m : M) (s : CS) : Machine := afterExec (view m).1 s.npc s.regs s.pages
 
 /-- What compiled code keeps: `Fast`'s invariant on the state before the instruction, and 33
-registers with entry 0 zero and well-formed pages in its own state. -/
-def COk (m : M) (s : CS) : Prop := Inv m ∧ s.x.size = 33 ∧ s.x[0]? = some 0 ∧ PagesOK s.pages
+registers (with the pending write) with entry 0 zero and well-formed pages in its own state. -/
+def COk (m : M) (s : CS) : Prop := Inv m ∧ s.regs.size = 33 ∧ s.regs[0]? = some 0 ∧ PagesOK s.pages
 
 theorem cview_start (m : M) : cview m (start m) = preExec m := preExec_after m
 
@@ -104,7 +106,7 @@ theorem wr_step (m : M) (s : CS) (h : COk m s) (a : UInt32) (n : Nat) (mask : UI
       | (.Ok _, m') => ((none : Option ExceptionType), m')
       | (.Err e, m') => (some e, m')) = (none, cview m { s with pages := pages' }) := by
   rw [mem_write_cview m s h a n mask hmask hn hr d]
-  show (none, _) = (none, afterExec (view m).1 s.npc s.x pages')
+  show (none, _) = (none, afterExec (view m).1 s.npc s.regs pages')
   unfold afterExec cview
   rw [hmem]
   rfl
@@ -136,17 +138,18 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
     exact BitVec.setWidth_eq _
   setPc := fun {m s} (v : UInt32) h => by
     refine ⟨h, ?_⟩
-    show afterExec (view m).1 v s.x s.pages =
-      set_next_pc (afterExec (view m).1 s.npc s.x s.pages) ((v : UInt32).toBitVec.setWidth 32)
+    show afterExec (view m).1 v s.regs s.pages =
+      set_next_pc (afterExec (view m).1 s.npc s.regs s.pages) ((v : UInt32).toBitVec.setWidth 32)
     rw [BitVec.setWidth_eq]; rfl
   rdReg := fun {m s} (r : UInt32) h => by
-    show (rget s.x (regIdx r)).toBitVec.setWidth 32 = rX_bits (cview m s) ((r : UInt32).toBitVec.setWidth 5)
-    rw [BitVec.setWidth_eq, ← regIdx_abs, rX_bits_view _ s.x h.2.1 h.2.2.1 rfl _ (regIdx_lt r)]
+    show (rget s.regs (regIdx r)).toBitVec.setWidth 32 = rX_bits (cview m s) ((r : UInt32).toBitVec.setWidth 5)
+    rw [BitVec.setWidth_eq, ← regIdx_abs, rX_bits_view _ s.regs h.2.1 h.2.2.1 rfl _ (regIdx_lt r)]
   wrReg := fun {m s} (r v : UInt32) h => by
+    -- the new state's registers are `rset s.regs (regIdx r) v` (`CS.regs` with the write pending)
     refine ⟨⟨h.1, rset_size _ h.2.1 _ _ (regIdx_lt r), rset_zero _ h.2.1 h.2.2.1 _ _ (regIdx_lt r), h.2.2.2⟩, ?_⟩
-    show afterExec (view m).1 s.npc (rset s.x (regIdx r) v) s.pages =
+    show afterExec (view m).1 s.npc (rset s.regs (regIdx r) v) s.pages =
       wX_bits (cview m s) ((r : UInt32).toBitVec.setWidth 5) ((v : UInt32).toBitVec.setWidth 32)
-    rw [BitVec.setWidth_eq, ← regIdx_abs, wX_bits_view _ s.x h.2.1 rfl _ (regIdx_lt r)]
+    rw [BitVec.setWidth_eq, ← regIdx_abs, wX_bits_view _ s.regs h.2.1 rfl _ (regIdx_lt r)]
     rfl
   rdMem := fun {m s} n (a : UInt32) v h hv => by
     change rdMemF m.k s.pages n a = some v at hv
@@ -239,11 +242,12 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
 `env` (keeping their forms `fm`) returns an outcome `o` and a state `s'` from the start of an
 instruction at `m`, the term run on the fields' values (`env.absF fm`) on `Arch`'s machine `preExec m`
 (the machine `Arch`'s step runs `execute` on) gives `o` and `Arch`'s machine
-`afterExec (view m).1 s'.npc s'.x s'.pages`; and `s'` keeps its registers and pages in shape. -/
+`afterExec (view m).1 s'.npc s'.regs s'.pages` (the registers with the pending write); and `s'` keeps
+its registers and pages in shape. -/
 theorem compileRun_arch (m : M) (h : Inv m) {fm : List FForm} {Γ : List Ty} (t : Stmt isemSig ExceptionType Γ)
     (env : REnv Γ) (hfm : env.Holds fm) {o : Outcome ExceptionType 32} {s' : CS}
     (hc : compileRun fastIface fm t env m (start m) = some (o, s')) :
-    COk m s' ∧ archRun t (env.absF fm) (preExec m) = (toResult o, afterExec (view m).1 s'.npc s'.x s'.pages) := by
+    COk m s' ∧ archRun t (env.absF fm) (preExec m) = (toResult o, afterExec (view m).1 s'.npc s'.regs s'.pages) := by
   obtain ⟨hok, hrun⟩ := compileRun_sound fastIface_sound t env m (start m) (cok_start m h) hfm hc
   refine ⟨hok, ?_⟩
   unfold archRun

@@ -7,7 +7,13 @@ of machine words (`FIface`). This module gives `Fast`'s state that interface, `f
 - the context is `Fast`'s state before the instruction (`Fast.M`): the pc and `K` (for `misa`, the
   RAM bounds and the HTIF window) are read from it;
 - the state the code changes is `CS`: the next pc, the registers (`Fast`'s `Array UInt32`, read with
-  `rget` and written with `rset`, the register number masked to 5 bits) and the pages;
+  `rget`, the register number masked to 5 bits) and the pages. A register write is recorded as the
+  state's one pending write (`w`, `rd`, `v`), after the one before it, if any, is done (`CS.regs`: the
+  registers with the pending write, by `rset`); the end of `gen`'s step does it (`Gen/Step.lean`), in
+  one place for every kind, as `fast`'s shared join point does. Every term keeps its meaning whatever
+  its writes and reads (the view reads `CS.regs`). An RV32I or M kind writes at most one register,
+  after its reads, so where its function is inlined nothing is pending at a read or at the write, and
+  the write is handed to the step's end;
 - a load or store of 1, 2 or 4 bytes is `rd8`/`rd16`/`rd32` or `wr8`/`wr16`/`wr32` when it is a plain
   RAM access (`ramOK`: aligned, in RAM, outside the HTIF window); otherwise it declines (`none`), and the
   step goes to `Fast`'s slow path;
@@ -22,14 +28,22 @@ namespace LIFTRVSail.Gen
 
 open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast
 
-/-- What compiled code changes: the next pc, the registers and the pages. -/
+/-- What compiled code changes: the next pc, the registers and the pages. The registers are `x` with
+one pending write (`w`: there is one; `rd`, `v`: its register and value), which the step's end does
+(`CS.regs`), so that a step makes its register write in one place, as `fast`'s step does. -/
 structure CS where
   npc   : UInt32
   x     : Array UInt32
   pages : Pages
+  w     : Bool
+  rd    : UInt32
+  v     : UInt32
 
-/-- The compiled code's start from `Fast`'s state: the next pc is pc + 4. -/
-@[inline] def start (m : M) : CS := ⟨m.pc + 4, m.x, m.pages⟩
+/-- The registers a state stands for: `x` with its pending write. -/
+@[inline] def CS.regs (s : CS) : Array UInt32 := bif s.w then rset s.x s.rd s.v else s.x
+
+/-- The compiled code's start from `Fast`'s state: the next pc is pc + 4, no write pending. -/
+@[inline] def start (m : M) : CS := ⟨m.pc + 4, m.x, m.pages, false, 0, 0⟩
 
 /-- A register number: its low 5 bits (a 5-bit field arrives as a `UInt32` whose low bits are it). -/
 @[inline] def regIdx (r : UInt32) : UInt32 := r &&& 31
@@ -65,8 +79,8 @@ def rvForm : Ty → FForm
   pc m _ := (m.pc : UInt32)
   npc _ s := (s.npc : UInt32)
   setPc _ s v := { s with npc := (v : UInt32) }
-  rdReg _ s r := (rget s.x (regIdx r) : UInt32)
-  wrReg _ s r v := { s with x := rset s.x (regIdx r) (v : UInt32) }
+  rdReg _ s r := (rget s.regs (regIdx r) : UInt32)
+  wrReg _ s r v := { s with x := s.regs, w := true, rd := regIdx r, v := (v : UInt32) }
   rdMem m s n a := rdMemF m.k s.pages n (a : UInt32)
   wrMem m s n a v := (wrMemF m.k s.pages n (a : UInt32) v).map fun p => { s with pages := p }
   rdCsr c := if c = 0x301#12 then some fun m _ => (m.k.misa : UInt32) else none

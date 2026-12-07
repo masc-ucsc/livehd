@@ -241,15 +241,17 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   the specializer is not trusted. It refuses a term that does not compile and a result that still
   calls the compiler. RISC-V: the 46 RV32I and M kinds, about 1 s for all
   (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/Funs.lean`); `gen_ADDI` is
-  `k .retire { npc := s.npc, x := rset s.x (regIdx f2) (rget s.x (regIdx f1) + f0), pages := s.pages }`.
+  `k .retire { npc := s.npc, x := s.regs, pages := s.pages, w := true, rd := regIdx f2, v := rget s.regs (regIdx f1) + f0 }`
+  (since fix 4 the register write is handed over as the state's pending write, below).
   The functions are irreducible to the elaborator (proofs use `gen_NAME.eq`).
 - **The engine `gen`** (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/{Step,Sound}.lean`,
   `Engine.lean`, `EngineSound.lean`): `Fast`'s guards, fetch and decoder, then the generated function of
   the decoded kind on the decoder's fields; on `retire`, `Fast`'s end of step; on anything else (a trap,
   a load or store that is not a plain RAM access) and on every word `Fast`'s decoder does not take,
-  `Fast`'s slow path. Each arm passes the generated function its continuations (`retK done slow`: the
-  end of a retired step at the function's next pc, registers and pages, else the slow path), so a
-  branch ends in the end of a step with the next pc, as `fast`'s does, and no state record is built.
+  `Fast`'s slow path. Each arm passes the generated function its continuations (`retK done doneR slow`:
+  the end of a retired step at the function's next pc, registers and pages, through `doneR` when a
+  register write is pending, else `done`; else the slow path), so a branch ends in the end of a step
+  with the next pc, as `fast`'s does, and no state record is built.
   `genEngine_sound`: it has the engine contract, with every arm proved by one lemma (`genK_spec`, from
   `genFin_spec`: the compiler's theorem, `semOf.sound` and M2.3's `fast_retire`) and the decoder's
   facts; no instruction is proved by hand. It is in `engines` beside `fast` and `arch`; the default
@@ -272,9 +274,23 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   -> 1.05 (its target, pc plus the immediate, is on the next fetch's path), auipc 0.91 -> 0.94, add and
   sltu 0.96 -> 0.98, lbu 0.98 -> 1.01, sb 1.03 -> 1.06; lui unchanged at 0.91: its immediate's machine
   code was already `fast`'s (`(w >>> 12) <<< 12` folded by clang to the same `and $0xfffff000`), so
-  its remaining gap is elsewhere (the register write is inlined in every arm: 43 calls of
-  `lean_array_uset` in `gen`'s loop against 11 in `fast`'s, which shares one join point; not
-  measured). The server's timing decides.
+  its remaining gap is elsewhere. Fix 4, the register write in one place: every arm wrote its register
+  itself (each arm inlined `rset`, so `gen`'s loop had 43 calls of `lean_array_uset`, which clang left
+  out of line as cold, cost 105 against the cold-call-site threshold 45; `fast`'s has 11, none on an
+  ALU arm, since its arms share one join point `r` that does the write). The compiler's target state
+  now holds one pending register write (`CS.regs`: the registers with it), the target's `wrReg`
+  records the write instead of doing it, and the step's end does it: the arms hand the register and
+  the value to one join point shared by them (`doneR`, as `fast`'s `r`), the arms that write no
+  register end in `done`. The compiler, the specializer and their theorems are unchanged; the target's
+  lemmas (`fastIface_sound`, `compileRun_arch`) and the arm lemma (`genK_spec`) read the registers
+  with the pending write; `genEngine_sound`'s statement is unchanged. No build flag: `gen`'s loop has 9
+  out-of-line calls of `lean_array_uset` (the stores' page writes, as in `fast`), and clang inlines
+  `doneR`'s one write. Measured against master in the same session (per kind, the base and the new
+  binary in turn, on one pinned CPU): `gen`/`fast` lui 0.95 -> 0.99, divu 0.78 -> 0.99, mul 0.94 ->
+  1.01, auipc 0.92 -> 0.97, add 0.97 -> 1.03, addi 1.04 -> 1.13, lw 1.03 -> 1.12, the branches and
+  stores unchanged within noise; M0's workloads, `gen`/`fast` count 1.05 -> 1.10, memcpy 1.02 -> 1.08,
+  crc 1.04 -> 1.11, sort 1.00 -> 1.05, `fast` unchanged (its C is byte for byte master's). The
+  server's timing decides.
 - **What G1 taught for G3:**
   - expressions read the state before the instruction, and RISC-V writes one register at the end,
     so compiled code can read registers into locals first;

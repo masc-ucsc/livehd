@@ -142,13 +142,14 @@ theorem genFin_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : r
   split
   next s' heq =>
     obtain ⟨hok, hrun⟩ := compileRun_arch m h t env hfm heq
-    apply fast_retire m h hirq hpc hlow i hdec s'.npc s'.x s'.pages hok.2.1 hok.2.2.1 hok.2.2.2
+    apply fast_retire m h hirq hpc hlow i hdec s'.npc s'.regs s'.pages hok.2.1 hok.2.2.1 hok.2.2.2
     rw [execute_eq_isem hsem]; exact hrun
   next => exact slowF_spec m h
 
-/-- The continuations `gen`'s arms pass at `m` (`genStepF`'s `retK done slow` and `slow`). -/
+/-- The continuations `gen`'s arms pass at `m` (`genStepF`'s `retK done doneR slow` and `slow`). -/
 abbrev armK (m : M) : Outcome ExceptionType 32 → CS → R :=
   retK (fun npc x pages => fin npc x pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k)
+    (fun npc x pages rd v => fin npc (rset x rd v) pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k)
     (fun _ => slowF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k)
 
 /-- The slow path from `m`, as the arms' second continuation. -/
@@ -156,7 +157,8 @@ abbrev armKf (m : M) : Unit → R :=
   fun _ => slowF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k
 
 /-- **Every arm of `gen`'s step, in continuation style**: the arm runs the code of `t` from `start m`
-with the continuations `armK m` and `armKf m`; by `compileRunK_eq` it is `genFin` of the direct code. -/
+with the continuations `armK m` and `armKf m`; by `compileRunK_eq` it is `genFin` of the direct code
+(on `retire`, whether a write is pending or not: `doneR`'s write is `CS.regs`'s). -/
 theorem genK_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
     (hlow : rd32 m.pages m.pc &&& 3 = 3) (i : Instr)
     (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec = i)
@@ -167,9 +169,11 @@ theorem genK_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ram
   rw [compileRunK_eq]
   have e := genFin_spec m h hirq hpc hlow i hdec t env fm hfm hsem _ rfl
   revert e
-  rcases compileRun fastIface fm t env m (start m) with _ | ⟨o, s'⟩
+  rcases compileRun fastIface fm t env m (start m) with _ | ⟨o, ⟨npc, x, pages, w, rd, v⟩⟩
   · exact id
-  · cases o <;> exact id
+  · cases o
+    · cases w <;> exact id
+    all_goals exact id
 
 /-- A step of an arm that stops is the slow path's stop: the state is unchanged. -/
 theorem armK_stop {fm : List FForm} {Γ : List Ty} {t : Stmt isemSig ExceptionType Γ} {env : REnv Γ} {c : M} {s : CS}
@@ -177,6 +181,7 @@ theorem armK_stop {fm : List FForm} {Γ : List Ty} {t : Stmt isemSig ExceptionTy
     {minc cnt : Bool} {k : K} {pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k'}
     (h : compileRunK fastIface R fm t env c s
       (retK (fun npc x pages => fin npc x pages minstret mcycle mtime mip cnt k)
+        (fun npc x pages rd v => fin npc (rset x rd v) pages minstret mcycle mtime mip cnt k)
         (fun _ => slowF pc x pages minstret mcycle mtime mip minc cnt k))
       (fun _ => slowF pc x pages minstret mcycle mtime mip minc cnt k) =
         .stop pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') :
@@ -186,7 +191,7 @@ theorem armK_stop {fm : List FForm} {Γ : List Ty} {t : Stmt isemSig ExceptionTy
   split at h
   · rename_i o s' _
     cases o
-    · exact absurd h fin_ne_stop
+    · rcases s' with ⟨_, _, _, _ | _, _, _⟩ <;> exact absurd h fin_ne_stop
     all_goals exact slowF_stop h
   · exact slowF_stop h
 

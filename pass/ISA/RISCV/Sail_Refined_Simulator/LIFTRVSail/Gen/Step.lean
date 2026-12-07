@@ -9,13 +9,15 @@ The engine `gen` runs `Fast`'s state (`Fast.M`) with a step made of:
   on the decoder's fields, from `start m` (the next pc at pc + 4): the immediates as the decoder
   computes them (sign-extended, and LUI's and AUIPC's in place: the forms `rvForm`), the immediate shift
   amount and FENCE's fields from the word by a shift (the functions read their low bits);
-- the functions are in continuation style; each arm passes `retK done slow`: when the function retires,
-  `Fast`'s end of a step (`fin`: Sail's `minstret` update and the clock) at the function's next pc,
-  registers and pages; on anything else (a trap, including the term's own misaligned-jump and alignment
-  traps, or a load or store that is not a plain RAM access) and on every word the decoder does not know,
-  `Fast`'s slow path (`slowF`: `Arch`'s own step on the view). So a branch ends in `done` with the next
-  pc, as `fast`'s step does, and no state record is built (`genFin` is the same end in direct style,
-  the form the proofs use).
+- the functions are in continuation style; each arm passes `retK done doneR slow`: when the function
+  retires, `Fast`'s end of a step (`fin`: Sail's `minstret` update and the clock) at the function's next
+  pc, registers and pages, through one of two join points shared by the arms: `doneR` when a register
+  write is pending (the function hands it over as the register and the value, and `doneR` does the
+  step's one `rset`, as `fast`'s `r` does), else `done`; on anything else (a trap, including the term's
+  own misaligned-jump and alignment traps, or a load or store that is not a plain RAM access) and on
+  every word the decoder does not know, `Fast`'s slow path (`slowF`: `Arch`'s own step on the view). So
+  a branch ends in `done` with the next pc, as `fast`'s step does, no state record is built, and no arm
+  writes a register itself (`genFin` is the same end in direct style, the form the proofs use).
 
 Nothing here is hand-written instruction semantics: the semantics come from the terms through the
 compiler. `genLoop` and `genLoopStats` are `Fast.loop` and `Fast.loopStats` with this step. The proof
@@ -28,40 +30,51 @@ namespace LIFTRVSail.Gen
 open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast
 
 /-- The end of a step from a generated function's result: on `retire`, `Fast`'s end of a step at the
-function's next pc, registers and pages; on anything else, the slow path. -/
+function's next pc, registers (with its pending write, `CS.regs`) and pages; on anything else, the slow
+path. -/
 @[inline] def genFin (r : Option (Outcome Arch.ExceptionType 32 × CS)) (pc : UInt32) (x : Array UInt32)
     (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
   match r with
-  | some (.retire, s') => fin s'.npc s'.x s'.pages minstret mcycle mtime mip cnt k
+  | some (.retire, s') => fin s'.npc s'.regs s'.pages minstret mcycle mtime mip cnt k
   | _ => slowF pc x pages minstret mcycle mtime mip minc cnt k
 
 /-- The continuation an arm passes to a generated function (`genFin` in continuation style): on
-`retire`, the end of a retired step `done` at the function's next pc, registers and pages; on anything
-else, the slow path. Inlined at each of the function's exits, so the state a branch leaves is passed to
-`done` as its fields, never built. -/
-@[inline] def retK (done : UInt32 → Array UInt32 → Pages → R) (slow : Unit → R) :
+`retire`, the end of a retired step at the function's next pc, registers and pages, `doneR` with the
+pending register write's register and value when there is one, else `done`; on anything else, the slow
+path. Inlined at each of the function's exits, where the state a branch leaves is a constructor and
+whether a write is pending a literal: the branch jumps to `doneR` or `done` with the state's fields,
+and the state is never built. -/
+@[inline] def retK (done : UInt32 → Array UInt32 → Pages → R)
+    (doneR : UInt32 → Array UInt32 → Pages → UInt32 → UInt32 → R) (slow : Unit → R) :
     Outcome Arch.ExceptionType 32 → CS → R
-  | .retire, s' => done s'.npc s'.x s'.pages
+  | .retire, s' => bif s'.w then doneR s'.npc s'.x s'.pages s'.rd s'.v else done s'.npc s'.x s'.pages
   | _, _ => slow ()
 
 set_option hygiene false in
-/-- An arm of `genStepF`: the generated function `f` from `start`, in continuation style (`retK`, and
-the slow path where an access declines), written out in each arm (not shared between the arms through
-a local function holding the registers and pages, which would make every register write and store copy
-them); the end of a retired step (`done`) and the slow path (`slow`) hold no array and are shared. -/
+/-- An arm of `genStepF`: the generated function `f` from `start` (no write pending), in continuation
+style (`retK`, and the slow path where an access declines), written out in each arm (not shared between
+the arms through a local function holding the registers and pages, which would make every register
+write and store copy them); the ends of a retired step (`done`, `doneR`) and the slow path (`slow`) are
+shared. -/
 local macro "arm " f:term : term =>
-  `($f ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ ⟨pc + 4, x, pages⟩ (retK done slow) slow)
+  `($f ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ ⟨pc + 4, x, pages, false, 0, 0⟩
+    (retK done doneR slow) slow)
 
--- `done` and `slow` are used through the `arm` macro, which the unused-variables linter does not see
+-- `done`, `doneR` and `slow` are used through the `arm` macro, which the unused-variables linter does
+-- not see
 set_option linter.unusedVariables false in
 /-- One step of `gen` on the state's fields. -/
 @[inline] def genStepF (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
   if noIrq mip k && ramOK k pc 3 then
     let w := rd32 pages pc
-    -- the end of a step that retired, shared by the arms; it holds no array
+    -- the end of a step that retired with no register write, shared by the arms
     let done (npc : UInt32) (x' : Array UInt32) (pages' : Pages) : R :=
       fin npc x' pages' minstret mcycle mtime mip cnt k
+    -- the end of a step that retired with a register write, shared by the arms: the step's one write
+    -- (`fast`'s `r`)
+    let doneR (npc : UInt32) (x' : Array UInt32) (pages' : Pages) (rd v : UInt32) : R :=
+      fin npc (rset x' rd v) pages' minstret mcycle mtime mip cnt k
     -- the slow path from the state before the step, shared by the arms
     let slow (_ : Unit) : R := slowF pc x pages minstret mcycle mtime mip minc cnt k
     match fastDecode w (k.misa &&& 0x1000 != 0) with

@@ -5,11 +5,12 @@
 `isem_gen` (`pass/ISA/Shared/LIFT/ISemGen.lean`) specializes the compiler on each kind's term
 (`ISemTerms.lean`) for `Fast`'s state (`fastIface`, `Gen/Iface.lean`) and emits, for each kind `NAME`:
 - `gen_NAME {ρ} (f0 … : UInt32) (m : Fast.M) (s : CS) (k : Outcome ExceptionType 32 → CS → ρ)
-  (kf : Unit → ρ) : ρ`, `@[inline]`: straight-line code on machine words (`rget`, `rset`, `rd*`, `wr*`,
-  `UInt32` operations) in continuation style, taking the kind's fields in the order of the table, each a
+  (kf : Unit → ρ) : ρ`, `@[inline]`: straight-line code on machine words (`rget`, `rd*`, `wr*`, `UInt32`
+  operations) in continuation style, taking the kind's fields in the order of the table, each a
   `UInt32` in the form `rvForm` gives its sort (an immediate as the decoder computes it: sign-extended,
   or the upper immediate in place; any other field, its low bits), and ending each branch in `k o s'`
-  (or `kf ()` where an access declines);
+  (or `kf ()` where an access declines), a register write handed over in `s'` as its pending write
+  (register and value), not done;
 - `gen_NAME.eq : gen_NAME f0 … m s k kf = compileRunK fastIface ρ fm sem_NAME (REnv.cons f0 …) m s k kf`,
   with `fm` the term's fields' forms (`[.sext, .low, .low]` for ADDI), by `rfl`, checked by the kernel.
 
@@ -18,7 +19,9 @@ Nothing below is written by hand except the list of kinds. The kinds are the 46 
 computed number and are not compiled: `gen` runs them on `Fast`'s slow path, as `fast` does.
 
 `gen_ADDI` is, for example (`#print LIFTRVSail.Gen.gen_ADDI`):
-`k .retire { npc := s.npc, x := rset s.x (regIdx f2) (rget s.x (regIdx f1) + f0), pages := s.pages }`.
+`k .retire { npc := s.npc, x := s.regs, pages := s.pages, w := true, rd := regIdx f2,
+v := rget s.regs (regIdx f1) + f0 }`; inlined in `gen`'s step from `start` (nothing pending: `s.regs`
+is the registers), it hands `doneR` the register and the value, and `doneR` writes it.
 -/
 import LIFT.ISemGen
 import LIFTRVSail.Gen.Iface
