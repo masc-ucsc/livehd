@@ -101,3 +101,45 @@ The same facts are written down more than once. Each item says where, and which 
    become `stim v1` (`pass/lean/tools/scripts/sim_compare.py stim`, [vcd.md](vcd.md)), and
    `sim_compare.py diff` compares a native and a Lean run cycle by cycle, not only through
    checkpoints.
+5. **The walkers' pre-lowering (one memory-port numbering since Phase 5; the rest differs by
+   design).** Three C++ walkers read an LGraph:
+   - `pass/lg2lnast`, for the native kernels of `lhd sim`;
+   - pass.lean's `scan_design`, for the certificates;
+   - `inou/cgen`, for Verilog.
+
+   Each step's semantics is one implementation in `graph/`, called by every walker that does the
+   step:
+   - a compact loop becomes one instance per iteration with `graph_util::materialize_occurrence`
+     (`occurrence_materialize.hpp`);
+   - instances are spliced with `inline_sub_instance` and `Host_inliner` (`inline_sub.hpp`);
+   - Rxor and Popcount become `Get_mask` bits joined by an Xor or Sum tree with
+     `lower_counted_reductions_copy` (`reduce_lower.hpp`; pass.lean, pass.isabelle). The bit count
+     comes from `reduction_count`;
+   - a memory's port numbering and its `fwd` and `undef` rows come from `memory_accesses`,
+     `memory_read_output` and `Memory_forwarding_row` (`memory_ports.hpp`). lg2lnast and cgen use
+     them, and pass.lean since Phase 5;
+   - state names come from `sim_names.hpp`.
+
+   Which steps a walker runs differs on purpose, so the native and the Lean simulators see
+   different lowered designs of one LGraph:
+   - **Loops.** pass.lean realizes every rolled loop and splices each iteration into the top
+     (`loop_realize.hpp`), because the scan needs flat logic. `lhd sim` expands only a loop whose
+     body holds state, into instances (`sim/dut/lnast_sim.cpp`). It keeps any other loop one `for`,
+     and the kernel keeps it a loop, for speed (`pass/lg2lnast/README.md`). cgen writes one
+     instance per iteration, read from the loop's occurrences, with no graph rewrite.
+   - **Reductions.** pass.lean expands them. lg2lnast and cgen keep the native operator.
+   - **Hierarchy.** `lhd sim` keeps instances, each module its own kernel. pass.lean refuses a
+     Sub, so a hierarchical design is exported after `--set compile.flatten=true`.
+   - **Memories.** Which port blocks count, and what is refused, are each flow's own:
+     - lg2lnast skips a block that has no addr, din or enable, even when it has a clock.
+       pass.lean counts such a block as a write port unless the cell is whole-array, and refuses
+       it.
+     - pass.lean also refuses a non-constant `rdport` and a port without an enable.
+   - **Read-during-write with ordering `none` (`undef`).** Each simulator reads a legal answer,
+     but a different one. The native kernel reads the committed contents. The certificate takes
+     the undefined bits from a free input, so a Lean run reads whatever that input carries. A
+     native-against-Lean comparison (`sim_compare.py diff`) of a run where such a collision
+     happens may therefore disagree without either side being wrong.
+
+   Making any of these the same would change the native kernels, `dut.json` or what `lhd sim`
+   accepts, or the certificates.

@@ -107,8 +107,10 @@ Sim_emitted emit_sim(const Sim_request& request) {
     return result;
   };
 
-  // The lowering splices instances that sit on an instance-level cycle into their parent, so it
-  // works on a private copy of the library (the caller's graphs go on to the compile cache).
+  // The lowering rewrites graphs: a compact loop whose body holds state is expanded into instances
+  // below, and lg2lnast splices the module calls inside a compact-loop body into that body
+  // (Lowering::lower_loop). So it works on a private copy of the library (the caller's graphs go on
+  // to the compile cache).
   hhds::GraphLibrary library;
   std::vector<std::shared_ptr<hhds::Graph>> graphs;
   absl::flat_hash_set<const hhds::Graph*> visited;
@@ -233,11 +235,11 @@ Sim_emitted emit_sim(const Sim_request& request) {
     return fail("no DUT root (every definition is instantiated by another one)");
   }
 
-  // Lower what the roots reach, on demand: lowering a graph splices the instances that sit on an
-  // instance-level ring into it, so afterwards it calls fewer modules than it instantiated -- and a
-  // module that was spliced everywhere (or that nothing instantiates any more) needs no LNAST of its
-  // own. minion's frontend is spliced into the core and the core into the top: lowered standalone as
-  // well, the same logic was lowered three times.
+  // Lower what the roots reach, on demand: each module once, on its own (an instance ring is broken
+  // with settled nets, not by splicing: pass/lg2lnast/README.md, item 11), then the modules its
+  // ordinary instances call. A compact-loop body is lowered inside its loop's `for`, with the module
+  // calls in it spliced into the body, so neither the body nor a module that only a body calls is
+  // lowered on its own; nor is a module nothing reaches.
   std::vector<std::shared_ptr<Lnast>> lnasts;
   std::vector<std::pair<std::string, std::string>> skipped;
   absl::flat_hash_map<hhds::Gid, std::string> init_programs;
@@ -259,7 +261,7 @@ Sim_emitted emit_sim(const Sim_request& request) {
       if (!Pass_lg2lnast::lower({g}, request.passes, lnasts, &skipped, false, true)) {
         return fail("unknown LNAST stream pass in pass.lg2lnast.passes");
       }
-      for (const auto node : g->body().nodes()) {  // what it still calls
+      for (const auto node : g->body().nodes()) {  // what it calls
         if (livehd::graph_util::type_op_of(node) == Ntype_op::Sub && !node.is_loop_subnode()) {
           if (auto child = node.get_subnode_graph(); child && !lowered.contains(child->get_gid())) {
             work.push_back(std::move(child));

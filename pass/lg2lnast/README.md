@@ -75,19 +75,22 @@ Added for the minion/boom/gemmini work: memories with byte/bit write enables (`w
 lower to a read-modify-write of the entry with one conditional `set_mask` per lane (`__wlaneN`);
 that form is verified by simulation (`lnast_llvm_diff_test`, `mem_bytes`) but LEC refutes its
 round trip on an uninitialized memory, so it is not in the LEC list. A Sub instance cycle (the
-`fcall` form needs every argument before any output) is resolved by splicing the stuck instances
-into the graph in memory (`graph_util::Host_inliner`) and lowering again; `fproperty` and `lgassert`
+`fcall` form needs every argument before any output) is broken with a settled net, not by splicing
+(item 11 below); `fproperty` and `lgassert`
 markers are skipped, and so is `lgundef` except for `lhd sim` (`lower(..., sim_markers)`), which keeps it
 as `fcall(<marker name>, lgundef, store(cond, c))` for `lnast_llvm` to report (sim.warn_undefined; tolg
 has no such module). For the same warnings, the LNAST nodes lowered from a Div/Rem or a memory carry the
 cell's source line (`srcid`). `Latch` cells are registers
 with `latch`/`enable`/`enable_high` attributes (the front end's `reg l:[latch=true, enable=g]`) and a
-`Clock_cell` is `Clock(clock_pin=clk, enable=en)`. Cells are ordered before any statement is built, so
-the probe for stuck instances builds nothing. A REGISTERED memory's `fwd` rows must each be a prefix of
+`Clock_cell` is `Clock(clock_pin=clk, enable=en)`. Cells are ordered before any statement is built.
+A REGISTERED memory's `fwd` rows must each be a prefix of
 its write ports (each read forwards the colliding data of the first writes, in port order); a runtime or
 non-prefix matrix, or `fwd` and `undef` both driven, is declined (a matrix is never read as "absent"). An
-`undef` (ordering none) collision reads the committed value. Known gaps: several clocks; n-ary
-Mux/compare, LUT, compact loops with a break/continue or an activation, or a state element in the body.
+`undef` (ordering none) collision reads the committed value. A compact loop with a run-time `break` or
+`continue`, or a run-time activation, stays one `for` whose trips are predicated (`Lowering::lower_loop`:
+the first trip takes the loop's activation, trip k is active when trip k-1 was and set its
+`next_active`). Known gaps: several clocks; n-ary Mux/compare, LUT,
+a state element in a compact-loop body.
 
 Memory initial images: a constant `initial` of any value is the memory's power-on contents and its reset
 reload, spelled `attr_set(m, "initial", <const>)`: the packed size*bits constant, entry 0 in the low bits
