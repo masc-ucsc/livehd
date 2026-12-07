@@ -118,13 +118,15 @@ cc_library(
 # Small header-level graph helper checks in one binary (disjoint gtest suites,
 # each test opens its own uniquely named Hhds_graph_library): cell_test (Ntype
 # sink/name metadata), node_util_smoke (hotmux/mask/hier-name helpers),
-# const_pool_smoke (create_const pooling), ge_weight_smoke (node_util ge_weight).
+# const_pool_smoke (create_const pooling), ge_weight_smoke (node_util ge_weight),
+# memory_ports_smoke (memory port numbering and fwd/undef matrix rows).
 cc_test(
     name = "graph_util_test",
     srcs = [
         "cell_test.cpp",
         "const_pool_smoke.cpp",
         "ge_weight_smoke.cpp",
+        "memory_ports_smoke.cpp",
         "node_util_smoke.cpp",
     ],
     copts = COPTS,

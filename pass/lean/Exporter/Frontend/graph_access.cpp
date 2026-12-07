@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "hlop/readmem.hpp"
+#include "memory_ports.hpp"
 
 namespace lean_pass {
 [[noreturn]] void fatal(const LeanCtx& /*ctx*/, const std::string& msg) { throw Emit_error("[ERROR] pass.lean: " + msg); }
@@ -363,24 +364,33 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
   // That port is the cell's clock, not a malformed write port, so it must not
   // be refused here before the whole-array refusal can name the shape.
   const bool whole_array = !mi.update_pin.is_invalid() || !mi.update_enable_pin.is_invalid() || !mi.bulk_reset_pin.is_invalid();
+  // Which port blocks are accesses, and their read and write ordinals, come
+  // from graph_util::memory_accesses (graph/memory_ports.hpp), the numbering
+  // lg2lnast and cgen decode by. The classifier is pass.lean's own. A resize
+  // gap (a port_id that never appeared on any sink) is neither a read nor a
+  // write, so a sparse port map is not mistaken for a malformed write. A block
+  // that carries only a clock is a port here unless the cell is whole-array
+  // (lg2lnast skips it), and is refused below as a write without an address.
+  using livehd::graph_util::Memory_access;
+  const auto access_of = [whole_array](const Memory_port_info& p) {
+    if (p.addr.is_invalid() && p.din.is_invalid() && p.enable.is_invalid() && (whole_array || p.clock.is_invalid())) {
+      return Memory_access::absent;
+    }
+    return p.rdport ? Memory_access::read : Memory_access::write;
+  };
+  // Checked in port order: the first faulty block is the one reported.
   for (size_t idx = 0; idx < mi.ports.size(); ++idx) {
     auto& p = mi.ports[idx];
     p.port_id = idx;
-    // A resize gap (a port_id that never appeared on any sink) is not a real
-    // port; skip it so a sparse port map is not mistaken for a malformed write.
-    if (p.addr.is_invalid() && p.din.is_invalid() && p.enable.is_invalid() && (whole_array || p.clock.is_invalid())) {
-      continue;
-    }
-    if (p.rdport) {
-      mi.read_ports.push_back(idx);
+    const auto access = access_of(p);
+    if (access == Memory_access::read) {
       if (p.addr.is_invalid()) {
         fatal(ctx, "Memory node n_" + std::to_string(mi.nid) + " read port missing addr.");
       }
       if (p.enable.is_invalid()) {
         fatal(ctx, "Memory node n_" + std::to_string(mi.nid) + " read port missing enable.");
       }
-    } else {
-      mi.write_ports.push_back(idx);
+    } else if (access == Memory_access::write) {
       if (p.addr.is_invalid()) {
         fatal(ctx, "Memory node n_" + std::to_string(mi.nid) + " write port missing addr.");
       }
@@ -392,13 +402,17 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
       }
     }
   }
+  const auto accesses = livehd::graph_util::memory_accesses(mi.ports, access_of);
+  mi.read_ports = accesses.reads;
+  mi.write_ports = accesses.writes;
 
-  // Read-data output pin id follows the cgen convention (see cgen_verilog.cpp:
-  // create_driver_pin(n_wr_ports + n_rd_pos)): dout pid = (total write ports) +
-  // (read-port index in port order).  Consumers of a multi-read memory connect
-  // to these per-port driver pins; the emitter binds n_<mem>_p<pid> to match.
+  // Read ordinal k's data comes out of driver pin `writes + k`
+  // (graph_util::memory_read_output, cgen's create_driver_pin(n_wr_ports +
+  // n_rd_pos)). Consumers of a multi-read memory connect to these per-port
+  // driver pins; the emitter binds n_<mem>_p<pid> to match.
+  const auto n_writes = static_cast<int>(mi.write_ports.size());
   for (size_t k = 0; k < mi.read_ports.size(); ++k) {
-    mi.ports[mi.read_ports[k]].driver_pid = static_cast<uint32_t>(mi.write_ports.size() + k);
+    mi.ports[mi.read_ports[k]].driver_pid = static_cast<uint32_t>(livehd::graph_util::memory_read_output(n_writes, static_cast<int>(k)));
   }
 
   // ---------------------------------------------------------------------------
@@ -616,12 +630,13 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
       fatal(ctx, memory_policy_summary(mi) + ". the `undef` matrix overflows the bit position `Dlop::bit_test` accepts.");
     }
     for (size_t r = 0; r < n_rd; ++r) {
+      // Row r, write w is bit r * n_wr + w (graph_util::Memory_forwarding_row).
+      const livehd::graph_util::Memory_forwarding_row row(undef_const, static_cast<int>(n_wr), static_cast<int>(r));
       for (size_t w = 0; w < n_wr; ++w) {
-        const auto pos = static_cast<int>(r * n_wr + w);
-        if (undef_const.unknown_bit_test(pos)) {
+        if (row.unknown(static_cast<int>(w))) {
           fatal(ctx, memory_policy_summary(mi) + ". the `undef` matrix has an unknown cell.");
         }
-        mi.undef_rows[r][w] = undef_const.bit_test(pos);
+        mi.undef_rows[r][w] = row.selects(static_cast<int>(w));
       }
     }
   }
@@ -644,15 +659,15 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
                        + " bits (reads x writes), which overflows the bit position `Dlop::bit_test` accepts.");
       }
       for (size_t r = 0; r < n_rd; ++r) {
+        const livehd::graph_util::Memory_forwarding_row row(fwd_const, static_cast<int>(n_wr), static_cast<int>(r));
         for (size_t w = 0; w < n_wr; ++w) {
-          const auto pos = static_cast<int>(r * n_wr + w);
           // An UNKNOWN cell is not a policy.  Reading it as 0 would export a
           // read-first proof about a window the design leaves undetermined, so
           // it joins the non-constant case and is refused where observable.
-          if (fwd_const.unknown_bit_test(pos)) {
+          if (row.unknown(static_cast<int>(w))) {
             mi.fwd_known = false;
           }
-          mi.fwd_rows[r][w] = fwd_const.bit_test(pos);
+          mi.fwd_rows[r][w] = row.selects(static_cast<int>(w));
         }
       }
     }

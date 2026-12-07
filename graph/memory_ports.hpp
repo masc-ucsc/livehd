@@ -35,11 +35,16 @@ Memory_accesses memory_accesses(const Ports& ports, Classify classify) {
 // are interleaved in the cell's input blocks.
 constexpr hhds::Port_id memory_read_output(int writes, int read_ordinal) { return static_cast<hhds::Port_id>(writes + read_ordinal); }
 
+// One read's row of a (read x write) matrix, `fwd` or `undef`: the cell for
+// read ordinal r and write ordinal w is bit r * writes + w.
 class Memory_forwarding_row {
 public:
   Memory_forwarding_row(const Dlop& matrix, int writes, int read_ordinal) : matrix_(matrix), first_(read_ordinal * writes), writes_(writes) {}
 
   bool selects(int write_ordinal) const { return matrix_.bit_test(first_ + write_ordinal); }
+
+  // The cell is unknown (x): not a policy, so a caller that needs one refuses it.
+  bool unknown(int write_ordinal) const { return matrix_.unknown_bit_test(first_ + write_ordinal); }
 
   std::optional<int> prefix() const {
     int count = 0;
