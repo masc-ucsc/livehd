@@ -25,7 +25,15 @@
 #      drops, by each path lift_run takes), and `engine_lockstep cache arch smc` (whole runs of four
 #      self-modifying programs: an instruction rewritten by SW, SH, SB, and by a SW from another page,
 #      after it ran; each program checks its own result), with `fast arch smc` as the reference;
-#   7. the selector: `lift_run <file> engine:nope` and `engine_lockstep nope arch selftest` exit 2
+#   7. the engine block (milestone M5c: basic blocks over cache's decode cache) against arch, fast and
+#      cache: `engine_lockstep block arch selftest` and `block fast random count:20` (step by step:
+#      each step is a run of one step, a budget of 0, so cache's step), `engine_lockstep block arch
+#      runs count:5`, `block fast runs count:20` and `block cache runs count:20` (whole runs: runs of
+#      blocks, chaining through branches and jumps, the interrupt budget (the timer self-test takes its
+#      interrupt in a spin loop), stores, by each path lift_run takes), and `engine_lockstep block arch
+#      smc` (the self-modifying programs as whole runs, among them two whose rewriting store runs
+#      inside a block: one rewrites the loop's first instruction, one the instruction right after it);
+#   8. the selector: `lift_run <file> engine:nope` and `engine_lockstep nope arch selftest` exit 2
 #      and name the engines there are, before reading any file.
 # Prints `PASS engine_lockstep: ...` (exit 0), else one FAIL line per part that failed (exit 1).
 set -uo pipefail
@@ -68,6 +76,13 @@ part runs_cache_arch '^PASS engine_lockstep_runs: cache against arch: ' cache ar
 part runs_cache_fast '^PASS engine_lockstep_runs: cache against fast: ' cache fast runs count:20 steps:2000 seed:1 body:1000
 part smc_cache_arch '^PASS engine_lockstep_smc: cache against arch: ' cache arch smc
 part smc_fast_arch '^PASS engine_lockstep_smc: fast against arch: ' fast arch smc
+# block (M5c) against arch, fast and cache; the self-modifying programs on block
+part selftest_block_arch '^PASS engine_lockstep_selftest: block against arch: ' block arch selftest
+part random_block_fast '^PASS engine_lockstep_random: block against fast: ' block fast random count:20 steps:2000 seed:1 body:1000
+part runs_block_arch '^PASS engine_lockstep_runs: block against arch: ' block arch runs count:5 steps:2000 seed:1 body:1000
+part runs_block_fast '^PASS engine_lockstep_runs: block against fast: ' block fast runs count:20 steps:2000 seed:1 body:1000
+part runs_block_cache '^PASS engine_lockstep_runs: block against cache: ' block cache runs count:20 steps:2000 seed:1 body:1000
+part smc_block_arch '^PASS engine_lockstep_smc: block against arch: ' block arch smc
 
 # the selector refuses an unknown engine (exit 2, naming the engines) before it reads the file
 want='unknown engine nope (engines: fast, arch, gen, cache, block)'
@@ -80,4 +95,4 @@ if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_engine_lockstep.txt"; the
   echo "FAIL engine_lockstep: engine_lockstep nope (exit $rc; $OUT/select_engine_lockstep.txt)"; bad=1
 fi
 [[ $bad -eq 0 ]] || exit 1
-echo "PASS engine_lockstep: the harness's control on both orders, the self-tests with arch under test, whole runs of 30 programs on both engines (run, runStats, logRun), gen against arch (self-tests, whole runs) and fast (20 random programs), cache against arch (self-tests, whole runs, 4 self-modifying programs) and fast (20 random programs, whole runs of 30), and the selector's refusal (results in $OUT)"
+echo "PASS engine_lockstep: the harness's control on both orders, the self-tests with arch under test, whole runs of 30 programs on both engines (run, runStats, logRun), gen against arch (self-tests, whole runs) and fast (20 random programs), cache against arch (self-tests, whole runs, 6 self-modifying programs) and fast (20 random programs, whole runs of 30), block against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs, whole runs of 30) and cache (whole runs of 30), and the selector's refusal (results in $OUT)"

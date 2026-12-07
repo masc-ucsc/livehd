@@ -137,7 +137,7 @@ length), will be its own words, as `Knobs` are on the RTL side.
 | `arch` | `archEngine` | `RefState` | `runByStep` on `Arch.driverStep` | slow: tens of thousands of instructions per second on riscv-tests; its memory is a function of the writes, so a read walks back through every store |
 | `gen` (G3) | `genEngine` | `Fast.M` | `Gen.genRun`: `Fast.loop` with `Gen.genStepF` (`Fast`'s guards and decoder, then the functions generated from the `ISem` terms, else `Fast`'s slow path) | of `fast`'s order; not yet measured on the server |
 | `cache` (M5b) | `cacheEngine` | `Fast.M` | `Cache.run`: `Fast`'s guards, arms and slow path with a decode cache; HTIF's `done` tested only after a slow step | 1.23 to 1.36 times `fast` on M0's workloads (indicative, a development machine); not yet measured on the server |
-| `block` (M5c) | `blockEngine` | `Fast.M` | `Block.run`: runs of basic blocks over `cache`'s decode cache (the guards, the interrupt test, the fuel test and the counters once per run of blocks), then `cache`'s step | not yet measured on the server |
+| `block` (M5c) | `blockEngine` | `Fast.M` | `Block.run`: runs of basic blocks over `cache`'s decode cache (the guards, the interrupt test, the fuel test and the counters once per run of blocks), then `cache`'s step | 2.56 to 4.60 times `fast` and 2.04 to 3.40 times `cache` on M0's workloads, 0.98 to 1.30 times M0's v8 probe (indicative, a development machine); not yet measured on the server |
 
 - `fast` is the simulator. Its counters are `fast` and `slow`. Its commit line is
   `Fast.commitLine`.
@@ -359,10 +359,13 @@ Drivers:
   - `runs` runs each program by each path `lift_run` takes (`run`, `runStats`, `logRun`) on both
     engines: the same end, the same steps left, counters that add up to the steps, the same commit
     log.
-  - `smc` (milestone M5b) runs four self-modifying programs the same way (an instruction rewritten by
-    SW, SH, SB, and by a SW from another page, after it ran), and each program's own check must pass:
-    an engine with a decode cache must drop what a store overwrites. Step by step, each step is a run
-    of one step, so a cache inside `run` starts empty at every step; only whole runs reach its hits.
+  - `smc` (milestone M5b) runs six self-modifying programs the same way (an instruction rewritten by
+    SW, SH, SB, by a SW from another page, and, since M5c, by a SW that itself runs inside a block,
+    rewriting the loop's first instruction or the instruction right after it, after it ran), and each
+    program's own check must pass: an engine with a decode cache must drop what a store overwrites.
+    Step by step, each step is a run of one step, so a cache inside `run` starts empty at every step;
+    only whole runs reach its hits. For `block`, a run of one step has a budget of 0, so step by step
+    it is `cache`'s step; only whole runs reach its blocks.
 - The Sail oracle's lockstep, `lift_lockstep` (`Oracle/Lockstep.lean`, lake only), compares `Arch`
   with Sail's model. It is separate code, because the Sail model is built by lake only and cannot be
   an engine of `.build-proj.sh`'s build. It prints its lines with the harness's line functions, so

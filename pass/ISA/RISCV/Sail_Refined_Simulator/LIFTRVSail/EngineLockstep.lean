@@ -49,8 +49,10 @@ perturbs `Fast`'s state itself (`perturb`).
 its counters adding up to the steps) and `logRun` (the same commit log on both engines).
 
 **Self-modifying programs** (`smc`, milestone M5b): whole runs, as `runs`, of programs that rewrite an
-instruction after it has run and then run it again (by SW, SH, SB, and by a SW from another page),
-each checking its own result: an engine with a decode cache must drop the old instruction.
+instruction after it has run and then run it again (by SW, SH, SB, and by a SW from another page;
+since M5c also by a store that itself runs inside a block, rewriting the loop's first instruction
+or the instruction right after it), each checking its own result: an engine with a decode cache must
+drop the old instruction.
 -/
 import HDLProof.Run.Image
 import LIFTRVSail.Engine
@@ -437,17 +439,36 @@ def smcFar : ByteArray :=
   assemble 0x80000000 <| pre ++ List.replicate (2048 - itemWords pre) (W 0) ++
     [lbl "far", lbl "patch", W (addi a0 a0 1), W (addi s1 s1 (-1)), br (bne s1 0) "patch", W (jalr 0 1 0)]
 
+/-- A store that runs inside a block and rewrites a word a block runs (milestone M5c: the engine
+`block`, whose blocks read the decode cache): the loop `patch: addi a0, a0, k; add t1, t1, t3;
+sw t1, 0(t0); addi s1, s1, -1; bne s1, x0, patch` (`t0` = the address of `patch`, `t3` = 1 << 20, so
+each store writes the next `addi` with `k + 1`) runs 4 times: `a0 = 1 + 2 + 3 + 4 = 10`. From the
+second time on the store is cached, so a block runs it, and the next time round `patch` must be the
+new word. With `next`, the store rewrites the instruction right after it in the same block
+(`loop: add t1, t1, t3; sw t1, 0(t0); patch: addi a0, a0, k; …; bne s1, x0, loop`): `a0 = 2 + 3 + 4 + 5 = 14`. -/
+def smcBlock (next : Bool) : ByteArray := assemble 0x80000000 <|
+  li gp 1 ++ li a0 0 ++ li s1 4 ++ li t1 0x00150513 ++ li t3 0x100000 ++ la t0 "patch" ++
+  (if next then
+    [lbl "loop", W (add t1 t1 t3), W (sw t1 t0 0), lbl "patch", W (addi a0 a0 1), W (addi s1 s1 (-1)),
+     br (bne s1 0) "loop"]
+  else
+    [lbl "patch", W (addi a0 a0 1), W (add t1 t1 t3), W (sw t1 t0 0), W (addi s1 s1 (-1)),
+     br (bne s1 0) "patch"]) ++
+  expect a0 (if next then 14 else 10) ++ [j "pass"] ++ passFail
+
 /-- The self-modifying programs: an instruction that has run (so a decode cache holds it) is rewritten
 by a store and run again; each program checks its own result (a cache that kept the old instruction
 ends with `a0 = 5`, and the program's verdict is FAIL(1)). `smc_sw`: SW of `addi a0, a0, 16` (`a0 = 35`);
 `smc_sh`: SH of 0x0025 into the upper half (`addi a0, a0, 2`, `a0 = 7`); `smc_sb`: SB of 0x01 into the top
 byte (`addi a0, a0, 17`, `a0 = 37`); `smc_far`: the loop on another page, rewritten by a SW from the
-first page (`a0 = 35`). Code at 0x80000000, `tohost` at 0x80001000. -/
+first page (`a0 = 35`); `smc_block_loop` and `smc_block_next` (milestone M5c, `smcBlock`): the
+rewriting store runs again and again, so from its second run on a block runs it (`a0 = 10`, `a0 = 14`).
+Code at 0x80000000, `tohost` at 0x80001000. -/
 def smcPrograms : List (String × ByteArray) :=
   [("smc_sw", smcProgram (li t1 0x01050513 ++ [W (sw t1 t0 0)]) 35),
    ("smc_sh", smcProgram (li t1 0x0025 ++ [W (sh t1 t0 2)]) 7),
    ("smc_sb", smcProgram (li t1 1 ++ [W (sb t1 t0 3)]) 37),
-   ("smc_far", smcFar)]
+   ("smc_far", smcFar), ("smc_block_loop", smcBlock false), ("smc_block_next", smcBlock true)]
 
 end Smc
 
@@ -460,7 +481,7 @@ def smc {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) : IO UI
     report o
     if o.status != "SAME" || o.verdict != "PASS" then bad := bad + 1
   if bad == 0 then
-    IO.println s!"PASS engine_lockstep_smc: {pairText E₁ E₂}: {smcPrograms.length} self-modifying programs (an instruction rewritten by SW, SH, SB, and by a SW from another page, after it ran), run, runStats and logRun end the same on both, each program's check passes"
+    IO.println s!"PASS engine_lockstep_smc: {pairText E₁ E₂}: {smcPrograms.length} self-modifying programs (an instruction rewritten by SW, SH, SB, by a SW from another page, and by a SW that runs inside a block, after it ran), run, runStats and logRun end the same on both, each program's check passes"
     return 0
   IO.println s!"FAIL engine_lockstep_smc: {pairText E₁ E₂}: {bad} of {smcPrograms.length} programs"
   return 1

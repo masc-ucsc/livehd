@@ -22,7 +22,8 @@ the one whose view gives each step's pc, instruction and store bytes. The progra
 - `runs`: whole runs, by each path a driver takes (`run`, `runStats`, `logRun`): the same end on
   both engines, counters that add up to the steps, the same commit log;
 - `smc` (milestone M5b): the same whole runs on self-modifying programs (an instruction rewritten by
-  SW, SH, SB, and by a SW from another page, after it ran), and each program's own check passes.
+  SW, SH, SB, by a SW from another page, and, since M5c, by a SW that runs inside a block, after it
+  ran), and each program's own check passes.
 
 Prints `PASS engine_lockstep_<mode>: <A> against <B>: ...` and exits 0, or `FAIL ...` and exits 1;
 exits 2 on a usage error, an unknown engine included.
