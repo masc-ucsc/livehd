@@ -6,6 +6,7 @@
     engine_lockstep <A> <B> control
     engine_lockstep <A> <B> random [count:N] [steps:N] [seed:S] [body:N]
     engine_lockstep <A> <B> runs [count:N] [steps:N] [seed:S] [body:N]
+    engine_lockstep <A> <B> smc
     engine_lockstep <A> <B> <elf> [max:N]
 
 `<A>` and `<B>` name engines (`LIFTRVSail/Engine.lean`: `fast`, `arch`, `gen`, `cache`). The harness
@@ -19,7 +20,9 @@ the one whose view gives each step's pc, instruction and store bytes. The progra
   an ELF run that does fails;
 - `control`: each perturbation of `A`'s view must be reported in its field;
 - `runs`: whole runs, by each path a driver takes (`run`, `runStats`, `logRun`): the same end on
-  both engines, counters that add up to the steps, the same commit log.
+  both engines, counters that add up to the steps, the same commit log;
+- `smc` (milestone M5b): the same whole runs on self-modifying programs (an instruction rewritten by
+  SW, SH, SB, and by a SW from another page, after it ran), and each program's own check passes.
 
 Prints `PASS engine_lockstep_<mode>: <A> against <B>: ...` and exits 0, or `FAIL ...` and exits 1;
 exits 2 on a usage error, an unknown engine included.
@@ -34,7 +37,7 @@ open LIFT LIFTRVSail LIFTRVSail.EngineLockstep
 namespace EngineLockstepMain
 
 def usage : String :=
-  s!"usage: engine_lockstep <A> <B> (selftest | control | random [count:N] [steps:N] [seed:S] [body:N] | runs [count:N] [steps:N] [seed:S] [body:N] | <elf> [max:N]); engines: {", ".intercalate (engines.map (·.engine.name))}"
+  s!"usage: engine_lockstep <A> <B> (selftest | control | random [count:N] [steps:N] [seed:S] [body:N] | runs [count:N] [steps:N] [seed:S] [body:N] | smc | <elf> [max:N]); engines: {", ".intercalate (engines.map (·.engine.name))}"
 
 /-- `key:value` options with natural values. -/
 def opts (args : List String) (keys : List String) : Except String (List (String × Nat)) := do
@@ -55,6 +58,7 @@ def getOpt (os : List (String × Nat)) (k : String) (d : Nat) : Nat := (os.find?
 def runMode {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) : List String → IO UInt32
   | ["selftest"] => selftest E₁ E₂
   | ["control"] => control E₁ E₂
+  | ["smc"] => smc E₁ E₂
   | "random" :: rest =>
     match opts rest ["count", "steps", "seed", "body"] with
     | .ok os => random E₁ E₂ (getOpt os "count" 100) (getOpt os "steps" 2000) (getOpt os "seed" 1) (getOpt os "body" 1000)

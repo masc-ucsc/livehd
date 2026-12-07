@@ -47,6 +47,10 @@ perturbs `Fast`'s state itself (`perturb`).
 
 **Whole runs** (`runs`): the paths a driver takes, for both engines: `run`, `runStats` (the same run,
 its counters adding up to the steps) and `logRun` (the same commit log on both engines).
+
+**Self-modifying programs** (`smc`, milestone M5b): whole runs, as `runs`, of programs that rewrite an
+instruction after it has run and then run it again (by SW, SH, SB, and by a SW from another page),
+each checking its own result: an engine with a decode cache must drop the old instruction.
 -/
 import HDLProof.Run.Image
 import LIFTRVSail.Engine
@@ -405,6 +409,60 @@ def runs {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (count
     IO.println s!"PASS engine_lockstep_runs: {pairText E₁ E₂}: {n} programs ({LIFTRVSail.Programs.selftests.length} self-tests, {count} random), run, runStats and logRun end the same on both, counters add up to the steps, commit logs the same"
     return 0
   IO.println s!"FAIL engine_lockstep_runs: {pairText E₁ E₂}: {bad} of {n} programs"
+  return 1
+
+/-! ## Self-modifying programs (milestone M5b: the engine `cache`) -/
+
+section Smc
+open LIFTRVSail.Programs LIFTRVSail.Asm
+
+/-- The number of words of an assembler list (labels take none). -/
+def itemWords (items : List Item) : Nat :=
+  items.foldl (fun n it => match it with | .lbl _ => n | _ => n + 1) 0
+
+/-- A program that runs the word at `patch` (`addi a0, a0, 1`) 3 times, rewrites it with `store`
+(which may use t0 = the address of `patch`), runs it 2 more times, and checks that `a0` is `want`. -/
+def smcProgram (store : List Item) (want : Int) : ByteArray := assemble 0x80000000 <|
+  li gp 1 ++ li a0 0 ++ li s2 0 ++ li s1 3 ++
+  [lbl "loop", lbl "patch", W (addi a0 a0 1), W (addi s1 s1 (-1)), br (bne s1 0) "loop",
+   br (bne s2 0) "check"] ++
+  la t0 "patch" ++ store ++ li s2 1 ++ li s1 2 ++ [j "loop", lbl "check"] ++
+  expect a0 want ++ [j "pass"] ++ passFail
+
+/-- The same with the loop on the page at 0x80002000, rewritten by a SW on the first page. -/
+def smcFar : ByteArray :=
+  let pre := li gp 1 ++ li a0 0 ++ li s1 3 ++ [br (jal 1) "far"] ++
+    la t0 "patch" ++ li t1 0x01050513 ++ [W (sw t1 t0 0)] ++ li s1 2 ++ [br (jal 1) "far"] ++
+    expect a0 35 ++ [j "pass"] ++ passFail
+  assemble 0x80000000 <| pre ++ List.replicate (2048 - itemWords pre) (W 0) ++
+    [lbl "far", lbl "patch", W (addi a0 a0 1), W (addi s1 s1 (-1)), br (bne s1 0) "patch", W (jalr 0 1 0)]
+
+/-- The self-modifying programs: an instruction that has run (so a decode cache holds it) is rewritten
+by a store and run again; each program checks its own result (a cache that kept the old instruction
+ends with `a0 = 5`, and the program's verdict is FAIL(1)). `smc_sw`: SW of `addi a0, a0, 16` (`a0 = 35`);
+`smc_sh`: SH of 0x0025 into the upper half (`addi a0, a0, 2`, `a0 = 7`); `smc_sb`: SB of 0x01 into the top
+byte (`addi a0, a0, 17`, `a0 = 37`); `smc_far`: the loop on another page, rewritten by a SW from the
+first page (`a0 = 35`). Code at 0x80000000, `tohost` at 0x80001000. -/
+def smcPrograms : List (String × ByteArray) :=
+  [("smc_sw", smcProgram (li t1 0x01050513 ++ [W (sw t1 t0 0)]) 35),
+   ("smc_sh", smcProgram (li t1 0x0025 ++ [W (sh t1 t0 2)]) 7),
+   ("smc_sb", smcProgram (li t1 1 ++ [W (sb t1 t0 3)]) 37),
+   ("smc_far", smcFar)]
+
+end Smc
+
+/-- Whole runs (`wholeRun`) on the self-modifying programs: the same on both engines, and each
+program's own check passes (verdict PASS). -/
+def smc {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) : IO UInt32 := do
+  let mut bad := 0
+  for (name, prog) in smcPrograms do
+    let o ← wholeRun E₁ E₂ name (HDLProof.Run.imageOfBin prog 0x80000000) (some LIFTRVSail.Programs.tohostAt) 100000
+    report o
+    if o.status != "SAME" || o.verdict != "PASS" then bad := bad + 1
+  if bad == 0 then
+    IO.println s!"PASS engine_lockstep_smc: {pairText E₁ E₂}: {smcPrograms.length} self-modifying programs (an instruction rewritten by SW, SH, SB, and by a SW from another page, after it ran), run, runStats and logRun end the same on both, each program's check passes"
+    return 0
+  IO.println s!"FAIL engine_lockstep_smc: {pairText E₁ E₂}: {bad} of {smcPrograms.length} programs"
   return 1
 
 /-- Broken copies of an engine, for the control of whole runs: a name, the start of the line that

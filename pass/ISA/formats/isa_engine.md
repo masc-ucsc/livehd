@@ -135,7 +135,7 @@ length), will be its own words, as `Knobs` are on the RTL side.
 | `fast` (the default) | `fastEngine` | `Fast.M` | `Fast.run`, the tail-recursive loop, unchanged | 40 to 60 MIPS on M0's workloads |
 | `arch` | `archEngine` | `RefState` | `runByStep` on `Arch.driverStep` | slow: tens of thousands of instructions per second on riscv-tests; its memory is a function of the writes, so a read walks back through every store |
 | `gen` (G3) | `genEngine` | `Fast.M` | `Gen.genRun`: `Fast.loop` with `Gen.genStepF` (`Fast`'s guards and decoder, then the functions generated from the `ISem` terms, else `Fast`'s slow path) | of `fast`'s order; not yet measured on the server |
-| `cache` (M5b) | `cacheEngine` | `Fast.M` | `Cache.run`: `Fast`'s guards, arms and slow path with a decode cache; HTIF's `done` tested only after a slow step | above `fast`'s; not yet measured on the server |
+| `cache` (M5b) | `cacheEngine` | `Fast.M` | `Cache.run`: `Fast`'s guards, arms and slow path with a decode cache; HTIF's `done` tested only after a slow step | 1.23 to 1.36 times `fast` on M0's workloads (indicative, a development machine); not yet measured on the server |
 
 - `fast` is the simulator. Its counters are `fast` and `slow`. Its commit line is
   `Fast.commitLine`.
@@ -328,7 +328,7 @@ a time, and compares their views after every step.
 Drivers:
 - `fast_lockstep` (`tests/fast_lockstep.lean`) is the harness on (`fast`, `arch`), with its own
   control, which perturbs `Fast`'s state.
-- `engine_lockstep <A> <B> selftest | control | random | runs | <elf>`
+- `engine_lockstep <A> <B> selftest | control | random | runs | smc | <elf>`
   (`tests/engine_lockstep.lean`) runs it on any pair.
   - `control` perturbs `A`'s view in nine fields, from step 40 of the `traps` self-test on; each must
     be reported in its field. Three broken copies of `A` (its counters one too many, its commit
@@ -336,6 +336,10 @@ Drivers:
   - `runs` runs each program by each path `lift_run` takes (`run`, `runStats`, `logRun`) on both
     engines: the same end, the same steps left, counters that add up to the steps, the same commit
     log.
+  - `smc` (milestone M5b) runs four self-modifying programs the same way (an instruction rewritten by
+    SW, SH, SB, and by a SW from another page, after it ran), and each program's own check must pass:
+    an engine with a decode cache must drop what a store overwrites. Step by step, each step is a run
+    of one step, so a cache inside `run` starts empty at every step; only whole runs reach its hits.
 - The Sail oracle's lockstep, `lift_lockstep` (`Oracle/Lockstep.lean`, lake only), compares `Arch`
   with Sail's model. It is separate code, because the Sail model is built by lake only and cannot be
   an engine of `.build-proj.sh`'s build. It prints its lines with the harness's line functions, so
@@ -405,6 +409,6 @@ do. No engine has them yet: both are `none`, and the field holds trivially. The 
    Gate it with an `#audit_axioms` line in `LIFTRVSail/Audit.lean`. Extend `selectEngine_sound`.
 4. Its Sail theorem is `engine_eq_sail_on_classI E h`. Add its instance and a gate line in
    `Bridge/FastSail.lean` and `Bridge/Audit.lean`.
-5. Test it: `engine_lockstep <new> arch selftest|control|random|runs`, and on riscv-tests; add it to
+5. Test it: `engine_lockstep <new> arch selftest|control|random|runs|smc`, and on riscv-tests; add it to
    `tests/engine_lockstep_test.sh` (quick tier) and `tests/engine_riscv_tests.sh` (full tier).
 6. Add its rows to the route README's "What is proved, and what is not", in the same commit.
