@@ -81,7 +81,7 @@ def frame(name, columns, rows=12):
     return path
 
 
-placed = run('fits', ['--set', 'synth.place=true', '--set', f'synth.place.floorplan={frame("fits", columns)}',
+placed = run('fits', ['--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', f'synth.place.floorplan={frame("fits", columns)}',
                       '--emit-dir', f'def:{root}/fits'])['qor']
 assert placed['usyn']['cache']['misses'] == 0, placed['usyn']['cache']
 place = placed['place']
@@ -101,7 +101,7 @@ assert all(b - a >= 2 for a, b in zip(starts, starts[1:])), starts
 
 # One site narrower: no row pair holds q2 with its padding. The packer
 # refuses atomically, naming the cell, and nothing is written.
-error = run('tight', ['--set', 'synth.place=true', '--set', f'synth.place.floorplan={frame("tight", tight_columns)}',
+error = run('tight', ['--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', f'synth.place.floorplan={frame("tight", tight_columns)}',
                       '--emit-dir', f'def:{root}/tight'], False)['error']
 assert 'multirow packing cannot anchor ' in error['message'], error
 assert f'q2 ({instances["q2"]}): no free interval' in error['message'], error

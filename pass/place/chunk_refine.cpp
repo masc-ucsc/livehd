@@ -165,7 +165,7 @@ bool Chunk_seed_store::save() {
 }
 
 Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, const Chunk_plan& plan, std::span<const int> owners,
-                                      std::span<const std::string> names, int iterations, int threads, bool detailed,
+                                      std::span<const std::string> names, int iterations, int threads,
                                       const std::function<void(size_t, Chunk_job&)>& export_job, std::optional<size_t> only, Chunk_seed_store* store,
                                       const std::function<void(std::string_view, int)>& progress) {
   Chunk_refine_stats stats;
@@ -345,12 +345,6 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
         context = number(context, local.node_y.back());
       }
     }
-    // Stepped multi-height rows are handled by the final row-aware legalizer.
-    if (multirow && !export_job) {
-      ++stats.deferred;
-      stats.decisions.push_back({c.id, "deferred", false, false, false});
-      continue;
-    }
     for (const auto& strip : excluded[j]) {
       double x = strip[0] - b[0], y = strip[1] - b[1], sx = strip[2] - strip[0], sy = strip[3] - strip[1];
       add(x, y, sx, sy, true);
@@ -479,8 +473,7 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       opts.target_density = c.density;
       opts.num_threads = threads;
       opts.bins_x = opts.bins_y = 8;
-      opts.legalize = true;
-      opts.detailed_place = detailed;
+      opts.legalize = opts.detailed_place = false;
       if (progress) {
         opts.interact_interval = 4;
         opts.interact = [&](const dp::InteractView& view) {
@@ -488,17 +481,11 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
           return dp::InteractUpdate{};
         };
       }
-      // Some trial rectangles cannot be legalized in isolation (e.g. irregular rows). Their soft FP seeds remain valid.
       try {
-        if (!dp::place(local, opts).legal) {
-          ++stats.deferred;
-          decision.action = "deferred";
-          stats.decisions.push_back(decision);
-          continue;
-        }
+        dp::place(local, opts);
       } catch (const std::runtime_error& error) {
         auto why = std::string_view(error.what());
-        if (why.find("legal") == why.npos && why.find("fit") == why.npos) {
+        if (why.find("fit") == why.npos) {
           throw;
         }
         ++stats.deferred;

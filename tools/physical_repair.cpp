@@ -256,6 +256,10 @@ int main(int argc, char** argv) {
     };
     bool macro_only = false;
     boolean_option("macro_only", macro_only);
+    bool legalize = false;
+    boolean_option("legalize", legalize);
+    options.route_handoff = !legalize;
+    boolean_option("macro_legalize_cells", options.macro_legalize_cells);
     if (macro_only && !floorplan_mode) {
       throw std::invalid_argument("macro_only requires floorplan_place");
     }
@@ -402,7 +406,7 @@ int main(int argc, char** argv) {
     }
     boolean_option("satlegalize", options.satlegalize);
     if (config.HasMember("terminal_legalize")) {
-      throw std::invalid_argument("terminal_legalize was removed; final legalization is mandatory and resize is independent");
+      throw std::invalid_argument("terminal_legalize was removed; use legalize to enable cell legalization before routing");
     }
     boolean_option("region_boundarypins", options.boundarypins.enabled);
     boolean_option("region_boundarypins_split", options.boundarypins.split);

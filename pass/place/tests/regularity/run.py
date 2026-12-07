@@ -52,6 +52,7 @@ def run(case, args, output):
     settings = {
         'synth.liberty': ROOT/'fake.lib', 'synth.lef': ROOT/'fake.lef', 'synth.sdc': ROOT/'timing.sdc',
         'synth.place': 'true', 'synth.place.fp': 'true', 'synth.place.final': 'true',
+        'synth.place.legalize': 'true',
         'synth.place.resize': 'false', 'synth.place.io_resynth': 0, 'synth.place.timing_driven': 'false',
         'synth.place.fp.minimum': 100, 'synth.place.fp.colors': 'true', 'synth.place.snapshots': 'true',
         'pass.abc.flow': 'strash; &get -n; &nf; &put',

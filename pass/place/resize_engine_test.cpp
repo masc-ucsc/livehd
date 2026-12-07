@@ -29,6 +29,7 @@ protected:
   double period_ns = 10;
   void SetUp() override {
     options.optimization_pending = true;  // These fixtures exercise post-placement sizing.
+    options.route_handoff = false;        // Check edits on a legal placement.
     options.fp_place = options.final_cells = options.macro_snap = options.fp_auto = false;
     options.scale_macro_density = options.exact_macro_density = options.adaptive_density = options.routability = false;
     options.macro_overlap_weight = options.macro_jitter = 0;

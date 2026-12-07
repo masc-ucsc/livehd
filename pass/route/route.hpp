@@ -150,7 +150,7 @@ struct Settings {
   // 4.75 um from their wish on average, 1 sends them 1.5 um: 677 -> 533 unrouted, ASAP7 sha3 routes in half the time),
   // and the order cells take rows in (0 index, 1 left to right, 2 nearest a row first; no measured difference).
   int plan_bin = 1, plan_order = 0;
-  bool abacus = true;  // settle() aims at each cell's Abacus position in its planned segment
+  bool abacus = false;  // opt in to aiming at each cell's Abacus position in its planned segment
   // Joint site choice (route-first): a cell settles for the net that first needs it, at the site of its planned room
   // within joint_reach sites of its aim that costs least: displacement + the half perimeter of each of its nets times
   // joint_crit for a critical net (the anchor share: worst slack) or joint_wl for any other (times joint_this for the

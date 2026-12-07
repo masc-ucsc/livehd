@@ -1121,7 +1121,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.chunk.only", "", Synth_set_option::Kind::file, "physical home ID to project and place in export or feedback mode; default: all homes"},
     {"place.chunk.run", "flow", Synth_set_option::Kind::file, "flow: full placement; feedback: place isolated homes in sequence; export: write standalone home jobs"},
     {"place.chunk.seed_detail", "true", Synth_set_option::Kind::boolean,
-     "run detailed swaps on local chunk placements; false still runs local legalization"},
+     "run detailed swaps in chunk workers when synth.place.legalize=true; FP seeds and chunk macro runs skip cell detail"},
     {"place.chunk.seed_cache", "off", Synth_set_option::Kind::file,
      "off|exact|translate: keep each chunk's finished local placement in <workdir>/chunk_seed_cache, keyed by what the chunk contains and stored relative to its box, so a chunk that was only moved or reshaped is replaced instead of placed again (exact: also needs the same boundary contacts; translate: keeps the interior when they moved). Not for byte-identical replays"},
     {"place.chunk.profile", "", Synth_set_option::Kind::file, "shared JSON history of observed placement peaks; default: place_memory.json in the workdir"},
@@ -1151,6 +1151,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::boolean,
      "after floorplan/macro placement, fix macros and place cells without centroid anchors"},
     {"place.final.iterations", "0", Synth_set_option::Kind::integer, "final cell GP cap; zero uses place.iterations"},
+    {"place.legalize", "false", Synth_set_option::Kind::boolean,
+     "enable pre-route standard-cell legalization and detail in the final placement stage (native row legalization includes Abacus); routing otherwise owns the sites"},
     {"place.fp.snap",
      "true",
      Synth_set_option::Kind::boolean,
@@ -2310,8 +2312,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "incident-net wirelength cost during edited-cell legalization, 0..100; zero keeps nearest-seed placement"},
     {"place.legalize.bin.max_density", "0.8", Synth_set_option::Kind::file, "hard per-bin density cap for terminal legalization"},
-    {"place.legalize.multirow", "false", Synth_set_option::Kind::boolean,
-     "anchor movable multi-row Liberty/LEF standard cells before terminal legalization"},
     {"place.legalize.bin.grid",
      "route",
      Synth_set_option::Kind::file,
@@ -2414,10 +2414,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::boolean,
      "run detailed cell placement in the movable-macro stage when cell legalization is enabled"},
     {"place.macro.legalize_cells",
-     "true",
+     "false",
      Synth_set_option::Kind::boolean,
-     "false legalizes only macros, skips macro cell detail, and reuses pre-snap GP timing for resynthesis; final still legalizes "
-     "cells"},
+     "opt in to native cell legalization (including Abacus) in the whole-design macro stage; default legalizes hard macros only"},
     {"place.final.timing_start",
      "200",
      Synth_set_option::Kind::integer,
@@ -2530,6 +2529,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "route the placed design as a last stage of this command: placement hands the router its "
      "wished positions and the router gives the cells their sites, so nothing legalizes before it. Needs full placement with "
      "timing and turns the native clock tree on (an imported floorplan keeps its own). The delivered DEF is the routed one"},
+    {"route.abacus", "false", Synth_set_option::Kind::boolean, "use Abacus positions as site-selection targets during detailed routing"},
     {"route.work_limit",
      "0",
      Synth_set_option::Kind::file,
@@ -2827,7 +2827,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::boolean,
      "one legalization: global placement, sizing, buffering and the resynthesis steps keep "
      "the positions global placement wished for, with no legalization or legal local move between them, and the final "
-     "solve legalizes once, for the placed DEF. synth.route turns it on and leaves the legalization to the router"},
+     "solve legalizes once when place.legalize=true. Otherwise the router owns the cell sites"},
     {"place.wished_spread_new_only",
      "false",
      Synth_set_option::Kind::boolean,

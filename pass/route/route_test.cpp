@@ -615,6 +615,11 @@ TEST(RouteLegalize, LegalizeFrameSeatsEveryCellWithoutWires) {
   auto stats = livehd::routing::legalize_frame(request, settings, legal);
   EXPECT_EQ(stats["legalize_only_settled"], 3);
   EXPECT_EQ(stats["legalize_only_unsettled"], 0);
+  EXPECT_EQ(stats.at("abacus_targets"), 0);
+  const auto abacus = livehd::routing::parse_settings({"--prelegal", "--abacus", "1"});
+  ph::Floorplan opt_in;
+  const auto opt_in_stats = livehd::routing::legalize_frame(request, abacus, opt_in);
+  EXPECT_EQ(opt_in_stats.at("abacus_targets"), 3);
   ASSERT_EQ(legal.components.size(), 3u);  // no pseudo cell of the router (closed row stretches) is handed back
   std::vector<std::pair<int64_t, int64_t>> spans;
   for (size_t i = 0; i < legal.components.size(); ++i) {

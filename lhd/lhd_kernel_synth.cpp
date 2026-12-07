@@ -680,6 +680,7 @@ double placement_number(const Options& opts, std::string_view key, std::string_v
 
 livehd::routing::Settings synth_route_settings(const Options& opts, const std::vector<std::string>& args) {
   auto settings = livehd::routing::parse_settings(args);
+  settings.abacus = truthy(synth_set(opts, "route.abacus", "false"));
   settings.clock_trunk_discount = placement_number(opts, "route.clock_trunk_discount", "0");
   return settings;
 }
@@ -977,7 +978,6 @@ livehd::placement::Options placement_options(const Options& opts) {
     throw Lhd_error{"usage", error.what(), ""};
   }
   auto& terminal = out.terminal_legalize_options;
-  out.legalize_library_multirow = truthy(synth_set(opts, "place.legalize.multirow", "false"));
   terminal.max_density = number("place.legalize.bin.max_density", "0.8");
   if (const auto grid = synth_set(opts, "place.legalize.bin.grid", "route"); grid != "route") {
     out.legalize_bins = integer("place.legalize.bin.grid", grid);
@@ -1171,7 +1171,8 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.convergence_tolerance = number("place.convergence_tolerance", "0.01");
   out.detailed_iterations = integer("place.detailed_iterations", "2");
   out.macro_detailed_place = truthy(synth_set(opts, "place.macro.detailed", "true"));
-  out.macro_legalize_cells = truthy(synth_set(opts, "place.macro.legalize_cells", "true"));
+  out.macro_legalize_cells = truthy(synth_set(opts, "place.macro.legalize_cells", "false"));
+  out.route_handoff = !truthy(synth_set(opts, "place.legalize", "false"));
   out.handoff_taps = truthy(synth_set(opts, "place.handoff.taps", "false"));
   out.pg = synth_set(opts, "place.pg", "none");
   if (!synth_set(opts, "place.pg.channel.max_ir_drop", "").empty()) {
@@ -1550,6 +1551,9 @@ livehd::placement::Options placement_options(const Options& opts) {
                     "set synth.place.satlegalize.bin.size_um or synth.place.satlegalize.bin.grid=route"};
   }
   out.final_cells = truthy(synth_set(opts, "place.final", "true"));
+  if (!out.final_cells) {
+    out.completed_stage = livehd::placement::Placement_stage::macro;
+  }
   out.final_iterations = integer("place.final.iterations", "0");
   const auto fp_mode = synth_set(opts, "place.fp", "auto");
   if (fp_mode != "true" && fp_mode != "false" && fp_mode != "1" && fp_mode != "0" && fp_mode != "on" && fp_mode != "off" && fp_mode != "auto"
@@ -3646,8 +3650,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     place_options.route_handoff = true;
   }
-  // One legalization for a placement-only run too: optimization on wished positions, legal sites when the placed DEF
-  // is produced. Opt-in until it is compared on the HighTide designs.
+  // With pre-route legalization enabled, wished=true delays it until the placed DEF is produced.
   place_options.wished = run_route || truthy(synth_set(opts, "place.wished", "false"));
   place_options.wished_spread_new_only = truthy(synth_set(opts, "place.wished_spread_new_only", "false"));
   if (place_options.wished && (!run_place || !place_options.full || isolated)) {
@@ -3750,7 +3753,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       gc.terminal_buffering = repair_worker ? opts.gui_repair_mode.contains("buffering") : run_resize;
       gc.terminal_resynthesis = repair_worker ? opts.gui_repair_mode.contains("resynthesis") : run_resynth;
       gc.repair_limit = repair_worker ? opts.gui_repair_limit : 0;
-      gc.repair_available = place_options.full && place_options.final_cells && run_sta && !place_options.unresolved_def_nets && !run_route;
+      // Repair, the legalize gate and edit mode work on legal cell sites (synth.place.legalize=true).
+      gc.repair_available
+          = place_options.full && place_options.final_cells && run_sta && !place_options.unresolved_def_nets && !place_options.route_handoff;
       gc.heavy_jobs = std::clamp(std::atoi(synth_set(opts, "place.explore.heavy_jobs", "1").c_str()), 0, 128);
       gc.explore_timeout = std::max(1, std::atoi(synth_set(opts, "place.explore.timeout", "600").c_str()));
       gc.explore_worker = synth_set(opts, "place.explore.worker", "auto");
@@ -4073,8 +4078,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           {"macro", true, true},
           {"macro_legalize", true, true},
           {"final", true, true},
-          {"legalize", true, !run_route},
-          {"edit", !truthy(synth_set(opts, "place.gui.edit_pause", "true")), !run_route},
+          {"legalize", true, !place_options.route_handoff},
+          {"edit", !truthy(synth_set(opts, "place.gui.edit_pause", "true")), !place_options.route_handoff},
           {"route", true, run_route}
       });
       std::fprintf(stderr, "lhd synth --gui: %s\n", gui_session->url().c_str());
@@ -4159,6 +4164,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   Eprp_var::Eprp_dict usyn_sets;
   merge_sets(opts, "pass.usyn", usyn_sets);
   const bool domino = domino_profile(usyn_sets);
+  // Bus order is a default refinement. Multi-row placement can skip it unless the user asked for region refinement.
+  const bool region_requested = !synth_set(opts, "place.region.busorder", "").empty() || truthy(synth_set(opts, "place.region.boundarypins", "false"))
+                                || truthy(synth_set(opts, "place.region.pinalign", "false"));
   // The profile reads the Liberty for logical output (pass.usyn.tmap=none)
   // too: its reference cells and CMOS estimate come from it.
   const std::string usyn_liberty = domino && liberty.empty() ? resolve_liberty(opts) : liberty;
@@ -4166,9 +4174,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     if (mapper_method != "pass.usyn") {
       throw Lhd_error{"usage", "pass.usyn.physical=domino_provisional needs synth.mapper=usyn", ""};
     }
-    // bus order is on by default: two-row cells only refuse an explicit request
-    const bool region_requested = !synth_set(opts, "place.region.busorder", "").empty() || truthy(synth_set(opts, "place.region.boundarypins", "false"))
-                                  || truthy(synth_set(opts, "place.region.pinalign", "false"));
     if (run_place && !region_requested) {
       place_options.boundarypins.enabled = place_options.boundarypins.order = false;
     }
@@ -4517,6 +4522,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       && (!run_place || !run_sta || !place_options.full || macro_plan_only || !place_options.handoff_taps || place_options.pg == "none"
           || place_options.pg == "off")) {
     throw Lhd_error{"usage", "pre-routing requires final full placement, timing, handoff taps and native power grid", ""};
+  }
+  if ((truthy(synth_set(opts, "place.preroute", "false")) || truthy(synth_set(opts, "place.satlegalize.route", "false")))
+      && place_options.route_handoff) {
+    throw Lhd_error{"usage",
+                    "pre-routing requires legal cell sites",
+                    run_route ? "drop synth.route=true or the pre-routing option" : "add synth.place.legalize=true"};
   }
   if (synth_set(opts, "place.pg.channel.patches", "").find_first_not_of(" \t\n\r\f\v") != std::string::npos
       && (!run_place || !place_options.full || macro_plan_only || !place_options.handoff_taps || place_options.pg == "none" || place_options.pg == "off")) {
@@ -5626,6 +5637,25 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         throw Lhd_error{"internal", "mapped top missing before placement", ""};
       }
       const std::shared_ptr<hhds::Graph> mapped_top = *found;  // net.graphs becomes the placed design below
+      if (place_options.boundarypins.enabled && !region_requested) {
+        const auto& tech = place_options.technology().lef;
+        std::unordered_set<std::string_view> multirow_masters;
+        for (const auto& [name, master] : tech.macros) {
+          if (livehd::placement::is_multirow_core(tech, master)) {
+            multirow_masters.emplace(name);
+          }
+        }
+        if (!multirow_masters.empty() && std::ranges::any_of(mapped_top->definitions().graphs(), [&](const auto& def) {
+              for (auto node : def->body().nodes()) {
+                if (const auto instance = node.get_subnode_io(); instance && multirow_masters.contains(instance->get_name())) {
+                  return true;
+                }
+              }
+              return false;
+            })) {
+          place_options.boundarypins.enabled = place_options.boundarypins.order = false;
+        }
+      }
       place_options.output_dir = root + "/place";
       if (place_options.fp_chunks) {
         memory_profile_path = synth_set(opts, "place.chunk.profile", "");

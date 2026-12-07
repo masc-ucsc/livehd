@@ -150,6 +150,14 @@ void check_fixed_and_macro_legality(const ph::Technology& tech, const ph::Floorp
   check_geometry(tech, frame, options);
 }
 
+void require_single_row_cell_legalization(const dp::Design& design, std::string_view stage = "placement") {
+  for (int i = 0; i < design.num_movable; ++i) {
+    if ((design.node_macro.empty() || !design.node_macro[i]) && std::abs(design.node_size_y[i] - design.layout.row_height) > 1e-6) {
+      throw std::invalid_argument(std::format("Abacus in the {} stage requires single-row movable cells (found a multi-row or fractional-height cell)", stage));
+    }
+  }
+}
+
 std::string memory_proxy_lef(const std::map<uint64_t, std::string>& memories, const ph::Technology& tech) {
   if (memories.empty()) {
     return {};
@@ -696,9 +704,6 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     h = hash_text(std::format("timing-legalize:{}:{}", o.legalize_timing_strength, o.legalize_timing_threshold), h);
   }
   if (!o.optimization_pending) {
-    if (o.legalize_library_multirow) {
-      h = hash_text("terminal-library-multirow", h);
-    }
     const auto& t = o.terminal_legalize_options;
     if (t.pin_density > 0 || t.pin_footprint > 0) {
       h = hash_text(
@@ -797,6 +802,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   }
   if (!o.macro_legalize_cells) {
     h = hash_text("macro-legalize-cells:false", h);
+  }
+  if (o.route_handoff || o.wished) {
+    h = hash_text(std::format("placement-cell-policy:{}:{}", o.route_handoff, o.wished), h);
   }
   h = hash_text(std::format("final-timing-start:{}", o.final_timing_start), h);
   h = hash_text("final-timing-schedule:" + o.final_timing_schedule, h);
@@ -4960,16 +4968,16 @@ void set_terminal_grid(const ph::Technology& tech, const ph::Floorplan& frame, c
     fit_terminal_legalize_grid(tech, frame, terminal);
   }
 }
-// The anchor prepass uses terminal legalization's occupancy model. ECO
-// legalization still only admits the provisional domino masters.
 Multirow_options anchor_controls(const Options& options, const Terminal_legalize_options& terminal, std::map<std::string, int64_t> core_origins,
-                                 bool admit_library_cells = false) {
+                                 bool domino_eco = false) {
   Multirow_options anchors;
   anchors.access = options.row_access ? &*options.row_access : nullptr;
   anchors.templates = &options.multirow_templates;
   anchors.occupancy = occupancy_controls(terminal);
   anchors.core_origins = std::move(core_origins);
-  anchors.admits = admit_library_cells ? nullptr : livehd::is_provisional_domino_cell;
+  if (domino_eco) {
+    anchors.admits = livehd::is_provisional_domino_cell;
+  }
   return anchors;
 }
 // Cell i and its netlist instance take `macro`, the rail twin of its master
@@ -5889,8 +5897,8 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
     }
     auto path = write_chunk_jobs(
         options.chunk_manifest, joined, model, plan, d, owner, names, design, dbu, options.iterations, options.threads, options.chunk_seed_detail,
-        options.chunk_require_fit, options.macro_pin_adjust, options.chunk_only, options.chunk_predictor.get(), slack_ps, wire_rc, windows,
-        [&](int i) { return ph::orientation_name(v.cells[i].place.orientation); }, [&](int i) { return v.pins[i].pin.view(); });
+        !options.route_handoff, options.chunk_require_fit, options.macro_pin_adjust, options.chunk_only, options.chunk_predictor.get(), slack_ps, wire_rc,
+        windows, [&](int i) { return ph::orientation_name(v.cells[i].place.orientation); }, [&](int i) { return v.pins[i].pin.view(); });
     if (options.gui) {
       // UI state belongs to this plan revision and never changes packet identity.
       const auto selected = options.gui->selected_names();
@@ -5957,7 +5965,7 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
         options.gui->poll(iteration, coarse_x.data(), coarse_y.data(), coarse_x.size(), stats);
       };
     }
-    const auto detail = refine_chunk_seeds(d, model, plan, owner, local_names, options.iterations, options.threads, options.chunk_seed_detail, {}, std::nullopt,
+    const auto detail = refine_chunk_seeds(d, model, plan, owner, local_names, options.iterations, options.threads, {}, std::nullopt,
                                            seeds.enabled() ? &seeds : nullptr, progress);
     if (progress) {
       options.gui->set_note("");
@@ -5978,7 +5986,7 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
                                  x.stored, x.shape_same, x.ports_same);
       }
       if (!(out << std::format(R"({{"solved":{},"reused":{},"refined":{},"deferred":{},"detailed":{},"persisted":{},"seed_cache":"{}","chunks":[{}]}})",
-                               detail.solved, detail.reused, detail.refined, detail.deferred, options.chunk_seed_detail, detail.persisted,
+                               detail.solved, detail.reused, detail.refined, detail.deferred, false, detail.persisted,
                                seeds.enabled() ? options.chunk_seed_cache : "off", per_chunk)
                 << '\n')) {
         throw std::runtime_error("cannot write chunk refinement report");
@@ -6946,6 +6954,7 @@ gui::Legalize_result scoped_relax(const dp::Design& base, const gui::Legalize_re
   options.legalize = true;
   options.detailed_place = false;
   if (local.num_movable) {
+    require_single_row_cell_legalization(local);
     result.iterations += dp::place(local, options).iterations;
   }
   auto verified = base;
@@ -7014,6 +7023,7 @@ gui::Legalizer gui_legalizer(const View& view, const ph::Technology& tech, const
     control.legalize = true;
     control.detailed_place = false;
     if (local.design.num_movable) {
+      require_single_row_cell_legalization(local.design);
       result.iterations += dp::place(local.design, control).iterations;
     }
     capture(local, tech, true);
@@ -7995,6 +8005,9 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
   dp::Result metrics;
   if (!std::isfinite(bounds.xl)) {
     make_arrays(v, tech);
+    if (options.route_handoff) {
+      return metrics;
+    }
     metrics.legal = dp::is_legal(v.design);
     if (metrics.legal) {
       return metrics;
@@ -8095,7 +8108,8 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
       control.initial_density_weight = options.initial_density_weight;
       control.add_fillers = false;
       control.legalize = true;
-      control.detailed_place = true;
+      control.macro_only_legalize = options.route_handoff;
+      control.detailed_place = !options.route_handoff;
       if (explicit_window && control.max_iterations > 1) {
         // The few movable cells already sit spread inside a locked exterior: random fillers would stir them, and the
         // default starting density weight is too weak to restore the overflow target within the iteration cap.
@@ -8127,8 +8141,11 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
           return update;
         };
       }
+      if (!control.macro_only_legalize) {
+        require_single_row_cell_legalization(d);
+      }
       metrics = dp::place(d, control);
-      capture(v, tech, true);
+      capture(v, tech, !options.route_handoff);
       ph::Floorplan check = v.fp;
       check.components.clear();
       std::map<std::string, const Cell*> before;
@@ -8146,7 +8163,12 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
         stats.max_displacement_um = std::max(stats.max_displacement_um, (std::abs(double(c.place.x) - p.x) + std::abs(double(c.place.y) - p.y)) / tech.dbu);
         c.locked = before.at(c.name)->locked;
       }
-      check_legality(tech, check, options);
+      if (options.route_handoff) {
+        metrics.legal = false;
+        check_fixed_and_macro_legality(tech, check, options);
+      } else {
+        check_legality(tech, check, options);
+      }
       make_arrays(v, tech);
       return metrics;
     } catch (const std::runtime_error&) {
@@ -8275,6 +8297,10 @@ void gui_apply_exact_edits(View& view, const ph::Technology& tech, const Options
 bool gui_apply_edits(View& v, const ph::Technology& tech, const Options& options, const Named_edits& edits, const std::function<std::vector<int>()>& macros,
                      const std::function<std::vector<Region_io>()>& ios) {
   auto session = options.gui;
+  if (options.route_handoff) {
+    session->set_note("region legalization requires synth.place.legalize=true in a placement-only run");
+    return false;
+  }
   make_arrays(v, tech);
   auto& d = v.design;
   ph::Floorplan reference = v.fp;
@@ -8763,7 +8789,7 @@ Options final_cell_options(const Options& options) {
   return resolved;
 }
 bool wished_positions(const Options& options) {
-  return (options.route_handoff || options.wished) && options.full && options.optimization_pending && options.completed_stage == Placement_stage::final
+  return (options.route_handoff || (options.wished && options.optimization_pending)) && options.full && options.completed_stage == Placement_stage::final
          && !options.timing_seed && !options.retain_placement && !options.analyze_colors_only && !options.fp_place;
 }
 void check_placed_legality(const Result& result, const Options& options) {
@@ -9193,7 +9219,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         "only edit mode on its result. Use the default macro=none flow to stop and move macros in the macro phase.");
   }
   if (macro_active && !options.macro_legalize_cells) {
-    throw std::invalid_argument("macro-only legalization currently requires plain macro placement mode");
+    throw std::invalid_argument("synth.place.macro=h2d requires synth.place.macro.legalize_cells=true (its solver uses Abacus)");
   }
   if (macro_active
       && (options.automatic_bins || options.exact_macro_density || options.scale_macro_density || options.adaptive_density || options.routability
@@ -10706,6 +10732,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     for (const auto& t : v.fp.terminals) {
       identity += std::format(":{}:{},{}", t.name, t.x, t.y);
     }
+    require_single_row_cell_legalization(v.design, "macro placement");
     macro_run = place_macros(v.design, macro_report_info, *hierarchy, resolved, identity);
     macro_solved = !macro_run->cache_hit;
     const bool track_moved = align_macro_geometry(v, tech, v.design, true, false, options.legroute);
@@ -11365,7 +11392,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   // planning must defer cell legalization; the final cell stage (fixed hard
   // macros, terminal legalization) moves them in GP like cells of their area
   // and then legalizes only the standard cells around them.
-  if (options.full && !defer_macro_cells && !options.timing_seed && !options.retain_placement && !options.analyze_colors_only
+  bool provisional_cells = defer_macro_cells || (!macro_active && wished_positions(options));
+  if (options.full && !provisional_cells && !options.timing_seed && !options.retain_placement && !options.analyze_colors_only
       && (!terminal_active || options.legroute || movable_macros)
       && std::ranges::any_of(v.cells, [&](const Cell& c) { return ph::soft_block(tech.macros.at(c.macro)); })) {
     throw std::invalid_argument(
@@ -11385,33 +11413,31 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   if (refinement_active && movable_macros) {
     throw std::invalid_argument("final boundary refinement requires fixed macros");
   }
-  // The final anchor prepass packs movable multi-row CORE cells. Detect
-  // opted-in library masters before any macro stage that would legalize the
-  // standard cells with a single-row legalizer.
+  // Detect multi-row cells even when standard-cell placement is provisional.
+  // They get sites from the anchor prepass at the final handoff.
   const bool macro_legalizes_cells = options.full && (macro_active || options.completed_stage == Placement_stage::macro) && !defer_macro_cells
                                      && !options.timing_seed && !options.retain_placement && !options.analyze_colors_only;
-  const bool anchor_library_cells = options.legalize_library_multirow && (terminal_active || macro_legalizes_cells);
   size_t multirow_cells = 0;
   for (const auto& cell : v.cells) {
     multirow_cells += !cell.locked && cell.place.status != Ann_place::Status::FIXED && cell.place.status != Ann_place::Status::LOCKED
-                      && (anchor_library_cells || livehd::is_provisional_domino_cell(cell.macro)) && is_multirow_core(tech, tech.macros.at(cell.macro));
+                      && is_multirow_core(tech, tech.macros.at(cell.macro));
   }
+  const bool defer_multirow_edits = multirow_cells && !options.multirow_eco && (options.route_handoff || options.optimization_pending);
   if (multirow_cells) {
+    provisional_cells |= options.optimization_pending;
     const auto refuse = [&](std::string_view what) {
-      throw std::invalid_argument(
-          std::format("{} movable {} cell(s) need final terminal legalization: {}", multirow_cells, anchor_library_cells ? "multi-row" : "two-row", what));
+      throw std::invalid_argument(std::format("{} movable multi-row cell(s) need final anchoring: {}", multirow_cells, what));
     };
-    if (anchor_library_cells && macro_legalizes_cells) {
-      refuse("defer macro-stage standard-cell legalization with synth.place.macro.legalize_cells=false in plain macro placement");
-    }
     if (macro_active) {
       refuse("the macro placement stage is not supported");
+    }
+    if (macro_legalizes_cells) {
+      refuse("defer macro-stage standard-cell legalization with synth.place.macro.legalize_cells=false");
     }
     // Optimization pending: the legalization is deferred to finalize_placement,
     // which packs the two-row cells; the optimization trials in between place
     // the edits they make through the two-row ECO.
-    if (options.full && !terminal_active && !options.optimization_pending && !options.timing_seed && !options.retain_placement
-        && !options.analyze_colors_only) {
+    if (options.full && !terminal_active && !provisional_cells && !options.timing_seed && !options.retain_placement && !options.analyze_colors_only) {
       refuse("native legalization outside the final stage is not supported");
     }
     if (options.satlegalize) {
@@ -11421,7 +11447,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       refuse("the detail-final region mesh (busorder, boundarypins) needs single-row cells");
     }
     if (!options.multirow_eco) {
-      if (options.previous || !options.changed_cells.empty() || options.legalize_cells) {
+      if (!defer_multirow_edits && (options.previous || !options.changed_cells.empty() || options.legalize_cells)) {
         refuse("ECO legalization is single-row");
       }
     } else if (!options.previous || !options.legalize_cells) {
@@ -11713,7 +11739,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
     }
     if (options.freeze_eco_exterior) {
-      if (multirow_cells || options.route_handoff || options.wished) {
+      if (multirow_cells || (options.wished && !options.route_handoff)) {
         throw std::runtime_error("scoped ECO requires legal single-row placement");
       }
       metrics = local_place(v, tech, options, *previous, changed, eco);
@@ -11753,8 +11779,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       multirow_eco_grid = {terminal.bins_x, terminal.bins_y};
       // No row is cut (handoff taps refuse a previous frame), so the frame's
       // first core rows are the row-access origins.
-      multirow_eco_report
-          = legalize_multirow_edits(tech, frame, *previous, {edited.begin(), edited.end()}, {anchor_controls(options, terminal, {}), *options.multirow_eco});
+      multirow_eco_report = legalize_multirow_edits(tech, frame, *previous, {edited.begin(), edited.end()},
+                                                    {anchor_controls(options, terminal, {}, true), *options.multirow_eco});
       for (size_t i = 0; i < v.cells.size(); ++i) {
         v.cells[i].place = frame.components[i].place;
         if (edited.contains(v.cells[i].name)) {
@@ -11773,7 +11799,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
       make_arrays(v, tech);
       metrics.legal = true;
-    } else if ((options.route_handoff || options.wished) && options.legalize_cells) {
+    } else if (defer_multirow_edits || options.route_handoff || (options.wished && options.legalize_cells)) {
       // Wished positions: the base is not legal, so the edit keeps its seed and the cells it did not touch stay where
       // they are. Nothing legalizes here; the router does.
       if (options.wished_spread_new_only) {  // synth.place.wished_spread_new_only: a kept cell is not part of the pile
@@ -11858,9 +11884,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     // Wished positions: with the router to own the sites, a placement that optimization
     // follows keeps its cells where global placement wished them. Macros are still legalized (the existing macro-only
     // mode, which keeps the before-legalization hooks), cells are not.
-    const bool wished = wished_positions(options);
-    control.macro_only_legalize = defer_macro_cells || wished;
-    control.detailed_place = options.full && !terminal_active && !defer_macro_cells && !wished && (!movable_macros || options.macro_detailed_place);
+    control.macro_only_legalize = control.legalize && provisional_cells;
+    control.detailed_place = control.legalize && !provisional_cells && (!movable_macros || options.macro_detailed_place);
     if (options.snapshots || v.centroids) {
       control.observer_interval = options.iterations + 1;
       control.observer = [&](const dp::Design& snapshot, dp::PlacementStage stage, int iteration) {
@@ -11880,7 +11905,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
             }
             if (i < static_cast<size_t>(snapshot.num_movable)) {
               place.status = Status::PLACED;
-              if (!defer_macro_cells && stage != dp::PlacementStage::global_placement && tech.macros.at(cell.macro).klass.starts_with("CORE")) {
+              if (!provisional_cells && stage != dp::PlacementStage::global_placement && tech.macros.at(cell.macro).klass.starts_with("CORE")) {
                 // capture() applies physical CORE row flips after the native
                 // solver. Export the same legal orientation without mutating it.
                 auto observed = cell;
@@ -15291,6 +15316,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       return dp::place(v.design, retry);
     };
     try {
+      if (control.legalize && !control.macro_only_legalize) {
+        require_single_row_cell_legalization(v.design);
+      }
       metrics = run_main_gp();
     } catch (const std::runtime_error& error) {
       if (macro_legalization_failure(error) && pdn_legalize_input && !pdn_degradable) {
@@ -15439,7 +15467,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       // A round is a local search step on the legal macro frame: keep it only when the legal, detailed-placed
       // wirelength improves. A burst that loses wirelength (macros dragged by a re-spread, a collapse that
       // stretches nets) is undone and refinement stops; the previous frame is already legal.
-      if (!again.legal || again.hpwl >= metrics.hpwl) {
+      if ((!control.macro_only_legalize && !again.legal) || again.hpwl >= metrics.hpwl) {
         std::fprintf(stderr, "macro refine round %u rejected: hpwl %.6g um (legal %d) does not improve %.6g um\n", round + 1, again.hpwl / tech.dbu,
                      int(again.legal), metrics.hpwl / tech.dbu);
         v.design = std::move(saved);
@@ -15565,7 +15593,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       // Anchor the two-row cells first; terminal legalization packs the
       // single-row cells around them as fixed obstacles, then they are released.
       if (multirow_cells) {
-        multirow_report = anchor_multirow_cells(tech, frame, anchor_controls(options, terminal_options, core_origins, anchor_library_cells));
+        multirow_report = anchor_multirow_cells(tech, frame, anchor_controls(options, terminal_options, core_origins));
       }
       // A fixed core the optimized netlist fills close to its rows cannot hold every cell with its padding sites
       // (a 4-site gate then needs 6), while it can without them. The legalizer itself never relaxes its padding
@@ -15894,18 +15922,18 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       control.checkpoint(v.design, control.max_iterations);
       legal_timing_snapshot = false;
     }
-    capture(v, tech, options.full && !defer_macro_cells);
+    capture(v, tech, options.full && !provisional_cells);
   } else {
     metrics.legal = native_legal(v, tech, v.design);
     metrics.converged = false;
-    capture(v, tech, options.full && !defer_macro_cells);
+    capture(v, tech, options.full && !provisional_cells);
   }
   if (options.full && !options.timing_seed && !options.retain_placement && !options.analyze_colors_only && !terminal_active) {
     align_macro_geometry(v, tech, v.design, false, true);
     if (!defer_macro_cells) {
-      localize_tie_sites(v, tech, options.technology().cells, options.preserve_imported_ties, wished_positions(options));
+      localize_tie_sites(v, tech, options.technology().cells, options.preserve_imported_ties, provisional_cells);
     }
-    metrics.legal = native_legal(v, tech, v.design);
+    metrics.legal = !provisional_cells && native_legal(v, tech, v.design);
     metrics.hpwl = dp::hpwl(v.design);
   }
   if (boundary_pins) {
@@ -16711,7 +16739,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     v.fp.rows = handoff_rows;
   }
   if (options.full && !options.timing_seed && !options.retain_placement) {
-    if (defer_macro_cells || options.route_handoff || (options.wished && !terminal_active)) {
+    if (provisional_cells) {
       // The cells have no sites yet (the router gives them, or the final solve's legalization): macros and fixed
       // cells are the legal part.
       check_fixed_and_macro_legality(tech, v.fp, options);
@@ -17417,7 +17445,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       : options.full           ? "full"
                                : "gp",
       (options.timing_seed || options.retain_placement) ? "false"
-      : options.full && !defer_macro_cells              ? "true"
+      : options.full && !provisional_cells              ? "true"
                                                         : (metrics.legal ? "true" : "false"),
       metrics.converged ? "true" : "false", cache.hit ? "null" : std::format("{:.9g}", metrics.overflow),
       [&] {
@@ -17458,7 +17486,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     json.AddMember("gp_stop_reason", rapidjson::Value(stop_reason, allocator), allocator);
     json.AddMember("route_model", cache.hit ? rapidjson::Value(rapidjson::kNullType) : rapidjson::Value(dp::route_model_name(metrics.route_model), allocator),
                    allocator);
-    json.AddMember("cells_legalized", options.full && !defer_macro_cells && !options.timing_seed && !options.retain_placement, allocator);
+    json.AddMember("cells_legalized", options.full && !provisional_cells && !options.timing_seed && !options.retain_placement, allocator);
     if (plan_outcome) {
       // The selected legroute plan round and what its global route could not fit (0 everywhere: the route fits).
       const auto& route = plan_outcome->report;
@@ -18238,7 +18266,8 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   if (!options.chunk_manifest.empty()) {
     return place_single(source, library, options, release_source);
   }
-  if (stage_macros && options.full && !options.final_cells && !options.timing_seed && !options.retain_placement && !options.previous && !options.cell_stage) {
+  if ((stage_macros || options.fp_place) && options.full && !options.final_cells && !options.timing_seed && !options.retain_placement && !options.previous
+      && !options.cell_stage) {
     auto macro_options = options;
     macro_options.completed_stage = Placement_stage::macro;
     if (options.after_stage) {
@@ -18775,6 +18804,12 @@ int gui::serve_frozen_owner(int fd, int parent, uint64_t native_identity) {
 gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report) {
   const auto& tech = options.technology().lef;
   auto frame = placed;
+  // The detailed router uses the anchored poses of multi-row cells as fixed obstacles.
+  for (auto& cell : frame.components) {
+    if (cell.place.status == Status::PLACED && is_multirow_core(tech, tech.macros.at(cell.macro))) {
+      cell.place.status = Status::FIXED;
+    }
+  }
   auto lopt = options.legroute_options;
   lopt.capacity_share = legroute_capacity_share(options);
   gcell::Hints hints;

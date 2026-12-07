@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""synth.place.macro=h2d alone is a complete request: the controls of the plain flow it cannot combine with (movable-macro
-GP pin adjustment/alignment/snapping, the native repulsion experiment controls) default off under it. Turning one of them
-on explicitly is still refused, naming the conflict."""
+"""H2D requires cell legalization and rejects incompatible controls from the plain flow."""
 import json
 import os
 from pathlib import Path
@@ -28,15 +26,18 @@ def run(name, extra):
     return done
 
 
-ok = run('plain', [])
+disabled = run('missing_opt_in', [])
+assert disabled.returncode != 0 and 'synth.place.macro.legalize_cells=true' in disabled.text, disabled.text[-800:]
+opt_in = ['--set', 'synth.place.macro.legalize_cells=true']
+ok = run('plain', opt_in)
 assert ok.returncode == 0, ok.text[-1500:]
 assert (root / 'plain/synth/place/out.def').is_file()
 for flag in ('synth.place.macro.snap=true', 'synth.place.macro.pin_adjust=true', 'synth.place.macro.align_weight=10'):
-    bad = run('bad', ['--set', flag])
+    bad = run('bad', opt_in + ['--set', flag])
     assert bad.returncode != 0, flag
     text = bad.text
     assert 'requires synth.place.macro=none' in text and 'off by default under place.macro=h2d' in text, (flag, text[-600:])
 for flag in ('synth.place.routability=true', 'synth.place.io_iterations=100', 'synth.place.macro_overlap=10'):
-    bad = run('bad', ['--set', flag])
+    bad = run('bad', opt_in + ['--set', flag])
     assert bad.returncode != 0, flag
     assert 'require synth.place.macro=none' in bad.text, (flag, bad.text[-600:])

@@ -40,7 +40,7 @@ def run(name, extra, success=True, expect=None, iterations=30, bins=8, period=10
 
 run('retired_gp_margin', ['--set', 'synth.place=true', '--set', 'synth.place.resize.gp_margin=0.5'],
     success=False, expect='no longer a public option')
-native = run('terminal_default', ['--set', 'synth.place=true', '--set', 'synth.place.macro.timing_interval=5',
+native = run('terminal_default', ['--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.macro.timing_interval=5',
                                   '--set', 'synth.place.final.timing_start=5'])
 # GP ranks paths for weights; detailed electrical repair follows legal GP.
 assert not list((root/'terminal_default/synth/place').rglob('gp_buffer_repair_*.json'))
@@ -102,16 +102,19 @@ run('explicit_tracks', ['--set', 'synth.place=true', '--set', f'synth.place.trac
 track_def = (root/'explicit_tracks/synth/place/out.def').read_text()
 assert re.search(r'^TRACKS X 170 DO \d+ STEP 340 LAYER met1 ;$', track_def, re.M), track_def[:1000]
 assert re.search(r'^TRACKS Y 170 DO \d+ STEP 340 LAYER met1 ;$', track_def, re.M), track_def[:1000]
-native_debug = run('terminal_debug', ['--set', 'synth.place=true', '--set', 'synth.place.timing_driven=false',
+native_debug = run('terminal_debug', ['--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.timing_driven=false',
                                     '--set', 'synth.timing=false'])
 assert native_debug['qor']['place']['legal'], native_debug
 assert json.loads((root/'terminal_debug/synth/place/terminal_legalize.json').read_text())['timed_nets'] == 0
 run('terminal_gp_only', ['--set', 'synth.place=true', '--set', 'synth.place.mode=gp'])
 assert not (root/'terminal_gp_only/synth/place/terminal_legalize.json').exists()
-# Timing refinement and resizing now run before mandatory final legalization.
+# Timing refinement and resizing still run when routing owns cell legalization.
 timed = run('default', ['--set', 'synth.place=true'])
 q = timed['qor']['place']
-assert q['legal'] and q['preserve_imported_ties'] is False, q
+assert not q['legal'] and not q['cells_legalized'] and q['preserve_imported_ties'] is False, q
+gp_history = json.loads((root/'default/synth/place/gp_history.json').read_text())
+assert gp_history['cell_legalization_seconds'] == gp_history['detailed_placement_seconds'] == 0, gp_history
+assert not list((root/'default/synth/place').rglob('terminal_legalize.json'))
 # With no macros the default alignment must not impose its 500-iteration ramp.
 alignment = json.loads((root/'default/synth/place/alignment.json').read_text())
 assert alignment['global_same_master'] and alignment['weight'] == 25, alignment
@@ -134,7 +137,7 @@ debug = run('debug', ['--set', 'synth.place=true', '--set', 'synth.place.timing_
                       '--set', 'synth.place.macro.align_weight=0', '--set', 'synth.place.preserve_imported_ties=true'])
 assert json.loads((root/'debug/synth/place/alignment.json').read_text())['weight'] == 0
 assert debug['qor']['place']['preserve_imported_ties'] is True
-assert debug['qor']['place']['legal'] and 'timing_driven' not in debug['qor']['place']
+assert not debug['qor']['place']['cells_legalized'] and 'timing_driven' not in debug['qor']['place']
 assert not any('post_synth_timing' in p['name'] for p in debug['phases'])
 plain = run('synthesis_only', [])
 assert 'place' not in plain['qor']
@@ -143,7 +146,7 @@ assert 'timing_driven' not in gp['qor']['place']
 run('no_sta', ['--set', 'synth.place=true', '--set', 'synth.timing=false'], success=False, expect='OpenTimer')
 no_sta_debug = run('no_sta_debug', ['--set', 'synth.place=true', '--set', 'synth.timing=false',
                                   '--set', 'synth.place.timing_driven=false'])
-assert no_sta_debug['qor']['place']['legal'] and 'sta' not in no_sta_debug['qor']
+assert not no_sta_debug['qor']['place']['cells_legalized'] and 'sta' not in no_sta_debug['qor']
 # A real Liberty cell classified as a macro supplies an FP candidate without a
 # second timing library. Native FIFO proxies are pre-fixed and cannot qualify.
 source.write_text('module dut(input [1:0] a,b,output [1:0] y);assign y=~(a^b);endmodule\n')
@@ -158,7 +161,12 @@ ram = run('fp_macro', ['--set', 'synth.place=true',
                      '--set', 'synth.place.halo=0',
                      '--set', 'synth.place.fp=true', '--set', 'synth.place.fp.colors=true', '--set', 'synth.place.fp.minimum=0',
                      '--set', 'synth.place.fp.iterations=120', '--set', 'synth.place.utilization=0.1'])
-assert ram['qor']['place']['legal'], ram
+assert not ram['qor']['place']['cells_legalized'], ram
+macro_qor = json.loads((root/'fp_macro/synth/place/macro/qor.json').read_text())
+assert not macro_qor['cells_legalized'], macro_qor
+macro_gp = json.loads((root/'fp_macro/synth/place/macro/gp_history.json').read_text())
+assert macro_gp['macro_legalization_seconds'] > 0, macro_gp
+assert macro_gp['cell_legalization_seconds'] == macro_gp['detailed_placement_seconds'] == 0, macro_gp
 fp = json.loads((root/'fp_macro/synth/place/macro/fp_place.json').read_text())
 assert fp['timing_interval'] == 50, fp
 # This short, coarse-grid FP never spreads to overflow 0.2. Its interval samples

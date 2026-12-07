@@ -295,6 +295,7 @@ def collect(work, folder):
             "worker_seconds",
             "over_budget",
             "solver_movable_nodes",
+            "cells_legalized",
             "centroid_groups",
             "gp_moved",
             "gp_mean_displacement_dbu",

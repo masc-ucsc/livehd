@@ -50,6 +50,7 @@ def run(name, extra=(), success=True, emit=True, lefs=default_lefs):
 # Without routing: the placed DEF is the deliverable and nothing is routed.
 plain = run('plain')
 assert 'route' not in plain['qor']['place'] and 'pass.route' not in plain['recipe'], plain['recipe']
+assert not plain['qor']['place']['cells_legalized'], plain['qor']['place']
 
 # With routing: one command, one routed and complete DEF, wires in it, cells still on sites.
 routed = run('routed', ['--set', 'synth.route=true'])
@@ -93,7 +94,7 @@ assert 'pass.route.clock.cells=' in str(clock['recipe']), clock['recipe']
 
 # One legalization without routing (synth.place.wished): wished positions through the optimization steps, and a legal
 # placed DEF at the end. Every placed cell is on a row and on the site grid.
-wished = run('wished', ['--set', 'synth.place.wished=true'])
+wished = run('wished', ['--set', 'synth.place.wished=true', '--set', 'synth.place.legalize=true'])
 assert wished['qor']['place']['legal'] is True and 'route' not in wished['qor']['place'], wished['qor']['place']
 wished_def = (root / 'wished_def/out.def').read_text()
 rows = {int(m[2]): (int(m[1]), int(m[3])) for m in re.finditer(r'^ROW \S+ \S+ (\d+) (\d+) \S+ DO \d+ BY \d+ STEP (\d+) ', wished_def, re.M)}
@@ -102,6 +103,11 @@ assert rows and len(cells) > 100, (len(rows), len(cells))
 for x, y in cells:
     assert int(y) in rows and (int(x) - rows[int(y)][0]) % rows[int(y)][1] == 0, ('cell off its site', x, y)
 assert ' ROUTED ' not in wished_def.split('\nNETS ')[1], 'a placement-only run delivers no wires'
+
+# Pre-routing needs legal cell sites: refused as a usage error unless the cells are legalized before it.
+refused = run('preroute_unlegalized', ['--set', 'synth.place.preroute=true', '--set', 'synth.place.pg=auto'], success=False,
+              emit=False)
+assert refused['error']['class'] == 'usage' and 'synth.place.legalize=true' in refused['error']['hint'], refused['error']
 
 # Routing needs placement, timing and the clock tree.
 command = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q', '--set', f'synth.liberty={data}/sky130hd.lib',

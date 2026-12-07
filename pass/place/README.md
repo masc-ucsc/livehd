@@ -42,6 +42,9 @@ worker's clearance on each side of movable hard macros.
 Use `update --budget 768MiB` to resize an existing plan, or separate workdirs to compare placements side by side. A no-change `update` retains completed work.
 For an edit, the summary reports added and removed IDs, changes in physical membership and changes to placement inputs.
 Existing macro/final results carry forward when membership, packet, worker, admission policy and shared IO still match.
+A chunk macro run legalizes its hard macros and carries movable standard cells forward as global-placement seeds.
+Final placement also hands movable cells to detailed routing by default. Set `synth.place.legalize=true` when exporting the
+chunk jobs if the final workers need to produce a row-legal placement for a placement-only consumer.
 A source edit that changes a reset tree or shared contacts can affect several chunks even when their membership stays fixed.
 A failed update leaves the last successful floorplan active.
 
@@ -1019,7 +1022,9 @@ a number or `[x, y]`, and its `"halo"` also accepts `[x, y]`.
 
 After track alignment, the default macro legalizer checks whether a movable macro's halo leaves less than one usable row (top/bottom) or site (left/right) opposite a placed perimeter signal pin. It tries an inward move that preserves the routing phase, sizing local buffer space from the number of pins facing the macro. It skips blocked moves and keeps fixed macros and the selected power-grid alignment. This screens a common source of post-CTS placement failures; detailed placement and routing still require downstream checks.
 
-Set `synth.place.legalize.multirow=true` to place library standard cells that span more than one row, such as GT2N flip-flops. The final legalizer anchors these cells on compatible consecutive rows before placing single-row cells. With a separate macro stage, use plain macro placement and set `synth.place.macro.legalize_cells=false` to defer standard-cell legalization to the final stage. The legroute planning rounds require single-row cells.
+Final placement automatically anchors standard cells that span whole consecutive rows of their LEF site, such as GT2N flip-flops. The detailed router keeps those poses and seats the remaining movable cells. The macro stage leaves multi-row cell positions provisional. The default bus-order refinement and LegRoute's placement refinement rounds are skipped when movable multi-row cells need anchoring.
+
+The `legalize` gate, edit mode and the terminal repair trials need legal cell sites: add `--set synth.place.legalize=true`. Without it (the default) the session lists them as unavailable. Pre-routing (`synth.place.preroute`, `synth.place.satlegalize.route`) requires it too.
 
 With `--gui --set synth.route=true`, the `route` gate shows the placement before the router assigns standard-cell sites. In `--gui-interactive`, turn off the `route` stage switch to pause at that gate. The completed session shows the cell positions from the routed DEF and the router's open-net and verification counts.
 

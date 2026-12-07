@@ -3458,6 +3458,7 @@ struct Router {
     // least (sum of squared distances to their wishes) without overlap inside the segment. settle() aims at these
     // instead of the wish itself, so a cell that settles late is not squeezed by the ones that came first.
     abacus_x.assign(cinfo.size(), INT32_MIN);
+    stat["abacus_targets"] = 0;
     if (opt.abacus) {
       for (const auto& [y, ss] : segs) {
         for (const auto& sg : ss) {
@@ -3487,6 +3488,7 @@ struct Router {
             const auto end = j + 1 < cl.size() ? cl[j + 1].first : sg.cells.size();
             for (size_t i = cl[j].first; i < end; ++i) {
               abacus_x[size_t(sg.cells[i])] = int(std::lround(x));
+              ++stat["abacus_targets"];
               x += cinfo[sg.cells[i]].w;
             }
           }

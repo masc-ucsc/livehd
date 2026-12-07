@@ -62,6 +62,7 @@ TEST(IoTiming, CrossingColorsAndSingleAutomaticRound) {
   driver.connect_sink(top->get_output_pin("y"));
   top->commit();
   Options options;
+  options.macro_legalize_cells = true;  // Compare the legal macro frame with the pre-snap GP timing path below.
   options.liberty = "inou/prp/tests/abc/timing.lib";
   options.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
   options.resistance_ohm_um = .1;

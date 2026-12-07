@@ -45,7 +45,7 @@ module top(input clk,we,input [2:0] a,input [4:0] d,output [4:0] q);
  bank u1(.clk(clk),.we(we),.a(a),.d(mid),.q(q));
 endmodule
 """)
-base=['lhd/lhd','synth',str(source),'--top','top','--workdir',str(root/'W'),'--set',f'synth.liberty={library}','--set',f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}','--set','synth.timing=false','--set','synth.place.timing_driven=false','--set','compile.specialize_modules=true','--set','synth.place=true','--set','synth.place.macro=h2d','--set','synth.place.utilization=0.1','--set','synth.place.density=0.5','--set','synth.place.halo=0.5','--set','synth.place.iterations=10','--set','synth.place.grid.density=8','--set','synth.place.macro.K=2','--set','synth.place.macro.iters_per_outer=5','--set','synth.place.macro.evals=4','--set','synth.place.macro.seed_sa_evals=4','-q']
+base=['lhd/lhd','synth',str(source),'--top','top','--workdir',str(root/'W'),'--set',f'synth.liberty={library}','--set',f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}','--set','synth.timing=false','--set','synth.place.timing_driven=false','--set','compile.specialize_modules=true','--set','synth.place=true','--set','synth.place.macro=h2d','--set','synth.place.macro.legalize_cells=true','--set','synth.place.legalize=true','--set','synth.place.utilization=0.1','--set','synth.place.density=0.5','--set','synth.place.halo=0.5','--set','synth.place.iterations=10','--set','synth.place.grid.density=8','--set','synth.place.macro.K=2','--set','synth.place.macro.iters_per_outer=5','--set','synth.place.macro.evals=4','--set','synth.place.macro.seed_sa_evals=4','-q']
 # Keep shared bank definitions and their colors for the floorplan grouping checks.
 base += ['--set', 'synth.flat_sweep=false']
 # H2D and the older isolated-stage checks pin the old plain controls.
@@ -109,6 +109,9 @@ def check_chunk_stages():
     staged, = cmd('final', ram_home)
     report = json.loads(Path(staged['final']['report']).read_text())[0]
     assert staged['macro']['status'] == staged['final']['status'] == 'done'
+    macro_report = json.loads(Path(staged['macro']['report']).read_text())[0]
+    assert not macro_report['cells_legalized'] and not macro_report['detailed_place'], macro_report
+    assert not report['cells_legalized'] and not report['detailed_place'], report
     assert report['solver_movable_nodes'] == report['movable_nodes'] - report['movable_macros']
     direct, = cmd('final', small)
     direct_report = json.loads(Path(direct['final']['report']).read_text())[0]
@@ -196,7 +199,9 @@ def check_chunk_stages():
         [constraints] = [r for r in json.loads(bundle_path.read_text()) if r['class'] == 'livehd.placement.constraints']
         [held_macro] = [m for m in constraints['macros'] if m['name'] == memory]
         assert held_macro['frame'] == 'chunk' and held_macro['chunk'] == ram_home, held_macro
-        assert cmd('score')['hpwl_um']==trial['candidates']['held']['assembled']['hpwl_um']
+        kept_hpwl = cmd('score')['hpwl_um']
+        trial_hpwl = trial['candidates']['held']['assembled']['hpwl_um']
+        assert abs(kept_hpwl - trial_hpwl) < 1e-9, (kept_hpwl, trial_hpwl)
         assert all(row['final']['positions']==before[row['id']] for row in cmd('list') if row['id']!=ram_home)
         accepted = action(cmd='scene',overlay=True)
         assert accepted['gp_nodes'] and len(accepted['cell_density'])==accepted['bins']**2
@@ -222,7 +227,9 @@ def check_chunk_stages():
             assert set(variant['per_home_iterations'])==set(homes)
             assert variant['assembled']['hpwl_um'] is not None
         action(cmd='keep',trial=coordinated['id'],branch='shift')
-        assert cmd('score')['hpwl_um']==coordinated['candidates']['shift']['assembled']['hpwl_um']
+        kept_hpwl = cmd('score')['hpwl_um']
+        trial_hpwl = coordinated['candidates']['shift']['assembled']['hpwl_um']
+        assert abs(kept_hpwl - trial_hpwl) < 1e-9, (kept_hpwl, trial_hpwl)
         assert next(p for p in cmd('show',src)['ports'] if p['net_index']==net)['xy_dbu']==xy
         assert all(row['final']['positions']==before[row['id']] for row in cmd('list') if row['id'] not in homes)
         action(cmd='undo')
@@ -265,7 +272,7 @@ def check_chunk_stages():
         assert action(cmd='watch')['can_keep']
         action(cmd='keep',trial=trial_final['id'],branch='density')
         assembly=action(cmd='place-design')
-        assert assembly['metrics']['hpwl_um']==measured['hpwl_um']
+        assert abs(assembly['metrics']['hpwl_um'] - measured['hpwl_um']) < 1e-9
         assert all(r['owned']>=0 for r in assembly['chunks'])
         assert action(cmd='undo')['revision']==trial_final['checkpoint']
         unified = action(cmd='trial', home=home, stage='final', branches={'stay': {'moves': []}},

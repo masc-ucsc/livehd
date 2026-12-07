@@ -358,7 +358,7 @@ TEST(FpChunks, ExportReleasesOwnedMemoryAndKeepsFixedObstacle) {
   const std::vector<int> owners{block, ram};
   const std::vector<std::string> names{"fixed", "ram"};
   unsigned packets = 0;
-  refine_chunk_seeds(d, m, plan, owners, names, 1, 1, false, [&](size_t, Chunk_job& job) {
+  refine_chunk_seeds(d, m, plan, owners, names, 1, 1, [&](size_t, Chunk_job& job) {
     ++packets;
     EXPECT_EQ(job.names, (std::vector<std::string>{"ram"}));
     EXPECT_EQ(job.physical.num_movable, 1);
@@ -367,7 +367,7 @@ TEST(FpChunks, ExportReleasesOwnedMemoryAndKeepsFixedObstacle) {
   });
   EXPECT_EQ(packets, 1);
 }
-TEST(FpChunks, ReusesDetailedCoreAndMeasuresCrossingCellArea) {
+TEST(FpChunks, ReusesCoreSeedAndMeasuresCrossingCellArea) {
   Chunk_model m;
   for (std::string core : {"a", "b"}) {
     for (int i = 0; i < 2; ++i) {
@@ -396,8 +396,8 @@ TEST(FpChunks, ReusesDetailedCoreAndMeasuresCrossingCellArea) {
   EXPECT_EQ(stats.solved, 1);
   EXPECT_EQ(stats.reused, 1);
   EXPECT_EQ(stats.deferred, 0);
-  EXPECT_DOUBLE_EQ(d.node_x[0] - a[0], d.node_x[2] - b[0]);
-  EXPECT_DOUBLE_EQ(d.node_y[1] - a[1], d.node_y[3] - b[1]);
+  EXPECT_NEAR(d.node_x[0] - a[0], d.node_x[2] - b[0], 1e-9);
+  EXPECT_NEAR(d.node_y[1] - a[1], d.node_y[3] - b[1], 1e-9);
 
   metadata::Bundle policy(R"([{"class":"livehd.placement.chunk_guidance","id":"test","implementations":[
       {"partition":"3:cpu0","mode":"separate"}]}])");
@@ -458,7 +458,7 @@ TEST(FpChunks, SeedStorePersistsLocalPlacementsAndReplacesAMovedChunk) {
   std::vector<double> first_x, first_y;
   {  // the first run places both chunks and writes the store
     Chunk_seed_store store(dir.string(), Chunk_seed_store::Mode::translate);
-    auto stats = refine_chunk_seeds(f.d, f.m, f.plan, f.owners, f.names, 4, 1, true, {}, std::nullopt, &store);
+    auto stats = refine_chunk_seeds(f.d, f.m, f.plan, f.owners, f.names, 4, 1, {}, std::nullopt, &store);
     EXPECT_EQ(stats.solved, 2);
     EXPECT_EQ(stats.reused, 0);
     EXPECT_EQ(stats.persisted, 0);
@@ -472,7 +472,7 @@ TEST(FpChunks, SeedStorePersistsLocalPlacementsAndReplacesAMovedChunk) {
     Seed_fixture g;
     Chunk_seed_store store(dir.string(), Chunk_seed_store::Mode::translate);
     ASSERT_EQ(store.size(), 2u);
-    auto stats = refine_chunk_seeds(g.d, g.m, g.plan, g.owners, g.names, 4, 1, true, {}, std::nullopt, &store);
+    auto stats = refine_chunk_seeds(g.d, g.m, g.plan, g.owners, g.names, 4, 1, {}, std::nullopt, &store);
     EXPECT_EQ(stats.solved, 0);
     EXPECT_EQ(stats.refined, 0);
     EXPECT_EQ(stats.reused, 2);
@@ -493,7 +493,7 @@ TEST(FpChunks, SeedStorePersistsLocalPlacementsAndReplacesAMovedChunk) {
     }
     g.start();
     Chunk_seed_store store(dir.string(), Chunk_seed_store::Mode::translate);
-    auto stats = refine_chunk_seeds(g.d, g.m, g.plan, g.owners, g.names, 4, 1, true, {}, std::nullopt, &store);
+    auto stats = refine_chunk_seeds(g.d, g.m, g.plan, g.owners, g.names, 4, 1, {}, std::nullopt, &store);
     EXPECT_EQ(stats.solved, 0);
     EXPECT_EQ(stats.reused, 2);
     const auto& moved = g.plan.chunks[g.plan.home[0]].box;
@@ -506,7 +506,7 @@ TEST(FpChunks, SeedStorePersistsLocalPlacementsAndReplacesAMovedChunk) {
     Seed_fixture g;
     g.names = {"inv", "and", "inv", "buf"};
     Chunk_seed_store store(dir.string(), Chunk_seed_store::Mode::translate);
-    auto stats = refine_chunk_seeds(g.d, g.m, g.plan, g.owners, g.names, 4, 1, true, {}, std::nullopt, &store);
+    auto stats = refine_chunk_seeds(g.d, g.m, g.plan, g.owners, g.names, 4, 1, {}, std::nullopt, &store);
     EXPECT_EQ(stats.reused, 1);  // chunk b did not change
     EXPECT_EQ(stats.solved, 1);  // chunk a is new
   }
@@ -514,7 +514,7 @@ TEST(FpChunks, SeedStorePersistsLocalPlacementsAndReplacesAMovedChunk) {
     Seed_fixture g;
     Chunk_seed_store off(dir.string(), Chunk_seed_store::Mode::off);
     EXPECT_FALSE(off.enabled());
-    auto stats = refine_chunk_seeds(g.d, g.m, g.plan, g.owners, g.names, 4, 1, true, {}, std::nullopt, &off);
+    auto stats = refine_chunk_seeds(g.d, g.m, g.plan, g.owners, g.names, 4, 1, {}, std::nullopt, &off);
     EXPECT_EQ(stats.solved, 2);
     EXPECT_EQ(stats.persisted, 0);
   }

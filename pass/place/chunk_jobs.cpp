@@ -36,6 +36,7 @@ constexpr char jobs_class[] = "livehd.placement.chunk_jobs";
 constexpr char feedback_class[] = "livehd.placement.chunk_feedback";
 constexpr std::string_view magic = "LHD-home-1\n";
 constexpr std::string_view stepped_magic = "LHD-home-2\n";
+constexpr std::string_view legalize_magic = "LHD-home-3\n";
 Value str(const std::string& v, Doc& d) { return Value(v.data(), v.size(), d.GetAllocator()); }
 Doc rec(const char* type, const std::string& design, const std::string& id) {
   Doc d(rapidjson::kObjectType);
@@ -65,12 +66,14 @@ Chunk_job read_job(const fs::path& path, const std::string& expected) {
   std::string bytes(size_t(size), '\0');
   f.seekg(0);
   f.read(bytes.data(), size);
-  need(bool(f) && (bytes.starts_with(magic) || bytes.starts_with(stepped_magic)), "invalid or incompatible chunk job");
+  const bool cell_legalization = bytes.starts_with(legalize_magic);
+  need(bool(f) && (bytes.starts_with(magic) || bytes.starts_with(stepped_magic) || cell_legalization), "invalid or incompatible chunk job");
   need(std::format("{:016x}", hash_util::fnv1a64(bytes)) == expected, "chunk packet does not match the exported job");
   binary_message::Decoder decoder{std::string_view(bytes).substr(magic.size())};
   Chunk_job j;
+  j.legalize_cells = cell_legalization;
   packet(decoder, j);
-  if (bytes.starts_with(stepped_magic)) {
+  if (bytes.starts_with(stepped_magic) || cell_legalization) {
     binary_message::fields(decoder, j.perimeter, j.exclusions);
   }
   if (!decoder.bytes.empty()) {
@@ -410,9 +413,9 @@ void boundary_feedback(Doc& f, const Chunk_job& j) {
 }  // namespace
 static std::string write_chunk_job(const fs::path& path, Chunk_job& j) {
   binary_message::Encoder en;
-  en.bytes = j.perimeter.empty() ? magic : stepped_magic;
+  en.bytes = j.legalize_cells ? legalize_magic : j.perimeter.empty() ? magic : stepped_magic;
   packet(en, j);
-  if (!j.perimeter.empty()) {
+  if (j.legalize_cells || !j.perimeter.empty()) {
     binary_message::fields(en, j.perimeter, j.exclusions);
   }
   if (!j.timed_nets.empty() || !j.orientations.empty()) {
@@ -429,9 +432,10 @@ static std::string write_chunk_job(const fs::path& path, Chunk_job& j) {
 }
 std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& base, const Chunk_model& model, const Chunk_plan& plan, dp::Design& physical,
                              std::span<const int> owners, std::span<const std::string> names, const std::string& design, int dbu, int iterations, int threads,
-                             bool detailed, bool strict, bool adjust_contacts, const std::string& selected, const Chunk_predictor* predictor,
-                             std::span<const double> slack_ps, std::array<double, 4> wire_rc, std::span<const std::array<double, 2>> windows,
-                             const std::function<std::string(int)>& orientation, const std::function<std::string_view(int)>& pin_name) {
+                             bool detailed, bool legalize_cells, bool strict, bool adjust_contacts, const std::string& selected,
+                             const Chunk_predictor* predictor, std::span<const double> slack_ps, std::array<double, 4> wire_rc,
+                             std::span<const std::array<double, 2>> windows, const std::function<std::string(int)>& orientation,
+                             const std::function<std::string_view(int)>& pin_name) {
   std::optional<size_t> only;
   if (!selected.empty()) {
     auto it = std::find_if(plan.chunks.begin(), plan.chunks.end(), [&](const auto& c) { return c.id == selected; });
@@ -512,7 +516,7 @@ std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& b
   assembly.AddMember("seed_hpwl_dbu", seed_hpwl, a);
   d.AddMember("assembly", assembly, a);
   refine_chunk_seeds(
-      physical, model, plan, owners, names, iterations, threads, detailed,
+      physical, model, plan, owners, names, iterations, threads,
       [&](size_t index, Chunk_job& j) {
         auto& c = plan.chunks[index];
         j.id = c.id;
@@ -529,6 +533,7 @@ std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& b
         j.iterations = iterations;
         j.threads = std::max(1, threads);
         j.detailed = detailed;
+        j.legalize_cells = legalize_cells;
         j.wire_rc = wire_rc;
         for (size_t i = 0; i < j.parent_nets.size() && !slack_ps.empty(); ++i) {
           const auto n = j.parent_nets[i];
@@ -762,7 +767,7 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
   const auto macros = std::count(d.node_macro.begin(), d.node_macro.begin() + d.num_movable, 1);
   report.AddMember("start_bytes", baseline, a)
       .AddMember("movable_macros", uint64_t(macros), a)
-      .AddMember("detailed_place", job.detailed, a)
+      .AddMember("detailed_place", false, a)
       .AddMember("target_density", job.density, a)
       .AddMember("plan_key", job.plan_key, a)
       .AddMember("movable_nodes", d.num_movable, a)
@@ -954,12 +959,16 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       d.cohesion_groups = std::move(compiled.groups);
       report.AddMember("centroid_groups", uint64_t(d.cohesion_groups.size()), a);
     }
+    const bool legalize_cells = job.legalize_cells && stage != "macro";
+    report.AddMember("cells_legalized", legalize_cells, a);
+    report["detailed_place"].SetBool(d.num_movable > 0 && legalize_cells && job.detailed);
     if (!stage.empty()) {
       report.AddMember("solver_movable_nodes", d.num_movable, a);
-      report["detailed_place"].SetBool(d.num_movable > 0 && stage == "final" && job.detailed);
     }
-    if (job.multirow) {
-      throw std::runtime_error("multi-height standard cells require a row-aware local worker");
+    if (legalize_cells) {
+      for (int i = 0; i < d.num_movable; ++i) {
+        need(d.node_macro[i] || std::abs(d.node_size_y[i] - d.layout.row_height) <= 1e-6, "native chunk cell legalization requires single-row cells");
+      }
     }
     if (!d.num_movable) {
       status = "fixed_only";
@@ -1042,12 +1051,13 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       }
       o.target_density = job.density;
       o.legalize = true;
-      o.detailed_place = stage != "macro" && job.detailed;
-      o.macro_only_legalize = false;  // a chunk is legalized locally, whatever the final handoff does
+      o.detailed_place = legalize_cells && job.detailed;
+      o.macro_only_legalize = !legalize_cells;
       // Fixed cut terminals and projected obstacles stay outside the movable prefix.
       auto result = dp::place(d, o);
       report.AddMember("iterations", result.iterations, a).AddMember("overflow", result.overflow, a);
-      if (!dp::is_legal(d, &reason) || !result.legal) {
+      if (legalize_cells && !result.legal) {
+        dp::is_legal(d, &reason);
         throw std::runtime_error(reason.empty() ? "local legalization failed" : reason);
       }
       if (!gp_x.empty()) {
@@ -1100,6 +1110,9 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
     }
     for (const auto& blocked_box : job.exclusions) {
       for (int i = 0; i < owned; ++i) {
+        if (!legalize_cells && !d.node_macro[i]) {
+          continue;  // Only committed macro poses must clear exclusions at this stage.
+        }
         const double x = job.box[0] + d.node_x[i], y = job.box[1] + d.node_y[i];
         const double hx = d.node_halo_x.empty() ? 0 : d.node_halo_x[i], hy = d.node_halo_y.empty() ? 0 : d.node_halo_y[i];
         need(x + d.node_size_x[i] + hx <= blocked_box[0] + .01 || y + d.node_size_y[i] + hy <= blocked_box[1] + .01 || x - hx >= blocked_box[2] - .01

@@ -579,6 +579,7 @@ class LivePlacement:
                 assembled = r['assembled']
                 measured_frame = revision(r['state'])
                 result[label].update(
+                    frame_kind='legal' if all(row.get('cells_legalized', True) for row in r['measured'].values()) else 'provisional',
                     metric_records=placement_metrics(trial['home'], measured_frame,
                                                      r['hpwl_dbu'] / trial['dbu'], wns, stage.get('overflow_fraction')),
                     assembled_metric_records=placement_metrics('assembled', measured_frame,

@@ -22,7 +22,7 @@ sdc.write_text('create_clock -name virtual_clock -period 1\nset_input_delay 0.1 
 work = root/'W'
 argv = ['lhd/lhd_gui_fixture', 'synth', str(dut), '--top', 'chip', '--workdir', str(work), '--gui-interactive', '--gui-no-open',
         '--set', f'synth.sdc={sdc}', '--set', f'synth.liberty={tech}/sky130hd.lib', '--set', f'synth.lef={tech}/sky130hd.tlef,{tech}/sky130hd.lef',
-        '--set', 'synth.place=true', '--set', 'synth.timing=true','--set','synth.place.resize=false', '--set', 'synth.place.timing_driven=false',
+        '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.timing=true','--set','synth.place.resize=false', '--set', 'synth.place.timing_driven=false',
         '--set', 'synth.place.explore.history_mb=1', '--set', 'synth.place.gui.pause=true','--set','synth.place.iterations=20','--set','synth.place.grid.density=8']
 native = '--native-gp' in sys.argv
 snapshot = '--snapshot' in sys.argv

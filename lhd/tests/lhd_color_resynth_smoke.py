@@ -26,7 +26,7 @@ sdc.write_text('create_clock -name clk -period 3.0 [get_ports clk]\n'
                'set_output_delay -clock clk 0.1 [all_outputs]\n')
 base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
         '--set', f'synth.liberty={data}/sky130hd.lib', '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef',
-        '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true',
+        '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.place.legalize=true',
         # Cheap placement (as the other placement smokes): the subject is the color resynthesis call, not placement
         # quality. Full-effort placement made the seven runs ~220 s in -c dbg.
         '--set', 'synth.place.iterations=20', '--set', 'synth.place.grid.density=8',

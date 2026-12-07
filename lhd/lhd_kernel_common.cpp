@@ -1862,6 +1862,13 @@ void check_known_set_passes(const Options& opts) {
       continue;
     }
     if (pass == "synth") {
+      if (flag == "place.legalize.multirow") {
+        // Old command lines and saved recipes still replay; multi-row anchoring is automatic.
+        if (!str_tools::parse_bool(value).has_value()) {
+          throw Lhd_error{"usage", std::format("--set/--config synth.{} expects true|false, got '{}'", flag, value), ""};
+        }
+        continue;
+      }
       // `synth.*` is the synth-command namespace (consumed by synth_command, not
       // a pass). Single source of truth = kSynthSetOptions.
       const Synth_set_option* opt = nullptr;

@@ -62,9 +62,9 @@ private:
   std::map<Key, Entry> entries_;
 };
 // Seed the downstream placer one chunk at a time. Physical inputs, macro proposals and cut pins are fixed context.
-// Identical local problems reuse a detailed placement; a changed boundary starts from that solution and refines.
+// Identical local problems reuse a GP seed; a changed boundary starts from that seed and refines.
 Chunk_refine_stats refine_chunk_seeds(DreamPlace::native::Design&, const Chunk_model&, const Chunk_plan&, std::span<const int> owners,
-                                      std::span<const std::string> local_names, int iterations, int threads, bool detailed = true,
+                                      std::span<const std::string> local_names, int iterations, int threads,
                                       const std::function<void(size_t, Chunk_job&)>& export_job = {}, std::optional<size_t> only = {},
                                       Chunk_seed_store* store = nullptr, const std::function<void(std::string_view, int)>& progress = {});
 }  // namespace livehd::placement

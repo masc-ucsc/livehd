@@ -19,6 +19,8 @@ inline Options plain_options() {
   o.fp_auto = false;  // legacy synth.place.fp=false; fp=auto is the Options default
   o.fp_pin_adjust = o.macro_pin_adjust = false;
   o.final_cells = false;
+  o.route_handoff = false;
+  o.macro_legalize_cells = true;
   o.macro_snap = false;
   o.macro_align_weight = 0;
   o.macro_align_global = false;

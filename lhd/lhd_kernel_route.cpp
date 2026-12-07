@@ -279,6 +279,7 @@ void route_command(Options& opts, Result& res) {
         {   "rip_width",      "6"},
         {"final_passes",      "6"},
         {   "tile_move",   "true"},
+        {    "prelegal",   "true"},
         {     "reserve",   "true"}
     };
     const bool timed = std::any_of(opts.ins.begin(), opts.ins.end(), [](const auto& in) { return in.kind == "timing"; });

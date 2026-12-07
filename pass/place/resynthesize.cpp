@@ -2170,7 +2170,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
           trial.gui.reset();
           trial.fp_place = trial.fp_auto = trial.fp_chunks = false;
           trial.macro_mode = "none";
-          trial.wished = trial.route_handoff = trial.optimization_pending = false;
+          trial.wished = trial.optimization_pending = false;
           trial.legroute = trial.satlegalize = trial.preroute.enabled = false;
           trial.native_gp_timing.reset();
           trial.native_gp_buffering.reset();

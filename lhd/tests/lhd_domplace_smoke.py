@@ -62,7 +62,7 @@ assert 'INTERNAL' in row_internal['error']['message'] and 'livehd.physical.row_a
 # Every consumer the profile does not support is a usage error before the
 # mapper runs; each names its own reason.
 abc = [a if a != 'synth.mapper=usyn' else 'synth.mapper=abc' for a in base]
-place_on = ['--set', 'synth.place=true', '--set', 'synth.place.timing_driven=false']
+place_on = ['--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.timing_driven=false']
 for leg, args, needle in (
         ('mapper', abc + domino, 'needs synth.mapper=usyn'),
         ('busorder', base + domino + place_on + ['--set', 'synth.place.region.busorder=true'], 'single-row cells'),
@@ -179,7 +179,7 @@ placed_source.write_text('module domp(input clk, input a, b, c, d, en, x, y, out
                          'endmodule\n')
 place_args = [a if a != str(source) else str(placed_source) for a in base]
 place_args[place_args.index('dom')] = 'domp'
-place_args += domino + ['--set', 'pass.usyn.domino_select=all', '--set', 'synth.place=true',
+place_args += domino + ['--set', 'pass.usyn.domino_select=all', '--set', 'synth.place=true', '--set', 'synth.place.legalize=true',
                         '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.iterations=80',
                         '--set', 'synth.place.grid.density=8']
 P = root / 'P'

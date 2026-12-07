@@ -31,7 +31,7 @@ def synth(workdir, *sets):
             '--set', 'pass.usyn.physical=domino_provisional', '--set', 'pass.usyn.domino_select=all',
             '--set', f'synth.liberty={libdir}/sky130hd.lib',
             '--set', f'synth.lef={libdir}/sky130hd.tlef,{libdir}/sky130hd.lef', '--set', f'synth.sdc={sdc}',
-            '--set', 'synth.place=true', '--set', 'synth.place.iterations=80', '--set', 'synth.place.grid.density=8',
+            '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.iterations=80', '--set', 'synth.place.grid.density=8',
             '--set', 'synth.place.io_resynth=0', '--workdir', str(workdir), '-q']
     for s in sets:
         args += ['--set', s]

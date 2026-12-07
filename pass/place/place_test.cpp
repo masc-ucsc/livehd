@@ -1170,7 +1170,11 @@ TEST(Placement, TwoRowCellsAreAnchoredBeforeTerminalLegalization) {
     auto o = options;
     o.optimization_pending = true;
     o.output_dir += "_pending";
-    EXPECT_NO_THROW((void)place(*chain.graph, chain.next_flat(), o));
+    const auto pending = place(*chain.graph, chain.next_flat(), o);
+    EXPECT_FALSE(pending.cells_legal);
+    rapidjson::Document pending_qor;
+    pending_qor.Parse(pending.qor.c_str());
+    EXPECT_FALSE(pending_qor["cells_legalized"].GetBool());
   }
   for (const auto& [mutate, expected] : refusals) {
     auto o = options;
@@ -1180,7 +1184,7 @@ TEST(Placement, TwoRowCellsAreAnchoredBeforeTerminalLegalization) {
       ADD_FAILURE() << "accepted two-row cells: " << expected;
     } catch (const std::invalid_argument& error) {
       const std::string what = error.what();
-      EXPECT_NE(what.find("two-row"), std::string::npos) << what;
+      EXPECT_NE(what.find("multi-row"), std::string::npos) << what;
       EXPECT_NE(what.find(expected), std::string::npos) << what;
     }
   }
@@ -1189,8 +1193,6 @@ TEST(Placement, TwoRowCellsAreAnchoredBeforeTerminalLegalization) {
 TEST(Placement, LibraryMultirowCellsDeferLegalizationToTheFinalStage) {
   Two_row_chain chain("library_double_height");
   auto& options = chain.options;
-  options.legalize_library_multirow = true;
-
   auto macro = options;
   macro.completed_stage = Placement_stage::macro;
   macro.macro_legalize_cells = true;
@@ -1211,10 +1213,49 @@ TEST(Placement, LibraryMultirowCellsDeferLegalizationToTheFinalStage) {
   EXPECT_EQ(qor["multirow"]["cells"].GetUint64(), 3U);
 }
 
+TEST(Placement, RouteHandoffSkipsAbacusForMixedCellHeights) {
+  Two_row_chain chain("double_height", 6,
+                      {
+                          {2, "half_height"}
+  });
+  auto& options = chain.options;
+  const auto tech = physical::read_lef(options.lefs);
+  auto half = tech.macros.at("sky130_fd_sc_hd__inv_1");
+  half.height /= 2;
+  const auto half_lef = options.output_dir + "_half.lef";
+  std::ofstream(half_lef) << physical::write_lef_macros(
+      {
+          {"half_height", half}
+  },
+      tech.dbu);
+  options.lefs.push_back(half_lef);
+  options.optimization_pending = true;
+  options.route_handoff = Options{}.route_handoff;
+  const auto placed = place(*chain.graph, chain.next_flat(), options);
+  EXPECT_FALSE(placed.cells_legal);
+  auto handoff = options;
+  handoff.optimization_pending = false;
+  handoff.restart_seed = std::make_shared<physical::Floorplan>(placed.floorplan);
+  handoff.output_dir += "_handoff";
+  const auto anchored = place(*chain.graph, chain.next_flat(), handoff);
+  rapidjson::Document qor;
+  qor.Parse(anchored.qor.c_str());
+  ASSERT_TRUE(qor.HasMember("multirow"));
+  EXPECT_EQ(qor["multirow"]["cells"].GetUint64(), 2U);
+  EXPECT_FALSE(qor["cells_legalized"].GetBool());
+  // Test a native row solve with just the unsupported half-height type.
+  Two_row_chain fractional("unused_double_height", 3,
+                           {
+                               {1, "half_height"}
+  });
+  fractional.options.lefs.push_back(half_lef);
+  fractional.options.optimization_pending = true;
+  EXPECT_THROW((void)place(*fractional.graph, fractional.next_flat(), fractional.options), std::invalid_argument);
+}
+
 TEST(Placement, RouteHandoffKeepsMultirowAnchorsWhileMovingTies) {
   Two_row_chain chain("route_handoff_double_height");
   auto& options = chain.options;
-  options.legalize_library_multirow = true;
   options.liberty = "inou/lefdef/tests/data/sky130hd.lib";
   options.route_handoff = true;
   const auto io = chain.graph->get_io();
@@ -1567,19 +1608,29 @@ TEST(Placement, TwoRowEcoSwapsVariantsAroundTheirNeighbors) {
   EXPECT_EQ(again_qor["multirow_eco"]["bins_y"].GetUint64(), grid["bins_y"].GetUint64());
 }
 
-TEST(Placement, LibraryTwoRowCellsKeepTheSingleRowPaths) {
-  // Only the reserved domino masters opt into the anchor prepass: a library
-  // two-row cell still reaches the single-row terminal legalizer, which
-  // refuses it as before, and draws no two-row refusal.
+TEST(Placement, LibraryTwoRowCellsCanPassThroughProvisionalEdits) {
   Two_row_chain chain("lib_two_row");
-  try {
-    (void)place(*chain.graph, chain.next_flat(), chain.options);
-    ADD_FAILURE() << "a library two-row cell was placed";
-  } catch (const std::exception& error) {
-    const std::string what = error.what();
-    EXPECT_NE(what.find("terminal legalization"), std::string::npos) << what;
-    EXPECT_EQ(what.find("two-row"), std::string::npos) << what;
-  }
+  auto& options = chain.options;
+  options.route_handoff = true;
+  options.optimization_pending = true;
+  const auto initial = place(*chain.graph, chain.next_flat(), options);
+  ASSERT_FALSE(initial.cells_legal);
+  auto eco = options;
+  eco.previous = std::make_shared<physical::Floorplan>(initial.floorplan);
+  eco.changed_cells = {"c1"};
+  eco.legalize_cells = true;
+  eco.output_dir += "_eco";
+  const auto edited = place(*chain.graph, chain.next_flat(), eco);
+  EXPECT_FALSE(edited.cells_legal);
+  options.optimization_pending = false;
+  options.restart_seed = std::make_shared<physical::Floorplan>(edited.floorplan);
+  options.output_dir += "_handoff";
+  const auto anchored = place(*chain.graph, chain.next_flat(), options);
+  rapidjson::Document qor;
+  qor.Parse(anchored.qor.c_str());
+  ASSERT_TRUE(qor.HasMember("multirow"));
+  EXPECT_EQ(qor["multirow"]["cells"].GetUint64(), 3U);
+  EXPECT_FALSE(qor["cells_legalized"].GetBool());
 }
 
 TEST(Placement, ResynthesisRestartSeedsCoordinatesWithoutLockingCellsOrMacros) {

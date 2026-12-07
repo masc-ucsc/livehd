@@ -24,7 +24,7 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'ram', '--workdir', str(root/'
         '--set', f'synth.liberty={lib}/sky130hd.lib',
         '--set', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.memory=macro',
-        '--set', 'synth.place=true', '--set', 'synth.place.iterations=30',
+        '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.iterations=30',
         '--set', 'synth.place.grid.density=8', '--emit-dir', f'def:{root}/physical', '-q']
 def synth(name, extra=()):
     report = root / f'{name}.json'

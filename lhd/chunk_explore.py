@@ -3,6 +3,7 @@
 
 import copy
 import json
+import math
 import tempfile
 import time
 import uuid
@@ -60,7 +61,7 @@ def finish_candidate(work, receipt, item, branch, path):
         assembled=score,
         delta_assembled=delta,
         state_path=str(path),
-        frame_kind="legal",
+        frame_kind="legal" if all(row.get("cells_legalized", True) for row in artifacts.values()) else "provisional",
         artifacts=artifacts,
     )
 
@@ -122,9 +123,11 @@ def restore_best(work, objective):
     epoch, engine = journal.epoch(), engine_identity(work.exe)
     current = Exterior(work, checkpoint).measure()
     best = journal.best(current["coverage"], objective)
-    if not best or objective_cost(best, objective) >= objective_cost(
-        current, objective
-    ):
+    if not best:
+        return {"restored": False, "metrics": current}
+    best_cost, current_cost = objective_cost(best, objective), objective_cost(current, objective)
+    # Provisional cell coordinates are fractional, and a fork sums its exterior and edited homes separately.
+    if best_cost >= current_cost or math.isclose(best_cost, current_cost, rel_tol=1e-12, abs_tol=1e-9):
         return {"restored": False, "metrics": current}
     trial, branch = best["trial"], best["branch"]
     if trial == "main":
@@ -134,9 +137,9 @@ def restore_best(work, objective):
 
         after = placement_state(work, trial, branch)
     measured = Exterior(work, after).measure()
-    if measured["coverage"] != current["coverage"] or objective_cost(
-        measured, objective
-    ) != objective_cost(best, objective):
+    if measured["coverage"] != current["coverage"] or not math.isclose(
+        objective_cost(measured, objective), best_cost, rel_tol=1e-12, abs_tol=1e-9
+    ):
         raise ValueError(
             "archived physical placement no longer matches its recorded score"
         )

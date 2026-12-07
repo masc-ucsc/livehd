@@ -36,7 +36,7 @@ args = [lhd, 'synth', str(source), '--top', 'domc',
         '--set', f'synth.liberty={libdir}/sky130hd.lib',
         '--set', f'synth.lef={libdir}/sky130hd.tlef,{libdir}/sky130hd.lef', '--set', f'synth.sdc={sdc}', '-q',
         '--set', 'pass.usyn.physical=domino_provisional', '--set', 'synth.timing=false',
-        '--set', 'synth.place=true', '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.iterations=80',
+        '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.iterations=80',
         '--set', 'synth.place.grid.density=8']
 select_all = ['--set', 'pass.usyn.domino_select=all']
 P = root / 'P'

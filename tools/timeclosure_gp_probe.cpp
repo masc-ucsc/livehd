@@ -338,6 +338,7 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("GP observation requires a fresh output directory without whitespace");
     }
     pl::Options options;
+    options.route_handoff = false;  // the probe checks the legality of what it places
     options.iterations = integer(config, "iterations", 20);
     options.min_iterations = integer(config, "min_iterations", options.iterations);
     options.gp_observer_interval = integer(config, "observe_interval", 20);

@@ -38,7 +38,7 @@ argv = [lhd, 'synth', str(source), '--top', 'rst', '-q', '--workdir', str(work),
         '--set', 'pass.usyn.clock_phases=1', '--set', 'pass.usyn.tmap=abc', '--set', f'synth.liberty={root}/seq.lib',
         '--set', f'synth.lef={libdir}/sky130hd.tlef,{root}/seq.lef', '--set', f'synth.sdc={sdc}',
         '--set', 'pass.usyn.physical=domino_provisional', '--set', 'synth.timing=false', '--set', 'pass.usyn.domino_select=all',
-        '--set', 'synth.place=true', '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.iterations=80',
+        '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.iterations=80',
         '--set', 'synth.place.grid.density=8', '--set', 'synth.place.stage_timing=true',
         '--emit-dir', f'verilog:{root}/out', '--result-json', str(result)]
 completed = subprocess.run(argv, capture_output=True, text=True, timeout=25)

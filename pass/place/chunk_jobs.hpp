@@ -14,7 +14,7 @@ struct Chunk_job {
   std::string design, id;
   uint64_t plan_key = 0, budget = 0;
   int dbu = 0, iterations = 0, threads = 1;
-  bool detailed = true, multirow = false;
+  bool detailed = true, multirow = false, legalize_cells = false;
   double density = .5;
   Chunk_box box{};
   std::vector<Chunk_box> perimeter, exclusions;
@@ -37,8 +37,8 @@ int place_chunk_batch(const std::string& executable, const std::filesystem::path
 // Private payloads never contain sibling cells. The manifest contains portable planner metadata.
 std::string write_chunk_jobs(const std::filesystem::path& manifest, const metadata::Bundle& base, const Chunk_model&, const Chunk_plan&,
                              DreamPlace::native::Design&, std::span<const int> owners, std::span<const std::string> names, const std::string& design, int dbu,
-                             int iterations, int threads, bool detailed, bool strict, bool adjust_contacts, const std::string& selected = {},
-                             const Chunk_predictor* current = nullptr, std::span<const double> slack_ps = {}, std::array<double, 4> wire_rc = {},
-                             std::span<const std::array<double, 2>> windows = {}, const std::function<std::string(int)>& orientation = {},
-                             const std::function<std::string_view(int)>& pin_name = {});
+                             int iterations, int threads, bool detailed, bool legalize_cells, bool strict, bool adjust_contacts,
+                             const std::string& selected = {}, const Chunk_predictor* current = nullptr, std::span<const double> slack_ps = {},
+                             std::array<double, 4> wire_rc = {}, std::span<const std::array<double, 2>> windows = {},
+                             const std::function<std::string(int)>& orientation = {}, const std::function<std::string_view(int)>& pin_name = {});
 }  // namespace livehd::placement

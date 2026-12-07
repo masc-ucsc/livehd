@@ -59,9 +59,8 @@ struct Multirow_options {
   // removed bottom row does not flip every start's parity; a site absent here
   // counts from its lowest row in the frame.
   std::map<std::string, int64_t> core_origins;
-  // Anchor only the masters this admits; null admits every multi-row CORE
-  // master. Placement admits the provisional domino abstracts only, so a
-  // library multi-row cell still fails terminal legalization loudly.
+  // Null admits every multi-row CORE master. Domino ECO can restrict edits
+  // to its generated abstracts.
   bool (*admits)(std::string_view master) = nullptr;
 };
 struct Multirow_anchor {

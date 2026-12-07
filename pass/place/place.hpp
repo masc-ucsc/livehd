@@ -320,7 +320,6 @@ struct Options {
   DreamPlace::native::GpSearch gp_search;                    // opt-in final-GP A/B trials
   DreamPlace::native::MacroTransparency macro_transparency;  // diagnostic final-GP barrier schedule
   Terminal_legalize_options terminal_legalize_options;
-  bool legalize_library_multirow = false;
   // synth.place.legroute: the routability step at the end of placement. On the
   // converged global placement the plan rounds route the placement on a tile grid, widen the cells of congested
   // nets and resume global placement; the best measured round is kept and the regular terminal legalizer
@@ -433,9 +432,8 @@ struct Options {
   unsigned color_resynth_max_cells = 20000;  // replaceable cells of one color occurrence; 0: no limit
   // Terminal legalization reports cells that do not fit a fixed core before it gives up its padding.
   bool terminal_unfit_keeps_padding = false;
-  // synth.route: the router owns the final cell sites. The final solve keeps the wished
-  // positions: no terminal legalization, no tile spread, and the placement it returns is not legal.
-  bool route_handoff = false;
+  // The router owns final cell sites by default. Opt-in pre-route cell legalization clears this.
+  bool route_handoff = true;
   // Optimization on wished positions: global placement, sizing, buffering and the
   // resynthesis steps keep the positions global placement wished for, with no legalization between them, and the
   // final solve legalizes once, to deliver the placed DEF. route_handoff implies it and leaves that one
@@ -771,7 +769,7 @@ struct Options {
   double repair_tree_min_effort = 0.1;
   size_t repair_tree_min_topologies = 4;
   bool macro_detailed_place = true;       // cell detail while macros are movable
-  bool macro_legalize_cells = true;       // false leaves macro-stage cells at GP poses
+  bool macro_legalize_cells = false;      // true opts into native cell legalization (including Abacus) during macro planning
   bool final_independent_timing = false;  // synthesis weights, then density-gated final STA
   bool exact_cell_density = false;
   bool density_upper_bound = false;  // experimental filler-free upper-bound penalty

@@ -565,7 +565,7 @@ class Workspace:
                         raise ValueError(f'worker produced no report (exit {rc}), see {run}/worker.log')
                     report = one(json.loads((out / 'metadata.json').read_text()), 'chunk_feedback', self.design)
                     result[stage]['report'] = str((out / report['report']).relative_to(self.root))
-                    for key in ('iterations', 'hpwl_dbu', 'estimated_wns_ps', 'estimated_worst_slack_ps', 'timed_nets', 'peak_rss_bytes', 'worker_seconds', 'over_budget', 'solver_movable_nodes'):
+                    for key in ('iterations', 'hpwl_dbu', 'estimated_wns_ps', 'estimated_worst_slack_ps', 'timed_nets', 'peak_rss_bytes', 'worker_seconds', 'over_budget', 'solver_movable_nodes', 'cells_legalized'):
                         if key in report:
                             result[stage][key] = report[key]
                     if rc or report['status'] not in ('placed', 'fixed_only'):
