@@ -28,6 +28,11 @@ and `interpretDesign D` on the Mathlib side (`CompileOpt`, through `compileOpt_c
 `Engine.run_sound`: a whole run of a sound engine is `ref`'s run from the state it was loaded
 with.
 
+Every engine is also a core engine (`Engine.toEngineCore`: `Sim.Engine_Core`,
+`LeanSemanticPrimitives/Sim/Engine_Core.lean`, the structure LIFT's ISA engines map into too):
+`Engine.SoundWith.toEngineCore` gives the core's contract, and the runs below are proved from the
+core's (`Sim.Engine_Core.trace_inv`).
+
 A driver's loop hands the state from one step to the next as the argument of a recursive
 function, so each step holds the only reference to it and vc's step updates its environment and
 tables in place. A `for` loop that kept the state in a `let mut` variable kept it shared during
@@ -38,6 +43,7 @@ Mathlib-free.
 import LeanSemanticPrimitives.Projection.AxiomGate
 import LeanSemanticPrimitives.Compiler.DirectStagedSound
 import LeanSemanticPrimitives.Compiler.DirectCheck
+import LeanSemanticPrimitives.Sim.Engine_Core
 
 namespace Compiler
 
@@ -80,6 +86,65 @@ theorem Engine.Sound.of_ref_eq {σ : Type} {E : Engine σ} {ref ref' : RefStep}
   obtain ⟨Inv, h⟩ := h
   exact ⟨Inv, h.of_ref_eq heq⟩
 
+/-! ## The engine as a core engine (`Sim.Engine_Core`)
+
+Every Lean simulation engine maps into one core structure (`LeanSemanticPrimitives/Sim/Engine_Core.lean`):
+a route's engine is a core engine whose input is a tick (the clock edges and the inputs), whose output
+is the outputs before the edge and whose stop is a refusal's message. It has no counters, no log line
+and no checkpoint bytes (a checkpoint is `Ckpt.save` of `view`, `pass/lean/tools/formats/ckpt.md`);
+`reload` and `peek?` stay the route's own. A reference step is a core reference that starts from the
+runtime state given and never stops. This structure's contract gives the core's
+(`Engine.SoundWith.toEngineCore`), and the runs below are proved from the core's
+(`Sim.Engine_Core.trace_inv`). -/
+
+/-- The engine as a core engine (section header). -/
+def Engine.toEngineCore {σ : Type} (E : Engine σ) :
+    Sim.Engine_Core RuntimeState (ClockEdges × RuntimeInput) (Array BV) String RuntimeState σ where
+  name := E.name
+  load := E.load
+  step t q := E.step t.1 t.2 q
+  stepStats t q := (E.step t.1 t.2 q, #[])
+  view := E.view
+  logLine _ _ := none
+  save? := none
+  restore? := none
+
+theorem Engine.toEngineCore_step {σ : Type} (E : Engine σ) (t : ClockEdges × RuntimeInput) (q : σ) :
+    E.toEngineCore.step t q = E.step t.1 t.2 q := rfl
+
+theorem Engine.toEngineCore_view {σ : Type} (E : Engine σ) (q : σ) : E.toEngineCore.view q = E.view q := rfl
+
+/-- A reference step as a core reference: its start is the runtime state given; it never stops. -/
+def engineReferenceOf (ref : RefStep) :
+    Sim.Engine_Reference RuntimeState (ClockEdges × RuntimeInput) (Array BV) String RuntimeState where
+  start s := s
+  step t s := .ok ((ref t.1 t.2 s).outputs, (ref t.1 t.2 s).nextState)
+
+/-- The step part of this structure's contract is the core's. -/
+theorem Engine.toEngineCore_step_sound {σ : Type} {E : Engine σ} {ref : RefStep} {Inv : σ → Prop}
+    (hstep : ∀ q, Inv q → ∀ e i o q', E.step e i q = .ok (o, q') →
+      Inv q' ∧ o = (ref e i (E.view q)).outputs ∧ E.view q' = (ref e i (E.view q)).nextState) :
+    ∀ q, Inv q → ∀ t o q', E.toEngineCore.step t q = .ok (o, q') →
+      Inv q' ∧ (engineReferenceOf ref).step t (E.toEngineCore.view q) = .ok (o, E.toEngineCore.view q') := by
+  intro q hq t o q' hs
+  obtain ⟨hq', ho, hv⟩ := hstep q hq t.1 t.2 o q' hs
+  refine ⟨hq', ?_⟩
+  simp only [engineReferenceOf, Engine.toEngineCore, ho, hv]
+
+/-- **A sound engine is a sound core engine** against the reference as a core reference. -/
+theorem Engine.SoundWith.toEngineCore {σ : Type} {E : Engine σ} {ref : RefStep} {Inv : σ → Prop}
+    (h : E.SoundWith ref Inv) : E.toEngineCore.SoundWith (engineReferenceOf ref) Inv where
+  load s := (h.load s).2
+  step := Engine.toEngineCore_step_sound h.step
+  stats _ _ := rfl
+  ckpt _ _ hs := by simp [Engine.toEngineCore] at hs
+
+theorem Engine.Sound.toEngineCore {σ : Type} {E : Engine σ} {ref : RefStep} (h : E.Sound ref) :
+    E.toEngineCore.Sound (engineReferenceOf ref) := by
+  obtain ⟨Inv, h⟩ := h
+  exact ⟨Inv, h.toEngineCore⟩
+
+
 /-- `ref`'s outputs, step after step, from `s`. -/
 def refOutputs (ref : RefStep) : RuntimeState → List (ClockEdges × RuntimeInput) → List (Array BV)
   | _, [] => []
@@ -97,24 +162,52 @@ def Engine.run {σ : Type} (E : Engine σ) : σ → List (ClockEdges × RuntimeI
       | .error err => .error err
       | .ok os => .ok (o :: os)
 
+/-- `refOutputs` is the outputs of the reference's core trace. -/
+theorem engineReferenceOf_trace_outputs (ref : RefStep) :
+    ∀ (ticks : List (ClockEdges × RuntimeInput)) (s : RuntimeState) (rs : List (Array BV × RuntimeState))
+      (vf : RuntimeState), (engineReferenceOf ref).trace s ticks = .ok (rs, vf) →
+      rs.map Prod.fst = refOutputs ref s ticks
+  | [], s, rs, vf, h => by simp only [Sim.Engine_Reference.trace] at h; cases h; rfl
+  | (e, i) :: rest, s, rs, vf, h => by
+    simp only [Sim.Engine_Reference.trace, engineReferenceOf] at h
+    split at h
+    · cases h
+    · rename_i rs' vf' hr
+      cases h
+      simp only [List.map_cons, refOutputs]
+      rw [engineReferenceOf_trace_outputs ref rest _ rs' vf hr]
+
+/-- `Engine.run` is the outputs of the core trace. -/
+theorem Engine.run_eq_trace_core {σ : Type} (E : Engine σ) :
+    ∀ (ticks : List (ClockEdges × RuntimeInput)) (q : σ),
+      E.run q ticks = (E.toEngineCore.trace q ticks).map (fun r => r.1.map Prod.fst)
+  | [], q => rfl
+  | (e, i) :: rest, q => by
+    simp only [Engine.run, Sim.Engine_Core.trace, Engine.toEngineCore_step, Engine.toEngineCore_view]
+    cases E.step e i q with
+    | error p => obtain ⟨err, q0⟩ := p; rfl
+    | ok p =>
+      obtain ⟨o, q'⟩ := p
+      simp only
+      rw [Engine.run_eq_trace_core E rest q']
+      cases E.toEngineCore.trace q' rest <;> rfl
+
 theorem Engine.run_inv {σ : Type} {E : Engine σ} {ref : RefStep} {Inv : σ → Prop}
     (hstep : ∀ q, Inv q → ∀ e i o q', E.step e i q = .ok (o, q') →
       Inv q' ∧ o = (ref e i (E.view q)).outputs ∧ E.view q' = (ref e i (E.view q)).nextState) :
     ∀ (ticks : List (ClockEdges × RuntimeInput)) (q : σ) (os : List (Array BV)), Inv q →
-      E.run q ticks = .ok os → os = refOutputs ref (E.view q) ticks
-  | [], q, os, _, h => by simp only [Engine.run] at h; cases h; rfl
-  | (e, i) :: rest, q, os, hq, h => by
-    simp only [Engine.run] at h
-    split at h
-    · cases h
-    · rename_i o q' hs
-      split at h
-      · cases h
-      · rename_i os' hr
-        cases h
-        obtain ⟨hq', ho, hv⟩ := hstep q hq e i o q' hs
-        simp only [refOutputs]
-        rw [ho, Engine.run_inv hstep rest q' os' hq' hr, hv]
+      E.run q ticks = .ok os → os = refOutputs ref (E.view q) ticks := by
+  intro ticks q os hq h
+  rw [Engine.run_eq_trace_core] at h
+  cases ht : E.toEngineCore.trace q ticks with
+  | error err => rw [ht] at h; cases h
+  | ok r =>
+    obtain ⟨rs, qf⟩ := r
+    rw [ht] at h
+    injection h with h
+    rw [← h]
+    exact engineReferenceOf_trace_outputs ref ticks _ rs _
+      (Sim.Engine_Core.trace_inv (Engine.toEngineCore_step_sound hstep) ticks q rs qf hq ht).2
 
 /-- **A run of a sound engine is the reference's run** from the state it was loaded with. -/
 theorem Engine.run_sound {σ : Type} {E : Engine σ} {ref : RefStep} (h : E.Sound ref)
@@ -161,47 +254,90 @@ def Engine.runFinal {σ : Type} (E : Engine σ) : σ → List (ClockEdges × Run
     | .error (err, _) => .error err
     | .ok (_, q') => E.runFinal q' rest
 
+/-- `refRun` is the reference's core trace, with its results as runtime results. -/
+theorem engineReferenceOf_trace_refRun (ref : RefStep) :
+    ∀ (ticks : List (ClockEdges × RuntimeInput)) (s : RuntimeState) (rs : List (Array BV × RuntimeState))
+      (vf : RuntimeState), (engineReferenceOf ref).trace s ticks = .ok (rs, vf) →
+      rs.map (fun p => ({ outputs := p.1, nextState := p.2 } : RuntimeResult)) = (refRun ref s ticks).1 ∧
+        vf = (refRun ref s ticks).2
+  | [], s, rs, vf, h => by simp only [Sim.Engine_Reference.trace] at h; cases h; exact ⟨rfl, rfl⟩
+  | (e, i) :: rest, s, rs, vf, h => by
+    simp only [Sim.Engine_Reference.trace, engineReferenceOf] at h
+    split at h
+    · cases h
+    · rename_i rs' vf' hr
+      cases h
+      obtain ⟨h1, h2⟩ := engineReferenceOf_trace_refRun ref rest _ rs' vf hr
+      refine ⟨?_, h2⟩
+      rw [List.map_cons, h1]
+      rfl
+
+/-- `Engine.trace` is the core trace, with its results as runtime results. -/
+theorem Engine.trace_eq_trace_core {σ : Type} (E : Engine σ) :
+    ∀ (ticks : List (ClockEdges × RuntimeInput)) (q : σ),
+      E.trace q ticks = (E.toEngineCore.trace q ticks).map
+        (fun r => (r.1.map (fun p => ({ outputs := p.1, nextState := p.2 } : RuntimeResult)), r.2))
+  | [], q => rfl
+  | (e, i) :: rest, q => by
+    simp only [Engine.trace, Sim.Engine_Core.trace, Engine.toEngineCore_step, Engine.toEngineCore_view]
+    cases E.step e i q with
+    | error p => obtain ⟨err, q0⟩ := p; rfl
+    | ok p =>
+      obtain ⟨o, q'⟩ := p
+      simp only
+      rw [Engine.trace_eq_trace_core E rest q']
+      cases E.toEngineCore.trace q' rest <;> rfl
+
+/-- `Engine.runFinal` is the core trace's last state. -/
+theorem Engine.runFinal_eq_trace_core {σ : Type} (E : Engine σ) :
+    ∀ (ticks : List (ClockEdges × RuntimeInput)) (q : σ),
+      E.runFinal q ticks = (E.toEngineCore.trace q ticks).map (·.2)
+  | [], q => rfl
+  | (e, i) :: rest, q => by
+    simp only [Engine.runFinal, Sim.Engine_Core.trace, Engine.toEngineCore_step, Engine.toEngineCore_view]
+    cases E.step e i q with
+    | error p => obtain ⟨err, q0⟩ := p; rfl
+    | ok p =>
+      obtain ⟨o, q'⟩ := p
+      simp only
+      rw [Engine.runFinal_eq_trace_core E rest q']
+      cases E.toEngineCore.trace q' rest <;> rfl
+
 theorem Engine.trace_inv {σ : Type} {E : Engine σ} {ref : RefStep} {Inv : σ → Prop}
     (hstep : ∀ q, Inv q → ∀ e i o q', E.step e i q = .ok (o, q') →
       Inv q' ∧ o = (ref e i (E.view q)).outputs ∧ E.view q' = (ref e i (E.view q)).nextState) :
     ∀ (ticks : List (ClockEdges × RuntimeInput)) (q : σ) (rs : List RuntimeResult) (qf : σ), Inv q →
       E.trace q ticks = .ok (rs, qf) →
-      rs = (refRun ref (E.view q) ticks).1 ∧ E.view qf = (refRun ref (E.view q) ticks).2
-  | [], q, rs, qf, _, h => by simp only [Engine.trace] at h; cases h; exact ⟨rfl, rfl⟩
-  | (e, i) :: rest, q, rs, qf, hq, h => by
-    simp only [Engine.trace] at h
-    split at h
-    · cases h
-    · rename_i o q' hs
-      split at h
-      · cases h
-      · rename_i rs' qf' hr
-        cases h
-        obtain ⟨hq', ho, hv⟩ := hstep q hq e i o q' hs
-        obtain ⟨hrs, hvf⟩ := Engine.trace_inv hstep rest q' rs' qf hq' hr
-        rw [hv] at hrs hvf
-        refine ⟨?_, ?_⟩
-        · simp only [refRun]
-          rw [hrs, ho, hv]
-        · simp only [refRun]
-          exact hvf
+      rs = (refRun ref (E.view q) ticks).1 ∧ E.view qf = (refRun ref (E.view q) ticks).2 := by
+  intro ticks q rs qf hq h
+  rw [Engine.trace_eq_trace_core] at h
+  cases ht : E.toEngineCore.trace q ticks with
+  | error err => rw [ht] at h; cases h
+  | ok r =>
+    obtain ⟨rs', qf'⟩ := r
+    rw [ht] at h
+    injection h with h
+    injection h with h1 h2
+    subst h1 h2
+    exact engineReferenceOf_trace_refRun ref ticks _ rs' _
+      (Sim.Engine_Core.trace_inv (Engine.toEngineCore_step_sound hstep) ticks q rs' qf' hq ht).2
 
 theorem Engine.runFinal_inv {σ : Type} {E : Engine σ} {ref : RefStep} {Inv : σ → Prop}
     (hstep : ∀ q, Inv q → ∀ e i o q', E.step e i q = .ok (o, q') →
       Inv q' ∧ o = (ref e i (E.view q)).outputs ∧ E.view q' = (ref e i (E.view q)).nextState) :
     ∀ (ticks : List (ClockEdges × RuntimeInput)) (q qf : σ), Inv q →
-      E.runFinal q ticks = .ok qf → E.view qf = (refRun ref (E.view q) ticks).2
-  | [], q, qf, _, h => by simp only [Engine.runFinal] at h; cases h; rfl
-  | (e, i) :: rest, q, qf, hq, h => by
-    simp only [Engine.runFinal] at h
-    split at h
-    · cases h
-    · rename_i o q' hs
-      obtain ⟨hq', _, hv⟩ := hstep q hq e i o q' hs
-      have := Engine.runFinal_inv hstep rest q' qf hq' h
-      rw [hv] at this
-      simp only [refRun]
-      exact this
+      E.runFinal q ticks = .ok qf → E.view qf = (refRun ref (E.view q) ticks).2 := by
+  intro ticks q qf hq h
+  rw [Engine.runFinal_eq_trace_core] at h
+  cases ht : E.toEngineCore.trace q ticks with
+  | error err => rw [ht] at h; cases h
+  | ok r =>
+    obtain ⟨rs', qf'⟩ := r
+    rw [ht] at h
+    injection h with h
+    subst h
+    exact (engineReferenceOf_trace_refRun ref ticks _ rs' _
+      (Sim.Engine_Core.trace_inv (Engine.toEngineCore_step_sound hstep) ticks q rs' qf' hq ht).2).2
 
 /-- **A replay of a sound engine is the reference's run** from the state it was loaded with: its
 results step after step and its last state. -/
@@ -303,3 +439,5 @@ end Compiler
 #audit_axioms Compiler.Engine.trace_sound
 #audit_axioms Compiler.Engine.runFinal_sound
 #audit_axioms Compiler.irEngine_sound
+#audit_axioms Compiler.Engine.SoundWith.toEngineCore
+#audit_axioms Compiler.Engine.Sound.toEngineCore
