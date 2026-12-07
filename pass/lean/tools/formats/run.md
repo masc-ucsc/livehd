@@ -91,6 +91,13 @@ cert_run <cert> [bind:<file>] [stim:<file>] [edges:all|edges:third|edges:file:<p
   output has the value, sampled before the edge, like a bind `stop-output`.
 - `lockstep:<route>` runs a second route on the same ticks and stops with `lockstep` at the
   first cycle whose outputs differ.
+- `vcd:<file>` writes a VCD in `lhd sim`'s layout
+  ([`sim/formats/vcd.md`](../../../../sim/formats/vcd.md)): the clocks (`_io.json` `clocks`), the
+  inputs that are not clocks, the outputs, and every flop `lhd sim` names (`_io.json` `sim`), by
+  that name. It is sampled after the edge, as `lhd sim` samples: at `#10k` the inputs of cycle
+  `k`, the flops of the next state, and the outputs of the next state on cycle `k`'s inputs, from
+  one more step of the engine whose state is dropped (an output it refuses is `x`). `STEP` lines
+  are before the edge ([`sim/formats/trace.md`](../../../../sim/formats/trace.md)).
 - `ckpt-at:` and `ckpt-out:` write `lhdcert-ckpt v1` checkpoints (`ckpt.md`). A bind run adds
   its host section.
 - `compact:<K>` replaces the simulator state by its restored checkpoint every `K` cycles, in

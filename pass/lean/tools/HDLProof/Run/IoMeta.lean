@@ -3,7 +3,9 @@
 
 `lhd` writes `<top>_io.json` beside every certificate: each input, output and flop with its
 ordinal, width and RTL name. A driver binds ports by name through it, so nothing hard-codes an
-ordinal. A token that is a number is taken as an ordinal directly.
+ordinal. A token that is a number is taken as an ordinal directly. A flop's `sim` is the name
+`lhd sim` gives it (schema 2; `none` when the sidecar has null or no `sim`), and `clocks` names the
+clock ordinals, which the VCD writer uses (`Run/Vcd`, `sim/formats/vcd.md`).
 -/
 import Lean.Data.Json
 
@@ -14,6 +16,8 @@ structure Port where
   name    : String
   ordinal : Nat
   width   : Nat
+  /-- a flop's `sim`: lhd sim's name for it; `none` for a port, or when the sidecar has null -/
+  sim     : Option String := none
 deriving Inhabited, Repr, BEq
 
 /-- A memory of the certificate, by its RTL array name (the sidecar's `memories`). -/
@@ -32,6 +36,8 @@ structure IoMeta where
   outputs  : Array Port := #[]
   flops    : Array Port := #[]
   memories : Array MemPort := #[]
+  /-- the clocks, by their ordinal in `ClockEdges` (width 1) -/
+  clocks   : Array Port := #[]
 deriving Inhabited, Repr
 
 /-- The sidecar's path for a certificate `<dir>/<stem>.dcert`. -/
@@ -47,8 +53,21 @@ private def portsOf (j : Lean.Json) (kind : String) : Array Port := Id.run do
     for o in arr do
       match (o.getObjValD "name").getStr?, (o.getObjValD "ordinal").getNat?,
             (o.getObjValD "width").getNat? with
-      | .ok n, .ok k, .ok w => out := out.push { name := n, ordinal := k, width := w }
+      | .ok n, .ok k, .ok w =>
+        out := out.push { name := n, ordinal := k, width := w,
+                          sim := (o.getObjValD "sim").getStr?.toOption }
       | _, _, _ => pure ()
+    return out.qsort (·.ordinal < ·.ordinal)
+
+private def clocksOf (j : Lean.Json) : Array Port := Id.run do
+  match (j.getObjValD "clocks").getArr? with
+  | .error _ => return #[]
+  | .ok arr =>
+    let mut out : Array Port := #[]
+    for o in arr do
+      match (o.getObjValD "name").getStr?, (o.getObjValD "ordinal").getNat? with
+      | .ok n, .ok k => out := out.push { name := n, ordinal := k, width := 1 }
+      | _, _ => pure ()
     return out.qsort (·.ordinal < ·.ordinal)
 
 private def memsOf (j : Lean.Json) : Array MemPort := Id.run do
@@ -69,7 +88,7 @@ private def memsOf (j : Lean.Json) : Array MemPort := Id.run do
 def IoMeta.parse (txt : String) : Except String IoMeta := do
   let j ← Lean.Json.parse txt
   return { inputs := portsOf j "inputs", outputs := portsOf j "outputs", flops := portsOf j "flops",
-           memories := memsOf j }
+           memories := memsOf j, clocks := clocksOf j }
 
 /-- The sidecar beside `cert`, or an empty table when there is none. -/
 def IoMeta.load (cert : String) : IO IoMeta := do

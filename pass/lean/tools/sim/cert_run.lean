@@ -34,6 +34,11 @@ documents every option; in short:
   every cycle), `bus.trace` and `console.txt`. `cert_trace <cert> <n> inputs.stim` replays the
   run open-loop and prints the same `steps.trace`; `HDLProof/Run/Sound.lean`'s
   `runCycles_sound` proves that a run is the reference trace of the ticks it applied.
+* `vcd:<file>` writes a VCD in `lhd sim`'s layout (`Run/Vcd`, `sim/formats/vcd.md`): the clocks,
+  the inputs, the outputs and every flop `lhd sim` names (`_io.json` `sim`), by that name,
+  sampled after the edge as `lhd sim` samples: the cycle's inputs, the next state's flops, and
+  the outputs of the next state on the cycle's inputs (one more step of the engine on the next
+  state, its state dropped; `x` if the engine refuses it).
 * Checkpoints are `lhdcert-ckpt v1` (`formats/ckpt.md`); a bind run keeps its host in the ext
   section `cert_run host v1`, so `ckpt-in:` resumes the whole machine.
 * `compact:<K>` replaces the simulator state by its restored checkpoint every `K` cycles, in
@@ -222,13 +227,21 @@ structure Tally where
 /-- The trace files: steps, inputs, bus transfers, and the edges when not every clock fires. -/
 abbrev TraceH := IO.FS.Handle × IO.FS.Handle × IO.FS.Handle × Option IO.FS.Handle
 
+/-- `vcd:`'s writer and what it samples: input ordinals, flop ordinals, clock ordinals (none: the
+one `clock` variable, which rises every cycle). -/
+structure VcdOut where
+  v      : Vcd
+  ins    : Array Nat
+  flops  : Array Nat
+  clocks : Array Nat
+
 /-- Cycles from `st` until a status stops the run: checkpoints due, the limit, compaction, one
 `cycleStep`, the traces, lockstep (engine `L` on state `s2`). A recursive function rather than a
 loop over a mutable variable, so each cycle holds the only reference to the engine's state
 (`Compiler/Engine`'s loop rule); a self tail call, compiled as a jump. A compaction's checkpoint
 carries design hash 0: `restore` ignores it, and `compacted_outputs` holds for any hash. -/
 partial def runLoop {σ σ2 : Type} (o : Opts) (ctx : Ctx) (io : IoMeta) (c0 : Nat)
-    (E : Engine σ) (L : Option (Engine σ2)) (traceH : Option TraceH) (vcd : Option Vcd)
+    (E : Engine σ) (L : Option (Engine σ2)) (traceH : Option TraceH) (vcd : Option VcdOut)
     (saveTo : String → LoopState σ → IO Unit) (st : LoopState σ) (s2 : Option σ2) (t : Tally) :
     IO (LoopState σ × Tally) := do
   let k := st.cycle
@@ -262,8 +275,16 @@ partial def runLoop {σ σ2 : Type} (o : Opts) (ctx : Ctx) (io : IoMeta) (c0 : N
           bh.putStrLn s!"{ev.arrival} {ev.done} {ev.kind} {hexS ev.addr} {hexS ev.data} {hexS ev.strb}"
         if let some h := eh then
           h.putStrLn s!"at {k} {" ".intercalate (co.tick.edges.toList.map fun b => if b then "1" else "0")}"
-      if let some v := vcd then
-        v.sample k (co.tick.input.map (fun b => (bv_uint b).toNat) ++ co.outs.map (fun b => (bv_uint b).toNat))
+      -- the VCD, after the edge (sim/formats/vcd.md): the cycle's inputs, the next state's flops,
+      -- and its outputs on the cycle's inputs, from one more step whose state is dropped
+      if let some vo := vcd then
+        let val (b : BV) : Option Nat := some (bv_uint b).toNat
+        let post : Array (Option Nat) := match E.step co.tick.edges co.tick.input co.next.s with
+          | .ok (outs, _) => outs.map val
+          | .error _ => co.outs.map fun _ => none
+        let flops := (E.view co.next.s).flops
+        vo.v.sample k (vo.clocks.map fun c => co.tick.edges[c]?.getD false)
+          (vo.ins.map (fun i => co.tick.input[i]?.bind val) ++ post ++ vo.flops.map (fun i => flops[i]?.bind val))
     -- lockstep: the second engine on the applied tick
     let lock : Except Unit (Option σ2) ← match L, s2, co.applied with
       | some l, some q2, true =>
@@ -301,11 +322,19 @@ def runWith {σ σ2 : Type} (o : Opts) (D : DesignCert) (io : IoMeta) (bind : Bi
         | .all => pure none
         | _ => do let h ← mk "edges.edges"; h.putStrLn "edges v1"; pure (some h)
       pure (some (st, inp, bus, ed))
-  let vcdPorts := (Array.range ctx.inW.size).map (fun k => (io.inputName k, ctx.inW[k]!)) ++
-    (Array.range D.outputs.size).map (fun k => (io.outputName k, D.outputs[k]!.width))
-  let vcd : Option Vcd ← match o.vcd with
+  -- the VCD's variables (sim/formats/vcd.md): the clocks, the inputs that are not clocks, the
+  -- outputs, the flops lhd sim names, by that name
+  let vcdIns := (Array.range ctx.inW.size).filter fun k => !io.clocks.any (·.name == io.inputName k)
+  let vcdFlops := io.flops.filterMap fun p => p.sim.map fun n => (p.ordinal, n, p.width)
+  let vcdVars := vcdIns.map (fun k => (io.inputName k, ctx.inW[k]!)) ++
+    (Array.range D.outputs.size).map (fun k => (io.outputName k, D.outputs[k]!.width)) ++
+    vcdFlops.map fun (_, n, w) => (n, w)
+  let vcd : Option VcdOut ← match o.vcd with
     | none => pure none
-    | some p => do pure (some (← Vcd.create p vcdPorts))
+    | some p => do
+      let clocks := if io.clocks.isEmpty then #["clock"] else io.clocks.map (·.name)
+      pure (some { v := ← Vcd.create p s!"cert_run {E.name}" clocks vcdVars, ins := vcdIns,
+                   flops := vcdFlops.map (·.1), clocks := io.clocks.map (·.ordinal) })
   let saveTo (p : String) (st : LoopState σ) : IO Unit := do
     let exts := if bind.regions.isEmpty && bind.buses.isEmpty then #[]
       else #[{ name := extName, bytes := (st.host.encode).toList : Ckpt.Ext }]
@@ -322,7 +351,7 @@ def runWith {σ σ2 : Type} (o : Opts) (D : DesignCert) (io : IoMeta) (bind : Bi
     sh.flush; ih.flush; bh.flush
     if let some h := eh then h.flush
     IO.FS.writeBinFile (System.FilePath.mk o.trace.get! / "console.txt") st.host.console
-  if let some v := vcd then v.h.flush
+  if let some v := vcd then v.v.h.flush
   let ns := t1 - t0
   let status := t.status
   let applied := t.applied

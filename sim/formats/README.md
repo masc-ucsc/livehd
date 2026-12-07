@@ -23,8 +23,8 @@ disagree, the code is right: fix the doc.
 | DUT kernel objects (`*.llvm.o`) | Kernels `void k(uint64_t* state, void**)` over the DUT's state words | `pass/lnast_llvm` (`Cgen_llvm`), called by `emit_sim` | `lhd_simrt`, through OrcJIT; `lnast_llvm_run` (the standalone `kernel*.llvm.o`, named by `kernel.dut.json`) | named by `<stem>.dut.json` | [dut.md](dut.md#the-kernel-schedule) |
 | `ckpt/<test>/c<cycle>/` | A checkpoint: `state.bin`, `frame.bin`, `meta.json`, `complete` | `checkpoint_cb`, `write_checkpoint_files` (`sim/runtime/lhd_sim_llvm_rt.cpp`) | `compatible_checkpoints`, `restore_checkpoint` (same file); `lhd_ckpt import-lhd` | `layout_version` 1 in `meta.json`; matched by design identity and sizes | [ckpt.md](ckpt.md) |
 | `sim_tests.json` | Each test's result, from `--result-json` | `lhd_simrt`'s `main` | `sim::run` (`sim/driver/run.cpp`); `replay_run` (`--replay-results`) | none | not yet |
-| VCD | Waveforms from a replay: one scope per DUT instance, dotted field names as nested scopes, the clocks | `vcd_begin`, `vcd_sample` (`sim/runtime/lhd_sim_llvm_rt.cpp`) | waveform viewers | VCD | not yet (Phase 4) |
-| `TRACE` lines | `lnast_llvm_run`'s output: `TRACE <cycle> name=value ...`, one line per cycle | `lnast_llvm_run` (`main`) | `pass/lnast_llvm/tests/lnast_llvm_diff_test.sh` | none | the header comment of [`lnast_llvm_run.cpp`](../../pass/lnast_llvm/lnast_llvm_run.cpp) |
+| VCD | Waveforms from a replay: one scope per DUT instance, the clocks, then every field but memories by its name (dots as nested scopes), after each edge | `vcd_begin`, `vcd_sample` (`sim/runtime/lhd_sim_llvm_rt.cpp`) | waveform viewers | VCD | [vcd.md](vcd.md), the layout both simulators write |
+| `TRACE` lines | `lnast_llvm_run`'s output: `TRACE <cycle> name=value ...`, one line per cycle, after the edge | `lnast_llvm_run` (`main`) | `pass/lnast_llvm/tests/lnast_llvm_diff_test.sh` | none | [trace.md](trace.md); the header comment of [`lnast_llvm_run.cpp`](../../pass/lnast_llvm/lnast_llvm_run.cpp) |
 
 The rule that places a memory's entries in state words is `Native_array_layout` in
 [`core/sim_native_abi.hpp`](../../core/sim_native_abi.hpp), version `native_layout_version` (1).
@@ -47,9 +47,9 @@ the objects and the kernel profile `eval_kernels.txt` (`read_kernel_profile` in
 | checkpoint | One design state at one cycle; every route writes the same bytes | `Ckpt.render` (`formal/lean/LeanSemanticPrimitives/Compiler/Ckpt.lean`), through the routes and `lhd_ckpt` | `Ckpt.parse`, `Ckpt.validate`, `Ckpt.restore` (same file) | `lhdcert-ckpt v1` | [ckpt.md](../../pass/lean/tools/formats/ckpt.md) |
 | bind file | How `cert_run` drives a design and serves its memory buses | by hand | `Bind.parse` (`pass/lean/tools/HDLProof/Run/Host.lean`); `Run/Loop.lean` runs it | `bind v1` | [bind.md](../../pass/lean/tools/formats/bind.md) |
 | stimulus, edge schedule | Input values per cycle; which clocks fire per cycle | by hand; `cert_run trace:<dir>` writes `inputs.stim` and `edges.edges` | `parseStim`, `parseEdges` (`pass/lean/tools/HDLProof/Run/Stim.lean`) | `stim v1`, `edges v1` | the module comment of [`Stim.lean`](../../pass/lean/tools/HDLProof/Run/Stim.lean); [run.md](../../pass/lean/tools/formats/run.md) |
-| `STEP` lines (`steps.trace`) | Each cycle's outputs, before the edge | `cert_trace`, `cert_run`, `traceMain` (`pass/lean/tools/HDLProof/Run/Trace.lean`) | compared line by line between routes | none | the module comment of [`Trace.lean`](../../pass/lean/tools/HDLProof/Run/Trace.lean); [run.md](../../pass/lean/tools/formats/run.md) |
+| `STEP` lines (`steps.trace`) | Each cycle's outputs, before the edge | `cert_trace`, `cert_run`, `traceMain` (`pass/lean/tools/HDLProof/Run/Trace.lean`) | compared line by line between routes | none | [trace.md](trace.md); the module comment of [`Trace.lean`](../../pass/lean/tools/HDLProof/Run/Trace.lean); [run.md](../../pass/lean/tools/formats/run.md) |
 | `cert_run` output | The summary and `RESULT:` lines, and the `trace:<dir>` files | `cert_run` (`pass/lean/tools/sim/cert_run.lean`) | people and tests | none | [run.md](../../pass/lean/tools/formats/run.md) |
-| VCD | Every input and output by its `_io.json` name, in one `top` scope, at time `10 * cycle` | `Vcd.create`, `Vcd.sample` (`pass/lean/tools/HDLProof/Run/Vcd.lean`) | waveform viewers | VCD | the module comment of [`Vcd.lean`](../../pass/lean/tools/HDLProof/Run/Vcd.lean) |
+| VCD | `lhd sim`'s layout: the clocks, the inputs, the outputs and the flops by their `sim` name, in one `top` scope, after each edge | `Vcd.create`, `Vcd.sample` (`pass/lean/tools/HDLProof/Run/Vcd.lean`), sampled by `cert_run vcd:` | waveform viewers | VCD | [vcd.md](vcd.md); the module comment of [`Vcd.lean`](../../pass/lean/tools/HDLProof/Run/Vcd.lean) |
 | LIFT run and lockstep lines | The line every ISA engine prints through `lift_run`, and the lockstep harness's lines | `lift_run` (`pass/ISA/RISCV/Sail_Refined_Simulator/sim/lift_run.lean`), the lockstep harness | people and tests | none | [isa_engine.md, section 5](../../pass/ISA/formats/isa_engine.md#5-the-output-formats) |
 | LIFT commit log | One line per retired instruction, in Spike's `--log-commits` syntax | `lift_run <elf> log:commits:<file>` (`Fast.commitLineOf`) | the route's `tests/commit_diff.py` and `tests/engine_riscv_tests.sh` | none | [commit_log.md](../../pass/ISA/RISCV/Sail_Refined_Simulator/formats/commit_log.md) |
 
@@ -87,10 +87,11 @@ The same facts are written down more than once. Each item says where, and which 
    descriptions: Phase 2 replaced the standalone flow's `kernel.json` (by state word, written with
    stream output, no version) with `dut.json`. Traces are Phase 4's: a `STEP` line's outputs map
    to native `TRACE` names through `_io.json`'s output `name`.
-3. **Two VCD writers.** Native: `vcd_begin` and `vcd_sample` in
-   `sim/runtime/lhd_sim_llvm_rt.cpp` (a scope per instance, nested scopes, every field but memories
-   and `__unknown` ones). Lean: `pass/lean/tools/HDLProof/Run/Vcd.lean` (ports only, one `top`
-   scope). They agree on no layout. Phase 4 plans one documented layout, `sim/formats/vcd.md`, for both.
+3. **Two VCD writers, one layout (since Phase 4).** Native: `vcd_begin` and `vcd_sample` in
+   `sim/runtime/lhd_sim_llvm_rt.cpp`. Lean: `pass/lean/tools/HDLProof/Run/Vcd.lean`, which wrote
+   ports only, in one `top` scope, before the edge. Both now write [vcd.md](vcd.md)'s layout,
+   `lhd sim`'s: the clocks, then the ports and the state by `lhd sim`'s names, sampled after the
+   edge. The writers stay two (C++ and Lean); the layout is one.
 4. **No shared stimulus or trace format.** The Lean tools read `stim v1` and `edges v1`
    (`HDLProof/Run/Stim.lean`) and print `STEP` lines (`HDLProof/Run/Trace.lean`). The native
    simulator takes its inputs from a compiled Pyrope testbench, and `lnast_llvm_run` from a

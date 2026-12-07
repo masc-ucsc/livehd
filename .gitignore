@@ -37,6 +37,8 @@ coverage
 .vscode
 package-lock.json
 trace*
+# the trace-format doc (the pattern above is for trace dumps)
+!sim/formats/trace.md
 lgcheck*
 livehd_regression
 *.lnast.txt

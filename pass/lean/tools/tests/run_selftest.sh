@@ -26,7 +26,8 @@ set -euo pipefail
 #             exit with a nonzero code (exit code 1)
 #   RTL load  seqm with load:prog8.hex:mem0, and with load:prog8.bin@0:mem0, prints what seqm_init
 #             prints; a word past the memory's depth is refused
-#   vcd       the VCD names every port and has value changes
+#   vcd       the VCD is in lhd sim's layout (sim/formats/vcd.md: the clock first, ranges, flops by
+#             their `sim` name) and sampled after the edge: busm's outputs at #10k are STEP k+1's
 #   engines   every route and knob combination `EngineSelector` builds (HDLProof/Run/Engine) on busm,
 #             busm_mealy, seqm and seqm_init: 300 cycles of random ticks, stepped once, twice from
 #             one state, after two peeks, reloaded from a checkpoint, and as a Moore loop's engine
@@ -506,9 +507,53 @@ grep -q '^STEP 3 3 68$' "$OUT/t_mem/steps.trace" || { head -5 "$OUT/t_mem/steps.
 run "$OUT/seqm_lean/seqm.dcert" load:"$OUT/prog8_long.hex:mem0" max:5
 [[ $RC == 3 ]] && grep -q "past memory 0's depth 12" "$LOG" || { cat "$LOG"; echo "FAIL: a word past depth was loaded"; exit 1; }
 
-# vcd
-grep -q '^\$var wire 1 .* mem_valid \$end$' "$OUT/busm.vcd" && grep -q '^\$var wire 32 .* mem_rdata \$end$' "$OUT/busm.vcd" \
-  && [[ $(grep -c '^#' "$OUT/busm.vcd") -gt 10 ]] || { head -20 "$OUT/busm.vcd"; echo "FAIL: vcd"; exit 1; }
+# vcd: lhd sim's layout (sim/formats/vcd.md), sampled after the edge. busm's outputs read no input
+# in the same cycle (Moore), so its outputs at #10k are STEP k+1's; a flop by its `sim` name (pc) is
+# pc_o; the inputs are the cycle's (inputs.stim); one #10k and one #10k+5 per applied cycle
+python3 -I - "$OUT/busm.vcd" "$OUT/t_elf" "$OUT/busm_lean/busm_io.json" <<'PY' || { head -30 "$OUT/busm.vcd"; echo "FAIL: vcd"; exit 1; }
+import json, sys
+vcd, tdir, io = open(sys.argv[1]).read().split("\n"), sys.argv[2], json.load(open(sys.argv[3]))
+head = vcd[:5]
+assert head == ["$date cert_run $end", "$version cert_run ir $end", "$timescale 1ns $end",
+                "$scope module top $end", "$var wire 1 ! clk $end"], head
+names, seen, scope, i = {}, {}, [], 0
+while vcd[i] != "$enddefinitions $end":
+    f = vcd[i].split()
+    if f[0] == "$scope": scope.append(f[2])
+    elif f[0] == "$upscope": scope.pop()
+    elif f[0] == "$var":
+        n = ".".join(scope[1:] + [f[4].split("[")[0]])
+        seen[n] = seen.get(n, 0) + 1
+        names[n if seen[n] == 1 else f"{n}@{seen[n]}"] = (f[3], int(f[2]), f[4])
+    i += 1
+# an output register is both an output and a flop of one name: mem_valid, then mem_valid@2
+assert names["mem_rdata"][1:] == (32, "mem_rdata[31:0]") and names["mem_valid"][1:] == (1, "mem_valid"), names
+assert "pc" in names and "mem_valid@2" in names and "clk" in names and "clk@2" not in names, names
+byid = {v[0]: k for k, v in names.items()}
+cur, at, t = {}, {}, None
+for l in vcd[i + 1:] + ["#-1"]:
+    if not l or l in ("$dumpvars", "$end"): continue
+    if l[0] == "#":
+        if t is not None and t % 10 == 0: at[t // 10] = dict(cur)
+        t = int(l[1:]); continue
+    v, ident = l[1:].split() if l[0] == "b" else (l[0], l[1:])
+    cur[byid[ident]] = int(v, 2)
+steps = [list(map(int, l.split()[2:])) for l in open(f"{tdir}/steps.trace")]
+outs = [o["name"] for o in sorted(io["outputs"], key=lambda o: o["ordinal"])]
+assert sorted(at) == list(range(len(steps))), (len(at), len(steps))
+assert sum(l.startswith("#") for l in vcd) == 2 * len(steps)
+stim = {}
+for l in open(f"{tdir}/inputs.stim").read().split("\n")[1:]:
+    if l: _, k, _, o, _, v = l.split(); stim[int(k), int(o)] = int(v)
+ins = {p["name"]: p["ordinal"] for p in io["inputs"]}
+for k in range(len(steps)):
+    for n, o in ins.items():
+        if n != "clk": assert at[k][n] == stim.get((k, o), 0), (k, n)
+    if k + 1 < len(steps):
+        for j, n in enumerate(outs): assert at[k][n] == steps[k + 1][j], (k, n, at[k][n], steps[k + 1][j])
+        assert at[k]["pc"] == at[k]["pc_o"] and at[k]["mem_valid@2"] == at[k]["mem_valid"], k
+print(f"ok: vcd ({len(steps)} cycles, {len(names)} variables, after the edge)")
+PY
 
 # RS-01 the engines `EngineSelector` builds, against ref (tests/engine_check.lean): every one of the
 # 16 route and knob combinations, in 5 modes, on the 4 certificates, so exactly 320 runs, and no
