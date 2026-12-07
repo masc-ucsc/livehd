@@ -70,6 +70,7 @@ Known differences with Spike, each counted by `commit_diff.py` and not reported 
 | `spike_htif_tail` | Spike's HTIF answers `tohost` later, so the program repeats its exit loop |
 | `spike_tcontrol` | Spike's MRET writes the debug CSR `tcontrol`, which this configuration does not have (none with `--triggers=0`) |
 | `spike_tselect` | after a write, `tselect` reads back complemented in Sail and LIFT (no such trigger), as written in Spike; `rv32mi-p-breakpoint` then takes another path on Spike, so the comparison ends at that read |
+| `spike_misa_refused` | a CSR instruction on `misa` whose write leaves it unchanged (`rv32mi-p-ma_fetch`: clearing C while the next instruction's address is not 4-aligned, refused by all three) is logged by Sail and LIFT as a write of the unchanged value, and not at all by Spike; dropped only when it is the commit's one difference and its value is `misa`'s last logged value |
 | `counter` | counter CSRs (cycle, time, instret, and their machine and high-half forms): Spike counts cycles as instructions and runs its own timer, Sail and LIFT tick `mcycle` and `mtime` every second instruction; the values read, and the values computed from them, are not compared |
 | `id_csr` | machine information CSRs: 0 in the configuration, Spike's `marchid` is 5 |
 | `lift_stops_at_C` | retired: before milestone M4's C slice, LIFT stopped at a compressed instruction and the others' logs were compared up to it (also with Sail); LIFT runs them since, and no run is compared that way |

@@ -32,6 +32,10 @@ compared position by position, after these normalizations, each a known and expl
   in Sail and LIFT, the debug spec's answer for "no such trigger"; Spike, even with --triggers=0,
   gives the value written. A program that probes for triggers this way (rv32mi-p-breakpoint) then
   takes another path on Spike, so the comparison with Spike ends at that read.
+- spike_misa_refused: a CSR instruction on misa whose write leaves misa unchanged (in
+  rv32mi-p-ma_fetch: clearing C while the next instruction's address is not 4-aligned, which all
+  three refuse) is logged by Sail and LIFT as a write of the unchanged value, and not at all by
+  Spike. Dropped only when it is the one difference and its value is misa's last logged value.
 - lift_stops_at_C (with --prefix): LIFT stopped early, so its log is compared with the first commits
   of the others only. Retired: before milestone M4's C slice LIFT stopped at a compressed
   instruction; it runs them since, and fast_diff_test.sh no longer passes --prefix.
@@ -222,6 +226,7 @@ def compare(name, a, b, an, bn, normalize_spike, prefix=False):
         b = b[:len(a)]
     bad = 0
     taint = set()
+    misa = None  # misa's last value in a's log
     for i in range(max(len(a), len(b))):
         if i >= len(a) or i >= len(b):
             bad += 1
@@ -248,6 +253,9 @@ def compare(name, a, b, an, bn, normalize_spike, prefix=False):
                     {(i[1], i[2] ^ 0xFFFFFFFF) for i in xr} == {(i[1], i[2]) for i in yr}:
                 note("spike_tselect", len(a) - i)
                 break
+            elif normalize_spike and misa is not None and csr_read_of(w, {0x301}) and \
+                    xi - yi == {("c", 0x301, misa)} and not (yi - xi):
+                note("spike_misa_refused")
             else:
                 bad += 1
                 if len(lines) < 20:
@@ -259,6 +267,9 @@ def compare(name, a, b, an, bn, normalize_spike, prefix=False):
                 taint.add(rd)
         elif rd in taint and any(i[0] == "x" and i[1] == rd for i in xi):
             taint.discard(rd)
+        for it in xi:
+            if it[0] == "c" and it[1] == 0x301:
+                misa = it[2]
     summary = ", ".join(f"{k} {v}" for k, v in sorted(notes.items())) or "no normalization"
     verdict = "SAME" if bad == 0 else "DIFF"
     return bad, lines, f"{verdict} {name} {an}~{bn} ({len(a)} commits; {summary})"
