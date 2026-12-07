@@ -13,6 +13,7 @@ cc_library(
     deps = [
         "//core",
         "//graph",
+        "//graph:sim_names",
         "//lnast",
         "//pass/common:pass",
         "@abseil-cpp//absl/container:flat_hash_map",

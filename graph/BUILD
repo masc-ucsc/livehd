@@ -75,6 +75,21 @@ cc_library(
     alwayslink = True,  # static-init registers attribute tags
 )
 
+# The names `lhd sim` gives a module's state (pass/lg2lnast declares them; the Lean exporter
+# records them in `<top>_io.json` as `sim`). Its own target, header only, so that the rules can
+# change without touching //graph's headers.
+cc_library(
+    name = "sim_names",
+    hdrs = ["sim_names.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":graph",
+        "@hhds//hhds:graph",
+    ],
+)
+
 [cc_test(
     name = test_name,
     srcs = [test_name + ".cpp"],

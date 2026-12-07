@@ -20,6 +20,7 @@
 #include "lnast_stream.hpp"
 #include "memory_ports.hpp"
 #include "node_util.hpp"
+#include "sim_names.hpp"
 
 static Pass_plugin sample("pass_lg2lnast", Pass_lg2lnast::setup);
 
@@ -919,7 +920,7 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
   }
   Mem_rec m;
   m.node = node;
-  m.name = std::string(livehd::graph_util::node_name_of(node));
+  m.name = livehd::sim_names::state(node);
   if (m.name.empty()) {
     m.name = std::format("__mem{}", mem_cnt_);
   }
@@ -1069,13 +1070,14 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
   b_.lnast->add_child(arr, Lnast_node::create_const(std::format("[{}]", m.size)));
   b_.lnast->add_child(d, Lnast_node::create_const("reg"));
   b_.lnast->add_child(d, Lnast_node::create_const("nil"));
-  // sync read ports are registers named after the memory
+  // sync read ports are registers named after the memory, by their slot: the index in m.ports, which
+  // skips a port block without an address (sim_names::memory_port_slot)
   for (size_t i = 0; i < m.ports.size(); ++i) {
     auto& pt = m.ports[i];
     if (pt.kind != Ntype::Memory_rdport_sync || pt.out.is_invalid()) {
       continue;
     }
-    pt.rd_reg = std::format("{}__rd{}", m.name, i);
+    pt.rd_reg = livehd::sim_names::sync_read(m.name, i);
     b_.create_declare_stmts(pt.rd_reg, "reg", max_str(m.bits, m.uns), min_str(m.bits, m.uns), "nil");
     name_of_.insert_or_assign(pt.out.get_class_index(), pt.rd_reg);
   }
@@ -2462,7 +2464,7 @@ bool Lowering::lower_sub(const hhds::Node_class& node) {
   for (const auto& odrv : node.out_sorted_pins()) {
     out_conn.emplace(odrv.get_port_id(), odrv);
   }
-  auto inst = std::string(livehd::graph_util::node_name_of(node));
+  auto inst = livehd::sim_names::instance(node);
   if (inst.empty()) {
     inst = std::format("__inst{}", inst_cnt_);
   }
@@ -2520,7 +2522,7 @@ bool Lowering::lower_flop_next(const Flop_rec& f) {
   // every register of the (possibly pipelined) flop: the hidden stages, then Q
   std::vector<std::string> regs;
   for (int i = 0; i < f.depth - 1; ++i) {
-    regs.push_back(std::format("{}__p{}", f.name, i));
+    regs.push_back(livehd::sim_names::pipe_stage(f.name, i));
   }
   regs.push_back(f.name);
   auto attr = [&](std::string_view key, std::string_view value) {
@@ -3039,10 +3041,7 @@ std::shared_ptr<Lnast> Lowering::run(livehd::lnast_stream::Sink* stream) {
       }
     }
     auto q = node.get_driver_pin(0);
-    auto nm = std::string(livehd::graph_util::pin_name_of(q));
-    if (nm.empty()) {
-      nm = std::string(livehd::graph_util::node_name_of(node));
-    }
+    auto nm = livehd::sim_names::state(node);
     if (nm.empty()) {
       nm = std::format("__reg{}", name_of_.size());
     }
@@ -3050,7 +3049,7 @@ std::shared_ptr<Lnast> Lowering::run(livehd::lnast_stream::Sink* stream) {
     // slang front end spells them (a plain init would bind to the DEFAULT reset signal).
     b_.create_declare_stmts(nm, "reg", max_str(bits_of(q), is_unsign(q)), min_str(bits_of(q), is_unsign(q)), "nil");
     for (int i = 0; i < depth - 1; ++i) {  // the hidden stages ahead of Q, din side first
-      b_.create_declare_stmts(std::format("{}__p{}", nm, i), "reg", max_str(bits_of(q), is_unsign(q)), min_str(bits_of(q), is_unsign(q)), "nil");
+      b_.create_declare_stmts(livehd::sim_names::pipe_stage(nm, i), "reg", max_str(bits_of(q), is_unsign(q)), min_str(bits_of(q), is_unsign(q)), "nil");
     }
     name_of_.insert_or_assign(q.get_class_index(), nm);
     flop_next_.push_back({nm, node, latch, depth});
