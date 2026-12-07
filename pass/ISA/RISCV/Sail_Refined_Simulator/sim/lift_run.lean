@@ -2,7 +2,7 @@
 /-
 # lift_run: LIFT's RISC-V simulator (route 1)
 
-    lift_run <elf> [engine:fast|arch|gen|cache] [max:N] [stats] [log:commits:<file>]
+    lift_run <elf> [engine:fast|arch|gen|cache|block] [max:N] [stats] [log:commits:<file>]
 
 Runs a RISC-V ELF on one of route 1's engines (`LIFTRVSail/Engine.lean`,
 `pass/ISA/formats/isa_engine.md`), chosen by `engine:<name>`:
@@ -12,7 +12,10 @@ Runs a RISC-V ELF on one of route 1's engines (`LIFTRVSail/Engine.lean`,
 - `gen` (milestone G3): `Fast`'s state and decoder, with the functions generated from the `ISem` terms
   (`Gen/Step.lean`), proved to step as `Arch` through the compiler's theorem (`EngineSound.lean`);
 - `cache` (milestone M5b): `Fast` with a decode cache, HTIF's `done` tested only after slow steps
-  (`Cache/Step.lean`), proved to run as `Fast` (`Cache/Sound.lean`, `Cache.run_eq`).
+  (`Cache/Step.lean`), proved to run as `Fast` (`Cache/Sound.lean`, `Cache.run_eq`);
+- `block` (milestone M5c): basic blocks over `cache`'s decode cache, the guards, the interrupt test,
+  the fuel test and the counters once per run of blocks, then `cache`'s step (`Block/Step.lean`),
+  proved to run as `cache` (`Block/Sound.lean`, `Block.run_eq_cache`), so as `Fast`.
 `Arch` mirrors Sail RISC-V's RV32IMC configuration (`Sail/intake/configs/rv32imc_lift.json`). Every
 engine the selector returns runs `Arch`'s driver loop (`EngineSound.lean`, `selectEngine_run`).
 
@@ -36,7 +39,9 @@ Options:
 - `stats` adds the engine's counters, ` <name>=<n>` each, then the first one's share of the steps,
   ` <name>_pct=<p>`. `fast`: ` fast=<n> slow=<n> fast_pct=<p>`, the steps taken on the fast path and
   on the slow path (`Arch`'s own step). `arch`: ` arch=<n> arch_pct=<p>`. `gen`:
-  ` gen=<n> slow=<n> gen_pct=<p>`.
+  ` gen=<n> slow=<n> gen_pct=<p>`. `cache`: ` cache=<n> slow=<n> cache_pct=<p>`. `block`:
+  ` block=<n> slow=<n> block_pct=<p>`, the steps on the fast path (in blocks or by `cache`'s step) and
+  on the slow path.
 - `log:commits:<file>` writes the commit log, one line per retired instruction, in Spike's
   `--log-commits` format (`formats/commit_log.md`), the same text on every engine. It runs one step
   at a time (`IsaEngine.logRun`), so it is slower.

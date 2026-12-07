@@ -70,7 +70,7 @@ part smc_cache_arch '^PASS engine_lockstep_smc: cache against arch: ' cache arch
 part smc_fast_arch '^PASS engine_lockstep_smc: fast against arch: ' fast arch smc
 
 # the selector refuses an unknown engine (exit 2, naming the engines) before it reads the file
-want='unknown engine nope (engines: fast, arch, gen, cache)'
+want='unknown engine nope (engines: fast, arch, gen, cache, block)'
 "$NATROOT/nat/lift_run" "$OUT/no_such.elf" engine:nope > "$OUT/select_lift_run.txt" 2>&1; rc=$?
 if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_lift_run.txt"; then
   echo "FAIL engine_lockstep: lift_run engine:nope (exit $rc; $OUT/select_lift_run.txt)"; bad=1

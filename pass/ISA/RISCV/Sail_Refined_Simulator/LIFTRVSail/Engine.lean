@@ -152,7 +152,7 @@ def blockEngine : Engine Fast.M where
 
 /-- The engines `lift_run` can run, by name. -/
 def engines : List (AnyEngine RefState) :=
-  [⟨_, fastEngine⟩, ⟨_, archEngine⟩, ⟨_, genEngine⟩, ⟨_, cacheEngine⟩]
+  [⟨_, fastEngine⟩, ⟨_, archEngine⟩, ⟨_, genEngine⟩, ⟨_, cacheEngine⟩, ⟨_, blockEngine⟩]
 
 /-- The engine `lift_run` runs when none is named. -/
 def defaultEngine : String := "fast"
