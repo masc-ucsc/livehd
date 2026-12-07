@@ -8,6 +8,7 @@ imports it.
 -/
 import LIFT.Mem
 import LIFT.Engine
+import LIFT.Engine_Core_Instance
 import LIFT.ISem
 import LIFT.ISemOps
 import LIFT.ISemReify

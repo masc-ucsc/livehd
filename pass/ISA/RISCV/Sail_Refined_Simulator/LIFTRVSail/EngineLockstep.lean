@@ -60,6 +60,7 @@ drop the old instruction.
 import HDLProof.Run.Image
 import LeanSemanticPrimitives.Sim.Engine_Lockstep
 import LIFTRVSail.Engine
+import LIFT.Engine_Core_Instance
 import LIFTRVSail.Sail_Oracle.Programs
 
 namespace LIFTRVSail.EngineLockstep

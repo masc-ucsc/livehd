@@ -46,6 +46,7 @@ Kernel-only, gated in `LIFTRVSail/Audit.lean`.
   does, from every loaded image.
 -/
 import LIFTRVSail.Engine
+import LIFT.Engine_Core_Instance
 import LIFTRVSail.Fast_Arch_Proof.ArchFast
 import LIFTRVSail.Fast_Arch_Proof.Loader
 import LIFTRVSail.Generated_Engine.Sound

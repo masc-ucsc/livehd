@@ -8,6 +8,7 @@ What every ISA's simulators share. Nothing here knows about RISC-V.
 |---|---|
 | `LIFT/Mem.lean` | byte-addressed memory as the reference models see it |
 | `LIFT/Engine.lean` | the engine interface, `IsaEngine`: one interface for an ISA's simulators, its contract, the selector |
+| `LIFT/Engine_Core_Instance.lean` | an ISA engine as a core engine (`Sim.Engine_Core`), one step at a time, and its contract as the core's (apart from `Engine.lean`, so `lift_run` does not import the core) |
 | `LIFT/ISem.lean` | `ISem`, the instruction-semantics IR: expressions, statements, their meaning on any state with an interface, tables of instructions |
 | `LIFT/ISemOps.lean` | Sail's spellings of `ISem`'s operators (a bit test, compares on `Int`, an alignment test, the arithmetic shift, products on `Int`), one lemma each |
 | `LIFT/ISemReify.lean` | the reifier: `isem_reify` and `isem_table` read a reference model's instructions into `ISem` terms, with their proofs |
@@ -46,6 +47,12 @@ The format, the theorems and how to add an engine: `../formats/isa_engine.md`.
   the same image, run to the same state), `select_mem`.
 - **The kit:** `IsaEngine.ofStep` (an engine from a step), `IsaEngine.logRun` (the commit log on
   any engine), `select` (an engine by name).
+- **The core engine** (sim/ reorganization, Phase 6b): every engine is also a core engine
+  (`LIFT/Engine_Core_Instance.lean`: `IsaEngine.toEngineCore`, `Sim.Engine_Core`,
+  `formal/lean/LeanSemanticPrimitives/Sim/Engine_Core.lean`,
+  the structure the RTL routes' engines map into too), one step (`run s 1`) at a time; the contract
+  gives the core's, with exact stops (`IsaEngine.SoundWith.toEngineCore`, `SoundWith.halts_as`), so
+  the core's theorems and its one lockstep harness (`Sim/Engine_Lockstep.lean`) apply to every engine.
 
 What follows from the contract is proved once per ISA, not per engine. RISC-V route 1: every engine
 with the contract equals Sail's model on ClassI runs (`LIFTRVSail.Sail_Bridge.engine_eq_sail_on_classI`),
