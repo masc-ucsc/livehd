@@ -26,6 +26,9 @@ import LIFTRVSail.Generated_Engine.IfaceSound
 import LIFTRVSail.Generated_Engine.Funs
 import LIFTRVSail.Generated_Engine.Sound
 import LIFTRVSail.RTL_Link
+import LIFTRVSail.Instruction_Code.Hand_Arms_Sound
+import LIFTRVSail.Instruction_Code.Generated_Arms_Sound
+import LIFTRVSail.Step_Dispatch.Sound
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFTRVSail.rv32i_eq
@@ -387,3 +390,52 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.blockEngine_run_view
 #audit_axioms LIFTRVSail.blockEngine_load_inv
 #audit_axioms LIFTRVSail.blockEngine_ne_unsupported
+-- milestone G4, the instruction codes (`Instruction_Code/*.lean`): the contract every dispatch needs (the code's
+-- arms in continuation style are their direct form's `elim`; `miss` only at the unknown instruction; a store
+-- writes its own word; the code's step is `Arch_Model`'s driver step on the view), met by the hand-written arms
+-- (their step is `Fast_Engine.stepF`) and by the generated arms (their step is `Generated_Engine.genStepF`)
+#audit_axioms LIFTRVSail.Instruction_Code.stepOf
+#audit_axioms LIFTRVSail.Instruction_Code.resultOf
+#audit_axioms LIFTRVSail.Instruction_Code.Contract.stepOf_eq
+#audit_axioms LIFTRVSail.Instruction_Code.align_of_ramOK
+#audit_axioms LIFTRVSail.Instruction_Code.mod4_of_and3
+#audit_axioms LIFTRVSail.Instruction_Code.mod2_of_and1
+#audit_axioms LIFTRVSail.Instruction_Code.stepOf_hand
+#audit_axioms LIFTRVSail.Instruction_Code.elim_ite
+#audit_axioms LIFTRVSail.Instruction_Code.hand_exec_result
+#audit_axioms LIFTRVSail.Instruction_Code.hand_result_miss
+#audit_axioms LIFTRVSail.Instruction_Code.wr8_word_ok
+#audit_axioms LIFTRVSail.Instruction_Code.wr16_word_ok
+#audit_axioms LIFTRVSail.Instruction_Code.wr32_word_ok
+#audit_axioms LIFTRVSail.Instruction_Code.hand_store_ok
+#audit_axioms LIFTRVSail.Instruction_Code.handContract
+#audit_axioms LIFTRVSail.Instruction_Code.and31_mod32
+#audit_axioms LIFTRVSail.Instruction_Code.shl_rs2
+#audit_axioms LIFTRVSail.Instruction_Code.shr_rs2
+#audit_axioms LIFTRVSail.Instruction_Code.ashr32_rs2
+#audit_axioms LIFTRVSail.Instruction_Code.stepOf_generated
+#audit_axioms LIFTRVSail.Instruction_Code.next_elim
+#audit_axioms LIFTRVSail.Instruction_Code.jump_elim
+#audit_axioms LIFTRVSail.Instruction_Code.store_elim
+#audit_axioms LIFTRVSail.Instruction_Code.next_kind
+#audit_axioms LIFTRVSail.Instruction_Code.jump_kind
+#audit_axioms LIFTRVSail.Instruction_Code.store_kind
+#audit_axioms LIFTRVSail.Instruction_Code.generated_exec_result
+#audit_axioms LIFTRVSail.Instruction_Code.generated_result_miss
+#audit_axioms LIFTRVSail.Instruction_Code.generated_store_ok
+#audit_axioms LIFTRVSail.Instruction_Code.generatedContract
+-- milestone G4, the step dispatch (`Step_Dispatch/*.lean`), for any code with the contract: a fast step keeps `k`,
+-- a step that stops keeps the state, the step is `Arch_Model`'s driver step on the view, the loop is
+-- `runByStep`; for the hand code the loop is `Fast_Engine.loop`, for the generated code `genLoop`
+#audit_axioms LIFTRVSail.Step_Dispatch.loop
+#audit_axioms LIFTRVSail.Step_Dispatch.fin_next_k
+#audit_axioms LIFTRVSail.Step_Dispatch.slowF_ne_next
+#audit_axioms LIFTRVSail.Step_Dispatch.stepOf_next_k
+#audit_axioms LIFTRVSail.Step_Dispatch.stepOf_stop
+#audit_axioms LIFTRVSail.Step_Dispatch.step_view
+#audit_axioms LIFTRVSail.Step_Dispatch.loop_eq
+#audit_axioms LIFTRVSail.Step_Dispatch.run_eq_runByStep
+#audit_axioms LIFTRVSail.Step_Dispatch.loop_hand
+#audit_axioms LIFTRVSail.Step_Dispatch.loop_generated
+#audit_axioms LIFTRVSail.Step_Dispatch.run_hand
+#audit_axioms LIFTRVSail.Step_Dispatch.run_generated
