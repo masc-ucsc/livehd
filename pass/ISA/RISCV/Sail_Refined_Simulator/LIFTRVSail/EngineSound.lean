@@ -16,11 +16,15 @@ Kernel-only, gated in `LIFTRVSail/Audit.lean`.
   `Arch`'s driver step on the view (`Gen.genStep_view`, from the compiler's theorem, `semOf.sound` and
   the slow path's lemma, `Gen/Sound.lean`), its loop is `runByStep` on that step (`Gen.genLoop_eq`),
   and its counting run is its run (`Gen.genRunStats_run`).
-- `fastEngine_run_view`, `archEngine_run_view`, `genEngine_run_view`: each engine's run in the form of M2.3's
-  `Fast.runN_view`: `(view (run s n).1, (run s n).2) = Fast.archRunN n (view s)`.
+- `cacheEngine_sound` (milestone M5b): `cache` has the contract, with `Fast`'s invariant: its run is
+  `fast`'s (`cacheEngine_run`, from `Cache.run_eq`: a simulation against `Fast.stepF` under `CacheOK`,
+  `Cache/Sound.lean`), so `fastEngine_sound` gives the rest.
+- `fastEngine_run_view`, `archEngine_run_view`, `genEngine_run_view`, `cacheEngine_run_view`: each
+  engine's run in the form of M2.3's `Fast.runN_view`:
+  `(view (run s n).1, (run s n).2) = Fast.archRunN n (view s)`.
 - `selectEngine_sound`, `selectEngine_run`: every engine the selector returns has the contract, and
   `lift_run engine:<name>` runs `Arch`'s driver loop from `archStart`, assuming the loaded pages are
-  well formed (`PagesOK`: `fast` and `gen` need it for their invariant, `arch` does not).
+  well formed (`PagesOK`: `fast`, `gen` and `cache` need it for their invariant, `arch` does not).
 - `selectEngine_loaded`, `selectEngine_run_image`: the same with no assumption. The loader is proved
   (`Proof/Loader.lean`: `pagesOf_ok`), so every loaded state has its engine's invariant, and the
   start is `Arch.init` on the image's memory (`archStart_image`, `imageMem`).
@@ -29,6 +33,7 @@ import LIFTRVSail.Engine
 import LIFTRVSail.Proof.ArchFast
 import LIFTRVSail.Proof.Loader
 import LIFTRVSail.Gen.Sound
+import LIFTRVSail.Cache.Sound
 
 namespace LIFTRVSail
 
@@ -164,6 +169,36 @@ theorem genEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat)
     (hp : Proof.PagesOK (Fast.pagesOf img)) : Proof.Inv (genEngine.load img tohost) :=
   Fast.init_inv _ _ _ hp
 
+/-! ## `cache` (milestone M5b) -/
+
+/-- `cache`'s run is `fast`'s, from every state with `Fast`'s invariant (`Cache.run_eq`: the simulation
+under `CacheOK`). -/
+theorem cacheEngine_run (m : Fast.M) (h : Proof.Inv m) (n : Nat) : cacheEngine.run m n = fastEngine.run m n :=
+  Cache.run_eq m h n
+
+/-- **`cache` has the contract**, with `Fast`'s invariant: its run is `fast`'s (`cacheEngine_run`), so
+`fastEngine_sound` gives the rest. -/
+theorem cacheEngine_sound : cacheEngine.SoundWith archRef Proof.Inv where
+  load img tohost := Fast.view_init _ _ _
+  run m h n := by
+    rw [cacheEngine_run m h n]
+    exact fastEngine_sound.run m h n
+  stats m n := by
+    show (match Cache.runStats m n with
+      | (m', st, left, slow) => ((m', st, left), #[("cache", n - left - slow), ("slow", slow)])).1 = Cache.run m n
+    rw [← Cache.runStats_run m n]
+  ckpt _ _ h := by simp [cacheEngine] at h
+
+/-- `cache`'s run in M2.3's form: `n` steps are `n` steps of `Arch`'s driver loop on the view. -/
+theorem cacheEngine_run_view (m : Fast.M) (h : Proof.Inv m) (n : Nat) :
+    (cacheEngine.view (cacheEngine.run m n).1, (cacheEngine.run m n).2) = Fast.archRunN n (cacheEngine.view m) := by
+  rw [(cacheEngine_sound.run m h n).2, archRef_runN]
+
+/-- `cache`'s loaded state has the invariant when the loaded pages are well formed. -/
+theorem cacheEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat)
+    (hp : Proof.PagesOK (Fast.pagesOf img)) : Proof.Inv (cacheEngine.load img tohost) :=
+  Fast.init_inv _ _ _ hp
+
 /-! ## The selector -/
 
 /-- **Every engine the selector returns has the contract**, and its loaded state has the invariant
@@ -173,10 +208,11 @@ theorem selectEngine_sound {name : String} {b : AnyEngine RefState} (h : selectE
       ∀ img tohost, Proof.PagesOK (Fast.pagesOf img) → Inv (b.engine.load img tohost) := by
   have hm := (select_mem h).1
   simp only [engines, List.mem_cons, List.mem_nil_iff, or_false] at hm
-  rcases hm with rfl | rfl | rfl
+  rcases hm with rfl | rfl | rfl | rfl
   · exact ⟨Proof.Inv, fastEngine_sound, fun img tohost hp => fastEngine_load_inv img tohost hp⟩
   · exact ⟨fun _ => True, archEngine_sound, fun _ _ _ => trivial⟩
   · exact ⟨Proof.Inv, genEngine_sound, fun img tohost hp => genEngine_load_inv img tohost hp⟩
+  · exact ⟨Proof.Inv, cacheEngine_sound, fun img tohost hp => cacheEngine_load_inv img tohost hp⟩
 
 /-- **`lift_run engine:<name>`**: whatever engine the selector returns, its run from the loaded image
 is `Arch`'s driver loop from `archStart` (the plain run and the counting run alike), when the
@@ -274,5 +310,10 @@ theorem fastEngine_ne_unsupported (img : HDLProof.Run.Image) (tohost : Option Na
 theorem genEngine_ne_unsupported (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
     (genEngine.run (genEngine.load img tohost) n).2.1 ≠ .unsupported :=
   engine_ne_unsupported genEngine_sound _ (genEngine_load_inv img tohost (Proof.pagesOf_ok img)) n
+
+/-- `cache` never stops `.unsupported` from a loaded image. -/
+theorem cacheEngine_ne_unsupported (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
+    (cacheEngine.run (cacheEngine.load img tohost) n).2.1 ≠ .unsupported :=
+  engine_ne_unsupported cacheEngine_sound _ (cacheEngine_load_inv img tohost (Proof.pagesOf_ok img)) n
 
 end LIFTRVSail

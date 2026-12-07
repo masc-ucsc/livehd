@@ -1,8 +1,8 @@
 # LIFT's ISA engines (`IsaEngine`)
 
-An ISA has several simulators in LIFT. RISC-V route 1 has two today: `Arch`, the model written for
-proofs, and `Fast`, the simulator. More will come: a decode cache, basic blocks, route 2's
-generated code. Each one is an **engine**. Drivers, tests and proofs use every engine through one
+An ISA has several simulators in LIFT. RISC-V route 1 has four today: `Arch`, the model written for
+proofs; `Fast`, the simulator; `gen` (G3), `Fast` with the code generated from the `ISem` terms; and
+`cache` (M5b), `Fast` with a decode cache. More will come: basic blocks, route 2's generated code. Each one is an **engine**. Drivers, tests and proofs use every engine through one
 interface, so each of them is written once.
 
 This document says what an engine is, how to choose one, what is proved about engines, and the
@@ -64,7 +64,7 @@ abbrev Counters := Array (String × Nat)
 
 The fields:
 
-- `name` is the word that selects the engine: `fast`, `arch` or `gen`.
+- `name` is the word that selects the engine: `fast`, `arch`, `gen` or `cache`.
 - `load img tohost` is the start state for a program image. `img` comes from `HDLProof.Run.Image`
   (`parseElf`, `imageOfBin`, `imageOfHex`). `tohost` is the address of the program's exit device:
   for RISC-V, HTIF's `tohost` symbol (`HDLProof.Run.elfSymbol? b "tohost"`).
@@ -115,7 +115,7 @@ def selectEngine (name : String) : Except String (AnyEngine RefState) := select 
 ```
 
 - `selectEngine name` returns the engine called `name`.
-- An unknown name gives the message `unknown engine <name> (engines: fast, arch, gen)`.
+- An unknown name gives the message `unknown engine <name> (engines: fast, arch, gen, cache)`.
 - `AnyEngine` holds a type, so it lives in `Type 1`, and an `IO` action cannot return it. Match on
   `selectEngine`'s result, and hand the engine to a function that is generic in `σ`:
 
@@ -135,6 +135,7 @@ length), will be its own words, as `Knobs` are on the RTL side.
 | `fast` (the default) | `fastEngine` | `Fast.M` | `Fast.run`, the tail-recursive loop, unchanged | 40 to 60 MIPS on M0's workloads |
 | `arch` | `archEngine` | `RefState` | `runByStep` on `Arch.driverStep` | slow: tens of thousands of instructions per second on riscv-tests; its memory is a function of the writes, so a read walks back through every store |
 | `gen` (G3) | `genEngine` | `Fast.M` | `Gen.genRun`: `Fast.loop` with `Gen.genStepF` (`Fast`'s guards and decoder, then the functions generated from the `ISem` terms, else `Fast`'s slow path) | of `fast`'s order; not yet measured on the server |
+| `cache` (M5b) | `cacheEngine` | `Fast.M` | `Cache.run`: `Fast`'s guards, arms and slow path with a decode cache; HTIF's `done` tested only after a slow step | above `fast`'s; not yet measured on the server |
 
 - `fast` is the simulator. Its counters are `fast` and `slow`. Its commit line is
   `Fast.commitLine`.
@@ -146,11 +147,19 @@ length), will be its own words, as `Knobs` are on the RTL side.
   `ISem` terms, compiled and specialized (`Gen/Funs.lean`), proved through the compiler's theorem. Its
   counters are `gen` (steps on the generated functions) and `slow`. Its commit line is
   `Fast.commitLine`.
+- `cache` (milestone M5b) runs `Fast`'s state with a decode cache (`Cache/Step.lean`): for each RAM
+  word a fast step has run, `fastDecode`'s result, in a table of RAM pages (an array of 1024 entries
+  per page that has any); a step runs the recorded instruction, or on a miss fetches and decodes as
+  `Fast` does and records it. A store on the fast path drops the entry of the word it writes; every
+  slow step drops the whole cache. HTIF's `done` is tested once at the start and then only after a
+  slow step (a fast step never changes `k`: `Cache.stepF_next_k`). The cache lives inside one `run`
+  (it starts empty), so the state, `load`, `view` and commit line are `fast`'s. Its counters are
+  `cache` (steps on the fast path) and `slow`.
 
 ### `lift_run`
 
 ```
-lift_run <elf> [engine:fast|arch|gen] [max:N] [stats] [log:commits:<file>]
+lift_run <elf> [engine:fast|arch|gen|cache] [max:N] [stats] [log:commits:<file>]
 ```
 
 - `engine:<name>` selects the engine; the default is `fast`.
@@ -224,6 +233,11 @@ RISC-V route 1 (`LIFTRVSail/EngineSound.lean`, gate in `LIFTRVSail/Audit.lean`):
 | `genEngine_sound` | `genEngine.SoundWith archRef Proof.Inv` (the contract, with `Fast`'s invariant; from `Gen.genStep_view`, the compiler's theorem and `semOf.sound`) | nothing |
 | `genEngine_run_view` | the same form as `fastEngine_run_view` for `gen` | `Proof.Inv m` |
 | `genEngine_load_inv` | `gen`'s loaded state has `Proof.Inv` | `PagesOK (Fast.pagesOf img)` |
+| `Cache.run_eq` | `Cache.run m n = Fast.run m n`: `cache`'s run is `fast`'s (a simulation against `Fast.stepF` under `CacheOK`: `Cache.stepC_sim`, `Cache.stepC_ok`, `Cache.loopC_eq`, `Cache/Sound.lean`) | `Proof.Inv m` |
+| `Cache.stepF_next_k` | a step of `Fast.stepF` that ends on the fast path (`.next`) leaves `k`, so HTIF's `done`, unchanged | nothing |
+| `cacheEngine_sound` | `cacheEngine.SoundWith archRef Proof.Inv` (the contract, with `Fast`'s invariant; its run is `fast`'s, `cacheEngine_run`) | nothing |
+| `cacheEngine_run_view` | the same form as `fastEngine_run_view` for `cache` | `Proof.Inv m` |
+| `cacheEngine_load_inv` | `cache`'s loaded state has `Proof.Inv` | `PagesOK (Fast.pagesOf img)` |
 | `Fast.runStats_run`, `Fast.loopStats_loop`, `Fast.runN_eq_runByStep` | `Fast`'s counting loop runs as its loop; `Fast.runN` is `runByStep` on `Fast.step` | nothing |
 | `selectEngine_sound` | every engine `selectEngine` returns has the contract, and its loaded state has its invariant | `PagesOK (Fast.pagesOf img)` |
 | `selectEngine_run` | `lift_run engine:<name>`: the selected engine's run (plain and counting) from the loaded image is `Fast.archRunN n (archStart img tohost)` | `PagesOK (Fast.pagesOf img)` |
@@ -342,7 +356,7 @@ Every engine, through `lift_run`, prints one line:
 - `time_s`: the run alone, not the loading; `mips`: `minstret` per microsecond.
 - With `stats`: each counter as `<name>=<n>`, then the first counter's share of the steps, in percent.
   `fast`: ` fast=<n> slow=<n> fast_pct=<p>`. `arch`: ` arch=<n> arch_pct=<p>`. `gen`:
-  ` gen=<n> slow=<n> gen_pct=<p>`.
+  ` gen=<n> slow=<n> gen_pct=<p>`. `cache`: ` cache=<n> slow=<n> cache_pct=<p>`.
 
 `lift_oracle`, the Sail model run as a test oracle (lake only), prints the same fields, with
 `ERROR(<msg>)` as a further verdict and no counters.

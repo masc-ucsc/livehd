@@ -56,7 +56,7 @@ part random_gen_fast '^PASS engine_lockstep_random: gen against fast: ' gen fast
 part runs_gen_arch '^PASS engine_lockstep_runs: gen against arch: ' gen arch runs count:5 steps:2000 seed:1 body:1000
 
 # the selector refuses an unknown engine (exit 2, naming the engines) before it reads the file
-want='unknown engine nope (engines: fast, arch, gen)'
+want='unknown engine nope (engines: fast, arch, gen, cache)'
 "$NATROOT/nat/lift_run" "$OUT/no_such.elf" engine:nope > "$OUT/select_lift_run.txt" 2>&1; rc=$?
 if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_lift_run.txt"; then
   echo "FAIL engine_lockstep: lift_run engine:nope (exit $rc; $OUT/select_lift_run.txt)"; bad=1

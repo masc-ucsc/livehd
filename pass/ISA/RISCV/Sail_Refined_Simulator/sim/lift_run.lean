@@ -2,7 +2,7 @@
 /-
 # lift_run: LIFT's RISC-V simulator (route 1)
 
-    lift_run <elf> [engine:fast|arch|gen] [max:N] [stats] [log:commits:<file>]
+    lift_run <elf> [engine:fast|arch|gen|cache] [max:N] [stats] [log:commits:<file>]
 
 Runs a RISC-V ELF on one of route 1's engines (`LIFTRVSail/Engine.lean`,
 `pass/ISA/formats/isa_engine.md`), chosen by `engine:<name>`:
@@ -10,7 +10,9 @@ Runs a RISC-V ELF on one of route 1's engines (`LIFTRVSail/Engine.lean`,
   (`Proof/ArchFast.lean`);
 - `arch`: `Arch` itself, the reference, slow (its memory is a function of the writes);
 - `gen` (milestone G3): `Fast`'s state and decoder, with the functions generated from the `ISem` terms
-  (`Gen/Step.lean`), proved to step as `Arch` through the compiler's theorem (`EngineSound.lean`).
+  (`Gen/Step.lean`), proved to step as `Arch` through the compiler's theorem (`EngineSound.lean`);
+- `cache` (milestone M5b): `Fast` with a decode cache, HTIF's `done` tested only after slow steps
+  (`Cache/Step.lean`), proved to run as `Fast` (`Cache/Sound.lean`, `Cache.run_eq`).
 `Arch` mirrors Sail RISC-V's RV32IMC configuration (`Sail/intake/configs/rv32imc_lift.json`). Every
 engine the selector returns runs `Arch`'s driver loop (`EngineSound.lean`, `selectEngine_run`).
 

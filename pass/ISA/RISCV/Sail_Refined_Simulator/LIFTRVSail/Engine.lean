@@ -130,7 +130,8 @@ def cacheEngine : Engine Fast.M where
 /-! ## Choosing one -/
 
 /-- The engines `lift_run` can run, by name. -/
-def engines : List (AnyEngine RefState) := [⟨_, fastEngine⟩, ⟨_, archEngine⟩, ⟨_, genEngine⟩]
+def engines : List (AnyEngine RefState) :=
+  [⟨_, fastEngine⟩, ⟨_, archEngine⟩, ⟨_, genEngine⟩, ⟨_, cacheEngine⟩]
 
 /-- The engine `lift_run` runs when none is named. -/
 def defaultEngine : String := "fast"

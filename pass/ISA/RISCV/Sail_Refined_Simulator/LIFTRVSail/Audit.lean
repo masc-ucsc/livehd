@@ -288,3 +288,44 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.selectEngine_ne_unsupported
 #audit_axioms LIFTRVSail.fastEngine_ne_unsupported
 #audit_axioms LIFTRVSail.genEngine_ne_unsupported
+-- milestone M5b, the engine cache (`Cache/Sound.lean`, `EngineSound.lean`): a fast step leaves `k`, so
+-- HTIF's `done`, unchanged; the cache's reads, fills and drops; `CacheOK` kept by every step; one step of
+-- `cache` is `Fast.stepF` under `CacheOK`; its run is `Fast.run`; its contract, from `fast`'s
+#audit_axioms LIFTRVSail.Cache.stepF_eq
+#audit_axioms LIFTRVSail.Cache.fin_next_k
+#audit_axioms LIFTRVSail.Cache.slowF_ne_next
+#audit_axioms LIFTRVSail.Cache.execF_next_k
+#audit_axioms LIFTRVSail.Cache.stepF_next_k
+#audit_axioms LIFTRVSail.Cache.stepF_next_done
+#audit_axioms LIFTRVSail.Cache.key_of_word
+#audit_axioms LIFTRVSail.Cache.word_of_key
+#audit_axioms LIFTRVSail.Cache.cget_key
+#audit_axioms LIFTRVSail.Cache.pageOf_grow
+#audit_axioms LIFTRVSail.Cache.pageOf_modTable
+#audit_axioms LIFTRVSail.Cache.cget_cset
+#audit_axioms LIFTRVSail.Cache.cget_cclear
+#audit_axioms LIFTRVSail.Cache.cget_cinval
+#audit_axioms LIFTRVSail.Cache.cget_empty
+#audit_axioms LIFTRVSail.Cache.cacheOK_empty
+#audit_axioms LIFTRVSail.Cache.cacheOK_cset
+#audit_axioms LIFTRVSail.Cache.cacheOK_store
+#audit_axioms LIFTRVSail.Cache.cacheOK_wr8
+#audit_axioms LIFTRVSail.Cache.cacheOK_wr16
+#audit_axioms LIFTRVSail.Cache.cacheOK_wr32
+#audit_axioms LIFTRVSail.Cache.forget_finC
+#audit_axioms LIFTRVSail.Cache.cok_finC
+#audit_axioms LIFTRVSail.Cache.execC_forget
+#audit_axioms LIFTRVSail.Cache.execC_cok
+#audit_axioms LIFTRVSail.Cache.missC_forget
+#audit_axioms LIFTRVSail.Cache.missC_cok
+#audit_axioms LIFTRVSail.Cache.stepC_sim
+#audit_axioms LIFTRVSail.Cache.stepC_ok
+#audit_axioms LIFTRVSail.Cache.loopC_eq
+#audit_axioms LIFTRVSail.Cache.run_eq
+#audit_axioms LIFTRVSail.Cache.loopCStats_loopC
+#audit_axioms LIFTRVSail.Cache.runStats_run
+#audit_axioms LIFTRVSail.cacheEngine_run
+#audit_axioms LIFTRVSail.cacheEngine_sound
+#audit_axioms LIFTRVSail.cacheEngine_run_view
+#audit_axioms LIFTRVSail.cacheEngine_load_inv
+#audit_axioms LIFTRVSail.cacheEngine_ne_unsupported
