@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast`: one step, the fast path and the slow path, and the run loop
+# LIFT route 1, `Fast_Engine`: one step, the fast path and the slow path, and the run loop
 
-One step of `Fast` is one step of `Arch`'s driver (`Arch.driverStep`: Sail's `try_step`, then
+One step of `Fast_Engine` is one step of `Arch`'s driver (`Arch.driverStep`: Sail's `try_step`, then
 `tick_clock` every second step).
 
 **The fast path** runs the base-integer and M instructions that do not trap, on machine words. It
@@ -29,11 +29,11 @@ is a store (`footprint`). The proofs show that no other byte changes.
 is a jump back to the loop's start, with no allocation. `runN` is the same loop over the record
 `M`, for the proofs; `loop_eq_runN` (`Proof/ArchFast.lean`) states that they are equal.
 -/
-import LIFTRVSail.Fast.State
-import LIFTRVSail.Fast.Decode
+import LIFTRVSail.Fast_Engine.State
+import LIFTRVSail.Fast_Engine.Decode
 import LIFT.Engine
 
-namespace LIFTRVSail.Fast
+namespace LIFTRVSail.Fast_Engine
 
 open LIFTRV
 
@@ -292,4 +292,4 @@ def loopStats (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle 
 @[noinline] def runStats (m : M) (n : Nat) : M × Stop × Nat × Nat :=
   loopStats m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k 0 n
 
-end LIFTRVSail.Fast
+end LIFTRVSail.Fast_Engine

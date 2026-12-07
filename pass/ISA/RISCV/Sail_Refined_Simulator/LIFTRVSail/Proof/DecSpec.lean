@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: the decoder's path facts
+# LIFT route 1, `Fast_Engine` refines `Arch`: the decoder's path facts
 
 `decode_spec`: the `DI` that `fastDecode` gives satisfies `DSpec`, the opcode and funct fields of
 its path and its operands as fields of the word. `fastDecode` is restated as one small function per
@@ -8,7 +8,7 @@ opcode group (equal by `rfl`), so that each case split stays small.
 -/
 import LIFTRVSail.Proof.Map
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast
+open LIFTRVSail Fast_Engine
 
 /-- What `fastDecode` knows about the word when it gives a `DI`: the opcode and funct fields, and
 the operands as the word's fields. -/

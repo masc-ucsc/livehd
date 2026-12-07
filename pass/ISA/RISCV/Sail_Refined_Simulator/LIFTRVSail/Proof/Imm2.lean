@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: B, J and S immediates
+# LIFT route 1, `Fast_Engine` refines `Arch`: B, J and S immediates
 
 `immB_eq`, `immJ_eq`, `immS_eq` and JALR's cleared bit 0 (`clear_bit0`). Each is proved one bit
 position at a time (`bits32`), with no SAT solver.
 -/
 import LIFTRVSail.Proof.Imm
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast
+open LIFTRVSail Fast_Engine
 
 theorem lt32_cases (i : Nat) (h : i < 32) : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 ∨ i = 8 ∨ i = 9 ∨ i = 10 ∨ i = 11 ∨ i = 12 ∨ i = 13 ∨ i = 14 ∨ i = 15 ∨ i = 16 ∨ i = 17 ∨ i = 18 ∨ i = 19 ∨ i = 20 ∨ i = 21 ∨ i = 22 ∨ i = 23 ∨ i = 24 ∨ i = 25 ∨ i = 26 ∨ i = 27 ∨ i = 28 ∨ i = 29 ∨ i = 30 ∨ i = 31 := by omega
 

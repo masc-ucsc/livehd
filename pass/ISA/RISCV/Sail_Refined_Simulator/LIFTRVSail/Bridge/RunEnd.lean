@@ -12,7 +12,7 @@ with `StepRun P` and a last step `Q` (each `StepOK`).
   then, if `htif_done`, reads the exit code and returns the loop variables unchanged: no tick of the
   clock. Its condition (`loop.while_cond_0`) then stops the loop (`loopBody_end`, `loop_while_done`).
 - `Arch`'s driver step (`Arch.driverStep`), which the engines run, ticks the clock every second step
-  and does not look at `done`; the engines' run (`Fast.archRunN`) stops at `done` before the next step,
+  and does not look at `done`; the engines' run (`Fast_Engine.archRunN`) stops at `done` before the next step,
   with the stop reason `.done`.
 
 So after the last step Sail's state is related (`Rel`) to `Arch`'s machine after the last `try_step`
@@ -78,11 +78,11 @@ theorem archRunN_succ : ∀ (n : Nat) (p : Arch.Machine × Nat),
     | some q => simp only [Option.bind_some]; exact archRunN_succ n q
 
 /-- On a run of `P` steps (`StepRunAny`: each may retire or trap) from a state related to Sail's, with
-HTIF running, the engines' run (`Fast.archRunN`) with fuel `n + j` runs the `n` steps and goes on from
+HTIF running, the engines' run (`Fast_Engine.archRunN`) with fuel `n + j` runs the `n` steps and goes on from
 where `archRunN` ends. -/
 theorem archRunN_agree_add_any (hP : StepRunAny P) : ∀ (n : Nat) (a : Arch.Machine) (i : Nat) (s : St),
     Rel a s → a.htif.done = false → RunOf P n (a, i) →
-    ∃ q, archRunN n (a, i) = some q ∧ ∀ j, Fast.archRunN (n + j) (a, i) = Fast.archRunN j q
+    ∃ q, archRunN n (a, i) = some q ∧ ∀ j, Fast_Engine.archRunN (n + j) (a, i) = Fast_Engine.archRunN j q
   | 0, a, i, _, _, _, _ => ⟨(a, i), rfl, fun j => by rw [Nat.zero_add]⟩
   | n + 1, a, i, s, h, hd, ⟨hs, hrest⟩ => by
     obtain ⟨s1, _, h1, _⟩ := loopBody_any hP h hs hd i 0
@@ -96,14 +96,14 @@ theorem archRunN_agree_add_any (hP : StepRunAny P) : ∀ (n : Nat) (a : Arch.Mac
     refine ⟨q, ?_, fun j => ?_⟩
     · simp only [archRunN, hdrv, Option.bind_some]; exact hq
     · rw [show n + 1 + j = (n + j) + 1 by omega]
-      simp only [Fast.archRunN, hd, hdrv, Bool.false_eq_true, ite_false]
+      simp only [Fast_Engine.archRunN, hd, hdrv, Bool.false_eq_true, ite_false]
       exact hf j
 
 /-- On a run of `P` steps (`StepRun`) from a state related to Sail's, with HTIF running, the engines'
-run (`Fast.archRunN`) with fuel `n + j` runs the `n` steps and goes on from where `archRunN` ends. -/
+run (`Fast_Engine.archRunN`) with fuel `n + j` runs the `n` steps and goes on from where `archRunN` ends. -/
 theorem archRunN_agree_add (hP : StepRun P) : ∀ (n : Nat) (a : Arch.Machine) (i : Nat) (s : St),
     Rel a s → a.htif.done = false → RunOf P n (a, i) →
-    ∃ q, archRunN n (a, i) = some q ∧ ∀ j, Fast.archRunN (n + j) (a, i) = Fast.archRunN j q :=
+    ∃ q, archRunN n (a, i) = some q ∧ ∀ j, Fast_Engine.archRunN (n + j) (a, i) = Fast_Engine.archRunN j q :=
   archRunN_agree_add_any hP.toAny
 
 /-! ## Sail's loop at the end -/
@@ -272,14 +272,14 @@ theorem engine_eq_sail_to_end_any (hP : StepRunAny P) (hQ : StepEndAny Q) {σ : 
     split <;> simp only [tick_clock_htif, hend]
   refine ⟨stepNext a1, i1, s', h', hend, hf, hloop, fun r => ?_⟩
   -- the engine's run with fuel `n + 2 + r`: the `n` steps, the last one, then the stop at `done`
-  have hfin : Fast.archRunN (n + 2 + r) (E.view m) =
+  have hfin : Fast_Engine.archRunN (n + 2 + r) (E.view m) =
       ((if i1 + 1 = 2 then (Arch.tick_clock (stepNext a1), 0) else (stepNext a1, i1 + 1)), .done, r + 1) := by
-    rw [show n + 2 + r = n + (r + 1 + 1) by omega, hadd, Fast.archRunN]
+    rw [show n + 2 + r = n + (r + 1 + 1) by omega, hadd, Fast_Engine.archRunN]
     simp only [hd1, Bool.false_eq_true, ite_false, hdrv]
     generalize (if i1 + 1 = 2 then (Arch.tick_clock (stepNext a1), 0) else (stepNext a1, i1 + 1)) = T at hT ⊢
     obtain ⟨T1, T2⟩ := T
     simp only at hT
-    rw [Fast.archRunN]
+    rw [Fast_Engine.archRunN]
     simp only [hT, ↓reduceIte]
   have hv := (hE.run m hm (n + 2 + r)).2
   rw [archRef_runN, hfin] at hv

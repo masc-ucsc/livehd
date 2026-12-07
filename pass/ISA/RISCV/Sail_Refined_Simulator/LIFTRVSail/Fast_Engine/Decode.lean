@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast`: the decoder of the fast path
+# LIFT route 1, `Fast_Engine`: the decoder of the fast path
 
 `fastDecode` reads an instruction word as machine words and gives a `DI`: one constructor per
 instruction the fast path runs (RV32I without SYSTEM, M, and the plain FENCE), with its register
@@ -13,7 +13,7 @@ funct fields, in machine words. M needs `misa.M` (the `mOn` argument), as in `Ar
 (`Proof/ArchFast.lean`) show that each `DI` it gives is the instruction `Arch.ext_decode` gives.
 -/
 
-namespace LIFTRVSail.Fast
+namespace LIFTRVSail.Fast_Engine
 
 /-- An instruction of the fast path, decoded. Registers are 0..31; immediates are sign-extended to
 32 bits; for the immediate shifts, `sh` is the shift amount (0..31). -/
@@ -164,4 +164,4 @@ inductive DI where
   else if op == 0x0f then (if w &&& 0xF00FFFFF == 0x0000000F then .fence else .slow)
   else .slow
 
-end LIFTRVSail.Fast
+end LIFTRVSail.Fast_Engine

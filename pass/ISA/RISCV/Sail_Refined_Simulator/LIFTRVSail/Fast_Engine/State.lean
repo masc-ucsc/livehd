@@ -1,15 +1,15 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast`: the state, its view as `Arch`'s state, and the way back
+# LIFT route 1, `Fast_Engine`: the state, its view as `Arch`'s state, and the way back
 
-`Fast`'s state holds the same information as `Arch`'s (`Arch.Machine`, plus the driver's count of
+`Fast_Engine`'s state holds the same information as `Arch`'s (`Arch.Machine`, plus the driver's count of
 steps since the last clock tick), in machine words:
 
 - `pc`, and the registers in an `Array UInt32` of 33 entries: entries 0..31 are x0..x31, with
   entry 0 always 0, so a read needs no test for x0; entry 32 keeps `Arch`'s stored `x 0`, which
   `Arch` never reads (its `readX` gives 0 for x0), so that the conversion back from `Arch` loses
   nothing;
-- memory in pages (`Fast/Mem.lean`);
+- memory in pages (`Fast_Engine/Mem.lean`);
 - the fields the fast path changes: `minstret`, `mcycle`, `mtime`, `mip`, Sail's
   `minstret_increment` (`minc`) and the driver's tick count (`cnt`: one step since the last tick);
 - everything else in `K`, a record the fast path reads but never changes: the other CSRs, the
@@ -18,13 +18,13 @@ steps since the last clock tick), in machine words:
 
 Sail's `nextPC` is not kept: after every step it equals `pc` (`tick_pc`).
 
-`view` gives `Arch`'s state; `ofArch` goes back. The slow path (`Fast/Step.lean`) is `ofArch` of
+`view` gives `Arch`'s state; `ofArch` goes back. The slow path (`Fast_Engine/Step.lean`) is `ofArch` of
 `Arch`'s own step on the `view`.
 -/
-import LIFTRVSail.Fast.Mem
+import LIFTRVSail.Fast_Engine.Mem
 import LIFTRVSail.Arch.Step
 
-namespace LIFTRVSail.Fast
+namespace LIFTRVSail.Fast_Engine
 
 open LIFTRV
 
@@ -47,7 +47,7 @@ structure K where
   hlo           : UInt64
   hhi           : UInt64
 
-/-- The state of `Fast`, as a record (the run loop takes its fields as arguments). -/
+/-- The state of `Fast_Engine`, as a record (the run loop takes its fields as arguments). -/
 structure M where
   pc       : UInt32
   x        : Array UInt32
@@ -138,4 +138,4 @@ def init (entry : UInt32) (tohost : Option UInt64) (pages : Pages) : M :=
   let a := Arch.init entry.toBitVec (tohost.map (·.toBitVec)) (viewMem pages)
   ofArch pages a 0
 
-end LIFTRVSail.Fast
+end LIFTRVSail.Fast_Engine

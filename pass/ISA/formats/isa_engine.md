@@ -1,8 +1,8 @@
 # LIFT's ISA engines (`IsaEngine`)
 
 An ISA has several simulators in LIFT. RISC-V route 1 has five today: `Arch`, the model written for
-proofs; `Fast`, the simulator; `gen` (G3), `Fast` with the code generated from the `ISem` terms;
-`cache` (M5b), `Fast` with a decode cache; and `block` (M5c), basic blocks over `cache`'s decode cache.
+proofs; `Fast_Engine`, the simulator; `generated` (G3), `Fast_Engine` with the code generated from the `ISem` terms;
+`cached` (M5b), `Fast_Engine` with a decode cache; and `block` (M5c), basic blocks over `cached`'s decode cache.
 More will come: route 2's generated code. Each one is an **engine**. Drivers, tests and proofs use every engine through one
 interface, so each of them is written once.
 
@@ -30,7 +30,7 @@ The code:
 | file | what |
 |---|---|
 | `pass/ISA/Shared/LIFT/Engine.lean` | the interface, ISA-independent: `Stop`, `IsaRef`, `IsaEngine`, the contract `IsaEngine.SoundWith`, `runByStep`, `IsaEngine.ofStep`, `logRun`, `select` |
-| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine.lean` | route 1's reference `archRef`, the engines `fastEngine`, `archEngine` and `genEngine`, the selector `selectEngine` |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine.lean` | route 1's reference `archRef`, the engines `fastEngine`, `archEngine` and `generatedEngine`, the selector `selectEngine` |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineSound.lean` | each engine's contract, and the selector's |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineLockstep.lean` | the lockstep harness over any two engines, and the output lines |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Bridge/FastSail.lean` | every engine with the contract equals Sail's model on ClassI (lake) |
@@ -57,7 +57,7 @@ inductive Stop where
 abbrev Counters := Array (String × Nat)
 ```
 
-- `σ` is the engine's own state. An engine keeps whatever makes it fast. `Fast` keeps machine words,
+- `σ` is the engine's own state. An engine keeps whatever makes it fast. `Fast_Engine` keeps machine words,
   a register array and memory pages. `Arch` keeps its own state.
 - `Ref` is the ISA's reference state, the one the proofs speak about. For RISC-V route 1 it is
   `RefState := Arch.Machine × Nat`: `Arch`'s machine, and the driver's count of steps since the last
@@ -65,7 +65,7 @@ abbrev Counters := Array (String × Nat)
 
 The fields:
 
-- `name` is the word that selects the engine: `fast`, `arch`, `gen`, `cache` or `block`.
+- `name` is the word that selects the engine: `fast`, `arch`, `generated`, `cached` or `block`.
 - `load img tohost` is the start state for a program image. `img` comes from `HDLProof.Run.Image`
   (`parseElf`, `imageOfBin`, `imageOfHex`). `tohost` is the address of the program's exit device:
   for RISC-V, HTIF's `tohost` symbol (`HDLProof.Run.elfSymbol? b "tohost"`).
@@ -92,8 +92,8 @@ The fields:
 ### How to hold the state
 
 1. Hand the state from one call to the next as an argument. `run` and `runStats` are pure functions.
-2. Do not keep a second reference to a state while an engine runs from it. `Fast` updates its pages
-   in place only when nothing else holds them. A view of a `Fast` state holds its pages.
+2. Do not keep a second reference to a state while an engine runs from it. `Fast_Engine` updates its pages
+   in place only when nothing else holds them. A view of a `Fast_Engine` state holds its pages.
 3. A driver loads each engine's state separately. Two engines never share a state.
    `EngineLockstep.loadIO` and `lift_run`'s `loadIO` are not inlined for this reason.
 4. The fast path of a driver is one call: `run s n` with the whole budget. The engine's own loop
@@ -110,13 +110,20 @@ structure AnyEngine (Ref : Type) where
 def select (engines : List (AnyEngine Ref)) (name : String) : Except String (AnyEngine Ref)
 
 -- LIFTRVSail/Engine.lean
-def engines : List (AnyEngine RefState) := [⟨_, fastEngine⟩, ⟨_, archEngine⟩, ⟨_, genEngine⟩]
+def engines : List (AnyEngine RefState) := [⟨_, fastEngine⟩, ⟨_, archEngine⟩, ⟨_, generatedEngine⟩]
 def defaultEngine : String := "fast"
-def selectEngine (name : String) : Except String (AnyEngine RefState) := select engines name
+def engineAliases : List (String × String) := [("gen", "generated"), ("cache", "cached")]
+def selectEngine (name : String) : Except String (AnyEngine RefState) :=
+  select engines ((List.lookup name engineAliases).getD name)
 ```
 
 - `selectEngine name` returns the engine called `name`.
-- An unknown name gives the message `unknown engine <name> (engines: fast, arch, gen, cache, block)`.
+- **Deprecated aliases:** `gen` and `cache`, the names of `generated` and `cached` before they were
+  renamed, still select those engines (`engineAliases`). They are not in `engines`, so no list of the
+  engines names them; `lift_run`'s usage message names them on its own line,
+  `aliases (deprecated): gen = generated, cache = cached`. They are to be removed with G4's knob
+  engine.
+- An unknown name gives the message `unknown engine <name> (engines: fast, arch, generated, cached, block)`.
 - `AnyEngine` holds a type, so it lives in `Type 1`, and an `IO` action cannot return it. Match on
   `selectEngine`'s result, and hand the engine to a function that is generic in `σ`:
 
@@ -133,32 +140,32 @@ length), will be its own words, as `Knobs` are on the RTL side.
 
 | name | engine | `σ` | its run | speed |
 |---|---|---|---|---|
-| `fast` (the default) | `fastEngine` | `Fast.M` | `Fast.run`, the tail-recursive loop, unchanged | 40 to 60 MIPS on M0's workloads |
+| `fast` (the default) | `fastEngine` | `Fast_Engine.M` | `Fast_Engine.run`, the tail-recursive loop, unchanged | 40 to 60 MIPS on M0's workloads |
 | `arch` | `archEngine` | `RefState` | `runByStep` on `Arch.driverStep` | slow: tens of thousands of instructions per second on riscv-tests; its memory is a function of the writes, so a read walks back through every store |
-| `gen` (G3) | `genEngine` | `Fast.M` | `Gen.genRun`: `Fast.loop` with `Gen.genStepF` (`Fast`'s guards and decoder, then the functions generated from the `ISem` terms, else `Fast`'s slow path) | of `fast`'s order; not yet measured on the server |
-| `cache` (M5b) | `cacheEngine` | `Fast.M` | `Cache.run`: `Fast`'s guards, arms and slow path with a decode cache; HTIF's `done` tested only after a slow step | 1.23 to 1.36 times `fast` on M0's workloads (indicative, a development machine); not yet measured on the server |
-| `block` (M5c) | `blockEngine` | `Fast.M` | `Block.run`: runs of basic blocks over `cache`'s decode cache (the guards, the interrupt test, the fuel test and the counters once per run of blocks), then `cache`'s step | 2.56 to 4.60 times `fast` and 2.04 to 3.40 times `cache` on M0's workloads, 0.98 to 1.30 times M0's v8 probe (indicative, a development machine); not yet measured on the server |
+| `generated` (G3) | `generatedEngine` | `Fast_Engine.M` | `Generated_Engine.genRun`: `Fast_Engine.loop` with `Generated_Engine.genStepF` (`Fast_Engine`'s guards and decoder, then the functions generated from the `ISem` terms, else `Fast_Engine`'s slow path) | of `fast`'s order; not yet measured on the server |
+| `cached` (M5b) | `cachedEngine` | `Fast_Engine.M` | `Cached_Engine.run`: `Fast_Engine`'s guards, arms and slow path with a decode cache; HTIF's `done` tested only after a slow step | 1.23 to 1.36 times `fast` on M0's workloads (indicative, a development machine); not yet measured on the server |
+| `block` (M5c) | `blockEngine` | `Fast_Engine.M` | `Block_Engine.run`: runs of basic blocks over `cached`'s decode cache (the guards, the interrupt test, the fuel test and the counters once per run of blocks), then `cached`'s step | 2.56 to 4.60 times `fast` and 2.04 to 3.40 times `cached` on M0's workloads, 0.98 to 1.30 times M0's v8 probe (indicative, a development machine); not yet measured on the server |
 
 - `fast` is the simulator. Its counters are `fast` and `slow`. Its commit line is
-  `Fast.commitLine`.
+  `Fast_Engine.commitLine`.
 - `arch` is the reference. Its state is the reference state, and `view` is the identity. After
   each step it reads the 32 registers into an array (`compactX`), so a register read does not walk
   back through every earlier write; `compactX_eq` proves this changes nothing. Its one counter is
   `arch`.
-- `gen` (milestone G3) runs `Fast`'s state; its step's instruction semantics are the code of the
-  `ISem` terms, compiled and specialized (`Gen/Funs.lean`), proved through the compiler's theorem. Its
-  counters are `gen` (steps on the generated functions) and `slow`. Its commit line is
-  `Fast.commitLine`.
-- `cache` (milestone M5b) runs `Fast`'s state with a decode cache (`Cache/Step.lean`): for each RAM
+- `generated` (milestone G3) runs `Fast_Engine`'s state; its step's instruction semantics are the code of the
+  `ISem` terms, compiled and specialized (`Generated_Engine/Funs.lean`), proved through the compiler's theorem. Its
+  counters are `generated` (steps on the generated functions) and `slow`. Its commit line is
+  `Fast_Engine.commitLine`.
+- `cached` (milestone M5b) runs `Fast_Engine`'s state with a decode cache (`Cached_Engine/Step.lean`): for each RAM
   word a fast step has run, `fastDecode`'s result, in a table of RAM pages (an array of 1024 entries
   per page that has any); a step runs the recorded instruction, or on a miss fetches and decodes as
-  `Fast` does and records it. A store on the fast path drops the entry of the word it writes; every
+  `Fast_Engine` does and records it. A store on the fast path drops the entry of the word it writes; every
   slow step drops the whole cache. HTIF's `done` is tested once at the start and then only after a
-  slow step (a fast step never changes `k`: `Cache.stepF_next_k`). The cache lives inside one `run`
+  slow step (a fast step never changes `k`: `Cached_Engine.stepF_next_k`). The cache lives inside one `run`
   (it starts empty), so the state, `load`, `view` and commit line are `fast`'s. Its counters are
-  `cache` (steps on the fast path) and `slow`.
-- `block` (milestone M5c) runs `Fast`'s state with `cache`'s decode cache and step, and basic blocks
-  over the cache (`Block/Step.lean`). A block is the run of cache entries from a pc to the first taken
+  `cached` (steps on the fast path) and `slow`.
+- `block` (milestone M5c) runs `Fast_Engine`'s state with `cached`'s decode cache and step, and basic blocks
+  over the cache (`Block_Engine/Step.lean`). A block is the run of cache entries from a pc to the first taken
   branch or jump, word with no entry, instruction whose own guard fails, store to a word with an entry,
   or page end; a taken branch or jump to a 4-aligned target goes straight into the target's block. A
   run of blocks tests no guard per instruction: the fetch guard is the cache's (an entry exists only
@@ -166,20 +173,22 @@ length), will be its own words, as `Knobs` are on the RTL side.
   budget of steps covers interrupts (`irqBudget`: unlimited when interrupts are off in Machine mode or
   the timer's is masked and none is pending, else up to `mtime` reaching `mtimecmp`) and fuel; the
   counters (`minstret`, `mcycle`, `mtime`, `mip.MTI`, the clock's parity) are updated once at its end
-  (`adv`). Then one step of `cache`, as `cache`'s loop takes it. Invalidation is `cache`'s: a store
+  (`adv`). Then one step of `cached`, as `cached`'s loop takes it. Invalidation is `cached`'s: a store
   drops its word's entry (and ends the run of blocks when there was one), a slow step drops the cache.
   Its state, `load`, `view` and commit line are `fast`'s. Its counters are `block` (steps on the fast
-  path, in blocks or by `cache`'s step) and `slow`; they do not split the two kinds of fast step,
+  path, in blocks or by `cached`'s step) and `slow`; they do not split the two kinds of fast step,
   because `logRun` runs one step at a time and its counters must equal `runStats`'.
 
 ### `lift_run`
 
 ```
-lift_run <elf> [engine:fast|arch|gen|cache|block] [max:N] [stats] [log:commits:<file>]
+lift_run <elf> [engine:fast|arch|generated|cached|block] [max:N] [stats] [log:commits:<file>]
 ```
 
 - `engine:<name>` selects the engine; the default is `fast`.
-- An unknown engine exits 2, before the file is read, with the message above and the usage line.
+- `engine:gen` and `engine:cache` select `generated` and `cached` (the deprecated aliases above).
+- An unknown engine exits 2, before the file is read, with the message above and the usage message
+  (its second line names the aliases).
 - Every engine prints the same line (section 5).
 
 ## 3. What is proved
@@ -217,8 +226,8 @@ For RISC-V route 1 the reference is `archRef`, `Arch`'s driver loop:
   bytes below 2^32 (0 elsewhere), and a tick count of 0;
 - `step` is `Arch.driverStep`: Sail's `try_step`, then `tick_clock` every second step;
 - `done` is HTIF's end.
-`archRef_runN` says that `archRef.runN` is M2.3's `Fast.archRunN`. So the contract's run part has
-M2.3's form, `(view (run s n).1, (run s n).2) = Fast.archRunN n (view s)`.
+`archRef_runN` says that `archRef.runN` is M2.3's `Fast_Engine.archRunN`. So the contract's run part has
+M2.3's form, `(view (run s n).1, (run s n).2) = Fast_Engine.archRunN n (view s)`.
 
 ### The theorems
 
@@ -239,31 +248,31 @@ RISC-V route 1 (`LIFTRVSail/EngineSound.lean`, gate in `LIFTRVSail/Audit.lean`):
 
 | theorem | says | assumes |
 |---|---|---|
-| `archRef_runN` | `archRef.runN n s = Fast.archRunN n s` | nothing |
-| `fastEngine_sound` | `fastEngine.SoundWith archRef Proof.Inv` (the contract, with `Fast`'s invariant) | nothing |
-| `fastEngine_run_view` | `(view (run m n).1, (run m n).2) = Fast.archRunN n (view m)` for `fast` (M2.3's `runN_view` restated) | `Proof.Inv m` |
-| `fastEngine_load_inv` | `fast`'s loaded state has `Proof.Inv` | the loaded pages are well formed, `PagesOK (Fast.pagesOf img)` |
+| `archRef_runN` | `archRef.runN n s = Fast_Engine.archRunN n s` | nothing |
+| `fastEngine_sound` | `fastEngine.SoundWith archRef Proof.Inv` (the contract, with `Fast_Engine`'s invariant) | nothing |
+| `fastEngine_run_view` | `(view (run m n).1, (run m n).2) = Fast_Engine.archRunN n (view m)` for `fast` (M2.3's `runN_view` restated) | `Proof.Inv m` |
+| `fastEngine_load_inv` | `fast`'s loaded state has `Proof.Inv` | the loaded pages are well formed, `PagesOK (Fast_Engine.pagesOf img)` |
 | `archEngine_sound` | `archEngine.SoundWith archRef (fun _ => True)` | nothing |
 | `archEngine_run_view` | the same form for `arch` | nothing |
 | `compactX_eq`, `archStep_eq` | compacting `Arch`'s registers changes nothing; `arch`'s step is `Arch.driverStep` | nothing |
-| `genEngine_sound` | `genEngine.SoundWith archRef Proof.Inv` (the contract, with `Fast`'s invariant; from `Gen.genStep_view`, the compiler's theorem and `semOf.sound`) | nothing |
-| `genEngine_run_view` | the same form as `fastEngine_run_view` for `gen` | `Proof.Inv m` |
-| `genEngine_load_inv` | `gen`'s loaded state has `Proof.Inv` | `PagesOK (Fast.pagesOf img)` |
-| `Cache.run_eq` | `Cache.run m n = Fast.run m n`: `cache`'s run is `fast`'s (a simulation against `Fast.stepF` under `CacheOK`: `Cache.stepC_sim`, `Cache.stepC_ok`, `Cache.loopC_eq`, `Cache/Sound.lean`) | `Proof.Inv m` |
-| `Cache.stepF_next_k` | a step of `Fast.stepF` that ends on the fast path (`.next`) leaves `k`, so HTIF's `done`, unchanged | nothing |
-| `cacheEngine_sound` | `cacheEngine.SoundWith archRef Proof.Inv` (the contract, with `Fast`'s invariant; its run is `fast`'s, `cacheEngine_run`) | nothing |
-| `cacheEngine_run_view` | the same form as `fastEngine_run_view` for `cache` | `Proof.Inv m` |
-| `cacheEngine_load_inv` | `cache`'s loaded state has `Proof.Inv` | `PagesOK (Fast.pagesOf img)` |
-| `Block.run_eq_cache` | `Block.run m n = Cache.run m n`: `block`'s run is `cache`'s (`Block.loopB_eq`; a run of blocks is that many fast steps of `cache`'s loop, `Block.execBlock_sim`, `Block/Sound.lean`) | nothing |
-| `Block.run_eq` | `Block.run m n = Fast.run m n` (with `Cache.run_eq`) | `Proof.Inv m` |
-| `Block.irq_adv` | below `irqBudget`, every step of a run of blocks starts with `Fast`'s `noIrq` true (the mtime bound) | nothing |
-| `Block.stepC_fok` | every fast step of `cache` keeps `FetchOK` (every entry is at a pc that passes `ramOK k pc 3`) | nothing |
-| `blockEngine_sound` | `blockEngine.SoundWith archRef Proof.Inv` (the contract, with `Fast`'s invariant; its run is `fast`'s, `blockEngine_run`) | nothing |
+| `generatedEngine_sound` | `generatedEngine.SoundWith archRef Proof.Inv` (the contract, with `Fast_Engine`'s invariant; from `Generated_Engine.genStep_view`, the compiler's theorem and `semOf.sound`) | nothing |
+| `generatedEngine_run_view` | the same form as `fastEngine_run_view` for `generated` | `Proof.Inv m` |
+| `generatedEngine_load_inv` | `generated`'s loaded state has `Proof.Inv` | `PagesOK (Fast_Engine.pagesOf img)` |
+| `Cached_Engine.run_eq` | `Cached_Engine.run m n = Fast_Engine.run m n`: `cached`'s run is `fast`'s (a simulation against `Fast_Engine.stepF` under `CacheOK`: `Cached_Engine.stepC_sim`, `Cached_Engine.stepC_ok`, `Cached_Engine.loopC_eq`, `Cached_Engine/Sound.lean`) | `Proof.Inv m` |
+| `Cached_Engine.stepF_next_k` | a step of `Fast_Engine.stepF` that ends on the fast path (`.next`) leaves `k`, so HTIF's `done`, unchanged | nothing |
+| `cachedEngine_sound` | `cachedEngine.SoundWith archRef Proof.Inv` (the contract, with `Fast_Engine`'s invariant; its run is `fast`'s, `cachedEngine_run`) | nothing |
+| `cachedEngine_run_view` | the same form as `fastEngine_run_view` for `cached` | `Proof.Inv m` |
+| `cachedEngine_load_inv` | `cached`'s loaded state has `Proof.Inv` | `PagesOK (Fast_Engine.pagesOf img)` |
+| `Block_Engine.run_eq_cache` | `Block_Engine.run m n = Cached_Engine.run m n`: `block`'s run is `cached`'s (`Block_Engine.loopB_eq`; a run of blocks is that many fast steps of `cached`'s loop, `Block_Engine.execBlock_sim`, `Block_Engine/Sound.lean`) | nothing |
+| `Block_Engine.run_eq` | `Block_Engine.run m n = Fast_Engine.run m n` (with `Cached_Engine.run_eq`) | `Proof.Inv m` |
+| `Block_Engine.irq_adv` | below `irqBudget`, every step of a run of blocks starts with `Fast_Engine`'s `noIrq` true (the mtime bound) | nothing |
+| `Block_Engine.stepC_fok` | every fast step of `cached` keeps `FetchOK` (every entry is at a pc that passes `ramOK k pc 3`) | nothing |
+| `blockEngine_sound` | `blockEngine.SoundWith archRef Proof.Inv` (the contract, with `Fast_Engine`'s invariant; its run is `fast`'s, `blockEngine_run`) | nothing |
 | `blockEngine_run_view` | the same form as `fastEngine_run_view` for `block` | `Proof.Inv m` |
-| `blockEngine_load_inv` | `block`'s loaded state has `Proof.Inv` | `PagesOK (Fast.pagesOf img)` |
-| `Fast.runStats_run`, `Fast.loopStats_loop`, `Fast.runN_eq_runByStep` | `Fast`'s counting loop runs as its loop; `Fast.runN` is `runByStep` on `Fast.step` | nothing |
-| `selectEngine_sound` | every engine `selectEngine` returns has the contract, and its loaded state has its invariant | `PagesOK (Fast.pagesOf img)` |
-| `selectEngine_run` | `lift_run engine:<name>`: the selected engine's run (plain and counting) from the loaded image is `Fast.archRunN n (archStart img tohost)` | `PagesOK (Fast.pagesOf img)` |
+| `blockEngine_load_inv` | `block`'s loaded state has `Proof.Inv` | `PagesOK (Fast_Engine.pagesOf img)` |
+| `Fast_Engine.runStats_run`, `Fast_Engine.loopStats_loop`, `Fast_Engine.runN_eq_runByStep` | `Fast_Engine`'s counting loop runs as its loop; `Fast_Engine.runN` is `runByStep` on `Fast_Engine.step` | nothing |
+| `selectEngine_sound` | every engine `selectEngine` returns has the contract, and its loaded state has its invariant | `PagesOK (Fast_Engine.pagesOf img)` |
+| `selectEngine_run` | `lift_run engine:<name>`: the selected engine's run (plain and counting) from the loaded image is `Fast_Engine.archRunN n (archStart img tohost)` | `PagesOK (Fast_Engine.pagesOf img)` |
 | `archStart_image` | `archStart img tohost` is `Arch.init` on the image's memory, `Proof.imageMem img` (the loader proved, `Proof/Loader.lean`: `pagesOf_ok`, `viewMem_pagesOf`) | nothing |
 | `fastEngine_load_inv_image` | `fast`'s loaded state has `Proof.Inv`, for every image | nothing |
 | `selectEngine_loaded` | every engine `selectEngine` returns has the contract, and its loaded state has its invariant, for every image | nothing |
@@ -276,20 +285,20 @@ What the contract gives on Sail's model (`LIFTRVSail/Bridge/FastSail.lean`, lake
 |---|---|---|
 | `engine_eq_sail_on_classI` | for any engine `E` with the contract: `n` steps of `E` and `n` iterations of Sail's loop (`loop.while_0 n`, Sail's own generated fuel loop) end in states related by `Rel`, with the same tick count and the frame kept, and `E` ran all `n` steps | `E.SoundWith archRef Inv`, `Inv m`, `Rel (E.view m).1 s`, HTIF running, `ClassIRun n (E.view m)` |
 | `fastEngine_eq_sail_on_classI`, `archEngine_eq_sail_on_classI` | its two instances | as above, for each engine |
-| `fast_eq_sail_on_classI` | M2's statement, on `Fast.runN` | as above, for `Fast` |
+| `fast_eq_sail_on_classI` | M2's statement, on `Fast_Engine.runN` | as above, for `Fast_Engine` |
 | `engine_eq_sail_from_image` (`Bridge/EndToEnd.lean`) | from a program image: `n` steps of `E` from its loaded state, and Sail's start sequence followed by `n` iterations of its loop from the oracle's start state, end in states related by `Rel`; `E` ran all `n` steps; Sail's `loop` passes through that state | `E.SoundWith archRef Inv`, every loaded state has `Inv`, the entry even, `ClassIRun n (archStart img tohost)`, Sail's RAM fully filled at the start (`ramKiB`); for `loop`, `n ≤ 2 ^ 62` |
 | `lift_eq_sail_from_image` | the same for the engine `selectEngine name` returns | as above, without the engine's two |
 
 **How a new engine gets the Sail result.** It proves its contract, `E.SoundWith archRef Inv`, and
 nothing about Sail. `engine_eq_sail_on_classI E h` is then its theorem. The proof goes through
-`Arch`: the contract says the engine runs `Arch`'s driver loop (`Fast.archRunN`); M2.4's
+`Arch`: the contract says the engine runs `Arch`'s driver loop (`Fast_Engine.archRunN`); M2.4's
 `arch_eq_sail_on_classI` takes that loop to Sail's; `archRunN_agree` joins the two forms of the
 loop. The engine's proof of its contract is what costs: a step lemma against `Arch` (as M2.3's
 `step_view`). `IsaEngine.ofStep_sound` turns a step lemma into the contract.
 
 ### What the theorems assume
 
-- `Inv` at the start. `fast` needs well-formed pages, `PagesOK (Fast.pagesOf img)`: every page empty
+- `Inv` at the start. `fast` needs well-formed pages, `PagesOK (Fast_Engine.pagesOf img)`: every page empty
   or 4,096 bytes long. The loader `pagesOf` is proved to give that for every image
   (`Proof/Loader.lean`, `pagesOf_ok`), so `selectEngine_loaded` and `selectEngine_run_image` assume
   nothing. `arch` needs nothing.
@@ -341,7 +350,7 @@ a time, and compares their views after every step.
 
 - `E₁` is the engine under test. At the end its memory is read at the image's bytes and the first
   64 KiB of RAM: cheap for `fast`, slower for `arch`.
-- `E₂` gives each step's pc, instruction and store bytes (`Fast.footprint` on its view before the
+- `E₂` gives each step's pc, instruction and store bytes (`Fast_Engine.footprint` on its view before the
   step).
 - Compared after every step: pc, nextPC, the 32 stored registers, the privilege, every CSR,
   `minstret_increment`, the HTIF state, the tick count, and the bytes of the step's store. At the
@@ -350,7 +359,7 @@ a time, and compares their views after every step.
 
 Drivers:
 - `fast_lockstep` (`tests/fast_lockstep.lean`) is the harness on (`fast`, `arch`), with its own
-  control, which perturbs `Fast`'s state.
+  control, which perturbs `Fast_Engine`'s state.
 - `engine_lockstep <A> <B> selftest | control | random | runs | smc | <elf>`
   (`tests/engine_lockstep.lean`) runs it on any pair.
   - `control` perturbs `A`'s view in nine fields, from step 40 of the `traps` self-test on; each must
@@ -365,7 +374,7 @@ Drivers:
     program's own check must pass: an engine with a decode cache must drop what a store overwrites.
     Step by step, each step is a run of one step, so a cache inside `run` starts empty at every step;
     only whole runs reach its hits. For `block`, a run of one step has a budget of 0, so step by step
-    it is `cache`'s step; only whole runs reach its blocks.
+    it is `cached`'s step; only whole runs reach its blocks.
 - The Sail oracle's lockstep, `lift_lockstep` (`Oracle/Lockstep.lean`, lake only), compares `Arch`
   with Sail's model. It is separate code, because the Sail model is built by lake only and cannot be
   an engine of `.build-proj.sh`'s build. It prints its lines with the harness's line functions, so
@@ -385,8 +394,8 @@ Every engine, through `lift_run`, prints one line:
 - `steps`: the steps run; `minstret`: from the view at the end.
 - `time_s`: the run alone, not the loading; `mips`: `minstret` per microsecond.
 - With `stats`: each counter as `<name>=<n>`, then the first counter's share of the steps, in percent.
-  `fast`: ` fast=<n> slow=<n> fast_pct=<p>`. `arch`: ` arch=<n> arch_pct=<p>`. `gen`:
-  ` gen=<n> slow=<n> gen_pct=<p>`. `cache`: ` cache=<n> slow=<n> cache_pct=<p>`. `block`:
+  `fast`: ` fast=<n> slow=<n> fast_pct=<p>`. `arch`: ` arch=<n> arch_pct=<p>`. `generated`:
+  ` generated=<n> slow=<n> generated_pct=<p>`. `cached`: ` cached=<n> slow=<n> cached_pct=<p>`. `block`:
   ` block=<n> slow=<n> block_pct=<p>`.
 
 `lift_oracle`, the Sail model run as a test oracle (lake only), prints the same fields, with
@@ -431,7 +440,7 @@ do. No engine has them yet: both are `none`, and the field holds trivially. The 
 2. Add it to `engines`, so `selectEngine` and `lift_run engine:<name>` find it.
 3. Prove its contract, `E.SoundWith archRef Inv`, in `EngineSound.lean` or a module beside it:
    - with `ofStep`: `IsaEngine.ofStep_sound`, from a step lemma `(step s).map view = Arch.driverStep …`;
-   - with a loop of its own: the loop equals `runByStep` on its step (as `Fast.runN_eq_runByStep`),
+   - with a loop of its own: the loop equals `runByStep` on its step (as `Fast_Engine.runN_eq_runByStep`),
      then `runByStep_view`.
    Gate it with an `#audit_axioms` line in `LIFTRVSail/Audit.lean`. Extend `selectEngine_sound`.
 4. Its Sail theorem is `engine_eq_sail_on_classI E h`. Add its instance and a gate line in

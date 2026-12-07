@@ -283,7 +283,7 @@ def run (name : String) (img : HDLProof.Run.Image) (tohost : Option Nat) (fillKi
     st := s'
     let waiting ← match r with
       | .ok w => pure w
-      | .error e => return { status := "ERROR", line := s!"{name} ERROR step={i + 1} pc={Fast.hexW pc 8} insn={insn}: Sail: {e}" }
+      | .error e => return { status := "ERROR", line := s!"{name} ERROR step={i + 1} pc={Fast_Engine.hexW pc 8} insn={insn}: Sail: {e}" }
     match Arch.try_step m with
     | .unsupported h =>
       return { status := "UNSUPPORTED", line := EngineLockstep.unsupportedLine name (i + 1) pc h.toNat none }

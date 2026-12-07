@@ -1,14 +1,14 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: the pages
+# LIFT route 1, `Fast_Engine` refines `Arch`: the pages
 
-Reads and writes of `Fast`'s pages against `viewMem`, the memory `Arch` sees. `PagesOK` says
+Reads and writes of `Fast_Engine`'s pages against `viewMem`, the memory `Arch` sees. `PagesOK` says
 every page is empty or full (4096 bytes) and the page table covers the 32-bit space. A byte write
 (`wr8`) is `LIFT.Mem.write` on the view.
 -/
-import LIFTRVSail.Fast.Step
+import LIFTRVSail.Fast_Engine.Step
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast
+open LIFTRVSail Fast_Engine
 
 theorem two32_le_numBits : 2 ^ 32 ≤ 2 ^ System.Platform.numBits := by
   cases System.Platform.numBits_eq <;> simp [*]

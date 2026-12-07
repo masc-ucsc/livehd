@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: branches, JAL and JALR
+# LIFT route 1, `Fast_Engine` refines `Arch`: branches, JAL and JALR
 
 Branches (taken or not), JAL and JALR on the fast path. A jump the fast path takes cannot fault
 (`jump_ok`: its target has bit 1 clear, or C is on).
@@ -8,7 +8,7 @@ Branches (taken or not), JAL and JALR on the fast path. A jump the fast path tak
 import LIFTRVSail.Proof.Itype
 import LIFTRVSail.Proof.Imm2
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV Arch
+open LIFTRVSail Fast_Engine LIFTRV Arch
 
 /-- `execute_BTYPE`'s condition. -/
 def takenVal (op : bop) (a b : BitVec 32) : Bool :=

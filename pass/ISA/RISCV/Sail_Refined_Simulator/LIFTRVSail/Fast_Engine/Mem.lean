@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast`: memory in pages
+# LIFT route 1, `Fast_Engine`: memory in pages
 
-`Fast` keeps memory as 2^20 pages of 4 KiB, one per page of the 32-bit address space, in an
+`Fast_Engine` keeps memory as 2^20 pages of 4 KiB, one per page of the 32-bit address space, in an
 `Array ByteArray`. A page that was never written is the empty `ByteArray` and reads as zeros; the
 first write to it makes it a page of 4096 bytes. Only the 4 MiB array of page pointers exists from
 the start, so the 2 GiB of RAM in Sail's memory map cost nothing until they are used.
@@ -17,7 +17,7 @@ The proofs (`Proof/ArchFast.lean`) relate the two.
 -/
 import LIFT.Mem
 
-namespace LIFTRVSail.Fast
+namespace LIFTRVSail.Fast_Engine
 
 theorem ba_lt {a : ByteArray} {i : USize} (h : i < a.usize) : i.toNat < a.size := by
   have h1 := USize.lt_iff_toNat_lt.mp h
@@ -129,4 +129,4 @@ def writeBytesFrom (pages : Pages) (a : Nat) (bs : ByteArray) (len : Nat) : Page
       p := wr8 p (a + i).toUInt32 v
   return p
 
-end LIFTRVSail.Fast
+end LIFTRVSail.Fast_Engine

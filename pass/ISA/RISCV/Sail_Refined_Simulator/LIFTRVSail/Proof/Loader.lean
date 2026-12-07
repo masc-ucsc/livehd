@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: the loader
+# LIFT route 1, `Fast_Engine` refines `Arch`: the loader
 
-`Fast.pagesOf` (`Fast/Log.lean`) writes a program image into `Fast`'s pages, one byte at a time
+`Fast_Engine.pagesOf` (`Fast_Engine/Log.lean`) writes a program image into `Fast_Engine`'s pages, one byte at a time
 (`writeBytesFrom`, `wr8`). This module proves, for every image:
 - `pagesOf_ok`: the pages are well formed (`PagesOK`): every page is empty or 4,096 bytes long;
 - `viewMem_pagesOf`: their view is `imageMem img`, the image's memory.
@@ -10,20 +10,20 @@
 `imageMem img` is the memory a program image describes, as `Arch` sees it. At an address `k`
 below 2^32 it is the byte of the last segment that covers `k` (`imageByte?`), or 0 where no
 segment covers `k`. A segment covers `[addr, addr + memsz)`; its bytes past the file's bytes are 0
-(BSS). At and above 2^32 it is 0, as in every view of `Fast`'s pages.
+(BSS). At and above 2^32 it is 0, as in every view of `Fast_Engine`'s pages.
 
 So the start theorems need no assumption on the pages:
-- `Fast.load_inv`: `Fast`'s loaded state has `Fast`'s invariant;
-- `Fast.view_load`: its view is `Arch.init` on `imageMem img`;
-- `Fast.run_load`: `Fast.run` from the loaded state is `Arch`'s driver loop from there
+- `Fast_Engine.load_inv`: `Fast_Engine`'s loaded state has `Fast_Engine`'s invariant;
+- `Fast_Engine.view_load`: its view is `Arch.init` on `imageMem img`;
+- `Fast_Engine.run_load`: `Fast_Engine.run` from the loaded state is `Arch`'s driver loop from there
   (M2.3's `run_init` with `PagesOK` discharged).
 
 Kernel-only, gated in `LIFTRVSail/Audit.lean`.
 -/
 import LIFTRVSail.Proof.ArchFast
-import LIFTRVSail.Fast.Log
+import LIFTRVSail.Fast_Engine.Log
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast
+open LIFTRVSail Fast_Engine
 
 /-! ## The image's memory -/
 
@@ -224,21 +224,21 @@ theorem viewMem_pagesOf (img : HDLProof.Run.Image) : viewMem (pagesOf img) = ima
 
 end LIFTRVSail.Proof
 
-namespace LIFTRVSail.Fast
+namespace LIFTRVSail.Fast_Engine
 open LIFTRVSail LIFTRV Proof
 
-/-- `Fast`'s loaded state has `Fast`'s invariant, for every image. -/
+/-- `Fast_Engine`'s loaded state has `Fast_Engine`'s invariant, for every image. -/
 theorem load_inv (img : HDLProof.Run.Image) (tohost : Option Nat) : Proof.Inv (load img tohost) :=
   init_inv _ _ _ (pagesOf_ok img)
 
-/-- `Fast`'s loaded state is `Arch.init` on the image's memory. -/
+/-- `Fast_Engine`'s loaded state is `Arch.init` on the image's memory. -/
 theorem view_load (img : HDLProof.Run.Image) (tohost : Option Nat) :
     view (load img tohost) =
       (Arch.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec)) (imageMem img), 0) := by
   unfold load
   rw [view_init, viewMem_pagesOf]
 
-/-- **`Fast.run` from a loaded image is `Arch`'s driver loop from `Arch.init` on the image's
+/-- **`Fast_Engine.run` from a loaded image is `Arch`'s driver loop from `Arch.init` on the image's
 memory**: M2.3's `run_init`, with no assumption on the pages. -/
 theorem run_load (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
     (view (run (load img tohost) n).1, (run (load img tohost) n).2) =
@@ -247,4 +247,4 @@ theorem run_load (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
   unfold load
   rw [run_init _ _ _ (pagesOf_ok img), viewMem_pagesOf]
 
-end LIFTRVSail.Fast
+end LIFTRVSail.Fast_Engine

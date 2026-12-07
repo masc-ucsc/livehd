@@ -4,7 +4,7 @@
 
 The lockstep harness of route 1, written once over the engine interface (`Engine.lean`): it runs
 two engines `E₁` and `E₂` side by side on one program and compares their views (`Arch`'s state
-and the driver's tick count) after every step. `fast_lockstep` (`Fast/Lockstep.lean`,
+and the driver's tick count) after every step. `fast_lockstep` (`Fast_Engine/Lockstep.lean`,
 `tests/fast_lockstep.lean`) is this harness on (`fast`, `arch`); `engine_lockstep`
 (`tests/engine_lockstep.lean`) runs it on any pair. The Sail oracle's lockstep (`lift_lockstep`,
 `Oracle/Lockstep.lean`, lake-only) is separate code with the same output format: it prints its
@@ -17,7 +17,7 @@ or at the first difference.
 Compared after every step (and after the start), the view of `E₁` against the view of `E₂`:
 - pc and nextPC, the 32 stored registers (x0 included), the privilege;
 - every CSR, `minstret_increment`, the HTIF state, and the driver's tick count;
-- the bytes the step can write (the bytes of the instruction's store, `Fast.footprint` on `E₂`'s
+- the bytes the step can write (the bytes of the instruction's store, `Fast_Engine.footprint` on `E₂`'s
   view before the step).
 At the end, every byte of every store, and every byte of the image and of the first 64 KiB of RAM
 that `E₁` changed from the start (`E₁` is the engine under test: its memory is read at all those
@@ -43,7 +43,7 @@ Numbers are hexadecimal with `0x`: a pc, an address and a 32-bit word with 8 dig
 **The control**, for any two engines (`control`): each perturbation of `E₁`'s view, from step 40 of
 the `traps` self-test on, must be reported in its field; each broken copy of `E₁` (its counters, its
 commit lines, its run) must be reported by the comparison of whole runs. `fast_lockstep`'s control
-perturbs `Fast`'s state itself (`perturb`).
+perturbs `Fast_Engine`'s state itself (`perturb`).
 
 **Whole runs** (`runs`): the paths a driver takes, for both engines: `run`, `runStats` (the same run,
 its counters adding up to the steps) and `logRun` (the same commit log on both engines).
@@ -61,7 +61,7 @@ import LIFTRVSail.Oracle.Programs
 namespace LIFTRVSail.EngineLockstep
 
 open LIFT LIFTRV
-open LIFTRVSail.Fast (hexW footprint)
+open LIFTRVSail.Fast_Engine (hexW footprint)
 
 /-! ## The compared fields -/
 
@@ -265,7 +265,7 @@ def imageAddrs (img : HDLProof.Run.Image) : Array Nat := Id.run do
   pure (E.load img tohost)
 
 /-- The start memory, from pages of its own. -/
-@[noinline] def pagesIO (img : HDLProof.Run.Image) : IO Fast.Pages := pure (Fast.pagesOf img)
+@[noinline] def pagesIO (img : HDLProof.Run.Image) : IO Fast_Engine.Pages := pure (Fast_Engine.pagesOf img)
 
 /-- `run` on an image, with HTIF at `tohost` when given. -/
 def runImage {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (name : String) (img : HDLProof.Run.Image)
@@ -274,7 +274,7 @@ def runImage {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (n
   let s₁ ← loadIO E₁ img tohost
   let s₂ ← loadIO E₂ img tohost
   let p ← pagesIO img
-  pure (run E₁ E₂ name s₁ s₂ (Fast.viewMem p) (imageAddrs img) maxSteps perturb pv)
+  pure (run E₁ E₂ name s₁ s₂ (Fast_Engine.viewMem p) (imageAddrs img) maxSteps perturb pv)
 
 def report (o : Outcome) : IO Unit := do
   IO.println o.line
@@ -413,7 +413,7 @@ def runs {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (count
   IO.println s!"FAIL engine_lockstep_runs: {pairText E₁ E₂}: {bad} of {n} programs"
   return 1
 
-/-! ## Self-modifying programs (milestone M5b: the engine `cache`) -/
+/-! ## Self-modifying programs (milestone M5b: the engine `cached`) -/
 
 section Smc
 open LIFTRVSail.Programs LIFTRVSail.Asm

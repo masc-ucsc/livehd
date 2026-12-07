@@ -1,15 +1,15 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `gen`: its step is `Arch`'s driver step on the view (milestone G3)
+# LIFT route 1, `generated`: its step is `Arch`'s driver step on the view (milestone G3)
 
-`genStepF_spec`: one step of `gen` (`Gen/Step.lean`) satisfies M2.3's `RSpec` from every state with
-`Fast`'s invariant: its next state keeps the invariant and is `Arch.driverStep` on the view, or `Arch`
+`genStepF_spec`: one step of `generated` (`Generated_Engine/Step.lean`) satisfies M2.3's `RSpec` from every state with
+`Fast_Engine`'s invariant: its next state keeps the invariant and is `Arch.driverStep` on the view, or `Arch`
 stops and the state is unchanged. One lemma does every arm (`genK_spec`, from `genFin_spec`):
 - the fetched word decodes to the instruction `i` (`Arch.ext_decode`; the decoder's facts are M2.3's,
   `decode_spec`), and `semOf i` is the kind's term with the decoder's fields (`rfl`);
 - the generated function is the compiler's code of the term in continuation style (`gen_NAME.eq`, from
   the specializer), which is the direct code with the arm's continuations (`compileRunK_eq`);
-- when it retires: the compiler's theorem on `Fast`'s state (`compileRun_arch`) and `semOf.sound`
+- when it retires: the compiler's theorem on `Fast_Engine`'s state (`compileRun_arch`) and `semOf.sound`
   (`execute_eq_isem`) give `execute (preExec m) i = (.Retire_Success, afterExec …)`, which is what M2.3's
   `fast_retire` takes; otherwise the slow path's lemma (`slowF_spec`).
 No instruction is proved by hand: the instruction semantics come from the compiler's theorem. The
@@ -17,13 +17,13 @@ per-kind work is the decoder's facts and the fields' values (`immI_f` …), as i
 Then `genStep_view`, `genLoop_eq` (the loop on fields is `runByStep` on `genStep`) and
 `genLoopStats_loop` (the counting loop runs as the loop). Kernel-only; gated in `LIFTRVSail/Audit.lean`.
 -/
-import LIFTRVSail.Gen.Step
-import LIFTRVSail.Gen.IfaceSound
+import LIFTRVSail.Generated_Engine.Step
+import LIFTRVSail.Generated_Engine.IfaceSound
 import LIFTRVSail.Proof.ArchFast
 
-namespace LIFTRVSail.Gen
+namespace LIFTRVSail.Generated_Engine
 
-open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast LIFTRVSail.Proof LIFTRVSail.ISem LIFTRVSail.Arch
+open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Proof LIFTRVSail.ISem LIFTRVSail.Arch
 
 /-! ## The fields: the low bits of the decoder's words -/
 
@@ -127,7 +127,7 @@ theorem immU_f (w : UInt32) :
 
 /-! ## One arm -/
 
-/-- **Every arm of `gen`'s step**: the fetched word decodes to `i`, `semOf i` is the term `t` with the
+/-- **Every arm of `generated`'s step**: the fetched word decodes to `i`, `semOf i` is the term `t` with the
 fields' values through their forms (`env.absF fm`, the words keeping the forms' promises), and the arm
 runs the code of `t` (`r`) from `start m`. -/
 theorem genFin_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
@@ -146,7 +146,7 @@ theorem genFin_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : r
     rw [execute_eq_isem hsem]; exact hrun
   next => exact slowF_spec m h
 
-/-- The continuations `gen`'s arms pass at `m` (`genStepF`'s `retK done doneR slow` and `slow`). -/
+/-- The continuations `generated`'s arms pass at `m` (`genStepF`'s `retK done doneR slow` and `slow`). -/
 abbrev armK (m : M) : Outcome ExceptionType 32 → CS → R :=
   retK (fun npc x pages => fin npc x pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k)
     (fun npc x pages rd v => fin npc (rset x rd v) pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k)
@@ -156,7 +156,7 @@ abbrev armK (m : M) : Outcome ExceptionType 32 → CS → R :=
 abbrev armKf (m : M) : Unit → R :=
   fun _ => slowF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k
 
-/-- **Every arm of `gen`'s step, in continuation style**: the arm runs the code of `t` from `start m`
+/-- **Every arm of `generated`'s step, in continuation style**: the arm runs the code of `t` from `start m`
 with the continuations `armK m` and `armKf m`; by `compileRunK_eq` it is `genFin` of the direct code
 (on `retire`, whether a write is pending or not: `doneR`'s write is `CS.regs`'s). -/
 theorem genK_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
@@ -369,7 +369,7 @@ end Arms
 
 /-! ## The step -/
 
-/-- **One step of `gen`, on the state's fields, is `Arch`'s driver step on the view** (M2.3's `RSpec`). -/
+/-- **One step of `generated`, on the state's fields, is `Arch`'s driver step on the view** (M2.3's `RSpec`). -/
 theorem genStepF_spec (m : M) (h : Inv m) :
     RSpec m (genStepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
   unfold genStepF
@@ -568,7 +568,7 @@ theorem genStepF_spec (m : M) (h : Inv m) :
 
 /-! ## The step on the record, and the loops -/
 
-/-- A step of `gen` that stops leaves the state as it was (for every state). -/
+/-- A step of `generated` that stops leaves the state as it was (for every state). -/
 theorem genStepF_stop (m : M) (pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k')
     (h : genStepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k =
       .stop pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') :
@@ -591,7 +591,7 @@ theorem genStepF_stop (m : M) (pc' x' pages' minstret' mcycle' mtime' mip' minc'
          exact armK_stop h)
   · exact slowF_stop h
 
-/-- One step of `gen` is one step of `Arch`'s driver on the view, and keeps the invariant. -/
+/-- One step of `generated` is one step of `Arch`'s driver on the view, and keeps the invariant. -/
 theorem genStep_view (m : M) (h : Inv m) :
     (∀ m', genStep m = some m' → Inv m') ∧ (genStep m).map view = Arch.driverStep (view m).1 (view m).2 := by
   have hs := genStepF_spec m h
@@ -610,7 +610,7 @@ theorem genStep_view (m : M) (h : Inv m) :
     · simp at e
     · rw [hd]; rfl
 
-/-- `gen`'s loop on the state's fields is LIFT's `runByStep` on `genStep`. -/
+/-- `generated`'s loop on the state's fields is LIFT's `runByStep` on `genStep`. -/
 theorem genLoop_eq : ∀ (n : Nat) (m : M),
     genLoop m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n =
       runByStep genStep (fun m => m.k.htif.done) n m
@@ -652,4 +652,4 @@ theorem genRunStats_run (m : M) (n : Nat) :
     ((genRunStats m n).1, (genRunStats m n).2.1, (genRunStats m n).2.2.1) = genRun m n :=
   genLoopStats_loop n _ _ _ _ _ _ _ _ _ _ 0
 
-end LIFTRVSail.Gen
+end LIFTRVSail.Generated_Engine

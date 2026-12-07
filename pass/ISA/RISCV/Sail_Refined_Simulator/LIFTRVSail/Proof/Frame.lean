@@ -1,15 +1,15 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: Arch's step, framed
+# LIFT route 1, `Fast_Engine` refines `Arch`: Arch's step, framed
 
 What `Arch`'s driver step does not change, proved once for every step:
 - memory changes only at the bytes of the instruction's store (`footprint`), and only below 2^32;
 - after a step, `nextPC` equals `pc`;
 - the driver's tick count stays 0 or 1.
 
-The slow path (`Slow.lean`) needs these to convert `Arch`'s state back to `Fast`'s.
+The slow path (`Slow.lean`) needs these to convert `Arch`'s state back to `Fast_Engine`'s.
 -/
-import LIFTRVSail.Fast.Step
+import LIFTRVSail.Fast_Engine.Step
 namespace LIFTRVSail.Proof
 open LIFTRVSail Arch LIFTRV
 
@@ -202,7 +202,7 @@ theorem ext_decode_compressed_ne_unsupported (h h' : BitVec 16) :
   intro he; have := isC_ext_decode_compressed h; rw [he] at this; cases this
 
 theorem run_hart_active_mem (a : Machine) (b : Bool) (x : Nat)
-    (hx : x ∉ LIFTRVSail.Fast.footprint a ∨ 2 ^ 32 ≤ x) :
+    (hx : x ∉ LIFTRVSail.Fast_Engine.footprint a ∨ 2 ^ 32 ≤ x) :
     (run_hart_active { a with minstret_increment := b }).2.mem x = a.mem x := by
   unfold run_hart_active
   dsimp only
@@ -217,7 +217,7 @@ theorem run_hart_active_mem (a : Machine) (b : Bool) (x : Nat)
         · rfl
         · apply execute_mem
           intro imm rs2 rs1 width hi
-          unfold LIFTRVSail.Fast.footprint at hx
+          unfold LIFTRVSail.Fast_Engine.footprint at hx
           simp only [hf, hi] at hx
           rcases hx with hx | hx
           · rw [notMem_range] at hx; rcases hx with hx | hx
@@ -229,7 +229,7 @@ theorem run_hart_active_mem (a : Machine) (b : Bool) (x : Nat)
       apply execute_mem
       intro imm rs2 rs1 width hi
       rw [ext_decode_minc, expandC_ext_decode] at hi
-      unfold LIFTRVSail.Fast.footprint at hx
+      unfold LIFTRVSail.Fast_Engine.footprint at hx
       simp only [hf, hi] at hx
       rcases hx with hx | hx
       · rw [notMem_range] at hx; rcases hx with hx | hx
@@ -292,7 +292,7 @@ theorem try_step_stepped (a a' : Machine) (w : Bool) (h : try_step a = .stepped 
 /-- `driverStep`: the memory changes only at the bytes of the step's store (below 2^32); `nextPC`
 is `pc`; the count stays 0 or 1. -/
 theorem driverStep_frame (a a' : Machine) (n n' : Nat) (h : driverStep a n = some (a', n')) :
-    (∀ x, x ∉ LIFTRVSail.Fast.footprint a ∨ 2 ^ 32 ≤ x → a'.mem x = a.mem x) ∧
+    (∀ x, x ∉ LIFTRVSail.Fast_Engine.footprint a ∨ 2 ^ 32 ≤ x → a'.mem x = a.mem x) ∧
     a'.nextPC = a'.pc ∧ (n ≤ 1 → n' ≤ 1) := by
   unfold driverStep at h
   split at h

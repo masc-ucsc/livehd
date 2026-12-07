@@ -217,12 +217,12 @@ theorem engine_eq_sail_on_classIM {σ : Type} (E : LIFTRVSail.Engine σ) {Inv : 
   engine_eq_sail_on_of stepIM_sound E hE n m hm k s h hd hc
 
 /-- The instance for the engine `fast` (what `lift_run` runs by default). -/
-theorem fastEngine_eq_sail_on_classIM (n : Nat) (m : Fast.M) (hm : Proof.Inv m) (k : Nat) (s : St)
-    (h : Rel (Fast.view m).1 s) (hd : (Fast.view m).1.htif.done = false)
-    (hc : ClassIMRun n (Fast.view m)) :
-    ∃ s', loop.while_0 n ((Fast.view m).2, k) s =
-        EStateM.Result.ok ((Fast.view (fastEngine.run m n).1).2, k) s' ∧
-      Rel (Fast.view (fastEngine.run m n).1).1 s' ∧ Frame s s' ∧ (fastEngine.run m n).2 = (.fuel, 0) :=
+theorem fastEngine_eq_sail_on_classIM (n : Nat) (m : Fast_Engine.M) (hm : Proof.Inv m) (k : Nat) (s : St)
+    (h : Rel (Fast_Engine.view m).1 s) (hd : (Fast_Engine.view m).1.htif.done = false)
+    (hc : ClassIMRun n (Fast_Engine.view m)) :
+    ∃ s', loop.while_0 n ((Fast_Engine.view m).2, k) s =
+        EStateM.Result.ok ((Fast_Engine.view (fastEngine.run m n).1).2, k) s' ∧
+      Rel (Fast_Engine.view (fastEngine.run m n).1).1 s' ∧ Frame s s' ∧ (fastEngine.run m n).2 = (.fuel, 0) :=
   engine_eq_sail_on_classIM fastEngine fastEngine_sound n m hm k s h hd hc
 
 /-- The instance for the engine `arch` (`lift_run engine:arch`): its state is `Arch`'s, with no
@@ -233,17 +233,17 @@ theorem archEngine_eq_sail_on_classIM (n : Nat) (a : RefState) (k : Nat) (s : St
       Rel (archEngine.run a n).1.1 s' ∧ Frame s s' ∧ (archEngine.run a n).2 = (.fuel, 0) :=
   engine_eq_sail_on_classIM archEngine archEngine_sound n a trivial k s h hd hc
 
-/-- **`Fast` equals Sail's model on ClassI and M** (on `Fast.runN`): `engine_eq_sail_on_classIM`
-for the engine `fast`. Let `m` be a state of the simulator `Fast` (with its invariant) whose view
+/-- **`Fast_Engine` equals Sail's model on ClassI and M** (on `Fast_Engine.runN`): `engine_eq_sail_on_classIM`
+for the engine `fast`. Let `m` be a state of the simulator `Fast_Engine` (with its invariant) whose view
 `Rel` relates to Sail's state `s`, with HTIF still running. If each of `Arch`'s first `n` driver
 steps from that view is a ClassI or M step, then `n` iterations of Sail's loop from `s` end in a
-state `s'` related to the view of `n` steps of `Fast`, with the same tick count, Sail's step number
-unchanged and the frame kept; and `Fast` ran all `n` steps. -/
-theorem fast_eq_sail_on_classIM (n : Nat) (m : Fast.M) (hm : Proof.Inv m) (k : Nat) (s : St)
-    (h : Rel (Fast.view m).1 s) (hd : (Fast.view m).1.htif.done = false)
-    (hc : ClassIMRun n (Fast.view m)) :
-    ∃ s', loop.while_0 n ((Fast.view m).2, k) s = EStateM.Result.ok ((Fast.view (Fast.runN n m).1).2, k) s' ∧
-      Rel (Fast.view (Fast.runN n m).1).1 s' ∧ Frame s s' ∧ (Fast.runN n m).2 = (.fuel, 0) := by
+state `s'` related to the view of `n` steps of `Fast_Engine`, with the same tick count, Sail's step number
+unchanged and the frame kept; and `Fast_Engine` ran all `n` steps. -/
+theorem fast_eq_sail_on_classIM (n : Nat) (m : Fast_Engine.M) (hm : Proof.Inv m) (k : Nat) (s : St)
+    (h : Rel (Fast_Engine.view m).1 s) (hd : (Fast_Engine.view m).1.htif.done = false)
+    (hc : ClassIMRun n (Fast_Engine.view m)) :
+    ∃ s', loop.while_0 n ((Fast_Engine.view m).2, k) s = EStateM.Result.ok ((Fast_Engine.view (Fast_Engine.runN n m).1).2, k) s' ∧
+      Rel (Fast_Engine.view (Fast_Engine.runN n m).1).1 s' ∧ Frame s s' ∧ (Fast_Engine.runN n m).2 = (.fuel, 0) := by
   have := fastEngine_eq_sail_on_classIM n m hm k s h hd hc
   rwa [fastEngine_run] at this
 

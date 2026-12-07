@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# fast_lockstep_test.sh OUT_DIR: LIFT's simulator `Fast` against `Arch`, step by step, with no Sail.
+# fast_lockstep_test.sh OUT_DIR: LIFT's simulator `Fast_Engine` against `Arch`, step by step, with no Sail.
 #   1. build-opt.sh builds the natives lift_run and fast_lockstep (NO_DEFAULT_ROOTS=1: only their own
 #      modules) into NATROOT (default OUT_DIR/natroot); check_fresh.sh checks they are builds of the
 #      current sources;
-#   2. `fast_lockstep control`: nine perturbations of Fast's state must each be reported in their field;
+#   2. `fast_lockstep control`: nine perturbations of Fast_Engine's state must each be reported in their field;
 #   3. `fast_lockstep selftest`: the directed programs of Oracle/Programs.lean, the same at every step,
 #      verdicts as expected;
 #   4. `fast_lockstep random`: 100 random programs (seeds 1 to 100, 1000 body instructions each, at
 #      most 2000 steps each), the same at every step;
-#   5. the negative control: a mutant of Fast with the bodies of SLT and SLTU swapped
-#      (LIFTRVSail/Fast/Step.lean, and every route module that comes after it in the import closure
+#   5. the negative control: a mutant of Fast_Engine with the bodies of SLT and SLTU swapped
+#      (LIFTRVSail/Fast_Engine/Step.lean, and every route module that comes after it in the import closure
 #      of tests/fast_lockstep.lean, lean_modules.py's order, compiled into a separate olean folder),
 #      run interpreted on 3 random programs, must differ from Arch at an SLT or SLTU instruction in
 #      every program.
@@ -44,27 +44,27 @@ part control '^PASS fast_lockstep_control: ' control
 part selftest '^PASS fast_lockstep_selftest: ' selftest
 part random '^PASS fast_lockstep_random: ' random count:100 steps:2000 seed:1 body:1000
 
-# the negative control: SLT and SLTU swapped in Fast
+# the negative control: SLT and SLTU swapped in Fast_Engine
 mutant() {
   local M="$OUT/mutant" f n=0 caught=0
-  # Fast/Step and every route module after it in the harness's import closure (dependency order):
+  # Fast_Engine/Step and every route module after it in the harness's import closure (dependency order):
   # each one that imports Step, directly or not, is rebuilt on the mutant
   local mods
   mods=$(cd "$L" && python3 Futamura_Projection_Scripts/lean_modules.py "$SR/tests/fast_lockstep.lean" \
-    | sed -n '/^LIFTRVSail\/Fast\/Step$/,$p' | sed -n 's|^LIFTRVSail/||p') || return 1
-  [[ "$(head -1 <<< "$mods")" == Fast/Step ]] || { echo "Fast/Step is not in the harness's imports (update this test)"; return 1; }
+    | sed -n '/^LIFTRVSail\/Fast_Engine\/Step$/,$p' | sed -n 's|^LIFTRVSail/||p') || return 1
+  [[ "$(head -1 <<< "$mods")" == Fast_Engine/Step ]] || { echo "Fast_Engine/Step is not in the harness's imports (update this test)"; return 1; }
   rm -rf "$M"; mkdir -p "$M/src/LIFTRVSail" "$M/olean"
   for f in $mods; do mkdir -p "$(dirname "$M/src/LIFTRVSail/$f.lean")"; cp "$SR/LIFTRVSail/$f.lean" "$M/src/LIFTRVSail/$f.lean"; done
   local slt='    | .slt rd a b => r (if slt32 (rget x a) (rget x b) then 1 else 0) rd'
   local sltu='    | .sltu rd a b => r (if rget x a < rget x b then 1 else 0) rd'
-  [[ $(grep -cxF "$slt" "$M/src/LIFTRVSail/Fast/Step.lean") == 1 && \
-     $(grep -cxF "$sltu" "$M/src/LIFTRVSail/Fast/Step.lean") == 1 ]] \
-    || { echo "the SLT and SLTU lines of Fast/Step.lean are not found (update this test)"; return 1; }
+  [[ $(grep -cxF "$slt" "$M/src/LIFTRVSail/Fast_Engine/Step.lean") == 1 && \
+     $(grep -cxF "$sltu" "$M/src/LIFTRVSail/Fast_Engine/Step.lean") == 1 ]] \
+    || { echo "the SLT and SLTU lines of Fast_Engine/Step.lean are not found (update this test)"; return 1; }
   awk -v a="$slt" -v b="$sltu" '
     $0 == a { print "    | .slt rd a b => r (if rget x a < rget x b then 1 else 0) rd"; next }
     $0 == b { print "    | .sltu rd a b => r (if slt32 (rget x a) (rget x b) then 1 else 0) rd"; next }
-    { print }' "$SR/LIFTRVSail/Fast/Step.lean" > "$M/src/LIFTRVSail/Fast/Step.lean"
-  diff "$SR/LIFTRVSail/Fast/Step.lean" "$M/src/LIFTRVSail/Fast/Step.lean" > "$M/mutation.diff" \
+    { print }' "$SR/LIFTRVSail/Fast_Engine/Step.lean" > "$M/src/LIFTRVSail/Fast_Engine/Step.lean"
+  diff "$SR/LIFTRVSail/Fast_Engine/Step.lean" "$M/src/LIFTRVSail/Fast_Engine/Step.lean" > "$M/mutation.diff" \
     && { echo "the mutation changed nothing"; return 1; }
   # Lean takes a package's modules from the first search-path folder that holds the package: the
   # mutant folder gets all of LIFTRVSail (links to .olean-dev's), with the modules above rebuilt

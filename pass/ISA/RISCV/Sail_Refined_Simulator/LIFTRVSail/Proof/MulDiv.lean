@@ -1,14 +1,14 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: M and FENCE
+# LIFT route 1, `Fast_Engine` refines `Arch`: M and FENCE
 
 The M extension: `execute_MUL`, `execute_DIV` and `execute_REM`, computed on `Int` as Sail does, equal
-`Fast`'s word operations (`mulh32`, `div32`, ...), including division by zero and the signed overflow.
+`Fast_Engine`'s word operations (`mulh32`, `div32`, ...), including division by zero and the signed overflow.
 Also FENCE, whose decode facts come from its mask.
 -/
 import LIFTRVSail.Proof.Load
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV Arch
+open LIFTRVSail Fast_Engine LIFTRV Arch
 
 /-- `execute_MUL`'s value. -/
 def mulVal (op : mul_op) (a b : BitVec 32) : BitVec 32 :=

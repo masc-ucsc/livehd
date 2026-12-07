@@ -1,18 +1,18 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# fast_lockstep: LIFT's `Fast` against `Arch`, step by step (no Sail)
+# fast_lockstep: LIFT's `Fast_Engine` against `Arch`, step by step (no Sail)
 
     fast_lockstep <elf> [max:N]
     fast_lockstep selftest
     fast_lockstep control
     fast_lockstep random [count:N] [steps:N] [seed:S] [body:N]
 
-The harness is `LIFTRVSail/Fast/Lockstep.lean`; the programs are `lift_lockstep`'s
+The harness is `LIFTRVSail/Fast_Engine/Lockstep.lean`; the programs are `lift_lockstep`'s
 (`Oracle/Programs.lean`: the directed self-tests and the random programs from a seed), assembled in
 Lean at run time.
 
 Output, one line per program:
-- `<name> SAME steps=… verdict=… minstret=… fast=…`: no difference (`fast`: steps on `Fast`'s
+- `<name> SAME steps=… verdict=… minstret=… fast=…`: no difference (`fast`: steps on `Fast_Engine`'s
   fast path);
 - `<name> UNSUPPORTED step=… pc=… half=…`: both stopped at a step `Arch` does not model, every step
   before it the same (a compressed instruction before milestone M4's C slice; none since, and an
@@ -20,16 +20,16 @@ Output, one line per program:
 - `<name> DIFF step=… pc=… insn=…`, then one line per differing field (`  <field> fast=… arch=…`).
 
 Exit 0 when no program has a DIFF (and, for `selftest`, every verdict is the expected one).
-`control` checks the harness: each perturbation of `Fast`'s state must be reported in its field.
+`control` checks the harness: each perturbation of `Fast_Engine`'s state must be reported in its field.
 
 Built natively by `tests/fast_lockstep_test.sh` (build-opt.sh, `NO_DEFAULT_ROOTS=1`); it also runs
 interpreted (`lean --run`), which the SLT/SLTU mutant check uses.
 -/
 import HDLProof.Run.Image
-import LIFTRVSail.Fast.Lockstep
+import LIFTRVSail.Fast_Engine.Lockstep
 import LIFTRVSail.Oracle.Programs
 
-open LIFTRVSail.Fast LIFTRVSail.FastLockstep
+open LIFTRVSail.Fast_Engine LIFTRVSail.FastLockstep
 
 namespace FastLockstepMain
 
@@ -53,7 +53,7 @@ def selftest : IO UInt32 := do
   IO.println s!"FAIL fast_lockstep_selftest: {bad} of {n} programs"
   return 1
 
-/-- Each perturbation of `Fast`'s state, after step 40 of the `traps` self-test, must be reported
+/-- Each perturbation of `Fast_Engine`'s state, after step 40 of the `traps` self-test, must be reported
 as a difference in its field (the memory byte, which no instruction touches, only at the end). -/
 def control : IO UInt32 := do
   let img := HDLProof.Run.imageOfBin LIFTRVSail.Programs.traps 0x80000000

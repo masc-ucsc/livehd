@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `cache`: its run is `Fast`'s (milestone M5b)
+# LIFT route 1, `cached`: its run is `Fast_Engine`'s (milestone M5b)
 
 Kernel-only, gated in `LIFTRVSail/Audit.lean`.
 
@@ -8,38 +8,38 @@ Kernel-only, gated in `LIFTRVSail/Audit.lean`.
 its pc, with `misa.M` from `k`: for every 4-aligned `pc`, `cget c pc` is `.slow` (no entry) or
 `fastDecode (rd32 pages pc) (k.misa &&& 0x1000 != 0)`.
 
-**The simulation, one step against `Fast.stepF`:**
-- `stepC_sim`: under `CacheOK`, a step of `cache` is `Fast.stepF` (`RC.forget` drops the cache and
+**The simulation, one step against `Fast_Engine.stepF`:**
+- `stepC_sim`: under `CacheOK`, a step of `cached` is `Fast_Engine.stepF` (`RC.forget` drops the cache and
   puts back `k`, which a fast step does not change): a hit runs the arm of the instruction
-  `fastDecode` gives, a miss decodes it (`missC`), and the arms are `Fast`'s (`execC_forget`, against
-  `execF`, `Fast.stepF`'s own arms: `stepF_eq`, by `rfl`).
+  `fastDecode` gives, a miss decodes it (`missC`), and the arms are `Fast_Engine`'s (`execC_forget`, against
+  `execF`, `Fast_Engine.stepF`'s own arms: `stepF_eq`, by `rfl`).
 - `stepC_ok`: every fast step keeps `CacheOK` for its new pages (`RC.cok`): a miss records `fastDecode`
   of the word at the pc (`cacheOK_cset`), a store drops the entry of the word it writes and changes
   no other word (`cacheOK_store`, from `PagesOK`: `viewMem_wr8/16/32`, `rd32_view`), every other arm
   keeps the cache and the pages. A slow step drops the whole cache, and the empty cache has
   `CacheOK` (`cacheOK_empty`).
 
-**The run:** `loopC_eq`, by induction on the fuel, with `Fast`'s invariant kept by `stepF_spec`;
-then `run_eq`: **`Cache.run m n = Fast.run m n` for every state with `Proof.Inv`**, and
-`runStats_run` (the counting run is the run). So `cache` has `fast`'s contract
-(`EngineSound.lean`: `cacheEngine_sound`).
+**The run:** `loopC_eq`, by induction on the fuel, with `Fast_Engine`'s invariant kept by `stepF_spec`;
+then `run_eq`: **`Cached_Engine.run m n = Fast_Engine.run m n` for every state with `Proof.Inv`**, and
+`runStats_run` (the counting run is the run). So `cached` has `fast`'s contract
+(`EngineSound.lean`: `cachedEngine_sound`).
 
-**`done` only after slow steps:** `stepF_next_k`: a step of `Fast.stepF` that ends on the fast path
+**`done` only after slow steps:** `stepF_next_k`: a step of `Fast_Engine.stepF` that ends on the fast path
 (`.next`) leaves `k`, so HTIF's `done`, unchanged (`stepF_next_done`); the slow path is the only one
 that can change it. That is why `loopC` tests `done` only after a slow step.
 -/
-import LIFTRVSail.Cache.Step
+import LIFTRVSail.Cached_Engine.Step
 import LIFTRVSail.Proof.FastPath
 import LIFTRVSail.Proof.Bytes
 import LIFTRVSail.Proof.Store
 
-namespace LIFTRVSail.Cache
+namespace LIFTRVSail.Cached_Engine
 
-open LIFT LIFTRV LIFTRVSail.Fast LIFTRVSail.Proof
+open LIFT LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Proof
 
-/-! ## `Fast.stepF`'s arms on a decoded instruction -/
+/-! ## `Fast_Engine.stepF`'s arms on a decoded instruction -/
 
-/-- `Fast.stepF`'s arms on the decoded instruction `d` (its code after the guard, with `d` for
+/-- `Fast_Engine.stepF`'s arms on the decoded instruction `d` (its code after the guard, with `d` for
 `fastDecode (rd32 pages pc) mOn`). -/
 def execF (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
@@ -122,7 +122,7 @@ def execF (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mc
     | .fence => fin nx x pages minstret mcycle mtime mip cnt k
     | .slow => slowF pc x pages minstret mcycle mtime mip minc cnt k
 
-/-- `Fast.stepF` is its guard, then its arms on `fastDecode`'s instruction, else the slow path. -/
+/-- `Fast_Engine.stepF` is its guard, then its arms on `fastDecode`'s instruction, else the slow path. -/
 theorem stepF_eq (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) :
     stepF pc x pages minstret mcycle mtime mip minc cnt k =
@@ -156,7 +156,7 @@ theorem execF_next_k {d : DI} {pc : UInt32} {x : Array UInt32} {pages : Pages} {
   cases d <;> simp only [execF] at h <;> (repeat' split at h) <;>
     first | exact fin_next_k h | exact absurd h slowF_ne_next
 
-/-- **A step of `Fast` on the fast path leaves `k` unchanged**: `stepF` ends in `.next` only through
+/-- **A step of `Fast_Engine` on the fast path leaves `k` unchanged**: `stepF` ends in `.next` only through
 `fin`, which keeps `k`; the slow path ends in `.nextS` or `.stop`. -/
 theorem stepF_next_k {pc : UInt32} {x : Array UInt32} {pages : Pages} {minstret mcycle mtime : UInt64}
     {mip : UInt32} {minc cnt : Bool} {k : K} {pc' : UInt32} {x' : Array UInt32} {pages' : Pages}
@@ -467,9 +467,9 @@ theorem cacheOK_wr32 {c : DC} {pages : Pages} {k : K} {ea : UInt32} (v : UInt32)
     exact writeBytes_other _ _ _ _ _ (by omega)
 
 
-/-! ## One step against `Fast.stepF` -/
+/-! ## One step against `Fast_Engine.stepF` -/
 
-/-- A step's result as `Fast`'s: the cache dropped, and on a fast step `k` put back (a fast step does
+/-- A step's result as `Fast_Engine`'s: the cache dropped, and on a fast step `k` put back (a fast step does
 not change it). -/
 def RC.forget (k : K) : RC → R
   | .next pc x pages _ minstret mcycle mtime mip minc cnt => .next pc x pages minstret mcycle mtime mip minc cnt k
@@ -495,7 +495,7 @@ theorem forget_slow (k : K) (r : R) : (RC.slow r).forget k = r := rfl
 
 theorem cok_slow (k : K) (r : R) : (RC.slow r).cok k = True := rfl
 
-/-- **The arms**: `execC` on `d` is `Fast`'s arms on `d` once the cache is dropped (the arm `.slow` is
+/-- **The arms**: `execC` on `d` is `Fast_Engine`'s arms on `d` once the cache is dropped (the arm `.slow` is
 `miss`, which must be the slow path when `d` is `.slow`). -/
 theorem execC_forget (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (miss : Unit → RC)
@@ -534,7 +534,7 @@ theorem missC_cok (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC) (min
   unfold missC
   exact execC_cok _ _ _ _ _ _ _ _ _ _ _ _ _ hp (cacheOK_cset hc ha) fun _ => trivial
 
-/-- **The simulation step: under `CacheOK`, a step of `cache` is a step of `Fast`** (`stepF`), the
+/-- **The simulation step: under `CacheOK`, a step of `cached` is a step of `Fast_Engine`** (`stepF`), the
 cache dropped. A hit is `fastDecode`'s instruction by `CacheOK`; a miss decodes it. -/
 theorem stepC_sim (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) (hc : CacheOK c pages k) :
@@ -568,18 +568,18 @@ theorem stepC_ok (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC) (mins
 
 /-! ## The run -/
 
-/-- **The loop is `Fast.loop`**, from a state with `Fast`'s invariant whose cache has `CacheOK`, once
+/-- **The loop is `Fast_Engine.loop`**, from a state with `Fast_Engine`'s invariant whose cache has `CacheOK`, once
 HTIF's `done` has been tested (false). -/
 theorem loopC_eq : ∀ (n : Nat) (m : M) (c : DC), Inv m → CacheOK c m.pages m.k → m.k.htif.done = false →
     loopC m.pc m.x m.pages c m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n =
-      Fast.loop m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
+      Fast_Engine.loop m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
   | 0, _, _, _, _, _ => rfl
   | n + 1, m, c, hi, hc, hd => by
     have hsim := stepC_sim m.pc m.x m.pages c m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k hc
     have hok := stepC_ok m.pc m.x m.pages c m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k hi.pages hc
     have hspec := stepF_spec m hi
     rw [← hsim] at hspec
-    simp only [loopC, Fast.loop, hd, Bool.false_eq_true, ↓reduceIte]
+    simp only [loopC, Fast_Engine.loop, hd, Bool.false_eq_true, ↓reduceIte]
     rw [← hsim]
     generalize stepC m.pc m.x m.pages c m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k = r at hok hspec ⊢
     cases r with
@@ -591,10 +591,10 @@ theorem loopC_eq : ∀ (n : Nat) (m : M) (c : DC), Inv m → CacheOK c m.pages m
       | next pc x pages minstret mcycle mtime mip minc cnt k' =>
         have hi' : Inv ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k'⟩ := hspec.1
         cases n with
-        | zero => simp [loopC, Fast.loop]
+        | zero => simp [loopC, Fast_Engine.loop]
         | succ n' =>
           by_cases hd' : k'.htif.done = true
-          · simp [hd', Fast.loop]
+          · simp [hd', Fast_Engine.loop]
           · have hd'' : k'.htif.done = false := by simpa using hd'
             simp only [hd'', Bool.false_and, Bool.false_eq_true, ↓reduceIte]
             exact loopC_eq (n' + 1) ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k'⟩ #[] hi'
@@ -602,24 +602,24 @@ theorem loopC_eq : ∀ (n : Nat) (m : M) (c : DC), Inv m → CacheOK c m.pages m
       | nextS pc x pages minstret mcycle mtime mip minc cnt k' =>
         have hi' : Inv ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k'⟩ := hspec.1
         cases n with
-        | zero => simp [loopC, Fast.loop]
+        | zero => simp [loopC, Fast_Engine.loop]
         | succ n' =>
           by_cases hd' : k'.htif.done = true
-          · simp [hd', Fast.loop]
+          · simp [hd', Fast_Engine.loop]
           · have hd'' : k'.htif.done = false := by simpa using hd'
             simp only [hd'', Bool.false_and, Bool.false_eq_true, ↓reduceIte]
             exact loopC_eq (n' + 1) ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k'⟩ #[] hi'
               (cacheOK_empty _ _) hd''
       | stop pc x pages minstret mcycle mtime mip minc cnt k' => rfl
 
-/-- **`cache`'s run is `Fast`'s run**, from every state with `Fast`'s invariant. -/
-theorem run_eq (m : M) (h : Inv m) (n : Nat) : Cache.run m n = Fast.run m n := by
-  unfold Cache.run Fast.run
+/-- **`cached`'s run is `Fast_Engine`'s run**, from every state with `Fast_Engine`'s invariant. -/
+theorem run_eq (m : M) (h : Inv m) (n : Nat) : Cached_Engine.run m n = Fast_Engine.run m n := by
+  unfold Cached_Engine.run Fast_Engine.run
   cases n with
-  | zero => simp [loopC, Fast.loop]
+  | zero => simp [loopC, Fast_Engine.loop]
   | succ n =>
     by_cases hd : m.k.htif.done = true
-    · simp [hd, Fast.loop]
+    · simp [hd, Fast_Engine.loop]
     · have hd' : m.k.htif.done = false := by simpa using hd
       simp only [hd', Bool.false_and, Bool.false_eq_true, ↓reduceIte]
       exact loopC_eq (n + 1) m #[] h (cacheOK_empty _ _) hd'
@@ -650,12 +650,12 @@ theorem loopCStats_loopC : ∀ (n : Nat) (pc : UInt32) (x : Array UInt32) (pages
         · exact loopCStats_loopC n _ _ _ _ _ _ _ _ _ _ _ _
       | stop pc x pages minstret mcycle mtime mip minc cnt k => rfl
 
-/-- `Cache.runStats` runs as `Cache.run`. -/
+/-- `Cached_Engine.runStats` runs as `Cached_Engine.run`. -/
 theorem runStats_run (m : M) (n : Nat) :
-    ((Cache.runStats m n).1, (Cache.runStats m n).2.1, (Cache.runStats m n).2.2.1) = Cache.run m n := by
-  unfold Cache.runStats Cache.run
+    ((Cached_Engine.runStats m n).1, (Cached_Engine.runStats m n).2.1, (Cached_Engine.runStats m n).2.2.1) = Cached_Engine.run m n := by
+  unfold Cached_Engine.runStats Cached_Engine.run
   split
   · rfl
   · exact loopCStats_loopC n _ _ _ _ _ _ _ _ _ _ _ _
 
-end LIFTRVSail.Cache
+end LIFTRVSail.Cached_Engine

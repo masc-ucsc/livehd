@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: bytes of a word
+# LIFT route 1, `Fast_Engine` refines `Arch`: bytes of a word
 
 A word read from a page (`rd32`) is its four bytes of `viewMem`, highest first, as `Arch`'s
 fetch and loads assemble them.
 -/
 import LIFTRVSail.Proof.Mem
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast Arch
+open LIFTRVSail Fast_Engine Arch
 
 theorem getLsbD8_ge (b : BitVec 8) (i : Nat) (h : 8 ≤ i) : b.getLsbD i = false := BitVec.getLsbD_of_ge b i h
 

@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: registers
+# LIFT route 1, `Fast_Engine` refines `Arch`: registers
 
 `rget` reads `Arch`'s register (`rX_bits_view`), and `rset` writes it (`wX_bits_view`), under the
 invariant (entry 0 is zero; entry 32 keeps `Arch`'s stored x0).
@@ -8,7 +8,7 @@ invariant (entry 0 is zero; entry 32 keeps `Arch`'s stored x0).
 import LIFTRVSail.Proof.Slow
 import LIFTRVSail.Proof.Bits
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV
+open LIFTRVSail Fast_Engine LIFTRV
 
 theorem rget_eq (x : Array UInt32) (hx : x.size = 33) (r : UInt32) (hr : r.toNat < 32) :
     rget x r = x[r.toNat]'(by omega) := by

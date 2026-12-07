@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: instruction fields
+# LIFT route 1, `Fast_Engine` refines `Arch`: instruction fields
 
-The fields `Fast`'s decoder reads (`opOf`, `rdOf`, `f3Of`, `rs1Of`, `rs2Of`, `f7Of`) as the bit
+The fields `Fast_Engine`'s decoder reads (`opOf`, `rdOf`, `f3Of`, `rs1Of`, `rs2Of`, `f7Of`) as the bit
 ranges `Arch`'s decoder reads (`BitVec.extractLsb`).
 -/
-import LIFTRVSail.Fast.Step
+import LIFTRVSail.Fast_Engine.Step
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast
+open LIFTRVSail Fast_Engine
 
 /-- A field of a word: `(w >>> s) &&& (2^n - 1)` is the `n` bits from bit `s`. -/
 theorem field_eq (w : UInt32) (s n : Nat) (hs : s < 32) (mask : UInt32) (hm : mask.toNat = 2 ^ n - 1) :

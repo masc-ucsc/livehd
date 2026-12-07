@@ -1,19 +1,19 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1: `Fast` refines `Arch`
+# LIFT route 1: `Fast_Engine` refines `Arch`
 
 The theorems of milestone M2.3 (kernel-only, gated in `LIFTRVSail/Audit.lean`):
-- `Fast.step_view`: one step of `Fast` keeps the invariant and is `Arch`'s driver step on the view;
-- `Fast.runN_view`: `n` steps of `Fast` are `n` steps of `Arch`'s driver loop (`archRunN`);
-- `Fast.loop_eq_runN`: the simulator's loop (the state's fields as arguments) is `runN`;
-- `Fast.run_init`: `Fast.run` (what `lift_run` calls) from the start state is `Arch`'s driver loop from
+- `Fast_Engine.step_view`: one step of `Fast_Engine` keeps the invariant and is `Arch`'s driver step on the view;
+- `Fast_Engine.runN_view`: `n` steps of `Fast_Engine` are `n` steps of `Arch`'s driver loop (`archRunN`);
+- `Fast_Engine.loop_eq_runN`: the simulator's loop (the state's fields as arguments) is `runN`;
+- `Fast_Engine.run_init`: `Fast_Engine.run` (what `lift_run` calls) from the start state is `Arch`'s driver loop from
   `Arch.init`.
 -/
 import LIFTRVSail.Proof.FastPath
-namespace LIFTRVSail.Fast
+namespace LIFTRVSail.Fast_Engine
 open LIFTRVSail LIFTRV Proof
 
-/-- `Arch`'s driver loop, as `Fast.runN` runs it: at most `n` steps, stopping when HTIF is done or
+/-- `Arch`'s driver loop, as `Fast_Engine.runN` runs it: at most `n` steps, stopping when HTIF is done or
 at a step `Arch` does not model. -/
 def archRunN : Nat → Arch.Machine × Nat → (Arch.Machine × Nat) × Stop × Nat
   | 0, s => (s, .fuel, 0)
@@ -23,7 +23,7 @@ def archRunN : Nat → Arch.Machine × Nat → (Arch.Machine × Nat) × Stop × 
       | some s' => archRunN n s'
       | none => ((a, c), .unsupported, n + 1)
 
-/-- One step of `Fast` is one step of `Arch`'s driver on the view, and keeps the invariant. -/
+/-- One step of `Fast_Engine` is one step of `Arch`'s driver on the view, and keeps the invariant. -/
 theorem step_view (m : M) (h : Inv m) :
     (∀ m', step m = some m' → Inv m') ∧ (step m).map view = Arch.driverStep (view m).1 (view m).2 := by
   have hs := stepF_spec m h
@@ -42,7 +42,7 @@ theorem step_view (m : M) (h : Inv m) :
     · simp at e
     · rw [hd]; rfl
 
-/-- `n` steps of `Fast` are `n` steps of `Arch`'s driver loop on the view. -/
+/-- `n` steps of `Fast_Engine` are `n` steps of `Arch`'s driver loop on the view. -/
 theorem runN_view (n : Nat) (m : M) (h : Inv m) :
     (view (runN n m).1, (runN n m).2) = archRunN n (view m) := by
   induction n generalizing m with
@@ -127,13 +127,13 @@ theorem init_inv (entry : UInt32) (tohost : Option UInt64) (pages : Pages) (hp :
     Inv (init entry tohost pages) :=
   ⟨xOfArch_size _, xOfArch_zero _, hp, rfl⟩
 
-/-- `Fast`'s start state is `Arch.init` on the pages' memory. -/
+/-- `Fast_Engine`'s start state is `Arch.init` on the pages' memory. -/
 theorem view_init (entry : UInt32) (tohost : Option UInt64) (pages : Pages) :
     view (init entry tohost pages) = (Arch.init entry.toBitVec (tohost.map (·.toBitVec)) (viewMem pages), 0) := by
   unfold init
   exact view_ofArch _ _ _ rfl (by decide) rfl
 
-/-- The simulator's run (`Fast.run`, what `lift_run` calls) from the start state is `Arch`'s driver
+/-- The simulator's run (`Fast_Engine.run`, what `lift_run` calls) from the start state is `Arch`'s driver
 loop from `Arch.init`. -/
 theorem run_init (entry : UInt32) (tohost : Option UInt64) (pages : Pages) (hp : PagesOK pages) (n : Nat) :
     (view (run (init entry tohost pages) n).1, (run (init entry tohost pages) n).2) =
@@ -141,4 +141,4 @@ theorem run_init (entry : UInt32) (tohost : Option UInt64) (pages : Pages) (hp :
   unfold run
   rw [loop_eq_runN, runN_view n _ (init_inv entry tohost pages hp), view_init]
 
-end LIFTRVSail.Fast
+end LIFTRVSail.Fast_Engine

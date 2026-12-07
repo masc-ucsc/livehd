@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: R-type instructions
+# LIFT route 1, `Fast_Engine` refines `Arch`: R-type instructions
 
 `rtype_spec`: the step of an R-type ALU instruction on the fast path. Also the decode facts
 (`op_lit`, `f3_lit`, `f7_lit`) and `low_of_op` (an opcode ending in 11 is not compressed).
 -/
 import LIFTRVSail.Proof.FastStep
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV Arch
+open LIFTRVSail Fast_Engine LIFTRV Arch
 
 theorem op_lit (w : UInt32) (c : UInt32) (h : opOf w = c) : w.toBitVec.extractLsb 6 0 = c.toBitVec.setWidth 7 := by
   rw [op_eq, h]

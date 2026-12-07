@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: a step on the fast path
+# LIFT route 1, `Fast_Engine` refines `Arch`: a step on the fast path
 
 `fast_retire`: a step on the fast path, from what its instruction does on `Arch`: the fetch reads
 the word, it decodes to the instruction, and the instruction retires leaving `afterExec`.
@@ -8,7 +8,7 @@ the word, it decodes to the instruction, and the instruction retires leaving `af
 -/
 import LIFTRVSail.Proof.Alu
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV Arch
+open LIFTRVSail Fast_Engine LIFTRV Arch
 
 theorem pc4_toBitVec (p : UInt32) : (p + 4).toBitVec = p.toBitVec + 4#32 := by
   rw [UInt32.toBitVec_add]; rfl

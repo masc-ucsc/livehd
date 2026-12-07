@@ -51,7 +51,7 @@ the objects and the kernel profile `eval_kernels.txt` (`read_kernel_profile` in
 | `cert_run` output | The summary and `RESULT:` lines, and the `trace:<dir>` files | `cert_run` (`pass/lean/tools/sim/cert_run.lean`) | people and tests | none | [run.md](../../pass/lean/tools/formats/run.md) |
 | VCD | `lhd sim`'s layout: the clocks, the inputs, the outputs and the flops by their `sim` name, in one `top` scope, after each edge | `Vcd.create`, `Vcd.sample` (`pass/lean/tools/HDLProof/Run/Vcd.lean`), sampled by `cert_run vcd:` | waveform viewers | VCD | [vcd.md](vcd.md); the module comment of [`Vcd.lean`](../../pass/lean/tools/HDLProof/Run/Vcd.lean) |
 | LIFT run and lockstep lines | The line every ISA engine prints through `lift_run`, and the lockstep harness's lines | `lift_run` (`pass/ISA/RISCV/Sail_Refined_Simulator/sim/lift_run.lean`), the lockstep harness | people and tests | none | [isa_engine.md, section 5](../../pass/ISA/formats/isa_engine.md#5-the-output-formats) |
-| LIFT commit log | One line per retired instruction, in Spike's `--log-commits` syntax | `lift_run <elf> log:commits:<file>` (`Fast.commitLineOf`) | the route's `tests/commit_diff.py` and `tests/engine_riscv_tests.sh` | none | [commit_log.md](../../pass/ISA/RISCV/Sail_Refined_Simulator/formats/commit_log.md) |
+| LIFT commit log | One line per retired instruction, in Spike's `--log-commits` syntax | `lift_run <elf> log:commits:<file>` (`Fast_Engine.commitLineOf`) | the route's `tests/commit_diff.py` and `tests/engine_riscv_tests.sh` | none | [commit_log.md](../../pass/ISA/RISCV/Sail_Refined_Simulator/formats/commit_log.md) |
 
 Two interfaces, not files, are documented beside them: the RTL engine `Engine σ`
 ([engine.md](../../pass/lean/tools/formats/engine.md)) and LIFT's `IsaEngine`

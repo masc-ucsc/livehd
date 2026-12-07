@@ -1,14 +1,14 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: the end of a fast step
+# LIFT route 1, `Fast_Engine` refines `Arch`: the end of a fast step
 
-`fin_rspec`: the end of a step on the fast path (`Fast.fin`: `minstret`, and every second step the
+`fin_rspec`: the end of a step on the fast path (`Fast_Engine.fin`: `minstret`, and every second step the
 tick of `mcycle`, `mtime` and `mip.MTI`) is `Arch`'s `finish`. The single-bit facts it needs
 (`mcountinhibit.IR` and `.CY`, the timer bit of `mip`) are proved here.
 -/
 import LIFTRVSail.Proof.Retire
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV Arch
+open LIFTRVSail Fast_Engine LIFTRV Arch
 
 /-! ## Single bits -/
 

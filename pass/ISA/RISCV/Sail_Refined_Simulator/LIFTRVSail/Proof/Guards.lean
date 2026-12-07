@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: interrupts
+# LIFT route 1, `Fast_Engine` refines `Arch`: interrupts
 
 `noIrq_dispatch`: when `noIrq` holds, `Arch` takes no interrupt (`dispatchInterrupt` gives none).
 -/
 import LIFTRVSail.Proof.Fin
 import LIFTRVSail.Proof.Regs
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV Arch
+open LIFTRVSail Fast_Engine LIFTRV Arch
 
 theorem bit3_test (c : UInt64) : (c &&& 8 == 0) = !c.toBitVec.getLsbD 3 := by
   rw [Bool.eq_iff_iff]

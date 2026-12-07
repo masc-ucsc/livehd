@@ -1,10 +1,10 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast`: loading a program, and the commit log
+# LIFT route 1, `Fast_Engine`: loading a program, and the commit log
 
-`load` puts a program image into pages and starts `Fast` as `Arch.init` does (`Fast.init`).
+`load` puts a program image into pages and starts `Fast_Engine` as `Arch.init` does (`Fast_Engine.init`).
 
-`logRun` runs `Fast` one step at a time and writes one line per retired instruction, in the format
+`logRun` runs `Fast_Engine` one step at a time and writes one line per retired instruction, in the format
 of Spike's `--log-commits` (`formats/commit_log.md`):
 
     core   0: <priv> 0x<pc> (0x<insn>)[ x<rd> 0x<value>][ c<n>_<name> 0x<value>]...[ mem 0x<addr>[ 0x<value>]]
@@ -24,15 +24,15 @@ write their register).
 
 A step that does not retire an instruction (an interrupt, or an instruction that traps) has no
 line, as in Spike. The line is `commitLineOf` on `Arch`'s state before the step, so every engine
-(`LIFTRVSail/Engine.lean`) writes the same log; `lift_run` writes it with `IsaEngine.logRun`. The state comes from `Fast`; `Arch` only says which instruction the step ran
+(`LIFTRVSail/Engine.lean`) writes the same log; `lift_run` writes it with `IsaEngine.logRun`. The state comes from `Fast_Engine`; `Arch` only says which instruction the step ran
 and whether it retired (`Arch.run_hart_active` on the view), and gives the CSR values (Sail's
 `write_CSR` on the state before the instruction, before the step's clock tick, as Sail's trace
 prints them).
 -/
 import HDLProof.Run.Image
-import LIFTRVSail.Fast.Step
+import LIFTRVSail.Fast_Engine.Step
 
-namespace LIFTRVSail.Fast
+namespace LIFTRVSail.Fast_Engine
 
 open LIFTRV
 
@@ -129,4 +129,4 @@ partial def logRun (h : IO.FS.Handle) (m : M) (n : Nat) : IO (M × Stop × Nat) 
       left := left - 1
   return (m, .fuel, left)
 
-end LIFTRVSail.Fast
+end LIFTRVSail.Fast_Engine

@@ -1,11 +1,11 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `gen`: the compiler's target proved against `Arch` (milestone G3)
+# LIFT route 1, `generated`: the compiler's target proved against `Arch` (milestone G3)
 
-`fastIface` (`Gen/Iface.lean`) is the compiler's target on `Fast`'s state. This module proves its
-interface lemmas against `archIface` (`ISemIface.lean`), once per operation, under `Fast`'s invariant
+`fastIface` (`Generated_Engine/Iface.lean`) is the compiler's target on `Fast_Engine`'s state. This module proves its
+interface lemmas against `archIface` (`ISemIface.lean`), once per operation, under `Fast_Engine`'s invariant
 (M2.3's `Inv`, `PagesOK`), and from them, by the compiler's theorem (`LIFT.ISem.compileRun_sound`),
-the compiler's theorem for RISC-V on `Fast`'s state:
+the compiler's theorem for RISC-V on `Fast_Engine`'s state:
 - the view `cview m s` is `Arch`'s machine as an instruction of the fast path leaves it so far
   (`afterExec`, M2.3): the state before the instruction `m`, with the next pc, the registers (with the
   pending write, `CS.regs`) and the memory of `s`; at the start (`start m`) it is `preExec m`, the
@@ -21,21 +21,21 @@ the compiler's theorem for RISC-V on `Fast`'s state:
   takes for a step on the fast path.
 Kernel-only; gated in `LIFTRVSail/Audit.lean`.
 -/
-import LIFTRVSail.Gen.Iface
+import LIFTRVSail.Generated_Engine.Iface
 import LIFTRVSail.ISemIface
 import LIFTRVSail.Proof.Branch
 import LIFTRVSail.Proof.Load
 import LIFTRVSail.Proof.Store
 
-namespace LIFTRVSail.Gen
+namespace LIFTRVSail.Generated_Engine
 
-open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast LIFTRVSail.Proof LIFTRVSail.ISem LIFTRVSail.Arch
+open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Proof LIFTRVSail.ISem LIFTRVSail.Arch
 
 /-- The view of compiled code's state `s` from the state before the instruction `m`: `Arch`'s machine
 as an instruction of the fast path leaves it so far (`afterExec`). -/
 def cview (m : M) (s : CS) : Machine := afterExec (view m).1 s.npc s.regs s.pages
 
-/-- What compiled code keeps: `Fast`'s invariant on the state before the instruction, and 33
+/-- What compiled code keeps: `Fast_Engine`'s invariant on the state before the instruction, and 33
 registers (with the pending write) with entry 0 zero and well-formed pages in its own state. -/
 def COk (m : M) (s : CS) : Prop := Inv m ∧ s.regs.size = 33 ∧ s.regs[0]? = some 0 ∧ PagesOK s.pages
 
@@ -238,7 +238,7 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
       rw [BitVec.setWidth_eq]; rfl
     · simp at hf
 
-/-- **The compiler's theorem for RISC-V on `Fast`'s state.** When the code of a term `t` with the fields
+/-- **The compiler's theorem for RISC-V on `Fast_Engine`'s state.** When the code of a term `t` with the fields
 `env` (keeping their forms `fm`) returns an outcome `o` and a state `s'` from the start of an
 instruction at `m`, the term run on the fields' values (`env.absF fm`) on `Arch`'s machine `preExec m`
 (the machine `Arch`'s step runs `execute` on) gives `o` and `Arch`'s machine
@@ -254,4 +254,4 @@ theorem compileRun_arch (m : M) (h : Inv m) {fm : List FForm} {Γ : List Ty} (t 
   rw [← cview_start m, hrun]
   rfl
 
-end LIFTRVSail.Gen
+end LIFTRVSail.Generated_Engine

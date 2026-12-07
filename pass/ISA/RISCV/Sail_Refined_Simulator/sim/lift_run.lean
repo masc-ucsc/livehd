@@ -2,20 +2,23 @@
 /-
 # lift_run: LIFT's RISC-V simulator (route 1)
 
-    lift_run <elf> [engine:fast|arch|gen|cache|block] [max:N] [stats] [log:commits:<file>]
+    lift_run <elf> [engine:fast|arch|generated|cached|block] [max:N] [stats] [log:commits:<file>]
 
 Runs a RISC-V ELF on one of route 1's engines (`LIFTRVSail/Engine.lean`,
 `pass/ISA/formats/isa_engine.md`), chosen by `engine:<name>`:
-- `fast` (the default): `Fast` (`LIFTRVSail/Fast`), the simulator, proved to step as `Arch`
+- `fast` (the default): `Fast_Engine` (`LIFTRVSail/Fast_Engine`), the simulator, proved to step as `Arch`
   (`Proof/ArchFast.lean`);
 - `arch`: `Arch` itself, the reference, slow (its memory is a function of the writes);
-- `gen` (milestone G3): `Fast`'s state and decoder, with the functions generated from the `ISem` terms
-  (`Gen/Step.lean`), proved to step as `Arch` through the compiler's theorem (`EngineSound.lean`);
-- `cache` (milestone M5b): `Fast` with a decode cache, HTIF's `done` tested only after slow steps
-  (`Cache/Step.lean`), proved to run as `Fast` (`Cache/Sound.lean`, `Cache.run_eq`);
-- `block` (milestone M5c): basic blocks over `cache`'s decode cache, the guards, the interrupt test,
-  the fuel test and the counters once per run of blocks, then `cache`'s step (`Block/Step.lean`),
-  proved to run as `cache` (`Block/Sound.lean`, `Block.run_eq_cache`), so as `Fast`.
+- `generated` (milestone G3): `Fast_Engine`'s state and decoder, with the functions generated from the `ISem` terms
+  (`Generated_Engine/Step.lean`), proved to step as `Arch` through the compiler's theorem (`EngineSound.lean`);
+- `cached` (milestone M5b): `Fast_Engine` with a decode cache, HTIF's `done` tested only after slow steps
+  (`Cached_Engine/Step.lean`), proved to run as `Fast_Engine` (`Cached_Engine/Sound.lean`, `Cached_Engine.run_eq`);
+- `block` (milestone M5c): basic blocks over `cached`'s decode cache, the guards, the interrupt test,
+  the fuel test and the counters once per run of blocks, then `cached`'s step (`Block_Engine/Step.lean`),
+  proved to run as `cached` (`Block_Engine/Sound.lean`, `Block_Engine.run_eq_cache`), so as `Fast_Engine`.
+`gen` and `cache`, the names of `generated` and `cached` before they were renamed, are still taken as
+deprecated aliases (`engineAliases`, listed on the usage message's second line), to be removed with
+G4's knob engine.
 `Arch` mirrors Sail RISC-V's RV32IMC configuration (`Sail/intake/configs/rv32imc_lift.json`). Every
 engine the selector returns runs `Arch`'s driver loop (`EngineSound.lean`, `selectEngine_run`).
 
@@ -38,9 +41,9 @@ PASS, 1 otherwise, 2 on a usage or load error (an unknown engine included).
 Options:
 - `stats` adds the engine's counters, ` <name>=<n>` each, then the first one's share of the steps,
   ` <name>_pct=<p>`. `fast`: ` fast=<n> slow=<n> fast_pct=<p>`, the steps taken on the fast path and
-  on the slow path (`Arch`'s own step). `arch`: ` arch=<n> arch_pct=<p>`. `gen`:
-  ` gen=<n> slow=<n> gen_pct=<p>`. `cache`: ` cache=<n> slow=<n> cache_pct=<p>`. `block`:
-  ` block=<n> slow=<n> block_pct=<p>`, the steps on the fast path (in blocks or by `cache`'s step) and
+  on the slow path (`Arch`'s own step). `arch`: ` arch=<n> arch_pct=<p>`. `generated`:
+  ` generated=<n> slow=<n> generated_pct=<p>`. `cached`: ` cached=<n> slow=<n> cached_pct=<p>`. `block`:
+  ` block=<n> slow=<n> block_pct=<p>`, the steps on the fast path (in blocks or by `cached`'s step) and
   on the slow path.
 - `log:commits:<file>` writes the commit log, one line per retired instruction, in Spike's
   `--log-commits` format (`formats/commit_log.md`), the same text on every engine. It runs one step
@@ -54,10 +57,11 @@ import HDLProof.Run.Image
 import LIFTRVSail.Engine
 
 open LIFT LIFTRVSail
-open LIFTRVSail.Fast (hexW)
+open LIFTRVSail.Fast_Engine (hexW)
 
 def usage : String :=
-  s!"usage: lift_run <elf> [engine:{"|".intercalate (engines.map (·.engine.name))}] [max:N] [stats] [log:commits:<file>]"
+  s!"usage: lift_run <elf> [engine:{"|".intercalate (engines.map (·.engine.name))}] [max:N] [stats] [log:commits:<file>]
+  aliases (deprecated): {", ".intercalate (engineAliases.map fun (a, e) => s!"{a} = {e}")}"
 
 /-- The start state, before the timer starts. -/
 @[noinline] def loadIO {σ : Type} (E : Engine σ) (img : HDLProof.Run.Image) (tohost : Option Nat) : IO σ :=

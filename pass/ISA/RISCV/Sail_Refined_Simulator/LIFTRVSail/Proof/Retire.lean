@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: an instruction that retires
+# LIFT route 1, `Fast_Engine` refines `Arch`: an instruction that retires
 
 `driverStep_retire`: `Arch`'s driver step when no interrupt is taken, the fetch gives a 32-bit
 word, and its instruction retires, is `finish` of the machine the instruction left (`tick_pc`,
@@ -8,7 +8,7 @@ word, and its instruction retires, is `finish` of the machine the instruction le
 -/
 import LIFTRVSail.Proof.Slow
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV Arch
+open LIFTRVSail Fast_Engine LIFTRV Arch
 
 /-- The end of `Arch`'s driver step after an instruction retired with machine `a1`: `tick_pc`,
 `minstret`, and the clock every second step. -/

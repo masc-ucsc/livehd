@@ -1,16 +1,16 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: every arm of the step
+# LIFT route 1, `Fast_Engine` refines `Arch`: every arm of the step
 
-`stepF_spec`: one step of `Fast`, on the state's fields, satisfies `RSpec` for every state with the
+`stepF_spec`: one step of `Fast_Engine`, on the state's fields, satisfies `RSpec` for every state with the
 invariant. It splits on the guard of the fast path, then on the decoded instruction, and uses the
 lemma of each class; every other step is the slow path (`slowF_spec`).
 -/
 import LIFTRVSail.Proof.Store
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV Arch
+open LIFTRVSail Fast_Engine LIFTRV Arch
 
-/-- One step of `Fast`, on the state's fields, is `Arch`'s driver step on the view. -/
+/-- One step of `Fast_Engine`, on the state's fields, is `Arch`'s driver step on the view. -/
 theorem stepF_spec (m : M) (h : Inv m) :
     RSpec m (stepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
   unfold stepF

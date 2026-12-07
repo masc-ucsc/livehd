@@ -15,7 +15,7 @@ refines the same spec: the engine's event streams and the design's agree.
   model), every further cycle is a stutter.
 - `IsaEngine.SoundWith.exec_eq`: an engine with the contract has the reference's events, seen
   through its view. So the model's side is proved about the reference only, once per profile and
-  spec, and holds for every engine (`fast`, `gen`, `arch`, ...).
+  spec, and holds for every engine (`fast`, `generated`, `arch`, ...).
 - `IsaRef.exec_refines`: the model's refinement of the spec from one obligation per reference step.
 - **`fast_rtl_streams`** (`fast_rtl_streams_any` for verdicts of any route): the engine's streams
   and the design's agree on every channel, on the common prefix, at any step count and any cycle

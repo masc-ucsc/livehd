@@ -10,7 +10,7 @@ configuration of [Sail RISC-V](https://github.com/riscv/sail-riscv), translated 
   (`LIFTRVSail/SailAudit.lean`).
 
 It is a reference and a test oracle (about 58k instructions/s), not the simulator. Its state is
-hash maps in a monad. LIFT's own simulator is `Arch`/`Fast` next to it.
+hash maps in a monad. LIFT's own simulator is `Arch`/`Fast_Engine` next to it.
 
 ## Layout
 

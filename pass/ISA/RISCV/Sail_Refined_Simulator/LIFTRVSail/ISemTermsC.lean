@@ -6,7 +6,7 @@ Each of Sail's RV32 `execute_C_*` calls a base `execute_*` on transformed fields
 rsd` is `execute_ITYPE (sign_extend imm) rsd rsd ADDI`), and `Arch.execute_C_*` is written the same way.
 So the term of a compressed instruction `c` is the term of its base instruction `Arch.expandC c`, on
 the transformed fields: a row of `semOf`'s table (`ISemTerms.lean`) that already exists. The
-compressed kinds add no row and no term: `semOf` is unchanged, and so are the functions `gen` compiles
+compressed kinds add no row and no term: `semOf` is unchanged, and so are the functions `generated` compiles
 from it.
 
 - `semOf_expandC_isSome`: every compressed instruction's base instruction has a row (the 27 kinds:

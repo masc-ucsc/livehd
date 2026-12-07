@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: stores
+# LIFT route 1, `Fast_Engine` refines `Arch`: stores
 
 Stores on the fast path: a word or half-word store is byte stores in increasing address order
 (`wr32_eq`, `wr16_eq`), so `viewMem` after it is `writeBytes`, what `Arch`'s `write_ram` does.
 -/
 import LIFTRVSail.Proof.MulDiv
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV Arch
+open LIFTRVSail Fast_Engine LIFTRV Arch
 
 theorem modPage_comp (pages : Pages) (hp : PagesOK pages) (i : USize) (hi : i.toNat < pages.size)
     (f g : ByteArray → ByteArray) (hf : ∀ p, p.size = 4096 → (f p).size = 4096) :

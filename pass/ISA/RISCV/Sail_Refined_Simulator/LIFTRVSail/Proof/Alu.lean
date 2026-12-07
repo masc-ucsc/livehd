@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: R-type values
+# LIFT route 1, `Fast_Engine` refines `Arch`: R-type values
 
-`execute_RTYPE`'s value (`rtypeVal`) on words equals `Fast`'s operation: add, sub, and, or, xor,
+`execute_RTYPE`'s value (`rtypeVal`) on words equals `Fast_Engine`'s operation: add, sub, and, or, xor,
 the shifts (Sail's arithmetic shift is `sshiftRight`), and the signed and unsigned comparisons.
 -/
 import LIFTRVSail.Proof.DecSpec
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV Arch
+open LIFTRVSail Fast_Engine LIFTRV Arch
 
 /-- `execute_RTYPE`'s value. -/
 def rtypeVal (op : rop) (a b : BitVec 32) : BitVec 32 :=

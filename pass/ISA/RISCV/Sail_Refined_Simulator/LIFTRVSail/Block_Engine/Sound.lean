@@ -1,23 +1,23 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `block`: its run is `cache`'s, so `Fast`'s (milestone M5c)
+# LIFT route 1, `block`: its run is `cached`'s, so `Fast_Engine`'s (milestone M5c)
 
 Kernel-only, gated in `LIFTRVSail/Audit.lean`.
 
 **The fetch guard, hoisted to the fill: `FetchOK c k`.** Every pc with an entry in the cache passes
-`Fast`'s fetch guard `ramOK k pc 3`: `cache`'s step fills an entry only after that guard held
+`Fast_Engine`'s fetch guard `ramOK k pc 3`: `cached`'s step fills an entry only after that guard held
 (`missC`), and a store or a drop only removes entries (`stepC_fok`). The empty cache has it.
 
-**The counters at once: `adv`.** `adv k s C` is `s` updates of `Fast.fin` (`adv_succ`: one more step
+**The counters at once: `adv`.** `adv k s C` is `s` updates of `Fast_Engine.fin` (`adv_succ`: one more step
 is one more `fin`, `finC_eq`), with the clock's ticks counted by parity and `mip.MTI` set by the
 last tick (`mipT_mipT`: a later tick overrides an earlier one).
 
-**The mtime bound: `irq_adv`.** Every step `s` below `irqBudget` starts with `Fast`'s `noIrq` true:
+**The mtime bound: `irq_adv`.** Every step `s` below `irqBudget` starts with `Fast_Engine`'s `noIrq` true:
 interrupts off in Machine mode; or no enabled interrupt pending and the timer's masked (a fast step
 changes only `mip.MTI`); or, with MTIE on, `mtime` stays below `mtimecmp` (`(s + [cnt]) / 2` ticks,
 at most `mtimecmp - mtime - 1`).
 
-**One instruction in a block is `cache`'s arm** (`execI_res`): `execC d … = (execI d …).res …`.
+**One instruction in a block is `cached`'s arm** (`execI_res`): `execC d … = (execI d …).res …`.
 
 **The simulation, `execBlock = stepC^[i]`** (`execBlock_sim`): from a state whose counters are
 `adv k s C0`, a run of blocks that retires `i` instructions is `i` steps of `cache.loopC`, each a fast
@@ -25,20 +25,20 @@ step of `stepC` (a hit, with its guard true by `FetchOK` and `irq_adv`), ending 
 of blocks gives with the counters `adv k (s + i) C0`. `BlockOK` says the page array and slot the block
 reads are those of its pc, so the entry it runs is `cget c pc`.
 
-**The run:** `loopB_eq` (by strong induction on the fuel: a run of blocks, then `cache`'s step as
-`loopC` takes it), `run_eq_cache`: **`Block.run m n = Cache.run m n` for every state**, and with
-`Cache.run_eq`, **`Block.run m n = Fast.run m n` under `Proof.Inv`** (`run_eq`); `runStats_run`.
+**The run:** `loopB_eq` (by strong induction on the fuel: a run of blocks, then `cached`'s step as
+`loopC` takes it), `run_eq_cache`: **`Block_Engine.run m n = Cached_Engine.run m n` for every state**, and with
+`Cached_Engine.run_eq`, **`Block_Engine.run m n = Fast_Engine.run m n` under `Proof.Inv`** (`run_eq`); `runStats_run`.
 -/
-import LIFTRVSail.Block.Step
-import LIFTRVSail.Cache.Sound
+import LIFTRVSail.Block_Engine.Step
+import LIFTRVSail.Cached_Engine.Sound
 
-namespace LIFTRVSail.Block
+namespace LIFTRVSail.Block_Engine
 
-open LIFT LIFTRV LIFTRVSail.Fast LIFTRVSail.Cache LIFTRVSail.Proof
+open LIFT LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Cached_Engine LIFTRVSail.Proof
 
 /-! ## The fetch guard: every entry is at a pc that passes `ramOK` -/
 
-/-- **`FetchOK c k`: every entry of the cache is at a pc that passes `Fast`'s fetch guard** (in RAM,
+/-- **`FetchOK c k`: every entry of the cache is at a pc that passes `Fast_Engine`'s fetch guard** (in RAM,
 4-aligned, outside HTIF, for `k`). -/
 def FetchOK (c : DC) (k : K) : Prop :=
   ∀ a : UInt32, a.toNat % 4 = 0 → cget c a ≠ .slow → ramOK k a 3 = true
@@ -99,7 +99,7 @@ theorem missC_fok (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC) (min
   unfold missC
   exact execC_fok _ _ _ _ _ _ _ _ _ _ _ _ _ (fetchOK_cset _ hc hr) fun _ => trivial
 
-/-- **Every fast step of `cache` keeps `FetchOK`**: a miss fills its pc after the fetch guard held; a
+/-- **Every fast step of `cached` keeps `FetchOK`**: a miss fills its pc after the fetch guard held; a
 store only drops an entry. -/
 theorem stepC_fok (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) (hc : FetchOK c k) :
@@ -115,7 +115,7 @@ theorem stepC_fok (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC) (min
 
 /-! ## The counters at once -/
 
-/-- `Fast.fin`'s update of the counters (`minc` is recomputed from `k`). -/
+/-- `Fast_Engine.fin`'s update of the counters (`minc` is recomputed from `k`). -/
 def finCtr (k : K) (C : Ctr) : Ctr :=
   let minc := k.mcountinhibit &&& 4 == 0
   let minstret := if minc then C.minstret + 1 else C.minstret
@@ -125,7 +125,7 @@ def finCtr (k : K) (C : Ctr) : Ctr :=
     ⟨minstret, mcycle, mtime, mipT k C.mip mtime, minc, false⟩
   else ⟨minstret, C.mcycle, C.mtime, C.mip, minc, true⟩
 
-/-- `cache`'s end of a fast step is `finCtr` on the counters. -/
+/-- `cached`'s end of a fast step is `finCtr` on the counters. -/
 theorem finC_eq (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC) (C : Ctr) (k : K) :
     finC pc x pages c C.minstret C.mcycle C.mtime C.mip C.cnt k =
       .next pc x pages c (finCtr k C).minstret (finCtr k C).mcycle (finCtr k C).mtime (finCtr k C).mip
@@ -168,7 +168,7 @@ theorem ofNat_succ (a : UInt64) (s : Nat) : a + UInt64.ofNat (s + 1) = a + UInt6
   rw [UInt64.ofNat_add, UInt64.add_assoc]; rfl
 
 
-/-- **One more step is one more `Fast.fin`**: `adv k s C` is `s` updates of `fin` at once. -/
+/-- **One more step is one more `Fast_Engine.fin`**: `adv k s C` is `s` updates of `fin` at once. -/
 theorem adv_succ (k : K) (s : Nat) (C : Ctr) : finCtr k (adv k s C) = adv k (s + 1) C := by
   rcases C with ⟨mi, mc, mt, mp, mn, cn⟩
   have ht := ticks_succ s cn
@@ -240,7 +240,7 @@ theorem irqBudget_eq (mip : UInt32) (mtime : UInt64) (k : K) :
       else 0 := by
   cases h : k.priv <;> simp only [irqBudget, mOff, h]
 
-/-- **The mtime bound**: every step a run of blocks takes, below `irqBudget`, starts with `Fast`'s
+/-- **The mtime bound**: every step a run of blocks takes, below `irqBudget`, starts with `Fast_Engine`'s
 `noIrq` true. Interrupts off in Machine mode: `noIrq` holds whatever `mip` is. Else no enabled
 interrupt is pending, a fast step changes only `mip.MTI`, and either the timer's interrupt is masked,
 or step `s` starts after `(s + [cnt]) / 2 ≤ mtimecmp - mtime - 1` ticks, so `mip.MTI` stays clear. -/
@@ -333,9 +333,9 @@ theorem budget_le (n : Nat) (mip : UInt32) (mtime : UInt64) (k : K) : (budget n 
     have := UInt64.lt_iff_toNat_lt.mp (UInt64.not_le.mp hq)
     omega
 
-/-! ## One instruction in a block is `cache`'s arm -/
+/-! ## One instruction in a block is `cached`'s arm -/
 
-/-- The step of `cache` an instruction's result in a block stands for: `cont` is `finC (pc + 4)`,
+/-- The step of `cached` an instruction's result in a block stands for: `cont` is `finC (pc + 4)`,
 `jump t` is `finC t`, `exit` is `finC` with its state, `slow` the slow path. -/
 def BI.res (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) : BI → RC
@@ -357,8 +357,8 @@ theorem storeEnd_res (pc : UInt32) (x : Array UInt32) (pages pages' : Pages) (c 
       · contradiction
       · rfl
 
-/-- **An instruction in a block is `cache`'s arm**: for an instruction the fast path knows,
-`Cache.execC` is the step `execI`'s result stands for. -/
+/-- **An instruction in a block is `cached`'s arm**: for an instruction the fast path knows,
+`Cached_Engine.execC` is the step `execI`'s result stands for. -/
 theorem execI_res (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (miss : Unit → RC)
     (hd : d ≠ .slow) :
@@ -430,18 +430,18 @@ theorem blockOK_page {c : DC} {t : UInt32} (ht : t.toNat % 4 = 0) (hi : pageIdx 
     · omega
   · unfold pageOf
     simp only [hi, ↓reduceDIte]
-/-! ## The simulation: a run of blocks is that many steps of `cache` -/
+/-! ## The simulation: a run of blocks is that many steps of `cached` -/
 
-/-- `Cache.loopC` from the counters `C`. -/
+/-- `Cached_Engine.loopC` from the counters `C`. -/
 abbrev loopCC (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC) (C : Ctr) (k : K) (n : Nat) :
-    M × Fast.Stop × Nat :=
+    M × Fast_Engine.Stop × Nat :=
   loopC pc x pages c C.minstret C.mcycle C.mtime C.mip C.minc C.cnt k n
 
-/-- `Cache.stepC` from the counters `C`. -/
+/-- `Cached_Engine.stepC` from the counters `C`. -/
 abbrev stepCC (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC) (C : Ctr) (k : K) : RC :=
   stepC pc x pages c C.minstret C.mcycle C.mtime C.mip C.minc C.cnt k
 
-/-- A fast step of `cache` that ends in `finC` is one turn of `loopC`, the counters by `finCtr`. -/
+/-- A fast step of `cached` that ends in `finC` is one turn of `loopC`, the counters by `finCtr`. -/
 theorem loopC_fin {pc : UInt32} {x : Array UInt32} {pages : Pages} {c : DC} {C : Ctr} {k : K}
     {pc' : UInt32} {x' : Array UInt32} {pages' : Pages} {c' : DC} (n : Nat)
     (h : stepCC pc x pages c C k = finC pc' x' pages' c' C.minstret C.mcycle C.mtime C.mip C.cnt k) :
@@ -450,7 +450,7 @@ theorem loopC_fin {pc : UInt32} {x : Array UInt32} {pages : Pages} {c : DC} {C :
   rw [loopC, h, finC_eq]
 
 /-- **A hit with the guard true**: at a 4-aligned pc whose entry is `d` (a known instruction), with
-`noIrq` true, `cache`'s step is the step `execI d`'s result stands for (`FetchOK` gives `ramOK`). -/
+`noIrq` true, `cached`'s step is the step `execI d`'s result stands for (`FetchOK` gives `ramOK`). -/
 theorem stepC_hit {pc : UInt32} {x : Array UInt32} {pages : Pages} {c : DC} {C : Ctr} {k : K} {d : DI}
     (hc : FetchOK c k) (ha : pc.toNat % 4 = 0) (hd : cget c pc = d) (hs : d ≠ .slow)
     (hi : noIrq C.mip k = true) :
@@ -506,7 +506,7 @@ theorem simR_step {k : K} {C0 : Ctr} {pc : UInt32} {x : Array UInt32} {pages : P
 /-- **`execBlock = stepC^[i]`**: from a state whose counters are `adv k s C0` and whose cache has
 `FetchOK`, with the block reading its pc's entry (`BlockOK`), no interrupt takeable for the budget
 (`s + b ≤ Bud`) and enough fuel (`b ≤ N`), a run of blocks that retires `i` instructions is `i` fast
-steps of `cache`'s loop: each instruction is a hit of `stepC` whose guard holds (`irq_adv`'s premise,
+steps of `cached`'s loop: each instruction is a hit of `stepC` whose guard holds (`irq_adv`'s premise,
 `FetchOK`), its arm the block's (`execI_res`), its counters one more `fin` (`adv_succ`). -/
 theorem execBlock_sim (k : K) (C0 : Ctr) (Bud : Nat) (hB : ∀ s, s < Bud → noIrq (adv k s C0).mip k = true) :
     ∀ (nb : Nat) (b : UInt64), b.toNat = nb → ∀ (c : DC) (p : Array DI) (e : USize) (he : e ≤ p.usize)
@@ -583,7 +583,7 @@ theorem execBlock_sim (k : K) (C0 : Ctr) (Bud : Nat) (hB : ∀ s, s < Bud → no
     · simp only [hje, ↓reduceDIte]
       exact simR_stay k C0 pc x pages c b s N hc
 
-/-- A run of blocks from `pc` (its entry tested, its page looked up) simulates `cache`'s loop. -/
+/-- A run of blocks from `pc` (its entry tested, its page looked up) simulates `cached`'s loop. -/
 theorem enterBlock_sim (k : K) (C0 : Ctr) (Bud : Nat) (hB : ∀ s, s < Bud → noIrq (adv k s C0).mip k = true)
     (c : DC) (pc : UInt32) (x : Array UInt32) (pages : Pages) (b : UInt64) (N : Nat)
     (hc : FetchOK c k) (hbud : b.toNat ≤ Bud) (hN : b.toNat ≤ N) :
@@ -602,9 +602,9 @@ theorem enterBlock_sim (k : K) (C0 : Ctr) (Bud : Nat) (hB : ∀ s, s < Bud → n
 
 /-! ## The run -/
 
-/-- **The loop is `cache`'s loop**, from every state whose cache has `FetchOK`: a run of blocks is
+/-- **The loop is `cached`'s loop**, from every state whose cache has `FetchOK`: a run of blocks is
 that many steps of `loopC` (`enterBlock_sim`, with the budget below the fuel and `irqBudget`), and the
-step of `cache` after it is `loopC`'s next step. -/
+step of `cached` after it is `loopC`'s next step. -/
 theorem loopB_eq : ∀ (n : Nat) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K), FetchOK c k →
     loopB pc x pages c minstret mcycle mtime mip minc cnt k n =
@@ -653,16 +653,16 @@ theorem loopB_eq : ∀ (n : Nat) (pc : UInt32) (x : Array UInt32) (pages : Pages
           exact ih _ (by omega) _ _ _ _ _ _ _ _ _ _ _ (fetchOK_empty _)
       | stop pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k' => rfl
 
-/-- **`block`'s run is `cache`'s run**, from every state (the empty cache has `FetchOK`). -/
-theorem run_eq_cache (m : M) (n : Nat) : Block.run m n = Cache.run m n := by
-  unfold Block.run Cache.run
+/-- **`block`'s run is `cached`'s run**, from every state (the empty cache has `FetchOK`). -/
+theorem run_eq_cache (m : M) (n : Nat) : Block_Engine.run m n = Cached_Engine.run m n := by
+  unfold Block_Engine.run Cached_Engine.run
   split
   · rfl
   · exact loopB_eq n _ _ _ _ _ _ _ _ _ _ _ (fetchOK_empty _)
 
-/-- **`block`'s run is `Fast`'s run**, from every state with `Fast`'s invariant (`Cache.run_eq`). -/
-theorem run_eq (m : M) (h : Inv m) (n : Nat) : Block.run m n = Fast.run m n :=
-  (run_eq_cache m n).trans (Cache.run_eq m h n)
+/-- **`block`'s run is `Fast_Engine`'s run**, from every state with `Fast_Engine`'s invariant (`Cached_Engine.run_eq`). -/
+theorem run_eq (m : M) (h : Inv m) (n : Nat) : Block_Engine.run m n = Fast_Engine.run m n :=
+  (run_eq_cache m n).trans (Cached_Engine.run_eq m h n)
 
 /-- The counting loop runs as the loop: the same state, stop reason and steps left. -/
 theorem loopBStats_loopB : ∀ (n : Nat) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC)
@@ -702,12 +702,12 @@ theorem loopBStats_loopB : ∀ (n : Nat) (pc : UInt32) (x : Array UInt32) (pages
           exact ih _ (by omega) _ _ _ _ _ _ _ _ _ _ _ _
       | stop pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k' => rfl
 
-/-- `Block.runStats` runs as `Block.run`. -/
+/-- `Block_Engine.runStats` runs as `Block_Engine.run`. -/
 theorem runStats_run (m : M) (n : Nat) :
-    ((Block.runStats m n).1, (Block.runStats m n).2.1, (Block.runStats m n).2.2.1) = Block.run m n := by
-  unfold Block.runStats Block.run
+    ((Block_Engine.runStats m n).1, (Block_Engine.runStats m n).2.1, (Block_Engine.runStats m n).2.2.1) = Block_Engine.run m n := by
+  unfold Block_Engine.runStats Block_Engine.run
   split
   · rfl
   · exact loopBStats_loopB n _ _ _ _ _ _ _ _ _ _ _ _
 
-end LIFTRVSail.Block
+end LIFTRVSail.Block_Engine

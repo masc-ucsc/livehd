@@ -1,10 +1,10 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `gen`: the 46 RV32I and M instruction kinds as plain functions (milestone G3)
+# LIFT route 1, `generated`: the 46 RV32I and M instruction kinds as plain functions (milestone G3)
 
 `isem_gen` (`pass/ISA/Shared/LIFT/ISemGen.lean`) specializes the compiler on each kind's term
-(`ISemTerms.lean`) for `Fast`'s state (`fastIface`, `Gen/Iface.lean`) and emits, for each kind `NAME`:
-- `gen_NAME {ρ} (f0 … : UInt32) (m : Fast.M) (s : CS) (k : Outcome ExceptionType 32 → CS → ρ)
+(`ISemTerms.lean`) for `Fast_Engine`'s state (`fastIface`, `Generated_Engine/Iface.lean`) and emits, for each kind `NAME`:
+- `gen_NAME {ρ} (f0 … : UInt32) (m : Fast_Engine.M) (s : CS) (k : Outcome ExceptionType 32 → CS → ρ)
   (kf : Unit → ρ) : ρ`, `@[inline]`: straight-line code on machine words (`rget`, `rd*`, `wr*`, `UInt32`
   operations) in continuation style, taking the kind's fields in the order of the table, each a
   `UInt32` in the form `rvForm` gives its sort (an immediate as the decoder computes it: sign-extended,
@@ -16,18 +16,18 @@
 
 Nothing below is written by hand except the list of kinds. The kinds are the 46 the compiler compiles
 (RV32I's base integer instructions and M); the 16 CSR and system kinds read or write CSRs at a
-computed number and are not compiled: `gen` runs them on `Fast`'s slow path, as `fast` does.
+computed number and are not compiled: `generated` runs them on `Fast_Engine`'s slow path, as `fast` does.
 
-`gen_ADDI` is, for example (`#print LIFTRVSail.Gen.gen_ADDI`):
+`gen_ADDI` is, for example (`#print LIFTRVSail.Generated_Engine.gen_ADDI`):
 `k .retire { npc := s.npc, x := s.regs, pages := s.pages, w := true, rd := regIdx f2,
-v := rget s.regs (regIdx f1) + f0 }`; inlined in `gen`'s step from `start` (nothing pending: `s.regs`
+v := rget s.regs (regIdx f1) + f0 }`; inlined in `generated`'s step from `start` (nothing pending: `s.regs`
 is the registers), it hands `doneR` the register and the value, and `doneR` writes it.
 -/
 import LIFT.ISemGen
-import LIFTRVSail.Gen.Iface
+import LIFTRVSail.Generated_Engine.Iface
 import LIFTRVSail.ISemTerms
 
-namespace LIFTRVSail.Gen
+namespace LIFTRVSail.Generated_Engine
 
 open LIFT.ISem LIFTRVSail.ISem
 
@@ -45,4 +45,4 @@ number) is refused, not emitted. -/
 #guard_msgs in
 isem_gen fastIface forms rvForm unfolding rdMemF wrMemF LIFTRV.isemSig for sem_CSRRW
 
-end LIFTRVSail.Gen
+end LIFTRVSail.Generated_Engine

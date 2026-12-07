@@ -147,7 +147,7 @@ fm sem_NAME … k kf` (`fm`: the policy `P` on the term's fields' sorts), proved
 | item | for |
 |---|---|
 | events of a real ISA: a bus request, a commit (an `EventMap` per spec: M3b, M3c) | the traces both routes emit, compared with the RTL's |
-| memory as `ByteArray` pages, with a view to `LIFT.Mem` and its lemmas | every `Fast` simulator |
+| memory as `ByteArray` pages, with a view to `LIFT.Mem` and its lemmas | every `Fast_Engine` simulator |
 | program loading on top of `HDLProof.Run.Image` (ELF, `.bin`, `.hex`) | every driver |
 | checkpoints (`lift-ckpt v1`, behind the engine's `save?` and `restore?`) | every driver |
 | trace and commit-log formats | differential runs against Spike and Sail's C emulator |

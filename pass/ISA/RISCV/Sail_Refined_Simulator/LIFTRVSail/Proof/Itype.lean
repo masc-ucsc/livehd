@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: I-type, immediate shifts, LUI and AUIPC
+# LIFT route 1, `Fast_Engine` refines `Arch`: I-type, immediate shifts, LUI and AUIPC
 
 The step lemmas of the I-type ALU instructions, the shifts by an immediate, LUI and AUIPC.
 -/
 import LIFTRVSail.Proof.Rtype
 import LIFTRVSail.Proof.Imm
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV Arch
+open LIFTRVSail Fast_Engine LIFTRV Arch
 
 /-- `execute_ITYPE`'s value, on the sign-extended immediate. -/
 def itypeVal (op : iop) (a b : BitVec 32) : BitVec 32 :=

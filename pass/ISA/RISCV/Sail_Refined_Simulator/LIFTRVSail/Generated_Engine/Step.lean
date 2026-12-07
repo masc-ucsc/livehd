@@ -1,35 +1,35 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `gen`: the step, made of `Fast`'s decoder and the generated functions (milestone G3)
+# LIFT route 1, `generated`: the step, made of `Fast_Engine`'s decoder and the generated functions (milestone G3)
 
-The engine `gen` runs `Fast`'s state (`Fast.M`) with a step made of:
-- `Fast`'s guards (`noIrq`: no interrupt can be taken; `ramOK pc 3`: the fetch reads RAM), its fetch
+The engine `generated` runs `Fast_Engine`'s state (`Fast_Engine.M`) with a step made of:
+- `Fast_Engine`'s guards (`noIrq`: no interrupt can be taken; `ramOK pc 3`: the fetch reads RAM), its fetch
   (`rd32`) and its decoder (`fastDecode`), unchanged;
-- for each decoded kind, the function `isem_gen` generated from the kind's `ISem` term (`Gen/Funs.lean`),
+- for each decoded kind, the function `isem_gen` generated from the kind's `ISem` term (`Generated_Engine/Funs.lean`),
   on the decoder's fields, from `start m` (the next pc at pc + 4): the immediates as the decoder
   computes them (sign-extended, and LUI's and AUIPC's in place: the forms `rvForm`), the immediate shift
   amount and FENCE's fields from the word by a shift (the functions read their low bits);
 - the functions are in continuation style; each arm passes `retK done doneR slow`: when the function
-  retires, `Fast`'s end of a step (`fin`: Sail's `minstret` update and the clock) at the function's next
+  retires, `Fast_Engine`'s end of a step (`fin`: Sail's `minstret` update and the clock) at the function's next
   pc, registers and pages, through one of two join points shared by the arms: `doneR` when a register
   write is pending (the function hands it over as the register and the value, and `doneR` does the
   step's one `rset`, as `fast`'s `r` does), else `done`; on anything else (a trap, including the term's
   own misaligned-jump and alignment traps, or a load or store that is not a plain RAM access) and on
-  every word the decoder does not know, `Fast`'s slow path (`slowF`: `Arch`'s own step on the view). So
+  every word the decoder does not know, `Fast_Engine`'s slow path (`slowF`: `Arch`'s own step on the view). So
   a branch ends in `done` with the next pc, as `fast`'s step does, no state record is built, and no arm
   writes a register itself (`genFin` is the same end in direct style, the form the proofs use).
 
 Nothing here is hand-written instruction semantics: the semantics come from the terms through the
-compiler. `genLoop` and `genLoopStats` are `Fast.loop` and `Fast.loopStats` with this step. The proof
-that it is `Arch`'s driver step on the view is `Gen/Sound.lean`.
+compiler. `genLoop` and `genLoopStats` are `Fast_Engine.loop` and `Fast_Engine.loopStats` with this step. The proof
+that it is `Arch`'s driver step on the view is `Generated_Engine/Sound.lean`.
 -/
-import LIFTRVSail.Gen.Funs
+import LIFTRVSail.Generated_Engine.Funs
 
-namespace LIFTRVSail.Gen
+namespace LIFTRVSail.Generated_Engine
 
-open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast
+open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast_Engine
 
-/-- The end of a step from a generated function's result: on `retire`, `Fast`'s end of a step at the
+/-- The end of a step from a generated function's result: on `retire`, `Fast_Engine`'s end of a step at the
 function's next pc, registers (with its pending write, `CS.regs`) and pages; on anything else, the slow
 path. -/
 @[inline] def genFin (r : Option (Outcome Arch.ExceptionType 32 × CS)) (pc : UInt32) (x : Array UInt32)
@@ -63,7 +63,7 @@ local macro "arm " f:term : term =>
 -- `done`, `doneR` and `slow` are used through the `arm` macro, which the unused-variables linter does
 -- not see
 set_option linter.unusedVariables false in
-/-- One step of `gen` on the state's fields. -/
+/-- One step of `generated` on the state's fields. -/
 @[inline] def genStepF (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
   if noIrq mip k && ramOK k pc 3 then
@@ -127,7 +127,7 @@ set_option linter.unusedVariables false in
     | .slow => slowF pc x pages minstret mcycle mtime mip minc cnt k
   else slowF pc x pages minstret mcycle mtime mip minc cnt k
 
-/-- One step of `gen` on the record: `none` when `Arch` stops (a compressed instruction it does not
+/-- One step of `generated` on the record: `none` when `Arch` stops (a compressed instruction it does not
 model yet). -/
 def genStep (m : M) : Option M :=
   match genStepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k with
@@ -135,9 +135,9 @@ def genStep (m : M) : Option M :=
   | .nextS pc x pages minstret mcycle mtime mip minc cnt k => some ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩
   | .stop .. => none
 
-/-- `gen`'s run loop on the state's fields (`Fast.loop` with `genStepF`). -/
+/-- `generated`'s run loop on the state's fields (`Fast_Engine.loop` with `genStepF`). -/
 def genLoop (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32)
-    (minc cnt : Bool) (k : K) : Nat → M × Fast.Stop × Nat
+    (minc cnt : Bool) (k : K) : Nat → M × Fast_Engine.Stop × Nat
   | 0 => (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .fuel, 0)
   | n + 1 =>
     if k.htif.done then (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .done, n + 1)
@@ -148,12 +148,12 @@ def genLoop (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mt
         (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .unsupported, n + 1)
 
 /-- `genLoop` from a record. -/
-@[noinline] def genRun (m : M) (n : Nat) : M × Fast.Stop × Nat :=
+@[noinline] def genRun (m : M) (n : Nat) : M × Fast_Engine.Stop × Nat :=
   genLoop m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
 
 /-- The same loop, counting the steps of the slow path. -/
 def genLoopStats (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32)
-    (minc cnt : Bool) (k : K) (slow : Nat) : Nat → M × Fast.Stop × Nat × Nat
+    (minc cnt : Bool) (k : K) (slow : Nat) : Nat → M × Fast_Engine.Stop × Nat × Nat
   | 0 => (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .fuel, 0, slow)
   | n + 1 =>
     if k.htif.done then (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .done, n + 1, slow)
@@ -164,7 +164,7 @@ def genLoopStats (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcyc
         (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .unsupported, n + 1, slow)
 
 /-- `genLoopStats` from a record. -/
-@[noinline] def genRunStats (m : M) (n : Nat) : M × Fast.Stop × Nat × Nat :=
+@[noinline] def genRunStats (m : M) (n : Nat) : M × Fast_Engine.Stop × Nat × Nat :=
   genLoopStats m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k 0 n
 
-end LIFTRVSail.Gen
+end LIFTRVSail.Generated_Engine

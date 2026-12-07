@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: the invariant and the slow path
+# LIFT route 1, `Fast_Engine` refines `Arch`: the invariant and the slow path
 
-- `Inv`: the invariant of `Fast`'s state (33 registers with entry 0 zero, the pages in shape, the
+- `Inv`: the invariant of `Fast_Engine`'s state (33 registers with entry 0 zero, the pages in shape, the
   HTIF window's bounds those of `tohost`).
 - `RSpec`: what a step's result must satisfy: the next state keeps `Inv` and is `Arch`'s driver step
   on the view; or the state is unchanged and `Arch` stops.
@@ -14,9 +14,9 @@
 import LIFTRVSail.Proof.Frame
 import LIFTRVSail.Proof.Mem
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV
+open LIFTRVSail Fast_Engine LIFTRV
 
-/-- The invariant of `Fast`'s state: 33 registers with entry 0 zero, the pages in shape, and the
+/-- The invariant of `Fast_Engine`'s state: 33 registers with entry 0 zero, the pages in shape, and the
 HTIF window's bounds those of `tohost`. -/
 structure Inv (m : M) : Prop where
   xsize : m.x.size = 33

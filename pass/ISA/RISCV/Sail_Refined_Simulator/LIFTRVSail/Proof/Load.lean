@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: loads
+# LIFT route 1, `Fast_Engine` refines `Arch`: loads
 
 Loads on the fast path: `vmem_read` of an aligned RAM address outside the HTIF window is
 `readBytes` of the view, which equals `rd8`, `rd16` or `rd32`, sign- or zero-extended.
 -/
 import LIFTRVSail.Proof.Branch
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast LIFTRV Arch
+open LIFTRVSail Fast_Engine LIFTRV Arch
 
 theorem readBytes_one (mem : LIFT.Mem) (a : Nat) : readBytes mem 1 a = mem a := by
   apply BitVec.eq_of_toNat_eq; simp [readBytes, BitVec.toNat_append]

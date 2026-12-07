@@ -13,7 +13,7 @@ This folder holds the design and, later, the generator's scripts.
 Route 1 for RISC-V has three layers (`../RISCV/Sail_Refined_Simulator/README.md`):
 1. Sail's model, the reference;
 2. `Arch`, a plain model over `BitVec`, proved equal to Sail per instruction (M2.4);
-3. `Fast`, the simulator over machine words, proved equal to `Arch` (M2.3).
+3. `Fast_Engine`, the simulator over machine words, proved equal to `Arch` (M2.3).
 
 Each layer was written by hand, and each proof was written instruction by instruction. The plan
 (milestones G1 to G5) makes the flow a compiler, as LiveHD does for RTL: an IR, its meaning, and
@@ -195,25 +195,25 @@ no change to the run. Runs of ClassS steps go from a program image to the progra
   `StepAgree`, with no change to the run, and so is a fetch that fails (route README;
   `Bridge/ClassSI.lean`).
 
-## G3 (done): the verified compiler `ISem` → fast code, and the engine `gen`
+## G3 (done): the verified compiler `ISem` → fast code, and the engine `generated`
 
-Today `Fast`'s fast path is written by hand and proved per instruction class (M2.3:
+Today `Fast_Engine`'s fast path is written by hand and proved per instruction class (M2.3:
 `Proof/{Rtype,Itype,Branch,Load,Store,MulDiv}.lean`). With `ISem`:
 
 - **The compiler** maps each node to machine-word code: a 32-bit `add` to `UInt32` addition, `slt`
   to an `Int32` compare, `mulhss` to an `Int64` product shifted, `udiv` to `UInt32` division,
-  `urem x 4` (the alignment test) to `x &&& 3`. Registers are `Fast`'s `Array UInt32`, memory its
+  `urem x 4` (the alignment test) to `x &&& 3`. Registers are `Fast_Engine`'s `Array UInt32`, memory its
   pages. Widths other than 1, 8, 16, 32, 64 fall back to `BitVec`.
 - **Its theorem, once:** for every term `t`, fields `env` and fast state `s`,
   `view (compileRun t env s) = Stmt.run archIface t env (view s)`. The proof is an induction on
   `Expr` and `Stmt` from two lemma sets: one lemma per operator and width (`UInt32` add is `BitVec`
   add, ...; LiveHD's `Translation/OpSpec` and `FastBV` are of this kind, ISA-independent), and one
-  lemma per interface operation on `Fast`'s state (`rget` is `rX_bits` of the view, a page read is
+  lemma per interface operation on `Fast_Engine`'s state (`rget` is `rX_bits` of the view, a page read is
   `mem_read` of the view under `PagesOK`, ...), per ISA.
 - **Speed.** Interpreting a term at run time is slow. As LiveHD's TV route does with
   `reify_design`, a metaprogram specializes the compiler on each closed term and emits a plain Lean
   function per instruction kind (straight-line `UInt32` code), with the proof that it equals
-  `compileRun sem_<NAME>` by unfolding. `Fast`'s step is then the decoder followed by those
+  `compileRun sem_<NAME>` by unfolding. `Fast_Engine`'s step is then the decoder followed by those
   functions, and `Fast = Arch` follows from the compiler theorem and `semOf.sound`: M2.3's
   per-instruction modules are not needed for a new ISA.
 - **Done so far** (`../Shared/LIFT/ISemCompile.lean`): values in machine kinds (`WK.of w`: `UInt32` up
@@ -226,8 +226,8 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   and writes at a computed number, the trap return, the privilege, the CSR access check); and the
   theorem, once for every term (`compileRun_sound`): when the code returns an outcome and a state, the
   term run on the view gives the same. The shape is the code's: a load or store the target declines
-  makes the code return `none`, and the caller runs the step another way. RISC-V's target on `Fast`'s
-  state, proved against `Arch`: `../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/IfaceSound.lean`
+  makes the code return `none`, and the caller runs the step another way. RISC-V's target on `Fast_Engine`'s
+  state, proved against `Arch`: `../RISCV/Sail_Refined_Simulator/LIFTRVSail/Generated_Engine/IfaceSound.lean`
   (`fastIface_sound`, `compileRun_arch`).
 - **The specializer** (`../Shared/LIFT/ISemGen.lean`): `isem_gen F forms P unfolding <helpers> for
   <terms>` partially evaluates `compileRunK F ρ fm sem_NAME (REnv.cons f0 …) c s k kf` (`fm`: the
@@ -240,19 +240,19 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   `gen_NAME`, `@[inline]`, straight-line code, and `gen_NAME.eq`, proved by `rfl` in the kernel, so
   the specializer is not trusted. It refuses a term that does not compile and a result that still
   calls the compiler. RISC-V: the 46 RV32I and M kinds, about 1 s for all
-  (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/Funs.lean`); `gen_ADDI` is
+  (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Generated_Engine/Funs.lean`); `gen_ADDI` is
   `k .retire { npc := s.npc, x := s.regs, pages := s.pages, w := true, rd := regIdx f2, v := rget s.regs (regIdx f1) + f0 }`
   (since fix 4 the register write is handed over as the state's pending write, below).
   The functions are irreducible to the elaborator (proofs use `gen_NAME.eq`).
-- **The engine `gen`** (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/{Step,Sound}.lean`,
-  `Engine.lean`, `EngineSound.lean`): `Fast`'s guards, fetch and decoder, then the generated function of
-  the decoded kind on the decoder's fields; on `retire`, `Fast`'s end of step; on anything else (a trap,
-  a load or store that is not a plain RAM access) and on every word `Fast`'s decoder does not take,
-  `Fast`'s slow path. Each arm passes the generated function its continuations (`retK done doneR slow`:
+- **The engine `generated`** (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Generated_Engine/{Step,Sound}.lean`,
+  `Engine.lean`, `EngineSound.lean`): `Fast_Engine`'s guards, fetch and decoder, then the generated function of
+  the decoded kind on the decoder's fields; on `retire`, `Fast_Engine`'s end of step; on anything else (a trap,
+  a load or store that is not a plain RAM access) and on every word `Fast_Engine`'s decoder does not take,
+  `Fast_Engine`'s slow path. Each arm passes the generated function its continuations (`retK done doneR slow`:
   the end of a retired step at the function's next pc, registers and pages, through `doneR` when a
   register write is pending, else `done`; else the slow path), so a branch ends in the end of a step
   with the next pc, as `fast`'s does, and no state record is built.
-  `genEngine_sound`: it has the engine contract, with every arm proved by one lemma (`genK_spec`, from
+  `generatedEngine_sound`: it has the engine contract, with every arm proved by one lemma (`genK_spec`, from
   `genFin_spec`: the compiler's theorem, `semOf.sound` and M2.3's `fast_retire`) and the decoder's
   facts; no instruction is proved by hand. It is in `engines` beside `fast` and `arch`; the default
   stays `fast`. The plan's `Fast = Arch from the compiler theorem` is this engine's contract: M2.3's
@@ -260,12 +260,12 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   path and the end of step).
 - **Speed fixes.** A per-kind benchmark (10 copies of one instruction in a loop, both engines in one
   binary, ABBA order, medians of 10, pinned to one CPU; a development machine under load from other
-  builds, so indicative only) put `gen` at 0.45 of `fast` on a branch not taken, 0.63 taken, 0.75 to
+  builds, so indicative only) put `generated` at 0.45 of `fast` on a branch not taken, 0.63 taken, 0.75 to
   0.88 on the rest. The generated C showed why: every branch arm built the state record before its
   compare (the direct code returns `some (outcome, state)` from both sides of a `Stmt.ite`, and the
   record is built where they join). Fix 1, continuation style (`compileK`, `compileRunK_eq`, the arms'
   `retK`): no state record in `genStepF` (two allocations per step, the step's result, as in `fast`);
-  measured `gen`/`fast`: branch not taken 1.05, taken 0.97, jal 0.95, add 0.96, addi 1.04, lui 0.90,
+  measured `generated`/`fast`: branch not taken 1.05, taken 0.97, jal 0.95, add 0.96, addi 1.04, lui 0.90,
   auipc 0.92, loads and stores 0.98 to 1.04, mul 0.93; divu fell from 0.85 to 0.78 (the C of its arm
   has the same shape as before; not explained). Fix 3, the decoder's immediates (the fields' forms,
   `rvForm`: `sext` for the I, S, B, J immediates, `shl 12` for LUI's and AUIPC's): the inlined loop's
@@ -275,7 +275,7 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   sltu 0.96 -> 0.98, lbu 0.98 -> 1.01, sb 1.03 -> 1.06; lui unchanged at 0.91: its immediate's machine
   code was already `fast`'s (`(w >>> 12) <<< 12` folded by clang to the same `and $0xfffff000`), so
   its remaining gap is elsewhere. Fix 4, the register write in one place: every arm wrote its register
-  itself (each arm inlined `rset`, so `gen`'s loop had 43 calls of `lean_array_uset`, which clang left
+  itself (each arm inlined `rset`, so `generated`'s loop had 43 calls of `lean_array_uset`, which clang left
   out of line as cold, cost 105 against the cold-call-site threshold 45; `fast`'s has 11, none on an
   ALU arm, since its arms share one join point `r` that does the write). The compiler's target state
   now holds one pending register write (`CS.regs`: the registers with it), the target's `wrReg`
@@ -283,12 +283,12 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   the value to one join point shared by them (`doneR`, as `fast`'s `r`), the arms that write no
   register end in `done`. The compiler, the specializer and their theorems are unchanged; the target's
   lemmas (`fastIface_sound`, `compileRun_arch`) and the arm lemma (`genK_spec`) read the registers
-  with the pending write; `genEngine_sound`'s statement is unchanged. No build flag: `gen`'s loop has 9
+  with the pending write; `generatedEngine_sound`'s statement is unchanged. No build flag: `generated`'s loop has 9
   out-of-line calls of `lean_array_uset` (the stores' page writes, as in `fast`), and clang inlines
   `doneR`'s one write. Measured against master in the same session (per kind, the base and the new
-  binary in turn, on one pinned CPU): `gen`/`fast` lui 0.95 -> 0.99, divu 0.78 -> 0.99, mul 0.94 ->
+  binary in turn, on one pinned CPU): `generated`/`fast` lui 0.95 -> 0.99, divu 0.78 -> 0.99, mul 0.94 ->
   1.01, auipc 0.92 -> 0.97, add 0.97 -> 1.03, addi 1.04 -> 1.13, lw 1.03 -> 1.12, the branches and
-  stores unchanged within noise; M0's workloads, `gen`/`fast` count 1.05 -> 1.10, memcpy 1.02 -> 1.08,
+  stores unchanged within noise; M0's workloads, `generated`/`fast` count 1.05 -> 1.10, memcpy 1.02 -> 1.08,
   crc 1.04 -> 1.11, sort 1.00 -> 1.05, `fast` unchanged (its C is byte for byte master's). The
   server's timing decides.
 - **What G1 taught for G3:**
@@ -325,6 +325,6 @@ the decoder) is small and stays written by hand, mirroring Sail by name as now.
 ## When
 
 - G2 is done (above).
-- G3 starts with or right after M4 (`Fast` covers what `Arch` covers).
+- G3 starts with or right after M4 (`Fast_Engine` covers what `Arch` covers).
 - An ISA without a formal spec cannot use the generator. It gets a hand-written `Arch` as its spec,
   or route 2, which derives the model from the RTL and needs no ISA spec.

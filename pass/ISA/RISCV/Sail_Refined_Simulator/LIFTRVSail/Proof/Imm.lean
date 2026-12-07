@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast` refines `Arch`: I and U immediates
+# LIFT route 1, `Fast_Engine` refines `Arch`: I and U immediates
 
 `immI_eq` (the I-format immediate is the sign extension of bits 31..20), `immU_eq`, and the bit
 facts of the immediate shifts (bits 31..26 and bit 25 from funct7).
 -/
 import LIFTRVSail.Proof.Bits
 namespace LIFTRVSail.Proof
-open LIFTRVSail Fast
+open LIFTRVSail Fast_Engine
 
 theorem sshift_toBitVec (w : UInt32) (s : Nat) (hs : s < 32) :
     (w.toInt32 >>> (UInt32.ofNat s).toInt32).toUInt32.toBitVec = w.toBitVec.sshiftRight s := by
