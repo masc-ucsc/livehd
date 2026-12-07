@@ -35,8 +35,9 @@ At the end, every byte of the fill, of the segments and of every store is compar
 Output, one line per program, in the format of every lockstep of route 1 (`EngineLockstep.lean`,
 whose line functions it uses; `pass/ISA/formats/isa_engine.md`), with the labels `sail` and `arch`:
 - `<name> SAME steps=… verdict=PASS|FAIL(<code>)|RUNNING minstret=…`: no difference;
-- `<name> UNSUPPORTED step=… pc=… half=…`: a compressed instruction `Arch` does not model yet (C
-  comes with milestone M4); every step before it was the same;
+- `<name> UNSUPPORTED step=… pc=… half=…`: a step `Arch` does not model (a compressed instruction
+  before milestone M4's C slice; none since, and an ELF run that stops so fails); every step before it
+  was the same;
 - `<name> DIFF step=… pc=… insn=…`, then one line per differing field: `  <field> sail=… arch=…`;
 - `<name> ERROR …`: Sail's model failed (for example a read of a byte never written).
 Exit 0 when no program has DIFF or ERROR (and, for `selftest`, every verdict is the expected one).
@@ -552,7 +553,7 @@ def main (args : List String) : IO UInt32 := do
       let o ← runIO ((path.splitOn "/").getLast!) img (HDLProof.Run.elfSymbol? b "tohost")
         (getOpt os "fill" 64) (getOpt os "max" 1000000)
       report o
-      return (if o.status == "SAME" || o.status == "UNSUPPORTED" then 0 else 1)
+      return (if o.status == "SAME" then 0 else 1)
   | [] => IO.eprintln usage; return 2
 
 end LIFTRVSail.Lockstep

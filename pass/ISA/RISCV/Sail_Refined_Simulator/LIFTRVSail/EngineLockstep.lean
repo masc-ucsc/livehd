@@ -32,7 +32,8 @@ per program:
 - `<name> SAME steps=<n> verdict=<v> minstret=<n>[ <c>=<n>]`: no difference; `<c>` is `E₁`'s first
   counter (`fast=` for `fast`: the steps on its fast path);
 - `<name> UNSUPPORTED step=<n> pc=<pc> half=<h> (compressed; Arch models C at M4)[ <c>=<n>]`: both
-  stopped at a step they do not model, every step before it the same;
+  stopped at a step they do not model, every step before it the same (a compressed instruction before
+  milestone M4's C slice; unreachable since, `engine_ne_unsupported`);
 - `<name> DIFF step=<n> pc=<pc> insn=<word>`, then one line per differing field,
   `  <field> <E₁>=<value> <E₂>=<value>`, or `  mem[<addr>] <E₁>=<byte> <E₂>=<byte>`;
   `<name> DIFF step=0 (after the start)` and `<name> DIFF at the end (memory)` likewise.

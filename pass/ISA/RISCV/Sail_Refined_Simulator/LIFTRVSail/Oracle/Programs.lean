@@ -9,8 +9,8 @@ No firmware lives in this repository. Every program here is assembled in Lean, w
   writing `tohost` (exit code 0 when its own checks pass). Together they reach what riscv-tests
   rarely reach: the timer and software interrupts through the CLINT, vectored `mtvec`, User mode
   (entered by `MRET` while `mstatus.MPP` has its reset value 0b00), the counters and
-  `mcountinhibit`, `misa` writes, `tselect`, `mstatus.FS`/`SD`, the HTIF console, and the HTIF
-  window's lower edge.
+  `mcountinhibit`, `misa` writes, `tselect`, `mstatus.FS`/`SD`, the HTIF console, the HTIF
+  window's lower edge, and (`compressed`, milestone M4: C) every RV32 compressed instruction.
 - `randomProgram seed`: a prologue (trap handler, base registers, random register values), a body
   of random instructions, and an epilogue that writes `tohost`. The body mixes RV32I and M
   arithmetic, loads and stores into a RAM window, CLINT accesses, accesses to unmapped addresses,
@@ -213,11 +213,75 @@ def vectored : ByteArray := assemble 0x80000000 <|
   [lbl "vsync", W (csrr s1 0x342), W (csrr t3 0x341), W (addi t3 t3 4), W (csrw 0x341 t3), W mret] ++
   [lbl "vtimer", W (csrr s1 0x342), W (addi t4 0 (-1)), W (sw t4 a2 4), W mret] ++ passFail
 
+/-- x15 and x2 (sp), for `compressed`. -/
+def a5 : Nat := 15
+def sp : Nat := 2
+
+/-- The handler of `compressed`: s1 := mcause, s2 := mtval, mepc += 2 (every trap of the program is a
+compressed instruction). -/
+def cHandler : List Item :=
+  [lbl "chandler", W (csrr s1 0x342), W (csrr s2 0x343), W (csrr t3 0x341), W (addi t3 t3 2),
+   W (csrw 0x341 t3), W mret]
+
+/-- Compressed instructions (C, milestone M4), as two 16-bit parcels per word, the low half first (the
+encodings in the comments). Every RV32 C instruction of the configuration: the arithmetic (C.LI,
+C.ADDI, C.SLLI, C.MV, C.ADD, C.LUI with a negative immediate, C.SRLI, C.SRAI, C.ANDI, C.SUB, C.XOR, C.OR,
+C.AND, C.NOP), the stack and memory (C.ADDI16SP, C.ADDI4SPN, C.SWSP, C.LWSP, C.SW, C.LW, round trips
+through RAM), the control flow (C.J, C.BEQZ and C.BNEZ taken and not, C.JAL and C.JALR with C.JR back), a
+32-bit instruction at a 2-aligned pc, C.EBREAK (cause 3, `mtval` its pc) and a reserved encoding
+(0x0004, illegal: cause 2, `mtval` the parcel). The handler steps over the trapping parcel. -/
+def compressed : ByteArray := assemble 0x80000000 <|
+  la t0 "chandler" ++ [W (csrw 0x305 t0)] ++ li sp 0x80003000 ++
+  li gp 2 ++
+  [W 0x15754515,  -- c.li a0, 5; c.addi a0, -3
+   W 0x059245FD,  -- c.li a1, 31; c.slli a1, 4
+   W 0x962A862E,  -- c.mv a2, a1; c.add a2, a0
+   W 0x777D6685] ++  -- c.lui a3, 1; c.lui a4, -1
+  expect a0 2 ++ expect a1 496 ++ expect a2 498 ++ expect a3 0x1000 ++ expect a4 0xFFFFF000 ++
+  li gp 3 ++
+  [W 0x8371577D,  -- c.li a4, -1; c.srli a4, 28
+   W 0x878957C1,  -- c.li a5, -16; c.srai a5, 2
+   W 0x853A9BE1,  -- c.andi a5, -8; c.mv a0, a4
+   W 0x85BA8D1D,  -- c.sub a0, a5; c.mv a1, a4
+   W 0x863A8DBD,  -- c.xor a1, a5; c.mv a2, a4
+   W 0x86BA8E5D,  -- c.or a2, a5; c.mv a3, a4
+   W 0x00018EFD] ++  -- c.and a3, a5; c.nop
+  expect a4 15 ++ expect a5 (-8) ++ expect a0 23 ++ expect a1 (-9) ++ expect a2 (-1) ++ expect a3 8 ++
+  li gp 4 ++
+  [W 0x0028713D,  -- c.addi16sp sp, -32; c.addi4spn a0, sp, 8
+   W 0xC22E459D,  -- c.li a1, 7; c.swsp a1, 4(sp)
+   W 0x56ED4612,  -- c.lwsp a2, 4(sp); c.li a3, -5
+   W 0x4158C154,  -- c.sw a3, 4(a0); c.lw a4, 4(a0)
+   W 0x610547B2] ++  -- c.lwsp a5, 12(sp); c.addi16sp sp, 32
+  expect a0 0x80002FE8 ++ expect a2 7 ++ expect a4 (-5) ++ expect a5 (-5) ++ expect sp 0x80003000 ++
+  li gp 5 ++
+  [W 0x45814501,  -- c.li a0, 0; c.li a1, 0
+   W 0x4585A011,  -- c.j L1; c.li a1, 1 (skipped)
+   W 0x4589C111,  -- L1: c.beqz a0, L2 (taken); c.li a1, 2 (skipped)
+   W 0x0591E111,  -- L2: c.bnez a0, L3 (not taken); c.addi a1, 4
+   W 0xE211460D,  -- L3: c.li a2, 3; c.bnez a2, L4 (taken)
+   W 0x201945A5,  -- c.li a1, 9 (skipped); L4: c.jal F
+   W 0xA01905A1,  -- c.addi a1, 8; c.j L5
+   W 0x808205C1,  -- F: c.addi a1, 16; c.jr ra
+   W 0x00000317,  -- L5: auipc t1, 0
+   W 0x93020331,  -- c.addi t1, 12 (t1 := G); c.jalr t1
+   W 0xA0190585,  -- c.addi a1, 1; c.j L6
+   W 0x808205F9,  -- G: c.addi a1, 30; c.jr ra
+   W 0x06930001,  -- L6: c.nop; addi a3, x0, 0x123 (its low half: at a 2-aligned pc)
+   W 0x00011230] ++  -- (its high half); c.nop
+  expect a0 0 ++ expect a1 59 ++ expect a2 3 ++ expect a3 0x123 ++
+  li gp 6 ++ li s1 0 ++ [lbl "cebreak", W 0x00019002] ++  -- c.ebreak; c.nop
+  expect s1 3 ++ la a0 "cebreak" ++ [br (bne s2 a0) "fail"] ++
+  li gp 7 ++ li s1 0 ++ [W 0x00010004] ++  -- a reserved encoding (C.ADDI4SPN with a zero immediate); c.nop
+  expect s1 2 ++ expect s2 4 ++
+  [j "pass"] ++ cHandler ++ passFail
+
 /-- The self-tests: name, program (at 0x80000000, `tohost` at 0x80001000), the expected verdict. -/
 def selftests : List (String × ByteArray × String) :=
   [("add", addProgram 12, "PASS"), ("add_control", addProgram 13, "FAIL(1)"),
    ("traps", traps, "PASS"), ("timer", timer, "PASS"), ("msip", msip, "PASS"), ("user", user, "PASS"),
-   ("counters", counters, "PASS"), ("htif", htif, "PASS"), ("vectored", vectored, "PASS")]
+   ("counters", counters, "PASS"), ("htif", htif, "PASS"), ("vectored", vectored, "PASS"),
+   ("compressed", compressed, "PASS")]
 
 /-! ## Random programs -/
 

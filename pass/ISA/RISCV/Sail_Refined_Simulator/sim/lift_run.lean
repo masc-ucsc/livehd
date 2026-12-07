@@ -18,8 +18,9 @@ The start is `lift_oracle`'s: the ELF's segments in memory (every other byte rea
 its entry, HTIF at its `tohost` symbol when it has one, then Sail's reset and
 `init_boot_requirements` (x10 = 0, x11 = 4096). The loop is the oracle's driver loop: one step at a
 time (Sail's `try_step`), the clock (`tick_clock`) every second step. It stops when HTIF reports
-the end, at a compressed instruction (`Arch` models C at milestone M4), or after `max` steps
-(default 10^10).
+the end or after `max` steps (default 10^10); `UNSUPPORTED`, a step `Arch` does not model, was a
+compressed instruction before milestone M4's C slice, and no engine stops so since
+(`selectEngine_ne_unsupported`).
 
 Output, one line, the same for every engine:
 

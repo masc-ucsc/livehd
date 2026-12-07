@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# fast_diff_test.sh OUT_DIR: LIFT's commit log against Spike's and sail_riscv_sim's, on the rv32ui, rv32um
-# and rv32mi programs of oracle_riscv_tests.tsv ($RISCV_TESTS/<test>).
+# fast_diff_test.sh OUT_DIR: LIFT's commit log against Spike's and sail_riscv_sim's, on the rv32ui, rv32um,
+# rv32mi and rv32uc programs of oracle_riscv_tests.tsv ($RISCV_TESTS/<test>).
 #   - lift_run <test> log:commits:<file> (formats/commit_log.md);
 #   - $SPIKE --isa=rv32imc_zicsr_zifencei_zicntr --priv=m --pmpregions=0 --triggers=0 --log-commits
 #     <test>: the configuration's extensions, Machine mode only, no PMP entries and no debug
@@ -11,8 +11,9 @@
 #     --trace-platform <test>;
 #   - commit_diff.py compares them: equal, or each difference in one of its explained classes
 #     (Spike's boot ROM, Spike's HTIF exit loop, Spike's tcontrol CSR, Spike's tselect read-back,
-#     counter and machine information CSR values); a program
-#     LIFT stops at a compressed instruction is compared up to that instruction.
+#     counter and machine information CSR values). Every program runs to its end: LIFT runs the
+#     compressed instructions of rv32uc-p-rvc and rv32mi-p-ma_fetch (16-bit commit lines) since
+#     milestone M4's C slice, and a run that stops UNSUPPORTED fails.
 # Needs NATROOT/nat/lift_run (NATROOT default OUT_DIR/natroot; fast_lockstep_test.sh builds it).
 # Prints one line per program and pair, then `PASS fast_diff_test: ...` (exit 0) or `FAIL ...` (exit 1).
 set -uo pipefail
@@ -33,7 +34,7 @@ n=0; bad=0
 declare -A NOTES=()
 while IFS=$'\t' read -r test _; do
   [[ -z "$test" || "$test" == \#* ]] && continue
-  case "$test" in rv32ui-*|rv32um-*|rv32mi-*) ;; *) continue ;; esac
+  case "$test" in rv32ui-*|rv32um-*|rv32mi-*|rv32uc-*) ;; *) continue ;; esac
   n=$((n + 1))
   d="$OUT/logs/$test"
   line=$("$X" "$T/$test" "log:commits:$d.lift" 2>&1 | tail -1)
@@ -41,10 +42,11 @@ while IFS=$'\t' read -r test _; do
     > /dev/null 2> "$d.spike"
   timeout 600 "$SAIL_SIM" --config "$CFG" --trace-instr --trace-reg --trace-mem --trace-platform \
     --trace-output "$d.sail" "$T/$test" > "$d.sail.out" 2>&1
-  prefix=()
-  [[ "$line" == *UNSUPPORTED* ]] && prefix=(--prefix)
+  if [[ "$line" == *UNSUPPORTED* ]]; then
+    echo "FAIL fast_diff_test: lift_run $test stopped: '$line'"; bad=$((bad + 1))
+  fi
   python3 -I "$HERE/commit_diff.py" --lift "$d.lift" --spike "$d.spike" --sail "$d.sail" --name "$test" \
-    "${prefix[@]}" > "$d.diff" 2>&1 || bad=$((bad + 1))
+    > "$d.diff" 2>&1 || bad=$((bad + 1))
   cat "$d.diff"
 done < "$HERE/oracle_riscv_tests.tsv"
 summary=$(grep -hoE '\((.*)\)$' "$OUT"/logs/*.diff | tr -d '()' | tr ';,' '\n\n' | sed 's/^ *//' \

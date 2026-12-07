@@ -14,8 +14,9 @@ Lean at run time.
 Output, one line per program:
 - `<name> SAME steps=… verdict=… minstret=… fast=…`: no difference (`fast`: steps on `Fast`'s
   fast path);
-- `<name> UNSUPPORTED step=… pc=… half=…`: a compressed instruction (C comes with milestone M4),
-  every step before it the same;
+- `<name> UNSUPPORTED step=… pc=… half=…`: both stopped at a step `Arch` does not model, every step
+  before it the same (a compressed instruction before milestone M4's C slice; none since, and an
+  ELF run that stops so fails);
 - `<name> DIFF step=… pc=… insn=…`, then one line per differing field (`  <field> fast=… arch=…`).
 
 Exit 0 when no program has a DIFF (and, for `selftest`, every verdict is the expected one).
@@ -136,7 +137,7 @@ def main (args : List String) : IO UInt32 := do
         | .error e => IO.eprintln s!"{path}: {e}"; return 2
       let o ← runImage ((path.splitOn "/").getLast!) img (HDLProof.Run.elfSymbol? b "tohost") (getOpt os "max" 1000000)
       report o
-      return (if o.status == "SAME" || o.status == "UNSUPPORTED" then 0 else 1)
+      return (if o.status == "SAME" then 0 else 1)
   | [] => IO.eprintln usage; return 2
 
 end FastLockstepMain

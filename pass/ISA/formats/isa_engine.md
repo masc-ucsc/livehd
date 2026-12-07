@@ -71,7 +71,8 @@ The fields:
 - `run s n` runs at most `n` steps. It returns the state, why it stopped, and the steps left of
   the budget:
   - `done`: the program reported its end (RISC-V: HTIF);
-  - `unsupported`: a step the engine does not model (route 1: a compressed instruction, until M4);
+  - `unsupported`: a step the engine does not model (route 1: a compressed instruction before M4's C
+    slice; no step since, `selectEngine_ne_unsupported`);
     the state is the one before that step;
   - `fuel`: the budget ran out; 0 steps are left.
   One step is `run s 1`.

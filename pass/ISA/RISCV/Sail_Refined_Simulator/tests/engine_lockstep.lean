@@ -15,7 +15,8 @@ the one whose view gives each step's pc, instruction and store bytes. The progra
 
 - `selftest`, `random`, `<elf>`: one line per program, in the format of every lockstep of route 1
   (`SAME`, `UNSUPPORTED`, `DIFF` with one line per differing field;
-  `pass/ISA/formats/isa_engine.md`);
+  `pass/ISA/formats/isa_engine.md`); since milestone M4's C slice no engine stops `UNSUPPORTED`, and
+  an ELF run that does fails;
 - `control`: each perturbation of `A`'s view must be reported in its field;
 - `runs`: whole runs, by each path a driver takes (`run`, `runStats`, `logRun`): the same end on
   both engines, counters that add up to the steps, the same commit log.
@@ -72,7 +73,7 @@ def runMode {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) : L
         | .error e => IO.eprintln s!"{path}: {e}"; return 2
       let o ← runImage E₁ E₂ ((path.splitOn "/").getLast!) img (HDLProof.Run.elfSymbol? b "tohost") (getOpt os "max" 1000000)
       report o
-      return (if o.status == "SAME" || o.status == "UNSUPPORTED" then 0 else 1)
+      return (if o.status == "SAME" then 0 else 1)
   | [] => do IO.eprintln usage; return 2
 
 def main (args : List String) : IO UInt32 := do

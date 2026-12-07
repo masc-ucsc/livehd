@@ -16,7 +16,11 @@ core   0: <priv> 0x<pc> (0x<insn>)[ x<rd> 0x<value>][ c<number>_<name> 0x<value>
 
 - `core   0: ` is fixed (one hart).
 - `<priv>` is the privilege the instruction ran in: 3 for Machine, 0 for User.
-- `<pc>` has 8 hex digits. `<insn>` has 8 hex digits, or 4 for a compressed instruction.
+- `<pc>` has 8 hex digits. `<insn>` has 8 hex digits, or 4 for a compressed instruction (its 16-bit
+  parcel, as Spike prints it). A compressed instruction's items are those of the instruction it
+  executes as (its base instruction, `Arch.expandC`): C.LW and C.LWSP a load, C.SW and C.SWSP a store
+  of 4 bytes, C.JAL and C.JALR `x1`, C.MV, C.LI, C.LUI, C.ADDI and the other arithmetic their register
+  (none for x0), C.NOP, C.J, C.JR and the branches none.
 - ` x<rd> 0x<value>`: the register the instruction writes, unless it is x0, with its new value (8
   digits). The register name is padded to 3 characters (`x5  0x…`, `x11 0x…`), as Spike pads it.
 - ` c<number>_<name> 0x<value>`: a CSR the instruction writes, by its number in decimal and its name:
@@ -35,8 +39,6 @@ core   0: <priv> 0x<pc> (0x<insn>)[ x<rd> 0x<value>][ c<number>_<name> 0x<value>
 - An instruction that traps (an illegal instruction, ECALL, EBREAK, a misaligned or faulting
   access). Its trap writes `mepc`, `mcause`, `mtval` and `mstatus`; these writes are not logged, as
   in Spike.
-- A compressed instruction other than the all-zero one, which `Arch` and `Fast` do not model yet
-  (milestone M4): `lift_run` stops there.
 
 ## Example (rv32ui-p-add)
 
@@ -70,6 +72,7 @@ Known differences with Spike, each counted by `commit_diff.py` and not reported 
 | `spike_tselect` | after a write, `tselect` reads back complemented in Sail and LIFT (no such trigger), as written in Spike; `rv32mi-p-breakpoint` then takes another path on Spike, so the comparison ends at that read |
 | `counter` | counter CSRs (cycle, time, instret, and their machine and high-half forms): Spike counts cycles as instructions and runs its own timer, Sail and LIFT tick `mcycle` and `mtime` every second instruction; the values read, and the values computed from them, are not compared |
 | `id_csr` | machine information CSRs: 0 in the configuration, Spike's `marchid` is 5 |
-| `lift_stops_at_C` | LIFT stops at a compressed instruction; the others' logs are compared up to it (also with Sail) |
+| `lift_stops_at_C` | retired: before milestone M4's C slice, LIFT stopped at a compressed instruction and the others' logs were compared up to it (also with Sail); LIFT runs them since, and no run is compared that way |
 
-With Sail's C emulator, no class other than `lift_stops_at_C` applies: the logs are the same.
+With Sail's C emulator no class applies: the logs are the same (compressed instructions included,
+since M4's C slice).

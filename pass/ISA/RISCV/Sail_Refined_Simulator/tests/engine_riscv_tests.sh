@@ -2,9 +2,9 @@
 # engine_riscv_tests.sh OUT_DIR: LIFT's engine `arch` (Arch itself, run as lift_run's engine) on every
 # riscv-tests program of oracle_riscv_tests.tsv ($RISCV_TESTS/<test>, riscv-tests' build/isa).
 #   1. `lift_run <test> engine:arch stats`: the verdict, steps and minstret of oracle_riscv_tests.tsv
-#      (those of Sail's model), and the counter arch=<steps>; the programs below use compressed
-#      instructions, which Arch does not model yet (milestone M4), so each must stop UNSUPPORTED at
-#      the pc and after the steps given here;
+#      (those of Sail's model), and the counter arch=<steps>, on every test; rv32uc-p-rvc and
+#      rv32mi-p-ma_fetch run compressed instructions, which Arch runs since milestone M4's C slice
+#      (before, they stopped UNSUPPORTED there);
 #   2. `lift_run <test> engine:arch log:commits:<file>` against `engine:fast`'s: the same text;
 #   3. `engine_lockstep arch fast <test>`: arch and fast the same at every step, the harness the
 #      other way round from fast_riscv_tests.sh (arch under test);
@@ -26,14 +26,9 @@ for b in lift_run engine_lockstep; do
 done
 bash "$ROOT/pass/lean/tools/tests/check_fresh.sh" "$ROOT" "$NATROOT/nat" lift_run engine_lockstep \
   || { echo "FAIL engine_riscv_tests: the natives are not builds of the current sources"; exit 1; }
-# test, pc of the first compressed instruction, steps before it (until Arch models C)
-declare -A UNSUPPORTED_C=(
-  [rv32mi-p-ma_fetch]="0x800001b2 76"
-  [rv32uc-p-rvc]="0x80002016 78"
-)
 mkdir -p "$OUT/logs"
 : > "$OUT/runs.txt"
-n=0; bad=0; nsame=0; nunsup=0; ngsame=0; ngunsup=0
+n=0; bad=0; nsame=0; ngsame=0
 while IFS=$'\t' read -r test verdict steps minstret; do
   [[ -z "$test" || "$test" == \#* ]] && continue
   n=$((n + 1))
@@ -41,15 +36,9 @@ while IFS=$'\t' read -r test verdict steps minstret; do
   line=$("$X" "$T/$test" engine:arch stats 2>&1 | tail -1)
   echo "$line" >> "$OUT/runs.txt"
   read -r gv gs gm ga <<< "$(awk '{sub("steps=","",$3); sub("minstret=","",$4); print $2, $3, $4, $7}' <<< "$line")"
-  if [[ -n "${UNSUPPORTED_C[$test]:-}" ]]; then
-    read -r upc usteps <<< "${UNSUPPORTED_C[$test]}"
-    got="$gv $gs"; want="UNSUPPORTED(pc=$upc) $usteps"
-  else
-    usteps=$steps
-    got="$gv $gs $gm"; want="$verdict $steps $minstret"
-  fi
-  if [[ "$got" != "$want" || "$ga" != "arch=$usteps" ]]; then
-    echo "FAIL engine_riscv_tests: lift_run engine:arch $test: '$line', expected '$want' and arch=$usteps"
+  got="$gv $gs $gm"; want="$verdict $steps $minstret"
+  if [[ "$got" != "$want" || "$ga" != "arch=$steps" ]]; then
+    echo "FAIL engine_riscv_tests: lift_run engine:arch $test: '$line', expected '$want' and arch=$steps"
     bad=$((bad + 1))
   fi
   d="$OUT/logs/$test"
@@ -62,10 +51,7 @@ while IFS=$'\t' read -r test verdict steps minstret; do
   "$Y" arch fast "$T/$test" > "$OUT/$test.lockstep.txt" 2>&1
   l2=$(head -1 "$OUT/$test.lockstep.txt")
   echo "$l2" >> "$OUT/runs.txt"
-  if [[ -n "${UNSUPPORTED_C[$test]:-}" ]]; then
-    if [[ "$l2" == "$test UNSUPPORTED step=$((usteps + 1)) pc=$upc "* ]]; then nunsup=$((nunsup + 1))
-    else echo "FAIL engine_riscv_tests: engine_lockstep arch fast $test: '$l2'"; bad=$((bad + 1)); fi
-  elif [[ "$l2" == "$test SAME steps=$steps verdict=$verdict minstret=$minstret "* ]]; then
+  if [[ "$l2" == "$test SAME steps=$steps verdict=$verdict minstret=$minstret "* ]]; then
     nsame=$((nsame + 1))
   else
     echo "FAIL engine_riscv_tests: engine_lockstep arch fast $test: '$l2'"
@@ -76,7 +62,7 @@ while IFS=$'\t' read -r test verdict steps minstret; do
   lg=$("$X" "$T/$test" engine:gen stats 2>&1 | tail -1)
   echo "$lg" >> "$OUT/runs.txt"
   read -r hv hs hm <<< "$(awk '{sub("steps=","",$3); sub("minstret=","",$4); print $2, $3, $4}' <<< "$lg")"
-  if [[ -n "${UNSUPPORTED_C[$test]:-}" ]]; then gotg="$hv $hs"; else gotg="$hv $hs $hm"; fi
+  gotg="$hv $hs $hm"
   if [[ "$gotg" != "$want" ]]; then
     echo "FAIL engine_riscv_tests: lift_run engine:gen $test: '$lg', expected '$want'"
     bad=$((bad + 1))
@@ -89,10 +75,7 @@ while IFS=$'\t' read -r test verdict steps minstret; do
   "$Y" gen fast "$T/$test" > "$OUT/$test.lockstep_gen.txt" 2>&1
   l3=$(head -1 "$OUT/$test.lockstep_gen.txt")
   echo "$l3" >> "$OUT/runs.txt"
-  if [[ -n "${UNSUPPORTED_C[$test]:-}" ]]; then
-    if [[ "$l3" == "$test UNSUPPORTED step=$((usteps + 1)) pc=$upc "* ]]; then ngunsup=$((ngunsup + 1))
-    else echo "FAIL engine_riscv_tests: engine_lockstep gen fast $test: '$l3'"; bad=$((bad + 1)); fi
-  elif [[ "$l3" == "$test SAME steps=$steps verdict=$verdict minstret=$minstret "* ]]; then
+  if [[ "$l3" == "$test SAME steps=$steps verdict=$verdict minstret=$minstret "* ]]; then
     ngsame=$((ngsame + 1))
   else
     echo "FAIL engine_riscv_tests: engine_lockstep gen fast $test: '$l3'"
@@ -101,4 +84,4 @@ while IFS=$'\t' read -r test verdict steps minstret; do
   fi
 done < "$HERE/oracle_riscv_tests.tsv"
 [[ $n -gt 0 && $bad -eq 0 ]] || { [[ $n -gt 0 ]] || echo "FAIL engine_riscv_tests: no test listed"; exit 1; }
-echo "PASS engine_riscv_tests: $n tests: lift_run engine:arch gives the table's verdict, steps and minstret on $nsame and stops UNSUPPORTED at the first compressed instruction on $nunsup; its commit logs equal engine:fast's; arch and fast the same at every step on all; gen: the same verdicts, steps and minstret, commit logs equal to engine:fast's, and gen and fast the same at every step ($ngsame same, $ngunsup UNSUPPORTED)"
+echo "PASS engine_riscv_tests: $n tests: lift_run engine:arch gives the table's verdict, steps and minstret on all (rv32uc-p-rvc and rv32mi-p-ma_fetch run compressed instructions); its commit logs equal engine:fast's; arch and fast the same at every step to the end on $nsame; gen: the same verdicts, steps and minstret, commit logs equal to engine:fast's, and gen and fast the same at every step to the end on $ngsame"

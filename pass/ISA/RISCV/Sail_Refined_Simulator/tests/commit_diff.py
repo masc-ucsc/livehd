@@ -32,8 +32,12 @@ compared position by position, after these normalizations, each a known and expl
   in Sail and LIFT, the debug spec's answer for "no such trigger"; Spike, even with --triggers=0,
   gives the value written. A program that probes for triggers this way (rv32mi-p-breakpoint) then
   takes another path on Spike, so the comparison with Spike ends at that read.
-- lift_stops_at_C (with --prefix): LIFT stopped at a compressed instruction (Arch and Fast model C
-  at milestone M4), so its log is compared with the first commits of the others only.
+- lift_stops_at_C (with --prefix): LIFT stopped early, so its log is compared with the first commits
+  of the others only. Retired: before milestone M4's C slice LIFT stopped at a compressed
+  instruction; it runs them since, and fast_diff_test.sh no longer passes --prefix.
+
+A compressed instruction's line has its 16-bit word; its source registers (for the counter taint
+below) are read from the compressed encoding.
 
 Every other difference is reported. Prints one line per difference (at most 20 per pair), then
 `SAME <name> lift~spike (...)` or `DIFF <name> lift~spike (...)`, and the same for lift~sail. Exit 0
@@ -131,8 +135,36 @@ def parse_sail(path):
     return out
 
 
+def sources_c(h):
+    """The source registers a compressed instruction (RV32 C) reads (for the counter taint)."""
+    op, f3 = h & 3, (h >> 13) & 7
+    rd, rs2 = (h >> 7) & 31, (h >> 2) & 31
+    rc1, rc2 = 8 + ((h >> 7) & 7), 8 + ((h >> 2) & 7)
+    if op == 0:
+        return {2} if f3 == 0 else {rc1} if f3 == 2 else {rc1, rc2} if f3 == 6 else set()
+    if op == 1:
+        if f3 == 0:
+            return {rd}
+        if f3 == 3 and rd == 2:
+            return {2}
+        if f3 == 4:
+            return {rc1, rc2} if (h >> 10) & 3 == 3 else {rc1}
+        return {rc1} if f3 in (6, 7) else set()
+    if op == 2:
+        if f3 == 0:
+            return {rd}
+        if f3 == 2:
+            return {2}
+        if f3 == 4:
+            return {rd} if rs2 == 0 else {rs2} if (h >> 12) & 1 == 0 else {rd, rs2}
+        return {2, rs2} if f3 == 6 else set()
+    return set()
+
+
 def sources(insn):
     """The source registers an instruction word reads (for the counter taint)."""
+    if insn < 0x10000 and insn & 3 != 3:
+        return sources_c(insn)
     op = insn & 0x7F
     rs1 = (insn >> 15) & 31
     rs2 = (insn >> 20) & 31
