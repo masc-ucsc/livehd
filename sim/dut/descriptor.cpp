@@ -130,6 +130,24 @@ Dut_field read_field(const Json& j, size_t words, size_t gate_bits) {
     if (f.entries > (available * 64) / layout.stride_bits()) {
       invalid("fields memory footprint");
     }
+    // The layout the file records (decode checked its layout_version) must be the one this reader
+    // places entries by: a file that disagrees is refused, never read by the rule alone.
+    const auto recorded = [&](const char* key, uint64_t want, bool is_flag = false) {
+      const auto& v = member(j, key, true);
+      if (is_flag ? !v.IsBool() : !v.IsUint64()) {
+        invalid(key);
+      }
+      const uint64_t got = is_flag ? uint64_t{v.GetBool()} : v.GetUint64();
+      if (got != want) {
+        const auto show = [&](uint64_t x) { return is_flag ? std::string(x != 0 ? "true" : "false") : std::to_string(x); };
+        throw std::invalid_argument(
+            std::format("memory '{}': '{}' is {}, but layout_version {} gives {}", f.name, key, show(got), native_layout_version, show(want)));
+      }
+    };
+    recorded("storage_bits", layout.storage_bits);
+    recorded("packed", layout.packed, true);
+    recorded("stride_bits", layout.stride_bits());
+    recorded("state_words", layout.words());
   } else if (value_words > available) {
     invalid("fields scalar footprint");
   }
@@ -175,8 +193,24 @@ Dut_field read_field(const Json& j, size_t words, size_t gate_bits) {
 Dut decode(const Json& j, std::string_view stem) {
   Dut u;
   u.stem = text(j, "stem", true);
-  if (u.stem != stem || text(j, "kind", true) != "sim_dut" || number(j, "schema_version", true) != 1) {
+  if (u.stem != stem || text(j, "kind", true) != "sim_dut") {
     invalid("descriptor identity");
+  }
+  const auto schema = number(j, "schema_version", true);
+  if (schema == 1) {
+    // Schema 1 records no state layout. Every schema 1 file was laid out by layout_version 1, but
+    // a reader takes a memory's layout from the file and does not re-derive it: refused.
+    throw std::invalid_argument(
+        "schema_version 1 records no state layout (no 'layout_version'; no 'storage_bits', 'packed', 'stride_bits' or "
+        "'state_words' on a memory): prepare the simulation again with this lhd");
+  }
+  if (schema != dut_schema_version) {
+    throw std::invalid_argument(std::format("schema_version {} is not one this reader knows ({})", schema, dut_schema_version));
+  }
+  const auto layout = number(j, "layout_version", true);
+  if (layout != native_layout_version) {
+    throw std::invalid_argument(
+        std::format("layout_version {} is not a state layout this reader knows (it reads {})", layout, native_layout_version));
   }
   u.module = text(j, "module", true);
   u.words = number(j, "words", true);
@@ -260,6 +294,17 @@ void emit_field(Writer& w, const Dut_field& f) {
   w.Bool(f.sign);
   w.Key("entries");
   w.Uint64(f.entries);
+  if (f.kind == Dut_field::memory) {  // where each entry lies, by the rule the kernels use
+    const Native_array_layout layout(f.bits, f.entries);
+    w.Key("storage_bits");
+    w.Uint(layout.storage_bits);
+    w.Key("packed");
+    w.Bool(layout.packed);
+    w.Key("stride_bits");
+    w.Uint(layout.stride_bits());
+    w.Key("state_words");
+    w.Uint64(layout.words());
+  }
   w.Key("fill");
   w.Int(f.fill);
   w.Key("init");
@@ -375,8 +420,10 @@ bool write_dut(const std::filesystem::path& dir, const Dut& u) {
   Writer w(buffer);
   w.StartObject();
   w.Key("schema_version");
-  w.Uint(1);
+  w.Uint64(dut_schema_version);
   emit_text(w, "kind", "sim_dut");
+  w.Key("layout_version");
+  w.Uint64(native_layout_version);
   emit_text(w, "stem", u.stem);
   emit_text(w, "module", u.module);
   w.Key("words");

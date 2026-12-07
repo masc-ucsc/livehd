@@ -417,6 +417,8 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
     w.Uint64(rt.state_words);
     w.Key("slots");
     w.Uint64(rt.frame_slots);
+    w.Key("layout_version");  // how state.bin's memories are laid out (each <stem>.dut.json records the same)
+    w.Uint64(livehd::sim::native_layout_version);
     w.Key("design");
     w.String(rt.design_id.c_str());
     w.Key("args");
@@ -508,6 +510,18 @@ std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle,
     if (!has("design") || !md["design"].IsString() || md["design"].GetString() != rt.design_id || !has("words") || !md["words"].IsUint64()
         || md["words"].GetUint64() != rt.state_words || !has("slots") || !md["slots"].IsUint64() || md["slots"].GetUint64() != rt.frame_slots || !has("cycle")
         || !md["cycle"].IsInt64() || md["cycle"].GetInt64() != cycle || !has("stmt") || !md["stmt"].IsInt64() || md["stmt"].GetInt64() < 0) {
+      continue;
+    }
+    // state.bin laid out by another state layout, or by one meta.json does not name, is never read by this one.
+    if (!has("layout_version") || !md["layout_version"].IsUint64() || md["layout_version"].GetUint64() != livehd::sim::native_layout_version) {
+      if (strict_args) {
+        error = std::format("checkpoint {} {}; this run's is layout_version {}: rerun without --restart-cycle", path,
+                            !has("layout_version") ? std::string("records no state layout (no layout_version in meta.json)")
+                            : md["layout_version"].IsUint64() ? std::format("has state layout_version {}", md["layout_version"].GetUint64())
+                                                              : std::string("has an invalid layout_version"),
+                            livehd::sim::native_layout_version);
+        return {};
+      }
       continue;
     }
     if (!has("args") || !md["args"].IsString() || std::string_view(md["args"].GetString(), md["args"].GetStringLength()) != rt.args_id) {

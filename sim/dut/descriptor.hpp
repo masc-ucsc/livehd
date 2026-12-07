@@ -12,6 +12,10 @@
 
 namespace livehd::sim {
 
+// <stem>.dut.json's `schema_version` (sim/formats/dut.md). 2: each memory field records its state
+// layout, and the file the version of the rule that computed it (`layout_version`).
+inline constexpr uint64_t dut_schema_version = 2;
+
 struct Dut_field {
   enum Kind { input, output, reg, memory };
 

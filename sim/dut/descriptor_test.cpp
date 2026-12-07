@@ -4,7 +4,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
+#include <string_view>
 
 #include "gtest/gtest.h"
 
@@ -72,7 +74,7 @@ TEST_F(Descriptor_test, ReadsOnlyTheRequestedDut) {
 }
 
 TEST_F(Descriptor_test, OlderOptionalFieldsAndInvalidLayout) {
-  const char* base = R"({"schema_version":1,"kind":"sim_dut","stem":"saved","module":"test.saved","words":1,"objects":[],)";
+  const char* base = R"({"schema_version":2,"kind":"sim_dut","layout_version":1,"stem":"saved","module":"test.saved","words":1,"objects":[],)";
   const auto path = directory / "saved.dut.json";
   std::ofstream(path) << base << R"("fields":[{"name":"a","bits":5,"word":0,"kind":0}]})";
   const auto good = read_dut(directory, "saved");
@@ -86,6 +88,70 @@ TEST_F(Descriptor_test, OlderOptionalFieldsAndInvalidLayout) {
   const auto bad = read_dut(directory, "saved");
   ASSERT_FALSE(bad.has_value());
   EXPECT_NE(bad.error().find("saved.dut.json: invalid or missing 'fields scalar footprint'"), std::string::npos);
+}
+
+std::string slurp(const std::filesystem::path& path) {
+  std::ifstream in(path);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// Each memory's layout is recorded by Native_array_layout, under the rule's layout_version, and read
+// back only when it is the layout this reader places entries by.
+TEST_F(Descriptor_test, RecordedStateLayout) {
+  Dut dut;
+  dut.stem = "mems";
+  dut.module = "test.mems";
+  dut.words = 6;
+  const auto memory = [&](const char* name, uint32_t bits, uint64_t entries, size_t word) {
+    auto& f = dut.fields.emplace_back();
+    f.name = name;
+    f.bits = bits;
+    f.entries = entries;
+    f.word = word;
+    f.kind = Dut_field::memory;
+  };
+  memory("packed5", 5, 12, 0);   // 8-bit storage, 12 * 5 <= 128 bits: packed, one word
+  memory("bytes8", 8, 12, 1);    // the storage width itself: never packed, 12 bytes in two words
+  memory("wide73", 73, 1, 3);    // one 73-bit entry in a 128-bit storage width: packed
+  dut.fields.emplace_back().name = "r";
+  dut.fields.back().bits = 3;
+  dut.fields.back().word = 5;
+  dut.fields.back().kind = Dut_field::reg;
+  ASSERT_TRUE(write_dut(directory, dut));
+
+  const auto text = slurp(directory / "mems.dut.json");
+  EXPECT_NE(text.find(R"("schema_version":2,"kind":"sim_dut","layout_version":1,)"), std::string::npos) << text;
+  EXPECT_NE(text.find(R"("entries":12,"storage_bits":8,"packed":true,"stride_bits":5,"state_words":1,)"), std::string::npos) << text;
+  EXPECT_NE(text.find(R"("entries":12,"storage_bits":8,"packed":false,"stride_bits":8,"state_words":2,)"), std::string::npos) << text;
+  EXPECT_NE(text.find(R"("entries":1,"storage_bits":128,"packed":true,"stride_bits":73,"state_words":2,)"), std::string::npos) << text;
+  EXPECT_NE(text.find(R"("name":"r","bits":3,"word":5,"kind":2,"sign":false,"entries":0,"fill")"), std::string::npos) << text;
+  const auto loaded = read_dut(directory, "mems");
+  ASSERT_TRUE(loaded.has_value()) << loaded.error();
+  EXPECT_EQ(loaded->fields.size(), 4);
+
+  // refused, naming what is missing or unknown
+  const auto refused = [&](std::string_view from, std::string_view to, std::string_view want) {
+    auto edited = text;
+    const auto at = edited.find(from);
+    ASSERT_NE(at, std::string::npos) << from;
+    edited.replace(at, from.size(), to);
+    const std::string_view stem = R"("stem":"mems")";
+    edited.replace(edited.find(stem), stem.size(), R"("stem":"edited")");
+    std::ofstream(directory / "edited.dut.json") << edited;
+    const auto got = read_dut(directory, "edited");
+    ASSERT_FALSE(got.has_value()) << to;
+    EXPECT_NE(got.error().find(want), std::string::npos) << got.error();
+  };
+  refused(R"("schema_version":2,)", R"("schema_version":1,)", "schema_version 1 records no state layout (no 'layout_version'");
+  refused(R"("schema_version":2,)", R"("schema_version":3,)", "schema_version 3 is not one this reader knows (2)");
+  refused(R"("layout_version":1,)", "", "invalid or missing 'layout_version' field");
+  refused(R"("layout_version":1,)", R"("layout_version":2,)", "layout_version 2 is not a state layout this reader knows (it reads 1)");
+  refused(R"("stride_bits":5,)", "", "invalid or missing 'stride_bits' field");
+  refused(R"("stride_bits":5,)", R"("stride_bits":8,)", "memory 'packed5': 'stride_bits' is 8, but layout_version 1 gives 5");
+  refused(R"("packed":false,)", R"("packed":true,)", "memory 'bytes8': 'packed' is true, but layout_version 1 gives false");
+  refused(R"("packed":false,)", R"("packed":0,)", "invalid or missing 'packed' field");
+  refused(R"("storage_bits":128,)", R"("storage_bits":96,)", "memory 'wide73': 'storage_bits' is 96, but layout_version 1 gives 128");
+  refused(R"("state_words":2,"fill")", R"("state_words":3,"fill")", "memory 'bytes8': 'state_words' is 3, but layout_version 1 gives 2");
 }
 
 }  // namespace

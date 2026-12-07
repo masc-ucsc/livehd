@@ -73,6 +73,7 @@ temporary directory, and the runtime prints `lhd sim: checkpoint write failed in
 | `period` | integer | The DUT steps already taken, across all tick blocks (`Rt::period`). |
 | `words` | number | The words in `state.bin`. |
 | `slots` | number | The words in `frame.bin`. |
+| `layout_version` | number | The state layout `state.bin`'s memories follow: `native_layout_version` (1), the same as each `<stem>.dut.json`'s `layout_version` ([dut.md](dut.md#version)). |
 | `design` | string | The run's design identity, a decimal hash (below). |
 | `args` | string | The run's arguments and parameter values (below). |
 | `strings` | strings | The string pool: a string value in the testbench is its position here, counted from 1. |
@@ -80,7 +81,8 @@ temporary directory, and the runtime prints `lhd sim: checkpoint write failed in
 | `undefined_errors` | number | The fatal undefined-value checks (invalid reads) hit so far. Each fails the test. |
 | `undefined_reported` | array | The undefined-value sites already reported, as `[what, where]` pairs, so a resumed run does not report them again. |
 
-There is no version key. A checkpoint is matched to a run by its identity and its sizes.
+`layout_version` is the only version key. Otherwise a checkpoint is matched to a run by its
+identity and its sizes.
 
 ## The run's identity
 
@@ -111,6 +113,11 @@ skips those past the target cycle. It skips a checkpoint unless:
 - `design` is a string equal to this run's identity;
 - `words` equals this run's state words, and `slots` its frame words;
 - `cycle` equals `N`, and `stmt` is 0 or more;
+- `layout_version` is this runtime's (1). A checkpoint written before meta.json recorded it has
+  none, and is not used. With `--restart-cycle N`, a checkpoint that passes the checks above but
+  not this one is an error, not a skip:
+  `checkpoint <dir> records no state layout (no layout_version in meta.json); this run's is
+  layout_version 1: rerun without --restart-cycle` (or `has state layout_version <n>`);
 - `args` equals this run's;
 - `tick_index` and `period` (both 0 or more) and `strings` (all strings) are there. A legacy
   manifest (`schema_version` below 2) may leave all three out;

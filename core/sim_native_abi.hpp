@@ -30,6 +30,12 @@ struct Native_array_layout {
   constexpr size_t words() const { return (bit_offset(entries) + 63) / 64; }
 };
 
+// The version of the rule above. `sim::write_dut` records it, and each memory's layout computed by
+// the rule, in <stem>.dut.json, and a checkpoint's meta.json records it too (sim/formats/dut.md,
+// sim/formats/ckpt.md); readers take the layout from there and refuse a version they do not know.
+// Any change to Native_array_layout must bump it.
+inline constexpr uint64_t native_layout_version = 1;
+
 // Native, same-target object ABI. Only the descriptor is exported. Its entry
 // function and sparse initialization table have object-local linkage. Mutable
 // storage is allocated by the runtime per instance, never in process globals.
