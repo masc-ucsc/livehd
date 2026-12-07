@@ -4133,6 +4133,173 @@ CertificateIR scan_and_build(hhds::Graph& g) {
 }
 }  // namespace
 
+// The memory-port refusals, pinned to their whole text. Each case removes or
+// re-drives one pin of build_mem's memory (write port 0, read port 1). The
+// port blocks are checked in port order, so with two faults the first port's
+// refusal is the one reported. A block that carries only a clock is a write
+// port to pass.lean, not a gap (lg2lnast skips it), so it is refused as a
+// write port without an address.
+namespace {
+std::string mem_refusal(MemFix& f) {
+  try {
+    scan_design(*f.g, {});
+  } catch (const std::exception& e) {
+    return e.what();
+  }
+  return "(accepted)";
+}
+
+void unpin(MemFix& f, const char* name, int port_idx) {
+  const int stride = static_cast<int>(Ntype::Memory_port_stride);
+  f.mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name) + port_idx * stride).del_sink();
+}
+
+void repin(MemFix& f, const char* name, const hhds::Pin_class& drv) {
+  auto sink = f.mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name));
+  sink.del_sink();
+  drv.connect_sink(sink);
+}
+}  // namespace
+
+TEST(DesignScan, MemoryPortRefusalsKeepTheirText) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_port_refusals");
+  int n = 0;
+  auto fresh = [&] { return build_mem(lib, "port_refusal_" + std::to_string(n++), /*sync_read=*/false, /*fwd=*/0); };
+  const auto head = [](const MemFix& f) { return "[ERROR] pass.lean: Memory node n_" + std::to_string(f.mem.get_debug_nid()); };
+  const auto policy = [](const MemFix& f, std::string_view fwd, int undef) {
+    return "[ERROR] pass.lean: memory node n_" + std::to_string(f.mem.get_debug_nid()) + " bits=8 size=4 addr_width=2 type=0 fwd="
+           + std::string(fwd) + " undef=" + std::to_string(undef) + " posclk=1 wensize=1 rdports=1 wrports=1. ";
+  };
+  {
+    auto f = fresh();
+    unpin(f, "addr", 1);
+    EXPECT_EQ(mem_refusal(f), head(f) + " read port missing addr.");
+  }
+  {
+    auto f = fresh();
+    unpin(f, "enable", 1);
+    EXPECT_EQ(mem_refusal(f), head(f) + " read port missing enable.");
+  }
+  {
+    auto f = fresh();
+    unpin(f, "addr", 0);
+    EXPECT_EQ(mem_refusal(f), head(f) + " write port missing addr.");
+  }
+  {
+    auto f = fresh();
+    unpin(f, "enable", 0);
+    EXPECT_EQ(mem_refusal(f), head(f) + " write port missing enable.");
+  }
+  {
+    auto f = fresh();
+    unpin(f, "din", 0);
+    EXPECT_EQ(mem_refusal(f), head(f) + " write port missing din.");
+  }
+  {
+    auto f = fresh();
+    unpin(f, "din", 0);
+    unpin(f, "addr", 1);
+    EXPECT_EQ(mem_refusal(f), head(f) + " write port missing din.") << "the first faulty port, in port order";
+  }
+  {
+    auto f = fresh();
+    const int stride = static_cast<int>(Ntype::Memory_port_stride);
+    f.g->get_input_pin("clk").connect_sink(f.mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin") + 2 * stride));
+    EXPECT_EQ(mem_refusal(f), head(f) + " write port missing addr.") << "a clock-only block is a port to pass.lean";
+  }
+  {
+    auto f = fresh();
+    f.g->get_input_pin("we").connect_sink(f.mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, "undef")));
+    EXPECT_EQ(mem_refusal(f), policy(f, "none", 1) + "the `undef` matrix (ordering=\"none\") is not a constant.");
+  }
+  {
+    auto f = fresh();
+    livehd::graph_util::create_const(*f.g, *Dlop::from_pyrope("0ub?")).connect_sink(f.mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, "undef")));
+    EXPECT_EQ(mem_refusal(f), policy(f, "none", 1) + "the `undef` matrix has an unknown cell.");
+  }
+  {
+    auto f = fresh();
+    repin(f, "fwd", livehd::graph_util::create_const(*f.g, *Dlop::from_pyrope("0ub?")));
+    EXPECT_EQ(mem_refusal(f), policy(f, "1", 0)
+                                  + "the `fwd` read-during-write matrix is not a readable constant (non-constant driver, or an "
+                                    "unknown cell), and this memory has both read and write ports, so the policy is observable. "
+                                    "Refusing rather than assuming read-first.");
+  }
+}
+
+// Port numbering on a memory whose ports interleave reads and writes around a
+// gap (a port number nothing drives): read 0, gap, write 2, read 3. Reads and
+// writes are numbered in port order, the gap is neither, read ordinal r's data
+// comes out of driver pin `writes + r`, and `fwd` bit `r * writes + w` is row r,
+// write w (graph/memory_ports.hpp, the convention lg2lnast and cgen read).
+TEST(DesignScan, MemoryPortNumberingSkipsAGap) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_port_numbering");
+  auto io = lib.create_io("port_numbering");
+  int p = 0;
+  for (const auto& [n, bits] : std::vector<std::pair<const char*, int>>{
+           {"clk", 1},
+           { "we", 1},
+           { "wa", 2},
+           {"ra0", 2},
+           {"ra1", 2},
+           {"din", 8}
+  }) {
+    io->add_input(n, p++);
+    io->set_bits(n, bits);
+    io->set_unsign(n, true);
+  }
+  for (const char* n : {"dout0", "dout1"}) {
+    io->add_output(n, p++);
+    io->set_bits(n, 8);
+    io->set_unsign(n, true);
+  }
+  auto g = io->create_graph();
+  auto mem = create_proven_memory(*g);
+  const int stride = static_cast<int>(Ntype::Memory_port_stride);
+  auto konst = [&](int64_t v) { return livehd::graph_util::create_const(*g, *Dlop::create_integer(v)); };
+  auto pin = [&](const char* name, int idx, const hhds::Pin_class& drv) {
+    drv.connect_sink(mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name) + idx * stride));
+  };
+  pin("bits", 0, konst(8));
+  pin("size", 0, konst(4));
+  pin("fwd", 0, konst(2));  // read ordinal 1 sees write ordinal 0's new data
+  pin("wensize", 0, konst(1));
+  pin("posclk", 0, konst(1));
+  pin("type", 0, konst(0));
+  for (const auto& [idx, ra] : std::vector<std::pair<int, const char*>>{
+           {0, "ra0"},
+           {3, "ra1"}
+  }) {
+    pin("addr", idx, g->get_input_pin(ra));
+    pin("enable", idx, konst(1));
+    pin("clock_pin", idx, g->get_input_pin("clk"));
+    pin("rdport", idx, konst(1));
+  }
+  pin("addr", 2, g->get_input_pin("wa"));
+  pin("din", 2, g->get_input_pin("din"));
+  pin("enable", 2, g->get_input_pin("we"));
+  pin("clock_pin", 2, g->get_input_pin("clk"));
+  pin("rdport", 2, konst(0));
+  for (int r = 0; r < 2; ++r) {
+    auto dout = mem.create_driver_pin(1 + r);
+    set_bits(dout, 8);
+    livehd::graph_util::set_unsign(dout);
+    dout.connect_sink(g->get_output_pin("dout" + std::to_string(r)));
+  }
+
+  DesignScan design;
+  ASSERT_NO_THROW(design = scan_design(*g, {}));
+  ASSERT_EQ(design.memories.size(), 1u);
+  const auto& m = design.memories.begin()->second;
+  EXPECT_EQ(m.read_ports, (std::vector<size_t>{0, 3}));
+  EXPECT_EQ(m.write_ports, (std::vector<size_t>{2}));
+  ASSERT_EQ(m.ports.size(), 4u);
+  EXPECT_EQ(m.ports[0].driver_pid, 1u);
+  EXPECT_EQ(m.ports[3].driver_pid, 2u);
+  EXPECT_EQ(m.fwd_rows, (std::vector<std::vector<bool>>{{false}, {true}}));
+  EXPECT_EQ(m.undef_rows, (std::vector<std::vector<bool>>{{false}, {false}}));
+}
+
 // A write ADDRESS fed from the read output is sampled at the edge: not a loop.
 TEST(DesignScan, ClockedWriteAddressFeedbackIsNotACombinationalCycle) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_waddr_fb");
