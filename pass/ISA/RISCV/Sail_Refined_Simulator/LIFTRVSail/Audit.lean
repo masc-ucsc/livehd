@@ -170,6 +170,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.fastEngine_load_inv_image
 #audit_axioms LIFTRVSail.selectEngine_loaded
 #audit_axioms LIFTRVSail.selectEngine_run_image
+#audit_axioms LIFTRVSail.selectEngine_core_sound
 -- milestone G3: `Fast_Engine`'s state as the target of the ISem compiler (`Generated_Engine/IfaceSound.lean`): its interface
 -- lemmas against `archIface`, and the compiler's theorem on it, in the form M2.3's `fast_retire` takes
 #audit_axioms LIFTRVSail.Generated_Engine.mem_read_cview

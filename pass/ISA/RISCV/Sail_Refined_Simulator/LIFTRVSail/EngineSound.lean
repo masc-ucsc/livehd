@@ -41,6 +41,9 @@ Kernel-only, gated in `LIFTRVSail/Audit.lean`.
 - `selectEngine_loaded`, `selectEngine_run_image`: the same with no assumption. The loader is proved
   (`Fast_Arch_Proof/Loader.lean`: `pagesOf_ok`), so every loaded state has its engine's invariant, and the
   start is `Arch_Model.init` on the image's memory (`archStart_image`, `imageMem`).
+- `selectEngine_core_sound`: every engine the selector returns, as a core engine (`Sim.Engine_Core`, one
+  step at a time), has the core's contract against `archRef.toEngineReference` and stops exactly as it
+  does, from every loaded image.
 -/
 import LIFTRVSail.Engine
 import LIFTRVSail.Fast_Arch_Proof.ArchFast
@@ -404,6 +407,17 @@ theorem selectEngine_run_image {name : String} {b : AnyEngine RefState} (h : sel
       (b.engine.runStats (b.engine.load img tohost) n).1 = b.engine.run (b.engine.load img tohost) n := by
   rw [← archStart_image]
   exact selectEngine_run h img tohost (Fast_Arch_Proof.pagesOf_ok img) n
+
+/-- **Every engine the selector returns, seen one step at a time as a core engine (`Sim.Engine_Core`), has
+the core's contract against `archRef`, stops exactly as `archRef` does, and its loaded state has the
+invariant**, for every image: what the lockstep harness (`Sim.lockstepLoop`) runs two of, and what
+`Sim.Engine_Core.step_agree` needs. -/
+theorem selectEngine_core_sound {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b) :
+    ∃ Inv, b.engine.toEngineCore.SoundWith archRef.toEngineReference Inv ∧
+      b.engine.toEngineCore.Halts_As archRef.toEngineReference Inv ∧
+      ∀ img tohost, Inv (b.engine.toEngineCore.load (img, tohost)) := by
+  obtain ⟨Inv, hs, hl⟩ := selectEngine_loaded h
+  exact ⟨Inv, hs.toEngineCore, hs.halts_as, fun img tohost => hl img tohost⟩
 
 /-! ## No engine stops at a compressed instruction (milestone M4: C)
 

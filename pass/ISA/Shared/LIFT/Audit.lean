@@ -28,6 +28,10 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.IsaEngine.SoundWith.run_load
 #audit_axioms LIFT.IsaEngine.SoundWith.agree
 #audit_axioms LIFT.select_mem
+-- the engine as a core engine (`Sim.Engine_Core`): the contract gives the core's, with exact stops
+#audit_axioms LIFT.IsaRef.runN_one_stop
+#audit_axioms LIFT.IsaEngine.SoundWith.toEngineCore
+#audit_axioms LIFT.IsaEngine.SoundWith.halts_as
 -- `ISem`, the instruction-semantics IR (`ISem.lean`), and Sail's spellings of its operators
 -- (`ISemOps.lean`)
 #audit_axioms LIFT.ISem.Env.get_cons_here
