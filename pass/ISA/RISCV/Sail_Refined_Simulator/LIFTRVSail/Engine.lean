@@ -20,6 +20,12 @@ Route 1's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_
   the functions `isem_gen` generated from the `ISem` terms (`Gen/Step.lean`), else `Fast`'s slow path;
   its loop, load, view and commit line are built as `fast`'s; its counters are the steps on the
   generated functions (`gen`) and on the slow path (`slow`).
+- `cacheEngine` (milestone M5b) runs `Fast`'s state with `Fast`'s guards, arms and slow path and a
+  decode cache (`Cache/Step.lean`): a step runs the instruction recorded for its pc, or fetches and
+  decodes it as `Fast` does and records it; a store drops the entry of the word it writes, a slow step
+  drops the whole cache; HTIF's `done` is tested only after a slow step. Its load, view and commit
+  line are `fast`'s; its counters are the steps on the fast path (`cache`) and on the slow path
+  (`slow`).
 
 The engines' commit lines are `Fast.commitLineOf` on the state before the step, so their logs are
 the same text for the same run.
@@ -33,6 +39,7 @@ selector's: `EngineSound.lean`. What the contract gives on Sail's model:
 import LIFT.Engine
 import LIFTRVSail.Fast.Log
 import LIFTRVSail.Gen.Step
+import LIFTRVSail.Cache.Step
 
 namespace LIFTRVSail
 
@@ -103,6 +110,20 @@ def genEngine : Engine Fast.M where
   runStats m n :=
     match Gen.genRunStats m n with
     | (m', st, left, slow) => ((m', st, left), #[("gen", n - left - slow), ("slow", slow)])
+  view := Fast.view
+  commitLine := Fast.commitLine
+
+/-! ## `cache`: `Fast` with a decode cache (milestone M5b) -/
+
+/-- `cache`: `Fast.load`, the run loop `Cache.run` (`Fast`'s step with a decode cache, HTIF's `done`
+tested only after a slow step), the counting loop `Cache.runStats`, `Fast.view`, `Fast.commitLine`. -/
+def cacheEngine : Engine Fast.M where
+  name := "cache"
+  load := Fast.load
+  run m n := Cache.run m n
+  runStats m n :=
+    match Cache.runStats m n with
+    | (m', st, left, slow) => ((m', st, left), #[("cache", n - left - slow), ("slow", slow)])
   view := Fast.view
   commitLine := Fast.commitLine
 
