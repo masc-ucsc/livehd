@@ -41,7 +41,11 @@ bash "$SR/Sail/intake/fetch_runtime.sh" > "$OUT/fetch_runtime.log" 2>&1 || fail 
   fail "lake build LIFTRVSail.Sail_Bridge.Audit failed ($OUT/build.log)"
 want=$(grep -c '^#audit_axioms' "$B/Audit.lean")
 std='(propext|Classical\.choice|Quot\.sound)'
-got=$(grep -cE "Sail_Bridge/Audit\.lean:.*(depends on axioms: \[$std(, $std)*\]|does not depend on any axioms)" "$OUT/build.log")
+# a message longer than Lean's width (120) wraps its axiom list over several lines, each continuation
+# line starting with a space: join them to the message's first line before counting
+joined=$(awk 'NR > 1 && /^ / { sub(/^ +/, " "); line = line $0; next }
+              { if (NR > 1) print line; line = $0 } END { if (NR) print line }' "$OUT/build.log")
+got=$(grep -cE "Sail_Bridge/Audit\.lean:.*(depends on axioms: \[$std(, $std)*\]|does not depend on any axioms)" <<< "$joined")
 # lake replays a cached build's messages, so the lines are there on a rebuild too
 [[ $want -gt 0 && $got -eq $want ]] || fail "$got of $want gate lines name only standard axioms ($OUT/build.log)"
 echo "PASS bridge_test: $texts; lake built the bridge, $got gate lines with only propext, Classical.choice, Quot.sound"
