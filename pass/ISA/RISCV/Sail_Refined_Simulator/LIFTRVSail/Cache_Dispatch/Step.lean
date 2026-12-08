@@ -17,7 +17,15 @@ The dispatch of the engines `fast+cache` (M5b's `cached`) and `generated+cache`:
   `k` (`Step_Dispatch.stepOf_next_k`).
 
 Every function takes the code knob; the loops are `@[specialize code]` and everything else `@[inline]`,
-so each engine's loop is compiled for its code alone (`Instruction_Code/Code_Knob.lean`). The cache lives
+so each engine's loop is compiled for its code alone (`Instruction_Code/Code_Knob.lean`).
+
+**How the ends of a step are compiled.** The compiler (LCNF) makes a lambda handed to the arms one local
+function, and the arms that call it share it as one join point; it expands a partial application of a
+global `@[inline]` function (`finNext …`) at each call instead. M5b's hand-written arms each had their own
+`finC` for a branch's fall-through, FENCE and a taken branch; with one shared end (G4) the C compiler
+allocated registers worse along every arm's path (`fast+cache` 4% slower on `sort`). So `stepC` hands the
+arms `next` and `jump` as `finNext` and `finJump`: an end per arm that ends so, as M5b's. The other ends
+stay lambdas: copies of the stores' and JAL's/JALR's ends measured slower on M0's workloads. The cache lives
 inside one run (`run` starts it empty), so the engine's state, load, view and commit line are `fast`'s.
 The proof that `run code` is the step dispatch's run, by a simulation under `CacheOK`, for every code with
 the contract: `Cache_Dispatch/Sound.lean`.
@@ -110,6 +118,18 @@ inductive RC (code : CodeKnob) where
     .next pc x pages c minstret mcycle mtime mip minc false
   else .next pc x pages c minstret mcycle mtime mip minc true
 
+/-- `finC` after an instruction that retires at `pc + 4` and changes nothing else (a branch not taken,
+FENCE): the arms' `next` in `stepC`, a function of `()` that the compiler expands in each arm that calls it
+(see the module's header). -/
+@[inline] def finNext (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+    (minstret mcycle mtime : UInt64) (mip : UInt32) (cnt : Bool) (k : K) (_ : Unit) : RC code :=
+  finC code (pc + 4) x pages c minstret mcycle mtime mip cnt k
+
+/-- `finC` after a taken branch to `t`: the arms' `jump` in `stepC`, expanded in each arm that calls it. -/
+@[inline] def finJump (code : CodeKnob) (x : Array UInt32) (pages : Pages) (c : DC code)
+    (minstret mcycle mtime : UInt64) (mip : UInt32) (cnt : Bool) (k : K) (t : UInt32) : RC code :=
+  finC code t x pages c minstret mcycle mtime mip cnt k
+
 /-- A miss: fetch and decode as the code's step does (`rd32`, `decodeOf code`), record the result, and
 run it; the slow path when the decoder does not know the word. -/
 @[noinline, specialize code] def missC (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages)
@@ -126,15 +146,16 @@ run it; the slow path when the decoder does not know the word. -/
     (fun _ => .slow (slowF pc x pages minstret mcycle mtime mip minc cnt k))
 
 /-- One step: `Fast_Engine`'s guards; then the cached instruction, or on a miss `missC`; else the slow path.
-The code's arms with the cache's ends of a step: `finC` for `fin`, a store dropping the entry of the word
-it writes (`cinval`), the slow path's result wrapped in `slow`. -/
+The code's arms with the cache's ends of a step: `finC` for `fin` (for `next` and `jump` as `finNext` and
+`finJump`, which the compiler copies into each arm: see the module's header), a store dropping the entry
+of the word it writes (`cinval`), the slow path's result wrapped in `slow`. -/
 @[inline] def stepC (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) : RC code :=
   if noIrq mip k && ramOK k pc 3 then
     execOf code (cget code c pc) pc x pages k
-      (fun _ => finC code (pc + 4) x pages c minstret mcycle mtime mip cnt k)
+      (finNext code pc x pages c minstret mcycle mtime mip cnt k)
       (fun rd v => finC code (pc + 4) (rset x rd v) pages c minstret mcycle mtime mip cnt k)
-      (fun t => finC code t x pages c minstret mcycle mtime mip cnt k)
+      (finJump code x pages c minstret mcycle mtime mip cnt k)
       (fun t rd v => finC code t (rset x rd v) pages c minstret mcycle mtime mip cnt k)
       (fun pages' ea => finC code (pc + 4) x pages' (cinval code c ea) minstret mcycle mtime mip cnt k)
       (fun _ => .slow (slowF pc x pages minstret mcycle mtime mip minc cnt k))

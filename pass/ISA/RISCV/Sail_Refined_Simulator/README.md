@@ -106,6 +106,7 @@ by instantiation, with every theorem about the selected engine).
 | **G4: one contract for every instruction code.** What a dispatch needs from the code that runs a decoded instruction, stated once (`Contract`): its arms in continuation style are their direct form's `elim` (so the step's, the cache's and the block's arms run the same instruction), `miss` comes only from the unknown instruction, a store changes only its own word and keeps the pages well formed, and the code's step (`Fast_Engine`'s guards, fetch, the code's decoder and arms, `Fast_Engine`'s end of a step and slow path) is `Arch_Model`'s driver step on the view and keeps `Fast_Engine`'s invariant. Met by the hand-written arms (their step is `Fast_Engine.stepF`, by `rfl`) and by the generated arms (their step is `Generated_Engine.genStepF`, arm by arm; no change to `isem_gen`'s output). The step dispatch (fetch and decode every step) over any code with the contract runs `Arch_Model`'s driver loop; its loop is `Fast_Engine.loop` for the hand code and `Generated_Engine.genLoop` for the generated code | **proved** (G4) | `Instruction_Code/Contract.lean`: `Contract`; `Instruction_Code/Hand_Arms_Sound.lean`: `handContract`, `stepOf_hand`; `Instruction_Code/Generated_Arms_Sound.lean`: `generatedContract`, `stepOf_generated`; `Step_Dispatch/Sound.lean`: `step_view`, `loop_eq`, `stepOf_next_k`, `loop_hand`, `loop_generated` |
 | `generated` against `arch` and `fast` at every step: the self-tests, 20 random programs, whole runs by each path `lift_run` takes | **tested** (quick tier, `tests/engine_lockstep_test.sh`) | `engine_lockstep generated arch selftest`, `generated fast random`, `generated arch runs` |
 | `generated`'s register write in one place (speed fix 4): the out-of-line calls of `lean_array_uset` in `generated`'s loop fall from 43 to 9 (`fast`'s: 11), none on an arm that writes a register (the one write, in `doneR`, is inlined by clang); per kind, `generated`/`fast` lui 0.95 -> 0.99, divu 0.78 -> 0.99, mul 0.94 -> 1.01; M0's four workloads, `generated` 4 to 7% faster, `fast` unchanged (its C is byte for byte the same) | **tested** on a development machine, indicative (objdump of the `-O2` build, no flag added; the per-kind benchmark and M0's workloads, `Generator/README.md`); the server's timing **not yet** | `Generated_Engine/Step.lean` (`doneR`, `retK`), `Generated_Engine/Iface.lean` (`CS.regs`) |
+| G4's cache and block dispatches with an end of a step in each arm again (speed recovery): `Cache_Dispatch.stepC` passes `next` and `jump` as `finNext` and `finJump`, `Block_Dispatch.execI` passes `next`, `jumpWrite` and `store` as `nextEnd`, `jumpWriteEnd` and `storeEndAt`, partial applications of `@[inline]` functions that the compiler expands in each arm (as M5b's and M5c's arms had them), where G4's lambdas became one shared join point per kind of end; no closure, the same constructor sites; no statement and no proof changed (the proofs unify the helpers with the lambdas they stand for); M0's four workloads: `fast+cache` 1.02 to 1.10 times M5b's engine (at G4 0.96 to 1.05), `fast+block` 0.98 to 1.02 times M5c's (at G4 0.95 to 1.00), `generated+cache` 0.99 to 1.04 and `generated+block` 0.99 to 1.02 times G4's, `fast` and `generated` unchanged | **tested** on a development machine, indicative (the C read per loop, x86 instructions per step by a ptrace counter, M0's workloads; the speed section below); the server's timing **not yet** | `Cache_Dispatch/Step.lean` (`stepC`, `finNext`, `finJump`), `Block_Dispatch/Step.lean` (`execI`, `nextEnd`, `jumpWriteEnd`, `storeEndAt`) |
 | A load or store to the ROM (0x1000, 4 KiB), or a fetch from it | **not covered**, and not true as the models stand: `Arch_Model` reads its total memory (0 where the image has no byte), Sail's memory fails on a byte never written (lean-sail's `readByte`, `OutOfMemoryRange`) and the oracle writes no ROM byte (`Sail_Oracle/Start.lean`); a scratch evaluation from the oracle's start gives `Arch_Model` 0 and Sail the error `4096 Out of Memory Range`. `Rel` relates RAM bytes only and `Frame` keeps every other byte, while both models let a store write the ROM; covering it would change `Rel` | — |
 | The same on `C_UNSUPPORTED` (not a Sail constructor; no parcel decodes to it since M4's C slice) and the RV64 load shape LWU (never decoded) | **not covered**: `semOf` gives `none`; the 27 compressed kinds use their base instruction's row (above) | — |
 | The compiled `ISem` terms (`Stmt.exec` as native code) agree with `Arch_Model` | **tested**: the 62 terms against `Arch_Model.execute` on 500 random machines each (a random privilege, Machine mostly; the CSR instructions on a CSR number `Arch_Model` names half the time), `semOf`'s dispatch, six wrong pairs caught; the proof step refuses a wrong term | `tests/isem_test.sh` (quick tier, `lift_isem`) |
@@ -1022,31 +1023,44 @@ RAM, the HTIF window), where v8 indexes one flat byte array and tests only `toho
 or jump pays the chaining's tests (`jumpOK`, the target's alignment and page, its slot) and the
 budget. `sort`, mostly loads, stores and taken branches, is level with v8; the rest is ahead.
 
-The knob engines (G4), indicative only (a development machine, CPU 20, `lift_run`, 10 rounds of each
-workload with every engine twice per round in a rotating ABBA order, median MIPS, load 1.0 to 1.2;
-the four engines before G4 from a build of the commit before, interleaved):
+The knob engines (G4, with its speed recovery), indicative only (a development machine, CPU 20,
+`lift_run`, 10 rounds of each workload with every engine twice per round in a rotating ABBA order, median
+MIPS of 20 runs, load 1.3 before and 1.0 after; the engines at G4 from a build of the commit before the recovery and
+the four before G4 from a build of M5c's commit, interleaved):
 
 | engine | count | memcpy | crc | sort |
 |---|---|---|---|---|
-| `fast` | 200.4 | 160.6 | 186.7 | 148.0 |
-| `fast` before G4 | 199.9 | 160.8 | 186.8 | 147.7 |
-| `generated` | 221.5 | 175.6 | 208.3 | 154.3 |
-| `generated` before G4 | 222.0 | 175.2 | 208.3 | 153.8 |
-| `fast+cache` | 283.7 | 203.1 | 225.9 | 178.8 |
-| `cached` before G4 | 272.1 | 201.1 | 227.4 | 186.3 |
-| `generated+cache` | 326.5 | 243.4 | 262.1 | 207.0 |
-| `fast+block` | 922.4 | 482.6 | 569.0 | 359.8 |
-| `block` before G4 | 919.4 | 494.0 | 568.1 | 378.9 |
-| `generated+block` | 868.0 | 475.4 | 624.9 | 361.4 |
+| `fast` | 199.0 | 160.2 | 185.2 | 147.5 |
+| `fast` at G4 | 199.3 | 161.5 | 185.8 | 147.1 |
+| `fast` before G4 | 200.6 | 159.2 | 185.7 | 147.6 |
+| `generated` | 221.0 | 173.9 | 206.8 | 153.4 |
+| `generated` at G4 | 220.4 | 174.0 | 207.2 | 153.6 |
+| `generated` before G4 | 220.1 | 174.2 | 207.6 | 153.6 |
+| `fast+cache` | 279.4 | 211.4 | 247.7 | 188.5 |
+| `fast+cache` at G4 | 283.2 | 202.1 | 224.8 | 178.5 |
+| `cached` before G4 | 269.9 | 200.2 | 225.1 | 185.6 |
+| `generated+cache` | 339.9 | 246.1 | 260.4 | 202.8 |
+| `generated+cache` at G4 | 326.0 | 242.0 | 260.8 | 205.7 |
+| `fast+block` | 927.6 | 489.6 | 565.2 | 367.9 |
+| `fast+block` at G4 | 915.2 | 477.9 | 566.6 | 357.8 |
+| `block` before G4 | 911.7 | 490.0 | 566.7 | 374.7 |
+| `generated+block` | 860.6 | 482.1 | 617.7 | 364.7 |
+| `generated+block` at G4 | 860.3 | 472.5 | 621.3 | 359.3 |
 
 `fast` and `generated` are unchanged (their loops are their own). The cache and block dispatches are
-compiled for each code alone (no closure, the loop's only allocations its exits, as before), but the
-code's arms now end in the dispatch's shared ends of a step, where M5b's and M5c's arms for branches,
-jumps and stores each had their own copy of `finC`: `fast+cache` is 0.96 (sort) to 1.04 (count) times
-M5b's engine, `fast+block` 0.95 (sort) to 1.00; on loops of one instruction kind, ALU and load steps
-are up to 5% (LW 13%) faster in the cache and branch, jump and store steps 2 to 4% slower. The
-generated arms with the cache are 1.15 to 1.20 times the hand-written ones, and 1.26 to 1.47 times
-`generated`; with blocks 0.94 to 1.10 times `fast+block`.
+compiled for each code alone (no closure, the loop's only allocations its exits, as before G4). At G4 the
+code's arms ended in the dispatch's shared ends of a step, where M5b's and M5c's arms for branches, jumps
+and stores each had their own copy of `finC`: the C compiler then allocated registers worse along every
+arm's path (on a run of blocks, 8 more x86 instructions per BEQ or ADD step), and `fast+cache` was
+0.96 to 1.05 times M5b's engine, `fast+block` 0.95 to 1.00 times M5c's. Since the speed recovery the
+dispatches pass some ends as partial applications of `@[inline]` functions, which the compiler expands
+in each arm (the cache a branch's fall-through and a taken branch: `Cache_Dispatch.finNext`, `finJump`;
+the block those of a fall-through, JAL/JALR and the stores: `Block_Dispatch.nextEnd`, `jumpWriteEnd`,
+`storeEndAt`): `fast+cache` is 1.02 to 1.10 times M5b's engine, `fast+block`
+0.98 to 1.02 times M5c's; the generated arms get the copies too, `generated+cache` 0.99 to 1.04 and
+`generated+block` 0.99 to 1.02 times their speed at G4. The loop functions are large (6,000 to 13,000 lines
+of C) and their speed moves by several percent with the layout GCC chooses: copies of the cache's store
+and JAL/JALR ends, kept by M5b, measured 6 to 15% slower on `count`, which runs neither.
 
 ## Milestones
 
@@ -1061,7 +1075,7 @@ generated arms with the cache are 1.15 to 1.20 times the hand-written ones, and 
 | M3c | instance B: `CommitSpec`, its certificate, PicoRV32 through RVFI, a second core | |
 | M4 | RV32IMC: M, Zicsr, Zicntr, Zifencei, C, MRET, WFI, interrupts; the unconditional theorem | all its parts done (M, devices, traps, CSR and system instructions, interrupts and fetch faults, C); open: the unconditional theorem (the run theorems take the run's class as a hypothesis) and the ROM. M proved: its `execute` through `ISem` (G2, `exec_M`), and runs with M instructions from the step lemma to the end-to-end theorem (`Sail_Bridge/ClassIM.lean`, `lift_eq_sail_from_image_classIM`). Device accesses that succeed (LW, SW at the CLINT and HTIF) proved, and runs with them to the program's real end (HTIF's `done`, the exit code), from a program image (`Sail_Bridge/ClassIMD.lean`, `lift_eq_sail_to_end_from_image_classIMD`); the ROM not covered (`Rel` relates RAM only; Sail has no ROM byte). Traps in the step proved: Sail's trap entry (`handle_exception`) is `Arch_Model`'s, misaligned and faulting loads and stores, and runs whose steps may trap, to the program's end (`Sail_Bridge/Trap.lean`, `Sail_Bridge/ClassIMT.lean`, `lift_eq_sail_to_end_from_image_classIMT`). CSR and system instructions: their `execute` proved against Sail through `ISem` (`exec_sys`; Sail's CSR access check for every number, its reads, writes and legalizations, MRET's return: `Sail_Bridge/Csr.lean`), and as steps: runs of ClassS steps (with CSR accesses, ECALL, EBREAK, MRET, WFI, the fences and illegal instructions, besides traps and device accesses) from a program image to the program's end (`Sail_Bridge/ClassS.lean`, `lift_eq_sail_to_end_from_image_classS`). Interrupts and fetch faults: a step that takes a pending interrupt and a step whose fetch fails proved against Sail, and runs with them from a program image to the program's end (`Sail_Bridge/Interrupt.lean`, `Sail_Bridge/FetchFault.lean`, `Sail_Bridge/ClassSI.lean`, `lift_eq_sail_to_end_from_image_classSI`). C: `Arch_Model` decodes and executes the compressed instructions as Sail does, no engine stops at one, and they are proved against Sail from the decoder to runs from a program image to the program's end (`Sail_Bridge/DecodeCmp.lean`, `Sail_Bridge/ExecCmp.lean`, `Sail_Bridge/StepCmp.lean`, `Sail_Bridge/ClassSIC.lean`, `lift_eq_sail_to_end_from_image_classSIC`). Not covered: a compressed parcel fetched while C is off; the ROM |
 | M5 | speed O2 and O3 | O2 done (M5b): the engine `cached`, `Fast_Engine` with a decode cache and HTIF's `done` tested only after slow steps, proved to run as `Fast_Engine` (`Cached_Engine/Sound.lean`, `cachedEngine_sound`); O3 done (M5c): the engine `block`, basic blocks over `cached`'s decode cache with the guards, the interrupt test, the fuel test and the counters once per run of blocks, proved to run as `cached` from every state, so as `Fast_Engine` (`Block_Engine/Sound.lean`, `blockEngine_sound`) |
-| G4 | one engine composed of knobs (instruction code `fast`/`generated` × dispatch `step`/`cache`/`block`), each pass proved once, every combination by instantiation | the contract and its two instances, the step, cache and block dispatches over any code with it, the knob selector (`Instruction_Code/`, `Step_Dispatch/`, `Cache_Dispatch/`, `Block_Dispatch/`, `Engine_Knobs.lean`); the new engines `generated+cache` and `generated+block`. Not yet: register promotion, profile folding, check hoisting beyond `block`'s |
+| G4 | one engine composed of knobs (instruction code `fast`/`generated` × dispatch `step`/`cache`/`block`), each pass proved once, every combination by instantiation | the contract and its two instances, the step, cache and block dispatches over any code with it, the knob selector (`Instruction_Code/`, `Step_Dispatch/`, `Cache_Dispatch/`, `Block_Dispatch/`, `Engine_Knobs.lean`); the new engines `generated+cache` and `generated+block`. Speed recovery: the dispatches end a step in each arm again, as M5b's and M5c's engines (`fast+cache` 1.02 to 1.10 times M5b's on M0's workloads, `fast+block` 0.98 to 1.02 times M5c's; no statement changed). Not yet: register promotion, profile folding, check hoisting beyond `block`'s |
 | M6 | checkpoints, the paged-memory default, format documents | |
 
 ## What is here

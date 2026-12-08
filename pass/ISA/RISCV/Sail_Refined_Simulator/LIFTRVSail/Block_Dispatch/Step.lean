@@ -32,8 +32,12 @@ the code's arm (`Instruction_Code.execOf code`) with the block's ends of a step 
 
 After each run of blocks, the loop `loopB` takes one step of the cache dispatch (`Cache_Dispatch.stepC
 code`) exactly as `Cache_Dispatch.loopC` does. The loops are `@[specialize code]`, so each engine's loop is
-compiled for its code alone. The proof that `run code` is `Cache_Dispatch.run code`, for every code with the
-contract: `Block_Dispatch/Sound.lean`.
+compiled for its code alone. As `Cache_Dispatch.stepC` does (see its module's header), `execI` hands the
+arms the ends of a step as partial applications (`nextEnd …`, `jumpWriteEnd …`, `storeEndAt …`), which the
+compiler copies into each arm, as M5c's arms had them; one shared end (G4) made the C
+compiler's register allocation worse along every arm's path of a run of blocks (`fast+block` 5% slower on
+`sort`). The proof that `run code` is `Cache_Dispatch.run code`, for every code with the contract:
+`Block_Dispatch/Sound.lean`.
 -/
 import LIFTRVSail.Cache_Dispatch.Step
 
@@ -118,16 +122,32 @@ and end the run of blocks. -/
     (ea : UInt32) : BI code :=
   if isUnknownOf code (cget code c ea) then .cont x pages else .exit nx x pages (cclear code c ea)
 
+/-- The end in a block of an instruction that retires at `pc + 4` and changes nothing else (`cont`): the
+arms' `next` in `execI`, expanded in each arm that calls it (see the module's header). -/
+@[inline] def nextEnd (code : CodeKnob) (x : Array UInt32) (pages : Pages) (_ : Unit) : BI code :=
+  .cont x pages
+
+/-- JAL's and JALR's end in a block (`jump t` with `rd := v`): the arms' `jumpWrite` in `execI`. -/
+@[inline] def jumpWriteEnd (code : CodeKnob) (x : Array UInt32) (t rd v : UInt32) : BI code :=
+  .jump t (rset x rd v)
+
+/-- The end in a block of the store at `pc` (`storeEnd` at `pc + 4`): the arms' `store` in `execI`. -/
+@[inline] def storeEndAt (code : CodeKnob) (c : DC code) (pc : UInt32) (x : Array UInt32) (pages' : Pages)
+    (ea : UInt32) : BI code :=
+  storeEnd code c (pc + 4) x pages' ea
+
 /-- The code's arm on the decoded instruction `d`, in a block: `next`/`nextWrite` are `cont`,
-`jump`/`jumpWrite` are `jump t`, a store's `cinval` is `storeEnd`, the slow path and `miss` are `slow`. -/
+`jump`/`jumpWrite` are `jump t`, a store's `cinval` is `storeEnd`, the slow path and `miss` are `slow`;
+`next`, `jumpWrite` and `store` as `nextEnd`, `jumpWriteEnd` and `storeEndAt` applied in part, so the
+compiler copies them into each arm (see the module's header). -/
 @[inline] def execI (code : CodeKnob) (d : DecodedOf code) (pc : UInt32) (x : Array UInt32) (pages : Pages)
     (c : DC code) (k : K) : BI code :=
   execOf code d pc x pages k
-    (fun _ => .cont x pages)
+    (nextEnd code x pages)
     (fun rd v => .cont (rset x rd v) pages)
     (fun t => .jump t x)
-    (fun t rd v => .jump t (rset x rd v))
-    (fun pages' ea => storeEnd code c (pc + 4) x pages' ea)
+    (jumpWriteEnd code x)
+    (storeEndAt code c pc x)
     (fun _ => .slow)
     (fun _ => .slow)
 
