@@ -345,7 +345,7 @@ for n in 10 20 30; do
   done
 done
 expect 0 "OK: imported cycle 20" ck import-lhd "$HC" "$HS/c20" "$HI/em.ckpt" emit-map
-keys=$(grep -E '^(flop|mem) ' "$LOG" | awk '{print $1 " " $3}' | sort | tr '\n' ' ')
+keys=$(grep -E '^(flop|mem) ' "$LOG" | awk '{print $1 " " $3}' | LC_ALL=C sort | tr '\n' ' ')
 [[ "$keys" == "flop t._cnt flop t.a.r flop t.b.r flop t.s.acc mem t.s.arr " ]] \
   || { cat "$LOG"; echo "FAIL: emit-map on the hierarchical design printed: $keys"; exit 1; }
 echo "ok: hier (a sub-instance register and RAM, two instances of one module, _cnt): checkpoints 10..40 imported with no map:, power-on and resume match"
