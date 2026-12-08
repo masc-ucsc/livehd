@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TODO 2r-realization — prepare early, realize buffers and PCRS after a stable global route</title>
+<link rel="stylesheet" href="../todo.css">
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
+<main>
+<h1><strong class="item-id">2r-realization</strong> Prepare early, realize buffers and PCRS after a stable global route</h1>
+<p><span class="status">Plan of 2026-12-07, from a discussion with the owner. Nothing is implemented. In
+<a href="#decisions">Decisions</a>, rows <code>R1</code>&ndash;<code>R13</code> are owner rulings and change only by an
+owner ruling. <a href="#proposals">Proposals</a> <code>P1</code>&ndash;<code>P8</code> are the planning session's
+additions; the owner has not ruled on them. The code facts were read on 2026-12-07 at commit
+<code>6c863f39c</code>.</span></p>
+
+<p>The physical flow turns virtual buffers into real cells right after the first global placement, and builds the
+clock tree before the global route. Placement and the global route then keep moving those cells. This task moves
+every such <em>realization</em> to after a stable global route, binds it to the global route's gcells the way the
+detailed router is bound, and uses the time before that to <em>prepare</em>: forces, reservations and a timing model
+that make the late realization disturb as little as possible.</p>
+
+<h2>Why</h2>
+<ul>
+<li><strong>The symptom (owner).</strong> In a run that cannot be reproduced on the development Mac, a buffer was
+instantiated at distance X from its loads and ended at 4X after the later placement and route iterations, with a
+large RC delay. The tree's fanout and depth, decided early, were wrong as well. The owner's numbers for one
+buffered net are in <a href="#symptom">the symptom table</a>.</li>
+<li><strong>Buffers are realized at step 150.</strong> <code>expand_virtual_buffers()</code>
+(<code>pass/place/repair.cpp</code>) runs once after the first converged global placement. The expansion is
+mandatory, and the new cells are legalized one at a time.</li>
+<li><strong>Four later stages move them.</strong> The timing-driven placement and the three repair-loop
+placements of step 160, then the rounds of the legroute gate in step 180, which resume global placement. Measured
+on picorv32 (Sky130HD, seed 4, 2026-12-05): that last solve moved every cell by 71&nbsp;&micro;m on average, and
+HPWL went from 834 to 435&nbsp;mm. Nothing ties a realized buffer to its tree.</li>
+<li><strong>Other cells are realized early too.</strong> The repair loop's buffer sweeps (step 160), the reset
+trees (<code>synth.place.pcrs</code>, on by default, built as balanced trees and repaired as ordinary data), and the
+final PCRS clock tree (step 170, with <code>synth.place.pcrs.clock=true</code>), which is built before the gate.</li>
+<li><strong>Two steps were already moved for this reason.</strong> The cone step planned on the incremental timer
+runs after the final solve, and the first clock tree (<code>synth.place.pcrs.initial</code>) has been off by default
+since 2026-11-25.</li>
+</ul>
+
+<h3 id="symptom">The symptom in numbers (owner, 2026-12-07)</h3>
+<table>
+<tr><th>One buffered net</th><th>Buffers and inverters</th><th>Max depth</th><th>Max fanout</th><th>Longest
+connection</th></tr>
+<tr><td>Good case (a better flow)</td><td>27</td><td>6</td><td>7</td><td>54&nbsp;&micro;m</td></tr>
+<tr><td>Bad case (the current code)</td><td>11</td><td>10</td><td>34</td><td>373&nbsp;&micro;m, after the buffers
+and cells moved around</td></tr>
+</table>
+<p>What the numbers say, as the planning session reads them:</p>
+<ul>
+<li>The longest connection is 6.9 times longer in the bad case. This is the displacement the plan removes by
+realizing late and binding to gcells (R2, R7).</li>
+<li>The bad tree is the wrong shape, not only stretched. Ten levels with 11 cells is close to a chain, and one
+driver carries 34 loads, while the good tree spends 27 cells to stay at 6 levels and 7 loads per driver. Moving
+cells cannot repair that; the shape has to be chosen when the positions are final (R13).</li>
+<li>The fast timer models a virtual root as a balanced tree. A realized tree of 10 levels with a fanout of 34 is far
+from that model, so the timing the placement worked on did not describe this net (subtask B).</li>
+<li>The good case comes from a better flow. It is a reference for the shape of the tree (cells, depth, fanout,
+longest connection), not a run that can be repeated or inspected here.</li>
+<li>Not known: the design and the net, and why the bad tree ended with a fanout of 34 (whether the expansion built
+it that way or a later repair step removed buffers).</li>
+</ul>
+
+<h2 id="terms">Terms</h2>
+<p>The step numbers are the ordinals of the flow step table in <code>lhd/flow_steps.cpp</code>. They are not
+iteration counts.</p>
+<table>
+<tr><th>Term</th><th>In the flow</th><th>Meaning</th></tr>
+<tr><td>Routing estimate</td><td>steps 140&ndash;170</td><td>RUDY, RSMT and the pattern route used inside global
+placement. They steer placement. They are not the global route (R1).</td></tr>
+<tr><td>GR (global route)</td><td>step 180 onwards: the legroute gate (<code>pass.place.final_legalize</code>) and
+the global route of <code>pass.route</code></td><td>The step after placement that works on gcells (4 rows by 2 flop
+widths) with per-gcell limits: routed tracks against capacity, cell density, hard pins, internal and external
+pins.</td></tr>
+<tr><td>Stable GR</td><td>the gate's selected round with a passing real-capacity verdict</td><td>The point of no
+return (R9). Global placement does not resume after it.</td></tr>
+<tr><td>DR (detailed route)</td><td>step 200, <code>pass.route</code></td><td>Route-first and the repair passes of
+the native track router. It also sites the cells.</td></tr>
+<tr><td>Top X%</td><td><code>route.crit_frac</code>, <code>route.anchor_frac</code></td><td>The worst-slack share of
+the nets, routed first; their cells are fixed once routed.</td></tr>
+<tr><td>Virtual buffer</td><td>before GR</td><td>A virtual cell with a timing model. No netlist cell, no site
+(R6).</td></tr>
+<tr><td>Prepare</td><td>before the stable GR</td><td>A soft, reversible action: an attraction force, a density or
+track reservation, a timing model. No netlist edit and no fixed cell.</td></tr>
+<tr><td>Realize</td><td>after the stable GR</td><td>The netlist edit and the site of a cell, made once.</td></tr>
+</table>
+
+<h2 id="decisions">Decisions (owner, 2026-12-07)</h2>
+<table>
+<tr><th>#</th><th>Topic</th><th>Decision</th></tr>
+<tr><td>R1</td><td>What GR means</td><td>The routing proxies used during placement are routing estimates. GR is the
+step started after placement is done, which considers gcells and more detailed constraints (pin density, routed
+tracks, cell density per gcell).</td></tr>
+<tr><td>R2</td><td>No early buffers</td><td>Buffers are not realized until there is a stable GR, or until the top X%
+route-first is done. Which of the two is open; it is never before.</td></tr>
+<tr><td>R3</td><td>Prepare, then realize late</td><td>Realizations (PCRS and buffers) happen as late as possible.
+Before that the flow prepares for them without realizing, so that the realization disturbs the stable GR as little
+as possible. Clock example: attract the flops that share a clock gate around the time timing turns on, guess likely
+H-tree endpoints and attract to them before GR starts. Buffer example: guess the tracks (Steiner) the GR will use and
+reserve an average buffer usage on the gcells they cover.</td></tr>
+<tr><td>R4</td><td>Order after the stable GR</td><td>Clock realization, a short GR repair, data buffer decisions, top
+X% route-first, small GR fixes. The owner called this &ldquo;a reasonable flow/option&rdquo;.</td></tr>
+<tr><td>R5</td><td>Reset</td><td>Reset is the least critical network because it can be pipelined as much as wanted.
+It goes at the end with the less critical data paths, over-pipelined if needed.</td></tr>
+<tr><td>R6</td><td>Virtual buffer before GR</td><td>&ldquo;A virtual buffer is just a virtual cell with a timing model
+depending on load/distance/steiner shape.&rdquo;</td></tr>
+<tr><td>R7</td><td>Realization follows the GR</td><td>The DR must follow the GR's gcells; it picks tracks and details.
+Buffer realization does the same, and so does PCRS. Repairs after a realization should be nearly non-existent. The
+owner is not sure this holds for the PCRS flops: siting a flop triggers a small edit.</td></tr>
+<tr><td>R8</td><td>Which edits wait</td><td>An edit that gives the placer new freedom stays before GR (gate sizing,
+wirelength resynthesis). An edit that only makes the current placement electrically legal waits for GR (buffers,
+repeaters, the clock tree, reset trees, hold cells).</td></tr>
+<tr><td>R9</td><td>Point of no return</td><td>After the stable GR, global placement does not resume in that run.
+Shortages found later become workdir knowledge for the next run.</td></tr>
+<tr><td>R10</td><td>GR and DR coordination</td><td>The current coordination stays. The GR is not a guarantee of
+success, because that would cost too much; it is &ldquo;if you do not even satisfy this, we are likely
+toasted&rdquo;. The GR must not become more conservative. When the DR reaches a deadlock it may try breaking its
+assigned gcells. If a path exists it asks the GR, and the GR updates the paths used. When the GR finds a new
+impossible situation it may move cells to neighbour gcells. This is a coordinated repair, preferred over stopping
+or ripping up many nets.</td></tr>
+<tr><td>R11</td><td>&ldquo;GR says OK&rdquo;</td><td>Routes are available, and the cell can be placed in or moved to
+those gcells.</td></tr>
+<tr><td>R12</td><td>No measurement step first</td><td>The disturbance is not measured first, because the run that
+shows the problem cannot be run on the development Mac.</td></tr>
+<tr><td>R13</td><td>Tree shape is decided late</td><td>&ldquo;Once we are closer to the end, we can have a better
+buffer (tree fanout).&rdquo; The fanout and depth of a tree are chosen at realization.</td></tr>
+</table>
+
+<h2 id="proposals">Proposals (planning session, not ruled)</h2>
+<table>
+<tr><th>#</th><th>Topic</th><th>Proposal</th></tr>
+<tr><td>P1</td><td>Closing the open point of R2</td><td>Split a realization in two. The netlist decision (how many
+buffers, which sinks each drives, which gcell) is taken at the stable GR. The site is taken in route-first order:
+a buffer is one more floating cell that takes the nearest legal site when its net comes up. A top X% net then gets
+its buffers sited and fixed together with it. Waiting until the whole top X% is anchored does not work, because many
+of the top X% nets are the buffered ones, and an overloaded net cannot be routed as one net and split afterwards
+without ripping an anchored route.</td></tr>
+<tr><td>P2</td><td>Scope of R2</td><td>&ldquo;No early buffers&rdquo; covers every source: the step 150 expansion,
+and the buffer sweeps and electrical cleanup of the step 160 repair loop. Deferring only the expansion would let the
+repair loop buffer the same overloaded nets.</td></tr>
+<tr><td>P3</td><td>Reading of R6</td><td>The virtual cell stores no decision (no &ldquo;isolate this sink&rdquo;,
+no &ldquo;split here&rdquo;). The planner at the GR decides count, grouping, buffer master and gcell fresh from the
+GR's tree and the timing at that moment. The mapper's fanout cap and root buffer master are at most upper
+bounds.</td></tr>
+<tr><td>P4</td><td>Model coverage</td><td>Any net can be a virtual cell; the model answers zero buffers for a small,
+short net. Today only an overloaded root that synthesis had buffered is modelled as a tree, and a long wire that
+will need repeaters is timed as a direct wire.</td></tr>
+<tr><td>P5</td><td>Three levels of space accounting</td><td>Placement: an averaged buffer area over the gcells a
+virtual tree is expected to cross. GR: the exact buffers per gcell, planned during the gate's rounds and charged
+to that gcell's cell density, pins and tracks. Realization: a site inside the gcell.</td></tr>
+<tr><td>P6</td><td>Flops under R7</td><td>Clock buffers and taps are bound to their gcell. A flop may leave its gcell
+by at most the cell margin the router already allows (one gcell). Each flop that changes gcell triggers a reroute of
+that flop's nets only. The count of such flops per run measures the preparation.</td></tr>
+<tr><td>P7</td><td>Detail of R11</td><td>A request is accepted when its gcell edges have real capacity left after
+the routed wires and the routes reserved for the nets still waiting. When it takes a waiting net's reservation, the
+GR reroutes only that net, and rejects the request when it cannot. After a rejection the DR tries another escape or
+reports the net.</td></tr>
+<tr><td>P8</td><td>How the work is judged</td><td>Each subtask is built behind an option that is off by default, with
+a results table for the owner, who keeps or discards it. Results are end results (unrouted nets, WNS and TNS, wire
+length) on rocket (ASAP7, PCRS clock) and liteeth on the Mac, plus the run of the symptom on the machine where it
+runs.</td></tr>
+</table>
+
+<h2>Design</h2>
+
+<h3>What is prepared today and what is missing</h3>
+<table>
+<tr><th>Realization</th><th>Prepared today</th><th>Missing</th></tr>
+<tr><td>Clock leaves and gates</td><td><code>synth.place.pcrs.gate_pull=2</code> (the default with
+<code>pcrs.clock</code>): one centroid per clock gate with the flops it clocks, from the start of final cell global
+placement. <code>pcrs.leaf_pull</code>: a centroid per clock leaf group.</td><td>The leaf pull is off by default
+(0).</td></tr>
+<tr><td>Clock trunk</td><td>The gate reserves clock tracks before the tree exists
+(<code>Legroute_options::clock_charge</code>: a spine track per gcell and a rib track every 4 gcell
+rows).</td><td>No guessed H-tree endpoints and no attraction to them were found.</td></tr>
+<tr><td>Clock tree itself</td><td>&mdash;</td><td>Built at step 170, before the gate. The opt-in
+<code>synth.route.clock_stage</code> is a late variant: after the final solve the router sites only the clocked
+cells and routes only the clock nets, they are fixed, and the final solve runs again around them. Under R9 that
+second solve does not exist.</td></tr>
+<tr><td>Reset trees</td><td>&mdash;</td><td>Built as real buffers during placement.</td></tr>
+<tr><td>Data buffers</td><td>The fast timer times an overloaded virtual root as the balanced tree it will become
+(<code>Wire_model::Virtual_tree</code>). On six HighTide designs the median ratio of estimated to realized delay is
+about 1.0, and about 40% of the expanded nets come out optimistic.</td><td>No space or track reservation. The model
+does not use the Steiner shape, and it does not cover long wires (P4). <code>pass/place/buffering/</code> has a site
+ledger, a negotiation between nets, pulls toward buffer gaps and virtual footprints in the density kernel; it works
+per net, is opt-in (<code>Options.native_gp_buffering</code>) and is not in the production flow.</td></tr>
+</table>
+
+<h3>The flow under this plan</h3>
+<table>
+<tr><th>Phase</th><th>What runs</th><th>Buffers, clock and reset</th></tr>
+<tr><td>Placement (steps 140&ndash;160)</td><td>Global placement, timing-driven placement, gate sizing, wirelength
+resynthesis. No buffer sweep.</td><td>Virtual cells with a timing model. Averaged space reserved on the gcells their
+trees are expected to cross. Clock pulls and guessed taps active.</td></tr>
+<tr><td>GR rounds (the gate)</td><td>Route on gcells, spread, resume placement. Cells may still move
+freely.</td><td>Still virtual. The GR plans them exactly per gcell and counts them in its limits (P5).</td></tr>
+<tr><td>Stable GR</td><td>The verdict passes with the planned buffers and the clock counted.</td><td>The point of
+no return (R9).</td></tr>
+<tr><td>After the stable GR</td><td>1. Clock realization. 2. A short GR repair for the flops that changed gcell.
+3. Data buffer decisions on the GR's tree. 4. Top X% route-first. 5. The rest of the nets, reset last. Small GR
+fixes throughout.</td><td>Real cells, bound to their gcell. Moves only inside the gcell margin; GR edits only for
+listed nets.</td></tr>
+</table>
+
+<h3>GR and DR coordination: today against R10</h3>
+<p>Today the coordination is one-way and happens once:</p>
+<ul>
+<li>The final placement is global-routed once more (<code>global_route_hints</code>) and the result is handed to
+the router in memory (<code>gcell::Hints</code>): for each net its gcells and the Steiner tree both routers use,
+for each cell its gcell.</li>
+<li>Route-first is bound (<code>route.gcell_bind</code>, on by default): a net is searched in its gcells widened by
+<code>route.gcell_margin</code> (1), and a cell takes a site in its gcell widened by
+<code>route.gcell_cell_margin</code> (1). A net the GR could not route is not bound, and neither is a net whose pin
+ended far from its gcells.</li>
+<li>What route-first cannot do inside the binding is written to <code>route/gcell_fail.tsv</code>, per gcell and
+kind. The flow does not read it back. Only the standalone <code>legroute_plan_tool</code> turns such a report into
+capacity cuts (<code>Legroute_options::gcell_cuts</code>).</li>
+<li>The repair passes search a leftover net in its gcells widened by <code>route.leftover_tube</code> (2), then
+anywhere. The GR is not told which path was used, and nothing checks that the GR is still feasible.</li>
+<li>Cells do move to neighbour gcells, but only at the verdict, before the DR
+(<code>synth.place.legroute.repair</code>, 3 passes by default). When the verdict fails only on gcells over a real
+pin or cell-density capacity, each pass moves cells out of them to the nearest gcell within
+<code>repair_reach</code> (8) that has room, and the verdict plan is measured again.</li>
+<li><code>legroute_plan()</code> routes the whole placement on every call. No entry that keeps the existing trees
+and reroutes only listed nets was found.</li>
+</ul>
+<p>What R10 and R11 add is small: the GR's usage (tracks per gcell edge, cells and pins per gcell) stays in memory
+during the DR, with one call, &ldquo;this net wants these gcells instead&rdquo; or &ldquo;this cell wants that
+gcell&rdquo;. The DR's deadlock escape, a buffer with no site in its gcell and a flop that changes gcell all use
+that call.</p>
+
+<h2>Subtasks — pending</h2>
+<p>The order below is the planning session's. The owner removed the measurement step that preceded it (R12).</p>
+<ul class="subtasks">
+<li><strong>A — The cheap arm: today's expansion, moved.</strong>
+  <ul>
+  <li>Run the existing <code>expand_virtual_buffers()</code> after the gate's selected round and before its
+  terminal legalization, instead of at step 150, so the buffers are legalized once with every other cell.</li>
+  <li>Switch off the buffer sweeps of step 160 (P2). The repair loop sizes and moves cells only.</li>
+  <li>Wirelength resynthesis judges its trials with the virtual model. Today each trial expands real buffers on a
+  private copy.</li>
+  <li>Reserve the averaged buffer area during placement (R3, P5), so the late expansion finds room.</li>
+  <li>This arm reuses today's position-aware expander, so it is not bound to gcells yet. It tests the main
+  hypothesis at low cost.</li>
+  <li>Report the shape of every realized tree at realization and at the end of the flow: cells, max depth, max
+  fanout and longest connection, the four numbers of <a href="#symptom">the symptom table</a>. The net of that
+  table is the first acceptance case.</li>
+  </ul>
+</li>
+<li><strong>B — The virtual cell model.</strong>
+  <ul>
+  <li>A delay model of load, distance and Steiner shape (R6) that applies to any net (P4): a fanout tree when the
+  net is overloaded, repeaters on a long wire, zero buffers otherwise.</li>
+  <li>The same model gives the expected buffer count and area per net, which feeds the space reservation of
+  A.</li>
+  <li>Calibrate against the realized trees. <code>LHD_VIRTUAL_TREE_DEBUG</code> already writes the estimated and
+  realized worst root-to-sink delay per root.</li>
+  </ul>
+</li>
+<li><strong>C — The GR plans the buffers.</strong>
+  <ul>
+  <li>During the gate's rounds a planner cuts each net's GR tree into stages and assigns each buffer to a tree
+  vertex and a gcell. Fanout, depth and buffer master are chosen there (R13, P3).</li>
+  <li>The planned buffers are charged to their gcell's cell density, pins and tracks, so the verdict counts
+  them.</li>
+  <li>The hints handed to the router carry the buffers of each net beside its gcells and tree.</li>
+  </ul>
+</li>
+<li><strong>D — GR-bound realization and the &ldquo;ask the GR&rdquo; call.</strong>
+  <ul>
+  <li>At the stable GR the planned buffers become cells assigned to a gcell with no site. Each takes its site in
+  route-first order (P1), inside its gcell widened by the cell margin (R7).</li>
+  <li>Keep the GR's usage in memory during the DR and add the request call of R10 and R11, with the reroute of
+  listed nets only (P7).</li>
+  <li>The DR's repair passes ask before they leave a net's gcells, and the accepted path updates the usage.</li>
+  <li>Enforce R9: after the stable GR no step resumes global placement. What does not fit is reported per gcell
+  and recorded for the next run (subtask G).</li>
+  </ul>
+</li>
+<li><strong>E — Late PCRS clock.</strong>
+  <ul>
+  <li>Prepare: keep the gate pull, evaluate the leaf pull as a default, and add guessed H-tree endpoints with an
+  attraction to them before GR (R3).</li>
+  <li>Realize the tree after the stable GR, with clock buffers and taps bound to gcells (R7). The opt-in
+  <code>route.clock_stage</code> is the starting point, without its second final solve.</li>
+  <li>Flops: the bounded exception of P6, if the owner accepts it, and the count of flops that changed gcell in
+  the report.</li>
+  </ul>
+</li>
+<li><strong>F — Reset last.</strong>
+  <ul>
+  <li>The reset trees stay virtual through placement and the GR and are realized after the other data nets, as
+  low-criticality data (R5). Where a reset path does not meet timing it gets more pipeline stages.</li>
+  </ul>
+</li>
+<li><strong>G — Workdir record.</strong>
+  <ul>
+  <li>Record what the run learned after the stable GR (R9): the buffers each net needed, the gcells that ran
+  short, the flops that changed gcell, the requests the GR rejected.</li>
+  <li>The next invocation prepares from the record instead of the model's guess: the space reservation, the pulls
+  and the gcell limits.</li>
+  </ul>
+</li>
+</ul>
+
+<h2>Subtasks — landed</h2>
+<p>None yet.</p>
+
+<h2>Open items</h2>
+<ul>
+<li><strong>The realization point (R2).</strong> At the stable GR, or after the top X% route-first. P1 proposes
+both, in two halves. Needs a ruling.</li>
+<li><strong>PCRS flops (R7).</strong> The owner is not sure a flop can be bound to its gcell. P6 proposes a bounded
+exception.</li>
+<li><strong>Cell moves to neighbour gcells (R10).</strong> The verdict's local repair already does this before the
+DR (see the coordination section). Whether the same repair should also answer a situation the DR finds, and through
+which call, is not designed.</li>
+<li><strong>The value of X.</strong> <code>route.anchor_frac</code> is 0 in the router's settings and 0.1 in the
+measured setting of <code>tools/routefirst/README.md</code>. What the flow passes was not checked.</li>
+<li><strong>Hold cells.</strong> R8 lists them among the edits that wait. Hold repair already runs after the route
+(step 230); the opt-in pre-route hold budget (<code>synth.place.pcrs.hold_area_um2</code>) would have to go through
+the call of subtask D.</li>
+<li><strong>Option names and defaults.</strong> Every subtask is opt-in until the owner rules on its results
+(P8).</li>
+<li><strong>The run of the symptom.</strong> Which design, net and machine, so that subtask A can be judged
+against the reference of <a href="#symptom">the symptom table</a>.</li>
+</ul>
+
+<h2>Risks</h2>
+<ul>
+<li><strong>An optimistic model with no way back.</strong> With R9, a net whose realized tree is slower than its
+model cannot be fixed by placement in that run. About 40% of today's expanded nets are optimistic, so subtask B
+carries weight.</li>
+<li><strong>The reservation is a guess.</strong> Too little space and the buffers find no site in their gcell; too
+much and the placement is spread for nothing. The workdir record (G) is the correction, one run later.</li>
+<li><strong>The gate still moves every cell.</strong> The picorv32 measurement shows the gate's rounds doing a
+large share of the placement work. If the placement before the gate is poor, &ldquo;stable&rdquo; arrives late, and
+the timing work of step 160 is still judged on wires the design does not keep.</li>
+<li><strong>The GR's usage during the DR.</strong> Keeping it and answering requests must stay cheap; R10 rules out
+a GR that guarantees the route.</li>
+</ul>
+
+<h2>Literature</h2>
+<ul>
+<li>Alpert, Hu, Sapatnekar and Villarrubia, &ldquo;A practical methodology for early buffer and wire resource
+allocation&rdquo;, DAC 2001 and IEEE TCAD 22(5), 2003 (RABID). Buffer sites are spread over the die as a resource of
+each tile, and nets are planned on the tile graph with a length-based buffer constraint. The closest precedent for
+P5.</li>
+<li>Alpert, Hu, Sapatnekar and Sze, &ldquo;Accurate estimation of global buffer delay within a floorplan&rdquo;,
+ICCAD 2004 and IEEE TCAD 25(6), 2006. A closed-form delay estimate for buffered two-pin and multipin nets, with
+blocks, that tracks a realizable insertion. Supports R6.</li>
+<li>OpenROAD global placement: the timing-driven mode runs a virtual <code>repair_design</code> to get slacks for
+its net weights, and <code>keep_resize_below_overflow</code> keeps the resizer's changes only below an overflow
+threshold (the tool's documentation).</li>
+<li>Recalled, not re-checked for this page: IBM's RUMBLE and path smoothing, which repair buffers that placement
+displaced; the Bonn repeater-tree flow, which rebuilds trees from the current placement.</li>
+</ul>
+
+<h2>Related</h2>
+<ul>
+<li><a href="../../pass/place/README.md">pass/place/README.md</a>: virtual buffer trees, wirelength resynthesis, the
+legroute plan.</li>
+<li><a href="../../pass/place/buffering/README.md">pass/place/buffering/README.md</a>: the buffer candidate,
+site, negotiation and density modules.</li>
+<li><a href="../../pass/place/pcrs/README.md">pass/place/pcrs/README.md</a>: the clock and reset networks, the gate
+and leaf pulls.</li>
+<li><a href="../../tools/routefirst/README.md">tools/routefirst/README.md</a>: the native track router and
+route-first.</li>
+<li><a href="../../docs/placer.html">docs/placer.html</a>: the placement phases and options.</li>
+</ul>
+</main>
+</body>
+</html>
