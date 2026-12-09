@@ -1,0 +1,46 @@
+/*
+:name: array_store_aggregate
+:type: comptime
+:verifier_pass: 21
+:verifier_fail: 0
+*/
+
+comb product<R, C>() -> (points:[R*C][2]U32) {
+  for i in 0..<(R*C) {
+    points[i] = [i/C, i%C]
+  }
+}
+
+comb product_named<R, C>() -> (points:[R*C](a:U32, b:U32)) {
+  for i in 0..<(R*C) {
+    points[i] = (a=i/C, b=i%C)
+  }
+}
+
+comb product_ref<R, C>() -> (points:[R*C][2]U32) {
+  for (i, row) in ref points {
+    row = [i/C, i%C]
+  }
+}
+
+const rows = product<C=3, R=2>()
+const named_rows = product_named<C=3, R=2>()
+const ref_rows = product_ref<C=3, R=2>()
+for i in 0..<6 {
+  cassert(rows[i][0] == i/3 and rows[i][1] == i%3)
+  cassert(named_rows[i].a == i/3 and named_rows[i].b == i%3)
+  cassert(ref_rows[i][0] == i/3 and ref_rows[i][1] == i%3)
+}
+
+mut sparse:[3][2]U8 = nil
+sparse[1] = [10, 20]
+for (i, row) in ref sparse {
+  if i == 1 {
+    row[1] += 1
+  } else {
+    row = [i, i + 1]
+  }
+}
+cassert(sparse[0][0] == 0 and sparse[0][1] == 1)
+cassert(sparse[1][0] == 10 and sparse[1][1] == 21)
+cassert(sparse[2][0] == 2 and sparse[2][1] == 3)

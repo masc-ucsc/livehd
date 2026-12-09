@@ -5746,18 +5746,19 @@ void uPass_constprop::process_tuple_set() {
   // `uc_load_id_q <= uc_load_id_d` this way, every write port's din a constant.
   auto invalidate_key = [&]() { st().set(key, Symbol_table::invalid_lconst); };
   if (val_child.is_ref) {
-    if (st().has_trivial(val_child.text)) {
-      const auto rv = st().get_trivial(val_child.text);
-      check_field_store_kind(key, rv);            // field/array write must keep its kind (cat 3)
-      check_unsigned_positive_overflow(key, rv);  // ... and fit its declared range (cat 3)
-      store_trivial(key, rv);
-    } else if (st().has_bundle(val_child.text)) {
-      auto b = st().get_bundle(val_child.text);
-      if (b) {
-        st().set(key, b);  // bundle pointer store (not a scalar value)
-      } else {
-        invalidate_key();
+    if (const auto value = st().comptime_scalar(val_child.text)) {
+      check_field_store_kind(key, *value);
+      check_unsigned_positive_overflow(key, *value);
+      store_trivial(key, *value);
+    } else if (auto bundle = st().get_bundle(val_child.text); bundle && !bundle->is_trivial_scalar()) {
+      // A positional bundle can have a scalar at slot zero. Store the entire
+      // bundle so a row assignment such as `points[i] = [x, y]` keeps both lanes.
+      for (const auto& [leaf, entry] : bundle->non_attr_entries()) {
+        const auto leaf_key = absl::StrCat(key, ".", leaf);
+        check_field_store_kind(leaf_key, entry.trivial);
+        check_unsigned_positive_overflow(leaf_key, entry.trivial);
       }
+      st().set(key, bundle);
     } else {
       invalidate_key();
     }

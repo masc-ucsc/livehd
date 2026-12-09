@@ -3479,6 +3479,17 @@ void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& 
         auto fc = ln->get_first_child(nid);
         if (fc.is_valid() && ln->get_type(fc) == Lnast_ntype::Lnast_ntype_ref) {
           defined.insert(std::string(ln->get_name(fc)));
+          if (ln->get_type(nid) == Lnast_ntype::Lnast_ntype_for) {
+            // A `ref` loop writes back to its iterable after each iteration.
+            const auto iterable = ln->get_sibling_next(fc);
+            if (iterable.is_valid() && Lnast_ntype::is_ref(ln->get_type(iterable))) {
+              const auto body = ln->get_sibling_next(iterable);
+              const auto mode = body.is_invalid() ? Lnast_nid{} : ln->get_sibling_next(body);
+              if (mode.is_valid() && Lnast_ntype::is_const(ln->get_type(mode)) && ln->get_name(mode) == "ref") {
+                defined.insert(std::string(ln->get_name(iterable)));
+              }
+            }
+          }
         }
       }
     }
@@ -18460,17 +18471,27 @@ void uPass_runner::unroll_for() {
   // pick (try_resolve_tuple_get rewrites a runtime entry to a copy; constprop
   // folds a comptime entry). This is the path that fixes the parse-time-unroll
   // accumulation drop, since walk_loop_iteration handles outer-`mut` writes.
-  // The shape comes from constprop's tuple, or — for `for x in args` inside a
-  // comb — from the gathered var-arg entries (which aren't a constprop tuple).
-  std::optional<std::vector<std::pair<std::string, bool>>> shape = try_tuple_shape(iterable);
-  // A specialized array input has a concrete extent in io_meta, but no
-  // constprop tuple: its elements are slices of the packed runtime port.
+  // A declared array's extent includes unwritten entries. Inlined array ports
+  // carry that extent on the local bundle, and standalone ports carry it in io_meta.
   const auto* array_port = lm->get_lnast()->io_meta().find(iterable);
-  if (!shape && array_port && array_port->array_size > 0) {
+  int64_t extent = array_port ? array_port->array_size : 0;
+  bool iterates_rows = array_port && !array_port->inner_dims.empty();
+  if (const auto bundle = symbol_table_.get_bundle(iterable)) {
+    const auto& size = bundle->get_attr("__array_size");
+    if (size.is_just_i64() && size.to_just_i64() > 0) {
+      extent = size.to_just_i64();
+      const auto& flat_size = bundle->get_attr("__array_flat_size");
+      iterates_rows |= flat_size.is_just_i64() && flat_size.to_just_i64() > extent;
+    }
+  }
+  std::optional<std::vector<std::pair<std::string, bool>>> shape;
+  if (extent > 0) {
     shape.emplace();
-    for (int64_t i = 0; i < array_port->array_size; ++i) {
+    for (int64_t i = 0; i < extent && std::cmp_less(i, inline_budget_); ++i) {
       shape->emplace_back(std::to_string(i), true);
     }
+  } else {
+    shape = try_tuple_shape(iterable);
   }
   if (!shape) {
     if (auto vit = vararg_bindings_.find(iterable); vit != vararg_bindings_.end()) {
@@ -18517,7 +18538,7 @@ void uPass_runner::unroll_for() {
           }
         }
       }
-      if (!elem_dt && array_port && array_port->array_size > 0 && !array_port->elem_bool) {
+      if (!elem_dt && upass::decl_facts::is_1d_scalar_array_port(array_port) && !array_port->elem_bool) {
         upass::uPass::Decl_scalar_type dt;
         dt.range_max = upass::max_from_bits(array_port->elem_bits, array_port->elem_signed);
         dt.range_min = upass::min_from_bits(array_port->elem_bits, array_port->elem_signed);
@@ -18525,10 +18546,20 @@ void uPass_runner::unroll_for() {
       }
       const bool ok = walk_loop_iteration(
           [&]() {
+            // A pick from an unwritten entry may produce no binding. Anchor
+            // the iterator here so a write inside an inner block survives to writeback.
+            symbol_table_.declare_bare(tagged_i);
             if (elem_dt && (elem_dt->range_max || elem_dt->range_min)) {
               emit_inline_declare_typed(tagged_i, elem_dt->range_max, elem_dt->range_min);
             }
             emit_inline_tuple_pick(tagged_i, iterable, index_text);  // value = t[index]
+            if (iterates_rows) {
+              // An unwritten row can read as nil with a leaf's scalar type.
+              // Preserve the aggregate kind of the iteration binding.
+              if (auto row = symbol_table_.get_bundle_for_write(tagged_i)) {
+                row->set_value_kind(upass::Kind::tuple);
+              }
+            }
             if (!idx_var.empty()) {
               emit_inline_binding(idx_var, Lnast_node::create_const(std::to_string(cur_pos)));  // idx = position
             }
@@ -21942,9 +21973,8 @@ void uPass_runner::process_lnast() {
     // Delay-assign carries timing; emit verbatim (see upass.md invariant 6).
     C_OP(delay_assign)
 
-    // For — comptime range-loop unroll (tuple-iteration for-loops are still
-    // unrolled by prp2lnast and never emit a `for` node). The body is re-walked
-    // once per iteration with the iter var bound; see unroll_for.
+    // Range and tuple loops bind their iteration variables and re-walk the
+    // body once per iteration; eligible range loops can roll instead.
     case Ntype::Lnast_ntype_for:
       unroll_for();
       break;

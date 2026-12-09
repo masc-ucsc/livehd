@@ -1,0 +1,9 @@
+/*
+:name: array_row_store_overflow
+:type: error
+:error: does not fit its declared range
+:help: widen the declared type
+*/
+
+mut rows:[2][2]U2 = nil
+rows[0] = [0, 4] // locate_error_here

@@ -1121,8 +1121,13 @@ upass::Vote uPass_bitwidth::process_store(std::string_view dst_name, Bundle& dst
   // exactly. Any other path invalidates the root's scalar range (per-field
   // ranges are a follow-up; an unbounded fallback is sound — the declared
   // envelope still bounds it).
-  check_array_elem_fit(dst_name, range_of_operand(src.back()), why_unbounded(src.back()));
-  note_inferred_access(dst_name, src.first(src.size() - 1), &src.back());
+  const auto& value = src.back();
+  if (value.bundle && !value.bundle->is_trivial_scalar()) {
+    check_array_whole_fit(dst_name, value);
+  } else {
+    check_array_elem_fit(dst_name, range_of_operand(value), why_unbounded(value));
+  }
+  note_inferred_access(dst_name, src.first(src.size() - 1), &value);
   // Every selector (index) preceding the value must be a non-negative index.
   for (std::size_t i = 0; i + 1 < src.size(); ++i) {
     check_index_nonneg(range_of_operand(src[i]), src[i].name);
@@ -2048,8 +2053,7 @@ void uPass_bitwidth::walk_dest(const std::shared_ptr<Lnast>& dest) {
 }
 
 void uPass_bitwidth::check_array_whole_fit(std::string_view name, const upass::Operand& value) {
-  // A whole-array store of known entries (`mut m:[4]u4 = (1, 2, 3, 20)`, or a
-  // scalar fill) writes every element: each entry must fit the element type.
+  // A whole-array or row store of known entries writes every supplied element.
   if (!value.bundle || !is_array_name(name)) {
     return;
   }
@@ -2064,7 +2068,7 @@ void uPass_bitwidth::check_array_whole_fit(std::string_view name, const upass::O
     }
     return true;
   };
-  if (value.bundle->has_named_top() || value.bundle->unnamed_top_count() > 1) {
+  if (!value.bundle->is_trivial_scalar()) {
     for (const auto& [key, e] : value.bundle->non_attr_entries()) {
       if (!judge(e.trivial)) {
         return;
