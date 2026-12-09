@@ -35,7 +35,7 @@ struct Rails {
   int bottom = -1, top = -1;
 };
 // Read the physical lower/upper rails from ordinary standard-cell PG pins.
-// A second followpin layer may have no PG pins (ASAP7 M2); it uses the same rail
+// A second followpin layer without PG pins uses the same rail
 // width. Polarities must agree across the masters that share the row.
 // Only one-row masters define a row's rails: a multi-row master (a two-row
 // domino abstract) spans several rows, and its PG rail parity is a placement

@@ -11,9 +11,8 @@
 
 namespace livehd::physical {
 // Pin metal and the escape layer above it, connected by one cut layer. The
-// native router (pass/route) takes the escape in either direction (ASAP7 and
-// Sky130HD: horizontal, nangate45: vertical); the placement-side pin-access
-// enumerator (pin_access.hpp) serves a horizontal escape only.
+// native router (pass/route) takes the escape in either direction. The
+// placement-side pin-access enumerator (pin_access.hpp) requires a horizontal escape.
 struct Pin_access_layers {
   std::string pin, escape, cut;
 };
@@ -115,9 +114,8 @@ struct Tech_profile {
   // global router holds back (0: unknown). legroute's real capacity check admits 1 minus it.
   double                     route_layer_adjustment = 0;
   // legroute's steering route takes power-grid shapes shorter than a gcell by the length they cover
-  // (place.legroute.pg_partial_tracks=auto). sky130hd: its 1.6 um met3 landings under every met4 stripe otherwise
-  // leave met3 72% of its tracks (sha3 808 vs 1,098 unrouted over 4 paired seeds, no net lost
-  // elsewhere); asap7 keeps the whole-track count.
+  // (place.legroute.pg_partial_tracks=auto). With whole-track accounting, a short via landing consumes
+  // as much capacity as an obstruction spanning the gcell.
   bool                       legroute_pg_partial_tracks = false;
   Pg_strategy                pg;
   // Which policies the profile defines. A profile may state only part of the

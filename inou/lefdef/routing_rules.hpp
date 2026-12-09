@@ -37,7 +37,7 @@ std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double 
 // empty context fails. Other layers are ignored. This does not prove ownership,
 // manufacturing rules or electrical connectivity.
 Rule_check check_metal_union_context(const Shape& query, std::span<const Shape> context);
-// Compiles the supported ASAP7 LEF58 forms once. EOL/keepout checks are
+// Compiles the supported LEF58 forms once. EOL/keepout checks are
 // directional and corner checks require facing convex corners. Parallel-edge
 // trigger conditions are conservatively assumed active. The original LEF model is
 // never modified. Explicit DEF tracks are required for RIGHTWAYONGRIDONLY and

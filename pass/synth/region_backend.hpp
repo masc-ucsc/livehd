@@ -126,9 +126,8 @@ struct Driver_options {
   // the region holds flops: "auto" = the mapped DFF cell's clk->Q + setup read
   // off its Liberty timing tables (liberty::Dff_cell), "<ps>" = that many
   // picoseconds, "0" = no margin. A backend's region timer sees only the
-  // combinational cone; the period OpenSTA checks includes the launch flop's
-  // clk->Q and the capture flop's setup (69 ps of a 400 ps ASAP7 period on
-  // br_arb_rr), so a region sized to the full period misses it by exactly that.
+  // combinational cone. The clock period also includes the launch flop's
+  // clk->Q and the capture flop's setup.
   std::string reg_margin = "auto";
   bool verbose = false;
   // Combinational adder architecture for Sum/comparators (arith.hpp) and the

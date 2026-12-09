@@ -784,6 +784,24 @@ livehd::placement::Options placement_options(const Options& opts) {
   if (out.macro_seed != "free" && out.macro_seed != "color-quadratic" && out.macro_seed != "hierarchy-spread") {
     throw Lhd_error{"usage", "unknown macro seed " + out.macro_seed, "expected free, color-quadratic or hierarchy-spread"};
   }
+  out.macro_explore = synth_set(opts, "place.macro.explore", "auto");
+  if (out.macro_explore != "auto" && out.macro_explore != "true" && out.macro_explore != "false") {
+    throw Lhd_error{"usage", "invalid synth.place.macro.explore: " + out.macro_explore, "expected auto, true or false"};
+  }
+  out.macro_explore_candidates.clear();
+  for (std::stringstream list(synth_set(opts, "place.macro.explore.candidates", "color-quadratic,hierarchy-spread")); list.good();) {
+    std::string name;
+    std::getline(list, name, ',');
+    if (name.empty()) {
+      continue;
+    }
+    if (name != "color-quadratic" && name != "hierarchy-spread") {
+      throw Lhd_error{"usage", "unknown macro explore candidate " + name, "expected color-quadratic or hierarchy-spread"};
+    }
+    out.macro_explore_candidates.push_back(name);
+  }
+  out.macro_explore_cell_iterations = static_cast<unsigned>(integer("place.macro.explore.cell_iterations", "300"));
+  out.macro_explore_eval_iterations = static_cast<unsigned>(integer("place.macro.explore.eval_iterations", "200"));
   if (!out.macro_seed_state.empty()) {
     check_inputs_exist({out.macro_seed_state});
     if (out.macro_seed != "free") {
@@ -3456,12 +3474,16 @@ void synth_command(Options& opts, Result& res) {
     const auto selected = fs::absolute(opts.workdir) / "macro_seed/selected.json";
     if (fs::is_regular_file(selected)) {
       const bool authored = opts.metadata && std::ranges::any_of(opts.metadata->records().GetArray(), [&](const auto& r) {
+        if (!r.HasMember("class") || !r["class"].IsString()) {
+          return false;
+        }
         const std::string_view klass = r["class"].GetString();
         return (klass == "livehd.placement.hints" || klass == "livehd.placement.state")
                && (opts.top.empty() || !r.HasMember("design") || !r["design"].IsString() || r["design"].GetString() == opts.top);
       });
       if (!authored) {
         opts.sets.emplace_back("synth.place.macro.seed_state", selected.string());
+        opts.macro_seed_from_workdir = true;
       }
     }
   }
@@ -4579,13 +4601,24 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
 
   if (!place_options.macro_seed_state.empty()) {
-    const auto bundle = livehd::metadata::Bundle::read(place_options.macro_seed_state);
-    if (bundle.select("livehd.placement.state", top).size() != 1) {
-      throw Lhd_error{"usage", "macro seed needs one placement state for " + top, ""};
-    }
-    auto poses = livehd::placement::read_macro_state(bundle, top);
-    if (!poses.empty()) {
-      place_options.macro_replay_poses = std::make_shared<const std::vector<livehd::placement::Macro_pose>>(std::move(poses));
+    place_options.macro_seed_optional = opts.macro_seed_from_workdir;
+    try {
+      const auto bundle = livehd::metadata::Bundle::read(place_options.macro_seed_state);
+      if (bundle.select("livehd.placement.state", top).size() != 1) {
+        throw std::invalid_argument("macro seed needs one placement state for " + top);
+      }
+      auto poses = livehd::placement::read_macro_state(bundle, top);
+      if (!poses.empty()) {
+        place_options.macro_replay_poses = std::make_shared<const std::vector<livehd::placement::Macro_pose>>(std::move(poses));
+      }
+    } catch (const std::exception& error) {
+      if (!place_options.macro_seed_optional) {
+        throw Lhd_error{"usage", error.what(), ""};
+      }
+      // The workdir's training belongs to another design or schema: place freely, as without it.
+      livehd::diag::warn("lhd.synth", "macro-seed-stale", "unused")
+          .msg("ignoring the workdir's trained macro arrangement {}: {}", place_options.macro_seed_state, error.what())
+          .emit();
     }
   }
   if ((place_options.macro_seed != "free" || place_options.macro_replay_poses) && (!place_options.full || place_options.macro_mode != "none")) {
@@ -5786,9 +5819,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // prior routing policy in the reused workdir. Cache hits restore their
       // own reports above; recomputation must only publish newly produced ones.
       if (!steps_resume) {
-        for (const auto* file : {"macro_handoff.json", "macro_seed.json", "macro/macro_handoff.json", "macro/macro_seed.json"}) {
+        for (const auto* file : {"macro_handoff.json", "macro_seed.json", "macro/macro_handoff.json", "macro/macro_seed.json", "macro/explore.json"}) {
           fs::remove(fs::path(place_options.output_dir) / file);
         }
+        fs::remove_all(fs::path(place_options.output_dir) / "macro/explore");
         fs::remove(fs::path(place_options.output_dir) / "preroute.json");
         fs::remove(fs::path(place_options.output_dir) / "power_grid.json");
         fs::remove(fs::path(place_options.output_dir) / "pcrs_clock.json");
@@ -6082,6 +6116,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       };
       if (measure_macro) {
         place_options.macro_handoff_evaluate = evaluate;
+      }
+      if (place_options.macro_explore != "false" && !sdc.empty()) {
+        place_options.macro_explore_evaluate = evaluate;
       }
       const auto rank = [&](const livehd::placement::Ranking_view& state) {
         if (gui_session) {

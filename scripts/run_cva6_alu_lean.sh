@@ -8,7 +8,7 @@ set -euo pipefail
 # plus a one-line instantiation top (scripts/cva6_module_wrappers/cva6_alu_export.sv),
 # and it needs CVA6's `alu` module elaborated with CONCRETE parameter defaults --
 # a bare `alu` leaves CVA6Cfg/fu_data_t at their empty/`logic` defaults, which
-# yields degenerate 1-bit ports (see scripts/CVA6_SV2V_FILELIST_REFERENCE.md #4).
+# yields degenerate 1-bit ports.
 #
 # Rather than vendor a modified copy of core/alu.sv (413 lines that would silently
 # drift from upstream), we DERIVE alu_concrete.sv from the real alu.sv with a

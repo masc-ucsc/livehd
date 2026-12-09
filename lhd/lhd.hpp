@@ -142,6 +142,9 @@ struct Options {
   // enabled=false, so a benchmark row can tell a disabled tier from an old
   // binary. There is deliberately no per-tier switch.
   bool incremental = true;
+  // synth: synth.place.macro.seed_state was picked up from the workdir's trained selection (W/macro_seed/selected.json),
+  // not given by the user. A selection that no longer fits the design warns and places the macros freely.
+  bool macro_seed_from_workdir = false;
 
   std::string              impl_kind, impl_path, impl_top;  // lec --impl
   std::string              ref_kind, ref_path, ref_top;     // lec --ref
@@ -2513,6 +2516,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "macro arrangement: free, color-quadratic, or hierarchy-spread (default: trained workdir state if present, otherwise free)"},
     {"place.macro.seed_state", "", Synth_set_option::Kind::file, "replay a measured memory arrangement at the macro stage from a placement state JSON file"},
     {"place.macro.measure", "false", Synth_set_option::Kind::boolean, "measure WNS and TNS on the macro handoff and write macro_handoff.json"},
+    {"place.macro.explore", "auto", Synth_set_option::Kind::file,
+     "macro plan tries the generator arrangements beside its own and keeps the best timed one: auto (two or more hard macros, constrained timing), true, false"},
+    {"place.macro.explore.candidates", "color-quadratic,hierarchy-spread", Synth_set_option::Kind::file, "generators the macro plan explores (comma list)"},
+    {"place.macro.explore.cell_iterations", "300", Synth_set_option::Kind::integer, "GP iterations spreading the cells around a generator's fixed macros"},
+    {"place.macro.explore.eval_iterations", "200", Synth_set_option::Kind::integer, "final-cell GP iterations of each candidate's timing score"},
     {"place.macro.timing_interval",
      "50",
      Synth_set_option::Kind::integer,

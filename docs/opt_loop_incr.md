@@ -2,19 +2,7 @@
 
 **What it is.** `lhd` can reuse the result of a previous compile when the
 sources have not meaningfully changed. This document describes how that works,
-what makes a cached result valid, and what is still wrong with it. The detailed
-measurement record — the 2026-08-14 audit findings, the harness items, the lever
-pool, the iteration log and the traps, all the F/H/L/I/T numbers other docs and
-scripts cite — lives in [`opt_loop_incr_log.md`](opt_loop_incr_log.md). The live
-numbers live in [`current_opt_loop_incr.html`](current_opt_loop_incr.html),
-rendered from `../lhdsuite/bench/ledger.jsonl`.
-
-Its sibling is [`opt_loop_synth.md`](opt_loop_synth.md): same shape, different
-objective. That one optimizes the *netlist*; this one optimizes the *rebuild*.
-
-> **No number in this document is a target.** Wall-clock figures are proxies
-> from one machine and one build, kept for orientation and ratio only. Compare
-> deltas within one host's ledger, never across hosts (ruling **I11**).
+what makes a cached result valid, and what is still wrong with it.
 
 ---
 
@@ -170,8 +158,6 @@ Rule 3 is deliberate and expensive: correctness of a cached compile depends on
 the compiler binary, so the binary is part of the key. Expect a cold first build
 after every `bazel build`.
 
-Rule 4 is currently **too coarse** — see §7.
-
 ---
 
 ## 4. What a change invalidates
@@ -322,71 +308,14 @@ same reason (ruling **I2**: warm ≡ cold is *structural*).
 
 ---
 
-## 7. Where the time actually goes
+## 7. Measuring reuse
 
-Measured 2026-08-30 on one host with one `lhd` build — proxies, not a baseline.
-minion, 179 Pyrope units, `lhd compile … --emit verilog:`:
-
-| scenario | wall | verdict |
-|---|---:|---|
-| cold | 4.71 s | — |
-| no edit, `--emit-dir lg:` only | 0.055 s | 85× — the fast path |
-| no edit, `--emit verilog:` | 0.68 s | 12× slower than the same hit above |
-| comment-only edit | 0.88 s | works |
-| one-token semantic edit to one leaf | 4.53 s | **1.04× — the cache buys nothing** |
-| any unrelated `--set pass.abc.*` | 4.64 s | full cold, every time |
-
-Five things that reads out of:
-
-1. **A real edit is not incremental at all.** Refused for the warning reason
-   (§6), then dirtied across the whole reverse cone (§4). Fixing those two is
-   the project.
-
-2. **A hit costs 12× more than it should unless the output is a bare `lg:`
-   directory.** Two causes, both mechanical. The Tier-B restore re-digests
-   *every* body in the cached library to validate it (341 ms on minion), while
-   the `lg:` fast path validates a published file inventory instead (15 ms).
-   And the driver materializes the entire LNAST forest *before* attempting the
-   Tier-B restore, which a total hit never reads — roughly 200 ms of pure waste,
-   in violation of the comment on the function that does it.
-
-3. **The option context is too coarse.** Every `--set` goes into the key,
-   including pure synthesis and STA knobs that cannot reach the front end.
-   Adding `--set synth.area_relax=200` throws the whole compile cache away.
-   The key should cover the options that actually feed the front end and
-   lowering — the same closure the code salt already hashes.
-   *(2026-09-18: `sim.*` keys no longer enter the context, so flipping a
-   `sim.tune.*` knob keeps every compile-cache hit — [`simopt.md`](simopt.md)
-   §13. The rest of the narrowing is still open.)*
-
-4. **`pass.formal` is 44% of a cold compile** (2.08 s of 4.71 s) and has no
-   cache. Irrelevant to a hit, paid on every miss — which today means every real
-   edit.
-
-5. **The cache is large and nothing collects it.** 67 MB for 3.9 MB of source,
-   and cold wall time rises 24–31% on big designs to populate it.
-
-### A warning about the scoreboard
-
-The `Compile only` row for **minion** on `current_opt_loop_incr.html` reports
-0.91× for the *no-change* scenario — worse than not caching. That number is
-real but it is not measuring what its column header says. `minion/tests/comment1/`
-and `dino/tests/comment1/` are checked-in variant files that went **stale** when
-the Pyrope corpus was regenerated on 2026-08-20: they now differ from
-`pyrope/` semantically, not just by a comment. Reproduced — a true comment-only
-touch on the same design is 0.88 s, the shipped fixture is 7.05 s.
-
-The designs whose variants are *generated* by appending a comment line
-(`matched_filter`, `xs_alu`, `xs_renametable`, `cva6`) report 15×–32× on the
-same column. Re-derive the two checked-in fixtures, or convert those cores to
-generated variants, before reading anything else into those rows. A benchmark
-fixture that drifts silently is worse than no benchmark.
-
----
+Use the same compiler binary, options and requested outputs for both runs.
+Measure a clean build, an unchanged rebuild, a comment-only edit and a
+semantic edit to one leaf. Generate the edits from the measured baseline
+so the comment-only case remains equivalent as the source evolves.
 
 ## 8. The queue
-
-Ranked by measured time, most valuable first.
 
 1. **Per-unit diagnostic attribution, and stop refusing on warnings** (§6).
    Unblocks a whole mode rather than a percentage: today every design that emits
@@ -396,55 +325,45 @@ Ranked by measured time, most valuable first.
    leaf edits — the common case — from whole-design rebuilds into local ones.
    Ships together with the legalize `inlined:` record; neither is safe alone.
 
-3. **Make a hit cheap** (§7.2). Validate the graph library the way the `lg:`
+3. **Make a hit cheap**. Validate the graph library the way the `lg:`
    fast path does, and try the Tier-B restore before materializing the LNAST
    forest.
 
-4. **Narrow the option context** (§7.3). Small, mechanical, and it stops
+4. **Narrow the option context**. Small, mechanical, and it stops
    unrelated flags from destroying the cache.
 
-5. **Cache a `pass.formal` verdict** (§7.4). A `cold_ms` lever, and the residual
+5. **Cache a `pass.formal` verdict**. A `cold_ms` lever, and the residual
    cost on the dirty cone once 1 and 2 land.
 
-6. **Cache size and collection** (§7.5).
+6. **Cache size and collection**.
 
-7. **Sub-file grain**, only if XiangShan-scale is the target. `Rob.prp` is
-   405,279 lines in a single `pub mod`, so per-file grain gives it nothing: a
-   one-character edit costs a 20 s reparse. Needs per-def or intra-file
-   incremental parsing. Do not start here.
+7. **Sub-file grain.** A single large source unit must be reparsed after even a small edit. Per-definition reuse could reduce that cost.
 
 ---
 
 ## 9. Rulings
-
-Stable identifiers — other documents, tests and `../lhdsuite/bench` scripts cite
-these by number.
 
 | # | ruling |
 |---|---|
 | **I1** | Warm wall time is the primary number; cold wall time is the guardrail. Halving the warm rebuild for 5% more cold time is a win; halving it by doubling cold is not. Measure both, always. |
 | **I2** | Soundness is not tradeable. A wrong reuse is a miscompile, which is strictly worse than a slow build. Warm must equal cold *structurally*; source locations are exempt, because a comment insertion shifts every byte offset. A digest collision must be harmless by construction — the fingerprint proposes, an exact comparison over preserved inputs decides. |
 | **I3** | Simulated throughput is a hard guardrail. Cheap ways to cut simulator *build* time — splitting translation units, lowering the optimization level, coarsening inlining — cost cycles/s. A change that buys compile time with simulated throughput is rejected even if net wall time improves. |
-| **I4** | Hit *count* is never the gate; time *re-done* is. minion once hit 199 of 264 ABC regions for a 1.0× speedup, because everything expensive was in the 65 that missed. |
+| **I4** | Measure the time spent redoing work. Expensive cache misses can dominate a build with a high hit rate. |
 | **I5** | A `store-failed` is a bug; a principled refusal is reported, not hidden. "This shape is not reusable" is a design decision and must be counted separately from "the cache tried to snapshot this and could not", which recomputes forever. |
 | **I6** | Every item is a **lever**, drawn one at a time and measured — never a prerequisite phase to be completed first. Ordering constraints live on the individual levers, not on a calendar. The one exception is the measurement harness: nothing is meaningful until the numbers are trustworthy. |
 | **I7** | One lever per iteration; the ledger is the product. A two-change iteration cannot be attributed. A measured negative result is recorded and is worth as much as a positive one. |
 | **I8** | No per-design tuning *by hand*. Every lever is a shared default; the only per-design values are the tool-measured `*.tune.*` decisions of **I14**. The only action a warm build may require of a user is naming a `--workdir`. *(Amended 2026-09-18 by I14.)* |
-| **I10** | One ledger, shared with `opt_loop_synth`; rows carry a `flow` field. The ABC **key and salt soundness** rules are owned here and consumed there; the ABC **recipe and partition knobs** are owned there and never touched here. |
-| **I11** | Numbers are per-host and per-baseline; nothing here is a target. Stamp `host`, `lhd_git_sha`, `lhdsuite_git_sha` and `pdk_version` on every row and compare only within one host. Re-baseline after any PDK, toolchain or machine change. |
+| **I10** | Rebuild measurements cover the validity of ABC cache keys and salts. Synthesis measurements cover the ABC recipe and partition settings. |
+| **I11** | Record the host, toolchain, design and PDK revisions for each measurement. Compare runs under the same conditions. |
 | **I12** | *(2026-08-30)* **Source units compile independently.** Elaboration does not propagate constants or values across a module boundary — only inlining does, and inlining is not on by default. A **body** change dirties its own unit; only an **interface** change dirties the units that import it. The current transitive-import-closure invalidation is over-conservative with respect to the language, not merely unoptimized. Its one true exception is legalize's inlining repair (§5), which must be recorded explicitly. |
 | **I13** | *(2026-08-30)* **A warning never blocks reuse.** Errors do — a failed compile stores nothing — but a warning is not a correctness signal. Warm-equals-cold in the diagnostic stream is achieved by attributing records to source units and replaying the clean ones (§6), never by refusing to reuse. |
 | **I14** | *(2026-09-18, amends I8)* **Measured per-design tuning is allowed** — the `<owner>.tune.*` knobs, learned per workdir under `<cmd>.tune.profile` — iff all five hold. (1) **It never changes results.** Sim values, stdout, verdicts and checkpoints are byte-identical for one seed whenever `?` is zero-filled (a profiling run, or an explicit `compile.unknown_zero=true`); under random fill a `?` draw may differ between vectors, which is legal nondeterminism of an unspecified bit. A synthesized netlist stays equivalent; LEC may change only time-to-verdict. Enforced by the knob allowlist AND by an oracle on every trial. (2) **An explicit `--set` always wins**; explicit knobs are frozen. (3) **`lhd.incremental=false` or `<cmd>.tune.profile=off` yields the shared defaults** and reads or writes no tune data. (4) **Every run prints the applied vector** as the `--set` list that reproduces it. (5) **A prediction only proposes a trial**; the ledger's measured result on the same host, structure and testbench decides. Hand-picked per-design knob lists stay out of scope. The sim implementation is documented in [`simopt.md`](simopt.md) §13. |
-
-*(**I9** selects which designs are routine benchmark targets and which are
-periodic stress runs; it is recorded with the rest of the target selection in
-[`opt_loop_incr_log.md`](opt_loop_incr_log.md).)*
 
 ---
 
 ## 10. Traps
 
-- **A benchmark fixture can drift.** §7. A checked-in "comment-only" variant
+- **A benchmark fixture can drift.** A checked-in "comment-only" variant
   stops being comment-only the moment the corpus is regenerated, and nothing
   fails — the scenario just quietly measures something else.
 - **`./bazel-bin` points at the last-built configuration.** Two sessions
@@ -498,8 +417,4 @@ periodic stress runs; it is recorded with the rest of the target selection in
 |---|---|
 | implementation | `lhd/lhd_compile_cache.cpp`, driven from `lhd/lhd_kernel_compile.cpp` (`compile_sources`) |
 | acceptance tests | `lhd/tests/lhd_compile_cache_test.sh` — gating and telemetry, exact comment-only reuse, semantic invalidation (including a manufactured digest collision that the exact tree compare must still reject), context mismatch, cache damage as a refused cold miss, `store_failed` as a hard failure, structural warm≡cold over a mixed dirty cone, ghost-definition pruning, shared-workdir coexistence, diagnostic replay, generic-binding flips, restored io metadata; `lhd/tests/lhd_lg_reuse_io_test.sh` — shared `lg:` dirs (ownership record, reference-aware prune, stale-instance refusal on a partial restore) |
-| benchmark harness | `../lhdsuite/bench/matrix.sh` — one row per (phase, mode) into `bench/ledger.jsonl` |
 | sim tune store (I14) | `<workdir>/incr/scopes/sim/<scope>/tune.jsonl`, beside the compile scope; outside every generation key (only the resolved vector reaches the color root's key) — [`simopt.md`](simopt.md) §13 |
-| live scoreboard | [`current_opt_loop_incr.html`](current_opt_loop_incr.html), rendered from the ledger |
-| detailed record | [`opt_loop_incr_log.md`](opt_loop_incr_log.md) |
-| sibling loop | [`opt_loop_synth.md`](opt_loop_synth.md) |

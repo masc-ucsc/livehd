@@ -168,9 +168,7 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
         protected_net = true;
         clock_net = true;
       }
-      // A net into the native clock tree is a clock net even where the timer labels the buffer input as data: on
-      // Sky130HD NVDLA partition_a a gated clock feeding the tree was taken for data, its region was resynthesized
-      // and a clkbuf_1 came to drive 4,353 clock sinks (clock latency median 5.6 ns against 3.3 ns without).
+      // Keep the clock-tree input out of data-path resynthesis even if the timer labels the buffer input as data.
       if (colon != std::string::npos) {
         const std::string instance = node.pin.substr(0, colon);
         const auto dot = instance.rfind('.');

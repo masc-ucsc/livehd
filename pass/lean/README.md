@@ -228,7 +228,7 @@ by LEC.  The gate runs BEFORE `pass.lean`:
 
 ```text
 1. LiveHD compile        RTL -> LGraph                        (lhd compile verilog)
-2. LEC gate              prove/classify RTL == LGraph         (scripts/run_dino_lgraph_lec_gate.sh)
+2. LEC gate              prove/classify RTL == LGraph         (lhd lec)
                            default lec.engine=auto,
                                    lec.hier=true,
                                    lec.semdiff=structural
@@ -239,9 +239,7 @@ by LEC.  The gate runs BEFORE `pass.lean`:
 5. certificate bridge    generated model = graph certificate  (per-design cert theorems)
 ```
 
-`scripts/run_dino_lgraph_lean.sh` runs step 2 automatically before step 3 unless
-`RUN_LEC_GATE=false`.  A REFUTED design aborts the run; INCONCLUSIVE is a
-recorded warning (set `LEC_STRICT=true` to make it a hard gate for CI).  The
+The
 RTL-to-LGraph equivalence proven here is what lets steps 3-5 restrict their claim
 to "generated model = LGraph certificate" instead of re-proving RTL semantics.
 
@@ -332,35 +330,12 @@ per-design instantiation the emitter prints.
   itself, so `lake build LeanSemanticPrimitives.Translation.OpBridge` checks the
   library and its usage together and the check cannot drift from the lemma.
 
-**DINO coverage:** the emitter generates a **sorry-free** bridge for all three
-DINO variants, and **all three are proven end-to-end**.
-
-| design | nodes | wall | peak RSS | result |
-|---|---|---|---|---|
-| `SingleCycleCPU` | 4,772 | 23.2 min | 13.3 GB | **proven** — `exit 0`, 0 errors, 0 sorries |
-| `PipelinedCPU` | 5,061 | 27.7 min | 14.9 GB | **proven** — `exit 0`, 0 errors, 0 sorries |
-| `PipelinedDualIssueCPU` | 10,740 | 57.4 min | 29.6 GB | **proven** — `exit 0`, 0 errors, 0 sorries |
-
-For the proven designs `_comb`, `_next` and `_step` are all shown equal to the
-certificate model.  Scope of the claim: these prove *fast model ⇔ certificate*
-for the RTL in `generated/rtl_lgraph_equiv_latest/lec/refs/<Top>_ref.sv`, not for
-later revisions of the DINO sources (for the pipelined variants, those refs may
-predate the register-file bypass fix in the pipelined emit objects);
-regenerate the refs to make the claim about newer RTL.
-
 ### Scaling design of the fast-view bridge
 
-The emitter uses two representations that keep the generated proof linear in
-the node count; the monolithic alternatives are O(N²) and do not finish
-(measured on DINO, 4772 nodes):
-
-| what | bad form | cost | good form | cost |
-|---|---|---|---|---|
-| `φ` / `sourceEnv` / `graphCert.nodes` | flat `if n = k` chain, `List.find?` (also: a balanced `if`-*tree*, which is no better — reducing it beta-substitutes the key across the whole N-node term) | O(N²), 47 h / 94 GB unfinished | `BT` **data** + recursive `BT.find`, values as input-independent closures → O(log N) per lookup | O(N) |
-| `<Top>_bridge_rec` combiner | `simp only [...] at hn` + `rcases hn with h │ h │ …` (N-way) + N bullets — an N-deep `Or.casesOn` whose motive carries the rest, plus N goal substitutions | > 3 h 56 m unfinished | term-mode right fold over `List.forall_mem_cons` | ~127 s |
-
-With both in place the per-node recurrence theorems dominate the run (≈280 ms
-per node on DINO).
+Graph bindings use a balanced tree and `BT.find`, giving logarithmic lookup as
+the graph grows. The bridge combines the per-node recurrence proofs with a
+term-mode right fold over `List.forall_mem_cons`. This avoids expanding a
+case split for every node across the remaining proof.
 
 #### GetMask all-ones fast path
 
@@ -380,7 +355,7 @@ whose `by decide` side condition grows with the mask width.  Notes:
   all-ones mask *is* the mask width.  A Get_mask that **truncates** (source wider
   than output) therefore gets a mask wider than its output, making that side
   condition **false**, and the node cannot close by either lemma.  `op_census.py`
-  reports this as a hard FAIL.  DINO and `cva6_tlb_gate` contain no such node.
+  reports this as a hard FAIL.
 
 ### Static gates before a long run
 
@@ -429,52 +404,6 @@ For a new design, use a verification ladder: the 1-flop sequential design →
   for long runs use a detached `systemd-run --user -p CPUQuota=800%` service (a
   `--scope` dies with the launcher).  Do not run several ~10 GB Lean instances
   concurrently: they OOM each other and the failures look like results.
-
-### CVA6 modules
-
-CVA6 is proved per module: each module is lowered as a subtree through a gate
-wrapper that binds the config parameters (`scripts/cva6_module_wrappers/`), then
-follows the same pipeline as DINO, with the LEC gate still mandatory:
-
-```text
-subtree lowering → LEC gate (RTL ≡ LGraph) → pass.lean --set formal.lean.emit_fast_bridge=true
-    → static gates (seconds) → full typecheck
-```
-
-Proven modules:
-
-| module | nodes | flops | max width | GetMask (all-ones) | wall | peak RSS | result |
-|---|---|---|---|---|---|---|---|
-| `cva6_alu_export` | 6,305 | 0 (comb) | 576 | 2,681 (100 %) | 4 h 15.8 min | 25.3 GB | `exit 0`, 0 errors, 0 sorries — `_comb` proven |
-| `cva6_tlb_gate` | 2,061 | 137 | 513 | 901 (100 %) | 5 h 12.5 min | 12.2 GB | `exit 0`, 0 errors, 0 sorries — `_comb`/`_next`/`_step` all proven |
-
-Also proven with `emit_fast_bridge=true` (`exit 0`, 0 errors, 0 sorries): the
-CVA6 modules `ras`, `instr_realign`, `raw_checker`, `controller`, `csr_buffer`,
-`compressed_decoder` and `instr_scan`.
-
-**Trust footprint of the ALU proof** (audited): 0 `sorry`, 0 `admit`, 0 `axiom`;
-6,305 per-node `_rec` theorems (one per node, all kernel-checked); 6,548 kernel
-`decide`s; and exactly **4** `native_decide` uses — `topo.Nodup`,
-`∀ n ∈ topo, (nodes n).isSome`, `DepOrderedB`, and `BT.keys phiTree ⊆ topo`.  All
-four are *structural* well-formedness facts about a concrete finite graph, not
-semantic claims, so the Lean compiler enters the trusted base only for those; every
-semantic step (per-node recurrences, combiner, closers) is kernel-checked.
-
-**Reproduce:**
-```bash
-# ALU (combinational, explicit file list, derives alu_concrete.sv from upstream)
-LEAN_EMIT_CERT=true LEAN_EMIT_FAST_BRIDGE=true RUN_LEAN=true \
-  scripts/run_cva6_alu_lean.sh
-
-# TLB gate (sequential; slang + gate wrapper, NOT sv2v -- see
-# scripts/CVA6_SV2V_FILELIST_REFERENCE.md for why)
-CVA6_TOP=cva6_tlb_gate \
-CVA6_WRAPPER_FILE=$PWD/scripts/cva6_module_wrappers/cva6_tlb_gate.sv \
-CVA6_FILELIST=$PWD/generated/cva6_filelists/cv64a6_imafdc_sv39_hpdcache_wb.top_cva6.flistplus.f \
-YOSYS_MEMORY_MODE=collect \
-LEAN_EMIT_CERT=true LEAN_EMIT_FAST_BRIDGE=true RUN_LEAN=true \
-  scripts/run_cva6_module_lean_stress.sh
-```
 
 ## Build
 
@@ -541,9 +470,7 @@ file it cannot discharge.  It was never a LiveHD limit, and it is opt-in.
 ```
 
 > A cap is reported as `node n_<id> (node) has width <w> > max_width=<N>` and
-> aborts the emit.  Before 2026-10-26 the default was `1024`, which made that
-> message the first thing most CVA6-scale designs hit; it is not a capability
-> limit of the emitter.
+> aborts the emit.
 
 Notes:
 - Constant *value* arbitrary precision is independent of this knob and always on
@@ -583,88 +510,6 @@ lake env lean <livehd>/generated/pass_lean_smoke/simple/lean/simple_add_Lgraph.l
 Expected result: the generated fast model and non-empty graph certificate
 typecheck.  The theorems that the fast model equals the certificate evaluator
 are only emitted with `--set formal.lean.emit_fast_bridge=true` (step 5 above).
-
-## DINO LEC Gate Results (RTL-vs-graph, step 2)
-
-`scripts/run_dino_lgraph_lec_gate.sh` proves the post-cprop LGraph is
-semantically equivalent to the raw RTL, per design, before any Lean generation:
-
-```text
-impl = lhd compile verilog <design .sv> -> post-cprop LGraph
-ref  = raw RTL (all modules concatenated), independently elaborated
-lhd lec --impl lg:<lg> --ref verilog:<raw.sv> --top <T> --reader yosys-verilog \
-        --set lec.engine=auto --set lec.hier=true --set lec.semdiff=structural
-```
-
-Because cprop reshapes the impl side, `semdiff=structural` cannot short-circuit;
-the auto portfolio (ind|bmc, cvc5) discharges the proof via flop-cut miters.
-Measured results (each `0 via semdiff, 1 via solver` — a real semantic proof):
-
-| Design                  | Verdict | Engine (cvc5)     | Flop-cut miters |
-|-------------------------|---------|-------------------|-----------------|
-| SingleCycleCPU          | PROVEN  | ind, ~0.57 s      | 42 cuts, UNSAT  |
-| PipelinedCPU            | PROVEN  | ind, ~0.56 s      | 73 cuts, UNSAT  |
-| PipelinedDualIssueCPU   | PROVEN  | ind, ~1.16 s      | 106 cuts, UNSAT |
-
-This is the genuine RTL-faithfulness gate (not a compiler-determinism check):
-a mistranslation such as a wrong `Get_mask(a,-1)` mask width would be REFUTED here.
-
-## DINO Lean Gate
-
-All three DINO CPUs convert RTL → Lean model.  Each emitted
-`<Top>_Lgraph.lean` has typed `<Top>_in` / `<Top>_out` / `<Top>_state` structures
-(fixed-width `BitVec n`), the `<Top>_comb` / `<Top>_next` / `<Top>_step` fast
-model, and (with `emit_cert=true`) the graph certificate + `evalGraph`-correct
-instantiation.
-
-| Design | Lean model | Lean typecheck | RTL ≡ LGraph (LEC gate) |
-|---|---|---|---|
-| SingleCycleCPU | ~19k lines | model+cert typechecks (~3 min, ~6 GB) | PROVEN — 42 flop-cut miters, cvc5 |
-| PipelinedCPU | ~20k lines | model+cert typechecks (~3.7 min, ~6.5 GB) | PROVEN — 73 flop-cut miters, cvc5 |
-| PipelinedDualIssueCPU | ~42k lines | **model-only** typechecks (~10 min, ~10 GB) | PROVEN — 106 flop-cut miters, cvc5 |
-
-### A. Generate one design directly (fastest, self-contained)
-
-```bash
-cd <livehd>
-SC=<chisel-build>/build_singlecyclecpu_d          # dir holding SingleCycleCPU*.sv
-OUT=generated/dino_readme_ex
-mkdir -p "$OUT/work" "$OUT/lean"
-
-./bazel-bin/lhd/lhd compile verilog "$SC"/*.sv \
-  --reader yosys-verilog --top SingleCycleCPU \
-  --workdir "$OUT/work" --emit-dir lean:"$OUT/lean" \
-  --set yosys.setundef=zero \
-  --set formal.lean.strict=true \
-  --set formal.lean.emit_cert=true          # false = model-only (faster to typecheck)
-# -> $OUT/lean/SingleCycleCPU_Lgraph.lean
-#    (add --set formal.lean.max_width=0 for unlimited width; see the max_width section)
-```
-
-Swap `--top PipelinedCPU` / `PipelinedDualIssueCPU` (and their `build_*_d` dirs)
-for the other two designs.
-
-### B. Generate all three via the pipeline script (LEC gate → generate → typecheck)
-
-```bash
-cd <livehd>
-LEAN_EMIT_CERT=true \
-OUT=<livehd>/generated/dino_lgraph_lean_dev \
-scripts/run_dino_lgraph_lean.sh
-```
-
-This runs the RTL≡LGraph **LEC gate first** (aborts on REFUTED), then `pass.lean`,
-then typechecks each model. Useful env: `RUN_LEC_GATE=false` (skip gate),
-`RUN_LEAN=false` (skip typecheck / model-only), `LEAN_EMIT_CERT=false`
-(model-only emission), `LEAN_MAX_WIDTH=0` (unlimited width).
-
-### C. Typecheck a generated design by hand
-
-```bash
-cd <livehd>/formal/lean
-TMPDIR=<livehd>/generated/dino_lgraph_lean_dev/runtime_tmp \
-lake env lean <livehd>/generated/dino_lgraph_lean_dev/lean/SingleCycleCPU_Lgraph.lean
-```
 
 ## Memory Nodes
 
@@ -776,13 +621,6 @@ bazel-bin/lhd/lhd compile verilog ram1.sv --reader yosys-slang --top ram1 \
 (`yosys-slang` reader; the `yosys-verilog` reader can trip a yosys `memory -nomap`
 assert on some RAM shapes. A function-typed state field cannot `deriving Repr`, so
 `<Top>_state` derives `Inhabited` only when it holds a memory.)
-
-Real CVA6 SRAM (`tc_sram`) via the module stress runner:
-
-```bash
-cd <livehd>
-CVA6_TOP=tc_sram LEAN_EMIT_CERT=true scripts/run_cva6_module_lean_stress.sh
-```
 
 ## Unbounded proofs (`sym_verify`, `sym_refmap`)
 

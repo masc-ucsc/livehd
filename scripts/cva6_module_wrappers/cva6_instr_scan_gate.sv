@@ -3,8 +3,7 @@
 // Its only parameter is `CVA6Cfg`; every port is already plain `logic`, so this
 // wrapper does nothing but bind the config so the module elaborates standalone.
 // Without it, `CVA6Cfg` defaults to `config_pkg::cva6_cfg_empty` and the
-// `CVA6Cfg.VLEN`-wide ports collapse to 1 bit (see
-// scripts/CVA6_SV2V_FILELIST_REFERENCE.md section 4).
+// `CVA6Cfg.VLEN`-wide ports collapse to 1 bit.
 module cva6_instr_scan_gate
   import ariane_pkg::*;
 #(

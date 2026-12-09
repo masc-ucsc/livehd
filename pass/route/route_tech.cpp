@@ -95,8 +95,8 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
   if (tech.routing_layers.size() < 2) {
     throw std::runtime_error("the technology LEF has no routing layer above the pin layer");
   }
-  // Which layers: a registered profile states what the reference flow routes on (ASAP7 stops at M7, below the two
-  // thick layers). Without one, the lowest routing layer holds the pins and every layer above it with tracks is used.
+  // A registered profile selects the signal layers. Without one, the lowest routing layer holds the pins
+  // and the stack extends through the layers above it that have tracks.
   std::vector<std::string> names;
   const ph::Tech_profile* profile = nullptr;
   try {
@@ -282,8 +282,7 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
   for (size_t k = 0; k < out.layers.size(); ++k) {
     const std::string lower = k == 0 ? out.pin_layer : out.layers[k - 1].name;
     const std::string upper = out.layers[k].name;
-    // The pin via's landing lies on the pin shapes: across them is what has to be narrow, whatever the LEF calls the
-    // pin layer's direction (nangate45: horizontal metal1, vertical pin bars).
+    // The pin via must fit across the pin shape. A pin can run across its layer's preferred direction.
     const bool lower_h = k == 0 ? out.pin_horiz : direction(lower), upper_h = direction(upper);
     // MINIMUMCUT: where default-width wires need a multi-cut via, the single-cut model stops below that layer.
     if (const int cuts = ph::minimum_cuts(tech, lower, upper, tech.layers.at(lower).width, tech.layers.at(upper).width); cuts > 1) {
@@ -398,9 +397,7 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
     }
   };
   pads();
-  // A via pad wider than its wire must still leave the spacing to a wire on the next track. Where the pad of the
-  // topmost via does not (sky130: the via to met5 has a 1.18 um pad on met4, whose tracks are 0.92 um apart), the
-  // model cannot place that via, and the top layer is left unused.
+  // A via pad must leave clearance to a wire on the next track. Stop the stack below a via that cannot fit.
   const auto fits = [&](const Tech_layer& ly) { return ly.pitch <= 0 || ly.pitch - ly.w - ly.bump >= ly.spacing; };
   // keep_unfit_top keeps such a layer: the router then lets the pad claim the next track where a via sits.
   while (!keep_unfit_top && out.layers.size() > 2 && (!fits(out.layers.back()) || !fits(out.layers[out.layers.size() - 2]))) {

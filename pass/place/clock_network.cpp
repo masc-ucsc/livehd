@@ -1128,7 +1128,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   }
   // Counted for diagnosis; no report reads them yet (clang -Werror,-Wunused-but-set-variable).
   [[maybe_unused]] size_t constant_domains = 0, retained_demoted = 0;
-  // Round up the largest per-design 99th percentile of pre-route optimism on near-hold paths (minimax, litedram, LiteEth).
+  // The calibrated reserve rounds up the largest per-design 99th percentile of pre-route optimism on near-hold paths.
   const double hold_margin_ps = options.clock_skew_hold_margin_ps.value_or(tech.lef.macros.contains("BUFx2_ASAP7_75t_R") ? 29. : 0.);
   auto& graph = *placed.graph;
   auto& fp = placed.floorplan;
@@ -1182,10 +1182,8 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     instances.emplace(c.name, &c);
   }
   [[maybe_unused]] size_t upsized_sources = 0;  // plain buffers at the root of a large gated subtree, given the strongest drive
-  // Before any plan holds a pin: a plain buffer driving a clock net of 64 or more sinks is a gated subtree's source, which
-  // the tree cannot size. Logic optimization upstream sized it for a data load (Sky130HD NVDLA partition_a: two clkbuf_1
-  // from IO resynthesis drove 4,353 and 4,097 sinks, clock latency 5.6 ns median). It takes the strongest buffer with the
-  // same pins.
+  // A plain buffer at the root of a gated subtree may have been sized for a data load.
+  // Before planning the tree, give a source with at least 64 sinks the strongest buffer with the same pins.
   if (options.clock_source_upsize) {
     for (size_t ni = 0; ni < fp.nets.size(); ++ni) {
       const auto& net = fp.nets[ni];
@@ -1311,9 +1309,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       }
     }
     limits.skew_bound_ps = std::isfinite(period) ? options.clock_skew_period_fraction * period / 2 : 0.;
-    // The padding balancing may add to one arm is bounded by the same share of the period that useful skew may move a sink:
-    // padding every early arm to the slowest gated branch made every IO path pay that branch's insertion (Sky130HD NVDLA
-    // partition_a: chains of eight delay cells, 3.8 ns of a 7.61 ns period).
+    // Cap padding at the useful-skew share of the period so a slow gated branch cannot delay every IO path.
     if (options.clock_pad_limit_ps < -1.5) {
       limits.pad_limit_ps = std::isfinite(period) ? options.clock_skew_period_fraction * period : -1.;
     }
@@ -1459,9 +1455,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     }
     if ((!d.loads.empty() || !d.direct.empty()) && d.source_connection && d.source_connection->instance != "PIN"
         && constant_masters.contains(instances.at(d.source_connection->instance.str())->macro)) {
-      // A clock pin tied to a constant (an unused or test register) has no edge to distribute: no tree, no buffer.
-      // The tie cell drives its load directly and is placed beside it (Sky130HD NVDLA partition_a: 544 such domains,
-      // each with a buffer and a clock-priority net to a tie cell that could sit millimetres away).
+      // A constant clock pin has no edge to distribute. Place the tie cell beside its load and drive it directly.
       ++constant_domains;
       continue;
     }
@@ -1472,9 +1466,8 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       const auto& conn = *d.source_connection;
       const auto label = physical::connection_label(conn);
       const auto pos = pin_position(label);
-      // A retained pin stays on the existing source so that it sees the same edge as the gate it pairs with. When
-      // placement put it farther than the source can drive (Sky130HD NVDLA partition_a: 1.1 mm, no legal repeater
-      // chain), it joins the tree as an ordinary sink: buffered, and timed like every other sink.
+      // A retained pin shares its source with the paired gate. If the source cannot drive the distance,
+      // the pin joins the tree as an ordinary buffered sink.
       for (size_t k = d.source_model.direct.size(); k-- > 0;) {
         const auto& load = d.source_model.direct[k];
         const double far = std::abs(load.x_um - pos.first / fp.dbu) + std::abs(load.y_um - pos.second / fp.dbu);
@@ -1523,11 +1516,8 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
           source.driver = source_cell(tech, cell->second, pin->second, placed.prects, drive.input_slew_ps);
         }
       }
-      // The reach rule above keeps a retained pin near the source, not within its drive: a weak source with retained pins on
-      // all sides can exceed its slew limit before the tree adds anything, and then no repeater chain can start at it (NVDLA
-      // partition_o: a synthesis BUFx2 at the die edge, six fork pins on 444 um of wire, 'no legal clock repeater chain from
-      // source'). The farthest retained pins then join the tree as ordinary sinks, one at a time, until the source drives the
-      // rest and, when the domain has a tree, one buffer input beside it. A source that drives them is left as it was.
+      // Even nearby retained pins can exceed the source's slew limit in aggregate. Move the farthest into
+      // the tree one at a time until the source can drive the rest and the tree's first buffer input.
       if (!source.direct.empty() && !drivers.empty()) {
         const auto& first = *std::ranges::min_element(drivers, {}, &pcrs::Clock_driver::input_ff);
         const auto drives = [&] {
@@ -1604,10 +1594,8 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   // The build that is kept may leave an infeasible domain without a tree (its sinks stay on the original net, and the report
   // says why); a trial that would be accepted on a tree it cannot build still fails, so the search counts it as infeasible.
   bool tolerate_infeasible = false;
-  // The enable storage of a discrete gate (latch or opposite-edge flop) is timed against the gate's own clock pin by the
-  // gating check, not against the flops below the gate. Balancing gives its arm the gate arm's downstream insertion, so it
-  // is not padded up to the gated subtree (Sky130HD NVDLA partition_a: eight delay cells, 3.9 ns, in front of an enable
-  // flop, and a -711 ps gating check).
+  // The gating check times enable storage against the gate's own clock pin. Give the enable arm the gate arm's
+  // downstream insertion so balancing preserves their relative arrival at the gate.
   std::map<Pin_label, Pin_label> enable_arms;  // storage-side fork pin -> gate-side fork pin
   if (options.clock_enable_with_gate) {
     for (const auto& gate : gates.gates) {

@@ -30,9 +30,8 @@ struct Io_environment {
     std::set<std::string> inputs, outputs;
   };
   std::optional<Critical_ports> critical_ports;
-  // Every output of the region is on a net with a clock pin (a discrete clock gate, a clock buffer or mux). Such a
-  // region is clock network: a remap may buffer the gated clock, and the buffer is then placed like logic, far from
-  // the gate's latch (Sky130HD NVDLA partition_a: 1.2 mm, and no clock tree could be built). It is not resynthesized.
+  // When every output drives a clock pin, leave the region to clock synthesis. A logic remap could
+  // insert a buffer on the gated clock and place it beyond the driving latch's reach.
   bool drives_clock = false;
 };
 // A physical pin in the region's definition; bus port bits use name[bit].

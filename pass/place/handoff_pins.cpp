@@ -75,9 +75,8 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
     }
     l.width = std::ceil(width / (2 * grid)) * 2 * grid;
     l.length = 2 * ph::min_area_half_length(l.width, area, grid);
-    // The router reaches a pin by a via from a crossing track of the routing layer below or above: the pin spans at
-    // least the closer of those pitches, so one such track always crosses it (nangate45 metal5: the 0.14 um square
-    // the width alone gives lies between metal4 tracks 0.28 um apart). The LEF pitch of the neighbouring layers.
+    // A via reaches the pin from a crossing track on an adjacent layer. Span at least one pitch
+    // of the more closely spaced crossing tracks so there is a landing.
     {
       const auto& stack = tech.routing_layers;
       const auto at = std::find(stack.begin(), stack.end(), l.name);
@@ -98,10 +97,8 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
         }
       }
       l.length = std::max(l.length, std::ceil(cross / (2 * grid)) * 2 * grid);
-      // The pin sits flush with its die edge, and the crossing tracks need not start at the edge (nangate45: metal5 at
-      // y 0.07 + k 0.28 um, the top 0.29 um below the die's top edge, so a metal6 pin 0.28 um long at the top met none
-      // and 379 floonoc IOs had no landing). At an edge where the pin of this length covers no crossing track with a
-      // half wire width of the pin to spare, it reaches to the nearest one.
+      // Tracks can start away from the die edge. Extend each edge pin to the nearest crossing
+      // track if its default length leaves less than half a wire width beyond the track.
       l.side.fill(l.length);
       const double lo = i == 0 ? fp.die.xl : fp.die.yl, hi = i == 0 ? fp.die.xh : fp.die.yh, margin = l.width / 2;
       std::array<double, 2> need{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
@@ -282,9 +279,8 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
       spilled.emplace_back(pin, reason);
     }
   }
-  // An edge with as many pins as tracks, where supply metal or a neighbour's spacing takes some of them (nangate45
-  // floonoc: 3214 pins on the 3214 metal5 tracks of an edge): the pins left over take the nearest legal track of any
-  // edge, their own first, then by distance to the pin. Without leftovers nothing here runs.
+  // Supply metal and spacing can exhaust an edge's tracks. Retry spilled pins on their own edge first,
+  // then on the other edges in order of distance.
   for (const auto& [pin, why] : spilled) {
     const auto& t = result[pin.index];
     const std::array<double, 4> distance = {std::abs(t.x - fp.die.xl), std::abs(t.x - fp.die.xh), std::abs(t.y - fp.die.yl), std::abs(t.y - fp.die.yh)};

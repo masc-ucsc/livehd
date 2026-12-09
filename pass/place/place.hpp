@@ -536,6 +536,13 @@ struct Options {
   Evaluate macro_handoff_evaluate;  // measure the returned macro frame, including snapped memories and IO
   std::string macro_seed = "free", macro_seed_state;
   std::shared_ptr<const std::vector<Macro_pose>> macro_replay_poses;
+  bool macro_seed_optional = false;  // replayed state came from the workdir's training: a stale one warns and places freely
+  // synth.place.macro.explore (auto|true|false): the macro plan also tries these generators and keeps the arrangement whose
+  // short final-cell GP (eval_iterations) times best; a generator's own macro stage spreads its cells with cell_iterations.
+  std::string macro_explore = "auto";
+  std::vector<std::string> macro_explore_candidates{"color-quadratic", "hierarchy-spread"};
+  unsigned macro_explore_cell_iterations = 300, macro_explore_eval_iterations = 200;
+  Evaluate macro_explore_evaluate;  // the flow's setup timing of a placed Result (unset: no exploration)
   // Optional lightweight path ranking for placement weights. Detailed timing
   // remains available through fp_evaluate for resizing and resynthesis.
   Rank chunk_timing;  // Detailed boundary timing at packet export.

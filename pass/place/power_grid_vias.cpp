@@ -32,8 +32,7 @@ std::array<int64_t, 2> enclosure(const ph::Via_rule_layer& layer, const ph::Laye
   return {x, y};
 }
 std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64_t dbu, const Pg_via_request& req, bool apply_enclosures = true) {
-  // Followpins can run against the LEF preferred direction (ASAP7 M1).
-  // Extend enclosures across the actual strap width, not its nominal direction.
+  // Followpins can run against the LEF preferred direction. Extend enclosures across the actual strap width.
   const bool lower_vertical = req.lower_size[0] < req.lower_size[1];
   const bool upper_vertical = req.upper_size[0] < req.upper_size[1];
   const auto width_matches
@@ -101,9 +100,8 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
       // At a pin contact, keep both via enclosures inside the crossing window.
       // This also avoids an overhanging upper pad at the end of a fixed pin.
       available = std::min(available, std::min(req.lower_size[axis], req.upper_size[axis]) - 2 * std::max(c.enc[axis], c.enc[axis + 2]));
-      // A pin narrower than the other metal's pad admits no cut that way (sky130 fakeram: met4 pins 1.2 um wide
-      // under a met5 pad of 1.42 um). Each pad then only has to stay inside its own metal: the wider pad overhangs
-      // the pin on the strap it belongs to.
+      // If the crossing window is too narrow, each enclosure can still fit on its own metal.
+      // The wider pad overhangs the pin along the strap.
       if (available < c.size[axis]) {
         available = own;
       }

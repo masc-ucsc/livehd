@@ -610,66 +610,93 @@ def check_macro_seed():
             'synth.place': 'true', 'synth.place.fp': 'centroid', 'synth.place.iterations': 10, 'synth.place.fp.iterations': 10,
             'synth.place.final.iterations': 10, 'synth.place.grid.density': 8, 'synth.place.halo': 0.5, 'synth.place.utilization': 0.1,
             'synth.place.io_resynth': 0, 'synth.place.resize': 'false', 'synth.place.timing_driven': 'false', 'synth.place.pcrs': 'false',
-            'synth.place.resynth': 'false', 'synth.place.wl_resynth': 'false', 'synth.place.legroute': 'false', 'synth.route': 'false'}
+            'synth.place.resynth': 'false', 'synth.place.wl_resynth': 'false', 'synth.place.legroute': 'false', 'synth.route': 'false',
+            'synth.place.macro.explore.cell_iterations': 10, 'synth.place.macro.explore.eval_iterations': 10}
     args = [str(design), '--top', 'top'] + [x for k,v in opts.items() for x in ('--set', f'{k}={v}')]
     work = root / 'trained'
     def synth(where, *extra, success=True):
         ret = subprocess.run(['lhd/lhd', 'synth', *args, '--workdir', str(where), *extra], capture_output=True, timeout=25)
         assert (ret.returncode == 0) == success, (ret.stdout, ret.stderr)
         return where / 'synth/place'
-    subprocess.run([sys.executable, 'scripts/macro_seed.py', '--lhd', 'lhd/lhd', '--workdir', str(work), '--', *args], check=True, timeout=30)
-    selected = json.loads((work / 'macro_seed/selected.json').read_text())[0]
-    report = json.loads(Path(selected['selection']['scores']).read_text())
-    assert all(r.get('valid') and math.isfinite(r['wns_ps']) for r in report['screen']), report
-    places = [Path(r['directory']) / 'work/synth/place' for r in report['screen']]
-    assert len({tuple(sorted((p / 'fp_membership.tsv').read_text().splitlines())) for p in places}) == 1
-    for filename in ('fp_candidates.json', 'fp_pins.jsonl'):
-        assert len({(p / filename).read_bytes() for p in places}) == 1, filename
-    def pins(p):
-        return (p / 'out.def').read_text().split('\nPINS ', 1)[1].split('END PINS', 1)[0]
-    assert len({pins(p) for p in places}) > 1
-    assert not (places[0] / 'macro_seed.json').exists()
-    states = [(p / 'macro_seed.json').read_bytes() for p in places[1:]]
-    assert states[0] != states[1]
-    # Replay the published selection using only its project workdir.
-    replay = synth(work, '--set', 'synth.place.macro.measure=true') / 'macro'
-    chosen = next(i for i,r in enumerate(report['screen']) if r['candidate'] == report['selected'])
-    assert json.loads((replay / 'macro_handoff.json').read_text()) == json.loads((places[chosen] / 'macro_handoff.json').read_text())
-    # A fixed state must cross the final-cell boundary exactly. This also exercises replay if the free control won.
-    saved = places[1] / 'macro_seed.json'
-    replay = synth(root / 'fixed', '--set', f'synth.place.macro.seed_state={saved}', '--set', 'synth.place.macro.measure=true')
-    assert (replay / 'macro/macro_seed.json').read_bytes() == saved.read_bytes()
+    def train(where, *extra):
+        subprocess.run([sys.executable, 'scripts/macro_seed.py', '--lhd', 'lhd/lhd', '--workdir', str(where), '--seeds', '1000', '--keep-trials',
+                        *extra, '--', *args], check=True, timeout=30)
+        return json.loads(next(where.glob('macro_seed/study-*/scores.json')).read_text())
     pattern = r'^- (\S+) test_sram \+ FIXED (\(.*?\) \S+)'
     def memories(path):
         return dict(re.findall(pattern, path.read_text(), re.M))
+    def stage(p, name):
+        return p / 'macro' / name if (p / 'macro' / name).exists() else p / name
+    # The default macro plan explores: four memories and constrained timing. Every candidate is scored and the
+    # arrangement handed to the final cells is the selected one.
+    explored = synth(root / 'explored')
+    plan = json.loads((explored / 'macro/explore.json').read_text())
+    assert [c['name'] for c in plan['candidates']] == ['free', 'color-quadratic', 'hierarchy-spread'], plan
+    assert all(math.isfinite(c['wns_ps']) for c in plan['candidates']), plan
+    if plan['selected'] != 'free':
+        chosen = json.loads((explored / 'macro/macro_seed.json').read_text())[0]['templates'][0]['hints']
+        assert {h['subject'][0] for h in chosen} == set(memories(explored / 'out.def'))
+    off = synth(root / 'unexplored', '--set', 'synth.place.macro.explore=false')
+    assert not (off / 'macro/explore.json').exists()
+    # Offline training: each arrangement through the whole flow, exploration off.
+    report = train(work)
+    selected = json.loads((work / 'macro_seed/selected.json').read_text())[0]
+    assert selected['selection']['candidate'] == report['selected']
+    trials = {r['candidate']: r for r in report['trials']}
+    assert set(trials) == {'free', 'color-quadratic', 'hierarchy-spread'}, trials
+    assert all(r.get('valid') and math.isfinite(r['wns_ps']) for r in trials.values()), trials
+    places = [Path(trials[n]['directory']) / 'work/synth/place' for n in ('free', 'color-quadratic', 'hierarchy-spread')]
+    assert not any((p / 'macro/explore.json').exists() for p in places)
+    assert len({tuple(sorted(stage(p, 'fp_membership.tsv').read_text().splitlines())) for p in places}) == 1
+    for filename in ('fp_candidates.json', 'fp_pins.jsonl'):
+        assert len({stage(p, filename).read_bytes() for p in places}) == 1, filename
+    def pins(p):
+        return (p / 'out.def').read_text().split('\nPINS ', 1)[1].split('END PINS', 1)[0]
+    assert len({pins(p) for p in places}) > 1
+    assert not (places[0] / 'macro/macro_seed.json').exists()
+    states = [(p / 'macro/macro_seed.json').read_bytes() for p in places[1:]]
+    assert states[0] != states[1]
+    # Replay the published selection using only its project workdir: the chosen trial's memories, no exploration.
+    replay = synth(work)
+    chosen = Path(trials[report['selected']]['directory']) / 'work/synth/place'
+    assert memories(replay / 'out.def') == memories(chosen / 'out.def')
+    assert not (replay / 'macro/explore.json').exists()
+    # A fixed state must cross the final-cell boundary exactly. This also exercises replay if the free control won.
+    saved = places[1] / 'macro/macro_seed.json'
+    replay = synth(root / 'fixed', '--set', f'synth.place.macro.seed_state={saved}', '--set', 'synth.place.macro.measure=true')
+    assert (replay / 'macro/macro_seed.json').read_bytes() == saved.read_bytes()
+    assert math.isfinite(json.loads((replay / 'macro/macro_handoff.json').read_text())['wns_ps'])
     before = memories(replay / 'macro/fixed.def')
     assert len(before) == 4 and before == memories(replay / 'out.def')
     assert not (replay / 'macro_seed.json').exists()
     authored = synth(work, str(saved))
     assert not (authored / 'macro/macro_seed.json').exists()
     assert memories(authored / 'out.def') == before
-    # Supplying another frame cannot displace the built-in finalists on the strength of a handoff estimate.
-    extra = root / 'trained-with-state'
-    subprocess.run([sys.executable, 'scripts/macro_seed.py', '--lhd', 'lhd/lhd', '--workdir', str(extra),
-                    '--candidate', str(saved), '--', *args], check=True, timeout=30)
-    extended = json.loads(next(extra.glob('macro_seed/study-*/scores.json')).read_text())
-    assert {r['candidate'] for r in extended['confirmation']} == {'input-0', *(r['candidate'] for r in report['confirmation'])}
+    # A supplied state is one more candidate through the whole flow.
+    extended = train(root / 'trained-with-state', '--candidate', str(saved))
+    assert {r['candidate'] for r in extended['trials']} == {'input-0', *trials}
     stale = root / 'stale.json'
     state = json.loads(saved.read_text())
     state[0]['templates'][0]['hints'].pop()
     stale.write_text(json.dumps(state))
+    # Given explicitly, a state that no longer fits is an error; trained in the workdir, it warns and places freely.
     synth(root / 'stale', '--set', f'synth.place.macro.seed_state={stale}', success=False)
+    (root / 'stale-work/macro_seed').mkdir(parents=True)
+    (root / 'stale-work/macro_seed/selected.json').write_text(stale.read_text())
+    ret = subprocess.run(['lhd/lhd', 'synth', *args, '--workdir', str(root / 'stale-work'), '--set', 'synth.place.macro.explore=false'],
+                         capture_output=True, timeout=25)
+    assert ret.returncode == 0 and b'macro-seed-stale' in ret.stdout + ret.stderr, (ret.stdout, ret.stderr)
     # Multiple homes force routing-track snapping at chunk edges. Every candidate must
     # consume the same accepted boxes, members and cut-net contacts.
     args[args.index('synth.place.fp=centroid')] = 'synth.place.fp=chunks'
     args += ['--set', 'lhd.ram_budget_mb=0.08', '--set', 'synth.flat_sweep=false', '--set', 'compile.specialize_modules=true']
     homes = []
-    for r in report['screen']:
-        method = r['candidate']
+    for method in ('free', 'color-quadratic', 'hierarchy-spread'):
         physical = synth(root / ('chunks-' + method), '--set', 'synth.place.final=false', '--set', 'synth.place.macro.seed_method=' + method)
         plan, = json.loads((physical / 'fp_chunks.json').read_text())
         homes.append(plan['chunks'])
     assert len(homes[0]) > 1 and homes[0] == homes[1] == homes[2]
+
 
 shards = int(os.environ.get('TEST_TOTAL_SHARDS', 1))
 assert shards in (1, 4)
