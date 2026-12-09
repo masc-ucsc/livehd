@@ -12,6 +12,7 @@ exports_files([
     "MODULE.bazel",
     ".bazelrc",
     ".bazelversion",
+    "scripts/macro_seed.py",
 ])
 
 # Keep the normal build unchanged; the native USYN CLI also builds without

@@ -779,6 +779,17 @@ livehd::placement::Options placement_options(const Options& opts) {
   }
   check_inputs_exist(out.lefs);
   out.floorplan = synth_set(opts, "place.floorplan", "");
+  out.macro_seed = synth_set(opts, "place.macro.seed_method", "free");
+  out.macro_seed_state = synth_set(opts, "place.macro.seed_state", "");
+  if (out.macro_seed != "free" && out.macro_seed != "color-quadratic" && out.macro_seed != "hierarchy-spread") {
+    throw Lhd_error{"usage", "unknown macro seed " + out.macro_seed, "expected free, color-quadratic or hierarchy-spread"};
+  }
+  if (!out.macro_seed_state.empty()) {
+    check_inputs_exist({out.macro_seed_state});
+    if (out.macro_seed != "free") {
+      throw Lhd_error{"usage", "select a macro seed generator or a saved macro seed state", ""};
+    }
+  }
   out.seed_file = synth_set(opts, "place.start_map", "");
   if (!out.seed_file.empty()) {
     check_inputs_exist({out.seed_file});
@@ -3437,6 +3448,23 @@ void synth_command(Options& opts, Result& res) {
   // A restart or a partial run is not the recorded run: it never takes the "up to date" shortcut nor replaces the
   // recorded fingerprint (a fresh --until run still records its invocation, so `lhd step` can replay it).
   const bool step_plan = steps && steps->plan().any();
+  // Training publishes one state atomically. Resolve it before fingerprinting so a newly trained
+  // seed also invalidates a bare synth replay. An explicit method (including free) takes priority.
+  if (opts.incremental && !opts.workdir.empty() && truthy(synth_set(opts, "place", "false")) && synth_set(opts, "place.macro", "none") == "none"
+      && synth_set(opts, "place.mode", "full") == "full" && synth_set(opts, "place.chunk.run", "flow") == "flow"
+      && synth_set(opts, "place.macro.seed_method", "").empty() && synth_set(opts, "place.macro.seed_state", "").empty()) {
+    const auto selected = fs::absolute(opts.workdir) / "macro_seed/selected.json";
+    if (fs::is_regular_file(selected)) {
+      const bool authored = opts.metadata && std::ranges::any_of(opts.metadata->records().GetArray(), [&](const auto& r) {
+        const std::string_view klass = r["class"].GetString();
+        return (klass == "livehd.placement.hints" || klass == "livehd.placement.state")
+               && (opts.top.empty() || !r.HasMember("design") || !r["design"].IsString() || r["design"].GetString() == opts.top);
+      });
+      if (!authored) {
+        opts.sets.emplace_back("synth.place.macro.seed_state", selected.string());
+      }
+    }
+  }
   const std::string fingerprint = step_plan ? std::string{} : synth_fingerprint(opts, res);
   std::string root;
   if (!opts.workdir.empty()) {
@@ -3691,9 +3719,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         inputs.push_back(std::move(file));
       }
     }
-    for (const auto& file : {mapped_def, synth_set(opts, "place.pcrs.leaf_schedule", ""), synth_set(opts, "place.pcrs.arrival_targets", ""),
-                             synth_set(opts, "place.pcrs.clock_rc_fit", ""), synth_set(opts, "place.pcrs.gate_activity", ""), synth_set(opts, "sdc", ""),
-                             place_options.floorplan, place_options.seed_file, place_options.tech_rc_file, place_options.tracks_file}) {
+    for (const auto& file :
+         {mapped_def, synth_set(opts, "place.pcrs.leaf_schedule", ""), synth_set(opts, "place.pcrs.arrival_targets", ""),
+          synth_set(opts, "place.pcrs.clock_rc_fit", ""), synth_set(opts, "place.pcrs.gate_activity", ""), synth_set(opts, "sdc", ""), place_options.floorplan,
+          place_options.seed_file, place_options.macro_seed_state, place_options.tech_rc_file, place_options.tracks_file}) {
       if (!file.empty()) {
         inputs.push_back(file);
       }
@@ -4151,6 +4180,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // and GP-only commands do not enter the full-placement refinement loop.
   bool run_timing_place = !isolated && truthy(synth_set(opts, "place.timing_driven", run_place && place_options.full ? "true" : "false"));
   const bool macro_plan_only = run_place && place_options.full && !place_options.final_cells;
+  const bool measure_macro = truthy(synth_set(opts, "place.macro.measure", "false"));
+  const bool prepare_final_input = !macro_plan_only || measure_macro;
   const bool build_pcrs_clock = run_place && place_options.full && place_options.clock_tree && !macro_plan_only;
   // A first tree switches the timers to a propagated clock for the steps before the final rebuild. By default there is
   // none: those steps time an ideal clock, and the tree is built once, from the optimized positions. On the first,
@@ -4211,6 +4242,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   const bool run_reduce = truthy(synth_set(opts, "reduce", "false"));
   const std::string sdc = synth_set(opts, "sdc", "");
+  if (measure_macro && (!run_place || !place_options.full || !run_sta || sdc.empty())) {
+    throw Lhd_error{"usage", "macro handoff measurement needs full placement and constrained timing", "enable synth.place, synth.timing and set synth.sdc"};
+  }
   const std::string spef = synth_set(opts, "spef", "");
   if (run_place && !spef.empty()) {
     throw Lhd_error{"usage", "synth.spef cannot be combined with generated placement RC", ""};
@@ -4544,6 +4578,19 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
   }
 
+  if (!place_options.macro_seed_state.empty()) {
+    const auto bundle = livehd::metadata::Bundle::read(place_options.macro_seed_state);
+    if (bundle.select("livehd.placement.state", top).size() != 1) {
+      throw Lhd_error{"usage", "macro seed needs one placement state for " + top, ""};
+    }
+    auto poses = livehd::placement::read_macro_state(bundle, top);
+    if (!poses.empty()) {
+      place_options.macro_replay_poses = std::make_shared<const std::vector<livehd::placement::Macro_pose>>(std::move(poses));
+    }
+  }
+  if ((place_options.macro_seed != "free" || place_options.macro_replay_poses) && (!place_options.full || place_options.macro_mode != "none")) {
+    throw Lhd_error{"usage", "macro seed selection requires native full placement", ""};
+  }
   std::unique_ptr<Physical_cache> physical_cache;
   // An interactive (or replayed) session must run the placement: no whole-flow physical replay, no placement cache.
   if (user_workdir && opts.incremental && run_place && place_options.full && !gui_session) {
@@ -4554,9 +4601,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     for (std::string path; paths >> path;) {
       dependencies.push_back(path);
     }
-    for (const auto& path : {mapped_def, sdc, place_options.tech_rc_file, place_options.tracks_file, place_options.floorplan,
-                             synth_set(opts, "place.pcrs.leaf_schedule", ""), synth_set(opts, "place.pcrs.arrival_targets", ""),
-                             synth_set(opts, "place.pcrs.clock_rc_fit", ""), synth_set(opts, "place.pcrs.gate_activity", ""), place_options.seed_file}) {
+    for (const auto& path :
+         {mapped_def, sdc, place_options.tech_rc_file, place_options.tracks_file, place_options.floorplan, synth_set(opts, "place.pcrs.leaf_schedule", ""),
+          synth_set(opts, "place.pcrs.arrival_targets", ""), synth_set(opts, "place.pcrs.clock_rc_fit", ""), synth_set(opts, "place.pcrs.gate_activity", ""),
+          place_options.seed_file, place_options.macro_seed_state}) {
       if (!path.empty()) {
         dependencies.push_back(path);
       }
@@ -5738,6 +5786,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // prior routing policy in the reused workdir. Cache hits restore their
       // own reports above; recomputation must only publish newly produced ones.
       if (!steps_resume) {
+        for (const auto* file : {"macro_handoff.json", "macro_seed.json", "macro/macro_handoff.json", "macro/macro_seed.json"}) {
+          fs::remove(fs::path(place_options.output_dir) / file);
+        }
         fs::remove(fs::path(place_options.output_dir) / "preroute.json");
         fs::remove(fs::path(place_options.output_dir) / "power_grid.json");
         fs::remove(fs::path(place_options.output_dir) / "pcrs_clock.json");
@@ -6029,6 +6080,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         show_timing(fb);
         return fb;
       };
+      if (measure_macro) {
+        place_options.macro_handoff_evaluate = evaluate;
+      }
       const auto rank = [&](const livehd::placement::Ranking_view& state) {
         if (gui_session) {
           gui_session->solver_timing_call(false);
@@ -6208,7 +6262,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (buffer_cleanup != "auto" && buffer_cleanup != "true" && buffer_cleanup != "false") {
         throw Lhd_error{"usage", "invalid synth.place.buffer_cleanup: " + buffer_cleanup, "expected auto, true or false"};
       }
-      const bool run_buffer_cleanup = buffer_cleanup == "auto" ? run_resize && !macro_plan_only : buffer_cleanup == "true";
+      const bool run_buffer_cleanup = buffer_cleanup == "auto" ? run_resize && prepare_final_input : buffer_cleanup == "true";
       std::unique_ptr<hhds::GraphLibrary> seed_library;
       std::vector<std::unique_ptr<hhds::GraphLibrary>> prepared_libraries;
       bool prepared_before = false;
@@ -6330,7 +6384,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         place_options.macro_timing_interval = 0;
       }
       std::shared_ptr<livehd::physical::Parasitics> seed_rc;  // the net order the pass.place entry stores its maps in
-      if (run_timing_place && !macro_plan_only && !placed_resume && !place_resume) {
+      if (run_timing_place && prepare_final_input && !placed_resume && !place_resume) {
         seed_library = std::make_unique<hhds::GraphLibrary>();
         auto seed_options = place_options;
         seed_options.timing_seed = true;
@@ -9701,6 +9755,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     if (!place_options.tracks_file.empty()) {
       res.inputs.push_back(place_options.tracks_file);
+    }
+    if (!place_options.macro_seed_state.empty()) {
+      res.inputs.push_back(place_options.macro_seed_state);
     }
     if (!place_options.seed_file.empty()) {
       res.inputs.push_back(place_options.seed_file);

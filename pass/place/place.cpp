@@ -77,6 +77,7 @@
 #include "hash_util.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
 #include "macro_edge.hpp"
+#include "macro_seed.hpp"
 #include "macro_snap.hpp"
 #include "macro_tracks.hpp"
 #include "magnet_report.hpp"
@@ -7117,7 +7118,7 @@ struct Macro_keepout {
 // the run later). nullopt with the reason when there is none. `complete`: no macro is left for the placer to move.
 std::optional<std::pair<int64_t, int64_t>> nearest_legal_macro_pose(const View& v, const ph::Technology& tech, const dp::Design& design, size_t self, double wx,
                                                                     double wy, int64_t hx, int64_t hy, const std::vector<Macro_keepout>& keep, bool complete,
-                                                                    std::string& why) {
+                                                                    std::string& why, const std::vector<std::array<double, 4>>* regions = nullptr) {
   const int64_t sw = std::llround(design.layout.site_width), rh = std::llround(design.layout.row_height);
   if (v.fp.rows.empty() || sw <= 0 || rh <= 0 || self >= v.cells.size() || !std::isfinite(wx) || !std::isfinite(wy)) {
     why = "no rows to place it on";
@@ -7162,7 +7163,19 @@ std::optional<std::pair<int64_t, int64_t>> nearest_legal_macro_pose(const View& 
     const auto& p = frame.back().place;
     obstacles.push_back({p.x - sx, p.y - sy, p.x + p.width + sx, p.y + p.height + sy});
   }
+  const auto admitted = [&](int64_t x, int64_t y) {
+    if (!regions) {
+      return true;
+    }
+    const ph::Rect body{double(x), double(y), double(x + width), double(y + height)};
+    return (regions->empty() || std::ranges::any_of(*regions, [&](const auto& r) { return r[0] <= x && r[1] <= y && r[2] >= x + width && r[3] >= y + height; }))
+           && std::ranges::none_of(
+               v.fp.blockages, [&](const auto& b) { return !b.soft && std::ranges::any_of(b.rectangles, [&](const auto& r) { return r.overlaps(body); }); });
+  };
   const auto free_at = [&](int64_t x, int64_t y) {
+    if (!admitted(x, y)) {
+      return false;
+    }
     return std::ranges::none_of(obstacles, [&](const auto& o) { return x < o.xh && x + width > o.xl && y < o.yh && y + height > o.yl; });
   };
   const auto snap = [](double want, int64_t lo, int64_t hi, int64_t origin, int64_t step) {
@@ -7179,11 +7192,134 @@ std::optional<std::pair<int64_t, int64_t>> nearest_legal_macro_pose(const View& 
     const auto pdn = macro_pdn_alignment(v, tech);
     bool aligned = false;
     legalize_macro_tracks(tech, v.fp, frame, hx, hy, true, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned, complete);
+    if (!admitted(frame.back().place.x, frame.back().place.y)) {
+      // The nearest routing phase can be just across a chunk edge. Give the native track
+      // legalizer the same bounding region as the site search for this body.
+      const auto [x, y] = *slot;
+      const auto box = std::ranges::find_if(*regions, [&](const auto& r) { return r[0] <= x && r[1] <= y && r[2] >= x + width && r[3] >= y + height; });
+      if (box == regions->end()) {
+        why = "routing tracks put the body inside a hard blockage";
+        return std::nullopt;
+      }
+      ph::Floorplan layout;
+      layout.dbu = v.fp.dbu;
+      layout.die = v.fp.die;
+      layout.rows = v.fp.rows;
+      layout.tracks = v.fp.tracks;
+      layout.terminals = v.fp.terminals;
+      layout.blockages = v.fp.blockages;
+      auto& excluded = layout.blockages.emplace_back();
+      const auto& [xl, yl, xh, yh] = *box;
+      const auto& core = design.layout;
+      for (const ph::Rect r : {
+               ph::Rect{core.xl, core.yl,      xl, core.yh},
+               {     xh, core.yl, core.xh, core.yh},
+               {     xl, core.yl,      xh,      yl},
+               {     xl,      yh,      xh, core.yh}
+      }) {
+        if (!r.empty()) {
+          excluded.rectangles.push_back(r);
+        }
+      }
+      frame.back() = component(self, x, y, Status::PLACED);
+      legalize_macro_tracks(tech, layout, frame, hx, hy, true, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned, complete);
+      if (!admitted(frame.back().place.x, frame.back().place.y)) {
+        why = "no legal routing track inside the accepted chunk";
+        return std::nullopt;
+      }
+    }
     return std::pair{frame.back().place.x, frame.back().place.y};
   } catch (const std::exception& error) {
     why = error.what();
     return std::nullopt;
   }
+}
+
+// Called after FP has published its plan. Only movable hard macros participate. Existing fixed bodies,
+// exclusions, IO contracts and the accepted chunk plan remain inputs to the macro stage.
+void install_macro_seed(View& v, const ph::Technology& tech, const Options& options, const std::string& design) {
+  auto& d = v.design;
+  std::vector<size_t> macros;
+  std::vector<std::string> colors, names;
+  std::vector<Macro_keepout> held;
+  for (size_t i = 0; i < v.cells.size(); ++i) {
+    const auto& c = v.cells[i];
+    if (planned_hard_macro(c, tech)) {
+      macros.push_back(i);
+    }
+    if (i >= size_t(d.num_movable)) {
+      held.push_back({i, c.place.x, c.place.y});
+    } else if (!options.macro_replay_poses) {
+      colors.emplace_back(gu::Color_group::has(c.node) ? gu::Color_group::text(c.node) : std::string_view{});
+      names.emplace_back(d.node_macro[i] ? c.name.str() : original_hierarchy_path(c.name));
+    }
+  }
+  std::map<std::string, Macro_pose> saved;
+  std::vector<std::pair<double, double>> targets;
+  if (options.macro_replay_poses) {
+    for (const auto& pose : *options.macro_replay_poses) {
+      saved.emplace(pose.name, pose);
+    }
+    if (saved.size() != macros.size()) {
+      throw std::invalid_argument("saved macro seed no longer matches the movable macros of " + design);
+    }
+  } else {
+    if (macros.empty()) {
+      throw std::invalid_argument("no movable hard macros for " + options.macro_seed);
+    }
+    targets = macro_seed_targets(d, colors, names, options.macro_seed == "hierarchy-spread");
+  }
+  std::stable_sort(macros.begin(), macros.end(), [&](size_t a, size_t b) { return d.node_size_x[a] * d.node_size_y[a] > d.node_size_x[b] * d.node_size_y[b]; });
+  std::vector<Macro_pose> state;
+  Clock_chunk_homes homes(v.chunk_plan);
+  const std::vector<std::array<double, 4>> unrestricted;
+  for (const auto i : macros) {
+    auto& c = v.cells[i];
+    const auto home = homes.member(true, c.name.view());
+    const auto& regions = home.empty() ? unrestricted : homes.regions.at(std::string(home));
+    const auto orientation = ph::orientation_name(c.place.orientation);
+    if (!saved.empty()) {
+      auto it = saved.find(c.name.str());
+      if (it == saved.end() || it->second.master != c.macro || it->second.orientation != orientation) {
+        throw std::invalid_argument("saved macro seed master, orientation or name mismatch for " + c.name);
+      }
+      const auto x = ph::rounded_dbu(it->second.x_um * tech.dbu, 1e-6), y = ph::rounded_dbu(it->second.y_um * tech.dbu, 1e-6);
+      if (!x || !y) {
+        throw std::invalid_argument("saved macro seed coordinate is off the DBU grid: " + c.name);
+      }
+      c.place.x = *x;
+      c.place.y = *y;
+      const ph::Rect body{double(*x), double(*y), double(*x + c.place.width), double(*y + c.place.height)};
+      if (std::ranges::any_of(v.fp.blockages,
+                              [&](const auto& b) { return !b.soft && std::ranges::any_of(b.rectangles, [&](const auto& r) { return r.overlaps(body); }); })) {
+        throw std::invalid_argument("saved macro seed overlaps a hard floorplan exclusion: " + c.name);
+      }
+    } else {
+      std::string why;
+      auto [tx, ty] = targets[i];
+      const auto slot = nearest_legal_macro_pose(v, tech, d, i, tx, ty, std::max(v.halo_x, v.plan_pad_x), std::max(v.halo_y, v.plan_pad_y), held,
+                                                 i == macros.back(), why, &regions);
+      if (!slot) {
+        throw std::runtime_error("macro seed cannot place " + c.name + ": " + why);
+      }
+      std::tie(c.place.x, c.place.y) = *slot;
+    }
+    if (!home.empty()) {
+      if (std::ranges::none_of(regions, [&](const auto& box) {
+            return c.place.x >= box[0] && c.place.y >= box[1] && c.place.x + c.place.width <= box[2] && c.place.y + c.place.height <= box[3];
+          })) {
+        throw std::invalid_argument("macro seed outside accepted chunk for " + c.name);
+      }
+    }
+    c.place.status = Status::FIXED;
+    held.push_back({i, c.place.x, c.place.y});
+    state.push_back({c.name.str(), c.macro.str(), orientation, double(c.place.x) / tech.dbu, double(c.place.y) / tech.dbu});
+  }
+  make_arrays(v, tech);
+  metadata::Bundle bundle;
+  bundle.replace(macro_state(design, state));
+  fs::create_directories(options.output_dir);
+  bundle.write(options.output_dir + "/macro_seed.json");
 }
 
 // The objects of the placement that keep their place whatever the placer does (FIXED or LOCKED cells), except `self`.
@@ -9273,6 +9409,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     pg_profile->channel_max_ir_drop_v = options.pg_channel_max_ir_drop_v;
     pg_profile->tolerate_macro_pin_overlap = options.pg_tolerate_macro_pin_overlap;
   }
+  const bool seed_macro = options.completed_stage == Placement_stage::macro && options.full && !options.timing_seed && !options.retain_placement
+                          && !options.cell_stage && !options.previous && options.chunk_manifest.empty()
+                          && (options.macro_seed != "free" || options.macro_replay_poses);
   const bool chunk_stage = options.fp_chunks && !options.fp_place && options.full && !options.previous && !options.retain_placement && !options.timing_seed
                            && !options.cell_stage && !options.metadata_finalized && !macro_active;
   if (!options.chunk_manifest.empty() && !chunk_stage) {
@@ -9772,7 +9911,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     }
   }
   const auto cache_path = (options.timing_seed || options.retain_placement || options.restart_seed || options.handoff_taps || options.cache_dir.empty()
-                           || (chunk_stage && options.gui) || has_hints || options.fixed_macro_poses)
+                           || (chunk_stage && options.gui) || has_hints || options.fixed_macro_poses || seed_macro)
                               ? std::string{}
                               : options.cache_dir + "/placement.json";
   auto previous = options.previous;
@@ -11076,6 +11215,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     }
   }
   const bool chunk_seeded = chunk_stage && plan_color_chunks(v, options, hint_scopes, hint_design, tech, cache.reused != 0, result);
+  if (seed_macro && !options.fp_place) {
+    install_macro_seed(v, tech, options, hint_design);
+  }
   const auto hint_objects = [&] {
     std::vector<Hint_object> objects;
     objects.reserve(v.cells.size());
@@ -12267,6 +12409,28 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       if (!fp_snap->feasible) {
         std::print(stderr, "WARNING: floorplan snap retained {} unresolved families; max circle penetration {:.6f}\n", fp_snap->infeasible_families,
                    fp_snap->maximum_overlap);
+      }
+    }
+    if (seed_macro && options.fp_place) {
+      auto targets = v.design.centroid_targets;
+      capture(v, tech, false);
+      install_macro_seed(v, tech, options, hint_design);
+      v.design.centroid_targets = std::move(targets);
+      movable_macros = false;
+      if (!options.restart_seed) {
+        std::vector<Status> statuses;
+        for (auto& t : v.fp.terminals) {
+          statuses.push_back(t.status);
+          if (imported_pos.contains(t.name) || t.status == Status::LOCKED) {
+            t.status = Status::FIXED;
+          }
+        }
+        assign_io(v, tech, options);
+        for (size_t i = 0; i < statuses.size(); ++i) {
+          v.fp.terminals[i].status = statuses[i];
+          v.design.node_x[v.terminal_begin + i] = v.fp.terminals[i].x;
+          v.design.node_y[v.terminal_begin + i] = v.fp.terminals[i].y;
+        }
       }
     }
     // The second mixed-size solve must refresh its own RC/criticalities. FP
@@ -18154,6 +18318,19 @@ static Result place_single(hhds::Graph& source, hhds::GraphLibrary& library, con
     // uses the current in-memory RC and persists only its accepted final state.
     result.graph->get_input_node().attr(attrs::placement_rc).del();
   }
+  if (options.macro_handoff_evaluate && options.completed_stage == Placement_stage::macro && !options.timing_seed && !options.retain_placement) {
+    if (!result.parasitics) {
+      throw std::runtime_error("macro handoff timing needs placement RC");
+    }
+    const auto timing = options.macro_handoff_evaluate(result);
+    const auto ps = [&](std::optional<double> value) {
+      return value && std::isfinite(*value * timing.time_unit_ps) ? std::format("{}", *value * timing.time_unit_ps) : std::string{"null"};
+    };
+    std::ofstream report(options.output_dir + "/macro_handoff.json");
+    if (!(report << std::format(R"({{"wns_ps":{},"tns_ps":{},"rc_identity":"{}"}})", ps(timing.wns), ps(timing.tns), result.parasitics->identity) << '\n')) {
+      throw std::runtime_error("cannot write macro handoff timing");
+    }
+  }
   if (notify_after_stage && options.after_stage && !options.timing_seed && options.after_stage(options.completed_stage, result)) {
     throw Placement_restart(result.floorplan, options.completed_stage);
   }
@@ -18257,7 +18434,9 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   if (options.cell_halo && !options.cell_stage && !options.fp_place && !stage_macros && !options.timing_seed && !options.retain_placement) {
     *resolved_options = final_cell_options(options);  // CORE-only solve has no macro-spacing ambiguity.
   }
-  if (options.cell_halo && !options.cell_stage && stage_macros && !options.final_cells && !options.timing_seed && !options.retain_placement) {
+  const bool screen = options.macro_handoff_evaluate && !options.final_cells && (stage_macros || options.fp_place) && options.full && !options.timing_seed
+                      && !options.retain_placement && !options.previous && !options.cell_stage;
+  if (options.cell_halo && !options.cell_stage && stage_macros && !options.final_cells && !screen && !options.timing_seed && !options.retain_placement) {
     throw std::invalid_argument("cell halo with movable macros requires the final cell stage");
   }
   if (options.cell_halo && !options.cell_stage && stage_macros && options.previous && !options.timing_seed && !options.retain_placement) {
@@ -18267,7 +18446,7 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
     return place_single(source, library, options, release_source);
   }
   if ((stage_macros || options.fp_place) && options.full && !options.final_cells && !options.timing_seed && !options.retain_placement && !options.previous
-      && !options.cell_stage) {
+      && !options.cell_stage && !screen) {
     auto macro_options = options;
     macro_options.completed_stage = Placement_stage::macro;
     if (options.after_stage) {
@@ -18275,7 +18454,7 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
     }
     return place_single(source, library, macro_options, release_source);
   }
-  if ((!options.fp_place && !stage_macros) || !options.final_cells || !options.full || options.timing_seed || options.previous) {
+  if ((!options.fp_place && !stage_macros) || (!options.final_cells && !screen) || !options.full || options.timing_seed || options.previous) {
     return place_single(source, library, options, release_source);
   }
   // Keep the macro frame in a separate library: the returned final graph must
@@ -18303,6 +18482,9 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
     }
   }
   macro_options.cache_dir.clear();
+  if (screen) {
+    return place_single(source, library, macro_options, release_source);
+  }
   macro_options.output_dir += "/macro";
   const auto start = std::chrono::steady_clock::now();
   auto macro = place_single(source, macro_library, macro_options);

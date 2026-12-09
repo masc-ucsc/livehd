@@ -596,16 +596,93 @@ def check_default_flow():
  print('Same-hierarchy/master regularity snap is opt-in and excludes cross-scope arcs')
 
 # Chunk work, the batch floorplan checks and the default flow use independent workdirs: one shard each.
+def check_macro_seed():
+    import sys
+    design = root / 'registered.v'
+    rtl = source.read_text()
+    bank, top = rtl.split('module top', 1)
+    top = top.replace('output [4:0] q', 'output reg [4:0] sampled')
+    top = top.replace('wire [4:0] mid;', 'wire [4:0] mid,q; always @(posedge clk) sampled <= q ^ d;')
+    design.write_text(bank + 'module top' + top)
+    clock = root / 'top.sdc'
+    clock.write_text('create_clock -name clk -period 10 [get_ports clk]\n')
+    opts = {'synth.liberty': library, 'synth.lef': f'{data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}', 'synth.sdc': clock,
+            'synth.place': 'true', 'synth.place.fp': 'centroid', 'synth.place.iterations': 10, 'synth.place.fp.iterations': 10,
+            'synth.place.final.iterations': 10, 'synth.place.grid.density': 8, 'synth.place.halo': 0.5, 'synth.place.utilization': 0.1,
+            'synth.place.io_resynth': 0, 'synth.place.resize': 'false', 'synth.place.timing_driven': 'false', 'synth.place.pcrs': 'false',
+            'synth.place.resynth': 'false', 'synth.place.wl_resynth': 'false', 'synth.place.legroute': 'false', 'synth.route': 'false'}
+    args = [str(design), '--top', 'top'] + [x for k,v in opts.items() for x in ('--set', f'{k}={v}')]
+    work = root / 'trained'
+    def synth(where, *extra, success=True):
+        ret = subprocess.run(['lhd/lhd', 'synth', *args, '--workdir', str(where), *extra], capture_output=True, timeout=25)
+        assert (ret.returncode == 0) == success, (ret.stdout, ret.stderr)
+        return where / 'synth/place'
+    subprocess.run([sys.executable, 'scripts/macro_seed.py', '--lhd', 'lhd/lhd', '--workdir', str(work), '--', *args], check=True, timeout=30)
+    selected = json.loads((work / 'macro_seed/selected.json').read_text())[0]
+    report = json.loads(Path(selected['selection']['scores']).read_text())
+    assert all(r.get('valid') and math.isfinite(r['wns_ps']) for r in report['screen']), report
+    places = [Path(r['directory']) / 'work/synth/place' for r in report['screen']]
+    assert len({tuple(sorted((p / 'fp_membership.tsv').read_text().splitlines())) for p in places}) == 1
+    for filename in ('fp_candidates.json', 'fp_pins.jsonl'):
+        assert len({(p / filename).read_bytes() for p in places}) == 1, filename
+    def pins(p):
+        return (p / 'out.def').read_text().split('\nPINS ', 1)[1].split('END PINS', 1)[0]
+    assert len({pins(p) for p in places}) > 1
+    assert not (places[0] / 'macro_seed.json').exists()
+    states = [(p / 'macro_seed.json').read_bytes() for p in places[1:]]
+    assert states[0] != states[1]
+    # Replay the published selection using only its project workdir.
+    replay = synth(work, '--set', 'synth.place.macro.measure=true') / 'macro'
+    chosen = next(i for i,r in enumerate(report['screen']) if r['candidate'] == report['selected'])
+    assert json.loads((replay / 'macro_handoff.json').read_text()) == json.loads((places[chosen] / 'macro_handoff.json').read_text())
+    # A fixed state must cross the final-cell boundary exactly. This also exercises replay if the free control won.
+    saved = places[1] / 'macro_seed.json'
+    replay = synth(root / 'fixed', '--set', f'synth.place.macro.seed_state={saved}', '--set', 'synth.place.macro.measure=true')
+    assert (replay / 'macro/macro_seed.json').read_bytes() == saved.read_bytes()
+    pattern = r'^- (\S+) test_sram \+ FIXED (\(.*?\) \S+)'
+    def memories(path):
+        return dict(re.findall(pattern, path.read_text(), re.M))
+    before = memories(replay / 'macro/fixed.def')
+    assert len(before) == 4 and before == memories(replay / 'out.def')
+    assert not (replay / 'macro_seed.json').exists()
+    authored = synth(work, str(saved))
+    assert not (authored / 'macro/macro_seed.json').exists()
+    assert memories(authored / 'out.def') == before
+    # Supplying another frame cannot displace the built-in finalists on the strength of a handoff estimate.
+    extra = root / 'trained-with-state'
+    subprocess.run([sys.executable, 'scripts/macro_seed.py', '--lhd', 'lhd/lhd', '--workdir', str(extra),
+                    '--candidate', str(saved), '--', *args], check=True, timeout=30)
+    extended = json.loads(next(extra.glob('macro_seed/study-*/scores.json')).read_text())
+    assert {r['candidate'] for r in extended['confirmation']} == {'input-0', *(r['candidate'] for r in report['confirmation'])}
+    stale = root / 'stale.json'
+    state = json.loads(saved.read_text())
+    state[0]['templates'][0]['hints'].pop()
+    stale.write_text(json.dumps(state))
+    synth(root / 'stale', '--set', f'synth.place.macro.seed_state={stale}', success=False)
+    # Multiple homes force routing-track snapping at chunk edges. Every candidate must
+    # consume the same accepted boxes, members and cut-net contacts.
+    args[args.index('synth.place.fp=centroid')] = 'synth.place.fp=chunks'
+    args += ['--set', 'lhd.ram_budget_mb=0.08', '--set', 'synth.flat_sweep=false', '--set', 'compile.specialize_modules=true']
+    homes = []
+    for r in report['screen']:
+        method = r['candidate']
+        physical = synth(root / ('chunks-' + method), '--set', 'synth.place.final=false', '--set', 'synth.place.macro.seed_method=' + method)
+        plan, = json.loads((physical / 'fp_chunks.json').read_text())
+        homes.append(plan['chunks'])
+    assert len(homes[0]) > 1 and homes[0] == homes[1] == homes[2]
+
 shards = int(os.environ.get('TEST_TOTAL_SHARDS', 1))
-assert shards in (1, 3)
-if shards == 3:
+assert shards in (1, 4)
+if shards > 1:
     Path(os.environ['TEST_SHARD_STATUS_FILE']).touch()
 shard = int(os.environ.get('TEST_SHARD_INDEX', 0))
 if shards == 1 or shard == 0:
     check_chunk_stages()
-if shards == 3 and shard == 2:
+if shards > 1 and shard == 2:
     check_default_flow()
-if shards == 3 and shard != 1:
+if shards == 1 or shard == 3:
+    check_macro_seed()
+if shards > 1 and shard != 1:
     raise SystemExit(0)
 
 first=run('cold',['--emit-dir',f'def:{root}/def','--emit-dir',f'verilog:{root}/net','--set','synth.place.snapshots=true'])

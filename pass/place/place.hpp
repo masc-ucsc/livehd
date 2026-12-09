@@ -533,6 +533,9 @@ struct Options {
   unsigned virtual_buffer_route_fanout = 0;
   std::shared_ptr<const std::map<std::string, Virtual_buffer>> virtual_buffer_trees;
   Evaluate fp_evaluate;
+  Evaluate macro_handoff_evaluate;  // measure the returned macro frame, including snapped memories and IO
+  std::string macro_seed = "free", macro_seed_state;
+  std::shared_ptr<const std::vector<Macro_pose>> macro_replay_poses;
   // Optional lightweight path ranking for placement weights. Detailed timing
   // remains available through fp_evaluate for resizing and resynthesis.
   Rank chunk_timing;  // Detailed boundary timing at packet export.

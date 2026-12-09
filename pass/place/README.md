@@ -7,6 +7,64 @@ plans chunks before native full placement. A small design can use one chunk. To 
 single chunk at the floorplan GUI gate, set `synth.place.fp=chunks`. Set it to `false` to
 bypass floorplanning, or `centroid` to use the older centroid experiment.
 
+## Measuring and reusing a macro seed
+
+Train once with the same source files, technology, SDC and placement options that the project normally uses.
+
+```sh
+python3 scripts/macro_seed.py --workdir W -- top.v --top top --config project.toml
+bazel-bin/lhd/lhd synth top.v --top top --config project.toml --workdir W
+```
+
+Training runs the free control and two deterministic generators. `color-quadratic` solves a
+coarse netlist with one body per synthesis color and one per hard macro. `hierarchy-spread`
+splits colors by RTL scope and spreads them in quadratic coordinate order, weighting each
+group by its area. Fixed bodies and terminals anchor the solve. The macro stage legalizes
+the proposed origins on the native placement and routing grids, fixes the hard macros and
+derives automatic IO from that arrangement. The accepted floorplan, existing fixed objects
+and chunk boundaries constrain the candidate. The normal final-cell placer consumes the handoff.
+Use a repeated `--candidate FILE` before `--` to measure additional macro placement states.
+
+Each candidate gets a fresh work directory and stops after the macro stage. With
+`--set synth.place.macro.measure=true`, `macro_handoff.json` records setup WNS and TNS in ps
+and the placement RC identity. It lives in `W/synth/place/` for a macro-only run or
+`W/synth/place/macro/` for a staged full run. The trainer takes the fixed candidate with
+the best WNS and the one with the best TNS among the built-in generators. If additional
+states are supplied, it also confirms their WNS and TNS leaders. This keeps a measured
+built-in candidate in contention when a supplied state looks better at the handoff. It
+runs each distinct finalist and the free control through the project's ordinary final
+placement. A fixed seed must improve at least one of final WNS and TNS while
+preserving the other, and match the control's route-gate status. A disabled gate is recorded
+as unmeasured. A tie keeps free. `scores.json` records every trial's elapsed seconds,
+timing and exit status.
+
+The trainer atomically publishes `W/macro_seed/selected.json`, a `livehd.placement.state`
+record containing the fixed instance names, masters, orientations and micron coordinates.
+An empty pose list selects the free control. Incremental native placement in that workdir
+reads the record without searching. Explicit placement-state and hint inputs take priority.
+To reproduce the control explicitly, set
+`synth.place.macro.seed_method=free`. To use a selection in another workdir, set
+`synth.place.macro.seed_state=/absolute/path/to/selected.json`. Retrain after changing
+technology, constraints or a design's macros when comparing QoR across invocations.
+
+In the NVDLA ASAP7 comparison at GP seed 1000, with IO resynthesis disabled, the free
+control led the built-in color-quadratic seed at both macro handoffs. Final placement
+reversed that order on p. The global-route gate passed for all four final runs.
+Times below are per invocation with four jobs, fresh workdirs and concurrent experiments.
+
+| Partition | Macro WNS, free / color (ps) | Final WNS, free / color (ps) | Final TNS, free / color (ps) | Final time, free / color (s) | Built-in selection |
+|---|---:|---:|---:|---:|---|
+| p | −1302.13 / −2478.28 | −41.92 / +13.24 | −223.25 / 0 | 579 / 431 | color-quadratic |
+| o | −1864.62 / −2525.14 | +126.37 / +10.16 | 0 / 0 | 1061 / 1022 | free |
+
+`scripts/macro_seed_score.py` is a separate offline experiment for the archived driver-first
+seed dumps. It uses the mapped DEF only for sequential instance identities, discards movable
+cell positions, estimates them from fixed macros and IO, and accumulates fanout and distance
+along combinational paths. Its scores are in relative delay units. On the NVDLA archive it
+identified FQ as the fastest of the three on p, interchanged FS and FH, reversed the FS/FH
+and pin-plan comparisons on o, and slightly favored FQ over the default on c. Selection
+therefore uses measured slack.
+
 ## Color and macro chunk floorplan
 
 Use the staged worker flow to keep placement work and feedback for a selected set of physical homes.

@@ -419,6 +419,8 @@ filegroup(
         "planning_selection.hpp",
         "boundary_pins.hpp",
         "busorder.hpp",
+        "macro_seed.cpp",
+        "macro_seed.hpp",
         "quadratic_seed.cpp",
         "quadratic_seed.hpp",
         "clock_attract.cpp",
@@ -614,8 +616,8 @@ cc_test(
 
 cc_library(
     name = "quadratic_seed",
-    srcs = ["quadratic_seed.cpp"],
-    hdrs = ["quadratic_seed.hpp"],
+    srcs = ["macro_seed.cpp", "quadratic_seed.cpp"],
+    hdrs = ["macro_seed.hpp", "quadratic_seed.hpp"],
     copts = COPTS,
     deps = ["@dreamplace//dreamplace/native:placer"],
 )

@@ -3824,8 +3824,9 @@ sh_test(
     size = "small",
     timeout = "short",
     srcs = ["lhd_placement_macro_smoke.py"],
-    shard_count = 3,
+    shard_count = 4,
     data = [
+        "//:scripts/macro_seed.py",
         "//inou/lefdef:test_data",
         "//lhd",
     ],
