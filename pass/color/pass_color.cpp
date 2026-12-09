@@ -549,7 +549,7 @@ void Pass_color::color(Eprp_var& var) {
     const std::vector<std::string_view> ends = absl::StrSplit(pair, ':');
     uint32_t a = 0, b = 0;
     if (ends.size() != 2 || !absl::SimpleAtoi(ends[0], &a) || !absl::SimpleAtoi(ends[1], &b)) {
-      livehd::diag::err("pass.color", "bad-option", "usage")
+      livehd::diag::err("pass.color", "bad-option", "io")
           .msg("pass.color.synth.join expects node-index pairs a:b,c:d (got '{}')", pair)
           .hint("copy the a and b of a join_candidates entry")
           .emit();

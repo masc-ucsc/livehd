@@ -1844,6 +1844,11 @@ private:
         const auto amount_bits = std::max<unsigned>(right.type.bits, std::bit_width(width));
         const auto amount = resize(right, amount_bits);
         const auto overflow = b_.CreateICmpUGE(amount, llvm::ConstantInt::get(module_.ity(amount_bits), width));
+        if (width > kMaxBarrelShift && !llvm::isa<llvm::ConstantInt>(amount) && module_.mod().getDataLayout().isLittleEndian()) {
+          const auto shifted = shift_words(x, N::is_shl(op), !N::is_shl(op) && left.type.sign, amount, overflow, width);
+          result = N::is_shl(op) ? shifted : b_.CreateIntCast(shifted, module_.ity(type->bits), left.type.sign);
+          break;
+        }
         const auto bound = llvm::ConstantInt::get(module_.ity(width), width - 1);
         const auto safe = b_.CreateSelect(overflow, bound, b_.CreateIntCast(amount, module_.ity(width), false));
         if (N::is_shl(op)) {
@@ -1860,6 +1865,69 @@ private:
       default: fail(stmt, "unsupported elaborated binary operator");
     }
     assign(name, {result, *type});
+  }
+
+  // A variable shift of iN is legalized as a barrel of dependent half-width shifts that grows faster than N: the
+  // exact oracle `raw << distance` of wide_variable_shift (135168 bits) took 33 s to compile, over 300 s in a
+  // debug build. Past kMaxBarrelShift bits the shift runs as a loop over the packed 64-bit words instead (the
+  // kernel does the same, pass/lnast_llvm). Constant amounts keep the direct instruction.
+  static constexpr unsigned kMaxBarrelShift = 4096;
+  // `x` (width bits) shifted by `amount`; `oversized` (amount >= width) gives the fill: zero, or the sign of an
+  // arithmetic right shift.
+  Value* shift_words(Value* x, bool left_shift, bool arithmetic, Value* amount, Value* oversized, unsigned width) {
+    auto* i64 = module_.i64_;
+    const size_t words = (size_t(width) + 63) / 64;
+    auto* packed = module_.ity(unsigned(words * 64));
+    auto* array = llvm::ArrayType::get(i64, words);
+    llvm::IRBuilder<> entry_builder(entry_, entry_->begin());
+    auto* source = entry_builder.CreateAlloca(array, nullptr, "shift.source");
+    auto* output = entry_builder.CreateAlloca(array, nullptr, "shift.output");
+    b_.CreateStore(b_.CreateIntCast(x, packed, arithmetic), source);
+    auto* count = b_.CreateIntCast(amount, i64, false);  // only read when it is not oversized
+    auto* skip = b_.CreateLShr(count, llvm::ConstantInt::get(i64, 6));
+    auto* bits = b_.CreateAnd(count, llvm::ConstantInt::get(i64, 63));
+    Value* fill = llvm::ConstantInt::get(i64, 0);
+    if (arithmetic) {
+      fill = b_.CreateSExt(b_.CreateTrunc(b_.CreateLShr(x, llvm::ConstantInt::get(x->getType(), width - 1)), llvm::Type::getInt1Ty(module_.ctx())), i64);
+    }
+    auto* in_range = b_.CreateNot(oversized);
+    auto* function = b_.GetInsertBlock()->getParent();
+    auto* before = b_.GetInsertBlock();
+    auto* loop = BasicBlock::Create(module_.ctx(), "shift.loop", function);
+    auto* done = BasicBlock::Create(module_.ctx(), "shift.done", function);
+    b_.CreateBr(loop);
+    b_.SetInsertPoint(loop);
+    auto* index = b_.CreatePHI(i64, 2, "shift.word");
+    index->addIncoming(llvm::ConstantInt::get(i64, 0), before);
+    const auto word = [&](Value* position, Value* valid) {
+      valid = b_.CreateAnd(valid, in_range);
+      auto* at = b_.CreateInBoundsGEP(i64, source, b_.CreateSelect(valid, position, llvm::ConstantInt::get(i64, 0)));
+      return b_.CreateSelect(valid, b_.CreateLoad(i64, at), fill);
+    };
+    Value* shifted;
+    if (left_shift) {
+      auto* position = b_.CreateSub(index, skip);
+      auto* low = word(position, b_.CreateICmpUGE(index, skip));
+      auto* high = word(b_.CreateSub(position, llvm::ConstantInt::get(i64, 1)), b_.CreateICmpUGT(index, skip));
+      shifted = b_.CreateIntrinsic(llvm::Intrinsic::fshl, {i64}, {low, high, bits});
+    } else {
+      auto* position = b_.CreateAdd(index, skip);
+      auto* next = b_.CreateAdd(position, llvm::ConstantInt::get(i64, 1));
+      auto* low = word(position, b_.CreateICmpULT(position, llvm::ConstantInt::get(i64, words)));
+      auto* high = word(next, b_.CreateICmpULT(next, llvm::ConstantInt::get(i64, words)));
+      shifted = b_.CreateIntrinsic(llvm::Intrinsic::fshr, {i64}, {high, low, bits});
+    }
+    b_.CreateStore(shifted, b_.CreateInBoundsGEP(i64, output, index));
+    auto* next = b_.CreateAdd(index, llvm::ConstantInt::get(i64, 1));
+    auto* backedge = b_.CreateCondBr(b_.CreateICmpULT(next, llvm::ConstantInt::get(i64, words)), loop, done);
+    index->addIncoming(next, loop);
+    // Unrolled, the loop is the barrel again.
+    auto* no_unroll = llvm::MDNode::get(module_.ctx(), {llvm::MDString::get(module_.ctx(), "llvm.loop.unroll.disable")});
+    auto* loop_id = llvm::MDNode::getDistinct(module_.ctx(), {nullptr, no_unroll});
+    loop_id->replaceOperandWith(0, loop_id);
+    backedge->setMetadata(llvm::LLVMContext::MD_loop, loop_id);
+    b_.SetInsertPoint(done);
+    return b_.CreateTrunc(b_.CreateLoad(packed, output), module_.ity(width));
   }
 
   Module_gen& module_;

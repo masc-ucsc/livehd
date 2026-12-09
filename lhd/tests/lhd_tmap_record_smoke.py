@@ -50,14 +50,17 @@ work = root / 'W'
 shard = work / 'usyn_cache' / 'physical_record.json'
 
 
+# The record is measured on the final placement whatever spread it: the routability gate (covered by the placement
+# smokes) is off, or its resumes on the 40-step placement of four cold runs take the test past its limit in a debug build.
 def place(tag, *extra):
     result = root / f'{tag}.json'
     completed = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(work), '--set',
                                 f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
                                 '--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.place=true', '--set',
                                 f'synth.lef={data_dir}/sky130hd.tlef,{data_dir}/sky130hd.lef', '--set',
-                                'synth.place.iterations=40', *extra, '--result-json', str(result)],
-                               capture_output=True, text=True, timeout=25)
+                                'synth.place.iterations=40', '--set', 'synth.place.legroute=false', *extra,
+                                '--result-json', str(result)],
+                               capture_output=True, text=True, timeout=240)
     assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])
     data = json.loads(result.read_text())
     assert completed.returncode == 0, (tag, data.get('error'))
@@ -136,12 +139,12 @@ assert wired and int(wired[-1]) >= roots, (wired, roots)  # every measured root,
 regions, roots, ports = recorded(data)
 check(json.loads(shard.read_text()), roots, ports)
 subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(lib), '--emit-dir', f'lg:{root}/cells', '--workdir',
-                str(root / 'gensim'), '-q'], check=True, capture_output=True, timeout=20)
+                str(root / 'gensim'), '-q'], check=True, capture_output=True, timeout=240)
 def prove(tag):
     out = root / f'{tag}.lec.json'
     subprocess.run([lhd, 'lec', '--impl', f'lg:{work}/synth/net', '--ref', f'verilog:{root}/alu.v', '--top', 'alu', '--lib',
                     f'lg:{root}/cells', '--set', 'formal.effort=proof', '--workdir', str(root / f'{tag}.lec'), '--result-json', str(out)],
-                   capture_output=True, timeout=25)
+                   capture_output=True, timeout=240)
     verdict = json.loads(out.read_text())
     assert 'lec' in verdict, verdict.get('error')
     assert verdict['lec']['verdict'] == 'proven-full' and not verdict['lec']['bounded'], verdict['lec']['verdict']

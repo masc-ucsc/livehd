@@ -1357,7 +1357,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
     std::string error;
     const auto budget = livehd::satopt::parse_budget(var.get("satopt_budget", ""), &error);
     if (!budget) {
-      livehd::diag::err("pass.abc", "bad-option", "usage").msg("pass.abc: satopt_budget: {}", error).fatal();
+      livehd::diag::err("pass.abc", "bad-option", "io").msg("pass.abc: satopt_budget: {}", error).fatal();
     }
     boundary_meter.emplace(*budget);
     // First across the instance boundaries, on the whole private hierarchy: a definition is cut (children first)

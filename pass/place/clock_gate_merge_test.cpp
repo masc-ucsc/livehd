@@ -511,6 +511,9 @@ TEST_F(ClockGateMerge, SourceEditMatchesPreviousBranchesByDriverAndSurvivingPins
 
 TEST_F(ClockGateMerge, ReducesJointDelayWhenACharacterizedStageWouldFailHold) {
   opts.clock_skew_rounds = 1;
+  // The case needs r4:D to have hold slack to lose: with the default reserve of one clock stage (114 ps on this
+  // fixture, over the 68 ps r4:D has) r4 never joins the schedule and no delay is halved.
+  opts.clock_skew_hold_margin_ps = 0.;
   const auto run = build(pair(), 5, 0, .4,
                          "set_input_delay -max -clock io_aclk 7 [get_ports d0]\n"
                          "set_input_delay -max -clock io_aclk 5.4 [get_ports d4]\n"

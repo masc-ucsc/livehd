@@ -47,7 +47,7 @@ endmodule
 ''')
 
 subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(lib), '--emit-dir', f'lg:{root}/cells', '--workdir',
-                str(root / 'gensim'), '-q'], check=True, capture_output=True, timeout=20)
+                str(root / 'gensim'), '-q'], check=True, capture_output=True, timeout=240)
 
 
 def synth(tag, work, *extra):
@@ -55,7 +55,7 @@ def synth(tag, work, *extra):
     argv = [lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(work), '--set',
             f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native', '--emit',
             f'verilog:{root}/{tag}.v', '--result-json', str(result)] + list(extra)
-    completed = subprocess.run(argv, capture_output=True, text=True, timeout=25)
+    completed = subprocess.run(argv, capture_output=True, text=True, timeout=240)
     assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])
     return completed.returncode, json.loads(result.read_text())
 
@@ -64,7 +64,7 @@ def lec(tag, work):
     out = root / f'{tag}.lec.json'
     subprocess.run([lhd, 'lec', '--impl', f'lg:{work}/synth/net', '--ref', f'verilog:{root}/alu.v', '--top', 'alu', '--lib',
                     f'lg:{root}/cells', '--set', 'formal.effort=proof', '--workdir', str(root / f'lec_{tag}'),
-                    '--result-json', str(out)], capture_output=True, timeout=25)
+                    '--result-json', str(out)], capture_output=True, timeout=240)
     data = json.loads(out.read_text())
     assert 'lec' in data, (tag, data.get('error'))
     assert data['lec']['verdict'] == 'proven-full' and not data['lec']['bounded'], (tag, data['lec']['verdict'])
@@ -104,7 +104,7 @@ lec('timed', work_t)
 # D: an unknown provider.
 bogus = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(root / 'WB'), '--set',
                         f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=emap'],
-                       capture_output=True, text=True, timeout=25)
+                       capture_output=True, text=True, timeout=240)
 assert bogus.returncode != 0 and 'none|abc|native' in bogus.stdout + bogus.stderr, (bogus.stdout[-800:], bogus.stderr[-800:])
 
 
@@ -134,7 +134,7 @@ for name in ('inv', 'buf', 'nand2', 'nor2', 'xor2'):
     text = stronger(text, name)
 sized_lib.write_text(text)
 subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(sized_lib), '--emit-dir', f'lg:{root}/sized_cells', '--workdir',
-                str(root / 'sized_gensim'), '-q'], check=True, capture_output=True, timeout=20)
+                str(root / 'sized_gensim'), '-q'], check=True, capture_output=True, timeout=240)
 (root / 'fast.sdc').write_text('create_clock -name clk -period 1.5 [get_ports clk]\n')
 
 
@@ -144,7 +144,7 @@ def sized(tag, *extra):
     completed = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(work), '--set',
                                 f'synth.liberty={sized_lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
                                 '--set', f'synth.sdc={root}/fast.sdc', '--emit', f'verilog:{root}/{tag}.v', '--result-json',
-                                str(result)] + list(extra), capture_output=True, text=True, timeout=25)
+                                str(result)] + list(extra), capture_output=True, text=True, timeout=240)
     assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])
     data = json.loads(result.read_text())
     assert completed.returncode == 0, (tag, data.get('error'))
@@ -167,7 +167,7 @@ assert re.search(r'^\s*sky130_fd_sc_hd__\w+_4\s', (root / 'design.v').read_text(
 out = root / 'design.lec.json'
 subprocess.run([lhd, 'lec', '--impl', f'lg:{work_s}/synth/net', '--ref', f'verilog:{root}/alu.v', '--top', 'alu', '--lib',
                 f'lg:{root}/sized_cells', '--set', 'formal.effort=proof', '--workdir', str(root / 'lec_design'),
-                '--result-json', str(out)], capture_output=True, timeout=25)
+                '--result-json', str(out)], capture_output=True, timeout=240)
 verdict = json.loads(out.read_text())
 assert verdict.get('lec', {}).get('verdict') == 'proven-full' and not verdict['lec']['bounded'], verdict.get('lec', verdict.get('error'))
 
@@ -184,7 +184,7 @@ def gated(tag, *extra):
     completed = subprocess.run([lhd, 'synth', str(root / 'gated.v'), '--top', 'gated', '-q', '--workdir', str(root / f'W_{tag}'),
                                 '--set', f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
                                 '--emit', f'verilog:{root}/{tag}.v', '--result-json', str(result)] + list(extra),
-                               capture_output=True, text=True, timeout=25)
+                               capture_output=True, text=True, timeout=240)
     assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])
     text = (root / f'{tag}.v').read_text() if completed.returncode == 0 else ''
     return completed.returncode, json.loads(result.read_text()), len(re.findall(r'^\s*sky130_fd_sc_hd__buf_1\s', text, re.M)), text

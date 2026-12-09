@@ -62,7 +62,7 @@ def place(tag, *extra):
                                 '--set', 'synth.place.legalize=true',
                                 '--set', f'synth.lef={data_dir}/sky130hd.tlef,{lef}', '--set',
                                 'synth.place.iterations=40', *extra, '--result-json', str(result)],
-                               capture_output=True, text=True, timeout=25)
+                               capture_output=True, text=True, timeout=240)
     assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])
     data = json.loads(result.read_text())
     assert completed.returncode == 0, (tag, data.get('error'))
@@ -105,11 +105,11 @@ if accepted:
 else:
     assert report['accepted'] == 0 and '__place_resynth' not in placed_def, report['commits']
 subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(lib), '--emit-dir', f'lg:{root}/cells', '--workdir',
-                str(root / 'gensim'), '-q'], check=True, capture_output=True, timeout=20)
+                str(root / 'gensim'), '-q'], check=True, capture_output=True, timeout=240)
 out = root / 'targets.lec.json'
 subprocess.run([lhd, 'lec', '--impl', f'lg:{root}/targets/synth/net', '--ref', f'verilog:{root}/alu.v', '--top', 'alu',
                 '--lib', f'lg:{root}/cells', '--set', 'formal.effort=proof', '--workdir', str(root / 'lec'), '--result-json',
-                str(out)], capture_output=True, timeout=25)
+                str(out)], capture_output=True, timeout=240)
 verdict = json.loads(out.read_text())
 assert 'lec' in verdict, verdict.get('error')
 assert verdict['lec']['verdict'] == 'proven-full' and not verdict['lec']['bounded'], verdict['lec']['verdict']

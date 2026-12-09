@@ -5847,7 +5847,7 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
     for (const auto& guidance : input->records().GetArray()) {
       if (guidance.HasMember("class") && guidance["class"].IsString() && guidance["class"].GetString() == std::string_view(chunk_guidance_class)
           && guidance.HasMember("design") && guidance["design"].IsString()) {
-        livehd::diag::warn("pass.place", "chunk-guidance-design", "unused")
+        livehd::diag::warn("pass.place", "chunk-guidance-design", "io")
             .msg("ignoring chunk guidance for '{}' while planning '{}'", guidance["design"].GetString(), design)
             .emit();
       }
@@ -7395,7 +7395,7 @@ bool install_macro_seed(View& v, const ph::Technology& tech, const Options& opti
     }
   }
   if (macros.empty() && !options.macro_replay_poses) {
-    livehd::diag::warn("pass.place", "macro-seed-no-macros", "unused")
+    livehd::diag::warn("pass.place", "macro-seed-no-macros", "io")
         .msg("{} has no movable hard macro: macro seed {} places freely", design, options.macro_seed)
         .emit();
     return false;
@@ -7454,9 +7454,8 @@ bool install_macro_seed(View& v, const ph::Technology& tech, const Options& opti
       if (!options.macro_seed_optional) {
         throw std::invalid_argument("saved macro seed no longer matches " + design + ": " + why);
       }
-      livehd::diag::warn("pass.place", "macro-seed-stale", "unused")
-          .msg("the workdir's trained macro arrangement no longer matches {} ({}): macros place freely; retrain with scripts/macro_seed.py",
-               design, why)
+      livehd::diag::warn("pass.place", "macro-seed-stale", "io")
+          .msg("the workdir's trained macro arrangement no longer matches {} ({}): macros place freely; retrain with scripts/macro_seed.py", design, why)
           .emit();
       return false;
     }

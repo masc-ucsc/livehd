@@ -4690,7 +4690,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         throw Lhd_error{"usage", error.what(), ""};
       }
       // The workdir's training belongs to another design or schema: place freely, as without it.
-      livehd::diag::warn("lhd.synth", "macro-seed-stale", "unused")
+      livehd::diag::warn("lhd.synth", "macro-seed-stale", "io")
           .msg("ignoring the workdir's trained macro arrangement {}: {}", place_options.macro_seed_state, error.what())
           .emit();
     }
