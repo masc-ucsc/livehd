@@ -74,7 +74,7 @@ case "$(field both "$LIBRARY")" in *.P1_V0.63_T100.lib) ;; *) fail "mapped with 
 [ "$(field both "$DELAY")" = "$(field ss "$DELAY")" ] || fail "setup delay $(field both "$DELAY") is not the slow corner's $(field ss "$DELAY")"
 python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) > 1.5 * float(sys.argv[2]) else 1)" "$(field ss "$DELAY")" "$(field ff "$DELAY")" \
   || fail "the slow corner ($(field ss "$DELAY")) is not slower than the fast one ($(field ff "$DELAY"))"
-grep -q '"severity":"warning"' "$W/both.diag.jsonl" && fail "a clean two-corner list warns: $(cat "$W/both.diag.jsonl")"
+grep '"severity":"warning"' "$W/both.diag.jsonl" | grep -qv '"code":"unplaced-wire-estimate"' && fail "a clean two-corner list warns: $(cat "$W/both.diag.jsonl")"
 cat > "$W/hold.sdc" <<'SDC'
 create_clock -name clk -period 1000 [get_ports clk]
 set_propagated_clock [get_clocks clk]

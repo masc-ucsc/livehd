@@ -27,8 +27,12 @@ struct Settings {
   std::string report;
   bool agent = false;
   std::string order = "short";
-  double m2_cost = 1.6, m3_cost = 1.1, via_cost = 40, hi_cost = 1.0, hmin = 1.0, hweight = 1.0, pd_alpha = 0.0;
-  double clock_trunk_discount = 0;  // fraction off upper-layer cost for clock nets spanning at least 100 um
+  double m2_cost = 1.6, m3_cost = 1.1, via_cost = 40, hi_cost = 1.0, hweight = 1.0, pd_alpha = 0.0;
+  double clock_trunk_discount = 0;  // additional upper-metal discount for clocks when it saves wire and via delay
+  int trunk_min_rows = 32;          // minimum same-direction span for an ordinary signal to earn the upper-metal discount
+  std::string layers;  // optional inclusive LOW:HIGH range for signal wires
+  std::string wire_rc_file, rc_liberty;
+  double via_cap_ff = 0;
   int pd_min_pins = 4;
   int margin = 720;
   int64_t max_expand = 4000000;
@@ -86,7 +90,7 @@ struct Settings {
   // moving cell may go, and the pin distance below which the two cells are put side by side.
   bool align_two = false;
   double align_angle = 15, align_reach_um = 3, align_short_um = 1;  // reach and short in row heights
-  // Keep an upper layer whose via pad claims the next track below (sky130 met5: lower resistance for long wires).
+  // Keep an upper layer whose via pad claims the next track below.
   bool upper_wide_pads = false;
   double retry_frac = 0;
   double repair_retries = 0;
@@ -137,8 +141,7 @@ struct Settings {
   bool gcell_repair = false;
   bool gcell_bind = false, gcell_bind_overflow = false;
   int gcell_margin = 1, gcell_cell_margin = 1;
-  int keep_every = 0;  // with keep_best: repair-pass route calls between in-pass checkpoints (0: none; 256 undid
-                       // productive rip-up chains: Sky130HD NVDLA partition_a 0 -> 7 unrouted)
+  int keep_every = 0;  // With keep_best, repair-pass route calls between in-pass checkpoints. Zero disables them.
   int ladder = 0;      // route-first search attempts per connection (0: all 12); the final passes use all
   // SAT window repair in the final passes (sat_window_repair): at most this many nets per window, failing one included
   // (0: off), candidate routes per net, and the window's half size in row heights.
@@ -147,38 +150,31 @@ struct Settings {
   // SAT group routing in route-first (sat_group_route): up to this many unrouted small nets sharing a cell (0: off).
   int sat_group = 0;
   int wide_rip = 4;  // the repair passes rip up to this many times rip_width nets for a failed pin
-  // Row plan: the width in routing tiles of the bins whose free length chooses a cell's row (6 sent Sky130HD sha3 cells
-  // 4.75 um from their wish on average, 1 sends them 1.5 um: 677 -> 533 unrouted, ASAP7 sha3 routes in half the time),
-  // and the order cells take rows in (0 index, 1 left to right, 2 nearest a row first; no measured difference).
+  // Tile-bin width for choosing a row by free length, and row assignment order (0 index, 1 left to right, 2 nearest a row first).
   int plan_bin = 1, plan_order = 0;
   bool abacus = false;  // opt in to aiming at each cell's Abacus position in its planned segment
   // Joint site choice (route-first): a cell settles for the net that first needs it, at the site of its planned room
   // within joint_reach sites of its aim that costs least: displacement + the half perimeter of each of its nets times
   // joint_crit for a critical net (the anchor share: worst slack) or joint_wl for any other (times joint_this for the
   // net being routed) + the crowding of the tile. 0: the nearest feasible site, as before.
-  // The base (user, 2026-11-29): legalize while routing, with cell repulsion in GP. Measured before it became the base:
-  // sky130 worse with lazy settle, ASAP7 within 0.3%; the options around it are iterated from here.
   int joint = 1;
   int joint_reach = 8;
   double joint_wl = 0, joint_crit = 4, joint_this = 1;  // joint_wl 0: only critical nets pull a cell off its aim
   // the search radius in rows around the wish, and the cost of a straight connection (sites gained) and of a pin left
   // with fewer than two usable landings (sites per missing landing)
-  int joint_rows = 2;  // 1: route only on one placement Sky130 sha3 115 against 137, liteeth 57 against 63; full flow 136 against
-                       // 130 and 55 = 55, so 2 stays
+  int joint_rows = 2;
   // joint_access 0: no pattern penalties to start with (user 2026-11-29): find the patterns behind failures, then
   // penalize those. joint_room: cost per unit of row length a tile is short of for its waiting cells.
   double joint_align = 4, joint_access = 0, joint_room = 1;
-  // first repair passes that only retry the failed nets (full search, no rip-up, no cell moves): they cannot lose a
-  // routed net (sky130 sha3 553 -> 436, liteeth 458 -> 325 unrouted). 0: off.
+  // First repair passes retry failed nets with the full search and preserve routed nets. Zero disables these passes.
   int retry_passes = 1;
   // net topology the connections follow: 1 timing_steiner_topology (Prim-Dijkstra alpha 0.3, shared edges), 2 FLUTE,
   // 0 the pin-to-pin Prim-Dijkstra spanning tree (no Steiner points: sinks could run side by side toward one pin)
   int steiner = 1;
   int steiner_min_pitches = 3;  // a Steiner point closer than this to a pin of its net is skipped
   int steiner_max_pins = 64;    // larger nets keep the spanning-tree order (the tree's cost grows fast with pins)
-  // recovery 2: a net whose failure (pin and reason) repeats this many times in a row is hopeless and stops ripping
-  // other nets (sky130 NVDLA a: one pocket-blocked pin cost recovery 2 170 s of rip-up churn). 0: never.
-  int hopeless_repeats = 0;  // 3 cost nets (sky130 NVDLA a 5 vs 1 unrouted): off until tuned
+  // Stop ripping other nets after this many consecutive failures at the same pin for the same reason. Zero disables the limit.
+  int hopeless_repeats = 0;
   // connections spanning at least this many router tiles first search inside a corridor: the cheapest tile path by
   // tile utilization (corridor_cong per unit of utilization over 0.7), widened by corridor_width tiles. 0: off.
   int corridor_tiles = 0, corridor_width = 1;
@@ -186,7 +182,7 @@ struct Settings {
   int victim_calls = 1;   // plain route calls a ripped victim still gets after the repair budget is spent
   int keep_patience = 0;  // final passes that may lose nets before keep_best restores the best state
   int joint_retry = 2;    // a net that fails moves a cell it settled to its next best site up to this many times
-  // Cells with metal above the pin layer (sky130: every cell, met1 over li1 pins) take their sites before routing:
+  // Cells with metal above the pin layer can take their sites before routing.
   // 1 in cell order, 2 in net order (the first net in route order that uses a cell chooses its site), 0 when a net
   // first needs them (the base: legalize while routing).
   int upfront_upper = 0;
@@ -202,16 +198,14 @@ struct Settings {
   double pin_footprint = 0;        // with prelegal: signal pins per um2 of row a floating cell may show; 0 is off
   double spread = 0;               // with prelegal: fill of a tile's free rows above which the cells' wished places spread out; 0 is off
   int spread_rounds = 60;
-  int pin_tile = 27;  // pins in a 32-track tile above which the extra cost starts (20 pins per um2 on ASAP7)
+  int pin_tile = 27;  // Pins in a 32-track tile above which the extra cost starts.
   // A bound on detours. detour_max: a connection's path may be at most this many
   // times its reference length, the larger of its guide way (the global route's walk between its ends, with gcell
   // hints) and the distance between its ends, plus one gcell (or 16 pitches without hints); a longer path is a failure
   // of the connection ("detour") like the others, so every pass and every transaction is judged with it. 0: off.
   // detour_slack_ps: a net whose pre-route slack is below this many ps gets half the excess (1 + (detour_max - 1) / 2).
   double detour_max = 0, detour_slack_ps = 0;
-  // detour_waive_after: a net whose attempts already ended on the bound this many times is routed without it in the
-  // repair passes after the retry (a connected net with a long way is better than an open one; ASAP7 floonoc left one
-  // reset net open after six attempts that each found a path). 0: the bound is never waived.
+  // After this many attempts hit the detour bound, waive it during post-retry repair. Zero keeps the bound on every attempt.
   int detour_waive_after = 0;
   // Search budget of long nets. budget_retry_mult: a
   // connection whose search ended on its budget gets this many times the budget on its next attempts (deterministic; 1

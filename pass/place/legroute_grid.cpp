@@ -12,6 +12,7 @@
 
 #include "inou/lefdef/routing_geometry.hpp"
 #include "legroute_internal.hpp"
+#include "pass/route/route_tech.hpp"
 #include "row_occupancy.hpp"
 
 namespace livehd::placement {
@@ -31,8 +32,7 @@ bool reset_pin(const ph::Macro& m, const std::string& pin, const ph::Pin& p) {
 }
 // Is the escape of a macro pin (a wire on its own layer from the macro edge to a gcell centre) free of obstacles? The
 // track centred on the pin, or one of the two tracks on each side of it: the detailed router jogs a pin's escape around a
-// short obstacle (a power via landing, 1.6 um on Sky130 met2 under every met4 stripe, sat on every fifth pin of an SRAM
-// edge and left those pins inside the macro, a gcell without capacity: Sky130HD liteeth, 11 nets disconnected).
+// short obstacle such as a power via landing.
 bool escape_clear(const Grid& g, size_t layer, const ph::Rect& escape) {
   const auto& L = g.layers[layer];
   const auto& obstacles = g.obstacles[layer];
@@ -76,9 +76,8 @@ std::pair<int64_t, int64_t> Grid::tracks(int l, int band) const {
   return {first, last};
 }
 
-Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing::Feedback& timing, const Legroute_options& opt,
-                    const ph::Tech_profile* profile) {
-  Design d{tech, fp, opt, profile};
+Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing::Feedback& timing, const Legroute_options& opt) {
+  Design d{tech, fp, opt};
   const auto row_h = row_height(tech, fp);
   std::unordered_map<std::string_view, int> comp_of, term_of;
   d.macro.resize(fp.components.size());
@@ -210,12 +209,8 @@ Pin_access physical_pin_access(const Design& d, const Grid& g, const Pin& pin) {
     // densities count the cell there, and the global route, which route-first is bound to, starts its pins there,
     // even when the cell straddles a gcell border. The position stays the pin's own.
     result.tile = g.tile_of((body.xl + body.xh) / 2, (body.yl + body.yh) / 2);
-    // Unless that gcell lies inside a hard blockage (no free placement site and no track on the lowest routed layer: a
-    // hard macro's body; global placement put the cell across the macro's edge, as Sky130HD liteeth's tie cells under
-    // an SRAM's bottom pins) or has no routing capacity at all. The legalizer seats such a cell outside, and its pins
-    // left there leave the net topology-disconnected although the detailed router routes it: the pins start in the
-    // nearest gcell with free sites and capacity, by distance from the cell's centre. A gcell of a halo (no site, its
-    // tracks free) keeps the cell: its routing is not blocked.
+    // When the cell overlaps a blocked macro tile, attach it to the nearest tile with free sites and tracks.
+    // A halo tile that still has tracks can carry the pin.
     const auto any_capacity = [&](int t) { return std::ranges::any_of(g.cap, [&](const auto& c) { return c[size_t(t)] > 0; }); };
     const auto sites = [&](int t) { return size_t(t) >= g.placeable_sites.size() || g.placeable_sites[size_t(t)] > 0; };
     const auto blocked = [&](int t) { return !any_capacity(t) || (!sites(t) && !g.cap.empty() && g.cap.front()[size_t(t)] <= 0); };
@@ -249,8 +244,7 @@ Pin_access physical_pin_access(const Design& d, const Grid& g, const Pin& pin) {
   double best = INFINITY;
   // The router is 2D: when no track leaves the pin cleanly on its own layer (power pads, a thin layer share), the tile
   // outside the macro edge the pin touches still reaches it through the layers of that tile; the detailed router finds
-  // the actual escape. Without this the pin stayed inside the macro, a tile with no capacity, and its net could never
-  // connect (Sky130HD liteeth: 322 nets).
+  // the actual escape.
   std::optional<Pin_access> outside;
   double outside_best = INFINITY;
   for (const auto& shape : pin.lef->shapes) {
@@ -420,54 +414,37 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     }
   }
   g.placeable_sites = count_sites();
-  // routing layers: the profile's signal layers above the escape layer, else the LEF stack above the second
-  // routing layer, at most six. A two-layer stack has no layer to spare for pin escape: both layers route (one
-  // horizontal, one vertical; the pins land on them directly), so the grid models what a router has there.
-  std::vector<std::string> stack;
-  bool above = false;
-  if (d.profile && d.profile->provides(ph::Tech_policy::route)) {
-    g.escape_layer = d.profile->route.access.escape;
-    stack = d.profile->route.signal_layers;
-  } else if (tech.routing_layers.size() == 2) {
-    g.escape_layer.clear();
-    stack = tech.routing_layers;
-    above = true;
-  } else {
-    if (tech.routing_layers.size() < 2) {
-      throw std::invalid_argument("legroute requires at least two routing layers (one horizontal, one vertical)");
+  const auto pitch_um = [](const ph::Layer& layer, bool horiz) {
+    const double preferred = horiz ? layer.pitch_y : layer.pitch_x;
+    return preferred > 0 ? preferred : (horiz ? layer.pitch_x : layer.pitch_y);
+  };
+  const auto has_tracks = [&](const std::string& name, bool horiz) {
+    if (fp.tracks.empty()) {
+      return std::llround(pitch_um(tech.layers.at(name), horiz) * fp.dbu) > 0;
     }
-    g.escape_layer = tech.routing_layers[1];
-    stack.assign(tech.routing_layers.begin() + 1, tech.routing_layers.begin() + std::min<size_t>(7, tech.routing_layers.size()));
+    return std::ranges::any_of(fp.tracks, [&](const auto& t) { return t.layer == name && t.supported() && t.axis == (horiz ? "Y" : "X"); });
+  };
+  routing::Capacity_layers stack;
+  try {
+    stack = routing::derive_capacity_layers(tech, fp.dbu, has_tracks, d.opt.route_escape, d.opt.route_layers);
+  } catch (const std::runtime_error& e) {
+    throw std::invalid_argument(std::string("legroute: ") + e.what());
   }
-  for (const auto& name : stack) {
-    if (name == g.escape_layer) {
-      above = true;
-      if (!d.opt.route_escape) {
-        continue;
-      }
-    }
-    if (!above) {
-      continue;
-    }
-    const auto it = tech.layers.find(name);
-    if (it == tech.layers.end()) {
-      throw std::invalid_argument("legroute: unknown routing layer " + name);
-    }
-    const auto& L = it->second;
+  g.escape_layer = std::move(stack.escape);
+  for (const auto& name : stack.signals) {
+    const auto& L = tech.layers.at(name);
     Layer l;
     l.name = name;
     l.horizontal = L.direction == "HORIZONTAL";
-    const double pitch = l.horizontal ? (L.pitch_y > 0 ? L.pitch_y : L.pitch_x) : (L.pitch_x > 0 ? L.pitch_x : L.pitch_y);
+    const double pitch = pitch_um(L, l.horizontal);
     const double off = L.has_offset ? (l.horizontal ? L.offset_y : L.offset_x) : pitch / 2;
     l.pitch = std::llround(pitch * fp.dbu);
     l.offset = std::llround(off * fp.dbu);
-    // DEF TRACKS win over the LEF pitch: TRACKS Y are horizontal lines. A layer given as several interleaved patterns
-    // of one step (ORFS asap7 M2: seven patterns of a row's step) is that many tracks per step: the grid counts it at
-    // the mean pitch from the first start, so it keeps all of them instead of the first pattern's one per step.
+    // Interleaved DEF patterns with the same step contribute their combined track density.
     {
       int64_t step = 0, start = 0, patterns = 0;
       for (const auto& t : fp.tracks) {
-        if (t.layer != name || !t.supported() || (t.axis == "Y") != l.horizontal) {
+        if (t.layer != name || !t.supported() || t.axis != (l.horizontal ? "Y" : "X")) {
           continue;
         }
         if (!patterns) {
@@ -489,11 +466,6 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     }
     l.width = std::llround(L.width * fp.dbu);
     g.layers.push_back(std::move(l));
-  }
-  if (g.layers.size() < 2 || std::none_of(g.layers.begin(), g.layers.end(), [](const auto& l) { return l.horizontal; })
-      || std::all_of(g.layers.begin(), g.layers.end(), [](const auto& l) { return l.horizontal; })) {
-    throw std::invalid_argument(g.escape_layer.empty() ? std::string("legroute needs a horizontal and a vertical routing layer")
-                                                       : "legroute needs horizontal and vertical routing layers above " + g.escape_layer);
   }
   // the first reserved_tracks tracks of every band are kept out of the capacity
   const auto reserved = [&](int64_t ordinal) { return ordinal < int64_t(d.opt.reserved_tracks); };
@@ -534,8 +506,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     for (int rr = r0; rr <= r1; ++rr) {
       for (int cc = c0; cc <= c1; ++cc) {
         const auto [a, b] = g.tracks(int(l), L.horizontal ? rr : cc);
-        // place.legroute.pg_partial_tracks: a shape shorter than the gcell along its tracks (a power via landing, 1.6 um
-        // of a 14.7 um Sky130 gcell) takes each track it covers in proportion to that length, not the whole track
+        // Charge a short power-grid shape in proportion to the length it covers inside this tile.
         double along = 1;
         if (d.opt.pg_partial_tracks && !all_directions) {
           const double t0 = L.horizontal ? double(g.x0) + double(cc) * double(g.tile_w) : double(g.y0) + double(rr) * double(g.tile_h);
@@ -637,9 +608,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       const auto body = it == keepouts.end() ? footprint : footprint.hull(it->second);
       macro_layer[l->second] = true;
       g.obstacles[l->second].push_back(body);
-      // A tile the body covers only in part keeps the share of its tracks the body leaves free: zeroing it cut the
-      // legal cells beside a macro edge off the grid (Sky130HD liteeth f159: 126 nets "disconnected", 123 of them
-      // routed in detail, their cells 0.4-7 um from an SRAM edge in a 19 um tile).
+      // A partially covered tile keeps the share of tracks outside the macro body.
       for (int rr = g.row_of(body.yl); rr <= g.row_of(body.yh - 1); ++rr) {
         for (int cc = g.col_of(body.xl); cc <= g.col_of(body.xh - 1); ++cc) {
           const double tx0 = double(g.x0) + double(cc) * double(g.tile_w), ty0 = double(g.y0) + double(rr) * double(g.tile_h);

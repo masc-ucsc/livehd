@@ -198,25 +198,6 @@ END LIBRARY
   EXPECT_EQ(macro.obstructions.front().rect, (Rect{0.6, 0.5, 0.9, 0.8}));
   EXPECT_NE(write_lef_macros(tech.macros, tech.dbu).find("DIRECTION OUTPUT TRISTATE ;"), std::string::npos);
 }
-TEST(Physical, ARowCellPinOnlyOnAHighLayerIsNotReachable) {
-  // Sky130's probe point: a CORE identity cell with A on li1 and X only on met5
-  Technology tech;
-  tech.routing_layers = {"li1", "met1", "met2", "met3", "met4", "met5"};
-  Macro probe, buffer;
-  probe.pins["A"] = {"INPUT", "SIGNAL", {{"li1", {0, 0, .1, .1}}}};
-  probe.pins["X"] = {"OUTPUT", "SIGNAL", {{"met5", {0, 0, 1.6, 1.6}}}};
-  buffer.pins["A"] = {"INPUT", "SIGNAL", {{"li1", {0, 0, .1, .1}}}};
-  buffer.pins["X"] = {
-      "OUTPUT", "SIGNAL", {{"li1", {.3, 0, .4, .1}}, {"met1", {.3, 0, .4, .1}}}
-  };
-  EXPECT_TRUE(row_pins_reachable(tech, probe, {"A"}));
-  EXPECT_FALSE(row_pins_reachable(tech, probe, {"A", "X"}));
-  EXPECT_TRUE(row_pins_reachable(tech, buffer, {"A", "X"}));
-  EXPECT_FALSE(row_pins_reachable(tech, buffer, {"A", "Y"}));  // no such pin
-  // a pin below the routing stack (a contact layer the LEF does not route on) is a row pin
-  buffer.pins["B"] = {"INPUT", "SIGNAL", {{"licon", {0, 0, .1, .1}}}};
-  EXPECT_TRUE(row_pins_reachable(tech, buffer, {"B"}));
-}
 TEST(Physical, R90SymmetryOnlyAddsRotationsOfSquareMasters) {
   Macro m;
   m.width = m.height = 1;

@@ -33,6 +33,14 @@ def run(name, extra, success=True):
     assert (completed.returncode == 0) == success, (name, completed.returncode, data, completed.stderr)
     return data
 
+# A technology directory alone does not supply placement LEFs.
+missing_lef = root / 'missing_lef.json'
+failed = subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'dut', '--set', f'synth.liberty={libdir}/sky130hd.lib',
+                         '--set', 'synth.place=true', '--workdir', str(root/'missing_lef'), '--result-json', str(missing_lef), '-q'],
+                        env={**os.environ, 'LHD_TECH_DIR': str(libdir.resolve())}, capture_output=True, timeout=15)
+error = json.loads(missing_lef.read_text())['error']
+assert failed.returncode and error['class'] == 'missing_file' and 'synth.lef' in error['message'], error
+
 cold = run('cold', ['--set', 'synth.place=true', '--emit-dir', f'def:{root}/def',
                     '--emit', f'verilog:{root}/placed.v'])
 place = cold['qor']['place']
@@ -130,7 +138,7 @@ assert not td['skipped_setup_met'] and 1 <= len(td['rounds']) <= 2, td
 # detailed-timing trial budget.
 assert (len(td['rounds']) == 2 or td['rounds'][-1]['stopped_unconverged']
         or td['timing_budget_exhausted']), td['rounds']
-assert td['initial_timing_source'] == 'post_synthesis_zero_wire' and max(td['initial_weights'].values()) > 1, td
+assert td['initial_timing_source'] == 'post_synthesis_estimated_wire' and max(td['initial_weights'].values()) > 1, td
 assert 'pass.place.post_synth_timing' in [p['name'] for p in timed['phases']]
 
 # Exercise the full final-GP hook and persistence path alongside the formal

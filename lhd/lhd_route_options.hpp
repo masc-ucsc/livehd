@@ -5,7 +5,7 @@
 
 namespace lhd {
 enum class Route_mode { flat = 1, chunk = 2, repair = 4, verify = 8 };
-enum class Route_value { flag, integer, number, order, grid, indices, path };
+enum class Route_value { flag, integer, number, order, grid, indices, path, layer_range };
 struct Route_setting {
   std::string_view name;
   int              modes;
@@ -73,10 +73,12 @@ inline constexpr Route_setting route_settings[] = {
     {                      "m2_cost",                              flat_route,  Route_value::number,                                                                                    "Relative M2 wire cost."},
     {                      "m3_cost",                              flat_route,  Route_value::number,                                                                                    "Relative M3 wire cost."},
     {                      "hweight",                              flat_route,  Route_value::number,                                                                           "A-star search heuristic weight."},
+    {"layers", flat_route | chunk_route | repair_route | static_cast<int>(Route_mode::verify), Route_value::layer_range, "Inclusive LEF layer range LOW:HIGH for signal wires. Lower layers serve pin and via landings."},
+    {"trunk_min_rows", flat_route, Route_value::integer, "Minimum ordinary signal branch span for an upper-metal discount, in standard-cell row heights (default 32)."},
     {         "clock_trunk_discount",
      flat_route,  Route_value::number,
-     "Fraction off the upper-layer cost for clock nets spanning at least 100 um on stacks of six or more routed layers."                                                                                        },
-    {                      "hi_cost",                              flat_route,  Route_value::number,                                                                             "Relative M6 and M7 wire cost."},
+     "Additional clock wire discount on higher layers with better wire-plus-via delay. Clocks have no row minimum."                                                                                        },
+    {                      "hi_cost",                              flat_route,  Route_value::number,                                                                             "Relative upper-metal wire cost. Discounts require lower wire-plus-via delay."},
     {                     "via_cost",                              flat_route,  Route_value::number,                                                                                 "Cost of a via transition."},
     {                "pin_footprint",
      flat_route,  Route_value::number,
@@ -281,7 +283,7 @@ inline constexpr Route_setting route_settings[] = {
      "1: end on the state with the most routed nets; a final pass that routes no more stops them."                                                                                                              },
     {              "upper_wide_pads",
      flat_route,    Route_value::flag,
-     "Use an upper layer whose via pad claims the next track below (sky130 met5)."                                                                                                                              },
+     "Use an upper layer whose via pad claims the next track below."                                                                                                                              },
     {                    "align_two",
      flat_route,    Route_value::flag,
      "Route-first: put the pins of nearly straight two-pin nets in line before the row plan."                                                                                                                   },

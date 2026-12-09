@@ -1222,6 +1222,13 @@ TEST(LibertyDff, CellLibraryOwnsOneSnapshotAcrossFileReplacement) {
   EXPECT_EQ(first.combinational.front().function, "A'");
 }
 
+TEST(LibertyFunction, WireNodeRequiresAnExplicitLength) {
+  const auto node = [](const std::string& body) { return livehd::liberty::wire_load_library(write_lib("wire.lib", body)).node_nm; };
+  EXPECT_EQ(node("library(generic_12.5nm_ff_0p9v) { nom_process : 1; }"), 12.5);
+  EXPECT_EQ(node("library(generic_12nm) { process_node_nm : 16; }"), 16);
+  EXPECT_FALSE(node("library(tt_025C_1v80) { nom_process : 1; cell(INV) { process_node_nm : 4; } }"));
+}
+
 // The technology proxy: the smallest-area NOT (not the first, not a buffer),
 // its FO4 estimate intrinsic + R * 4 * C_in, the register-mapping flop and the
 // library nom_voltage, all on the Liberty's own units.

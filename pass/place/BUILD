@@ -249,10 +249,10 @@ cc_test(
 cc_library(
     name = "routed_rc",
     srcs = ["routed_rc.cpp"],
-    hdrs = ["routed_rc.hpp", "technology_rc.hpp"],
+    hdrs = ["routed_rc.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = ["//core", "//inou/lefdef:inou_lefdef"],
+    deps = [":technology_rc", "//core", "//inou/lefdef:inou_lefdef"],
 )
 cc_test(
     name = "routed_rc_test",
@@ -576,6 +576,7 @@ genrule(
     srcs = [
         ":place_srcs",
         ":preroute_srcs",
+        "//pass/route:route_tech_srcs",
         "//:MODULE.bazel",
         "//inou/lefdef:physical_srcs",
         "//packages:cvc5_sat.cpp",
@@ -998,6 +999,7 @@ cc_library(
         ":satlegalize",
         ":terminal_legalize",
         ":legroute",
+        "//pass/route:route_tech",
         ":fp_repetition",
         ":fp_chunks",
         "//pass/place/pcrs",
@@ -1494,7 +1496,7 @@ cc_library(
     hdrs = ["technology_rc.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = [":steiner_topology", "//core", "//inou/lefdef:inou_lefdef"],
+    deps = [":steiner_topology", "//core", "//inou/lefdef:inou_lefdef", "@rapidjson"],
 )
 
 cc_library(

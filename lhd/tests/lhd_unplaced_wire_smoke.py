@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Check unplaced wire estimates and cache identity through the synthesis CLI."""
+import json
+import math
+import os
+import re
+import subprocess
+from pathlib import Path
+
+root = Path(os.environ['TEST_TMPDIR'])
+tech = Path('inou/lefdef/tests/data')
+liberty = root / 'cells.lib'
+design = root / 'dut.v'
+design.write_text('module dut(input a, b, c, output y); assign y = (a ^ b) & c; endmodule\n')
+original = (tech / 'sky130hd.lib').read_text()
+no_curve = re.sub(r'default_wire_load\s*:[^;]+;', '', original)
+with_node = no_curve.replace('{', '{\n technology_node_nm : 20;', 1)
+
+
+def run(*settings, warning=False):
+    report = root / 'result.json'
+    diagnostics = root / 'diagnostics.jsonl'
+    diagnostics.unlink(missing_ok=True)
+    proc = subprocess.run(['lhd/lhd', 'synth', str(design), '--top', 'dut',
+                           '--workdir', str(root / 'work'), '--result-json', str(report),
+                           '--emit', f'diagnostics:{diagnostics}', '--set', f'synth.liberty={liberty}',
+                           *[arg for setting in settings for arg in ('--set', 'synth.' + setting)], '-q'],
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, (proc.stderr[-2000:], report.read_text()[-2000:])
+    messages = [json.loads(line) for line in diagnostics.read_text().splitlines()] if diagnostics.exists() else []
+    assert sum(m.get('code') == 'unplaced-wire-estimate' for m in messages) == int(warning), messages
+    result = json.loads(report.read_text())
+    design_report = result['qor']['sta']['designs'][0]
+    return design_report['parasitics'], design_report['max_delay'], result['incremental']['sta']
+
+
+liberty.write_text(with_node)
+small, small_delay, _ = run('wire_rc=10,2', warning=True)
+large, large_delay, cache = run('wire_rc=10,2', 'tech_node_nm=40', warning=True)
+assert small['model'] == large['model'] == 'node_scaled_footprints'
+assert math.isclose(large['reference_area_um2'], 4 * small['reference_area_um2'])
+assert large_delay > small_delay and cache['misses'] == 1
+assert run('wire_rc=10,2', 'tech_node_nm=40', warning=True)[2]['hits'] == 1
+
+rc_file = root / 'wires.tcl'
+layers = ('set_cmd_units -resistance ohm -capacitance ff\n'
+          'set_layer_rc -layer local_h -resistance 4 -capacitance 2\n'
+          'set_layer_rc -layer local_v -resistance 8 -capacitance 6\n')
+rc_file.write_text(layers)
+mean, _, _ = run(f'wire_rc={rc_file}', warning=True)
+assert (mean['resistance_ohm_um'], mean['capacitance_ff_um']) == (6, 4)
+rc_file.write_text(layers + 'set_wire_rc -signal -layer local_v\n')
+signal, _, _ = run(f'wire_rc={rc_file}', warning=True)
+assert (signal['resistance_ohm_um'], signal['capacitance_ff_um']) == (8, 6)
+
+nominal, _, _ = run(warning=True)
+assert nominal['rc_source'] == 'nominal_local_metal' and nominal['capacitance_ff_um'] > 0
+assert run('wire_rc=0')[0]['model'] == 'disabled'
+lefs = f'lef={tech}/sky130hd.tlef,{tech}/sky130hd.lef'
+physical, delay, _ = run(lefs)
+assert physical['model'] == 'lef_footprints' and physical['rc_source'] == 'LEF'
+assert run(lefs, 'place.utilization=0.75')[1] < delay
+assert run(lefs, 'tech_node_nm=80')[1] == delay
+wider = root / 'wide.lef'
+wider.write_text(re.sub(r'(\bSIZE\s+)([.\d]+)(\s+BY\s+)', lambda m: m[1] + str(4 * float(m[2])) + m[3],
+                        (tech / 'sky130hd.lef').read_text()))
+assert run(f'lef={tech}/sky130hd.tlef,{wider}')[1] > delay
+
+liberty.write_text(original)
+curve, _, _ = run(warning=True)
+assert curve['model'] == curve['rc_source'] == 'liberty_wire_load'
+assert curve['capacitance_ff_um'] > 0
+liberty.write_text(no_curve)
+missing, _, _ = run(warning=True)
+assert missing['model'] == missing['rc_source'] == 'unavailable'

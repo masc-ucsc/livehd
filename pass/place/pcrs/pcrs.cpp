@@ -17,6 +17,7 @@
 #include "core/hash_util.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
+#include "pass/route/route_tech.hpp"
 #include "rapidjson/document.h"
 
 namespace livehd::pcrs {
@@ -34,6 +35,7 @@ Key key_of(const Node& node) { return {node.get_debug_nid(), 0}; }
 // The cells the pass reads and mints. Everything is resolved by master (Liberty cell) name.
 struct Lib {
   const physical::Technology& tech;
+  const routing::Row_pin_access access;
   std::map<std::string, const liberty::Comb_cell*> buffers, inverters;
   // Identity buffers and inverters of the Liberty that the pass does not take as transit (a physical barrier, or no placeable
   // LEF cell with those pins): a netlist that uses one keeps it as an opaque sink, and the report says why.
@@ -58,10 +60,14 @@ struct Lib {
     if (macro == tech.macros.end() || !macro->second.klass.starts_with("CORE")) {
       return false;
     }
-    return std::ranges::all_of(pins, [&](const std::string* pin) { return physical::row_pins_reachable(tech, macro->second, {*pin}); });
+    std::vector<std::string_view> names;
+    for (const auto* pin : pins) {
+      names.emplace_back(*pin);
+    }
+    return access.allows(macro->second, names);
   }
 
-  Lib(const physical::Technology& t, const liberty::Cell_library& cells, const Stage_ties* ties) : tech(t) {
+  Lib(const physical::Technology& t, const liberty::Cell_library& cells, const Stage_ties* ties) : tech(t), access(t) {
     const auto smaller
         = [](const liberty::Comb_cell* a, const liberty::Comb_cell* b) { return !b || a->area < b->area || (a->area == b->area && a->name < b->name); };
     for (const auto& cell : cells.combinational) {

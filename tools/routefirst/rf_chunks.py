@@ -366,6 +366,7 @@ def socket_commands(process, path):
 
 
 def worker_options(parser):
+    parser.add_argument("--layers", metavar="LOW:HIGH", help="inclusive LEF layer range for signal wires")
     drivers = parser.add_mutually_exclusive_group()
     drivers.add_argument("--lhd", type=Path, help="LiveHD executable for independent routing workers")
     drivers.add_argument("--router", type=Path, help=argparse.SUPPRESS)
@@ -577,6 +578,8 @@ def main():
     if not 0 <= args.pd_alpha <= 1 or not 0 <= args.crit_frac <= 1 or (args.crit_frac and not args.timing):
         p.error("pd-alpha and crit-frac must be in [0,1], with timing supplied for critical-net priority")
     args.costs = list(ROUTE)
+    if args.layers:
+        args.costs.extend(["--layers", args.layers])
     args.costs[args.costs.index("--pd-alpha") + 1] = str(args.pd_alpha)
     if args.timing:
         args.costs.extend(["--timing", args.timing, "--crit-frac", str(args.crit_frac)])
@@ -603,6 +606,7 @@ def main():
         inputs=[digest(f) for f in (args.frame, *args.lefs, Path(__file__))],
         timing=digest(args.timing) if args.timing else None,
         placement_plan=digest(args.plan) if args.plan else None,
+        layers=args.layers,
         alpha=args.pd_alpha,
         critical_fraction=args.crit_frac,
         grid=list(args.grid),

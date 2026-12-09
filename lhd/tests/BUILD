@@ -3231,9 +3231,14 @@ sh_test(
     ],
 )
 
-# 2q-fasttimer: the constraint forms of the HighTide benchmark files (Tcl loops and lists, two clocks with false paths
-# between them, false paths through nets and to pins, a generated clock, a driving cell) through placement with the
-# fast engine and OpenTimer side by side (synth.timing.engine=compare), then on the fast engine alone.
+sh_test(
+    name = "lhd_unplaced_wire_smoke",
+    size = "small",
+    srcs = ["lhd_unplaced_wire_smoke.py"],
+    data = ["//inou/lefdef:test_data", "//lhd"],
+)
+
+# Exercise SDC loops, multiple clocks, exceptions and driving cells through both placement timers.
 sh_test(
     name = "lhd_fast_timing_sdc_smoke",
     size = "small",

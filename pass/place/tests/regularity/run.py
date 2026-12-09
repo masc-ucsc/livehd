@@ -58,8 +58,7 @@ def run(case, args, output):
         'pass.abc.flow': 'strash; &get -n; &nf; &put',
         'synth.place.iterations': args.iterations, 'synth.place.fp.iterations': args.iterations,
         'synth.place.final.iterations': args.iterations, 'synth.place.grid.density': 16,
-        # the macro exploration scores each candidate with a final-cell GP of its own count (200): a debug build spent
-        # 4 of ring_32's 5 minutes there with every other GP capped at 20
+        # Keep each macro candidate's final-cell placement within the test's iteration budget.
         'synth.place.macro.explore.eval_iterations': min(args.iterations, 200),
         'lhd.incremental': 'false', 'lhd.jobs': 1,
     }

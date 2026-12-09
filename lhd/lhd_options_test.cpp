@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -443,26 +442,9 @@ TEST(LhdOptions, SynthDelayFractionScalesTheSdcClockPeriod) {
   // A period is the number of the file, in double: the domino schedule puts 0.9 ns on a 1e-6 ps grid.
   EXPECT_EQ(lhd::sdc_clocks(dir + "/frac_ns.sdc").at(0).period.value(), 0.9);
   EXPECT_EQ(lhd::sdc_min_clock_period_ps(dir + "/frac_ns.sdc", dir + "/frac_ns.lib").value(), 0.9 * 1e3);
-  // No synth.liberty: the unit comes from the $LHD_TECH_DIR default library the mapper actually reads, not from
-  // an empty path (which meant ps and gave `&nf -D 0.360` for a 0.9 ns clock).
-  {
-    const auto tech = dir + "/tech_ns";
-    std::filesystem::create_directories(tech);
-    std::ofstream(tech + "/" + std::string{lhd::kSynthDefaultLiberty}) << "library (x) {\n  time_unit : \"1ns\";\n}\n";
-    const char* old_tech = std::getenv("LHD_TECH_DIR");
-    const std::string saved = old_tech ? old_tech : "";
-    setenv("LHD_TECH_DIR", tech.c_str(), 1);
-    const auto delay = merged({
-                                  {"synth.sdc", dir + "/frac_ns.sdc"}
-    })
-                           .at("delay");
-    if (old_tech) {
-      setenv("LHD_TECH_DIR", saved.c_str(), 1);
-    } else {
-      unsetenv("LHD_TECH_DIR");
-    }
-    EXPECT_EQ(delay, "360.000");
-  }
+  const lhd::Options no_library;
+  EXPECT_TRUE(lhd::liberty_option_files(no_library).empty());
+  EXPECT_THROW(lhd::resolve_liberty(no_library), lhd::Lhd_error);
   // The SDC unit is the Liberty unit: 0.9 ns is 900 ps.
   EXPECT_EQ(merged({
                        {       "synth.sdc", dir + "/frac_ns.sdc"},

@@ -7,7 +7,6 @@ LHD=lhd/lhd
 LIB=inou/prp/tests/abc/test.lib
 W="${TEST_TMPDIR:-/tmp/lhd_unate_$$}"
 mkdir -p "$W"
-unset LHD_TECH_DIR
 run() { "$LHD" "$@" -q --result-json "$W/result.json" >"$W/stdout" 2>"$W/stderr" || { cat "$W/result.json" "$W/stderr"; exit 1; }; }
 cat > "$W/pipe.v" <<'VERILOG'
 module pipe(input clk,a,b,c,en,rst, output reg q, output z);

@@ -25,6 +25,7 @@
 #include "pass/liberty/timing_model.hpp"
 #include "pass/place/pcrs/clock_gate.hpp"
 #include "pass/place/pcrs/clock_tree.hpp"
+#include "pass/route/route_tech.hpp"
 #include "pass/timing/physical_rank.hpp"
 #include "pass/timing/sdc.hpp"
 #include "placement_hints.hpp"
@@ -571,6 +572,7 @@ double max_input_cap(const liberty::timing::Pin& pin) {
 }
 
 std::vector<pcrs::Clock_driver> clock_drivers(const Technology& tech, const liberty::timing::Library& timing) {
+  const routing::Row_pin_access access(tech.lef);
   std::vector<pcrs::Clock_driver> drivers;
   for (const auto& cell : tech.cells.combinational) {
     if (cell.inputs.size() != 1 || cell.physical_barrier || liberty::cell_truth(cell) != 0xaaaaaaaaaaaaaaaaULL) {
@@ -578,7 +580,7 @@ std::vector<pcrs::Clock_driver> clock_drivers(const Technology& tech, const libe
     }
     const auto master = tech.lef.macros.find(cell.name);
     if (master == tech.lef.macros.end() || !master->second.klass.starts_with("CORE")
-        || !physical::row_pins_reachable(tech.lef, master->second, {cell.inputs.front(), cell.output})) {
+        || !access.allows(master->second, {cell.inputs.front(), cell.output})) {
       continue;
     }
     drivers.push_back({cell.name, cell.inputs.front(), cell.output, max_input_cap(timing.cells.at(cell.name).pins.at(cell.inputs.front())),
@@ -1029,11 +1031,9 @@ std::string Clock_chunk_homes::home(const physical::Connection& pin, const std::
   return locate(macro, key, pos);
 }
 
-Clock_planning_model clock_planning_model(const Options& options, const liberty::timing::Library& timing, double dbu) {
+Clock_planning_model clock_planning_model(const Options& options, const liberty::timing::Library& timing, double dbu, const Net_wire_rc& wires) {
   const auto& tech = options.technology();
 
-  const auto wires = technology_net_wire_rc(tech.lef, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
-                                            options.rc_pessimism, tech.cells.contents, options.clock_rc_layers());
   const auto& rc = wires.clock;
   const auto scaled = [&](const std::array<double, 2>& factors) {
     return Wire_rc{rc.horizontal_r * factors[0], rc.horizontal_c * factors[1], rc.vertical_r * factors[0], rc.vertical_c * factors[1], rc.source};
@@ -1161,7 +1161,13 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     roles.clock_nets[net] = true;
   }
   auto unmatched_targets = options.clock_arrival_targets;
-  auto [drivers, wires, leaf_rc, trunk_rc, limits] = clock_planning_model(options, timing, fp.dbu);
+  Clock_wire_context context{&fp, options.clock_coupling.get()};
+  if (options.uses_clock_coupling()) {
+    context.placed_span = placed_wire_span(fp, tech.lef);
+  }
+  const auto clock_wire = technology_net_wire_rc(tech.lef, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
+                                            options.rc_pessimism, tech.cells.contents, options.clock_rc_layers(), context);
+  auto [drivers, wires, leaf_rc, trunk_rc, limits] = clock_planning_model(options, timing, fp.dbu, clock_wire);
   const double hold_margin_ps = options.clock_skew_hold_margin_ps ? *options.clock_skew_hold_margin_ps : pcrs::clock_stage_delay_ps(drivers, limits);
   limits.leaf_drive_steps = options.clock_leaf_drive_steps;
   if (!fp.rows.empty()) {

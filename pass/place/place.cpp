@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "place.hpp"
 
+#include "core/wire_estimate.hpp"
+
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -562,6 +564,12 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   if (o.macro_refine_rounds) {
     h = hash_text(std::format("macro-refine:{}:{}", o.macro_refine_rounds, o.macro_refine_iterations), h);
   }
+  if (o.macro_untangle_rounds) {
+    h = hash_text(std::format("macro-untangle:{}:{}:{}", o.macro_untangle_rounds, o.macro_untangle_tile_rows, o.macro_untangle_iterations), h);
+  }
+  if (!o.macro_start_swap.first.empty()) {
+    h = hash_text(std::format("macro-start-swap:{}:{}", o.macro_start_swap.first, o.macro_start_swap.second), h);
+  }
   if (o.macro_dead_space && o.macro_dead_space->collapse) {
     const auto& d = *o.macro_dead_space;
     h = hash_text(std::format("macro-dead-space:{}:{}:{}:{}:{}:{}:{}", d.narrow_um, d.pocket_fraction, d.island_cells, d.hpwl_total, d.hpwl_move, d.max_moves,
@@ -646,7 +654,12 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     if (o.clock_max_slew_ps > 0) {  // absent at the default, so existing identities stay valid
       h = hash_text(std::format("clock-max-slew:{}", o.clock_max_slew_ps), h);
     }
-    h = hash_text("clock-layers:" + o.clock_layers + ":trunk:" + std::to_string(o.clock_trunk_drive_steps), h);
+    if (o.uses_clock_coupling()) {
+      for (const auto& [name, cap] : o.clock_coupling->coupling_ff_um) {
+        h = hash_text(std::format("clock-coupling:{}:{}:{}", name, cap.first, cap.second), h);
+      }
+    }
+    h = hash_text("clock-layer-cap-v2:" + o.clock_layers + ":trunk:" + std::to_string(o.clock_trunk_drive_steps), h);
     if (o.clock_balance) {
       h = hash_text(o.clock_balance_unverified ? "clock-balance-unverified" : "clock-balance-verified", h);
       if (o.clock_balance_bounds) {  // absent at the default, so existing identities stay valid
@@ -886,6 +899,7 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                               legroute_capacity_share(o), l.route_escape, l.reserved_tracks, l.clock_charge, l.rib_tiles, l.crit_window_ps, l.global_pattern,
                               l.global_margin, l.global_rounds, l.global_astar_weight, o.allow_increase_area),
                   h);
+    h = hash_text(l.route_layers, h);
     if (!o.legroute_verdict_real) {  // the stop judges the comfort plan (synth.place.legroute.verdict=comfort)
       h = hash_text("legroute-verdict:comfort", h);
     }
@@ -4432,7 +4446,7 @@ struct Numeric_rc_snapshot {
 };
 uint64_t rc_double_bits(double value) { return std::bit_cast<uint64_t>(value == 0 ? 0.0 : value); }
 Numeric_rc_snapshot estimate_numeric_rc(const Geometry_view& geometry, const Rc_policy& policy, const Rc_policy& clock_policy, bool use_clock_rc, bool full,
-                                        Rc_cache* cache) {
+                                        Rc_cache* cache, double unplaced_utilization) {
   const auto& v = geometry.view;
   const auto& design = geometry.design;
   std::vector<Rc_geometry> nets;
@@ -4460,7 +4474,45 @@ Numeric_rc_snapshot estimate_numeric_rc(const Geometry_view& geometry, const Rc_
     }
     nets.push_back(std::move(g));
   }
+  std::vector<Rc_pin_id> counted;
+  if (unplaced_utilization > 0) {
+    counted.assign(design.node_x.size(), std::numeric_limits<Rc_pin_id>::max());
+  }
   const auto build = [&](const Rc_geometry& g, const Rc_policy& p) {
+    if (unplaced_utilization > 0 && std::ranges::any_of(p.per_um, [](double value) { return value > 0; }) && std::ranges::any_of(g.pins, [&](const auto& pin) {
+          const auto node = size_t(design.pin2node[pin.first]);
+          return node < v.cells.size() ? v.cells[node].place.status == Status::UNPLACED : v.fp.terminals.at(node - v.terminal_begin).status == Status::UNPLACED;
+        })) {
+      size_t cells = 0, ports = 0;
+      double area = 0;
+      for (const auto& [pin, xy] : g.pins) {
+        const auto node = size_t(design.pin2node[pin]);
+        if (counted[node] == g.driver) {
+          continue;
+        }
+        counted[node] = g.driver;
+        if (node < v.cells.size()) {
+          ++cells;
+          const auto& pose = v.cells[node].place;
+          area += (pose.width / p.dbu) * (pose.height / p.dbu);
+        } else {
+          ++ports;
+        }
+      }
+      const auto fanout = g.pins.size() - 1;
+      const double row = design.layout.row_height / p.dbu;
+      Rc_cache::Built result;
+      result.approximate = true;
+      auto& tree = result.rc;
+      tree.wire_length_um = ph::footprint_wire_length(fanout, ph::endpoint_footprint(area, cells, ports, row * row), unplaced_utilization);
+      const auto branch = ph::estimated_branch(tree.wire_length_um, fanout, (p.per_um[0] + p.per_um[2]) * .5, (p.per_um[1] + p.per_um[3]) * .5);
+      tree.node_cap_ff.assign(g.pins.size(), branch.half_cap_ff);
+      tree.node_cap_ff[0] = fanout * branch.half_cap_ff;
+      for (unsigned i = 1; i < g.pins.size(); ++i) {
+        tree.edges.push_back({0, i, branch.resistance_ohm});
+      }
+      return result;
+    }
     std::vector<std::pair<double, double>> xy;
     xy.reserve(g.pins.size());
     size_t driver = 0;
@@ -4554,6 +4606,39 @@ std::shared_ptr<ph::Parasitics> bind_rc_timing(const Numeric_rc_snapshot& snapsh
   return result;
 }
 
+Wire_span placed_wire_span(const dp::Design& d, const double* x, const double* y) {
+  Wire_span total{};
+  for (size_t net = 0; net + 1 < d.flat_net2pin_start.size(); ++net) {
+    double xl = 1e300, xh = -1e300, yl = 1e300, yh = -1e300;
+    const int begin = d.flat_net2pin_start[net], end = d.flat_net2pin_start[net + 1];
+    if (end - begin < 2) {
+      continue;
+    }
+    for (int k = begin; k < end; ++k) {
+      const int p = d.flat_net2pin[k], node = d.pin2node[p];
+      const double px = x[node] + d.pin_offset_x[p], py = y[node] + d.pin_offset_y[p];
+      xl = std::min(xl, px);
+      xh = std::max(xh, px);
+      yl = std::min(yl, py);
+      yh = std::max(yh, py);
+    }
+    total[0] += xh - xl;
+    total[1] += yh - yl;
+  }
+  return total;
+}
+Net_wire_rc placement_wire_rc(const View& view, const dp::Design& design, const ph::Technology& tech, const Options& options) {
+  Clock_wire_context context{&view.fp, options.clock_coupling.get()};
+  if (options.uses_clock_coupling() && !design.flat_net2pin.empty()
+      && (!options.timing_seed
+          || (std::ranges::none_of(view.cells, [](const auto& c) { return c.place.status == Status::UNPLACED; })
+              && std::ranges::none_of(view.fp.terminals, [](const auto& t) { return t.status == Status::UNPLACED; })))) {
+    context.placed_span = placed_wire_span(design, design.node_x.data(), design.node_y.data());
+  }
+  return technology_net_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
+                                options.technology().cells.contents, options.clock_rc_layers(), context);
+}
+
 void write_wire_provenance(const Net_wire_rc& wire, const Options& options) {
   const double horizontal_r = wire.signal.horizontal_r, horizontal_c = wire.signal.horizontal_c;
   const double vertical_r = wire.signal.vertical_r, vertical_c = wire.signal.vertical_c;
@@ -4561,7 +4646,7 @@ void write_wire_provenance(const Net_wire_rc& wire, const Options& options) {
   rapidjson::Writer<rapidjson::StringBuffer> json(buffer);
   json.StartObject();
   json.Key("model");
-  json.String("estimated_driver_aware_Steiner_RC");
+  json.String(options.timing_seed ? "unplaced_footprints_or_placed_Steiner_RC" : "estimated_driver_aware_Steiner_RC");
   json.Key("rc_pessimism");
   json.Double(options.rc_pessimism);
   json.Key("wire_r_c_scale");
@@ -4582,6 +4667,8 @@ void write_wire_provenance(const Net_wire_rc& wire, const Options& options) {
     json.Double(value);
   }
   if (options.clock_tree) {
+    json.Key("clock_source");
+    json.String(wire.clock.source.c_str());
     json.Key("clock_horizontal_r");
     json.Double(wire.clock.horizontal_r);
     json.Key("clock_horizontal_c");
@@ -4601,14 +4688,13 @@ void write_wire_provenance(const Net_wire_rc& wire, const Options& options) {
 std::shared_ptr<ph::Parasitics> estimate_rc(const Geometry_view& geometry, const ph::Technology& tech, const Options& options, ph::Pin_locations* pin_locations,
                                             Rc_cache* cache = nullptr, Rc_reuse_stats* reuse = nullptr, bool provenance = true) {
   const auto& v = geometry.view;
-  const auto wire = technology_net_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
-                                           options.rc_pessimism, options.technology().cells.contents, options.clock_rc_layers());
+  const auto wire = placement_wire_rc(v, geometry.design, tech, options);
   if (provenance) {
     write_wire_provenance(wire, options);
   }
   const Rc_policy policy{per_um(wire.signal), double(tech.dbu), wire.signal.source};
   const Rc_policy clock_policy{per_um(wire.clock), double(tech.dbu), wire.clock.source};
-  const auto numeric = estimate_numeric_rc(geometry, policy, clock_policy, options.clock_tree, options.full, cache);
+  const auto numeric = estimate_numeric_rc(geometry, policy, clock_policy, options.clock_tree, options.full, cache, options.timing_seed ? options.utilization : 0);
   if (reuse) {
     *reuse = numeric.cache.stats;
   }
@@ -4669,8 +4755,7 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
                                              ph::Parasitics* named, ph::Pin_locations* pin_locations, const Timing_feedback& previous) {
   const auto& v = geometry.view;
   const auto& design = geometry.design;
-  const auto wire = technology_net_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
-                                           options.rc_pessimism, options.technology().cells.contents, options.clock_rc_layers());
+  const auto wire = placement_wire_rc(v, design, tech, options);
   if (named) {
     write_wire_provenance(wire, options);
   }
@@ -6460,26 +6545,9 @@ dp::InteractUpdate gui_update(const gui::Edits& edits) {
   }
   return update;
 }
-// HPWL (um) of the solver's current positions, over the design's own connectivity.
 double gui_hpwl_um(const dp::Design& d, const double* x, const double* y, double dbu) {
-  double total = 0;
-  for (size_t net = 0; net + 1 < d.flat_net2pin_start.size(); ++net) {
-    double xl = 1e300, xh = -1e300, yl = 1e300, yh = -1e300;
-    const int begin = d.flat_net2pin_start[net], end = d.flat_net2pin_start[net + 1];
-    if (end - begin < 2) {
-      continue;
-    }
-    for (int k = begin; k < end; ++k) {
-      const int p = d.flat_net2pin[k], node = d.pin2node[p];
-      const double px = x[node] + d.pin_offset_x[p], py = y[node] + d.pin_offset_y[p];
-      xl = std::min(xl, px);
-      xh = std::max(xh, px);
-      yl = std::min(yl, py);
-      yh = std::max(yh, py);
-    }
-    total += (xh - xl) + (yh - yl);
-  }
-  return total / dbu;
+  const auto span = placed_wire_span(d, x, y);
+  return (span[0] + span[1]) / dbu;
 }
 struct Gui_map_env {
   // the region mesh the page draws ("regions"): its options, the fixed macros and the IO terminals it is cut around
@@ -6640,8 +6708,7 @@ struct Scoped_poses {
 // propagate timing over the complete constrained design.
 void gui_trial_timing(gui::Timing_query& query, timing::Whatif& journal, const View& view, dp::Design& design, const ph::Technology& tech,
                       const Options& options) {
-  const auto wire = technology_net_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
-                                           options.rc_pessimism, options.technology().cells.contents, options.clock_rc_layers());
+  const auto wire = placement_wire_rc(view, design, tech, options);
   const auto original = journal.failing_endpoints(0);
   query.baseline_failing = original.size();
   const auto baseline_wns = journal.wns(), baseline_tns = journal.tns();
@@ -6825,8 +6892,7 @@ bool gui_timing(const View& v, const ph::Technology& tech, const Options& option
       for (const auto& p : v.pins) {
         labels.push_back(p.label());
       }
-      const auto wire = technology_net_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
-                                               options.rc_pessimism, options.technology().cells.contents, options.clock_rc_layers());
+      const auto wire = placement_wire_rc(v, d, tech, options);
       std::vector<std::tuple<std::string, double, double>> ios;
       for (const auto& io : env->region_ios) {
         ios.emplace_back(io.name, io.x, io.y);
@@ -13956,7 +14022,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         gates.emplace(gate.name);
       }
       auto clock_library = options.technology().clock_library();
-      auto model = std::make_shared<Clock_planning_model>(clock_planning_model(options, *clock_library, tech.dbu));
+      auto model = std::make_shared<Clock_planning_model>(clock_planning_model(options, *clock_library, tech.dbu, placement_wire_rc(v, v.design, tech, options)));
       auto homes = std::make_shared<Clock_chunk_homes>(options.accepted_chunk_plan);
       // Each round regroups the leaves as generated centroids. An authored centroid keeps its members: a flop it owns is left
       // out of the generated group, and a generated group that a hand edit adopted is no longer replaced.
@@ -15524,10 +15590,37 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       };
     }
     bool seeded_quadratically = false;
+    bool macro_start_swapped = false;
     const auto run_main_gp = [&] {
       // A staged final cell pass starts from the macro-stage pose (restart_seed); only quadratic_seed_macro=final/both
       // seeds it. quadratic_seed_macro=final skips the macro-stage seed.
       const bool seed_macro_stage = options.completed_stage == Placement_stage::macro;
+      // synth.place.macro.start_swap=A,B (diagnostic): the two macros trade centers before the macro stage's quadratic
+      // seed and GP; both stay movable.
+      if (seed_macro_stage && !options.macro_start_swap.first.empty() && !macro_start_swapped) {
+        macro_start_swapped = true;
+        int a = -1, b = -1;
+        for (int i = 0; i < v.design.num_movable && i < static_cast<int>(v.cells.size()); ++i) {
+          a = v.cells[i].name == options.macro_start_swap.first ? i : a;
+          b = v.cells[i].name == options.macro_start_swap.second ? i : b;
+        }
+        if (a < 0 || b < 0) {
+          std::fprintf(stderr, "macro start swap: %s or %s is not a movable macro of the macro stage; nothing swapped\n",
+                       options.macro_start_swap.first.c_str(), options.macro_start_swap.second.c_str());
+        } else {
+          auto& d = v.design;
+          const auto center = [&](int i) { return std::pair{d.node_x[i] + d.node_size_x[i] / 2, d.node_y[i] + d.node_size_y[i] / 2}; };
+          const auto put = [&](int i, std::pair<double, double> c) {
+            d.node_x[i] = std::clamp(c.first - d.node_size_x[i] / 2, double(d.layout.xl), double(d.layout.xh) - d.node_size_x[i]);
+            d.node_y[i] = std::clamp(c.second - d.node_size_y[i] / 2, double(d.layout.yl), double(d.layout.yh) - d.node_size_y[i]);
+          };
+          const auto ca = center(a), cb = center(b);
+          put(a, cb);
+          put(b, ca);
+          std::fprintf(stderr, "macro start swap: %s (%.0f,%.0f) <-> %s (%.0f,%.0f)\n", v.cells[a].name.c_str(), ca.first, ca.second, v.cells[b].name.c_str(),
+                       cb.first, cb.second);
+        }
+      }
       if (options.quadratic_seed_rounds && control.max_iterations > 0 && !seeded_quadratically && !macro_active && !v.centroids && !options.previous
           && !options.timing_seed && !options.placement_area_resume && options.seed_file.empty()
           && (options.quadratic_seed_handoff || !options.restart_seed || options.cell_stage)
@@ -15537,6 +15630,28 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         seeded_quadratically = true;
         std::fprintf(stderr, "placement: %u quadratic seed rounds before global placement (%s stage%s)\n", options.quadratic_seed_rounds,
                      seed_macro_stage ? "macro" : "final", move_macros ? ", movable macros included" : "");
+      }
+      // synth.place.macro.start_def: the macro stage's starting pose (seeded macros, cells after the quadratic seed)
+      if (seed_macro_stage && options.macro_start_def && !options.output_dir.empty() && !fs::exists(options.output_dir + "/start.def")) {
+        ph::Floorplan frame;
+        snapshot_frame(frame, v);
+        // the solver's pose (snapshot_frame keeps the view's own placement status)
+        for (size_t i = 0; i < frame.components.size() && i < v.design.node_x.size(); ++i) {
+          auto& place = frame.components[i].place;
+          place.x = std::llround(v.design.node_x[i]);
+          place.y = std::llround(v.design.node_y[i]);
+          if (!v.design.node_orientation.empty()) {
+            place.orientation = physical_orientation(v.design.node_orientation[i]);
+          }
+          if (place.status == Status::UNPLACED) {
+            place.status = Status::PLACED;
+          }
+        }
+        for (size_t i = 0; i < frame.terminals.size() && v.terminal_begin + i < v.design.node_x.size(); ++i) {
+          frame.terminals[i].x = std::llround(v.design.node_x[v.terminal_begin + i]);
+          frame.terminals[i].y = std::llround(v.design.node_y[v.terminal_begin + i]);
+        }
+        ph::write_def(frame, options.output_dir + "/start.def");
       }
       if (!live_session) {
         return gui_native_place(v.design, control, options, [&] { return standalone_hints && placement_hints && !placement_hints->has_pull_hints(); });
@@ -15892,6 +16007,87 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       std::fprintf(stderr, "macro refine round %u: %d GP steps, hpwl %.6g um, overflow %.4f, dead %.6g um2, %lld macros moved %.6g um\n", round + 1,
                    record.iterations, record.hpwl / tech.dbu, record.overflow, record.dead_area < 0 ? -1.0 : double(record.dead_area) / tech.dbu / tech.dbu,
                    static_cast<long long>(record.moved_macros), double(record.macro_displacement) / tech.dbu);
+    }
+    // macro.untangle: on the macro stage's legal frame, rounds of bus-ordered boundary pins on a regular grid of
+    // square tiles (tile_rows placement rows on a side), the grid shifted by half a tile every other round so the next
+    // cut lines fall inside the previous tiles. Each bus crossing a tile edge gets ordered virtual pins one cell apart
+    // and the cells settle against them for a short GP; the macros keep their legal poses. Crossing wires untangle
+    // before the final pass starts from these cells.
+    if (options.macro_untangle_rounds > 0 && options.completed_stage == Placement_stage::macro && !terminal_active && v.design.num_movable > 0) {
+      const auto t0 = std::chrono::steady_clock::now();
+      const auto& layout = v.design.layout;
+      const double tile = double(options.macro_untangle_tile_rows) * layout.row_height;
+      std::vector<Bus_bit> identities;
+      std::vector<std::string> drivers;
+      for (const auto& [driver, sinks] : v.nets) {
+        identities.push_back(physical_bus_bit(v, tech, driver, sinks));
+        drivers.push_back(driver.instance == "PIN" ? driver.pin.str() : driver.instance + "/" + driver.pin);
+      }
+      const auto router = [](const std::vector<Busorder_point>& points) {
+        const auto tree = steiner_tree(points);
+        Busorder_tree segments;
+        for (auto [a, b] : tree.edges) {
+          segments.emplace_back(tree.points[a], tree.points[b]);
+        }
+        return segments;
+      };
+      Boundary_pin_options pin_options;
+      pin_options.enabled = pin_options.split = pin_options.order = true;
+      pin_options.iterations = options.macro_untangle_iterations;
+      pin_options.max_displacement_um = kBoundaryDisplacementRows * layout.row_height / tech.dbu;
+      double cell = 0;  // one cell apart: the widest flop
+      for (const auto& c : v.cells) {
+        const auto& m = tech.macros.at(c.macro);
+        if (m.klass.starts_with("CORE") && std::ranges::any_of(m.pins, [](const auto& p) { return p.second.use == "CLOCK"; })) {
+          cell = std::max(cell, m.width);
+        }
+      }
+      pin_options.pitch_um = cell;
+      std::vector<std::pair<double, double>> held;  // the legal macro poses
+      for (int i = 0; i < v.design.num_movable; ++i) {
+        held.emplace_back(v.design.node_x[i], v.design.node_y[i]);
+      }
+      const double before = dp::hpwl(v.design);
+      unsigned done = 0;
+      for (unsigned round = 0; tile > 0 && round < options.macro_untangle_rounds; ++round) {
+        const double shift = round % 2 ? tile / 2 : 0;
+        std::vector<Region_rect> rects;
+        for (double y = layout.yl - shift; y < layout.yh; y += tile) {
+          for (double x = layout.xl - shift; x < layout.xh; x += tile) {
+            const Region_rect r{std::max(x, layout.xl), std::max(y, layout.yl), std::min(x + tile, layout.xh), std::min(y + tile, layout.yh)};
+            if (r.xh - r.xl > layout.site_width && r.yh - r.yl > layout.row_height) {
+              rects.push_back(r);
+            }
+          }
+        }
+        if (rects.size() < 2) {
+          break;
+        }
+        const auto mesh = Region_mesh::from_rects(std::move(rects));
+        // the macros are still movable nodes here (their poses are restored after the round), not boundary obstacles
+        Boundary_pins pins(mesh, router, tech.dbu, pin_options, options.output_dir.empty() ? "" : std::format("{}/untangle/round{}", options.output_dir, round),
+                           identities, {}, drivers);
+        auto round_control = control;
+        if (metrics.density_weight > 0) {
+          round_control.density_weight_seed = metrics.density_weight;
+        }
+        pins.refine(v.design, round_control);
+        for (int i = 0; i < v.design.num_movable; ++i) {
+          if (v.design.node_macro[i]) {
+            std::tie(v.design.node_x[i], v.design.node_y[i]) = held[i];
+          }
+        }
+        ++done;
+      }
+      if (done && control.legalize && !live_session) {
+        auto finish = control;
+        finish.max_iterations = finish.min_slice_iterations = 0;
+        const auto settled = dp::place(v.design, finish);
+        metrics.legal = settled.legal;
+        metrics.hpwl = settled.hpwl;
+      }
+      std::fprintf(stderr, "macro untangle: %u rounds on %.4g um tiles, hpwl %.6g -> %.6g um (%.1f s)\n", done, tile / tech.dbu, before / tech.dbu,
+                   dp::hpwl(v.design) / tech.dbu, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     }
 #if defined(DREAMPLACE_NATIVE_PIN_TIMING_API) && DREAMPLACE_NATIVE_PIN_TIMING_API >= 2
     if (options.native_gp_timing && options.native_gp_timing->continuing_rollback) {
@@ -17112,12 +17308,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       check_legality(tech, v.fp, options);
     }
   }
-  if (options.timing_seed) {
-    auto rc_options = options;
-    rc_options.resistance_ohm_um = 0;
-    rc_options.capacitance_ff_um = 0;
-    result.parasitics = estimate_rc(v, tech, rc_options, &result.pin_locations);
-  } else if (!missing_wire_rc) {
+  if (!missing_wire_rc) {
     result.parasitics = estimate_rc(v, tech, options, &result.pin_locations);
   }
   if (native_session && options.native_gp_timing->legal_output_guard) {
@@ -17806,7 +17997,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   result.qor = std::format(
       R"({{"schema_version":1,"kind":"placement","mode":"{}","legal":{},"gp_converged":{},"gp_overflow":{},"hpwl_um":{},"initial_hpwl_um":{},"cells":{},"nets":{},"estimated_macros":{},"virtual_fillers":{},"density_constraint":"soft","timing_model":"{}","timing_approximate":{},"rc_identity":"{}","incremental":{{"enabled":{},"hit":{},"reused_blocks":{},"changed_blocks":{}}}}})",
       options.retain_placement ? "timing_snapshot"
-      : options.timing_seed    ? "post_synthesis_zero_wire"
+      : options.timing_seed    ? "post_synthesis_estimated_wire"
       : options.full           ? "full"
                                : "gp",
       (options.timing_seed || options.retain_placement) ? "false"
@@ -18472,7 +18663,7 @@ static Result place_single(hhds::Graph& source, hhds::GraphLibrary& library, con
   // Solver arrays, endpoint indices and reporting temporaries are no longer
   // live while the persisted RC text is allocated. Consumers and stage
   // callbacks still receive the same fully annotated graph.
-  // A zero-wire seed is an in-memory intermediate; color-only analysis has no
+  // A pre-placement timing seed is an in-memory intermediate; color-only analysis has no
   // electrical snapshot. Neither should acquire a persisted RC attribute.
   if (result.parasitics && !options.timing_seed && options.persist_parasitics) {
     result.graph->get_input_node().attr(attrs::placement_rc).set(ph::serialize_parasitics(*result.parasitics));
@@ -18503,17 +18694,17 @@ static Result place_single(hhds::Graph& source, hhds::GraphLibrary& library, con
 Result place(hhds::Graph& source, hhds::GraphLibrary& library, const Options& requested) { return place(source, library, requested, {}); }
 
 // synth.place.macro.explore: with two or more hard macros the macro plan tries the built-in arrangements beside its own
-// (free) result and hands the best one to the final cell placer. A generator fixes its arrangement, derives the IO
-// from it and spreads the cells with a short GP. Every candidate, free included, is then scored the same way: final-cell
-// GP runs on its fixed frame, timed by the flow's evaluator (setup WNS, then TNS) after each listed iteration count; the
-// last one selects. A generator replaces free only when it is better by more than margin_ps. Every exploration run has
-// its own placement session and budgets: with free selected the flow continues exactly as without exploration.
+// (free) result and hands the best one to the final cell placer, together with the cells its own GP spread around it
+// (the final pass starts from them). A generator fixes its arrangement, derives the IO from it and runs the macro-stage
+// GP on the cells (cell_iterations, 0: the macro stage's own budget). Candidates are compared on their handoff (metric
+// hpwl, smaller by more than margin_pct; or wns, larger by more than margin_ps), or, when eval_iterations lists GP
+// lengths, on a final-cell GP of that length from each handoff (the last listed). Every exploration run has its own
+// placement session and budgets: with free selected the flow continues exactly as without exploration.
 static void explore_macro_plan(hhds::Graph& source, const Options& options, const Options& macro_options,
                                const std::function<Options(Result&, const std::string&, int&)>& final_input, Result& macro,
                                std::unique_ptr<hhds::GraphLibrary>& macro_library) {
   if (options.macro_explore == "false" || !options.macro_explore_evaluate || options.gui || options.macro_seed != "free" || options.macro_replay_poses
-      || !options.macro_seed_state.empty() || !options.chunk_manifest.empty() || options.output_dir.empty() || options.macro_explore_candidates.empty()
-      || options.macro_explore_eval_iterations.empty()) {
+      || !options.macro_seed_state.empty() || !options.chunk_manifest.empty() || options.output_dir.empty() || options.macro_explore_candidates.empty()) {
     return;
   }
   const auto design = source.get_name();
@@ -18529,6 +18720,20 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
   if (hard < (options.macro_explore == "true" ? 1 : 2)) {
     return;
   }
+  // the shared evaluation budget comes back when the exploration ends, also on an early return or a throw
+  struct Explore_scope {
+    const std::function<void(bool)>& hook;
+    explicit Explore_scope(const std::function<void(bool)>& h) : hook(h) {
+      if (hook) {
+        hook(true);
+      }
+    }
+    ~Explore_scope() {
+      if (hook) {
+        hook(false);
+      }
+    }
+  } explore_scope(options.macro_explore_scope);
   const auto isolate = [](Options& o) {
     if (o.placement_session) {
       o.placement_session = std::make_shared<Placement_session>();
@@ -18587,12 +18792,27 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
     }
     return scores;
   };
+  const auto hpwl_of = [](const Result& r) {
+    rapidjson::Document q;
+    q.Parse(r.qor.c_str());
+    return q.IsObject() && q.HasMember("hpwl_um") && q["hpwl_um"].IsNumber() ? q["hpwl_um"].GetDouble() : 0.;
+  };
   struct Trial {
     std::string name, error;
     std::optional<Slack> handoff;
+    double handoff_hpwl_um = 0;
     std::vector<Score> scores;
     double seconds = 0;
-    [[nodiscard]] std::optional<Slack> slack() const { return scores.empty() ? std::nullopt : scores.back().slack; }
+    [[nodiscard]] std::optional<Slack> slack() const { return scores.empty() ? handoff : scores.back().slack; }
+    [[nodiscard]] double hpwl() const { return scores.empty() ? handoff_hpwl_um : scores.back().hpwl_um; }
+  };
+  const bool by_hpwl = options.macro_explore_metric == "hpwl";
+  // true when b is better than a by more than the margin
+  const auto better = [&](const Trial& a, const Trial& b) {
+    if (by_hpwl) {
+      return a.hpwl() > 0 && b.hpwl() > 0 && b.hpwl() < a.hpwl() * (1 - options.macro_explore_margin_pct / 100);
+    }
+    return a.slack() && b.slack() && b.slack()->first > a.slack()->first + options.macro_explore_margin_ps;
   };
   const auto root = macro_options.output_dir + "/explore";
   std::vector<Trial> trials;
@@ -18600,9 +18820,10 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
     Trial t{"free"};
     const auto t0 = clock();
     try {
+      t.handoff_hpwl_um = hpwl_of(macro);  // before timing: a timing failure leaves the hpwl comparison intact
       t.handoff = timing(macro);
       t.scores = score(macro, macro_options.output_dir, root + "/free");
-      if (!t.slack()) {
+      if (!t.slack() && !by_hpwl) {
         t.error = "no constrained setup slack";
       }
     } catch (const std::exception& error) {
@@ -18611,8 +18832,8 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
     t.seconds = since(t0);
     trials.push_back(std::move(t));
   }
-  const auto control = trials.front().slack();
-  std::optional<Slack> best = control;
+  const bool control = by_hpwl ? trials.front().hpwl() > 0 : trials.front().slack().has_value();
+  size_t best = 0;
   std::optional<Result> winner;
   std::unique_ptr<hhds::GraphLibrary> winner_library;
   std::string selected = "free";
@@ -18627,20 +18848,23 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
     isolate(o);
     o.output_dir = dir;
     o.macro_seed = name;
-    o.iterations = int(options.macro_explore_cell_iterations);
+    if (options.macro_explore_cell_iterations) {
+      o.iterations = int(options.macro_explore_cell_iterations);
+    }
     try {
       auto library = std::make_unique<hhds::GraphLibrary>();
       auto r = place_single(source, *library, o);
       if (!fs::is_regular_file(dir + "/macro_seed.json")) {
         t.error = "no movable hard macro";
       } else {
+        t.handoff_hpwl_um = hpwl_of(r);
         t.handoff = timing(r);
         t.scores = score(r, dir, dir);
-        const auto s = t.slack();
-        if (!s) {
+        if (!by_hpwl && !t.slack()) {
           t.error = "no constrained setup slack";
-        } else if (s->first > control->first + options.macro_explore_margin_ps && *s > *best) {
-          best = s;
+        } else if (better(trials.front(), t) && (best == 0 || (by_hpwl ? t.hpwl() < trials[best].hpwl() : t.slack()->first > trials[best].slack()->first))) {
+          // beats free by the margin and every earlier generator outright
+          best = trials.size();
           selected = name;
           winner = std::move(r);
           winner_library = std::move(library);
@@ -18686,8 +18910,12 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
   w.Int64(hard);
   w.Key("cell_iterations");
   w.Uint(options.macro_explore_cell_iterations);
+  w.Key("metric");
+  w.String(options.macro_explore_metric.c_str());
   w.Key("margin_ps");
   w.Double(options.macro_explore_margin_ps);
+  w.Key("margin_pct");
+  w.Double(options.macro_explore_margin_pct);
   w.Key("candidates");
   w.StartArray();
   for (const auto& t : trials) {
@@ -18696,6 +18924,8 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
     w.String(t.name.c_str());
     slack("wns_ps", "tns_ps", t.slack());
     slack("handoff_wns_ps", "handoff_tns_ps", t.handoff);
+    w.Key("handoff_hpwl_um");
+    w.Double(t.handoff_hpwl_um);
     w.Key("scores");
     w.StartArray();
     for (const auto& s : t.scores) {
@@ -18727,7 +18957,8 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
   std::string line;
   for (const auto& t : trials) {
     const auto s = t.slack();
-    line += s ? std::format(" {} {:.1f}/{:.1f} ps ({:.0f} s)", t.name, s->first, s->second, t.seconds) : std::format(" {} -- ({})", t.name, t.error);
+    line += t.error.empty() ? std::format(" {} hpwl {:.4g} um wns {} ps ({:.0f} s)", t.name, t.hpwl(), s ? std::format("{:.1f}", s->first) : "-", t.seconds)
+                            : std::format(" {} -- ({})", t.name, t.error);
   }
   livehd::diag::stat("pass.place", "macro-explore", "progress").msg("macro plan explore: selected {};{}", selected, line).emit();
 }

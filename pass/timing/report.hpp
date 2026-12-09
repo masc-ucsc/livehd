@@ -1,12 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "core/physical_rc.hpp"
+#include "core/wire_estimate.hpp"
 #include "engine.hpp"
 #include "hhds/graph.hpp"
 
@@ -37,11 +37,7 @@ struct Report_inputs {
   bool physical_clock_tree = false;
   float io_load_ff = 0;
   double time_unit_ps = 1000;  // the Liberty time unit the report is written in (ns: 1000)
-  // The synthesis wire estimate (no placement): an average wire R and C per um and a fanout -> length predictor
-  // (um, extended past its last entry by `wire_slope_um`). Every net gets that much wire as a star (driver, the wire
-  // resistance, its capacitance at one junction, every sink). Empty lengths: zero wire.
-  double wire_cap_ff_um = 0, wire_res_ohm_um = 0, wire_slope_um = 0;
-  std::map<unsigned, double> wire_length_um;
+  physical::Unplaced_wire wire;
   std::string parasitic_model = "placement_flute";
   std::string hold_liberty_text;  // empty: use the setup corner for hold too
   std::string hold_corner_name;

@@ -281,7 +281,12 @@ struct Wire_load_model {
   double cap_ff_um = 0, res_ohm_um = 0, slope_um = 0;
   std::map<unsigned, double> length_um;
 };
-std::optional<Wire_load_model> default_wire_load(const std::string& lib_files);
+struct Wire_load_library {
+  std::optional<Wire_load_model> model;
+  std::optional<double> node_nm;
+};
+Wire_load_library wire_load_library(const std::string& lib_files);
+inline std::optional<Wire_load_model> default_wire_load(const std::string& lib_files) { return wire_load_library(lib_files).model; }
 
 // One scan for the default or explicit register cell and the reset and gate
 // ladders. When no plain flop exists, an async flop implements the register

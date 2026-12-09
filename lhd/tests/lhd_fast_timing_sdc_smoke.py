@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The constraint forms of the HighTide benchmark files through `lhd synth` with placement, on both timers.
+"""SDC constraints through `lhd synth` with placement, on both timers.
 
 A small design with two clock domains, a reset synchronizer in a sub-module, a JTAG-style input synchronizer and a
 forwarded clock, constrained the way the NVDLA, LiteX and Nyuzi files are: variables and `expr`, a waveform built with

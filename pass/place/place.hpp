@@ -62,6 +62,7 @@ inline constexpr double max_net_weight = 100;  // physical net weight ceiling sh
 // Timing net weights: slack below this fraction of the clock period starts to raise a net's weight.
 inline constexpr double default_timing_margin = 0.2;
 struct Technology;
+struct Wire_coupling;
 struct Chunk_predictor;
 struct Growth_budget;
 struct Result;
@@ -514,10 +515,14 @@ struct Options {
   // Routing layers whose RC (averaged by direction) replaces the platform's clock wire RC: "auto", "M6-M7", "M4,M6" or
   // empty for the platform value. Read only with the native clock tree on; see technology_net_wire_rc.
   std::string clock_layers = "auto";
+  std::shared_ptr<const Wire_coupling> clock_coupling;
+  bool uses_clock_coupling() const { return clock_coupling && !clock_rc_layers().empty(); }
   // Faster drivers for the stages above the leaves, as many as help (the stage is few cells and every sink below it
   // shares its delay). 0 keeps the smallest legal driver there.
   unsigned clock_trunk_drive_steps = std::numeric_limits<unsigned>::max();
-  [[nodiscard]] std::string_view clock_rc_layers() const { return clock_tree ? std::string_view(clock_layers) : std::string_view{}; }
+  [[nodiscard]] std::string_view clock_rc_layers() const {
+    return clock_tree && !(resistance_ohm_um >= 0 && capacitance_ff_um >= 0) ? std::string_view(clock_layers) : std::string_view{};
+  }
   std::array<double, 2> clock_leaf_rc_scale{1, 1}, clock_trunk_rc_scale{1, 1};  // resistance, capacitance
   double clock_skew_period_fraction = 0.05;
   std::optional<double> clock_skew_hold_margin_ps;
@@ -549,13 +554,21 @@ struct Options {
   std::shared_ptr<const std::vector<Macro_pose>> macro_replay_poses;
   bool macro_seed_optional = false;  // replayed state came from the workdir's training: a stale one warns and places freely
   // synth.place.macro.explore (auto|true|false): the macro plan also tries these generators and keeps the arrangement whose
-  // short final-cell GP (eval_iterations) times best; a generator's own macro stage spreads its cells with cell_iterations.
+  // handoff (or, with eval_iterations, short final-cell GP) is best by macro_explore_metric beyond the margin; a
+  // generator's own macro stage spreads its cells with cell_iterations.
   std::string macro_explore = "auto";
   std::vector<std::string> macro_explore_candidates{"color-quadratic", "hierarchy-spread"};
-  unsigned macro_explore_cell_iterations = 300;
-  std::vector<unsigned> macro_explore_eval_iterations{200};  // 0: the final pass's own iteration count; the last selects
-  double macro_explore_margin_ps = 0;
+  unsigned macro_explore_cell_iterations = 0;               // 0: the macro stage's own GP budget
+  std::vector<unsigned> macro_explore_eval_iterations;      // empty: compare handoffs; 0: the final pass's own count
+  std::string macro_explore_metric = "hpwl";                // hpwl | wns
+  double macro_explore_margin_ps = 0, macro_explore_margin_pct = 2;
+  // synth.place.macro.untangle: bus-ordered boundary-pin rounds on a regular (half-tile shifted) grid in the macro stage
+  unsigned macro_untangle_rounds = 0, macro_untangle_tile_rows = 256, macro_untangle_iterations = 50;
+  bool macro_start_def = false;  // synth.place.macro.start_def: write macro/start.def before the macro GP
+  std::pair<std::string, std::string> macro_start_swap;  // synth.place.macro.start_swap=A,B (diagnostic)
   Evaluate macro_explore_evaluate;  // the flow's setup timing of a placed Result (unset: no exploration)
+  // called with true before the exploration runs and false after them: a shared evaluation budget is restored
+  std::function<void(bool)> macro_explore_scope;
   // Optional lightweight path ranking for placement weights. Detailed timing
   // remains available through fp_evaluate for resizing and resynthesis.
   Rank chunk_timing;  // Detailed boundary timing at packet export.
@@ -804,7 +817,7 @@ struct Options {
   int final_iterations = 0;  // zero inherits iterations; only after fp in full mode
   // Diagnostic physical GP coordinates, before macro/cell legalization.
   bool snapshots = false;
-  // Internal post-synthesis STA snapshot: mapped pins and zero wire RC, no GP
+  // Internal post-synthesis STA snapshot: mapped pins and estimated wire RC, no GP
   // or legalization, and no placement-cache publication.
   bool timing_seed = false;
   // Timing-only import of a complete saved placement. Preserve every location;

@@ -73,23 +73,16 @@ struct Legroute_options {
   unsigned tile_rows = 4, tile_flops = 2;  // 4 x 2: user 2026-11-30 (faster, more room for the bound router)
   // Pin-aware capacity: a connected standard-cell pin takes room on the two lowest
   // routed layers of its gcell, a landing with a stub of pin_stub pitches of the crossing layer on each, as a fraction
-  // of a track across the gcell; pin_charge scales it (0: pins are free, as before). The nets that fail in the detailed
-  // route on Sky130 end on pin-dense cells in pin-dense gcells; with the charge the global router keeps through routes
-  // out of those gcells and the placement loop spreads them.
+  // of a track across the gcell. pin_charge scales this cost.
   double pin_charge = 1;
   unsigned pin_stub = 3;
   // The second counter of the gate: the nets whose tree no straight, L or Z route could make (the maze made it) count
   // against the placement beyond this share of the nets that cross a gcell edge. Negative: not counted. The runs that
   // route completely have 0 to 0.07% such nets, the two that do not have 2.2 and 2.3%.
   double maze_gate_share = -1;
-  // Hard pins per gcell. A hard pin is a connected input pin no taller than one track of the lowest routed layer: it
-  // has one landing, and the nets left unrouted on Sky130 end on such pins (a gcell with 12 or more of them holds a
-  // failure 16% of the time, one with 16 or more 43%, against 2 to 4% below 8). More than this many in a gcell count
-  // against the placement, and the placement loop spreads that gcell. 12 (user, 2026-11-29: no better metric yet; 8
-  // cost Sky130 sha3 334 unrouted nets against 182 without a limit). -1: half the lowest routed layer's tracks across
-  // the gcell; 0: no limit. Given per area of a gcell 2 rows tall and 2 flops wide, and scaled to the gcell in use
-  // (22 for 4 x 2): measured again on 4-row gcells, Sky130 sha3's failure rate jumps at 24 (20.6% of the gcells with
-  // 20 to 23 hold a failure, 71% with 24 to 31), liteeth's at 32; 22 per 4-row gcell by user decision (2026-11-30).
+  // A connected input pin spanning at most 1.2 pitches across the lowest routed layer counts as a hard pin.
+  // Limit per tile two rows tall and two flops wide, scaled to the selected tile area. -1 derives the limit
+  // from half the tracks across the tile; 0 disables it.
   double hard_pin_limit = 11;
   // Per-gcell limits of the gate (user 2026-11-30): cell area over the gcell's placeable area, and the pins of the
   // gcell per placeable site, split into internal pins (their net has every pin in this gcell) and external pins
@@ -101,7 +94,7 @@ struct Legroute_options {
   // Soft local limits: the per-gcell terms above (hard
   // pins, cell density, internal and external pins) stay measured and reported and still steer the loop's spreading,
   // but leave the residual that decides whether the plan passes (Legroute_plan_report::residual). false: they count.
-  // local_soft_keep_hard: the hard pins still count (Sky130: the gcells with many hard pins hold the unrouted nets).
+  // local_soft_keep_hard: the hard pins still count.
   // Default keep_hard_pins (2026-12-02).
   bool local_soft = true, local_soft_keep_hard = true;
   bool spread_full_pins = false;  // propose local moves for movable cells in gcells over real pin capacity
@@ -136,34 +129,25 @@ struct Legroute_options {
   // Opt-in weighted A*: 1 preserves shortest-path ordering; >1 favors the goal over path cost. Large-fanout nets
   // retain Dijkstra. This changes no capacity or connectivity check.
   double global_astar_weight = 1;
-  // The search window of a net ripped up in a negotiation round (p5g): 0 starts at the first window (the margin plus an
-  // eighth of the net's span), 1 at the second (4x margin plus a quarter), 2 at the third. With 0 an overflowing path
-  // inside the first window always wins over a longer detour (Sky130HD liteeth, OpenROAD's placement: 105 nets kept a
-  // one-track met5 lane over a 476 um SRAM, 1,079 overflow tracks, where OpenROAD detours with none).
+  // Initial search window for a ripped-up net: 0 uses the margin plus an eighth of its span, 1 uses four times the
+  // margin plus a quarter of its span, and 2 uses the third window. Repeated congestion can widen the window.
   unsigned global_rip_window = 0;
   int64_t macro_halo_x_dbu = 0, macro_halo_y_dbu = 0;
-  // Route on the pin-escape layer too (a profile's access.escape, e.g. ASAP7 M2), as FastRoute does from
-  // MIN_ROUTING_LAYER: its tracks less the power rails count toward capacity. false keeps it out of the stack
-  // (the place.area=auto oracle's calibration).
+  // Count the first via-connected metal above the cell pins as through-wire capacity. Two-metal stacks use both layers.
   bool route_escape = false;
+  std::string route_layers;  // inclusive LEF LOW:HIGH limits for signal wires
   // Hard placement exclusions (placement blockages, row notches beside macros) also take routing capacity on every layer.
-  // They are placement-only: routing crosses them, and a notch strip beside a macro closed the tiles its pins reach
-  // from (Sky130HD liteeth: 466 nets disconnected). Macro bodies keep their own per-layer blocking. false: placement only.
+  // Otherwise only physical routing obstructions and macro bodies consume tracks.
   bool exclusions_block_routing = false;
   // Power-grid shapes shorter than the gcell along a layer's tracks (via-stack landings, fill) take each track they
-  // cover in proportion to the length they cover. false: a landing takes its whole
-  // tracks across the gcell (Sky130: 1.6 um met3 landings under every met4 stripe left met3 72% of its tracks).
+  // cover in proportion to their length. When false, each covered track is counted in full.
   bool pg_partial_tracks = false;
   // pg_partial_tracks from the technology profile (Tech_profile::legroute_pg_partial_tracks; place.legroute.
   // pg_partial_tracks=auto): applied by resolved_legroute_options. pg_partial_tracks=true always wins.
   bool pg_partial_from_profile = false;
-  // The edge share of the REAL capacity check (p5g; Legroute_plan_report::route_*): an edge over it cannot be routed.
-  // Nothing here steers the route. 0: 1 - the profile's ORFS global-routing layer adjustment (the derate OpenROAD's own
-  // global router admits before its detailed route: asap7 0.75, sky130hd 0.80), else capacity_share.
+  // Edge share for the capacity verdict. Zero selects the profile's available routing share, falling back to capacity_share.
   double real_share = 0;
-  // The routed share (capacity_share) from the technology profile: 1 - its ORFS global-routing layer adjustment, as
-  // OpenROAD routes the platform (Sky130HD 0.80 instead of the asap7 0.75 that capacity_share=auto falls back to when no
-  // ORFS fastroute.tcl is given). place.legroute.capacity_model=real with capacity_share=auto.
+  // Use one minus the profile's global-routing layer adjustment when the capacity share is automatic.
   bool share_from_profile = false;
 };
 // The options legroute_plan routes with: share_from_profile applied.
@@ -171,8 +155,7 @@ Legroute_options resolved_legroute_options(const Legroute_options&, const physic
 // The options of the REAL capacity verdict route (p5g): capacity_model=real (pg_partial_tracks, share_from_profile
 // unless the share is explicit), global_rip_window >= 1, and the routed share equal to the real share. The gate's
 // rounds keep steering with the comfort options; one plan with these options on the selected placement decides
-// whether the global route fails (OpenROAD's 12 routable placements: residual 0; a stricter comfort route is what
-// helps our detailed router: Sky130 sha3 with the real model as the steering route lost 319 nets vs 214).
+// whether the global route fails.
 Legroute_options real_capacity_options(const Legroute_options&);
 // The real capacity share of an edge (Legroute_options::real_share resolved against the technology profile).
 double legroute_real_share(const Legroute_options&, const physical::Tech_profile*);

@@ -1,16 +1,17 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// rf_route: experimental track-interval detailed router for the route-first study (tools/routefirst/README.md).
+// Track-interval detailed router.
 //
-// Model. Every signal wire is a standard-width interval on a routing track of a unidirectional layer, and every via
-// is the technology default via at a crossing of two tracks. With that restriction the ASAP7 rules measured with
-// OpenROAD's checker (repros/3r-routefirst, "rule oracle") reduce to four checks:
+// Every signal wire is a standard-width interval on a unidirectional track. Every via is a technology default via at a track crossing.
+// The router checks each interval and its cuts as it adds them.
 //   R1 same track: two pieces touch (same net, merged) or keep the end-to-end spacing;
 //   R2 adjacent tracks: opposite-facing ends may not sit diagonally with a gap in [0, corner spacing);
 //   R3 every piece has the minimum length;
 //   R4 cuts of one cut layer keep the Euclidean cut spacing.
 // A wire is legal when it is inserted, so the router never negotiates over shorts.
 #include "route.hpp"
+
+#include "pass/place/technology_rc.hpp"
 
 #include <algorithm>
 #include <array>
@@ -147,14 +148,12 @@ struct Layer {
   int w = 0, e2e = 0, cs = 0, minlen = 0, ext = 0, pitch = 0, wide_clear = 0;
   int spacing = 0;  // between default-width wires
   // The shortest piece that carries a via down, or a via up: the pad of the via counts toward the minimum area, so
-  // such a piece may be shorter than a bare wire (sky130: a stacked pin via pair needs no wire at all).
+  // such a piece may be shorter than a bare wire.
   int minlen_dn = 0, minlen_up = 0;
   int die_lo = INT32_MIN / 2, die_hi = INT32_MAX / 2;  // the die along the wires
   int64_t min_area = 0;
   int bump = 0;  // how far the widest via pad sticks out beside a wire of this layer
-  // The pad does not leave the spacing to a wire on the next track (sky130 met4 under the via to met5): wherever a via
-  // sits, the pad claims the next tracks over its width, so a via needs them free and a wire may not pass another net's
-  // pad there.
+  // When a via pad extends into the spacing of a neighbouring track, the via needs that track clear over the pad's width.
   bool wide_pad = false;
   // LEF58_RECTONLY: no metal across the tracks (a port jog) on this layer.
   bool rect_only = false;
@@ -164,6 +163,8 @@ struct Layer {
   std::vector<int> prl_len;
   std::vector<std::pair<int, std::vector<int>>> prl_rows;
   double cost = 1.0;
+  livehd::placement::Layer_rc wire_rc;
+  bool upper = false;  // a lower routed layer serves the same direction
   std::vector<int> tc;       // track coordinate, perpendicular to the wires
   std::vector<int> stops;    // along coordinates where a via may sit
   // Add the track and stop offsets to get the global tile without coordinate division in the search.
@@ -175,11 +176,9 @@ struct Layer {
   std::vector<Track> tr;
   int64_t base = 0;
 };
-struct Cut_layer {
-  std::string name, via;
-  int hx = 0, hy = 0, space = 0;  // half sizes of the default cut
-  ph::Rect lower_pad, upper_pad;  // via metal on the two layers, about the origin
-  std::unordered_map<uint64_t, std::vector<Cut>> buckets;
+struct Cut_layer : livehd::routing::Tech_cut {
+  double resistance = -1;
+  std::unordered_map<uint64_t, std::vector<Cut>> buckets{};
 };
 uint64_t bkey(int bx, int by) { return (uint64_t(uint32_t(bx)) << 32) | uint32_t(by); }
 
@@ -252,9 +251,11 @@ using livehd::routing::Watchdog_error;
 struct Router {
   ph::Technology tech;
   ph::Floorplan fp;
-  std::vector<Layer> L;       // the routed layers, bottom up (M2..M7 on ASAP7, met1..met5 on sky130)
+  std::optional<ph::Signal_metal_rules> row_pin_rules;
+  std::vector<Layer> L;       // routed layers, bottom up
   std::vector<Cut_layer> CL;  // CL[k] joins L[k-1] (the pin layer for k == 0) and L[k]
   // Technology, read from the LEF and the frame (route_tech.hpp). Nothing below names a layer, a via or a size.
+  int first_signal = 0, signal_end = 8;  // [first_signal, signal_end) permits through wires
   std::string pin_layer;           // standard-cell pins are on it; it is not routed
   int site = 0, row_h = 0;         // placement site width and row height
   int own_margin = 240;            // how far around a cell its own obstacle pieces can lie
@@ -273,13 +274,10 @@ struct Router {
   bool tunings_scaled = false;
   int u(int v) const { return int(std::lround(v * unit)); }
   int on_grid(int v) const { return (v + grid - 1) / grid * grid; }
-  bool tech_metal(const std::string& layer) const {
-    return std::find(tech.routing_layers.begin(), tech.routing_layers.end(), layer) != tech.routing_layers.end();
-  }
-  bool tech_cut(const std::string& layer) const { return tech.cut_layers.contains(layer); }
+  bool routed_metal(const std::string& layer) const { return std::ranges::find(L, layer, &Layer::name) != L.end(); }
   // Metal or cut above the pin layer: what a cell owns there is an obstacle or a strap, never a pin landing.
   std::vector<livehd::routing::Verify_finding> verify_found;  // the last verify's findings, for Outcome::verify_findings
-  bool above_pins(const std::string& layer) const { return layer != pin_layer && (tech_metal(layer) || tech_cut(layer)); }
+  bool above_pins(const std::string& layer) const { return routed_metal(layer) || std::ranges::find(CL, layer, &Cut_layer::name) != CL.end(); }
   // Spacing a default wire keeps from metal of this width.
   int wide_spacing(const Layer& ly, int width) const {
     if (width <= ly.w) {
@@ -396,9 +394,8 @@ struct Router {
       y = L[l].stops[s];
     }
   }
-  // The first routed layer's frame: x along its tracks and y across them. Where the layer runs along the rows (ASAP7,
-  // Sky130HD) it is the chip's frame; where it crosses them (nangate45) x and y trade places. The exchange is its own
-  // inverse, so the same pair maps both ways. The pin escape code below reasons in this frame.
+  // Pin escapes use coordinates along and across the first routed layer. Swap the chip axes when its tracks cross the rows.
+  // The same swap converts back to chip coordinates.
   int f0x(int x, int y) const { return L[0].horiz ? x : y; }
   int f0y(int x, int y) const { return L[0].horiz ? y : x; }
 
@@ -559,9 +556,8 @@ struct Router {
     }
     return pads_clear(k, x, y, net);
   }
-  // R5. A default via pad can be wider than the wire it sits on (sky130: 0.26 um on a 0.14 um wire). Beside a wire
-  // of the next track that is still legal, which setup checks, but two such pads on neighbouring tracks are not.
-  // The pads on a layer where they stick out are kept like the cuts, and pads of different nets keep the spacing.
+  // R5. Two via pads wider than their wires can violate spacing on neighbouring tracks even when each pad clears a wire.
+  // Track those pads on their metal layer and enforce spacing between nets.
   std::vector<std::unordered_map<uint64_t, std::vector<Cut>>> pads;  // per routed layer; unused where bump is 0
   static constexpr int provisional = -9;                             // owner of the vias of a path while it is being committed
   static constexpr int row_rail = -3;                                // owner of the supply rails of the rows: legal beside the metal of any cell
@@ -661,8 +657,7 @@ struct Router {
         const int gap_along = std::max(alo - sg.hi, sg.lo - ahi);
         const int64_t dx = std::max(0, gap_across), dy = std::max(0, gap_along);
         if (sg.net == net) {
-          // the net's own wire: touching or overlapping metal is one shape, apart but closer than the spacing a notch
-          // (Sky130HD Minimax: a met4 wire 0.18 um beside its own met5 via's pad)
+          // Touching metal on the same net merges. A smaller-than-spacing gap between these shapes forms a notch.
           if ((dx > 0 || dy > 0) && dx * dx + dy * dy < int64_t(ly.spacing) * ly.spacing) {
             return false;
           }
@@ -871,7 +866,7 @@ struct Router {
         pad_metal(int(l), {int(r.xl), int(r.yl), int(r.xh), int(r.yh), net <= -10 ? net : -1}, true);
       }
       const int reach = std::max(clear, ly.cs);
-      // With a run-length table (nangate45) the wide spacing is kept only where it applies: a wire running into the
+      // With a run-length table the wide spacing applies over the parallel run. A wire running into the
       // shape's end faces it over its own width, and a wire beside the shape may run along it as far as its gap
       // allows (obstacle_prl). Without one, the largest spacing of the row everywhere.
       const bool prl = wide && !ly.prl_len.empty();
@@ -1026,7 +1021,7 @@ struct Router {
       }
       const bool wired = pin_net.count(c.name.str() + "/" + pn) > 0;
       for (const auto& sh : p.shapes) {
-        if (wired && sh.layer != pin_layer && tech_metal(sh.layer)) {
+        if (wired && routed_metal(sh.layer)) {
           if (insert) {
             pinned.insert(ci);  // its pin metal is routed on directly; the cell stays
           } else {              // the strap must clear the wires already there, like any other shape of the cell
@@ -1129,8 +1124,7 @@ struct Router {
       };
       // The same reading of the shape as obstacle() makes when it enters it: a bar of the standard width centred
       // on a track is a wire of that track and meets only what is on it; other narrow metal keeps the minimum
-      // spacing, wide metal the wide one. With the wide spacing for every shape, the M2 bars of a flop were
-      // refused beside the M2 power rail of every row, 27 nm away (NVDLA O: 1,046 floating flops without a site).
+      // spacing, and wide metal follows the wide-spacing rule.
       const bool wide = phi - plo > ly.w;
       const int on_track = phi - plo == ly.w ? find(ly.tc, (plo + phi) / 2) : -1;
       if (on_track >= 0 && plo == ly.tc[on_track] - ly.w / 2) {
@@ -1139,7 +1133,7 @@ struct Router {
         }
         // R2 as place() reads it: an end of the bar may not face a wire end on a neighbouring track within the
         // corner spacing. A wire entering later is lengthened past the bar's end; the bar cannot be, so it does not
-        // fit there (minimax: a moved flop left its M2 bar 3 nm from the end of a wire routed before the move).
+        // fit there.
         const int l = int(&ly - L.data());
         for (int u : {on_track - 1, on_track + 1}) {
           if (!adjacent(l, on_track, u)) {
@@ -1167,9 +1161,7 @@ struct Router {
           return false;
         }
       }
-      // R5 when the cell comes after the via: an off-track shape (the 0.29 x 0.23 um met1 tab at the end of a sky130
-      // mux4 S0/S1 bar) against a via pad that sticks out of the wire on the next track. The tracks above only see the
-      // wire strip (0.155 um away), the pad is 0.095 um away: Sky130 Minimax/NVDLA a/Ternip 'Metal Spacing' markers.
+      // R5 also applies when a cell moves beside an existing via. Check off-track cell metal against the protruding pad on the neighbouring track.
       if (ly.bump > 0) {
         const int l = int(&ly - L.data());
         const int xl = int(r.xl), yl = int(r.yl), xh = int(r.xh), yh = int(r.yh);
@@ -1364,6 +1356,36 @@ struct Router {
     }
   }
 
+  void setup_trunk_costs() {
+    std::array<std::optional<double>, 2> local_cost{};
+    bool can_discount = false;
+    for (int l = first_signal; l < std::min(int(L.size()), signal_end); ++l) {
+      auto& layer = L[l];
+      auto& local = local_cost[layer.horiz];
+      layer.upper = local.has_value();
+      if (!local) {
+        local = layer.cost;
+        continue;
+      }
+      // A shorter or electrically worse branch still has a legal detour, at
+      // least as expensive per unit length as its local same-direction wire.
+      layer.cost = std::max({*local, 1., opt.hi_cost});
+      can_discount |= layer.cost > opt.hi_cost * (1. - opt.clock_trunk_discount);
+    }
+    if (!can_discount || opt.legalize_only) {
+      return;
+    }
+    const auto rc = livehd::placement::technology_route_rc(tech, opt.rc_liberty, opt.wire_rc_file);
+    for (auto& layer : L) {
+      if (auto it = rc.layers.find(layer.name); it != rc.layers.end()) {
+        layer.wire_rc = it->second;
+      }
+    }
+    for (auto& cut : CL) {
+      cut.resistance = rc.via_resistance(tech, cut.name, cut.via).value_or(-1.);
+    }
+  }
+
   // ---------- setup ----------
   void setup(const std::vector<std::string>& lefs, const std::string& def, const ph::Floorplan* frame = nullptr) {
     tech = ph::read_lef(lefs);
@@ -1373,14 +1395,17 @@ struct Router {
         throw std::runtime_error("rf_route models rectangular DEF BLOCKAGES without spacing, width, density or mask only");
       }
     }
+    row_pin_rules.reset();
     site_obstacles();
     // The stack and its limits come from the technology LEF (route_tech.hpp); the tracks from the frame.
     const auto stack = livehd::routing::derive_tech_stack(
         tech, fp.dbu,
         [&](const std::string& layer, bool horizontal) {
-          return std::any_of(fp.tracks.begin(), fp.tracks.end(), [&](const auto& t) { return t.layer == layer && t.axis == (horizontal ? "Y" : "X"); });
+          return std::any_of(fp.tracks.begin(), fp.tracks.end(), [&](const auto& t) { return t.supported() && t.layer == layer && t.axis == (horizontal ? "Y" : "X"); });
         },
-        opt.upper_wide_pads);
+        opt.upper_wide_pads, opt.layers);
+    first_signal = stack.first_signal;
+    signal_end = stack.signal_end;
     pin_layer = stack.pin_layer;
     grid = stack.grid;
     stat["layers_unused_for_via_pads"] = int64_t(stack.unused.size());
@@ -1403,7 +1428,7 @@ struct Router {
       ly.rect_only = sp.rect_only;
       std::set<int> coords;
       for (const auto& t : fp.tracks) {
-        if (t.layer == sp.name && t.axis == (ly.horiz ? "Y" : "X")) {
+        if (t.supported() && t.layer == sp.name && t.axis == (ly.horiz ? "Y" : "X")) {
           for (int64_t i = 0; i < t.count; ++i) {
             coords.insert(int(t.start + i * t.step));
           }
@@ -1432,8 +1457,7 @@ struct Router {
     if (L.size() > 8) {
       throw std::runtime_error("the router serves at most eight routed layers");
     }
-    // The first routed layer may run along the rows (ASAP7 M2, Sky130HD met1) or across them (nangate45 metal2): the
-    // pin access below works along and across L[0]'s tracks, whichever way they run.
+    // Pin access follows the direction of the first routed layer.
     if (!L[0].horiz) {
       stat["first_layer_across_rows"] = 1;
     }
@@ -1461,19 +1485,13 @@ struct Router {
       opt.margin = u(opt.margin);
       opt.space_min_len = u(opt.space_min_len);
     }
-    // A wide-pad layer (sky130 met4 with upper_wide_pads: its via4 pad claims the track beside it, and the met5 above it
-    // has 6.7 times met1's pitch) does not make the stack a five layer one: the layer costs follow the layers that carry
-    // short nets. Before this, upper_wide_pads gave sha3 the six layer ASAP7 costs (met1 1.6, met2 1.1) and pushed 59 mm
-    // of short wire off met1 onto met3, which was 71% used.
+    // Count layers available for short wires without wide-pad reservations.
     size_t narrow_layers = 0;
     for (const auto& ly : L) {
       narrow_layers += ly.wide_pad ? 0 : 1;
     }
     if (!opt.layer_costs_given && narrow_layers <= 4) {
-      // The costs that keep wires off the two pin layers were set where four layers lie above them. With two above
-      // (sky130: met3 and met4), short nets pushed up fill the only layers long nets have: sha3 routed 4 to 11% more
-      // nets per CPU second with the pin layers at 1.3 to 1.1 times the price of the others. Lower than 1.2 and wires on
-      // the first layer start to fence pins in (a 300-cell design then leaves a net unrouted).
+      // With few local layers, a smaller escape-layer premium leaves more tracks for long wires.
       opt.m2_cost = 1.2;
       opt.m3_cost = 1.0;
       stat["layer_costs_by_stack"] = 1;
@@ -1482,29 +1500,15 @@ struct Router {
     if (L.size() > 1) {
       L[1].cost = opt.m3_cost;
     }
-    opt.hmin = 1.0;
-    for (size_t l = 0; l < L.size(); ++l) {
-      if (l >= 4) {
-        L[l].cost = opt.hi_cost;  // the thick layers at the top
-      }
-      opt.hmin = std::min(opt.hmin, L[l].cost);
-    }
-    opt.hmin = std::min({opt.hmin, opt.m2_cost, opt.m3_cost, opt.hi_cost});
     for (const auto& c : stack.cuts) {
-      Cut_layer cl;
-      cl.name = c.name;
-      cl.via = c.via;
-      cl.hx = c.hx;
-      cl.hy = c.hy;
-      cl.space = c.space;
-      cl.lower_pad = c.lower_pad;
-      cl.upper_pad = c.upper_pad;
+      Cut_layer cl{c};
       far_run = std::max(far_run, cl.space + 2 * std::max(cl.hx, cl.hy));
       if (far_run > 4095) {
         throw std::runtime_error("cut spacing too wide for the search key");
       }
       CL.push_back(std::move(cl));
     }
+    setup_trunk_costs();
     clash_reach = std::max(u(160), 2 * far_run);
     for (size_t l = 0; l < L.size(); ++l) {
       auto& ly = L[l];
@@ -1522,7 +1526,7 @@ struct Router {
       ly.minlen_up = l + 1 < L.size() ? eff(CL[l + 1].lower_pad) : ly.minlen;
     }
     // How far along the first layer a pin's way up may be from the pin. Where a via pad is as wide as its wire the pins
-    // share tracks and a jog to a free column three tracks away is normal. Where pads are wider (sky130), a jog holds
+    // share tracks and a jog to a free column three tracks away is normal. Where pads are wider, a jog holds
     // the one track the neighbouring pins can land on, so the way up is at the pin or half a pitch from it.
     esc_win = L[0].bump > 0 ? L[1].pitch / 2 : 3 * L[1].pitch;
     for (auto& ly : L) {
@@ -1535,13 +1539,11 @@ struct Router {
     // pin has to hold there is its landing pad alone. It leaves by that track or by a jog to the next one.
     esc_pad_only = L[0].bump > 0;
     if (esc_pad_only && !opt.access_patterns) {
-      // Via pads wider than the wire leave a pin one track to land on: reserving every cell's landings before
-      // routing costs far less than finding them by ripping nets up (Sky130HD minimax: 13 s against 160 s).
+      // Reserve landings before routing when wide via pads leave a pin only one track.
       opt.access_patterns = true;
       ++stat["access_patterns_by_technology"];
     }
-    // Pin shapes that run along the first layer's tracks (nangate45: vertical metal1 bars under vertical metal2) give
-    // each pin one landing track, as scarce as a Sky130 pin under a wide pad: every cell reserves its landings up front.
+    // Pin shapes parallel to the first layer's tracks each have one landing track. Reserve their landings before routing.
     pin_one_track = stack.pin_horiz == L[0].horiz;
     if (pin_one_track && !opt.access_patterns) {
       opt.access_patterns = true;
@@ -1759,7 +1761,7 @@ struct Router {
       cinfo[i].settled = !opt.prelegal || c.place.status != ph::Status::PLACED || cinfo[i].fixed_wire || off_rows(int(i));
     }
     // A cell wished inside a macro halo aims at the nearest place just outside it. The row plan would otherwise keep
-    // it in its row and slide it past the closed stretch (ASAP7 liteeth clock stage: a clock buffer 241 um away).
+    // it in its row and slide it past the closed stretch.
     for (size_t i = 0; i < cinfo.size() && !halo_rects.empty(); ++i) {
       if (gap_width.contains(int(i)) || fp.components[i].place.status != ph::Status::PLACED || off_rows(int(i))) {
         continue;
@@ -1900,7 +1902,7 @@ struct Router {
       }
       // The clock stage routes the clock nets alone. The other nets are held, not skipped: they stay out of the route
       // order but keep their pins, so pin reservations and the pin guard keep the clock wires off the landings of the
-      // flops' data pins, as in a full route (skipped, Sky130HD NVDLA a lost 330 flop D pins to the fixed clock wires).
+      // flops' data pins, as in a full route.
       net.held = opt.clock_stage && !net.skip && !net.clock;
     }
     if (!only.empty()) {
@@ -2048,10 +2050,8 @@ struct Router {
         }
       }
     }
-    // Route-first: a floating cell asks its row for the room its pins need, not only for its own width, so cells with
-    // many pins on few sites do not settle side by side (NVDLA O: the pins the router cannot reach sit where the pins
-    // alone take most of the M3 tracks). The extra room is on the right of the cell. If the rows cannot hold the
-    // design that way, the plan is made again with the plain widths.
+    // Give floating cells room for their pins to avoid packing pin-dense cells side by side. Reserve extra room on the right.
+    // If the rows cannot hold the design, retry using just the cell widths.
     std::vector<std::pair<int, int>> roomy;  // cell, its own width
     if (opt.prelegal && opt.pin_footprint > 0) {
       for (size_t c = 0; c < cinfo.size(); ++c) {
@@ -2501,7 +2501,6 @@ struct Router {
     for (const auto& [ni, pi] : cinfo[c].pins) {
       auto& p = nets[ni].pins[pi];
       pin_access(p, p.lef);
-      bool direct = false;
       const bool macro = m.klass.starts_with("BLOCK");
       for (const auto& sh : m.pins.at(p.lef).access_shapes(p.port)) {
         for (size_t l = 0; l < L.size(); ++l) {
@@ -2521,26 +2520,13 @@ struct Router {
             // Extra pin rectangles are not routed segments. Reserve their clearance for both vias and track wires.
             if (ly.bump > 0) {
               pad_metal(int(l), {int(r.xl), int(r.yl), int(r.xh), int(r.yh), ni}, true);
-              guard_pin_metal(ly, plo, phi, alo, ahi, ni);
             }
+            guard_pin_metal(ly, plo, phi, alo, ahi, ni);
             continue;
-          }
-          if (!direct) {
-            p.cands.clear();  // the strap joins the M1 islands; reach the pin on the strap
-            direct = true;
           }
           block(int(l), t2, alo, ahi, ni);
           term_segs.push_back({ni, int(l), t2, alo, ahi});
           own[ni].push_back({ni, int(l), t2, alo, ahi, pi});
-          auto s2 = std::lower_bound(ly.stops.begin(), ly.stops.end(), alo + ly.ext);
-          for (; s2 != ly.stops.end() && *s2 <= ahi - ly.ext; ++s2) {
-            Cand cd;
-            cd.L = int(l);
-            cd.t = t2;
-            cd.s = int(s2 - ly.stops.begin());
-            xy(cd.L, cd.t, cd.s, cd.x, cd.y);
-            p.cands.push_back(cd);
-          }
         }
       }
     }
@@ -2753,10 +2739,8 @@ struct Router {
       }
     }
   }
-  // Every pin needs a way up through M2 and M3, so a tile with many pins has little of both to spare. Wires that only
-  // pass pay more for M2 and M3 there and go over it on M4 and above (NVDLA O: over a cell with unroutable pins every
-  // M3 track was taken, most by wires one to two microns long). The factor is at least one, so the heuristic stays a
-  // lower bound. It is read once, before routing: cell moves later change the counts only a little.
+  // Through wires pay extra on the two escape layers in tiles with many pins. The multiplier is at least one so the search heuristic
+  // remains a lower bound. The tile counts are computed before routing.
   std::vector<float> tile_cost;
   void tile_costs_init() {
     tile_cost.clear();
@@ -3133,7 +3117,7 @@ struct Router {
       return;
     }
     const double slope = std::tan(opt.align_angle * 3.14159265358979 / 180.0);
-    // In row heights, so that the same setting means the same on ASAP7 (0.27 um rows) and Sky130HD (2.72 um rows).
+    // Measure displacement in placement row heights.
     const int reach = int(opt.align_reach_um * row_h), close = int(opt.align_short_um * row_h);
     std::vector<int> cand;
     for (size_t ni = 0; ni < nets.size(); ++ni) {
@@ -4306,9 +4290,8 @@ struct Router {
     }
     return false;
   }
-  // No free stretch of the rows near a cell is as wide as it (nangate45 minimax: a 9.31 um BUF_X32 in rows whose
-  // widest gap was 9.12 um). Cells already on sites slide apart along one row to open one. `rip_ok`: cells whose nets
-  // are routed may slide too (their nets are ripped; the repair transaction routes them again), else only cells none of
+  // If no nearby row gap can hold a cell, slide cells apart along one row to open a gap. With rip_ok, cells with routed nets may
+  // slide and the repair transaction routes those nets again. Otherwise move only cells none of
   // whose nets has a wire. Never: cells that may not move, clocked cells, cells on a clock net or on `ni`'s connected
   // part. Rows within four times joint_rows of the aim and openings within eight times joint_reach sites of it, the
   // window widening fourfold until one is found; at most `max_moves` cells slide; the opening that moves the cells
@@ -4793,7 +4776,7 @@ struct Router {
   // Does `c` have 3 or more M1 signal pins on close columns sharing a tight band of M2 tracks (e.g. AO222x2, AO221x1,
   // AO32x1, OR4x1)? Computed from the LEF pin geometry alone so no technology cell names are hardcoded.
   bool is_shared_track_cell(int c) const {
-    // A cell with two pins has nothing to share, but its pins can be scarce (below): buf_1/A on sky130.
+    // A two-pin cell still needs enough landing choices for each pin.
     if (off_rows(c) || gap_width.contains(c) || (cinfo[c].pins.size() < 3 && !esc_pad_only && !pin_one_track)) {
       return false;
     }
@@ -4834,7 +4817,7 @@ struct Router {
         if (s.layer == pin_layer) {
           rs.push_back(fr(ph::placed_rect(m, pose, fp.dbu, s.rect)));
           hull = hull.hull(rs.back());
-        } else if (tech_metal(s.layer)) {
+        } else if (routed_metal(s.layer)) {
           upper = true;
         }
       }
@@ -4851,10 +4834,7 @@ struct Router {
           }
         }
       }
-      // Where the pin layer lies under the first routed layer and via pads are wider than wires (sky130), a pin with
-      // one or two landing tracks loses them to wires that pass over the cell before its net is routed (dfxtp_1/D: three
-      // tracks cross the pin, the cell's own met1 takes one; 480 of 647 unrouted nets of NVDLA partition_a ended there).
-      // Such a cell gets its pads up front like a shared-track cell.
+      // When wide via pads leave only one or two landing tracks, reserve the pads before through wires can occupy those tracks.
       if ((esc_pad_only || pin_one_track) && !pc.tracks.empty()) {
         size_t open_tracks = 0;
         for (int t : pc.tracks) {
@@ -4882,7 +4862,7 @@ struct Router {
       return false;
     }
     std::sort(cols.begin(), cols.end(), [](const Pin_col& a, const Pin_col& b) { return a.cx < b.cx; });
-    const int tight_dx = 2 * L[1].pitch;  // 72 nm on ASAP7 (adjacent 54 nm poly columns)
+    const int tight_dx = 2 * L[1].pitch;
     for (size_t i = 0; i < cols.size(); ++i) {
       std::set<int> trs(cols[i].tracks.begin(), cols[i].tracks.end());
       size_t j = i;
@@ -5299,8 +5279,57 @@ struct Router {
     return true;
   }
 
-  // V1 sites whose M1 landing pad stays inside the pin metal.
   void pin_access(Pin& p, const std::string& pin_name) {
+    base_pin_access(p, pin_name);
+    const auto& cell = fp.components[p.comp];
+    const auto& macro = tech.macros.at(cell.macro.str());
+    const auto& pin = macro.pins.at(pin_name);
+    const auto shapes = pin.access_shapes(p.port);
+    if (macro.klass.starts_with("BLOCK") || !std::ranges::any_of(shapes, [&](const auto& sh) { return routed_metal(sh.layer); })) {
+      return;
+    }
+    if (!row_pin_rules) {
+      row_pin_rules.emplace(tech, fp);
+    }
+    const livehd::routing::Row_pin_port geometry(tech, *row_pin_rules, macro, pin, p.port, cell.place, fp.dbu);
+    std::vector<Cand> extra;
+    const auto collect = [&](const std::string& source, int dest, int cut) {
+      const auto& wire = L[dest];
+      if (wire.tc.empty() || wire.stops.empty()) {
+        return;
+      }
+      geometry.visit(source, wire.name, cut < 0 ? nullptr : &CL[cut], wire.tc, wire.stops, [&](int x, int y) {
+        const int t = find(wire.tc, wire.horiz ? y : x);
+        const int along = wire.horiz ? x : y;
+        const auto next = std::lower_bound(wire.stops.begin(), wire.stops.end(), along);
+        const auto add = [&](auto it) {
+          extra.push_back({dest, t, int(it - wire.stops.begin()), x, y, false, -1, cut});
+        };
+        if (next != wire.stops.end()) {
+          add(next);
+        }
+        if (next != wire.stops.begin() && (next == wire.stops.end() || *next != along)) {
+          add(std::prev(next));
+        }
+        return false;
+      });
+    };
+    for (int l = 0; l < int(L.size()); ++l) {
+      if (std::ranges::any_of(shapes, [&](const auto& sh) { return sh.layer == L[l].name; })) {
+        collect(L[l].name, l, -1);
+        if (l > 0) {
+          collect(L[l].name, l - 1, l);
+        }
+        if (l + 1 < int(L.size())) {
+          collect(L[l].name, l + 1, l + 1);
+        }
+      }
+    }
+    p.cands.insert(p.cands.begin(), extra.begin(), extra.end());
+  }
+
+  // Base-layer landings whose via pad stays inside the pin metal.
+  void base_pin_access(Pin& p, const std::string& pin_name) {
     p.cands.clear();
     const auto& c = fp.components[p.comp];
     const auto& m = tech.macros.at(c.macro.str());
@@ -5638,14 +5667,51 @@ struct Router {
     }
     return false;
   }
-  double upper_layer_cost(const Net& net) const {
-    if (L.size() >= 6 && net.clock && net.bbox_hp >= 100LL * fp.dbu) {
-      return opt.hi_cost * (1.0 - opt.clock_trunk_discount);
+  // A branch may join the tree on any marked layer. Price the via stacks to
+  // its two ends as well as the wire. R_total * C_total / 2 is the mean
+  // unloaded Elmore delay of this path driven from either end.
+  std::array<double, 8> branch_layer_costs(bool clock, std::array<int64_t, 2> span, unsigned sources, unsigned targets) const {
+    std::array<double, 8> costs{};
+    std::array<double, 2> best_lower{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+    for (int l = 0; l < int(L.size()); ++l) {
+      const auto& layer = L[l];
+      costs[l] = layer.cost;
+      const int axis = layer.horiz ? 0 : 1;
+      if (l < first_signal || l >= signal_end || span[axis] == 0 || (!clock && span[axis] < int64_t(opt.trunk_min_rows) * row_h)) {
+        continue;
+      }
+      if (layer.wire_rc.r < 0 || layer.wire_rc.c < 0) {
+        continue;
+      }
+      std::array<double, 8> via_r{};
+      for (int end = l - 1; end >= 0; --end) {
+        via_r[end] = CL[end + 1].resistance < 0 ? std::numeric_limits<double>::infinity() : via_r[end + 1] + CL[end + 1].resistance;
+      }
+      for (int end = l + 1; end < int(L.size()); ++end) {
+        via_r[end] = CL[end].resistance < 0 ? std::numeric_limits<double>::infinity() : via_r[end - 1] + CL[end].resistance;
+      }
+      const double length = double(span[axis]) / fp.dbu;
+      double delay = std::numeric_limits<double>::infinity();
+      for (unsigned from = sources; from; from &= from - 1) {
+        const int i = std::countr_zero(from);
+        for (unsigned to = targets; to; to &= to - 1) {
+          const int j = std::countr_zero(to);
+          if (std::isfinite(via_r[i]) && std::isfinite(via_r[j])) {
+            const double r = length * layer.wire_rc.r + via_r[i] + via_r[j];
+            const double c = length * layer.wire_rc.c + (std::abs(i - l) + std::abs(j - l)) * opt.via_cap_ff;
+            delay = std::min(delay, r * c);
+          }
+        }
+      }
+      if (layer.upper && std::isfinite(best_lower[axis]) && delay < best_lower[axis]) {
+        costs[l] = opt.hi_cost * (clock ? 1. - opt.clock_trunk_discount : 1.);
+      }
+      best_lower[axis] = std::min(best_lower[axis], delay);
     }
-    return opt.hi_cost;
+    return costs;
   }
 
-  bool search(int ni, const std::vector<Cand>& src, const Window& w, const Window& goal, std::vector<int64_t>& path) {
+  bool search(int ni, const std::vector<Cand>& src, const Window& w, const Window& goal, std::vector<int64_t>& path, std::array<int64_t, 2> span = {}) {
     node.clear();
     search_src = &src;
     search_net = ni;
@@ -5657,14 +5723,16 @@ struct Router {
     };
     std::priority_queue<Item, std::vector<Item>, std::greater<>> pq;
     int src_xl = INT32_MAX, src_yl = INT32_MAX, src_xh = INT32_MIN, src_yh = INT32_MIN;
+    unsigned source_layers = 0;
     for (const auto& c : src) {
+      source_layers |= 1u << c.L;
       src_xl = std::min(src_xl, c.x);
       src_xh = std::max(src_xh, c.x);
       src_yl = std::min(src_yl, c.y);
       src_yh = std::max(src_yh, c.y);
     }
-    const double upper_cost = upper_layer_cost(nets[ni]);
-    const double min_cost = std::min(opt.hmin, upper_cost);
+    const auto wire_cost = branch_layer_costs(nets[ni].clock, span, source_layers, mark_layers);
+    const double min_cost = *std::min_element(wire_cost.begin(), wire_cost.begin() + L.size());
     const bool use_cell_cost = opt.cell_cost > 0 && !cell_unrouted.empty();
     // A long net pays no guard: its detours around pins cost more than the pins it would fence in.
     const bool guard_on = opt.pin_guard > 0 && (opt.pin_guard_span <= 0 || double(nets[ni].bbox_hp) <= opt.pin_guard_span * fp.dbu);
@@ -5809,7 +5877,10 @@ struct Router {
         } else {
           current->closed = true;
         }
-        for (int d : {-1, 1}) {  // the free stretch around a state is that of every state inside it
+        for (int d : {-1, 1}) {  // Outside the signal range, only pin landings and via transitions are legal.
+          if (l < first_signal || l >= signal_end) {
+            break;
+          }
           int s2 = s + d;
           while (l == 0 && s2 >= 0 && s2 < int(ly.stops.size()) && ly.stop_up[s2] < 0 && !mark.has(sid(0, t, s2))) {
             if (ban.has(sid(0, t, s2))) {
@@ -5830,13 +5901,11 @@ struct Router {
           if (x2 < w.xl || x2 > w.xh || y2 < w.yl || y2 > w.yh) {
             continue;
           }
-          // A run's metal goes on ly.ext past its end stops (sky130 met4: 0.59 um, the pad of the via to met5, also
-          // past a via down to met3). A step lies inside its run, so the step widened by ext is metal of that run:
-          // Sky130HD Minimax with upper_wide_pads had 127 wire ends 0.18 um from such pads.
+          // A wire run extends ly.ext past its end stops to cover via landings. Include that metal when checking this step.
           if (ly.wide_pad && !wire_clear_of_pads(l, t, std::min(a, a2) - ly.ext, std::max(a, a2) + ly.ext, ni)) {
             continue;
           }
-          float step = float(std::abs(a2 - a) * (l >= 4 ? upper_cost : ly.cost));
+          float step = float(std::abs(a2 - a) * wire_cost[l]);
           if (route_ledger && !nets[ni].clock && ly.stop_gcell[s] != ly.stop_gcell[s2]) {
             const int a_tile = ly.track_gcell[t] + ly.stop_gcell[s], b_tile = ly.track_gcell[t] + ly.stop_gcell[s2];
             for (int tile = std::min(a_tile, b_tile); tile < std::max(a_tile, b_tile); tile += ly.horiz ? 1 : hints->cols) {
@@ -5969,11 +6038,9 @@ struct Router {
     if (!free_range(c.L, c.t, ni, a, fl, fh)) {
       return false;
     }
-    if (c.cut >= 0) {
-      const int at = L[c.L].horiz ? c.x : c.y;
-      if (at < fl || at > fh || !cut_ok(c.cut, c.x, c.y, ni, already_owned)) {
-        return false;
-      }
+    const int at = L[c.L].horiz ? c.x : c.y;
+    if (at < fl || at > fh || (c.cut >= 0 && !cut_ok(c.cut, c.x, c.y, ni, already_owned))) {
+      return false;
     }
     return c.jog == 0 || jog_ok(ni, c);
   }
@@ -6254,17 +6321,19 @@ struct Router {
         pt = t;
       }
     }
-    if (first && first->cut >= 0) {  // the source end of the path is the last run
-      const int at = L[runs.back().l].horiz ? first->x : first->y;
-      vias.push_back({first->cut, first->x, first->y});
-      runs.back().lo = std::min(runs.back().lo, at);
-      runs.back().hi = std::max(runs.back().hi, at);
-    }
-    if (last && last->cut >= 0) {
-      const int at = L[runs.front().l].horiz ? last->x : last->y;
-      vias.push_back({last->cut, last->x, last->y});
-      runs.front().lo = std::min(runs.front().lo, at);
-      runs.front().hi = std::max(runs.front().hi, at);
+    const auto join_pin = [&](const Cand* pin, Run& run) {
+      if (pin) {
+        const int at = L[run.l].horiz ? pin->x : pin->y;
+        run.lo = std::min(run.lo, at);
+        run.hi = std::max(run.hi, at);
+        if (pin->cut >= 0) {
+          vias.push_back({pin->cut, pin->x, pin->y});
+        }
+      }
+    };
+    if (!runs.empty()) {
+      join_pin(first, runs.back());
+      join_pin(last, runs.front());
     }
     for (size_t i = 0; i < vias.size(); ++i) {
       const auto& v = vias[i];
@@ -6506,9 +6575,8 @@ struct Router {
         continue;
       }
       if (ly.rect_only) {
-        // The jog joins the bar and the landing on the next track into one polygon that is not a rectangle: on a
-        // RECTONLY layer (ASAP7 M4 ports at the die edge) every such jog is a 'Rect Only' violation, with a spacing
-        // one beside it. The port is left to the rip-up of the metal around it instead.
+        // A jog between the bar and the landing on the next track forms a nonrectangular polygon. On a RECTONLY layer,
+        // leave the port to rip-up repair.
         ++stat["port_jogs_rect_only"];
         continue;
       }
@@ -6689,10 +6757,8 @@ struct Router {
       bool& ref;
       ~Hint_off() { ref = false; }
     } hint_off{hint_on};
-    // A bound net keeps the Steiner tree made here (shorter than a tree read back from the gcells: ASAP7 +4 to +9%
-    // wire), but each connection is searched where the global route goes between its two ends: the gcells on the walk
-    // from one to the other over the net's gcells, widened by gcell_margin. A box around the two pins can cut that
-    // way (Sky130 NVDLA a: 291 nets without a path inside their own guide).
+    // Keep the bound net's Steiner tree. Search each connection along the global route's walk of gcells between its ends,
+    // widened by gcell_margin. A box around the pins can cut off the walk.
     std::vector<int> guide_par, guide_depth;  // the walk from the driver's gcell, per gcell of the net
     const auto guide_local = [&](int g) {     // the net's gcell nearest to g, as an index into its gcell list
       const auto& G = net_hint[size_t(ni)]->gcells;
@@ -7096,8 +7162,7 @@ struct Router {
           v.name = "steiner";
           v.cx = E[e].x;
           v.cy = E[e].y;
-          // A point a few pitches from a pin of the net is no target: the trunk's end and via there took the pin's
-          // own landings (Sky130 NVDLA a: 5 to 7 small nets source-blocked). Its branches hang from its parent.
+          // A trunk ending within a few pitches of a pin can occupy its landings. Bypass that Steiner point.
           // The pin itself is the junction then, when it is a branch of this point: the trunk goes to the pin and
           // the other branches join there. Otherwise the branches hang from the point's parent.
           int64_t near_pin = INT64_MAX;
@@ -7135,7 +7200,7 @@ struct Router {
             pin_of[e] = up;
             continue;
           }
-          for (int l = std::min<int>(1, int(L.size()) - 1); l < int(L.size()) && l <= 2; ++l) {
+          for (int l = std::max(1, first_signal); l < signal_end && l <= std::max(2, first_signal + 1); ++l) {
             const auto& ly = L[size_t(l)];
             const int across = ly.horiz ? v.cy : v.cx, along = ly.horiz ? v.cx : v.cy;
             const auto near = [](const std::vector<int>& a, int at) {
@@ -7289,8 +7354,7 @@ struct Router {
       opt.hweight = base_hweight;
       exact_runs = false;
       int budget_fails = 0;  // searches of this connection that ended on their budget (opt.budget_retry_mult)
-      // Route-first gives a connection opt.ladder attempts (0: all twelve); the later rungs find a few paths at up to
-      // millions of expansions each (sky130 sha3: rungs 3-6 spent a third of the search for 0.2% of the paths found).
+      // Route-first gives a connection opt.ladder attempts. Zero enables all twelve.
       const int attempts = ladder_override > 0 ? std::min(12, ladder_override) : !leftovers && opt.ladder > 0 ? std::min(12, opt.ladder) : 12;
       for (int attempt = 0; attempt < attempts && !ok && grow < 3; ++attempt) {
         // A long connection gets a budget and a window in proportion: its direct path alone is one expansion per
@@ -7357,7 +7421,7 @@ struct Router {
         hint_on = bound;
         guide_on = opt.guide_heur && bound && opt.aim_link && guide_build(ax, ay);
         stat["guide_heur_searches"] += guide_on;
-        const bool found = search(ni, p.cands, w, aim, path);
+        const bool found = search(ni, p.cands, w, aim, path, {std::abs(int64_t(p.cx) - ax), std::abs(int64_t(p.cy) - ay)});
         guide_on = false;
         budget_fails += !found && std::string_view(why) == "budget";
         hint_on = false;
@@ -8450,10 +8514,8 @@ struct Router {
       }
       stat["complex_first_nets"] = complex_nets;
     }
-    // Hard nets first (opt.hard_first, user 2026-11-29): a net with that many hard pins (input pins no taller than
-    // one track of the first routed layer: one landing), or one whose global route needed the maze, goes ahead of
-    // the other data nets, so its landings are taken before the traffic around them closes them. On Sky130 these are
-    // 6 to 7% of the nets and 46 to 73% of the nets left unrouted.
+    // Route a net early if it has enough hard pins (one landing track) or its global route needed the maze.
+    // This reserves its pin landings before neighbouring traffic closes them.
     std::vector<char> hard_pri;
     if (opt.hard_first > 0) {
       hard_pri.assign(nets.size(), 0);
@@ -8650,9 +8712,7 @@ struct Router {
       if (prev >= 1 && prev <= opt.retry_passes) {
         return true;
       }
-      // recovery 2 as transactions gained nothing more (it cannot lose): the passes left are the queue of rip-ups,
-      // whose chains may give nets up on the way to more (keep_best keeps the best state). Sky130HD NVDLA a: the
-      // transactions left 1 net that the queue then routed.
+      // When transactions stop gaining nets, try the rip-up queue. keep_best preserves the most complete routing across rip-up chains.
       if (atomic_pass) {
         atomic_pass = false;
         stat["atomic_until_pass"] = prev;
@@ -8725,8 +8785,7 @@ struct Router {
       chunk.reset();  // in-pass checkpoints start again from the state the pass begins with
       anim(std::format(R"({{"e":"pass","p":{}}})", pass));
       if (pass > 0) {
-        // The SAT window repair is for the last few nets: it costs a router copy and a few routes per window, and with
-        // hundreds left the windows do not have the room (Sky130HD sha3). Up to max(50, sat_left x nets) leftovers.
+        // SAT window repair copies the router and tries candidate routes in each window. Limit it to the last max(50, sat_left x nets) nets.
         int left = 0;
         for (int ni : order) {
           left += !nets[ni].routed;
@@ -9006,10 +9065,8 @@ struct Router {
             }
           }
         }
-        // recovery 1, the first retry_passes repair passes: the failed nets get the full search again (a repair pass is
-        // not held to the first-pass ladder) and nothing is ripped, so it never loses a routed net; the maze actions
-        // (rip-up, cell moves, reservations) are recovery 2. On sky130 sha3/liteeth the retry alone routed 117/133 more
-        // nets, while the rip-up passes lost nets. (An area SAT recovery, 2026-11-29, repaired none: removed.)
+        // The first retry_passes repair passes give failed nets the full search without disturbing routed nets.
+        // Later passes can rip up nets, move cells and change reservations.
         if (pass > 0 && pass <= opt.retry_passes) {
           continue;
         }
@@ -10505,6 +10562,7 @@ struct Router {
         }
       }
     }
+    std::vector<std::unordered_map<int, std::vector<ph::Rect>>> pin_areas(L.size());
     std::vector<Loose> pin_metal;  // cell pin metal on routed layers, with the pin's net (-1: unconnected or power)
     for (const auto& c : out.components) {
       const auto& mc = tech.macros.at(c.macro.str());
@@ -10519,7 +10577,11 @@ struct Router {
         for (const auto& sh : pin.shapes) {
           for (size_t l = 0; l < L.size(); ++l) {
             if (L[l].name == sh.layer && !sh.rect.empty()) {
-              pin_metal.push_back({int(l), ph::placed_rect(mc, c.place, out.dbu, sh.rect), net});
+              const auto r = ph::placed_rect(mc, c.place, out.dbu, sh.rect);
+              pin_metal.push_back({int(l), r, net});
+              if (net > 0) {
+                pin_areas[l][net].push_back({std::round(r.xl), std::round(r.yl), std::round(r.xh), std::round(r.yh)});
+              }
             }
           }
         }
@@ -10574,17 +10636,12 @@ struct Router {
             }
           }
           if (v[i].net > 0 && v[i].hi - v[i].lo < ly.minlen && (beside == 0 || int64_t(v[i].hi - v[i].lo) * ly.w + beside < ly.min_area)) {
-            // A via landing entirely on an existing macro pin adds no
-            // conductor outside the pin. A pad protruding even one DBU is
-            // still subject to the routed minimum-length rule.
-            const auto pins = edge_pins.find(v[i].net);
-            const int low = ly.tc[t] - ly.w / 2, high = ly.tc[t] + ly.w / 2;
-            const auto covered = [&](const Loose& p) {
-              const auto& r = p.r;
-              return p.l == int(l) && std::lround(ly.horiz ? r.xl : r.yl) <= v[i].lo && std::lround(ly.horiz ? r.xh : r.yh) >= v[i].hi
-                     && std::lround(ly.horiz ? r.yl : r.xl) <= low && std::lround(ly.horiz ? r.yh : r.xh) >= high;
-            };
-            if (pins == edge_pins.end() || std::none_of(pins->second.begin(), pins->second.end(), covered)) {
+            // Metal already inside the net's LEF pin adds no new short wire. Check its full footprint, including seams between pin rectangles.
+            const auto pins = pin_areas[l].find(v[i].net);
+            const double low = ly.tc[t] - ly.w / 2, high = ly.tc[t] + ly.w / 2;
+            const double lo = v[i].lo, hi = v[i].hi;
+            const ph::Rect footprint = ly.horiz ? ph::Rect{lo, low, hi, high} : ph::Rect{low, lo, high, hi};
+            if (pins == pin_areas[l].end() || !ph::rect_union_covers(footprint, pins->second)) {
               ++min_len;
               on_track("min-length", l, t, v[i].lo, v[i].hi, net_name(v[i].net));
             }
@@ -10668,15 +10725,10 @@ struct Router {
         }
       }
     }
-    // Metal spacing off the tracks. The referee's real 'Metal Spacing' markers on Sky130 met1 lie between
-    // a via pad and another net's pad on the next track (a 0.29 um L1M1 pad 0.095 um from a 0.26 um M1M2 pad), or between
-    // a pad and the met1 tab of a cell pin; the checks above see a pad only against wires on tracks. Here every shape the
-    // route wrote off the tracks (pads wider than the wire, jogs) is tested against all metal of the layer that is not its
-    // net's (other pads, ports, obstructions, power, cell pins), and cell pin metal on a routed layer against the wires on
-    // tracks. The spacing is the layer's, or its width table's for the wider of the two shapes (ASAP7: 72 nm from metal
-    // wider than a wire), kept diagonally where the shapes have no common run. A pad beside a wire on a track stays with
-    // the wide-spacing check; a wire continuing a macro pin out of the macro's obstruction is not a finding. On a RECTONLY
-    // layer (ASAP7 M2-M7) the touching shapes of one net must make one rectangle (the referee's 'Rect Only').
+    // Check off-track metal, including wide via pads and jogs, against other nets' pads, ports, obstructions, power and cell pins.
+    // Check cell pin shapes on a routed layer against track wires. Use the spacing for the wider shape and enforce it diagonally
+    // where the shapes have no common run. The wide-spacing check covers pads beside track wires. A wire may continue a macro
+    // pin out of the macro's obstruction. Touching shapes of one net on a RECTONLY layer must form a rectangle.
     int64_t metal_space = 0, metal_short = 0, rect_only = 0;
     for (size_t l = 0; l < L.size(); ++l) {
       const auto& ly = L[l];
@@ -11318,6 +11370,9 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
   };
   static const std::map<std::string_view, std::string Settings::*> strings{
       {         "--anim",          &Settings::anim},
+      {     "--layers",       &Settings::layers},
+      {"--wire-rc", &Settings::wire_rc_file},
+      {"--liberty", &Settings::rc_liberty},
       {   "--clock-nets",    &Settings::clock_nets},
       {     "--diagnose",      &Settings::diagnose},
       {  "--gcell-hints",   &Settings::gcell_hints},
@@ -11448,6 +11503,13 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       opt.*it->second = std::stoi(next());
     } else if (const auto it = numbers.find(a); it != numbers.end()) {
       opt.*it->second = std::stod(next());
+    } else if (a == "--trunk-min-rows") {
+      size_t used = 0;
+      const auto value = next();
+      opt.trunk_min_rows = std::stoi(value, &used);
+      if (used != value.size() || opt.trunk_min_rows < 1) {
+        throw std::invalid_argument("--trunk-min-rows requires a positive integer");
+      }
     } else if (a == "--m2-cost") {
       opt.m2_cost = std::stod(next());
       opt.layer_costs_given = true;
@@ -11823,7 +11885,9 @@ static Outcome outcome(const Router& router, std::string stats) {
       }
       const bool term = p.comp < 0;
       std::string label = term ? p.name : router.fp.components[size_t(p.comp)].name.str() + ":" + p.lef;
-      na.pins.push_back({std::move(label), !term && c.v1 ? router.pin_layer : router.L[size_t(c.L)].name, c.x, c.y});
+      const auto& wire = router.L[size_t(c.L)].name;
+      const auto& pin_layer = !term && c.cut >= 0 ? (wire == router.CL[c.cut].upper ? router.CL[c.cut].lower : router.CL[c.cut].upper) : wire;
+      na.pins.push_back({std::move(label), pin_layer, c.x, c.y});
     }
     if (plain) {
       result.access.push_back(std::move(na));

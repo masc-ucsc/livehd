@@ -39,16 +39,15 @@ struct Net {
 struct Design {
   const physical::Technology& tech;
   physical::Floorplan& fp;
-  // A copy, not a reference: callers pass temporaries (build_design(..., {}, ...)), which a reference would outlive.
+  // A copy, not a reference: callers pass temporaries (build_design(..., {})), which a reference would outlive.
   Legroute_options opt;
-  const physical::Tech_profile* profile = nullptr;
   std::vector<const physical::Macro*> macro;  // per component
   std::vector<int> movable;                   // component ids of movable cells (one row, or two rows: a tile's height)
   std::vector<int> cell;                      // component -> movable index, -1 otherwise
   std::vector<Net> nets;
   int64_t flop_w = 0, widest = 0;  // widest single-row flop and widest movable cell (DBU)
 };
-Design build_design(const physical::Technology&, physical::Floorplan&, const timing::Feedback&, const Legroute_options&, const physical::Tech_profile*);
+Design build_design(const physical::Technology&, physical::Floorplan&, const timing::Feedback&, const Legroute_options&);
 
 // ---------------------------------------------------------------- the tile grid
 struct Layer {

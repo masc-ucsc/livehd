@@ -455,8 +455,7 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
     // A locally blocked fork otherwise leaves the entire original net unbuffered. Try the
     // same whole-tree candidates with unavailable forks deferred, accounting for every sink
     // and accepting no estimated delay regression against that actual unbuffered fallback.
-    // A net past the repeater reach is in the same position with any number of sinks: one repeater tile without room
-    // (the last stretch to a macro pin) left 1.9 mm on an a21boi_0 (Sky130 NVDLA p: 5.6 ns in that one stage).
+    // A long branch can need repeaters even when its fanout is low.
     const bool beyond_reach = double(original.edges.size()) * double(std::max(g.tile_w, g.tile_h)) > drive.reach_dbu;
     if ((!best || !best->capacity_fit) && !room.window_sites.empty() && source_ohm > 0 && (net.pin_tile.size() - 1 > drive.fanout || beyond_reach)) {
       gcell::Buffer_topology bare;

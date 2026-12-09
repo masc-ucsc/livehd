@@ -41,8 +41,7 @@ namespace livehd::placement {
 namespace gu = graph_util;
 
 TEST(Placement, TimingSeedHashesLongPhysicalPinNames) {
-  // CoralNPU's hierarchy exceeds libc++ format_to's 256-byte output buffer.
-  // Exercise the actual RC identity path, including pin and tree-node names.
+  // Exercise RC identity with hierarchical pin names longer than the formatter's 256-byte buffer.
   for (const size_t length : {size_t{255}, size_t{256}, size_t{512}, size_t{4096}}) {
     SCOPED_TRACE(length);
     hhds::GraphLibrary source, placed;
@@ -76,16 +75,35 @@ TEST(Placement, TimingSeedHashesLongPhysicalPinNames) {
     EXPECT_TRUE(result.pin_locations.contains(name + ":Y"));
     ASSERT_EQ(result.floorplan.components.size(), 1U);
     EXPECT_EQ(result.floorplan.components.front().name, name);
-    // Compare the new numerical path + timing binding with the existing
-    // named-tree adapter. This pins labels, pin order and every R/C value.
+    // Each net has one cell and one terminal. Check the pi sections with a physical length
+    // derived independently from the LEF. A supplied position must switch both nets to real pin geometry.
+    const auto tech = physical::read_lef(options.lefs);
+    const auto& inv = tech.macros.at("sky130_fd_sc_hd__inv_1");
+    const auto wire = technology_wire_rc(tech, "", "");
+    const auto um = (2. / 3) * std::sqrt(2 * inv.width * inv.height / options.utilization);
     for (const auto& rc : result.parasitics->nets) {
+      EXPECT_NEAR(rc.wire_length_um, um, 1e-8);
+      ASSERT_EQ(rc.edges.size(), 1u);
+      EXPECT_NEAR(rc.edges.front().resistance_ohm, um * (wire.horizontal_r + wire.vertical_r) / 2, 1e-8);
+      ASSERT_EQ(rc.nodes.size(), 2u);
+      for (const auto& n : rc.nodes) {
+        EXPECT_NEAR(n.capacitance_ff, um * (wire.horizontal_c + wire.vertical_c) / 4, 1e-8);
+        EXPECT_TRUE(result.pin_locations.contains(n.pin));
+      }
+    }
+    auto pose = result.floorplan.components.front().place;
+    pose.status = physical::Status::FIXED;
+    node.attr(attrs::place).set(pose);
+    hhds::GraphLibrary retained;
+    const auto fixed = place(*graph, retained, options);
+    for (const auto& rc : fixed.parasitics->nets) {
       std::vector<std::pair<std::string, std::pair<double, double>>> pins;
-      for (const auto& rc_node : rc.nodes) {
-        if (!rc_node.pin.empty()) {
-          pins.emplace_back(rc_node.pin.str(), result.pin_locations.at(rc_node.pin));
+      for (const auto& n : rc.nodes) {
+        if (!n.pin.empty()) {
+          pins.emplace_back(n.pin.str(), fixed.pin_locations.at(n.pin));
         }
       }
-      EXPECT_EQ(rc, steiner_rc(rc.driver.str(), pins, Wire_rc{0, 0, 0, 0, "ideal"}, result.floorplan.dbu));
+      EXPECT_EQ(rc, steiner_rc(rc.driver.str(), pins, wire, fixed.floorplan.dbu));
     }
   }
 }

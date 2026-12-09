@@ -218,10 +218,36 @@ class RouteTest(unittest.TestCase):
                 for name, lo, hi in (("long", 90, 630), ("a", 144, 198), ("b", 360, 414))]
         stats = self.run_router(self.frame(nets=nets), "--verify")
         self.assertEqual(stats["verify_short"], 2)
+        # Existing metal still gets checked below and above a range applied to new signal wires.
+        for layer in ("M2", "M6"):
+            old_metal = [net.replace("M2", layer) for net in nets]
+            if layer == "M6":
+                old_metal = [net.replace("54 0", "22 0") for net in old_metal]
+            constrained = self.run_router(self.frame(nets=old_metal), "--layers", "M3:M4", "--verify")
+            self.assertEqual(constrained["verify_short"], 2)
 
     def test_missing_tracks(self):
         msg = self.run_router(self.frame(tracks=[t for t in TRACKS if " M3 " not in t]), success=False)
         self.assertIn("M3", msg)
+
+    def test_named_signal_range_above_pin_access(self):
+        names = dict(zip((f"M{i}" for i in range(1, 8)), ("contact", "escape", "vertical", "horizontal", "through", "bus", "top")))
+        def rename(text):
+            return re.sub(r"\bM[1-7]\b", lambda m: names[m[0]], text)
+        extra = "LAYER buried TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.036 ; WIDTH 0.018 ; END buried\n"
+        (self.root / "tech.lef").write_text(rename(TECH).replace("LAYER contact\n", extra + "LAYER contact\n", 1))
+        (self.root / "cells.lef").write_text(rename(CELLS))
+        frame = rename(self.two_cells())
+        stats = self.run_router(frame, "--layers", "vertical:horizontal", "--verify")
+        self.assertEqual(stats["nets_routed"], 1)
+        self.assertFalse({k: v for k, v in stats.items() if k.startswith("verify_") and v})
+        out = (self.root / "out.def").read_text().split("NETS 1 ;")[-1]
+        self.assertIn("horizontal (", out)
+        self.assertIn("VIA12", out)
+        self.assertNotRegex(out, r"(?:ROUTED|NEW) (?:buried|through|bus|top) ")
+        # Escape metal can enclose a via pair at either pin. It cannot bridge the 216 DBU between cells.
+        for lo, hi in re.findall(r"escape \( (\d+) \d+ 0 \) \( (\d+) \* 0 \)", out):
+            self.assertLessEqual(abs(int(hi) - int(lo)), 40, out)
 
     def test_whitespace_and_comments_preserve_routes(self):
         pins = [f"- p{i} + NET sig + DIRECTION INOUT + LAYER M2 ( -20 -9 ) ( 20 9 ) "
@@ -467,7 +493,10 @@ END STRAP
         cells = ["- a BUF + FIXED ( 108 270 ) N ;", "- b BUF + FIXED ( 324 270 ) N ;"]
         (self.root / "in.def").write_text(self.frame(cells, ["- n ( a Z ) ( b A ) ;", "- m ( b Z ) ( a A ) ;"]))
         for _ in range(2):  # the same count and the same DEF every time
-            run = subprocess.run([ROUTER, "--route-worker", "--agent", "--work-limit", "1", "--verify",
+            # These reciprocal nets share the same two pin-access columns. Price through traffic there
+            # so the first connection leaves a landing for the deferred one on retry.
+            run = subprocess.run([ROUTER, "--route-worker", "--agent", "--work-limit", "1", "--pin-cost", "5",
+                                  "--pin-tile", "1", "--verify",
                                   "in.def", "out.def", "tech.lef", "cells.lef"],
                                  cwd=self.root, input="retry 300000 1 1 2\nretry 300000 1 1 work=0\nfinish\n",
                                  capture_output=True, text=True, check=True, timeout=10)
@@ -558,6 +587,10 @@ END STRAP
         self.assertTrue((published / "finish/routed.def").is_file())
         new = invoke("route", "chunk", "def:placed", "--set", "grid=1x1", "--workdir", "chunk")
         self.assertEqual(new["qor"]["reused_workers"], 0)
+        bounded = invoke("route", "chunk", "def:placed", "--set", "grid=1x1", "--set", "route.layers=M2:M4", "--workdir", "chunk")
+        self.assertEqual(bounded["qor"]["reused_workers"], 0)
+        self.assertEqual(bounded["qor"]["violations"], {})
+        self.assertEqual(json.loads((self.root / "chunk/route/inputs.json").read_text())["layers"], "M2:M4")
 
 
     def test_parallel_chunks_and_feedback(self):
@@ -710,7 +743,7 @@ END STRAP
         self.assertEqual((plain["nets_routed"], dense["nets_routed"], dense["pin_dense_tiles"]), (1, 1, 1))
         self.assertNotIn("pin_dense_tiles", plain)
         self.assertLess(dense["wl_M3"], plain["wl_M3"])
-        self.assertGreater(dense["wl_M4"] + dense.get("wl_M5", 0), plain["wl_M4"] + plain.get("wl_M5", 0))
+        self.assertGreater(dense["wl_M4"] + dense.get("wl_M5", 0), plain.get("wl_M4", 0) + plain.get("wl_M5", 0))
         self.assertLess(dense["wl_M2"], plain["wl_M2"])
         self.assertIn("pin-tile", self.run_router(self.two_cells(), "--pin-tile", "0", success=False))
         self.assertIn("costs", self.run_router(self.two_cells(), "--pin-cost", "-1", success=False))

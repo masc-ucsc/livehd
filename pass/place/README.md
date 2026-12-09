@@ -695,7 +695,7 @@ one *virtual node* instead of keeping wide trees whole
   a macro or in a full channel; the macro row strip keeps channel headroom.
 - **Disable** with `synth.place.virtual_buffers=false` (wide trees stay whole,
   the `buffer_cleanup.max_fanout` cap) or `synth.place.buffer_cleanup=false`.
-The synthesis host releases that cleanup graph once the zero-wire timing seed
+The synthesis host releases that cleanup graph once the pre-placement timing seed
 owns its flattened copy. The seed keeps RC in memory without serializing a second
 copy into graph attributes; completed placements still persist their RC for
 standalone timing and reload. The synthesis host retires seed and cleanup
@@ -757,10 +757,9 @@ merging, a delay budget of 0.4 of the SDC clock period when available, ABC fanou
 these defaults.
 
 `lhd synth --set synth.place=true` runs CPU DREAMPlace between mapping and STA.
-The default remains false. `synth.lef` is a comma-separated tech LEF and cell/macro
-LEFs; its sky130HD fallback is next to the Liberty directory in
-`LHD_TECH_DIR`. Locate installed PDKs with `ciel ls --pdk sky130A` and
-`ciel path --pdk sky130A VERSION`.
+Placement defaults to false. When enabled, it requires `synth.lef` in the command
+line or config file. List the technology LEF first, followed by the cell and
+macro LEFs, separated by commas.
 
 `place.cpp` flattens into a separate library without editing the input, resolves
 mapped physical pins, generates/imports a floorplan, runs GP, assigns IO slots,
@@ -1446,7 +1445,7 @@ The final placement compiles the set to the native placer's cohesion groups: a l
 mode. The default `none` preserves the existing flow. The host reads hierarchy
 before flattening, passes physical macros and LEF symmetry to DREAMPlace, then
 fixes the selected legal macro frame for standard-cell placement, cache reuse,
-ECO and timing repair. The zero-wire post-synthesis timing snapshot skips H2D.
+ECO and timing repair. The post-synthesis timing snapshot skips H2D.
 Under `macro=h2d` the controls that belong to the plain flow default off, so the one flag is enough: the movable-macro GP
 controls (`macro.pin_adjust`, `macro.align_weight`, `macro.snap`) and the native repulsion experiment controls
 (`scale_macro_density`, `exact_macro_density`, `adaptive_density`, `routability`, `macro_overlap`, `macro_jitter`,
@@ -1548,9 +1547,9 @@ Full placement uses slack-weighted placement by default
 (`synth.place.timing_driven=true`). Set it to `false` for geometric/debug
 experiments, including runs with `synth.timing=false`. Synthesis-only and
 GP-only commands do not enter this refinement loop by default. Full timing-driven
-placement requires OpenTimer and constrained data nets (normally from
-`synth.sdc`). OpenTimer
-first ranks the mapped netlist with zero wire RC to seed the initial net weights.
+placement requires constrained data nets (normally from `synth.sdc`). The first timing evaluation seeds the net weights.
+A net with unplaced cells uses endpoint footprints, fanout and target utilization to estimate wire length.
+Once all endpoints have positions, timing uses the pin-based Steiner tree.
 The seed prepares native memories and tie cells without running placement or
 publishing a placement cache or DEF. Every timed data net gets a rank-based weight (worst 2, median 1, best 0.5)
 with 0.5 smoothing; clock and reset networks are excluded.
@@ -1968,9 +1967,13 @@ any other map against them. The learned third estimator was removed.
 With placement the legroute plan runs by default: after global placement converges, plan rounds route the
 placement on a tile grid, widen the cells of congested nets and resume GP; the best measured round goes to the
 regular terminal legalizer, and leftover overflow is reported (`legroute_plan_selection.json`, `qor.json`), never
-fatal on a fixed die/core. The grid takes its routing layers from the technology profile, else from the LEF stack
-above the second routing layer; a two-layer stack routes on both layers (one horizontal, one vertical, pins landing
-on them). Fewer than two routing layers, or no horizontal/vertical pair, is an error. On a generated core the
+fatal on a fixed die/core. The grid starts at the lowest LEF routing metal with a standard-cell signal pin, or the lowest
+routing metal when no such geometry is available. It follows the detailed router's eligible single-cut vias.
+The first reachable metal is the escape layer. `synth.place.legroute.route_escape` controls whether its tracks
+contribute through-wire capacity. `synth.route.layers=LOW:HIGH` bounds that capacity and detailed signal wires.
+With two routing metals, the estimate uses both, including when a pitch-only LEF supplies no vias.
+Capacity requires a horizontal and a vertical metal. With DEF TRACKS the grid uses supported patterns in each
+layer's preferred direction. Before TRACKS exist, it estimates their density from LEF pitch and offset. On a generated core the
 plan's leftover overflow may grow the core at most `synth.place.legroute.area_restarts` times, counted across the
 driver's restarts. Under an interactive GUI session the main GP stays in the native GP owner (snapshot, fork and
 optimizer continuation), the plan rounds start their retained optimizer from its converged positions, and
@@ -1978,9 +1981,7 @@ edit-mode moves are replayed on the final placement. `synth.place.legroute=false
 
 Each plan round's global route seeds nets with FastRoute-style L/Z patterns on the remaining edge capacity
 (`synth.place.legroute.global_pattern`, on by default) and falls back to the negotiated maze only where a pattern
-does not fit. On HighTide asap7 this routes the long multi-pin nets the bounded maze gave up on (litepci 85 and
-coralnpu 160 unresolved nets -> 0), measures less overflow on the same placement (sha3 1374 -> 330 tracks, minimax
-369 -> 0) and halves the probe time. A round whose residual has no cell to widen (only unresolved nets, or overflow
+does not fit. A round whose residual has no cell to widen (only unresolved nets, or overflow
 on timing-protected cells only) keeps the measured placement instead of spending a GP slice without a routing
 objective.
 

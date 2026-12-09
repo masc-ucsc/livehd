@@ -125,11 +125,7 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "region cache compares the prepared region bodies, so either setting reuses only its own rows",
                        "true");
   m.add_label_optional("out", "output graph_library directory (the --emit-dir lg: slot)", "");
-  m.add_label_optional("library",
-                       "INTERNAL kernel-plumbed Liberty .lib for read_lib: the lhd CLI resolves it from `--set synth.liberty` "
-                       "(empty => $LHD_TECH_DIR/sky130_fd_sc_hd__tt_025C_1v80.lib), so pass.abc, pass.opentimer and `lhd "
-                       "synth` all read ONE Liberty. There is no `pass.abc.library` --set",
-                       "");
+  m.add_label_optional("library", "INTERNAL Liberty from synth.liberty, required for technology mapping", "");
   m.add_label_optional("flow",
                        "ABC command string, run verbatim (empty => ABC9 flow2/K6 restructuring plus Liberty mapping when delay is set; "
                        "otherwise area_flow's baseline). Built-ins preserve registers, without sequential correlation or retiming. "
@@ -371,20 +367,6 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
 }
 
 namespace {
-
-// Default Liberty path for a direct EPRP call that passes no `library` label
-// (the lhd CLI always resolves `synth.liberty` and plumbs it in).
-std::string default_library() {
-  const char* tech = std::getenv("LHD_TECH_DIR");
-  if (tech == nullptr || tech[0] == '\0') {
-    return {};
-  }
-  std::string dir{tech};
-  if (dir.back() != '/') {
-    dir.push_back('/');
-  }
-  return dir + "sky130_fd_sc_hd__tt_025C_1v80.lib";
-}
 
 bool truthy(std::string_view v) { return v != "false" && v != "0" && v != ""; }
 
@@ -861,7 +843,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
 
   auto top = std::string{var.get("top", "")};
   auto out = std::string{var.get("out", "")};
-  auto library = std::string{var.get("library", "")};
+  const auto library = std::string{var.get("library", "")};
   auto flow = std::string{var.get("flow", "")};
   auto large_flow = std::string{var.get("large_flow", "")};
   auto large_ge_s = std::string{var.get("large_ge", "200000")};
@@ -1168,12 +1150,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // reports TIMEOUT-memory against the process memory backstop.
 
   if (library.empty()) {
-    library = default_library();
-  }
-  if (library.empty()) {
-    livehd::diag::err("pass.abc", "no-library", "unsupported")
-        .msg("pass.abc needs a Liberty file: set --set synth.liberty=<file.lib> (or export LHD_TECH_DIR)")
-        .fatal();
+    livehd::diag::err("pass.abc", "no-library", "unsupported").msg("technology mapping requires the library label (CLI: --set synth.liberty=cells.lib)").fatal();
     return;
   }
   opts.library = library;

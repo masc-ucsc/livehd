@@ -115,6 +115,12 @@ void add_setting(std::vector<std::string>& args, std::string_view name, const st
     }
     return;
   }
+  if (it->type == Route_value::layer_range) {
+    const auto split = value.find(':');
+    if (split == std::string::npos || split == 0 || split + 1 == value.size() || value.find(':', split + 1) != std::string::npos) {
+      invalid();
+    }
+  }
   int64_t integer = 0;
   double real = 0;
   if (it->type == Route_value::integer && !number(value, integer)) {
@@ -322,7 +328,7 @@ void route_command(Options& opts, Result& res) {
       previous = in.path;
     } else if ((mode == Route_mode::chunk && (in.kind == "plan" || in.kind == "reuse"))
                || (mode == Route_mode::repair && (in.kind == "targets" || in.kind == "protect-failures" || in.kind == "timing-eco"))
-               || (mode == Route_mode::flat && (in.kind == "only" || in.kind == "clock-nets" || in.kind == "reserve-cells"))
+               || (mode == Route_mode::flat && (in.kind == "only" || in.kind == "clock-nets" || in.kind == "reserve-cells" || in.kind == "wire-rc" || in.kind == "liberty"))
                || ((mode == Route_mode::chunk || mode == Route_mode::flat) && in.kind == "timing")) {
       if (in.kind == "reuse" && !opts.incremental) {
         usage("reuse: is incompatible with lhd.incremental=false");

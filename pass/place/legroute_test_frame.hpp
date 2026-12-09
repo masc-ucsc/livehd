@@ -42,6 +42,18 @@ struct Legroute_test_frame {
     layer("M4", true, .05);
     layer("M5", false, .1);
     layer("M6", true, .1);
+    for (size_t i = 1; i < tech.routing_layers.size(); ++i) {
+      const auto cut = "cut" + std::to_string(i);
+      tech.cut_layers[cut].spacing = {.02};
+      auto& via = tech.vias["via" + std::to_string(i)];
+      via.is_default = true;
+      const ph::Rect pad{-.01, -.01, .01, .01};
+      via.shapes = {
+          {tech.routing_layers[i - 1],                        pad},
+          {                       cut, {-.005, -.005, .005, .005}},
+          {    tech.routing_layers[i],                        pad}
+      };
+    }
     const auto master = [&](const std::string& name, double w, std::vector<std::pair<std::string, double>> pins, bool flop) {
       auto& m = tech.macros[name];
       m.width = w;

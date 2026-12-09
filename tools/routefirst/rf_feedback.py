@@ -290,6 +290,8 @@ def main():
     if args.pass_work <= 0 or not (math.isfinite(args.watchdog_s) and args.watchdog_s >= 0):
         p.error("--pass-work must be positive and --watchdog-s nonnegative")
     args.worker = worker_command(args)
+    if args.layers:
+        args.worker.extend(["--layers", args.layers])
     if args.timing_eco:
         if (
             args.targets

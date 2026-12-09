@@ -57,7 +57,7 @@ bool is_known_kind(std::string_view kind, bool output) {
 }
 
 bool is_route_input(std::string_view kind) {
-  for (auto name : {"def", "lef", "plan", "route", "reuse", "timing", "timing-eco", "targets", "protect-failures", "only", "clock-nets", "reserve-cells"}) {
+  for (auto name : {"def", "lef", "liberty", "wire-rc", "plan", "route", "reuse", "timing", "timing-eco", "targets", "protect-failures", "only", "clock-nets", "reserve-cells"}) {
     if (kind == name) {
       return true;
     }

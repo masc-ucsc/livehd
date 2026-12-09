@@ -57,9 +57,7 @@ TEST(LegroutePlan, PreservesAreaForADeferredMultilevelTreeAtTheFinalVerdict) {
   EXPECT_EQ(hints.buffers.begin()->second.sinks.size(), 3u);
 }
 
-// When the allowance leaves a net without a tree, the retry serves the trees largest first, not only the largest
-// that starved: the nets served before them are small, and one unbuffered net of hundreds of sinks costs several
-// clock periods (gt2n NVDLA partition_a, 2026-12-08: 19 such nets, 515 sinks left with 13 ns).
+// Small trees can exhaust the budget before a high-fanout net gets a buffer. The retry reorders all trees by size.
 TEST(LegroutePlan, TheLargestStarvedTreesAreFundedBeforeTheSmallOnes) {
   Fixture f;
   f.tech.macros["buf"] = f.tech.macros.at("inv");
@@ -262,7 +260,7 @@ TEST(LegroutePlan, LocalRepairClearsPinFullGcellsWithMovableCellsOnly) {
 }
 
 TEST(LegroutePlan, LocalRepairUsesGcellsWithAFewSitesTakenByFixedCells) {
-  // every gcell (8 sites x 2 rows) holds a fixed two-site cell, as Sky130 tap cells do: no gcell is wholly free, and
+  // Every gcell (8 sites x 2 rows) holds a fixed two-site cell. No gcell is wholly free, and
   // the repair still finds destinations, placing each cell at the centre of the gcell
   Fixture f(64, 8);
   for (int c = 0; c < 8; ++c) {
@@ -694,10 +692,8 @@ TEST(LegroutePlan, RejectsInvalidOptionsAndUnsupportedFrames) {
   EXPECT_THROW(validate_legroute_options(options), std::invalid_argument);
   options = {};
   // a stack with one direction above the escape layer cannot be routed
-  ph::Tech_profile profile;
-  profile.route.access = {"M1", "M4", "V3"};
-  profile.route.signal_layers = {"M4", "M5"};
-  EXPECT_THROW(legroute_plan(f.tech, f.fp, f.timing, options, {}, &profile), std::invalid_argument);
+  f.tech.vias.erase("via3");
+  EXPECT_THROW(legroute_plan(f.tech, f.fp, f.timing, options), std::invalid_argument);
   auto no_rows = f.fp;
   no_rows.rows.clear();
   EXPECT_THROW(legroute_plan(f.tech, no_rows, f.timing, options), std::invalid_argument);
@@ -734,8 +730,7 @@ TEST(LegroutePlan, LocalSoftKeepsGcellTermsOutOfTheResidual) {
 
 namespace livehd::placement {
 TEST(LegroutePlan, RealShareAndProfileShareFollowTheOrfsLayerAdjustment) {
-  // p5g: OpenROAD derates every layer by the platform's fastroute.tcl adjustment (asap7 0.25, sky130hd 0.2); the real
-  // check admits the rest, and share_from_profile routes with it instead of the asap7 fallback of capacity_share=auto
+  // The capacity check and share_from_profile both use the share left by the platform's routing layer adjustment.
   const auto& asap7 = physical::tech_profile("asap7");
   const auto& sky = physical::tech_profile("sky130hd");
   Legroute_options o;
@@ -762,8 +757,7 @@ TEST(LegroutePlan, RealShareAndProfileShareFollowTheOrfsLayerAdjustment) {
 }
 
 TEST(LegroutePlan, PartialPowerTracksFromTheProfileOnSky130Only) {
-  // place.legroute.pg_partial_tracks=auto: the technology profile decides; asap7 keeps the whole-track
-  // count (byte-identical), an explicit true always wins
+  // An explicit setting overrides the technology profile's partial-track policy.
   const auto& asap7 = physical::tech_profile("asap7");
   const auto& sky = physical::tech_profile("sky130hd");
   Legroute_options o;

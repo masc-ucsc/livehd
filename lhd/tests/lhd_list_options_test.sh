@@ -333,13 +333,7 @@ echo "$simhelp" | grep -q '^  sim.checkpoint=true ' || fail "sim --help: a regis
 "$LHD" sim "$PRP" --set sim.bogus=1 --workdir "$W/w11" -q >"$W/r11.json" 2>/dev/null && fail "--set sim.bogus must fail"
 grep -q "unknown sim flag 'sim.bogus'" "$W/r11.json" || fail "unknown sim-flag message missing: $(cat "$W/r11.json")"
 
-# 11b. ONE Liberty knob for the whole CLI: `synth.liberty`. Regression: pass.abc
-# had its own `library` spelling, so `lhd pass abc --set synth.liberty=asap7.lib`
-# named a real option that pass.abc never read -- it tech-mapped against the
-# DEFAULT sky130 library and still reported success. pass.abc now resolves
-# synth.liberty, and the duplicate spellings are refused with directed hints.
-# the only Liberty-FILE option left is synth.liberty (pass.liberty.* are the
-# gensim pass's own out/verbose flags, not a Liberty path)
+# 11b. Only synth.liberty selects the cell library. Retired spellings direct callers to it.
 "$LHD" list options --diag-fmt pretty | grep -qE '^pass\.abc\.library=' && fail "pass.abc.library must be gone (synth.liberty is the one spelling)"
 "$LHD" list options --diag-fmt pretty | grep -qE '^compile\.yosys\.liberty=' && fail "compile.yosys.liberty must be gone (it was dead code)"
 "$LHD" list options --diag-fmt pretty | grep -qE '^synth\.liberty=' || fail "synth.liberty must be listed"

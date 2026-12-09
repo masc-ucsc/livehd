@@ -134,7 +134,7 @@ per-step logs land under `--workdir`. Examples:
 lhd compile foo.v --top foo --emit verilog:out.v
 lhd compile foo.prp --emit-dir lg:foo_lgs/ --emit-dir lnast-dump:dumps/
 lhd lec --impl verilog:out.v --ref verilog:foo.v --top foo
-lhd synth foo.prp --top foo --workdir W --stats   # compile -> color synth -> abc -> opentimer, one shot
+lhd synth foo.prp --top foo --set synth.liberty=cells.lib --workdir W --stats   # compile -> color synth -> abc -> opentimer, one shot
 ```
 Graph compilation always runs constant propagation followed by bitwidth
 inference. There is no optimization-level or `--recipe` selection. Comb

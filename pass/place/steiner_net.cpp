@@ -41,8 +41,6 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
     *coordinates = positions;
   }
   if (wire.horizontal_r == 0 && wire.vertical_r == 0 && wire.horizontal_c == 0 && wire.vertical_c == 0) {
-    // Post-synthesis timing has no physical wire model. Its seed positions must
-    // not affect criticality through arbitrary junctions or epsilon resistors.
     // One ideal junction gives every pin the same load and zero wire delay.
     const auto hub = static_cast<unsigned>(rc.node_cap_ff.size());
     rc.node_cap_ff.push_back(0);

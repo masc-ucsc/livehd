@@ -19,6 +19,7 @@
 #include "hhds/graph.hpp"
 #include "inou/lefdef/tech_profile.hpp"
 #include "legroute.hpp"
+#include "pass/route/route_tech.hpp"
 #include "place.hpp"
 #include "placement_technology.hpp"
 #include "rapidjson/document.h"
@@ -182,7 +183,7 @@ ph::Floorplan area_fit_fence(const ph::Floorplan& fp, const ph::Rect& region) {
 namespace {
 // RUDY (Spindler & Johannes): each net spreads its bounding-box wirelength uniformly over the box, H and V demand
 // apart, against the track capacity of the routing layers of each direction. Pins at the cell centers.
-Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp) {
+Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp, std::string_view route_layers) {
   Area_fit_route out;
   out.oracle = "rudy";
   const auto core = area_fit_core(tech, fp);
@@ -190,9 +191,10 @@ Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp) {
                         std::max(core.rect.yh, fp.die.yh)};
   const int bins_x = 128, bins_y = 128;
   const double bw = (bounds.xh - bounds.xl) / bins_x, bh = (bounds.yh - bounds.yl) / bins_y;
-  // tracks per DBU in each direction, summed over the routing layers (the first layer stays for pin access)
+  // Without explicit bounds this pitch-based estimator reserves the first layer for pin access.
   double tracks_h = 0, tracks_v = 0;
-  for (size_t l = 1; l < tech.routing_layers.size(); ++l) {
+  const auto [first, last] = routing::signal_layer_range(tech.routing_layers, route_layers);
+  for (size_t l = route_layers.empty() ? 1 : first; l < last; ++l) {
     const auto& layer = tech.layers.at(tech.routing_layers[l]);
     if (layer.direction == "HORIZONTAL" && layer.pitch_y > 0) {
       tracks_h += 1 / (layer.pitch_y * double(fp.dbu));
@@ -272,7 +274,7 @@ Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp) {
 }
 }  // namespace
 
-Area_fit_route area_fit_route(const ph::Technology& tech, ph::Floorplan fp, const Area_fit_options& options) {
+Area_fit_route area_fit_route(const ph::Technology& tech, ph::Floorplan fp, const Area_fit_options& options, std::string_view route_layers) {
   const auto start = std::chrono::steady_clock::now();
   std::string error;
   if (options.oracle == "legroute") {
@@ -280,6 +282,7 @@ Area_fit_route area_fit_route(const ph::Technology& tech, ph::Floorplan fp, cons
       // The oracle keeps the capacity model its thresholds were tuned with: half of each edge's tracks and one
       // reserved track per layer and tile. Only the comparison against the full core's route uses the numbers.
       Legroute_options lopt;
+      lopt.route_layers = route_layers;
       lopt.capacity_share = .5;
       lopt.reserved_tracks = 1;
       lopt.global_pattern = options.pattern;
@@ -298,7 +301,7 @@ Area_fit_route area_fit_route(const ph::Technology& tech, ph::Floorplan fp, cons
       std::fprintf(stderr, "place.area: legroute oracle failed (%s); RUDY estimate instead\n", e.what());
     }
   }
-  auto out = rudy_route(tech, fp);
+  auto out = rudy_route(tech, fp, route_layers);
   out.error = error;
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   return out;
@@ -416,7 +419,7 @@ Result place_area_fit(hhds::Graph& source, hhds::GraphLibrary& library, const Op
   const auto measure = [&](Probe& p, Result& r) {
     auto placed = r.floorplan;
     placed.rows = frame.rows;  // the wires may use the tracks of the whole core
-    p.route = area_fit_route(tech, std::move(placed), af);
+    p.route = area_fit_route(tech, std::move(placed), af, options.legroute_options.route_layers);
     p.hpwl_um = qor_hpwl(r.qor);
   };
   const auto set_region = [&](Probe& p) {

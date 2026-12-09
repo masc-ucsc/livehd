@@ -796,11 +796,6 @@ struct Synth_set_option {
   std::string_view help;
 };
 
-// The Liberty file `synth.liberty` resolves to under $LHD_TECH_DIR when the
-// knob is empty. ONE default, reached through resolve_liberty by every Liberty
-// reader (`lhd synth`, `lhd pass abc`, `lhd pass opentimer`).
-inline constexpr std::string_view kSynthDefaultLiberty = "sky130_fd_sc_hd__tt_025C_1v80.lib";
-
 // The technology mappers (abc_cleanup.md section 6): `synth.mapper=<name>` in
 // `lhd synth`, `lhd pass <name>` standalone. Every mapper-specific decision of
 // the kernel reads this table.
@@ -867,10 +862,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.explore.timeout.region", "auto", Synth_set_option::Kind::file, "wall deadline for region workers in seconds; auto = explore.timeout"},
     {"place.explore.timeout", "600", Synth_set_option::Kind::integer, "maximum elapsed seconds for a replay exploration"},
     {"place", "false", Synth_set_option::Kind::boolean, "place mapped cells with native DREAMPlace before final STA"},
-    {"lef",
-     "",
-     Synth_set_option::Kind::file,
-     "comma-separated tech LEF then cell/macro LEFs; empty uses sky130HD beside $LHD_TECH_DIR"},
+    {"lef", "", Synth_set_option::Kind::file, "comma-separated LEF files, technology first, then cells and macros (required for placement)"},
     {"place.mode",
      "full",
      Synth_set_option::Kind::file,
@@ -1277,8 +1269,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "routing layers whose RC, averaged by direction, is the native clock wire RC: auto (the two highest layers the wire_rc file characterizes), a range like M6-M7, a list like M4,M6, or empty for the platform's set_wire_rc -clock"},
     {"place.pcrs.max_slew_ps", "400", Synth_set_option::Kind::file,
      "largest estimated transition a planned native clock stage may deliver, in ps (0 keeps the library max_transition as the "
-     "only bound: 1.5 ns on Sky130HD, where NVDLA partition_a's median clock slew was 1 ns; 400 brought post-route WNS from "
-     "-4.08 to -2.78 ns; ASAP7's library bound is lower and governs)"},
+     "only bound)"},
     {"place.pcrs.source_upsize", "true", Synth_set_option::Kind::boolean,
      "a plain buffer at the root of a gated clock subtree of 64 or more sinks takes the library's strongest buffer with the "
      "same pins (Sky130HD NVDLA partition_a: two clkbuf_1 from IO resynthesis drove 4,353 and 4,097 sinks; post-route WNS "
@@ -1963,8 +1954,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.legroute.route_escape",
      "true",
      Synth_set_option::Kind::boolean,
-     "with legroute: route on the pin-escape layer as well (ASAP7 M2, FastRoute's MIN_ROUTING_LAYER), its tracks less "
-     "the power rails counting toward capacity; false keeps it out of the plan's routing stack"},
+     "include the first via-connected metal above the standard-cell pins in global routing capacity; two-metal stacks use both layers"},
     {"place.legroute.local_soft",
      "keep_hard_pins",
      Synth_set_option::Kind::file,
@@ -2036,7 +2026,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::integer,
      "with legroute: the search window (0, 1, 2) a net ripped up in a negotiation round starts from; 0 = the first "
      "(margin plus an eighth of the span), 1 = 4x margin plus a quarter, so a detour around a macro can beat an "
-     "overflowing straight path (Sky130 liteeth, OpenROAD's placement: 1,079 overflow tracks with 0, none with 1). A net "
+     "overflowing straight path. A net "
      "that comes back over an edge starts its next search one window larger once the rounds stop cutting overflow"},
     {"place.legroute.capacity_model",
      "legacy",
@@ -2426,13 +2416,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "200",
      Synth_set_option::Kind::integer,
      "minimum final GP iterations before timing checkpoints or adaptive timing trials; final reports remain enabled"},
-    {"wire_rc",
-     "auto",
-     Synth_set_option::Kind::file,
-     "the wire RC of synthesis timing and placement (OpenROAD's set_wire_rc / set_layer_rc): auto = the tech LEF's average "
-     "routing-layer R and C (no tech LEF: no wire), `R,C` in ohm/um,fF/um (`0` = no wire), or a technology RC file "
-     "with literal set_wire_rc / set_layer_rc data (e.g. ORFS setRC.tcl). Before placement every net gets that RC times "
-     "a fanout-length estimate (the Liberty default_wire_load table, else sky130hd's scaled by the placement-row height)"},
+    {"tech_node_nm", "auto", Synth_set_option::Kind::file,
+     "process node in nm for unplaced estimates without physical data. auto reads Liberty technology_node_nm, process_node_nm, or a node labeled nm in the library name"},
+    {"wire_rc", "auto", Synth_set_option::Kind::file,
+     "wire resistance and capacitance per micron: auto uses technology LEF, then the Liberty wire-load model or a nominal local metal estimate when the node is known. "
+     "Supply R,C in ohm/um,fF/um, 0 for ideal wires, or a set_layer_rc/set_wire_rc file. Unplaced lengths use cell footprints and utilization, "
+     "the Liberty fanout curve, or node-scaled inverter footprints in that order"},
     {"timing.targets", "false", Synth_set_option::Kind::boolean, "enable the shared native setup criticality selector"},
     {"timing.window_percent", "10", Synth_set_option::Kind::file,
      "setup target window as a percent of the larger of requested and achieved period per timing relation [0,100]"},
@@ -2443,8 +2432,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "fast|opentimer|compare: the timing engine of `lhd synth` -- the synthesis timing report (timing.json) and the placement "
      "ranking. fast = the native engine (pass/timing: SDC, placed RC, or the synthesis wire estimate before placement: the "
-     "tech LEF's average wire RC per um times a fanout-length predictor, the Liberty default_wire_load table or, without "
-     "one, that table scaled by the placement-row height). opentimer = OpenTimer, for debugging and validation; compare "
+     "per-length RC and net lengths from synth.wire_rc). opentimer = OpenTimer, for debugging and validation; compare "
      "runs both for the placement ranking and logs the agreement"},
     {"place.timing_profile",
      "false",
@@ -2521,10 +2509,22 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.macro.explore", "auto", Synth_set_option::Kind::file,
      "macro plan tries the generator arrangements beside its own and keeps the best timed one: auto (two or more hard macros, constrained timing), true, false"},
     {"place.macro.explore.candidates", "color-quadratic,hierarchy-spread", Synth_set_option::Kind::file, "generators the macro plan explores (comma list)"},
-    {"place.macro.explore.cell_iterations", "300", Synth_set_option::Kind::integer, "GP iterations spreading the cells around a generator's fixed macros"},
-    {"place.macro.explore.eval_iterations", "200", Synth_set_option::Kind::file,
-     "final-cell GP iterations of each candidate's timing score; a comma list scores after each (0: the final pass's count), the last selects"},
-    {"place.macro.explore.margin_ps", "0", Synth_set_option::Kind::file, "setup WNS a generator's score must gain over free's to replace it"},
+    {"place.macro.explore.cell_iterations", "0", Synth_set_option::Kind::integer,
+     "macro-stage GP iterations of a generator's candidate (cells around its fixed macros); 0: the macro stage's own budget"},
+    {"place.macro.untangle", "0", Synth_set_option::Kind::integer,
+     "macro stage: rounds of bus-ordered virtual pins on a regular grid of square tiles, shifted half a tile every other round, "
+     "the cells settling against them (macros keep their poses); 0: off"},
+    {"place.macro.start_swap", "", Synth_set_option::Kind::file,
+     "diagnostic: A,B macro instances trade centers at the start of the macro stage (both stay movable)"},
+    {"place.macro.start_def", "false", Synth_set_option::Kind::boolean,
+     "diagnostic: write macro/start.def, the macro stage's starting pose (seeded macros, cells after the quadratic seed)"},
+    {"place.macro.untangle.tile_rows", "256", Synth_set_option::Kind::integer, "untangle tile side in placement rows"},
+    {"place.macro.untangle.iterations", "50", Synth_set_option::Kind::integer, "GP iterations of each untangle round with frozen pins"},
+    {"place.macro.explore.metric", "hpwl", Synth_set_option::Kind::file, "how candidates compare: hpwl (smaller by margin_pct) or wns (larger by margin_ps)"},
+    {"place.macro.explore.margin_pct", "2", Synth_set_option::Kind::file, "HPWL percent a generator must save over free to replace it (metric=hpwl)"},
+    {"place.macro.explore.eval_iterations", "", Synth_set_option::Kind::file,
+     "empty: compare the macro-stage handoffs; a comma list of final-cell GP lengths scored from each handoff (0: the final pass's count), the last selects"},
+    {"place.macro.explore.margin_ps", "0", Synth_set_option::Kind::file, "setup WNS a generator's score must gain over free's to replace it (metric=wns)"},
     {"place.macro.timing_interval",
      "50",
      Synth_set_option::Kind::integer,
@@ -2632,10 +2632,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"route.timing_coupling",
      "",
      Synth_set_option::Kind::file,
-     "with route.timing: a JSON profile {\"layers\": {\"M3\": {\"ground_ff_um\": g, \"coupling_ff_um\": c}, ...}, \"via_ff\": v}; "
-     "each routed wire's capacitance is then g plus c times the occupied fraction of its two adjacent tracks (0 to 2), plus "
-     "v per via, instead of the platform file's constant layer C (empty: off). ASAP7: the constant C is 0.87 to 1.36 times "
-     "RCX's (dense sha3 to sparse liteeth), the fitted profile within 3% on six designs"},
+     "per-layer capacitance profile with layers[name].ground_ff_um, layers[name].coupling_ff_um per adjacent track, and optional via_ff. "
+     "Clock planning estimates occupied tracks from placed pins and routing capacity. Routed timing measures adjacent parallel overlap."},
     {"route.sat_repair",
      "12",
      Synth_set_option::Kind::file,
@@ -2683,10 +2681,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"route.upper_wide_pads",
      "true",
      Synth_set_option::Kind::boolean,
-     "with route: use the upper layer whose via pad claims the next track below (Sky130 met5; no effect where no layer has "
-     "such a pad). On since 2026-11-30 with the layer costs of the narrow stack (a via cost of 2.5 above met4 was part of it until 2026-12-02: dropped by the seed rule and removed; same-binary "
-     "matrix on five Sky130 designs: sha3 199 -> 181 unrouted, liteeth 51 -> 24, Ternip 4 -> 2, Minimax and NVDLA a equal, "
-     "sha3 115 -> 122 MHz). The global router counts met5 either way"},
+     "Allow an upper routing layer when its via pad needs clearance on the adjacent track below"},
     {"route.recover_expansion_ratio",
      "2",
      Synth_set_option::Kind::file,
@@ -2747,8 +2742,13 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "with route.gcell_bind: in the repair passes a net with gcell hints first searches inside its gcells widened by this "
      "many (guided with route.guide_heur), then in the unbound windows; 0: off"},
+    {"route.layers", "", Synth_set_option::Kind::file, "inclusive LOW:HIGH signal-wire range for global capacity and detailed routing; lower layers remain available for pin access"},
+    {"route.trunk_min_rows", "32", Synth_set_option::Kind::integer,
+     "minimum projected branch span in standard-cell row heights for an ordinary signal to receive an upper-metal discount"},
+    {"route.hi_cost", "1", Synth_set_option::Kind::file,
+     "relative upper-metal wire cost; a price advantage over local metal requires lower wire-plus-via delay, and ordinary signals must span trunk_min_rows"},
     {"route.clock_trunk_discount", "0", Synth_set_option::Kind::file,
-     "fraction off upper-layer wire cost for clock nets with pin-box half-perimeter of at least 100 um on stacks of six or more routed layers (0 to 1)"},
+     "additional fraction off clock wire cost on a higher layer with better wire-plus-via delay (0 to 1); clocks have no row minimum"},
     {"route.port_access_retry", "false", Synth_set_option::Kind::boolean,
      "retry nearby terminals with distinct via approaches before widening the search"},
     {"route.retry_failed_branch", "false", Synth_set_option::Kind::boolean,
@@ -3176,9 +3176,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "<workdir>/liberty): libraries at one operating condition (nom_process/nom_voltage/nom_temperature) are one corner "
      "and keep the first model read of each cell; a cell modelled at several conditions makes each a corner (the "
      "slowest is mapped to and times setup, the fastest times hold); a library of other units is read like a "
-     "synth.macro_liberty file. `-d synth.liberty` prints the corners. Empty = "
-     "$LHD_TECH_DIR/sky130_fd_sc_hd__tt_025C_1v80.lib (install a PDK with `ciel`). It is the ONE spelling -- a "
-     "`pass.abc.library` --set is refused -- so no two readers in a flow can land on different cells"},
+     "synth.macro_liberty file. `-d synth.liberty` prints the corners. Required for technology mapping."},
     {"timing",
      "true",
      Synth_set_option::Kind::boolean,

@@ -87,12 +87,92 @@ Technology asap7_like() {
 }
 }  // namespace
 
+TEST(RouteTech, RowPinAccessUsesReachableMetalAndEachRequiredPort) {
+  auto tech = asap7_like();
+  livehd::physical::Macro master;
+  master.klass = "CORE";
+  master.width = master.height = 1;
+  auto& pin = master.pins["Y"];
+  pin.shapes = {
+      {"M5", {.20, .20, .28, .40}}
+  };
+  livehd::routing::Row_pin_access access(tech);
+  EXPECT_TRUE(access.allows(master, {"Y"}));
+  EXPECT_FALSE(access.allows(master, {"missing"}));
+
+  auto top_only = tech;
+  top_only.macros["upper"] = master;
+  top_only.macros.at("upper").pins.at("Y").shapes.front().layer = "M8";
+  EXPECT_TRUE(livehd::routing::Row_pin_access(top_only).allows(top_only.macros.at("upper"), {"Y"}));
+  EXPECT_EQ(derive_tech_stack(top_only, 1000, [](const auto&, bool) { return true; }, true).layers.back().name, "M8");
+
+  auto disconnected = tech;
+  disconnected.vias.erase("VIA45");
+  EXPECT_FALSE(livehd::routing::Row_pin_access(disconnected).allows(master, {"Y"}));
+
+  master.obstructions = pin.shapes;
+  EXPECT_FALSE(access.allows(master, {"Y"}));
+  pin.shapes.push_back({
+      "M3", {.40, .20, .48, .40}
+  });
+  pin.ports = {
+      {0, ""},
+      {1, ""}
+  };
+  EXPECT_TRUE(access.allows(master, {"Y"}));
+  pin.must_join_all_ports = true;
+  EXPECT_FALSE(access.allows(master, {"Y"}));
+  master.obstructions.clear();
+  EXPECT_TRUE(access.allows(master, {"Y"}));
+}
+
+TEST(RouteTech, RowPinViaFitsAcrossAbuttingRectanglesAndClearsBothLandingsAndCut) {
+  const auto tech = asap7_like();
+  livehd::routing::Row_pin_access access(tech);
+  livehd::physical::Macro master;
+  master.klass = "CORE";
+  master.width = master.height = 1;
+  master.pins["A"].shapes = {
+      {"M1", {.091, .089, .100, .111}},
+      {"M1", {.100, .089, .109, .111}}
+  };
+  EXPECT_TRUE(access.allows(master, {"A"}));
+  auto larger_landing = tech;
+  larger_landing.cut_layers.at("V1").enclosure[0] = {.002, .006};
+  livehd::routing::Row_pin_access enclosed(larger_landing);
+  EXPECT_FALSE(enclosed.allows(master, {"A"}));
+  auto wide = master;
+  wide.pins["A"].shapes = {{"M1", {.089, .085, .111, .115}}};
+  EXPECT_TRUE(enclosed.allows(wide, {"A"}));
+  for (const auto layer : {"M1", "V1", "M2"}) {
+    master.pins["VSS"].shapes = {
+        {layer, {.090, .090, .110, .110}}
+    };
+    EXPECT_FALSE(access.allows(master, {"A"})) << layer;
+  }
+  master.pins.erase("VSS");
+  master.pins["A"].shapes.pop_back();
+  EXPECT_FALSE(access.allows(master, {"A"}));
+
+  // The asymmetric via fits B only in a rotated row orientation. Both pins must fit in the same orientation.
+  master.pins["A"].shapes = {
+      {"M1", {.091, .089, .109, .111}}
+  };
+  master.pins["B"].shapes = {
+      {"M1", {.389, .391, .411, .409}}
+  };
+  EXPECT_FALSE(access.allows(master, {"B"}));
+  master.symmetry_r90 = true;
+  EXPECT_TRUE(access.allows(master, {"B"}));
+  EXPECT_FALSE(access.allows(master, {"A", "B"}));
+}
+
 // The numbers the router used to carry as a table, measured with OpenROAD's checker on two-wire layouts, follow from
 // the LEF: width, end-to-end, corner spacing, minimum length, extension past a via, spacing from wide metal.
 TEST(RouteTech, Asap7LimitsMatchTheCalibratedTable) {
-  const auto stack = derive_tech_stack(asap7_like(), 1000, [](const std::string&, bool) { return true; });
+  const auto stack = derive_tech_stack(asap7_like(), 1000, [](const std::string& name, bool) { return name != "M8"; });
   EXPECT_EQ(stack.pin_layer, "M1");
-  ASSERT_EQ(stack.layers.size(), 6u);  // the profile stops at M7
+  ASSERT_EQ(stack.layers.size(), 6u);
   const int expected[6][6] = {
       {18, 31, 20, 37, 19, 36},
       {18, 31, 20, 37, 19, 36},
@@ -153,9 +233,9 @@ TEST(RouteTech, MinimumCutEndsTheSingleCutStackBelowTheWideLayer) {
   ASSERT_EQ(cut.layers.size(), 4u);
   EXPECT_EQ(cut.layers.back().name, "M5");
   EXPECT_EQ(cut.cuts.size(), 4u);
-  EXPECT_EQ(cut.unused, (std::vector<std::string>{"M6", "M7"}));
+  EXPECT_EQ(cut.unused, (std::vector<std::string>{"M6", "M7", "M8"}));
   tech.layers.at("M6").rules.minimum_cut.front().width = .032;  // not wider than the rule width
-  EXPECT_EQ(stack().layers.size(), 6u);
+  EXPECT_EQ(stack().layers.size(), 7u);
   // Without two routed layers below it there is nothing left to route on.
   tech.layers.at("M3").rules.minimum_cut.push_back({2, .01, ""});
   EXPECT_THROW(stack(), std::runtime_error);
@@ -176,9 +256,10 @@ TEST(RouteTech, WidthMapSelectsNamedNondefaultViaAtTheWidthBoundary) {
   EXPECT_THROW(derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }), std::runtime_error);
 }
 
-// The trimmed Sky130 LEF does not detect the profile (no tap cell): the stack is the LEF's, pins on li1, wires on met1 to met5.
 TEST(RouteTech, Sky130StackComesFromTheLef) {
   const auto tech = livehd::physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
+  const livehd::routing::Row_pin_access access(tech);
+  EXPECT_TRUE(access.allows(tech.macros.at("sky130_fd_sc_hd__buf_1"), {"A", "X"}));
   const auto stack = derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; });
   EXPECT_EQ(stack.pin_layer, "li1");
   EXPECT_EQ(stack.grid, 5);
@@ -213,8 +294,6 @@ TEST(RouteTech, Sky130StackComesFromTheLef) {
   EXPECT_EQ(three.layers.size(), 3u);
   EXPECT_TRUE(three.unused.empty());
 }
-// The sky130hd profile's routing policy states the stack the LEF gave without it: the same layers, cuts, rules and
-// dropped top layer, with and without route.upper_wide_pads, and with a layer missing its tracks.
 TEST(RouteTech, Sky130ProfileStackEqualsTheLefStack) {
   const auto lef = livehd::physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
   auto profiled = lef;
@@ -251,4 +330,65 @@ TEST(RouteTech, Sky130ProfileStackEqualsTheLefStack) {
   // Without the wide-pad option met5 is left out; with it, met1 to met5 are routed.
   EXPECT_EQ(derive_tech_stack(profiled, 1000, [](const std::string&, bool) { return true; }).layers.size(), 4u);
   EXPECT_EQ(derive_tech_stack(profiled, 1000, [](const std::string&, bool) { return true; }, true).layers.size(), 5u);
+}
+
+TEST(RouteTech, PinGeometryAndConnectedTracksSelectTheStack) {
+  auto tech = asap7_like();
+  auto& cell = tech.macros["gate"];
+  cell.klass = "CORE";
+  cell.pins["in"] = {"INPUT", "SIGNAL", {{"M2", {0, 0, .05, .01}}}};
+  cell.pins["power"] = {"INOUT", "POWER", {{"M1", {0, 0, 1, .1}}}};
+  tech.macros["block"].klass = "BLOCK";
+  tech.macros["block"].pins["in"].shapes = {{"M1", {0, 0, 1, 1}}};
+  const auto all = [](const std::string&, bool) { return true; };
+  // A tracked side layer has a via from M3 but no upward connection.
+  tech.routing_layers.insert(tech.routing_layers.begin() + 3, "isolated");
+  tech.layers["isolated"] = tech.layers.at("M4");
+  auto& spur = tech.vias["spur"] = tech.vias.at("VIA34");
+  for (auto& shape : spur.shapes) {
+    if (shape.layer == "M4") {
+      shape.layer = "isolated";
+    }
+  }
+  const auto stack = derive_tech_stack(tech, 1000, all);
+  EXPECT_EQ(stack.pin_layer, "M2");
+  ASSERT_EQ(stack.layers.size(), 6u);
+  EXPECT_EQ(stack.layers.front().name, "M3");
+  EXPECT_EQ(stack.layers.back().name, "M8");
+  EXPECT_EQ(stack.cuts.front().via, "VIA23");
+  const auto bounded = derive_tech_stack(tech, 1000, all, false, "M4:M6");
+  ASSERT_EQ(bounded.layers.size(), stack.layers.size());
+  EXPECT_EQ(bounded.layers.at(bounded.first_signal).name, "M4");
+  EXPECT_EQ(bounded.layers.at(bounded.signal_end - 1).name, "M6");
+  EXPECT_EQ(derive_tech_stack(tech, 1000, all, false, "M1:M6").first_signal, 0);
+  for (auto limits : {"M1:M3", "M6:M4", "M5:M5", "M2", "M3:missing", "isolated:isolated"}) {
+    EXPECT_THROW(derive_tech_stack(tech, 1000, all, false, limits), std::runtime_error) << limits;
+  }
+  const auto partial = derive_tech_stack(tech, 1000, [](const std::string& layer, bool horizontal) { return layer != "M6" || !horizontal; });
+  EXPECT_EQ(partial.layers.back().name, "M5");
+  tech.vias.erase("VIA56");
+  EXPECT_EQ(derive_tech_stack(tech, 1000, all).layers.back().name, "M5");
+  tech.vias.erase("spur");
+  tech.vias.erase("VIA34");
+  EXPECT_THROW(derive_tech_stack(tech, 1000, all), std::runtime_error);
+}
+
+TEST(RouteTech, DeepStackKeepsEightConnectedLayers) {
+  auto tech = asap7_like();
+  for (unsigned i = 8; i <= 10; ++i) {
+    const auto upper = "M" + std::to_string(i + 1);
+    tech.routing_layers.push_back(upper);
+    tech.layers[upper] = tech.layers.at(i % 2 ? "M8" : "M7");
+    auto via = tech.vias.at("VIA78");
+    via.shapes[0].layer = "M" + std::to_string(i);
+    via.shapes[1].layer = upper;
+    via.shapes[2].layer = "cut" + std::to_string(i);
+    tech.cut_layers[via.shapes[2].layer] = tech.cut_layers.at("V7");
+    tech.vias["up" + std::to_string(i)] = std::move(via);
+  }
+  const auto stack = derive_tech_stack(tech, 1000, [](const auto&, bool) { return true; }, true);
+  ASSERT_EQ(stack.layers.size(), 8u);
+  EXPECT_EQ(stack.layers.front().name, "M2");
+  EXPECT_EQ(stack.layers.back().name, "M9");
+  EXPECT_EQ(stack.cuts.size(), stack.layers.size());
 }

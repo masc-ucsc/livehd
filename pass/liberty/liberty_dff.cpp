@@ -2509,7 +2509,27 @@ namespace {
 // The default wire load of the FIRST library group. No cell is read.
 class Wire_load_visitor : public Liberty_visitor {
 public:
-  std::optional<Wire_load_model> model;
+  Wire_load_library result;
+
+  void library_open(const Liberty_cursor&, std::string_view args) override {
+    // Only an explicit nm unit identifies a node in a library name. Corner and track counts are often numeric too.
+    const auto name = unquote_trim(args);
+    for (size_t at = name.find("nm"); at != std::string::npos; at = name.find("nm", at + 2)) {
+      size_t begin = at;
+      while (begin > 0 && (std::isdigit(static_cast<unsigned char>(name[begin - 1])) || name[begin - 1] == '.')) {
+        --begin;
+      }
+      if (begin == at || (at + 2 < name.size() && std::isalnum(static_cast<unsigned char>(name[at + 2])))) {
+        continue;
+      }
+      double value = 0;
+      const auto [end, error] = std::from_chars(name.data() + begin, name.data() + at, value);
+      if (error == std::errc{} && end == name.data() + at && std::isfinite(value) && value > 0) {
+        result.node_nm = value;
+        break;
+      }
+    }
+  }
 
   bool wants(std::string_view /*args*/) override { return false; }
   void cell(const Liberty_cursor& /*at*/, std::string_view /*args*/, const std::string& /*body*/) override {}
@@ -2525,6 +2545,12 @@ private:
   void read(const std::string& body, bool closed) {
     done_ = true;
     const auto header = top_level_only(body);
+    for (const auto* key : {"technology_node_nm", "process_node_nm"}) {
+      if (const auto nm = positive_number(unquote_trim(scalar_attr(header, key))); nm && *nm > 0) {
+        result.node_nm = *nm;
+        break;
+      }
+    }
     const auto name = unquote_trim(scalar_attr(header, "default_wire_load"));
     if (name.empty()) {
       return;
@@ -2556,8 +2582,8 @@ private:
           m.length_um[static_cast<unsigned>(fanout)] = length;
         }
       }
-      if (!m.length_um.empty()) {
-        model = std::move(m);
+      if (!m.length_um.empty() || m.cap_ff_um > 0 || m.res_ohm_um > 0) {
+        result.model = std::move(m);
       }
       return;
     }
@@ -2594,10 +2620,10 @@ private:
 };
 }  // namespace
 
-std::optional<Wire_load_model> default_wire_load(const std::string& lib_files) {
+Wire_load_library wire_load_library(const std::string& lib_files) {
   Wire_load_visitor scan;
   scan_liberty_files(lib_files, scan);
-  return std::move(scan.model);
+  return std::move(scan.result);
 }
 
 std::optional<Tech_proxy> tech_proxy(const std::string& lib_files, std::string* why) {

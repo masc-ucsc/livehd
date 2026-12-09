@@ -427,23 +427,6 @@ struct Technology {
   std::map<std::string, std::vector<std::string>>    library_rules{};
   std::map<std::string, std::vector<Width_via_rule>> width_via_rules{};  // indexed by cut layer
 };
-// True when each named pin of a row cell has a shape on one of the three lowest routing layers, or below the routing
-// stack. Sky130's probe points are CORE identity cells with the output on met5 over an obstruction on every layer
-// below: no route reaches the pin, so such a cell is never a buffer, a repeater or a new master (Sky130 NVDLA a: one
-// open net for each probe cell chosen as a repeater).
-inline bool row_pins_reachable(const Technology& tech, const Macro& macro, std::initializer_list<std::string_view> names) {
-  constexpr std::ptrdiff_t kPinLayers = 3;
-  return std::ranges::all_of(names, [&](std::string_view name) {
-    const auto pin = macro.pins.find(std::string(name));
-    if (pin == macro.pins.end()) {
-      return false;
-    }
-    return pin->second.shapes.empty() || std::ranges::any_of(pin->second.shapes, [&](const Shape& shape) {
-             const auto layer = std::ranges::find(tech.routing_layers, shape.layer);
-             return layer == tech.routing_layers.end() || layer - tech.routing_layers.begin() < kPinLayers;
-           });
-  });
-}
 // Resolve the library-wide default when using a macro obstruction for DRC.
 Obstruction_rule       effective_obs_rule(const Technology&, const Shape&);
 // Manufacturing grid in DBU: 1 when LEF leaves it unspecified, empty when it

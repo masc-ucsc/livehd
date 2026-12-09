@@ -112,6 +112,21 @@ longest endpoints are all behind them. Without the cut those pins were untimed a
 
 ## Wire, SDC and placement ranking
 
+Before placement, the fast timer estimates a local net's total metal length as
+`(2/3) × sqrt(fanout × endpoint_area / utilization)`. Each distinct connected cell contributes its LEF footprint once.
+Each sink receives one equal-length branch. The driver sees the total metal capacitance plus the Liberty pin loads.
+A placed net uses its pin-based Steiner tree and directional routing-layer RC.
+
+Without cell LEF, synthesis warns and uses the Liberty default wire-load curve if present. Otherwise it estimates a
+reference inverter side of 16 process-node lengths, then scales its area by Liberty cell-to-inverter area ratios.
+When the library omits area ratios, it estimates relative cell size from the input count and sequential structure.
+The node comes from `synth.tech_node_nm` when set, else `technology_node_nm` or `process_node_nm` in the library
+header, else a library name containing an explicit nm value. Without any length scale or characterized curve it reports pin loads only.
+
+Per-length RC comes from an explicit `synth.wire_rc`, routing-layer characterization, or the Liberty wire-load model.
+With only a node, synthesis approximates a copper local wire of width and spacing two node lengths, thickness two
+wire widths, with oxide dielectric. The timing report records the length and RC sources separately.
+
 `wire.hpp`: the Elmore delay and impulse variance of one RC tree (Ω, fF, ps), the same moments as OpenTimer's
 `Rct`. `sdc.hpp`: the constraint reader, below. `physical_rank.hpp`: the engine
 behind the placement ranking callback, selectable with `--set synth.timing.engine=opentimer|fast|compare` (compare runs

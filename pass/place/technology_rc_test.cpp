@@ -201,6 +201,122 @@ TEST_F(Technology_rc, ClockLayersReplaceThePlatformClockWireWithTheDirectionAver
                           "144\nset_wire_rc -signal -resistance 32 -capacitance 173\n");
   EXPECT_DOUBLE_EQ(technology_net_wire_rc(tech, "", bare, -1, -1, 1, std::nullopt, "auto").clock.horizontal_r, 51);
 }
+TEST_F(Technology_rc, ClockCouplingUsesPlacedDemandAndTheSelectedLayersTrackSpacing) {
+  auto& h = tech.layers.at("M2");
+  h.width = .1;
+  h.pitch_y = .2;
+  auto& v = tech.layers.at("M3");
+  v.width = .1;
+  v.pitch_x = .2;
+  const auto rc = write("rc.tcl",
+                        "set_cmd_units -resistance ohm -capacitance ff\n"
+                        "set_layer_rc -layer M2 -resistance 3 -capacitance 6\n"
+                        "set_layer_rc -layer M3 -resistance 4 -capacitance 8\n");
+  const auto profile = read_wire_coupling(write("coupling.json", R"({"layers":{"M2":{"ground_ff_um":2,"coupling_ff_um":4}}})"));
+  physical::Floorplan fp;
+  fp.dbu = 1000;
+  fp.die = {0, 0, 1000, 1000};
+  fp.tracks = {
+      {"Y", "M2", 100, 3, 400}
+  };
+  // One placed net spans 750 DBU horizontally and 100 vertically. Its
+  // horizontal share of the 3,000 DBU of track is 1/4. The gap is 3x nominal.
+  fp.terminals = {
+      {"a", "n",  "INPUT"},
+      {"b", "n", "OUTPUT"}
+  };
+  for (auto& port : fp.terminals) {
+    port.status = physical::Status::PLACED;
+  }
+  fp.terminals[1].x = 750;
+  fp.terminals[1].y = 100;
+  fp.nets = {
+      {"n", {{"PIN", "a"}, {"PIN", "b"}}}
+  };
+  Clock_wire_context context{&fp, &profile, placed_wire_span(fp, tech)};
+  ASSERT_TRUE(context.placed_span);
+  EXPECT_EQ(*context.placed_span, (Wire_span{750, 100}));
+  const auto model = [&] { return technology_net_wire_rc(tech, "", rc, -1, -1, 1, {}, "auto", context); };
+  const auto sparse = model();
+  EXPECT_NEAR(sparse.clock.horizontal_c, 2 + 2 * .25 * 4 / 3, 1e-12);
+  EXPECT_EQ(sparse.clock.horizontal_r, 3);
+  EXPECT_EQ(sparse.clock.vertical_c, 8);  // independent nominal layer with no coupling profile
+  EXPECT_EQ(sparse.signal.horizontal_c, 6);
+  EXPECT_NE(sparse.clock.source.find("M2 placed track demand"), std::string::npos);
+  context.placed_span = Wire_span{9000, 0};
+  EXPECT_NEAR(model().clock.horizontal_c, 2 + 8. / 3, 1e-12);  // at most two occupied neighbors
+  context.placed_span = Wire_span{};
+  EXPECT_EQ(model().clock.horizontal_c, 2);
+  fp.terminals[1].status = physical::Status::UNPLACED;
+  context.placed_span = placed_wire_span(fp, tech);
+  EXPECT_FALSE(context.placed_span);
+  EXPECT_NEAR(model().clock.horizontal_c, 2 + 4. / 3, 1e-12);
+  context.coupling = nullptr;
+  EXPECT_DOUBLE_EQ(model().clock.horizontal_c, .90 * 6);
+  h.capacitance = .005;
+  h.edge_cap = .00075;  // 2 fF/um of LEF area and fringe combined
+  EXPECT_NEAR(model().clock.horizontal_c, 2 + 4. / 3, 1e-12);
+  fp.tracks.clear();
+  EXPECT_EQ(model().clock.horizontal_c, 6);
+  context.coupling = &profile;
+  context.placed_span = Wire_span{2500, 0};  // 1/2 the capacity from the LEF pitch
+  EXPECT_EQ(model().clock.horizontal_c, 6);
+  const auto explicit_rc = technology_net_wire_rc(tech, "", rc, 10, 20, 4, {}, "auto", context);
+  EXPECT_EQ(explicit_rc.clock.horizontal_c, 40);
+}
+TEST_F(Technology_rc, AssignedSpacingChangesOnlyItsClockNet) {
+  tech.layers.at("M2").width = .1;
+  tech.layers.at("M2").pitch_y = .2;
+  const auto file = write("rc.tcl",
+                          "set_cmd_units -resistance ohm -capacitance ff\n"
+                          "set_layer_rc -layer M2 -resistance 1 -capacitance 6\n"
+                          "set_wire_rc -signal -resistance 1 -capacitance 9\n");
+  physical::Floorplan fp;
+  fp.dbu = 1000;
+  fp.snapshot_ndr.spacing["wide"].layers["M2"] = 300;
+  fp.snapshot_ndr.net_rules = {
+      {"wide_clock", "wide"},
+      {      "data", "wide"}
+  };
+  fp.terminals = {
+      {"a", "",  "INPUT"},
+      {"b", "", "OUTPUT"}
+  };
+  for (auto& port : fp.terminals) {
+    port.status = physical::Status::PLACED;
+  }
+  fp.terminals[1].x = 1000;
+  for (const char* net : {"wide_clock", "ordinary_clock", "data"}) {
+    fp.nets.push_back({
+        net, {{"PIN", "a"}, {"PIN", "b"}},
+         {},
+         std::string_view(net) == "data" ? "SIGNAL" : "CLOCK"
+    });
+  }
+  Wire_coupling profile;
+  profile.coupling_ff_um["M2"] = {2, 4};
+  const auto wire = technology_net_wire_rc(tech, "", file, -1, -1, 1, {}, "M2", {&fp, &profile});
+  const auto result = estimate_floorplan_rc(fp, tech, wire);
+  ASSERT_EQ(result.nets.size(), 3U);
+  const auto cap = [&](size_t i) {
+    double total = 0;
+    for (const auto& node : result.nets[i].nodes) {
+      total += node.capacitance_ff;
+    }
+    return total;
+  };
+  EXPECT_NEAR(cap(0), 2 + 4. / 3, 1e-9);
+  EXPECT_NEAR(cap(1), 6., 1e-9);
+  EXPECT_NEAR(cap(2), 9., 1e-9);
+  fp.snapshot_ndr.library_rules.insert("wide");
+  auto& characterized = tech.nondefault_rules["wide"].layers["M2"];
+  characterized.width = .2;
+  characterized.capacitance = .03;
+  characterized.edge_cap = .001;
+  const auto lef_rule = technology_net_wire_rc(tech, "", file, -1, -1, 1, {}, "M2", {&fp});
+  EXPECT_DOUBLE_EQ(lef_rule.clock_by_rule.at("wide").horizontal_c, 8);  // LEF area at rule width plus two edges
+  EXPECT_DOUBLE_EQ(lef_rule.clock.horizontal_c, 6);
+}
 TEST(Steiner_rc, NetsBeyondFluteDegreeAreTreesNotStars) {
   // 1500 sinks on a 1 um pitch line, driver at one end: a Steiner tree has
   // about 1500 um of wire; a star from the driver would have about 1.1 m.

@@ -15,6 +15,7 @@
 #include "bus_name.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
+#include "pass/route/route_tech.hpp"
 
 namespace livehd::placement {
 namespace {
@@ -25,13 +26,14 @@ using Pin = hhds::Pin_class;
 // The smallest identity buffer the LEF can place (area, then name: deterministic).
 std::optional<liberty::Comb_cell> smallest_buffer(const std::vector<liberty::Comb_cell>& cells, const physical::Technology& tech) {
   std::optional<liberty::Comb_cell> best;
+  const routing::Row_pin_access access(tech);
   for (const auto& cell : cells) {
     if (cell.physical_barrier || cell.inputs.size() != 1 || liberty::cell_truth(cell) != uint64_t{0xaaaaaaaaaaaaaaaa}) {
       continue;
     }
     const auto macro = tech.macros.find(cell.name);
     if (macro == tech.macros.end() || !macro->second.klass.starts_with("CORE")
-        || !physical::row_pins_reachable(tech, macro->second, {cell.inputs.front(), cell.output})) {
+        || !access.allows(macro->second, {cell.inputs.front(), cell.output})) {
       continue;
     }
     if (!best || cell.area < best->area || (cell.area == best->area && cell.name < best->name)) {

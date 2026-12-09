@@ -9,21 +9,76 @@
 namespace livehd::placement {
 using Fixture = Legroute_test_frame;
 
-TEST(LegrouteGrid, PowerOnlyProfileUsesTheLefSignalStack) {
+TEST(LegrouteGrid, LefGeometrySetsCapacityWithAnyProfile) {
   Fixture f;
   f.cell("dff", 0, 0);
-  auto d = lr::build_design(f.tech, f.fp, f.timing, {}, nullptr);
-  const auto reference = lr::build_grid(d, {});
-  auto power_only = physical::tech_profile("nangate45");
-  power_only.route = {};  // a power grid and no routing policy
-  ASSERT_FALSE(power_only.provides(physical::Tech_policy::route));
-  d.profile = &power_only;
-  const auto actual = lr::build_grid(d, {});
-  EXPECT_EQ(actual.escape_layer, reference.escape_layer);
-  ASSERT_EQ(actual.layers.size(), reference.layers.size());
-  for (size_t i = 0; i < actual.layers.size(); ++i) {
-    EXPECT_EQ(actual.layers[i].name, reference.layers[i].name);
+  const auto reference = legroute_plan(f.tech, f.fp, f.timing, {});
+  auto profile = physical::tech_profile("nangate45");
+  for (bool has_route_policy : {false, true}) {
+    profile.route = {};
+    if (has_route_policy) {
+      profile.route.access = {"pin", "escape", "via"};
+      profile.route.signal_layers = {"escape", "upper"};
+    }
+    ASSERT_EQ(profile.provides(physical::Tech_policy::route), has_route_policy);
+    const auto actual = legroute_plan(f.tech, f.fp, f.timing, {}, {}, &profile);
+    ASSERT_EQ(actual.layers.size(), reference.layers.size());
+    for (size_t i = 0; i < actual.layers.size(); ++i) {
+      EXPECT_EQ(actual.layers[i].name, reference.layers[i].name);
+      EXPECT_EQ(actual.layers[i].capacity_tracks, reference.layers[i].capacity_tracks);
+    }
   }
+}
+
+TEST(LegrouteGrid, SignalPinShapesAndConnectedViasSelectTheEscapeMetal) {
+  Fixture f;
+  f.cell("dff", 0, 0);
+  for (auto& [name, macro] : f.tech.macros) {
+    for (auto& [pin_name, pin] : macro.pins) {
+      pin.shapes.front().layer = "M2";
+    }
+    macro.pins["supply"] = {"INOUT", "POWER", {{"M1", {0, 0, .1, .1}}}};
+  }
+  auto d = lr::build_design(f.tech, f.fp, f.timing, {});
+  d.opt.route_escape = true;
+  const auto grid = lr::build_grid(d, {});
+  EXPECT_EQ(grid.escape_layer, "M3");
+  ASSERT_EQ(grid.layers.size(), 4u);
+  EXPECT_EQ(grid.layers.front().name, "M3");
+  // No eligible tracks on M3. The direct M2-M5 via still reaches two crossing metals.
+  for (auto& t : f.fp.tracks) {
+    if (t.layer == "M3") {
+      t.axis = "Y";
+    }
+  }
+  f.tech.vias["bridge"] = f.tech.vias.at("via2");
+  f.tech.vias.at("bridge").shapes.back().layer = "M5";
+  const auto bridged = lr::build_grid(d, {});
+  EXPECT_EQ(bridged.escape_layer, "M5");
+  ASSERT_EQ(bridged.layers.size(), 2u);
+  EXPECT_EQ(bridged.layers.back().name, "M6");
+  f.tech.vias.erase("bridge");
+  EXPECT_THROW((void)lr::build_grid(d, {}), std::invalid_argument);
+}
+
+TEST(LegrouteGrid, LefPitchEstimatesCapacityBeforeDefTracksExist) {
+  Fixture f;
+  f.cell("dff", 0, 0);
+  auto d = lr::build_design(f.tech, f.fp, f.timing, {});
+  d.opt.route_layers = "M4:M5";
+  const auto tracked = lr::build_grid(d, {});
+  ASSERT_EQ(tracked.layers.size(), 2u);
+  EXPECT_EQ(tracked.layers.front().name, "M4");
+  EXPECT_EQ(tracked.layers.back().name, "M5");
+  f.fp.tracks.clear();
+  const auto estimated = lr::build_grid(d, {});
+  EXPECT_EQ(estimated.cap, tracked.cap);
+  f.tech.layers.at("M5").pitch_x *= 2;
+  const auto sparse = lr::build_grid(d, {});
+  const auto tile = sparse.tile(2, 1);
+  EXPECT_EQ(estimated.cap[1][tile], 2 * sparse.cap[1][tile]);
+  f.fp.tracks.push_back({"Y", "M2", 25, 64, 50});
+  EXPECT_THROW((void)lr::build_grid(d, {}), std::invalid_argument);
 }
 
 TEST(LegrouteGrid, TwoLayerStackRoutesOnBothLayers) {
@@ -37,7 +92,7 @@ TEST(LegrouteGrid, TwoLayerStackRoutesOnBothLayers) {
     for (const auto* name : {"M3", "M4", "M5", "M6"}) {
       f.tech.layers.erase(name);
     }
-    const auto d = lr::build_design(f.tech, f.fp, f.timing, {}, nullptr);
+    const auto d = lr::build_design(f.tech, f.fp, f.timing, {});
     if (keep == 1) {
       EXPECT_THROW((void)lr::build_grid(d, {}), std::invalid_argument);
       continue;
@@ -52,37 +107,41 @@ TEST(LegrouteGrid, TwoLayerStackRoutesOnBothLayers) {
     const auto [h, v] = lr::transit_capacity(g);
     EXPECT_GT(h[size_t(g.tile(2, 3))], 0);
     EXPECT_GT(v[size_t(g.tile(2, 3))], 0);
+    f.tech.vias.at("via1").is_default = false;
+    EXPECT_THROW((void)lr::build_grid(d, {}), std::invalid_argument);
+    f.tech.vias.clear();
+    f.fp.tracks.clear();
+    EXPECT_EQ(lr::build_grid(d, {}).cap, g.cap);
   }
 }
 
 TEST(LegrouteGrid, RouteEscapeCountsTheEscapeLayerAndEveryInterleavedTrackPattern) {
-  // route_escape adds the escape layer (M2 here) to the routed stack, as FastRoute routes from MIN_ROUTING_LAYER
+  // The first reachable metal contributes through-wire tracks when route_escape is set.
   Fixture f;
   f.cell("dff", 0, 0);
   Legroute_options opt;
   opt.tile_rows = 2;  // the grid tests check 2-row tile geometry
   opt.route_escape = true;
-  const auto d = lr::build_design(f.tech, f.fp, f.timing, opt, nullptr);
+  const auto d = lr::build_design(f.tech, f.fp, f.timing, opt);
   const auto g = lr::build_grid(d, {});
   ASSERT_EQ(g.layers.size(), 5u);  // M2..M6
   EXPECT_EQ(g.layers[0].name, "M2");
   EXPECT_TRUE(g.layers[0].horizontal);
   const auto single = g.cap[0];
-  // The same M2 tracks written as five patterns of one row's step (ORFS asap7 writes M2 so): every track counts,
-  // not only the first pattern's one per row
+  // The same M2 tracks written as five patterns with one placement row per step.
   Fixture split;
   split.cell("dff", 0, 0);
   std::erase_if(split.fp.tracks, [](const auto& t) { return t.layer == "M2"; });
   for (int64_t start : {25, 75, 125, 175, 225}) {
     split.fp.tracks.push_back({"Y", "M2", start, 16, 250});
   }
-  const auto ds = lr::build_design(split.tech, split.fp, split.timing, opt, nullptr);
+  const auto ds = lr::build_design(split.tech, split.fp, split.timing, opt);
   const auto gs = lr::build_grid(ds, {});
   ASSERT_EQ(gs.layers[0].name, "M2");
   EXPECT_EQ(gs.layers[0].pitch, 50);
   EXPECT_EQ(gs.cap[0], single);
   // without route_escape the escape layer stays out of the stack
-  const auto dn = lr::build_design(f.tech, f.fp, f.timing, {}, nullptr);
+  const auto dn = lr::build_design(f.tech, f.fp, f.timing, {});
   EXPECT_EQ(lr::build_grid(dn, {}).layers.front().name, "M3");
 }
 
@@ -114,7 +173,7 @@ TEST(LegrouteGrid, TileGridCapacityStripesAndMacros) {
     Legroute_options opt;
     opt.tile_rows = 2;  // this test checks the 2-row tile geometry
     opt.reserved_tracks = reserved;
-    const auto d = lr::build_design(f.tech, f.fp, f.timing, opt, nullptr);
+    const auto d = lr::build_design(f.tech, f.fp, f.timing, opt);
     const auto g = lr::build_grid(d, {});
     EXPECT_EQ(g.tile_w, 800);  // two flops wide
     EXPECT_EQ(g.tile_h, 500);  // two rows
@@ -171,7 +230,7 @@ TEST(LegrouteGrid, PhysicalPowerTracksAreDeduplicatedAgainstEachOtherAndTheReser
     Legroute_options options;
     options.tile_rows = 2;  // the grid tests check 2-row tile geometry
     options.reserved_tracks = reserved;
-    const auto design = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
+    const auto design = lr::build_design(f.tech, f.fp, f.timing, options);
     auto grid = lr::build_grid(design, resources);
     const auto layer = size_t(std::ranges::find(grid.layers, "M4", &lr::Layer::name) - grid.layers.begin());
     ASSERT_LT(layer, grid.layers.size());
@@ -200,7 +259,7 @@ TEST(LegrouteGrid, PartialPowerTracksTakeTracksByTheLengthTheyCover) {
     Legroute_options options;
     options.tile_rows = 2;
     options.pg_partial_tracks = partial;
-    const auto design = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
+    const auto design = lr::build_design(f.tech, f.fp, f.timing, options);
     const auto base = lr::build_grid(design, {});
     const auto layer = size_t(std::ranges::find(base.layers, "M4", &lr::Layer::name) - base.layers.begin());
     ASSERT_LT(layer, base.layers.size());
@@ -247,7 +306,7 @@ TEST(LegrouteGrid, PlaceableSitesSubtractFixedObjectsButNotMovableCells) {
   f.cell("dff", 1200, 250);
   Legroute_options options;
   options.tile_rows = 2;  // the grid tests check 2-row tile geometry
-  const auto d = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
+  const auto d = lr::build_design(f.tech, f.fp, f.timing, options);
   const auto g = lr::build_grid(d, {});
   ASSERT_EQ(g.placeable_sites.size(), g.size());
   // 2 rows x 40 sites, less the macro (10 sites in both rows), the fixed inverter and the tap (2 sites each)
@@ -298,7 +357,7 @@ TEST(LegrouteGrid, FixedMacroPinsUseTheirTransformedAccessAndRotatedFootprint) {
     Legroute_options options;
     options.tile_rows = 2;  // the grid tests check 2-row tile geometry
     options.clock_charge = false;
-    const auto d = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
+    const auto d = lr::build_design(f.tech, f.fp, f.timing, options);
     const auto g = lr::build_grid(d, {});
     const auto left = lr::physical_pin_access(d, g, d.nets[0].pins[1]);
     const auto right = lr::physical_pin_access(d, g, d.nets[1].pins[1]);
@@ -349,7 +408,7 @@ TEST(LegrouteGrid, MacroBoundaryAccessCannotCrossAnExternalObstruction) {
   f.fp.components[hard].place.status = ph::Status::FIXED;
   Legroute_options options;
   options.tile_rows = 2;  // the grid tests check 2-row tile geometry
-  const auto d = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
+  const auto d = lr::build_design(f.tech, f.fp, f.timing, options);
   Legroute_power power;
   power.obstacles.push_back({
       "M4", {3800, 1450, 3900, 1800}  // the pin's M4 track and two on each side (pitch 50)
@@ -397,7 +456,7 @@ TEST(LegrouteGrid, CellInsideAMacroBodyStartsInTheNearestGcellWithCapacity) {
   Legroute_options options;
   options.tile_rows = 2;
   options.clock_charge = false;
-  const auto d = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
+  const auto d = lr::build_design(f.tech, f.fp, f.timing, options);
   const auto g = lr::build_grid(d, {});
   const int centre = g.tile_of(4950, 1875);
   for (const auto& c : g.cap) {
@@ -450,7 +509,7 @@ TEST(LegrouteGrid, CriticalityFollowsTheSlackWindowAndSkipsClockPowerAndResetNet
       -.5, "CLOCK");
   Legroute_options options;
   options.tile_rows = 2;  // the grid tests check 2-row tile geometry
-  const auto d = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
+  const auto d = lr::build_design(f.tech, f.fp, f.timing, options);
   ASSERT_EQ(d.nets.size(), 3u);
   EXPECT_TRUE(d.nets[0].routed);
   EXPECT_DOUBLE_EQ(d.nets[0].crit, 1);

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <regex>
 #include <set>
 
@@ -770,8 +771,7 @@ TEST_F(Buffer_repair, FinalLegalizationAcceptsGpTargetAtTheTerminalCap) {
 
 TEST_F(Buffer_repair, FinalLegalizationRestoresThePlacersOwnPins) {
   // The macro-to-cell handoff freezes pins for its solve; without an imported floorplan they stay the placer's
-  // own, so the final handoff may still shape them on the IO layers. Restoring the freeze left asap7 pins on the
-  // seed layer, with no router access point (partition_a, DRT-0074).
+  // own, so the final handoff may still shape them on the IO layers.
   options.density = .5;
   graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__inv_1", "sink", graph->get_input_pin("a")));
   auto initial = place(*graph, flat, options);
@@ -1770,10 +1770,10 @@ TEST_F(Buffer_repair, PostSynthesisWeightsSeedFirstPlacementThenUsePlacedRc) {
   cleanup_library.reset();  // The seed must own all declarations/provenance it needs.
   EXPECT_FALSE(std::filesystem::exists(seed_options.output_dir + "/out.def"));
   EXPECT_FALSE(seed.graph->get_input_node().attr(attrs::placement_rc).has());
+  ASSERT_FALSE(seed.parasitics->nets.empty());
   for (const auto& net : seed.parasitics->nets) {
-    for (const auto& node : net.nodes) {
-      EXPECT_EQ(node.capacitance_ff, 0);
-    }
+    EXPECT_GT(net.wire_length_um, 0);
+    EXPECT_GT(std::accumulate(net.nodes.begin(), net.nodes.end(), 0.0, [](double sum, const auto& node) { return sum + node.capacitance_ff; }), 0);
   }
   options.net_weights = timing_weights(*seed.parasitics, timing(seed));
   ASSERT_FALSE(options.net_weights.empty());

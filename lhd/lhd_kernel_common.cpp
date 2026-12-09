@@ -916,17 +916,6 @@ livehd::timing::fast::Sdc sdc_alone(const std::string& path) {
 }  // namespace
 
 namespace {
-// synth.liberty as given: one file, or a comma-separated list read in order (OpenROAD's repeated read_liberty).
-std::string liberty_option_or_default(const Options& opts) {
-  auto lib = synth_set(opts, "liberty", "");
-  if (lib.empty()) {
-    if (const char* tech = std::getenv("LHD_TECH_DIR"); tech != nullptr && *tech != '\0') {
-      lib = (fs::path(tech) / std::string{kSynthDefaultLiberty}).string();
-    }
-  }
-  return lib;
-}
-
 std::vector<std::string> comma_list(std::string_view value) {
   std::vector<std::string> items;
   for (const auto part : absl::StrSplit(value, ',')) {
@@ -1120,7 +1109,18 @@ const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::v
   const fs::path dir = liberty_artifact_dir(opts);
   const std::scoped_lock lock(mutex);
   const auto memo = absl::StrJoin(files, ",") + "\n" + dir.string();
+  // Reported on every call: a later step clears the sink, and the sink drops repeats within a step.
+  const auto report = [](const Liberty_resolution& r) {
+    for (const auto& warning : r.warnings) {
+      livehd::diag::warn("synth.liberty", "liberty-merge", "io").msg("{}", warning).emit();
+    }
+    for (const auto& note : r.notes) {
+      livehd::diag::outcome("synth.liberty", "liberty-separate", "progress").msg("{}", note).emit();
+    }
+    livehd::diag::outcome("synth.liberty", "liberty-corners", "progress").msg("{}", r.summary).emit();
+  };
   if (const auto it = resolved.find(memo); it != resolved.end()) {
+    report(it->second);
     return it->second;
   }
   livehd::bench::Scope bench_phase;  // reading the list and, the first time, merging it
@@ -1234,21 +1234,12 @@ const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::v
     }
     write_whole_file(manifest, text + "end\n");
   }
-  for (const auto& warning : out.warnings) {
-    livehd::diag::warn("synth.liberty", "liberty-merge", "io").msg("{}", warning).emit();
-  }
-  for (const auto& note : out.notes) {
-    livehd::diag::outcome("synth.liberty", "liberty-separate", "progress").msg("{}", note).emit();
-  }
-  livehd::diag::outcome("synth.liberty", "liberty-corners", "progress").msg("{}", out.summary).emit();
+  report(out);
   return resolved.emplace(memo, std::move(out)).first->second;
 }
-}  // namespace
-
-std::vector<std::string> liberty_option_files(const Options& opts) { return comma_list(liberty_option_or_default(opts)); }
-
-std::string synth_liberty_or_default(const Options& opts) {
-  auto lib = liberty_option_or_default(opts);
+// Logical mapping can use an explicit library's units and loads even without a technology map.
+std::string configured_setup_liberty(const Options& opts) {
+  const auto lib = synth_set(opts, "liberty", "");
   if (lib.find(',') == std::string::npos) {
     return lib.empty() ? lib : slim_liberty(opts, lib);
   }
@@ -1258,26 +1249,20 @@ std::string synth_liberty_or_default(const Options& opts) {
     return lib;  // no error here by contract: resolve_liberty reports it
   }
 }
+}  // namespace
 
-// Resolve THE Liberty: synth.liberty, else the sky130 default under
-// $LHD_TECH_DIR. `synth.liberty` is the ONE spelling every Liberty reader
-// shares -- `lhd synth` (pass.abc + pass.opentimer) and the standalone
-// `lhd pass abc` / `lhd pass opentimer` all resolve through here, so no two
-// of them can ever fall back to a different file. A missing library is a
-// directed missing_file error. A comma-separated list resolves to the merged
-// library of its setup corner (resolve_liberty_list).
+std::vector<std::string> liberty_option_files(const Options& opts) { return comma_list(synth_set(opts, "liberty", "")); }
+
 std::string resolve_liberty(const Options& opts) {
   const auto files = liberty_option_files(opts);
   if (files.empty()) {
-    throw Lhd_error{"missing_file", "no Liberty cell library: neither --set synth.liberty nor $LHD_TECH_DIR is set",
-                    "pass --set synth.liberty=cells.lib, or point LHD_TECH_DIR at a sky130 PDK (install one with `ciel`)"};
+    throw Lhd_error{"missing_file", "no Liberty cell library supplied", "set synth.liberty=cells.lib"};
   }
   if (files.size() > 1) {
     return resolve_liberty_list(opts, files).setup;
   }
   if (!fs::is_regular_file(files.front())) {
-    throw Lhd_error{"missing_file", std::format("Liberty cell library not found: {}", files.front()),
-                    "pass --set synth.liberty=cells.lib, or point LHD_TECH_DIR at a sky130 PDK (install one with `ciel`)"};
+    throw Lhd_error{"missing_file", std::format("Liberty cell library not found: {}", files.front()), "check the path in synth.liberty"};
   }
   return slim_liberty(opts, files.front());
 }
@@ -1548,9 +1533,8 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
       if (end == frac.c_str() || *end != '\0' || !std::isfinite(f) || !(f > 0.0)) {
         throw Lhd_error{"usage", std::format("synth.delay_frac expects a positive number, got '{}'", frac), ""};
       }
-      // The SDC time unit is the Liberty unit of the library the mapper reads: synth.liberty, else the
-      // $LHD_TECH_DIR default (an empty path silently meant ps: a 1 ns sky130 clock became 1 ps and `&nf -D 0.400`).
-      liberty = synth_liberty_or_default(opts);
+      // Interpret the SDC clock period in the configured library's time unit.
+      liberty = configured_setup_liberty(opts);
       const auto period = sdc.empty() ? std::nullopt : sdc_min_clock_period_ps(sdc, liberty);
       if (!period && explicit_fraction) {
         throw Lhd_error{"usage", "synth.delay_frac needs a synth.sdc with a resolvable create_clock -period", "set synth.sdc or use synth.delay"};
@@ -1587,7 +1571,7 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
     }
   }
   if (!labels.contains("io_load")) {
-    labels["io_load"] = resolve_io_load(opts, synth_liberty_or_default(opts));
+    labels["io_load"] = resolve_io_load(opts, configured_setup_liberty(opts));
   }
   // One default for both mappers where the passes used to differ (an explicit synth.<key> was forwarded above).
   for (const auto& [key, def] : {
@@ -1806,11 +1790,6 @@ void check_known_set_passes(const Options& opts) {
       throw Lhd_error{"usage", std::format("--set/--config '{}.{}' is INTERNAL", pass, flag), "pass class-tagged JSON metadata as a positional input"};
     }
     if (mapper_of_method(pass) != nullptr && flag == "library") {
-      // ONE Liberty spelling for the whole CLI: `synth.liberty`. Two knobs for
-      // the same file is how `lhd pass abc --set synth.liberty=asap7.lib`
-      // tech-mapped against the DEFAULT sky130 library and still reported
-      // success -- the typed flag named a real option, just not the one
-      // pass.abc read. pass.abc now resolves synth.liberty like everyone else.
       throw Lhd_error{"usage", std::format("--set/--config '{}.library' was removed", pass),
                       std::format("use --set synth.liberty={0} instead (the one Liberty every reader shares: pass.abc, "
                                   "pass.usyn, pass.opentimer and `lhd synth`)",

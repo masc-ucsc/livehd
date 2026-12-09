@@ -239,14 +239,7 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
             throw std::invalid_argument("unsupported routed RC via");
           }
           const auto other = *metals.begin();
-          double resistance = -1;
-          if (rc.cut_resistance_ohm.contains(cut)) {
-            resistance = rc.cut_resistance_ohm.at(cut);
-          } else if (rc.via_resistance_ohm.contains(v.name)) {
-            resistance = rc.via_resistance_ohm.at(v.name);
-          } else if (const auto rule = tech.cut_layers.find(cut); rule != tech.cut_layers.end() && rule->second.resistance > 0) {
-            resistance = rule->second.resistance;  // the cut layer's LEF RESISTANCE (nangate45 sets no via RC)
-          }
+          const double resistance = rc.via_resistance(tech, cut, v.name).value_or(-1);
           if (!std::isfinite(resistance) || resistance < 0) {
             throw std::invalid_argument("missing routed via resistance: " + v.name);
           }

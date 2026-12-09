@@ -11,7 +11,7 @@ struct Clock_planning_model {
   Wire_rc leaf_rc, trunk_rc;
   pcrs::Clock_limits limits;
 };
-Clock_planning_model clock_planning_model(const Options&, const liberty::timing::Library&, double dbu);
+Clock_planning_model clock_planning_model(const Options&, const liberty::timing::Library&, double dbu, const Net_wire_rc&);
 struct Clock_chunk_homes {
   std::map<std::pair<bool, std::string>, std::string> members;
   std::map<std::string, std::vector<std::array<double, 4>>> regions;

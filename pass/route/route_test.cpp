@@ -19,7 +19,6 @@ fs::path tmp_dir() {
   const char* t = std::getenv("TEST_TMPDIR");
   return fs::path(t ? t : ".");
 }
-// sky130hd.lef with mux4_1 appended (the cell of Sky130HD Minimax _4087_).
 std::vector<std::string> lefs() {
   const auto out = tmp_dir() / "sky130hd_mux4.lef";
   if (!fs::exists(out)) {
@@ -73,7 +72,7 @@ int layer_index(const Router& r, const std::string& name) {
   return -1;
 }
 
-// The Minimax pocket: mux4_1 at x 132020 (a multiple of the met2 pitch, as here) in an FS row. A2's li1 bar spans
+// The mux sits on a multiple of the met2 pitch in an FS row. A2's li1 bar spans
 // x 5.25..5.58 um of the cell; OpenROAD lands it at the bar's centre (cell x + 5415) and goes up to met2 at the met2
 // track 0.125 um to the left (cell x + 5290) with a short met1 jog.
 constexpr int kCellX = 4600, kCellY = 2720;
@@ -151,25 +150,62 @@ TEST(RouteCost, AMinimumAreaLandingCanExtendAwayFromADeniedGcellEdge) {
   }
 }
 
-TEST(RouteCost, ClockTrunkDiscountFollowsNetSpanAndLayerStack) {
+TEST(RouteCost, UpperMetalChecksBranchSpanForDataAndWireAndViaRcForBoth) {
   Router r;
-  r.fp.dbu = 2000;
-  r.L.resize(6);
-  Net net;
-  net.clock = true;
-  net.bbox_hp = 200000;
-  r.opt = livehd::routing::parse_settings({"--hi-cost", "0.8"});
-  EXPECT_DOUBLE_EQ(r.upper_layer_cost(net), 0.8);
-  r.opt = livehd::routing::parse_settings({"--hi-cost", "0.8", "--clock-trunk-discount", "0.5"});
-  EXPECT_DOUBLE_EQ(r.upper_layer_cost(net), 0.4);
-  --net.bbox_hp;
-  EXPECT_DOUBLE_EQ(r.upper_layer_cost(net), 0.8);
-  ++net.bbox_hp;
-  net.clock = false;
-  EXPECT_DOUBLE_EQ(r.upper_layer_cost(net), 0.8);
-  net.clock = true;
-  r.L.resize(5);
-  EXPECT_DOUBLE_EQ(r.upper_layer_cost(net), 0.8);
+  r.fp.dbu = 1000;
+  r.row_h = 1000;
+  r.L.resize(4);
+  r.CL.resize(4);
+  r.opt = livehd::routing::parse_settings({"--hi-cost", "0.8", "--clock-trunk-discount", "0.5", "--trunk-min-rows", "32"});
+  // The LEF supplies no wire electrical data. The RC file characterizes unnamed-by-policy layers and cuts.
+  r.opt.wire_rc_file = write("branch_rc.tcl",
+                             "set_cmd_units -resistance ohm -capacitance ff\n"
+                             "set_layer_rc -layer localH -resistance 10 -capacitance 1\n"
+                             "set_layer_rc -layer localV -resistance 10 -capacitance 1\n"
+                             "set_layer_rc -layer upperH -resistance 2 -capacitance 1\n"
+                             "set_layer_rc -layer upperV -resistance 1 -capacitance 12\n"
+                             "set_layer_rc -via cut1 -resistance 7\n"
+                             "set_layer_rc -via cut2 -resistance 5\n");
+  const std::array<std::string, 4> names{"localH", "localV", "upperH", "upperV"};
+  for (size_t l = 0; l < names.size(); ++l) {
+    r.L[l].horiz = l % 2 == 0;
+    r.L[l].name = names[l];
+    r.tech.layers[names[l]].direction = r.L[l].horiz ? "HORIZONTAL" : "VERTICAL";
+    r.CL[l].name = "cut" + std::to_string(l);
+    r.tech.cut_layers[r.CL[l].name].resistance = 2;
+  }
+  r.setup_trunk_costs();
+  const auto cost = [&](bool clock, int64_t dx, int64_t dy, unsigned access = 1u) {
+    return r.branch_layer_costs(clock, {dx, dy}, access, access);
+  };
+  EXPECT_DOUBLE_EQ(cost(false, 32000, 0)[2], .8);
+  EXPECT_DOUBLE_EQ(cost(false, 31999, 100000)[2], 1);  // perpendicular distance cannot buy the horizontal layer
+  r.row_h *= 2;
+  EXPECT_DOUBLE_EQ(cost(false, 32000, 0)[2], 1);
+  EXPECT_DOUBLE_EQ(cost(false, 64000, 0)[2], .8);
+  EXPECT_DOUBLE_EQ(cost(true, 3000, 0)[2], 1);  // 3 um: the wire saves exactly the resistance of the two via stacks
+  EXPECT_DOUBLE_EQ(cost(true, 3001, 0)[2], .4);
+  EXPECT_DOUBLE_EQ(cost(true, 1000, 0, 1u << 2)[2], .4);  // already on the upper layer at both ends
+  EXPECT_DOUBLE_EQ(cost(true, 5000, 0)[0], 1);
+  EXPECT_DOUBLE_EQ(cost(true, 0, 100000, 1u << 1)[3], 1);  // lower R alone is insufficient
+  r.opt.via_cap_ff = 2;
+  EXPECT_DOUBLE_EQ(cost(true, 3001, 0)[2], 1);
+  r.CL[1].resistance = -1;
+  EXPECT_DOUBLE_EQ(cost(true, 90000, 0)[2], 1);  // an uncharacterized cut is not free
+  r.L[0].wire_rc = {};
+  EXPECT_DOUBLE_EQ(cost(true, 90000, 0, 1u << 2)[2], 1);  // need a characterized lower alternative
+  // The ordinary upper-metal price can already be lower than a local escape
+  // layer's price. Its RC and row gates also apply at the default settings.
+  r.opt.hi_cost = 1;
+  r.opt.clock_trunk_discount = 0;
+  r.opt.via_cap_ff = 0;
+  r.L[0].cost = 1.2;
+  r.setup_trunk_costs();
+  EXPECT_DOUBLE_EQ(cost(false, 63999, 0)[2], 1.2);
+  EXPECT_DOUBLE_EQ(cost(false, 64000, 0)[2], 1.);
+  EXPECT_DOUBLE_EQ(cost(true, 3000, 0)[2], 1.2);
+  EXPECT_DOUBLE_EQ(cost(true, 3001, 0)[2], 1.);
+  EXPECT_THROW(livehd::routing::parse_settings({"--trunk-min-rows", "0"}), std::invalid_argument);
 }
 
 TEST(RouteRules, EarlyWindowNeedsRoomForEveryOpenConnectionAndAKnownTrapOnEachNet) {
@@ -279,7 +315,7 @@ TEST(RouteRules, MinimaxA2JogToTheNearMet2TrackPassesEnclosureAndCutRules) {
   auto r = mux_router();
   const int ni = net_index(r, "a2");
   ASSERT_GE(ni, 0);
-  const int y = kCellY + 1190, x_pin = kCellX + 5415, x_via = kCellX + 5290;  // met1 track 420070 of Minimax
+  const int y = kCellY + 1190, x_pin = kCellX + 5415, x_via = kCellX + 5290;
   // the landing at the bar's centre is a candidate of the pin
   const auto a2pin = std::find_if(r.nets[ni].pins.begin(), r.nets[ni].pins.end(), [](const Pin& p) { return p.lef == "A2"; });
   ASSERT_NE(a2pin, r.nets[ni].pins.end());
@@ -316,7 +352,7 @@ TEST(RouteRules, WideMet4PadKeepsTheSpacingFromWiresBesideIt) {
   const int t = 5, x = ly.tc[t], y = 1700 + 3400;  // a met4 track and a met5 track crossing
   const auto pad = r.pad_rect(k, m4, x, y, 0);
   EXPECT_EQ(pad.xh - pad.xl, 1180);
-  // net 1's wire on the next met4 track, its end 0.18 um below the pad's bottom edge, as the 127 Minimax findings
+  // Net 1's wire ends on the next met4 track, 0.18 um below the pad's bottom edge.
   Router::Undo undo;
   const int end = pad.yl - 180;
   ASSERT_TRUE(r.place(m4, t + 1, end - 2000, end, 1, undo));
@@ -522,10 +558,8 @@ TEST(RouteRules, NearbyTerminalsRetryDistinctViaApproachesInTheLocalWindow) {
   }
 }
 
-// A port walled in on its own track gets a jog: metal across the tracks from its bar to the next track. On a RECTONLY
-// layer (ASAP7 M2-M7) the bar, the jog and the landing form one polygon that is not a rectangle: OpenROAD's checker
-// reports 'Rect Only' markers (NVDLA p, mcif2sdp_rd_rsp_pd[38], an M4 port at the die's left edge: 14 of them plus a
-// spacing marker). Here a met3 port at the left edge of the Sky130 frame, with and without RECTONLY on met3.
+// With RECTONLY, a jog on a blocked port track would join the bar and landing into a nonrectangular polygon.
+// Exercise the same edge pin with and without the layer rule.
 TEST(RouteRules, PortJogIsNotMadeOnARectOnlyLayer) {
   const std::string comps
       = "COMPONENTS 1 ;\n- u1 sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\nEND COMPONENTS\n"
@@ -571,7 +605,7 @@ TEST(RouteRules, PortJogIsNotMadeOnARectOnlyLayer) {
 }  // namespace
 
 namespace {
-// R5 when the cell comes after the via (Sky130 Minimax/NVDLA a/Ternip real 'Metal Spacing' markers): the met1 tab at
+// When the cell comes after the via, the met1 tab at
 // the end of a mux4 S0 bar (0.29 x 0.23 um, centred on a met1 track) is 0.155 um from the wire strip of the next track,
 // but only 0.095 um from the 0.26 um M1M2 pad of a via on that track. A cell that takes its site after the via was
 // routed has to see the pad.
@@ -767,9 +801,8 @@ TEST(RouteSites, RowGapWalkMatchesEveryFittingOrigin) {
 
 // The aims of a row's floating cells are not in the row's order: a cell may be planned past a placed neighbour that
 // its aim is short of. A cell that takes a site joins the plan between the placed cells on either side of that site,
-// and among the floating cells planned there by their aims. plan_bounds reads a cell's room from that order; a cell
-// planned on the wrong side of a placed neighbour was slid over it (ASAP7 NVDLA partition_a, 2026-12-08: a NAND2 over
-// a late buffer by one site).
+// and among the floating cells planned there by their aims. plan_bounds reads a cell's room from that order.
+// Inserting it on the wrong side of a placed neighbour can slide one cell over the other.
 TEST(RouteSites, ACellTakingASiteJoinsThePlanBetweenItsPlacedNeighbours) {
   Router r;
   r.site = 1;
@@ -976,6 +1009,67 @@ TEST(RouteRules, FirstLayerAcrossTheRowsLandsAlongThePinBars) {
   }
 }
 
+TEST(RouteRules, UpperRowPinUsesItsTrackOrALegalViaToTheTrackBelow) {
+  const auto run = [&](std::string tag, std::string rect, bool blocked, bool direct) {
+    auto lef = text(n45_lefs().front());
+    std::string obs = (blocked || direct) ? " OBS\n LAYER metal3 ;\n RECT 0 0 0.38 1.4 ;\n END\n" : "";
+    if (tag == "upper_enclosed") {
+      lef.insert(lef.find("END metal4"), " AREA 0.04 ;\n");
+      obs = " OBS\n LAYER metal4 ;\n RECT 0 0 0.38 0.11 ;\n RECT 0 0.99 0.38 1.4 ;\n END\n";
+    }
+    lef.insert(lef.rfind("END LIBRARY"),
+               "MACRO UPPER\n CLASS CORE ;\n SIZE 0.38 BY 1.4 ;\n SITE n45like ;\n"
+               " PIN Z\n DIRECTION OUTPUT ;\n USE SIGNAL ;\n PORT\n LAYER metal4 ;\n RECT "
+                   + rect + " ;\n END\n END Z\n" + obs + "END UPPER\n");
+    livehd::routing::Frame frame;
+    frame.lefs = {write(tag + ".lef", lef)};
+    frame.input_def = write(tag + ".def", n45_frame("COMPONENTS 2 ;\n- u0 UPPER + FIXED ( 0 0 ) N ;\n"
+                                                    "- u1 INV_X1 + FIXED ( 9880 5600 ) N ;\nEND COMPONENTS\n",
+                                                    "NETS 1 ;\n- a ( u0 Z ) ( u1 A ) ;\nEND NETS\n"));
+    Router r;
+    r.setup(frame.lefs, frame.input_def);
+    const auto ni = net_index(r, "a");
+    ASSERT_GE(ni, 0);
+    const auto pin = std::ranges::find(r.nets[ni].pins, "u0/Z", &Pin::name);
+    ASSERT_NE(pin, r.nets[ni].pins.end());
+    if (blocked) {
+      EXPECT_TRUE(pin->cands.empty());
+      return;
+    }
+    ASSERT_FALSE(pin->cands.empty());
+    EXPECT_EQ(std::ranges::any_of(pin->cands, [](const auto& c) { return c.cut < 0; }), direct);
+    if (direct) {
+      EXPECT_TRUE(std::ranges::all_of(pin->cands, [](const auto& c) { return c.cut < 0; }));
+      if (tag == "upper_between_stops") {
+        EXPECT_TRUE(std::ranges::all_of(pin->cands, [&](const auto& c) { return c.y != r.L[c.L].stops[c.s]; }));
+      }
+    } else {
+      for (const auto& c : pin->cands) {
+        EXPECT_EQ(r.L[c.L].name, "metal3");
+        EXPECT_EQ(r.CL.at(c.cut).via, "via3_2");
+      }
+    }
+    frame.output_def = (tmp_dir() / (tag + "_out.def")).string();
+    ph::Floorplan parsed;
+    const auto result = livehd::routing::route_frame(frame, livehd::routing::parse_settings({"--verify"}), &parsed);
+    ASSERT_EQ(parsed.nets.size(), 1u);
+    EXPECT_FALSE(parsed.nets[0].wires.empty());
+    ASSERT_EQ(result.access.size(), 1u) << result.stats;
+    const auto& pins = result.access.front().pins;
+    const auto reported = std::ranges::find(pins, "u0:Z", &livehd::routing::Pin_access::pin);
+    ASSERT_NE(reported, pins.end());
+    EXPECT_EQ(reported->layer, "metal4");
+    for (const auto& finding : result.verify_findings) {
+      ADD_FAILURE() << finding.kind << " " << finding.layer << " " << finding.nets;
+    }
+  };
+  run("upper_direct", "0.01 0.10 0.23 0.50", false, true);
+  run("upper_between_stops", "0.08 0.115 0.11 0.13", false, true);
+  run("upper_via", "0.15 0.13 0.29 0.43", false, false);
+  run("upper_enclosed", "0.025 0.25 0.165 0.85", false, false);
+  run("upper_blocked", "0.15 0.13 0.29 0.43", true, false);
+}
+
 // No stretch of row 0 is as wide as a two-site cell (two-site cells with one free site between them): its neighbours
 // slide apart to open one, rather than the cell going to an empty row 2.8 um away.
 TEST(RouteSites, CellsSlideApartForACellWiderThanEveryGap) {
@@ -1095,8 +1189,8 @@ TEST(RouteRules, MacroEdgePinLandsBesideAWideObstructionByParallelRunLength) {
 }
 // A route in two stages (the clock stage, then the signals): the first gives every macro edge pin its outward bar and
 // routes around the bars; its wires are fixed metal for the second. Fitted anew beside such a wire a bar can come out
-// shorter or find no room at all, and the pin is left without a landing (ASAP7 LiteEth, 2026-12-08: one open net of a
-// memory data pin beside a clock wire). The second stage takes the first one's bars as they were (Frame::edge_stubs).
+// shorter or find no room at all, leaving the pin without a landing. The second stage reuses the bars from the
+// first stage (Frame::edge_stubs).
 TEST(RouteRules, AMacroEdgePinTakesAgainTheBarAnEarlierStageGaveIt) {
   const std::string comps = "COMPONENTS 2 ;\n- m0 SRAM + FIXED ( 9120 0 ) N ;\n- u0 INV_X1 + PLACED ( 1520 2800 ) FS ;\nEND COMPONENTS\n";
   const std::string pin_net = "- q ( m0 rd ) ( u0 A ) ;\n";

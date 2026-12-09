@@ -201,9 +201,8 @@ std::vector<Legroute_plan_report::Pin_move> repair_full_gcells(const lr::Design&
         for (int x = std::max(0, col - r); x <= std::min(g.cols - 1, col + r); ++x) {
           const int t = g.tile(x, y);
           const auto room = g.placeable_sites[size_t(t)];
-          // a destination keeps at least three quarters of its sites (fixed tap cells take a few on Sky130); a
-          // whole free gcell takes the cell at its nearest point, one with a few sites taken at its centre (clear of a
-          // blocked strip along an edge)
+          // Require three quarters of the sites to be available. For a partly occupied gcell, use its centre
+          // to clear fixed sites along its edge. For an empty gcell, use its nearest point.
           if (4 * room < 3 * full_room || s.overlap[size_t(t)] + sites > double(room) || (pins > 0 && s.available[size_t(t)] < pins)) {
             continue;
           }
@@ -334,7 +333,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
   const auto start = lr::Clock::now();
   validate_legroute_options(requested);
   const auto options = resolved_legroute_options(requested, profile ? profile : physical::detect_tech_profile(tech, physical::Tech_policy::route));
-  auto d = lr::build_design(tech, fp, timing, options, profile);
+  auto d = lr::build_design(tech, fp, timing, options);
   auto g = lr::build_grid(d, power);
   Legroute_plan_report out;
   out.local_soft = options.local_soft;
@@ -406,10 +405,8 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       }
     }
     size_t total = 0;
-    // the real capacity (B5, p5g): the via landings the lowest routed layer has in the gcell, its free tracks (after the
-    // power rails) times one landing every two pitches of the layer above along the gcell. One landing per track (the
-    // tracks across the gcell, 32 on a Sky130 4 x 2 gcell) refused OpenROAD's routed Sky130 ternip (55 gcells, up to 45
-    // hard pins) and minimax / NVDLA partition_a; OpenROAD routes them completely.
+    // Count via landings on the lowest routed layer. Each track left free by the power rails can take a landing
+    // every two pitches of the layer above.
     const double along_low = double(low.horizontal ? g.tile_w : g.tile_h);
     const double per_track = g.layers.size() > 1 ? std::max(1.0, std::floor(along_low / (2.0 * double(std::max<int64_t>(1, g.layers[1].pitch))))) : 1.0;
     const auto hard_real = [&](size_t t) { return std::max(1.0, double(g.cap[0][t]) * per_track); };
@@ -561,8 +558,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       }
       // The gate measures a global placement, before the terminal legalizer, which moves cells into the gcells around:
       // a gcell cannot be legalized in place when the cell area of the 5 x 5 gcells around it is over their free area.
-      // One gcell alone (density_gcell_*) and 3 x 3 (density_near_*) are reported: on ASAP7 sha3 65 gcells reach 1.61
-      // alone and 16 reach 1.07 over 3 x 3 (5 x 5 at most 0.89), and the placement legalizes and routes every net.
+      // Report the single-gcell (density_gcell_*) and 3 x 3 (density_near_*) densities separately.
       const auto window = [&](int reach) {
         double cells = 0, room_sum = 0;
         for (int dc = -reach; dc <= reach; ++dc) {
@@ -1541,14 +1537,9 @@ Legroute_plan_report legroute_buffer_verdict(const physical::Technology& tech, p
     local.buffer_drive.enforce_local_capacity = true;
     trial(std::move(local), false);
   }
-  // A large net can exhaust routing tracks if ordinary timing edits spend its entire area allowance. Reuse the budget
-  // once and remeasure both the route and the remaining worst load. The trees are served largest first, not most
-  // critical first: the delay of a net left to its driver grows with its sinks faster than the cells its tree takes,
-  // and the slack that ranks the nets is the slack with the tree (gt2n NVDLA partition_a, 2026-12-08: the cell
-  // allowance ran out with 19 nets of 257 to 1093 sinks unserved, 13 ns on a 515-sink net; funding the largest only
-  // moved the shortage to the next one, and funding those beyond two fanout levels left four of exactly 256 sinks).
-  // The plan with every tree in that order can put more stages in a full gcell than the fit clears (the same design
-  // with the early clock): then only the nets beyond two fanout levels go first.
+  // Slack assumes the planned tree, so it can hide the cost of leaving a high-fanout net unbuffered.
+  // Retry the same budget with the largest trees first and remeasure the route and worst load.
+  // If that order overfills a gcell, give priority only to nets beyond two fanout levels.
   if (options.fund_deferred_tree && options.buffer_drive.alternate_trees && !report.buffer_demand.starved_nets.empty()
       && score(report) == std::tuple{size_t(0), size_t(0), size_t(0)}) {
     const size_t fanout = options.buffer_drive.fanout;

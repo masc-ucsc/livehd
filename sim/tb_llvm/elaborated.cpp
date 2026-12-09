@@ -1867,10 +1867,8 @@ private:
     assign(name, {result, *type});
   }
 
-  // A variable shift of iN is legalized as a barrel of dependent half-width shifts that grows faster than N: the
-  // exact oracle `raw << distance` of wide_variable_shift (135168 bits) took 33 s to compile, over 300 s in a
-  // debug build. Past kMaxBarrelShift bits the shift runs as a loop over the packed 64-bit words instead (the
-  // kernel does the same, pass/lnast_llvm). Constant amounts keep the direct instruction.
+  // Legalizing a variable shift of iN creates a barrel of dependent half-width shifts that grows faster than N.
+  // Use a loop over packed 64-bit words for wide operands, as in pass/lnast_llvm. Constant amounts keep the direct shift.
   static constexpr unsigned kMaxBarrelShift = 4096;
   // `x` (width bits) shifted by `amount`; `oversized` (amount >= width) gives the fill: zero, or the sign of an
   // arithmetic right shift.

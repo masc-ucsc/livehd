@@ -30,6 +30,7 @@
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
 #include "pass/partition/flatten.hpp"
+#include "pass/route/route_tech.hpp"
 #include "placement_technology.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -84,13 +85,15 @@ std::vector<Pin> sinks(Pin driver) {
 }
 Inventory inventory(const Options& options, const physical::Technology& tech) {
   Inventory result;
+  const routing::Row_pin_access access(tech);
   for (auto cell : options.technology().cells.combinational) {
     if (cell.physical_barrier || !tech.macros.contains(cell.name) || !liberty::cell_truth(cell)) {
       continue;
     }
     const auto& macro = tech.macros.at(cell.name);
-    if (!macro.klass.starts_with("CORE") || !physical::row_pins_reachable(tech, macro, {cell.output})
-        || std::any_of(cell.inputs.begin(), cell.inputs.end(), [&](const auto& pin) { return !physical::row_pins_reachable(tech, macro, {pin}); })) {
+    std::vector<std::string_view> pins(cell.inputs.begin(), cell.inputs.end());
+    pins.emplace_back(cell.output);
+    if (!macro.klass.starts_with("CORE") || !access.allows(macro, pins)) {
       continue;
     }
     result.emplace(cell.name, std::move(cell));
@@ -117,9 +120,8 @@ Special_pins scan_special_pins(const liberty::Cell_library& library, bool protec
     }
   }
   // A clock gate's enable and test inputs are data: the timer checks them like a flop's D (the "gated clock" group).
-  // Seeding protection at them froze the whole enable cone and, through the unary-branch rule below, every buffer
-  // hanging off it: Sky130 NVDLA a kept minimum-size synthesis buffers (clkbuf_1/buf_1, 16 loads, 200-360 fF over
-  // 0.6-1.1 mm) on its 50 worst ideal-clock paths, which neither sizing nor the buffer forest could touch.
+  // Seeding protection at these inputs would freeze the enable cone and its unary branches, preventing repair
+  // from sizing or buffering those data paths.
   // LHD_PROTECT_ICG_ENABLE=1 restores the old seeds, for A/B runs.
   const bool protect_enable = livehd::debug::env<"LHD_PROTECT_ICG_ENABLE">() != nullptr;
   for (const auto& c : library.icgs) {
@@ -574,12 +576,8 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
         };
         return cost(a) < cost(b);
       });
-      // A setup-violating driver takes the smallest cell that covers its slack deficit, not the fastest one: the
-      // fastest is the largest drive (Sky130 sha3: 162 buffers went to clkbuf_16), and the growth allowance it spends
-      // is then gone before the minimum-size drivers of long nets are reached. When no cell covers the deficit, the
-      // pick is the best gain per added area among the cells that give at least half the largest gain.
-      // synth.place.resize.pick=cover (the default; user 2026-11-29): Sky130 sha3 left 16 more nets unrouted, a
-      // routing problem to solve on its own.
+      // The smallest cell that covers the slack deficit preserves the growth budget for later drivers.
+      // If none covers it, maximize gain per added area among cells that achieve at least half the largest gain.
       const double deficit = -pin->slack.value_or(0) * timing.time_unit_ps;
       if (options.resize_pick == "cover" && deficit > 0 && !ladder.empty()) {
         const double now = drive_cost(*current, load);
@@ -1314,8 +1312,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
   } else if (timing.has_pins() && edit.kind != "virtual_fixed") {
     drive_cells.clear();
     std::vector<Buffer_drive> drives;
-    // A tree built for routability (reason "wide") also keeps the mapper's fanout per buffer: without a Liberty
-    // max_fanout a strong buffer otherwise took 198 of a port's 718 loads (sky130 sha3).
+    // A tree built for routability (reason "wide") keeps the mapper's fanout per buffer even when Liberty omits max_fanout.
     // A split before the global route (reason "split", synth.place.repair_electrical.fanout_limit) keeps it too.
     const size_t fanout_cap = edit.reason == "wide" || edit.reason == "split" ? std::max<size_t>(2, edit.fanout) : std::max<size_t>(2, locations.size());
     const auto model = [&](const Buffer& cell) {
@@ -2063,8 +2060,7 @@ static unsigned and_arity(const Buffer& cell) {
 }
 // Cascaded clock gates: AND(AND(clk, q0), q1) -> AND3(clk, q0, q1). A gated domain two gates below its root clock
 // gets a clock tree that starts after the first gate's tree, so after CTS it arrives late against the first domain
-// and its paths need hold buffers (HighTide coralnpu: 7,651 flops two AND2 levels below io_aclk, 16.6k ORFS hold
-// buffers vs OpenROAD's ~200, whose Yosys netlist ANDs the enables in one AND3). The function is identical and the
+// and its paths can need hold buffers. The function is identical and the
 // enable latches keep their clocks, so the merged gate is glitch-free exactly when the cascade was. Only an AND cell
 // whose output reaches clock pins is rewritten; the inner gate stays for its other loads and is deleted when unused.
 static unsigned flatten_clock_gate_chains(hhds::Graph& graph, const Inventory& cells, const Special_pins& clock_pins, const Options& options) {
@@ -3010,9 +3006,8 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
     for (const auto& net : result.placed.parasitics->nets) {
       const auto tree = roots.find(net.driver);
       if (tree == roots.end()) {
-        // Not a recorded tree, but wider than routing can take as one net: a buffer kept at a partition boundary or a
-        // port that fans out to hundreds of sinks (sky130 sha3: 26 such nets of 114-718 pins, 20 unrouted). Clock nets
-        // belong to the clock tree.
+        // A partition-boundary buffer or primary port can exceed the routing fanout limit without a recorded tree.
+        // The clock tree handles clock nets separately.
         const auto route_fanout = static_cast<int64_t>(options.virtual_buffer_route_fanout);
         if ((!options.virtual_repeater_model && route_fanout <= 0) || fallback == nullptr) {
           continue;
@@ -3791,8 +3786,7 @@ Repair_result finalize_placement(const Result& initial, const Options& requested
   // Preserve IO locations while rebuilding RC and legalizing the repaired cells. The freeze is for this solve
   // only: the status restored afterwards is the user's. A pin is a user constraint only through an imported
   // floorplan; without one every pin is the placer's own, even when an earlier stage froze it (the macro-to-cell
-  // handoff writes FIXED pins and the repair steps inherit them). Restoring that freeze kept the final handoff
-  // from shaping the pins on the IO layers, and the router found no access point (partition_a, DRT-0074).
+  // handoff writes FIXED pins and the repair steps inherit them).
   const bool user_pins = !requested.floorplan.empty();
   for (auto& terminal : frame.terminals) {
     const bool supply = terminal.use == "POWER" || terminal.use == "GROUND";

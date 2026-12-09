@@ -66,11 +66,15 @@ constexpr Prefix_rule kRules[] = {
     {                  "synth.route.watchdog_s",  true,                   "compile", Option_class::nonsemantic},
     // placement reads synth.route itself (route handoff, wished positions) and the clock stage option
     {                             "synth.route",  true,                   "compile",    Option_class::semantic},
+    {                      "synth.route.layers",  true,     "pass.place.io_resynth",    Option_class::semantic},
+    {                     "synth.route.hi_cost",  true, "pass.place.final_legalize",    Option_class::semantic},
+    {              "synth.route.trunk_min_rows",  true, "pass.place.final_legalize",    Option_class::semantic},
     {        "synth.route.clock_trunk_discount",  true, "pass.place.final_legalize",    Option_class::semantic},
     {                 "synth.route.clock_stage",  true, "pass.place.final_legalize",    Option_class::semantic},
     {                       "synth.route.hold_", false,    "pass.route.hold_repair",    Option_class::semantic},
     {                   "synth.route.post_size", false,      "pass.route.post_size",    Option_class::semantic},
-    // synth.route.timing and synth.route.timing_coupling: the post-route extraction and its timer
+    // Clock planning can consume the same coupling characterization before routing.
+    {             "synth.route.timing_coupling",  true,     "pass.place.io_resynth",    Option_class::semantic},
     {                      "synth.route.timing", false,         "pass.route.timing",    Option_class::semantic},
     {                            "synth.route.", false,                "pass.route",    Option_class::semantic},
     // read by the stop before the detailed route (part of pass.route); the gate only reports continue_on_failure (its

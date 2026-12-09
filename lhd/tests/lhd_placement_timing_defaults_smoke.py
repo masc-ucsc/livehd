@@ -97,7 +97,12 @@ assert 'pass.place.timing_driven' in phases and 'pass.place.resize' in phases, p
 assert phases.index('pass.place.resize') < phases.index('pass.place.final_legalize'), phases
 # Explicit router grids must survive the generated frame and DEF handoff.
 tracks = root / 'tracks.tcl'
-tracks.write_text('make_tracks met1 -x_offset .17 -x_pitch .34 -y_offset .17 -y_pitch .34\n')
+# Once a design has TRACKS, only the tracked layers route (OpenROAD make_tracks): give the whole sky130hd stack.
+tracks.write_text('make_tracks met1 -x_offset .17 -x_pitch .34 -y_offset .17 -y_pitch .34\n'
+                  'make_tracks met2 -x_offset .23 -x_pitch .46 -y_offset .23 -y_pitch .46\n'
+                  'make_tracks met3 -x_offset .34 -x_pitch .68 -y_offset .34 -y_pitch .68\n'
+                  'make_tracks met4 -x_offset .46 -x_pitch .92 -y_offset .46 -y_pitch .92\n'
+                  'make_tracks met5 -x_offset 1.7 -x_pitch 3.4 -y_offset 1.7 -y_pitch 3.4\n')
 run('explicit_tracks', ['--set', 'synth.place=true', '--set', f'synth.place.tracks={tracks}'])
 track_def = (root/'explicit_tracks/synth/place/out.def').read_text()
 assert re.search(r'^TRACKS X 170 DO \d+ STEP 340 LAYER met1 ;$', track_def, re.M), track_def[:1000]
@@ -120,7 +125,7 @@ alignment = json.loads((root/'default/synth/place/alignment.json').read_text())
 assert alignment['global_same_master'] and alignment['weight'] == 25, alignment
 assert alignment['gp_alignment_seconds'] == 0, alignment
 td = q['timing_driven']
-assert td['initial_timing_source'] == 'post_synthesis_zero_wire', td
+assert td['initial_timing_source'] == 'post_synthesis_estimated_wire', td
 assert set(td['initial_weights'].values()) == {1}, td
 assert td['timing_min_weight'] == .5 and td['timing_max_weight'] == 2 and td['timing_smoothing'] == .5, td
 assert td['skipped_setup_met'] and td['rounds'] == [], td
@@ -129,7 +134,7 @@ assert 'pass.place.post_synth_timing' in [p['name'] for p in timed['phases']]
 # The same XOR paths get extra weight when their clock period leaves no setup slack.
 tight = run('tight', ['--set', 'synth.place=true'], period=0.4)
 tight_td = tight['qor']['place']['timing_driven']
-assert tight_td['initial_timing_source'] == 'post_synthesis_zero_wire', tight_td
+assert tight_td['initial_timing_source'] == 'post_synthesis_estimated_wire', tight_td
 assert max(tight_td['initial_weights'].values()) > 1, tight_td
 assert not tight_td['skipped_setup_met'] and tight_td['rounds'], tight_td
 

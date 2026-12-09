@@ -322,7 +322,7 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
   }
   w.EndObject();
   w.Key("initial_timing_source");
-  w.String(result.placed.net_weights.empty() ? "first_placement" : "post_synthesis_zero_wire");
+  w.String(result.placed.net_weights.empty() ? "first_placement" : "post_synthesis_estimated_wire");
   w.Key("skipped_setup_met");
   w.Bool(best.wns && *best.wns >= 0);
   w.Key("before_delay");

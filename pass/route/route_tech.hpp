@@ -1,11 +1,17 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
+#include <map>
+#include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
-#include "inou/lefdef/physical.hpp"
+#include "inou/lefdef/routing_rules.hpp"
 
 namespace livehd::routing {
 // What the track-interval router needs to know about a technology, read from the technology LEF.
@@ -27,13 +33,13 @@ struct Tech_layer {
   int w = 0, spacing = 0, e2e = 0, cs = 0, minlen = 0, ext = 0, wide = 0, bump = 0;
   int pitch = 0;         // LEF pitch across the wires; the router replaces it with the DEF track pitch
   int64_t min_area = 0;  // minimum area in squared database units, 0 when the LEF states none
-  // LEF58_RECTONLY: every connected polygon of the layer has to be a rectangle (ASAP7 M2-M7), so no metal may run across
+  // LEF58_RECTONLY: every connected polygon of the layer has to be a rectangle, so no metal may run across
   // the tracks between two wires on neighbouring tracks.
   bool rect_only = false;
   // Spacing kept from metal at least this wide (LEF width table), ascending; empty when the LEF has none.
   std::vector<std::pair<int, int>> width_spacing;
   // The width table by parallel run length (SPACINGTABLE PARALLELRUNLENGTH), kept only when the spacing depends on the
-  // run (more than one length column; nangate45, not ASAP7 or Sky130HD): prl_len ascending, and per width row (ascending)
+  // run (more than one length column): prl_len ascending, and per width row (ascending)
   // the spacing of each column. A short piece beside wide metal (a via pad next to a macro obstruction) then keeps the
   // short-run spacing instead of the largest entry of its row.
   std::vector<int> prl_len;
@@ -47,20 +53,58 @@ struct Tech_cut {
   physical::Rect lower_pad, upper_pad;  // via metal on the two layers
 };
 struct Tech_stack {
-  std::string pin_layer;            // the layer standard-cell pins are on; not routed
-  bool pin_horiz = false;           // the pin shapes are mostly wider than tall (pin_shapes_horizontal)
-  std::vector<Tech_layer> layers;   // routed layers, bottom up
-  std::vector<Tech_cut> cuts;       // cuts[k] joins layers[k - 1] (the pin layer for k == 0) and layers[k]
-  int grid = 1;                     // manufacturing grid
-  std::vector<std::string> unused;  // top layers left out because their via pad does not fit the tracks below
+  std::string pin_layer;                 // the layer standard-cell pins are on; not routed
+  bool pin_horiz = false;                // the pin shapes are mostly wider than tall (pin_shapes_horizontal)
+  int first_signal = 0, signal_end = 0;  // [first_signal, signal_end) permits through wires
+  std::vector<Tech_layer> layers;        // routed layers, bottom up
+  std::vector<Tech_cut> cuts;            // cuts[k] joins layers[k - 1] (the pin layer for k == 0) and layers[k]
+  int grid = 1;                          // manufacturing grid
+  std::vector<std::string> unused;       // top layers left out because their via pad does not fit the tracks below
 };
-// Derives the stack from the LEF. `has_tracks(layer, horizontal)` says whether the frame has tracks for that layer in
-// its preferred direction. The routed layers are those of the registered technology profile when the LEF matches one
-// that states a routing policy, and otherwise every routing layer above the lowest one that has tracks. Throws
-// std::runtime_error naming what is missing when the LEF cannot be served by the model.
 // Whether the standard-cell signal pins on `pin_layer` are mostly wider than tall (counted over the rectangles of the
 // CORE macros); the LEF direction of the layer on a tie. The pin via's landing has to be narrow across the pin shapes.
 bool pin_shapes_horizontal(const physical::Technology& tech, const std::string& pin_layer);
+// Half-open indices in LEF order for an inclusive LOW:HIGH constraint. Empty limits select the whole stack.
+std::pair<std::size_t, std::size_t> signal_layer_range(const std::vector<std::string>& order, std::string_view limits);
+// Through-wire metals for global capacity. On stacks with a dedicated pin layer, escape is the first
+// reachable metal above it. Two-metal estimates use both directions, including the pin metal.
+struct Capacity_layers {
+  std::string escape;
+  std::vector<std::string> signals;
+};
+Capacity_layers derive_capacity_layers(const physical::Technology&, int64_t dbu, const std::function<bool(const std::string&, bool)>& has_tracks,
+                                       bool route_escape, std::string_view limits = {});
+// Local access for one LEF port. Coordinates and via pads are in DBU. Empty track/stop spans allow
+// any manufacturing-grid phase before placement. A visitor returning true stops the search.
+struct Row_pin_port {
+  Row_pin_port(const physical::Technology&, const physical::Signal_metal_rules&, const physical::Macro&, const physical::Pin&, size_t port, const Ann_place&,
+               int64_t dbu);
+  bool visit(const std::string& pin_layer, const std::string& wire_layer, const Tech_cut* via, std::span<const int> tracks, std::span<const int> stops,
+             const std::function<bool(int, int)>& visitor) const;
+
+private:
+  const physical::Technology& tech;
+  const physical::Signal_metal_rules& rules;
+  int64_t dbu;
+  std::map<std::string, std::vector<physical::Rect>> metal;
+  std::map<std::string, std::vector<physical::Shape>> obstacles;
+};
+
+// Library inventory tests potential access on the connected LEF stack before an instance has a row or DEF tracks.
+class Row_pin_access {
+  const physical::Technology& tech;
+  physical::Signal_metal_rules rules;
+  std::vector<std::string> wires;
+  std::vector<Tech_cut> cuts;
+
+public:
+  explicit Row_pin_access(const physical::Technology&);
+  bool allows(const physical::Macro&, std::span<const std::string_view> names) const;
+  bool allows(const physical::Macro& master, std::initializer_list<std::string_view> names) const { return allows(master, std::span(names)); }
+};
+
+// Follow single-cut vias from the lowest standard-cell signal-pin metal through preferred-direction tracks.
+// With no pin geometry use the lowest LEF routing layer. limits optionally bounds signal wires to LOW:HIGH.
 Tech_stack derive_tech_stack(const physical::Technology& tech, int64_t dbu, const std::function<bool(const std::string&, bool)>& has_tracks,
-                             bool keep_unfit_top = false);
+                             bool keep_unfit_top = false, std::string_view limits = {});
 }  // namespace livehd::routing

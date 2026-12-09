@@ -12,9 +12,11 @@
 #include <regex>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
+#include "rapidjson/document.h"
 #include "steiner_net.hpp"
 
 namespace livehd::placement {
@@ -105,7 +107,7 @@ struct Parsed_rc {
   std::optional<Rc> signal, clock;
 };
 Parsed_rc parse_rc(const physical::Technology& tech, const std::string& liberty, const std::string& rc_file, bool detailed,
-                   std::optional<std::string_view> contents = std::nullopt) {
+                   std::optional<std::string_view> contents = std::nullopt, bool standalone_layers = false) {
   Parsed_rc parsed;
   auto& layers = parsed.table.layers;
   parsed.table.source = rc_file.empty() ? "LEF" : rc_file;
@@ -231,7 +233,7 @@ Parsed_rc parse_rc(const physical::Technology& tech, const std::string& liberty,
         if (args.contains("-clock") || !args.contains("-signal")) {
           parsed.clock = rc;
         }
-      } else if (args.contains("-layer") && tech.layers.contains(args.at("-layer"))) {
+      } else if (args.contains("-layer") && (standalone_layers || tech.layers.contains(args.at("-layer")))) {
         layers[args.at("-layer")] = rc;
         parsed.table.characterized.insert(args.at("-layer"));
       } else {
@@ -242,11 +244,60 @@ Parsed_rc parse_rc(const physical::Technology& tech, const std::string& liberty,
   return parsed;
 }
 }  // namespace
+Wire_rc unplaced_file_rc(const std::string& liberty, const std::string& rc_file) {
+  const auto parsed = parse_rc({}, liberty, rc_file, false, std::nullopt, true);
+  if (parsed.signal) {
+    return {parsed.signal->r, parsed.signal->c, parsed.signal->r, parsed.signal->c, rc_file};
+  }
+  if (parsed.table.layers.empty()) {
+    throw std::runtime_error(rc_file + ": supply signal or layer RC for unplaced timing");
+  }
+  double r = 0, c = 0;
+  for (const auto& [layer, rc] : parsed.table.layers) {
+    r += rc.r;
+    c += rc.c;
+  }
+  r /= parsed.table.layers.size();
+  c /= parsed.table.layers.size();
+  return {r, c, r, c, "mean of layers in " + rc_file};
+}
+Wire_coupling read_wire_coupling(const std::string& path) {
+  Wire_coupling model;
+  const auto contents = text(path);
+  rapidjson::Document doc;
+  if (doc.Parse(contents.data(), contents.size()).HasParseError() || !doc.IsObject() || !doc.HasMember("layers") || !doc["layers"].IsObject()) {
+    throw std::invalid_argument(path + ": expected a coupling profile with a layers object");
+  }
+  for (auto it = doc["layers"].MemberBegin(); it != doc["layers"].MemberEnd(); ++it) {
+    const auto& l = it->value;
+    const auto ok
+        = [&](const char* k) { return l.IsObject() && l.HasMember(k) && l[k].IsNumber() && std::isfinite(l[k].GetDouble()) && l[k].GetDouble() >= 0; };
+    if (!ok("ground_ff_um") || !ok("coupling_ff_um")) {
+      throw std::invalid_argument(path + ": layer " + it->name.GetString() + " needs nonnegative ground_ff_um and coupling_ff_um");
+    }
+    model.coupling_ff_um[it->name.GetString()] = {l["ground_ff_um"].GetDouble(), l["coupling_ff_um"].GetDouble()};
+  }
+  if (doc.HasMember("via_ff") && doc["via_ff"].IsNumber() && doc["via_ff"].GetDouble() >= 0) {
+    model.via_ff = doc["via_ff"].GetDouble();
+  }
+  return model;
+}
+std::optional<double> Route_technology_rc::via_resistance(const physical::Technology& tech, const std::string& cut, const std::string& via) const {
+  if (auto it = cut_resistance_ohm.find(cut); it != cut_resistance_ohm.end()) {
+    return it->second;
+  }
+  if (auto it = via_resistance_ohm.find(via); it != via_resistance_ohm.end()) {
+    return it->second;
+  }
+  if (auto it = tech.cut_layers.find(cut); it != tech.cut_layers.end() && it->second.resistance > 0) {
+    return it->second.resistance;
+  }
+  return std::nullopt;
+}
 Route_technology_rc technology_route_rc(const physical::Technology& tech, const std::string& liberty, const std::string& rc_file) {
   return parse_rc(tech, liberty, rc_file, true).table;
 }
 namespace {
-constexpr double kDoubleSpacedCapacitance = 0.90;
 // The layers named by a clock_layers specification, in routing order.
 std::vector<std::string> clock_layer_names(const physical::Technology& tech, const Route_technology_rc& table, std::string_view spec) {
   const auto& order = tech.routing_layers;
@@ -296,17 +347,121 @@ std::vector<std::string> clock_layer_names(const physical::Technology& tech, con
   }
   return names;
 }
+// Track length and placed bounding-box demand are both in DEF DBU. Demand is
+// shared over the available layers in each preferred direction before routing.
+struct Clock_tracks {
+  std::map<std::string, double> count, pitch_um;
+  std::array<std::optional<double>, 2> occupancy{};
+};
+Clock_tracks clock_tracks(const physical::Technology& tech, const Clock_wire_context& context) {
+  Clock_tracks tracks;
+  if (!context.floorplan || context.floorplan->dbu <= 0) {
+    return tracks;
+  }
+  const auto& fp = *context.floorplan;
+  for (const auto& t : fp.tracks) {
+    const auto layer = tech.layers.find(t.layer);
+    if (layer == tech.layers.end() || t.count <= 0 || t.step <= 0 || t.axis != (layer->second.direction == "VERTICAL" ? "X" : "Y")) {
+      continue;
+    }
+    // Multiple track patterns can interleave. Their counts add, but no one
+    // pattern's step describes the distance to the nearest legal track.
+    tracks.pitch_um[t.layer] = tracks.count.contains(t.layer) ? 0.0 : double(t.step) / fp.dbu;
+    tracks.count[t.layer] += t.count;
+  }
+  if (!context.placed_span || fp.die.empty()) {
+    return tracks;
+  }
+  const std::array extent{fp.die.xh - fp.die.xl, fp.die.yh - fp.die.yl};
+  Wire_span capacity{};
+  for (const auto& name : tech.routing_layers) {
+    const auto& layer = tech.layers.at(name);
+    const size_t side = layer.direction == "VERTICAL";
+    const double pitch = side ? layer.pitch_x : layer.pitch_y;
+    if (auto it = tracks.count.find(name); it != tracks.count.end()) {
+      capacity[side] += extent[side] * it->second;
+    } else if (pitch > 0) {
+      capacity[side] += extent[0] * extent[1] / (fp.dbu * pitch);
+    }
+  }
+  for (size_t side = 0; side < 2; ++side) {
+    if (capacity[side] > 0) {
+      tracks.occupancy[side] = std::clamp((*context.placed_span)[side] / capacity[side], 0., 1.);
+    }
+  }
+  return tracks;
+}
+physical::Lef_ndr_layer clock_layer_rule(const physical::Technology& tech, const Clock_wire_context& context, const std::string& rule,
+                                         const std::string& layer) {
+  physical::Lef_ndr_layer result;
+  if (rule.empty()) {
+    return result;
+  }
+  const auto& fp = *context.floorplan;
+  if (fp.snapshot_ndr.library_rules.contains(rule)) {
+    const auto& layers = tech.nondefault_rules.at(rule).layers;
+    if (const auto it = layers.find(layer); it != layers.end()) {
+      result = it->second;
+    }
+  }
+  if (const auto widths = fp.nondefault_rules.find(rule); widths != fp.nondefault_rules.end() && widths->second.contains(layer)) {
+    result.width = double(widths->second.at(layer)) / fp.dbu;
+  }
+  if (const auto spacing = fp.snapshot_ndr.spacing.find(rule); spacing != fp.snapshot_ndr.spacing.end() && spacing->second.layers.contains(layer)) {
+    result.spacing = double(spacing->second.layers.at(layer)) / fp.dbu;
+  }
+  return result;
+}
+std::pair<double, std::string_view> clock_layer_cap(const physical::Layer& layer, const std::string& name, double nominal, bool from_file,
+                                                    const Clock_wire_context& context, const Clock_tracks& tracks, const physical::Lef_ndr_layer& rule) {
+  const size_t side = layer.direction == "VERTICAL";
+  const double pitch = side ? layer.pitch_x : layer.pitch_y;
+  const auto pattern = tracks.pitch_um.find(name);
+  const double used_pitch = pattern != tracks.pitch_um.end() && pattern->second > 0 ? pattern->second : pitch;
+  const double width = rule.width.value_or(layer.width);
+  const double gap = std::max(used_pitch - .5 * (width + layer.width), rule.spacing.value_or(0.));
+  const bool known_gap = layer.width > 0 && pitch > layer.width && gap > 0;
+  // First-order lateral coupling varies inversely with the edge-to-edge gap.
+  const double gap_scale = known_gap ? (pitch - layer.width) / gap : 1.;
+  const double self = (layer.width * layer.capacitance + 2 * layer.edge_cap) * 1000;
+  const double rule_self = (width * rule.capacitance.value_or(layer.capacitance) + 2 * rule.edge_cap.value_or(layer.edge_cap)) * 1000;
+  const bool rule_cap = rule.capacitance.has_value() || rule.edge_cap.has_value();
+  if (context.coupling) {
+    if (auto it = context.coupling->coupling_ff_um.find(name); it != context.coupling->coupling_ff_um.end()) {
+      const auto [reference_ground, adjacent] = it->second;
+      const double ground = rule_cap ? rule_self : std::max(0., reference_ground + (rule_self - self));
+      if (const auto occupancy = tracks.occupancy[side]) {
+        return {ground + 2 * *occupancy * adjacent * gap_scale, "placed track demand"};
+      }
+      // Without placed demand, the layer table supplies the reference total.
+      return {ground + std::clamp(nominal - reference_ground, 0., 2 * adjacent) * gap_scale, "coupling profile and nominal layer"};
+    }
+  }
+  if (!from_file || (rule_cap && !(layer.capacitance > 0 && layer.edge_cap > 0))) {
+    return {rule_self, rule_cap ? "LEF nondefault capacitance" : "nominal layer"};
+  }
+  if (known_gap && gap_scale == 1.) {
+    return {std::max(0., nominal + (rule_self - self)), rule_cap ? "LEF nondefault capacitance" : "nominal layer"};
+  }
+  // An independent LEF area and fringe characterization supplies a floor
+  // when the RC table gives a total for the ordinary pitch.
+  if (known_gap && layer.capacitance > 0 && layer.edge_cap > 0 && self <= nominal) {
+    return {rule_self + (nominal - self) * gap_scale, "LEF and track spacing"};
+  }
+  if (rule_cap) {
+    return {rule_self, "LEF nondefault capacitance"};
+  }
+  if (known_gap && gap_scale > 1.) {
+    return {nominal, "nominal layer"};
+  }
+  return {.90 * nominal, "10% fallback"};
+}
 // Direction-averaged RC of the layers; a direction without a layer takes the other one's average.
-std::optional<Wire_rc> clock_layer_rc(const physical::Technology& tech, const Parsed_rc& parsed, std::string_view spec, const std::string& source) {
-  if (spec.empty()) {
-    return std::nullopt;
-  }
-  const auto names = clock_layer_names(tech, parsed.table, spec);
-  if (names.empty()) {
-    return std::nullopt;
-  }
+Wire_rc clock_layer_rc(const physical::Technology& tech, const Parsed_rc& parsed, const std::vector<std::string>& names, const Clock_wire_context& context,
+                       const Clock_tracks& tracks, const std::string& rule) {
   std::array<std::pair<double, double>, 2> sum{};
   std::array<unsigned, 2> count{};
+  std::string methods;
   for (const auto& name : names) {
     const auto rc = parsed.table.layers.find(name);
     if (rc == parsed.table.layers.end() || !(rc->second.r >= 0) || !(rc->second.c >= 0)) {
@@ -314,7 +469,10 @@ std::optional<Wire_rc> clock_layer_rc(const physical::Technology& tech, const Pa
     }
     const size_t side = tech.layers.at(name).direction == "VERTICAL" ? 1 : 0;
     sum[side].first += rc->second.r;
-    sum[side].second += rc->second.c;
+    const auto [cap, method] = clock_layer_cap(tech.layers.at(name), name, rc->second.c, parsed.table.characterized.contains(name), context, tracks,
+                                               clock_layer_rule(tech, context, rule, name));
+    sum[side].second += cap;
+    methods += (methods.empty() ? "" : ", ") + name + " " + std::string(method);
     ++count[side];
   }
   const auto mean
@@ -330,15 +488,12 @@ std::optional<Wire_rc> clock_layer_rc(const physical::Technology& tech, const Pa
   for (const auto& name : names) {
     used += (used.empty() ? "" : ",") + name;
   }
-  // The hand-off routes the trunks with twice the track spacing, and the layer tables are for the default spacing:
-  // less coupling to the neighbours, less capacitance. Against the global-route estimate of 10,105 coralnpu sinks on
-  // ASAP7, the M6 and M7 average gives a mean error of 62 ps (all pessimistic) and the same resistance with 10% less
-  // capacitance 9 ps (median +0.8 ps); 5% less gives 33 ps and 15% less 30 ps. The factor is that measurement.
-  return Wire_rc{h.first, h.second * kDoubleSpacedCapacitance, v.first, v.second * kDoubleSpacedCapacitance, "clock layers " + used + " of " + source};
+  return Wire_rc{h.first, h.second, v.first, v.second, "clock layers " + used + " of " + parsed.table.source + " (" + methods + ")"};
 }
 }  // namespace
 Net_wire_rc technology_net_wire_rc(const physical::Technology& tech, const std::string& liberty, const std::string& rc_file, double resistance,
-                                   double capacitance, double rc_pessimism, std::optional<std::string_view> liberty_text, std::string_view clock_layers) {
+                                   double capacitance, double rc_pessimism, std::optional<std::string_view> liberty_text, std::string_view clock_layers,
+                                   Clock_wire_context context) {
   if (!std::isfinite(rc_pessimism) || rc_pessimism < 1) {
     throw std::invalid_argument("rc_pessimism must be finite and at least 1");
   }
@@ -362,8 +517,21 @@ Net_wire_rc technology_net_wire_rc(const physical::Technology& tech, const std::
   const auto parsed = parse_rc(tech, liberty, rc_file, false, liberty_text);
   const auto& layers = parsed.table.layers;
   const auto with_clock = [&](const Wire_rc& signal_wire) -> Net_wire_rc {
-    if (auto layered = clock_layer_rc(tech, parsed, clock_layers, rc_file.empty() ? "LEF" : rc_file)) {
-      return {signal_wire, pessimize(*layered)};
+    if (!clock_layers.empty()) {
+      const auto layers = clock_layer_names(tech, parsed.table, clock_layers);
+      if (!layers.empty()) {
+        const auto tracks = clock_tracks(tech, context);
+        const auto model = [&](const std::string& rule) { return pessimize(clock_layer_rc(tech, parsed, layers, context, tracks, rule)); };
+        Net_wire_rc wire{signal_wire, model({})};
+        if (context.floorplan) {
+          for (const auto& [net, rule] : context.floorplan->snapshot_ndr.net_rules) {
+            if (!wire.clock_by_rule.contains(rule)) {
+              wire.clock_by_rule.emplace(rule, model(rule));
+            }
+          }
+        }
+        return wire;
+      }
     }
     if (parsed.clock) {
       const auto& clock = *parsed.clock;
@@ -437,20 +605,78 @@ physical::Rc_net steiner_rc(std::string driver, const std::vector<std::pair<std:
   }
   return rc;
 }
+namespace {
+struct Floorplan_pins {
+  const physical::Floorplan& fp;
+  const physical::Technology& tech;
+  std::unordered_map<std::string_view, const physical::Component*> instances;
+  std::unordered_map<std::string_view, const physical::Terminal*> ports;
+
+  Floorplan_pins(const physical::Floorplan& fp, const physical::Technology& tech) : fp(fp), tech(tech) {
+    for (const auto& c : fp.components) {
+      instances.emplace(c.name.view(), &c);
+    }
+    for (const auto& t : fp.terminals) {
+      ports.emplace(t.name, &t);
+    }
+  }
+  std::optional<std::tuple<double, double, bool>> pin(const physical::Connection& conn) const {
+    double x, y;
+    bool output;
+    if (conn.instance == "PIN") {
+      const auto& t = *ports.at(conn.pin.view());
+      if (t.status == physical::Status::UNPLACED) {
+        return std::nullopt;
+      }
+      x = t.x;
+      y = t.y;
+      output = t.direction == "INPUT";
+    } else {
+      const auto& c = *instances.at(conn.instance.view());
+      const auto& master = tech.macros.at(c.macro);
+      if (c.place.status == physical::Status::UNPLACED) {
+        return std::nullopt;
+      }
+      const auto offset = placement::placement_pin_offset(master, conn.pin, c.place.orientation, fp.dbu);
+      x = c.place.x + offset.first;
+      y = c.place.y + offset.second;
+      output = master.pins.at(conn.pin).direction == "OUTPUT";
+    }
+    return std::tuple{x, y, output};
+  }
+};
+}  // namespace
+std::optional<Wire_span> placed_wire_span(const physical::Floorplan& fp, const physical::Technology& tech) {
+  const Floorplan_pins locations(fp, tech);
+  Wire_span total{};
+  bool found = false;
+  for (const auto& net : fp.nets) {
+    if (net.connections.size() < 2 || net.use == "POWER" || net.use == "GROUND") {
+      continue;
+    }
+    std::optional<physical::Rect> bounds;
+    for (const auto& conn : net.connections) {
+      const auto p = locations.pin(conn);
+      if (!p) {
+        return std::nullopt;
+      }
+      const auto [x, y, output] = *p;
+      const physical::Rect point{x, y, x, y};
+      bounds = bounds ? bounds->hull(point) : point;
+    }
+    total[0] += bounds->xh - bounds->xl;
+    total[1] += bounds->yh - bounds->yl;
+    found = true;
+  }
+  return found ? std::optional{total} : std::nullopt;
+}
 physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const physical::Technology& tech, const Net_wire_rc& wire) {
   return estimate_floorplan_rc(fp, tech, wire, {});
 }
 
 physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const physical::Technology& tech, const Net_wire_rc& wire,
                                            const std::map<std::string, Wire_rc>& driver_rc, std::optional<std::span<const size_t>> subset) {
-  std::unordered_map<std::string_view, const physical::Component*> instances;
-  for (const auto& c : fp.components) {
-    instances.emplace(c.name.view(), &c);
-  }
-  std::unordered_map<std::string_view, const physical::Terminal*> ports;
-  for (const auto& t : fp.terminals) {
-    ports.emplace(t.name, &t);
-  }
+  const Floorplan_pins locations(fp, tech);
   physical::Parasitics result;
   result.identity = wire.signal.source;
   const size_t count = subset ? subset->size() : fp.nets.size();
@@ -462,27 +688,11 @@ physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const 
     std::vector<std::pair<std::string, std::pair<double, double>>> pins;
     std::string driver;
     for (const auto& conn : net.connections) {
-      double x, y;
-      bool output;
-      if (conn.instance == "PIN") {
-        const auto& t = *ports.at(conn.pin.view());
-        if (t.status == physical::Status::UNPLACED) {
-          throw std::invalid_argument("missing placement for port " + t.name);
-        }
-        x = t.x;
-        y = t.y;
-        output = t.direction == "INPUT";
-      } else {
-        const auto& c = *instances.at(conn.instance.view());
-        const auto& master = tech.macros.at(c.macro);
-        if (c.place.status == physical::Status::UNPLACED) {
-          throw std::invalid_argument("missing placement for cell " + c.name);
-        }
-        const auto offset = placement::placement_pin_offset(master, conn.pin, c.place.orientation, fp.dbu);
-        x = c.place.x + offset.first;
-        y = c.place.y + offset.second;
-        output = master.pins.at(conn.pin).direction == "OUTPUT";
+      const auto pose = locations.pin(conn);
+      if (!pose) {
+        throw std::invalid_argument("missing placement for " + physical::connection_label(conn));
       }
+      const auto [x, y, output] = *pose;
       const auto label = physical::connection_label(conn);
       pins.emplace_back(label, std::pair{x, y});
       if (output) {
@@ -496,8 +706,17 @@ physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const 
       throw std::invalid_argument("no physical driver on " + net.name);
     }
     const auto override = driver_rc.find(driver);
-    const auto& rc = override != driver_rc.end() ? override->second : (net.use == "CLOCK" ? wire.clock : wire.signal);
-    result.nets.push_back(placement::steiner_rc(driver, pins, rc, fp.dbu));
+    const auto* rc = &wire.signal;
+    if (override != driver_rc.end()) {
+      rc = &override->second;
+    } else if (net.use == "CLOCK") {
+      rc = &wire.clock;
+      const auto rule = fp.snapshot_ndr.net_rules.find(net.name.view());
+      if (rule != fp.snapshot_ndr.net_rules.end() && wire.clock_by_rule.contains(rule->second)) {
+        rc = &wire.clock_by_rule.at(rule->second);
+      }
+    }
+    result.nets.push_back(placement::steiner_rc(driver, pins, *rc, fp.dbu));
   }
   return result;
 }

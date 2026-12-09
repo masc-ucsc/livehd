@@ -518,6 +518,23 @@ TEST(TuneValidation, PinnedIndOutcomeWords) {
   }
 }
 
+TEST(PassAbc, TechnologyMappingRequiresALibraryLabel) {
+  Design design;
+  Eprp_var var;
+  var.dict["top"] = "top";
+  var.dict["out"] = ::testing::TempDir() + "/mapped";
+  for (auto& graph : design.graphs()) {
+    var.add(graph);
+  }
+  auto& sink = livehd::diag::sink();
+  sink.clear();
+  EXPECT_THROW(Pass_abc::work(var), std::runtime_error);
+  const auto& records = sink.records();
+  ASSERT_FALSE(records.empty());
+  EXPECT_EQ(records.back().code, "no-library");
+  sink.clear();
+}
+
 // ABC runs in-process: an allocation failure anywhere under work_with (here
 // injected through the configure hook) must leave as a clean TIMEOUT-memory
 // diagnostic, never as a raw std::bad_alloc the kernel can only call internal.

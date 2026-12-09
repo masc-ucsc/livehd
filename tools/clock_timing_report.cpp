@@ -25,7 +25,7 @@ std::string read(const std::string& path) {
 
 int main(int argc, char** argv) {
   try {
-    std::string def, graph_dir, top, sdc, rc, spef, wire_rc, main_liberty, clock_layers;
+    std::string def, graph_dir, top, sdc, rc, spef, wire_rc, main_liberty, clock_layers, coupling_file;
     std::vector<std::string> lefs;
     bool use_def_clock_nets = false;
     livehd::timing::fast::Report_inputs inputs;
@@ -70,6 +70,8 @@ int main(int argc, char** argv) {
         wire_rc = argv[i];
       } else if (option == "--clock-layers") {
         clock_layers = argv[i];
+      } else if (option == "--timing-coupling") {
+        coupling_file = argv[i];
       } else if (option == "--spef") {
         spef = argv[i];
       } else if (option == "--parasitics") {
@@ -80,7 +82,7 @@ int main(int argc, char** argv) {
     }
     if (!graph_dir.empty()) {
       if (top.empty() || sdc.empty() || main_liberty.empty() || !def.empty() || !lefs.empty() || !rc.empty() || !spef.empty() || !wire_rc.empty()
-          || !clock_layers.empty() || use_def_clock_nets) {
+          || !clock_layers.empty() || !coupling_file.empty() || use_def_clock_nets) {
         throw std::invalid_argument("saved graph timing requires --graph-dir, --top, --sdc and --liberty and uses the graph's parasitics");
       }
       inputs.sdc_text = read(sdc);
@@ -102,7 +104,10 @@ int main(int argc, char** argv) {
       throw std::invalid_argument(
           "usage: clock_timing_report --def FILE --lef FILE... --liberty FILE... --sdc FILE "
           "[--corner NAME] [--use-def-clock-nets] [--parasitics LIVEHD_RC | --spef FILE | --wire-rc PLATFORM_RC [--clock-layers "
-          "auto|M6-M7]], or --graph-dir DIR --top NAME --liberty FILE... --sdc FILE [--corner NAME] [--io-load-ff FF]");
+          "auto|FIRST-LAST|LAYER,... [--timing-coupling FILE]]], or --graph-dir DIR --top NAME --liberty FILE... --sdc FILE [--corner NAME] [--io-load-ff FF]");
+    }
+    if (!coupling_file.empty() && clock_layers.empty()) {
+      throw std::invalid_argument("--timing-coupling requires --clock-layers");
     }
     if (!clock_layers.empty() && wire_rc.empty()) {
       throw std::invalid_argument("--clock-layers requires --wire-rc");
@@ -124,7 +129,14 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("select one parasitic input");
     }
     if (!wire_rc.empty()) {
-      const auto wire = livehd::placement::technology_net_wire_rc(tech, main_liberty, wire_rc, -1, -1, 1, inputs.liberty_text, clock_layers);
+      std::optional<livehd::placement::Wire_coupling> coupling;
+      livehd::placement::Clock_wire_context context{&fp};
+      if (!coupling_file.empty()) {
+        coupling = livehd::placement::read_wire_coupling(coupling_file);
+        context.coupling = &*coupling;
+        context.placed_span = livehd::placement::placed_wire_span(fp, tech);
+      }
+      const auto wire = livehd::placement::technology_net_wire_rc(tech, main_liberty, wire_rc, -1, -1, 1, inputs.liberty_text, clock_layers, context);
       inputs.parasitic_model = "placement_steiner";
       parasitics = std::make_shared<livehd::physical::Parasitics>(livehd::placement::estimate_floorplan_rc(fp, tech, wire));
     } else if (!spef.empty()) {

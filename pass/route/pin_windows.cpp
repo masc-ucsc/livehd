@@ -421,9 +421,9 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   const auto stack = derive_tech_stack(
       tech, root.dbu,
       [&](const std::string& layer, bool horizontal) {
-        return std::ranges::any_of(root.tracks, [&](const auto& t) { return t.layer == layer && t.axis == (horizontal ? "Y" : "X"); });
+        return std::ranges::any_of(root.tracks, [&](const auto& t) { return t.supported() && t.layer == layer && t.axis == (horizontal ? "Y" : "X"); });
       },
-      base.upper_wide_pads);
+      base.upper_wide_pads, base.layers);
   std::set<std::string> layers, fixed;
   for (size_t i = 0; i < std::min(size_t{4}, stack.layers.size()); ++i) {
     layers.insert(stack.layers[i].name);
@@ -497,9 +497,14 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   opt.pin_guard = 10;
   opt.search_closed = true;
   opt.upper_wide_pads = base.upper_wide_pads;
+  opt.layers = base.layers;
   opt.timing = base.timing;
   opt.clock_nets = base.clock_nets;
   opt.clock_trunk_discount = base.clock_trunk_discount;
+  opt.trunk_min_rows = base.trunk_min_rows;
+  opt.wire_rc_file = base.wire_rc_file;
+  opt.rc_liberty = base.rc_liberty;
+  opt.via_cap_ff = base.via_cap_ff;
   opt.hi_cost = base.hi_cost;
   opt.verify = true;
   opt.watchdog_s = base.watchdog_s;

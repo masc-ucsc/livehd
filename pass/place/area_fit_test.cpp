@@ -253,6 +253,9 @@ TEST(AreaFit, RudyRejectsDemandWithoutHorizontalVerticalOrEitherCapacity) {
     f.fp.nets.push_back(net);
     const auto valid = pl::area_fit_route(f.tech, f.fp, options);
     ASSERT_TRUE(valid.capacity_valid);
+    // The only vertical tracks in this fixture are above M2.
+    EXPECT_FALSE(pl::area_fit_route(f.tech, f.fp, options, "M1:M2").capacity_valid);
+    EXPECT_TRUE(pl::area_fit_route(f.tech, f.fp, options, "M2:M3").capacity_valid);
     if (missing & 1) {
       f.tech.layers.at("M2").pitch_y = 0;
     }

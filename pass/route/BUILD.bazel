@@ -1,10 +1,16 @@
 load("//tools:regression.bzl", "cc_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
+filegroup(
+    name = "route_tech_srcs",
+    srcs = ["route_tech.cpp", "route_tech.hpp", "row_pin_access.cpp"],
+    visibility = ["//pass/place:__pkg__"],
+)
+
 genrule(
     name = "worker_identity",
     visibility = ["//lhd:__pkg__"],
-    srcs = ["route.cpp", "route.hpp", "pin_windows.cpp", "pin_windows.hpp", "window_choices.cpp", "window_choices.hpp", "window_choices_solver.hpp", "route_tech.cpp", "route_tech.hpp", "//inou/lefdef:inou_lefdef", "//:MODULE.bazel"],
+    srcs = ["route.cpp", "route.hpp", "pin_windows.cpp", "pin_windows.hpp", "window_choices.cpp", "window_choices.hpp", "window_choices_solver.hpp", ":route_tech_srcs", "//inou/lefdef:inou_lefdef", "//pass/place:technology_rc", "//:MODULE.bazel"],
     outs = ["route_identity.hpp"],
     cmd = """h=$$(cat $(SRCS) | (shasum -a 256 2>/dev/null || sha256sum) | cut -d' ' -f1)
 printf '#pragma once\n#define LHD_ROUTE_ID "%s"\n' "$$h" > $@""",
@@ -14,9 +20,9 @@ printf '#pragma once\n#define LHD_ROUTE_ID "%s"\n' "$$h" > $@""",
 # route on one layer stack.
 cc_library(
     name = "route_tech",
-    srcs = ["route_tech.cpp"],
+    srcs = ["route_tech.cpp", "row_pin_access.cpp"],
     hdrs = ["route_tech.hpp"],
-    visibility = ["//lhd:__pkg__", "//pass/place:__pkg__", "//tools:__pkg__"],
+    visibility = ["//lhd:__pkg__", "//pass/place:__subpackages__", "//tools:__pkg__"],
     deps = ["//inou/lefdef:inou_lefdef"],
 )
 
@@ -25,7 +31,7 @@ cc_library(
     srcs = ["route.cpp", "pin_windows.cpp", "window_choices.cpp", "route_identity.hpp"],
     hdrs = ["route.hpp", "pin_windows.hpp", "window_choices.hpp", "window_choices_solver.hpp"],
     visibility = ["//lhd:__pkg__"],
-    deps = [":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:sat_solver", "//pass/place:steiner_topology", "//pass/place:gcell_hints", "@rapidjson"],
+    deps = [":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:technology_rc", "//pass/place:sat_solver", "//pass/place:steiner_topology", "//pass/place:gcell_hints", "@rapidjson"],
 )
 
 # route.cpp as a textual header: route_test compiles the router's internals with it (no second copy is linked).
@@ -34,7 +40,7 @@ cc_library(
     testonly = True,
     hdrs = ["route.hpp", "route_identity.hpp"],
     textual_hdrs = ["route.cpp"],
-    deps = [":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:sat_solver", "//pass/place:steiner_topology", "//pass/place:gcell_hints"],
+    deps = [":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:technology_rc", "//pass/place:sat_solver", "//pass/place:steiner_topology", "//pass/place:gcell_hints"],
 )
 
 cc_test(

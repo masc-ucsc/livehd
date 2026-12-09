@@ -27,9 +27,7 @@
 namespace livehd::placement::lr {
 namespace {
 // The maze's Prim-Dijkstra share: a tree tile is a source at this share of the length of its way from the driver (0:
-// the shortest tree, 1: the shortest paths). 0.3 is the value the pattern topology and the detailed router use. Only a
-// net's first route has it (on every route it cost Sky130 sha3 16% more overflow), and only a wide net (on every net
-// Sky130 sha3 ended with 16 to 30 more unrouted nets).
+// the shortest tree, 1: the shortest paths). Use the pattern router's share on the first route of a wide net.
 constexpr double kPathShare = 0.3;
 struct Search {  // the per-tile state of one search, valid for the stamp of that search only
   std::vector<unsigned> stamp, tree_stamp;
@@ -246,9 +244,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   // the edge (PathFinder / FastRoute). With rounds == 0 a full edge is closed and a net without a path keeps the chain
   std::vector<double> hist_h(N, 0), hist_v(N, 0);
   double pres = 1;
-  // A step costs its length (the shorter tile side is 1), as in the pattern routes. With every step at 1 a tile five
-  // times wider than tall made a horizontal step look as short as a vertical one: the trees ran along x (ASAP7 NVDLA
-  // a, routes bound to them: 22% more horizontal wire, 11% less vertical).
+  // Price horizontal and vertical steps by their physical length in units of the shorter tile side.
   const double step_unit = double(std::max<int64_t>(1, std::min(g.tile_w, g.tile_h)));
   const double step_h = double(std::max<int64_t>(1, g.tile_w)) / step_unit;
   const double step_v = double(std::max<int64_t>(1, g.tile_h)) / step_unit;
@@ -642,10 +638,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   size_t best_over_tracks = std::numeric_limits<size_t>::max();
   unsigned flat_rounds = 0;
   std::vector<char> rip(nets.size());
-  // The search window of a net grows only while the net is not connected. A net that negotiation ripped and that came
-  // back over an edge had no way round it inside that window: the one track over a macro, with the way round the macro
-  // 50 rows away (Sky130 NVDLA p, 28 to 182 tracks over on every round of the gate). Once the rounds stop cutting
-  // overflow, such a net starts its next search one window larger.
+  // When overflow stalls, widen the window for a repeatedly ripped-up net so it can detour around the congested edge.
   std::vector<uint8_t> window(nets.size(), uint8_t(std::min(rip_window, 2u))), ripped(nets.size());
   // Negotiated costs can move more demand onto other edges. Remember the trees changed
   // since the best complete assignment, including when a per-net retry exhausts its budget.

@@ -644,11 +644,9 @@ The option namespace matches the command path (`lhd pass abc`); after the
 | `merge_registers` | merge registers that are the same machine (same clock, enable, reset and reset value, width, sign and D driver) on the private copy, repeating until nothing merges (`pass/synth/register_merge.hpp`): Yosys's `opt_merge` on flops. Also spelled `synth.merge_registers`; `pass.usyn` takes it too. Opt-in: NVDLA's SRAM wrappers hold twin read-data registers LiveHD kept (528 flops in partition_a) | `false` |
 | `large_flow_latches` | a region at or above `large_ge` is mapped by the size tier's flow, which counts as a user command list that may reshape latches: clock-gated, derived-clock and asynchronously reset registers stay native flops (`icg-native`, `derived-clock-native`, `reset-native`), which placement cannot take. The tool's own default `large_flow` only strashes and maps, so `true` treats such a region like the built-in flow and maps those registers to cells. A user-supplied `large_flow` keeps the old rule. Opt-in: coralnpu's coarse-partition region is one such region (8.2k registers) | `false` |
 
-The Liberty `.lib` handed to `read_lib` is **not** a `pass.abc` option: there is
-one Liberty spelling for the whole CLI, `--set synth.liberty=…` (empty resolves
-to `$LHD_TECH_DIR/sky130_fd_sc_hd__tt_025C_1v80.lib`), so `pass.abc`,
-`pass.opentimer` and `lhd synth` all read the same file. The kernel plumbs it
-into pass.abc's internal `library` label; `--set pass.abc.library=…` is refused.
+Technology mapping requires a Liberty cell library. Set `synth.liberty=cells.lib`
+on the command line or in the config file. The CLI passes the resolved library
+to the ABC pass through its internal `library` label.
 Automatic ware selection has no global flag either — it is per family
 (`color.ware_arith`, `color.ware_cmp`, `color.ware_shift`), per Pyrope
 synthesis section, or per color through `region_opts` (see below).

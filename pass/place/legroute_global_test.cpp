@@ -228,7 +228,7 @@ TEST(LegrouteGlobal, HighFanoutTreeRegroupsAtAnAvailableForkAcrossTheGrid) {
 
 TEST(LegrouteGlobal, ANetPastTheReachKeepsItsRepeatersWhenOneRepeaterTileHasNoRoom) {
   // one sink eight tiles away, reach three tiles: the repeaters the reach asks for land on tiles without a free pin.
-  // The net has fewer sinks than the fanout limit, and still must not fall back to its bare wire (Sky130 NVDLA p).
+  // The net has fewer sinks than the fanout limit, and still must not fall back to its bare wire.
   auto g = grid(9, 1);
   g.tile_w = g.tile_h = 10;
   g.site = g.row_h = g.dbu = 1;
@@ -393,8 +393,7 @@ TEST(LegrouteGlobal, NegotiationStopsWhenARoundCutsLittleOverflow) {
 TEST(LegrouteGlobal, RipWindowLetsARippedNetDetourBeyondTheFirstWindow) {
   // three nets from (0,0) to (2,0); rows 0 and 1 hold one track each, rows 2-3 none (a macro), row 4 one: the third
   // net's only fit is row 4, outside the first window (margin 1). rip_window 1 searches the second window (margin 4)
-  // for the ripped net and finds the detour at once (p5g, Sky130 liteeth). With rip_window 0 the net comes back over
-  // row 0/1; once a round cuts no overflow it is given the second window too, instead of the stall (Sky130 NVDLA p).
+  // for the ripped net and finds the detour at once. With rip_window 0 it reaches the second window after overflow stalls.
   const auto g = grid(3, 5);
   std::vector<int> cap_h(g.size(), 0), cap_v(g.size(), 0);
   for (int r = 0; r < g.rows; ++r) {
