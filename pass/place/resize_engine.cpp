@@ -842,7 +842,7 @@ private:
         return 1;
       }
     }
-    if (options_.mutation_policy().no_buffer_edits) {
+    if (!options_.buffer_repair_allowed()) {
       return 0;
     }
     if (nets_.at(driver).size() >= 4 && build_tree(driver, nets_.at(driver), 0, owner, created)) {
@@ -1005,7 +1005,7 @@ private:
         }
       }
     }
-    if (options_.mutation_policy().no_buffer_edits) {
+    if (!options_.buffer_repair_allowed()) {
       return false;
     }
     // 2. A variable-base buffer tree over the sinks, 3. a repeater chain.
@@ -1710,7 +1710,7 @@ private:
       if (!policy.no_sizing) {
         upsize_moves(stages, k, moves);
       }
-      if (!policy.no_buffer_edits) {
+      if (options_.buffer_repair_allowed()) {
         bypass_moves(stages, k, moves);
       }
       if (!policy.no_sizing) {
@@ -1719,7 +1719,7 @@ private:
       // Wire buffers (isolation, repeaters) only on the legal placement: at FP
       // checkpoints cells still move, and buffers inserted there pile up as GP
       // stretches the wires again (sizing and fanout trees remain).
-      if (!policy.no_buffer_edits && feasible && stage_ == Resize_stage::placed) {
+      if (options_.buffer_repair_allowed() && feasible && stage_ == Resize_stage::placed) {
         isolate_moves(stages, k, slack, moves);
         repeater_moves(stages, k, moves);
       }
@@ -2168,6 +2168,15 @@ Resize_trial run_resize_trial(const Result& state, const Options& options, const
 std::string smallest_buffer(const Options& options) {
   const auto lib = library(options);
   return lib->buffers.empty() ? std::string{} : lib->buffers.front()->name;
+}
+
+std::vector<std::string> buffer_strengths(const Options& options) {
+  const auto lib = library(options);
+  std::vector<std::string> names;
+  for (const auto* b : lib->buffers) {
+    names.push_back(b->name);
+  }
+  return names;
 }
 
 Resize_plan plan_resize(const Result& state, const Options& options, const Timing_feedback& timing, Whatif& whatif, Resize_stage stage) {

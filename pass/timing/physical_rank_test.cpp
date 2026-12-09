@@ -88,6 +88,34 @@ fast::Physical_ranker::Options options() {
 }
 }  // namespace
 
+TEST(PhysicalRank, BufferPlanningSeesResolvedPortDriveAndOutputLoad) {
+  Design design;
+  auto opt = options();
+  const auto cap_unit = lt::parse(opt.liberty_texts.front()).capacitance_unit_ff;
+  opt.sdc_text += std::format("set_driving_cell -lib_cell INV -pin Y [get_ports d]\nset_load {} [get_ports q]\n", 7.5 / cap_unit);
+  fast::Physical_ranker ranker(std::move(opt));
+  auto with_ports = std::make_shared<ph::Parasitics>(*rc(0, 0));
+  ph::Rc_net output;
+  output.driver = "ub:Q";
+  output.nodes = {
+      {"ub:Q", 0},
+      {   "q", 0}
+  };
+  output.edges = {
+      {0, 1, 0}
+  };
+  with_ports->nets.push_back(std::move(output));
+  for (const auto& feedback : {ranker.rank(design.graph, with_ports, {}), ranker.evaluate(design.graph, with_ports, {})}) {
+    ASSERT_TRUE(feedback.port_drives);
+    ASSERT_TRUE(feedback.port_drives->contains("d"));
+    EXPECT_EQ(feedback.port_drives->at("d").first.str(), "INV");
+    EXPECT_EQ(feedback.port_drives->at("d").second.str(), "Y");
+    const auto load = feedback.find_rank("q");
+    ASSERT_TRUE(load);
+    EXPECT_NEAR(load->capacitance_ff, 7.5, 1e-4);
+  }
+}
+
 TEST(PhysicalRank, WireDelayLowersTheSlackOfTheEndpointItFeeds) {
   Design design;
   fast::Physical_ranker ranker(options());

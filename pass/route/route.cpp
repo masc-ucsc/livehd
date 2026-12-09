@@ -48,6 +48,7 @@
 #include "inou/lefdef/routing_geometry.hpp"
 #include "inou/lefdef/routing_rules.hpp"
 #include "pass/place/gcell_hints.hpp"
+#include "pass/place/gcell_ledger.hpp"
 #include "pass/place/sat_solver.hpp"
 #include "pass/place/steiner_topology.hpp"
 #include "pass/route/route_identity.hpp"
@@ -165,6 +166,8 @@ struct Layer {
   double cost = 1.0;
   std::vector<int> tc;       // track coordinate, perpendicular to the wires
   std::vector<int> stops;    // along coordinates where a via may sit
+  // Add the track and stop offsets to get the global tile without coordinate division in the search.
+  std::vector<int> track_gcell, stop_gcell, stop_gcell_lo, stop_gcell_hi;
   std::vector<int> stop_up;  // stop index -> track index in the layer above, or -1
   std::vector<int> stop_dn;
   std::vector<int> tk_up;  // track index -> index of tc[t] in stops of the layer above
@@ -206,7 +209,7 @@ struct Via_rec {
 struct Net {
   std::string name;
   std::vector<Pin> pins;
-  bool skip = false, routed = false, failed = false, clock = false;
+  bool skip = false, routed = false, failed = false, clock = false, reset_last = false;
   bool selected = false;  // belongs to the current routing run, including its retries
   bool held = false;      // the clock stage: a pending net that is not routed (its pins are kept)
   bool spaced = false;    // a nondefault rule asks for an empty track on each side
@@ -997,6 +1000,9 @@ struct Router {
   // with it: owner id -10 - component.
   bool comp_obstacles(int ci, bool insert) {
     const auto& c = fp.components[ci];
+    if (!insert && !global_site(ci, int(c.place.x), int(c.place.y), false)) {
+      return false;
+    }
     const auto& m = tech.macros.at(c.macro.str());
     const int id = -10 - ci;
     bool ok = true;
@@ -1577,6 +1583,37 @@ struct Router {
       }
       if (l + 1 < L.size()) {
         st.insert(L[l + 1].tc.begin(), L[l + 1].tc.end());
+      }
+      if (opt.gcell_repair) {
+        // A boundary pin can overlap its layer's track beyond the last crossing track.
+        // Add a place to stop a wire inside that pin. Vias still require a real crossing below.
+        const auto& layer = L[l];
+        for (const auto& port : fp.terminals) {
+          if (port.use == "POWER" || port.use == "GROUND") {
+            continue;
+          }
+          for (const auto& shape : port.shapes) {
+            if (shape.layer != layer.name) {
+              continue;
+            }
+            const auto rect = ph::orient_rect(shape.rect, 0, 0, port.orientation).translated(port.x, port.y);
+            const int lo = layer.horiz ? rect.xl : rect.yl, hi = layer.horiz ? rect.xh : rect.yh;
+            auto stop = st.lower_bound(lo);
+            if (stop != st.end() && *stop <= hi) {
+              continue;
+            }
+            const int across = layer.horiz ? rect.yl : rect.xl, end = layer.horiz ? rect.yh : rect.xh;
+            const auto track = std::lower_bound(layer.tc.begin(), layer.tc.end(), int64_t(across) + layer.w / 2);
+            if (track == layer.tc.end() || *track > int64_t(end) - layer.w / 2) {
+              continue;
+            }
+            const int landing = int(std::ceil(double(lo) / grid)) * grid;
+            if (landing <= hi) {
+              st.insert(stop, landing);
+              ++stat["terminal_stops_added"];
+            }
+          }
+        }
       }
       L[l].stops.assign(st.begin(), st.end());
     }
@@ -2254,24 +2291,32 @@ struct Router {
     int plo, phi, pin_lo, pin_hi, lo, hi;  // across the layer direction; the pin and the whole bar along it
   };
   std::vector<Stub> stubs;
+  std::map<std::tuple<std::string, std::string, int, int>, std::pair<int, int>> kept_stubs;  // Frame::edge_stubs: pin, layer, across, pin low
   // Does the stub keep its distance from what is there? What lies over the macro and its keep-out margin is the
   // macro's own, also where a power via fused with it into an anonymous piece.
-  bool stub_fits(size_t l, int plo, int phi, int alo, int ahi, int box_lo, int box_hi, int id) const {
+  bool stub_fits(size_t l, int plo, int phi, int alo, int ahi, int box_lo, int box_hi, int id, bool trace) const {
     const auto& ly = L[l];
     const int reach = std::max(ly.wide_clear, ly.cs);
     const int own = std::max(0, ly.wide_clear - ly.e2e) + ly.cs;
+    const int lo = alo - ly.e2e - ly.cs, hi = ahi + ly.e2e + ly.cs;
     auto b = std::lower_bound(ly.tc.begin(), ly.tc.end(), plo - reach - ly.w);
     for (; b != ly.tc.end() && *b <= phi + reach + ly.w; ++b) {
       if (std::max(plo - (*b + ly.w / 2), (*b - ly.w / 2) - phi) >= reach) {
         continue;
       }
-      for (const auto& sg : ly.tr[b - ly.tc.begin()].s) {
+      const auto& segments = ly.tr[b - ly.tc.begin()].s;
+      auto first = std::lower_bound(segments.begin(), segments.end(), lo, [](const Seg& s, int pos) { return s.hi < pos; });
+      for (; first != segments.end() && first->lo < hi; ++first) {
+        const auto& sg = *first;
         if (sg.net == id) {
           continue;
         }
-        const int lo = alo - ly.e2e - ly.cs, hi = ahi + ly.e2e + ly.cs;
         if ((sg.lo < box_lo - own && std::min(sg.hi, box_lo - own) > lo && sg.lo < hi)
             || (sg.hi > box_hi + own && sg.hi > lo && std::max(sg.lo, box_hi + own) < hi)) {
+          if (trace) {
+            std::cerr << "stub from " << alo << " to " << ahi << " blocked on " << ly.name << " track " << *b << " by " << sg.net << " at " << sg.lo << " to "
+                      << sg.hi << '\n';
+          }
           return false;
         }
       }
@@ -2304,15 +2349,52 @@ struct Router {
       // A power strap can block the long extension while leaving room for
       // the nearest landing. Every shorter trial must still meet the layer's
       // minimum length together with the LEF pin and pass the same spacing test.
-      const int shortest = std::max(ly.ext, ly.minlen - (ahi - alo));
-      for (int reach : {on_grid(u(200)), on_grid(u(120)), on_grid(std::max(shortest, ly.pitch)), on_grid(shortest)}) {
+      // The enclosure may straddle the pin edge, so the extension alone can be shorter than ly.ext.
+      const int min_extension = std::max(0, ly.minlen - (ahi - alo));
+      const int shortest = std::max(ly.ext, min_extension);
+      std::array<int, 6> reaches{on_grid(u(200)), on_grid(u(120)), on_grid(std::max(shortest, ly.pitch)), on_grid(shortest)};
+      for (int d : {-1, 1}) {
+        const int adjacent = int(l) + d;
+        if (adjacent < 0 || adjacent >= int(L.size())) {
+          continue;
+        }
+        const auto& tracks = L[adjacent].tc;
+        if (down) {
+          const auto next = std::upper_bound(tracks.begin(), tracks.end(), ahi - ly.ext);
+          if (next != tracks.begin()) {
+            reaches[d < 0 ? 4 : 5] = on_grid(std::max(min_extension, alo + ly.ext - *std::prev(next)));
+          }
+        } else {
+          const auto next = std::lower_bound(tracks.begin(), tracks.end(), alo + ly.ext);
+          if (next != tracks.end()) {
+            reaches[d < 0 ? 4 : 5] = on_grid(std::max(min_extension, *next + ly.ext - ahi));
+          }
+        }
+      }
+      std::sort(reaches.begin() + 4, reaches.end(), std::greater<>{});
+      if (const auto kept = kept_stubs.find({p.name, ly.name, plo, alo}); kept != kept_stubs.end()) {
+        const int slo = down ? kept->second.first : ahi, shi = down ? alo : kept->second.second;
+        if (slo < shi) {  // the earlier stage's bar: its wires already keep clear of it
+          const ph::Rect stub
+              = ly.horiz ? ph::Rect{double(slo), double(plo), double(shi), double(phi)} : ph::Rect{double(plo), double(slo), double(phi), double(shi)};
+          obstacle(ly.name, stub, -10 - c);
+          lo = std::min(lo, slo);
+          hi = std::max(hi, shi);
+          done = true;
+          ++stat["edge_pin_stubs_kept"];
+        }
+      }
+      for (int reach : reaches) {
         if (done) {
           break;
+        }
+        if (reach == 0) {
+          continue;
         }
         const int slo = down ? alo - reach : ahi, shi = down ? alo : ahi + reach;
         const ph::Rect stub
             = ly.horiz ? ph::Rect{double(slo), double(plo), double(shi), double(phi)} : ph::Rect{double(plo), double(slo), double(phi), double(shi)};
-        if (stub_fits(l, plo, phi, slo, shi, box_lo, box_hi, -10 - c)) {
+        if (stub_fits(l, plo, phi, slo, shi, box_lo, box_hi, -10 - c, !opt.trace.empty() && opt.trace == nets[ni].name)) {
           obstacle(ly.name, stub, -10 - c);
           lo = std::min(lo, slo);
           hi = std::max(hi, shi);
@@ -2982,6 +3064,7 @@ struct Router {
     }
   }
   void apply_site(int c, int x, int y) {
+    global_site(c, x, y, true);
     auto& comp = fp.components[c];
     comp.place.x = x;
     comp.place.y = y;
@@ -3531,7 +3614,30 @@ struct Router {
     const auto key = [&](int e) {
       return cinfo[e].settled ? int(fp.components[e].place.x) : (opt.abacus && abacus_x[size_t(e)] != INT32_MIN ? abacus_x[size_t(e)] : cinfo[e].gx);
     };
-    row.insert(std::lower_bound(row.begin(), row.end(), x, [&](int e, int xx) { return key(e) < xx; }), c);
+    // The keys of a row are not sorted: a floating cell aims where the placer left it, which may be past a placed
+    // neighbour of its segment. The placed cells are in order, so the cell goes between the two that x lies between,
+    // and among the floating cells planned there by their aims. plan_bounds relies on that order.
+    const auto& placed = row_cells[y];
+    auto next = std::lower_bound(placed.begin(), placed.end(), x, [&](int e, int xx) { return fp.components[e].place.x < xx; });
+    auto prev = next;
+    while (next != placed.end() && *next == c) {
+      ++next;
+    }
+    while (prev != placed.begin() && *std::prev(prev) == c) {
+      --prev;
+    }
+    const auto planned_here = [&](int e) { return plan_y[e] == y && plan_pos[e] >= 0 && size_t(plan_pos[e]) < row.size() && row[size_t(plan_pos[e])] == e; };
+    auto first = row.begin(), last = row.end();
+    if (prev != placed.begin() && planned_here(*std::prev(prev))) {
+      first = row.begin() + plan_pos[*std::prev(prev)] + 1;
+    }
+    if (next != placed.end() && planned_here(*next)) {
+      last = row.begin() + plan_pos[*next];
+    }
+    if (first > last) {
+      first = last;
+    }
+    row.insert(std::lower_bound(first, last, x, [&](int e, int xx) { return key(e) < xx; }), c);
     reindex(y);
   }
   // ---------- gcell hints from the global router ----------
@@ -3539,6 +3645,71 @@ struct Router {
   // it (opt.gcell_bind): a net is searched inside its gcells (plus its pins' gcells, widened by gcell_margin), a cell
   // takes a site in its gcell (widened by gcell_cell_margin). What fails that way is reported per gcell by kind.
   std::shared_ptr<const livehd::gcell::Hints> hints;
+  std::optional<livehd::gcell::Route_ledger> route_ledger;
+  std::vector<int> global_cell_tile, global_sites, global_pins;
+  std::unordered_map<int, std::set<int>> denied_edges;  // capacity conflicts observed by this net
+  // The ledger refuses a route, and walls the refused edges for that net, in the first pass only: there the nets
+  // still to route hold their global tracks. Its capacities estimate what this router can do and a found route is
+  // metal, so the passes over the nets left (`leftovers`) search freely and record what they find.
+  bool ledger_binds() const { return !leftovers; }
+  bool capacity_crossings(int net, const std::set<int>& denied, int from, int to, bool vertical) const {
+    for (; from < to; from += vertical ? hints->cols : 1) {
+      const int edge = 2 * from + vertical;
+      if (!route_ledger->can_cross(net, edge, !denied.contains(edge))) {
+        return false;
+      }
+    }
+    return true;
+  }
+  bool capacity_wire(int net, const std::set<int>& denied, int layer, int across, int lo, int hi) const {
+    return L[layer].horiz ? capacity_crossings(net, denied, hint_tile(lo, across), hint_tile(hi, across), false)
+                          : capacity_crossings(net, denied, hint_tile(across, lo), hint_tile(across, hi), true);
+  }
+  void charge_global_cell(int c, int tile, int direction) {
+    global_sites[tile] += direction * ((cinfo[c].w + site - 1) / site);
+    global_pins[tile] += direction * int(cinfo[c].pins.size());
+  }
+  bool global_site(int c, int x, int y, bool commit) {
+    if (global_cell_tile.empty() || global_cell_tile[c] < 0) {
+      return true;
+    }
+    const int next = hint_tile(x + cinfo[c].w / 2, y + row_h / 2), prior = global_cell_tile[c];
+    if (next == prior) {
+      return true;
+    }
+    const int limit = hints->site_capacity[next];
+    if (!commit && (global_sites[next] + (cinfo[c].w + site - 1) / site > limit || global_pins[next] + int(cinfo[c].pins.size()) > limit)) {
+      return false;
+    }
+    if (commit) {
+      charge_global_cell(c, prior, -1);
+      charge_global_cell(c, next, 1);
+      global_cell_tile[c] = next;
+    }
+    return true;
+  }
+  bool extend_cell_guide(int c, int ni, int x, int y) {
+    const int prior = global_cell_tile[c], next = hint_tile(x + cinfo[c].w / 2, y + row_h / 2);
+    if (next == prior) {
+      return true;
+    }
+    livehd::gcell::Route_ledger::Journal changes;
+    for (const auto& [net, pin] : cinfo[c].pins) {
+      if (nets[net].skip || nets[net].clock) {
+        continue;
+      }
+      if (!route_ledger->attach(net, prior, next, changes)) {
+        route_ledger->restore(changes);
+        gcell_fails.push_back({next, "cell_request_rejected", nets[ni].name});
+        return false;
+      }
+    }
+    if (txn) {
+      txn->global_routes.insert(txn->global_routes.end(), std::make_move_iterator(changes.begin()), std::make_move_iterator(changes.end()));
+    }
+    ++stat["gcell_cell_requests_accepted"];
+    return true;
+  }
   std::vector<const livehd::gcell::Hints::Net*> net_hint;  // per net, or null
   std::vector<int> cell_hint;                              // per component: its gcell, or -1
   std::vector<char> hint_mask;
@@ -3547,6 +3718,43 @@ struct Router {
   int hint_tile(int x, int y) const { return hints->gcell_of(x, y); }
   bool hint_binding() const { return hints && opt.gcell_bind && !leftovers && !opt.recovery_only; }
   bool frame_hints = false;  // the caller passed hints with the frame
+  livehd::gcell::Route_ledger::Path routed_gcell_edges(int ni) const {
+    livehd::gcell::Route_ledger::Path path;
+    const auto crossing = [&](int x0, int y0, int x1, int y1) {
+      int a = hint_tile(x0, y0), b = hint_tile(x1, y1);
+      if (b < a) {
+        std::swap(a, b);
+      }
+      const bool vertical = y0 != y1;
+      for (; a < b; a += vertical ? hints->cols : 1) {
+        path.push_back(2 * a + vertical);
+      }
+    };
+    for (size_t l = 0; l < L.size(); ++l) {
+      for (int t : touched[ni][l]) {
+        const int at = L[l].tc[t];
+        for (const auto& segment : L[l].tr[t].s) {
+          if (segment.net != ni) {
+            continue;
+          }
+          if (L[l].horiz) {
+            crossing(segment.lo, at, segment.hi, at);
+          } else {
+            crossing(at, segment.lo, at, segment.hi);
+          }
+        }
+      }
+    }
+    for (const auto& bar : nets[ni].bars) {
+      // A pin jog runs perpendicular to the preferred direction, along the long axis of its rectangle.
+      if (bar.xh - bar.xl >= bar.yh - bar.yl) {
+        crossing(bar.xl, (bar.yl + bar.yh) / 2, bar.xh, (bar.yl + bar.yh) / 2);
+      } else {
+        crossing((bar.xl + bar.xh) / 2, bar.yl, (bar.xl + bar.xh) / 2, bar.yh);
+      }
+    }
+    return path;
+  }
   void hints_load() {
     if (!hints && !opt.gcell_hints.empty()) {
       std::ifstream f(opt.gcell_hints);
@@ -3559,8 +3767,60 @@ struct Router {
   void hints_bind() {
     hints_load();
     if (!hints || hints->empty()) {
+      if (opt.gcell_repair) {
+        throw std::invalid_argument("gcell repair requires a global route grid");
+      }
       hints.reset();
       return;
+    }
+    if (opt.gcell_repair) {
+      if (hints->edge_capacity.empty()) {
+        throw std::invalid_argument("gcell repair needs global edge capacities");
+      }
+      std::vector<livehd::gcell::Route_ledger::Path> paths(nets.size());
+      for (size_t ni = 0; ni < nets.size(); ++ni) {
+        const auto it = hints->nets.find(nets[ni].name);
+        if (it == hints->nets.end()) {
+          continue;
+        }
+        const auto& edges = it->second.edges;
+        for (size_t i = 1; i < edges.size(); i += 2) {
+          const int a = edges[i - 1], b = edges[i];
+          paths[ni].push_back(2 * std::min(a, b) + (a / hints->cols != b / hints->cols));
+        }
+      }
+      route_ledger.emplace(hints->cols, hints->rows, hints->edge_capacity, std::move(paths));
+      for (auto& layer : L) {
+        const auto offsets = [&](const std::vector<int>& coords, bool along_x, std::vector<int>& out, int extension = 0) {
+          out.resize(coords.size());
+          std::ranges::transform(coords, out.begin(),
+                                 [&](int64_t c) { return along_x ? hints->gcell_of(c + extension, hints->y0) : hints->gcell_of(hints->x0, c + extension); });
+        };
+        offsets(layer.tc, !layer.horiz, layer.track_gcell);
+        offsets(layer.stops, layer.horiz, layer.stop_gcell);
+        offsets(layer.stops, layer.horiz, layer.stop_gcell_lo, -layer.ext);
+        offsets(layer.stops, layer.horiz, layer.stop_gcell_hi, layer.ext);
+      }
+      if (hints->site_capacity.size() != size_t(hints->cols) * hints->rows) {
+        throw std::invalid_argument("gcell repair needs placeable-site capacities");
+      }
+      global_sites.assign(hints->site_capacity.size(), 0);
+      global_pins.assign(global_sites.size(), 0);
+      global_cell_tile.assign(cinfo.size(), -1);
+      for (size_t c = 0; c < cinfo.size(); ++c) {
+        if (!cinfo[c].movable) {
+          continue;
+        }
+        const auto it = hints->cells.find(fp.components[c].name.str());
+        if (it == hints->cells.end()) {
+          continue;
+        }
+        if (it->second < 0 || size_t(it->second) >= global_sites.size()) {
+          throw std::invalid_argument("cell reservation lies outside the gcell grid");
+        }
+        global_cell_tile[c] = it->second;
+        charge_global_cell(c, it->second, 1);
+      }
     }
     net_hint.assign(nets.size(), nullptr);
     cell_hint.assign(cinfo.size(), -1);
@@ -3569,6 +3829,7 @@ struct Router {
       if (nets[ni].skip || nets[ni].clock) {
         continue;
       }
+      nets[ni].reset_last = hints->reset_nets.contains(nets[ni].name);
       const auto it = hints->nets.find(nets[ni].name);
       if (it != hints->nets.end() && it->second.pins == nets[ni].pins.size()) {
         net_hint[ni] = &it->second;
@@ -3851,7 +4112,7 @@ struct Router {
       ++right;
     }
   }
-  bool settle_joint(int c, int ni) {
+  bool settle_joint(int c, int ni, bool escape = false) {
     if (room_cap.empty()) {
       room_init();
     }
@@ -3957,8 +4218,9 @@ struct Router {
     // The hint binds the cell centre. At the outer columns gcell_of clamps, so the row
     // span, rather than the grid edge, bounds sites on that side.
     int64_t hint_lo = INT32_MIN, hint_hi = INT32_MAX;
+    const int margin = opt.gcell_cell_margin + int(escape);
     if (bound_gcell >= 0) {
-      const int64_t col = bound_gcell % hints->cols, margin = opt.gcell_cell_margin;
+      const int64_t col = bound_gcell % hints->cols;
       if (margin < 0) {
         return false;
       }
@@ -3975,7 +4237,7 @@ struct Router {
       std::vector<std::tuple<double, int, int>> cands;  // cheap cost (a lower bound of the full one), x, y
       for (auto ri = std::max<int64_t>(0, r0 - rows); ri <= std::min<int64_t>(int64_t(row_ys.size()) - 1, r0 + rows); ++ri) {
         const int y = row_ys[size_t(ri)];
-        if (bound_gcell >= 0 && std::abs(hint_tile(gx, y + row_h / 2) / hints->cols - bound_gcell / hints->cols) > opt.gcell_cell_margin) {
+        if (bound_gcell >= 0 && std::abs(hint_tile(gx, y + row_h / 2) / hints->cols - bound_gcell / hints->cols) > margin) {
           continue;
         }
         if (!ph::orientation_allowed(master, site_orientation(c, y))) {
@@ -4017,6 +4279,9 @@ struct Router {
       }
       comp.place = keep;
       if (bx == INT32_MIN) {
+        continue;
+      }
+      if (escape && !extend_cell_guide(c, ni, bx, by)) {
         continue;
       }
       plan_move(c, by, bx);
@@ -4219,6 +4484,7 @@ struct Router {
       v.erase(at);
     }
     fp.components[c].place = def_place[c];
+    global_site(c, int(def_place[c].x), int(def_place[c].y), true);
     cinfo[c].settled = false;
     for (const auto& [n2, pi] : cinfo[c].pins) {
       nets[n2].pins[pi].cands.clear();
@@ -4231,6 +4497,9 @@ struct Router {
         return true;
       }
       if (hint_binding() && size_t(c) < cell_hint.size() && cell_hint[size_t(c)] >= 0) {
+        if (ni >= 0 && route_ledger && global_cell_tile[c] >= 0 && settle_joint(c, ni, true)) {
+          return true;
+        }
         ++stat["gcell_no_site"];
         return false;  // no site in its gcell: reported, not worked around
       }
@@ -5212,7 +5481,17 @@ struct Router {
             room_lo = std::min(room_lo, lo - ly.e2e - s.hi);
           }
         }
-        const int up = std::min(need, std::max(0, room_hi));
+        int up = std::min(need, std::max(0, room_hi));
+        // The search connects track stops. Its minimum-area extension can itself
+        // cross a gcell boundary. On a retry, use the other legal end if it fits.
+        if (auto denied = denied_edges.find(net); denied != denied_edges.end() && ledger_binds() && up > 0) {
+          const int other_up = std::max(0, need - std::max(0, room_lo));
+          if (other_up < up && !capacity_wire(net, denied->second, l, ly.tc[t], lo - (need - up), hi + up)
+              && capacity_wire(net, denied->second, l, ly.tc[t], lo - (need - other_up), hi + other_up)) {
+            up = other_up;
+            ++stat["gcell_min_area_end_changes"];
+          }
+        }
         hi += up;
         need -= up;
         if (need > std::max(0, room_lo)) {
@@ -5432,7 +5711,8 @@ struct Router {
       return best;
     };
     const bool search_closed = opt.search_closed;
-    const auto push = [&](int64_t id, int l, float g, int64_t from, int x, int y, int entry, int fl, int fh) {
+    const auto denied = ledger_binds() ? denied_edges.find(ni) : denied_edges.end();
+    const auto push = [&](int64_t id, int l, float g, int64_t from, int x, int y, int entry, int fl, int fh, int track, int first_stop, int last_stop) {
       if (ban.has(id & id_mask)) {
         return;
       }
@@ -5441,6 +5721,14 @@ struct Router {
       }
       if (corridor_on && !corridor[size_t(tile_of(x, y))]) {
         return;
+      }
+      if (denied != denied_edges.end()) {
+        const auto& ly = L[l];
+        // Each physical run extends past its end stops, including a via landing.
+        const int lo = ly.stop_gcell_lo[std::min(first_stop, last_stop)], hi = ly.stop_gcell_hi[std::max(first_stop, last_stop)];
+        if (lo != hi && !capacity_crossings(ni, denied->second, ly.track_gcell[track] + lo, ly.track_gcell[track] + hi, !ly.horiz)) {
+          return;
+        }
       }
       if (hint_on && !hint_mask[size_t(hint_tile(x, y))]) {
         return;
@@ -5478,7 +5766,7 @@ struct Router {
       int sx, sy;
       const int a = L[c.L].stops[c.s];
       xy(c.L, c.t, c.s, sx, sy);
-      push(run_key(sid(c.L, c.t, c.s), 0), c.L, c.jog != 0 ? via_cost : 0.0F, -1, sx, sy, a, fl, fh);
+      push(run_key(sid(c.L, c.t, c.s), 0), c.L, c.jog != 0 ? via_cost : 0.0F, -1, sx, sy, a, fl, fh, c.t, c.s, c.s);
     }
     int64_t budget = search_budget > 0 ? search_budget : opt.max_expand;
     while (!pq.empty()) {
@@ -5549,6 +5837,15 @@ struct Router {
             continue;
           }
           float step = float(std::abs(a2 - a) * (l >= 4 ? upper_cost : ly.cost));
+          if (route_ledger && !nets[ni].clock && ly.stop_gcell[s] != ly.stop_gcell[s2]) {
+            const int a_tile = ly.track_gcell[t] + ly.stop_gcell[s], b_tile = ly.track_gcell[t] + ly.stop_gcell[s2];
+            for (int tile = std::min(a_tile, b_tile); tile < std::max(a_tile, b_tile); tile += ly.horiz ? 1 : hints->cols) {
+              // Crossing a fully reserved edge asks a waiting net to detour out of its row or column and back.
+              if (!route_ledger->can_cross(ni, 2 * tile + !ly.horiz, false)) {
+                step += 2.0f * float(ly.horiz ? hints->tile_h : hints->tile_w);
+              }
+            }
+          }
           if (relax_all && opt.neg_cross > 0 && crossed_owner(l, t, a2, ni) >= 0) {
             float h = 0;
             if (const auto it = neg_history.find(sid(l, t, s2)); it != neg_history.end()) {
@@ -5583,7 +5880,7 @@ struct Router {
               }
             }
           }
-          push(run_key(sid(l, t, s2), a2 - n.entry), l, g + step, id, x2, y2, n.entry, n.fl, n.fh);
+          push(run_key(sid(l, t, s2), a2 - n.entry), l, g + step, id, x2, y2, n.entry, n.fl, n.fh, t, s, s2);
         }
         if (const float vf = min_via_f(l, t, s, x, y, g); std::isfinite(vf)) {
           pq.push({vf, g, id | via_phase});
@@ -5657,7 +5954,7 @@ struct Router {
         if (!free_range(l2, t2, ni, a2, gl, gh) || gh - gl + 2 * L[l2].ext < (d > 0 ? L[l2].minlen_dn : L[l2].minlen_up)) {
           continue;
         }
-        push(next_id, l2, next_g, id, x, y, a2, gl, gh);
+        push(next_id, l2, next_g, id, x, y, a2, gl, gh, t2, s2, s2);
       }
     }
     return false;
@@ -6129,6 +6426,9 @@ struct Router {
   }
   void rip(int ni) {
     txn_net(ni);
+    if (route_ledger) {
+      route_ledger->release(ni, txn ? &txn->global_routes : nullptr);
+    }
     if (anim_out && nets[ni].routed) {
       anim(std::format(R"({{"e":"rip","n":{},"why":"{}","for":{}}})", ni, rip_reason, current_net));
     }
@@ -6334,6 +6634,15 @@ struct Router {
     bool tube_net = false;
     if (hint_binding() || tube_try) {
       const auto* hn = size_t(ni) < net_hint.size() ? net_hint[size_t(ni)] : nullptr;
+      std::vector<int> reserved;
+      if (route_ledger && hn && hn->kind == livehd::gcell::Hints::routed) {
+        for (int edge : route_ledger->path(ni)) {
+          reserved.push_back(edge / 2);
+          reserved.push_back(edge / 2 + (edge % 2 ? hints->cols : 1));
+        }
+        std::sort(reserved.begin(), reserved.end());
+        reserved.erase(std::unique(reserved.begin(), reserved.end()), reserved.end());
+      }
       // A pin that is no longer near its net's gcells (a clocked cell the router sited far from where the global
       // route saw it) makes the hint stale: the net is not bound.
       bool stale = false;
@@ -6342,7 +6651,7 @@ struct Router {
         for (size_t i = 0; i < n && !stale; ++i) {
           const int g = hint_tile(net.pins[i].cx, net.pins[i].cy);
           int bd = INT32_MAX;
-          for (const int q : hn->gcells) {
+          for (const int q : reserved.empty() ? hn->gcells : reserved) {
             bd = std::min(bd, std::max(std::abs(q % gc - g % gc), std::abs(q / gc - g / gc)));
           }
           stale = bd > bind_margin + 1;
@@ -6352,7 +6661,7 @@ struct Router {
         ++stat[tube_try ? "tube_unbound_stale" : "gcell_unbound_stale"];
       } else if (hn && hn->kind != livehd::gcell::Hints::unresolved && (hn->pressure <= 1.0001f || opt.gcell_bind_overflow)) {
         hint_mask_clear();
-        for (int g : hn->gcells) {
+        for (int g : reserved.empty() ? hn->gcells : reserved) {
           hint_mask_add(g, bind_margin);
         }
         for (size_t i = 0; i < n; ++i) {  // the pins; a Steiner point outside the guide is dropped below
@@ -7093,6 +7402,24 @@ struct Router {
             std::cerr << ' ' << c;
           }
           std::cerr << " bbox " << bx0 << ' ' << by0 << ' ' << bx1 << ' ' << by1 << '\n';
+          if (std::string_view(why) == "source-blocked") {
+            std::cerr << "source pin " << p.name << " access candidates " << p.cands.size() << '\n';
+            for (const auto& c : p.cands) {
+              int fl, fh;
+              const int stop = L[c.L].stops[c.s];
+              const bool clear = free_range(c.L, c.t, ni, stop, fl, fh);
+              std::cerr << "  " << L[c.L].name << " at " << c.x << ' ' << c.y << " track " << L[c.L].tc[c.t] << " stop " << stop << " free " << clear
+                        << " range " << fl << ' ' << fh << " via " << c.cut << " jog " << c.jog << '\n';
+              if (!clear) {
+                const auto& ly = L[c.L];
+                for (const auto& seg : ly.tr[c.t].s) {
+                  if (seg.lo <= stop + ly.e2e + ly.ext && seg.hi >= stop - ly.e2e - ly.ext) {
+                    std::cerr << "    occupied " << seg.lo << ' ' << seg.hi << " by " << owner_label(seg.net) << '\n';
+                  }
+                }
+              }
+            }
+          }
           {  // per layer: the reached state nearest to the aim, and how many reached states are tree states
             for (size_t l = 0; l < L.size(); ++l) {
               int64_t best = -1, bd = INT64_MAX, marked = 0;
@@ -7421,6 +7748,21 @@ struct Router {
     drop_virtual();
     if (dry_run) {
       return true;
+    }
+    if (route_ledger && !net.clock) {
+      int over_capacity = -1;
+      if (!route_ledger->request(ni, routed_gcell_edges(ni), txn ? &txn->global_routes : nullptr, &over_capacity, !ledger_binds())) {
+        denied_edges[ni].insert(over_capacity);
+        gcell_fails.push_back({over_capacity / 2, "track_request_rejected", net.name});
+        rip(ni);
+        net.failed = true;
+        net.fail_why = "global-edge-capacity";
+        ++stat["gcell_requests_rejected"];
+        return false;
+      }
+      if (over_capacity >= 0) {
+        ++stat["gcell_requests_recorded_over_capacity"];
+      }
     }
     retry_sinks.erase(ni);
     set_routed(net, true);
@@ -8174,6 +8516,9 @@ struct Router {
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
       if (nets[a].clock != nets[b].clock) {
         return nets[a].clock;  // the clock tree takes its tracks before data
+      }
+      if (nets[a].reset_last != nets[b].reset_last) {
+        return !nets[a].reset_last;
       }
       if (!hard_pri.empty() && hard_pri[size_t(a)] != hard_pri[size_t(b)]) {
         return hard_pri[size_t(a)] > hard_pri[size_t(b)];
@@ -9438,6 +9783,7 @@ struct Router {
     Ann_place pose;
   };
   struct Txn {
+    livehd::gcell::Route_ledger::Journal global_routes;
     std::vector<Saved_route> saved;
     std::vector<Txn_cell> cells;
     std::set<int> seen_nets, seen_cells;
@@ -9624,6 +9970,9 @@ struct Router {
         n2.trapped_port = s.trapped_port;
         n2.fail_why = s.fail_why;
       }
+    }
+    if (route_ledger) {
+      route_ledger->restore(t.global_routes);
     }
     stat["txn_undone"] += 1;
     return 0;
@@ -10950,6 +11299,7 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       {          "--align-two",           &Settings::align_two},
       {        "--clock-stage",         &Settings::clock_stage},
       {      "--complex-first",       &Settings::complex_first},
+      {       "--gcell-repair",        &Settings::gcell_repair},
       {         "--gcell-bind",          &Settings::gcell_bind},
       {"--gcell-bind-overflow", &Settings::gcell_bind_overflow},
       {         "--guide-heur",          &Settings::guide_heur},
@@ -11174,6 +11524,9 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
   }
   const double t0 = now_s(), c0 = cpu_s();
   r.pin_slack = frame.pin_slack;
+  for (const auto& stub : frame.edge_stubs) {
+    r.kept_stubs[{stub.pin, stub.layer, int(stub.across), int(stub.pin_lo)}] = {int(stub.lo), int(stub.hi)};
+  }
   r.setup(frame.lefs, frame.input_def, frame.floorplan.get());
   const double t1 = now_s(), c1 = cpu_s();
   r.run();
@@ -11439,7 +11792,12 @@ int64_t probe_route_pins(const Frame& frame, const Settings& settings, std::vect
 }
 
 static Outcome outcome(const Router& router, std::string stats) {
-  Outcome result{std::move(stats), {}, {}, router.verify_found, {}};
+  Outcome result{std::move(stats), {}, {}, router.verify_found, {}, {}};
+  for (const auto& stub : router.stubs) {
+    if (stub.lo < stub.pin_lo || stub.hi > stub.pin_hi) {
+      result.edge_stubs.push_back({router.nets[stub.net].pins[stub.pin].name, router.L[stub.l].name, stub.plo, stub.pin_lo, stub.lo, stub.hi});
+    }
+  }
   for (const auto& [name, value] : router.stat) {
     if (name.starts_with("verify_") && value) {
       result.findings.emplace(name, value);

@@ -51,6 +51,7 @@ struct Repair_result {
   Result placed;
   std::string report;
   std::optional<Timing_feedback> timing;
+  std::vector<std::string> realized_roots;  // roots of successfully materialized trees
   unsigned moved_cells = 0;  // refine_regions: cells whose pose changed
   // timing_place: a round ran out of its GP continuation budget before the solve converged, so nothing was accepted. A
   // later round from nearly the same placement and weights runs the same budget and ends the same way.
@@ -63,6 +64,13 @@ struct Repair_result {
 // placement, legalize the new cells and re-time. Mandatory, not a trial: the mapper asked for this buffering, so a
 // timer that misjudges a wide net (no slew limit seen) cannot leave it unbuffered. Later repair may resize or
 // rebuild these trees on timing like any other.
+void refresh_changed_parasitics(Result& placed, const physical::Floorplan& before, const Options& options);
+void sync_signal_terminal_nets(physical::Floorplan& frame);
+Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds::Graph& graph);
+struct Physical_size;
+// Recheck the buffer budget on the clocked frame. Only movable logic may relieve a local site or pin shortage.
+gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, const Timing_feedback& clock_timing, const Evaluate& evaluate, Legroute_plan_report& report);
+Physical_size global_buffer_plan_size(const gcell::Buffer_assignments& plans, const physical::Technology& tech);
 struct Virtual_expansion {
   unsigned roots = 0, expanded = 0, fixed = 0, buffers = 0, skipped = 0, failed = 0, wide = 0,
            unrecorded = 0;                       // fixed: the timer-independent tree
@@ -71,6 +79,8 @@ struct Virtual_expansion {
   double moved_mean_um = 0, moved_max_um = 0;    // existing cells that moved, by how much
 };
 Repair_result expand_virtual_buffers(Result initial, const Options& options, const Evaluate& evaluate, Virtual_expansion* stats = nullptr);
+// Re-read connectivity and pin geometry from each measured frame. Distances are Manhattan pin-to-pin distances.
+void write_tree_shapes(const physical::Floorplan&, const Options&, const std::vector<std::string>& roots, const std::string& path);
 Repair_result wirelength_resynthesize(Result initial, const Options& options, const Evaluate& evaluate, const Evaluate& trial_evaluate,
                                       Virtual_expansion& stats);
 // Build the native clock network on the private graph and seed its cells for terminal legalization.
@@ -88,7 +98,16 @@ struct Floorplan_resize {
   Timing_feedback timing;
   unsigned proposed = 0, accepted = 0, repair_proposed = 0, repair_accepted = 0;
   std::string report;
+  unsigned larger_footprints = 0, smaller_footprints = 0;
+  double accepted_footprint_delta_um2 = 0;
+  unsigned batches = 0;  // Nonempty near-GR proposals, including a smaller retry.
 };
+// Physical pins of the freely repipelineable reset distribution, before or after PCRS realization.
+std::set<std::string> reset_timing_cuts(const Result&);
+// Maximum physical width at each existing one-row cell site inside its GR tile.
+std::map<std::string, double> gcell_resize_widths(const physical::Floorplan&, const Options&, const gcell::Hints&);
+// Try real gates on the converged placement. Commit the frame only after timing and the updated GR both pass.
+Floorplan_resize resize_at_global_route(Result&, const Options&, const Timing_feedback&, const Evaluate&);
 // Load-ranked size-only sweep at overlapping GP coordinates. refresh rebuilds physical
 // geometry/RC; no legalization, topology edits or macro movement are permitted.
 Floorplan_resize resize_floorplan(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,

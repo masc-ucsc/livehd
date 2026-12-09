@@ -3091,6 +3091,18 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_late_realization_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_late_realization_smoke.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "lhd_route_hold_smoke",
     size = "small",
     timeout = "moderate",

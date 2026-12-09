@@ -46,6 +46,8 @@ struct Post_route_size_io {
   double setup_target_ps = 0;  // consider setup paths below this slack on the routed design
   size_t max_setup = 200;      // setup-path drivers per round, worst slack first
   size_t max_cells = 100;      // cells per round, by gain per touched net
+  const gcell::Hints* grid = nullptr;  // restrict late drive changes to their accepted gcell
+  double hold_target_ps = 10;
 };
 struct Post_route_size_result {
   bool changed = false;

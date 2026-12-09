@@ -27,6 +27,23 @@
 namespace livehd::placement {
 namespace {
 namespace gu = graph_util;
+TEST(GlobalBufferPlan, UsesTheFootprintOfEachPlannedStrength) {
+  livehd::physical::Technology tech;
+  tech.macros["small"].width = 2;
+  tech.macros["small"].height = 1.5;
+  tech.macros["large"].width = 5;
+  tech.macros["large"].height = 2;
+  livehd::gcell::Buffer_assignments plans;
+  plans["a"].master = "small";
+  plans["a"].instances = {"a0", "a1"};
+  plans["b"].master = "small";
+  plans["b"].instances = {"b0", "b1", "b2"};
+  plans["b"].masters = {"small", "large", "large"};
+  const auto size = livehd::placement::global_buffer_plan_size(plans, tech);
+  EXPECT_EQ(size.cells, 5u);
+  EXPECT_DOUBLE_EQ(size.area_um2, 29);
+}
+
 TEST(WirelengthFactor, RefactorsAndOrXorAndRejectsWrongPinOrder) {
   const auto make = [](std::string name, std::vector<std::string> inputs, std::string function) {
     liberty::Comb_cell cell;
@@ -235,6 +252,39 @@ protected:
     }
   }
 };
+TEST_F(Buffer_repair, Gcell_size_limit_stops_at_next_occupant_or_tile_edge) {
+  const auto& tech = options.technology().lef;
+  const auto& master = tech.macros.at("sky130_fd_sc_hd__buf_1");
+  const auto& site = tech.sites.at(master.site);
+  const int64_t pitch = std::llround(site.width * tech.dbu);
+  const int64_t width = std::llround(master.width * tech.dbu);
+  const int64_t height = std::llround(master.height * tech.dbu);
+  const int64_t tile = 4 * width;
+  physical::Floorplan fp;
+  fp.dbu = tech.dbu;
+  fp.die = {0, 0, double(2 * tile), double(height)};
+  fp.rows.push_back({"row", master.site, 0, 0, 2 * tile / pitch, pitch});
+  for (const auto& [name, x] : std::vector<std::pair<std::string, int64_t>>{{"left", 0}, {"neighbor", width + pitch}, {"boundary", tile - width}, {"fixed", tile}}) {
+    physical::Component c;
+    c.name = name;
+    c.macro = "sky130_fd_sc_hd__buf_1";
+    c.place.x = x;
+    c.place.width = width;
+    c.place.height = height;
+    c.place.status = name == "fixed" ? Ann_place::Status::FIXED : Ann_place::Status::PLACED;
+    fp.components.push_back(c);
+  }
+  gcell::Hints grid;
+  grid.cols = 2;
+  grid.rows = 1;
+  grid.tile_w = tile;
+  grid.tile_h = height;
+  const auto limits = gcell_resize_widths(fp, options, grid);
+  EXPECT_EQ(limits.at("left"), width + pitch);
+  EXPECT_EQ(limits.at("boundary"), width);
+  EXPECT_FALSE(limits.contains("fixed"));
+}
+
 TEST_F(Buffer_repair, SynthesisBufferCleanupPreservesBoundaryBindingsAndSource) {
   auto in = gate("sky130_fd_sc_hd__buf_1", "input_binding", graph->get_input_pin("a"));
   auto inv = gate("sky130_fd_sc_hd__inv_1", "logic", in);
@@ -1443,6 +1493,26 @@ TEST_F(Buffer_repair, FloorplanSizesAllStressedDriversIncludingEqualAreaDrives) 
     auto& pin = before.pin("b" + std::to_string(i) + ":X");
     pin.load_ff = 20;
     pin.slack = -1;
+  }
+  {
+    auto at_gr = state;
+    auto grid = std::make_shared<gcell::Hints>();
+    grid->rows = grid->cols = 1;
+    grid->tile_w = grid->tile_h = 1000000;
+    at_gr.stable_global_route = true;
+    at_gr.buffer_plan = grid;
+    auto timing = before;
+    timing.wns = -1;
+    std::vector<unsigned> batch_sizes;
+    const auto rejected = resize_at_global_route(at_gr, options, timing, [&](const Result& trial) {
+      batch_sizes.push_back(std::ranges::count(trial.floorplan.components, to, &physical::Component::macro));
+      return timing;  // Neither the full batch nor the retry improves timing or area.
+    });
+    EXPECT_EQ(batch_sizes, (std::vector<unsigned>{32, 4}));
+    EXPECT_EQ(rejected.batches, 2U);
+    EXPECT_EQ(rejected.proposed, 36U);
+    EXPECT_EQ(rejected.accepted, 0U);
+    EXPECT_EQ(std::ranges::count(at_gr.floorplan.components, from, &physical::Component::macro), 32);
   }
   unsigned evaluations = 0;
   const auto result = resize_floorplan(

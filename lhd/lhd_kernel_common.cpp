@@ -1467,6 +1467,11 @@ uint64_t memory_max_bits(const Options& opts) {
   return bits;
 }
 
+bool usyn_keeps_gated_clocks_whole(const Options& opts) {
+  return str_tools::parse_bool(synth_set(opts, "place.virtual_buffers.after_gr", "auto")).value_or(false)
+         || str_tools::parse_bool(synth_set(opts, "place.pcrs.after_gr", "false")).value_or(false);
+}
+
 void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::Eprp_dict& labels) {
   // Concurrency is lhd.jobs alone (0 = the available CPUs): ABC's worker cap follows it; its RAM admission still
   // gates each worker.
@@ -1517,6 +1522,11 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
     if (!place.empty() && place != "false" && place != "0" && place != "off") {
       labels["icg_fanout"] = "0";
     }
+  }
+  // PCRS groups gated-clock sinks by placement in both the mixed and late-clock flows.
+  // The explicit pass namespace is merged last and can still request a mapper-built tree.
+  if (method == "pass.usyn" && usyn_keeps_gated_clocks_whole(opts)) {
+    labels["icg_fanout"] = "0";
   }
   // The shared clock fraction applies when an SDC actually defines a clock.
   // Explicit mapper budgets win; an explicit fraction without a clock is an
@@ -1937,11 +1947,12 @@ void check_known_set_passes(const Options& opts) {
           throw Lhd_error{"usage", std::format("--set/--config synth.{} expects a non-negative integer, got '{}'", flag, value), ""};
         }
       }
-      if ((opt->kind == Synth_set_option::Kind::boolean || (flag == "place.pcrs.balance" && value != "verified"))
+      if ((opt->kind == Synth_set_option::Kind::boolean || (opt->kind == Synth_set_option::Kind::auto_boolean && value != "auto")
+           || (flag == "place.pcrs.balance" && value != "verified"))
           && !str_tools::parse_bool(value).has_value()) {
         throw Lhd_error{
             "usage",
-            std::format("--set/--config synth.{} expects {}, got '{}'", flag, flag == "place.pcrs.balance" ? "true|false|verified" : "true|false", value), ""};
+            std::format("--set/--config synth.{} expects {}, got '{}'", flag, flag == "place.pcrs.balance" ? "true|false|verified" : opt->kind == Synth_set_option::Kind::auto_boolean ? "auto|true|false" : "true|false", value), ""};
       }
       continue;
     }

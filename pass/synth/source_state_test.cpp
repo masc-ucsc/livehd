@@ -250,6 +250,33 @@ TEST_F(SourceState, ConstantRegionOutputsDoNotMaterializeOrdinaryDriverPins) {
   }
 }
 
+TEST_F(SourceState, AsyncResetDoesNotGateItsOwnData) {
+  auto inverted = node(Ntype_op::Not, "reset_released");
+  in("rst").connect_sink(gu::setup_sink_pid(inverted, 0));
+  auto active_high = flop("active_high");
+  auto active_low = flop("active_low");
+  for (auto f : {active_high, active_low}) {
+    const bool low = f == active_low;
+    connect(f, "reset_pin", in("rst"));
+    connect(f, "enable", low ? in("rst") : inverted.get_driver_pin(0));
+    constant(f, "negreset", low);
+    constant(f, "async", 1);
+    constant(f, "initial", 0);
+  }
+  ready();
+  Blast_options o;
+  o.logical_state = true;
+  auto result = blast(o);
+  ASSERT_EQ(result.status, Region_blast::Status::blasted);
+  ASSERT_TRUE(result.source_state);
+  ASSERT_EQ(result.source_state->bits.size(), 2U);
+  for (const auto& bit : result.source_state->bits) {
+    ASSERT_EQ(result.lnet.kind(bit.d.node), Lnet::Kind::source);
+    ASSERT_FALSE(result.lnet.is_latch_source(bit.d.node));
+    EXPECT_EQ(result.lnet.inputs()[result.lnet.source_index(bit.d.node)].name, "a_b0");
+  }
+}
+
 TEST_F(SourceState, LogicalStateCrossesDerivedClockAndDynamicAsyncResetWithoutCells) {
   auto clk = node(Ntype_op::And, "derived_clock");
   in("clk").connect_sink(gu::setup_sink_pid(clk, 0));

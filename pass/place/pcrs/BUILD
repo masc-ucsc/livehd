@@ -16,6 +16,7 @@ cc_library(
         "//pass/liberty:timing_model",
         "//pass/place:steiner_topology",
         "//pass/timing:fast_timing",
+        "@rapidjson",
     ],
 )
 

@@ -77,6 +77,27 @@ TEST(RoutingTracks, IoSlotsKeepLegacySpreadWithoutKnownTracks) {
   EXPECT_THROW(io_perimeter_slots(tech, fp, "known", 20), std::invalid_argument);
 }
 
+TEST(RoutingTracks, IsolatedPerimeterPinMeetsMinimumMetalAreaAndSize) {
+  physical::Technology tech;
+  tech.dbu = 2000;
+  tech.manufacturing_grid = .001;
+  auto& rules = tech.layers["M2"].rules;
+  rules.area = .000288;
+  rules.min_size = {
+      {.012, .024},
+      {.020, .080}
+  };
+  physical::Floorplan fp;
+  fp.dbu = tech.dbu;
+  fp.die = {0, 0, 2000, 2000};
+  fp.terminals.push_back({.name = "unused", .net = "unused", .x = 2000, .y = 600, .status = physical::Status::PLACED, .shapes = {{"M2", {-12, -12, 12, 12}}}});
+  shape_io_perimeter_pins(fp, &tech);
+  EXPECT_EQ(fp.terminals.front().shapes.front().rect, (physical::Rect{-48, -12, 0, 12}));
+  rules.area = .00036;
+  shape_io_perimeter_pins(fp, &tech);
+  EXPECT_EQ(fp.terminals.front().shapes.front().rect, (physical::Rect{-60, -12, 0, 12}));
+}
+
 TEST(RoutingTracks, TopAndBottomIoSlotsUseVerticalLayerTrackPhase) {
   physical::Technology tech;
   tech.layers["M2"].width = .018;

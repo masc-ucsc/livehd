@@ -560,6 +560,11 @@ TEST(Multirow, AnEmptyWindowFallsBackToTheWholeCore) {
   f.options.window_sites = 4;
   f.cell(0, 0, "big", Status::FIXED);
   const auto c = f.cell(2, 0);
+  f.options.window_only = true;
+  const auto before = f.fp;
+  EXPECT_THROW(anchor_multirow_cells(f.tech, f.fp, f.options), Multirow_failure);
+  expect_unchanged(before, f.fp);
+  f.options.window_only = false;
   const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
   EXPECT_EQ(f.at(c).x, 3000);
   EXPECT_EQ(report.full_core_scans, 1);

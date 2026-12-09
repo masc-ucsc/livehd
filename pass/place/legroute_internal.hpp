@@ -30,10 +30,11 @@ struct Net {
   size_t frame = 0;       // floorplan net index
   std::vector<Pin> pins;  // driver first
   int driver = -1;
-  bool clock = false, power = false, reset = false;
+  bool clock = false, power = false, reset = false, propagated_clock = false;
   bool routed = false;  // signal net between two or more places: the router's job
   double slack = std::numeric_limits<double>::infinity();
   double crit = 0;  // window criticality: 1 at WNS, 0 at WNS + crit_window
+  bool timed_sinks = false;
 };
 struct Design {
   const physical::Technology& tech;
@@ -115,7 +116,7 @@ Clock_domain plan_clock_domain(const Grid&, const std::vector<int>& tiles, int p
 // the joins of the remaining pins), from each clock sink cell's own tile. An estimate: the real tree is built
 // after placement (CTS).
 struct Clock_charge {
-  std::vector<int> h, v;
+  std::vector<int> h, v, buffers;
 };
 Clock_charge clock_tree_charge(const Design&, const Grid&, unsigned rib_tiles);
 
@@ -132,6 +133,8 @@ struct Global_net {
   // topology is made on the endpoint tiles.
   std::vector<std::pair<int64_t, int64_t>> pin_xy;
   std::vector<int> pin_tile;
+  const gcell::Hints::Net* retained = nullptr;
+  double repeater_delay_budget_ps = 0;  // Maximum extra modeled arrival at any sink when choosing smaller drives.
 };
 Legroute_cut_check box_cuts(const std::vector<long>& column_tracks, const std::vector<long>& row_tracks, const std::vector<std::array<int, 4>>& net_boxes);
 struct Global_tree {
@@ -167,6 +170,32 @@ struct Global_routes {
 Global_routes global_route(const Grid&, const std::vector<int>& cap_h, const std::vector<int>& cap_v, double share, const std::vector<Global_net>&,
                            unsigned margin_tiles, unsigned rounds, size_t net_pops = 0, double astar_weight = 1, bool pattern_seed = false,
                            unsigned rip_window = 0, size_t rescue_pops = 0);
+// Residual resources include all other nets and previously accepted buffer trees.
+struct Buffer_resources {
+  std::vector<int> edge_limit, edge_use;  // east, north per tile
+  std::vector<double> free_sites, free_pins;
+  std::vector<double> window_sites;  // remaining sites in the real verdict's five-by-five density windows
+};
+struct Buffer_fit {
+  gcell::Buffer_topology topology;
+  std::vector<std::string> masters;
+  std::vector<std::vector<int>> stage_edges;  // branches in postorder, then source
+  std::map<int, double> sites;
+  std::map<int, int> tracks, pins;
+  std::vector<double> arrival_ps;
+  double area = 0, excess = 0, pressure = 0, electrical_excess = 0;
+  std::map<int, double> window_charge;
+  bool capacity_fit = true, alternate = false, regrouped = false, recovered_forks = false;
+  unsigned tight_resources = 0;  // edges, sites or pin access with no room for another track or minimum buffer
+  int farthest_split_tiles = 0, old_parent_tile = -1, new_parent_tile = -1;
+  double max_added_ps = 0;
+  size_t moved_sink = 0;
+  size_t direct_sinks = 0;    // critical sinks kept off the fanout stages (0: the balanced tree)
+  double direct_gain_ps = 0;  // modeled worst-slack gain of that shape over the balanced tree
+};
+std::optional<Buffer_fit> choose_buffer_tree(const Grid&, const Global_net&, const Global_tree&, const Legroute_options::Buffer_drive&,
+                                             const std::vector<double>& sink_ff, double source_ohm, double base_area, size_t remaining, double area_budget,
+                                             double period_ps, Buffer_resources&, std::span<const double> sink_slack_ps = {});
 Legroute_congestion route_congestion(const Design&, const Grid&, const Global_routes&, const std::vector<Global_net>&, const std::vector<int>& cap_h,
                                      const std::vector<int>& cap_v);
 }  // namespace livehd::placement::lr

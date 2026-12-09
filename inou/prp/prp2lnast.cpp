@@ -10868,7 +10868,22 @@ void Prp2lnast::emit_type_expr(const Lnast_nid& parent, TSNode type_node) {
   } else if (t == "array_type") {
     auto idx = lnast->add_child(parent, Lnast_ntype::create_comp_type_array());
     TSNode base = child_by_field(type_node, "base");
-    if (!ts_node_is_null(base)) {
+    const auto inline_tuple = [&] {
+      if (ts_node_is_null(base) || std::string_view(ts_node_type(base)) != "expression_type") {
+        return false;
+      }
+      for (TSNode inner : ts_node_named_children(base)) {
+        if (std::string_view(ts_node_type(inner)) == "tuple") {
+          return true;
+        }
+      }
+      return false;
+    };
+    if (inline_tuple()) {
+      // `[N](a:U32, b:U32)`: an inline tuple is not a named type, so there is no symbol for a ref and its source text
+      // is not a name. The element has no scalar envelope; each stored element brings its own fields.
+      lnast->add_child(idx, Lnast_ntype::create_prim_type_none());
+    } else if (!ts_node_is_null(base)) {
       emit_type_expr(idx, base);
     }
     TSNode len = child_by_field(type_node, "length");

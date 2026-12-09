@@ -53,7 +53,7 @@ def names(r):
 
 synth = w / 'synth'
 FILES = ['route/routed.def', 'route/stats.json', 'route/post_hold.json', 'route/worst_path.txt', 'route/worst_path_timing.tsv',
-         'place/qor.json', 'place/pcrs_clock.json']
+         'place/qor.json', 'place/pcrs_clock.json', 'place/tree_shapes_routed.tsv']
 
 
 STATS = re.compile(rb'"([A-Za-z_]*(seconds|_ms|ms|_s))":-?[0-9.e+-]+')

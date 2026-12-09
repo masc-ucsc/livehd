@@ -789,7 +789,7 @@ static_assert(sim_tune_registry_ok(), "sim.tune.* holds only speed knobs (a tv1 
 // namespaces (`--set synth.adder=cla`, `--set color.hier=false`, ...).
 struct Synth_set_option {
   // `source_only`: a source attribute with no run-wide value; --set is refused.
-  enum class Kind { boolean, file, integer, mapper, source_only };
+  enum class Kind { boolean, auto_boolean, file, integer, mapper, source_only };
   std::string_view name;
   std::string_view default_value;
   Kind             kind;
@@ -936,7 +936,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "pins, hard pins) the flow stops before the detailed route with error class unroutable (exit 13), naming "
      "place/legroute_plan_selection.json and the worst gcells; the placement DEF and the gate report are still written. "
      "true: try to see what happens, for debugging, not the default: route the placement anyway (the report is still "
-     "written)"},
+     "written); the late realization (virtual_buffers.after_gr, pcrs.after_gr) builds on that round as well when "
+     "every net has a global route"},
     {"place.legroute.repair",
      "3",
      Synth_set_option::Kind::integer,
@@ -2666,6 +2667,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "in its gcell; what fails that way goes to route/gcell_fail.tsv per gcell and kind, and the recovery passes are free. "
      "Same binary, on and off: Sky130HD sha3 196 against 337 unrouted nets, liteeth 40 against 55; the runs that route "
      "completely keep their timing and CPU"},
+    {"route.gcell_repair", "auto", Synth_set_option::Kind::auto_boolean,
+     "auto enables repair with late data buffers and gcell binding. Check detailed routes against live global edge reservations and reroute affected waiting nets on a conflict"},
     {"route.gcell_margin",
      "1",
      Synth_set_option::Kind::file,
@@ -2870,7 +2873,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "auto",
      Synth_set_option::Kind::file,
      "auto|true|false: bypass internal non-inverting synthesis buffers on the physical copy before full placement; auto "
-     "only when synth.place.resize will rebuild the buffering in the same run (else the synthesis buffers stay)"},
+     "when placement resize or the gcell planner rebuilds the buffer trees"},
     {"place.buffer_cleanup.max_fanout",
      "256",
      Synth_set_option::Kind::integer,
@@ -2890,6 +2893,18 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with buffer_cleanup: every bypassed synthesis buffer tree becomes a virtual node (driver, loads, synth.max_fanout) that "
      "global placement sees as one net, realized after GP as a position-aware tree and legalized before timing-driven "
      "placement and repair; buffer_cleanup.max_fanout then does not apply. false: wide trees stay whole (the cap)"},
+    {"place.virtual_buffers.history", "false", Synth_set_option::Kind::boolean, "Reuse buffer counts, flop positions and routing shortages from this workdir."},
+    {"place.pcrs.reset_after_gr", "false", Synth_set_option::Kind::boolean, "Realize PCRS reset distribution after data buffers and route reset nets last."},
+    {"place.pcrs.after_gr", "false", Synth_set_option::Kind::boolean, "Build and site the clock on the selected global route before realizing data buffers. With the native mapper the gated clocks then stay whole (pass.usyn.icg_fanout defaults to 0)."},
+    {"place.virtual_buffers.gcell_plan", "auto", Synth_set_option::Kind::auto_boolean, "auto follows virtual_buffers.after_gr. Cut data buffer stages on global route vertices and charge them to the gate."},
+    {"place.virtual_buffers.alternate_trees", "true", Synth_set_option::Kind::boolean, "Compare whole-net Steiner splits when planning global-route buffer stages."},
+    {"place.virtual_buffers.critical_sinks", "true", Synth_set_option::Kind::boolean, "Keep the sinks that set a critical net's slack off the fanout stages when planning global-route buffer stages."},
+    {"place.virtual_buffers.planned_strengths", "true", Synth_set_option::Kind::boolean,
+     "With repeaters and gcell_plan, time each estimated tree with the buffer strength and source shielding the global-route plan will choose."},
+    {"place.virtual_buffers.repeaters", "auto", Synth_set_option::Kind::auto_boolean,
+     "auto follows virtual_buffers.after_gr. Model electrical buffering on all data nets, including repeaters on long Steiner branches, before late realization"},
+    {"place.virtual_buffers.after_gr", "auto", Synth_set_option::Kind::auto_boolean,
+     "auto enables late data buffers in full routing with buffer edits, virtual buffers and a real-capacity gate. Hold data buffer edits until the selected global route passes its real-capacity verdict"},
     {"place.virtual_buffers.route_fanout",
      "0",
      Synth_set_option::Kind::integer,

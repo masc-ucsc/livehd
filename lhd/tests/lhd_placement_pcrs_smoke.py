@@ -32,7 +32,7 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '--set', f'synth.libert
         '--set', f'synth.lef={libdir}/sky130hd.tlef,{root}/arst.lef', '--set', f'synth.sdc={sdc}',
         '--set', 'synth.place=true', '--set', 'synth.place.legalize=true',
         '--set', 'synth.place.iterations=80', '--set', 'synth.place.grid.density=8', '--set', 'synth.place.timing_driven=false',
-        # the clock assertions below were tuned on this fixture's unseeded placement (the early-arrival tree differs there)
+        # the clock assertions below were tuned on this fixture's unseeded placement (arrival targets change the tree there)
         '--set', 'synth.place.quadratic_seed_rounds=0',
         '--set', f'synth.mapper={os.environ.get("MAPPER", "abc")}', '-q']
 
@@ -341,20 +341,27 @@ if part(2):
 
     # A wanted arrival on a centroid is the same decision as an arrival_targets entry: the tree built from the placement hints equals
     # the tree built from the file, and both differ from the tree without it.
-    early_pins = ordinary_pins[:8]
-    early_targets = root / 'early-clock-targets.json'
-    early_targets.write_text(json.dumps({pin: dict(wanted_ps=-400) for pin in early_pins}))
-    centroid_hints = root / 'centroid-early.json'
-    centroid_hints.write_text(json.dumps([{'class': 'livehd.placement.hints', 'schema_version': 2, 'id': 'early', 'design': 'dut',
+    scheduled_pins = ordinary_pins[:8]
+    scheduled_targets = root / 'scheduled-clock-targets.json'
+    scheduled_targets.write_text(json.dumps({pin: dict(wanted_ps=400) for pin in scheduled_pins}))
+    centroid_hints = root / 'centroid-schedule.json'
+    centroid_hints.write_text(json.dumps([{'class': 'livehd.placement.hints', 'schema_version': 2, 'id': 'schedule', 'design': 'dut',
                                            'templates': [{'module': 'dut', 'hints': [{
-                                               'id': 'early-flops', 'kind': 'centroid', 'members': [p.rsplit(':', 1)[0] for p in early_pins],
-                                               'strength': 0, 'clock': {'arrival_ps': -400}}]}]}]))
+                                               'id': 'scheduled-flops', 'kind': 'centroid', 'members': [p.rsplit(':', 1)[0] for p in scheduled_pins],
+                                               'strength': 0, 'clock': {'arrival_ps': 400}}]}]}]))
     # Use the library slew limit for this topology comparison. The 400 ps limit fixes the same
     # branch partition for both arrival targets on this fixture.
-    early_opts = ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.balance=true',
+    schedule_opts = ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.balance=true',
                   '--set', 'synth.place.pcrs.max_slew_ps=0']
-    run('early_file', early_opts + ['--set', f'synth.place.pcrs.arrival_targets={early_targets}'])
-    run('early_centroid', early_opts + [str(centroid_hints)])
+    # Give the scheduled comparison I/O hold constraints that permit a delayed leaf.
+    # The general clock checks above still exercise the baseline hold acceptance guard.
+    schedule_sdc = root / 'schedule.sdc'
+    schedule_sdc.write_text(sdc.read_text() +
+                            'set_input_delay -clock clk -min 2 [all_inputs]\n'
+                            'set_output_delay -clock clk -min -2 [all_outputs]\n')
+    run('schedule_file', schedule_opts + ['--set', f'synth.place.pcrs.arrival_targets={scheduled_targets}'],
+        constraints=schedule_sdc)
+    run('schedule_centroid', schedule_opts + [str(centroid_hints)], constraints=schedule_sdc)
 
 
     def shape(name):
@@ -362,9 +369,9 @@ if part(2):
         return [(n['source_pin'], [(b['master'], b['leaf'], sorted(b['children'])) for b in n['branches']]) for n in tree['networks']]
 
 
-    run('early_base', early_opts)
-    assert shape('early_centroid') == shape('early_file'), 'a centroid arrival must build the tree an arrival target builds'
-    assert shape('early_file') != shape('early_base'), 'the early arrival must change the tree'
+    run('schedule_base', schedule_opts, constraints=schedule_sdc)
+    assert shape('schedule_centroid') == shape('schedule_file'), 'a centroid arrival must build the tree an arrival target builds'
+    assert shape('schedule_file') != shape('schedule_base'), 'the arrival target must change the tree'
 
 
 if part(3):

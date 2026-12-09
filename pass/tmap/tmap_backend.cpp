@@ -184,7 +184,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
         }
       }
       if (options.cover_wires) {
-        livehd::diag::info("pass.tmap", "cover-feedback", "timing")
+        livehd::diag::info("pass.tmap", "cover-feedback", "time")
             .msg("region {} used {} critical roots, {} input arrivals, {} output budgets and {} measured occurrences", ctx.rb.module_name,
                  options.critical_roots.size(), timed_inputs, timed_outputs, measured_occurrences_)
             .emit();

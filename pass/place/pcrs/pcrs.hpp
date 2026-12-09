@@ -1,5 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
@@ -10,6 +12,7 @@
 
 #include "hhds/graph.hpp"
 #include "inou/lefdef/physical.hpp"
+#include "rapidjson/fwd.h"
 
 namespace livehd::liberty {
 struct Cell_library;
@@ -29,6 +32,13 @@ struct Cell_library;
 // not placeable library cells (graph outputs, macros) keep their direct connection.
 namespace livehd::pcrs {
 
+// Physically usable constant sources for clocked pipeline stages in a library with only async flops.
+struct Stage_tie {
+  std::shared_ptr<hhds::GraphIO> io;
+  std::string output;
+};
+using Stage_ties = std::array<Stage_tie, 2>;
+
 struct Options {
   unsigned fanout = 32;  // loads on any driver of the tree (>= 2)
   // Rebuild every network, also one whose domains all keep their depth: the first call that knows where the
@@ -38,6 +48,8 @@ struct Options {
   // cell is the smallest of its family that the pins and the wire it drives leave at half its capacitance limit;
   // 0 counts the pins only.
   double wire_ff_per_unit = 0;
+  std::map<std::string, std::string>* minted_owners = nullptr;
+  const Stage_ties* stage_ties = nullptr;
 };
 
 // How deep one clock domain's tree is. `domain` names the (reset root, root clock) pair, `sinks` is
@@ -82,6 +94,9 @@ struct Stats {
   double flop_um2 = 0;   // LEF area of the flop master (0: none placeable)
   std::vector<Domain_stats> domains;
 };
+
+// Publish the reset domains of the accepted placement, including the depth every sink sees.
+void write_qor(rapidjson::Document& report, const Stats&, unsigned fanout, uint64_t present_flops);
 
 // `depth_of` and `position_of` are optional. The graph must be the FLAT mapped netlist.
 Stats build_reset(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, const Options& options,
@@ -141,6 +156,8 @@ struct Place_call {
   const physical::Floorplan* seed = nullptr;
   bool no_gp = false;
   double wire_ff_per_unit = 0;
+  std::map<std::string, std::string>* minted_owners = nullptr;
+  const Stage_ties* stage_ties = nullptr;
 };
 Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, const Place_call& call);
 

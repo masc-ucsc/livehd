@@ -488,6 +488,41 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   }
   h = hash_text("placement-mask-semantics-v2", h);
   const auto mutations = o.mutation_policy();
+  if (o.buffers_after_gr) {
+    h = hash_text(o.realizing_buffers ? "buffers:realize" : "buffers:prepare", h);
+    if (o.legroute_options.history) {
+      for (const auto& [name, n] : o.legroute_options.history->buffers) {
+        h = hash_text(std::format("buffer:{}:{}", name, n), h);
+      }
+      for (const auto& [name, xy] : o.legroute_options.history->flop_targets) {
+        h = hash_text(std::format("flop:{}:{}:{}", name, xy.first, xy.second), h);
+      }
+      for (const auto& [tile, n] : o.legroute_options.history->cuts) {
+        h = hash_text(std::format("cut:{}:{}", tile, n), h);
+      }
+      for (auto coordinate : o.legroute_options.history->grid) {
+        h = hash_text(std::to_string(coordinate), h);
+      }
+    }
+    if (o.reset_after_gr) {
+      h = hash_text(o.clock_after_gr ? "reset-before-late-cts-v2" : "reset-after-gr-v1", h);
+    }
+    if (o.clock_after_gr) {
+      h = hash_text("clock-after-gr-v1", h);
+    }
+    if (o.plan_global_buffers) {
+      h = hash_text(o.alternate_buffer_trees ? "global-buffer-plan-available-forks-v4" : "global-buffer-plan-routed-tree-v2", h);
+      if (o.critical_buffer_sinks) {
+        h = hash_text("global-buffer-plan-critical-sinks-v1", h);
+      }
+    }
+    if (o.virtual_repeater_model) {
+      h = hash_text("virtual-repeaters", h);
+      if (o.plan_global_buffers && o.virtual_planned_strengths) {
+        h = hash_text("virtual-planned-strengths-v1", h);
+      }
+    }
+  }
   if (mutations.no_resynthesis || mutations.no_sizing || mutations.no_buffer_edits) {
     h = hash_text(std::format("mutation-policy:{}:{}:{}", mutations.no_resynthesis, mutations.no_sizing, mutations.no_buffer_edits), h);
   }
@@ -1101,6 +1136,34 @@ std::array<std::optional<Tie_cell>, 2> find_tie_cells(const Options& options, co
   }
   return selected;
 }
+std::shared_ptr<hhds::GraphIO> constant_cell_io(hhds::GraphLibrary& library, const std::string& master_name, const liberty::Constant_cell* model) {
+  auto tie_io = library.find_io(master_name);
+  if (!tie_io) {
+    tie_io = library.create_io(master_name);
+  }
+  if (!tie_io->get_input_pin_decls().empty()) {
+    throw std::runtime_error("constant cell declaration has inputs: " + master_name);
+  }
+  if (model) {
+    hhds::Port_id next = 0;
+    for (const auto& decl : tie_io->get_output_pin_decls()) {
+      next = std::max(next, static_cast<hhds::Port_id>(decl.port_id + 1));
+      if (decl.bits != 1 || std::none_of(model->outputs.begin(), model->outputs.end(), [&](const auto& pin) { return pin.first == decl.name; })) {
+        throw std::runtime_error("incompatible constant cell declaration: " + master_name);
+      }
+    }
+    for (const auto& [name, polarity] : model->outputs) {
+      (void)polarity;
+      const auto& decls = tie_io->get_output_pin_decls();
+      if (std::none_of(decls.begin(), decls.end(), [&](const auto& decl) { return decl.name == name; })) {
+        tie_io->add_output(name, next++);
+        tie_io->set_bits(name, 1);
+        tie_io->set_unsign(name, true);
+      }
+    }
+  }
+  return tie_io;
+}
 std::string pin_name(Pin pin) {
   auto n = pin.get_master_node();
   if (auto io = n.get_subnode_io()) {
@@ -1536,6 +1599,7 @@ struct View {
   std::map<std::string, double> weights;
   std::map<Name, Name> cohesion_owners;
 };
+
 // DREAMPlace's macro legalizer reports "DREAMPlace macro legalization failed" when no legal macro pose was found.
 bool macro_legalization_failure(const std::exception& error) {
   return std::string_view(error.what()).find("macro legalization failed") != std::string_view::npos;
@@ -1904,10 +1968,35 @@ ph::Net terminal_net(const View& v, const std::string& net, const std::string& t
   }
   return n;
 }
+// The stable global route and exported DEF must agree on the identity of an internal net.
+std::string handoff_net_name(const View& v, const Endpoint& driver, const std::vector<Endpoint>& sinks, size_t index, bool preserve_bus,
+                             std::set<std::string>& names) {
+  if (driver.instance == "PIN") {
+    return driver.pin.str();  // terminal names are already reserved
+  }
+  auto name = std::format("net_{}", index);
+  if (preserve_bus) {
+    auto identity = v.bus_names.find(driver);
+    for (auto it = sinks.begin(); identity == v.bus_names.end() && it != sinks.end(); ++it) {
+      identity = v.bus_names.find(*it);
+    }
+    if (identity != v.bus_names.end()) {
+      const auto candidate = std::format("{}[{}]", identity->second.bus, identity->second.bit);
+      if (!names.contains(candidate)) {
+        name = candidate;
+      }
+    }
+  }
+  const auto base = name;
+  for (unsigned suffix = 1; !names.insert(name).second; ++suffix) {
+    name = std::format("{}_{}", base, suffix);
+  }
+  return name;
+}
 // Timing and repair callbacks need the same connectivity as the placement
 // objective. v.fp contains only the frame until final DEF export; v.nets owns
 // the current mapped connectivity, including changes accepted by FP repair.
-void snapshot_nets(ph::Floorplan& frame, const View& v) {
+void snapshot_nets(ph::Floorplan& frame, const View& v, const Options* handoff = nullptr) {
   frame.nets.clear();
   frame.nets.reserve(v.nets.size());
   std::set<std::string> names;
@@ -1915,10 +2004,12 @@ void snapshot_nets(ph::Floorplan& frame, const View& v) {
     names.insert(terminal.name);
     terminal.net.clear();
   }
-  size_t serial = 0;
+  size_t serial = 0, index = 0;
   for (const auto& [driver, sinks] : v.nets) {
     auto name = driver.pin;
-    if (driver.instance != "PIN") {
+    if (handoff) {
+      name = handoff_net_name(v, driver, sinks, index++, handoff->boundarypins.enabled, names);
+    } else if (driver.instance != "PIN") {
       do {
         name = std::format("snapshot_net_{}", serial++);
       } while (!names.insert(name).second);
@@ -2182,6 +2273,45 @@ Clock_group_plan plan_clock_groups(const View& v, const dp::Design& d, const Opt
     c.generated = true;
     c.origin = "pcrs";
     c.strength = options.clock_leaf_pull;
+    if (options.clock_after_gr && !installed_leaves) {
+      // H-tree endpoints are the centres of the recursively bisected clock region. Associate
+      // each predicted leaf with the closest endpoint before the real clock exists.
+      int cols = 1, rows = 1;
+      const auto& box = d.layout;
+      while (size_t(cols * rows) < groups.size()) {
+        if ((box.xh - box.xl) / cols >= (box.yh - box.yl) / rows) {
+          cols *= 2;
+        } else {
+          rows *= 2;
+        }
+      }
+      double x = 0, y = 0;
+      for (int n : group.members) {
+        x += d.node_x[n] + .5 * d.node_size_x[n];
+        y += d.node_y[n] + .5 * d.node_size_y[n];
+      }
+      const double dx = (box.xh - box.xl) / cols, dy = (box.yh - box.yl) / rows;
+      const int col = std::clamp(int((x / group.members.size() - box.xl) / dx), 0, cols - 1);
+      const int row = std::clamp(int((y / group.members.size() - box.yl) / dy), 0, rows - 1);
+      c.position = Centroid_position_mode::at;
+      c.x_um = (box.xl + (col + .5) * dx) / dbu;
+      c.y_um = (box.yl + (row + .5) * dy) / dbu;
+      if (const auto& hist = options.legroute_options.history) {
+        double fx = 0, fy = 0;
+        unsigned seen = 0;
+        for (int n : group.members) {
+          if (const auto at = hist->flop_targets.find(v.cells[n].name.str()); at != hist->flop_targets.end()) {
+            fx += at->second.first;
+            fy += at->second.second;
+            ++seen;
+          }
+        }
+        if (seen) {
+          c.x_um = std::clamp(fx / seen, box.xl, box.xh) / dbu;
+          c.y_um = std::clamp(fy / seen, box.yl, box.yh) / dbu;
+        }
+      }
+    }
     for (const int node : group.members) {
       Centroid_member m;
       m.node = node;
@@ -3961,12 +4091,7 @@ double io_spread_dbu(const ph::Floorplan& fp, double dbu) {
   const double perimeter = 2 * ((fp.die.xh - fp.die.xl) + (fp.die.yh - fp.die.yl));
   return std::min(Io_spread_policy::max_pitch_um * dbu, Io_spread_policy::share * perimeter / double(movable));
 }
-// Rectangular Hungarian assignment; cost is Manhattan distance to each net's
-// current cell-pin centroid. Already fixed terminals reserve their slots. Slots
-// lie on the DIEAREA boundary, which an imported floorplan may set outside the core.
-void assign_io(View& v, const ph::Technology& tech, const Options& options, bool preserve_seed_order = false) {
-  const auto& l = v.design.layout;
-  const double pitch = std::min(l.site_width, l.row_height);
+std::pair<std::string, std::string> automatic_io_layers(const ph::Technology& tech, const Options& options) {
   // Imported positions are frozen by the caller. Automatic left/right pins
   // use the first horizontal layer; top/bottom pins use its next vertical
   // routing layer so an inward access stem follows the preferred direction.
@@ -3993,6 +4118,25 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
   } catch (const std::invalid_argument&) {
     // an unregistered technology keeps the LEF's lowest routing layers
   }
+  return {layer, vertical_layer};
+}
+void set_auto_terminal_shape(ph::Terminal& t, const ph::Rect& die, const ph::Technology& tech, const std::pair<std::string, std::string>& layers) {
+  const auto& selected_layer = t.y == die.yl || t.y == die.yh ? layers.second : layers.first;
+  if (!selected_layer.empty()) {
+    const double half = std::max(1.0, std::round(tech.layers.at(selected_layer).width * tech.dbu / 2));
+    t.shapes = {
+        {selected_layer, {-half, -half, half, half}}
+    };
+  }
+}
+// Rectangular Hungarian assignment; cost is Manhattan distance to each net's
+// current cell-pin centroid. Already fixed terminals reserve their slots. Slots
+// lie on the DIEAREA boundary, which an imported floorplan may set outside the core.
+void assign_io(View& v, const ph::Technology& tech, const Options& options, bool preserve_seed_order = false) {
+  const auto& l = v.design.layout;
+  const double pitch = std::min(l.site_width, l.row_height);
+  const auto layers = automatic_io_layers(tech, options);
+  const auto& [layer, vertical_layer] = layers;
   // Spacing like OpenROAD's place_pins defaults: two tracks between pins and no pin within 15 tracks (at most
   // 1 um) of a corner. A wide bus must also SPAN its edge rather than pack every second track: with a few hundred
   // pins next to each other the logic and the hold/repair buffers they pull in pile up in a strip a few microns
@@ -4087,13 +4231,7 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
   const auto install_slot = [&](ph::Terminal& t, const std::pair<double, double>& slot) {
     t.x = std::llround(slot.first);
     t.y = std::llround(slot.second);
-    const auto& selected_layer = t.y == v.fp.die.yl || t.y == v.fp.die.yh ? vertical_layer : layer;
-    if (!selected_layer.empty()) {
-      const double half = std::max(1.0, std::round(tech.layers.at(selected_layer).width * tech.dbu / 2));
-      t.shapes = {
-          {selected_layer, {-half, -half, half, half}}
-      };
-    }
+    set_auto_terminal_shape(t, v.fp.die, tech, layers);
     t.status = Status::PLACED;
   };
   if (preserve_seed_order) {
@@ -9546,7 +9684,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       return true;  // unknown constant: left to the tie logic
     }
   };
-  const bool use_pcrs = !options.mutation_policy().no_buffer_edits && !options.mutation_policy().no_resynthesis && pcrs_active(options);
+  const bool use_pcrs
+      = !options.reset_after_gr && !options.mutation_policy().no_buffer_edits && !options.mutation_policy().no_resynthesis && pcrs_active(options);
   pcrs::Stats pcrs_stats;
   bool missing_wire_rc = false;
   if (options.allow_missing_wire_rc && !options.timing_seed && !options.fp_evaluate && !options.gp_rank && !options.gui_rank && !options.native_gp_timing
@@ -9573,7 +9712,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                                           .wire_ff_per_unit = std::max(reset_wire.horizontal_c, reset_wire.vertical_c) / tech.dbu});
     result.pcrs_stats = std::make_shared<const pcrs::Stats>(pcrs_stats);
   }
-  const auto reset_tree = !options.mutation_policy().no_buffer_edits && options.reset_fanout && !use_pcrs
+  const auto reset_tree = !options.reset_after_gr && !options.mutation_policy().no_buffer_edits && options.reset_fanout && !use_pcrs
                               ? buffer_reset_nets(graph, tech, options.technology().cells, options.reset_fanout, reset_constant, options.reset_pins)
                               : Reset_tree_stats{};
   const auto rail_tree
@@ -10595,33 +10734,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       master_name = tie_cells[value]->cell.name;
       output = tie_cells[value]->output;
     }
-    auto tie_io = library.find_io(master_name);
-    if (!tie_io) {
-      tie_io = library.create_io(master_name);
-    }
-    if (!tie_io->get_input_pin_decls().empty()) {
-      throw std::runtime_error("constant cell declaration has inputs: " + master_name);
-    }
-    if (!imported) {
-      hhds::Port_id next = 0;
-      for (const auto& decl : tie_io->get_output_pin_decls()) {
-        next = std::max(next, static_cast<hhds::Port_id>(decl.port_id + 1));
-        if (decl.bits != 1 || std::none_of(tie_cells[value]->cell.outputs.begin(), tie_cells[value]->cell.outputs.end(), [&](const auto& pin) {
-              return pin.first == decl.name;
-            })) {
-          throw std::runtime_error("incompatible constant cell declaration: " + master_name);
-        }
-      }
-      for (const auto& [name, polarity] : tie_cells[value]->cell.outputs) {
-        (void)polarity;
-        const auto& decls = tie_io->get_output_pin_decls();
-        if (std::none_of(decls.begin(), decls.end(), [&](const auto& decl) { return decl.name == name; })) {
-          tie_io->add_output(name, next++);
-          tie_io->set_bits(name, 1);
-          tie_io->set_unsign(name, true);
-        }
-      }
-    }
+    const auto tie_io = constant_cell_io(library, master_name, imported ? nullptr : &tie_cells[value]->cell);
     v.nets.erase(constant_driver);
     for (size_t i = 0; i < sinks.size(); ++i) {
       const auto& target = sinks[i];
@@ -10818,6 +10931,11 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   dp::Design macro_report_design;
   std::vector<mp::NodeInfo> macro_report_info;
   bool macro_solved = false;
+  // Coordinate-only workdir seeds still need a metal shape from the current technology and die edge.
+  std::optional<std::pair<std::string, std::string>> seed_layers;
+  if (options.legroute_options.history && options.restart_seed) {
+    seed_layers = automatic_io_layers(tech, options);
+  }
   size_t macro_seeded_ios = 0;  // restart-seed IOs kept before macro planning
   if (macro_active) {
     // A restart seed's IOs (same die only) are kept as the regular flow keeps
@@ -10834,6 +10952,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         if (it != old.end() && t.status != Status::FIXED && t.status != Status::LOCKED && !imported_pos.contains(t.name)) {
           t.x = it->second->x;
           t.y = it->second->y;
+          if (seed_layers) {
+            set_auto_terminal_shape(t, v.fp.die, tech, *seed_layers);
+          }
           seeded_ios.insert(t.name);
         }
       }
@@ -11206,6 +11327,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         if (projected[i]) {
           v.fp.terminals[i].x = projected[i]->first;
           v.fp.terminals[i].y = projected[i]->second;
+          if (seed_layers && !imported_pos.contains(v.fp.terminals[i].name)) {
+            set_auto_terminal_shape(v.fp.terminals[i], v.fp.die, tech, *seed_layers);
+          }
           ++reused_ios;
         }
       }
@@ -13035,7 +13159,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
       // DEF PINS and NETS must name the same connection. In particular, a
       // renamed clock net must not leave its top-level terminal on an empty net.
-      snapshot_nets(frame, view);
+      snapshot_nets(frame, view, options.buffers_after_gr ? &options : nullptr);
       return frame;
     };
     auto sat_install = [&](dp::Design& physical, const ph::Floorplan& frame) {
@@ -14124,6 +14248,13 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         macro_replay->events.push_back({iteration, dp::MagnetEvent::snap});
       };
     }
+    std::optional<Legroute_options::Buffer_drive> prepared_drive;
+    if (options.preparing_buffers() && (options.virtual_repeater_model || options.plan_global_buffers || options.clock_after_gr)) {
+      prepared_drive = global_buffer_drive(options, graph);
+    }
+    // No area is set aside here for the buffers that realization adds later. Fixed rectangles taken at this point
+    // sit where the trees were before the seed and never follow the cells, and holding them took the cell-space
+    // filler budget, which spread the cells over the core (several times the wirelength for a few um2 reserved).
     const auto filler_budget = relative_filler_budget(v.design, control);
     fs::create_directories(options.output_dir);
     {
@@ -14157,18 +14288,15 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
       if (pg_profile) {
         auto grid = make_power_grid(tech, frame, *pg_profile);
-        auto terminals = grid.terminals;
         if (profile && !profile->io_pin_layers[0].empty() && !profile->io_pin_layers[1].empty()) {
-          // the IO pins the handoff exports (their layer, shape and track), so the plan routes to them; the
-          // handoff sees each pin's status as the export does (a stage freeze is not a user constraint)
-          auto pin_frame = grid;
-          for (auto& t : pin_frame.terminals) {
+          for (auto& t : grid.terminals) {
             if (const auto it = options.stage_pin_status.find(t.name); it != options.stage_pin_status.end()) {
               t.status = it->second;
             }
           }
-          terminals = handoff_pins(tech, pin_frame, profile->io_pin_layers[0], profile->io_pin_layers[1]);
+          grid.terminals = handoff_pins(tech, grid, profile->io_pin_layers[0], profile->io_pin_layers[1]);
         }
+        auto terminals = std::move(grid.terminals);
         for (size_t i = 0; i < frame.terminals.size(); ++i) {
           if (i >= terminals.size() || terminals[i].name != frame.terminals[i].name) {
             throw std::runtime_error("legroute power-grid generation reordered signal IOs");
@@ -14179,13 +14307,13 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         // PG-aware signal IOs. This routing frame is separate from v.fp and its
         // original signal-only placement/RC arrays.
         frame.terminals = std::move(terminals);
-        for (const auto& net : grid.special_nets) {
-          for (auto& shape : ph::route_geometry(tech, grid, net, true)) {
-            power.obstacles.push_back(std::move(shape));
-          }
-        }
-        power.power_nets = std::move(grid.special_nets);
-        power.power_vias = std::move(grid.vias);
+        auto supply = std::make_shared<ph::Floorplan>();
+        supply->dbu = grid.dbu;
+        supply->special_nets = std::move(grid.special_nets);
+        supply->vias = std::move(grid.vias);
+        supply->nondefault_rules = std::move(grid.nondefault_rules);
+        supply->snapshot_ndr = std::move(grid.snapshot_ndr);
+        power.generated_grid = std::move(supply);
       } else if (profile && std::ranges::none_of(frame.special_nets, [](const ph::Net& net) {
                    return (net.use == "POWER" || net.use == "GROUND") && !net.wires.empty();
                  })) {
@@ -14276,6 +14404,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       auto saved = frame;
       saved.special_nets.insert(saved.special_nets.end(), power.power_nets.begin(), power.power_nets.end());
       saved.vias.insert(saved.vias.end(), power.power_vias.begin(), power.power_vias.end());
+      if (const auto& supply = power.generated_grid) {
+        saved.special_nets.insert(saved.special_nets.end(), supply->special_nets.begin(), supply->special_nets.end());
+        saved.vias.insert(saved.vias.end(), supply->vias.begin(), supply->vias.end());
+      }
       ph::write_def(saved, directory + "/input.def");
       std::ofstream timing_file(directory + "/timing.tsv");
       timing_file << "# physical_pin slack_ps clock_bit; routing priorities, not sign-off timing\n" << std::setprecision(17);
@@ -14388,8 +14520,12 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         std::fprintf(stderr, "legroute plan %u: %zu cells moved out of macro bodies before the route\n", round, evicted);
       }
       auto frame = sat_frame(design, false);
+      const auto core_origins = multirow_cells ? first_core_rows(frame) : std::map<std::string, int64_t>{};
       if (options.handoff_taps) {
         add_handoff_taps(frame);
+      }
+      if (multirow_cells) {
+        anchor_multirow_cells(tech, frame, anchor_controls(options, terminal_controls(frame), core_origins));
       }
       const auto* profile = legroute_power(frame, power);
       // Power-aware IO legalization can change both track and layer. STA,
@@ -14405,6 +14541,14 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         live_session->synchronize(design, control, session_identities(), "plan_measure");
       }
       auto lopt = options.legroute_options;
+      if (options.plan_global_buffers) {
+        lopt.buffer_drive = *prepared_drive;
+      }
+      if (options.clock_after_gr && !options.has_physical_clock_tree()) {
+        lopt.virtual_clock_master = prepared_drive->master;
+        lopt.virtual_clock_leaf_fanout = options.clock_leaf_fanout;
+        lopt.virtual_clock_trunk_fanout = options.clock_trunk_fanout;
+      }
       lopt.capacity_share = legroute_capacity_share(options);
       lopt.macro_halo_x_dbu = v.halo_x;
       lopt.macro_halo_y_dbu = v.halo_y;
@@ -14463,7 +14607,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       plan_residual = plan.residual();
       // local_soft + local_rounds (I-a): the route fits but gcells are over a local limit: up to local_rounds more
       // rounds spread them (bounded; with plan.accept_hpwl a round that inflates the boxes is rejected and stops them)
-      const bool local_more = tile_inflate && options.legroute_options.local_soft && plan_residual == 0 && plan.local_residual() > 0
+      // A round moves cells: gcells that only the planned buffer stages fill do not ask for one.
+      const bool local_more = tile_inflate && options.legroute_options.local_soft && plan_residual == 0 && plan.placed_local_residual() > 0
                               && round < options.legroute_plan.local_rounds;
       // plan.local_select (with local_soft): the rounds are still ranked (selection, plan.accept_hpwl, patience) by the
       // full residual, the per-gcell terms included; local_soft then only decides when the loop may stop. Without it a
@@ -15183,24 +15328,39 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         verdict_options.repair_moves = options.legroute_repair_passes > 0 ? options.legroute_repair_moves : 0;
         verdict_options.repair_reach = options.legroute_repair_reach;
         verdict_options.rescue_pops = options.legroute_rescue_pops;
+        if (options.buffers_after_gr) {
+          verdict_options.keep_edge_capacity = true;
+          // With the clock already built this verdict's plan is the one realized: a starved tree is funded
+          // here. With a late clock the plan on the clock-sited frame does it (clock_sited_buffer_plan).
+          verdict_options.fund_deferred_tree = !options.clock_after_gr;
+        }
         const auto verdict_plan = [&] {
-          return legroute_plan(tech, best_plan->frame, best_plan->timing, verdict_options, best_plan->power, best_plan->profile,
-                               options.legroute_plan.net_pops);
+          // legroute_plan fills nets and cells with emplace: each verdict needs its own hints, or the
+          // guides and cell gcells of the plan before a repair pass survive into the accepted plan.
+          if (options.buffers_after_gr) {
+            result.buffer_plan = std::make_shared<gcell::Hints>();
+          }
+          return legroute_buffer_verdict(tech, best_plan->frame, best_plan->timing, verdict_options, best_plan->power, best_plan->profile,
+                                         options.legroute_plan.net_pops, result.buffer_plan.get());
         };
         verdict_report = verdict_plan();
         verdict_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - verdict_start).count();
         // The final local repair (legroute.repair): a verdict that fails only on gcells over a real pin or density
         // capacity (a few cells left by the global placement in gcells mostly under a macro halo, or a dense pocket) gets
         // bounded passes of local moves on the selected round, each measured again by the same verdict plan. Global
-        // rounds would cost a GP slice each for what a few cell moves clear; the overflow, unconnected nets and hard pins
-        // are not local and are never repaired here.
+        // rounds would cost a GP slice each for what a few cell moves clear. Unconnected nets and hard pins require a different repair.
         for (unsigned pass = 1; pass <= options.legroute_repair_passes; ++pass) {
           const auto& r = *verdict_report;
-          if (r.overflow_tracks || r.unrouted || r.hard_pin_full_gcells || (!r.pin_full_gcells && !r.density_full_gcells) || r.repairs.empty()) {
+          // A few conflicting tracks need not prevent a local pin or density repair. Price the changed pin
+          // accesses against the retained trees and adopt this extra trial only if the whole real verdict passes.
+          const bool mixed = r.overflow_tracks != 0 && result.buffer_plan && r.overflow_tracks <= options.legroute_repair_passes;
+          if ((r.overflow_tracks && !mixed) || r.unrouted || r.hard_pin_full_gcells || (!r.pin_full_gcells && !r.density_full_gcells) || r.repairs.empty()) {
             break;
           }
           const auto repair_start = std::chrono::steady_clock::now();
+          std::vector<std::pair<size_t, Ann_place>> saved_poses;
           size_t applied = 0;
+          double pass_displacement = 0;
           for (const auto& move : r.repairs) {
             const size_t c = move.component;
             if (c >= size_t(design.num_movable) || c >= best_plan->frame.components.size()) {
@@ -15215,25 +15375,49 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
               }
             }
             auto& place = best_plan->frame.components[c].place;
-            repair_displacement += double(std::llabs(move.x - place.x) + std::llabs(move.y - place.y));
+            saved_poses.emplace_back(c, place);
+            pass_displacement += double(std::llabs(move.x - place.x) + std::llabs(move.y - place.y));
             place.x = move.x;
             place.y = move.y;
-            design.node_x[c] = move.x;
-            design.node_y[c] = move.y;
-            best_plan->design.node_x[c] = move.x;
-            best_plan->design.node_y[c] = move.y;
-            if (c < v.cells.size()) {
-              v.cells[c].place.x = move.x;
-              v.cells[c].place.y = move.y;
-            }
             ++applied;
           }
           if (!applied) {
             break;
           }
+          if (mixed) {
+            auto candidate_options = verdict_options;
+            candidate_options.retained_guides = result.buffer_plan;
+            auto hints = std::make_shared<gcell::Hints>();
+            auto candidate = legroute_buffer_verdict(tech, best_plan->frame, best_plan->timing, candidate_options, best_plan->power, best_plan->profile,
+                                                     options.legroute_plan.net_pops, hints.get());
+            std::fprintf(stderr, "legroute mixed repair: %zu cell moves, overflow %zu -> %zu tracks, pin-full %zu -> %zu gcells, unrouted %zu -> %zu nets\n",
+                         applied, r.overflow_tracks, candidate.overflow_tracks, r.pin_full_gcells, candidate.pin_full_gcells, r.unrouted, candidate.unrouted);
+            if (legroute_failure(candidate, false, "real").failed) {
+              for (const auto& [idx, pose] : saved_poses) {
+                best_plan->frame.components[idx].place = pose;
+              }
+              repair_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - repair_start).count();
+              break;
+            }
+            result.buffer_plan = std::move(hints);
+            verdict_report = std::move(candidate);
+          }
+          for (const auto& saved : saved_poses) {
+            const auto c = saved.first;
+            const auto& at = best_plan->frame.components[c].place;
+            design.node_x[c] = best_plan->design.node_x[c] = at.x;
+            design.node_y[c] = best_plan->design.node_y[c] = at.y;
+            if (c < v.cells.size()) {
+              v.cells[c].place.x = at.x;
+              v.cells[c].place.y = at.y;
+            }
+          }
+          repair_displacement += pass_displacement;
           repair_moved += applied;
           ++repair_passes;
-          verdict_report = verdict_plan();
+          if (!mixed) {
+            verdict_report = verdict_plan();
+          }
           const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - repair_start).count();
           repair_seconds += s;
           std::fprintf(stderr,
@@ -15255,6 +15439,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                      verdict_report->rescue_connected, verdict_report->rescue_attempts, selected_report.overflow_tracks, selected_report.unrouted);
       }
       const auto failure = verdict_report ? legroute_failure(*verdict_report, false, "real") : comfort_failure;
+      // The late realization builds on this round. continue_on_failure (debugging) routes a failed gate anyway, so the
+      // realization takes it too when every net has a global route; the failure stays reported.
+      result.stable_global_route
+          = verdict_report.has_value() && !growth_pending && (!failure.failed || (options.legroute_continue_on_failure && verdict_report->unrouted == 0));
       const bool failure_stops = failure.failed && !options.legroute_continue_on_failure;
       if (verdict_report) {
         std::fprintf(stderr, "legroute gate: comfort plan (reported, not judged): %s\n", comfort_failure.line().c_str());
@@ -15739,8 +15927,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       live_session->synchronize(v.design, control, session_identities(), "stage_legal_pose");
     }
     // The legroute plan rounds run after all ordinary GP/refinement, outside DREAMPlace hooks, on the physical
-    // pins: the refinement's virtual region pins never constrain them. Two-row cells are not planned yet.
-    if (terminal_active && options.legroute && !multirow_cells) {
+    // pins: the refinement's virtual region pins never constrain them. Late realization measures the anchored multi-row poses.
+    if (terminal_active && options.legroute && (!multirow_cells || options.buffers_after_gr)) {
       run_plan_rounds(v.design);
     }
     if (live_session && !options.output_dir.empty()) {
@@ -16826,36 +17014,12 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     net_names.insert(terminal.name);
   }
   for (size_t net = 0; net < v.drivers.size(); ++net) {
-    auto name = v.drivers[net].instance == "PIN" ? v.drivers[net].pin.str() : std::format("net_{}", net);
-    if (v.drivers[net].instance != "PIN") {
-      // Preserve identified buses through the macro-to-final handoff when the
-      // experimental final refinement is requested. Never rename input nets.
-      if (options.boundarypins.enabled) {
-        auto identity = v.bus_names.find(v.drivers[net]);
-        if (identity == v.bus_names.end()) {
-          for (const auto& sink : v.nets.at(v.drivers[net])) {
-            identity = v.bus_names.find(sink);
-            if (identity != v.bus_names.end()) {
-              break;
-            }
-          }
-        }
-        if (identity != v.bus_names.end()) {
-          const auto candidate = std::format("{}[{}]", identity->second.bus, identity->second.bit);
-          if (!net_names.contains(candidate)) {
-            name = candidate;
-          }
-        }
-      }
-      const auto base = name;
-      unsigned suffix = 0;
-      while (!net_names.insert(name).second) {
-        name = base + "_" + std::to_string(++suffix);
-      }
-    }
+    const auto& driver = v.drivers[net];
+    const auto& sinks = v.nets.at(driver);
+    const auto name = handoff_net_name(v, driver, sinks, net, options.boundarypins.enabled, net_names);
     ph::Net n{name, {}};
-    n.connections.push_back({v.drivers[net].instance, v.drivers[net].pin});
-    for (const auto& sink : v.nets.at(v.drivers[net])) {
+    n.connections.push_back({driver.instance, driver.pin});
+    for (const auto& sink : sinks) {
       n.connections.push_back({sink.instance, sink.pin});
     }
     for (const auto& c : n.connections) {
@@ -16882,7 +17046,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       terminal.status = status->second;
     }
   }
-  shape_io_perimeter_pins(v.fp);
+  shape_io_perimeter_pins(v.fp, options.buffers_after_gr ? &tech : nullptr);
   restore_imported_rows(v.fp, v);
   // The rows the placer used. The handoff rows below are cut under the macros: a view built on them would call every
   // macro's own footprint an excluded area, and refuse to move anything over it.
@@ -17960,46 +18124,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       json.AddMember("reset_tree", tree, allocator);
     }
     if (use_pcrs) {
-      // pass.pcrs: one balanced flop tree per (reset root, clock domain). `depth` is the flop levels every sink of
-      // the domain sees, so post-placement simulation must hold reset for at least depth + 1 cycles.
-      rapidjson::Value block(rapidjson::kObjectType);
-      block.AddMember("fanout", options.reset_fanout, allocator);
-      block.AddMember("networks", pcrs_stats.networks, allocator);
-      block.AddMember("sinks", pcrs_stats.sinks, allocator);
-      block.AddMember("flops_added", pcrs_stats.flops, allocator);
-      block.AddMember("buffers_added", pcrs_stats.buffers, allocator);
-      block.AddMember("removed", pcrs_stats.removed, allocator);
-      block.AddMember("skipped", pcrs_stats.skipped, allocator);
-      block.AddMember("flops",
-                      static_cast<uint64_t>(
-                          std::count_if(v.cells.begin(), v.cells.end(), [](const Cell& c) { return pcrs::instance_leaf(c.name).starts_with("__pcrs_rstf"); })),
-                      allocator);
-      unsigned max_depth = 0;
-      rapidjson::Value domains(rapidjson::kArrayType);
-      for (const auto& d : pcrs_stats.domains) {
-        rapidjson::Value one(rapidjson::kObjectType);
-        one.AddMember("name", rapidjson::Value(d.name.c_str(), allocator), allocator);
-        one.AddMember("depth", d.depth, allocator);
-        one.AddMember("sinks", d.sinks, allocator);
-        one.AddMember("flops", d.flops, allocator);
-        one.AddMember("buffers", d.buffers, allocator);
-        domains.PushBack(one, allocator);
-        max_depth = std::max(max_depth, d.depth);
-      }
-      block.AddMember("max_depth", max_depth, allocator);
-      block.AddMember("domains", domains, allocator);
-      // Buffers and inverters of the synthesized reset logic that stay one sink of a tree although many pins hang behind
-      // them: no flop level reaches those loads, so they can be a long, slow reset path that pipelining cannot shorten.
-      rapidjson::Value opaque(rapidjson::kArrayType);
-      for (const auto& o : pcrs_stats.opaque) {
-        rapidjson::Value one(rapidjson::kObjectType);
-        one.AddMember("cell", rapidjson::Value(o.name.c_str(), allocator), allocator);
-        one.AddMember("loads_behind", o.loads, allocator);
-        one.AddMember("reason", rapidjson::Value(o.reason.c_str(), allocator), allocator);
-        opaque.PushBack(one, allocator);
-      }
-      block.AddMember("opaque_sinks", opaque, allocator);
-      json.AddMember("pcrs", block, allocator);
+      const auto flops = std::ranges::count_if(v.cells, [](const Cell& cell) { return pcrs::instance_leaf(cell.name).starts_with("__pcrs_rstf"); });
+      pcrs::write_qor(json, pcrs_stats, options.reset_fanout, flops);
     }
     if (options.domino_rail_fanout && !options.domino_rail_pins.empty()) {
       rapidjson::Value tree(rapidjson::kObjectType);
@@ -19191,7 +19317,245 @@ int gui::serve_frozen_owner(int fd, int parent, uint64_t native_identity) {
   return 0;
 }
 
-gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report) {
+void realize_reset_distribution(Result& placed, const Options& options) {
+  if (!placed.stable_global_route || !pcrs_active(options) || !options.reset_fanout) {
+    return;
+  }
+  auto& frame = placed.floorplan;
+  const auto& cells = options.technology().cells;
+  auto tech = options.technology().lef;
+  const auto rc = technology_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
+                                     cells.contents);
+  // PCRS may retire the upstream reset logic. Keep the accepted frame and graph together until the distribution is rebound.
+  auto library = std::make_shared<hhds::GraphLibrary>();
+  auto graph = copy_with_callees(*library, *placed.graph);
+  if (!graph) {
+    throw std::runtime_error("cannot clone the accepted graph for reset distribution");
+  }
+  const auto reset_memories = memory_proxies(*graph, tech, options.liberty);
+  pcrs::Stage_ties stage_ties;
+  if (cells.dffs.empty() && !frame.rows.empty()) {
+    const auto ties = find_tie_cells(options, tech, frame.rows.front().site);
+    for (size_t i = 0; i < ties.size(); ++i) {
+      if (ties[i]) {
+        stage_ties[i] = {constant_cell_io(*library, ties[i]->cell.name, &ties[i]->cell), ties[i]->output};
+      }
+    }
+  }
+  std::map<std::string, std::string> owners;
+  auto stats = pcrs::distribute_resets(*graph, tech, cells,
+                                       {.fanout = options.reset_fanout,
+                                        .depth = options.pcrs_depth.get(),
+                                        .seed = &frame,
+                                        .no_gp = false,
+                                        .wire_ff_per_unit = std::max(rc.horizontal_c, rc.vertical_c) / tech.dbu,
+                                        .minted_owners = &owners,
+                                        .stage_ties = &stage_ties});
+  placed.pcrs_stats = std::make_shared<const pcrs::Stats>(stats);
+  if (!stats.networks) {
+    return;
+  }
+  const auto before = frame;
+  std::map<Name, Ann_place> poses;
+  std::map<Name, Name> masters;
+  for (const auto& cell : frame.components) {
+    poses.emplace(cell.name, cell.place);
+    masters.emplace(cell.name, cell.macro);
+  }
+  std::map<Name, Node> nodes;
+  for (auto node : graph->body().nodes()) {
+    if (auto io = node.get_subnode_io()) {
+      nodes.emplace(Name(node.get_name()), node);
+    }
+  }
+  std::set<Name> retired;
+  for (auto n : placed.graph->body().nodes()) {
+    if (n.get_subnode_io() && !nodes.contains(Name(n.get_name()))) {
+      retired.emplace(n.get_name());
+    }
+  }
+  std::erase_if(frame.components, [&](const auto& cell) { return owners.contains(cell.name.str()); });
+  for (const auto& [name, owner] : owners) {
+    if (!nodes.contains(name)) {
+      continue;
+    }
+    const auto& n = nodes.at(name);
+    const auto master = std::string(n.get_subnode_io()->get_name());
+    const auto& m = tech.macros.at(master);
+    auto anchor = owner;
+    for (size_t depth = 0; !poses.contains(anchor) && owners.contains(anchor) && depth < owners.size(); ++depth) {
+      anchor = owners.at(anchor);
+    }
+    const auto w = std::llround(m.width * frame.dbu), h = std::llround(m.height * frame.dbu);
+    int64_t x = frame.die.xl + (frame.die.xh - frame.die.xl - w) / 2, y = frame.die.yl + (frame.die.yh - frame.die.yl - h) / 2;
+    if (const auto it = poses.find(anchor); it != poses.end()) {
+      x = it->second.x + (it->second.width - w) / 2;
+      y = it->second.y + (it->second.height - h) / 2;
+    }
+    Ann_place pose(x, y, w, h);
+    pose.status = Ann_place::Status::PLACED;
+    n.attr(attrs::place).set(pose);
+    frame.components.push_back({name, master, pose});
+    poses.insert_or_assign(name, pose);
+    masters.insert_or_assign(name, master);
+    for (const auto& [pin, port] : m.pins) {
+      if (port.use != "POWER" && port.use != "GROUND") {
+        continue;
+      }
+      for (auto& supply : frame.special_nets) {
+        if (supply.use != port.use) {
+          continue;
+        }
+        if (std::ranges::none_of(supply.connections, [&](const auto& conn) { return conn.instance == "*" && conn.pin == pin; })) {
+          supply.connections.push_back({name, pin});
+        }
+        break;
+      }
+    }
+  }
+  std::erase_if(frame.components, [&](const auto& cell) { return retired.contains(cell.name); });
+  // The detailed router treats multi-row cells as fixed obstacles. Give each new
+  // pipeline flop a legal footprint in all of its rows before handing it over.
+  if (std::ranges::any_of(frame.components, [&](const auto& c) { return owners.contains(c.name.str()) && is_multirow_core(tech, tech.macros.at(c.macro)); })) {
+    auto local = frame;
+    for (auto& c : local.components) {
+      if (!owners.contains(c.name.str()) && c.place.status == Status::PLACED && is_multirow_core(tech, tech.macros.at(c.macro))) {
+        c.place.status = Status::FIXED;
+      }
+    }
+    Multirow_options anchors;
+    anchors.access = options.row_access ? &*options.row_access : nullptr;
+    anchors.templates = &options.multirow_templates;
+    anchors.occupancy.padding_sites = 0;
+    anchors.occupancy.max_density = 1;
+    anchors.window_only = true;
+    if (placed.buffer_plan && !placed.buffer_plan->empty()) {
+      const auto& grid = *placed.buffer_plan;
+      anchors.window_rows = grid.tile_h / std::llround(tech.sites.at(frame.rows.front().site).height * frame.dbu);
+      anchors.window_sites = grid.tile_w / frame.rows.front().step;
+    }
+    const auto packed = anchor_multirow_cells(tech, local, anchors);
+    for (const auto& anchor : packed.anchors) {
+      const auto& legal = local.components[anchor.component];
+      auto& moved = frame.components[anchor.component];
+      auto& node = nodes.at(moved.name);
+      if (legal.macro != moved.macro) {
+        change_custom_declaration(node, legal.macro.str());
+        masters.at(moved.name) = legal.macro;
+      }
+      moved = legal;
+      node.attr(attrs::place).set(moved.place);
+    }
+  }
+  for (auto& supply : frame.special_nets) {
+    std::erase_if(supply.connections, [&](const auto& pin) { return retired.contains(pin.instance); });
+  }
+  std::set<size_t> retired_driver_nets;
+  std::set<Name> terminals_in, net_names;
+  for (const auto& t : frame.terminals) {
+    if (t.direction == "INPUT") {
+      terminals_in.insert(t.name);
+    }
+  }
+  std::map<Pin_label, size_t> old_sink, by_source;
+  for (size_t i = 0; i < frame.nets.size(); ++i) {
+    auto& net = frame.nets[i];
+    net_names.insert(net.name);
+    for (const auto& c : net.connections) {
+      const bool output = c.instance == "PIN" ? terminals_in.contains(c.pin) : tech.macros.at(masters.at(c.instance)).pins.at(c.pin).direction == "OUTPUT";
+      if (output && retired.contains(c.instance)) {
+        retired_driver_nets.insert(i);
+      }
+      (output ? by_source : old_sink).emplace(Pin_label(c.instance, c.pin), i);
+    }
+    std::erase_if(net.connections, [&](const auto& c) { return retired.contains(c.instance); });
+  }
+  Resolver resolver(tech, reset_memories, options.unknown_const_zero);
+  std::set<Pin_label> detached;
+  const auto bind = [&](const ph::Connection& load, const Pin& pin, unsigned bit) {
+    const auto source = resolver.bit(pin, bit);
+    if (source.constant >= 0) {
+      return;  // the physical tie cell for this sink is already present
+    }
+    const Pin_label driver(source.instance, source.pin), sink(load.instance, load.pin);
+    auto to = by_source.find(driver);
+    const auto from = old_sink.find(sink);
+    if (from != old_sink.end() && to != by_source.end() && from->second == to->second) {
+      return;
+    }
+    const bool minted = owners.contains(source.instance.str()) || owners.contains(load.instance.str());
+    if (!minted && (from == old_sink.end() || !retired_driver_nets.contains(from->second))) {
+      return;
+    }
+    if (to == by_source.end()) {
+      std::string name = std::format("__pcrs_net_{}", frame.nets.size());
+      while (!net_names.emplace(name).second) {
+        name += "_";
+      }
+      to = by_source.emplace(driver, frame.nets.size()).first;
+      ph::Net net;
+      net.name = name;
+      net.use = "SIGNAL";
+      net.connections.push_back({source.instance, source.pin});
+      frame.nets.push_back(std::move(net));
+    }
+    if (from != old_sink.end()) {
+      detached.insert(sink);
+    }
+    auto& net = frame.nets[to->second];
+    if (!net.wires.empty()) {
+      net.wires.clear();  // a clock with a new pipeline flop needs another landing
+    }
+    net.connections.push_back(load);
+    if (net.use != "CLOCK") {
+      placed.late_reset_nets.insert(net.name.str());
+    }
+  };
+  for (const auto& [instance, node] : nodes) {
+    if (!masters.contains(instance)) {
+      continue;
+    }
+    const auto& macro = tech.macros.at(masters.at(instance));
+    for (const auto& sink : node.inp_sorted_pins()) {
+      const auto drivers = sink.get_driver_pins();
+      if (drivers.size() != 1) {
+        continue;
+      }
+      const auto pin = pin_name(sink);
+      if (macro.pins.contains(pin)) {
+        bind({instance, pin}, drivers.front(), 0);
+      } else {
+        for (unsigned b = 0;; ++b) {
+          const auto bit = std::format("{}[{}]", pin, b);
+          if (!macro.pins.contains(bit)) {
+            break;
+          }
+          bind({instance, bit}, drivers.front(), b);
+        }
+      }
+    }
+  }
+  for (const auto& decl : graph->get_io()->get_output_pin_decls()) {
+    const auto drivers = graph->get_output_pin(decl.name).get_driver_pins();
+    if (drivers.size() != 1) {
+      continue;
+    }
+    for (int bit = 0; bit < std::max(1, int(decl.bits)); ++bit) {
+      bind({"PIN", bit_name(decl.name, std::max(1, int(decl.bits)), bit)}, drivers.front(), bit);
+    }
+  }
+  for (const auto& sink : detached) {
+    auto& old = frame.nets[old_sink.at(sink)];
+    std::erase_if(old.connections, [&](const auto& c) { return Pin_label(c.instance, c.pin) == sink; });
+    old.wires.clear();
+  }
+  std::erase_if(frame.nets, [](const auto& net) { return net.connections.empty(); });
+  sync_signal_terminal_nets(frame);
+  placed.graph = std::move(graph);
+  placed.fp_library = std::move(library);
+  refresh_changed_parasitics(placed, before, options);
+}
+gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report, const Timing_feedback& timing) {
   const auto& tech = options.technology().lef;
   auto frame = placed;
   // The detailed router uses the anchored poses of multi-row cells as fixed obstacles.
@@ -19202,9 +19566,11 @@ gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options
   }
   auto lopt = options.legroute_options;
   lopt.capacity_share = legroute_capacity_share(options);
+  if (lopt.keep_edge_capacity) {
+    lopt = real_capacity_options(lopt);
+  }
   gcell::Hints hints;
-  auto plan
-      = legroute_plan(tech, frame, timing::Feedback{}, lopt, {}, physical::detect_tech_profile(tech), options.legroute_plan.net_pops, nullptr, nullptr, &hints);
+  auto plan = legroute_buffer_verdict(tech, frame, timing, lopt, {}, physical::detect_tech_profile(tech), options.legroute_plan.net_pops, &hints);
   if (report) {
     *report = std::move(plan);
   }

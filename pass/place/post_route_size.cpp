@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "attrs.hpp"
 #include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/routing_connectivity.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
@@ -48,9 +49,80 @@ struct Pick {
   Node node;
   const Buffer* from = nullptr;
   const Buffer* to = nullptr;
-  bool electrical = false;
-  double severity = 0;  // electrical stress or setup deficit (ps): the order of the second round
+  enum class Goal { electrical, setup, area };
+  Goal goal;
+  double priority = 0;  // electrical stress, setup deficit or recoverable area per connected pin
 };
+bool inside_tiles(const ph::Rect& r, const gcell::Hints& grid, const std::set<int>& tiles) {
+  const int tile = grid.gcell_of(std::floor(r.xl), std::floor(r.yl));
+  return tiles.contains(tile) && grid.gcell_of(std::ceil(r.xh) - 1, std::ceil(r.yh) - 1) == tile;
+}
+// Outside the resized cells' gcells, keep the routed geometry of each touched net.
+bool local_net(const ph::Technology& tech, const ph::Floorplan& before, const ph::Net& old_net,
+               const ph::Floorplan& after, const ph::Net& new_net, const gcell::Hints& grid, const std::set<int>& tiles) {
+  const auto exterior = [&](const ph::Floorplan& fp, const ph::Net& net) {
+    std::vector<std::tuple<std::string, double, double, double, double>> shapes;
+    ph::visit_route_geometry(tech, fp, net, [&](const ph::Shape& shape) {
+      const auto& r = shape.rect;
+      if (!inside_tiles(r, grid, tiles)) {
+        shapes.emplace_back(shape.layer, r.xl, r.yl, r.xh, r.yh);
+      }
+    });
+    std::ranges::sort(shapes);
+    return shapes;
+  };
+  return exterior(before, old_net) == exterior(after, new_net);
+}
+
+bool local_reroute(const ph::Technology& tech, const ph::Floorplan& before, const ph::Floorplan& after, const gcell::Hints& grid,
+                   const std::set<int>& tiles, const std::set<std::string>& touched) {
+  std::map<Name, const ph::Net*> old;
+  for (const auto& net : before.nets) {
+    if (touched.contains(net.name.str())) {
+      old.emplace(net.name, &net);
+    }
+  }
+  for (const auto& net : after.nets) {
+    const auto it = old.find(net.name);
+    if (it != old.end()) {
+      if (it->second->wires != net.wires && !local_net(tech, before, *it->second, after, net, grid, tiles)) {
+        return false;
+      }
+      old.erase(it);
+    }
+  }
+  return old.empty();
+}
+
+void add_coupled_neighbors(const ph::Technology& tech, const ph::Floorplan& fp, const Route_tracks& tracks,
+                           const std::set<std::string>& changed, std::set<std::string>& extract) {
+  for (const auto& [key, line] : tracks.lines) {
+    const auto& [layer, horizontal, cross] = key;
+    const auto& model = tech.layers.at(layer);
+    const int64_t pitch = std::llround((horizontal ? model.pitch_y : model.pitch_x) * fp.dbu);
+    if (pitch <= 0) {
+      continue;
+    }
+    for (auto [lo, hi, net] : line.spans) {
+      if (!changed.contains(fp.nets.at(net).name.str())) {
+        continue;
+      }
+      for (auto side : {-pitch, pitch}) {
+        const auto other = tracks.lines.find({layer, horizontal, cross + side});
+        if (other == tracks.lines.end()) {
+          continue;
+        }
+        const auto& spans = other->second.spans;
+        auto first = std::lower_bound(spans.begin(), spans.end(), std::tuple{lo - other->second.longest, INT64_MIN, uint32_t(0)});
+        for (; first != spans.end() && std::get<0>(*first) < hi; ++first) {
+          if (std::get<1>(*first) > lo) {
+            extract.insert(fp.nets.at(std::get<2>(*first)).name.str());
+          }
+        }
+      }
+    }
+  }
+}
 }  // namespace
 
 std::vector<ph::Shape> resize_route_keepouts(const ph::Technology& tech, const ph::Signal_metal_rules& rules, const ph::Macro& before, const ph::Macro& after,
@@ -104,9 +176,14 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
                                        const std::vector<Verify_record>& baseline, const Timing_feedback& before, const Post_route_size_io& io) {
   Post_route_size_result out;
   out.timing = before;
+  if (io.grid && unrouted(routed)) {
+    out.report = R"({"rounds":[],"stop":"incomplete detailed route"})";
+    out.routed = std::move(routed);
+    return out;
+  }
   const auto& tech = options.technology().lef;
   const auto cells = detail::inventory(options, tech);
-  const bool reset = !pcrs_active(options);
+  const bool reset = io.grid || !pcrs_active(options);
   const auto guarded
       = detail::protected_buffers(*placed.graph, cells, detail::scan_special_pins(options.technology().cells, reset), reset, options.control_ports);
   std::unordered_map<std::string, Node> nodes;
@@ -115,19 +192,48 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       nodes.emplace(std::string(n.get_name()), n);
     }
   }
+  std::map<std::string, std::vector<const Buffer*>> variants;
+  for (const auto& [name, cell] : cells) {
+    const auto truth = liberty::cell_truth(cell);
+    if (io.grid && !truth) {
+      continue;
+    }
+    for (const auto& [cn, cand] : cells) {
+      if (cn != name && cand.inputs == cell.inputs && cand.output == cell.output && cand.footprint == cell.footprint
+          && (io.grid || cand.area > cell.area) && !detail::matches_dont_use(cn, options) && tech.macros.contains(cn) && liberty::cell_truth(cand) == truth) {
+        variants[name].push_back(&cand);
+      }
+    }
+  }
+  for (auto& [name, family] : variants) {
+    std::ranges::sort(family, [](const Buffer* a, const Buffer* b) { return std::tie(a->area, a->name) < std::tie(b->area, b->name); });
+  }
   std::string report = "{\"rounds\":[";
   Timing_feedback score = before;
   std::set<std::string> tried;   // an instance is resized at most once
   std::set<std::string> blamed;  // cells a round reverted or refused: not proposed again
   for (unsigned round = 0; round < io.rounds; ++round) {
     // --- candidates on the current routed RC
-    std::unordered_map<std::string, size_t> comp_of;
+    std::unordered_map<std::string_view, size_t> comp_of;
+    comp_of.reserve(routed.components.size());
     for (size_t i = 0; i < routed.components.size(); ++i) {
-      comp_of.emplace(routed.components[i].name.str(), i);
+      comp_of.emplace(routed.components[i].name.view(), i);
     }
+    std::vector<size_t> pin_count(routed.components.size());
+    for (const auto& net : routed.nets) {
+      for (const auto& pin : net.connections) {
+        if (const auto it = comp_of.find(pin.instance.view()); it != comp_of.end()) {
+          ++pin_count[it->second];
+        }
+      }
+    }
+    const auto limits = io.grid ? gcell_resize_widths(routed, options, *io.grid) : std::map<std::string, double>{};
     // occupied stretches per row (y), for a grown cell
     std::map<int64_t, std::vector<std::pair<int64_t, int64_t>>> rows;
     for (const auto& c : routed.components) {
+      if (io.grid) {
+        break;
+      }
       if (c.place.status == Ann_place::Status::UNPLACED) {
         continue;
       }
@@ -162,7 +268,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     const double period = score.clock_period > 0 ? score.clock_period : 0;
     const double target = io.setup_target_ps / score.time_unit_ps;
     std::vector<Pick> picks;
-    std::vector<Pick> setup;
+    std::vector<Pick> setup, recovery;
     for (const auto& [name, n] : nodes) {
       const auto* c = detail::combinational(n, cells);
       if (c == nullptr || detail::fixed(n) || guarded.contains(name) || tried.contains(name) || !comp_of.contains(name)) {
@@ -174,29 +280,34 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       }
       const double stress = stress_of(*c, *p, score.time_unit_ps);
       const double slack = p->slack.value_or(0);
-      const bool on_worst = p->slack && score.wns && *score.wns < target && slack < target && slack <= *score.wns + .1 * period;
-      if (stress <= 1 && !on_worst) {
+      const bool on_worst = p->slack && score.wns && (io.grid || (*score.wns < target && slack < target)) && slack <= *score.wns + .1 * period;
+      const bool recover = io.grid && stress <= 1 && !on_worst && p->slack && score.wns && slack > std::max(0., *score.wns);
+      if (stress <= 1 && !on_worst && !recover) {
         continue;
       }
-      const auto truth = liberty::cell_truth(*c);
-      const auto& comp = routed.components[comp_of.at(name)];
+      const auto family = variants.find(c->name);
+      if (family == variants.end()) {
+        continue;
+      }
+      const auto index = comp_of.at(name);
+      const auto& comp = routed.components[index];
       const auto& old_m = tech.macros.at(c->name);
       const auto old_w = std::llround(old_m.width * routed.dbu);
       const double load = *p->load_ff;
       const double now = drive_cost(*c, load);
-      const double deficit = (target - slack) * score.time_unit_ps;
+      const double deficit = ((io.grid && score.wns ? std::max(target, *score.wns + .1 * period) : target) - slack) * score.time_unit_ps;
       std::vector<const Buffer*> ladder;
-      for (const auto& [cn, cand] : cells) {
-        if (cn == c->name || cand.inputs != c->inputs || cand.output != c->output || cand.footprint != c->footprint || cand.area <= c->area
-            || liberty::cell_truth(cand) != truth || detail::matches_dont_use(cn, options) || !tech.macros.contains(cn)) {
-          continue;
-        }
-        const auto& m = tech.macros.at(cn);
+      for (const auto* variant : family->second) {
+        const auto& cand = *variant;
+        const auto& m = tech.macros.at(cand.name);
         if (std::abs(m.height - old_m.height) > 1e-9) {
           continue;
         }
         const auto w = std::llround(m.width * routed.dbu);
-        if (w > old_w && !free_stretch(comp.place.y, comp.place.x + old_w, comp.place.x + w)) {
+        if (io.grid && (!limits.contains(name) || w > limits.at(name) || (recover && w >= old_w))) {
+          continue;
+        }
+        if (!io.grid && w > old_w && !free_stretch(comp.place.y, comp.place.x + old_w, comp.place.x + w)) {
           continue;
         }
         if (cand.max_capacitance_ff && load > *cand.max_capacitance_ff * 1.5) {
@@ -207,9 +318,20 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       if (ladder.empty()) {
         continue;
       }
-      std::sort(ladder.begin(), ladder.end(), [](const Buffer* a, const Buffer* b) { return std::tie(a->area, a->name) < std::tie(b->area, b->name); });
       const Buffer* to = nullptr;
-      if (stress > 1) {  // the smallest drive whose estimated load and slew meet the limits, else the strongest
+      if (recover) {
+        for (const auto* cand : ladder) {
+          const double scale = c->resistance_ohm > 0 ? cand->resistance_ohm / c->resistance_ohm : 1;
+          if (stress_of(*cand, *p, score.time_unit_ps, scale) <= 1
+              && drive_cost(*cand, load) - now <= .5 * (slack - std::max(0., *score.wns)) * score.time_unit_ps) {
+            to = cand;
+            break;
+          }
+        }
+        if (!to) {
+          continue;
+        }
+      } else if (stress > 1) {  // the smallest drive whose estimated load and slew meet the limits, else the strongest
         for (const auto* cand : ladder) {
           const double scale = c->resistance_ohm > 0 ? cand->resistance_ohm / c->resistance_ohm : 1;
           if (stress_of(*cand, *p, score.time_unit_ps, scale) <= 1) {
@@ -245,32 +367,34 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
           continue;
         }
       }
-      Pick pick{name, n, c, to, stress > 1, stress > 1 ? stress : deficit};
-      if (pick.electrical) {
-        picks.push_back(pick);
+      const double pins = std::max<size_t>(1, pin_count[index]);
+      if (recover) {
+        const double saved_area = (old_m.width - tech.macros.at(to->name).width) * old_m.height;
+        recovery.push_back({name, n, c, to, Pick::Goal::area, saved_area / pins});
+      } else if (stress > 1) {
+        picks.push_back({name, n, c, to, Pick::Goal::electrical, stress / pins});
       } else {
-        setup.push_back(pick);
+        setup.push_back({name, n, c, to, Pick::Goal::setup, deficit / pins});
       }
     }
-    // Gain per touched net: a cell on few nets disturbs the routing least. Design-rule violators first, then setup.
-    std::unordered_map<std::string, size_t> nets_on;
-    for (const auto& net : routed.nets) {
-      for (const auto& c : net.connections) {
-        ++nets_on[c.instance.str()];
-      }
-    }
-    const auto per_net = [&](const Pick& p) { return p.severity / double(std::max<size_t>(1, nets_on[p.instance])); };
-    const auto order = [&](const Pick& a, const Pick& b) { return std::tuple{per_net(b), a.instance} < std::tuple{per_net(a), b.instance}; };
-    std::sort(setup.begin(), setup.end(), order);
-    if (setup.size() > io.max_setup) {
-      setup.resize(io.max_setup);
-    }
-    std::sort(picks.begin(), picks.end(), order);
+    const auto shortlist = [](std::vector<Pick>& candidates, size_t limit) {
+      const auto keep = std::min(candidates.size(), limit);
+      std::partial_sort(candidates.begin(), candidates.begin() + keep, candidates.end(), [](const Pick& a, const Pick& b) {
+        return std::tie(b.priority, a.instance) < std::tie(a.priority, b.instance);
+      });
+      candidates.resize(keep);
+    };
+    // The setup quota applies before removing cells refused by an earlier round.
+    shortlist(setup, io.max_setup);
+    const auto refused = [&](const Pick& p) { return blamed.contains(p.instance); };
+    std::erase_if(picks, refused);
+    std::erase_if(setup, refused);
+    std::erase_if(recovery, refused);
+    shortlist(picks, io.max_cells);
+    setup.resize(std::min(setup.size(), io.max_cells - picks.size()));
     picks.insert(picks.end(), setup.begin(), setup.end());
-    std::erase_if(picks, [&](const Pick& p) { return blamed.contains(p.instance); });
-    if (picks.size() > io.max_cells) {
-      picks.resize(io.max_cells);
-    }
+    shortlist(recovery, io.max_cells - picks.size());
+    picks.insert(picks.end(), recovery.begin(), recovery.end());
     // Two grown cells may not take the same free sites.
     {
       std::vector<Pick> fit;
@@ -278,7 +402,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
         const auto& comp = routed.components[comp_of.at(p.instance)];
         const auto old_w = std::llround(tech.macros.at(p.from->name).width * routed.dbu);
         const auto new_w = std::llround(tech.macros.at(p.to->name).width * routed.dbu);
-        if (new_w > old_w) {
+        if (!io.grid && new_w > old_w) {
           if (!free_stretch(comp.place.y, comp.place.x + old_w, comp.place.x + new_w)) {
             continue;
           }
@@ -290,9 +414,9 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       }
       picks = std::move(fit);
     }
-    report += std::format("{}{{\"round\":{},\"electrical\":{},\"setup\":{},\"cells\":{}", round ? "," : "", round,
-                          std::count_if(picks.begin(), picks.end(), [](const Pick& p) { return p.electrical; }),
-                          std::count_if(picks.begin(), picks.end(), [](const Pick& p) { return !p.electrical; }), picks.size());
+    report += std::format("{}{{\"round\":{},\"electrical\":{},\"setup\":{},\"area_recovery\":{},\"cells\":{}", round ? "," : "", round,
+                          std::ranges::count(picks, Pick::Goal::electrical, &Pick::goal), std::ranges::count(picks, Pick::Goal::setup, &Pick::goal),
+                          std::ranges::count(picks, Pick::Goal::area, &Pick::goal), picks.size());
     if (picks.empty()) {
       report += ",\"kept\":false,\"reason\":\"no candidate\"}";
       break;
@@ -319,6 +443,11 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       const auto& m = tech.macros.at(p.to->name);
       const auto& om = tech.macros.at(p.from->name);
       footprint[i] = {double(comp.place.x), double(comp.place.y), comp.place.x + m.width * routed.dbu, comp.place.y + m.height * routed.dbu};
+      // In the local pass, other nets keep their metal. Whole-design verification checks it against the new master.
+      // An unsupported spacing rule can cover the entire die, so a halo is unsuitable for deciding what to rip here.
+      if (io.grid) {
+        continue;
+      }
       for (const auto& shape : resize_route_keepouts(tech, metal_rules, om, m, comp.place, routed.dbu)) {
         auto& entry = changes[shape.layer];
         entry.shapes.push_back({shape.rect, i});
@@ -344,7 +473,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
           on.insert(f->second);
         }
       }
-      if (!net.wires.empty()) {
+      if (!changes.empty() && !net.wires.empty()) {
         try {
           ph::visit_route_geometry(tech, routed, net, [&](const ph::Shape& s) {
             const auto it = changes.find(s.layer);
@@ -377,20 +506,13 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     };
     // --- route the batch: new masters, touched nets without wires; the router verifies the whole design
     std::vector<char> active(picks.size(), 1);
-    const auto build = [&](const ph::Floorplan& base, const std::set<std::string>& strip) {
-      auto f = base;
+    const auto set_masters = [&](ph::Floorplan& f) {
       for (size_t i = 0; i < picks.size(); ++i) {
         auto& comp = f.components[comp_of.at(picks[i].instance)];
         const auto* m = active[i] ? picks[i].to : picks[i].from;
         comp.macro = m->name;
         comp.place.width = std::llround(tech.macros.at(m->name).width * f.dbu);
       }
-      for (auto& net : f.nets) {
-        if (strip.contains(net.name.str())) {
-          net.wires.clear();
-        }
-      }
-      return f;
     };
     const auto write_list = [&](const std::string& path, const std::set<std::string>& names) {
       std::ofstream f(path);
@@ -426,6 +548,17 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     for (const auto& f : baseline) {
       ++base_count[key_of(f).first];
     }
+    const auto resize_tiles = [&] {
+      std::set<int> tiles;
+      for (size_t i = 0; i < picks.size(); ++i) {
+        if (active[i]) {
+          const auto& at = routed.components[comp_of.at(picks[i].instance)].place;
+          const auto& m = tech.macros.at(picks[i].from->name);
+          tiles.insert(io.grid->gcell_of(at.x + std::llround(m.width * routed.dbu / 2), at.y + std::llround(m.height * routed.dbu / 2)));
+        }
+      }
+      return tiles;
+    };
     const auto new_findings = [&](const std::vector<Verify_record>& now) {
       std::map<std::string, int64_t> seen;
       std::vector<Verify_record> fresh;
@@ -481,8 +614,55 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     try {
       const auto only = io.dir + std::format("/post_size_{}.nets", round);
       const auto def = io.dir + std::format("/post_size_{}.def", round);
-      write_list(only, touched);
-      auto check = io.route(build(routed, touched), only, def);
+      std::set<std::string> repair;
+      auto frame = routed;
+      set_masters(frame);
+      if (io.grid) {
+        // A long net must keep its external tracks. Check its original pin landings before paying for a router call.
+        // Short disconnected nets can be rerouted entirely within the selected cells' tiles.
+        const ph::Route_components components(frame);
+        const auto tiles = resize_tiles();
+        for (const auto& net : frame.nets) {
+          const auto on = picks_of_net.find(net.name.str());
+          if (on == picks_of_net.end() || net.wires.empty() || ph::check_route_connectivity(tech, frame, net, &components).connected) {
+            continue;
+          }
+          bool contained = true;
+          ph::visit_route_geometry(tech, frame, net, [&](const ph::Shape& shape) { contained &= inside_tiles(shape.rect, *io.grid, tiles); });
+          if (contained) {
+            repair.insert(net.name.str());
+          } else {
+            for (const auto i : on->second) {
+              if (active[i]) {
+                active[i] = 0;
+                ++reverted;
+                blamed.insert(picks[i].instance);
+              }
+            }
+          }
+        }
+        if (std::none_of(active.begin(), active.end(), [](auto a) { return a != 0; })) {
+          report += ",\"kept\":false,\"route_calls\":0,\"reason\":\"pin access requires external metal\"}";
+          continue;
+        }
+        std::erase_if(repair, [&](const std::string& n) {
+          return std::ranges::none_of(picks_of_net.at(n), [&](size_t i) { return active[i] != 0; });
+        });
+        if (reverted) {
+          set_masters(frame);
+        }
+      } else {
+        repair = touched;
+      }
+      if (!repair.empty()) {
+        for (auto& net : frame.nets) {
+          if (repair.contains(net.name.str())) {
+            net.wires.clear();
+          }
+        }
+      }
+      write_list(only, repair);
+      auto check = io.route(std::move(frame), only, def);
       ++route_calls;
       result = check.take_floorplan(def);
       fresh = new_findings(check.findings);
@@ -490,6 +670,22 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       // their old master, and their nets get their old wires back.
       std::set<size_t> bad;
       blame(fresh, bad);
+      if (io.grid) {
+        const auto changed_tiles = resize_tiles();
+        for (const auto& net : result.nets) {
+          const auto on = picks_of_net.find(net.name.str());
+          if (on == picks_of_net.end()) {
+            continue;
+          }
+          const auto original = original_nets.find(net.name.str());
+          if (original == original_nets.end() || net.wires == original->second->wires) {
+            continue;
+          }
+          if (!local_net(tech, routed, *original->second, result, net, *io.grid, changed_tiles)) {
+            bad.insert(on->second.begin(), on->second.end());
+          }
+        }
+      }
       close_over_nets(bad);
       if (!bad.empty() && bad.size() < static_cast<size_t>(std::count(active.begin(), active.end(), 1))) {
         for (const auto i : bad) {
@@ -503,7 +699,8 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
             back.insert(net);
           }
         }
-        auto repaired = build(result, {});
+        auto repaired = result;
+        set_masters(repaired);
         restore_wires(repaired, back);
         // verify the restored frame (an empty net list routes nothing); where an old wire now meets new metal, that net
         // is routed again on the restored masters
@@ -536,7 +733,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
             rip.insert(restored.begin(), restored.end());
           }
         }
-        if (!rip.empty()) {
+        if (!io.grid && !rip.empty()) {
           write_list(vlist, rip);
           for (auto& net : repaired.nets) {
             if (rip.contains(net.name.str())) {
@@ -563,7 +760,8 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
                   back2.insert(net);
                 }
               }
-              auto again = build(check.take_floorplan(vdef), {});
+              auto again = check.take_floorplan(vdef);
+              set_masters(again);
               restore_wires(again, back2);
               write_list(vlist, {});
               check = io.route(std::move(again), vlist, vdef);
@@ -585,18 +783,41 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     }
     const size_t was_unrouted = unrouted(routed), is_unrouted = unrouted(result);
     const auto kept_picks = std::count(active.begin(), active.end(), 1);
-    // --- netlist and RC of the kept picks
+    std::set<std::string> changed_wires;
+    for (const auto& net : result.nets) {
+      const auto original = original_nets.find(net.name.str());
+      if (original != original_nets.end() && net.wires != original->second->wires) {
+        changed_wires.insert(original->first);
+      }
+    }
+    const bool local = !io.grid || local_reroute(tech, routed, result, *io.grid, resize_tiles(), touched);
+    const bool route_ok = local && is_unrouted <= was_unrouted && fresh.empty();
+    double delta_area = 0;
+    unsigned down = 0;
+    std::map<Name, size_t> updated;
     for (size_t i = 0; i < picks.size(); ++i) {
       if (active[i]) {
-        detail::change_master(picks[i].node, *picks[i].from, *picks[i].to);
+        const auto& m = tech.macros.at(picks[i].to->name);
+        updated.emplace(picks[i].instance, i);
+        const auto difference = (m.width - tech.macros.at(picks[i].from->name).width) * m.height;
+        delta_area += difference;
+        down += difference < 0;
       }
     }
-    std::set<std::string> rerouted;  // nets whose metal changed from the accepted frame
-    for (const auto& net : result.nets) {
-      if (picks_of_net.contains(net.name.str())) {
-        rerouted.insert(net.name.str());
+    report += std::format(",\"local_reroute\":{},\"downsized\":{},\"delta_area_um2\":{}", local, down, delta_area);
+    report += std::format(
+        ",\"route_calls\":{},\"kept_cells\":{},\"reverted_cells\":{},\"nets_touched\":{},\"nets_rerouted\":{},\"unrouted_before\":{},"
+        "\"unrouted_after\":{},\"new_findings\":{}",
+        route_calls, kept_picks, reverted, touched.size(), changed_wires.size(), was_unrouted, is_unrouted, fresh.size());
+    if (!route_ok || !kept_picks) {
+      for (const auto& pick : picks) {
+        blamed.insert(pick.instance);
       }
+      report += ",\"kept\":false}";
+      continue;
     }
+    // A master swap can move a pin landing even when its net keeps all its original metal.
+    auto extract = touched;
     auto saved_rc = placed.parasitics;
     auto rc = std::make_shared<ph::Parasitics>(*placed.parasitics);
     std::unordered_map<std::string, size_t> net_of_pin;
@@ -608,10 +829,18 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       }
     }
     std::string extract_error;
+    std::optional<Route_tracks> tracks;
+    if (!io.model.coupling_ff_um.empty()) {
+      tracks = route_tracks(tech, result);
+      if (!changed_wires.empty()) {
+        add_coupled_neighbors(tech, routed, route_tracks(tech, routed), changed_wires, extract);
+        add_coupled_neighbors(tech, result, *tracks, changed_wires, extract);
+      }
+    }
     {
       const ph::Route_components components(result);
       for (const auto& net : result.nets) {
-        if (!rerouted.contains(net.name.str()) || net.wires.empty()) {
+        if (!extract.contains(net.name.str()) || net.wires.empty()) {
           continue;
         }
         size_t idx = SIZE_MAX;
@@ -626,17 +855,33 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
         }
         try {
           const auto pins = derive_route_pins(tech, result, net, &components);
-          rc->nets[idx] = routed_rc(tech, result, net, rc->nets[idx].driver.str(), pins, io.model, &components);
+          rc->nets[idx] = routed_rc(tech, result, net, rc->nets[idx].driver.str(), pins, io.model, &components, nullptr, tracks ? &*tracks : nullptr);
         } catch (const std::exception& e) {
           extract_error = net.name.str() + ": " + e.what();
           break;
         }
       }
     }
-    placed.parasitics = rc;
+    for (auto& c : rc->cells) {
+      if (auto it = updated.find(c.name); it != updated.end()) {
+        c.master = picks[it->second].to->name;
+        c.width = std::llround(tech.macros.at(c.master).width * routed.dbu);
+      }
+    }
     Timing_feedback after;
-    if (extract_error.empty() && kept_picks > 0) {
-      after = evaluate(placed);
+    const bool trial = extract_error.empty();
+    if (trial) {
+      for (size_t i = 0; i < picks.size(); ++i) {
+        if (active[i]) {
+          detail::change_master(picks[i].node, *picks[i].from, *picks[i].to);
+        }
+      }
+      placed.parasitics = rc;
+      try {
+        after = evaluate(placed);
+      } catch (const std::exception& e) {
+        extract_error = e.what();
+      }
     }
     constexpr double eps = 1e-6;
     const bool wns_up = after.wns && score.wns && *after.wns > *score.wns + eps;
@@ -646,14 +891,11 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     // timer's violation count is not kept: the reroute is not free (ASAP7 liteeth: 2 cells for 19 fewer counted
     // violations, none in OpenSTA, and 5 more end-of-line markers in OpenROAD's checker, a rule the router's verify
     // does not model).
-    const bool timing_ok = extract_error.empty() && kept_picks > 0 && after.violations <= score.violations && (wns_up || (wns_same && tns_up));
-    const bool route_ok = is_unrouted <= was_unrouted && fresh.empty();
-    const bool keep = timing_ok && route_ok;
-    report += std::format(
-        ",\"route_calls\":{},\"kept_cells\":{},\"reverted_cells\":{},\"nets_rerouted\":{},\"unrouted_before\":{},"
-        "\"unrouted_after\":{},\"new_findings\":{}",
-        route_calls, kept_picks, reverted, touched.size(), was_unrouted, is_unrouted, fresh.size());
-    if (extract_error.empty() && kept_picks > 0) {
+    const bool area_win = io.grid && wns_same && after.tns && score.tns && *after.tns + eps >= *score.tns && delta_area < -eps;
+    const bool hold_ok = !io.grid || !score.hold_wns || (after.hold_wns && *after.hold_wns + eps >= std::min(io.hold_target_ps / score.time_unit_ps, *score.hold_wns));
+    const bool worth_growth = !io.grid || delta_area <= eps || (wns_up && (*after.wns - *score.wns) * score.time_unit_ps >= 0.1);
+    const bool keep = worth_growth && hold_ok && extract_error.empty() && after.violations <= score.violations && (wns_up || (wns_same && tns_up) || area_win);
+    if (trial && extract_error.empty()) {
       report += std::format(",\"wns_before\":{},\"wns_after\":{},\"tns_before\":{},\"tns_after\":{},\"violations_before\":{},\"violations_after\":{}",
                             score.wns.value_or(0) * score.time_unit_ps, after.wns.value_or(0) * after.time_unit_ps, score.tns.value_or(0) * score.time_unit_ps,
                             after.tns.value_or(0) * after.time_unit_ps, score.violations, after.violations);
@@ -666,21 +908,20 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       score = std::move(after);
       out.changed = true;
       out.routed_def = io.dir + "/post_size_kept.def";
-      for (size_t i = 0; i < picks.size(); ++i) {
-        tried.insert(picks[i].instance);
-        if (!active[i]) {
-          continue;
-        }
-        for (auto& c : placed.floorplan.components) {
-          if (c.name.str() == picks[i].instance) {
-            c.macro = picks[i].to->name;
-            c.place.width = std::llround(tech.macros.at(picks[i].to->name).width * placed.floorplan.dbu);
-          }
+      for (const auto& pick : picks) {
+        tried.insert(pick.instance);
+      }
+      for (auto& c : placed.floorplan.components) {
+        if (const auto it = updated.find(c.name); it != updated.end()) {
+          auto& pick = picks[it->second];
+          c.macro = pick.to->name;
+          c.place.width = std::llround(tech.macros.at(pick.to->name).width * placed.floorplan.dbu);
+          pick.node.attr(attrs::place).set(c.place);
         }
       }
     } else {
       for (size_t i = 0; i < picks.size(); ++i) {  // netlist and RC back; the frame copy is dropped
-        if (active[i]) {
+        if (trial && active[i]) {
           detail::change_master(picks[i].node, *picks[i].to, *picks[i].from);
         }
         blamed.insert(picks[i].instance);  // a refused cell is not proposed again

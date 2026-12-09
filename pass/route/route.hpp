@@ -134,6 +134,7 @@ struct Settings {
   // in its gcell (widened by gcell_cell_margin); a net whose global route is over an edge's limit is bound only with
   // gcell_bind_overflow. gcell_report: the failures route-first left, per gcell and kind (TSV).
   std::string gcell_hints, gcell_report;
+  bool gcell_repair = false;
   bool gcell_bind = false, gcell_bind_overflow = false;
   int gcell_margin = 1, gcell_cell_margin = 1;
   int keep_every = 0;  // with keep_best: repair-pass route calls between in-pass checkpoints (0: none; 256 undid
@@ -245,6 +246,12 @@ struct Pin_slack {
   std::optional<double> hold_slack_ps;
 };
 
+// The outward bar a macro pin on the macro's edge was given (DBU): the pin's label, its layer, the low edge of the pin
+// across the layer, the low end of the pin along it, and the whole bar along it.
+struct Edge_stub {
+  std::string pin, layer;
+  int64_t across = 0, pin_lo = 0, lo = 0, hi = 0;
+};
 struct Frame {
   std::string input_def;
   std::string output_def;
@@ -255,6 +262,9 @@ struct Frame {
   std::shared_ptr<const physical::Floorplan> floorplan;
   std::shared_ptr<const gcell::Hints> gcell_hints;  // the global router's gcell decisions, or null
   std::vector<Pin_slack> pin_slack;
+  // The bars an earlier stage of this route (the clock stage) gave the macro edge pins. That stage routed its wires
+  // around them, so this one takes them again as they were: fitted anew beside those wires, a bar can find no room.
+  std::vector<Edge_stub> edge_stubs;
 };
 
 // Where a routed net's wires meet its pins: the label ("instance:pin", or the terminal name), the metal of the landing
@@ -285,6 +295,7 @@ struct Outcome {
   std::vector<Net_access> access;               // routed nets whose every landing is a plain via or a pin on a routed layer
   std::vector<Verify_finding> verify_findings;  // every finding of the verify, when it ran
   std::vector<Blocked_pin> blocked_pins;
+  std::vector<Edge_stub> edge_stubs;  // the bars this run gave the macro edge pins
 };
 
 // Settings::watchdog_s fired: a livelock guard, never a result. The message names the stage and the counters.

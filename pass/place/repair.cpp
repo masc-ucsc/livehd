@@ -35,6 +35,7 @@
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 #include "repair_internal.hpp"
+#include "row_occupancy.hpp"
 #include "steiner_repair.hpp"
 #include "technology_rc.hpp"
 
@@ -427,7 +428,7 @@ std::unordered_map<std::string, double> input_resistance(hhds::Graph& graph, con
 }
 std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing_feedback& timing, const std::set<std::string>& protected_names,
                         const Result& placed, const Options& options, const physical::Technology& tech,
-                        const std::vector<liberty::Output_drive>* scanned_drives = nullptr, bool repair_only = false) {
+                        const std::vector<liberty::Output_drive>* scanned_drives = nullptr, bool repair_only = false, bool size_only = false) {
   const bool repair_violations = repair_only && timing.electrical_pin_feedback;
   const auto output_drives = !timing.has_pins() ? std::vector<liberty::Output_drive>{} : scanned_drives ? *scanned_drives : options.technology().cells.drives;
   const auto input_r = !timing.has_pins() ? std::unordered_map<std::string, double>{} : input_resistance(graph, cells, placed, output_drives);
@@ -512,7 +513,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
     const auto truth = truths.at(master);
     for (const auto& [name, c] : cells) {
       if (name != master && c.inputs == current.inputs && c.output == current.output && c.footprint == current.footprint && truths.at(name) == truth
-          && !matches_dont_use(name, options)) {
+          && (!size_only || truth.has_value()) && !matches_dont_use(name, options)) {
         ladder.push_back(&c);
       }
     }
@@ -635,6 +636,9 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
         result.push_back({"rebuild", std::string(n.get_name()), ladder.back()->name, 4});
       }
     }
+  }
+  if (size_only) {
+    return result;
   }
   if (timing.has_pins() && preferred) {
     std::map<std::pair<std::string, std::string>, const liberty::Output_drive*> state_drives;
@@ -1061,7 +1065,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
                                  const Result& placed, const Timing_feedback& timing, const Options& options, const physical::Technology& tech,
                                  Apply_index* shared = nullptr, bool preserve_chains = false) {
   const bool size_edit = edit.kind == "resize" || edit.kind == "gate_resize";
-  if (size_edit ? options.mutation_policy().no_sizing : options.mutation_policy().no_buffer_edits) {
+  if (size_edit ? options.mutation_policy().no_sizing : !options.buffer_repair_allowed()) {
     return {};
   }
   std::optional<Apply_index> owned;
@@ -1082,6 +1086,14 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
     // Sizing may use only part of the allowance: the rest is for the buffer trees that sizing cannot replace.
     if (!options.growth_budget->allows(proposed, sizing ? options.growth_budget->sizing_share : 1.0)) {
       ++options.growth_budget->rejected;
+      if (edit.kind == "global_buffer") {
+        const auto& budget = *options.growth_budget;
+        const double factor = 1 + budget.fraction + budget.extra();
+        throw std::runtime_error(std::format("physical cell/area growth budget exceeded ({} cells / {:.9f} um2 charged, {:.0f} cells / {:.9f} um2 allowed)",
+                                             proposed.charged_cells(), budget.charged_area(proposed),
+                                             std::floor(budget.baseline.charged_cells() * factor + 1e-9),
+                                             (budget.baseline.area_um2 - budget.baseline.constant_um2) * factor));
+      }
       throw std::runtime_error("physical cell/area growth budget exceeded");
     }
     return proposed;
@@ -1158,8 +1170,8 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
         // Retain distribution forks as timing cut points. Flattening every fork
         // can replace an existing shallow backbone with a long wire-minimal
         // path. Single-load chains remain removable/rebuildable as a unit.
-        if (const auto* next = buffer(node, cells); next && !protected_leaf && !preserve_chains && edit.kind != "preroute" && !fixed(node) && leaf.width == 1
-                                                    && sinks(output(node, *next)).size() <= 1) {
+        if (const auto* next = buffer(node, cells); next && !protected_leaf && !preserve_chains && !options.realizing_buffers && edit.kind != "preroute"
+                                                    && !fixed(node) && leaf.width == 1 && sinks(output(node, *next)).size() <= 1) {
           removed.push_back(node);
           pending.push_back(physical_label(output(node, *next)));
         } else if (leaf_set.insert(point.pin).second) {
@@ -1193,7 +1205,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
   if (edit.kind == "preroute" && preroute_excluded) {
     throw std::runtime_error("pre-route repeater tree reaches an excluded net");
   }
-  if (edit.kind == "preroute") {
+  if (edit.kind == "preroute" || options.realizing_buffers) {
     shared->tree_leaves = leaf_names;
   }
   Node owner = n;
@@ -1251,7 +1263,55 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
   // A virtual buffer tree first takes the timing-aware planner (drive ladder, required times), like repair. When that
   // finds nothing to split although the net is electrically overloaded (a timer that misses the far sinks' slew),
   // "virtual_fixed" builds the mapper's fanout- and capacitance-bounded spatial tree regardless of the timer.
-  if (timing.has_pins() && edit.kind != "virtual_fixed") {
+  const gcell::Buffer_assignment* assigned = nullptr;
+  if (edit.kind == "global_buffer") {
+    const auto& grid = *placed.buffer_plan;
+    assigned = &grid.buffers.at(edit.driver);
+    if (assigned->sinks.size() != leaf_names.size()) {
+      throw std::runtime_error("global buffer plan sink count changed");
+    }
+    std::map<Pin_label, unsigned> leaf_index;
+    for (unsigned i = 0; i < leaf_names.size(); ++i) {
+      leaf_index.emplace(leaf_names[i], i);
+    }
+    std::vector<unsigned> indices;
+    for (const auto& sink : assigned->sinks) {
+      indices.push_back(leaf_index.at(sink));
+    }
+    const auto translate = [&](const std::vector<int>& loads) {
+      std::vector<Buffer_tree::Load> mapped;
+      for (int i : loads) {
+        mapped.push_back({i < 0, i < 0 ? unsigned(-1 - i) : indices.at(i)});
+      }
+      return mapped;
+    };
+    for (const auto& name : assigned->instances) {
+      if (shared->names.contains(name)) {
+        throw std::runtime_error("global buffer instance already exists: " + name);
+      }
+    }
+    std::map<std::string_view, unsigned> strength{
+        {b.name, 0}
+    };
+    for (const auto& branch : assigned->topology.branches) {
+      unsigned choice = 0;
+      if (!assigned->masters.empty()) {
+        const auto& master = assigned->masters.at(plan.buffers.size());
+        auto [found, fresh] = strength.emplace(master, drive_cells.size());
+        if (fresh) {
+          drive_cells.push_back(&cells.at(master));
+        }
+        choice = found->second;
+      }
+      const auto x = grid.x0 + (branch.tile % grid.cols) * grid.tile_w + grid.tile_w / 2;
+      const auto y = grid.y0 + (branch.tile / grid.cols) * grid.tile_h + grid.tile_h / 2;
+      plan.buffers.push_back({
+          {double(x), double(y)},
+          translate(branch.loads), choice
+      });
+    }
+    plan.root = translate(assigned->topology.root);
+  } else if (timing.has_pins() && edit.kind != "virtual_fixed") {
     drive_cells.clear();
     std::vector<Buffer_drive> drives;
     // A tree built for routability (reason "wide") also keeps the mapper's fanout per buffer: without a Liberty
@@ -1411,11 +1471,16 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
     auto cell = gu::create_typed_node(graph, Ntype_op::Sub);
     cell.set_subnode(buffer_io(graph, selected));
     std::string name;
-    do {
-      name = std::format("__place_rebuffer_{}_{}", edit.node, serial++);
-    } while (!names.insert(name).second);
+    if (assigned) {
+      name = assigned->instances.at(serial++);
+      names.insert(name);
+    } else {
+      do {
+        name = std::format("__place_rebuffer_{}_{}", edit.node, serial++);
+      } while (!names.insert(name).second);
+    }
     cell.set_name(name);
-    if (edit.kind == "preroute") {
+    if (edit.kind == "preroute" || options.realizing_buffers) {
       shared->tree_instances.push_back(name);
     }
     shared->nodes.emplace(name, cell);
@@ -1768,6 +1833,218 @@ std::optional<Repeater_graph> Repeater_proposer::propose(const Result& state, co
 }
 }  // namespace detail
 using namespace detail;
+
+void refresh_changed_parasitics(Result& placed, const physical::Floorplan& before, const Options& options) {
+  const auto& frame = placed.floorplan;
+  const auto& tech = options.technology().lef;
+  std::map<Name, const physical::Component*> old_cells;
+  std::set<Name> changed;
+  for (const auto& c : before.components) {
+    old_cells.emplace(c.name, &c);
+  }
+  for (const auto& c : frame.components) {
+    const auto old = old_cells.find(c.name);
+    if (old == old_cells.end() || c.place != old->second->place || c.macro != old->second->macro) {
+      changed.insert(c.name);
+    }
+    if (old != old_cells.end()) {
+      old_cells.erase(old);
+    }
+  }
+  for (const auto& [name, c] : old_cells) {
+    changed.insert(name);
+  }
+  std::map<Name, const physical::Net*> old_nets;
+  for (const auto& net : before.nets) {
+    old_nets.emplace(net.name, &net);
+  }
+  std::set<Pin_label> stale;
+  const auto remove = [&](const physical::Net& net) {
+    for (const auto& pin : net.connections) {
+      stale.emplace(pin.instance, pin.pin);
+    }
+  };
+  std::vector<size_t> indices;
+  for (size_t i = 0; i < frame.nets.size(); ++i) {
+    const auto& net = frame.nets[i];
+    const auto old = old_nets.find(net.name);
+    if (old == old_nets.end() || old->second->use != net.use || old->second->connections != net.connections
+        || std::ranges::any_of(net.connections, [&](const auto& pin) { return changed.contains(pin.instance); })) {
+      indices.push_back(i);
+      if (old != old_nets.end()) {
+        remove(*old->second);
+      }
+    }
+    if (old != old_nets.end()) {
+      old_nets.erase(old);
+    }
+  }
+  for (const auto& [name, net] : old_nets) {
+    remove(*net);
+  }
+  if (indices.empty() && changed.empty() && stale.empty()) {
+    return;
+  }
+  const auto wire = technology_net_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
+                                           options.rc_pessimism, options.technology().cells.contents, options.clock_rc_layers());
+  auto patch = estimate_floorplan_rc(frame, tech, wire, {}, std::span<const size_t>(indices));
+  auto rc = std::make_shared<physical::Parasitics>(*placed.parasitics);
+  rc->identity.clear();
+  std::erase_if(rc->nets, [&](const auto& net) { return stale.contains(net.driver); });
+  rc->nets.insert(rc->nets.end(), std::make_move_iterator(patch.nets.begin()), std::make_move_iterator(patch.nets.end()));
+  std::erase_if(rc->cells, [&](const auto& c) { return changed.contains(c.name); });
+  std::erase_if(placed.pin_locations, [&](const auto& item) { return changed.contains(item.first.instance()); });
+  for (const auto& c : frame.components) {
+    if (!changed.contains(c.name)) {
+      continue;
+    }
+    rc->cells.push_back({c.name, c.place.x, c.place.y, unsigned(c.place.orientation), c.macro, c.place.width, c.place.height});
+    const auto& macro = tech.macros.at(c.macro);
+    for (const auto& [pin, port] : macro.pins) {
+      if (port.use == "POWER" || port.use == "GROUND") {
+        continue;
+      }
+      const auto [x, y] = placement_pin_offset(macro, pin, c.place.orientation, frame.dbu);
+      placed.pin_locations[{c.name, pin}] = {c.place.x + x, c.place.y + y};
+    }
+  }
+  placed.parasitics = std::move(rc);
+  placed.preroute_design.reset();
+}
+
+gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, const Timing_feedback& clock_timing, const Evaluate& evaluate,
+                                     Legroute_plan_report& report) {
+  auto guides = options;
+  guides.legroute_options.repair_moves = options.legroute_repair_passes ? options.legroute_repair_moves : 0;
+  guides.legroute_options.repair_reach = options.legroute_repair_reach;
+  guides.legroute_options.fund_deferred_tree = true;
+  auto hints = global_route_hints(placed.floorplan, guides, &report, clock_timing);
+  const auto local_shortage = [](const auto& r) { return r.pin_full_gcells + r.density_full_gcells; };
+  for (unsigned pass = 0; pass < options.legroute_repair_passes && local_shortage(report) && !report.repairs.empty(); ++pass) {
+    if (report.unrouted || report.overflow_tracks || report.hard_pin_full_gcells) {
+      break;
+    }
+    // The measured plan excludes its generated cells from repairs. Multi-row cells and every routed
+    // clock endpoint are fixed in the planning frame. Recompute RC and STA before scoring the new splits.
+    auto next = placed;
+    for (const auto& move : report.repairs) {
+      auto& location = next.floorplan.components.at(move.component).place;
+      if (location.status == physical::Status::FIXED || location.status == physical::Status::LOCKED) {
+        throw std::logic_error("global-route repair proposed moving a fixed clock-stage cell");
+      }
+      location.x = move.x;
+      location.y = move.y;
+    }
+    next.cells_legal = false;
+    refresh_changed_parasitics(next, placed.floorplan, guides);
+    Legroute_plan_report trial;
+    auto next_hints = global_route_hints(next.floorplan, guides, &trial, evaluate(next));
+    if (trial.unrouted || trial.overflow_tracks || trial.hard_pin_full_gcells || local_shortage(trial) >= local_shortage(report)) {
+      break;
+    }
+    std::fprintf(stderr, "post-clock buffer plan: moving %zu logic cells reduced local pin and density shortages from %zu to %zu\n", report.repairs.size(),
+                 local_shortage(report), local_shortage(trial));
+    // The graph keeps each cell's pose like the other late edits do: the accepted moves go back to their nodes.
+    std::map<Name, const physical::Component*> moved;
+    for (const auto& move : report.repairs) {
+      const auto& c = next.floorplan.components.at(move.component);
+      moved.emplace(c.name, &c);
+    }
+    for (auto node : next.graph->body().nodes()) {
+      if (const auto it = moved.find(Name(node.get_name())); it != moved.end()) {
+        node.attr(attrs::place).set(it->second->place);
+      }
+    }
+    placed = std::move(next);
+    report = std::move(trial);
+    hints = std::move(next_hints);
+  }
+  return hints;
+}
+
+Physical_size global_buffer_plan_size(const gcell::Buffer_assignments& plans, const physical::Technology& tech) {
+  Physical_size size;
+  std::map<std::string_view, size_t> counts;
+  for (const auto& [driver, tree] : plans) {
+    size.cells += tree.instances.size();
+    if (tree.masters.empty()) {
+      counts[tree.master] += tree.instances.size();
+    } else {
+      for (const auto& master : tree.masters) {
+        ++counts[master];
+      }
+    }
+  }
+  for (const auto& [name, count] : counts) {
+    const auto& macro = tech.macros.at(std::string(name));
+    size.area_um2 += count * macro.width * macro.height;
+  }
+  return size;
+}
+
+Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds::Graph& graph) {
+  const auto& tech = options.technology().lef;
+  const auto cells = inventory(options, tech);
+  const Buffer* best = nullptr;
+  for (const auto& [name, cell] : cells) {
+    if (identity(cell) && !matches_dont_use(name, options) && (!cell.max_fanout || *cell.max_fanout >= 2) && (!best || cell.area < best->area)) {
+      best = &cell;
+    }
+  }
+  if (!best) {
+    throw std::runtime_error("no characterized identity buffer for global buffer planning");
+  }
+  const auto [r, c] = wire_rc(options, tech);
+  const unsigned cap = std::max(2u, options.virtual_buffer_fanout);
+  const unsigned fanout = best->max_fanout ? unsigned(std::clamp(*best->max_fanout, 2., double(cap))) : cap;
+  Legroute_options::Buffer_drive drive{best->name, best->inputs.front(), best->output, fanout, wire_limit(*best, r, c) * tech.dbu};
+  if (options.plan_global_buffers) {
+    drive.alternate_trees = options.alternate_buffer_trees;
+    drive.critical_sinks = options.critical_buffer_sinks;
+    drive.wire_cap_ff_dbu = c / tech.dbu;
+    drive.wire_ohm_dbu = r / tech.dbu;
+    auto pins = std::make_shared<Legroute_options::Buffer_drive::Pin_models>();
+    for (const auto& output : options.technology().cells.drives) {
+      if (output.resistance_ohm > 0) {
+        pins->output_ohm[{output.name, output.output}] = output.resistance_ohm;
+      }
+    }
+    for (const auto& cell : options.technology().cells.combinational) {
+      for (size_t i = 0; i < std::min(cell.inputs.size(), cell.input_capacitance_ff.size()); ++i) {
+        pins->input_ff.emplace(std::pair{Name(cell.name), Name(cell.inputs[i])}, cell.input_capacitance_ff[i]);
+      }
+    }
+    drive.pins = std::move(pins);
+    for (const auto& [name, cell] : cells) {
+      if (!identity(cell) || matches_dont_use(name, options) || cell.inputs != best->inputs || cell.output != best->output || cell.intrinsic_ps <= 0
+          || cell.resistance_ohm <= 0 || cell.input_capacitance_ff.empty()) {
+        continue;
+      }
+      const auto& macro = tech.macros.at(name);
+      drive.strengths.push_back({name, cell.input_capacitance_ff.front(), cell.intrinsic_ps, cell.resistance_ohm, macro.width * macro.height,
+                                 cell.max_capacitance_ff.value_or(0), unsigned(std::clamp(cell.max_fanout.value_or(cap), 1., double(cap)))});
+    }
+    std::ranges::sort(drive.strengths, {}, &Legroute_options::Buffer_drive::Strength::area);
+  }
+  if (options.plan_global_buffers || options.reset_after_gr) {
+    // PCRS can have already installed a clock tree. Protect its graph cone even on internal
+    // branches whose physical net has no clock annotation or direct clock sink.
+    const bool protect_reset = options.reset_after_gr || !pcrs_active(options);
+    drive.control_drivers = std::make_shared<const std::set<std::string>>(
+        protected_buffers(graph, cells, scan_special_pins(options.technology().cells, protect_reset), protect_reset, options.control_ports));
+  }
+  if (const auto& budget = options.growth_budget) {
+    const auto now = physical_size(graph, tech, nullptr, {}, &budget->constants);
+    const double growth = 1 + budget->fraction + budget->electrical_fraction;
+    const double count = std::floor(budget->baseline.charged_cells() * growth + 1e-9) - now.charged_cells();
+    const double area = (budget->baseline.area_um2 - budget->baseline.constant_um2) * growth - budget->charged_area(now);
+    const auto& macro = tech.macros.at(drive.master);
+    drive.area_budget = std::max(0., area);
+    drive.max_cells = size_t(std::max(0., std::min(count, std::floor((area + 1e-9) / (macro.width * macro.height)))));
+  }
+  return drive;
+}
+
 // The input count n of a cell that computes the AND of all its inputs, else 0.
 static unsigned and_arity(const Buffer& cell) {
   const auto truth = liberty::cell_truth(cell);
@@ -2385,18 +2662,246 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
   return result;
 }
 
+void write_tree_shapes(const physical::Floorplan& frame, const Options& options, const std::vector<std::string>& roots, const std::string& path) {
+  std::ofstream out(path);
+  out.exceptions(std::ios::failbit | std::ios::badbit);
+  out << "root\tcells\tmax_depth\tmax_fanout\tlongest_connection_um\tmissing_pins\n";
+  if (roots.empty()) {
+    return;
+  }
+  const auto& tech = options.technology().lef;
+  const auto library = inventory(options, tech);
+  std::unordered_map<std::string, std::string> repeater_output;
+  for (const auto& [name, cell] : library) {
+    if (cell.inputs.size() != 1) {
+      continue;
+    }
+    const auto truth = liberty::cell_truth(cell);
+    if (truth == uint64_t{0xaaaaaaaaaaaaaaaa} || truth == uint64_t{0x5555555555555555}) {
+      repeater_output.emplace(name, cell.output);
+    }
+  }
+  std::unordered_map<std::string_view, const physical::Component*> components;
+  std::unordered_map<std::string_view, const physical::Terminal*> ports;
+  for (const auto& c : frame.components) {
+    components.emplace(c.name.view(), &c);
+  }
+  for (const auto& t : frame.terminals) {
+    ports.emplace(t.name, &t);
+  }
+  using Endpoint = std::pair<const physical::Net*, const physical::Connection*>;
+  std::map<Pin_label, Endpoint> nets;
+  for (const auto& n : frame.nets) {
+    for (const auto& c : n.connections) {
+      nets.emplace(physical::connection_label(c), Endpoint{&n, &c});
+    }
+  }
+  const auto location = [&](const physical::Connection& c) -> std::optional<std::pair<double, double>> {
+    if (c.instance == "PIN") {
+      const auto port = ports.find(c.pin.view());
+      if (port == ports.end()) {
+        return {};
+      }
+      return std::pair{port->second->x, port->second->y};
+    }
+    const auto inst = components.find(c.instance.view());
+    if (inst == components.end()) {
+      return {};
+    }
+    const auto& cell = *inst->second;
+    const auto& macro = tech.macros.at(cell.macro);
+    const auto pin = macro.pins.find(c.pin);
+    if (pin == macro.pins.end() || pin->second.shapes.empty()) {
+      return {};
+    }
+    const auto r = physical::placed_rect(macro, cell.place, frame.dbu, pin->second.shapes.front().rect);
+    return std::pair{(r.xl + r.xh) / 2, (r.yl + r.yh) / 2};
+  };
+  for (const auto& root : roots) {
+    std::vector<std::pair<Pin_label, unsigned>> pending{
+        {root, 0}
+    };
+    std::set<Pin_label> visited;
+    size_t cells = 0, missing = 0, max_fanout = 0;
+    unsigned max_depth = 0;
+    double longest = 0;
+    while (!pending.empty()) {
+      const auto [driver, depth] = pending.back();
+      pending.pop_back();
+      if (!visited.insert(driver).second) {
+        continue;
+      }
+      const auto it = nets.find(driver);
+      if (it == nets.end()) {
+        ++missing;
+        continue;
+      }
+      const auto [net, source] = it->second;
+      const auto src = location(*source);
+      max_depth = std::max(max_depth, depth);
+      cells += depth != 0;
+      max_fanout = std::max(max_fanout, net->connections.size() - 1);
+      for (const auto& sink : net->connections) {
+        if (&sink == source) {
+          continue;
+        }
+        const auto dst = location(sink);
+        if (src && dst) {
+          longest = std::max(longest, std::abs(src->first - dst->first) + std::abs(src->second - dst->second));
+        } else {
+          ++missing;
+        }
+        if (const auto inst = components.find(sink.instance.view()); inst != components.end()) {
+          const auto buffer = repeater_output.find(inst->second->macro.str());
+          if (buffer != repeater_output.end() && sink.pin != buffer->second) {
+            pending.emplace_back(physical::connection_label(sink.instance, buffer->second), depth + 1);
+          }
+        }
+      }
+    }
+    out << root << '\t' << cells << '\t' << max_depth << '\t' << max_fanout << '\t' << longest / frame.dbu << '\t' << missing << '\n';
+  }
+}
+
+struct Realized_tree {
+  std::string driver;
+  Buffer_tree tree;
+  std::vector<std::string> buffers, sinks;
+};
+
+void sync_signal_terminal_nets(physical::Floorplan& frame) {
+  // DEF records a terminal's owner both in PINS and in the owning NETS connection list.
+  std::unordered_map<std::string_view, physical::Terminal*> ports;
+  for (auto& port : frame.terminals) {
+    ports.emplace(port.name, &port);
+  }
+  for (const auto& net : frame.nets) {
+    for (const auto& pin : net.connections) {
+      if (pin.instance == "PIN") {
+        ports.at(pin.pin.view())->net = net.name.str();
+      }
+    }
+  }
+}
+
+// Update only the split nets, their RC and the new components. Endcaps, IO, power, rows, and all original poses belong to the selected GR frame.
+static void install_realized_trees(Result& placed, const Options& options, const Inventory& cells, const Apply_index& index,
+                                   const std::vector<Realized_tree>& trees) {
+  auto& frame = placed.floorplan;
+  placed.parasitics = std::make_shared<physical::Parasitics>(*placed.parasitics);
+  auto& rc = *placed.parasitics;
+  rc.identity.clear();
+  std::map<Pin_label, size_t> def_nets, rc_nets;
+  std::set<Pin_label> roots;
+  std::set<Name> names;
+  for (const auto& tree : trees) {
+    roots.emplace(tree.driver);
+  }
+  for (size_t i = 0; i < frame.nets.size(); ++i) {
+    names.insert(frame.nets[i].name);
+    for (const auto& pin : frame.nets[i].connections) {
+      const Pin_label label = pin.instance == "PIN" ? Pin_label(pin.pin) : Pin_label(pin.instance, pin.pin);
+      if (roots.contains(label)) {
+        def_nets.emplace(label, i);
+      }
+    }
+  }
+  for (size_t i = 0; i < rc.nets.size(); ++i) {
+    if (roots.contains(rc.nets[i].driver)) {
+      rc_nets.emplace(rc.nets[i].driver, i);
+    }
+  }
+  const auto& tech = options.technology().lef;
+  const auto wire = technology_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
+                                       options.technology().cells.contents);
+  const auto connection = [](const std::string& label) -> physical::Connection {
+    const auto at = label.rfind(':');
+    return at == std::string::npos ? physical::Connection{"PIN", label} : physical::Connection{label.substr(0, at), label.substr(at + 1)};
+  };
+  for (const auto& tree : trees) {
+    const auto original = def_nets.at(tree.driver);
+    std::set<Pin_label> expected{tree.driver};
+    for (const auto& sink : tree.sinks) {
+      expected.emplace(sink);
+    }
+    if (expected.size() != frame.nets[original].connections.size()
+        || !std::ranges::all_of(frame.nets[original].connections, [&](const auto& pin) { return expected.contains(physical::connection_label(pin)); })) {
+      throw std::runtime_error("GR buffer tree differs from physical endpoints: " + tree.driver);
+    }
+    std::vector<std::string> inputs, outputs;
+    for (const auto& name : tree.buffers) {
+      const auto node = index.nodes.at(name);
+      const auto master = std::string(node.get_subnode_io()->get_name());
+      const Ann_place pose = node.attr(attrs::place).get();
+      const auto& macro = tech.macros.at(master);
+      frame.components.push_back({name, master, pose});
+      rc.cells.push_back({name, pose.x, pose.y, unsigned(pose.orientation), master, pose.width, pose.height});
+      const auto& cell = cells.at(master);
+      inputs.push_back(physical::connection_label(name, cell.inputs.front()));
+      outputs.push_back(physical::connection_label(name, cell.output));
+      for (const auto& pin : {cell.inputs.front(), cell.output}) {
+        const auto [x, y] = placement_pin_offset(macro, pin, pose.orientation, frame.dbu);
+        placed.pin_locations[physical::connection_label(name, pin)] = {pose.x + x, pose.y + y};
+      }
+      for (const auto& [pin, port] : macro.pins) {
+        if (port.use != "GROUND" && port.use != "POWER") {
+          continue;
+        }
+        // Wildcard supply connections already include this instance.
+        for (auto& supply : frame.special_nets) {
+          if (supply.use != port.use) {
+            continue;
+          }
+          if (std::ranges::none_of(supply.connections, [&](const auto& c) { return c.instance == "*" && c.pin == pin; })) {
+            supply.connections.push_back({name, pin});
+          }
+          break;
+        }
+      }
+    }
+    const auto install = [&](const std::string& driver, const std::vector<Buffer_tree::Load>& loads, physical::Net& net) {
+      net.connections = {connection(driver)};
+      std::vector<std::pair<std::string, Point>> points{
+          {driver, placed.pin_locations.at(driver)}
+      };
+      for (const auto& load : loads) {
+        const auto& label = load.buffer ? inputs.at(load.index) : tree.sinks.at(load.index);
+        net.connections.push_back(connection(label));
+        points.emplace_back(label, placed.pin_locations.at(label));
+      }
+      return steiner_rc(driver, points, wire, frame.dbu);
+    };
+    rc.nets.at(rc_nets.at(tree.driver)) = install(tree.driver, tree.tree.root, frame.nets[original]);
+    for (size_t i = 0; i < tree.buffers.size(); ++i) {
+      physical::Net net;
+      std::string name = tree.buffers[i] + "_net";
+      while (!names.emplace(name).second) {
+        name += "_";
+      }
+      net.name = name;
+      net.use = "SIGNAL";
+      rc.nets.push_back(install(outputs[i], tree.tree.buffers[i].loads, net));
+      frame.nets.push_back(std::move(net));
+    }
+  }
+  sync_signal_terminal_nets(frame);
+  placed.preroute_design.reset();  // its CSR referred to unsplit nets
+  placed.cells_legal = false;      // the detailed router assigns sites to the floating buffers
+}
+
 Repair_result expand_virtual_buffers(Result initial, const Options& options, const Evaluate& evaluate, Virtual_expansion* stats) {
   Repair_result result;
   Virtual_expansion local;
   auto& st = stats ? *stats : local;
   result.placed = std::move(initial);
-  if (!options.virtual_buffers || !options.virtual_buffer_trees || options.virtual_buffer_trees->empty() || options.mutation_policy().no_buffer_edits
-      || !result.placed.graph || !result.placed.parasitics) {
+  if (!options.virtual_buffers
+      || (!options.plan_global_buffers && !options.virtual_repeater_model && (!options.virtual_buffer_trees || options.virtual_buffer_trees->empty()))
+      || !options.buffer_repair_allowed() || !result.placed.graph || !result.placed.parasitics) {
     return result;
   }
   const auto& tech = options.technology().lef;
   const auto cells = inventory(options, tech);
-  const bool protect_reset = !pcrs_active(options);
+  const bool protect_reset = options.reset_after_gr || !pcrs_active(options);
   const auto protected_names
       = protected_buffers(*result.placed.graph, cells, scan_special_pins(options.technology().cells, protect_reset), protect_reset, options.control_ports);
   const unsigned fanout = std::max(2U, options.virtual_buffer_fanout);
@@ -2467,82 +2972,145 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
     const double slew = 2.2 * (resistance * load + .5 * wire_r * load) * 1e-3;
     return (max_cap && *max_cap > 0 && load > *max_cap) || (max_slew && *max_slew > 0 && slew > *max_slew);
   };
-  std::vector<Edit> selected;
-  for (const auto& net : result.placed.parasitics->nets) {
-    const auto tree = options.virtual_buffer_trees->find(net.driver);
-    if (tree == options.virtual_buffer_trees->end()) {
-      // Not a recorded tree, but wider than routing can take as one net: a buffer kept at a partition boundary or a
-      // port that fans out to hundreds of sinks (sky130 sha3: 26 such nets of 114-718 pins, 20 unrouted). Clock nets
-      // belong to the clock tree.
-      const auto route_fanout = static_cast<int64_t>(options.virtual_buffer_route_fanout);
-      if (route_fanout <= 0 || fallback == nullptr) {
-        continue;
-      }
-      const auto wide_loads = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
-      if (wide_loads <= route_fanout) {
-        continue;
-      }
-      bool clocked = false;
-      for (const auto& node : net.nodes) {
-        if (!node.pin.empty()) {
-          if (const auto* pin = score.find_label(node.pin); pin && pin->clock) {
-            clocked = true;
-            break;
-          }
+  const auto route_rc = options.virtual_repeater_model ? wire_rc(options, tech) : std::pair{0., 0.};
+  const auto max_span = options.virtual_repeater_model && fallback ? 2 * wire_limit(*fallback, route_rc.first, route_rc.second) * tech.dbu
+                                                                   : std::numeric_limits<double>::infinity();
+  const auto long_branch = [&](const physical::Rc_net& net) {
+    if (!std::isfinite(max_span)) {
+      return false;
+    }
+    const auto root = result.placed.pin_locations.find(net.driver);
+    if (root == result.placed.pin_locations.end()) {
+      return false;
+    }
+    for (const auto& pin : net.nodes) {
+      if (!pin.pin.empty()) {
+        const auto p = result.placed.pin_locations.find(pin.pin);
+        if (p != result.placed.pin_locations.end()
+            && std::abs(root->second.first - p->second.first) + std::abs(root->second.second - p->second.second) > max_span) {
+          return true;
         }
       }
-      const auto colon = net.driver.rfind(':');
-      const auto owner = colon == std::string::npos ? "__port_" + net.driver : net.driver.substr(0, colon);
-      if (clocked || protected_names.contains(owner) || protected_names.contains("@port:" + net.driver)) {
+    }
+    return false;
+  };
+  const std::map<std::string, Options::Virtual_buffer> empty;
+  const auto& roots = options.virtual_buffer_trees ? *options.virtual_buffer_trees : empty;
+  std::vector<Edit> selected;
+  if (options.plan_global_buffers) {
+    if (!result.placed.buffer_plan) {
+      throw std::runtime_error("accepted global buffer plan missing");
+    }
+    for (const auto& [driver, assignment] : result.placed.buffer_plan->buffers) {
+      Pin_label label(driver);
+      const auto owner = label.bare() ? "__port_" + driver : label.instance().str();
+      selected.push_back({"global_buffer", owner, assignment.master, fanout, 0, driver, "global_buffer", 1});
+    }
+  } else {
+    for (const auto& net : result.placed.parasitics->nets) {
+      const auto tree = roots.find(net.driver);
+      if (tree == roots.end()) {
+        // Not a recorded tree, but wider than routing can take as one net: a buffer kept at a partition boundary or a
+        // port that fans out to hundreds of sinks (sky130 sha3: 26 such nets of 114-718 pins, 20 unrouted). Clock nets
+        // belong to the clock tree.
+        const auto route_fanout = static_cast<int64_t>(options.virtual_buffer_route_fanout);
+        if ((!options.virtual_repeater_model && route_fanout <= 0) || fallback == nullptr) {
+          continue;
+        }
+        const auto wide_loads = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
+        const bool wide = route_fanout > 0 && wide_loads > route_fanout;
+        if (!wide && !(options.virtual_repeater_model && (overloaded(net) || long_branch(net)))) {
+          continue;
+        }
+        bool clocked = false;
+        for (const auto& node : net.nodes) {
+          if (!node.pin.empty()) {
+            if (const auto* pin = score.find_label(node.pin); pin && pin->clock) {
+              clocked = true;
+              break;
+            }
+          }
+        }
+        const auto colon = net.driver.rfind(':');
+        const auto owner = colon == std::string::npos ? "__port_" + net.driver : net.driver.substr(0, colon);
+        if (clocked || protected_names.contains(owner) || protected_names.contains("@port:" + net.driver)) {
+          continue;
+        }
+        ++st.unrecorded;
+        selected.push_back({"virtual", owner, fallback->name, fanout, 0, net.driver, wide ? "wide" : "virtual", 1, double(wide_loads) / fanout});
         continue;
       }
-      ++st.unrecorded;
-      selected.push_back({"virtual", owner, fallback->name, fanout, 0, net.driver, "wide", 1});
-      continue;
+      ++st.roots;
+      const auto loads = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
+      const bool wide = options.virtual_buffer_route_fanout > 0 && loads > static_cast<int64_t>(options.virtual_buffer_route_fanout);
+      const bool heavy = overloaded(net);
+      if (options.virtual_repeater_model ? (!wide && !heavy && !long_branch(net)) : (loads <= static_cast<int64_t>(fanout) || (!wide && !heavy))) {
+        ++st.skipped;  // within the mapper's fanout (GP-time repair or a narrow tree), or electrically fine direct
+        continue;
+      }
+      st.wide += !heavy;
+      const auto colon = net.driver.rfind(':');
+      const auto owner = colon == std::string::npos ? "__port_" + net.driver : net.driver.substr(0, colon);
+      if (protected_names.contains(owner) || protected_names.contains("@port:" + net.driver)) {
+        ++st.skipped;
+        continue;
+      }
+      const auto seed = cells.find(tree->second.master);
+      const auto* master = seed != cells.end() && identity(seed->second) && !matches_dont_use(seed->first, options) ? &seed->second : fallback;
+      if (!master) {
+        ++st.failed;
+        continue;
+      }
+      selected.push_back({"virtual", owner, master->name, fanout, 0, net.driver, heavy ? "virtual" : "wide", 1, double(loads) / fanout});
     }
-    ++st.roots;
-    const auto loads = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
-    const bool wide = options.virtual_buffer_route_fanout > 0 && loads > static_cast<int64_t>(options.virtual_buffer_route_fanout);
-    const bool heavy = overloaded(net);
-    if (loads <= static_cast<int64_t>(fanout) || (!wide && !heavy)) {
-      ++st.skipped;  // within the mapper's fanout (GP-time repair or a narrow tree), or electrically fine direct
-      continue;
-    }
-    st.wide += !heavy;
-    const auto colon = net.driver.rfind(':');
-    const auto owner = colon == std::string::npos ? "__port_" + net.driver : net.driver.substr(0, colon);
-    if (protected_names.contains(owner) || protected_names.contains("@port:" + net.driver)) {
-      ++st.skipped;
-      continue;
-    }
-    const auto seed = cells.find(tree->second.master);
-    const auto* master = seed != cells.end() && identity(seed->second) && !matches_dont_use(seed->first, options) ? &seed->second : fallback;
-    if (!master) {
-      ++st.failed;
-      continue;
-    }
-    selected.push_back({"virtual", owner, master->name, fanout, 0, net.driver, heavy ? "virtual" : "wide", 1});
   }
-  std::sort(selected.begin(), selected.end(), [](const Edit& a, const Edit& b) { return a.driver < b.driver; });
+  std::sort(selected.begin(), selected.end(), [&](const Edit& a, const Edit& b) {
+    if (options.realizing_buffers && a.stress != b.stress) {
+      return a.stress > b.stress;
+    }
+    return a.driver < b.driver;
+  });
   if (selected.empty()) {
     return result;
   }
-  hhds::GraphLibrary draft;
-  auto graph = copy_with_callees(draft, *result.placed.graph);
+  auto draft = std::make_shared<hhds::GraphLibrary>();
+  auto graph = copy_with_callees(*draft, *result.placed.graph);
   if (!graph) {
     throw std::runtime_error("cannot clone the placement for virtual buffer expansion");
   }
   Apply_index index(*graph, result.placed);
+  std::optional<Options> realization_options;
+  if (options.realizing_buffers && options.growth_budget) {
+    realization_options = options;
+    realization_options->growth_budget = std::make_shared<Growth_budget>(*options.growth_budget);
+    realization_options->growth_budget->electrical = true;
+  }
+  std::ofstream refusals;
+  if (options.realizing_buffers) {
+    refusals.open(options.output_dir + "/buffer_refusals.tsv");
+    refusals.exceptions(std::ios::failbit | std::ios::badbit);
+    refusals << "driver\treason\n";
+  }
+  std::vector<Realized_tree> realized;
   std::vector<std::string> changed;
   for (const auto& edit : selected) {
     // apply plans and validates before mutating, so a refused plan leaves the net's direct wiring for the next try.
     std::optional<Buffer_tree> tree;
     for (const auto* kind : {"virtual", "virtual_fixed"}) {
       auto attempt = edit;
-      attempt.kind = kind;
+      if (!options.plan_global_buffers) {
+        attempt.kind = kind;
+      }
+      index.tree_instances.clear();
       try {
-        tree = apply(*graph, cells, attempt, protected_names, result.placed, score, options, tech, &index);
-      } catch (const std::runtime_error&) {
+        tree = apply(*graph, cells, attempt, protected_names, result.placed, score, realization_options ? *realization_options : options, tech, &index);
+      } catch (const std::runtime_error& e) {
+        if (options.realizing_buffers && (options.plan_global_buffers || attempt.kind == "virtual_fixed")) {
+          refusals << edit.driver << '\t' << e.what() << '\n';
+        }
+        if (options.plan_global_buffers) {
+          throw std::runtime_error("cannot realize global buffer plan for " + edit.driver + ": " + e.what());
+        }
         tree.reset();
       }
       if (tree && !tree->buffers.empty()) {
@@ -2551,9 +3119,15 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
       }
     }
     if (tree && !tree->buffers.empty()) {
+      if (options.buffers_after_gr) {
+        result.realized_roots.push_back(edit.driver);
+      }
       ++st.expanded;
       st.buffers += static_cast<unsigned>(tree->buffers.size());
       changed.push_back(edit.node);
+      if (options.realizing_buffers) {
+        realized.push_back({edit.driver, std::move(*tree), std::move(index.tree_instances), std::move(index.tree_leaves)});
+      }
     } else {
       ++st.failed;
     }
@@ -2562,9 +3136,17 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
     result.timing = std::move(score);
     return result;
   }
+  if (options.realizing_buffers) {
+    install_realized_trees(result.placed, options, cells, index, realized);
+    result.placed.graph = std::move(graph);
+    result.placed.fp_library = std::move(draft);
+    result.placed.net_weights = std::move(index.weights);
+    result.timing = evaluate(result.placed);
+    return result;
+  }
   auto trial_options = options;
-  trial_options.cache_dir.clear();
   trial_options.legalize_cells = true;
+  trial_options.cache_dir.clear();
   if (options.optimization_multirow_eco) {
     trial_options.multirow_eco = options.optimization_multirow_eco;
   }
@@ -2698,31 +3280,108 @@ Timing_feedback timing_feedback(std::string_view text) {
   }
   return result;
 }
-// The LEF, inventory and Liberty scans do not depend on the graph; repair_floorplan reads them once.
+// Share the immutable LEF and drive tables across sizing trials on this technology.
 struct Floorplan_library {
-  physical::Technology tech;
+  const physical::Technology& tech;
   Inventory cells;
   Special_pins special;
-  std::vector<liberty::Output_drive> drives;
+  const std::vector<liberty::Output_drive>& drives;
 };
 static Floorplan_library read_floorplan_library(const Options& options) {
-  Floorplan_library library;
-  library.tech = options.technology().lef;
-  library.cells = inventory(options, library.tech);
-  library.special = scan_special_pins(options.technology().cells, true);
-  library.drives = options.technology().cells.drives;
-  return library;
+  const auto& technology = options.technology();
+  return {technology.lef, inventory(options, technology.lef), scan_special_pins(technology.cells, true), technology.cells.drives};
+}
+std::set<std::string> reset_timing_cuts(const Result& state) {
+  std::set<std::string> cuts;
+  absl::flat_hash_map<std::string_view, std::set<uint64_t>> internal;
+  // Before PCRS chooses its domains, signal roles identify reset. After realization the domain roots
+  // and the pipeline D/Q pins define the exceptions on this particular physical graph.
+  const bool realized = state.pcrs_stats && !state.pcrs_stats->domains.empty();
+  if (realized) {
+    for (const auto& domain : state.pcrs_stats->domains) {
+      cuts.insert(domain.flop_pins.begin(), domain.flop_pins.end());
+      const auto root = std::string_view(domain.name).substr(0, domain.name.rfind('@'));
+      const auto colon = root.rfind(':');
+      if (colon != root.npos) {
+        uint64_t id = 0;
+        const auto [end, error] = std::from_chars(root.data() + colon + 1, root.data() + root.size(), id);
+        if (error == std::errc{} && end == root.data() + root.size()) {
+          internal[root.substr(0, colon)].insert(id);
+          continue;
+        }
+      }
+      cuts.emplace(root);
+    }
+    if (internal.empty()) {
+      return cuts;
+    }
+  }
+  const auto collect = [&](const Node& node) {
+    const auto pins = internal.find(node.get_name());
+    if (realized && pins == internal.end()) {
+      return;
+    }
+    for (auto pin : node.out_sorted_pins()) {
+      const auto role = realized ? 0 : gu::signal_roles_of(pin);
+      if (((role & attrs::signal_reset) && !(role & attrs::signal_clock))
+          || (pins != internal.end() && pins->second.contains(static_cast<uint64_t>(pin.get_port_id())))) {
+        cuts.insert(physical_label(pin));
+      }
+    }
+  };
+  collect(state.graph->get_input_node());
+  for (auto node : state.graph->body().nodes()) {
+    collect(node);
+  }
+  return cuts;
+}
+std::map<std::string, double> gcell_resize_widths(const physical::Floorplan& fp, const Options& options, const gcell::Hints& grid) {
+  std::map<std::string, double> widths;
+  if (grid.empty() || fp.rows.empty()) {
+    return widths;
+  }
+  const auto& tech = options.technology().lef;
+  const auto& site = tech.sites.at(fp.rows.front().site);
+  const auto [hx, hy] = placement_cell_halo(options, site, fp.dbu);
+  const auto rows = unoccupied_rows(tech, fp, 0, hx, hy);
+  std::map<std::pair<int64_t, int64_t>, int64_t> free_ends;
+  for (const auto& r : rows) {
+    for (const auto& [lo, hi] : r.free) {
+      free_ends[{r.y, r.x + lo * r.step}] = r.x + hi * r.step;
+    }
+  }
+  const auto row_h = std::llround(site.height * fp.dbu);
+  for (const auto& c : fp.components) {
+    const auto& at = c.place;
+    const auto& master = tech.macros.at(c.macro);
+    if (at.status != physical::Status::PLACED || physical::swaps_axes(at.orientation) || !master.klass.starts_with("CORE")
+        || std::llround(master.height * fp.dbu) != row_h) {
+      continue;
+    }
+    const auto end = at.x + std::llround(master.width * fp.dbu);
+    const int tile = grid.gcell_of((at.x + end) / 2, at.y + row_h / 2);
+    const auto left = grid.x0 + (tile % grid.cols) * grid.tile_w;
+    const auto bottom = grid.y0 + (tile / grid.cols) * grid.tile_h;
+    if (at.x < left || at.y < bottom || at.y + row_h > bottom + grid.tile_h) {
+      continue;
+    }
+    const auto gap = free_ends.find({at.y, end});
+    const int64_t right = gap == free_ends.end() ? end : gap->second;
+    widths.emplace(c.name.str(), std::min<int64_t>(right, left + grid.tile_w) - at.x);
+  }
+  return widths;
 }
 static Floorplan_resize resize_floorplan(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
                                          const std::function<void(Result&)>& refresh, const Floorplan_library& library,
-                                         const std::map<std::string, double>* width_limits = nullptr) {
+                                         const std::map<std::string, double>* width_limits = nullptr, size_t gr_limit = 0) {
+  const bool at_gr = gr_limit != 0;
   if (options.mutation_policy().no_sizing) {
     return {.timing = before};
   }
   const auto& tech = library.tech;
   const auto& cells = library.cells;
   const auto protected_names = protected_buffers(*state.graph, cells, library.special, true, options.control_ports);
-  const auto candidates = edits(*state.graph, cells, before, protected_names, state, options, tech, &library.drives);
+  const auto candidates = edits(*state.graph, cells, before, protected_names, state, options, tech, &library.drives, false, at_gr);
   const auto saved = state.floorplan;
   struct Change {
     Node node;
@@ -2739,6 +3398,7 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
   for (auto& c : state.floorplan.components) {
     components.emplace(c.name, &c);
   }
+  double footprint_delta = 0;
   const auto restore = [&] {
     for (auto it = changes.rbegin(); it != changes.rend(); ++it) {
       change_master(it->node, *it->to, *it->from);
@@ -2764,14 +3424,20 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
         continue;
       }
       const auto& p = *pin;
-      if (!p.load_ff || edit.gain_ps < -1e-6 || (std::abs(edit.gain_ps) <= 1e-6 && to.area <= from->area)) {
-        continue;
-      }
-      const bool stressed = (p.slack && *p.slack < 0) || (from->max_capacitance_ff && p.load_ff && *p.load_ff > *from->max_capacitance_ff)
-                            || (from->max_transition_ps && p.slew && *p.slew * before.time_unit_ps > *from->max_transition_ps)
-                            || (from->max_fanout && sinks(output(node, *from)).size() > *from->max_fanout);
-      if (!stressed) {
-        continue;
+      const double gain = edit.gain_ps;
+      const bool recover = at_gr && tech.macros.at(to.name).width < tech.macros.at(from->name).width && p.slack && before.wns && p.load_ff
+                           && *p.slack > std::max(0., *before.wns) && -gain < .5 * (*p.slack - std::max(0., *before.wns)) * before.time_unit_ps
+                           && drive_stress(to, p, before.time_unit_ps) <= 1;
+      if (!recover) {
+        if (!p.load_ff || gain < -1e-6 || (std::abs(gain) <= 1e-6 && (at_gr || to.area <= from->area))) {
+          continue;
+        }
+        const bool timing
+            = p.slack && (at_gr ? before.wns && (*p.slack - *before.wns) * before.time_unit_ps <= options.legroute_options.crit_window_ps : *p.slack < 0);
+        const bool stressed = drive_stress(*from, p, before.time_unit_ps) > 1 || (from->max_fanout && sinks(output(node, *from)).size() > *from->max_fanout);
+        if (!timing && !stressed) {
+          continue;
+        }
       }
       const auto found = components.find(edit.node);
       if (found == components.end()) {
@@ -2797,6 +3463,10 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
       component->place.width = std::llround(master.width * tech.dbu);
       component->place.height = std::llround(master.height * tech.dbu);
       selected.insert(edit.node);
+      footprint_delta += (master.width - tech.macros.at(from->name).width) * master.height;
+      if (at_gr && changes.size() >= gr_limit) {
+        break;
+      }
     }
     if (!growth_admissible(*state.graph, options)) {
       const auto proposed = static_cast<unsigned>(changes.size());
@@ -2806,9 +3476,13 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
       result.proposed = proposed;
       return result;
     }
+    if (at_gr && changes.empty()) {
+      return {.timing = before};
+    }
     refresh(state);
     const auto after = evaluate(state);
-    const bool keep = !changes.empty() && retain(before, after);
+    const bool meaningful_gain = before.wns && after.wns && (*after.wns - *before.wns) * before.time_unit_ps >= 1.;
+    const bool keep = !changes.empty() && retain(before, after) && (!at_gr || footprint_delta <= 0 || meaningful_gain);
     const auto proposed = static_cast<unsigned>(changes.size());
     if (!keep && !changes.empty()) {
       restore();
@@ -2817,6 +3491,19 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
     result.timing = keep ? after : before;
     result.proposed = proposed;
     result.accepted = keep ? proposed : 0;
+    if (at_gr) {
+      if (keep) {
+        result.accepted_footprint_delta_um2 = footprint_delta;
+        for (auto& change : changes) {
+          const auto previous_width = tech.macros.at(change.from->name).width;
+          const auto new_width = tech.macros.at(change.to->name).width;
+          result.larger_footprints += new_width > previous_width;
+          result.smaller_footprints += new_width < previous_width;
+          change.node.attr(attrs::place).set(components.at(std::string(change.node.get_name()))->place);
+        }
+      }
+      result.report = keep ? "accepted" : "rejected by timing or area";
+    }
     return result;
   } catch (...) {
     if (!changes.empty()) {
@@ -2828,6 +3515,51 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
 Floorplan_resize resize_floorplan(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
                                   const std::function<void(Result&)>& refresh, const std::map<std::string, double>* width_limits) {
   return resize_floorplan(state, options, before, evaluate, refresh, read_floorplan_library(options), width_limits);
+}
+Floorplan_resize resize_at_global_route(Result& placed, const Options& options, const Timing_feedback& before, const Evaluate& evaluate) {
+  if (!placed.buffer_plan || !placed.stable_global_route || before.ranking_only || !before.has_pins()) {
+    return {.timing = before};
+  }
+  const auto widths = gcell_resize_widths(placed.floorplan, options, *placed.buffer_plan);
+  auto trial = placed;
+  trial.fp_library = std::make_shared<hhds::GraphLibrary>();
+  trial.graph = copy_with_callees(*trial.fp_library, *placed.graph);
+  if (!trial.graph) {
+    throw std::runtime_error("could not clone the global-route sizing frame");
+  }
+  const auto refresh = [&](Result& state) {
+    state.parasitics = placed.parasitics;
+    refresh_changed_parasitics(state, placed.floorplan, options);
+  };
+  const auto library = read_floorplan_library(options);
+  auto sized = resize_floorplan(trial, options, before, evaluate, refresh, library, &widths, 32);
+  sized.batches = sized.proposed != 0;
+  if (!sized.accepted && sized.proposed > 4) {
+    const auto first = sized.proposed;
+    sized = resize_floorplan(trial, options, before, evaluate, refresh, library, &widths, 4);
+    sized.batches = 1 + (sized.proposed != 0);
+    sized.proposed += first;
+  }
+  if (!sized.accepted) {
+    return sized;
+  }
+  auto guide_options = options;
+  auto& routing = guide_options.legroute_options;
+  routing.buffer_drive = global_buffer_drive(options, *trial.graph);
+  routing.retained_guides = placed.buffer_plan;
+  routing.keep_edge_capacity = true;
+  routing.rescue_pops = options.legroute_rescue_pops;
+  // This plan replaces the gate's. With the clock already built it is the one realized, so it funds the starved
+  // trees as the gate's verdict did; with a late clock the plan on the clock-sited frame does.
+  routing.fund_deferred_tree = !options.clock_after_gr;
+  Legroute_plan_report report;
+  auto guides = global_route_hints(trial.floorplan, guide_options, &report, sized.timing);
+  if (report.unrouted || report.overflow_tracks || report.density_full_gcells || report.pin_full_gcells || report.hard_pin_full_gcells) {
+    return {.timing = before, .proposed = sized.proposed, .report = "rejected by global route", .batches = sized.batches};
+  }
+  trial.buffer_plan = std::make_shared<gcell::Hints>(std::move(guides));
+  placed = std::move(trial);
+  return sized;
 }
 Floorplan_resize repair_floorplan(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
                                   const std::function<void(Result&)>& refresh) {
@@ -2843,7 +3575,7 @@ Floorplan_resize repair_floorplan(Result& state, const Options& options, const T
   w.String("fp_placement_rc_gate_buffer_steiner_repair");
   w.Key("trials");
   w.StartArray();
-  const bool allow_buffers = !options.mutation_policy().no_buffer_edits;
+  const bool allow_buffers = options.buffer_repair_allowed();
   if (allow_buffers && result.timing.has_pins()) {
     w.StartObject();
     w.Key("kind");

@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -351,7 +352,8 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     return std::ranges::any_of(nets, [](const auto& net) { return (net.use == "POWER" || net.use == "GROUND") && !net.wires.empty(); });
   };
   out.pg_planned = power.planned && !power.obstacles.empty();
-  out.pg_missing = !has_pg(fp.special_nets) && power.power_nets.empty() && !out.pg_planned;  // generated nets are PG
+  out.pg_missing = !has_pg(fp.special_nets) && power.power_nets.empty() && !(power.generated_grid && has_pg(power.generated_grid->special_nets))
+                   && !out.pg_planned;  // generated nets are PG
   if (out.pg_missing) {
     std::fprintf(stderr,
                  "legroute plan: no power grid in the floorplan or the generated grid; routing capacities carry no "
@@ -430,6 +432,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
                  out.hard_pin_gcells, out.hard_pin_limit, out.hard_pin_excess);
   }
   // Per-gcell cell density and pin densities (pins per placeable site), with their spread over the occupied gcells.
+  lr::Buffer_resources buffer_resources;
   std::vector<double> gcell_use(g.size(), 0);  // the worst ratio to a limit, per tile
   {
     // the profile of the process, whichever policies it states (a profile may state a power-grid strategy alone)
@@ -440,6 +443,15 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     const double internal_limit = options.internal_pin_limit >= 0 ? options.internal_pin_limit : tech_profile ? tech_profile->gcell_internal_pins : 0.0;
     const double external_limit = options.external_pin_limit >= 0 ? options.external_pin_limit : tech_profile ? tech_profile->gcell_external_pins : 0.0;
     std::vector<double> sites(g.size(), 0), internal(g.size(), 0), external(g.size(), 0), overlap_sites(g.size(), 0);
+    if (!clock.buffers.empty()) {
+      const auto& proxy = tech.macros.at(options.virtual_clock_master);
+      const double footprint = std::ceil(proxy.width * g.dbu / g.site) * std::max(1., std::round(proxy.height * g.dbu / g.row_h));
+      for (size_t t = 0; t < g.size(); ++t) {
+        sites[t] += clock.buffers[t] * footprint;
+        overlap_sites[t] += clock.buffers[t] * footprint;
+        external[t] += 2 * clock.buffers[t];
+      }
+    }
     std::vector<unsigned> fixed_pins(g.logic_sites.size(), 0);
     std::vector<bool> fixed_logic(d.fp.components.size(), false);
     for (size_t c = 0; c < d.fp.components.size(); ++c) {
@@ -577,6 +589,27 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         at("density", density);
       }
     }
+    if (options.buffer_drive.fanout) {
+      buffer_resources.free_sites.resize(g.size());
+      buffer_resources.free_pins.resize(g.size());
+      for (size_t t = 0; t < g.size(); ++t) {
+        const auto room = g.placeable_sites[t];
+        const auto all = g.logic_sites.empty() ? room : g.logic_sites[t];
+        const auto pin_sites = fixed_pins.empty() ? all : std::min<int64_t>(all, room + fixed_pins[t]);
+        buffer_resources.free_sites[t] = room - overlap_sites[t];
+        buffer_resources.free_pins[t] = pin_sites - internal[t] - external[t];
+      }
+    }
+    if (options.buffer_drive.enforce_local_capacity) {
+      buffer_resources.window_sites.assign(g.size(), 0.);
+      for (size_t t = 0; t < g.size(); ++t) {
+        for (int r = std::max(0, g.row(t) - 2); r <= std::min(g.rows - 1, g.row(t) + 2); ++r) {
+          for (int c = std::max(0, g.col(t) - 2); c <= std::min(g.cols - 1, g.col(t) + 2); ++c) {
+            buffer_resources.window_sites[t] += buffer_resources.free_sites[g.tile(c, r)];
+          }
+        }
+      }
+    }
     if (options.spread_full_pins && out.pin_full_gcells && !out.density_full_gcells && !out.hard_pin_full_gcells) {
       std::vector<double> available(g.size());
       for (size_t t = 0; t < g.size(); ++t) {
@@ -662,6 +695,15 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
                  static_cast<long long>(charged_h), static_cast<long long>(charged_v), all_h > 0 ? 100.0 * double(charged_h) / double(all_h) : 0.0,
                  all_v > 0 ? 100.0 * double(charged_v) / double(all_v) : 0.0, per_low, per_next, low.name.c_str(), next.name.c_str());
   }
+  if (const auto& hist = options.history; hist && hist->grid == std::array<int64_t, 6>{g.x0, g.y0, g.tile_w, g.tile_h, g.cols, g.rows}) {
+    for (auto [tile, loss] : hist->cuts) {
+      if (tile < 0 || size_t(tile) >= g.size()) {
+        continue;
+      }
+      cap_h[tile] = std::max(0, cap_h[tile] - loss);
+      cap_v[tile] = std::max(0, cap_v[tile] - loss);
+    }
+  }
   for (const auto& [gcell, tracks] : options.gcell_cuts) {  // the detailed router's failures: fewer nets through here
     if (gcell >= 0 && size_t(gcell) < g.size()) {
       cap_h[size_t(gcell)] = std::max(0, cap_h[size_t(gcell)] - tracks);
@@ -682,6 +724,12 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
                  left_v > 0 ? 100.0 * double(charged_v) / double(left_v) : 0.0);
   }
   std::vector<lr::Global_net> nets;
+  const auto* retained = options.retained_guides.get();
+  if (retained
+      && std::tie(retained->x0, retained->y0, retained->tile_w, retained->tile_h, retained->cols, retained->rows)
+             != std::tie(g.x0, g.y0, g.tile_w, g.tile_h, g.cols, g.rows)) {
+    throw std::invalid_argument("retained global routes use a different physical grid");
+  }
   for (size_t n = 0; n < d.nets.size(); ++n) {
     const auto& net = d.nets[n];
     if (!net.routed || net.clock) {
@@ -690,6 +738,9 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     lr::Global_net request;
     request.net = int(n);
     request.crit = net.crit;
+    if (net.timed_sinks && net.crit == 0 && net.slack > 0 && std::isfinite(net.slack)) {
+      request.repeater_delay_budget_ps = std::min(0.05 * net.slack, 0.01 * timing.clock_period * timing.time_unit_ps);
+    }
     std::set<int> seen;
     const auto add = [&](const lr::Pin& pin) {
       const auto access = lr::physical_pin_access(d, g, pin);
@@ -707,10 +758,330 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         add(net.pins[i]);
       }
     }
+    if (retained) {
+      const auto old = retained->nets.find(fp.nets[net.frame].name.str());
+      if (old != retained->nets.end() && old->second.kind != gcell::Hints::unresolved && old->second.access_tiles == request.pin_tile) {
+        request.retained = &old->second;
+      }
+    }
+    if (options.buffer_guides) {
+      const auto projected = options.buffer_guides->find(fp.nets[net.frame].name.str());
+      if (projected != options.buffer_guides->end() && projected->second.access_tiles == request.pin_tile) {
+        request.retained = &projected->second;
+      }
+    }
     nets.push_back(std::move(request));
   }
   const auto routes = lr::global_route(g, cap_h, cap_v, options.capacity_share, nets, options.global_margin, options.global_rounds, net_pops,
                                        options.global_astar_weight, options.global_pattern, options.global_rip_window, options.rescue_pops);
+  if (options.buffer_drive.fanout) {
+    const auto& drive = options.buffer_drive;
+    const auto& macro = tech.macros.at(drive.master);
+    const double base_area = macro.width * macro.height;
+    double remaining_area = drive.area_budget;
+    const auto smallest = std::ranges::find(drive.strengths, drive.master, &Legroute_options::Buffer_drive::Strength::master);
+    buffer_resources.edge_limit.resize(2 * g.size());
+    buffer_resources.edge_use.resize(2 * g.size());
+    for (int t = 0; size_t(t) < g.size(); ++t) {
+      if (g.col(t) + 1 < g.cols) {
+        buffer_resources.edge_limit[2 * t] = int(std::floor(options.capacity_share * std::min(cap_h[t], cap_h[t + 1])));
+      }
+      if (g.row(t) + 1 < g.rows) {
+        buffer_resources.edge_limit[2 * t + 1] = int(std::floor(options.capacity_share * std::min(cap_v[t], cap_v[t + g.cols])));
+      }
+    }
+    for (const auto& route : routes.trees) {
+      for (auto [a, b] : route.edges) {
+        ++buffer_resources.edge_use[2 * std::min(a, b) + int(g.row(a) != g.row(b))];
+      }
+    }
+    auto guides = std::make_shared<std::map<std::string, gcell::Hints::Net>>();
+    size_t alternatives = 0, regrouped = 0, nonlocal = 0, recovered_forks = 0, direct_nets = 0, direct_sinks = 0;
+    double direct_gain_ps = 0;
+    int farthest = 0;
+    std::string split_example;
+    double max_added_ps = 0;
+    std::optional<physical::Floorplan> staged;
+    gcell::Buffer_assignments plans;
+    std::set<Name> used_cells, used_nets;
+    std::vector<size_t> original_net, priority(nets.size());
+    std::iota(priority.begin(), priority.end(), 0);
+    std::stable_sort(priority.begin(), priority.end(), [&](size_t a, size_t b) { return nets[a].crit > nets[b].crit; });
+    if (drive.largest_first_over) {
+      const auto load = [&](size_t i) {
+        const size_t pins = d.nets[size_t(nets[i].net)].pins.size();
+        return pins > drive.largest_first_over + 1 ? pins : size_t(0);
+      };
+      std::stable_sort(priority.begin(), priority.end(), [&](size_t a, size_t b) { return load(a) > load(b); });
+    }
+    size_t remaining = drive.max_cells;
+    enum class Refusal { growth, control, no_fit };
+    constexpr std::array reasons{"growth budget", "control cone", "no admissible buffered tree"};
+    struct Deferred {
+      size_t sinks = 0, net = 0, cells = 0;
+      double area = 0.;
+    };
+    std::array<Deferred, reasons.size()> unbuffered{};
+    std::vector<std::pair<size_t, size_t>> starved;  // sinks, original net
+    struct Unrepeated {
+      size_t tiles = 0, net = 0, sinks = 0;
+      Refusal why = Refusal::no_fit;
+    } unrepeated;  // the longest net past the repeater reach that keeps its bare wire
+    for (size_t i : priority) {
+      const auto& net = d.nets[size_t(nets[i].net)];
+      const auto& tree = routes.trees[i];
+      if (!tree.routed || net.reset || net.clock || net.propagated_clock || net.driver < 0 || net.pins.size() < 2) {
+        continue;
+      }
+      const size_t sinks_count = net.pins.size() - 1;
+      const auto refused = [&](Refusal why) {
+        if (why != Refusal::control) {
+          out.buffer_demand.worst_root = std::max(out.buffer_demand.worst_root, sinks_count);
+        }
+        if (tree.edges.size() > unrepeated.tiles && tree.edges.size() * double(std::max(g.tile_w, g.tile_h)) > drive.reach_dbu) {
+          unrepeated = {tree.edges.size(), size_t(net.frame), sinks_count, why};
+        }
+        if (sinks_count <= drive.fanout) {
+          return;
+        }
+        if (why != Refusal::control) {
+          starved.emplace_back(sinks_count, size_t(net.frame));
+        }
+        auto& largest = unbuffered[size_t(why)];
+        if (sinks_count > largest.sinks) {
+          largest = {sinks_count, size_t(net.frame), remaining, remaining_area};
+          if (why == Refusal::growth) {
+            out.buffer_demand.largest_deferred = sinks_count;
+            out.buffer_demand.deferred_net = net.frame;
+          }
+        }
+      };
+      const auto& driver_pin = net.pins[net.driver];
+      if (drive.control_drivers
+          && (driver_pin.comp < 0 ? drive.control_drivers->contains("@port:" + fp.terminals.at(driver_pin.term).name)
+                                  : drive.control_drivers->contains(fp.components.at(driver_pin.comp).name.str()))) {
+        refused(Refusal::control);
+        continue;
+      }
+      if (!remaining || remaining_area + 1e-9 < base_area) {
+        refused(Refusal::growth);
+        continue;
+      }
+      const bool driven_input = driver_pin.comp < 0 && timing.port_drives && timing.port_drives->contains(fp.terminals.at(driver_pin.term).name);
+      const bool short_net = net.pins.size() <= drive.fanout + 1 && tree.edges.size() * double(std::max(g.tile_w, g.tile_h)) <= drive.reach_dbu;
+      if (short_net && !driven_input && (driver_pin.comp < 0 || !drive.pins || net.crit <= 0)) {
+        refused(Refusal::no_fit);
+        continue;
+      }
+      const double default_ff = smallest == drive.strengths.end() ? 0 : smallest->input_ff;
+      double source_ohm = 0;
+      if (drive.pins && (driver_pin.comp >= 0 || driven_input)) {
+        const auto key = driver_pin.comp >= 0 ? std::pair{Name(fp.components.at(driver_pin.comp).macro), Name(driver_pin.name)}
+                                              : timing.port_drives->at(fp.terminals.at(driver_pin.term).name);
+        const auto it = drive.pins->output_ohm.find(key);
+        if (it != drive.pins->output_ohm.end()) {
+          source_ohm = it->second;
+        }
+      }
+      if (short_net && std::ranges::none_of(drive.strengths, [&](const auto& s) { return s.resistance_ohm < source_ohm && s.fanout >= net.pins.size() - 1; })) {
+        refused(Refusal::no_fit);
+        continue;
+      }
+      std::vector<double> sink_ff, sink_slack;
+      for (size_t j = 0; j < net.pins.size(); ++j) {
+        if (int(j) == net.driver) {
+          continue;
+        }
+        const auto& pin = net.pins[j];
+        const auto rank
+            = pin.comp < 0 ? timing.find_rank(fp.terminals.at(pin.term).name) : timing.find_rank(Pin_label(fp.components.at(pin.comp).name, Name(pin.name)));
+        double cap = rank ? rank->capacitance_ff : 0.;
+        if (drive.critical_sinks) {
+          sink_slack.push_back(rank ? rank->slack * timing.time_unit_ps : std::numeric_limits<double>::infinity());
+        }
+        if (cap <= 0 && pin.comp >= 0 && drive.pins) {
+          const auto it = drive.pins->input_ff.find({fp.components.at(pin.comp).macro, Name(pin.name)});
+          if (it != drive.pins->input_ff.end()) {
+            cap = it->second;
+          }
+        }
+        sink_ff.push_back(cap > 0 || (pin.comp < 0 && rank) ? cap : default_ff);
+      }
+      if (short_net) {
+        // Even below the reach and fanout limits a weak logic output can lose a full
+        // gate delay to its load. Price the actual pin capacitances and shared wire
+        // first so ordinary local nets need no candidate trees.
+        double length = 0;
+        for (auto [a, b] : tree.edges) {
+          length += g.row(a) == g.row(b) ? g.tile_w : g.tile_h;
+        }
+        for (size_t j = 1; j < nets[i].pin_tile.size(); ++j) {
+          const int t = nets[i].pin_tile[j];
+          const auto [x, y] = nets[i].pin_xy[j];
+          length += std::abs(x - g.cx(g.col(t))) + std::abs(y - g.cy(g.row(t)));
+        }
+        const double load = std::accumulate(sink_ff.begin(), sink_ff.end(), 0.) + drive.wire_cap_ff_dbu * length;
+        if (std::ranges::none_of(drive.strengths, [&](const auto& s) {
+              return s.area <= remaining_area + 1e-9 && s.isolates(source_ohm, load, sink_ff.size(), driven_input ? 0. : s.intrinsic_ps);
+            })) {
+          refused(Refusal::no_fit);
+          continue;
+        }
+      }
+      auto selected = lr::choose_buffer_tree(g, nets[i], tree, drive, sink_ff, source_ohm, base_area, remaining, remaining_area,
+                                             timing.clock_period * timing.time_unit_ps, buffer_resources, sink_slack);
+      if (!selected) {
+        // Each stage can take at most fanout - 1 direct loads off the source.
+        const size_t minimum = sinks_count > drive.fanout ? (sinks_count - 2) / (drive.fanout - 1) : 0;
+        refused(minimum > remaining || minimum * base_area > remaining_area + 1e-9 ? Refusal::growth : Refusal::no_fit);
+        continue;
+      }
+      out.buffer_demand.worst_root = std::max(out.buffer_demand.worst_root, selected->topology.root.size());
+      remaining -= selected->masters.size();
+      remaining_area -= selected->area;
+      alternatives += selected->alternate;
+      recovered_forks += selected->recovered_forks;
+      regrouped += selected->regrouped;
+      direct_nets += selected->direct_sinks > 0;
+      direct_sinks += selected->direct_sinks;
+      direct_gain_ps = std::max(direct_gain_ps, selected->direct_gain_ps);
+      nonlocal += selected->farthest_split_tiles > 1;
+      max_added_ps = std::max(max_added_ps, selected->max_added_ps);
+      if (selected->farthest_split_tiles > farthest) {
+        farthest = selected->farthest_split_tiles;
+        split_example = std::format("{} sink {} driver tile {} -> {}", fp.nets[net.frame].name, selected->moved_sink, selected->old_parent_tile,
+                                    selected->new_parent_tile);
+      }
+      if (!staged) {
+        staged = fp;
+        for (const auto& c : fp.components) {
+          used_cells.insert(c.name);
+        }
+        for (const auto& n : fp.nets) {
+          used_nets.insert(n.name);
+        }
+      }
+      const auto connection = [&](const lr::Pin& pin) -> physical::Connection {
+        if (pin.comp < 0) {
+          return {"PIN", fp.terminals.at(pin.term).name};
+        }
+        return {fp.components.at(pin.comp).name, Name(pin.name)};
+      };
+      const auto source = connection(net.pins[net.driver]);
+      const std::string driver = physical::connection_label(source);
+      auto& assignment = plans[driver];
+      assignment.master = drive.master;
+      assignment.topology = std::move(selected->topology);
+      assignment.masters = std::move(selected->masters);
+      std::vector<physical::Connection> sinks;
+      for (size_t j = 0; j < net.pins.size(); ++j) {
+        if (int(j) != net.driver) {
+          sinks.push_back(connection(net.pins[j]));
+          assignment.sinks.push_back(physical::connection_label(sinks.back()));
+        }
+      }
+      std::vector<Name> children;
+      for (const auto& branch : assignment.topology.branches) {
+        const auto& stage_master = assignment.masters.at(children.size());
+        const auto& stage_macro = tech.macros.at(stage_master);
+        const int64_t w = std::llround(stage_macro.width * g.dbu), h = std::llround(stage_macro.height * g.dbu);
+        std::string name = std::format("__gr_buffer_{}_{}", net.frame, children.size());
+        while (!used_cells.emplace(name).second) {
+          name += "_";
+        }
+        children.emplace_back(name);
+        assignment.instances.push_back(name);
+        Ann_place pose(g.cx(g.col(branch.tile)) - w / 2, g.cy(g.row(branch.tile)) - h / 2, w, h);
+        pose.status = Ann_place::Status::PLACED;
+        staged->components.push_back({name, stage_master, pose});
+      }
+      const auto connect = [&](physical::Net& segment, const physical::Connection& head, const std::vector<int>& loads, size_t stage) {
+        if (selected->alternate) {
+          auto& hint = (*guides)[segment.name.str()];
+          hint.access_tiles.push_back(stage == children.size() ? nets[i].pin_tile.front() : assignment.topology.branches[stage].tile);
+          for (int id : loads) {
+            hint.access_tiles.push_back(id < 0 ? assignment.topology.branches[-1 - id].tile : nets[i].pin_tile[id + 1]);
+          }
+          for (int e : selected->stage_edges[stage]) {
+            hint.edges.push_back(e / 2);
+            hint.edges.push_back(e / 2 + (e % 2 ? g.cols : 1));
+          }
+          hint.kind = hint.edges.empty() ? gcell::Hints::single : gcell::Hints::routed;
+        }
+        segment.connections = {head};
+        for (int id : loads) {
+          if (id < 0) {
+            segment.connections.push_back({children.at(-1 - id), drive.input});
+          } else {
+            segment.connections.push_back(sinks.at(id));
+          }
+        }
+      };
+      connect(staged->nets.at(net.frame), source, assignment.topology.root, children.size());
+      for (size_t j = 0; j < children.size(); ++j) {
+        physical::Net segment;
+        std::string name = children[j] + "_net";
+        while (!used_nets.emplace(name).second) {
+          name += "_";
+        }
+        segment.name = name;
+        segment.use = "SIGNAL";
+        connect(segment, {children[j], drive.output}, assignment.topology.branches[j].loads, j);
+        staged->nets.push_back(std::move(segment));
+        original_net.push_back(net.frame);
+      }
+    }
+    for (size_t i = 0; i < unbuffered.size(); ++i) {
+      const auto& missed = unbuffered[i];
+      if (missed.sinks) {
+        std::fprintf(stderr, "legroute plan: largest unbuffered net for %s: %s (%zu sinks, %zu cells and %.3f um2 left)\n", reasons[i],
+                     fp.nets[missed.net].name.str().c_str(), missed.sinks, missed.cells, missed.area);
+      }
+    }
+    if (unrepeated.tiles) {
+      std::fprintf(stderr, "legroute plan: longest net left without repeaters for %s: %s (%zu gcells, %zu sinks; reach %.1f gcells)\n",
+                   reasons[size_t(unrepeated.why)], fp.nets[unrepeated.net].name.str().c_str(), unrepeated.tiles, unrepeated.sinks,
+                   drive.reach_dbu / double(std::max(g.tile_w, g.tile_h)));
+    }
+    std::ranges::sort(starved, [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+    for (const auto& [sinks, net] : starved) {
+      out.buffer_demand.starved_nets.push_back(net);
+    }
+    if (staged) {
+      // Measure the split trees with the normal net, site, pin-access and track accounting. The original
+      // DEF and its graph stay untouched until the accepted verdict hands these particular branches back.
+      auto measure = options;
+      std::fprintf(
+          stderr,
+          "legroute plan: selected alternate Steiner trees for %zu of %zu buffered nets; %zu changed sink grouping, %zu moved a driving stage beyond one gcell; largest shift %d gcells (%s), maximum modeled sink increase %.3f ps\n",
+          alternatives, plans.size(), regrouped, nonlocal, farthest, split_example.c_str(), max_added_ps);
+      if (direct_nets) {
+        std::fprintf(stderr, "legroute plan: kept %zu critical sinks of %zu nets off the fanout stages; largest modeled slack gain %.3f ps\n", direct_sinks,
+                     direct_nets, direct_gain_ps);
+      }
+      if (recovered_forks) {
+        std::fprintf(stderr, "legroute plan: retained buffering on %zu high-fanout nets by regrouping sinks at available forks\n", recovered_forks);
+      }
+      measure.buffer_drive = {};
+      measure.buffer_guides = std::move(guides);
+      measure.retained_tile_width = g.tile_w;
+      auto report = legroute_plan(tech, *staged, timing, measure, power, profile, net_pops, congestion, tree_report, hints, cut);
+      if (hints) {
+        hints->buffers = std::move(plans);
+      }
+      for (auto& fail : report.failures) {
+        if (fail.net_index >= fp.nets.size()) {
+          fail.net_index = original_net.at(fail.net_index - fp.nets.size());
+        }
+      }
+      report.buffer_demand = out.buffer_demand;
+      report.unbuffered_local_residual = out.local_residual();
+      report.component_pressure.resize(fp.components.size());
+      report.component_hot_distance.resize(fp.components.size());
+      std::erase_if(report.repairs, [&](const auto& move) { return move.component >= fp.components.size(); });
+      return report;
+    }
+  }
   if (tree_report) {
     // Each physical terminal has its own row even when several terminals share a tile.
     // Tile pairs are the coarse tree before any detailed routing or track assignment.
@@ -838,6 +1209,18 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     hints->tile_h = g.tile_h;
     hints->cols = g.cols;
     hints->rows = g.rows;
+    if (options.keep_edge_capacity) {
+      hints->site_capacity.assign(g.placeable_sites.begin(), g.placeable_sites.end());
+      hints->edge_capacity.resize(2 * g.size());
+      for (size_t t = 0; t < g.size(); ++t) {
+        if (g.col(t) + 1 < g.cols) {
+          hints->edge_capacity[2 * t] = int(std::floor(options.capacity_share * std::min(cap_h[t], cap_h[t + 1])));
+        }
+        if (g.row(t) + 1 < g.rows) {
+          hints->edge_capacity[2 * t + 1] = int(std::floor(options.capacity_share * std::min(cap_v[t], cap_v[t + g.cols])));
+        }
+      }
+    }
     const auto cg = lr::route_congestion(d, g, routes, nets, cap_h, cap_v);  // x-major
     hints->util_h.assign(g.size(), 0);
     hints->util_v.assign(g.size(), 0);
@@ -853,6 +1236,9 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       const auto& tree = routes.trees[n];
       gcell::Hints::Net hint;
       hint.pins = uint32_t(net.pins.size());
+      if (options.keep_edge_capacity) {
+        hint.access_tiles = nets[n].pin_tile;
+      }
       hint.gcells = nets[n].endpoints;
       for (const auto& [a, b] : tree.edges) {
         hint.gcells.push_back(a);
@@ -1084,5 +1470,80 @@ void write_legroute_plan_failures(const Legroute_plan_report& report, const std:
   if (!out) {
     throw std::runtime_error("cannot write legroute planning failure report: " + path);
   }
+}
+bool legroute_plan_has_clock(const gcell::Buffer_assignments& plans, const timing::Feedback& timing) {
+  const auto clock = [&](const std::string& pin) {
+    const auto rank = timing.find_rank(pin);
+    return rank && rank->clock;
+  };
+  return std::ranges::any_of(plans, [&](const auto& entry) { return clock(entry.first) || std::ranges::any_of(entry.second.sinks, clock); });
+}
+
+Legroute_plan_report legroute_buffer_verdict(const physical::Technology& tech, physical::Floorplan& frame, const timing::Feedback& timing,
+                                             const Legroute_options& options, const Legroute_power& power, const physical::Tech_profile* profile,
+                                             size_t net_pops, gcell::Hints* hints) {
+  auto report = legroute_plan(tech, frame, timing, options, power, profile, net_pops, nullptr, nullptr, hints);
+  if (!options.keep_edge_capacity || !options.buffer_drive.fanout) {
+    return report;
+  }
+  const auto score = [](const Legroute_plan_report& r) {
+    return std::tuple{r.unrouted, r.overflow_tracks, r.hard_pin_full_gcells + r.pin_full_gcells + r.density_full_gcells};
+  };
+  auto selected_options = options;
+  const auto trial = [&](Legroute_options candidate, bool require_lower_fanout) {
+    gcell::Hints adjusted;
+    auto next = legroute_plan(tech, frame, timing, candidate, power, profile, net_pops, nullptr, nullptr, hints ? &adjusted : nullptr);
+    const bool better
+        = require_lower_fanout ? score(next) <= score(report) && next.buffer_demand.worst_root < report.buffer_demand.worst_root : score(next) < score(report);
+    if (!better && require_lower_fanout) {
+      std::fprintf(stderr,
+                   "legroute buffer verdict: trees over %zu sinks largest first refused: maximum data root fanout %zu -> %zu, %zu -> %zu nets not "
+                   "connected, %zu -> %zu overflow tracks, %zu -> %zu gcells over a pin or density capacity\n",
+                   candidate.buffer_drive.largest_first_over, report.buffer_demand.worst_root, next.buffer_demand.worst_root, report.unrouted, next.unrouted,
+                   report.overflow_tracks, next.overflow_tracks, std::get<2>(score(report)), std::get<2>(score(next)));
+    }
+    if (better) {
+      if (require_lower_fanout) {
+        std::fprintf(stderr, "legroute buffer verdict: reserving growth for a deferred tree lowered maximum data root fanout from %zu to %zu\n",
+                     report.buffer_demand.worst_root, next.buffer_demand.worst_root);
+      }
+      report = std::move(next);
+      selected_options = std::move(candidate);
+      if (hints) {
+        *hints = std::move(adjusted);
+      }
+    }
+    return better;
+  };
+  if (report.pin_full_gcells || report.density_full_gcells || report.hard_pin_full_gcells) {
+    std::fprintf(stderr, "legroute buffer verdict: %zu pin, %zu hard-pin and %zu density shortages; fitting branch sites and pins to local capacity\n",
+                 report.pin_full_gcells, report.hard_pin_full_gcells, report.density_full_gcells);
+    auto local = selected_options;
+    local.buffer_drive.enforce_local_capacity = true;
+    trial(std::move(local), false);
+  }
+  // A large net can exhaust routing tracks if ordinary timing edits spend its entire area allowance. Reuse the budget
+  // once and remeasure both the route and the remaining worst load. The trees are served largest first, not most
+  // critical first: the delay of a net left to its driver grows with its sinks faster than the cells its tree takes,
+  // and the slack that ranks the nets is the slack with the tree (gt2n NVDLA partition_a, 2026-12-08: the cell
+  // allowance ran out with 19 nets of 257 to 1093 sinks unserved, 13 ns on a 515-sink net; funding the largest only
+  // moved the shortage to the next one, and funding those beyond two fanout levels left four of exactly 256 sinks).
+  // The plan with every tree in that order can put more stages in a full gcell than the fit clears (the same design
+  // with the early clock): then only the nets beyond two fanout levels go first.
+  if (options.fund_deferred_tree && options.buffer_drive.alternate_trees && !report.buffer_demand.starved_nets.empty()
+      && score(report) == std::tuple{size_t(0), size_t(0), size_t(0)}) {
+    const size_t fanout = options.buffer_drive.fanout;
+    for (const size_t over : {fanout, fanout * fanout}) {
+      if (report.buffer_demand.worst_root <= over) {
+        break;
+      }
+      auto ranked = selected_options;
+      ranked.buffer_drive.largest_first_over = over;
+      if (trial(std::move(ranked), true)) {
+        break;
+      }
+    }
+  }
+  return report;
 }
 }  // namespace livehd::placement

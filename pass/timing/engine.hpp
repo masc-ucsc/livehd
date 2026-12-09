@@ -132,8 +132,12 @@ struct Wire_model {
   struct Virtual_tree {
     uint32_t buffer_type = no_index;  // a Cell_types index; no_index: an ordinary net
     uint32_t fanout = 16;
+    bool allow_repeaters = false;
   };
   std::vector<Virtual_tree> net_virtual;  // [net]; empty: no virtual nets
+  // Cell_types indices of the other buffer strengths the realization may use on an `allow_repeaters` net. With them
+  // each such tree is timed with its fastest strength, and behind a root stage when that shields a weak source.
+  std::vector<uint32_t> virtual_strengths;
 };
 
 struct Critical_target_policy {
@@ -197,6 +201,8 @@ struct Path_point {
   unsigned transition = 0;
   float arrival_ps = 0;
 };
+
+class Ramp_curve;  // engine.cpp: a precomputed ramp_through_pole
 
 class Engine {
 public:
@@ -371,6 +377,8 @@ public:
   // The pins over a limit (after evaluate), in pin order.
   [[nodiscard]] const std::vector<Electrical_pin>& electrical_pins() const { return electrical_pins_; }
   // Total load of a net in a corner, fF (pin capacitances plus wire).
+  // The SDC load of an output terminal, in the same units as a Liberty input pin.
+  [[nodiscard]] float output_load_ff(uint32_t cell) const { return port_load_.at(cell); }
   [[nodiscard]] float net_load_ff(uint32_t net, size_t corner) const { return net_load(net, corner, false); }
   // The endpoint pins, in pin order.
   [[nodiscard]] std::vector<uint32_t> endpoint_pins() const;
@@ -466,6 +474,7 @@ private:
   [[nodiscard]] bool virtual_net(uint32_t net) const { return net < virt_levels_.size() && virt_levels_[net] != 0; }
   // Delay and slew from the root's output to a sink through the planned stages; `slew` is the root's output slew.
   [[nodiscard]] std::pair<float, float> virtual_sink(uint32_t net, uint32_t sink, size_t corner, unsigned t, float slew) const;
+  [[nodiscard]] float virtual_delay(uint32_t net, uint32_t sink, size_t slot, unsigned t, float slew) const;
 
   Netlist& netlist_;
   const Cell_types& types_;
@@ -501,8 +510,11 @@ private:
   static constexpr size_t max_virtual_levels = 6;
   std::vector<uint8_t> virt_levels_;
   std::vector<uint32_t> virt_buffer_;   // [net] the buffer type
+  std::vector<uint8_t> virt_isolated_;  // [net] 1: the first level sits at the root and takes no wire
+  std::vector<float> virt_delay_;       // [index(pin, slot, t)] the tree delay a sink's arrival used; NaN: none
   std::vector<float> virt_stage_load_;  // [(net * corners + corner) * (max_virtual_levels + 1) + stage]
   std::vector<float> direct_load_;      // [net * corners + corner] the direct net's load (pins and wire)
+  std::vector<const Ramp_curve*> virt_ramp_;  // [corner] the wire of an estimated stage
   std::vector<Electrical_pin> electrical_pins_;
   std::vector<uint32_t> port_input_;  // per cell: the index of its input constraint, no_index without one
   // Delay of every timed arc of every cell: [cell block][arc][slot][combo].
@@ -538,6 +550,7 @@ private:
     wire_slew,
     endpoint_required,
     endpoint_slack,
+    virtual_delay,
     cell_type,
     netlist_edit,
     grow_cells,
@@ -572,6 +585,7 @@ private:
   template <class T>
   void store(std::vector<T>& v, size_t i, T value);
   void store_predecessor(size_t i, Predecessor value);
+  void store_virtual_delay(size_t i, float value);
   Report report_;
 };
 

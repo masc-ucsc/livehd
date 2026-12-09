@@ -17,6 +17,7 @@
 #include "core/hash_util.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
+#include "rapidjson/document.h"
 
 namespace livehd::pcrs {
 namespace {
@@ -60,7 +61,7 @@ struct Lib {
     return std::ranges::all_of(pins, [&](const std::string* pin) { return macro->second.pins.contains(*pin); });
   }
 
-  Lib(const physical::Technology& t, const liberty::Cell_library& cells) : tech(t) {
+  Lib(const physical::Technology& t, const liberty::Cell_library& cells, const Stage_ties* ties) : tech(t) {
     const auto smaller
         = [](const liberty::Comb_cell* a, const liberty::Comb_cell* b) { return !b || a->area < b->area || (a->area == b->area && a->name < b->name); };
     for (const auto& cell : cells.combinational) {
@@ -83,23 +84,31 @@ struct Lib {
         inverter = smaller(&cell, inverter) ? &cell : inverter;
       }
     }
-    for (const auto& cell : cells.dffs) {
+    const auto consider_stage = [&](const liberty::Dff_cell& cell) {
       if (cell.latch || !placeable(cell.name, {&cell.d_pin, &cell.clk_pin, &cell.q_pin})) {
-        continue;
+        return;
       }
       flops[cell.name] = &cell;
-      const auto better = [](const liberty::Dff_cell* a, const liberty::Dff_cell* b) {
-        if (!b) {
-          return true;
-        }
-        // The register-mapping rank: area, output count, non-inverted Q first, name.
-        return std::tuple(a->area, a->n_out, a->q_inverted, a->name) < std::tuple(b->area, b->n_out, b->q_inverted, b->name);
-      };
-      flop = better(&cell, flop) ? &cell : flop;
+      const auto rank = [](const auto& c) { return std::tie(c.area, c.n_out, c.q_inverted, c.name); };
+      if (!flop || rank(cell) < rank(*flop)) {
+        flop = &cell;
+      }
+    };
+    for (const auto& cell : cells.dffs) {
+      consider_stage(cell);
     }
+    const bool need_async_stage = !flop && ties;
     for (const auto& cell : cells.async_dffs) {
-      if (!cell.latch) {
-        async_flops[cell.name] = &cell;
+      if (cell.latch) {
+        continue;
+      }
+      async_flops[cell.name] = &cell;
+      const auto can_disable = [&](bool value) {
+        const auto& pin = cell.reset_pin(value);
+        return pin.empty() || (need_async_stage && (*ties)[cell.reset_low(value)].io && placeable(cell.name, {&pin}));
+      };
+      if (need_async_stage && can_disable(false) && can_disable(true)) {
+        consider_stage(cell);
       }
     }
     for (const auto& icg : cells.icgs) {
@@ -688,6 +697,9 @@ private:
     cell.set_name(name);
     minted_names_.emplace_back(name);
     minted_owner_.emplace(name, load_name);
+    if (options_.minted_owners) {
+      options_.minted_owners->emplace(name, load_name);
+    }
     cell.attr(attrs::color).set(gu::node_color_of(owner));
     gu::Color_group::copy(owner, cell);
     gu::Placement_block::copy(owner, cell);
@@ -980,7 +992,8 @@ private:
     for (unsigned k = 0; k < depth; ++k) {
       std::vector<Pin> dpins, qpins;
       for (size_t j = 0; j < counts[k]; ++j) {
-        auto cell = mint(flop_io(sized_flop(loads[k][j])), owners[k][j], "f", k + 1, ids[k][j]);
+        const auto& stage = sized_flop(loads[k][j]);
+        auto cell = mint(flop_io(stage), owners[k][j], "f", k + 1, ids[k][j]);
         sit(cell, boxes[k][j]);
         const auto flop_name = minted_names_.back();
         minted_pins_.push_back(flop_name + ":" + lib_.flop->d_pin);
@@ -993,6 +1006,23 @@ private:
         cell.create_sink_pin(lib_.flop->clk_pin).connect_driver(clock);
         dpins.push_back(cell.create_sink_pin(lib_.flop->d_pin));
         qpins.push_back(q);
+        if (stage.is_async()) {
+          std::array<Pin, 2> local_ties;
+          for (const bool value : {false, true}) {
+            if (stage.reset_pin(value).empty()) {
+              continue;
+            }
+            const bool inactive = stage.reset_low(value);
+            auto& driver = local_ties[inactive];
+            if (driver.is_invalid()) {
+              const auto& tie = options_.stage_ties->at(inactive);
+              auto source = mint(tie.io, cell, inactive ? "hi" : "lo", k + 1, ids[k][j]);
+              driver = source.create_driver_pin(tie.output);
+              gu::set_bits(driver, 1);
+            }
+            cell.create_sink_pin(stage.reset_pin(value)).connect_driver(driver);
+          }
+        }
       }
       if (k == 0) {
         fanout(head, dpins, owners[0], domain);
@@ -1187,7 +1217,7 @@ Stats build_reset(hhds::Graph& graph, const physical::Technology& tech, const li
   if (options.fanout < 2) {
     return stats;
   }
-  const Lib lib{tech, cells};
+  const Lib lib{tech, cells, options.stage_ties};
   if (!lib.buffer || !lib.inverter || !lib.flop) {
     return stats;  // no placeable buffer, inverter or flop: nothing this pass could mint
   }
@@ -1343,6 +1373,7 @@ Stats build_reset(hhds::Graph& graph, const physical::Technology& tech, const li
     plan.push_back(std::move(p));
   }
 
+  std::map<Key, Node> old_stage_ties;
   // Strip every previous distribution first (their names are free again), then mint the new trees.
   for (auto& p : plan) {
     if (p.keep) {
@@ -1354,6 +1385,18 @@ Stats build_reset(hhds::Graph& graph, const physical::Technology& tech, const li
       }
     }
     for (const auto& dead : p.net.dead) {
+      if (dead.attr(attrs::pcrs_stage).has()) {
+        if (const auto it = lib.async_flops.find(master_name(dead)); it != lib.async_flops.end()) {
+          for (const auto& pin : {it->second->reset0_pin, it->second->reset1_pin}) {
+            if (!pin.empty()) {
+              const auto driver = driver_of(dead, pin);
+              if (!driver.is_invalid() && !driver.is_const() && minted(driver.get_master_node())) {
+                old_stage_ties.emplace(key_of(driver.get_master_node()), driver.get_master_node());
+              }
+            }
+          }
+        }
+      }
       gu::drop_drivers(dead);
     }
     for (auto& port : p.net.ports) {
@@ -1373,6 +1416,11 @@ Stats build_reset(hhds::Graph& graph, const physical::Technology& tech, const li
     }
   }
 
+  for (auto& [key, tie] : old_stage_ties) {
+    if (tie.out_edges().empty()) {
+      tie.del_node();
+    }
+  }
   Builder builder{graph, lib, options, stats};
   for (auto& p : plan) {
     ++stats.networks;
@@ -1435,12 +1483,62 @@ Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, co
       return current ? *current : wanted(domain, sinks, current);
     };
   }
-  auto stats = build_reset(graph, tech, cells, {.fanout = call.fanout, .regroup = regroup, .wire_ff_per_unit = call.wire_ff_per_unit}, depth_of,
-                           placed_at.empty() ? Position_of{} : position_of);
+  auto stats = build_reset(graph, tech, cells,
+                           {.fanout = call.fanout,
+                            .regroup = regroup,
+                            .wire_ff_per_unit = call.wire_ff_per_unit,
+                            .minted_owners = call.minted_owners,
+                            .stage_ties = call.stage_ties},
+                           depth_of, placed_at.empty() ? Position_of{} : position_of);
   if (regroup) {
     call.depth->clustered = true;
   }
   return stats;
+}
+
+void write_qor(rapidjson::Document& report, const Stats& stats, unsigned fanout, uint64_t present_flops) {
+  auto& allocator = report.GetAllocator();
+  // pass.pcrs: one balanced flop tree per (reset root, clock domain). `depth` is the flop levels every sink of
+  // the domain sees, so post-placement simulation must hold reset for at least depth + 1 cycles.
+  rapidjson::Value block(rapidjson::kObjectType);
+  block.AddMember("fanout", fanout, allocator);
+  block.AddMember("networks", stats.networks, allocator);
+  block.AddMember("sinks", stats.sinks, allocator);
+  block.AddMember("flops_added", stats.flops, allocator);
+  block.AddMember("buffers_added", stats.buffers, allocator);
+  block.AddMember("removed", stats.removed, allocator);
+  block.AddMember("skipped", stats.skipped, allocator);
+  block.AddMember("flops", present_flops, allocator);
+  unsigned max_depth = 0;
+  rapidjson::Value domains(rapidjson::kArrayType);
+  for (const auto& d : stats.domains) {
+    rapidjson::Value one(rapidjson::kObjectType);
+    one.AddMember("name", rapidjson::Value(d.name.c_str(), allocator), allocator);
+    one.AddMember("depth", d.depth, allocator);
+    one.AddMember("sinks", d.sinks, allocator);
+    one.AddMember("flops", d.flops, allocator);
+    one.AddMember("buffers", d.buffers, allocator);
+    domains.PushBack(one, allocator);
+    max_depth = std::max(max_depth, d.depth);
+  }
+  block.AddMember("max_depth", max_depth, allocator);
+  block.AddMember("domains", domains, allocator);
+  // Buffers and inverters of the synthesized reset logic that stay one sink of a tree although many pins hang behind
+  // them: no flop level reaches those loads, so they can be a long, slow reset path that pipelining cannot shorten.
+  rapidjson::Value opaque(rapidjson::kArrayType);
+  for (const auto& o : stats.opaque) {
+    rapidjson::Value one(rapidjson::kObjectType);
+    one.AddMember("cell", rapidjson::Value(o.name.c_str(), allocator), allocator);
+    one.AddMember("loads_behind", o.loads, allocator);
+    one.AddMember("reason", rapidjson::Value(o.reason.c_str(), allocator), allocator);
+    opaque.PushBack(one, allocator);
+  }
+  block.AddMember("opaque_sinks", opaque, allocator);
+  if (auto it = report.FindMember("pcrs"); it != report.MemberEnd()) {
+    it->value = std::move(block);
+  } else {
+    report.AddMember("pcrs", block, allocator);
+  }
 }
 
 }  // namespace livehd::pcrs

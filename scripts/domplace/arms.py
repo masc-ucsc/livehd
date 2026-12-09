@@ -136,8 +136,9 @@ def sets(pairs):
 
 
 def common_sets(args, core):
+    # A placement-only run keeps the wished positions unless it asks for legalization: the arms compare legal sites.
     pins = [f'synth.liberty={args.liberty}', f'synth.lef={args.lef}', f'synth.sdc={args.sdc}', 'synth.place=true',
-            'synth.place.timing_driven=false', 'synth.place.resize=false', 'synth.place.resynth=false',
+            'synth.place.legalize=true', 'synth.place.timing_driven=false', 'synth.place.resize=false', 'synth.place.resynth=false',
             'synth.place.io_resynth=0', 'synth.timing=false', 'synth.place.stage_timing=true',
             f'synth.place.iterations={args.iterations}', f'synth.place.density={args.density}',
             f'synth.place.grid.density={args.grid_density}']

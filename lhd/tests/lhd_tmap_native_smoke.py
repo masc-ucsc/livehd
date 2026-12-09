@@ -8,7 +8,9 @@ C: a delay target is accepted and the netlist is still PROVEN-full.
 D: an unknown provider name is a usage error that lists the three.
 E: with the shared timing selector on (synth.timing.targets) and a library that has drive strengths, the whole
    design is sized on the native timer after mapping: cells change drive strength, the total negative slack
-   improves, the worst slack is no worse than without the step, and the netlist is still PROVEN-full."""
+   improves, the worst slack is no worse than without the step, and the netlist is still PROVEN-full.
+F: pass.usyn.icg_fanout: a gated clock on 40 flops is dealt out through buffers at the default cap of 16, stays one
+   net with 0 (for a clock tree built from positions), and a cap of 1 is refused."""
 import json
 import os
 from pathlib import Path
@@ -168,4 +170,32 @@ subprocess.run([lhd, 'lec', '--impl', f'lg:{work_s}/synth/net', '--ref', f'veril
                 '--result-json', str(out)], capture_output=True, timeout=25)
 verdict = json.loads(out.read_text())
 assert verdict.get('lec', {}).get('verdict') == 'proven-full' and not verdict['lec']['bounded'], verdict.get('lec', verdict.get('error'))
+
+# F: the mapper's clock fanout tree on a derived clock.
+(root / 'gated.v').write_text('''module gated(input clk, input en, input [39:0] d, output reg [39:0] q);
+  wire gclk = clk & en;
+  always @(posedge gclk) q <= d;
+endmodule
+''')
+
+
+def gated(tag, *extra):
+    result = root / f'{tag}.json'
+    completed = subprocess.run([lhd, 'synth', str(root / 'gated.v'), '--top', 'gated', '-q', '--workdir', str(root / f'W_{tag}'),
+                                '--set', f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
+                                '--emit', f'verilog:{root}/{tag}.v', '--result-json', str(result)] + list(extra),
+                               capture_output=True, text=True, timeout=25)
+    assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])
+    text = (root / f'{tag}.v').read_text() if completed.returncode == 0 else ''
+    return completed.returncode, json.loads(result.read_text()), len(re.findall(r'^\s*sky130_fd_sc_hd__buf_1\s', text, re.M)), text
+
+
+code, _, buffers, text = gated('gated_default')
+assert code == 0 and buffers == 3 and 'clkbuf' in text, (code, buffers)  # 40 flops, 16 per buffer
+assert len(re.findall(r'^\s*sky130_fd_sc_hd__dfxtp_1\s', text, re.M)) == 40
+code, _, buffers, text = gated('gated_whole', '--set', 'pass.usyn.icg_fanout=0')
+assert code == 0 and buffers == 0 and 'clkbuf' not in text, (code, buffers)
+assert len(re.findall(r'^\s*sky130_fd_sc_hd__dfxtp_1\s', text, re.M)) == 40
+code, refused, _, _ = gated('gated_one', '--set', 'pass.usyn.icg_fanout=1')
+assert code != 0 and 'icg_fanout' in json.dumps(refused), (code, refused)
 print('lhd_tmap_native_smoke: ok')

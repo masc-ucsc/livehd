@@ -101,10 +101,11 @@ std::vector<std::pair<double, double>> io_perimeter_slots(const physical::Techno
   return slots;
 }
 
-void shape_io_perimeter_pins(physical::Floorplan& fp) {
+void shape_io_perimeter_pins(physical::Floorplan& fp, const physical::Technology* pin_rules) {
   std::map<std::pair<std::string, double>, std::pair<Io_tracks, Io_tracks>> grids;
+  const double grid = pin_rules ? physical::explicit_manufacturing_grid_dbu(*pin_rules, fp.dbu).value_or(1) : 1;
   for (auto& terminal : fp.terminals) {
-    if (terminal.status == physical::Status::FIXED) {
+    if (terminal.status == physical::Status::FIXED || terminal.status == physical::Status::LOCKED) {
       continue;
     }
     for (auto& shape : terminal.shapes) {
@@ -116,18 +117,40 @@ void shape_io_perimeter_pins(physical::Floorplan& fp) {
         it = grids.emplace(key, std::make_pair(io_tracks(fp, shape.layer, "X", half), io_tracks(fp, shape.layer, "Y", half))).first;
       }
       const auto& [xs, ys] = it->second;
+      double length = 2 * half;
+      if (pin_rules && length > 0) {
+        // A port with no internal loads has only its terminal metal to satisfy AREA and MINSIZE.
+        const auto& rules = pin_rules->layers.at(shape.layer).rules;
+        double required = rules.area * fp.dbu * fp.dbu / length;
+        double shortest = std::numeric_limits<double>::infinity();
+        for (const auto& size : rules.min_size) {
+          if (std::min(size[0], size[1]) * fp.dbu <= length + 1e-9) {
+            shortest = std::min(shortest, std::max(size[0], size[1]) * fp.dbu);
+          }
+        }
+        if (!rules.min_size.empty() && !std::isfinite(shortest)) {
+          throw std::invalid_argument("IO pin width cannot meet MINSIZE on layer " + shape.layer);
+        }
+        if (std::isfinite(shortest)) {
+          required = std::max(required, shortest);
+        }
+        length = std::max(length, std::ceil(required / grid - 1e-9) * grid);
+        if (length > (side ? fp.die.xh - fp.die.xl : fp.die.yh - fp.die.yl)) {
+          throw std::invalid_argument("IO pin minimum length exceeds the die on layer " + shape.layer);
+        }
+      }
       if (terminal.x == fp.die.xl) {
         const double reach = xs.known ? xs.positions.front() - terminal.x + half : 2 * half;
-        shape.rect = {0, -half, std::max(2 * half, reach), half};
+        shape.rect = {0, -half, std::max(length, reach), half};
       } else if (terminal.x == fp.die.xh) {
         const double reach = xs.known ? terminal.x - xs.positions.back() + half : 2 * half;
-        shape.rect = {-std::max(2 * half, reach), -half, 0, half};
+        shape.rect = {-std::max(length, reach), -half, 0, half};
       } else if (terminal.y == fp.die.yl) {
         const double reach = ys.known ? ys.positions.front() - terminal.y + half : 2 * half;
-        shape.rect = {-half, 0, half, std::max(2 * half, reach)};
+        shape.rect = {-half, 0, half, std::max(length, reach)};
       } else if (terminal.y == fp.die.yh) {
         const double reach = ys.known ? terminal.y - ys.positions.back() + half : 2 * half;
-        shape.rect = {-half, -std::max(2 * half, reach), half, 0};
+        shape.rect = {-half, -std::max(length, reach), half, 0};
       }
     }
   }

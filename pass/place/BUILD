@@ -528,7 +528,9 @@ filegroup(
         "sat_solver.hpp",
         "work_budget.hpp",
         "legroute.hpp",
+        "gcell_buffer_tree.hpp",
         "gcell_hints.hpp",
+        "legroute_buffer_plan.cpp",
         "legroute_clock.cpp",
         "legroute_global.cpp",
         "fast_route_pattern.cpp",
@@ -1282,9 +1284,17 @@ cc_library(
     deps = [":cell_criticality", ":prects_networks", ":sat_solver", ":signal_router", "//core", "//inou/lefdef:inou_lefdef", "//pass/timing:critical_targets", "@rapidjson"],
 )
 # Legroute estimates routability at the end of placement.
+cc_test(
+    name = "gcell_ledger_test",
+    srcs = ["gcell_ledger_test.cpp"],
+    copts = COPTS,
+    deps = [":gcell_hints", "@googletest//:gtest_main"],
+)
+
 cc_library(
     name = "gcell_hints",
-    hdrs = ["gcell_hints.hpp"],
+    srcs = ["gcell_ledger.cpp"],
+    hdrs = ["gcell_buffer_tree.hpp", "gcell_hints.hpp", "gcell_ledger.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
 )
@@ -1292,6 +1302,7 @@ cc_library(
 cc_library(
     name = "legroute",
     srcs = [
+        "legroute_buffer_plan.cpp",
         "legroute_clock.cpp",
         "legroute_congestion.cpp",
         "legroute_global.cpp",

@@ -283,6 +283,16 @@ std::vector<std::vector<std::string>> Physical_ranker::hold_starts(std::span<con
   return out;
 }
 
+void Physical_ranker::bind_port_drives() {
+  auto models = std::make_shared<Feedback::Port_drives>();
+  for (const auto& input : constraints_.inputs) {
+    if (input.drive_type != no_index) {
+      models->emplace(input.port, std::pair{Name(types_.type(input.drive_type).name), Name(types_.pin(input.drive_type, input.drive_pin).name)});
+    }
+  }
+  port_drives_ = std::move(models);
+}
+
 void Physical_ranker::bind(const std::shared_ptr<hhds::Graph>& graph) {
   const auto start = Steady::now();
   engine_.reset();
@@ -310,6 +320,7 @@ void Physical_ranker::bind(const std::shared_ptr<hhds::Graph>& graph) {
       clock.propagated = true;
     }
   }
+  bind_port_drives();
   ++stats_.binds;
   stats_.bind_seconds += since(start);
 }
@@ -531,11 +542,23 @@ void Physical_ranker::install_net(Wire_model& wire, const physical::Rc_net& net,
 }
 
 void Physical_ranker::fill_virtual(Wire_model& wire) const {
-  if (!virtual_roots_ || virtual_roots_->empty()) {
+  if ((!virtual_roots_ || virtual_roots_->empty()) && virtual_default_.master.empty()) {
     return;
   }
   const auto& netlist = *bound_->netlist;
-  wire.net_virtual.assign(netlist.nets(), {});
+  Wire_model::Virtual_tree fallback;
+  if (!virtual_default_.master.empty()) {
+    fallback = {netlist.types().find(virtual_default_.master), virtual_default_.fanout, true};
+    for (const auto& name : virtual_default_.strengths) {
+      if (const auto type = netlist.types().find(name); type != no_index) {
+        wire.virtual_strengths.push_back(type);
+      }
+    }
+  }
+  wire.net_virtual.assign(netlist.nets(), fallback);
+  if (!virtual_roots_) {
+    return;
+  }
   std::map<std::string, uint32_t, std::less<>> types;
   for (const auto& [label, root] : *virtual_roots_) {
     const auto pin = resolve_label(Pin_label(label));
@@ -550,7 +573,7 @@ void Physical_ranker::fill_virtual(Wire_model& wire) const {
     if (it == types.end()) {
       it = types.emplace(root.master, netlist.types().find(root.master)).first;
     }
-    wire.net_virtual[net] = {it->second, root.fanout};
+    wire.net_virtual[net] = {it->second, root.fanout, fallback.allow_repeaters};
   }
 }
 
@@ -721,6 +744,7 @@ livehd::timing::Feedback Physical_ranker::rank(const std::shared_ptr<hhds::Graph
 livehd::timing::Feedback Physical_ranker::ranking_feedback(const std::shared_ptr<const physical::Parasitics>& rc) {
   const auto feedback_start = Steady::now();
   livehd::timing::Feedback result;
+  result.port_drives = port_drives_;
   if (options_.engine.critical_targets) {
     result.critical_targets = std::make_shared<const Critical_targets>(select_critical_targets(*engine_, *bound_, *options_.engine.critical_targets));
   }
@@ -741,7 +765,8 @@ livehd::timing::Feedback Physical_ranker::ranking_feedback(const std::shared_ptr
     uint32_t group = 0;
     const float slack = engine_->slack(pin, group);
     const auto type = netlist.type_of(netlist.cell_of(pin)), local = netlist.local_of(pin);
-    ranking.values[i].capacitance_ff = std::max(types_.pin_cap(type, local, 0, 0), types_.pin_cap(type, local, 0, 1));
+    ranking.values[i].capacitance_ff = type == Cell_types::output_port_type ? engine_->output_load_ff(netlist.cell_of(pin))
+                                                                            : std::max(types_.pin_cap(type, local, 0, 0), types_.pin_cap(type, local, 0, 1));
     ranking.values[i].slack = std::isfinite(slack) ? slack : std::numeric_limits<double>::infinity();
     ranking.values[i].period = periods[group];
     ranking.values[i].criticality = engine_->criticality(pin);
@@ -773,6 +798,7 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
   const size_t C = types.corners();
   const auto& report = engine_->report();
   livehd::timing::Feedback result;
+  result.port_drives = port_drives_;
   if (options_.engine.critical_targets) {
     result.critical_targets = std::make_shared<const Critical_targets>(select_critical_targets(*engine_, *bound_, *options_.engine.critical_targets));
   }
@@ -866,7 +892,9 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
       }
       value.load_ff = load;
     }
-    if (const float cap = std::max(types.pin_cap(type, local, 0, 0), types.pin_cap(type, local, 0, 1)); cap > 0) {
+    if (type == Cell_types::output_port_type) {
+      value.capacitance_ff = engine_->output_load_ff(cell);
+    } else if (const float cap = std::max(types.pin_cap(type, local, 0, 0), types.pin_cap(type, local, 0, 1)); cap > 0) {
       value.capacitance_ff = cap;
     }
     value.criticality = engine_->criticality(pin);
@@ -1468,6 +1496,7 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
     net.set_constant(pin, value);
   }
   net.finalize();
+  owner->bind_port_drives();
   owner->engine_ = std::make_unique<Engine>(net, owner->constraints_, owner->options_.engine);
   owner->engine_->set_wire(std::move(wire));
   owner->engine_->evaluate();

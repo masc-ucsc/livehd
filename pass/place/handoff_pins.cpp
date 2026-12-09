@@ -37,7 +37,8 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
       t.shapes.clear();
     }
   }
-  auto occupancy = ph::routing_occupancy(tech, seed, fp.dbu);
+  // Pin rectangles and their escape stubs only query the two IO metals.
+  auto occupancy = ph::routing_occupancy(tech, seed, fp.dbu, {}, nullptr, ph::Signal_wires::include, {horizontal_layer, vertical_layer});
   // Each boundary pin is one rectangle. It cannot create a hole while isolated
   // from existing metal of its own net; keep checking spacing to every other net.
   ph::Technology pin_tech;

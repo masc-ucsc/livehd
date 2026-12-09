@@ -282,6 +282,8 @@ TEST_F(PassSynth, PublicSearchControlsReachNativeSelectionAndRejectInvalidSettin
            std::pair{            "balance",       "bad"},
            std::pair{  "balance_dup_limit",      "1025"},
            std::pair{         "max_fanout",        "-1"},
+           std::pair{         "icg_fanout",         "1"},
+           std::pair{         "icg_fanout",        "-1"},
            std::pair{         "area_relax",       "bad"},
            std::pair{    "boundary_rounds",         "0"},
            std::pair{    "boundary_rounds",        "65"},

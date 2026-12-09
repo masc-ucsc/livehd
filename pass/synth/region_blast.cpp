@@ -2209,10 +2209,19 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     if (!f.en_drv.is_invalid()) {
       en_active = reduce_or(f.en_drv);
     }
-    if (!f.rst_drv.is_invalid() && !f.async_reset) {  // an async reset drives the cell's pin, not D
-      rst_active = reduce_or(f.rst_drv);
-      if (f.neg_reset) {
-        rst_active = ops.inv(*rst_active);
+    if (!f.rst_drv.is_invalid() && (!f.async_reset || en_active)) {
+      const Lid reset = reduce_or(f.rst_drv);
+      if (!f.async_reset) {
+        rst_active = f.neg_reset ? ops.inv(reset) : reset;
+      } else {
+        const auto inverts = [&](Lid a, Lid b) { return lnet.fanin_count(a) == 1 && lnet.fn(a) == Lnet::kNot && lnet.fanin(a, 0) == b; };
+        const Lid enable = *en_active;
+        if (f.neg_reset ? enable == reset : inverts(enable, reset) || inverts(reset, enable)) {
+          // Slang retains the inactive-reset guard for state that the reset
+          // arm leaves alone. This flop has its own asynchronous reset, so
+          // the guard only selects Q when reset already controls the flop.
+          en_active.reset();
+        }
       }
     }
     for (int b = 0; b < f.bits; ++b) {

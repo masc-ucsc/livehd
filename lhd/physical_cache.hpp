@@ -7,6 +7,7 @@
 
 namespace lhd {
 
+std::string physical_design_digest(const std::filesystem::path& compiled);
 std::string physical_file_digest(const std::filesystem::path& path);
 
 // One completed physical generation: repaired color bodies, inter-color

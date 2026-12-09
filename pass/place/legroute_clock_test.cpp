@@ -1,4 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,11 @@ TEST(LegrouteClock, ChargeIsTheSpineTreeOfTheClockSinkTiles) {
   EXPECT_EQ(charge.v, (std::vector<int>{1, 0, 2, 1, 3, 1, 5, 1, 0, 0}));
   // horizontal: the rib across both columns
   EXPECT_EQ(charge.h, (std::vector<int>{0, 0, 0, 0, 0, 0, 1, 1, 0, 0}));
+  design.opt.virtual_clock_leaf_fanout = 2;
+  design.opt.virtual_clock_trunk_fanout = 2;
+  const auto virtual_charge = clock_tree_charge(design, grid, 4);
+  EXPECT_EQ(std::accumulate(virtual_charge.buffers.begin(), virtual_charge.buffers.end(), 0), 3);
+  EXPECT_TRUE(charge.buffers.empty());
   // a signal net, a power net and a clock net with a single pin are not charged
   Design other{tech, fp, options};
   other.macro = design.macro;

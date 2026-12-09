@@ -119,9 +119,15 @@ public:
   struct Virtual_root {
     std::string master;
     unsigned fanout = 16;
+    std::vector<std::string> strengths;  // the default only: every buffer master the realization chooses from
   };
   void set_virtual_roots(std::shared_ptr<const std::map<std::string, Virtual_root>> roots) { virtual_roots_ = std::move(roots); }
 
+  void set_virtual_default(Virtual_root root) { virtual_default_ = std::move(root); }
+  void copy_virtual_model(const Physical_ranker& other) {
+    virtual_roots_ = other.virtual_roots_;
+    virtual_default_ = other.virtual_default_;
+  }
   [[nodiscard]] const Statistics& statistics() const { return stats_; }
   [[nodiscard]] Engine::Hold_path worst_hold_path(uint32_t endpoint) { return engine_->worst_hold_path(endpoint); }
   // Post-route hold repair (synth.route.hold_repair): per endpoint label (after an evaluate()), the physical driver labels
@@ -186,6 +192,8 @@ private:
   uint64_t bound_epoch_ = 0;
   std::unique_ptr<Engine> engine_;
   Constraints constraints_;
+  void bind_port_drives();
+  std::shared_ptr<const Feedback::Port_drives> port_drives_;
   std::set<std::string> engine_cuts_;
   // Views into the graph (valid while it is bound): instance name -> cell, bare port name -> its pin.
   absl::flat_hash_map<std::string_view, uint32_t> port_index_;
@@ -203,6 +211,7 @@ private:
   std::vector<Wire_edge> edges_;
   std::vector<float> node_cap_, node_wire_cap_;
   std::shared_ptr<const Tree_topology> mapping_topology_;  // keeps the topology of a tree mapping alive
+  Virtual_root virtual_default_{};
   std::shared_ptr<const std::map<std::string, Virtual_root>> virtual_roots_;
   void fill_virtual(Wire_model& wire) const;
 };

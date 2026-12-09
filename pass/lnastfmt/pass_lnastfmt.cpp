@@ -103,6 +103,11 @@ static bool is_valid_ref_text(std::string_view name, bool numeric_segment_ok = f
       && std::all_of(name.begin(), name.end(), [](char c) { return c >= '0' && c <= '9'; })) {
     return true;
   }
+  // The default-value local of an escaped parameter (Lnast_io_entry::default_value_name)
+  // keeps the parameter's own spelling after its prefix: __default_`my param`.
+  if (const auto param = Lnast_io_entry::default_value_param(name); !param.empty() && param.front() == '`') {
+    return is_valid_ref_text(param);
+  }
   // A tuple path may contain escaped segments, e.g. io.`a.b`. Split only
   // outside backticks so the field's dot remains part of its identity.
   // Compiler temporaries keep their separate, non-dotted grammar below.

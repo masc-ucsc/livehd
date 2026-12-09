@@ -1,0 +1,553 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include <cmath>
+#include <limits>
+#include <numeric>
+
+#include "legroute_internal.hpp"
+
+namespace livehd::placement::lr {
+namespace {
+using Edge = std::pair<int, int>;
+using Drive = Legroute_options::Buffer_drive;
+int edge_id(const Grid& g, int a, int b) { return 2 * std::min(a, b) + int(g.row(a) != g.row(b)); }
+
+// A shared spine with a perpendicular spoke for each distinct sink coordinate. Transposing
+// the spine changes which sinks share a subtree, including splits far from the original tree.
+std::vector<Edge> spine_tree(const Grid& g, std::span<const int> tiles, bool vertical, bool at_source, size_t edge_budget) {
+  const auto along = [&](int t) { return vertical ? g.row(t) : g.col(t); };
+  const auto across = [&](int t) { return vertical ? g.col(t) : g.row(t); };
+  std::vector<int> cross;
+  for (int t : tiles) {
+    cross.push_back(across(t));
+  }
+  int spine = cross.front();
+  if (!at_source) {
+    auto middle = cross.begin() + cross.size() / 2;
+    std::nth_element(cross.begin(), middle, cross.end());
+    spine = *middle;
+  }
+  std::map<int, std::pair<int, int>> spokes;
+  for (int t : tiles) {
+    auto& span = spokes.try_emplace(along(t), spine, spine).first->second;
+    span.first = std::min(span.first, across(t));
+    span.second = std::max(span.second, across(t));
+  }
+  size_t count = spokes.rbegin()->first - spokes.begin()->first;
+  for (auto [axis, span] : spokes) {
+    count += span.second - span.first;
+  }
+  if (count > edge_budget) {
+    return {};
+  }
+  std::vector<Edge> edges;
+  edges.reserve(count);
+  const auto tile = [&](int a, int b) { return vertical ? g.tile(b, a) : g.tile(a, b); };
+  for (int a = spokes.begin()->first; a < spokes.rbegin()->first; ++a) {
+    edges.emplace_back(tile(a, spine), tile(a + 1, spine));
+  }
+  for (auto [a, span] : spokes) {
+    for (int b = span.first; b < span.second; ++b) {
+      edges.emplace_back(tile(a, b), tile(a, b + 1));
+    }
+  }
+  return edges;
+}
+
+struct Parent {
+  int tile, depth;
+};
+using Parents = std::map<int, Parent>;
+Parents orient(std::span<const Edge> edges, int root) {
+  std::map<int, std::vector<int>> adjacent;
+  for (auto [a, b] : edges) {
+    adjacent[a].push_back(b);
+    adjacent[b].push_back(a);
+  }
+  Parents parent{
+      {root, {root, 0}}
+  };
+  std::vector<int> order{root};
+  for (size_t i = 0; i < order.size(); ++i) {
+    const int t = order[i];
+    for (int u : adjacent[t]) {
+      if (parent.try_emplace(u, t, parent.at(t).depth + 1).second) {
+        order.push_back(u);
+      }
+    }
+  }
+  return parent;
+}
+
+struct Segment {
+  std::vector<int> edges;
+  std::vector<double> wire_ps;
+  double load_ff = 0;
+};
+// Each edge shared by sinks contributes one wire capacitance and one track to this driven segment.
+// The Elmore contribution of an edge includes all downstream pins and half of its own wire cap.
+Segment segment(const Grid& g, const Parents& parent, const Global_net& net, const gcell::Buffer_topology& tree, int root, const std::vector<int>& loads,
+                const std::vector<double>& sink_ff, const std::vector<double>& child_ff, const Drive& drive, bool source) {
+  struct Node {
+    double downstream = 0, delay = 0;
+  };
+  std::map<int, Node> nodes{
+      {root, {}}
+  };
+  std::vector<std::pair<int, double>> ends;
+  for (int load : loads) {
+    const int tile = load < 0 ? tree.branches.at(-1 - load).tile : net.pin_tile.at(1 + load);
+    const double cap = load < 0 ? child_ff.at(-1 - load) : sink_ff.at(load);
+    double stub = 0;
+    if (load >= 0) {
+      const auto [x, y] = net.pin_xy.at(1 + load);
+      stub = std::abs(x - g.cx(g.col(tile))) + std::abs(y - g.cy(g.row(tile)));
+    }
+    int t = tile;
+    while (nodes.try_emplace(t).second) {
+      t = parent.at(t).tile;
+    }
+    nodes[tile].downstream += cap + stub * drive.wire_cap_ff_dbu;
+    ends.emplace_back(tile, stub * drive.wire_ohm_dbu * (cap + 0.5 * stub * drive.wire_cap_ff_dbu) * 1e-3);
+  }
+  std::vector<int> order;
+  for (const auto& [tile, unused] : nodes) {
+    if (tile != root) {
+      order.push_back(tile);
+    }
+  }
+  std::ranges::sort(order, [&](int a, int b) { return parent.at(a).depth > parent.at(b).depth; });
+  Segment out;
+  for (int t : order) {
+    const int p = parent.at(t).tile;
+    const double length = g.row(p) == g.row(t) ? g.tile_w : g.tile_h;
+    const double cap = length * drive.wire_cap_ff_dbu;
+    nodes[p].downstream += nodes[t].downstream + cap;
+    nodes[t].delay = length * drive.wire_ohm_dbu * (nodes[t].downstream + 0.5 * cap) * 1e-3;
+    out.edges.push_back(edge_id(g, t, p));
+  }
+  out.load_ff = nodes[root].downstream;
+  if (source) {
+    const auto [x, y] = net.pin_xy.front();
+    const double stub = std::abs(x - g.cx(g.col(root))) + std::abs(y - g.cy(g.row(root)));
+    nodes[root].delay = stub * drive.wire_ohm_dbu * (out.load_ff + 0.5 * stub * drive.wire_cap_ff_dbu) * 1e-3;
+    out.load_ff += stub * drive.wire_cap_ff_dbu;
+  }
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    nodes[*it].delay += nodes[parent.at(*it).tile].delay;
+  }
+  for (auto [t, stub] : ends) {
+    out.wire_ps.push_back(nodes[t].delay + stub);
+  }
+  return out;
+}
+
+// Reserve minimum stages first so that sizing an early stage cannot consume a later fork's only site.
+struct Fork_room {
+  const Grid& g;
+  const Buffer_resources& room;
+  double sites_per_area;
+  std::map<int, double> windows;
+  std::map<int, unsigned> pins;
+  size_t stages = 0;
+
+  void visit_windows(int tile, auto&& visit) const {
+    for (int r = std::max(0, g.row(tile) - 2); r <= std::min(g.rows - 1, g.row(tile) + 2); ++r) {
+      for (int c = std::max(0, g.col(tile) - 2); c <= std::min(g.cols - 1, g.col(tile) + 2); ++c) {
+        visit(g.tile(c, r));
+      }
+    }
+  }
+  double area_left(int tile) const {
+    double available = INFINITY;
+    visit_windows(tile, [&](int w) {
+      auto used = windows.find(w);
+      available = std::min(available, room.window_sites[w] - (used == windows.end() ? 0. : used->second));
+    });
+    return available / sites_per_area;
+  }
+  void charge(int tile, double area) {
+    visit_windows(tile, [&](int w) { windows[w] += area * sites_per_area; });
+  }
+  bool has_pins(int tile) const {
+    const auto used = pins.find(tile);
+    return g.placeable_sites[tile] > 0 && (used == pins.end() ? 0 : used->second) + 2 <= room.free_pins[tile];
+  }
+  bool reserve(int tile, double area) {
+    if (!has_pins(tile) || area > area_left(tile) + 1e-9) {
+      return false;
+    }
+    pins[tile] += 2;
+    charge(tile, area);
+    ++stages;
+    return true;
+  }
+};
+
+std::optional<Buffer_fit> fit(const Grid& g, const Global_net& net, std::span<const Edge> edges, const Drive& drive, const std::vector<double>& sink_ff,
+                              double source_ohm, double base_area, size_t remaining, double area_budget, const Buffer_resources& room, bool regroup = false,
+                              bool recover_area = false, std::span<const char> direct = {}) {
+  Buffer_fit out;
+  std::optional<Fork_room> forks;
+  std::function<bool(int)> reserve;
+  if (regroup) {
+    forks.emplace(g, room, double(g.dbu) * g.dbu / (double(g.site) * g.row_h));
+    reserve = [&](int t) { return forks->stages < remaining && (forks->stages + 1) * base_area <= area_budget + 1e-9 && forks->reserve(t, base_area); };
+  }
+  out.topology = gcell::cut_buffer_tree(edges, net.pin_tile, drive.fanout, drive.reach_dbu, g.cols, g.tile_w, g.tile_h, reserve, direct);
+  auto& tree = out.topology;
+  if (tree.branches.size() > remaining || base_area * tree.branches.size() > area_budget + 1e-9) {
+    return {};
+  }
+  const Parents parents = orient(edges, net.pin_tile.front());
+  const auto base = std::ranges::find(drive.strengths, drive.master, &Drive::Strength::master);
+  const double default_ff = base == drive.strengths.end() ? 0 : base->input_ff;
+  const double default_r = base == drive.strengths.end() ? 0 : base->resistance_ohm;
+  std::vector<double> child_ff;
+  std::vector<Segment> segments;
+  std::vector<double> delays;
+  std::vector<bool> at_source(tree.branches.size());
+  for (int id : tree.root) {
+    if (id < 0) {
+      at_source[-1 - id] = true;
+    }
+  }
+  const auto select = [&](double load, size_t fanout, double upstream, double available) {
+    const Drive::Strength* best = nullptr;
+    std::pair<double, double> score{INFINITY, INFINITY};
+    for (const auto& s : drive.strengths) {
+      if (s.area > available + 1e-9) {
+        continue;
+      }
+      const double excess = std::max(0., double(fanout) / s.fanout - 1.) + (s.max_cap_ff > 0 ? std::max(0., load / s.max_cap_ff - 1.) : 0.);
+      const double delay = s.intrinsic_ps + (s.resistance_ohm * load + upstream * s.input_ff) * 1e-3;
+      if (std::pair{excess, delay} < score) {
+        best = &s;
+        score = {excess, delay};
+      }
+    }
+    if (recover_area && best && score.first == 0) {
+      const auto limit = score.second + std::min(net.repeater_delay_budget_ps, .05 * score.second);
+      for (const auto& s : drive.strengths) {
+        const double delay = s.intrinsic_ps + (s.resistance_ohm * load + upstream * s.input_ff) * 1e-3;
+        if (s.area < best->area && s.input_ff <= best->input_ff && fanout <= s.fanout && (s.max_cap_ff <= 0 || load <= s.max_cap_ff) && delay <= limit) {
+          best = &s;
+        }
+      }
+    }
+    return best;
+  };
+  const auto add = [&](int tile, const Drive::Strength* s, Segment stage) {
+    const double area = s ? s->area : base_area;
+    out.sites[tile] += area * g.dbu * g.dbu / (double(g.site) * g.row_h);
+    out.pins[tile] += 2;
+    out.area += area;
+    child_ff.push_back(s ? s->input_ff : default_ff);
+    out.masters.push_back(s ? s->master : drive.master);
+    delays.push_back(s ? s->intrinsic_ps + s->resistance_ohm * stage.load_ff * 1e-3 : 0.);
+    if (s && s->max_cap_ff > 0) {
+      out.electrical_excess += std::max(0., stage.load_ff / s->max_cap_ff - 1.);
+    }
+    segments.push_back(std::move(stage));
+  };
+  for (const auto& b : tree.branches) {
+    auto stage = segment(g, parents, net, tree, b.tile, b.loads, sink_ff, child_ff, drive, false);
+    const double reserved = (tree.branches.size() - out.masters.size() - 1) * base_area;
+    double limit = area_budget - out.area - reserved;
+    if (forks) {
+      limit = std::min(limit, base_area + forks->area_left(b.tile));
+    }
+    const auto* s = select(stage.load_ff, b.loads.size(), at_source[out.masters.size()] ? source_ohm : default_r, limit);
+    if (forks && s) {
+      forks->charge(b.tile, s->area - base_area);
+    }
+    if (s) {
+      out.electrical_excess += std::max(0., double(b.loads.size()) / s->fanout - 1.);
+    }
+    add(b.tile, s, std::move(stage));
+  }
+  const int root = net.pin_tile.front();
+  auto first = segment(g, parents, net, tree, root, tree.root, sink_ff, child_ff, drive, true);
+  // The direct loads of the root (critical sinks and their own repeaters) stay on the source: only the rest is isolated.
+  std::vector<int> kept, shielded;
+  if (!direct.empty()) {
+    std::vector<char> direct_branch(tree.branches.size());
+    for (size_t b = 0; b < tree.branches.size(); ++b) {  // a branch only refers to earlier branches
+      direct_branch[b] = std::ranges::all_of(tree.branches[b].loads, [&](int id) { return id < 0 ? direct_branch[-1 - id] != 0 : direct[id] != 0; });
+    }
+    for (int id : tree.root) {
+      ((id < 0 ? direct_branch[-1 - id] != 0 : direct[id] != 0) ? kept : shielded).push_back(id);
+    }
+  }
+  const auto& isolate = kept.empty() ? tree.root : shielded;
+  if (out.masters.size() < remaining && source_ohm > 0 && !isolate.empty()) {
+    auto isolated = segment(g, parents, net, tree, root, isolate, sink_ff, child_ff, drive, false);
+    double limit = area_budget - out.area;
+    if (forks) {
+      limit = forks->has_pins(root) ? std::min(limit, forks->area_left(root)) : 0.;
+    }
+    const auto* s = select(isolated.load_ff, isolate.size(), source_ohm, limit);
+    if (s && s->isolates(source_ohm, isolated.load_ff, isolate.size())) {
+      auto wrapped = isolate;
+      tree.branches.push_back({root, std::move(wrapped)});
+      tree.root = kept;
+      tree.root.push_back(-int(tree.branches.size()));
+      add(root, s, std::move(isolated));
+      first = segment(g, parents, net, tree, root, tree.root, sink_ff, child_ff, drive, true);
+    }
+  }
+  delays.push_back(source_ohm * first.load_ff * 1e-3);
+  segments.push_back(std::move(first));
+  out.arrival_ps.resize(sink_ff.size());
+  for (size_t n = segments.size(); n-- > 0;) {
+    const auto& loads = n == tree.branches.size() ? tree.root : tree.branches[n].loads;
+    for (size_t j = 0; j < loads.size(); ++j) {
+      const int id = loads[j];
+      const double arrival = delays[n] + segments[n].wire_ps[j];
+      if (id < 0) {
+        delays[-1 - id] += arrival;
+      } else {
+        out.arrival_ps[id] = arrival;
+      }
+    }
+  }
+  for (auto& s : segments) {
+    for (int e : s.edges) {
+      ++out.tracks[e];
+    }
+    out.stage_edges.push_back(std::move(s.edges));
+  }
+  for (auto [e, tracks] : out.tracks) {
+    const int cap = room.edge_limit[e], used = room.edge_use[e];
+    if (!cap) {
+      return {};
+    }
+    out.excess += std::max(0, used + tracks - cap) - std::max(0, used - cap);
+    out.tight_resources += used + tracks >= cap;
+    out.pressure += tracks * (1. + double(used + tracks) / cap);
+  }
+  const double unit = g.tile_w * double(g.tile_h) / (g.site * double(g.row_h));
+  const double buffer_sites = base_area * g.dbu * g.dbu / (double(g.site) * g.row_h);
+  for (auto [t, sites] : out.sites) {
+    if (!room.window_sites.empty()) {
+      out.capacity_fit &= g.placeable_sites.at(t) > 0 && out.pins[t] <= room.free_pins[t];
+      for (int r = std::max(0, g.row(t) - 2); r <= std::min(g.rows - 1, g.row(t) + 2); ++r) {
+        for (int c = std::max(0, g.col(t) - 2); c <= std::min(g.cols - 1, g.col(t) + 2); ++c) {
+          const int window = g.tile(c, r);
+          const double total = (out.window_charge[window] += sites);
+          out.capacity_fit &= total <= room.window_sites[window] + 1e-6;
+        }
+      }
+    }
+
+    out.excess += (std::max(0., sites - room.free_sites[t]) - std::max(0., -room.free_sites[t])) / std::max(1., unit);
+    out.excess += (std::max(0., out.pins[t] - room.free_pins[t]) - std::max(0., -room.free_pins[t])) / std::max(1., unit);
+    out.tight_resources += room.free_sites[t] - sites + 1e-6 < buffer_sites;
+    out.tight_resources += room.free_pins[t] - out.pins[t] < 2;
+    out.pressure += sites / std::max(1., room.free_sites[t]) + out.pins[t] / std::max(1., room.free_pins[t]);
+  }
+  return out;
+}
+bool within_sink_budget(std::span<const double> candidate, std::span<const double> reference, double margin_ps) {
+  if (candidate.size() != reference.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < candidate.size(); ++i) {
+    const double limit = reference[i] + std::min(std::max(0., margin_ps), 0.05 * reference[i]);
+    if (!(candidate[i] <= limit + 1e-9)) {
+      return false;
+    }
+  }
+  return true;
+}
+// Each sink's electrically immediate driver. Pairwise membership distinguishes
+// a new sink partition from the same buffer groups on a different physical tree.
+struct Sink_parent {
+  size_t stage;
+  int tile;
+};
+std::vector<Sink_parent> sink_parents(const gcell::Buffer_topology& tree, const Global_net& net) {
+  std::vector<Sink_parent> result(net.pin_tile.size() - 1, {tree.branches.size(), net.pin_tile.front()});
+  for (size_t i = 0; i < tree.branches.size(); ++i) {
+    for (int id : tree.branches[i].loads) {
+      if (id >= 0) {
+        result[id] = {i, tree.branches[i].tile};
+      }
+    }
+  }
+  return result;
+}
+void describe_split(Buffer_fit& chosen, const std::vector<Sink_parent>& before, const std::vector<double>& delays, const Global_net& net, const Grid& g) {
+  const auto after = sink_parents(chosen.topology, net);
+  std::map<size_t, size_t> forward, backward;
+  for (size_t i = 0; i < before.size(); ++i) {
+    const auto old = before[i], now = after[i];
+    if (forward.try_emplace(old.stage, now.stage).first->second != now.stage || backward.try_emplace(now.stage, old.stage).first->second != old.stage) {
+      chosen.regrouped = true;
+    }
+    const int distance = std::abs(g.row(old.tile) - g.row(now.tile)) + std::abs(g.col(old.tile) - g.col(now.tile));
+    if (distance > chosen.farthest_split_tiles) {
+      chosen.farthest_split_tiles = distance;
+      chosen.old_parent_tile = old.tile;
+      chosen.new_parent_tile = now.tile;
+      chosen.moved_sink = i;
+    }
+    chosen.max_added_ps = std::max(chosen.max_added_ps, chosen.arrival_ps[i] - delays[i]);
+  }
+}
+}  // namespace
+
+std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& net, const Global_tree& original, const Drive& drive,
+                                             const std::vector<double>& sink_ff, double source_ohm, double base_area, size_t remaining, double area_budget,
+                                             double period_ps, Buffer_resources& room, std::span<const double> sink_slack_ps) {
+  for (auto [a, b] : original.edges) {
+    --room.edge_use[edge_id(g, a, b)];
+  }
+  auto best = fit(g, net, original.edges, drive, sink_ff, source_ohm, base_area, remaining, area_budget, room);
+  // Every compared sink must stay within 1% of its clock period and 5% of its reference net delay.
+  // With no clock, require a non-increasing estimate at each sink.
+  // Preserve the existing placement and its clock loads when there is room for another
+  // track and buffer on this tree. A lower average utilization alone does not repay a new split.
+  const bool constrained = !best || !best->capacity_fit || best->electrical_excess > 0 || best->tight_resources;
+  if (drive.alternate_trees && constrained && remaining && area_budget >= base_area && (!best || !best->masters.empty()) && net.endpoints.size() >= 2) {
+    // An incumbent over the area budget is still the timing reference. Another
+    // topology can meet that bound with fewer repeaters.
+    auto reference = best ? std::optional<Buffer_fit>{}
+                          : fit(g, net, original.edges, drive, sink_ff, source_ohm, base_area, std::numeric_limits<size_t>::max(), INFINITY, room);
+    if (!best && !reference) {
+      for (auto [a, b] : original.edges) {
+        ++room.edge_use[edge_id(g, a, b)];
+      }
+      return {};
+    }
+    const auto before = sink_parents(best ? best->topology : reference->topology, net);
+    const auto baseline = best ? best->arrival_ps : std::move(reference->arrival_ps);
+    const auto shortage = [](const Buffer_fit& f) { return std::tuple{f.electrical_excess, f.excess, f.tight_resources}; };
+    const auto score = [&](const Buffer_fit& f) { return std::tuple{shortage(f), f.pressure, f.area}; };
+    std::vector<std::vector<Edge>> tried{original.edges};
+    std::ranges::sort(tried.front());
+    for (bool vertical : {false, true}) {
+      for (bool at_source : {false, true}) {
+        auto edges = spine_tree(g, net.pin_tile, vertical, at_source, 2 * original.edges.size());
+        if (edges.empty() || std::ranges::any_of(edges, [&](auto e) { return room.edge_limit[edge_id(g, e.first, e.second)] <= 0; })) {
+          continue;
+        }
+        std::ranges::sort(edges);
+        if (std::ranges::find(tried, edges) != tried.end()) {
+          continue;
+        }
+        tried.push_back(std::move(edges));
+        auto candidate = fit(g, net, tried.back(), drive, sink_ff, source_ohm, base_area, remaining, area_budget, room);
+        if (!candidate || !candidate->capacity_fit || candidate->masters.empty() || (best && best->capacity_fit && score(*candidate) >= score(*best))) {
+          continue;
+        }
+        if (best && best->capacity_fit && !best->alternate && shortage(*candidate) >= shortage(*best)) {
+          continue;
+        }
+        if (within_sink_budget(candidate->arrival_ps, baseline, .01 * period_ps)) {
+          candidate->alternate = true;
+          best = std::move(candidate);
+        }
+      }
+    }
+    if (best && best->alternate) {
+      describe_split(*best, before, baseline, net, g);
+    }
+    // A locally blocked fork otherwise leaves the entire original net unbuffered. Try the
+    // same whole-tree candidates with unavailable forks deferred, accounting for every sink
+    // and accepting no estimated delay regression against that actual unbuffered fallback.
+    if ((!best || !best->capacity_fit) && !room.window_sites.empty() && source_ohm > 0 && net.pin_tile.size() - 1 > drive.fanout) {
+      gcell::Buffer_topology bare;
+      bare.root.resize(sink_ff.size());
+      std::iota(bare.root.begin(), bare.root.end(), 0);
+      const int root = net.pin_tile.front();
+      auto unbuffered = segment(g, orient(original.edges, root), net, bare, root, bare.root, sink_ff, {}, drive, true);
+      for (double& delay : unbuffered.wire_ps) {
+        delay += source_ohm * unbuffered.load_ff * 1e-3;
+      }
+      const auto bare_parents = sink_parents(bare, net);
+      for (const auto& edges : tried) {
+        auto candidate = fit(g, net, edges, drive, sink_ff, source_ohm, base_area, remaining, area_budget, room, true);
+        if (!candidate || !candidate->capacity_fit || candidate->masters.empty() || candidate->topology.root.size() >= bare.root.size()) {
+          continue;
+        }
+        const auto fallback_score = [&](const Buffer_fit& f) { return std::tuple{f.topology.root.size() > drive.fanout, score(f)}; };
+        if (best && best->capacity_fit && fallback_score(*best) <= fallback_score(*candidate)) {
+          continue;
+        }
+        if (!within_sink_budget(candidate->arrival_ps, unbuffered.wire_ps, 0.)) {
+          continue;
+        }
+        candidate->alternate = true;
+        candidate->recovered_forks = true;
+        describe_split(*candidate, bare_parents, unbuffered.wire_ps, net, g);
+        best = std::move(candidate);
+      }
+    }
+  }
+  if (!best || !best->capacity_fit || best->masters.empty()) {
+    for (auto [a, b] : original.edges) {
+      ++room.edge_use[edge_id(g, a, b)];
+    }
+    return {};
+  }
+  std::vector<char> kept_direct;  // the sinks the chosen tree keeps off its fanout stages; empty: none
+  if (net.crit > 0 && !best->alternate && sink_slack_ps.size() == sink_ff.size() && sink_ff.size() > 1) {
+    // A balanced tree gives every sink the delay of all its levels. On a critical net the few sinks that set the
+    // slack stay on the source (or behind a repeater of their own) and the rest goes behind the stages: the shape is
+    // kept only when the modeled worst slack of the whole net improves and no resource shortage grows.
+    const auto worst = [&](const Buffer_fit& f) {
+      double slack = INFINITY;
+      for (size_t i = 0; i < f.arrival_ps.size(); ++i) {
+        slack = std::min(slack, sink_slack_ps[i] - f.arrival_ps[i]);
+      }
+      return slack;
+    };
+    std::vector<int> order(sink_ff.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::ranges::stable_sort(order, {}, [&](int i) { return sink_slack_ps[i]; });
+    double best_slack = worst(*best);
+    const double reference_slack = best_slack;
+    std::vector<char> direct(sink_ff.size());
+    kept_direct.clear();
+    for (size_t count = 1, marked = 0; count < sink_ff.size() && count <= std::max<size_t>(1, drive.fanout / 2); count *= 2) {
+      while (marked < count) {
+        direct[order[marked++]] = 1;
+      }
+      auto candidate = fit(g, net, original.edges, drive, sink_ff, source_ohm, base_area, remaining, area_budget, room, false, false, direct);
+      if (!candidate || !candidate->capacity_fit || candidate->masters.empty() || candidate->electrical_excess > best->electrical_excess + 1e-9
+          || candidate->excess > best->excess + 1e-9) {
+        continue;
+      }
+      if (const double slack = worst(*candidate); slack > best_slack + 1.) {
+        best_slack = slack;
+        candidate->direct_sinks = count;
+        candidate->direct_gain_ps = slack - reference_slack;
+        best = std::move(candidate);
+        kept_direct = direct;
+      }
+    }
+  }
+  if (net.repeater_delay_budget_ps > 0 && !best->alternate && best->area > base_area * best->masters.size() + 1e-9) {
+    // The whole-tree comparison prices upstream loading and cumulative stage delay for every original sink.
+    // Keep the accepted fork and track assignments. Alternate trees already used the comparison's timing margin.
+    auto smaller = fit(g, net, original.edges, drive, sink_ff, source_ohm, base_area, remaining, area_budget, room, false, true, kept_direct);
+    if (smaller && smaller->area < best->area && smaller->capacity_fit && smaller->electrical_excess <= best->electrical_excess
+        && smaller->stage_edges == best->stage_edges && within_sink_budget(smaller->arrival_ps, best->arrival_ps, net.repeater_delay_budget_ps)) {
+      smaller->direct_sinks = best->direct_sinks;
+      smaller->direct_gain_ps = best->direct_gain_ps;
+      best = std::move(smaller);
+    }
+  }
+  for (auto [e, n] : best->tracks) {
+    room.edge_use[e] += n;
+  }
+  for (auto [window, sites] : best->window_charge) {
+    room.window_sites[window] -= sites;
+  }
+  for (auto [t, sites] : best->sites) {
+    room.free_sites[t] -= sites;
+    room.free_pins[t] -= best->pins[t];
+  }
+  return best;
+}
+}  // namespace livehd::placement::lr

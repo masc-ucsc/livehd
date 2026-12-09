@@ -44,5 +44,5 @@ std::vector<std::pair<double, double>> io_perimeter_slots(const physical::Techno
                                                           std::string_view vertical_layer = {}, const Io_slot_spacing& spacing = {});
 // Extend movable edge-pin shapes inward to reach the normal-axis track. Fixed
 // imported pin shapes and coordinates are immutable.
-void shape_io_perimeter_pins(physical::Floorplan&);
+void shape_io_perimeter_pins(physical::Floorplan&, const physical::Technology* pin_rules = nullptr);
 }  // namespace livehd::placement

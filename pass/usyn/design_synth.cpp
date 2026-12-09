@@ -389,16 +389,15 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       }
     }
     if (auto_adder) {
-      // The native mapper has no subsequent Boolean restructuring to remove
-      // a ripple carry chain. Keep narrow sums and divider internals compact;
-      // wide sums and the final multiplier addition use logarithmic carries.
+      // Keep small sums and divider internals compact. Use logarithmic
+      // carries for wider sums and the final multiplier addition.
       // Brent-Kung, not Kogge-Stone: measured on picorv32 / dino / matched_filter
       // (coarse partition) it is smaller AND at least as fast as the full prefix
       // tree here (picorv32 6840 vs 7727 cells, 1050 vs 1092 ps; dino 19345 vs
       // 19878, 1594 vs 1671 ps), because the mapper cannot recover the area of
       // the redundant prefix cells.
       blast_options.sum_adder = synth::arith::Adder_kind::brent;
-      blast_options.sum_adder_min_width = 16;
+      blast_options.sum_adder_min_width = options.prefix_sum_min_width;
       blast_options.multiplier_adder = synth::arith::Adder_kind::brent;
       blast_options.comparator_adder = synth::arith::Adder_kind::brent;
       blast_options.comparator_adder_min_width = 8;

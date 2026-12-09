@@ -578,6 +578,53 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     charge_tree(tree, 1);
     return true;
   };
+  // Reserve unchanged nets before searching the moved pins. Recompute any tree whose tracks
+  // no longer fit, for example when a newly fixed clock wire has taken one of its tracks.
+  const auto reserve_unchanged = [&](size_t k) {
+    const auto* hint = nets[k].retained;
+    if (!hint) {
+      return false;
+    }
+    for (size_t e = 0; e < hint->edges.size(); e += 2) {
+      const int a = hint->edges[e], b = hint->edges[e + 1];
+      const bool h = g.row(a) == g.row(b);
+      if ((h ? use_h : use_v)[a] >= (h ? lim_h : lim_v)[a]) {
+        return false;
+      }
+    }
+    auto& tree = out.trees[k];
+    tree.routed = true;
+    tree.maze = hint->tree_xy.empty() && !hint->edges.empty();
+    tree.no_pattern = hint->no_pattern;
+    for (size_t e = 0; e < hint->edges.size(); e += 2) {
+      tree.edges.emplace_back(hint->edges[e], hint->edges[e + 1]);
+    }
+    // Physical pins can move inside a tile. Only forward a pin-level tree that still lands on them.
+    if (!hint->tree_pins.empty() && hint->tree_pins.size() == nets[k].pin_xy.size()) {
+      bool same = true;
+      for (size_t i = 0; same && i < hint->tree_pins.size(); ++i) {
+        const size_t v = hint->tree_pins[i].vertex;
+        same = v < hint->tree_xy.size() / 2 && nets[k].pin_xy[i] == std::pair(hint->tree_xy[2 * v], hint->tree_xy[2 * v + 1]);
+      }
+      if (same) {
+        for (size_t v = 0; v < hint->tree_xy.size(); v += 2) {
+          tree.steiner.locations.emplace_back(hint->tree_xy[v], hint->tree_xy[v + 1]);
+        }
+        for (size_t e = 0; e < hint->tree_edges.size(); e += 2) {
+          tree.steiner.edges.emplace_back(hint->tree_edges[e], hint->tree_edges[e + 1]);
+        }
+        for (const auto& p : hint->tree_pins) {
+          tree.steiner.terminals.push_back(p.vertex);
+        }
+      }
+    }
+    charge_tree(tree, 1);
+    return true;
+  };
+  std::erase_if(order, reserve_unchanged);
+  if (order.size() < nets.size()) {
+    std::fprintf(stderr, "legroute: retained %zu net guides, searching %zu changed or conflicting nets\n", nets.size() - order.size(), order.size());
+  }
   for (const size_t k : order) {
     route_one(k, rounds > 0);
   }

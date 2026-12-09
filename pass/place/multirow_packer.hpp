@@ -329,7 +329,7 @@ struct Packer {
     const auto k = multirow_rows(tech, tech.macros.at(c.macro));
     Tally tally;
     auto pose = search(cell, k, true, tally);
-    if (!pose) {
+    if (!pose && !options.window_only) {
       ++report.full_core_scans;
       tally = {};
       pose = search(cell, k, false, tally);

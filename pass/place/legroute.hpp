@@ -1,9 +1,14 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,9 +28,48 @@ namespace livehd::placement {
 struct Legroute_options {
   // The share of an edge's tracks (the narrower tile's, per direction) the routed trees may take.
   double capacity_share = 1;
+  bool keep_edge_capacity = false;
+  bool fund_deferred_tree = false;  // retry starved data trees, largest first, on the frame whose plan is realized
+  std::string virtual_clock_master;
+  unsigned virtual_clock_leaf_fanout = 0, virtual_clock_trunk_fanout = 0;
+  struct Buffer_drive {
+    std::string master, input, output;
+    unsigned fanout = 0;
+    double reach_dbu = std::numeric_limits<double>::infinity();
+    size_t max_cells = std::numeric_limits<size_t>::max();
+    std::shared_ptr<const std::set<std::string>> control_drivers;
+    struct Strength {
+      std::string master;
+      double input_ff, intrinsic_ps, resistance_ohm, area, max_cap_ff;
+      unsigned fanout;
+      bool isolates(double source_ohm, double load_ff, size_t sinks, double minimum_gain_ps = 0) const {
+        return fanout >= sinks && (max_cap_ff <= 0 || load_ff <= max_cap_ff)
+               && (source_ohm - resistance_ohm) * load_ff > 1000 * (intrinsic_ps + minimum_gain_ps) + source_ohm * input_ff;
+      }
+    };
+    std::vector<Strength> strengths;
+    struct Pin_models {
+      std::map<std::pair<Name, Name>, double> output_ohm, input_ff;
+    };
+    std::shared_ptr<const Pin_models> pins;
+    bool alternate_trees = true;
+    bool critical_sinks = true;           // keep the sinks that set a critical net's slack off the fanout stages
+    bool enforce_local_capacity = false;  // retry using the fixed placement's remaining pin and site capacity
+    double wire_ohm_dbu = 0;
+    double wire_cap_ff_dbu = 0, area_budget = std::numeric_limits<double>::infinity();
+    // Not zero: serve the nets with more sinks than this largest first, before the others, instead of most critical
+    // first. Set when a previous pass left one of them without a tree. The others, and nets of the same size, keep
+    // their order (most critical first).
+    size_t largest_first_over = 0;
+  };
+  std::shared_ptr<const gcell::Realization_history> history;
+  std::shared_ptr<const gcell::Hints> retained_guides;  // selected grid for the post-verdict local repair
+  std::shared_ptr<const std::map<std::string, gcell::Hints::Net>> buffer_guides;
+  Buffer_drive buffer_drive;  // populated only while planning virtual buffer trees during the gate
   // The gcell: tile_rows placement rows tall, tile_flops times the widest single-row flop wide (and never narrower than
   // the widest movable cell). A larger gcell gives the detailed router more room around a bound route and cell site,
   // and makes every global route faster; it also hides congestion inside the gcell.
+  int64_t retained_tile_width = 0;         // handoff uses the selected grid even after its flops become fixed
   unsigned tile_rows = 4, tile_flops = 2;  // 4 x 2: user 2026-11-30 (faster, more room for the bound router)
   // Pin-aware capacity: a connected standard-cell pin takes room on the two lowest
   // routed layers of its gcell, a landing with a stub of pin_stub pitches of the crossing layer on each, as a fraction
@@ -143,6 +187,9 @@ struct Legroute_power {
   // the obstacles are the technology profile's planned power grid (its rails and stripes, no vias or pins): a
   // planning-only budget for a flow that adds the PDN later (ORFS pdngen), not geometry that is exported
   bool planned = false;
+  // Generated supply paths share their via definitions and width rules across all
+  // candidate placements. Expand the metal directly into the grid's track ledger.
+  std::shared_ptr<const physical::Floorplan> generated_grid;
 };
 
 // One global route of a placement on the tile grid. Endpoints are the physical pins of the cells where they are
@@ -201,6 +248,9 @@ struct Legroute_plan_report {
   double hard_pin_limit = 0;
   // Gcells over the cell density, internal pin and external pin limits; each counts once in the residual.
   size_t density_gcells = 0, internal_pin_gcells = 0, external_pin_gcells = 0;
+  // With planned buffer stages (Buffer_drive): local_residual() of the cells alone, measured before the stages are
+  // charged to their gcells.
+  std::optional<size_t> unbuffered_local_residual;
   // Legroute_options::local_soft: the per-gcell terms are reported but not in the residual
   bool local_soft = false, local_soft_keep_hard = false;
   // The per-gcell terms at their REAL capacity (owner rule 2026-12-02): 1.0 is a gcell
@@ -234,8 +284,20 @@ struct Legroute_plan_report {
   // Legroute_options::rescue_pops: the search-limited nets searched again, and how many of them it connected
   size_t rescue_attempts = 0, rescue_connected = 0;
   std::vector<Gcell_over> full_gcells;  // the worst over 1.0, worst first, a few per term
+  struct Buffer_demand {
+    size_t worst_root = 0;
+    size_t largest_deferred = 0;
+    std::optional<size_t> deferred_net;
+    // Every net over the fanout limit that got no tree from what the nets served before it left (the growth
+    // budget, or no tree within the rest of it), largest first. A large one costs more than all the small trees
+    // that took its cells: an unbuffered 512-sink net is a path of several clock periods.
+    std::vector<size_t> starved_nets;
+  } buffer_demand;
   size_t routing_residual() const { return unrouted + overflow_tracks + overflow_edges + maze_excess; }
   size_t local_residual() const { return hard_pin_excess + density_gcells + internal_pin_gcells + external_pin_gcells; }
+  // The per-gcell excess that moving the cells can relieve. A planned buffer stage is not placed yet: its realization
+  // takes a gcell with room, so the gcells only the stages fill are not a reason to spread the cells again.
+  size_t placed_local_residual() const { return std::min(local_residual(), unbuffered_local_residual.value_or(local_residual())); }
   size_t residual() const { return routing_residual() + (!local_soft ? local_residual() : local_soft_keep_hard ? hard_pin_excess : 0); }
 };
 // Coarse edge utilization projected onto incident tiles. X-major (x*rows+y),
@@ -296,6 +358,11 @@ Legroute_plan_report legroute_plan(const physical::Technology&, physical::Floorp
                                    const Legroute_power& = {}, const physical::Tech_profile* = nullptr, size_t net_pops = 100000,
                                    Legroute_congestion* congestion = nullptr, std::ostream* tree_report = nullptr, gcell::Hints* hints = nullptr,
                                    Legroute_cut_check* cut = nullptr);
+// On pin or density shortages, try repartitioning the buffered data nets with hard
+// local reservations. Both attempts use the same real-capacity checks and pin timing.
+bool legroute_plan_has_clock(const gcell::Buffer_assignments&, const timing::Feedback&);
+Legroute_plan_report legroute_buffer_verdict(const physical::Technology&, physical::Floorplan&, const timing::Feedback&, const Legroute_options&,
+                                             const Legroute_power&, const physical::Tech_profile*, size_t net_pops, gcell::Hints*);
 void write_legroute_plan_failures(const Legroute_plan_report&, const std::string& path);
 // The routing part of a plan report as one JSON object (no trailing newline): counts, overflow per direction and
 // the per-layer capacity.

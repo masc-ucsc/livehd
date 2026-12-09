@@ -55,6 +55,8 @@ Resize_trial run_resize_trial(const Result& state, const Options& options, const
                               const std::string& output_dir, const std::string& floorplan);
 // The engine's smallest repeater buffer (its inventory order); empty without one.
 std::string smallest_buffer(const Options& options);
+// Every repeater buffer of the engine's inventory, ascending area.
+std::vector<std::string> buffer_strengths(const Options& options);
 // Full-evaluation acceptance: setup WNS/TNS and electrical violations never worse
 // (hold is reported, not gated, as pre-CTS), and some improvement (timing,
 // electrical or area).

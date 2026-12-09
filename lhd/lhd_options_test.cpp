@@ -528,6 +528,57 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
   },
                    "pass.usyn")
                    .contains("icg_fanout"));
+  // A clock tree built after the global route takes the gated clocks whole; an explicit cap still wins.
+  EXPECT_EQ(merged(
+                {
+                    {              "synth.place", "true"},
+                    {"synth.place.pcrs.after_gr", "true"}
+  },
+                "pass.usyn")
+                .at("icg_fanout"),
+            "0");
+  EXPECT_EQ(merged(
+                {
+                    {              "synth.place", "true"},
+                    {"synth.place.pcrs.after_gr", "true"},
+                    {     "pass.usyn.icg_fanout",   "16"}
+  },
+                "pass.usyn")
+                .at("icg_fanout"),
+            "16");
+}
+
+TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {
+  lhd::Options opts;
+  opts.command = "synth";
+  const auto resolved = [&](std::string_view flag) { return lhd::synth_set(opts, flag, "auto"); };
+  const auto data = "place.virtual_buffers.after_gr";
+  opts.sets.emplace_back("synth.place", "true");
+  EXPECT_EQ(resolved(data), "false");
+  opts.sets.emplace_back("synth.route", "true");
+  EXPECT_EQ(resolved(data), "true");
+  EXPECT_EQ(resolved("place.virtual_buffers.gcell_plan"), "true");
+  EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), "true");
+  EXPECT_EQ(resolved("route.gcell_repair"), "true");
+  Eprp_var::Eprp_dict labels;
+  lhd::merge_mapper_sets(opts, "pass.usyn", labels);
+  EXPECT_EQ(labels.at("icg_fanout"), "0");
+  for (const auto& [key, value] : {std::pair{"place.legroute", "false"}, {"place.legroute.verdict", "comfort"}, {"place.mode", "gp"},
+                                   {"place.virtual_buffers", "false"}, {"place.policy.no_buffer_edits", "true"}, {data, "false"}}) {
+    opts.sets.emplace_back(std::string("synth.") + key, value);
+    EXPECT_EQ(resolved(data), "false") << key;
+    EXPECT_EQ(resolved("place.virtual_buffers.gcell_plan"), "false") << key;
+    EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), "false") << key;
+    EXPECT_EQ(resolved("route.gcell_repair"), "false") << key;
+    opts.sets.pop_back();
+  }
+  opts.sets.emplace_back("synth.route.gcell_bind", "false");
+  EXPECT_EQ(resolved("route.gcell_repair"), "false");
+  EXPECT_EQ(resolved(data), "true");
+  opts.sets.emplace_back("synth.place.virtual_buffers.after_gr", "auto");
+  EXPECT_NO_THROW(lhd::check_known_set_passes(opts));
+  opts.sets.back().second = "autoo";
+  EXPECT_THROW(lhd::check_known_set_passes(opts), lhd::Lhd_error);
 }
 
 // A placed netlist cannot carry a native memory into a physical flow: `auto` folds memories to flops there, unless

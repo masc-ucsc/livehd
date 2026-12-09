@@ -98,6 +98,8 @@ struct Feedback {
       ++excluded_count;
     }
   };
+  using Port_drives = std::map<std::string, std::pair<Name, Name>, std::less<>>;
+  std::shared_ptr<const Port_drives> port_drives;  // resolved SDC driving cell and output pin
   double time_unit_ps = 1000;
   // The smallest clock period of the design in the slack's unit; 0: unknown. A pin's own `period` wins.
   double clock_period = 0;

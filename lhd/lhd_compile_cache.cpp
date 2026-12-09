@@ -3360,7 +3360,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
   }
   auto refuse = [&](std::string_view reason, std::string_view unit = {}) {
     ++res.compile_cache.refused;
-    livehd::diag::info("compile.cache", "graph-restore-refused", "cache").msg("{}{}", reason, unit).emit();
+    livehd::diag::info("compile.cache", "graph-restore-refused", "io").msg("{}{}", reason, unit).emit();
     return Graph_restore::miss;
   };
   try {

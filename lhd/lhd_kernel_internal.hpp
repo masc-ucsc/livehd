@@ -799,6 +799,7 @@ void              check_known_set_passes(const Options& opts);
 // is THE one Liberty spelling (`lhd synth`, `lhd pass abc`, `lhd pass
 // opentimer` all resolve through resolve_liberty), so no two Liberty readers
 // in one flow can end up on different files.
+bool              usyn_keeps_gated_clocks_whole(const Options& opts);
 std::string       synth_set(const Options& opts, std::string_view flag, std::string_view def);
 // synth.memory.max_bits resolved: auto = 1024, or 2048 under synth.memory=sram; 0 = no threshold.
 uint64_t          memory_max_bits(const Options& opts);

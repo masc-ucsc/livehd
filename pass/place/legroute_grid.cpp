@@ -158,11 +158,15 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
     }
     net.routed = !net.clock && !net.power && net.pins.size() >= 2;
     if (net.routed && !net.reset) {
+      net.timed_sinks = true;
       for (const auto& p : net.pins) {
         // full or ranking-only feedback alike
         const auto r = timing.pin_rank(p.comp >= 0 ? fp.components[p.comp].name : "PIN", std::string(p.name));
+        net.propagated_clock |= r.clock;
         if (!r.clock && std::isfinite(r.slack)) {
           net.slack = std::min(net.slack, r.slack * unit);
+        } else if (!p.output) {
+          net.timed_sinks = false;
         }
       }
       wns = std::min(wns, net.slack);
@@ -386,7 +390,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   }
   g.rows_per_tile = std::max(1u, d.opt.tile_rows);
   const auto widest = std::max({int64_t(std::max(1u, d.opt.tile_flops)) * d.flop_w, d.widest, g.site});
-  g.tile_w = (widest + g.site - 1) / g.site * g.site;
+  g.tile_w = d.opt.retained_tile_width > 0 ? d.opt.retained_tile_width : (widest + g.site - 1) / g.site * g.site;
   g.tile_h = g.rows_per_tile * g.row_h;
   g.sites = int(g.tile_w / g.site);
   g.die = fp.die;
@@ -564,23 +568,24 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       take(layer, e.rect, true);
     }
   }
-  for (const auto& net : fp.special_nets) {
-    if (net.wires.empty()) {
-      continue;
+  const auto take_metal = [&](const ph::Shape& shape) {
+    if (const auto l = layer_index.find(shape.layer); l != layer_index.end()) {
+      take(l->second, shape.rect);
     }
-    ph::visit_route_geometry(
-        tech, fp, net,
-        [&](const ph::Shape& shape) {
-          if (const auto l = layer_index.find(shape.layer); l != layer_index.end()) {
-            take(l->second, shape.rect);
-          }
-        },
-        true);
+  };
+  const auto take_special_nets = [&](const ph::Floorplan& geometry) {
+    for (const auto& net : geometry.special_nets) {
+      if (!net.wires.empty()) {
+        ph::visit_route_geometry(tech, geometry, net, take_metal, true);
+      }
+    }
+  };
+  take_special_nets(fp);
+  if (power.generated_grid) {
+    take_special_nets(*power.generated_grid);
   }
-  for (const auto& s : power.obstacles) {
-    if (const auto l = layer_index.find(s.layer); l != layer_index.end()) {
-      take(l->second, s.rect);
-    }
+  for (const auto& shape : power.obstacles) {
+    take_metal(shape);
   }
   // the partly covered tracks (pg_partial_tracks) lose the sum of their covered shares, rounded; a track a full shape
   // already took counts once

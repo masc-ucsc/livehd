@@ -960,6 +960,152 @@ TEST(FastEngineEdits, ResizeAgreesWithAFullEvaluationAndRollsBackExactly) {
 }
 
 namespace {
+// in -> flop -> first -> driver -> six inverters, each into a flop. The net of the driver is a virtual buffer tree
+// (fanout 2, repeaters).
+struct Fanout_design {
+  uint32_t first = 0, driver = 0, net = 0;
+  std::vector<uint32_t> sinks, loads;  // the inverter inputs on the tree, and the nets the inverters drive
+};
+Fanout_design build_fanout(Bench& b, const char* driver, const char* first = "INV") {
+  const auto in = b.netlist->add_input_port("in"), clk = b.netlist->add_input_port("clk");
+  const auto launch = b.cell("FF");
+  b.netlist->connect(b.port_pin(clk), b.pin(launch, "CLK"));
+  b.netlist->connect(b.port_pin(in), b.pin(launch, "D"));
+  Fanout_design d;
+  d.first = b.cell(first);
+  d.driver = b.cell(driver);
+  b.link(launch, "Q", d.first, "A");
+  b.link(d.first, "Y", d.driver, "A");
+  std::vector<uint32_t> outputs;
+  for (int i = 0; i < 6; ++i) {
+    const auto inv = b.cell("INV"), ff = b.cell("FF");
+    b.netlist->connect(b.port_pin(clk), b.pin(ff, "CLK"));
+    b.link(d.driver, "Y", inv, "A");
+    b.link(inv, "Y", ff, "D");
+    d.sinks.push_back(b.pin(inv, "A"));
+    outputs.push_back(b.pin(inv, "Y"));
+  }
+  b.netlist->finalize();
+  d.net = b.netlist->net_of(b.pin(d.driver, "Y"));
+  for (const auto pin : outputs) {
+    d.loads.push_back(b.netlist->net_of(pin));
+  }
+  return d;
+}
+// 12 fF of wire on the tree's net and 4..9 ps of direct wire delay to its sinks.
+fast::Wire_model fanout_wire(const Bench& b, const Fanout_design& d, std::vector<uint32_t> strengths = {}) {
+  const size_t C = b.scales.size();
+  fast::Wire_model wire;
+  wire.net_cap_ff.assign(b.netlist->nets() * C, 0.f);
+  wire.sink_delay_ps.assign(b.netlist->pins() * C, 0.f);
+  wire.sink_slew_ps.assign(b.netlist->pins() * C, 0.f);
+  for (size_t k = 0; k < C; ++k) {
+    wire.net_cap_ff[d.net * C + k] = 12.f;
+    for (size_t i = 0; i < d.sinks.size(); ++i) {
+      wire.sink_delay_ps[d.sinks[i] * C + k] = 4.f + static_cast<float>(i);
+    }
+  }
+  wire.net_virtual.assign(b.netlist->nets(), {});
+  wire.net_virtual[d.net] = {b.types.find("BUF"), 2, true};
+  wire.virtual_strengths = std::move(strengths);
+  return wire;
+}
+}  // namespace
+
+// The requirement of a virtual tree's driver reads the delays its sinks' arrivals used. A wire on the net into the
+// driver changes the driver's slew, so every one of those delays: the session must agree with a fresh evaluation
+// and roll back exactly.
+TEST(FastEngineEdits, VirtualTreeDelaysFollowTheDriverSlewAndRollBack) {
+  Bench base, pristine;
+  const auto d = build_fanout(base, "INV");
+  fast::Engine engine(*base.netlist, single_clock(400));
+  engine.set_wire(fanout_wire(base, d));
+  engine.evaluate();
+  const auto same = build_fanout(pristine, "INV");
+  fast::Engine reference(*pristine.netlist, single_clock(400));
+  reference.set_wire(fanout_wire(pristine, same));
+  reference.evaluate();
+  const size_t pins = base.netlist->pins();
+  // The driver sees the first level of the tree (two buffer inputs and a third of the wire), not six pins and 12 fF.
+  EXPECT_FLOAT_EQ(engine.net_load_ff(d.net, 0), 2 * 3 + 4);
+  const float direct = engine.arrival(base.pin(d.driver, "Y"), 0, 0) + 9;
+  EXPECT_GT(engine.arrival(d.sinks.back(), 0, 0), direct);  // two buffer levels on the way
+  // One engine with `cap` and `delay` on a net with a single sink, evaluated from scratch.
+  const auto fresh_with = [&](uint32_t net, const std::vector<float>& cap, const std::vector<float>& delay) {
+    auto wire = fanout_wire(pristine, same);
+    const auto sink = pristine.netlist->sinks_of(net).front();
+    for (size_t k = 0; k < 2; ++k) {
+      wire.net_cap_ff[net * 2 + k] = cap[k];
+      wire.sink_delay_ps[sink * 2 + k] = delay[k];
+    }
+    auto fresh = std::make_unique<fast::Engine>(*pristine.netlist, single_clock(400));
+    fresh->set_wire(std::move(wire));
+    fresh->evaluate();
+    return fresh;
+  };
+  const auto edit = [&](uint32_t net, const std::vector<float>& cap, const std::vector<float>& delay) {
+    const std::vector<uint32_t> sinks(base.netlist->sinks_of(net).begin(), base.netlist->sinks_of(net).end());
+    const std::vector<float> slew{0, 0};
+    engine.set_net_wire(net, cap, sinks, delay, slew);
+  };
+  const auto feed = base.netlist->net_of(base.pin(d.first, "Y"));
+  const auto slow = fresh_with(feed, {40, 80}, {6, 12});
+  const auto out = base.pin(d.driver, "Y");
+  ASSERT_NE(slow->slew(out, 0, 0), reference.slew(out, 0, 0)) << "the edit must change the driver's slew";
+  ASSERT_NE(slow->arrival(d.sinks.front(), 0, 0) - slow->arrival(out, 0, 0), reference.arrival(d.sinks.front(), 0, 0) - reference.arrival(out, 0, 0));
+  const auto m = engine.mark();
+  edit(feed, {40, 80}, {6, 12});
+  EXPECT_NEAR(engine.wns(), slow->report().wns_ps, 1e-3);
+  expect_same_state(engine, *slow, pins, "after the wire into the driver");
+  engine.rollback(m);
+  expect_same_state(engine, reference, pins, "after rollback");
+  // An edit below one sink moves that sink's requirement only: the driver's follows through the tree delays of all
+  // six, which must be the ones of this state and not of the edit that was rolled back.
+  const auto loaded = fresh_with(d.loads[4], {20, 40}, {3, 6});
+  const auto second = engine.mark();
+  edit(d.loads[4], {20, 40}, {3, 6});
+  EXPECT_NEAR(engine.wns(), loaded->report().wns_ps, 1e-3);
+  expect_same_state(engine, *loaded, pins, "after the edit below a sink");
+  engine.rollback(second);
+  expect_same_state(engine, reference, pins, "after the second rollback");
+  engine.end_edits();
+  expect_same_state(engine, reference, pins, "after end_edits");
+}
+
+// With the strengths the realization chooses from, a tree is timed with the fastest one, and behind one stage at
+// the root when that takes the first level's load off a weak source.
+TEST(FastEngine, VirtualTreeTakesTheFastestStrengthAndShieldsAWeakSource) {
+  using fast::test::linear;
+  const std::string cells
+      = "cell(WINV) { area : 2; pin(A) { direction : input; capacitance : 1; } pin(Y) { direction : output; function : \"!A\"; "
+        "timing() { related_pin : A; timing_sense : negative_unate; "
+        + linear("cell_rise", 10, 10, 1) + linear("cell_fall", 15, 10, 1) + linear("rise_transition", 5, .2, 1) + linear("fall_transition", 6, .2, 1)
+        + " } } }\n"
+          "cell(BUFS) { area : 9; pin(A) { direction : input; capacitance : 5; } pin(Y) { direction : output; function : \"A\"; "
+          "timing() { related_pin : A; timing_sense : positive_unate; "
+        + linear("cell_rise", 8, .2, 1) + linear("cell_fall", 9, .2, 1) + linear("rise_transition", 5, .2, 1) + linear("fall_transition", 6, .2, 1)
+        + " } } }\n";
+  const auto evaluate = [&](const char* driver, bool strengths, float& load, float& wns) {
+    Bench b({1.0}, cells);
+    const auto d = build_fanout(b, driver);
+    fast::Engine engine(*b.netlist, single_clock(400));
+    engine.set_wire(fanout_wire(b, d, strengths ? std::vector<uint32_t>{b.types.find("BUFS")} : std::vector<uint32_t>{}));
+    engine.evaluate();
+    load = engine.net_load_ff(d.net, 0);
+    wns = engine.report().wns_ps;
+  };
+  float load = 0, wns = 0, plain_load = 0, plain_wns = 0;
+  evaluate("WINV", false, plain_load, plain_wns);
+  EXPECT_FLOAT_EQ(plain_load, 2 * 3 + 4);  // two BUF inputs and a third of the wire
+  evaluate("WINV", true, load, wns);
+  EXPECT_FLOAT_EQ(load, 5);  // one BUFS input: the shield
+  EXPECT_GT(wns, plain_wns + 20);
+  // A source as strong as the buffers drives the first level itself.
+  evaluate("BUFS", true, load, wns);
+  EXPECT_FLOAT_EQ(load, 2 * 5 + 4);
+}
+
+namespace {
 // The layered design with two launch groups: the flip-flops launch in group 0,
 // the input ports in group 1 against a tighter relation, and one endpoint is
 // not checked for the ports.
@@ -1701,6 +1847,32 @@ TEST(FastEngine, InversionBeforeGeneratedClockOriginDoesNotInvertItsSinks) {
           EXPECT_EQ(captured.inverted, invert_after_source);
         }
       }
+    }
+  }
+}
+
+TEST(FastEngine, DataFeedbackAtClockGateKeepsPropagatedClockOrdered) {
+  Bench b({1});
+  const auto clk = b.netlist->add_input_port("clk");
+  const auto leaf = b.cell("BUF"), ff = b.cell("FF"), gate = b.cell("XOR2");
+  b.netlist->connect(b.port_pin(clk), b.pin(gate, "A"));
+  b.link(ff, "Q", gate, "B");
+  b.link(gate, "Y", leaf, "A");
+  b.link(leaf, "Y", ff, "CLK");
+  b.netlist->finalize();
+  ASSERT_FALSE(b.netlist->loop_pins().empty());
+  const auto order = b.netlist->order();
+  ASSERT_LT(std::ranges::find(order, b.pin(leaf, "A")), std::ranges::find(order, b.pin(gate, "Y")));
+  auto constraints = single_clock(200);
+  constraints.clocks.front().propagated = true;
+  fast::Engine timer(*b.netlist, constraints);
+  timer.evaluate();
+  for (bool early : {false, true}) {
+    for (unsigned edge : {0, 1}) {
+      const auto upstream = timer.clock_edge(b.pin(gate, "Y"), 0, edge, early);
+      const auto downstream = timer.clock_edge(b.pin(ff, "CLK"), 0, edge, early);
+      EXPECT_GT(downstream.arrival, upstream.arrival);
+      EXPECT_TRUE(std::isfinite(downstream.arrival));
     }
   }
 }

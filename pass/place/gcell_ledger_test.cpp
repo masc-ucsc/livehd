@@ -1,0 +1,207 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "gcell_ledger.hpp"
+
+#include "gcell_hints.hpp"
+#include "gtest/gtest.h"
+namespace livehd::gcell {
+TEST(RouteLedger, DisplacedReservationAndRollback) {
+  // The top edge 0-1 has one track. Its waiting net can detour through 2 and 3.
+  Route_ledger ledger(2, 2, {1, 1, 0, 1, 1, 0, 0, 0}, {{0}, {}});
+  Route_ledger::Journal changes;
+  EXPECT_TRUE(ledger.request(1, {0, 0}, &changes));
+  EXPECT_EQ(ledger.path(0), (Route_ledger::Path{1, 3, 4}));
+  EXPECT_EQ(ledger.usage(0), 1);
+  EXPECT_EQ(ledger.usage(4), 1);
+  ledger.restore(changes);
+  EXPECT_EQ(ledger.path(0), (Route_ledger::Path{0}));
+  EXPECT_TRUE(ledger.path(1).empty());
+  EXPECT_EQ(ledger.usage(4), 0);
+}
+TEST(RouteLedger, NoRoomAndCommittedRouteAreAtomic) {
+  Route_ledger ledger(3, 1, {1, 0, 1, 0, 0, 0}, {{2}, {0}});
+  EXPECT_FALSE(ledger.request(1, {0, 2}));
+  EXPECT_EQ(ledger.path(1), (Route_ledger::Path{0}));
+  EXPECT_EQ(ledger.usage(2), 1);
+  Route_ledger square(2, 2, {1, 1, 0, 1, 1, 0, 0, 0}, {{0}, {}});
+  EXPECT_TRUE(square.can_cross(1, 0, true));
+  EXPECT_FALSE(square.can_cross(1, 0, false));
+  ASSERT_TRUE(square.request(0, {0}));
+  EXPECT_FALSE(square.can_cross(1, 0, true));
+  EXPECT_TRUE(square.can_cross(0, 0, false));
+  EXPECT_FALSE(square.request(1, {0}));
+  square.release(0);
+  EXPECT_TRUE(square.request(1, {0}));
+}
+TEST(RouteLedger, AFoundRouteIsRecordedOverAFullEdgeAndRollsBack) {
+  // One track on edge 0, held by a committed route. A second net is refused, unless its path is metal already found.
+  Route_ledger ledger(3, 1, {1, 0, 1, 0, 0, 0}, {{0}, {}});
+  ASSERT_TRUE(ledger.request(0, {0}));
+  int rejected = -1;
+  EXPECT_FALSE(ledger.request(1, {0, 2}, nullptr, &rejected));
+  EXPECT_EQ(rejected, 0);
+  EXPECT_TRUE(ledger.path(1).empty());
+  Route_ledger::Journal changes;
+  rejected = -1;
+  EXPECT_TRUE(ledger.request(1, {0, 2}, &changes, &rejected, true));
+  EXPECT_EQ(rejected, 0);
+  EXPECT_EQ(ledger.path(1), (Route_ledger::Path{0, 2}));
+  EXPECT_EQ(ledger.usage(0), 2);
+  EXPECT_EQ(ledger.path(0), (Route_ledger::Path{0}));  // the committed route stays
+  ledger.restore(changes);
+  EXPECT_TRUE(ledger.path(1).empty());
+  EXPECT_EQ(ledger.usage(0), 1);
+  EXPECT_EQ(ledger.usage(2), 0);
+}
+TEST(RouteLedger, SiteMoveRetainsGuideAndRollsBack) {
+  Route_ledger ledger(3, 1, {1, 0, 1, 0, 0, 0}, {{0}});
+  Route_ledger::Journal changes;
+  EXPECT_TRUE(ledger.attach(0, 1, 2, changes));
+  EXPECT_EQ(ledger.path(0), (Route_ledger::Path{0, 2}));
+  ledger.restore(changes);
+  EXPECT_EQ(ledger.path(0), (Route_ledger::Path{0}));
+  EXPECT_EQ(ledger.usage(2), 0);
+  Route_ledger blocked(3, 1, {1, 0, 0, 0, 0, 0}, {{0}});
+  EXPECT_FALSE(blocked.attach(0, 1, 2, changes));
+  EXPECT_TRUE(changes.empty());
+  EXPECT_EQ(blocked.path(0), (Route_ledger::Path{0}));
+}
+}  // namespace livehd::gcell
+
+TEST(GlobalBuffers, LocalLoadsThatFitStayOnTheirDriver) {
+  const std::vector<int> pins{0, 0, 0};
+  const auto plan = livehd::gcell::cut_buffer_tree({}, pins, 3, 15, 2, 10, 10);
+  EXPECT_TRUE(plan.branches.empty());
+  EXPECT_EQ(plan.root.size(), 2u);
+}
+
+TEST(GlobalBuffers, BoundFanoutAndWireOnTheGivenTree) {
+  const std::vector<std::pair<int, int>> edges{
+      {0, 1},
+      {1, 2},
+      {2, 3},
+      {3, 4},
+      {4, 5},
+      {3, 9}
+  };
+  const std::vector<int> pins{0, 5, 9, 9, 9, 9, 9};
+  const auto plan = livehd::gcell::cut_buffer_tree(edges, pins, 2, 15, 6, 10, 10);
+  ASSERT_FALSE(plan.branches.empty());
+  std::vector<unsigned> leaves(pins.size() - 1), branches(plan.branches.size());
+  auto inspect = [&](const auto& loads, size_t parent) {
+    EXPECT_LE(loads.size(), 2u);
+    for (int index : loads) {
+      if (index < 0) {
+        ASSERT_LT(size_t(-1 - index), parent);
+        ++branches.at(-1 - index);
+      } else {
+        ++leaves.at(index);
+      }
+    }
+  };
+  for (size_t i = 0; i < plan.branches.size(); ++i) {
+    inspect(plan.branches[i].loads, i);
+  }
+  inspect(plan.root, plan.branches.size());
+  for (auto seen : leaves) {
+    EXPECT_EQ(seen, 1u);
+  }
+  for (auto seen : branches) {
+    EXPECT_EQ(seen, 1u);
+  }
+}
+TEST(GlobalBuffers, SideLoadsDoNotDeepenTheTrunkAtEveryTile) {
+  std::vector<std::pair<int, int>> edges;
+  std::vector<int> pins{0};
+  for (int tile = 1; tile <= 64; ++tile) {
+    edges.emplace_back(tile - 1, tile);
+    pins.insert(pins.end(), 3, tile);
+  }
+  const auto plan = livehd::gcell::cut_buffer_tree(edges, pins, 4, 1000, 65, 1, 1);
+  std::vector<unsigned> depth;
+  for (const auto& branch : plan.branches) {
+    unsigned stages = 1;
+    EXPECT_LE(branch.loads.size(), 4u);
+    for (int load : branch.loads) {
+      if (load < 0) {
+        stages = std::max(stages, depth.at(-1 - load) + 1);
+      }
+    }
+    depth.push_back(stages);
+  }
+  ASSERT_FALSE(depth.empty());
+  EXPECT_EQ(*std::ranges::max_element(depth), 3u);  // four root outputs can reach 4^4 leaves
+}
+TEST(GlobalBuffers, DirectLoadsStayOffTheFanoutStages) {
+  // Eight local sinks on a fanout of four: two stages. A direct sink stays on the root beside them.
+  const std::vector<int> local{0, 0, 0, 0, 0, 0, 0, 0, 0};
+  std::vector<char> direct(8);
+  direct[2] = 1;
+  const auto plan = livehd::gcell::cut_buffer_tree({}, local, 4, 15, 2, 10, 10, {}, direct);
+  EXPECT_LE(plan.root.size(), 4u);
+  EXPECT_NE(std::ranges::find(plan.root, 2), plan.root.end());
+  std::vector<unsigned> seen(8);
+  for (int index : plan.root) {
+    if (index >= 0) {
+      ++seen.at(index);
+    }
+  }
+  for (const auto& branch : plan.branches) {
+    EXPECT_LE(branch.loads.size(), 4u);
+    for (int index : branch.loads) {
+      EXPECT_NE(index, 2);
+      if (index >= 0) {
+        ++seen.at(index);
+      }
+    }
+  }
+  for (auto count : seen) {
+    EXPECT_EQ(count, 1u);
+  }
+  // Past the reach a direct sink takes a repeater of its own: the other sinks of its tile do not share it.
+  const std::vector<std::pair<int, int>> edges{
+      {0, 1},
+      {1, 2},
+      {2, 3},
+      {3, 4}
+  };
+  const std::vector<int> far{0, 4, 4, 4, 4, 4};
+  std::vector<char> first(5);
+  first[0] = 1;
+  const auto reached = livehd::gcell::cut_buffer_tree(edges, far, 4, 15, 5, 10, 10, {}, first);
+  size_t owners = 0;
+  for (const auto& branch : reached.branches) {
+    if (std::ranges::find(branch.loads, 0) != branch.loads.end()) {
+      ++owners;
+      EXPECT_EQ(branch.loads, std::vector<int>{0});
+    }
+  }
+  EXPECT_EQ(owners, 1u);
+  // Without the marks the same calls give the trees they gave before.
+  const auto plain = livehd::gcell::cut_buffer_tree({}, local, 4, 15, 2, 10, 10);
+  EXPECT_EQ(std::ranges::find(plain.root, 2), plain.root.end());
+}
+TEST(GlobalBuffers, RoundTripSelectedBranchesAndInstances) {
+  livehd::gcell::Hints h;
+  h.cols = h.rows = 2;
+  h.tile_w = h.tile_h = 10;
+  h.nets["n"].access_tiles = {3, 1, 1};
+  auto& b = h.buffers["d:Q"];
+  b.master = "BUF";
+  b.sinks = {"a:D", "b:D"};
+  b.masters = {"BUF4"};
+  b.instances = {"inserted"};
+  b.topology.branches = {
+      {1, {0, 1}}
+  };
+  b.topology.root = {-1};
+  std::stringstream io;
+  livehd::gcell::write_hints(h, io);
+  const auto parsed = livehd::gcell::read_hints(io);
+  EXPECT_EQ(parsed.nets.at("n").access_tiles, h.nets.at("n").access_tiles);
+  const auto& actual = parsed.buffers.at("d:Q");
+  EXPECT_EQ(actual.instances, b.instances);
+  EXPECT_EQ(actual.masters, b.masters);
+  EXPECT_EQ(actual.sinks, b.sinks);
+  EXPECT_EQ(actual.topology.root, b.topology.root);
+  EXPECT_EQ(actual.topology.branches.at(0).loads, b.topology.branches[0].loads);
+}

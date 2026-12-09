@@ -25,6 +25,9 @@ struct Tmap_options {
   uint32_t max_fanout = 16;     // `buffer -N` cap; 0 disables buffering
   bool boundary = true;         // static + exact boundary re-size
   bool boundary_buffer = true;  // tree region inputs past max_fanout
+  // A derived clock net (a clock gate's output, a region input another region gates) past this many register clock pins
+  // is dealt out through minimum buffers, in netlist order; 0 leaves the net whole for a clock tree built from positions.
+  uint32_t icg_fanout = 16;
   bool port_bypass = false;     // a region output reads the root of its buffer chain
   // A resetless register with a power-on `initial` value maps to a plain DFF cell and drops the value
   // (synth.drop_init); otherwise it stays a native flop, which physical synthesis cannot place.

@@ -77,6 +77,9 @@ Clock_domain plan_clock_domain(const Grid& g, const std::vector<int>& tiles, int
 Clock_charge clock_tree_charge(const Design& d, const Grid& g, unsigned rib_tiles) {
   const int pitch = int(std::max(1u, rib_tiles));
   Clock_charge out{std::vector<int>(g.size(), 0), std::vector<int>(g.size(), 0)};
+  if (d.opt.virtual_clock_leaf_fanout) {
+    out.buffers.assign(g.size(), 0);
+  }
   for (const auto& net : d.nets) {
     if (!net.clock || net.power || net.pins.size() < 2) {
       continue;
@@ -99,6 +102,31 @@ Clock_charge clock_tree_charge(const Design& d, const Grid& g, unsigned rib_tile
     }
     if (!sinks.empty()) {
       const auto cd = plan_clock_domain(g, sinks, pitch);
+      if (!out.buffers.empty()) {
+        // Place leaf proxies on the guessed ribs, one per clock cluster. Trunks use
+        // the median child tile and the same fanout bounds as the physical clock.
+        std::vector<int> level;
+        for (size_t i = 0; i < sinks.size(); ++i) {
+          level.push_back(g.tile(g.col(sinks[i]), cd.tap_rib[i]));
+        }
+        std::ranges::sort(level);
+        size_t fanout = std::max(2u, d.opt.virtual_clock_leaf_fanout);
+        while (!level.empty()) {
+          const size_t groups = (level.size() + fanout - 1) / fanout;
+          std::vector<int> parents;
+          for (size_t i = 0; i < groups; ++i) {
+            const size_t first = i * level.size() / groups, end = (i + 1) * level.size() / groups;
+            const int tile = level[(first + end - 1) / 2];
+            ++out.buffers[tile];
+            parents.push_back(tile);
+          }
+          if (parents.size() == 1) {
+            break;
+          }
+          level = std::move(parents);
+          fanout = std::max(2u, d.opt.virtual_clock_trunk_fanout ? d.opt.virtual_clock_trunk_fanout : d.opt.virtual_clock_leaf_fanout);
+        }
+      }
       for (int r = cd.ribs.front(); r <= cd.ribs.back(); ++r) {
         ++out.v[size_t(g.tile(cd.trunk_c, r))];
       }

@@ -278,6 +278,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
   if (!io.on_incomplete) {
     if (const auto left = unrouted_nets(routed); left > 0) {
       out.report = std::format(R"({{"stop":"route incomplete","unrouted":{}}})", left);
+      out.routed = std::move(routed);
       return out;
     }
   }
@@ -296,6 +297,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
   std::string report = "{";
   if (!buffer) {
     out.report = R"({"stop":"no delay cell"})";
+    out.routed = std::move(routed);
     return out;
   }
   double cin = 0;
@@ -343,6 +345,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
   if (io.skip_unfixable && before.hold_wns && hold_deficit_unfixable(ps(before, *before.hold_wns), io.plan.target_ps, io.plan.max_chain, estimate)) {
     out.report = std::format(R"({{"stop":"unfixable","hold_wns_ps":{:.2f},"target_ps":{:g},"max_chain_ps":{:.2f}}})", ps(before, *before.hold_wns),
                              io.plan.target_ps, double(std::max(1u, io.plan.max_chain)) * estimate);
+    out.routed = std::move(routed);
     return out;
   }
   // Timed again here: the start nets come from the engine state of the last evaluation, which must be this one.
@@ -766,7 +769,13 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         result = check.take_floorplan(def);
       } catch (const std::exception& e) {
         report += std::format(R"(,"stop":"route: {}"}})", e.what());
+        if (out.changed) {
+          ph::write_def(routed, out.routed_def);
+          placed.graph->get_input_node().attr(attrs::placement_rc).set(ph::serialize_parasitics(*placed.parasitics));
+        }
         out.report = report + "]}";
+        out.timing = std::move(score);
+        out.routed = std::move(routed);
         return out;
       }
       if (!debug::env<"LHD_HOLD_DUMP">()) {

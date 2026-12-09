@@ -213,6 +213,9 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!read("max_fanout", "16", mapping.max_fanout)) {
     return invalid_option("max_fanout", "an integer in [0, 4294967295]; 0 disables the `buffer -N` tail");
   }
+  if (!read("icg_fanout", "16", mapping.icg_fanout) || mapping.icg_fanout == 1) {
+    return invalid_option("icg_fanout", "0 (no clock fanout tree) or an integer in [2, 4294967295]");
+  }
   mapping.pre = std::string(var.get_stage("tmap_pre", "&dch -f -C 500"));
   // Mapping prep runs in GIA, so keep its narrower command set.
   static constexpr std::string_view gia_steps[] = {"&dch", "&synch2", "&syn2", "&syn3", "&syn4", "&fraig", "&sweep", "&b", "&st"};
@@ -748,6 +751,12 @@ void Pass_usyn::setup() {
                        "size every tmap region against its partition environment, then re-size each in place against the "
                        "exact stitched loads/drivers (exact re-size needs delay and an NLDM Liberty)",
                        "false");
+  m.add_label_optional("icg_fanout",
+                       "max register clock pins one derived clock net drives inside a tmap region (a clock gate's output, a "
+                       "region input another region gates): past it the net is dealt out, in netlist order, through a tree of "
+                       "the library's smallest buffer. 0 leaves the net whole, for a clock tree that groups the flops by "
+                       "position (synth.place.pcrs.clock)",
+                       "16");
   m.add_label_optional("boundary_buffer", "tree every tmap region input's fanout past max_fanout by declaring boundary_drive as its driver", "true");
   m.add_label_optional("memory",
                        "false|true|auto: how the mapping step realizes a native memory. false keeps it a native block; true "
@@ -1030,6 +1039,12 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     options.design.gated_fold = std::move(fold);
   }
   options.design.tune_context = options.tmap + "/delay-" + std::to_string(options.mapping.delay_ps);
+  if (options.tmap == "native" && options.mapping.delay_ps > 0) {
+    // The native technology mapper covers the subject graph without ABC's
+    // Boolean restructuring. An eight-bit ripple carry already limits lhdtrack's
+    // add and br_counter paths, so give timed narrow sums Brent-Kung carries too.
+    options.design.prefix_sum_min_width = 8;
+  }
   if (!options.mapping.library.empty()) {
     const auto digest = file_digest(options.mapping.library);
     if (!digest) {

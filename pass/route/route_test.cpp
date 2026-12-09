@@ -88,6 +88,69 @@ Router mux_router() {
   return r;
 }
 
+TEST(RouteCost, GlobalEdgeCostsUseThePhysicalTileOnEachLayer) {
+  auto r = mux_router();
+  auto hints = std::make_shared<livehd::gcell::Hints>();
+  hints->x0 = 2030;
+  hints->y0 = 1590;
+  hints->tile_w = 3000;
+  hints->tile_h = 1770;
+  hints->cols = 7;
+  hints->rows = 5;
+  hints->site_capacity.assign(35, 10);
+  hints->edge_capacity.assign(70, 2);
+  r.hints = hints;
+  r.opt.gcell_repair = true;
+  r.hints_bind();
+  for (const auto& layer : r.L) {
+    ASSERT_EQ(layer.track_gcell.size(), layer.tc.size());
+    ASSERT_EQ(layer.stop_gcell.size(), layer.stops.size());
+    for (size_t track = 0; track < layer.tc.size(); ++track) {
+      for (size_t stop = 0; stop < layer.stops.size(); ++stop) {
+        const int across = layer.tc[track], along = layer.stops[stop];
+        EXPECT_EQ(layer.track_gcell[track] + layer.stop_gcell[stop], layer.horiz ? hints->gcell_of(along, across) : hints->gcell_of(across, along));
+        for (int direction : {-1, 1}) {
+          const int end = along + direction * layer.ext;
+          const int offset = direction < 0 ? layer.stop_gcell_lo[stop] : layer.stop_gcell_hi[stop];
+          EXPECT_EQ(layer.track_gcell[track] + offset, layer.horiz ? hints->gcell_of(end, across) : hints->gcell_of(across, end));
+        }
+      }
+    }
+  }
+}
+
+TEST(RouteCost, AMinimumAreaLandingCanExtendAwayFromADeniedGcellEdge) {
+  auto r = mux_router();
+  auto hints = std::make_shared<livehd::gcell::Hints>();
+  hints->tile_w = 10000;
+  hints->tile_h = 20000;
+  hints->cols = 4;
+  hints->rows = 1;
+  r.hints = hints;
+  using Ledger = livehd::gcell::Route_ledger;
+  r.route_ledger.emplace(4, 1, std::vector<int>(8, 0), std::vector<Ledger::Path>(r.nets.size()));
+  const int net = net_index(r, "a2");
+  const int metal = layer_index(r, "met3");
+  ASSERT_GE(net, 0);
+  ASSERT_GE(metal, 0);
+  ASSERT_TRUE(r.L[metal].horiz);
+  for (bool retry : {false, true}) {
+    if (retry) {
+      r.denied_edges[net].insert(0);
+    }
+    Router::Undo undo;
+    ASSERT_TRUE(r.place(metal, 0, 9900, 9950, net, undo, 300));
+    const auto& segments = r.L[metal].tr[0].s;
+    const auto landing = std::ranges::find(segments, net, &Seg::net);
+    ASSERT_NE(landing, segments.end());
+    EXPECT_EQ(landing->hi - landing->lo, 300);
+    EXPECT_EQ(landing->hi < 10000, retry);
+    EXPECT_LE(landing->lo, 9900);
+    EXPECT_GE(landing->hi, 9950);
+    r.restore(undo);
+  }
+}
+
 TEST(RouteCost, ClockTrunkDiscountFollowsNetSpanAndLayerStack) {
   Router r;
   r.fp.dbu = 2000;
@@ -393,6 +456,32 @@ TEST(RouteRules, DetourBoundIsWaivedForANetThatKeepsEndingOnIt) {
 }  // namespace
 
 namespace {
+TEST(RouteRules, CoordinatedRouteReachesAPinBetweenCrossingTracks) {
+  const std::string pins
+      = "COMPONENTS 0 ;\nEND COMPONENTS\nPINS 2 ;\n"
+        "- a + NET n + DIRECTION INPUT + LAYER met3 ( -300 -150 ) ( 300 150 ) + PLACED ( 300 5780 ) N ;\n"
+        "- b + NET n + DIRECTION OUTPUT + LAYER met3 ( -60 -150 ) ( 0 150 ) + PLACED ( 30360 5780 ) N ;\nEND PINS\n";
+  const auto def = write("terminal_between_tracks.def", frame(pins, "NETS 1 ;\n- n ( PIN a ) ( PIN b ) ;\nEND NETS\n"));
+  for (bool repair : {false, true}) {
+    Router r;
+    r.opt.gcell_repair = repair;
+    r.setup(lefs(), def);
+    const auto& pin = r.nets.at(net_index(r, "n")).pins.at(1);
+    ASSERT_EQ(pin.name, "b");
+    if (!repair) {
+      EXPECT_TRUE(pin.cands.empty());
+      continue;
+    }
+    ASSERT_FALSE(pin.cands.empty());
+    for (const auto& c : pin.cands) {
+      EXPECT_GE(c.x, 30300);
+      EXPECT_LE(c.x, 30360);
+      EXPECT_EQ(r.L[c.L].stop_up[c.s], -1);
+      EXPECT_EQ(r.L[c.L].stop_dn[c.s], -1);
+    }
+  }
+}
+
 // Two bars on adjacent tracks need a detour: two cuts at the same column would
 // violate the cut spacing. A slightly dearer arrival can finish the connection.
 TEST(RouteRules, NearbyTerminalsRetryDistinctViaApproachesInTheLocalWindow) {
@@ -674,6 +763,47 @@ TEST(RouteSites, RowGapWalkMatchesEveryFittingOrigin) {
       }
     }
   }
+}
+
+// The aims of a row's floating cells are not in the row's order: a cell may be planned past a placed neighbour that
+// its aim is short of. A cell that takes a site joins the plan between the placed cells on either side of that site,
+// and among the floating cells planned there by their aims. plan_bounds reads a cell's room from that order; a cell
+// planned on the wrong side of a placed neighbour was slid over it (ASAP7 NVDLA partition_a, 2026-12-08: a NAND2 over
+// a late buffer by one site).
+TEST(RouteSites, ACellTakingASiteJoinsThePlanBetweenItsPlacedNeighbours) {
+  Router r;
+  r.site = 1;
+  enum { before, placed_left, planned_past_a, planned_past_b, placed_right, seated, later, count };
+  const std::array<int, count> at{50, 200, 100, 120, 400, 110, 250};  // sites of the placed cells, aims of the others
+  r.cinfo.resize(count);
+  r.fp.components.resize(count);
+  r.plan_pos.assign(count, -1);
+  r.plan_y.assign(count, 0);
+  for (int c = 0; c < count; ++c) {
+    r.cinfo[c].w = 10;
+    r.cinfo[c].gx = at[c];
+    r.cinfo[c].settled = false;
+    r.fp.components[c].place.x = at[c];
+  }
+  for (int c : {placed_left, placed_right}) {
+    r.cinfo[c].settled = true;
+    r.row_cells[0].push_back(c);
+  }
+  r.row_span[0] = {0, 500};
+  r.plan[0] = {before, placed_left, planned_past_a, planned_past_b, placed_right};
+  r.reindex(0);
+
+  r.plan_move(seated, 0, at[seated]);  // a site left of placed_left, though two aims planned right of it are lower
+  EXPECT_EQ(r.plan[0], (std::vector<int>{before, seated, placed_left, planned_past_a, planned_past_b, placed_right}));
+  r.cinfo[seated].settled = true;
+  r.row_cells[0].insert(r.row_cells[0].begin(), seated);
+  int lo = 0, hi = 0;
+  r.plan_bounds(seated, lo, hi);
+  EXPECT_EQ(lo, 10) << "the floating cell planned before it keeps its width";
+  EXPECT_EQ(hi, 200) << "the placed cell on its right bounds it";
+
+  r.plan_move(later, 0, at[later]);  // between the two placed cells: after the floating cells whose aims are lower
+  EXPECT_EQ(r.plan[0], (std::vector<int>{before, seated, placed_left, planned_past_a, planned_past_b, later, placed_right}));
 }
 
 // Owner rule 2026-12-02: no routed result may depend on time. The routing loop's cutoff is counted in search
@@ -962,5 +1092,60 @@ TEST(RouteRules, MacroEdgePinLandsBesideAWideObstructionByParallelRunLength) {
   for (const auto& f : result.verify_findings) {
     ADD_FAILURE() << f.kind << " " << f.layer << " " << f.nets << " " << f.xl << "," << f.yl << " " << f.xh << "," << f.yh;
   }
+}
+// A route in two stages (the clock stage, then the signals): the first gives every macro edge pin its outward bar and
+// routes around the bars; its wires are fixed metal for the second. Fitted anew beside such a wire a bar can come out
+// shorter or find no room at all, and the pin is left without a landing (ASAP7 LiteEth, 2026-12-08: one open net of a
+// memory data pin beside a clock wire). The second stage takes the first one's bars as they were (Frame::edge_stubs).
+TEST(RouteRules, AMacroEdgePinTakesAgainTheBarAnEarlierStageGaveIt) {
+  const std::string comps = "COMPONENTS 2 ;\n- m0 SRAM + FIXED ( 9120 0 ) N ;\n- u0 INV_X1 + PLACED ( 1520 2800 ) FS ;\nEND COMPONENTS\n";
+  const std::string pin_net = "- q ( m0 rd ) ( u0 A ) ;\n";
+  const auto bar_of = [](const Router& r) {
+    const int ni = net_index(r, "q");
+    return std::ranges::find_if(r.stubs, [&](const auto& s) { return s.net == ni && r.nets[ni].pins[s.pin].name == "m0/rd"; });
+  };
+  const auto landings = [](const Router& r) {
+    const int ni = net_index(r, "q");
+    size_t n = 0;
+    for (const auto& p : r.nets[ni].pins) {
+      n += p.name == "m0/rd" ? p.cands.size() : 0;
+    }
+    return n;
+  };
+  Router first;
+  first.setup(n45_macro_lefs(), write("n45_bar_first.def", n45_frame(comps, "NETS 1 ;\n" + pin_net + "END NETS\n")));
+  const auto bar = bar_of(first);
+  ASSERT_NE(bar, first.stubs.end());
+  ASSERT_LT(bar->lo, bar->pin_lo) << "the pin is on the macro's left edge: its bar runs left";
+  ASSERT_GT(landings(first), 0U);
+  // A bar is not fitted again when the earlier stage names one: here a shorter one than this frame alone would give.
+  const auto& ly = first.L[bar->l];
+  const int given = bar->lo + 2 * ly.pitch;
+  ASSERT_LT(given, bar->pin_lo);
+  Router kept;
+  kept.kept_stubs[{"m0/rd", ly.name, bar->plo, bar->pin_lo}] = {given, bar->hi};
+  kept.setup(n45_macro_lefs(), write("n45_bar_kept.def", n45_frame(comps, "NETS 1 ;\n" + pin_net + "END NETS\n")));
+  const auto kept_bar = bar_of(kept);
+  ASSERT_NE(kept_bar, kept.stubs.end());
+  EXPECT_EQ(kept_bar->lo, given);
+  EXPECT_EQ(kept_bar->hi, bar->hi);
+  EXPECT_EQ(kept.stat["edge_pin_stubs_kept"], 1);
+  EXPECT_EQ(kept.stat["edge_pin_stubs"], 1);
+  EXPECT_EQ(kept.stat["edge_pin_stub_blocked"], 0);
+  EXPECT_GT(landings(kept), 0U);
+
+  // the handoff as the flow makes it: the first stage's outcome names the bar, the next frame carries it
+  livehd::routing::Frame stage;
+  stage.lefs = n45_macro_lefs();
+  stage.input_def = write("n45_bar_stage.def", n45_frame(comps, "NETS 1 ;\n" + pin_net + "END NETS\n"));
+  stage.output_def = (tmp_dir() / "n45_bar_stage_out.def").string();
+  const auto outcome = livehd::routing::route_frame(stage, livehd::routing::parse_settings({}));
+  ASSERT_EQ(outcome.edge_stubs.size(), 1U);
+  EXPECT_EQ(outcome.edge_stubs[0].pin, "m0/rd");
+  EXPECT_EQ(outcome.edge_stubs[0].layer, ly.name);
+  EXPECT_EQ(outcome.edge_stubs[0].across, bar->plo);
+  EXPECT_EQ(outcome.edge_stubs[0].pin_lo, bar->pin_lo);
+  EXPECT_EQ(outcome.edge_stubs[0].lo, bar->lo);
+  EXPECT_EQ(outcome.edge_stubs[0].hi, bar->hi);
 }
 }  // namespace

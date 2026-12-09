@@ -53,7 +53,8 @@ def reset_loads(name, pins=('RESET_B',)):
     for net in nets.split(';'):
         conns = re.findall(r'\(\s*(\S+)\s+(\S+)\s*\)', net)
         if '__place_tie' not in net and any(pin in pins for _, pin in conns):
-            worst = max(worst, sum(1 for inst, _ in conns if inst != 'PIN') - 1)
+            # The single driver can be a port or a cell. Count every other load on this net.
+            worst = max(worst, len(conns) - 1)
     components = re.search(r'^COMPONENTS \d+ ;(.*?)^END COMPONENTS', text, re.S | re.M).group(1)
     return worst, len(re.findall(r'^\s*- \S*__place_rsttree\S* ', components, re.M))
 

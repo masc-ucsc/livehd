@@ -4,20 +4,41 @@
 // Route-first is bound to them; what it cannot do inside them is reported per gcell for the next global-route round.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <istream>
+#include <map>
 #include <ostream>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "gcell_buffer_tree.hpp"
+
 namespace livehd::gcell {
+struct Buffer_assignment {
+  std::string master;
+  std::vector<std::string> sinks, instances, masters;
+  Buffer_topology topology;
+};
+using Buffer_assignments = std::map<std::string, Buffer_assignment>;
+struct Realization_history {
+  std::array<int64_t, 6> grid{};
+  std::map<std::string, unsigned> buffers;
+  std::map<std::string, std::pair<double, double>> flop_targets;
+  std::map<int, int> cuts;
+};
 struct Hints {
+  std::set<std::string> reset_nets;
+  Buffer_assignments buffers;  // original driver pin -> branches on its global tree
   // DEF DBU; gcell index = row * cols + col
   int64_t x0 = 0, y0 = 0, tile_w = 0, tile_h = 0;
   int cols = 0, rows = 0;
+  std::vector<int> site_capacity;     // placeable row sites per tile, after fixed obstacles
+  std::vector<int> edge_capacity;     // interleaved east/north edge limits of the real-capacity plan, when requested
   std::vector<float> util_h, util_v;  // per gcell: the busiest edge touching it, demand over the admitted capacity
   // Per gcell: of the global-route edges at it, the share that belong to trees the maze had to make. The global
   // router tries a net's Steiner tree as straight, L and then Z routes and goes to the maze only when none fits (a
@@ -30,6 +51,7 @@ struct Hints {
     unresolved = 2  // the global router found no tree: not binding
   };
   struct Net {
+    std::vector<int> access_tiles;  // pin order for repairing the selected route
     std::vector<int> gcells;  // sorted, unique
     std::vector<int> edges;   // the global route's tree: pairs of adjacent gcells (2 entries per edge)
     // The Steiner tree the global route followed, made on the net's pins: the one tree both routers use. Empty when
@@ -58,6 +80,20 @@ struct Hints {
 
 inline void write_hints(const Hints& h, std::ostream& out) {
   out << "grid " << h.x0 << ' ' << h.y0 << ' ' << h.tile_w << ' ' << h.tile_h << ' ' << h.cols << ' ' << h.rows << '\n';
+  if (!h.site_capacity.empty()) {
+    out << "site_capacity";
+    for (int v : h.site_capacity) {
+      out << ' ' << v;
+    }
+    out << '\n';
+  }
+  if (!h.edge_capacity.empty()) {
+    out << "edge_capacity";
+    for (int value : h.edge_capacity) {
+      out << ' ' << value;
+    }
+    out << '\n';
+  }
   for (const auto* v : {&h.util_h, &h.util_v, &h.maze_share}) {
     out << (v == &h.util_h ? "util_h" : v == &h.util_v ? "util_v" : "maze_share");
     for (float u : *v) {
@@ -86,6 +122,39 @@ inline void write_hints(const Hints& h, std::ostream& out) {
     for (const auto& p : n.tree_pins) {
       out << ' ' << p.comp << ' ' << p.name << ' ' << p.vertex;
     }
+    for (int tile : n.access_tiles) {
+      out << ' ' << tile;
+    }
+    out << '\n';
+  }
+  for (const auto& net : h.reset_nets) {
+    out << "reset " << net << '\n';
+  }
+  for (const auto& [driver, plan] : h.buffers) {
+    out << "buffers " << driver << ' ' << plan.master << ' ' << plan.sinks.size();
+    for (const auto& sink : plan.sinks) {
+      out << ' ' << sink;
+    }
+    out << ' ' << plan.topology.branches.size();
+    const auto loads = [&](const auto& v) {
+      out << ' ' << v.size();
+      for (int i : v) {
+        out << ' ' << i;
+      }
+    };
+    size_t index = 0;
+    for (const auto& branch : plan.topology.branches) {
+      out << ' ' << plan.instances.at(index++);
+      out << ' ' << branch.tile;
+      loads(branch.loads);
+    }
+    loads(plan.topology.root);
+    if (!plan.masters.empty()) {
+      out << " masters";
+      for (const auto& name : plan.masters) {
+        out << ' ' << name;
+      }
+    }
     out << '\n';
   }
   for (const auto& [name, g] : h.cells) {
@@ -103,6 +172,69 @@ inline Hints read_hints(std::istream& in) {
     }
     if (key == "grid") {
       ls >> h.x0 >> h.y0 >> h.tile_w >> h.tile_h >> h.cols >> h.rows;
+    } else if (key == "reset") {
+      std::string net;
+      if (!(ls >> net)) {
+        throw std::runtime_error("missing reset net name");
+      }
+      h.reset_nets.insert(std::move(net));
+    } else if (key == "buffers") {
+      std::string driver;
+      Buffer_assignment plan;
+      size_t n;
+      const auto count = [&]() {
+        if (!(ls >> n) || n > line.size()) {
+          throw std::runtime_error("invalid global buffer plan count");
+        }
+        return n;
+      };
+      ls >> driver >> plan.master;
+      plan.sinks.resize(count());
+      for (auto& sink : plan.sinks) {
+        ls >> sink;
+      }
+      plan.topology.branches.resize(count());
+      size_t available = 0;
+      const auto loads = [&](auto& v) {
+        v.resize(count());
+        for (int& i : v) {
+          if (!(ls >> i) || i < -int64_t(available) || i >= int64_t(plan.sinks.size())) {
+            throw std::runtime_error("invalid global buffer load");
+          }
+        }
+      };
+      plan.instances.resize(plan.topology.branches.size());
+      for (auto& branch : plan.topology.branches) {
+        ls >> plan.instances[available];
+        if (!(ls >> branch.tile) || branch.tile < 0 || branch.tile >= int64_t(h.cols) * h.rows) {
+          throw std::runtime_error("invalid buffer gcell");
+        }
+        loads(branch.loads);
+        ++available;
+      }
+      loads(plan.topology.root);
+      if (std::string tag; ls >> tag) {
+        if (tag != "masters") {
+          throw std::runtime_error("unexpected global buffer plan field");
+        }
+        for (std::string master; ls >> master;) {
+          plan.masters.push_back(std::move(master));
+        }
+        if (plan.masters.size() != plan.instances.size()) {
+          throw std::runtime_error("global buffer master count differs from instance count");
+        }
+      }
+      if (!h.buffers.emplace(driver, std::move(plan)).second) {
+        throw std::runtime_error("duplicate global buffer plan");
+      }
+    } else if (key == "site_capacity") {
+      for (int v; ls >> v;) {
+        h.site_capacity.push_back(v);
+      }
+    } else if (key == "edge_capacity") {
+      for (int value; ls >> value;) {
+        h.edge_capacity.push_back(value);
+      }
     } else if (key == "util_h" || key == "util_v" || key == "maze_share") {
       auto& v = key == "util_h" ? h.util_h : key == "util_v" ? h.util_v : h.maze_share;
       for (float u; ls >> u;) {
@@ -140,6 +272,13 @@ inline Hints read_hints(std::istream& in) {
           n.tree_pins.resize(np);
           for (auto& p : n.tree_pins) {
             ls >> p.comp >> p.name >> p.vertex;
+          }
+          // Older handoffs end at the Steiner pins. Capacity replay also needs the pin tiles in order.
+          for (int tile; ls >> tile;) {
+            if (tile < 0 || tile >= int64_t(h.rows) * h.cols) {
+              throw std::runtime_error("invalid global access tile");
+            }
+            n.access_tiles.push_back(tile);
           }
         } else {
           ls.clear();  // a file without the Steiner trees

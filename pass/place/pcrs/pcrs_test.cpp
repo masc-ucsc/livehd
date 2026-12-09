@@ -475,6 +475,47 @@ TEST_F(Pcrs, AReasonToDeepenJumpsToTheDepthWhereHopsBranchByAtMostEight) {
   EXPECT_EQ(small.get("rst@clk"), std::optional<unsigned>{2u});
 }
 
+TEST_F(Pcrs, AsyncOnlyPipelineStagesHaveLocalInactiveTiesAfterRetargeting) {
+  auto lib = cells();
+  lib.dffs.clear();
+  ASSERT_EQ(lib.async_dffs.size(), 1u);
+  auto& model = lib.async_dffs.front();
+  // Exercise one active-high and one active-low asynchronous input.
+  model.reset0_low = false;
+  model.reset1_low = true;
+  liberty::create_dff_io(library, model);
+  add_flops(24, clock);
+  Stage_ties ties;
+  for (size_t i = 0; i < ties.size(); ++i) {
+    const std::string name = i ? "TIEHI" : "TIELO";
+    tech.macros[name] = core_macro({"Y"});
+    ties[i] = {io_of(name, {}, "Y"), "Y"};
+  }
+  const Options opts{.fanout = 8, .stage_ties = &ties};
+  for (const auto levels : {1u, 2u, 0u}) {
+    const auto stats = build_reset(*graph, tech, lib, opts, depth(levels));
+    ASSERT_EQ(stats.networks, 1u);
+    unsigned stages = 0, tie_count = 0;
+    for (auto node : graph->body().nodes()) {
+      if (node.attr(attrs::pcrs_stage).has()) {
+        ++stages;
+        for (const bool value : {false, true}) {
+          auto driver = node.get_sink_pin(model.reset_pin(value)).get_driver_pins();
+          ASSERT_EQ(driver.size(), 1u);
+          EXPECT_EQ(driver.front().get_master_node().get_subnode_io(), ties[model.reset_low(value)].io);
+          EXPECT_EQ(fanout(driver.front()), 1u);
+        }
+        EXPECT_EQ(driver_named(node, "CLK"), clock);
+      } else if (node.get_subnode_io() == ties[0].io || node.get_subnode_io() == ties[1].io) {
+        ++tie_count;
+      }
+    }
+    EXPECT_EQ(stages, stats.flops);
+    EXPECT_EQ(tie_count, 2 * stages);
+    EXPECT_EQ(stages > 0, levels > 0);
+  }
+}
+
 TEST_F(Pcrs, ADepthZeroNetworkGrowsWhenItsBuffersAreOnTheWorstPath) {
   add_flops(40, clock);
   const auto lib = cells();

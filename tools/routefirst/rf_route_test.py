@@ -352,6 +352,32 @@ class RouteTest(unittest.TestCase):
         self.assertEqual({k: v for k, v in stats.items() if k.startswith("verify_") and v}, {})
         self.assertRegex((self.root / "out.def").read_text(), r"M3 \( 415 502 0 \) \( \* 556 0 \)")
 
+    def test_macro_pin_and_short_extension_cover_via(self):
+        self.with_vias()
+        block = ("MACRO SRAM\n CLASS BLOCK ; ORIGIN 0 0 ; SIZE 0.216 BY 0.270 ;\n"
+                 " PIN P\n DIRECTION INPUT ; PORT LAYER M4 ; RECT 0 0.060 0.072 0.084 ; END\n END P\n"
+                 " OBS\n LAYER M3 ; RECT 0 0 0.216 0.270 ;\n LAYER M4 ; RECT 0 0 0.216 0.270 ;\n END\nEND SRAM\n")
+        (self.root / "cells.lef").write_text(CELLS.replace("END LIBRARY", block + "END LIBRARY"))
+        frame = self.frame(["- ram SRAM + FIXED ( 279 270 ) N ;", "- a BUF + FIXED ( 108 270 ) N ;"],
+                           ["- n ( a Z ) ( ram P ) ;"])
+        # Only the part of the via enclosure beyond the pin needs new M4.
+        frame = frame.replace("NETS 1", "BLOCKAGES 1 ;\n- LAYER M4 RECT ( 55 282 ) ( 173 306 ) ;\nEND BLOCKAGES\nNETS 1")
+        stats = self.run_router(frame, "--verify")
+        self.assertEqual(stats["nets_routed"], 1)
+        self.assertEqual(stats["edge_pin_stub_wires"], 1)
+        self.assertFalse({k: v for k, v in stats.items() if k.startswith("verify_") and v})
+        self.assertIn("M4 ( 267 342 0 ) ( 351 * 0 )", (self.root / "out.def").read_text())
+        blocked = self.run_router(frame.replace("173 306", "185 306"), "--verify")
+        self.assertEqual(blocked["nets_routed"], 0)
+        # This pin already meets the area rule. Eight DBU still need to extend
+        # beyond its edge to enclose the via at the nearest free M5 track.
+        long_pin = block.replace("0.072 0.084", "0.084 0.084")
+        (self.root / "cells.lef").write_text(CELLS.replace("END LIBRARY", long_pin + "END LIBRARY"))
+        stats = self.run_router(frame, "--verify")
+        self.assertEqual(stats["nets_routed"], 1)
+        self.assertFalse({k: v for k, v in stats.items() if k.startswith("verify_") and v})
+        self.assertIn("M4 ( 271 342 0 ) ( 363 * 0 )", (self.root / "out.def").read_text())
+
     def test_direct_macro_via_keeps_pin_metal_in_the_lef(self):
         self.with_vias()
         block = ("MACRO BLK\n CLASS BLOCK ; ORIGIN 0 0 ; SIZE 0.216 BY 0.216 ;\n"

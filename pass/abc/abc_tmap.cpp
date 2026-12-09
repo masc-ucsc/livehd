@@ -79,6 +79,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   // Physical techniques only: buffering, gate sizing to the budget, boundary
   // environment/re-size and the mapping-only slack-to-area re-map.
   options.max_fanout = request.max_fanout;
+  options.icg_fanout = request.icg_fanout;
   options.boundary = request.boundary;
   options.boundary_buffer = request.boundary_buffer;
   options.port_bypass = request.port_bypass;
@@ -93,9 +94,9 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   // Every effective physical option is spelled here: the recipe (and thus each
   // region key) and the cache salt below both carry it verbatim.
   const auto physical = std::format(
-      "max_fanout={}|boundary={}|boundary_buffer={}|boundary_drive={}|io_load={}|"
+      "max_fanout={}|icg_fanout={}|boundary={}|boundary_buffer={}|boundary_drive={}|io_load={}|"
       "boundary_rounds={}|reg_margin={}|area_relax={}|pre={}{}{}{}{}",
-      request.max_fanout, request.boundary, request.boundary_buffer, request.boundary_drive, request.io_load, request.boundary_rounds, request.reg_margin,
+      request.max_fanout, request.icg_fanout, request.boundary, request.boundary_buffer, request.boundary_drive, request.io_load, request.boundary_rounds, request.reg_margin,
       request.area_relax_pct, request.pre, request.port_bypass ? "|port_bypass=1" : "", request.drop_init ? "|drop_init=1" : "",
       request.derived_clock ? "|derived_clock=1" : "",
       *memory_mode != synth::Memory_fold::Never ? std::format("|memory={}/{}", request.memory, request.memory_max_bits) : std::string{});

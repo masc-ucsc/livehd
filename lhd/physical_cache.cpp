@@ -123,6 +123,15 @@ void copy_tree(const fs::path& source, const fs::path& destination) {
 }
 }  // namespace
 
+std::string physical_design_digest(const fs::path& compiled) {
+  rapidjson::StringBuffer bytes;
+  rapidjson::Writer<rapidjson::StringBuffer> writer(bytes);
+  write_inventory(writer, inventory(compiled));
+  llvm::SHA256 hash;
+  hash.update(llvm::StringRef(bytes.GetString(), bytes.GetSize()));
+  return llvm::toHex(hash.final(), /*LowerCase=*/true);
+}
+
 Physical_cache::Physical_cache(fs::path directory, fs::path compiled, std::string descriptor, std::vector<std::string> dependencies)
     : directory_(std::move(directory)), compiled_(std::move(compiled)), descriptor_(std::move(descriptor)), dependencies_(std::move(dependencies)) {}
 

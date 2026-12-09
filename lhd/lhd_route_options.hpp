@@ -191,6 +191,7 @@ inline constexpr Route_setting route_settings[] = {
      flat_route,    Route_value::path,
      "Gcell hints file from the global router (legroute_plan_tool HINTS=path); the flow passes them in memory."                                                                                                 },
     {                 "gcell_report",                              flat_route,    Route_value::path,                                         "Per-gcell report of what route-first could not do, by kind (TSV)."},
+    {"gcell_repair", flat_route, Route_value::flag, "Check detailed routes and cell moves against the global route capacities."},
     {                   "gcell_bind",
      flat_route,    Route_value::flag,
      "Route-first searches a net only in its global-route gcells and sites a cell only in its gcell."                                                                                                           },

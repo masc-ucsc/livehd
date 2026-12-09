@@ -13,6 +13,129 @@
 namespace livehd::placement {
 using Fixture = Legroute_test_frame;
 
+TEST(LegroutePlan, PreservesAreaForADeferredMultilevelTreeAtTheFinalVerdict) {
+  Fixture f;
+  f.tech.macros["buf"] = f.tech.macros.at("inv");
+  for (int n : {3, 5}) {
+    std::vector<std::pair<size_t, std::string>> pins{
+        {f.cell("inv", 0, 250 * n), "Y"}
+    };
+    for (int i = 0; i < n; ++i) {
+      pins.emplace_back(f.cell("inv", 100 + i * 100, 250 * n), "A");
+    }
+    f.net(pins);
+  }
+  Legroute_options opt;
+  opt.keep_edge_capacity = true;
+  opt.clock_charge = false;
+  opt.tile_rows = 8;
+  opt.tile_flops = 8;
+  opt.buffer_drive = {"buf", "A", "Y", 2, 10000};
+  opt.buffer_drive.max_cells = 100;
+  opt.buffer_drive.area_budget = 0.075;  // three stages, although the cell limit has room for both trees
+  gcell::Hints hints;
+  const auto original = legroute_plan(f.tech, f.fp, f.timing, opt);
+  EXPECT_EQ(original.buffer_demand.worst_root, 5u);
+  EXPECT_EQ(original.buffer_demand.deferred_net, 1u);
+  auto preclock = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr);
+  EXPECT_EQ(preclock.buffer_demand.worst_root, 5u);
+  opt.fund_deferred_tree = true;
+  const auto verdict = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
+  EXPECT_EQ(verdict.buffer_demand.worst_root, 3u);
+  EXPECT_EQ(verdict.unrouted, 0u);
+  EXPECT_EQ(verdict.overflow_tracks, 0u);
+  ASSERT_EQ(hints.buffers.size(), 1u);
+  EXPECT_EQ(hints.buffers.begin()->second.sinks.size(), 5u);
+  EXPECT_EQ(hints.buffers.begin()->second.masters.size(), 3u);
+  EXPECT_FALSE(legroute_plan_has_clock(hints.buffers, f.timing));
+  f.timing.pin(hints.buffers.begin()->second.sinks.front()).clock = true;
+  EXPECT_TRUE(legroute_plan_has_clock(hints.buffers, f.timing));
+  const auto revised = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
+  EXPECT_EQ(revised.unrouted, 0u);
+  EXPECT_FALSE(legroute_plan_has_clock(hints.buffers, f.timing));
+  ASSERT_EQ(hints.buffers.size(), 1u);
+  EXPECT_EQ(hints.buffers.begin()->second.sinks.size(), 3u);
+}
+
+// When the allowance leaves a net without a tree, the retry serves the trees largest first, not only the largest
+// that starved: the nets served before them are small, and one unbuffered net of hundreds of sinks costs several
+// clock periods (gt2n NVDLA partition_a, 2026-12-08: 19 such nets, 515 sinks left with 13 ns).
+TEST(LegroutePlan, TheLargestStarvedTreesAreFundedBeforeTheSmallOnes) {
+  Fixture f;
+  f.tech.macros["buf"] = f.tech.macros.at("inv");
+  for (int n : {3, 5, 6}) {
+    std::vector<std::pair<size_t, std::string>> pins{
+        {f.cell("inv", 0, 250 * n), "Y"}
+    };
+    for (int i = 0; i < n; ++i) {
+      pins.emplace_back(f.cell("inv", 100 + i * 100, 250 * n), "A");
+    }
+    f.net(pins);
+  }
+  Legroute_options opt;
+  opt.keep_edge_capacity = true;
+  opt.clock_charge = false;
+  opt.tile_rows = 8;
+  opt.tile_flops = 8;
+  opt.buffer_drive = {"buf", "A", "Y", 2, 10000};
+  opt.buffer_drive.max_cells = 100;
+  opt.buffer_drive.area_budget = 0.175;  // seven stages: the two large trees, or the small one and one large
+  const auto original = legroute_plan(f.tech, f.fp, f.timing, opt);
+  EXPECT_EQ(original.buffer_demand.worst_root, 6u);
+  EXPECT_EQ(original.buffer_demand.starved_nets, (std::vector<size_t>{2}));
+  opt.fund_deferred_tree = true;
+  gcell::Hints hints;
+  const auto verdict = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
+  EXPECT_EQ(verdict.buffer_demand.worst_root, 3u) << "the three-sink net is the one left to its driver";
+  EXPECT_EQ(verdict.buffer_demand.starved_nets, (std::vector<size_t>{0}));
+  EXPECT_EQ(verdict.unrouted, 0u);
+  EXPECT_EQ(verdict.overflow_tracks, 0u);
+  ASSERT_EQ(hints.buffers.size(), 2u);
+  std::vector<size_t> served;
+  for (const auto& [root, tree] : hints.buffers) {
+    served.push_back(tree.sinks.size());
+  }
+  std::ranges::sort(served);
+  EXPECT_EQ(served, (std::vector<size_t>{5, 6}));
+}
+
+TEST(LegroutePlan, GcellsOnlyThePlannedBufferStagesFillAreNotThePlacedCellsResidual) {
+  // The limit is searched for: the cells alone stay under it everywhere, a planned stage puts a gcell over it.
+  bool found = false;
+  for (double limit = 1; limit > .005 && !found; limit *= .9) {
+    Fixture f;
+    f.tech.macros["buf"] = f.tech.macros.at("inv");
+    std::vector<std::pair<size_t, std::string>> pins{
+        {f.cell("inv", 0, 1250), "Y"}
+    };
+    for (int i = 0; i < 5; ++i) {
+      pins.emplace_back(f.cell("inv", 100 + i * 100, 1250), "A");
+    }
+    f.net(pins);
+    Legroute_options opt;
+    opt.keep_edge_capacity = true;
+    opt.clock_charge = false;
+    opt.tile_rows = 8;
+    opt.tile_flops = 8;
+    opt.cell_density_limit = limit;
+    const auto cells = legroute_plan(f.tech, f.fp, f.timing, opt);
+    EXPECT_FALSE(cells.unbuffered_local_residual.has_value());
+    EXPECT_EQ(cells.placed_local_residual(), cells.local_residual());
+    opt.buffer_drive = {"buf", "A", "Y", 2, 10000};
+    opt.buffer_drive.max_cells = 100;
+    const auto staged = legroute_plan(f.tech, f.fp, f.timing, opt);
+    if (cells.local_residual() != 0 || staged.local_residual() == 0) {
+      continue;
+    }
+    found = true;
+    ASSERT_TRUE(staged.unbuffered_local_residual.has_value());
+    EXPECT_EQ(*staged.unbuffered_local_residual, 0u);
+    EXPECT_EQ(staged.placed_local_residual(), 0u);
+    EXPECT_GT(staged.density_gcells, 0u);
+  }
+  EXPECT_TRUE(found);
+}
+
 TEST(LegroutePlan, FixedLogicPinsUseTheirOccupiedSitesAndMovablePinsStillNeedFreeSites) {
   Fixture f(8, 1);
   std::vector<size_t> cells;
@@ -402,6 +525,24 @@ TEST(LegroutePlan, ClockChargeAndPowerMetalComeOffTheCapacity) {
   }
   EXPECT_GT(fewer, 0u);
   EXPECT_EQ(with_power.limit_v, without_clock.limit_v);
+  auto supply = std::make_shared<ph::Floorplan>();
+  supply->dbu = f.fp.dbu;
+  ph::Route_path stripe;
+  stripe.layer = "M4";
+  stripe.width = 20;
+  stripe.steps = {
+      ph::Route_point{   0, 1075},
+      ph::Route_point{3200, 1075}
+  };
+  vdd.wires.push_back({"FIXED", {stripe}});
+  supply->special_nets.push_back(std::move(vdd));
+  Legroute_power generated;
+  generated.generated_grid = std::move(supply);
+  Legroute_congestion streamed;
+  const auto replay = legroute_plan(f.tech, f.fp, f.timing, opt, generated, nullptr, 100000, &streamed);
+  EXPECT_FALSE(replay.pg_missing);
+  EXPECT_EQ(with_power.limit_h, streamed.limit_h);
+  EXPECT_EQ(with_power.limit_v, streamed.limit_v);
 }
 
 TEST(LegroutePlan, PatternSeedsReportTheirWork) {

@@ -8,9 +8,11 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "attrs.hpp"
+#include "bus_name.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
 
@@ -162,13 +164,15 @@ Reset_tree_stats buffer_nets(hhds::Graph& graph, const physical::Technology& tec
       continue;
     }
     {
-      std::vector<std::pair<std::pair<std::string, uint64_t>, Pin>> keyed;
+      // The tree is built before placement. Keep consecutive register bits in the same
+      // branch even across decimal boundaries such as r[9] and r[10].
+      using Load_key = std::tuple<std::string, std::optional<int64_t>, uint64_t>;
+      std::vector<std::pair<Load_key, Pin>> keyed;
       keyed.reserve(loads.size());
       for (const auto& load : loads) {
-        keyed.push_back({
-            {std::string(load.get_master_node().get_name()), load.get_port_id()},
-            load
-        });
+        const auto name = load.get_master_node().get_name();
+        const auto bit = bus_name::parse_bus_piece(name);
+        keyed.emplace_back(Load_key{std::string(bit ? bit->base : name), bit ? std::optional{bit->index} : std::nullopt, load.get_port_id()}, load);
       }
       std::stable_sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
       for (size_t i = 0; i < keyed.size(); ++i) {

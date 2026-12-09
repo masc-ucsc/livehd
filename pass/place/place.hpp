@@ -528,6 +528,17 @@ struct Options {
   std::shared_ptr<const Clock_driver_pins> clock_net_drivers;
   [[nodiscard]] bool has_physical_clock_tree() const { return clock_net_drivers && !clock_net_drivers->empty(); }
   bool virtual_buffers = true;
+  bool buffers_after_gr = false;
+  bool plan_global_buffers = false;
+  bool alternate_buffer_trees = true;
+  bool critical_buffer_sinks = true;
+  bool virtual_planned_strengths = true;  // estimate the trees with the strengths and source shielding of the global plan
+  bool clock_after_gr = false;
+  bool reset_after_gr = false;
+  bool virtual_repeater_model = false;
+  bool realizing_buffers = false;
+  bool preparing_buffers() const { return buffers_after_gr && !realizing_buffers; }
+  bool buffer_repair_allowed() const { return !preparing_buffers() && !mutation_policy().no_buffer_edits; }
   unsigned virtual_buffer_fanout = 16;  // synth.max_fanout
   // loads above which a recorded tree is realized whatever its driver can carry (routability); 0: drive limits only
   unsigned virtual_buffer_route_fanout = 0;
@@ -846,6 +857,11 @@ struct Result {
   std::shared_ptr<hhds::Graph> graph;
   std::shared_ptr<physical::Parasitics> parasitics;
   std::optional<double> gp_density_weight;
+  std::shared_ptr<gcell::Hints> buffer_plan;
+  std::set<std::string> late_reset_nets;
+  // The selected gate round passed the real-capacity verdict, or legroute_continue_on_failure routes it anyway and
+  // every net has a global route: what the late realization may build on.
+  bool stable_global_route = false;
   bool boundary_refined = false;  // the region boundary refinement ran
   // The cells are on sites and do not overlap. False for a wished placement (Options::wished, route_handoff) until
   // its one legalization has run.
@@ -861,8 +877,10 @@ struct Result {
 };
 // flat_library must outlive the returned graph. Source graphs are read-only.
 Result place(hhds::Graph& source, hhds::GraphLibrary& flat_library, const Options& options);
+void realize_reset_distribution(Result&, const Options&);
 // Generate global-route gcell hints for the detailed router using the plan rounds' grid and capacity model.
-gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report = nullptr);
+gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report = nullptr,
+                                const Timing_feedback& timing = {});
 // The real capacity verdict plan (real_capacity_options of the gate's options, the macro halo of the placement) on a
 // frame, e.g. the router's legalization of the handed-over frame (synth.place.legroute.verdict_frame=legal). The frame
 // carries its power grid; nets are ordered without timing. The frame is not changed.

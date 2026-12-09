@@ -1,9 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// A native timing report of a saved post-CTS DEF. When no parasitics are
+// A native timing report of a saved physical graph or post-CTS DEF. When no DEF parasitics are
 // supplied, the wires have zero RC and the Liberty pin loads still apply.
+#include <charconv>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
+#include "attrs.hpp"
 #include "clock_spef.hpp"
 #include "core/file_utils.hpp"
 #include "inou/lefdef/mapped_graph.hpp"
@@ -22,7 +25,7 @@ std::string read(const std::string& path) {
 
 int main(int argc, char** argv) {
   try {
-    std::string def, sdc, rc, spef, wire_rc, main_liberty, clock_layers;
+    std::string def, graph_dir, top, sdc, rc, spef, wire_rc, main_liberty, clock_layers;
     std::vector<std::string> lefs;
     bool use_def_clock_nets = false;
     livehd::timing::fast::Report_inputs inputs;
@@ -40,6 +43,18 @@ int main(int argc, char** argv) {
       }
       if (option == "--def") {
         def = argv[i];
+      } else if (option == "--graph-dir") {
+        graph_dir = argv[i];
+      } else if (option == "--top") {
+        top = argv[i];
+      } else if (option == "--io-load-ff") {
+        const std::string_view value = argv[i];
+        float load = 0;
+        const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), load);
+        if (error != std::errc{} || end != value.data() + value.size() || !std::isfinite(load) || load < 0) {
+          throw std::invalid_argument("--io-load-ff expects a finite nonnegative pin load");
+        }
+        inputs.io_load_ff = load;
       } else if (option == "--lef") {
         lefs.emplace_back(argv[i]);
       } else if (option == "--liberty") {
@@ -63,11 +78,31 @@ int main(int argc, char** argv) {
         throw std::invalid_argument("unknown option " + std::string(option));
       }
     }
+    if (!graph_dir.empty()) {
+      if (top.empty() || sdc.empty() || main_liberty.empty() || !def.empty() || !lefs.empty() || !rc.empty() || !spef.empty() || !wire_rc.empty()
+          || !clock_layers.empty() || use_def_clock_nets) {
+        throw std::invalid_argument("saved graph timing requires --graph-dir, --top, --sdc and --liberty and uses the graph's parasitics");
+      }
+      inputs.sdc_text = read(sdc);
+      hhds::GraphLibrary library;
+      library.load(graph_dir);
+      const auto io = library.find_io(top);
+      if (!io || !io->get_graph()) {
+        throw std::invalid_argument("missing saved timing graph " + top);
+      }
+      const auto stored = io->get_graph()->get_input_node().attr(livehd::attrs::placement_rc);
+      if (!stored.has()) {
+        throw std::invalid_argument("missing saved physical parasitics");
+      }
+      const auto parasitics = std::make_shared<livehd::physical::Parasitics>(livehd::physical::deserialize_parasitics(stored.get()));
+      std::cout << livehd::timing::fast::report_json(library, top, inputs, parasitics) << '\n';
+      return std::cout.good() ? 0 : 1;
+    }
     if (def.empty() || lefs.empty() || inputs.liberty_text.empty() || sdc.empty()) {
       throw std::invalid_argument(
           "usage: clock_timing_report --def FILE --lef FILE... --liberty FILE... --sdc FILE "
           "[--corner NAME] [--use-def-clock-nets] [--parasitics LIVEHD_RC | --spef FILE | --wire-rc PLATFORM_RC [--clock-layers "
-          "auto|M6-M7]]");
+          "auto|M6-M7]], or --graph-dir DIR --top NAME --liberty FILE... --sdc FILE [--corner NAME] [--io-load-ff FF]");
     }
     if (!clock_layers.empty() && wire_rc.empty()) {
       throw std::invalid_argument("--clock-layers requires --wire-rc");

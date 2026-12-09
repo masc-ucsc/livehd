@@ -76,7 +76,7 @@ cc_binary(
     name = "clock_timing_report",
     srcs = ["clock_timing_report.cpp"],
     copts = COPTS,
-    deps = [":clock_spef", "//core", "//inou/lefdef:inou_lefdef", "//pass/place:technology_rc", "//pass/timing:timing_report"],
+    deps = [":clock_spef", "//core", "//graph", "//inou/lefdef:inou_lefdef", "//pass/place:technology_rc", "//pass/timing:timing_report"],
 )
 
 cc_binary(

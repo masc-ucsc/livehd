@@ -53,6 +53,7 @@ struct Multirow_options {
   // Start rows and sites searched on each side of the global-placement pose;
   // a cell without a legal pose there searches the whole core.
   unsigned window_rows = 8, window_sites = 256;
+  bool window_only = false;   // post-GR anchors are bound to their local site window
   uint64_t work = 4'000'000;  // start rows and poses examined across all cells
   // The row-access origin by SITE: y of the first core row. Record it with
   // first_core_rows before rows are cut (macro halos, handoff taps), so a
