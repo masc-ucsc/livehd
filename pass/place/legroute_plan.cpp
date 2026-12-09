@@ -793,6 +793,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     }
     auto guides = std::make_shared<std::map<std::string, gcell::Hints::Net>>();
     size_t alternatives = 0, regrouped = 0, nonlocal = 0, recovered_forks = 0, direct_nets = 0, direct_sinks = 0;
+    size_t overloaded = 0, overloaded_staged = 0;  // short nets off the critical paths past their source's max_capacitance
     double direct_gain_ps = 0;
     int farthest = 0;
     std::string split_example;
@@ -872,11 +873,45 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       }
       const bool driven_input = driver_pin.comp < 0 && timing.port_drives && timing.port_drives->contains(fp.terminals.at(driver_pin.term).name);
       const bool short_net = net.pins.size() <= drive.fanout + 1 && tree.edges.size() * double(std::max(g.tile_w, g.tile_h)) <= drive.reach_dbu;
-      if (short_net && !driven_input && (driver_pin.comp < 0 || !drive.pins || net.crit <= 0)) {
-        refused(Refusal::no_fit);
-        continue;
-      }
       const double default_ff = smallest == drive.strengths.end() ? 0 : smallest->input_ff;
+      const auto wire_ff = [&] {  // the route's gcell edges plus each pin's way to its gcell centre
+        double length = 0;
+        for (auto [a, b] : tree.edges) {
+          length += g.row(a) == g.row(b) ? g.tile_w : g.tile_h;
+        }
+        for (size_t j = 1; j < nets[i].pin_tile.size(); ++j) {
+          const int t = nets[i].pin_tile[j];
+          const auto [x, y] = nets[i].pin_xy[j];
+          length += std::abs(x - g.cx(g.col(t))) + std::abs(y - g.cy(g.row(t)));
+        }
+        return drive.wire_cap_ff_dbu * length;
+      };
+      bool over_limit = false;
+      if (short_net && !driven_input && (driver_pin.comp < 0 || !drive.pins || net.crit <= 0)) {
+        // A short net off the critical paths needs no stage for its timing. It still needs one when its pins and wire
+        // load the source past the liberty limit: nothing later in this flow repairs that (Sky130 NVDLA P: a nor4_1 on
+        // 16 sinks at 3 times its max_capacitance, 3.6 ns in that stage with a positive slack estimate).
+        double limit_ff = 0;
+        if (driver_pin.comp >= 0 && drive.pins) {
+          const auto it = drive.pins->output_max_ff.find({Name(fp.components.at(driver_pin.comp).macro), Name(driver_pin.name)});
+          limit_ff = it == drive.pins->output_max_ff.end() ? 0 : it->second;
+        }
+        double load = 0;
+        for (size_t j = 0; limit_ff > 0 && load <= limit_ff && j < net.pins.size(); ++j) {
+          const auto& pin = net.pins[j];
+          if (int(j) == net.driver || pin.comp < 0) {
+            continue;
+          }
+          const auto it = drive.pins->input_ff.find({fp.components.at(pin.comp).macro, Name(pin.name)});
+          load += it == drive.pins->input_ff.end() ? default_ff : it->second;
+        }
+        if (limit_ff <= 0 || (load <= limit_ff && load + wire_ff() <= limit_ff)) {
+          refused(Refusal::no_fit);
+          continue;
+        }
+        over_limit = true;
+        ++overloaded;
+      }
       double source_ohm = 0;
       if (drive.pins && (driver_pin.comp >= 0 || driven_input)) {
         const auto key = driver_pin.comp >= 0 ? std::pair{Name(fp.components.at(driver_pin.comp).macro), Name(driver_pin.name)}
@@ -914,16 +949,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         // Even below the reach and fanout limits a weak logic output can lose a full
         // gate delay to its load. Price the actual pin capacitances and shared wire
         // first so ordinary local nets need no candidate trees.
-        double length = 0;
-        for (auto [a, b] : tree.edges) {
-          length += g.row(a) == g.row(b) ? g.tile_w : g.tile_h;
-        }
-        for (size_t j = 1; j < nets[i].pin_tile.size(); ++j) {
-          const int t = nets[i].pin_tile[j];
-          const auto [x, y] = nets[i].pin_xy[j];
-          length += std::abs(x - g.cx(g.col(t))) + std::abs(y - g.cy(g.row(t)));
-        }
-        const double load = std::accumulate(sink_ff.begin(), sink_ff.end(), 0.) + drive.wire_cap_ff_dbu * length;
+        const double load = std::accumulate(sink_ff.begin(), sink_ff.end(), 0.) + wire_ff();
         if (std::ranges::none_of(drive.strengths, [&](const auto& s) {
               return s.area <= remaining_area + 1e-9 && s.isolates(source_ohm, load, sink_ff.size(), driven_input ? 0. : s.intrinsic_ps);
             })) {
@@ -946,6 +972,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       recovered_forks += selected->recovered_forks;
       regrouped += selected->regrouped;
       direct_nets += selected->direct_sinks > 0;
+      overloaded_staged += over_limit;
       direct_sinks += selected->direct_sinks;
       direct_gain_ps = std::max(direct_gain_ps, selected->direct_gain_ps);
       nonlocal += selected->farthest_split_tiles > 1;
@@ -1067,6 +1094,10 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       if (direct_nets) {
         std::fprintf(stderr, "legroute plan: kept %zu critical sinks of %zu nets off the fanout stages; largest modeled slack gain %.3f ps\n", direct_sinks,
                      direct_nets, direct_gain_ps);
+      }
+      if (overloaded) {
+        std::fprintf(stderr, "legroute plan: %zu short nets off the critical paths load their source past its max_capacitance; %zu got a stage\n", overloaded,
+                     overloaded_staged);
       }
       if (recovered_forks) {
         std::fprintf(stderr, "legroute plan: retained buffering on %zu high-fanout nets by regrouping sinks at available forks\n", recovered_forks);

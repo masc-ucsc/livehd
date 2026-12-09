@@ -2005,6 +2005,9 @@ Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds:
       if (output.resistance_ohm > 0) {
         pins->output_ohm[{output.name, output.output}] = output.resistance_ohm;
       }
+      if (output.max_capacitance_ff && *output.max_capacitance_ff > 0) {
+        pins->output_max_ff[{output.name, output.output}] = *output.max_capacitance_ff;
+      }
     }
     for (const auto& cell : options.technology().cells.combinational) {
       for (size_t i = 0; i < std::min(cell.inputs.size(), cell.input_capacitance_ff.size()); ++i) {
