@@ -172,6 +172,7 @@ if shards == 1 or shard != 0:
     structure = json.loads((root / 'clock/synth/pcrs_clock_structure.json').read_text())
     network = json.loads((root / 'clock/synth/place/pcrs_clock.json').read_text())
     search = network['useful_skew']
+    assert search['hold_margin_ps'] > 0, search['hold_margin_ps']
     clock_pins = {p for n in network['networks'] for b in n['branches'] if b['leaf'] for p in b['children']}
     reset_stages = set(re.findall(r'^\s*- (\S*__pcrs_rstf\S*) ', components('clock'), re.M))
     clock_reset = clock['qor']['place']['pcrs']
@@ -192,9 +193,10 @@ if part(1):
     assert not (root / 'clock/synth/place/clock_initial').exists()
     assert (root / 'clock/synth/place/pcrs_clock.sdc').is_file()
     run('clock_early', clock_opts + ['--set', 'synth.place.pcrs.initial=true', '--set', 'synth.place.pcrs.pad_limit_ps=auto',
-                                     '--set', 'synth.place.pcrs.skew_period_fraction=0.01'])
+                                     '--set', 'synth.place.pcrs.skew_period_fraction=0.01', '--set', 'synth.place.pcrs.skew_hold_margin_ps=0'])
     assert (root / 'clock_early/synth/place/clock_initial').is_dir()
     early = json.loads((root / 'clock_early/synth/place/pcrs_clock.json').read_text())
+    assert early['useful_skew']['hold_margin_ps'] == 0
     assert early['pad_limit_ps'] == 100, early['pad_limit_ps']  # 1% of the 10 ns clock
     assert early['mode'] == 'tree' and early['networks'], early
     assert [(d['root'], d['flop_clock_pins']) for d in structure['domains']] == [('clk', 48)], structure

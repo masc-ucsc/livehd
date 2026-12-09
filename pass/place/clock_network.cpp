@@ -1128,8 +1128,6 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   }
   // Counted for diagnosis; no report reads them yet (clang -Werror,-Wunused-but-set-variable).
   [[maybe_unused]] size_t constant_domains = 0, retained_demoted = 0;
-  // The calibrated reserve rounds up the largest per-design 99th percentile of pre-route optimism on near-hold paths.
-  const double hold_margin_ps = options.clock_skew_hold_margin_ps.value_or(tech.lef.macros.contains("BUFx2_ASAP7_75t_R") ? 29. : 0.);
   auto& graph = *placed.graph;
   auto& fp = placed.floorplan;
   std::string extra;
@@ -1164,6 +1162,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   }
   auto unmatched_targets = options.clock_arrival_targets;
   auto [drivers, wires, leaf_rc, trunk_rc, limits] = clock_planning_model(options, timing, fp.dbu);
+  const double hold_margin_ps = options.clock_skew_hold_margin_ps ? *options.clock_skew_hold_margin_ps : pcrs::clock_stage_delay_ps(drivers, limits);
   limits.leaf_drive_steps = options.clock_leaf_drive_steps;
   if (!fp.rows.empty()) {
     limits.repeater_sites = 0;

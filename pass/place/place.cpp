@@ -18505,13 +18505,16 @@ Result place(hhds::Graph& source, hhds::GraphLibrary& library, const Options& re
 
 // synth.place.macro.explore: with two or more hard macros the macro plan tries the built-in arrangements beside its own
 // (free) result and hands the best one to the final cell placer. A generator fixes its arrangement, derives the IO
-// from it and spreads the cells with a short GP. Every candidate, free included, is then scored the same way: a short
-// final-cell GP on its fixed frame, timed by the flow's evaluator (setup WNS, then TNS). Ties keep free.
+// from it and spreads the cells with a short GP. Every candidate, free included, is then scored the same way: final-cell
+// GP runs on its fixed frame, timed by the flow's evaluator (setup WNS, then TNS) after each listed iteration count; the
+// last one selects. A generator replaces free only when it is better by more than margin_ps. Every exploration run has
+// its own placement session and budgets: with free selected the flow continues exactly as without exploration.
 static void explore_macro_plan(hhds::Graph& source, const Options& options, const Options& macro_options,
                                const std::function<Options(Result&, const std::string&, int&)>& final_input, Result& macro,
                                std::unique_ptr<hhds::GraphLibrary>& macro_library) {
   if (options.macro_explore == "false" || !options.macro_explore_evaluate || options.gui || options.macro_seed != "free" || options.macro_replay_poses
-      || !options.macro_seed_state.empty() || !options.chunk_manifest.empty() || options.output_dir.empty() || options.macro_explore_candidates.empty()) {
+      || !options.macro_seed_state.empty() || !options.chunk_manifest.empty() || options.output_dir.empty() || options.macro_explore_candidates.empty()
+      || options.macro_explore_eval_iterations.empty()) {
     return;
   }
   const auto design = source.get_name();
@@ -18527,38 +18530,80 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
   if (hard < (options.macro_explore == "true" ? 1 : 2)) {
     return;
   }
-  using Slack = std::pair<double, double>;
-  const auto score = [&](Result m, const std::string& mdir, const std::string& out) -> std::optional<Slack> {
-    int fixed = 0;
-    auto o = final_input(m, mdir, fixed);
-    o.iterations = int(options.macro_explore_eval_iterations);
-    o.output_dir = out;
+  const auto isolate = [](Options& o) {
+    if (o.placement_session) {
+      o.placement_session = std::make_shared<Placement_session>();
+    }
+    if (o.growth_budget) {
+      o.growth_budget = std::make_shared<Growth_budget>(*o.growth_budget);
+    }
+    if (o.pcrs_depth) {
+      o.pcrs_depth = std::make_shared<pcrs::Depth_state>(*o.pcrs_depth);
+    }
+    o.gp_observer = {};
     o.after_stage = {};
     o.cache_dir.clear();
-    fs::create_directories(out);
-    hhds::GraphLibrary scratch;
-    const auto r = place_single((m.fp_resized_cells || m.fp_repair_edits) ? *m.graph : source, scratch, o);
+  };
+  using Slack = std::pair<double, double>;
+  struct Score {
+    unsigned iterations = 0;
+    std::optional<Slack> slack;
+    double hpwl_um = 0, seconds = 0;
+  };
+  const auto timing = [&](const Result& r) -> std::optional<Slack> {
+    if (!r.parasitics) {
+      return std::nullopt;
+    }
     const auto t = options.macro_explore_evaluate(r);
     if (!t.wns || !std::isfinite(*t.wns * t.time_unit_ps)) {
       return std::nullopt;
     }
     return Slack{*t.wns * t.time_unit_ps, t.tns && std::isfinite(*t.tns) ? *t.tns * t.time_unit_ps : 0.};
   };
-  struct Trial {
-    std::string name, error;
-    std::optional<Slack> slack;
-    double seconds = 0;
-  };
   const auto clock = [] { return std::chrono::steady_clock::now(); };
   const auto since = [&](auto t0) { return std::chrono::duration<double>(clock() - t0).count(); };
+  const auto score = [&](const Result& candidate, const std::string& mdir, const std::string& out) {
+    std::vector<Score> scores;
+    for (const auto iterations : options.macro_explore_eval_iterations) {
+      const auto t0 = clock();
+      Result m = candidate;
+      int fixed = 0;
+      auto o = final_input(m, mdir, fixed);
+      isolate(o);
+      Score s;
+      s.iterations = iterations ? iterations : unsigned(o.iterations);
+      o.iterations = int(s.iterations);
+      o.output_dir = std::format("{}/final-{}", out, s.iterations);
+      fs::create_directories(o.output_dir);
+      hhds::GraphLibrary scratch;
+      const auto r = place_single((m.fp_resized_cells || m.fp_repair_edits) ? *m.graph : source, scratch, o);
+      s.slack = timing(r);
+      rapidjson::Document q;
+      q.Parse(r.qor.c_str());
+      if (q.IsObject() && q.HasMember("hpwl_um") && q["hpwl_um"].IsNumber()) {
+        s.hpwl_um = q["hpwl_um"].GetDouble();
+      }
+      s.seconds = since(t0);
+      scores.push_back(s);
+    }
+    return scores;
+  };
+  struct Trial {
+    std::string name, error;
+    std::optional<Slack> handoff;
+    std::vector<Score> scores;
+    double seconds = 0;
+    [[nodiscard]] std::optional<Slack> slack() const { return scores.empty() ? std::nullopt : scores.back().slack; }
+  };
   const auto root = macro_options.output_dir + "/explore";
   std::vector<Trial> trials;
   {
     Trial t{"free"};
     const auto t0 = clock();
     try {
-      t.slack = score(macro, macro_options.output_dir, root + "/free/final");
-      if (!t.slack) {
+      t.handoff = timing(macro);
+      t.scores = score(macro, macro_options.output_dir, root + "/free");
+      if (!t.slack()) {
         t.error = "no constrained setup slack";
       }
     } catch (const std::exception& error) {
@@ -18567,34 +18612,40 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
     t.seconds = since(t0);
     trials.push_back(std::move(t));
   }
-  std::optional<Slack> best = trials.front().slack;
+  const auto control = trials.front().slack();
+  std::optional<Slack> best = control;
   std::optional<Result> winner;
   std::unique_ptr<hhds::GraphLibrary> winner_library;
   std::string selected = "free";
   for (const auto& name : options.macro_explore_candidates) {
-    if (!best) {
+    if (!control) {
       break;  // nothing to compare against: the flow's own plan stands
     }
     Trial t{name};
     const auto t0 = clock();
     const auto dir = root + "/" + name;
     auto o = macro_options;
+    isolate(o);
     o.output_dir = dir;
     o.macro_seed = name;
     o.iterations = int(options.macro_explore_cell_iterations);
-    o.after_stage = {};
     try {
       auto library = std::make_unique<hhds::GraphLibrary>();
       auto r = place_single(source, *library, o);
       if (!fs::is_regular_file(dir + "/macro_seed.json")) {
         t.error = "no movable hard macro";
-      } else if ((t.slack = score(r, dir, dir + "/final")); !t.slack) {
-        t.error = "no constrained setup slack";
-      } else if (*t.slack > *best) {
-        best = t.slack;
-        selected = name;
-        winner = std::move(r);
-        winner_library = std::move(library);
+      } else {
+        t.handoff = timing(r);
+        t.scores = score(r, dir, dir);
+        const auto s = t.slack();
+        if (!s) {
+          t.error = "no constrained setup slack";
+        } else if (s->first > control->first + options.macro_explore_margin_ps && *s > *best) {
+          best = s;
+          selected = name;
+          winner = std::move(r);
+          winner_library = std::move(library);
+        }
       }
     } catch (const std::exception& error) {
       t.error = error.what();
@@ -18621,6 +18672,12 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
   }
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
+  const auto slack = [&](const char* wns, const char* tns, const std::optional<Slack>& s) {
+    w.Key(wns);
+    s ? w.Double(s->first) : w.Null();
+    w.Key(tns);
+    s ? w.Double(s->second) : w.Null();
+  };
   w.StartObject();
   w.Key("schema_version");
   w.Int(1);
@@ -18630,18 +18687,30 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
   w.Int64(hard);
   w.Key("cell_iterations");
   w.Uint(options.macro_explore_cell_iterations);
-  w.Key("eval_iterations");
-  w.Uint(options.macro_explore_eval_iterations);
+  w.Key("margin_ps");
+  w.Double(options.macro_explore_margin_ps);
   w.Key("candidates");
   w.StartArray();
   for (const auto& t : trials) {
     w.StartObject();
     w.Key("name");
     w.String(t.name.c_str());
-    w.Key("wns_ps");
-    t.slack ? w.Double(t.slack->first) : w.Null();
-    w.Key("tns_ps");
-    t.slack ? w.Double(t.slack->second) : w.Null();
+    slack("wns_ps", "tns_ps", t.slack());
+    slack("handoff_wns_ps", "handoff_tns_ps", t.handoff);
+    w.Key("scores");
+    w.StartArray();
+    for (const auto& s : t.scores) {
+      w.StartObject();
+      w.Key("iterations");
+      w.Uint(s.iterations);
+      slack("wns_ps", "tns_ps", s.slack);
+      w.Key("hpwl_um");
+      w.Double(s.hpwl_um);
+      w.Key("seconds");
+      w.Double(s.seconds);
+      w.EndObject();
+    }
+    w.EndArray();
     w.Key("seconds");
     w.Double(t.seconds);
     if (!t.error.empty()) {
@@ -18658,8 +18727,8 @@ static void explore_macro_plan(hhds::Graph& source, const Options& options, cons
   }
   std::string line;
   for (const auto& t : trials) {
-    line += t.slack ? std::format(" {} {:.1f}/{:.1f} ps ({:.0f} s)", t.name, t.slack->first, t.slack->second, t.seconds)
-                    : std::format(" {} -- ({})", t.name, t.error);
+    const auto s = t.slack();
+    line += s ? std::format(" {} {:.1f}/{:.1f} ps ({:.0f} s)", t.name, s->first, s->second, t.seconds) : std::format(" {} -- ({})", t.name, t.error);
   }
   livehd::diag::stat("pass.place", "macro-explore", "progress").msg("macro plan explore: selected {};{}", selected, line).emit();
 }

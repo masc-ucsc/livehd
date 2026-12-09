@@ -171,14 +171,7 @@ public:
       std::map<std::string_view, std::map<double, double>> bands;
       const auto tail = [](const Clock_sink& pin) { return pin.downstream_ps + pin.insertion_ps - pin.wanted_ps; };
       if (limits.balance) {
-        double smallest_stage = std::numeric_limits<double>::infinity();
-        for (size_t i = 0; i < drivers.size(); ++i) {
-          const Load input{0, 0, 0, 0, drivers[i].input_ff, drivers[i].input_max_slew_ps};
-          const auto stage = fit_at(std::span(&input, 1), 0, 0, false, i);
-          if (stage && stage->delay_ps > 0) {
-            smallest_stage = std::min(smallest_stage, stage->delay_ps);
-          }
-        }
+        const double smallest_stage = stage_quantum();
         for (const auto& load : ordinary) {
           const auto& sink = sinks[load.id];
           if (!sink.macro) {
@@ -188,7 +181,7 @@ public:
         for (auto& [chunk, targets] : bands) {
           double start = targets.begin()->first;
           for (auto& [value, band] : targets) {
-            if (value - start > smallest_stage / 2) {
+            if (smallest_stage > 0 && value - start > smallest_stage / 2) {
               start = value;
             }
             band = start;
@@ -498,6 +491,22 @@ public:
     return std::move(tree);
   }
 
+  double stage_quantum() {
+    if (quantum_ps) {
+      return *quantum_ps;
+    }
+    double smallest = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < drivers.size(); ++i) {
+      const Load input{0, 0, 0, 0, drivers[i].input_ff, drivers[i].input_max_slew_ps};
+      const auto stage = fit_at(std::span(&input, 1), 0, 0, false, i);
+      if (stage && stage->delay_ps > 0) {
+        smallest = std::min(smallest, stage->delay_ps);
+      }
+    }
+    quantum_ps = std::isfinite(smallest) ? smallest : 0.;
+    return *quantum_ps;
+  }
+
   static bool nonnegative(double x) { return std::isfinite(x) && x >= 0; }
 
 private:
@@ -519,24 +528,6 @@ private:
   std::optional<double> quantum_ps;
   std::vector<Load> direct_loads;
   double direct_slew = std::numeric_limits<double>::infinity();
-
-  // The delay of the smallest stage the library can build into one input. Subtrees closer than half of it in
-  // effective arrival are one band: padding below a stage's resolution costs a buffer for no gain.
-  double stage_quantum() {
-    if (quantum_ps) {
-      return *quantum_ps;
-    }
-    double smallest = std::numeric_limits<double>::infinity();
-    for (size_t i = 0; i < drivers.size(); ++i) {
-      const Load input{0, 0, 0, 0, drivers[i].input_ff, drivers[i].input_max_slew_ps};
-      const auto stage = fit_at(std::span(&input, 1), 0, 0, false, i);
-      if (stage && stage->delay_ps > 0) {
-        smallest = std::min(smallest, stage->delay_ps);
-      }
-    }
-    quantum_ps = std::isfinite(smallest) ? smallest : 0.;
-    return *quantum_ps;
-  }
 
   // Merge by arrival, then by place. Subtrees whose sinks arrive at different times (a clock gate with its own
   // subtree below it, a macro with an insertion delay) are kept apart until each band is one root, and the band roots
@@ -1706,6 +1697,10 @@ Clock_tree plan(const std::vector<Clock_sink>& sinks, const std::vector<Clock_dr
   }
 }
 }  // namespace
+
+double clock_stage_delay_ps(const std::vector<Clock_driver>& drivers, const Clock_limits& limits) {
+  return Planner({}, drivers, limits, nullptr).stage_quantum();
+}
 
 Clock_tree plan_clock_tree(const std::vector<Clock_sink>& sinks, const std::vector<Clock_driver>& drivers, const Clock_limits& limits,
                            const std::optional<Clock_source>& source, Clock_plan_cache* cache) {

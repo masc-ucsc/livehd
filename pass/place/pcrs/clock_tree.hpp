@@ -129,6 +129,10 @@ struct Clock_limits {
   std::set<Pin_label> cut_forks{};
 };
 
+// Shortest positive delay of a legal clock buffer driving one copy of its own input at zero wire length.
+// The stage fit uses the slower edge at the planner's reference slew. Returns zero if no such stage fits.
+double clock_stage_delay_ps(const std::vector<Clock_driver>& drivers, const Clock_limits& limits);
+
 struct Clock_branch {
   size_t driver;  // index in the supplied library
   double x_um, y_um, load_ff, radius_um;

@@ -968,6 +968,13 @@ TEST(PcrsClock, ChecksTheLibertyTransitionAtTheSink) {
   characterize_clock_driver(driver, timing.cells.at(driver.master));
   ASSERT_EQ(driver.arcs.size(), 2u);
   EXPECT_EQ(driver.reference_slew_ps, 19);
+  Clock_driver slower{"alternative", "in", "out", 1, 10, 1, 0, 0, 0, 12};
+  EXPECT_DOUBLE_EQ(clock_stage_delay_ps({slower, driver}, {}), 6);
+  Clock_limits tight;
+  tight.target_slew_ps = 18;
+  EXPECT_DOUBLE_EQ(clock_stage_delay_ps({driver, slower}, tight), 12);
+  EXPECT_DOUBLE_EQ(clock_stage_delay_ps({driver}, tight), 0);
+  EXPECT_DOUBLE_EQ(clock_stage_delay_ps({}, {}), 0);
   EXPECT_THROW(plan_clock_tree(
                    {
                        {"flop:CK", 0, 0, 1, false, 18}

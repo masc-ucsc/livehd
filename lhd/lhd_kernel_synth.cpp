@@ -802,7 +802,15 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.macro_explore_candidates.push_back(name);
   }
   out.macro_explore_cell_iterations = static_cast<unsigned>(integer("place.macro.explore.cell_iterations", "300"));
-  out.macro_explore_eval_iterations = static_cast<unsigned>(integer("place.macro.explore.eval_iterations", "200"));
+  out.macro_explore_eval_iterations.clear();
+  for (std::stringstream list(synth_set(opts, "place.macro.explore.eval_iterations", "200")); list.good();) {
+    std::string count;
+    std::getline(list, count, ',');
+    if (!count.empty()) {
+      out.macro_explore_eval_iterations.push_back(static_cast<unsigned>(std::stoul(count)));
+    }
+  }
+  out.macro_explore_margin_ps = std::stod(synth_set(opts, "place.macro.explore.margin_ps", "0"));
   if (!out.macro_seed_state.empty()) {
     check_inputs_exist({out.macro_seed_state});
     if (out.macro_seed != "free") {

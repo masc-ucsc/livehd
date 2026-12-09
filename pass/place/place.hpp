@@ -552,7 +552,9 @@ struct Options {
   // short final-cell GP (eval_iterations) times best; a generator's own macro stage spreads its cells with cell_iterations.
   std::string macro_explore = "auto";
   std::vector<std::string> macro_explore_candidates{"color-quadratic", "hierarchy-spread"};
-  unsigned macro_explore_cell_iterations = 300, macro_explore_eval_iterations = 200;
+  unsigned macro_explore_cell_iterations = 300;
+  std::vector<unsigned> macro_explore_eval_iterations{200};  // 0: the final pass's own iteration count; the last selects
+  double macro_explore_margin_ps = 0;
   Evaluate macro_explore_evaluate;  // the flow's setup timing of a placed Result (unset: no exploration)
   // Optional lightweight path ranking for placement weights. Detailed timing
   // remains available through fp_evaluate for resizing and resynthesis.
