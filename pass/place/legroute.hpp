@@ -50,6 +50,7 @@ struct Legroute_options {
     std::vector<Strength> strengths;
     struct Pin_models {
       std::map<std::pair<Name, Name>, double> output_ohm, input_ff;
+      std::map<std::pair<Name, Name>, double> output_max_ff;  // the liberty max_capacitance of an output, where it has one
     };
     std::shared_ptr<const Pin_models> pins;
     bool alternate_trees = true;

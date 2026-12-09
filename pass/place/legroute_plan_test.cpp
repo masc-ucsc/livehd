@@ -99,6 +99,88 @@ TEST(LegroutePlan, TheLargestStarvedTreesAreFundedBeforeTheSmallOnes) {
   EXPECT_EQ(served, (std::vector<size_t>{5, 6}));
 }
 
+// A short net off the critical paths needs no stage for its timing, and got none whatever its load: a Sky130 nor4_1
+// stayed on 16 sinks at three times its max_capacitance (NVDLA P, 3.6 ns in that stage). Past the liberty limit of
+// its source such a net is a candidate like a critical one.
+TEST(LegroutePlan, AShortQuietNetPastItsSourceMaxCapacitanceGetsAStage) {
+  const auto stages = [](double limit_ff) {
+    Fixture f;
+    f.tech.macros["buf"] = f.tech.macros.at("inv");
+    std::vector<std::pair<size_t, std::string>> pins{
+        {f.cell("inv", 0, 1000), "Y"}
+    };
+    for (int i = 0; i < 4; ++i) {
+      pins.emplace_back(f.cell("inv", 200 + i * 200, 1000), "A");
+    }
+    f.net(pins, 1000);
+    // the design's worst net, so that the one above is off the critical paths; its source has no drive model
+    f.net(
+        {
+            {f.cell("nand",   0, 2500), "Y"},
+            { f.cell("inv", 200, 2500), "A"}
+    },
+        -1000);
+    Legroute_options opt;
+    opt.keep_edge_capacity = true;
+    opt.clock_charge = false;
+    opt.tile_rows = 8;
+    opt.tile_flops = 8;
+    opt.buffer_drive = {"buf", "A", "Y", 8, 1e9};
+    opt.buffer_drive.max_cells = 100;
+    opt.buffer_drive.strengths = {
+        {"buf", 1., 10., 100., .025, 0., 8}
+    };
+    auto models = std::make_shared<Legroute_options::Buffer_drive::Pin_models>();
+    models->output_ohm[{Name("inv"), Name("Y")}] = 10000;
+    models->input_ff[{Name("inv"), Name("A")}] = 10;
+    if (limit_ff > 0) {
+      models->output_max_ff[{Name("inv"), Name("Y")}] = limit_ff;
+    }
+    opt.buffer_drive.pins = models;
+    gcell::Hints hints;
+    const auto verdict = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
+    EXPECT_EQ(verdict.unrouted, 0u);
+    return hints.buffers.empty() ? size_t(0) : hints.buffers.begin()->second.masters.size();
+  };
+  EXPECT_EQ(stages(30), 1u) << "four 10 fF pins on a 30 fF limit";
+  EXPECT_EQ(stages(50), 0u);
+  EXPECT_EQ(stages(0), 0u) << "no limit in the liberty: as before";
+}
+
+// A clock gate has a clock pin, and its enable is not spelled like a flop's data pin: the net of one was taken for an
+// asynchronous reset and left out of the buffer plan whatever its fanout.
+TEST(LegroutePlan, ANetThatReachesAClockGateEnableIsBufferedLikeData) {
+  const auto trees = [](bool clock_gate) {
+    Fixture f;
+    f.tech.macros["buf"] = f.tech.macros.at("inv");
+    auto& gate = f.tech.macros["gate"] = f.tech.macros.at("dff");
+    gate.pins["EN"] = gate.pins.at("D");
+    gate.pins.erase("D");
+    gate.clock_gate = clock_gate;
+    std::vector<std::pair<size_t, std::string>> pins{
+        { f.cell("inv",    0, 1000),  "Y"},
+        {f.cell("gate", 3000, 1000), "EN"}
+    };
+    for (int i = 0; i < 5; ++i) {
+      pins.emplace_back(f.cell("inv", 400 + i * 400, 1000), "A");
+    }
+    f.net(pins);
+    Legroute_options opt;
+    opt.keep_edge_capacity = true;
+    opt.clock_charge = false;
+    opt.tile_rows = 8;
+    opt.tile_flops = 8;
+    opt.buffer_drive = {"buf", "A", "Y", 2, 10000};
+    opt.buffer_drive.max_cells = 100;
+    gcell::Hints hints;
+    const auto verdict = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
+    EXPECT_EQ(verdict.unrouted, 0u);
+    return hints.buffers.size();
+  };
+  EXPECT_EQ(trees(true), 1u);
+  EXPECT_EQ(trees(false), 0u) << "without the liberty's word the pin spelling decides, as before";
+}
+
 TEST(LegroutePlan, GcellsOnlyThePlannedBufferStagesFillAreNotThePlacedCellsResidual) {
   // The limit is searched for: the cells alone stay under it everywhere, a planned stage puts a gcell over it.
   bool found = false;

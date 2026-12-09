@@ -16,6 +16,11 @@ Technology::Technology(const std::vector<std::string>& paths, const std::string&
     , tie_masters(ties)
     , lef(paths.empty() ? physical::Technology{} : physical::read_lef(paths))
     , cells(lib, {ties[0], ties[1]}) {
+  for (const auto& gate : cells.icgs) {
+    if (const auto macro = lef.macros.find(gate.name); macro != lef.macros.end()) {
+      macro->second.clock_gate = true;
+    }
+  }
   content_hash = hash_util::fnv1a64(cells.contents);
   for (const auto& path : paths) {
     std::ifstream input(path, std::ios::binary);

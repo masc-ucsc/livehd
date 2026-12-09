@@ -171,6 +171,9 @@ struct Macro {
   // Original zero-area OBS rectangles. Physical algorithms see a one-DBU enclosure on each degenerate axis.
   std::map<size_t, Rect>     line_obstructions{};
   Polygon_projections        obstruction_polygons{};
+  // Not in the LEF: set by a loader that also read the liberty, for an integrated clock gate. Its enable and test
+  // inputs are data, where a flop's inputs of other spellings than D, SI, SE are taken for asynchronous resets.
+  bool clock_gate = false;
   void                       for_each_shape(const auto& visit) const {
     for (const auto& shape : obstructions) {
       visit(shape);
