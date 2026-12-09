@@ -577,8 +577,8 @@ std::vector<pcrs::Clock_driver> clock_drivers(const Technology& tech, const libe
       continue;
     }
     const auto master = tech.lef.macros.find(cell.name);
-    if (master == tech.lef.macros.end() || !master->second.klass.starts_with("CORE") || !master->second.pins.contains(cell.inputs.front())
-        || !master->second.pins.contains(cell.output)) {
+    if (master == tech.lef.macros.end() || !master->second.klass.starts_with("CORE")
+        || !physical::row_pins_reachable(tech.lef, master->second, {cell.inputs.front(), cell.output})) {
       continue;
     }
     drivers.push_back({cell.name, cell.inputs.front(), cell.output, max_input_cap(timing.cells.at(cell.name).pins.at(cell.inputs.front())),

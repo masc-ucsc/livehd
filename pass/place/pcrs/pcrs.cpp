@@ -58,7 +58,7 @@ struct Lib {
     if (macro == tech.macros.end() || !macro->second.klass.starts_with("CORE")) {
       return false;
     }
-    return std::ranges::all_of(pins, [&](const std::string* pin) { return macro->second.pins.contains(*pin); });
+    return std::ranges::all_of(pins, [&](const std::string* pin) { return physical::row_pins_reachable(tech, macro->second, {*pin}); });
   }
 
   Lib(const physical::Technology& t, const liberty::Cell_library& cells, const Stage_ties* ties) : tech(t) {

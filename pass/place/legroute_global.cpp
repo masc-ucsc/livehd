@@ -642,6 +642,11 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   size_t best_over_tracks = std::numeric_limits<size_t>::max();
   unsigned flat_rounds = 0;
   std::vector<char> rip(nets.size());
+  // The search window of a net grows only while the net is not connected. A net that negotiation ripped and that came
+  // back over an edge had no way round it inside that window: the one track over a macro, with the way round the macro
+  // 50 rows away (Sky130 NVDLA p, 28 to 182 tracks over on every round of the gate). Once the rounds stop cutting
+  // overflow, such a net starts its next search one window larger.
+  std::vector<uint8_t> window(nets.size(), uint8_t(std::min(rip_window, 2u))), ripped(nets.size());
   // Negotiated costs can move more demand onto other edges. Remember the trees changed
   // since the best complete assignment, including when a per-net retry exhausts its budget.
   std::unordered_map<size_t, Global_tree> best_trees;
@@ -703,6 +708,10 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     pres = std::min(pres * 2, 4096.0);
     for (size_t k = 0; k < nets.size(); ++k) {
       rip[k] = overused(out.trees[k]);
+      if (rip[k] && ripped[k] && flat_rounds && window[k] < 2) {
+        ++window[k];
+      }
+      ripped[k] = rip[k];
     }
     for (const size_t k : order) {
       if (rip[k]) {
@@ -713,7 +722,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       if (rip[k]) {
         auto& tree = out.trees[k];
         auto original = std::move(tree);
-        if (!route_one(k, true, 0., int(rip_window))) {
+        if (!route_one(k, true, 0., int(window[k]))) {
           // A bounded search can fail on a connected net. Keep its original
           // reservation and retain all search work in the report.
           restore(k, std::move(original));

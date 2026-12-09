@@ -30,8 +30,8 @@ std::optional<liberty::Comb_cell> smallest_buffer(const std::vector<liberty::Com
       continue;
     }
     const auto macro = tech.macros.find(cell.name);
-    if (macro == tech.macros.end() || !macro->second.klass.starts_with("CORE") || !macro->second.pins.contains(cell.output)
-        || !macro->second.pins.contains(cell.inputs.front())) {
+    if (macro == tech.macros.end() || !macro->second.klass.starts_with("CORE")
+        || !physical::row_pins_reachable(tech, macro->second, {cell.inputs.front(), cell.output})) {
       continue;
     }
     if (!best || cell.area < best->area || (cell.area == best->area && cell.name < best->name)) {

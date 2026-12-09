@@ -2036,7 +2036,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::integer,
      "with legroute: the search window (0, 1, 2) a net ripped up in a negotiation round starts from; 0 = the first "
      "(margin plus an eighth of the span), 1 = 4x margin plus a quarter, so a detour around a macro can beat an "
-     "overflowing straight path (Sky130 liteeth, OpenROAD's placement: 1,079 overflow tracks with 0, none with 1)"},
+     "overflowing straight path (Sky130 liteeth, OpenROAD's placement: 1,079 overflow tracks with 0, none with 1). A net "
+     "that comes back over an edge starts its next search one window larger once the rounds stop cutting overflow"},
     {"place.legroute.capacity_model",
      "legacy",
      Synth_set_option::Kind::file,

@@ -455,7 +455,10 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
     // A locally blocked fork otherwise leaves the entire original net unbuffered. Try the
     // same whole-tree candidates with unavailable forks deferred, accounting for every sink
     // and accepting no estimated delay regression against that actual unbuffered fallback.
-    if ((!best || !best->capacity_fit) && !room.window_sites.empty() && source_ohm > 0 && net.pin_tile.size() - 1 > drive.fanout) {
+    // A net past the repeater reach is in the same position with any number of sinks: one repeater tile without room
+    // (the last stretch to a macro pin) left 1.9 mm on an a21boi_0 (Sky130 NVDLA p: 5.6 ns in that one stage).
+    const bool beyond_reach = double(original.edges.size()) * double(std::max(g.tile_w, g.tile_h)) > drive.reach_dbu;
+    if ((!best || !best->capacity_fit) && !room.window_sites.empty() && source_ohm > 0 && (net.pin_tile.size() - 1 > drive.fanout || beyond_reach)) {
       gcell::Buffer_topology bare;
       bare.root.resize(sink_ff.size());
       std::iota(bare.root.begin(), bare.root.end(), 0);
@@ -467,7 +470,7 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
       const auto bare_parents = sink_parents(bare, net);
       for (const auto& edges : tried) {
         auto candidate = fit(g, net, edges, drive, sink_ff, source_ohm, base_area, remaining, area_budget, room, true);
-        if (!candidate || !candidate->capacity_fit || candidate->masters.empty() || candidate->topology.root.size() >= bare.root.size()) {
+        if (!candidate || !candidate->capacity_fit || candidate->masters.empty() || (candidate->topology.root.size() >= bare.root.size() && !beyond_reach)) {
           continue;
         }
         const auto fallback_score = [&](const Buffer_fit& f) { return std::tuple{f.topology.root.size() > drive.fanout, score(f)}; };

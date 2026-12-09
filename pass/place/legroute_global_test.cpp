@@ -226,6 +226,42 @@ TEST(LegrouteGlobal, HighFanoutTreeRegroupsAtAnAvailableForkAcrossTheGrid) {
   EXPECT_EQ(room.edge_use, original_room.edge_use);
 }
 
+TEST(LegrouteGlobal, ANetPastTheReachKeepsItsRepeatersWhenOneRepeaterTileHasNoRoom) {
+  // one sink eight tiles away, reach three tiles: the repeaters the reach asks for land on tiles without a free pin.
+  // The net has fewer sinks than the fanout limit, and still must not fall back to its bare wire (Sky130 NVDLA p).
+  auto g = grid(9, 1);
+  g.tile_w = g.tile_h = 10;
+  g.site = g.row_h = g.dbu = 1;
+  g.placeable_sites.assign(g.size(), 20);
+  Global_net net;
+  net.endpoints = {0, 8};
+  net.pin_tile = {0, 8};
+  for (int tile : net.pin_tile) {
+    net.pin_xy.emplace_back(g.cx(g.col(tile)), g.cy(g.row(tile)));
+  }
+  Global_tree original;
+  Buffer_resources room;
+  room.edge_limit.assign(2 * g.size(), 8);
+  room.edge_use.assign(2 * g.size(), 0);
+  room.free_sites.assign(g.size(), 20);
+  room.window_sites.assign(g.size(), 20);
+  room.free_pins.assign(g.size(), 0);
+  room.free_pins[1] = room.free_pins[4] = room.free_pins[7] = 2;
+  for (int t = 0; t < 8; ++t) {
+    original.edges.emplace_back(t, t + 1);
+    room.edge_use[2 * t] = 1;
+  }
+  Legroute_options::Buffer_drive drive{"BUF", "A", "Y", 4, 30};
+  drive.strengths.push_back({"BUF", 0.2, 1, 100, 1, 100, 4});
+  auto chain = choose_buffer_tree(g, net, original, drive, std::vector<double>(1, 10.), 3000, 1, 10, 10, 1000, room);
+  ASSERT_TRUE(chain);
+  EXPECT_TRUE(chain->recovered_forks);
+  ASSERT_FALSE(chain->topology.branches.empty());
+  for (const auto& b : chain->topology.branches) {
+    EXPECT_TRUE(b.tile == 1 || b.tile == 4 || b.tile == 7) << b.tile;
+  }
+}
+
 TEST(LegrouteGlobal, RootIsolationAccountsForTheActualSourceResistance) {
   auto g = grid(1, 1);
   g.tile_w = g.tile_h = 10;
@@ -356,8 +392,9 @@ TEST(LegrouteGlobal, NegotiationStopsWhenARoundCutsLittleOverflow) {
 
 TEST(LegrouteGlobal, RipWindowLetsARippedNetDetourBeyondTheFirstWindow) {
   // three nets from (0,0) to (2,0); rows 0 and 1 hold one track each, rows 2-3 none (a macro), row 4 one: the third
-  // net's only fit is row 4, outside the first window (margin 1). rip_window 0 keeps it over row 0/1 (the stall);
-  // rip_window 1 searches the second window (margin 4) for the ripped net and finds the detour (p5g, Sky130 liteeth).
+  // net's only fit is row 4, outside the first window (margin 1). rip_window 1 searches the second window (margin 4)
+  // for the ripped net and finds the detour at once (p5g, Sky130 liteeth). With rip_window 0 the net comes back over
+  // row 0/1; once a round cuts no overflow it is given the second window too, instead of the stall (Sky130 NVDLA p).
   const auto g = grid(3, 5);
   std::vector<int> cap_h(g.size(), 0), cap_v(g.size(), 0);
   for (int r = 0; r < g.rows; ++r) {
@@ -370,10 +407,15 @@ TEST(LegrouteGlobal, RipWindowLetsARippedNetDetourBeyondTheFirstWindow) {
   Global_net net;
   net.endpoints = {0, 2};
   const auto none = global_route(g, cap_h, cap_v, 1, {net, net, net}, 1, 16, 0, 1, false, 0);
-  EXPECT_GT(none.overflow_tracks, 0u);
+  EXPECT_EQ(none.overflow_tracks, 0u);
+  EXPECT_FALSE(none.stalled);
   const auto wide = global_route(g, cap_h, cap_v, 1, {net, net, net}, 1, 16, 0, 1, false, 1);
   EXPECT_EQ(wide.overflow_tracks, 0u);
   EXPECT_EQ(wide.unrouted, 0u);
+  EXPECT_LT(wide.rounds, none.rounds);
+  for (const auto& tree : none.trees) {
+    check_tree(g, tree, net.endpoints);
+  }
   for (const auto& tree : wide.trees) {
     check_tree(g, tree, net.endpoints);
   }

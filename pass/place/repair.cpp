@@ -89,8 +89,8 @@ Inventory inventory(const Options& options, const physical::Technology& tech) {
       continue;
     }
     const auto& macro = tech.macros.at(cell.name);
-    if (!macro.klass.starts_with("CORE") || !macro.pins.contains(cell.output)
-        || std::any_of(cell.inputs.begin(), cell.inputs.end(), [&](const auto& pin) { return !macro.pins.contains(pin); })) {
+    if (!macro.klass.starts_with("CORE") || !physical::row_pins_reachable(tech, macro, {cell.output})
+        || std::any_of(cell.inputs.begin(), cell.inputs.end(), [&](const auto& pin) { return !physical::row_pins_reachable(tech, macro, {pin}); })) {
       continue;
     }
     result.emplace(cell.name, std::move(cell));

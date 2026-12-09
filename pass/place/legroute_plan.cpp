@@ -815,8 +815,8 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       std::stable_sort(priority.begin(), priority.end(), [&](size_t a, size_t b) { return load(a) > load(b); });
     }
     size_t remaining = drive.max_cells;
-    enum class Refusal { growth, control, no_fit };
-    constexpr std::array reasons{"growth budget", "control cone", "no admissible buffered tree"};
+    enum class Refusal { growth, control, no_fit, excluded };
+    constexpr std::array reasons{"growth budget", "control cone", "no admissible buffered tree", "clock, reset or unrouted"};
     struct Deferred {
       size_t sinks = 0, net = 0, cells = 0;
       double area = 0.;
@@ -824,13 +824,22 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     std::array<Deferred, reasons.size()> unbuffered{};
     std::vector<std::pair<size_t, size_t>> starved;  // sinks, original net
     struct Unrepeated {
-      size_t tiles = 0, net = 0, sinks = 0;
-      Refusal why = Refusal::no_fit;
-    } unrepeated;  // the longest net past the repeater reach that keeps its bare wire
+      size_t tiles = 0, net = 0, sinks = 0;  // net: index in d.nets
+    };
+    std::array<Unrepeated, reasons.size()> unrepeated{};  // per reason, the longest net past the repeater reach that keeps its bare wire
     for (size_t i : priority) {
       const auto& net = d.nets[size_t(nets[i].net)];
       const auto& tree = routes.trees[i];
+      const auto beyond_reach = [&](Refusal why) {
+        if (auto& longest = unrepeated[size_t(why)];
+            tree.edges.size() > longest.tiles && tree.edges.size() * double(std::max(g.tile_w, g.tile_h)) > drive.reach_dbu) {
+          longest = {tree.edges.size(), size_t(nets[i].net), net.pins.size() - 1};
+        }
+      };
       if (!tree.routed || net.reset || net.clock || net.propagated_clock || net.driver < 0 || net.pins.size() < 2) {
+        if (tree.routed && net.driver >= 0 && net.pins.size() >= 2) {
+          beyond_reach(Refusal::excluded);
+        }
         continue;
       }
       const size_t sinks_count = net.pins.size() - 1;
@@ -838,9 +847,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         if (why != Refusal::control) {
           out.buffer_demand.worst_root = std::max(out.buffer_demand.worst_root, sinks_count);
         }
-        if (tree.edges.size() > unrepeated.tiles && tree.edges.size() * double(std::max(g.tile_w, g.tile_h)) > drive.reach_dbu) {
-          unrepeated = {tree.edges.size(), size_t(net.frame), sinks_count, why};
-        }
+        beyond_reach(why);
         if (sinks_count <= drive.fanout) {
           return;
         }
@@ -1038,10 +1045,16 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
                      fp.nets[missed.net].name.str().c_str(), missed.sinks, missed.cells, missed.area);
       }
     }
-    if (unrepeated.tiles) {
-      std::fprintf(stderr, "legroute plan: longest net left without repeaters for %s: %s (%zu gcells, %zu sinks; reach %.1f gcells)\n",
-                   reasons[size_t(unrepeated.why)], fp.nets[unrepeated.net].name.str().c_str(), unrepeated.tiles, unrepeated.sinks,
-                   drive.reach_dbu / double(std::max(g.tile_w, g.tile_h)));
+    for (size_t i = 0; i < unrepeated.size(); ++i) {
+      const auto& longest = unrepeated[i];
+      if (!longest.tiles) {
+        continue;
+      }
+      const auto& net = d.nets[longest.net];
+      const auto& from = net.pins[size_t(net.driver)];
+      const std::string driver = from.comp < 0 ? "port " + fp.terminals.at(from.term).name : std::format("{}:{}", fp.components.at(from.comp).name, from.name);
+      std::fprintf(stderr, "legroute plan: longest net left without repeaters for %s: %s from %s (%zu gcells, %zu sinks; reach %.1f gcells)\n", reasons[i],
+                   fp.nets[net.frame].name.str().c_str(), driver.c_str(), longest.tiles, longest.sinks, drive.reach_dbu / double(std::max(g.tile_w, g.tile_h)));
     }
     std::ranges::sort(starved, [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
     for (const auto& [sinks, net] : starved) {
@@ -1439,8 +1452,14 @@ std::string legroute_plan_json(const Legroute_plan_report& r) {
       << ",\"pin_full_gcells\":" << r.pin_full_gcells << ",\"hard_pin_full_gcells\":" << r.hard_pin_full_gcells << ",\"route_peak\":" << r.route_peak
       << ",\"density_peak\":" << r.density_peak << ",\"density_gcell_peak\":" << r.density_gcell_peak << ",\"density_gcell_full\":" << r.density_gcell_full
       << ",\"density_near_peak\":" << r.density_near_peak << ",\"density_near_full\":" << r.density_near_full << ",\"pin_peak\":" << r.pin_peak
-      << ",\"hard_pin_peak\":" << r.hard_pin_peak << '}' << ",\"crossing_nets\":" << r.crossing_nets << ",\"maze_nets\":" << r.maze_nets
-      << ",\"maze_gcells\":" << r.maze_gcells << ",\"pattern_completed\":" << r.pattern_completed << ",\"pattern_fallbacks\":" << r.pattern_fallbacks
+      << ",\"hard_pin_peak\":" << r.hard_pin_peak << "},\"full_gcells\":[";
+  // where: the gcells over a real capacity, as counted above (at most 64, in the order they were found)
+  for (size_t i = 0; i < r.full_gcells.size() && i < 64; ++i) {
+    const auto& over = r.full_gcells[i];
+    out << (i ? "," : "") << "{\"term\":\"" << over.term << "\",\"col\":" << over.col << ",\"row\":" << over.row << ",\"value\":" << over.value << '}';
+  }
+  out << ']' << ",\"crossing_nets\":" << r.crossing_nets << ",\"maze_nets\":" << r.maze_nets << ",\"maze_gcells\":" << r.maze_gcells
+      << ",\"pattern_completed\":" << r.pattern_completed << ",\"pattern_fallbacks\":" << r.pattern_fallbacks
       << ",\"monotone_reroutes\":" << r.monotone_reroutes << ",\"monotone_cells\":" << r.monotone_cells << ",\"pattern_work\":" << r.pattern_work
       << ",\"pattern_work_limited\":" << r.pattern_work_limited << ",\"hot_tiles\":" << r.hot_tiles << ",\"rescue_attempts\":" << r.rescue_attempts
       << ",\"rescue_connected\":" << r.rescue_connected << ",\"seconds\":" << r.seconds << '}';
