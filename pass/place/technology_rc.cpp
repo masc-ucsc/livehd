@@ -518,10 +518,10 @@ Net_wire_rc technology_net_wire_rc(const physical::Technology& tech, const std::
   const auto& layers = parsed.table.layers;
   const auto with_clock = [&](const Wire_rc& signal_wire) -> Net_wire_rc {
     if (!clock_layers.empty()) {
-      const auto layers = clock_layer_names(tech, parsed.table, clock_layers);
-      if (!layers.empty()) {
+      const auto clock_names = clock_layer_names(tech, parsed.table, clock_layers);
+      if (!clock_names.empty()) {
         const auto tracks = clock_tracks(tech, context);
-        const auto model = [&](const std::string& rule) { return pessimize(clock_layer_rc(tech, parsed, layers, context, tracks, rule)); };
+        const auto model = [&](const std::string& rule) { return pessimize(clock_layer_rc(tech, parsed, clock_names, context, tracks, rule)); };
         Net_wire_rc wire{signal_wire, model({})};
         if (context.floorplan) {
           for (const auto& [net, rule] : context.floorplan->snapshot_ndr.net_rules) {
@@ -612,7 +612,7 @@ struct Floorplan_pins {
   std::unordered_map<std::string_view, const physical::Component*> instances;
   std::unordered_map<std::string_view, const physical::Terminal*> ports;
 
-  Floorplan_pins(const physical::Floorplan& fp, const physical::Technology& tech) : fp(fp), tech(tech) {
+  Floorplan_pins(const physical::Floorplan& floorplan, const physical::Technology& technology) : fp(floorplan), tech(technology) {
     for (const auto& c : fp.components) {
       instances.emplace(c.name.view(), &c);
     }
