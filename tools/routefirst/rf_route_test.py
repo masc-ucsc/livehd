@@ -447,10 +447,16 @@ class RouteTest(unittest.TestCase):
             self.assertEqual(("min-length", "M4", "n") in self.findings(), bool(expected))
 
     def test_track_wire_clears_off_track_pin_metal(self):
+        # Wider M2 via pads need a wider M2 pitch to clear a wire on the next track: the stack check rejects a
+        # technology where they do not, so the LEF pitch follows the 48 nm tracks the frame uses.
         tech = self.root / "tech.lef"
-        tech.write_text(tech.read_text().replace(
+        text = tech.read_text().replace(
             "LAYER M2 ; RECT -0.014 -0.009 0.014 0.009",
-            "LAYER M2 ; RECT -0.014 -0.012 0.014 0.012"))
+            "LAYER M2 ; RECT -0.014 -0.012 0.014 0.012")
+        relaxed = text.replace("LAYER M2\n TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.036",
+                               "LAYER M2\n TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.048")
+        self.assertNotEqual(relaxed, text)
+        tech.write_text(relaxed)
         strap = """MACRO STRAP
  CLASS CORE ; ORIGIN 0 0 ; SIZE 0.108 BY 0.270 ;
  PIN P
