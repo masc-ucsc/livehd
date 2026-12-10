@@ -218,6 +218,68 @@ TEST(DesignFanout, MoreRegionsThanTheCapAreCounted) {
   EXPECT_EQ(stats.over, 1u);  // five entries on one driver
 }
 
+TEST(DesignFanout, ANetRepeatedOnManyPortsGetsATreeInTheDriversRegion) {
+  // The driver's region repeats the net on 12 output ports, one per reader region of 2 loads: past the cap of 4 the
+  // driver would see 12 entry pins. The ports are uses in the driver's region, so the tree goes there.
+  Design d;
+  const auto region = d.reader("reader", 2);
+  constexpr int ports = 12;
+  auto dio = d.library.create_io("fan");
+  dio->add_input("a", 1);
+  for (int i = 0; i < ports; ++i) {
+    dio->add_output(std::format("y{}", i), static_cast<hhds::Port_id>(i + 2));
+  }
+  auto dg = dio->create_graph();
+  const auto inv = d.cell(*dg, "INVx1", "g0_INVx1");
+  dg->get_input_pin("a").connect_sink(inv.create_sink_pin("A"));
+  for (int i = 0; i < ports; ++i) {
+    inv.create_driver_pin("Y").connect_sink(dg->get_output_pin(std::format("y{}", i)));
+  }
+  auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  hhds::Port_id port = 2;
+  for (int c = 0; c < ports; ++c) {
+    for (int i = 0; i < 2; ++i) {
+      io->add_output(std::format("y{}_{}", c, i), port++);
+    }
+  }
+  auto g = io->create_graph();
+  auto f = gu::create_typed_node(*g, Ntype_op::Sub);
+  f.set_subnode(dio);
+  f.attr(hhds::attrs::name).set("f");
+  g->get_input_pin("a").connect_sink(f.create_sink_pin("a"));
+  for (int c = 0; c < ports; ++c) {
+    auto r = gu::create_typed_node(*g, Ntype_op::Sub);
+    r.set_subnode(region);
+    r.attr(hhds::attrs::name).set(std::format("r{}", c));
+    f.create_driver_pin(std::format("y{}", c)).connect_sink(r.create_sink_pin("a"));
+    for (int i = 0; i < 2; ++i) {
+      r.create_driver_pin(std::format("y{}", i)).connect_sink(g->get_output_pin(std::format("y{}_{}", c, i)));
+    }
+  }
+  const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
+  EXPECT_EQ(stats.nets, 1u);
+  EXPECT_EQ(stats.drivers, 1u);
+  EXPECT_EQ(stats.over, 0u);
+  EXPECT_EQ(Design::buffers(*region->get_graph()), 1);  // the entry buffer each reader occurrence shares
+  EXPECT_GE(Design::buffers(*dg), 3);
+  EXPECT_LE(Design::widest(*dg), 4u);
+  // Every port is still driven, through buffers only, from the inverter.
+  for (int i = 0; i < ports; ++i) {
+    auto from = dg->get_output_pin(std::format("y{}", i)).get_driver_pin();
+    for (int steps = 0; from.get_master_node().get_name().starts_with("xf"); ++steps) {
+      ASSERT_LT(steps, 8);
+      EXPECT_EQ(from.get_master_node().get_name().find("_INV"), std::string_view::npos);
+      from = from.get_master_node().get_sink_pin("A").get_driver_pin();
+    }
+    EXPECT_EQ(from.get_master_node().get_name(), "g0_INVx1") << i;
+  }
+  // The next pass finds nothing over the cap.
+  const auto again = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
+  EXPECT_EQ(again.drivers, 0u);
+  EXPECT_EQ(again.over, 0u);
+}
+
 TEST(DesignFanout, APrimaryInputIsNotBuffered) {
   Design d;
   const auto region = d.reader("reader", 3);

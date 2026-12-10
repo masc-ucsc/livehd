@@ -44,6 +44,18 @@ struct Entry {
   std::vector<hhds::Pin_class> sinks;
 };
 
+// A use of a driver pin in its own region, and the loads of the design it stands for: one for a cell next to the
+// driver, the loads outside the region it carries for a port or wiring use.
+struct Use {
+  hhds::Pin_class sink;
+  uint32_t weight = 1;
+};
+struct Driver_tree {
+  hhds::Pin_class root;
+  std::vector<Use> uses;
+  uint64_t total = 0;
+};
+
 // The tree buffer (or, `inverting`, the tree inverter): the smallest one that drives a full stage of loads at near the
 // best delay (the rule of synth::Cell_library::select_fanout_buffer), else the smallest one of an untimed library.
 std::optional<uint32_t> tree_cell(const Match_library& cells, uint32_t max_fanout, bool inverting) {
@@ -122,6 +134,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   }
   // Entries by definition pin: the occurrences of a region share them, and the order is the same in every run.
   std::map<Key, Entry> entries;
+  std::map<Key, Driver_tree> drivers;  // nets still over the cap after the entries, by driver pin
   {
     fast::Synth_timing session(*io->get_graph(), inputs);
     const auto&        bound   = session.bound();
@@ -155,6 +168,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     std::vector<Behind>                               found;
     std::vector<std::pair<Key, uint32_t>>             behind;
     std::map<std::pair<Key, uint32_t>, std::pair<size_t, float>> shares;  // of one net: loads and capacitance per entry
+    std::set<Key> local;                                                  // of one net: the sink pins of the cells next to the driver
     for (uint32_t net = 0; net < netlist.nets(); ++net) {
       const auto driver = netlist.driver_of(net);
       const auto sinks  = netlist.sinks_of(net);
@@ -175,9 +189,11 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       }
       const auto driver_key = key_of(driver_node.get_driver_pin(netlist.pin_type(driver).name));
       size_t     direct     = 0;  // loads the driver keeps: next to it, or a port of the design
+      size_t beside = 0;          // of those, the cells next to it
       float      total_ff   = 0;
       behind.clear();
       found.clear();
+      local.clear();
       for (const auto sink : sinks) {
         const auto  cell = netlist.cell_of(sink);
         const auto& node = bound.cell_node[cell];
@@ -191,6 +207,10 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         const auto from = pin.get_driver_pin();
         if (from.is_invalid() || key_of(from) == driver_key) {
           ++direct;
+          if (!from.is_invalid()) {
+            ++beside;
+            local.insert(key_of(pin));
+          }
           continue;
         }
         const auto key = key_of(from);
@@ -240,7 +260,36 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       // What the driver sees afterwards: its own loads and one pin per entry (an entry of one load keeps that load).
       std::sort(behind.begin(), behind.end());
       behind.erase(std::unique(behind.begin(), behind.end()), behind.end());
-      if (direct + behind.size() > max_fanout) {
+      if (direct + behind.size() <= max_fanout) {
+        continue;
+      }
+      // Still over: the net leaves the driver's region through ports or wiring that the parent then deals out to the
+      // regions (one port bit per reader, a bus that repeats the net). Those uses are in the driver's region, so the
+      // tree goes there: each use stands for its share of the pins left outside, spread evenly over the uses that are
+      // not a cell next to the driver (which use reaches which reader is the parent's wiring, not seen here).
+      const auto root = driver_node.get_driver_pin(netlist.pin_type(driver).name);
+      Driver_tree tree{root, {}, 0};
+      size_t wiring = 0;
+      for (const auto& edge : root.out_edges()) {
+        const bool cell = local.contains(key_of(edge.sink));
+        wiring += cell ? 0U : 1U;
+        tree.uses.push_back({edge.sink, cell ? 1U : 0U});
+      }
+      const size_t outside = direct - beside + behind.size();
+      bool left = wiring == 0 || tree.uses.size() < 2;
+      if (!left) {
+        const auto share = static_cast<uint32_t>(std::max<size_t>(1, (outside + wiring - 1) / wiring));
+        for (auto& use : tree.uses) {
+          use.weight = use.weight == 0 ? share : use.weight;
+          tree.total += use.weight;
+        }
+        left = share > max_fanout;  // one use alone carries more than the cap: the parent's wiring must split it
+        auto [at, fresh] = drivers.try_emplace(driver_key, std::move(tree));
+        if (!fresh && at->second.total < tree.total) {
+          at->second = std::move(tree);  // another occurrence of the region: the one with the most loads decides
+        }
+      }
+      if (left) {
         ++stats.over;
       }
     }
@@ -313,6 +362,53 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
           jobs.push_back({add_cell(job.source, inverting), at, at + share, job.odd != inverting});
         }
         at += share;
+      }
+    }
+  }
+  // The driver trees: buffers only (a use may be a port, whose polarity the parent reads), each level packing the
+  // uses into the fewest branches that fit the cap, the heaviest use first into the lightest branch.
+  struct Pack {
+    hhds::Pin_class source;
+    std::vector<Use> uses;
+  };
+  std::vector<Pack> packs;
+  for (auto& [key, tree] : drivers) {
+    if (tree.total <= max_fanout) {
+      continue;
+    }
+    ++stats.drivers;
+    for (const auto& use : tree.uses) {
+      use.sink.del_sink(tree.root);
+    }
+    std::stable_sort(tree.uses.begin(), tree.uses.end(), [](const Use& a, const Use& b) { return a.weight > b.weight; });
+    packs.push_back({tree.root, std::move(tree.uses)});
+    while (!packs.empty()) {
+      auto pack = std::move(packs.back());
+      packs.pop_back();
+      uint64_t total = 0;
+      for (const auto& use : pack.uses) {
+        total += use.weight;
+      }
+      if (total <= max_fanout || pack.uses.size() < 2) {
+        for (const auto& use : pack.uses) {
+          pack.source.connect_sink(use.sink);
+        }
+        continue;
+      }
+      const size_t count = std::max<size_t>(2, std::min<size_t>({max_fanout, pack.uses.size(), static_cast<size_t>((total + max_fanout - 1) / max_fanout)}));
+      std::vector<std::vector<Use>> branches(count);
+      std::vector<uint64_t> load(count, 0);
+      for (const auto& use : pack.uses) {  // sorted heaviest first, and a subset of a sorted list stays sorted
+        const auto b = static_cast<size_t>(std::min_element(load.begin(), load.end()) - load.begin());
+        branches[b].push_back(use);
+        load[b] += use.weight;
+      }
+      for (auto& branch : branches) {
+        if (branch.size() == 1) {
+          pack.source.connect_sink(branch.front().sink);  // a buffer in front of one use isolates nothing
+        } else if (!branch.empty()) {
+          packs.push_back({add_cell(pack.source, false), std::move(branch)});
+        }
       }
     }
   }

@@ -14,8 +14,13 @@
 // levels (two stages where two buffers are four), and only a level left over is a buffer.
 //
 // Primary inputs are not buffered (their driver is outside the design), and a net with a clock pin among its loads is
-// left alone. A region instantiated more than once is edited once: its occurrences share the tree. A net that enters
-// more regions than the cap is still over it afterwards and is counted (Design_fanout_stats::over).
+// left alone. A region instantiated more than once is edited once: its occurrences share the tree.
+//
+// A net that enters more regions than the cap is still over it after the entries. When the driver's region hands it
+// out through many uses (ports, or a bus that repeats the net bit after bit, which the parent deals out to the
+// readers), those uses get a buffer tree in the driver's region, each use weighted by its share of the loads outside.
+// A net that leaves through one use that alone carries more than the cap is the parent's to split and is counted
+// (Design_fanout_stats::over).
 //
 // A run with placement does not call this: the placer strips synthesis buffers into virtual trees and realizes them
 // from positions, so a cross-region net is its to buffer.
@@ -33,7 +38,8 @@ struct Design_fanout_stats {
   uint32_t entries = 0;  // region entries that got a buffer
   uint32_t buffers = 0;  // tree cells added: buffers and inverters
   uint32_t inverters = 0;  // of those, the inverters
-  uint32_t over = 0;     // nets left over the cap: more regions read them than the cap
+  uint32_t over = 0;       // nets left over the cap: one use in the driver's region carries more loads than the cap
+  uint32_t drivers = 0;    // nets still over the cap after the entries that got a tree in the driver's region
   uint32_t weak = 0;     // nets under the cap whose entries got buffers: the driver was too weak for its loads
 };
 
