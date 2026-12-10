@@ -35,6 +35,7 @@
 #include "lefiDebug.hpp"
 #include "lefiMisc.hpp"
 #include "lefiUtil.hpp"
+#include "lefrSettings.hpp"
 #include "lex.h"
 
 BEGIN_LEFDEF_PARSER_NAMESPACE
@@ -258,6 +259,8 @@ lefiPinAntennaModel::lefiPinAntennaModel()
 }
 
 void lefiPinAntennaModel::Init() {
+  clear();
+
   numAntennaGateArea_ = 0;
   antennaGateAreaAllocated_ = 1;
   antennaGateArea_ = (double*)lefMalloc(sizeof(double));
@@ -291,57 +294,74 @@ void lefiPinAntennaModel::clear() {
 
   if (oxide_) {
     lefFree((char*)(oxide_));
-  } else {  // did not declare
-    return;
+    oxide_ = 0;
+    hasReturn_ = 0;
   }
-  oxide_ = 0;
-  hasReturn_ = 0;
 
-  for (i = 0; i < numAntennaGateArea_; i++) {
-    if (antennaGateAreaLayer_[i]) {
-      lefFree(antennaGateAreaLayer_[i]);
+  if (antennaGateAreaLayer_) {
+    for (i = 0; i < numAntennaGateArea_; i++) {
+      if (antennaGateAreaLayer_[i]) {
+        lefFree(antennaGateAreaLayer_[i]);
+      }
     }
+    numAntennaGateArea_ = 0;
+    lefFree((char*)(antennaGateAreaLayer_));
+    antennaGateAreaLayer_ = NULL;
   }
-  numAntennaGateArea_ = 0;
 
-  for (i = 0; i < numAntennaMaxAreaCar_; i++) {
-    if (antennaMaxAreaCarLayer_[i]) {
-      lefFree(antennaMaxAreaCarLayer_[i]);
+  if (antennaMaxAreaCarLayer_) {
+    for (i = 0; i < numAntennaMaxAreaCar_; i++) {
+      if (antennaMaxAreaCarLayer_[i]) {
+        lefFree(antennaMaxAreaCarLayer_[i]);
+      }
     }
+    numAntennaMaxAreaCar_ = 0;
+    lefFree((char*)(antennaMaxAreaCarLayer_));
+    antennaMaxAreaCarLayer_ = NULL;
   }
-  numAntennaMaxAreaCar_ = 0;
 
-  for (i = 0; i < numAntennaMaxSideAreaCar_; i++) {
-    if (antennaMaxSideAreaCarLayer_[i]) {
-      lefFree(antennaMaxSideAreaCarLayer_[i]);
+  if (antennaMaxSideAreaCarLayer_) {
+    for (i = 0; i < numAntennaMaxSideAreaCar_; i++) {
+      if (antennaMaxSideAreaCarLayer_[i]) {
+        lefFree(antennaMaxSideAreaCarLayer_[i]);
+      }
     }
+    numAntennaMaxSideAreaCar_ = 0;
+    lefFree((char*)(antennaMaxSideAreaCarLayer_));
+    antennaMaxSideAreaCarLayer_ = NULL;
   }
-  numAntennaMaxSideAreaCar_ = 0;
 
-  for (i = 0; i < numAntennaMaxCutCar_; i++) {
-    if (antennaMaxCutCarLayer_[i]) {
-      lefFree(antennaMaxCutCarLayer_[i]);
+  if (antennaMaxCutCarLayer_) {
+    for (i = 0; i < numAntennaMaxCutCar_; i++) {
+      if (antennaMaxCutCarLayer_[i]) {
+        lefFree(antennaMaxCutCarLayer_[i]);
+      }
     }
+    numAntennaMaxCutCar_ = 0;
+    lefFree((char*)(antennaMaxCutCarLayer_));
+    antennaMaxCutCarLayer_ = NULL;
   }
-  numAntennaMaxCutCar_ = 0;
+
   lefFree((char*)(antennaGateArea_));
-  lefFree((char*)(antennaGateAreaLayer_));
+  antennaGateArea_ = NULL;
   lefFree((char*)(antennaMaxAreaCar_));
-  lefFree((char*)(antennaMaxAreaCarLayer_));
+  antennaMaxAreaCar_ = NULL;
   lefFree((char*)(antennaMaxSideAreaCar_));
-  lefFree((char*)(antennaMaxSideAreaCarLayer_));
+  antennaMaxSideAreaCar_ = NULL;
   lefFree((char*)(antennaMaxCutCar_));
-  lefFree((char*)(antennaMaxCutCarLayer_));
+  antennaMaxCutCar_ = NULL;
 }
 
 // 5.5
 void lefiPinAntennaModel::setAntennaModel(int aOxide) {
-  switch (aOxide) {
-    case 1 : oxide_ = strdup("OXIDE1"); break;
-    case 2 : oxide_ = strdup("OXIDE2"); break;
-    case 3 : oxide_ = strdup("OXIDE3"); break;
-    case 4 : oxide_ = strdup("OXIDE4"); break;
-    default: oxide_ = NULL; break;
+  if (oxide_) {
+    free(oxide_);
+  }
+
+  if (aOxide < 1 || aOxide > lefMaxOxides) {
+    oxide_ = NULL;
+  } else {
+    oxide_ = strdup(lefrSettings::lefOxides[aOxide - 1]);
   }
 }
 
@@ -773,7 +793,6 @@ void lefiPin::Destroy() {
 void lefiPin::clear() {
   int i;
   lefiGeometries* g;
-  lefiPinAntennaModel* aModel;
 
   for (i = 0; i < numPorts_; i++) {
     g = ports_[i];
@@ -870,16 +889,10 @@ void lefiPin::clear() {
   }
   numAntennaDiffArea_ = 0;
 
-  if (numAntennaModel_ > 0) {
-    for (i = 0; i < 4; i++) {  // 5.5
-      aModel = antennaModel_[i];
-      aModel->Destroy();
+  if (antennaModel_) {
+    for (i = 0; i < antennaModelAllocated_; i++) {  // 5.5
+      delete antennaModel_[i];
     }
-  }
-  for (i = 0; i < antennaModelAllocated_; i++) {  // 5.5
-    lefFree((char*)antennaModel_[i]);
-  }
-  if (antennaModel_) {  // 5.5
     lefFree((char*)antennaModel_);
   }
   antennaModel_ = 0;           // 5.5
@@ -1534,14 +1547,14 @@ void lefiPin::addAntennaModel(int oxide) {
   int i;
 
   if (numAntennaModel_ == 0) {  // does not have antennaModel
-    antennaModel_ = (lefiPinAntennaModel**)lefMalloc(sizeof(lefiPinAntennaModel*) * 4);
-    antennaModelAllocated_ = 4;
-    for (i = 0; i < 4; i++) {
-      antennaModel_[i] = (lefiPinAntennaModel*)lefMalloc(sizeof(lefiPinAntennaModel));
+    antennaModel_ = (lefiPinAntennaModel**)lefMalloc(sizeof(lefiPinAntennaModel*) * lefMaxOxides);
+    antennaModelAllocated_ = lefMaxOxides;
+    for (i = 0; i < lefMaxOxides; i++) {
+      antennaModel_[i] = new lefiPinAntennaModel();
       antennaModel_[i]->setAntennaModel(0);
       // just initialize it first
     }
-    antennaModelAllocated_ = 4;
+    antennaModelAllocated_ = lefMaxOxides;
     amo = antennaModel_[0];
     curAntennaModelIndex_ = 0;
   }
@@ -1558,9 +1571,6 @@ void lefiPin::addAntennaModel(int oxide) {
   amo = antennaModel_[oxide - 1];
   curAntennaModelIndex_ = oxide - 1;
   // Oxide has not defined yet
-  if (amo->antennaOxide()) {
-    amo->clear();
-  }
 
   if (oxide > numAntennaModel_) {
     numAntennaModel_ = oxide;
@@ -1581,18 +1591,18 @@ lefiPinAntennaModel* lefiPin::antennaModel(int index) const {
 
   if (index == 0) {  // reset all the return flags to 0, beginning of the loop
     int i;
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < lefMaxOxides; i++) {
       antennaModel_[i]->setAntennaReturnFlag(0);
     }
   }
-  while (j < 4) {
+  while (j < lefMaxOxides) {
     amo = antennaModel_[j];
     if (!(amo->antennaOxide()) && (amo->hasReturn() == 0)) {
       j++;
     } else {
       break;
     }
-    if (j == 4) {  // something very wrong, normally this can't happen
+    if (j == lefMaxOxides) {  // something very wrong, normally this can't happen
       lefiError(0, 1351,
                 "ERROR (LEFPARS-1351): There is an unexpected lef parser bug which cause it unable to retrieve ANTENNAMODEL data "
                 "with the given index.");

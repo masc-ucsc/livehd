@@ -128,6 +128,12 @@ public:
     virtual_roots_ = other.virtual_roots_;
     virtual_default_ = other.virtual_default_;
   }
+  // The model as RC data (physical::Parasitics::virtual_roots and friends), so that every later reader of a placed
+  // graph whose buffers are still virtual -- the timing report, a standalone STA, a cache replay -- times it the same
+  // way. record_virtual_model writes the current model (nothing when none is set); use_virtual_model replaces it.
+  [[nodiscard]] bool has_virtual_model() const { return (virtual_roots_ && !virtual_roots_->empty()) || !virtual_default_.master.empty(); }
+  void record_virtual_model(physical::Parasitics& rc) const;
+  void use_virtual_model(const physical::Parasitics& rc);
   [[nodiscard]] const Statistics& statistics() const { return stats_; }
   [[nodiscard]] Engine::Hold_path worst_hold_path(uint32_t endpoint) { return engine_->worst_hold_path(endpoint); }
   // Post-route hold repair (synth.route.hold_repair): per endpoint label (after an evaluate()), the physical driver labels

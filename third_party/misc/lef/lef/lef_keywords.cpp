@@ -711,16 +711,16 @@ int lefsublex() {
     return 0;
   }
 
-  if (lefData->ge56almostDone && (strcmp(lefData->current_token, "END") == 0)) {
+  if (lefData->ge56almostDone && (strcmp(lefData->current_token, "END") == 0 || strcmp(lefData->current_token, "BEGINEXT") == 0)) {
     // Library has BEGINEXT and also end with END LIBRARY
     // Use END LIBRARY to indicate the end of the library
     lefData->ge56almostDone = 0;
   }
 
-  if ((lefData->doneLib && lefData->versionNum < 5.6) ||                       // END LIBRARY is passed for pre 5.6
-      (lefData->ge56almostDone && (strcmp(lefData->current_token, "END"))) ||  // after EXT, not
-      // follow by END
-      (lefData->ge56done)) {  // END LIBRARY is passed for >= 5.6
+  if ((lefData->doneLib && lefData->versionNum < 5.6) ||  // END LIBRARY is passed for pre 5.6
+                                                          // after EXT, not follow by END or another BEGINEXT
+      (lefData->ge56almostDone && strcmp(lefData->current_token, "END") && strcmp(lefData->current_token, "BEGINEXT"))
+      || (lefData->ge56done)) {  // END LIBRARY is passed for >= 5.6
     fc = EOF;
     lefInfo(3000, "There are still data after the END LIBRARY");
     return 0;

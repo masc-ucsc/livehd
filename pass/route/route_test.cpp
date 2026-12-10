@@ -793,6 +793,34 @@ TEST(RouteVerify, ReturnsTheWrittenLayoutForPostRouteTiming) {
   }
 }
 
+TEST(RouteVerify, MaxSpacingCountsTheViasLeftAlone) {
+  // LEF58_MAXSPACING on the one via of a cut layer does not stop the router: it counts the vias that end up with no
+  // other cut of the layer within the distance.
+  const auto counts = [](const char* spacing) {
+    auto tlef = text("inou/lefdef/tests/data/sky130hd.tlef");
+    const std::string definitions = "PROPERTYDEFINITIONS\n", layer = "LAYER via\n  TYPE CUT ;\n";
+    tlef.insert(tlef.find(definitions) + definitions.size(), "  LAYER LEF58_MAXSPACING STRING ;\n");
+    tlef.insert(tlef.find(layer) + layer.size(), std::string("  PROPERTY LEF58_MAXSPACING \"MAXSPACING ") + spacing + " ;\" ;\n");
+    livehd::routing::Frame request;
+    request.lefs = {write(std::string("maxspacing_") + spacing + ".tlef", tlef), lefs().at(1)};
+    request.input_def = write("maxspacing.def", frame(kMux, kNets));
+    request.output_def = (tmp_dir() / "maxspacing_out.def").string();
+    ph::Floorplan parsed;
+    const auto stats = livehd::routing::route_frame(request, livehd::routing::parse_settings({}), &parsed).stats;
+    const auto value = [&](const std::string& key) -> int64_t {
+      const auto at = stats.find("\"" + key + "\": ");
+      return at == std::string::npos ? 0 : std::stoll(stats.substr(at + key.size() + 4));
+    };
+    return std::array<int64_t, 3>{value("vias_via"), value("vias_alone_via"), value("cut_rules_not_enforced")};
+  };
+  const auto far = counts("0.001"), near = counts("100");
+  EXPECT_GE(far[0], 2);
+  EXPECT_EQ(far[1], far[0]) << "no cut lies within 1 nm of another";
+  EXPECT_EQ(far[2], 1);
+  EXPECT_EQ(near[0], far[0]);
+  EXPECT_EQ(near[1], 0) << "every cut of the frame lies within 100 um";
+}
+
 TEST(RouteVerify, PadBesideAnotherNetsPadOnTheNextTrack) {
   const std::string none = "COMPONENTS 0 ;\nEND COMPONENTS\n";
   // The two adjacent met1 tracks straddle the 2720 DBU verification bin boundary.

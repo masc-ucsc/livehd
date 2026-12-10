@@ -35,6 +35,11 @@
 
 BEGIN_LEFDEF_PARSER_NAMESPACE
 
+const char* lefrSettings::lefOxides[]
+    = {"OXIDE1",  "OXIDE2",  "OXIDE3",  "OXIDE4",  "OXIDE5",  "OXIDE6",  "OXIDE7",  "OXIDE8",  "OXIDE9",  "OXIDE10", "OXIDE11",
+       "OXIDE12", "OXIDE13", "OXIDE14", "OXIDE15", "OXIDE16", "OXIDE17", "OXIDE18", "OXIDE19", "OXIDE20", "OXIDE21", "OXIDE22",
+       "OXIDE23", "OXIDE24", "OXIDE25", "OXIDE26", "OXIDE27", "OXIDE28", "OXIDE29", "OXIDE30", "OXIDE31", "OXIDE32"};
+
 lefrSettings* lefSettings = NULL;
 
 lefrSettings::lefrSettings()
@@ -96,17 +101,17 @@ lefrSettings::lefrSettings()
   // Define LEF58_TYPE values and dependences here:
 
   // Popular layer groups.
-  const char* polyroutingLayers[] = {"ROUTING", ""};
+  const char* routingOnly[] = {"ROUTING", ""};
   const char* mimcapLayers[] = {"ROUTING", "CUT", ""};
-  const char* tsvLayers[] = {"CUT", ""};
+  const char* cutOnly[] = {"CUT", ""};
   const char* mastersliceOnly[] = {"MASTERSLICE", ""};
   const char* wellLayers[] = {"MASTERSLICE", "OVERLAP", ""};
 
   // Register LEF58 types and allowed layer types pairs.
-  addLef58Type("POLYROUTING", polyroutingLayers);
+  addLef58Type("POLYROUTING", routingOnly);
   addLef58Type("MIMCAP", mimcapLayers);
-  addLef58Type("TSV", tsvLayers);
-  addLef58Type("PASSIVATION", tsvLayers);
+  addLef58Type("TSV", cutOnly);
+  addLef58Type("PASSIVATION", cutOnly);
   addLef58Type("TRIMPOLY", mastersliceOnly);
   addLef58Type("NWELL", wellLayers);
   addLef58Type("PWELL", wellLayers);
@@ -115,6 +120,16 @@ lefrSettings::lefrSettings()
   addLef58Type("DIFFUSION", wellLayers);
   addLef58Type("TRIMMETAL", wellLayers);
   addLef58Type("MEOL", mastersliceOnly);
+  addLef58Type("PADMETAL", routingOnly);
+  addLef58Type("TSVMETAL", routingOnly);
+  addLef58Type("STACKEDMIMCAP", routingOnly);
+  addLef58Type("SPECIALCUT", cutOnly);
+  addLef58Type("WELLDISTANCE", mastersliceOnly);
+  addLef58Type("CPODE", mastersliceOnly);
+  addLef58Type("RCBLOCKAGE", mastersliceOnly);
+  addLef58Type("ABUTFILLER", mastersliceOnly);
+  addLef58Type("ABUTLOGIC", mastersliceOnly);
+  addLef58Type("CUTPGRAIL", mastersliceOnly);
 }
 
 void lefrSettings::reset() {
@@ -395,6 +410,34 @@ void lefrSettings::init_symbol_table() {
   Keyword_set["OXIDE2"] = K_OXIDE2;
   Keyword_set["OXIDE3"] = K_OXIDE3;
   Keyword_set["OXIDE4"] = K_OXIDE4;
+  Keyword_set["OXIDE5"] = K_OXIDE5;
+  Keyword_set["OXIDE6"] = K_OXIDE6;
+  Keyword_set["OXIDE7"] = K_OXIDE7;
+  Keyword_set["OXIDE8"] = K_OXIDE8;
+  Keyword_set["OXIDE9"] = K_OXIDE9;
+  Keyword_set["OXIDE10"] = K_OXIDE10;
+  Keyword_set["OXIDE11"] = K_OXIDE11;
+  Keyword_set["OXIDE12"] = K_OXIDE12;
+  Keyword_set["OXIDE13"] = K_OXIDE13;
+  Keyword_set["OXIDE14"] = K_OXIDE14;
+  Keyword_set["OXIDE15"] = K_OXIDE15;
+  Keyword_set["OXIDE16"] = K_OXIDE16;
+  Keyword_set["OXIDE17"] = K_OXIDE17;
+  Keyword_set["OXIDE18"] = K_OXIDE18;
+  Keyword_set["OXIDE19"] = K_OXIDE19;
+  Keyword_set["OXIDE20"] = K_OXIDE20;
+  Keyword_set["OXIDE21"] = K_OXIDE21;
+  Keyword_set["OXIDE22"] = K_OXIDE22;
+  Keyword_set["OXIDE23"] = K_OXIDE23;
+  Keyword_set["OXIDE24"] = K_OXIDE24;
+  Keyword_set["OXIDE25"] = K_OXIDE25;
+  Keyword_set["OXIDE26"] = K_OXIDE26;
+  Keyword_set["OXIDE27"] = K_OXIDE27;
+  Keyword_set["OXIDE28"] = K_OXIDE28;
+  Keyword_set["OXIDE29"] = K_OXIDE29;
+  Keyword_set["OXIDE30"] = K_OXIDE30;
+  Keyword_set["OXIDE31"] = K_OXIDE31;
+  Keyword_set["OXIDE32"] = K_OXIDE32;
   Keyword_set["PAD"] = K_PAD;
   Keyword_set["PARALLELEDGE"] = K_PARALLELEDGE;
   Keyword_set["PARALLELOVERLAP"] = K_PARALLELOVERLAP;

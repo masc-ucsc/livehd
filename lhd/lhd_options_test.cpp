@@ -11,6 +11,7 @@
 #include <limits>
 #include <regex>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -556,6 +557,13 @@ TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {
   const auto data = "place.virtual_buffers.after_gr";
   opts.sets.emplace_back("synth.place", "true");
   EXPECT_EQ(resolved(data), "false");
+  // Without routing the buffers stay virtual (virtual_buffers.realize=auto): the repeater model estimates their
+  // realization; asking for the realization after GP turns it off again.
+  EXPECT_EQ(resolved("place.virtual_buffers.gcell_plan"), "false");
+  EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), "true");
+  opts.sets.emplace_back("synth.place.virtual_buffers.realize", "true");
+  EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), "false");
+  opts.sets.pop_back();
   opts.sets.emplace_back("synth.route", "true");
   EXPECT_EQ(resolved(data), "true");
   EXPECT_EQ(resolved("place.virtual_buffers.gcell_plan"), "true");
@@ -564,12 +572,20 @@ TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {
   Eprp_var::Eprp_dict labels;
   lhd::merge_mapper_sets(opts, "pass.usyn", labels);
   EXPECT_EQ(labels.at("icg_fanout"), "0");
-  for (const auto& [key, value] : {std::pair{"place.legroute", "false"}, {"place.legroute.verdict", "comfort"}, {"place.mode", "gp"},
-                                   {"place.virtual_buffers", "false"}, {"place.policy.no_buffer_edits", "true"}, {data, "false"}}) {
+  // Without the global-route realization a full placement keeps its buffers virtual (repeater model on); a flow
+  // without virtual buffers or buffer edits has nothing to model.
+  for (const auto& [key, value, held] : {
+           std::tuple{              "place.legroute",   "false",  true},
+           {      "place.legroute.verdict", "comfort",  true},
+           {                  "place.mode",      "gp", false},
+           {       "place.virtual_buffers",   "false", false},
+           {"place.policy.no_buffer_edits",    "true", false},
+           {                          data,   "false",  true}
+  }) {
     opts.sets.emplace_back(std::string("synth.") + key, value);
     EXPECT_EQ(resolved(data), "false") << key;
     EXPECT_EQ(resolved("place.virtual_buffers.gcell_plan"), "false") << key;
-    EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), "false") << key;
+    EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), held ? "true" : "false") << key;
     EXPECT_EQ(resolved("route.gcell_repair"), "false") << key;
     opts.sets.pop_back();
   }

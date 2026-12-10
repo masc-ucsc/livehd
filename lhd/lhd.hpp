@@ -2897,8 +2897,15 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "true",
      Synth_set_option::Kind::boolean,
      "with buffer_cleanup: every bypassed synthesis buffer tree becomes a virtual node (driver, loads, synth.max_fanout) that "
-     "global placement sees as one net, realized after GP as a position-aware tree and legalized before timing-driven "
-     "placement and repair; buffer_cleanup.max_fanout then does not apply. false: wide trees stay whole (the cap)"},
+     "global placement sees as one net and every timing (reports included) estimates as the tree its realization builds; "
+     "realized late (see virtual_buffers.realize); buffer_cleanup.max_fanout then does not apply. false: wide trees stay whole (the cap)"},
+    {"place.virtual_buffers.realize",
+     "auto",
+     Synth_set_option::Kind::auto_boolean,
+     "auto: realize the virtual buffers only on the stable global route (virtual_buffers.after_gr); a run without it "
+     "(synth.route off, or --until before the gate) keeps them virtual, holds buffer repair, and reports timing estimated "
+     "with the virtual-tree model (timing.json designs[0].virtual_buffers). true: also realize them after GP when there "
+     "is no global-route realization (the earlier flow). false: never (an error with after_gr)"},
     {"place.virtual_buffers.history", "false", Synth_set_option::Kind::boolean, "Reuse buffer counts, flop positions and routing shortages from this workdir."},
     {"place.pcrs.reset_after_gr", "false", Synth_set_option::Kind::boolean, "Realize PCRS reset distribution after data buffers and route reset nets last."},
     {"place.pcrs.after_gr", "false", Synth_set_option::Kind::boolean, "Build and site the clock on the selected global route before realizing data buffers. With the native mapper the gated clocks then stay whole (pass.usyn.icg_fanout defaults to 0)."},
@@ -2909,7 +2916,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.virtual_buffers.planned_strengths", "true", Synth_set_option::Kind::boolean,
      "With repeaters and gcell_plan, time each estimated tree with the buffer strength and source shielding the global-route plan will choose."},
     {"place.virtual_buffers.repeaters", "auto", Synth_set_option::Kind::auto_boolean,
-     "auto follows virtual_buffers.after_gr. Model electrical buffering on all data nets, including repeaters on long Steiner branches, before late realization"},
+     "auto follows virtual_buffers.after_gr, and is on while virtual_buffers.realize holds the buffers virtual. Model electrical buffering on all data nets, including repeaters on long Steiner branches, before late realization"},
     {"place.virtual_buffers.after_gr", "auto", Synth_set_option::Kind::auto_boolean,
      "auto enables late data buffers in full routing with buffer edits, virtual buffers and a real-capacity gate. Hold data buffer edits until the selected global route passes its real-capacity verdict"},
     {"place.virtual_buffers.route_fanout",

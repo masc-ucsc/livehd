@@ -54,6 +54,20 @@ struct Parasitics {
   // Persist alongside RC so standalone STA and completed-placement replay use
   // the same reset policy as the optimization that produced the graph.
   std::set<std::string> timing_cuts{};
+  // Buffer trees this exact physical graph still holds virtual (synth.place.virtual_buffers: realization is late, at
+  // the stable global route or on request): a timer reading this RC times them as the trees the realization is
+  // expected to build (timing::fast::Wire_model::Virtual_tree), never as one driver carrying every load. Roots are the
+  // root drivers' pin labels with the buffer master and fanout cap of the tree each stands for; a non-empty default
+  // master models every other data net the same way (repeaters included), choosing among `virtual_strengths`.
+  struct Virtual_root {
+    std::string master;
+    unsigned fanout = 16;
+    bool operator==(const Virtual_root&) const = default;
+  };
+  std::map<std::string, Virtual_root> virtual_roots{};
+  Virtual_root virtual_default{};
+  std::vector<std::string> virtual_strengths{};
+  [[nodiscard]] bool has_virtual_buffers() const { return !virtual_roots.empty() || !virtual_default.master.empty(); }
 };
 std::string serialize_parasitics(const Parasitics& rc);
 Parasitics deserialize_parasitics(std::string_view text);

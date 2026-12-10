@@ -54,6 +54,22 @@ TEST(PhysicalRc, ExactCheckpointReaderRoundTripsAllStoredDoubles) {
     EXPECT_EQ(restored.timing_cuts, original.timing_cuts);
   }
 }
+TEST(PhysicalRc, PersistsTheVirtualBufferModelOnlyWhenPresent) {
+  livehd::physical::Parasitics original;
+  original.identity = "virtual";
+  EXPECT_EQ(livehd::physical::serialize_parasitics(original).find("virtual_buffers"), std::string::npos);
+  original.virtual_roots["u:Y"] = {"BUF_X1", 8};
+  original.virtual_default = {"BUF_X1", 16};
+  original.virtual_strengths = {"BUF_X1", "BUF_X4"};
+  const auto restored = livehd::physical::deserialize_parasitics_exact(livehd::physical::serialize_parasitics(original));
+  EXPECT_TRUE(restored.has_virtual_buffers());
+  EXPECT_EQ(restored.virtual_roots, original.virtual_roots);
+  EXPECT_EQ(restored.virtual_default, original.virtual_default);
+  EXPECT_EQ(restored.virtual_strengths, original.virtual_strengths);
+  const std::string malformed
+      = R"({"version":3,"identity":"bad","approximate":true,"timing_cuts":[],"virtual_buffers":{"roots":[["",""]],"default":["",16],"strengths":[]},"cells":[],"terminals":[],"nets":[]})";
+  EXPECT_THROW(livehd::physical::deserialize_parasitics(malformed), std::runtime_error);
+}
 TEST(PhysicalRc, ReadsOlderSnapshotsWithoutCutsAndRejectsMalformedCuts) {
   const std::string old = R"({"version":2,"identity":"old","approximate":true,"cells":[],"terminals":[],"nets":[]})";
   EXPECT_TRUE(livehd::physical::deserialize_parasitics(old).timing_cuts.empty());

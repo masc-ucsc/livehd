@@ -241,6 +241,122 @@ TEST(RouteTech, MinimumCutEndsTheSingleCutStackBelowTheWideLayer) {
   EXPECT_THROW(stack(), std::runtime_error);
 }
 
+TEST(RouteTech, CutClassOrientCutsAndMaxSpacingDecideTheVia) {
+  auto tech = asap7_like();
+  const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };
+  auto& v5 = tech.cut_layers.at("V5").properties;  // the cut of VIA56 is 24 x 32 nm, upright
+  // ORIENT names the only direction the long side of the cut may have.
+  v5["LEF58_CUTCLASS"] = {"CUTCLASS Vx WIDTH 0.024 LENGTH 0.032 CUTS 1 ORIENT HORIZONTAL ;"};
+  auto cut = stack();
+  EXPECT_EQ(cut.layers.back().name, "M5");
+  EXPECT_EQ(cut.unused, (std::vector<std::string>{"M6", "M7", "M8"}));
+  EXPECT_NE(cut.blocked.find("ORIENT"), std::string::npos) << cut.blocked;
+  v5["LEF58_CUTCLASS"] = {"CUTCLASS Vx WIDTH 0.024 LENGTH 0.032 CUTS 1 ORIENT VERTICAL ;"};
+  EXPECT_EQ(stack().layers.size(), 7u);
+  EXPECT_TRUE(stack().blocked.empty());
+  // A cut that is in no class of its layer is not a legal cut.
+  v5["LEF58_CUTCLASS"] = {"CUTCLASS Vx WIDTH 0.024 LENGTH 0.036 ;"};
+  EXPECT_EQ(stack().layers.back().name, "M5");
+  // One cut of a class counts as its CUTS for MINIMUMCUT.
+  v5["LEF58_CUTCLASS"] = {"CUTCLASS Vx WIDTH 0.024 LENGTH 0.032 ;"};
+  tech.layers.at("M6").rules.minimum_cut.push_back({2, .03, "FROMBELOW"});
+  EXPECT_EQ(stack().layers.back().name, "M5");
+  v5["LEF58_CUTCLASS"] = {"CUTCLASS Vx WIDTH 0.024 LENGTH 0.032 CUTS 2 ;"};
+  cut = stack();
+  EXPECT_EQ(cut.layers.size(), 7u);
+  EXPECT_EQ(cut.cuts.at(4).cuts, 2);
+  tech.layers.at("M6").rules.minimum_cut.clear();
+  // LEF58_MAXSPACING on the class of the one via of the layer: the via stays, marked for the count of lonely vias.
+  v5["LEF58_MAXSPACING"] = {"MAXSPACING 0.3 CUTCLASS Vx ;"};
+  cut = stack();
+  ASSERT_EQ(cut.layers.size(), 7u);
+  EXPECT_EQ(cut.cuts.at(4).lonely, 300);
+  ASSERT_EQ(cut.notes.size(), 1u);
+  EXPECT_NE(cut.notes.front().find("LEF58_MAXSPACING"), std::string::npos) << cut.notes.front();
+  // A via of a class without the rule goes first.
+  v5["LEF58_CUTCLASS"] = {"CUTCLASS Vx WIDTH 0.024 LENGTH 0.032 ; CUTCLASS Vs WIDTH 0.024 ;"};
+  v5["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 CUTCLASS Vx Vs Vx - - - - Vs - - - - ;"};
+  tech.vias["VIA56_s"] = tech.vias.at("VIA56");
+  tech.vias.at("VIA56_s").shapes.at(2).rect = {-.012, -.012, .012, .012};
+  cut = stack();
+  ASSERT_EQ(cut.layers.size(), 7u) << cut.blocked;
+  EXPECT_EQ(cut.cuts.at(4).via, "VIA56_s");
+  EXPECT_EQ(cut.cuts.at(4).lonely, 0);
+  EXPECT_TRUE(cut.notes.empty());
+}
+
+TEST(RouteTech, CutEnclosureLengthensTheWireUnderTheViaOrRulesTheViaOut) {
+  auto tech = asap7_like();
+  const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };
+  const auto m5_ext = [&] {
+    const auto s = stack();
+    EXPECT_GT(s.layers.size(), 3u) << s.blocked;
+    return s.layers.size() > 3 ? s.layers[3].ext : -1;
+  };
+  // VIA45: a 24 nm square cut under a 24 nm vertical M5 wire, whose pad runs 23 nm from the centre along the wire.
+  auto& enclosure = tech.cut_layers.at("V4").properties["LEF58_ENCLOSURE"];
+  ASSERT_EQ(stack().layers.at(3).name, "M5");
+  ASSERT_EQ(m5_ext(), 27);  // the pad of VIA56 below the M5 wire
+  // The wire supplies an overhang along its track.
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE HORIZONTAL 0.0 VERTICAL 0.02 ;"};
+  EXPECT_EQ(m5_ext(), 32);
+  EXPECT_EQ(stack().cuts.at(3).upper_reach, 32);
+  {
+    // END and SIDE are the short and the long edges of a rectangular cut: VIA34 has an upright 18 x 24 nm cut under
+    // a horizontal M4 wire, whose pad runs 20 nm along it. A statement for vias of several cuts does not bind it.
+    auto& v3 = tech.cut_layers.at("V3").properties["LEF58_ENCLOSURE"];
+    v3 = {"ENCLOSURE CUTCLASS Vx ABOVE END 0.0 SIDE 0.02 ; ENCLOSURE CUTCLASS Vx ABOVE END 0.03 SIDE 0.03 EXTRACUT EXTRAONLY PRL 0.01 ;"};
+    EXPECT_EQ(stack().cuts.at(2).upper_reach, 29);
+    EXPECT_EQ(stack().layers.at(2).ext, 29);
+    tech.cut_layers.at("V3").properties.erase("LEF58_ENCLOSURE");
+  }
+  // An overhang pair goes either way round: the larger one along the wire.
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.02 0.0 ;"};
+  EXPECT_EQ(m5_ext(), 32);
+  // A WIDTH statement binds wires of that width or more; the default wire keeps the statement without WIDTH.
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 ; ENCLOSURE CUTCLASS Vx ABOVE 0.03 0.03 WIDTH 0.05 EXCEPTEXTRACUT 0.1 EXACTPRL 0.02 ;"};
+  EXPECT_EQ(m5_ext(), 27);
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 ; ENCLOSURE CUTCLASS Vx ABOVE 0.02 0.0 WIDTH 0.024 ;"};
+  EXPECT_EQ(m5_ext(), 32);
+  // PARALLEL binds a cut with a neighbour wire in reach. M5 wires keep 24 nm from this one.
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 ; ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.02 PARALLEL 0.01 WITHIN 0.024 ;"};
+  EXPECT_EQ(m5_ext(), 27);
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 ; ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.02 PARALLEL 0.01 WITHIN 0.025 ;"};
+  EXPECT_EQ(m5_ext(), 32);
+  // The M4 pad overhangs the cut by 11 nm toward the neighbours of the M5 wire.
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 ; ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.02 PARALLEL 0.01 WITHIN 0.025 BELOWENCLOSURE 0.011 ;"};
+  EXPECT_EQ(m5_ext(), 27);
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 ; ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.02 PARALLEL 0.01 WITHIN 0.025 BELOWENCLOSURE 0.012 ;"};
+  EXPECT_EQ(m5_ext(), 32);
+  // HOLLOW frees the middle of a cut that bridges two shapes; a wire under the whole cut keeps the overhangs.
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.02 HOLLOW VERTICAL 0.004 ;"};
+  EXPECT_EQ(m5_ext(), 32);
+  // Metal beside the cut is what a default wire cannot add: the via is out and the stack ends below it.
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE HORIZONTAL 0.005 VERTICAL 0.0 ;"};
+  auto cut = stack();
+  EXPECT_EQ(cut.layers.back().name, "M4");
+  EXPECT_NE(cut.blocked.find("VIA45"), std::string::npos) << cut.blocked;
+  // So is a via under a statement the router has no model for.
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 CONCAVECORNERS 1 ;"};
+  cut = stack();
+  EXPECT_EQ(cut.layers.back().name, "M4");
+  EXPECT_NE(cut.blocked.find("CONCAVECORNERS"), std::string::npos) << cut.blocked;
+  // ASAP7 states an EOL enclosure its own default via cannot meet beside the cut. The overhang toward the wire end
+  // is kept (the pad has it), the rest is reported.
+  enclosure.clear();
+  tech.cut_layers.at("V4").properties.erase("LEF58_ENCLOSURE");
+  tech.cut_layers.at("V5").properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS Vx EOL 0.02425 0.011 0.011 ;"};
+  cut = stack();
+  ASSERT_EQ(cut.layers.size(), 7u) << cut.blocked;
+  EXPECT_EQ(cut.layers.at(3).ext, 27);
+  ASSERT_EQ(cut.notes.size(), 1u);
+  EXPECT_NE(cut.notes.front().find("VIA56"), std::string::npos) << cut.notes.front();
+  tech.cut_layers.at("V5").properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS Vx EOL 0.02425 0.015 0.0 ;"};
+  cut = stack();
+  EXPECT_EQ(cut.layers.at(3).ext, 31);
+  EXPECT_TRUE(cut.notes.empty());
+}
+
 TEST(RouteTech, WidthMapSelectsNamedNondefaultViaAtTheWidthBoundary) {
   auto tech = asap7_like();
   tech.vias["VIA23_MAP"] = tech.vias.at("VIA23");

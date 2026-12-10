@@ -1,5 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <memory>
+
 #include "physical.hpp"
 namespace livehd::physical {
 // LEF58 property text as whitespace-separated words; ';' is always its own word.
@@ -27,14 +29,127 @@ inline bool violates_cut_spacing(const Shape& obstacle, const Rect& cut, double 
   const auto distance = obstacle.obstruction_rule.spacing_dbu(dbu);
   return spacing_conflict(obstacle.rect, cut, distance, measure);
 }
-// Supported LEF58 cut classes, numeric/default class-pair tables and enclosure forms.
-// Unknown syntax fails explicitly. All dimensions are DBU.
+// LEF58 cut-layer rules of one cut layer, parsed once. All lengths are DBU; thresholds that need not lie on the
+// manufacturing grid (widths, lengths, distances a rule compares against) stay unrounded.
+enum class Cut_orient : uint8_t { any, horizontal, vertical };
+// CUTCLASS name WIDTH w [LENGTH l] [CUTS n] [ORIENT {HORIZONTAL|VERTICAL}]: a cut size, w <= l. ORIENT is the only
+// legal direction of the long side of a rectangular cut. One cut of the class counts as `cuts` cuts for MINIMUMCUT,
+// and its resistance is the layer's resistance over `cuts`.
+struct Cut_class {
+  std::string name;
+  int64_t width = 0, length = 0;
+  int cuts = 1;
+  Cut_orient orient = Cut_orient::any;
+};
+// One LEF58_ENCLOSURE statement (LEF/DEF 5.8 reference, September 2022):
+//   ENCLOSURE [CUTCLASS c] [ABOVE|BELOW] [MINCORNER]
+//     { EOL w [HORIZONTAL|VERTICAL] [MINLENGTH l] [EOLONLY] [SHORTEDGEONEOL] eolOverhang otherOverhang
+//         [SIDESPACING s EXTENSION b f | ENDSPACING s EXTENSION e]
+//     | { o1 o2 | [OFFCENTERLINE] END o1 SIDE o2 | HORIZONTAL o1 VERTICAL o2 }
+//         [JOGLENGTHONLY l [INCLUDELSHAPE]] [HOLLOW {HORIZONTAL|VERTICAL} l]
+//         [ WIDTH w [INCLUDEABUTTED] [EXCEPTEXTRACUT d [PRL|NOSHAREDEDGE|EXACTPRL p]] | LENGTH l
+//         | EXTRACUT [EXTRAONLY [PRL p]] | REDUNDANTCUT d
+//         | PARALLEL l [l2] WITHIN d [d2] [BELOWENCLOSURE e [ALLSIDES e1 e2] | ABOVEENCLOSURE e]
+//         | CONCAVECORNERS n | OTHERWITHINWIDTH w WITHIN d [OTHERSIDE e] ] } ;
+struct Cut_enclosure_rule {
+  enum class Form : uint8_t { plain, end_side, horizontal_vertical, eol };
+  enum class Tail : uint8_t { none, width, length, extra_cut, redundant_cut, parallel, concave_corners, other_within_width };
+  enum class Extra_cut : uint8_t { none, within, prl, no_shared_edge, exact_prl };
+  int cut_class = -1;  // index into Cut_rule_set::classes; -1 without CUTCLASS (every cut)
+  bool above = true, below = true;
+  Form form = Form::plain;
+  Tail tail = Tail::none;
+  int64_t first = 0, second = 0;  // the two overhangs in statement order
+  bool min_corner = false, off_center_line = false;
+  // EOL form.
+  double eol_width = 0;
+  Cut_orient eol_edge = Cut_orient::any;
+  std::optional<double> eol_min_length;
+  bool eol_only = false, short_edge_on_eol = false, side_spacing = false, end_spacing = false;
+  double eol_spacing = 0;
+  std::array<double, 2> eol_extension{};
+  // Modifiers before the tail.
+  std::optional<double> jog_length;
+  bool include_l_shape = false;
+  Cut_orient hollow = Cut_orient::any;  // any: no HOLLOW
+  double hollow_length = 0;
+  // WIDTH tail.
+  double min_width = 0;
+  bool include_abutted = false;
+  Extra_cut except_extra_cut = Extra_cut::none;
+  double cut_within = 0;  // EXCEPTEXTRACUT or REDUNDANTCUT distance
+  double prl = 0;         // EXACTPRL value
+  // LENGTH tail.
+  double min_length = 0;
+  // EXTRACUT tail.
+  bool extra_only = false;
+  std::optional<double> extra_prl;
+  // PARALLEL tail. The lengths can be negative.
+  double par_length = 0, par_within = 0;
+  std::optional<double> par_length2, par_within2, below_enclosure, above_enclosure;
+  std::optional<std::array<double, 2>> all_sides;
+  // CONCAVECORNERS and OTHERWITHINWIDTH tails.
+  int concave_corners = 0;
+  double other_width = 0, other_within = 0;
+  std::optional<double> other_side;
+  std::string text;  // the statement, for messages
+};
+struct Cut_rule_set {
+  static constexpr int no_class = -1, illegal_orientation = -2;
+  std::vector<Cut_class> classes;
+  std::vector<Cut_enclosure_rule> enclosures;
+  struct Eol_enclosure {  // LEF58_EOLENCLOSURE eolWidth [ABOVE|BELOW] overhang
+    double eol_width = 0;
+    int side = -1;  // -1 both, 0 below, 1 above
+    int64_t overhang = 0;
+  };
+  std::vector<Eol_enclosure> eol_enclosures;
+  struct Max_spacing {  // LEF58_MAXSPACING spacing [CUTCLASS c]: a cut needs another cut within the spacing
+    int cut_class = -1;
+    int64_t spacing = 0;
+  };
+  std::vector<Max_spacing> max_spacing;
+  // Unsupported LEF58_ENCLOSURE or LEF58_EOLENCLOSURE text. cut_enclosures() throws it; the classes stay usable.
+  std::string enclosure_error;
+  // The class of a cut of this size (x, y): its index, no_class, or illegal_orientation when the size is that of a
+  // class whose ORIENT forbids this direction.
+  int class_of(const std::array<int64_t, 2>& size) const;
+  // The smallest MAXSPACING distance binding a cut of this class (class_of result); empty without one.
+  std::optional<int64_t> lonely_distance(int cut_class) const;
+};
+// Parsed once per thread and cut layer (the cache compares the property text, so an edited layer recompiles).
+// Throws std::invalid_argument for unsupported LEF58_CUTCLASS or LEF58_MAXSPACING text.
+std::shared_ptr<const Cut_rule_set> compiled_cut_rules(const Cut_layer&, int64_t dbu);
+// Class name to {width, length} in DBU. single_cut receives the classes with CUTS 1.
 std::map<std::string, std::array<int64_t, 2>> cut_classes(const Cut_layer&, int64_t dbu,
                                                           std::set<std::string>* single_cut = nullptr);
 std::optional<int64_t> cut_table_spacing(const Cut_layer&, int64_t dbu, const std::map<std::string, std::array<int64_t, 2>>&);
-// PDNGEN conservatively includes EOL enclosures regardless of eolWidth.
-// Signal routing retains the LEF applicability threshold.
+// PDNGEN conservatively includes EOL enclosures regardless of eolWidth, and its arrays can hold several cuts.
+// Signal routing retains the LEF applicability threshold and places one cut.
 enum class Cut_enclosure_policy { lef, pdngen };
+// What the caller can prove about the surroundings of a cut. A PARALLEL enclosure binds a cut with a neighbour
+// wire on one side only; without proof it is required together with the ordinary alternatives.
+struct Cut_enclosure_query {
+  Cut_enclosure_policy policy = Cut_enclosure_policy::lef;
+  // Overhang (x, y; the smaller of the two sides) of the metal on the other side of the cut. Proves the
+  // BELOWENCLOSURE, ABOVEENCLOSURE and ALLSIDES exemptions of a PARALLEL rule.
+  std::optional<std::array<int64_t, 2>> other_overhang;
+  // No neighbour wire comes nearer than this to the cut across the preferred direction of the landing metal.
+  // 0 when unknown.
+  int64_t neighbour_clearance = 0;
+  // An overhang pair without END/SIDE or HORIZONTAL/VERTICAL may go either way round. By default the larger overhang
+  // runs along the preferred direction of the metal, the one a wire supplies; set this to get both.
+  bool either_orientation = false;
+  // Of an EOL statement keep the overhang toward the line end and its opposite side only. For a caller that can
+  // lengthen the landing but not widen it: the track router under the default via of a layer.
+  bool eol_end_overhang_only = false;
+};
+// Legal minimum overhangs (x, y) of the landing metal around one cut: meeting any entry suffices. Empty when the
+// cut is illegal (its class forbids this orientation). extent is the size of the landing metal through the cut.
+// Throws std::invalid_argument for enclosure text it cannot enforce.
+std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer&, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above, const Layer&,
+                                                   const std::array<int64_t, 2>& metal_extent, const Cut_enclosure_query& query);
+// The same without context; the class map is not used.
 std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer&, int64_t dbu,
                                                    const std::map<std::string, std::array<int64_t, 2>>&,
                                                    const std::array<int64_t, 2>& cut_size, bool above, const Layer&,

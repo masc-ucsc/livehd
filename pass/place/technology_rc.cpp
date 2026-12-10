@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "inou/lefdef/cut_rules.hpp"
 #include "rapidjson/document.h"
 #include "steiner_net.hpp"
 
@@ -290,7 +291,31 @@ std::optional<double> Route_technology_rc::via_resistance(const physical::Techno
     return it->second;
   }
   if (auto it = tech.cut_layers.find(cut); it != tech.cut_layers.end() && it->second.resistance > 0) {
-    return it->second.resistance;
+    // One cut of a LEF58 cut class conducts as the CUTS of its class: the resistance of the layer over that count.
+    double cuts = 1;
+    if (const auto v = tech.vias.find(via); v != tech.vias.end() && it->second.properties.contains("LEF58_CUTCLASS")) {
+      const physical::Shape* only = nullptr;
+      int count = 0;
+      for (const auto& s : v->second.shapes) {
+        if (s.layer == cut) {
+          only = &s;
+          ++count;
+        }
+      }
+      if (count == 1) {
+        try {
+          const auto rules = physical::compiled_cut_rules(it->second, tech.dbu);
+          const auto at = [&](double um) { return int64_t(std::llround(um * double(tech.dbu))); };
+          const int cls = rules->class_of({at(only->rect.xh - only->rect.xl), at(only->rect.yh - only->rect.yl)});
+          if (cls >= 0) {
+            cuts = rules->classes[cls].cuts;
+          }
+        } catch (const std::invalid_argument&) {
+          // The consumers of the cut rules report unsupported text; the resistance stays that of the layer.
+        }
+      }
+    }
+    return it->second.resistance / cuts;
   }
   return std::nullopt;
 }

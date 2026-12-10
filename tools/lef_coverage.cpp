@@ -67,7 +67,8 @@ int main(int argc, char** argv) {
   std::cout << "layer types: " << counts(types) << '\n';
   std::cout << "library rules: " << keys(tech.library_rules) << '\n';
   for (const auto& [layer, properties] : tech.other_layer_properties) {
-    std::cout << "retained " << tech.layer_types.at(layer) << ' ' << layer << ": " << keys(properties) << '\n';
+    const auto type = tech.layer_types.find(layer);
+    std::cout << "retained " << (type == tech.layer_types.end() ? "(untyped)" : type->second) << ' ' << layer << ": " << keys(properties) << '\n';
   }
 
   ph::Floorplan fp;
@@ -128,13 +129,17 @@ int main(int argc, char** argv) {
     const auto stack = livehd::routing::derive_tech_stack(tech, dbu, [](const std::string&, bool) { return true; });
     std::vector<std::string> layers, cuts;
     for (const auto& layer : stack.layers) {
-      layers.push_back(layer.name);
+      // The wire reach past a via centre and the pad width beside the wire: what the via rules cost a track.
+      layers.push_back(layer.name + "(ext=" + std::to_string(layer.ext) + ",bump=" + std::to_string(layer.bump) + ")");
     }
     for (const auto& cut : stack.cuts) {
       cuts.push_back(cut.name + ":" + cut.via);
     }
     std::cout << "track router: ok pins=" << stack.pin_layer << " layers=" << join(layers) << " vias=" << join(cuts) << " unused=" << join(stack.unused)
-              << '\n';
+              << (stack.blocked.empty() ? "" : " (" + stack.blocked + ")") << '\n';
+    for (const auto& note : stack.notes) {
+      std::cout << "track router note: " << note << '\n';
+    }
   } catch (const std::exception& e) {
     ++issues;
     std::cout << "track router: ERROR " << e.what() << '\n';

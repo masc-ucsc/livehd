@@ -723,8 +723,6 @@ void lefiAntennaModel::Destroy() {
     lefFree((char*)(antennaAreaDiffReducePWL_));
     antennaAreaDiffReducePWL_ = 0;
   }
-
-  Init();
 }
 
 lefiAntennaModel::~lefiAntennaModel() { Destroy(); }
@@ -734,12 +732,10 @@ void lefiAntennaModel::setAntennaModel(int aOxide) {
   if (oxide_) {
     lefFree((char*)(oxide_));
   }
-  switch (aOxide) {
-    case 2 : oxide_ = strdup("OXIDE2"); break;
-    case 3 : oxide_ = strdup("OXIDE3"); break;
-    case 4 : oxide_ = strdup("OXIDE4"); break;
-    default: oxide_ = strdup("OXIDE1"); break;
+  if (aOxide < 1 || aOxide > lefMaxOxides) {
+    aOxide = 1;
   }
+  oxide_ = strdup(lefrSettings::lefOxides[aOxide - 1]);
 }
 
 // 3/23/2000 -- Wanda da Rosa.  The following are for 5.4 syntax
@@ -1463,7 +1459,6 @@ void lefiLayer::clear() {
   int i;
   lefiLayerDensity* p;
   lefiSpacingTable* sp;
-  lefiAntennaModel* aO;  // 5.5
 
   if (name_) {
     *(name_) = 0;
@@ -1605,18 +1600,13 @@ void lefiLayer::clear() {
   numSpacingTable_ = 0;
   spacingTableAllocated_ = 0;
 
-  for (i = 0; i < numAntennaModel_; i++) {  // 5.5
-    aO = antennaModel_[i];
-    aO->Destroy();
-  }
-  for (i = 0; i < antennaModelAllocated_; i++) {  // 5.5
-    lefFree((char*)antennaModel_[i]);
-  }
-
   if (antennaModel_) {  // 5.5
+    for (i = 0; i < antennaModelAllocated_; i++) {
+      delete antennaModel_[i];
+    }
     lefFree((char*)(antennaModel_));
+    antennaModel_ = 0;
   }
-  antennaModel_ = 0;
   currentAntennaModel_ = 0;
   numAntennaModel_ = 0;
   antennaModelAllocated_ = 0;
@@ -3430,14 +3420,13 @@ void lefiLayer::addAntennaModel(int aOxide) {
   int i;
 
   if (numAntennaModel_ == 0) {  // does not have antennaModel
-    antennaModel_ = (lefiAntennaModel**)lefMalloc(sizeof(lefiAntennaModel*) * 4);
-    antennaModelAllocated_ = 4;
-    for (i = 0; i < 4; i++) {
-      antennaModel_[i] = (lefiAntennaModel*)lefMalloc(sizeof(lefiAntennaModel));
-      antennaModel_[i]->Init();
+    antennaModel_ = (lefiAntennaModel**)lefMalloc(sizeof(lefiAntennaModel*) * lefMaxOxides);
+    antennaModelAllocated_ = lefMaxOxides;
+    for (i = 0; i < lefMaxOxides; i++) {
+      antennaModel_[i] = new lefiAntennaModel();
       // just initialize it first
     }
-    antennaModelAllocated_ = 4;
+    antennaModelAllocated_ = lefMaxOxides;
     amo = antennaModel_[0];
   }
 
@@ -4954,7 +4943,12 @@ void lefiLayer::parseAntennaCumRouting(int index) {
     return;
   }
 
-  setAntennaCumRoutingPlusCut();
+  if (numAntennaModel_ == 0) {  // haven't created any antannaModel yet
+    addAntennaModel(1);
+  }
+  for (int idx = 0; idx < numAntennaModel_; idx++) {
+    antennaModel_[idx]->setAntennaCumRoutingPlusCut();
+  }
 
   free(wrkingStr);
   return;
@@ -4984,7 +4978,12 @@ void lefiLayer::parseAntennaGatePlus(int index) {
 
   value = strtok(NULL, " ");
   pDiffFactor = atof(value);
-  setAntennaGatePlusDiff(pDiffFactor);
+  if (numAntennaModel_ == 0) {  // haven't created any antannaModel yet
+    addAntennaModel(1);
+  }
+  for (int idx = 0; idx < numAntennaModel_; idx++) {
+    antennaModel_[idx]->setAntennaGatePlusDiff(pDiffFactor);
+  }
 
   free(wrkingStr);
   return;
@@ -5014,7 +5013,12 @@ void lefiLayer::parseAntennaAreaMinus(int index) {
 
   value = strtok(NULL, " ");
   mDiffFactor = atof(value);
-  setAntennaAreaMinusDiff(mDiffFactor);
+  if (numAntennaModel_ == 0) {  // haven't created any antannaModel yet
+    addAntennaModel(1);
+  }
+  for (int idx = 0; idx < numAntennaModel_; idx++) {
+    antennaModel_[idx]->setAntennaAreaMinusDiff(mDiffFactor);
+  }
 
   free(wrkingStr);
   return;
@@ -5065,7 +5069,18 @@ void lefiLayer::parseAntennaAreaDiff(int index) {
       }
     }
     if (done) {
-      setAntennaPWL(lefiAntennaADR, pwlPtr);
+      if (numAntennaModel_ == 0) {
+        addAntennaModel(1);
+      }
+      // every model owns (and frees) its PWL, so each one after the first gets a copy
+      antennaModel_[0]->setAntennaPWL(lefiAntennaADR, pwlPtr);
+      for (int idx = 1; idx < numAntennaModel_; idx++) {
+        lefiAntennaPWL* copyPwlPtr = lefiAntennaPWL::create();
+        for (int jdx = 0; jdx < pwlPtr->numPWL(); jdx++) {
+          copyPwlPtr->addAntennaPWL(pwlPtr->PWLdiffusion(jdx), pwlPtr->PWLratio(jdx));
+        }
+        antennaModel_[idx]->setAntennaPWL(lefiAntennaADR, copyPwlPtr);
+      }
     } else {
       pwlPtr->Destroy();
       lefFree(pwlPtr);

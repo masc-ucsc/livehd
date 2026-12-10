@@ -52,6 +52,14 @@ struct Tech_cut {
   std::string lower, upper;             // metal layers it joins
   int hx = 0, hy = 0, space = 0;        // half sizes of the cut and the cut-to-cut spacing
   physical::Rect lower_pad, upper_pad;  // via metal on the two layers
+  int cuts = 1;                         // how many cuts the cut counts as (CUTS of its LEF58 cut class)
+  // How far a default-width wire has to run past the cut centre for the enclosure rules of the cut layer
+  // (0: the pad is enough). The lower one stays 0 on the pin via, whose landing is the pin.
+  int lower_reach = 0, upper_reach = 0;
+  // LEF58_MAXSPACING binds the class of the cut: another cut of the layer has to lie within this distance. Set only
+  // when the layer has no single-cut via of a class without the rule; the router then counts the vias left alone.
+  int lonely = 0;
+  std::string note;  // a rule of the cut layer the via does not always meet (see Tech_stack::notes)
 };
 struct Tech_stack {
   std::string pin_layer;                 // the layer standard-cell pins are on; not routed
@@ -61,6 +69,10 @@ struct Tech_stack {
   std::vector<Tech_cut> cuts;            // cuts[k] joins layers[k - 1] (the pin layer for k == 0) and layers[k]
   int grid = 1;                          // manufacturing grid
   std::vector<std::string> unused;       // top layers left out because their via pad does not fit the tracks below
+  std::string blocked;                   // why no via continues the stack above its last layer, when a rule is the reason
+  // WARNING: cut rules the default vias do not meet and the router does not enforce (a waived EOL side overhang,
+  // LEF58_MAXSPACING without a repair). Not empty means the routes can violate the technology LEF.
+  std::vector<std::string> notes;
 };
 // Whether the standard-cell signal pins on `pin_layer` are mostly wider than tall (counted over the rectangles of the
 // CORE macros); the LEF direction of the layer on a tie. The pin via's landing has to be narrow across the pin shapes.

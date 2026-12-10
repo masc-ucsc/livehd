@@ -1416,6 +1416,12 @@ struct Router {
     pin_layer = stack.pin_layer;
     grid = stack.grid;
     stat["layers_unused_for_via_pads"] = int64_t(stack.unused.size());
+    // WARNING: a non-zero count means the routed layout can violate the technology LEF. Each note is a cut rule the
+    // router knows about and does not enforce: the side overhang of an EOL enclosure that a default via cannot meet
+    // on a default wire (ASAP7 V5), or LEF58_MAXSPACING on the only via of a layer (lonely vias are counted in
+    // vias_alone_<layer>, not repaired). The vias stay in use because dropping them would end the stack below that
+    // layer. Sign-off DRC has to cover these; see apply_cut_rules in route_tech.cpp.
+    stat["cut_rules_not_enforced"] = int64_t(stack.notes.size());
     for (auto& sp : stack.layers) {
       Layer ly;
       ly.name = sp.name;
@@ -11362,6 +11368,32 @@ struct Router {
       }
     }
     const auto lower = [&](int cut) -> const std::string& { return cut == 0 ? pin_layer : L[cut - 1].name; };
+    // LEF58_MAXSPACING: whether no other cut of the layer lies within the distance of the via's cut. Only layers whose
+    // one via is of a class under the rule are looked at (Tech_cut::lonely).
+    const auto alone = [&](int k, int x, int y) {
+      const auto& c = CL[k];
+      const int xl = x - c.hx, xh = x + c.hx, yl = y - c.hy, yh = y + c.hy;
+      const int64_t r = c.lonely;
+      for (int bx = int((xl - r) / bucket); bx <= int((xh + r) / bucket); ++bx) {
+        for (int by = int((yl - r) / bucket); by <= int((yh + r) / bucket); ++by) {
+          const auto it = c.buckets.find(bkey(bx, by));
+          if (it == c.buckets.end()) {
+            continue;
+          }
+          for (const auto& o : it->second) {
+            if (o.xl == xl && o.yl == yl && o.xh == xh && o.yh == yh) {
+              continue;
+            }
+            const int64_t dx = std::max({0, o.xl - xh, xl - o.xh});
+            const int64_t dy = std::max({0, o.yl - yh, yl - o.yh});
+            if (dx * dx + dy * dy <= r * r) {
+              return false;
+            }
+          }
+        }
+      }
+      return true;
+    };
     for (size_t i = 0; i < nets.size(); ++i) {
       if (!nets[i].routed) {
         continue;
@@ -11373,6 +11405,9 @@ struct Router {
         o += o.empty() ? "\n      + ROUTED " : "\n      NEW ";
         o += lower(v.cl) + " ( " + std::to_string(v.x) + " " + std::to_string(v.y) + " ) " + CL[v.cl].via;
         ++stat["vias_" + CL[v.cl].name];
+        if (CL[v.cl].lonely > 0 && alone(v.cl, v.x, v.y)) {
+          ++stat["vias_alone_" + CL[v.cl].name];
+        }
       }
     }
     // Read records in the same order as the DEF reader callbacks. Preserve names, comments,

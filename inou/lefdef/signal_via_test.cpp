@@ -232,22 +232,26 @@ TEST(SignalVia, RectangularCutClassSpacingAndEnclosureAreEnforced) {
   auto reversed = f.relative_landings();
   std::swap(reversed[0], reversed[1]);
   EXPECT_TRUE(check_signal_via_intrinsics(f.tech, f.fp.dbu, via_geometry(f.tech, f.fp, {"VIA23"}), reversed).check.legal);
-  // Rotating a rectangular cut changes its class dimensions. The intrinsic
-  // result must agree with the full checker, even though both landings rotate.
+  // A cut class holds a rectangular cut in either orientation unless ORIENT names the only legal one. The
+  // intrinsic result must agree with the full checker, even though both landings rotate.
   auto rotated = f.relative_landings();
   for (auto& landing : rotated) {
     landing.rect = orient_rect(landing.rect, 0, 0, Orientation::W);
   }
   const Route_via rotated_via{"VIA23", Orientation::W};
+  EXPECT_TRUE(check_signal_via_intrinsics(f.tech, f.fp.dbu, via_geometry(f.tech, f.fp, rotated_via), rotated).check.legal);
+  cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS rect WIDTH 0.018 LENGTH 0.024 CUTS 1 ORIENT VERTICAL ;"};
+  ASSERT_TRUE(f.intrinsic().check.legal) << f.intrinsic().check.reason;
   const auto rotated_intrinsic = check_signal_via_intrinsics(f.tech, f.fp.dbu, via_geometry(f.tech, f.fp, rotated_via), rotated);
   EXPECT_FALSE(rotated_intrinsic.check.legal);
-  EXPECT_EQ(rotated_intrinsic.check.reason, "signal via does not match a single-cut class");
+  EXPECT_EQ(rotated_intrinsic.check.reason, "signal via cut orientation is illegal for its cut class");
   for (auto& landing : rotated) {
     landing.rect = landing.rect.translated(1000, 1000);
   }
   const auto rotated_full = check_signal_via(f.tech, f.fp, Signal_metal_rules(f.tech, f.fp), f.occupancy, rotated_via, 1000, 1000, rotated, "self");
   EXPECT_EQ(rotated_full.legal, rotated_intrinsic.check.legal);
   EXPECT_EQ(rotated_full.reason, rotated_intrinsic.check.reason);
+  cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS rect WIDTH 0.018 LENGTH 0.024 CUTS 1 ;"};
   // A table-only cut layer must not accidentally use zero cut spacing.
   f.occupancy.insert({
       {"V2", {1042, 988, 1060, 1012}},
@@ -272,8 +276,15 @@ TEST(SignalVia, RectangularCutClassSpacingAndEnclosureAreEnforced) {
   cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 CUTCLASS rect rect 0.035 ;"};
   EXPECT_FALSE(f.check().legal);
   cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 CUTCLASS rect rect - - ;"};
+  // CUTS is how many cuts one cut of the class counts as (MINIMUMCUT, resistance): the via is still one cut.
   cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS rect WIDTH 0.018 LENGTH 0.024 CUTS 4 ;"};
-  EXPECT_FALSE(f.check().legal);
+  EXPECT_TRUE(f.check().legal) << f.check().reason;
+  // LEF58_MAXSPACING asks for another cut nearby: a property of the layout, which does not make the via illegal.
+  cut.properties["LEF58_MAXSPACING"] = {"MAXSPACING 0.3 CUTCLASS rect ;"};
+  cut.unsupported.insert("PROPERTY LEF58_MAXSPACING");
+  EXPECT_TRUE(f.check().legal) << f.check().reason;
+  cut.properties.erase("LEF58_MAXSPACING");
+  cut.unsupported.erase("PROPERTY LEF58_MAXSPACING");
 }
 TEST(SignalVia, EolEnclosureUsesStrictWidthThreshold) {
   Fixture f;

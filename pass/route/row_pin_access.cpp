@@ -172,9 +172,9 @@ bool Row_pin_port::visit(const std::string& pin_layer, const std::string& wire_l
   const bool enclosure = via
                          && (cut_rule->enclosure != decltype(cut_rule->enclosure){} || !cut_rule->qualified_enclosures.empty()
                              || cut_rule->properties.contains("LEF58_ENCLOSURE") || cut_rule->properties.contains("LEF58_EOLENCLOSURE"));
-  const auto classes = enclosure ? ph::cut_classes(*cut_rule, dbu) : std::map<std::string, std::array<int64_t, 2>>{};
+  // The rules of the cut layer are parsed once (ph::compiled_cut_rules); a call here only evaluates them.
   const auto enclosed = [&](bool above, const std::string& layer_name, std::array<int64_t, 2> extent, const auto& covers) {
-    const auto options = ph::cut_enclosures(*cut_rule, dbu, classes, {2 * via->hx, 2 * via->hy}, above, tech.layers.at(layer_name), extent);
+    const auto options = ph::cut_enclosures(*cut_rule, dbu, {2 * int64_t(via->hx), 2 * int64_t(via->hy)}, above, tech.layers.at(layer_name), extent, {});
     return std::ranges::any_of(options, [&](const auto& e) {
       const double x = via->hx + e[0], y = via->hy + e[1];
       return covers(Rect{-x, -y, x, y});

@@ -541,6 +541,31 @@ void Physical_ranker::install_net(Wire_model& wire, const physical::Rc_net& net,
   }
 }
 
+void Physical_ranker::record_virtual_model(physical::Parasitics& rc) const {
+  rc.virtual_roots.clear();
+  rc.virtual_default = {};
+  rc.virtual_strengths.clear();
+  if (virtual_roots_) {
+    for (const auto& [label, root] : *virtual_roots_) {
+      rc.virtual_roots[label] = {root.master, root.fanout};
+    }
+  }
+  if (!virtual_default_.master.empty()) {
+    rc.virtual_default = {virtual_default_.master, virtual_default_.fanout};
+    rc.virtual_strengths = virtual_default_.strengths;
+  }
+}
+
+void Physical_ranker::use_virtual_model(const physical::Parasitics& rc) {
+  auto roots = std::make_shared<std::map<std::string, Virtual_root>>();
+  for (const auto& [label, root] : rc.virtual_roots) {
+    roots->emplace(label, Virtual_root{root.master, root.fanout, {}});
+  }
+  virtual_roots_ = roots->empty() ? nullptr : std::move(roots);
+  virtual_default_
+      = rc.virtual_default.master.empty() ? Virtual_root{} : Virtual_root{rc.virtual_default.master, rc.virtual_default.fanout, rc.virtual_strengths};
+}
+
 void Physical_ranker::fill_virtual(Wire_model& wire) const {
   if ((!virtual_roots_ || virtual_roots_->empty()) && virtual_default_.master.empty()) {
     return;

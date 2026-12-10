@@ -101,6 +101,13 @@ cc_test(
 )
 
 cc_test(
+    name = "cut_rules_test",
+    srcs = ["cut_rules_test.cpp"],
+    copts = COPTS,
+    deps = [":inou_lefdef", "@googletest//:gtest_main"],
+)
+
+cc_test(
     name = "signal_via_test",
     srcs = ["signal_via_test.cpp"],
     copts = COPTS,

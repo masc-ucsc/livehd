@@ -37,6 +37,8 @@
 
 #include "lefrReader.hpp"
 
+#define lefMaxOxides 32
+
 BEGIN_LEFDEF_PARSER_NAMESPACE
 
 struct lefCompareCStrings {
@@ -140,6 +142,8 @@ public:
   int            dAllMsgs;
 
   lefrProps lefProps;
+
+  static const char* lefOxides[lefMaxOxides];
 };
 
 extern lefrSettings* lefSettings;

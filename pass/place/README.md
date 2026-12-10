@@ -673,8 +673,25 @@ one *virtual node* instead of keeping wide trees whole
   `LHD_NO_VIRTUAL_TREE_TIMING` restores the direct timing;
   `LHD_VIRTUAL_TREE_DEBUG` writes `virtual_tree_correlation.jsonl` (per root:
   loads, expanded, the estimated and the realized worst root-to-sink delay).
+- **When buffers stay virtual** (`synth.place.virtual_buffers.realize`, default
+  `auto`). Realization is late: on the stable global route
+  (`virtual_buffers.after_gr`), or on request. A full placement without that
+  step (`synth.route` off, or `after_gr` off) keeps every tree virtual to the
+  end: no expansion after GP, no buffer repair (`Options::hold_buffers`, read
+  through `preparing_buffers()`), and the repeater model on by default, so
+  every data net over the fanout cap or with a long Steiner branch is timed as
+  the tree the global-route plan would build. The final placed RC carries the
+  model (`physical::Parasitics::virtual_roots`, `virtual_default`,
+  `virtual_strengths`, persisted with the RC and in the `pass.timing` entry),
+  and `timing.json` times it the same way and says so in
+  `designs[0].virtual_buffers` (`"estimate": true`, roots, nets timed as
+  trees): a timing estimate never forces routing. `realize=true` restores the
+  expansion below; `synth.timing.engine=opentimer` has no virtual model (a
+  warning says so).
 - **Expansion.** `expand_virtual_buffers()` runs once global placement has
-  converged, before timing-driven placement and repair. A recorded root whose net
+  converged, before timing-driven placement and repair, when the flow realizes
+  the buffers there (`virtual_buffers.realize=true` without the global-route
+  realization). A recorded root whose net
   still has more loads than the fanout cap *and* is electrically overloaded
   (placed wire RC plus sink pins against the driver's Liberty max_capacitance and
   a lumped 10-90% slew estimate against max_transition) gets a tree from repair's

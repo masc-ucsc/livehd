@@ -544,7 +544,11 @@ struct Options {
   bool reset_after_gr = false;
   bool virtual_repeater_model = false;
   bool realizing_buffers = false;
-  bool preparing_buffers() const { return buffers_after_gr && !realizing_buffers; }
+  // synth.place.virtual_buffers.realize (auto): a full placement with no global-route realization (synth.route off, or
+  // after_gr off) keeps its buffers virtual to the end -- no expansion after GP, no buffer repair -- and every timing
+  // of it, the reports included, uses the virtual-tree model. realize=true restores the expansion after GP.
+  bool hold_buffers = false;
+  bool preparing_buffers() const { return (buffers_after_gr || hold_buffers) && !realizing_buffers; }
   bool buffer_repair_allowed() const { return !preparing_buffers() && !mutation_policy().no_buffer_edits; }
   unsigned virtual_buffer_fanout = 16;  // synth.max_fanout
   // loads above which a recorded tree is realized whatever its driver can carry (routability); 0: drive limits only

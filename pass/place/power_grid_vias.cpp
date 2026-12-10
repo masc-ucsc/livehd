@@ -57,13 +57,13 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
     }
     for (const auto& feature : cut.unsupported) {
       if (feature != "PROPERTY LEF58_CUTCLASS" && feature != "PROPERTY LEF58_SPACINGTABLE" && feature != "PROPERTY LEF58_ENCLOSURE"
-          && feature != "PROPERTY LEF58_EOLENCLOSURE" && feature != "ENCLOSURE") {
+          && feature != "PROPERTY LEF58_EOLENCLOSURE" && feature != "PROPERTY LEF58_MAXSPACING" && feature != "ENCLOSURE") {
         throw std::invalid_argument("unsupported PG cut layer rule: " + feature);
       }
     }
     if (table) {
-      const bool matched = std::any_of(classes.begin(), classes.end(), [&](const auto& item) { return item.second == c.size; });
-      if (!matched) {
+      // A class holds a cut in either orientation unless its ORIENT says otherwise.
+      if (ph::compiled_cut_rules(cut, dbu)->class_of(c.size) < 0) {
         return {};
       }
       spacing = std::max(spacing, *table);
@@ -114,9 +114,28 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
   if (count[0] > 1000000 || count[1] > 1000000 / count[0]) {
     throw std::invalid_argument("oversized PG via array");
   }
+  // LEF58 cut class of the cuts: ORIENT can forbid this cut, one cut counts as the CUTS of its class, and
+  // MAXSPACING keeps a cut from standing alone.
+  int64_t equivalent_cuts = count[0] * count[1];
+  if (const auto layer = tech.cut_layers.find(c.cut); layer != tech.cut_layers.end()) {
+    const auto rules = ph::compiled_cut_rules(layer->second, dbu);
+    const int cut_class = rules->class_of(c.size);
+    if (cut_class == ph::Cut_rule_set::illegal_orientation) {
+      return {};
+    }
+    if (cut_class >= 0) {
+      equivalent_cuts *= rules->classes[cut_class].cuts;
+    }
+    if (const auto lonely = rules->lonely_distance(cut_class)) {
+      const auto near = [&](int axis) { return count[axis] > 1 && c.pitch[axis] - c.size[axis] <= *lonely; };
+      if (!near(0) && !near(1)) {
+        return {};
+      }
+    }
+  }
   // MINIMUMCUT: a strap wider than the rule width takes at least that many cuts, or no via at this crossing.
-  if (count[0] * count[1] < ph::minimum_cuts(tech, req.lower, req.upper, double(std::min(req.lower_size[0], req.lower_size[1])) / double(dbu),
-                                             double(std::min(req.upper_size[0], req.upper_size[1])) / double(dbu))) {
+  if (equivalent_cuts < ph::minimum_cuts(tech, req.lower, req.upper, double(std::min(req.lower_size[0], req.lower_size[1])) / double(dbu),
+                                         double(std::min(req.upper_size[0], req.upper_size[1])) / double(dbu))) {
     return {};
   }
   std::array<int64_t, 2> span{(count[0] - 1) * c.pitch[0] + c.size[0], (count[1] - 1) * c.pitch[1] + c.size[1]};

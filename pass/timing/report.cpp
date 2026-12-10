@@ -356,6 +356,11 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
   options.propagate_clocks = inputs.physical_clock_tree;
   options.output_load_ff = inputs.io_load_ff;
   Physical_ranker ranker(std::move(options));
+  // Buffers the placement still holds virtual are timed as the trees their realization is expected to build, like
+  // the placement's own timing did: the report is the estimate of the realized design, not a direct drive of every load.
+  if (placed->has_virtual_buffers()) {
+    ranker.use_virtual_model(*placed);
+  }
   // The placement's timing cuts (pins the placed flow does not time through) apply to its report too.
   const auto feedback = ranker.evaluate(graph, placed, placed->timing_cuts);
   Timed timed;
@@ -687,6 +692,20 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.Key("nets");
     w.Uint64(placed->nets.size());
     w.EndObject();
+    if (placed->has_virtual_buffers()) {
+      // Realization pending: these figures estimate the design after its buffers are built.
+      w.Key("virtual_buffers");
+      w.StartObject();
+      w.Key("estimate");
+      w.Bool(true);
+      w.Key("roots");
+      w.Uint64(placed->virtual_roots.size());
+      w.Key("all_data_nets");
+      w.Bool(!placed->virtual_default.master.empty());
+      w.Key("timed_as_trees");
+      w.Uint64(engine.virtual_tree_nets());
+      w.EndObject();
+    }
     if (bound.memory_nodes != 0) {
       w.Key("memory_timing_model");
       w.String("clock_boundary_zero_internal_delay");

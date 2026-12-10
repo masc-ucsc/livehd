@@ -136,42 +136,439 @@ double pin_width_through(std::span<const Rect> pin, bool horizontal, double x, d
   }
   return width;
 }
+namespace {
+// The texts of one LEF58 property; null when the layer has none.
+const std::vector<std::string>* property_texts(const Cut_layer& cut, const char* name) {
+  const auto it = cut.properties.find(name);
+  return it == cut.properties.end() ? nullptr : &it->second;
+}
+// A cursor over the words of one property text.
+struct Words {
+  std::vector<std::string> w;
+  size_t i = 0;
+  const char* rule;  // the property, for messages
+  size_t begin = 0;  // first word of the statement being read
+  bool done() const { return i == w.size(); }
+  bool peek(std::string_view word) const { return i < w.size() && w[i] == word; }
+  bool take(std::string_view word) {
+    if (!peek(word)) {
+      return false;
+    }
+    ++i;
+    return true;
+  }
+  std::string statement() const {
+    std::string out;
+    for (size_t k = begin; k < w.size(); ++k) {
+      if (w[k] == ";") {
+        break;
+      }
+      out += (out.empty() ? "" : " ") + w[k];
+    }
+    return out;
+  }
+  [[noreturn]] void fail(const std::string& what) const {
+    throw std::invalid_argument(std::string("unsupported ") + rule + " syntax (" + what + (i < w.size() ? " at '" + w[i] + "'" : " at the end")
+                                + "): " + statement());
+  }
+  void expect(std::string_view word) {
+    if (!take(word)) {
+      fail("expected " + std::string(word));
+    }
+  }
+  const std::string& name() {
+    if (done() || w[i] == ";") {
+      fail("expected a name");
+    }
+    return w[i++];
+  }
+  // A finite number; negative only where the rule allows it.
+  double value(bool allow_negative = false) {
+    if (done()) {
+      fail("expected a number");
+    }
+    size_t used = 0;
+    double v = 0;
+    try {
+      v = std::stod(w[i], &used);
+    } catch (const std::exception&) {
+      fail("expected a number");
+    }
+    if (used != w[i].size() || !std::isfinite(v) || (v < 0 && !allow_negative)) {
+      fail("expected a number");
+    }
+    ++i;
+    return v;
+  }
+  bool number_next() const {
+    if (done()) {
+      return false;
+    }
+    char* end = nullptr;
+    std::strtod(w[i].c_str(), &end);
+    return end != w[i].c_str() && *end == '\0';
+  }
+  int count() {
+    const double v = value();
+    if (v != std::floor(v) || v > std::numeric_limits<int>::max()) {
+      --i;
+      fail("expected a whole number");
+    }
+    return int(v);
+  }
+};
+void compile_classes(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu) {
+  const auto* texts = property_texts(cut, "LEF58_CUTCLASS");
+  if (!texts) {
+    return;
+  }
+  for (const auto& text : *texts) {
+    Words in{lef58_tokens(text), 0, "LEF58_CUTCLASS"};
+    while (!in.done()) {
+      in.begin = in.i;
+      in.expect("CUTCLASS");
+      Cut_class cls;
+      cls.name = in.name();
+      in.expect("WIDTH");
+      cls.width = cls.length = exact_units(in.value(), dbu);
+      if (in.take("LENGTH")) {
+        cls.length = exact_units(in.value(), dbu);
+      }
+      if (in.take("CUTS")) {
+        cls.cuts = in.count();
+        if (cls.cuts < 1) {
+          --in.i;
+          in.fail("invalid cut class count");
+        }
+      }
+      if (in.take("ORIENT")) {
+        if (in.take("HORIZONTAL")) {
+          cls.orient = Cut_orient::horizontal;
+        } else if (in.take("VERTICAL")) {
+          cls.orient = Cut_orient::vertical;
+        } else {
+          in.fail("expected HORIZONTAL or VERTICAL");
+        }
+      }
+      in.expect(";");
+      if (cls.width > cls.length) {
+        std::swap(cls.width, cls.length);  // the reference requires LENGTH > WIDTH; read a swapped pair as meant
+      }
+      if (cls.width == 0 || std::ranges::any_of(set.classes, [&](const auto& other) { return other.name == cls.name; })) {
+        --in.i;
+        in.fail("empty or duplicate cut class");
+      }
+      set.classes.push_back(std::move(cls));
+    }
+  }
+}
+void compile_max_spacing(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu) {
+  const auto* texts = property_texts(cut, "LEF58_MAXSPACING");
+  if (!texts) {
+    return;
+  }
+  for (const auto& text : *texts) {
+    Words in{lef58_tokens(text), 0, "LEF58_MAXSPACING"};
+    while (!in.done()) {
+      in.begin = in.i;
+      in.expect("MAXSPACING");
+      Cut_rule_set::Max_spacing rule;
+      rule.spacing = exact_units(in.value(), dbu);
+      if (in.take("CUTCLASS")) {
+        const auto& name = in.name();
+        const auto cls = std::ranges::find_if(set.classes, [&](const auto& c) { return c.name == name; });
+        if (cls == set.classes.end()) {
+          --in.i;
+          in.fail("unknown cut class");
+        }
+        rule.cut_class = int(cls - set.classes.begin());
+      }
+      in.expect(";");
+      set.max_spacing.push_back(rule);
+    }
+  }
+}
+void compile_enclosures(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu) {
+  using Rule = Cut_enclosure_rule;
+  const auto* texts = property_texts(cut, "LEF58_ENCLOSURE");
+  if (!texts) {
+    return;
+  }
+  for (const auto& text : *texts) {
+    Words in{lef58_tokens(text), 0, "LEF58_ENCLOSURE"};
+    const auto orient = [&] {
+      if (in.take("HORIZONTAL")) {
+        return Cut_orient::horizontal;
+      }
+      if (!in.take("VERTICAL")) {
+        in.fail("expected HORIZONTAL or VERTICAL");
+      }
+      return Cut_orient::vertical;
+    };
+    const auto length = [&](bool negative = false) { return in.value(negative) * double(dbu); };
+    const auto overhang = [&] { return exact_units(in.value(), dbu); };
+    while (!in.done()) {
+      in.begin = in.i;
+      in.expect("ENCLOSURE");
+      Rule r;
+      if (in.take("CUTCLASS")) {
+        const auto& name = in.name();
+        const auto cls = std::ranges::find_if(set.classes, [&](const auto& c) { return c.name == name; });
+        if (cls == set.classes.end()) {
+          throw std::invalid_argument("unknown enclosure cut class " + name);
+        }
+        r.cut_class = int(cls - set.classes.begin());
+      }
+      if (in.take("ABOVE")) {
+        r.below = false;
+      } else if (in.take("BELOW")) {
+        r.above = false;
+      }
+      r.min_corner = in.take("MINCORNER");
+      if (in.take("EOL")) {
+        r.form = Rule::Form::eol;
+        r.eol_width = length();
+        if (in.peek("HORIZONTAL") || in.peek("VERTICAL")) {
+          r.eol_edge = orient();
+        }
+        if (in.take("MINLENGTH")) {
+          r.eol_min_length = length();
+        }
+        r.eol_only = in.take("EOLONLY");
+        r.short_edge_on_eol = in.take("SHORTEDGEONEOL");
+        r.first = overhang();
+        r.second = overhang();
+        if (in.take("SIDESPACING")) {
+          r.side_spacing = true;
+          r.eol_spacing = length();
+          in.expect("EXTENSION");
+          r.eol_extension = {length(), length()};
+        } else if (in.take("ENDSPACING")) {
+          r.end_spacing = true;
+          r.eol_spacing = length();
+          in.expect("EXTENSION");
+          r.eol_extension[0] = length();
+        }
+      } else {
+        r.off_center_line = in.take("OFFCENTERLINE");
+        if (in.take("END")) {
+          r.form = Rule::Form::end_side;
+          r.first = overhang();
+          in.expect("SIDE");
+          r.second = overhang();
+        } else if (r.off_center_line) {
+          in.fail("expected END");
+        } else if (in.take("HORIZONTAL")) {
+          r.form = Rule::Form::horizontal_vertical;
+          r.first = overhang();
+          in.expect("VERTICAL");
+          r.second = overhang();
+        } else {
+          r.first = overhang();
+          r.second = overhang();
+        }
+        if (in.take("JOGLENGTHONLY")) {
+          r.jog_length = length();
+          r.include_l_shape = in.take("INCLUDELSHAPE");
+        }
+        if (in.take("HOLLOW")) {
+          r.hollow = orient();
+          r.hollow_length = length();
+        }
+        if (in.take("WIDTH")) {
+          r.tail = Rule::Tail::width;
+          r.min_width = length();
+          r.include_abutted = in.take("INCLUDEABUTTED");
+          if (in.take("EXCEPTEXTRACUT")) {
+            r.cut_within = length();
+            r.except_extra_cut = Rule::Extra_cut::within;
+            if (in.take("PRL")) {
+              r.except_extra_cut = Rule::Extra_cut::prl;
+            } else if (in.take("NOSHAREDEDGE")) {
+              r.except_extra_cut = Rule::Extra_cut::no_shared_edge;
+            } else if (in.take("EXACTPRL")) {
+              r.except_extra_cut = Rule::Extra_cut::exact_prl;
+              r.prl = length();
+            }
+          }
+        } else if (in.take("LENGTH")) {
+          r.tail = Rule::Tail::length;
+          r.min_length = length();
+        } else if (in.take("EXTRACUT")) {
+          r.tail = Rule::Tail::extra_cut;
+          if (in.take("EXTRAONLY")) {
+            r.extra_only = true;
+            if (in.take("PRL")) {
+              r.extra_prl = length();
+            }
+          }
+        } else if (in.take("REDUNDANTCUT")) {
+          r.tail = Rule::Tail::redundant_cut;
+          r.cut_within = length();
+        } else if (in.take("PARALLEL")) {
+          r.tail = Rule::Tail::parallel;
+          r.par_length = length(true);
+          if (in.number_next()) {
+            r.par_length2 = length(true);
+          }
+          in.expect("WITHIN");
+          r.par_within = length();
+          if (in.number_next()) {
+            r.par_within2 = length();
+          }
+          if (r.par_length2.has_value() != r.par_within2.has_value()) {
+            in.fail("PARALLEL needs both second values or neither");
+          }
+          if (in.take("BELOWENCLOSURE")) {
+            r.below_enclosure = length();
+            if (in.take("ALLSIDES")) {
+              r.all_sides = {length(), length()};
+            }
+            if (r.below) {
+              in.fail("BELOWENCLOSURE needs ABOVE");
+            }
+          } else if (in.take("ABOVEENCLOSURE")) {
+            r.above_enclosure = length();
+            if (r.above) {
+              in.fail("ABOVEENCLOSURE needs BELOW");
+            }
+          }
+        } else if (in.take("CONCAVECORNERS")) {
+          r.tail = Rule::Tail::concave_corners;
+          r.concave_corners = in.count();
+        } else if (in.take("OTHERWITHINWIDTH")) {
+          r.tail = Rule::Tail::other_within_width;
+          r.other_width = length();
+          in.expect("WITHIN");
+          r.other_within = length();
+          if (in.take("OTHERSIDE")) {
+            r.other_side = length();
+          }
+        }
+      }
+      in.expect(";");
+      r.text = in.statement();
+      set.enclosures.push_back(std::move(r));
+    }
+  }
+}
+// LEF58_EOLENCLOSURE: a cut on a wire narrower than eolWidth keeps the overhang toward the ends of the wire,
+// whichever alternative supplies the rest. The supported form is "EOLENCLOSURE eolWidth [ABOVE|BELOW] overhang ;".
+void compile_eol_enclosures(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu) {
+  const auto* texts = property_texts(cut, "LEF58_EOLENCLOSURE");
+  if (!texts) {
+    return;
+  }
+  for (const auto& text : *texts) {
+    const auto w = lef58_tokens(text);
+    for (size_t i = 0; i < w.size();) {
+      if (w[i++] != "EOLENCLOSURE" || i == w.size()) {
+        throw std::invalid_argument("unsupported EOL enclosure syntax");
+      }
+      Cut_rule_set::Eol_enclosure rule;
+      // The threshold need not lie on the manufacturing grid (ASAP7 uses 24.25 nm); rounding it would change the
+      // strict boundary test.
+      rule.eol_width = number(w[i++]) * dbu;
+      if (i < w.size() && (w[i] == "ABOVE" || w[i] == "BELOW")) {
+        rule.side = w[i++] == "ABOVE";
+      }
+      if (i + 1 >= w.size() || w[i + 1] != ";") {
+        throw std::invalid_argument("unsupported EOL enclosure modifiers");
+      }
+      rule.overhang = exact_units(number(w[i]), dbu);
+      i += 2;
+      set.eol_enclosures.push_back(rule);
+    }
+  }
+}
+}  // namespace
+int Cut_rule_set::class_of(const std::array<int64_t, 2>& size) const {
+  const int64_t width = std::min(size[0], size[1]), length = std::max(size[0], size[1]);
+  int found = no_class;
+  for (size_t i = 0; i < classes.size(); ++i) {
+    const auto& c = classes[i];
+    if (c.width != width || c.length != length) {
+      continue;
+    }
+    if (c.orient == Cut_orient::any || width == length || (c.orient == Cut_orient::horizontal) == (size[0] > size[1])) {
+      return int(i);
+    }
+    found = illegal_orientation;
+  }
+  return found;
+}
+std::optional<int64_t> Cut_rule_set::lonely_distance(int cut_class) const {
+  std::optional<int64_t> distance;
+  for (const auto& rule : max_spacing) {
+    if (rule.cut_class < 0 || rule.cut_class == cut_class) {
+      distance = distance ? std::min(*distance, rule.spacing) : rule.spacing;
+    }
+  }
+  return distance;
+}
+std::shared_ptr<const Cut_rule_set> compiled_cut_rules(const Cut_layer& cut, int64_t dbu) {
+  static constexpr std::array<const char*, 4> sources{"LEF58_CUTCLASS", "LEF58_ENCLOSURE", "LEF58_EOLENCLOSURE", "LEF58_MAXSPACING"};
+  struct Entry {
+    int64_t dbu;
+    std::array<std::vector<std::string>, 4> text;
+    std::shared_ptr<const Cut_rule_set> rules;
+    std::string error;
+  };
+  // A technology has a handful of cut layers. The text comparison keeps a layer edited in place (tests do) correct.
+  thread_local std::vector<Entry> cache;
+  static const std::vector<std::string> none;
+  std::array<const std::vector<std::string>*, 4> text;
+  for (size_t i = 0; i < sources.size(); ++i) {
+    const auto* found = property_texts(cut, sources[i]);
+    text[i] = found ? found : &none;
+  }
+  for (const auto& entry : cache) {
+    if (entry.dbu == dbu && entry.text[0] == *text[0] && entry.text[1] == *text[1] && entry.text[2] == *text[2] && entry.text[3] == *text[3]) {
+      if (!entry.rules) {
+        throw std::invalid_argument(entry.error);
+      }
+      return entry.rules;
+    }
+  }
+  Entry entry{
+      dbu, {*text[0], *text[1], *text[2], *text[3]},
+       {},
+       {}
+  };
+  auto set = std::make_shared<Cut_rule_set>();
+  try {
+    compile_classes(*set, cut, dbu);
+    compile_max_spacing(*set, cut, dbu);
+    try {
+      compile_enclosures(*set, cut, dbu);
+      compile_eol_enclosures(*set, cut, dbu);
+    } catch (const std::invalid_argument& e) {
+      set->enclosures.clear();
+      set->eol_enclosures.clear();
+      set->enclosure_error = e.what();
+    }
+    entry.rules = std::move(set);
+  } catch (const std::invalid_argument& e) {
+    entry.error = e.what();
+  }
+  if (cache.size() >= 64) {
+    cache.erase(cache.begin());
+  }
+  cache.push_back(entry);
+  if (!entry.rules) {
+    throw std::invalid_argument(entry.error);
+  }
+  return entry.rules;
+}
 std::map<std::string, std::array<int64_t, 2>> cut_classes(const Cut_layer& cut, int64_t dbu, std::set<std::string>* single_cut) {
   std::map<std::string, std::array<int64_t, 2>> result;
   if (!cut.properties.contains("LEF58_CUTCLASS")) {
     return result;
   }
-  for (const auto& text : cut.properties.at("LEF58_CUTCLASS")) {
-    const auto words = lef58_tokens(text);
-    size_t i = 0;
-    while (i < words.size()) {
-      if (i + 4 >= words.size() || words[i++] != "CUTCLASS") {
-        throw std::invalid_argument("unsupported CUTCLASS syntax");
-      }
-      const auto name = words[i++];
-      if (words[i++] != "WIDTH") {
-        throw std::invalid_argument("unsupported CUTCLASS width");
-      }
-      const auto width = exact_units(number(words[i++]), dbu);
-      auto height = width;
-      if (i + 1 < words.size() && words[i] == "LENGTH") {
-        ++i;
-        height = exact_units(number(words[i++]), dbu);
-      }
-      double count = 1;
-      if (i + 1 < words.size() && words[i] == "CUTS") {
-        ++i;
-        count = number(words[i++]);
-        if (count < 1 || count != std::floor(count)) {
-          throw std::invalid_argument("invalid cut class count");
-        }
-      }
-      if (i == words.size() || words[i++] != ";" || width == 0 || height == 0 || !result.emplace(name, std::array{width, height}).second) {
-        throw std::invalid_argument("unsupported or duplicate cut class");
-      }
-      if (single_cut && count == 1) {
-        single_cut->insert(name);
-      }
+  for (const auto& cls : compiled_cut_rules(cut, dbu)->classes) {
+    result.emplace(cls.name, std::array{cls.width, cls.length});
+    if (single_cut && cls.cuts == 1) {
+      single_cut->insert(cls.name);
     }
   }
   return result;
@@ -218,10 +615,15 @@ std::optional<int64_t> cut_table_spacing(const Cut_layer& cut, int64_t dbu, cons
   }
   return maximum;
 }
-std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t dbu, const std::map<std::string, std::array<int64_t, 2>>& classes,
-                                                   const std::array<int64_t, 2>& cut_size, bool above, const Layer& metal, const std::array<int64_t, 2>& extent,
-                                                   Cut_enclosure_policy policy) {
-  std::vector<std::array<int64_t, 2>> result;
+std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above, const Layer& metal,
+                                                   const std::array<int64_t, 2>& extent, const Cut_enclosure_query& query) {
+  using Rule = Cut_enclosure_rule;
+  using Enclosure = std::array<int64_t, 2>;
+  const auto rules = compiled_cut_rules(cut, dbu);
+  if (!rules->enclosure_error.empty()) {
+    throw std::invalid_argument(rules->enclosure_error);
+  }
+  const bool pdngen = query.policy == Cut_enclosure_policy::pdngen;
   auto min_enc = cut.enclosure[above];
   bool bounded = min_enc[0] > 0 || min_enc[1] > 0;
   std::array<double, 2> short_landing{};
@@ -243,35 +645,21 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
     // No other rule covers this landing: its overhangs must not fall below the alternative it failed to qualify for.
     min_enc = short_landing;
   }
+  const bool horizontal = metal.direction == "HORIZONTAL", vertical = metal.direction == "VERTICAL";
   const auto small = exact_units(min_enc[0], dbu), large = exact_units(min_enc[1], dbu);
-  const std::array<int64_t, 2> classic = metal.direction == "HORIZONTAL" ? std::array{large, small} : std::array{small, large};
-  // LEF58_EOLENCLOSURE: a cut on a wire narrower than eolWidth keeps the overhang toward the ends of the wire,
-  // whichever alternative supplies the rest. The supported form is "EOLENCLOSURE eolWidth [ABOVE|BELOW] overhang ;".
+  const Enclosure classic = horizontal ? Enclosure{large, small} : Enclosure{small, large};
+  std::vector<Enclosure> classics{classic};
+  if (query.either_orientation && small != large) {
+    classics.push_back({classic[1], classic[0]});
+  }
+  const int64_t width = std::min(extent[0], extent[1]);
   int64_t toward_end = 0;
-  if (const auto eol = cut.properties.find("LEF58_EOLENCLOSURE"); eol != cut.properties.end()) {
-    for (const auto& text : eol->second) {
-      const auto w = lef58_tokens(text);
-      for (size_t i = 0; i < w.size();) {
-        if (w[i++] != "EOLENCLOSURE" || i == w.size()) {
-          throw std::invalid_argument("unsupported EOL enclosure syntax");
-        }
-        const auto eol_width = number(w[i++]) * dbu;
-        bool applicable = true;
-        if (i < w.size() && (w[i] == "ABOVE" || w[i] == "BELOW")) {
-          applicable = (w[i++] == "ABOVE") == above;
-        }
-        if (i + 1 >= w.size() || w[i + 1] != ";") {
-          throw std::invalid_argument("unsupported EOL enclosure modifiers");
-        }
-        const auto overhang = exact_units(number(w[i]), dbu);
-        i += 2;
-        if (applicable && std::min(extent[0], extent[1]) < eol_width) {
-          toward_end = std::max(toward_end, overhang);
-        }
-      }
+  for (const auto& eol : rules->eol_enclosures) {
+    if ((eol.side < 0 || (eol.side == 1) == above) && double(width) < eol.eol_width) {
+      toward_end = std::max(toward_end, eol.overhang);
     }
   }
-  const auto with_eol = [&](std::vector<std::array<int64_t, 2>> alternatives) {
+  const auto with_eol = [&](std::vector<Enclosure> alternatives) {
     for (auto& e : alternatives) {
       for (int axis = 0; axis < 2; ++axis) {
         if (extent[axis] >= extent[1 - axis]) {  // the wire runs along this axis; a square landing ends both ways
@@ -281,83 +669,213 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
     }
     return alternatives;
   };
-  if (!cut.properties.contains("LEF58_ENCLOSURE")) {
-    return with_eol({classic});
+  const int cls = rules->class_of(cut_size);
+  if (cls == Cut_rule_set::illegal_orientation) {
+    return {};
   }
-  for (const auto& text : cut.properties.at("LEF58_ENCLOSURE")) {
-    const auto w = lef58_tokens(text);
-    size_t i = 0;
-    while (i < w.size()) {
-      const auto begin = i;
-      while (i < w.size() && w[i] != ";") {
-        ++i;
-      }
-      if (i == w.size()) {
-        throw std::invalid_argument("unterminated enclosure rule");
-      }
-      const auto end = i++;
-      size_t j = begin;
-      if (end - j < 5 || w[j++] != "ENCLOSURE" || w[j++] != "CUTCLASS") {
-        throw std::invalid_argument("unsupported enclosure syntax");
-      }
-      const auto cls = classes.find(w[j++]);
-      if (cls == classes.end()) {
-        throw std::invalid_argument("unknown enclosure cut class");
-      }
-      bool applicable = cls->second == cut_size;
-      if (w[j] == "ABOVE" || w[j] == "BELOW") {
-        const bool rule_above = w[j++] == "ABOVE";
-        applicable &= rule_above == above;
-      }
-      int64_t x = 0, y = 0;
-      if (w[j] == "EOL") {
-        if (end - j != 4) {
-          throw std::invalid_argument("unsupported EOL enclosure");
-        }
-        // LEF EOL enclosure applies only to an edge shorter than eolWidth.
-        // Thresholds need not lie on the manufacturing/DBU grid (ASAP7 uses
-        // 24.25 nm); rounding one would change the strict boundary test.
-        const auto eol_width = number(w[++j]) * dbu;
-        ++j;
-        x = exact_units(number(w[j++]), dbu);
-        y = exact_units(number(w[j++]), dbu);
-        if (policy == Cut_enclosure_policy::lef && std::min(extent[0], extent[1]) >= eol_width) {
-          continue;
-        }
-        if (extent[0] < extent[1]) {
+  if (rules->enclosures.empty()) {
+    return with_eol(std::move(classics));
+  }
+  // The overhangs of a statement as (x, y) for this cut and landing.
+  const auto overhangs = [&](const Rule& r) {
+    int64_t x = r.first, y = r.second;
+    switch (r.form) {
+      case Rule::Form::eol:
+        // The first overhang is kept toward the end-of-line edge and its opposite side: along the wire, or with
+        // SHORTEDGEONEOL past the short edges of a rectangular cut.
+        if (r.short_edge_on_eol && cut_size[0] != cut_size[1]) {
+          if (cut_size[0] < cut_size[1]) {
+            std::swap(x, y);
+          }
+        } else if (extent[0] < extent[1]) {
           std::swap(x, y);
         } else if (extent[0] == extent[1]) {
           x = y = std::max(x, y);
         }
-      } else if (w[j] == "END") {
-        if (end - j != 4 || w[j + 2] != "SIDE") {
-          throw std::invalid_argument("unsupported END/SIDE enclosure");
+        if (query.eol_end_overhang_only && extent[0] != extent[1]) {
+          (extent[0] > extent[1] ? y : x) = 0;
         }
-        x = exact_units(number(w[j + 1]), dbu);
-        y = exact_units(number(w[j + 3]), dbu);
-        j = end;
+        break;
+      case Rule::Form::end_side:
         if (cut_size[0] < cut_size[1]) {
           std::swap(x, y);
         }
-      } else {
-        if (end - j != 2) {
-          throw std::invalid_argument("unsupported enclosure modifiers");
-        }
-        x = exact_units(number(w[j++]), dbu);
-        y = exact_units(number(w[j++]), dbu);
-        if ((metal.direction == "VERTICAL" && x > y) || (metal.direction == "HORIZONTAL" && x < y)) {
+        break;
+      case Rule::Form::horizontal_vertical: break;
+      case Rule::Form::plain:
+        if ((vertical && x > y) || (horizontal && x < y)) {
           std::swap(x, y);
         }
+        break;
+    }
+    return Enclosure{x, y};
+  };
+  const auto merged = [](const Enclosure& a, const Enclosure& b) { return Enclosure{std::max(a[0], b[0]), std::max(a[1], b[1])}; };
+  // The ways round a statement can be met.
+  const auto variants = [&](const Rule& r) {
+    std::vector<Enclosure> out{overhangs(r)};
+    if (query.either_orientation && r.form == Rule::Form::plain && r.first != r.second) {
+      out.push_back({out[0][1], out[0][0]});
+    }
+    return out;
+  };
+  const auto unenforced
+      = [](const char* keyword, const Rule& r) { return std::invalid_argument(std::string("LEF58_ENCLOSURE ") + keyword + " is not enforced: " + r.text); };
+  // Statements that apply as alternatives (file order), those of the widest WIDTH group the landing reaches, and
+  // those that bind whenever their condition holds, which this query cannot rule out.
+  std::vector<const Rule*> ordinary, too_short, required;
+  std::vector<const Rule*> wide;
+  double wide_width = -1;
+  bool eol_only = false;
+  for (const auto& r : rules->enclosures) {
+    if ((r.cut_class >= 0 && r.cut_class != cls) || !(above ? r.above : r.below)) {
+      continue;
+    }
+    if (r.off_center_line) {
+      throw unenforced("OFFCENTERLINE", r);
+    }
+    if (r.tail == Rule::Tail::concave_corners) {
+      throw unenforced("CONCAVECORNERS", r);
+    }
+    if (r.tail == Rule::Tail::other_within_width) {
+      throw unenforced("OTHERWITHINWIDTH", r);
+    }
+    if (r.jog_length) {
+      continue;  // only for a cut on a wrong-way jog: an extra alternative this query cannot prove
+    }
+    if (r.form == Rule::Form::eol) {
+      // PDNGEN keeps the end-of-line statements whatever the strap width.
+      if (!pdngen && double(width) >= r.eol_width) {
+        continue;
       }
-      if (applicable) {
-        result.push_back({std::max(x, classic[0]), std::max(y, classic[1])});
+      bool proven = !r.eol_min_length && !r.side_spacing && !r.end_spacing;
+      if (r.eol_edge != Cut_orient::any) {
+        // A wire along x ends in a vertical edge.
+        if (extent[0] == extent[1]) {
+          proven = false;
+        } else if ((r.eol_edge == Cut_orient::vertical) != (extent[0] > extent[1])) {
+          continue;
+        }
       }
+      if (!proven) {
+        if (r.eol_only) {
+          throw unenforced("EOLONLY with a condition on the end-of-line edge", r);
+        }
+        continue;  // an alternative whose condition is not proven
+      }
+      eol_only |= r.eol_only;
+      ordinary.push_back(&r);
+      continue;
+    }
+    switch (r.tail) {
+      case Rule::Tail::none: ordinary.push_back(&r); break;
+      case Rule::Tail::width:
+        if (double(width) >= r.min_width) {
+          // The largest minWidth not above the wire width applies; statements of that width are alternatives.
+          if (r.min_width > wide_width) {
+            wide.clear();
+            wide_width = r.min_width;
+          }
+          if (r.min_width == wide_width) {
+            wide.push_back(&r);
+          }
+        } else if (r.include_abutted) {
+          required.push_back(&r);  // a wide wire may abut this landing
+        }
+        break;
+      case Rule::Tail::length: (double(std::max(extent[0], extent[1])) >= r.min_length ? ordinary : too_short).push_back(&r); break;
+      case Rule::Tail::extra_cut:
+        // For vias with two or more cuts on the same metal shapes. A single cut never uses it. An array that may
+        // hold several must meet EXTRAONLY, and cannot count on the plain alternative.
+        if (pdngen && r.extra_only) {
+          required.push_back(&r);
+        }
+        break;
+      case Rule::Tail::redundant_cut: break;  // relaxes the cuts beside one that meets another statement
+      case Rule::Tail::parallel     : {
+        if (query.neighbour_clearance > 0 && double(query.neighbour_clearance) >= std::max(r.par_within, r.par_within2.value_or(0))) {
+          break;  // no neighbour wire within reach
+        }
+        if (query.other_overhang) {
+          // Neighbours lie across the preferred direction of this metal: the exemption needs the other metal to
+          // overhang the cut that way on both sides.
+          const auto& o = *query.other_overhang;
+          const int64_t toward = horizontal ? o[1] : vertical ? o[0] : std::min(o[0], o[1]);
+          const auto& limit = above ? r.below_enclosure : r.above_enclosure;
+          if (limit && double(toward) >= *limit) {
+            break;
+          }
+          if (above && r.all_sides && double(std::min(o[0], o[1])) >= std::min((*r.all_sides)[0], (*r.all_sides)[1])
+              && double(std::max(o[0], o[1])) >= std::max((*r.all_sides)[0], (*r.all_sides)[1])) {
+            break;
+          }
+        }
+        required.push_back(&r);
+        break;
+      }
+      case Rule::Tail::concave_corners   :
+      case Rule::Tail::other_within_width: break;
+    }
+  }
+  std::vector<Enclosure> result;
+  const auto alternatives = [&](const std::vector<const Rule*>& statements) {
+    std::vector<Enclosure> out;
+    for (const auto* r : statements) {
+      const auto ways = variants(*r);
+      out.insert(out.end(), ways.begin(), ways.end());
+    }
+    return out;
+  };
+  // Every pair of one entry of each list: for a landing that must meet an alternative of both.
+  const auto both = [&](const std::vector<Enclosure>& a, const std::vector<Enclosure>& b) {
+    if (a.empty() || b.empty()) {
+      return a.empty() ? b : a;
+    }
+    std::vector<Enclosure> out;
+    for (const auto& x : a) {
+      for (const auto& y : b) {
+        out.push_back(merged(x, y));
+      }
+    }
+    return out;
+  };
+  std::vector<const Rule*> plain, at_eol;
+  for (const auto* r : ordinary) {
+    (r->form == Rule::Form::eol ? at_eol : plain).push_back(r);
+  }
+  // With EOLONLY a cut at an end-of-line edge may use the EOL statements only, and one away from it the others.
+  // The query does not know where along the wire the cut sits.
+  auto narrow = eol_only ? both(alternatives(plain), alternatives(at_eol)) : alternatives(ordinary);
+  if (wide.empty()) {
+    result = std::move(narrow);
+  } else {
+    result = alternatives(wide);
+    // An array may earn the extra-cut exception, which puts the minimum-width statements back in force.
+    if (pdngen && std::ranges::any_of(wide, [](const auto* r) { return r->except_extra_cut != Rule::Extra_cut::none; })) {
+      result = both(result, narrow);
     }
   }
   if (result.empty()) {
-    result.push_back(classic);
+    // No statement covers this landing: a LENGTH alternative it is too short for still bounds its overhangs.
+    result = alternatives(too_short);
+  }
+  if (result.empty()) {
+    result.push_back({0, 0});
+  }
+  for (const auto* r : required) {
+    result = both(result, variants(*r));
+  }
+  result = both(result, classics);
+  if (query.either_orientation) {
+    std::ranges::sort(result);
+    result.erase(std::unique(result.begin(), result.end()), result.end());
   }
   return with_eol(std::move(result));
+}
+std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t dbu, const std::map<std::string, std::array<int64_t, 2>>&,
+                                                   const std::array<int64_t, 2>& cut_size, bool above, const Layer& metal, const std::array<int64_t, 2>& extent,
+                                                   Cut_enclosure_policy policy) {
+  return cut_enclosures(cut, dbu, cut_size, above, metal, extent, Cut_enclosure_query{.policy = policy});
 }
 int minimum_cuts(const Technology& tech, const std::string& lower, const std::string& upper, double lower_width, double upper_width) {
   int cuts = 1;
@@ -417,7 +935,9 @@ int64_t conditional_cut_spacing_bound(const Cut_layer& cut, int64_t dbu) {
 }
 int64_t signal_cut_spacing(const Cut_layer& cut, int64_t dbu) {
   const auto supported = [](const std::string& property) {
-    return property == "LEF58_CUTCLASS" || property == "LEF58_SPACINGTABLE" || property == "LEF58_ENCLOSURE" || property == "LEF58_EOLENCLOSURE";
+    // LEF58_MAXSPACING is a per-via condition: the via checkers refuse a cut that needs a neighbour.
+    return property == "LEF58_CUTCLASS" || property == "LEF58_SPACINGTABLE" || property == "LEF58_ENCLOSURE" || property == "LEF58_EOLENCLOSURE"
+           || property == "LEF58_MAXSPACING";
   };
   for (const auto& feature : cut.unsupported) {
     if (!feature.starts_with("PROPERTY ") || !supported(feature.substr(9))) {
@@ -429,6 +949,7 @@ int64_t signal_cut_spacing(const Cut_layer& cut, int64_t dbu) {
       throw std::invalid_argument("unsupported signal cut property");
     }
   }
+  compiled_cut_rules(cut, dbu);  // unsupported class or maximum-spacing text throws here
   int64_t spacing = conditional_cut_spacing_bound(cut, dbu);
   for (auto value : cut.spacing) {
     spacing = std::max(spacing, exact_units(value, dbu));

@@ -408,8 +408,8 @@ int arrayCB(lefrCallbackType_e c, lefiArray* a, lefiUserData ud) {
       for (j = 0; j < a->numSites(i); j++) {
         pattern = a->site(i, j);
         fprintf(fout, "ARRAY %s FLOORPLAN %s %s %s %g %g %s DO %d BY %d STEP %g %g\n", a->name(), a->floorPlanName(i), a->siteType(i, j), pattern->name(),
-                chkNum(pattern->x()), chkNum(pattern->y()), lefiOrientStr(pattern->orient()), pattern->xStart(), pattern->yStart(), chkNum(pattern->xStep()),
-                chkNum(pattern->yStep()));
+                chkNum(pattern->x()), chkNum(pattern->y()), lefiOrientStr(pattern->orient()), (int)pattern->xStart(), (int)pattern->yStart(),
+                chkNum(pattern->xStep()), chkNum(pattern->yStep()));
       }
     }
   }

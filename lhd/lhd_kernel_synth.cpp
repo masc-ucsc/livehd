@@ -803,6 +803,8 @@ void set_placement_timing_weights(const Options& opts, livehd::placement::Option
   }
 }
 
+bool virtual_buffers_held(const Options& opts);  // defined at the end of this namespace
+
 livehd::placement::Options placement_options(const Options& opts) {
   livehd::placement::Options out;
   out.metadata = opts.metadata;
@@ -1852,6 +1854,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.virtual_repeater_model = truthy(synth_set(opts, "place.virtual_buffers.repeaters", "auto"));
     out.buffers_after_gr = truthy(synth_set(opts, "place.virtual_buffers.after_gr", "auto"));
     out.virtual_buffers = truthy(synth_set(opts, "place.virtual_buffers", "true"));
+    out.hold_buffers = virtual_buffers_held(opts);
     out.virtual_buffer_route_fanout = static_cast<unsigned>(std::max<int64_t>(0, std::stoll(synth_set(opts, "place.virtual_buffers.route_fanout", "0"))));
     out.pcrs = truthy(synth_set(opts, "place.pcrs", "true"));
     // Routing needs the clock tree before it: on unless the frame brings its own.
@@ -2402,6 +2405,16 @@ void purge_synth_products(const std::string& root, const std::string& lg_dir, co
   }
 }
 
+// Buffers stay virtual to the end of a full placement that has no global-route realization step (synth.route off,
+// or virtual_buffers.after_gr off): realization is late (at the stable global route) or on request
+// (synth.place.virtual_buffers.realize=true), and an earlier timing estimate must not force it.
+bool virtual_buffers_held(const Options& opts) {
+  const auto realize = synth_set(opts, "place.virtual_buffers.realize", "auto");
+  return (realize == "auto" || !truthy(realize)) && truthy(synth_set(opts, "place.virtual_buffers", "true")) && synth_set(opts, "place.mode", "full") == "full"
+         && !truthy(synth_set(opts, "place.virtual_buffers.after_gr", "auto")) && !truthy(synth_set(opts, "place.policy.fast", "false"))
+         && !truthy(synth_set(opts, "place.policy.no_buffer_edits", "false"));
+}
+
 }  // namespace
 
 int parse_macro_anchor_dead_space_refreshes(std::string_view text) {
@@ -2453,8 +2466,11 @@ std::string synth_set(const Options& opts, std::string_view flag, std::string_vi
       return eligible ? "true" : "false";
     }
     if (flag == "place.virtual_buffers.gcell_plan" || flag == "place.virtual_buffers.repeaters" || flag == "route.gcell_repair") {
-      const bool active = truthy(synth_set(opts, "place.virtual_buffers.after_gr", "auto"))
-                          && (flag != "route.gcell_repair" || truthy(synth_set(opts, "route.gcell_bind", "true")));
+      // The repeater model also times the buffers a placement holds virtual (virtual_buffers_held): its estimate is
+      // the realization the global route would build.
+      const bool active
+          = (truthy(synth_set(opts, "place.virtual_buffers.after_gr", "auto")) || (flag == "place.virtual_buffers.repeaters" && virtual_buffers_held(opts)))
+            && (flag != "route.gcell_repair" || truthy(synth_set(opts, "route.gcell_bind", "true")));
       return active ? "true" : "false";
     }
   }
@@ -3885,8 +3901,21 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   if (place_options.plan_global_buffers && !place_options.buffers_after_gr) {
     throw Lhd_error{"usage", "synth.place.virtual_buffers.gcell_plan requires synth.place.virtual_buffers.after_gr", ""};
   }
-  if (place_options.virtual_repeater_model && !place_options.buffers_after_gr) {
-    throw Lhd_error{"usage", "synth.place.virtual_buffers.repeaters requires synth.place.virtual_buffers.after_gr", ""};
+  if (place_options.virtual_repeater_model && !place_options.buffers_after_gr && !place_options.hold_buffers) {
+    throw Lhd_error{"usage", "synth.place.virtual_buffers.repeaters requires buffers realized late",
+                    "set synth.place.virtual_buffers.after_gr=true, or leave synth.place.virtual_buffers.realize at auto"};
+  }
+  if (const auto realize = synth_set(opts, "place.virtual_buffers.realize", "auto"); place_options.buffers_after_gr && realize != "auto" && !truthy(realize)) {
+    throw Lhd_error{"usage", "synth.place.virtual_buffers.realize=false contradicts synth.place.virtual_buffers.after_gr",
+                    "after_gr realizes the buffers on the stable global route"};
+  }
+  if (place_options.hold_buffers && synth_set(opts, "timing.engine", "fast") == "opentimer") {
+    livehd::diag::warn("synth", "virtual-buffers-direct-timing", "unsupported")
+        .msg("synth.timing.engine=opentimer times the virtual buffer trees the placement holds as direct drives")
+        .hint(
+            "the virtual-tree estimate is a fast-engine model: use synth.timing.engine=fast, or realize the buffers "
+            "(synth.place.virtual_buffers.realize=true)")
+        .emit();
   }
   if (place_options.buffers_after_gr
       && (!run_route || !place_options.full || !place_options.legroute || !place_options.legroute_verdict_real || !place_options.virtual_buffers)) {
@@ -6378,9 +6407,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       std::unique_ptr<livehd::timing::fast::Physical_ranker> fast_ranker;
       auto virtual_master = place_options.virtual_repeater_model ? livehd::placement::smallest_buffer(place_options) : std::string{};
       // The global-route plan chooses each stage's strength and shields weak sources: the estimate does the same.
-      const auto virtual_strengths = place_options.virtual_repeater_model && place_options.plan_global_buffers && place_options.virtual_planned_strengths
-                                         ? livehd::placement::buffer_strengths(place_options)
-                                         : std::vector<std::string>{};
+      const auto virtual_strengths
+          = place_options.virtual_repeater_model && (place_options.plan_global_buffers || place_options.hold_buffers) && place_options.virtual_planned_strengths
+                ? livehd::placement::buffer_strengths(place_options)
+                : std::vector<std::string>{};
       const auto make_fast_ranker = [&]() {
         const auto read_text = [](std::string_view path) {
           auto text = livehd::liberty::read_liberty_file(std::string(path));
@@ -10457,6 +10487,20 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (build_pcrs_clock && physical_clock_ready) {
         livehd::placement::record_final_clock_leaf_geometry(placed, place_options.output_dir);
       }
+      // Buffers this flow holds virtual (never realized in it): the parasitics carry the model, so the timing report and
+      // every later reader of this placed graph (the pass.timing entry, a standalone STA) time those trees as the
+      // placement did -- an estimate of the realized design, not one driver carrying every load. A flow that realizes
+      // them on the global route times what it built; a restart's fresh ranker still holds the estimate's defaults,
+      // so the timer's state alone does not tell.
+      if (place_options.hold_buffers && fast_ranker && fast_ranker->has_virtual_model() && placed.parasitics
+          && !placed.parasitics->has_virtual_buffers()) {
+        auto stamped = std::make_shared<livehd::physical::Parasitics>(*placed.parasitics);
+        fast_ranker->record_virtual_model(*stamped);
+        placed.parasitics = std::move(stamped);
+        if (placed.graph && placed.graph->get_input_node().attr(livehd::attrs::placement_rc).has()) {
+          placed.graph->get_input_node().attr(livehd::attrs::placement_rc).set(livehd::physical::serialize_parasitics(*placed.parasitics));
+        }
+      }
       net.physical_rc = placed.parasitics;
       net.physical_timing_cuts = placed.parasitics->timing_cuts;
       {
@@ -10922,6 +10966,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                        h);
         for (const auto& [master, area] : w.master_area_um2) {
           h = livehd::hash_util::fnv1a64(std::format("{}:{}", master, area), h);
+        }
+        if (placed_rc && placed_rc->has_virtual_buffers()) {  // the report times these trees with the virtual model
+          h = livehd::hash_util::fnv1a64(std::format("virtual|{}|{}", placed_rc->virtual_default.master, placed_rc->virtual_default.fanout), h);
+          for (const auto& master : placed_rc->virtual_strengths) {
+            h = livehd::hash_util::fnv1a64(master, h);
+          }
+          for (const auto& [driver, tree] : placed_rc->virtual_roots) {
+            h = livehd::hash_util::fnv1a64(std::format("{}:{}:{}", driver, tree.master, tree.fanout), h);
+          }
         }
         for (const auto& [fanout, um] : w.fanout_um) {
           h = livehd::hash_util::fnv1a64(std::format("{}:{}", fanout, um), h);

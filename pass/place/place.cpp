@@ -495,6 +495,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   }
   h = hash_text("placement-mask-semantics-v2", h);
   const auto mutations = o.mutation_policy();
+  if (o.hold_buffers && !o.buffers_after_gr) {
+    h = hash_text("buffers:hold", h);
+  }
   if (o.buffers_after_gr) {
     h = hash_text(o.realizing_buffers ? "buffers:realize" : "buffers:prepare", h);
     if (o.legroute_options.history) {

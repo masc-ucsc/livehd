@@ -26,6 +26,10 @@ std::string setup_summary_json(const Engine&, const Bound_graph&);
 // list: what the engine does not time yet (latches, memories, clock gates, ...) is listed there, never dropped
 // silently.
 //
+// Placed parasitics that carry a virtual buffer model (physical::Parasitics::virtual_roots: the placement has not
+// realized those buffers) are timed with it, as the placement timed them, and the report says so in
+// designs[0].virtual_buffers ("estimate": true): the figures estimate the design after realization.
+//
 // Without an SDC every input port whose net reaches a Liberty clock pin (through identity cells) is an ideal clock,
 // inputs launch at 0, and every output port is an endpoint with `io_load_ff`; an SDC output without set_load gets
 // that load too. Throws std::runtime_error when the design or the library cannot be bound.

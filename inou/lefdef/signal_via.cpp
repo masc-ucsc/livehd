@@ -77,32 +77,53 @@ Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu,
         return fail("cut not enclosed by via metal");
       }
     }
+    const auto& rule = tech.cut_layers.at(cut->layer);
+    const std::array<int64_t, 2> cut_size{std::llround(cut->rect.xh - cut->rect.xl), std::llround(cut->rect.yh - cut->rect.yl)};
+    // One cut of a LEF58 class counts as the CUTS of its class.
+    std::shared_ptr<const Cut_rule_set> cut_rules;
+    int cut_class = Cut_rule_set::no_class, equivalent_cuts = 1;
+    try {
+      cut_rules = compiled_cut_rules(rule, dbu);
+      cut_class = cut_rules->class_of(cut_size);
+      if (cut_class >= 0) {
+        equivalent_cuts = cut_rules->classes[cut_class].cuts;
+      }
+    } catch (const std::invalid_argument&) {
+      // signal_cut_spacing reports the unsupported text below.
+    }
     // MINIMUMCUT: a wide landing needs more cuts than a signal via has.
     const auto width_um = [&](const Shape& s) { return std::min(s.rect.xh - s.rect.xl, s.rect.yh - s.rect.yl) / double(dbu); };
     const bool swapped = b < a;
-    if (minimum_cuts(tech, *std::min(a, b), *std::max(a, b), width_um(landings[swapped]), width_um(landings[!swapped])) > 1) {
+    if (minimum_cuts(tech, *std::min(a, b), *std::max(a, b), width_um(landings[swapped]), width_um(landings[!swapped])) > equivalent_cuts) {
       return fail("MINIMUMCUT needs a multi-cut via");
     }
-    const auto& rule = tech.cut_layers.at(cut->layer);
     const auto spacing = signal_cut_spacing(rule, dbu);
-    std::set<std::string> single_cut;
-    const auto classes = cut_classes(rule, dbu, &single_cut);
-    const std::array<int64_t, 2> cut_size{std::llround(cut->rect.xh - cut->rect.xl), std::llround(cut->rect.yh - cut->rect.yl)};
-    if (classes.empty()) {
+    if (!cut_rules) {
+      return fail("unsupported signal cut rule");
+    }
+    if (cut_rules->classes.empty()) {
       const auto width = rule.width * dbu;
       if (!std::isfinite(width) || width <= 0 || cut_size[0] != width || cut_size[1] != width) {
         return fail("unsupported signal cut width");
       }
-    } else {
-      if (std::none_of(single_cut.begin(), single_cut.end(), [&](const auto& name) { return classes.at(name) == cut_size; })) {
-        return fail("signal via does not match a single-cut class");
-      }
+    } else if (cut_class == Cut_rule_set::illegal_orientation) {
+      return fail("signal via cut orientation is illegal for its cut class");
+    } else if (cut_class < 0) {
+      return fail("signal via does not match a cut class");
     }
-    for (const auto& landing : landings) {
+    // LEF58_MAXSPACING depends on the other cuts of the layout, not on the via: the router counts the vias it leaves
+    // alone (Tech_cut::lonely).
+    const auto overhang = [&](const Shape& landing) {
+      return std::array<int64_t, 2>{std::llround(std::min(cut->rect.xl - landing.rect.xl, landing.rect.xh - cut->rect.xh)),
+                                    std::llround(std::min(cut->rect.yl - landing.rect.yl, landing.rect.yh - cut->rect.yh))};
+    };
+    for (size_t i = 0; i < 2; ++i) {
+      const auto& landing = landings[i];
       const auto layer = std::find(tech.routing_layers.begin(), tech.routing_layers.end(), landing.layer);
       const bool above = layer == std::max(a, b);
       const std::array<int64_t, 2> extent{std::llround(landing.rect.xh - landing.rect.xl), std::llround(landing.rect.yh - landing.rect.yl)};
-      const auto enclosures = cut_enclosures(rule, dbu, classes, cut_size, above, tech.layers.at(landing.layer), extent);
+      // The other landing proves the exemptions of a PARALLEL enclosure that depend on its overhang.
+      const auto enclosures = cut_enclosures(rule, dbu, cut_size, above, tech.layers.at(landing.layer), extent, {.other_overhang = overhang(landings[1 - i])});
       if (std::none_of(enclosures.begin(), enclosures.end(), [&](const auto& e) {
             return cut->rect.xl - landing.rect.xl >= e[0] && landing.rect.xh - cut->rect.xh >= e[0] && cut->rect.yl - landing.rect.yl >= e[1]
                    && landing.rect.yh - cut->rect.yh >= e[1];

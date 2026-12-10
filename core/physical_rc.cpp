@@ -87,6 +87,32 @@ static void write_parasitics(Buffer& buffer, const Parasitics& rc) {
     w.String(driver.c_str());
   }
   w.EndArray();
+  if (rc.has_virtual_buffers()) {
+    w.Key("virtual_buffers");
+    w.StartObject();
+    w.Key("roots");
+    w.StartArray();
+    for (const auto& [driver, root] : rc.virtual_roots) {
+      w.StartArray();
+      w.String(driver.c_str());
+      w.String(root.master.c_str());
+      w.Uint(root.fanout);
+      w.EndArray();
+    }
+    w.EndArray();
+    w.Key("default");
+    w.StartArray();
+    w.String(rc.virtual_default.master.c_str());
+    w.Uint(rc.virtual_default.fanout);
+    w.EndArray();
+    w.Key("strengths");
+    w.StartArray();
+    for (const auto& master : rc.virtual_strengths) {
+      w.String(master.c_str());
+    }
+    w.EndArray();
+    w.EndObject();
+  }
   w.Key("cells");
   w.StartArray();
   for (const auto& c : rc.cells) {
@@ -175,6 +201,20 @@ static Parasitics parse_parasitics(std::string_view text, bool full_precision) {
     for (const auto& driver : json["timing_cuts"].GetArray()) {
       require(driver.IsString() && driver.GetStringLength() > 0);
       result.timing_cuts.emplace(driver.GetString());
+    }
+  }
+  if (json.HasMember("virtual_buffers")) {
+    const auto& v = json["virtual_buffers"];
+    require(v.IsObject() && v.HasMember("roots") && v["roots"].IsArray() && v.HasMember("default") && v["default"].IsArray() && v["default"].Size() == 2
+            && v["default"][0].IsString() && v["default"][1].IsUint() && v.HasMember("strengths") && v["strengths"].IsArray());
+    for (const auto& root : v["roots"].GetArray()) {
+      require(root.IsArray() && root.Size() == 3 && root[0].IsString() && root[0].GetStringLength() > 0 && root[1].IsString() && root[2].IsUint());
+      result.virtual_roots[root[0].GetString()] = {root[1].GetString(), root[2].GetUint()};
+    }
+    result.virtual_default = {v["default"][0].GetString(), v["default"][1].GetUint()};
+    for (const auto& master : v["strengths"].GetArray()) {
+      require(master.IsString());
+      result.virtual_strengths.emplace_back(master.GetString());
     }
   }
   for (const auto& cell : json["cells"].GetArray()) {

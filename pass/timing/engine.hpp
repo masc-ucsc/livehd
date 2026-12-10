@@ -294,6 +294,10 @@ public:
   [[nodiscard]] size_t critical_relations() const { return critical_relations_; }
   [[nodiscard]] bool approximate_criticality() const { return approximate_criticality_; }
   [[nodiscard]] size_t critical_arc_states() const { return critical_arc_states_; }
+  // Nets the last timing modeled as a virtual buffer tree (Wire_model::Virtual_tree) instead of a direct drive.
+  [[nodiscard]] size_t virtual_tree_nets() const {
+    return static_cast<size_t>(std::ranges::count_if(virt_levels_, [](uint8_t levels) { return levels != 0; }));
+  }
   [[nodiscard]] size_t critical_scratch_bytes() const { return critical_scratch_bytes_; }
   // True for a pin on a clock network (clock source to flip-flop clock pins).
   [[nodiscard]] bool clock_network(uint32_t pin) const { return clock_pin_[pin] != 0; }
