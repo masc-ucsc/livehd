@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,6 +17,10 @@
 #include "core/metadata.hpp"
 
 namespace livehd::placement {
+struct Chunk_plan_infeasible : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
 using Chunk_box = std::array<double, 4>;  // xl, yl, xh, yh in DBU
 struct Chunk_object {
   std::string id, instance, module, local;

@@ -77,6 +77,19 @@ TEST(RoutingTracks, IoSlotsKeepLegacySpreadWithoutKnownTracks) {
   EXPECT_THROW(io_perimeter_slots(tech, fp, "known", 20), std::invalid_argument);
 }
 
+TEST(RoutingTracks, PerimeterPinShapesReachTrackEndpointsOnDenseGrids) {
+  physical::Floorplan fp;
+  fp.die = {0, 0, 6000040, 300};
+  fp.tracks.push_back({"X", "M2", 17, 2000001, 3});
+  fp.tracks.push_back({"Y", "M2", 25, 9, 25});
+  for (int x : {0, 6000040}) {
+    fp.terminals.push_back({.x = x, .y = 100, .status = physical::Status::PLACED, .shapes = {{"M2", {-9, -9, 9, 9}}}});
+  }
+  shape_io_perimeter_pins(fp);
+  EXPECT_EQ(fp.terminals[0].shapes.front().rect, (physical::Rect{0, -9, 26, 9}));
+  EXPECT_EQ(fp.terminals[1].shapes.front().rect, (physical::Rect{-32, -9, 0, 9}));
+}
+
 TEST(RoutingTracks, IsolatedPerimeterPinMeetsMinimumMetalAreaAndSize) {
   physical::Technology tech;
   tech.dbu = 2000;

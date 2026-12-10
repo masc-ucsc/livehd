@@ -170,6 +170,27 @@ TEST(PinAdjust, DetourAroundTheMacroBetweenPinAndLogic) {
   EXPECT_DOUBLE_EQ(pin_detour({}, die, 0, 50, 70, 45, 80, 55), 0);
 }
 
+TEST(PinAdjust, IndexedDetoursMatchTheFullMacroScan) {
+  const physical::Rect die{-10, -20, 310, 260};
+  Pin_blockers blockers;
+  for (int x = -15; x < 310; x += 27) {
+    for (int y = -25; y < 260; y += 23) {
+      blockers.boxes.push_back({double(x), double(y), double(x + 43), double(y + 31), (x % 2 == 0) ? .75 : 0., (y % 2 == 0) ? 0. : .5});
+    }
+  }
+  const Pin_detour_index indexed(blockers, die);
+  for (int x = die.xl; x <= die.xh; x += 5) {
+    for (double y : {double(die.yl), double(die.yh)}) {
+      EXPECT_DOUBLE_EQ(indexed(x, y, x - 7, 101, x + 13, 117), pin_detour(blockers, die, x, y, x - 7, 101, x + 13, 117));
+    }
+  }
+  for (int y = die.yl; y <= die.yh; y += 5) {
+    for (double x : {double(die.xl), double(die.xh)}) {
+      EXPECT_DOUBLE_EQ(indexed(x, y, 131, y - 7, 173, y + 13), pin_detour(blockers, die, x, y, 131, y - 7, 173, y + 13));
+    }
+  }
+}
+
 TEST(PinAdjust, PinLeavesTheEdgeStretchAMacroShadows) {
   // Nodes: one cell at (45, 50), a fixed hard macro 5..40 x 20..80, one IO pin seeded on the left edge.
   const auto place = [](std::optional<std::pair<double, double>> capacity) {

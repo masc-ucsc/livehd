@@ -1681,7 +1681,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.virtual_filler_max_count",
      "0",
      Synth_set_option::Kind::integer,
-     "optional particle count guard; zero derives count from density and particle size"},
+     "particle count guard; zero selects a limit from the movable cell count and density grid"},
     {"place.virtual_filler_cell_scale",
      "2",
      Synth_set_option::Kind::file,

@@ -1759,6 +1759,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.chunk_manifest = (fs::absolute(opts.workdir) / "synth/place/chunks.json").string();
   }
   out.explicit_chunk_gate = out.fp_chunks && (fp_mode != "auto" || chunk_budget_set);
+  out.fp_partition_optional = out.fp_chunks && !out.explicit_chunk_gate;
   out.fp_auto = !out.fp_chunks && fp_mode == "auto";
   out.fp_place = !out.fp_chunks && !out.fp_auto && truthy(fp_mode);
   out.fp_auto_options = {.share = number("place.fp.auto_share", "0.2"),

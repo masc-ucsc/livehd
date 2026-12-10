@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <array>
 #include <functional>
 #include <optional>
 #include <string>
@@ -34,6 +35,21 @@ Pin_blockers pin_blockers(const DreamPlace::native::Design& design, std::pair<do
 // that stands between them: zero when the straight approach is free or an L along the edge already passes the
 // macro's end. The worst single macro counts (scaled by its blocked share), not their sum.
 double pin_detour(const Pin_blockers& blockers, const physical::Rect& die, double px, double py, double xl, double yl, double xh, double yh);
+// Index the macros by their projection along each die edge for repeated scoring.
+class Pin_detour_index {
+public:
+  Pin_detour_index(Pin_blockers blockers, const physical::Rect& die);
+  [[nodiscard]] bool empty() const { return blockers.boxes.empty(); }
+  double operator()(double px, double py, double xl, double yl, double xh, double yh) const;
+
+private:
+  static constexpr size_t bin_count = 128;
+  using Bins = std::array<std::vector<size_t>, bin_count>;
+  static size_t bin(double coordinate, double lower, double upper);
+  Pin_blockers blockers;
+  physical::Rect die;
+  std::optional<std::pair<Bins, Bins>> projections;
+};
 // buses[i] comes from the graph port declaration, bits[i] from its bit lane.
 // Coordinates and spacing are DBU. Initial assignment respects bus order;
 // later adjustments preserve that circular order or reverse the whole bus.

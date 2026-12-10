@@ -265,6 +265,7 @@ struct Options {
   // reports it as qor.json "fp_auto". fp_place=true forces the floorplan stage;
   // a forced off needs fp_place = fp_auto = false.
   bool fp_auto = true;
+  bool fp_partition_optional = false;  // An automatically chosen floorplan may place without rectangular homes.
   Fp_rep_options fp_auto_options;
   bool fp_colors = false;  // eligible color leaves; never independently centroid-snapped
   std::string fp_color_source = "synthesis";

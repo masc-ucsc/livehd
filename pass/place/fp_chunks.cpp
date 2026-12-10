@@ -1483,7 +1483,7 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
     }
     reason << ')';
   }
-  throw std::runtime_error(reason.str());
+  throw Chunk_plan_infeasible(reason.str());
 }
 rapidjson::Document Chunk_model::record(const Chunk_plan& p, const std::string& design) const {
   rapidjson::Document d(rapidjson::kObjectType);

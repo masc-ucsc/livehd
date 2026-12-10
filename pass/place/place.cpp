@@ -937,6 +937,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     h = hash_text(std::format("virtual-fillers:{}:{}:{}:{}", o.virtual_filler_max_count, o.virtual_filler_fraction, o.virtual_filler_cell_scale,
                               o.virtual_filler_bin_fraction),
                   h);
+    if (o.virtual_filler_max_count == 0) {
+      h = hash_text("derived-filler-limit-v1", h);
+    }
   }
   if (o.route_bins) {
     h = hash_text(std::format("route-grid:{}", o.route_bins), h);
@@ -4334,15 +4337,16 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
     }
   }
   // Detour around the hard macros between a slot and the pin's logic (zero without macros or with the option off).
-  const auto blockers = options.io_macro_detour ? pin_blockers(v.design, lef_track_capacity(tech)) : Pin_blockers{};
+  auto blockers = options.io_macro_detour ? pin_blockers(v.design, lef_track_capacity(tech)) : Pin_blockers{};
   const size_t n = movable.size(), m = slots.size();
-  // Only slots in some macro's shadow along their edge can pay a detour; the rest skip the evaluation.
+  // Skip the detour evaluation at slots that cannot be in a macro's shadow.
   std::vector<bool> shadowed(m);
   for (size_t j = 0; j < m && !blockers.boxes.empty(); ++j) {
     const auto [x, y] = slots[j];
     const bool side = std::min(std::abs(x - v.fp.die.xl), std::abs(v.fp.die.xh - x)) <= std::min(std::abs(y - v.fp.die.yl), std::abs(v.fp.die.yh - y));
     shadowed[j] = std::ranges::any_of(blockers.boxes, [&](const auto& b) { return side ? b.yl < y && y < b.yh : b.xl < x && x < b.xh; });
   }
+  const Pin_detour_index detour(std::move(blockers), v.fp.die);
   std::vector<double> u(n + 1), w(m + 1);
   std::vector<size_t> p(m + 1), way(m + 1);
   for (size_t i = 1; i <= n; ++i) {
@@ -4358,7 +4362,7 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
         if (!used[j]) {
           auto [cx, cy] = centers[movable[i0 - 1]];
           double cur = std::abs(cx - slots[j - 1].first) + std::abs(cy - slots[j - 1].second) - u[i0] - w[j]
-                       + (shadowed[j - 1] ? pin_detour(blockers, v.fp.die, slots[j - 1].first, slots[j - 1].second, cx, cy, cx, cy) : 0);
+                       + (shadowed[j - 1] ? detour(slots[j - 1].first, slots[j - 1].second, cx, cy, cx, cy) : 0);
           if (cur < minv[j]) {
             minv[j] = cur;
             way[j] = j0;
@@ -5954,7 +5958,19 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
       }
     }
   }
-  auto plan = solve(input.get());
+  Chunk_plan plan;
+  try {
+    plan = solve(input.get());
+  } catch (const Chunk_plan_infeasible& error) {
+    if (!options.fp_partition_optional || options.explicit_chunk_gate || (input && !input->select(chunk_guidance_class, design).empty())) {
+      throw;
+    }
+    livehd::diag::warn("pass.place", "fp-auto-no-cut", "unsupported")
+        .msg("automatic floorplan partition for '{}' cannot fit its regions; continuing without rectangular homes", design)
+        .note(error.what())
+        .emit();
+    return false;
+  }
   // On replay, measurements can update the next fresh plan. Applying a GUI
   // edit to this plan must still address the homes the user is looking at.
   sizing = plan.predictor;
@@ -11621,7 +11637,13 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   // Internal density particles never consume legal sites or
   // escape to the physical graph/DEF. The supplied outline stays authoritative.
   control.add_fillers = options.virtual_fillers;
-  control.filler_max_count = options.virtual_filler_max_count;
+  // Use the same particle limit as the chunk workers. The solver scales the
+  // particles to retain the density charge when a large macro mostly enlarges
+  // the outline rather than increasing the number of actual cells.
+  // The native solver validates this grid later, so bound the product here.
+  const auto filler_bins = std::min(options.bins, 1024);
+  control.filler_max_count
+      = options.virtual_filler_max_count > 0 ? options.virtual_filler_max_count : std::max(v.design.num_movable, 4 * filler_bins * filler_bins);
   control.filler_area_fraction = options.virtual_filler_fraction;
   control.filler_cell_scale = options.virtual_filler_cell_scale;
   control.filler_bin_fraction = options.virtual_filler_bin_fraction;
@@ -19339,6 +19361,7 @@ static Result place_fp_auto(hhds::Graph& source, hhds::GraphLibrary& library, co
     const auto& tech = requested.technology().lef;
     const auto decision = detect_fp_repetition(fp_repetition_design(source, tech, requested.liberty), auto_options);
     resolved.fp_place = decision.enabled;
+    resolved.fp_partition_optional = decision.enabled;
     report = fp_rep_json(decision, auto_options);
     livehd::diag::stat("pass.place", "fp-auto", "progress")
         .msg("synth.place.fp=auto: floorplan {} (repeated flop+memory share {:.1f}%, as floorplan candidates {:.1f}%)", decision.enabled ? "on" : "off",

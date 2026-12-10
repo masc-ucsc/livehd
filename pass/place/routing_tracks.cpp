@@ -18,7 +18,7 @@ struct Io_tracks {
   bool known = false;
   std::vector<double> positions;
 };
-Io_tracks io_tracks(const physical::Floorplan& fp, std::string_view layer, std::string_view axis, double half) {
+Io_tracks io_tracks(const physical::Floorplan& fp, std::string_view layer, std::string_view axis, double half, bool endpoints_only = false) {
   Io_tracks result;
   const double lo = (axis == "X" ? fp.die.xl : fp.die.yl) + half;
   const double hi = (axis == "X" ? fp.die.xh : fp.die.yh) - half;
@@ -32,7 +32,15 @@ Io_tracks io_tracks(const physical::Floorplan& fp, std::string_view layer, std::
     }
     const double first = std::max(0.0, std::ceil((lo - track.start) / track.step));
     const double last = std::min(double(track.count - 1), std::floor((hi - track.start) / track.step));
-    if (last - first > 1000000 || result.positions.size() + std::max(0.0, last - first + 1) > 1000000) {
+    if (first > last) {
+      continue;
+    }
+    if (endpoints_only) {
+      result.positions.push_back(track.start + first * track.step);
+      result.positions.push_back(track.start + last * track.step);
+      continue;
+    }
+    if (result.positions.size() + (last - first + 1) > 1000000) {
       throw std::invalid_argument("IO routing track census exceeds one million positions");
     }
     for (double i = first; i <= last; ++i) {
@@ -114,7 +122,8 @@ void shape_io_perimeter_pins(physical::Floorplan& fp, const physical::Technology
       const auto key = std::make_pair(shape.layer, half);
       auto it = grids.find(key);
       if (it == grids.end()) {
-        it = grids.emplace(key, std::make_pair(io_tracks(fp, shape.layer, "X", half), io_tracks(fp, shape.layer, "Y", half))).first;
+        // Pin metal only needs to reach the closest perpendicular track to each edge.
+        it = grids.emplace(key, std::make_pair(io_tracks(fp, shape.layer, "X", half, true), io_tracks(fp, shape.layer, "Y", half, true))).first;
       }
       const auto& [xs, ys] = it->second;
       double length = 2 * half;
