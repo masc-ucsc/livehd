@@ -22,7 +22,7 @@ dp::Design pulled_macros() {
   d.node_size_y = {10, 10, 10, 10, 1, 1};
   d.node_macro = {1, 1, 1, 1, 0, 0};
   d.flat_net2pin_start = {0};
-  for (const auto [macro, pad] : std::vector<std::pair<int, int>>{{0, 4}, {1, 4}, {2, 5}, {3, 5}}) {
+  for (const auto& [macro, pad] : std::vector<std::pair<int, int>>{{0, 4}, {1, 4}, {2, 5}, {3, 5}}) {
     for (const int node : {macro, pad}) {
       d.flat_net2pin.push_back(int(d.pin2node.size()));
       d.pin2node.push_back(node);
