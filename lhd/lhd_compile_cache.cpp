@@ -3069,8 +3069,7 @@ static void materialize_sources(Result& res, Eprp_var& var, const std::vector<Co
 
 void compile_cache_materialize_sources(Result& res, Eprp_var& var, const std::vector<Compile_source>& sources) { materialize_sources(res, var, sources, {}); }
 
-bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::string& lib_path) {
-  (void)opts;
+bool compile_cache_restore_lg_artifact(Result& res, const std::string& lib_path, Eprp_var* design) {
   if (res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty() || res.compile_cache_clean_units.size() != res.compile_cache_unit_keys.size()
       || res.compile_cache_unit_keys.empty()) {
     return false;
@@ -3139,6 +3138,18 @@ bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::st
     }
   }
   res.compile_cache.hits += std::count_if(expected->rows.begin(), expected->rows.end(), [](const Graph_row& row) { return row.has_body && row.design; });
+  if (design != nullptr) {
+    auto& library = livehd::Hhds_graph_library::instance(lib_path);
+    for (const auto& row : expected->rows) {
+      if (row.has_body && row.design) {
+        if (auto io = library.find_io(row.name)) {
+          if (auto graph = io->get_graph()) {
+            design->add(std::move(graph));
+          }
+        }
+      }
+    }
+  }
   // Every source unit is clean here, so pass.formal runs over nothing in this
   // process: the stored set IS the cold set.
   replay_pipeline_diags(*expected);

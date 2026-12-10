@@ -53,8 +53,8 @@ public:
   void set_inverter(uint32_t id) { inverter_ = id; }
   [[nodiscard]] std::optional<uint32_t> inverter() const { return inverter_; }
   // The buffer a backend recommends for a fanout tree (fanout_trees.hpp): the smallest ordinary buffer that drives a full
-  // stage of loads at near the best delay. A library's buffer class also holds its delay and hold cells (ASAP7 HB1xp67,
-  // sky130 dlygate), which the smallest-area rule would pick. Unset: the smallest single-input non-inverting cell.
+  // stage of loads at near the best delay. An area-only choice can select a delay or hold cell.
+  // Without a delay estimate, use the smallest single-input non-inverting cell.
   void select_fanout_buffer(const std::function<float(uint32_t)>& stage_delay);
   [[nodiscard]] std::optional<uint32_t> fanout_buffer() const { return fanout_buffer_; }
   // The electrical view a fanout tree needs of a cell: its largest input pin and its delay as a line over its load.

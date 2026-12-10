@@ -289,7 +289,9 @@ std::string Abc_backend::with_pre(std::string f) const {
     rest = cut == std::string_view::npos ? std::string_view{} : rest.substr(cut + 1);
   }
   if (const auto p = f.find("&get -n; "); p != std::string::npos && !gia.empty()) {
-    f.insert(p + 9, gia);
+    // Preprocessing can leave choice representatives, for example after &dch.
+    // Start the built-in flow with a plain AIG so its sweep can compute fresh representatives.
+    f.insert(p + 9, gia + "&st; ");
   }
   if (const auto p = f.find("strash; "); p != std::string::npos && !aig.empty()) {
     f.insert(p + 8, aig);

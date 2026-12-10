@@ -749,11 +749,15 @@ struct Scan_ctx {
 };
 
 struct Scc_scan {
+  struct Cycle {
+    std::vector<hhds::Pin_class> members;
+    bool bit_refined;
+  };
   // ARC-level cycles: an instance's output depends on the inputs its
   // port_reach summary lists (a Moore output on none), the arcs every consumer
   // orders instances by. A valid/ready handshake is no such cycle; a real path
   // that leaves and re-enters a port is.
-  std::vector<std::vector<hhds::Pin_class>> cycles;
+  std::vector<Cycle> cycles;
   // On a cycle only with instances ATOMIC -- no cycle at arc level, but a
   // consumer would have to evaluate the instance in pieces (sim's
   // per-output-group callee partitions): state-free instances, inlined (no
@@ -802,7 +806,7 @@ Scc_scan scan(hhds::Graph* g, Scan_ctx& ctx) {
       }
     }
     if (!through_sub) {
-      out.cycles.push_back(members);
+      out.cycles.push_back({members, false});
       return;
     }
     // Port-level arcs first (cheap), then bit level only inside the cycles
@@ -814,7 +818,9 @@ Scc_scan scan(hhds::Graph* g, Scan_ctx& ctx) {
         in_cycle.insert(p.get_class_index());
       }
       comb.set_bits(true);
-      comb_sccs(port_cycle, &in_cycle, /*refined=*/true, comb, [&](const std::vector<hhds::Pin_class>& arc) { out.cycles.push_back(arc); });
+      comb_sccs(port_cycle, &in_cycle, /*refined=*/true, comb, [&](const std::vector<hhds::Pin_class>& arc) {
+        out.cycles.push_back({arc, true});
+      });
       comb.set_bits(false);
     });
   });
@@ -1246,28 +1252,81 @@ bool break_false_cycle(hhds::Graph* g, const std::vector<hhds::Pin_class>& membe
   return false;
 }
 
-void report_cycles(const std::string& name, const std::vector<std::vector<hhds::Pin_class>>& cycles) {
-  for (const auto& members : cycles) {
-    std::string hops;
-    bool loop_sub = false;
-    for (size_t i = 0; i < members.size(); ++i) {
-      const auto m = members[i].get_master_node();
-      loop_sub |= gu::type_op_of(m) == Ntype_op::Sub && m.is_loop_subnode();
-      if (i < 16) {
-        hops += (i == 0 ? "" : " -> ") + pin_name(members[i]);
+// All pins of an SCC have a dependency inside it. Follow those edges to a
+// repeated pin, then reverse the walk to show the signal flow.
+std::vector<hhds::Pin_class> cycle_witness(const std::vector<hhds::Pin_class>& members, bool refined, Comb_deps& comb) {
+  absl::flat_hash_set<hhds::Class_index> inside;
+  for (const auto& pin : members) {
+    inside.insert(pin.get_class_index());
+  }
+  absl::flat_hash_map<hhds::Class_index, size_t> seen;
+  std::vector<hhds::Pin_class> walk;
+  auto pin = members.front();
+  comb.set_bits(refined);
+  for (;;) {
+    const auto [it, fresh] = seen.emplace(pin.get_class_index(), walk.size());
+    if (!fresh) {
+      walk.erase(walk.begin(), walk.begin() + it->second);
+      walk.push_back(pin);
+      std::ranges::reverse(walk);
+      return walk;
+    }
+    walk.push_back(pin);
+    hhds::Pin_class next;
+    comb.deps(pin, refined, [&](const hhds::Pin_class& dep) {
+      if (next.is_invalid() && !dep.is_invalid() && !dep.is_const() && inside.contains(dep.get_class_index())) {
+        next = dep;
+      }
+    });
+    if (next.is_invalid()) {
+      return {};  // No valid witness for this refinement.
+    }
+    pin = next;
+  }
+}
+
+void report_cycles(const std::string& name, const Scc_scan& found, Scan_ctx& ctx) {
+  Comb_deps comb(ctx.reach);
+  for (const auto& [members, bit_refined] : found.cycles) {
+    const auto path = cycle_witness(members, bit_refined, comb);
+    std::string hops, loop;
+    diag::Span source;
+    for (size_t j = 0; j < path.size(); ++j) {
+      const auto& pin = path[j];
+      const auto node = pin.get_master_node();
+      const auto label = gu::has_name(node) || !gu::pin_name_of(pin).empty() ? gu::wire_name(pin) : gu::debug_name(node);
+      const auto hop = (j == 0 ? "" : " -> ") + label;
+      loop += hop;
+      if (j < 16) {
+        hops += hop;
+      }
+      if (!source.start_line || source.file.empty()) {
+        source = gu::source_span_of(pin.get_master_node());
       }
     }
-    if (loop_sub) {
-      diag::err(kAcyclicPass, "comb-loop-through-loop", "time")
-          .msg("combinational loop through a rolled loop instance in '{}': {}{}", name, hops, members.size() > 16 ? " ..." : "")
-          .hint("a value computed in one iteration feeds the same loop's inputs combinationally; break it with a register")
-          .emit();
-    } else {
-      diag::err(kAcyclicPass, "comb-loop", "time")
-          .msg("combinational loop in '{}': {}{}", name, hops, members.size() > 16 ? " ..." : "")
-          .hint("a value depends on itself with no register, latch or registered memory read on the path; insert a register")
-          .emit();
+    if (source.file.empty() || !source.start_line) {
+      for (const auto& pin : members) {
+        source = gu::source_span_of(pin.get_master_node());
+        if (!source.file.empty() && source.start_line) {
+          break;
+        }
+      }
     }
+    const bool loop_sub = std::ranges::any_of(members, [](const auto& pin) {
+      const auto node = pin.get_master_node();
+      return gu::type_op_of(node) == Ntype_op::Sub && node.is_loop_subnode();
+    });
+    auto message = diag::err(kAcyclicPass, loop_sub ? "comb-loop-through-loop" : "comb-loop", "time");
+    message.at(std::move(source))
+        .msg("combinational loop{} in '{}'{}{}", loop_sub ? " through a rolled loop instance" : "", name,
+             path.empty() ? "" : ": ", hops + (path.size() > 16 ? " ..." : ""))
+        .hint(loop_sub ? "a value computed in one iteration feeds the same loop's inputs combinationally; break it with a register"
+                       : "a value depends on itself with no register, latch or registered memory read on the path; insert a register")
+        .attr("module", name);
+    if (!path.empty()) {
+      message.attr("loop", loop);
+    }
+    message.emit();
   }
 }
 
@@ -1378,8 +1437,8 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
           }
         }
       }
-      for (const auto& members : found.cycles) {
-        for (const auto& p : members) {
+      for (const auto& cycle : found.cycles) {
+        for (const auto& p : cycle.members) {
           const auto m = p.get_master_node();
           if (gu::is_type_sub(m) && m.get_subnode_graph() && !m.is_loop_subnode()) {
             through_module.insert(instance_label(m));
@@ -1477,11 +1536,11 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
     const int false_before = result.false_cycles;
     for (int round = 0; round < 4096 && !found.cycles.empty(); ++round) {
       bool broke = false;
-      for (const auto& members : found.cycles) {
-        if (break_false_cycle(g, members)) {
+      for (const auto& cycle : found.cycles) {
+        if (break_false_cycle(g, cycle.members)) {
           ++result.false_cycles;
           broke = true;
-        } else if (fold_decided_window(g, members)) {
+        } else if (fold_decided_window(g, cycle.members)) {
           broke = true;
         }
       }
@@ -1507,7 +1566,7 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
       unresolved.insert(g);
       candidates.push_back(gp);
     } else {
-      report_cycles(name, found.cycles);
+      report_cycles(name, found, ctx);
     }
   }
   if (defer_inlined_loops && !candidates.empty()) {
@@ -1539,7 +1598,7 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
         if (result.instances_inlined != 0 || result.slices_rewired != 0) {
           result.needs_loop_check = true;
         } else {
-          report_cycles(std::string{graph->get_name()}, scan(graph.get(), ctx).cycles);
+          report_cycles(std::string{graph->get_name()}, scan(graph.get(), ctx), ctx);
         }
       } else {
         pending.push_back(graph);
@@ -1582,7 +1641,7 @@ int check_comb_cycles(const std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
   for (const auto& graph : callee_first(graphs)) {
     const auto found = scan(graph.get(), ctx);
     cycles += static_cast<int>(found.cycles.size());
-    report_cycles(std::string{graph->get_name()}, found.cycles);
+    report_cycles(std::string{graph->get_name()}, found, ctx);
   }
   return cycles;
 }
@@ -1591,14 +1650,14 @@ int count_comb_cycles(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, s
   Scan_ctx ctx;
   int cycles = 0;
   for (const auto& gp : callee_first(graphs)) {
-    for (const auto& members : scan(gp.get(), ctx).cycles) {
+    for (const auto& cycle : scan(gp.get(), ctx).cycles) {
       ++cycles;
       if (where != nullptr) {
         std::string hops;
-        for (size_t i = 0; i < members.size() && i < 16; ++i) {
-          hops += (i == 0 ? "" : " -> ") + pin_name(members[i]);
+        for (size_t i = 0; i < cycle.members.size() && i < 16; ++i) {
+          hops += (i == 0 ? "" : " -> ") + pin_name(cycle.members[i]);
         }
-        where->push_back(std::string{gp->get_name()} + ": " + hops + (members.size() > 16 ? " ..." : ""));
+        where->push_back(std::string{gp->get_name()} + ": " + hops + (cycle.members.size() > 16 ? " ..." : ""));
       }
     }
   }

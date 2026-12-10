@@ -2011,6 +2011,29 @@ std::set<std::string> sequential_cell_names(const std::string& lib_files) {
   return std::move(scan.names);
 }
 
+std::set<std::string> single_bit_flop_names(const std::string& lib_files) {
+  struct Flop_names : Liberty_visitor {
+    std::set<std::string> names;
+    void cell(const Liberty_cursor&, std::string_view args, const std::string& body) override {
+      std::string ignored;
+      if (find_group(body, "ff", 0, ignored) == body.npos || body.find("clock_gating_integrated_cell") != body.npos) {
+        return;
+      }
+      int bits = 0;
+      bool other_state = false;
+      each_own_group(body, [&](auto kind, auto, auto, auto) {
+        bits += kind == "ff";
+        other_state |= kind == "ff_bank" || kind == "latch_bank" || kind == "latch";
+      });
+      if (bits == 1 && !other_state) {
+        names.insert(unquote_trim(args));
+      }
+    }
+  } scan;
+  scan_liberty_files(lib_files, scan);
+  return std::move(scan.names);
+}
+
 std::vector<Dff_cell> scan_dff_cells(const std::string& lib_files) { return scan_cells(lib_files).dffs; }
 
 std::vector<Dff_cell> scan_async_dff_cells(const std::string& lib_files) { return scan_cells(lib_files).async; }

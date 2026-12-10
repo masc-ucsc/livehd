@@ -1,6 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// Rule checks of the track router on small Sky130HD frames. The router is
-// internal to route.cpp; this test is compiled with it.
+// Rule checks of the track router. The test compiles its internal implementation.
 #include "pass/route/route.cpp"
 
 #include <cstdlib>
@@ -28,7 +27,6 @@ std::vector<std::string> lefs() {
   }
   return {"inou/lefdef/tests/data/sky130hd.tlef", out.string()};
 }
-// The Sky130HD tracks of the ORFS platform on a 30 x 11 um die, rows of the unithd site.
 std::string frame(const std::string& components, const std::string& nets) {
   std::ostringstream d;
   d << "VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN t ;\nUNITS DISTANCE MICRONS 1000 ;\n"
@@ -85,6 +83,115 @@ Router mux_router() {
   Router r;
   r.setup(lefs(), write("mux.def", frame(kMux, kNets)));
   return r;
+}
+
+TEST(CongestionGcell, RectangularTilesCountTrackLengthsAndRowRoomAtTheDieEdge) {
+  Router r;
+  r.fp.die = {100, 200, 250, 300};
+  r.tile_x0 = 100;
+  r.tile_y0 = 200;
+  r.tile_w = 80;
+  r.tile_h = 40;
+  r.tnx = 2;
+  r.tny = 3;
+  r.cap_h.resize(6);
+  r.cap_v.resize(6);
+  r.L.resize(2);
+  auto& horizontal = r.L[0];
+  horizontal.horiz = true;
+  horizontal.tc = {220, 230, 240, 280};
+  horizontal.tr.resize(4);
+  horizontal.tr[0].s = {
+      {100, 140, -1},
+      {155, 215,  0}
+  };
+  auto& vertical = r.L[1];
+  vertical.tc = {110, 135, 180};
+  vertical.tr.resize(3);
+  vertical.tr[0].s = {
+      {220, 260, 0}
+  };
+  vertical.tr[1].s = {
+      {280, 300, -1}
+  };
+  r.tiles_capacity();
+  EXPECT_EQ(r.tile_of(180, 240), 3);
+  EXPECT_EQ(r.tile_of(250, 300), 5);
+  EXPECT_DOUBLE_EQ(r.cap_h[0], 1.5);
+  EXPECT_DOUBLE_EQ(r.tile_metal(0, 0, true, true), 25.0 / 80);
+  EXPECT_DOUBLE_EQ(r.tile_metal(1, 0, true, true), 35.0 / 70);
+  EXPECT_DOUBLE_EQ(r.tile_metal(0, 0, false, true), 0.5);
+  EXPECT_DOUBLE_EQ(r.tile_metal(0, 2, false, false), 1.0);
+  r.row_ys = {210};
+  r.row_span[210] = {115, 245};
+  r.room_init();
+  EXPECT_EQ(r.room_cap[0], 65);
+  EXPECT_EQ(r.room_cap[1], 65);
+}
+
+TEST(CongestionGcell, ClipsTheLastTileBeforeNarrowingItsCoordinates) {
+  Router r;
+  r.fp.die = {INT32_MAX - 100, 0, INT32_MAX, 100};
+  r.tile_x0 = INT32_MAX - 100;
+  r.tile_w = 80;
+  r.tnx = 2;
+  EXPECT_EQ(r.tile_interval(1, true), (std::pair{INT32_MAX - 20, INT32_MAX}));
+  EXPECT_EQ(r.tile_x(INT32_MIN), 0);
+  EXPECT_EQ(r.tile_x(INT32_MAX), 1);
+}
+
+TEST(ChunkBoundary, MeasuresCopperCutAndSpacingAcrossTheRegionUnion) {
+  ph::Technology tech;
+  tech.routing_layers = {"lower", "upper"};
+  for (const std::string& metal : tech.routing_layers) {
+    auto& layer = tech.layers[metal];
+    layer.direction = metal == "lower" ? "HORIZONTAL" : "VERTICAL";
+    layer.width = metal == "lower" ? .020 : .060;
+    layer.rules.loaded = true;
+    layer.rules.spacing.push_back({.distance = metal == "lower" ? .010 : .020});
+  }
+  tech.cut_layers["cut"].spacing = {.035};
+  ph::Floorplan fp;
+  fp.dbu = 1000;
+  fp.vias = {
+      {"offset", {{"lower", {-3, -3, 3, 3}}, {"cut", {-2, -2, 2, 2}}, {"upper", {-24, -5, 5, 5}}}, {}},
+      { "small",  {{"lower", {-3, -3, 3, 3}}, {"cut", {-2, -2, 2, 2}}, {"upper", {-5, -5, 5, 5}}}, {}}
+  };
+  const auto wire = [](const std::string& layer) {
+    return ph::Net{.name = "n", .connections = {}, .wires = {{"ROUTED", {{layer, {}, {}, {ph::Route_point{30, 30, 0}, ph::Route_point{70, 30, 0}}}}}}};
+  };
+  const auto via
+      = [](const std::string& name, int x) { return ph::Net{.name = "v", .connections = {}, .wires = {{"ROUTED", {ph::via_path("lower", x, 50, name)}}}}; };
+  const ph::Rect region{0, 0, 120, 110};
+  const Chunk_boundary box(tech, fp, {region});
+  EXPECT_TRUE(box.contains(wire("lower")));
+  EXPECT_FALSE(box.contains(wire("upper")));
+  EXPECT_TRUE(box.contains(via("offset", 44)));
+  EXPECT_FALSE(box.contains(via("offset", 43)));  // far edge of the upper pad and its layer spacing
+  EXPECT_TRUE(box.contains(via("small", 37)));
+  EXPECT_FALSE(box.contains(via("small", 36)));  // cut-to-cut spacing now sets the margin
+  const Chunk_boundary joined(tech, fp,
+                              {
+                                  { 0,  0,  50, 110},
+                                  {50, 10, 120, 110}
+  });
+  const Chunk_boundary notch(tech, fp,
+                             {
+                                 { 0,  0,  50, 110},
+                                 {50, 11, 120, 110}
+  });
+  EXPECT_TRUE(joined.contains(wire("lower")));
+  EXPECT_FALSE(notch.contains(wire("lower")));  // copper fits, but its lower spacing enters the notch
+  fp.snapshot_ndr.net_rules.emplace("n", "special");
+  fp.nondefault_rules["special"]["lower"] = 20;
+  fp.snapshot_ndr.spacing["special"].layers["lower"] = 21;
+  EXPECT_FALSE(box.contains(wire("lower")));
+  fp.snapshot_ndr.spacing["special"].layers["lower"] = 10;
+  fp.nondefault_rules["special"]["lower"] = 42;
+  EXPECT_FALSE(box.contains(wire("lower")));  // with the standard gap, the widened copper still crosses it
+  tech.cut_layers["cut"].unsupported.insert("unmodeled");
+  const Chunk_boundary partial(tech, fp, {region});
+  EXPECT_FALSE(partial.contains(via("small", 60)));
 }
 
 TEST(RouteCost, GlobalEdgeCostsUseThePhysicalTileOnEachLayer) {
@@ -1060,6 +1167,10 @@ TEST(RouteRules, UpperRowPinUsesItsTrackOrALegalViaToTheTrackBelow) {
     ASSERT_GE(ni, 0);
     const auto pin = std::ranges::find(r.nets[ni].pins, "u0/Z", &Pin::name);
     ASSERT_NE(pin, r.nets[ni].pins.end());
+    const std::set<std::string> expected_layers = blocked ? std::set<std::string>{}
+                                                : direct  ? std::set<std::string>{"metal4"}
+                                                          : std::set<std::string>{"metal3", "metal4"};
+    EXPECT_EQ(r.access_layers(*pin), expected_layers);
     if (blocked) {
       EXPECT_TRUE(pin->cands.empty());
       return;

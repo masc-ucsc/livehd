@@ -14,7 +14,9 @@
 #include <map>
 #include <mutex>
 
+#include "abc_flow.hpp"
 #include "abc_salt.hpp"
+#include "diag.hpp"
 #include "fnv1a.hpp"
 #include "liberty_abc_view.hpp"
 
@@ -213,10 +215,16 @@ bool load_scl(void* frame_ptr, const std::string& image, const std::string& libr
     return true;
   }
   Abc_SclLoad(lib, reinterpret_cast<SC_Lib**>(&frame->pLibScl));
-  // Unit delays (gain 0): one gate per function, every pin 1. Timed: every cell, each pin at the delay its tables
-  // give for the library's average slew and a load of `kTimedGain` percent of the pin's own capacitance.
+  // ABC's gain-based GENLIB derivation can assert on scalar arcs with no positive delay estimate.
+  const bool use_timed = timed_cells && lib_has_nldm_timing(lib);
+  if (timed_cells && !use_timed) {
+    diag::outcome("pass.abc", "timed-cells-fallback", "progress")
+        .msg("using unit-delay mapping for '{}', which has no 2-D slew/load NLDM tables", library)
+        .emit();
+  }
+  // Timed mapping uses the library's average slew and a load of kTimedGain percent of the pin capacitance.
   constexpr float kTimedGain = 100;
-  Abc_SclInstallGenlib(frame->pLibScl, 0, timed_cells ? kTimedGain : 0, timed_cells ? 1 : 0, 0);
+  Abc_SclInstallGenlib(frame->pLibScl, 0, use_timed ? kTimedGain : 0, use_timed ? 1 : 0, 0);
   Mio_LibraryTransferCellIds();
   return true;
 }

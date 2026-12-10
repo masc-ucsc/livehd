@@ -385,6 +385,22 @@ TEST(RouteTech, ProfileSignalLayersBoundTheDefaultStack) {
   EXPECT_EQ(derive_tech_stack(asap7_like(), 1000, all, true, "M2:M8").signal_end, int(profiled.layers.size()));
 }
 
+TEST(RouteTech, ViaPadFitUsesTheMergedPreferredDefTracks) {
+  const auto tech = asap7_like();
+  const auto all = [](const std::string&, bool) { return true; };
+  std::vector<livehd::physical::Track> tracks = {
+      {"Y", "M2", 18,  3, 96},
+      {"Y", "M2", 66,  3, 96},
+      {"Y", "M2", 18,  3, 96},
+      {"X", "M2",  0, 20,  5}
+  };
+  const auto stack = derive_tech_stack(tech, 1000, all, false, {}, tracks);
+  EXPECT_EQ(stack.layers.front().pitch, 48);
+  EXPECT_EQ(stack.layers.front().tracks, (std::vector<int>{18, 66, 114, 162, 210, 258}));
+  tracks.push_back({"Y", "M2", 19, 1, 96});
+  EXPECT_THROW(derive_tech_stack(tech, 1000, all, false, {}, tracks), std::runtime_error);
+}
+
 TEST(RouteTech, DeepStackKeepsEightConnectedLayers) {
   auto tech = asap7_like();
   for (unsigned i = 8; i <= 10; ++i) {

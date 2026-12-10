@@ -627,6 +627,9 @@ struct Floorplan {
   Snapshot_ndr                    snapshot_ndr{};
 };
 Technology                       read_lef(const std::vector<std::string>& paths);
+enum class Frame_step { site_width, track_pitch };
+// Prefer the DEF grid. Read the LEFs only when the requested step is absent.
+int64_t frame_step_dbu(const std::string& def, const std::vector<std::string>& lefs, Frame_step step);
 Floorplan                        read_def(const std::string& path);
 Floorplan                        read_def_snapshot(const std::string& path, const Technology* = nullptr);
 void                             write_def(const Floorplan& floorplan, const std::string& path);

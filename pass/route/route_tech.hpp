@@ -31,8 +31,9 @@ struct Tech_layer {
   std::string name;
   bool horiz = false;
   int w = 0, spacing = 0, e2e = 0, cs = 0, minlen = 0, ext = 0, wide = 0, bump = 0;
-  int pitch = 0;         // LEF pitch across the wires; the router replaces it with the DEF track pitch
-  int64_t min_area = 0;  // minimum area in squared database units, 0 when the LEF states none
+  int pitch = 0;            // minimum gap between preferred DEF tracks, or the preferred LEF pitch
+  std::vector<int> tracks;  // sorted, distinct preferred track coordinates when a DEF is supplied
+  int64_t min_area = 0;     // minimum area in squared database units, 0 when the LEF states none
   // LEF58_RECTONLY: every connected polygon of the layer has to be a rectangle, so no metal may run across
   // the tracks between two wires on neighbouring tracks.
   bool rect_only = false;
@@ -106,5 +107,5 @@ public:
 // Follow single-cut vias from the lowest standard-cell signal-pin metal through preferred-direction tracks.
 // With no pin geometry use the lowest LEF routing layer. limits optionally bounds signal wires to LOW:HIGH.
 Tech_stack derive_tech_stack(const physical::Technology& tech, int64_t dbu, const std::function<bool(const std::string&, bool)>& has_tracks,
-                             bool keep_unfit_top = false, std::string_view limits = {});
+                             bool keep_unfit_top = false, std::string_view limits = {}, std::span<const physical::Track> tracks = {});
 }  // namespace livehd::routing

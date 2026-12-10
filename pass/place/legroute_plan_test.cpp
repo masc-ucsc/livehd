@@ -97,9 +97,6 @@ TEST(LegroutePlan, TheLargestStarvedTreesAreFundedBeforeTheSmallOnes) {
   EXPECT_EQ(served, (std::vector<size_t>{5, 6}));
 }
 
-// A short net off the critical paths needs no stage for its timing, and got none whatever its load: a Sky130 nor4_1
-// stayed on 16 sinks at three times its max_capacitance (NVDLA P, 3.6 ns in that stage). Past the liberty limit of
-// its source such a net is a candidate like a critical one.
 TEST(LegroutePlan, AShortQuietNetPastItsSourceMaxCapacitanceGetsAStage) {
   const auto stages = [](double limit_ff) {
     Fixture f;

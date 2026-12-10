@@ -134,6 +134,8 @@ genrule(
         "export_file.hpp",
         "lhd.hpp",
         "lhd_kernel_synth.cpp",
+        "lhd_synth_lint.cpp",
+        "lhd_synth_lint.hpp",
         "route_checkpoint.cpp",
         "route_checkpoint.hpp",
         "lhd_options.cpp",  # automatic core-search density policy
@@ -230,6 +232,8 @@ cc_library(
         "route_checkpoint.hpp",
         "lhd_kernel_route.cpp",
         "lhd_route_options.hpp",
+        "lhd_synth_lint.cpp",
+        "lhd_synth_lint.hpp",
         "lhd_synth_provenance.cpp",
         "lhd_kernel_passes.cpp",
         "lhd_kernel_sim.cpp",

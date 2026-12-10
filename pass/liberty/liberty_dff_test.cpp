@@ -1423,6 +1423,7 @@ TEST(LibertyBundle, InventoriesReadBundleMembersAndIgnoreTestCellPins) {
   }));
   // The two-bit bank is a state cell, never the single-bit register pick; the plain flop's test_cell adds no output.
   EXPECT_TRUE(livehd::liberty::sequential_cell_names(file).contains("DFF2"));
+  EXPECT_EQ(livehd::liberty::single_bit_flop_names(file), (std::set<std::string>{"FLOP"}));
   const auto flops = livehd::liberty::scan_dff_cells(file);
   ASSERT_EQ(flops.size(), 1U);
   EXPECT_EQ(flops[0].name, "FLOP");

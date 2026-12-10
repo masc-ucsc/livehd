@@ -578,6 +578,7 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   if (!o.macro_start_swap.first.empty()) {
     h = hash_text(std::format("macro-start-swap:{}:{}", o.macro_start_swap.first, o.macro_start_swap.second), h);
   }
+  h = hash_text("macro-chunk-fence:v1", h);  // movable macros stay in their chunks (GUI moves re-home them)
   if (o.macro_dead_space && o.macro_dead_space->collapse) {
     const auto& d = *o.macro_dead_space;
     h = hash_text(std::format("macro-dead-space:{}:{}:{}:{}:{}:{}:{}", d.narrow_um, d.pocket_fraction, d.island_cells, d.hpwl_total, d.hpwl_move, d.max_moves,
@@ -1609,6 +1610,8 @@ struct View {
   std::map<Endpoint, Bus_bit> bus_names;
   std::string chunk_results;
   std::shared_ptr<const std::string> chunk_plan;  // shared with subsequent GUI scenes and the final metadata bundle
+  // Movable macros the user moved out of their chunk in the GUI: the origin box the chunk fence gives them from then on
+  std::map<size_t, dp::PositionBox> gui_rehomed;
   ph::Floorplan fp;
   // Solver rows span a rectangle; exports retain the imported row segments.
   std::shared_ptr<const Input_row_frame> original_row_frame;
@@ -7471,6 +7474,98 @@ std::optional<std::pair<int64_t, int64_t>> nearest_legal_macro_pose(const View& 
   }
 }
 
+// The bounding box (DBU) of the accepted home regions of a chunk member; none when it has no home.
+static std::optional<std::array<double, 4>> chunk_bounds(const Clock_chunk_homes& homes, bool macro, std::string_view key) {
+  const auto home = homes.member(macro, key);
+  if (home.empty()) {
+    return std::nullopt;
+  }
+  const auto it = homes.regions.find(std::string(home));
+  if (it == homes.regions.end() || it->second.empty()) {
+    return std::nullopt;
+  }
+  std::array<double, 4> b{std::numeric_limits<double>::max(), std::numeric_limits<double>::max(), std::numeric_limits<double>::lowest(),
+                          std::numeric_limits<double>::lowest()};
+  for (const auto& r : it->second) {
+    b = {std::min(b[0], r[0]), std::min(b[1], r[1]), std::max(b[2], r[2]), std::max(b[3], r[3])};
+  }
+  return b;
+}
+
+// The GP origin box (lower-left corners) of node i whose body must stay inside `area` (DBU), within the core.
+static std::optional<dp::PositionBox> origin_box(const dp::Design& d, size_t i, const std::array<double, 4>& area) {
+  const auto& l = d.layout;
+  const dp::PositionBox b{std::max(double(l.xl), area[0]), std::max(double(l.yl), area[1]),
+                          std::min(double(l.xh), area[2]) - d.node_size_x[i], std::min(double(l.yh), area[3]) - d.node_size_y[i]};
+  if (b.xh < b.xl || b.yh < b.yl) {
+    return std::nullopt;
+  }
+  return b;
+}
+
+// The chunk fence of movable macro i when the accepted plan has two or more chunks: its GUI re-home if the user moved
+// it out of its chunk, otherwise its chunk. None when it is unfenced.
+static std::optional<dp::PositionBox> chunk_fence_box(const View& v, const Clock_chunk_homes& homes, size_t i) {
+  if (homes.regions.size() < 2 || i >= v.cells.size()) {
+    return std::nullopt;
+  }
+  if (const auto it = v.gui_rehomed.find(i); it != v.gui_rehomed.end()) {
+    return it->second;
+  }
+  const auto area = chunk_bounds(homes, true, v.cells[i].name.view());
+  return area ? origin_box(v.design, i, *area) : std::nullopt;
+}
+
+// A GUI drop outside the current fence uses a chunk that admits the drop, or the core as a fallback.
+// Apply the new origin box before the solver processes the move or hold.
+static std::vector<dp::NodeBoxUpdate> gui_macro_rehome(const gui::Edits& edits, View& v) {
+  std::vector<dp::NodeBoxUpdate> boxes;
+  if (!v.chunk_plan || (edits.moves.empty() && edits.pins.empty())) {
+    return boxes;
+  }
+  const Clock_chunk_homes homes(v.chunk_plan);
+  auto& d = v.design;
+  for (const auto* list : {&edits.moves, &edits.pins}) {
+    for (const auto& m : *list) {
+      const auto i = size_t(std::max(0, m.node));
+      if (m.node < 0 || m.node >= d.num_movable || i >= d.node_macro.size() || !d.node_macro[i]) {
+        continue;
+      }
+      const auto admits_drop = [&](const dp::PositionBox& box) {
+        return m.x >= box.xl && m.x <= box.xh && m.y >= box.yl && m.y <= box.yh;
+      };
+      const auto fence = chunk_fence_box(v, homes, i);
+      if (!fence || admits_drop(*fence)) {
+        continue;
+      }
+      const auto& l = d.layout;
+      auto box = origin_box(d, i, {double(l.xl), double(l.yl), double(l.xh), double(l.yh)});
+      if (!box) {
+        continue;
+      }
+      const double cx = m.x + d.node_size_x[i] / 2, cy = m.y + d.node_size_y[i] / 2;
+      for (const auto& [home, regions] : homes.regions) {
+        if (std::ranges::any_of(regions, [&](const auto& r) { return cx >= r[0] && cx <= r[2] && cy >= r[1] && cy <= r[3]; })) {
+          auto area = regions.front();
+          for (const auto& r : regions) {
+            area = {std::min(area[0], r[0]), std::min(area[1], r[1]), std::max(area[2], r[2]), std::max(area[3], r[3])};
+          }
+          if (const auto candidate = origin_box(d, i, area); candidate && admits_drop(*candidate)) {
+            box = candidate;
+            break;
+          }
+        }
+      }
+      v.gui_rehomed[i] = *box;
+      if (i < d.node_boxes.size()) {
+        d.node_boxes[i] = *box;
+      }
+      boxes.push_back({m.node, *box});
+    }
+  }
+  return boxes;
+}
+
 // Called after FP has published its plan. Only movable hard macros participate. Existing fixed bodies,
 // exclusions, IO contracts and the accepted chunk plan remain inputs to the macro stage. Returns false (nothing
 // changed, the stage places its macros freely) when there is nothing to seed: no movable hard macro, or an optional
@@ -7479,7 +7574,10 @@ bool install_macro_seed(View& v, const ph::Technology& tech, const Options& opti
   auto& d = v.design;
   std::vector<size_t> macros;
   std::vector<std::string> colors, names;
+  std::vector<std::array<double, 4>> boxes;  // Per-movable-node chunk bounds, with an empty box for an unassigned node.
   std::vector<Macro_keepout> held;
+  const Clock_chunk_homes seed_homes(v.chunk_plan);
+  const bool per_chunk = seed_homes.regions.size() >= 2;
   for (size_t i = 0; i < v.cells.size(); ++i) {
     const auto& c = v.cells[i];
     if (planned_hard_macro(c, tech)) {
@@ -7490,6 +7588,11 @@ bool install_macro_seed(View& v, const ph::Technology& tech, const Options& opti
     } else if (!options.macro_replay_poses) {
       colors.emplace_back(gu::Color_group::has(c.node) ? gu::Color_group::text(c.node) : std::string_view{});
       names.emplace_back(d.node_macro[i] ? c.name.str() : original_hierarchy_path(c.name));
+      if (per_chunk) {
+        const bool macro = d.node_macro[i];
+        const auto key = macro ? c.name.view() : gu::Color_group::has(c.node) ? std::string_view(gu::Color_group::text(c.node)) : c.block.view();
+        boxes.push_back(chunk_bounds(seed_homes, macro, key).value_or(std::array<double, 4>{}));
+      }
     }
   }
   if (macros.empty() && !options.macro_replay_poses) {
@@ -7560,7 +7663,7 @@ bool install_macro_seed(View& v, const ph::Technology& tech, const Options& opti
   }
   std::vector<std::pair<double, double>> targets;
   if (!options.macro_replay_poses) {
-    targets = macro_seed_targets(d, colors, names, options.macro_seed == "hierarchy-spread");
+    targets = macro_seed_targets(d, colors, names, options.macro_seed == "hierarchy-spread", boxes);
   }
   std::vector<Macro_pose> state;
   for (const auto i : macros) {
@@ -7950,6 +8053,7 @@ void gui_attach(dp::Options& control, const Options& options, View& v, const ph:
   session->set_orientation_provider({});
   gui_scoped_repair(*pending, v, d, tech, options, result, *env);
   gui_apply_positions(d, *pending);
+  (void)gui_macro_rehome(*pending, v);  // a macro moved out of its chunk at this gate: the solve starts with its new fence
   gui_fixed_macro_moves(*pending, v, tech, d, *session, &d);  // moved at this gate: where the solve starts from
   control.interact_interval = std::max(1, session->config().poll);
   control.interact_centroids = !d.centroid_groups.empty();
@@ -7994,6 +8098,7 @@ void gui_attach(dp::Options& control, const Options& options, View& v, const ph:
       gui_scoped_repair(end.edits, *vp, *view.design, *tp, *op, *rp, *env);
       gui_fixed_macro_moves(end.edits, *vm, *tp, *view.design, *session);
       auto update = gui_update(end.edits);
+      update.boxes = gui_macro_rehome(end.edits, *vm);
       update.extend = end.extend;
       return update;
     }
@@ -8013,7 +8118,9 @@ void gui_attach(dp::Options& control, const Options& options, View& v, const ph:
       edits.centroids.insert(edits.centroids.end(), all.centroids.begin(), all.centroids.end());
     }
     pending->pins.clear();
-    return gui_update(edits);
+    auto update = gui_update(edits);
+    update.boxes = gui_macro_rehome(edits, *vm);
+    return update;
   };
   const auto prior = control.before_legalize;
   const bool macro_only = control.macro_only_legalize;
@@ -15659,6 +15766,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     }
     bool seeded_quadratically = false;
     bool macro_start_swapped = false;
+    bool macro_chunk_fence_logged = false;
     const auto run_main_gp = [&] {
       // A staged final cell pass starts from the macro-stage pose (restart_seed); only quadratic_seed_macro=final/both
       // seeds it. quadratic_seed_macro=final skips the macro-stage seed.
@@ -15687,6 +15795,38 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           put(b, ca);
           std::fprintf(stderr, "macro start swap: %s (%.0f,%.0f) <-> %s (%.0f,%.0f)\n", v.cells[a].name.c_str(), ca.first, ca.second, v.cells[b].name.c_str(),
                        cb.first, cb.second);
+        }
+      }
+      // Reapply feasible macro origin boxes at the start of each macro-stage solve, including GUI re-homes.
+      if (seed_macro_stage && v.chunk_plan) {
+        const Clock_chunk_homes homes(v.chunk_plan);
+        if (homes.regions.size() >= 2) {
+          auto& d = v.design;
+          const auto& l = d.layout;
+          size_t fenced = 0;
+          for (int i = 0; i < d.num_movable && i < static_cast<int>(v.cells.size()); ++i) {
+            if (!d.node_macro[i]) {
+              continue;
+            }
+            const auto box = chunk_fence_box(v, homes, size_t(i));
+            if (!box) {
+              continue;
+            }
+            if (d.node_boxes.empty()) {
+              d.node_boxes.assign(d.node_x.size(), {double(l.xl), double(l.yl), double(l.xh), double(l.yh)});
+            }
+            auto& b = d.node_boxes[i];
+            b = *box;
+            d.node_x[i] = std::clamp(d.node_x[i], b.xl, b.xh);
+            d.node_y[i] = std::clamp(d.node_y[i], b.yl, b.yh);
+            ++fenced;
+          }
+          if (!macro_chunk_fence_logged) {
+            macro_chunk_fence_logged = true;
+            diag::outcome("pass.place", "macro-chunk-fence", "progress")
+                .msg("{} movable macro origin boxes applied across {} chunks", fenced, homes.regions.size())
+                .emit();
+          }
         }
       }
       if (options.quadratic_seed_rounds && control.max_iterations > 0 && !seeded_quadratically && !macro_active && !v.centroids && !options.previous

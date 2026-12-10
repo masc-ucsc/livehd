@@ -88,6 +88,7 @@
 #include "inou/lefdef/route_store.hpp"
 #include "job_manager.hpp"
 #include "lhd_kernel_internal.hpp"
+#include "lhd_synth_lint.hpp"
 #include "liberty_dff.hpp"
 #include "liberty_text.hpp"
 #include "node_util.hpp"
@@ -386,17 +387,8 @@ struct Cover_recipe {
   std::string                                      name;
   std::vector<std::pair<std::string, std::string>> labels;
 };
-// The recipes of `mapper` worth a second look when the design misses its constraints, in the order that added the most
-// frequency over the lhdsuite designs (ASAP7, 185 designs, greedy selection over 32 USYN and 16 ABC candidates by the
-// slack after trees and sizing; the best of the default and the recipes so far per design: USYN +15.0%, +19.1%,
-// +21.1%, +21.8%, +22.3%, +22.5% of the +23.5% all 32 reach; ABC +9.6%, +12.3%, +13.2%, +13.7%, +14.2% of +14.6%).
-// Each wins on a good share of the designs and loses on another, which is why none of them is the default.
-//
-// Every recipe covers with the timed cell delays (`cells`): the default cover counts each cell as one level, which is
-// the smallest area and, when the levels are equal, the least delay, but it takes a two-stage AND-OR cell (ASAP7
-// AO222: 45 ps) for an inverter. The timed cover alone is +8% frequency and +21% area, so it stays a cover. A `flat`
-// recipe maps the design as one region (see kFlatCells). A label the run already carries is the user's choice: it
-// drops its recipe, and the cell delays of the others are then the run's.
+// Try alternative mapper recipes when the design misses its constraints. Skip recipes that would override a user setting.
+// See pass/synth/README.md for the timing model and measurements used to select the recipes.
 std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var::Eprp_dict& labels) {
   std::vector<Cover_recipe> recipes;
   std::string cells;
@@ -568,7 +560,7 @@ std::string write_domino_liberty(const std::string& liberty, const std::string& 
   return path;
 }
 // Bumped whenever the fast report's content changes for the same inputs: stale sta_cache records then miss.
-constexpr std::string_view kFastReportSalt = "fast-report-8";
+constexpr std::string_view kFastReportSalt = "fast-report-9";
 
 // synth.wire_rc: auto (derive from the tech LEF), `R,C` in ohm/um and fF/um (`0` = no wire), or a technology RC file
 // (literal set_wire_rc / set_layer_rc data, as OpenROAD's setRC.tcl).
@@ -3646,25 +3638,29 @@ void synth_command(Options& opts, Result& res) {
     std::error_code ec;
     root = fs::absolute(opts.workdir, ec).string() + "/synth";
   }
+  const auto lint_path = (fs::path(opts.workdir) / "lint.json").string();
   if (!truthy(synth_set(opts, "place.virtual_buffers.history", "false")) && synth_set(opts, "place.chunk.run", "flow") == "flow" && !step_plan && opts.replayed
       && !fingerprint.empty() && opts.incremental && opts.emits.empty() && opts.emit_dirs.empty()) {
     std::error_code ec;
     if (const auto entry = manifest_get(root, "synth");
-        entry && fs::exists(root + "/qor.json", ec) && fs::exists(root + "/net", ec)
+        entry && fs::exists(root + "/qor.json", ec) && fs::exists(root + "/net", ec) && fs::is_regular_file(lint_path, ec)
         && (!truthy(synth_set(opts, "route", "false")) || fs::is_regular_file(root + "/route/routed.def", ec))) {
       rapidjson::Document doc;
       doc.Parse(entry->c_str());
       if (!doc.HasParseError() && doc.IsObject() && doc.HasMember("fingerprint") && doc["fingerprint"].IsString()
-          && fingerprint == doc["fingerprint"].GetString() && doc.HasMember("qor") && doc["qor"].IsObject()) {
+          && fingerprint == doc["fingerprint"].GetString() && doc.HasMember("qor") && doc["qor"].IsObject()
+          && doc.HasMember("lint_hash") && doc["lint_hash"].IsUint64() && doc["lint_hash"].GetUint64() == file_content_hash(lint_path)) {
         rapidjson::StringBuffer sb;
         rapidjson::Writer<rapidjson::StringBuffer> w(sb);
         doc["qor"].Accept(w);
         res.qor_json = std::string{sb.GetString(), sb.GetSize()};
+        res.outputs.push_back(lint_path);
         res.recipe_steps.push_back(std::format("synth: up to date, nothing re-run ({})", root));
         return;
       }
     }
   }
+  write_synth_lint(opts, res);
   std::string stopped_after;
   try {
     try {
@@ -3743,6 +3739,8 @@ void synth_command(Options& opts, Result& res) {
       w.StartObject();
       w.Key("fingerprint");
       w.String(fingerprint.c_str());
+      w.Key("lint_hash");
+      w.Uint64(file_content_hash(lint_path));
       w.Key("qor");
       w.RawValue(res.qor_json.data(), res.qor_json.size(), rapidjson::kObjectType);
       w.EndObject();
@@ -4413,9 +4411,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // Bus order is a default refinement. Multi-row placement can skip it unless the user asked for region refinement.
   const bool region_requested = !synth_set(opts, "place.region.busorder", "").empty() || truthy(synth_set(opts, "place.region.boundarypins", "false"))
                                 || truthy(synth_set(opts, "place.region.pinalign", "false"));
-  // The profile reads the Liberty for logical output (pass.usyn.tmap=none)
-  // too: its reference cells and CMOS estimate come from it.
-  const std::string usyn_liberty = domino && liberty.empty() ? resolve_liberty(opts) : liberty;
+  // Logical USYN can use the library for choice ranking with mapping disabled.
+  const auto cost_mode = usyn_sets.find("cost_mode");
+  const bool liberty_cost = mapper_method == "pass.usyn" && cost_mode != usyn_sets.end() && (cost_mode->second == "cells" || cost_mode->second == "area");
+  const std::string usyn_liberty = (domino || liberty_cost) && liberty.empty() ? resolve_liberty(opts) : liberty;
   if (domino) {
     if (mapper_method != "pass.usyn") {
       throw Lhd_error{"usage", "pass.usyn.physical=domino_provisional needs synth.mapper=usyn", ""};
@@ -4683,16 +4682,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // The temporary compile outputs must not hide that slot during unwinding.
       opts.emits = user_emits;
       opts.emit_dirs = user_emit_dirs;
+      write_synth_lint(opts, res);
       throw;
     }
   }
   opts.emits = user_emits;
   opts.emit_dirs = user_emit_dirs;
   if (res.status != "pass") {
+    write_synth_lint(opts, res);
     return;
-  }
-  if (flow_steps) {
-    flow_steps->stop_after("compile");  // --until compile: synth/lg is written
   }
   livehd::diag::sink().set_step("synth");
 
@@ -4712,6 +4710,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // (with the standard fallback warning), a sole module needs no --top at all.
   // Every pass below receives the full name and matches it silently.
   auto top_g = pick_top_graph(var, "", opts.top, "", "synth", "synth");
+  const hhds::Graph* lint_root = top_g.get();
+  write_synth_lint(opts, res, {&lint_root, 1});
+  if (flow_steps) {
+    flow_steps->stop_after("compile");
+  }
   const std::string top{top_g->get_name()};
   if (run_place) {
     const auto records = opts.metadata ? opts.metadata->select("livehd.physical.power_grid", top) : std::vector<const rapidjson::Value*>{};

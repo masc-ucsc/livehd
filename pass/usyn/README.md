@@ -610,7 +610,7 @@ All options below use the `pass.usyn.` prefix.
 | `tmap`, `target` | `abc`, `cmos`; `tmap=none` emits logical CMOS; `tmap=native` maps with [pass/tmap](../tmap/README.md), no ABC |
 | `adder` | `auto`; prefix carry trees for Sum cells at least 16 bits wide and the final multiplier addition, balanced comparison trees at least 8 bits wide, ripple for narrow sums/comparisons and division. Explicit `rca`, `cska`, `cla`, `prefix` apply throughout arithmetic |
 | `adder_block` | 0; derive CSKA/CLA group width from operating width |
-| `eq_balance` | true; balanced equality reductions, retaining all extension/guard bits. `false` keeps the shared prefixes (a linear chain on every `x[i-1:0] == 0` prefix test: priority encoders and free lists lost 20-50% frequency to it). The 2026-12-09 ASAP7 sweep of the 184 lhdtrack tests measured +2.3% frequency, 0.2% less area and 0.5% fewer cells with no synthesis-time change |
+| `eq_balance` | Balanced equality reductions retain all extension and guard bits. Defaults to true. Setting it to false shares prefixes across equality tests. |
 | `mux_lowering` | `decode`; experimental `tree` for indexed selectors up to 32 bits, preserving sparse/aliased arms. Two-arm predicates keep nonzero semantics; wider selectors retain decode |
 | `multiplier` | `csa`; carry-save partial-product compression with one final addition. `array` uses serial additions; `tree` uses balanced carry-propagating additions |
 | `logical_inputs`, `stack`, `branches` | 8, 4, 10; gate legality |

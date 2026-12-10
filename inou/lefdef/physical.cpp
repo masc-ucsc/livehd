@@ -2015,6 +2015,115 @@ Floorplan read_def_impl(const std::string& path, bool snapshot, const Technology
 }  // namespace
 Floorplan read_def(const std::string& path) { return read_def_impl(path, false, nullptr); }
 Floorplan read_def_snapshot(const std::string& path, const Technology* tech) { return read_def_impl(path, true, tech); }
+int64_t frame_step_dbu(const std::string& def, const std::vector<std::string>& lefs, Frame_step step) {
+  struct Grid {
+    Frame_step step;
+    int64_t dbu = Floorplan{}.dbu, spacing = 0;
+    std::set<std::pair<std::string, bool>> sites{};  // site and whether the row swaps its axes
+    std::set<std::string> masters{};
+    bool done = false;
+  } grid{step};
+  {
+    std::scoped_lock lock(reader_mutex);
+    auto file = open_file(def);
+    defrInit();
+    defrSetUnitsCbk([](defrCallbackType_e, double units, defiUserData data) {
+      static_cast<Grid*>(data)->dbu = std::llround(units);
+      return 0;
+    });
+    if (step == Frame_step::site_width) {
+      defrSetRowCbk([](defrCallbackType_e, defiRow* row, defiUserData data) {
+        auto& g = *static_cast<Grid*>(data);
+        if (!g.spacing && row->hasDoStep() && row->xStep() > 0) {
+          g.spacing = std::llround(row->xStep());
+        }
+        if (!g.spacing) {
+          g.sites.emplace(row->macro(), swaps_axes(parse_orientation(row->orientStr())));
+        }
+        return 0;
+      });
+      defrSetComponentCbk([](defrCallbackType_e, defiComponent* component, defiUserData data) {
+        static_cast<Grid*>(data)->masters.insert(component->name());
+        return 0;
+      });
+    } else {
+      defrSetTrackCbk([](defrCallbackType_e, defiTrack* track, defiUserData data) {
+        auto& pitch = static_cast<Grid*>(data)->spacing;
+        const int64_t value = std::llround(track->xStep());
+        if (value > 0 && (!pitch || value < pitch)) {
+          pitch = value;
+        }
+        return 0;
+      });
+    }
+    // Only a rowless site query needs the component masters. No query needs the signal netlist.
+    const auto stop = [](defrCallbackType_e section, int, defiUserData data) {
+      auto& g = *static_cast<Grid*>(data);
+      if (section == defrComponentStartCbkType && g.step == Frame_step::site_width && !g.spacing && g.sites.empty()) {
+        return 0;
+      }
+      g.done = true;
+      return STOP_PARSE;
+    };
+    defrSetComponentStartCbk(stop);
+    defrSetStartPinsCbk(stop);
+    defrSetSNetStartCbk(stop);
+    defrSetNetStartCbk(stop);
+    const int rc = defrRead(file.get(), def.c_str(), &grid, 1);
+    defrClear();
+    if (rc && !grid.done) {
+      throw std::runtime_error("cannot read DEF grid from " + def);
+    }
+  }
+  if (grid.spacing > 0) {
+    return grid.spacing;
+  }
+  const auto tech = read_lef(lefs);
+  const auto dbu = [&](double um) { return rounded_dbu(um * grid.dbu, INFINITY).value_or(0); };
+  if (step == Frame_step::track_pitch) {
+    for (const auto& name : tech.routing_layers) {
+      const auto& layer = tech.layers.at(name);
+      const auto pitch = dbu(layer.direction == "HORIZONTAL" ? layer.pitch_y : layer.direction == "VERTICAL" ? layer.pitch_x : 0);
+      if (pitch > 0 && (!grid.spacing || pitch < grid.spacing)) {
+        grid.spacing = pitch;
+      }
+    }
+    if (!grid.spacing) {
+      throw std::runtime_error("missing routing-track pitch: provide DEF TRACKS STEP or LEF routing-layer DIRECTION and PITCH");
+    }
+    return grid.spacing;
+  }
+  if (grid.sites.empty()) {
+    for (const auto& name : grid.masters) {
+      const auto m = tech.macros.find(name);
+      if (m != tech.macros.end() && m->second.klass.starts_with("CORE") && !m->second.site.empty()) {
+        grid.sites.emplace(m->second.site, false);
+      }
+    }
+    if (grid.sites.empty()) {
+      for (const auto& [name, site] : tech.sites) {
+        if (site.klass == "CORE") {
+          grid.sites.emplace(name, false);
+        }
+      }
+    }
+  }
+  for (const auto& [name, rotated] : grid.sites) {
+    const auto it = tech.sites.find(name);
+    const auto width = it == tech.sites.end() ? 0 : dbu(rotated ? it->second.height : it->second.width);
+    if (width <= 0) {
+      throw std::runtime_error("missing row site width for " + name + ": provide DEF ROW STEP or matching LEF SITE SIZE");
+    }
+    if (grid.spacing && grid.spacing != width) {
+      throw std::runtime_error("ambiguous row site width: compatible LEF sites have different widths; specify the placement site in DEF ROW");
+    }
+    grid.spacing = width;
+  }
+  if (!grid.spacing) {
+    throw std::runtime_error("missing row site width: provide DEF ROW STEP or a compatible LEF CORE SITE SIZE");
+  }
+  return grid.spacing;
+}
 void write_def(const Floorplan& fp, std::ostream& out) {
   if (!fp.snapshot_blockages.empty()) {
     throw std::runtime_error("placement DEF writer cannot discard snapshot blockages");

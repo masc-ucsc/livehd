@@ -3796,6 +3796,16 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_synth_lint_smoke",
+    size = "small",
+    srcs = ["lhd_synth_lint_smoke.py"],
+    data = [
+        "//inou/prp:abc_tests",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "lhd_synth_sram_smoke",
     size = "small",
     timeout = "short",

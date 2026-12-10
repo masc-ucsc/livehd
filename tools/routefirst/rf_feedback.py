@@ -3,6 +3,7 @@
 
 import argparse
 from bisect import bisect_left, bisect_right
+from collections import defaultdict
 import csv
 import heapq
 import json
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 import time
+import tempfile
 import sys
 
 # A Bazel runfile can be a symlink into an otherwise sparse source tree.
@@ -26,11 +28,10 @@ from rf_chunks import (
     WIRE,
     die_with_parent,
     feedback,
-    frame_steps,
+    frame_step,
     record_lines,
     records,
     route,
-    routing_layers,
     section,
     wire_bounds,
     worker_command,
@@ -38,19 +39,77 @@ from rf_chunks import (
 )
 
 
+def repair_access(worker, frame, lefs, failed, all_pins):
+    """Read the worker's placed access points and the metals and cuts touched by each via."""
+    pins = defaultdict(list)
+    vias = {}
+    needed = {
+        row["net"]
+        for row in failed
+        if all_pins or (row.get("fail_pin") and not all(row.get(k) for k in ("fail_access_layers", "fail_x_dbu", "fail_y_dbu")))
+    }
+    cmd = [*worker, "--repair-access"]
+    if needed:
+        with tempfile.NamedTemporaryFile(mode="w") as names:
+            names.writelines(net + "\n" for net in sorted(needed))
+            names.flush()
+            rows = subprocess.check_output([*cmd, "--only", names.name, frame, "-", *lefs], text=True)
+    else:
+        rows = subprocess.check_output([*cmd, frame, "-", *lefs], text=True)
+    for row in rows.splitlines():
+        kind, name, *fields = row.split("\t")
+        if kind == "via":
+            vias[name] = fields
+        elif kind == "pin":
+            pin, x, y, *layers = fields
+            pins[name].append((pin, (int(x), int(y)), layers))
+        else:
+            raise ValueError(f"unknown repair-access record {kind!r}")
+    return pins, vias
+
+
 def localized_seed(
-    frame, failed, radius, output, all_pins=False, findings=(), pin_neighbors=False, pin_access_layers=()
+    frame, failed, radius, output, all_pins=False, findings=(), pin_neighbors=False, access=None
 ):
     owners = {row["fail_pin"].rsplit("/", 1)[0] for row in failed if row["fail_pin"]}
     owners.update(row["fail_pin"] for row in failed if row["fail_pin"])
     blocked = owners.copy()
     priority = {row["net"] for row in failed}
-    # Older reports have endpoint names only. New frames provide the pin
-    # coordinate, which can be far from the origin of a rotated hard macro.
-    exact = [
-        (int(r["fail_x_dbu"]), int(r["fail_y_dbu"])) for r in failed if r.get("fail_x_dbu") and r.get("fail_y_dbu")
-    ]
-    if all_pins:
+    # A separate spatial index per layer keeps the access of one failed endpoint local to that endpoint.
+    centers = defaultdict(set)
+    via_layers = {}
+    if access is not None:
+        pins, via_layers = access
+    for row in failed:
+        pos = (int(row["fail_x_dbu"]), int(row["fail_y_dbu"])) if row.get("fail_x_dbu") and row.get("fail_y_dbu") else None
+        if access is None:
+            if pos is not None:
+                centers[None].add(pos)
+            continue
+        endpoints = pins.get(row["net"], ())
+        if all_pins:
+            for _, xy, layers in endpoints:
+                for layer in layers:
+                    centers[layer].add(xy)
+        if not row["fail_pin"]:
+            continue
+        if pos is not None and row.get("fail_access_layers"):
+            for layer in json.loads(row["fail_access_layers"]):
+                centers[layer].add(pos)
+        else:
+            # Older reports have no layer field. Resolve the named port in the checkpoint, retaining a
+            # protected failure's recorded location when it differs from the current placement.
+            matched = [(xy, layers) for name, xy, layers in endpoints if name == row["fail_pin"]]
+            if pos is not None and matched:
+                def distance(xy):
+                    return abs(xy[0] - pos[0]) + abs(xy[1] - pos[1])
+
+                nearest = min(distance(xy) for xy, _ in matched)
+                matched = [(xy, layers) for xy, layers in matched if distance(xy) == nearest]
+            for xy, layers in matched:
+                for layer in layers:
+                    centers[layer].add(pos or xy)
+    if all_pins and access is None:
         missing = {row["net"] for row in failed}
         for name, head, _ in records(frame):
             if name.replace(r"\/", "/") in missing:
@@ -59,11 +118,11 @@ def localized_seed(
     issue_nets = {name for r in findings for name in r["nets"].partition(" (")[0].split() if name != "fixed"}
     # An open net is reported without a place (an all-zero box). Its net is released by name below; the origin is
     # not a release centre.
-    centers = exact + [
-        ((int(r["xl"]) + int(r["xh"])) // 2, (int(r["yl"]) + int(r["yh"])) // 2)
-        for r in findings
-        if any(int(r[k]) for k in ("xl", "yl", "xh", "yh"))
-    ]
+    for finding in findings:
+        xl, yl, xh, yh = (int(finding[k]) for k in ("xl", "yl", "xh", "yh"))
+        if any((xl, yl, xh, yh)):
+            layer = finding.get("layer") if access is not None else None
+            centers[layer or None].add(((xl + xh) // 2, (yl + yh) // 2))
 
     current = ""
     blocked_cells = set()
@@ -80,31 +139,35 @@ def localized_seed(
                         blocked_cells.add(name)
                     lines = record_lines(src, line)
                     dst.writelines(lines[1:])
-                    if m := POSE.search(" ".join(part.strip() for part in lines)):
-                        centers.append((int(m[1]), int(m[2])))
+                    if access is None and (m := POSE.search(" ".join(part.strip() for part in lines))):
+                        centers[None].add((int(m[1]), int(m[2])))
             if current == "NETS":
                 break
-        ys = {}
-        for x, y in centers:
-            ys.setdefault(x, []).append(y)
-        xs = sorted(ys)
-        for group in ys.values():
-            group.sort()
+        indices = {}
+        for layer, points in centers.items():
+            ys = defaultdict(list)
+            for x, y in sorted(points):
+                ys[x].append(y)
+            indices[layer] = (list(ys), ys)
 
         def touches(path):
-            if not xs:
+            if not indices:
                 return False
-            if pin_access_layers and path.partition(" (")[0].split()[-1] not in pin_access_layers:
+            # A DEF via is written on one metal. Both pads and its cut occupy the same position.
+            layers = [None]
+            if access is not None:
+                layers.append(path.partition(" (")[0].split()[-1])
+                layers.extend(via_layers.get(path.rsplit(None, 1)[-1], ()))
+            relevant = [indices[layer] for layer in layers if layer in indices]
+            if not relevant:
                 return False
             xl, yl, xh, yh = wire_bounds(path)
-            for i in range(
-                bisect_left(xs, xl - radius),
-                bisect_right(xs, xh + radius),
-            ):
-                yy = ys[xs[i]]
-                j = bisect_left(yy, yl - radius)
-                if j < len(yy) and yy[j] <= yh + radius:
-                    return True
+            for xs, ys in relevant:
+                for i in range(bisect_left(xs, xl - radius), bisect_right(xs, xh + radius)):
+                    yy = ys[xs[i]]
+                    j = bisect_left(yy, yl - radius)
+                    if j < len(yy) and yy[j] <= yh + radius:
+                        return True
             return False
 
         released = []
@@ -281,7 +344,7 @@ def main():
     p.add_argument(
         "--pin-access-layers",
         action="store_true",
-        help="release tracks near failed pins only on the lowest three routing layers, including vias starting there",
+        help="release nearby wires and vias on each selected endpoint's placed access layers",
     )
     args = p.parse_args()
     if args.seconds is not None:
@@ -311,9 +374,7 @@ def main():
         timing_eco(args)
         return
     args.pin_neighbors = args.pin_neighbors or args.reserve_first
-    if args.radius is None:
-        args.radius = 10 * frame_steps(args.previous / "routed.def")[0]
-    if args.radius < 1:
+    if args.radius is not None and args.radius < 1:
         p.error("radius must be positive")
     folder = args.out
     folder.mkdir(parents=True, exist_ok=False)
@@ -366,16 +427,16 @@ def main():
             for row in csv.DictReader(src, delimiter="\t"):
                 if row["status"] != "routed":
                     prior[row["net"], row["fail_pin"]] = row
+    frame = args.previous / "routed.def"
+    if args.radius is None:
+        try:
+            args.radius = 10 * frame_step(args.worker, frame, args.lefs, "site")
+        except ValueError as exc:
+            p.error(str(exc))
+    repair_rows = [*prior.values(), *failed]
+    access = repair_access(args.worker, frame, args.lefs, repair_rows, args.all_pins) if args.pin_access_layers else None
     released, priority, blocked_cells = localized_seed(
-        args.previous / "routed.def",
-        [*prior.values(), *failed],
-        args.radius,
-        seed,
-        args.all_pins,
-        findings,
-        args.pin_neighbors,
-        # The pin layer and the two routing layers above it (M1 through M3 in ASAP7).
-        tuple(routing_layers(args.lefs)[:3]) if args.pin_access_layers else (),
+        frame, repair_rows, args.radius, seed, args.all_pins, findings, args.pin_neighbors, access
     )
     (folder / "released.json").write_text(json.dumps(released))
     first = folder / "priority"

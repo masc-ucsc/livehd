@@ -48,6 +48,17 @@ for region in json.loads((exported/'qor.json.usyn.json').read_text())['regions']
     assert path.stem==hashlib.sha256(data).hexdigest(),path
 PY
 python3 pass/usyn/check_provenance.py "$W/logical/synth/qor.json.provenance" --report "$W/logical/synth/qor.json.usyn.json"
+run synth "$W/pipe.v" --top pipe --set synth.mapper=usyn --set pass.usyn.tmap=none \
+  --set pass.usyn.cost_mode=cells --set "synth.liberty=$LIB" --workdir "$W/liberty_cost"
+python3 - "$W/result.json" <<'PY'
+import json,sys
+qor=json.load(open(sys.argv[1]))['qor']
+report=qor['usyn']
+assert report['tmap']=='none' and report['output']=='logical-cmos',report
+assert report['native_optimization']['cost_mode']=='cells' and report['native_optimization']['cost_model_work']>0,report
+assert qor['abc'] is None and 'sta' not in qor,qor
+PY
+
 # Cache reuse preserves endpoint decisions and artifacts. The single incremental
 # switch disables both cache reads and writes; re-enabling can reuse prior data.
 cp "$W/logical/synth/qor.json.usyn.json" "$W/cold-usyn.json"

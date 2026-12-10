@@ -81,7 +81,7 @@ filegroup(
         "text_scan.hpp",
         "units.hpp",
     ],
-    visibility = ["//pass/synth:__pkg__", "//pass/opentimer:__pkg__"],
+    visibility = ["//pass/route:__pkg__", "//pass/synth:__pkg__", "//pass/opentimer:__pkg__"],
 )
 
 # A Liberty file as text, a gzipped one decompressed (every reader of a

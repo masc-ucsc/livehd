@@ -27,8 +27,8 @@ inline bool violates_cut_spacing(const Shape& obstacle, const Rect& cut, double 
   const auto distance = obstacle.obstruction_rule.spacing_dbu(dbu);
   return spacing_conflict(obstacle.rect, cut, distance, measure);
 }
-// Supported LEF58 subset: cut classes, numeric/default class-pair tables and ASAP7
-// enclosure forms. Unknown syntax fails explicitly. All dimensions are DBU.
+// Supported LEF58 cut classes, numeric/default class-pair tables and enclosure forms.
+// Unknown syntax fails explicitly. All dimensions are DBU.
 std::map<std::string, std::array<int64_t, 2>> cut_classes(const Cut_layer&, int64_t dbu,
                                                           std::set<std::string>* single_cut = nullptr);
 std::optional<int64_t> cut_table_spacing(const Cut_layer&, int64_t dbu, const std::map<std::string, std::array<int64_t, 2>>&);

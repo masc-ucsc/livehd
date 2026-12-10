@@ -294,9 +294,7 @@ std::pair<size_t, size_t> signal_layer_range(const std::vector<std::string>& ord
 }
 
 namespace {
-// The signal metals of the detected technology profile as LOW:HIGH limits, or empty. A LEF does not say which metals
-// carry signals: ASAP7 describes M8 and M9 like any routing layer, and its flows (ORFS MAX_ROUTING_LAYER) route signals
-// on M2 to M7 only and keep the top metals for power and clock.
+// The signal metals of the detected technology profile as LOW:HIGH limits, or empty.
 std::string profile_signal_limits(const ph::Technology& tech, const std::string& pin_layer) {
   const ph::Tech_profile* profile = nullptr;
   try {
@@ -403,7 +401,7 @@ Capacity_layers derive_capacity_layers(const ph::Technology& tech, int64_t dbu, 
 }
 
 Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std::function<bool(const std::string&, bool)>& has_tracks, bool keep_unfit_top,
-                             std::string_view limits) {
+                             std::string_view limits, std::span<const ph::Track> tracks) {
   auto out = connected_stack(tech, dbu, has_tracks, limits, true);
   out.grid = int(ph::manufacturing_grid_dbu(tech, dbu).value_or(1));
   const Up up{dbu, out.grid};
@@ -420,6 +418,29 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
       throw std::runtime_error("routing layer " + name + " needs an even default width in database units");
     }
     ly.pitch = at(ly.horiz ? layer.pitch_y : layer.pitch_x);
+    for (const auto& pattern : tracks) {
+      if (!pattern.supported() || pattern.layer != name || pattern.axis != (ly.horiz ? "Y" : "X")) {
+        continue;
+      }
+      if (pattern.start + (pattern.count - 1) * pattern.step > INT32_MAX) {
+        throw std::runtime_error("DEF track coordinate exceeds the supported range on " + name);
+      }
+      for (int64_t i = 0; i < pattern.count; ++i) {
+        ly.tracks.push_back(int(pattern.start + i * pattern.step));
+      }
+    }
+    std::ranges::sort(ly.tracks);
+    ly.tracks.erase(std::unique(ly.tracks.begin(), ly.tracks.end()), ly.tracks.end());
+    if (ly.tracks.size() > 1) {
+      int64_t gap = INT64_MAX;
+      for (size_t i = 1; i < ly.tracks.size(); ++i) {
+        gap = std::min(gap, int64_t(ly.tracks[i]) - ly.tracks[i - 1]);
+      }
+      if (gap > INT32_MAX) {
+        throw std::runtime_error("DEF track pitch exceeds the supported range on " + name);
+      }
+      ly.pitch = int(gap);
+    }
     if (ly.pitch <= 0 || (layer.direction != "HORIZONTAL" && layer.direction != "VERTICAL")) {
       throw std::runtime_error("routing layer " + name + " needs a positive PITCH and a preferred DIRECTION");
     }
@@ -578,7 +599,14 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
   // that via is: a layer it leaves without clearance is not routable.
   const auto fits = [&](const Tech_layer& ly) { return ly.pitch <= 0 || ly.pitch - ly.w - ly.bump >= ly.spacing; };
   // keep_unfit_top keeps such a layer: the router then lets the pad claim the next track where a via sits.
-  while (!keep_unfit_top && !out.layers.empty() && !std::ranges::all_of(out.layers, fits)) {
+  std::string last_conflict;
+  while (!keep_unfit_top && !out.layers.empty()) {
+    const auto bad = std::ranges::find_if_not(out.layers, fits);
+    if (bad == out.layers.end()) {
+      break;
+    }
+    last_conflict = "the tracks of " + bad->name + " are " + std::to_string(bad->pitch) + " DBU apart; its wire, via pad and spacing need "
+                    + std::to_string(int64_t(bad->w) + bad->bump + bad->spacing) + " DBU";
     out.unused.push_back(out.layers.back().name);
     out.layers.pop_back();
     out.cuts.pop_back();
@@ -586,8 +614,7 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
     pads();
   }
   if (out.layers.size() < 2) {
-    throw std::runtime_error("via pads leave fewer than two routing layers above " + out.pin_layer + ": the pads beside "
-                             + (out.unused.empty() ? std::string("the vias") : out.unused.back()) + " wires do not fit its track pitch");
+    throw std::runtime_error("via pads leave fewer than two routing layers above " + out.pin_layer + ": " + last_conflict);
   }
   // Keep the full geometry for existing pins, obstructions, and verification even when search is restricted.
   out.signal_end = std::min(out.signal_end, int(out.layers.size()));

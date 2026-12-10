@@ -182,4 +182,19 @@ assert 'foreach' not in ignored and 'if' not in ignored, ignored
 
 # The whole timing path of placement on the fast engine.
 run('fast')
+
+unplaced = root / 'unplaced'
+single_clock = root / 'single_clock.sdc'
+single_clock.write_text('create_clock -name core -period 10 [get_ports clk]\n')
+proc = subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'sync2', '--workdir', str(unplaced),
+                       '--set', f'synth.liberty={lib}/sky130hd.lib', '--set', f'synth.sdc={single_clock}',
+                       '--set', 'synth.timing=true', '--set', 'synth.timing.engine=fast', '--set', 'synth.place=false', '-q'],
+                      capture_output=True, text=True)
+assert proc.returncode == 0, (proc.stdout[-3000:], proc.stderr[-3000:])
+report = json.loads((unplaced / 'synth' / 'timing.json').read_text())
+design = report['designs'][0]
+setup = design['setup_summary']
+assert report['time_unit'] == 'ns' and setup['clock_periods_ps'] == {'core': 10000}, report
+assert setup['frequency_status'] == 'available', setup
+assert abs(1000 / setup['frequency_mhz'] - (10 - design['wns'])) < 1e-6, setup
 print('PASS')

@@ -45,47 +45,11 @@ ROUTE = [
 ]
 
 
-def frame_steps(frame):
-    """The site width and the finest track pitch of a DEF, in its database units.
-
-    Distances the coordinators use (the window around a failed pin, the reserve at a seam) are stated for ASAP7,
-    whose site is 54 units and whose finest pitch is 36. They scale with these two numbers in any other technology.
-    """
-    site = pitch = None
-    with frame.open() as src:
-        for line in src:
-            word = line.split(None, 1)[0] if line.strip() else ""
-            if word == "ROW" and site is None:
-                m = re.search(r" STEP (\d+) ", line)
-                site = int(m[1]) if m and int(m[1]) > 0 else site
-            elif word == "TRACKS":
-                m = re.search(r" STEP (\d+) ", line)
-                if m and int(m[1]) > 0:
-                    pitch = int(m[1]) if pitch is None else min(pitch, int(m[1]))
-            elif word in ("COMPONENTS", "NETS"):
-                break
-    return site or 54, pitch or 36
-
-
-def routing_layers(lefs):
-    """Names of the routing layers in the order the technology LEF lists them, lowest first."""
-    names = []
-    for lef in lefs:
-        layer = None
-        with open(lef) as src:
-            for line in src:
-                words = line.split()
-                if len(words) >= 2 and words[0] == "LAYER" and layer is None and len(words) == 2:
-                    layer = words[1]
-                elif layer and words[:2] == ["TYPE", "ROUTING"] and layer not in names:
-                    names.append(layer)
-                elif layer and words[:2] == ["END", layer]:
-                    layer = None
-                elif words[:1] in (["MACRO"], ["VIA"]):
-                    break
-        if names:
-            break
-    return names
+def frame_step(worker, frame, lefs, dimension):
+    result = subprocess.run([*worker, "--frame-step", dimension, frame, "-", *lefs], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+    return int(result.stdout)
 
 
 def section(line, current):
@@ -223,17 +187,6 @@ def records(frame):
             head = header[0] if len(header) == 1 else " ".join(part.strip() for part in header) + "\n"
             yield head.split(None, 2)[1], head, paths
         raise ValueError("unterminated NETS")
-
-
-def contained(paths, box, reserve=128):
-    # rf_route emits default-width wires and default vias. The seam reserve covers their enclosures and the
-    # spacing: 128 units in ASAP7, the same number of finest pitches elsewhere.
-    for path in paths:
-        xl, yl, xh, yh = wire_bounds(path)
-        rect = (xl - reserve, yl - reserve, xh + reserve, yh + reserve)
-        if sum(intersection_area(rect, slab) for slab in box) < (rect[2] - rect[0]) * (rect[3] - rect[1]):
-            return False
-    return bool(paths)
 
 
 def wire_bounds(path):
@@ -412,13 +365,15 @@ def route(args, folder, agent=False, socket_path=None):
 
 def worker(args, frame, box, names, folder):
     folder.mkdir()
-    requested = set(names)
     accepted = {}
     if names:
         only = folder / "nets.txt"
         only.write_text("".join(x.replace(r"\/", "/") + "\n" for x in names))
         with tempfile.TemporaryDirectory(dir=folder) as tmp:
             out = Path(tmp) / "worker.def"
+            region = Path(tmp) / "region.dbu"
+            region.write_text("".join(" ".join(map(str, slab)) + "\n" for slab in box))
+            report = folder / "feedback.tsv"
             route(
                 [
                     *args.worker,
@@ -430,16 +385,20 @@ def worker(args, frame, box, names, folder):
                     "--work-limit",
                     str(args.worker_work),
                     "--report",
-                    folder / "feedback.tsv",
+                    report,
+                    "--chunk-region",
+                    region,
                     frame,
                     out,
                     *args.lefs,
                 ],
                 folder,
             )
-            reserve = -(-128 * frame_steps(frame)[1] // 36)
+            with report.open() as src:
+                interior = {row["net"] for row in csv.DictReader(src, delimiter="\t") if row["inside_chunk"] == "1"}
+            interior.intersection_update(name.replace(r"\/", "/") for name in names)
             for name, _, paths in records(out):
-                if name in requested and contained(paths, box, reserve):
+                if name.replace(r"\/", "/") in interior:
                     accepted[name] = paths
     (folder / "wires.json").write_text(json.dumps(accepted))
     return accepted
@@ -515,7 +474,7 @@ def main():
         type=int,
         nargs=2,
         metavar=("NX", "NY"),
-        help="override the two- or four-home ASAP7 starting grid",
+        help="override the initial routing grid dimensions",
     )
     p.add_argument("--workers", type=int, default=4)
     # Deterministic work counts in search expansions (owner rule 2026-12-02: no routed result may depend on time);

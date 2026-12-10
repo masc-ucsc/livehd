@@ -219,6 +219,8 @@ std::optional<double> smallest_flop_area(const std::string& lib_files);
 // (`clock_gating_integrated_cell`) are not state elements and stay out.
 std::set<std::string> sequential_cell_names(const std::string& lib_files);
 std::set<std::string> sequential_cell_names_text(const std::string& contents);
+// Single-bit ff masters, including either clock edge and scan/enable cells.
+std::set<std::string> single_bit_flop_names(const std::string& lib_files);
 
 // Every plain POSEDGE D-flop in the whitespace-separated Liberty file list: a
 // cell with an `ff(){}` group whose `clocked_on` is a bare pin (posedge, not

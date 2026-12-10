@@ -891,8 +891,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       bool over_limit = false;
       if (short_net && !driven_input && (driver_pin.comp < 0 || !drive.pins || net.crit <= 0)) {
         // A short net off the critical paths needs no stage for its timing. It still needs one when its pins and wire
-        // load the source past the liberty limit: nothing later in this flow repairs that (Sky130 NVDLA P: a nor4_1 on
-        // 16 sinks at 3 times its max_capacitance, 3.6 ns in that stage with a positive slack estimate).
+        // load the source past its Liberty capacitance limit.
         double limit_ff = 0;
         if (driver_pin.comp >= 0 && drive.pins) {
           const auto it = drive.pins->output_max_ff.find({Name(fp.components.at(driver_pin.comp).macro), Name(driver_pin.name)});

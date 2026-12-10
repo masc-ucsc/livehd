@@ -25,7 +25,7 @@ bool has_clock_pin(const ph::Macro& m) {
 bool power_use(const std::string& use) { return use == "POWER" || use == "GROUND"; }
 // A flop input that is not data, scan or clock: an asynchronous set/reset (left out of criticality). A clock gate has
 // a clock pin too, and its enable is data: taken for a reset, every net that reached one stayed out of the timing and
-// of the late buffer plan (Sky130 NVDLA P: 40 flops on 70 to 137 sinks each, one of them a dlclkp GATE pin, 5.3 ns).
+// of the late buffer plan.
 bool reset_pin(const ph::Macro& m, const std::string& pin, const ph::Pin& p) {
   if (m.clock_gate || !has_clock_pin(m) || p.direction != "INPUT" || p.use == "CLOCK") {
     return false;

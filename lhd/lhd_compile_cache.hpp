@@ -72,8 +72,9 @@ enum class Overlay_status {
 };
 Overlay_status compile_cache_overlay_clean_graphs(Result& res, Eprp_var& var, const std::string& lib_path);
 // All-clean, lg-only fast path: validate the immutable cached library by its
-// published file inventory and reuse/materialize it without deserializing IR.
-bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::string& lib_path);
+// published file inventory and reuse/materialize it. A graph consumer can
+// request this design's bodies, excluding other designs in a shared library.
+bool compile_cache_restore_lg_artifact(Result& res, const std::string& lib_path, Eprp_var* design = nullptr);
 // Reuse the explicitly recorded DUTs when this compile closure and sim options match.
 std::string compile_cache_sim_artifact_key(const Options& opts, const Result& res, std::string_view test_selector);
 std::optional<std::vector<livehd::sim::Dut>> compile_cache_restore_sim_artifact(std::string_view key, Result& res,

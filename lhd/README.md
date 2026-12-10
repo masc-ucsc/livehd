@@ -11,6 +11,21 @@ is 5% of the target clock period; targets come from SDC or
 `--set pass.opentimer.targets=core:1ns,bus:4ns`. See
 [STA annotations and queries](../pass/opentimer/README.md#critical-path-annotations-and-queries).
 
+## Synthesis lint
+
+`lhd compile --workdir W` and `lhd synth --workdir W` write `W/lint.json`
+after graph compilation, including when synthesis stops at `--until compile`.
+Each finding includes a message, a suggested fix, and a `file:line` location
+when the graph carries source provenance. Frontend failures can report their
+combinational loops with `graph_checks_complete: false`. Compile modes that
+stop before building a graph also report incomplete graph checks.
+
+The report flags memories with more than one port, with more than three
+classified as heavily multiported. It suggests banking above 512 entries for
+widths of at least 64 bits and above 2,048 entries for narrower memories.
+Data signals with more than 32 destination edges are high fanout, and those
+with more than 128 are very high fanout. Clock and reset nets are excluded.
+
 ## Detailed routing
 
 Build `//lhd` and use the DEF bundle exported by `lhd synth --emit-dir def:placed` as the routing input. The bundle records the order of the technology, cell and macro LEFs in `lefs.json`. An explicit frame can also be passed as `def:design.def lef:tech.lef lef:cells.lef`.

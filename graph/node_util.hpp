@@ -1593,6 +1593,13 @@ inline void set_pin_offset(const hhds::Pin_class& pin, int32_t off) {
 // Per-node source provenance is hhds::attrs::srcid, minted through the
 // graph's Source_locator; the old set_source/set_loc1 string+line
 // helpers are gone.
+[[nodiscard]] inline hhds::Source_span source_span_of(const hhds::Node_class& node) {
+  if (node.is_invalid()) {
+    return {};
+  }
+  const auto id = node.attr(hhds::attrs::srcid);
+  return id.has() ? node.get_graph()->source_locator().resolve_span(id.get()) : hhds::Source_span{};
+}
 
 // All drivers feeding a named sink. For a BANKED op this is the whole operand
 // BANK, in ascending pid order -- one driver per slot (Ntype's ONE DRIVER PER

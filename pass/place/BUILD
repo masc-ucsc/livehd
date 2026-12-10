@@ -625,6 +625,14 @@ cc_library(
     deps = ["@dreamplace//dreamplace/native:placer"],
 )
 
+cc_test(
+    name = "macro_seed_test",
+    size = "small",
+    srcs = ["macro_seed_test.cpp"],
+    copts = COPTS,
+    deps = [":quadratic_seed", "@googletest//:gtest_main"],
+)
+
 # Clock-driven attraction of flops in GP: the leaf-pull grouping rules (opt-in experiments, docs/placer.html).
 cc_library(
     name = "clock_attract",

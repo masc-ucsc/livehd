@@ -569,7 +569,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     }
     w.EndArray();
   }
-  if (placed || propagated) {
+  if (placed || propagated || !constraints.clocks.empty()) {
     w.Key("setup_summary");
     write_setup_summary(w, engine, bound, unit_div);
   }

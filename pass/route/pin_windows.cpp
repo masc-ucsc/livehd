@@ -423,7 +423,7 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       [&](const std::string& layer, bool horizontal) {
         return std::ranges::any_of(root.tracks, [&](const auto& t) { return t.supported() && t.layer == layer && t.axis == (horizontal ? "Y" : "X"); });
       },
-      base.upper_wide_pads, base.layers);
+      base.upper_wide_pads, base.layers, root.tracks);
   std::set<std::string> layers, fixed;
   for (size_t i = 0; i < std::min(size_t{4}, stack.layers.size()); ++i) {
     layers.insert(stack.layers[i].name);

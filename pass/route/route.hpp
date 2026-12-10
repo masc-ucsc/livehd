@@ -43,6 +43,9 @@ struct Settings {
   std::string diagnose;  // TSV: for each net left unrouted, what would have routed it (retry, rip-up, a cell move)
   std::string anim;      // JSON-lines animation log of the run (cells, wires, rip-ups, failures), for a viewer
   bool prelegal = false, tile_move = false, reserve = false, verify = false;
+  bool repair_access = false;  // worker query for access on the saved placement
+  std::string frame_step;      // coordinator query for site width or track pitch in DEF units
+  std::string chunk_region;    // rectangles in DEF units for the chunk worker's containment report
   bool access_patterns = false;  // reserve joint M2/M3 escapes on shared-track cells up front and on settle
   bool complex_first = false;    // route multi-sink nets on shared-track cells ahead of ordinary data nets
   // Nets with this many hard pins (input pins no taller than one track of the first routed layer), and nets whose
@@ -198,7 +201,7 @@ struct Settings {
   double pin_footprint = 0;        // with prelegal: signal pins per um2 of row a floating cell may show; 0 is off
   double spread = 0;               // with prelegal: fill of a tile's free rows above which the cells' wished places spread out; 0 is off
   int spread_rounds = 60;
-  int pin_tile = 27;  // Pins in a 32-track tile above which the extra cost starts.
+  int pin_tile = 27;  // Pins in a congestion gcell above which the extra cost starts.
   // A bound on detours. detour_max: a connection's path may be at most this many
   // times its reference length, the larger of its guide way (the global route's walk between its ends, with gcell
   // hints) and the distance between its ends, plus one gcell (or 16 pitches without hints); a longer path is a failure

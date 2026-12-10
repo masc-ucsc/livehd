@@ -28,6 +28,7 @@
 #include "legalize.hpp"
 #include "lhd_compile_cache.hpp"
 #include "lhd_kernel_internal.hpp"
+#include "lhd_synth_lint.hpp"
 #include "liberty_dff.hpp"
 #include "lnast.hpp"
 #include "lnast_ntype.hpp"
@@ -1695,6 +1696,28 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
   account_redone();
 }
 
+static bool compile_lint_requested(const Options& opts) {
+  return opts.command == "compile" && !opts.workdir.empty() && !opts.workdir_scratch;
+}
+
+static void write_compile_lint(const Options& opts, Result& res, const Eprp_var& var) {
+  std::vector<const hhds::Graph*> roots;
+  std::string top;
+  if (!opts.top.empty()) {
+    std::vector<std::string> names;
+    for (const auto& graph : var.graphs) {
+      names.emplace_back(graph->get_name());
+    }
+    top = resolve_top_name(names, opts.top, {});
+  }
+  for (const auto& graph : var.graphs) {
+    if (top.empty() || graph->get_name() == top) {
+      roots.push_back(graph.get());
+    }
+  }
+  write_synth_lint(opts, res, roots);
+}
+
 // Graph half shared by synth and compile: recipe passes + typed emits.
 // `lib_path` is the library the graphs in `var` live in ("" when there are
 // no graphs, e.g. a pure-LNAST run).
@@ -2263,6 +2286,10 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
     screen_dump_graphs(var, "post-recipe");
   }
 
+  if (compile_lint_requested(opts)) {
+    write_compile_lint(opts, res, var);
+  }
+
   if (const auto* lg_out = find_slot(opts.emit_dirs, "lg"); lg_out != nullptr) {
     if (lib_path.empty() || var.graphs.empty()) {
       // A type/constant-only unit (a `_pkg` file) legitimately has no lgraph.
@@ -2564,8 +2591,13 @@ Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool n
     // source+lg linking remains on the normal path.
     const bool all_sources_clean = res.compile_cache_clean_units.size() == res.compile_cache_unit_keys.size() && !res.compile_cache_unit_keys.empty();
     const bool lg_artifact_only = lg_out != nullptr && opts.emit_dirs.size() == 1 && opts.emits.empty() && opts.dumps.empty();
-    if (!need_design && all_sources_clean && lg_artifact_only && compile_cache_restore_lg_artifact(opts, res, lib_path)) {
+    Eprp_var lint_graphs;
+    auto* lint_design = compile_lint_requested(opts) ? &lint_graphs : nullptr;
+    if (!need_design && all_sources_clean && lg_artifact_only && compile_cache_restore_lg_artifact(res, lib_path, lint_design)) {
       res.outputs.push_back(lg_out->path);
+      if (lint_design != nullptr) {
+        write_compile_lint(opts, res, lint_graphs);
+      }
       const auto closure = harvest_source_files(res, var.lnasts, std::move(captured_paths));
       write_depfile(opts, res);
       write_unused_inputs(opts, res, closure);
@@ -2700,7 +2732,7 @@ Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool n
   return var;
 }
 
-void compile_command(Options& opts, Result& res) {
+void compile_command(Options& opts, Result& res) try {
   if (find_slot(opts.emit_dirs, "sim") != nullptr) {
     throw Lhd_error{"unsupported", "`--emit-dir sim:` no longer generates a C++ simulator (inou.cgen.sim was removed)",
                     "run `lhd sim` to simulate, or `lhd pass lnast-llvm --emit-dir sim:DIR` for the native kernels"};
@@ -2730,6 +2762,11 @@ void compile_command(Options& opts, Result& res) {
   // IR-only compiles declare no source-file positionals; the list is still
   // created (empty) so a Bazel action can rely on its existence.
   write_unused_inputs(opts, res, {});
+} catch (...) {
+  if (compile_lint_requested(opts) && std::ranges::find(res.outputs, (fs::path(opts.workdir) / "lint.json").string()) == res.outputs.end()) {
+    write_synth_lint(opts, res);
+  }
+  throw;
 }
 
 }  // namespace lhd

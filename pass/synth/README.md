@@ -359,8 +359,8 @@ with a region cache of its own (one made for the covers when the run has
 none), which makes that last mapping a lookup. Each recipe costs one more
 mapping; the trials stop at the first cover that meets the SDC.
 
-The recipes are in `cover_recipes` (`lhd/lhd_kernel_synth.cpp`); a recipe
-whose option the run sets is not tried. Three things vary in them:
+The recipes are in `cover_recipes` (`lhd/lhd_kernel_synth.cpp`). The mapper
+skips any recipe that would override an explicit option.
 
 - **Cell delays.** The default cover counts every cell as one level
   (`pass.abc.cells=unit`, `pass.usyn.tmap_cells=unit`): the smallest area, and
@@ -380,11 +380,13 @@ whose option the run sets is not tried. Three things vary in them:
 They were chosen from a wider set measured together on the lhdsuite designs at
 ASAP7 with an unreachable period (185 designs; 32 USYN and 16 ABC candidates,
 unit and timed, hierarchical and flat), by greedy forward selection on the
-geomean of the best slack per design, native timer. USYN has seven: six reach
-+22.5% over the default of the +23.5% that all 32 reach, and the seventh maps
+geomean of the best slack per design, using the native timer. The first six
+USYN recipes reached cumulative gains of 15.0%, 19.1%, 21.1%, 21.8%, 22.3%,
+and 22.5% against a 23.5% gain from all 32 candidates. The seventh maps
 the design as elaborated, with no restructuring, the only one that keeps a
-wide AND of independent inputs as written. ABC has five (+14.2% of +14.6%),
-mapped without the flow's `&mfs` steps (`pass.abc.mfs=false`): area work that
+wide AND of independent inputs as written. The five ABC recipes reached
+cumulative gains of 9.6%, 12.3%, 13.2%, 13.7%, and 14.2% against 14.6% for all
+16 candidates. They map with `pass.abc.mfs=false`, disabling area work that
 is three quarters of the pass on a multiplier for 1% of slack. No recipe is a
 good default: each loses on a good share of the designs, and the timed ones
 cost area.

@@ -112,9 +112,9 @@ tool runs plain shortest-first routing with no repair.
 | `--order short\|long\|pins\|fewpins` | net order; clock nets always go first |
 | `--timing F`, `--crit-frac X` | pin slacks from the placer (`"inst:pin" slack_ps`); the worst fraction X of the nets goes first by slack, the rest by `--order` |
 | `--long-frac X` | the longest fraction X of the data nets (by pin box) goes ahead of the rest, longest first |
-| `--spread F`, `--spread-rounds N` | with `--prelegal`: before the row plan, the places the floating cells wish for move out of tiles filled above F of their free row area into less dense neighbours (cell shifting on the 32-track tiles, at most N rounds); the cells are not moved, the row plan and the sites still decide |
+| `--spread F`, `--spread-rounds N` | with `--prelegal`: before the row plan, the places the floating cells wish for move out of tiles filled above F of their free row area into less dense neighbours (cell shifting on the congestion grid, at most N rounds); the cells are not moved, the row plan and the sites still decide |
 | `--pin-footprint P` | with `--prelegal`: a floating cell asks its row for the room its signal pins need at P pins per um2, on its right; given up for the whole design if the rows cannot hold it |
-| `--pin-cost K`, `--pin-tile N` | M2 and M3 wire costs `1 + K * (pins / N - 1)` times more over a 32-track tile with more than N pins (default 27, 20 pins per um2 on ASAP7), so wires that only pass a pin-dense tile go over it on M4 and above; off at K = 0 |
+| `--pin-cost K`, `--pin-tile N` | the first two routed layers apply a wire cost multiplier of `1 + K * (pins / N - 1)` in a gcell with more than N pins (default 27), encouraging through wires to use higher layers; off at K = 0 |
 | `--prelegal` | movable cells float at their input pose and take the nearest free legal site when a net first needs them; give the pose before legalization |
 | `--clock-nets F` | clock nets, one per line, for a pose written before they were tagged `USE CLOCK`: a net name, or an endpoint `cell/pin` (or a port) that keeps its name when nets are renamed |
 | `--space-frac X`, `--space-min-len N`, `--space-min-layer L` | the worst fraction X of the nets by slack whose pins span at least N nm keep the tracks next to their wires empty where still free, from layer index L up (0 is M2; default 5000 nm, M3) |
@@ -124,7 +124,7 @@ tool runs plain shortest-first routing with no repair.
 | `--stop-frac X` | stop routing new nets once the fraction X of them has wires; the rest stays unrouted (for experiments that hand the last nets to another router) |
 | `--m2-cost C`, `--m3-cost C` | relative wire cost of the two layers pins escape through (1.6 and 1.1). When neither is given and the stack has four routed layers or fewer they are 1.2 and 1.0 (stat `layer_costs_by_stack`) |
 | `--only F` | route the nets listed in F alone and leave the rest unwired; for debugging one net on an empty chip |
-| `--tile-move` | a cell that cannot be served in place moves to the cheapest free site of a nearby 32-track tile |
+| `--tile-move` | a cell that cannot be served in place moves to the cheapest free site of a nearby gcell |
 | `--anchor-frac X` | nets among the worst fraction X by slack fix their cells once routed |
 | `--reserve` | in the final passes all pins of a blocked cell take their pads together |
 | `--verify` | read the written DEF back and report rule violations, duplicate cuts and cell overlaps as `verify_*` in the statistics |
@@ -241,7 +241,14 @@ against the source and the run's artifacts). The routing steps are `rf_route`, w
   a run of up to 4 cells by one site, move the cell to the cheapest free site of
   a nearby tile, then rip up the nets that hold the tracks. Clock drivers stay.
   Flops move at most 2 sites and their leaf net is rerouted like any other.
-- Tiles are 32 M2 tracks on a side. A tile knows the track capacity the fixed
+- Congestion gcells are four single placement rows high. The router uses Liberty
+  to identify single-bit flops and their LEF footprints to choose a width. With
+  LEF alone it uses clock and data pins as a proxy. It prefers instantiated
+  masters, then single-height flops, then the narrowest footprint. The width is
+  the nearest to square that fits two such flops across, in multiples of the
+  lowest vertical routing pitch. If the pitch is too coarse, it rounds up to
+  fit the pair. Without a reference flop it rounds the square width to that
+  pitch. A gcell knows the track capacity the fixed
   metal leaves, the wires routed in it, an L-shape estimate for the nets still
   to route and the pins waiting for a pad. The site cost of a cell is its
   displacement plus the crowding of the tile.
@@ -337,12 +344,28 @@ the assembled design with the same binary. The inputs are the unrouted legalized
 ```sh
 bazel build -c opt //lhd
 bazel-bin/lhd/lhd route chunk def:placed --set route.grid=2x2 --set lhd.jobs=4 --workdir W
-bazel-bin/lhd/lhd route repair def:placed route:W/route --set route.radius=540 --workdir W
+bazel-bin/lhd/lhd route repair def:placed route:W/route --workdir W
 ```
 
-Each worker owns nets whose endpoints fall in one rectangle. It returns only
-wires whose emitted paths stay 128 DBU inside its boundary. The coordinator
-routes clocks, crossing nets, spills and failures on the original design
+Each worker owns nets whose endpoints fall in its region. It keeps a routed
+net when every wire, via pad and cut fits inside that region with the spacing
+required by its layer. The worker reads the emitted DEF for wire widths,
+end extensions and via shapes. It reserves the layer's conservative spacing
+bound and any larger nondefault spacing on the net. Stepped regions use the
+union of their rectangles. The coordinator handles routes that cross the
+boundary or use a layer without a supported spacing bound.
+
+Repair uses a default radius of ten placement sites. DEF `ROW STEP` supplies
+the site width. When it is missing, repair converts the width of the oriented
+LEF site to DEF units. For a rowless DEF, the placed cell masters identify
+compatible core sites. A diagnostic identifies missing or ambiguous widths.
+
+For a cell-scale estimate, divide the height of a single-row inverter by the
+horizontal layer's Y pitch. With placement, count distinct DEF track centers
+inside its oriented footprint. Rails, pin metal and obstructions can reduce the
+number available for signals.
+
+The coordinator routes clocks, crossing nets, spills and failures on the original design
 with the accepted metal present. With `--trunks-first` it routes clocks and
 crossings before dispatch. The workers currently load the complete placement
 and LEFs. This experiment measures routing parallelism and does not enforce
@@ -351,7 +374,9 @@ existing placement plan. The coordinator handles exterior pins and reports
 blocked pin coordinates and failure counts by placement home.
 
 `assembly.json` records ownership and reuse. `finish/feedback.tsv` gives the
-failed pin, reason and search effort for each attempted net. `findings.tsv`
+failed pin, reason and search effort for each attempted net. For a failed
+pin, `fail_access_layers` lists its eligible access metals as a JSON array.
+An empty array means the pin has no legal geometric access. `findings.tsv`
 checks the whole written design for connectivity, placement and modeled
 geometry violations. A zero process exit means the run finished. Check both
 `unrouted` and `violations` in `feedback.json` for closure.
@@ -409,18 +434,16 @@ whole-design readback preserves open nets outside the selected region in
 the feedback for subsequent rounds.
 
 `rf_feedback --reserve-first` tries to give the previously blocked cells
-compatible M1 access pads before other priority nets take those sites.
-It also enables the incident-net priority pass. Applied to the same
-four-home NVDLA M checkpoint as the ordinary repair, this removed the
-last open in one round. On two O cohorts it helped one and slightly hurt
-the other, so the default continues to reserve on demand.
+compatible pin access pads before other priority nets take those sites.
+It also enables the incident-net priority pass.
 
 Use `rf_feedback --pin-access-layers` to limit spatial release around a
-blocked pin to M1 through M3, including vias starting on those layers.
+blocked pin to its eligible access metals at the reported position. A via
+qualifies when either pad touches one of those metals. For older reports,
+repair resolves the named pin against the checkpoint DEF and supplied LEFs.
+With `--all-pins`, each endpoint supplies its own position and access layers.
 Incident nets requested with `--pin-neighbors` and nets named by a geometry
-finding remain eligible on every layer. On the same 80-net O cohort, this
-released 1,067 neighboring nets and left 372 opens. The full-layer window
-released 1,858 and left 395. On C the two windows left 1,846 and 1,845 opens.
+finding remain eligible on every layer.
 
 After a connected route, try a timing ECO from its saved DEF and verifier
 statistics. Supply native placement pin slacks, the maximum number of
@@ -509,9 +532,9 @@ Found on the way: at density targets 0.45 and 0.5 the placer died with "kernel m
 - **A share of the longest nets first** (user, 2026-11-24). All longest first is not faster and leaves more nets. A share ahead of the rest (`--long-frac`) was measured on the LiveHD eyeriss frame: with the longest 5% first the run took 1,349 CPU-seconds against 1,567, with the same wire (4,604 mm), every net routed and 157.9 MHz against 161.4. So it saves 14% of the CPU and costs 2% of the frequency; the setting is neutral on timing and is not a default. The same runs on the other two frames were stopped before they finished.
 - **Long nets without buffers.** LiveHD leaves nets of 2 to 3.6 mm behind one buffer on eyeriss, and the worst paths run through them in OpenROAD's route and in `rf_route`'s. In the eyeriss run every buffer-repair sweep was refused by the hold guard (4 in the repair step and 15 in the three repair-loop iterations): hold slack would have fallen from −337 ps to −410 to −610 ps, against an allowance of 50 ps. Setup would have improved. Either the guard needs to trade hold against setup per path, or hold repair must come after routing, or the sweep must buffer the long nets alone. This belongs to placement (see [wirelength-aware cone resynthesis](../../pass/place/README.md#wirelength-aware-cone-resynthesis)); the router can only limit the damage.
 
-### Chunk routing on NVDLA (grid workers, feedback repair)
+### Chunk routing and feedback repair
 
-**Native grid experiment.** `rf_chunks` routes tile interiors in separate processes, reserves 128 DBU at seams and gives crossing nets and spills to the coordinator. It can also route the crossing nets first. The resident router reports failed pins to the agent. `rf_feedback` releases nearby wires, routes the failed nets first, and verifies the assembly. Four interior workers on ASAP7 NVDLA M retained 18,545 routes. The first assembly had nine opens. A 540 DBU repair released 231 nets and left one open; a 1,400 DBU repair released 95 and closed it. Extraction at the 1,500 ps constraint gave 1,141.81 MHz, versus 1,148.21 MHz flat and 1,108.20 MHz for four-thread OpenROAD on the same PCRS placement. M2–M7 routing, extraction and timing used identical LEFs and constraints. The workers currently load the whole input frame. The two-terminal boundary-slot experiment below exercises independent halves. Multi-terminal boundary trees and memory-bounded routing packets remain open.
+The two-terminal boundary-slot experiment below exercises independent halves. Multi-terminal boundary trees and memory-bounded routing packets remain open.
 
 The native router now runs inside `lhd route`. `lhd route chunk` consumes the same synthesis DEF bundle and optional placement regions, schedules separate workers using the running driver, and verifies the assembly. `lhd route repair` accepts the preceding checkpoint. The driver reference gives the public commands and socket protocol.
 

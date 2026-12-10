@@ -1,4 +1,5 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+import csv
 import http.client
 import json
 import pathlib
@@ -17,8 +18,7 @@ CHUNKS = pathlib.Path(sys.argv.pop(1)).resolve()
 FEEDBACK = pathlib.Path(sys.argv.pop(1)).resolve()
 TECH = 'VERSION 5.8 ;\nBUSBITCHARS "[]" ;\nDIVIDERCHAR "/" ;\n'
 TECH += "UNITS DATABASE MICRONS 1000 ; END UNITS\nSITE core CLASS CORE ; SIZE 0.054 BY 0.270 ; END core\n"
-# The router reads its limits from the technology LEF, so the fixture states them: the rules of ASAP7 M2 to M7 and
-# its default vias, as that technology's LEF gives them.
+# Routing and cut layers in the fixture carry their own spacing and enclosure rules.
 RULES = {
     2: ("0.018", "0.036", " AREA 0.000666 ; MINSIZE 0.037 0.018 ;\n"
         ' PROPERTY LEF58_SPACING "SPACING 0.018 ENDOFLINE 0.025 WITHIN 0.02 ENDTOEND 0.031 PARALLELEDGE 0.025 WITHIN 0.02 ;" ;\n'
@@ -132,6 +132,46 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(stats["cells_settled_up_front"], 1)
         (self.root / "clock.txt").write_text("stale_name\n")
         self.assertIn("stale_name", self.run_router(frame, "--clock-nets", "clock.txt", success=False))
+
+    def test_congestion_gcell_follows_row_height_and_small_flop_footprint(self):
+        def clocked(name, width, height, clock=True):
+            return (f"MACRO {name}\n CLASS CORE ; SITE core ; SIZE {width} BY {height} ;\n"
+                    f" PIN trig DIRECTION INPUT ; USE {'CLOCK' if clock else 'SIGNAL'} ; END trig\n"
+                    " PIN i DIRECTION INPUT ; END i\n PIN o DIRECTION OUTPUT ; END o\n"
+                    f"END {name}\n")
+
+        masters = (clocked("compact", "0.216", "0.270") + clocked("square", "0.432", "0.270")
+                   + clocked("tall", "0.648", "0.540") + clocked("plain", "0.324", "0.270", clock=False))
+        frame = self.frame().replace("( 720 720 )", "( 2160 2160 )")
+        stats = self.run_router(frame)
+        self.assertEqual((stats["gcell_width_dbu"], stats["gcell_height_dbu"]), (1080, 1080))
+        (self.root / "cells.lef").write_text(CELLS.replace("END LIBRARY", masters + "END LIBRARY"))
+        for name, width, height, total in [(None, 612, 270, 8), ("square", 1080, 270, 8), ("tall", 1296, 540, 4)]:
+            with self.subTest(master=name):
+                design = (frame.replace("COMPONENTS 0 ;", f"COMPONENTS 1 ;\n- u {name} + FIXED ( 0 270 ) N ;")
+                          if name else frame)
+                stats = self.run_router(design)
+                w, h = stats["gcell_width_dbu"], stats["gcell_height_dbu"]
+                self.assertEqual((w, h, stats["gcell_flop_height_dbu"]), (width, 1080, height))
+                self.assertEqual((w // stats["gcell_flop_width_dbu"]) * (h // height), total)
+
+        # Liberty identifies the unmarked clock and distinguishes a latch from a single-bit ff.
+        (self.root / "cells.lib").write_text('library (t) { cell (plain) { ff (q, qn) { clocked_on : "trig"; } }'
+                                             ' cell (compact) { latch (q, qn) { enable : "trig"; } } }')
+        stats = self.run_router(frame, "--liberty", "cells.lib")
+        self.assertEqual((stats["gcell_flop_width_dbu"], stats["gcell_width_dbu"]), (324, 936))
+
+        # Change only the vertical DEF pitch. The width snaps to it and the four-row height stays fixed.
+        sparse_tracks = frame.replace("STEP 36 LAYER M3", "STEP 72 LAYER M3")
+        stats = self.run_router(sparse_tracks)
+        self.assertEqual((stats["gcell_width_dbu"], stats["gcell_height_dbu"]), (576, 1080))
+
+        # A two-row placement site declares its constituent single rows in LEF.
+        (self.root / "tech.lef").write_text(TECH.replace(
+            "END core", "END core\nSITE pair CLASS CORE ; SIZE 0.054 BY 0.540 ; ROWPATTERN core N core FS ; END pair"))
+        (self.root / "cells.lef").write_text(CELLS.replace("END LIBRARY", clocked("tall", "0.648", "0.540") + "END LIBRARY"))
+        stats = self.run_router(frame.replace("ROW row core", "ROW row pair"))
+        self.assertEqual((stats["gcell_width_dbu"], stats["gcell_height_dbu"], stats["gcell_flop_height_dbu"]), (1296, 1080, 540))
 
     def test_prelegal_sink_overlaps_fixed_cell(self):
         cells = ["- buf BUF + FIXED ( 270 270 ) N ;", "- immovable BUF + FIXED ( 54 270 ) N ;",
@@ -599,6 +639,50 @@ END STRAP
         self.assertEqual(json.loads((self.root / "chunk/route/inputs.json").read_text())["layers"], "M2:M4")
 
 
+    def test_frame_step_uses_def_grid_then_compatible_lef_dimensions(self):
+        header = self.frame(tracks=()).replace("MICRONS 1000", "MICRONS 2000")
+        row = "ROW row core 0 270 N DO 10 BY 1 STEP 54 0 ;"
+        self.assertIn(row, header)
+        # LEF units differ from the DEF. Each nonpreferred pitch is deliberately smaller.
+        tech = ("VERSION 5.8 ;\nUNITS DATABASE MICRONS 10000 ; END UNITS\n"
+                "SITE slim CLASS CORE ; SIZE 0.073 BY 0.280 ; END slim\n"
+                "SITE other CLASS CORE ; SIZE 0.105 BY 0.320 ; END other\n"
+                "LAYER east TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.009 0.063 ; WIDTH 0.012 ; END east\n"
+                "LAYER north TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.041 0.008 ; WIDTH 0.012 ; END north\nEND LIBRARY\n")
+        defs = self.root / "grid.def"
+        lib = self.root / "grid.lef"
+        lib.write_text(tech)
+        (self.root / "cells.lef").write_text(CELLS.replace("CLASS CORE ; ORIGIN", "CLASS CORE ; SITE slim ; ORIGIN"))
+
+        def check(dim, replacement, expected, components=""):
+            frame = header.replace(row, replacement)
+            if components:
+                frame = frame.replace("COMPONENTS 0 ;", "COMPONENTS 1 ;\n" + components)
+            defs.write_text(frame)
+            result = subprocess.run([ROUTER, "--route-worker", "--frame-step", dim, defs, "-", lib, "cells.lef"],
+                                    capture_output=True, cwd=self.root, text=True, timeout=10)
+            if isinstance(expected, int):
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(int(result.stdout), expected)
+            else:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+
+        check("site", "ROW r slim 0 0 N DO 10 BY 1\n STEP 121 0 ;", 121)
+        check("pitch", "TRACKS Y 10 DO 5 STEP 180 LAYER east ;\nTRACKS X 12 DO 5\n STEP 109 LAYER north ;", 109)
+        check("site", "ROW r slim 0 0 N ;", 146)
+        check("site", "ROW r other 0 0 W ;", 640)
+        check("site", "", 146, "- c BUF + FIXED ( 0 0 ) N ;")
+        check("site", "", "ambiguous row site width")
+        check("site", "ROW a slim 0 0 N ;\nROW b other 0 280 FS ;", "ambiguous row site width")
+        check("site", "ROW r absent 0 0 N ;", "missing row site width for absent")
+        check("pitch", "", 82)
+        lib.write_text(tech.replace("SITE other CLASS CORE", "SITE other CLASS PAD"))
+        check("site", "", 146)
+        lib.write_text("VERSION 5.8 ;\nEND LIBRARY\n")
+        check("site", "", "missing row site width")
+        check("pitch", "", "missing routing-track pitch")
+
     def test_parallel_chunks_and_feedback(self):
         self.with_vias()
         frame = self.two_cells().replace("( 720 720 )", "( 1440 720 )").replace("( 108 270 )", "( 216 270 )")
@@ -612,6 +696,18 @@ END STRAP
         self.assertEqual(trial.returncode, 0, trial.stderr)
         self.assertEqual(json.loads(trial.stdout)["retained"], 1)
         self.assertEqual(json.loads(trial.stdout)["violations"], {})
+        # Both cell origins are in the lower region, while their pin landings extend above it.
+        plan = [{"class": "livehd.placement.chunk_plan", "design": "tiny", "chunks": [
+            {"id": "low", "box_dbu": [0, 0, 1440, 275]}, {"id": "high", "box_dbu": [0, 275, 1440, 720]}]}]
+        (self.root / "seam.json").write_text(json.dumps(plan))
+        spill = subprocess.run([CHUNKS, "--lhd", ROUTER, "--plan", "seam.json", "--out", "spill",
+                                "in.def", "tech.lef", "cells.lef"], cwd=self.root, capture_output=True, text=True, timeout=10)
+        self.assertEqual(spill.returncode, 0, spill.stderr)
+        stats = json.loads(spill.stdout)
+        self.assertEqual((stats["retained"], stats["unrouted"], stats["violations"]), (0, 0, {}))
+        with (self.root / "spill/worker-0/feedback.tsv").open() as report:
+            net = next(csv.DictReader(report, delimiter="\t"))
+            self.assertEqual((net["status"], net["inside_chunk"]), ("routed", "0"))
         automatic = subprocess.run([CHUNKS, "--out", "automatic", "in.def", "tech.lef", "cells.lef"],
                                    cwd=self.root, capture_output=True, text=True, check=True, timeout=10)
         self.assertEqual(json.loads(automatic.stdout)["grid"], [2, 1])
@@ -630,6 +726,7 @@ END STRAP
         self.assertEqual(repair.returncode, 0, repair.stderr)
         self.assertEqual(json.loads(repair.stdout)["previous_unrouted"], 1)
         self.assertEqual(json.loads(repair.stdout)["prior_failure_nets"], 1)
+        self.assertEqual(json.loads(repair.stdout)["radius"], 540)
         self.assertEqual(json.loads(repair.stdout)["violations"], {})
 
     def test_targeted_repair_preserves_unselected_open(self):
@@ -700,6 +797,55 @@ END STRAP
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertEqual(json.loads((self.root / folder / "released.json").read_text()), expected)
             self.assertEqual(json.loads(run.stdout)["violations"], {})
+
+    def test_repair_matches_each_endpoint_and_both_via_pads(self):
+        self.with_vias()
+
+        def terminal(name, net, layer, x, y):
+            return (f"- {name} + NET {net} + DIRECTION INOUT + LAYER {layer} ( -20 -20 ) ( 20 20 ) "
+                    f"+ FIXED ( {x} {y} ) N ;")
+
+        pins = [terminal("lower", "open", "M2", 126, 90), terminal("upper", "open", "M4", 594, 534)]
+        nets = ["- open ( PIN lower ) ( PIN upper ) ;"]
+        for name, layer, x, y in (("near_low", "M2", 90, 54), ("wrong_low", "M4", 90, 54),
+                                  ("wrong_high", "M2", 486, 486), ("near_high", "M4", 486, 486)):
+            pins.extend([terminal(name + "a", name, layer, x, y), terminal(name + "b", name, layer, x + 144, y)])
+            nets.append(f"- {name} ( PIN {name}a ) ( PIN {name}b )\n"
+                        f"      + ROUTED {layer} ( {x} {y} 12 ) ( {x + 144} * 12 ) ;")
+        for net, x, via in (("crossing", 558, "VIA34"), ("local", 630, "custom")):
+            pins.extend([terminal(net + "a", net, "M3", x, 582), terminal(net + "b", net, "M4", x, 582)])
+            nets.append(f"- {net} ( PIN {net}a ) ( PIN {net}b )\n      + ROUTED M3 ( {x} 582 ) {via} ;")
+        vias = ("VIAS 1 ;\n- custom + RECT M3 ( -9 -17 ) ( 9 17 ) + RECT V3 ( -9 -12 ) ( 9 12 ) "
+                "+ RECT M4 ( -20 -12 ) ( 20 12 ) ;\nEND VIAS\n")
+        wall = "BLOCKAGES 7 ;\n" + "".join(f"- LAYER M{i} RECT ( 260 0 ) ( 420 720 ) ;\n" for i in range(1, 8)) + "END BLOCKAGES\n"
+        frame = self.frame(nets=nets, pins=pins).replace("COMPONENTS 0", vias + wall + "COMPONENTS 0", 1)
+        self.run_router(frame, "--report", "feedback.tsv", output="routed.def")
+        report = self.root / "feedback.tsv"
+        with report.open() as src:
+            rows = csv.DictReader(src, delimiter="\t")
+            fields = rows.fieldnames
+            failure = next(r for r in rows if r["net"] == "open")
+        self.assertEqual((failure["status"], failure["fail_pin"], json.loads(failure["fail_access_layers"])), ("failed", "upper", ["M4"]))
+        upper = {"near_high", "crossing", "local"}
+        for mode, expected in (("reported", upper), ("all", upper | {"near_low"}), ("legacy", upper),
+                               ("saved", {"near_low"}), ("inaccessible", set())):
+            with self.subTest(mode=mode):
+                row = failure.copy()
+                if mode == "saved":
+                    row.update(fail_x_dbu="126", fail_y_dbu="90", fail_access_layers='["M2"]')
+                if mode == "inaccessible":
+                    row["fail_access_layers"] = "[]"
+                with report.open("w") as dst:
+                    columns = [f for f in fields if f != "fail_access_layers"] if mode == "legacy" else fields
+                    writer = csv.DictWriter(dst, fieldnames=columns, delimiter="\t", extrasaction="ignore")
+                    writer.writeheader()
+                    writer.writerow(row)
+                cmd = [FEEDBACK, "--lhd", ROUTER, "--radius", "74", "--pin-access-layers", "--out", mode]
+                if mode == "all":
+                    cmd.append("--all-pins")
+                run = subprocess.run([*cmd, ".", "tech.lef", "cells.lef"], cwd=self.root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(set(json.loads((self.root / mode / "released.json").read_text())), expected)
 
     def test_placement_home_socket(self):
         self.with_vias()
