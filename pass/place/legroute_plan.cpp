@@ -795,6 +795,8 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     size_t alternatives = 0, regrouped = 0, nonlocal = 0, recovered_forks = 0, direct_nets = 0, direct_sinks = 0;
     size_t overloaded = 0, overloaded_staged = 0;  // short nets off the critical paths past their source's max_capacitance
     double direct_gain_ps = 0;
+    size_t timed_nets = 0, timed_buffers = 0;
+    double timed_gain_ps = 0, timed_gain_sum_ps = 0;
     int farthest = 0;
     std::string split_example;
     double max_added_ps = 0;
@@ -975,6 +977,12 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       overloaded_staged += over_limit;
       direct_sinks += selected->direct_sinks;
       direct_gain_ps = std::max(direct_gain_ps, selected->direct_gain_ps);
+      if (selected->timed) {
+        ++timed_nets;
+        timed_buffers += selected->masters.size();
+        timed_gain_ps = std::max(timed_gain_ps, selected->timed_gain_ps);
+        timed_gain_sum_ps += selected->timed_gain_ps;
+      }
       nonlocal += selected->farthest_split_tiles > 1;
       max_added_ps = std::max(max_added_ps, selected->max_added_ps);
       if (selected->farthest_split_tiles > farthest) {
@@ -1094,6 +1102,10 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       if (direct_nets) {
         std::fprintf(stderr, "legroute plan: kept %zu critical sinks of %zu nets off the fanout stages; largest modeled slack gain %.3f ps\n", direct_sinks,
                      direct_nets, direct_gain_ps);
+      }
+      if (timed_nets) {
+        std::fprintf(stderr, "legroute plan: %zu critical nets took the slack-driven tree (%zu buffers); modeled slack gain mean %.3f ps, largest %.3f ps\n",
+                     timed_nets, timed_buffers, timed_gain_sum_ps / double(timed_nets), timed_gain_ps);
       }
       if (overloaded) {
         std::fprintf(stderr, "legroute plan: %zu short nets off the critical paths load their source past its max_capacitance; %zu got a stage\n", overloaded,

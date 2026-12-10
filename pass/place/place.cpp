@@ -522,6 +522,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
       if (o.critical_buffer_sinks) {
         h = hash_text("global-buffer-plan-critical-sinks-v1", h);
       }
+      if (o.timed_buffer_trees) {
+        h = hash_text("global-buffer-plan-timed-trees-v1", h);
+      }
     }
     if (o.virtual_repeater_model) {
       h = hash_text("virtual-repeaters", h);

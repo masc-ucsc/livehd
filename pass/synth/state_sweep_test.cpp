@@ -589,6 +589,24 @@ TEST(StateSweep, ARegisterWhoseResetValueDiffersFromWhatItLoadsStaysARegister) {
   EXPECT_EQ(nodes_of(g, Ntype_op::Flop).size(), 1U);
 }
 
+// A register with no reset and no initial value powers on at zero, as a two-state simulation and a bounded
+// equivalence check take it: loading only 5 it reads 0 and then 5, loading only 0 it is the constant.
+TEST(StateSweep, ARegisterWithoutResetIsAConstantOnlyWhenItLoadsZero) {
+  for (const int64_t loaded : {5, 0}) {
+    hhds::GraphLibrary library;
+    auto m = make_module(library, "top", 8, 8);
+    auto& g = *m.graph;
+    auto reg = make_reg(g, gu::create_const(g, *Dlop::create_integer(loaded)), g.get_input_pin("clk"), 8, "loaded");
+    g.get_input_pin("d").connect_sink(gu::setup_sink_pid(reg, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "enable"))));
+    reg.create_driver_pin(0).connect_sink(g.get_output_pin("o"));
+
+    const auto stats = sweep({m.graph}, "top");
+    ASSERT_TRUE(stats);
+    EXPECT_EQ(stats->registers_constant, loaded == 0 ? 1U : 0U) << loaded;
+    EXPECT_EQ(nodes_of(g, Ntype_op::Flop).size(), loaded == 0 ? 0U : 1U) << loaded;
+  }
+}
+
 TEST(StateSweep, HotmuxControlsAreObservedInFullAndItsValuesWhereTheOutputIs) {
   hhds::GraphLibrary library;
   auto m = make_module(library, "top", 32, 4);

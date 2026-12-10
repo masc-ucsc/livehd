@@ -191,6 +191,8 @@ struct Buffer_fit {
   size_t moved_sink = 0;
   size_t direct_sinks = 0;    // critical sinks kept off the fanout stages (0: the balanced tree)
   double direct_gain_ps = 0;  // modeled worst-slack gain of that shape over the balanced tree
+  bool timed = false;         // the slack-driven tree replaced the counted one
+  double timed_gain_ps = 0;   // its modeled worst-slack gain over the tree it replaced
 };
 std::optional<Buffer_fit> choose_buffer_tree(const Grid&, const Global_net&, const Global_tree&, const Legroute_options::Buffer_drive&,
                                              const std::vector<double>& sink_ff, double source_ohm, double base_area, size_t remaining, double area_budget,

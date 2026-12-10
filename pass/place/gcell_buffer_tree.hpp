@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
+#include <optional>
 #include <queue>
 #include <span>
 #include <stdexcept>
@@ -168,6 +170,263 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
       }
     }
   }
+  return result;
+}
+
+// A timed tree: buffers placed on the routed tree by the delay they give each sink, not by a count.
+// A cell's delay is a line over its load (intrinsic + resistance * load); a wire is an Elmore segment.
+struct Timed_strength {
+  double input_ff = 0, intrinsic_ps = 0, resistance_ohm = 0, max_cap_ff = 0;  // max_cap_ff 0: no limit
+  unsigned fanout = 0;                                                        // the most loads one stage may drive
+};
+struct Timed_sink {
+  double cap_ff = 0, required_ps = 0;  // required_ps: later is less urgent; infinity: never critical
+  double stub = 0;                     // wire from the pin to the center of its tile
+};
+struct Timed_wire {
+  double ohm = 0, cap_ff = 0;  // per unit of length
+};
+struct Timed_tree {
+  Buffer_topology topology;
+  std::vector<int> strengths;  // per branch of the topology: the index of its drive strength
+  double slack_ps = 0;         // the least required time less modeled arrival over the sinks, the source's own delay included
+};
+
+// The buffered tree with the best worst sink on a routed tree (van Ginneken's dynamic program with several drive
+// strengths). Every tile keeps the options of its subtree that no other option beats in both load and required time;
+// a buffer may stand at any tile `site` allows (empty: all), two in a row for a ramp. `buffer_cost_ps` is what a buffer
+// must gain on the worst sink to be used. `keep` bounds the options a tile hands up. Nothing: the tree is disconnected, or no sink has a
+// required time.
+inline std::optional<Timed_tree> timed_buffer_tree(std::span<const std::pair<int, int>> edges, std::span<const int> pins, std::span<const Timed_sink> sinks,
+                                                   std::span<const Timed_strength> strengths, double source_ohm, unsigned source_fanout, double source_stub,
+                                                   Timed_wire wire, int columns, int64_t width, int64_t height, double buffer_cost_ps,
+                                                   const std::function<bool(int)>& site = {}, size_t keep = 32) {
+  if (pins.size() < 2 || pins.size() != sinks.size() + 1 || strengths.empty() || columns <= 0 || keep < 2) {
+    throw std::invalid_argument("invalid timed buffer tree");
+  }
+  // What hangs unbuffered below a point: one sink, two shapes joined, or a buffer over a shape.
+  struct Shape {
+    int a, b, strength, tile;  // strength >= 0: a buffer at tile over shape a; b < 0: sink a; else shapes a and b
+  };
+  // What a subtree asks of its driver. `cost` is buffer_cost_ps for every buffer inside: an option is worth its
+  // required time less its cost, so a buffer is used only where it gains more than that on the worst sink.
+  struct Option {
+    double cap, required;
+    unsigned count;
+    int shape;
+    double cost = 0;
+    double worth() const { return required - cost; }
+  };
+  struct Vertex {
+    std::vector<int> adjacent, loads;
+    int parent = -1;
+    std::vector<Option> options;
+  };
+  std::vector<Shape> shapes;
+  std::map<int, Vertex> vertices;
+  for (const auto& [a, b] : edges) {
+    vertices[a].adjacent.push_back(b);
+    vertices[b].adjacent.push_back(a);
+  }
+  const int root = pins.front();
+  vertices[root].parent = root;
+  for (size_t i = 1; i < pins.size(); ++i) {
+    vertices[pins[i]].loads.push_back(int(i - 1));
+  }
+  std::vector<int> order{root};
+  for (size_t i = 0; i < order.size(); ++i) {
+    auto& here = vertices.at(order[i]);
+    std::ranges::sort(here.adjacent);
+    for (int tile : here.adjacent) {
+      auto& child = vertices.at(tile);
+      if (child.parent < 0) {
+        child.parent = order[i];
+        order.push_back(tile);
+      }
+    }
+  }
+  if (order.size() != vertices.size()) {
+    return {};
+  }
+  unsigned most = std::max(2u, source_fanout);
+  for (const auto& s : strengths) {
+    most = std::max(most, s.fanout);
+  }
+  const auto prune = [&](std::vector<Option>& list) {
+    std::ranges::sort(list, [](const Option& a, const Option& b) { return std::tuple{a.cap, -a.worth(), a.count} < std::tuple{b.cap, -b.worth(), b.count}; });
+    size_t kept = 0;
+    for (const auto& option : list) {
+      if (!kept || option.worth() > list[kept - 1].worth() + 1e-9) {
+        list[kept++] = option;
+      }
+    }
+    list.resize(kept);
+    if (list.size() > keep) {
+      std::vector<Option> thin;
+      thin.reserve(keep);
+      for (size_t i = 0; i < keep; ++i) {
+        thin.push_back(list[i * (list.size() - 1) / (keep - 1)]);
+      }
+      list = std::move(thin);
+    }
+  };
+  // Two subtrees on one point: the loads add and the earlier required time rules. Both lists rise in load and in
+  // worth, so one walk meets the pairs worth keeping. The empty frontier (shape -1) adds nothing.
+  const auto join = [&](const std::vector<Option>& left, const std::vector<Option>& right, bool bounded, std::vector<Option>& out) {
+    for (size_t i = 0, j = 0; i < left.size() && j < right.size();) {
+      const auto &a = left[i], &b = right[j];
+      if (a.shape < 0 || b.shape < 0) {
+        out.push_back(a.shape < 0 ? b : a);
+      } else if (!bounded || a.count + b.count <= most) {
+        shapes.push_back({a.shape, b.shape, -1, -1});
+        out.push_back({a.cap + b.cap, std::min(a.required, b.required), a.count + b.count, int(shapes.size() - 1), a.cost + b.cost});
+      }
+      if (a.worth() < b.worth()) {
+        ++i;
+      } else if (b.worth() < a.worth()) {
+        ++j;
+      } else {
+        ++i;
+        ++j;
+      }
+    }
+  };
+  // One buffer of each strength over the option of `from` it serves best, added to `out` (which may be `from`).
+  const auto stage = [&](const std::vector<Option>& from, int tile, std::vector<Option>& out) {
+    std::vector<Option> staged;
+    for (size_t k = 0; k < strengths.size(); ++k) {
+      const auto& s = strengths[k];
+      const Option* best = nullptr;
+      double value = 0;
+      for (const auto& option : from) {
+        if (option.shape < 0 || option.count > s.fanout || (s.max_cap_ff > 0 && option.cap > s.max_cap_ff)) {
+          continue;
+        }
+        const double through = option.required - s.intrinsic_ps - s.resistance_ohm * option.cap * 1e-3;
+        if (!best || through - option.cost > value - best->cost) {
+          best = &option;
+          value = through;
+        }
+      }
+      if (best) {
+        shapes.push_back({best->shape, -1, int(k), tile});
+        staged.push_back({s.input_ff, value, 1, int(shapes.size() - 1), best->cost + buffer_cost_ps});
+      }
+    }
+    out.insert(out.end(), staged.begin(), staged.end());
+  };
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    const int tile = *it;
+    auto& here = vertices.at(tile);
+    // What meets at this tile: its sinks and the subtrees of its children, each a list of options.
+    std::vector<std::vector<Option>> items;
+    for (int load : here.loads) {
+      const auto& sink = sinks[load];
+      shapes.push_back({load, -1, -1, -1});
+      items.push_back({
+          {sink.cap_ff + sink.stub * wire.cap_ff, sink.required_ps - sink.stub * wire.ohm * (sink.cap_ff + 0.5 * sink.stub * wire.cap_ff) * 1e-3, 1,
+           int(shapes.size() - 1), 0}
+      });
+    }
+    for (int next : here.adjacent) {
+      auto& child = vertices.at(next);
+      if (child.parent != tile || next == root || child.options.empty()) {
+        continue;  // not below this tile, or a tile of the route with nothing below it
+      }
+      const double length = next / columns == tile / columns ? width : height;
+      for (auto& option : child.options) {
+        option.required -= length * wire.ohm * (option.cap + 0.5 * length * wire.cap_ff) * 1e-3;
+        option.cap += length * wire.cap_ff;
+      }
+      prune(child.options);
+      items.push_back(std::move(child.options));
+    }
+    if (items.empty()) {
+      continue;
+    }
+    // Least urgent first. A stage takes a run of neighbours in that order (sinks due together share a buffer), or
+    // everything gathered so far: the least urgent loads end up deepest and the most urgent ones nearest the source.
+    std::ranges::stable_sort(items, [](const auto& a, const auto& b) { return a.back().required > b.back().required; });
+    const bool sited = !site || site(tile);
+    std::vector<std::vector<Option>> gathered(items.size() + 1);
+    gathered[0] = {
+        {0, std::numeric_limits<double>::infinity(), 0, -1, 0}
+    };
+    for (size_t i = 1; i <= items.size(); ++i) {
+      std::vector<Option> found, run;
+      for (size_t j = i; j-- > 0 && i - j <= most;) {  // the run: items j .. i - 1
+        if (j + 1 == i) {
+          run = items[j];
+        } else {
+          std::vector<Option> longer;
+          join(items[j], run, true, longer);
+          prune(longer);
+          run = std::move(longer);
+          if (run.empty()) {
+            break;
+          }
+        }
+        join(gathered[j], run, true, found);
+        if (sited) {
+          std::vector<Option> staged;
+          stage(run, tile, staged);
+          prune(staged);
+          join(gathered[j], staged, true, found);
+        }
+      }
+      if (found.empty()) {
+        join(gathered[i - 1], items[i - 1], false, found);  // over every stage's count: the caller sees the excess
+      }
+      prune(found);
+      if (sited) {
+        stage(found, tile, found);
+        prune(found);
+      }
+      gathered[i] = std::move(found);
+    }
+    here.options = std::move(gathered.back());
+  }
+  const Option* chosen = nullptr;
+  double slack = 0;
+  for (bool bounded : {true, false}) {
+    for (const auto& option : vertices.at(root).options) {
+      if (bounded && option.count > std::max(2u, source_fanout)) {
+        continue;
+      }
+      const double at_source
+          = option.required
+            - (source_ohm * (option.cap + source_stub * wire.cap_ff) + source_stub * wire.ohm * (option.cap + 0.5 * source_stub * wire.cap_ff)) * 1e-3;
+      if (!chosen || at_source - option.cost > slack - chosen->cost) {
+        chosen = &option;
+        slack = at_source;
+      }
+    }
+    if (chosen) {
+      break;
+    }
+  }
+  if (!chosen || !(slack < std::numeric_limits<double>::infinity())) {
+    return {};
+  }
+  Timed_tree result;
+  result.slack_ps = slack;
+  // Branches in postorder: a branch only refers to earlier ones.
+  const auto collect = [&](auto&& self, int id, std::vector<int>& loads) -> void {
+    const Shape shape = shapes[id];
+    if (shape.strength >= 0) {
+      std::vector<int> inner;
+      self(self, shape.a, inner);
+      result.topology.branches.push_back({shape.tile, std::move(inner)});
+      result.strengths.push_back(shape.strength);
+      loads.push_back(-int(result.topology.branches.size()));
+    } else if (shape.b < 0) {
+      loads.push_back(shape.a);
+    } else {
+      self(self, shape.a, loads);
+      self(self, shape.b, loads);
+    }
+  };
+  collect(collect, chosen->shape, result.topology.root);
   return result;
 }
 }  // namespace livehd::gcell

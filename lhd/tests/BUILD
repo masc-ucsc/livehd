@@ -3579,6 +3579,19 @@ sh_test(
     ],
 )
 
+# synth.covers: a synthesis-only run that misses its SDC maps the mapper's alternative recipes and keeps the best one,
+# with both mappers; off, a met period and a user-set option map fewer; the kept netlist is LEC-proven.
+sh_test(
+    name = "lhd_synth_covers_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_synth_covers_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
 # The workdir physical record (pass/synth/physical_record.hpp, todo 2t-tmap step 5): a placed run with the native
 # mapper records what it measured at the mapped roots, and the same logic mapped again takes the measured wires.
 sh_test(

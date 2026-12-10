@@ -258,7 +258,10 @@ std::string Abc_backend::resolve_flow(std::string_view builtin) const {
 }
 
 std::string Abc_backend::subst_flow(std::string f) const {
-  f = flag_subst(std::move(f), "{D}", 'D', region_.delay);
+  // ABC reads `&nf -D` with atoi and refuses the command at 0: a target under one picosecond (a 1 ps SDC period
+  // scaled by delay_frac) is its smallest one, not an error.
+  const auto delay_ps = region_.delay.empty() ? 1.0 : std::strtod(region_.delay.c_str(), nullptr);
+  f = flag_subst(std::move(f), "{D}", 'D', delay_ps > 0.0 && delay_ps < 1.0 ? std::string{"1"} : region_.delay);
   f = flag_subst(std::move(f), "{L}", 'L', region_.load);
   // {B} is the region budget, already spelled as a flag (`-D <ps>`) or empty.
   f = subst(std::move(f), "{B}", budget_flag_);
@@ -302,7 +305,14 @@ std::string Abc_backend::comb_flow() const {
     // `none` disables the timed second candidate, not untimed synthesis.
     return region_.area_flow == "none" ? subst_flow(with_pre(resolve_flow(kAreaFlow))) : area_flow();
   }
-  return subst_flow(with_pre(resolve_flow(kCombFlow)));
+  auto flow = resolve_flow(kCombFlow);
+  if (!base_.mfs) {
+    constexpr std::string_view kMfs = "&mfs; ";
+    for (auto at = flow.find(kMfs); at != std::string::npos; at = flow.find(kMfs, at)) {
+      flow.erase(at, kMfs.size());
+    }
+  }
+  return subst_flow(with_pre(std::move(flow)));
 }
 
 std::string Abc_backend::area_flow() const {
@@ -351,10 +361,11 @@ std::string Abc_backend::resolve_recipe(const synth::Region_ctx& ctx) const {
   // the tails' `-D` for this region; repeated here so a margin change under a
   // flop-less region still reads as a different recipe).
   return std::format(
-      "native-wiring=2|comb={}|adder={}|block={}|mult={}|nldm={}|arelax={}|genlib=unit|area={}|margin={}|"
+      "native-wiring=2|comb={}|adder={}|block={}|mult={}|nldm={}|arelax={}|genlib={}|area={}|margin={}|"
       "objective=budget|barrel={}",
       comb_flow(), static_cast<int>(region_.adder), region_.block_size, static_cast<int>(region_.multiplier), ctx.timing_requested ? 1 : 0,
-      region_.area_relax_pct, region_.area_flow == "none" ? std::string{"none"} : area_flow(), ctx.margin_ps, region_.reverse_barrel);
+      region_.area_relax_pct, base_.timed_cells ? "timed" : "unit", region_.area_flow == "none" ? std::string{"none"} : area_flow(), ctx.margin_ps,
+      region_.reverse_barrel);
 }
 
 synth::Region_backend::Start Abc_backend::start(const synth::Region_ctx& ctx) {
@@ -391,7 +402,7 @@ bool Abc_backend::start_session() {
   // read back as a null-pData node and silently collapse its cone to const0.
   std::string why;
   const auto image = scl_image(base_.library, base_.liberty_cache, why);
-  if (image == nullptr || !load_scl(frame, *image, base_.library, why)) {
+  if (image == nullptr || !load_scl(frame, *image, base_.library, why, base_.timed_cells)) {
     livehd::diag::err("pass.abc", "read-lib", "unsupported").msg("ABC could not read the Liberty library '{}': {}", base_.library, why).fatal();
     return false;
   }
@@ -432,18 +443,18 @@ bool Abc_backend::start_session() {
   }
 
   if (timing_requested_) {
-    // The mapper keeps `read_lib -s`'s unit-delay GENLIB (every pin 1.00: `&nf`
-    // minimizes logic depth on the smallest cells) and the SCL steps -- the
-    // `buffer`/`upsize`/`dnsize` tails and the `stime`-shaped QoR timer, all of
-    // which walk `pAbc->pLibScl`'s per-pin NLDM surfaces -- own every physical
-    // decision. The gain-100 GENLIB this used to install for a delay target
-    // (`Abc_SclInstallGenlib(scl, 0, 100, fUseAll=1, 0)`) made `&nf` chase
-    // delay it could not see the budget for: measured over 15 lhdtrack
-    // designs it cost 1.63x yosys's area on ASAP7 (unit + `dnsize -D`: 1.24x)
-    // and 1.15x on sky130 (1.22x before the area candidate, 1.07x with it) for
-    // the same number of periods met. What the SCL path needs is 2-D tables;
-    // a scalar-only Liberty keeps the unbuffered, unsized mapping (see the
-    // tail strip in map_region) and says so once.
+    // The mapper covers against the GENLIB load_scl installed and the SCL steps -- the `buffer`/`upsize`/`dnsize`
+    // tails and the `stime`-shaped QoR timer, all of which walk `pAbc->pLibScl`'s per-pin NLDM surfaces -- own every
+    // physical decision. By default that GENLIB is `read_lib -s`'s unit-delay one (every pin 1.00: `&nf` minimizes
+    // logic depth on the smallest cells). `cells=timed` installs the gain-100 one
+    // (`Abc_SclInstallGenlib(scl, 0, 100, fUseAll=1, 0)`), where each cell has its own delay. Neither is the better
+    // default. Timed is faster: a level of the unit cover may be a two-stage AND-OR cell at three times the delay of
+    // a NAND, and over the lhdsuite designs with an unreachable period the timed cover ends 8% ahead in frequency,
+    // after trees and sizing. It is larger: +21% area there, and with a period to meet, over 15 lhdtrack designs,
+    // 1.63x yosys's area on ASAP7 (unit + `dnsize -D`: 1.24x) and 1.15x on sky130 for the same number of periods
+    // met. So unit is the default and timed is what `synth.covers` turns to when the period is missed. What the SCL
+    // path needs is 2-D tables; a scalar-only Liberty keeps the unbuffered, unsized mapping (see the tail strip in
+    // map_region) and says so once.
     if (lib_has_nldm_timing(static_cast<SC_Lib*>(Abc_FrameReadLibScl()))) {
       scl_timing_ok_ = true;
     } else {

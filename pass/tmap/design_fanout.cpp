@@ -44,16 +44,16 @@ struct Entry {
   std::vector<hhds::Pin_class> sinks;
 };
 
-// The tree buffer: the smallest one that drives a full stage of loads at near the best delay (the rule of
-// synth::Cell_library::select_fanout_buffer), else the smallest buffer of an untimed library.
-std::optional<uint32_t> tree_buffer(const Match_library& cells, uint32_t max_fanout) {
+// The tree buffer (or, `inverting`, the tree inverter): the smallest one that drives a full stage of loads at near the
+// best delay (the rule of synth::Cell_library::select_fanout_buffer), else the smallest one of an untimed library.
+std::optional<uint32_t> tree_cell(const Match_library& cells, uint32_t max_fanout, bool inverting) {
   const auto&                             types   = cells.cells();
   const float                             load    = cells.reference_load_ff() * 0.25F * static_cast<float>(max_fanout);
   float                                   fastest = std::numeric_limits<float>::infinity();
   std::vector<std::pair<uint32_t, float>> timed;
   std::optional<uint32_t>                 smallest, choice;
   for (uint32_t id = 0; id < cells.size(); ++id) {
-    if (!types.is_identity(id)) {
+    if (inverting ? !types.is_inverter(id) : !types.is_identity(id)) {
       continue;
     }
     if (!smallest || types.type(id).area < types.type(*smallest).area) {
@@ -83,9 +83,38 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   if (max_fanout < 2) {
     return stats;
   }
-  const auto buffer = tree_buffer(cells, max_fanout);
+  const auto buffer = tree_cell(cells, max_fanout, false);
   if (!buffer) {
     return stats;
+  }
+  // A mapper cell's delay as a line over its load.
+  const float typical_ff = cells.reference_load_ff() * 0.25F;
+  struct Line {
+    float unloaded = 0, slope = 0;
+  };
+  const auto line_of = [&](uint32_t gate) -> std::optional<Line> {
+    const auto& g = cells.gate(gate);
+    if (!cells.timed() || g.pins == 0 || g.arcs[0].delay.empty()) {
+      return std::nullopt;
+    }
+    const float load = typical_ff * static_cast<float>(max_fanout);
+    const float unloaded = g.loaded_delay(0, cells.reference_slew_ps(), 0), loaded = g.loaded_delay(0, cells.reference_slew_ps(), load);
+    if (!std::isfinite(unloaded) || !std::isfinite(loaded) || !(loaded > unloaded)) {
+      return std::nullopt;
+    }
+    return Line{unloaded, (loaded - unloaded) / load};
+  };
+  const auto buffer_line = line_of(*buffer);
+  // Buffers and inverters are one family of tree cells. Two levels of a tree are a pair of inverter levels when the
+  // library's inverter drives a full stage of loads faster than its buffer does (a buffer is two stages inside); a
+  // level left over, and an entry of one level, is a buffer. Every load is behind an even number of inverters.
+  const auto inverter = tree_cell(cells, max_fanout, true);
+  bool pairs = false;
+  if (inverter && buffer_line) {
+    if (const auto line = line_of(*inverter)) {
+      const float stage = typical_ff * static_cast<float>(max_fanout);
+      pairs = line->unloaded + kSlew * line->slope * stage < buffer_line->unloaded + kSlew * buffer_line->slope * stage;
+    }
   }
   const auto io = library.find_io(top);
   if (!io || !io->get_graph()) {
@@ -106,23 +135,6 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         gate_of[type] = gate;
       }
     }
-    const float typical_ff = cells.reference_load_ff() * 0.25F;
-    struct Line {
-      float unloaded = 0, slope = 0;
-    };
-    const auto line_of = [&](uint32_t gate) -> std::optional<Line> {
-      const auto& g = cells.gate(gate);
-      if (!cells.timed() || g.pins == 0 || g.arcs[0].delay.empty()) {
-        return std::nullopt;
-      }
-      const float load     = typical_ff * static_cast<float>(max_fanout);
-      const float unloaded = g.loaded_delay(0, cells.reference_slew_ps(), 0), loaded = g.loaded_delay(0, cells.reference_slew_ps(), load);
-      if (!std::isfinite(unloaded) || !std::isfinite(loaded) || !(loaded > unloaded)) {
-        return std::nullopt;
-      }
-      return Line{unloaded, (loaded - unloaded) / load};
-    };
-    const auto  buffer_line = line_of(*buffer);
     const float buffer_ff   = cells.gate(*buffer).cap[0];
     const auto  pin_ff      = [&](uint32_t sink) {
       const auto gate = gate_of[netlist.type_of(netlist.cell_of(sink))];
@@ -234,21 +246,38 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     }
   }  // the session is gone before the graphs change
 
-  const auto& decl       = synth::declare_cell(library, cells.cells().type(*buffer));
-  const auto  add_buffer = [&](const hhds::Pin_class& source) {
+  // The decl of each kind is taken on its first cell: a design without one leaves no unused decl in the library.
+  std::optional<synth::Cell_decl> decls[2];
+  const auto add_cell = [&](const hhds::Pin_class& source, bool inverting) {
+    auto& decl = decls[inverting ? 1 : 0];
+    if (!decl) {
+      decl = synth::declare_cell(library, cells.cells().type(inverting ? *inverter : *buffer));
+    }
     auto node = gu::create_typed_node(*source.get_graph(), Ntype_op::Sub);
-    node.set_subnode(decl.io);
-    node.attr(hhds::attrs::name).set(std::format("xf{}_{}", stats.buffers, decl.name));
-    source.connect_sink(node.create_sink_pin(decl.input_names.front()));
-    auto output = node.create_driver_pin(decl.output_name);
+    node.set_subnode(decl->io);
+    node.attr(hhds::attrs::name).set(std::format("xf{}_{}", stats.buffers, decl->name));
+    source.connect_sink(node.create_sink_pin(decl->input_names.front()));
+    auto output = node.create_driver_pin(decl->output_name);
     gu::set_bits(output, 1);
     gu::set_unsign(output);
     ++stats.buffers;
+    stats.inverters += inverting ? 1U : 0U;
     return output;
+  };
+  // Each level deals its loads out evenly over the fewest branches that fit the cap.
+  const auto branches_of = [&](size_t count) { return std::min<size_t>(max_fanout, 1 + (count - 1) / max_fanout); };
+  // The levels of cells a source needs below it to reach `count` loads.
+  const auto levels_below = [&](size_t count) {
+    uint32_t levels = 0;
+    for (; count > max_fanout; count = 1 + (count - 1) / branches_of(count)) {
+      ++levels;
+    }
+    return levels;
   };
   struct Job {
     hhds::Pin_class source;
     size_t          first, last;
+    bool odd;  // `source` carries the complement of the net
   };
   std::vector<Job> jobs;
   for (auto& [key, entry] : entries) {
@@ -259,27 +288,29 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     for (const auto& sink : entry.sinks) {
       sink.del_sink(entry.root);
     }
-    // One buffer at the entry, and under it a balanced tree: each level deals its loads out evenly over the fewest
-    // branches that fit the cap.
-    jobs.push_back({add_buffer(entry.root), 0, entry.sinks.size()});
+    // One cell at the entry, and under it a balanced tree. A cell with a level still to come below it is an inverter
+    // when the library favors pairs (the level below then is one too); a cell under an inverted source always is.
+    const bool first_odd = pairs && levels_below(entry.sinks.size()) >= 1;
+    jobs.push_back({add_cell(entry.root, first_odd), 0, entry.sinks.size(), first_odd});
     while (!jobs.empty()) {
       const auto job = jobs.back();
       jobs.pop_back();
       const size_t count = job.last - job.first;
-      if (count <= max_fanout) {
+      if (count <= max_fanout && !job.odd) {
         for (size_t i = job.first; i < job.last; ++i) {
           job.source.connect_sink(entry.sinks[i]);
         }
         continue;
       }
-      const size_t branches = std::min<size_t>(max_fanout, 1 + (count - 1) / max_fanout);
+      const size_t branches = count <= max_fanout ? 1 : branches_of(count);
       size_t       at       = job.first;
       for (size_t b = 0; b < branches; ++b) {
         const size_t share = 1 + (job.last - at - 1) / (branches - b);
-        if (share == 1) {
+        if (share == 1 && !job.odd) {
           job.source.connect_sink(entry.sinks[at]);
         } else {
-          jobs.push_back({add_buffer(job.source), at, at + share});
+          const bool inverting = job.odd || (pairs && levels_below(share) >= 1);
+          jobs.push_back({add_cell(job.source, inverting), at, at + share, job.odd != inverting});
         }
         at += share;
       }

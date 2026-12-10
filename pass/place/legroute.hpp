@@ -55,6 +55,12 @@ struct Legroute_options {
     std::shared_ptr<const Pin_models> pins;
     bool alternate_trees = true;
     bool critical_sinks = true;           // keep the sinks that set a critical net's slack off the fanout stages
+    // On a critical net, also try the tree that places and sizes its buffers by each sink's slack (wire RC included)
+    // and keep it when the modeled worst slack of the net improves. A buffer must gain timed_buffer_cost_ps to be used,
+    // and no sink may arrive more than timed_sink_margin_ps later than in the counted tree. Off by default: on routed
+    // ASAP7 designs (NVDLA partitions, SHA3; 25 seed pairs) the frequency was the same within 0.3%.
+    bool timed_trees = false;
+    double timed_buffer_cost_ps = 2, timed_sink_margin_ps = 5;
     bool enforce_local_capacity = false;  // retry using the fixed placement's remaining pin and site capacity
     double wire_ohm_dbu = 0;
     double wire_cap_ff_dbu = 0, area_budget = std::numeric_limits<double>::infinity();

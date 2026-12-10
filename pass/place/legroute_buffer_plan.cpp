@@ -185,7 +185,7 @@ struct Fork_room {
 
 std::optional<Buffer_fit> fit(const Grid& g, const Global_net& net, std::span<const Edge> edges, const Drive& drive, const std::vector<double>& sink_ff,
                               double source_ohm, double base_area, size_t remaining, double area_budget, const Buffer_resources& room, bool regroup = false,
-                              bool recover_area = false, std::span<const char> direct = {}) {
+                              bool recover_area = false, std::span<const char> direct = {}, const gcell::Timed_tree* timed = nullptr) {
   Buffer_fit out;
   std::optional<Fork_room> forks;
   std::function<bool(int)> reserve;
@@ -193,7 +193,9 @@ std::optional<Buffer_fit> fit(const Grid& g, const Global_net& net, std::span<co
     forks.emplace(g, room, double(g.dbu) * g.dbu / (double(g.site) * g.row_h));
     reserve = [&](int t) { return forks->stages < remaining && (forks->stages + 1) * base_area <= area_budget + 1e-9 && forks->reserve(t, base_area); };
   }
-  out.topology = gcell::cut_buffer_tree(edges, net.pin_tile, drive.fanout, drive.reach_dbu, g.cols, g.tile_w, g.tile_h, reserve, direct);
+  // A timed tree comes with its stages and their drive strengths chosen together: it is only priced here.
+  out.topology
+      = timed ? timed->topology : gcell::cut_buffer_tree(edges, net.pin_tile, drive.fanout, drive.reach_dbu, g.cols, g.tile_w, g.tile_h, reserve, direct);
   auto& tree = out.topology;
   if (tree.branches.size() > remaining || base_area * tree.branches.size() > area_budget + 1e-9) {
     return {};
@@ -257,6 +259,11 @@ std::optional<Buffer_fit> fit(const Grid& g, const Global_net& net, std::span<co
       limit = std::min(limit, base_area + forks->area_left(b.tile));
     }
     const auto* s = select(stage.load_ff, b.loads.size(), at_source[out.masters.size()] ? source_ohm : default_r, limit);
+    if (timed) {
+      if (const auto& planned = drive.strengths.at(timed->strengths.at(out.masters.size())); planned.area <= limit + 1e-9) {
+        s = &planned;
+      }
+    }
     if (forks && s) {
       forks->charge(b.tile, s->area - base_area);
     }
@@ -279,7 +286,7 @@ std::optional<Buffer_fit> fit(const Grid& g, const Global_net& net, std::span<co
     }
   }
   const auto& isolate = kept.empty() ? tree.root : shielded;
-  if (out.masters.size() < remaining && source_ohm > 0 && !isolate.empty()) {
+  if (!timed && out.masters.size() < remaining && source_ohm > 0 && !isolate.empty()) {
     auto isolated = segment(g, parents, net, tree, root, isolate, sink_ff, child_ff, drive, false);
     double limit = area_budget - out.area;
     if (forks) {
@@ -393,6 +400,34 @@ void describe_split(Buffer_fit& chosen, const std::vector<Sink_parent>& before, 
     }
     chosen.max_added_ps = std::max(chosen.max_added_ps, chosen.arrival_ps[i] - delays[i]);
   }
+}
+// The slack-driven tree of a net on its routed tree, from the same cell and wire models that price a tree here.
+std::optional<gcell::Timed_tree> timed_tree(const Grid& g, const Global_net& net, std::span<const Edge> edges, const Drive& drive,
+                                            const std::vector<double>& sink_ff, std::span<const double> sink_slack_ps, double source_ohm,
+                                            const Buffer_resources& room) {
+  constexpr size_t most_sinks = 1024;  // the search keeps a list per tile and sink: larger nets keep the counted tree
+  if (drive.strengths.empty() || sink_ff.size() > most_sinks || net.pin_xy.size() != net.pin_tile.size()) {
+    return {};
+  }
+  const auto stub = [&](size_t pin) {
+    const auto [x, y] = net.pin_xy[pin];
+    const int tile = net.pin_tile[pin];
+    return double(std::abs(x - g.cx(g.col(tile))) + std::abs(y - g.cy(g.row(tile))));
+  };
+  std::vector<gcell::Timed_sink> sinks;
+  sinks.reserve(sink_ff.size());
+  for (size_t i = 0; i < sink_ff.size(); ++i) {
+    sinks.push_back({sink_ff[i], sink_slack_ps[i], stub(1 + i)});
+  }
+  std::vector<gcell::Timed_strength> strengths;
+  strengths.reserve(drive.strengths.size());
+  for (const auto& s : drive.strengths) {
+    strengths.push_back({s.input_ff, s.intrinsic_ps, s.resistance_ohm, s.max_cap_ff, s.fanout});
+  }
+  // Without the verdict's density windows a tree is not held to the placement's room (see fit()).
+  const auto site = [&](int t) { return room.window_sites.empty() || (g.placeable_sites[t] > 0 && room.free_pins[t] >= 2); };
+  return gcell::timed_buffer_tree(edges, net.pin_tile, sinks, strengths, source_ohm, drive.fanout, stub(0), {drive.wire_ohm_dbu, drive.wire_cap_ff_dbu}, g.cols,
+                                  g.tile_w, g.tile_h, drive.timed_buffer_cost_ps, site);
 }
 }  // namespace
 
@@ -529,7 +564,58 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
       }
     }
   }
-  if (net.repeater_delay_budget_ps > 0 && !best->alternate && best->area > base_area * best->masters.size() + 1e-9) {
+  if (drive.timed_trees && net.crit > 0 && !best->alternate && source_ohm > 0 && sink_slack_ps.size() == sink_ff.size()) {
+    // The counted tree puts a stage wherever a count or a length fills up, whatever the sinks behind it are worth. The
+    // timed tree is searched on the same route for the best worst sink; it is kept under the same rule as the shapes
+    // above: a better modeled worst slack of the whole net, and no resource shortage that grows.
+    // A sink off the critical path only has the slack this estimate gives it, and a tree that spends all of it puts
+    // that sink on the critical path of the routed design. So no sink may arrive later than in the tree chosen so far
+    // by more than a margin. The search only knows required times: a sink's is the earlier of its own and what that
+    // bound allows at the gain the search is asked for, which starts at the gain of the unbounded tree and comes down
+    // to what the bounded one reaches.
+    const auto worst = [&](const Buffer_fit& f) {
+      double slack = INFINITY;
+      for (size_t i = 0; i < f.arrival_ps.size(); ++i) {
+        slack = std::min(slack, sink_slack_ps[i] - f.arrival_ps[i]);
+      }
+      return slack;
+    };
+    const double reference = worst(*best);
+    const auto arrival = best->arrival_ps;
+    std::vector<double> required(sink_slack_ps.begin(), sink_slack_ps.end());
+    double asked = INFINITY;
+    for (int round = 0; round < 4 && reference < INFINITY; ++round) {
+      const auto planned = timed_tree(g, net, original.edges, drive, sink_ff, required, source_ohm, room);
+      if (!planned) {
+        break;
+      }
+      auto candidate = fit(g, net, original.edges, drive, sink_ff, source_ohm, base_area, remaining, area_budget, room, false, false, {}, &*planned);
+      if (!candidate || !candidate->capacity_fit || candidate->electrical_excess > best->electrical_excess + 1e-9 || candidate->excess > best->excess + 1e-9) {
+        break;
+      }
+      // What the tree reaches under the bound it was searched with: the next round asks for no more than that.
+      double reached = INFINITY, late = 0;
+      for (size_t i = 0; i < sink_ff.size(); ++i) {
+        reached = std::min(reached, required[i] - candidate->arrival_ps[i]);
+        late = std::max(late, candidate->arrival_ps[i] - arrival[i]);
+      }
+      const double gain = std::min(worst(*candidate), reached) - reference;
+      if (gain <= 1.) {
+        break;
+      }
+      if (late <= drive.timed_sink_margin_ps + 1e-9) {
+        candidate->timed = true;
+        candidate->timed_gain_ps = worst(*candidate) - reference;
+        best = std::move(candidate);
+        break;
+      }
+      asked = std::min(gain, asked - 1.);
+      for (size_t i = 0; i < sink_ff.size(); ++i) {
+        required[i] = std::min(sink_slack_ps[i], arrival[i] + drive.timed_sink_margin_ps + reference + asked);
+      }
+    }
+  }
+  if (net.repeater_delay_budget_ps > 0 && !best->alternate && !best->timed && best->area > base_area * best->masters.size() + 1e-9) {
     // The whole-tree comparison prices upstream loading and cumulative stage delay for every original sink.
     // Keep the accepted fork and track assignments. Alternate trees already used the comparison's timing margin.
     auto smaller = fit(g, net, original.edges, drive, sink_ff, source_ohm, base_area, remaining, area_budget, room, false, true, kept_direct);

@@ -1907,14 +1907,22 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
         .emit();
   }
   // Registers::port_bypass: the input net of every identity buffer that was
-  // kept (one a cell still reads), so a port can step back over it.
-  std::vector<uint32_t> buffer_input;
+  // kept (one a cell still reads), so a port can step back over it. A fanout
+  // tree is buffers and inverters alike (fanout_trees.hpp), so the input net of
+  // every kept inverter too: a port steps back over a pair of them.
+  std::vector<uint32_t> buffer_input, inverter_input;
   if (registers.port_bypass) {
     buffer_input.assign(signal_slots, Cell_netlist::kNone);
+    inverter_input.assign(signal_slots, Cell_netlist::kNone);
     for (const auto& cell : mapped.cells) {
-      if (cell.fanins.size() == 1 && cell.fanins.front() != Cell_netlist::kNone && lib.is_identity(cell.type)
-          && buffer_aliases[cell.output] == Cell_netlist::kNone) {
+      if (cell.fanins.size() != 1 || cell.fanins.front() == Cell_netlist::kNone || buffer_aliases[cell.output] != Cell_netlist::kNone
+          || net_alias[cell.output] >= 0) {
+        continue;
+      }
+      if (lib.is_identity(cell.type)) {
         buffer_input[cell.output] = cell.fanins.front();
+      } else if (lib.is_inverter(cell.type)) {
+        inverter_input[cell.output] = cell.fanins.front();
       }
     }
   }
@@ -1930,14 +1938,22 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     // Region ports and the inputs of the cells rebuilt natively alike: both are beyond what the mapper timed.
     if (registers.port_bypass) {
       // The port's own decoupling buffer is already an alias (net_alias); the kept buffers behind it are
-      // stepped over here. Either kind may follow the other along one chain.
-      while (po_net != Cell_netlist::kNone) {
-        if (net_alias[po_net] >= 0) {
-          po_net = static_cast<uint32_t>(net_alias[po_net]);
-        } else if (buffer_input[po_net] != Cell_netlist::kNone) {
-          po_net = buffer_input[po_net];
+      // stepped over here. Either kind may follow the other along one chain. So may inverters: the port moves to
+      // the furthest net back that an even number of them separates it from.
+      bool odd = false;
+      for (auto at = po_net; at != Cell_netlist::kNone;) {
+        if (net_alias[at] >= 0) {
+          at = static_cast<uint32_t>(net_alias[at]);
+        } else if (buffer_input[at] != Cell_netlist::kNone) {
+          at = buffer_input[at];
+        } else if (inverter_input[at] != Cell_netlist::kNone) {
+          at = inverter_input[at];
+          odd = !odd;
         } else {
           break;
+        }
+        if (!odd) {
+          po_net = at;
         }
       }
     }

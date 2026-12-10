@@ -1998,6 +1998,7 @@ Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds:
   if (options.plan_global_buffers) {
     drive.alternate_trees = options.alternate_buffer_trees;
     drive.critical_sinks = options.critical_buffer_sinks;
+    drive.timed_trees = options.timed_buffer_trees;
     drive.wire_cap_ff_dbu = c / tech.dbu;
     drive.wire_ohm_dbu = r / tech.dbu;
     auto pins = std::make_shared<Legroute_options::Buffer_drive::Pin_models>();

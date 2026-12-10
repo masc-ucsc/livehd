@@ -313,14 +313,32 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   is a line over its load (`Cell_library::characterize_trees`: unloaded delay
   and slope from the Liberty). A net is looked at when it is over
   `synth.max_fanout`, or when its load alone costs its driver half a buffer
-  delay. The builder compares the net as is, one level of buffers, a funnel of
+  delay. The builder compares the net as is, one level of cells, a funnel of
   two levels, a larger drive of the root and copies of a small root; the most
   urgent loads stay next to the root. A primary input is an ideal source and
   gets no buffer. Nets that cross regions are bounded afterwards at design
   scope (`pass/tmap/design_fanout`), and the whole design is sized on the
   native timer when there is an SDC (`synth.design_size`).
+
+  Buffers and inverters are one family of tree cells
+  (`Cell_library::tree_buffers`, `tree_inverters`). A level is either kind,
+  and every load sits behind an even number of inversions: an even source
+  feeds its loads directly, through buffers, or through inverters over a tree
+  that inverts once more; a source behind an odd count only through inverters.
+  A root that is no region output may also become its complement cell
+  (`inverting_twin`: AND2 to NAND2) over an odd tree, where the first inverter
+  level does the work of the root's own output stage. Which chain wins is the
+  library's call. The cell lines are behind an ideal input edge, which
+  flatters a single stage, so an inverter is charged what a real edge adds to
+  it less half of what it adds to the tree buffer (`edge_cost`): in ASAP7 one
+  buffer then beats a pair of inverters, as it does in OpenSTA (28 ps against
+  32 ps for the same nine loads), and the pair wins where it replaces two
+  buffer levels. A region port reads the root of its tree, not a leaf: the
+  read-back steps back over kept buffers and over pairs of inverters
+  (`Registers::port_bypass`).
 - **Placed run** (`synth.place`). Only the nets over the cap get a tree
-  (`fanout_cap_only`), and placement treats each one as a virtual buffer-tree
+  (`fanout_cap_only`), of buffers alone and with no root copied or
+  complemented, and placement treats each one as a virtual buffer-tree
   node (driver, loads, fanout cap) that it realizes from sink positions after
   global placement -- see "Virtual buffer trees" in `pass/place/README.md`.
   What a net under the cap gains from a buffer depends on its wires, which
@@ -336,8 +354,37 @@ design. In a synthesis-only run whose sized design misses the SDC
 (`synth.covers=auto`, at most 100000 timed cells), `lhd synth` maps and sizes
 the design with each alternative recipe of the mapper as well and keeps the one
 with the best setup slack; the kept recipe is then mapped again as the run's
-own, so the reports and the records are those of its settings. Each recipe
-costs one more mapping. On the lhdsuite designs at ASAP7 with an unreachable
-period this adds 7.4% frequency with USYN and 4.0% with ABC (geomean, 184
-designs), with no design slower. The recipes are in `cover_recipes`
-(`lhd/lhd_kernel_synth.cpp`); a recipe whose option the run sets is not tried.
+own, so the reports and the records are those of its settings. Each cover maps
+with a region cache of its own (one made for the covers when the run has
+none), which makes that last mapping a lookup. Each recipe costs one more
+mapping; the trials stop at the first cover that meets the SDC.
+
+The recipes are in `cover_recipes` (`lhd/lhd_kernel_synth.cpp`); a recipe
+whose option the run sets is not tried. Three things vary in them:
+
+- **Cell delays.** The default cover counts every cell as one level
+  (`pass.abc.cells=unit`, `pass.usyn.tmap_cells=unit`): the smallest area, and
+  the least delay when the levels are alike. They are not: an ASAP7 `AO222x2`
+  is 45 ps, three NANDs' worth, and the unit cover takes it wherever it saves
+  a level. Every recipe covers with `timed` cell delays instead. Timed alone
+  is +8% frequency and +21% area, which is why it is a cover and not the
+  default; fixed-priority arbiters, one-hot muxes and shifters gain 20 to 50%.
+- **Restructuring ahead of the mapper** (`pass.usyn.tmap_pre`, `pass.abc.pre`),
+  with unshared cones, prefix adders or native balancing.
+- **One region.** A `flat_` recipe maps the design as one region
+  (`synth.flatten`), since a region boundary keeps a shared decode, a reused
+  module or a small control cone apart from the logic that reads it. It is
+  tried when the mapped design has more than one region and at most 20000
+  cells, and the run did not set `synth.flatten`.
+
+They were chosen from a wider set measured together on the lhdsuite designs at
+ASAP7 with an unreachable period (185 designs; 32 USYN and 16 ABC candidates,
+unit and timed, hierarchical and flat), by greedy forward selection on the
+geomean of the best slack per design, native timer. USYN has seven: six reach
++22.5% over the default of the +23.5% that all 32 reach, and the seventh maps
+the design as elaborated, with no restructuring, the only one that keeps a
+wide AND of independent inputs as written. ABC has five (+14.2% of +14.6%),
+mapped without the flow's `&mfs` steps (`pass.abc.mfs=false`): area work that
+is three quarters of the pass on a multiplier for 1% of slack. No recipe is a
+good default: each loses on a good share of the designs, and the timed ones
+cost area.

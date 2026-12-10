@@ -66,14 +66,15 @@ private:
   // A delay target was requested AND the Liberty carries the 2-D NLDM
   // slew/load surfaces the SCL commands walk (lib_has_nldm_timing): the
   // `buffer`/`upsize`/`dnsize` steps and the SCL QoR timer may run. The mapper
-  // itself always works on `read_lib -s`'s unit-delay GENLIB (every pin 1.00):
-  // the gain-100 physical GENLIB it used to install for a delay target bought
-  // nothing the sizing steps do not do better -- measured over 15 lhdtrack
-  // designs (geomean vs yosys, area/OpenSTA delay): gain GENLIB 1.63/0.81 on
-  // ASAP7 and 1.15/0.85 on sky130 against unit-delay + `dnsize -D` 1.24/0.88
-  // and 1.22/0.93 at the same number of periods met; `amap` (the area
-  // candidate) ignores GENLIB delays entirely (bit-identical netlists either
-  // way).
+  // itself works on `read_lib -s`'s unit-delay GENLIB (every pin 1.00) unless
+  // `cells=timed` asks for the gain-100 physical one. With a period to meet
+  // the physical one costs area for the same periods met -- measured over 15
+  // lhdtrack designs (geomean vs yosys, area/OpenSTA delay): gain GENLIB
+  // 1.63/0.81 on ASAP7 and 1.15/0.85 on sky130 against unit-delay +
+  // `dnsize -D` 1.24/0.88 and 1.22/0.93 at the same number of periods met;
+  // `amap` (the area candidate) ignores GENLIB delays entirely (bit-identical
+  // netlists either way). It is the faster cover when the period is missed
+  // (see load_scl).
   bool scl_timing_ok_ = false;
   // One-shot: the Liberty gave ABC no SCL library, so the max_fanout tail
   // cannot run (see the strip in map()). Warn once per session, not per region.

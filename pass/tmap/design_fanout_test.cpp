@@ -176,6 +176,38 @@ TEST(DesignFanout, AnEntryPastTheCapGetsATree) {
   EXPECT_LE(Design::widest(*region->get_graph()), 2u);
 }
 
+TEST(DesignFanout, ADeepTreeIsInverterPairsAndEveryLoadKeepsItsPolarity) {
+  // The test library's inverter is half its buffer: two tree levels are a pair of inverter levels. Every load must
+  // still sit behind an even number of them, whatever the count leaves over.
+  for (const int loads : {5, 6, 7, 9, 13}) {
+    Design d;
+    const auto region = d.reader("reader", loads);
+    d.top(region, loads, 2);
+    const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 2);
+    EXPECT_EQ(stats.entries, 1u) << loads;
+    EXPECT_GT(stats.inverters, 0u) << loads;
+    EXPECT_LE(Design::widest(*region->get_graph()), 2u) << loads;
+    auto& g = *region->get_graph();
+    int found = 0;
+    for (auto node : g.body().nodes()) {
+      if (!node.get_name().starts_with("g")) {
+        continue;  // a tree cell
+      }
+      ++found;
+      bool odd = false;
+      auto from = node.get_sink_pin("A").get_driver_pin();
+      for (int steps = 0; from.get_master_node().get_name().starts_with("xf"); ++steps) {
+        ASSERT_LT(steps, 16) << loads;
+        const auto via = from.get_master_node();
+        odd ^= via.get_name().find("_INV") != std::string_view::npos;
+        from = via.get_sink_pin("A").get_driver_pin();
+      }
+      EXPECT_FALSE(odd) << loads << " loads: " << node.get_name() << " reads the complement";
+    }
+    EXPECT_EQ(found, loads);
+  }
+}
+
 TEST(DesignFanout, MoreRegionsThanTheCapAreCounted) {
   Design d;
   const auto region = d.reader("reader", 2);

@@ -188,7 +188,7 @@ uint64_t scl_image_bytes(const std::string& library) {
   return it == g_held.end() ? 0 : it->second->size();
 }
 
-bool load_scl(void* frame_ptr, const std::string& image, const std::string& library, std::string& why) {
+bool load_scl(void* frame_ptr, const std::string& image, const std::string& library, std::string& why, bool timed_cells) {
   auto* frame = static_cast<Abc_Frame_t*>(frame_ptr);
   if (image.empty() || image.size() > INT_MAX) {
     why = "the library image is empty or over 2 GB";
@@ -213,7 +213,10 @@ bool load_scl(void* frame_ptr, const std::string& image, const std::string& libr
     return true;
   }
   Abc_SclLoad(lib, reinterpret_cast<SC_Lib**>(&frame->pLibScl));
-  Abc_SclInstallGenlib(frame->pLibScl, 0, 0, 0, 0);
+  // Unit delays (gain 0): one gate per function, every pin 1. Timed: every cell, each pin at the delay its tables
+  // give for the library's average slew and a load of `kTimedGain` percent of the pin's own capacitance.
+  constexpr float kTimedGain = 100;
+  Abc_SclInstallGenlib(frame->pLibScl, 0, timed_cells ? kTimedGain : 0, timed_cells ? 1 : 0, 0);
   Mio_LibraryTransferCellIds();
   return true;
 }

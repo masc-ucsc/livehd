@@ -486,10 +486,13 @@ private:
 
   // ---- constant registers -------------------------------------------------
   // A register whose D is the constant c holds c from its first load on, and holds nothing else when its reset or
-  // power-on value is c as well (or it has none): every reader sees c. Yosys's opt_dff does this; here it is the
-  // `enable ? 0 : q` registers of generated RTL (a size field set to 0 or a parameter) that enableopt left with a constant D.
-  // The constant then folds into the readers, which can make more registers constant, so the definition is refolded and
-  // the scan repeats.
+  // power-on value is c as well: every reader sees c. A register with neither a reset nor an initial value powers on
+  // at zero here, as it does in a two-state simulation and in a bounded equivalence check (`sat -set-init-zero`).
+  // Taking its unknown power-on value for c is a legal refinement that both of those refute, since the source reads 0
+  // until the first load (lhdsuite br_amba_axi_isolate_mgr: a `wlast` tied to 1 behind a load-enable register).
+  // Yosys's opt_dff folds these; here they are the `enable ? 0 : q` registers of generated RTL (a size field set to 0
+  // or a parameter) that enableopt left with a constant D. The constant then folds into the readers, which can make
+  // more registers constant, so the definition is refolded and the scan repeats.
   static std::optional<Dlop> constant_register_value(const hhds::Node_class& flop) {
     const auto q = flop.get_driver_pin(0);
     const auto width = gu::bits_of(q);
@@ -546,10 +549,7 @@ private:
     } else if (raw != 0) {
       return std::nullopt;
     }
-    int64_t held = 0;  // the reset value when there is a reset and no value: zero
-    if (tie == Tie::inactive) {
-      return *Dlop::create_integer(value);  // no reset left, and with it no reset value to disagree
-    }
+    int64_t held = 0;  // the reset or power-on value when none is given: zero
     if (!initial.is_invalid()) {
       if (!initial.is_const() || gu::const_of(initial).has_unknowns() || !gu::const_of(initial).is_just_i64()) {
         return std::nullopt;
@@ -559,7 +559,7 @@ private:
         held &= (int64_t{1} << width) - 1;
       }
     }
-    if ((!initial.is_invalid() || !reset.is_invalid()) && held != reduced) {
+    if (held != reduced) {
       return std::nullopt;
     }
     return *Dlop::create_integer(value);

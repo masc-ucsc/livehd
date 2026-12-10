@@ -33,7 +33,9 @@ Scl_image scl_image_of_file(const std::string& path, std::string& why);
 
 // What `read_lib -s library` leaves in ABC's `frame` (an Abc_Frame_t*, the current one): the SCL library of
 // `image` and the GENLIB derived from it. False, with the reason in `why`, when ABC rejects the image.
-bool load_scl(void* frame, const std::string& image, const std::string& library, std::string& why);
+// `timed_cells`: the GENLIB carries the delay of every cell (ABC's gain-based view of the tables) instead of one
+// unit-delay gate per function, so the structural mappers cover for delay and not for logic depth.
+bool load_scl(void* frame, const std::string& image, const std::string& library, std::string& why, bool timed_cells = false);
 
 // Tests: forget the images this process holds.
 void scl_forget();

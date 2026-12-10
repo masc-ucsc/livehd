@@ -225,6 +225,23 @@ bool read_options(const Eprp_var& var, Options& options) {
     return invalid_option("icg_fanout", "0 (no clock fanout tree) or an integer in [2, 4294967295]");
   }
   mapping.pre = std::string(var.get_stage("tmap_pre", "&dch -f -C 500"));
+  if (mapping.pre == "timing") {
+    // pass.abc's timing restructuring by name: SOP balancing between two rounds of LUT mapping with choices, each
+    // keeping its best (`&save`/`&load`). The depth it removes is what the mapper cannot: `&nf` covers the structure
+    // it is given. pass.abc's `&mfs` after each LUT mapping is left out: on the lhdsuite fma it took 145 of 171 s
+    // for the same slack.
+    mapping.pre
+        = "&sweep; &synch2 -K 6 -C 500; &if -m -K 6; &save; &dch -C 500; &if -m -K 6; &save; &load; &st; "
+          "&sopb -R 10 -C 4; &synch2 -K 6 -C 500; &if -m -K 6; &save; &dch -C 500; &if -m -K 6; &save; &load; &st";
+  } else if (mapping.pre == "depth") {
+    // SOP balancing alone, then the default choices: the lighter depth-first recipe (less area than `timing`).
+    mapping.pre = "&sopb -R 10 -C 4; &dch -f -C 500";
+  }
+  if (const auto cells = var.get_stage("tmap_cells", "unit"); cells == "unit" || cells == "timed") {
+    mapping.timed_cells = cells == "timed";
+  } else {
+    return invalid_option("tmap_cells", "unit|timed");
+  }
   // Mapping prep runs in GIA, so keep its narrower command set.
   static constexpr std::string_view gia_steps[]
       = {"&dch", "&synch2", "&syn2", "&syn3", "&syn4", "&fraig", "&sweep", "&b", "&st", "&sopb", "&if", "&mfs", "&save", "&load"};
@@ -748,14 +765,21 @@ void Pass_usyn::setup() {
                        "after mapping (balanced, smallest buffer, the structure placement assumes for a virtual buffer node)",
                        "mapper");
   m.add_label_optional("fanout_cap_only", "INTERNAL with fanout_trees=post: a placement realizes the trees, synthesis only bounds the nets past max_fanout", "false");
-  m.add_label_optional("tmap_pre",
-                       "`;`-separated ABC GIA commands run on the logic handed to the mapper just before `&nf` (default: "
-                       "structural choices, so `&nf` can pick among equivalent structures). Empty maps the network as is. "
-                       "Heavier restructuring (`&synch2 -K 6 -C 500; &dch -C 500`) shrinks designs whose native search is "
-                       "exhausted, at some delay cost. Depth-first restructuring (`&sopb`, or LUT rounds `&if -m -K 6; &mfs; &save` "
-                       "closed by `&load; &st`) is what pass.abc's timing flow runs. Allowed: &dch &synch2 &syn2 &syn3 &syn4 &fraig "
-                       "&sweep &b &st &sopb &if &mfs &save &load",
-                       "&dch -f -C 500");
+  m.add_label_optional(
+      "tmap_pre",
+      "`;`-separated ABC GIA commands run on the logic handed to the mapper just before `&nf` (default: "
+      "structural choices, so `&nf` can pick among equivalent structures). Empty maps the network as is. "
+      "Heavier restructuring (`&synch2 -K 6 -C 500; &dch -C 500`) shrinks designs whose native search is "
+      "exhausted, at some delay cost. Depth-first restructuring (`&sopb`, or LUT rounds `&if -m -K 6; &mfs; &save` "
+      "closed by `&load; &st`) is what pass.abc's timing flow runs: `timing` names that sequence and `depth` its SOP balancing alone. Allowed: &dch &synch2 &syn2 &syn3 &syn4 &fraig "
+      "&sweep &b &st &sopb &if &mfs &save &load",
+      "&dch -f -C 500");
+  m.add_label_optional("tmap_cells",
+                       "unit|timed, tmap=abc: the delay of a cell while the mapper covers the logic (pass.abc.cells). unit (default): one "
+                       "level per cell, the fewest levels on the smallest cells, sized afterwards. timed: each cell's own delay, so "
+                       "a slow two-stage AND-OR cell is not taken where an inverting one is faster; more area. synth.covers "
+                       "tries it on a missed constraint",
+                       "unit");
   m.add_label_optional("area_relax",
                        "max percent of measured slack a timed tmap region trades back for area by re-running the same "
                        "mapping-only `&nf -R <pct>`, then re-sizing to the budget (0 disables; needs delay and NLDM)",

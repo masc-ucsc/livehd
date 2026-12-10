@@ -605,6 +605,34 @@ TEST(RouteRules, PortJogIsNotMadeOnARectOnlyLayer) {
 }  // namespace
 
 namespace {
+// A port bar does not end on a track band: a met1 bar 0.595 um down from the top edge ends 15 nm under the band of
+// its last track. The track segments that stand for it start at the band, 0.14 um from the M1M2 pad of a via on the
+// next track, while the bar itself is 0.125 um from that pad.
+TEST(RouteRules, PortBarKeepsTheSpacingFromAViaPadOfAnotherNetOnTheNextTrack) {
+  const std::string comps
+      = "COMPONENTS 1 ;\n- u1 sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\nEND COMPONENTS\n"
+        "PINS 1 ;\n- p + NET p + DIRECTION INPUT + USE SIGNAL + LAYER met1 ( -70 -595 ) ( 70 0 ) + PLACED ( 4830 10880 ) N ;\n"
+        "END PINS\n";
+  Router r;
+  r.setup(lefs(), write("port_bar.def", frame(comps, "NETS 1 ;\n- p ( PIN p ) ( u1 A ) + USE SIGNAL ;\nEND NETS\n")));
+  const int m1 = layer_index(r, "met1");
+  ASSERT_EQ(m1, 0);
+  const auto& ly = r.L[m1];
+  ASSERT_GT(ly.bump, 0);
+  const int ni = net_index(r, "p");
+  ASSERT_GE(ni, 0);
+  r.nets.resize(r.nets.size() + 1);  // another net, by index only
+  const int other = int(r.nets.size()) - 1;
+  const int inside = 10370, next = 10030;  // the last track inside the bar (band from 10300, bar from 10285), the one under it
+  ASSERT_NE(std::find(ly.tc.begin(), ly.tc.end(), inside), ly.tc.end());
+  ASSERT_NE(std::find(ly.tc.begin(), ly.tc.end(), next), ly.tc.end());
+  EXPECT_FALSE(r.cut_ok(1, 4830, next, other)) << "the pad would end 0.125 um under the bar";
+  EXPECT_TRUE(r.cut_ok(1, 4830, next - ly.pitch, other)) << "one track further";
+  EXPECT_TRUE(r.cut_ok(1, 4830 + 2 * 460, next, other)) << "past the spacing along the track";
+}
+}  // namespace
+
+namespace {
 // When the cell comes after the via, the met1 tab at
 // the end of a mux4 S0 bar (0.29 x 0.23 um, centred on a met1 track) is 0.155 um from the wire strip of the next track,
 // but only 0.095 um from the 0.26 um M1M2 pad of a via on that track. A cell that takes its site after the via was

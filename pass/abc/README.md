@@ -622,6 +622,8 @@ The option namespace matches the command path (`lhd pass abc`); after the
 | `memory_prune_reads` | with a lowered memory, clear at the memory module's output every bit of a read port that no reader observes (all readers are constant `Get_mask` windows of the word, or there is none), and feed constants for the input bits the parent provably drives with 0 (a lane-enable vector of `cond ? K : 0`, a narrow address), so the mapper drops the read-mux and write logic of those bits; the observed bits are unchanged. With it set the memory modules are built before the ware modules, so the shapes that feed a port are still visible | `true` |
 | `ware_zero_bits` | clear, inside an extracted ware shifter, the data-operand bits its parent provably drives with 0 (a lane placed by a constant left shift, a value narrower than its port), when at least an eighth of the operand's bits are, and every provably-zero bit of the shift amount (the five low bits of a word select's `idx * 32`, each a whole barrel stage): the module boundary otherwise hides the constants from the mapper. The cleared-bit pattern is part of the module identity; the mask cell takes the shifter's color so it maps in the same region | `false` |
 | `adder` | `auto` starts with RCA for an untimed map and with Brent-Kung when a `delay` budget is set (an SDC clock gives one), and trials the others under `synth.tune.profile=on`; an explicit `rca`/`cska`/`cla`/`prefix`/`brent` disables adder selection | `auto` |
+| `cells` | the delay of a cell in the mapper's cover. `unit` counts every cell as one level (`read_lib -s`'s unit-delay GENLIB): the smallest area, and the least delay when the levels are alike. `timed` gives each cell its own delay (the gain-100 GENLIB): faster when the unit cover leans on two-stage AND-OR cells, and larger (lhdsuite at ASAP7 with an unreachable period: +8% frequency, +21% area). `synth.covers` tries its recipes with `timed` | `unit` |
+| `mfs` | keep the built-in timing flow's `&mfs` steps (don't-care resubstitution after each of its four LUT mappings). Area work: on the lhdsuite `mul_three` they are 75% of the pass (117 s against 28 s) for 1% of slack. `false` drops them; `synth.covers` maps its recipes without | `true` |
 | `barrel` | `auto` trials reversed mux stages; explicit `log`/`reverse` fixes stage order | `auto` |
 | `threads` | maximum ABC workers (`0` = automatic cap of 8 or available CPUs when fewer); `lhd synth` sets this through `abc.threads`, which defaults to `0` | `1` |
 | `block_size` | CSKA/CLA block width (`synth.block_size`; `auto` derives it from the width) | `auto` |
@@ -656,15 +658,24 @@ When a delay target is requested (`delay`, or a `region_opts` `delay` supplied
 through `--set`) and the Liberty contains 2-D NLDM slew/load tables, the SCL
 steps may run: the `buffer -N {F}; dnsize {B}` tail, the `upsize`/`dnsize`
 steps of the budget ladder below, and the `stime`-shaped SCL timer that
-reports the regional delay/area in picoseconds. The **mapper itself stays on
-`read_lib -s`'s unit-delay GENLIB** (every pin 1.00): `&nf` produces a
-min-depth mapping on the smallest cells and the sizing steps own every
+reports the regional delay/area in picoseconds. By default the **mapper itself
+stays on `read_lib -s`'s unit-delay GENLIB** (every pin 1.00): `&nf` produces
+a min-depth mapping on the smallest cells and the sizing steps own every
 physical decision. `pass.abc` used to replace that GENLIB with one derived
 from the NLDM at ABC's gain-100 operating point whenever a delay was set; it
 made `&nf` chase a delay it had no budget for, and measured over the 15
 lhdtrack designs below it cost 1.50× yosys's area on ASAP7 (unit delay +
 sizing: 1.07×) and 1.04× on sky130 (0.96×). These measurements predate the
 current flow2 timing default and retained baseline area flow.
+
+`cells=timed` asks for that gain-100 GENLIB. It is the faster cover when the
+period cannot be met: a unit level may be a two-stage AND-OR cell (ASAP7
+`AO222x2`: 45 ps, three NANDs' worth), which the unit cover takes wherever it
+saves a level. Over the lhdsuite designs at ASAP7 with an unreachable period
+the timed cover alone ends 8% ahead in frequency and 21% larger, after trees
+and sizing; fixed-priority arbiters, one-hot muxes and shifters gain 20 to
+50%. `synth.covers` tries its recipes with it when the sized design misses the
+SDC, so the default stays the small cover.
 Libraries containing only scalar delays keep the unbuffered, unsized
 logic-depth mapping and produce a note.
 

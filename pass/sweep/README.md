@@ -31,8 +31,8 @@ and treats every other shape as "anything", so it can miss a fold but never
 invent one.
 
 **Constant bits, by induction.** Hypothesise that every candidate bit already
-holds its constant -- the reset value for a flop with a known reset, and a free
-choice (0, then 1) for a flop with neither reset nor `initial` -- and evaluate
+holds its constant -- the reset value for a flop with a known reset, and the
+power-on zero for a flop with neither reset nor `initial` -- and evaluate
 each bit's next state under that hypothesis, with the other bits' constants
 included. The select of a Mux, the controls of a Hotmux and the enable of a flop
 are folded the same way, and the reset net a group of flops shares is taken as
@@ -45,9 +45,13 @@ the reset value of one flop may read the reset value of another). A bit whose ne
 constant falls out of the hypothesis; repeat until nothing falls out. What
 remains is an inductive invariant, so a ring of FIFOs whose `full` bits keep each
 other at 0 is proven at once; a pessimistic per-flop test would never see it.
-A flop with no reset and no `initial` is "free to start at its constant": the
-usual synthesis refinement of power-on contents (Yosys `opt_dff`), and the reason
-this is not on by default.
+A flop with no reset and no `initial` powers on at zero, the value a two-state
+simulation and a bounded equivalence check (`sat -set-init-zero`) give it, so
+only its zero bits are candidates. Yosys `opt_dff` also folds a bit that only
+ever loads 1 ("free to start at its constant"): a legal refinement of unknown
+power-on contents, and one that an independent check of the netlist against
+the RTL refutes, because the source reads 0 until the first load (lhdsuite
+br_amba_axi_isolate_mgr and br_amba_axil_msi were refuted that way).
 
 **Unobserved bits.** A backward demanded-bits analysis from the graph outputs,
 instances, memories, latches and every other node that is not plain logic or a

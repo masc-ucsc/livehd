@@ -4,9 +4,13 @@
 //
 // A flop bit is CONSTANT when its next state can only be its own value or its
 // reset value (a hold, a load of the reset value, a never-written register):
-// it then reads that value for every cycle after the first reset, and a flop
-// with no reset and no initial value may be said to have started there. That is
-// exactly Yosys opt_dff's constant-D / D=Q rule, applied per bit. A flop bit is
+// it then reads that value for every cycle after the first reset. A flop with
+// no reset and no initial value powers on at zero, as a two-state simulation and
+// a bounded equivalence check (`sat -set-init-zero`) take it, so only its zero
+// bits are candidates: saying that a bit which only ever loads 1 "started at 1"
+// (Yosys opt_dff's constant-D rule) is a legal refinement of the unknown
+// power-on value that both of those refute, because the source reads 0 until
+// the first load. A flop bit is
 // UNOBSERVED when no output, instance, memory or other observed state can see
 // it. Both kinds are cut out of the flop: the flop keeps only the contiguous
 // runs of live bits and the reader of the old Q sees the constants (or 0 for an
@@ -766,13 +770,13 @@ struct State_sweeper {
   // Which bits of every candidate flop are constant, by induction.
   //
   // Hypothesise that every candidate bit already holds its constant -- the reset
-  // value for a flop with a known reset, and a free choice (0 first, then 1) for a
-  // flop with neither reset nor initial value -- then evaluate each bit's next
+  // value for a flop with a known reset, and the power-on zero for a flop with
+  // neither reset nor initial value -- then evaluate each bit's next
   // state under that hypothesis, the other bits' constants included, so a ring of
   // FIFOs whose valid bits keep each other at 0 is proven at once. A bit whose
   // next state is not provably its constant falls out; repeat until nothing falls
   // out. What remains is an inductive invariant: the state starts there (after
-  // reset, or by the free choice) and the next-state function maps it to itself.
+  // reset, or at power-on) and the next-state function maps it to itself.
   //
   // Returns true when any bit is constant.
   bool classify_constants() {
@@ -898,23 +902,6 @@ struct State_sweeper {
       all_flops[f] = static_cast<int32_t>(f);
     }
     stats.fix_rounds += static_cast<size_t>(fixpoint(all_flops));
-    // A free bit that fell out of the "starts at 0" hypothesis may be a constant 1.
-    std::vector<std::pair<size_t, int>> retry;
-    for (size_t f = 0; f < flops.size(); ++f) {
-      auto& info = flops[f];
-      if (info.has_reset) {
-        continue;
-      }
-      for (int i = 0; i < info.width; ++i) {
-        if (info.klass[static_cast<size_t>(i)] < 0) {
-          retry.emplace_back(f, i);
-          info.klass[static_cast<size_t>(i)] = 1;
-        }
-      }
-    }
-    if (!retry.empty()) {
-      stats.fix_rounds += static_cast<size_t>(fixpoint(all_flops));
-    }
     for (const auto& info : flops) {
       for (int i = 0; i < info.width; ++i) {
         if (info.klass[static_cast<size_t>(i)] >= 0) {

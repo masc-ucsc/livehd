@@ -387,36 +387,54 @@ struct Cover_recipe {
   std::vector<std::pair<std::string, std::string>> labels;
 };
 // The recipes of `mapper` worth a second look when the design misses its constraints, in the order that added the most
-// frequency over the lhdsuite designs (ASAP7, each recipe alone against the default, then the best of them per design:
-// USYN +7.5%, ABC +3.9%; the two adder recipes add +2.3% more to USYN, whose default keeps ripple carries under 16
-// bits). Each wins on a good share of the designs and loses on another, which is why none of them is the default. A
-// label the run already carries is the user's choice and drops its recipe.
+// frequency over the lhdsuite designs (ASAP7, 185 designs, greedy selection over 32 USYN and 16 ABC candidates by the
+// slack after trees and sizing; the best of the default and the recipes so far per design: USYN +15.0%, +19.1%,
+// +21.1%, +21.8%, +22.3%, +22.5% of the +23.5% all 32 reach; ABC +9.6%, +12.3%, +13.2%, +13.7%, +14.2% of +14.6%).
+// Each wins on a good share of the designs and loses on another, which is why none of them is the default.
+//
+// Every recipe covers with the timed cell delays (`cells`): the default cover counts each cell as one level, which is
+// the smallest area and, when the levels are equal, the least delay, but it takes a two-stage AND-OR cell (ASAP7
+// AO222: 45 ps) for an inverter. The timed cover alone is +8% frequency and +21% area, so it stays a cover. A `flat`
+// recipe maps the design as one region (see kFlatCells). A label the run already carries is the user's choice: it
+// drops its recipe, and the cell delays of the others are then the run's.
 std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var::Eprp_dict& labels) {
   std::vector<Cover_recipe> recipes;
+  std::string cells;
   if (mapper == "pass.usyn") {
+    // `tmap_pre` timing and depth are pass.abc's depth-first restructurings ahead of the mapper (pass.usyn spells
+    // them); `tmap_sharing_fanout=0` keeps a high-fanout cone with its readers. Not here, under 0.3% each after
+    // these: one region with the run's recipe, and the unit-delay variants of the list.
+    cells = "tmap_cells";
     recipes = {
-        {"resynthesis",                             {{"tmap_pre", "&syn2;&dch"}}}, // the mapper's own restructuring first
-        {      "as_is",                                       {{"tmap_pre", ""}}}, // the native structure, no choices
-        {   "unshared",                           {{"tmap_sharing_fanout", "0"}}}, // high-fanout cones with their readers
-        {    "balance", {{"balance", "true"}, {"balance_dup_limit", "64"}}}, // depth over the shared prefix
-        {     "prefix",                                    {{"adder", "prefix"}}}, // logarithmic carries in narrow sums too
-        {        "cla",                                       {{"adder", "cla"}}}, // lookahead groups
-        // depth first: pass.abc's timing restructuring (SOP balancing between LUT rounds) ahead of the mapper
-        {     "timing",
-         {{"tmap_pre",
-         "&sweep; &synch2 -K 6 -C 500; &if -m -K 6; &mfs; &save; &dch -C 500; &if -m -K 6; &mfs; &save; &load; &st; &sopb -R 10 -C 4; "
-         "&synch2 -K 6 -C 500; &if -m -K 6; &mfs; &save; &dch -C 500; &if -m -K 6; &mfs; &save; &load; &st"}}},
+        {      "depth_unshared",                       {{"tmap_pre", "depth"}, {"tmap_sharing_fanout", "0"}}},
+        {"flat_timing_unshared", {{"tmap_pre", "timing"}, {"tmap_sharing_fanout", "0"}, {"flatten", "true"}}},
+        {      "timing_balance",  {{"tmap_pre", "timing"}, {"balance", "true"}, {"balance_dup_limit", "64"}}}, // depth over the shared prefix
+        {        "depth_prefix",                                {{"tmap_pre", "depth"}, {"adder", "prefix"}}}, // logarithmic carries in narrow sums too
+        {         "resynthesis",                                                {{"tmap_pre", "&syn2;&dch"}}}, // the mapper's own restructuring first
+        {             "balance",                          {{"balance", "true"}, {"balance_dup_limit", "64"}}}, // priority chains: the native balancing alone
+        // The structure as elaborated, no restructuring: the cheapest cover, and the only one that keeps a wide AND
+        // of independent inputs as written (br_flow_join: 39 ps against 49 ps for the best of the others).
+        {              "native",                                                          {{"tmap_pre", ""}}},
     };
   } else if (mapper == "pass.abc") {
+    cells = "cells";
     recipes = {
-        {"resyn2",    {{"pre", "resyn2"}}},
-        {   "dc2", {{"pre", "dc2;&dch"}}},
-        {"balance",  {{"pre", "balance"}}},
+        {     "resyn2_prefix",                      {{"pre", "resyn2"}, {"adder", "prefix"}}},
+        {              "flat",                                         {{"flatten", "true"}}},
+        {    "balance_prefix",                     {{"pre", "balance"}, {"adder", "prefix"}}},
+        {        "dc2_prefix",                    {{"pre", "dc2;&dch"}, {"adder", "prefix"}}},
+        {"flat_resyn2_prefix", {{"pre", "resyn2"}, {"adder", "prefix"}, {"flatten", "true"}}},
     };
   }
+  // `flatten` is in every run's labels: whether the run chose it is the caller's test (synth.flatten).
   std::erase_if(recipes, [&](const Cover_recipe& recipe) {
-    return std::any_of(recipe.labels.begin(), recipe.labels.end(), [&](const auto& label) { return labels.contains(label.first); });
+    return std::any_of(recipe.labels.begin(), recipe.labels.end(), [&](const auto& label) { return label.first != "flatten" && labels.contains(label.first); });
   });
+  if (!labels.contains(cells)) {
+    for (auto& recipe : recipes) {
+      recipe.labels.emplace_back(cells, "timed");
+    }
+  }
   return recipes;
 }
 
@@ -1835,6 +1853,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.clock_after_gr = truthy(synth_set(opts, "place.pcrs.after_gr", "false"));
     out.alternate_buffer_trees = truthy(synth_set(opts, "place.virtual_buffers.alternate_trees", "true"));
     out.critical_buffer_sinks = truthy(synth_set(opts, "place.virtual_buffers.critical_sinks", "true"));
+    out.timed_buffer_trees = truthy(synth_set(opts, "place.virtual_buffers.timed_trees", "false"));
     out.virtual_planned_strengths = truthy(synth_set(opts, "place.virtual_buffers.planned_strengths", "true"));
     out.plan_global_buffers = truthy(synth_set(opts, "place.virtual_buffers.gcell_plan", "auto"));
     out.virtual_repeater_model = truthy(synth_set(opts, "place.virtual_buffers.repeaters", "auto"));
@@ -5492,7 +5511,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     };
     // The mapper and the design-level steps, into `dir`.
     const auto map_design = [&](const Eprp_var::Eprp_dict& with, const std::string& dir, bool publish) {
-      run_step(mapper_method, var, with, opts, res);
+      if (publish) {
+        run_step(mapper_method, var, with, opts, res);
+      } else {
+        // A cover that is only measured maps on a copy of the step variable. A label a step sets stays in the variable
+        // for the steps after it, and pass.abc reads its options from there: without the copy a cover ran with the
+        // options of the covers before it as well (`adder=prefix` after `pre=resyn2` was both).
+        auto measured = var;
+        run_step(mapper_method, measured, with, opts, res);
+      }
       const auto regions = apply_region_nesting(dir);  // a nested color becomes a submodule of its parent color
       if (publish && user_workdir && !regions.empty()) {
         ensure_dir(root);
@@ -5509,12 +5536,40 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // keeps the one that ends with the best slack. A synthesis-only run: a placed one repairs timing from positions.
     // The work is bounded by the cell count, never by a clock.
     constexpr size_t kCoverCells = 100000;
+    // A recipe may map the design as one region (synth.flatten): a region boundary keeps a shared decode, a reused
+    // module or a small control cone apart from the logic that reads it. One region of the whole design is the
+    // mapper's largest job, so the bound is tighter; a design that is one region already, or a run that chose its
+    // hierarchy (synth.flatten), has none of these to try.
+    constexpr size_t kFlatCells = 20000;
     std::vector<Cover_recipe> recipes;
+    bool covering = false, flat_cover = false;
     if (const auto covers = synth_set(opts, "covers", "auto"); size_design && !run_place && covers != "false") {
       recipes = cover_recipes(mapper_method, labels);
+      if (mapper_method == "pass.abc" && !labels.contains("mfs")) {
+        // A design with multipliers maps its covers without the flow's `&mfs` steps: on products they are three
+        // quarters of the pass for 1% of slack (lhdsuite fma: 629 s with them, 241 s without), and elsewhere they
+        // are cheap and worth 1.2% of frequency.
+        auto& source = livehd::Hhds_graph_library::instance(lg_dir);
+        const auto has_product = [&](const auto gid) {
+          const auto graph = source.get_graph(gid);
+          if (!graph) {
+            return false;
+          }
+          const auto nodes = graph->body().nodes();
+          return std::any_of(nodes.begin(), nodes.end(), [](const auto& node) { return livehd::graph_util::type_op_of(node) == Ntype_op::Mult; });
+        };
+        const auto gids = source.all_gids();
+        if (std::any_of(gids.begin(), gids.end(), has_product)) {
+          for (auto& recipe : recipes) {
+            recipe.labels.emplace_back("mfs", "false");
+          }
+        }
+      }
+      flat_cover = std::none_of(opts.sets.begin(), opts.sets.end(), [](const auto& kv) { return kv.first == "synth.flatten"; });
+      covering = !recipes.empty();
     }
     bool mapped = false;
-    if (!recipes.empty()) {
+    if (covering) {
       // The first cover is the run's own recipe, in place. Its library is saved and released: when another cover is
       // kept, that one maps into an empty directory, as a run with its settings would.
       std::optional<livehd::Hhds_graph_library::Scoped_instance> scope;
@@ -5525,9 +5580,33 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (scope) {
         const auto steps = res.recipe_steps.size(), outputs = res.outputs.size();
         const auto base = map_design(labels, net_dir, true);
+        // One region already: the top alone, or a wrapper that holds nothing but its one region.
+        bool one_region = true;
+        {
+          auto& mapped_lib = livehd::Hhds_graph_library::instance(net_dir);
+          const auto has_body = [](const std::shared_ptr<hhds::Graph>& graph) { return graph && graph->body().nodes().begin() != graph->body().nodes().end(); };
+          size_t modules = 0;
+          for (const auto gid : mapped_lib.all_gids()) {
+            modules += has_body(mapped_lib.get_graph(gid));
+          }
+          if (modules == 2) {
+            size_t regions = 0, cells = 0;
+            if (const auto io = mapped_lib.find_io(top); io && io->get_graph()) {
+              for (const auto node : io->get_graph()->body().nodes()) {
+                if (livehd::graph_util::type_op_of(node) == Ntype_op::Sub) {
+                  ++(has_body(node.get_subnode_graph()) ? regions : cells);
+                }
+              }
+            }
+            one_region = regions == 1 && cells == 0;
+          } else {
+            one_region = modules < 2;
+          }
+        }
         livehd::Hhds_graph_library::save(net_dir);
         scope.reset();
         mapped = true;
+        flat_cover = flat_cover && base && !one_region && base->population <= kFlatCells;
         if (base && base->wns_after_ps < 0 && base->population <= kCoverCells) {
           struct Cover {
             std::string name;
@@ -5535,8 +5614,20 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             double      area;
           };
           std::vector<Cover> tried{{"base", base->wns_after_ps, base->tns_after_ps, base->area_after}};
-          size_t            best = 0, kept = recipes.size();
+          constexpr size_t kNone = std::numeric_limits<size_t>::max();
+          size_t best = 0, kept = kNone;
+          // Each cover maps with a region cache of its own, so that mapping the kept one again is a lookup. A run
+          // without a cache (no workdir, or lhd.incremental=false) gets one for the covers alone, removed with them.
+          const bool own_cache = !labels.contains("cache_dir");
+          const auto cache_of
+              = [&](const Cover_recipe& recipe) { return own_cache ? root + "/cover_cache/" + recipe.name : labels.at("cache_dir") + "/cover_" + recipe.name; };
+          const auto is_flat = [](const Cover_recipe& recipe) {
+            return std::any_of(recipe.labels.begin(), recipe.labels.end(), [](const auto& label) { return label.first == "flatten"; });
+          };
           for (size_t i = 0; i < recipes.size() && tried[best].wns < 0; ++i) {
+            if (!flat_cover && is_flat(recipes[i])) {
+              continue;
+            }
             const auto dir = root + "/cover/" + recipes[i].name;
             std::error_code cover_ec;
             fs::remove_all(dir, cover_ec);
@@ -5546,9 +5637,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
             with["out"] = dir + "/net";
             with["qor"] = dir + "/qor.json";
-            if (const auto cache = with.find("cache_dir"); cache != with.end()) {
-              cache->second += "/cover_" + recipes[i].name;
-            }
+            with["cache_dir"] = cache_of(recipes[i]);
             ensure_dir(with["out"]);
             std::optional<livehd::tmap::Design_size_stats> stats;
             try {
@@ -5562,7 +5651,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
             tried.push_back({recipes[i].name, stats->wns_after_ps, stats->tns_after_ps, stats->area_after});
             // One percent of the violation is inside the timer's noise: the earlier cover stays.
-            if (tried.back().wns > tried[best].wns + 0.01F * std::abs(tried[best].wns)) {
+            const bool better = tried.back().wns > tried[best].wns + 0.01F * std::abs(tried[best].wns);
+            if (own_cache) {  // only the kept cover's cache is of use
+              if (better && kept != kNone) {
+                fs::remove_all(cache_of(recipes[kept]), cover_ec);
+              } else if (!better) {
+                fs::remove_all(with["cache_dir"], cover_ec);
+              }
+            }
+            if (better) {
               best = tried.size() - 1;
               kept = i;
             }
@@ -5581,9 +5678,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             for (const auto& [key, value] : recipes[kept].labels) {
               labels[key] = value;
             }
-            if (const auto cache = labels.find("cache_dir"); cache != labels.end()) {
-              cache->second += "/cover_" + recipes[kept].name;
-            }
+            labels["cache_dir"] = cache_of(recipes[kept]);
             std::error_code clear_ec;
             fs::remove_all(net_dir, clear_ec);
             ensure_dir(net_dir);
@@ -5595,6 +5690,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     if (!mapped) {
       map_design(labels, net_dir, true);
+    }
+    if (covering) {
+      std::error_code cover_ec;
+      fs::remove(root + "/cover", cover_ec);              // empty by now: every cover removed its directory
+      if (fs::exists(root + "/cover_cache", cover_ec)) {  // the caches made for the covers alone
+        fs::remove_all(root + "/cover_cache", cover_ec);
+        labels.erase("cache_dir");
+      }
     }
     if (user_workdir || lg_emit != nullptr) {
       Phase_timer phase(res, "lg.save");
@@ -9659,6 +9762,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
         livehd::routing::Outcome result;
+        bool repaired_def = false;      // a post-route step replaced the routed DEF: the route's own check is not of what is delivered
         if (route_state.from >= 210) {  // a restart after pass.route: its Outcome and routed.def as the router wrote them
           result = std::move(route_state.outcome);
           fs::copy_file(route_state.routed_def, request.output_def, fs::copy_options::overwrite_existing);
@@ -10115,6 +10219,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               if (post.changed) {
                 fb = post.timing;
                 post_size_changed = true;
+                repaired_def = true;
                 fs::copy_file(post.routed_def, request.output_def, fs::copy_options::overwrite_existing);
                 fs::remove(post.routed_def);
                 if (post.timing.wns) {
@@ -10201,6 +10306,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               fb = std::move(hold.timing);
               std::ofstream(route_dir / "post_hold.json") << hold.report << '\n';
               if (hold.changed) {
+                repaired_def = true;
                 fs::copy_file(hold.routed_def, request.output_def, fs::copy_options::overwrite_existing);
                 fs::remove(hold.routed_def);
                 if (fb.wns) {
@@ -10229,6 +10335,23 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           if (!route_watchdog_fired.empty()) {  // a post-route step caught it as a failed round: the run still fails
             throw Lhd_error{"internal", route_watchdog_fired, "a livelock or a bug: see " + route_dir.string() + "; synth.route.watchdog_s"};
+          }
+        }
+        if (repaired_def) {
+          // The findings reported are those of the DEF that is delivered. Sizing and hold repair route their nets again
+          // and keep a round only without new findings, but one they remove (or, were the rule to change, one they
+          // add) has to show: the whole written design is read back once, and route/findings.tsv with it.
+          livehd::routing::Frame delivered;
+          delivered.input_def = request.output_def;
+          delivered.lefs = request.lefs;
+          try {
+            auto checked = livehd::routing::verify_frame(
+                delivered, synth_route_settings(opts, {"--verify", "--verify-report", (route_dir / "findings.tsv").string()}, place_options));
+            result.findings = std::move(checked.findings);
+            result.verify_findings = std::move(checked.verify_findings);
+            res.recipe_steps.emplace_back(std::format("pass.route.recheck.findings={}", result.verify_findings.size()));
+          } catch (const std::exception& e) {
+            livehd::diag::warn("pass.route", "route-recheck-skipped", "internal").msg("check of the repaired routed DEF skipped: {}", e.what()).emit();
           }
         }
         int64_t open = 0, findings = 0;

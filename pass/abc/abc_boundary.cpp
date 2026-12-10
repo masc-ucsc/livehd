@@ -234,6 +234,27 @@ void Abc_backend::resolve_boundary_defaults() {
       auto* cell = id < 0 ? nullptr : SC_LibCell(scl, id);
       return cell && !cell->fSkip && cell->n_inputs >= 1 && cell->n_outputs == 1 && Scl_CellPinTime(cell, 0) ? cell : nullptr;
     };
+    // The edge a tree cell sees: that of the library's inverter driving four of itself, settled over a few rounds (the
+    // reference point of pass/tmap's library). The delays below are behind an ideal edge; `edge_cost` is what a real
+    // one adds to a cell, which the tree planner charges its inverters (Cell_library::characterize_trees).
+    float tree_slew = 0;
+    if (const auto inverter = cell_library_.inverter()) {
+      if (auto* cell = scl_cell(*inverter)) {
+        const float at = 4.0F * SC_CellPinCap(cell, 0);
+        for (int round = 0; round < 3; ++round) {
+          SC_Pair four{at, at}, arrival{0, 0}, edge{tree_slew, tree_slew}, out_arrival{0, 0}, out_edge{0, 0};
+          Scl_LibPinArrival(Scl_CellPinTime(cell, 0), &arrival, &edge, &four, &out_arrival, &out_edge);
+          tree_slew = 0.5F * (out_edge.rise + out_edge.fall);
+        }
+      }
+    }
+    if (!std::isfinite(tree_slew) || tree_slew < 0) {
+      tree_slew = 0;
+    }
+    const auto edge_cost = [&](uint32_t type) {
+      auto* cell = scl_cell(type);
+      return cell ? Scl_LibPinArrivalEstimate(cell, 0, tree_slew, 0.0F) - Scl_LibPinArrivalEstimate(cell, 0, 0.0F, 0.0F) : 0.0F;
+    };
     cell_library_.characterize_trees(
         [&](uint32_t type, float at) {
           auto* cell = scl_cell(type);
@@ -247,7 +268,7 @@ void Abc_backend::resolve_boundary_defaults() {
           }
           return cap;
         },
-        load);
+        load, edge_cost);
   }
   const auto& want = base_.boundary_drive;
   if (want == "none") {

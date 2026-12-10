@@ -53,6 +53,9 @@ struct Tmap_options {
   // region cut are untouched; only the allow-listed commands of pass.usyn are
   // accepted.
   std::string pre = "&dch -f -C 500";
+  // The ABC provider covers with the delay of each cell instead of one level per cell (pass.usyn.tmap_cells=timed,
+  // abc_map.hpp). The native provider always covers with the library's delays.
+  bool timed_cells = false;
   std::string cache_directory;  // internal; empty disables mapped reuse
   // What a placement of this design measured at the roots of an earlier mapping (todo 2t-tmap, step 5). A provider
   // that keeps a cover applies it to a region it maps whose logic is the one that was measured. Null: none.

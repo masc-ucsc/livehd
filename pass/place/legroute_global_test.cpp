@@ -350,6 +350,104 @@ TEST(LegrouteGlobal, CriticalSinkStaysOnTheSourceOnlyWhenTheNetSlackImproves) {
   EXPECT_EQ(relaxed->direct_sinks, 0u);
 }
 
+TEST(LegrouteGlobal, SlackDrivenTreeReplacesTheCountedOneOnlyWhenTheNetSlackImproves) {
+  // Six sinks next to the source and one critical sink twenty gcells away on a resistive wire (8 kohm, 40 fF) that
+  // the reach of the counted tree does not repeat.
+  auto g = grid(21, 1);
+  g.tile_w = g.tile_h = 100;
+  g.dbu = g.site = g.row_h = 1;
+  Global_net net;
+  net.endpoints = {0, 1, 20};
+  net.pin_tile.assign(7, 1);
+  net.pin_tile.front() = 0;
+  net.pin_tile.push_back(20);
+  for (int tile : net.pin_tile) {
+    net.pin_xy.emplace_back(g.cx(g.col(tile)), g.cy(g.row(tile)));
+  }
+  net.crit = 1;
+  Global_tree route;
+  for (int t = 0; t < 20; ++t) {
+    route.edges.emplace_back(t, t + 1);
+  }
+  Legroute_options::Buffer_drive drive{"BUFx1", "A", "Y", 4, 2500};
+  drive.strengths.push_back({"BUFx1", 1, 10, 1000, 1, 0, 4});
+  drive.strengths.push_back({"BUFx4", 4, 8, 250, 4, 0, 4});
+  drive.wire_ohm_dbu = 4;
+  drive.wire_cap_ff_dbu = 0.02;
+  drive.timed_trees = true;
+  Buffer_resources free_room;
+  free_room.edge_limit.assign(2 * g.size(), 8);
+  free_room.edge_use.assign(2 * g.size(), 0);
+  free_room.free_sites.assign(g.size(), 100);
+  free_room.free_pins.assign(g.size(), 100);
+  for (auto [a, b] : route.edges) {
+    ++free_room.edge_use[2 * a];
+  }
+  const std::vector<double> sink_ff(7, 2.);
+  std::vector<double> slack(7, 500.);
+  slack.back() = 0;
+  const auto worst = [&](const Buffer_fit& f) {
+    double least = INFINITY;
+    for (size_t i = 0; i < slack.size(); ++i) {
+      least = std::min(least, slack[i] - f.arrival_ps[i]);
+    }
+    return least;
+  };
+  auto counted_only = drive;
+  counted_only.timed_trees = false;
+  auto room = free_room;
+  const auto counted = choose_buffer_tree(g, net, route, counted_only, sink_ff, 1000, 1, 32, 1000, 1000, room, slack);
+  ASSERT_TRUE(counted);
+  EXPECT_FALSE(counted->timed);
+  room = free_room;
+  const auto timed = choose_buffer_tree(g, net, route, drive, sink_ff, 1000, 1, 32, 1000, 1000, room, slack);
+  ASSERT_TRUE(timed);
+  EXPECT_TRUE(timed->timed);
+  EXPECT_GT(timed->timed_gain_ps, 1.);
+  EXPECT_GE(worst(*timed) - worst(*counted), timed->timed_gain_ps - 1e-6);
+  // The sinks with slack to spare pay for none of it beyond the margin: none arrives later than in the counted tree.
+  for (size_t i = 0; i < sink_ff.size(); ++i) {
+    EXPECT_LE(timed->arrival_ps[i], counted->arrival_ps[i] + drive.timed_sink_margin_ps + 1e-6) << i;
+  }
+  // Every sink is driven once, every stage by an earlier one or the source, and the room is charged for the tree kept.
+  std::vector<unsigned> seen(sink_ff.size()), used(timed->topology.branches.size());
+  const auto visit = [&](const std::vector<int>& loads, size_t parent) {
+    for (int id : loads) {
+      if (id < 0) {
+        ASSERT_LT(size_t(-1 - id), parent);
+        ++used[-1 - id];
+      } else {
+        ++seen[id];
+      }
+    }
+  };
+  for (size_t i = 0; i < timed->topology.branches.size(); ++i) {
+    visit(timed->topology.branches[i].loads, i);
+  }
+  visit(timed->topology.root, timed->topology.branches.size());
+  EXPECT_TRUE(std::ranges::all_of(seen, [](unsigned n) { return n == 1; }));
+  EXPECT_TRUE(std::ranges::all_of(used, [](unsigned n) { return n == 1; }));
+  ASSERT_EQ(timed->masters.size(), timed->topology.branches.size());
+  double charged = 0;
+  for (size_t t = 0; t < g.size(); ++t) {
+    charged += free_room.free_sites[t] - room.free_sites[t];
+  }
+  EXPECT_NEAR(charged, timed->area, 1e-9);
+  // Off the critical window the counted tree stays.
+  net.crit = 0;
+  room = free_room;
+  const auto relaxed = choose_buffer_tree(g, net, route, drive, sink_ff, 1000, 1, 32, 1000, 1000, room, slack);
+  ASSERT_TRUE(relaxed);
+  EXPECT_FALSE(relaxed->timed);
+  // No buffer budget beyond the counted tree's: the timed tree is not taken when it does not fit.
+  net.crit = 1;
+  room = free_room;
+  const auto tight = choose_buffer_tree(g, net, route, drive, sink_ff, 1000, 1, counted->masters.size(), counted->area, 1000, room, slack);
+  ASSERT_TRUE(tight);
+  EXPECT_LE(tight->masters.size(), counted->masters.size());
+  EXPECT_LE(tight->area, counted->area + 1e-9);
+}
+
 TEST(LegrouteGlobal, LatePinRepairPreservesAnExistingDetour) {
   const auto g = grid(3, 2);
   std::vector<int> cap(g.size(), 1);

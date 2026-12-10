@@ -293,5 +293,140 @@ TEST_F(Timed_tree, MoreLoadsThanOneLevelReaches) {
   EXPECT_EQ(cells_of(hold), 0U);
 }
 
+// A library whose inverters are worth a stage each and whose buffers are worth two: buffers and inverters are one family
+// of tree cells, and the delays pick the chain.
+struct Inverter_tree : Timed_tree {
+  uint32_t inv = add("INVF", {"A"}, 1, 0x5555555555555555ULL, {1, 4, 1});
+  uint32_t inv_big = add("INVF4", {"A"}, 3, 0x5555555555555555ULL, {3, 4, 0.3F});
+  uint32_t nand = add("NAND2", {"A", "B"}, 2, 0x7777777777777777ULL, {1, 3, 3});
+  uint32_t nand_big = add("NAND2B", {"A", "B"}, 4, 0x7777777777777777ULL, {2, 3, 1.5F});
+  // Too large to copy (a copy may cost 1.5 buffers): its tree is cells under it, or under its complement.
+  uint32_t wide = add("OR2", {"A", "B"}, 9, 0xEEEEEEEEEEEEEEEEULL, {1, 5, 3});
+  uint32_t nor = add("NOR2", {"A", "B"}, 2, 0x1111111111111111ULL, {1, 3, 3});
+  uint32_t nor_big = add("NOR2B", {"A", "B"}, 4, 0x1111111111111111ULL, {2, 3, 1.5F});
+
+  [[nodiscard]] bool inverting(uint32_t type) const { return library.is_inverter(type); }
+  // Inversions between `root` and every load that was a reader of it: each must be even (odd when the root itself
+  // became its complement). Walks back from each two-input reader through the single-input cells of the tree.
+  void expect_polarity(uint32_t root, bool root_complemented, uint32_t first_reader, uint32_t reader_count) const {
+    for (uint32_t c = first_reader; c < first_reader + reader_count; ++c) {
+      uint32_t signal = net.cells[c].fanins.front();
+      bool odd = root_complemented;
+      for (uint32_t steps = 0; signal != root; ++steps) {
+        ASSERT_LT(steps, 16U);
+        ASSERT_EQ(net.signals[signal].kind, Cell_netlist::Kind::cell);
+        const auto& via = net.cells[net.signals[signal].index];
+        if (via.fanins.size() != 1) {  // a copy of the root: the root's function on the root's inputs
+          ASSERT_EQ(net.signals[root].kind, Cell_netlist::Kind::cell);
+          const auto& original = net.cells[net.signals[root].index];
+          ASSERT_EQ(via.fanins, original.fanins) << "reader " << c << " left the tree";
+          ASSERT_EQ(library.type(via.type).truth, library.type(original.type).truth);
+          break;
+        }
+        odd ^= inverting(via.type);
+        signal = via.fanins.front();
+      }
+      EXPECT_FALSE(odd) << "reader " << c << " reads the complement";
+    }
+  }
+};
+
+TEST_F(Inverter_tree, TheLibraryListsItsInverters) {
+  // INV1 and INV4 of the base library lose to the fast pair on delay or slope at no lighter an input.
+  for (const auto id : library.tree_inverters()) {
+    EXPECT_TRUE(library.is_inverter(id));
+  }
+  EXPECT_NE(std::find(library.tree_inverters().begin(), library.tree_inverters().end(), inv), library.tree_inverters().end());
+  EXPECT_NE(std::find(library.tree_inverters().begin(), library.tree_inverters().end(), inv_big), library.tree_inverters().end());
+}
+
+TEST_F(Inverter_tree, AnInverterIsChargedTheEdgeHalfABufferHides) {
+  // A backend that times its cells behind an ideal edge says what a real one adds: 6 ps to an inverter, 4 ps to a
+  // buffer. Buffers keep their numbers; an inverter, one stage where a buffer is two, gets 6 - 4/2.
+  const float before = library.tree_drive(inv).unloaded_ps;
+  const float buffer_before = library.tree_drive(fast).unloaded_ps;
+  library.characterize_trees([&](uint32_t id, float load) { return rows[id].unloaded_ps + rows[id].slope * load; },
+                             [&](uint32_t id) { return rows[id].input_ff; }, static_cast<float>(kCap),
+                             [&](uint32_t id) { return library.is_inverter(id) ? 6.0F : 4.0F; });
+  EXPECT_FLOAT_EQ(library.tree_drive(inv).unloaded_ps, before + 4);
+  EXPECT_FLOAT_EQ(library.tree_drive(fast).unloaded_ps, buffer_before);
+  EXPECT_FLOAT_EQ(library.tree_drive(gate).unloaded_ps, rows[gate].unloaded_ps);
+}
+
+TEST_F(Inverter_tree, ADeepTreeUsesInverterPairs) {
+  const auto a = source(), b = source();
+  readers(a, b, 600);  // two levels at least: a pair of inverter levels is two stages, a pair of buffer levels four
+  const std::vector<uint8_t> exempt{0, 1};
+  const auto stats = realize_fanout_trees(net, library, kCap, exempt);
+  EXPECT_GE(stats.levels, 2U);
+  EXPECT_GT(stats.inverters, 0U);
+  EXPECT_EQ(stats.complemented, 0U);  // a source is no cell
+  EXPECT_LE(worst(exempt), kCap);
+  expect_polarity(a, false, 0, 600);
+}
+
+TEST_F(Inverter_tree, ARootBecomesItsComplementOverAnOddTree) {
+  const auto a = source(), b = source();
+  const auto root = cell(wide, {a, b});  // an OR2: its twin NOR2 plus one level of inverters
+  readers(root, b, 64);
+  const std::vector<uint8_t> exempt{1, 1};
+  const auto stats = realize_fanout_trees(net, library, kCap, exempt);
+  EXPECT_EQ(stats.nets, 1U);
+  EXPECT_EQ(stats.complemented, 1U);
+  EXPECT_EQ(stats.copies, 0U);
+  const auto type = net.cells[0].type;
+  EXPECT_TRUE(type == nor || type == nor_big);
+  EXPECT_GT(stats.inverters, 0U);
+  EXPECT_LE(worst(exempt), kCap);
+  expect_polarity(root, true, 1, 64);
+  for (uint32_t c = 1; c <= 64; ++c) {
+    EXPECT_NE(net.cells[c].fanins.front(), root);  // only tree cells read an odd root
+  }
+}
+
+TEST_F(Inverter_tree, ARegionOutputKeepsItsRoot) {
+  const auto a = source(), b = source();
+  const auto root = cell(wide, {a, b});
+  readers(root, b, 64);
+  net.outputs.push_back(root);
+  const std::vector<uint8_t> exempt{1, 1};
+  const auto stats = realize_fanout_trees(net, library, kCap, exempt);
+  EXPECT_EQ(stats.nets, 1U);
+  EXPECT_EQ(stats.complemented, 0U);
+  EXPECT_EQ(net.cells[0].type, wide);
+  EXPECT_LE(worst(exempt), kCap);
+  expect_polarity(root, false, 1, 64);
+}
+
+TEST_F(Inverter_tree, AnOddLevelNeverLeavesALoneLoadOnItsSource) {
+  // Every count from a handful to past one level: no reader may be left on an inverted source.
+  for (const uint32_t count : {2U, 3U, 5U, 17U, 33U, 100U, 257U, 300U}) {
+    for (const auto type : {gate, wide}) {
+      net = {};
+      const auto a = source(), b = source();
+      const auto root = cell(type, {a, b});
+      readers(root, b, count);
+      const std::vector<uint8_t> exempt{1, 1};
+      const auto stats = realize_fanout_trees(net, library, kCap, exempt);
+      EXPECT_LE(worst(exempt), kCap) << count;
+      EXPECT_TRUE(stats.complemented == 0 || stats.copies == 0) << count;
+      expect_polarity(root, stats.complemented == 1, 1, count);
+    }
+  }
+}
+
+TEST_F(Inverter_tree, APlacementKeepsItsTreesBuffers) {
+  const auto a = source(), b = source();
+  const auto root = cell(gate, {a, b});
+  readers(root, b, 600);
+  const std::vector<uint8_t> exempt{1, 1};
+  const auto stats = realize_fanout_trees(net, library, kCap, exempt, /*cap_only=*/true);
+  EXPECT_EQ(stats.nets, 1U);
+  EXPECT_EQ(stats.inverters, 0U);
+  EXPECT_EQ(stats.complemented, 0U);
+  EXPECT_EQ(cells_of(inv) + cells_of(inv_big), 0U);
+  EXPECT_LE(worst(exempt), kCap);
+}
+
 }  // namespace
 }  // namespace livehd::synth

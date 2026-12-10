@@ -74,6 +74,18 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "balance rewrite refactor resub dc2 fraig resyn* compress* &dch &synch2 &syn2..4 &fraig ... "
                        "Overridable per region (`pre`, source attribute synth.abc_pre); ignored under an explicit flow",
                        "");
+  m.add_label_optional("cells",
+                       "unit|timed: the delay of a cell while ABC's mapper covers the logic. unit (default) gives every cell "
+                       "one level: the fewest levels, on the smallest cell of each function, sized afterwards. timed gives each "
+                       "cell its own delay, so a slow two-stage AND-OR cell is not taken where an inverting one is faster: the "
+                       "faster cover of most control and steering logic, at more area. synth.covers tries it on a missed "
+                       "constraint",
+                       "unit");
+  m.add_label_optional("mfs",
+                       "true|false: the built-in timing flow's `&mfs` steps, don't-care resubstitution after each of its LUT "
+                       "mappings. Area work that can take most of the pass on arithmetic; false drops them (synth.covers "
+                       "maps its recipes without)",
+                       "true");
   m.add_label_optional("unroll_carry",
                        "true|false: expand carry-dependent loops before ABC mapping (default true). False maps their "
                        "bodies separately and stitches the carry connections afterwards, for benchmarking. Independent "
@@ -1079,6 +1091,16 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
         .msg("pass.abc.pre '{}' is not a ';'-separated list of allow-listed ABC optimization steps", opts.pre)
         .fatal();
   }
+  const auto cells = var.get("cells", "unit");
+  if (cells != "unit" && cells != "timed") {
+    livehd::diag::err("pass.abc", "bad-cells", "syntax").msg("pass.abc.cells '{}' is not unit or timed", cells).fatal();
+  }
+  opts.timed_cells = cells == "timed";
+  const auto mfs = var.get("mfs", "true");
+  if (mfs != "true" && mfs != "false") {
+    livehd::diag::err("pass.abc", "bad-mfs", "syntax").msg("pass.abc.mfs '{}' is not true or false", mfs).fatal();
+  }
+  opts.mfs = mfs == "true";
   opts.boundary = boundary;
   opts.boundary_buffer = boundary_buffer;
   opts.boundary_rounds = boundary_rounds;
@@ -1273,7 +1295,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   opts.tune_salt = livehd::synth::Region_cache::make_salt(
       livehd::fold_salt_mix(livehd::abc::kAbcSrcSalt), opts.library, opts.map_register, opts.memory_fold, opts.memory_max_bits,
       livehd::liberty::dff_selection_descriptor(dff_sel, opts.dff_cell) + (opts.drop_init ? "+drop_init" : "") + (opts.port_bypass ? "+port_bypass" : "")
-          + (opts.derived_clock ? "+derived_clock" : ""));
+          + (opts.derived_clock ? "+derived_clock" : "") + (opts.timed_cells ? "+timed_cells" : ""));
   if (!cache_dir.empty()) {
     std::error_code ec;
     const auto canon_cache = std::filesystem::weakly_canonical(cache_dir, ec);

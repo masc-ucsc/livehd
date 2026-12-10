@@ -412,7 +412,7 @@ TEST_F(AbcTmap, PhysicalOptionsEnterCacheIdentityAndUntimedDelayIsNotPs) {
       [&] { options.post_trees = true; },       [&] { options.max_fanout = 4; },          [&] { options.boundary = false; },
       [&] { options.boundary_buffer = false; }, [&] { options.boundary_drive = "none"; }, [&] { options.io_load = 2.5f; },
       [&] { options.boundary_rounds = 2; },     [&] { options.reg_margin = "10"; },       [&] { options.area_relax_pct = 0; },
-      [&] { options.delay_ps = 1000; },
+      [&] { options.delay_ps = 1000; },         [&] { options.timed_cells = true; },
   };
   for (const auto& change : changes) {
     change();

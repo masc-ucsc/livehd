@@ -381,7 +381,10 @@ sizing below.
   a net over `max_fanout`, and for a net under it whose real driver is too
   weak for what it carries (the region of the loads cannot see that driver).
   A net that enters more regions than the cap with one load in each is only
-  counted (`over`).
+  counted (`over`). When the library's inverter drives a stage of loads
+  faster than its buffer, two levels of such a tree are a pair of inverter
+  levels and only a level left over is a buffer; every load stays behind an
+  even number of inverters.
 - Design sizing through `Region_backend::refine`. It is a step of
   `lhd synth` instead, where the SDC and the wire estimate are; `refine`
   still returns 0. Registers and macros are not sized.

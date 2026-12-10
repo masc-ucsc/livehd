@@ -1967,6 +1967,13 @@ struct Router {
               }
               const int plo = int(ly.horiz ? r.yl : r.xl), phi = int(ly.horiz ? r.yh : r.xh);
               const int alo = int(ly.horiz ? r.xl : r.yl), ahi = int(ly.horiz ? r.xh : r.yh);
+              // The segments below stand for the track bands inside the bar, and a bar seldom ends on a band. Where a
+              // via pad is wider than the wire the bar itself stays with the pads, as an off-track cell pin does: a
+              // via of another net on the next track keeps its distance to the real edge (a pad ended 125 nm under a
+              // port bar whose last band started 15 nm inside it).
+              if (ly.bump > 0 && !(phi - plo == ly.w && find(ly.tc, (plo + phi) / 2) >= 0)) {
+                pad_metal(int(l), {int(r.xl), int(r.yl), int(r.xh), int(r.yh), int(ni)}, true);
+              }
               const auto first_track = std::lower_bound(ly.tc.begin(), ly.tc.end(), int64_t(plo) + ly.w / 2);
               const auto first_stop = std::lower_bound(ly.stops.begin(), ly.stops.end(), alo);
               for (auto track = first_track; track != ly.tc.end() && *track <= int64_t(phi) - ly.w / 2; ++track) {

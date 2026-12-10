@@ -67,13 +67,22 @@ public:
   // Choose the fanout buffer (select_fanout_buffer at `stage_load_ff`), and give every cell its Tree_drive from the
   // backend's delay of the cell at a load (pin 0) and its input capacitance. Without this call the trees are built by
   // load count alone.
+  //
+  // `edge_cost`, for a backend whose `stage_delay` is behind an ideal input edge: what a real edge adds to the unloaded
+  // delay of a cell. The tree numbers stay the ideal ones (the planner is calibrated on buffers so timed), except that a
+  // tree inverter is charged its edge cost less half the fanout buffer's: an inverter is one stage where a buffer is
+  // two, a chain of inverters meets a real edge at every stage, and uncharged a pair of them looks as fast as the
+  // buffer it loses to (ASAP7: an ideal-edge inverter is 2 ps unloaded, 8 ps behind a real one).
   void characterize_trees(const std::function<float(uint32_t id, float load_ff)>& stage_delay, const std::function<float(uint32_t id)>& input_ff,
-                          float stage_load_ff);
+                          float stage_load_ff, const std::function<float(uint32_t id)>& edge_cost = {});
   [[nodiscard]] bool has_tree_drives() const { return !tree_buffers_.empty(); }
   [[nodiscard]] const Tree_drive& tree_drive(uint32_t id) const { return tree_drives_[id]; }
   // The buffers a tree chooses from, lightest input first: every buffer that no other one beats on input load, unloaded
   // delay and slope at once (a hold or delay cell loses on delay wherever a tree would use it).
   [[nodiscard]] const std::vector<uint32_t>& tree_buffers() const { return tree_buffers_; }
+  // The inverters a tree chooses from, by the same rule: a tree is a chain of buffers and inverters whose loads see an
+  // even number of inversions (or an odd one under a root replaced by its complement). Empty: a library without one.
+  [[nodiscard]] const std::vector<uint32_t>& tree_inverters() const { return tree_inverters_; }
   // The slope of the library's median cell: what stands in for a driver the tree does not see (a register, a cell of
   // another region).
   [[nodiscard]] float tree_typical_slope() const { return tree_typical_slope_; }
@@ -96,6 +105,7 @@ private:
   std::optional<uint32_t> fanout_buffer_;
   std::vector<Tree_drive> tree_drives_;
   std::vector<uint32_t> tree_buffers_;
+  std::vector<uint32_t> tree_inverters_;
   float tree_typical_slope_ = 0;
   float tree_stage_load_ff_ = 0;
   absl::flat_hash_map<std::string, std::vector<uint32_t>> tree_sizes_;

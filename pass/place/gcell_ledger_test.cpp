@@ -131,6 +131,144 @@ TEST(GlobalBuffers, SideLoadsDoNotDeepenTheTrunkAtEveryTile) {
   ASSERT_FALSE(depth.empty());
   EXPECT_EQ(*std::ranges::max_element(depth), 3u);  // four root outputs can reach 4^4 leaves
 }
+TEST(TimedBuffers, TheCriticalSinkStaysOnAWeakSourceAndTheRestGoesBehindOneBuffer) {
+  using namespace livehd::gcell;
+  // One tile, no wire: a 10 kohm source, one sink due now and twelve due much later, 1 fF each.
+  const std::vector<int> pins(14, 0);
+  std::vector<Timed_sink> sinks(13, {1, 1000, 0});
+  sinks[4].required_ps = 0;
+  const std::vector<Timed_strength> strengths{
+      {1, 10, 1000, 0, 16}
+  };
+  const auto tree = timed_buffer_tree({}, pins, sinks, strengths, 10000, 16, 0, {0, 0}, 1, 10, 10, 0);
+  ASSERT_TRUE(tree);
+  ASSERT_EQ(tree->topology.branches.size(), 1u);
+  EXPECT_EQ(tree->topology.branches[0].loads.size(), 12u);
+  EXPECT_EQ(tree->strengths, std::vector<int>{0});
+  ASSERT_EQ(tree->topology.root.size(), 2u);
+  EXPECT_NE(std::ranges::find(tree->topology.root, 4), tree->topology.root.end());
+  EXPECT_NE(std::ranges::find(tree->topology.root, -1), tree->topology.root.end());
+  // The source sees the sink and the buffer input: 10 kohm * 2 fF = 20 ps. Unbuffered it would be 130 ps.
+  EXPECT_NEAR(tree->slack_ps, -20, 1e-9);
+  // A strong source gains 1.1 ps from the buffer: less than a buffer must gain here. The same on the weak source
+  // when a buffer must gain more than the 110 ps it does.
+  const auto strong = timed_buffer_tree({}, pins, sinks, strengths, 100, 16, 0, {0, 0}, 1, 10, 10, 2);
+  ASSERT_TRUE(strong);
+  EXPECT_TRUE(strong->topology.branches.empty());
+  EXPECT_NEAR(strong->slack_ps, -1.3, 1e-9);
+  const auto costly = timed_buffer_tree({}, pins, sinks, strengths, 10000, 16, 0, {0, 0}, 1, 10, 10, 200);
+  ASSERT_TRUE(costly);
+  EXPECT_TRUE(costly->topology.branches.empty());
+  // No sink with a required time: there is nothing to optimize.
+  const std::vector<Timed_sink> idle(13, {1, std::numeric_limits<double>::infinity(), 0});
+  EXPECT_FALSE(timed_buffer_tree({}, pins, idle, strengths, 10000, 16, 0, {0, 0}, 1, 10, 10, 0));
+}
+TEST(TimedBuffers, ALongWireIsRepeatedWhereSitesAllowAndTheSlackIsTheChainsDelay) {
+  using namespace livehd::gcell;
+  // One sink at the end of 20 tiles of 100 units; 4 ohm and 0.02 fF per unit: 8 kohm and 40 fF unbuffered.
+  std::vector<std::pair<int, int>> edges;
+  for (int t = 0; t < 20; ++t) {
+    edges.emplace_back(t, t + 1);
+  }
+  const std::vector<int> pins{0, 20};
+  const std::vector<Timed_sink> sinks{
+      {2, 0, 0}
+  };
+  const std::vector<Timed_strength> strengths{
+      {1, 10, 1000, 0, 4},
+      {4,  8,  250, 0, 4}
+  };
+  const Timed_wire wire{4, 0.02};
+  const double source = 1000;
+  // The delay of a chain of repeaters on the line, from the same line-and-Elmore model.
+  const auto chain = [&](const Timed_tree& tree) {
+    double delay = 0, load = sinks[0].cap_ff;
+    int at = 20;
+    for (size_t i = 0; i < tree.topology.branches.size(); ++i) {
+      const auto& stage = tree.topology.branches[i];
+      const auto& s = strengths.at(tree.strengths.at(i));
+      const double length = 100. * (at - stage.tile);
+      delay += length * wire.ohm * (load + 0.5 * length * wire.cap_ff) * 1e-3 + s.intrinsic_ps + s.resistance_ohm * (load + length * wire.cap_ff) * 1e-3;
+      load = s.input_ff;
+      at = stage.tile;
+    }
+    const double length = 100. * at;
+    return delay + length * wire.ohm * (load + 0.5 * length * wire.cap_ff) * 1e-3 + source * (load + length * wire.cap_ff) * 1e-3;
+  };
+  const auto bare = timed_buffer_tree(edges, pins, sinks, strengths, source, 4, 0, wire, 21, 100, 100, 1e9);
+  ASSERT_TRUE(bare);
+  EXPECT_TRUE(bare->topology.branches.empty());
+  EXPECT_NEAR(bare->slack_ps, -(8000 * (2 + 20) + 1000 * 42) * 1e-3, 1e-9);
+  const auto tree = timed_buffer_tree(edges, pins, sinks, strengths, source, 4, 0, wire, 21, 100, 100, 0);
+  ASSERT_TRUE(tree);
+  ASSERT_GE(tree->topology.branches.size(), 2u);
+  for (size_t i = 0; i < tree->topology.branches.size(); ++i) {
+    // Each repeater drives the one before it (or the sink), from a tile nearer the source.
+    EXPECT_EQ(tree->topology.branches[i].loads, std::vector<int>{i ? -int(i) : 0});
+    if (i) {
+      EXPECT_LE(tree->topology.branches[i].tile, tree->topology.branches[i - 1].tile);
+    }
+  }
+  EXPECT_EQ(tree->topology.root, std::vector<int>{-int(tree->topology.branches.size())});
+  EXPECT_NEAR(tree->slack_ps, -chain(*tree), 1e-9);
+  EXPECT_GT(tree->slack_ps, bare->slack_ps + 5);
+  // No other placement of the same number of the same repeaters on the line is faster (exhaustive for two).
+  if (tree->topology.branches.size() == 2) {
+    for (int far = 0; far <= 20; ++far) {
+      for (int near = 0; near <= far; ++near) {
+        Timed_tree other = *tree;
+        other.topology.branches[0].tile = far;
+        other.topology.branches[1].tile = near;
+        EXPECT_GE(chain(other), chain(*tree) - 1e-9) << far << " " << near;
+      }
+    }
+  }
+  // Only tiles with a site take a repeater.
+  const auto sited = timed_buffer_tree(edges, pins, sinks, strengths, source, 4, 0, wire, 21, 100, 100, 0, [](int tile) { return tile == 7; });
+  ASSERT_TRUE(sited);
+  ASSERT_FALSE(sited->topology.branches.empty());
+  for (const auto& stage : sited->topology.branches) {
+    EXPECT_EQ(stage.tile, 7);
+  }
+  EXPECT_NEAR(sited->slack_ps, -chain(*sited), 1e-9);
+  EXPECT_LE(sited->slack_ps, tree->slack_ps + 1e-9);
+}
+TEST(TimedBuffers, AStageNeverDrivesMoreLoadsThanItsStrengthAllows) {
+  using namespace livehd::gcell;
+  // Forty equal sinks in one tile behind a weak source: stages of at most four, and four on the source.
+  const std::vector<int> pins(41, 0);
+  const std::vector<Timed_sink> sinks(40, {1, 0, 0});
+  const std::vector<Timed_strength> strengths{
+      {1, 10, 1000, 0, 4}
+  };
+  const auto tree = timed_buffer_tree({}, pins, sinks, strengths, 5000, 4, 0, {0, 0}, 1, 10, 10, 0);
+  ASSERT_TRUE(tree);
+  std::vector<unsigned> seen(40);
+  const auto visit = [&](const std::vector<int>& loads, size_t parent) {
+    EXPECT_LE(loads.size(), 4u);
+    for (int id : loads) {
+      if (id < 0) {
+        ASSERT_LT(size_t(-1 - id), parent);
+      } else {
+        ++seen[id];
+      }
+    }
+  };
+  for (size_t i = 0; i < tree->topology.branches.size(); ++i) {
+    visit(tree->topology.branches[i].loads, i);
+  }
+  visit(tree->topology.root, tree->topology.branches.size());
+  EXPECT_TRUE(std::ranges::all_of(seen, [](unsigned n) { return n == 1; }));
+  // A disconnected route has no tree.
+  const std::vector<std::pair<int, int>> apart{
+      {2, 3}
+  };
+  const std::vector<int> two{0, 3};
+  const std::vector<Timed_sink> one{
+      {1, 0, 0}
+  };
+  EXPECT_FALSE(timed_buffer_tree(apart, two, one, strengths, 5000, 4, 0, {0, 0}, 4, 10, 10, 0));
+}
 TEST(GlobalBuffers, DirectLoadsStayOffTheFanoutStages) {
   // Eight local sinks on a fanout of four: two stages. A direct sink stays on the root beside them.
   const std::vector<int> local{0, 0, 0, 0, 0, 0, 0, 0, 0};

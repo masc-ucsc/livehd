@@ -9,7 +9,9 @@
 // place as the timer binds it, and the loads of a net over the cap are grouped by where they sit: the loads next to the
 // driver (already bounded by the region's own tree) and, for every other region the net enters, the loads behind that
 // entry. An entry with two or more loads gets one buffer inside its region, with a balanced tree below it past the cap,
-// so the driver sees one pin per region instead of every load.
+// so the driver sees one pin per region instead of every load. Buffers and inverters are one family of tree cells: when
+// the library's inverter drives a stage of loads faster than its buffer, two levels of a tree are a pair of inverter
+// levels (two stages where two buffers are four), and only a level left over is a buffer.
 //
 // Primary inputs are not buffered (their driver is outside the design), and a net with a clock pin among its loads is
 // left alone. A region instantiated more than once is edited once: its occurrences share the tree. A net that enters
@@ -29,7 +31,8 @@ namespace livehd::tmap {
 struct Design_fanout_stats {
   uint32_t nets = 0;     // nets of the design over the cap with loads outside the driver's region
   uint32_t entries = 0;  // region entries that got a buffer
-  uint32_t buffers = 0;  // buffers added
+  uint32_t buffers = 0;  // tree cells added: buffers and inverters
+  uint32_t inverters = 0;  // of those, the inverters
   uint32_t over = 0;     // nets left over the cap: more regions read them than the cap
   uint32_t weak = 0;     // nets under the cap whose entries got buffers: the driver was too weak for its loads
 };

@@ -56,6 +56,14 @@ struct Map_options : synth::Driver_options {
   // tmap regions only (pass.usyn.tmap_pre): `;`-separated GIA commands run
   // before `&nf` (empty: none).
   std::string tmap_pre;
+  // The mapper covers with the delay of each cell instead of unit delays (pass.abc.cells=timed,
+  // pass.usyn.tmap_cells=timed). A unit-delay cover counts a two-stage AND-OR cell as one level, like an inverter:
+  // the fewest levels, on cells several times slower than the inverting ones. The timed cover is the faster one on
+  // most small control and steering logic and costs area (larger and duplicated cells), so it is a choice per run.
+  bool timed_cells = false;
+  // The built-in timing flow keeps its `&mfs` steps (pass.abc.mfs): don't-care resubstitution after each of its four
+  // LUT mappings. Area work: on the lhdsuite mul_three it is 75% of the pass (117 s against 28 s) for 1% of slack.
+  bool mfs = true;
   // The AREA objective (also a second candidate after meeting a delay budget):
   // empty = the former baseline with &fraig/dc2/&dch/&nf, "none"
   // disables only the second candidate, anything else is an ABC command string run
