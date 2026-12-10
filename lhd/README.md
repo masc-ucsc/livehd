@@ -20,11 +20,24 @@ when the graph carries source provenance. Frontend failures can report their
 combinational loops with `graph_checks_complete: false`. Compile modes that
 stop before building a graph also report incomplete graph checks.
 
-The report flags memories with more than one port, with more than three
-classified as heavily multiported. It suggests banking above 512 entries for
-widths of at least 64 bits and above 2,048 entries for narrower memories.
-Data signals with more than 32 destination edges are high fanout, and those
-with more than 128 are very high fanout. Clock and reset nets are excluded.
+The report flags memories over 1,024 bits with more than one port, with more
+than three classified as heavily multiported; a smaller array is cheap as
+flops. Per-entry reset writes of a register array are not ports. It suggests
+banking above 512 entries for widths of at least 64 bits and above 2,048
+entries for narrower memories. A memory with a reset
+value, more than 8,192 bits, entries wider than one bit and one or two ports is
+reported as `large-memory-reset`: the reset forces flops or latches instead of
+an SRAM. Data signals with more than 32 destination edges are high fanout, and
+those with more than 128 are very high fanout. Clock and reset nets are
+excluded.
+
+Each check has a `synth.lint.<check>.enable` switch (default `true`) and its
+thresholds are `synth.lint.<check>.<knob>` options, accepted by both
+`lhd compile` and `lhd synth`. The checks are `combloop`, `fanout`
+(`edges`, `very_high_edges`), `multiport` (`ports`, `heavy_ports`, `bits`),
+`memsize` (`entries`, `wide_bits`, `wide_entries`) and `memreset`
+(`bits`, `width`, `max_ports`). `lhd list options synth.lint` lists them
+with their defaults.
 
 ## Detailed routing
 
