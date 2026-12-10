@@ -72,6 +72,9 @@ struct Clock_wire_context {
 Net_wire_rc technology_net_wire_rc(const physical::Technology& tech, const std::string& liberty, const std::string& rc_file, double resistance = -1,
                                    double capacitance = -1, double rc_pessimism = 1, std::optional<std::string_view> liberty_text = std::nullopt,
                                    std::string_view clock_layers = {}, Clock_wire_context context = {});
+// The clock model of the nondefault rule shared by the most USE CLOCK nets of the floorplan (the default rule wins a tie
+// and covers nets without a rule). Clock planning and placement price every clock net with this one model.
+const Wire_rc& dominant_clock_rc(const Net_wire_rc&, const physical::Floorplan&);
 // Driver-aware clock/signal RC for a mapped physical timing checkpoint.
 physical::Parasitics estimate_floorplan_rc(const physical::Floorplan&, const physical::Technology&, const Net_wire_rc&);
 // Optional per-driver calibration for the native leaf and trunk wires in a placement trial.

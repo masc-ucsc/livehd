@@ -56,6 +56,8 @@ TEST(Flow_steps, OptionReaders) {
   EXPECT_EQ(option_reader("synth.route.timing_coupling").first_reader, "pass.place.io_resynth");
   EXPECT_EQ(option_reader("synth.route.clock_stage").first_reader, "pass.place.final_legalize");
   EXPECT_EQ(option_reader("synth.place.gp_seed").first_reader, "pass.place.io_resynth");
+  EXPECT_EQ(option_reader("synth.place.utilization").first_reader, "pass.abc");
+  EXPECT_EQ(option_reader("synth.place.area_search.start").first_reader, "pass.abc");
   EXPECT_EQ(option_reader("synth.liberty").first_reader, "compile");  // unlisted: the first step
   EXPECT_EQ(option_reader("lhd.stats").cls, Option_class::nonsemantic);
   // what pass.timing depends on: everything read before it, never the statistics switch

@@ -1165,8 +1165,9 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   if (options.uses_clock_coupling()) {
     context.placed_span = placed_wire_span(fp, tech.lef);
   }
-  const auto clock_wire = technology_net_wire_rc(tech.lef, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
-                                            options.rc_pessimism, tech.cells.contents, options.clock_rc_layers(), context);
+  auto clock_wire = technology_net_wire_rc(tech.lef, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
+                                           options.rc_pessimism, tech.cells.contents, options.clock_rc_layers(), context);
+  clock_wire.clock = Wire_rc(dominant_clock_rc(clock_wire, fp));  // the tree is planned with the clock nets' NDR spacing
   auto [drivers, wires, leaf_rc, trunk_rc, limits] = clock_planning_model(options, timing, fp.dbu, clock_wire);
   const double hold_margin_ps = options.clock_skew_hold_margin_ps ? *options.clock_skew_hold_margin_ps : pcrs::clock_stage_delay_ps(drivers, limits);
   limits.leaf_drive_steps = options.clock_leaf_drive_steps;

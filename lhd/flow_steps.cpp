@@ -86,6 +86,9 @@ constexpr Prefix_rule kRules[] = {
     {       "synth.place.legroute.repair_reach",  true, "pass.place.final_legalize",    Option_class::semantic},
     {        "synth.place.legroute.rescue_pops",  true, "pass.place.final_legalize",    Option_class::semantic},
     {      "synth.place.legroute.verdict_frame",  true,                "pass.route",    Option_class::semantic},
+    // the unplaced wire estimate of technology mapping (pass.tmap.size, inside pass.abc) sizes its die with these
+    {                 "synth.place.utilization",  true,                  "pass.abc",    Option_class::semantic},
+    {           "synth.place.area_search.start",  true,                  "pass.abc",    Option_class::semantic},
     // a windowed macro move applied to the state entering the final clock tree
     {                     "synth.place.window.", false,     "pass.pcrs.clock.final",    Option_class::semantic},
     // Conservative until the per-prefix restart test (R4) narrows it: every placement option is read by the first

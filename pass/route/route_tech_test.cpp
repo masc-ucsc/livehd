@@ -373,6 +373,18 @@ TEST(RouteTech, PinGeometryAndConnectedTracksSelectTheStack) {
   EXPECT_THROW(derive_tech_stack(tech, 1000, all), std::runtime_error);
 }
 
+TEST(RouteTech, ProfileSignalLayersBoundTheDefaultStack) {
+  const auto all = [](const std::string&, bool) { return true; };
+  const auto profiled = derive_tech_stack(asap7_like(), 1000, all, true);
+  EXPECT_EQ(profiled.layers.back().name, "M8");  // above the profile's M2:M7: geometry, not signal routing
+  EXPECT_EQ(profiled.layers.at(profiled.signal_end - 1).name, "M7");
+  auto bare = asap7_like();
+  bare.sites.clear();  // no profile: every connected layer carries signals
+  const auto unbounded = derive_tech_stack(bare, 1000, all, true);
+  EXPECT_EQ(unbounded.signal_end, int(unbounded.layers.size()));
+  EXPECT_EQ(derive_tech_stack(asap7_like(), 1000, all, true, "M2:M8").signal_end, int(profiled.layers.size()));
+}
+
 TEST(RouteTech, DeepStackKeepsEightConnectedLayers) {
   auto tech = asap7_like();
   for (unsigned i = 8; i <= 10; ++i) {

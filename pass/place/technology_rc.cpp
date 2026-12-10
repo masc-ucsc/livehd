@@ -440,7 +440,7 @@ std::pair<double, std::string_view> clock_layer_cap(const physical::Layer& layer
   if (!from_file || (rule_cap && !(layer.capacitance > 0 && layer.edge_cap > 0))) {
     return {rule_self, rule_cap ? "LEF nondefault capacitance" : "nominal layer"};
   }
-  if (known_gap && gap_scale == 1.) {
+  if (known_gap && std::abs(gap_scale - 1.) <= 1e-9) {
     return {std::max(0., nominal + (rule_self - self)), rule_cap ? "LEF nondefault capacitance" : "nominal layer"};
   }
   // An independent LEF area and fringe characterization supplies a floor
@@ -451,10 +451,11 @@ std::pair<double, std::string_view> clock_layer_cap(const physical::Layer& layer
   if (rule_cap) {
     return {rule_self, "LEF nondefault capacitance"};
   }
-  if (known_gap && gap_scale > 1.) {
-    return {nominal, "nominal layer"};
+  if (known_gap && gap_scale < 1.) {
+    return {.90 * nominal, "wider spacing, 10% estimate"};  // wider than the signal pitch, but no LEF split of self and coupling
   }
-  return {.90 * nominal, "10% fallback"};
+  // No known gap: no evidence of a spacing other than the signal pitch.
+  return {nominal, "nominal layer"};
 }
 // Direction-averaged RC of the layers; a direction without a layer takes the other one's average.
 Wire_rc clock_layer_rc(const physical::Technology& tech, const Parsed_rc& parsed, const std::vector<std::string>& names, const Clock_wire_context& context,
@@ -557,6 +558,25 @@ Net_wire_rc technology_net_wire_rc(const physical::Technology& tech, const std::
     }
   }
   throw std::runtime_error("technology has no characterized signal or horizontal/vertical wire RC; supply synth.wire_rc");
+}
+const Wire_rc& dominant_clock_rc(const Net_wire_rc& wire, const physical::Floorplan& fp) {
+  std::map<std::string_view, size_t> nets;
+  for (const auto& net : fp.nets) {
+    if (net.use != "CLOCK") {
+      continue;
+    }
+    const auto rule = fp.snapshot_ndr.net_rules.find(net.name.view());
+    ++nets[rule != fp.snapshot_ndr.net_rules.end() && wire.clock_by_rule.contains(rule->second) ? std::string_view(rule->second) : std::string_view{}];
+  }
+  std::string_view best;
+  size_t most = nets.contains(best) ? nets.at(best) : 0;
+  for (const auto& [rule, count] : nets) {
+    if (count > most) {
+      best = rule;
+      most = count;
+    }
+  }
+  return best.empty() ? wire.clock : wire.clock_by_rule.at(std::string(best));
 }
 Wire_rc technology_wire_rc(const physical::Technology& tech, const std::string& liberty, const std::string& rc_file, double resistance, double capacitance,
                            double rc_pessimism, std::optional<std::string_view> liberty_text) {

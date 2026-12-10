@@ -4635,8 +4635,10 @@ Net_wire_rc placement_wire_rc(const View& view, const dp::Design& design, const 
               && std::ranges::none_of(view.fp.terminals, [](const auto& t) { return t.status == Status::UNPLACED; })))) {
     context.placed_span = placed_wire_span(design, design.node_x.data(), design.node_y.data());
   }
-  return technology_net_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
-                                options.technology().cells.contents, options.clock_rc_layers(), context);
+  auto wire = technology_net_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
+                                     options.technology().cells.contents, options.clock_rc_layers(), context);
+  wire.clock = Wire_rc(dominant_clock_rc(wire, view.fp));  // one clock model, with the clock nets' NDR spacing
+  return wire;
 }
 
 void write_wire_provenance(const Net_wire_rc& wire, const Options& options) {

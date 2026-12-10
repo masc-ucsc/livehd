@@ -171,9 +171,9 @@ TEST_F(Technology_rc, ClockLayersReplaceThePlatformClockWireWithTheDirectionAver
   EXPECT_DOUBLE_EQ(same.clock.horizontal_c, 144);
   const auto range = technology_net_wire_rc(tech, "", file, -1, -1, 1, std::nullopt, "M5-M6");
   EXPECT_DOUBLE_EQ(range.clock.horizontal_r, 12);  // M6 is the only horizontal layer of the range
-  EXPECT_DOUBLE_EQ(range.clock.horizontal_c, 176 * .9);
+  EXPECT_DOUBLE_EQ(range.clock.horizontal_c, 176);  // no width or pitch: no evidence of a wider clock spacing
   EXPECT_DOUBLE_EQ(range.clock.vertical_r, 19);
-  EXPECT_DOUBLE_EQ(range.clock.vertical_c, 170 * .9);
+  EXPECT_DOUBLE_EQ(range.clock.vertical_c, 170);
   EXPECT_DOUBLE_EQ(range.signal.horizontal_r, 32);
   EXPECT_NE(range.clock.source.find("M5,M6"), std::string::npos);
   const auto list = technology_net_wire_rc(tech, "", file, -1, -1, 1, std::nullopt, "M2,M4");
@@ -186,7 +186,7 @@ TEST_F(Technology_rc, ClockLayersReplaceThePlatformClockWireWithTheDirectionAver
   // Pessimism applies to the layered clock wire like to the platform one.
   const auto pessimistic = technology_net_wire_rc(tech, "", file, -1, -1, 4, std::nullopt, "M5-M6");
   EXPECT_DOUBLE_EQ(pessimistic.clock.horizontal_r, 24);
-  EXPECT_DOUBLE_EQ(pessimistic.clock.horizontal_c, 352 * .9);
+  EXPECT_DOUBLE_EQ(pessimistic.clock.horizontal_c, 352);
   // Errors name the layer.
   EXPECT_THROW(technology_net_wire_rc(tech, "", file, -1, -1, 1, std::nullopt, "M9"), std::runtime_error);
   EXPECT_THROW(technology_net_wire_rc(tech, "", file, -1, -1, 1, std::nullopt, "M2-M3-M4"), std::runtime_error);
@@ -394,6 +394,27 @@ set_layer_rc -via UNKNOWN -resistance 2
 )");
   EXPECT_THROW(technology_route_rc(tech, "", bad), std::runtime_error);
 }
+TEST(Technology_rc_clock, PlanningUsesTheRuleOfMostClockNets) {
+  Net_wire_rc wire{
+      {1, 1, 1, 1,  "signal"},
+      {1, 2, 1, 2, "default"}
+  };
+  wire.clock_by_rule.emplace("NDR2S", Wire_rc{1, .5, 1, .5, "ndr"});
+  physical::Floorplan fp;
+  fp.nets.push_back({"clk", {}, {}, "CLOCK"});
+  EXPECT_EQ(dominant_clock_rc(wire, fp).source, "default");
+  fp.snapshot_ndr.net_rules.emplace("clk", "NDR2S");
+  EXPECT_EQ(dominant_clock_rc(wire, fp).source, "ndr");
+  fp.nets.push_back({"clk_b", {}, {}, "CLOCK"});  // one net each way: the default rule wins the tie
+  EXPECT_EQ(dominant_clock_rc(wire, fp).source, "default");
+  fp.nets.push_back({"data", {}, {}, {}});  // a signal net's rule does not count
+  fp.snapshot_ndr.net_rules.emplace("data", "NDR2S");
+  EXPECT_EQ(dominant_clock_rc(wire, fp).source, "default");
+  fp.nets.push_back({"clk_c", {}, {}, "CLOCK"});
+  fp.snapshot_ndr.net_rules.emplace("clk_c", "NDR2S");
+  EXPECT_EQ(dominant_clock_rc(wire, fp).source, "ndr");
+}
+
 TEST(Steiner_rc, ReportsGeometricLengthIndependentlyOfRcUnits) {
   const std::vector<std::pair<std::string, std::pair<double, double>>> pins{
       {"drv:Y", {1000, 1000}},

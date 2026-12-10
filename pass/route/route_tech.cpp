@@ -10,6 +10,7 @@
 #include <stdexcept>
 
 #include "inou/lefdef/cut_rules.hpp"
+#include "inou/lefdef/tech_profile.hpp"
 
 namespace ph = livehd::physical;
 
@@ -293,6 +294,28 @@ std::pair<size_t, size_t> signal_layer_range(const std::vector<std::string>& ord
 }
 
 namespace {
+// The signal metals of the detected technology profile as LOW:HIGH limits, or empty. A LEF does not say which metals
+// carry signals: ASAP7 describes M8 and M9 like any routing layer, and its flows (ORFS MAX_ROUTING_LAYER) route signals
+// on M2 to M7 only and keep the top metals for power and clock.
+std::string profile_signal_limits(const ph::Technology& tech, const std::string& pin_layer) {
+  const ph::Tech_profile* profile = nullptr;
+  try {
+    profile = ph::detect_tech_profile(tech, ph::Tech_policy::route);
+  } catch (const std::invalid_argument&) {
+    return {};
+  }
+  if (profile == nullptr || profile->route.signal_layers.empty() || profile->route.access.pin != pin_layer) {
+    return {};  // a library whose pins sit elsewhere is outside the profile's routing policy
+  }
+  const auto& names = profile->route.signal_layers;
+  const auto& order = tech.routing_layers;
+  const auto low = std::ranges::find(order, names.front()), high = std::ranges::find(order, names.back());
+  if (low == order.end() || high == order.end() || high <= low) {
+    return {};
+  }
+  return names.front() + ":" + names.back();
+}
+
 Tech_stack connected_stack(const ph::Technology& tech, int64_t dbu, const std::function<bool(const std::string&, bool)>& has_tracks, std::string_view limits,
                            bool route_escape) {
   const auto& order = tech.routing_layers;
@@ -301,6 +324,11 @@ Tech_stack connected_stack(const ph::Technology& tech, int64_t dbu, const std::f
   }
   Tech_stack out;
   out.pin_layer = pin_access_layer(tech);
+  // Without route.layers the profile bounds the signal layers. The metals above stay in the stack as geometry.
+  const std::string profile_limits = limits.empty() ? profile_signal_limits(tech, out.pin_layer) : std::string{};
+  if (!profile_limits.empty()) {
+    limits = profile_limits;
+  }
   out.pin_horiz = pin_shapes_horizontal(tech, out.pin_layer);
   const auto [first, last] = signal_layer_range(order, limits);
   const auto pin = std::ranges::find(order, out.pin_layer);
@@ -546,15 +574,20 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
     }
   };
   pads();
-  // A via pad must leave clearance to a wire on the next track. Stop the stack below a via that cannot fit.
+  // A via pad must leave clearance to a wire on the next track. Stop the stack below a via that cannot fit, however low
+  // that via is: a layer it leaves without clearance is not routable.
   const auto fits = [&](const Tech_layer& ly) { return ly.pitch <= 0 || ly.pitch - ly.w - ly.bump >= ly.spacing; };
   // keep_unfit_top keeps such a layer: the router then lets the pad claim the next track where a via sits.
-  while (!keep_unfit_top && out.layers.size() > 2 && !std::ranges::all_of(out.layers, fits)) {
+  while (!keep_unfit_top && !out.layers.empty() && !std::ranges::all_of(out.layers, fits)) {
     out.unused.push_back(out.layers.back().name);
     out.layers.pop_back();
     out.cuts.pop_back();
     floor_ext.pop_back();
     pads();
+  }
+  if (out.layers.size() < 2) {
+    throw std::runtime_error("via pads leave fewer than two routing layers above " + out.pin_layer + ": the pads beside "
+                             + (out.unused.empty() ? std::string("the vias") : out.unused.back()) + " wires do not fit its track pitch");
   }
   // Keep the full geometry for existing pins, obstructions, and verification even when search is restricted.
   out.signal_end = std::min(out.signal_end, int(out.layers.size()));

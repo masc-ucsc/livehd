@@ -1970,7 +1970,8 @@ regular terminal legalizer, and leftover overflow is reported (`legroute_plan_se
 fatal on a fixed die/core. The grid starts at the lowest LEF routing metal with a standard-cell signal pin, or the lowest
 routing metal when no such geometry is available. It follows the detailed router's eligible single-cut vias.
 The first reachable metal is the escape layer. `synth.place.legroute.route_escape` controls whether its tracks
-contribute through-wire capacity. `synth.route.layers=LOW:HIGH` bounds that capacity and detailed signal wires.
+contribute through-wire capacity. `synth.route.layers=LOW:HIGH` bounds that capacity and detailed signal wires. Unset, the
+technology profile's signal metals bound them (ASAP7: M2 to M7, as ORFS; the LEF does not mark M8/M9 as power-only).
 With two routing metals, the estimate uses both, including when a pitch-only LEF supplies no vias.
 Capacity requires a horizontal and a vertical metal. With DEF TRACKS the grid uses supported patterns in each
 layer's preferred direction. Before TRACKS exist, it estimates their density from LEF pitch and offset. On a generated core the

@@ -1372,17 +1372,23 @@ struct Router {
       layer.cost = std::max({*local, 1., opt.hi_cost});
       can_discount |= layer.cost > opt.hi_cost * (1. - opt.clock_trunk_discount);
     }
-    if (!can_discount || opt.legalize_only) {
-      return;
-    }
-    const auto rc = livehd::placement::technology_route_rc(tech, opt.rc_liberty, opt.wire_rc_file);
-    for (auto& layer : L) {
-      if (auto it = rc.layers.find(layer.name); it != rc.layers.end()) {
-        layer.wire_rc = it->second;
+    if (can_discount && !opt.legalize_only) {
+      const auto rc = livehd::placement::technology_route_rc(tech, opt.rc_liberty, opt.wire_rc_file);
+      for (auto& layer : L) {
+        if (auto it = rc.layers.find(layer.name); it != rc.layers.end()) {
+          layer.wire_rc = it->second;
+        }
+      }
+      for (auto& cut : CL) {
+        cut.resistance = rc.via_resistance(tech, cut.name, cut.via).value_or(-1.);
       }
     }
-    for (auto& cut : CL) {
-      cut.resistance = rc.via_resistance(tech, cut.name, cut.via).value_or(-1.);
+    // Without the layer's RC no delay can show an upper layer to be slower than the lower one of its direction: it costs
+    // the plain upper-layer price (hi_cost), not the premium that keeps short wires off the pin-escape layers.
+    for (int l = first_signal; l < std::min(int(L.size()), signal_end); ++l) {
+      if (L[l].upper && (L[l].wire_rc.r < 0 || L[l].wire_rc.c < 0)) {
+        L[l].cost = opt.hi_cost;
+      }
     }
   }
 
@@ -5681,6 +5687,9 @@ struct Router {
         continue;
       }
       if (layer.wire_rc.r < 0 || layer.wire_rc.c < 0) {
+        if (clock && layer.upper) {
+          costs[l] = opt.hi_cost * (1. - opt.clock_trunk_discount);  // no RC to compare: a clock trunk still prefers it
+        }
         continue;
       }
       std::array<double, 8> via_r{};

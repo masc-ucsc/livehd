@@ -2742,7 +2742,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "with route.gcell_bind: in the repair passes a net with gcell hints first searches inside its gcells widened by this "
      "many (guided with route.guide_heur), then in the unbound windows; 0: off"},
-    {"route.layers", "", Synth_set_option::Kind::file, "inclusive LOW:HIGH signal-wire range for global capacity and detailed routing; lower layers remain available for pin access"},
+    {"route.layers", "", Synth_set_option::Kind::file,
+     "inclusive LOW:HIGH signal-wire range for global capacity and detailed routing; lower layers remain available for pin access. "
+     "Empty: the technology profile's signal metals (ASAP7 M2:M7, as ORFS; the metals above stay as geometry), else every connected layer"},
     {"route.trunk_min_rows", "32", Synth_set_option::Kind::integer,
      "minimum projected branch span in standard-cell row heights for an ordinary signal to receive an upper-metal discount"},
     {"route.hi_cost", "1", Synth_set_option::Kind::file,
