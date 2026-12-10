@@ -137,6 +137,9 @@ constexpr std::string_view kCombFlow
 // declares (the `boundary_drive` stand-in) -- out of band of this string, so
 // the cache recipe spells it (`|pi_drive=`).
 constexpr std::string_view kBufferTail = "; buffer -N {F}; dnsize {B}";
+// The same tail when synthesis builds the fanout trees after mapping (synth.fanout_trees=post,
+// Driver_options::post_fanout): only the sizing remains.
+constexpr std::string_view kSizeTail = "; dnsize {B}";
 
 // Bound SAT work in the area objective, as in the timing flow. Unbounded
 // FRAIG conflicts dominated small regions of beamformer/CPU/KOIOS designs.
@@ -146,6 +149,7 @@ constexpr std::string_view kBufferTail = "; buffer -N {F}; dnsize {B}";
 // that budget with less SCL area. The timing result wins every tie.
 constexpr std::string_view kAreaFlow = "strash; &get -n; &fraig -x -C 500; &put; dc2; strash; &get -n; &dch -f -C 500; &nf {D}; &put -o";
 constexpr std::string_view kAreaTail = "; buffer -N {F}; upsize {B}; dnsize {B}";
+constexpr std::string_view kAreaSizeTail = "; upsize {B}; dnsize {B}";
 
 // The MAPPER step of both built-in flows, spelled once so map_region's
 // area-recovery pass can replay exactly it -- and nothing else -- after `&undo`.
@@ -179,6 +183,7 @@ static_assert(kCombFlow.find(kMapCmd) != std::string_view::npos);
 // register overhead.
 static_assert(kBufferTail.find("{B}") != std::string_view::npos && kBufferTail.find("{D}") == std::string_view::npos);
 static_assert(kAreaTail.find("{B}") != std::string_view::npos && kAreaTail.find("{D}") == std::string_view::npos);
+static_assert(kSizeTail.find("{B}") != std::string_view::npos && kAreaSizeTail.find("{B}") != std::string_view::npos);
 
 // Standard ABC synthesis scripts from berkeley-abc's abc.rc, installed as
 // aliases so a `--set pass.abc.flow="resyn2"` (or any other abc.rc script name)
@@ -247,7 +252,7 @@ std::string flag_subst(std::string f, std::string_view tok, char flag, const std
 std::string Abc_backend::resolve_flow(std::string_view builtin) const {
   std::string f = std::string{builtin};
   if (region_.max_fanout != 0) {
-    f += kBufferTail;
+    f += region_.post_fanout != 0 ? kSizeTail : kBufferTail;
   }
   return f;
 }
@@ -309,7 +314,11 @@ std::string Abc_backend::area_flow() const {
   }
   std::string f = std::string{kAreaFlow};
   if (region_.max_fanout != 0) {
-    f += region_.delay.empty() ? kBufferTail : kAreaTail;
+    if (region_.delay.empty()) {
+      f += region_.post_fanout ? kSizeTail : kBufferTail;
+    } else {
+      f += region_.post_fanout ? kAreaSizeTail : kAreaTail;
+    }
   }
   return subst_flow(with_pre(std::move(f)));
 }
@@ -734,7 +743,7 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
     // its abort.
     const auto* scl = static_cast<const SC_Lib*>(Abc_FrameReadLibScl());
     const bool able = lib_has_nldm_timing(scl);
-    const std::string tail = subst_flow(std::string{kBufferTail});
+    const std::string tail = subst_flow(std::string{region_.post_fanout != 0 ? kSizeTail : kBufferTail});
     if (!tail.empty() && flow.ends_with(tail) && !able) {
       flow.resize(flow.size() - tail.size());
       if (!warned_no_scl_) {
@@ -745,8 +754,9 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
         // fallback above uses).
         std::print(
             "[pass.abc] max_fanout={}: '{}' has no 2-D slew/load NLDM timing tables, so ABC cannot size "
-            "cells -- skipping `buffer -N`/`dnsize`; mapped fanout is NOT capped\n",
-            region_.max_fanout, base_.library);
+            "cells -- {}\n",
+            region_.max_fanout, base_.library,
+            region_.post_fanout ? "synthesis handles fanout after mapping" : "skipping the mapper buffering and sizing tail");
       }
     }
   }
@@ -758,7 +768,7 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
   // size-tier `large_flow` substitution, so a tier flow is still
   // "tool owned" while being an arbitrary command list.
   const std::string map_step = subst_flow(std::string{kMapCmd});
-  const std::string flow_tail = subst_flow(std::string{kBufferTail});
+  const std::string flow_tail = subst_flow(std::string{region_.post_fanout != 0 ? kSizeTail : kBufferTail});
   const bool tail_on = !flow_tail.empty() && flow.ends_with(flow_tail);
   const std::string put_step = std::string{"; "} + std::string{kPutCmd};
   const std::string remap_post = put_step + (tail_on ? flow_tail : "");

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <format>
+#include <limits>
 
 #include "diag.hpp"
 #include "region_blast.hpp"
@@ -10,8 +11,11 @@
 namespace livehd::tmap {
 
 std::string Tmap_backend::recipe(const Backend_options& options) {
-  auto recipe = std::format("tmap.native-v3|cuts={}|flow={}|exact={}|max_fanout={}|size={}", options.cut_limit, options.flow_rounds, options.exact_rounds,
-                            options.max_fanout, options.sizing ? 1 : 0);
+  auto recipe = std::format("tmap.native-v3|cuts={}|flow={}|exact={}|max_fanout={}{}|size={}", options.cut_limit, options.flow_rounds, options.exact_rounds,
+                            options.max_fanout, options.post_fanout != 0 ? "/post" : "", options.sizing ? 1 : 0);
+  if (options.post_fanout >= 2 && !options.boundary_buffer) {
+    recipe += "|boundary_buffer=0";
+  }
   if (options.timing_window_percent) {
     recipe += std::format("|cover_window={}", *options.timing_window_percent);
   }
@@ -37,6 +41,14 @@ synth::Region_backend::Start Tmap_backend::start(const synth::Region_ctx&) {
     }
   }
   cells_ = library_->cells();
+  if (base_.post_fanout >= 2 && library_->timed()) {
+    // The library reference load is four typical inverter inputs.
+    const float load = library_->reference_load_ff() * 0.25F * static_cast<float>(base_.post_fanout);
+    cells_.select_fanout_buffer([&](uint32_t id) {
+      const auto& buffer = library_->gate(id);
+      return buffer.arcs[0].delay.empty() ? std::numeric_limits<float>::infinity() : buffer.loaded_delay(0, library_->reference_slew_ps(), load);
+    });
+  }
   return Start::started;
 }
 
@@ -101,7 +113,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   options.cut_limit = base_.cut_limit;
   options.flow_rounds = base_.flow_rounds;
   options.exact_rounds = base_.exact_rounds;
-  options.max_fanout = base_.max_fanout;
+  options.max_fanout = base_.post_fanout != 0 ? 0 : base_.max_fanout;  // synthesis builds the trees after mapping
   options.size = base_.sizing;
   options.admit = [&] { return admitted("native-map"); };
   // A delay target means picoseconds: an untimed library maps for depth and then for area.

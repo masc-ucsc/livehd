@@ -1,6 +1,9 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "cell_netlist.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 namespace livehd::synth {
 
 namespace {
@@ -43,6 +46,27 @@ uint32_t Cell_library::add(Cell_type type) {
   }
   types_.push_back(std::move(type));
   return id;
+}
+
+void Cell_library::select_fanout_buffer(const std::function<float(uint32_t)>& stage_delay) {
+  float fastest = std::numeric_limits<float>::infinity();
+  std::vector<std::pair<uint32_t, float>> candidates;
+  fanout_buffer_.reset();
+  for (uint32_t id = 0; id < size(); ++id) {
+    if (!is_identity(id)) {
+      continue;
+    }
+    const float delay = stage_delay(id);
+    if (std::isfinite(delay) && delay >= 0) {
+      candidates.emplace_back(id, delay);
+      fastest = std::min(fastest, delay);
+    }
+  }
+  for (const auto& [id, delay] : candidates) {
+    if (delay <= 1.2F * fastest && (!fanout_buffer_ || type(id).area < type(*fanout_buffer_).area)) {
+      fanout_buffer_ = id;
+    }
+  }
 }
 
 bool Cell_library::is_identity(uint32_t id) const { return types_[id].inputs.size() == 1 && types_[id].truth == kIdentity; }
@@ -108,6 +132,15 @@ std::vector<uint32_t> Cell_netlist::cell_readers() const {
 
 std::vector<uint32_t> Cell_netlist::boundary_buffer_aliases(const Cell_library& library) const {
   auto remaining = cell_readers();
+  std::vector<uint8_t> drives_latch;
+  if (first_fanout_buffer != kNone) {
+    drives_latch.resize(signals.size());
+    for (const auto& latch : latches) {
+      if (latch.d != kNone) {
+        drives_latch[latch.d] = 1;
+      }
+    }
+  }
   std::vector<uint32_t> producer(signals.size(), kNone);
   std::vector<uint32_t> aliases(signals.size(), kNone);
   std::vector<uint32_t> pending;
@@ -127,6 +160,12 @@ std::vector<uint32_t> Cell_netlist::boundary_buffer_aliases(const Cell_library& 
   for (size_t next = 0; next < pending.size(); ++next) {
     const auto& cell = cells[pending[next]];
     const auto input = cell.fanins.front();
+    if (!drives_latch.empty() && drives_latch[cell.output]) {
+      if (pending[next] >= first_fanout_buffer) {
+        continue;  // This buffer bounds real D-pin loads, possibly behind mapper decouplers.
+      }
+      drives_latch[input] = 1;
+    }
     aliases[cell.output] = input;
     if (--remaining[input] == 0 && producer[input] != kNone) {
       pending.push_back(producer[input]);

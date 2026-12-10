@@ -3042,7 +3042,13 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"max_fanout",
      "16",
      Synth_set_option::Kind::integer,
-     "cap the fanout of every mapped net (`buffer -N <n>` plus down-sizing after mapping; 0 disables)"},
+     "maximum cell and register data loads per tree driver (0 disables)"},
+    {"fanout_trees",
+     "auto",
+     Synth_set_option::Kind::file,
+     "auto|post|mapper: auto selects post. After mapping, synthesis buffers internal data nets, placing sinks with deeper "
+     "downstream logic on shallower branches. Design inputs are exempt. Placement can virtualize the trees during buffer "
+     "cleanup. Select mapper to use the technology mapper's own buffering"},
     {"reg_margin",
      "auto",
      Synth_set_option::Kind::file,

@@ -42,7 +42,7 @@ struct Design_options {
   std::shared_ptr<const Native_cost_model> cost_model{};
   std::string cost_policy = "proxy";
   uint64_t cost_model_work = 0;
-  bool eq_balance = false;
+  bool eq_balance = true;
   uint64_t max_source_nodes = 2000000;
   bool specialize = true;        // pass.specialize on the private copy
   bool state_sweep = false;      // delete unobserved state (synth.state_sweep)

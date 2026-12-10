@@ -23,6 +23,7 @@ struct Tmap_options {
   // buffer and size mapped cells against the delay budget and the partition
   // environment; none restructures the Boolean network the caller hands over.
   uint32_t max_fanout = 16;     // `buffer -N` cap; 0 disables buffering
+  bool post_trees = false;      // synth.fanout_trees=post: synthesis builds the fanout trees after mapping, the mapper only sizes
   bool boundary = true;         // static + exact boundary re-size
   bool boundary_buffer = true;  // tree region inputs past max_fanout
   // A derived clock net (a clock gate's output, a region input another region gates) past this many register clock pins

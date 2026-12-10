@@ -175,6 +175,11 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "built-in flows (0 disables the tail, sizing included). A custom `flow` places `{F}` -- the bare "
                        "number -- and `{B}` itself",
                        "16");
+  m.add_label_optional("fanout_trees",
+                       "who builds the max_fanout buffer trees: `mapper` = ABC's `buffer -N` inside each region; `post` = "
+                       "synthesis, after the region is mapped: a balanced tree of the smallest buffer, max_fanout loads per "
+                       "buffer, the structure placement assumes for a virtual buffer node, and ABC only sizes",
+                       "mapper");
   // A delay target is a BUDGET. ABC's own `&nf -D` is a no-op for the mapper
   // (giaNf.c reads MapDelayTarget, which `-D` never writes), so without this the
   // built-in flow always maps for MINIMUM delay -- which is right for a tight
@@ -529,12 +534,12 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
     j += std::format("\"delay_target_ps\":{},\"delay_unit\":\"ps\",\"scope\":\"definition-regions\",",
                      opts.delay.empty() || end == opts.delay.c_str() ? std::string{"null"} : std::format("{:.6g}", ps));
     j += std::format(
-        "\"physical\":{{\"max_fanout\":{},\"boundary\":{},\"boundary_buffer\":{},\"port_bypass\":{},\"drop_init\":{},"
+        "\"physical\":{{\"max_fanout\":{},\"fanout_trees\":\"{}\",\"boundary\":{},\"boundary_buffer\":{},\"port_bypass\":{},\"drop_init\":{},"
         "\"derived_clock\":{},\"memory\":\"{}\",\"boundary_drive\":\"{}\",\"io_load\":{:.6g},\"boundary_rounds\":{},"
         "\"reg_margin\":\"{}\",\"area_relax\":{},\"tmap_pre\":\"{}\"}},",
-        opts.max_fanout, opts.boundary, opts.boundary_buffer, opts.port_bypass, opts.drop_init, opts.derived_clock,
-        livehd::synth::memory_fold_name(opts.memory_fold), jesc(opts.boundary_drive), opts.io_load, opts.boundary_rounds, jesc(opts.reg_margin),
-        opts.area_relax_pct, jesc(opts.pre));
+        opts.max_fanout, opts.max_fanout == 0 ? "disabled" : (opts.post_fanout ? "post" : "mapper"), opts.boundary, opts.boundary_buffer, opts.port_bypass,
+        opts.drop_init, opts.derived_clock, livehd::synth::memory_fold_name(opts.memory_fold), jesc(opts.boundary_drive), opts.io_load, opts.boundary_rounds,
+        jesc(opts.reg_margin), opts.area_relax_pct, jesc(opts.pre));
   }
   j += std::format("\"register\":{},\"memory\":\"{}\",", opts.map_register ? "true" : "false", livehd::synth::memory_fold_name(opts.memory_fold));
   // The per-region register guard (0 = every flop maps), so a QoR reader can
@@ -963,6 +968,11 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
       return;
     }
   }
+  const auto fanout_trees = std::string{var.get("fanout_trees", "mapper")};
+  if (fanout_trees != "mapper" && fanout_trees != "post") {
+    livehd::diag::err("pass.abc", "bad-fanout-trees", "syntax").msg("pass.abc.fanout_trees '{}' must be mapper or post", fanout_trees).fatal();
+    return;
+  }
   uint64_t area_relax_pct = 0;
   {
     const auto s_ar = std::string{var.get("area_relax", "100")};
@@ -1071,6 +1081,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   opts.boundary_drive = boundary_drive;
   opts.io_load = io_load;
   opts.max_fanout = static_cast<uint32_t>(max_fanout);
+  opts.post_fanout = fanout_trees == "post" ? opts.max_fanout : 0;
   opts.icg_fanout = static_cast<uint32_t>(icg_fanout);
   opts.input_clock_min = static_cast<uint32_t>(input_clock_min);
   opts.area_relax_pct = static_cast<uint32_t>(area_relax_pct);

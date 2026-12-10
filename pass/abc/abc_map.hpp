@@ -78,14 +78,6 @@ struct Map_options : synth::Driver_options {
   // without one). A crossing net is buffered on BOTH sides: the sink side by
   // each region (boundary_buffer), the driver side by its real load.
   bool boundary = false;
-  // Tree every region input's fanout inside the region when it exceeds
-  // `max_fanout` -- the design's primary inputs and the sink side of crossing
-  // nets alike, the same fanout rule internal nets follow -- by declaring
-  // `boundary_drive` as ABC's driving cell: its `buffer` only trees an input
-  // that has a driver (`buffer -p` is inert in the current ABC). Independent
-  // of `boundary`. False leaves inputs unbuffered and lets the exact re-size
-  // upsize the driver instead.
-  bool boundary_buffer = true;
   // Stand-in Liberty cell driving a region input whose real driver is not a
   // mapped cell (a primary input, a native flop, a memory or child-instance
   // output, and every input under the static estimate): empty = the

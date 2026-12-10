@@ -29,7 +29,9 @@
 #include "cell.hpp"
 #include "coloring_info.hpp"
 #include "diag.hpp"
+#include "fanout_trees.hpp"
 #include "hash_util.hpp"
+#include "hhds/attrs/name.hpp"
 #include "hhds/attrs/srcid.hpp"
 #include "host_mem.hpp"
 #include "node_util.hpp"
@@ -43,6 +45,120 @@
 
 namespace livehd::synth {
 namespace gu = livehd::graph_util;
+
+namespace {
+// A graph input, or pure wiring from one, has no internal driver to buffer. Follow an
+// instance output into its definition and resume at the parent when reaching an input.
+absl::flat_hash_set<hhds::Pin_class> primary_fanout_pins(const partition::Region_body& rb, const std::set<std::pair<hhds::Gid, std::string>>& derived_ports,
+                                                         std::string* recipe) {
+  std::vector<hhds::Node_class> stack;
+  const auto primary_driver = [&](auto&& self, const hhds::Pin_class& pin, int depth) -> bool {
+    if (pin.is_invalid() || depth <= 0) {
+      return false;
+    }
+    if (pin.is_const()) {
+      return true;
+    }
+    if (gu::is_graph_input_pin(pin)) {
+      if (stack.empty()) {
+        return !derived_ports.contains({rb.src->get_gid(), std::string{pin.get_pin_name()}});
+      }
+      const auto instance = stack.back();
+      stack.pop_back();
+      bool ok = false;
+      if (const auto sink = gu::find_sink_pin(instance, pin.get_pin_name()); !sink.is_invalid()) {
+        for (auto drv : sink.get_driver_pins()) {
+          ok = self(self, drv, depth - 1);
+          if (!ok) {
+            break;
+          }
+        }
+      }
+      stack.push_back(instance);
+      return ok;
+    }
+    const auto node = pin.get_master_node();
+    const auto op = gu::type_op_of(node);
+    if (op == Ntype_op::Sub) {
+      const auto child = node.get_subnode_graph();
+      if (child == nullptr) {
+        return false;
+      }
+      const auto out = child->get_output_pin(pin.get_pin_name());
+      if (out.is_invalid()) {
+        return false;
+      }
+      bool ok = false;
+      stack.push_back(node);
+      for (auto drv : out.get_driver_pins()) {
+        ok = self(self, drv, depth - 1);
+        if (!ok) {
+          break;
+        }
+      }
+      stack.pop_back();
+      return ok;
+    }
+    // A select by a constant position (Get_mask, SRA, Sext) is a wire; a variable position is logic.
+    if (op == Ntype_op::Get_mask || op == Ntype_op::Sext || op == Ntype_op::SRA) {
+      const auto value_pin = gu::find_sink_pin(node, "a");
+      if (value_pin.is_invalid()) {
+        return false;
+      }
+      for (auto sink : node.inp_sorted_pins()) {
+        for (auto drv : sink.get_driver_pins()) {
+          if (sink != value_pin && !drv.is_const()) {
+            return false;
+          }
+        }
+      }
+      const auto values = value_pin.get_driver_pins();
+      return values.size() == 1 && self(self, values.front(), depth - 1);
+    }
+    if (op != Ntype_op::Concat) {
+      return false;
+    }
+    bool any_driver = false;
+    for (auto sink : node.inp_sorted_pins()) {
+      for (auto drv : sink.get_driver_pins()) {
+        if (!self(self, drv, depth - 1)) {
+          return false;
+        }
+        any_driver = true;
+      }
+    }
+    return any_driver;
+  };
+  absl::flat_hash_set<hhds::Pin_class> primary;
+  for (const auto& port : rb.inputs) {
+    if (primary_driver(primary_driver, port.src_driver, 8)) {
+      primary.insert(port.src_driver);
+      if (recipe) {
+        *recipe += std::format("|primary={}", port.name);
+      }
+    }
+  }
+  // A kept instance or native wiring node can also introduce mapper inputs. Bind
+  // the exemption to the particular output in the cache key, including its instance.
+  for (const auto& node : rb.nodes) {
+    const auto op = gu::type_op_of(node);
+    if (op != Ntype_op::Sub && op != Ntype_op::Concat && op != Ntype_op::Get_mask && op != Ntype_op::Sext && op != Ntype_op::SRA) {
+      continue;
+    }
+    for (const auto& pin : node.out_sorted_pins()) {
+      if (primary_driver(primary_driver, pin, 8)) {
+        primary.insert(pin);
+        if (recipe) {
+          const auto name = node.attr(hhds::attrs::name);
+          *recipe += std::format("|primary-pin={}/{}/{}", name.has() ? std::string_view{name.get()} : std::string_view{}, node.get_class_index().value,
+                                 pin.get_port_id());
+        }
+      }
+    }
+  }
+  return primary;
+}
+}  // namespace
 
 float ware_delay_target(std::string_view value) {
   const std::string text{value};
@@ -1221,6 +1337,11 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   recipe += std::format("|source={}/{}/{}/{}", opts_.source_adder, opts_.source_multiplier, opts_.source_barrel, opts_.source_block);
   // The clock tree is written after mapping and cached with the body.
   recipe += std::format("|clktree={}/{}", opts_.icg_fanout, design_state_bits_ >= opts_.input_clock_min ? 1 : 0);
+  absl::flat_hash_set<hhds::Pin_class> primary;
+  if (opts_.post_fanout >= 2) {
+    recipe += std::format("|ftree={}/{}", opts_.post_fanout, opts_.boundary_buffer);
+    primary = primary_fanout_pins(rb, derived_ports_, incr_ && rb.pre_body ? &recipe : nullptr);
+  }
   if (opts_.derived_clock) {
     recipe += "|dclk=1";
   }
@@ -1512,6 +1633,19 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   graph_pause.resume();
   if (!cells) {
     return;  // refused (recorded; work() raises it after stop()) or failed (diagnosed)
+  }
+  if (opts_.post_fanout >= 2) {
+    std::vector<uint8_t> exempt(cells->sources.size());
+    for (size_t i = 0; i < cells->sources.size() && i < blast.all_pi_order.size(); ++i) {
+      const auto origin = blast.all_pi_order[i];
+      if (origin.kind == Pi_kind::region_input) {
+        exempt[i] = !opts_.boundary_buffer || primary.contains(rb.inputs[blast.pi_order[origin.index].first].src_driver);
+      } else if (origin.kind == Pi_kind::bbox_output) {
+        const auto [box, output, bit] = blast.bbox_pi[origin.index];
+        exempt[i] = primary.contains(blast.bboxes[box].outs[output].src_pin);
+      }
+    }
+    realize_fanout_trees(*cells, backend_->cells(), opts_.post_fanout, exempt);
   }
   qor_.push_back(std::move(q));
 

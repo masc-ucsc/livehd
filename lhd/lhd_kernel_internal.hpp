@@ -343,6 +343,7 @@ inline constexpr std::string_view kSynthMapperLabels[] = {
     "merge_registers", "flat_sweep",  "clock_gate",      "clock_gate_depth", "clock_gate_min_bits", "unroll_carry",
     "drop_init",       "port_bypass", "boundary_buffer", "boundary_drive",   "boundary_rounds",     "max_fanout",
     "reg_margin",      "region_opts", "area_relax",      "boundary",         "derived_clock",       "flatten",
+    "fanout_trees",
 };
 // Router experiments retired on 2026-12-02. --set refuses each synth.<name> with retired_set_hint.
 inline constexpr std::string_view kRetiredRouteOptions[] = {

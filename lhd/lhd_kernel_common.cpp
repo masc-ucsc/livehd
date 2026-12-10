@@ -1562,6 +1562,16 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
       }
     }
   }
+  // synth.fanout_trees=auto: the mapper builds no fanout trees. Synthesis deals every wide net out through the balanced
+  // tree a virtual buffer node stands for. A synthesis-only run keeps that tree in its netlist; a placed run
+  // (synth.place) has buffer cleanup bypass it into the virtual node, which placement carries and realizes late from
+  // positions. `mapper` (ABC's `buffer -N`) is an explicit choice only.
+  {
+    auto& trees = labels["fanout_trees"];
+    if (trees.empty() || trees == "auto") {
+      trees = "post";
+    }
+  }
   // synth.block_size=auto derives the block from the operand width (the mappers' 0); a literal 0 is refused.
   if (const auto it = labels.find("block_size"); it != labels.end()) {
     if (it->second == "auto") {

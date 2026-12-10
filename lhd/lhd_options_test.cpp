@@ -392,6 +392,25 @@ TEST(LhdOptions, SynthDelayFractionScalesTheSdcClockPeriod) {
     return labels;
   };
   EXPECT_FALSE(merged({}).contains("delay"));
+  // synth.fanout_trees=auto: the mapper builds no trees; synthesis builds the virtual node's balanced tree, which a placed
+  // run bypasses into the virtual node.
+  EXPECT_EQ(merged({}).at("fanout_trees"), "post");
+  EXPECT_EQ(merged({
+                       {"synth.place", "true"}
+  })
+                .at("fanout_trees"),
+            "post");
+  EXPECT_EQ(merged({
+                       {       "synth.place",   "true"},
+                       {"synth.fanout_trees", "mapper"}
+  })
+                .at("fanout_trees"),
+            "mapper");
+  EXPECT_EQ(merged({
+                       {"synth.fanout_trees", "mapper"}
+  })
+                .at("fanout_trees"),
+            "mapper");
   EXPECT_EQ(merged({
                        {    "synth.sdc",    dir + "/frac.sdc"},
                        {"synth.liberty", dir + "/frac_ps.lib"}

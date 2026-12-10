@@ -60,6 +60,10 @@ struct Driver_options {
   // thousands of flops is unbuffered and dominates every gate-level timing report
   // (minion: a 1.5-2.5 ns ICG output as the whole critical path). 0 disables.
   uint32_t icg_fanout = 16;
+  // synth.fanout_trees=post: a mapped region's data nets past this many loads are dealt out through a balanced tree of the
+  // library's smallest buffer after mapping (fanout_trees.hpp), and the mapper builds none. 0: the mapper's own buffering.
+  uint32_t post_fanout = 0;
+  bool boundary_buffer = true;  // include region inputs driven by other cells in fanout buffering
   // The primary clock port is an ideal driver in a timer, so a tree directly under
   // it only adds launch latency. It pays only when the design's registers are so
   // many that the unbuffered port slews every clock pin (minion: 25k flops on one

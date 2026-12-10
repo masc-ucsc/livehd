@@ -197,7 +197,7 @@ bool read_options(const Eprp_var& var, Options& options) {
       || !flag("multi_rep", options.design.multi_rep, "false") || !flag("cmos_cleanup", options.design.cmos_cleanup, "true")
       || !flag("npn4", residual.npn4, "true") || !flag("sweep", residual.sweep, "false") || !flag("balance", residual.balance, "false")
       || !flag("mux_balance", residual.mux_balance, "true") || !flag("feedback", logical.feedback) || !flag("fast_accept", endpoint.fast_accept)
-      || !flag("eq_balance", options.design.eq_balance, "false") || !livehd::usyn::valid_endpoint_options(endpoint)
+      || !flag("eq_balance", options.design.eq_balance, "true") || !livehd::usyn::valid_endpoint_options(endpoint)
       || !livehd::usyn::valid_residual_options(residual)) {
     return false;
   }
@@ -212,6 +212,13 @@ bool read_options(const Eprp_var& var, Options& options) {
   };
   if (!read("max_fanout", "16", mapping.max_fanout)) {
     return invalid_option("max_fanout", "an integer in [0, 4294967295]; 0 disables the `buffer -N` tail");
+  }
+  {
+    const auto trees = std::string(var.get_stage("fanout_trees", "mapper"));
+    if (trees != "mapper" && trees != "post") {
+      return invalid_option("fanout_trees", "mapper|post");
+    }
+    mapping.post_trees = trees == "post";
   }
   if (!read("icg_fanout", "16", mapping.icg_fanout) || mapping.icg_fanout == 1) {
     return invalid_option("icg_fanout", "0 (no clock fanout tree) or an integer in [2, 4294967295]");
@@ -663,7 +670,7 @@ void Pass_usyn::setup() {
                        "(carry-save), tree, array or tdm (three-greedy column compression)",
                        "auto");
   m.add_label_optional("mux_lowering", "Indexed mux lowering: decode or experimental tree; predicates retain nonzero semantics", "decode");
-  m.add_label_optional("eq_balance", "Experimental balanced equality reduction; false retains shared prefix lowering", "false");
+  m.add_label_optional("eq_balance", "Balanced equality reduction (default); false keeps the shared-prefix lowering, a deeper chain", "true");
   m.add_label_optional("logical_inputs", "Maximum logical inputs of one selected gate, counting Q/!Q once (1..16)", "8");
   m.add_label_optional("stack", "Maximum series stack of a selected gate", "4");
   m.add_label_optional("branches", "Maximum factored parallel discharge width of a selected gate", "10");
@@ -733,6 +740,10 @@ void Pass_usyn::setup() {
   // Physical-only tmap knobs: the same meanings and defaults as pass.abc's.
   // They size and buffer mapped cells; none restructures the native network.
   m.add_label_optional("max_fanout", "tmap fanout cap: `buffer -N <n>` plus down-sizing to the budget after mapping (0 disables)", "16");
+  m.add_label_optional("fanout_trees",
+                       "who builds the max_fanout buffer trees: `mapper` = ABC's `buffer -N` in each region; `post` = synthesis, "
+                       "after mapping (balanced, smallest buffer, the structure placement assumes for a virtual buffer node)",
+                       "mapper");
   m.add_label_optional("tmap_pre",
                        "`;`-separated ABC GIA commands run on the logic handed to the mapper just before `&nf` (default: "
                        "structural choices, so `&nf` can pick among equivalent structures). Empty maps the network as is. "
