@@ -335,14 +335,15 @@ TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
   var.add(top);
   var.add(middle);
   var.add(leaf);
-  auto recolor = [&] {
+  auto recolor = [&](const char* reuse_min_ge = "0") {
     Pass::eprp.run_method_now("pass.color", var,
                               {
-                                  {     "alg", "synth"},
-                                  {     "top",   "top"},
-                                  {    "hier",  "true"},
-                                  {"max_gate",     "1"},
-                                  {  "min_ge",     "0"}
+                                  {         "alg",      "synth"},
+                                  {         "top",        "top"},
+                                  {        "hier",       "true"},
+                                  {    "max_gate",          "1"},
+                                  {      "min_ge",          "0"},
+                                  {"reuse_min_ge", reuse_min_ge}
     });
   };
   auto flattened_colors = [&](hhds::GraphLibrary& lib, hhds::Graph* root) {
@@ -360,6 +361,14 @@ TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
     }
     return colors;
   };
+  recolor("64");
+  const auto dissolved = flattened_colors(library, top.get());
+  std::set<int32_t> occurrence_colors;
+  for (const auto& [name, color] : dissolved) {
+    EXPECT_NE(color, 0) << name;
+    occurrence_colors.insert(color);
+  }
+  EXPECT_EQ(occurrence_colors.size(), 4) << "small definitions dissolve at the synthesis reuse threshold";
   recolor();
   const auto expected = flattened_colors(library, top.get());
   ASSERT_EQ(expected.size(), 4);

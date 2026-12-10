@@ -63,7 +63,7 @@ for name, leg in legs.items():
     assert ('synth.place.utilization=0.30' in settings(leg)) == (leg['core'] == 'area'), name
     assert (leg['command'][-1] == '<core and die of arm1-area>') == (leg['core'] == 'fixed'), name
 assert plan['options']['warm'] and plan['inputs'][str(source)], plan['options']
-assert any('HighTide' in note for note in plan['notes']), plan['notes']
+assert any('the fixed core is the arm-1 area-driven run' in note for note in plan['notes']), plan['notes']
 
 # A real run: both core modes of arms 1 and 3, every leg proven against the RTL.
 out = arms('real', '--arms', '1,3')

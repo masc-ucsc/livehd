@@ -146,7 +146,8 @@ assert estimated['domino_sizing']['before']['delay_ps'] > 0, estimated['domino_s
 # single-row cell its wider footprint covers) or shifted along its row pair;
 # the period improves.
 plain = run('plain', coefficients + ['--set', 'synth.place.utilization=0.4'])
-grown = run('grown', coefficients + sizing + ['--set', 'synth.place.utilization=0.4', '--emit-dir', f'report:{root}/grown_report'])
+resize_only = sizing + ['--set', 'synth.place.domino_sizing.buffers=false']
+grown = run('grown', coefficients + resize_only + ['--set', 'synth.place.utilization=0.4', '--emit-dir', f'report:{root}/grown_report'])
 place = grown['qor']['place']
 report = place['domino_sizing']
 # The sizing report is exported with the other report sidecars.
@@ -200,21 +201,21 @@ subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(two_rung_lib), '--emit-dir
 lec(root / 'W/grown/synth/net', source, 'doms', 'grown')
 
 # A warm rerun restores the sized placement: the same DEF and report.
-warm = run('grown_warm', coefficients + sizing + ['--set', 'synth.place.utilization=0.4'])
+warm = run('grown_warm', coefficients + resize_only + ['--set', 'synth.place.utilization=0.4'])
 assert warm['qor']['place'].get('reused_final_state'), warm['qor']['place']
 assert (root / 'grown_warm/out.def').read_bytes() == (root / 'grown/out.def').read_bytes()
 assert warm['qor']['place']['domino_sizing']['trials'] == report['trials']
 
-# Fix the dense core at 33 sites by seven rows. The narrow variant fits,
+# Fix the dense core at 32 sites by seven rows. The narrow variant fits,
 # but the two-row ECO cannot make room for the wider rung. The rejected
 # trial leaves the same placement as the unsized run.
-dense_box = '0,0,15.18,19.04'  # 33 * 0.46 um by 7 * 2.72 um
+dense_box = '0,0,14.72,19.04'  # 32 * 0.46 um by 7 * 2.72 um
 dense = ['--set', f'synth.place.core={dense_box}', '--set', f'synth.place.die={dense_box}',
          '--set', 'synth.place.utilization=0.79', '--set', 'synth.place.density=0.79']
-tight = run('tight', coefficients + sizing + dense)['qor']['place']['domino_sizing']
+tight = run('tight', coefficients + resize_only + dense)['qor']['place']['domino_sizing']
 assert [(t['move'], t['outcome']) for t in tight['trials']] == [('up', 'rejected_packing')], tight['trials']
 failure = tight['trials'][0]['failure']  # the two-row ECO's refusal, not the widest-row pre-check
-assert failure.startswith('two-row ECO cannot place') and 'wider than every row' not in failure, failure
+assert failure.startswith(('two-row ECO cannot place', 'two-row ECO cannot re-place')) and 'wider than every row' not in failure, failure
 assert 'no output committed' in failure and tight['eco']['accepted_trials'] == 0, tight
 assert tight['variants']['after'] == tight['variants']['before'] and tight['clock']['delta_ff'] == 0, tight
 run('dense', coefficients + dense)

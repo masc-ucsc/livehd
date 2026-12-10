@@ -6039,23 +6039,31 @@ TEST(Placement, WideMemorySharesDataPinsAcrossOppositeEdges) {
 
 TEST(Placement, ManyPortMemoryUsesFiniteGeometryAndFitsItsEdgePins) {
   hhds::GraphLibrary source;
-  auto graph = source.create_io("multiport")->create_graph();
+  auto io = source.create_io("multiport");
+  constexpr unsigned read_ports = 1024;
+  for (unsigned port = 0; port < read_ports; ++port) {
+    const auto name = std::to_string(port);
+    io->add_output(name, port);
+    io->set_bits(name, 8);
+  }
+  auto graph = io->create_graph();
   auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
   auto zero = gu::create_const(*graph, *Dlop::create_integer(0));
   const auto constant
       = [&](hhds::Port_id port, int value) { mem.create_sink_pin(port).connect_driver(gu::create_const(*graph, *Dlop::create_integer(value))); };
   constant(1, 8);
   constant(9, 32);
-  for (unsigned port = 0; port < 1024; ++port) {
+  for (unsigned port = 0; port < read_ports; ++port) {
     mem.create_sink_pin(port * Ntype::Memory_port_stride).connect_driver(zero);
     auto dout = mem.create_driver_pin(port);
     gu::set_bits(dout, 8);
+    dout.connect_sink(graph->get_output_pin(std::to_string(port)));
   }
   auto tech = physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
   const auto masters = memory_proxies(*graph, tech, "inou/lefdef/tests/data/sky130hd.lib");
   ASSERT_EQ(masters.size(), 1U);
   const auto& macro = tech.macros.at(masters.begin()->second);
-  EXPECT_EQ(macro.pins.size(), 1024U * 9);
+  EXPECT_EQ(macro.pins.size(), read_ports * 9);
   EXPECT_LT(macro.width * tech.dbu, std::numeric_limits<int>::max() / 8.0);
   physical::Floorplan fp;
   fp.dbu = tech.dbu;

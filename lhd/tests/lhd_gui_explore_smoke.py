@@ -439,7 +439,7 @@ with temp as long_temp, log.open('w') as output:
             # try: where + action -> the same fork, its matched control and one verdict. The criteria come first.
             assert len(json.dumps(call('state', full=False))) < 500
             assert call('find', where='cells & !regs', by='kind')['groups'][0]['key'] == 'comb'
-            verdict = call('try', where=[cell], action='move', dx_um=0.2, keep_if='hpwl<=-1000', maps=False,
+            verdict = call('try', where=[cell], action='move', dx_um=2.0, keep_if='hpwl<=-1000', maps=False,
                            hypothesis='A small shift cannot remove a millimetre of wire')
             assert verdict['ok'] and verdict['engine'] == 'trial' and verdict['state'] == 'done', verdict
             assert verdict['target'] == {'count': 1} and verdict['estimator'], verdict

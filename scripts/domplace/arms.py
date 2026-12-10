@@ -57,9 +57,9 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def git(*args):
+def git(*args, text=True):
     try:
-        return subprocess.run(['git', *args], capture_output=True, text=True, timeout=30, check=True).stdout
+        return subprocess.run(['git', *args], capture_output=True, text=text, timeout=30, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -224,6 +224,8 @@ def run_leg(args, out, name, arm, command, cells):
     code, wall, rss = measured(full, args.timeout, leg_dir / 'lhd.log')
     entry = {'leg': name, 'arm': arm, 'arm_name': ARMS[arm][0], 'wall_s': wall, 'peak_rss_mib': rss}
     result = json.loads((leg_dir / 'result.json').read_text()) if (leg_dir / 'result.json').is_file() else {}
+    parent_peak = result.get('synthesis_invocation', {}).get('parent_peak_rss_bytes') or 0
+    entry['peak_rss_mib'] = max(rss, parent_peak / (1 << 20))
     if code is None:
         entry['status'] = 'timeout'
         return entry, result
@@ -239,6 +241,8 @@ def run_leg(args, out, name, arm, command, cells):
         for _ in range(2):
             code, wall, rss = measured(full, args.timeout, leg_dir / 'lhd.warm.log')
         warm = json.loads((leg_dir / 'result.json').read_text())
+        parent_peak = warm.get('synthesis_invocation', {}).get('parent_peak_rss_bytes') or 0
+        rss = max(rss, parent_peak / (1 << 20))
         entry['warm'] = {'wall_s': wall, 'peak_rss_mib': rss, 'ok': code == 0,
                          'reused_final_state': bool(warm.get('qor', {}).get('place', {}).get('reused_final_state'))}
     if args.lec:
@@ -307,13 +311,13 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     plan = legs(args)
     command = [args.lhd, 'synth', args.rtl, '--top', args.top, '-q', '--seed', args.seed]
-    diff = git('diff', 'HEAD')
+    diff = git('diff', 'HEAD', text=False)
     lhd = Path(args.lhd)
     manifest = {
         'schema': 1, 'kind': 'domplace_arms', 'created': datetime.datetime.now().isoformat(timespec='seconds'),
         'dry_run': args.dry_run,
         'livehd': {'head': (git('rev-parse', 'HEAD') or '').strip() or None,
-                   'dirty_diff_sha256': hashlib.sha256(diff.encode()).hexdigest() if diff else None,
+                   'dirty_diff_sha256': hashlib.sha256(diff).hexdigest() if diff else None,
                    'lhd': str(lhd), 'lhd_sha256': sha256(lhd) if lhd.is_file() else None,
                    'salts': 'compiled into lhd (lhd_sha256); each leg records the bundle producer_salt and the stage '
                             'timing model generation'},

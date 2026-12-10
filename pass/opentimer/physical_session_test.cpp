@@ -2024,6 +2024,9 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
     // with real Liberty timing and the synthetic routing grid above.
     Circuit buffered(false, false);
     auto buffered_tech = tech;
+    // The repeater library checks access before placement using LEF pitch and the default via.
+    buffered_tech.layers.at("M2").pitch_y = .036;
+    buffered_tech.vias.at("VIA12").is_default = true;
     buffered_tech.sites["site"] = {.027, .270, true};
     for (const auto* name : {"sky130_fd_sc_hd__buf_1", "sky130_fd_sc_hd__buf_2"}) {
       auto cell = master;
@@ -2101,7 +2104,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
                                                               bt, stage_config, capacity_limited, before);
     ASSERT_EQ(capacity_rejected.records.size(), 1);
     EXPECT_FALSE(capacity_rejected.records.front().accepted);
-    EXPECT_NE(capacity_rejected.records.front().capacity_detail.find("tree branch "), std::string::npos);
+    EXPECT_NE(capacity_rejected.records.front().capacity_detail.find("tree branch "), std::string::npos) << capacity_rejected.records.front().reason;
     EXPECT_EQ(capacity_rejected.repeater_cells, 0);
     for (const auto* phase : {"repeater_initial", "repeater_proposal", "repeater_snapshot", "repeater_tree"}) {
       ASSERT_TRUE(capacity_rejected.timings_ms.contains(phase));

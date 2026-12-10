@@ -83,7 +83,7 @@ def check_chunk_stages():
                '--set', 'synth.place.iterations=10',
                '--set', 'synth.place.chunk.require_fit=false', '-q']
     subprocess.run([exe, 'synth', 'chunk', 'plan', str(source), '--workdir', str(work),
-                    '--set', 'lhd.ram_budget_mb=0.08', '--set', 'synth.place.snapshots=true', *options], check=True, timeout=25)
+                    '--set', 'lhd.ram_budget_mb=0.04', '--set', 'synth.place.snapshots=true', *options], check=True, timeout=25)
     directory = work / 'synth/place'
     frame = (directory / 'chunk-plan.def').read_text()
     assert len(re.findall(r'^- \S+ test_sram ', frame, re.M)) == 4
