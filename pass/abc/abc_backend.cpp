@@ -824,9 +824,9 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
     }
     tmap_cmds.emplace_back(tmap_nf);
     tmap_cmds.emplace_back("&put -o");
-    for (const auto& command_text : tmap_cmds) {
-      const auto* command = command_text.c_str();
-      if (std::string_view{command} == "&st" && !tmap_remap) {
+    for (size_t step = 0; step < tmap_cmds.size(); ++step) {
+      const auto* command = tmap_cmds[step].c_str();
+      if (step == 2 && !tmap_remap) {  // the `&st` that only saves the GIA for the remap's `&undo`
         continue;
       }
       if (flow_admission && !flow_admission(command)) {

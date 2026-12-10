@@ -68,6 +68,24 @@ cc_library(
     ],
 )
 
+# Fanout trees of the nets that cross regions of the mapped hierarchy (synth.fanout_trees=post, synthesis only).
+cc_library(
+    name = "design_fanout",
+    srcs = ["design_fanout.cpp"],
+    hdrs = ["design_fanout.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":mapper",
+        "//graph",
+        "//pass/synth",
+        "//pass/timing:bind_graph",
+        "//pass/timing:timing_report",
+        "@hhds//hhds:graph",
+    ],
+)
+
 # Whole-design sizing of the mapped hierarchy on the native timer (step 6), on the cells the shared selector names
 # (todo 2t-timecrit).
 cc_library(
@@ -168,6 +186,25 @@ cc_test(
     copts = COPTS,
     deps = [
         ":design_sizer",
+        ":mapper",
+        "//core",
+        "//graph",
+        "//pass/synth",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
+    name = "design_fanout_test",
+    size = "small",
+    srcs = [
+        "design_fanout_test.cpp",
+        "test_library.hpp",
+    ],
+    copts = COPTS,
+    deps = [
+        ":design_fanout",
         ":mapper",
         "//core",
         "//graph",

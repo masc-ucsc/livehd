@@ -1555,7 +1555,19 @@ void Bitwidth::process_bit_and(hhds::Node_class& node, Inp_pins& inp_edges) {
   // a comparison guarding a memory address, just as for the equivalent mux.
   if (inp_edges.size() == 2) {
     for (size_t i = 0; i < 2; ++i) {
-      const auto mask = inp_edges[i].get_driver_pin();
+      auto mask = inp_edges[i].get_driver_pin();
+      // A mask of zero or minus one is invariant under an arithmetic right
+      // shift. Moving a common left shift out of an AND exposes this shape
+      // on row-major array indices: ((-valid >> stride) & row) << stride.
+      if (!mask.is_const() && type_op_of(mask.get_master_node()) == Ntype_op::SRA) {
+        const auto shift = mask.get_master_node();
+        const auto source = get_driver_of_sink_name(shift, "a");
+        const auto count = get_driver_of_sink_name(shift, "b");
+        if (!source.is_invalid() && !livehd::graph_util::is_unsign(source) && count.is_const() && const_of(count).is_just_i64()
+            && const_of(count).to_just_i64() >= 0) {
+          mask = source;
+        }
+      }
       if (mask.is_const() || type_op_of(mask.get_master_node()) != Ntype_op::Sext) {
         continue;
       }

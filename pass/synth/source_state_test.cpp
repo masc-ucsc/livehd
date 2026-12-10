@@ -111,6 +111,26 @@ protected:
   }
 };
 
+TEST_F(SourceState, ProtectedShiftRetainsBitsOutsideTheLocalSlice) {
+  auto shift = node(Ntype_op::SHL, "protected_shift", 8);
+  connect(shift, "a", in("a"));
+  connect(shift, "b", in("a"));
+  auto full = shift.get_driver_pin(0);
+  full.attr(attrs::preroute_net_exclude).set();
+  auto slice = gu::create_get_mask(*graph, full, 0, 2);
+  nodes.push_back(slice);
+  auto low = slice.create_driver_pin(0);
+  gu::set_ubits(low, 2);
+  ready(low);
+  for (bool logical : {false, true}) {
+    Blast_options options;
+    options.logical_state = logical;
+    const auto result = blast(options);
+    ASSERT_EQ(result.status, Region_blast::Status::blasted);
+    EXPECT_EQ(result.control_signals.size(), 8U);
+  }
+}
+
 TEST_F(SourceState, RoutingExclusionsHaveStableBackendOutputPositions) {
   auto value = node(Ntype_op::Not, "protected_value", 2);
   connect(value, "a", in("a"));

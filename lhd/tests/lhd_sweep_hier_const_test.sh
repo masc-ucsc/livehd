@@ -31,7 +31,9 @@ synth() { # <tag> [extra --set ...]
 flops() { grep -h '^DFF' "$1" | wc -l | tr -d ' '; }
 
 # The per-definition flow alone (the whole-design state proof, pass/synth flat_state, switched off).
-LHD_NO_FLAT_STATE=1 synth off --set synth.flat_sweep=false
+# 18 counts DFF lines in the emitted text: instance a's 9 in the parent plus the 9 of the sweep_leaf definition that b
+# and c share. The fixture is smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
+LHD_NO_FLAT_STATE=1 synth off --set synth.flat_sweep=false --set pass.color.reuse_min_ge=0
 [ "$(flops "$W/off/net.v")" = 18 ] || fail "off: expected 18 flops (first stage folded), got $(flops "$W/off/net.v")"
 
 # The default flow: the whole-design state proof folds the chain without flattening (no compile.sweep needed).

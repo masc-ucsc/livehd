@@ -129,6 +129,7 @@
 #include "pass/semdiff/semdiff.hpp"
 #include "pass/synth/sram_macro.hpp"
 #include "pass/timing/physical_rank.hpp"
+#include "pass/tmap/design_fanout.hpp"
 #include "pass/tmap/design_sizer.hpp"
 #include "physical_cache.hpp"
 #include "physical_record.hpp"
@@ -380,6 +381,45 @@ std::string restored_io_report(const std::string& text) {
 }
 
 namespace stage = livehd::domplace::timing;
+// An alternative recipe of the mapper for the same design (synth.covers): the labels it changes.
+struct Cover_recipe {
+  std::string                                      name;
+  std::vector<std::pair<std::string, std::string>> labels;
+};
+// The recipes of `mapper` worth a second look when the design misses its constraints, in the order that added the most
+// frequency over the lhdsuite designs (ASAP7, each recipe alone against the default, then the best of them per design:
+// USYN +7.5%, ABC +3.9%; the two adder recipes add +2.3% more to USYN, whose default keeps ripple carries under 16
+// bits). Each wins on a good share of the designs and loses on another, which is why none of them is the default. A
+// label the run already carries is the user's choice and drops its recipe.
+std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var::Eprp_dict& labels) {
+  std::vector<Cover_recipe> recipes;
+  if (mapper == "pass.usyn") {
+    recipes = {
+        {"resynthesis",                             {{"tmap_pre", "&syn2;&dch"}}}, // the mapper's own restructuring first
+        {      "as_is",                                       {{"tmap_pre", ""}}}, // the native structure, no choices
+        {   "unshared",                           {{"tmap_sharing_fanout", "0"}}}, // high-fanout cones with their readers
+        {    "balance", {{"balance", "true"}, {"balance_dup_limit", "64"}}}, // depth over the shared prefix
+        {     "prefix",                                    {{"adder", "prefix"}}}, // logarithmic carries in narrow sums too
+        {        "cla",                                       {{"adder", "cla"}}}, // lookahead groups
+        // depth first: pass.abc's timing restructuring (SOP balancing between LUT rounds) ahead of the mapper
+        {     "timing",
+         {{"tmap_pre",
+         "&sweep; &synch2 -K 6 -C 500; &if -m -K 6; &mfs; &save; &dch -C 500; &if -m -K 6; &mfs; &save; &load; &st; &sopb -R 10 -C 4; "
+         "&synch2 -K 6 -C 500; &if -m -K 6; &mfs; &save; &dch -C 500; &if -m -K 6; &mfs; &save; &load; &st"}}},
+    };
+  } else if (mapper == "pass.abc") {
+    recipes = {
+        {"resyn2",    {{"pre", "resyn2"}}},
+        {   "dc2", {{"pre", "dc2;&dch"}}},
+        {"balance",  {{"pre", "balance"}}},
+    };
+  }
+  std::erase_if(recipes, [&](const Cover_recipe& recipe) {
+    return std::any_of(recipe.labels.begin(), recipe.labels.end(), [&](const auto& label) { return labels.contains(label.first); });
+  });
+  return recipes;
+}
+
 // The stage-timing clock (2d-domplace E): synth.place.stage_timing.clock_port,
 // else pass.usyn.domino_clock, else the SDC's one clock port. Period, name and
 // waveform are those of the SDC clock on that port; an SDC with one clock
@@ -4506,11 +4546,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   std::shared_ptr<livehd::synth::Io_store> io_store;
   if (!macro_plan_only && io_resynth_percent > 0 && user_workdir && run_place && place_options.full && run_sta && mapper_method == "pass.abc") {
     const auto period = sdc.empty() ? std::nullopt : sdc_min_clock_period_ps(sdc, liberty);
-    if (!period) {
+    if (!period && explicit_io_resynth) {
       throw Lhd_error{"usage", "synth.place.io_resynth needs a resolvable SDC clock period", "set synth.sdc or disable io_resynth"};
     }
-    io_store = std::make_shared<livehd::synth::Io_store>(opts.workdir + "/abc_cache", *period, opts.incremental,
+    if (period) {
+      io_store = std::make_shared<livehd::synth::Io_store>(opts.workdir + "/abc_cache", *period, opts.incremental,
                                                          std::format("{:016x}", livehd::opentimer::kStaSrcSalt));
+    }
   }
   // The entry of compile (lhd/flow_steps.hpp): the IO store as the run starts. The store learns from every run of the
   // workdir (abc_cache/io_timing.json), so a rerun (--from compile, pass.color or pass.abc) starts from this snapshot,
@@ -5149,6 +5191,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       labels["port_bypass"] = "true";
     }
     merge_mapper_sets(opts, mapper_method, labels);
+    // A placed run carries each fanout tree as one virtual node and realizes it from positions: synthesis only bounds
+    // the nets past the cap. A synthesis-only run builds the trees it keeps from the cell delays.
+    if (run_place) {
+      labels["fanout_cap_only"] = "true";
+    }
     if (native_tmap && use_critical_targets) {
       labels["cover_timing_window"] = std::format("{}", target_policy.window_percent);
     }
@@ -5338,24 +5385,29 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         write_groups();
       }
     }
-    run_step(mapper_method, var, labels, opts, res);
-    const auto regions = apply_region_nesting(net_dir);  // a nested color becomes a submodule of its parent color
-    if (user_workdir && !regions.empty()) {
-      ensure_dir(root);
-      write_color_index(regions, root + "/color_index.json");
-      res.outputs.push_back(root + "/color_index.json");
-    }
     // Whole-design sizing of the native mapper's cells (todo 2t-tmap step 6) on the cells the shared selector names
     // (synth.timing.targets, todo 2t-timecrit): the mapped hierarchy timed as the synthesis report times it, with the
     // constraints and the wire estimate, before it is saved or placed. Without the selector nothing is sized here.
-    if (cone_provider == "native" && run_sta && !domino) {
-      Phase_timer phase(res, "pass.tmap.size");
+    // synth.design_size=true sizes whichever mapper ran (ABC's regions are sized one at a time against stand-in
+    // boundaries, so a net that crosses regions is never sized on its real load).
+    const auto design_size = synth_set(opts, "design_size", "auto");
+    // auto: the native mapper's result, and any synthesis-only run with constraints -- nothing after it sizes a cell
+    // against the design (a placed run sizes from positions).
+    const bool size_design
+        = (design_size == "true" || (design_size == "auto" && (cone_provider == "native" || (!run_place && !sdc.empty())))) && run_sta && !domino;
+    // The trees of a net that crosses regions (synth.fanout_trees=post): each region bounded its own loads when it was
+    // mapped, and only the design sees their sum. A placed run leaves these nets to the placer's virtual trees.
+    uint32_t design_fanout = 0;
+    if (const auto trees = labels.find("fanout_trees"); trees != labels.end() && trees->second == "post" && !run_place && run_sta && !domino) {
+      design_fanout = static_cast<uint32_t>(std::strtoul(synth_set(opts, "max_fanout", "16").c_str(), nullptr, 10));
+    }
+    // The synthesis report's view of the mapped hierarchy: the Liberty, the constraints and the wire estimate.
+    const auto design_inputs = [&](std::string_view what) {
       livehd::timing::fast::Report_inputs in;
-      in.critical_targets = target_policy;
       for (const auto path : absl::StrSplit(liberty + "," + resolve_macro_liberty(opts), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
         auto text = livehd::liberty::read_liberty_file(std::string(path));
         if (!text) {
-          throw Lhd_error{"io", "design sizing cannot read " + std::string(path), ""};
+          throw Lhd_error{"io", std::string(what) + " cannot read " + std::string(path), ""};
         }
         in.liberty_text += *text + "\n";
       }
@@ -5363,35 +5415,186 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (!sdc.empty()) {
         auto text = livehd::file_utils::read_file(sdc);
         if (!text) {
-          throw Lhd_error{"io", "design sizing cannot read " + sdc, ""};
+          throw Lhd_error{"io", std::string(what) + " cannot read " + sdc, ""};
         }
         in.sdc_text = std::move(*text);
       }
       in.io_load_ff = static_cast<float>(std::max(0.0, std::strtod(resolve_io_load(opts, liberty).c_str(), nullptr)));
       in.time_unit_ps = liberty_sdc_units(liberty).time_ps;
       in.wire = wire_estimate();
+      return in;
+    };
+    const auto design_cells = [&](std::string_view what) {
       std::string why;
-      const auto cells = livehd::tmap::shared_match_library(usyn_liberty, why);
+      auto cells = livehd::tmap::shared_match_library(usyn_liberty, why);
       if (!cells) {
-        throw Lhd_error{"internal", "design sizing cannot read the mapper's cells: " + why, usyn_liberty};
+        throw Lhd_error{"internal", std::string(what) + " cannot read the mapper's cells: " + why, usyn_liberty};
       }
-      livehd::tmap::Design_size_stats sized;
+      return cells;
+    };
+    // The design-level steps on the mapped hierarchy in `dir`: the trees of the nets that cross regions, then the sizing.
+    // `publish` records and prints them as the run's own; a cover that is only measured stays silent. Returns what the
+    // sizing ended with, nothing when the design is not sized.
+    const auto refine = [&](const std::string& dir, bool publish) -> std::optional<livehd::tmap::Design_size_stats> {
+      if (design_fanout >= 2) {
+        Phase_timer phase(res, "pass.tmap.fanout");
+        const auto in = design_inputs("design fanout");
+        const auto cells = design_cells("design fanout");
+        livehd::tmap::Design_fanout_stats trees;
+        try {
+          trees = livehd::tmap::bound_design_fanout(livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout);
+        } catch (const std::exception& error) {
+          throw Lhd_error{"unsupported", std::string("design fanout: ") + error.what(), ""};
+        }
+        if (publish) {
+          res.recipe_steps.emplace_back(std::format("synth.tmap.fanout.nets={}.buffers={}.over={}", trees.nets, trees.buffers, trees.over));
+        }
+        if (publish && opts.stats) {
+          std::print("synth[stats]: design fanout: {} net(s) over {} loads across regions, {} region entr(ies) buffered with {} buffer(s); {} "
+                     "net(s) still over the cap\n",
+                     trees.nets, design_fanout, trees.entries, trees.buffers, trees.over);
+        }
+      }
+      if (!size_design) {
+        return std::nullopt;
+      }
+      {
+        Phase_timer phase(res, "pass.tmap.size");
+        auto in = design_inputs("design sizing");
+        in.critical_targets = target_policy;
+        // The cell ceiling keeps a placement's repair inside its growth budget. A synthesis-only run has none to keep:
+        // every violating cell inside the window may move (a root that all the paths share ranks with its readers).
+        if (!run_place && synth_set(opts, "timing.max_cell_percent", "").empty()) {
+          in.critical_targets->max_cell_percent = 100;
+        }
+        const auto cells = design_cells("design sizing");
+        livehd::tmap::Design_size_stats sized;
+        try {
+          sized = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(dir), top, in, *cells);
+        } catch (const std::exception& error) {
+          throw Lhd_error{"unsupported", std::string("design sizing: ") + error.what(), ""};
+        }
+        if (publish) {
+          res.recipe_steps.emplace_back(
+              std::format("synth.tmap.size.up={}.down={}.swap={}{}", sized.upsized, sized.downsized, sized.swapped, sized.reverted ? ".reverted" : ""));
+        }
+        if (publish && opts.stats) {
+          std::print(
+              "synth[stats]: design sizing: {} of {} timed cells in the window, {} selected ({} violating); {} sweep(s), "
+              "{} trial(s); {} cell(s) up, {} down ({} occurrence(s)), {} pin swap(s){}; wns {:.1f} -> {:.1f} ps, "
+              "tns {:.1f} -> {:.1f} ps, area {:.2f} -> {:.2f}\n",
+              sized.candidates, sized.population, sized.selected, sized.violating, sized.sweeps, sized.trials, sized.upsized, sized.downsized, sized.occurrences,
+              sized.swapped, sized.reverted ? ", reverted" : "", sized.wns_before_ps, sized.wns_after_ps, sized.tns_before_ps, sized.tns_after_ps,
+              sized.area_before, sized.area_after);
+        }
+        return sized;
+      }
+    };
+    // The mapper and the design-level steps, into `dir`.
+    const auto map_design = [&](const Eprp_var::Eprp_dict& with, const std::string& dir, bool publish) {
+      run_step(mapper_method, var, with, opts, res);
+      const auto regions = apply_region_nesting(dir);  // a nested color becomes a submodule of its parent color
+      if (publish && user_workdir && !regions.empty()) {
+        ensure_dir(root);
+        write_color_index(regions, root + "/color_index.json");
+        res.outputs.push_back(root + "/color_index.json");
+      }
+      return refine(dir, publish);
+    };
+
+    // ---- covers -----------------------------------------------------------
+    // A mapper covers the logic against a delay model that does not see loads, so which of its recipes ends fastest
+    // after the trees and the sizing differs by design. When the sized design misses its constraints
+    // (synth.covers=auto), the alternative recipes are mapped and sized too, each in its own directory, and the design
+    // keeps the one that ends with the best slack. A synthesis-only run: a placed one repairs timing from positions.
+    // The work is bounded by the cell count, never by a clock.
+    constexpr size_t kCoverCells = 100000;
+    std::vector<Cover_recipe> recipes;
+    if (const auto covers = synth_set(opts, "covers", "auto"); size_design && !run_place && covers != "false") {
+      recipes = cover_recipes(mapper_method, labels);
+    }
+    bool mapped = false;
+    if (!recipes.empty()) {
+      // The first cover is the run's own recipe, in place. Its library is saved and released: when another cover is
+      // kept, that one maps into an empty directory, as a run with its settings would.
+      std::optional<livehd::Hhds_graph_library::Scoped_instance> scope;
       try {
-        sized = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(net_dir), top, in, *cells);
-      } catch (const std::exception& error) {
-        throw Lhd_error{"unsupported", std::string("design sizing: ") + error.what(), ""};
+        scope.emplace(net_dir);
+      } catch (const std::logic_error&) {  // the directory is open in this process: no cover can replace it
       }
-      res.recipe_steps.emplace_back(
-          std::format("synth.tmap.size.up={}.down={}.swap={}{}", sized.upsized, sized.downsized, sized.swapped, sized.reverted ? ".reverted" : ""));
-      if (opts.stats) {
-        std::print(
-            "synth[stats]: design sizing: {} of {} timed cells in the window, {} selected ({} violating); {} sweep(s), "
-            "{} trial(s); {} cell(s) up, {} down ({} occurrence(s)), {} pin swap(s){}; wns {:.1f} -> {:.1f} ps, "
-            "tns {:.1f} -> {:.1f} ps, area {:.2f} -> {:.2f}\n",
-            sized.candidates, sized.population, sized.selected, sized.violating, sized.sweeps, sized.trials, sized.upsized, sized.downsized, sized.occurrences,
-            sized.swapped, sized.reverted ? ", reverted" : "", sized.wns_before_ps, sized.wns_after_ps, sized.tns_before_ps, sized.tns_after_ps,
-            sized.area_before, sized.area_after);
+      if (scope) {
+        const auto steps = res.recipe_steps.size(), outputs = res.outputs.size();
+        const auto base = map_design(labels, net_dir, true);
+        livehd::Hhds_graph_library::save(net_dir);
+        scope.reset();
+        mapped = true;
+        if (base && base->wns_after_ps < 0 && base->population <= kCoverCells) {
+          struct Cover {
+            std::string name;
+            float       wns, tns;
+            double      area;
+          };
+          std::vector<Cover> tried{{"base", base->wns_after_ps, base->tns_after_ps, base->area_after}};
+          size_t            best = 0, kept = recipes.size();
+          for (size_t i = 0; i < recipes.size() && tried[best].wns < 0; ++i) {
+            const auto dir = root + "/cover/" + recipes[i].name;
+            std::error_code cover_ec;
+            fs::remove_all(dir, cover_ec);
+            auto with = labels;
+            for (const auto& [key, value] : recipes[i].labels) {
+              with[key] = value;
+            }
+            with["out"] = dir + "/net";
+            with["qor"] = dir + "/qor.json";
+            if (const auto cache = with.find("cache_dir"); cache != with.end()) {
+              cache->second += "/cover_" + recipes[i].name;
+            }
+            ensure_dir(with["out"]);
+            std::optional<livehd::tmap::Design_size_stats> stats;
+            try {
+              livehd::Hhds_graph_library::Scoped_instance trial(with["out"]);
+              stats = map_design(with, with["out"], false);
+            } catch (const Lhd_error&) {  // a recipe the mapper refuses on this design is no cover
+            }
+            fs::remove_all(dir, cover_ec);
+            if (!stats) {
+              continue;
+            }
+            tried.push_back({recipes[i].name, stats->wns_after_ps, stats->tns_after_ps, stats->area_after});
+            // One percent of the violation is inside the timer's noise: the earlier cover stays.
+            if (tried.back().wns > tried[best].wns + 0.01F * std::abs(tried[best].wns)) {
+              best = tried.size() - 1;
+              kept = i;
+            }
+          }
+          std::string report;
+          for (const auto& cover : tried) {
+            report += std::format("{}{} wns {:.1f} ps area {:.2f}", report.empty() ? "" : ", ", cover.name, cover.wns, cover.area);
+          }
+          if (opts.stats) {
+            std::print("synth[stats]: covers: {} mapped and sized, {} kept: [{}]\n", tried.size(), tried[best].name, report);
+          }
+          if (best != 0) {
+            // The kept cover is mapped again as the run's own: the reports and the records are those of its settings.
+            res.recipe_steps.resize(steps);
+            res.outputs.resize(outputs);
+            for (const auto& [key, value] : recipes[kept].labels) {
+              labels[key] = value;
+            }
+            if (const auto cache = labels.find("cache_dir"); cache != labels.end()) {
+              cache->second += "/cover_" + recipes[kept].name;
+            }
+            std::error_code clear_ec;
+            fs::remove_all(net_dir, clear_ec);
+            ensure_dir(net_dir);
+            mapped = false;
+          }
+          res.recipe_steps.emplace_back(std::format("synth.covers.tried={}.kept={}", tried.size(), tried[best].name));
+        }
       }
+    }
+    if (!mapped) {
+      map_design(labels, net_dir, true);
     }
     if (user_workdir || lg_emit != nullptr) {
       Phase_timer phase(res, "lg.save");

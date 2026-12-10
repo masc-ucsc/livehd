@@ -66,11 +66,12 @@ dff_clk() {
 }
 
 # Keep the clock-generating instances intact so both paths exercise an instance output.
+# The gate is smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
 # With derived_clock=false, the registers stay native on those clocks.
 D0="$W/off"
 mkdir -p "$D0"
 "$LHD" synth --result-json "$D0/r.json" --reader slang --top "$TOP" --workdir "$D0/W" --emit-dir verilog:"$D0/netv" \
-  --set synth.flat_sweep=false --set synth.mapper=abc --set synth.liberty="$LIB" --set synth.derived_clock=false -- "$SRC" > "$D0/synth.log" 2>&1 \
+  --set synth.flat_sweep=false --set synth.mapper=abc --set synth.liberty="$LIB" --set synth.derived_clock=false --set pass.color.reuse_min_ge=0 -- "$SRC" > "$D0/synth.log" 2>&1 \
   || fail "derived_clock=false synth -> $(cat "$D0/r.json" 2>/dev/null)"
 cat "$D0/netv/"*.v > "$D0/net.v"
 grep -q '"derived-clock-native"' "$D0/synth.log" || fail "derived_clock=false: the derived-clock-native diagnostic is missing"
@@ -79,7 +80,7 @@ grep -q 'always @' "$D0/net.v" || fail "derived_clock=false: expected native flo
 D="$W/run"
 mkdir -p "$D"
 "$LHD" synth --result-json "$D/r.json" --reader slang --top "$TOP" --workdir "$D/W" --emit-dir verilog:"$D/netv" \
-  --set synth.flat_sweep=false --set synth.mapper=abc --set synth.liberty="$LIB" --set synth.derived_clock=true -- "$SRC" > "$D/synth.log" 2>&1 \
+  --set synth.flat_sweep=false --set synth.mapper=abc --set synth.liberty="$LIB" --set synth.derived_clock=true --set pass.color.reuse_min_ge=0 -- "$SRC" > "$D/synth.log" 2>&1 \
   || fail "synth -> $(cat "$D/r.json" 2>/dev/null)"
 cat "$D/netv/"*.v > "$D/net.v"
 

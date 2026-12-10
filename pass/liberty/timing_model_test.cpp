@@ -11,7 +11,7 @@ namespace {
 const std::string model = R"lib(
 library(test) {
   time_unit : "1ns";
-  capacitive_load_unit(1,pf);
+  capacitive_load_unit(1,pF);
   default_input_pin_cap : 0.002;
   default_max_transition : .5;
   slew_lower_threshold_pct_rise : 10;

@@ -496,6 +496,9 @@ bool Slang_context::lower_concurrent_assertion(const slang::ast::ConcurrentAsser
 std::optional<bool> Slang_context::const_cond_value(const slang::ast::ConditionalStatement& stmt) {
   bool all_true = true;
   for (const auto& c : stmt.conditions) {
+    if (c.pattern != nullptr) {
+      return std::nullopt;
+    }
     auto cv = try_eval(*c.expr);
     if (!cv || !cv->isInteger() || cv->integer().hasUnknown()) {
       return std::nullopt;

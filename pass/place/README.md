@@ -1516,20 +1516,22 @@ Native memories use physical-only square
 BLOCK proxies, while their state and interfaces stay native:
 
 ```
-area = (word_bits * depth) * smallest_flop_area * pow(1.1, read_ports + write_ports)
-side = ceil(sqrt(area) * DBU) / DBU
+ports = read_ports + write_ports
+regular = min(ports, 3)
+area = (word_bits * depth) * smallest_flop_area * 1.1^regular * (1 + 0.1 * (ports - regular))
 ```
 
 The smallest positive-area usable `ff` cell comes from the same `synth.liberty`,
 including either clock edge; `dont_use` cells are excluded. Address bits occupy
 the left edge, read/write data the adjacent bottom edge, and control pins the
 right edge. Proxies are deterministically packed and fixed before standard-cell
-placement, preserving the square instead of rounding it to standard-cell rows.
+placement. The square grows when the address, data, or control edges need
+more tracks than the storage area would provide.
 Proxy edge pins use the first routing layer whose preferred direction escapes
 that edge: horizontal on the left/right and vertical on the bottom when those
 layers exist. After floorplan/track import, pin centers use the actual track
 patterns (including interleaved patterns), or the LEF lattice when none are
-imported. Their widths and the square body formula above are preserved. An edge
+imported. Pin alignment preserves their widths and the chosen footprint. An edge
 with too few distinct tracks is rejected instead of emitting overlapping pins.
 Newly packed proxy origins are aligned before becoming fixed obstacles; explicit
 FIXED/LOCKED origins remain immutable and are diagnosed if inaccessible.
@@ -1542,6 +1544,11 @@ QoR reports `estimated_macros`; OpenTimer reports
 `memory_timing_model=clock_boundary_zero_internal_delay`. Read data launches at
 zero and data/address captures at the clock boundary, with external wire RC and
 no internal memory delay. This does not provide characterized memory timing.
+
+An initialized, resetless flop that stays native also gets a physical proxy.
+Its footprint estimates the area of the equivalent number of library flop bits.
+The saved graph and emitted Verilog keep the power-on value. The proxy
+supplies placement geometry without a characterized startup or timing model.
 
 Full placement uses slack-weighted placement by default
 (`synth.place.timing_driven=true`). Set it to `false` for geometric/debug

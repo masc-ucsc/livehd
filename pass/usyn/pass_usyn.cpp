@@ -219,15 +219,18 @@ bool read_options(const Eprp_var& var, Options& options) {
       return invalid_option("fanout_trees", "mapper|post");
     }
     mapping.post_trees = trees == "post";
+    mapping.post_cap_only = var.get_stage("fanout_cap_only", "false") == "true";
   }
   if (!read("icg_fanout", "16", mapping.icg_fanout) || mapping.icg_fanout == 1) {
     return invalid_option("icg_fanout", "0 (no clock fanout tree) or an integer in [2, 4294967295]");
   }
   mapping.pre = std::string(var.get_stage("tmap_pre", "&dch -f -C 500"));
   // Mapping prep runs in GIA, so keep its narrower command set.
-  static constexpr std::string_view gia_steps[] = {"&dch", "&synch2", "&syn2", "&syn3", "&syn4", "&fraig", "&sweep", "&b", "&st"};
+  static constexpr std::string_view gia_steps[]
+      = {"&dch", "&synch2", "&syn2", "&syn3", "&syn4", "&fraig", "&sweep", "&b", "&st", "&sopb", "&if", "&mfs", "&save", "&load"};
   if (!livehd::synth_attr::valid_abc_commands(mapping.pre, gia_steps)) {
-    return invalid_option("tmap_pre", "`;`-separated &dch, &synch2, &syn2, &syn3, &syn4, &fraig, &sweep, &b or &st commands");
+    return invalid_option("tmap_pre",
+                          "`;`-separated &dch, &synch2, &syn2, &syn3, &syn4, &fraig, &sweep, &b, &st, &sopb, &if, &mfs, &save or &load commands");
   }
   if (!read("area_relax", "100", mapping.area_relax_pct)) {
     return invalid_option("area_relax", "an integer in [0, 4294967295]; 0 always maps for minimum delay");
@@ -744,11 +747,14 @@ void Pass_usyn::setup() {
                        "who builds the max_fanout buffer trees: `mapper` = ABC's `buffer -N` in each region; `post` = synthesis, "
                        "after mapping (balanced, smallest buffer, the structure placement assumes for a virtual buffer node)",
                        "mapper");
+  m.add_label_optional("fanout_cap_only", "INTERNAL with fanout_trees=post: a placement realizes the trees, synthesis only bounds the nets past max_fanout", "false");
   m.add_label_optional("tmap_pre",
                        "`;`-separated ABC GIA commands run on the logic handed to the mapper just before `&nf` (default: "
                        "structural choices, so `&nf` can pick among equivalent structures). Empty maps the network as is. "
                        "Heavier restructuring (`&synch2 -K 6 -C 500; &dch -C 500`) shrinks designs whose native search is "
-                       "exhausted, at some delay cost. Allowed: &dch &synch2 &syn2 &syn3 &syn4 &fraig &sweep &b &st",
+                       "exhausted, at some delay cost. Depth-first restructuring (`&sopb`, or LUT rounds `&if -m -K 6; &mfs; &save` "
+                       "closed by `&load; &st`) is what pass.abc's timing flow runs. Allowed: &dch &synch2 &syn2 &syn3 &syn4 &fraig "
+                       "&sweep &b &st &sopb &if &mfs &save &load",
                        "&dch -f -C 500");
   m.add_label_optional("area_relax",
                        "max percent of measured slack a timed tmap region trades back for area by re-running the same "

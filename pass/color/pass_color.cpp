@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <functional>
 #include <print>
 #include <string>
 #include <string_view>
@@ -19,6 +20,7 @@
 #include "color_acyclic.hpp"
 #include "color_cgen.hpp"
 #include "color_common.hpp"
+#include "fflop.hpp"
 #include "color_flat.hpp"
 #include "color_mincut.hpp"
 #include "color_path.hpp"
@@ -133,6 +135,12 @@ void Pass_color::setup() {
                        "smaller data color joins the data color it overlaps most, even past max_gate (a soft target). "
                        "Arithmetic cuts (stop_*) stay isolated. 0 keeps every color",
                        "12");
+  m.add_label_optional("reuse_min_ge",
+                       "synth: a module instantiated more than once is mapped once and reused only when it holds at least "
+                       "this many gate equivalents (its own logic plus the modules under it). A smaller one dissolves into "
+                       "the logic around each instance, where regions and fanout trees cross its ports. A fluid flop is always "
+                       "reused (lhd lec pairs it by instance). 0 reuses every repeated module",
+                       "64");
   m.add_label_optional("mode",
                        "cones|synth|pipe boundary mode. cones (default) seeds one BACKWARD cone per register "
                        "din/enable and merges the most-sharing cones under `max_gate`; pipe/synth propagate one id "
@@ -321,6 +329,7 @@ std::string params_json(std::string_view alg, const Color_opts& opts, const Eprp
     // The profile that supplied the stop_* defaults: provenance for a region
     // shape that differs between `lhd synth` mappers on the same source.
     s += std::format(",\"mapper\":\"{}\"", var.get("mapper", "abc"));
+    s += std::format(",\"reuse_min_ge\":{}", parse_count(var, "reuse_min_ge", "64"));
     if (salg != "pipe") {
       s += std::format(",\"stop_arith\":{},\"stop_cmp\":{},\"stop_shift\":{}", opts.stop_arith, opts.stop_cmp, opts.stop_shift);
     }
@@ -775,8 +784,34 @@ void Pass_color::color(Eprp_var& var) {
       }
       return it->second;
     };
+    // A repeated module is worth one shared implementation when it is big enough to pay for its boundary: every port
+    // of a reused definition is a cut no region, fanout tree or sizing step crosses. A one-gate wrapper instantiated
+    // per bit turns one enable net into as many boundaries.
+    const uint64_t reuse_min_ge = parse_count(var, "reuse_min_ge", "64");
+    absl::flat_hash_map<hhds::Gid, uint64_t> definition_ge;
+    const std::function<uint64_t(hhds::Gid)> ge_of = [&](hhds::Gid gid) -> uint64_t {
+      if (const auto it = definition_ge.find(gid); it != definition_ge.end()) {
+        return it->second;
+      }
+      definition_ge[gid] = 0;  // a recursive hierarchy is refused elsewhere; do not loop here
+      uint64_t ge = 0;
+      for (auto node : gid2graph.at(gid)->body().nodes()) {
+        if (livehd::graph_util::type_op_of(node) == Ntype_op::Sub && gid2graph.contains(node.get_subnode_gid())) {
+          ge += ge_of(node.get_subnode_gid());
+        } else if (is_partitionable(node)) {
+          ge += synthesis_ge_weight(node);
+        }
+        if (ge >= reuse_min_ge) {
+          break;  // enough to decide
+        }
+      }
+      return definition_ge[gid] = ge;
+    };
+    // A fluid flop keeps its definition whatever its size: lhd lec pairs it with fflop.v instance by instance, and a
+    // retry stage dissolved into its parent is no longer one (graph/fflop.hpp).
+    const auto fluid = [&](hhds::Gid gid) { return !livehd::fflop::def_family(gid2graph.at(gid)->get_name()).empty(); };
     for (const auto& [gid, count] : references) {
-      if (count > 1 && reusable(gid)) {
+      if (count > 1 && reusable(gid) && (reuse_min_ge == 0 || fluid(gid) || ge_of(gid) >= reuse_min_ge)) {
         reused_bodies.insert(gid);
       }
     }

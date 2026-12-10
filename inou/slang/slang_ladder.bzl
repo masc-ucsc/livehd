@@ -42,13 +42,7 @@ SLANG_LADDER = {
     "latch_sr": "lec",
     "fixme_nocheck_implicit_en": "lnast",  # byte-enable mem write (mem[a][chunk]<=…) now lowers (wensize); tolg comb-loops on the en?d:self self-read idiom
     "fixme_noloop": "lec",
-    # PROMOTED error -> verilog (2026-09-21): the paramod shapes DO lower now, so the
-    # `error` tier failed the acceptance gate ("expected a clean compile error, got exit 0").
-    # It is capped at `verilog`, not `lec`, because `lhd lec` reads the ORIGINAL .v with
-    # slang too, and slang rejects this file's `pm_test3` defparam block:
-    #   "module member '' (kind DefParam) is not supported by --reader slang".
-    # Promote to `lec` once slang lowers DefParam.
-    "fixme_paramods": "verilog",
+    "fixme_paramods": "lec",
     "fixme_sha256": "verilog",  # compiles to verilog (1-bit-cond + bool-net fixes); LEC gap on the wide reduction
     "flop": "lec",
     "gates": "lec",
@@ -76,6 +70,9 @@ SLANG_LADDER = {
     # writing only chunk 0.
     "long_shared_ports": "lec",
     "loop_in_lg2": "lec",
+    "replicated_clock": "lec",
+    "member_reset_domains": "lec",
+    "mem_row_stride": "lec",
     "mem_neg_offset": "lec",  # [-3:4] index range at a signed index: out-of-range writes are dropped, never aliased
     "mem_offset": "lec",  # [5:36] index range + 7-bit addresses: out-of-range writes are dropped, never aliased
     "mem_reset": "lec",

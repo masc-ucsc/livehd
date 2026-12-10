@@ -455,6 +455,50 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
   // port is a derived clock, not the primary one (region_writer clock tree).
   absl::flat_hash_map<std::pair<hhds::Gid, std::string>, std::vector<std::pair<hhds::Gid, std::string>>> feeds;
   std::vector<std::pair<hhds::Gid, std::string>> work;
+  std::vector<std::string> sources;  // the graph inputs behind one driver, when it is wiring alone
+  const auto wiring_inputs = [&](auto&& self, const hhds::Pin_class& pin, int depth) -> bool {
+    if (pin.is_invalid() || depth <= 0) {
+      return false;
+    }
+    if (pin.is_const()) {
+      return true;
+    }
+    if (gu::is_graph_input_pin(pin)) {
+      sources.emplace_back(pin.get_pin_name());
+      return true;
+    }
+    const auto node = pin.get_master_node();
+    const auto op = gu::type_op_of(node);
+    if (op == Ntype_op::Get_mask || op == Ntype_op::Sext || op == Ntype_op::SRA) {
+      // A select by a constant position is a wire; a variable position is logic.
+      const auto value_pin = gu::find_sink_pin(node, "a");
+      if (value_pin.is_invalid()) {
+        return false;
+      }
+      for (auto sink : node.inp_sorted_pins()) {
+        for (auto drv : sink.get_driver_pins()) {
+          if (sink != value_pin && !drv.is_const()) {
+            return false;
+          }
+        }
+      }
+      const auto values = value_pin.get_driver_pins();
+      return values.size() == 1 && self(self, values.front(), depth - 1);
+    }
+    if (op != Ntype_op::Concat) {
+      return false;
+    }
+    bool any_driver = false;
+    for (auto sink : node.inp_sorted_pins()) {
+      for (auto drv : sink.get_driver_pins()) {
+        if (!self(self, drv, depth - 1)) {
+          return false;
+        }
+        any_driver = true;
+      }
+    }
+    return any_driver;
+  };
   for (const auto& g : graphs) {
     if (!g) {
       continue;
@@ -473,8 +517,13 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
           if (drv.is_invalid() || drv.is_const()) {
             continue;
           }
-          if (livehd::graph_util::is_graph_input_pin(drv)) {
-            feeds[{g->get_gid(), std::string{drv.get_pin_name()}}].push_back(port);
+          // A slice or a concatenation of the parent's own inputs is wiring: the port is derived only when one of
+          // those inputs is.
+          sources.clear();
+          if (wiring_inputs(wiring_inputs, drv, 8)) {
+            for (auto& name : sources) {
+              feeds[{g->get_gid(), std::move(name)}].push_back(port);
+            }
           } else {
             work.push_back(port);
           }
@@ -1339,7 +1388,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   recipe += std::format("|clktree={}/{}", opts_.icg_fanout, design_state_bits_ >= opts_.input_clock_min ? 1 : 0);
   absl::flat_hash_set<hhds::Pin_class> primary;
   if (opts_.post_fanout >= 2) {
-    recipe += std::format("|ftree={}/{}", opts_.post_fanout, opts_.boundary_buffer);
+    recipe += std::format("|ftree={}{}/{}", opts_.post_cap_only ? "cap" : "load", opts_.post_fanout, opts_.boundary_buffer);
     primary = primary_fanout_pins(rb, derived_ports_, incr_ && rb.pre_body ? &recipe : nullptr);
   }
   if (opts_.derived_clock) {
@@ -1645,7 +1694,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
         exempt[i] = primary.contains(blast.bboxes[box].outs[output].src_pin);
       }
     }
-    realize_fanout_trees(*cells, backend_->cells(), opts_.post_fanout, exempt);
+    realize_fanout_trees(*cells, backend_->cells(), opts_.post_fanout, exempt, opts_.post_cap_only);
   }
   qor_.push_back(std::move(q));
 

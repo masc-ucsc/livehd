@@ -195,6 +195,9 @@ grep -q "collapsed 0 fluid flop instance" "$W/pfrlb.log" || fail "the latch muta
 #    it against fflop.v like the RTL stage, and the netlist proves against the
 #    fflop.v RTL pipe.
 LIB=inou/prp/tests/abc/test.lib
+# The stage is smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE) and still keeps its
+# definition: a fluid flop is always reused. Dissolved, the stages would have no instance boundary for lhd lec to
+# prove against fflop.v, and the flat pipes are not cycle-equivalent.
 "$LHD" synth "$RC" "$W/fluid_retry_stage.v" "$W/rpipe_rs.v" --top fflop_pipe --emit-dir lg:"$W/net" \
   --set synth.liberty="$LIB" --workdir "$W/ws" -q 2>"$W/syn.err" || fail "synth of the retry-stage pipe failed: $(cat "$W/syn.err")"
 "$LHD" pass liberty gensim "$LIB" --emit-dir lg:"$W/models" --workdir "$W/wm" -q 2>/dev/null || fail "liberty gensim failed"

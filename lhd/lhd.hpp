@@ -2869,7 +2869,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "5",
      Synth_set_option::Kind::file,
      "whole-color placement-aware resynthesis: critical margin and tightening threshold as percent of the clock period; "
-     "0 disables; ABC full placement with OpenTimer and --workdir; at most one automatic round, then rerun on the same workdir"},
+     "0 disables; the default runs when an SDC clock is available; an explicit positive value requires a resolvable SDC clock, "
+     "ABC full placement with timing and --workdir; at most one automatic round, then rerun on the same workdir"},
     {"place.resize",
      "true",
      Synth_set_option::Kind::boolean,
@@ -3045,6 +3046,21 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "16",
      Synth_set_option::Kind::integer,
      "maximum cell and register data loads per tree driver (0 disables)"},
+    {"design_size",
+     "auto",
+     Synth_set_option::Kind::file,
+     "auto|true|false: whole-design gate sizing after mapping, on the native timer with the SDC (needs synth.sdc): the drive "
+     "strength of the cells in the setup window, judged on the real endpoints across region boundaries. auto: after the "
+     "native mapper (pass.usyn.tmap=native with synth.timing.targets), and in any synthesis-only run that has an SDC (a "
+     "placed run sizes from positions). A synthesis-only run sizes every violating cell in the window unless "
+     "synth.timing.max_cell_percent is given"},
+    {"covers",
+     "auto",
+     Synth_set_option::Kind::file,
+     "auto|false: alternative covers of a synthesis-only run. When the sized design misses its constraints (and holds at "
+     "most 100000 timed cells), the mapper's alternative recipes are mapped and sized too and the design keeps the one "
+     "that ends with the best setup slack; each recipe costs one more mapping. A recipe whose option the run sets is not "
+     "tried. Needs the design sizing (synth.design_size)"},
     {"fanout_trees",
      "auto",
      Synth_set_option::Kind::file,

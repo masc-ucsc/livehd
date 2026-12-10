@@ -14,8 +14,9 @@ fail() {
   exit 1
 }
 
+# The fixture is smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
 "$LHD" synth --result-json "$W/r.json" --reader slang --top synth_signed_dead --workdir "$W/W" --emit-dir lg:"$W/net" \
-  --emit-dir verilog:"$W/netv" --set synth.mapper=abc --set synth.liberty="$LIB" -- "$SRC" > "$W/synth.log" 2>&1 \
+  --emit-dir verilog:"$W/netv" --set synth.mapper=abc --set synth.liberty="$LIB" --set pass.color.reuse_min_ge=0 -- "$SRC" > "$W/synth.log" 2>&1 \
   || fail "synth -> $(cat "$W/r.json" 2>/dev/null)"
 tap=$(ls "$W/netv" | grep '^signed_tap' | head -1)
 [ -n "$tap" ] || fail "no signed_tap definition in $(ls "$W/netv")"

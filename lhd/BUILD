@@ -271,6 +271,7 @@ cc_library(
         "//pass/satopt",
         "//pass/liberty:pass_liberty",  # gensim cell models, from LiveHD's own Liberty reader (no ABC)
         "//pass/tmap:pass_tmap",  # the `native` technology-mapping and cone providers (no ABC)
+        "//pass/tmap:design_fanout",  # fanout trees of the nets that cross regions
         "//pass/tmap:design_sizer",  # whole-design sizing on the shared timing selector
         "//pass/usyn:pass_usyn",
         "//pass/domplace:domino_bundle",

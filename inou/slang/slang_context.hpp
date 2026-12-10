@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <tuple>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
@@ -135,6 +136,7 @@ struct Slang_module_state {
 
   const slang::ast::InstanceBodySymbol*                       body_ = nullptr;
   std::optional<slang::ast::EvalContext>                      eval_ctx_;
+  absl::flat_hash_map<const slang::ast::SubroutineSymbol*, bool> initializer_functions_;
   absl::flat_hash_map<const slang::ast::Symbol*, std::string> sym_lname_;
   absl::flat_hash_set<std::string>                            used_names_;
   absl::flat_hash_set<const slang::ast::Symbol*>              input_syms_;
@@ -277,6 +279,9 @@ struct Slang_module_state {
     bool                  invalid  = false;
     slang::SourceLocation loc;
   };
+  // Generated sibling processes can bind disjoint slices to the same selected reset.
+  using Reset_selection = std::tuple<const slang::ast::ValueSymbol*, std::vector<const slang::ast::Symbol*>, std::optional<int64_t>>;
+  absl::flat_hash_map<Reset_selection, std::string> selected_reset_wires_;
   absl::flat_hash_map<const slang::ast::ValueSymbol*, Pending_async_reset> pending_async_resets_;
 
   absl::flat_hash_set<const slang::ast::Symbol*> reg_declared_;

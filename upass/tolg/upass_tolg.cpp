@@ -12608,6 +12608,16 @@ private:
         return {};
       }
       const auto op = gu::is_graph_input_pin(root.net) ? Ntype_op::Invalid : gu::type_op_of(root.net.get_master_node());
+      if (op == Ntype_op::Concat && !root.inverted) {
+        // Vector clock ports often receive {N{clk}}. Selecting any lane is
+        // the same scalar clock, including when control_root stripped a slice.
+        const auto lanes = gu::concat_lanes(root.net.get_master_node());
+        if (!lanes.empty() && std::ranges::all_of(lanes, [&](const auto& lane) {
+              return lane.width == 1 && lane.value == lanes.front().value && gu::bits_of(lane.value) == 1;
+            })) {
+          return derived(lanes.front().value, depth + 1);
+        }
+      }
       if ((op == Ntype_op::Or || op == Ntype_op::Xor) && !root.inverted) {
         const auto ins = gu::inp_sink_drivers(root.net.get_master_node());
         // A zero pad (`$signed(2'b0) | $signed(clk)`, cgen's width spelling) is

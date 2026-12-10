@@ -168,8 +168,12 @@ std::string memory_proxy_lef(const std::map<uint64_t, std::string>& memories, co
   std::ostringstream lef;
   lef << "VERSION 5.8 ;\nBUSBITCHARS \"[]\" ;\nDIVIDERCHAR \"/\" ;\n";
   lef.precision(12);
+  std::set<std::string_view> emitted;
   for (const auto& [id, name] : memories) {
     (void)id;
+    if (!emitted.insert(name).second) {
+      continue;
+    }
     const auto& macro = tech.macros.at(name);
     lef << "MACRO " << name << "\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE " << macro.width << " BY " << macro.height << " ;\n";
     for (const auto& [pin_label, pin] : macro.pins) {
@@ -193,7 +197,8 @@ void disambiguate_physical_instances(hhds::Graph& graph) {
   }
   std::vector<Node> conflicts;
   for (auto node : graph.body().nodes()) {
-    if (ports.contains(node.get_name()) && (node.get_subnode_io() || gu::type_op_of(node) == Ntype_op::Memory)) {
+    const auto op = gu::type_op_of(node);
+    if (ports.contains(node.get_name()) && (node.get_subnode_io() || op == Ntype_op::Memory || op == Ntype_op::Flop)) {
       conflicts.push_back(node);
     }
   }
@@ -1234,6 +1239,7 @@ dp::PinTiming shared_pin_timing(const std::vector<Endpoint>& pins, const dp::Des
 class Resolver {
   std::map<std::pair<uint64_t, int>, Endpoint> memo;
   std::set<std::pair<uint64_t, int>> busy;
+  absl::flat_hash_map<uint64_t, std::vector<gu::Concat_lane>> concat_lanes;
   // Distinct unknown constant bits tied low: a top output's driver is resolved twice (the net,
   // then the rewrite to its tie cell), so count the (driver, bit) once, not each lookup.
   std::set<std::pair<uint64_t, int>> tied_unknown;
@@ -1334,15 +1340,20 @@ public:
           out = b >= range->first && b < range->second ? input("value", b - range->first) : input("a", b);
         }
       } else if (op == Ntype_op::Concat) {
-        const auto lanes = gu::concat_lanes(n);
+        // A wide physical bus resolves every bit. Decode its operand table
+        // once, and look up the owning lane by its descending bit offset.
+        auto [cached, inserted] = concat_lanes.try_emplace(n.get_debug_nid());
+        auto& lanes = cached->second;
+        if (inserted) {
+          lanes = gu::concat_lanes(n);
+        }
         if (lanes.empty()) {
           throw std::runtime_error("malformed physical concat");
         }
         out.constant = 0;
-        for (const auto& lane : lanes) {
-          if (b >= lane.offset && b < lane.offset + lane.width) {
-            out = bit(lane.value, b - lane.offset, depth + 1);
-          }
+        const auto lane = std::lower_bound(lanes.begin(), lanes.end(), b, [](const auto& item, int bit) { return item.offset > bit; });
+        if (lane != lanes.end() && b - lane->offset < lane->width) {
+          out = bit(lane->value, b - lane->offset, depth + 1);
         }
       } else if (op == Ntype_op::Or || op == Ntype_op::And) {
         out.constant = op == Ntype_op::Or ? 0 : 1;
@@ -3004,7 +3015,7 @@ void refresh_floorplan_view(View& v, const View& baseline, Result& state, const 
   for (const auto& cell : v.cells) {
     const bool memory = memories.contains(cell.node.get_debug_nid());
     for (auto sink : cell.node.inp_sorted_pins()) {
-      if (memory && !memory_runtime_pin(sink.get_port_id())) {
+      if (memory && !state_proxy_input(cell.node, sink.get_port_id())) {
         continue;
       }
       const auto drivers = sink.get_driver_pins();
@@ -9964,7 +9975,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   for (const auto& cell : v.cells) {
     const bool memory = memories.contains(cell.node.get_debug_nid());
     for (auto sink : cell.node.inp_sorted_pins()) {
-      if (memory && !memory_runtime_pin(sink.get_port_id())) {
+      if (memory && !state_proxy_input(cell.node, sink.get_port_id())) {
         continue;
       }
       if (options.unresolved_def_nets && unresolved_pins.contains({cell.name.str(), pin_name(sink)})) {
@@ -10186,6 +10197,13 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   }
   // Rows this run may still regenerate: fresh ones, or a private cached frame
   // (a cache must never make a placement fail that a cold run would accept).
+  const auto install_tracks = [&](ph::Floorplan& frame) {
+    if (!options.tracks_file.empty()) {
+      apply_routing_tracks(tech, frame, file_text(options.tracks_file));
+    } else {
+      apply_default_routing_tracks(tech, frame, options.route_handoff);
+    }
+  };
   const bool generated_rows = options.floorplan.empty() && (!previous || cached_reference);
   if (options.floorplan.empty() && previous) {
     v.fp = *previous;
@@ -10237,7 +10255,34 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           rows = std::max(rows, int64_t(std::ceil((retained->yh - origin_y) / rh)));
         }
       }
-      v.fp.die = {0, 0, double(columns * sw + 2 * origin_x), double(rows * rh + 2 * origin_y)};
+      // Cell area alone can produce too little perimeter for a small block
+      // with wide ports. Check the same unreserved track slots as assign_io
+      // before committing to the generated rows.
+      const auto io = graph.get_io();
+      const auto count_pins = [](const auto& decls) {
+        size_t bits = 0;
+        for (const auto& decl : decls) {
+          bits += std::max(1, int(decl.bits));
+        }
+        return bits;
+      };
+      const auto required = count_pins(io->get_input_pin_decls()) + count_pins(io->get_output_pin_decls());
+      const auto [horizontal, vertical] = automatic_io_layers(tech, options);
+      ph::Floorplan probe;
+      probe.dbu = tech.dbu;
+      for (;;) {
+        probe.die = {0, 0, double(columns * sw + 2 * origin_x), double(rows * rh + 2 * origin_y)};
+        probe.tracks.clear();
+        install_tracks(probe);
+        const auto slots = io_perimeter_slots(tech, probe, horizontal, std::min(sw, rh), vertical).size();
+        if (slots >= required) {
+          v.fp.die = probe.die;
+          break;
+        }
+        const double growth = std::max(1.05, double(required) / std::max<size_t>(slots, 1));
+        columns = std::ceil(columns * growth);
+        rows = std::ceil(rows * growth);
+      }
     } else {
       // A benchmark-fixed frame (ORFS DIE_AREA/CORE_AREA, microns). The core snaps inward to the
       // site/row grid like OpenROAD's initialize_floorplan; utilization and aspect do not apply.
@@ -10589,11 +10634,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     }
     automatic_options->restart_seed = std::move(seed);
   }
-  if (!options.tracks_file.empty()) {
-    apply_routing_tracks(tech, v.fp, file_text(options.tracks_file));
-  } else {
-    apply_default_routing_tracks(tech, v.fp, options.route_handoff);
-  }
+  install_tracks(v.fp);
   align_memory_proxy_pins(tech, v.fp);
   // Pin alignment determines the generated LEF contents. Use those exact
   // bytes for the later routed handoff.
@@ -10840,7 +10881,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   for (const auto& c : v.cells) {
     for (auto sink : c.node.inp_pins_snapshot()) {
       const bool memory = memories.contains(c.node.get_debug_nid());
-      if (memory && !memory_runtime_pin(sink.get_port_id())) {
+      if (memory && !state_proxy_input(c.node, sink.get_port_id())) {
         continue;
       }
       const auto drivers = sink.get_driver_pins();

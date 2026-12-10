@@ -21,7 +21,11 @@ enum class Proxy_edge { Left, Bottom, Right, Top };
 bool vertical_access(Proxy_edge edge) { return edge == Proxy_edge::Bottom || edge == Proxy_edge::Top; }
 }  // namespace
 
-bool memory_runtime_pin(hhds::Port_id pid) {
+bool state_proxy_input(const hhds::Node_class& node, hhds::Port_id pid) {
+  const auto op = graph_util::type_op_of(node);
+  if (op == Ntype_op::Flop) {
+    return pid == Ntype::get_sink_pid(op, "din") || pid == Ntype::get_sink_pid(op, "clock_pin") || pid == Ntype::get_sink_pid(op, "enable");
+  }
   const auto off = pid % Ntype::Memory_port_stride;
   return off == 0 || off == 2 || off == 3 || off == 4 || off == 12 || off == 13 || off == 14;
 }
@@ -46,39 +50,51 @@ Memory_proxy_shape memory_proxy_shape(const hhds::Node_class& node, double flop_
   if (!bits || !depth || ports.empty()) {
     throw std::runtime_error("memory proxy needs width, depth and address ports");
   }
-  return {bits, depth, double(bits) * double(depth) * flop_area * std::pow(1.1, ports.size())};
+  // Port logic grows with port count. Compounding the area for every
+  // elaborated access overflows even for a small array with many readers.
+  const auto regular_ports = std::min<size_t>(3, ports.size());
+  const double port_factor = std::pow(1.1, regular_ports) * (1.0 + 0.1 * (ports.size() - regular_ports));
+  return {bits, depth, double(bits) * double(depth) * flop_area * port_factor};
 }
 std::map<uint64_t, std::string> memory_proxies(hhds::Graph& graph, physical::Technology& tech, const std::string& liberty) {
   namespace gu = graph_util;
   std::map<uint64_t, std::string> result;
   double flop_area = std::numeric_limits<double>::infinity();
   for (auto node : graph.body().nodes()) {
-    if (gu::type_op_of(node) != Ntype_op::Memory) {
-      continue;
+    const auto op = gu::type_op_of(node);
+    const bool memory = op == Ntype_op::Memory;
+    // For a power-on value the PDK cannot implement, keep the flop itself
+    // in the logic graph. Geometry estimates its physical footprint like
+    // a native memory; the estimate supplies no initialization or timing arcs.
+    if (!memory) {
+      if (op != Ntype_op::Flop || !gu::get_driver_of_sink_name(node, "reset_pin").is_invalid()) {
+        continue;
+      }
+      const auto init = gu::get_driver_of_sink_name(node, "initial");
+      if (init.is_invalid() || !init.is_const()) {
+        continue;
+      }
     }
     if (!std::isfinite(flop_area)) {
       flop_area = liberty::smallest_flop_area(liberty).value_or(std::numeric_limits<double>::infinity());
       if (!std::isfinite(flop_area)) {
-        throw std::runtime_error("memory proxy needs a positive-area flop in synth.liberty");
+        throw std::runtime_error("state proxy needs a positive-area flop in synth.liberty");
       }
     }
-    const auto [bits, depth, area] = memory_proxy_shape(node, flop_area);
-    const double raw_side = std::sqrt(area) * tech.dbu;
-    if (!std::isfinite(raw_side) || raw_side > std::numeric_limits<int>::max() / 8.0) {
-      throw std::runtime_error("memory proxy dimensions exceed physical coordinate range");
-    }
-    const auto side = static_cast<int64_t>(std::ceil(raw_side));
+    const auto flop_bits = memory ? 0 : static_cast<uint64_t>(std::max(1, gu::bits_of(node.create_driver_pin(0))));
+    const auto [bits, depth, area] = memory ? memory_proxy_shape(node, flop_area) : Memory_proxy_shape{flop_bits, 1, flop_bits * flop_area};
     physical::Macro macro;
-    macro.width = macro.height = double(side) / tech.dbu;
     macro.klass = "BLOCK";
     macro.virtual_proxy = true;
     std::vector<std::string> address, data, control;
     for (auto sink : node.inp_sorted_pins()) {
-      if (!memory_runtime_pin(sink.get_port_id())) {
+      if (!state_proxy_input(node, sink.get_port_id())) {
         continue;
       }
       const auto width = std::max(1, gu::bits_of(sink.get_driver_pin()));
-      auto& edge = sink.get_port_id() % Ntype::Memory_port_stride == 0 ? address : sink.get_port_id() % Ntype::Memory_port_stride == 3 ? data : control;
+      const auto off = sink.get_port_id() % Ntype::Memory_port_stride;
+      const bool data_pin = memory ? off == 3 : sink.get_port_id() == Ntype::get_sink_pid(op, "din");
+      auto& edge = memory && off == 0 ? address : data_pin ? data : control;
       for (int bit = 0; bit < width; ++bit) {
         auto name = memory_pin(sink.get_port_id(), bit, false);
         macro.pins[name].direction = "INPUT";
@@ -112,9 +128,31 @@ std::map<uint64_t, std::string> memory_proxies(hhds::Graph& graph, physical::Tec
     };
     const auto horizontal_layers = layers(false);
     const auto vertical_layers = layers(true);
+    constexpr double track_share = 0.8;
+    const auto edge_length = [&](const auto& stack, bool vertical_edge, size_t count) {
+      double tracks_per_um = 0;
+      for (const auto& name : stack) {
+        const auto& layer = tech.layers.at(name);
+        const auto pitch = vertical_edge ? layer.pitch_x : layer.pitch_y;
+        if (pitch <= 0) {
+          return 0.0;  // This layer has no track constraint.
+        }
+        tracks_per_um += 1 / pitch;
+      }
+      // Each layer rounds its track capacity down independently.
+      return (count + stack.size()) / (track_share * tracks_per_um);
+    };
+    const double side_um = std::max({std::sqrt(area), edge_length(horizontal_layers, false, address.size()),
+                                     edge_length(horizontal_layers, false, control.size()),
+                                     edge_length(vertical_layers, true, (data.size() + 1) / 2)});
+    const double raw_side = std::ceil(side_um * tech.dbu);
+    if (!std::isfinite(raw_side) || raw_side > std::numeric_limits<int>::max() / 8.0) {
+      throw std::runtime_error("memory proxy dimensions exceed physical coordinate range");
+    }
+    macro.width = macro.height = raw_side / tech.dbu;
     const auto capacity = [&](const physical::Layer& layer, bool vertical_edge, size_t count) {
       const double pitch = vertical_edge ? layer.pitch_x : layer.pitch_y;
-      return pitch > 0 ? std::max<size_t>(1, static_cast<size_t>(0.8 * macro.width / pitch)) : count;
+      return pitch > 0 ? std::max<size_t>(1, static_cast<size_t>(track_share * macro.width / pitch)) : count;
     };
     const auto pins = [&](std::span<const std::string> names, Proxy_edge edge) {
       const auto& stack = vertical_access(edge) ? vertical_layers : horizontal_layers;
@@ -160,7 +198,7 @@ std::map<uint64_t, std::string> memory_proxies(hhds::Graph& graph, physical::Tec
     for (const auto& [pin_label, pin_spec] : macro.pins) {
       signature += std::format("|{}:{}", pin_label, pin_spec.direction);
     }
-    const auto master = std::format("__livehd_memory_{}_{}_{}", bits, depth, hash_util::fnv1a64(signature));
+    const auto master = std::format("__livehd_{}_{}_{}_{}", memory ? "memory" : "initialized_flop", bits, depth, hash_util::fnv1a64(signature));
     tech.macros.emplace(master, std::move(macro));
     result.emplace(node.get_debug_nid(), master);
   }

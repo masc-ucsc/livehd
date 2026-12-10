@@ -6037,6 +6037,71 @@ TEST(Placement, WideMemorySharesDataPinsAcrossOppositeEdges) {
   EXPECT_EQ(top.size(), 384U);
 }
 
+TEST(Placement, ManyPortMemoryUsesFiniteGeometryAndFitsItsEdgePins) {
+  hhds::GraphLibrary source;
+  auto graph = source.create_io("multiport")->create_graph();
+  auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
+  auto zero = gu::create_const(*graph, *Dlop::create_integer(0));
+  const auto constant
+      = [&](hhds::Port_id port, int value) { mem.create_sink_pin(port).connect_driver(gu::create_const(*graph, *Dlop::create_integer(value))); };
+  constant(1, 8);
+  constant(9, 32);
+  for (unsigned port = 0; port < 1024; ++port) {
+    mem.create_sink_pin(port * Ntype::Memory_port_stride).connect_driver(zero);
+    auto dout = mem.create_driver_pin(port);
+    gu::set_bits(dout, 8);
+  }
+  auto tech = physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
+  const auto masters = memory_proxies(*graph, tech, "inou/lefdef/tests/data/sky130hd.lib");
+  ASSERT_EQ(masters.size(), 1U);
+  const auto& macro = tech.macros.at(masters.begin()->second);
+  EXPECT_EQ(macro.pins.size(), 1024U * 9);
+  EXPECT_LT(macro.width * tech.dbu, std::numeric_limits<int>::max() / 8.0);
+  physical::Floorplan fp;
+  fp.dbu = tech.dbu;
+  EXPECT_NO_THROW(align_memory_proxy_pins(tech, fp));
+}
+
+TEST(Placement, GeneratedFrameFitsWidePortsAndKeepsInitializedFlop) {
+  hhds::GraphLibrary source;
+  auto io = source.create_io("native_state");
+  io->add_input("clk", 0);
+  io->set_bits("clk", 1);
+  io->add_input("d", 1);
+  io->set_bits("d", 1);
+  io->add_input("debug", 2);
+  io->set_bits("debug", 128);
+  io->add_output("q", 0);
+  io->set_bits("q", 1);
+  auto graph = io->create_graph();
+  for (const auto& d : io->get_input_pin_decls()) {
+    gu::set_bits(graph->get_input_pin(d.name), d.bits);
+  }
+  auto ff = gu::create_typed_node(*graph, Ntype_op::Flop);
+  ff.set_name("reg_state");
+  graph->get_input_pin("clk").connect_sink(gu::setup_sink_by_name(ff, "clock_pin"));
+  graph->get_input_pin("d").connect_sink(gu::setup_sink_by_name(ff, "din"));
+  gu::create_const(*graph, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_by_name(ff, "initial"));
+  auto q = ff.create_driver_pin(0);
+  gu::set_bits(q, 1);
+  graph->get_output_pin("q").connect_driver(q);
+
+  auto options = plain_options();
+  options.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  options.liberty = "inou/lefdef/tests/data/sky130hd.lib";
+  options.output_dir = std::string(std::getenv("TEST_TMPDIR")) + "/initialized_io";
+  options.iterations = 12;
+  options.bins = 8;
+  hhds::GraphLibrary flat;
+  const auto placed = place(*graph, flat, options);
+  EXPECT_EQ(placed.floorplan.terminals.size(), 131U);
+  ASSERT_EQ(placed.floorplan.components.size(), 1U);
+  EXPECT_TRUE(placed.floorplan.components.front().macro.starts_with("__livehd_initialized_flop_"));
+  const auto state = placed.graph->get_output_pin("q").get_driver_pin().get_master_node();
+  ASSERT_EQ(gu::type_op_of(state), Ntype_op::Flop);
+  EXPECT_TRUE(gu::const_of(gu::get_driver_of_sink_name(state, "initial")).bit_test(0));
+}
+
 TEST(Placement, ThreePortMemorySquareGeometryAndClockBoundaryTiming) {
   hhds::GraphLibrary source;
   auto io = source.create_io("memory_top");

@@ -22,8 +22,9 @@ fail() {
 
 # The whole-design state proof (pass/synth flat_state) would drop `b`'s data registers first, through a `__f`
 # copy; switch it off so this test keeps exercising split_by_demand itself.
+# The fixture is smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
 LHD_NO_FLAT_STATE=1 "$LHD" synth --result-json "$W/r.json" --reader slang --top synth_demand_split --workdir "$W/W" --emit-dir lg:"$W/net" \
-  --emit-dir verilog:"$W/netv" --set synth.mapper=abc --set synth.liberty="$LIB" -- "$SRC" > "$W/synth.log" 2>&1 \
+  --emit-dir verilog:"$W/netv" --set synth.mapper=abc --set synth.liberty="$LIB" --set pass.color.reuse_min_ge=0 -- "$SRC" > "$W/synth.log" 2>&1 \
   || fail "synth -> $(cat "$W/r.json" 2>/dev/null)"
 cat "$W/netv/"*.v > "$W/net.v"
 ls "$W/netv" | grep -q '^demand_stage__d[0-9a-f]*\.v$' || fail "no demand-specialized copy of demand_stage: $(ls "$W/netv")"

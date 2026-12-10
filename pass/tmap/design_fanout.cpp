@@ -1,0 +1,291 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "design_fanout.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <limits>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+#include "cell.hpp"
+#include "cell_netlist.hpp"
+#include "hhds/attrs/name.hpp"
+#include "node_util.hpp"
+#include "pass/timing/bind_graph.hpp"
+
+namespace livehd::tmap {
+namespace {
+namespace fast = timing::fast;
+namespace gu   = livehd::graph_util;
+
+constexpr uint32_t kNone = fast::no_index;
+// The delay model of the trees inside a region (pass/synth/fanout_trees.cpp): a cell's delay is a line over its load,
+// a load counts kSlew times for the slower edge it leaves its readers, and a buffer must gain kMinGain of its own
+// unloaded delay.
+constexpr float kSlew    = 1.5F;
+constexpr float kMinGain = 0.5F;
+
+using Key = std::pair<hhds::Gid, uint64_t>;  // a definition pin
+
+Key key_of(const hhds::Pin_class& pin) {
+  const auto index = pin.get_definition_index();
+  return {index.gid, static_cast<uint64_t>(index.value)};
+}
+
+// The loads behind one entry of a region, in the order the binding lists them.
+struct Entry {
+  hhds::Pin_class              root;
+  std::vector<hhds::Pin_class> sinks;
+};
+
+// The tree buffer: the smallest one that drives a full stage of loads at near the best delay (the rule of
+// synth::Cell_library::select_fanout_buffer), else the smallest buffer of an untimed library.
+std::optional<uint32_t> tree_buffer(const Match_library& cells, uint32_t max_fanout) {
+  const auto&                             types   = cells.cells();
+  const float                             load    = cells.reference_load_ff() * 0.25F * static_cast<float>(max_fanout);
+  float                                   fastest = std::numeric_limits<float>::infinity();
+  std::vector<std::pair<uint32_t, float>> timed;
+  std::optional<uint32_t>                 smallest, choice;
+  for (uint32_t id = 0; id < cells.size(); ++id) {
+    if (!types.is_identity(id)) {
+      continue;
+    }
+    if (!smallest || types.type(id).area < types.type(*smallest).area) {
+      smallest = id;
+    }
+    const auto& gate = cells.gate(id);
+    if (!cells.timed() || gate.arcs[0].delay.empty()) {
+      continue;
+    }
+    if (const float delay = gate.loaded_delay(0, cells.reference_slew_ps(), load); std::isfinite(delay) && delay >= 0) {
+      timed.emplace_back(id, delay);
+      fastest = std::min(fastest, delay);
+    }
+  }
+  for (const auto& [id, delay] : timed) {
+    if (delay <= 1.2F * fastest && (!choice || types.type(id).area < types.type(*choice).area)) {
+      choice = id;
+    }
+  }
+  return choice ? choice : smallest;
+}
+}  // namespace
+
+Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string_view top, const fast::Report_inputs& inputs, const Match_library& cells,
+                                        uint32_t max_fanout) {
+  Design_fanout_stats stats;
+  if (max_fanout < 2) {
+    return stats;
+  }
+  const auto buffer = tree_buffer(cells, max_fanout);
+  if (!buffer) {
+    return stats;
+  }
+  const auto io = library.find_io(top);
+  if (!io || !io->get_graph()) {
+    throw std::runtime_error(std::format("design fanout: no module {}", top));
+  }
+  // Entries by definition pin: the occurrences of a region share them, and the order is the same in every run.
+  std::map<Key, Entry> entries;
+  {
+    fast::Synth_timing session(*io->get_graph(), inputs);
+    const auto&        bound   = session.bound();
+    const auto&        netlist = *bound.netlist;
+    std::set<Key>      listed;  // sinks already in an entry (a second occurrence of their region)
+    // The mapper's cell behind every type of the binding, and its delay as a line over its load.
+    const auto&           types = netlist.types();
+    std::vector<uint32_t> gate_of(types.types(), kNone);
+    for (uint32_t gate = 0; gate < cells.size(); ++gate) {
+      if (const auto type = types.find(cells.gate(gate).name); type != kNone) {
+        gate_of[type] = gate;
+      }
+    }
+    const float typical_ff = cells.reference_load_ff() * 0.25F;
+    struct Line {
+      float unloaded = 0, slope = 0;
+    };
+    const auto line_of = [&](uint32_t gate) -> std::optional<Line> {
+      const auto& g = cells.gate(gate);
+      if (!cells.timed() || g.pins == 0 || g.arcs[0].delay.empty()) {
+        return std::nullopt;
+      }
+      const float load     = typical_ff * static_cast<float>(max_fanout);
+      const float unloaded = g.loaded_delay(0, cells.reference_slew_ps(), 0), loaded = g.loaded_delay(0, cells.reference_slew_ps(), load);
+      if (!std::isfinite(unloaded) || !std::isfinite(loaded) || !(loaded > unloaded)) {
+        return std::nullopt;
+      }
+      return Line{unloaded, (loaded - unloaded) / load};
+    };
+    const auto  buffer_line = line_of(*buffer);
+    const float buffer_ff   = cells.gate(*buffer).cap[0];
+    const auto  pin_ff      = [&](uint32_t sink) {
+      const auto gate = gate_of[netlist.type_of(netlist.cell_of(sink))];
+      if (gate == kNone) {
+        return typical_ff;  // a register, a macro
+      }
+      const auto& pins = cells.cells().type(gate).inputs;
+      const auto  at   = std::find(pins.begin(), pins.end(), netlist.pin_type(sink).name);
+      return at == pins.end() ? typical_ff : cells.gate(gate).cap[static_cast<size_t>(at - pins.begin())];
+    };
+    // Of one net: the entry of each load outside the driver's region, per occurrence of that region.
+    struct Behind {
+      Key             key;
+      uint32_t        context;
+      hhds::Pin_class from, pin;
+      float           ff;
+    };
+    std::vector<Behind>                               found;
+    std::vector<std::pair<Key, uint32_t>>             behind;
+    std::map<std::pair<Key, uint32_t>, std::pair<size_t, float>> shares;  // of one net: loads and capacitance per entry
+    for (uint32_t net = 0; net < netlist.nets(); ++net) {
+      const auto driver = netlist.driver_of(net);
+      const auto sinks  = netlist.sinks_of(net);
+      const bool wide   = sinks.size() > max_fanout;
+      if (driver == kNone || sinks.size() < 2 || (!wide && !buffer_line)) {
+        continue;
+      }
+      const auto& driver_node = bound.cell_node[netlist.cell_of(driver)];
+      if (driver_node.is_invalid()) {
+        continue;  // a primary input
+      }
+      bool clock = false;
+      for (const auto sink : sinks) {
+        clock |= netlist.pin_type(sink).clock;
+      }
+      if (clock) {
+        continue;
+      }
+      const auto driver_key = key_of(driver_node.get_driver_pin(netlist.pin_type(driver).name));
+      size_t     direct     = 0;  // loads the driver keeps: next to it, or a port of the design
+      float      total_ff   = 0;
+      behind.clear();
+      found.clear();
+      for (const auto sink : sinks) {
+        const auto  cell = netlist.cell_of(sink);
+        const auto& node = bound.cell_node[cell];
+        if (node.is_invalid()) {
+          ++direct;
+          continue;
+        }
+        const float ff = pin_ff(sink);
+        total_ff += ff;
+        const auto pin  = node.get_sink_pin(netlist.pin_type(sink).name);
+        const auto from = pin.get_driver_pin();
+        if (from.is_invalid() || key_of(from) == driver_key) {
+          ++direct;
+          continue;
+        }
+        const auto key = key_of(from);
+        behind.emplace_back(key, bound.cell_context[cell]);
+        found.push_back({key, bound.cell_context[cell], from, pin, ff});
+      }
+      if (behind.empty()) {
+        continue;
+      }
+      if (!wide) {
+        // Under the cap: a buffer at each entry of two loads or more, when the driver is too weak for what it carries.
+        // The region that holds the loads could not tell: it does not see the driver.
+        const auto gate = gate_of[netlist.type_of(netlist.cell_of(driver))];
+        const auto line = gate == kNone ? std::nullopt : line_of(gate);
+        if (!line) {
+          continue;
+        }
+        shares.clear();
+        for (const auto& load : found) {
+          auto& share = shares[{load.key, load.context}];
+          ++share.first;
+          share.second += load.ff;
+        }
+        float kept_ff = total_ff, worst = 0;
+        for (const auto& [entry, share] : shares) {
+          if (share.first >= 2) {
+            kept_ff += buffer_ff - share.second;
+            worst    = std::max(worst, buffer_line->unloaded + kSlew * buffer_line->slope * share.second);
+          }
+        }
+        if (!(kSlew * line->slope * (total_ff - kept_ff) - worst >= kMinGain * buffer_line->unloaded)) {
+          continue;
+        }
+        ++stats.weak;
+      }
+      for (const auto& load : found) {
+        if (listed.insert(key_of(load.pin)).second) {
+          auto& entry = entries[load.key];
+          entry.root  = load.from;
+          entry.sinks.push_back(load.pin);
+        }
+      }
+      if (!wide) {
+        continue;
+      }
+      ++stats.nets;
+      // What the driver sees afterwards: its own loads and one pin per entry (an entry of one load keeps that load).
+      std::sort(behind.begin(), behind.end());
+      behind.erase(std::unique(behind.begin(), behind.end()), behind.end());
+      if (direct + behind.size() > max_fanout) {
+        ++stats.over;
+      }
+    }
+  }  // the session is gone before the graphs change
+
+  const auto& decl       = synth::declare_cell(library, cells.cells().type(*buffer));
+  const auto  add_buffer = [&](const hhds::Pin_class& source) {
+    auto node = gu::create_typed_node(*source.get_graph(), Ntype_op::Sub);
+    node.set_subnode(decl.io);
+    node.attr(hhds::attrs::name).set(std::format("xf{}_{}", stats.buffers, decl.name));
+    source.connect_sink(node.create_sink_pin(decl.input_names.front()));
+    auto output = node.create_driver_pin(decl.output_name);
+    gu::set_bits(output, 1);
+    gu::set_unsign(output);
+    ++stats.buffers;
+    return output;
+  };
+  struct Job {
+    hhds::Pin_class source;
+    size_t          first, last;
+  };
+  std::vector<Job> jobs;
+  for (auto& [key, entry] : entries) {
+    if (entry.sinks.size() < 2) {
+      continue;  // a buffer in front of one load isolates nothing
+    }
+    ++stats.entries;
+    for (const auto& sink : entry.sinks) {
+      sink.del_sink(entry.root);
+    }
+    // One buffer at the entry, and under it a balanced tree: each level deals its loads out evenly over the fewest
+    // branches that fit the cap.
+    jobs.push_back({add_buffer(entry.root), 0, entry.sinks.size()});
+    while (!jobs.empty()) {
+      const auto job = jobs.back();
+      jobs.pop_back();
+      const size_t count = job.last - job.first;
+      if (count <= max_fanout) {
+        for (size_t i = job.first; i < job.last; ++i) {
+          job.source.connect_sink(entry.sinks[i]);
+        }
+        continue;
+      }
+      const size_t branches = std::min<size_t>(max_fanout, 1 + (count - 1) / max_fanout);
+      size_t       at       = job.first;
+      for (size_t b = 0; b < branches; ++b) {
+        const size_t share = 1 + (job.last - at - 1) / (branches - b);
+        if (share == 1) {
+          job.source.connect_sink(entry.sinks[at]);
+        } else {
+          jobs.push_back({add_buffer(job.source), at, at + share});
+        }
+        at += share;
+      }
+    }
+  }
+  return stats;
+}
+
+}  // namespace livehd::tmap

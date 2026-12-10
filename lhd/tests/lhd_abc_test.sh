@@ -378,7 +378,7 @@ EOF
 run compile "$PB/abc_port_bypass.v" --top abc_port_bypass --emit-dir lg:"$PB/lg" --workdir "$PB/w1"
 for pb in false true; do
   "$LHD" pass abc --top abc_port_bypass lg:"$PB/lg" --emit-dir verilog:"$PB/netv_$pb" --set synth.liberty="$TIMING_LIB" \
-      --set synth.delay=100 --set synth.max_fanout=4 --set synth.port_bypass=$pb \
+      --set synth.delay=100 --set synth.max_fanout=4 --set synth.fanout_trees=mapper --set synth.port_bypass=$pb \
       -q --result-json "$PB/r_$pb.json" --workdir "$PB/w_$pb" \
     || fail "pass abc port_bypass=$pb -> $(cat "$PB/r_$pb.json" 2>/dev/null)"
 done

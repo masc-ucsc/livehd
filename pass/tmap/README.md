@@ -375,9 +375,13 @@ sizing below.
   2.5% of TNS, never worse. 30% of the cones need area the placement has
   already spent. There are no decomposition tables and no ranked candidates
   yet (`todo/livehd/2t-tmap.html#step7-status`).
-- A fanout tree across regions. `max_fanout` is applied inside each region;
-  a net read by several regions is not treed at design scope (T25). It is
-  not what limits the four designs above.
+- A fanout tree across more regions than the cap. `design_fanout.{hpp,cpp}`
+  (`bound_design_fanout`, a step of a synthesis-only `lhd synth`) gives each
+  region entry of a crossing net one buffer and a balanced tree under it: for
+  a net over `max_fanout`, and for a net under it whose real driver is too
+  weak for what it carries (the region of the loads cannot see that driver).
+  A net that enters more regions than the cap with one load in each is only
+  counted (`over`).
 - Design sizing through `Region_backend::refine`. It is a step of
   `lhd synth` instead, where the SDC and the wire estimate are; `refine`
   still returns 0. Registers and macros are not sized.

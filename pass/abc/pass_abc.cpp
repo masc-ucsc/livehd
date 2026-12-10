@@ -180,6 +180,10 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "synthesis, after the region is mapped: a balanced tree of the smallest buffer, max_fanout loads per "
                        "buffer, the structure placement assumes for a virtual buffer node, and ABC only sizes",
                        "mapper");
+  m.add_label_optional("fanout_cap_only",
+                       "INTERNAL with fanout_trees=post: a placement realizes the trees from positions, so synthesis only "
+                       "bounds the nets past max_fanout (no delay-driven buffer or copy under the cap)",
+                       "false");
   // A delay target is a BUDGET. ABC's own `&nf -D` is a no-op for the mapper
   // (giaNf.c reads MapDelayTarget, which `-D` never writes), so without this the
   // built-in flow always maps for MINIMUM delay -- which is right for a tight
@@ -1082,6 +1086,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   opts.io_load = io_load;
   opts.max_fanout = static_cast<uint32_t>(max_fanout);
   opts.post_fanout = fanout_trees == "post" ? opts.max_fanout : 0;
+  opts.post_cap_only = var.get("fanout_cap_only", "false") == "true";
   opts.icg_fanout = static_cast<uint32_t>(icg_fanout);
   opts.input_clock_min = static_cast<uint32_t>(input_clock_min);
   opts.area_relax_pct = static_cast<uint32_t>(area_relax_pct);

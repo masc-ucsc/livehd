@@ -727,6 +727,65 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   for (const auto& port : rb.outputs) {
     region_output_pins.insert(port.src_driver);
   }
+  // Preserve clock/reset identity and excluded nets independently of the chosen
+  // state cells and of reset mux folding. These output indices survive backend
+  // rewrites; later mapping can consume metadata from an earlier logical pass.
+  struct Preserved_signal {
+    hhds::Pin_class pin;
+    uint8_t roles = 0;
+    bool preroute_excluded = false;
+    bool preroute_root = false;
+    bool preroute_cut = false;
+  };
+  std::map<std::pair<uint64_t, uint32_t>, Preserved_signal> role_roots;
+  const auto remember_role = [&](hhds::Pin_class pin, uint8_t roles, bool excluded = false, bool root = false, bool cut = false) {
+    if (pin.is_invalid() || pin.is_const()) {
+      return;
+    }
+    excluded |= gu::preroute_net_excluded(pin) || pin.get_master_node().attr(attrs::preroute_exclude).has()
+                || rb.src->get_input_node().attr(attrs::preroute_exclude).has();
+    if (!roles && !excluded) {
+      return;
+    }
+    region_output_pins.insert(pin);  // Metadata exports observe the entire pin, even behind local slices.
+    auto& entry = role_roots[{pin.get_master_node().get_debug_nid(), pin.get_port_id()}];
+    entry.pin = pin;
+    entry.roles |= roles;
+    entry.preroute_excluded |= excluded;
+    entry.preroute_root |= root;
+    entry.preroute_cut |= cut;
+  };
+  for (const auto& input : rb.inputs) {
+    remember_role(input.src_driver, gu::signal_roles_of(input.src_driver));
+  }
+  absl::flat_hash_set<hhds::Node_class> protected_nodes;
+  const bool protected_scope = rb.src->get_input_node().attr(attrs::preroute_exclude).has();
+  for (auto node : rb.nodes) {
+    if (protected_scope || node.attr(attrs::preroute_exclude).has()) {
+      protected_nodes.insert(node);
+    }
+  }
+  for (auto node : rb.nodes) {
+    const bool excluded = protected_nodes.contains(node);
+    for (auto pin : node.out_sorted_pins()) {
+      remember_role(pin, gu::signal_roles_of(pin), excluded, excluded);
+    }
+    if (excluded) {
+      for (auto sink : node.inp_sorted_pins()) {
+        for (auto driver : sink.get_driver_pins()) {
+          remember_role(driver, 0, true, false, driver.is_const() || !protected_nodes.contains(driver.get_master_node()));
+        }
+      }
+    }
+    const auto op = gu::type_op_of(node);
+    if (op == Ntype_op::Flop) {
+      remember_role(gu::get_driver_of_sink_name(node, "clock_pin"), attrs::signal_clock);
+    }
+    if (op == Ntype_op::Flop || op == Ntype_op::Latch) {
+      remember_role(gu::get_driver_of_sink_name(node, "reset_pin"), attrs::signal_reset);
+    }
+  }
+
   // Native boundary outputs follow the same demand-driven rule as region
   // inputs.  Wide packed-wiring boundaries can expose tens of thousands of
   // bits while the mapped cone reads only a handful; eagerly creating every PI
@@ -812,7 +871,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     // downstream cone. Suppress follow-on diagnostics once the first missing
     // producer has identified the region-level failure.
     if (!unsupported) {
-      refuse(drv.get_master_node(), "unmaterialized-driver", "internal", std::format("bit {} of this driver could not be materialized", eff),
+      refuse(drv.get_master_node(), "unmaterialized-driver", "internal", std::format("bit {} of this {}-bit driver could not be materialized ({} bits available)", eff, w, slots.size()),
              "the colored region contains a combinational cycle or an invalid boundary; refusing to emit a wrong netlist");
     }
     const auto net = ops.konst(false);
@@ -2140,14 +2199,19 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     // the slice's original owner. The declared region output needs every bit;
     // local consumers alone cannot prove that the exported prefix is enough.
     if ((op == Ntype_op::SHL || op == Ntype_op::Not) && !region_output_pins.contains(out_pin)) {
-      const auto demand = gu::masked_output_width(n, [&](const auto& consumer) { return region.contains(consumer); });
+      const auto demand = gu::masked_output_width(n, [&](const auto& consumer) {
+        // Native cells consume their input through a reconstructed full-width port.
+        // An exported inverter also needs all its input bits.
+        return region.contains(consumer) && !native_wiring.contains(consumer)
+               && (gu::type_op_of(consumer) != Ntype_op::Not || !region_output_pins.contains(consumer.create_driver_pin(0)));
+      });
       if (demand > 0) {
         out_bits = std::min(out_bits, static_cast<int>(demand));
       }
     }
     auto& slots = bitnet[out_pin];
 
-    blast_comb(n, out_bits, slots, ops, abc_bit, options, rb, region, refuse, refuse_shift_amount);
+    blast_comb(n, out_bits, slots, ops, abc_bit, options, rb, region, refuse, refuse_shift_amount, region_output_pins.contains(out_pin));
     if (op == Ntype_op::Sum) {
       absl::flat_hash_set<hhds::Pin_class> outputs;
       for (const auto& op_pin : n.out_sorted_pins()) {  // the node's driver pins, once each
@@ -2497,63 +2561,6 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     }
   }
 
-  // Preserve clock/reset identity and excluded nets independently of the chosen
-  // state cells and of reset mux folding. These output indices survive backend
-  // rewrites; later mapping can consume metadata from an earlier logical pass.
-  struct Preserved_signal {
-    hhds::Pin_class pin;
-    uint8_t roles = 0;
-    bool preroute_excluded = false;
-    bool preroute_root = false;
-    bool preroute_cut = false;
-  };
-  std::map<std::pair<uint64_t, uint32_t>, Preserved_signal> role_roots;
-  const auto remember_role = [&](hhds::Pin_class pin, uint8_t roles, bool excluded = false, bool root = false, bool cut = false) {
-    if (pin.is_invalid() || pin.is_const()) {
-      return;
-    }
-    excluded |= gu::preroute_net_excluded(pin) || pin.get_master_node().attr(attrs::preroute_exclude).has()
-                || rb.src->get_input_node().attr(attrs::preroute_exclude).has();
-    if (!roles && !excluded) {
-      return;
-    }
-    auto& entry = role_roots[{pin.get_master_node().get_debug_nid(), pin.get_port_id()}];
-    entry.pin = pin;
-    entry.roles |= roles;
-    entry.preroute_excluded |= excluded;
-    entry.preroute_root |= root;
-    entry.preroute_cut |= cut;
-  };
-  for (const auto& input : rb.inputs) {
-    remember_role(input.src_driver, gu::signal_roles_of(input.src_driver));
-  }
-  absl::flat_hash_set<hhds::Node_class> protected_nodes;
-  const bool protected_scope = rb.src->get_input_node().attr(attrs::preroute_exclude).has();
-  for (auto node : rb.nodes) {
-    if (protected_scope || node.attr(attrs::preroute_exclude).has()) {
-      protected_nodes.insert(node);
-    }
-  }
-  for (auto node : rb.nodes) {
-    const bool excluded = protected_nodes.contains(node);
-    for (auto pin : node.out_sorted_pins()) {
-      remember_role(pin, gu::signal_roles_of(pin), excluded, excluded);
-    }
-    if (excluded) {
-      for (auto sink : node.inp_sorted_pins()) {
-        for (auto driver : sink.get_driver_pins()) {
-          remember_role(driver, 0, true, false, driver.is_const() || !protected_nodes.contains(driver.get_master_node()));
-        }
-      }
-    }
-    const auto op = gu::type_op_of(node);
-    if (op == Ntype_op::Flop) {
-      remember_role(gu::get_driver_of_sink_name(node, "clock_pin"), attrs::signal_clock);
-    }
-    if (op == Ntype_op::Flop || op == Ntype_op::Latch) {
-      remember_role(gu::get_driver_of_sink_name(node, "reset_pin"), attrs::signal_reset);
-    }
-  }
   for (const auto& [key, value] : role_roots) {
     (void)key;
     const auto& [pin, roles, excluded, root, cut] = value;

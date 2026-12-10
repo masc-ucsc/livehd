@@ -204,7 +204,7 @@ public:
 template <class Ops, class ReadBit, class Slots, class Refuse, class RefuseShift>
 void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops, const ReadBit& abc_bit, const Blast_options& defaults,
                 const livehd::partition::Region_body& rb, const absl::flat_hash_set<hhds::Node_class>& region, const Refuse& refuse,
-                const RefuseShift& refuse_shift_amount) {
+                const RefuseShift& refuse_shift_amount, bool preserve_output = false) {
   // Resolve optional choices from the original options: copying disengaged
   // optional payloads before value_or triggers GCC's uninitialized analysis.
   auto sum_adder = defaults.sum_adder.value_or(defaults.adder);
@@ -763,18 +763,11 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     int cw = std::max(a_width, std::max(out_w, 1));  // shift at the wider of the two
     int demand_w = out_w;
     bool sliced_demand = false;
-    bool boundary_output = false;
     // A constant Get_mask is pure wiring. If every in-region consumer only
     // selects a narrow prefix of this shift, build just the barrel-shifter
     // window that can affect those selected bits. A region output or any
     // other consumer conservatively demands the full result.
-    for (const auto& port : rb.outputs) {
-      if (port.src_driver == out_pin) {
-        boundary_output = true;
-        break;
-      }
-    }
-    if (!boundary_output) {
+    if (!preserve_output && std::none_of(rb.outputs.begin(), rb.outputs.end(), [&](const auto& port) { return port.src_driver == out_pin; })) {
       int selected_hi = 0;
       bool all_slices = true;
       bool saw_use = false;

@@ -167,7 +167,8 @@ cp "$FIX" "$W/dut.prp"
 
 compile_and_color() {  # $1 = lg dir tag
   run compile "$W/dut.prp" --top "$TOP" --emit-dir lg:"$W/$1" --workdir "$W/w_c$1"
-  run pass color synth --top "$TOP" lg:"$W/$1" --workdir "$W/w_k$1"
+  # The fixture is smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
+  run pass color synth --top "$TOP" --set pass.color.reuse_min_ge=0 lg:"$W/$1" --workdir "$W/w_k$1"
 }
 
 abc_incr() {  # $1 = input lg tag, $2 = out tag

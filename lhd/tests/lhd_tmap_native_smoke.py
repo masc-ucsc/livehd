@@ -151,7 +151,7 @@ def sized(tag, *extra):
     return work, data
 
 
-_, plain = sized('regional')
+_, plain = sized('regional', '--set', 'synth.design_size=false')
 assert not any('synth.tmap.size' in step for step in plain['recipe']), plain['recipe']
 work_s, data = sized('design', '--set', 'synth.timing.targets=true', '--set', 'synth.timing.max_cell_percent=100')
 step = [s for s in data['recipe'] if s.startswith('synth.tmap.size.')]

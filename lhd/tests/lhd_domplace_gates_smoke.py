@@ -208,7 +208,8 @@ assert proven(work, 'hier', root / 'hier.v')
 
 # A register clocked through a definition port stays CMOS: the shared
 # definition would need a new enable port wired per instance.
-_, physical, endpoints, _ = synth('defport', '--set', 'synth.flat_sweep=false')
+# acc is smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
+_, physical, endpoints, _ = synth('defport', '--set', 'synth.flat_sweep=false', '--set', 'pass.color.reuse_min_ge=0')
 assert reasons(endpoints) == {'q': 'definition-clock'}, reasons(endpoints)
 
 # Inversions: the falling edge of a gated clock retains as negative-edge; the

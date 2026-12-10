@@ -63,6 +63,8 @@ struct Driver_options {
   // synth.fanout_trees=post: a mapped region's data nets past this many loads are dealt out through a balanced tree of the
   // library's smallest buffer after mapping (fanout_trees.hpp), and the mapper builds none. 0: the mapper's own buffering.
   uint32_t post_fanout = 0;
+  // A placement follows and realizes these trees from positions: synthesis only bounds the nets past the cap.
+  bool post_cap_only = false;
   bool boundary_buffer = true;  // include region inputs driven by other cells in fanout buffering
   // The primary clock port is an ideal driver in a timer, so a tree directly under
   // it only adds launch latency. It pays only when the design's registers are so

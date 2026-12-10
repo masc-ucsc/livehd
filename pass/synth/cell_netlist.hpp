@@ -10,6 +10,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -56,6 +57,29 @@ public:
   // sky130 dlygate), which the smallest-area rule would pick. Unset: the smallest single-input non-inverting cell.
   void select_fanout_buffer(const std::function<float(uint32_t)>& stage_delay);
   [[nodiscard]] std::optional<uint32_t> fanout_buffer() const { return fanout_buffer_; }
+  // The electrical view a fanout tree needs of a cell: its largest input pin and its delay as a line over its load.
+  // Zero slope: unknown.
+  struct Tree_drive {
+    float input_ff = 0;
+    float unloaded_ps = 0;
+    float slope = 0;  // ps per fF
+  };
+  // Choose the fanout buffer (select_fanout_buffer at `stage_load_ff`), and give every cell its Tree_drive from the
+  // backend's delay of the cell at a load (pin 0) and its input capacitance. Without this call the trees are built by
+  // load count alone.
+  void characterize_trees(const std::function<float(uint32_t id, float load_ff)>& stage_delay, const std::function<float(uint32_t id)>& input_ff,
+                          float stage_load_ff);
+  [[nodiscard]] bool has_tree_drives() const { return !tree_buffers_.empty(); }
+  [[nodiscard]] const Tree_drive& tree_drive(uint32_t id) const { return tree_drives_[id]; }
+  // The buffers a tree chooses from, lightest input first: every buffer that no other one beats on input load, unloaded
+  // delay and slope at once (a hold or delay cell loses on delay wherever a tree would use it).
+  [[nodiscard]] const std::vector<uint32_t>& tree_buffers() const { return tree_buffers_; }
+  // The slope of the library's median cell: what stands in for a driver the tree does not see (a register, a cell of
+  // another region).
+  [[nodiscard]] float tree_typical_slope() const { return tree_typical_slope_; }
+  [[nodiscard]] float tree_stage_load_ff() const { return tree_stage_load_ff_; }
+  // The characterized drive strengths of the function of `id` (itself included), in library order.
+  [[nodiscard]] std::span<const uint32_t> tree_sizes(uint32_t id) const;
   // A single-input non-inverting cell (truth 0xAA..): a buffer.
   [[nodiscard]] bool is_identity(uint32_t id) const;
   [[nodiscard]] bool is_inverter(uint32_t id) const;
@@ -70,6 +94,11 @@ private:
   absl::flat_hash_map<std::pair<size_t, uint64_t>, uint32_t> twin_;  // (pins, truth) -> cheapest, first on ties
   std::optional<uint32_t> inverter_;
   std::optional<uint32_t> fanout_buffer_;
+  std::vector<Tree_drive> tree_drives_;
+  std::vector<uint32_t> tree_buffers_;
+  float tree_typical_slope_ = 0;
+  float tree_stage_load_ff_ = 0;
+  absl::flat_hash_map<std::string, std::vector<uint32_t>> tree_sizes_;
   mutable std::vector<std::optional<Cell_decl>> decls_;
   mutable hhds::GraphLibrary* decl_lib_ = nullptr;
 };

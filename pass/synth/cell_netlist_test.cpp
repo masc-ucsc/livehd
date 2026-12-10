@@ -1,6 +1,10 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "cell_netlist.hpp"
 
+#include <algorithm>
+#include <string>
+#include <vector>
+
 #include "fanout_trees.hpp"
 #include "gtest/gtest.h"
 
@@ -155,6 +159,138 @@ TEST_F(Fanout_tree, CapBelowTwoDisables) {
   build(20);
   EXPECT_EQ(realize_fanout_trees(net, library, 1).buffers, 0U);
   EXPECT_EQ(realize_fanout_trees(net, library, 0).buffers, 0U);
+}
+
+// A library with delays: a cell's delay is a line over its load, the view Cell_library::characterize_trees takes.
+struct Timed_tree : testing::Test {
+  struct Row {
+    float input_ff, unloaded_ps, slope;
+  };
+  Cell_library library;
+  std::vector<Row> rows;
+  Cell_netlist net;
+  uint32_t add(std::string name, std::vector<std::string> pins, double area, uint64_t truth, Row row) {
+    rows.push_back(row);
+    return library.add({std::move(name), std::move(pins), "Y", area, truth});
+  }
+  uint32_t weak = add("INV1", {"A"}, 1, 0x5555555555555555ULL, {1, 2, 4});
+  uint32_t strong = add("INV4", {"A"}, 4, 0x5555555555555555ULL, {4, 2, 1});
+  uint32_t fast = add("BUF2", {"A"}, 2, 0xAAAAAAAAAAAAAAAAULL, {1, 10, 1});
+  uint32_t big = add("BUF8", {"A"}, 4, 0xAAAAAAAAAAAAAAAAULL, {2, 10, 0.25F});
+  uint32_t hold = add("HOLD", {"A"}, 1, 0xAAAAAAAAAAAAAAAAULL, {0.5F, 60, 6});
+  uint32_t gate = add("AND2", {"A", "B"}, 3, 0x8888888888888888ULL, {1, 5, 3});
+  static constexpr uint32_t kCap = 16;
+
+  void SetUp() override {
+    library.characterize_trees([&](uint32_t id, float load) { return rows[id].unloaded_ps + rows[id].slope * load; },
+                               [&](uint32_t id) { return rows[id].input_ff; },
+                               static_cast<float>(kCap));
+  }
+  uint32_t source() {
+    net.signals.push_back({Cell_netlist::Kind::source, static_cast<uint32_t>(net.sources.size())});
+    net.sources.push_back(static_cast<uint32_t>(net.signals.size() - 1));
+    return net.sources.back();
+  }
+  uint32_t cell(uint32_t type, std::vector<uint32_t> fanins) {
+    const auto output = static_cast<uint32_t>(net.signals.size());
+    net.signals.push_back({Cell_netlist::Kind::cell, static_cast<uint32_t>(net.cells.size())});
+    net.cells.push_back({type, std::move(fanins), output});
+    return output;
+  }
+  // `count` AND2 cells that each read `signal` once (and `other`), every one a region output.
+  void readers(uint32_t signal, uint32_t other, uint32_t count) {
+    for (uint32_t i = 0; i < count; ++i) {
+      net.outputs.push_back(cell(gate, {signal, other}));
+    }
+  }
+  [[nodiscard]] uint32_t worst(const std::vector<uint8_t>& exempt) const {
+    auto counts = net.cell_readers();
+    for (size_t i = 0; i < exempt.size(); ++i) {
+      if (exempt[i]) {
+        counts[net.sources[i]] = 0;
+      }
+    }
+    return *std::max_element(counts.begin(), counts.end());
+  }
+  [[nodiscard]] uint32_t cells_of(uint32_t type) const {
+    return static_cast<uint32_t>(std::count_if(net.cells.begin(), net.cells.end(), [&](const auto& c) { return c.type == type; }));
+  }
+};
+
+TEST_F(Timed_tree, TheLibraryKeepsTheBuffersWorthUsing) {
+  ASSERT_TRUE(library.has_tree_drives());
+  // The hold cell stays a candidate (nothing loads its driver less); the delay model never picks it.
+  EXPECT_EQ(library.tree_buffers(), (std::vector<uint32_t>{hold, fast, big}));
+  EXPECT_FLOAT_EQ(library.tree_drive(weak).slope, 4);
+  EXPECT_FLOAT_EQ(library.tree_drive(big).unloaded_ps, 10);
+}
+
+TEST_F(Timed_tree, ALightNetIsUntouched) {
+  const auto a = source(), b = source();
+  readers(a, b, 3);
+  const auto stats = realize_fanout_trees(net, library, kCap, std::vector<uint8_t>{0, 1});
+  EXPECT_EQ(stats.nets, 0U);
+  EXPECT_EQ(net.cells.size(), 3U);
+}
+
+TEST_F(Timed_tree, AWideNetGetsOneLevelOfRealBuffers) {
+  const auto a = source(), b = source();
+  readers(a, b, 28);
+  const std::vector<uint8_t> exempt{0, 1};
+  const auto stats = realize_fanout_trees(net, library, kCap, exempt);
+  EXPECT_EQ(stats.nets, 1U);
+  EXPECT_EQ(stats.levels, 1U);  // two buffers side by side, not one buffer behind another
+  EXPECT_GE(stats.buffers, 2U);
+  EXPECT_EQ(cells_of(hold), 0U);
+  EXPECT_LE(worst(exempt), kCap);
+  for (size_t i = 28; i < net.cells.size(); ++i) {
+    EXPECT_EQ(net.cells[i].fanins, (std::vector<uint32_t>{a}));
+  }
+}
+
+TEST_F(Timed_tree, AnExemptSourceIsNeverBuffered) {
+  const auto a = source(), b = source();
+  readers(a, b, 40);
+  const auto stats = realize_fanout_trees(net, library, kCap, std::vector<uint8_t>{1, 1});
+  EXPECT_EQ(stats.nets, 0U);
+  EXPECT_EQ(net.cells.size(), 40U);
+}
+
+TEST_F(Timed_tree, ASmallCellOnPrimaryInputsIsCopied) {
+  const auto a = source(), b = source();
+  const auto inverted = cell(weak, {a});
+  readers(inverted, b, 64);
+  const std::vector<uint8_t> exempt{1, 1};
+  const auto stats = realize_fanout_trees(net, library, kCap, exempt);
+  EXPECT_EQ(stats.nets, 1U);
+  EXPECT_EQ(stats.buffers, 0U);
+  EXPECT_GE(stats.copies, 3U);  // at least four inverters, sixteen loads each
+  EXPECT_EQ(cells_of(weak) + cells_of(strong), stats.copies + 1);
+  EXPECT_LE(worst(exempt), kCap);
+  EXPECT_EQ(net.outputs.size(), 64U);
+}
+
+TEST_F(Timed_tree, CopiesKeepTheirInputsUnderTheCap) {
+  // The inverter's input is driven by logic that already has a full set of loads: copies would push it past the cap.
+  const auto a = source(), b = source();
+  const auto shared = cell(gate, {a, b});
+  readers(shared, b, kCap - 1);
+  const auto inverted = cell(weak, {shared});
+  readers(inverted, b, 64);
+  const std::vector<uint8_t> exempt{1, 1};
+  realize_fanout_trees(net, library, kCap, exempt);
+  EXPECT_LE(worst(exempt), kCap);
+  EXPECT_EQ(net.outputs.size(), 64U + kCap - 1);
+}
+
+TEST_F(Timed_tree, MoreLoadsThanOneLevelReaches) {
+  const auto a = source(), b = source();
+  readers(a, b, 600);  // past 16 x 16
+  const std::vector<uint8_t> exempt{0, 1};
+  const auto stats = realize_fanout_trees(net, library, kCap, exempt);
+  EXPECT_GE(stats.levels, 2U);
+  EXPECT_LE(worst(exempt), kCap);
+  EXPECT_EQ(cells_of(hold), 0U);
 }
 
 }  // namespace

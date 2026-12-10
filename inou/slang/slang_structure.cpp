@@ -546,6 +546,131 @@ void definite_blocking_writes(const slang::ast::Statement& stmt, absl::flat_hash
   }
 }
 
+// Slang's speculative evaluator declines functions with static locals because
+// those locals can retain state between calls. Constant-function evaluation is
+// safe for a ROM initializer only if every local it reads was assigned during
+// this invocation. Check nested callees under the same rule.
+using Function_cache = absl::flat_hash_map<const slang::ast::SubroutineSymbol*, bool>;
+using Written_locals = absl::flat_hash_set<const slang::ast::ValueSymbol*>;
+
+bool stateless_initializer_function(const slang::ast::SubroutineSymbol& sub, Function_cache& cache);
+
+struct Initializer_reads : slang::ast::ASTVisitor<Initializer_reads, slang::ast::VisitFlags::AllGood> {
+  const Written_locals& written;
+  Function_cache& cache;
+  slang::ast::EvalContext* caller;
+  bool valid = true;
+  Initializer_reads(const Written_locals& written, Function_cache& cache, slang::ast::EvalContext* caller = nullptr)
+      : written(written), cache(cache), caller(caller) {}
+
+  void handle(const slang::ast::ValueExpressionBase& value) {
+    valid &= written.contains(&value.symbol) || value.symbol.kind == SymbolKind::Parameter || value.symbol.kind == SymbolKind::EnumValue
+             || (caller && caller->findLocal(&value.symbol));
+  }
+  void handle(const slang::ast::CallExpression& call) {
+    if (call.isSystemCall() || call.thisClass() || !stateless_initializer_function(*std::get<const slang::ast::SubroutineSymbol*>(call.subroutine), cache)) {
+      valid = false;
+      return;
+    }
+    visitDefault(call);
+  }
+  void handle(const slang::ast::AssignmentExpression&) { valid = false; }
+  void handle(const slang::ast::UnaryExpression& expr) {
+    using slang::ast::UnaryOperator;
+    if (expr.op == UnaryOperator::Preincrement || expr.op == UnaryOperator::Postincrement || expr.op == UnaryOperator::Predecrement
+        || expr.op == UnaryOperator::Postdecrement) {
+      valid = false;
+    } else {
+      visitDefault(expr);
+    }
+  }
+};
+
+bool stateless_initializer_function(const slang::ast::SubroutineSymbol& sub, Function_cache& cache) {
+  if (auto [it, fresh] = cache.try_emplace(&sub, false); !fresh) {
+    return it->second;  // Also stops recursion.
+  }
+  if (!sub.returnValVar || sub.flags.has(slang::ast::MethodFlags::DPIImport)) {
+    return false;
+  }
+  Written_locals known;
+  for (auto arg : sub.getArguments()) {
+    if (arg->direction != slang::ast::ArgumentDirection::In) {
+      return false;
+    }
+    known.insert(arg);
+  }
+  using namespace slang::ast;
+  const auto check = [&](auto&& self, const Statement& stmt, Written_locals& written) -> bool {
+    const auto readable = [&](const Expression& expr) {
+      Initializer_reads reads(written, cache);
+      expr.visit(reads);
+      return reads.valid;
+    };
+    switch (stmt.kind) {
+      case StatementKind::Empty: return true;
+      case StatementKind::VariableDeclaration: return !stmt.as<VariableDeclStatement>().symbol.getInitializer();
+      case StatementKind::Block: {
+        const auto& block = stmt.as<BlockStatement>();
+        return block.blockKind == StatementBlockKind::Sequential && self(self, block.body, written);
+      }
+      case StatementKind::List:
+        for (auto child : stmt.as<StatementList>().list) {
+          if (!self(self, *child, written)) {
+            return false;
+          }
+        }
+        return true;
+      case StatementKind::ExpressionStatement: {
+        auto* a = stmt.as<ExpressionStatement>().expr.as_if<AssignmentExpression>();
+        if (!a || a->isCompound() || a->isNonBlocking() || a->left().kind != ExpressionKind::NamedValue || !readable(a->right())) {
+          return false;
+        }
+        const auto& dest = a->left().as<NamedValueExpression>().symbol;
+        if (dest.getParentScope() != &sub) {
+          return false;
+        }
+        written.insert(&dest);
+        return true;
+      }
+      case StatementKind::Conditional: {
+        const auto& branch = stmt.as<ConditionalStatement>();
+        for (const auto& cond : branch.conditions) {
+          if (cond.pattern || !readable(*cond.expr)) {
+            return false;
+          }
+        }
+        auto left = written, right = written;
+        if (!self(self, branch.ifTrue, left) || (branch.ifFalse && !self(self, *branch.ifFalse, right))) {
+          return false;
+        }
+        break;
+      }
+      case StatementKind::Case: {
+        const auto& branch = stmt.as<CaseStatement>();
+        if (!readable(branch.expr)) {
+          return false;
+        }
+        for (const auto& item : branch.items) {
+          auto arm = written;
+          if (!std::ranges::all_of(item.expressions, [&](auto e) { return readable(*e); }) || !self(self, *item.stmt, arm)) {
+            return false;
+          }
+        }
+        auto other = written;
+        if (branch.defaultCase && !self(self, *branch.defaultCase, other)) {
+          return false;
+        }
+        break;
+      }
+      default: return false;
+    }
+    definite_blocking_writes(stmt, written, [](const CaseStatement&) { return false; }, true, false, true);
+    return true;
+  };
+  return cache[&sub] = check(check, sub.getBody(), known) && known.contains(sub.returnValVar);
+}
+
 // Collects every unpacked-array element-select in the module along with its
 // selector, plus the set of for-loop INDUCTION variables, so the caller can
 // classify each array as constant- or runtime-indexed (a selector that folds,
@@ -2009,6 +2134,7 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
     if (is_edge) {
       struct Edge_controls : slang::ast::ASTVisitor<Edge_controls, slang::ast::VisitFlags::AllGood> {
         absl::flat_hash_set<const slang::ast::Symbol*>& controls;
+        bool member_edge = false;
         explicit Edge_controls(absl::flat_hash_set<const slang::ast::Symbol*>& c) : controls(c) {}
         void handle(const slang::ast::SignalEventControl& event) {
           if (event.edge == slang::ast::EdgeKind::None) {
@@ -2020,6 +2146,8 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
           }
           if (e->kind == ExpressionKind::NamedValue) {
             controls.insert(&e->as<slang::ast::NamedValueExpression>().symbol);
+          } else if (e->kind == ExpressionKind::MemberAccess) {
+            member_edge = true;
           }
         }
       } controls(edge_control_syms_);
@@ -2057,6 +2185,15 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
         for (const auto* sym : written) {
           const auto& type = sym->getType().getCanonicalType();
           if (type.isIntegral() && !type.isStruct() && !type.isUnion() && type.getBitWidth() > 1) {
+            bit_regs_.try_emplace(sym);
+          }
+        }
+      }
+      // Different fields of a packed register can have their own asynchronous
+      // controls (e.g. warm and hard reset members of an interface struct).
+      if (controls.member_edge) {
+        for (const auto* sym : written) {
+          if ((sym->getType().isStruct() && sym->getType().isIntegral()) && sym->getType().getBitWidth() > 1) {
             bit_regs_.try_emplace(sym);
           }
         }
@@ -2839,6 +2976,19 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
   switch (stmt.kind) {
     case StatementKind::Empty              :
     case StatementKind::VariableDeclaration: return;  // no effect of its own (a for header declares its counter so)
+    case StatementKind::Conditional: {
+      const auto& branch = stmt.as<slang::ast::ConditionalStatement>();
+      if (const auto taken = const_cond_value(branch)) {
+        if (*taken) {
+          collect_initial_values(branch.ifTrue);
+        } else if (branch.ifFalse) {
+          collect_initial_values(*branch.ifFalse);
+        }
+      } else {
+        note_initial_dropped(stmt.sourceRange, "a conditional initializer with a nonconstant guard");
+      }
+      return;
+    }
     case StatementKind::List:
       for (const auto* s : stmt.as<slang::ast::StatementList>().list) {
         collect_initial_values(*s);
@@ -2937,6 +3087,23 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
       const auto* sym = &es.value().as<slang::ast::NamedValueExpression>().symbol;
       auto idx = try_eval_int(es.selector());
       auto val = try_eval(as.right());
+      if (!val && eval_ctx_) {
+        const auto* rhs = &as.right();
+        while (rhs->kind == ExpressionKind::Conversion) {
+          rhs = &rhs->as<slang::ast::ConversionExpression>().operand();
+        }
+        if (rhs->kind == ExpressionKind::Call) {
+          const Written_locals locals;
+          Initializer_reads reads(locals, initializer_functions_, &*eval_ctx_);
+          rhs->visit(reads);
+          if (reads.valid) {
+            const auto saved_flags = eval_ctx_->flags;
+            eval_ctx_->flags |= slang::ast::EvalFlags::RequireConstant;
+            val = try_eval(as.right());
+            eval_ctx_->flags = saved_flags;
+          }
+        }
+      }
       if (mem_init_images_.contains(sym)) {
         emit_unsupported(e.sourceRange, "readmem-mixed-init", "file preload cannot be mixed with indexed initial assignments");
         return;
@@ -4588,6 +4755,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       switch (member.kind) {
         case SymbolKind::Port             :
         case SymbolKind::InterfacePort    :
+        case SymbolKind::DefParam         :  // Already applied by slang during instance elaboration.
         case SymbolKind::Parameter        :
         case SymbolKind::TypeParameter    :
         case SymbolKind::TypeAlias        :
@@ -6315,6 +6483,17 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       struct Check : slang::ast::ASTVisitor<Check, slang::ast::VisitFlags::AllGood> {
         Slang_context& ctx;
         explicit Check(Slang_context& ctx) : ctx(ctx) {}
+        void handle(const slang::ast::ConditionalStatement& branch) {
+          if (const auto taken = ctx.const_cond_value(branch)) {
+            if (*taken) {
+              branch.ifTrue.visit(*this);
+            } else if (branch.ifFalse) {
+              branch.ifFalse->visit(*this);
+            }
+          } else {
+            visitDefault(branch);
+          }
+        }
         void handle(const slang::ast::AssignmentExpression& assignment) {
           // A system task's output-argument wrapper is not a second initializer.
           if (assignment.right().kind == ExpressionKind::EmptyArgument) {
@@ -6338,6 +6517,12 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       std::function<bool(const slang::ast::Statement&)> handled = [&](const slang::ast::Statement& stmt) {
         if (stmt.kind == StatementKind::Block) {
           return handled(stmt.as<slang::ast::BlockStatement>().body);
+        }
+        if (stmt.kind == StatementKind::Conditional) {
+          const auto& branch = stmt.as<slang::ast::ConditionalStatement>();
+          if (auto taken = const_cond_value(branch)) {
+            return *taken ? handled(branch.ifTrue) : !branch.ifFalse || handled(*branch.ifFalse);
+          }
         }
         if (stmt.kind == StatementKind::List) {
           for (const auto* child : stmt.as<slang::ast::StatementList>().list) {
@@ -6522,28 +6707,41 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
   struct Plain_event_signal {
     const slang::ast::ValueSymbol* sym = nullptr;
     std::optional<int64_t> bit;
+    std::vector<const slang::ast::Symbol*> fields;
   };
   auto plain_event_signal = [&](const slang::ast::Expression& raw) -> std::optional<Plain_event_signal> {
     const slang::ast::Expression* e = &raw;
     while (e->kind == ExpressionKind::Conversion) {
       e = &e->as<slang::ast::ConversionExpression>().operand();
     }
-    if (e->kind == ExpressionKind::NamedValue) {
-      return Plain_event_signal{&e->as<slang::ast::NamedValueExpression>().symbol, std::nullopt};
+    Plain_event_signal signal;
+    if (e->kind == ExpressionKind::ElementSelect) {
+      const auto& sel = e->as<slang::ast::ElementSelectExpression>();
+      signal.bit = try_eval_int(sel.selector());
+      if (!signal.bit) {
+        return std::nullopt;
+      }
+      e = &sel.value();
     }
-    if (e->kind != ExpressionKind::ElementSelect) {
+    while (e->kind == ExpressionKind::Conversion || e->kind == ExpressionKind::MemberAccess) {
+      if (e->kind == ExpressionKind::Conversion) {
+        e = &e->as<slang::ast::ConversionExpression>().operand();
+        continue;
+      }
+      const auto& field = e->as<slang::ast::MemberAccessExpression>();
+      signal.fields.push_back(&field.member);
+      e = &field.value();
+    }
+    // An edge on a vector observes its low bit. A truth test on a vector
+    // member cannot be represented by binding the field as a scalar reset.
+    if (!signal.fields.empty() && !signal.bit && raw.type->getBitWidth() != 1) {
       return std::nullopt;
     }
-    const auto& sel = e->as<slang::ast::ElementSelectExpression>();
-    const auto* base = &sel.value();
-    while (base->kind == ExpressionKind::Conversion) {
-      base = &base->as<slang::ast::ConversionExpression>().operand();
-    }
-    auto bit = try_eval_int(sel.selector());
-    if (!bit || base->kind != ExpressionKind::NamedValue) {
+    if (e->kind != ExpressionKind::NamedValue) {
       return std::nullopt;
     }
-    return Plain_event_signal{&base->as<slang::ast::NamedValueExpression>().symbol, *bit};
+    signal.sym = &e->as<slang::ast::NamedValueExpression>().symbol;
+    return signal;
   };
 
   // Fallback when a rung cannot be extracted (compound guard `if (rst || soft)`,
@@ -6704,7 +6902,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       if (demote_reset_edges()) {
         break;
       }
-      emit_unsupported(cond->sourceRange, "unsupported-async-pattern", "the async-reset condition must be a plain signal or constant bit-select");
+      emit_unsupported(cond->sourceRange, "unsupported-async-pattern", "the async-reset condition must be a plain signal, scalar struct field, or constant bit-select");
       return;
     }
     const auto* rst_sym = cond_signal->sym;
@@ -6713,7 +6911,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     size_t match = edges.size();
     for (size_t i = 0; i < edges.size(); ++i) {
       auto edge_signal = plain_event_signal(edges[i]->expr);
-      if (edge_signal && edge_signal->sym == rst_sym && edge_signal->bit == cond_signal->bit) {
+      if (edge_signal && edge_signal->sym == rst_sym && edge_signal->bit == cond_signal->bit && edge_signal->fields == cond_signal->fields) {
         match = i;
         break;
       }
@@ -6748,22 +6946,24 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     }
 
     std::string reset_ref_name = lname_of(*rst_sym);
-    if (cond_signal->bit) {
+    if (cond_signal->bit || !cond_signal->fields.empty()) {
       // A flop reset_pin names one scalar graph signal; pointing it at the
       // selected vector's base silently changes `bus[k]` into "bus is nonzero".
       // Materialize the exact selected bit as a one-bit wire and use that wire
       // for the reset attribute. This also gives cgen a stable scalar name on
       // the next round trip.
-      std::string stem = absl::StrCat(reset_ref_name, "__async_reset_bit", *cond_signal->bit);
-      reset_ref_name = stem;
-      for (int n = 0; used_names_.contains(reset_ref_name); ++n) {
-        reset_ref_name = absl::StrCat(stem, "_", n);
+      Reset_selection key{rst_sym, cond_signal->fields, cond_signal->bit};
+      auto [it, fresh] = selected_reset_wires_.try_emplace(std::move(key));
+      if (fresh) {
+        it->second = unique_suffixed(reset_ref_name, "__async_reset");
+        reset_ref_name = it->second;
+        set_pending_loc(cond->sourceRange.start());
+        builder_.create_declare_stmts(reset_ref_name, "wire", int_max_str(1, false), int_min_str(1, false));
+        builder_.create_assign_stmts(reset_ref_name, lower_rvalue(*cond));
+        clear_pending_loc();
+      } else {
+        reset_ref_name = it->second;
       }
-      used_names_.insert(reset_ref_name);
-      set_pending_loc(cond->sourceRange.start());
-      builder_.create_declare_stmts(reset_ref_name, "wire", int_max_str(1, false), int_min_str(1, false));
-      builder_.create_assign_stmts(reset_ref_name, lower_rvalue(*cond));
-      clear_pending_loc();
     }
 
     // Whole-register nonblocking stores become reset/load values; reset
@@ -7040,7 +7240,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
           break;
         }
         auto sig = plain_event_signal(*cond);
-        const auto* rst_sym = (sig && !sig->bit) ? sig->sym : nullptr;
+        const auto* rst_sym = (sig && !sig->bit && sig->fields.empty()) ? sig->sym : nullptr;
         const bool visible = rst_sym != nullptr && (input_syms_.contains(rst_sym) || is_module_level(*rst_sym));
         if (visible && rst_sym->getType().getBitWidth() == 1 && is_reset_like_name(rst_sym->name)) {
           Reset_arm arm;
@@ -7357,7 +7557,7 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
     }
     // Resolve packed slices exactly as ordinary writes, including the
     // flattened offsets of multi-dimensional packed arrays.
-    if (lhs.kind != ExpressionKind::ElementSelect && lhs.kind != ExpressionKind::RangeSelect) {
+    if (lhs.kind != ExpressionKind::ElementSelect && lhs.kind != ExpressionKind::RangeSelect && lhs.kind != ExpressionKind::MemberAccess) {
       return false;
     }
     Packed_lv lv;

@@ -49,7 +49,9 @@ endmodule
              '--set', 'synth.place.pcrs.leaf_fanout=4', '--set', 'synth.place.gui.post_cts=true',
              '--set', 'synth.place.legroute=false', '--set', 'synth.place.resynth=false',
              '--set', 'synth.place.wl_resynth=false', '--set', 'synth.place.virtual_buffers=false',
-             '--set', 'synth.place.explore.jobs=1']
+             '--set', 'synth.place.explore.jobs=1',
+             # tile is smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
+             '--set', 'pass.color.reuse_min_ge=0']
 if check_bundle:
     hints = {'class':'livehd.placement.hints','design':'chip','id':'layout','schema_version':2,'templates':[]}
     other = {'class':'annotation','design':'chip','id':'note','cookie':2**64-1}

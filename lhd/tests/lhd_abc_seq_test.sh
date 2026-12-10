@@ -112,7 +112,8 @@ prepare_fixture() {
   if [ ! -d "$base/re" ]; then
     "$LHD" compile "$source" --top "$top" --emit-dir lg:"$base/lg" --workdir "$base/compile" -q \
       || fail "compile $source"
-    "$LHD" pass color synth --top "$top" ${algset[@]+"${algset[@]}"} lg:"$base/lg" --workdir "$base/color" -q \
+    # The fixtures are smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
+    "$LHD" pass color synth --top "$top" --set pass.color.reuse_min_ge=0 ${algset[@]+"${algset[@]}"} lg:"$base/lg" --workdir "$base/color" -q \
       || fail "color $source"
     "$LHD" pass partition --top "$top" lg:"$base/lg" --emit-dir lg:"$base/re" \
       --emit-dir verilog:"$base/rev" --workdir "$base/partition" -q || fail "partition $source"

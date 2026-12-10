@@ -229,14 +229,25 @@ void Abc_backend::resolve_boundary_defaults() {
   typical_cap_ff_ = typical_input_cap_ff(scl);
   if (base_.post_fanout >= 2) {
     const float load = static_cast<float>(base_.post_fanout) * std::max(typical_cap_ff_, 0.0F);
-    cell_library_.select_fanout_buffer([&](uint32_t type) {
+    const auto scl_cell = [&](uint32_t type) -> SC_Cell* {
       const int id = Abc_SclCellFind(scl, const_cast<char*>(cell_library_.type(type).name.c_str()));
       auto* cell = id < 0 ? nullptr : SC_LibCell(scl, id);
-      if (!cell || cell->fSkip || cell->n_inputs != 1 || cell->n_outputs != 1 || !Scl_CellPinTime(cell, 0)) {
-        return std::numeric_limits<float>::infinity();
-      }
-      return Scl_LibPinArrivalEstimate(cell, 0, 0.0F, load);
-    });
+      return cell && !cell->fSkip && cell->n_inputs >= 1 && cell->n_outputs == 1 && Scl_CellPinTime(cell, 0) ? cell : nullptr;
+    };
+    cell_library_.characterize_trees(
+        [&](uint32_t type, float at) {
+          auto* cell = scl_cell(type);
+          return cell ? Scl_LibPinArrivalEstimate(cell, 0, 0.0F, at) : std::numeric_limits<float>::infinity();
+        },
+        [&](uint32_t type) {
+          auto* cell = scl_cell(type);
+          float cap = 0;
+          for (int pin = 0; cell && pin < cell->n_inputs; ++pin) {
+            cap = std::max(cap, SC_CellPinCap(cell, pin));
+          }
+          return cap;
+        },
+        load);
   }
   const auto& want = base_.boundary_drive;
   if (want == "none") {

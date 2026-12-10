@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 namespace livehd::synth {
 
@@ -67,6 +68,87 @@ void Cell_library::select_fanout_buffer(const std::function<float(uint32_t)>& st
       fanout_buffer_ = id;
     }
   }
+}
+
+void Cell_library::characterize_trees(const std::function<float(uint32_t id, float load_ff)>& stage_delay, const std::function<float(uint32_t id)>& input_ff,
+                                      float stage_load_ff) {
+  tree_drives_.clear();
+  tree_buffers_.clear();
+  tree_sizes_.clear();
+  tree_typical_slope_ = 0;
+  tree_stage_load_ff_ = stage_load_ff;
+  select_fanout_buffer([&](uint32_t id) { return stage_delay(id, stage_load_ff); });
+  if (!fanout_buffer_ || !(stage_load_ff > 0)) {
+    return;
+  }
+  tree_drives_.resize(size());
+  std::vector<float> slopes;
+  for (uint32_t id = 0; id < size(); ++id) {
+    auto& drive = tree_drives_[id];
+    drive.input_ff = std::max(0.0F, input_ff(id));
+    const float unloaded = stage_delay(id, 0), loaded = stage_delay(id, stage_load_ff);
+    if (!std::isfinite(unloaded) || !std::isfinite(loaded) || unloaded < 0 || !(loaded > unloaded)) {
+      continue;
+    }
+    drive.unloaded_ps = unloaded;
+    drive.slope = (loaded - unloaded) / stage_load_ff;
+    if (types_[id].truth != 0) {
+      slopes.push_back(drive.slope);
+    }
+  }
+  if (slopes.empty()) {
+    tree_drives_.clear();
+    return;
+  }
+  std::nth_element(slopes.begin(), slopes.begin() + static_cast<std::ptrdiff_t>(slopes.size() / 2), slopes.end());
+  tree_typical_slope_ = slopes[slopes.size() / 2];
+  const auto beats = [&](uint32_t a, uint32_t b) {
+    const auto &x = tree_drives_[a], &y = tree_drives_[b];
+    if (x.input_ff > y.input_ff || x.unloaded_ps > y.unloaded_ps || x.slope > y.slope) {
+      return false;
+    }
+    // Equal on all three: the smaller one, then the first listed.
+    return x.input_ff < y.input_ff || x.unloaded_ps < y.unloaded_ps || x.slope < y.slope || types_[a].area < types_[b].area
+           || (types_[a].area == types_[b].area && a < b);
+  };
+  for (uint32_t id = 0; id < size(); ++id) {
+    if (!is_identity(id) || !(tree_drives_[id].slope > 0) || !(tree_drives_[id].input_ff > 0)) {
+      continue;
+    }
+    bool beaten = false;
+    for (uint32_t other = 0; !beaten && other < size(); ++other) {
+      beaten = other != id && is_identity(other) && tree_drives_[other].slope > 0 && tree_drives_[other].input_ff > 0 && beats(other, id);
+    }
+    if (!beaten) {
+      tree_buffers_.push_back(id);
+    }
+  }
+  std::stable_sort(tree_buffers_.begin(), tree_buffers_.end(), [&](uint32_t a, uint32_t b) { return tree_drives_[a].input_ff < tree_drives_[b].input_ff; });
+  if (tree_buffers_.empty()) {
+    tree_drives_.clear();
+    return;
+  }
+  // The drive strengths of a function: the same pins in the same order and the same truth table.
+  for (uint32_t id = 0; id < size(); ++id) {
+    const auto& t = types_[id];
+    if (t.truth != 0 && tree_drives_[id].slope > 0) {
+      std::string key = std::format("{:x}/{}", t.truth, t.output);
+      for (const auto& pin : t.inputs) {
+        key += "/" + pin;
+      }
+      tree_sizes_[std::move(key)].push_back(id);
+    }
+  }
+}
+
+std::span<const uint32_t> Cell_library::tree_sizes(uint32_t id) const {
+  const auto& t = types_[id];
+  std::string key = std::format("{:x}/{}", t.truth, t.output);
+  for (const auto& pin : t.inputs) {
+    key += "/" + pin;
+  }
+  const auto it = tree_sizes_.find(key);
+  return it == tree_sizes_.end() ? std::span<const uint32_t>{} : std::span<const uint32_t>{it->second};
 }
 
 bool Cell_library::is_identity(uint32_t id) const { return types_[id].inputs.size() == 1 && types_[id].truth == kIdentity; }

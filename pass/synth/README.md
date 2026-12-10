@@ -304,10 +304,40 @@ it. Runtime divisors and non-power-of-two constants are supported.
 
 ## Fanout buffering and placement
 
-The mapper still builds a balanced fanout tree for every net over
-`synth.max_fanout`: a flow that stops at synthesis gets a fully mapped netlist,
-and the logical definitions, their cache keys and LEC see that tree. When full
-placement follows, placement treats each such tree as a virtual buffer-tree node
-(driver, loads, fanout cap) on its private physical copy and realizes it from
-sink positions after global placement -- see "Virtual buffer trees" in
-`pass/place/README.md`. Synthesis output and incremental reuse do not change.
+With `synth.fanout_trees=auto` (the default, `post` inside the mappers) the
+mapper builds no fanout tree: synthesis does, after each region is mapped
+(`fanout_trees.{hpp,cpp}`). A flow that stops at synthesis gets a fully mapped
+netlist, and the logical definitions, their cache keys and LEC see the trees.
+
+- **Synthesis-only run.** The trees are built from the cell delays. Each cell
+  is a line over its load (`Cell_library::characterize_trees`: unloaded delay
+  and slope from the Liberty). A net is looked at when it is over
+  `synth.max_fanout`, or when its load alone costs its driver half a buffer
+  delay. The builder compares the net as is, one level of buffers, a funnel of
+  two levels, a larger drive of the root and copies of a small root; the most
+  urgent loads stay next to the root. A primary input is an ideal source and
+  gets no buffer. Nets that cross regions are bounded afterwards at design
+  scope (`pass/tmap/design_fanout`), and the whole design is sized on the
+  native timer when there is an SDC (`synth.design_size`).
+- **Placed run** (`synth.place`). Only the nets over the cap get a tree
+  (`fanout_cap_only`), and placement treats each one as a virtual buffer-tree
+  node (driver, loads, fanout cap) that it realizes from sink positions after
+  global placement -- see "Virtual buffer trees" in `pass/place/README.md`.
+  What a net under the cap gains from a buffer depends on its wires, which
+  synthesis does not have.
+
+`synth.fanout_trees=mapper` is the mapper's own buffering (ABC `buffer -N`).
+
+## Alternative covers
+
+A mapper covers the logic against a delay model that does not see loads, so
+which of its recipes ends fastest after the trees and the sizing differs by
+design. In a synthesis-only run whose sized design misses the SDC
+(`synth.covers=auto`, at most 100000 timed cells), `lhd synth` maps and sizes
+the design with each alternative recipe of the mapper as well and keeps the one
+with the best setup slack; the kept recipe is then mapped again as the run's
+own, so the reports and the records are those of its settings. Each recipe
+costs one more mapping. On the lhdsuite designs at ASAP7 with an unreachable
+period this adds 7.4% frequency with USYN and 4.0% with ABC (geomean, 184
+designs), with no design slower. The recipes are in `cover_recipes`
+(`lhd/lhd_kernel_synth.cpp`); a recipe whose option the run sets is not tried.

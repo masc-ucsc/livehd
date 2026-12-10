@@ -162,7 +162,8 @@ keep.write_text('[{"class":"unrelated.pass","id":"keep","counter":90071992547409
 lib = Path('inou/lefdef/tests/data').resolve()
 args = ['lhd/lhd', 'synth', str(rtl), '--top', 'top', '-q']
 # Chunk reuse needs two occurrences of the same mapped definition.
-for setting in ('synth.flat_sweep=false', f'synth.liberty={lib}/sky130hd.lib', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef',
+# The two cores are smaller than the reuse threshold: without it they would dissolve instead of sharing one chunk.
+for setting in ('pass.color.reuse_min_ge=0', 'synth.flat_sweep=false', f'synth.liberty={lib}/sky130hd.lib', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef',
                 'compile.specialize_modules=true', 'synth.place=true', 'synth.place.fp=true',
                 'lhd.ram_budget_mb=0.38147', 'synth.place.utilization=0.15', 'synth.place.density=0.5',
                 'synth.place.iterations=12', 'synth.place.grid.density=8', 'synth.place.io_resynth=0',

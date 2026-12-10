@@ -48,13 +48,13 @@ inline std::optional<double> time_unit_ps(std::string_view text) {
 }
 
 inline std::optional<double> capacitance_unit_ff(double value, std::string_view unit) {
+  // OpenRAM uses the SI symbol pF, while standard-cell libraries also use pf.
+  if (unit.empty() || (unit.back() != 'f' && unit.back() != 'F')) {
+    return std::nullopt;
+  }
+  unit.remove_suffix(1);
   static constexpr std::pair<std::string_view, double> scales[] = {
-      {"af", .001},
-      {"ff",    1},
-      {"pf", 1000},
-      {"nf",  1e6},
-      {"uf",  1e9},
-      { "f", 1e15}
+      {"a", .001}, {"f", 1}, {"p", 1000}, {"n", 1e6}, {"u", 1e9}, {"", 1e15}
   };
   return scaled_unit(value, unit, scales);
 }

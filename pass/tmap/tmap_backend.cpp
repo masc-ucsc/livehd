@@ -12,7 +12,7 @@ namespace livehd::tmap {
 
 std::string Tmap_backend::recipe(const Backend_options& options) {
   auto recipe = std::format("tmap.native-v3|cuts={}|flow={}|exact={}|max_fanout={}{}|size={}", options.cut_limit, options.flow_rounds, options.exact_rounds,
-                            options.max_fanout, options.post_fanout != 0 ? "/post" : "", options.sizing ? 1 : 0);
+                            options.max_fanout, options.post_fanout != 0 ? (options.post_cap_only ? "/post-cap" : "/post") : "", options.sizing ? 1 : 0);
   if (options.post_fanout >= 2 && !options.boundary_buffer) {
     recipe += "|boundary_buffer=0";
   }
@@ -44,10 +44,27 @@ synth::Region_backend::Start Tmap_backend::start(const synth::Region_ctx&) {
   if (base_.post_fanout >= 2 && library_->timed()) {
     // The library reference load is four typical inverter inputs.
     const float load = library_->reference_load_ff() * 0.25F * static_cast<float>(base_.post_fanout);
-    cells_.select_fanout_buffer([&](uint32_t id) {
-      const auto& buffer = library_->gate(id);
-      return buffer.arcs[0].delay.empty() ? std::numeric_limits<float>::infinity() : buffer.loaded_delay(0, library_->reference_slew_ps(), load);
-    });
+    cells_.characterize_trees(
+        // The cell list ends with the types that are no gate of the mapper (a constant, a register): no drive.
+        [&](uint32_t id, float at) {
+          if (id >= library_->size()) {
+            return std::numeric_limits<float>::infinity();
+          }
+          const auto& gate = library_->gate(id);
+          return gate.pins == 0 || gate.arcs[0].delay.empty() ? std::numeric_limits<float>::infinity()
+                                                               : gate.loaded_delay(0, library_->reference_slew_ps(), at);
+        },
+        [&](uint32_t id) {
+          float cap = 0;
+          if (id < library_->size()) {
+            const auto& gate = library_->gate(id);
+            for (unsigned pin = 0; pin < gate.pins; ++pin) {
+              cap = std::max(cap, gate.cap[pin]);
+            }
+          }
+          return cap;
+        },
+        load);
   }
   return Start::started;
 }

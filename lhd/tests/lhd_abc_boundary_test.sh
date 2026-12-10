@@ -182,12 +182,15 @@ PRP2=inou/prp/tests/pyrope/abc_pi_fanout.prp
 TOP2=abc_pi_fanout.abc_pi_fanout
 [ -f "$PRP2" ] || fail "missing fixture $PRP2"
 run compile "$PRP2" --top "$TOP2" --set compile.aegraph.rules_disable=group:arith+group:div+group:mask+group:mux+group:shift --emit-dir lg:"$W/lg2" --workdir "$W/w2"
-run pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_fan" --set synth.liberty="$LIB" --workdir "$W/w_fan"
+# The mapper builds this tree (synth.fanout_trees=mapper). The default, trees after mapping, leaves a primary input
+# as the ideal source its constraints describe.
+run pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_fan" --set synth.liberty="$LIB" --set synth.fanout_trees=mapper \
+    --workdir "$W/w_fan"
 run compile lg:"$W/net_fan" --top "$TOP2" --emit-dir verilog:"$W/v_fan" --workdir "$W/wv_fan"
 n=$(cat "$W/v_fan/"*.v | grep -cE '^\s*BUFx1\s')
 [ "$n" -ge 4 ] || fail "primary input with fanout 64 got $n buffer(s), expected a tree of >= 4"
 run pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_fan_off" --set synth.liberty="$LIB" \
-    --set "synth.boundary_buffer=false" --workdir "$W/w_fan_off"
+    --set synth.fanout_trees=mapper --set "synth.boundary_buffer=false" --workdir "$W/w_fan_off"
 run compile lg:"$W/net_fan_off" --top "$TOP2" --emit-dir verilog:"$W/v_fan_off" --workdir "$W/wv_fan_off"
 cat "$W/v_fan_off/"*.v | grep -qE '^\s*BUFx1\s' && fail "boundary_buffer=false still buffered the primary input"
 
@@ -210,7 +213,7 @@ twin = group.replace('BUFx1', 'BUFx1_du', 1).replace('{', '{\n    dont_use : tru
 close = text.rstrip().rfind('}')
 open(sys.argv[2], 'w').write(text[:close] + twin + '\n' + text[close:])
 PY
-run pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_du" --set synth.liberty="$W/du.lib" \
+run pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_du" --set synth.liberty="$W/du.lib" --set synth.fanout_trees=mapper \
     --emit diagnostics:"$W/du.jsonl" --workdir "$W/w_du"
 if [ "$MAPPER" = abc ]; then
   [ "$(grep -c '"code":"dont-use"' "$W/du.jsonl")" = 1 ] \
