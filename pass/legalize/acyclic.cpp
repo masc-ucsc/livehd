@@ -1288,7 +1288,10 @@ std::vector<hhds::Pin_class> cycle_witness(const std::vector<hhds::Pin_class>& m
 void report_cycles(const std::string& name, const Scc_scan& found, Scan_ctx& ctx) {
   Comb_deps comb(ctx.reach);
   for (const auto& [members, bit_refined] : found.cycles) {
-    const auto path = cycle_witness(members, bit_refined, comb);
+    auto path = cycle_witness(members, bit_refined, comb);
+    if (path.empty()) {
+      path = members;  // No ordered witness: list the strongly connected members, as before.
+    }
     std::string hops, loop;
     diag::Span source;
     for (size_t j = 0; j < path.size(); ++j) {

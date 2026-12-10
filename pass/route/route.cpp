@@ -11819,9 +11819,19 @@ std::vector<bool> contained_routes(const Router& router, const std::string& def)
   }
   const auto frame = ph::read_def_snapshot(def, &router.tech);
   const Chunk_boundary boundary(router.tech, frame, std::move(boxes));
+  // The written DEF is expected to list the router's nets in order. Match by name so a reordered writer cannot shift them.
+  std::unordered_map<std::string_view, size_t> written;
+  written.reserve(frame.nets.size());
+  for (size_t i = 0; i < frame.nets.size(); ++i) {
+    written.emplace(frame.nets[i].name.str(), i);
+  }
   std::vector<bool> kept(router.nets.size());
   for (size_t i = 0; i < kept.size(); ++i) {
-    kept[i] = router.nets[i].routed && boundary.contains(frame.nets.at(i));
+    if (!router.nets[i].routed) {
+      continue;
+    }
+    const auto it = written.find(router.nets[i].name);
+    kept[i] = it != written.end() && boundary.contains(frame.nets[it->second]);
   }
   return kept;
 }

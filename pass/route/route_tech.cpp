@@ -614,6 +614,9 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
     pads();
   }
   if (out.layers.size() < 2) {
+    if (last_conflict.empty()) {
+      last_conflict = "the technology has " + std::to_string(out.layers.size()) + " usable routing layer(s) above it";
+    }
     throw std::runtime_error("via pads leave fewer than two routing layers above " + out.pin_layer + ": " + last_conflict);
   }
   // Keep the full geometry for existing pins, obstructions, and verification even when search is restricted.
