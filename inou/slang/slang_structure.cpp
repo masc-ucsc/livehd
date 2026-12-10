@@ -6036,13 +6036,11 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       if (vs == nullptr || wire_split_tmp_.contains(sym)) {
         continue;
       }
-      // Scalars only: an aggregate output rides the bundle/shadow machinery.
+      // Scalars only: an aggregate output rides the bundle/shadow machinery. An escaped name (`\p.e3`, a tuple leaf
+      // a netlist writer flattened) is still one scalar net here and needs the buffer like any other: without it a
+      // cell that reads the port ahead of the flop driving it read nil (lhdtrack br_flow_xbar_rr, native lec).
       if (!is_plain_scalar_net(*vs)) {
         continue;
-      }
-      const auto& ln = sym_lname_.at(sym);
-      if (!ln.empty() && ln.front() == '`') {
-        continue;  // escaped (dotted) name — a struct/tuple LEAF, not a scalar
       }
       wouts.push_back(sym);
     }

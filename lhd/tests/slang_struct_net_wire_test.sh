@@ -440,4 +440,31 @@ grep -Fq 'module sink_observer' "$W/sink_roundtrip.v" \
   || fail "zero-output sink module was lost on round trip"
 echo "PASS: zero-output module call round-trips as a named sink instance"
 
+# ── an escaped (dotted) output port read before the flop that drives it ─────
+# A netlist writer flattens a tuple leaf to one escaped scalar (`\p.e3`). Here a
+# cell reads that output port ahead of the flop instance that drives it. The
+# port must get the same `wire` buffer as a plain-named output: before the fix
+# it got none, the read resolved to nil and native lec refuted a correct netlist
+# (lhdtrack br_flow_xbar_rr, the `\priority_mask.e3` port of br_rr_state_internal).
+cat >"$W/escaped_port.v" <<'EOF'
+module inv1(input A, output Y);
+  assign Y = ~A;
+endmodule
+module dffn(input D, input CLK, output reg QN);
+  always @(posedge CLK) QN <= ~D;
+endmodule
+module escaped_port(clk, \p.e3 , \p.e2 );
+  input clk; output \p.e3 ; output \p.e2 ;
+  inv1 g (.A(\p.e3 ), .Y(nx));
+  assign \p.e2 = nx;
+  dffn \q[3]  (.D(nx), .CLK(clk), .QN(\p.e3 ));
+endmodule
+EOF
+"$LHD" compile "$W/escaped_port.v" --set compile.slang.top=escaped_port \
+  --emit "verilog:$W/escaped_port_out.v" --workdir "$W/w_escaped_port" >"$W/escaped_port.log" 2>&1 \
+  || fail "compile of escaped_port failed: $(cat "$W/escaped_port.log")"
+grep -q '"code":"unresolved-ref"' "$W/escaped_port.log" \
+  && fail "escaped output port read before its flop driver resolved to nil: $(cat "$W/escaped_port.log")"
+echo "PASS: an escaped output port read before its flop driver keeps the connection"
+
 echo "ALL PASS"
