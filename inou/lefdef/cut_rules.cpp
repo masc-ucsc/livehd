@@ -792,6 +792,23 @@ std::optional<int64_t> cut_table_spacing(const Cut_layer& cut, int64_t dbu) {
   }
   return rules->table_spacing;
 }
+std::optional<Cut_parallel_window> cut_parallel_window(const Cut_layer& cut, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above) {
+  const auto rules = compiled_cut_rules(cut, dbu);
+  if (!rules->enclosure_error.empty()) {
+    throw std::invalid_argument(rules->enclosure_error);
+  }
+  const int cls = rules->class_of(cut_size);
+  std::optional<Cut_parallel_window> window;
+  for (const auto& r : rules->enclosures) {
+    if (r.tail != Cut_enclosure_rule::Tail::parallel || (r.cut_class >= 0 && r.cut_class != cls) || !(above ? r.above : r.below)) {
+      continue;
+    }
+    // The second pair is the wider look: a longer reach across and a shorter run.
+    const Cut_parallel_window w{std::max(r.par_within, r.par_within2.value_or(0)), std::min(r.par_length, r.par_length2.value_or(r.par_length))};
+    window = window ? Cut_parallel_window{std::max(window->within, w.within), std::min(window->length, w.length)} : w;
+  }
+  return window;
+}
 std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above, const Layer& metal,
                                                    const std::array<int64_t, 2>& extent, const Cut_enclosure_query& query) {
   using Rule = Cut_enclosure_rule;
@@ -970,14 +987,16 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
         break;
       case Rule::Tail::redundant_cut: break;  // relaxes the cuts beside one that meets another statement
       case Rule::Tail::parallel     : {
-        if (query.neighbour_clearance > 0 && double(query.neighbour_clearance) >= std::max(r.par_within, r.par_within2.value_or(0))) {
+        if (query.no_neighbour || (query.neighbour_clearance > 0 && double(query.neighbour_clearance) >= std::max(r.par_within, r.par_within2.value_or(0)))) {
           break;  // no neighbour wire within reach
         }
         if (query.other_overhang) {
-          // Neighbours lie across the preferred direction of this metal: the exemption needs the other metal to
-          // overhang the cut that way on both sides.
+          // The exemption asks the other metal to overhang the cut by the limit on two opposite sides "perpendicular
+          // to the side having neighbors, or the wire direction containing the cut" on this metal. The sentence can
+          // be read as either axis, so both have to reach the limit: an exemption taken on the wrong axis would
+          // drop an enclosure the rule asks for.
           const auto& o = *query.other_overhang;
-          const int64_t toward = horizontal ? o[1] : vertical ? o[0] : std::min(o[0], o[1]);
+          const int64_t toward = std::min(o[0], o[1]);
           const auto& limit = above ? r.below_enclosure : r.above_enclosure;
           if (limit && double(toward) >= *limit) {
             break;

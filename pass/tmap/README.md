@@ -38,7 +38,6 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 | `match_library.{hpp,cpp}` | Liberty cells indexed by the function they compute under every input permutation and input negation |
 | `mapper.{hpp,cpp}` | the subject graph (`Subject`), `subject_from_lnet`, the mapper (`map`) and the netlist timer (`time_netlist`) |
 | `peephole.{hpp,cpp}` | opt-in rewrites of a mapped region across cover boundaries: small cones to one or two cells, absorbed inverters (`peephole`) |
-| `native_options.hpp` | the opt-in mapper techniques `lhd synth` hands the `native` provider (`synth.tmap_fanout_cost`, `synth.tmap_peephole`) |
 | `sizer.{hpp,cpp}` | gate sizing and pin swap of one mapped region against the region budget (`size_netlist`) |
 | `design_sizer.{hpp,cpp}` | gate sizing and pin swap of the whole mapped design on the native timer, on the cells [the shared selector](../timing/README.md#setup-targets) selects (`size_design`) |
 | `tmap_backend.{hpp,cpp}` | the `Region_backend`; it reports the cover and reads the workdir physical record |

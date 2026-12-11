@@ -133,16 +133,28 @@ std::optional<int64_t> cut_table_spacing(const Cut_layer&, int64_t dbu);
 // PDNGEN conservatively includes EOL enclosures regardless of eolWidth, and its arrays can hold several cuts.
 // Signal routing retains the LEF applicability threshold and places one cut.
 enum class Cut_enclosure_policy { lef, pdngen };
+// What the PARALLEL enclosures of a cut watch on one of its metals (ENCLOSURE ... PARALLEL length [length2] WITHIN
+// within [within2]): a statement binds a cut with a neighbour wire whose edge is nearer to the cut than `within` and
+// that runs beside the cut for `length` or more (negative: the wire may end that far short of the cut). This is the
+// widest window over the PARALLEL statements for the cut and the side, in DBU: a cut with no other wire in it is
+// bound by none of them. Empty without such a statement.
+struct Cut_parallel_window {
+  double within = 0, length = 0;
+};
+std::optional<Cut_parallel_window> cut_parallel_window(const Cut_layer&, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above);
 // What the caller can prove about the surroundings of a cut. A PARALLEL enclosure binds a cut with a neighbour
 // wire on one side only; without proof it is required together with the ordinary alternatives.
 struct Cut_enclosure_query {
   Cut_enclosure_policy policy = Cut_enclosure_policy::lef;
   // Overhang (x, y; the smaller of the two sides) of the metal on the other side of the cut. Proves the
-  // BELOWENCLOSURE, ABOVEENCLOSURE and ALLSIDES exemptions of a PARALLEL rule.
+  // BELOWENCLOSURE, ABOVEENCLOSURE and ALLSIDES exemptions of a PARALLEL rule. The first two are taken only when
+  // both axes reach the limit.
   std::optional<std::array<int64_t, 2>> other_overhang;
   // No neighbour wire comes nearer than this to the cut across the preferred direction of the landing metal.
   // 0 when unknown.
   int64_t neighbour_clearance = 0;
+  // The caller keeps every other wire of the landing metal out of cut_parallel_window(): no PARALLEL statement binds.
+  bool no_neighbour = false;
   // An overhang pair without END/SIDE or HORIZONTAL/VERTICAL may go either way round. By default the larger overhang
   // runs along the preferred direction of the metal, the one a wire supplies; set this to get both.
   bool either_orientation = false;

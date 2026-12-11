@@ -7580,9 +7580,9 @@ static std::vector<dp::NodeBoxUpdate> gui_macro_rehome(const gui::Edits& edits, 
 // macro_affinity.json. Returns the number of anchors installed.
 size_t install_macro_affinity(View& v, const Options& options) {
   const auto started = std::chrono::steady_clock::now();
-  auto&      d       = v.design;
+  auto& d = v.design;
   std::set<Name> sequential;
-  const auto&    library = options.technology().cells;
+  const auto& library = options.technology().cells;
   for (const auto* family : {&library.dffs, &library.async_dffs, &library.latches}) {
     for (const auto& cell : *family) {
       sequential.emplace(cell.name);
@@ -7598,13 +7598,13 @@ size_t install_macro_affinity(View& v, const Options& options) {
                                                          : Affinity_kind::logic;
     }
   }
-  const size_t              nets = d.flat_net2pin_start.empty() ? 0 : d.flat_net2pin_start.size() - 1;
+  const size_t nets = d.flat_net2pin_start.empty() ? 0 : d.flat_net2pin_start.size() - 1;
   std::vector<std::uint8_t> undirected(nets, 0);
   for (size_t n = 0; n < nets && n < v.drivers.size(); ++n) {
     undirected[n] = v.undirected_edges.contains(v.drivers[n]);
   }
   const auto report = macro_affinity(d, kind, undirected, options.macro_affinity);
-  d.pair_anchors    = macro_affinity_anchors(report);
+  d.pair_anchors = macro_affinity_anchors(report);
   const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
   if (!options.output_dir.empty()) {
     std::string pairs;

@@ -1863,6 +1863,57 @@ macro centers entering the final legalization versus the legal result
 `weight=0` runs the targets and this report without changing GP (a baseline
 for the final-snap displacement). The final-cell stage never carries anchors.
 
+### Macro dataflow affinity during macro GP (`synth.place.macro.affinity`, opt-in)
+
+`synth.place.macro.affinity=true` (default `false`; byte-identical when off) adds direct pulls between
+movable macros that exchange data through short logic paths (`macro_affinity.hpp`). Before the macro-stage GP,
+the netlist is traced forward from each movable macro's output nets, from driver to sinks, through movable
+standard cells. The trace never passes through another macro, a fixed node or an IO, and follows only nets with
+at most `max_fanout` pins. Each register on the path starts a new stage. The trace follows at most
+`max_stages` stages, each up to `max_hops` nets. Each net that reaches another macro adds
+`stage_decay^stages * 4 / (3 + hops)` bits to that pair (a direct net adds 1), and both directions add up.
+Each pair becomes one optimizer-only native pair anchor (a smoothed two-pin pull between the macro centers, ramped
+in with `1 - overflow`, never a physical net), with weight `weight * min(bits, 64)`. The total weight is
+capped at `max_share` times the active real nets touching a movable macro. The trace runs again after a retry
+rebuilds the design. Only GP-placed macros are affected: a seeded macro-plan candidate (`macro.explore`) has no
+macro GP. `macro/macro_affinity.json` lists the pairs, their stage/hop distance, bits, weights and trace time.
+The idea follows the multi-hop macro affinity of RustEDA's RustROAD macro placer. LiveHD counts register stages
+as Hier-RTLMP does.
+
+| `synth.place.macro.affinity.*` | Default | Meaning |
+| --- | --- | --- |
+| (enable) `macro.affinity` | false | trace and install the pulls |
+| `weight` (0..1000) | 1 | pull per bit-equivalent (1 = one direct net) |
+| `max_share` (0 = no cap) | 1 | total pull cap, times the real nets on movable macros |
+| `max_stages` (0..8) | 2 | register stages a path may cross |
+| `max_hops` (1..256) | 32 | nets followed inside one stage |
+| `stage_decay` (0,1] | 0.5 | factor per register stage |
+| `max_fanout` | 32 | nets with more pins are not followed |
+
+Measured 2026-12-10 (A/B with the same binary, `io_resynth=0`, final placement WNS/TNS after repair, no routing).
+The trace takes at most 6 ms. Liteeth sky130 at 6 ns (5 macros, 4 pairs, gp_seed 1000-1003):
+
+| Arm | mean WNS (ns) | mean TNS (ns) | mean HPWL (um) |
+| --- | --- | --- | --- |
+| off | -0.88 | -8.4 | 945k |
+| weight=1 | -1.09 | -8.3 | 946k |
+| weight=16 | -0.88 | -3.7 | 869k |
+
+NVDLA partition_p asap7, tight SDC, `macro.explore=false` (6 macros, 3 pairs; seeds 1000-1002 give the same macro
+plan, so only the final-cell GP varies):
+
+| Arm | mean WNS (ps) | mean TNS (ps) | per-seed WNS (ps) |
+| --- | --- | --- | --- |
+| off | -84 | -1207 | -89, -68, -95 |
+| weight=16 | -53 | -768 | +10, -46, -124 |
+| weight=64, max_share=4 | -78 | -773 | -181, -52, -1 |
+
+The per-seed swings (about +-100 ps) are as large as the differences between arms, so no gain is established. At
+weight 16 on liteeth the HPWL and TNS improved on 4 of 4 and 3 of 4 seeds, but the macro poses at the handoff
+barely moved. At weight 1000 (uncapped) the liteeth macro plan changed a lot: two pairs ended 40-60% closer and the
+other two moved apart, with the bits-weighted pair distance unchanged. The pulls act, but the legalized plan does not
+follow them, and they compete with the density force, which grows with macro area. The option stays off.
+
 ### Soft blocks (LEF `CLASS BLOCK SOFT`)
 
 A LEF 5.8 master with `CLASS BLOCK SOFT` is a soft block: the region of a

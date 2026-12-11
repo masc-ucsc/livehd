@@ -63,3 +63,11 @@ cc_test(
     data = ["//inou/lefdef:test_data"],
     deps = [":route", "//inou/lefdef:inou_lefdef", "@googletest//:gtest_main"],
 )
+
+# LEF58 cut-class rules end to end: routes a design on the synthetic technology of inou/lefdef/tests/data.
+cc_test(
+    name = "cut_rules_route_test",
+    srcs = ["cut_rules_route_test.cpp"],
+    data = ["//inou/lefdef:test_data"],
+    deps = [":route", ":route_tech", "//inou/lefdef:inou_lefdef", "@googletest//:gtest_main"],
+)

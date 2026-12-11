@@ -119,7 +119,6 @@
 #include "pass/place/post_route_size.hpp"
 #include "pass/place/preroute_host.hpp"
 #include "pass/place/repair.hpp"
-#include "pass/tmap/native_options.hpp"
 #include "pass/place/resize_engine.hpp"
 #include "pass/place/routed_rc.hpp"
 #include "pass/place/steiner_topology.hpp"
@@ -969,14 +968,14 @@ livehd::placement::Options placement_options(const Options& opts) {
     }
   }
   {
-    auto& affinity       = out.macro_affinity;
-    affinity.enabled     = truthy(synth_set(opts, "place.macro.affinity", "false"));
-    affinity.weight      = number("place.macro.affinity.weight", "1");
-    affinity.max_share   = number("place.macro.affinity.max_share", "1");
-    affinity.max_stages  = static_cast<int>(integer("place.macro.affinity.max_stages", "2"));
-    affinity.max_hops    = static_cast<int>(integer("place.macro.affinity.max_hops", "32"));
+    auto& affinity = out.macro_affinity;
+    affinity.enabled = truthy(synth_set(opts, "place.macro.affinity", "false"));
+    affinity.weight = number("place.macro.affinity.weight", "1");
+    affinity.max_share = number("place.macro.affinity.max_share", "1");
+    affinity.max_stages = static_cast<int>(integer("place.macro.affinity.max_stages", "2"));
+    affinity.max_hops = static_cast<int>(integer("place.macro.affinity.max_hops", "32"));
     affinity.stage_decay = number("place.macro.affinity.stage_decay", "0.5");
-    affinity.max_fanout  = static_cast<int>(integer("place.macro.affinity.max_fanout", "32"));
+    affinity.max_fanout = static_cast<int>(integer("place.macro.affinity.max_fanout", "32"));
     try {
       livehd::placement::validate_macro_affinity_options(affinity);
     } catch (const std::invalid_argument& error) {
@@ -4490,8 +4489,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       = use_critical_targets && mapper_method == "pass.usyn" && tmap != usyn_sets.end() && tmap->second == "native" ? "native" : "abc";
   // The native mapper mapped the design: its covers are measured after placement, with or without the selector.
   const bool native_tmap = mapper_method == "pass.usyn" && tmap != usyn_sets.end() && tmap->second == "native";
-  // Opt-in techniques of the native mapper, read by its provider for every region it maps in this run.
-  livehd::tmap::set_native_options({truthy(synth_set(opts, "tmap_fanout_cost", "false")), truthy(synth_set(opts, "tmap_peephole", "false"))});
   place_options.resynth_mffc = cone_provider == "native";
   if (run_resynth && !livehd::synth::has_cone_provider(cone_provider)) {
     throw Lhd_error{"unsupported", "cone resynthesis requires the " + cone_provider + " provider", ""};
@@ -5265,6 +5262,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       labels["port_bypass"] = "true";
     }
     merge_mapper_sets(opts, mapper_method, labels);
+    // Opt-in techniques of the native mapper (pass.usyn labels; set only when on, so the default labels are unchanged).
+    for (const char* key : {"tmap_fanout_cost", "tmap_peephole"}) {
+      if (native_tmap && truthy(synth_set(opts, key, "false"))) {
+        labels[key] = "true";
+      }
+    }
     // A placed run carries each fanout tree as one virtual node and realizes it from positions: synthesis only bounds
     // the nets past the cap. A synthesis-only run builds the trees it keeps from the cell delays.
     if (run_place) {
@@ -5946,6 +5949,71 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       throw Lhd_error{"usage", "synth.memory=sram cannot derive the macro model from " + liberty + ": " + proxy_why, ""};
     }
     livehd::synth::scale_to_technology(tech, proxy->not_area, proxy->not_fo4_ps, proxy->not_cin_ff, proxy->voltage);
+    // The macro's pins, rails and blockages on the routing layers of synth.lef (the defaults are asap7's M1-M4): the
+    // edge pins of the left/right sides on the lowest horizontal layer from the third routing layer up, the top/bottom
+    // pins on the lowest vertical one, the rails on the power grid's macro pin layer, the blockage up to the highest.
+    if (const auto lefs = synth_set(opts, "lef", ""); !lefs.empty()) {
+      std::vector<std::string> files;
+      for (const auto f : absl::StrSplit(lefs, ',', absl::SkipEmpty())) {
+        files.emplace_back(f);
+      }
+      const auto lef = livehd::physical::read_lef(files);
+      std::string horizontal, vertical;
+      size_t top_index = 0;
+      for (size_t i = 2; i < lef.routing_layers.size() && (horizontal.empty() || vertical.empty()); ++i) {
+        const auto layer = lef.layers.find(lef.routing_layers[i]);
+        if (layer == lef.layers.end()) {
+          continue;
+        }
+        auto& pick = layer->second.direction == "HORIZONTAL" ? horizontal : vertical;
+        if (pick.empty()) {
+          pick = layer->first;
+          top_index = i;
+        }
+      }
+      if (!horizontal.empty() && !vertical.empty() && (horizontal != tech.lr_layer || vertical != tech.tb_layer)) {
+        const auto grid = lef.manufacturing_grid > 0 ? lef.manufacturing_grid : 0.001;
+        const auto on_grid = [grid](double v) { return std::ceil(v / grid - 1e-9) * grid; };
+        const auto& h = lef.layers.at(horizontal);
+        const auto& v = lef.layers.at(vertical);
+        tech.lr_layer = tech.supply_layer = horizontal;
+        tech.tb_layer = vertical;
+        tech.lr_pitch_um = on_grid(std::max({tech.lr_pitch_um, h.pitch_x, h.pitch_y}));
+        tech.tb_pitch_um = on_grid(std::max({tech.tb_pitch_um, v.pitch_x, v.pitch_y}));
+        tech.lr_width_um = on_grid(std::max(tech.lr_width_um, h.width));
+        tech.tb_width_um = on_grid(std::max(tech.tb_width_um, v.width));
+        tech.lr_len_um = on_grid(std::max(tech.lr_len_um, 3 * tech.lr_pitch_um));
+        tech.tb_len_um = on_grid(std::max(tech.tb_len_um, 3 * tech.tb_pitch_um));
+        tech.supply_pitch_um = on_grid(std::max(tech.supply_pitch_um, 8 * tech.lr_pitch_um));
+        // the rails on the layer the power grid lands on macro PG pins (the profile's macro grid), else beside the pins
+        double supply_width = 2 * h.width;  // a rail: twice the layer's minimum width, at least the via pad below
+        if (const auto* profile = livehd::physical::detect_tech_profile(lef, livehd::physical::Tech_policy::power_grid);
+            profile && !profile->pg.macro_grids.empty() && !profile->pg.macro_grids.front().connect.empty()) {
+          const auto& layer = profile->pg.macro_grids.front().connect.front()[0];
+          if (const auto it = std::ranges::find(lef.routing_layers, layer); it != lef.routing_layers.end()) {
+            tech.supply_layer = layer;
+            tech.supply_vertical = lef.layers.at(layer).direction == "VERTICAL";
+            supply_width = 2 * lef.layers.at(layer).width;
+            const auto index = static_cast<size_t>(it - lef.routing_layers.begin());
+            top_index = std::max(top_index, index);
+            // a rail must hold the via up to the grid: as wide as the rail-layer pad of a LEF via to the layer above
+            if (index + 1 < lef.routing_layers.size()) {
+              const auto& above = lef.routing_layers[index + 1];
+              for (const auto& [via_name, via] : lef.vias) {
+                const auto lower = std::ranges::find_if(via.shapes, [&](const auto& s) { return s.layer == layer; });
+                const bool upper = std::ranges::any_of(via.shapes, [&](const auto& s) { return s.layer == above; });
+                if (lower != via.shapes.end() && upper) {
+                  const auto pad = std::min(lower->rect.xh - lower->rect.xl, lower->rect.yh - lower->rect.yl);
+                  supply_width = std::max(supply_width, pad);
+                }
+              }
+            }
+          }
+        }
+        tech.supply_width_um = on_grid(std::max(tech.supply_width_um, supply_width));
+        tech.obs_layers.assign(lef.routing_layers.begin(), lef.routing_layers.begin() + static_cast<std::ptrdiff_t>(top_index + 1));
+      }
+    }
     const auto explicit_number = [&](const char* key) -> std::optional<double> {
       const auto text = synth_set(opts, key, "auto");
       if (text == "auto") {

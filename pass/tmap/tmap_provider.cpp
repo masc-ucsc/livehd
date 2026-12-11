@@ -4,7 +4,6 @@
 // Both run the shared region pipeline (synth::Region_driver) over tmap::Tmap_backend.
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -16,7 +15,6 @@
 #include "fold_engine.hpp"
 #include "host_mem.hpp"
 #include "memory_module.hpp"
-#include "native_options.hpp"
 #include "pass_partition.hpp"
 #include "region_driver.hpp"
 #include "sharing_hint.hpp"
@@ -27,8 +25,6 @@
 
 namespace livehd::tmap {
 namespace {
-
-std::atomic<bool> fanout_cost_option{false}, peephole_option{false};
 
 synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const synth::Tmap_options& request) {
   using synth::Tmap_status;
@@ -86,9 +82,8 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.reg_margin = request.reg_margin;
   options.physical = request.physical;
   options.timing_window_percent = request.timing_window_percent;
-  const auto extra = native_options();
-  options.fanout_cost = extra.fanout_cost;
-  options.peephole = extra.peephole;
+  options.fanout_cost = request.fanout_cost;
+  options.peephole = request.peephole;
   // The ABC provider's physical tail (boundary re-size, slack-to-area re-map, GIA `pre` steps) has no native
   // counterpart yet: sizing against the boundary is step 6 of the plan. Those request fields are not read.
   options.region_hook_recipe
@@ -255,12 +250,5 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
            return map_cut(logic, boundary, liberty, {none, none, none, false, "placed_color_delay"});
          });
 }  // namespace
-
-void set_native_options(const Native_options& options) {
-  fanout_cost_option.store(options.fanout_cost);
-  peephole_option.store(options.peephole);
-}
-
-Native_options native_options() { return {fanout_cost_option.load(), peephole_option.load()}; }
 
 }  // namespace livehd::tmap

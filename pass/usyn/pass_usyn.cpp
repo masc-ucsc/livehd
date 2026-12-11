@@ -261,6 +261,13 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!read("boundary_rounds", "1", mapping.boundary_rounds) || mapping.boundary_rounds < 1 || mapping.boundary_rounds > 64) {
     return invalid_option("boundary_rounds", "an integer in [1, 64]");
   }
+  for (const auto& [label, field] : {std::pair{"tmap_fanout_cost", &mapping.fanout_cost}, std::pair{"tmap_peephole", &mapping.peephole}}) {
+    if (const auto v = var.get_stage(label, "false"); v == "true" || v == "false") {
+      *field = v == "true";
+    } else {
+      return invalid_option(label, "true|false");
+    }
+  }
   if (!read("io_load", "-1", mapping.io_load) || !std::isfinite(mapping.io_load)) {
     return invalid_option("io_load", "a load in fF; negative = one typical input pin of the library");
   }
@@ -841,6 +848,8 @@ void Pass_usyn::setup() {
                        "none: ideal driver)",
                        "");
   m.add_label_optional("boundary_rounds", "rounds of the exact tmap boundary re-size (1..64)", "1");
+  m.add_label_optional("tmap_fanout_cost", "tmap=native: price the buffers a cover choice forces past max_fanout in the area rounds", "false");
+  m.add_label_optional("tmap_peephole", "tmap=native: replace small mapped cones and absorb inverters after covering when area drops", "false");
   m.add_label_optional("io_load", "load in fF on a primary output for tmap sizing; negative = one typical input pin", "-1");
   m.add_label_optional("threads", "INTERNAL shared worker setting; USYN currently serializes synthesis", "1");
   m.add_label_optional("region_opts", "Per-color targeted synthesis options JSON", "");

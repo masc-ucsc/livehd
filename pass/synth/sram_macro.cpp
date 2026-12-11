@@ -152,15 +152,21 @@ std::string lef_of(const std::string& name, const std::vector<Pin>& pins, const 
   for (const char* rail : {"VSS", "VDD"}) {
     const bool vdd = std::string(rail) == "VDD";
     out += std::format("  PIN {}\n    DIRECTION INOUT ;\n    USE {} ;\n    PORT\n      LAYER {} ;\n", rail, vdd ? "POWER" : "GROUND", t.supply_layer);
-    for (double y = t.supply_pitch_um * (vdd ? 1.5 : 0.5); y + t.supply_width_um < g.h; y += 2 * t.supply_pitch_um) {
-      out += std::format("      RECT 0.216 {:.3f} {:.3f} {:.3f} ;\n", y, g.w - 0.216, y + t.supply_width_um);
+    const double span = t.supply_vertical ? g.w : g.h;
+    for (double p = t.supply_pitch_um * (vdd ? 1.5 : 0.5); p + t.supply_width_um < span; p += 2 * t.supply_pitch_um) {
+      if (t.supply_vertical) {
+        out += std::format("      RECT {:.3f} 0.216 {:.3f} {:.3f} ;\n", p, p + t.supply_width_um, g.h - 0.216);
+      } else {
+        out += std::format("      RECT 0.216 {:.3f} {:.3f} {:.3f} ;\n", p, g.w - 0.216, p + t.supply_width_um);
+      }
     }
     out += std::format("    END\n  END {}\n", rail);
   }
-  out += std::format(
-      "  OBS\n    LAYER M1 ;\n    RECT 0 0 {:.3f} {:.3f} ;\n    LAYER M2 ;\n    RECT 0 0 {:.3f} {:.3f} ;\n    LAYER M3 ;\n    RECT "
-      "0 0 {:.3f} {:.3f} ;\n    LAYER M4 ;\n    RECT 0 0 {:.3f} {:.3f} ;\n  END\nEND {}\n\n",
-      g.w, g.h, g.w, g.h, g.w, g.h, g.w, g.h, name);
+  out += "  OBS\n";
+  for (const auto& layer : t.obs_layers) {
+    out += std::format("    LAYER {} ;\n    RECT 0 0 {:.3f} {:.3f} ;\n", layer, g.w, g.h);
+  }
+  out += std::format("  END\nEND {}\n\n", name);
   return out;
 }
 

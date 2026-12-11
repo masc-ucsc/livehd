@@ -3018,6 +3018,12 @@ Repair_result polish_placed(Result initial, const Options& requested, const Eval
     Planner planner(result.placed, options, score, *options.whatif, Resize_stage::placed, *lib, &polish);
     plan = planner.run();
   }
+  // The polish runs after the final legalization: its ECO legalizes the changed cells, unless the router owns the sites
+  // (route handoff). Wished positions without a router (synth.place.wished) had their one legalization already.
+  auto eco_options = options;
+  if (!eco_options.route_handoff) {
+    eco_options.wished = false;
+  }
   std::string trials;
   bool accepted = false, evaluated = false;
   unsigned groups = plan.groups, commits = 0;
@@ -3028,7 +3034,7 @@ Repair_result polish_placed(Result initial, const Options& requested, const Eval
     }
     const auto t = Clock::now();
     ++commits;
-    auto trial = resize_trial(result.placed, options, edits, evaluate, std::format("{}/commit_{}", directory, commits), directory + "/floorplan.def", true);
+    auto trial = resize_trial(result.placed, eco_options, edits, evaluate, std::format("{}/commit_{}", directory, commits), directory + "/floorplan.def", true);
     if (!trial.rejected.empty()) {
       trials += std::format(R"({}{{"groups":{},"edits":{},"reason":"{}","accepted":false,"seconds":{:.3f}}})", trials.empty() ? "" : ",", groups, edits.size(),
                             trial.rejected, elapsed(t));
@@ -3060,7 +3066,10 @@ Repair_result polish_placed(Result initial, const Options& requested, const Eval
   std::ofstream(options.output_dir + "/resize_polish.json") << result.report << '\n';
   if (accepted) {
     physical::write_def(result.placed.floorplan, options.output_dir + "/out.def");
-    publish_engine_qor(result.placed, prior_qor, {"timing_driven", "satlegalize", "resynth_final"}, {}, "resize_polish", result.report, options.output_dir);
+    // an ECO on the final solve: what that solve reported (its routing verdict too) stays with the placement
+    publish_engine_qor(result.placed, prior_qor,
+                       {"timing_driven", "satlegalize", "resynth_final", "legroute", "before_final_legalization", "final_legalization"}, {}, "resize_polish",
+                       result.report, options.output_dir);
   }
   result.timing = std::move(score);
   return result;

@@ -40,9 +40,9 @@ void validate_macro_affinity_options(const Macro_affinity_options& o) {
 
 namespace {
 struct Arrival {
-  int    nets   = 0;
-  double bits   = 0;
-  int    stages = 0, hops = 0;
+  int nets = 0;
+  double bits = 0;
+  int stages = 0, hops = 0;
 };
 }  // namespace
 
@@ -50,7 +50,7 @@ Macro_affinity_report macro_affinity(const dp::Design& d, const std::vector<Affi
                                      const Macro_affinity_options& options) {
   validate_macro_affinity_options(options);
   const int nodes = static_cast<int>(kind.size());
-  const int nets  = static_cast<int>(d.flat_net2pin_start.size()) - 1;
+  const int nets = static_cast<int>(d.flat_net2pin_start.size()) - 1;
   if (nodes != static_cast<int>(d.node_x.size()) || nets < 0) {
     throw std::invalid_argument("macro affinity: node roles do not match the design");
   }
@@ -70,7 +70,7 @@ Macro_affinity_report macro_affinity(const dp::Design& d, const std::vector<Affi
   const auto pin_node = [&](int p) { return d.pin2node[d.flat_net2pin[p]]; };
   // Followable nets and, per node, the followable nets it drives (CSR).
   std::vector<std::uint8_t> follow(std::max(nets, 0), 0);
-  std::vector<int>          out_start(nodes + 1, 0), out_nets;
+  std::vector<int> out_start(nodes + 1, 0), out_nets;
   for (int n = 0; n < nets; ++n) {
     const int begin = d.flat_net2pin_start[n], end = d.flat_net2pin_start[n + 1];
     if (!active(n) || end - begin < 2) {
@@ -92,7 +92,7 @@ Macro_affinity_report macro_affinity(const dp::Design& d, const std::vector<Affi
     }
     for (int p = begin; p < end; ++p) {
       const int node = pin_node(p);
-      bool      repeated = false;  // a node with two pins on the net drives it once
+      bool repeated = false;  // a node with two pins on the net drives it once
       for (int q = begin; q < p && !repeated; ++q) {
         repeated = pin_node(q) == node;
       }
@@ -124,18 +124,18 @@ Macro_affinity_report macro_affinity(const dp::Design& d, const std::vector<Affi
     int node, hops, total;
   };
   std::vector<std::uint32_t> seen(nodes, 0);
-  std::uint32_t              epoch = 0;
-  std::vector<Arrival>       arrival(macros.size());
-  std::vector<int>           touched;
+  std::uint32_t epoch = 0;
+  std::vector<Arrival> arrival(macros.size());
+  std::vector<int> touched;
   std::map<std::pair<int, int>, Macro_affinity_pair> pairs;
-  std::vector<Item>          current, next_stage;
+  std::vector<Item> current, next_stage;
   for (const int source : macros) {
     ++epoch;
     seen[source] = epoch;
     touched.clear();
     current.assign(1, Item{source, 0, 0});
     int64_t visits = 0;
-    bool    stop   = false;
+    bool stop = false;
     for (int stage = 0; stage <= options.max_stages && !current.empty() && !stop; ++stage) {
       const double stage_factor = std::pow(options.stage_decay, stage);
       next_stage.clear();
@@ -154,7 +154,7 @@ Macro_affinity_report macro_affinity(const dp::Design& d, const std::vector<Affi
               if (a.nets == 0) {
                 touched.push_back(macro_index[v]);
                 a.stages = stage;
-                a.hops   = u.total + 1;
+                a.hops = u.total + 1;
               }
               ++a.nets;
               a.bits += stage_factor * 4. / (3. + u.total + 1);
@@ -183,15 +183,15 @@ Macro_affinity_report macro_affinity(const dp::Design& d, const std::vector<Affi
     report.visits += std::min(visits, options.max_visits);
     report.truncated += stop;
     for (const int t : touched) {
-      auto&       a      = arrival[t];
-      const int   target = macros[t];
-      const auto  key    = std::minmax(source, target);
-      auto&       pair   = pairs[{key.first, key.second}];
+      auto& a = arrival[t];
+      const int target = macros[t];
+      const auto key = std::minmax(source, target);
+      auto& pair = pairs[{key.first, key.second}];
       if (pair.nets == 0 || std::pair{a.stages, a.hops} < std::pair{pair.stages, pair.hops}) {
         pair.stages = a.stages;
-        pair.hops   = a.hops;
+        pair.hops = a.hops;
       }
-      pair.first  = key.first;
+      pair.first = key.first;
       pair.second = key.second;
       pair.nets += a.nets;
       pair.bits += a.bits;
@@ -199,7 +199,7 @@ Macro_affinity_report macro_affinity(const dp::Design& d, const std::vector<Affi
     }
   }
   for (auto& [key, pair] : pairs) {
-    pair.bits   = std::min(pair.bits, options.bit_cap);
+    pair.bits = std::min(pair.bits, options.bit_cap);
     pair.weight = options.weight * pair.bits;
     report.total_weight += pair.weight;
     report.pairs.push_back(pair);

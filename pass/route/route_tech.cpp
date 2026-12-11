@@ -147,6 +147,20 @@ std::optional<std::string> apply_cut_rules(Tech_cut& c, const ph::Technology& te
         return reach.has_value();
       };
       if (!fit()) {
+        // A PARALLEL statement binds only a cut with a neighbour wire in its window. When it is the one statement
+        // the via cannot meet, the via stays in use and the router keeps other wires out of that window.
+        if (const auto window = ph::cut_parallel_window(rule, dbu, size, above == 1)) {
+          query.no_neighbour = true;
+          if (fit()) {
+            const auto up = [](double v) { return int(std::ceil(v - 1e-6)); };
+            (above ? c.upper_keep_across : c.lower_keep_across) = int(size[across] / 2) + std::max(1, up(window->within));
+            (above ? c.upper_keep_along : c.lower_keep_along) = std::max(0, int(size[along] / 2) + up(-window->length));
+          } else {
+            query.no_neighbour = false;
+          }
+        }
+      }
+      if (!reach) {
         // WARNING: this accepts a via that does not meet the rule as written. An EOL statement can ask for more metal
         // beside the cut than a default wire has (ASAP7 does for its own default vias). The wire can still give the
         // overhang toward its end; the side overhang is waived and reported (Tech_stack::notes, the router's
@@ -213,10 +227,12 @@ std::string pin_access_layer(const ph::Technology& tech) {
 
 using Via_entry = decltype(ph::Technology::vias)::value_type;
 
-// The single-cut via with the least overhang across the two tracks. `why` receives the cut rule that ruled a
+// The single-cut via with the least overhang across the two tracks, among those whose cut counts for the cuts the
+// MINIMUMCUT of the two metals asks (a cut class can count as several). `why` receives the rule that ruled a
 // candidate out when none is left.
 std::optional<Tech_cut> connecting_via(const ph::Technology& tech, const std::string& lower, const std::string& upper, bool lower_h, bool upper_h, int64_t dbu,
                                        const std::vector<const Via_entry*>& choices, bool lower_is_pin, std::string& why) {
+  const int minimum_cuts = ph::minimum_cuts(tech, lower, upper, tech.layers.at(lower).width, tech.layers.at(upper).width);
   const auto at = [&](double um) { return int(std::llround(um * double(dbu))); };
   std::optional<Tech_cut> best;
   double best_score = 0;
@@ -267,8 +283,14 @@ std::optional<Tech_cut> connecting_via(const ph::Technology& tech, const std::st
       why = std::move(*reason);
       continue;
     }
-    // A via that may stand alone goes before one whose cut class needs a neighbouring cut (LEF58_MAXSPACING).
-    if (best && ((c.lonely > 0) != (best->lonely > 0) ? c.lonely > 0 : score >= best_score - 1e-9)) {
+    if (minimum_cuts > c.cuts) {
+      why = "MINIMUMCUT requires " + std::to_string(minimum_cuts) + " cuts between " + lower + " and " + upper;
+      continue;
+    }
+    // A via that may stand alone goes before one whose cut class needs a neighbouring cut (LEF58_MAXSPACING), and a
+    // via that meets its enclosures anywhere before one that needs the tracks beside it empty (PARALLEL).
+    const auto rank = [](const Tech_cut& v) { return 2 * int(v.lonely > 0) + int(v.keeps_neighbours_away()); };
+    if (best && (rank(c) != rank(*best) ? rank(c) > rank(*best) : score >= best_score - 1e-9)) {
       continue;
     }
     best = std::move(c);
@@ -327,11 +349,6 @@ void select_connected_cuts(Tech_stack& out, const ph::Technology& tech, int64_t 
         if (!why.empty()) {
           blocked[i] = std::move(why);
         }
-        continue;
-      }
-      const int cuts = ph::minimum_cuts(tech, order[i], order[j], tech.layers.at(order[i]).width, metal.width);
-      if (cuts > via->cuts) {
-        blocked[i] = "MINIMUMCUT requires " + std::to_string(cuts) + " cuts between " + order[i] + " and " + order[j];
         continue;
       }
       link.cut = std::move(*via);

@@ -156,6 +156,8 @@ struct Layer {
   int bump = 0;  // how far the widest via pad sticks out beside a wire of this layer
   // When a via pad extends into the spacing of a neighbouring track, the via needs that track clear over the pad's width.
   bool wide_pad = false;
+  // Some via on this layer is legal only without a neighbour wire beside its cut (Tech_cut::keeps_neighbours_away).
+  bool via_keep = false;
   // LEF58_RECTONLY: no metal across the tracks (a port jog) on this layer.
   bool rect_only = false;
   // Spacing kept from metal at least this wide, from the LEF width table; empty when the LEF has none.
@@ -555,7 +557,86 @@ struct Router {
         }
       }
     }
-    return pads_clear(k, x, y, net);
+    return pads_clear(k, x, y, net) && (!c.keeps_neighbours_away() || via_keep_clear(k, x, y));
+  }
+  // LEF58_ENCLOSURE PARALLEL. A via whose metal is short of a PARALLEL enclosure is legal while no other wire of that
+  // metal is in the window the rule watches (Tech_cut::*_keep_*): on another track, with an edge nearer than
+  // keep_across to the via centre, and reaching into keep_along of it along the track. Wires of the via's own net
+  // count: the rule looks at metal, not at nets. Blockages count as the metal they stand for.
+  // With `owners`, nothing is judged: the nets whose wires are in the window are collected (for rip-up).
+  bool via_keep_clear(int k, int x, int y, std::set<int>* owners = nullptr) const {
+    const auto& c = CL[k];
+    for (const bool upper : {true, false}) {
+      const int l = upper ? k : k - 1;
+      const int across = upper ? c.upper_keep_across : c.lower_keep_across, along = upper ? c.upper_keep_along : c.lower_keep_along;
+      if (across <= 0 || l < 0 || l >= int(L.size())) {
+        continue;
+      }
+      const auto& ly = L[l];
+      const int centre = ly.horiz ? y : x, at = ly.horiz ? x : y;
+      const int half = ly.w / 2 + ly.bump;  // a via pad on the other track is metal too
+      auto b = std::upper_bound(ly.tc.begin(), ly.tc.end(), centre - across - half);
+      for (; b != ly.tc.end() && *b < centre + across + half; ++b) {
+        if (*b == centre) {
+          continue;  // the via's own track
+        }
+        const auto& segs = ly.tr[b - ly.tc.begin()].s;
+        auto it = std::lower_bound(segs.begin(), segs.end(), at - along, [](const Seg& seg, int lo) { return seg.hi < lo; });
+        for (; it != segs.end() && it->lo <= at + along; ++it) {
+          if (owners) {
+            if (it->net >= 0) {
+              owners->insert(it->net);
+            }
+          } else if (!is_keep(it->net) && !skipped(it->net)) {  // a reserved gap is not metal
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+  // The other direction: metal from lo to hi on track t of layer l against the vias that need the window beside
+  // their cut empty. A via on this very track is the wire's own or is kept apart by the interval rules.
+  // With `owners`, the nets of those vias are collected instead.
+  bool wire_clear_of_via_keeps(int l, int t, int lo, int hi, std::set<int>* owners = nullptr) const {
+    const auto& ly = L[l];
+    const int c = ly.tc[t];
+    for (const int k : {l, l + 1}) {  // vias that come up to this layer, and vias that leave it upward
+      if (k >= int(CL.size())) {
+        continue;
+      }
+      const auto& cl = CL[k];
+      const int across = k == l ? cl.upper_keep_across : cl.lower_keep_across, along = k == l ? cl.upper_keep_along : cl.lower_keep_along;
+      if (across <= 0) {
+        continue;
+      }
+      const int half = ly.w / 2 + ly.bump;
+      const int side = across + half + std::max(cl.hx, cl.hy), ends = along + std::max(cl.hx, cl.hy);
+      const int xl = ly.horiz ? lo - ends : c - side, xh = ly.horiz ? hi + ends : c + side;
+      const int yl = ly.horiz ? c - side : lo - ends, yh = ly.horiz ? c + side : hi + ends;
+      for (int bx = xl / bucket - 1; bx <= xh / bucket + 1; ++bx) {
+        for (int by = yl / bucket - 1; by <= yh / bucket + 1; ++by) {
+          const auto it = cl.buckets.find(bkey(bx, by));
+          if (it == cl.buckets.end()) {
+            continue;
+          }
+          for (const auto& o : it->second) {
+            if (owners ? o.net < 0 : (o.net < 0 && o.net != provisional) || skipped(o.net)) {
+              continue;  // a cut shape of a cell or a blockage is not one of the router's vias
+            }
+            const int ox = (o.xl + o.xh) / 2, oy = (o.yl + o.yh) / 2;
+            const int centre = ly.horiz ? oy : ox, at = ly.horiz ? ox : oy;
+            if (centre != c && std::abs(centre - c) - half < across && lo <= at + along && hi >= at - along) {
+              if (!owners) {
+                return false;
+              }
+              owners->insert(o.net);
+            }
+          }
+        }
+      }
+    }
+    return true;
   }
   // R5. Two via pads wider than their wires can violate spacing on neighbouring tracks even when each pad clears a wire.
   // Track those pads on their metal layer and enforce spacing between nets.
@@ -1502,6 +1583,27 @@ struct Router {
       if (far_run > 4095) {
         throw std::runtime_error("cut spacing too wide for the search key");
       }
+      // A via that needs the tracks beside its cut empty (LEF58_ENCLOSURE PARALLEL): the wires of that layer are
+      // checked against it. Not when the next track is already outside the window: nothing can come that near.
+      const size_t k = CL.size();
+      const auto watch = [&](int& across, int& along, size_t l) {
+        if (across <= 0 || l >= L.size()) {
+          across = along = 0;
+          return;
+        }
+        int gap = INT32_MAX;
+        for (size_t t = 1; t < L[l].tc.size(); ++t) {
+          gap = std::min(gap, L[l].tc[t] - L[l].tc[t - 1]);
+        }
+        if (gap - L[l].w / 2 - L[l].bump >= across) {
+          across = along = 0;
+          ++stat["via_keep_never_binds_" + cl.name];
+        } else {
+          L[l].via_keep = true;
+        }
+      };
+      watch(cl.upper_keep_across, cl.upper_keep_along, k);
+      watch(cl.lower_keep_across, cl.lower_keep_along, k - 1);  // k 0: the pin layer, which has no such condition
       CL.push_back(std::move(cl));
     }
     setup_trunk_costs();
@@ -5703,6 +5805,10 @@ struct Router {
         }
       }
       if (!changed) {
+        if (ly.via_keep && net >= 0 && !wire_clear_of_via_keeps(l, t, lo, hi)) {
+          ++stat["reject_via_keep_" + ly.name];
+          return false;
+        }
         undo.save(&ly.tr[t]);
         auto it = std::lower_bound(T.begin(), T.end(), lo, [](const Seg& s, int v) { return s.hi < v; });
         auto e = it;
@@ -6059,6 +6165,9 @@ struct Router {
           }
           // A wire run extends ly.ext past its end stops to cover via landings. Include that metal when checking this step.
           if (ly.wide_pad && !wire_clear_of_pads(l, t, std::min(a, a2) - ly.ext, std::max(a, a2) + ly.ext, ni)) {
+            continue;
+          }
+          if (ly.via_keep && !wire_clear_of_via_keeps(l, t, std::min(a, a2) - ly.ext, std::max(a, a2) + ly.ext)) {
             continue;
           }
           float step = float(std::abs(a2 - a) * wire_cost[l]);
@@ -7848,6 +7957,11 @@ struct Router {
                   dry_victims.insert(sg.net);
                 }
               }
+              if (L[l].via_keep) {  // the vias this run would pass beside
+                wire_clear_of_via_keeps(l, t, lo, hi, &dry_victims);
+              }
+            } else if (pl >= 0 && l != pl && CL[std::max(l, pl)].keeps_neighbours_away()) {
+              via_keep_clear(std::max(l, pl), x, y, &dry_victims);  // the wires beside this via
             }
             pl = l;
             pt = t;
@@ -7857,6 +7971,12 @@ struct Router {
             tree.yl = std::min(tree.yl, y);
             tree.yh = std::max(tree.yh, y);
           }
+          for (const Cand* c : {src, dst}) {  // and the wires beside the vias on the pins
+            if (c && c->cut >= 0 && CL[c->cut].keeps_neighbours_away()) {
+              via_keep_clear(c->cut, c->x, c->y, &dry_victims);
+            }
+          }
+          dry_victims.erase(ni);
           p.conn = true;
           net.pins[order[0]].conn = true;
           tree_started = true;
@@ -11556,6 +11676,12 @@ struct Router {
         ++stat["vias_" + CL[v.cl].name];
         if (CL[v.cl].lonely > 0 && alone(v.cl, v.x, v.y)) {
           ++stat["vias_alone_" + CL[v.cl].name];
+        }
+        // WARNING: a non-zero count is a violation of a LEF58_ENCLOSURE PARALLEL statement in the written layout.
+        // The search and every wire placement keep the window beside such a via empty; metal that reaches the
+        // tracks another way (adopted or fixed wires) is not held back, and this count is what tells.
+        if (CL[v.cl].keeps_neighbours_away()) {
+          stat["vias_beside_wire_" + CL[v.cl].name] += !via_keep_clear(v.cl, v.x, v.y);
         }
       }
     }

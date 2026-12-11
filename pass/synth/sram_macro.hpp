@@ -43,6 +43,8 @@ struct Sram_tech {
   std::string lr_layer = "M4";
   std::string tb_layer = "M3";
   std::string supply_layer = "M4";
+  bool supply_vertical = false;  // rails along the supply layer's preferred direction (they cross the grid above)
+  std::vector<std::string> obs_layers = {"M1", "M2", "M3", "M4"};  // blocked over the whole macro body
   double supply_width_um = 0.096;
   double supply_pitch_um = 0.768;
   double clk_to_q_ns = 0.218;  // a clocked read; also an address-to-data delay for an asynchronous one

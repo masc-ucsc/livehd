@@ -27,3 +27,10 @@ seven-cell files above stay as they are.
 `sky130hd_mux4.lef.fragment` holds `sky130_fd_sc_hd__mux4_1`, copied unchanged from the same
 `sky130_fd_sc_hd_merged.lef`. `pass/route/route_test.cpp` appends it to `sky130hd.lef` to replay the Minimax
 `_4087_/A2` pin escape.
+
+`cut_rules_toy.lef` is not from any kit: a synthetic technology written for LiveHD (four metals, three cut layers,
+an inverter and a two-input cell with M1 pins) whose cut layers state LEF58 cut-class rules. V1 has a spacing table
+with a parallel-run-length header, V2 a PARALLEL enclosure and two default vias, V3 a two-cut bar class with ORIENT,
+END/SIDE enclosures and a WIDTH group under a MINIMUMCUT metal. `pass/route/cut_rules_route_test.cpp` routes a
+five-net design on it and on copies with one rule changed, among them one without the wider V2 via, where the router
+has to keep the M3 tracks beside every V2 cut empty.

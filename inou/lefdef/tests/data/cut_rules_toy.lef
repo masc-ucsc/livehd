@@ -1,0 +1,233 @@
+# Synthetic technology for the cut-rule tests of LiveHD: four metals, three cut layers and three small cells.
+# Nothing here is taken from a foundry kit. Each cut layer states the LEF58 cut-class rules one group of tests needs:
+#   V1  one class, a spacing table with a parallel-run-length header (PRL ... MAXXY) and no DEFAULT
+#   V2  a plain enclosure and a PARALLEL one that asks more metal over a cut with a neighbour wire; two default vias
+#   V3  a two-cut bar class with ORIENT, END/SIDE enclosures, a WIDTH group with EXCEPTEXTRACUT, under a MINIMUMCUT metal
+VERSION 5.8 ;
+BUSBITCHARS "[]" ;
+DIVIDERCHAR "/" ;
+UNITS
+  DATABASE MICRONS 1000 ;
+END UNITS
+MANUFACTURINGGRID 0.005 ;
+
+PROPERTYDEFINITIONS
+  LAYER LEF58_CUTCLASS STRING ;
+  LAYER LEF58_ENCLOSURE STRING ;
+  LAYER LEF58_SPACINGTABLE STRING ;
+  LAYER LEF58_MAXSPACING STRING ;
+END PROPERTYDEFINITIONS
+
+SITE toy
+  CLASS CORE ;
+  SYMMETRY Y ;
+  SIZE 0.40 BY 3.20 ;
+END toy
+
+LAYER M1
+  TYPE ROUTING ;
+  DIRECTION VERTICAL ;
+  PITCH 0.40 ;
+  WIDTH 0.14 ;
+  SPACING 0.14 ;
+END M1
+
+LAYER V1
+  TYPE CUT ;
+  WIDTH 0.14 ;
+  SPACING 0.14 ;
+  PROPERTY LEF58_CUTCLASS "CUTCLASS SQ WIDTH 0.14 ;" ;
+  PROPERTY LEF58_SPACINGTABLE "SPACINGTABLE PRL 0 MAXXY CUTCLASS SQ SQ 0.14 0.16 ;" ;
+  PROPERTY LEF58_ENCLOSURE "ENCLOSURE CUTCLASS SQ 0.03 0.00 ;" ;
+END V1
+
+LAYER M2
+  TYPE ROUTING ;
+  DIRECTION HORIZONTAL ;
+  PITCH 0.40 ;
+  WIDTH 0.14 ;
+  SPACING 0.14 ;
+END M2
+
+LAYER V2
+  TYPE CUT ;
+  WIDTH 0.14 ;
+  SPACING 0.14 ;
+  PROPERTY LEF58_CUTCLASS "CUTCLASS SQ WIDTH 0.14 ;" ;
+  PROPERTY LEF58_ENCLOSURE "
+    ENCLOSURE CUTCLASS SQ 0.03 0.00 ;
+    ENCLOSURE CUTCLASS SQ ABOVE 0.05 0.05 PARALLEL 0.00 -0.10 WITHIN 0.20 0.45 BELOWENCLOSURE 0.20 ;" ;
+END V2
+
+LAYER M3
+  TYPE ROUTING ;
+  DIRECTION VERTICAL ;
+  PITCH 0.40 ;
+  WIDTH 0.14 ;
+  SPACING 0.14 ;
+END M3
+
+LAYER V3
+  TYPE CUT ;
+  WIDTH 0.14 ;
+  SPACING 0.16 ;
+  PROPERTY LEF58_CUTCLASS "
+    CUTCLASS SQ WIDTH 0.14 ;
+    CUTCLASS BAR WIDTH 0.14 LENGTH 0.28 CUTS 2 ORIENT VERTICAL ;" ;
+  PROPERTY LEF58_ENCLOSURE "
+    ENCLOSURE CUTCLASS SQ 0.03 0.00 ;
+    ENCLOSURE CUTCLASS BAR BELOW END 0.03 SIDE 0.00 ;
+    ENCLOSURE CUTCLASS BAR ABOVE END 0.00 SIDE 0.03 ;
+    ENCLOSURE CUTCLASS BAR ABOVE END 0.00 SIDE 0.06 WIDTH 0.28 EXCEPTEXTRACUT 0.30 ;" ;
+END V3
+
+LAYER M4
+  TYPE ROUTING ;
+  DIRECTION HORIZONTAL ;
+  PITCH 0.80 ;
+  WIDTH 0.28 ;
+  SPACING 0.28 ;
+  MINIMUMCUT 2 WIDTH 0.20 FROMBELOW ;
+END M4
+
+VIA VIA12 DEFAULT
+  LAYER M1 ;
+    RECT -0.07 -0.10 0.07 0.10 ;
+  LAYER V1 ;
+    RECT -0.07 -0.07 0.07 0.07 ;
+  LAYER M2 ;
+    RECT -0.10 -0.07 0.10 0.07 ;
+END VIA12
+
+# The M3 pad overhangs the cut along the wire only.
+VIA VIA23 DEFAULT
+  LAYER M2 ;
+    RECT -0.10 -0.07 0.10 0.07 ;
+  LAYER V2 ;
+    RECT -0.07 -0.07 0.07 0.07 ;
+  LAYER M3 ;
+    RECT -0.07 -0.10 0.07 0.10 ;
+END VIA23
+
+# The M3 pad overhangs the cut by 0.05 on every side: what the PARALLEL enclosure asks.
+VIA VIA23_P DEFAULT
+  LAYER M2 ;
+    RECT -0.10 -0.07 0.10 0.07 ;
+  LAYER V2 ;
+    RECT -0.07 -0.07 0.07 0.07 ;
+  LAYER M3 ;
+    RECT -0.12 -0.12 0.12 0.12 ;
+END VIA23_P
+
+VIA VIA34 DEFAULT
+  LAYER M3 ;
+    RECT -0.07 -0.10 0.07 0.10 ;
+  LAYER V3 ;
+    RECT -0.07 -0.07 0.07 0.07 ;
+  LAYER M4 ;
+    RECT -0.10 -0.14 0.10 0.14 ;
+END VIA34
+
+# One upright bar cut, which counts as two cuts.
+VIA VIA34_BAR DEFAULT
+  LAYER M3 ;
+    RECT -0.07 -0.17 0.07 0.17 ;
+  LAYER V3 ;
+    RECT -0.07 -0.14 0.07 0.14 ;
+  LAYER M4 ;
+    RECT -0.10 -0.14 0.10 0.14 ;
+END VIA34_BAR
+
+MACRO toy_inv
+  CLASS CORE ;
+  ORIGIN 0 0 ;
+  SIZE 1.20 BY 3.20 ;
+  SYMMETRY X Y ;
+  SITE toy ;
+  PIN A
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER M1 ;
+        RECT 0.13 0.60 0.27 2.60 ;
+    END
+  END A
+  PIN Y
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER M1 ;
+        RECT 0.93 0.60 1.07 2.60 ;
+    END
+  END Y
+  PIN VDD
+    DIRECTION INOUT ;
+    USE POWER ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER M2 ;
+        RECT 0.00 3.10 1.20 3.30 ;
+    END
+  END VDD
+  PIN VSS
+    DIRECTION INOUT ;
+    USE GROUND ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER M2 ;
+        RECT 0.00 -0.10 1.20 0.10 ;
+    END
+  END VSS
+END toy_inv
+
+MACRO toy_nand2
+  CLASS CORE ;
+  ORIGIN 0 0 ;
+  SIZE 1.60 BY 3.20 ;
+  SYMMETRY X Y ;
+  SITE toy ;
+  PIN A
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER M1 ;
+        RECT 0.13 0.60 0.27 2.60 ;
+    END
+  END A
+  PIN B
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER M1 ;
+        RECT 0.53 0.60 0.67 2.60 ;
+    END
+  END B
+  PIN Y
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER M1 ;
+        RECT 1.33 0.60 1.47 2.60 ;
+    END
+  END Y
+  PIN VDD
+    DIRECTION INOUT ;
+    USE POWER ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER M2 ;
+        RECT 0.00 3.10 1.60 3.30 ;
+    END
+  END VDD
+  PIN VSS
+    DIRECTION INOUT ;
+    USE GROUND ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER M2 ;
+        RECT 0.00 -0.10 1.60 0.10 ;
+    END
+  END VSS
+END toy_nand2
+
+END LIBRARY

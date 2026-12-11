@@ -115,7 +115,6 @@ cc_library(
         "tmap_provider.cpp",
     ],
     hdrs = [
-        "native_options.hpp",
         "tmap_backend.hpp",
         ":tmap_salt",
     ],

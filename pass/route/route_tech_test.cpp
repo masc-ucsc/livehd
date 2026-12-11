@@ -344,11 +344,27 @@ TEST(RouteTech, CutEnclosureLengthensTheWireUnderTheViaOrRulesTheViaOut) {
   EXPECT_EQ(m5_ext(), 27);
   enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 ; ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.02 PARALLEL 0.01 WITHIN 0.025 ;"};
   EXPECT_EQ(m5_ext(), 32);
-  // The M4 pad overhangs the cut by 11 nm toward the neighbours of the M5 wire.
-  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 ; ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.02 PARALLEL 0.01 WITHIN 0.025 BELOWENCLOSURE 0.011 ;"};
+  // The M4 metal overhangs the cut by 11 nm along its wire and by nothing across it. The exemption of the lower
+  // metal needs its limit on both axes (the reference fits either), so only a limit of nothing is met here.
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 ; ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.02 PARALLEL 0.01 WITHIN 0.025 BELOWENCLOSURE 0.0 ;"};
   EXPECT_EQ(m5_ext(), 27);
-  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 ; ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.02 PARALLEL 0.01 WITHIN 0.025 BELOWENCLOSURE 0.012 ;"};
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 ; ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.02 PARALLEL 0.01 WITHIN 0.025 BELOWENCLOSURE 0.011 ;"};
   EXPECT_EQ(m5_ext(), 32);
+  // Metal beside the cut, which a default wire lacks, asked only of a cut with a neighbour wire in the window: the
+  // via stays, on the condition that the window stays empty. It is measured from the via centre: the 12 nm half cut
+  // and the 25 nm across, and along the wire the half cut less the 10 nm a neighbour has to run beside the cut.
+  enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.0 ; ENCLOSURE CUTCLASS Vx ABOVE 0.005 0.005 PARALLEL 0.01 WITHIN 0.025 ;"};
+  EXPECT_EQ(m5_ext(), 27);
+  {
+    const auto kept = stack();
+    EXPECT_EQ(kept.cuts.at(3).via, "VIA45");
+    EXPECT_EQ(kept.cuts.at(3).upper_keep_across, 37);
+    EXPECT_EQ(kept.cuts.at(3).upper_keep_along, 2);
+    EXPECT_EQ(kept.cuts.at(3).lower_keep_across, 0);
+    EXPECT_TRUE(kept.cuts.at(3).keeps_neighbours_away());
+    EXPECT_FALSE(kept.cuts.at(2).keeps_neighbours_away());
+    EXPECT_TRUE(kept.notes.empty());
+  }
   // HOLLOW frees the middle of a cut that bridges two shapes; a wire under the whole cut keeps the overhangs.
   enclosure = {"ENCLOSURE CUTCLASS Vx ABOVE 0.0 0.02 HOLLOW VERTICAL 0.004 ;"};
   EXPECT_EQ(m5_ext(), 32);

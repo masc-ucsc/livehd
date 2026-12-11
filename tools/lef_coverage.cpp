@@ -133,7 +133,8 @@ int main(int argc, char** argv) {
       layers.push_back(layer.name + "(ext=" + std::to_string(layer.ext) + ",bump=" + std::to_string(layer.bump) + ")");
     }
     for (const auto& cut : stack.cuts) {
-      cuts.push_back(cut.name + ":" + cut.via);
+      // A via that is legal only while no other wire runs beside its cut (LEF58_ENCLOSURE PARALLEL): the router keeps it so.
+      cuts.push_back(cut.name + ":" + cut.via + (cut.keeps_neighbours_away() ? "(no wire beside)" : ""));
     }
     std::cout << "track router: ok pins=" << stack.pin_layer << " layers=" << join(layers) << " vias=" << join(cuts) << " unused=" << join(stack.unused)
               << (stack.blocked.empty() ? "" : " (" + stack.blocked + ")") << '\n';

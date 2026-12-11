@@ -60,6 +60,12 @@ struct Tech_cut {
   // when the layer has no single-cut via of a class without the rule; the router then counts the vias left alone.
   int lonely = 0;
   std::string note;  // a rule of the cut layer the via does not always meet (see Tech_stack::notes)
+  // LEF58_ENCLOSURE PARALLEL asks more metal over (or under) a cut that has a neighbour wire near it than this via
+  // has. The via is legal as long as no other wire of that metal is in the window the statements watch, and the
+  // router keeps it so: no metal on another track whose edge is nearer than keep_across to the via centre, across
+  // the tracks, and that reaches into [-keep_along, +keep_along] of it along them. 0 across: no condition.
+  int lower_keep_across = 0, lower_keep_along = 0, upper_keep_across = 0, upper_keep_along = 0;
+  bool keeps_neighbours_away() const { return lower_keep_across > 0 || upper_keep_across > 0; }
 };
 struct Tech_stack {
   std::string pin_layer;                 // the layer standard-cell pins are on; not routed

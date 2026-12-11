@@ -211,13 +211,23 @@ TEST(CutRules, ParallelBindsUnlessTheNeighbourOrTheExemptionIsProven) {
                 .neighbour_clearance = 60
   }),
             (Enclosures{{0, 20}}));
-  // BELOWENCLOSURE: the lower metal overhangs the cut toward the neighbours (across this vertical layer: in x).
+  // Or the caller keeps the window empty itself.
+  EXPECT_EQ(above({
+                .no_neighbour = true
+  }),
+            (Enclosures{{0, 20}}));
+  // BELOWENCLOSURE: the lower metal overhangs the cut by the limit on two opposite sides. The reference names the
+  // sides in words that fit either axis, so the exemption is taken only when both axes reach the limit.
   EXPECT_EQ(above({
                 .other_overhang = {{49, 60}}
   }),
             (Enclosures{{15, 20}}));
   EXPECT_EQ(above({
                 .other_overhang = {{50, 0}}
+  }),
+            (Enclosures{{15, 20}}));
+  EXPECT_EQ(above({
+                .other_overhang = {{50, 50}}
   }),
             (Enclosures{{0, 20}}));
   // ALLSIDES: the smaller value on every side and the larger on two opposite ones.
@@ -233,6 +243,26 @@ TEST(CutRules, ParallelBindsUnlessTheNeighbourOrTheExemptionIsProven) {
   EXPECT_EQ(rule.par_length, -80);
   EXPECT_EQ(rule.par_length2, -100);
   EXPECT_EQ(rule.par_within2, 60);
+}
+
+TEST(CutRules, ParallelWindowIsTheWidestLookOfTheStatementsForTheCutAndTheSide) {
+  const auto cut = cut_layer(
+      "ENCLOSURE CUTCLASS VA ABOVE 0.02 0.0 ;"
+      "ENCLOSURE CUTCLASS VA ABOVE 0.015 0.015 PARALLEL -0.08 -0.1 WITHIN 0.04 0.06 ;"
+      "ENCLOSURE CUTCLASS VA ABOVE 0.03 0.03 PARALLEL 0.01 WITHIN 0.07 ;"
+      "ENCLOSURE CUTCLASS VB BELOW 0.03 0.03 PARALLEL 0.02 WITHIN 0.09 ;");
+  // The farthest a neighbour is looked for, and the shortest run beside the cut that makes it one.
+  const auto above = cut_parallel_window(cut, dbu, square, true);
+  ASSERT_TRUE(above.has_value());
+  EXPECT_EQ(above->within, 70);
+  EXPECT_EQ(above->length, -100);
+  EXPECT_FALSE(cut_parallel_window(cut, dbu, square, false).has_value());
+  const auto under_bar = cut_parallel_window(cut, dbu, bar, false);
+  ASSERT_TRUE(under_bar.has_value());
+  EXPECT_EQ(under_bar->within, 90);
+  EXPECT_EQ(under_bar->length, 20);
+  EXPECT_FALSE(cut_parallel_window(cut, dbu, bar, true).has_value());
+  EXPECT_FALSE(cut_parallel_window(cut_layer("ENCLOSURE CUTCLASS VA ABOVE 0.02 0.0 ;"), dbu, square, true).has_value());
 }
 
 TEST(CutRules, EndOfLineQualifiers) {
