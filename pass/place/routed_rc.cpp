@@ -126,6 +126,73 @@ Route_tracks route_tracks(const ph::Technology& tech, const ph::Floorplan& fp) {
   }
   return out;
 }
+std::vector<Route_coupling> route_couplings(const ph::Technology& tech, const ph::Floorplan& fp, const Route_tracks& tracks, const Wire_coupling& profile) {
+  using Span = std::tuple<int64_t, int64_t, uint32_t>;  // lo, hi, net
+  struct Merged {
+    std::vector<Span> spans;  // per net unioned, sorted by low end
+    int64_t longest = 0;
+  };
+  // Only the lines of characterized layers with a coupling part: each net's spans unioned.
+  std::map<std::tuple<std::string, bool, int64_t>, Merged> lines;
+  for (const auto& [key, line] : tracks.lines) {
+    const auto k = profile.coupling_ff_um.find(std::get<0>(key));
+    if (k == profile.coupling_ff_um.end() || !(k->second.second > 0)) {
+      continue;
+    }
+    std::vector<std::tuple<uint32_t, int64_t, int64_t>> by_net;
+    by_net.reserve(line.spans.size());
+    for (const auto& [lo, hi, n] : line.spans) {
+      by_net.emplace_back(n, lo, hi);
+    }
+    std::ranges::sort(by_net);
+    auto& m = lines[key];
+    for (const auto& [n, lo, hi] : by_net) {
+      if (!m.spans.empty() && std::get<2>(m.spans.back()) == n && lo <= std::get<1>(m.spans.back())) {
+        std::get<1>(m.spans.back()) = std::max(std::get<1>(m.spans.back()), hi);
+      } else {
+        m.spans.emplace_back(lo, hi, n);
+      }
+    }
+    std::ranges::sort(m.spans);
+    for (const auto& [lo, hi, n] : m.spans) {
+      m.longest = std::max(m.longest, hi - lo);
+    }
+  }
+  std::map<std::pair<uint32_t, uint32_t>, double> pairs;
+  for (const auto& [key, line] : lines) {
+    const auto& [layer, horizontal, cross] = key;
+    const auto l = tech.layers.find(layer);
+    if (l == tech.layers.end()) {
+      continue;
+    }
+    const int64_t pitch = std::llround((horizontal ? l->second.pitch_y : l->second.pitch_x) * fp.dbu);
+    if (pitch <= 0) {
+      continue;
+    }
+    const auto next = lines.find({layer, horizontal, cross + pitch});  // each adjacent pair of lines once
+    if (next == lines.end()) {
+      continue;
+    }
+    const double ff_per_dbu = profile.coupling_ff_um.at(layer).second / fp.dbu;
+    const auto& other = next->second;
+    for (const auto& [alo, ahi, an] : line.spans) {
+      auto it = std::lower_bound(other.spans.begin(), other.spans.end(), alo - other.longest, [](const Span& s, int64_t v) { return std::get<0>(s) < v; });
+      for (; it != other.spans.end() && std::get<0>(*it) < ahi; ++it) {
+        const auto& [blo, bhi, bn] = *it;
+        const int64_t overlap = std::min(ahi, bhi) - std::max(alo, blo);
+        if (bn != an && overlap > 0) {
+          pairs[{std::min(an, bn), std::max(an, bn)}] += ff_per_dbu * double(overlap);
+        }
+      }
+    }
+  }
+  std::vector<Route_coupling> out;
+  out.reserve(pairs.size());
+  for (const auto& [ab, cap] : pairs) {
+    out.push_back({ab.first, ab.second, cap});
+  }
+  return out;
+}
 ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Net& net, const std::string& driver, const std::vector<Route_rc_pin>& pins,
                      const Route_technology_rc& rc, const ph::Route_components* components, size_t* loops_broken, const Route_tracks* tracks) {
   std::optional<ph::Route_components> local;

@@ -19,6 +19,12 @@ std::string Tmap_backend::recipe(const Backend_options& options) {
   if (options.timing_window_percent) {
     recipe += std::format("|cover_window={}", *options.timing_window_percent);
   }
+  if (options.fanout_cost) {
+    recipe += "|fanout_cost=1";
+  }
+  if (options.peephole) {
+    recipe += "|peephole=1";
+  }
   return recipe;
 }
 
@@ -132,6 +138,8 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   options.exact_rounds = base_.exact_rounds;
   options.max_fanout = base_.post_fanout != 0 ? 0 : base_.max_fanout;  // synthesis builds the trees after mapping
   options.size = base_.sizing;
+  options.fanout_cost = base_.fanout_cost ? base_.max_fanout : 0;
+  options.peephole = base_.peephole;
   options.admit = [&] { return admitted("native-map"); };
   // A delay target means picoseconds: an untimed library maps for depth and then for area.
   if (library_->timed()) {
@@ -253,6 +261,13 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   q.structure = structure;
   q.cover = std::move(result.roots);
   q.wired = static_cast<int>(result.stats.wired);
+  if (base_.peephole) {
+    livehd::diag::info("pass.tmap", "peephole", "progress")
+        .msg("region {}: peephole {} cone(s) to one cell, {} to two, {} shared input and {} output inverter(s) absorbed; {} cell(s) fewer, area {:.2f} -> {:.2f}",
+             ctx.rb.module_name, result.stats.peephole.collapsed, result.stats.peephole.decomposed, result.stats.peephole.inputs, result.stats.peephole.outputs,
+             result.stats.peephole.removed, result.stats.peephole.area_before, result.stats.peephole.area_after)
+        .emit();
+  }
   if (const auto worst = result.stats.worst_output; worst >= 0 && static_cast<size_t>(worst) < blast.po_order.size() && ctx.critical_output) {
     ctx.critical_output(blast.po_order[static_cast<size_t>(worst)].first, q);
   }

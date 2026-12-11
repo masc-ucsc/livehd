@@ -1349,6 +1349,21 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "extra cell/area allowance (a fraction of the mapped netlist, on top of place.growth) that only buffer trees fixing a "
      "max_transition/max_capacitance/max_fanout violation may use; timing-driven growth stays within place.growth"},
+    {"place.macro.affinity",
+     "false",
+     Synth_set_option::Kind::boolean,
+     "macro GP dataflow pulls: trace macro-to-macro paths forward over low-fanout nets (never through another macro or an "
+     "IO, at most max_stages register stages of max_hops nets) and pull each connected macro pair together with an "
+     "optimizer-only two-pin anchor weighted by its bits, stage_decay^stages and 4/(3+hops)"},
+    {"place.macro.affinity.weight", "1", Synth_set_option::Kind::file, "anchor pull per bit-equivalent (1 = one direct net), 0..1000"},
+    {"place.macro.affinity.max_share",
+     "1",
+     Synth_set_option::Kind::file,
+     "cap on the total anchor weight as a multiple of the active real nets touching a movable macro; 0 = no cap"},
+    {"place.macro.affinity.max_stages", "2", Synth_set_option::Kind::integer, "register stages a traced path may cross, 0..8"},
+    {"place.macro.affinity.max_hops", "32", Synth_set_option::Kind::integer, "nets followed inside one register stage, 1..256"},
+    {"place.macro.affinity.stage_decay", "0.5", Synth_set_option::Kind::file, "pull factor per register stage crossed, (0,1]"},
+    {"place.macro.affinity.max_fanout", "32", Synth_set_option::Kind::integer, "nets with more pins (driver included) are not followed"},
     {"place.macro.anchor",
      "false",
      Synth_set_option::Kind::boolean,
@@ -2634,6 +2649,13 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "per-layer capacitance profile with layers[name].ground_ff_um, layers[name].coupling_ff_um per adjacent track, and optional via_ff. "
      "Clock planning estimates occupied tracks from placed pins and routing capacity. Routed timing measures adjacent parallel overlap."},
+    {"route.timing_si",
+     "0",
+     Synth_set_option::Kind::integer,
+     "with route.timing_coupling and synth.timing.engine=fast: crosstalk in the routed timing. The coupling between adjacent routed "
+     "nets, counted at a fixed Miller factor of 1, is rescaled per net by the switching windows of each pair (up to 2x for setup "
+     "when the neighbour can switch the opposite way at the same time, down to 0x for hold when it can switch the same way); the "
+     "windows come from the timing itself, so this many window rounds at most (0: off). qor route.si"},
     {"route.sat_repair",
      "12",
      Synth_set_option::Kind::file,
@@ -2821,6 +2843,45 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with route: rounds of a last pass after the router's verify: the routed signal nets its geometry "
      "findings name (shorts, spacing, rect-only, cut spacing, minimum length) are ripped and routed again, and a round is "
      "kept only when the findings drop and no net is lost; 0: off"},
+    {"route.via_reduce",
+     "2",
+     Synth_set_option::Kind::file,
+     "with route: passes of a post-route via reduction: routed signal nets of at most 10 pins with at least 2 vias per pin "
+     "are routed again one at a time, every other net fixed (never a clock or PCRS net), with vias priced higher; a new "
+     "route stays only with fewer vias and bounded added wire, and the pass is undone when the verify's geometry "
+     "findings grow; 0: off"},
+    {"route.via_reduce_cost",
+     "0",
+     Synth_set_option::Kind::file,
+     "with route.via_reduce: the via price multiple of its searches; 0 keeps the router's 2"},
+    {"route.via_reduce_wire",
+     "0",
+     Synth_set_option::Kind::file,
+     "with route.via_reduce: wire a removed via may add, in plain via costs (route.via_cost); 0 keeps the router's 1"},
+    {"route.via_reduce_work",
+     "0",
+     Synth_set_option::Kind::file,
+     "with route.via_reduce: search expansions of all its passes, in multiples of the route's (deterministic); 0 keeps "
+     "the router's 0.1"},
+    {"route.via_reduce_slack_ps",
+     "0",
+     Synth_set_option::Kind::file,
+     "with route.via_reduce: a net whose pin slack is below this many ps may lose vias but never add wire (0: the "
+     "violating nets)"},
+    {"route.via_cost",
+     "120",
+     Synth_set_option::Kind::file,
+     "with route: the detailed router's cost of a via, in DBU of wire on a 36-unit first-layer pitch (scaled with it)"},
+    {"route.m2_cost",
+     "0",
+     Synth_set_option::Kind::file,
+     "with route: relative wire cost of the first routed layer; 0 keeps the router's (1.6, or 1.2 on four routed layers "
+     "or fewer)"},
+    {"route.m3_cost",
+     "0",
+     Synth_set_option::Kind::file,
+     "with route: relative wire cost of the second routed layer; 0 keeps the router's (1.1, or 1.0 on four routed layers "
+     "or fewer)"},
     {"route.ladder",
      "2",
      Synth_set_option::Kind::file,
@@ -2983,6 +3044,24 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "",
      Synth_set_option::Kind::file,
      "comma-separated cell-name globs never chosen as a new master or repeater by either resize engine"},
+    {"place.resize.pin_swap",
+     "true",
+     Synth_set_option::Kind::boolean,
+     "after the final legalization (pass.place.resize.final): on failing paths, move the critical input of a gate to an "
+     "interchangeable input (same Liberty function) whose signal arrives earlier, kept when the what-if timer and one ECO "
+     "evaluation agree; no cell, no area. engine=new also tries it on its paths"},
+    {"place.resize.clone",
+     "true",
+     Synth_set_option::Kind::boolean,
+     "after the final legalization (pass.place.resize.final): copy a single-output combinational driver of a spread-out "
+     "net (4+ sinks) next to its far sinks (or its critical sink) and split the sinks; never a sequential cell. Adds "
+     "cells, so a design past synth.place.growth only takes it after area_recovery refunds room. engine=new also tries it"},
+    {"place.resize.area_recovery",
+     "true",
+     Synth_set_option::Kind::boolean,
+     "after the final legalization (pass.place.resize.final): down-size gates with setup slack above 10% of the clock "
+     "period in every corner, at most four sinks on a short net and no more leakage; kept only when setup WNS/TNS, "
+     "electrical checks and hold are not worse. Refunds growth allowance"},
     {"adder", "auto", Synth_set_option::Kind::file, "shared default: auto|rca|cska|cla|prefix|brent (auto: rca untimed, brent with a delay budget in pass.abc); source pins override it"},
     {"multiplier", "auto", Synth_set_option::Kind::file, "shared default: auto|array|tree|csa|tdm"},
     {"barrel", "auto", Synth_set_option::Kind::file, "shared default: auto|log|reverse"},
@@ -3054,6 +3133,17 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "16",
      Synth_set_option::Kind::integer,
      "maximum cell and register data loads per tree driver (0 disables)"},
+    {"tmap_fanout_cost",
+     "false",
+     Synth_set_option::Kind::boolean,
+     "native mapper (pass.usyn.tmap=native): the exact-area rounds charge the buffers a net needs past synth.max_fanout "
+     "readers to the cover choice that adds them (pass/tmap/README.md)"},
+    {"tmap_peephole",
+     "false",
+     Synth_set_option::Kind::boolean,
+     "native mapper (pass.usyn.tmap=native): after the cover, replace cones of up to five mapped cells by one or two "
+     "cells and absorb inverters into their readers or drivers, when area drops without making a cell with little "
+     "slack later (pass/tmap/peephole.hpp)"},
     {"design_size",
      "auto",
      Synth_set_option::Kind::file,

@@ -334,6 +334,17 @@ std::string native_report(const Logical_design& design, const Design_options& op
     number(w, "mux_arms", region.cmos_cleanup.mux_arms);
     number(w, "mux_wins", region.cmos_cleanup.mux_wins);
     number(w, "sweep_wins", region.cmos_cleanup.sweep_wins);
+    if (options.logical.residual.sat_sweep) {  // absent when off: the default report is unchanged
+      w.Key("sat_sweep");
+      w.StartObject();
+      number(w, "candidates", region.cmos_cleanup.sat_sweep_candidates);
+      number(w, "calls", region.cmos_cleanup.sat_sweep_calls);
+      number(w, "merged", region.cmos_cleanup.sat_sweep_merged);
+      number(w, "refuted", region.cmos_cleanup.sat_sweep_refuted);
+      number(w, "undecided", region.cmos_cleanup.sat_sweep_undecided);
+      number(w, "work", region.cmos_cleanup.sat_sweep_work);
+      w.EndObject();
+    }
     number(w, "work", region.cmos_search.work);
     number(w, "credit_floor", region.cmos_search.floor);
     flag(w, "credit_bound", region.cmos_search.bound);

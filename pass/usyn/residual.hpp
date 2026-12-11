@@ -37,6 +37,12 @@ struct Residual_options {
   bool mux_balance = false;  // pass.usyn enables it by default (corpus evidence in todo/livehd/usyn2.md)
   bool rewrite = true;
   bool resubstitute = true;
+  // pass.usyn.sat_sweep: simulation-guided SAT sweeping of the final CMOS
+  // cleanup network (xag_satsweep.hpp); optimize_residual itself never runs it.
+  bool sat_sweep = false;
+  uint32_t sat_sweep_conflicts = 100;   // per SAT call
+  uint32_t sat_sweep_calls = 2000;      // SAT calls per region network
+  uint64_t sat_sweep_work = 200000000;  // counted work per region network
 };
 
 bool valid_residual_options(const Residual_options& options);
@@ -63,6 +69,12 @@ struct Residual_report {
   uint64_t depth_rejections = 0;
   uint64_t cost_rejections = 0;
   uint64_t reference_visits = 0;
+  uint64_t sat_sweep_candidates = 0;  // the sat_sweep counters stay 0 unless pass.usyn.sat_sweep (never cached)
+  uint64_t sat_sweep_calls = 0;
+  uint64_t sat_sweep_merged = 0;
+  uint64_t sat_sweep_refuted = 0;
+  uint64_t sat_sweep_undecided = 0;
+  uint64_t sat_sweep_work = 0;
   bool skipped = false;
   bool exhausted = false;
   std::vector<std::string> limits;

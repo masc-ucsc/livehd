@@ -2,6 +2,7 @@
 #include "resize_engine.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -16,6 +17,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -43,6 +45,7 @@ struct Resize_library {
   std::map<std::pair<std::string, std::string>, liberty::Output_drive> drives;  // (master, output pin)
   std::map<std::string, std::vector<const Buffer*>> ladders;                    // same function/footprint, ascending area
   std::vector<const Buffer*> buffers;                                           // repeater candidates, ascending area
+  std::map<std::string, std::vector<std::vector<std::string>>> symmetric;       // master -> interchangeable input groups
   Wire_rc wire;
   double r_dbu = 0, c_dbu = 0;  // ohm and fF per DBU
 };
@@ -122,6 +125,11 @@ std::shared_ptr<Library> build_library(const Options& options) {
     }
     std::sort(ladder.begin(), ladder.end(), [](const auto* a, const auto* b) { return std::tie(a->area, a->name) < std::tie(b->area, b->name); });
   }
+  for (const auto& [name, c] : lib->cells) {
+    if (auto groups = symmetric_inputs(c); !groups.empty()) {
+      lib->symmetric.emplace(name, std::move(groups));
+    }
+  }
   double fastest = kInf;
   for (const auto& [name, c] : lib->cells) {
     if (identity(c) && c.intrinsic_ps > 0) {
@@ -191,7 +199,10 @@ struct Stage {
   double at_in = 0, at_out = 0, at_sink = 0, slew_in = 0, slew_out = 0;
 };
 struct Move {
-  enum class Kind { upsize, isolate, repeater, shed, bypass };
+  // swap: inst trades the nets of its inputs sinks[0] (on path) and sinks[1]
+  // (driver/from are their nets); clone: a copy of inst (driver = its output)
+  // takes over sinks, seeded at `at`.
+  enum class Kind { upsize, isolate, repeater, shed, bypass, swap, clone };
   Kind kind = Kind::upsize;
   double est = 0;
   std::string inst;
@@ -204,8 +215,59 @@ struct Move {
   Point at{};
   std::vector<Point> chain;  // repeater chain seeds, driver to sink
   std::vector<std::pair<std::string, const Buffer*>> downs;
-  [[nodiscard]] bool adds_cells() const { return kind == Kind::isolate || kind == Kind::repeater; }
+  [[nodiscard]] bool adds_cells() const { return kind == Kind::isolate || kind == Kind::repeater || kind == Kind::clone; }
 };
+// The post-final-legalization planner (polish_placed): only the opt-in moves.
+struct Polish {
+  // Whether the growth allowance admits a plan adding these cells and this area
+  // (um2, negative for a net saving); empty: no allowance.
+  std::function<bool(int cells, double area_um2)> growth;
+};
+// cell_leakage_power of every cell of a Liberty text (its own units).
+std::unordered_map<std::string, double> scan_leakage(std::string_view text) {
+  std::unordered_map<std::string, double> out;
+  std::vector<std::pair<size_t, std::string>> cells;
+  const auto word = [&](size_t at) { return std::isalnum(static_cast<unsigned char>(text[at])) || text[at] == '_'; };
+  for (size_t at = text.find("cell"); at != std::string_view::npos; at = text.find("cell", at + 4)) {
+    if ((at > 0 && word(at - 1)) || at + 4 >= text.size() || word(at + 4)) {
+      continue;
+    }
+    size_t open = at + 4;
+    while (open < text.size() && std::isspace(static_cast<unsigned char>(text[open]))) {
+      ++open;
+    }
+    const auto close = open < text.size() && text[open] == '(' ? text.find(')', open) : std::string_view::npos;
+    if (close == std::string_view::npos) {
+      continue;
+    }
+    auto name = text.substr(open + 1, close - open - 1);
+    while (!name.empty() && (std::isspace(static_cast<unsigned char>(name.front())) || name.front() == '"')) {
+      name.remove_prefix(1);
+    }
+    while (!name.empty() && (std::isspace(static_cast<unsigned char>(name.back())) || name.back() == '"')) {
+      name.remove_suffix(1);
+    }
+    cells.emplace_back(close, std::string(name));
+  }
+  for (size_t i = 0; i < cells.size(); ++i) {
+    const auto end = i + 1 < cells.size() ? cells[i + 1].first : text.size();
+    const auto at = text.find("cell_leakage_power", cells[i].first);
+    if (at == std::string_view::npos || at >= end) {
+      continue;
+    }
+    const auto colon = text.find(':', at);
+    if (colon == std::string_view::npos || colon >= end) {
+      continue;
+    }
+    const std::string value(text.substr(colon + 1, std::min<size_t>(40, end - colon - 1)));
+    char* stop = nullptr;
+    const double v = std::strtod(value.c_str(), &stop);
+    if (stop != value.c_str() && std::isfinite(v)) {
+      out.emplace(cells[i].second, v);
+    }
+  }
+  return out;
+}
 struct Counters {
   unsigned probes = 0, accepted = 0;
   double seconds = 0;
@@ -213,8 +275,9 @@ struct Counters {
 
 class Planner {
 public:
-  Planner(const Result& state, const Options& options, const Timing_feedback& timing, Whatif& w, Resize_stage stage, const Library& lib)
-      : state_(state), options_(options), timing_(timing), w_(w), stage_(stage), lib_(lib) {}
+  Planner(const Result& state, const Options& options, const Timing_feedback& timing, Whatif& w, Resize_stage stage, const Library& lib,
+          const Polish* polish = nullptr)
+      : state_(state), options_(options), timing_(timing), w_(w), stage_(stage), lib_(lib), polish_(polish) {}
 
   Resize_plan run() {
     const auto start = Clock::now();
@@ -232,29 +295,11 @@ public:
     plan.wns_before = wns_;
     plan.tns_before = tns_;
     try {
-      auto t = Clock::now();
-      std::cout << std::format("resize: plan start wns {:.2f} tns {:.1f} margin {:.1f}\n", wns_, tns_, margin_) << std::flush;
-      // LHD_RESIZE_PHASES (debug): subset of "eta" (electrical, timing, area).
-      const char* phases_env = livehd::debug::env<"LHD_RESIZE_PHASES">();
-      const std::string phases = phases_env ? phases_env : "eta";
-      if (phases.find('e') != std::string::npos) {
-        electrical_phase();
+      if (polish_) {
+        polish_phases();
+      } else {
+        standard_phases();
       }
-      electrical_s_ = elapsed(t);
-      std::cout << std::format("resize: electrical {} nets {} fixed {} skipped wns {:.2f} tns {:.1f} {:.1f}s\n", electrical_nets_, electrical_fixed_,
-                               electrical_skipped_, wns_, tns_, electrical_s_)
-                << std::flush;
-      t = Clock::now();
-      if (wns_ < 0 && phases.find('t') != std::string::npos) {
-        batch_phase();
-        timing_phase();
-      }
-      timing_s_ = elapsed(t);
-      t = Clock::now();
-      if (!options_.mutation_policy().no_sizing && phases.find('a') != std::string::npos) {
-        recovery_phase();
-      }
-      recovery_s_ = elapsed(t);
     } catch (...) {
       w_.rollback(start_mark_);
       throw;
@@ -319,10 +364,65 @@ private:
   double electrical_s_ = 0, timing_s_ = 0, recovery_s_ = 0, probe_s_ = 0;
   unsigned probes_ = 0;
   unsigned reject_slack_ = 0, reject_wns_ = 0, reject_tns_ = 0, reject_electrical_ = 0, no_moves_ = 0;
-  unsigned generated_[5] = {0, 0, 0, 0, 0};
+  unsigned generated_[7] = {0, 0, 0, 0, 0, 0, 0};
   std::string stop_reason_ = "none";
   bool debug_ = livehd::debug::env<"LHD_RESIZE_DEBUG">() != nullptr;
   unsigned debug_printed_ = 0;
+  // opt-in moves (synth.place.resize.pin_swap / clone / area_recovery)
+  const Polish* polish_ = nullptr;
+  double long_wire_ = 0;  // DBU: 32 placement sites
+  Counters swap_, clone_, guarded_;
+  unsigned guarded_skips_[4] = {0, 0, 0, 0};  // fanout, span, slack, no smaller variant
+  unsigned clone_skips_[3] = {0, 0, 0};       // fanout, span, estimate
+  unsigned guarded_candidates_ = 0, guarded_downsized_ = 0, clone_growth_skipped_ = 0, move_errors_ = 0, reject_hold_ = 0;
+  double guarded_margin_ = 0;
+  int plan_cells_ = 0;    // cells the accepted moves of this plan add
+  double plan_area_ = 0;  // and their net area, um2
+  std::optional<std::unordered_map<std::string, double>> leakage_;
+
+  void standard_phases() {
+    auto t = Clock::now();
+    std::cout << std::format("resize: plan start wns {:.2f} tns {:.1f} margin {:.1f}\n", wns_, tns_, margin_) << std::flush;
+    // LHD_RESIZE_PHASES (debug): subset of "eta" (electrical, timing, area).
+    const char* phases_env = livehd::debug::env<"LHD_RESIZE_PHASES">();
+    const std::string phases = phases_env ? phases_env : "eta";
+    if (phases.find('e') != std::string::npos) {
+      electrical_phase();
+    }
+    electrical_s_ = elapsed(t);
+    std::cout << std::format("resize: electrical {} nets {} fixed {} skipped wns {:.2f} tns {:.1f} {:.1f}s\n", electrical_nets_, electrical_fixed_,
+                             electrical_skipped_, wns_, tns_, electrical_s_)
+              << std::flush;
+    t = Clock::now();
+    if (wns_ < 0 && phases.find('t') != std::string::npos) {
+      batch_phase();
+      timing_phase();
+    }
+    timing_s_ = elapsed(t);
+    t = Clock::now();
+    if (!options_.mutation_policy().no_sizing && phases.find('a') != std::string::npos) {
+      recovery_phase();
+    }
+    recovery_s_ = elapsed(t);
+  }
+  // After the final legalization: refund area first (it makes room for clones),
+  // then the zero-cell swaps and the clones on the failing paths.
+  void polish_phases() {
+    auto t = Clock::now();
+    std::cout << std::format("resize polish: start wns {:.2f} tns {:.1f} long wire {:.0f} DBU\n", wns_, tns_, long_wire_) << std::flush;
+    if (options_.resize_area_recovery && !options_.mutation_policy().no_sizing) {
+      guarded_recovery_phase();
+    }
+    recovery_s_ = elapsed(t);
+    t = Clock::now();
+    if (wns_ < 0 && (options_.resize_pin_swap || options_.resize_clone)) {
+      timing_phase();
+    }
+    timing_s_ = elapsed(t);
+    std::cout << std::format("resize polish: wns {:.2f} tns {:.1f} downsized {} swaps {} clones {} ({:.1f}s recovery, {:.1f}s timing)\n", wns_, tns_,
+                             guarded_downsized_, swap_.accepted, clone_.accepted, recovery_s_, timing_s_)
+              << std::flush;
+  }
 
   // ---- model -------------------------------------------------------------
   void build_model() {
@@ -416,6 +516,12 @@ private:
     });
     for (const auto& [label, xy] : state_.pin_locations) {
       pos_.emplace(label, xy);
+    }
+    long_wire_ = 15.0 * lib_.tech.dbu;
+    if (!state_.floorplan.rows.empty()) {
+      if (const auto site = lib_.tech.sites.find(state_.floorplan.rows.front().site); site != lib_.tech.sites.end() && site->second.width > 0) {
+        long_wire_ = 32 * site->second.width * lib_.tech.dbu;
+      }
     }
   }
   // A same-cycle slack can never exceed the clock period; a larger one means the
@@ -571,6 +677,79 @@ private:
     w_.set_net(net_rc(driver));
     edits_.push_back({Resize_edit::Kind::rewire, {}, {}, driver, moved, {}, {}, group_});
   }
+  // Inputs a and b of instance name trade nets (interchangeable pins).
+  void swap_pins(const std::string& name, const std::string& a, const std::string& b) {
+    const auto la = name + ":" + a, lb = name + ":" + b;
+    const auto da = net_of_.at(la), db = net_of_.at(lb);
+    auto na = nets_.at(da), nb = nets_.at(db);
+    std::replace(na.begin(), na.end(), la, lb);
+    std::replace(nb.begin(), nb.end(), lb, la);
+    set_sinks(da, std::move(na));
+    set_sinks(db, std::move(nb));
+    set_net_of(la, db);
+    set_net_of(lb, da);
+    w_.set_net(net_rc(da));
+    w_.set_net(net_rc(db));
+    edits_.push_back({Resize_edit::Kind::swap, name, {}, {}, {a, b}, {}, {}, group_});
+  }
+  // A copy of original (same master, same input nets) seeded at center takes
+  // over the moved sinks of its output.
+  std::string clone_gate(const std::string& original, const std::vector<std::string>& moved, Point center) {
+    const auto source = insts_.at(original);  // a copy: insts_ grows below
+    const auto* cell = source.cell;
+    std::string name;
+    do {
+      name = std::format("__place_clone_{}_{}", original, serial_++);
+    } while (names_.contains(name) || insts_.contains(name));
+    Inst inst;
+    inst.master = cell->name;
+    inst.cell = cell;
+    inst.editable = true;
+    inst.added = true;
+    inst.center = center;
+    for (const auto& pin : cell->inputs) {
+      const auto o = pin_offset(lib_, cell->name, pin);
+      inst.inputs.push_back(name + ":" + pin);
+      set_pos(inst.inputs.back(), {center.first + o.first, center.second + o.second});
+    }
+    inst.output = name + ":" + cell->output;
+    const auto oo = pin_offset(lib_, cell->name, cell->output);
+    set_pos(inst.output, {center.first + oo.first, center.second + oo.second});
+    const auto inputs = inst.inputs;
+    const auto out = inst.output;
+    insts_.emplace(name, std::move(inst));
+    names_.insert(name);
+    journal_.emplace_back([this, name] {
+      insts_.erase(name);
+      names_.erase(name);
+    });
+    w_.add_cell(name, cell->name);
+    // The timer wants the inputs of a new cell connected before its output.
+    for (size_t i = 0; i < inputs.size() && i < source.inputs.size(); ++i) {
+      const auto driver = net_of_.at(source.inputs[i]);
+      auto joined = nets_.at(driver);
+      joined.push_back(inputs[i]);
+      set_sinks(driver, std::move(joined));
+      set_net_of(inputs[i], driver);
+      w_.set_net(net_rc(driver));
+    }
+    std::unordered_set<std::string> gone(moved.begin(), moved.end());
+    std::vector<std::string> rest;
+    for (const auto& s : nets_.at(source.output)) {
+      if (!gone.contains(s)) {
+        rest.push_back(s);
+      }
+    }
+    set_sinks(source.output, std::move(rest));
+    set_sinks(out, moved);
+    for (const auto& s : moved) {
+      set_net_of(s, out);
+    }
+    w_.set_net(net_rc(source.output));
+    w_.set_net(net_rc(out));
+    edits_.push_back({Resize_edit::Kind::clone, name, cell->name, source.output, moved, center, original, group_});
+    return name;
+  }
   // RAII transaction over the timer, the model and the edit list.
   struct Attempt {
     Planner& p;
@@ -670,6 +849,26 @@ private:
     probe_s_ += elapsed(t);
     ++probes_;
     return p;
+  }
+  // MIN-corner slack of the timed pins among these.
+  std::vector<std::pair<std::string, double>> holds(const std::vector<std::string>& pins) {
+    std::vector<std::pair<std::string, double>> out;
+    for (const auto& p : pins) {
+      if (const auto h = w_.pin(p).hold_slack) {
+        out.emplace_back(p, *h);
+      }
+    }
+    return out;
+  }
+  // No pin of before became a hold violation or a worse one.
+  bool hold_not_worse(const std::vector<std::pair<std::string, double>>& before) {
+    for (const auto& [p, h0] : before) {
+      const auto h1 = w_.pin(p).hold_slack;
+      if (h1 && *h1 < 0 && (h0 >= 0 || *h1 < h0 - kWnsEps)) {
+        return false;
+      }
+    }
+    return true;
   }
   static bool electrical_not_worse(std::pair<unsigned, double> before, std::pair<unsigned, double> after) {
     return after.first < before.first || (after.first == before.first && after.second <= before.second + 1e-9);
@@ -1514,6 +1713,186 @@ private:
       moves.push_back(std::move(found[i]));
     }
   }
+  // Commutative input pin swap (no cell, no area): the on-path input moves to an
+  // interchangeable pin of the same gate whose signal arrives earlier, when that
+  // pin's arc is faster; the earlier signal takes the critical pin.
+  void swap_moves(const std::vector<Stage>& stages, size_t k, std::vector<Move>& moves) {
+    const auto& st = stages[k];
+    if (st.input.empty() || !editable(st.inst)) {
+      return;
+    }
+    const auto& inst = insts_.at(st.inst);
+    if (inst.output != st.driver) {
+      return;
+    }
+    const auto groups = lib_.symmetric.find(inst.cell->name);
+    const auto dp = net_of_.find(st.input);
+    if (groups == lib_.symmetric.end() || dp == net_of_.end() || blocked_drivers_.contains(dp->second)) {
+      return;
+    }
+    const auto p = pin_of(st.input);
+    const auto group = std::find_if(groups->second.begin(), groups->second.end(), [&](const auto& g) { return std::find(g.begin(), g.end(), p) != g.end(); });
+    if (group == groups->second.end()) {
+      return;
+    }
+    const auto out = pin_of(st.driver);
+    const double l = load(st.driver);
+    const auto d_pp = stage_delay(inst.master, p, out, st.slew_in, l);
+    if (!d_pp) {
+      return;
+    }
+    for (const auto& q : *group) {
+      const auto ql = st.inst + ":" + q;
+      const auto dq = net_of_.find(ql);
+      if (q == p || dq == net_of_.end() || dq->second == dp->second || blocked_drivers_.contains(dq->second)) {
+        continue;
+      }
+      const auto tq = w_.pin(ql);
+      if (!tq.arrival || *tq.arrival >= st.at_in) {
+        continue;  // only an earlier signal may take the critical pin
+      }
+      const double slew_q = tq.slew.value_or(st.slew_in);
+      const auto d_qq = stage_delay(inst.master, q, out, slew_q, l);
+      const auto d_pq = stage_delay(inst.master, q, out, st.slew_in, l);  // the critical signal on pin q
+      const auto d_qp = stage_delay(inst.master, p, out, slew_q, l);      // the early signal on pin p
+      if (!d_qq || !d_pq || !d_qp) {
+        continue;
+      }
+      const double before = std::max(st.at_in + *d_pp, *tq.arrival + *d_qq);
+      const double after = std::max(st.at_in + *d_pq, *tq.arrival + *d_qp);
+      double up = 0;  // the on-path driver now loads pin q
+      if (k > 0) {
+        const double ul = load(stages[k - 1].driver);
+        up = driver_delta(stages[k - 1], ul, ul + pin_cap(ql) - pin_cap(st.input));
+      }
+      const double gain = before - after - up;
+      if (gain > .05) {
+        Move m;
+        m.kind = Move::Kind::swap;
+        m.est = gain;
+        m.inst = st.inst;
+        m.driver = dp->second;
+        m.from = dq->second;
+        m.sinks = {p, q};
+        moves.push_back(std::move(m));
+      }
+    }
+  }
+  // Gate cloning by sink location: a single-output combinational driver of a
+  // spread-out net keeps the sinks near it and a copy, seeded at their center,
+  // drives the far half; a second proposal gives the critical sink its own copy.
+  void clone_moves(const std::vector<Stage>& stages, size_t k, std::vector<Move>& moves) {
+    const auto& st = stages[k];
+    if (st.input.empty() || !editable(st.inst) || blocked_drivers_.contains(st.driver)
+        || (options_.virtual_buffer_trees && options_.virtual_buffer_trees->contains(st.driver))) {
+      return;
+    }
+    const auto& inst = insts_.at(st.inst);
+    const auto net = nets_.find(st.driver);
+    if (inst.added || inst.output != st.driver || net == nets_.end() || net->second.size() < 4 || net->second.size() > 256) {
+      ++clone_skips_[0];
+      return;
+    }
+    for (const auto& in : inst.inputs) {
+      const auto d = net_of_.find(in);
+      if (d == net_of_.end() || blocked_drivers_.contains(d->second)) {
+        return;
+      }
+    }
+    if (polish_ && polish_->growth && !polish_->growth(plan_cells_ + 1, plan_area_ + inst.cell->area)) {
+      ++clone_growth_skipped_;
+      return;
+    }
+    std::vector<std::pair<Point, std::string>> sinks;
+    double x0 = kInf, x1 = -kInf, y0 = kInf, y1 = -kInf;
+    for (const auto& s : net->second) {
+      const auto xy = position(s);
+      sinks.emplace_back(xy, s);
+      x0 = std::min(x0, xy.first);
+      x1 = std::max(x1, xy.first);
+      y0 = std::min(y0, xy.second);
+      y1 = std::max(y1, xy.second);
+    }
+    if ((x1 - x0) + (y1 - y0) < long_wire_ / 4) {
+      ++clone_skips_[1];
+      return;
+    }
+    const bool by_x = x1 - x0 >= y1 - y0;
+    std::sort(sinks.begin(), sinks.end(), [&](const auto& a, const auto& b) {
+      return by_x ? std::tie(a.first.first, a.first.second, a.second) < std::tie(b.first.first, b.first.second, b.second)
+                  : std::tie(a.first.second, a.first.first, a.second) < std::tie(b.first.second, b.first.first, b.second);
+    });
+    const auto center = [](auto begin, auto end) {
+      Point c{0, 0};
+      const double n = static_cast<double>(end - begin);
+      for (auto it = begin; it != end; ++it) {
+        c.first += it->first.first / n;
+        c.second += it->first.second / n;
+      }
+      return c;
+    };
+    const auto mid = sinks.begin() + sinks.size() / 2;
+    const Point d = position(st.driver);
+    const bool low_far = manhattan(d, center(sinks.begin(), mid)) > manhattan(d, center(mid, sinks.end()));
+    std::vector<std::vector<std::string>> groups(1);
+    for (auto it = low_far ? sinks.begin() : mid; it != (low_far ? mid : sinks.end()); ++it) {
+      groups.front().push_back(it->second);
+    }
+    if (groups.front().size() != 1 || groups.front().front() != st.sink) {
+      groups.push_back({st.sink});
+    }
+    for (auto& group : groups) {
+      Point c{0, 0};
+      for (const auto& s : group) {
+        const auto xy = position(s);
+        c.first += xy.first / group.size();
+        c.second += xy.second / group.size();
+      }
+      const double gain = clone_gain(stages, k, group, c);
+      ++clone_skips_[2];
+      if (gain > 1) {
+        --clone_skips_[2];
+        Move m;
+        m.kind = Move::Kind::clone;
+        m.est = gain;
+        m.inst = st.inst;
+        m.driver = st.driver;
+        m.owner = st.inst;
+        m.sinks = std::move(group);
+        m.at = c;
+        moves.push_back(std::move(m));
+      }
+    }
+  }
+  // Elmore estimate of a clone of stage k's gate driving `group` from c.
+  double clone_gain(const std::vector<Stage>& stages, size_t k, const std::vector<std::string>& group, Point c) {
+    const auto& st = stages[k];
+    const auto& inst = insts_.at(st.inst);
+    const double r = lib_.r_dbu, cw = lib_.c_dbu;
+    const Point d = position(st.driver);
+    double gain = 0;
+    if (std::find(group.begin(), group.end(), st.sink) != group.end()) {
+      const auto delay = stage_delay(inst.master, pin_of(st.input), pin_of(st.driver), st.slew_in, group_load(group, c));
+      if (!delay) {
+        return 0;
+      }
+      const double dist = manhattan(c, position(st.sink)), cs = pin_cap(st.sink);
+      gain = st.at_sink - (st.at_in + *delay + r * dist * (cw * dist / 2 + cs) * 1e-3);
+    } else {  // the on-path sink stays: its driver sheds the group's load
+      const double l = load(st.driver);
+      double shed = 0;
+      for (const auto& s : group) {
+        shed += pin_cap(s) + cw * manhattan(d, position(s)) * .5;
+      }
+      gain = -driver_delta(st, l, std::max(0.0, l - shed));
+    }
+    if (k > 0) {  // the on-path input net also drives the clone
+      const auto& up = stages[k - 1];
+      const double ul = load(up.driver);
+      gain -= driver_delta(up, ul, ul + pin_cap(st.input) + cw * manhattan(position(up.driver), c) * .5);
+    }
+    return gain;
+  }
   // Downsize non-critical gates loading an on-path net: less load, less area.
   void shed_moves(const std::vector<Stage>& stages, size_t k, double path_slack, std::vector<Move>& moves) {
     const auto& st = stages[k];
@@ -1600,6 +1979,8 @@ private:
         break;
       case Move::Kind::isolate : insert_buffer(m.driver, m.sinks, m.buffer, m.at, m.owner); break;
       case Move::Kind::bypass  : rewire(m.from, m.driver, m.sinks); break;
+      case Move::Kind::swap    : swap_pins(m.inst, m.sinks.at(0), m.sinks.at(1)); break;
+      case Move::Kind::clone   : clone_gate(m.inst, m.sinks, m.at); break;
       case Move::Kind::repeater: {
         auto driver = m.driver;
         for (const auto& at : m.chain.empty() ? std::vector<Point>{m.at} : m.chain) {
@@ -1626,6 +2007,12 @@ private:
         drivers.push_back(m.driver);
         drivers.push_back(m.from);
         break;
+      case Move::Kind::swap:
+        drivers.push_back(m.driver);
+        drivers.push_back(m.from);
+        drivers.push_back(insts_.at(m.inst).output);
+        break;
+      case Move::Kind::clone: drivers = nets_of_instance(m.inst); break;
     }
     return drivers;
   }
@@ -1636,6 +2023,8 @@ private:
       case Move::Kind::repeater: return repeater_;
       case Move::Kind::shed    : return shed_;
       case Move::Kind::bypass  : return bypass_;
+      case Move::Kind::swap    : return swap_;
+      case Move::Kind::clone   : return clone_;
     }
     return upsize_;
   }
@@ -1644,11 +2033,27 @@ private:
     auto& stats = counter(m);
     auto pins = touched(move_drivers(m));
     const auto e0 = w_.electrical(pins);
+    const bool opt_in = m.kind == Move::Kind::swap || m.kind == Move::Kind::clone;
+    const auto h0 = opt_in ? holds(pins) : std::vector<std::pair<std::string, double>>{};
     Attempt a(*this);
-    apply(m);
+    if (opt_in) {
+      try {
+        apply(m);
+      } catch (const std::exception& e) {  // the timer refused the edit (pin order, RC): rolled back
+        ++move_errors_;
+        ++stats.probes;
+        stats.seconds += elapsed(t);
+        if (debug_) {
+          std::cout << std::format("resize-debug: {} on {} refused: {}\n", m.kind == Move::Kind::swap ? "swap" : "clone", m.inst, e.what());
+        }
+        return false;
+      }
+    } else {
+      apply(m);
+    }
     unsigned cells = 0;
     for (size_t i = a.e_mark; i < edits_.size(); ++i) {
-      if (edits_[i].kind == Resize_edit::Kind::buffer) {
+      if (edits_[i].kind == Resize_edit::Kind::buffer || edits_[i].kind == Resize_edit::Kind::clone) {
         ++cells;
         for (auto& p : net_pins(insts_.at(edits_[i].instance).output)) {
           pins.push_back(std::move(p));
@@ -1692,10 +2097,18 @@ private:
       ++reject_electrical_;
       return false;
     }
+    if (opt_in && !hold_not_worse(h0)) {
+      ++reject_hold_;
+      return false;
+    }
     a.commit();
     wns_ = p.wns;
     tns_ = p.tns;
     ++stats.accepted;
+    if (m.kind == Move::Kind::clone) {
+      ++plan_cells_;
+      plan_area_ += insts_.at(m.inst).cell->area;
+    }
     if (m.kind == Move::Kind::upsize) {
       ++upsized_;
     } else if (m.kind == Move::Kind::shed) {
@@ -1707,21 +2120,30 @@ private:
     std::vector<Move> moves;
     const auto policy = options_.mutation_policy();
     for (size_t k = 0; k < stages.size(); ++k) {
-      if (!policy.no_sizing) {
-        upsize_moves(stages, k, moves);
+      if (!polish_) {  // after the final legalization only the opt-in moves
+        if (!policy.no_sizing) {
+          upsize_moves(stages, k, moves);
+        }
+        if (options_.buffer_repair_allowed()) {
+          bypass_moves(stages, k, moves);
+        }
+        if (!policy.no_sizing) {
+          shed_moves(stages, k, slack, moves);
+        }
+        // Wire buffers (isolation, repeaters) only on the legal placement: at FP
+        // checkpoints cells still move, and buffers inserted there pile up as GP
+        // stretches the wires again (sizing and fanout trees remain).
+        if (options_.buffer_repair_allowed() && feasible && stage_ == Resize_stage::placed) {
+          isolate_moves(stages, k, slack, moves);
+          repeater_moves(stages, k, moves);
+        }
       }
-      if (options_.buffer_repair_allowed()) {
-        bypass_moves(stages, k, moves);
+      if (options_.resize_pin_swap) {
+        swap_moves(stages, k, moves);
       }
-      if (!policy.no_sizing) {
-        shed_moves(stages, k, slack, moves);
-      }
-      // Wire buffers (isolation, repeaters) only on the legal placement: at FP
-      // checkpoints cells still move, and buffers inserted there pile up as GP
-      // stretches the wires again (sizing and fanout trees remain).
-      if (options_.buffer_repair_allowed() && feasible && stage_ == Resize_stage::placed) {
-        isolate_moves(stages, k, slack, moves);
-        repeater_moves(stages, k, moves);
+      // A clone is no buffer: it also runs while the buffer trees are held virtual (not on their roots).
+      if (options_.resize_clone && !policy.no_buffer_edits && feasible && stage_ == Resize_stage::placed) {
+        clone_moves(stages, k, moves);
       }
     }
     std::stable_sort(moves.begin(), moves.end(), [](const Move& a, const Move& b) {
@@ -1732,11 +2154,11 @@ private:
     return moves;
   }
   static std::string move_key(const Move& m) {
-    return std::format("{}|{}|{}|{}|{}|{}|{}", static_cast<int>(m.kind), m.driver, m.from, m.inst, m.to ? m.to->name : "", m.buffer ? m.buffer->name : "",
-                       m.chain.size());
+    return std::format("{}|{}|{}|{}|{}|{}|{}{}", static_cast<int>(m.kind), m.driver, m.from, m.inst, m.to ? m.to->name : "", m.buffer ? m.buffer->name : "",
+                       m.chain.size(), m.kind == Move::Kind::clone ? "|" + std::to_string(m.sinks.size()) : std::string{});
   }
   [[nodiscard]] static unsigned cells_of(const Move& m) {
-    return m.kind == Move::Kind::isolate ? 1 : m.kind == Move::Kind::repeater ? std::max<unsigned>(1, m.chain.size()) : 0;
+    return m.kind == Move::Kind::isolate || m.kind == Move::Kind::clone ? 1 : m.kind == Move::Kind::repeater ? std::max<unsigned>(1, m.chain.size()) : 0;
   }
   // Many failing endpoints (long macro wires, a slow block): the best estimated
   // move of each path, on disjoint nets, probed together; a rejected batch is
@@ -1763,7 +2185,7 @@ private:
         for (auto& m : path_moves(stages, slack, feasible)) {
           // Shedding and isolation judge "non-critical" against this one path;
           // batched together they slow other paths, so they stay per endpoint.
-          if (m.kind == Move::Kind::shed || m.kind == Move::Kind::isolate || rejected_.contains(move_key(m))) {
+          if (m.kind == Move::Kind::shed || m.kind == Move::Kind::isolate || m.kind == Move::Kind::clone || rejected_.contains(move_key(m))) {
             continue;
           }
           const unsigned cells = cells_of(m);
@@ -2038,9 +2460,152 @@ private:
     }
   }
 
+  // ---- guarded area recovery (synth.place.resize.area_recovery) ------------
+  // Down-size a gate only with a wide setup margin in every corner, at most four
+  // sinks on a short net, and no more leakage; a batch is kept only when setup
+  // WNS/TNS, the electrical checks and hold of the touched pins are not worse.
+  // What it saves refunds growth allowance for later moves.
+  std::optional<double> leakage(const std::string& master) {
+    if (!leakage_) {
+      leakage_ = scan_leakage(options_.technology().cells.contents);
+    }
+    const auto it = leakage_->find(master);
+    return it == leakage_->end() ? std::nullopt : std::optional<double>(it->second);
+  }
+  const Buffer* guarded_smaller(const std::string& name, double budget) {
+    const auto& inst = insts_.at(name);
+    const auto l = load(inst.output);
+    const auto leak = leakage(inst.cell->name);
+    double cur = 0;
+    std::vector<std::pair<std::string, double>> arcs;
+    for (const auto& in : inst.inputs) {
+      const auto slew = w_.pin(in).slew.value_or(10);
+      arcs.emplace_back(pin_of(in), slew);
+      cur = std::max(cur, stage_delay(inst.master, pin_of(in), pin_of(inst.output), slew, l).value_or(0));
+    }
+    for (const auto* v : lib_.ladders.at(inst.cell->name)) {
+      if (v->area >= inst.cell->area) {
+        break;
+      }
+      if (!electrical_limit_ok(*v, l * 1.25) || (v->max_fanout && *v->max_fanout < nets_.at(inst.output).size())) {
+        continue;
+      }
+      if (const auto lv = leakage(v->name); lv && leak && *lv > *leak) {
+        continue;
+      }
+      double worst = 0, slew = 0;
+      for (const auto& [pin, s] : arcs) {
+        const auto a = w_.arc(v->name, pin, v->output, s, l);
+        if (!a) {
+          worst = kInf;
+          break;
+        }
+        worst = std::max(worst, a->first);
+        slew = std::max(slew, a->second);
+      }
+      if (v->max_transition_ps && slew > *v->max_transition_ps * .8) {
+        continue;
+      }
+      if (worst - cur <= budget / 2) {
+        return v;
+      }
+    }
+    return nullptr;
+  }
+  void guarded_recovery_phase() {
+    struct Candidate {
+      std::string name;
+      const Buffer* to;
+      double saving;
+    };
+    // Every corner: the what-if pin slack is the worst over the setup corners.
+    guarded_margin_ = std::max(25.0, period_ > 0 ? .1 * period_ : 0.0);
+    std::vector<Candidate> candidates;
+    for (const auto& [name, inst] : insts_) {
+      if (!editable(name) || inst.added) {
+        continue;
+      }
+      const auto net = nets_.find(inst.output);
+      if (net == nets_.end() || net->second.empty() || net->second.size() > 4) {
+        ++guarded_skips_[0];
+        continue;  // keep the drive of multi-load nets
+      }
+      const Point d = position(inst.output);
+      double x0 = d.first, x1 = d.first, y0 = d.second, y1 = d.second;
+      for (const auto& s : net->second) {
+        const auto xy = position(s);
+        x0 = std::min(x0, xy.first);
+        x1 = std::max(x1, xy.first);
+        y0 = std::min(y0, xy.second);
+        y1 = std::max(y1, xy.second);
+      }
+      if ((x1 - x0) + (y1 - y0) >= long_wire_ / 2) {
+        ++guarded_skips_[1];
+        continue;  // and of long nets (routed coupling must not create slew/cap violations)
+      }
+      const auto slack = w_.pin(inst.output).slack;
+      if (!slack || *slack < guarded_margin_ || !believable(*slack)) {
+        ++guarded_skips_[2];
+        continue;
+      }
+      if (const auto* v = guarded_smaller(name, *slack - guarded_margin_)) {
+        candidates.push_back({name, v, inst.cell->area - v->area});
+      } else {
+        ++guarded_skips_[3];
+      }
+    }
+    std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) { return std::tie(b.saving, a.name) < std::tie(a.saving, b.name); });
+    guarded_candidates_ = static_cast<unsigned>(candidates.size());
+    std::vector<std::pair<size_t, size_t>> pending;
+    const size_t batch = std::max<size_t>(64, candidates.size() / 4);
+    for (size_t i = 0; i < candidates.size(); i += batch) {
+      pending.emplace_back(i, std::min(candidates.size(), i + batch));
+    }
+    for (size_t cursor = 0; cursor < pending.size(); ++cursor) {
+      const auto [begin, end] = pending[cursor];
+      const auto t = Clock::now();
+      std::vector<std::string> drivers;
+      for (size_t i = begin; i < end; ++i) {
+        for (auto& d : nets_of_instance(candidates[i].name)) {
+          drivers.push_back(std::move(d));
+        }
+      }
+      const auto pins = touched(drivers);
+      const auto e0 = w_.electrical(pins);
+      const auto h0 = holds(pins);
+      Attempt a(*this);
+      double saving = 0;
+      for (size_t i = begin; i < end; ++i) {
+        resize(candidates[i].name, candidates[i].to);
+        saving += candidates[i].saving;
+      }
+      const auto p = measure();
+      const auto e1 = w_.electrical(pins);
+      ++guarded_.probes;
+      const bool keep = timing_not_worse(p) && electrical_not_worse(e0, e1) && hold_not_worse(h0);
+      guarded_.seconds += elapsed(t);
+      if (keep) {
+        a.commit();
+        wns_ = p.wns;
+        tns_ = p.tns;
+        ++guarded_.accepted;
+        guarded_downsized_ += end - begin;
+        downsized_ += end - begin;
+        plan_area_ -= saving;
+        continue;
+      }
+      a.rollback();
+      if (end - begin > 4) {
+        const auto mid = begin + (end - begin) / 2;
+        pending.emplace_back(begin, mid);
+        pending.emplace_back(mid, end);
+      }
+    }
+  }
+
   std::string report(const Resize_plan& plan, double seconds) const {
     const auto counters = [](const Counters& c) { return std::format(R"({{"probes":{},"accepted":{},"seconds":{:.3f}}})", c.probes, c.accepted, c.seconds); };
-    return std::format(
+    auto text = std::format(
         R"({{"stage":"{}","period_ps":{:.1f},"margin_ps":{:.1f},"whatif_wns_ps":[{:.4f},{:.4f}],"whatif_tns_ps":[{:.4f},{:.4f}],"edits":{},"groups":{},"buffers":{},"upsized":{},"downsized":{},"electrical":{{"nets":{},"fixed":{},"skipped":{},"moves":{},"seconds":{:.3f}}},"timing":{{"rounds":{},"endpoints_worked":{},"endpoints_stuck":{},"feasible_paths":{},"infeasible_paths":{},"stop":{},"upsize":{},"isolate":{},"repeater":{},"shed":{},"bypass":{},"seconds":{:.3f}}},"recover":{{"batches":{},"moves":{},"seconds":{:.3f}}},"batch":{{"moves":{},"probes":{}}},"probes":{},"probe_seconds":{:.3f},"rejects":{{"slack":{},"wns":{},"tns":{},"electrical":{}}},"generated":{{"upsize":{},"isolate":{},"repeater":{},"shed":{},"bypass":{},"none":{}}},"seconds":{:.3f}}})",
         stage_ == Resize_stage::floorplan ? "floorplan" : "placed", period_, margin_, plan.wns_before, plan.wns_after, plan.tns_before, plan.tns_after,
         plan.edits.size(), plan.groups, plan.buffers, plan.upsized, plan.downsized, electrical_nets_, electrical_fixed_, electrical_skipped_,
@@ -2048,6 +2613,15 @@ private:
         counters(upsize_), counters(isolate_), counters(repeater_), counters(shed_), counters(bypass_), timing_s_, recover_batches_, counters(recover_),
         recovery_s_, batch_moves_, counters(batch_), probes_, probe_s_, reject_slack_, reject_wns_, reject_tns_, reject_electrical_, generated_[0],
         generated_[1], generated_[2], generated_[3], generated_[4], no_moves_, seconds);
+    if (polish_ || options_.resize_pin_swap || options_.resize_clone || options_.resize_area_recovery) {
+      text.pop_back();
+      text += std::format(
+          R"(,"opt_in":{{"polish":{},"swap":{},"clone":{},"generated_swap":{},"generated_clone":{},"clone_skipped":{{"fanout":{},"span":{},"estimate":{}}},"clone_growth_skipped":{},"refused_edits":{},"hold_rejects":{},"area_recovery":{{"margin_ps":{:.1f},"candidates":{},"downsized":{},"batches":{},"skipped":{{"fanout":{},"span":{},"slack":{},"variant":{}}}}},"plan_cells":{},"plan_area_um2":{:.3f}}}}})",
+          polish_ != nullptr, counters(swap_), counters(clone_), generated_[5], generated_[6], clone_skips_[0], clone_skips_[1], clone_skips_[2],
+          clone_growth_skipped_, move_errors_, reject_hold_, guarded_margin_, guarded_candidates_, guarded_downsized_, counters(guarded_), guarded_skips_[0],
+          guarded_skips_[1], guarded_skips_[2], guarded_skips_[3], plan_cells_, plan_area_);
+    }
+    return text;
   }
 };
 
@@ -2071,7 +2645,7 @@ std::vector<Resize_edit> prefix(const std::vector<Resize_edit>& edits, unsigned 
 std::vector<std::string> changed_names(const std::vector<Resize_edit>& edits) {
   std::set<std::string> names;
   for (const auto& e : edits) {
-    if (e.kind != Resize_edit::Kind::rewire) {
+    if (e.kind != Resize_edit::Kind::rewire && e.kind != Resize_edit::Kind::swap) {  // a swap moves no cell
       names.insert(e.instance);
     }
   }
@@ -2131,8 +2705,11 @@ void detail::publish_engine_qor(Result& placed, const std::string& prior_qor, st
   std::ofstream(output_dir + "/qor.json") << placed.qor << '\n';
 }
 
-Resize_trial run_resize_trial(const Result& state, const Options& options, const std::vector<Resize_edit>& edits, const Evaluate& evaluate,
-                              const std::string& output_dir, const std::string& floorplan) {
+// non_growing: a trial past the growth allowance is still placed when it adds no
+// charged cell and no charged area (polish_placed: the final repair may already
+// have spent the allowance).
+static Resize_trial resize_trial(const Result& state, const Options& options, const std::vector<Resize_edit>& edits, const Evaluate& evaluate,
+                                 const std::string& output_dir, const std::string& floorplan, bool non_growing) {
   hhds::GraphLibrary draft;
   auto graph = copy_with_callees(draft, *state.graph);
   if (!graph) {
@@ -2155,14 +2732,27 @@ Resize_trial run_resize_trial(const Result& state, const Options& options, const
   detail::write_eco_floorplan(state.floorplan, trial_options.floorplan);
   Resize_trial trial;
   if (!growth_admissible(*graph, trial_options)) {
-    trial.rejected = "physical cell/area growth budget exceeded";
-    return trial;
+    bool shrinks = false;
+    if (const auto* budget = options.growth_budget.get(); non_growing && budget) {
+      const auto now = physical_size(*state.graph, options.technology().lef, nullptr, {}, &budget->constants);
+      const auto then = physical_size(*graph, options.technology().lef, nullptr, {}, &budget->constants);
+      shrinks = then.charged_cells() <= now.charged_cells() && budget->charged_area(then) <= budget->charged_area(now) + 1e-9;
+    }
+    if (!shrinks) {
+      trial.rejected = "physical cell/area growth budget exceeded";
+      return trial;
+    }
   }
   trial.owner = std::make_unique<hhds::GraphLibrary>();
   trial.placed = place(*graph, *trial.owner, trial_options);
   trial.placed.gp_density_weight = state.gp_density_weight;
   trial.timing = evaluate(trial.placed);
   return trial;
+}
+
+Resize_trial run_resize_trial(const Result& state, const Options& options, const std::vector<Resize_edit>& edits, const Evaluate& evaluate,
+                              const std::string& output_dir, const std::string& floorplan) {
+  return resize_trial(state, options, edits, evaluate, output_dir, floorplan, false);
 }
 
 std::string smallest_buffer(const Options& options) {
@@ -2220,6 +2810,17 @@ void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::v
       change_master(n, *from, lib->cells.at(e.master));
       continue;
     }
+    if (e.kind == Resize_edit::Kind::swap) {
+      auto n = nodes.at(e.instance);
+      const auto a = n.get_sink_pin(e.sinks.at(0)), b = n.get_sink_pin(e.sinks.at(1));
+      const auto da = a.get_driver_pins(), db = b.get_driver_pins();
+      if (da.size() != 1 || db.size() != 1) {
+        throw std::runtime_error("pin swap requires singly driven inputs: " + e.instance);
+      }
+      connect_bit(graph, Physical_sink{a, 0, 1, false}, db.front());
+      connect_bit(graph, Physical_sink{b, 0, 1, false}, da.front());
+      continue;
+    }
     const auto source = physical_pin(graph, e.driver, nodes, true);
     Pin root = source.pin;
     if (root.is_invalid() || root.is_const()) {
@@ -2269,9 +2870,23 @@ void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::v
                    macro.height * lib->tech.dbu);
     seed.status = Ann_place::Status::PLACED;
     cell.attr(attrs::place).set(seed);
-    cell.create_sink_pin(b.inputs.front()).connect_driver(root);
+    if (e.kind == Resize_edit::Kind::clone) {  // the copy reads the same nets as its original
+      auto original = nodes.at(e.owner);
+      for (const auto& pin : b.inputs) {
+        const auto drivers = original.get_sink_pin(pin).get_driver_pins();
+        if (drivers.size() != 1) {
+          throw std::runtime_error("clone requires singly driven inputs: " + e.owner);
+        }
+        cell.create_sink_pin(pin).connect_driver(drivers.front());
+      }
+    } else {
+      cell.create_sink_pin(b.inputs.front()).connect_driver(root);
+    }
     auto out = cell.create_driver_pin(b.output);
     gu::set_bits(out, 1);
+    if (e.kind == Resize_edit::Kind::clone) {
+      gu::add_signal_roles(out, gu::signal_roles_of(root));
+    }
     if (preroute_excluded) {
       out.attr(attrs::preroute_net_exclude).set();
     }
@@ -2307,6 +2922,148 @@ bool resize_accepts(const Timing_feedback& before, const Timing_feedback& after)
     return false;
   }
   return wa > wb + eps || ta > tb + eps || electrical_better || after.electrical_excess + 1e-6 < before.electrical_excess || after.area + 1e-9 < before.area;
+}
+
+bool polish_accepts(const Timing_feedback& before, const Timing_feedback& after) {
+  if (!resize_accepts(before, after)) {
+    return false;
+  }
+  if (before.hold_wns && after.hold_wns) {
+    const double hb = scaled(before, before.hold_wns), ha = scaled(after, after.hold_wns);
+    if (ha < 0 && ha < std::min(0.0, hb) - 1e-3) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::vector<std::vector<std::string>> symmetric_inputs(const liberty::Comb_cell& cell) {
+  const auto truth = liberty::cell_truth(cell);
+  const auto n = static_cast<unsigned>(cell.inputs.size());
+  if (!truth || n < 2 || n > 6) {
+    return {};
+  }
+  // Input i is bit i of the truth table index; a and b are interchangeable when
+  // every assignment with a=1, b=0 gives the same output as with a=0, b=1.
+  const auto interchangeable = [&](unsigned a, unsigned b) {
+    const unsigned mask = (1u << a) | (1u << b);
+    for (unsigned i = 0; i < (1u << n); ++i) {
+      if ((i & mask) == (1u << a) && ((*truth >> i) & 1) != ((*truth >> (i ^ mask)) & 1)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  std::vector<std::vector<unsigned>> groups;
+  for (unsigned i = 0; i < n; ++i) {
+    // Symmetry of variable pairs is transitive: one representative decides.
+    const auto group = std::find_if(groups.begin(), groups.end(), [&](const auto& g) { return interchangeable(g.front(), i); });
+    if (group == groups.end()) {
+      groups.push_back({i});
+    } else {
+      group->push_back(i);
+    }
+  }
+  std::vector<std::vector<std::string>> out;
+  for (const auto& g : groups) {
+    if (g.size() > 1) {
+      auto& names = out.emplace_back();
+      for (const auto i : g) {
+        names.push_back(cell.inputs[i]);
+      }
+    }
+  }
+  return out;
+}
+
+Repair_result polish_placed(Result initial, const Options& requested, const Evaluate& evaluate) {
+  std::optional<Options> resolved_options;
+  if (requested.cell_halo) {
+    resolved_options = final_cell_options(requested);
+  }
+  const auto& options = resolved_options ? *resolved_options : requested;
+  if (options.cell_halo) {
+    check_placed_legality(initial, options);
+  }
+  if (!options.whatif) {
+    throw std::invalid_argument("synth.place.resize.pin_swap/clone/area_recovery require an incremental what-if timer");
+  }
+  if (!options.full) {
+    throw std::invalid_argument("resize polish requires legal full placement");
+  }
+  const auto start = Clock::now();
+  const auto prior_qor = initial.qor;
+  const auto directory = options.output_dir + "/resize_polish";
+  Repair_result result;
+  result.placed = std::move(initial);
+  fs::create_directories(directory);
+  auto score = evaluate(result.placed);  // synchronizes the what-if timer with this state
+  const auto first = score;
+  Polish polish;
+  if (const auto* budget = options.growth_budget.get()) {
+    const auto now = physical_size(*result.placed.graph, options.technology().lef, nullptr, {}, &budget->constants);
+    polish.growth = [budget, now](int cells, double area_um2) {
+      if (cells <= 0 && area_um2 <= 1e-9) {
+        return true;  // what does not grow is admitted whatever was spent before
+      }
+      auto then = now;
+      then.cells += static_cast<uint64_t>(std::max(0, cells));
+      then.area_um2 = std::max(0.0, then.area_um2 + area_um2);
+      return budget->allows(then);
+    };
+  }
+  Resize_plan plan;
+  {
+    const auto lib = library(options);
+    Planner planner(result.placed, options, score, *options.whatif, Resize_stage::placed, *lib, &polish);
+    plan = planner.run();
+  }
+  std::string trials;
+  bool accepted = false, evaluated = false;
+  unsigned groups = plan.groups, commits = 0;
+  for (unsigned attempt = 0; groups > 0 && attempt < 3; ++attempt) {
+    const auto edits = prefix(plan.edits, groups);
+    if (edits.empty() || !options.take_repair_trial()) {
+      break;
+    }
+    const auto t = Clock::now();
+    ++commits;
+    auto trial = resize_trial(result.placed, options, edits, evaluate, std::format("{}/commit_{}", directory, commits), directory + "/floorplan.def", true);
+    if (!trial.rejected.empty()) {
+      trials += std::format(R"({}{{"groups":{},"edits":{},"reason":"{}","accepted":false,"seconds":{:.3f}}})", trials.empty() ? "" : ",", groups, edits.size(),
+                            trial.rejected, elapsed(t));
+      groups /= 2;
+      continue;
+    }
+    evaluated = true;
+    const auto next = trial.timing;
+    const bool keep = polish_accepts(score, next);
+    trials += std::format(R"({}{{"groups":{},"edits":{},"timing":{},"accepted":{},"seconds":{:.3f}}})", trials.empty() ? "" : ",", groups, edits.size(),
+                          feedback_json(next), keep, elapsed(t));
+    if (keep) {
+      result.placed = std::move(trial.placed);
+      result.libraries.clear();
+      result.libraries.push_back(std::move(trial.owner));
+      score = next;
+      refresh_repair_weights(result.placed, options, score);
+      accepted = true;
+      break;
+    }
+    groups /= 2;  // keep the earliest moves: area recovery, then the most critical paths
+  }
+  if (evaluated) {
+    evaluate(result.placed);  // leave the timer on the accepted state
+  }
+  result.report
+      = std::format(R"({{"model":"post_final_polish","before":{},"after":{},"plan":{},"commits":[{}],"accepted":{},"seconds":{:.3f}}})", feedback_json(first),
+                    feedback_json(score), plan.report.empty() ? std::string("null") : plan.report, trials, accepted, elapsed(start));
+  std::ofstream(options.output_dir + "/resize_polish.json") << result.report << '\n';
+  if (accepted) {
+    physical::write_def(result.placed.floorplan, options.output_dir + "/out.def");
+    publish_engine_qor(result.placed, prior_qor, {"timing_driven", "satlegalize", "resynth_final"}, {}, "resize_polish", result.report, options.output_dir);
+  }
+  result.timing = std::move(score);
+  return result;
 }
 
 Repair_result resize_placed(Result initial, const Options& requested, const Evaluate& evaluate) {

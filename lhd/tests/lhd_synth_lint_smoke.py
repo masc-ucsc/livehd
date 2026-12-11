@@ -206,6 +206,22 @@ endmodule
     folded = {i["node"] for i in lint(root, "sync_reset", rtl) if "destination_edges" in i}
     assert "first" in folded and not any(n == "reset" or n.startswith("eq_") or n.startswith("not_") for n in folded), folded
 
+    # A run whose lint.json has issues ends with a warning that names the file; -q and a clean report print none.
+    def stderr_of(source, top, work, *extra):
+        return subprocess.run([lhd, "compile", source, "--top", top, "--workdir", work, *extra],
+                              check=True, capture_output=True, text=True, timeout=20).stderr
+
+    work = root / "warned"
+    warning = f"warning: {work / 'lint.json'} has some suggestions for improving synthesis"
+    for diag_fmt in ("pretty", "jsonl"):
+        stderr = stderr_of(root / "fanouts.sv", "fanouts", work, "--diag-fmt", diag_fmt)
+        assert stderr.splitlines()[-1] == warning, stderr
+    assert warning not in stderr_of(root / "fanouts.sv", "fanouts", work, "-q")
+    clean = root / "clean.sv"
+    clean.write_text("module clean(input a, output o);\n  assign o = ~a;\nendmodule\n")
+    stderr = stderr_of(clean, "clean", root / "unwarned")
+    assert "suggestions for improving synthesis" not in stderr, stderr
+
     # An unchanged shared LG library can take the artifact fast path. Its other design must stay outside the lint scan.
     shared_lg = f"lg:{root / 'shared-lg'}"
     subprocess.run([lhd, "compile", root / "fanouts.sv", "--emit-dir", shared_lg, "-q"], check=True, timeout=20)

@@ -754,7 +754,11 @@ void Physical_ranker::prepare(const std::shared_ptr<hhds::Graph>& graph, const s
   if (!engine_ || combined != engine_cuts_) {
     build_engine(cuts, *rc);
   }
-  engine_->set_wire(wire_model(*rc));
+  auto wire = wire_model(*rc);
+  if (si_active()) {
+    apply_si(wire);
+  }
+  engine_->set_wire(std::move(wire));
 }
 
 livehd::timing::Feedback Physical_ranker::rank(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,
@@ -812,8 +816,131 @@ livehd::timing::Feedback Physical_ranker::evaluate(const std::shared_ptr<hhds::G
   const auto engine_start = Steady::now();
   engine_->evaluate();
   stats_.engine_seconds += since(engine_start);
+  if (si_active()) {
+    iterate_si();
+  }
 
   return detailed_feedback();
+}
+
+void Physical_ranker::set_si(std::shared_ptr<const std::vector<Si_coupling>> couplings, Si_options options) {
+  si_couplings_ = std::move(couplings);
+  si_options_ = options;
+  si_stats_ = {};
+  si_stats_.pairs = si_couplings_ ? si_couplings_->size() : 0;
+  si_late_k_.assign(si_stats_.pairs * 2, 0.f);
+  si_early_k_.assign(si_stats_.pairs * 2, 0.f);
+  si_binds_ = ~size_t{0};
+}
+
+void Physical_ranker::apply_si(Wire_model& wire) {
+  const auto& netlist = *bound_->netlist;
+  if (si_binds_ != stats_.binds) {  // a new binding: the engine nets of the labels
+    si_pairs_.clear();
+    si_index_.clear();
+    si_nets_.clear();
+    const auto net_of = [&](const Pin_label& label) {
+      const auto pin = resolve_label(label);
+      return pin == no_index ? no_index : netlist.net_of(pin);
+    };
+    for (size_t i = 0; i < si_couplings_->size(); ++i) {
+      const auto& c = (*si_couplings_)[i];
+      const auto a = net_of(c.a), b = net_of(c.b);
+      if (a == no_index || b == no_index || a == b || !(c.cap_ff > 0)) {
+        continue;
+      }
+      si_pairs_.push_back({a, b, c.cap_ff});
+      si_index_.push_back(static_cast<uint32_t>(i));
+      si_nets_.push_back(a);
+      si_nets_.push_back(b);
+    }
+    std::ranges::sort(si_nets_);
+    si_nets_.erase(std::unique(si_nets_.begin(), si_nets_.end()), si_nets_.end());
+    si_stats_.resolved_pairs = si_pairs_.size();
+    si_stats_.nets_coupled = si_nets_.size();
+    si_binds_ = stats_.binds;
+  }
+  Si_factors f;
+  f.late.resize(si_pairs_.size() * 2);
+  f.early.resize(si_pairs_.size() * 2);
+  for (size_t i = 0; i < si_pairs_.size(); ++i) {
+    for (size_t side = 0; side < 2; ++side) {
+      f.late[2 * i + side] = si_late_k_[2 * size_t{si_index_[i]} + side];
+      f.early[2 * i + side] = si_early_k_[2 * size_t{si_index_[i]} + side];
+    }
+  }
+  si_caps(si_pairs_, f, netlist.nets(), wire.si_late_cap_ff, wire.si_early_cap_ff);
+}
+
+void Physical_ranker::iterate_si() {
+  const auto start = Steady::now();
+  const auto& netlist = *bound_->netlist;
+  const auto hold_totals = [&](float& wns, float& tns) {
+    wns = std::numeric_limits<float>::infinity();
+    tns = 0;
+    for (const auto pin : engine_->endpoint_pins()) {
+      const float h = engine_->hold_slack(pin);
+      if (std::isfinite(h)) {
+        wns = std::min(wns, h);
+        tns += std::min(0.f, h);
+      }
+    }
+    wns = std::isfinite(wns) ? wns : 0.f;
+  };
+  const bool first = !si_stats_.first;
+  if (first) {
+    si_stats_.base_wns_ps = engine_->report().wns_ps;
+    si_stats_.base_tns_ps = engine_->report().tns_ps;
+    hold_totals(si_stats_.base_hold_wns_ps, si_stats_.base_hold_tns_ps);
+  }
+  std::vector<float> late, early;
+  unsigned rounds = 0;
+  for (unsigned r = 0; r < si_options_.rounds; ++r) {
+    const auto windows = si_windows(*engine_, netlist, si_nets_);
+    const auto f = si_factors(si_pairs_, windows);
+    for (size_t i = 0; i < si_pairs_.size(); ++i) {
+      for (size_t side = 0; side < 2; ++side) {
+        si_late_k_[2 * size_t{si_index_[i]} + side] = f.late[2 * i + side];
+        si_early_k_[2 * size_t{si_index_[i]} + side] = f.early[2 * i + side];
+      }
+    }
+    si_caps(si_pairs_, f, netlist.nets(), late, early);
+    const auto& w = engine_->wire();
+    float moved = 0;
+    for (size_t n = 0; n < late.size(); ++n) {
+      moved = std::max(moved, std::abs(late[n] - (n < w.si_late_cap_ff.size() ? w.si_late_cap_ff[n] : 0.f)));
+      moved = std::max(moved, std::abs(early[n] - (n < w.si_early_cap_ff.size() ? w.si_early_cap_ff[n] : 0.f)));
+    }
+    if (moved <= si_options_.tolerance_ff) {
+      break;
+    }
+    engine_->set_si_caps(std::move(late), std::move(early));
+    engine_->evaluate();
+    ++rounds;
+  }
+  const auto& w = engine_->wire();
+  si_stats_.late_nets_1ff = si_stats_.early_nets_1ff = 0;
+  si_stats_.max_late_ff = si_stats_.max_early_ff = si_stats_.sum_late_ff = si_stats_.sum_early_ff = 0;
+  for (const float v : w.si_late_cap_ff) {
+    si_stats_.late_nets_1ff += v >= 1.f;
+    si_stats_.max_late_ff = std::max(si_stats_.max_late_ff, v);
+    si_stats_.sum_late_ff += v;
+  }
+  for (const float v : w.si_early_cap_ff) {
+    si_stats_.early_nets_1ff += -v >= 1.f;
+    si_stats_.max_early_ff = std::max(si_stats_.max_early_ff, -v);
+    si_stats_.sum_early_ff -= v;
+  }
+  if (first) {
+    si_stats_.first = true;
+    si_stats_.first_rounds = rounds;
+    si_stats_.wns_ps = engine_->report().wns_ps;
+    si_stats_.tns_ps = engine_->report().tns_ps;
+    hold_totals(si_stats_.hold_wns_ps, si_stats_.hold_tns_ps);
+  }
+  ++si_stats_.evaluations;
+  si_stats_.rounds += rounds;
+  si_stats_.seconds += since(start);
 }
 
 livehd::timing::Feedback Physical_ranker::detailed_feedback() {

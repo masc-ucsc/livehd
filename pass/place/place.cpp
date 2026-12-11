@@ -605,6 +605,12 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                     h);
     }
   }
+  if (o.macro_affinity.enabled) {
+    const auto& a = o.macro_affinity;
+    h = hash_text(std::format("macro-affinity-v1:{}:{}:{}:{}:{}:{}:{}:{}", a.weight, a.max_share, a.max_stages, a.max_hops, a.stage_decay, a.max_fanout,
+                              a.bit_cap, a.max_visits),
+                  h);
+  }
   h = hash_text(o.macro_mode, h);
   if (o.macro_magnet.enabled) {
     const auto& m = o.macro_magnet;
@@ -7567,6 +7573,56 @@ static std::vector<dp::NodeBoxUpdate> gui_macro_rehome(const gui::Edits& edits, 
     }
   }
   return boxes;
+}
+
+// synth.place.macro.affinity (macro_affinity.hpp): optimizer-only pair anchors between the movable macros of the
+// macro-stage GP, traced from the netlist's macro-to-macro dataflow. Replaces v.design.pair_anchors and writes
+// macro_affinity.json. Returns the number of anchors installed.
+size_t install_macro_affinity(View& v, const Options& options) {
+  const auto started = std::chrono::steady_clock::now();
+  auto&      d       = v.design;
+  std::set<Name> sequential;
+  const auto&    library = options.technology().cells;
+  for (const auto* family : {&library.dffs, &library.async_dffs, &library.latches}) {
+    for (const auto& cell : *family) {
+      sequential.emplace(cell.name);
+    }
+  }
+  std::vector<Affinity_kind> kind(d.node_x.size(), Affinity_kind::blocked);
+  for (size_t i = 0; i < kind.size(); ++i) {
+    if (i >= v.terminal_begin) {
+      kind[i] = Affinity_kind::io;
+    } else if (static_cast<int>(i) < d.num_movable && i < v.cells.size() && d.placement_mask(i) == dp::PlacementMask::none) {
+      kind[i] = !d.node_macro.empty() && d.node_macro[i] ? Affinity_kind::macro
+                : sequential.contains(v.cells[i].macro)  ? Affinity_kind::reg
+                                                         : Affinity_kind::logic;
+    }
+  }
+  const size_t              nets = d.flat_net2pin_start.empty() ? 0 : d.flat_net2pin_start.size() - 1;
+  std::vector<std::uint8_t> undirected(nets, 0);
+  for (size_t n = 0; n < nets && n < v.drivers.size(); ++n) {
+    undirected[n] = v.undirected_edges.contains(v.drivers[n]);
+  }
+  const auto report = macro_affinity(d, kind, undirected, options.macro_affinity);
+  d.pair_anchors    = macro_affinity_anchors(report);
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  if (!options.output_dir.empty()) {
+    std::string pairs;
+    for (const auto& p : report.pairs) {
+      pairs += std::format(R"({}{{"a":"{}","b":"{}","stages":{},"hops":{},"nets":{},"bits":{:.4f},"weight":{:.4f}}})", pairs.empty() ? "" : ",",
+                           v.cells.at(p.first).name.str(), v.cells.at(p.second).name.str(), p.stages, p.hops, p.nets, p.bits, p.weight);
+    }
+    fs::create_directories(options.output_dir);
+    std::ofstream out(options.output_dir + "/macro_affinity.json");
+    out << std::format(
+        R"({{"macros":{},"anchors":{},"real_nets":{},"total_weight":{:.4f},"scale":{:.6f},"visits":{},"truncated":{},"seconds":{:.4f},"pairs":[{}]}})",
+        report.macros, d.pair_anchors.size(), report.real_nets, report.total_weight, report.scale, report.visits, report.truncated, seconds, pairs)
+        << '\n';
+    if (!out) {
+      throw std::runtime_error("cannot write macro affinity report");
+    }
+  }
+  return d.pair_anchors.size();
 }
 
 // Called after FP has published its plan. Only movable hard macros participate. Existing fixed bodies,
@@ -15774,6 +15830,11 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       // A staged final cell pass starts from the macro-stage pose (restart_seed); only quadratic_seed_macro=final/both
       // seeds it. quadratic_seed_macro=final skips the macro-stage seed.
       const bool seed_macro_stage = options.completed_stage == Placement_stage::macro;
+      // synth.place.macro.affinity: dataflow pair anchors between the movable macros, traced again after make_arrays
+      // rebuilt the design (a retry), which drops them.
+      if (seed_macro_stage && options.macro_affinity.enabled && movable_macros && v.design.pair_anchors.empty()) {
+        install_macro_affinity(v, options);
+      }
       // synth.place.macro.start_swap=A,B (diagnostic): the two macros trade centers before the macro stage's quadratic
       // seed and GP; both stay movable.
       if (seed_macro_stage && !options.macro_start_swap.first.empty() && !macro_start_swapped) {

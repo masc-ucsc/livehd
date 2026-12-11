@@ -111,6 +111,10 @@ struct Cut_rule_set {
   std::vector<Max_spacing> max_spacing;
   // Unsupported LEF58_ENCLOSURE or LEF58_EOLENCLOSURE text. cut_enclosures() throws it; the classes stay usable.
   std::string enclosure_error;
+  // LEF58_SPACINGTABLE as one edge-to-edge keepout that holds for every class pair and condition of the tables;
+  // empty without the property. Unsupported table text goes to table_error, which cut_table_spacing() throws.
+  std::optional<int64_t> table_spacing;
+  std::string table_error;
   // The class of a cut of this size (x, y): its index, no_class, or illegal_orientation when the size is that of a
   // class whose ORIENT forbids this direction.
   int class_of(const std::array<int64_t, 2>& size) const;
@@ -123,7 +127,9 @@ std::shared_ptr<const Cut_rule_set> compiled_cut_rules(const Cut_layer&, int64_t
 // Class name to {width, length} in DBU. single_cut receives the classes with CUTS 1.
 std::map<std::string, std::array<int64_t, 2>> cut_classes(const Cut_layer&, int64_t dbu,
                                                           std::set<std::string>* single_cut = nullptr);
-std::optional<int64_t> cut_table_spacing(const Cut_layer&, int64_t dbu, const std::map<std::string, std::array<int64_t, 2>>&);
+// The keepout of the LEF58_SPACINGTABLE statements of the layer (Cut_rule_set::table_spacing); empty without the
+// property. Throws std::invalid_argument for a table it cannot bound, such as one against another cut layer.
+std::optional<int64_t> cut_table_spacing(const Cut_layer&, int64_t dbu);
 // PDNGEN conservatively includes EOL enclosures regardless of eolWidth, and its arrays can hold several cuts.
 // Signal routing retains the LEF applicability threshold and places one cut.
 enum class Cut_enclosure_policy { lef, pdngen };

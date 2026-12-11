@@ -506,24 +506,227 @@ std::optional<int64_t> Cut_rule_set::lonely_distance(int cut_class) const {
   }
   return distance;
 }
+// LEF58_SPACINGTABLE of a cut layer (LEF/DEF 5.8 reference, September 2022) as one edge-to-edge keepout that holds
+// for every class pair and every condition of the table:
+//   SPACINGTABLE ORTHOGONAL {WITHIN w SPACING s}... ;
+//   SPACINGTABLE [DEFAULT d] [SAMEMASK] [SAMENET|SAMEMETAL|SAMEVIA]
+//     [CENTERTOCENTER {c1 TO c2}...] [CENTERANDEDGE [NOPRL] {c1 TO c2}...] [PRLSPACING s PRL prl]
+//     [PRL {prl|USEDEFAULT} [HORIZONTAL|VERTICAL] [MAXXY] [{c1 TO c2 ccPrl [HORIZONTAL|VERTICAL]}...]]
+//     [PRLTWOSIDES {prl1 prl2 prl3 prl4 [WITHIN w] c1 TO c2 s}...]
+//     [ENDEXTENSION e [{TO c e}...] [SIDEEXTENSION {TO c e}...]] [EXACTALIGNEDSPACING [HORIZONTAL|VERTICAL] {c s}...]
+//     [NONOPPOSITEENCLOSURESPACING {c s}...] [OPPOSITEENCLOSURERESIZESPACING {c r1 r2 s}... [EDGEALIGNED [dir]]]
+//     CUTCLASS {c [SIDE|END]}... {c [SIDE|END] {-|s1} {-|s2}...}... ;
+// A pair has a spacing without (s1) and with (s2) a parallel run longer than PRL; the callers keep one distance
+// per cut layer, so the larger one stands for both and the PRL threshold and its direction decide nothing. The
+// qualifiers that only narrow where a distance applies (same mask, net, metal or via, centre measures, aligned or
+// enclosure conditions) are met by keeping that distance edge to edge for every cut. Two measures need more than
+// the largest entry: MAXXY with a negative PRL (see below) and the edge extensions. A table against another cut
+// layer (LAYER, CENTERSPACING) has no model here and is refused, like cross-layer cut SPACING.
+void compile_spacing_tables(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu) {
+  const auto* texts = property_texts(cut, "LEF58_SPACINGTABLE");
+  if (!texts) {
+    return;
+  }
+  int64_t keepout = 0;
+  for (const auto& text : *texts) {
+    Words in{lef58_tokens(text), 0, "LEF58_SPACINGTABLE"};
+    do {
+      in.begin = in.i;
+      in.expect("SPACINGTABLE");
+      int64_t largest = 0;  // of this statement
+      const auto spacing = [&] {
+        const auto v = exact_units(in.value(), dbu);
+        largest = std::max(largest, v);
+        return v;
+      };
+      if (in.take("ORTHOGONAL")) {
+        do {
+          in.expect("WITHIN");
+          in.value();
+          in.expect("SPACING");
+          spacing();
+        } while (in.peek("WITHIN"));
+        in.expect(";");
+        keepout = std::max(keepout, largest);
+        continue;
+      }
+      const auto known = [&](const std::string& name) {
+        // ALL stands for the cuts of a layer without classes.
+        return name == "ALL" || std::ranges::any_of(set.classes, [&](const auto& c) { return c.name == name; });
+      };
+      const auto klass = [&]() -> const std::string& {
+        const auto& name = in.name();
+        if (!known(name)) {
+          --in.i;
+          in.fail("unknown cut class");
+        }
+        return name;
+      };
+      const auto class_next = [&] { return !in.done() && known(in.w[in.i]); };
+      const auto pair_next = [&] { return in.i + 1 < in.w.size() && in.w[in.i + 1] == "TO"; };
+      const auto pair = [&] {
+        klass();
+        in.expect("TO");
+        klass();
+      };
+      const auto pairs = [&] {
+        do {
+          pair();
+        } while (pair_next());
+      };
+      const auto direction = [&] { return in.take("HORIZONTAL") || in.take("VERTICAL"); };
+      bool has_default = false, maxxy = false;
+      double lowest_prl = 0;  // microns; negative when a rule also binds cuts that only pass near each other
+      double extension = 0;   // microns
+      const auto extend = [&] { extension = std::max(extension, in.value(true)); };
+      for (bool header = true; header;) {
+        if (in.take("DEFAULT")) {
+          spacing();
+          has_default = true;
+        } else if (in.take("SAMEMASK") || in.take("SAMENET") || in.take("SAMEMETAL") || in.take("SAMEVIA")) {
+        } else if (in.peek("LAYER") || in.peek("CENTERSPACING")) {
+          in.fail("a table between two cut layers has no model");
+        } else if (in.take("CENTERTOCENTER")) {
+          pairs();
+        } else if (in.take("CENTERANDEDGE")) {
+          in.take("NOPRL");
+          pairs();
+        } else if (in.take("PRLSPACING")) {
+          spacing();
+          in.expect("PRL");
+          in.value(true);
+        } else if (in.take("PRL")) {
+          if (!in.take("USEDEFAULT")) {
+            lowest_prl = std::min(lowest_prl, in.value(true));
+          }
+          direction();
+          maxxy = in.take("MAXXY") || maxxy;
+          while (pair_next()) {
+            pair();
+            lowest_prl = std::min(lowest_prl, in.value(true));
+            direction();
+          }
+        } else if (in.take("PRLTWOSIDES")) {
+          do {
+            for (int k = 0; k < 4; ++k) {
+              in.value(true);
+            }
+            if (in.take("WITHIN")) {
+              in.value();
+            }
+            pair();
+            spacing();
+          } while (in.number_next());
+        } else if (in.take("ENDEXTENSION")) {
+          extend();
+          while (in.take("TO")) {
+            klass();
+            extend();
+          }
+        } else if (in.take("SIDEEXTENSION")) {
+          do {
+            in.expect("TO");
+            klass();
+            extend();
+          } while (in.peek("TO"));
+        } else if (in.take("EXACTALIGNEDSPACING")) {
+          direction();
+          do {
+            klass();
+            spacing();
+          } while (class_next());
+        } else if (in.take("NONOPPOSITEENCLOSURESPACING")) {
+          do {
+            klass();
+            spacing();
+          } while (class_next());
+        } else if (in.take("OPPOSITEENCLOSURERESIZESPACING")) {
+          do {
+            klass();
+            in.value();
+            in.value();
+            spacing();
+          } while (class_next());
+          if (in.take("EDGEALIGNED")) {
+            direction();
+          }
+        } else {
+          header = false;
+        }
+      }
+      in.expect("CUTCLASS");
+      // A column is a class, or the side (long) or end (short) edges of a rectangular one. The rows repeat the
+      // columns in their order; the first label followed by a table entry starts the rows.
+      const auto label = [&] {
+        const std::string name = klass();
+        return std::pair{name, in.take("SIDE") ? 1 : in.take("END") ? 2 : 0};
+      };
+      std::vector<std::pair<std::string, int>> columns;
+      for (;;) {
+        const auto at = in.i;
+        auto column = label();
+        if (in.peek("-") || in.number_next()) {
+          in.i = at;
+          break;
+        }
+        columns.push_back(std::move(column));
+      }
+      if (columns.empty()) {
+        in.fail("expected the cut classes of the columns");
+      }
+      for (const auto& column : columns) {
+        const auto at = in.i;
+        if (in.done() || in.peek(";") || label() != column) {
+          in.i = at;
+          in.fail("the rows must repeat the CUTCLASS columns in their order");
+        }
+        for (size_t k = 0; k < 2 * columns.size(); ++k) {
+          if (in.peek("-")) {
+            if (!has_default) {
+              in.fail("an entry '-' needs DEFAULT");
+            }
+            ++in.i;
+          } else {
+            spacing();
+          }
+        }
+      }
+      in.expect(";");
+      double bound = double(largest);
+      if (maxxy && lowest_prl < 0) {
+        // MAXXY asks for the spacing along x or along y, which a corner-to-corner distance of the same length does
+        // not give. With a negative PRL the two cuts may be up to |PRL| apart on the other axis and still be bound,
+        // so the corner-to-corner distance that guarantees the spacing is the diagonal of the two.
+        bound = std::hypot(std::min(-lowest_prl * double(dbu), bound), bound);
+      }
+      // Each of the two cuts may be measured from an edge moved out by the extension.
+      bound += 2 * extension * double(dbu);
+      if (bound > std::numeric_limits<int32_t>::max()) {
+        in.fail("the spacing is out of range");
+      }
+      keepout = std::max(keepout, int64_t(std::ceil(bound - 1e-7)));
+    } while (!in.done());
+  }
+  set.table_spacing = keepout;
+}
 std::shared_ptr<const Cut_rule_set> compiled_cut_rules(const Cut_layer& cut, int64_t dbu) {
-  static constexpr std::array<const char*, 4> sources{"LEF58_CUTCLASS", "LEF58_ENCLOSURE", "LEF58_EOLENCLOSURE", "LEF58_MAXSPACING"};
+  static constexpr std::array<const char*, 5> sources{"LEF58_CUTCLASS", "LEF58_ENCLOSURE", "LEF58_EOLENCLOSURE", "LEF58_MAXSPACING", "LEF58_SPACINGTABLE"};
   struct Entry {
     int64_t dbu;
-    std::array<std::vector<std::string>, 4> text;
+    std::array<std::vector<std::string>, 5> text;
     std::shared_ptr<const Cut_rule_set> rules;
     std::string error;
   };
   // A technology has a handful of cut layers. The text comparison keeps a layer edited in place (tests do) correct.
   thread_local std::vector<Entry> cache;
   static const std::vector<std::string> none;
-  std::array<const std::vector<std::string>*, 4> text;
+  std::array<const std::vector<std::string>*, 5> text;
   for (size_t i = 0; i < sources.size(); ++i) {
     const auto* found = property_texts(cut, sources[i]);
     text[i] = found ? found : &none;
   }
   for (const auto& entry : cache) {
-    if (entry.dbu == dbu && entry.text[0] == *text[0] && entry.text[1] == *text[1] && entry.text[2] == *text[2] && entry.text[3] == *text[3]) {
+    if (entry.dbu == dbu && std::ranges::equal(entry.text, text, [](const auto& kept, const auto* now) { return kept == *now; })) {
       if (!entry.rules) {
         throw std::invalid_argument(entry.error);
       }
@@ -531,7 +734,7 @@ std::shared_ptr<const Cut_rule_set> compiled_cut_rules(const Cut_layer& cut, int
     }
   }
   Entry entry{
-      dbu, {*text[0], *text[1], *text[2], *text[3]},
+      dbu, {*text[0], *text[1], *text[2], *text[3], *text[4]},
        {},
        {}
   };
@@ -546,6 +749,12 @@ std::shared_ptr<const Cut_rule_set> compiled_cut_rules(const Cut_layer& cut, int
       set->enclosures.clear();
       set->eol_enclosures.clear();
       set->enclosure_error = e.what();
+    }
+    try {
+      compile_spacing_tables(*set, cut, dbu);
+    } catch (const std::invalid_argument& e) {
+      set->table_spacing.reset();
+      set->table_error = e.what();
     }
     entry.rules = std::move(set);
   } catch (const std::invalid_argument& e) {
@@ -573,47 +782,15 @@ std::map<std::string, std::array<int64_t, 2>> cut_classes(const Cut_layer& cut, 
   }
   return result;
 }
-// Compute a conservative scalar keepout from the class-pair matrix. A dash inherits DEFAULT.
-std::optional<int64_t> cut_table_spacing(const Cut_layer& cut, int64_t dbu, const std::map<std::string, std::array<int64_t, 2>>& classes) {
+std::optional<int64_t> cut_table_spacing(const Cut_layer& cut, int64_t dbu) {
   if (!cut.properties.contains("LEF58_SPACINGTABLE")) {
     return {};
   }
-  int64_t maximum = 0;
-  for (const auto& text : cut.properties.at("LEF58_SPACINGTABLE")) {
-    const auto w = lef58_tokens(text);
-    if (w.size() < 8 || w[0] != "SPACINGTABLE" || w[1] != "DEFAULT" || w[3] != "CUTCLASS") {
-      throw std::invalid_argument("unsupported cut spacing table header");
-    }
-    const auto spacing = exact_units(number(w[2]), dbu);
-    size_t i = 4;
-    std::vector<std::string> names;
-    while (i < w.size() && classes.contains(w[i]) && std::find(names.begin(), names.end(), w[i]) == names.end()) {
-      names.push_back(w[i++]);
-    }
-    if (names.empty()) {
-      throw std::invalid_argument("empty cut spacing table");
-    }
-    for (const auto& name : names) {
-      if (i == w.size() || w[i++] != name) {
-        throw std::invalid_argument("unsupported cut spacing table rows");
-      }
-      for (size_t col = 0; col < 2 * names.size(); ++col) {
-        if (i == w.size()) {
-          throw std::invalid_argument("incomplete cut spacing table row");
-        }
-        if (w[i] != "-") {
-          // A scalar cut keepout must cover either direction and every class pair.
-          maximum = std::max(maximum, exact_units(number(w[i]), dbu));
-        }
-        ++i;
-      }
-    }
-    if (i + 1 != w.size() || w[i] != ";") {
-      throw std::invalid_argument("unsupported cut spacing table tail");
-    }
-    maximum = std::max(maximum, spacing);
+  const auto rules = compiled_cut_rules(cut, dbu);
+  if (!rules->table_error.empty()) {
+    throw std::invalid_argument(rules->table_error);
   }
-  return maximum;
+  return rules->table_spacing;
 }
 std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above, const Layer& metal,
                                                    const std::array<int64_t, 2>& extent, const Cut_enclosure_query& query) {
@@ -954,8 +1131,7 @@ int64_t signal_cut_spacing(const Cut_layer& cut, int64_t dbu) {
   for (auto value : cut.spacing) {
     spacing = std::max(spacing, exact_units(value, dbu));
   }
-  const auto classes = cut_classes(cut, dbu);
-  if (const auto table = cut_table_spacing(cut, dbu, classes)) {
+  if (const auto table = cut_table_spacing(cut, dbu)) {
     spacing = std::max(spacing, *table);
   }
   return spacing;

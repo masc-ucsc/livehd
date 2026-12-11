@@ -285,6 +285,27 @@ TEST(RouteTech, CutClassOrientCutsAndMaxSpacingDecideTheVia) {
   EXPECT_TRUE(cut.notes.empty());
 }
 
+TEST(RouteTech, CutSpacingTableWithAParallelRunHeaderSetsTheCutSpacing) {
+  auto tech = asap7_like();
+  const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };
+  ASSERT_EQ(stack().cuts.at(4).name, "V5");
+  EXPECT_EQ(stack().cuts.at(4).space, 34);
+  auto& v5 = tech.cut_layers.at("V5").properties;
+  // No DEFAULT: the entries are the spacing without and with a parallel run, and the larger one keeps both.
+  v5["LEF58_SPACINGTABLE"] = {"SPACINGTABLE PRL 0 MAXXY CUTCLASS Vx Vx 0.034 0.040 ;"};
+  auto cut = stack();
+  ASSERT_EQ(cut.layers.size(), 7u) << cut.blocked;
+  EXPECT_EQ(cut.cuts.at(4).space, 40);
+  // A table against the cut layer below has no model in the router: the technology is refused, not half read.
+  v5["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 LAYER V4 CUTCLASS Vx Vx - - ;"};
+  try {
+    stack();
+    ADD_FAILURE();
+  } catch (const std::runtime_error& e) {
+    EXPECT_NE(std::string(e.what()).find("between two cut layers"), std::string::npos) << e.what();
+  }
+}
+
 TEST(RouteTech, CutEnclosureLengthensTheWireUnderTheViaOrRulesTheViaOut) {
   auto tech = asap7_like();
   const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };

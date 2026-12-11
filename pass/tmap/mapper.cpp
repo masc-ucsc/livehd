@@ -7,6 +7,7 @@
 #include <span>
 #include <utility>
 
+#include "peephole.hpp"
 #include "sizer.hpp"
 
 namespace livehd::tmap {
@@ -279,6 +280,11 @@ private:
   std::vector<uint32_t> stack_;
   std::vector<Cut> fresh_, left_, right_;  // the candidate cuts of the node being enumerated and of its fanins
   double cover_area_ = 0;
+  // Fanout-aware area recovery (Map_options::fanout_cost): the buffer area a literal past the cap costs per (cap - 1)
+  // more readers. 0: off, and every area below is the cells' alone.
+  double repair_price_ = 0;
+  uint32_t repair_fanout_ = 0;
+  std::vector<uint8_t> source_node_;  // per node: a source, whose own phase is driven outside the cover
   std::vector<float> root_limits_;
   std::vector<float> out_req_;  // per output, set by the first cover
 
@@ -295,6 +301,15 @@ private:
       }
     }
   }
+  // The buffers a literal with `refs` readers needs past the cap: one per (cap - 1) readers beyond it, whole buffers.
+  [[nodiscard]] double debt(uint32_t v, uint32_t refs) const {
+    if (refs <= repair_fanout_ || ((v & 1U) == 0 && source_node_[v >> 1U] != 0)) {
+      return 0;
+    }
+    return static_cast<double>((refs - repair_fanout_ + repair_fanout_ - 2) / (repair_fanout_ - 1)) * repair_price_;
+  }
+  // What one more reader of `v` costs (or one fewer frees) when it has `refs` readers before the change.
+  [[nodiscard]] double debt_step(uint32_t v, uint32_t refs) const { return debt(v, refs + 1) - debt(v, refs); }
   [[nodiscard]] double cell_area(uint32_t v) const {
     const auto& impl = impl_[v];
     return impl.kind == Kind::gate ? lib_.gate(impl.match->gate).area : impl.kind == Kind::inverter ? inv_.area : 0.0;
@@ -309,7 +324,11 @@ private:
       stack_.pop_back();
       area += cell_area(u);
       for_each_leaf(u, [&](uint32_t leaf) {
-        if (refs_[leaf]++ == 0) {
+        const auto before = refs_[leaf]++;
+        if (repair_price_ > 0) {
+          area += debt_step(leaf, before);
+        }
+        if (before == 0) {
           stack_.push_back(leaf);
         }
       });
@@ -325,7 +344,11 @@ private:
       stack_.pop_back();
       area += cell_area(u);
       for_each_leaf(u, [&](uint32_t leaf) {
-        if (--refs_[leaf] == 0) {
+        const auto after = --refs_[leaf];
+        if (repair_price_ > 0) {
+          area += debt_step(leaf, after);
+        }
+        if (after == 0) {
           stack_.push_back(leaf);
         }
       });
@@ -361,7 +384,11 @@ private:
     double area = lib_.gate(match.gate).area;
     for (unsigned i = 0; i < cut.k; ++i) {
       const auto leaf = leaf_lit(cut, match, i);
-      if (refs_[leaf]++ == 0) {
+      const auto before = refs_[leaf]++;
+      if (repair_price_ > 0) {
+        area += debt_step(leaf, before);
+      }
+      if (before == 0) {
         area += acquire(leaf);
       }
     }
@@ -610,6 +637,8 @@ bool Mapper::select_exact(uint32_t node) {
       meets = feasible;
     }
   };
+  // With the fanout cost, the inverter of option p is one more reader of the other phase.
+  const auto reader_cost = [&](unsigned p) { return repair_price_ > 0 ? static_cast<float>(debt_step(v0 + (p ^ 1U), refs_[v0 + (p ^ 1U)])) : 0.F; };
   if (real[0].valid() && real[1].valid()) {
     offer(2, real[0].feasible && real[1].feasible, (used[0] ? real[0].cost : 0) + (used[1] ? real[1].cost : 0));
   }
@@ -619,7 +648,11 @@ bool Mapper::select_exact(uint32_t node) {
       continue;
     }
     const bool feasible = base.feasible && base.arr + wire_delay((v0 + p) ^ 1U) + pin_delay(v0 + p, inv_, 0) <= req_[v0 + p] + kEps;
-    offer(static_cast<int>(p), feasible, ((used[0] || used[1]) ? base.cost : 0) + (used[p] ? inv_area : 0));
+    if (repair_price_ > 0) {
+      offer(static_cast<int>(p), feasible, ((used[0] || used[1]) ? base.cost : 0) + (used[p] ? inv_area + reader_cost(p) : 0));
+    } else {
+      offer(static_cast<int>(p), feasible, ((used[0] || used[1]) ? base.cost : 0) + (used[p] ? inv_area : 0));
+    }
   }
   for (unsigned p = 0; p < 2; ++p) {
     if (choice == 2 || choice != static_cast<int>(p)) {
@@ -856,6 +889,14 @@ Map_result Mapper::run() {
     est_[2 * node] = std::max(1.0F, est_[2 * node]);
     est_[2 * node + 1] = est_[2 * node];
   }
+  if (opt_.fanout_cost >= 2 && lib_.buffer()) {
+    repair_fanout_ = opt_.fanout_cost;
+    repair_price_ = lib_.gate(*lib_.buffer()).area;
+    source_node_.assign(nodes, 0);
+    for (const auto source : g_.sources) {
+      source_node_[source] = 1;
+    }
+  }
   for (size_t i = 0; i < g_.sources.size(); ++i) {
     const auto v = 2 * g_.sources[i];
     impl_[v] = {Kind::source, kNone, nullptr};
@@ -930,6 +971,21 @@ Map_result Mapper::run() {
     cover();
   }
   emit(result);
+  if (opt_.peephole) {
+    Peephole_options rewrite;
+    rewrite.target = opt_.target;
+    rewrite.arrival = opt_.arrival;
+    rewrite.input_slew_ps = opt_.input_slew_ps;
+    rewrite.required = opt_.required;
+    rewrite.output_load_ff = opt_.output_load_ff;
+    result.stats.peephole = peephole(result.netlist, result.roots, lib_, rewrite);
+    if (result.stats.peephole.rewrites() > 0) {
+      result.stats.inverters = 0;
+      for (const auto& cell : result.netlist.cells) {
+        result.stats.inverters += cell.type == lib_.inverter() ? 1 : 0;
+      }
+    }
+  }
   result.stats.buffers = buffer_fanout(result.netlist, lib_, opt_.max_fanout);
   result.roots.resize(result.netlist.cells.size(), Map_result::kNoRoot);  // the buffers of a tree realize no node
   // The measured wire of a literal loads the cell that realizes it now.

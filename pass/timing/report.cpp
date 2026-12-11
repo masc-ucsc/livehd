@@ -361,6 +361,9 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
   if (placed->has_virtual_buffers()) {
     ranker.use_virtual_model(*placed);
   }
+  if (inputs.si_couplings) {
+    ranker.set_si(inputs.si_couplings, inputs.si);
+  }
   // The placement's timing cuts (pins the placed flow does not time through) apply to its report too.
   const auto feedback = ranker.evaluate(graph, placed, placed->timing_cuts);
   Timed timed;

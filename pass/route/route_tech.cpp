@@ -174,7 +174,7 @@ void set_cut_spacing(Tech_cut& cut, const ph::Technology& tech, int64_t dbu, Up 
   std::optional<int64_t> table;
   int64_t conditional = 0;
   try {
-    table = ph::cut_table_spacing(rule, dbu, ph::cut_classes(rule, dbu));
+    table = ph::cut_table_spacing(rule, dbu);
     conditional = ph::conditional_cut_spacing_bound(rule, dbu);
   } catch (const std::invalid_argument& e) {
     throw std::runtime_error("cut layer " + cut.name + " has an unsupported spacing rule: " + e.what());

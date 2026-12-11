@@ -458,6 +458,231 @@ TEST_F(Resize_engine, SlackRichLongWireOnlyGetsTheRepeatersItsLimitsNeed) {
   equivalent(result.placed);
 }
 
+TEST(Resize_symmetry, InterchangeableInputsComeFromTheFunction) {
+  const auto cell = [](std::vector<std::string> inputs, std::string function) {
+    liberty::Comb_cell c;
+    c.name = "c";
+    c.inputs = std::move(inputs);
+    c.output = "Y";
+    c.function = std::move(function);
+    return c;
+  };
+  using Groups = std::vector<std::vector<std::string>>;
+  EXPECT_EQ(symmetric_inputs(cell({"A", "B"}, "!(A&B)")), (Groups{{"A", "B"}}));
+  EXPECT_EQ(symmetric_inputs(cell({"A", "B"}, "A^B")), (Groups{{"A", "B"}}));
+  EXPECT_EQ(symmetric_inputs(cell({"A1", "A2", "B1"}, "!((A1&A2)|B1)")), (Groups{{"A1", "A2"}}));
+  EXPECT_EQ(symmetric_inputs(cell({"A", "B", "C"}, "(A&B)|(B&C)|(A&C)")), (Groups{{"A", "B", "C"}}));
+  EXPECT_TRUE(symmetric_inputs(cell({"A0", "A1", "S"}, "(A0&!S)|(A1&S)")).empty());
+  EXPECT_TRUE(symmetric_inputs(cell({"A", "B"}, "A&!B")).empty());
+  EXPECT_TRUE(symmetric_inputs(cell({"A"}, "!A")).empty());
+}
+
+TEST_F(Resize_engine, PolishWithoutMovesChangesNothing) {
+  auto p = graph->get_input_pin("a");
+  for (unsigned i = 0; i < 6; ++i) {
+    p = gate("sky130_fd_sc_hd__inv_1", "g" + std::to_string(i), p);
+  }
+  output("y", 0, gate("sky130_fd_sc_hd__inv_1", "last", p));
+  auto placed = place(*graph, flat, options);
+  const auto before = timing(placed);
+  const auto cells = placed.floorplan.components.size();
+  auto result = polish_placed(std::move(placed), options, [&](const Result& r) { return timing(r); });
+  SCOPED_TRACE(result.report);
+  rapidjson::Document report;
+  report.Parse(result.report.c_str());
+  ASSERT_TRUE(report.IsObject());
+  EXPECT_FALSE(report["accepted"].GetBool());
+  EXPECT_EQ(report["commits"].Size(), 0u);
+  EXPECT_EQ(result.placed.floorplan.components.size(), cells);
+  EXPECT_NEAR(ps(*result.timing, result.timing->wns), ps(before, before.wns), 1e-6);
+}
+
+TEST_F(Resize_engine, PolishSwapsTheLateSignalOntoTheFasterInput) {
+  // Two NAND2s, each with a late signal from an inverter chain and an early one
+  // from the port, mirrored: whichever input pin is the faster one, one of the
+  // gates has its late signal on the slower pin. A swap adds no cell or area.
+  const auto nand = [&](const std::string& name, hhds::Pin_class a, hhds::Pin_class b) {
+    auto io = source.find_io("sky130_fd_sc_hd__nand2_1");
+    if (!io) {
+      io = source.create_io("sky130_fd_sc_hd__nand2_1");
+      io->add_input("A", 0);
+      io->set_bits("A", 1);
+      io->add_input("B", 1);
+      io->set_bits("B", 1);
+      io->add_output("Y", 0);
+      io->set_bits("Y", 1);
+    }
+    auto n = gu::create_typed_node(*graph, Ntype_op::Sub);
+    n.set_subnode(io);
+    n.set_name(name);
+    n.create_sink_pin("A").connect_driver(a);
+    n.create_sink_pin("B").connect_driver(b);
+    auto out = n.create_driver_pin("Y");
+    gu::set_bits(out, 1);
+    return out;
+  };
+  const auto chain = [&](const std::string& prefix) {
+    auto p = graph->get_input_pin("a");
+    for (unsigned i = 0; i < 8; ++i) {
+      p = gate("sky130_fd_sc_hd__inv_1", prefix + std::to_string(i), p);
+    }
+    return p;
+  };
+  output("y", 0, gate("sky130_fd_sc_hd__inv_1", "end0", nand("n0", chain("ca"), graph->get_input_pin("a"))));
+  output("y1", 1, gate("sky130_fd_sc_hd__inv_1", "end1", nand("n1", graph->get_input_pin("a"), chain("cb"))));
+  auto placed = place(*graph, flat, options);
+  const auto probe = timing(placed);
+  const double worst = std::max(probe.at_pin("y").arrival.value_or(0), probe.at_pin("y1").arrival.value_or(0)) * probe.time_unit_ps;
+  ASSERT_GT(worst, 100);
+  session.reset();
+  period_ns = (worst - 5) / 1000;
+  const auto before = timing(placed);
+  ASSERT_LT(ps(before, before.wns), 0);
+  options.resize_pin_swap = true;
+  const auto cells = placed.floorplan.components.size();
+  auto result = polish_placed(std::move(placed), options, [&](const Result& r) { return timing(r); });
+  SCOPED_TRACE(result.report);
+  const auto after = timing(result.placed);
+  rapidjson::Document report;
+  report.Parse(result.report.c_str());
+  ASSERT_TRUE(report.IsObject());
+  EXPECT_GT(report["plan"]["opt_in"]["swap"]["accepted"].GetUint(), 0u);
+  EXPECT_TRUE(report["accepted"].GetBool());
+  EXPECT_EQ(result.placed.floorplan.components.size(), cells);
+  EXPECT_GE(ps(after, after.wns), ps(before, before.wns) - 1e-3);
+  EXPECT_GE(ps(after, after.tns), ps(before, before.tns) - 1e-3);
+  EXPECT_NEAR(after.area, before.area, 1e-9);
+  // Each NAND still reads one chain and the port: only the pins traded places.
+  unsigned swapped = 0;
+  for (auto n : result.placed.graph->body().nodes()) {
+    if (n.get_name() != "n0" && n.get_name() != "n1") {
+      continue;
+    }
+    const auto a = n.get_sink_pin("A").get_driver_pin(), b = n.get_sink_pin("B").get_driver_pin();
+    const bool a_port = a.get_master_node().is_input_node(), b_port = b.get_master_node().is_input_node();
+    EXPECT_NE(a_port, b_port) << n.get_name();
+    swapped += (n.get_name() == "n0") == a_port;
+  }
+  EXPECT_GT(swapped, 0u);
+}
+
+TEST_F(Resize_engine, PolishClonesTheDriverOfASpreadNetForItsFarSinks) {
+  // One weak inverter at the left edge drives four leaves beside it and four
+  // 200 um away. A copy next to the far leaves takes their load off the original.
+  options.resistance_ohm_um = 10;
+  options.capacitance_ff_um = .5;
+  auto pre = gate("sky130_fd_sc_hd__buf_1", "pre", graph->get_input_pin("a"));
+  auto g = gate("sky130_fd_sc_hd__inv_1", "g", pre);
+  for (unsigned i = 0; i < 8; ++i) {
+    output(i == 0 ? std::string("y") : "y" + std::to_string(i), i, gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(i), g));
+  }
+  auto initial = place(*graph, flat, options);
+  constexpr int64_t x_right = 200000;
+  auto frame = initial.floorplan;
+  const auto site = frame.rows.front().site;
+  frame.rows.clear();
+  frame.die = {0, 0, static_cast<double>(x_right + 8740), 27200};
+  for (unsigned i = 0; i < 10; ++i) {
+    frame.rows.push_back({"ROW_" + std::to_string(i), site, 0, i * 2720, static_cast<unsigned>((x_right + 8740) / 460), 460, Ann_place::Orientation::N});
+  }
+  for (auto& c : frame.components) {
+    c.place.status = Ann_place::Status::PLACED;
+    c.place.orientation = Ann_place::Orientation::N;
+    const std::string name(c.name.view());
+    const bool far = name.starts_with("leaf") && name.back() >= '4';
+    const unsigned row = name.starts_with("leaf") ? (name.back() - '0') % 4 : name == "pre" ? 4u : 5u;
+    c.place.x = far ? x_right : name.starts_with("leaf") ? 4600 : 460;
+    c.place.y = row * 2720;
+  }
+  for (auto& t : frame.terminals) {
+    t.status = Ann_place::Status::FIXED;
+    t.x = 0;
+    t.y = 0;
+  }
+  options.previous = std::make_shared<physical::Floorplan>(frame);
+  auto placed = place(*graph, stretched, options);
+  options.previous.reset();
+  const auto probe = timing(placed);
+  const double worst = probe.at_pin("y").arrival.value_or(0) * probe.time_unit_ps;
+  ASSERT_GT(worst, 50);
+  session.reset();
+  period_ns = (worst - 20) / 1000;
+  const auto before = timing(placed);
+  ASSERT_LT(ps(before, before.wns), 0);
+  options.resize_clone = true;
+  auto result = polish_placed(std::move(placed), options, [&](const Result& r) { return timing(r); });
+  SCOPED_TRACE(result.report);
+  const auto after = timing(result.placed);
+  rapidjson::Document report;
+  report.Parse(result.report.c_str());
+  ASSERT_TRUE(report.IsObject());
+  EXPECT_GT(report["plan"]["opt_in"]["clone"]["accepted"].GetUint(), 0u);
+  EXPECT_TRUE(report["accepted"].GetBool());
+  EXPECT_GT(count(result.placed, "__place_clone_g"), 0u);
+  EXPECT_GE(ps(after, after.wns), ps(before, before.wns) - 1e-3);
+  EXPECT_GT(ps(after, after.tns), ps(before, before.tns));
+  // Every leaf is driven by g or by a copy of g, and every copy reads g's input
+  // (each output is two inversions of a, so equivalent() does not apply).
+  for (auto n : result.placed.graph->body().nodes()) {
+    const std::string name(n.get_name());
+    if (name.starts_with("leaf")) {
+      const auto d = n.get_sink_pin("A").get_driver_pin().get_master_node();
+      EXPECT_TRUE(d.get_name() == "g" || d.get_name().starts_with("__place_clone_g")) << name;
+    } else if (name.starts_with("__place_clone_g")) {
+      EXPECT_EQ(n.get_subnode_io()->get_name(), "sky130_fd_sc_hd__inv_1");
+      EXPECT_EQ(n.get_sink_pin("A").get_driver_pin().get_master_node().get_name(), "pre");
+    }
+  }
+}
+
+TEST_F(Resize_engine, PolishAreaRecoveryDownsizesOnlyWithAWideMargin) {
+  // An oversized driver of one nearby load on a short path is down-sized; the
+  // critical chain keeps its cells, and setup never gets worse.
+  add_variant("sky130_fd_sc_hd__buf_1", "sky130_fd_sc_hd__buf_8", 11.26, 2.760);
+  auto p = graph->get_input_pin("a");
+  for (unsigned i = 0; i < 12; ++i) {
+    p = gate("sky130_fd_sc_hd__inv_1", "c" + std::to_string(i), p);
+  }
+  output("y", 0, gate("sky130_fd_sc_hd__inv_1", "chain_end", p));
+  auto big = gate("sky130_fd_sc_hd__buf_8", "big", graph->get_input_pin("a"));
+  output("y1", 1, gate("sky130_fd_sc_hd__inv_1", "leaf", big));
+  auto initial = place(*graph, flat, options);
+  auto frame = initial.floorplan;  // big and its load side by side: a short net
+  const auto& row = frame.rows.front();
+  for (auto& c : frame.components) {
+    if (c.name == "big" || c.name == "leaf") {
+      c.place.x = row.x + (c.name == "big" ? 920 : 920 * 4);
+      c.place.y = row.y;
+      c.place.orientation = row.orientation;
+    }
+  }
+  options.previous = std::make_shared<physical::Floorplan>(frame);
+  auto placed = place(*graph, stretched, options);
+  options.previous.reset();
+  const auto probe = timing(placed);
+  const double chain = probe.at_pin("y").arrival.value_or(0) * probe.time_unit_ps;
+  session.reset();
+  period_ns = (chain + 40) / 1000;
+  const auto before = timing(placed);
+  options.resize_area_recovery = true;
+  auto result = polish_placed(std::move(placed), options, [&](const Result& r) { return timing(r); });
+  SCOPED_TRACE(result.report);
+  const auto after = timing(result.placed);
+  rapidjson::Document report;
+  report.Parse(result.report.c_str());
+  ASSERT_TRUE(report.IsObject());
+  EXPECT_GT(report["plan"]["opt_in"]["area_recovery"]["downsized"].GetUint(), 0u);
+  EXPECT_TRUE(report["accepted"].GetBool());
+  EXPECT_LT(after.area, before.area);
+  EXPECT_GE(ps(after, after.wns), ps(before, before.wns) - 1e-3);
+  for (auto n : result.placed.graph->body().nodes()) {
+    if (n.get_name() == "big") {
+      EXPECT_EQ(n.get_subnode_io()->get_name(), "sky130_fd_sc_hd__buf_1");
+    }
+  }
+  equivalent(result.placed);
+}
+
 TEST_F(Resize_engine, LegacyEngineStaysSelectable) {
   options.resize_engine = "legacy";
   add_variant("sky130_fd_sc_hd__buf_1", "sky130_fd_sc_hd__buf_8", 11.26, 2.760);

@@ -807,6 +807,32 @@ std::string compute_run_id(const Options& opts) {
   return std::format("{:016x}", lh::woothash64(buf.data(), buf.size(), 1021));
 }
 
+namespace {
+
+// The last line of a run whose lint.json (listed in the outputs) has at least one issue.
+void warn_lint_findings(const Result& res) {
+  for (const auto& out : res.outputs) {
+    if (fs::path(out).filename() != "lint.json") {
+      continue;
+    }
+    const auto content = livehd::file_utils::read_file(out);
+    if (!content) {
+      continue;
+    }
+    rapidjson::Document doc;
+    doc.Parse(content->c_str());
+    if (doc.HasParseError() || !doc.IsObject()) {
+      continue;
+    }
+    const auto issues = doc.FindMember("issues");
+    if (issues != doc.MemberEnd() && issues->value.IsArray() && !issues->value.Empty()) {
+      std::print(stderr, "warning: {} has some suggestions for improving synthesis\n", out);
+    }
+  }
+}
+
+}  // namespace
+
 void write_result(const Options& opts, const Result& res) {
   // tool (cat/grep/diff/tree) owns stdout (its payload IS the protocol, like
   // lsp): on success the envelope is written only to an explicit --result-json.
@@ -1175,21 +1201,21 @@ void write_result(const Options& opts, const Result& res) {
   if (opts.result_json.empty()) {
     if (opts.diag_fmt == Diag_fmt::pretty) {
       write_pretty(opts, res);
-      return;
+    } else {
+      std::fputs(sb.GetString(), stdout);
+      std::fputc('\n', stdout);
     }
-    std::fputs(sb.GetString(), stdout);
-    std::fputc('\n', stdout);
-    std::fflush(stdout);
-    return;
-  }
-  // A --result-json file always carries the JSON envelope, whatever the
-  // display mode (it is the machine record of the run).
-  std::ofstream ofs(opts.result_json);
-  if (ofs.is_open()) {
+  } else if (std::ofstream ofs(opts.result_json); ofs.is_open()) {
+    // A --result-json file always carries the JSON envelope, whatever the
+    // display mode (it is the machine record of the run).
     ofs << sb.GetString() << '\n';
   } else {
     std::fputs(sb.GetString(), stdout);
     std::fputc('\n', stdout);
+  }
+  std::fflush(stdout);  // the lint warning goes to stderr and must come after the report
+  if (!opts.quiet) {
+    warn_lint_findings(res);
   }
 }
 

@@ -28,6 +28,7 @@
 #include "inou/lefdef/physical.hpp"
 #include "inou/lefdef/row_access.hpp"
 #include "legroute.hpp"
+#include "macro_affinity.hpp"
 #include "macro_anchor.hpp"
 #include "macro_dead_space.hpp"
 #include "macro_state.hpp"
@@ -236,6 +237,8 @@ struct Options {
   std::string macro_mode = "none";
   // macro.anchor: moving legalized-target soft anchors inside macro GP (macro_anchor.hpp); off by default.
   Macro_anchor_options macro_anchor;
+  // macro.affinity: multi-hop macro-to-macro dataflow pair anchors inside macro GP (macro_affinity.hpp); off by default.
+  Macro_affinity_options macro_affinity;
   DreamPlace::native::MagnetOptions macro_magnet;
   // Color-level floorplan. The centroid experiments use fp_place. lhd's placement_options() sets it for
   // synth.place.fp=auto|true|chunks; direct callers that force fp off (fp_place = fp_auto = false) keep the legacy path.
@@ -391,6 +394,9 @@ struct Options {
   double repair_split_wire_um = 0;           // split a longer estimated tree if its sinks exceed one cluster
   bool resize_vt_swap = false;               // allow same-footprint swaps across Liberty files (multi-VT)
   std::vector<std::string> resize_dont_use;  // glob patterns never chosen as a new master
+  // Opt-in resize moves (resize_engine.hpp): commutative input pin swaps, gate cloning by sink location, and the
+  // guarded area recovery; engine=new also proposes swaps/clones on its paths. All run after the final legalization.
+  bool resize_pin_swap = false, resize_clone = false, resize_area_recovery = false;
   // What-if handle of the timer behind fp_evaluate/evaluate (required by engine=new).
   livehd::timing::Whatif* whatif = nullptr;
   // synth.place.reset_fanout: the pre-placement reset buffer tree of every mapper

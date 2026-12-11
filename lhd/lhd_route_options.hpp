@@ -231,6 +231,16 @@ inline constexpr Route_setting route_settings[] = {
      flat_route, Route_value::integer,
      "With the verify: rounds of a last pass that rips the nets of each geometry finding and routes them again, kept only with "
      "fewer findings and no net lost (0: off)."                                                                                                                                                                 },
+    {"via_reduce", flat_route, Route_value::integer,
+     "Passes of a post-route via reduction: small via-heavy signal nets routed again with dearer vias, kept only with fewer vias "
+     "and bounded added wire (0: off)."},
+    {"via_reduce_cost", flat_route, Route_value::number, "Via reduction: via price multiple of its searches (default 2)."},
+    {"via_reduce_wire", flat_route, Route_value::number, "Via reduction: wire a removed via may add, in plain via costs (default 1)."},
+    {"via_reduce_min_vias", flat_route, Route_value::number, "Via reduction: candidates have at least this many vias per pin (default 2)."},
+    {"via_reduce_max_pins", flat_route, Route_value::integer, "Via reduction: candidates have at most this many pins (default 10)."},
+    {"via_reduce_work", flat_route, Route_value::number,
+     "Via reduction: search expansions of all passes, in multiples of the route's (default 0.1; 0: no limit)."},
+    {"via_reduce_slack_ps", flat_route, Route_value::number, "Via reduction: a net with pin slack below this (ps) may not add wire (default 0)."},
     {             "post_atomic_stop",
      flat_route, Route_value::integer,
      "Recovery: a rip-up queue pass ends, with the passes, once it is this many routed nets below its start between chains (0: "

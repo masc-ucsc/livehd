@@ -50,7 +50,7 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
     // LEF58 tables for each recursive alternative dominated the macro probe.
     const auto& cut = tech.cut_layers.at(c.cut);
     const auto classes = cut_classes(cut, dbu);
-    auto table = cut_table_spacing(cut, dbu, classes);
+    auto table = cut_table_spacing(cut, dbu);
     int64_t spacing = ph::conditional_cut_spacing_bound(cut, dbu);
     for (double s : cut.spacing) {
       spacing = std::max(spacing, exact_units(s, dbu));

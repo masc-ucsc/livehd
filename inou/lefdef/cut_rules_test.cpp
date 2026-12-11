@@ -355,3 +355,100 @@ TEST(CutRules, MaxSpacingMarksTheClassesThatMayNotStandAlone) {
   cut.properties["LEF58_MAXSPACING"] = {"MAXSPACING 0.3 CUTCLASS VC ;"};
   EXPECT_THROW(signal_cut_spacing(cut, dbu), std::invalid_argument);
 }
+
+TEST(CutRules, SpacingTableGivesOneKeepoutForEveryHeaderForm) {
+  Cut_layer cut;
+  cut.properties["LEF58_CUTCLASS"] = {classes};
+  cut.unsupported = {"PROPERTY LEF58_CUTCLASS", "PROPERTY LEF58_SPACINGTABLE"};
+  const auto keepout = [&](const std::string& table) {
+    cut.properties["LEF58_SPACINGTABLE"] = {table};
+    EXPECT_EQ(compiled_cut_rules(cut, dbu)->table_error, "") << table;
+    EXPECT_EQ(cut_table_spacing(cut, dbu), signal_cut_spacing(cut, dbu)) << table;
+    return signal_cut_spacing(cut, dbu);
+  };
+  // A parallel-run-length header, and no DEFAULT: the larger entry of a pair holds with and without the run.
+  EXPECT_EQ(keepout("SPACINGTABLE PRL 0 MAXXY CUTCLASS VA VB VA 0.05 0.06 0.07 0.08 VB 0.07 0.08 0.09 0.10 ;"), 100);
+  EXPECT_EQ(keepout("SPACINGTABLE DEFAULT 0.11 PRL 0.01 HORIZONTAL CUTCLASS VA VB VA 0.05 - - 0.08 VB - 0.08 0.09 0.10 ;"), 110);
+  // A negative PRL also binds cuts that pass within 30 nm of each other. Edge to edge the larger entry covers it;
+  // MAXXY wants the 40 nm along one axis, which takes the diagonal of 30 and 40 corner to corner.
+  EXPECT_EQ(keepout("SPACINGTABLE PRL -0.03 CUTCLASS VA VA 0.03 0.04 ;"), 40);
+  EXPECT_EQ(keepout("SPACINGTABLE PRL -0.03 MAXXY CUTCLASS VA VA 0.03 0.04 ;"), 50);
+  // The PRL of a class pair counts like the general one; the reach never exceeds the spacing itself.
+  EXPECT_EQ(keepout("SPACINGTABLE PRL USEDEFAULT MAXXY VA TO VB -0.06 VERTICAL ALL TO ALL 0 CUTCLASS VA VA 0.03 0.04 ;"), 57);
+  // Qualifiers that narrow where a distance applies leave the edge-to-edge keepout at the largest distance named.
+  EXPECT_EQ(keepout("SPACINGTABLE DEFAULT 0.03 SAMEMASK SAMENET CENTERTOCENTER VA TO VA CENTERANDEDGE NOPRL VA TO VB VB TO VB"
+                    " PRLSPACING 0.12 PRL -0.01 CUTCLASS VA VA - - ;"),
+            120);
+  EXPECT_EQ(keepout("SPACINGTABLE PRLTWOSIDES -0.01 0.01 -0.02 0.02 WITHIN 0.05 VA TO VB 0.13 0 0 0 0 VB TO VB 0.09"
+                    " CUTCLASS VA VA 0.03 0.04 ;"),
+            130);
+  EXPECT_EQ(keepout("SPACINGTABLE EXACTALIGNEDSPACING HORIZONTAL VA 0.07 ALL 0.06 EXACTALIGNEDSPACING VERTICAL VB 0.05"
+                    " NONOPPOSITEENCLOSURESPACING VA 0.08 OPPOSITEENCLOSURERESIZESPACING VA 0.05 0.03 0.09 EDGEALIGNED HORIZONTAL"
+                    " PRL 0 CUTCLASS VA VA 0.03 0.04 ;"),
+            90);
+  // An extension moves the measured edge of either cut out.
+  EXPECT_EQ(keepout("SPACINGTABLE ENDEXTENSION 0.005 TO VB 0.01 SIDEEXTENSION TO VA 0.002 CUTCLASS VA VA 0.03 0.04 ;"), 60);
+  // Side and end edges of a rectangular class are columns of their own (the example of the reference).
+  EXPECT_EQ(keepout("SPACINGTABLE DEFAULT 0.15 CENTERTOCENTER VA TO VA CUTCLASS VA VB SIDE VB END"
+                    " VA 0.20 0.20 - - 0.30 - VB SIDE - - - - - 0.40 VB END - 0.30 - 0.40 - 0.40 ;"),
+            400);
+  EXPECT_EQ(keepout("SPACINGTABLE ORTHOGONAL WITHIN 0.01 SPACING 0.1 WITHIN 0.02 SPACING 0.08 ;"), 100);
+  // Several statements in one value, and several values.
+  EXPECT_EQ(keepout("SPACINGTABLE PRL 0 CUTCLASS VA VA 0.03 0.04 ;\n SPACINGTABLE DEFAULT 0.06 SAMENET CUTCLASS VB VB - - ;"), 60);
+  cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE PRL 0 CUTCLASS VA VA 0.03 0.04 ;", "SPACINGTABLE DEFAULT 0.07 CUTCLASS VB VB - - ;"};
+  EXPECT_EQ(signal_cut_spacing(cut, dbu), 70);
+  // The other spacing of the layer still counts.
+  cut.spacing = {.08};
+  EXPECT_EQ(signal_cut_spacing(cut, dbu), 80);
+  // ALL names the cuts of a layer without classes.
+  Cut_layer plain;
+  plain.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.02 PRL 0 MAXXY CUTCLASS ALL ALL 0.03 0.05 ;"};
+  plain.unsupported = {"PROPERTY LEF58_SPACINGTABLE"};
+  EXPECT_EQ(signal_cut_spacing(plain, dbu), 50);
+}
+
+TEST(CutRules, SpacingTableItCannotBoundNamesTheStatement) {
+  Cut_layer cut;
+  cut.properties["LEF58_CUTCLASS"] = {classes};
+  cut.properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS VA 0.01 0.0 ;"};
+  cut.unsupported = {"PROPERTY LEF58_CUTCLASS", "PROPERTY LEF58_ENCLOSURE", "PROPERTY LEF58_SPACINGTABLE"};
+  const std::pair<const char*, const char*> bad[] = {
+      {                       "SPACINGTABLE PRL 0 MAXXY CUTCLASS VA VA - 0.04 ;",                 "needs DEFAULT"},
+      {"SPACINGTABLE DEFAULT 0.03 SAMENET LAYER V1 NOSTACK CUTCLASS VA VA - - ;",        "between two cut layers"},
+      {           "SPACINGTABLE CENTERSPACING LAYER V1 CUTCLASS VA VA 0.1 0.1 ;",        "between two cut layers"},
+      {       "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VC VA - - - - VC - - - - ;",     "unknown cut class at 'VC'"},
+      { "SPACINGTABLE DEFAULT 0.03 CENTERTOCENTER VA TO VC CUTCLASS VA VA - - ;",     "unknown cut class at 'VC'"},
+      {       "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VB VB - - - - VA - - - - ;",              "rows must repeat"},
+      {                  "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VB VA - - - - ;",              "rows must repeat"},
+      {                           "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VA - ;",             "expected a number"},
+      {                       "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VA - - - ;",                    "expected ;"},
+      {                           "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VA - -",                    "expected ;"},
+      {                     "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VA -0.01 - ;",             "expected a number"},
+      {                            "SPACINGTABLE PRL CUTCLASS VA VA 0.03 0.04 ;",             "expected a number"},
+      {              "SPACINGTABLE DEFAULT 0.03 WITHIN 0.1 CUTCLASS VA VA - - ;", "expected CUTCLASS at 'WITHIN'"},
+      {                         "SPACINGTABLE DEFAULT 0.03 CUTCLASS 0.03 0.04 ;",             "unknown cut class"},
+      {                                  "SPACINGTABLE ORTHOGONAL WITHIN 0.01 ;",              "expected SPACING"},
+      {           "SPACINGTABLE PRL 0 CUTCLASS VA VA 0.03 0.04 ; DEFAULT 0.03 ;",         "expected SPACINGTABLE"},
+      {                                                                       "",         "expected SPACINGTABLE"},
+  };
+  for (const auto& [text, why] : bad) {
+    cut.properties["LEF58_SPACINGTABLE"] = {text};
+    for (const bool whole : {false, true}) {
+      try {
+        whole ? signal_cut_spacing(cut, dbu) : cut_table_spacing(cut, dbu).value();
+        ADD_FAILURE() << text;
+      } catch (const std::invalid_argument& e) {
+        EXPECT_NE(std::string(e.what()).find("LEF58_SPACINGTABLE"), std::string::npos) << e.what();
+        EXPECT_NE(std::string(e.what()).find(why), std::string::npos) << e.what();
+      }
+    }
+    // The classes and the enclosures of the layer do not depend on the table.
+    EXPECT_EQ(compiled_cut_rules(cut, dbu)->classes.size(), 2) << text;
+    EXPECT_EQ(enclosures(cut, square, true, "VERTICAL",
+                         {
+                             20, 500
+    }),
+              (Enclosures{{0, 10}}))
+        << text;
+  }
+}

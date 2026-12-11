@@ -352,5 +352,45 @@ TEST(Mapper, TheDigestFollowsTheStructure) {
   EXPECT_NE(digest(a), digest(other));
 }
 
+// The fanout cost charges buffers past the cap in the exact-area rounds: every cover stays equivalent, and over these
+// graphs the cells plus the buffers their nets need past the cap cost less than without the charge.
+TEST(Mapper, FanoutCostKeepsCoversEquivalentAndChargesTheBuffers) {
+  const auto lib = test::library_of(test::rich_library());
+  constexpr uint32_t cap = 3;
+  const auto buffer_area = lib.gate(*lib.buffer()).area;
+  const auto total = [&](const Map_result& mapped) {
+    std::vector<uint32_t> readers(mapped.netlist.signals.size(), 0);
+    for (const auto& cell : mapped.netlist.cells) {
+      for (const auto s : cell.fanins) {
+        ++readers[s];
+      }
+    }
+    for (const auto s : mapped.netlist.outputs) {
+      if (s != synth::Cell_netlist::kNone) {
+        ++readers[s];
+      }
+    }
+    double area = mapped.stats.area;
+    for (uint32_t s = 0; s < readers.size(); ++s) {
+      if (mapped.netlist.signals[s].kind == synth::Cell_netlist::Kind::cell && readers[s] > cap) {
+        area += buffer_area * ((readers[s] - cap + cap - 2) / (cap - 1));
+      }
+    }
+    return area;
+  };
+  double with = 0, without = 0;
+  for (uint64_t seed = 1; seed <= 40; ++seed) {
+    const auto g = random_subject(seed, 3 + seed % 9, 20 + (seed * 37) % 240, 1 + seed % 5, true);
+    const auto plain = map(g, lib, {});
+    Map_options charged;
+    charged.fanout_cost = cap;
+    const auto mapped = map(g, lib, charged);
+    expect_equivalent(g, mapped, lib, seed);
+    with += total(mapped);
+    without += total(plain);
+  }
+  EXPECT_LT(with, without);
+}
+
 }  // namespace
 }  // namespace livehd::tmap

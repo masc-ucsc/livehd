@@ -623,3 +623,44 @@ TEST(PhysicalRank, RankingFromNumericTreesEqualsRankingFromParasitics) {
   EXPECT_EQ(numeric.statistics().remaps, 1u);  // the same topology is mapped once
   EXPECT_TRUE(trees.bytes() > 0);
 }
+
+TEST(PhysicalRank, CrosstalkWindowsMakeSetupAndHoldMorePessimisticAndOffIsExact) {
+  Design design;
+  fast::Physical_ranker ranker(options());
+  const auto parasitics = rc(5, 0);
+  const auto base = ranker.evaluate(design.graph, parasitics, {});
+  ASSERT_TRUE(base.wns && base.hold_wns);
+  // The flop's Q net and the inverter's output net run side by side (4 fF); a pair with an unknown driver is skipped.
+  auto couplings = std::make_shared<std::vector<fast::Si_coupling>>();
+  couplings->push_back({livehd::Pin_label("ua:Q"), livehd::Pin_label("inv:Y"), 4.f});
+  couplings->push_back({livehd::Pin_label("ua:Q"), livehd::Pin_label("nosuch:Y"), 1.f});
+  ranker.set_si(couplings, {3, 0.01f});
+  const auto si = ranker.evaluate(design.graph, parasitics, {});
+  ASSERT_TRUE(si.wns && si.hold_wns);
+  const auto& s = ranker.si_statistics();
+  EXPECT_EQ(s.pairs, 2u);
+  EXPECT_EQ(s.resolved_pairs, 1u);
+  EXPECT_EQ(s.nets_coupled, 2u);
+  EXPECT_TRUE(s.first);
+  EXPECT_GE(s.first_rounds, 1u);
+  EXPECT_LE(s.first_rounds, 3u);
+  // Round 0 is the extraction's 1x timing.
+  EXPECT_NEAR(s.base_wns_ps, *base.wns, 1e-3);
+  EXPECT_NEAR(s.base_hold_wns_ps, *base.hold_wns, 1e-3);
+  EXPECT_NEAR(s.wns_ps, *si.wns, 1e-3);
+  // The windows of the two nets overlap: setup sees more load (slower), hold less (faster): both slacks drop.
+  EXPECT_LT(*si.wns, *base.wns);
+  EXPECT_LE(*si.hold_wns, *base.hold_wns);
+  EXPECT_GT(s.max_late_ff, 0.f);
+  EXPECT_LE(s.max_late_ff, 4.f + 1e-4f);  // at most twice the coupling (1 + k, k <= 1)
+  EXPECT_LE(s.max_early_ff, 4.f + 1e-4f);
+  // A repeated evaluation starts from the converged factors: no further round and the same timing.
+  const auto again = ranker.evaluate(design.graph, parasitics, {});
+  EXPECT_NEAR(*again.wns, *si.wns, 1e-3);
+  EXPECT_EQ(ranker.si_statistics().evaluations, 2u);
+  // Off again: the timing of before, exactly.
+  ranker.set_si(nullptr);
+  const auto off = ranker.evaluate(design.graph, parasitics, {});
+  EXPECT_EQ(*off.wns, *base.wns);
+  EXPECT_EQ(*off.hold_wns, *base.hold_wns);
+}

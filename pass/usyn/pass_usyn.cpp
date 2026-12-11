@@ -39,6 +39,7 @@
 #include "tune_validation.hpp"
 #include "usyn_salt.hpp"
 #include "width_validation.hpp"
+#include "xag_satsweep.hpp"
 
 static Pass_plugin plugin("pass_usyn", Pass_usyn::setup);
 
@@ -189,6 +190,8 @@ bool read_options(const Eprp_var& var, Options& options) {
       || !read("rewrite_cuts", "8", residual.rewrite_cuts) || !read("residual_depth_slack", "0", residual.depth_slack)
       || !read("balance_dup_limit", "0", residual.balance_dup_limit) || !read("sweep_inputs", "16", residual.sweep_inputs)
       || !read("sweep_table_words", "1048576", residual.sweep_table_words) || !read("p1_sweep_inputs", "6", residual.p1_sweep_inputs)
+      || !read("sat_sweep_conflicts", "100", residual.sat_sweep_conflicts) || !read("sat_sweep_calls", "2000", residual.sat_sweep_calls)
+      || !read("sat_sweep_work", "200000000", residual.sat_sweep_work) || !flag("sat_sweep", residual.sat_sweep, "false")
       || !read("mux_balance_min_arms", "3", residual.mux_balance_min_arms) || !read("mux_balance_area_pct", "25", residual.mux_balance_area_pct)
       || !read("tmap_sharing_fanout", "16", options.mapping.sharing_fanout) || !read("tmap_trials", "2", options.tmap_trials) || !options.tmap_trials
       || options.tmap_trials > 2 || (options.mapping.sharing_fanout && (options.mapping.sharing_fanout < 2 || options.mapping.sharing_fanout > 4096))
@@ -200,6 +203,9 @@ bool read_options(const Eprp_var& var, Options& options) {
       || !flag("eq_balance", options.design.eq_balance, "true") || !livehd::usyn::valid_endpoint_options(endpoint)
       || !livehd::usyn::valid_residual_options(residual)) {
     return false;
+  }
+  if (residual.sat_sweep) {
+    livehd::usyn::install_sat_sweep();  // the only USYN code that links the SAT solver (//pass/usyn:xag_satsweep)
   }
   // Physical-only tmap techniques, with pass.abc's spelling, defaults and
   // ranges: buffering, gate sizing to the delay budget, the boundary
@@ -738,6 +744,13 @@ void Pass_usyn::setup() {
   m.add_label_optional("sweep_inputs", "Exact-sweep support width in boundary inputs (1..16)", "16");
   m.add_label_optional("p1_sweep_inputs", "Exact-sweep width of the light P1 pass before unate selection (1..16)", "6");
   m.add_label_optional("sweep_table_words", "Exact-sweep truth-table budget in 64-bit words (>= 2); functions past it stay structural", "1048576");
+  m.add_label_optional("sat_sweep",
+                       "Simulation-guided SAT sweeping (fraiging) of the final CMOS cleanup network: merge proven-equivalent "
+                       "or complementary nodes, never into a deeper one",
+                       "false");
+  m.add_label_optional("sat_sweep_conflicts", "SAT sweep conflict cap per SAT call (>= 1)", "100");
+  m.add_label_optional("sat_sweep_calls", "SAT sweep cap on SAT calls per region network (>= 1)", "2000");
+  m.add_label_optional("sat_sweep_work", "SAT sweep counted work per region network (>= 1; simulation, encoding, conflicts)", "200000000");
   m.add_label_optional("mux_balance",
                        "Rebuild priority-mux chains as order-preserving logarithmic trees when the critical depth drops "
                        "and the estimated cost grows by at most mux_balance_area_pct",

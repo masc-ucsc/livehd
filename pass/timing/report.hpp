@@ -9,6 +9,7 @@
 #include "core/wire_estimate.hpp"
 #include "engine.hpp"
 #include "hhds/graph.hpp"
+#include "physical_rank.hpp"
 
 namespace livehd::timing::fast {
 
@@ -45,6 +46,10 @@ struct Report_inputs {
   std::string parasitic_model = "placement_flute";
   std::string hold_liberty_text;  // empty: use the setup corner for hold too
   std::string hold_corner_name;
+  // synth.route.timing_si: the coupling pairs of the routed nets; with them a placed report applies the window-aware
+  // Miller correction (Physical_ranker::set_si) as the routed flow timing does. nullptr: none.
+  std::shared_ptr<const std::vector<Si_coupling>> si_couplings{};
+  Si_options si{};
 };
 std::string report_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
                         const std::shared_ptr<const physical::Parasitics>& placed = nullptr);

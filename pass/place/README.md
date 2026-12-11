@@ -596,6 +596,31 @@ kept cones, each confirmation and why one was refused. A cone that grows the
 design is refused when `synth.place.growth` is used up. Numbers:
 `todo/livehd/2t-tmap.html#step7-status`.
 
+### Pin swap, cloning and guarded area recovery after the final solve (opt-in)
+
+`synth.place.resize.pin_swap`, `synth.place.resize.clone` and `synth.place.resize.area_recovery` (all default on since 2026-12-10; `false` turns a move off)
+run `polish_placed` (`resize_engine.cpp`) as `pass.place.resize.final`, after the final solve and after
+`pass.place.resynth.final`, on the placement that is delivered (not with a physical clock tree, data buffers after
+the global route, or GUI repair). The resize planner runs in a polish mode with only these moves on the what-if timer;
+the accepted plan gets one ECO placement of the changed cells and one full evaluation, kept on `polish_accepts`
+(`resize_accepts` plus hold WNS not worse below zero); a refused plan is retried with its first half of groups.
+
+- **Area recovery** goes first and refunds growth allowance: a gate is down-sized only with setup slack above 10% of
+  the period (the what-if slack is the worst corner), at most four sinks, a net span under 16 placement sites, and no
+  more `cell_leakage_power`; a batch is kept when setup WNS/TNS, the electrical checks and the hold of the touched
+  pins are not worse, else bisected.
+- **Pin swap** (no cell, no area): on a failing path, the late input of a gate trades nets with an interchangeable
+  input (`symmetric_inputs`: same Liberty function under the swap) whose signal arrives earlier, when the arcs say
+  the output gets earlier; the edit is `Resize_edit::Kind::swap` and moves no cell.
+- **Clone**: a single-output combinational driver (never sequential) of a net with 4+ sinks spanning at least 8
+  sites is copied for the half of its sinks farther from it (and, separately, for the critical sink alone), seeded at
+  their center, reading the same input nets (`Resize_edit::Kind::clone`, `__place_clone_<gate>_<n>`). A plan that
+  adds cells past `synth.place.growth` is not proposed or placed.
+
+With `synth.place.resize.engine=new` the swap and clone moves are also proposed on the engine's own paths.
+Report: `resize_polish.json` (`qor.resize_polish` when kept; the plan's `opt_in` block counts each move and the
+area-recovery skips). The moves are a re-implementation of RustROAD's resizer transforms (RustEDA, Apache-2.0).
+
 ### Whole-color resynthesis inside final (`synth.place.color_resynth`, opt-in)
 
 `resynthesize_colors` (`resynthesize.cpp`, declared in `repair.hpp`) is the coarse sibling of the cone step. It works on

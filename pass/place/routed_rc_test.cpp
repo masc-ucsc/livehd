@@ -260,4 +260,67 @@ TEST(RoutedRc, CouplingProfileFollowsAdjacentTrackOccupancy) {
   const auto alone = route_tracks(f.tech, f.fp);
   EXPECT_NEAR(capacitance(routed_rc(f.tech, f.fp, f.fp.nets[0], "a:A", pins(), coupled, nullptr, nullptr, &alone)), 2, 1e-9);
 }
+TEST(RoutedRc, CouplingPairsAreTheParallelOverlapOnAdjacentTracks) {
+  Technology tech;
+  tech.layers["M2"].pitch_y = .05;  // 50 DBU between horizontal M2 tracks
+  tech.layers["M3"].pitch_x = .05;
+  Floorplan fp;
+  fp.dbu = 1000;
+  fp.nets.resize(4);
+  Route_tracks tracks;
+  // Net 0 on y=100 over 0..1000 (in two touching pieces, unioned); net 1 on y=150 over 500..1500; net 2 on y=50 over
+  // 900..1000 twice (the duplicate counts once); net 3 on y=200 (two tracks from net 0: no coupling to it).
+  tracks
+      .lines[{
+          "M2", true, 100
+  }]
+      .spans = {{0, 600, 0}, {600, 1000, 0}};
+  tracks
+      .lines[{
+          "M2", true, 150
+  }]
+      .spans = {{500, 1500, 1}};
+  tracks
+      .lines[{
+          "M2", true, 50
+  }]
+      .spans = {{900, 1000, 2}, {900, 1000, 2}};
+  tracks
+      .lines[{
+          "M2", true, 200
+  }]
+      .spans = {{0, 2000, 3}};
+  // M3 is not in the profile: no coupling there.
+  tracks
+      .lines[{
+          "M3", false, 100
+  }]
+      .spans = {{0, 1000, 0}};
+  tracks
+      .lines[{
+          "M3", false, 150
+  }]
+      .spans = {{0, 1000, 1}};
+  for (auto& [key, line] : tracks.lines) {
+    for (const auto& [lo, hi, n] : line.spans) {
+      line.longest = std::max(line.longest, hi - lo);
+    }
+  }
+  Wire_coupling profile;
+  profile.coupling_ff_um["M2"] = {1, 2};
+  const auto pairs = route_couplings(tech, fp, tracks, profile);
+  ASSERT_EQ(pairs.size(), 3u);
+  EXPECT_EQ(pairs[0].a, 0u);  // 0-1: 500 DBU = 0.5 um at 2 fF/um
+  EXPECT_EQ(pairs[0].b, 1u);
+  EXPECT_NEAR(pairs[0].cap_ff, 1.0, 1e-9);
+  EXPECT_EQ(pairs[1].a, 0u);  // 0-2: 0.1 um
+  EXPECT_EQ(pairs[1].b, 2u);
+  EXPECT_NEAR(pairs[1].cap_ff, 0.2, 1e-9);
+  EXPECT_EQ(pairs[2].a, 1u);  // 1-3: 500..1500 = 1 um
+  EXPECT_EQ(pairs[2].b, 3u);
+  EXPECT_NEAR(pairs[2].cap_ff, 2.0, 1e-9);
+  // No coupling part in the profile: nothing.
+  profile.coupling_ff_um["M2"] = {1, 0};
+  EXPECT_TRUE(route_couplings(tech, fp, tracks, profile).empty());
+}
 }  // namespace livehd::placement

@@ -10195,6 +10195,155 @@ struct Router {
     return 0;
   }
 
+  // ---------- post-route via reduction (opt.via_reduce) ----------
+  // The wire of a routed net on the tracks, DBU (what write_def counts, less the pin jogs and the macro edge stubs).
+  int64_t net_wire(int n) const {
+    int64_t sum = 0;
+    for (size_t l = 0; l < L.size(); ++l) {
+      for (int t : touched[n][l]) {
+        for (const auto& sg : L[l].tr[t].s) {
+          sum += sg.net == n ? sg.hi - sg.lo : 0;
+        }
+      }
+    }
+    return sum;
+  }
+  // A net the via reduction may route again: a routed signal net of the run with two to via_reduce_max_pins pins. Clock
+  // nets, nets with fixed wires (skip: the PCRS structures and every other wire of the frame), adopted wires and held
+  // nets are never ripped.
+  std::vector<char> via_reduce_frozen;   // per net: left as it is (a net the verify found at fault in an earlier round)
+  std::vector<char> via_reduce_changed;  // per net: a route the pass kept
+  bool via_reduce_candidate(int n) const {
+    const auto& net = nets[n];
+    if (size_t(n) < via_reduce_frozen.size() && via_reduce_frozen[n]) {
+      return false;
+    }
+    return net.routed && net.selected && !net.skip && !net.clock && !net.held && net.routed_by != rb_adopted && net.pins.size() >= 2
+           && net.pins.size() <= size_t(std::max(2, opt.via_reduce_max_pins)) && double(net.vias.size()) >= opt.via_reduce_min_vias * double(net.pins.size());
+  }
+  // Re-route the candidates one at a time, every other net fixed, with vias at via_reduce_cost times their price (the
+  // search bound uses the same price, so it stays consistent). Each try is a transaction: the new route stays only when
+  // it routes, has fewer vias, adds at most via_reduce_wire plain via costs of wire per removed via (no wire at all on
+  // a net with pin slack below via_reduce_slack_ps), moved no cell and got its global-route edges; else the old route,
+  // its global-route edges and keep-outs go back exactly. Candidates are taken by vias per pin, most first, then by net
+  // index, and all passes share a budget of search expansions (via_reduce_work times the route's): deterministic. A
+  // pass that keeps nothing ends the passes.
+  void via_reduce() {
+    if (opt.via_reduce <= 0) {
+      return;
+    }
+    const double w0 = now_s(), c0 = cpu_s();
+    const int64_t e_begin = expansions;
+    const int64_t work = opt.via_reduce_work > 0 ? int64_t(opt.via_reduce_work * double(std::max<int64_t>(1, expansions))) : INT64_MAX;
+    const double plain_via = opt.via_cost;  // DBU of wire one via is worth to the router (scaled in setup)
+    struct Restore {
+      Router& r;
+      double via;
+      int ladder;
+      ~Restore() {
+        r.opt.via_cost = via;
+        r.ladder_override = ladder;
+      }
+    } restore{*this, opt.via_cost, ladder_override};
+    opt.via_cost = plain_via * std::max(1.0, opt.via_reduce_cost);
+    ladder_override = 1;  // one search attempt a connection: a try that does not route at once keeps its old route
+    int64_t vias_before = 0, wire_before = 0;
+    for (const auto& net : nets) {
+      if (net.routed && !net.skip) {
+        vias_before += int64_t(net.vias.size());
+      }
+    }
+    for (size_t n = 0; n < nets.size(); ++n) {
+      wire_before += nets[n].routed && !nets[n].skip ? net_wire(int(n)) : 0;
+    }
+    via_reduce_changed.assign(nets.size(), 0);
+    stat["via_reduce_vias_before"] = vias_before;
+    stat["via_reduce_wire_before_dbu"] = wire_before;
+    bool out_of_work = false;
+    for (int pass = 0; pass < opt.via_reduce && !out_of_work; ++pass) {
+      std::vector<std::pair<int64_t, int>> order;  // vias per pin (x1000, negated: most first), net
+      for (size_t n = 0; n < nets.size(); ++n) {
+        if (via_reduce_candidate(int(n))) {
+          order.emplace_back(-int64_t(nets[n].vias.size()) * 1000 / int64_t(nets[n].pins.size()), int(n));
+        }
+      }
+      std::sort(order.begin(), order.end());
+      int kept = 0;
+      for (const auto& [key, ni] : order) {
+        if (expansions - e_begin >= work) {
+          out_of_work = true;
+          ++stat["via_reduce_work_stops"];
+          break;
+        }
+        auto& net = nets[ni];
+        const int64_t v0 = int64_t(net.vias.size()), l0 = net_wire(ni);
+        const auto by = net.routed_by;
+        const bool victim = net.victim;
+        ++stat["via_reduce_tried"];
+        txn_begin();
+        rip_reason = "via reduction";
+        rip(ni);
+        net.failed = false;
+        const int64_t e0 = expansions;
+        const bool ok = route_net(ni);
+        net.expanded += expansions - e0;
+        const int64_t v1 = ok ? int64_t(net.vias.size()) : v0, l1 = ok ? net_wire(ni) : l0;
+        const bool critical = net.slack < opt.via_reduce_slack_ps;  // 1e30 without timing
+        const double allowance = critical ? 0.0 : double(v0 - v1) * opt.via_reduce_wire * plain_via;
+        const bool better = ok && txn->cells.empty() && v1 < v0 && double(l1 - l0) <= allowance;
+        if (better) {
+          after_route(ni);
+          via_reduce_changed[ni] = 1;
+          net.routed_by = by;
+          net.victim = victim;
+          txn.reset();
+          ++kept;
+          ++stat["via_reduce_kept"];
+          stat["via_reduce_vias_removed"] += v0 - v1;
+          stat[l1 >= l0 ? "via_reduce_wire_added_dbu" : "via_reduce_wire_removed_dbu"] += std::abs(l1 - l0);
+          stat["via_reduce_kept_critical"] += critical;
+          continue;
+        }
+        ++stat[!ok ? "via_reduce_failed" : !txn->cells.empty() ? "via_reduce_moved" : v1 >= v0 ? "via_reduce_no_gain" : "via_reduce_too_long"];
+        auto t = std::move(*txn);
+        txn.reset();
+        for (auto it = t.cells.rbegin(); it != t.cells.rend(); ++it) {  // a cell the search seated or moved goes back
+          if (int(fp.components[it->c].place.x) != int(it->pose.x) || int(fp.components[it->c].place.y) != int(it->pose.y)) {
+            move_cell(it->c, int(it->pose.x), int(it->pose.y));
+          }
+          cinfo[it->c].moves = it->moves;
+        }
+        for (const auto& s : t.saved) {
+          if (s.routed) {
+            restore_route(s);  // rips what the try left first
+          }
+        }
+        if (route_ledger) {
+          route_ledger->restore(t.global_routes);
+        }
+        net.routed_by = by;
+        net.victim = victim;
+        net.failed = false;
+      }
+      stat["via_reduce_passes"] += 1;
+      if (kept == 0) {
+        break;
+      }
+    }
+    int64_t vias_after = 0, wire_after = 0;
+    for (size_t n = 0; n < nets.size(); ++n) {
+      if (nets[n].routed && !nets[n].skip) {
+        vias_after += int64_t(nets[n].vias.size());
+        wire_after += net_wire(int(n));
+      }
+    }
+    stat["via_reduce_vias_after"] = vias_after;
+    stat["via_reduce_wire_after_dbu"] = wire_after;
+    stat["via_reduce_expansions"] += expansions - e_begin;
+    stat["via_reduce_ms"] += int64_t((now_s() - w0) * 1000);
+    stat["via_reduce_cpu_ms"] += int64_t((cpu_s() - c0) * 1000);
+  }
+
   // ---------- diagnosis of the nets left unrouted (opt.diagnose) ----------
   // For each net the run left unrouted, on copies of the final state (the result is not changed): does a plain retry
   // route it; does a route exist with every other signal net gone (else: fixed metal, cells or the pin itself); which
@@ -11634,6 +11783,8 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       {                    "--txn-calls",                     &Settings::txn_calls},
       {                "--upfront-upper",                 &Settings::upfront_upper},
       {                "--verify-repair",                 &Settings::verify_repair},
+      {                   "--via-reduce",                    &Settings::via_reduce},
+      {          "--via-reduce-max-pins",           &Settings::via_reduce_max_pins},
       {                 "--victim-calls",                  &Settings::victim_calls},
       {                     "--wide-rip",                      &Settings::wide_rip},
   };
@@ -11678,6 +11829,11 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       {                 "--spread",                  &Settings::spread},
       {              "--stop-frac",               &Settings::stop_frac},
       {               "--via-cost",                &Settings::via_cost},
+      {        "--via-reduce-cost",         &Settings::via_reduce_cost},
+      {    "--via-reduce-min-vias",     &Settings::via_reduce_min_vias},
+      {    "--via-reduce-slack-ps",     &Settings::via_reduce_slack_ps},
+      {        "--via-reduce-wire",         &Settings::via_reduce_wire},
+      {        "--via-reduce-work",         &Settings::via_reduce_work},
   };
   for (size_t i = 0; i < args.size(); ++i) {
     const auto& a = args[i];
@@ -11886,8 +12042,8 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
   if (r.opt.pin_tile < 1) {
     throw std::runtime_error("pin-tile must be at least one pin");
   }
-  for (double cost :
-       {r.opt.m2_cost, r.opt.m3_cost, r.opt.hi_cost, r.opt.via_cost, r.opt.hweight, r.opt.pin_cost, r.opt.cell_cost, r.opt.pin_footprint, r.opt.spread}) {
+  for (double cost : {r.opt.m2_cost, r.opt.m3_cost, r.opt.hi_cost, r.opt.via_cost, r.opt.hweight, r.opt.pin_cost, r.opt.cell_cost, r.opt.pin_footprint,
+                      r.opt.spread, r.opt.via_reduce_cost, r.opt.via_reduce_wire, r.opt.via_reduce_min_vias, r.opt.via_reduce_work}) {
     if (!std::isfinite(cost) || cost < 0) {
       throw std::runtime_error("routing costs and heuristic weight must be finite and nonnegative");
     }
@@ -11996,9 +12152,111 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
     }
   }
   const double t2 = now_s();
+  if (!r.opt.verify) {
+    r.via_reduce();  // opt.via_reduce: without the verify, the routes are legal by construction
+  }
+  std::map<std::string, int64_t> stat_before_write;
+  if (r.opt.verify && r.opt.via_reduce > 0) {
+    stat_before_write = r.stat;
+  }
   r.write_def(frame.input_def, frame.output_def, frame.floorplan.get());
   if (r.opt.verify) {
-    r.verify(frame.output_def, r.opt.verify_repair > 0 ? nullptr : routed_frame);
+    r.verify(frame.output_def, r.opt.verify_repair > 0 || r.opt.via_reduce > 0 ? nullptr : routed_frame);
+  }
+  // opt.via_reduce with the verify: the pass runs on the verified route and is kept only when the verify's geometry
+  // findings do not grow and no net is lost; otherwise the router, the DEF and the findings go back. When kept, the
+  // counters of the first write and verify are replaced by those of the second.
+  if (r.opt.verify && r.opt.via_reduce > 0) {
+    const auto geometry = [&] { return std::count_if(r.verify_found.begin(), r.verify_found.end(), [](const auto& f) { return !f.layer.empty(); }); };
+    const auto routed = [&] { return std::count_if(r.nets.begin(), r.nets.end(), [](const Net& n) { return !n.skip && n.routed; }); };
+    const auto key
+        = [](const livehd::routing::Verify_finding& f) { return std::format("{}|{}|{}|{}|{}|{}|{}", f.kind, f.layer, f.nets, f.xl, f.yl, f.xh, f.yh); };
+    const auto before = geometry();
+    const auto done = routed();
+    std::multiset<std::string> found_before;
+    for (const auto& f : r.verify_found) {
+      found_before.insert(key(f));
+    }
+    std::unordered_map<std::string, int> index;
+    for (size_t i = 0; i < r.nets.size(); ++i) {
+      index.emplace(r.nets[i].name, int(i));
+    }
+    auto keep = std::make_unique<Router>(r);
+    const auto slurp = [](const std::string& path) {
+      std::ifstream in(path, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const std::string written = slurp(frame.output_def);
+    const std::string findings = r.opt.verify_report.empty() ? std::string() : slurp(r.opt.verify_report);
+    // A round whose verify finds more is tried again from the verified route with the nets it changed that a new
+    // finding names left as they were; at most three rounds.
+    std::vector<char> frozen(r.nets.size(), 0);
+    int rounds = 0;
+    int64_t frozen_nets = 0;
+    bool kept = false;
+    auto after = before;
+    while (rounds < 3) {
+      ++rounds;
+      if (rounds > 1) {
+        r = *keep;
+      }
+      r.via_reduce_frozen = frozen;
+      r.via_reduce();
+      auto counters = stat_before_write;  // plus what the pass changed (the write and the verify change nothing)
+      for (const auto& [k, v] : r.stat) {
+        const auto old = keep->stat.find(k);
+        if (old == keep->stat.end() || old->second != v) {
+          counters[k] += v - (old == keep->stat.end() ? 0 : old->second);
+        }
+      }
+      r.stat = std::move(counters);
+      r.write_def(frame.input_def, frame.output_def, frame.floorplan.get());
+      r.verify(frame.output_def);  // route_frame reads the delivered DEF back
+      after = geometry();
+      kept = routed() >= done && after <= before;
+      if (kept || routed() < done) {
+        break;
+      }
+      auto unmatched = found_before;
+      int64_t added = 0;
+      for (const auto& f : r.verify_found) {
+        if (const auto it = unmatched.find(key(f)); it != unmatched.end()) {
+          unmatched.erase(it);
+          continue;
+        }
+        std::istringstream names(f.nets);
+        for (std::string name; names >> name;) {
+          const auto it = index.find(name);
+          if (it != index.end() && size_t(it->second) < r.via_reduce_changed.size() && r.via_reduce_changed[it->second] && !frozen[it->second]) {
+            frozen[it->second] = 1;
+            ++added;
+          }
+        }
+      }
+      if (added == 0) {
+        break;
+      }
+      frozen_nets += added;
+    }
+    if (!kept) {
+      auto restored = std::move(keep->stat);
+      for (const auto& [k, v] : r.stat) {
+        if (k.starts_with("via_reduce_")) {
+          restored[k] = v;
+        }
+      }
+      r = std::move(*keep);
+      r.stat = std::move(restored);
+      std::ofstream(frame.output_def, std::ios::binary | std::ios::trunc) << written;
+      if (!r.opt.verify_report.empty()) {
+        std::ofstream(r.opt.verify_report, std::ios::binary | std::ios::trunc) << findings;
+      }
+    }
+    r.stat["via_reduce_rounds"] = rounds;
+    r.stat["via_reduce_frozen_nets"] = frozen_nets;
+    r.stat["via_reduce_findings_before"] = before;
+    r.stat["via_reduce_findings_after"] = after;
+    r.stat[kept ? "via_reduce_round_kept" : "via_reduce_round_undone"] = 1;
   }
   // opt.verify_repair: one last pass per round rips the routed signal nets that the verify's geometry
   // findings name (never a clock net) and routes them again with the repair passes; a round is kept only when the
@@ -12226,7 +12484,7 @@ Outcome route_frame(const Frame& frame, const Settings& settings, ph::Floorplan*
   router.hints = frame.gcell_hints;
   std::ostringstream summary;
   run(router, frame, settings.report, settings.agent, summary, routed);
-  if (routed && (!settings.verify || settings.verify_repair > 0)) {
+  if (routed && (!settings.verify || settings.verify_repair > 0 || settings.via_reduce > 0)) {
     *routed = router.fp.snapshot_ndr.net_rules.empty() && router.fp.snapshot_ndr.library_rules.empty() ? ph::read_def(frame.output_def)
                                                                                                        : ph::read_def_snapshot(frame.output_def, &router.tech);
   }

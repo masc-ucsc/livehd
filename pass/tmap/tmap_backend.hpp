@@ -21,6 +21,8 @@ struct Backend_options : synth::Driver_options {
   uint32_t cut_limit = 12;
   uint32_t flow_rounds = 2, exact_rounds = 2;  // 0 and 0: map for delay alone
   bool sizing = true;                          // size the gates of every region against its budget (sizer.hpp)
+  bool fanout_cost = false;                    // area recovery charges the buffers past max_fanout (Map_options::fanout_cost)
+  bool peephole = false;                       // rewrite small cones after the cover (Map_options::peephole)
   // The workdir physical record: a region with the measured logic is timed and sized with the measured wires.
   std::shared_ptr<const synth::Physical_record> physical;
   std::optional<double> timing_window_percent;  // recorded timing in cold cover rounds, when selected

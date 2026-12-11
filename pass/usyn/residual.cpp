@@ -15,7 +15,8 @@ bool valid_residual_options(const Residual_options& o) {
   return o.and_cost > 0 && o.xor_cost > 0 && o.max_nodes > 0 && o.windows > 0 && o.rewrite_cuts > 0 && o.rewrite_cuts <= 32 && o.window_nodes > 0
          && o.resub_inputs > 0 && o.resub_inputs <= 8 && o.divisors > 0 && o.divisors <= 64 && o.inserted <= 2 && o.window_work > 0 && o.stage_work > 0
          && o.balance_dup_limit <= 1024 && o.sweep_inputs >= 1 && o.sweep_inputs <= 16 && o.p1_sweep_inputs >= 1 && o.p1_sweep_inputs <= 16
-         && o.sweep_table_words >= 2 && o.mux_balance_min_arms >= 2 && o.mux_balance_min_arms <= 256 && o.mux_balance_area_pct <= 1000;
+         && o.sweep_table_words >= 2 && o.sat_sweep_conflicts >= 1 && o.sat_sweep_calls >= 1 && o.sat_sweep_work >= 1 && o.mux_balance_min_arms >= 2
+         && o.mux_balance_min_arms <= 256 && o.mux_balance_area_pct <= 1000;
 }
 
 namespace {

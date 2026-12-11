@@ -19,6 +19,8 @@ Each finding includes a message, a suggested fix, and a `file:line` location
 when the graph carries source provenance. Frontend failures can report their
 combinational loops with `graph_checks_complete: false`. Compile modes that
 stop before building a graph also report incomplete graph checks.
+When the report has issues, the run ends with a `warning:` line on stderr that
+names the file (`-q` hides it).
 
 The report flags memories over 1,024 bits with more than one port, with more
 than three classified as heavily multiported; a smaller array is cheap as

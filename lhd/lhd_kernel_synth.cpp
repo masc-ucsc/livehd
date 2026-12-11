@@ -119,6 +119,7 @@
 #include "pass/place/post_route_size.hpp"
 #include "pass/place/preroute_host.hpp"
 #include "pass/place/repair.hpp"
+#include "pass/tmap/native_options.hpp"
 #include "pass/place/resize_engine.hpp"
 #include "pass/place/routed_rc.hpp"
 #include "pass/place/steiner_topology.hpp"
@@ -963,6 +964,21 @@ livehd::placement::Options placement_options(const Options& opts) {
     anchor.milestones = parse_macro_anchor_milestones(synth_set(opts, "place.macro.anchor.milestones", "0.15,0.1"));
     try {
       livehd::placement::validate_macro_anchor_options(anchor);
+    } catch (const std::invalid_argument& error) {
+      throw Lhd_error{"usage", error.what(), ""};
+    }
+  }
+  {
+    auto& affinity       = out.macro_affinity;
+    affinity.enabled     = truthy(synth_set(opts, "place.macro.affinity", "false"));
+    affinity.weight      = number("place.macro.affinity.weight", "1");
+    affinity.max_share   = number("place.macro.affinity.max_share", "1");
+    affinity.max_stages  = static_cast<int>(integer("place.macro.affinity.max_stages", "2"));
+    affinity.max_hops    = static_cast<int>(integer("place.macro.affinity.max_hops", "32"));
+    affinity.stage_decay = number("place.macro.affinity.stage_decay", "0.5");
+    affinity.max_fanout  = static_cast<int>(integer("place.macro.affinity.max_fanout", "32"));
+    try {
+      livehd::placement::validate_macro_affinity_options(affinity);
     } catch (const std::invalid_argument& error) {
       throw Lhd_error{"usage", error.what(), ""};
     }
@@ -1834,6 +1850,10 @@ livehd::placement::Options placement_options(const Options& opts) {
   }
   out.tie_masters = {synth_set(opts, "place.tie_low", ""), synth_set(opts, "place.tie_high", "")};
   out.resize_vt_swap = truthy(synth_set(opts, "place.resize.vt_swap", "false"));
+  // pass.place.resize.final moves: on by default since 2026-12-10 (owner)
+  out.resize_pin_swap = truthy(synth_set(opts, "place.resize.pin_swap", "true"));
+  out.resize_clone = truthy(synth_set(opts, "place.resize.clone", "true"));
+  out.resize_area_recovery = truthy(synth_set(opts, "place.resize.area_recovery", "true"));
   for (const auto& pattern : absl::StrSplit(synth_set(opts, "place.resize.dont_use", ""), ',', absl::SkipWhitespace())) {
     out.resize_dont_use.emplace_back(pattern);
   }
@@ -4470,6 +4490,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       = use_critical_targets && mapper_method == "pass.usyn" && tmap != usyn_sets.end() && tmap->second == "native" ? "native" : "abc";
   // The native mapper mapped the design: its covers are measured after placement, with or without the selector.
   const bool native_tmap = mapper_method == "pass.usyn" && tmap != usyn_sets.end() && tmap->second == "native";
+  // Opt-in techniques of the native mapper, read by its provider for every region it maps in this run.
+  livehd::tmap::set_native_options({truthy(synth_set(opts, "tmap_fanout_cost", "false")), truthy(synth_set(opts, "tmap_peephole", "false"))});
   place_options.resynth_mffc = cone_provider == "native";
   if (run_resynth && !livehd::synth::has_cone_provider(cone_provider)) {
     throw Lhd_error{"unsupported", "cone resynthesis requires the " + cone_provider + " provider", ""};
@@ -6100,6 +6122,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   livehd::placement::Repair_result domino_sized;
   std::string place_qor;
   std::string routed_def;                                   // synth.route: the routed DEF this command delivers
+  // synth.route.timing_si: the routed coupling pairs, for the timing report of the routed design (pass.timing)
+  std::shared_ptr<const std::vector<livehd::timing::fast::Si_coupling>> route_si_couplings;
   std::vector<livehd::routing::Pin_slack> route_pin_slack;  // synth.route: the final placement's pin slacks, for the router
   int64_t tie_count = -1, tie_far_count = -1;               // tie cells, and those far from their load
   const std::string place_qor_path = root + "/place/qor.json";
@@ -9263,6 +9287,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           repair_loop_keep.push_back(std::move(again));
           res.recipe_steps.emplace_back("pass.place.resynth.final");
         }
+        // The opt-in resize moves (pin swap, clone, guarded area recovery), also on the placement that is delivered.
+        if ((place_options.resize_pin_swap || place_options.resize_clone || place_options.resize_area_recovery) && run_resize && place_options.whatif
+            && !place_options.buffers_after_gr && place_options.optimization_pending && !experimental_repair && !physical_clock_ready) {
+          Phase_timer polish_phase(res, "pass.place.resize.final");
+          auto polished = livehd::placement::polish_placed(std::move(placed), place_options, evaluate);
+          placed = std::move(polished.placed);
+          finalized.timing = std::move(polished.timing);
+          repair_loop_keep.push_back(std::move(polished));
+          res.recipe_steps.emplace_back("pass.place.resize.final");
+        }
         {
           // Report tie cells placed far from their single load. Each needs a long wire to carry a constant.
           const auto& fp = placed.floorplan;
@@ -9619,7 +9653,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         std::vector<std::string> args{"--hweight",
                                       "1.05",
                                       "--via-cost",
-                                      "120",
+                                      synth_set(opts, "route.via_cost", "120"),
                                       "--pd-alpha",
                                       "0.3",
                                       "--budget",
@@ -9648,6 +9682,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                       (route_dir / "findings.tsv").string()};
         if (!request.pin_slack.empty()) {
           args.insert(args.end(), {"--crit-frac", "1", "--anchor-frac", "0.1"});
+        }
+        for (const char* layer : {"m2_cost", "m3_cost"}) {  // 0: the router's own, by the layer stack
+          if (const auto v = synth_set(opts, std::string("route.") + layer, "0"); v != "0") {
+            args.insert(args.end(), {layer[1] == '2' ? "--m2-cost" : "--m3-cost", v});
+          }
         }
         // Deterministic cap of the routing loop in search expansions (route.time_limit, CPU seconds, is retired: no
         // routed result may depend on time); the watchdog only fails a run that livelocks, it never decides.
@@ -9741,6 +9780,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                    synth_set(opts, "route.gcell_cell_margin", "1"), "--gcell-report", (route_dir / "gcell_fail.tsv").string()});
         }
         const auto route_number_default = [](std::string_view name) -> const char* {
+          if (name == "via_reduce") {  // two passes of the post-route via reduction: on by default since 2026-12-10 (owner)
+            return "2";
+          }
           if (name == "recover_expansion_ratio") {
             return "2";
           }
@@ -9774,6 +9816,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         for (const char* number : {"recover_expansion_ratio", "recover_expansion_after_retry", "post_atomic_stop", "budget_retry_mult", "leftover_tube",
                                    "pocket_rip", "shared_pin_first", "retry_branch_history", "seed", "elastic", "elastic_moves",
                                    "verify_repair",  // rounds of the last rip-and-reroute pass (0: off)
+                                   // the post-route via reduction (0: off; its knobs unset keep the router's)
+                                   "via_reduce", "via_reduce_cost", "via_reduce_wire", "via_reduce_work", "via_reduce_slack_ps",
                                    // the recovery 2 budgets: unset keeps the router's own
                                    // defaults (recover_total 0.5, recover_expand 8, recover_calls 512, victims 8)
                                    "recover_total", "recover_expand", "recover_calls", "recover_victims", "txn_calls"}) {
@@ -9988,6 +10032,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // (pass/place/routed_rc.hpp, layer RC of the platform file), in place of the placement's Steiner estimate.
         // The result keeps the routed RC, so the timing reported after this stage is post-route.
         std::optional<double> route_wns, route_tns;
+        // synth.route.timing_si (crosstalk): the statistics of the first windowed evaluation (at the extraction) and the
+        // seconds spent finding the coupled pairs; written to qor route.si
+        std::optional<livehd::timing::fast::Physical_ranker::Si_statistics> route_si;
+        double route_si_couplings_s = 0;
+        size_t route_si_fp_pairs = 0;
         int64_t rc_routed = 0, rc_kept = placed.parasitics ? int64_t(placed.parasitics->nets.size()) : 0;
         // Why a net kept the placement estimate after routing (reason -> nets); written to qor route.rc_fallback and
         // route/rc_fallback.tsv. Nets without wires (unrouted) are timed on the estimate and counted apart.
@@ -10114,6 +10163,50 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               rc.identity += ":routed";
               placed.parasitics = std::make_shared<livehd::physical::Parasitics>(std::move(rc));
             }
+            // synth.route.timing_si: crosstalk. The coupling the extraction counts at a fixed Miller factor of 1 (the coupling
+            // profile's tracks) is rescaled per net by the switching windows of each coupled pair (pass/timing/si.hpp) in
+            // this and every later evaluation (post-route sizing, hold repair). 0: off.
+            const auto si_rounds = std::strtol(synth_set(opts, "route.timing_si", "0").c_str(), nullptr, 10);
+            if (si_rounds > 0 && (!route_tracks || timing_engine != "fast")) {
+              livehd::diag::warn("pass.route", "route-timing-si-off", "time")
+                  .msg("synth.route.timing_si needs synth.route.timing_coupling and synth.timing.engine=fast: crosstalk is not modeled")
+                  .emit();
+            } else if (si_rounds > 0) {
+              const auto si_start = std::chrono::steady_clock::now();
+              const auto pairs = livehd::placement::route_couplings(rtech, routed_fp, *route_tracks, model);
+              std::unordered_map<std::string, size_t> timed_net_of_pin;
+              for (size_t i = 0; i < placed.parasitics->nets.size(); ++i) {
+                for (const auto& node : placed.parasitics->nets[i].nodes) {
+                  if (!node.pin.empty()) {
+                    timed_net_of_pin.emplace(node.pin.str(), i);
+                  }
+                }
+              }
+              std::vector<const livehd::Pin_label*> si_driver(routed_fp.nets.size(), nullptr);
+              for (size_t j = 0; j < routed_fp.nets.size(); ++j) {
+                for (const auto& c : routed_fp.nets[j].connections) {
+                  if (const auto f = timed_net_of_pin.find(livehd::physical::connection_label(c)); f != timed_net_of_pin.end()) {
+                    if (const auto& d = placed.parasitics->nets[f->second].driver; !d.empty()) {
+                      si_driver[j] = &d;
+                    }
+                    break;
+                  }
+                }
+              }
+              auto couplings = std::make_shared<std::vector<livehd::timing::fast::Physical_ranker::Si_coupling>>();
+              for (const auto& p : pairs) {
+                const auto* a = si_driver[p.a];
+                const auto* b = si_driver[p.b];
+                if (a && b && !(*a == *b)) {
+                  couplings->push_back({*a, *b, static_cast<float>(p.cap_ff)});
+                }
+              }
+              route_si_fp_pairs = pairs.size();
+              route_si_couplings = couplings;
+              ensure_fast_ranker();
+              fast_ranker->set_si(std::move(couplings), {static_cast<unsigned>(si_rounds)});
+              route_si_couplings_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - si_start).count();
+            }
             // Clock/reset retargeting is finished. Carry the actual reset-domain exceptions with
             // these routed parasitics through hold repair, final sizing, saved-graph replay and reporting.
             if ((late_resize || place_options.reset_after_gr) && place_options.pcrs_depth && place_options.pcrs_depth->max_depth && placed.pcrs_stats
@@ -10136,6 +10229,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
             auto fb = evaluate(placed);
+            if (si_rounds > 0 && fast_ranker && fast_ranker->si_statistics().first) {
+              route_si = fast_ranker->si_statistics();
+            }
             if (fb.wns) {
               route_wns = *fb.wns * fb.time_unit_ps;
             }
@@ -10422,6 +10518,33 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           if (route_tns) {
             r.AddMember("tns_ps", *route_tns, a);
+          }
+          if (route_si) {  // synth.route.timing_si: the extraction's timing at factor 1 (base) and windowed, the overhead
+            const auto all = fast_ranker ? fast_ranker->si_statistics() : *route_si;
+            rapidjson::Value si(rapidjson::kObjectType);
+            si.AddMember("fp_pairs", static_cast<int64_t>(route_si_fp_pairs), a);
+            si.AddMember("pairs", static_cast<int64_t>(route_si->resolved_pairs), a);
+            si.AddMember("nets", static_cast<int64_t>(route_si->nets_coupled), a);
+            si.AddMember("rounds", route_si->first_rounds, a);
+            si.AddMember("base_wns_ps", route_si->base_wns_ps, a);
+            si.AddMember("base_tns_ps", route_si->base_tns_ps, a);
+            si.AddMember("base_hold_wns_ps", route_si->base_hold_wns_ps, a);
+            si.AddMember("base_hold_tns_ps", route_si->base_hold_tns_ps, a);
+            si.AddMember("wns_ps", route_si->wns_ps, a);
+            si.AddMember("tns_ps", route_si->tns_ps, a);
+            si.AddMember("hold_wns_ps", route_si->hold_wns_ps, a);
+            si.AddMember("hold_tns_ps", route_si->hold_tns_ps, a);
+            si.AddMember("late_nets_1ff", static_cast<int64_t>(route_si->late_nets_1ff), a);
+            si.AddMember("early_nets_1ff", static_cast<int64_t>(route_si->early_nets_1ff), a);
+            si.AddMember("max_late_ff", route_si->max_late_ff, a);
+            si.AddMember("max_early_ff", route_si->max_early_ff, a);
+            si.AddMember("sum_late_ff", route_si->sum_late_ff, a);
+            si.AddMember("sum_early_ff", route_si->sum_early_ff, a);
+            si.AddMember("evaluations", static_cast<int64_t>(all.evaluations), a);
+            si.AddMember("total_rounds", static_cast<int64_t>(all.rounds), a);
+            si.AddMember("couplings_s", route_si_couplings_s, a);
+            si.AddMember("windows_s", all.seconds, a);
+            r.AddMember("si", si, a);
           }
           q.AddMember("route", r, a);
           rapidjson::StringBuffer buffer;
@@ -10932,6 +11055,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     if (!placed_rc) {
       in.wire = wire_estimate();
     }
+    if (placed_rc && route_si_couplings) {  // synth.route.timing_si: the routed design's report sees the crosstalk too
+      in.si_couplings = route_si_couplings;
+      in.si.rounds = static_cast<unsigned>(std::max(0L, std::strtol(synth_set(opts, "route.timing_si", "0").c_str(), nullptr, 10)));
+    }
     // Incremental reuse (<workdir>/sta_cache, the compile/abc tiers' gate): keyed on the netlist's canonical digest
     // (Merkle-folded through every region body) plus every report input, so a hit is exactly what re-timing writes.
     const bool cache_on = user_workdir && opts.incremental;
@@ -10978,6 +11105,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         for (const auto& [fanout, um] : w.fanout_um) {
           h = livehd::hash_util::fnv1a64(std::format("{}:{}", fanout, um), h);
+        }
+        if (in.si_couplings) {  // synth.route.timing_si: the report times the crosstalk of these pairs
+          double coupled_ff = 0;
+          for (const auto& c : *in.si_couplings) {
+            coupled_ff += c.cap_ff;
+          }
+          h = livehd::hash_util::fnv1a64(std::format("si|{}|{}|{:.6f}", in.si.rounds, in.si_couplings->size(), coupled_ff), h);
         }
         cache_file = (fs::path(opts.workdir) / "sta_cache" / std::format("fast_{:016x}{:016x}{:016x}.json", d.h0, d.h1, h)).string();
         if (auto text = livehd::file_utils::read_file(cache_file)) {

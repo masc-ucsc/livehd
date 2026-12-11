@@ -90,11 +90,40 @@ cc_library(
         "xag_balance.hpp",
         "xag_choice.hpp",
         "xag_representations.hpp",
+        "xag_satsweep.hpp",
         "xag_sweep.hpp",
     ],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
+)
+
+# pass.usyn.sat_sweep: the one USYN target that links a SAT solver (the pinned
+# CaDiCaL inside the cvc5 package, through its C bridge). The logic libraries
+# above stay solver-free and reach it only through sat_sweep_provider().
+cc_library(
+    name = "xag_satsweep",
+    srcs = ["xag_satsweep.cpp"],
+    hdrs = ["xag_satsweep.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":usyn_logic",
+        "@cvc5//:sat_solver",
+    ],
+)
+
+cc_test(
+    name = "xag_satsweep_test",
+    srcs = ["xag_satsweep_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":usyn_lnet",
+        ":usyn_logic",
+        ":xag_satsweep",
+        "@googletest//:gtest_main",
+    ],
 )
 
 cc_test(
@@ -432,6 +461,7 @@ cc_library(
             "xag_representations.cpp",
             "xag_opt.cpp",
             "xag_sweep.cpp",
+            "xag_satsweep.cpp",
             "xag_lnet.cpp",
         ] + LEGACY_SRCS,
     ),
@@ -447,6 +477,7 @@ cc_library(
         ":usyn_lnet",
         ":usyn_logic",
         ":usyn_semantic",
+        ":xag_satsweep",
         "//core",
         "//graph",
         "//pass/aegraph:fold_engine",  # the engine is part of the cache salt

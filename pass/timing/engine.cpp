@@ -358,6 +358,13 @@ void Engine::set_wire(Wire_model wire) {
   compute_loads();
 }
 
+void Engine::set_si_caps(std::vector<float> late_ff, std::vector<float> early_ff) {
+  end_edits();
+  wire_.si_late_cap_ff = std::move(late_ff);
+  wire_.si_early_cap_ff = std::move(early_ff);
+  compute_loads();
+}
+
 float Engine::wire_delay(uint32_t pin, size_t corner) const {
   return wire_.sink_delay_ps.empty() ? 0.f : wire_.sink_delay_ps[static_cast<size_t>(pin) * corners_ + corner];
 }
@@ -418,7 +425,10 @@ std::array<float, 2> Engine::transition_loads(uint32_t net, size_t corner, bool 
     const float load = net_load(net, corner, early);
     return {load, load};
   }
-  const float wire_cap = wire_.net_cap_ff.empty() ? 0.f : wire_.net_cap_ff[net * corners_ + corner];
+  float wire_cap = wire_.net_cap_ff.empty() ? 0.f : wire_.net_cap_ff[net * corners_ + corner];
+  if (const auto& si = early ? wire_.si_early_cap_ff : wire_.si_late_cap_ff; net < si.size()) {
+    wire_cap = std::max(0.f, wire_cap + si[net]);
+  }
   std::array<float, 2> loads{wire_cap, wire_cap};
   for (const auto pin : netlist_.sinks_of(net)) {
     const auto cell = netlist_.cell_of(pin), type = netlist_.type_of(cell);
@@ -1845,6 +1855,14 @@ bool Engine::compute_net_load(uint32_t net) {
       sum[k] += wire_.net_cap_ff[net * C + k];
     }
     early += wire_.net_cap_ff[net * C + hold_corner_];
+  }
+  if (net < wire_.si_late_cap_ff.size()) {
+    for (size_t k = 0; k < C; ++k) {
+      sum[k] = std::max(0.f, sum[k] + wire_.si_late_cap_ff[net]);
+    }
+  }
+  if (net < wire_.si_early_cap_ff.size()) {
+    early = std::max(0.f, early + wire_.si_early_cap_ff[net]);
   }
   if (virtual_net(net)) {  // the root drives the first stage of its planned tree
     const size_t stride = max_virtual_levels + 1;

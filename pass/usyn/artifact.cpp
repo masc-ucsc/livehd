@@ -668,6 +668,9 @@ void options(Writer& a, const Logical_options& o) {
   fields(a, r.and_cost, r.xor_cost, r.depth_slack, r.max_nodes, r.rewrite_cuts, r.balance_dup_limit, r.sweep_inputs, r.sweep_table_words, r.p1_sweep_inputs,
          r.mux_balance_min_arms, r.mux_balance_area_pct, r.windows, r.window_nodes, r.resub_inputs, r.divisors, r.divisor_scan, r.inserted, r.window_work,
          r.stage_work, r.zero_gain, r.npn4, r.sweep, r.balance, r.mux_balance, r.rewrite, r.resubstitute);
+  if (r.sat_sweep) {  // P1 runs the final-cleanup SAT sweep too; off keeps the identity bytes unchanged
+    fields(a, r.sat_sweep, r.sat_sweep_conflicts, r.sat_sweep_calls, r.sat_sweep_work);
+  }
   fields(a, o.max_nodes, o.endpoint_work, o.pair_candidates, o.pair_trials, o.pair_choices, o.pair_inputs, o.pair_work, o.pre_optimize, o.optimize_residual,
          o.feedback);
 }

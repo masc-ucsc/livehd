@@ -135,6 +135,10 @@ struct Wire_model {
     bool allow_repeaters = false;
   };
   std::vector<Virtual_tree> net_virtual;  // [net]; empty: no virtual nets
+  // Crosstalk (si.hpp, synth.route.timing_si): per net, the capacitance added to its late (setup) load and to its early
+  // (hold) load on top of net_cap_ff, in every corner: the coupling to its routed neighbours rescaled by their switching
+  // windows (negative: coupling net_cap_ff counts that the window takes away). Empty, or a net past the end: none.
+  std::vector<float> si_late_cap_ff, si_early_cap_ff;  // [net]
   // Cell_types indices of the other buffer strengths the realization may use on an `allow_repeaters` net. With them
   // each such tree is timed with its fastest strength, and behind a root stage when that shields a weak source.
   std::vector<uint32_t> virtual_strengths;
@@ -209,6 +213,9 @@ public:
   Engine(Netlist& netlist, Constraints constraints, Options options = {});
 
   void set_wire(Wire_model wire);
+  // Replace only the crosstalk capacitances of the wire (Wire_model::si_late_cap_ff, si_early_cap_ff) and recompute the
+  // loads; the timing is stale until the next rank() or evaluate(). Ends an edit session.
+  void set_si_caps(std::vector<float> late_ff, std::vector<float> early_ff);
   [[nodiscard]] const Wire_model& wire() const { return wire_; }
   [[nodiscard]] const Constraints& constraints() const { return constraints_; }
   // Setup only: late walk, endpoint slacks and optional setup targets. Legacy pin slacks

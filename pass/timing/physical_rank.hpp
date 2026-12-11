@@ -18,6 +18,7 @@
 #include "core/timing_whatif.hpp"
 #include "engine.hpp"
 #include "sdc.hpp"
+#include "si.hpp"
 #include "wire.hpp"
 
 // The fast engine behind the placement `rank` callback (todo 2q-fasttimer, step E): the placed, mapped
@@ -60,6 +61,28 @@ struct Wire_trees {
 // output with no load sees `output_load_ff`.
 void complete_constraints(Constraints& constraints, const Netlist& netlist, bool sdc_empty, bool default_constraints, float default_period_ps,
                           float output_load_ff);
+
+// Crosstalk inputs and counters of Physical_ranker::set_si (synth.route.timing_si).
+struct Si_coupling {
+  Pin_label a, b;
+  float cap_ff = 0;
+};
+struct Si_options {
+  unsigned rounds = 2;
+  float tolerance_ff = 0.01f;
+};
+struct Si_statistics {
+  size_t evaluations = 0, rounds = 0, pairs = 0, resolved_pairs = 0, nets_coupled = 0;
+  double seconds = 0;  // window passes and the extra evaluations
+  // The first evaluation with couplings: its timing at factor 1 (before any round) and after its rounds.
+  bool first = false;
+  unsigned first_rounds = 0;
+  float base_wns_ps = 0, base_tns_ps = 0, base_hold_wns_ps = 0, base_hold_tns_ps = 0;
+  float wns_ps = 0, tns_ps = 0, hold_wns_ps = 0, hold_tns_ps = 0;
+  // The corrections of the last evaluation: nets whose late (early) correction is at least 1 fF, the largest.
+  size_t late_nets_1ff = 0, early_nets_1ff = 0;
+  float max_late_ff = 0, max_early_ff = 0, sum_late_ff = 0, sum_early_ff = 0;
+};
 
 class Physical_ranker {
 public:
@@ -135,6 +158,16 @@ public:
   void record_virtual_model(physical::Parasitics& rc) const;
   void use_virtual_model(const physical::Parasitics& rc);
   [[nodiscard]] const Statistics& statistics() const { return stats_; }
+  // Crosstalk (synth.route.timing_si, si.hpp): the coupling capacitors between routed nets, by the physical driver labels
+  // of the two nets, each pair once. While set, rank() and evaluate() correct the loads by the window-aware Miller
+  // factors; evaluate() runs up to `rounds` more evaluations (windows of the last timing, factors, evaluate again) and
+  // stops early when no net's correction moves by more than `tolerance_ff`. The factors carry over to the next call
+  // (warm start: a repeated evaluation usually costs one window pass). nullptr or rounds 0 turns it off.
+  using Si_coupling = fast::Si_coupling;
+  using Si_options = fast::Si_options;
+  using Si_statistics = fast::Si_statistics;
+  void set_si(std::shared_ptr<const std::vector<Si_coupling>> couplings, Si_options options = {});
+  [[nodiscard]] const Si_statistics& si_statistics() const { return si_stats_; }
   [[nodiscard]] Engine::Hold_path worst_hold_path(uint32_t endpoint) { return engine_->worst_hold_path(endpoint); }
   // Post-route hold repair (synth.route.hold_repair): per endpoint label (after an evaluate()), the physical driver labels
   // of the nets its worst hold path may start from: the output pins of the launch flop of that path found in its fan-in cone
@@ -220,6 +253,18 @@ private:
   Virtual_root virtual_default_{};
   std::shared_ptr<const std::map<std::string, Virtual_root>> virtual_roots_;
   void fill_virtual(Wire_model& wire) const;
+  // Crosstalk state (set_si): the couplings resolved to engine nets for the binding `si_binds_` (stats_.binds), and
+  // the warm factors per coupling and direction ([2 * coupling + side]).
+  [[nodiscard]] bool si_active() const { return si_couplings_ && !si_couplings_->empty() && si_options_.rounds > 0; }
+  void apply_si(Wire_model& wire);
+  void iterate_si();
+  std::shared_ptr<const std::vector<Si_coupling>> si_couplings_;
+  Si_options si_options_{};
+  Si_statistics si_stats_{};
+  std::vector<Si_pair> si_pairs_;
+  std::vector<uint32_t> si_index_, si_nets_;
+  std::vector<float> si_late_k_, si_early_k_;
+  size_t si_binds_ = ~size_t{0};
 };
 
 }  // namespace livehd::timing::fast

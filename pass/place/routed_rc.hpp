@@ -38,6 +38,17 @@ Route_tracks route_tracks(const physical::Technology&, const physical::Floorplan
 physical::Rc_net routed_rc(const physical::Technology&, const physical::Floorplan&, const physical::Net&, const std::string& driver,
                            const std::vector<Route_rc_pin>&, const Route_technology_rc&, const physical::Route_components* = nullptr,
                            size_t* loops_broken = nullptr, const Route_tracks* tracks = nullptr);
+// The coupling capacitance between pairs of routed nets (synth.route.timing_si, crosstalk): for each pair of nets whose
+// metal runs on adjacent tracks of a layer the coupling profile characterizes, that layer's coupling_ff_um times their
+// parallel overlap in um. It is the coupling part routed_rc already adds to each of the two nets as ground capacitance
+// (a fixed Miller factor of 1, nominal width); the timer rescales it per net with the switching windows of the pair
+// (pass/timing/si.hpp). A net's spans on one line are unioned first. Pairs sorted by (a, b), a < b, Floorplan::nets
+// indices.
+struct Route_coupling {
+  uint32_t a = 0, b = 0;
+  double cap_ff = 0;
+};
+std::vector<Route_coupling> route_couplings(const physical::Technology&, const physical::Floorplan&, const Route_tracks&, const Wire_coupling&);
 // Pin landings read back from the routed wires, for a net the router reported no landing for (a jog or stub between the
 // pin and its via): per connection, a via landing or a centerline point strictly inside one of the pin's shapes on that
 // layer. A connection with no such point throws; DEF PIN terminals are endpoints like cell pins.

@@ -452,6 +452,8 @@ filegroup(
         "macro_dead_space.hpp",
         "macro_anchor.cpp",
         "macro_anchor.hpp",
+        "macro_affinity.cpp",
+        "macro_affinity.hpp",
         "macro_edge.cpp",
         "tile_spread.cpp",
         "macro_edge.hpp",
@@ -631,6 +633,23 @@ cc_test(
     srcs = ["macro_seed_test.cpp"],
     copts = COPTS,
     deps = [":quadratic_seed", "@googletest//:gtest_main"],
+)
+
+# Multi-hop macro-to-macro dataflow pulls for the macro-stage GP (synth.place.macro.affinity, off by default).
+cc_library(
+    name = "macro_affinity",
+    srcs = ["macro_affinity.cpp"],
+    hdrs = ["macro_affinity.hpp"],
+    copts = COPTS,
+    deps = ["@dreamplace//dreamplace/native:placer"],
+)
+
+cc_test(
+    name = "macro_affinity_test",
+    size = "small",
+    srcs = ["macro_affinity_test.cpp"],
+    copts = COPTS,
+    deps = [":macro_affinity", "@googletest//:gtest_main"],
 )
 
 # Clock-driven attraction of flops in GP: the leaf-pull grouping rules (opt-in experiments, docs/placer.html).
@@ -980,6 +999,7 @@ cc_library(
         ":centroid_record",
         ":gui",
         ":macro_dead_space",
+        ":macro_affinity",
         ":quadratic_seed",
         ":clock_attract",
         ":region_mesh",

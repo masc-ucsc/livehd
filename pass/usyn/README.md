@@ -634,6 +634,7 @@ All options below use the `pass.usyn.` prefix.
 | `cmos_cleanup` | true; optimize the private validated behavioral CMOS expansion after endpoint freeze, using the remaining design search allowance |
 | `npn4`, `rewrite_cuts` | true, 8 cuts (1..32); generated complete NPN4 class coverage with area/depth candidates. Not an optimal library claim |
 | `sweep` | false; exact functional hashing on up to six ordered boundary inputs in the pipeline; the internal API admits at most sixteen with an explicit table-word cap |
+| `sat_sweep`, `sat_sweep_conflicts`, `sat_sweep_calls`, `sat_sweep_work` | false, 100, 2000, 200000000; simulation-guided SAT sweeping (fraiging) of each region's final CMOS cleanup network, see [SAT sweeping](#sat-sweeping-opt-in): per-call conflict cap, SAT calls and counted work per region network |
 | `balance`, `balance_dup_limit` | false, 0; bounded native AND/XOR snapshot balancing and optional shared-cone duplication (0..1024 gates), with whole-network area and output-depth guards |
 | `cost_mode` | proxy; experimental cells/area modes use an ABC-free bounded legal-cell inventory from the exact Liberty snapshot |
 | `residual`, `feedback` | true, true; one residual round and affected-endpoint feedback |
@@ -700,6 +701,66 @@ artifacts during a failed later invocation; a successful publication removes
 the artifacts only earlier reports referenced. `--emit-dir report:` copies the
 artifact directory with its report. These are region artifacts; reconnecting
 native barriers and hierarchy still belongs to the design owner.
+
+### SAT sweeping (opt-in)
+
+`pass.usyn.sat_sweep=true` runs simulation-guided SAT sweeping (fraiging) on each
+region's private behavioral CMOS expansion, at the start of the final CMOS cleanup
+(`clean_cmos_expansion`), before the residual rounds, and therefore also in P1 when
+`p1` is on (the second mapping trial). Algorithm (`xag_satsweep.{hpp,cpp}`, after
+RustSys `opt/merge.rs` `sat_sweep` and Mishchenko et al., FRAIGs): 16 random
+64-pattern words plus up to four rounds of backward-justified patterns that try to
+split apparent classes; nodes are classed by phase-normalized signatures
+(complements and the all-zero constant class included, sources are members); the
+graph is rebuilt in topological order and each node is compared with the earlier
+members of its class by two incremental CaDiCaL calls; a counterexample is
+re-simulated with random fills of the inputs it leaves free and splits every class
+it separates. A node is never replaced by a deeper representative (a fast carry
+does not collapse into its ripple twin; no output gets deeper), and the network is
+published only when its AND/XOR cost drops. A sweep that runs to completion is
+independent of the simulation seed (the representative is always the earliest
+proven member).
+
+Bounds, all counted and deterministic (no wall clock): `sat_sweep_conflicts`
+(100 per call; an undecided pair stays apart), `sat_sweep_calls` (2000 per region
+network), `sat_sweep_work` (2e8 per region network: simulation, CNF encoding and
+the conflict cap of every call), 64 retained simulation words (the memory bound;
+once full, proofs stop), and a solver rebuilt every 100 calls so the clause
+database stays proportional to the cones in use. A region with no candidate class
+builds no solver. The sweep has its own allowance rather than a slice of the
+design search remainder (the final cleanup usually runs after the endpoint search
+spent it), so it also runs, and publishes, when the cleanup itself is refused for
+lack of search credits; only process admission is shared.
+
+`//pass/usyn:xag_satsweep` is the one USYN target that links a SAT solver (the
+pinned CaDiCaL inside the cvc5 package, through its C bridge); `usyn_logic` and
+`usyn_lnet` stay solver-free and reach it through `sat_sweep_provider()`, which
+`pass.usyn` installs when the option is on. The logical cache identity includes
+the four options only when the sweep is on (P1 output depends on it); mapped
+regions are keyed by their structural identity, so they follow automatically.
+With the option off the output is unchanged (picorv32 netlists byte-identical to
+the pre-change binary). Reports add `cmos_cleanup.sat_sweep` (candidates, calls,
+merged, refuted, undecided, work) per region when the option is on.
+
+Measured 2026-12-10, `lhd synth` synthesis only, `tmap=native`, full sky130hd
+`tt_025C_1v80`, `synth.timing.targets=true`, fresh workdirs, same binary off/on:
+
+| design | gates off -> on | mapped area | STA area | STA WNS / TNS (ns) | sweep time / pass.usyn |
+|---|---|---|---|---|---|
+| picorv32 (5 ns) | 10242 -> 9812 (-4.2%) | -3.6% (75967 -> 73239; ABC `&dch` 73589) | -2.5% | +0.50 -> +0.52 / 0 | 0.11 s / ~9 s |
+| ibex_suite_top (5 ns), 4 sweep variants | 18278 -> 15242..17835 (-2.4..-16.6%) | -1.9..-11.9% | -0.7..-8.4% | -3.87 -> -3.83..-3.96 / -4257 -> -3716..-4124 | 4.6..9.0 s / ~135 s |
+| ibex_compressed_decoder | 1235 -> 1117 (-9.6%) | -8.3% | | | |
+| fp_add64_post_comb | 2087 -> 1985 (-4.9%) | -5.3% | | | |
+| ibex_multdiv_fast / fp_normalize | -1.6% / -0.7% | -1.3% / -0.8% | | | |
+
+The picorv32 result is identical for every seed and word cap tried (the sweep
+completes). On ibex the large region sweeps stop at the word cap, and the mapped
+result swings with small network differences (a complete 160-word sweep merged
+more and gained least), so the size of the ibex gain is noise-dominated even
+though every variant improved; its mapper-reported critical-region delay rose in
+all four variants while STA WNS stayed within noise. Unlike `pass.satopt`
+(word-level cvc5 proofs on the LGraph before lowering), this runs bit-level on the
+lowered XAG, where endpoint expansion and arithmetic lowering leave duplicates.
 
 ### Work accounting
 

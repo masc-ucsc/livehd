@@ -37,6 +37,8 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 | `truth.hpp` | 64-bit truth tables of up to 6 variables |
 | `match_library.{hpp,cpp}` | Liberty cells indexed by the function they compute under every input permutation and input negation |
 | `mapper.{hpp,cpp}` | the subject graph (`Subject`), `subject_from_lnet`, the mapper (`map`) and the netlist timer (`time_netlist`) |
+| `peephole.{hpp,cpp}` | opt-in rewrites of a mapped region across cover boundaries: small cones to one or two cells, absorbed inverters (`peephole`) |
+| `native_options.hpp` | the opt-in mapper techniques `lhd synth` hands the `native` provider (`synth.tmap_fanout_cost`, `synth.tmap_peephole`) |
 | `sizer.{hpp,cpp}` | gate sizing and pin swap of one mapped region against the region budget (`size_netlist`) |
 | `design_sizer.{hpp,cpp}` | gate sizing and pin swap of the whole mapped design on the native timer, on the cells [the shared selector](../timing/README.md#setup-targets) selects (`size_design`) |
 | `tmap_backend.{hpp,cpp}` | the `Region_backend`; it reports the cover and reads the workdir physical record |
@@ -70,7 +72,27 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    round cannot meet is relaxed to what it reached. Every round is one forward
    pass: no trial networks, no backtracking.
 6. **Fanout.** Past `pass.usyn.max_fanout` cell readers a net is driven
-   through a balanced tree of the library buffer.
+   through a balanced tree of the library buffer. With
+   `synth.tmap_fanout_cost=true` (off by default, `Map_options::fanout_cost`)
+   the exact-area rounds already count those buffers: a literal with `r`
+   readers past the cap `L` costs `ceil((r - L) / (L - 1))` library buffers,
+   and a cut, or the inverter of one phase on the other, pays for the buffer
+   its reader adds (the reader of a region input's own phase is free: the
+   boundary trees serve it).
+6b. **Peephole** (`synth.tmap_peephole=true`, off by default,
+   `peephole.hpp`). After the cover, before the fanout trees and the sizing:
+   from every cell (outputs first) cones of up to five neighbouring cells and six
+   leaves are grown towards the inputs; the cone's truth table becomes one
+   library cell or two (an inner cell over a bound set of leaves and a root
+   cell over its output and the other leaves, found from the cofactors), when
+   the area of the cells that leave is larger. An inverter read by several
+   cells leaves when every reader can take its input with that pin
+   complemented, and a cell read by an inverter becomes its complement on the
+   inverter's net. Matches never complement a leaf. Timing: the region netlist
+   is timed with real loads and required times (the target relaxed by the worst
+   miss); a rewrite may make its output later only while that output keeps a
+   guard band of 10% of the latest required time, and may load an input net
+   only when that net keeps the guard band. Two passes.
 7. **Sizing.** With NLDM tables and a required time, the cells of the cover
    are sized (`sizer.hpp`). A full timing of the netlist precedes every sweep.
    One sweep moves the latest input of a cell with negative slack to another
@@ -356,11 +378,40 @@ sizing below.
   design STA of the dino ALU (376 ps) it read 356 ps: as far off as the worst
   table, on the other side.
 
+### Fanout cost and peephole (2026-12-10)
+
+picorv32, full sky130hd, `synth.timing.targets=true`, `synth.covers=false`, synthesis only, one run per clock
+period (a fresh workdir repeats to the digit). Cells are the mapped cells; WNS (ps) and TNS (ns) are the design
+sizing line after sizing, area the design area after sizing.
+
+| period (ns) | 3 | 3.5 | 4 | 4.5 | 5 |
+|---|---|---|---|---|---|
+| off: cells / WNS / TNS | 11382 / -1863 / -875 | 11381 / -1332 / -211 | 11390 / -794 / -29.1 | 11395 / -324 / -5.3 | 10242 / +105 / 0 |
+| fanout cost | 11310 / -1737 / -1052 | 11309 / -1239 / -356 | 11312 / -750 / -23.0 | 11312 / -233 / -3.1 | 10159 / +112 / 0 |
+| peephole | 10851 / -1713 / -849 | 10849 / -1213 / -182 | 10854 / -709 / -21.0 | 10863 / -199 / -2.5 | 10221 / +96 / 0 |
+| both | 10799 / -1619 / -978 | 10797 / -1157 / -302 | 10797 / -649 / -16.1 | 10802 / -144 / -0.9 | 10157 / +113 / 0 |
+
+- Peephole: 4.7% fewer cells, area after sizing 0.1% to 0.9% lower at every period, WNS and TNS after sizing
+  better at every violating period; the WNS before sizing is within 25 ps of off. Mapping time unchanged
+  (0.70 to 0.77 s of region mapping, off and on).
+- Fanout cost: WNS better at every period (before sizing too, by 190 to 240 ps), TNS worse at 3 and 3.5 ns,
+  area +0.2%.
+- Placed (5 ns, `synth.place.io_resynth=0`, seeds 0, 2, 3, 4): mean WNS / TNS / HPWL is -2.00 ns / -222 ns /
+  359 mm off, -1.99 / -238 / 375 with the peephole (TNS worse on 3 of 4 seeds, HPWL on 4 of 4) and -2.67 / -359 /
+  391 with both (worse on 4 of 4). Before placement the gain is real; after placement it is not shown.
+- Tried and left out: pricing a cell and its inverter together in the exact round (RustSys `exact_pair`) made
+  the WNS before sizing about 270 ps worse at every period for 0.07% of area; a guard band of 5% made it 300 ps
+  worse (10% and 20% read the same); cones that may not duplicate a cell were never later before sizing but
+  worse after it and after placement.
+
 ## Not yet
 
-- The other moves of step 6: remapping a cut, absorbing or exposing an
-  inverter, and cloning or buffering an overloaded driver. Design sizing only
-  changes drive strengths and input pins.
+- The other moves of step 6: cloning or buffering an overloaded driver, and
+  the peephole on the whole design (it rewrites one region at a time, so its
+  slack is the region's, and the inverters of the synthesis fanout trees and
+  of design sizing are never seen). An inverter on a register output is not
+  absorbed into a QN pin (registers are chosen in `pass/synth`). Design
+  sizing only changes drive strengths and input pins.
 - Depth. After design sizing no stage of the worst paths is overloaded:
   minion's is 70 cells for 1,362 ps and ibex's 64 cells for 1,179 ps, the two
   registers included. A larger cell does not shorten them; a delay-oriented structure does (choices, step
@@ -417,6 +468,11 @@ bazel test -c opt --config=all //pass/tmap:all //pass/synth:physical_record_test
 `mapper_test` checks every cover against bit-parallel simulation of its
 subject graph, over random graphs and three option sets. `sizer_test` checks
 each move on hand-built netlists over a small timed library.
+`peephole_test` checks each rewrite on a hand-built netlist (a cone to one
+cell, a cone to two, a shared input inverter, an output inverter and its
+root), that a critical cone is not made slower, and over random covers that
+the netlist stays equivalent and never grows; `mapper_test` maps random
+graphs with the fanout cost.
 `design_sizer_test` builds mapped graphs and checks the delay move, the area
 move and its guard band, the occurrences of a repeated module, and that
 nothing is sized without a policy. `mapper_test` also simulates every cell

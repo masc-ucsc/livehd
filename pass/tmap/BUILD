@@ -47,11 +47,13 @@ cc_library(
     srcs = [
         "mapper.cpp",
         "match_library.cpp",
+        "peephole.cpp",
         "sizer.cpp",
     ],
     hdrs = [
         "mapper.hpp",
         "match_library.hpp",
+        "peephole.hpp",
         "sizer.hpp",
         "truth.hpp",
     ],
@@ -113,6 +115,7 @@ cc_library(
         "tmap_provider.cpp",
     ],
     hdrs = [
+        "native_options.hpp",
         "tmap_backend.hpp",
         ":tmap_salt",
     ],
@@ -156,6 +159,20 @@ cc_test(
     ],
     copts = COPTS,
     data = ["//inou/prp:abc_tests"],
+    deps = [
+        ":mapper",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "peephole_test",
+    size = "small",
+    srcs = [
+        "peephole_test.cpp",
+        "test_library.hpp",
+    ],
+    copts = COPTS,
     deps = [
         ":mapper",
         "@googletest//:gtest_main",

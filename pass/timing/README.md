@@ -145,6 +145,29 @@ differences were 9.26 ps and 26.23 ps. With no explicit output delays the defaul
 differ by one period. OpenTimer seeds zero required time and the native placement timer uses the first
 clock with zero output delay. Supply explicit IO delays when comparing setup slack between engines.
 
+## Crosstalk (switching windows)
+
+`si.hpp`, `Physical_ranker::set_si`, `--set synth.route.timing_si=N` (0, off, by default; needs
+`synth.route.timing_coupling` and the fast engine). The routed extraction counts the coupling to the nets on the two
+adjacent tracks as ground capacitance, a Miller factor of 1 for setup and hold alike.
+`pass/place/routed_rc.hpp` `route_couplings` lists the coupled pairs (layer coupling_ff_um times the parallel overlap);
+each net then gets a switching window per driver transition (earliest hold-walk arrival to latest setup arrival, widened
+by half the late slew) and per pair `k = overlap share of the victim window * min(1, victim slew / aggressor slew)`, the
+late k against the opposite aggressor transition and the early k against the same one (the window-aware Miller model of
+RustSTA's crosstalk.rs). The engine adds `k_late * C` to the late load of the net and takes `k_early * C` off its early
+load (`Wire_model::si_late_cap_ff`, `si_early_cap_ff`; one load per net, so the worst transition). The windows come from
+the timing they change: evaluate() runs at most N more evaluations and keeps the factors for the next call (warm start).
+The wire delay of a sink is not rescaled, only the loads. Every later evaluation of the routed design (post-route sizing,
+hold repair, the timing report) sees the correction; a restart `--from pass.timing` does not have the pairs and reports
+without it. qor `route.si` has the extraction's timing at factor 1 (`base_*`) and corrected.
+
+picorv32, full sky130hd, 5 ns, an estimated coupling profile (met1 ground 0.09 + coupling 0.045 fF/um per track,
+met2 0.07 + 0.04, met3 0.12 + 0.06), 8 gp_seeds, N=2: setup WNS 99 to 249 ps worse (mean 172 ps, 1.8% to 3.8% of the
+path), TNS 27% to 110% worse, about 1,300 of 8,800 coupled nets corrected by at least 1 fF (largest 19 to 23 fF); hold
+WNS 0 to 1.7 ps worse and hold TNS 0.6% to 6% worse (both slacks drop: a same-direction neighbour speeds the short paths
+up). One
+round gives 99% of it (seed 0: -1471.6 ps against -1474.2 ps with 2 and 4). About 0.1 s per routed evaluation.
+
 ## The constraint reader (SDC)
 
 An SDC file is a Tcl script and the benchmark files use it as one, so `read_sdc` runs the text in a small Tcl

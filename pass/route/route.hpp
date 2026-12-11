@@ -130,6 +130,18 @@ struct Settings {
   // Rounds of one last pass after the verify (needs verify). The nets each geometry finding names are
   // ripped and routed again; a round is kept only when the geometry findings drop and no net is lost (0: off).
   int verify_repair = 0;
+  // Post-route via reduction (Router::via_reduce): small routed signal nets with many vias per pin are routed again one
+  // at a time against every other net, with vias priced via_reduce_cost times higher. A new route stays only with fewer
+  // vias and at most via_reduce_wire (plain) via costs of added wire per removed via (none on a net whose pin slack is
+  // below via_reduce_slack_ps); else the old route goes back exactly. Clock, fixed (PCRS) and adopted nets are never
+  // touched. With the verify, the pass is undone when the verify's geometry findings grow. via_reduce: passes, 0 off.
+  int via_reduce = 0;
+  double via_reduce_cost = 2;
+  double via_reduce_wire = 1;
+  double via_reduce_min_vias = 2;  // candidates have at least this many vias per pin
+  int via_reduce_max_pins = 10;    // and at most this many pins
+  double via_reduce_work = 0.1;    // search expansions of all passes, in multiples of the route's (0: no limit)
+  double via_reduce_slack_ps = 0;
   // The clock stage: only the clock nets are routed and only the cells on them take
   // their sites; every other cell stays where it was. The flow then fixes those cells and wires for the routes after.
   bool clock_stage = false;

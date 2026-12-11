@@ -1410,3 +1410,135 @@ TEST(RouteRules, AMacroEdgePinTakesAgainTheBarAnEarlierStageGaveIt) {
   EXPECT_EQ(outcome.edge_stubs[0].hi, bar->hi);
 }
 }  // namespace
+
+namespace {
+// Post-route via reduction (route.via_reduce). Two inverters in one row: with free vias and dear met1/met2 the net
+// climbs to met3 and back; routed again with vias at a high price it stays low.
+const std::string kInvPair
+    = "COMPONENTS 2 ;\n- u0 sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
+      "- u1 sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\nEND COMPONENTS\n";
+const std::string kInvNet = "NETS 1 ;\n- a ( u0 A ) ( u1 Y ) + USE SIGNAL ;\nEND NETS\n";
+// A router with net a routed with free vias over dear lower layers (many vias); the costs are back to normal after.
+Router via_heavy_router(const char* name) {
+  Router r;
+  r.opt.via_cost = 0;
+  r.opt.via_reduce_work = 0;  // no budget: the test net is tiny
+  r.setup(lefs(), write(name, frame(kInvPair, kInvNet)));
+  r.touched.resize(r.nets.size());
+  r.probe_skip.assign(r.nets.size(), 0);
+  r.keep_tracks.resize(r.nets.size());
+  const double m2 = r.L[0].cost, m3 = r.L[1].cost;
+  r.L[0].cost = r.L[1].cost = 8;
+  const int a = net_index(r, "a");
+  EXPECT_GE(a, 0);
+  r.nets[a].selected = true;
+  EXPECT_TRUE(r.route_net(a)) << r.nets[a].fail_why;
+  r.L[0].cost = m2;
+  r.L[1].cost = m3;
+  r.opt.via_cost = 120 * r.unit;
+  return r;
+}
+std::vector<std::array<int, 4>> sorted_segs(const Router& r, int n) {
+  auto s = r.save_route(n).segs;
+  std::sort(s.begin(), s.end());
+  return s;
+}
+
+TEST(RouteViaReduce, KeepsAFewerViaRouteWithinTheWireBound) {
+  auto r = via_heavy_router("via_reduce_keep.def");
+  const int a = net_index(r, "a");
+  const auto v0 = r.nets[a].vias.size();
+  const auto l0 = r.net_wire(a);
+  ASSERT_GE(v0, 4U) << "the setup should climb above met1";
+  r.opt.via_reduce = 2;
+  r.opt.via_reduce_cost = 100;
+  r.opt.via_reduce_min_vias = 1;
+  r.via_reduce();
+  EXPECT_TRUE(r.nets[a].routed);
+  EXPECT_LT(r.nets[a].vias.size(), v0);
+  EXPECT_EQ(r.stat["via_reduce_kept"], 1);
+  EXPECT_EQ(r.stat["via_reduce_vias_removed"], int64_t(v0 - r.nets[a].vias.size()));
+  EXPECT_LE(double(r.net_wire(a) - l0), double(v0 - r.nets[a].vias.size()) * r.opt.via_cost) << "one via cost of wire per removed via";
+  EXPECT_DOUBLE_EQ(r.opt.via_cost, 120 * r.unit) << "the via price goes back after the pass";
+  EXPECT_EQ(r.ladder_override, 0);
+  EXPECT_EQ(r.stat["via_reduce_vias_after"], int64_t(r.nets[a].vias.size()));
+}
+
+TEST(RouteViaReduce, PutsBackARouteThatIsNotBetterExactly) {
+  for (const int variant : {0, 1}) {
+    SCOPED_TRACE(variant);
+    auto r = via_heavy_router("via_reduce_back.def");
+    const int a = net_index(r, "a");
+    const auto segs = sorted_segs(r, a);
+    const auto vias = r.nets[a].vias;
+    r.opt.via_reduce = 1;
+    r.opt.via_reduce_min_vias = 1;
+    if (variant == 0) {
+      r.opt.via_reduce_cost = 100;
+      r.opt.via_reduce_wire = 0;
+      r.opt.via_reduce_slack_ps = 0;
+      r.nets[a].slack = -5;  // a critical net may not add wire, and here the lower route is longer or no better
+    } else {
+      r.opt.via_reduce_cost = 1;  // the dear lower layers keep it high: no fewer vias
+      r.L[0].cost = r.L[1].cost = 8;
+    }
+    const int64_t l0 = r.net_wire(a);
+    r.via_reduce();
+    ASSERT_TRUE(r.nets[a].routed);
+    if (r.stat["via_reduce_kept"] == 1) {  // allowed only with no added wire and fewer vias
+      EXPECT_LE(r.net_wire(a), l0);
+      EXPECT_LT(r.nets[a].vias.size(), vias.size());
+      continue;
+    }
+    EXPECT_EQ(r.stat["via_reduce_tried"], 1);
+    EXPECT_EQ(sorted_segs(r, a), segs);
+    ASSERT_EQ(r.nets[a].vias.size(), vias.size());
+    for (size_t i = 0; i < vias.size(); ++i) {
+      EXPECT_EQ(std::tie(r.nets[a].vias[i].cl, r.nets[a].vias[i].x, r.nets[a].vias[i].y), std::tie(vias[i].cl, vias[i].x, vias[i].y));
+    }
+  }
+}
+
+TEST(RouteViaReduce, NeverTouchesClockOrFixedNets) {
+  for (const bool clock : {true, false}) {
+    auto r = via_heavy_router("via_reduce_clock.def");
+    const int a = net_index(r, "a");
+    (clock ? r.nets[a].clock : r.nets[a].skip) = true;
+    const auto segs = sorted_segs(r, a);
+    r.opt.via_reduce = 1;
+    r.opt.via_reduce_cost = 100;
+    r.opt.via_reduce_min_vias = 1;
+    r.via_reduce();
+    EXPECT_EQ(r.stat["via_reduce_tried"], 0);
+    EXPECT_EQ(sorted_segs(r, a), segs);
+  }
+}
+
+// End to end: with the verify the pass is a round judged on the written DEF; the delivered DEF reads back.
+TEST(RouteViaReduce, RouteFrameWithTheVerifyKeepsOrUndoesTheRound) {
+  livehd::routing::Frame request;
+  request.lefs = lefs();
+  request.input_def = write("via_reduce_frame.def", frame(kMux, kNets));
+  request.output_def = (tmp_dir() / "via_reduce_frame_out.def").string();
+  const auto off = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}));
+  const auto off_def = text(request.output_def);
+  EXPECT_EQ(off.stats.find("via_reduce"), std::string::npos) << "off: no trace of the pass";
+  ph::Floorplan parsed;
+  const auto on = livehd::routing::route_frame(
+      request,
+      livehd::routing::parse_settings({"--verify", "--via-reduce", "2", "--via-reduce-min-vias", "0", "--via-reduce-cost", "4", "--via-reduce-work", "0"}),
+      &parsed);
+  const auto value = [&](const std::string& key) -> int64_t {
+    const auto at = on.stats.find("\"" + key + "\": ");
+    return at == std::string::npos ? -1 : std::stoll(on.stats.substr(at + key.size() + 4));
+  };
+  EXPECT_EQ(value("via_reduce_round_kept") + value("via_reduce_round_undone"), 0) << "one of the two, set to 1: " << on.stats;
+  EXPECT_GE(value("via_reduce_tried"), 2) << "both nets are candidates in the first pass";
+  EXPECT_EQ(value("via_reduce_work_stops"), -1);
+  EXPECT_LE(value("via_reduce_findings_after"), value("via_reduce_findings_before"));
+  ASSERT_EQ(parsed.nets.size(), 2U);
+  EXPECT_NO_THROW(ph::verify_def_roundtrip(ph::read_def(request.output_def), parsed));
+  const auto routed = [](const std::string& stats) { return stats.substr(stats.find("\"nets_routed\"")).substr(0, 20); };
+  EXPECT_EQ(routed(on.stats), routed(off.stats));
+}
+}  // namespace

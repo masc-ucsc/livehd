@@ -11,11 +11,16 @@
 #include <string>
 #include <vector>
 
+#include "pass/liberty/liberty_dff.hpp"
 #include "repair.hpp"
 
 namespace livehd::placement {
 struct Resize_edit {
-  enum class Kind { resize, buffer, rewire, variant };
+  // swap (synth.place.resize.pin_swap): instance trades the nets of its two
+  // interchangeable input pins sinks[0] and sinks[1] (Liberty names); no cell.
+  // clone (synth.place.resize.clone): new instance of master, a copy of owner
+  // reading the same input nets, takes over sinks of owner's output (driver).
+  enum class Kind { resize, buffer, rewire, variant, swap, clone };
   Kind kind = Kind::resize;
   // resize: instance -> master; buffer: new instance of master; variant:
   // instance -> master, a same-family variant of Options::custom_cells
@@ -57,6 +62,10 @@ Resize_trial run_resize_trial(const Result& state, const Options& options, const
 std::string smallest_buffer(const Options& options);
 // Every repeater buffer of the engine's inventory, ascending area.
 std::vector<std::string> buffer_strengths(const Options& options);
+// Groups of mutually interchangeable inputs of a combinational cell, read from
+// its Liberty function: swapping any two pins of a group never changes the
+// output. Groups of one pin are omitted; empty when the function is unknown.
+std::vector<std::vector<std::string>> symmetric_inputs(const liberty::Comb_cell& cell);
 // Full-evaluation acceptance: setup WNS/TNS and electrical violations never worse
 // (hold is reported, not gated, as pre-CTS), and some improvement (timing,
 // electrical or area).
@@ -64,6 +73,16 @@ bool resize_accepts(const Timing_feedback& before, const Timing_feedback& after)
 // Post-legal-placement engine: plan, materialize, ECO-legalize, confirm; repeat
 // while it improves. Writes resize.json in options.output_dir.
 Repair_result resize_placed(Result initial, const Options& options, const Evaluate& evaluate);
+// resize_accepts, and the hold WNS (when timed) does not get worse below zero.
+bool polish_accepts(const Timing_feedback& before, const Timing_feedback& after);
+// The opt-in moves on the delivered placement, after the final legalization
+// (pass.place.resize.final): guarded area recovery (synth.place.resize.area_recovery),
+// commutative input pin swaps (synth.place.resize.pin_swap) and gate cloning
+// (synth.place.resize.clone), planned on the what-if timer, then one ECO
+// legalization of the changed cells and one full evaluation (polish_accepts).
+// A plan that adds cells to a design past its growth allowance is not tried.
+// Writes resize_polish.json in options.output_dir. Unchanged without a move.
+Repair_result polish_placed(Result initial, const Options& options, const Evaluate& evaluate);
 // Floorplan checkpoint engine at GP coordinates (no legalization); refresh
 // rebuilds geometry/RC after topology or master changes.
 Floorplan_resize resize_floorplan_engine(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
