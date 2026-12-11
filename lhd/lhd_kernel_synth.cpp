@@ -3861,6 +3861,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   place_options.shared_timing_targets = use_critical_targets;
   place_options.timing_window_percent = target_policy.window_percent;
   place_options.timing_max_cell_percent = target_policy.max_cell_percent;
+  place_options.legroute_options.crit_max_percent = target_policy.max_cell_percent;
   const bool isolated = !place_options.chunk_manifest.empty();
   if (!run_place && (synth_set(opts, "place.chunk.run", "flow") != "flow" || !synth_set(opts, "place.chunk.only", "").empty())) {
     throw Lhd_error{"usage", "chunk runs require synth.place=true", ""};
@@ -5568,12 +5569,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       {
         Phase_timer phase(res, "pass.tmap.size");
         auto in = design_inputs("design sizing");
+        // Only the most critical cells move: those in the window, at most synth.timing.max_cell_percent of them. A
+        // clock the design cannot meet puts every cell in violation, and sizing them all spends area off the paths that
+        // set the period (crc32 ASAP7 under a 200 ps clock: 61% of the cells were selected).
         in.critical_targets = target_policy;
-        // The cell ceiling keeps a placement's repair inside its growth budget. A synthesis-only run has none to keep:
-        // every violating cell inside the window may move (a root that all the paths share ranks with its readers).
-        if (!run_place && synth_set(opts, "timing.max_cell_percent", "").empty()) {
-          in.critical_targets->max_cell_percent = 100;
-        }
         const auto cells = design_cells("design sizing");
         livehd::tmap::Design_size_stats sized;
         try {

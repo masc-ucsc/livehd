@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -174,10 +175,27 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
     }
     d.nets.push_back(std::move(net));
   }
+  d.wns = wns;
   if (std::isfinite(wns)) {  // window criticality: the router's order
     const double th = wns + opt.crit_window_ps;
-    for (auto& net : d.nets) {
+    // Only the most critical crit_max_percent of the timed nets: a net with more slack than the last of them is not
+    // critical, whatever the window says (ties at that slack stay critical).
+    std::vector<double> slacks;
+    for (const auto& net : d.nets) {
       if (net.routed && !net.reset && std::isfinite(net.slack)) {
+        slacks.push_back(net.slack);
+      }
+    }
+    double cut = std::numeric_limits<double>::infinity();
+    const auto keep = size_t(std::ceil(double(slacks.size()) * std::clamp(opt.crit_max_percent, 0.0, 100.0) / 100.0));
+    if (keep == 0) {
+      cut = -std::numeric_limits<double>::infinity();
+    } else if (keep < slacks.size()) {
+      std::ranges::nth_element(slacks, slacks.begin() + std::ptrdiff_t(keep - 1));
+      cut = slacks[keep - 1];
+    }
+    for (auto& net : d.nets) {
+      if (net.routed && !net.reset && std::isfinite(net.slack) && net.slack <= cut) {
         net.crit = std::clamp((th - net.slack) / std::max(1e-9, th - wns), 0.0, 1.0);
       }
     }

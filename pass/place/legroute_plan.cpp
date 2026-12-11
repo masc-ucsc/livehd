@@ -29,6 +29,9 @@ void validate_legroute_options(const Legroute_options& o) {
   if (!std::isfinite(o.global_astar_weight) || o.global_astar_weight < 1) {
     fail("global_astar_weight must be finite and at least 1");
   }
+  if (!std::isfinite(o.crit_max_percent) || o.crit_max_percent < 0 || o.crit_max_percent > 100) {
+    fail("crit_max_percent must be in [0, 100]");
+  }
   if (!std::isfinite(o.crit_window_ps) || !(o.crit_window_ps > 0)) {
     fail("crit_window_ps must be positive");
   }
@@ -734,8 +737,12 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     lr::Global_net request;
     request.net = int(n);
     request.crit = net.crit;
-    if (net.timed_sinks && net.crit == 0 && net.slack > 0 && std::isfinite(net.slack)) {
-      request.repeater_delay_budget_ps = std::min(0.05 * net.slack, 0.01 * timing.clock_period * timing.time_unit_ps);
+    // A net outside the critical set may spend a little delay on smaller repeaters: 5% of its slack when the design
+    // meets timing, else of its distance from the worst slack, and at most 1% of the period the design achieves (a net
+    // far from WNS is not critical because a clock nothing meets makes its slack negative).
+    if (const double room = net.slack - std::min(d.wns, 0.0); net.timed_sinks && net.crit == 0 && std::isfinite(net.slack) && room > 0) {
+      const double period = timing.clock_period * timing.time_unit_ps;
+      request.repeater_delay_budget_ps = std::min(0.05 * room, 0.01 * std::max(period, period - std::min(d.wns, 0.0)));
     }
     std::set<int> seen;
     const auto add = [&](const lr::Pin& pin) {

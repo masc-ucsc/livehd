@@ -2441,7 +2441,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"timing.window_percent", "10", Synth_set_option::Kind::file,
      "setup target window as a percent of the larger of requested and achieved period per timing relation [0,100]"},
     {"timing.max_cell_percent", "10", Synth_set_option::Kind::file,
-     "maximum percent of timed editable mapped combinational occurrences to target [0,100]"},
+     "maximum percent of timed editable mapped combinational occurrences to target, and of timed nets the placed "
+     "global-route buffer planner treats as critical; fewer when fewer are in the window [0,100]"},
     {"timing.engine",
      "fast",
      Synth_set_option::Kind::file,
@@ -3145,8 +3146,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "auto|true|false: whole-design gate sizing after mapping, on the native timer with the SDC (needs synth.sdc): the drive "
      "strength of the cells in the setup window, judged on the real endpoints across region boundaries. auto: after the "
      "native mapper (pass.usyn.tmap=native with synth.timing.targets), and in any synthesis-only run that has an SDC (a "
-     "placed run sizes from positions). A synthesis-only run sizes every violating cell in the window unless "
-     "synth.timing.max_cell_percent is given"},
+     "placed run sizes from positions). Only the cells in the window are sized, at most synth.timing.max_cell_percent of "
+     "them"},
     {"covers",
      "auto",
      Synth_set_option::Kind::file,

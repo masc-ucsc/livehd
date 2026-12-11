@@ -917,6 +917,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                               legroute_capacity_share(o), l.route_escape, l.reserved_tracks, l.clock_charge, l.rib_tiles, l.crit_window_ps, l.global_pattern,
                               l.global_margin, l.global_rounds, l.global_astar_weight, o.allow_increase_area),
                   h);
+    if (l.crit_max_percent < 100) {
+      h = hash_text(std::format("legroute-crit-max:{}", l.crit_max_percent), h);
+    }
     h = hash_text(l.route_layers, h);
     if (!o.legroute_verdict_real) {  // the stop judges the comfort plan (synth.place.legroute.verdict=comfort)
       h = hash_text("legroute-verdict:comfort", h);

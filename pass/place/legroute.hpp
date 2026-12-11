@@ -123,6 +123,10 @@ struct Legroute_options {
   bool clock_charge = true;
   unsigned rib_tiles = 4;
   double crit_window_ps = 200;  // nets this close to WNS route first (criticality 1 at WNS, 0 at WNS + window)
+  // At most this percent of the timed nets is critical: under a clock the design cannot meet, the window is narrowed to
+  // the slack of the most critical crit_max_percent of the nets, and fewer are critical when fewer are in the window.
+  // The rest is not timing's to spend area on (synth.timing.max_cell_percent; 100: the window alone).
+  double crit_max_percent = 10;
   // What the detailed router could not do, per gcell: gcell index (row * cols + col)
   // and the tracks to take out of that gcell's capacity in both directions, so the next global route sends fewer nets
   // through it. From the router's gcell report (route/gcell_fail.tsv).

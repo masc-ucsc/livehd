@@ -46,7 +46,7 @@ TILE=lhd/tests/abc_memtile.sv
 SATOPT_SRC=inou/prp/tests/equiv/instance_out_struct_ident.prp
 
 # A register that starts at the constant its D input holds: the state sweep folds it away and refolds the body it
-# leaves. (Without the initial value it powers on at zero and is 5 only from the first edge on: no constant.)
+# leaves. (Without the initial value its power-on value is unspecified and it folds as well.)
 cat > "$W/cst.sv" <<'SV'
 module cst(input logic clk, input logic [7:0] d, output logic [7:0] y);
   logic [7:0] k, r;

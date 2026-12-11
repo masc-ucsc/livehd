@@ -508,7 +508,8 @@ TEST(LegrouteGrid, CriticalityFollowsTheSlackWindowAndSkipsClockPowerAndResetNet
   },
       -.5, "CLOCK");
   Legroute_options options;
-  options.tile_rows = 2;  // the grid tests check 2-row tile geometry
+  options.tile_rows = 2;           // the grid tests check 2-row tile geometry
+  options.crit_max_percent = 100;  // the window alone
   const auto d = lr::build_design(f.tech, f.fp, f.timing, options);
   ASSERT_EQ(d.nets.size(), 3u);
   EXPECT_TRUE(d.nets[0].routed);
@@ -518,5 +519,12 @@ TEST(LegrouteGrid, CriticalityFollowsTheSlackWindowAndSkipsClockPowerAndResetNet
   EXPECT_TRUE(d.nets[2].clock);
   EXPECT_DOUBLE_EQ(d.nets[2].crit, 0);
   EXPECT_EQ(d.flop_w, 400);
+  EXPECT_DOUBLE_EQ(d.wns, -100);
+
+  // At most half of the two timed nets is critical: the worst keeps its window criticality, the other is not critical.
+  options.crit_max_percent = 50;
+  const auto capped = lr::build_design(f.tech, f.fp, f.timing, options);
+  EXPECT_DOUBLE_EQ(capped.nets[0].crit, 1);
+  EXPECT_DOUBLE_EQ(capped.nets[1].crit, 0);
 }
 }  // namespace livehd::placement

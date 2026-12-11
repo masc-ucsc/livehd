@@ -46,6 +46,7 @@ struct Design {
   std::vector<int> cell;                      // component -> movable index, -1 otherwise
   std::vector<Net> nets;
   int64_t flop_w = 0, widest = 0;  // widest single-row flop and widest movable cell (DBU)
+  double wns = std::numeric_limits<double>::infinity();  // worst slack of a timed net (ps)
 };
 Design build_design(const physical::Technology&, physical::Floorplan&, const timing::Feedback&, const Legroute_options&);
 
