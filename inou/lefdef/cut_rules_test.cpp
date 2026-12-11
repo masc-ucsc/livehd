@@ -443,23 +443,22 @@ TEST(CutRules, SpacingTableItCannotBoundNamesTheStatement) {
   cut.properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS VA 0.01 0.0 ;"};
   cut.unsupported = {"PROPERTY LEF58_CUTCLASS", "PROPERTY LEF58_ENCLOSURE", "PROPERTY LEF58_SPACINGTABLE"};
   const std::pair<const char*, const char*> bad[] = {
-      {                       "SPACINGTABLE PRL 0 MAXXY CUTCLASS VA VA - 0.04 ;",                 "needs DEFAULT"},
-      {"SPACINGTABLE DEFAULT 0.03 SAMENET LAYER V1 NOSTACK CUTCLASS VA VA - - ;",        "between two cut layers"},
-      {           "SPACINGTABLE CENTERSPACING LAYER V1 CUTCLASS VA VA 0.1 0.1 ;",        "between two cut layers"},
-      {       "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VC VA - - - - VC - - - - ;",     "unknown cut class at 'VC'"},
-      { "SPACINGTABLE DEFAULT 0.03 CENTERTOCENTER VA TO VC CUTCLASS VA VA - - ;",     "unknown cut class at 'VC'"},
-      {       "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VB VB - - - - VA - - - - ;",              "rows must repeat"},
-      {                  "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VB VA - - - - ;",              "rows must repeat"},
-      {                           "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VA - ;",             "expected a number"},
-      {                       "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VA - - - ;",                    "expected ;"},
-      {                           "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VA - -",                    "expected ;"},
-      {                     "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VA -0.01 - ;",             "expected a number"},
-      {                            "SPACINGTABLE PRL CUTCLASS VA VA 0.03 0.04 ;",             "expected a number"},
-      {              "SPACINGTABLE DEFAULT 0.03 WITHIN 0.1 CUTCLASS VA VA - - ;", "expected CUTCLASS at 'WITHIN'"},
-      {                         "SPACINGTABLE DEFAULT 0.03 CUTCLASS 0.03 0.04 ;",             "unknown cut class"},
-      {                                  "SPACINGTABLE ORTHOGONAL WITHIN 0.01 ;",              "expected SPACING"},
-      {           "SPACINGTABLE PRL 0 CUTCLASS VA VA 0.03 0.04 ; DEFAULT 0.03 ;",         "expected SPACINGTABLE"},
-      {                                                                       "",         "expected SPACINGTABLE"},
+      {                      "SPACINGTABLE PRL 0 MAXXY CUTCLASS VA VA - 0.04 ;",                 "needs DEFAULT"},
+      {              "SPACINGTABLE LAYER V1 NOSTACK CUTCLASS VA VA 0.03 0.04 ;",         "NOSTACK needs SAMENET"},
+      {      "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VC VA - - - - VC - - - - ;",     "unknown cut class at 'VC'"},
+      {"SPACINGTABLE DEFAULT 0.03 CENTERTOCENTER VA TO VC CUTCLASS VA VA - - ;",     "unknown cut class at 'VC'"},
+      {      "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VB VB - - - - VA - - - - ;",              "rows must repeat"},
+      {                 "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VB VA - - - - ;",              "rows must repeat"},
+      {                          "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VA - ;",             "expected a number"},
+      {                      "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VA - - - ;",                    "expected ;"},
+      {                          "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VA - -",                    "expected ;"},
+      {                    "SPACINGTABLE DEFAULT 0.03 CUTCLASS VA VA -0.01 - ;",             "expected a number"},
+      {                           "SPACINGTABLE PRL CUTCLASS VA VA 0.03 0.04 ;",             "expected a number"},
+      {             "SPACINGTABLE DEFAULT 0.03 WITHIN 0.1 CUTCLASS VA VA - - ;", "expected CUTCLASS at 'WITHIN'"},
+      {                        "SPACINGTABLE DEFAULT 0.03 CUTCLASS 0.03 0.04 ;",             "unknown cut class"},
+      {                                 "SPACINGTABLE ORTHOGONAL WITHIN 0.01 ;",              "expected SPACING"},
+      {          "SPACINGTABLE PRL 0 CUTCLASS VA VA 0.03 0.04 ; DEFAULT 0.03 ;",         "expected SPACINGTABLE"},
+      {                                                                      "",         "expected SPACINGTABLE"},
   };
   for (const auto& [text, why] : bad) {
     cut.properties["LEF58_SPACINGTABLE"] = {text};
@@ -480,5 +479,289 @@ TEST(CutRules, SpacingTableItCannotBoundNamesTheStatement) {
     }),
               (Enclosures{{0, 10}}))
         << text;
+  }
+}
+
+// Inter-layer cut spacing: the rules of a cut layer against the cuts of the cut layer below it.
+namespace {
+using Distances = Cut_cross_spacing::Distances;
+using Box = Cut_cross_spacing::Box;
+using Size = std::optional<std::array<int64_t, 2>>;
+const std::array<int64_t, 2> low_square{30, 30}, low_bar{30, 60};
+// The layer below, W1: a square class and a bar that lies either way.
+Cut_layer lower_layer() {
+  Cut_layer cut;
+  cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS LA WIDTH 0.03 ; CUTCLASS LB WIDTH 0.03 LENGTH 0.06 ;"};
+  return cut;
+}
+// The layer with the rule: the classes VA (a square of 20) and VB (a lying bar).
+Cut_layer upper_layer(const std::string& table) {
+  Cut_layer cut;
+  cut.properties["LEF58_CUTCLASS"] = {classes};
+  cut.properties["LEF58_SPACINGTABLE"] = {table};
+  cut.unsupported = {"PROPERTY LEF58_CUTCLASS", "PROPERTY LEF58_SPACINGTABLE"};
+  return cut;
+}
+Cut_cross_spacing between(const std::string& table, const Size& mine = square, const Size& theirs = low_square) {
+  return cut_cross_spacing(upper_layer(table), "W1", lower_layer(), dbu, mine, theirs);
+}
+const Box va{0, 0, 20, 20};                                                   // a VA cut
+Box la(int64_t xl, int64_t yl) { return {xl, yl, xl + 30, yl + 30}; }         // an LA cut by its lower left corner
+Box la_at(int64_t x, int64_t y) { return {x - 15, y - 15, x + 15, y + 15}; }  // and by its centre
+}  // namespace
+
+TEST(CutRules, InterLayerTableGivesTheSpacingOfAClassPairWithoutAndWithAParallelRun) {
+  const auto lower = lower_layer();
+  const auto upper = upper_layer("SPACINGTABLE DEFAULT 0.04 LAYER W1 CUTCLASS VA VB LA 0.05 0.07 0.06 0.09 LB 0.08 0.10 - 0.12 ;");
+  EXPECT_TRUE(has_cut_cross_rules(upper));
+  EXPECT_FALSE(has_cut_cross_rules(lower));
+  EXPECT_EQ(cut_cross_layers(upper, dbu), (std::set<std::string>{"W1"}));
+  // It is no spacing between the cuts of the layer itself.
+  EXPECT_FALSE(cut_table_spacing(upper, dbu));
+  EXPECT_EQ(signal_cut_spacing(upper, dbu), 0);
+  const auto pair = [&](const Size& mine, const Size& theirs) {
+    const auto rule = cut_cross_spacing(upper, "W1", lower, dbu, mine, theirs);
+    EXPECT_FALSE(rule.same_net) << "the plain table says nothing about the cuts of one net";
+    EXPECT_TRUE(rule.stack);
+    return rule.other_nets.value();
+  };
+  EXPECT_EQ(pair(square, low_square), (Distances{50, 70}));
+  EXPECT_EQ(pair(bar, low_square), (Distances{60, 90}));
+  EXPECT_EQ(pair(square, low_bar), (Distances{80, 100}));
+  EXPECT_EQ(pair(square,
+                 {
+                     {60, 30}
+  }),
+            (Distances{80, 100}))
+      << "a class without ORIENT holds the cut either way";
+  EXPECT_EQ(pair(bar, low_bar), (Distances{40, 120})) << "'-' is the DEFAULT";
+  // Without a size, or with the size of no class: the largest spacing over the classes it could be.
+  EXPECT_EQ(pair({}, {}), (Distances{80, 120}));
+  EXPECT_EQ(pair(square, {}), (Distances{80, 100}));
+  EXPECT_EQ(pair(
+                {
+                    {25, 25}
+  },
+                low_square),
+            (Distances{60, 90}));
+  EXPECT_EQ(cut_cross_spacing(upper, "W1", lower, dbu).reach(), 120);
+  // The rule is between this layer and the one it names.
+  EXPECT_TRUE(cut_cross_spacing(upper, "W0", lower, dbu).empty());
+  // The side and the end of a rectangular class are columns and rows of their own: the larger spacing of the two.
+  const auto sides = [&](const Size& mine, const Size& theirs) {
+    return between(
+               "SPACINGTABLE LAYER W1 CUTCLASS VA VB SIDE VB END LA 0.05 0.06 0.07 0.08 0.09 0.10"
+               " LB SIDE 0.06 0.07 0.08 0.09 0.10 0.11 LB END 0.07 0.08 0.09 0.10 0.11 0.14 ;",
+               mine, theirs)
+        .other_nets.value();
+  };
+  EXPECT_EQ(sides(square, low_square), (Distances{50, 60}));
+  EXPECT_EQ(sides(bar, low_square), (Distances{90, 100}));
+  EXPECT_EQ(sides(square, low_bar), (Distances{70, 80}));
+  EXPECT_EQ(sides(bar, low_bar), (Distances{110, 140}));
+  // ALL names the cuts of layers without classes, and of any class.
+  Cut_layer plain;
+  plain.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE LAYER W1 CUTCLASS ALL ALL 0.03 0.045 ;"};
+  EXPECT_EQ(cut_cross_spacing(plain, "W1", Cut_layer{}, dbu, square, low_square).other_nets.value(), (Distances{30, 45}));
+  EXPECT_EQ(cut_cross_spacing(plain, "W1", lower, dbu).other_nets.value(), (Distances{30, 45}));
+  // A pair the table leaves out has no spacing, unless a DEFAULT gives one.
+  EXPECT_TRUE(between("SPACINGTABLE LAYER W1 CUTCLASS VA LA 0.05 0.07 ;", bar, low_square).empty());
+  EXPECT_EQ(between("SPACINGTABLE DEFAULT 0.02 LAYER W1 CUTCLASS VA LA 0.05 0.07 ;", bar, low_square).other_nets.value(), (Distances{20, 20}));
+}
+
+TEST(CutRules, InterLayerSpacingIsMeasuredBetweenTheNearestEdgesOfTheTwoCuts) {
+  const auto rule = between("SPACINGTABLE LAYER W1 CUTCLASS VA LA 0.05 0.07 ;");
+  // Side by side, the two share a run along y or along x: the second spacing.
+  EXPECT_TRUE(rule.violated(va, la(89, -5), false));
+  EXPECT_FALSE(rule.violated(va, la(90, -5), false));
+  EXPECT_TRUE(rule.violated(va, la(-5, -99), false));
+  EXPECT_FALSE(rule.violated(va, la(-5, -100), false));
+  // Corner to corner there is no run: the first spacing, along the diagonal (35 and 35 are 49.5 apart).
+  EXPECT_TRUE(rule.violated(va, la(55, 55), false));
+  EXPECT_FALSE(rule.violated(va, la(56, 56), false));
+  // Edges that only meet at a corner have no run either.
+  EXPECT_TRUE(rule.violated(va, la(69, 20), false));
+  EXPECT_FALSE(rule.violated(va, la(70, 20), false));
+  // One over the other, cuts of two nets.
+  EXPECT_TRUE(rule.violated(va, la(-5, -5), false));
+  EXPECT_TRUE(rule.violated(la(-5, -5), va, false)) << "either cut first";
+  // The plain table does not bind the cuts of one net.
+  EXPECT_FALSE(rule.violated(va, la(-5, -5), true));
+  EXPECT_FALSE(rule.violated(va, la(30, 0), true));
+}
+
+TEST(CutRules, InterLayerTableParallelRunCanReachPastTheCutAndMeasureAlongOneAxis) {
+  // A negative PRL: a cut that passes within 20 of the other, short of facing it, is already beside it.
+  auto rule = between("SPACINGTABLE LAYER W1 PRL -0.02 CUTCLASS VA LA 0.05 0.07 ;");
+  EXPECT_EQ(rule.other_nets.value(), (Distances{50, 70, -20}));
+  EXPECT_TRUE(rule.violated(va, la(80, 30), false)) << "10 past the corner, 60 and 10 apart";
+  EXPECT_FALSE(rule.violated(va, la(80, 45), false)) << "25 past: the first spacing, and 65 is enough";
+  EXPECT_EQ(rule.reach(), 70);
+  // MAXXY: the second spacing is asked along x or along y, whichever gap is larger.
+  rule = between("SPACINGTABLE LAYER W1 PRL -0.02 MAXXY CUTCLASS VA LA 0.05 0.07 ;");
+  EXPECT_EQ(rule.other_nets.value(), (Distances{50, 70, -20, true}));
+  EXPECT_TRUE(rule.violated(va, la(89, 35), false));
+  EXPECT_FALSE(rule.violated(va, la(90, 35), false));
+  EXPECT_FALSE(rule.violated(va, la(90, -5), false));
+  EXPECT_EQ(rule.reach(), 99) << "two cuts 70 apart on both axes are that far corner to corner";
+  // A positive PRL: only cuts that overlap by more than it are beside each other.
+  rule = between("SPACINGTABLE LAYER W1 PRL 0.01 CUTCLASS VA LA 0.05 0.07 ;");
+  EXPECT_FALSE(rule.violated(va, la(75, 10), false)) << "a run of 10, and 55 apart";
+  EXPECT_TRUE(rule.violated(va, la(75, 9), false)) << "a run of 11";
+  // A PRL of its own for a class pair, or along one direction: the larger spacing of a pair, with or without a run.
+  rule = between("SPACINGTABLE LAYER W1 PRL 0.01 VA TO LA -0.03 CUTCLASS VA LA 0.05 0.07 ;");
+  EXPECT_EQ(rule.other_nets.value(), (Distances{70, 70}));
+  EXPECT_TRUE(rule.violated(va, la(60, 60), false)) << "40 and 40 are 56.6 apart";
+  EXPECT_FALSE(rule.violated(va, la(70, 70), false));
+  rule = between("SPACINGTABLE LAYER W1 PRL 0 VERTICAL MAXXY CUTCLASS VA LA 0.05 0.07 ;");
+  EXPECT_EQ(rule.other_nets->apart, 70);
+  EXPECT_TRUE(rule.violated(va, la(89, 89), false)) << "69 along both axes";
+  EXPECT_FALSE(rule.violated(va, la(90, 89), false));
+  // Conditions that narrow where the second spacing applies are met by keeping it for every pair.
+  rule = between("SPACINGTABLE LAYER W1 NONZEROENCLOSURE CUTCLASS VA LA 0 0.07 ;");
+  EXPECT_EQ(rule.other_nets.value(), (Distances{0, 70}));
+  EXPECT_FALSE(rule.violated(va, la(21, 21), false)) << "no run and no first spacing";
+  EXPECT_TRUE(rule.violated(va, la(21, 19), false));
+}
+
+TEST(CutRules, InterLayerSameNetRuleLetsCutsSitOnEachOtherUnlessNoStack) {
+  auto rule = between("SPACINGTABLE SAMENET LAYER W1 CUTCLASS VA LA 0.05 0.07 ;");
+  EXPECT_FALSE(rule.other_nets);
+  EXPECT_EQ(rule.same_net.value(), (Distances{50, 70}));
+  EXPECT_TRUE(rule.stack);
+  EXPECT_FALSE(rule.violated(va, la(-5, -5), true)) << "the smaller cut inside the larger";
+  EXPECT_FALSE(rule.violated(va, la(-10, 0), true)) << "inside, two edges flush";
+  EXPECT_TRUE(rule.violated(va, la(5, -5), true)) << "half over it";
+  EXPECT_TRUE(rule.violated(va, la(89, -5), true));
+  EXPECT_FALSE(rule.violated(va, la(90, -5), true));
+  EXPECT_FALSE(rule.violated(va, la(5, -5), false)) << "the cuts of two nets are not its business";
+  // Equal cuts sit on each other on one centre only.
+  EXPECT_FALSE(rule.violated(va, va, true));
+  EXPECT_TRUE(rule.violated(va, {1, 0, 21, 20}, true));
+  // NOSTACK, here with SAMEMETAL (read as SAMENET): no cut of the net over another, in part either.
+  rule = between("SPACINGTABLE SAMEMETAL LAYER W1 NOSTACK CUTCLASS VA LA 0 0 ;");
+  EXPECT_EQ(rule.same_net.value(), (Distances{0, 0}));
+  EXPECT_FALSE(rule.stack);
+  EXPECT_FALSE(rule.empty());
+  EXPECT_TRUE(rule.violated(va, la(-5, -5), true));
+  EXPECT_TRUE(rule.violated(va, la(5, -5), true));
+  EXPECT_FALSE(rule.violated(va, la(20, 0), true)) << "abutting, and no spacing asked";
+  EXPECT_FALSE(rule.violated(va, la(-5, -5), false));
+  // A table for each: the cuts of two nets and the cuts of one.
+  rule = between("SPACINGTABLE LAYER W1 CUTCLASS VA LA 0.05 0.07 ; SPACINGTABLE SAMENET LAYER W1 NOSTACK CUTCLASS VA LA 0.02 0.03 ;");
+  EXPECT_EQ(rule.other_nets.value(), (Distances{50, 70}));
+  EXPECT_EQ(rule.same_net.value(), (Distances{20, 30}));
+  EXPECT_FALSE(rule.stack);
+  EXPECT_TRUE(rule.violated(va, la(60, -5), false));
+  EXPECT_FALSE(rule.violated(va, la(60, -5), true));
+  EXPECT_EQ(rule.reach(), 70);
+}
+
+TEST(CutRules, InterLayerCentreSpacingIsOneDistanceBetweenTheCutCentres) {
+  const char* const table = "SPACINGTABLE CENTERSPACING LAYER W1 CUTCLASS VA VB LA 0.09 0.11 ALL 0.07 0.13 ;";
+  const auto rule = between(table);
+  EXPECT_EQ(rule.other_nets.value(), (Distances{90, 90, 0, false, true})) << "the row of the class and the row for ALL: the larger";
+  EXPECT_FALSE(rule.same_net);
+  EXPECT_EQ(between(table, bar, low_square).other_nets.value(), (Distances{130, 130, 0, false, true}));
+  EXPECT_EQ(between(table, square, low_bar).other_nets.value(), (Distances{70, 70, 0, false, true}));
+  // The centre of the VA cut is (10, 10).
+  EXPECT_TRUE(rule.violated(va, la_at(99, 10), false));
+  EXPECT_FALSE(rule.violated(va, la_at(100, 10), false));
+  EXPECT_TRUE(rule.violated(va, la_at(73, 73), false)) << "63 and 63 are 89.1";
+  EXPECT_FALSE(rule.violated(va, la_at(74, 74), false));
+  // A larger distance for two cuts on one wide wire is kept for every pair of the classes it names.
+  EXPECT_EQ(between("SPACINGTABLE CENTERSPACING LAYER W1 OVERLAPMETALSPACING M3 WIDTH 0.1 VA TO LA 0.14 CUTCLASS VA LA 0.09 ;").other_nets.value(),
+            (Distances{140, 140, 0, false, true}));
+}
+
+TEST(CutRules, InterLayerSpacingOfAClassicRuleBindsEveryPairUnlessASameNetRuleSaysOtherwise) {
+  const Cut_layer lower;
+  Cut_layer cut;
+  cut.spacing = {.03};
+  cut.qualified_spacing.push_back({.distance = .05, .other_layer = "W1"});
+  EXPECT_TRUE(has_cut_cross_rules(cut));
+  EXPECT_EQ(cut_cross_layers(cut, dbu), (std::set<std::string>{"W1"}));
+  EXPECT_EQ(signal_cut_spacing(cut, dbu), 30) << "not a spacing between the cuts of the layer";
+  // SPACING 0.05 LAYER W1: every pair, and the cuts of one net do not sit on each other.
+  auto rule = cut_cross_spacing(cut, "W1", lower, dbu);
+  EXPECT_EQ(rule.other_nets.value(), (Distances{50, 50}));
+  EXPECT_EQ(rule.same_net.value(), (Distances{50, 50}));
+  EXPECT_FALSE(rule.stack);
+  EXPECT_TRUE(rule.violated(va, la(-5, -5), true));
+  EXPECT_TRUE(rule.violated(va, la(69, 0), true));
+  EXPECT_FALSE(rule.violated(va, la(70, 0), true));
+  EXPECT_TRUE(rule.violated(va, la(69, 0), false));
+  // ... LAYER W1 STACK: they do.
+  cut.qualified_spacing[0].stack = true;
+  rule = cut_cross_spacing(cut, "W1", lower, dbu);
+  EXPECT_TRUE(rule.stack);
+  EXPECT_FALSE(rule.violated(va, la(-5, -5), true));
+  EXPECT_TRUE(rule.violated(va, la(-5, -5), false));
+  EXPECT_TRUE(rule.violated(va, la(5, -5), true));
+  // SPACING 0.02 SAMENET LAYER W1 STACK beside the plain rule: the cuts of one net have their own spacing.
+  cut.qualified_spacing[0].stack = false;
+  cut.qualified_spacing.push_back({.distance = .02, .other_layer = "W1", .stack = true, .same_net = true});
+  rule = cut_cross_spacing(cut, "W1", lower, dbu);
+  EXPECT_EQ(rule.other_nets.value(), (Distances{50, 50}));
+  EXPECT_EQ(rule.same_net.value(), (Distances{20, 20}));
+  EXPECT_TRUE(rule.stack);
+  EXPECT_FALSE(rule.violated(va, la(40, 0), true));
+  EXPECT_TRUE(rule.violated(va, la(40, 0), false));
+  // CENTERTOCENTER.
+  cut.qualified_spacing = {
+      {.distance = .06, .other_layer = "W1", .center_to_center = true}
+  };
+  rule = cut_cross_spacing(cut, "W1", lower, dbu);
+  EXPECT_EQ(rule.other_nets.value(), (Distances{60, 60, 0, false, true}));
+  EXPECT_TRUE(rule.violated(va, la_at(69, 10), false));
+  EXPECT_FALSE(rule.violated(va, la_at(70, 10), false));
+  // The rule of the supply nets alone asks nothing of a signal cut; nor does a rule between the cuts of the layer.
+  cut.qualified_spacing = {
+      {.distance = .06, .other_layer = "W1", .same_net = true, .pg_only = true}
+  };
+  EXPECT_TRUE(cut_cross_spacing(cut, "W1", lower, dbu).empty());
+  cut.qualified_spacing = {
+      {.distance = .06, .adjacent = std::pair{3, .07}}
+  };
+  EXPECT_FALSE(has_cut_cross_rules(cut));
+  EXPECT_TRUE(cut_cross_spacing(cut, "W1", lower, dbu).empty());
+  // A table and a classic rule for the same cuts: the larger spacing. Where the two measure differently, the
+  // largest one, along x or along y for every pair, meets both.
+  auto both = upper_layer("SPACINGTABLE LAYER W1 CUTCLASS VA LA 0.05 0.07 ;");
+  both.qualified_spacing.push_back({.distance = .06, .other_layer = "W1", .stack = true, .same_net = true});
+  rule = cut_cross_spacing(both, "W1", lower_layer(), dbu, square, low_square);
+  EXPECT_EQ(rule.other_nets.value(), (Distances{50, 70}));
+  EXPECT_EQ(rule.same_net.value(), (Distances{60, 60}));
+  both.qualified_spacing = {
+      {.distance = .06, .other_layer = "W1", .center_to_center = true}
+  };
+  rule = cut_cross_spacing(both, "W1", lower_layer(), dbu, square, low_square);
+  EXPECT_EQ(rule.other_nets->apart, 70);
+  EXPECT_EQ(rule.other_nets->beside, 70);
+  EXPECT_TRUE(rule.other_nets->maxxy);
+  EXPECT_FALSE(rule.other_nets->centres);
+  EXPECT_TRUE(rule.violated(va, la(89, 80), false)) << "69 and 60 apart";
+  EXPECT_FALSE(rule.violated(va, la(90, 80), false));
+}
+
+TEST(CutRules, InterLayerTableItCannotReadNamesTheStatement) {
+  const std::pair<const char*, const char*> bad[] = {
+      {"SPACINGTABLE LAYER W1 NOSTACK CUTCLASS VA LA 0.05 0.07 ;", "NOSTACK needs SAMENET or SAMEMETAL"},
+      {           "SPACINGTABLE LAYER W1 CUTCLASS VA LA - 0.07 ;",                      "needs DEFAULT"},
+      {        "SPACINGTABLE LAYER W1 CUTCLASS VA LC 0.05 0.07 ;",             "which W1 does not have"},
+      {        "SPACINGTABLE LAYER W1 CUTCLASS VC LA 0.05 0.07 ;",                  "unknown cut class"},
+      {             "SPACINGTABLE LAYER W1 CUTCLASS VA LA 0.05 ;",                  "expected a number"},
+      {                     "SPACINGTABLE LAYER W1 CUTCLASS VA ;",     "expected the rows of the table"},
+      {       "SPACINGTABLE CENTERSPACING LAYER W1 CUTCLASS VA ;",     "expected the rows of the table"},
+  };
+  for (const auto& [text, why] : bad) {
+    try {
+      between(text);
+      ADD_FAILURE() << text;
+    } catch (const std::invalid_argument& e) {
+      const std::string what = e.what();
+      EXPECT_NE(what.find(why), std::string::npos) << what;
+      EXPECT_NE(what.find("SPACINGTABLE"), std::string::npos) << what;
+    }
   }
 }

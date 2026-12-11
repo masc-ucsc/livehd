@@ -71,14 +71,8 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    round cannot meet is relaxed to what it reached. Every round is one forward
    pass: no trial networks, no backtracking.
 6. **Fanout.** Past `pass.usyn.max_fanout` cell readers a net is driven
-   through a balanced tree of the library buffer. With
-   `synth.tmap_fanout_cost=true` (off by default, `Map_options::fanout_cost`)
-   the exact-area rounds already count those buffers: a literal with `r`
-   readers past the cap `L` costs `ceil((r - L) / (L - 1))` library buffers,
-   and a cut, or the inverter of one phase on the other, pays for the buffer
-   its reader adds (the reader of a region input's own phase is free: the
-   boundary trees serve it).
-6b. **Peephole** (`synth.tmap_peephole=true`, off by default,
+   through a balanced tree of the library buffer.
+6b. **Peephole** (`synth.tmap_peephole`, on by default since 2026-12-11,
    `peephole.hpp`). After the cover, before the fanout trees and the sizing:
    from every cell (outputs first) cones of up to five neighbouring cells and six
    leaves are grown towards the inputs; the cone's truth table becomes one
@@ -379,6 +373,14 @@ sizing below.
 
 ### Fanout cost and peephole (2026-12-10)
 
+The fanout cost (`synth.tmap_fanout_cost`) was removed the same day. Placed it looked good (picorv32 WNS better on
+8 of 8 gp_seeds), but routed it was worse: picorv32 5 ns WNS -0.43 to -1.44 ns on 8 of 8 seeds, ibex 5 ns WNS worse on
+3 of 4 and TNS on 4 of 4. The rows below are kept as the record.
+
+The peephole is on by default since 2026-12-11 (owner). On top of the SAT sweep it was mixed: routed picorv32 5 ns
+WNS better on 6 of 8 seeds (mean +222 ps, area -0.6%), sha3 7 ns placed better on 3 of 4, routed ibex 5 ns worse on
+4 of 4 (-73 to -621 ps, area -2%).
+
 picorv32, full sky130hd, `synth.timing.targets=true`, `synth.covers=false`, synthesis only, one run per clock
 period (a fresh workdir repeats to the digit). Cells are the mapped cells; WNS (ps) and TNS (ns) are the design
 sizing line after sizing, area the design area after sizing.
@@ -470,8 +472,7 @@ each move on hand-built netlists over a small timed library.
 `peephole_test` checks each rewrite on a hand-built netlist (a cone to one
 cell, a cone to two, a shared input inverter, an output inverter and its
 root), that a critical cone is not made slower, and over random covers that
-the netlist stays equivalent and never grows; `mapper_test` maps random
-graphs with the fanout cost.
+the netlist stays equivalent and never grows.
 `design_sizer_test` builds mapped graphs and checks the delay move, the area
 move and its guard band, the occurrences of a repeated module, and that
 nothing is sized without a policy. `mapper_test` also simulates every cell

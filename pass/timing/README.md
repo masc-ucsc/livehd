@@ -147,8 +147,10 @@ clock with zero output delay. Supply explicit IO delays when comparing setup sla
 
 ## Crosstalk (switching windows)
 
-`si.hpp`, `Physical_ranker::set_si`, `--set synth.route.timing_si=N` (0, off, by default; needs
-`synth.route.timing_coupling` and the fast engine). The routed extraction counts the coupling to the nets on the two
+`si.hpp`, `Physical_ranker::set_si`, `--set synth.route.timing_si=N` (1 by default since 2026-12-11, owner: worse but
+more realistic; 0 turns it off; needs the fast engine). Without `synth.route.timing_coupling` the pairs come from an
+estimated profile: a quarter of each layer's C per adjacent track (the ratio of the picorv32 estimate below), used only
+for the crosstalk, the extraction keeps the layer C. The routed extraction counts the coupling to the nets on the two
 adjacent tracks as ground capacitance, a Miller factor of 1 for setup and hold alike.
 `pass/place/routed_rc.hpp` `route_couplings` lists the coupled pairs (layer coupling_ff_um times the parallel overlap);
 each net then gets a switching window per driver transition (earliest hold-walk arrival to latest setup arrival, widened
@@ -167,6 +169,10 @@ path), TNS 27% to 110% worse, about 1,300 of 8,800 coupled nets corrected by at 
 WNS 0 to 1.7 ps worse and hold TNS 0.6% to 6% worse (both slacks drop: a same-direction neighbour speeds the short paths
 up). One
 round gives 99% of it (seed 0: -1471.6 ps against -1474.2 ps with 2 and 4). About 0.1 s per routed evaluation.
+
+The default (estimated profile, N=1), picorv32 usyn 5 ns routed, seeds 0 and 1: setup WNS -1388 to -1638 ps and -1523
+to -1757 ps (234 to 250 ps worse), TNS 37% worse, hold WNS 2 ps worse; about 48,600 coupled pairs found in 0.03 s,
+run time 1% to 3% longer.
 
 ## The constraint reader (SDC)
 

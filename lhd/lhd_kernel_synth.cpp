@@ -969,7 +969,7 @@ livehd::placement::Options placement_options(const Options& opts) {
   }
   {
     auto& affinity = out.macro_affinity;
-    affinity.enabled = truthy(synth_set(opts, "place.macro.affinity", "false"));
+    affinity.enabled = truthy(synth_set(opts, "place.macro.affinity", "true"));  // on by default since 2026-12-10 (owner rule: WNS better or neutral)
     affinity.weight = number("place.macro.affinity.weight", "1");
     affinity.max_share = number("place.macro.affinity.max_share", "1");
     affinity.max_stages = static_cast<int>(integer("place.macro.affinity.max_stages", "2"));
@@ -5262,11 +5262,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       labels["port_bypass"] = "true";
     }
     merge_mapper_sets(opts, mapper_method, labels);
-    // Opt-in techniques of the native mapper (pass.usyn labels; set only when on, so the default labels are unchanged).
-    for (const char* key : {"tmap_fanout_cost", "tmap_peephole"}) {
-      if (native_tmap && truthy(synth_set(opts, key, "false"))) {
-        labels[key] = "true";
-      }
+    // The post-cover peephole of the native mapper (a pass.usyn label).
+    if (native_tmap) {  // on by default since 2026-12-11 (owner)
+      labels["tmap_peephole"] = truthy(synth_set(opts, "tmap_peephole", "true")) ? "true" : "false";
     }
     // A placed run carries each fanout tree as one virtual node and realizes it from positions: synthesis only bounds
     // the nets past the cap. A synthesis-only run builds the trees it keeps from the cell delays.
@@ -9355,7 +9353,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           repair_loop_keep.push_back(std::move(again));
           res.recipe_steps.emplace_back("pass.place.resynth.final");
         }
-        // The opt-in resize moves (pin swap, clone, guarded area recovery), also on the placement that is delivered.
+        // The resize moves (pin swap, clone, guarded area recovery), also on the placement that is delivered. A routed
+        // run sizes late (resize_at_global_route, route.post_size): run_resize is false there and these moves do not run.
         if ((place_options.resize_pin_swap || place_options.resize_clone || place_options.resize_area_recovery) && run_resize && place_options.whatif
             && !place_options.buffers_after_gr && place_options.optimization_pending && !experimental_repair && !physical_clock_ready) {
           Phase_timer polish_phase(res, "pass.place.resize.final");
@@ -10233,15 +10232,32 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
             // synth.route.timing_si: crosstalk. The coupling the extraction counts at a fixed Miller factor of 1 (the coupling
             // profile's tracks) is rescaled per net by the switching windows of each coupled pair (pass/timing/si.hpp) in
-            // this and every later evaluation (post-route sizing, hold repair). 0: off.
-            const auto si_rounds = std::strtol(synth_set(opts, "route.timing_si", "0").c_str(), nullptr, 10);
-            if (si_rounds > 0 && (!route_tracks || timing_engine != "fast")) {
-              livehd::diag::warn("pass.route", "route-timing-si-off", "time")
-                  .msg("synth.route.timing_si needs synth.route.timing_coupling and synth.timing.engine=fast: crosstalk is not modeled")
-                  .emit();
+            // this and every later evaluation (post-route sizing, hold repair). 0: off; 1 by default since 2026-12-11 (owner:
+            // worse but more realistic).
+            const auto si_rounds = std::strtol(synth_set(opts, "route.timing_si", "1").c_str(), nullptr, 10);
+            if (si_rounds > 0 && timing_engine != "fast") {
+              if (std::any_of(opts.sets.begin(), opts.sets.end(), [](const auto& s) { return s.first == "synth.route.timing_si"; })) {
+                livehd::diag::warn("pass.route", "route-timing-si-off", "time")
+                    .msg("synth.route.timing_si needs synth.timing.engine=fast: crosstalk is not modeled")
+                    .emit();
+              }
             } else if (si_rounds > 0) {
               const auto si_start = std::chrono::steady_clock::now();
-              const auto pairs = livehd::placement::route_couplings(rtech, routed_fp, *route_tracks, model);
+              // Without synth.route.timing_coupling the pairs come from an estimated profile: per adjacent track a quarter
+              // of the layer C (so both neighbours occupied are the layer C the extraction charges, the ratio of the
+              // picorv32 estimate in pass/timing/README.md). Only the crosstalk uses it; the extraction keeps the layer C.
+              livehd::placement::Wire_coupling si_profile;
+              std::optional<livehd::placement::Route_tracks> si_tracks;
+              if (!route_tracks) {
+                for (const auto& [name, layer] : model.layers) {
+                  if (layer.c > 0) {
+                    si_profile.coupling_ff_um[name] = {0.5 * layer.c, 0.25 * layer.c};
+                  }
+                }
+                si_tracks = livehd::placement::route_tracks(rtech, routed_fp);
+              }
+              const auto pairs = route_tracks ? livehd::placement::route_couplings(rtech, routed_fp, *route_tracks, model)
+                                              : livehd::placement::route_couplings(rtech, routed_fp, *si_tracks, si_profile);
               std::unordered_map<std::string, size_t> timed_net_of_pin;
               for (size_t i = 0; i < placed.parasitics->nets.size(); ++i) {
                 for (const auto& node : placed.parasitics->nets[i].nodes) {
@@ -11125,7 +11141,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     if (placed_rc && route_si_couplings) {  // synth.route.timing_si: the routed design's report sees the crosstalk too
       in.si_couplings = route_si_couplings;
-      in.si.rounds = static_cast<unsigned>(std::max(0L, std::strtol(synth_set(opts, "route.timing_si", "0").c_str(), nullptr, 10)));
+      in.si.rounds = static_cast<unsigned>(std::max(0L, std::strtol(synth_set(opts, "route.timing_si", "1").c_str(), nullptr, 10)));
     }
     // Incremental reuse (<workdir>/sta_cache, the compile/abc tiers' gate): keyed on the netlist's canonical digest
     // (Merkle-folded through every region body) plus every report input, so a hit is exactly what re-timing writes.

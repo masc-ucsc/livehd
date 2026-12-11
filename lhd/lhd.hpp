@@ -1350,7 +1350,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "extra cell/area allowance (a fraction of the mapped netlist, on top of place.growth) that only buffer trees fixing a "
      "max_transition/max_capacitance/max_fanout violation may use; timing-driven growth stays within place.growth"},
     {"place.macro.affinity",
-     "false",
+     "true",
      Synth_set_option::Kind::boolean,
      "macro GP dataflow pulls: trace macro-to-macro paths forward over low-fanout nets (never through another macro or an "
      "IO, at most max_stages register stages of max_hops nets) and pull each connected macro pair together with an "
@@ -2650,9 +2650,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "per-layer capacitance profile with layers[name].ground_ff_um, layers[name].coupling_ff_um per adjacent track, and optional via_ff. "
      "Clock planning estimates occupied tracks from placed pins and routing capacity. Routed timing measures adjacent parallel overlap."},
     {"route.timing_si",
-     "0",
+     "1",
      Synth_set_option::Kind::integer,
-     "with route.timing_coupling and synth.timing.engine=fast: crosstalk in the routed timing. The coupling between adjacent routed "
+     "with synth.timing.engine=fast: crosstalk in the routed timing (default 1; worse but more realistic). The coupling between adjacent routed "
      "nets, counted at a fixed Miller factor of 1, is rescaled per net by the switching windows of each pair (up to 2x for setup "
      "when the neighbour can switch the opposite way at the same time, down to 0x for hold when it can switch the same way); the "
      "windows come from the timing itself, so this many window rounds at most (0: off). qor route.si"},
@@ -3133,13 +3133,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "16",
      Synth_set_option::Kind::integer,
      "maximum cell and register data loads per tree driver (0 disables)"},
-    {"tmap_fanout_cost",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "native mapper (pass.usyn.tmap=native): the exact-area rounds charge the buffers a net needs past synth.max_fanout "
-     "readers to the cover choice that adds them (pass/tmap/README.md)"},
     {"tmap_peephole",
-     "false",
+     "true",
      Synth_set_option::Kind::boolean,
      "native mapper (pass.usyn.tmap=native): after the cover, replace cones of up to five mapped cells by one or two "
      "cells and absorb inverters into their readers or drivers, when area drops without making a cell with little "

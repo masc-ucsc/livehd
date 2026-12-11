@@ -1520,7 +1520,7 @@ TEST(RouteViaReduce, RouteFrameWithTheVerifyKeepsOrUndoesTheRound) {
   request.lefs = lefs();
   request.input_def = write("via_reduce_frame.def", frame(kMux, kNets));
   request.output_def = (tmp_dir() / "via_reduce_frame_out.def").string();
-  const auto off = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}));
+  const auto off = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify", "--via-reduce", "0"}));
   const auto off_def = text(request.output_def);
   EXPECT_EQ(off.stats.find("via_reduce"), std::string::npos) << "off: no trace of the pass";
   ph::Floorplan parsed;

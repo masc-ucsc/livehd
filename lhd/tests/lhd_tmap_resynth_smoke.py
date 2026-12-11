@@ -101,7 +101,10 @@ for commit in report['commits']:
                                       and commit['tns_ps'] >= commit['before_tns_ps'] - 1e-3), commit
 if accepted:
     assert report['accepted'] == accepted[0]['applied'] and '__place_resynth' in placed_def, report['commits']
-    assert abs(qor['wns'] * 1000 - accepted[0]['wns_ps']) < 1, (qor['wns'], accepted[0])  # the confirmed design is delivered
+    # the confirmed design is delivered (or the resize polish that runs after it, when it took a move)
+    polish = qor.get('resize_polish') or {}
+    delivered = polish['after']['wns_ps'] if polish.get('accepted') else accepted[0]['wns_ps']
+    assert abs(qor['wns'] * 1000 - delivered) < 1, (qor['wns'], accepted[0], polish.get('after'))
 else:
     assert report['accepted'] == 0 and '__place_resynth' not in placed_def, report['commits']
 subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(lib), '--emit-dir', f'lg:{root}/cells', '--workdir',

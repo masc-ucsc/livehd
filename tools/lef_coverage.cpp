@@ -110,6 +110,29 @@ int main(int argc, char** argv) {
     }
     std::cout << "cut " << name << ": signal-spacing=" << verdict << " unsupported=[" << join(cut.unsupported) << "] properties=[" << keys(cut.properties)
               << "]\n";
+    // Inter-layer cut spacing: what a cut of this layer keeps from the cuts of the layer its rules name (the
+    // largest over the cut classes), without and with a parallel run of the two cuts.
+    if (ph::has_cut_cross_rules(cut)) {
+      try {
+        for (const auto& other : ph::cut_cross_layers(cut, dbu)) {
+          const auto below = tech.cut_layers.find(other);
+          if (below == tech.cut_layers.end()) {
+            ++issues;
+            std::cout << "cut " << name << ": spacing to " << other << "=ERROR not a cut layer\n";
+            continue;
+          }
+          const auto rule = ph::cut_cross_spacing(cut, other, below->second, dbu);
+          const auto show = [](const std::optional<ph::Cut_cross_spacing::Distances>& d) {
+            return d ? std::to_string(d->apart) + "/" + std::to_string(d->beside) + (d->centres ? " centres" : "") : std::string("-");
+          };
+          std::cout << "cut " << name << ": spacing to " << other << " other-nets=" << show(rule.other_nets) << " same-net=" << show(rule.same_net)
+                    << (rule.same_net ? (rule.stack ? " stack=yes" : " stack=no") : "") << '\n';
+        }
+      } catch (const std::exception& e) {
+        ++issues;
+        std::cout << "cut " << name << ": spacing to another cut layer=ERROR " << e.what() << '\n';
+      }
+    }
   }
   std::map<std::string, size_t> via_issues, rule_issues;
   for (const auto& [name, via] : tech.vias) {

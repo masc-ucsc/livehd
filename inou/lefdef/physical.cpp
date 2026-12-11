@@ -627,7 +627,10 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
         rule.same_net = layer->hasSpacingSamenet(i);
         rule.pg_only = layer->hasSpacingSamenetPGonly(i);
         rule.except_same_pg = layer->hasSpacingAdjacentExcept(i);
-        if (!rule.other_layer.empty() || rule.stack) {
+        // Spacing against the cuts of a cut layer read before this one is inter-layer cut spacing
+        // (cut_cross_spacing). Against a metal, or a layer still to come, there is no model; nor for the
+        // rule of the supply nets alone (SAMENET PGONLY), which no signal cut has to keep.
+        if ((!rule.other_layer.empty() || rule.stack) && (!context.tech.cut_layers.contains(rule.other_layer) || rule.pg_only)) {
           cut.unsupported.insert("cross-layer cut SPACING");
         }
       } else {

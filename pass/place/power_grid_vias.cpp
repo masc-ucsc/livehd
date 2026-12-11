@@ -61,6 +61,17 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
         throw std::invalid_argument("unsupported PG cut layer rule: " + feature);
       }
     }
+    // Arrays of one supply sit over each other where three straps cross, and nothing here places them by the cuts
+    // of the layer below: a rule that binds cuts of one net across two cut layers is refused. A rule for cuts of
+    // different nets is left to the spacing of the straps (the arrays of two supplies are not compared).
+    if (ph::has_cut_cross_rules(cut)) {
+      for (const auto& other : ph::cut_cross_layers(cut, dbu)) {
+        const auto below = tech.cut_layers.find(other);
+        if (below == tech.cut_layers.end() || ph::cut_cross_spacing(cut, other, below->second, dbu).same_net) {
+          throw std::invalid_argument("unsupported PG cut layer rule: inter-layer cut spacing against " + other + " for cuts of one net");
+        }
+      }
+    }
     if (table) {
       // A class holds a cut in either orientation unless its ORIENT says otherwise.
       if (ph::compiled_cut_rules(cut, dbu)->class_of(c.size) < 0) {

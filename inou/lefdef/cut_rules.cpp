@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 namespace livehd::physical {
@@ -520,14 +521,21 @@ std::optional<int64_t> Cut_rule_set::lonely_distance(int cut_class) const {
 // per cut layer, so the larger one stands for both and the PRL threshold and its direction decide nothing. The
 // qualifiers that only narrow where a distance applies (same mask, net, metal or via, centre measures, aligned or
 // enclosure conditions) are met by keeping that distance edge to edge for every cut. Two measures need more than
-// the largest entry: MAXXY with a negative PRL (see below) and the edge extensions. A table against another cut
-// layer (LAYER, CENTERSPACING) has no model here and is refused, like cross-layer cut SPACING.
+// the largest entry: MAXXY with a negative PRL (see below) and the edge extensions.
+// A table against the cut layer below is kept apart (Cut_rule_set::cross_tables), with its two spacings per pair:
+//   SPACINGTABLE [DEFAULT d] [SAMEMASK] [SAMENET|SAMEMETAL|SAMEVIA]
+//     LAYER below [NOSTACK] [NONZEROENCLOSURE | PRLFORALIGNEDCUT {c1 TO c2}... | EXCEPTENCLOSURE e] <the header above>
+//     CUTCLASS {c [SIDE|END]}... {c2 [SIDE|END] {-|s1} {-|s2}...}... ;
+//   SPACINGTABLE CENTERSPACING LAYER below [OVERLAPMETALSPACING metal WIDTH w {c1 TO c2 s}...]
+//     CUTCLASS {c}... {c2 {s}...}... ;
+// Its columns are classes of this layer and its rows classes of the other one.
 void compile_spacing_tables(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu) {
   const auto* texts = property_texts(cut, "LEF58_SPACINGTABLE");
   if (!texts) {
     return;
   }
   int64_t keepout = 0;
+  bool own_layer = false;  // a statement between cuts of this layer
   for (const auto& text : *texts) {
     Words in{lef58_tokens(text), 0, "LEF58_SPACINGTABLE"};
     do {
@@ -548,7 +556,16 @@ void compile_spacing_tables(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu
         } while (in.peek("WITHIN"));
         in.expect(";");
         keepout = std::max(keepout, largest);
+        own_layer = true;
         continue;
+      }
+      // Set once the statement names the other layer: from then on a pair is a class of this layer TO one of that.
+      std::optional<Cut_rule_set::Cross_table> cross;
+      if (in.take("CENTERSPACING")) {
+        cross.emplace();
+        cross->centres = true;
+        in.expect("LAYER");
+        cross->layer = in.name();
       }
       const auto known = [&](const std::string& name) {
         // ALL stands for the cuts of a layer without classes.
@@ -567,7 +584,11 @@ void compile_spacing_tables(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu
       const auto pair = [&] {
         klass();
         in.expect("TO");
-        klass();
+        if (cross) {
+          in.name();
+        } else {
+          klass();
+        }
       };
       const auto pairs = [&] {
         do {
@@ -575,17 +596,36 @@ void compile_spacing_tables(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu
         } while (pair_next());
       };
       const auto direction = [&] { return in.take("HORIZONTAL") || in.take("VERTICAL"); };
-      bool has_default = false, maxxy = false;
+      bool has_default = false, maxxy = false, one_net = false, per_pair = false;
+      int64_t fallback = 0;
       double lowest_prl = 0;  // microns; negative when a rule also binds cuts that only pass near each other
+      double table_prl = 0;   // microns; the PRL of the table itself, for every class pair
       double extension = 0;   // microns
       const auto extend = [&] { extension = std::max(extension, in.value(true)); };
-      for (bool header = true; header;) {
+      for (bool header = !cross || !cross->centres; header;) {
         if (in.take("DEFAULT")) {
-          spacing();
+          fallback = exact_units(in.value(), dbu);
           has_default = true;
-        } else if (in.take("SAMEMASK") || in.take("SAMENET") || in.take("SAMEMETAL") || in.take("SAMEVIA")) {
-        } else if (in.peek("LAYER") || in.peek("CENTERSPACING")) {
-          in.fail("a table between two cut layers has no model");
+        } else if (in.take("SAMEMASK")) {
+        } else if (in.take("SAMENET") || in.take("SAMEMETAL") || in.take("SAMEVIA")) {
+          one_net = true;
+        } else if (in.peek("CENTERSPACING")) {
+          in.fail("CENTERSPACING comes first");
+        } else if (in.take("LAYER")) {
+          if (cross) {
+            --in.i;
+            in.fail("one LAYER for a table");
+          }
+          cross.emplace();
+          cross->layer = in.name();
+          cross->no_stack = in.take("NOSTACK");
+          // Each of these only narrows the cuts the second spacing binds.
+          if (in.take("NONZEROENCLOSURE")) {
+          } else if (in.take("PRLFORALIGNEDCUT")) {
+            pairs();
+          } else if (in.take("EXCEPTENCLOSURE")) {
+            in.value();
+          }
         } else if (in.take("CENTERTOCENTER")) {
           pairs();
         } else if (in.take("CENTERANDEDGE")) {
@@ -597,14 +637,16 @@ void compile_spacing_tables(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu
           in.value(true);
         } else if (in.take("PRL")) {
           if (!in.take("USEDEFAULT")) {
-            lowest_prl = std::min(lowest_prl, in.value(true));
+            table_prl = in.value(true);
+            lowest_prl = std::min(lowest_prl, table_prl);
           }
-          direction();
+          per_pair = direction() || per_pair;
           maxxy = in.take("MAXXY") || maxxy;
           while (pair_next()) {
             pair();
             lowest_prl = std::min(lowest_prl, in.value(true));
             direction();
+            per_pair = true;
           }
         } else if (in.take("PRLTWOSIDES")) {
           do {
@@ -654,6 +696,78 @@ void compile_spacing_tables(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu
           header = false;
         }
       }
+      if (cross) {
+        if (cross->no_stack && !one_net) {
+          in.fail("NOSTACK needs SAMENET or SAMEMETAL");
+        }
+        if (cross->centres && in.take("OVERLAPMETALSPACING")) {
+          // Under a wide wire of that metal a pair keeps this spacing instead: the larger one is kept for every cut.
+          in.name();
+          in.expect("WIDTH");
+          in.value();
+          do {
+            pair();
+            spacing();
+          } while (pair_next());
+        }
+        cross->same_net = one_net;
+        cross->maxxy = maxxy;
+        cross->has_default = has_default;
+        cross->flat = per_pair;
+        cross->fallback = fallback;
+        cross->floor = largest;
+        cross->extension = int64_t(std::ceil(2 * extension * double(dbu) - 1e-7));
+        // One PRL for every pair is followed. With one per pair or per direction the two spacings of a pair are
+        // one (flat), and under MAXXY every pair is measured along x or along y, which asks no less.
+        cross->prl = !per_pair ? table_prl * double(dbu) : maxxy ? -std::numeric_limits<double>::infinity() : 0;
+        in.expect("CUTCLASS");
+        const auto edge = [&] { return in.take("SIDE") || in.take("END"); };
+        const auto entry_next = [&] { return in.peek("-") || in.number_next(); };
+        for (;;) {  // the columns end at the first name that an entry follows
+          if (in.done() || in.peek(";")) {
+            break;
+          }
+          const auto at = in.i;
+          in.name();
+          edge();
+          if (entry_next()) {
+            in.i = at;
+            break;
+          }
+          in.i = at;
+          cross->columns.push_back(klass());
+          edge();
+        }
+        if (cross->columns.empty()) {
+          in.fail("expected the cut classes of the columns");
+        }
+        const size_t per_column = cross->centres ? 1 : 2;
+        while (!in.done() && !in.peek(";")) {
+          auto& row = cross->rows.emplace_back();
+          row.name = in.name();
+          edge();
+          for (size_t k = 0; k < per_column * cross->columns.size(); ++k) {
+            if (in.peek("-")) {
+              if (!has_default) {
+                in.fail("an entry '-' needs DEFAULT");
+              }
+              ++in.i;
+              row.spacing.emplace_back();
+            } else {
+              row.spacing.emplace_back(exact_units(in.value(), dbu));
+            }
+          }
+        }
+        if (cross->rows.empty()) {
+          in.fail("expected the rows of the table");
+        }
+        in.expect(";");
+        cross->text = in.statement();
+        set.cross_tables.push_back(std::move(*cross));
+        continue;
+      }
+      own_layer = true;
+      largest = std::max(largest, fallback);
       in.expect("CUTCLASS");
       // A column is a class, or the side (long) or end (short) edges of a rectangular one. The rows repeat the
       // columns in their order; the first label followed by a table entry starts the rows.
@@ -707,7 +821,9 @@ void compile_spacing_tables(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu
       keepout = std::max(keepout, int64_t(std::ceil(bound - 1e-7)));
     } while (!in.done());
   }
-  set.table_spacing = keepout;
+  if (own_layer) {
+    set.table_spacing = keepout;
+  }
 }
 std::shared_ptr<const Cut_rule_set> compiled_cut_rules(const Cut_layer& cut, int64_t dbu) {
   static constexpr std::array<const char*, 5> sources{"LEF58_CUTCLASS", "LEF58_ENCLOSURE", "LEF58_EOLENCLOSURE", "LEF58_MAXSPACING", "LEF58_SPACINGTABLE"};
@@ -791,6 +907,171 @@ std::optional<int64_t> cut_table_spacing(const Cut_layer& cut, int64_t dbu) {
     throw std::invalid_argument(rules->table_error);
   }
   return rules->table_spacing;
+}
+int64_t Cut_cross_spacing::reach() const {
+  int64_t far = 0;
+  for (const auto* rule : {&other_nets, &same_net}) {
+    if (*rule) {
+      const int64_t most = std::max((*rule)->apart, (*rule)->beside);
+      // Measured along x or along y, two cuts short of the spacing on both axes are up to its diagonal apart.
+      far = std::max(far, (*rule)->maxxy ? int64_t(std::ceil(double(most) * std::numbers::sqrt2)) : most);
+    }
+  }
+  return far;
+}
+bool Cut_cross_spacing::violated(const Box& a, const Box& b, bool one_net) const {
+  const auto& rule = one_net ? same_net : other_nets;
+  if (!rule) {
+    return false;
+  }
+  if (one_net) {
+    const auto inside = [](const Box& in, const Box& out) { return in[0] >= out[0] && in[1] >= out[1] && in[2] <= out[2] && in[3] <= out[3]; };
+    if (inside(a, b) || inside(b, a)) {
+      return !stack;
+    }
+    // Stacking ruled out: nor one cut of the net partly over the other, whatever the spacing.
+    if (!stack && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]) {
+      return true;
+    }
+  }
+  const int64_t gap_x = std::max<int64_t>({0, b[0] - a[2], a[0] - b[2]}), gap_y = std::max<int64_t>({0, b[1] - a[3], a[1] - b[3]});
+  // The run of the two cuts beside each other, on either axis; negative when they do not face.
+  const double run = double(std::max(std::min(a[2], b[2]) - std::max(a[0], b[0]), std::min(a[3], b[3]) - std::max(a[1], b[1])));
+  const bool beside_each_other = run > rule->prl;
+  const int64_t need = beside_each_other ? rule->beside : rule->apart;
+  if (need <= 0) {
+    return false;
+  }
+  if (rule->centres) {
+    const int64_t dx = (a[0] + a[2]) - (b[0] + b[2]), dy = (a[1] + a[3]) - (b[1] + b[3]);  // twice the centre distance
+    return dx * dx + dy * dy < 4 * need * need;
+  }
+  if (beside_each_other && rule->maxxy) {
+    return std::max(gap_x, gap_y) < need;
+  }
+  return gap_x * gap_x + gap_y * gap_y < need * need;
+}
+Cut_cross_spacing cut_cross_spacing(const Cut_layer& cut, const std::string& below_name, const Cut_layer& below, int64_t dbu,
+                                    const std::optional<std::array<int64_t, 2>>& cut_size, const std::optional<std::array<int64_t, 2>>& below_size) {
+  using Distances = Cut_cross_spacing::Distances;
+  Cut_cross_spacing out;
+  // Two rules for the same cuts: the larger spacings. Where they measure or split the pairs differently, the larger
+  // one along x or along y holds for every pair, which meets both.
+  const auto merge = [](std::optional<Distances>& into, const Distances& d) {
+    if (!into) {
+      into = d;
+      return;
+    }
+    if (into->prl != d.prl || into->maxxy != d.maxxy || into->centres != d.centres) {
+      const int64_t most = std::max({into->apart, into->beside, d.apart, d.beside});
+      into = Distances{most, most, -std::numeric_limits<double>::infinity(), true, false};
+      return;
+    }
+    into->apart = std::max(into->apart, d.apart);
+    into->beside = std::max(into->beside, d.beside);
+  };
+  bool written_for_one_net = false, every_pair_stacks = true;
+  std::optional<Distances> every_pair;  // SPACING ... LAYER without SAMENET
+  for (const auto& rule : cut.qualified_spacing) {
+    if (rule.other_layer != below_name || rule.pg_only) {  // PGONLY relaxes supply nets: the stricter rules stay
+      continue;
+    }
+    const int64_t distance = exact_units(rule.distance, dbu);
+    const Distances d{distance, distance, 0, false, rule.center_to_center};
+    if (rule.same_net) {
+      merge(out.same_net, d);
+      written_for_one_net = true;
+      out.stack = out.stack && rule.stack;
+    } else {
+      merge(out.other_nets, d);
+      merge(every_pair, d);
+      every_pair_stacks = every_pair_stacks && rule.stack;
+    }
+  }
+  if (cut.properties.contains("LEF58_SPACINGTABLE")) {
+    const auto rules = compiled_cut_rules(cut, dbu);
+    if (!rules->table_error.empty()) {
+      throw std::invalid_argument(rules->table_error);
+    }
+    if (!rules->cross_tables.empty()) {
+      const auto lower = compiled_cut_rules(below, dbu);
+      const auto name_of = [](const Cut_rule_set& set, const std::optional<std::array<int64_t, 2>>& size) -> const std::string* {
+        const int cls = size ? set.class_of(*size) : Cut_rule_set::no_class;
+        return cls >= 0 ? &set.classes[cls].name : nullptr;  // no class: every label is taken
+      };
+      const std::string* mine = name_of(*rules, cut_size);
+      const std::string* theirs = name_of(*lower, below_size);
+      for (const auto& table : rules->cross_tables) {
+        if (table.layer != below_name) {
+          continue;
+        }
+        for (const auto& row : table.rows) {
+          if (row.name != "ALL" && std::ranges::none_of(lower->classes, [&](const auto& c) { return c.name == row.name; })) {
+            throw std::invalid_argument("LEF58_SPACINGTABLE names the cut class " + row.name + ", which " + below_name + " does not have: " + table.text);
+          }
+        }
+        const size_t per_column = table.centres ? 1 : 2;
+        std::optional<Distances> d;
+        for (size_t c = 0; c < table.columns.size(); ++c) {
+          if (mine && table.columns[c] != "ALL" && table.columns[c] != *mine) {
+            continue;
+          }
+          for (const auto& row : table.rows) {
+            if (theirs && row.name != "ALL" && row.name != *theirs) {
+              continue;
+            }
+            const int64_t apart = row.spacing[per_column * c].value_or(table.fallback);
+            const int64_t beside = table.centres ? apart : row.spacing[2 * c + 1].value_or(table.fallback);
+            d = Distances{std::max(d ? d->apart : 0, apart), std::max(d ? d->beside : 0, beside)};
+          }
+        }
+        if (!d) {
+          if (!table.has_default) {
+            continue;  // the table says nothing about this pair of classes
+          }
+          d = Distances{table.fallback, table.fallback};
+        }
+        if (table.flat) {
+          d->apart = d->beside = std::max(d->apart, d->beside);
+        }
+        d->apart = std::max(d->apart, table.floor) + table.extension;
+        d->beside = std::max(d->beside, table.floor) + table.extension;
+        d->prl = table.prl;
+        d->maxxy = table.maxxy;
+        d->centres = table.centres;
+        if (table.same_net) {
+          merge(out.same_net, *d);
+          written_for_one_net = true;
+          out.stack = out.stack && !table.no_stack;
+        } else {
+          merge(out.other_nets, *d);
+        }
+      }
+    }
+  }
+  if (every_pair && !written_for_one_net) {
+    out.same_net = every_pair;
+    out.stack = every_pair_stacks;
+  }
+  return out;
+}
+std::set<std::string> cut_cross_layers(const Cut_layer& cut, int64_t dbu) {
+  std::set<std::string> out;
+  for (const auto& rule : cut.qualified_spacing) {
+    if (!rule.other_layer.empty()) {
+      out.insert(rule.other_layer);
+    }
+  }
+  if (cut.properties.contains("LEF58_SPACINGTABLE")) {
+    const auto rules = compiled_cut_rules(cut, dbu);
+    if (!rules->table_error.empty()) {
+      throw std::invalid_argument(rules->table_error);
+    }
+    for (const auto& table : rules->cross_tables) {
+      out.insert(table.layer);
+    }
+  }
+  return out;
 }
 std::optional<Cut_parallel_window> cut_parallel_window(const Cut_layer& cut, int64_t dbu, const std::array<int64_t, 2>& cut_size, bool above) {
   const auto rules = compiled_cut_rules(cut, dbu);

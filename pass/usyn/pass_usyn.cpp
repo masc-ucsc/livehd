@@ -191,7 +191,7 @@ bool read_options(const Eprp_var& var, Options& options) {
       || !read("balance_dup_limit", "0", residual.balance_dup_limit) || !read("sweep_inputs", "16", residual.sweep_inputs)
       || !read("sweep_table_words", "1048576", residual.sweep_table_words) || !read("p1_sweep_inputs", "6", residual.p1_sweep_inputs)
       || !read("sat_sweep_conflicts", "100", residual.sat_sweep_conflicts) || !read("sat_sweep_calls", "2000", residual.sat_sweep_calls)
-      || !read("sat_sweep_work", "200000000", residual.sat_sweep_work) || !flag("sat_sweep", residual.sat_sweep, "false")
+      || !read("sat_sweep_work", "200000000", residual.sat_sweep_work) || !flag("sat_sweep", residual.sat_sweep, "true")
       || !read("mux_balance_min_arms", "3", residual.mux_balance_min_arms) || !read("mux_balance_area_pct", "25", residual.mux_balance_area_pct)
       || !read("tmap_sharing_fanout", "16", options.mapping.sharing_fanout) || !read("tmap_trials", "2", options.tmap_trials) || !options.tmap_trials
       || options.tmap_trials > 2 || (options.mapping.sharing_fanout && (options.mapping.sharing_fanout < 2 || options.mapping.sharing_fanout > 4096))
@@ -261,12 +261,10 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!read("boundary_rounds", "1", mapping.boundary_rounds) || mapping.boundary_rounds < 1 || mapping.boundary_rounds > 64) {
     return invalid_option("boundary_rounds", "an integer in [1, 64]");
   }
-  for (const auto& [label, field] : {std::pair{"tmap_fanout_cost", &mapping.fanout_cost}, std::pair{"tmap_peephole", &mapping.peephole}}) {
-    if (const auto v = var.get_stage(label, "false"); v == "true" || v == "false") {
-      *field = v == "true";
-    } else {
-      return invalid_option(label, "true|false");
-    }
+  if (const auto v = var.get_stage("tmap_peephole", "true"); v == "true" || v == "false") {
+    mapping.peephole = v == "true";
+  } else {
+    return invalid_option("tmap_peephole", "true|false");
   }
   if (!read("io_load", "-1", mapping.io_load) || !std::isfinite(mapping.io_load)) {
     return invalid_option("io_load", "a load in fF; negative = one typical input pin of the library");
@@ -753,8 +751,8 @@ void Pass_usyn::setup() {
   m.add_label_optional("sweep_table_words", "Exact-sweep truth-table budget in 64-bit words (>= 2); functions past it stay structural", "1048576");
   m.add_label_optional("sat_sweep",
                        "Simulation-guided SAT sweeping (fraiging) of the final CMOS cleanup network: merge proven-equivalent "
-                       "or complementary nodes, never into a deeper one",
-                       "false");
+                       "or complementary nodes, never into a deeper one (on by default since 2026-12-10)",
+                       "true");
   m.add_label_optional("sat_sweep_conflicts", "SAT sweep conflict cap per SAT call (>= 1)", "100");
   m.add_label_optional("sat_sweep_calls", "SAT sweep cap on SAT calls per region network (>= 1)", "2000");
   m.add_label_optional("sat_sweep_work", "SAT sweep counted work per region network (>= 1; simulation, encoding, conflicts)", "200000000");
@@ -848,8 +846,7 @@ void Pass_usyn::setup() {
                        "none: ideal driver)",
                        "");
   m.add_label_optional("boundary_rounds", "rounds of the exact tmap boundary re-size (1..64)", "1");
-  m.add_label_optional("tmap_fanout_cost", "tmap=native: price the buffers a cover choice forces past max_fanout in the area rounds", "false");
-  m.add_label_optional("tmap_peephole", "tmap=native: replace small mapped cones and absorb inverters after covering when area drops", "false");
+  m.add_label_optional("tmap_peephole", "tmap=native: replace small mapped cones and absorb inverters after covering when area drops (on by default since 2026-12-11)", "true");
   m.add_label_optional("io_load", "load in fF on a primary output for tmap sizing; negative = one typical input pin", "-1");
   m.add_label_optional("threads", "INTERNAL shared worker setting; USYN currently serializes synthesis", "1");
   m.add_label_optional("region_opts", "Per-color targeted synthesis options JSON", "");

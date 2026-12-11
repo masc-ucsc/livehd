@@ -237,7 +237,7 @@ struct Options {
   std::string macro_mode = "none";
   // macro.anchor: moving legalized-target soft anchors inside macro GP (macro_anchor.hpp); off by default.
   Macro_anchor_options macro_anchor;
-  // macro.affinity: multi-hop macro-to-macro dataflow pair anchors inside macro GP (macro_affinity.hpp); off by default.
+  // macro.affinity: multi-hop macro-to-macro dataflow pair anchors inside macro GP (macro_affinity.hpp); lhd synth turns it on by default (since 2026-12-10).
   Macro_affinity_options macro_affinity;
   DreamPlace::native::MagnetOptions macro_magnet;
   // Color-level floorplan. The centroid experiments use fp_place. lhd's placement_options() sets it for

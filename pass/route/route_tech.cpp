@@ -747,6 +747,38 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
     }
     throw std::runtime_error("via pads leave fewer than two routing layers above " + out.pin_layer + ": " + last_conflict);
   }
+  // Inter-layer cut spacing: the rule of a cut layer against the cut layer below it, for the two vias of the stack.
+  for (size_t k = 0; k < out.cuts.size(); ++k) {
+    auto& c = out.cuts[k];
+    const auto& rule = tech.cut_layers.at(c.name);
+    if (!ph::has_cut_cross_rules(rule)) {
+      continue;
+    }
+    try {
+      for (const auto& other : ph::cut_cross_layers(rule, dbu)) {
+        if (k > 0 && other == out.cuts[k - 1].name) {
+          const auto& lower = out.cuts[k - 1];
+          c.below = ph::cut_cross_spacing(rule, other, tech.cut_layers.at(other), dbu, std::array<int64_t, 2>{2 * int64_t(c.hx), 2 * int64_t(c.hy)},
+                                          std::array<int64_t, 2>{2 * int64_t(lower.hx), 2 * int64_t(lower.hy)});
+          continue;
+        }
+        const bool is_cut = tech.cut_layers.contains(other);
+        // Left: the cut layer under the pin metal, whose cuts are inside the cells.
+        if (is_cut && k == 0 && std::ranges::none_of(out.cuts, [&](const Tech_cut& o) { return o.name == other; })) {
+          continue;
+        }
+        const auto why = is_cut ? ", which is not the cut layer below it" : ", which is not a cut layer";
+        if (std::ranges::any_of(ph::compiled_cut_rules(rule, dbu)->cross_tables, [&](const auto& table) { return table.layer == other; })) {
+          throw std::runtime_error("cut layer " + c.name + " has a spacing table against " + other + why);
+        }
+        // WARNING: SPACING ... LAYER against a metal, or a cut layer further down, is not enforced: the router
+        // compares the cuts of neighbouring cut layers only. Reported with the rules the vias do not meet.
+        out.notes.push_back(c.name + ": SPACING against " + other + why + ", is not enforced");
+      }
+    } catch (const std::invalid_argument& e) {
+      throw std::runtime_error("cut layer " + c.name + " has an unsupported spacing rule: " + e.what());
+    }
+  }
   // Keep the full geometry for existing pins, obstructions, and verification even when search is restricted.
   out.signal_end = std::min(out.signal_end, int(out.layers.size()));
   if (out.signal_end - out.first_signal < 2) {

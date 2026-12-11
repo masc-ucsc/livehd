@@ -45,10 +45,8 @@ struct Tmap_options {
   std::string boundary_drive;       // empty: smallest buffer; `none`: ideal driver
   float io_load = -1.0f;            // fF on primary outputs; <0: typical input pin
   int boundary_rounds = 1;          // exact re-size rounds, 1..64
-  // Opt-in techniques of the native mapper (pass/tmap; the ABC provider ignores them): the buffers a cover choice
-  // forces past max_fanout priced in its area rounds (synth.tmap_fanout_cost), and the post-cover peephole that
-  // replaces small mapped cones and absorbs inverters when area drops (synth.tmap_peephole).
-  bool fanout_cost = false;
+  // The post-cover peephole of the native mapper (pass/tmap; the ABC provider ignores it) that replaces small mapped
+  // cones and absorbs inverters when area drops (synth.tmap_peephole; pass.usyn and lhd synth turn it on by default).
   bool peephole = false;
   std::string reg_margin = "auto";  // `auto` or non-negative ps
   uint32_t area_relax_pct = 200;    // slack-to-area `&nf -R` remap cap; 0 disables

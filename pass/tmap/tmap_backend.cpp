@@ -19,9 +19,6 @@ std::string Tmap_backend::recipe(const Backend_options& options) {
   if (options.timing_window_percent) {
     recipe += std::format("|cover_window={}", *options.timing_window_percent);
   }
-  if (options.fanout_cost) {
-    recipe += "|fanout_cost=1";
-  }
   if (options.peephole) {
     recipe += "|peephole=1";
   }
@@ -138,7 +135,6 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   options.exact_rounds = base_.exact_rounds;
   options.max_fanout = base_.post_fanout != 0 ? 0 : base_.max_fanout;  // synthesis builds the trees after mapping
   options.size = base_.sizing;
-  options.fanout_cost = base_.fanout_cost ? base_.max_fanout : 0;
   options.peephole = base_.peephole;
   options.admit = [&] { return admitted("native-map"); };
   // A delay target means picoseconds: an untimed library maps for depth and then for area.

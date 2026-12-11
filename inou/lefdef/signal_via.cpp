@@ -141,6 +141,29 @@ Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu,
 }
 }  // namespace
 
+std::vector<Cut_layer_pair> cut_layer_pairs(const Technology& tech, const std::string& layer, int64_t dbu) {
+  std::vector<Cut_layer_pair> out;
+  for (const auto& [name, rule] : tech.cut_layers) {
+    if (!has_cut_cross_rules(rule)) {
+      continue;
+    }
+    for (const auto& other : cut_cross_layers(rule, dbu)) {
+      const auto below = tech.cut_layers.find(other);
+      if (below == tech.cut_layers.end() || (name != layer && other != layer)) {
+        continue;
+      }
+      auto spacing = cut_cross_spacing(rule, other, below->second, dbu);
+      if (!spacing.empty()) {
+        out.push_back({name, other, std::move(spacing)});
+      }
+    }
+  }
+  return out;
+}
+namespace {
+Cut_cross_spacing::Box box_of(const Rect& r) { return {std::llround(r.xl), std::llround(r.yl), std::llround(r.xh), std::llround(r.yh)}; }
+}  // namespace
+
 Signal_via_intrinsic_check check_signal_via_intrinsics(const Technology& tech, int64_t dbu, std::span<const Shape> via_shapes,
                                                        const std::array<Shape, 2>& landings) {
   return check_intrinsics(tech, dbu, via_shapes, landings, [](const Shape&) { return Rule_check{true, {}}; });
@@ -208,6 +231,16 @@ Rule_check check_signal_via(const Technology& tech, const Floorplan& fp, const S
         return fail("signal cut spacing");
       }
     }
+    // Inter-layer cut spacing: the cuts of the cut layer below, and of the one above when its rules name this one.
+    for (const auto& pair : cut_layer_pairs(tech, cut.layer, fp.dbu)) {
+      const auto& other_layer = pair.upper == cut.layer ? pair.lower : pair.upper;
+      for (auto id : occupancy.query(other_layer, cut.rect, pair.spacing.reach())) {
+        const auto other = occupancy.at(id);
+        if (pair.spacing.violated(box_of(cut.rect), box_of(other.shape.rect), !own_net.empty() && other.net == own_net)) {
+          return fail("signal cut spacing to " + other_layer);
+        }
+      }
+    }
     for (const auto& landing : landings) {
       const auto valid = rules.rectangle(landing);
       if (!valid.legal) {
@@ -243,9 +276,18 @@ bool Signal_cut_set::add(const Route_via& via, int64_t x, int64_t y) {
       spacing = spacing_.emplace(shape.layer, signal_cut_spacing(rule->second, frame_.dbu)).first;
     }
     const Shape cut{shape.layer, shape.rect.translated(x, y)};
+    auto pairs = pairs_.find(shape.layer);
+    if (pairs == pairs_.end()) {
+      pairs = pairs_.emplace(shape.layer, cut_layer_pairs(tech_, shape.layer, frame_.dbu)).first;
+    }
     for (const auto& old : cuts_) {
       if (old.layer == cut.layer && violates_cut_spacing(old.rect, cut.rect, spacing->second, tech_.clearance_measure)) {
         return false;
+      }
+      for (const auto& pair : pairs->second) {
+        if (old.layer == (pair.upper == cut.layer ? pair.lower : pair.upper) && pair.spacing.violated(box_of(cut.rect), box_of(old.rect), true)) {
+          return false;
+        }
       }
     }
     cuts_.push_back(cut);

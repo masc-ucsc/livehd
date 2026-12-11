@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/routing_rules.hpp"
 
 namespace livehd::routing {
@@ -66,6 +67,9 @@ struct Tech_cut {
   // the tracks, and that reaches into [-keep_along, +keep_along] of it along them. 0 across: no condition.
   int lower_keep_across = 0, lower_keep_along = 0, upper_keep_across = 0, upper_keep_along = 0;
   bool keeps_neighbours_away() const { return lower_keep_across > 0 || upper_keep_across > 0; }
+  // Inter-layer cut spacing: what the cut of this via keeps from the cut of the via of the cut layer below it in the
+  // stack (LEF58_SPACINGTABLE with LAYER, SPACING ... LAYER). Empty without such a rule, and on the pin via.
+  physical::Cut_cross_spacing below;
 };
 struct Tech_stack {
   std::string pin_layer;                 // the layer standard-cell pins are on; not routed

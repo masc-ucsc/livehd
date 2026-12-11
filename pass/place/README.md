@@ -1863,9 +1863,9 @@ macro centers entering the final legalization versus the legal result
 `weight=0` runs the targets and this report without changing GP (a baseline
 for the final-snap displacement). The final-cell stage never carries anchors.
 
-### Macro dataflow affinity during macro GP (`synth.place.macro.affinity`, opt-in)
+### Macro dataflow affinity during macro GP (`synth.place.macro.affinity`)
 
-`synth.place.macro.affinity=true` (default `false`; byte-identical when off) adds direct pulls between
+`synth.place.macro.affinity` (on by default since 2026-12-10; `false` is byte-identical to the flow before it) adds direct pulls between
 movable macros that exchange data through short logic paths (`macro_affinity.hpp`). Before the macro-stage GP,
 the netlist is traced forward from each movable macro's output nets, from driver to sinks, through movable
 standard cells. The trace never passes through another macro, a fixed node or an IO, and follows only nets with
@@ -1882,7 +1882,7 @@ as Hier-RTLMP does.
 
 | `synth.place.macro.affinity.*` | Default | Meaning |
 | --- | --- | --- |
-| (enable) `macro.affinity` | false | trace and install the pulls |
+| (enable) `macro.affinity` | true | trace and install the pulls |
 | `weight` (0..1000) | 1 | pull per bit-equivalent (1 = one direct net) |
 | `max_share` (0 = no cap) | 1 | total pull cap, times the real nets on movable macros |
 | `max_stages` (0..8) | 2 | register stages a path may cross |
@@ -1912,7 +1912,14 @@ The per-seed swings (about +-100 ps) are as large as the differences between arm
 weight 16 on liteeth the HPWL and TNS improved on 4 of 4 and 3 of 4 seeds, but the macro poses at the handoff
 barely moved. At weight 1000 (uncapped) the liteeth macro plan changed a lot: two pairs ended 40-60% closer and the
 other two moved apart, with the bits-weighted pair distance unchanged. The pulls act, but the legalized plan does not
-follow them, and they compete with the density force, which grows with macro area. The option stays off.
+follow them, and they compete with the density force, which grows with macro area.
+
+More seeds turned it on (2026-12-10, default weight 1, same binary off/on, final placement WNS/TNS, no routing):
+rocket RocketTile sky130hd 10 ns (`synth.memory=sram`, 4 SRAM macros) gp_seed 0, 2, 3, 4: WNS +67/-27, -1560/-831,
+-1701/-690, -1091/-940 ps off/on (3 of 4 better, mean +449 ps), TNS 0/-0.03, -40.6/-4.8, -15.7/-3.5, -7.8/-10.0 ns,
+HPWL -1% on average; liteeth gp_seed 1004 and 1005: WNS -705/-419 and -1384/-199 ps, TNS -2.8/-1.2 and -9.2/-0.3 ns.
+Over the three designs WNS is better on 9 of 13 seeds and the mean is better on each design; the trace costs
+milliseconds.
 
 ### Soft blocks (LEF `CLASS BLOCK SOFT`)
 

@@ -134,8 +134,9 @@ struct Settings {
   // at a time against every other net, with vias priced via_reduce_cost times higher. A new route stays only with fewer
   // vias and at most via_reduce_wire (plain) via costs of added wire per removed via (none on a net whose pin slack is
   // below via_reduce_slack_ps); else the old route goes back exactly. Clock, fixed (PCRS) and adopted nets are never
-  // touched. With the verify, the pass is undone when the verify's geometry findings grow. via_reduce: passes, 0 off.
-  int via_reduce = 0;
+  // touched. With the verify, the pass is undone when the verify's geometry findings grow. via_reduce: passes, 0 off
+  // (2 by default since 2026-12-10, owner: about 2% fewer vias on rocket, wire and findings level or lower).
+  int via_reduce = 2;
   double via_reduce_cost = 2;
   double via_reduce_wire = 1;
   double via_reduce_min_vias = 2;  // candidates have at least this many vias per pin

@@ -33,4 +33,6 @@ an inverter and a two-input cell with M1 pins) whose cut layers state LEF58 cut-
 with a parallel-run-length header, V2 a PARALLEL enclosure and two default vias, V3 a two-cut bar class with ORIENT,
 END/SIDE enclosures and a WIDTH group under a MINIMUMCUT metal. `pass/route/cut_rules_route_test.cpp` routes a
 five-net design on it and on copies with one rule changed, among them one without the wider V2 via, where the router
-has to keep the M3 tracks beside every V2 cut empty.
+has to keep the M3 tracks beside every V2 cut empty. Copies with an inter-layer cut spacing rule of V2 against the V1
+cuts (a table with LAYER, its CENTERSPACING and SAMENET forms, classic `SPACING ... LAYER`) route a denser
+twenty-four-net design, and the test counts on the routed DEF the pairs of vias each rule forbids.

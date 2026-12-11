@@ -81,9 +81,6 @@ struct Map_options {
   std::vector<uint32_t> critical_roots;
   std::vector<float> wire_delay_ps;  // worst measured sink delay of a literal with the same structural identity
   bool cover_wires = false;
-  // Fanout-aware area recovery: past this many readers a literal needs a buffer per (cap - 1) more readers, and the
-  // exact-area rounds charge the area of those buffers to the cover choice that adds the readers. 0: no charge.
-  uint32_t fanout_cost = 0;
   // After the cover, rewrite small cones of mapped cells across cover boundaries with one or two cells, and absorb
   // inverters into their readers or drivers, when area drops and timing allows (peephole.hpp).
   bool peephole = false;

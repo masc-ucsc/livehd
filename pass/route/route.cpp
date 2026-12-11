@@ -181,6 +181,7 @@ struct Layer {
 };
 struct Cut_layer : livehd::routing::Tech_cut {
   double resistance = -1;
+  int cross_reach = 0;  // how far a cut of the layer below can be and still be bound by `below`
   std::unordered_map<uint64_t, std::vector<Cut>> buckets{};
 };
 uint64_t bkey(int bx, int by) { return (uint64_t(uint32_t(bx)) << 32) | uint32_t(by); }
@@ -557,7 +558,53 @@ struct Router {
         }
       }
     }
-    return pads_clear(k, x, y, net) && (!c.keeps_neighbours_away() || via_keep_clear(k, x, y));
+    return pads_clear(k, x, y, net) && (!c.keeps_neighbours_away() || via_keep_clear(k, x, y)) && (!cross_cuts || cross_cuts_clear(k, x, y, net));
+  }
+  // Inter-layer cut spacing (Tech_cut::below): the cut of a via of cut layer k at (x, y) against the cuts of the cut
+  // layer under it, and of the one over it when that layer has the rule. A cut of the same net is one the net owns,
+  // holds for a pin, or is placing right now. `lower_only` looks down only, so a pair is seen once.
+  bool cross_cuts = false;  // some cut layer has such a rule
+  // The same rule between two vias of one net that are not placed yet: two vias of a path, or a via and a pin's.
+  bool own_cross_clash(int k1, int x1, int y1, int k2, int x2, int y2) const {
+    if (std::abs(k1 - k2) != 1) {
+      return false;
+    }
+    const auto& rule = CL[std::max(k1, k2)].below;
+    const auto &a = CL[k1], &b = CL[k2];
+    return !rule.empty() && rule.violated({x1 - a.hx, y1 - a.hy, x1 + a.hx, y1 + a.hy}, {x2 - b.hx, y2 - b.hy, x2 + b.hx, y2 + b.hy}, true);
+  }
+  bool cross_cuts_clear(int k, int x, int y, int net, bool lower_only = false) const {
+    const auto& c = CL[k];
+    const ph::Cut_cross_spacing::Box mine{x - c.hx, y - c.hy, x + c.hx, y + c.hy};
+    for (const int other : {k - 1, k + 1}) {
+      if (other < 0 || other >= int(CL.size()) || (lower_only && other > k)) {
+        continue;
+      }
+      const auto& ruled = CL[std::max(k, other)];
+      if (ruled.below.empty()) {
+        continue;
+      }
+      const int r = ruled.cross_reach;
+      const auto& theirs = CL[other].buckets;
+      for (int bx = (x - c.hx - r) / bucket - 1; bx <= (x + c.hx + r) / bucket + 1; ++bx) {
+        for (int by = (y - c.hy - r) / bucket - 1; by <= (y + c.hy + r) / bucket + 1; ++by) {
+          const auto it = theirs.find(bkey(bx, by));
+          if (it == theirs.end()) {
+            continue;
+          }
+          for (const auto& o : it->second) {
+            if (skipped(o.net)) {
+              continue;
+            }
+            const bool one_net = o.net == provisional || owner_net(o.net) == net;
+            if (ruled.below.violated(mine, {o.xl, o.yl, o.xh, o.yh}, one_net)) {
+              return false;
+            }
+          }
+        }
+      }
+    }
+    return true;
   }
   // LEF58_ENCLOSURE PARALLEL. A via whose metal is short of a PARALLEL enclosure is legal while no other wire of that
   // metal is in the window the rule watches (Tech_cut::*_keep_*): on another track, with an edge nearer than
@@ -1579,7 +1626,13 @@ struct Router {
     }
     for (const auto& c : stack.cuts) {
       Cut_layer cl{c};
-      far_run = std::max(far_run, cl.space + 2 * std::max(cl.hx, cl.hy));
+      if (!cl.below.empty()) {
+        cl.cross_reach = int(std::min<int64_t>(cl.below.reach(), 1 << 24));
+        cross_cuts = true;
+        stat["cut_layer_spacing_rules"] += 1;
+      }
+      // The search looks this far back along a path for the path's own cuts.
+      far_run = std::max(far_run, std::max(cl.space, cl.cross_reach) + 2 * std::max(cl.hx, cl.hy));
       if (far_run > 4095) {
         throw std::runtime_error("cut spacing too wide for the search key");
       }
@@ -5922,6 +5975,9 @@ struct Router {
       if (la != lb && pads_notch(c->cut, c->x, c->y, std::max(la, lb), xa, ya)) {
         return true;
       }
+      if (la != lb && cross_cuts && own_cross_clash(c->cut, c->x, c->y, std::max(la, lb), xa, ya)) {
+        return true;
+      }
       at = pa;
     }
     return false;
@@ -6257,6 +6313,7 @@ struct Router {
                     clash = dx * dx + dy * dy < int64_t(cl.space) * cl.space;
                   }
                   clash = clash || (c.cut >= 0 && pads_notch(c.cut, c.x, c.y, k, x, y));
+                  clash = clash || (c.cut >= 0 && cross_cuts && own_cross_clash(c.cut, c.x, c.y, k, x, y));
                   break;
                 }
               }
@@ -6273,6 +6330,7 @@ struct Router {
               clash = dx * dx + dy * dy < int64_t(c.space) * c.space;
             }
             clash = clash || (la != lb && pads_notch(std::max(la, lb), xa, ya, k, x, y));
+            clash = clash || (la != lb && cross_cuts && own_cross_clash(std::max(la, lb), xa, ya, k, x, y));
             at = pa;
             pa = node.find(at)->parent;
             la = lb;
@@ -11382,6 +11440,45 @@ struct Router {
         }
       }
     }
+    // Inter-layer cut spacing, on the cuts as written: each cut of a layer with the rule against the cuts of the
+    // cut layer below.
+    int64_t cut_layer_space = 0;
+    for (size_t k = 1; k < CL.size(); ++k) {
+      const auto& rule = CL[k].below;
+      if (rule.empty()) {
+        continue;
+      }
+      const auto& lower = cuts[k - 1];
+      const int cell = 2 * bucket, reach = CL[k].cross_reach;
+      int maxw = 0, maxh = 0;
+      std::unordered_map<uint64_t, std::vector<uint32_t>> grid;
+      for (size_t j = 0; j < lower.size(); ++j) {
+        maxw = std::max(maxw, lower[j].xh - lower[j].xl);
+        maxh = std::max(maxh, lower[j].yh - lower[j].yl);
+        grid[bkey((lower[j].xl + (1 << 24)) / cell, (lower[j].yl + (1 << 24)) / cell)].push_back(uint32_t(j));
+      }
+      for (const auto& a : cuts[k]) {
+        for (int bx = (a.xl - reach - maxw + (1 << 24)) / cell; bx <= (a.xh + reach + (1 << 24)) / cell; ++bx) {
+          for (int by = (a.yl - reach - maxh + (1 << 24)) / cell; by <= (a.yh + reach + (1 << 24)) / cell; ++by) {
+            const auto bucket_it = grid.find(bkey(bx, by));
+            if (bucket_it == grid.end()) {
+              continue;
+            }
+            for (const uint32_t j : bucket_it->second) {
+              const auto& b = lower[j];
+              if (a.net < 0 && b.net < 0) {  // two fixed cuts are never compared
+                continue;
+              }
+              if (rule.violated({a.xl, a.yl, a.xh, a.yh}, {b.xl, b.yl, b.xh, b.yh}, a.net >= 0 && a.net == b.net)) {
+                ++cut_layer_space;
+                note("cut-layer-spacing", CL[k].name, net_name(a.net) + " " + net_name(b.net), std::min(a.xl, b.xl), std::min(a.yl, b.yl), std::max(a.xh, b.xh),
+                     std::max(a.yh, b.yh));
+              }
+            }
+          }
+        }
+      }
+    }
     // placement: a cell sits on the site grid inside one ROW statement and overlaps no other cell, no hard placement
     // blockage and no taller cell that reaches into its row
     int64_t overlaps = 0, off_site = 0;
@@ -11457,6 +11554,7 @@ struct Router {
     stat["verify_facing_ends"] = facing;
     stat["verify_min_length"] = min_len;
     stat["verify_cut_spacing"] = cut_space;
+    stat["verify_cut_layer_spacing"] = cut_layer_space;
     stat["verify_cut_duplicate"] = cut_dup;
     stat["verify_wide_spacing"] = wide;
     stat["verify_cell_overlap"] = overlaps;
@@ -11682,6 +11780,12 @@ struct Router {
         // tracks another way (adopted or fixed wires) is not held back, and this count is what tells.
         if (CL[v.cl].keeps_neighbours_away()) {
           stat["vias_beside_wire_" + CL[v.cl].name] += !via_keep_clear(v.cl, v.x, v.y);
+        }
+        // WARNING: a non-zero count is a violation of the inter-layer cut spacing of this cut layer in the written
+        // layout: a via too near a via of the cut layer below. cut_ok() refuses such a via against the cuts that
+        // are placed; two vias a pin escape places together are not checked against each other there.
+        if (!CL[v.cl].below.empty()) {
+          stat["vias_near_lower_cut_" + CL[v.cl].name] += !cross_cuts_clear(v.cl, v.x, v.y, int(i), true);
         }
       }
     }

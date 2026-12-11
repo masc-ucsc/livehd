@@ -297,6 +297,29 @@ TEST(PowerGridVias, FixedMacroContactKeepsMinimumEnclosureAndFitsCrossing) {
   }),
                std::invalid_argument);
 }
+TEST(PowerGridVias, InterLayerCutSpacingForTheCutsOfOneNetIsRefused) {
+  auto t = technology();
+  const auto via = [&] {
+    return make_pg_via(t, 1000,
+                       {
+                           "M4", "M5", {120,    24},
+                             {120, 12960},
+                             true, false
+    });
+  };
+  EXPECT_NO_THROW(via());
+  // Against the cuts of other nets on the layer below: nothing the array of one supply has to keep.
+  auto& tables = t.cut_layers["V4"].properties["LEF58_SPACINGTABLE"];
+  tables.push_back("SPACINGTABLE LAYER V3 CUTCLASS cut cut 0.04 0.05 ;");
+  EXPECT_NO_THROW(via());
+  // The arrays of a supply are not placed by the cuts under them: a rule for the cuts of one net has no model.
+  tables.back() = "SPACINGTABLE SAMENET LAYER V3 NOSTACK CUTCLASS cut cut 0.04 0.05 ;";
+  EXPECT_THROW(via(), std::invalid_argument);
+  tables.pop_back();
+  EXPECT_NO_THROW(via());
+  t.cut_layers["V4"].qualified_spacing.push_back(ph::Cut_spacing{.distance = .04, .other_layer = "V3"});
+  EXPECT_THROW(via(), std::invalid_argument);
+}
 TEST(PowerGridVias, RejectsUnsupportedTableAndUnbuildableRequests) {
   auto t = technology();
   EXPECT_THROW(make_pg_via(t, 1000,

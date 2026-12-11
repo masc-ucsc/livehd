@@ -296,13 +296,98 @@ TEST(RouteTech, CutSpacingTableWithAParallelRunHeaderSetsTheCutSpacing) {
   auto cut = stack();
   ASSERT_EQ(cut.layers.size(), 7u) << cut.blocked;
   EXPECT_EQ(cut.cuts.at(4).space, 40);
-  // A table against the cut layer below has no model in the router: the technology is refused, not half read.
-  v5["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 LAYER V4 CUTCLASS Vx Vx - - ;"};
-  try {
-    stack();
-    ADD_FAILURE();
-  } catch (const std::runtime_error& e) {
-    EXPECT_NE(std::string(e.what()).find("between two cut layers"), std::string::npos) << e.what();
+  // A table against the cut layer below is no spacing between the cuts of the layer: it is kept for the two vias.
+  v5["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 CUTCLASS Vx Vx - - ;", "SPACINGTABLE LAYER V4 CUTCLASS Vx Vx 0.040 0.050 ;"};
+  cut = stack();
+  EXPECT_EQ(cut.cuts.at(4).space, 34);
+  ASSERT_TRUE(cut.cuts.at(4).below.other_nets);
+  EXPECT_EQ(cut.cuts.at(4).below.other_nets->apart, 40);
+  EXPECT_EQ(cut.cuts.at(4).below.other_nets->beside, 50);
+  EXPECT_FALSE(cut.cuts.at(4).below.same_net);
+}
+
+TEST(RouteTech, InterLayerCutSpacingIsBetweenNeighbouringCutLayersOfTheStack) {
+  using livehd::physical::Cut_spacing;
+  const auto stack_of = [](const Technology& tech) { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };
+  const auto refused = [&](const Technology& tech, const char* why) {
+    try {
+      stack_of(tech);
+      ADD_FAILURE() << why;
+    } catch (const std::runtime_error& e) {
+      EXPECT_NE(std::string(e.what()).find(why), std::string::npos) << e.what();
+    }
+  };
+  const char* const own = "SPACINGTABLE DEFAULT 0.034 CUTCLASS Vx Vx - - ;";
+  {
+    // No rule: no cut layer looks at the one below.
+    const auto stack = stack_of(asap7_like());
+    for (const auto& cut : stack.cuts) {
+      EXPECT_TRUE(cut.below.empty()) << cut.name;
+    }
+  }
+  {
+    // The classic rule, on a layer without classes against one without: every pair, and no stacking without STACK.
+    auto tech = asap7_like();
+    tech.cut_layers.at("V2").qualified_spacing.push_back(Cut_spacing{.distance = .021, .other_layer = "V1"});
+    auto stack = stack_of(tech);
+    ASSERT_EQ(stack.cuts.at(1).name, "V2");
+    EXPECT_EQ(stack.cuts.at(1).below.other_nets->apart, 21);
+    EXPECT_EQ(stack.cuts.at(1).below.same_net->apart, 21);
+    EXPECT_FALSE(stack.cuts.at(1).below.stack);
+    EXPECT_TRUE(stack.cuts.at(0).below.empty());
+    EXPECT_TRUE(stack.cuts.at(2).below.empty());
+    EXPECT_TRUE(stack.notes.empty());
+    tech.cut_layers.at("V2").qualified_spacing = {
+        Cut_spacing{.distance = .021, .other_layer = "V1", .stack = true, .same_net = true}
+    };
+    stack = stack_of(tech);
+    EXPECT_FALSE(stack.cuts.at(1).below.other_nets);
+    EXPECT_EQ(stack.cuts.at(1).below.same_net->apart, 21);
+    EXPECT_TRUE(stack.cuts.at(1).below.stack);
+  }
+  {
+    // The spacing is that of the classes of the two default vias.
+    auto tech = asap7_like();
+    tech.cut_layers.at("V4").properties["LEF58_CUTCLASS"].push_back("CUTCLASS Wide WIDTH 0.048 ;");
+    tech.cut_layers.at("V5").properties["LEF58_SPACINGTABLE"] = {own, "SPACINGTABLE SAMENET LAYER V4 NOSTACK CUTCLASS Vx Vx 0.036 0.044 Wide 0.060 0.080 ;"};
+    const auto stack = stack_of(tech);
+    EXPECT_FALSE(stack.cuts.at(4).below.other_nets);
+    EXPECT_EQ(stack.cuts.at(4).below.same_net->apart, 36);
+    EXPECT_EQ(stack.cuts.at(4).below.same_net->beside, 44);
+    EXPECT_FALSE(stack.cuts.at(4).below.stack);
+  }
+  {
+    // A table names the cut layer right below, nothing else; a class of its rows is one of that layer.
+    auto tech = asap7_like();
+    auto& v5 = tech.cut_layers.at("V5").properties["LEF58_SPACINGTABLE"];
+    v5 = {own, "SPACINGTABLE LAYER V3 CUTCLASS Vx Vx 0.040 0.050 ;"};
+    refused(tech, "V5 has a spacing table against V3, which is not the cut layer below it");
+    v5 = {own, "SPACINGTABLE LAYER M5 CUTCLASS Vx Vx 0.040 0.050 ;"};
+    refused(tech, "V5 has a spacing table against M5, which is not a cut layer");
+    v5 = {own, "SPACINGTABLE LAYER V4 CUTCLASS Vx Vy 0.040 0.050 ;"};
+    refused(tech, "names the cut class Vy, which V4 does not have");
+    v5 = {own, "SPACINGTABLE LAYER V4 NOSTACK CUTCLASS Vx Vx 0.040 0.050 ;"};
+    refused(tech, "NOSTACK needs SAMENET or SAMEMETAL");
+  }
+  {
+    // WARNING: a classic rule against a metal, or a cut layer further down, is not enforced. It is reported.
+    auto tech = asap7_like();
+    tech.cut_layers.at("V2").qualified_spacing.push_back(Cut_spacing{.distance = .021, .other_layer = "M2"});
+    auto stack = stack_of(tech);
+    EXPECT_TRUE(stack.cuts.at(1).below.empty());
+    ASSERT_EQ(stack.notes.size(), 1u);
+    EXPECT_NE(stack.notes[0].find("V2: SPACING against M2"), std::string::npos) << stack.notes[0];
+    tech.cut_layers.at("V2").qualified_spacing[0].other_layer = "V0";
+    tech.cut_layers["V0"].spacing = {.018};
+    stack = stack_of(tech);
+    ASSERT_EQ(stack.notes.size(), 1u);
+    EXPECT_NE(stack.notes[0].find("V2: SPACING against V0, which is not the cut layer below it"), std::string::npos) << stack.notes[0];
+    // The cut layer under the pin metal has its cuts inside the cells: a rule of the pin via against it is left.
+    tech.cut_layers.at("V2").qualified_spacing.clear();
+    tech.cut_layers.at("V1").qualified_spacing.push_back(Cut_spacing{.distance = .021, .other_layer = "V0"});
+    stack = stack_of(tech);
+    EXPECT_TRUE(stack.cuts.at(0).below.empty());
+    EXPECT_TRUE(stack.notes.empty());
   }
 }
 

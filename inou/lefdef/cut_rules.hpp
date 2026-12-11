@@ -1,6 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <algorithm>
+#include <array>
 #include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
 
 #include "physical.hpp"
 namespace livehd::physical {
@@ -115,6 +121,31 @@ struct Cut_rule_set {
   // empty without the property. Unsupported table text goes to table_error, which cut_table_spacing() throws.
   std::optional<int64_t> table_spacing;
   std::string table_error;
+  // A LEF58_SPACINGTABLE statement against the cut layer below (LAYER, or the CENTERSPACING form). The rows name
+  // classes of that layer, which cut_cross_spacing() resolves.
+  struct Cross_table {
+    std::string layer;
+    bool same_net = false;     // SAMENET, SAMEMETAL or SAMEVIA: binds cuts of one net (the plain table: of two nets)
+    bool no_stack = false;     // NOSTACK
+    bool centres = false;      // CENTERSPACING: one spacing per pair, between the cut centres
+    bool maxxy = false;        // PRL ... MAXXY
+    bool has_default = false;  // DEFAULT
+    // A condition this model does not follow (a PRL per class pair or per direction): the larger spacing of a pair
+    // stands for both.
+    bool flat = false;
+    int64_t fallback = 0;              // DEFAULT: the entries written '-' and the pairs the table leaves out
+    int64_t floor = 0;                 // the largest spacing a header condition of its own asks (PRLSPACING, PRLTWOSIDES, ...)
+    int64_t extension = 0;             // ENDEXTENSION and SIDEEXTENSION, for the two cuts together
+    double prl = 0;                    // DBU: the second spacing of a pair binds cuts with a longer parallel run
+    std::vector<std::string> columns;  // classes of this layer, or ALL
+    struct Row {
+      std::string name;                             // class of the other layer, or ALL
+      std::vector<std::optional<int64_t>> spacing;  // per column: without and with the parallel run; empty: '-'
+    };
+    std::vector<Row> rows;
+    std::string text;
+  };
+  std::vector<Cross_table> cross_tables;
   // The class of a cut of this size (x, y): its index, no_class, or illegal_orientation when the size is that of a
   // class whose ORIENT forbids this direction.
   int class_of(const std::array<int64_t, 2>& size) const;
@@ -127,9 +158,50 @@ std::shared_ptr<const Cut_rule_set> compiled_cut_rules(const Cut_layer&, int64_t
 // Class name to {width, length} in DBU. single_cut receives the classes with CUTS 1.
 std::map<std::string, std::array<int64_t, 2>> cut_classes(const Cut_layer&, int64_t dbu,
                                                           std::set<std::string>* single_cut = nullptr);
-// The keepout of the LEF58_SPACINGTABLE statements of the layer (Cut_rule_set::table_spacing); empty without the
-// property. Throws std::invalid_argument for a table it cannot bound, such as one against another cut layer.
+// The keepout of the LEF58_SPACINGTABLE statements of the layer between its own cuts (Cut_rule_set::table_spacing);
+// empty without such a statement. Throws std::invalid_argument for a table it cannot bound.
 std::optional<int64_t> cut_table_spacing(const Cut_layer&, int64_t dbu);
+// Inter-layer cut spacing: what a cut keeps from a cut of the cut layer below it. From LEF58_SPACINGTABLE with LAYER
+// (two spacings per class pair: without and with a parallel run of the two cuts), its CENTERSPACING form (one
+// spacing, between the centres, read as a plain table: cuts of different nets) and SPACING ... LAYER ... [STACK].
+// Lengths are DBU. The side and the end of a rectangular class share the larger of their spacings.
+//   - The plain table binds cuts of different nets only. With SAMENET (also SAMEMETAL and SAMEVIA, read as SAMENET)
+//     it binds cuts of one net, which may still sit on each other unless NOSTACK says otherwise.
+//   - A plain SPACING ... LAYER binds every pair, cuts of one net included, unless a SAMENET rule for the same layer
+//     replaces it for them; cuts of one net may sit on each other only under STACK.
+//   - "Sit on each other": equal cuts on one centre, or the smaller one inside the larger.
+// Conditions that only narrow where a table spacing applies (same mask, NONZEROENCLOSURE, EXCEPTENCLOSURE,
+// PRLFORALIGNEDCUT, centre measures of single pairs) are met by keeping the spacing for every cut.
+struct Cut_cross_spacing {
+  struct Distances {
+    int64_t apart = 0;     // the cuts have no parallel run longer than prl
+    int64_t beside = 0;    // they have one
+    double prl = 0;        // negative: cuts that pass within that distance of each other count as beside
+    bool maxxy = false;    // beside is measured along x or along y (the larger gap), not corner to corner
+    bool centres = false;  // between the cut centres instead of the nearest edges
+    friend bool operator==(const Distances&, const Distances&) = default;
+  };
+  std::optional<Distances> other_nets, same_net;
+  bool stack = true;                   // cuts of one net may sit on each other
+  using Box = std::array<int64_t, 4>;  // xl, yl, xh, yh
+  bool empty() const { return !other_nets && !same_net; }
+  // No cut farther than this from another, edge to edge, is bound.
+  int64_t reach() const;
+  // Whether a cut of the layer and a cut of the layer below break the rule.
+  bool violated(const Box& a, const Box& b, bool one_net) const;
+};
+// For a cut of this size on `cut` against a cut of that size on `below`; without a size, the largest spacings over
+// the classes of that layer. Empty result: no rule between the two layers. Throws std::invalid_argument for table
+// text it cannot bound and for a row that names a class `below` does not have.
+Cut_cross_spacing cut_cross_spacing(const Cut_layer& cut, const std::string& below_name, const Cut_layer& below, int64_t dbu,
+                                    const std::optional<std::array<int64_t, 2>>& cut_size = {}, const std::optional<std::array<int64_t, 2>>& below_size = {});
+// The layers the inter-layer cut spacing rules of a cut layer name. Throws like cut_cross_spacing().
+std::set<std::string> cut_cross_layers(const Cut_layer&, int64_t dbu);
+// Whether a cut layer has an inter-layer rule at all: a cheap test before the calls above.
+inline bool has_cut_cross_rules(const Cut_layer& cut) {
+  return cut.properties.contains("LEF58_SPACINGTABLE")
+         || std::ranges::any_of(cut.qualified_spacing, [](const auto& rule) { return !rule.other_layer.empty(); });
+}
 // PDNGEN conservatively includes EOL enclosures regardless of eolWidth, and its arrays can hold several cuts.
 // Signal routing retains the LEF applicability threshold and places one cut.
 enum class Cut_enclosure_policy { lef, pdngen };

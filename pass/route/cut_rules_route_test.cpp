@@ -2,11 +2,13 @@
 // LEF58 cut-class rules through the track router: a small design is routed on a synthetic technology
 // (inou/lefdef/tests/data/cut_rules_toy.lef) and each test changes one rule of a cut layer, then checks which via
 // the router connects the nets with, and that every net is connected without a finding of the routed-DEF check.
-// The rules that depend on what is around a via are checked on the wires of the routed DEF.
+// The rules that depend on what is around a via are checked on the wires and vias of the routed DEF.
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <sstream>
 
@@ -139,6 +141,7 @@ struct Layout {
   struct Via {
     std::string name;
     int x, y;
+    std::string net;
   };
   std::vector<Wire> wires;
   std::vector<Via> vias;
@@ -146,10 +149,15 @@ struct Layout {
 Layout layout_of(const std::string& def) {
   Layout out;
   std::istringstream in(def);
+  std::string net;
   for (std::string line; std::getline(in, line);) {
     std::istringstream words(line);
     std::string w, layer, via;
     words >> w;
+    if (w == "-") {  // the record of a net (or of a component, before the nets)
+      words >> net;
+      continue;
+    }
     if (w == "+") {
       words >> w;
     }
@@ -171,7 +179,7 @@ Layout layout_of(const std::string& def) {
       points.push_back({field[0] == "*" ? last[0] : std::stoi(field[0]), field[1] == "*" ? last[1] : std::stoi(field[1]), std::stoi(field[2])});
     }
     if (!via.empty() && !points.empty()) {
-      out.vias.push_back({via, points.back()[0], points.back()[1]});
+      out.vias.push_back({via, points.back()[0], points.back()[1], net});
     }
     if (points.size() == 2) {
       const auto& a = points[0];
@@ -201,6 +209,45 @@ int wires_beside(const Layout& layout, const std::string& via, const std::string
   }
   return found;
 }
+// How many pairs of a V2 cut and a V1 cut of the routed vias a rule calls too near. The rule is written here by hand,
+// on what the DEF says: whether the two vias are of one net, and how far apart their centres are along x and along
+// y. Both cuts are squares of 140.
+using Too_near = std::function<bool(bool one_net, int dx, int dy)>;
+int cut_pairs(const Layout& layout, const Too_near& too_near) {
+  int found = 0;
+  for (const auto& upper : layout.vias) {
+    for (const auto& lower : layout.vias) {
+      found += upper.name.starts_with("VIA23") && lower.name == "VIA12"
+               && too_near(upper.net == lower.net, std::abs(upper.x - lower.x), std::abs(upper.y - lower.y));
+    }
+  }
+  return found;
+}
+// The gap between the nearest edges of the two cuts, corner to corner when they do not face each other.
+double edge_gap(int dx, int dy) { return std::hypot(std::max(0, dx - 140), std::max(0, dy - 140)); }
+bool facing(int dx, int dy) { return dx < 140 || dy < 140; }
+bool stacked(int dx, int dy) { return dx == 0 && dy == 0; }
+// Twenty-four cells and nets on the four rows: enough that vias of different nets land on neighbouring tracks of
+// the two lower cut layers, and vias of one net on each other.
+std::string dense_design() {
+  return def_of({"c0 toy_nand2 + PLACED ( 400 0 ) N",       "c1 toy_inv + PLACED ( 2000 0 ) N",       "c2 toy_inv + PLACED ( 3600 0 ) N",
+                 "c3 toy_nand2 + PLACED ( 5600 0 ) N",      "c4 toy_inv + PLACED ( 7600 0 ) N",       "c5 toy_nand2 + PLACED ( 8800 0 ) N",
+                 "c6 toy_inv + PLACED ( 0 3200 ) FS",       "c7 toy_nand2 + PLACED ( 1200 3200 ) FS", "c8 toy_inv + PLACED ( 3600 3200 ) FS",
+                 "c9 toy_inv + PLACED ( 5600 3200 ) FS",    "c10 toy_inv + PLACED ( 7600 3200 ) FS",  "c11 toy_inv + PLACED ( 9200 3200 ) FS",
+                 "c12 toy_inv + PLACED ( 800 6400 ) N",     "c13 toy_nand2 + PLACED ( 2400 6400 ) N", "c14 toy_inv + PLACED ( 4000 6400 ) N",
+                 "c15 toy_nand2 + PLACED ( 6000 6400 ) N",  "c16 toy_inv + PLACED ( 8400 6400 ) N",   "c17 toy_inv + PLACED ( 10400 6400 ) N",
+                 "c18 toy_inv + PLACED ( 0 9600 ) FS",      "c19 toy_inv + PLACED ( 1200 9600 ) FS",  "c20 toy_inv + PLACED ( 3200 9600 ) FS",
+                 "c21 toy_nand2 + PLACED ( 4400 9600 ) FS", "c22 toy_inv + PLACED ( 6000 9600 ) FS",  "c23 toy_inv + PLACED ( 8000 9600 ) FS"},
+                {"n0 ( c0 Y ) ( c8 A ) ( c22 A )", "n1 ( c1 Y ) ( c3 A ) ( c0 A )",  "n2 ( c2 Y ) ( c5 A ) ( c9 A )",   "n3 ( c3 Y ) ( c4 A ) ( c6 A )",
+                 "n4 ( c4 Y ) ( c5 B ) ( c3 B )",  "n5 ( c5 Y ) ( c0 B ) ( c20 A )", "n6 ( c6 Y ) ( c23 A ) ( c15 A )", "n7 ( c7 Y ) ( c7 B )",
+                 "n8 ( c8 Y ) ( c7 A )",           "n9 ( c9 Y ) ( c19 A )",          "n10 ( c10 Y ) ( c10 A )",         "n11 ( c11 Y ) ( c17 A )",
+                 "n12 ( c12 Y ) ( c2 A )",         "n13 ( c13 Y ) ( c21 A )",        "n14 ( c14 Y ) ( c16 A )",         "n15 ( c15 Y ) ( c14 A )",
+                 "n16 ( c16 Y ) ( c21 B )",        "n17 ( c17 Y ) ( c13 A )",        "n18 ( c18 Y ) ( c1 A )",          "n19 ( c19 Y ) ( c18 A )",
+                 "n20 ( c20 Y ) ( c11 A )",        "n21 ( c21 Y ) ( c12 A )",        "n22 ( c22 Y ) ( c13 B )",         "n23 ( c23 Y ) ( c15 B )"});
+}
+// The technology with one more statement in the V2 layer, the rule against the V1 cuts.
+std::string v2_against_v1(const std::string& statement) { return with(toy_lef(), "END V2\n", "  " + statement + "\nEND V2\n"); }
+std::string v2_table(const std::string& table) { return v2_against_v1("PROPERTY LEF58_SPACINGTABLE \"" + table + "\" ;"); }
 std::string listed(const std::map<std::string, int64_t>& findings) {
   std::string out;
   for (const auto& [kind, count] : findings) {
@@ -217,6 +264,49 @@ void expect_connected(const Routed& r) {
   EXPECT_TRUE(r.findings.empty()) << listed(r.findings);
   EXPECT_EQ(r.stat("vias_V1"), 12) << "one pin via for each of the 12 signal pins";
   EXPECT_EQ(r.uses("VIA12"), 12);
+}
+// The dense design routed whole, with nothing for the check of the written DEF to find.
+void expect_dense_routed(const Routed& r) {
+  EXPECT_EQ(r.nets, 24u);
+  EXPECT_EQ(r.connected, r.nets) << r.stats;
+  EXPECT_EQ(r.stat("nets_routed"), 24) << r.stats;
+  EXPECT_EQ(r.stat("nets_failed"), 0) << r.stats;
+  EXPECT_TRUE(r.findings.empty()) << listed(r.findings);
+  EXPECT_EQ(r.uses("VIA12"), 55) << "one pin via for each of the 55 signal pins";
+}
+// What the check of a routed DEF finds in it under a technology: the count of each kind.
+std::map<std::string, int64_t> verified(const std::string& name, const std::string& lef, const std::string& routed_def) {
+  livehd::routing::Frame request;
+  request.lefs = {write(name + "_check.lef", lef)};
+  request.input_def = write(name + "_check.def", routed_def);
+  const auto outcome = livehd::routing::verify_frame(request, livehd::routing::parse_settings({"--verify"}));
+  std::map<std::string, int64_t> kinds;
+  for (const auto& finding : outcome.verify_findings) {
+    ++kinds[finding.kind];
+  }
+  return kinds;
+}
+// The dense design routed without and with a rule of V2 against V1: the rule has pairs to remove in the first
+// layout, none is left in the second, and the check of the first layout under the rule finds exactly those pairs.
+Routed expect_rule_kept(const std::string& name, const std::string& lef, const Too_near& too_near) {
+  const auto plain = route(name + "_plain", toy_lef(), dense_design());
+  expect_dense_routed(plain);
+  EXPECT_EQ(plain.stat("cut_layer_spacing_rules"), 0);
+  const int loose = cut_pairs(layout_of(plain.def), too_near);
+  EXPECT_GT(loose, 0) << "without the rule the layout has to break it, or the rule is not tested";
+  const auto found = verified(name, lef, plain.def);
+  EXPECT_EQ(found, (std::map<std::string, int64_t>{
+                       {"cut-layer-spacing", loose}
+  }))
+      << "the check of the routed DEF counts the same pairs";
+  const auto routed = route(name, lef, dense_design());
+  expect_dense_routed(routed);
+  EXPECT_EQ(routed.stat("cut_layer_spacing_rules"), 1);
+  EXPECT_EQ(cut_pairs(layout_of(routed.def), too_near), 0);
+  EXPECT_EQ(routed.stat("vias_near_lower_cut_V2"), 0);
+  EXPECT_EQ(routed.stat("verify_cut_layer_spacing"), 0);
+  EXPECT_EQ(routed.stat("cut_rules_not_enforced"), 0);
+  return routed;
 }
 }  // namespace
 
@@ -388,13 +478,105 @@ TEST(CutRulesRoute, SpacingTableWithAParallelRunHeaderKeepsTheCutsApart) {
   const auto lef = with(toy_lef(), "CUTCLASS SQ SQ 0.14 0.16 ;", "CUTCLASS SQ SQ 0.14 0.30 ;");
   EXPECT_EQ(stack_of("table_wide", lef).cuts.at(0).space, 300);
   expect_connected(route("table_wide", lef));
-  // A table against another cut layer has no model: the technology is refused with the statement, not half read.
-  try {
-    route("table_layer", with(toy_lef(), "SPACINGTABLE PRL 0 MAXXY CUTCLASS SQ SQ 0.14 0.16 ;", "SPACINGTABLE DEFAULT 0.14 LAYER V0 CUTCLASS SQ SQ - - ;"));
-    ADD_FAILURE() << "routed with a cut spacing table it cannot bound";
-  } catch (const std::runtime_error& e) {
-    EXPECT_NE(std::string(e.what()).find("between two cut layers"), std::string::npos) << e.what();
-  }
+}
+
+// Inter-layer cut spacing: a rule of the V2 layer against the V1 cuts. Tracks are 0.40 apart and the cuts 0.14
+// wide, so two cuts on neighbouring tracks are 0.26 apart side by side and 0.37 corner to corner.
+TEST(CutRulesRoute, InterLayerTableKeepsTheViasOfOtherNetsOffTheCutsBelow) {
+  const auto lef = v2_table("SPACINGTABLE LAYER V1 CUTCLASS SQ SQ 0.20 0.30 ;");
+  const auto& below = stack_of("cross_table", lef).cuts.at(1).below;
+  ASSERT_TRUE(below.other_nets);
+  EXPECT_EQ(below.other_nets->apart, 200);
+  EXPECT_EQ(below.other_nets->beside, 300);
+  EXPECT_FALSE(below.same_net);
+  // Cuts that face each other keep 0.30, which the next track does not give; corner to corner 0.20 is asked.
+  const auto routed
+      = expect_rule_kept("cross_table", lef, [](bool one_net, int dx, int dy) { return !one_net && edge_gap(dx, dy) < (facing(dx, dy) ? 300 : 200); });
+  // The rule says nothing of the cuts of one net: its vias still sit on each other.
+  EXPECT_GT(cut_pairs(layout_of(routed.def), [](bool one_net, int dx, int dy) { return one_net && stacked(dx, dy); }), 0);
+  // The first spacing alone, wide enough to reach the next track corner to corner.
+  expect_rule_kept("cross_apart", v2_table("SPACINGTABLE LAYER V1 CUTCLASS SQ SQ 0.40 0.20 ;"),
+                   [](bool one_net, int dx, int dy) { return !one_net && edge_gap(dx, dy) < (facing(dx, dy) ? 200 : 400); });
+}
+
+TEST(CutRulesRoute, InterLayerSpacingTheNextTrackIsOutsideOfChangesNothing) {
+  // 0.26 between two cuts side by side is what neighbouring tracks give: the rule is kept by every layout.
+  const auto plain = route("cross_none", toy_lef(), dense_design());
+  const auto lef = v2_table("SPACINGTABLE LAYER V1 CUTCLASS SQ SQ 0.10 0.26 ;");
+  const auto routed = route("cross_loose", lef, dense_design());
+  expect_dense_routed(routed);
+  EXPECT_EQ(routed.stat("cut_layer_spacing_rules"), 1);
+  EXPECT_EQ(routed.def, plain.def);
+  EXPECT_TRUE(verified("cross_loose", lef, plain.def).empty());
+  // One more database unit and the next track is too near.
+  EXPECT_GT(verified("cross_tight", v2_table("SPACINGTABLE LAYER V1 CUTCLASS SQ SQ 0.10 0.261 ;"), plain.def)["cut-layer-spacing"], 0);
+}
+
+TEST(CutRulesRoute, InterLayerCentreSpacingKeepsTheCutCentresApart) {
+  // 0.45 between the centres: more than one track (0.40), less than the diagonal of two (0.57).
+  expect_rule_kept("cross_centres", v2_table("SPACINGTABLE CENTERSPACING LAYER V1 CUTCLASS SQ SQ 0.45 ;"),
+                   [](bool one_net, int dx, int dy) { return !one_net && std::hypot(dx, dy) < 450; });
+}
+
+TEST(CutRulesRoute, InterLayerSameNetRuleLetsTheViasOfANetStackUnlessNoStack) {
+  const Too_near own_stacked = [](bool one_net, int dx, int dy) { return one_net && stacked(dx, dy); };
+  // SAMENET: the vias of a net sit on each other or keep the spacing; the vias of other nets are not its business.
+  auto routed = expect_rule_kept("cross_samenet", v2_table("SPACINGTABLE SAMENET LAYER V1 CUTCLASS SQ SQ 0.30 0.30 ;"),
+                                 [](bool one_net, int dx, int dy) { return one_net && !stacked(dx, dy) && edge_gap(dx, dy) < 300; });
+  EXPECT_GT(cut_pairs(layout_of(routed.def), own_stacked), 0);
+  EXPECT_GT(cut_pairs(layout_of(routed.def), [](bool one_net, int dx, int dy) { return !one_net && edge_gap(dx, dy) < 300; }), 0);
+  const auto& below = stack_of("cross_samenet", v2_table("SPACINGTABLE SAMENET LAYER V1 CUTCLASS SQ SQ 0.30 0.30 ;")).cuts.at(1).below;
+  EXPECT_FALSE(below.other_nets);
+  EXPECT_TRUE(below.stack);
+  // NOSTACK: no via of a net over another of it. Every net still connects, on vias a track apart.
+  routed = expect_rule_kept("cross_nostack", v2_table("SPACINGTABLE SAMENET LAYER V1 NOSTACK CUTCLASS SQ SQ 0.10 0.10 ;"),
+                            [](bool one_net, int dx, int dy) { return one_net && (stacked(dx, dy) || edge_gap(dx, dy) < 100); });
+  EXPECT_EQ(cut_pairs(layout_of(routed.def), own_stacked), 0);
+}
+
+TEST(CutRulesRoute, InterLayerClassicSpacingBindsEveryPairAndStacksOnlyWithStack) {
+  const Too_near own_stacked = [](bool one_net, int dx, int dy) { return one_net && stacked(dx, dy); };
+  // SPACING 0.30 LAYER V1: the cuts of every two vias, of one net too, and they do not sit on each other.
+  auto routed = expect_rule_kept("cross_classic", v2_against_v1("SPACING 0.30 LAYER V1 ;"), [](bool, int dx, int dy) { return edge_gap(dx, dy) < 300; });
+  EXPECT_EQ(cut_pairs(layout_of(routed.def), own_stacked), 0);
+  // ... STACK: the vias of a net may sit on each other, and keep the spacing otherwise.
+  routed = expect_rule_kept("cross_classic_stack", v2_against_v1("SPACING 0.30 LAYER V1 STACK ;"),
+                            [](bool one_net, int dx, int dy) { return !(one_net && stacked(dx, dy)) && edge_gap(dx, dy) < 300; });
+  EXPECT_GT(cut_pairs(layout_of(routed.def), own_stacked), 0);
+  // SAMENET ... STACK alone: only the vias of one net.
+  routed = expect_rule_kept("cross_classic_samenet", v2_against_v1("SPACING 0.30 SAMENET LAYER V1 STACK ;"),
+                            [](bool one_net, int dx, int dy) { return one_net && !stacked(dx, dy) && edge_gap(dx, dy) < 300; });
+  EXPECT_GT(cut_pairs(layout_of(routed.def), own_stacked), 0);
+}
+
+TEST(CutRulesRoute, InterLayerRuleTheRouterCannotPlaceIsRefusedOrReported) {
+  const auto refused = [](const std::string& name, const std::string& lef, const char* why) {
+    try {
+      route(name, lef);
+      ADD_FAILURE() << "routed with " << why;
+    } catch (const std::runtime_error& e) {
+      EXPECT_NE(std::string(e.what()).find(why), std::string::npos) << e.what();
+    }
+  };
+  // A table names the cut layer right below: not one further down, a metal, or a layer the technology does not have.
+  const auto v3_table = [](const std::string& table) { return with(toy_lef(), "END V3\n", "  PROPERTY LEF58_SPACINGTABLE \"" + table + "\" ;\nEND V3\n"); };
+  refused("cross_far", v3_table("SPACINGTABLE LAYER V1 CUTCLASS SQ BAR SQ 0.20 0.30 0.20 0.30 ;"),
+          "V3 has a spacing table against V1, which is not the cut layer below it");
+  refused("cross_metal", v2_table("SPACINGTABLE LAYER M2 CUTCLASS SQ SQ 0.20 0.30 ;"), "V2 has a spacing table against M2, which is not a cut layer");
+  refused("cross_unknown", with(toy_lef(), "SPACINGTABLE PRL 0 MAXXY CUTCLASS SQ SQ 0.14 0.16 ;", "SPACINGTABLE DEFAULT 0.14 LAYER V0 CUTCLASS SQ SQ - - ;"),
+          "V1 has a spacing table against V0, which is not a cut layer");
+  // A row names a class of the layer below, and NOSTACK is a rule for the cuts of one net.
+  refused("cross_class", v2_table("SPACINGTABLE LAYER V1 CUTCLASS SQ BAR 0.20 0.30 ;"), "names the cut class BAR, which V1 does not have");
+  refused("cross_nostack_plain", v2_table("SPACINGTABLE LAYER V1 NOSTACK CUTCLASS SQ SQ 0.20 0.30 ;"), "NOSTACK needs SAMENET or SAMEMETAL");
+  // WARNING: a classic rule against a metal is not enforced. The stack says so and the router counts it.
+  const auto lef = v2_against_v1("SPACING 0.30 LAYER M2 ;");
+  const auto stack = stack_of("cross_note", lef);
+  ASSERT_EQ(stack.notes.size(), 1u);
+  EXPECT_NE(stack.notes[0].find("V2: SPACING against M2, which is not a cut layer, is not enforced"), std::string::npos) << stack.notes[0];
+  const auto routed = route("cross_note", lef);
+  expect_connected(routed);
+  EXPECT_EQ(routed.stat("cut_rules_not_enforced"), 1);
+  EXPECT_EQ(routed.stat("cut_layer_spacing_rules"), 0);
 }
 
 TEST(CutRulesRoute, MaxSpacingCountsTheViasWithoutACutInReach) {

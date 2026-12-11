@@ -181,6 +181,65 @@ TEST(SignalVia, NewCutSetKeepsSpacingBetweenProposalCuts) {
   EXPECT_TRUE(cuts.add({"VIA23"}, 1036, 1000));   // Exactly 18 DBU cut gap.
   EXPECT_FALSE(cuts.add({"VIA23"}, 1000, 1030));  // 12 DBU gap, even on one net.
 }
+TEST(SignalVia, InterLayerCutSpacingBindsTheCutsOfTheLayersNextToTheVia) {
+  // The cut of the candidate via is 991..1009 on both axes. V2 keeps 20 from a V1 cut of another net and 30 when the
+  // two face each other; V3 keeps 25 from every V2 cut, without STACK.
+  const auto check = [](const char* layer, const Rect& rect, const char* net) {
+    Fixture f;
+    f.tech.cut_layers["V1"].spacing = {.018};
+    f.tech.cut_layers["V3"].spacing = {.018};
+    f.tech.cut_layers["V2"].properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE LAYER V1 CUTCLASS ALL ALL 0.02 0.03 ;"};
+    f.tech.cut_layers["V2"].unsupported = {"PROPERTY LEF58_SPACINGTABLE"};
+    f.tech.cut_layers["V3"].qualified_spacing.push_back(Cut_spacing{.distance = .025, .other_layer = "V2"});
+    f.occupancy.insert({
+        {layer, rect},
+        net
+    });
+    return f.check();
+  };
+  const auto beside = check("V1", {1038, 991, 1056, 1009}, "other");  // 29 away, side by side
+  EXPECT_FALSE(beside.legal);
+  EXPECT_EQ(beside.reason, "signal cut spacing to V1");
+  EXPECT_TRUE(check("V1", {1039, 991, 1057, 1009}, "other").legal) << "30 away";
+  EXPECT_FALSE(check("V1", {1023, 1023, 1041, 1041}, "other").legal) << "corner to corner, 14 and 14: 19.8";
+  EXPECT_TRUE(check("V1", {1024, 1024, 1042, 1042}, "other").legal) << "15 and 15: 21.2";
+  EXPECT_TRUE(check("V1", {991, 991, 1009, 1009}, "self").legal) << "the table does not bind the cuts of one net";
+  EXPECT_TRUE(check("V1", {1012, 991, 1030, 1009}, "self").legal);
+  // The rule of the layer above binds this via as the lower cut.
+  const auto above = check("V3", {1033, 991, 1051, 1009}, "other");  // 24 away
+  EXPECT_FALSE(above.legal);
+  EXPECT_EQ(above.reason, "signal cut spacing to V3");
+  EXPECT_TRUE(check("V3", {1034, 991, 1052, 1009}, "other").legal);
+  EXPECT_FALSE(check("V3", {991, 991, 1009, 1009}, "self").legal) << "no STACK: the cuts of one net do not sit on each other";
+  EXPECT_FALSE(check("V3", {1033, 991, 1051, 1009}, "self").legal);
+}
+TEST(SignalVia, NewCutSetKeepsInterLayerSpacingBetweenProposalCuts) {
+  Fixture f;
+  f.tech.cut_layers["V1"].spacing = {.018};
+  f.tech.vias["VIA12"].shapes = {
+      {"M1", {-.009, -.014, .009, .014}},
+      {"M2", {-.014, -.009, .014, .009}},
+      {"V1", {-.009, -.009, .009, .009}}
+  };
+  auto& rules = f.tech.cut_layers["V2"].qualified_spacing;
+  rules.push_back(Cut_spacing{.distance = .03, .other_layer = "V1"});
+  {
+    Signal_cut_set cuts(f.tech, f.fp);
+    EXPECT_TRUE(cuts.add({"VIA23"}, 1000, 1000));
+    EXPECT_FALSE(cuts.add({"VIA12"}, 1000, 1000)) << "no STACK: the cuts of the net keep the spacing";
+    EXPECT_FALSE(cuts.add({"VIA12"}, 1047, 1000)) << "29 away";
+    EXPECT_TRUE(cuts.add({"VIA12"}, 1048, 1000));
+  }
+  rules[0].stack = rules[0].same_net = true;
+  {
+    Signal_cut_set cuts(f.tech, f.fp);
+    EXPECT_TRUE(cuts.add({"VIA12"}, 1000, 1000));
+    EXPECT_TRUE(cuts.add({"VIA23"}, 1000, 1000)) << "STACK: one over the other";
+  }
+  Signal_cut_set cuts(f.tech, f.fp);
+  EXPECT_TRUE(cuts.add({"VIA12"}, 1000, 1000));
+  EXPECT_FALSE(cuts.add({"VIA23"}, 1010, 1000)) << "in part over it";
+}
 TEST(SignalVia, RejectsUnsupportedCutRulesAndShadowing) {
   Fixture f;
   f.tech.cut_layers["V2"].properties["LEF58_SPACING"] = {"SPACING 0.018 ;"};

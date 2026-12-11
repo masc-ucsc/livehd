@@ -82,7 +82,6 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.reg_margin = request.reg_margin;
   options.physical = request.physical;
   options.timing_window_percent = request.timing_window_percent;
-  options.fanout_cost = request.fanout_cost;
   options.peephole = request.peephole;
   // The ABC provider's physical tail (boundary re-size, slack-to-area re-map, GIA `pre` steps) has no native
   // counterpart yet: sizing against the boundary is step 6 of the plan. Those request fields are not read.

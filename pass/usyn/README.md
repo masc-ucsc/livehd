@@ -634,7 +634,7 @@ All options below use the `pass.usyn.` prefix.
 | `cmos_cleanup` | true; optimize the private validated behavioral CMOS expansion after endpoint freeze, using the remaining design search allowance |
 | `npn4`, `rewrite_cuts` | true, 8 cuts (1..32); generated complete NPN4 class coverage with area/depth candidates. Not an optimal library claim |
 | `sweep` | false; exact functional hashing on up to six ordered boundary inputs in the pipeline; the internal API admits at most sixteen with an explicit table-word cap |
-| `sat_sweep`, `sat_sweep_conflicts`, `sat_sweep_calls`, `sat_sweep_work` | false, 100, 2000, 200000000; simulation-guided SAT sweeping (fraiging) of each region's final CMOS cleanup network, see [SAT sweeping](#sat-sweeping-opt-in): per-call conflict cap, SAT calls and counted work per region network |
+| `sat_sweep`, `sat_sweep_conflicts`, `sat_sweep_calls`, `sat_sweep_work` | true, 100, 2000, 200000000; simulation-guided SAT sweeping (fraiging) of each region's final CMOS cleanup network, see [SAT sweeping](#sat-sweeping): per-call conflict cap, SAT calls and counted work per region network |
 | `balance`, `balance_dup_limit` | false, 0; bounded native AND/XOR snapshot balancing and optional shared-cone duplication (0..1024 gates), with whole-network area and output-depth guards |
 | `cost_mode` | proxy; experimental cells/area modes use an ABC-free bounded legal-cell inventory from the exact Liberty snapshot |
 | `residual`, `feedback` | true, true; one residual round and affected-endpoint feedback |
@@ -702,9 +702,10 @@ the artifacts only earlier reports referenced. `--emit-dir report:` copies the
 artifact directory with its report. These are region artifacts; reconnecting
 native barriers and hierarchy still belongs to the design owner.
 
-### SAT sweeping (opt-in)
+### SAT sweeping
 
-`pass.usyn.sat_sweep=true` runs simulation-guided SAT sweeping (fraiging) on each
+`pass.usyn.sat_sweep` (on by default since 2026-12-10; `false` turns it off) runs
+simulation-guided SAT sweeping (fraiging) on each
 region's private behavioral CMOS expansion, at the start of the final CMOS cleanup
 (`clean_cmos_expansion`), before the residual rounds, and therefore also in P1 when
 `p1` is on (the second mapping trial). Algorithm (`xag_satsweep.{hpp,cpp}`, after
@@ -742,7 +743,18 @@ With the option off the output is unchanged (picorv32 netlists byte-identical to
 the pre-change binary). Reports add `cmos_cleanup.sat_sweep` (candidates, calls,
 merged, refuted, undecided, work) per region when the option is on.
 
-Measured 2026-12-10, `lhd synth` synthesis only, `tmap=native`, full sky130hd
+Why it is on (2026-12-10, `synth.mapper=usyn`, `pass.usyn.tmap=native`, full sky130hd, utilization 0.30,
+`io_resynth=0`, fresh workdir per gp_seed; change against off on the same seed):
+
+| design | flow | seeds | WNS | TNS | area | wall |
+|---|---|---|---|---|---|---|
+| picorv32 5 ns | placed | 8 | +0.35..+1.09 ns, 8 of 8 better | +96..+179 ns | -1.4..-3.1% | +3% |
+| picorv32 5 ns | routed | 8 | -0.89..+0.15 ns, mean -0.24, 6 of 8 worse | 6 of 8 better (mean +21 ns) | -2.0% | +6% |
+| ibex_suite_top 5 ns | placed | 4 | -0.13..+0.59 ns, 3 of 4 better | +174..+703 ns | -4.5..-5.9% | +7% |
+| ibex_suite_top 5 ns | routed | 4 | +0.25..+0.93 ns, 4 of 4 better | 3 of 4 better (mean +617 ns) | -2.6% | -20% |
+| sha3 7 ns | placed | 4 | +0.77..+1.17 ns, 4 of 4 better | about halved | -14% | -38% |
+
+Synthesis alone, measured 2026-12-10, `lhd synth` synthesis only, `tmap=native`, full sky130hd
 `tt_025C_1v80`, `synth.timing.targets=true`, fresh workdirs, same binary off/on:
 
 | design | gates off -> on | mapped area | STA area | STA WNS / TNS (ns) | sweep time / pass.usyn |

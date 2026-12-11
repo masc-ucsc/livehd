@@ -233,7 +233,7 @@ inline constexpr Route_setting route_settings[] = {
      "fewer findings and no net lost (0: off)."                                                                                                                                                                 },
     {"via_reduce", flat_route, Route_value::integer,
      "Passes of a post-route via reduction: small via-heavy signal nets routed again with dearer vias, kept only with fewer vias "
-     "and bounded added wire (0: off)."},
+     "and bounded added wire (default 2; 0: off)."},
     {"via_reduce_cost", flat_route, Route_value::number, "Via reduction: via price multiple of its searches (default 2)."},
     {"via_reduce_wire", flat_route, Route_value::number, "Via reduction: wire a removed via may add, in plain via costs (default 1)."},
     {"via_reduce_min_vias", flat_route, Route_value::number, "Via reduction: candidates have at least this many vias per pin (default 2)."},
