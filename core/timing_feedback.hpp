@@ -71,6 +71,9 @@ struct Feedback {
     float period = 0;  // the clock period `slack` is measured against (slack units); 0: unknown
   };
   struct Detailed_pins : Pin_rows<Pin> {
+    // User-provided: clang would otherwise judge the NSDMI below while Feedback is incomplete (CWG 1397)
+    // and delete Feedback's implicit default constructor.
+    Detailed_pins() : excluded_count(0) {}
     // Names arriving individually from a report or a provisional waveform are bound
     // to the same numeric rows. Fixed-topology producers share their immutable layout.
     std::map<std::string, size_t, std::less<>> names;
@@ -85,7 +88,7 @@ struct Feedback {
     // Filtering a snapshot must not alter the shared identity or another
     // snapshot. Allocate the exclusion bits only when a pin is removed.
     std::vector<bool> excluded;
-    size_t excluded_count = 0;
+    size_t excluded_count;
     bool contains(size_t i) const { return i < values.size() && (excluded.empty() || !excluded[i]); }
     void erase(size_t i) {
       if (!contains(i)) {
