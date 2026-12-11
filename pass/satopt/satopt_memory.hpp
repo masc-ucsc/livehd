@@ -14,11 +14,13 @@ struct Memory_satopt {
   // Per rewritten memory, write ordinal pairs that cannot update the same lane.
   std::map<std::pair<std::string, uint64_t>, std::set<std::pair<int, int>>> independent;
   uint64_t merged_writes = 0, merged_reads = 0, dead_ports = 0, collision_bits = 0, address_bits = 0;
+  uint64_t reset_ports = 0;  // whole-array clear write ports folded into the `reset` pin
   uint64_t queries = 0, proven = 0, reused = 0, budget_skips = 0;  // solver questions asked, answered yes, cached
 };
 // All proofs are combinational; memory read data and flop Q are independent
-// symbols. Profile::synthesis (pass.abc's private copy) merges, removes and
-// narrows ports and clears provably unreachable collision windows, rebuilding
+// symbols. Profile::synthesis (lhd synth, ahead of either mapper) merges, removes and
+// narrows ports, clears provably unreachable collision windows and folds
+// whole-array clears of the reset value into the `reset` pin, rebuilding
 // the Memory; Profile::shared only ties a write enable proven never active to
 // 0 in place, since every other transform refines a don't-care value, changes
 // the memory's identity or leaves an ordering simulation cannot model.

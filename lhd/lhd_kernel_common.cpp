@@ -2186,8 +2186,11 @@ void check_known_set_passes(const Options& opts) {
 // loop is kept as ONE replicated instance (pass.upass `unroll=false`); the backends
 // that cannot consume the compact form expand it themselves. Validated by
 // check_known_set_passes; seeded into pass.upass by compile_sources.
-void run_satopt_step(Eprp_var& var, Eprp_var::Eprp_dict labels, Options& opts, Result& res) {
+void run_satopt_step(Eprp_var& var, Eprp_var::Eprp_dict labels, Options& opts, Result& res, const Eprp_var::Eprp_dict& forced) {
   merge_sets(opts, "pass.satopt", labels);
+  for (const auto& [key, value] : forced) {
+    labels[key] = value;
+  }
   if (opts.incremental && !opts.workdir.empty() && !opts.workdir_scratch) {
     labels["cache_dir"] = opts.workdir + "/satopt_cache";
   }

@@ -82,17 +82,16 @@ The body-builder hook replaces each region with an ABC-mapped netlist.
 
 ## SAT simplification
 
-pass.abc runs no satopt of its own: the engine
-([`pass/satopt`](../satopt/README.md)) runs in the compile step only when enabled
-with `--set pass.satopt=true`. It is off by default, including for `lhd synth`
-and `lhd lec`. An lg: input (`lhd synth lg:...`, `lhd pass abc|usyn`) is mapped
-as compiled. `abc_satopt.cpp` registers the ABC `&fraig` mux-fact prover that
-compile-time satopt uses when ABC is linked. pass.abc still drops dead logic
-from its private copy before partitioning.
-The one exception is satopt's `boundary` stage, which reads the synthesis colors and therefore cannot run in
-the compile step: with `pass.satopt=true` and the stage selected, lhd sets the `satopt_boundary` label and
-pass.abc runs it on its private copy -- across the instance boundaries before partitioning, then on each
-graph right before it is cut (`Pass_partition`'s `prepare_src` seam). See the satopt README.
+pass.abc runs no satopt of its own, and neither does pass.usyn: the engine
+([`pass/satopt`](../satopt/README.md)) is an independent pass. With
+`--set pass.satopt=true` it runs in the compile step and, under `lhd synth`, ahead
+of either mapper (a synthesis-profile run before pass.color, the colored
+`boundary` stage after it), so both mappers receive the same optimized design. It
+is off by default, including for `lhd synth` and `lhd lec`. A standalone
+`lhd pass abc|usyn` maps its lg: input as given. `abc_satopt.cpp` registers the
+ABC `&fraig` mux-fact prover that satopt uses when ABC is linked (without it,
+satopt skips mux-arm bit facts only). pass.abc still drops dead logic from its
+private copy before partitioning.
 
 ## Parallel synthesis
 

@@ -67,14 +67,16 @@ private:
 
 // What a rewrite may assume about observability.
 enum class Profile : uint8_t {
-  // The shared optimizer (compile, standalone, sim, LEC): every rewrite keeps
+  // The shared optimizer (compile, standalone, sim, LEC, lhd synth's colored
+  // `boundary` step): every rewrite keeps
   // every graph output, state update, memory behavior, opaque interface and
   // observable check (Hotmux exclusivity obligations, assertions), even when
   // their data has no consumer.
   shared,
-  // pass.abc's private synthesis copy: obligations are ignored (they never
-  // reach a netlist), refinements of don't-care memory values are allowed,
-  // and a mux-arm fact inside one color is left to the mapper.
+  // lhd synth's in-memory design, ahead of either mapper (pass.abc or
+  // pass.usyn; the step before pass.color): obligations are ignored (they
+  // never reach a netlist), refinements of don't-care memory values are
+  // allowed, and a mux-arm fact inside one color is left to the mapper.
   synthesis,
 };
 
@@ -111,7 +113,7 @@ struct Budget {
 inline constexpr std::array<std::string_view, 6> kBudgetKeys{"work", "queries", "time_ms", "budget_k", "cone_max", "samples"};
 // Sets one knob; false (with `error`) for an unknown name or a bad value.
 bool set_budget(Budget& budget, std::string_view key, std::string_view value, std::string* error = nullptr);
-// "name=value,..." (how lhd hands the knobs to pass.abc); empty = defaults.
+// "name=value,..." (a compact knob list); empty = defaults.
 [[nodiscard]] std::optional<Budget> parse_budget(std::string_view text, std::string* error = nullptr);
 
 // Effort accounting for one run. Every stage charges the work it does and
@@ -162,6 +164,9 @@ struct Options {
   std::string cache_dir;                   // persistent proof cache; empty = none
   const Mux_prover* mux_prover = nullptr;  // hotmux arm facts; null = registered_mux_prover()
   bool all_regions = true;                 // hotmux arm facts on every mux (false: only across colors)
+  // Stage boundary on a colored design: the hierarchy's top. Its instance
+  // boundaries are proven first (prove_instance_bits); empty = colors only.
+  std::string top;
   // Stages a later run() on the same Meter still charges: they count as
   // waiting, so this run's stages leave them their share.
   int later_stages = 0;

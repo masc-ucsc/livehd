@@ -593,8 +593,9 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       // that no longer name their entry (which breaks pass/lec's memory <->
       // storage-bank bridge). The `initial` pin still rides as the wrapper's
       // INIT (power-on contents); the reset is re-applied on the lowered
-      // flops as reset_pin + initial + async -- exactly the flop a scalar
-      // `reg` with a reset lowers to.
+      // flops: an async one as reset_pin + initial + async (the flop a scalar
+      // async-reset `reg` lowers to), a sync one as each entry's
+      // highest-priority write in its next-state logic.
       reset_input = driver;
       reset_input_name = pname;
       continue;
@@ -718,7 +719,8 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     if (!reset_input_name.empty()) {
       // Re-apply the whole-array reset on the lowered storage flops (see the
       // edge loop above): entry N resets to lane N of the init contents (0
-      // when the memory has none), asynchronously when the memory says so.
+      // when the memory has none): a flop reset_pin when the memory's reset is
+      // asynchronous, otherwise a Mux in front of D (below).
       auto lowered = result->get_graph();
       auto rst = lowered->get_input_pin(reset_input_name);
       if (rst.is_invalid()) {
@@ -729,6 +731,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
         return a.has() && a.get() != 0;
       }();
       const auto initial_pid = Ntype::get_sink_pid(Ntype_op::Flop, "initial");
+      hhds::Pin_class quiet;  // Not(rst), shared by every entry flop
       for (const auto node : lowered->body().nodes()) {
         if (gu::type_op_of(node) != Ntype_op::Flop) {
           continue;
@@ -757,11 +760,63 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
         if (init_const && mem_bits > 0) {
           lane = *init_const->get_mask_op_opt(static_cast<int>(index * mem_bits), static_cast<int>((index + 1) * mem_bits));
         }
-        gu::create_const(*lowered, lane).connect_sink(gu::setup_sink_by_name(node, "initial"));
-        rst.connect_sink(gu::setup_sink_by_name(node, "reset_pin"));
         if (async_reset) {
+          gu::create_const(*lowered, lane).connect_sink(gu::setup_sink_by_name(node, "initial"));
+          rst.connect_sink(gu::setup_sink_by_name(node, "reset_pin"));
           gu::create_const(*lowered, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_by_name(node, "async"));
+          continue;
         }
+        // A synchronous reset is the entry's highest-priority write: D = rst ? lane : D (and it overrides the
+        // enable), so the mapper sees it inside the entry's next-state cone. The flop keeps no `initial`: on a
+        // reset flop it was the reset value, never a power-on value (one would keep the flop off the DFF cells). As a flop reset_pin it was applied
+        // outside that cone -- a whole-array clear folded into the reset mapped 25% larger on sky130hd.
+        auto q = node.get_driver_pin(0);
+        auto din_sink = gu::setup_sink_by_name(node, "din");
+        const auto din = din_sink.get_driver_pin();
+        const auto en = gu::get_driver_of_sink_name(node, "enable");
+        const auto lane_pin = gu::create_const(*lowered, lane);
+        const auto typed = [&](hhds::Pin_class p, int bits) {
+          gu::set_bits(p, bits);
+          if (bits == 1 || gu::is_unsign(q)) {
+            gu::set_unsign(p);
+          }
+          return p;
+        };
+        const auto mux = [&](hhds::Pin_class s, hhds::Pin_class p1, hhds::Pin_class p2) {  // Y = s ? p2 : p1
+          auto mx = gu::create_typed_node(*lowered, Ntype_op::Mux);
+          gu::setup_sink_by_name(mx, "s").connect_driver(s);
+          gu::setup_sink_by_name(mx, "p1").connect_driver(p1);
+          gu::setup_sink_by_name(mx, "p2").connect_driver(p2);
+          return typed(mx.create_driver_pin(0), gu::bits_of(q));
+        };
+        hhds::Pin_class next;
+        const auto data = din.is_invalid() ? q : din;  // an undriven din holds the entry
+        if (en.is_invalid()) {
+          next = mux(rst, data, lane_pin);
+        } else {
+          // enable = en | rst, D = (en & !rst) ? din : lane: per entry, the shape a clear loop written as the
+          // lowest-priority write port lowers to (D = hit ? din : 0). A shared `rst ? lane : din` word instead
+          // fans out to every entry and mapped ~7% larger on asap7; dropping the enable pin mapped ~15% larger.
+          if (quiet.is_invalid()) {
+            auto inv = gu::create_typed_node(*lowered, Ntype_op::Not);
+            gu::setup_sink_pid(inv, 0).connect_driver(rst);
+            quiet = typed(inv.create_driver_pin(0), 1);
+          }
+          auto both = gu::create_typed_node(*lowered, Ntype_op::And);
+          gu::setup_sink_pid(both, 0).connect_driver(en);
+          gu::setup_sink_pid(both, 0).connect_driver(quiet);
+          const auto write = typed(both.create_driver_pin(0), 1);
+          next = mux(write, lane_pin, data);
+          // The flop keeps its enable (the mappers absorb an enable flop well), widened to fire on the reset too.
+          auto any = gu::create_typed_node(*lowered, Ntype_op::Or);
+          gu::setup_sink_pid(any, 0).connect_driver(en);
+          gu::setup_sink_pid(any, 0).connect_driver(rst);
+          auto en_sink = gu::setup_sink_by_name(node, "enable");
+          en_sink.del_sink();
+          typed(any.create_driver_pin(0), 1).connect_sink(en_sink);
+        }
+        din_sink.del_sink();
+        next.connect_sink(din_sink);
       }
     }
     for (const auto& [pname, keep] : observed) {

@@ -4978,6 +4978,19 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
   }
 
+  // ---- 1b. satopt ahead of either mapper --------------------------------------
+  // pass.satopt=true: one independent pass.satopt run on the in-memory design, the same for synth.mapper=abc and usyn
+  // (neither runs satopt itself, and none needs ABC). The synthesis profile may drop obligations that never reach a
+  // netlist and refine memory don't-cares (port merges, collision windows proven unreachable). It runs before
+  // pass.color: its new cells carry no color. The colored `boundary` stage runs after pass.color (below).
+  // <root>/lg stays the compile's output: the rewrite lives on the in-memory graphs only.
+  const bool synth_satopt = !input_mapped && !steps_resume && satopt_setting(opts).value_or(false);
+  if (synth_satopt) {
+    Eprp_var::Eprp_dict labels;
+    labels["top"] = top;
+    run_satopt_step(var, std::move(labels), opts, res, {{"profile", "synthesis"}});
+  }
+
   // ---- 2. repeated-cone reduction + coloring ---------------------------------
   // Always `synth`: the per-(def, color) regions are what keep a large design
   // inside pass.abc's memory admission and what its incremental reuse is keyed
@@ -5053,6 +5066,21 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     run_step("pass.color", var, labels, opts, res);
     color_labels = labels;
+    // satopt's `boundary` stage reads the final colors: the instance boundaries of the hierarchy, then every value a
+    // color reads from another. Shared profile, no cleanup (a fold would leave the new cells uncolored).
+    if (synth_satopt) {
+      std::string stages;
+      for (const auto& [key, value] : opts.sets) {
+        if (key == "pass.satopt.stages") {
+          stages = value;
+        }
+      }
+      if (const auto set = livehd::satopt::parse_stages(stages, livehd::satopt::Profile::shared); set && set->has(livehd::satopt::Stage::boundary)) {
+        Eprp_var::Eprp_dict sat;
+        sat["top"] = top;
+        run_satopt_step(var, std::move(sat), opts, res, {{"stages", "boundary"}, {"profile", "shared"}, {"cleanup", "false"}});
+      }
+    }
   }
 
   // The synthesis groups as colored: written now, and again if a join trial
@@ -5228,25 +5256,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     labels["merge_registers"] = synth_set(opts, "merge_registers", "true");
     labels["flat_sweep"] = synth_set(opts, "flat_sweep", "false");
     labels["boundary_bits"] = synth_set(opts, "boundary_bits", "true");
-    // satopt's `boundary` stage reads the final colors, so the mapper runs it on each graph right before it is cut (every
-    // other stage ran in the compile step). On with pass.satopt=true when the stage is selected (the default set has it).
-    if (satopt_setting(opts).value_or(false)) {
-      std::string stages, budget;
-      for (const auto& [key, value] : opts.sets) {
-        if (key == "pass.satopt.stages") {
-          stages = value;
-        } else if (key.starts_with("pass.satopt.")) {
-          const auto knob = std::string_view{key}.substr(std::string_view{"pass.satopt."}.size());
-          if (std::find(livehd::satopt::kBudgetKeys.begin(), livehd::satopt::kBudgetKeys.end(), knob) != livehd::satopt::kBudgetKeys.end()) {
-            budget += std::format("{}{}={}", budget.empty() ? "" : ",", knob, value);
-          }
-        }
-      }
-      if (const auto set = livehd::satopt::parse_stages(stages, livehd::satopt::Profile::shared); set && set->has(livehd::satopt::Stage::boundary)) {
-        labels["satopt_boundary"] = "true";
-        labels["satopt_budget"] = budget;
-      }
-    }
+    // No mapper runs satopt: the pass.satopt steps before and after pass.color (section 2) did, for either mapper.
     // Clock gating needs the Liberty's integrated clock-gate cell: without one the gated registers' clock would be computed
     // logic and the registers would stay native flops (no mapped DFF, no timing). The library decides, the user can still say
     // false.
@@ -11011,6 +11021,22 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         net.physical_timing_cuts = rc->timing_cuts;
         net.physical_rc = std::move(rc);
       }
+      // synth.route.timing_si: the routed coupling pairs pass.route.timing gave the report (a restart skips that step)
+      if (s.HasMember("si") && s["si"].GetBool()) {
+        const auto si_file = loaded.dir / "si.json";
+        rapidjson::Document si;
+        si.Parse<rapidjson::kParseFullPrecisionFlag>(livehd::file_utils::read_file(si_file.string()).value_or("").c_str());
+        if (si.HasParseError() || !si.IsArray()) {
+          throw Lhd_error{"checkpoint", "unreadable crosstalk pairs of " + flow_steps->plan().from, si_file.string()};
+        }
+        auto couplings = std::make_shared<std::vector<livehd::timing::fast::Si_coupling>>();
+        couplings->reserve(si.Size());
+        for (const auto& c : si.GetArray()) {
+          couplings->push_back({livehd::Pin_label(std::string_view(c[0].GetString(), c[0].GetStringLength())),
+                                livehd::Pin_label(std::string_view(c[1].GetString(), c[1].GetStringLength())), static_cast<float>(c[2].GetDouble())});
+        }
+        route_si_couplings = std::move(couplings);
+      }
       steps_restore_result(res, s["result"]);
       if (loaded.binary_differs) {
         res.recipe_steps.emplace_back("steps: the pass.timing entry was written by another binary");
@@ -11039,6 +11065,25 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           rc_note = "entry";
         }
       }
+      // synth.route.timing_si: the routed coupling pairs the report times, set by pass.route.timing (skipped by a restart)
+      if (route_si_couplings) {
+        rapidjson::StringBuffer sib;
+        rapidjson::Writer<rapidjson::StringBuffer> siw(sib);
+        siw.StartArray();
+        for (const auto& c : *route_si_couplings) {
+          const auto a = c.a.str(), b = c.b.str();
+          siw.StartArray();
+          siw.String(a.c_str(), static_cast<rapidjson::SizeType>(a.size()));
+          siw.String(b.c_str(), static_cast<rapidjson::SizeType>(b.size()));
+          siw.Double(c.cap_ff);
+          siw.EndArray();
+        }
+        siw.EndArray();
+        std::error_code ec;
+        fs::create_directories(flow_steps->entry_dir("pass.timing"), ec);
+        std::ofstream(flow_steps->entry_dir("pass.timing") / "si.json") << std::string_view{sib.GetString(), sib.GetSize()};
+        files.push_back({"si.json", false});
+      }
       rapidjson::StringBuffer sb;
       rapidjson::Writer<rapidjson::StringBuffer> w(sb);
       w.StartObject();
@@ -11062,6 +11107,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       w.Key("rc");
       w.String(rc_note.c_str());
+      w.Key("si");
+      w.Bool(route_si_couplings != nullptr);
       w.Key("result");
       const auto snapshot = steps_result_snapshot(res);
       w.RawValue(snapshot.data(), snapshot.size(), rapidjson::kObjectType);

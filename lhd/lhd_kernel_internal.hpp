@@ -774,7 +774,8 @@ void              run_step(std::string_view method, Eprp_var& var, const Eprp_va
 void              expand_fflop_cells(Eprp_var& var);
 // pass.satopt over `var` with the caller's labels plus the --set pass.satopt.*
 // options, the workdir proof cache and the report harvest (res.satopt_json).
-void              run_satopt_step(Eprp_var& var, Eprp_var::Eprp_dict labels, Options& opts, Result& res);
+// `forced` labels are applied after the user's pass.satopt.* sets (a step that must run one stage).
+void              run_satopt_step(Eprp_var& var, Eprp_var::Eprp_dict labels, Options& opts, Result& res, const Eprp_var::Eprp_dict& forced = {});
 std::string       synth_invocation_context(const Options& opts, const Result& res, const Eprp_var::Eprp_dict& labels);
 // Park "which step, which log" where the SIGSEGV handler can read it without
 // allocating (see install_crash_reporter). Empty strings clear the slot.

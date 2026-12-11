@@ -317,8 +317,12 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
   }
   const int word = literal(globals[bits], 0), depth = literal(globals[size], 0), lanes = literal(globals[wensize], 1);
   const int kind = literal(globals[type], 0);
+  // A reset restores the constant `initial` contents and tops every write; every edit below keeps that (address
+  // compaction rewrites `initial` with the array). A runtime reset-value bus is left alone.
+  const bool runtime_reset = !globals[reset].is_invalid() && !globals[init].is_invalid()
+                             && (!globals[init].is_const() || gu::const_of(globals[init]).has_unknowns());
   if (word <= 0 || word > 65536 || depth <= 0 || lanes <= 0 || word % lanes || kind == Ntype::Memory_type_array || !globals[update].is_invalid()
-      || !globals[reset].is_invalid() || literal(globals[posclk], 1) != 1) {
+      || runtime_reset || literal(globals[posclk], 1) != 1) {
     return;
   }
   if (auto attr = mem.attr(livehd::attrs::memory_async_reset); attr.has() && attr.get() != 0) {
@@ -510,6 +514,112 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
     changed = true;
     return true;
   });
+  // Whole-array clears are the reset. A group of write ports sharing one enable `e` whose constant addresses cover
+  // every entry and whose data is always that entry's reset value (`initial`; e.g. a Verilog flush loop
+  // `if (flush) for (i...) m[i] <= 0`, one port per entry) is dropped and `e` is OR-ed into the `reset` pin.
+  // Exact when every later (higher-priority) write is exclusive with `e` -- the reset tops every write -- and no
+  // read forwards from a dropped port (a reset is never forwarded; an `undef` collision is refined). A memory
+  // with neither reset nor contents takes the cleared words as `initial`, refining its undefined power-on
+  // contents. Single-lane memories only.
+  {
+    const int entries = literal(globals[size], depth);
+    std::optional<Dlop> contents;
+    if (globals[init].is_const() && !gu::const_of(globals[init]).has_unknowns()) {
+      contents = gu::const_of(globals[init]);
+    } else if (globals[init].is_invalid() && !globals[reset].is_invalid()) {
+      contents = *Dlop::create_integer(0);  // an existing reset without `initial` clears to 0; keep it
+    }
+    const bool foldable = lanes == 1 && entries > 0 && entries <= 65536 && static_cast<uint64_t>(word) * entries <= 1048576
+                          && (contents || globals[init].is_invalid()) && writes.size() >= static_cast<size_t>(entries);
+    std::vector<std::pair<Pin, std::vector<size_t>>> groups;
+    for (size_t w = 0; foldable && w < writes.size(); ++w) {
+      const auto& p = writes[w];
+      if (!p.a.is_const() || p.en.is_known_false()) {
+        continue;
+      }
+      auto it = std::find_if(groups.begin(), groups.end(), [&](const auto& group) { return same(group.first, p.en); });
+      if (it == groups.end()) {
+        groups.push_back({p.en, {w}});
+      } else {
+        it->second.push_back(w);
+      }
+    }
+    std::vector<bool> drop(writes.size(), false);
+    for (const auto& [e, members] : groups) {
+      if (members.size() < static_cast<size_t>(entries)) {
+        continue;
+      }
+      std::map<int64_t, Dlop> cleared;  // entry -> its word on every clear
+      bool ok = true;
+      for (const auto w : members) {
+        const auto& p = writes[w];
+        const auto& at = gu::const_of(p.a);
+        if (at.has_unknowns() || !at.is_just_i64() || at.to_just_i64() < 0 || at.to_just_i64() >= entries) {
+          ok = false;
+          break;
+        }
+        const auto entry = at.to_just_i64();
+        for (const auto& row : forward) {
+          ok &= !row[p.original.front()];
+        }
+        std::optional<Dlop> expected;
+        if (contents) {
+          expected = *contents->get_mask_op_opt(static_cast<int>(entry) * word, (static_cast<int>(entry) + 1) * word);
+        } else if (auto it = cleared.find(entry); it != cleared.end()) {
+          expected = it->second;
+        }
+        if (p.d.is_const() && !gu::const_of(p.d).has_unknowns()) {
+          const auto value = *gu::const_of(p.d).get_mask_op_opt(0, word);
+          ok &= !expected || value.is_known_eq(*expected);
+          expected = value;
+        } else if (expected) {
+          const auto target = gu::create_const(g, *expected);
+          ok &= queries.ask(std::format("clear:{}:{}:{}:{}", word, proof.identity(p.d), proof.identity(target), proof.identity(p.en)), proof.prover,
+                            [&] { return proof.prover.equal_when(p.d, target, {p.en}, word).verdict == Verdict::Proven; });
+        } else {
+          ok = false;
+        }
+        if (!ok) {
+          break;
+        }
+        cleared.insert_or_assign(entry, *expected);
+      }
+      ok &= cleared.size() == static_cast<size_t>(entries);
+      // The reset tops every write: a later write of another enable must never fire with `e`.
+      for (size_t x = members.front() + 1; ok && x < writes.size(); ++x) {
+        if (std::find(members.begin(), members.end(), x) == members.end() && !drop[x]) {
+          ok = proof.exclusive(e, writes[x].en);
+        }
+      }
+      if (!ok) {
+        continue;
+      }
+      if (!contents) {
+        std::vector<Dlop> words;
+        words.reserve(entries);
+        for (int entry = entries - 1; entry >= 0; --entry) {
+          words.push_back(cleared.at(entry));
+        }
+        std::vector<Dlop::Concat_lane> init_lanes;
+        for (const auto& value : words) {
+          init_lanes.push_back({&value, word});
+        }
+        contents = *Dlop::concat_op(init_lanes);
+        globals[init] = gu::create_const(g, *contents);
+      }
+      globals[reset] = globals[reset].is_invalid() ? B.boolean(e) : B.binary(Ntype_op::Or, B.boolean(globals[reset]), B.boolean(e), 1);
+      for (const auto w : members) {
+        drop[w] = true;
+      }
+      stats.reset_ports += members.size();
+      changed = true;
+    }
+    for (size_t w = writes.size(); w-- > 0;) {
+      if (drop[w]) {
+        writes.erase(writes.begin() + static_cast<std::ptrdiff_t>(w));
+      }
+    }
+  }
   // A bounded pair worklist keeps a pathological multi-port memory from
   // monopolizing synthesis. Budget-outs preserve the original behavior.
   size_t pairs = 0;
@@ -746,8 +856,8 @@ Memory_satopt optimize_memories(const std::vector<std::shared_ptr<hhds::Graph>>&
       entry = std::move(queries);
     }
   }
-  std::print("[pass.satopt] memory: {} write merges, {} read merges, {} dead ports, {} unreachable collision bits\n", result.merged_writes, result.merged_reads,
-             result.dead_ports, result.collision_bits);
+  std::print("[pass.satopt] memory: {} write merges, {} read merges, {} dead ports, {} unreachable collision bits, {} clear port(s) folded into the reset\n",
+             result.merged_writes, result.merged_reads, result.dead_ports, result.collision_bits, result.reset_ports);
   return result;
 }
 }  // namespace livehd::satopt

@@ -456,7 +456,13 @@ Report run(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, const Option
       case Stage::odc       : sweep_values(graphs, Sweep::odc, opts.profile, opts.cache_dir, r, meter); break;
       case Stage::resub     : sweep_values(graphs, Sweep::resub, opts.profile, opts.cache_dir, r, meter); break;
       case Stage::simp_ctrl : simplify_controls(graphs, r, meter); break;
-      case Stage::boundary  : prove_boundary_bits(graphs, opts.profile, r, meter); break;
+      case Stage::boundary:
+        // Instance boundaries first, on the whole hierarchy (a definition's input constants reach its colors).
+        if (!opts.top.empty()) {
+          prove_instance_bits(graphs, opts.top, opts.profile, r, meter);
+        }
+        prove_boundary_bits(graphs, opts.profile, r, meter);
+        break;
       case Stage::muxtree   : simplify_mux_contexts(graphs, r, meter); break;
       case Stage::share     : share_operators(graphs, r, meter); break;
       case Stage::hotmux:
@@ -495,7 +501,7 @@ Report run(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, const Option
         r.queries = stats.queries;
         r.proven = stats.proven;
         r.reused = stats.reused;
-        r.applied = stats.merged_writes + stats.merged_reads + stats.dead_ports + stats.address_bits;
+        r.applied = stats.merged_writes + stats.merged_reads + stats.dead_ports + stats.address_bits + stats.reset_ports;
         r.bits = stats.collision_bits;
         r.budget_skips = stats.budget_skips;
         break;

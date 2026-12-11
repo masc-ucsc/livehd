@@ -42,7 +42,6 @@
 #include "query.hpp"
 #include "region_cache.hpp"
 #include "satopt.hpp"
-#include "satopt_boundary.hpp"
 #include "satopt_stages.hpp"
 #include "stage_mem.hpp"
 #include "synth_policy.hpp"
@@ -96,12 +95,6 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "read the known constant bits of a value as constants, and a value only partly read crosses as "
                        "`value & read` so the producer drops the unread logic (default true; the synth.boundary_bits spelling)",
                        "true");
-  m.add_label_optional("satopt_boundary",
-                       "true|false: run pass.satopt's `boundary` stage on every colored graph right before it is cut into "
-                       "regions: the bits of a value crossing a color that are proven constant are read as constants by the "
-                       "colors that consume it (set by lhd from pass.satopt / pass.satopt.stages; default false)",
-                       "false");
-  m.add_label_optional("satopt_budget", "the pass.satopt budget knobs for satopt_boundary, `name=value,...` (empty: defaults)", "");
   m.add_label_optional("specialize",
                        "true|false: run pass.specialize (constant instance inputs folded into state-free callees) on "
                        "the private copy after pass.color (default true; the synth.specialize spelling)",
@@ -1356,46 +1349,14 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   if (incr) {
     mapper.set_incr(incr.get());
   }
-  // pass.satopt's boundary stage, on each graph the partitioner is about to cut (its final colors are on it): what a
-  // color's logic makes constant is otherwise a free input of the colors that read it.
-  livehd::satopt::Report boundary_report;
-  double boundary_ms = 0, boundary_instances_ms = 0;
+  // pass.satopt's proof-backed `boundary` stage is not run here: lhd synth runs it as its own pass.satopt step
+  // after pass.color, ahead of either mapper (pass/satopt/README.md).
   std::function<void(hhds::Graph*)> boundary_stage;
-  std::optional<livehd::satopt::Meter> boundary_meter;
   // synth.boundary_bits: the structural part, always on. No constant and no unread bit crosses a color.
   livehd::synth::Color_boundary_stats color_boundary;
   const bool boundary_bits = var.get("boundary_bits", "true") != "false";
   if (boundary_bits) {
     boundary_stage = [&color_boundary](hhds::Graph* graph) { color_boundary.add(livehd::synth::trim_color_boundaries(graph)); };
-  }
-  if (var.get("satopt_boundary", "false") == "true") {
-    std::string error;
-    const auto budget = livehd::satopt::parse_budget(var.get("satopt_budget", ""), &error);
-    if (!budget) {
-      livehd::diag::err("pass.abc", "bad-option", "io").msg("pass.abc: satopt_budget: {}", error).fatal();
-    }
-    boundary_meter.emplace(*budget);
-    // First across the instance boundaries, on the whole private hierarchy: a definition is cut (children first)
-    // before its parents are looked at, so this cannot wait for the partitioner.
-    {
-      const auto start = std::chrono::steady_clock::now();
-      boundary_meter->begin_stage(1);
-      livehd::satopt::prove_instance_bits(resolve_graphs, top, livehd::satopt::Profile::shared, boundary_report.at(livehd::satopt::Stage::boundary),
-                                          *boundary_meter);
-      boundary_instances_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    }
-    boundary_stage = [&boundary_report, &boundary_ms, &boundary_meter, &color_boundary, boundary_bits, budget = *budget](hhds::Graph* graph) {
-      if (boundary_bits) {
-        color_boundary.add(livehd::synth::trim_color_boundaries(graph));
-      }
-      const auto start = std::chrono::steady_clock::now();
-      livehd::satopt::Options sat;
-      sat.stages = livehd::satopt::Stage_set{livehd::satopt::Stage::boundary};
-      sat.profile = livehd::satopt::Profile::shared;
-      sat.budget = budget;
-      boundary_report.merge(livehd::satopt::run(graph, sat, &*boundary_meter));
-      boundary_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    };
   }
   bool dbg = false;
   const bool partitioned = Pass_partition::build_decomposition(
@@ -1413,14 +1374,6 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
     std::print("pass.abc boundary bits: {} constant bit(s) of {} value(s), {} unread bit(s) of {} value(s)\n", color_boundary.constant_bits,
                color_boundary.constant_values, color_boundary.unread_bits, color_boundary.unread_values);
   }
-  if (var.get("satopt_boundary", "false") == "true") {
-    const auto& r = boundary_report.at(livehd::satopt::Stage::boundary);
-    std::print(
-        "pass.abc satopt boundary: instances {:.1f} ms + colors {:.1f} ms over {} graph(s), {} candidate value(s), {} "
-        "queries, {} proven, {} refuted, {} unknown, {} constant bit(s), {} budget skip(s)\n",
-        boundary_instances_ms, boundary_ms, boundary_report.graphs, r.candidates, r.queries, r.proven, r.refuted, r.unknown, r.bits, r.budget_skips);
-  }
-
   mapper.finish_parallel();
   livehd::debug::stage_memory("pass.abc", "regions-mapped");
   if (!partitioned) {

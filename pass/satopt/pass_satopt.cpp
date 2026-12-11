@@ -4,7 +4,10 @@
 // committed in place (todo/livehd/2s-satopt A). Every rewrite is proven on the
 // definition with free inputs, so it holds for every instance, and keeps every
 // observable check (satopt_stages.hpp, Profile::shared). The optimized graphs
-// are what later emits, simulation, LEC and synthesis read.
+// are what later emits, simulation, LEC and synthesis read. lhd synth also
+// runs it on its in-memory design ahead of either mapper (pass.abc or
+// pass.usyn): profile=synthesis before pass.color, then the colored
+// `boundary` stage after it. No mapper runs satopt itself and ABC is optional.
 #include <fstream>
 #include <print>
 #include <string>
@@ -57,7 +60,30 @@ public:
 
     livehd::satopt::Options opts;
     opts.stages = *stages;
-    opts.profile = livehd::satopt::Profile::shared;
+    const auto profile = var.get("profile", "shared");
+    if (profile != "shared" && profile != "synthesis") {
+      livehd::diag::err("pass.satopt", "bad-profile", "syntax").msg("pass.satopt profile: expected shared|synthesis, got '{}'", profile).fatal();
+      return;
+    }
+    opts.profile = profile == "synthesis" ? livehd::satopt::Profile::synthesis : livehd::satopt::Profile::shared;
+    // Stage boundary reads a definition's input constants off the instances under `top` only. When another given
+    // graph (also copied to `out`) instantiates one of those definitions, prove the colors only.
+    bool top_closed = !top.empty();
+    for (const auto& g : var.graphs) {
+      if (!top_closed) {
+        break;
+      }
+      if (!g || seen.contains(std::string(g->get_name()))) {
+        continue;
+      }
+      for (const auto& def : g->definitions().graphs()) {
+        if (def && def.get() != g.get() && seen.contains(std::string(def->get_name()))) {
+          top_closed = false;
+          break;
+        }
+      }
+    }
+    opts.top = top_closed ? top : std::string{};
     opts.cache_dir = std::string{var.get("cache_dir", "")};
     for (const auto key : livehd::satopt::kBudgetKeys) {
       if (const auto value = var.get(key, ""); !value.empty() && !livehd::satopt::set_budget(opts.budget, key, value, &error)) {
@@ -136,6 +162,10 @@ public:
     method.add_label_optional("cone_max", "Per-query cone size above which the solver is skipped", "50000");
     method.add_label_optional("samples", "Simulation patterns per value", "64");
     method.add_label_optional("report", "INTERNAL file the run's stage report (JSON) is written to", "");
+    method.add_label_optional("profile",
+                              "INTERNAL shared (keep every observable check) or synthesis (lhd synth's in-memory design ahead of "
+                              "either mapper: obligations ignored, memory don't-cares refined)",
+                              "shared");
     method.add_label_optional("out", "INTERNAL output graph_library directory (the --emit-dir lg: slot)", "");
     method.add_label_optional("cache_dir", "INTERNAL persistent proof cache under the named workdir", "");
     register_pass(method);

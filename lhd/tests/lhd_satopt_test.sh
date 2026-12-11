@@ -111,6 +111,9 @@ for mode in on off explicit default-synth; do
 done
 run synth "$SRC" --top top --set synth.liberty="$LIB" --set synth.timing=false \
   --set pass.satopt=true --set lhd.jobs=1 --workdir "$W/on" --result-json "$W/warm.json"
+# The same satopt steps run ahead of the native mapper (no mapper runs satopt itself).
+run synth "$SRC" --top top --set synth.liberty="$LIB" --set synth.timing=false --set synth.mapper=usyn \
+  --set pass.satopt=true --set lhd.jobs=1 --workdir "$W/usyn-on" --result-json "$W/usyn-on.json"
 # Synthesis of an lg: input maps what compile produced: no satopt by default.
 run synth lg:"$W/original" --top instance_out_struct_ident.top --set synth.liberty="$LIB" --set synth.timing=false \
   --set lhd.jobs=1 --workdir "$W/lgin" --result-json "$W/lgin.json"
@@ -159,18 +162,71 @@ comment = data('edit-comment').get('satopt')
 assert comment is None or comment['stages']['hotmux']['reused'] == comment['stages']['hotmux']['proven'] > 0, comment
 semantic = data('edit-semantic')['satopt']['stages']['hotmux']
 assert semantic['reused'] == 0 and semantic['proven'] > 0, semantic
-# Explicit opt-in runs every stage in synth's compile step and reports in
-# the result's "satopt" member; the mapper runs no satopt of its own.
-for name in ('on', 'explicit'):
-    assert satopt_steps(name) == 1, data(name)['recipe']
+# Explicit opt-in runs every stage in synth's compile step, then pass.satopt
+# ahead of either mapper (profile=synthesis before pass.color, the colored
+# `boundary` stage after it), and reports in the result's "satopt" member; the
+# mapper runs no satopt of its own.
+def satopt_recipe(name):
+    return [re.sub(r' (cache_dir|report):\S+', '', s) for s in data(name)['recipe'] if s.startswith('pass.satopt')]
+for name in ('on', 'explicit', 'usyn-on'):
+    steps = satopt_recipe(name)
+    assert len(steps) == 3, data(name)['recipe']
+    assert 'profile:synthesis' in steps[1] and 'stages:boundary' in steps[2], steps
+    recipe = data(name)['recipe']
+    color = next(i for i, s in enumerate(recipe) if s.startswith('pass.color'))
+    mapper = next(i for i, s in enumerate(recipe) if s.startswith('pass.abc') or s.startswith('pass.usyn'))
+    sat = [i for i, s in enumerate(recipe) if s.startswith('pass.satopt')]
+    assert sat[1] < color < sat[2] < mapper, recipe
     stages = data(name)['satopt']['stages']
     assert not any(s['state'] == 'disabled' for s in stages.values()), stages
     assert sum(s['applied'] for s in stages.values()) > 0, stages
     assert 'satopt' not in data(name)['qor'].get('abc', {}), name
+assert satopt_recipe('on') == satopt_recipe('usyn-on'), (satopt_recipe('on'), satopt_recipe('usyn-on'))
 for name in ('off', 'default-synth', 'lgin'):
     assert satopt_steps(name) == 0, data(name)['recipe']
     assert 'satopt' not in data(name), name
 assert data('warm')['incremental']['abc']['hits'] > 0
+PY
+# Whole-array clears folded into the memory reset (memory stage, synthesis profile, ahead of either mapper): the
+# reset and flush loops write 0 to every entry through 32 constant-address ports; both groups become the reset pin,
+# the netlist proves against the source, and a write after the flush (higher priority) blocks the fold.
+for kind in fold block; do
+  if [[ "$kind" == fold ]]; then
+    body='if (rst) begin for (i = 0; i < 16; i = i + 1) m[i] <= 8'"'"'d0; end else begin
+      if (we) m[wa] <= d;
+      if (flush) for (i = 0; i < 16; i = i + 1) m[i] <= 8'"'"'d0; end'
+  else
+    body='if (flush) for (i = 0; i < 16; i = i + 1) m[i] <= 8'"'"'d0;
+    if (we) m[wa] <= d;'
+  fi
+  cat > "$W/clear_$kind.v" <<EOF
+module top(input clk, input rst, input flush, input we, input [3:0] wa, input [3:0] ra, input [7:0] d, output [7:0] q);
+  reg [7:0] m[0:15];
+  integer i;
+  always @(posedge clk) begin
+    $body
+  end
+  assign q = m[ra];
+endmodule
+EOF
+  for mapper in abc usyn; do
+    "$LHD" synth "$W/clear_$kind.v" --top top --set synth.liberty="$LIB" --set synth.timing=false --set synth.mapper=$mapper \
+      --set pass.satopt=true --set lhd.jobs=1 --emit-dir lg:"$W/clear-$kind-$mapper" --workdir "$W/clear-$kind-$mapper-w" \
+      --result-json "$W/clear-$kind-$mapper.json" -q
+    "$LHD" lec --set formal.effort=proof --impl lg:"$W/clear-$kind-$mapper" --ref "$W/clear_$kind.v" --lib lg:"$W/models" --top top \
+      --set pass.satopt=false --set formal.work_budget=60 --workdir "$W/clear-lec-$kind-$mapper" --result-json "$W/clear-lec-$kind-$mapper.json" -q
+  done
+done
+python3 - "$W" <<'PY'
+import json, pathlib, sys
+w = pathlib.Path(sys.argv[1])
+for mapper in ('abc', 'usyn'):
+    for kind, folded in (('fold', 32), ('block', 0)):
+        d = json.loads((w / f'clear-{kind}-{mapper}.json').read_text())
+        memory = d['satopt']['stages']['memory']
+        assert memory['applied'] == folded, (kind, mapper, memory)
+        lec = json.loads((w / f'clear-lec-{kind}-{mapper}.json').read_text())['lec']['verdict']
+        assert lec in ('proven-full', 'proven-bounded'), (kind, mapper, lec)
 PY
 "$LHD" help pass satopt > /dev/null
 "$LHD" describe 'pass satopt' > /dev/null

@@ -3,19 +3,25 @@
 `pass/satopt` is one engine with independently selectable stages
 (todo/livehd/2s-satopt). It simplifies an LGraph with rewrites that are each
 proven, commits them to the graph, and reports what each stage cost and did.
-It runs in exactly two places, both with the shared profile:
+It is an independent pass (no mapper runs it, and it needs no ABC). It runs in
+these places:
 
-| Caller | Stages |
-|---|---|
-| the compile graph pipeline (after cprop/bitwidth, before pass.formal) | `pass.satopt.stages` (default: every stage) |
-| `lhd pass satopt lg:DIR --emit-dir lg:OUT` | same |
+| Caller | Profile | Stages |
+|---|---|---|
+| the compile graph pipeline (after cprop/bitwidth, before pass.formal) | shared | `pass.satopt.stages` (default: every stage) |
+| `lhd pass satopt lg:DIR --emit-dir lg:OUT` | shared | same |
+| `lhd synth`, ahead of either mapper, before `pass.color` (in-memory design; `<root>/lg` is not rewritten) | synthesis | same |
+| `lhd synth`, after `pass.color`, before the mapper | shared | `boundary` only, when selected |
+
+The two `lhd synth` steps are identical for `synth.mapper=abc` and `usyn`: both
+mappers receive the same optimized design.
 
 `pass.satopt` is the single public enable switch for the compile step. It is
 off by default for every command, including `lhd synth` and `lhd lec`, for both
 source and compiled inputs. Enable it with `--set pass.satopt=true` or a
 configuration setting, or run `lhd pass satopt` explicitly. The mappers never
 run satopt themselves; mapper-local `pass.abc.satopt`/`pass.usyn.satopt` options
-are retired. When enabled, all stages run unless `pass.satopt.stages` narrows them.
+and pass.abc's `satopt_boundary` label are retired. When enabled, all stages run unless `pass.satopt.stages` narrows them.
 
 SAT proofs preserve behavior, but simplifying the graph does not guarantee
 better mapped area or delay. SAT remains opt-in because the evaluated designs
@@ -42,10 +48,10 @@ default; an explicit `pass.satopt.stages` list replaces that.
 | `muxtree` | a private binary select or exclusive Hotmux control has constant truth under at most four ancestor facts; matching simulation columns nominate, a query-local implication proves | on |
 | `share` | arithmetic in separate mux regions has exclusive complete activations; share matching operands only after proving exclusivity and rejecting dependency cycles | on |
 | `hotmux` | per-bit mux-arm facts (an arm bit is 0/1/equal/complement to another arm's bit whenever selected; ABC `&fraig`), then Hotmux collapse: `unique if` controls proven exclusive globally are stamped proven and cprop's mux sharing absorbs them | on |
-| `memory` | memory ports: synthesis merges/removes/narrows; shared only ties a write enable proven never active | on |
+| `memory` | memory ports: synthesis merges/removes/narrows ports, clears read/write collision windows (`fwd`/`undef` bits) proven unreachable, and folds whole-array clears into the reset (a group of write ports with one enable whose constant addresses cover every entry with the entry's reset value -- a Verilog `for` flush/reset loop -- becomes `reset \|= enable`, when every later write is proven exclusive with it and no read forwards from it; a memory with no contents takes the cleared words as `initial`); shared only ties a write enable proven never active | on |
 | `resub` | experimental: a one-bit output whose private cone has 2+ cells re-expressed as And/Or/Xor/And-not of two nearby one-bit values | on |
 | `simp_ctrl` | derive and prove a Boolean function over up to three existing one-bit signals for mux selects and Flop/memory enables; commit only when it removes more cells than it adds | on |
-| `boundary` | bits of a value that crosses a synthesis color, or an instance boundary, proven constant (0 or 1, any position); the colors or definitions that read it read `Or(And(value, keep), constant)` | on (needs colors: inapplicable in the compile step; `lhd synth`'s mapper runs it) |
+| `boundary` | bits of a value that crosses a synthesis color, or an instance boundary, proven constant (0 or 1, any position); the colors or definitions that read it read `Or(And(value, keep), constant)` | on (needs colors: inapplicable in the compile step; `lhd synth` runs it after pass.color) |
 
 Targets of the value stages are operation cells only (Sum, Mult, Div, And, Or,
 Xor, Not, Ror, Rxor, Popcount, EQ, LT, GT, SHL, SRA, two-arm Mux, Hotmux);
@@ -55,15 +61,16 @@ alone on purpose: rebuilding a value from lanes hid an affine shift amount
 from the word-select ware and grew a 4:1 word select 4x.
 
 `boundary` (`satopt_boundary.cpp`) is the one stage that reads the synthesis colors, so it cannot run in the
-compile step (it reports `inapplicable` there). Under `lhd synth` the mapper (`pass.abc`, label `satopt_boundary`,
-set by lhd when `pass.satopt=true` and the stage is selected) runs it on its private copy, in two parts:
+compile step (it reports `inapplicable` there). Under `lhd synth` (`pass.satopt=true` and the stage selected)
+lhd runs it as its own `pass.satopt` step right after `pass.color`, on the in-memory colored design, before
+either mapper, with `cleanup=false` (a fold would leave new cells uncolored). With `--top` it has two parts:
 
-1. **Instances** (`prove_instance_bits`, once, on the whole private hierarchy before it is cut). The constant bits
+1. **Instances** (`prove_instance_bits`, once, on the whole hierarchy). The constant bits
    of every definition output are read as constants by each instance's readers, and the bits of a definition
    input that *every* instance drives with one constant are read as constants inside the definition, to a
    fixpoint of at most six rounds. The shared structural pass before it (`pass.specialize`, the per-bit join)
    already carries what `bit_facts::known_bits` can read off the graph; this adds what only a proof finds.
-2. **Colors** (`prove_boundary_bits`, on each graph right before the partitioner cuts it, its final colors on it).
+2. **Colors** (`prove_boundary_bits`, on each colored definition).
    A combinational value read by a cell of another color is proven bit by bit; each reading color gets its own
    `Or(And(value, keep), constant)` cells, so its region sees the constants instead of free inputs.
 
@@ -136,7 +143,8 @@ update, memory behavior, opaque interface, `unique if` exclusivity obligation
 in a replacement, and a rewrite that would leave every arm identical needs the
 controls proven exclusive first), property markers (Sub nodes), and the latch
 contract (a latch Q stays a direct arm of its hold mux). `Profile::synthesis`
-may ignore obligations and refine memory don't-cares.
+(lhd synth's pre-color step, for either mapper) may ignore obligations and
+refine memory don't-cares.
 
 ## Simulation and proofs
 
