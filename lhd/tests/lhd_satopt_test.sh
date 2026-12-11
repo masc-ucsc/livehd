@@ -182,6 +182,7 @@ for name in ('on', 'explicit', 'usyn-on'):
     assert sum(s['applied'] for s in stages.values()) > 0, stages
     assert 'satopt' not in data(name)['qor'].get('abc', {}), name
 assert satopt_recipe('on') == satopt_recipe('usyn-on'), (satopt_recipe('on'), satopt_recipe('usyn-on'))
+# The default runs only satopt's memory stage, and only on a design with a memory (this one has none).
 for name in ('off', 'default-synth', 'lgin'):
     assert satopt_steps(name) == 0, data(name)['recipe']
     assert 'satopt' not in data(name), name
@@ -217,9 +218,19 @@ EOF
       --set pass.satopt=false --set formal.work_budget=60 --workdir "$W/clear-lec-$kind-$mapper" --result-json "$W/clear-lec-$kind-$mapper.json" -q
   done
 done
+# pass.satopt unset: lhd synth runs the memory stage alone (one step, profile=synthesis) on a design with a
+# memory, so the clear still folds by default.
+"$LHD" synth "$W/clear_fold.v" --top top --set synth.liberty="$LIB" --set synth.timing=false --set lhd.jobs=1 \
+  --workdir "$W/clear-default-w" --result-json "$W/clear-default.json" -q
 python3 - "$W" <<'PY'
 import json, pathlib, sys
 w = pathlib.Path(sys.argv[1])
+d = json.loads((w / 'clear-default.json').read_text())
+steps = [s for s in d['recipe'] if s.startswith('pass.satopt')]
+assert len(steps) == 1 and 'stages:memory' in steps[0] and 'profile:synthesis' in steps[0], steps
+stages = d['satopt']['stages']
+assert stages['memory']['applied'] == 32, stages['memory']
+assert all(s['state'] == 'disabled' for k, s in stages.items() if k != 'memory'), stages
 for mapper in ('abc', 'usyn'):
     for kind, folded in (('fold', 32), ('block', 0)):
         d = json.loads((w / f'clear-{kind}-{mapper}.json').read_text())

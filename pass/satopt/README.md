@@ -10,7 +10,7 @@ these places:
 |---|---|---|
 | the compile graph pipeline (after cprop/bitwidth, before pass.formal) | shared | `pass.satopt.stages` (default: every stage) |
 | `lhd pass satopt lg:DIR --emit-dir lg:OUT` | shared | same |
-| `lhd synth`, ahead of either mapper, before `pass.color` (in-memory design; `<root>/lg` is not rewritten) | synthesis | same |
+| `lhd synth`, ahead of either mapper, before `pass.color` (in-memory design; `<root>/lg` is not rewritten) | synthesis | same; `memory` only when `pass.satopt` is unset (and the design has a memory) |
 | `lhd synth`, after `pass.color`, before the mapper | shared | `boundary` only, when selected |
 
 The two `lhd synth` steps are identical for `synth.mapper=abc` and `usyn`: both
@@ -18,7 +18,11 @@ mappers receive the same optimized design.
 
 `pass.satopt` is the single public enable switch for the compile step. It is
 off by default for every command, including `lhd synth` and `lhd lec`, for both
-source and compiled inputs. Enable it with `--set pass.satopt=true` or a
+source and compiled inputs, with one exception: `lhd synth` with `pass.satopt`
+unset runs the `memory` stage alone ahead of the mapper (synthesis profile, no
+`boundary` step) when the design has a memory -- measured 2026-12-11, clear loops
+-5..-28% area, other memory tiles within +-2%, `abc_memall` +2..8%.
+`pass.satopt=false` turns that off too. Enable it with `--set pass.satopt=true` or a
 configuration setting, or run `lhd pass satopt` explicitly. The mappers never
 run satopt themselves; mapper-local `pass.abc.satopt`/`pass.usyn.satopt` options
 and pass.abc's `satopt_boundary` label are retired. When enabled, all stages run unless `pass.satopt.stages` narrows them.

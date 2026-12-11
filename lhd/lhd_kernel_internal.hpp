@@ -423,7 +423,7 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
            "or --emit-dir report:DIR to keep it";
   }
   if ((method == "pass.abc" || method == "pass.usyn") && flag == "satopt") {
-    return "use --set pass.satopt=true|false (satopt runs in the compile step; default false for every command)";
+    return "use --set pass.satopt=true|false (satopt runs in the compile step, default false; unset, lhd synth runs its memory stage ahead of the mapper)";
   }
   if (method == "pass.abc" || method == "pass.usyn") {
     for (const auto key : kSynthMapperLabels) {

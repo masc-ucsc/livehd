@@ -77,7 +77,8 @@ Liberty model generation (`pass liberty gensim` reads Liberty with LiveHD's own
 reader) and CVC5 remain available. The optional ABC
 cone accelerator returns `Unsupported` for every obligation, leaving those
 obligations with CVC5. No missing accelerator can produce a proven cut.
-`pass.satopt` stays off unless explicitly enabled.
+`pass.satopt` stays off unless explicitly enabled, except that `lhd synth` with it unset runs the `memory` stage
+alone ahead of the mapper on a design with a memory (`pass.satopt=false` turns that off).
 
 `python3 scripts/check_usyn_noabc.py --mode opt` runs the dependency removal audit:
 it copies current sources to a disposable directory, removes `pass/abc`, its

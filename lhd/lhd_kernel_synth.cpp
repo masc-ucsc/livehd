@@ -4984,11 +4984,38 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // netlist and refine memory don't-cares (port merges, collision windows proven unreachable). It runs before
   // pass.color: its new cells carry no color. The colored `boundary` stage runs after pass.color (below).
   // <root>/lg stays the compile's output: the rewrite lives on the in-memory graphs only.
-  const bool synth_satopt = !input_mapped && !steps_resume && satopt_setting(opts).value_or(false);
+  // Unset pass.satopt runs the `memory` stage alone (whole-array clears folded into the reset, port merges,
+  // collision windows): the measured win on clear loops, nothing to do without a memory (then no step at all).
+  // pass.satopt=true runs every stage (or the pass.satopt.stages list); pass.satopt=false runs none.
+  const auto satopt_explicit = satopt_setting(opts);
+  std::optional<std::string> satopt_stages;  // the user's pass.satopt.stages, if any
+  for (const auto& [key, value] : opts.sets) {
+    if (key == "pass.satopt.stages") {
+      satopt_stages = value;
+    }
+  }
+  const bool satopt_memory_default = !satopt_explicit && !satopt_stages && [&] {
+    for (const auto& g : var.graphs) {
+      if (!g) {
+        continue;
+      }
+      for (const auto n : g->body().nodes()) {
+        if (livehd::graph_util::type_op_of(n) == Ntype_op::Memory) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }();
+  const bool synth_satopt = !input_mapped && !steps_resume && (satopt_explicit.value_or(false) || satopt_memory_default);
   if (synth_satopt) {
     Eprp_var::Eprp_dict labels;
     labels["top"] = top;
-    run_satopt_step(var, std::move(labels), opts, res, {{"profile", "synthesis"}});
+    Eprp_var::Eprp_dict forced{{"profile", "synthesis"}};
+    if (satopt_memory_default) {
+      forced["stages"] = "memory";
+    }
+    run_satopt_step(var, std::move(labels), opts, res, forced);
   }
 
   // ---- 2. repeated-cone reduction + coloring ---------------------------------
@@ -5068,14 +5095,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     color_labels = labels;
     // satopt's `boundary` stage reads the final colors: the instance boundaries of the hierarchy, then every value a
     // color reads from another. Shared profile, no cleanup (a fold would leave the new cells uncolored).
-    if (synth_satopt) {
-      std::string stages;
-      for (const auto& [key, value] : opts.sets) {
-        if (key == "pass.satopt.stages") {
-          stages = value;
-        }
-      }
-      if (const auto set = livehd::satopt::parse_stages(stages, livehd::satopt::Profile::shared); set && set->has(livehd::satopt::Stage::boundary)) {
+    if (synth_satopt && !satopt_memory_default) {
+      if (const auto set = livehd::satopt::parse_stages(satopt_stages.value_or(""), livehd::satopt::Profile::shared);
+          set && set->has(livehd::satopt::Stage::boundary)) {
         Eprp_var::Eprp_dict sat;
         sat["top"] = top;
         run_satopt_step(var, std::move(sat), opts, res, {{"stages", "boundary"}, {"profile", "shared"}, {"cleanup", "false"}});
