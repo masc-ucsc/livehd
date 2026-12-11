@@ -1231,9 +1231,9 @@ private:
                                                        "set_clock_sense",    "set_sense",           "set_clock_gating_check", "set_min_pulse_width",
                                                        "set_max_transition", "set_max_capacitance", "set_min_capacitance",    "set_max_time_borrow",
                                                        "set_resistance",     "set_fanout_load",     "set_port_fanout_number", "set_input_noise"};
-    static const std::set<std::string_view> queries{"get_ports",  "get_port",     "get_pins",   "get_pin",     "get_nets",      "get_net",
-                                                    "get_clocks", "get_clock",    "get_cells",  "get_cell",    "get_lib_cells", "get_lib_cell",
-                                                    "get_libs",   "get_lib_pins", "all_inputs", "all_outputs", "all_clocks",    "current_design"};
+    static const std::set<std::string_view> queries{"get_ports",  "get_port",    "get_pins",   "get_pin",        "get_nets",     "get_net",      "get_clocks",
+                                                    "get_clock",  "get_cells",   "get_cell",   "get_lib_cells",  "get_lib_cell", "get_libs",     "get_lib_pins",
+                                                    "all_inputs", "all_outputs", "all_clocks", "current_design", "get_name",     "get_full_name"};
     static const std::set<std::string_view> modelled{"set_clock_latency",      "set_timing_derate",   "set_propagated_clock",  "create_clock",
                                                      "create_generated_clock", "set_clock_groups",    "set_clock_uncertainty", "set_clock_transition",
                                                      "set_input_delay",        "set_output_delay",    "set_input_transition",  "set_load",
@@ -1276,6 +1276,16 @@ private:
         result = tcl::list_join(out);
       } else if (name == "current_design") {
         result = std::string{mark, 'D', ':'} + "design";
+      } else if (name == "get_name" || name == "get_full_name") {
+        // OpenSTA's object name accessors: the names of the objects in a handle list.
+        if (w.size() != 2) {
+          throw Error("wrong # args: " + name + " object");
+        }
+        std::vector<std::string> names;
+        for (const auto& item : tcl::list_split(w[1])) {
+          names.push_back(plain_of(item));
+        }
+        result = names.size() == 1 ? names.front() : tcl::list_join(names);
       } else if (name == "create_clock") {
         result = create_clock(w);
       } else if (name == "create_generated_clock") {

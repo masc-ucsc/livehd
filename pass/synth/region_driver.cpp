@@ -49,8 +49,10 @@ namespace gu = livehd::graph_util;
 namespace {
 // A graph input, or pure wiring from one, has no internal driver to buffer. Follow an
 // instance output into its definition and resume at the parent when reaching an input.
+// With `driven_roots`, an input of a design root (a graph in neither `instantiated`) is a
+// primary input with a real driver (Driver_options::primary_input_trees): its loads are treed.
 absl::flat_hash_set<hhds::Pin_class> primary_fanout_pins(const partition::Region_body& rb, const std::set<std::pair<hhds::Gid, std::string>>& derived_ports,
-                                                         std::string* recipe) {
+                                                         const absl::flat_hash_set<hhds::Gid>* driven_roots_except, std::string* recipe) {
   std::vector<hhds::Node_class> stack;
   const auto primary_driver = [&](auto&& self, const hhds::Pin_class& pin, int depth) -> bool {
     if (pin.is_invalid() || depth <= 0) {
@@ -61,6 +63,9 @@ absl::flat_hash_set<hhds::Pin_class> primary_fanout_pins(const partition::Region
     }
     if (gu::is_graph_input_pin(pin)) {
       if (stack.empty()) {
+        if (driven_roots_except != nullptr && !driven_roots_except->contains(rb.src->get_gid())) {
+          return false;  // a primary input with a real driver
+        }
         return !derived_ports.contains({rb.src->get_gid(), std::string{pin.get_pin_name()}});
       }
       const auto instance = stack.back();
@@ -511,6 +516,7 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
       if (child == nullptr) {
         continue;
       }
+      instantiated_.insert(child->get_gid());
       for (auto sink : n.inp_sorted_pins()) {
         const std::pair<hhds::Gid, std::string> port{child->get_gid(), std::string{sink.get_pin_name()}};
         for (const auto& drv : sink.get_driver_pins()) {
@@ -946,6 +952,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
           worker->graph_ware_policy_ = graph_ware_policy_;
           worker->design_state_bits_ = design_state_bits_;
           worker->derived_ports_ = derived_ports_;
+          worker->instantiated_ = instantiated_;
           worker->dff_ = dff_;
           worker->dff_ladder_ = dff_ladder_;
           worker->areset_ladder_[0] = areset_ladder_[0];
@@ -1389,7 +1396,10 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   absl::flat_hash_set<hhds::Pin_class> primary;
   if (opts_.post_fanout >= 2) {
     recipe += std::format("|ftree={}{}/{}", opts_.post_cap_only ? "cap" : "load", opts_.post_fanout, opts_.boundary_buffer);
-    primary = primary_fanout_pins(rb, derived_ports_, incr_ && rb.pre_body ? &recipe : nullptr);
+    if (opts_.primary_input_trees) {
+      recipe += std::format("|pitree={}", instantiated_.contains(rb.src->get_gid()) ? 0 : 1);
+    }
+    primary = primary_fanout_pins(rb, derived_ports_, opts_.primary_input_trees ? &instantiated_ : nullptr, incr_ && rb.pre_body ? &recipe : nullptr);
   }
   if (opts_.derived_clock) {
     recipe += "|dclk=1";

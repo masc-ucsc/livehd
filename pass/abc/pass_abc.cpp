@@ -1098,6 +1098,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   opts.boundary_buffer = boundary_buffer;
   opts.boundary_rounds = boundary_rounds;
   opts.boundary_drive = boundary_drive;
+  opts.primary_input_trees = !boundary_drive.empty() && boundary_drive != "none";
   opts.io_load = io_load;
   opts.max_fanout = static_cast<uint32_t>(max_fanout);
   opts.post_fanout = fanout_trees == "post" ? opts.max_fanout : 0;

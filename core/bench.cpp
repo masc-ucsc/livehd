@@ -898,6 +898,9 @@ bool start(const Config& config, std::string* children_dir) {
 }
 
 Report finish(unsigned jobs) {
+  if (g_forked.load(std::memory_order_relaxed)) {
+    return {};  // a forked child: the parent's sampler may have held r.mu at the fork, so never take it here
+  }
   auto& r = rec();
   {
     std::lock_guard lock(r.mu);

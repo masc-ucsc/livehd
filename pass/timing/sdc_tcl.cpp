@@ -6,7 +6,9 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <regex>
+#include <sstream>
 #include <utility>
 
 namespace livehd::timing::fast::tcl {
@@ -433,11 +435,21 @@ private:
         op = 3;
       } else if (take_word("ne")) {
         op = 4;
+      } else if (take_word("in")) {
+        op = 5;
+      } else if (take_word("ni")) {
+        op = 6;
       } else {
         return a;
       }
       auto b = relational(skip);
       if (skip) {
+        continue;
+      }
+      if (op >= 5) {  // list membership
+        const auto items = list_split(text_of(b));
+        const bool member = std::ranges::find(items, text_of(a)) != items.end();
+        a = num(op == 5 ? member : !member, true);
         continue;
       }
       bool same;
@@ -1765,6 +1777,17 @@ std::string Interp::builtin(Words& w, bool& known) {
   }
   if (name == "puts") {
     return {};
+  }
+  if (name == "source") {
+    // A constraint file split over several files (a wrapper that sets variables and sources a shared body).
+    args(1, 1, "source fileName");
+    std::ifstream file(w[1]);
+    if (!file) {
+      throw Error("couldn't read file \"" + w[1] + "\": no such file or directory");
+    }
+    std::stringstream text;
+    text << file.rdbuf();
+    return eval(text.str());
   }
   known = false;
   return {};

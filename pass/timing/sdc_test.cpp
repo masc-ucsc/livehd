@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
@@ -186,6 +187,9 @@ TEST(SdcTcl, Expressions) {
   EXPECT_EQ(run("expr {max(1, 2.5, 2)}"), "2.5");
   EXPECT_EQ(run("expr {int(3.7) + round(2.5) + abs(-1)}"), "7");
   EXPECT_EQ(run("expr {1 ? 5 : 6}"), "5");
+  EXPECT_EQ(run("expr {\"b\" in {a b c}}"), "1");
+  EXPECT_EQ(run("expr {\"d\" in {a b c}}"), "0");
+  EXPECT_EQ(run("set l {a b}; expr {\"d\" ni $l}"), "1");
   EXPECT_EQ(run("expr 1e3 + 1"), "1001.0");
   EXPECT_EQ(run("expr 10 % 3"), "1");
   // The side that is not needed is not evaluated.
@@ -306,6 +310,38 @@ set_wire_load_mode enclosed
 
   const auto missing = ports.read("create_clock -name c -period 5 [get_ports clk]\nset_driving_cell -lib_cell NOPE -pin QN [all_inputs -no_clocks]\n");
   EXPECT_TRUE(listed(missing.unsupported, "NOPE")) << all(missing.unsupported);
+}
+
+// A wrapper that sets variables and sources a shared body, which names its clocks with OpenSTA's get_name and
+// filters the clock out of the inputs with `ni` (LogikBench's default.sdc).
+TEST(Sdc, SourcedBodyWithGetNameAndListMembership) {
+  const auto body = std::string(::testing::TempDir()) + "/sdc_body.sdc";
+  {
+    std::ofstream file(body);
+    file << R"(
+set clks [get_ports -quiet {*clk* *clock*}]
+foreach p $clks { create_clock -name [get_name $p] -period $PERIOD $p }
+set names {}
+foreach p $clks { lappend names [get_name $p] }
+set data {}
+foreach p [all_inputs] {
+  if { [get_name $p] ni $names } { lappend data $p }
+}
+set_input_delay 0 -clock clk $data
+set_driving_cell -lib_cell BUF -pin Y $data
+)";
+  }
+  Ports ports;
+  const auto c = ports.read("set PERIOD 100\nsource " + body + "\n");
+  EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
+  ASSERT_EQ(c.clocks.size(), 1u);
+  EXPECT_EQ(c.clocks.front().name, "clk");
+  EXPECT_FLOAT_EQ(c.clocks.front().period_ps, 100);
+  ASSERT_EQ(c.inputs.size(), 3u);  // reset, a[0], a[1]: the clock is not a data input
+  for (const auto& in : c.inputs) {
+    EXPECT_EQ(in.drive_type, ports.types.find("BUF"));
+  }
+  EXPECT_TRUE(listed(ports.read("source /no/such/file.sdc\n").unsupported, "source"));
 }
 
 TEST(Sdc, PortsByPatternBitsAndFalseToOutput) {

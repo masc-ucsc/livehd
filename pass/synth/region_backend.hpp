@@ -66,6 +66,11 @@ struct Driver_options {
   // A placement follows and realizes these trees from positions: synthesis only bounds the nets past the cap.
   bool post_cap_only = false;
   bool boundary_buffer = true;  // include region inputs driven by other cells in fanout buffering
+  // With post_fanout: also tree the loads of the design's primary inputs (the inputs of a graph no other graph
+  // instantiates). Off, a primary input is an ideal port and keeps its loads. A mapper sets it when the user names an
+  // input driver (boundary_drive other than empty or `none`, e.g. the SDC's set_driving_cell): no other pass buffers
+  // a primary input (design_fanout skips them), and that driver then sees every load.
+  bool primary_input_trees = false;
   // The primary clock port is an ideal driver in a timer, so a tree directly under
   // it only adds launch latency. It pays only when the design's registers are so
   // many that the unbuffered port slews every clock pin (minion: 25k flops on one

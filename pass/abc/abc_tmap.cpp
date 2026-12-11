@@ -88,6 +88,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.drop_init = request.drop_init;
   options.derived_clock = request.derived_clock;
   options.boundary_drive = request.boundary_drive;
+  options.primary_input_trees = !request.boundary_drive.empty() && request.boundary_drive != "none";
   options.io_load = request.io_load;
   options.boundary_rounds = request.boundary_rounds;
   options.reg_margin = request.reg_margin;
