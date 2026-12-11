@@ -33,6 +33,11 @@ struct Route_tracks {
     int64_t longest = 0;
   };
   std::map<std::tuple<std::string, bool, int64_t>, Line> lines;
+  // The DEF TRACKS step per (layer, horizontal lines): the smallest gap between the layer's track coordinates on that
+  // axis (horizontal lines sit on Y tracks), as the router takes it. The adjacent line of a wire is this far away.
+  std::map<std::pair<std::string, bool>, int64_t> step;
+  // The distance in DBU to the adjacent line: the DEF track step, else the LEF PITCH of the layer (0: unknown layer).
+  int64_t adjacent(const physical::Technology&, int64_t dbu, const std::string& layer, bool horizontal) const;
 };
 Route_tracks route_tracks(const physical::Technology&, const physical::Floorplan&);
 physical::Rc_net routed_rc(const physical::Technology&, const physical::Floorplan&, const physical::Net&, const std::string& driver,

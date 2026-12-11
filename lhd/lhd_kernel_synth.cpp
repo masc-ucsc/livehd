@@ -9888,7 +9888,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                    // the recovery 2 budgets: unset keeps the router's own
                                    // defaults (recover_total 0.5, recover_expand 8, recover_calls 512, victims 8)
                                    "recover_total", "recover_expand", "recover_calls", "recover_victims", "txn_calls"}) {
-          if (const auto v = synth_set(opts, std::string("route.") + number, route_number_default(number)); v != "0") {
+          // 0 keeps the router's own value, except via_reduce: there 0 is "off" and the router's own default is on.
+          if (const auto v = synth_set(opts, std::string("route.") + number, route_number_default(number));
+              v != "0" || std::string_view(number) == "via_reduce") {
             std::string a = std::string("--") + number;
             std::replace(a.begin(), a.end(), '_', '-');
             args.insert(args.end(), {a, v});

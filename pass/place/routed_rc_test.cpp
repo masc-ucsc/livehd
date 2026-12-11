@@ -260,6 +260,37 @@ TEST(RoutedRc, CouplingProfileFollowsAdjacentTrackOccupancy) {
   const auto alone = route_tracks(f.tech, f.fp);
   EXPECT_NEAR(capacitance(routed_rc(f.tech, f.fp, f.fp.nets[0], "a:A", pins(), coupled, nullptr, nullptr, &alone)), 2, 1e-9);
 }
+TEST(RoutedRc, CouplingOccupancyUsesTheDefTrackStep) {
+  Fixture f;
+  f.tech.layers["M2"].pitch_y = .05;  // LEF: 50 DBU
+  f.fp.tracks = {
+      {"Y", "M2", 30, 40, 70}
+  };  // DEF: horizontal M2 tracks 70 DBU apart (y = 100 is one of them)
+  f.net.name = "n";
+  Net other;
+  other.name = "m";
+  other.wires.push_back({"FIXED", {{"M2", {}, {}, {Route_point{100, 150, 0}, Route_point{600, 150, 0}}}}});
+  f.fp.nets = {f.net, other};
+  auto coupled = model();
+  coupled.coupling_ff_um["M2"] = {1, 4};
+  coupled.via_ff = .5;
+  auto tracks = route_tracks(f.tech, f.fp);
+  EXPECT_EQ(tracks.step.at({"M2", true}), 70);
+  EXPECT_EQ(tracks.adjacent(f.tech, f.fp.dbu, "M2", true), 70);
+  // y = 150 is one LEF pitch away but not on the adjacent DEF track: ground part alone.
+  EXPECT_NEAR(capacitance(routed_rc(f.tech, f.fp, f.fp.nets[0], "a:A", pins(), coupled, nullptr, nullptr, &tracks)), 2, 1e-9);
+  // On the adjacent DEF track (y = 170), half covered: 1 um x (1 + 4 x 0.5) fF/um plus the two vias.
+  f.fp.nets[1].wires[0].paths[0].steps = {
+      Route_point{100, 170, 0},
+      Route_point{600, 170, 0}
+  };
+  tracks = route_tracks(f.tech, f.fp);
+  EXPECT_NEAR(capacitance(routed_rc(f.tech, f.fp, f.fp.nets[0], "a:A", pins(), coupled, nullptr, nullptr, &tracks)), 4, 1e-9);
+  // And the pair: 0.5 um at 4 fF/um.
+  const auto pairs = route_couplings(f.tech, f.fp, tracks, coupled);
+  ASSERT_EQ(pairs.size(), 1u);
+  EXPECT_NEAR(pairs[0].cap_ff, 2.0, 1e-9);
+}
 TEST(RoutedRc, CouplingPairsAreTheParallelOverlapOnAdjacentTracks) {
   Technology tech;
   tech.layers["M2"].pitch_y = .05;  // 50 DBU between horizontal M2 tracks

@@ -124,7 +124,36 @@ Route_tracks route_tracks(const ph::Technology& tech, const ph::Floorplan& fp) {
   for (auto& [key, line] : out.lines) {
     std::ranges::sort(line.spans);
   }
+  std::map<std::pair<std::string, bool>, std::vector<int64_t>> coords;
+  for (const auto& t : fp.tracks) {
+    if (!t.supported() || (t.axis != "X" && t.axis != "Y")) {
+      continue;
+    }
+    auto& c = coords[{t.layer, t.axis == "Y"}];
+    for (int64_t i = 0; i < t.count; ++i) {
+      c.push_back(t.start + i * t.step);
+    }
+  }
+  for (auto& [key, c] : coords) {
+    std::ranges::sort(c);
+    int64_t gap = std::numeric_limits<int64_t>::max();
+    for (size_t i = 1; i < c.size(); ++i) {
+      if (c[i] > c[i - 1]) {
+        gap = std::min(gap, c[i] - c[i - 1]);
+      }
+    }
+    if (gap != std::numeric_limits<int64_t>::max()) {
+      out.step[key] = gap;
+    }
+  }
   return out;
+}
+int64_t Route_tracks::adjacent(const ph::Technology& tech, int64_t dbu, const std::string& layer, bool horizontal) const {
+  if (const auto s = step.find({layer, horizontal}); s != step.end()) {
+    return s->second;
+  }
+  const auto l = tech.layers.find(layer);
+  return l == tech.layers.end() ? 0 : std::llround((horizontal ? l->second.pitch_y : l->second.pitch_x) * double(dbu));
 }
 std::vector<Route_coupling> route_couplings(const ph::Technology& tech, const ph::Floorplan& fp, const Route_tracks& tracks, const Wire_coupling& profile) {
   using Span = std::tuple<int64_t, int64_t, uint32_t>;  // lo, hi, net
@@ -165,7 +194,7 @@ std::vector<Route_coupling> route_couplings(const ph::Technology& tech, const ph
     if (l == tech.layers.end()) {
       continue;
     }
-    const int64_t pitch = std::llround((horizontal ? l->second.pitch_y : l->second.pitch_x) * fp.dbu);
+    const int64_t pitch = tracks.adjacent(tech, fp.dbu, layer, horizontal);
     if (pitch <= 0) {
       continue;
     }
@@ -491,8 +520,7 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
     }
     double c_per_um = found->second.c;
     if (const auto k = coupled ? rc.coupling_ff_um.find(s.layer) : rc.coupling_ff_um.end(); k != rc.coupling_ff_um.end()) {
-      const auto& l = tech.layers.at(s.layer);
-      const int64_t pitch = std::llround((s.horizontal ? l.pitch_y : l.pitch_x) * fp.dbu);
+      const int64_t pitch = tracks->adjacent(tech, fp.dbu, s.layer, s.horizontal);
       double occupied = 0;
       if (pitch > 0 && s.hi > s.lo) {
         for (const int64_t side : {-pitch, pitch}) {

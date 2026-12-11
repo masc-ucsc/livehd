@@ -98,8 +98,7 @@ void add_coupled_neighbors(const ph::Technology& tech, const ph::Floorplan& fp, 
                            const std::set<std::string>& changed, std::set<std::string>& extract) {
   for (const auto& [key, line] : tracks.lines) {
     const auto& [layer, horizontal, cross] = key;
-    const auto& model = tech.layers.at(layer);
-    const int64_t pitch = std::llround((horizontal ? model.pitch_y : model.pitch_x) * fp.dbu);
+    const int64_t pitch = tracks.adjacent(tech, fp.dbu, layer, horizontal);
     if (pitch <= 0) {
       continue;
     }
