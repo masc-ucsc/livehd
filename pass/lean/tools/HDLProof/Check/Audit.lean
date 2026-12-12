@@ -21,6 +21,8 @@ import HDLProof.Check.MooreOut
 import HDLProof.Check.RefMapCausal
 import HDLProof.Check.RefMapWireN
 import HDLProof.Check.ProdRef
+import HDLProof.Check.ProdRefWire
+import HDLProof.Theory.DataIndep
 import HDLProof.Theory.OutOK
 import HDLProof.Sym.Closed
 
@@ -181,5 +183,14 @@ namespace HDLProof
 #audit_axioms Check.ProdRefPasses.toRef
 #audit_axioms Check.prodRef_exec
 #audit_axioms Check.schedPD_eq
+
+-- A wired system through a product verdict (X2, the system theorem's last step), and data
+-- independence (theory extension 3: a memory is the conjunction of its words).
+#audit_axioms Check.wired_start
+#audit_axioms Check.evsFrom_admitted
+#audit_axioms Check.sched_admitted
+#audit_axioms Check.wired_prodRef
+#audit_axioms Theory.memOK_iff_forall_wordOK
+#audit_axioms Theory.memAfter_proj
 
 end HDLProof
