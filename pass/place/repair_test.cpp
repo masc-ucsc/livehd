@@ -603,6 +603,69 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupCollapsesInverterPairsIntoAVirtualTr
   hhds::GraphLibrary kept;
   EXPECT_EQ(remove_synthesis_buffers(*graph, kept, options).inverter_pairs, 0U);
 }
+TEST_F(Buffer_repair, SynthesisBufferCleanupSplitsAnInverterReadByOtherLogic) {
+  // x1 feeds an inverter pair (p0 -> l0) and a flop that reads the inverted value itself. The pair is buffering: l0
+  // moves onto x1's driver, and x1 stays for the flop.
+  auto in = gate("sky130_fd_sc_hd__buf_1", "input_binding", graph->get_input_pin("a"));
+  auto x1 = gate("sky130_fd_sc_hd__inv_1", "x1", in);
+  auto p0 = gate("sky130_fd_sc_hd__inv_1", "p0", x1);
+  auto l0 = gate("sky130_fd_sc_hd__inv_1", "l0", p0);
+  graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__buf_1", "output_binding", l0));
+  auto flop = gu::create_typed_node(*graph, Ntype_op::Flop);
+  flop.set_name("state");
+  flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "din")).connect_driver(x1);
+  gu::set_bits(flop.create_driver_pin(0), 1);
+  options.virtual_buffers = true;
+  auto cleaned = remove_synthesis_buffers(*graph, flat, options);
+  EXPECT_EQ(cleaned.inverter_pairs, 1U);
+  ASSERT_TRUE(cleaned.virtual_trees.contains("input_binding:X"));
+  EXPECT_EQ(cleaned.virtual_trees.at("input_binding:X").buffers, 1U);
+  Result state;
+  state.graph = cleaned.graph;
+  equivalent(state);  // a -> l0 -> y: still one inversion
+  std::set<std::string> names;
+  for (auto n : state.graph->body().nodes()) {
+    names.emplace(n.get_name());
+    if (n.get_name() == "l0") {
+      EXPECT_EQ(n.get_sink_pin("A").get_driver_pins().front().get_master_node().get_name(), "input_binding");
+    }
+    if (n.get_name() == "state") {
+      EXPECT_EQ(n.get_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "din")).get_driver_pins().front().get_master_node().get_name(), "x1");
+    }
+  }
+  EXPECT_TRUE(names.contains("x1"));
+  EXPECT_FALSE(names.contains("p0"));
+}
+TEST_F(Buffer_repair, SynthesisBufferCleanupBypassesInnerModuleBoundaries) {
+  // A buffer at the input of an inner module binds no port of the design: with virtual trees it is tree buffering.
+  // The one that drives the design's output stays.
+  const auto top = graph;
+  auto child_io = source.create_io("region");
+  child_io->add_input("a", 0);
+  child_io->set_bits("a", 1);
+  child_io->add_output("y", 0);
+  child_io->set_bits("y", 1);
+  graph = child_io->create_graph();
+  gu::set_bits(graph->get_input_pin("a"), 1);
+  auto entry = gate("sky130_fd_sc_hd__buf_1", "entry", graph->get_input_pin("a"));
+  graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__inv_1", "logic", entry));
+  graph = top;
+  auto driver = gate("sky130_fd_sc_hd__inv_1", "upstream", top->get_input_pin("a"));
+  auto instance = gu::create_typed_node(*top, Ntype_op::Sub);
+  instance.set_name("region_instance");
+  instance.set_subnode(child_io);
+  instance.create_sink_pin("a").connect_driver(driver);
+  auto out = instance.create_driver_pin("y");
+  gu::set_bits(out, 1);
+  top->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__buf_1", "output_binding", out));
+  options.virtual_buffers = true;
+  const auto clean = remove_synthesis_buffers(*top, flat, options);
+  EXPECT_EQ(clean.removed, 1U);
+  EXPECT_EQ(clean.boundary, 1U);
+  options.virtual_buffers = false;  // without virtual trees every module boundary keeps its buffer
+  hhds::GraphLibrary kept;
+  EXPECT_EQ(remove_synthesis_buffers(*top, kept, options).boundary, 2U);
+}
 TEST_F(Buffer_repair, SynthesisBufferCleanupPreservesFixedAndControlCones) {
   auto inv = gate("sky130_fd_sc_hd__inv_1", "logic", graph->get_input_pin("a"));
   auto fixed = gate("sky130_fd_sc_hd__buf_1", "fixed", inv);

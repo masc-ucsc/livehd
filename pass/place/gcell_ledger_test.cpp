@@ -269,6 +269,37 @@ TEST(TimedBuffers, AStageNeverDrivesMoreLoadsThanItsStrengthAllows) {
   };
   EXPECT_FALSE(timed_buffer_tree(apart, two, one, strengths, 5000, 4, 0, {0, 0}, 4, 10, 10, 0));
 }
+TEST(GlobalBuffers, CriticalTierSitsBehindOneRootStageOfItsOwn) {
+  // Twelve local sinks on a fanout of four; sinks 3 and 7 are marked 2: one stage at the root drives exactly them, and
+  // the other ten sinks are in the ordinary stages.
+  const std::vector<int> local(13, 0);
+  std::vector<char> tier(12);
+  tier[3] = tier[7] = 2;
+  const auto plan = livehd::gcell::cut_buffer_tree({}, local, 4, 15, 2, 10, 10, {}, tier);
+  size_t owners = 0;
+  std::vector<unsigned> seen(12);
+  for (size_t b = 0; b < plan.branches.size(); ++b) {
+    const auto& loads = plan.branches[b].loads;
+    if (std::ranges::find(loads, 3) != loads.end()) {
+      ++owners;
+      EXPECT_EQ(loads, (std::vector<int>{3, 7}));
+      EXPECT_NE(std::ranges::find(plan.root, -1 - int(b)), plan.root.end());  // driven by the root itself
+    }
+    for (int index : loads) {
+      if (index >= 0) {
+        ++seen.at(index);
+      }
+    }
+  }
+  for (int index : plan.root) {
+    EXPECT_LT(index, 0);  // every sink is behind a stage
+  }
+  EXPECT_EQ(owners, 1u);
+  EXPECT_LE(plan.root.size(), 4u);
+  for (auto count : seen) {
+    EXPECT_EQ(count, 1u);
+  }
+}
 TEST(GlobalBuffers, DirectLoadsStayOffTheFanoutStages) {
   // Eight local sinks on a fanout of four: two stages. A direct sink stays on the root beside them.
   const std::vector<int> local{0, 0, 0, 0, 0, 0, 0, 0, 0};

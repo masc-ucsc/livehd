@@ -15372,7 +15372,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       ctl.fillers_in_whitespace = true;
       ctl.hold_overflow = !global_recovery;
       ctl.post_density_factor = 0;
-      if (!global_recovery) {
+      // A tile round resumes the converged pose too (plan.inflate=tile is never local_scope): it keeps the density
+      // weight and the final wirelength smoothing. Restarting them let a short round re-spread the whole placement for a
+      // few inflated tiles (s38417 2026-12-11: +90% HPWL, 2.5x route search, 7x memory; frequency unchanged).
+      if (!global_recovery || tile_inflate) {
         ctl.wirelength_gamma_start = ctl.wirelength_gamma_end;
         ctl.max_step = std::min(ctl.max_step, .05);
       } else {

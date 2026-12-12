@@ -377,6 +377,75 @@ Steiner and routed-gcell constructors), P5 (span cap), P6 and step 7 (workdir fe
 consolidation and critical copies in the native mapper; the default mapper is ABC, so lhdsuite synthesis does not exercise
 <code>pass/tmap</code> covering). They need placement or the native mapper to be judged.</p>
 
+<h2 id="status-placed">Status (2026-12-12): placed and routed</h2>
+<p>lhdsuite cores replayed with <code>synth.place=true synth.route=true</code> (ASAP7 FF, ORFS RC, <code>synth.memory=flops</code>),
+judged on routed frequency (median over GP seeds) with TNS, area, open nets and CPU beside it. The cores meet their
+1&nbsp;GHz SDCs after placement, where the flow does no further timing work, so the comparisons tighten the clock
+(picorv32 700&nbsp;ps, dino 850&nbsp;ps). Harness: <code>/lscratch/renau/lhdsuite_runs/2f/pnr/</code> (<code>pnr.py</code>,
+<code>tools/table.py</code>, <code>tools/pathmix.py</code>).</p>
+<h3>Kept (default)</h3>
+<ul>
+<li><strong>Buffer cleanup bypasses inner-module boundaries</strong> (<code>remove_synthesis_buffers</code>, with virtual buffer
+trees): a buffer at a port of an inner module was kept as if it bound a design port. Only a buffer whose driver or load is
+a design port (seen through the Or/Sext wiring the flattening leaves) stays. picorv32's BUFx6f boundary buffers were 13% of
+its routed worst path.</li>
+<li><strong>Partial inverter-pair collapse</strong>: a first inverter whose loads are partly other inverters gives those
+pairs to its driver's virtual tree and stays for the loads that read the inverted value (before: any such load kept the
+whole pair).</li>
+<li><strong>Critical tier behind one root stage</strong> (F6 at the late planner, <code>choose_buffer_tree</code> /
+<code>cut_buffer_tree</code>): the critical sinks of a net may sit behind one stage of their own at the root (up to four per
+stage) instead of on the source; each count tries both and keeps the better modeled worst slack. A weak source (a flop
+<code>QN</code>, an AO21x2) drove the critical sinks directly or through two stages before.</li>
+<li><strong>Router</strong> (found on the way): the keep-best and SAT-window copies of the router no longer copy the search
+tables (<code>Scratch_map</code>), which a wide repair search grows to gigabytes: picorv32 peak memory 10.4&nbsp;&rarr;&nbsp;5.5&nbsp;GB, routing
+375&nbsp;&rarr;&nbsp;202&nbsp;s on the affected seeds, routed DEF byte-identical. The last repair pass is always one of rip-ups and SAT
+windows even while the transactions still gain a net per pass: the 5&ndash;7 source-blocked pins one seed in 24 left (on the
+baseline too) now route.</li>
+</ul>
+<table>
+<tr><th>picorv32, 700&nbsp;ps</th><th>MHz (median)</th><th>TNS (ps)</th><th>Area (&micro;m&sup2;)</th><th>Open nets</th><th>CPU (median)</th></tr>
+<tr><td>baseline, 12 seeds (1012&ndash;1023)</td><td>1215.6</td><td>&minus;4812</td><td>1829.8</td><td>7 on 1 seed</td><td>248 s</td></tr>
+<tr><td>cleanup</td><td>1237.1 (+1.8%)</td><td>&minus;3716</td><td>1815.4</td><td>0</td><td>274 s</td></tr>
+<tr><td>cleanup + critical tier</td><td>1288.3 (+6.0%)</td><td>&minus;1644</td><td>1815.4</td><td>5 on 1 seed</td><td>269 s</td></tr>
+<tr><td>final (with the router changes)</td><td>1267.3 (+4.3%)</td><td>&minus;2297</td><td>1815.4</td><td>0</td><td>293 s</td></tr>
+</table>
+<p>An earlier batch of 12 seeds (1000&ndash;1011) gave cleanup +1.3% and cleanup + tier +4.0%; the tier alone (old cleanup)
++1.5% on 6 seeds. dino at 850&nbsp;ps (6 seeds): frequency neutral (&minus;0.1% to +0.2%), TNS &minus;5573&nbsp;&rarr;&nbsp;&minus;4236 with the
+tier (cleanup alone &minus;9004), area &minus;0.4%. dino at 1&nbsp;GHz: baseline 1018&nbsp;MHz with 38 open nets on one of three
+seeds, cleanup 1039 (+2.0%), none open. The extra CPU is in the detailed router (median 154&nbsp;&rarr;&nbsp;175&ndash;182&nbsp;s on
+picorv32). Routed worst path of picorv32: no synthesis buffer is left on it; late tree stages are 11&ndash;14% (before:
+synthesis buffers 7&ndash;12% and late stages 2&ndash;6%).</p>
+<h3>Tried and rejected</h3>
+<ul>
+<li><strong>Span cap (P5)</strong> at the late planner (a stage past the repeater reach takes
+<code>fanout&nbsp;&times;&nbsp;reach/span</code> loads): worse than without on all three picorv32 seeds.</li>
+<li><strong><code>timed_trees</code></strong> on top of the cleanup: +0.7%, neutral (stays opt-in).</li>
+</ul>
+<h3>Found, open</h3>
+<ul>
+<li><strong>Run-to-run nondeterminism.</strong> With the new cleanup the same command and seed gives a different first GP
+in about half the runs (two to four distinct outcomes). The netlist, weights, RC and virtual trees at the
+<code>pass.place</code> checkpoint are byte-identical, replays from that checkpoint agree, and two runs without address
+randomization (<code>setarch -R</code>) agree: some order between the buffer cleanup and GP depends on addresses or a
+per-process hash seed. The old netlist did not expose it. Comparisons here are medians over 12 seeds for that reason.</li>
+<li><strong>Weak drivers of late trees.</strong> Worst paths still show a flop <code>QN</code> or an x1/x2 gate driving two
+late stages in series (picorv32 net of 70 sinks: one sink kept off the stages, the path through another).</li>
+<li><strong>bitcoin</strong> (1&nbsp;GHz SDC, seed 1000): the routed baseline fails the global-route gate (exit 13) on two seeds
+of three, so it was compared without the detailed route. Both pass the gate (peak route use 0.91 baseline, 0.94 final); the
+final times at 702&nbsp;MHz against 789 (&minus;11%), TNS &minus;146733 against &minus;131912&nbsp;ps. That is the model, not
+a realization: without <code>synth.route</code> the trees stay virtual (<code>virtual_buffers_held</code>), nothing is
+realized (<code>virtual_buffers.expanded=0</code>, no <code>__gr_buffer</code>), and the fast timer times every held tree as
+the balanced repeater tree, all sinks behind every level. The cleanup holds 768 more trees (the inner-boundary buffers) and
+the model gives their critical sinks none of the critical tier the late planner builds: the same logic path, with
++44, +52 and +67&nbsp;ps of modeled tree delay. Timing-driven GP reads the same model in the routed flow, where picorv32
+and dino still gain; P3 (below) is what closes it.</li>
+</ul>
+<h3>Not done</h3>
+<p>P3 (a skewed virtual-tree model in the fast timer) needs per-sink tiers before the timer has required times (the
+previous evaluation's slacks could seed them). With the critical tier at the late planner, the balanced model is now
+pessimistic for exactly the sinks that set the slack, which the bitcoin model-only run above shows; it is the next step.
+P1, P4, P6, steps 6 and 7 as above.</p>
+
 <h2 id="evaluation">Evaluation</h2>
 <ul>
 <li>Every step is judged on routed WNS over multiple GP seeds, with TNS, standard-cell area, zero open nets / zero route

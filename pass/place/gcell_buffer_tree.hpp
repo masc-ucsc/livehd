@@ -25,7 +25,9 @@ struct Buffer_topology {
 };
 
 // `direct` (per sink, empty: none) marks the sinks that keep the shortest electrical path to the driver: they join no
-// fanout stage. Past the reach they get a repeater of their own, shared only with other direct sinks.
+// fanout stage. Past the reach they get a repeater of their own, shared only with other direct sinks. A sink marked 2
+// is behind one stage of its own at the root instead, shared with at most three other such sinks: one level for the
+// critical sinks while the source drives only that stage's input.
 inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edges, std::span<const int> pins, unsigned fanout, double reach, int columns,
                                        int64_t width, int64_t height, const std::function<bool(int)>& reserve = {}, std::span<const char> direct = {}) {
   Buffer_topology result;
@@ -35,7 +37,7 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
   struct Load {
     int index, depth;
     double distance;
-    bool direct = false;
+    char direct = 0;  // 0: in the fanout stages; 1: on the source; 2: behind a root stage of its own
   };
   struct Vertex {
     std::vector<int> adjacent;
@@ -50,7 +52,7 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
   const int root = pins.front();
   vertices[root].parent = root;
   for (size_t i = 1; i < pins.size(); ++i) {
-    vertices[pins[i]].loads.push_back({int(i - 1), 0, 0, i - 1 < direct.size() && direct[i - 1] != 0});
+    vertices[pins[i]].loads.push_back({int(i - 1), 0, 0, i - 1 < direct.size() ? direct[i - 1] : char(0)});
   }
   std::vector<int> order{root};
   for (size_t i = 0; i < order.size(); ++i) {
@@ -88,8 +90,31 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
       if (load.direct) {
         kept.push_back(load);
       }
-      return load.direct;
+      return load.direct != 0;
     });
+    if (tile == root) {
+      std::vector<Load> critical;
+      std::erase_if(kept, [&](const Load& load) {
+        if (load.direct == 2) {
+          critical.push_back(load);
+        }
+        return load.direct == 2;
+      });
+      const size_t group = std::min<size_t>(4, fanout);
+      for (size_t first = 0; first < critical.size(); first += group) {
+        const auto span = std::span(critical).subspan(first, std::min(group, critical.size() - first));
+        if (available()) {
+          auto staged = stage(span);
+          staged.direct = 1;
+          kept.push_back(staged);
+        } else {
+          for (auto load : span) {
+            load.direct = 1;
+            kept.push_back(load);
+          }
+        }
+      }
+    }
     if (loads.size() > fanout) {
       // Keep independent branches on the trunk. Combining a deep branch with each
       // side input would produce a chain whose depth tracks the number of gcells.
@@ -160,7 +185,7 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
       if (available()) {
         auto repeated = stage(direct_at_limit);
         repeated.distance = step;
-        repeated.direct = true;
+        repeated.direct = 1;
         parent.loads.push_back(repeated);
       } else {
         for (auto load : direct_at_limit) {

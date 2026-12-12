@@ -2317,8 +2317,33 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     }
     const auto original_driver = input(original, *cell);
     const auto targets = sinks(output(original, *cell));
-    if (original_driver.get_master_node().is_input_node()
-        || std::any_of(targets.begin(), targets.end(), [](Pin sink) { return sink.get_master_node().is_output_node(); })) {
+    // A buffer at a port of its module binds that port for the mapper. In the flattened copy only the design's own
+    // ports still have one: with virtual buffer trees, a buffer at the boundary of an inner module is tree buffering
+    // like any other and is bypassed (2f-fanout; picorv32 routed: its BUFx6f were 13% of the worst path).
+    // The flattening leaves wiring (a single-input OR, a sign extension) where an instance port was: look through it.
+    const auto wiring = [](Node n) {
+      const auto op = gu::type_op_of(n);
+      return (op == Ntype_op::Or || op == Ntype_op::Sext) && n.get_sink_pin(0).get_driver_pins().size() == 1;
+    };
+    const auto reaches_output = [&](auto&& self, Pin p, int depth) -> bool {
+      for (const auto& e : p.out_edges()) {
+        const auto m = e.sink.get_master_node();
+        if (m.is_output_node() || (depth < 8 && wiring(m) && self(self, m.get_driver_pin(hhds::Port_id{0}), depth + 1))) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const auto from_input = [&](Pin p) {
+      for (int depth = 0; depth < 8 && !p.is_const() && wiring(p.get_master_node()); ++depth) {
+        p = p.get_master_node().get_sink_pin(0).get_driver_pins().front();
+      }
+      return !p.is_const() && p.get_master_node().is_input_node();
+    };
+    const bool design_port = from_input(drivers.front()) || reaches_output(reaches_output, out, 0);
+    if ((original_driver.get_master_node().is_input_node()
+         || std::any_of(targets.begin(), targets.end(), [](Pin sink) { return sink.get_master_node().is_output_node(); }))
+        && (!options.virtual_buffers || design_port)) {
       ++result.boundary;
       continue;
     }
@@ -2366,9 +2391,11 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     ++result.removed;
   }
   if (options.virtual_buffers) {
-    // Inverter pairs are buffering too: an inverter whose every load is another inverter is a polarity-neutral
-    // fanout tree (a mapper's or an imported netlist's). Collapse it onto the first inverter's driver and record it
-    // as part of that driver's virtual tree. A port load, a fixed, protected or design-instantiated cell keeps it.
+    // Inverter pairs are buffering too: an inverter that drives another inverter is a polarity-neutral fanout stage
+    // (a mapper's or an imported netlist's). The second inverters' loads move onto the first inverter's driver and
+    // join that driver's virtual tree; the first inverter goes when nothing else reads it, and stays for the loads
+    // that read the inverted value (picorv32 routed: +5% with the module-boundary bypass above, +10% together).
+    // A port load, a fixed, protected or design-instantiated cell keeps its inverter.
     const auto inverter = [&](Node n) -> const Buffer* {
       const auto* c = combinational(n, cells);
       return c && c->inputs.size() == 1 && liberty::cell_truth(*c) == uint64_t{0x5555555555555555} ? c : nullptr;
@@ -2396,23 +2423,24 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
       const auto loads = sinks(out);
       std::vector<Node> seconds;
       bool ok = !loads.empty();
+      bool partial = false;  // some loads read the inverted value itself: the first inverter stays for them
       for (auto load : loads) {
         auto second = load.get_master_node();
         const auto* b = second == first ? nullptr : inverter(second);
-        if (!b || keep(second) || gone.contains(second.get_debug_nid()) || gu::bits_of(output(second, *b)) != 1) {
-          ok = false;
-          break;
+        bool fits = b && !keep(second) && !gone.contains(second.get_debug_nid()) && gu::bits_of(output(second, *b)) == 1;
+        if (fits) {
+          const auto targets = sinks(output(second, *b));
+          fits = std::none_of(targets.begin(), targets.end(), [](Pin t) { return t.get_master_node().is_output_node(); });
         }
-        const auto targets = sinks(output(second, *b));
-        if (std::any_of(targets.begin(), targets.end(), [](Pin t) { return t.get_master_node().is_output_node(); })) {
-          ok = false;
-          break;
+        if (!fits) {
+          partial = true;
+          continue;
         }
         if (std::find(seconds.begin(), seconds.end(), second) == seconds.end()) {
           seconds.push_back(second);
         }
       }
-      if (!ok) {
+      if (!ok || seconds.empty()) {
         continue;
       }
       const auto root = drivers.front();
@@ -2431,10 +2459,12 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
         second.del_node();
       }
       gone.insert(first.get_debug_nid());
-      first.del_node();
+      if (!partial) {
+        first.del_node();
+      }
       result.inverter_pairs += static_cast<unsigned>(seconds.size());
       auto& tree = result.virtual_trees[physical_label(root)];
-      tree.buffers += static_cast<unsigned>(seconds.size()) + 1;
+      tree.buffers += static_cast<unsigned>(seconds.size()) + (partial ? 0 : 1);
       tree.loads += rewired;
     }
   }

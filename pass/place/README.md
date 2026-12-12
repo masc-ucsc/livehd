@@ -531,8 +531,9 @@ physical copy and bypasses internal, scalar, non-inverting Liberty buffers.
 `synth.place.buffer_cleanup` (`auto`, the default) runs it only then: timing-
 driven placement and resynthesis do not re-buffer, so without resize (for
 example `synth.timing=false`) the synthesis buffers stay; `true` forces the
-cleanup and `false` never runs it. Input/output binding cells, fixed cells and clock/reset distribution
-cones remain, including controls crossing region boundaries. Logical mapped
+cleanup and `false` never runs it. The design's input/output binding cells, fixed cells and clock/reset
+distribution cones remain, including controls crossing region boundaries; without virtual buffer trees the
+buffers at inner module boundaries remain too. Logical mapped
 definitions and their resynthesis identities/history are unchanged. The cleanup
 also runs on the new physical copy after an accepted color restart, but never
 on repair/ECO trials. `buffer_cleanup.jsonl` records removed and retained counts.
@@ -665,9 +666,16 @@ one *virtual node* instead of keeping wide trees whole
 - **Representation.** The tree's root driver, its final loads and the mapper's
   fanout cap (`synth.fanout.max`) plus the root buffer's master, keyed by the root
   driver's physical pin label (`Options::virtual_buffer_trees`, also counted in
-  `buffer_cleanup.jsonl`). Polarity-neutral inverter pairs -- an inverter whose
-  every load is another inverter, from the mapper or an imported netlist -- are
-  collapsed onto the first inverter's driver and recorded the same way. Cells the
+  `buffer_cleanup.jsonl`). Polarity-neutral inverter pairs -- an inverter that
+  drives another inverter, from the mapper or an imported netlist -- are
+  collapsed: the second inverters' loads move onto the first inverter's driver and
+  are recorded the same way; the first inverter stays only for the loads that read
+  the inverted value. A buffer at a port of an inner module is tree buffering like
+  any other and is bypassed; only the buffers that bind the design's own ports stay
+  (`boundary` in `buffer_cleanup.jsonl`; the flattening's wiring between them is
+  looked through). Both measured on routed ASAP7 picorv32 (2f-fanout): the synthesis
+  BUFx6f at module boundaries were 13% of the worst path, and the two together gave
+  +10% frequency. Cells the
   design instantiated (`attrs::user_cell`), fixed cells, ports and clock/reset
   cones are never bypassed. Only the private physical copy changes: logical
   definitions, mapper cache keys and warm-run reuse are untouched, and a flow

@@ -131,6 +131,23 @@ struct Id_map {
   }
 };
 
+// A search's own table: every search clears it before use, so a copy of the router (keep-best, SAT snapshots) does
+// not carry it. A wide search grows it to gigabytes, which each copy would otherwise duplicate.
+template <typename V>
+struct Scratch_map : Id_map<V> {
+  Scratch_map() = default;
+  Scratch_map(const Scratch_map&) : Id_map<V>() {}
+  Scratch_map(Scratch_map&&) noexcept = default;
+  Scratch_map& operator=(const Scratch_map& other) {
+    if (this != &other) {
+      this->clear();  // keeps its own storage
+    }
+    return *this;
+  }
+  Scratch_map& operator=(Scratch_map&&) noexcept = default;
+  ~Scratch_map() = default;
+};
+
 struct Seg {
   int lo, hi, net;  // net >= 0: signal id, -1: obstacle
 };
@@ -352,9 +369,9 @@ struct Router {
     int64_t parent = -1;
     bool closed = false;  // its moves along the track were expanded (re-expansion count, opt.search_closed)
   };
-  Id_map<Node> node;                         // states the running search reached
-  Id_map<uint8_t> mark, ban;                 // tree states of the net being routed; states a rejected commit ruled out
-  Id_map<uint8_t> pocket_seen, pocket_goal;  // bounded BFS tables for walled-in pocket detection
+  Scratch_map<Node> node;                         // states the running search reached
+  Id_map<uint8_t> mark, ban;                      // tree states of the net being routed; states a rejected commit ruled out
+  Scratch_map<uint8_t> pocket_seen, pocket_goal;  // bounded BFS tables for walled-in pocket detection
   Id_map<uint8_t> sat_allow;                 // sat_window_repair: the states a net may use
   bool sat_allow_on = false;
   std::unordered_map<int64_t, float> sat_pen;  // sat_window_repair: pitches per state, for diversity
@@ -9155,6 +9172,14 @@ struct Router {
           atomic_pass = false;  // the transactions spent their search: the queue has the passes left
           stat["atomic_until_pass"] = pass - 1;
         }
+        if (atomic_pass && pass == opt.final_passes && pass > opt.retry_passes + 1) {
+          // Transactions that still gain a net or two each pass would hold every pass to the end, and the rip-up chains
+          // and SAT windows never run. The last pass is theirs (keep_best returns to the kept state if it loses nets).
+          // picorv32 at 700 ps 2026-12-12: 5-7 source-blocked pins left on one seed in 24, that a SAT pass routes.
+          atomic_pass = false;
+          stat["atomic_until_pass"] = pass - 1;
+          stat["atomic_last_pass_handoff"] = 1;
+        }
         if (atomic_pass && pass > opt.retry_passes) {
           // Recovery 2 as transactions: the short nets first (their repairs are local and cheap; the long ones mostly
           // fail for capacity), all of them within one budget of search (opt.recover_total).
@@ -9727,6 +9752,56 @@ struct Router {
     if (opt.shift > 0 && attempt("shift", [&] { return shift_repair(ni, net.pins[pin]); })) {
       return true;
     }
+    const auto rip_blockers = [&] {
+      auto blockers = find_blockers(ni, net.pins[pin], false);
+      if (why == "pocket-blocked" || why == "root-blocked") {
+        for (int n : net.fail_pocket_owners) {
+          if (int(blockers.size()) >= opt.rip_width + std::max(0, opt.pocket_rip)) {
+            break;
+          }
+          if (nets[n].routed && std::find(blockers.begin(), blockers.end(), n) == blockers.end() && !nets[n].clock) {
+            blockers.push_back(n);
+          }
+        }
+      }
+      for (int b : blockers) {
+        rip(b);
+      }
+      return blockers;
+    };
+    const int c0 = net.pins[pin].comp;
+    const auto try_reserve = [&]() -> bool {
+      if (!opt.reserve || !access_blocked || c0 < 0 || cinfo[c0].reserve_tries >= 2) {
+        return false;
+      }
+      ++cinfo[c0].reserve_tries;
+      return attempt("reserve", [&] {
+        std::vector<int> again;
+        for (const auto& [n2, pi] : cinfo[c0].pins) {
+          if (n2 != ni && !nets[n2].skip && std::find(again.begin(), again.end(), n2) == again.end()) {
+            again.push_back(n2);
+          }
+        }
+        for (int b : find_blockers(ni, net.pins[pin], false)) {
+          if (std::find(again.begin(), again.end(), b) == again.end()) {
+            again.push_back(b);
+          }
+        }
+        for (int n2 : again) {
+          rip(n2);
+        }
+        reserve_cell(c0);
+        return again;
+      });
+    };
+    // An access-blocked pin is fenced in by metal next to its landings, often its own cell's neighbouring pin stubs: clear
+    // the cell (3) and its blockers (4) before the site sweep (2), whose moves spend the net's budget first otherwise
+    // (cavlc 2026-12-11: a source-blocked AO221 pin left open, and fewer searches on every design measured).
+    if (access_blocked) {
+      if (try_reserve() || attempt("blockers", rip_blockers)) {
+        return true;
+      }
+    }
     // 2. the nearest free sites of each cell, along the row and one row up or down, each tried on its own
     for (int c : cells) {
       if (!movable_cell(c) || opt.recover_moves <= 0) {
@@ -9760,49 +9835,12 @@ struct Router {
         }
       }
     }
-    // 3. clear the tracks over the cell and reserve a way out for every pin of it
-    const int c0 = net.pins[pin].comp;
-    if (opt.reserve && access_blocked && c0 >= 0 && cinfo[c0].reserve_tries < 2) {
-      ++cinfo[c0].reserve_tries;
-      if (attempt("reserve", [&] {
-            std::vector<int> again;
-            for (const auto& [n2, pi] : cinfo[c0].pins) {
-              if (n2 != ni && !nets[n2].skip && std::find(again.begin(), again.end(), n2) == again.end()) {
-                again.push_back(n2);
-              }
-            }
-            for (int b : find_blockers(ni, net.pins[pin], false)) {
-              if (std::find(again.begin(), again.end(), b) == again.end()) {
-                again.push_back(b);
-              }
-            }
-            for (int n2 : again) {
-              rip(n2);
-            }
-            reserve_cell(c0);
-            return again;
-          })) {
-        return true;
-      }
+    // 3. clear the tracks over the cell and reserve a way out for every pin of it (its second try, after the moves)
+    if (try_reserve()) {
+      return true;
     }
     // 4. the nets whose metal closes the pin in: next to its landings, and the region's boundary
-    if (attempt("blockers", [&] {
-          auto blockers = find_blockers(ni, net.pins[pin], false);
-          if (why == "pocket-blocked" || why == "root-blocked") {
-            for (int n : net.fail_pocket_owners) {
-              if (int(blockers.size()) >= opt.rip_width + std::max(0, opt.pocket_rip)) {
-                break;
-              }
-              if (nets[n].routed && std::find(blockers.begin(), blockers.end(), n) == blockers.end() && !nets[n].clock) {
-                blockers.push_back(n);
-              }
-            }
-          }
-          for (int b : blockers) {
-            rip(b);
-          }
-          return blockers;
-        })) {
+    if (!access_blocked && attempt("blockers", rip_blockers)) {
       return true;
     }
     // 5. the nets the cheapest crossing route goes through
