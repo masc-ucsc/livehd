@@ -38,12 +38,12 @@ using Reset_pins = std::map<std::string, std::vector<std::string>>;  // cell (LE
 // restructuring: every pin keeps its logical driver (a chain of identity buffers), `cap` below 2 or a
 // library without a placeable buffer does nothing. Idempotent. Buffers are named `__place_rsttree*`.
 Reset_tree_stats buffer_reset_nets(hhds::Graph& graph, const physical::Technology& tech, const std::string& liberty, unsigned cap,
-                                   const Constant_test& is_constant = {}, const Reset_pins& extra_reset_pins = {});
+                                   const Constant_test& is_constant = {}, const Reset_pins& extra_reset_pins = {}, std::string_view route_layers = {});
 
 // The same tree for the nets on `pins` only (the domino data rails, synth.place.domino_rail_fanout),
 // buffers named `__place_<tag>*`.
 Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const std::string& liberty, unsigned cap, const Reset_pins& pins,
-                                 std::string_view tag, const Constant_test& is_constant = {});
+                                 std::string_view tag, const Constant_test& is_constant = {}, std::string_view route_layers = {});
 
 // A primary output whose net is not its own -- fed straight by a primary input (`assign user_clk = clk`),
 // shared with another output, or on a clock net that also clocks registers (`assign clk = pcie_us.user_clk`)
@@ -52,13 +52,16 @@ Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology&
 // Otherwise a clock the SDC defines on the output port (a forwarded or generated clock) sits on the same net as
 // its source clock and OpenROAD CTS stops with CTS-0114 (litedram, litepci). Single-bit ports only (a bus
 // feed-through is counted in `skipped`); a library without a placeable buffer does nothing. Idempotent.
-Reset_tree_stats buffer_port_feedthroughs(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells);
+Reset_tree_stats buffer_port_feedthroughs(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells,
+                                          std::string_view route_layers = {});
 
+// Every buffer these trees mint is a cell whose pins are reachable at or below the top of `route_layers`
+// (synth.route.layers; empty: the whole connected stack), routing::Row_pin_access.
 // Reuse the placement technology snapshot without reopening or reparsing Liberty.
 Reset_tree_stats buffer_reset_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, unsigned cap,
-                                   const Constant_test& is_constant = {}, const Reset_pins& extra_reset_pins = {});
+                                   const Constant_test& is_constant = {}, const Reset_pins& extra_reset_pins = {}, std::string_view route_layers = {});
 Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, unsigned cap, const Reset_pins& pins,
-                                 std::string_view tag, const Constant_test& is_constant = {});
+                                 std::string_view tag, const Constant_test& is_constant = {}, std::string_view route_layers = {});
 
 // A buffer of the reset tree or the domino rail tree, by its minted name: the
 // leaf segment of a flattened name (past the hierarchy prefix the tree gives

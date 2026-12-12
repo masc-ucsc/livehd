@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
@@ -1819,6 +1820,29 @@ std::optional<int64_t> manufacturing_grid_dbu(const Technology& tech, int64_t db
 }
 std::optional<int64_t> explicit_manufacturing_grid_dbu(const Technology& tech, int64_t dbu) {
   return tech.manufacturing_grid > 0 ? manufacturing_grid_dbu(tech, dbu) : std::nullopt;
+}
+size_t routing_stack_base(const Technology& tech) {
+  std::set<std::string_view> pin_metals;
+  for (const auto& [name, macro] : tech.macros) {
+    if (!macro.klass.starts_with("CORE") || macro.virtual_proxy) {
+      continue;
+    }
+    for (const auto& [pin_name, pin] : macro.pins) {
+      if (pin.use == "POWER" || pin.use == "GROUND") {
+        continue;
+      }
+      for (const auto& shape : pin.shapes) {
+        if (!shape.rect.empty()) {
+          pin_metals.insert(shape.layer);
+        }
+      }
+    }
+  }
+  const auto& order = tech.routing_layers;
+  const auto lowest = std::ranges::find_if(order, [&](const auto& layer) { return pin_metals.contains(layer); });
+  // The track router needs two crossing metals above its base. When every cell exposes only upper pins,
+  // the crossing pair can include the pin metal itself and a track below it.
+  return std::min(lowest == order.end() ? 0 : size_t(lowest - order.begin()), order.size() > 2 ? order.size() - 3 : size_t{0});
 }
 Technology read_lef(const std::vector<std::string>& paths) {
   std::scoped_lock lock(reader_mutex);

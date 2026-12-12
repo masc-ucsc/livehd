@@ -1,4 +1,4 @@
-// synth.clock_gate fixture (lhd_clock_gate_test.sh): a CASCADE of user clock gates. c2 checks `a & b` below c1 which already checks
+// synth.clock.gate fixture (lhd_clock_gate_test.sh): a CASCADE of user clock gates. c2 checks `a & b` below c1 which already checks
 // `a` (only `b` is new), and c3 checks `a` again below c1 (nothing new, so it IS c1). Collapsing leaves two gates on `clk`
 // and no cascade.
 pub mod cg_chain(clk:Clock, a:U1, b:U1, d:U8) -> (q0:U8@[], q1:U8@[], q2:U8@[]) {

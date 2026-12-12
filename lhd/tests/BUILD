@@ -1840,7 +1840,7 @@ _ICG_CASES = [
     tests = [":lhd_abc_icg_test" + suffix + "_" + tag for tag, _case, _check in _ICG_CASES],
 ) for suffix, _mapper in _MAPPERS]
 
-# synth.clock_gate: shared register enables become clock gates and user gate cascades collapse; the mapped netlist is PROVEN.
+# synth.clock.gate: shared register enables become clock gates and user gate cascades collapse; the mapped netlist is PROVEN.
 sh_test(
     name = "lhd_clock_gate_test",
     size = "medium",
@@ -1853,7 +1853,7 @@ sh_test(
     ],
 )
 
-# synth.derived_clock: registers on a clock computed inside their region map to
+# synth.clock.derived: registers on a clock computed inside their region map to
 # DFF cells driven by the mapped clock logic; the default keeps them native.
 sh_test(
     name = "lhd_abc_derived_clock_test",
@@ -1938,6 +1938,18 @@ sh_test(
     data = _FLOW_DATA + [
         "abc_arst_q.lib",
         "synth_signed_dead.v",
+    ],
+)
+
+# synth.fanout.replicate (Q-critical register copies, LEC-paired) and the crossing-net share of synth.fanout.max.
+sh_test(
+    name = "lhd_synth_fanout_split_test",
+    size = "small",
+    srcs = ["lhd_synth_fanout_split_test.sh"],
+    data = _FLOW_DATA + [
+        "abc_arst_q.lib",
+        "synth_fanout_replicate.v",
+        "synth_fanout_share.v",
     ],
 )
 
@@ -2058,7 +2070,7 @@ sh_test(
     ],
 )
 
-# With synth.derived_clock=true, a register clocked by the output of a module
+# With synth.clock.derived=true, a register clocked by the output of a module
 # instance (NVDLA's `slcg` wrapper around a flop-based clock gate) maps to a DFF cell
 # clocked by that instance's output; by default it stays a native flop
 # (derived-clock-native).

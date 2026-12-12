@@ -45,7 +45,7 @@ struct Clock_gate_stats {
   uint64_t redundant = 0;   // register enable conjuncts dropped because the gated clock already implies them
 };
 
-// Clock gating on a consumer's PRIVATE copy of the design (synth.clock_gate for the mappers, the simulator's own preparation), in
+// Clock gating on a consumer's PRIVATE copy of the design (synth.clock.gate for the mappers, the simulator's own preparation), in
 // two steps per definition:
 //
 //  1. COLLAPSE the Clock_cells already there. A gate whose clock is another gate's output and whose enable is covered by the

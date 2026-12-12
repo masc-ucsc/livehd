@@ -791,7 +791,7 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
 }
 double free_area(const Result& state, const Options& options) {
   auto tech = options.technology().lef;
-  memory_proxies(*state.graph, tech, options.liberty);
+  memory_proxies(*state.graph, tech, options.liberty, options.legroute_options.route_layers);
   const auto occupied = row_occupancy(tech, state.floorplan, occupancy_controls(options.terminal_legalize_options), "wirelength resynthesis", true);
   double area = 0;
   const double dbu = state.floorplan.dbu;

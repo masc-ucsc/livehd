@@ -25,7 +25,8 @@ int64_t routing_tile_width(const ph::Technology& tech, const ph::Floorplan& fp) 
   if (site_it == tech.sites.end() || site_it->second.width <= 0) {
     return 0;
   }
-  const auto index = std::min<size_t>(3, tech.routing_layers.size() - 1);
+  // The fourth metal counted from the cell pins: a LEF can list metals below them (GT2N's backside stack).
+  const auto index = std::min<size_t>(ph::routing_stack_base(tech) + 3, tech.routing_layers.size() - 1);
   const auto layer = tech.layers.find(tech.routing_layers[index]);
   if (layer == tech.layers.end()) {
     return 0;

@@ -70,7 +70,7 @@ cc_library(
     ],
 )
 
-# Fanout trees of the nets that cross regions of the mapped hierarchy (synth.fanout_trees=post, synthesis only).
+# Fanout trees of the nets that cross regions of the mapped hierarchy (synth.fanout.trees=post, synthesis only).
 cc_library(
     name = "design_fanout",
     srcs = ["design_fanout.cpp"],

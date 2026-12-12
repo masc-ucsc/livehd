@@ -219,6 +219,10 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!read("max_fanout", "16", mapping.max_fanout)) {
     return invalid_option("max_fanout", "an integer in [0, 4294967295]; 0 disables the `buffer -N` tail");
   }
+  options.design.max_fanout = mapping.max_fanout;
+  if (!read("fanout_replicate", "0", options.design.fanout_replicate) || options.design.fanout_replicate > 64) {
+    return invalid_option("fanout_replicate", "an integer in [0, 64]: the replicas allowed per register; 0 = off");
+  }
   {
     const auto trees = std::string(var.get_stage("fanout_trees", "mapper"));
     if (trees != "mapper" && trees != "post") {
@@ -226,9 +230,13 @@ bool read_options(const Eprp_var& var, Options& options) {
     }
     mapping.post_trees = trees == "post";
     mapping.post_cap_only = var.get_stage("fanout_cap_only", "false") == "true";
+    mapping.input_trees = var.get_stage("input_trees", "false") == "true";
   }
   if (!read("icg_fanout", "16", mapping.icg_fanout) || mapping.icg_fanout == 1) {
-    return invalid_option("icg_fanout", "0 (no clock fanout tree) or an integer in [2, 4294967295]");
+    return invalid_option("icg_fanout", "synth.clock.icg_fanout: auto, 0 (no clock fanout tree) or an integer in [2, 4294967295]");
+  }
+  if (!read("icg_input_min", "8192", mapping.input_clock_min)) {
+    return invalid_option("icg_input_min", "synth.clock.icg_input_min: an integer in [0, 4294967295]");
   }
   mapping.pre = std::string(var.get_stage("tmap_pre", "&dch -f -C 500"));
   if (mapping.pre == "timing") {
@@ -271,9 +279,6 @@ bool read_options(const Eprp_var& var, Options& options) {
   }
   if (!flag("boundary", mapping.boundary, "false")) {
     return invalid_option("boundary", "true|false");
-  }
-  if (!flag("boundary_buffer", mapping.boundary_buffer)) {
-    return invalid_option("boundary_buffer", "true|false");
   }
   if (!flag("port_bypass", mapping.port_bypass, "false")) {
     return invalid_option("port_bypass", "true|false");
@@ -670,7 +675,7 @@ void Pass_usyn::setup() {
                        "false");
   m.add_label_optional("clock_gate",
                        "true|false: infer clock gates and collapse existing ones on the private copy (default false; the "
-                       "synth.clock_gate spelling; pass/synth/clock_gate.hpp)",
+                       "synth.clock.gate spelling; pass/synth/clock_gate.hpp)",
                        "false");
   m.add_label_optional("clock_gate_min_bits", "the fewest register bits a new clock gate must cover (default 16)", "16");
   m.add_label_optional("clock_gate_depth", "how many clock gates may be chained (default 1)", "1");
@@ -782,7 +787,15 @@ void Pass_usyn::setup() {
                        "who builds the max_fanout buffer trees: `mapper` = ABC's `buffer -N` in each region; `post` = synthesis, "
                        "after mapping (balanced, smallest buffer, the structure placement assumes for a virtual buffer node)",
                        "mapper");
+  m.add_label_optional(
+      "fanout_replicate",
+      "registers whose Q drives more than max_fanout loads may get up to this many replicas, each reading the same D, clock, reset, enable and initial value, when the logic after Q is at least two levels deeper than the logic before D (a word-level estimate): one replica per other color that reads the register, moved into it, then the register's own readers split among the rest. Runs before the design is cut into regions; 0 = off",
+      "0");
   m.add_label_optional("fanout_cap_only", "INTERNAL with fanout_trees=post: a placement realizes the trees, synthesis only bounds the nets past max_fanout", "false");
+  m.add_label_optional("input_trees",
+                       "INTERNAL with fanout_trees=post: also tree the loads of the design's primary inputs (lhd synth sets it in a "
+                       "synthesis-only run unless synth.place.virtual_buffers.realize=false); otherwise their fanout stays a virtual buffer tree",
+                       "false");
   m.add_label_optional(
       "tmap_pre",
       "`;`-separated ABC GIA commands run on the logic handed to the mapper just before `&nf` (default: "
@@ -814,9 +827,12 @@ void Pass_usyn::setup() {
                        "max register clock pins one derived clock net drives inside a tmap region (a clock gate's output, a "
                        "region input another region gates): past it the net is dealt out, in netlist order, through a tree of "
                        "the library's smallest buffer. 0 leaves the net whole, for a clock tree that groups the flops by "
-                       "position (synth.place.pcrs.clock)",
+                       "position (synth.clock.tree; the synth.clock.icg_fanout spelling)",
                        "16");
-  m.add_label_optional("boundary_buffer", "tree every tmap region input's fanout past max_fanout by declaring boundary_drive as its driver", "true");
+  m.add_label_optional("icg_input_min",
+                       "register bits in the design past which the primary clock net is also dealt out through the "
+                       "icg_fanout buffer tree (0 = always buffer it; the synth.clock.icg_input_min spelling)",
+                       "8192");
   m.add_label_optional("memory",
                        "false|true|auto: how the mapping step realizes a native memory. false keeps it a native block; true "
                        "lowers it to registers and decode and maps those (synth.memory=flops); auto lowers only storage within "
@@ -825,7 +841,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("memory_max_bits", "the `auto` storage threshold in bits; 0 = no limit", "1024");
   m.add_label_optional("derived_clock",
                        "map a register clocked by logic that is not a recognized clock gate to a plain DFF cell whose clock "
-                       "pin the mapped logic drives (synth.derived_clock), instead of keeping a native flop that cannot be "
+                       "pin the mapped logic drives (synth.clock.derived), instead of keeping a native flop that cannot be "
                        "placed",
                        "true");
   m.add_label_optional("drop_init",

@@ -82,13 +82,13 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.post_fanout = request.post_trees ? request.max_fanout : 0;
   options.post_cap_only = request.post_cap_only;
   options.icg_fanout = request.icg_fanout;
+  options.input_clock_min = request.input_clock_min;
   options.boundary = request.boundary;
-  options.boundary_buffer = request.boundary_buffer;
   options.port_bypass = request.port_bypass;
   options.drop_init = request.drop_init;
   options.derived_clock = request.derived_clock;
   options.boundary_drive = request.boundary_drive;
-  options.primary_input_trees = !request.boundary_drive.empty() && request.boundary_drive != "none";
+  options.primary_input_trees = request.input_trees;
   options.io_load = request.io_load;
   options.boundary_rounds = request.boundary_rounds;
   options.reg_margin = request.reg_margin;
@@ -98,12 +98,12 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   // Every effective physical option is spelled here: the recipe (and thus each
   // region key) and the cache salt below both carry it verbatim.
   const auto physical = std::format(
-      "max_fanout={}{}|icg_fanout={}|boundary={}|boundary_buffer={}|boundary_drive={}|io_load={}|"
-      "boundary_rounds={}|reg_margin={}|area_relax={}|pre={}{}{}{}{}{}",
+      "max_fanout={}{}|icg_fanout={}|boundary={}|boundary_drive={}|io_load={}|"
+      "boundary_rounds={}|reg_margin={}|area_relax={}|pre={}{}{}{}{}{}{}",
       request.max_fanout, request.post_trees ? (request.post_cap_only ? "/post-cap" : "/post") : "", request.icg_fanout, request.boundary,
-      request.boundary_buffer, request.boundary_drive, request.io_load, request.boundary_rounds, request.reg_margin, request.area_relax_pct, request.pre,
+      request.boundary_drive, request.io_load, request.boundary_rounds, request.reg_margin, request.area_relax_pct, request.pre,
       request.timed_cells ? "|cells=timed" : "", request.port_bypass ? "|port_bypass=1" : "", request.drop_init ? "|drop_init=1" : "",
-      request.derived_clock ? "|derived_clock=1" : "",
+      request.derived_clock ? "|derived_clock=1" : "", request.input_trees ? "|input_trees=1" : "",
       *memory_mode != synth::Memory_fold::Never ? std::format("|memory={}/{}", request.memory, request.memory_max_bits) : std::string{});
   options.region_hook_recipe = "logical-tmap-v2/sharing-" + std::to_string(request.sharing_fanout) + "/" + physical;
   // Every region, including output-only logic, takes the existing mapping-only

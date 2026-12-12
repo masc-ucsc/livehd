@@ -563,7 +563,6 @@ std::string mapping_report(const synth::Mapped_design& design, std::string_view 
   text(w, options.max_fanout == 0 ? "disabled" : (options.post_trees ? "post" : "mapper"));
   number(w, "icg_fanout", options.icg_fanout);
   flag(w, "boundary", options.boundary);
-  flag(w, "boundary_buffer", options.boundary_buffer);
   flag(w, "port_bypass", options.port_bypass);
   flag(w, "drop_init", options.drop_init);
   flag(w, "derived_clock", options.derived_clock);

@@ -67,7 +67,8 @@ struct Lib {
     return access.allows(macro->second, names);
   }
 
-  Lib(const physical::Technology& t, const liberty::Cell_library& cells, const Stage_ties* ties) : tech(t), access(t) {
+  Lib(const physical::Technology& t, const liberty::Cell_library& cells, const Stage_ties* ties, std::string_view route_layers)
+      : tech(t), access(t, route_layers) {
     const auto smaller
         = [](const liberty::Comb_cell* a, const liberty::Comb_cell* b) { return !b || a->area < b->area || (a->area == b->area && a->name < b->name); };
     for (const auto& cell : cells.combinational) {
@@ -1223,7 +1224,7 @@ Stats build_reset(hhds::Graph& graph, const physical::Technology& tech, const li
   if (options.fanout < 2) {
     return stats;
   }
-  const Lib lib{tech, cells, options.stage_ties};
+  const Lib lib{tech, cells, options.stage_ties, options.route_layers};
   if (!lib.buffer || !lib.inverter || !lib.flop) {
     return stats;  // no placeable buffer, inverter or flop: nothing this pass could mint
   }
@@ -1494,7 +1495,8 @@ Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, co
                             .regroup = regroup,
                             .wire_ff_per_unit = call.wire_ff_per_unit,
                             .minted_owners = call.minted_owners,
-                            .stage_ties = call.stage_ties},
+                            .stage_ties = call.stage_ties,
+                            .route_layers = call.route_layers},
                            depth_of, placed_at.empty() ? Position_of{} : position_of);
   if (regroup) {
     call.depth->clustered = true;

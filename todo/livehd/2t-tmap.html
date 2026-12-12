@@ -13,8 +13,9 @@
 <p><span class="status">Plan of 2026-12-04, reviewed against <code>tmp/tmap/</code> and the LiveHD seams; the
 paper claims were re-checked page by page in a second review the same day. Step 0 is measured on four designs,
 with placement only (<a href="#step0">results</a>). In Decisions, <code>T1</code>&ndash;<code>T13</code> are owner
-rulings. <code>T14</code>&ndash;<code>T26</code> are the former proposals as revised by the reviews; the owner
-accepted them with the go-ahead to implement (2026-12-04), and a row changes only by an owner ruling. Step 1 landed
+rulings. <code>T14</code>&ndash;<code>T24</code> and <code>T26</code> are the former proposals as revised by the reviews; the owner
+accepted them with the go-ahead to implement (2026-12-04), and a row changes only by an owner ruling. T25 (high-fanout
+nets) and the fanout parts of steps 1 and 6 moved to <a href="2f-fanout.html">2f-fanout</a> on 2026-12-11. Step 1 landed
 the same day as the opt-in <code>pass.usyn.tmap=native</code>, with the ABC-free <code>gensim</code> of part 1b
 (<a href="#step1-status">status and numbers</a>). Of steps 3 and 6, gate sizing and pin swap landed on 2026-12-05
 (<a href="#step6-status">status and numbers</a>); the rest of the two steps and steps 2, 4, 5 and 7&ndash;11 are not
@@ -165,13 +166,6 @@ DB shards and writing a versioned weights file. Never part of a default run.</td
 <tr><td>T24</td><td>Exploration entry</td><td>One opt-in switch (<code>synth.explore</code>) turns on the
 producers of step 10. They write to the workdir and the DB; a later default run replays their
 results.</td></tr>
-<tr><td>T25</td><td>High-fanout nets before vs. without placement</td><td>When placement runs
-(<code>synth.place=true</code>), <code>pass/tmap</code> emits no structural fanout buffer tree: nets over
-<code>max_fanout</code> are registered directly in <code>Options::virtual_buffer_trees</code> (for GP's
-<code>Virtual_tree</code> timer model, <code>expand_virtual_buffers</code> and <code>wl_resynth</code>), and
-step 6 caps their load as virtual trees during pre-placement NLDM sizing. When <code>synth.place=false</code>
-(<code>lhd pass usyn</code> or a synthesis-only <code>lhd synth</code>), <code>pass/tmap</code> emits a balanced
-fanout tree so the mapped netlist is electrically legal on its own.</td></tr>
 <tr><td>T26</td><td>Order of the steps</td><td>From the step 0 results: step 1 (mapper core + native
 <code>pass.liberty gensim</code>) &rarr; steps 3 and 6 together (load-slew model + multi-sweep local
 sizing/remap) &rarr; step 5 (workdir physical record + <code>io_resynth</code> integration) &rarr; steps 7 and 8
@@ -305,10 +299,6 @@ ladders work as in <code>pass.abc</code>). Two registrations use it: the <code>n
 register handling as the ABC provider) and the <code>native</code> <code>Cone_provider</code>. State, memories
 and body-less <code>__lhd_domino_*</code> instances are preserved. The <code>Io_mapper</code> comes with step 5
 and the direct USYN handoff with step 4.</li>
-<li><strong>High-fanout nets (T25).</strong> When placement runs, nets above <code>max_fanout</code> stay
-unbuffered and are recorded directly in <code>Options::virtual_buffer_trees</code>. When
-<code>synth.place=false</code>, the mapper emits a balanced buffer tree so the netlist is electrically legal on its
-own.</li>
 <li><strong>ABC-free Liberty models (separable, 1b).</strong> Migrate <code>pass.liberty gensim</code>
 (<code>pass/liberty/pass_liberty.cpp</code>) off ABC's <code>read_lib</code>/<code>Mio_GateReadSop</code> onto
 LiveHD's native Liberty function parser (covering single- and two-output combinational cells), so
@@ -342,8 +332,7 @@ not state-dependent) and reads no electrical limits,
 and it has its own truth-table code (it does not reuse USYN's <code>function</code> and <code>npn4</code>).
 <code>dont_use</code> cells are excluded.</li>
 <li>The delay round keeps no separate area-minimal alternative. The area-flow rounds rebuild the cuts instead.</li>
-<li>Buffer trees are always emitted. The hand-off of unbuffered nets to placement (T25) is not done, and placement
-still asks for the <code>abc</code> cone providers.</li>
+<li>Placement still asks for the <code>abc</code> cone providers.</li>
 <li>Admission callbacks are polled, but USYN's <code>Budget</code> is not charged.</li>
 <li>The removal audit of <code>scripts/check_usyn_noabc.py</code> (a disposable copy without <code>pass/abc</code>)
 was not run, and the script does not run the flow yet (step 11).</li>
@@ -523,7 +512,7 @@ with kept edits in dependency order again for the next engine. Test:
 <code>FastEngineEdits.TwoInputsOfACellTradeNets</code>.</li>
 <li><strong>What limits it now: depth.</strong> No stage of the worst paths is overloaded any more: minion's is 70
 cells for 1,362 ps and ibex's 64 cells for 1,179 ps (the two registers included), 18 to 20 ps a cell. A larger cell does not shorten them. That
-is the cover (the delay-oriented structure of steps 4 and 7), not sizing and not T25.</li>
+is the cover (the delay-oriented structure of steps 4 and 7), not sizing and not fanout (<a href="2f-fanout.html">2f-fanout</a>).</li>
 <li>Tests: <code>//pass/tmap:design_sizer_test</code>, and case E of <code>//lhd/tests:lhd_tmap_native_smoke</code>
 (sized ALU proven <code>proven-full</code> by <code>lhd lec</code>). By hand: the dino ALU (3,587 cells) is
 <code>proven-full</code> at <code>formal.effort=proof</code> after design sizing under a 100 ps clock (14 cells up,
@@ -532,8 +521,8 @@ clock). <code>bazel test -c opt --config=all //...</code>: 4,452 tests pass; the
 <code>--define=livehd_abc=false</code> binary sizes dino to the same result.</li>
 </ul>
 <p><strong>Not landed of step 6.</strong> The 1-to-1 cut and cell remap with MFFC sub-covers, inverter absorption
-and exposure, gate cloning, the phase-adjacent levelization (the sweeps walk the cell netlist in topological order,
-which is enough for moves that keep the structure), the <code>virtual_buffer_trees</code> load cap (T25), wire RC
+and exposure, the phase-adjacent levelization (the sweeps walk the cell netlist in topological order,
+which is enough for moves that keep the structure), wire RC
 from positions, and design sizing through <code>Region_backend::refine</code> (see above).</p>
 <p><strong>Step 3: tried, not landed.</strong> A first load term in the cover rounds (pin delay plus a per-pin
 load slope times the load expected from the node's fanout in the subject graph, one tier, no calibrated weights) was
@@ -752,7 +741,7 @@ with wires looks like slack to them. The replacement reader includes measured wi
 <li><strong>Tried and taken out: measured wires in the design sizing.</strong> On the test library, timing
 <code>pass.tmap.size</code> on the measured wire of each recorded cell read &minus;1.8 ns, and on the whole buffer tree
 as one lumped wire &minus;117 ns, where the fanout estimate reads &minus;2.5 ns and the placement &minus;7.2 ns. A net the
-placement split needs a delay that grows with its length (the virtual buffer tree of T25), not a lumped RC;
+placement split needs a delay that grows with its length (the virtual fanout net of <a href="2f-fanout.html">2f-fanout</a>), not a lumped RC;
 <code>tree_um</code> is recorded for it. The scalar wire-load table stays.</li>
 <li><strong>The test library is no vehicle.</strong> <code>inou/lefdef/tests/data/sky130hd.lib</code> has one drive
 strength per cell, and picorv32 maps to 26.5 k cells with it. Coverage measured there: the nets the recorded cells
@@ -800,12 +789,10 @@ without the reader and get the first netlist, map again with it and prove the ne
 <li><strong>Moves.</strong> Discrete gate sizing; 1-to-1 cut/cell remap on cuts whose leaves are mapped
 (ranking cuts with UniMap's <code>AvgMap</code> as the second priority criterion after mappability, plus bounded
 MFFC sub-cover instantiation when switching to a cut or choice with unmapped leaves); opposite-phase inverter
-absorption or exposure; commutative/equivalent pin swap; load-driven gate cloning on overloaded multi-sink
-drivers.</li>
+absorption or exposure; commutative/equivalent pin swap. Driver copies and the load of wide nets are
+<a href="2f-fanout.html">2f-fanout</a>'s.</li>
 <li><strong>Judging.</strong> Evaluated on the node's local region (old and new drivers, side sinks of those
-drivers, and direct sinks) with <code>pass/timing</code> NLDM tables, plus wire RC when positions are known.
-Before placement, nets registered in <code>virtual_buffer_trees</code> (T25) cap their load at the virtual
-tree's first-stage load instead of raw unbuffered fanout capacitance.</li>
+drivers, and direct sinks) with <code>pass/timing</code> NLDM tables, plus wire RC when positions are known.</li>
 <li><strong>Order and sweeps.</strong> A levelization of the XAG that puts the two phases of a node in adjacent
 levels, the phase mapped at the lower level first, so inverter moves keep the topological order (UniMap). Runs <strong>multiple outer sweeps
 (3 delay sweeps + 2 area sweeps), executing a full forward/backward <code>pass/timing</code> STA walk before
@@ -1201,8 +1188,6 @@ three of four designs. Any step that needs criticality should read the workdir r
 <li><strong>Load and slew first (steps 3 and 6).</strong> The gap is mostly cell delay under a load the mapper
 did not see. A model that predicts load, with sizing that uses it, addresses more of the gap than wire delay
 terms.</li>
-<li><strong>No fanout tree before placement (T25).</strong> Rebuilding the buffers alone removed 48% of the
-wirelength on minimax.</li>
 <li><strong>Step 4 on a cold run.</strong> "The cones on the critical paths of the delay round" picks the wrong
 cones in three of four designs. Step 4 now leaves choice construction off on a cold run with no workdir record
 and no DB hint.</li>
@@ -1254,6 +1239,8 @@ observed context, and RUDY is restricted to non-critical cones (T17, T18).</li>
 
 <h2>Related</h2>
 <ul>
+<li><a href="2f-fanout.html">2f-fanout</a>: high-fanout nets (formerly T25), driver copies by structural cuts, polarity and
+criticality-skewed virtual trees.</li>
 <li><a href="../../pass/usyn/README.md">USYN</a> and the <a href="../../pass/synth/tmap.hpp">mapping interface</a>.</li>
 <li><a href="../../pass/synth/io_resynth.hpp">Placement-stage timing feedback and whole-color remap</a>.</li>
 <li><a href="../../pass/place/README.md#wirelength-aware-cone-resynthesis">Wirelength-aware cone resynthesis</a>.</li>

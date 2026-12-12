@@ -194,7 +194,7 @@ std::string replay_flags(const rapidjson::Value& request, Restart_request& check
     if (!field.value.IsString() || field.value.GetStringLength() != std::strlen(field.value.GetString())) {
       return "replay override values must be CLI strings";
     }
-    if (clock_variant && key.starts_with("synth.place.pcrs.") && key != "synth.place.pcrs.clock") {
+    if (clock_variant && key.starts_with("synth.clock.tree.")) {
       rapidjson::Document change(rapidjson::kObjectType);
       auto& alloc = change.GetAllocator();
       change.AddMember("op", "option", alloc)
@@ -206,7 +206,7 @@ std::string replay_flags(const rapidjson::Value& request, Restart_request& check
       if (!changed) {
         return "unsupported clock replay override " + key;
       }
-    } else if (!allowed.contains(key) && !(clock_variant && key == "synth.place.pcrs.clock" && field.value == "true")) {
+    } else if (!allowed.contains(key) && !(clock_variant && key == "synth.clock.tree" && field.value == "true")) {
       return "unsupported replay override " + key;
     }
     if (!checkpoint.set.emplace(key, field.value.GetString()).second) {
@@ -1395,7 +1395,7 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
       }
       if (clock_variants) {
         rapidjson::Value settings(rapidjson::kObjectType);
-        settings.AddMember("synth.place.pcrs.clock", "true", a);
+        settings.AddMember("synth.clock.tree", "true", a);
         for (const auto& [key, val] : clocks[label].options) {
           settings.AddMember(rapidjson::Value(key.c_str(), a), rapidjson::Value(val.c_str(), a), a);
         }
@@ -2296,8 +2296,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       return err_json(why);
     }
     if (clock_variant
-        && (tier != "T2" || str("until") != "end" || !variant || !entries.empty() || !job.checkpoint.set.contains("synth.place.pcrs.clock")
-            || std::ranges::any_of(job.checkpoint.set, [](const auto& option) { return !option.first.starts_with("synth.place.pcrs."); }))) {
+        && (tier != "T2" || str("until") != "end" || !variant || !entries.empty() || !job.checkpoint.set.contains("synth.clock.tree")
+            || std::ranges::any_of(job.checkpoint.set, [](const auto& option) { return option.first != "synth.clock.tree" && !option.first.starts_with("synth.clock.tree."); }))) {
       return err_json("clock variants need a terminal T2 replay with clock options and no geometry patch");
     }
     if (tier == "T3") {
@@ -4377,10 +4377,10 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
 "whatif":"{candidates:[move or batch,...], max_nets?, expect?, timeout_ms?} -> measured journal trials and rollback at one gate",
 "macro_scan":"{node, positions?:[[x,y],...] | grid?:{nx,ny}, orientations?:[N|FN|FS|S,...], top?, refine?, frame?:die|chunk, chunk?, expect?} -> positions (DBU, lower-left; with frame chunk relative to the home chunk, whose box is the grid and the limit) of one macro ranked by its pin nets' half-perimeter, legal ones only, the current pose included, the best refined downhill; cells frozen, no timing, other macros' pins not counted: screen here, then whatif the best",
 "maps":"{} -> frame, availability, peak, overflow, over-capacity share and hotspot boxes of each measured grid",
-"clock":"{what?: summary|nets|sinks|pair|branch|map|view, ...} -> the native clock tree (synth.place.pcrs.clock=true). branch {branch,limit?,highlight?}: downstream standard-cell flops for a net index, name or driver. summary: per-root sinks, buffers, depth and estimated skew. nets {root?,sort?,limit?}: clock nets. sinks {root?,order?,limit?}: sinks sorted by arrival. pair {a,b}: shared path and estimated skew. map {metric?,bins?}: whole-die grid. Modelled arrivals describe the clock handoff's planned positions",
+"clock":"{what?: summary|nets|sinks|pair|branch|map|view, ...} -> the native clock tree (synth.clock.tree=true). branch {branch,limit?,highlight?}: downstream standard-cell flops for a net index, name or driver. summary: per-root sinks, buffers, depth and estimated skew. nets {root?,sort?,limit?}: clock nets. sinks {root?,order?,limit?}: sinks sorted by arrival. pair {a,b}: shared path and estimated skew. map {metric?,bins?}: whole-die grid. Modelled arrivals describe the clock handoff's planned positions",
 "centroids":"{} -> the centroid records of the placement hints (the GUI's and those from files) and the groups the flow compiled: record centroids and the PCRS leaf groups (id pcrs:N), with position, radius and member count",
 "centroid_edit":"{op: create|delete|add|remove|move|set|adopt, apply?: true, ...} -> edit the centroid records (kind centroid in livehd.placement.hints) and apply them through intent_apply (apply false: preview). A centroid pulls its members: create {id?, members:[names]|selected, position?: [x_um,y_um]|{mode: free|at|relative, to, dx_um, dy_um}, layout?: floating|row|column|array|{kind, columns, gap_x_um, gap_y_um}, strength?, clock?: {drive, arrival_ps}}; add/remove {id, members}; move {to, members}; set {id, position|layout|strength|strength_scale|clock|members}; adopt {id: pcrs:N} writes a generated leaf group as an authored centroid; a member is an instance name or {centroid: id} (nesting). Needs a placement gate",
-"clock_edit":"{op: drive|arrival|option|remove|clear|show|apply, ...} -> stage clock decisions, then rebuild. drive {leaf: driver instance or net index | pins:[...], step}: absolute leaf drive step (synth.place.pcrs.leaf_schedule). arrival {leaf | pins, wanted_ps}: wanted arrival of these loads (arrival_targets; needs option balance=true). option {key, value?}: a scalar synth.place.pcrs knob (balance, source_fork, leaf_fanout, leaf_radius_um, max_slew_ps, leaf_drive_steps, skew_rounds, hold_area_um2, ...). apply {checkpoint?}: writes the decision files and restarts the flow with them (from the start unless a state.cps index is given); the tree is rebuilt and re-checked by the flow, never patched in place",
+"clock_edit":"{op: drive|arrival|option|remove|clear|show|apply, ...} -> stage clock decisions, then rebuild. drive {leaf: driver instance or net index | pins:[...], step}: absolute leaf drive step (synth.clock.tree.leaf_schedule). arrival {leaf | pins, wanted_ps}: wanted arrival of these loads (arrival_targets; needs option balance=true). option {key, value?}: a scalar synth.place.pcrs knob (balance, source_fork, leaf_fanout, leaf_radius_um, max_slew_ps, leaf_drive_steps, skew_rounds, hold_area_um2, ...). apply {checkpoint?}: writes the decision files and restarts the flow with them (from the start unless a state.cps index is given); the tree is rebuilt and re-checked by the flow, never patched in place",
 "clusters":"{} -> available placement cluster names and member counts",
 "explore_begin":"{expect?:{frame},set?:{physical_option:CLI_value}} -> start a private foreground replay at this gate",
 "exploration_note":"{id,verdict:accepted|rejected,text} -> record the agent's reason in the activity viewer",

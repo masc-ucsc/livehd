@@ -368,7 +368,7 @@ To screen a placed-macro move outside the live session, on a finished `lhd.steps
 
 ## The clock tree
 
-With `--set synth.place.pcrs.clock=true` the flow builds a clock tree after placement optimization. Every scene published after that carries it; `state.clock.nets` is zero until then. A session that ran to `state=finished` still answers.
+With `--set synth.clock.tree=true` the flow builds a clock tree after placement optimization. Every scene published after that carries it; `state.clock.nets` is zero until then. A session that ran to `state=finished` still answers.
 
 ```sh
 gui clock                                         # per clock root: endpoints, buffers by master, depth range, wire, insertion, skew, worst stages
@@ -383,7 +383,7 @@ How to read it:
 
 - **Wire lengths are measured at the frame you are looking at.** Delays, slews and arrivals are the estimates in `pcrs_clock.json`, made at the positions the tree was planned at. `handoff` names that file; with no handoff the reply says "topology only" and those fields are null.
 - `depth.min` below `depth.max` means endpoints sit behind different numbers of stages: skew by construction. `private_stages` in `pair` says where two endpoints part.
-- A stage whose `far_slew_ps` is close to the library limit is slow and sensitive. Check `masters`: a tree of only the smallest buffer is usually under-driven. `synth.place.pcrs.max_slew_ps` sets a transition target for the stages the planner inserts.
+- A stage whose `far_slew_ps` is close to the library limit is slow and sensitive. Check `masters`: a tree of only the smallest buffer is usually under-driven. `synth.clock.tree.max_slew_ps` sets a transition target for the stages the planner inserts.
 - `skew_ps` in `pair` is b minus a. For a path from a to b, positive helps setup and hurts hold.
 - The global skew compares flops that may never exchange data. `map metric=skew` shows the spread among neighbours, which is what short paths see. Take a failing path from `critical`, then ask `pair` about its two flops.
 
@@ -413,7 +413,7 @@ gui centroid_edit op=adopt id=pcrs:1234                      # edit a leaf group
 gui centroid_edit op=set id=regs apply=false ...             # preview without applying
 ```
 
-An edit is applied through `intent_apply` at a placement gate (so `expect` and the intent revision protect it), and the hint report lists, per centroid, the members bound, those that did not resolve, the strength, and the largest distance of a member from its layout slot. Dragging a centroid in the page writes its `at` position. The pull is weak by default; raise `strength` (or scale it) on the centroids that matter and judge the result with `evaluate`. Records apply to plain placement; in the macro stages they are not read. A `clock` field is read by PCRS: `arrival_ps` (wanted arrival of the members' clock pins, with `synth.place.pcrs.balance=true`) and `drive_steps` (absolute drive step of their leaf); `drive` (a master) is stored only. They are the decisions of `arrival_targets` and `leaf_schedule`, per centroid.
+An edit is applied through `intent_apply` at a placement gate (so `expect` and the intent revision protect it), and the hint report lists, per centroid, the members bound, those that did not resolve, the strength, and the largest distance of a member from its layout slot. Dragging a centroid in the page writes its `at` position. The pull is weak by default; raise `strength` (or scale it) on the centroids that matter and judge the result with `evaluate`. Records apply to plain placement; in the macro stages they are not read. A `clock` field is read by PCRS: `arrival_ps` (wanted arrival of the members' clock pins, with `synth.clock.tree.balance=true`) and `drive_steps` (absolute drive step of their leaf); `drive` (a master) is stored only. They are the decisions of `arrival_targets` and `leaf_schedule`, per centroid.
 
 ## Reading results after a restart
 

@@ -62,8 +62,8 @@ struct State_options {
   // synth.flat_sweep: flatten the private copy of `top` (the compiled graphs stay hierarchical and incremental) and fold the
   // registers that are constant, jointly across the instance boundaries (pass/sweep sweep_state), before they are mapped.
   bool flat_sweep = false;
-  // synth.clock_gate: collapse the existing Clock_cells and gate registers that share enable conjuncts (clock_gate.hpp). The
-  // minimum bits a gate must cover and the chain depth are synth.clock_gate_min_bits / synth.clock_gate_depth.
+  // synth.clock.gate: collapse the existing Clock_cells and gate registers that share enable conjuncts (clock_gate.hpp). The
+  // minimum bits a gate must cover and the chain depth are synth.clock.gate_min_bits / synth.clock.gate_depth.
   bool clock_gate = false;
   uint32_t clock_gate_min_bits = 16;
   uint32_t clock_gate_depth = 1;

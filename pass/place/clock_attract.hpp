@@ -6,8 +6,8 @@
 #include <vector>
 
 // Clock-driven attraction of flops during global placement (opt-in experiments, docs/placer.html "Clock attraction"):
-// the grouping rules of the late leaf pull (synth.place.pcrs.leaf_pull_reach_um, leaf_pull_min, leaf_pull_max) and the
-// size bound of the early gate pull (synth.place.pcrs.gate_pull, gate_pull_max). Positions only; no netlist access.
+// the grouping rules of the late leaf pull (synth.clock.tree.leaf_pull_reach_um, leaf_pull_min, leaf_pull_max) and the
+// size bound of the early gate pull (synth.clock.tree.gate_pull, gate_pull_max). Positions only; no netlist access.
 namespace livehd::placement {
 
 // A clock leaf group: the flops one leaf driver feeds and the gate that drives them, when the source is one. `domain`

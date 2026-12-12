@@ -135,7 +135,7 @@ echo "PASS: pass.abc tech-map LEC-equivalent to original logic (+ negative contr
 T="$W/timing"
 mkdir -p "$T"
 run pass abc --top "$TOP" lg:"$W/lg" --emit-dir lg:"$T/unit" --set synth.liberty="$TIMING_LIB" \
-    --set synth.max_fanout=0 --set abc.verbose=true --workdir "$T/w_unit"
+    --set synth.fanout.max=0 --set abc.verbose=true --workdir "$T/w_unit"
 unit_delay=$(grep -o '"max_delay":[0-9.]*' "$W/r.json" | head -1 | cut -d: -f2)
 run pass abc --top "$TOP" lg:"$W/lg" --emit-dir lg:"$T/timed" --set synth.liberty="$TIMING_LIB" \
     --set synth.delay=1000 --set abc.verbose=true --workdir "$T/w_timed"
@@ -378,7 +378,7 @@ EOF
 run compile "$PB/abc_port_bypass.v" --top abc_port_bypass --emit-dir lg:"$PB/lg" --workdir "$PB/w1"
 for pb in false true; do
   "$LHD" pass abc --top abc_port_bypass lg:"$PB/lg" --emit-dir verilog:"$PB/netv_$pb" --set synth.liberty="$TIMING_LIB" \
-      --set synth.delay=100 --set synth.max_fanout=4 --set synth.fanout_trees=mapper --set synth.port_bypass=$pb \
+      --set synth.delay=100 --set synth.fanout.max=4 --set synth.fanout.trees=mapper --set synth.port_bypass=$pb \
       -q --result-json "$PB/r_$pb.json" --workdir "$PB/w_$pb" \
     || fail "pass abc port_bypass=$pb -> $(cat "$PB/r_$pb.json" 2>/dev/null)"
 done

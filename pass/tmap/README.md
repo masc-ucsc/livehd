@@ -148,7 +148,7 @@ and slew of every input and the required time and load of every output from its
 `Cone_boundary`.
 
 The ABC provider's physical tail is not read: `tmap_pre`, `area_relax`,
-`boundary`, `boundary_buffer`, `boundary_drive`, `boundary_rounds` and
+`boundary`, `boundary_drive`, `boundary_rounds` and
 `io_load` have no effect with `tmap=native`.
 
 ## Cache

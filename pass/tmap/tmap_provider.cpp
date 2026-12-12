@@ -74,9 +74,9 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.max_fanout = request.max_fanout;
   options.post_fanout = request.post_trees ? request.max_fanout : 0;
   options.post_cap_only = request.post_cap_only;
-  options.boundary_buffer = request.boundary_buffer;
-  options.primary_input_trees = !request.boundary_drive.empty() && request.boundary_drive != "none";
+  options.primary_input_trees = request.input_trees;
   options.icg_fanout = request.icg_fanout;
+  options.input_clock_min = request.input_clock_min;
   options.port_bypass = request.port_bypass;
   options.drop_init = request.drop_init;
   options.derived_clock = request.derived_clock;

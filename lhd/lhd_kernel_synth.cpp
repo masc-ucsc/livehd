@@ -308,7 +308,7 @@ std::string physical_descriptor(const Options& opts, const livehd::placement::Op
     w.Uint64(livehd::domplace::timing::kStageTimingSalt);
   }
   for (const auto& [key, value] : opts.sets) {
-    if (key == "synth.pcrs.clock_report") {
+    if (key == "synth.clock.report") {
       continue;  // Synthesis-only reporting is independent of placement reuse.
     }
     if (!sizing && (key == "synth.place.stage_timing" || key.starts_with("synth.place.stage_timing."))) {
@@ -757,7 +757,7 @@ livehd::routing::Settings synth_route_settings(const Options& opts, std::vector<
   args.insert(args.end(), {"--trunk-min-rows", synth_set(opts, "route.trunk_min_rows", "32")});
   auto settings = livehd::routing::parse_settings(args);
   settings.abacus = truthy(synth_set(opts, "route.abacus", "false"));
-  settings.clock_trunk_discount = placement_number(opts, "route.clock_trunk_discount", "0");
+  settings.clock_trunk_discount = placement_number(opts, "clock.route_trunk_discount", "0");
   settings.hi_cost = placement_number(opts, "route.hi_cost", "1");
   settings.layers = synth_set(opts, "route.layers", "");
   settings.wire_rc_file = placement.tech_rc_file;
@@ -1171,9 +1171,9 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.initial_density_weight = number("place.initial_density_weight", "0.01");
   out.quadratic_seed_rounds = integer("place.quadratic_seed_rounds", "5");
   out.quadratic_seed_macro = synth_set(opts, "place.quadratic_seed_macro", "cells");
-  out.quadratic_seed_clock = number("place.quadratic_seed_clock", "0");
+  out.quadratic_seed_clock = number("clock.quadratic_seed", "0");
   if (!std::isfinite(out.quadratic_seed_clock) || out.quadratic_seed_clock < 0 || out.quadratic_seed_clock > 100) {
-    throw Lhd_error{"usage", "invalid synth.place.quadratic_seed_clock", "a weight in [0,100]; 0 disables"};
+    throw Lhd_error{"usage", "invalid synth.clock.quadratic_seed", "a weight in [0,100]; 0 disables"};
   }
   if (out.quadratic_seed_macro != "cells" && out.quadratic_seed_macro != "macros" && out.quadratic_seed_macro != "final"
       && out.quadratic_seed_macro != "both") {
@@ -1857,14 +1857,14 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.resize_dont_use.emplace_back(pattern);
   }
   {
-    // A reset tree is ordinary logic: its cap per driver is the design's net fanout cap, synth.max_fanout
+    // A reset tree is ordinary logic: its cap per driver is the design's net fanout cap, synth.fanout.max
     // (0 there disables the mapper's buffering tail; the reset tree still needs a cap, so it keeps 16).
-    const auto fanout = integer("max_fanout", "16");
+    const auto fanout = integer("fanout.max", "16");
     out.reset_fanout = fanout >= 2 ? static_cast<unsigned>(fanout) : 16U;
     // The virtual buffer trees keep the mapper's fanout cap as their requirement.
     out.virtual_buffer_fanout = out.reset_fanout;
     out.reset_after_gr = truthy(synth_set(opts, "place.pcrs.reset_after_gr", "false"));
-    out.clock_after_gr = truthy(synth_set(opts, "place.pcrs.after_gr", "false"));
+    out.clock_after_gr = truthy(synth_set(opts, "clock.tree.after_gr", "false"));
     out.alternate_buffer_trees = truthy(synth_set(opts, "place.virtual_buffers.alternate_trees", "true"));
     out.critical_buffer_sinks = truthy(synth_set(opts, "place.virtual_buffers.critical_sinks", "true"));
     out.timed_buffer_trees = truthy(synth_set(opts, "place.virtual_buffers.timed_trees", "false"));
@@ -1877,84 +1877,84 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.virtual_buffer_route_fanout = static_cast<unsigned>(std::max<int64_t>(0, std::stoll(synth_set(opts, "place.virtual_buffers.route_fanout", "0"))));
     out.pcrs = truthy(synth_set(opts, "place.pcrs", "true"));
     // Routing needs the clock tree before it: on unless the frame brings its own.
-    out.clock_retained_reach_um = std::stod(synth_set(opts, "place.pcrs.retained_reach", "250"));
+    out.clock_retained_reach_um = std::stod(synth_set(opts, "clock.tree.retained_reach", "250"));
     out.clock_tree = truthy(
-        synth_set(opts, "place.pcrs.clock", truthy(synth_set(opts, "route", "false")) && synth_set(opts, "place.floorplan", "").empty() ? "true" : "false"));
-    out.clock_source_fork = truthy(synth_set(opts, "place.pcrs.source_fork", "false"));
+        synth_set(opts, "clock.tree", truthy(synth_set(opts, "route", "false")) && synth_set(opts, "place.floorplan", "").empty() ? "true" : "false"));
+    out.clock_source_fork = truthy(synth_set(opts, "clock.tree.source_fork", "false"));
     if (out.clock_source_fork && !out.clock_tree) {
-      throw Lhd_error{"usage", "synth.place.pcrs.source_fork requires synth.place.pcrs.clock=true", ""};
+      throw Lhd_error{"usage", "synth.clock.tree.source_fork requires synth.clock.tree=true", ""};
     }
-    const auto raise_trials = integer("place.pcrs.gate_raise_trials", "0");
+    const auto raise_trials = integer("clock.tree.gate_raise_trials", "0");
     if (raise_trials < 0 || (raise_trials && !out.clock_tree)) {
       throw Lhd_error{"usage", "invalid PCRS gate raise budget", "use a nonnegative budget and enable clock synthesis"};
     }
     out.clock_gate_raise_trials = static_cast<unsigned>(raise_trials);
-    out.clock_gate_merge_trials = static_cast<unsigned>(integer("place.pcrs.gate_merge_trials", "0"));
-    out.clock_gate_clone_trials = static_cast<unsigned>(integer("place.pcrs.gate_clone_trials", "0"));
+    out.clock_gate_merge_trials = static_cast<unsigned>(integer("clock.tree.gate_merge_trials", "0"));
+    out.clock_gate_clone_trials = static_cast<unsigned>(integer("clock.tree.gate_clone_trials", "0"));
     if (out.clock_gate_clone_trials && !out.clock_tree) {
-      throw Lhd_error{"usage", "positive synth.place.pcrs.gate_clone_trials requires synth.place.pcrs.clock=true", ""};
+      throw Lhd_error{"usage", "positive synth.clock.tree.gate_clone_trials requires synth.clock.tree=true", ""};
     }
-    out.clock_gate_leaf_trials = static_cast<unsigned>(integer("place.pcrs.gate_leaf_trials", "0"));
+    out.clock_gate_leaf_trials = static_cast<unsigned>(integer("clock.tree.gate_leaf_trials", "0"));
     if (out.clock_gate_leaf_trials && !out.clock_tree) {
-      throw Lhd_error{"usage", "positive synth.place.pcrs.gate_leaf_trials requires synth.place.pcrs.clock=true", ""};
+      throw Lhd_error{"usage", "positive synth.clock.tree.gate_leaf_trials requires synth.clock.tree=true", ""};
     }
     if (out.clock_gate_merge_trials && !out.clock_tree) {
-      throw Lhd_error{"usage", "positive synth.place.pcrs.gate_merge_trials requires synth.place.pcrs.clock=true", ""};
+      throw Lhd_error{"usage", "positive synth.clock.tree.gate_merge_trials requires synth.clock.tree=true", ""};
     }
-    const auto skew_rounds = integer("place.pcrs.skew_rounds", "0");
+    const auto skew_rounds = integer("clock.tree.skew_rounds", "0");
     if (skew_rounds && !out.clock_tree) {
-      throw Lhd_error{"usage", "positive synth.place.pcrs.skew_rounds requires synth.place.pcrs.clock=true", ""};
+      throw Lhd_error{"usage", "positive synth.clock.tree.skew_rounds requires synth.clock.tree=true", ""};
     }
-    out.clock_leaf_pull = number("place.pcrs.leaf_pull", out.clock_after_gr ? "1" : "0");
+    out.clock_leaf_pull = number("clock.tree.leaf_pull", out.clock_after_gr ? "1" : "0");
     if (!std::isfinite(out.clock_leaf_pull) || out.clock_leaf_pull < 0 || (out.clock_leaf_pull > 0 && !out.clock_tree)) {
       throw Lhd_error{"usage", "invalid PCRS clock leaf pull", "use a nonnegative number and enable PCRS clock synthesis for leaf centroids"};
     }
-    out.clock_leaf_pull_reach_um = number("place.pcrs.leaf_pull_reach_um", "0");
-    out.clock_leaf_pull_min = static_cast<size_t>(integer("place.pcrs.leaf_pull_min", "0"));
-    out.clock_leaf_pull_max = static_cast<size_t>(integer("place.pcrs.leaf_pull_max", "0"));
+    out.clock_leaf_pull_reach_um = number("clock.tree.leaf_pull_reach_um", "0");
+    out.clock_leaf_pull_min = static_cast<size_t>(integer("clock.tree.leaf_pull_min", "0"));
+    out.clock_leaf_pull_max = static_cast<size_t>(integer("clock.tree.leaf_pull_max", "0"));
     if (!std::isfinite(out.clock_leaf_pull_reach_um) || out.clock_leaf_pull_reach_um < 0
         || (out.clock_leaf_pull_max > 0 && out.clock_leaf_pull_min > out.clock_leaf_pull_max)) {
       throw Lhd_error{"usage", "invalid PCRS leaf pull rules", "reach is nonnegative microns; leaf_pull_min <= leaf_pull_max"};
     }
     // 2 by default (owner, 2026-12-04) wherever PCRS builds the clock; without it only an explicit value is refused
-    out.clock_gate_pull = number("place.pcrs.gate_pull", out.clock_tree ? "2" : "0");
-    out.clock_gate_pull_max = static_cast<size_t>(integer("place.pcrs.gate_pull_max", "0"));
+    out.clock_gate_pull = number("clock.tree.gate_pull", out.clock_tree ? "2" : "0");
+    out.clock_gate_pull_max = static_cast<size_t>(integer("clock.tree.gate_pull_max", "0"));
     if (!std::isfinite(out.clock_gate_pull) || out.clock_gate_pull < 0 || (out.clock_gate_pull > 0 && !out.clock_tree)) {
       throw Lhd_error{"usage", "invalid PCRS gate pull", "use a nonnegative number and enable PCRS clock synthesis for gate centroids"};
     }
-    out.clock_hold_area_um2 = number("place.pcrs.hold_area_um2", "0");
-    out.clock_hold_batch = truthy(synth_set(opts, "place.pcrs.hold_batch", "false"));
-    out.clock_hold_target_ps = number("place.pcrs.hold_target_ps", "0");
+    out.clock_hold_area_um2 = number("clock.tree.hold_area_um2", "0");
+    out.clock_hold_batch = truthy(synth_set(opts, "clock.tree.hold_batch", "false"));
+    out.clock_hold_target_ps = number("clock.tree.hold_target_ps", "0");
     if (!std::isfinite(out.clock_hold_target_ps) || out.clock_hold_target_ps < 0) {
-      throw Lhd_error{"usage", "invalid PCRS hold target", "use a nonnegative synth.place.pcrs.hold_target_ps"};
+      throw Lhd_error{"usage", "invalid PCRS hold target", "use a nonnegative synth.clock.tree.hold_target_ps"};
     }
     if (out.clock_hold_area_um2 < 0 || (out.clock_hold_area_um2 > 0 && !out.clock_tree)) {
       throw Lhd_error{"usage", "invalid PCRS hold area budget", "use a nonnegative area and enable PCRS clock synthesis for hold repair"};
     }
-    out.clock_hold_area_frac = number("place.pcrs.hold_area_frac", "0");
+    out.clock_hold_area_frac = number("clock.tree.hold_area_frac", "0");
     {
-      const auto cells = integer("place.pcrs.hold_max_cells", "0");
+      const auto cells = integer("clock.tree.hold_max_cells", "0");
       if (!std::isfinite(out.clock_hold_area_frac) || out.clock_hold_area_frac < 0 || out.clock_hold_area_frac > 1 || cells < 0) {
-        throw Lhd_error{"usage", "invalid PCRS hold caps", "synth.place.pcrs.hold_area_frac is a fraction in [0,1] and hold_max_cells a nonnegative count"};
+        throw Lhd_error{"usage", "invalid PCRS hold caps", "synth.clock.tree.hold_area_frac is a fraction in [0,1] and hold_max_cells a nonnegative count"};
       }
       out.clock_hold_max_cells = static_cast<unsigned>(cells);
     }
     out.clock_reset_follow_sinks = truthy(synth_set(opts, "place.pcrs.reset_follow_sinks", "false"));
     out.clock_skew_rounds = static_cast<unsigned>(skew_rounds);
-    out.clock_skew_period_fraction = number("place.pcrs.skew_period_fraction", "0.05");
-    if (synth_set(opts, "place.pcrs.skew_hold_margin_ps", "auto") != "auto") {
-      out.clock_skew_hold_margin_ps = number("place.pcrs.skew_hold_margin_ps", "0");
+    out.clock_skew_period_fraction = number("clock.tree.skew_period_fraction", "0.05");
+    if (synth_set(opts, "clock.tree.skew_hold_margin_ps", "auto") != "auto") {
+      out.clock_skew_hold_margin_ps = number("clock.tree.skew_hold_margin_ps", "0");
     }
     if (out.clock_skew_period_fraction < 0 || out.clock_skew_period_fraction > 1 || out.clock_skew_hold_margin_ps.value_or(0.) < 0) {
       throw Lhd_error{"usage", "invalid PCRS skew bounds", "period fraction must be in [0,1] and hold margin must be nonnegative"};
     }
-    out.clock_incremental_trials = truthy(synth_set(opts, "place.pcrs.incremental_trials", "true"));
+    out.clock_incremental_trials = truthy(synth_set(opts, "clock.tree.incremental_trials", "true"));
     {
       // true: balance, accepted by timing where it can be checked and kept where it cannot; verified: only by timing.
-      const auto balance = synth_set(opts, "place.pcrs.balance", "true");
+      const auto balance = synth_set(opts, "clock.tree.balance", "true");
       out.clock_balance = balance == "verified" || truthy(balance);
       out.clock_balance_unverified = balance != "verified" && truthy(balance);
-      const auto bounds = synth_set(opts, "place.pcrs.balance_bounds", "all");
+      const auto bounds = synth_set(opts, "clock.tree.balance_bounds", "all");
       if (bounds == "all") {
         out.clock_balance_bounds = 0;
       } else if (bounds == "hold") {
@@ -1962,10 +1962,10 @@ livehd::placement::Options placement_options(const Options& opts) {
       } else if (bounds == "setup") {
         out.clock_balance_bounds = 2;
       } else {
-        throw Lhd_error{"usage", "invalid synth.place.pcrs.balance_bounds: " + bounds, "expected all, hold or setup"};
+        throw Lhd_error{"usage", "invalid synth.clock.tree.balance_bounds: " + bounds, "expected all, hold or setup"};
       }
     }
-    if (const auto path = synth_set(opts, "place.pcrs.gate_activity", ""); !path.empty()) {
+    if (const auto path = synth_set(opts, "clock.tree.gate_activity", ""); !path.empty()) {
       const auto contents = livehd::file_utils::read_file(path);
       rapidjson::Document doc;
       if (!contents || doc.Parse(contents->data(), contents->size()).HasParseError() || !doc.IsObject()) {
@@ -1978,7 +1978,7 @@ livehd::placement::Options placement_options(const Options& opts) {
         }
       }
     }
-    if (const auto path = synth_set(opts, "place.pcrs.arrival_targets", ""); !path.empty()) {
+    if (const auto path = synth_set(opts, "clock.tree.arrival_targets", ""); !path.empty()) {
       const auto contents = livehd::file_utils::read_file(path);
       rapidjson::Document doc;
       if (!contents || doc.Parse(contents->data(), contents->size()).HasParseError() || !doc.IsObject()) {
@@ -2004,30 +2004,30 @@ livehd::placement::Options placement_options(const Options& opts) {
         }
       }
     }
-    out.clock_leaf_fanout = integer("place.pcrs.leaf_fanout", "24");
-    out.clock_leaf_radius_um = number("place.pcrs.leaf_radius_um", "0");
+    out.clock_leaf_fanout = integer("clock.tree.leaf_fanout", "24");
+    out.clock_leaf_radius_um = number("clock.tree.leaf_radius_um", "0");
     if (out.clock_leaf_fanout < 2 || out.clock_leaf_fanout > 30 || out.clock_leaf_radius_um < 0) {
       throw Lhd_error{"usage", "invalid PCRS leaf grouping limits", "fanout must be 2 to 30 and radius nonnegative"};
     }
-    out.clock_layers = synth_set(opts, "place.pcrs.clock_layers", "auto");
+    out.clock_layers = synth_set(opts, "clock.tree.layers", "auto");
     {
-      const auto steps = synth_set(opts, "place.pcrs.trunk_drive_steps", "all");
+      const auto steps = synth_set(opts, "clock.tree.trunk_drive_steps", "all");
       if (steps == "all") {
         out.clock_trunk_drive_steps = std::numeric_limits<unsigned>::max();
       } else {
         unsigned value = 0;
         const auto [end, ec] = std::from_chars(steps.data(), steps.data() + steps.size(), value);
         if (ec != std::errc{} || end != steps.data() + steps.size() || value > 64) {
-          throw Lhd_error{"usage", "invalid synth.place.pcrs.trunk_drive_steps: " + steps, "expected all or an integer from 0 to 64"};
+          throw Lhd_error{"usage", "invalid synth.clock.tree.trunk_drive_steps: " + steps, "expected all or an integer from 0 to 64"};
         }
         out.clock_trunk_drive_steps = value;
       }
     }
-    out.clock_max_slew_ps = number("place.pcrs.max_slew_ps", "400");
+    out.clock_max_slew_ps = number("clock.tree.max_slew_ps", "400");
     if (out.clock_max_slew_ps < 0) {
-      throw Lhd_error{"usage", "invalid PCRS clock transition target", "synth.place.pcrs.max_slew_ps must be nonnegative (0 keeps the library limit)"};
+      throw Lhd_error{"usage", "invalid PCRS clock transition target", "synth.clock.tree.max_slew_ps must be nonnegative (0 keeps the library limit)"};
     }
-    if (const auto path = synth_set(opts, "place.pcrs.clock_rc_fit", ""); !path.empty()) {
+    if (const auto path = synth_set(opts, "clock.tree.rc_fit", ""); !path.empty()) {
       const auto contents = livehd::file_utils::read_file(path);
       rapidjson::Document fit;
       if (!contents || fit.Parse(contents->data(), contents->size()).HasParseError() || !fit.IsObject()) {
@@ -2048,37 +2048,37 @@ livehd::placement::Options placement_options(const Options& opts) {
       out.clock_leaf_rc_scale = scales("leaf");
       out.clock_trunk_rc_scale = scales("trunk");
     }
-    out.clock_leaf_drive_steps = static_cast<unsigned>(integer("place.pcrs.leaf_drive_steps", "0"));
-    out.clock_source_upsize = synth_set(opts, "place.pcrs.source_upsize", "true") != "false";
-    out.clock_source_buffer = truthy(synth_set(opts, "place.pcrs.source_buffer", "true"));
-    out.clock_source_root_um = number("place.pcrs.source_root_um", "500");
+    out.clock_leaf_drive_steps = static_cast<unsigned>(integer("clock.tree.leaf_drive_steps", "0"));
+    out.clock_source_upsize = synth_set(opts, "clock.tree.source_upsize", "true") != "false";
+    out.clock_source_buffer = truthy(synth_set(opts, "clock.tree.source_buffer", "true"));
+    out.clock_source_root_um = number("clock.tree.source_root_um", "500");
     if (!std::isfinite(out.clock_source_root_um) || out.clock_source_root_um < 0) {
-      throw Lhd_error{"usage", "invalid PCRS source root distance", "synth.place.pcrs.source_root_um must be a nonnegative micron distance (0: off)"};
+      throw Lhd_error{"usage", "invalid PCRS source root distance", "synth.clock.tree.source_root_um must be a nonnegative micron distance (0: off)"};
     }
-    out.clock_tree_nets = truthy(synth_set(opts, "place.pcrs.tree_nets", "true"));
-    out.clock_trunk_replant = truthy(synth_set(opts, "place.pcrs.trunk_replant", "false"));
-    out.clock_trunk_fanout = static_cast<size_t>(integer("place.pcrs.trunk_fanout", "0"));
+    out.clock_tree_nets = truthy(synth_set(opts, "clock.tree.nets", "true"));
+    out.clock_trunk_replant = truthy(synth_set(opts, "clock.tree.trunk_replant", "false"));
+    out.clock_trunk_fanout = static_cast<size_t>(integer("clock.tree.trunk_fanout", "0"));
     if (out.clock_trunk_fanout == 1 || out.clock_trunk_fanout > 30) {
-      throw Lhd_error{"usage", "invalid synth.place.pcrs.trunk_fanout", "0 (the leaf fanout) or 2 to 30"};
+      throw Lhd_error{"usage", "invalid synth.clock.tree.trunk_fanout", "0 (the leaf fanout) or 2 to 30"};
     }
-    out.clock_enable_with_gate = truthy(synth_set(opts, "place.pcrs.enable_with_gate", "true"));
-    out.clock_compact_gate_forks = truthy(synth_set(opts, "place.pcrs.compact_gate_forks", "true"));
-    out.clock_score_half_cycle = truthy(synth_set(opts, "place.pcrs.score_half_cycle", "false"));
-    out.clock_time_inverted_capture = truthy(synth_set(opts, "place.pcrs.time_inverted_capture", "false"));
-    out.clock_windows = truthy(synth_set(opts, "place.pcrs.windows", "false"));
-    if (const auto pad = synth_set(opts, "place.pcrs.pad_limit_ps", "off"); pad == "off") {
+    out.clock_enable_with_gate = truthy(synth_set(opts, "clock.tree.enable_with_gate", "true"));
+    out.clock_compact_gate_forks = truthy(synth_set(opts, "clock.tree.compact_gate_forks", "true"));
+    out.clock_score_half_cycle = truthy(synth_set(opts, "clock.tree.score_half_cycle", "false"));
+    out.clock_time_inverted_capture = truthy(synth_set(opts, "clock.tree.time_inverted_capture", "false"));
+    out.clock_windows = truthy(synth_set(opts, "clock.tree.windows", "false"));
+    if (const auto pad = synth_set(opts, "clock.tree.pad_limit_ps", "off"); pad == "off") {
       out.clock_pad_limit_ps = -1;
     } else if (pad == "auto") {
       out.clock_pad_limit_ps = -2;  // Resolved against the shortest SDC period when building the tree.
     } else {
-      out.clock_pad_limit_ps = number("place.pcrs.pad_limit_ps", "0");
+      out.clock_pad_limit_ps = number("clock.tree.pad_limit_ps", "0");
       if (!(out.clock_pad_limit_ps >= 0) || !std::isfinite(out.clock_pad_limit_ps)) {
-        throw Lhd_error{"usage", "invalid synth.place.pcrs.pad_limit_ps", "expected auto, off or a nonnegative delay in ps"};
+        throw Lhd_error{"usage", "invalid synth.clock.tree.pad_limit_ps", "expected auto, off or a nonnegative delay in ps"};
       }
     }
-    if (const auto path = synth_set(opts, "place.pcrs.leaf_schedule", ""); !path.empty()) {
+    if (const auto path = synth_set(opts, "clock.tree.leaf_schedule", ""); !path.empty()) {
       if (!out.clock_tree) {
-        throw Lhd_error{"usage", "a clock leaf schedule requires synth.place.pcrs.clock=true", ""};
+        throw Lhd_error{"usage", "a clock leaf schedule requires synth.clock.tree=true", ""};
       }
       const auto contents = livehd::file_utils::read_file(path);
       rapidjson::Document schedule;
@@ -2131,7 +2131,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     }
     out.buffer_cleanup_max_fanout = static_cast<unsigned>(cap);
   }
-  out.flatten_clock_gates = truthy(synth_set(opts, "place.clock_gate_flatten", "true"));
+  out.flatten_clock_gates = truthy(synth_set(opts, "clock.gate_flatten", "true"));
   out.fp_iterations = integer("place.fp.iterations", "1500");
   out.fp_minimum = number("place.fp.minimum", "3000");
   out.fp_min_copies = integer("place.fp.min_copies", "4");
@@ -2914,7 +2914,9 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
     given["synth.place.virtual_buffers.after_gr"] = synth_set(opts, "place.virtual_buffers.after_gr", "auto");
   }
   if (synth_set(opts, "mapper", "abc") == "usyn" && usyn_keeps_gated_clocks_whole(opts)) {
-    given.try_emplace("pass.usyn.icg_fanout", "0");
+    if (const auto it = given.find("synth.clock.icg_fanout"); it == given.end() || it->second == "auto") {
+      given["synth.clock.icg_fanout"] = "0";  // what merge_mapper_sets resolves auto to here
+    }
   }
   lhd::steps::Option_list out;
   for (const auto& [k, v] : given) {
@@ -3905,7 +3907,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       throw Lhd_error{"usage", "synth.route requires full placement with synth.timing", "add synth.place=true"};
     }
     if (!place_options.clock_tree && place_options.floorplan.empty()) {
-      throw Lhd_error{"usage", "synth.route needs the clock tree before routing", "drop synth.place.pcrs.clock=false"};
+      throw Lhd_error{"usage", "synth.route needs the clock tree before routing", "drop synth.clock.tree=false"};
     }
     place_options.route_handoff = true;
   }
@@ -3916,7 +3918,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     throw Lhd_error{"usage", "synth.place.pcrs.reset_after_gr requires PCRS and synth.place.virtual_buffers.after_gr", ""};
   }
   if (place_options.clock_after_gr && (!place_options.buffers_after_gr || !place_options.clock_tree)) {
-    throw Lhd_error{"usage", "synth.place.pcrs.after_gr requires the clock tree and synth.place.virtual_buffers.after_gr", ""};
+    throw Lhd_error{"usage", "synth.clock.tree.after_gr requires the clock tree and synth.place.virtual_buffers.after_gr", ""};
   }
   if (place_options.plan_global_buffers && !place_options.buffers_after_gr) {
     throw Lhd_error{"usage", "synth.place.virtual_buffers.gcell_plan requires synth.place.virtual_buffers.after_gr", ""};
@@ -3984,8 +3986,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     for (const auto& file :
          {mapped_def, place_options.clock_coupling ? synth_set(opts, "route.timing_coupling", "") : std::string{},
-          synth_set(opts, "place.pcrs.leaf_schedule", ""), synth_set(opts, "place.pcrs.arrival_targets", ""), synth_set(opts, "place.pcrs.clock_rc_fit", ""),
-          synth_set(opts, "place.pcrs.gate_activity", ""), synth_set(opts, "sdc", ""), place_options.floorplan, place_options.seed_file,
+          synth_set(opts, "clock.tree.leaf_schedule", ""), synth_set(opts, "clock.tree.arrival_targets", ""), synth_set(opts, "clock.tree.rc_fit", ""),
+          synth_set(opts, "clock.tree.gate_activity", ""), synth_set(opts, "sdc", ""), place_options.floorplan, place_options.seed_file,
           place_options.macro_seed_state, place_options.tech_rc_file, place_options.tracks_file}) {
       if (!file.empty()) {
         inputs.push_back(file);
@@ -4279,7 +4281,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         if (t == "--set" && i + 1 < in.size()) {
           const auto key = in[i + 1].substr(0, in[i + 1].find('='));
-          if (r.set.contains(key) || r.set.contains("synth." + bare(key)) || (key.starts_with("place.") && r.set.contains("synth." + key))) {
+          if (r.set.contains(key) || r.set.contains("synth." + bare(key))
+              || ((key.starts_with("place.") || key.starts_with("clock.")) && r.set.contains("synth." + key))) {
             ++i;
             continue;
           }
@@ -4323,12 +4326,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     };
     gui_session = std::make_shared<livehd::placement::gui::Session>(gc);
 
-    {  // the flags the page may edit: synth.place.* with the values this run uses
+    {  // the flags the page may edit: synth.place.* and the physical clock options with the values this run uses
       std::string json = "[";
       bool first = true;
       for (const auto& opt : kSynthSetOptions) {
-        if (opt.name != "place" && !std::string_view{opt.name}.starts_with("place.")) {
-          continue;  // exactly what `lhd list options synth.place` lists
+        const std::string_view name{opt.name};
+        const bool clock = name == "clock.tree" || name.starts_with("clock.tree.") || name == "clock.gate_flatten" || name == "clock.quadratic_seed";
+        if (name != "place" && !name.starts_with("place.") && !clock) {
+          continue;  // what `lhd list options synth.place` lists, plus the placement-stage synth.clock.* options
         }
         if (std::string_view{opt.help}.starts_with("INTERNAL")) {
           continue;  // driver state, hidden from `list options` and from the panel
@@ -4375,7 +4380,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           {"legalize", place_options.route_handoff ? by_router : ""},
           {"edit", place_options.route_handoff ? by_router : ""},
           {"route", place_options.route_handoff ? "" : "placement legalizes itself (synth.place.legalize=true): its last stop is legalize"},
-          {"post_cts", clock_view ? "" : "it needs the native clock tree (synth.place.pcrs.clock=true with full placement)"}};
+          {"post_cts", clock_view ? "" : "it needs the native clock tree (synth.clock.tree=true with full placement)"}};
       const std::string by_design = "the design and its floorplan decide it while the flow runs";
       std::vector<livehd::placement::gui::Stage_switch> stages{
           {"fp", true, true, false, by_design},
@@ -4490,7 +4495,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // A first tree switches the timers to a propagated clock for the steps before the final rebuild. By default there is
   // none: those steps time an ideal clock, and the tree is built once, from the optimized positions. With an early,
   // unbalanced tree, input paths timed against an ideal clock can trip the hold guard during buffer sweeps.
-  const bool initial_pcrs_clock = build_pcrs_clock && !place_options.clock_after_gr && truthy(synth_set(opts, "place.pcrs.initial", "false"));
+  const bool initial_pcrs_clock = build_pcrs_clock && !place_options.clock_after_gr && truthy(synth_set(opts, "clock.tree.initial", "false"));
   // The provisional domino profile (pass.usyn.physical=domino_provisional,
   // pass/domplace) is opt-in, and every consumer it does not support is an
   // explicit usage error here: no default moves for it.
@@ -4504,6 +4509,29 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const auto cost_mode = usyn_sets.find("cost_mode");
   const bool liberty_cost = mapper_method == "pass.usyn" && cost_mode != usyn_sets.end() && (cost_mode->second == "cells" || cost_mode->second == "area");
   const std::string usyn_liberty = (domino || liberty_cost) && liberty.empty() ? resolve_liberty(opts) : liberty;
+  // The primary inputs' fanout is a virtual buffer tree, realized at the last stage the run reaches
+  // (synth.place.virtual_buffers.realize=auto): a placed run leaves it to the placement, which realizes it late; a
+  // synthesis-only run has no later stage, so synthesis builds it (the netlist compares with another tool's).
+  // realize=false keeps it virtual there too, and the synthesis timing (design sizing, covers, timing.json) times every
+  // input net past synth.fanout.max as that tree.
+  const bool realize_input_trees = [&] {
+    const auto realize = synth_set(opts, "place.virtual_buffers.realize", "auto");
+    return !run_place && (realize == "auto" || truthy(realize));
+  }();
+  const auto add_virtual_inputs = [&](livehd::timing::fast::Report_inputs& in) {
+    const auto fanout = std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10);
+    if (realize_input_trees || fanout < 2 || usyn_liberty.empty()) {
+      return;
+    }
+    std::string why;
+    if (const auto cells = livehd::tmap::shared_match_library(usyn_liberty, why); cells && cells->buffer()) {
+      in.virtual_input_buffer = cells->gate(*cells->buffer()).name;
+      in.virtual_input_fanout = static_cast<uint32_t>(fanout);
+      for (const auto id : cells->sizes(*cells->buffer())) {
+        in.virtual_input_strengths.push_back(cells->gate(id).name);
+      }
+    }
+  };
   if (domino) {
     if (mapper_method != "pass.usyn") {
       throw Lhd_error{"usage", "pass.usyn.physical=domino_provisional needs synth.mapper=usyn", ""};
@@ -4976,9 +5004,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       dependencies.push_back(path);
     }
     for (const auto& path : {mapped_def, sdc, place_options.clock_coupling ? synth_set(opts, "route.timing_coupling", "") : std::string{},
-                             place_options.tech_rc_file, place_options.tracks_file, place_options.floorplan, synth_set(opts, "place.pcrs.leaf_schedule", ""),
-                             synth_set(opts, "place.pcrs.arrival_targets", ""), synth_set(opts, "place.pcrs.clock_rc_fit", ""),
-                             synth_set(opts, "place.pcrs.gate_activity", ""), place_options.seed_file, place_options.macro_seed_state}) {
+                             place_options.tech_rc_file, place_options.tracks_file, place_options.floorplan, synth_set(opts, "clock.tree.leaf_schedule", ""),
+                             synth_set(opts, "clock.tree.arrival_targets", ""), synth_set(opts, "clock.tree.rc_fit", ""),
+                             synth_set(opts, "clock.tree.gate_activity", ""), place_options.seed_file, place_options.macro_seed_state}) {
       if (!path.empty()) {
         dependencies.push_back(path);
       }
@@ -5324,9 +5352,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // logic and the registers would stay native flops (no mapped DFF, no timing). The library decides, the user can still say
     // false.
     labels["clock_gate"]
-        = synth_set(opts, "clock_gate", "true") == "true" && !livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty() ? "true" : "false";
-    labels["clock_gate_min_bits"] = synth_set(opts, "clock_gate_min_bits", "16");
-    labels["clock_gate_depth"] = synth_set(opts, "clock_gate_depth", "1");
+        = synth_set(opts, "clock.gate", "true") == "true" && !livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty() ? "true" : "false";
+    labels["clock_gate_min_bits"] = synth_set(opts, "clock.gate_min_bits", "16");
+    labels["clock_gate_depth"] = synth_set(opts, "clock.gate_depth", "1");
     // Each mapper receives its own labels. Native USYN does not inherit
     // ABC optimization settings; standalone dispatch uses the same rule.
     // Several coarse regions meet at ports the mapper buffered blind: with the soft bound the outputs read the
@@ -5343,6 +5371,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // the nets past the cap. A synthesis-only run builds the trees it keeps from the cell delays.
     if (run_place) {
       labels["fanout_cap_only"] = "true";
+    } else if (realize_input_trees) {
+      labels["input_trees"] = "true";  // no later stage realizes the primary inputs' fanout: synthesis does
     }
     if (native_tmap && use_critical_targets) {
       labels["cover_timing_window"] = std::format("{}", target_policy.window_percent);
@@ -5543,11 +5573,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // against the design (a placed run sizes from positions).
     const bool size_design
         = (design_size == "true" || (design_size == "auto" && (cone_provider == "native" || (!run_place && !sdc.empty())))) && run_sta && !domino;
-    // The trees of a net that crosses regions (synth.fanout_trees=post): each region bounded its own loads when it was
+    // The trees of a net that crosses regions (synth.fanout.trees=post): each region bounded its own loads when it was
     // mapped, and only the design sees their sum. A placed run leaves these nets to the placer's virtual trees.
     uint32_t design_fanout = 0;
     if (const auto trees = labels.find("fanout_trees"); trees != labels.end() && trees->second == "post" && !run_place && run_sta && !domino) {
-      design_fanout = static_cast<uint32_t>(std::strtoul(synth_set(opts, "max_fanout", "16").c_str(), nullptr, 10));
+      design_fanout = static_cast<uint32_t>(std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10));
     }
     // The synthesis report's view of the mapped hierarchy: the Liberty, the constraints and the wire estimate.
     const auto design_inputs = [&](std::string_view what) {
@@ -5570,6 +5600,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       in.io_load_ff = static_cast<float>(std::max(0.0, std::strtod(resolve_io_load(opts, liberty).c_str(), nullptr)));
       in.time_unit_ps = liberty_sdc_units(liberty).time_ps;
       in.wire = wire_estimate();
+      add_virtual_inputs(in);
       return in;
     };
     const auto design_cells = [&](std::string_view what) {
@@ -6199,9 +6230,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
 
   std::string clock_structure_path;
-  if (truthy(synth_set(opts, "pcrs.clock_report", "false"))) {
+  if (truthy(synth_set(opts, "clock.report", "false"))) {
     if (!mapped_output) {
-      throw Lhd_error{"usage", "synth.pcrs.clock_report requires a technology-mapped design", "select a technology mapper"};
+      throw Lhd_error{"usage", "synth.clock.report requires a technology-mapped design", "select a technology mapper"};
     }
     Phase_timer phase(res, "pass.pcrs.clock_report");
     auto found = std::find_if(net.graphs.begin(), net.graphs.end(), [&](const auto& g) { return g && g->get_name() == top; });
@@ -8011,10 +8042,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             note("synth.place.preroute: the pre-routed design is not checkpointed");
           }
           if (!clock_access.empty()) {
-            note("synth.route.clock_stage: the clock stage's landings are not checkpointed");
+            note("synth.clock.route_stage: the clock stage's landings are not checkpointed");
           }
           if (!clock_stubs.empty()) {
-            note("synth.route.clock_stage: the clock stage's macro pin bars are not checkpointed");
+            note("synth.clock.route_stage: the clock stage's macro pin bars are not checkpointed");
           }
           if (timing_engine != "fast") {
             note("synth.timing.engine=" + timing_engine + ": the timing session's counters are not checkpointed");
@@ -9080,7 +9111,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           finalized.placed = std::move(placed);
           finalized.timing.reset();
         }
-        if (run_route && !late_gate_blocked && (place_options.clock_after_gr || truthy(synth_set(opts, "route.clock_stage", "false")))) {
+        if (run_route && !late_gate_blocked && (place_options.clock_after_gr || truthy(synth_set(opts, "clock.route_stage", "false")))) {
           Phase_timer clock_phase(res, "pass.route.clock");
           fs::create_directories(route_dir);
           livehd::routing::Frame creq;
@@ -11248,6 +11279,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     if (!placed_rc) {
       in.wire = wire_estimate();
+      add_virtual_inputs(in);
     }
     if (placed_rc && route_si_couplings) {  // synth.route.timing_si: the routed design's report sees the crosstalk too
       in.si_couplings = route_si_couplings;
@@ -11287,6 +11319,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                        h);
         for (const auto& [master, area] : w.master_area_um2) {
           h = livehd::hash_util::fnv1a64(std::format("{}:{}", master, area), h);
+        }
+        if (!in.virtual_input_buffer.empty()) {  // the primary inputs' fanout is timed as virtual trees
+          h = livehd::hash_util::fnv1a64(
+              std::format("vin|{}|{}|{}", in.virtual_input_buffer, in.virtual_input_fanout, absl::StrJoin(in.virtual_input_strengths, ",")), h);
         }
         if (placed_rc && placed_rc->has_virtual_buffers()) {  // the report times these trees with the virtual model
           h = livehd::hash_util::fnv1a64(std::format("virtual|{}|{}", placed_rc->virtual_default.master, placed_rc->virtual_default.fanout), h);

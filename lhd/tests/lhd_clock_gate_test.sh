@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# synth.clock_gate (on by default under `lhd synth`; graph/clock_gate.hpp): registers whose enables share a conjunct move behind one clock gate, and the
+# synth.clock.gate (on by default under `lhd synth`; graph/clock_gate.hpp): registers whose enables share a conjunct move behind one clock gate, and the
 # user's own cascaded gates collapse. Each claim is checked end to end with the graph-native LEC (cvc5, proof effort) of the
 # MAPPED netlist against the source, with the Liberty's integrated clock-gate cell (abc_icg_q.lib: DLCLKPx1):
 #   1. clock_gate_share.v: 4 registers, 3 gates are inferred (8-bit registers, so clock_gate_min_bits=8; a synchronous-reset pair behind `en_a | rst`, one behind `en_a`,
@@ -44,9 +44,9 @@ prove() {  # prove <tag> <top>
 }
 
 # ---- 1. shared enables become gates ------------------------------------------------------------------------------------------
-synth off "$SHARE" clock_gate_share --set synth.clock_gate=false
-grep -q "clock gating inferred" "$W/off.log" && fail "synth.clock_gate=false must infer nothing"
-synth on "$SHARE" clock_gate_share --set synth.clock_gate=true --set synth.clock_gate_min_bits=8
+synth off "$SHARE" clock_gate_share --set synth.clock.gate=false
+grep -q "clock gating inferred" "$W/off.log" && fail "synth.clock.gate=false must infer nothing"
+synth on "$SHARE" clock_gate_share --set synth.clock.gate=true --set synth.clock.gate_min_bits=8
 grep -q "clock gating inferred 3 gate(s) over 4 register(s) (32 bit(s); 2 enable(s) absorbed)" "$W/on.log" \
   || fail "expected 3 gates over 4 registers: $(grep -h 'clock gating' "$W/on.log" | head -2)"
 grep -q "spelled 3 clock gate(s)" "$W/on.log" || fail "the three gates must reach the mapper as clk & latch: $(grep -h 'spelled' "$W/on.log")"
@@ -55,7 +55,7 @@ prove on clock_gate_share
 echo "ok: shared enables -> 3 gates, mapped netlist proven"
 
 # ---- 2. the minimum bits -----------------------------------------------------------------------------------------------------
-synth big "$SHARE" clock_gate_share --set synth.clock_gate=true --set synth.clock_gate_min_bits=64
+synth big "$SHARE" clock_gate_share --set synth.clock.gate=true --set synth.clock.gate_min_bits=64
 grep -q "clock gating inferred [1-9]" "$W/big.log" && fail "clock_gate_min_bits=64 must infer nothing"
 echo "ok: clock_gate_min_bits"
 
@@ -67,13 +67,13 @@ prove chain cg_chain
 echo "ok: the cascade collapses to two gates and proves"
 
 # ---- 4. native USYN ----------------------------------------------------------------------------------------------------------
-synth usyn "$SHARE" clock_gate_share --set synth.clock_gate=true --set synth.clock_gate_min_bits=8 --set synth.mapper=usyn
+synth usyn "$SHARE" clock_gate_share --set synth.clock.gate=true --set synth.clock.gate_min_bits=8 --set synth.mapper=usyn
 grep -q "clock gating inferred 3 gate(s) over 4 register(s)" "$W/usyn.log" || fail "usyn: expected 3 gates: $(grep -h 'clock gating' "$W/usyn.log" | head -2)"
 prove usyn clock_gate_share
 echo "ok: usyn"
 
 # ---- 5. token valids as enables (3f-fluid H) ---------------------------------------------------------------------------------
-synth tokens lhd/tests/clock_gate_tokens.prp cg_tokens --set synth.clock_gate=true --set synth.clock_gate_min_bits=8
+synth tokens lhd/tests/clock_gate_tokens.prp cg_tokens --set synth.clock.gate=true --set synth.clock.gate_min_bits=8
 grep -q "clock gating inferred 4 gate(s) over 4 register(s) (58 bit(s); 4 enable(s) absorbed)" "$W/tokens.log" \
   || fail "tokens: expected 4 gates over 58 bits: $(grep -h 'clock gating' "$W/tokens.log" | head -2)"
 grep -q "spelled 4 clock gate(s)" "$W/tokens.log" || fail "tokens: four gates must reach the mapper: $(grep -h 'spelled' "$W/tokens.log")"
@@ -82,7 +82,7 @@ echo "ok: token valids gate the payload stages and the empty register"
 
 # Reject malformed and overflowing thresholds consistently in both mapper entry points.
 for mapper in abc usyn; do
-  for option in clock_gate_min_bits clock_gate_depth; do
+  for option in clock.gate_min_bits clock.gate_depth; do
     for value in 0 -1 4294967296 999999999999999999999999 2junk; do
       tag="invalid_${mapper}_${option}_${value}"
       if "$LHD" pass "$mapper" lg:"$W/on/synth/lg" --top clock_gate_share \
@@ -134,4 +134,4 @@ TB
 else
   echo "note: external-simulator leg skipped (set LHD_EXTERNAL_SIM=1)"
 fi
-echo "PASS: synth.clock_gate infers gates from shared enables, collapses user cascades, and proves"
+echo "PASS: synth.clock.gate infers gates from shared enables, collapses user cascades, and proves"

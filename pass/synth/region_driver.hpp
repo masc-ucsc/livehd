@@ -21,6 +21,7 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "fanout_budget.hpp"
 #include "hhds/graph.hpp"
 #include "lane_scheduler.hpp"
 #include "liberty_dff.hpp"
@@ -209,6 +210,10 @@ private:
   std::set<std::pair<hhds::Gid, std::string>> derived_ports_;
   // Graphs some other graph instantiates. The rest are the design's roots: their inputs are primary inputs.
   absl::flat_hash_set<hhds::Gid> instantiated_;
+  // Every instance of each instantiated graph: a crossing net's share walk leaves a definition through its ports.
+  Instance_index instances_;
+  // The root cap each crossing net's driver pin got (crossing_fanout_share), per worker: regions read the same nets.
+  absl::flat_hash_map<hhds::Pin_class, uint32_t> fanout_shares_;
   uint64_t design_state_bits_ = 0;  // register bits under the largest graph (primary-clock fanout)
   // rewrite_trivial_rems scans and rewrites a whole source def. A def is shared
   // by all of its colored Region_body callbacks, so doing it once per region is

@@ -525,7 +525,7 @@ std::string summary(const Scene& scene, const Frame& frame, const rapidjson::Val
   w.Key("handoff");
   text(w, scene.clock_report);
   w.Key("note");
-  text(w, scene.clock_nets.empty()     ? "no native clock tree in this phase (synth.place.pcrs.clock=true builds one after placement optimization)"
+  text(w, scene.clock_nets.empty()     ? "no native clock tree in this phase (synth.clock.tree=true builds one after placement optimization)"
           : scene.clock_report.empty() ? "topology only: no clock handoff was found, so delays, slews and arrivals are unknown"
                                        : "wire lengths are measured at this frame; delays, slews and arrivals are the handoff's estimates at "
                                          "the positions the tree was planned at");
@@ -1092,7 +1092,7 @@ std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::
                                              "leaf_drive_steps", "skew_rounds",       "skew_period_fraction", "skew_hold_margin_ps", "hold_area_um2",
                                              "leaf_pull",        "gate_merge_trials", "gate_leaf_trials",     "gate_clone_trials",   "gate_raise_trials"};
     auto key = string_of(request, "key");
-    for (const char* prefix : {"synth.place.pcrs.", "place.pcrs.", "pcrs."}) {
+    for (const char* prefix : {"synth.clock.tree.", "clock.tree.", "tree."}) {
       if (key.starts_with(prefix)) {
         key = key.substr(std::string_view(prefix).size());
         break;
@@ -1106,7 +1106,7 @@ std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::
       return error("option needs key, one of: " + list);
     }
     if (!request.HasMember("value")) {
-      changed = edits.options.erase("synth.place.pcrs." + key) > 0;
+      changed = edits.options.erase("synth.clock.tree." + key) > 0;
       return ok("removed");
     }
     const auto& value = request["value"];
@@ -1122,7 +1122,7 @@ std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::
     } else {
       return error("option value must be a boolean, a number or a plain word");
     }
-    edits.options["synth.place.pcrs." + key] = spelled;
+    edits.options["synth.clock.tree." + key] = spelled;
     changed = true;
     return ok();
   }
@@ -1205,7 +1205,7 @@ std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::
       edits.wanted_ps[pin_of(scene.clock_nets[size_t(net)], k)] = request["wanted_ps"].GetDouble();
     }
     changed = true;
-    return ok(edits.options.contains("synth.place.pcrs.balance")
+    return ok(edits.options.contains("synth.clock.tree.balance")
                   ? ""
                   : "staged; wanted arrivals shape the tree only with balancing on (clock_edit op=option key=balance value=true)");
   }
@@ -1256,7 +1256,7 @@ Clock_restart clock_restart(const Scene& scene, const Clock_edits& edits, const 
     w.EndObject();
     const auto path = directory + "/gui_clock_leaf_schedule.json";
     out.files.emplace_back(path, buf.GetString());
-    out.set["synth.place.pcrs.leaf_schedule"] = path;
+    out.set["synth.clock.tree.leaf_schedule"] = path;
   }
   if (!edits.wanted_ps.empty()) {
     rapidjson::StringBuffer buf;
@@ -1281,7 +1281,7 @@ Clock_restart clock_restart(const Scene& scene, const Clock_edits& edits, const 
     w.EndObject();
     const auto path = directory + "/gui_clock_arrival_targets.json";
     out.files.emplace_back(path, buf.GetString());
-    out.set["synth.place.pcrs.arrival_targets"] = path;
+    out.set["synth.clock.tree.arrival_targets"] = path;
   }
   return out;
 }

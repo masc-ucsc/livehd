@@ -227,3 +227,34 @@ TEST(DesignSizer, TwoPinsTradeOnlyWhenTheLateOneGains) {
   EXPECT_EQ(stats.swapped, 0u);
   EXPECT_TRUE(nand.get_sink_pin("A").get_driver_pin().get_class_index() == late);
 }
+
+TEST(SynthTiming, APrimaryInputFanoutIsTimedAsItsVirtualTree) {
+  // One input reads 40 inverters (and another 8): until a realization builds the trees, an input net past the cap is
+  // timed as its virtual tree, and the netlist keeps the loads on the port.
+  Design d(1000, false);
+  auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  top->add_input("b", 2);
+  uint32_t pos = 3;
+  auto g = top->create_graph();
+  const auto fan = [&](std::string_view input, int loads) {
+    for (int i = 0; i < loads; ++i) {
+      const auto name = std::format("y_{}{}", input, i);
+      top->add_output(name, pos++);
+      const auto inv = d.cell(*g, "INVx1", std::format("g_{}{}", input, i));
+      g->get_input_pin(input).connect_sink(inv.create_sink_pin("A"));
+      inv.create_driver_pin("Y").connect_sink(g->get_output_pin(name));
+    }
+  };
+  fan("a", 40);
+  fan("b", 8);
+  timing::fast::Synth_timing direct(*g, d.inputs);
+  EXPECT_EQ(direct.engine().virtual_tree_nets(), 0u);
+  d.inputs.virtual_input_buffer = "BUFx1";
+  d.inputs.virtual_input_fanout = 16;
+  timing::fast::Synth_timing modeled(*g, d.inputs);
+  EXPECT_EQ(modeled.engine().virtual_tree_nets(), 1u);  // a (40 > 16); b (8) stays direct
+  d.inputs.virtual_input_fanout = 64;
+  timing::fast::Synth_timing under(*g, d.inputs);
+  EXPECT_EQ(under.engine().virtual_tree_nets(), 0u);
+}

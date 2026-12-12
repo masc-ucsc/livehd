@@ -27,9 +27,9 @@ struct Hold_repair_options {
   unsigned padding_sites = 0;
   int64_t halo_x_dbu = 0, halo_y_dbu = 0;
   const Satlegalize_route_grid* pin_access = nullptr;
-  bool batch = false;      // synth.place.pcrs.hold_batch
-  double target_ps = 0;    // synth.place.pcrs.hold_target_ps
-  unsigned max_cells = 0;  // synth.place.pcrs.hold_max_cells (0: no cap)
+  bool batch = false;      // synth.clock.tree.hold_batch
+  double target_ps = 0;    // synth.clock.tree.hold_target_ps
+  unsigned max_cells = 0;  // synth.clock.tree.hold_max_cells (0: no cap)
 };
 void reserve_hold_pin_access(std::vector<Row_gaps>& rows, const Satlegalize_route_grid& grid);
 struct Hold_candidate {
@@ -53,7 +53,7 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan&, const phys
                                           const Hold_fp_index* index = nullptr);
 void insert_hold_delay(physical::Floorplan&, const Hold_delay&);
 
-// One target of the batched hold repair (synth.place.pcrs.hold_batch): a chain of delay cells (source side first, the
+// One target of the batched hold repair (synth.clock.tree.hold_batch): a chain of delay cells (source side first, the
 // last one drives `sinks`) inserted on net `net`. `sinks` are failing endpoints of that net, or every sink of a net whose
 // fanout ends, within three cell levels, only at failing endpoints (`endpoints` are then the endpoints behind it).
 struct Hold_batch_target {

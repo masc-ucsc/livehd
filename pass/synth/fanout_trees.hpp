@@ -29,7 +29,11 @@ struct Fanout_tree_stats {
 // cell delays favor. `cap_only`: a placement follows, which carries each tree as one virtual node and realizes it from
 // positions: only the nets past the cap get a tree here, of buffers alone, and no root is copied or complemented (what
 // a net under the cap gains from a buffer depends on its wires).
+//
+// `root_caps` (by signal, 0 or past the end = max_fanout) lowers the loads a tree root itself may take: a net that also
+// feeds other regions keeps only its share of the cap here (fanout_budget.hpp), and the levels below the root use the
+// whole cap.
 Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& library, uint32_t max_fanout, std::span<const uint8_t> exempt_sources = {},
-                                       bool cap_only = false);
+                                       bool cap_only = false, std::span<const uint32_t> root_caps = {});
 
 }  // namespace livehd::synth

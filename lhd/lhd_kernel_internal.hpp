@@ -335,16 +335,53 @@ inline constexpr Retired_set_option kRetiredSetOptions[] = {
     {        "pass.usyn",
      "witness_bytes",              "pass.usyn no longer writes a witness archive; verify the mapped netlist with `lhd lec`. Drop the setting."                                 },
 };
-// synth.<key> options both mappers read as their label <key> (merge_mapper_sets forwards them to `lhd synth`
-// and to `lhd pass abc|usyn` alike). The pass.abc.<key> / pass.usyn.<key> spellings are retired: one knob,
-// one name, whichever mapper runs.
-inline constexpr std::string_view kSynthMapperLabels[] = {
-    "adder",           "multiplier",  "barrel",          "block_size",       "specialize",          "state_sweep",
-    "merge_registers", "flat_sweep",  "clock_gate",      "clock_gate_depth", "clock_gate_min_bits", "unroll_carry",
-    "drop_init",       "port_bypass", "boundary_buffer", "boundary_drive",   "boundary_rounds",     "max_fanout",
-    "reg_margin",      "region_opts", "area_relax",      "boundary",         "derived_clock",       "flatten",
-    "fanout_trees",
+// synth.<synth_key> options both mappers read as their label <label> (merge_mapper_sets forwards them to `lhd synth`
+// and to `lhd pass abc|usyn` alike). The pass.abc.<label> / pass.usyn.<label> spellings are retired: one knob,
+// one name, whichever mapper runs. The clock options live under synth.clock.*, the data fanout cap under
+// synth.fanout.*; `hint` is the retired pass spelling's message.
+struct Synth_mapper_label {
+  std::string_view label;      // the mapper's label (pass.abc / pass.usyn)
+  std::string_view synth_key;  // its one user spelling, synth.<synth_key>
+  std::string_view hint = "use --set synth.<same name>: one spelling shared by `lhd synth` and `lhd pass abc|usyn`";
 };
+inline constexpr Synth_mapper_label kSynthMapperLabels[] = {
+    {"adder", "adder"},
+    {"multiplier", "multiplier"},
+    {"barrel", "barrel"},
+    {"block_size", "block_size"},
+    {"specialize", "specialize"},
+    {"state_sweep", "state_sweep"},
+    {"merge_registers", "merge_registers"},
+    {"flat_sweep", "flat_sweep"},
+    {"unroll_carry", "unroll_carry"},
+    {"drop_init", "drop_init"},
+    {"port_bypass", "port_bypass"},
+    {"boundary_drive", "boundary_drive"},
+    {"boundary_rounds", "boundary_rounds"},
+    {"reg_margin", "reg_margin"},
+    {"region_opts", "region_opts"},
+    {"area_relax", "area_relax"},
+    {"boundary", "boundary"},
+    {"flatten", "flatten"},
+    {"clock_gate", "clock.gate", "use --set synth.clock.gate: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
+    {"clock_gate_depth", "clock.gate_depth", "use --set synth.clock.gate_depth: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
+    {"clock_gate_min_bits", "clock.gate_min_bits", "use --set synth.clock.gate_min_bits: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
+    {"derived_clock", "clock.derived", "use --set synth.clock.derived: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
+    {"icg_fanout", "clock.icg_fanout", "use --set synth.clock.icg_fanout: one clock fanout cap for either mapper"},
+    {"icg_input_min", "clock.icg_input_min", "use --set synth.clock.icg_input_min: one spelling for either mapper"},
+    {"max_fanout", "fanout.max", "use --set synth.fanout.max: one data fanout cap for synthesis, the virtual buffers and the reset trees"},
+    {"fanout_trees", "fanout.trees", "use --set synth.fanout.trees: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
+    {"fanout_replicate", "fanout.replicate", "use --set synth.fanout.replicate: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
+};
+// The mapper label synth.<synth_key> forwards to, or nullptr.
+inline const Synth_mapper_label* synth_mapper_label_of_label(std::string_view label) {
+  for (const auto& m : kSynthMapperLabels) {
+    if (m.label == label) {
+      return &m;
+    }
+  }
+  return nullptr;
+}
 // Router experiments retired on 2026-12-02. --set refuses each synth.<name> with retired_set_hint.
 inline constexpr std::string_view kRetiredRouteOptions[] = {
     "route.pin_swap",
@@ -426,17 +463,19 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
     return "use --set pass.satopt=true|false (satopt runs in the compile step, default false; unset, lhd synth runs its memory stage ahead of the mapper)";
   }
   if (method == "pass.abc" || method == "pass.usyn") {
-    for (const auto key : kSynthMapperLabels) {
-      if (key == flag) {
-        return "use --set synth.<same name>: one spelling shared by `lhd synth` and `lhd pass abc|usyn`";
-      }
+    if (const auto* m = synth_mapper_label_of_label(flag)) {
+      return m->hint;
     }
     if (flag == "delay") {
       return "use --set synth.delay (ps) or synth.delay_frac: one spelling shared by `lhd synth` and `lhd pass abc|usyn`";
     }
     if (flag == "reset_fanout") {
-      return "the mapper reset trees were removed: placement's pcrs rebuilds every reset tree under synth.max_fanout "
+      return "the mapper reset trees were removed: placement's pcrs rebuilds every reset tree under synth.fanout.max "
              "(synth.place.pcrs.reset_pipeline pipelines it)";
+    }
+    if (flag == "boundary_buffer") {
+      return "region inputs are always fanout-treed now (each under its share of synth.fanout.max, a primary input "
+             "under the whole cap); drop the setting";
     }
     if (flag == "io_load") {
       return "use --set synth.io_load=<fF>|auto: one primary-output load for pass.abc, pass.usyn and pass.opentimer";
@@ -571,7 +610,7 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
     return "use --set synth.wire_rc=<ohm/um,fF/um | RC file | auto>: one wire RC for synthesis timing and placement";
   }
   if (method == "synth" && flag == "place.reset_fanout") {
-    return "a reset tree is ordinary logic now: its cap per driver is synth.max_fanout (pipelining: "
+    return "a reset tree is ordinary logic now: its cap per driver is synth.fanout.max (pipelining: "
            "synth.place.pcrs.reset_pipeline)";
   }
   if (method == "synth" && flag == "place.repair.reset") {

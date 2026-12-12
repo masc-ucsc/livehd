@@ -1711,7 +1711,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     }
     d.connect_sink(rd.sub.create_sink_pin(rd.cell->d_pin));
   }
-  // Registers on a derived clock: the clock pin reads the mapped net of the clock's PO (synth.derived_clock).
+  // Registers on a derived clock: the clock pin reads the mapped net of the clock's PO (synth.clock.derived).
   // Wired before the fanout tree below so a gated clock feeding thousands of registers is buffered like an ICG
   // output.
   absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class> derived_inverted;  // derived clock net -> its shared inverter
@@ -1854,7 +1854,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     drv.connect_sink(rsink);
   }
   // Reset distribution (clear/preset pins included) is placement's: pass.pcrs rebuilds every reset tree under
-  // synth.max_fanout and pipelines it by timing.
+  // synth.fanout.max and pipelines it by timing.
   // Those inverters are minted standard cells the mapped LOGIC network never
   // saw: count them where the identity-buffer bypass corrected the same row,
   // so abc.json `gates`/`area` (what lhdtrack scores as lhd_area, and what the

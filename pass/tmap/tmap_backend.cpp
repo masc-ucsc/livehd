@@ -13,9 +13,6 @@ namespace livehd::tmap {
 std::string Tmap_backend::recipe(const Backend_options& options) {
   auto recipe = std::format("tmap.native-v3|cuts={}|flow={}|exact={}|max_fanout={}{}|size={}", options.cut_limit, options.flow_rounds, options.exact_rounds,
                             options.max_fanout, options.post_fanout != 0 ? (options.post_cap_only ? "/post-cap" : "/post") : "", options.sizing ? 1 : 0);
-  if (options.post_fanout >= 2 && !options.boundary_buffer) {
-    recipe += "|boundary_buffer=0";
-  }
   if (options.timing_window_percent) {
     recipe += std::format("|cover_window={}", *options.timing_window_percent);
   }

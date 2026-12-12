@@ -86,7 +86,7 @@ cell_text, rects = re.subn(r'(PORT\s+LAYER li1 ;\s+RECT) ', r'\1 MASK 2 ', cell_
 assert layers == 1 and rects > 0
 colored_tech.write_text(tech_text)
 colored_cells.write_text(cell_text)
-clock = run('clock_stage', ['--set', 'synth.route=true', '--set', 'synth.route.clock_stage=true'],
+clock = run('clock_stage', ['--set', 'synth.route=true', '--set', 'synth.clock.route_stage=true'],
             emit=False, lefs=f'{colored_tech},{colored_cells}')
 clock_route = clock['qor']['place']['route']
 assert clock_route['complete'] and clock_route['unrouted'] == 0 and clock_route['findings'] == 0, clock_route
@@ -117,7 +117,7 @@ subprocess.run(command, capture_output=True, text=True, timeout=180)
 bad = json.loads((root / 'no_place.json').read_text())
 assert bad['status'] == 'fail' and bad['error']['class'] == 'usage' and 'synth.route' in bad['error']['message'], bad
 for flag in ('false', '0'):
-    bad = run('no_clock', ['--set', 'synth.route=true', '--set', f'synth.place.pcrs.clock={flag}'], success=False, emit=False)
+    bad = run('no_clock', ['--set', 'synth.route=true', '--set', f'synth.clock.tree={flag}'], success=False, emit=False)
     assert bad['error']['class'] == 'usage' and 'clock' in bad['error']['message'], bad
 
 # The GUI pauses before handing wished positions to the router, then shows the delivered placement.

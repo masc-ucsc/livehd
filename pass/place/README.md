@@ -158,7 +158,7 @@ python3 tools/lhd_gui.py --workdir W history query=CSR
 python3 tools/lhd_gui.py --workdir W place-design
 ```
 
-With native clock synthesis (`synth.place.pcrs.clock=true`), `tools/lhd_gui.py --workdir W clock` reports the built tree and the page's **clock tree** layer draws it with its estimated arrivals, slews and local skew. See the [PCRS clock notes](pcrs/README.md#viewing-the-tree).
+With native clock synthesis (`synth.clock.tree=true`), `tools/lhd_gui.py --workdir W clock` reports the built tree and the page's **clock tree** layer draws it with its estimated arrivals, slews and local skew. See the [PCRS clock notes](pcrs/README.md#viewing-the-tree).
 
 A candidate can move a shared terminal with `{"io":{"net":17,"xy":[1200,2400]}}`. The control and each alternative advance the same incident homes sequentially. An unrelated worker stays frozen.
 
@@ -537,7 +537,7 @@ definitions and their resynthesis identities/history are unchanged. The cleanup
 also runs on the new physical copy after an accepted color restart, but never
 on repair/ECO trials. `buffer_cleanup.jsonl` records removed and retained counts.
 
-### Cascaded clock gates (`synth.place.clock_gate_flatten`, default on)
+### Cascaded clock gates (`synth.clock.gate_flatten`, default on)
 
 With buffer cleanup, a clock-gating AND cell (an AND whose output reaches clock pins) whose input is another
 clock-gating AND's output takes that gate's inputs instead: `AND(AND(clk, q0), q1) -> AND3(clk, q0, q1)`, up to the
@@ -663,7 +663,7 @@ one *virtual node* instead of keeping wide trees whole
 (`buffer_cleanup.max_fanout` then does not apply):
 
 - **Representation.** The tree's root driver, its final loads and the mapper's
-  fanout cap (`synth.max_fanout`) plus the root buffer's master, keyed by the root
+  fanout cap (`synth.fanout.max`) plus the root buffer's master, keyed by the root
   driver's physical pin label (`Options::virtual_buffer_trees`, also counted in
   `buffer_cleanup.jsonl`). Polarity-neutral inverter pairs -- an inverter whose
   every load is another inverter, from the mapper or an imported netlist -- are
@@ -1129,7 +1129,7 @@ With `--gui --set synth.route=true`, the `route` gate shows the placement before
 
 #### Native power grid
 
-A full placement with `synth.place.pcrs.clock=true` selects the power-grid strategy
+A full placement with `synth.clock.tree=true` selects the power-grid strategy
 from the input LEFs when a registered power-grid profile matches. With other clock
 flows, `--set synth.place.pg=auto` requests the native grid. `synth.place.pg=off`
 keeps grid construction external. The native grid includes handoff taps and uses the
@@ -1478,7 +1478,7 @@ A centroid is a point that pulls its members during placement. It is a record of
 - `position` is `free` (the default: the point is wherever the members are), `at` (pulled to coordinates) or `relative` (to another top-level centroid, at `dx_um`, `dy_um`). A nested centroid takes its position from its parent's layout.
 - `layout` is `floating` (the default: members pulled to the point), `row`, `column` or `array` (`columns`): the members are pulled to slots around the point, in member order, `gap_x_um` and `gap_y_um` apart, before final legalization, which may snap them to rows and sites. A nested centroid is a block in its parent's layout and keeps its own shape.
 - `strength` is the pull in inverse microns (the unit of `synth.place.cohesion`); a record without one takes `synth.place.centroid_strength` (default 0.1). Zero turns the centroid off.
-- `clock` carries the clock decisions for members that are clock sinks: `arrival_ps` (the wanted arrival of their clock pins, as `synth.place.pcrs.arrival_targets` gives it; it needs `synth.place.pcrs.balance=true`) and `drive_steps` (the absolute drive step of the leaf that holds them, as `leaf_schedule` gives it). `drive` (a leaf driver master) is stored but not read: the planner's step depends on the load. A field set on a centroid that contains others applies to all of them, the nearest setting winning, and an explicit file input wins over a centroid. PCRS reads them both when it groups the flops during placement and when it builds the tree.
+- `clock` carries the clock decisions for members that are clock sinks: `arrival_ps` (the wanted arrival of their clock pins, as `synth.clock.tree.arrival_targets` gives it; it needs `synth.clock.tree.balance=true`) and `drive_steps` (the absolute drive step of the leaf that holds them, as `leaf_schedule` gives it). `drive` (a leaf driver master) is stored but not read: the planner's step depends on the load. A field set on a centroid that contains others applies to all of them, the nearest setting winning, and an explicit file input wins over a centroid. PCRS reads them both when it groups the flops during placement and when it builds the tree.
 - PCRS regenerates leaf groups around the instances owned by authored centroids. A clock gate shared by several leaves contributes its area once across those groups. Use `centroid_edit op=adopt` to save a generated leaf as an authored record. Color cohesion uses a separate set of generated groups.
 
 The final placement compiles the set to the native placer's cohesion groups: a layout is the negated slots as member offsets, a nested centroid adds the parent's group over the same members, a relative position adds one group over both blocks, a position `at` is the group's target, and the hint report (`livehd.placement.hint_results`) lists per centroid the members bound, those that did not resolve, the strength, whether it compiled and why not, and the largest distance of a member from its layout slot. The GUI and the agent socket edit the same records (`centroids`, `centroid_edit`), and dragging a centroid in the page writes its `at` position. Centroids are compiled in plain placement; in the macro stages (`synth.place.macro=h2d`, the floorplan) hint scopes are not bound and centroid records are not read.

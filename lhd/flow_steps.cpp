@@ -69,8 +69,8 @@ constexpr Prefix_rule kRules[] = {
     {                      "synth.route.layers",  true,     "pass.place.io_resynth",    Option_class::semantic},
     {                     "synth.route.hi_cost",  true, "pass.place.final_legalize",    Option_class::semantic},
     {              "synth.route.trunk_min_rows",  true, "pass.place.final_legalize",    Option_class::semantic},
-    {        "synth.route.clock_trunk_discount",  true, "pass.place.final_legalize",    Option_class::semantic},
-    {                 "synth.route.clock_stage",  true, "pass.place.final_legalize",    Option_class::semantic},
+    {        "synth.clock.route_trunk_discount",  true, "pass.place.final_legalize",    Option_class::semantic},
+    {                 "synth.clock.route_stage",  true, "pass.place.final_legalize",    Option_class::semantic},
     {                       "synth.route.hold_", false,    "pass.route.hold_repair",    Option_class::semantic},
     {                   "synth.route.post_size", false,      "pass.route.post_size",    Option_class::semantic},
     // Clock planning can consume the same coupling characterization before routing.
@@ -91,6 +91,11 @@ constexpr Prefix_rule kRules[] = {
     {           "synth.place.area_search.start",  true,                  "pass.abc",    Option_class::semantic},
     // a windowed macro move applied to the state entering the final clock tree
     {                     "synth.place.window.", false,     "pass.pcrs.clock.final",    Option_class::semantic},
+    // The physical clock options (synth.clock.tree*, the clock-gate flatten of buffer cleanup, the clock weight of the
+    // quadratic seed) are placement options: read by the first placement step, like synth.place.*.
+    {                        "synth.clock.tree", false,     "pass.place.io_resynth",    Option_class::semantic},
+    {                "synth.clock.gate_flatten",  true,     "pass.place.io_resynth",    Option_class::semantic},
+    {              "synth.clock.quadratic_seed",  true,     "pass.place.io_resynth",    Option_class::semantic},
     // Conservative until the per-prefix restart test (R4) narrows it: every placement option is read by the first
     // placement step.
     {                            "synth.place.", false,     "pass.place.io_resynth",    Option_class::semantic},

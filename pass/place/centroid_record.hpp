@@ -36,7 +36,7 @@ struct Centroid_member {
 };
 struct Centroid_clock {
   std::string drive;                    // leaf driver master, kept with the record; PCRS reads drive_steps (a master is not a fixed step)
-  std::optional<double> arrival_ps;     // wanted arrival of the members' clock pins (needs synth.place.pcrs.balance=true)
+  std::optional<double> arrival_ps;     // wanted arrival of the members' clock pins (needs synth.clock.tree.balance=true)
   std::optional<unsigned> drive_steps;  // absolute drive step of the leaf that holds the members' clock pins (leaf_schedule)
   bool operator==(const Centroid_clock&) const = default;
   bool empty() const { return drive.empty() && !drive_steps && !arrival_ps; }
@@ -116,7 +116,7 @@ public:
 };
 
 // The clock decisions of the authored centroids as the clock builder's own inputs: the wanted arrival and the leaf drive step of
-// each sink pin label, as synth.place.pcrs.arrival_targets and leaf_schedule give them. `label_of` maps a member's qualified
+// each sink pin label, as synth.clock.tree.arrival_targets and leaf_schedule give them. `label_of` maps a member's qualified
 // instance name to the label of its clock pin ("instance:pin"), or "" when it has no clock pin to schedule. A label the explicit
 // inputs already hold keeps the explicit value.
 struct Centroid_clock_inputs {

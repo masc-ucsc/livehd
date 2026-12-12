@@ -435,6 +435,11 @@ Obstruction_rule       effective_obs_rule(const Technology&, const Shape&);
 // Manufacturing grid in DBU: 1 when LEF leaves it unspecified, empty when it
 // is not a positive integral DBU within the signed 32-bit range.
 std::optional<int64_t> manufacturing_grid_dbu(const Technology&, int64_t dbu);
+// The routers' base: the index in Technology::routing_layers of the lowest metal with a standard-cell signal pin (CORE
+// macros; power pins and virtual proxies excluded), lowered so that two metals stay above it (cells with pins only on
+// upper metals); 0 when no cell has a pin. A LEF can list metals below it that cell signals never reach (GT2N lists its
+// backside metals first), so choices relative to the bottom of the stack count from here.
+size_t routing_stack_base(const Technology&);
 // Like manufacturing_grid_dbu, but empty when LEF leaves the grid unspecified.
 std::optional<int64_t> explicit_manufacturing_grid_dbu(const Technology&, int64_t dbu);
 struct Row {

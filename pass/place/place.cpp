@@ -90,6 +90,7 @@
 #include "pass/place/pcrs/clock_gate.hpp"
 #include "pass/place/pcrs/pcrs.hpp"
 #include "pass/place/place_salt.hpp"
+#include "pass/route/route_tech.hpp"
 #include "pass/timing/critical_targets.hpp"
 #include "pass/timing/physical_rank.hpp"
 #include "pg_rails.hpp"
@@ -939,6 +940,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                                 p.tile_budget_parts, p.tile_patience, p.tile_rounds),
                     h);
     }
+  }
+  if (!o.legroute && !o.legroute_options.route_layers.empty()) {
+    h = hash_text("signal-layers:" + o.legroute_options.route_layers, h);  // memory-proxy, IO and region track layers
   }
   if (o.virtual_fillers && o.macro_fill_cell_space) {
     h = hash_text("macro-cell-space-fillers-v1", h);
@@ -2394,7 +2398,7 @@ Clock_group_plan plan_clock_groups(const View& v, const dp::Design& d, const Opt
   }
   return plan;
 }
-// The early gate pull (synth.place.pcrs.gate_pull): one generated centroid per clock gate, from the netlist and not from
+// The early gate pull (synth.clock.tree.gate_pull): one generated centroid per clock gate, from the netlist and not from
 // positions: the gate (an ICG, or a discrete gate with its latch) and the flops its output clocks. A gate with more than
 // clock_gate_pull_max flops forms none. Counts for the report: gates, members, skipped (too large), size bands.
 struct Gate_group_plan {
@@ -3659,7 +3663,7 @@ void capture(View& v, const ph::Technology& tech, bool full) {
   // consistently with the graph that STA and subsequent exports will read.
   make_arrays(v, tech);
 }
-// synth.place.pcrs.trunk_replant (route handoff): the GP rounds of final legalization move an installed clock tree's
+// synth.clock.tree.trunk_replant (route handoff): the GP rounds of final legalization move an installed clock tree's
 // buffers with ordinary net edges, and a chain of trunk buffers slides along its two-pin nets toward the source (ASAP7
 // liteeth: the root repeater 415 um off its plan, leaving a 324 um trunk wire with a 510 ps slew). Each trunk buffer (one
 // that drives another tree buffer) goes back to the position the stage started from (where the tree planned it), shifted
@@ -4139,15 +4143,16 @@ double io_spread_dbu(const ph::Floorplan& fp, double dbu) {
 }
 std::pair<std::string, std::string> automatic_io_layers(const ph::Technology& tech, const Options& options) {
   // Imported positions are frozen by the caller. Automatic left/right pins
-  // use the first horizontal layer; top/bottom pins use its next vertical
-  // routing layer so an inward access stem follows the preferred direction.
-  auto horizontal
-      = std::find_if(tech.routing_layers.begin(), tech.routing_layers.end(), [&](const auto& name) { return tech.layers.at(name).direction == "HORIZONTAL"; });
-  std::string layer = horizontal == tech.routing_layers.end() ? "" : *horizontal;
-  auto vertical = horizontal == tech.routing_layers.end() ? tech.routing_layers.end()
-                                                          : std::find_if(std::next(horizontal), tech.routing_layers.end(),
-                                                                         [&](const auto& name) { return tech.layers.at(name).direction == "VERTICAL"; });
-  std::string vertical_layer = vertical == tech.routing_layers.end() ? layer : *vertical;
+  // use the first horizontal signal layer; top/bottom pins use its next vertical
+  // one so an inward access stem follows the preferred direction. Signal layers
+  // honor route.layers (else the profile's): a LEF can list a backside stack first.
+  const auto signal = routing::signal_routing_layers(tech, options.legroute_options.route_layers);
+  auto horizontal = std::ranges::find_if(signal, [&](const auto& name) { return tech.layers.at(name).direction == "HORIZONTAL"; });
+  std::string layer = horizontal == signal.end() ? "" : *horizontal;
+  auto vertical = horizontal == signal.end()
+                      ? signal.end()
+                      : std::find_if(std::next(horizontal), signal.end(), [&](const auto& name) { return tech.layers.at(name).direction == "VERTICAL"; });
+  std::string vertical_layer = vertical == signal.end() ? layer : *vertical;
   // A registered technology names its IO pin layers (OpenROAD's IO_PLACER_H / IO_PLACER_V): the lowest layers are the
   // cell rows' (asap7 M2 tracks follow the rows), so pins there are off the routing grid the router reaches them on.
   try {
@@ -4155,7 +4160,7 @@ std::pair<std::string, std::string> automatic_io_layers(const ph::Technology& te
     const auto& profile = route ? *route : placement_tech_profile(tech, options);
     const auto is = [&](const std::string& name, const char* direction) {
       const auto it = tech.layers.find(name);
-      return it != tech.layers.end() && it->second.direction == direction;
+      return it != tech.layers.end() && it->second.direction == direction && std::ranges::find(signal, name) != signal.end();
     };
     if (is(profile.io_pin_layers[0], "HORIZONTAL") && is(profile.io_pin_layers[1], "VERTICAL")) {
       layer = profile.io_pin_layers[0];
@@ -5251,7 +5256,7 @@ void take_rail_twin(View& v, size_t i, const std::string& macro) {
 // Region_options for the mesh: with cut = "ratio", the tracks a cut line crosses per micron come from the routing
 // stack legroute routes on (the horizontal layers above the escape layer for a vertical line, the vertical ones for a
 // horizontal line), so a split weighs the two axes by what the region can carry.
-Region_options region_options_with_tracks(const ph::Technology& tech, const ph::Floorplan& fp, const Region_options& o) {
+Region_options region_options_with_tracks(const ph::Technology& tech, const ph::Floorplan& fp, const Region_options& o, std::string_view route_layers) {
   Region_options ro = o;
   if (ro.merge_um == -1) {
     const auto site = fp.rows.empty() ? tech.sites.end() : tech.sites.find(fp.rows.front().site);
@@ -5261,12 +5266,16 @@ Region_options region_options_with_tracks(const ph::Technology& tech, const ph::
     ro.merge_um = kRegionMergeRows * site->second.height;
   }
   if (ro.cut == "ratio" && ro.h_tracks_per_um <= 0 && ro.v_tracks_per_um <= 0) {
-    size_t k = 0;
-    for (const auto& name : tech.routing_layers) {
-      ++k;
+    // Counted from the cell-pin metal, not the bottom of the LEF (GT2N lists its backside metals first): the pin
+    // layer and the escape above it carry no through wires, nor do the metals above the next five or outside the
+    // signal layers (route.layers, else the profile's).
+    const auto signal = routing::signal_routing_layers(tech, route_layers);
+    const auto pin = ph::routing_stack_base(tech);
+    for (size_t k = pin + 2; k < std::min(pin + 7, tech.routing_layers.size()); ++k) {
+      const auto& name = tech.routing_layers[k];
       const auto it = tech.layers.find(name);
-      if (it == tech.layers.end() || k <= 2 || k > 7) {
-        continue;  // M1 holds the pins, M2 is the escape layer; the stack above M7 is not routed
+      if (it == tech.layers.end() || std::ranges::find(signal, name) == signal.end()) {
+        continue;
       }
       const auto& L = it->second;
       const bool h = L.direction == "HORIZONTAL";
@@ -7888,7 +7897,7 @@ std::shared_ptr<Gui_map_env> gui_map_environment(const View& v, const ph::Techno
   env->degree = control.route.degree;
   env->accuracy = control.route.accuracy;
   env->dbu = tech.dbu;
-  env->region = region_options_with_tracks(tech, v.fp, options.region);
+  env->region = region_options_with_tracks(tech, v.fp, options.region, options.legroute_options.route_layers);
   for (size_t i = size_t(std::max(0, d.num_movable)); i < v.cells.size(); ++i) {  // the fixed macros (not placement masks)
     if (!tech.macros.at(v.cells[i].macro).klass.starts_with("CORE") && !v.cells[i].name.starts_with("__lhd_frame_mask_")) {
       env->region_macros.push_back(int(i));
@@ -8884,7 +8893,8 @@ bool gui_apply_edits(View& v, const ph::Technology& tech, const Options& options
   for (const auto& c : v.cells) {
     reference.components.push_back({c.name, c.macro, c.place});
   }
-  const auto mesh = Region_mesh::build(d, macros(), ios(), region_options_with_tracks(tech, v.fp, options.region), tech.dbu);
+  const auto mesh
+      = Region_mesh::build(d, macros(), ios(), region_options_with_tracks(tech, v.fp, options.region, options.legroute_options.route_layers), tech.dbu);
   auto held = session->pin_positions();
   std::vector<std::string> forced;
   std::optional<ph::Rect> window;
@@ -9377,7 +9387,7 @@ void check_placed_legality(const Result& result, const Options& options) {
   }
   auto tech = options.technology().lef;
   if (result.graph) {
-    memory_proxies(*result.graph, tech, options.liberty);
+    memory_proxies(*result.graph, tech, options.liberty, options.legroute_options.route_layers);
     align_memory_proxy_pins(tech, result.floorplan);
   }
   check_legality(tech, result.floorplan, final_cell_options(options));
@@ -9935,7 +9945,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   v.weights = options.net_weights;
   v.fp.design = std::string(graph.get_name());
   v.fp.dbu = tech.dbu;
-  const auto memories = memory_proxies(graph, tech, options.liberty);
+  const auto memories = memory_proxies(graph, tech, options.liberty, options.legroute_options.route_layers);
   Resolver resolver(tech, memories, options.unknown_const_zero);
   collect_control_roles(graph, resolver, v.prects);
   result.prects = v.prects;
@@ -9975,17 +9985,21 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                                           .depth = options.pcrs_depth.get(),
                                           .seed = options.previous ? options.previous.get() : options.restart_seed.get(),
                                           .no_gp = options.iterations == 0,
-                                          .wire_ff_per_unit = std::max(reset_wire.horizontal_c, reset_wire.vertical_c) / tech.dbu});
+                                          .wire_ff_per_unit = std::max(reset_wire.horizontal_c, reset_wire.vertical_c) / tech.dbu,
+                                          .route_layers = options.legroute_options.route_layers});
     result.pcrs_stats = std::make_shared<const pcrs::Stats>(pcrs_stats);
   }
   const auto reset_tree = !options.reset_after_gr && !options.mutation_policy().no_buffer_edits && options.reset_fanout && !use_pcrs
-                              ? buffer_reset_nets(graph, tech, options.technology().cells, options.reset_fanout, reset_constant, options.reset_pins)
+                              ? buffer_reset_nets(graph, tech, options.technology().cells, options.reset_fanout, reset_constant, options.reset_pins,
+                                                  options.legroute_options.route_layers)
                               : Reset_tree_stats{};
-  const auto rail_tree
-      = !options.mutation_policy().no_buffer_edits && options.domino_rail_fanout && !options.domino_rail_pins.empty()
-            ? buffer_pin_nets(graph, tech, options.technology().cells, options.domino_rail_fanout, options.domino_rail_pins, "railtree", reset_constant)
-            : Reset_tree_stats{};
-  const auto port_buffers = !options.mutation_policy().no_buffer_edits ? buffer_port_feedthroughs(graph, tech, options.technology().cells) : Reset_tree_stats{};
+  const auto rail_tree = !options.mutation_policy().no_buffer_edits && options.domino_rail_fanout && !options.domino_rail_pins.empty()
+                             ? buffer_pin_nets(graph, tech, options.technology().cells, options.domino_rail_fanout, options.domino_rail_pins, "railtree",
+                                               reset_constant, options.legroute_options.route_layers)
+                             : Reset_tree_stats{};
+  const auto port_buffers = !options.mutation_policy().no_buffer_edits
+                                ? buffer_port_feedthroughs(graph, tech, options.technology().cells, options.legroute_options.route_layers)
+                                : Reset_tree_stats{};
   if (const auto minted = std::max({reset_tree.buffer_um2, rail_tree.buffer_um2, port_buffers.buffer_um2}); options.growth_budget && minted > 0) {
     // Both trees mint the smallest buffer: only an upsize above it is growth.
     options.growth_budget->tree_master_um2 = minted;
@@ -10850,6 +10864,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   // Terminals whose position came from the floorplan/previous frame; only the
   // rest get the default spread (and, on the ECO path, a slot from assign_io).
   std::unordered_set<std::string> imported_pos;
+  const auto io_signal_layers = routing::signal_routing_layers(tech, options.legroute_options.route_layers);
   auto add_terminal = [&](Pin p, const std::string& name, const std::string& direction, const std::string& bus, int bit) {
     ph::Terminal t;
     t.name = name;
@@ -10857,10 +10872,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     t.status = Status::PLACED;
     t.x = std::llround((v.fp.die.xl + v.fp.die.xh) / 2);
     t.y = std::llround(v.fp.die.yl);
-    auto layer = std::find_if(tech.routing_layers.begin(), tech.routing_layers.end(),
-                              [&](const auto& layer_name) { return tech.layers.at(layer_name).direction == "HORIZONTAL"; });
-    if (layer == tech.routing_layers.end()) {
-      throw std::runtime_error("LEF has no horizontal routing layer for IO pins");
+    auto layer = std::ranges::find_if(io_signal_layers, [&](const auto& layer_name) { return tech.layers.at(layer_name).direction == "HORIZONTAL"; });
+    if (layer == io_signal_layers.end()) {
+      throw std::runtime_error("LEF has no horizontal signal routing layer for IO pins");
     }
     const double half = std::max(1.0, std::round(tech.layers.at(*layer).width * tech.dbu / 2));
     t.shapes.push_back({
@@ -12144,7 +12158,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
       return segments;
     };
-    const auto regions = Region_mesh::build(physical, bus_macros, ios, region_options_with_tracks(tech, v.fp, options.region), tech.dbu);
+    const auto regions = Region_mesh::build(physical, bus_macros, ios,
+                                            region_options_with_tracks(tech, v.fp, options.region, options.legroute_options.route_layers), tech.dbu);
     regions.write(options.output_dir);
     final_regions = regions;
     if (regions.rects.size() < 2) {
@@ -18823,7 +18838,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     snapshot->design = std::move(v.design);
     snapshot->pin_labels.reserve(v.pins.size());
     std::set<std::string> excluded_drivers;
-    const auto exclusion_memories = memory_proxies(*result.graph, tech, options.liberty);
+    const auto exclusion_memories = memory_proxies(*result.graph, tech, options.liberty, options.legroute_options.route_layers);
     Resolver exclusion_resolver(tech, exclusion_memories, options.unknown_const_zero);
     const auto collect_exclusions = [&](const Node& node) {
       for (auto pin : node.out_sorted_pins()) {
@@ -19909,7 +19924,7 @@ void realize_reset_distribution(Result& placed, const Options& options) {
   if (!graph) {
     throw std::runtime_error("cannot clone the accepted graph for reset distribution");
   }
-  const auto reset_memories = memory_proxies(*graph, tech, options.liberty);
+  const auto reset_memories = memory_proxies(*graph, tech, options.liberty, options.legroute_options.route_layers);
   pcrs::Stage_ties stage_ties;
   if (cells.dffs.empty() && !frame.rows.empty()) {
     const auto ties = find_tie_cells(options, tech, frame.rows.front().site);
@@ -19927,7 +19942,8 @@ void realize_reset_distribution(Result& placed, const Options& options) {
                                         .no_gp = false,
                                         .wire_ff_per_unit = std::max(rc.horizontal_c, rc.vertical_c) / tech.dbu,
                                         .minted_owners = &owners,
-                                        .stage_ties = &stage_ties});
+                                        .stage_ties = &stage_ties,
+                                        .route_layers = options.legroute_options.route_layers});
   placed.pcrs_stats = std::make_shared<const pcrs::Stats>(stats);
   if (!stats.networks) {
     return;

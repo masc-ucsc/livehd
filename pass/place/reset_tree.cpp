@@ -24,9 +24,10 @@ using Node = hhds::Node_class;
 using Pin = hhds::Pin_class;
 
 // The smallest identity buffer the LEF can place (area, then name: deterministic).
-std::optional<liberty::Comb_cell> smallest_buffer(const std::vector<liberty::Comb_cell>& cells, const physical::Technology& tech) {
+std::optional<liberty::Comb_cell> smallest_buffer(const std::vector<liberty::Comb_cell>& cells, const physical::Technology& tech,
+                                                  std::string_view route_layers) {
   std::optional<liberty::Comb_cell> best;
-  const routing::Row_pin_access access(tech);
+  const routing::Row_pin_access access(tech, route_layers);
   for (const auto& cell : cells) {
     if (cell.physical_barrier || cell.inputs.size() != 1 || liberty::cell_truth(cell) != uint64_t{0xaaaaaaaaaaaaaaaa}) {
       continue;
@@ -69,12 +70,13 @@ bool is_core_cell(Node n, const physical::Technology& tech) {
 // Every driver of a trigger pin (and, with `roles`, every driver carrying the synthesis reset role) in
 // graph order (the minted names follow it), then the tree under each one with more than `cap` loads.
 Reset_tree_stats buffer_nets(hhds::Graph& graph, const physical::Technology& tech, const std::vector<liberty::Comb_cell>& cells, unsigned cap,
-                             const Constant_test& is_constant, const Reset_pins& trigger_pins, bool roles, std::string_view tag) {
+                             const Constant_test& is_constant, const Reset_pins& trigger_pins, bool roles, std::string_view tag,
+                             std::string_view route_layers) {
   Reset_tree_stats stats;
   if (cap < 2 || (trigger_pins.empty() && !roles)) {
     return stats;
   }
-  const auto buffer = smallest_buffer(cells, tech);
+  const auto buffer = smallest_buffer(cells, tech, route_layers);
   if (!buffer) {
     return stats;
   }
@@ -249,38 +251,39 @@ Reset_pins reset_pins_for(const std::vector<liberty::Dff_cell>& cells, const Res
 }  // namespace
 
 Reset_tree_stats buffer_reset_nets(hhds::Graph& graph, const physical::Technology& tech, const std::string& liberty, unsigned cap,
-                                   const Constant_test& is_constant, const Reset_pins& extra_reset_pins) {
+                                   const Constant_test& is_constant, const Reset_pins& extra_reset_pins, std::string_view route_layers) {
   if (cap < 2) {
     return {};
   }
   const auto pins = reset_pins_for(liberty::scan_async_dff_cells(liberty), extra_reset_pins);
-  return buffer_nets(graph, tech, liberty::scan_comb_cells(liberty), cap, is_constant, pins, true, "rsttree");
+  return buffer_nets(graph, tech, liberty::scan_comb_cells(liberty), cap, is_constant, pins, true, "rsttree", route_layers);
 }
 
 Reset_tree_stats buffer_reset_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, unsigned cap,
-                                   const Constant_test& is_constant, const Reset_pins& extra_reset_pins) {
+                                   const Constant_test& is_constant, const Reset_pins& extra_reset_pins, std::string_view route_layers) {
   if (cap < 2) {
     return {};
   }
-  return buffer_nets(graph, tech, cells.combinational, cap, is_constant, reset_pins_for(cells.async_dffs, extra_reset_pins), true, "rsttree");
+  return buffer_nets(graph, tech, cells.combinational, cap, is_constant, reset_pins_for(cells.async_dffs, extra_reset_pins), true, "rsttree", route_layers);
 }
 
 Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const std::string& liberty, unsigned cap, const Reset_pins& pins,
-                                 std::string_view tag, const Constant_test& is_constant) {
+                                 std::string_view tag, const Constant_test& is_constant, std::string_view route_layers) {
   if (cap < 2 || pins.empty()) {
     return {};
   }
-  return buffer_nets(graph, tech, liberty::scan_comb_cells(liberty), cap, is_constant, pins, false, tag);
+  return buffer_nets(graph, tech, liberty::scan_comb_cells(liberty), cap, is_constant, pins, false, tag, route_layers);
 }
 
 Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, unsigned cap, const Reset_pins& pins,
-                                 std::string_view tag, const Constant_test& is_constant) {
-  return buffer_nets(graph, tech, cells.combinational, cap, is_constant, pins, false, tag);
+                                 std::string_view tag, const Constant_test& is_constant, std::string_view route_layers) {
+  return buffer_nets(graph, tech, cells.combinational, cap, is_constant, pins, false, tag, route_layers);
 }
 
-Reset_tree_stats buffer_port_feedthroughs(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells) {
+Reset_tree_stats buffer_port_feedthroughs(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells,
+                                          std::string_view route_layers) {
   Reset_tree_stats stats;
-  const auto buffer = smallest_buffer(cells.combinational, tech);
+  const auto buffer = smallest_buffer(cells.combinational, tech, route_layers);
   if (!buffer) {
     return stats;
   }

@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// Fanout trees for the nets that cross regions of a mapped hierarchy (synth.fanout_trees=post, synthesis-only runs).
+// Fanout trees for the nets that cross regions of a mapped hierarchy (synth.fanout.trees=post, synthesis-only runs).
 //
 // The tree built when a region is mapped (pass/synth/fanout_trees.hpp) sees the loads of one region. A net read by a
 // few cells in each of many regions is under the cap in every one of them and far over it in the design: nobody

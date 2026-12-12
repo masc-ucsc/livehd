@@ -41,6 +41,7 @@
 #include "property_types.hpp"
 #include "query.hpp"
 #include "region_cache.hpp"
+#include "register_replicate.hpp"
 #include "satopt.hpp"
 #include "satopt_stages.hpp"
 #include "stage_mem.hpp"
@@ -108,11 +109,11 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
   m.add_label_optional("clock_gate",
                        "true|false: infer clock gates on the private copy: registers on one clock whose enables share a conjunct move "
                        "behind one Clock_cell, and existing Clock_cells in a row whose enable the gates above already check collapse "
-                       "(default false; the synth.clock_gate spelling; pass/synth/clock_gate.hpp)",
+                       "(default false; the synth.clock.gate spelling; pass/synth/clock_gate.hpp)",
                        "false");
-  m.add_label_optional("clock_gate_min_bits", "the fewest register bits a new clock gate must cover (default 16; the synth.clock_gate_min_bits spelling)",
+  m.add_label_optional("clock_gate_min_bits", "the fewest register bits a new clock gate must cover (default 16; the synth.clock.gate_min_bits spelling)",
                        "16");
-  m.add_label_optional("clock_gate_depth", "how many clock gates may be chained (default 1; the synth.clock_gate_depth spelling)", "1");
+  m.add_label_optional("clock_gate_depth", "how many clock gates may be chained (default 1; the synth.clock.gate_depth spelling)", "1");
   m.add_label_optional("merge_registers",
                        "true|false: merge registers that are the same machine (same clock, enable, reset, reset value, width and "
                        "D driver) on the private copy, repeating until nothing merges (default false; the synth.merge_registers "
@@ -167,19 +168,23 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
   m.add_label_optional("icg_fanout",
                        "max register clock pins one clock net drives inside a region (a region input or a clock gate's "
                        "output): past it the net is dealt out through a tree of the library's smallest buffer. One ICG or "
-                       "input on thousands of flops is an unbuffered net that dominates gate-level timing (0 disables; lhd synth with "
-                       "synth.place=true defaults it to 0, since CTS owns the clock nets of a placed netlist)",
+                       "input on thousands of flops is an unbuffered net that dominates gate-level timing (0 disables; the "
+                       "synth.clock.icg_fanout spelling, whose auto is 0 with synth.place=true: CTS owns the clock nets of a placed netlist)",
                        "16");
   m.add_label_optional("icg_input_min",
                        "register bits in the design past which the primary clock net is also dealt out through the "
                        "icg_fanout buffer tree. The primary clock port is an ideal driver in a timer, so below this a tree "
-                       "only adds launch latency (0 = always buffer it)",
+                       "only adds launch latency (0 = always buffer it; the synth.clock.icg_input_min spelling)",
                        "8192");
   m.add_label_optional("max_fanout",
                        "cap the fanout of every net ABC maps, by appending `buffer -N <n>; dnsize {B}` to the "
                        "built-in flows (0 disables the tail, sizing included). A custom `flow` places `{F}` -- the bare "
                        "number -- and `{B}` itself",
                        "16");
+  m.add_label_optional(
+      "fanout_replicate",
+      "registers whose Q drives more than max_fanout loads may get up to this many replicas, each reading the same D, clock, reset, enable and initial value, when the logic after Q is at least two levels deeper than the logic before D (a word-level estimate): one replica per other color that reads the register, moved into it, then the register's own readers split among the rest. Runs before the design is cut into regions; 0 = off",
+      "0");
   m.add_label_optional("fanout_trees",
                        "who builds the max_fanout buffer trees: `mapper` = ABC's `buffer -N` inside each region; `post` = "
                        "synthesis, after the region is mapped: a balanced tree of the smallest buffer, max_fanout loads per "
@@ -188,6 +193,11 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
   m.add_label_optional("fanout_cap_only",
                        "INTERNAL with fanout_trees=post: a placement realizes the trees from positions, so synthesis only "
                        "bounds the nets past max_fanout (no delay-driven buffer or copy under the cap)",
+                       "false");
+  m.add_label_optional("input_trees",
+                       "INTERNAL with fanout_trees=post: also tree the loads of the design's primary inputs (lhd synth sets it "
+                       "in a synthesis-only run unless synth.place.virtual_buffers.realize=false); otherwise their fanout stays "
+                       "a virtual buffer tree",
                        "false");
   // A delay target is a BUDGET. ABC's own `&nf -D` is a no-op for the mapper
   // (giaNf.c reads MapDelayTarget, which `-D` never writes), so without this the
@@ -309,12 +319,6 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "against which each region is re-sized in place (needs an NLDM Liberty; the exact re-size also needs "
                        "`delay`)",
                        "false");
-  m.add_label_optional("boundary_buffer",
-                       "tree every region input's fanout inside the region past max_fanout -- the design's primary inputs "
-                       "and the sink side of crossing nets alike -- by declaring boundary_drive as ABC's driving cell (its "
-                       "`buffer` only trees an input that has a driver); false leaves inputs unbuffered and relies on the "
-                       "exact re-size to upsize the driver",
-                       "true");
   m.add_label_optional("boundary_drive",
                        "stand-in Liberty cell driving a region input whose real driver is not a mapped cell (a primary "
                        "input, a flop, a memory or child output, every input under the estimate): empty = the library's "
@@ -543,11 +547,11 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
     j += std::format("\"delay_target_ps\":{},\"delay_unit\":\"ps\",\"scope\":\"definition-regions\",",
                      opts.delay.empty() || end == opts.delay.c_str() ? std::string{"null"} : std::format("{:.6g}", ps));
     j += std::format(
-        "\"physical\":{{\"max_fanout\":{},\"fanout_trees\":\"{}\",\"boundary\":{},\"boundary_buffer\":{},\"port_bypass\":{},\"drop_init\":{},"
+        "\"physical\":{{\"max_fanout\":{},\"fanout_trees\":\"{}\",\"boundary\":{},\"port_bypass\":{},\"drop_init\":{},"
         "\"derived_clock\":{},\"memory\":\"{}\",\"boundary_drive\":\"{}\",\"io_load\":{:.6g},\"boundary_rounds\":{},"
         "\"reg_margin\":\"{}\",\"area_relax\":{},\"tmap_pre\":\"{}\"}},",
-        opts.max_fanout, opts.max_fanout == 0 ? "disabled" : (opts.post_fanout ? "post" : "mapper"), opts.boundary, opts.boundary_buffer, opts.port_bypass,
-        opts.drop_init, opts.derived_clock, livehd::synth::memory_fold_name(opts.memory_fold), jesc(opts.boundary_drive), opts.io_load, opts.boundary_rounds,
+        opts.max_fanout, opts.max_fanout == 0 ? "disabled" : (opts.post_fanout ? "post" : "mapper"), opts.boundary, opts.port_bypass, opts.drop_init,
+        opts.derived_clock, livehd::synth::memory_fold_name(opts.memory_fold), jesc(opts.boundary_drive), opts.io_load, opts.boundary_rounds,
         jesc(opts.reg_margin), opts.area_relax_pct, jesc(opts.pre));
   }
   j += std::format("\"register\":{},\"memory\":\"{}\",", opts.map_register ? "true" : "false", livehd::synth::memory_fold_name(opts.memory_fold));
@@ -873,7 +877,6 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   auto load = std::string{var.get("load", "")};
   bool boundary = truthy(var.get("boundary", "false"));
   auto boundary_drive = std::string{var.get("boundary_drive", "")};
-  bool boundary_buffer = truthy(var.get("boundary_buffer", "true"));
   auto io_load_s = std::string{var.get("io_load", "-1")};
   auto boundary_rounds_s = std::string{var.get("boundary_rounds", "1")};
   bool verbose = truthy(var.get("verbose", "false"));
@@ -947,7 +950,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
     auto [p, ec] = std::from_chars(b, e, icg_fanout);
     // 1 would never shrink a level (one buffer per sink): 0 disables, a tree needs >= 2.
     if (ec != std::errc{} || p != e || icg_fanout == 1 || icg_fanout > std::numeric_limits<uint32_t>::max()) {
-      livehd::diag::err("pass.abc", "bad-icg-fanout", "syntax").msg("pass.abc.icg_fanout '{}' must be 0 (off) or an integer >= 2", s).fatal();
+      livehd::diag::err("pass.abc", "bad-icg-fanout", "syntax").msg("synth.clock.icg_fanout '{}' must be auto, 0 (off) or an integer >= 2", s).fatal();
     }
   }
   uint64_t input_clock_min = 8192;
@@ -956,7 +959,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
     const char* e = s.data() + s.size();
     auto [p, ec] = std::from_chars(b, e, input_clock_min);
     if (ec != std::errc{} || p != e || input_clock_min > std::numeric_limits<uint32_t>::max()) {
-      livehd::diag::err("pass.abc", "bad-icg-fanout", "syntax").msg("pass.abc.icg_input_min '{}' is not an integer", s).fatal();
+      livehd::diag::err("pass.abc", "bad-icg-fanout", "syntax").msg("synth.clock.icg_input_min '{}' is not an integer", s).fatal();
     }
   }
   uint64_t max_fanout = 16;
@@ -981,6 +984,20 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   if (fanout_trees != "mapper" && fanout_trees != "post") {
     livehd::diag::err("pass.abc", "bad-fanout-trees", "syntax").msg("pass.abc.fanout_trees '{}' must be mapper or post", fanout_trees).fatal();
     return;
+  }
+  uint32_t fanout_replicate = 0;
+  {
+    const auto text = std::string{var.get("fanout_replicate", "0")};
+    uint64_t value = 0;
+    const auto [p, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (ec != std::errc{} || p != text.data() + text.size() || value > 64) {
+      livehd::diag::err("pass.abc", "bad-fanout-replicate", "syntax")
+          .msg("pass.abc: fanout_replicate must be an integer in [0, 64], got '{}'", text)
+          .hint("the replicas allowed per register (synth.fanout.replicate); 0 = off")
+          .fatal();
+      return;
+    }
+    fanout_replicate = static_cast<uint32_t>(value);
   }
   uint64_t area_relax_pct = 0;
   {
@@ -1095,10 +1112,9 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
   opts.mfs = mfs == "true";
   opts.boundary = boundary;
-  opts.boundary_buffer = boundary_buffer;
   opts.boundary_rounds = boundary_rounds;
   opts.boundary_drive = boundary_drive;
-  opts.primary_input_trees = !boundary_drive.empty() && boundary_drive != "none";
+  opts.primary_input_trees = var.get("input_trees", "false") == "true";
   opts.io_load = io_load;
   opts.max_fanout = static_cast<uint32_t>(max_fanout);
   opts.post_fanout = fanout_trees == "post" ? opts.max_fanout : 0;
@@ -1356,8 +1372,17 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // synth.boundary_bits: the structural part, always on. No constant and no unread bit crosses a color.
   livehd::synth::Color_boundary_stats color_boundary;
   const bool boundary_bits = var.get("boundary_bits", "true") != "false";
-  if (boundary_bits) {
-    boundary_stage = [&color_boundary](hhds::Graph* graph) { color_boundary.add(livehd::synth::trim_color_boundaries(graph)); };
+  // synth.fanout.replicate: registers whose Q is critical and fans out past max_fanout get replicas, on the colored
+  // graph before it is cut (register_replicate.hpp), ahead of the boundary trim so a replica's crossing is trimmed too.
+  livehd::synth::Register_replicate_stats replicated;
+  const livehd::synth::Register_replicate_options replicate{fanout_replicate, static_cast<uint32_t>(max_fanout)};
+  if (boundary_bits || replicate.copies > 0) {
+    boundary_stage = [&color_boundary, &replicated, replicate, boundary_bits](hhds::Graph* graph) {
+      replicated.add(livehd::synth::replicate_registers(graph, replicate));
+      if (boundary_bits) {
+        color_boundary.add(livehd::synth::trim_color_boundaries(graph));
+      }
+    };
   }
   bool dbg = false;
   const bool partitioned = Pass_partition::build_decomposition(
@@ -1374,6 +1399,14 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
         .emit();
     std::print("pass.abc boundary bits: {} constant bit(s) of {} value(s), {} unread bit(s) of {} value(s)\n", color_boundary.constant_bits,
                color_boundary.constant_values, color_boundary.unread_bits, color_boundary.unread_values);
+  }
+  if (replicate.copies > 0) {
+    livehd::diag::stat("pass.abc", "fanout-replicate", "progress")
+        .msg(
+            "pass.abc: register replication: {} candidate(s) past max_fanout {}, {} not Q-critical, {} replicated with {} cop(ies) "
+            "({} bit(s), {} moved into a reading color)",
+            replicated.candidates, max_fanout, replicated.not_critical, replicated.registers, replicated.copies, replicated.bits, replicated.crossing)
+        .emit();
   }
   mapper.finish_parallel();
   livehd::debug::stage_memory("pass.abc", "regions-mapped");

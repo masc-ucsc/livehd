@@ -251,6 +251,9 @@ struct Synth_timing::State {
   Constraints constraints;
   Options options;
   physical::Unplaced_wire wire;
+  uint32_t virtual_input_type = no_index;  // Report_inputs::virtual_input_buffer; no_index: inputs drive directly
+  uint32_t virtual_input_fanout = 16;
+  std::vector<uint32_t> virtual_input_strengths;
   std::vector<std::string> unsupported;
   std::unique_ptr<Engine> engine;
 };
@@ -281,6 +284,15 @@ Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs) {
   s.options.setup_corners = 1;
   s.options.critical_targets = inputs.critical_targets;
   s.wire = inputs.wire;
+  if (!inputs.virtual_input_buffer.empty() && inputs.virtual_input_fanout >= 2) {
+    s.virtual_input_type = s.types.find(inputs.virtual_input_buffer);
+    s.virtual_input_fanout = inputs.virtual_input_fanout;
+    for (const auto& name : inputs.virtual_input_strengths) {
+      if (const auto type = s.types.find(name); type != no_index) {
+        s.virtual_input_strengths.push_back(type);
+      }
+    }
+  }
   evaluate();
 }
 
@@ -291,8 +303,28 @@ void Synth_timing::evaluate() {
   s.engine.reset();  // the engine of the netlist before the edits
   s.bound.netlist->commit_edits();
   s.engine = std::make_unique<Engine>(*s.bound.netlist, s.constraints, s.options);
+  Wire_model wire;
   if (s.wire.active()) {
-    s.engine->set_wire(star_wire(*s.bound.netlist, s.wire));
+    wire = star_wire(*s.bound.netlist, s.wire);
+  }
+  // The primary inputs' fanout is a virtual buffer tree until it is realized: each input net is timed as that tree
+  // (the engine leaves a net direct while its loads fit one driver).
+  if (s.virtual_input_type != no_index) {
+    const auto& netlist = *s.bound.netlist;
+    for (uint32_t net = 0; net < netlist.nets(); ++net) {
+      const auto driver = netlist.driver_of(net);
+      if (driver == no_index || netlist.type_of(netlist.cell_of(driver)) != Cell_types::input_port_type) {
+        continue;
+      }
+      if (wire.net_virtual.empty()) {
+        wire.net_virtual.assign(netlist.nets(), Wire_model::Virtual_tree{});
+        wire.virtual_strengths = s.virtual_input_strengths;
+      }
+      wire.net_virtual[net] = {s.virtual_input_type, s.virtual_input_fanout, true};
+    }
+  }
+  if (s.wire.active() || !wire.net_virtual.empty()) {
+    s.engine->set_wire(std::move(wire));
   }
   s.engine->evaluate();
 }
@@ -679,6 +711,22 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.Double(inputs.wire.res_ohm_um);
     w.Key("capacitance_ff_um");
     w.Double(inputs.wire.cap_ff_um);
+    w.EndObject();
+  }
+  if (!placed && !inputs.virtual_input_buffer.empty()) {
+    // The primary inputs' fanout is not realized: these figures time it as the trees its realization builds.
+    w.Key("virtual_buffers");
+    w.StartObject();
+    w.Key("estimate");
+    w.Bool(true);
+    w.Key("primary_inputs");
+    w.Bool(true);
+    w.Key("buffer");
+    w.String(inputs.virtual_input_buffer.c_str());
+    w.Key("fanout");
+    w.Uint64(inputs.virtual_input_fanout);
+    w.Key("timed_as_trees");
+    w.Uint64(timed.engine->virtual_tree_nets());
     w.EndObject();
   }
   if (placed && timed.feedback) {

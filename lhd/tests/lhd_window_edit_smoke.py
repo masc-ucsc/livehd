@@ -57,7 +57,7 @@ sdc.write_text('create_clock -name clk -period 10 [get_ports clk]\n')
 def flow(w):
     return [lhd, 'synth', str(source), '--top', 'top', '-q',
             '--set', f'synth.liberty={library}', '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}',
-            '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.pcrs.clock=true',
+            '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.clock.tree=true',
             '--set', 'synth.place.utilization=0.15', '--set', 'synth.place.density=0.5', '--set', 'synth.place.halo=0.5',
             '--set', 'synth.place.grid.density=8', '--set', 'synth.place.iterations=80', '--set', 'lhd.steps=light',
             '--workdir', str(w)]

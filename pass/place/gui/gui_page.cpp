@@ -148,7 +148,7 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <label><input type="checkbox" id="l_dens">density</label>
 <label>congestion <select id="l_map"><option value="none">off</option><option value="rudy">RUDY</option><option value="rsmt">RSMT</option></select> <span id="s_map" class="mut"></span></label>
 <label><input type="checkbox" id="l_disp">displacement</label>
-<label>clock tree <select id="l_clk" title="the native clock tree (synth.place.pcrs.clock=true), once the flow has built it"><option value="off">off</option><option value="level">stage depth</option><option value="arrival">sink arrival</option><option value="slew">leaf slew</option><option value="skew">local skew map</option></select></label><div id="s_clk" class="mut" style="font-size:11px"></div>
+<label>clock tree <select id="l_clk" title="the native clock tree (synth.clock.tree=true), once the flow has built it"><option value="off">off</option><option value="level">stage depth</option><option value="arrival">sink arrival</option><option value="slew">leaf slew</option><option value="skew">local skew map</option></select></label><div id="s_clk" class="mut" style="font-size:11px"></div>
 <h4>Highlights</h4><div id="hls" class="mut" style="font-size:12px">none (an assistant can paint cells here)</div>
 <h4>Selection (<span id="s_sel">0</span>)</h4>
 

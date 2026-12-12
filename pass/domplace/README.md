@@ -199,7 +199,7 @@ LEF pin and the footprint carry the reset. A reset adds the area of the
 Liberty's smallest asynchronous-reset register over the base register, else a
 labeled one-inverter estimate (`reset_storage` in the sidecar). The reset net
 stays CMOS: it gets the legacy reset buffer tree before placement, at most
-`synth.max_fanout` loads per buffer (pass/place; U23). The stage timer gives `RST` no
+`synth.fanout.max` loads per buffer (pass/place; U23). The stage timer gives `RST` no
 check and counts `reset->domino` under `coverage.false_paths`; it never enters
 the period or the input->domino class.
 

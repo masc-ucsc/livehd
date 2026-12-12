@@ -85,7 +85,7 @@ std::vector<Pin> sinks(Pin driver) {
 }
 Inventory inventory(const Options& options, const physical::Technology& tech) {
   Inventory result;
-  const routing::Row_pin_access access(tech);
+  const routing::Row_pin_access access(tech, options.legroute_options.route_layers);
   for (auto cell : options.technology().cells.combinational) {
     if (cell.physical_barrier || !tech.macros.contains(cell.name) || !liberty::cell_truth(cell)) {
       continue;

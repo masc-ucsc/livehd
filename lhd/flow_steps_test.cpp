@@ -52,10 +52,15 @@ TEST(Flow_steps, OptionReaders) {
   EXPECT_EQ(option_reader("synth.route.hi_cost").first_reader, "pass.place.final_legalize");
   EXPECT_EQ(option_reader("synth.route.layers").first_reader, "pass.place.io_resynth");
   EXPECT_EQ(option_reader("synth.route.trunk_min_rows").first_reader, "pass.place.final_legalize");
-  EXPECT_EQ(option_reader("synth.route.clock_trunk_discount").first_reader, "pass.place.final_legalize");
+  EXPECT_EQ(option_reader("synth.clock.route_trunk_discount").first_reader, "pass.place.final_legalize");
   EXPECT_EQ(option_reader("synth.route.timing_coupling").first_reader, "pass.place.io_resynth");
-  EXPECT_EQ(option_reader("synth.route.clock_stage").first_reader, "pass.place.final_legalize");
+  EXPECT_EQ(option_reader("synth.clock.route_stage").first_reader, "pass.place.final_legalize");
   EXPECT_EQ(option_reader("synth.place.gp_seed").first_reader, "pass.place.io_resynth");
+  EXPECT_EQ(option_reader("synth.clock.tree").first_reader, "pass.place.io_resynth");
+  EXPECT_EQ(option_reader("synth.clock.tree.leaf_fanout").first_reader, "pass.place.io_resynth");
+  EXPECT_EQ(option_reader("synth.clock.gate_flatten").first_reader, "pass.place.io_resynth");
+  EXPECT_EQ(option_reader("synth.clock.quadratic_seed").first_reader, "pass.place.io_resynth");
+  EXPECT_EQ(option_reader("synth.clock.gate").first_reader, "compile");  // synthesis clock gating
   EXPECT_EQ(option_reader("synth.place.utilization").first_reader, "pass.abc");
   EXPECT_EQ(option_reader("synth.place.area_search.start").first_reader, "pass.abc");
   EXPECT_EQ(option_reader("synth.liberty").first_reader, "compile");  // unlisted: the first step

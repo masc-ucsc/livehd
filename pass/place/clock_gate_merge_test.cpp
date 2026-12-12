@@ -813,7 +813,7 @@ TEST_F(ClockGateMerge, BalancingHonorsAZeroSinkOffsetBudget) {
 }
 
 TEST_F(ClockGateMerge, BalanceBoundsDropTheSinkOffsetBudget) {
-  // synth.place.pcrs.balance_bounds=hold|setup: the arrival offset bound (meant for useful skew) does not judge balancing.
+  // synth.clock.tree.balance_bounds=hold|setup: the arrival offset bound (meant for useful skew) does not judge balancing.
   opts.clock_arrival_targets.emplace("r0:CLK", std::pair{500., 0.});
   opts.clock_balance = true;
   for (const uint8_t bounds : {uint8_t{1}, uint8_t{2}}) {

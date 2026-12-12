@@ -325,7 +325,7 @@ void Abc_backend::resolve_boundary_defaults() {
   // `abc -constr` (set_driving_cell) flow gets them. The timer's per-CI table
   // still wins wherever the exact driver is known (Phase B), and the estimate
   // already assumed this very cell (Phase A).
-  if (drive_cell_ != nullptr && base_.boundary_buffer && base_.max_fanout != 0) {
+  if (drive_cell_ != nullptr && base_.max_fanout != 0) {
     Abc_FrameSetDrivingCell(Extra_UtilStrsav(static_cast<SC_Cell*>(drive_cell_)->pName));
   }
   if (base_.verbose) {

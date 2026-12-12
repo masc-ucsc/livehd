@@ -571,8 +571,8 @@ double max_input_cap(const liberty::timing::Pin& pin) {
   return cap;
 }
 
-std::vector<pcrs::Clock_driver> clock_drivers(const Technology& tech, const liberty::timing::Library& timing) {
-  const routing::Row_pin_access access(tech.lef);
+std::vector<pcrs::Clock_driver> clock_drivers(const Technology& tech, const liberty::timing::Library& timing, std::string_view route_layers) {
+  const routing::Row_pin_access access(tech.lef, route_layers);
   std::vector<pcrs::Clock_driver> drivers;
   for (const auto& cell : tech.cells.combinational) {
     if (cell.inputs.size() != 1 || cell.physical_barrier || liberty::cell_truth(cell) != 0xaaaaaaaaaaaaaaaaULL) {
@@ -1054,7 +1054,7 @@ Clock_planning_model clock_planning_model(const Options& options, const liberty:
   limits.dbu_per_um = dbu;
   limits.directional_rc = per_um(rc);
 
-  return {clock_drivers(tech, timing), wires, leaf_rc, trunk_rc, limits};
+  return {clock_drivers(tech, timing, options.legroute_options.route_layers), wires, leaf_rc, trunk_rc, limits};
 }
 
 std::set<std::string> build_clock_tree(Result& placed, const Options& options, const std::vector<std::string>& macro_libraries, std::string_view sdc_text) {
@@ -2328,7 +2328,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       hold_repair.batch = options.clock_hold_batch;
       hold_repair.target_ps = options.clock_hold_target_ps;
       hold_repair.max_cells = options.clock_hold_max_cells;
-      if (options.clock_hold_area_frac > 0) {  // synth.place.pcrs.hold_area_frac: a share of the placed cell area
+      if (options.clock_hold_area_frac > 0) {  // synth.clock.tree.hold_area_frac: a share of the placed cell area
         double cell_um2 = 0;
         for (const auto& c : fp.components) {
           if (const auto m = tech.lef.macros.find(c.macro.str()); m != tech.lef.macros.end() && m->second.klass.starts_with("CORE")) {
@@ -3299,7 +3299,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     writer.EndObject();
   }
   if (useful_skew) {
-    // A batched edit (synth.place.pcrs.hold_batch) whose sinks do not share one driver in the graph is left out, with
+    // A batched edit (synth.clock.tree.hold_batch) whose sinks do not share one driver in the graph is left out, with
     // the rest of its chain, instead of stopping the flow; the floorplan stays in step with the graph.
     std::set<std::string> skipped_nets;
     for (const auto& planned : useful_skew->delays) {

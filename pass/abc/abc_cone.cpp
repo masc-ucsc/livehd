@@ -52,7 +52,6 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
   options.delay = std::format("{}", std::max<int64_t>(1, boundary.budget_ps));
   options.map_register = false;
   options.boundary = false;
-  options.boundary_buffer = false;
   options.boundary_drive = "none";
   if (!profile.area_recovery) {
     options.area_flow = "none";

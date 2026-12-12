@@ -7,6 +7,7 @@
 #include "physical_emission.hpp"
 #include "region_emit.hpp"
 #include "region_qor.hpp"
+#include "register_replicate.hpp"
 #include "tmap.hpp"
 #include "tune_store.hpp"
 
@@ -48,7 +49,7 @@ struct Design_options {
   bool state_sweep = false;      // delete unobserved state (synth.state_sweep)
   bool merge_registers = false;  // merge duplicate registers (synth.merge_registers)
   bool flat_sweep = false;       // private cross-instance constant-state sweep
-  bool clock_gate = false;       // infer and collapse clock gates (synth.clock_gate)
+  bool clock_gate = false;       // infer and collapse clock gates (synth.clock.gate)
   uint32_t clock_gate_min_bits = 16;
   uint32_t clock_gate_depth = 1;
   bool unroll_carry = true;  // expand carry-dependent compact loops per ordinal
@@ -66,6 +67,10 @@ struct Design_options {
   // synth.boundary_bits: no constant and no unread bit crosses a color (synth::trim_color_boundaries), on each graph
   // right before it is cut.
   bool boundary_bits = true;
+  // synth.fanout.replicate: replicas allowed per critical register past max_fanout loads (synth::replicate_registers),
+  // on each graph right before it is cut; 0 = off.
+  uint32_t fanout_replicate = 0;
+  uint32_t max_fanout = 16;
 };
 
 struct Design_region {

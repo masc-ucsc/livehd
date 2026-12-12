@@ -89,6 +89,11 @@ struct Tech_stack {
 bool pin_shapes_horizontal(const physical::Technology& tech, const std::string& pin_layer);
 // Half-open indices in LEF order for an inclusive LOW:HIGH constraint. Empty limits select the whole stack.
 std::pair<std::size_t, std::size_t> signal_layer_range(const std::vector<std::string>& order, std::string_view limits);
+// The LEF routing layers signal wires may use, bottom-up in LEF order: the inclusive LOW:HIGH `limits` (route.layers),
+// else the detected technology profile's signal metals (the router's default), else every layer from the lowest
+// standard-cell signal-pin metal up. Pick "the first horizontal routing layer" for pins from here, not from
+// Technology::routing_layers: a LEF can list metals signals never use (GT2N lists its backside metals first).
+std::vector<std::string> signal_routing_layers(const physical::Technology& tech, std::string_view limits = {});
 // Through-wire metals for global capacity. On stacks with a dedicated pin layer, escape is the first
 // reachable metal above it. Two-metal estimates use both directions, including the pin metal.
 struct Capacity_layers {
@@ -114,6 +119,8 @@ private:
 };
 
 // Library inventory tests potential access on the connected LEF stack before an instance has a row or DEF tracks.
+// `route_layers` (synth.route.layers, LOW:HIGH) caps the stack at its top metal: a pin reachable only above it is not
+// accessible. Lower metals stay available for pin access, as in the router. Empty: the whole connected stack.
 class Row_pin_access {
   const physical::Technology& tech;
   physical::Signal_metal_rules rules;
@@ -121,7 +128,7 @@ class Row_pin_access {
   std::vector<Tech_cut> cuts;
 
 public:
-  explicit Row_pin_access(const physical::Technology&);
+  Row_pin_access(const physical::Technology&, std::string_view route_layers);
   bool allows(const physical::Macro&, std::span<const std::string_view> names) const;
   bool allows(const physical::Macro& master, std::initializer_list<std::string_view> names) const { return allows(master, std::span(names)); }
 };

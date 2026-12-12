@@ -29,6 +29,7 @@
 #include "cell.hpp"
 #include "coloring_info.hpp"
 #include "diag.hpp"
+#include "fanout_budget.hpp"
 #include "fanout_trees.hpp"
 #include "hash_util.hpp"
 #include "hhds/attrs/name.hpp"
@@ -517,6 +518,7 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
         continue;
       }
       instantiated_.insert(child->get_gid());
+      instances_[child->get_gid()].push_back(n);
       for (auto sink : n.inp_sorted_pins()) {
         const std::pair<hhds::Gid, std::string> port{child->get_gid(), std::string{sink.get_pin_name()}};
         for (const auto& drv : sink.get_driver_pins()) {
@@ -953,6 +955,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
           worker->design_state_bits_ = design_state_bits_;
           worker->derived_ports_ = derived_ports_;
           worker->instantiated_ = instantiated_;
+          worker->instances_ = instances_;
           worker->dff_ = dff_;
           worker->dff_ladder_ = dff_ladder_;
           worker->areset_ladder_[0] = areset_ladder_[0];
@@ -1394,12 +1397,48 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // The clock tree is written after mapping and cached with the body.
   recipe += std::format("|clktree={}/{}", opts_.icg_fanout, design_state_bits_ >= opts_.input_clock_min ? 1 : 0);
   absl::flat_hash_set<hhds::Pin_class> primary;
+  // The root cap of each port whose net other regions read too (fanout_budget.hpp), 0 = the whole cap.
+  std::vector<uint32_t> input_share, output_share;
+  bool shared_net = false;
   if (opts_.post_fanout >= 2) {
-    recipe += std::format("|ftree={}{}/{}", opts_.post_cap_only ? "cap" : "load", opts_.post_fanout, opts_.boundary_buffer);
+    recipe += std::format("|ftree={}{}", opts_.post_cap_only ? "cap" : "load", opts_.post_fanout);
     if (opts_.primary_input_trees) {
       recipe += std::format("|pitree={}", instantiated_.contains(rb.src->get_gid()) ? 0 : 1);
     }
     primary = primary_fanout_pins(rb, derived_ports_, opts_.primary_input_trees ? &instantiated_ : nullptr, incr_ && rb.pre_body ? &recipe : nullptr);
+    const auto share_of = [&](const hhds::Pin_class& driver) -> uint32_t {
+      if (driver.is_invalid() || driver.is_const() || primary.contains(driver)) {
+        return 0;  // a primary input keeps the whole cap: each region is one load of its virtual tree
+      }
+      const auto [it, fresh] = fanout_shares_.try_emplace(driver, 0);
+      if (fresh) {
+        it->second = crossing_fanout_share(rb.src, driver, opts_.post_fanout, instances_).cap;
+      }
+      return it->second;
+    };
+    std::string shares;
+    input_share.resize(rb.inputs.size(), 0);
+    for (size_t i = 0; i < rb.inputs.size(); ++i) {
+      if ((input_share[i] = share_of(rb.inputs[i].src_driver)) != 0) {
+        shares += std::format("i{}:{},", i, input_share[i]);
+      }
+    }
+    output_share.resize(rb.outputs.size(), 0);
+    for (size_t o = 0; o < rb.outputs.size(); ++o) {
+      if ((output_share[o] = share_of(rb.outputs[o].src_driver)) != 0) {
+        shares += std::format("o{}:{},", o, output_share[o]);
+      }
+    }
+    if (!shares.empty()) {
+      shared_net = true;
+      recipe += "|fshare=" + shares;
+      if (diag::enabled("synth.fanout", "fanout-share")) {
+        diag::info("synth.fanout", "fanout-share", "progress")
+            .msg("region '{}': ports whose net other regions read too keep this share of max_fanout {} (i=input, o=output): {}", rb.module_name,
+                 opts_.post_fanout, shares)
+            .emit();
+      }
+    }
   }
   if (opts_.derived_clock) {
     recipe += "|dclk=1";
@@ -1592,7 +1631,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // per-latch attribution reason as the async cells.
   blast_options.icg = dff_.has_value() && plan.preserves_latches && !icg_ladder_.empty();
   blast_options.icg_flow_ok = plan.preserves_latches;
-  // synth.derived_clock: a register on any other derived clock maps to a DFF cell too (needs a DFF cell
+  // synth.clock.derived: a register on any other derived clock maps to a DFF cell too (needs a DFF cell
   // and the same latch-preserving flow as the ICG/async cells).
   blast_options.derived_clock = opts_.derived_clock && dff_.has_value() && plan.preserves_latches;
   // Level-sensitive latches never cross ABC (they stay boundaries), so any
@@ -1698,13 +1737,31 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     for (size_t i = 0; i < cells->sources.size() && i < blast.all_pi_order.size(); ++i) {
       const auto origin = blast.all_pi_order[i];
       if (origin.kind == Pi_kind::region_input) {
-        exempt[i] = !opts_.boundary_buffer || primary.contains(rb.inputs[blast.pi_order[origin.index].first].src_driver);
+        exempt[i] = primary.contains(rb.inputs[blast.pi_order[origin.index].first].src_driver);
       } else if (origin.kind == Pi_kind::bbox_output) {
         const auto [box, output, bit] = blast.bbox_pi[origin.index];
         exempt[i] = primary.contains(blast.bboxes[box].outs[output].src_pin);
       }
     }
-    realize_fanout_trees(*cells, backend_->cells(), opts_.post_fanout, exempt, opts_.post_cap_only);
+    // A net other regions read too: its root here takes only this region's share of the cap.
+    std::vector<uint32_t> root_caps;
+    if (shared_net) {
+      root_caps.assign(cells->signals.size(), 0);
+      const auto lower = [&](uint32_t signal, uint32_t cap) {
+        if (cap != 0 && signal != Cell_netlist::kNone && signal < root_caps.size()) {
+          root_caps[signal] = root_caps[signal] == 0 ? cap : std::min(root_caps[signal], cap);
+        }
+      };
+      for (size_t i = 0; i < cells->sources.size() && i < blast.all_pi_order.size(); ++i) {
+        if (const auto origin = blast.all_pi_order[i]; origin.kind == Pi_kind::region_input) {
+          lower(cells->sources[i], input_share[blast.pi_order[origin.index].first]);
+        }
+      }
+      for (size_t k = 0; k < cells->outputs.size() && k < blast.po_order.size(); ++k) {
+        lower(cells->outputs[k], output_share[blast.po_order[k].first]);
+      }
+    }
+    realize_fanout_trees(*cells, backend_->cells(), opts_.post_fanout, exempt, opts_.post_cap_only, root_caps);
   }
   qor_.push_back(std::move(q));
 

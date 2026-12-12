@@ -88,15 +88,15 @@ struct Clock_net {
   std::vector<std::string> sink_pins;                          // "instance:pin" of each load as the handoff names it (empty: not in the handoff)
   std::vector<double> arrival_ps;                              // estimated arrival of each load from the clock source pin; NaN: unknown
   double stage_delay_ps = -1, far_slew_ps = -1, load_ff = -1;  // of the driver stage; negative: unknown
-  int drive_steps = 0;                                         // drive steps above the default the leaf driver got (synth.place.pcrs.leaf_schedule)
+  int drive_steps = 0;                                         // drive steps above the default the leaf driver got (synth.clock.tree.leaf_schedule)
   bool leaf = false;                                           // the handoff calls this a leaf: its loads are clock sinks, not buffers
 };
 // Clock decisions an agent or the page stages before a restart (the agent's `clock_edit`). They are the existing
-// synth.place.pcrs.* inputs: nothing here edits a built tree in place.
+// synth.clock.tree.* inputs: nothing here edits a built tree in place.
 struct Clock_edits {
   std::map<std::string, int> drive;            // sink pin -> absolute leaf drive step (leaf_schedule)
   std::map<std::string, double> wanted_ps;     // sink pin -> wanted arrival relative to its group (arrival_targets)
-  std::map<std::string, std::string> options;  // synth.place.pcrs.<name> -> value
+  std::map<std::string, std::string> options;  // synth.clock.tree.<name> -> value
   bool empty() const { return drive.empty() && wanted_ps.empty() && options.empty(); }
 };
 // Everything that is fixed for the duration of one placement phase.

@@ -31,6 +31,11 @@ std::string setup_summary_json(const Engine&, const Bound_graph&);
 // realized those buffers) are timed with it, as the placement timed them, and the report says so in
 // designs[0].virtual_buffers ("estimate": true): the figures estimate the design after realization.
 //
+// Unplaced, the fanout of the primary inputs is a virtual buffer tree too until something realizes it (a placement, or
+// a synthesis-only run with synth.place.virtual_buffers.realize=true): with `virtual_input_buffer` named, every net an
+// input port drives past `virtual_input_fanout` loads is timed as the tree its realization builds
+// (Wire_model::Virtual_tree), and designs[0].virtual_buffers says so ("primary_inputs": true).
+//
 // Without an SDC every input port whose net reaches a Liberty clock pin (through identity cells) is an ideal clock,
 // inputs launch at 0, and every output port is an endpoint with `io_load_ff`; an SDC output without set_load gets
 // that load too. Throws std::runtime_error when the design or the library cannot be bound.
@@ -45,6 +50,11 @@ struct Report_inputs {
   physical::Unplaced_wire wire;
   std::string parasitic_model = "placement_flute";
   std::string hold_liberty_text;  // empty: use the setup corner for hold too
+  // Unplaced timing: the buffer of the virtual tree each primary input's fanout stands for (empty: an input port drives
+  // its loads directly), and the loads per tree driver.
+  std::string virtual_input_buffer;
+  uint32_t virtual_input_fanout = 16;
+  std::vector<std::string> virtual_input_strengths;  // the other buffer strengths the realization may use
   std::string hold_corner_name;
   // synth.route.timing_si: the coupling pairs of the routed nets; with them a placed report applies the window-aware
   // Miller correction (Physical_ranker::set_si) as the routed flow timing does. nullptr: none.

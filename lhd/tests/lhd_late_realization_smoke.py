@@ -37,10 +37,10 @@ work = root / 'work'
 result = root / 'result.json'
 command = ['lhd/lhd', 'synth', str(rtl), '--top', 'dut', '--workdir', str(work), '--result-json', str(result)]
 for option in ('synth.mapper=usyn', 'pass.usyn.tmap=native', 'synth.timing.targets=true',
-               'synth.place=true', 'synth.route=true', 'synth.max_fanout=4', 'synth.place.snapshots=true',
-               'synth.place.pcrs=true', 'synth.place.pcrs.clock=true',
+               'synth.place=true', 'synth.route=true', 'synth.fanout.max=4', 'synth.place.snapshots=true',
+               'synth.place.pcrs=true', 'synth.clock.tree=true',
                'synth.place.virtual_buffers.after_gr=true', 'synth.place.virtual_buffers.repeaters=true',
-               'synth.place.virtual_buffers.gcell_plan=true', 'synth.place.pcrs.after_gr=true',
+               'synth.place.virtual_buffers.gcell_plan=true', 'synth.clock.tree.after_gr=true',
                'synth.place.pcrs.reset_after_gr=true', 'synth.route.gcell_repair=true',
                'synth.place.virtual_buffers.history=true', f'synth.sdc={sdc}', f'synth.liberty={root}/cells.lib',
                f'synth.lef=inou/lefdef/tests/data/sky130hd.tlef,{root}/cells.lef'):
@@ -131,7 +131,7 @@ assert saw_buffered_output, 'fixture did not move an output pin onto a buffer br
 early_clock_command = command[:command.index('--set')]
 early_clock_command[early_clock_command.index('--workdir') + 1] = str(root / 'mixed')
 for key in command[command.index('--set') + 1::2]:
-    if key.startswith(('synth.place.virtual_buffers.', 'synth.place.pcrs.after_gr=', 'synth.place.pcrs.reset_after_gr=', 'synth.route.gcell_repair=')):
+    if key.startswith(('synth.place.virtual_buffers.', 'synth.clock.tree.after_gr=', 'synth.place.pcrs.reset_after_gr=', 'synth.route.gcell_repair=')):
         continue
     early_clock_command.extend(['--set', key])
 subprocess.run(early_clock_command, check=True)

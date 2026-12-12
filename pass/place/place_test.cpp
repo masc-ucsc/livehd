@@ -6015,7 +6015,7 @@ TEST(Placement, WideMemorySharesDataPinsAcrossOppositeEdges) {
   tech.routing_layers = {"V", "H"};
   tech.layers["V"] = {.width = pitch / 2, .direction = "VERTICAL", .pitch_x = pitch};
   tech.layers["H"] = {.width = pitch / 2, .direction = "HORIZONTAL", .pitch_y = pitch};
-  const auto masters = memory_proxies(*graph, tech, liberty);
+  const auto masters = memory_proxies(*graph, tech, liberty, {});
   ASSERT_EQ(masters.size(), 1U);
   physical::Floorplan fp;
   fp.dbu = tech.dbu;
@@ -6035,6 +6035,53 @@ TEST(Placement, WideMemorySharesDataPinsAcrossOppositeEdges) {
   }
   EXPECT_EQ(bottom.size(), 384U);
   EXPECT_EQ(top.size(), 384U);
+}
+
+TEST(Placement, MemoryProxyPinsStayOnSignalRoutingLayers) {
+  hhds::GraphLibrary source;
+  auto io = source.create_io("backside_memory");
+  io->add_input("data", 0);
+  io->set_bits("data", 8);
+  auto graph = io->create_graph();
+  auto data = graph->get_input_pin("data");
+  gu::set_bits(data, 8);
+  auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
+  const auto constant
+      = [&](hhds::Port_id port, int value) { mem.create_sink_pin(port).connect_driver(gu::create_const(*graph, *Dlop::create_integer(value))); };
+  constant(1, 8);
+  constant(9, 4);
+  constant(0, 0);
+  mem.create_sink_pin(3).connect_driver(data);
+  // A backside stack listed first in the LEF, as GT2N's: the cells' signal pins are on M1.
+  physical::Technology tech;
+  tech.routing_layers = {"BH", "BV", "M1", "M2", "M3"};
+  for (const auto& name : tech.routing_layers) {
+    const bool vertical = name == "BV" || name == "M1" || name == "M3";
+    tech.layers[name] = {.width = .02, .direction = vertical ? "VERTICAL" : "HORIZONTAL", .pitch_x = vertical ? .04 : 0, .pitch_y = vertical ? 0 : .04};
+  }
+  auto& cell = tech.macros["INV"];
+  cell.klass = "CORE";
+  cell.width = cell.height = .2;
+  cell.pins["A"] = {"INPUT", "SIGNAL", {{"M1", {.08, .08, .1, .1}}}};
+  cell.pins["VDD"] = {"INOUT", "POWER", {{"BH", {0, 0, .2, .02}}}};
+  EXPECT_EQ(physical::routing_stack_base(tech), 2U);
+  const std::string liberty = "inou/lefdef/tests/data/sky130hd.lib";
+  const auto layers_of = [&](std::string_view route_layers) {
+    auto copy = tech;
+    const auto masters = memory_proxies(*graph, copy, liberty, route_layers);
+    EXPECT_EQ(masters.size(), 1U);
+    std::set<std::string> used;
+    for (const auto& [name, pin] : copy.macros.at(masters.begin()->second).pins) {
+      for (const auto& shape : pin.shapes) {
+        used.insert(shape.layer);
+      }
+    }
+    return used;
+  };
+  // Without route.layers or a profile: the stack from the cell-pin metal up, never the backside metals.
+  EXPECT_EQ(layers_of({}), (std::set<std::string>{"M1", "M2"}));
+  // route.layers bounds the pins too.
+  EXPECT_EQ(layers_of("M2:M3"), (std::set<std::string>{"M2", "M3"}));
 }
 
 TEST(Placement, ManyPortMemoryUsesFiniteGeometryAndFitsItsEdgePins) {
@@ -6060,7 +6107,7 @@ TEST(Placement, ManyPortMemoryUsesFiniteGeometryAndFitsItsEdgePins) {
     dout.connect_sink(graph->get_output_pin(std::to_string(port)));
   }
   auto tech = physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
-  const auto masters = memory_proxies(*graph, tech, "inou/lefdef/tests/data/sky130hd.lib");
+  const auto masters = memory_proxies(*graph, tech, "inou/lefdef/tests/data/sky130hd.lib", {});
   ASSERT_EQ(masters.size(), 1U);
   const auto& macro = tech.macros.at(masters.begin()->second);
   EXPECT_EQ(macro.pins.size(), read_ports * 9);

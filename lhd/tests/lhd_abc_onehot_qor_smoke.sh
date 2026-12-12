@@ -53,7 +53,7 @@ cp "$W/result.json" "$W/default.json"
 
 run pass abc --top "$TOP" lg:"$W/lg" --emit-dir lg:"$W/no_fanout" \
   --set synth.liberty="$LIB" --set synth.delay=1000 --set abc.register=false \
-  --set synth.max_fanout=0 --workdir "$W/no_fanout_work"
+  --set synth.fanout.max=0 --workdir "$W/no_fanout_work"
 cp "$W/result.json" "$W/no_fanout.json"
 
 # The same cone under an impossible target must still exercise the conditional

@@ -409,10 +409,9 @@ TEST_F(AbcTmap, PhysicalOptionsEnterCacheIdentityAndUntimedDelayIsNotPs) {
   // Each physical-only knob changes buffering/sizing, so none may reuse a
   // body mapped under another setting.
   const std::vector<std::function<void()>> changes{
-      [&] { options.post_trees = true; },       [&] { options.max_fanout = 4; },          [&] { options.boundary = false; },
-      [&] { options.boundary_buffer = false; }, [&] { options.boundary_drive = "none"; }, [&] { options.io_load = 2.5f; },
-      [&] { options.boundary_rounds = 2; },     [&] { options.reg_margin = "10"; },       [&] { options.area_relax_pct = 0; },
-      [&] { options.delay_ps = 1000; },         [&] { options.timed_cells = true; },
+      [&] { options.post_trees = true; }, [&] { options.max_fanout = 4; },      [&] { options.boundary = false; },  [&] { options.boundary_drive = "none"; },
+      [&] { options.io_load = 2.5f; },    [&] { options.boundary_rounds = 2; }, [&] { options.reg_margin = "10"; }, [&] { options.area_relax_pct = 0; },
+      [&] { options.delay_ps = 1000; },   [&] { options.timed_cells = true; },
   };
   for (const auto& change : changes) {
     change();

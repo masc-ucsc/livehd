@@ -592,7 +592,9 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     std::vector<ph::Rect> clock_keepout;
     {
       std::set<std::string> low;
-      for (size_t i = 0; i < std::min<size_t>(2, tech.routing_layers.size()); ++i) {
+      // The cell-pin metal and the one above it (a LEF can list a backside stack below them).
+      const auto pin = ph::routing_stack_base(tech);
+      for (size_t i = pin; i < std::min(pin + 2, tech.routing_layers.size()); ++i) {
         low.insert(tech.routing_layers[i]);
       }
       for (const auto& net : routed.nets) {

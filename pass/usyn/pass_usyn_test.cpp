@@ -290,7 +290,6 @@ TEST_F(PassSynth, PublicSearchControlsReachNativeSelectionAndRejectInvalidSettin
            std::pair{            "io_load",       "nan"},
            std::pair{         "reg_margin",        "-3"},
            std::pair{           "boundary",     "maybe"},
-           std::pair{    "boundary_buffer",     "maybe"},
            std::pair{        "tmap_trials",         "0"},
            std::pair{        "tmap_trials",         "3"},
            std::pair{       "rewrite_cuts",         "0"},

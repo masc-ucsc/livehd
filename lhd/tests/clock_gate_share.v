@@ -1,4 +1,4 @@
-// synth.clock_gate fixture (lhd_clock_gate_test.sh). r0 and r1 share the conjunct en_a (and a synchronous reset), r2 is enabled by
+// synth.clock.gate fixture (lhd_clock_gate_test.sh). r0 and r1 share the conjunct en_a (and a synchronous reset), r2 is enabled by
 // en_a alone and r3 by en_c alone: three gates on `clk` (en_a | rst over r0/r1, en_a over r2, en_c over r3), each register keeping
 // only the part of its enable the gate does not carry.
 module clock_gate_share(input clk, input rst, input en_a, input en_b, input en_c, input [7:0] d,

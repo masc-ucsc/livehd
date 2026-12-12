@@ -137,7 +137,7 @@ constexpr std::string_view kCombFlow
 // declares (the `boundary_drive` stand-in) -- out of band of this string, so
 // the cache recipe spells it (`|pi_drive=`).
 constexpr std::string_view kBufferTail = "; buffer -N {F}; dnsize {B}";
-// The same tail when synthesis builds the fanout trees after mapping (synth.fanout_trees=post,
+// The same tail when synthesis builds the fanout trees after mapping (synth.fanout.trees=post,
 // Driver_options::post_fanout): only the sizing remains.
 constexpr std::string_view kSizeTail = "; dnsize {B}";
 
@@ -590,7 +590,7 @@ synth::Region_plan Abc_backend::plan(const synth::Region_ctx& ctx) {
   // the resolved cell is a function of the library (in the cache salt) and
   // `boundary_drive` alone.
   plan.recipe += "|pi_drive=";
-  plan.recipe += (region_.boundary_buffer && region_.max_fanout != 0) ? (region_.boundary_drive.empty() ? "auto" : region_.boundary_drive) : "none";
+  plan.recipe += (region_.max_fanout != 0) ? (region_.boundary_drive.empty() ? "auto" : region_.boundary_drive) : "none";
   plan.recipe += keeps_latches && !builtin_flow_ ? "|tier_latches=1" : "";
   plan.recipe += region_.map_register ? "\n# livehd-register=abc" : "\n# livehd-register=native";
   return plan;

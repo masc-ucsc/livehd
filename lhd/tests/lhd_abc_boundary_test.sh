@@ -30,7 +30,7 @@
 # the USYN timing target `synth.delay` (abc.* options are not inherited) and
 # applies the same PHYSICAL-only techniques under pass.usyn spellings: the
 # boundary environment and exact re-size (`synth.boundary`,
-# `boundary_rounds`), fanout buffering (`max_fanout`, `boundary_buffer`) and
+# `boundary_rounds`), fanout buffering (`max_fanout`; region inputs are always treed) and
 # sizing to the budget. So the NAND2x1 -> NAND2x2 upsize and both switches hold
 # for USYN too. The qor.json scoreboard and pass.abc's dont-use diagnostic are
 # pass.abc report facts, gated on MAPPER=abc. USYN also keeps: a timing-only
@@ -173,26 +173,27 @@ run compile lg:"$W/net_off" --top "$TOP" --emit-dir verilog:"$W/v_off" --workdir
 grep -q "NAND2x2" "$W/v_off/${TOP}__c1.v" && fail "boundary=false sized the crossing driver up"
 
 # 2b. a primary input's fanout is tree-buffered: ABC's `buffer` only trees an
-# input that has a driving cell, and pass.abc declares its stand-in as one
-# (boundary_buffer, independent of `boundary`). 64 sinks on `en` need >= 4
-# buffers under max_fanout=16; boundary_buffer=false leaves the port bare.
-# The tree is required of the USYN tmap too (it maps under the same default
-# fanout cap and exposes the same boundary_buffer switch).
+# input that has a driving cell, and pass.abc always declares its stand-in as
+# one (independent of `boundary`). 64 sinks on `en` need >= 4 buffers under
+# max_fanout=16. The tree is required of the USYN tmap too (it maps under the
+# same default fanout cap). The old switch that left the port bare
+# (synth.boundary_buffer=false) is retired: --set refuses it with a hint.
 PRP2=inou/prp/tests/pyrope/abc_pi_fanout.prp
 TOP2=abc_pi_fanout.abc_pi_fanout
 [ -f "$PRP2" ] || fail "missing fixture $PRP2"
 run compile "$PRP2" --top "$TOP2" --set compile.aegraph.rules_disable=group:arith+group:div+group:mask+group:mux+group:shift --emit-dir lg:"$W/lg2" --workdir "$W/w2"
-# The mapper builds this tree (synth.fanout_trees=mapper). The default, trees after mapping, leaves a primary input
+# The mapper builds this tree (synth.fanout.trees=mapper). The default, trees after mapping, leaves a primary input
 # as the ideal source its constraints describe.
-run pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_fan" --set synth.liberty="$LIB" --set synth.fanout_trees=mapper \
+run pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_fan" --set synth.liberty="$LIB" --set synth.fanout.trees=mapper \
     --workdir "$W/w_fan"
 run compile lg:"$W/net_fan" --top "$TOP2" --emit-dir verilog:"$W/v_fan" --workdir "$W/wv_fan"
 n=$(cat "$W/v_fan/"*.v | grep -cE '^\s*BUFx1\s')
 [ "$n" -ge 4 ] || fail "primary input with fanout 64 got $n buffer(s), expected a tree of >= 4"
-run pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_fan_off" --set synth.liberty="$LIB" \
-    --set synth.fanout_trees=mapper --set "synth.boundary_buffer=false" --workdir "$W/w_fan_off"
-run compile lg:"$W/net_fan_off" --top "$TOP2" --emit-dir verilog:"$W/v_fan_off" --workdir "$W/wv_fan_off"
-cat "$W/v_fan_off/"*.v | grep -qE '^\s*BUFx1\s' && fail "boundary_buffer=false still buffered the primary input"
+if "$LHD" pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_fan_off" --set synth.liberty="$LIB" \
+    --set "synth.boundary_buffer=false" -q --workdir "$W/w_fan_off" >"$W/fan_off.err" 2>&1; then
+  fail "the retired synth.boundary_buffer was accepted"
+fi
+grep -q "always fanout-treed" "$W/fan_off.err" || fail "synth.boundary_buffer was refused without its hint: $(cat "$W/fan_off.err")"
 
 # 2c. a Liberty cell marked dont_use never maps (both mappers), and pass.abc
 # reports it ONCE per run (its own `dont-use` diagnostic; the USYN tmap
@@ -213,7 +214,7 @@ twin = group.replace('BUFx1', 'BUFx1_du', 1).replace('{', '{\n    dont_use : tru
 close = text.rstrip().rfind('}')
 open(sys.argv[2], 'w').write(text[:close] + twin + '\n' + text[close:])
 PY
-run pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_du" --set synth.liberty="$W/du.lib" --set synth.fanout_trees=mapper \
+run pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_du" --set synth.liberty="$W/du.lib" --set synth.fanout.trees=mapper \
     --emit diagnostics:"$W/du.jsonl" --workdir "$W/w_du"
 if [ "$MAPPER" = abc ]; then
   [ "$(grep -c '"code":"dont-use"' "$W/du.jsonl")" = 1 ] \

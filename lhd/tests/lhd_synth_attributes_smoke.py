@@ -416,8 +416,8 @@ plain_sum  = merged_sum("msum_plain", "")
 pinned_sum = merged_sum("msum_pin", ',synth.adder="brent"')
 global_sum = merged_sum("msum_global", "", "synth.adder=brent")
 assert pinned_sum == global_sum != plain_sum, (plain_sum, pinned_sum, global_sum)
-# A primary clock net is ideal in a timer: it gets a buffer tree (pass.abc.icg_fanout, default 16)
-# only once the design has pass.abc.icg_input_min register bits, never below.
+# A primary clock net is ideal in a timer: it gets a buffer tree (synth.clock.icg_fanout, default 16)
+# only once the design has synth.clock.icg_input_min register bits, never below.
 wide = work / "wide_clk.prp"
 wide.write_text('''pub mod wide_clk::[timecheck=false](clk:Clock, d:U200, rst:Reset) -> (q:U200@[]) {
   reg r:U200 = 0
@@ -426,17 +426,17 @@ wide.write_text('''pub mod wide_clk::[timecheck=false](clk:Clock, d:U200, rst:Re
 }''')
 small_doc, _ = synth("wide_clk", wide)
 flat_doc, _ = run("synth", wide, "--top", "wide_clk", "--workdir", work / "wide_clk_flat", "--set", "synth.liberty=" + lib,
-                  "--set", "synth.timing=false", "--set", "pass.abc.icg_fanout=0")
+                  "--set", "synth.timing=false", "--set", "synth.clock.icg_fanout=0")
 tree_doc, _ = run("synth", wide, "--top", "wide_clk", "--workdir", work / "wide_clk_tree", "--set", "synth.liberty=" + lib,
-                  "--set", "synth.timing=false", "--set", "pass.abc.icg_input_min=1")
+                  "--set", "synth.timing=false", "--set", "synth.clock.icg_input_min=1")
 gates = lambda d: d["qor"]["abc"]["total"]["gates"]
 assert gates(small_doc) == gates(flat_doc), (gates(small_doc), gates(flat_doc))
 assert gates(tree_doc) > gates(flat_doc), (gates(tree_doc), gates(flat_doc))
 # A fan-out cap of 1 would never shrink a tree level: refused, not looped on.
 one_doc, _ = run("synth", wide, "--top", "wide_clk", "--workdir", work / "wide_clk_one", "--set", "synth.liberty=" + lib,
-                 "--set", "synth.timing=false", "--set", "pass.abc.icg_fanout=1", ok=False)
+                 "--set", "synth.timing=false", "--set", "synth.clock.icg_fanout=1", ok=False)
 assert "icg_fanout" in json.dumps(one_doc), one_doc
 two_doc, _ = run("synth", wide, "--top", "wide_clk", "--workdir", work / "wide_clk_two", "--set", "synth.liberty=" + lib,
-                 "--set", "synth.timing=false", "--set", "pass.abc.icg_fanout=2", "--set", "pass.abc.icg_input_min=1")
+                 "--set", "synth.timing=false", "--set", "synth.clock.icg_fanout=2", "--set", "synth.clock.icg_input_min=1")
 assert gates(two_doc) > gates(tree_doc), (gates(two_doc), gates(tree_doc))
 print("region contraction A -> B -> A and module-scope isolation passed")

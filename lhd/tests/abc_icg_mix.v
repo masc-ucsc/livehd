@@ -66,7 +66,7 @@ endmodule
 // The active-low flavour (minion's prim_clk_gate_n: the enable latched while
 // the clock is HIGH, `clk | ~latch`) is not an ICG cell: the latch stays native
 // and the register maps on the inverted derived clock. Disabling
-// synth.derived_clock keeps the register native with the precise reason.
+// synth.clock.derived keeps the register native with the precise reason.
 module abc_icg_n(input clk, input en, input [3:0] d, output [3:0] q);
   reg en_latch;
   always_latch if (clk) en_latch = en;

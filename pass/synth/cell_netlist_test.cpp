@@ -155,6 +155,27 @@ TEST_F(Fanout_tree, DeepestSinkGetsADirectSlot) {
   EXPECT_NE(net.cells[1].fanins.back(), 0U);
 }
 
+TEST_F(Fanout_tree, ARootCapBoundsOnlyTheRoot) {
+  build(20);  // 40 pins on signal 0
+  const std::vector<uint32_t> root_caps{3};
+  const auto stats = realize_fanout_trees(net, library, 8, {}, false, root_caps);
+  EXPECT_EQ(stats.nets, 1U);
+  const auto counts = net.cell_readers();
+  EXPECT_LE(counts[0], 3U);
+  for (const auto count : counts) {
+    EXPECT_LE(count, 8U);
+  }
+}
+
+TEST_F(Fanout_tree, ARootCapTreesANetUnderTheWholeCap) {
+  build(3);  // 6 pins: fits the cap of 8, not a share of 2
+  const std::vector<uint32_t> root_caps{2};
+  EXPECT_EQ(realize_fanout_trees(net, library, 8).nets, 0U);
+  const auto stats = realize_fanout_trees(net, library, 8, {}, false, root_caps);
+  EXPECT_EQ(stats.nets, 1U);
+  EXPECT_LE(net.cell_readers()[0], 2U);
+}
+
 TEST_F(Fanout_tree, CapBelowTwoDisables) {
   build(20);
   EXPECT_EQ(realize_fanout_trees(net, library, 1).buffers, 0U);

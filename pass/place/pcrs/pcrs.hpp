@@ -50,6 +50,7 @@ struct Options {
   double wire_ff_per_unit = 0;
   std::map<std::string, std::string>* minted_owners = nullptr;
   const Stage_ties* stage_ties = nullptr;
+  std::string_view route_layers;  // synth.route.layers: minted cells need pins at or below its top (routing::Row_pin_access)
 };
 
 // How deep one clock domain's tree is. `domain` names the (reset root, root clock) pair, `sinks` is
@@ -144,7 +145,7 @@ std::string retarget_for_wns(const Stats& stats, const std::vector<std::string>&
 std::vector<std::string> retarget_shrink(const Stats& stats, const Timing_of& timing, double margin, Depth_state& state);
 
 // One placement call's reset distribution, the placer's only entry into this pass. Everything it knows comes
-// in as values (no placement Options): the tree cap (synth.max_fanout), the flow's shared depth decisions
+// in as values (no placement Options): the tree cap (synth.fanout.max), the flow's shared depth decisions
 // (synth.place.pcrs.reset_pipeline=false caps them at 0), the placement the call starts from, and the wire
 // capacitance per DBU the cells are sized for. A tree built before the first placement groups its sinks by
 // instance name; the first call that starts from a placement regroups them by position, once. A call without
@@ -158,6 +159,7 @@ struct Place_call {
   double wire_ff_per_unit = 0;
   std::map<std::string, std::string>* minted_owners = nullptr;
   const Stage_ties* stage_ties = nullptr;
+  std::string_view route_layers;  // synth.route.layers (Options::route_layers)
 };
 Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, const Place_call& call);
 

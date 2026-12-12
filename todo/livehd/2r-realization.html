@@ -11,14 +11,6 @@
 <main>
 <h1><strong class="item-id">2r-realization</strong> Prepare early, realize buffers and PCRS after a stable global route</h1>
 <section id="dec09-sky130">
-<h2>2026-12-10: slack-driven buffer trees at the late planner (opt-in, no gain measured)</h2>
-<p>Asked: realize the virtual buffers with a tree chosen by delay, wire RC included, as the synthesis-only trees are. On routed ASAP7 designs the worst paths do carry late-realized buffers (SHA3: 10 of 43 stages, 23% of the path delay; NVDLA A: 6 of 9 stages), so the late planner got a second candidate per critical net: a dynamic program over the routed gcell tree (van Ginneken's, with the strength ladder and the same cell and Elmore wire models the planner prices a tree with) that places and sizes buffers for the best worst sink. It is kept only when the modeled worst slack of the net improves and no resource shortage grows (<code>synth.place.virtual_buffers.timed_trees</code>).</p>
-<ul>
-<li><strong>Maximizing the worst slack alone is wrong here.</strong> The first form spent the slack of every other sink: on routed SHA3 a sink that was not critical when the tree was planned sat behind four chained BUFx2 on the worst path. The form in the tree bounds every sink: none may arrive more than 5 ps later than in the counted tree.</li>
-<li><strong>Result (FF corner, default flow, on against off, same binary).</strong> NVDLA M +0.0% (5 seeds), SHA3 +0.3% (10 seeds), NVDLA A -0.3% (10 seeds); the runs of one variant spread over 13% on SHA3 (980 to 1115 MHz without it). 64 nets take the tree on SHA3 (modeled gain 11 ps mean), 20 on NVDLA A (1.3 ps). One of the 25 runs with it ended with 9 open nets (NVDLA A seed 1003; the same seed is clean without); the other 24 and all 25 without are clean. No gain to show, so the default is off.</li>
-<li><strong>Also measured.</strong> The tree fanout cap (<code>synth.max_fanout</code> 16, 8, 6) moves NVDLA M only within seed noise (1348 to 1386 MHz), with 2 to 5% more area at the smaller caps.</li>
-<li><strong>What this says about the remaining buffer delay.</strong> On the worst paths looked at (SHA3, NVDLA A) it is mostly two stages in a row at one place (a shield after a weak driver, then the large buffer), which a tree on the same route cannot remove: the driver would have to be larger or copied, which is the sizing step's and the resynthesis plan's job.</li>
-</ul>
 
 <h2>2026-12-09: mixed is the default; Sky130 findings; comparison with OpenROAD</h2>
 <p><strong>Result.</strong> Mixed realization (late data buffers, early clock) is the default for eligible full-route runs; <code>synth.place.virtual_buffers.after_gr=false</code> asks for the early flow. After the merge with the tech-generic cleanup, the default routes all five ASAP7 designs clean and is faster than the early flow in nine of ten runs. On Sky130 it routes four of the five clean: faster than the early flow on NVDLA A and M, level on LiteEth and on NVDLA P (83.9 against 84.1 MHz), all four over their targets, and SHA3 stops at the gate. The work tree is pushed on master; <code>bazel test --config=all //...</code> passes with <code>-c opt</code> (4468) and <code>-c dbg</code> (4467 and one skipped by design).</p>
@@ -90,8 +82,6 @@
 <h3>Causes found and what was done</h3>
 <ol>
 <li><strong>The reservation switched the placer's filler budget.</strong> <code>reserve_virtual_buffer_area</code> moved the placer to the cell-space filler budget for a few µm², and the half-perimeter wirelength before the gate rose tenfold. Removed: the planned stages are charged to the gate's gcells instead.</li>
-<li><strong>The late planner ignored which sink sets the slack.</strong> It put critical sinks behind fanout stages. A tree now keeps them on the source when the modeled worst slack of the net improves (<code>virtual_buffers.critical_sinks</code>, default true).</li>
-<li><strong>The estimate before realization was pessimistic by up to 1 ns</strong> (SHA3). The virtual tree is now timed with the strength ladder and the root shield the planner will choose (<code>virtual_buffers.planned_strengths</code>, default true).</li>
 <li><strong>Timer cost.</strong> The backward pass solved the whole virtual tree again for every sink (resynthesis 367 s against 12 s): a journaled per-sink delay cache. The wire ramp of an estimated stage was half of the timer's time in late mode: it is read from a precomputed curve, 14 times faster and equal within 0.004 ps. Real wires keep the exact solve.</li>
 <li><strong>Gate rounds for gcells that only planned stages fill.</strong> LiteEth spent 300 s on three such gcells. A local round moves cells, so it is asked for only by what the placed cells cause.</li>
 <li><strong>The mapper dealt the gated clocks out before placement.</strong> With USYN each gated clock became 16-flop nets in netlist order (768 nets on NVDLA A), and the clock builder could only build one tree per net. The mapper cap <code>pass.usyn.icg_fanout</code> defaults to 0 for mixed and late-clock routing, and 16 for standalone synthesis. On NVDLA M the clock nets drop from 136 to 15, the leaf wire by 42% and the insertion delay by 112 ps.</li>
@@ -151,9 +141,11 @@
 </ol>
 </section>
 <p><span class="status">Plan of 2026-12-07, from a discussion with the owner. The experimental switches and measurements are listed under <a href="#implementation">Implementation</a>. In
-<a href="#decisions">Decisions</a>, rows <code>R1</code>&ndash;<code>R13</code> are owner rulings and change only by an
-owner ruling. <a href="#proposals">Proposals</a> <code>P1</code>&ndash;<code>P8</code> are the planning session's
-additions; the owner has not ruled on them. The code facts were read on 2026-12-07 at commit
+<a href="#decisions">Decisions</a>, rows <code>R1</code>&ndash;<code>R5</code> and <code>R7</code>&ndash;<code>R12</code> are owner rulings and change only by an
+owner ruling. <a href="#proposals">Proposals</a> <code>P1</code>, <code>P2</code> and <code>P5</code>&ndash;<code>P8</code> are the planning session's
+additions; the owner has not ruled on them. On 2026-12-11 the virtual-net delay model and the tree shape
+moved to <a href="2f-fanout.html">2f-fanout</a> with the rows that rule them (R6, R13, P3, P4, subtask B's model and the
+2026-12-10 slack-driven tree trial); this page keeps when and where buffers are realized. The code facts were read on 2026-12-07 at commit
 <code>6c863f39c</code>.</span></p>
 
 <p>The physical flow turns virtual buffers into real cells right after the first global placement, and builds the
@@ -194,11 +186,6 @@ and cells moved around</td></tr>
 <ul>
 <li>The longest connection is 6.9 times longer in the bad case. This is the displacement the plan removes by
 realizing late and binding to gcells (R2, R7).</li>
-<li>The bad tree is the wrong shape, not only stretched. Ten levels with 11 cells is close to a chain, and one
-driver carries 34 loads, while the good tree spends 27 cells to stay at 6 levels and 7 loads per driver. Moving
-cells cannot repair that; the shape has to be chosen when the positions are final (R13).</li>
-<li>The fast timer models a virtual root as a balanced tree. A realized tree of 10 levels with a fanout of 34 is far
-from that model, so the timing the placement worked on did not describe this net (subtask B).</li>
 <li>The owner confirmed that the numbers are a sample of the problem. The evaluation below uses identified
 designs and nets so that each measured shape can be checked against its routing artifacts.</li>
 </ul>
@@ -221,7 +208,7 @@ the native track router. It also sites the cells.</td></tr>
 <tr><td>Top X%</td><td><code>route.crit_frac</code>, <code>route.anchor_frac</code></td><td>The worst-slack share of
 the nets, routed first; their cells are fixed once routed.</td></tr>
 <tr><td>Virtual buffer</td><td>before GR</td><td>A virtual cell with a timing model. No netlist cell, no site
-(R6).</td></tr>
+(<a href="2f-fanout.html">2f-fanout</a> R6).</td></tr>
 <tr><td>Prepare</td><td>before the stable GR</td><td>A soft, reversible action: an attraction force, a density or
 track reservation, a timing model. No netlist edit and no fixed cell.</td></tr>
 <tr><td>Realize</td><td>after the stable GR</td><td>The netlist edit and the site of a cell, made once.</td></tr>
@@ -244,8 +231,6 @@ reserve an average buffer usage on the gcells they cover.</td></tr>
 X% route-first, small GR fixes. The owner called this &ldquo;a reasonable flow/option&rdquo;.</td></tr>
 <tr><td>R5</td><td>Reset</td><td>Reset is the least critical network because it can be pipelined as much as wanted.
 It goes at the end with the less critical data paths, over-pipelined if needed.</td></tr>
-<tr><td>R6</td><td>Virtual buffer before GR</td><td>&ldquo;A virtual buffer is just a virtual cell with a timing model
-depending on load/distance/steiner shape.&rdquo;</td></tr>
 <tr><td>R7</td><td>Realization follows the GR</td><td>The DR must follow the GR's gcells; it picks tracks and details.
 Buffer realization does the same, and so does PCRS. Repairs after a realization should be nearly non-existent. The
 owner is not sure this holds for the PCRS flops: siting a flop triggers a small edit.</td></tr>
@@ -263,8 +248,6 @@ or ripping up many nets.</td></tr>
 those gcells.</td></tr>
 <tr><td>R12</td><td>No measurement step first</td><td>The disturbance is not measured first, because the run that
 shows the problem cannot be run on the development Mac.</td></tr>
-<tr><td>R13</td><td>Tree shape is decided late</td><td>&ldquo;Once we are closer to the end, we can have a better
-buffer (tree fanout).&rdquo; The fanout and depth of a tree are chosen at realization.</td></tr>
 </table>
 
 <h2 id="proposals">Proposals (planning session, not ruled)</h2>
@@ -279,13 +262,6 @@ without ripping an anchored route.</td></tr>
 <tr><td>P2</td><td>Scope of R2</td><td>&ldquo;No early buffers&rdquo; covers every source: the step 150 expansion,
 and the buffer sweeps and electrical cleanup of the step 160 repair loop. Deferring only the expansion would let the
 repair loop buffer the same overloaded nets.</td></tr>
-<tr><td>P3</td><td>Reading of R6</td><td>The virtual cell stores no decision (no &ldquo;isolate this sink&rdquo;,
-no &ldquo;split here&rdquo;). The planner at the GR decides count, grouping, buffer master and gcell fresh from the
-GR's tree and the timing at that moment. The mapper's fanout cap and root buffer master are at most upper
-bounds.</td></tr>
-<tr><td>P4</td><td>Model coverage</td><td>Any net can be a virtual cell; the model answers zero buffers for a small,
-short net. Today only an overloaded root that synthesis had buffered is modelled as a tree, and a long wire that
-will need repeaters is timed as a direct wire.</td></tr>
 <tr><td>P5</td><td>Three levels of space accounting</td><td>Placement: an averaged buffer area over the gcells a
 virtual tree is expected to cross. GR: the exact buffers per gcell, planned during the gate's rounds and charged
 to that gcell's cell density, pins and tracks. Realization: a site inside the gcell.</td></tr>
@@ -322,7 +298,7 @@ second solve does not exist.</td></tr>
 <tr><td>Data buffers</td><td>The fast timer times an overloaded virtual root as the balanced tree it will become
 (<code>Wire_model::Virtual_tree</code>). On six HighTide designs the median ratio of estimated to realized delay is
 about 1.0, and about 40% of the expanded nets come out optimistic.</td><td>No space or track reservation. The model
-does not use the Steiner shape, and it does not cover long wires (P4). <code>pass/place/buffering/</code> has a site
+is <a href="2f-fanout.html">2f-fanout</a>'s. <code>pass/place/buffering/</code> has a site
 ledger, a negotiation between nets, pulls toward buffer gaps and virtual footprints in the density kernel; it works
 per net, is opt-in (<code>Options.native_gp_buffering</code>) and is not in the production flow.</td></tr>
 </table>
@@ -387,20 +363,17 @@ that call.</p>
   fanout and longest connection, the four numbers of <a href="#symptom">the symptom table</a>. Use measured nets with comparable symptoms for acceptance.</li>
   </ul>
 </li>
-<li><strong>B — The virtual cell model.</strong>
+<li><strong>B — Space from the virtual-net model.</strong>
   <ul>
-  <li>A delay model of load, distance and Steiner shape (R6) that applies to any net (P4): a fanout tree when the
-  net is overloaded, repeaters on a long wire, zero buffers otherwise.</li>
-  <li>The same model gives the expected buffer count and area per net, which feeds the space reservation of
-  A.</li>
-  <li>Calibrate against the realized trees. <code>LHD_VIRTUAL_TREE_DEBUG</code> already writes the estimated and
-  realized worst root-to-sink delay per root.</li>
+  <li>The delay model of a virtual net (load, distance, Steiner shape, any net) is step 2 of
+  <a href="2f-fanout.html">2f-fanout</a>. Its expected buffer count and area per net feed the space reservation of A.</li>
   </ul>
 </li>
 <li><strong>C — The GR plans the buffers.</strong>
   <ul>
   <li>During the gate's rounds a planner cuts each net's GR tree into stages and assigns each buffer to a tree
-  vertex and a gcell. Fanout, depth and buffer master are chosen there (R13, P3).</li>
+  vertex and a gcell. Fanout, depth and buffer master are chosen there by the constructor of
+  <a href="2f-fanout.html">2f-fanout</a>.</li>
   <li>The planned buffers are charged to their gcell's cell density, pins and tracks, so the verdict counts
   them.</li>
   <li>The hints handed to the router carry the buffers of each net beside its gcells and tree.</li>
@@ -566,8 +539,8 @@ the call of subtask D.</li>
 <h2>Risks</h2>
 <ul>
 <li><strong>An optimistic model with no way back.</strong> With R9, a net whose realized tree is slower than its
-model cannot be fixed by placement in that run. About 40% of today's expanded nets are optimistic, so subtask B
-carries weight.</li>
+model cannot be fixed by placement in that run. About 40% of today's expanded nets are optimistic, so the model of
+<a href="2f-fanout.html">2f-fanout</a> step 2 carries weight.</li>
 <li><strong>The reservation is a guess.</strong> Too little space and the buffers find no site in their gcell; too
 much and the placement is spread for nothing. The workdir record (G) is the correction, one run later.</li>
 <li><strong>The gate still moves every cell.</strong> The picorv32 measurement shows the gate's rounds doing a
@@ -583,9 +556,6 @@ a GR that guarantees the route.</li>
 allocation&rdquo;, DAC 2001 and IEEE TCAD 22(5), 2003 (RABID). Buffer sites are spread over the die as a resource of
 each tile, and nets are planned on the tile graph with a length-based buffer constraint. The closest precedent for
 P5.</li>
-<li>Alpert, Hu, Sapatnekar and Sze, &ldquo;Accurate estimation of global buffer delay within a floorplan&rdquo;,
-ICCAD 2004 and IEEE TCAD 25(6), 2006. A closed-form delay estimate for buffered two-pin and multipin nets, with
-blocks, that tracks a realizable insertion. Supports R6.</li>
 <li>OpenROAD global placement: the timing-driven mode runs a virtual <code>repair_design</code> to get slacks for
 its net weights, and <code>keep_resize_below_overflow</code> keeps the resizer's changes only below an overflow
 threshold (the tool's documentation).</li>
@@ -595,6 +565,8 @@ displaced; the Bonn repeater-tree flow, which rebuilds trees from the current pl
 
 <h2>Related</h2>
 <ul>
+<li><a href="2f-fanout.html">2f-fanout</a>: the virtual-net delay model, tree shape by criticality, polarity and
+logic around wide nets.</li>
 <li><a href="../../pass/place/README.md">pass/place/README.md</a>: virtual buffer trees, wirelength resynthesis, the
 legroute plan.</li>
 <li><a href="../../pass/place/buffering/README.md">pass/place/buffering/README.md</a>: the buffer candidate,

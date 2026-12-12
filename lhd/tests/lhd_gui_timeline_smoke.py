@@ -69,8 +69,17 @@ def frame_of(index):
 
 try:
     s = wait(lambda s: s['state'] == 'gate')
-    # The Options panel lists exactly `lhd list options synth.place` (source-attribute entries and synth.place read-only).
-    listed = json.loads(subprocess.run(['lhd/lhd', 'list', 'options', 'synth.place', '--diag-fmt', 'json'], capture_output=True, text=True, check=True).stdout)['items']
+    # The Options panel lists exactly `lhd list options synth.place` plus the placement-stage clock options
+    # (synth.clock.tree, synth.clock.tree.*, synth.clock.gate_flatten, synth.clock.quadratic_seed; source-attribute
+    # entries and synth.place read-only).
+    def list_options(prefix):
+        out = subprocess.run(['lhd/lhd', 'list', 'options', prefix, '--diag-fmt', 'json'], capture_output=True, text=True, check=True).stdout
+        return json.loads(out)['items']
+
+    def placement_clock(name):
+        return name in ('synth.clock.tree', 'synth.clock.gate_flatten', 'synth.clock.quadratic_seed') or name.startswith('synth.clock.tree.')
+
+    listed = list_options('synth.place') + [i for i in list_options('synth.clock') if placement_clock(i['name'])]
     shown = get('/options')
     assert sorted(i['name'] for i in listed) == sorted(o['name'] for o in shown), (len(listed), len(shown))
     assert next(o for o in shown if o['name'] == 'synth.place')['ro'] and next(o for o in shown if o['name'] == 'synth.place.iterations')['ro'] is False

@@ -60,16 +60,16 @@ struct Driver_options {
   // thousands of flops is unbuffered and dominates every gate-level timing report
   // (minion: a 1.5-2.5 ns ICG output as the whole critical path). 0 disables.
   uint32_t icg_fanout = 16;
-  // synth.fanout_trees=post: a mapped region's data nets past this many loads are dealt out through a balanced tree of the
+  // synth.fanout.trees=post: a mapped region's data nets past this many loads are dealt out through a balanced tree of the
   // library's smallest buffer after mapping (fanout_trees.hpp), and the mapper builds none. 0: the mapper's own buffering.
   uint32_t post_fanout = 0;
   // A placement follows and realizes these trees from positions: synthesis only bounds the nets past the cap.
   bool post_cap_only = false;
-  bool boundary_buffer = true;  // include region inputs driven by other cells in fanout buffering
   // With post_fanout: also tree the loads of the design's primary inputs (the inputs of a graph no other graph
-  // instantiates). Off, a primary input is an ideal port and keeps its loads. A mapper sets it when the user names an
-  // input driver (boundary_drive other than empty or `none`, e.g. the SDC's set_driving_cell): no other pass buffers
-  // a primary input (design_fanout skips them), and that driver then sees every load.
+  // instantiates). Off, a primary input keeps its loads: its fanout is a virtual buffer tree that a later stage realizes,
+  // and the synthesis timing estimates it as that tree (Report_inputs::virtual_input_buffer). The mappers set it from
+  // the INTERNAL `input_trees` label, which `lhd synth` sets in a synthesis-only run (no later stage realizes the
+  // tree) unless synth.place.virtual_buffers.realize=false.
   bool primary_input_trees = false;
   // The primary clock port is an ideal driver in a timer, so a tree directly under
   // it only adds launch latency. It pays only when the design's registers are so
@@ -127,7 +127,7 @@ struct Driver_options {
   // clock gate (a derived/gated clock) to a plain DFF cell whose clock pin is
   // driven by the mapped logic, instead of keeping a native flop that physical
   // synthesis cannot place. The default keeps those registers native
-  // (synth.derived_clock=false).
+  // (synth.clock.derived=false).
   bool derived_clock = false;
   // Optional explicit DFF cell name for register mapping (empty => auto-detect a
   // plain posedge D-flop from the Liberty).

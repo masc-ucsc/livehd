@@ -67,7 +67,7 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
     throw std::invalid_argument("invalid pre-route budgets, grid or margins");
   }
   auto tech = physical::read_lef(options.lefs);
-  memory_proxies(*placed.graph, tech, options.liberty);
+  memory_proxies(*placed.graph, tech, options.liberty, options.legroute_options.route_layers);
   const auto& tech_profile = physical::resolve_tech_profile(tech, options.pg);
   auto& timer = *options.whatif;
   const auto initial_timing = evaluate(placed);  // Repaired netlist and final legalized pin coordinates.

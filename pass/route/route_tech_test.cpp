@@ -1,7 +1,9 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "pass/route/route_tech.hpp"
 
+#include <string>
 #include <tuple>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "inou/lefdef/tech_profile.hpp"
@@ -96,19 +98,24 @@ TEST(RouteTech, RowPinAccessUsesReachableMetalAndEachRequiredPort) {
   pin.shapes = {
       {"M5", {.20, .20, .28, .40}}
   };
-  livehd::routing::Row_pin_access access(tech);
+  livehd::routing::Row_pin_access access(tech, {});
   EXPECT_TRUE(access.allows(master, {"Y"}));
   EXPECT_FALSE(access.allows(master, {"missing"}));
 
   auto top_only = tech;
   top_only.macros["upper"] = master;
   top_only.macros.at("upper").pins.at("Y").shapes.front().layer = "M8";
-  EXPECT_TRUE(livehd::routing::Row_pin_access(top_only).allows(top_only.macros.at("upper"), {"Y"}));
+  EXPECT_TRUE(livehd::routing::Row_pin_access(top_only, {}).allows(top_only.macros.at("upper"), {"Y"}));
   EXPECT_EQ(derive_tech_stack(top_only, 1000, [](const auto&, bool) { return true; }, true).layers.back().name, "M8");
+  // route.layers caps the stack: an M8-only pin is out of reach under M2:M7, an M5 pin still in reach.
+  EXPECT_FALSE(livehd::routing::Row_pin_access(top_only, "M2:M7").allows(top_only.macros.at("upper"), {"Y"}));
+  EXPECT_TRUE(livehd::routing::Row_pin_access(top_only, "M2:M8").allows(top_only.macros.at("upper"), {"Y"}));
+  EXPECT_TRUE(livehd::routing::Row_pin_access(tech, "M2:M5").allows(master, {"Y"}));
+  EXPECT_FALSE(livehd::routing::Row_pin_access(tech, "M2:M4").allows(master, {"Y"}));
 
   auto disconnected = tech;
   disconnected.vias.erase("VIA45");
-  EXPECT_FALSE(livehd::routing::Row_pin_access(disconnected).allows(master, {"Y"}));
+  EXPECT_FALSE(livehd::routing::Row_pin_access(disconnected, {}).allows(master, {"Y"}));
 
   master.obstructions = pin.shapes;
   EXPECT_FALSE(access.allows(master, {"Y"}));
@@ -128,7 +135,7 @@ TEST(RouteTech, RowPinAccessUsesReachableMetalAndEachRequiredPort) {
 
 TEST(RouteTech, RowPinViaFitsAcrossAbuttingRectanglesAndClearsBothLandingsAndCut) {
   const auto tech = asap7_like();
-  livehd::routing::Row_pin_access access(tech);
+  livehd::routing::Row_pin_access access(tech, {});
   livehd::physical::Macro master;
   master.klass = "CORE";
   master.width = master.height = 1;
@@ -139,7 +146,7 @@ TEST(RouteTech, RowPinViaFitsAcrossAbuttingRectanglesAndClearsBothLandingsAndCut
   EXPECT_TRUE(access.allows(master, {"A"}));
   auto larger_landing = tech;
   larger_landing.cut_layers.at("V1").enclosure[0] = {.002, .006};
-  livehd::routing::Row_pin_access enclosed(larger_landing);
+  livehd::routing::Row_pin_access enclosed(larger_landing, {});
   EXPECT_FALSE(enclosed.allows(master, {"A"}));
   auto wide = master;
   wide.pins["A"].shapes = {{"M1", {.089, .085, .111, .115}}};
@@ -496,7 +503,7 @@ TEST(RouteTech, WidthMapSelectsNamedNondefaultViaAtTheWidthBoundary) {
 
 TEST(RouteTech, Sky130StackComesFromTheLef) {
   const auto tech = livehd::physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
-  const livehd::routing::Row_pin_access access(tech);
+  const livehd::routing::Row_pin_access access(tech, {});
   EXPECT_TRUE(access.allows(tech.macros.at("sky130_fd_sc_hd__buf_1"), {"A", "X"}));
   const auto stack = derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; });
   EXPECT_EQ(stack.pin_layer, "li1");
@@ -621,6 +628,26 @@ TEST(RouteTech, ProfileSignalLayersBoundTheDefaultStack) {
   const auto unbounded = derive_tech_stack(bare, 1000, all, true);
   EXPECT_EQ(unbounded.signal_end, int(unbounded.layers.size()));
   EXPECT_EQ(derive_tech_stack(asap7_like(), 1000, all, true, "M2:M8").signal_end, int(profiled.layers.size()));
+}
+
+TEST(RouteTech, SignalRoutingLayersFollowRouteLayersThenProfileThenCellPins) {
+  using livehd::routing::signal_routing_layers;
+  using Names = std::vector<std::string>;
+  EXPECT_EQ(signal_routing_layers(asap7_like()), (Names{"M2", "M3", "M4", "M5", "M6", "M7"}));
+  EXPECT_EQ(signal_routing_layers(asap7_like(), "M3:M5"), (Names{"M3", "M4", "M5"}));
+  EXPECT_THROW(signal_routing_layers(asap7_like(), "M5:M3"), std::runtime_error);
+  // No profile: a backside stack listed first stays out; the stack starts at the cell signal-pin metal.
+  auto backside = asap7_like();
+  backside.sites.clear();
+  backside.routing_layers.insert(backside.routing_layers.begin(), {"BM2", "BM1"});
+  backside.layers["BM2"] = {.width = .1, .direction = "HORIZONTAL", .pitch_y = .2};
+  backside.layers["BM1"] = {.width = .1, .direction = "VERTICAL", .pitch_x = .2};
+  auto& cell = backside.macros["INV"];
+  cell.klass = "CORE";
+  cell.pins["A"] = {"INPUT", "SIGNAL", {{"M1", {0, 0, .018, .1}}}};
+  cell.pins["VDD"] = {"INOUT", "POWER", {{"BM2", {0, 0, .2, .1}}}};
+  EXPECT_EQ(signal_routing_layers(backside), (Names{"M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"}));
+  EXPECT_EQ(signal_routing_layers(backside, "M2:M4"), (Names{"M2", "M3", "M4"}));
 }
 
 TEST(RouteTech, ViaPadFitUsesTheMergedPreferredDefTracks) {

@@ -676,7 +676,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
                 auto trial = evaluate(schedule, rounds > 0);
                 out.unsupported_checks = trial.unsupported_checks;
                 score = trial.score;
-                // synth.place.pcrs.balance_bounds: balancing exists to move arrivals, so 1 and 2 drop the offset bound (meant
+                // synth.clock.tree.balance_bounds: balancing exists to move arrivals, so 1 and 2 drop the offset bound (meant
                 // for useful skew); 2 also leaves hold to the hold repair (no per-pin margin, no hold TNS test).
                 const bool free_offset = schedule.balance_bounds >= 1;
                 const bool free_hold = schedule.balance_bounds >= 2;
@@ -1258,7 +1258,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     reserve_hold_pin_access(free_rows, *hold_repair.pin_access);
   }
   if (hold_repair.batch) {
-    // synth.place.pcrs.hold_batch: a few rounds, each one timing of every planned chain together. A chain whose
+    // synth.clock.tree.hold_batch: a few rounds, each one timing of every planned chain together. A chain whose
     // endpoints lose setup (below min(before, 0)) or gain an electrical violation is dropped and the round retimed.
     std::set<Pin_label> blocked;
     out.delay_stop = "rounds";
@@ -1275,7 +1275,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         for (const auto& target : targets) {
           const auto first = edits.size();
           if (hold_repair.max_cells && out.delays.size() + edits.size() + target.chain.size() > hold_repair.max_cells) {
-            spans.emplace_back(first, first);  // synth.place.pcrs.hold_max_cells
+            spans.emplace_back(first, first);  // synth.clock.tree.hold_max_cells
             continue;
           }
           for (auto& edit : insert_hold_chain(candidate.floorplan, tech, target, candidate_rows, hold_repair.padding_sites)) {
@@ -1369,7 +1369,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         continue;
       }
       if (hold_repair.max_cells && out.delays.size() + edits.size() >= hold_repair.max_cells) {
-        break;  // synth.place.pcrs.hold_max_cells
+        break;  // synth.clock.tree.hold_max_cells
       }
       auto edit = plan_hold_delay(candidate.floorplan, tech, *choice.driver, current.hold_pins, choice.net, &candidate_rows, hold_repair.padding_sites);
       if (!edit) {

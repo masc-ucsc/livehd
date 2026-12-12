@@ -422,7 +422,7 @@ struct Options {
   unsigned buffer_cleanup_max_fanout = 256;
   // With buffer cleanup: a clock-gating AND whose input is another clock-gating AND's output takes that gate's inputs
   // instead (AND(AND(clk, q0), q1) -> AND3(clk, q0, q1)), so every gated domain is one gate below its root clock and
-  // a downstream CTS balances the cascaded domains (synth.place.clock_gate_flatten).
+  // a downstream CTS balances the cascaded domains (synth.clock.gate_flatten).
   bool flatten_clock_gates = true;
   // Virtual buffer trees (synth.place.virtual_buffers): buffer cleanup records each synthesis fanout tree it bypasses
   // as one virtual node -- the root driver, its final loads and the mapper's fanout cap -- instead of capping wide
@@ -470,13 +470,13 @@ struct Options {
   double clock_gate_pull = 0;
   size_t clock_gate_pull_max = 0;
   double clock_hold_area_um2 = 0;
-  // synth.place.pcrs.hold_batch: with clock_hold_area_um2 > 0, repair hold in a few timed rounds of delay chains (one
+  // synth.clock.tree.hold_batch: with clock_hold_area_um2 > 0, repair hold in a few timed rounds of delay chains (one
   // timing per round) in front of failing endpoints or on a net that feeds only failing endpoints, instead of one timing
-  // per clock-buffer insertion. clock_hold_target_ps (synth.place.pcrs.hold_target_ps): the hold slack the batch aims
+  // per clock-buffer insertion. clock_hold_target_ps (synth.clock.tree.hold_target_ps): the hold slack the batch aims
   // for, also kept as setup headroom at every repaired endpoint.
   bool clock_hold_batch = false;
   double clock_hold_target_ps = 0;
-  // synth.place.pcrs.hold_area_frac / hold_max_cells: with clock_hold_area_um2 > 0, also cap the hold buffers at this
+  // synth.clock.tree.hold_area_frac / hold_max_cells: with clock_hold_area_um2 > 0, also cap the hold buffers at this
   // fraction of the placed standard-cell area and at this many cells (0: no cap, the absolute budget alone).
   double clock_hold_area_frac = 0;
   unsigned clock_hold_max_cells = 0;
@@ -488,16 +488,16 @@ struct Options {
   bool clock_source_buffer = true;  // a buffer beside a weak existing source when it drives the root wire faster
   // A clock source (port or driving cell) farther than this from its tree's root (um) drives a new root buffer, placed on
   // the closest free legal site to the source, and repeaters carry the trunk to the old root. 0: off.
-  // synth.place.pcrs.source_root_um.
+  // synth.clock.tree.source_root_um.
   double clock_source_root_um = 0;
   bool clock_tree_nets = true;  // the nets of an installed clock tree keep their placement edges
-  // synth.place.pcrs.trunk_replant: with the route handoff, the trunk buffers of an installed clock tree go back to their
+  // synth.clock.tree.trunk_replant: with the route handoff, the trunk buffers of an installed clock tree go back to their
   // planned positions (shifted by the mean move of their loads) after final legalization's GP rounds.
   bool clock_trunk_replant = false;
-  // synth.place.pcrs.trunk_fanout: most children of a native clock stage above the leaves (0: the leaf fanout).
+  // synth.clock.tree.trunk_fanout: most children of a native clock stage above the leaves (0: the leaf fanout).
   size_t clock_trunk_fanout = 0;
   bool clock_enable_with_gate = true;
-  bool clock_compact_gate_forks = true;  // synth.place.pcrs.compact_gate_forks
+  bool clock_compact_gate_forks = true;  // synth.clock.tree.compact_gate_forks
   bool clock_score_half_cycle = false;
   bool clock_time_inverted_capture = false;
   bool clock_windows = false;  // pad leaves only as far as their setup/hold windows need (Clock_schedule::windows)  // score clock
@@ -510,7 +510,7 @@ struct Options {
   bool clock_source_fork = false;
   bool clock_balance = false;
   bool clock_balance_unverified = false;  // keep the balanced tree when no check can score it
-  // synth.place.pcrs.balance_bounds: 0 all (arrival offset, hold margin, hold TNS), 1 hold (no arrival offset bound),
+  // synth.clock.tree.balance_bounds: 0 all (arrival offset, hold margin, hold TNS), 1 hold (no arrival offset bound),
   // 2 setup (setup alone decides a timed balanced tree). Clock_schedule::balance_bounds.
   uint8_t clock_balance_bounds = 0;
   bool clock_split_scheduled_leaves = false;  // Initial tree for a balanced manual schedule.
@@ -556,7 +556,7 @@ struct Options {
   bool hold_buffers = false;
   bool preparing_buffers() const { return (buffers_after_gr || hold_buffers) && !realizing_buffers; }
   bool buffer_repair_allowed() const { return !preparing_buffers() && !mutation_policy().no_buffer_edits; }
-  unsigned virtual_buffer_fanout = 16;  // synth.max_fanout
+  unsigned virtual_buffer_fanout = 16;  // synth.fanout.max
   // loads above which a recorded tree is realized whatever its driver can carry (routability); 0: drive limits only
   unsigned virtual_buffer_route_fanout = 0;
   std::shared_ptr<const std::map<std::string, Virtual_buffer>> virtual_buffer_trees;
@@ -702,7 +702,7 @@ struct Options {
   // first main GP (the macro stage; macros anchor); macros: there with the movable macros in the relaxation; final:
   // only before the final cell GP, from the macro-stage pose; both: cells, then again in the final cell stage.
   std::string quadratic_seed_macro = "cells";
-  // synth.place.quadratic_seed_clock: cohesion weight of the small masked clock/reset nets in the seed (0: ignored).
+  // synth.clock.quadratic_seed: cohesion weight of the small masked clock/reset nets in the seed (0: ignored).
   double quadratic_seed_clock = 0;
   // Internal: set on the staged final cell pass when quadratic_seed_macro asks for a final-stage seed.
   bool quadratic_seed_handoff = false;

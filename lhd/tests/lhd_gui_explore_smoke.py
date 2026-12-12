@@ -46,8 +46,8 @@ endmodule
     sdc.write_text('create_clock -name clk -period 5 [get_ports clk]\n'
                    'set_input_delay -clock clk 0 [get_ports d*]\n'
                    'set_output_delay -clock clk 0 [all_outputs]\n')
-    argv += ['--set', 'synth.timing.engine=fast', '--set', 'synth.place.pcrs.clock=true',
-             '--set', 'synth.place.pcrs.leaf_fanout=4',
+    argv += ['--set', 'synth.timing.engine=fast', '--set', 'synth.clock.tree=true',
+             '--set', 'synth.clock.tree.leaf_fanout=4',
              '--set', 'synth.place.legroute=false', '--set', 'synth.place.resynth=false',
              '--set', 'synth.place.wl_resynth=false', '--set', 'synth.place.virtual_buffers=false',
              '--set', 'synth.place.explore.jobs=1',

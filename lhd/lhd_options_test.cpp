@@ -161,6 +161,10 @@ TEST(LhdOptions, SynthCommandAndPassKeepSeparateNamespaces) {
   EXPECT_FALSE(lhd::retired_set_hint("synth", "memory.min_bits").empty());
   EXPECT_FALSE(lhd::retired_set_hint("pass.abc", "memory").empty());
   EXPECT_FALSE(lhd::retired_set_hint("pass.usyn", "memory").empty());
+  // Region inputs are always fanout-treed: the switch is retired under every spelling.
+  EXPECT_NE(lhd::retired_set_hint("synth", "boundary_buffer").find("always fanout-treed"), std::string_view::npos);
+  EXPECT_NE(lhd::retired_set_hint("pass.abc", "boundary_buffer").find("always fanout-treed"), std::string_view::npos);
+  EXPECT_NE(lhd::retired_set_hint("pass.usyn", "boundary_buffer").find("always fanout-treed"), std::string_view::npos);
   for (const auto* flag : {"place.resize.gp", "place.resize.gp_margin", "place.resize.gp_trials"}) {
     EXPECT_FALSE(lhd::retired_set_hint("synth", flag).empty()) << flag;
   }
@@ -393,7 +397,7 @@ TEST(LhdOptions, SynthDelayFractionScalesTheSdcClockPeriod) {
     return labels;
   };
   EXPECT_FALSE(merged({}).contains("delay"));
-  // synth.fanout_trees=auto: the mapper builds no trees; synthesis builds the virtual node's balanced tree, which a placed
+  // synth.fanout.trees=auto: the mapper builds no trees; synthesis builds the virtual node's balanced tree, which a placed
   // run bypasses into the virtual node.
   EXPECT_EQ(merged({}).at("fanout_trees"), "post");
   EXPECT_EQ(merged({
@@ -403,12 +407,12 @@ TEST(LhdOptions, SynthDelayFractionScalesTheSdcClockPeriod) {
             "post");
   EXPECT_EQ(merged({
                        {       "synth.place",   "true"},
-                       {"synth.fanout_trees", "mapper"}
+                       {"synth.fanout.trees", "mapper"}
   })
                 .at("fanout_trees"),
             "mapper");
   EXPECT_EQ(merged({
-                       {"synth.fanout_trees", "mapper"}
+                       {"synth.fanout.trees", "mapper"}
   })
                 .at("fanout_trees"),
             "mapper");
@@ -520,7 +524,7 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
             "0");
   EXPECT_EQ(merged({
                        {        "synth.place", "true"},
-                       {"pass.abc.icg_fanout",   "32"}
+                       {"synth.clock.icg_fanout",   "32"}
   })
                 .at("icg_fanout"),
             "32");
@@ -534,7 +538,7 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
   EXPECT_EQ(merged(
                 {
                     {              "synth.place", "true"},
-                    {"synth.place.pcrs.after_gr", "true"}
+                    {"synth.clock.tree.after_gr", "true"}
   },
                 "pass.usyn")
                 .at("icg_fanout"),
@@ -542,12 +546,95 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
   EXPECT_EQ(merged(
                 {
                     {              "synth.place", "true"},
-                    {"synth.place.pcrs.after_gr", "true"},
-                    {     "pass.usyn.icg_fanout",   "16"}
+                    {"synth.clock.tree.after_gr", "true"},
+                    {     "synth.clock.icg_fanout",   "16"}
   },
                 "pass.usyn")
                 .at("icg_fanout"),
             "16");
+}
+
+// The synthesis clock options live under synth.clock.*, the data fanout cap under synth.fanout.*: one spelling for
+// either mapper, the old synth.* and pass.abc|usyn spellings refused with a hint naming the new one.
+TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
+  const auto listed = lhd::list_set_options();
+  const auto has    = [&](std::string_view name) {
+    return std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; });
+  };
+  for (const auto* name : {"synth.clock.gate", "synth.clock.gate_min_bits", "synth.clock.gate_depth", "synth.clock.derived",
+                           "synth.clock.icg_fanout", "synth.clock.icg_input_min", "synth.clock.report", "synth.fanout.max",
+                           "synth.fanout.trees", "synth.clock.tree", "synth.clock.tree.leaf_fanout", "synth.clock.tree.layers",
+                           "synth.clock.gate_flatten", "synth.clock.quadratic_seed", "synth.clock.route_stage"}) {
+    EXPECT_TRUE(has(name)) << name;
+  }
+  // The reset distribution stays with pcrs; the domino options stay where they are (experimental).
+  for (const auto* name : {"synth.place.pcrs", "synth.place.pcrs.reset_pipeline", "synth.place.pcrs.reset_after_gr", "synth.place.domino_sizing"}) {
+    EXPECT_TRUE(has(name)) << name;
+  }
+  for (const auto& [old_name, now] : std::vector<std::pair<std::string_view, std::string_view>>{
+           {         "clock_gate",          "synth.clock.gate"},
+           {"clock_gate_min_bits", "synth.clock.gate_min_bits"},
+           {   "clock_gate_depth",    "synth.clock.gate_depth"},
+           {      "derived_clock",       "synth.clock.derived"},
+           {  "pcrs.clock_report",        "synth.clock.report"},
+           {         "max_fanout",          "synth.fanout.max"},
+           {       "fanout_trees",        "synth.fanout.trees"},
+           {"place.pcrs.clock", "synth.clock.tree"},
+           {"place.pcrs.clock_layers", "synth.clock.tree.layers"},
+           {"place.pcrs.leaf_fanout", "synth.clock.tree.leaf_fanout"},
+           {"place.pcrs.after_gr", "synth.clock.tree.after_gr"},
+           {"place.clock_gate_flatten", "synth.clock.gate_flatten"},
+           {"place.quadratic_seed_clock", "synth.clock.quadratic_seed"},
+           {"route.clock_stage", "synth.clock.route_stage"},
+           {"route.clock_trunk_discount", "synth.clock.route_trunk_discount"},
+  }) {
+    EXPECT_FALSE(has("synth." + std::string(old_name))) << old_name;
+    EXPECT_NE(lhd::retired_set_hint("synth", old_name).find(now), std::string_view::npos) << old_name;
+  }
+  for (const auto* method : {"pass.abc", "pass.usyn"}) {
+    for (const auto& [label, now] : std::vector<std::pair<std::string_view, std::string_view>>{
+             {   "icg_fanout",    "synth.clock.icg_fanout"},
+             {"icg_input_min", "synth.clock.icg_input_min"},
+             {"derived_clock",       "synth.clock.derived"},
+             {   "clock_gate",          "synth.clock.gate"},
+             {   "max_fanout",          "synth.fanout.max"},
+    }) {
+      EXPECT_FALSE(has(std::string(method) + "." + std::string(label))) << method << "." << label;
+      EXPECT_NE(lhd::retired_set_hint(method, label).find(now), std::string_view::npos) << method << "." << label;
+      // The short spelling after `lhd pass abc|usyn` lands on the shared synth.* key.
+      EXPECT_EQ(lhd::canonical_set_key(std::string(label), method), now) << method << "." << label;
+    }
+  }
+  const auto merged = [](std::vector<std::pair<std::string, std::string>> sets, std::string_view method) {
+    lhd::Options opts;
+    for (auto& [k, v] : sets) {
+      opts.sets.emplace_back(std::move(k), std::move(v));
+    }
+    Eprp_var::Eprp_dict labels;
+    lhd::merge_mapper_sets(opts, method, labels);
+    return labels;
+  };
+  for (const auto* method : {"pass.abc", "pass.usyn"}) {
+    SCOPED_TRACE(method);
+    const auto labels = merged(
+        {
+            {    "synth.clock.icg_fanout",     "8"},
+            {"synth.clock.icg_input_min",     "1"},
+            {       "synth.clock.derived", "false"},
+            {          "synth.fanout.max",     "4"},
+            {        "synth.fanout.trees", "mapper"},
+    },
+        method);
+    EXPECT_EQ(labels.at("icg_fanout"), "8");
+    EXPECT_EQ(labels.at("icg_input_min"), "1");
+    EXPECT_EQ(labels.at("derived_clock"), "false");
+    EXPECT_EQ(labels.at("max_fanout"), "4");
+    EXPECT_EQ(labels.at("fanout_trees"), "mapper");
+    // auto keeps the mapper's own default when nothing later owns the clock nets.
+    EXPECT_FALSE(merged({{"synth.clock.icg_fanout", "auto"}}, method).contains("icg_fanout"));
+  }
+  // auto under a placed ABC run: CTS owns the clock nets.
+  EXPECT_EQ(merged({{"synth.place", "true"}, {"synth.clock.icg_fanout", "auto"}}, "pass.abc").at("icg_fanout"), "0");
 }
 
 TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {
@@ -800,7 +887,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                        "compile.specialize_modules",   "true"},
            {                                  "synth.area_relax",    "100"},
            {                                    "synth.boundary",  "false"},
-           {                                  "synth.max_fanout",     "16"},
+           {                                  "synth.fanout.max",     "16"},
            {                                  "synth.delay_frac",    "0.4"},
            {                                   "synth.partition", "coarse"},
            {                   "synth.place.pcrs.reset_pipeline",   "true"},
@@ -820,7 +907,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {             "synth.place.buffer_cleanup.max_fanout",    "256"},
            {                       "synth.place.virtual_buffers",   "true"},
            {          "synth.place.virtual_buffers.route_fanout",      "0"},
-           {                    "synth.place.clock_gate_flatten",   "true"},
+           {                    "synth.clock.gate_flatten",   "true"},
            {                                  "synth.place.halo",   "auto"},
            {                         "synth.place.fp.pin_adjust",   "true"},
            {                      "synth.place.macro.pin_adjust",   "true"},
@@ -835,7 +922,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                 "synth.place.final.timing_schedule",  "fixed"},
            {                 "synth.place.quadratic_seed_rounds",      "5"},
            {                  "synth.place.quadratic_seed_macro",  "cells"},
-           {                  "synth.place.quadratic_seed_clock",      "0"},
+           {                  "synth.clock.quadratic_seed",      "0"},
            {                           "synth.place.route.model",   "rsmt"},
            {                          "synth.place.rc_pessimism",      "1"},
            {          "synth.place.legalize.critical_pair_limit",    "256"},
@@ -846,8 +933,8 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                                  "synth.flat_sweep",  "false"},
            {                             "synth.merge_registers",   "true"},
            {                            "synth.place.io_resynth",      "5"},
-           {               "synth.place.pcrs.compact_gate_forks",   "true"},
-           {            "synth.place.pcrs.time_inverted_capture",  "false"},
+           {               "synth.clock.tree.compact_gate_forks",   "true"},
+           {            "synth.clock.tree.time_inverted_capture",  "false"},
            {                             "synth.route.post_size",  "false"},
            {                      "synth.route.post_size_rounds",      "2"},
            {                   "synth.route.retry_failed_branch",  "false"},

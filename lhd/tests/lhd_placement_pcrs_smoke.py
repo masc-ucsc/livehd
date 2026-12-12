@@ -45,8 +45,8 @@ def run(name, extra, success=True, *, timing_driven=False, constraints=sdc, desi
     if timing_driven:
         args[args.index('synth.place.timing_driven=false')] = 'synth.place.timing_driven=true'
     # Balancing is on by default; these runs check the unbalanced tree and the searches around it unless they ask for it.
-    if not default_balance and not any('synth.place.pcrs.balance' in word for word in extra):
-        extra = extra + ['--set', 'synth.place.pcrs.balance=false']
+    if not default_balance and not any('synth.clock.tree.balance' in word for word in extra):
+        extra = extra + ['--set', 'synth.clock.tree.balance=false']
     completed = subprocess.run(args + extra + ['--workdir', str(root / name), '--emit-dir', f'def:{root}/{name}_def',
                                                '--result-json', str(result)], capture_output=True, text=True, timeout=60)
     assert result.is_file(), (name, completed.returncode, completed.stdout, completed.stderr)
@@ -102,12 +102,12 @@ if part(0):
     # first and kept it in the second. `flops` counts what is in the placed netlist.
     assert info['flops'] == domain['flops'] >= 2 and info['max_depth'] == 1, info
     assert stage_flops('default') == info['flops'], (stage_flops('default'), info)
-    assert widest_driver('default') <= 16, widest_driver('default')  # synth.max_fanout
+    assert widest_driver('default') <= 16, widest_driver('default')  # synth.fanout.max
     # The reset is data now: only the clock net stays out of wirelength and timing.
     assert place['prects_controls']['ignored_nets'] <= 2, place['prects_controls']
 
     # A smaller cap needs more leaf flops; the depth stays at one level for every sink.
-    narrow = run('narrow', ['--set', 'synth.max_fanout=8'])['qor']['place']['pcrs']
+    narrow = run('narrow', ['--set', 'synth.fanout.max=8'])['qor']['place']['pcrs']
     assert narrow['flops'] > info['flops'] and narrow['max_depth'] == 1 and narrow['fanout'] == 8, narrow
     assert widest_driver('narrow') <= 8, widest_driver('narrow')
 
@@ -152,7 +152,7 @@ if part(0):
         subprocess.run(['lhd/lhd', 'synth', str(mapped), '--top', 'top', '--workdir', str(work),
                         '--set', f'synth.liberty={root}/gates.lib', '--set', 'compile.slang.liberty_cells=true',
                         '--set', 'synth.input_mapped=true', '--set', 'synth.timing=false', '--set', 'compile.formal.mode=none',
-                        '--set', 'synth.pcrs.clock_report=true', '--emit-dir', f'report:{exported}', '-q'],
+                        '--set', 'synth.clock.report=true', '--emit-dir', f'report:{exported}', '-q'],
                        check=True, capture_output=True, timeout=30)
         report_file = 'pcrs_clock_structure.json'
         assert (work / 'synth' / report_file).read_bytes() == (exported / report_file).read_bytes()
@@ -166,7 +166,7 @@ if part(0):
 if shards == 1 or shard != 0:
     with sdc.open('a') as constraints:
         constraints.write('set_input_transition 0.025 [get_ports clk]\n')
-    clock_opts = ['--set', 'synth.pcrs.clock_report=true', '--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.skew_rounds=1']
+    clock_opts = ['--set', 'synth.clock.report=true', '--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.skew_rounds=1']
     clock = run('clock', clock_opts)
     # What parts 1-3 read from the 'clock' run.
     structure = json.loads((root / 'clock/synth/pcrs_clock_structure.json').read_text())
@@ -183,17 +183,17 @@ if shards == 1 or shard != 0:
 if part(1):
     run('clock_repeat', clock_opts)
     # The balanced tree is the default of the product: it must build, and say how it was decided.
-    run('clock_balanced', ['--set', 'synth.place.pcrs.clock=true'], default_balance=True)
+    run('clock_balanced', ['--set', 'synth.clock.tree=true'], default_balance=True)
     decision = json.loads((root / 'clock_balanced/synth/place/pcrs_clock.json').read_text())['useful_skew']['balance_decision']
     assert network['pad_limit_ps'] is None  # default off
     assert decision in ('accepted', 'accepted_unverified', 'clock_offset', 'timing_regression', 'lower_ranked', 'no_timing_gain'), decision
     assert (root / 'clock/synth/place/pcrs_clock.json').read_bytes() == (root / 'clock_repeat/synth/place/pcrs_clock.json').read_bytes()
     # No first tree by default: the steps before the final rebuild time an ideal clock, and the one tree built from the
-    # optimized positions is there and exported. synth.place.pcrs.initial=true builds the first tree as well.
+    # optimized positions is there and exported. synth.clock.tree.initial=true builds the first tree as well.
     assert not (root / 'clock/synth/place/clock_initial').exists()
     assert (root / 'clock/synth/place/pcrs_clock.sdc').is_file()
-    run('clock_early', clock_opts + ['--set', 'synth.place.pcrs.initial=true', '--set', 'synth.place.pcrs.pad_limit_ps=auto',
-                                     '--set', 'synth.place.pcrs.skew_period_fraction=0.01', '--set', 'synth.place.pcrs.skew_hold_margin_ps=0'])
+    run('clock_early', clock_opts + ['--set', 'synth.clock.tree.initial=true', '--set', 'synth.clock.tree.pad_limit_ps=auto',
+                                     '--set', 'synth.clock.tree.skew_period_fraction=0.01', '--set', 'synth.clock.tree.skew_hold_margin_ps=0'])
     assert (root / 'clock_early/synth/place/clock_initial').is_dir()
     early = json.loads((root / 'clock_early/synth/place/pcrs_clock.json').read_text())
     assert early['useful_skew']['hold_margin_ps'] == 0
@@ -273,14 +273,14 @@ if part(1):
     scheduled_pin, fixed_pin = sorted(clock_pins)[:2]
     schedule_file = root / 'leaf-schedule.json'
     schedule_file.write_text(json.dumps({scheduled_pin: {'delay_ps': 40}, fixed_pin: 0}))
-    run('clock_manual', ['--set', 'synth.place.pcrs.clock=true', '--set', f'synth.place.pcrs.leaf_schedule={schedule_file}'])
+    run('clock_manual', ['--set', 'synth.clock.tree=true', '--set', f'synth.clock.tree.leaf_schedule={schedule_file}'])
     manual = json.loads((root / 'clock_manual/synth/place/pcrs_clock.json').read_text())
     assert manual['leaf_scheduled_delay_ps'] == {scheduled_pin: 40}
     assert manual['separate_leaf_pins'] == [scheduled_pin]
     assert any(b['children'] == [scheduled_pin] for n in manual['networks'] for b in n['branches'] if b['leaf'])
 
     # Replay the same search with full graph binding and compare timing and physical decisions.
-    run('clock_full', clock_opts + ['--set', 'synth.place.pcrs.incremental_trials=false'])
+    run('clock_full', clock_opts + ['--set', 'synth.clock.tree.incremental_trials=false'])
     full = json.loads((root / 'clock_full/synth/place/pcrs_clock.json').read_text())
     assert full['useful_skew']['journal_trials'] == 0
     for field in ('baseline', 'selected', 'trials'):
@@ -290,7 +290,7 @@ if part(1):
 
 if part(2):
     # With the first tree, timing placement sees the realized tree and its clock RC before the final rebuild.
-    run('round_clock', ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.initial=true'], timing_driven=True)
+    run('round_clock', ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.initial=true'], timing_driven=True)
     round_dir = root / 'round_clock/synth/place'
     assert (round_dir / 'clock_initial/final/input.def').is_file()
     round_tree = json.loads((round_dir / 'pcrs_clock.json').read_text())
@@ -300,7 +300,7 @@ if part(2):
     # The tight clock forces a GP timing round and may repartition the reset loads.
     tight_sdc = root / 'tight.sdc'
     tight_sdc.write_text(sdc.read_text().replace('-period 10 ', '-period 0.05 '))
-    run('round_anchors', ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.leaf_pull=0.25'],
+    run('round_anchors', ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.leaf_pull=0.25'],
         timing_driven=True, constraints=tight_sdc)
     anchored_dir = root / 'round_anchors/synth/place'
     round_anchors = [json.loads(line) for path in (anchored_dir / 'timing_place').glob('round_*/pcrs_clock_clusters.jsonl')
@@ -319,7 +319,7 @@ if part(2):
     assert len(anchored_pins) == len(expected) and set(anchored_pins) == expected
 
     # Changing provisional GP groups must preserve the clock obligations, including reset stages.
-    clustered = run('clustered', ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.leaf_pull=0.25'])
+    clustered = run('clustered', ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.leaf_pull=0.25'])
     samples = [json.loads(line) for path in (root / 'clustered/synth/place').rglob('pcrs_clock_clusters.jsonl')
                for line in path.read_text().splitlines()]
     assert any(s['groups'] >= 2 and s['cohesion_groups'] > 0 and s['star_um'] > 0 and s['infeasible_domains'] == 0 for s in samples), samples
@@ -333,9 +333,9 @@ if part(2):
     targets = {pin: dict(wanted_ps=i / 1000) for i, pin in enumerate(ordinary_pins)}
     targets[ordinary_pins[0]]["insertion_ps"] = 0
     arrival_targets.write_text(json.dumps(targets))
-    run('nearby_targets', ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.balance=true',
-                           '--set', 'synth.place.pcrs.leaf_pull=0.25', '--set',
-                           f'synth.place.pcrs.arrival_targets={arrival_targets}'])
+    run('nearby_targets', ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.balance=true',
+                           '--set', 'synth.clock.tree.leaf_pull=0.25', '--set',
+                           f'synth.clock.tree.arrival_targets={arrival_targets}'])
     samples = [json.loads(line) for line in
                (root / 'nearby_targets/synth/place/pcrs_clock_clusters.jsonl').read_text().splitlines()]
     assert any(not record.get('installed_leaves', False) and record['members'] >= len(ordinary_pins)
@@ -353,15 +353,15 @@ if part(2):
                                                'strength': 0, 'clock': {'arrival_ps': 400}}]}]}]))
     # Use the library slew limit for this topology comparison. The 400 ps limit fixes the same
     # branch partition for both arrival targets on this fixture.
-    schedule_opts = ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.balance=true',
-                  '--set', 'synth.place.pcrs.max_slew_ps=0']
+    schedule_opts = ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.balance=true',
+                  '--set', 'synth.clock.tree.max_slew_ps=0']
     # Give the scheduled comparison I/O hold constraints that permit a delayed leaf.
     # The general clock checks above still exercise the baseline hold acceptance guard.
     schedule_sdc = root / 'schedule.sdc'
     schedule_sdc.write_text(sdc.read_text() +
                             'set_input_delay -clock clk -min 2 [all_inputs]\n'
                             'set_output_delay -clock clk -min -2 [all_outputs]\n')
-    run('schedule_file', schedule_opts + ['--set', f'synth.place.pcrs.arrival_targets={scheduled_targets}'],
+    run('schedule_file', schedule_opts + ['--set', f'synth.clock.tree.arrival_targets={scheduled_targets}'],
         constraints=schedule_sdc)
     run('schedule_centroid', schedule_opts + [str(centroid_hints)], constraints=schedule_sdc)
 
@@ -380,8 +380,8 @@ if part(3):
     # Each requested pin delay owns its leaf even before the clock tree is installed.
     isolated_schedule = root / 'isolated-clock-pins.json'
     isolated_schedule.write_text(json.dumps({p: {'steps': 0, 'delay_ps': 0.001} for p in ordinary_pins}))
-    run('isolated_anchors', ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.leaf_pull=0.25',
-                             '--set', f'synth.place.pcrs.leaf_schedule={isolated_schedule}'])
+    run('isolated_anchors', ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.leaf_pull=0.25',
+                             '--set', f'synth.clock.tree.leaf_schedule={isolated_schedule}'])
     records = [json.loads(line) for line in
                (root / 'isolated_anchors/synth/place/pcrs_clock_clusters.jsonl').read_text().splitlines()]
     provisional = [row for row in records if not row.get('installed_leaves', False)]
@@ -392,8 +392,8 @@ if part(3):
     # This one-buffer technology can realize the split but has no second drive step.
     mixed_schedule = root / 'mixed-drives.json'
     mixed_schedule.write_text(json.dumps({p: i % 2 for i, p in enumerate(ordinary_pins)}))
-    mixed = run('mixed_drives', ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.balance=true',
-                                 '--set', f'synth.place.pcrs.leaf_schedule={mixed_schedule}'], success=False)
+    mixed = run('mixed_drives', ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.balance=true',
+                                 '--set', f'synth.clock.tree.leaf_schedule={mixed_schedule}'], success=False)
     assert 'unavailable clock leaf drive step' in mixed['error']['message'], mixed['error']
 
     # The movable NAND is a clock gate because its enable was sampled on the
@@ -409,7 +409,7 @@ if part(3):
         *(f'sky130_fd_sc_hd__dfxtp_1 member{i}(.CLK(gated),.D(d[{i}]),.Q(q[{i}]));' for i in range(8)),
         'endmodule', '']))
     run('discrete_anchors', ['--set', 'compile.slang.liberty_cells=true', '--set', 'synth.input_mapped=true',
-                             '--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.leaf_pull=0.25'],
+                             '--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.leaf_pull=0.25'],
         design=gated_source)
     samples = [json.loads(line) for path in (root / 'discrete_anchors/synth/place').rglob('pcrs_clock_clusters.jsonl')
                for line in path.read_text().splitlines()]
@@ -420,8 +420,8 @@ if part(3):
 
     # The unrebuilt asynchronous reset is cut during pre-CTS optimization. Once the
     # native clock exists, every DFF's recovery/removal checks must reach the handoff.
-    run('clock_async', ['--set', 'synth.place.pcrs=false', '--set', 'synth.place.pcrs.clock=true',
-                        '--set', 'synth.place.pcrs.skew_rounds=1', '--set', 'synth.place.pcrs.hold_area_um2=0.01'])
+    run('clock_async', ['--set', 'synth.place.pcrs=false', '--set', 'synth.clock.tree=true',
+                        '--set', 'synth.clock.tree.skew_rounds=1', '--set', 'synth.clock.tree.hold_area_um2=0.01'])
     async_tree = json.loads((root / 'clock_async/synth/place/pcrs_clock.json').read_text())
     repair = async_tree['useful_skew']['hold_repair']
     assert repair['budget_um2'] == 0.01 and not repair['buffers'] and repair['added_area_um2'] == 0, repair
@@ -431,7 +431,7 @@ if part(3):
                                            isinstance(p.get('hold'), (float, int)) for p in reset_checks), reset_checks
 
     # A positive budget can repair multiple disjoint short paths on one propagated timing evaluation.
-    hold_opts = ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.hold_area_um2=80']
+    hold_opts = ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.hold_area_um2=80']
     run('hold', hold_opts)
     hold_search = json.loads((root / 'hold/synth/place/pcrs_clock.json').read_text())['useful_skew']
     hold = hold_search['hold_repair']

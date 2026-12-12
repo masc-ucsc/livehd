@@ -1454,7 +1454,7 @@ uint64_t memory_max_bits(const Options& opts) {
 
 bool usyn_keeps_gated_clocks_whole(const Options& opts) {
   return str_tools::parse_bool(synth_set(opts, "place.virtual_buffers.after_gr", "auto")).value_or(false)
-         || str_tools::parse_bool(synth_set(opts, "place.pcrs.after_gr", "false")).value_or(false);
+         || str_tools::parse_bool(synth_set(opts, "clock.tree.after_gr", "false")).value_or(false);
 }
 
 void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::Eprp_dict& labels) {
@@ -1496,22 +1496,22 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
       labels["memory"] = "auto";
     }
   }
-  // A placed netlist goes on to clock-tree synthesis (OpenROAD CTS after the DEF handoff), which owns every clock
-  // net. The mapper's clock fanout tree (pass.abc.icg_fanout, past icg_input_min register bits even on the primary
-  // clock) splits one clock into hundreds of pre-buffered 16-sink nets that CTS can only balance net by net: on
-  // NVDLA partition_p it left 1 ns of skew and hold repair ran out of buffers (RSZ-0060). The native placement
-  // timer treats clock networks as ideal, so the tree buys placement nothing. An explicit pass.abc.icg_fanout,
-  // merged below, still wins.
-  if (method == "pass.abc") {
-    const auto place = synth_set(opts, "place", "false");
-    if (!place.empty() && place != "false" && place != "0" && place != "off") {
+  // synth.clock.icg_fanout=auto. A placed netlist goes on to clock-tree synthesis (OpenROAD CTS after the DEF
+  // handoff), which owns every clock net. ABC's clock fanout tree (past synth.clock.icg_input_min register bits even
+  // on the primary clock) splits one clock into hundreds of pre-buffered 16-sink nets that CTS can only balance net
+  // by net: on NVDLA partition_p it left 1 ns of skew and hold repair ran out of buffers (RSZ-0060). The native
+  // placement timer treats clock networks as ideal, so the tree buys placement nothing. With usyn, PCRS groups the
+  // gated-clock sinks by placement in both the mixed and late-clock flows. An explicit cap wins.
+  if (synth_set(opts, "clock.icg_fanout", "auto") == "auto") {
+    if (method == "pass.abc") {
+      const auto place = synth_set(opts, "place", "false");
+      if (!place.empty() && place != "false" && place != "0" && place != "off") {
+        labels["icg_fanout"] = "0";
+      }
+    }
+    if (method == "pass.usyn" && usyn_keeps_gated_clocks_whole(opts)) {
       labels["icg_fanout"] = "0";
     }
-  }
-  // PCRS groups gated-clock sinks by placement in both the mixed and late-clock flows.
-  // The explicit pass namespace is merged last and can still request a mapper-built tree.
-  if (method == "pass.usyn" && usyn_keeps_gated_clocks_whole(opts)) {
-    labels["icg_fanout"] = "0";
   }
   // The shared clock fraction applies when an SDC actually defines a clock.
   // Explicit mapper budgets win; an explicit fraction without a clock is an
@@ -1551,18 +1551,23 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
   }
   // The shared synth.<key> spellings (kSynthMapperLabels). A label the caller already resolved (`lhd synth`
   // reads synth_set with its own defaults, and gates clock_gate on the Liberty's ICG cell) stays.
-  for (const auto key : kSynthMapperLabels) {
-    const auto full = std::string("synth.") + std::string(key);
-    if (labels.contains(std::string(key))) {
+  for (const auto& m : kSynthMapperLabels) {
+    const auto full  = std::string("synth.") + std::string(m.synth_key);
+    const auto label = std::string(m.label);
+    if (labels.contains(label)) {
       continue;
     }
     for (const auto& [k, v] : opts.sets) {
       if (k == full) {
-        labels[std::string(key)] = v;
+        labels[label] = v;
       }
     }
   }
-  // synth.fanout_trees=auto: the mapper builds no fanout trees. Synthesis deals every wide net out through the balanced
+  // synth.clock.icg_fanout=auto was resolved above: the mapper keeps its own default.
+  if (const auto it = labels.find("icg_fanout"); it != labels.end() && it->second == "auto") {
+    labels.erase(it);
+  }
+  // synth.fanout.trees=auto: the mapper builds no fanout trees. Synthesis deals every wide net out through the balanced
   // tree a virtual buffer node stands for. A synthesis-only run keeps that tree in its netlist; a placed run
   // (synth.place) has buffer cleanup bypass it into the virtual node, which placement carries and realizes late from
   // positions. `mapper` (ABC's `buffer -N`) is an explicit choice only.
@@ -1584,14 +1589,14 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
     labels["io_load"] = resolve_io_load(opts, configured_setup_liberty(opts));
   }
   // One default for both mappers where the passes used to differ (an explicit synth.<key> was forwarded above).
-  for (const auto& [key, def] : {
-           std::pair{   "area_relax",   "100"},
-           std::pair{     "boundary", "false"},
-           std::pair{"derived_clock",  "true"},
-           std::pair{      "flatten", "false"}
+  for (const auto& [key, synth_key, def] : {
+           std::tuple{   "area_relax",    "area_relax",   "100"},
+           std::tuple{     "boundary",      "boundary", "false"},
+           std::tuple{"derived_clock", "clock.derived",  "true"},
+           std::tuple{      "flatten",       "flatten", "false"}
   }) {
     if (!labels.contains(key)) {
-      labels[key] = synth_set(opts, key, def);
+      labels[key] = synth_set(opts, synth_key, def);
     }
   }
   // A color is always one flat graph: synth.flatten=false still re-inlines a coloring that spans modules (or is one
@@ -1937,11 +1942,11 @@ void check_known_set_passes(const Options& opts) {
         }
       }
       if ((opt->kind == Synth_set_option::Kind::boolean || (opt->kind == Synth_set_option::Kind::auto_boolean && value != "auto")
-           || (flag == "place.pcrs.balance" && value != "verified"))
+           || (flag == "clock.tree.balance" && value != "verified"))
           && !str_tools::parse_bool(value).has_value()) {
         throw Lhd_error{
             "usage",
-            std::format("--set/--config synth.{} expects {}, got '{}'", flag, flag == "place.pcrs.balance" ? "true|false|verified" : opt->kind == Synth_set_option::Kind::auto_boolean ? "auto|true|false" : "true|false", value), ""};
+            std::format("--set/--config synth.{} expects {}, got '{}'", flag, flag == "clock.tree.balance" ? "true|false|verified" : opt->kind == Synth_set_option::Kind::auto_boolean ? "auto|true|false" : "true|false", value), ""};
       }
       continue;
     }

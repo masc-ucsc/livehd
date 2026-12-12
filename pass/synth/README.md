@@ -106,7 +106,7 @@ Remaining native synthesis work is tracked in [2u-usyn](../../todo/livehd/2u-usy
    twin read-data registers of NVDLA's SRAM wrappers are 528 of partition_a's flops. The
    survivor keeps its own name; the LEC proof of the merged netlist is a bounded one (the
    twin has no counterpart left to pair), see `//lhd/tests:lhd_state_sweep_test`.
-   **Clock gating** (`synth.clock_gate`, default true under `lhd synth` when the Liberty has an ICG cell, else forced off: gated flops would stay native and uncounted; `synth.clock_gate_min_bits` 16, `synth.clock_gate_depth` 1; the algorithm is `graph/clock_gate.hpp`, shared with the simulator).
+   **Clock gating** (`synth.clock.gate`, default true under `lhd synth` when the Liberty has an ICG cell, else forced off: gated flops would stay native and uncounted; `synth.clock.gate_min_bits` 16, `synth.clock.gate_depth` 1; the algorithm is `graph/clock_gate.hpp`, shared with the simulator).
    Registers on one clock whose enables share a conjunct move behind one `Clock_cell` (an ICG: the mappers spell it `clk & latch(en)`
    and map it onto the Liberty's integrated cell), keeping only the rest of their enable; a register with a synchronous reset sits behind
    `common | reset`, because the reset wins over the enable. The user's own Clock_cells in a row collapse: a gate whose enable the gates
@@ -304,7 +304,7 @@ it. Runtime divisors and non-power-of-two constants are supported.
 
 ## Fanout buffering and placement
 
-With `synth.fanout_trees=auto` (the default, `post` inside the mappers) the
+With `synth.fanout.trees=auto` (the default, `post` inside the mappers) the
 mapper builds no fanout tree: synthesis does, after each region is mapped
 (`fanout_trees.{hpp,cpp}`). A flow that stops at synthesis gets a fully mapped
 netlist, and the logical definitions, their cache keys and LEC see the trees.
@@ -312,11 +312,17 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
 - **Synthesis-only run.** The trees are built from the cell delays. Each cell
   is a line over its load (`Cell_library::characterize_trees`: unloaded delay
   and slope from the Liberty). A net is looked at when it is over
-  `synth.max_fanout`, or when its load alone costs its driver half a buffer
+  `synth.fanout.max`, or when its load alone costs its driver half a buffer
   delay. The builder compares the net as is, one level of cells, a funnel of
   two levels, a larger drive of the root and copies of a small root; the most
-  urgent loads stay next to the root. A primary input is an ideal source and
-  gets no buffer. Nets that cross regions are bounded afterwards at design
+  urgent loads stay next to the root. The fanout of a primary input is a
+  virtual buffer tree realized at the last stage the run reaches
+  (`synth.place.virtual_buffers.realize=auto`): a synthesis-only run has no
+  later stage, so synthesis builds it (the mappers' INTERNAL `input_trees`
+  label) and the netlist compares directly with another tool's. With
+  `realize=false` the netlist keeps the input's loads, and every synthesis
+  timing (design sizing, covers, timing.json `designs[0].virtual_buffers`)
+  times a net past `synth.fanout.max` as the tree its realization builds. Nets that cross regions are bounded afterwards at design
   scope (`pass/tmap/design_fanout`), and the whole design is sized on the
   native timer when there is an SDC (`synth.design_size`).
 
@@ -344,7 +350,39 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   What a net under the cap gains from a buffer depends on its wires, which
   synthesis does not have.
 
-`synth.fanout_trees=mapper` is the mapper's own buffering (ABC `buffer -N`).
+- **Nets that cross regions.** A region bounds only its own loads, so a net
+  that N regions read could leave its driver N times `synth.fanout.max`
+  loads. Every region input is treed (always: the former
+  `synth.boundary_buffer` is retired), and a net read by several regions
+  splits the cap (`fanout_budget.{hpp,cpp}`): each reading group (a color of
+  a graph, or a black-box instance) asks for its readers at word level (a
+  reader's bits over the driver's, through constant slices, sign extensions
+  and concatenations; clock pins are no load), and when the asks exceed the
+  cap every group gets the same water level -- a group under it keeps what it
+  asked for, the rest share what is left, never below one. That level caps
+  the root of the region's tree on that port (`root_caps` of
+  `realize_fanout_trees`; the levels below use the whole cap), the driving
+  region's output root too, and enters the region cache key
+  (`|fshare=`). A net that a primary input drives is not split: its fanout
+  is a virtual tree in which each region is one load. `-d fanout-share`
+  lists every region's shares. The mapper-buffered mode
+  (`synth.fanout.trees=mapper`) does not split.
+- **Register replication** (`synth.fanout.replicate=N`, default 0,
+  `register_replicate.{hpp,cpp}`). A tree adds levels to every reader of a
+  net; a register can instead be copied. A flop whose Q loads exceed
+  `synth.fanout.max` gets up to N replicas (same D, clock, enable, reset and
+  initial value, named `<reg>__rep<k>`) when Q is on the deep side: the
+  word-level logic after Q is at least two levels deeper than the logic
+  before D and at least half the deepest path of its definition (`-d
+  fanout-replicate` traces each candidate). Replicas first move into the
+  colors that read the register (a crossing 1:N net becomes N crossing 1:1
+  nets of D, which has the slack), then split the register's own readers,
+  deepest first. It runs right before the cut, after
+  `synth.merge_registers` (which would merge the copies back). `lhd lec`
+  pairs a replica with the register it copies (the implementation-side
+  twin of the reference's merged state, `pass/lec/query.cpp`).
+
+`synth.fanout.trees=mapper` is the mapper's own buffering (ABC `buffer -N`).
 
 ## Alternative covers
 

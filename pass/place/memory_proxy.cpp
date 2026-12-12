@@ -12,6 +12,7 @@
 #include "hash_util.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
+#include "pass/route/route_tech.hpp"
 #include "routing_tracks.hpp"
 
 namespace livehd::placement {
@@ -56,10 +57,11 @@ Memory_proxy_shape memory_proxy_shape(const hhds::Node_class& node, double flop_
   const double port_factor = std::pow(1.1, regular_ports) * (1.0 + 0.1 * (ports.size() - regular_ports));
   return {bits, depth, double(bits) * double(depth) * flop_area * port_factor};
 }
-std::map<uint64_t, std::string> memory_proxies(hhds::Graph& graph, physical::Technology& tech, const std::string& liberty) {
+std::map<uint64_t, std::string> memory_proxies(hhds::Graph& graph, physical::Technology& tech, const std::string& liberty, std::string_view route_layers) {
   namespace gu = graph_util;
   std::map<uint64_t, std::string> result;
   double flop_area = std::numeric_limits<double>::infinity();
+  std::vector<std::string> signal_layers;  // the metals the router reaches the proxy pins on, filled at the first proxy
   for (auto node : graph.body().nodes()) {
     const auto op = gu::type_op_of(node);
     const bool memory = op == Ntype_op::Memory;
@@ -79,6 +81,12 @@ std::map<uint64_t, std::string> memory_proxies(hhds::Graph& graph, physical::Tec
       flop_area = liberty::smallest_flop_area(liberty).value_or(std::numeric_limits<double>::infinity());
       if (!std::isfinite(flop_area)) {
         throw std::runtime_error("state proxy needs a positive-area flop in synth.liberty");
+      }
+      // Pins go on signal routing metals only (route.layers, else the technology profile's): a LEF can list metals
+      // signals never use first (GT2N's backside stack), and a pin there is out of the router's reach.
+      signal_layers = routing::signal_routing_layers(tech, route_layers);
+      if (signal_layers.empty()) {
+        throw std::runtime_error("memory proxy needs a routing layer");
       }
     }
     const auto flop_bits = memory ? 0 : static_cast<uint64_t>(std::max(1, gu::bits_of(node.create_driver_pin(0))));
@@ -108,21 +116,18 @@ std::map<uint64_t, std::string> memory_proxies(hhds::Graph& graph, physical::Tec
         data.push_back(std::move(name));
       }
     }
-    if (tech.routing_layers.empty()) {
-      throw std::runtime_error("memory proxy needs a routing layer");
-    }
     const auto layers = [&](bool vertical_edge) {
       // Route away from the edge on the layer's preferred direction. Putting
       // every edge on the first layer can leave only off-grid planar access.
       const auto preferred = vertical_edge ? "VERTICAL" : "HORIZONTAL";
       std::vector<std::string> stack;
-      for (const auto& layer_name : tech.routing_layers) {
+      for (const auto& layer_name : signal_layers) {
         if (tech.layers.at(layer_name).direction == preferred) {
           stack.push_back(layer_name);
         }
       }
       if (stack.empty()) {
-        stack.push_back(tech.routing_layers.front());
+        stack.push_back(signal_layers.front());
       }
       return stack;
     };

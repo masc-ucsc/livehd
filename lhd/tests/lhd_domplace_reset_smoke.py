@@ -99,11 +99,11 @@ lec = json.loads(lec_json.read_text())['lec']
 assert lec['verdict'] == 'proven-full' and not lec['bounded'], lec
 
 # The reset net stays CMOS and gets the reset tree of every mapper
-# (capped by synth.max_fanout, U23): two loads per buffer turns rst's three RST
+# (capped by synth.fanout.max, U23): two loads per buffer turns rst's three RST
 # pins into a tree, and the netlist still proves.
 tree_argv = [a.replace(str(work), str(root / 'T')).replace(str(result), str(root / 't.json')) for a in argv]
 tree_argv[tree_argv.index(f'verilog:{root}/out')] = f'verilog:{root}/tout'
-tree_argv += ['--set', 'synth.max_fanout=2']
+tree_argv += ['--set', 'synth.fanout.max=2']
 completed = subprocess.run(tree_argv, capture_output=True, text=True, timeout=25)
 tree = json.loads((root / 't.json').read_text())
 assert completed.returncode == 0, tree.get('error')

@@ -24,18 +24,20 @@ struct Tmap_options {
   // environment; none restructures the Boolean network the caller hands over.
   uint32_t max_fanout = 16;     // `buffer -N` cap; 0 disables buffering
   bool post_cap_only = false;   // with post_trees: a placement realizes the trees, synthesis only bounds the nets past the cap
-  bool post_trees = false;      // synth.fanout_trees=post: synthesis builds the fanout trees after mapping, the mapper only sizes
+  bool post_trees = false;      // synth.fanout.trees=post: synthesis builds the fanout trees after mapping, the mapper only sizes
+  bool input_trees = false;     // with post_trees: also tree the primary inputs' loads (Driver_options::primary_input_trees)
   bool boundary = true;         // static + exact boundary re-size
-  bool boundary_buffer = true;  // tree region inputs past max_fanout
   // A derived clock net (a clock gate's output, a region input another region gates) past this many register clock pins
   // is dealt out through minimum buffers, in netlist order; 0 leaves the net whole for a clock tree built from positions.
   uint32_t icg_fanout = 16;
+  // Register bits in the design past which the primary clock net gets the icg_fanout tree too (synth.clock.icg_input_min).
+  uint32_t input_clock_min = 8192;
   bool port_bypass = false;     // a region output reads the root of its buffer chain
   // A resetless register with a power-on `initial` value maps to a plain DFF cell and drops the value
   // (synth.drop_init); otherwise it stays a native flop, which physical synthesis cannot place.
   bool drop_init = false;
   // A register clocked by logic that is not a recognized clock gate maps to a plain DFF cell whose clock pin
-  // the mapped logic drives (synth.derived_clock); otherwise it stays a native flop.
+  // the mapped logic drives (synth.clock.derived); otherwise it stays a native flop.
   bool derived_clock = false;
   // How a native Memory is realized by the mapping step: `false` keeps it a native block (the default),
   // `true` lowers it to registers and decode and maps those, `auto` lowers what no macro could be

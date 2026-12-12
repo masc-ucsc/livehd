@@ -7735,6 +7735,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   absl::flat_hash_map<std::string, std::string> ind_ref_init_text;
   // Reference flops with a fully known constant `initial`: its bits, MSB first.
   absl::flat_hash_map<std::string, std::string> ind_ref_init_bits;
+  // Implementation flops' `initial` driver, spelled like ind_ref_init_text (replicated-state candidates must agree).
+  absl::flat_hash_map<std::string, std::string> ind_impl_init_text;
   // Input bundles FIRST: one flat symbol per base; the leaves are bound to its
   // extracts, so both sides range over the SAME input space (no extra freedom,
   // no lost bits). add_inputs below keeps any name already present at an
@@ -7858,6 +7860,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           init.bits.push_back(value.unknown_bit_test(bit) ? '?' : value.bit_test(bit) ? '1' : '0');
         }
         ind_power_on[ind_side_ix].try_emplace(key, std::move(init));
+      }
+      if (ind_side_ix == 1) {
+        if (auto init = graph_util::get_driver_of_sink_name(node, "initial"); !init.is_invalid()) {
+          ind_impl_init_text[key] = init.is_const() ? graph_util::const_of(init).serialize() : "?" + key;
+        }
       }
       if (ind_side_ix == 0) {
         if (auto init = graph_util::get_driver_of_sink_name(node, "initial"); !init.is_invalid()) {
@@ -9600,6 +9607,162 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
   }
 
+  // ── Replicated state: an implementation register that copies another ───
+  // The mirror of the merged state above. synth.fanout.replicate (and a
+  // placement's register replicas) add registers that are the same machine as
+  // a paired one -- same clock, enable, reset, initial value and D -- so the
+  // implementation keeps a register with no reference counterpart whose
+  // current state the outputs DO read. Left free, the induction cannot close.
+  // The same structural signal correspondence, on the implementation's
+  // next-state terms, finds the paired register each one copies; the one-sided
+  // register then shares that register's current state, and the step compares
+  // its next state with the partner's, so a wrong guess costs only the proof.
+  absl::flat_hash_map<std::string, std::string> ind_impl_merged;  // one-sided impl key -> paired impl key holding the same value
+  Io_name_map<Val> impl_fix_shared;
+  if (opts.assumptions == nullptr) {
+    const std::string nxt_pfx("\x01nxt:");
+    std::vector<std::string> lonely;
+    for (const auto& [key, w] : ind_side[1]) {
+      if (ind_side[0].contains(key) || ind_tied_state.contains("nxt:" + display_name(key)) || ie.inputs.contains(key + "\x02p0")
+          || !ie.outputs.contains(nxt_pfx + key)) {
+        continue;
+      }
+      auto sit = ind_shared[1]->find(key);
+      if (sit != ind_shared[1]->end() && !sit->second.term.isNull() && sit->second.term.getKind() == cvc5::Kind::CONSTANT) {
+        lonely.push_back(key);
+      }
+    }
+    std::sort(lonely.begin(), lonely.end());
+    if (!lonely.empty()) {
+      const auto demand = state_bit_demand(ie, lonely);
+      std::erase_if(lonely, [&](const std::string& k) {
+        auto it = demand.find(k);
+        return it == demand.end() || !it->second.any();
+      });
+    }
+    if (!lonely.empty()) {
+      auto shape = [&](const std::string& key) {
+        const auto& v = ind_shared[1]->at(key);
+        auto it = ind_impl_init_text.find(key);
+        return std::to_string(v.width) + (v.is_signed ? "s" : "u") + "/" + (it == ind_impl_init_text.end() ? std::string("-") : it->second);
+      };
+      absl::flat_hash_set<std::string> lonely_shapes;
+      for (const auto& k : lonely) {
+        lonely_shapes.insert(shape(k));
+      }
+      struct Member {
+        std::string key;
+        cvc5::Term sym, next;
+        bool paired;
+        size_t cls;
+      };
+      std::vector<Member> members;
+      absl::flat_hash_map<std::string, size_t> cls_of_shape;
+      auto add_member = [&](const std::string& key, bool paired) {
+        const auto& sv = ind_shared[1]->at(key);
+        auto cur = ie.inputs.find(key);
+        auto nxt = ie.outputs.find(nxt_pfx + key);
+        if (cur == ie.inputs.end() || nxt == ie.outputs.end() || cur->second.term != sv.term || nxt->second.width != sv.width || !cur->second.x_mask.isNull()) {
+          return;
+        }
+        const auto [it, added] = cls_of_shape.try_emplace(shape(key), cls_of_shape.size());
+        members.push_back(Member{key, sv.term, nxt->second.term, paired, it->second});
+      };
+      for (const auto& k : lonely) {
+        add_member(k, false);
+      }
+      std::vector<std::string> partners;
+      for (const auto& [key, w] : ind_side[1]) {
+        if (!ind_side[0].contains(key) || ind_tied_state.contains("nxt:" + display_name(key))) {
+          continue;
+        }
+        auto sit = ind_shared[1]->find(key);
+        if (sit == ind_shared[1]->end() || sit->second.term.isNull() || sit->second.term.getKind() != cvc5::Kind::CONSTANT
+            || !lonely_shapes.contains(shape(key))) {
+          continue;
+        }
+        partners.push_back(key);
+      }
+      std::sort(partners.begin(), partners.end());
+      for (const auto& k : partners) {
+        add_member(k, true);
+      }
+      constexpr size_t kMaxMembers = 1U << 15;
+      constexpr int kMaxRounds = 32;
+      if (members.size() > kMaxMembers) {
+        members.clear();
+      }
+      std::vector<cvc5::Term> syms;
+      syms.reserve(members.size());
+      for (const auto& m : members) {
+        syms.push_back(m.sym);
+      }
+      size_t n_cls = cls_of_shape.size();
+      for (int round = 0; round < kMaxRounds && !members.empty(); ++round) {
+        std::vector<cvc5::Term> reps(n_cls);
+        std::vector<cvc5::Term> subst;
+        subst.reserve(members.size());
+        for (const auto& m : members) {
+          if (reps[m.cls].isNull()) {
+            reps[m.cls] = tm.mkConst(m.sym.getSort(), "\x01replica_cls:" + std::to_string(round) + ":" + std::to_string(m.cls));
+          }
+          subst.push_back(reps[m.cls]);
+        }
+        std::vector<std::unordered_map<cvc5::Term, size_t>> split(n_cls);
+        size_t next_cls = 0;
+        for (auto& m : members) {
+          const auto sig = m.next.substitute(syms, subst);
+          const auto [it, inserted] = split[m.cls].try_emplace(sig, next_cls);
+          next_cls += inserted ? 1 : 0;
+          m.cls = it->second;
+        }
+        const bool stable = next_cls == n_cls;
+        n_cls = next_cls;
+        if (stable) {
+          break;
+        }
+      }
+      absl::flat_hash_map<size_t, std::string> partner_of_cls;
+      for (const auto& m : members) {
+        if (m.paired) {
+          partner_of_cls.try_emplace(m.cls, m.key);
+        }
+      }
+      for (const auto& m : members) {
+        if (auto it = partner_of_cls.find(m.cls); !m.paired && it != partner_of_cls.end()) {
+          ind_impl_merged.emplace(m.key, it->second);
+        }
+      }
+    }
+  }
+  if (!ind_impl_merged.empty()) {
+    impl_fix_shared = *ind_shared[1];
+    for (const auto& [key, partner] : ind_impl_merged) {
+      impl_fix_shared[key] = ind_shared[1]->at(partner);
+    }
+    enc.set_x_dontcare(false);
+    enc.set_box_keys(&impl_box_keys);
+    enc.set_mem_keys(&impl_mem_cut_keys);
+    enc.set_phase_plan(ind_impl_plan.needs_plan() ? &ind_impl_plan : nullptr, -1);
+    enc.set_undef_read_free(true);
+    Encoded ie2 = enc.encode(impl, &impl_fix_shared, "", &shared_mems);
+    enc.set_undef_read_free(false);
+    if (ie2.ok) {
+      ie = std::move(ie2);
+      ind_shared[1] = &impl_fix_shared;
+      std::vector<std::string> names;
+      for (const auto& [key, partner] : ind_impl_merged) {
+        names.push_back(display_name(key) + "=" + display_name(partner));
+        ind_tied_state.insert("nxt:" + display_name(key));
+      }
+      std::sort(names.begin(), names.end());
+      res.detail += "; replicated state: " + std::to_string(ind_impl_merged.size())
+                    + " one-sided implementation register(s) share a paired register's state (rechecked each step) {" + join_capped(names) + "}";
+    } else {
+      ind_impl_merged.clear();
+    }
+  }
+
   // ── Observability (bit-level cone-of-influence) of the flop cuts ─────────
   // A cut bit that reaches no compared obligation -- not a primary output, a
   // box input, a property or a memory port, directly or through other
@@ -9642,6 +9805,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // bits stay whole (freeing them would split the two readings).
     absl::flat_hash_set<std::string> merge_partners;
     for (const auto& [key, partner] : ind_merged) {
+      merge_partners.insert(partner);
+    }
+    for (const auto& [key, partner] : ind_impl_merged) {
       merge_partners.insert(partner);
     }
     std::vector<Obs_candidate> cands;
@@ -9866,6 +10032,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   }
   for (const auto& [key, value] : ind_constant) {
     ie.outputs.try_emplace(std::string("\x01nxt:") + key, value);
+  }
+  // A replicated one-sided implementation register's next state is compared with its partner's.
+  for (const auto& [key, partner] : ind_impl_merged) {
+    auto pit = ie.outputs.find(std::string("\x01nxt:") + partner);
+    if (pit != ie.outputs.end() && !re.outputs.contains(std::string("\x01nxt:") + key)) {
+      re.outputs[std::string("\x01nxt:") + key] = pit->second;
+    }
   }
   // Recheck the state relation on every retained bit. Holes use the reference
   // next-state bit on both sides of this obligation, imposing no equality on

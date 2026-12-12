@@ -299,8 +299,12 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
   // U21: the folded registers of the flat design top, by flat source node.
   absl::flat_hash_map<hhds::Node_class, synth::Gated_fold_hint> fold_hints;
   std::function<void(hhds::Graph*)> prepare_src;
-  if (options.gated_fold || options.boundary_bits) {
+  synth::Register_replicate_stats replicated;
+  if (options.gated_fold || options.boundary_bits || options.fanout_replicate > 0) {
     prepare_src = [&](hhds::Graph* source) {
+      if (options.fanout_replicate > 0) {
+        replicated.add(synth::replicate_registers(source, {options.fanout_replicate, options.max_fanout}));
+      }
       if (options.boundary_bits) {
         (void)synth::trim_color_boundaries(source);
       }
@@ -809,6 +813,14 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
   const bool partitioned = Pass_partition::build_decomposition(prepared->resolve_graphs, &output->library, top->get_name(), false, build, options.flatten,
                                                                options.tune_profile == "on" && options.tune_validate == "region", {}, 1,
                                                                prepared->loops.preserved_defs, prepare_src, partition_admission);
+  if (options.fanout_replicate > 0) {
+    diag::stat("pass.usyn", "fanout-replicate", "progress")
+        .msg(
+            "pass.usyn: register replication: {} candidate(s) past max_fanout {}, {} not Q-critical, {} replicated with {} cop(ies) "
+            "({} bit(s), {} moved into a reading color)",
+            replicated.candidates, options.max_fanout, replicated.not_critical, replicated.registers, replicated.copies, replicated.bits, replicated.crossing)
+        .emit();
+  }
   if (failed) {
     return result;
   }

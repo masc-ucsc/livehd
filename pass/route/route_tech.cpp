@@ -200,30 +200,7 @@ void set_cut_spacing(Tech_cut& cut, const ph::Technology& tech, int64_t dbu, Up 
 }
 
 // Pin shapes on routed metals above this base can also be accessed directly.
-std::string pin_access_layer(const ph::Technology& tech) {
-  std::set<std::string> pin_metals;
-  for (const auto& [name, macro] : tech.macros) {
-    if (!macro.klass.starts_with("CORE") || macro.virtual_proxy) {
-      continue;
-    }
-    for (const auto& [pin_name, pin] : macro.pins) {
-      if (pin.use == "POWER" || pin.use == "GROUND") {
-        continue;
-      }
-      for (const auto& shape : pin.shapes) {
-        if (!shape.rect.empty()) {
-          pin_metals.insert(shape.layer);
-        }
-      }
-    }
-  }
-  const auto pin = std::ranges::find_if(tech.routing_layers, [&](const auto& layer) { return pin_metals.contains(layer); });
-  // The track router needs two crossing metals above its base. When every cell exposes only upper pins,
-  // the crossing pair can include the pin metal itself and a track below it.
-  const auto& layers = tech.routing_layers;
-  const size_t lowest = pin == layers.end() ? 0 : size_t(pin - layers.begin());
-  return layers[std::min(lowest, layers.size() > 2 ? layers.size() - 3 : size_t{0})];
-}
+std::string pin_access_layer(const ph::Technology& tech) { return tech.routing_layers[ph::routing_stack_base(tech)]; }
 
 using Via_entry = decltype(ph::Technology::vias)::value_type;
 
@@ -472,26 +449,48 @@ Tech_stack connected_stack(const ph::Technology& tech, int64_t dbu, const std::f
 }
 }  // namespace
 
-Row_pin_access::Row_pin_access(const ph::Technology& t) : tech(t), rules(t, ph::Floorplan{.dbu = t.dbu}) {
+std::vector<std::string> signal_routing_layers(const ph::Technology& tech, std::string_view limits) {
+  const auto& order = tech.routing_layers;
+  if (order.empty()) {
+    return {};
+  }
+  // The same default as connected_stack: without route.layers the profile bounds the signal layers.
+  const std::string profile_limits = limits.empty() ? profile_signal_limits(tech, pin_access_layer(tech)) : std::string{};
+  if (!profile_limits.empty()) {
+    limits = profile_limits;
+  }
+  if (limits.empty()) {
+    return {order.begin() + static_cast<std::ptrdiff_t>(ph::routing_stack_base(tech)), order.end()};
+  }
+  const auto [first, last] = signal_layer_range(order, limits);
+  return {order.begin() + static_cast<std::ptrdiff_t>(first), order.begin() + static_cast<std::ptrdiff_t>(last)};
+}
+
+Row_pin_access::Row_pin_access(const ph::Technology& t, std::string_view route_layers) : tech(t), rules(t, ph::Floorplan{.dbu = t.dbu}) {
   const auto& order = tech.routing_layers;
   if (order.empty()) {
     return;
   }
+  // route.layers bounds the top only: pin access may use the metals below its LOW layer.
+  const size_t top = route_layers.empty() ? order.size() : signal_layer_range(order, route_layers).second;
   const auto has_pitch = [&](const std::string& name, bool horizontal) {
     const auto it = tech.layers.find(name);
     return it != tech.layers.end() && (horizontal ? it->second.pitch_y : it->second.pitch_x) > 0;
   };
   if (tech.vias.empty() && tech.via_rules.empty() && tech.width_via_rules.empty()) {
     // A routing-pitch-only LEF still describes direct access on its metal layers.
-    wires = order;
+    wires.assign(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(top));
     return;
   }
   Tech_stack path;
   path.pin_layer = order.size() == 2 ? order.front() : pin_access_layer(tech);
   path.pin_horiz = pin_shapes_horizontal(tech, path.pin_layer);
   const auto pin = std::ranges::find(order, path.pin_layer);
-  select_connected_cuts(path, tech, tech.dbu, has_pitch, size_t(pin - order.begin()), 0, order.size(), 0, true);
+  select_connected_cuts(path, tech, tech.dbu, has_pitch, size_t(pin - order.begin()), 0, top, 0, true);
   cuts = std::move(path.cuts);
+  // The chain climbs: drop the vias that land above the top signal metal.
+  const auto above = std::ranges::find_if(cuts, [&](const auto& cut) { return size_t(std::ranges::find(order, cut.upper) - order.begin()) >= top; });
+  cuts.erase(above, cuts.end());
   if (order.size() == 2 && !cuts.empty()) {
     wires.push_back(order.front());
   }

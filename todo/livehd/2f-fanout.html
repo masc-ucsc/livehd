@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TODO 2f-fanout — fanout nets as logic: structural cuts, polarity and criticality-skewed virtual trees</title>
+<link rel="stylesheet" href="../todo.css">
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
+<main>
+<h1><strong class="item-id">2f-fanout</strong> Fanout nets as logic: structural cuts, polarity and criticality-skewed virtual trees</h1>
+<p><span class="status">Plan of 2026-12-11, written after a review of the papers in <code>tmp/tmap/</code> and
+<code>tmp/tmap2/</code> against <code>pass/tmap</code>, <code>pass/synth/fanout_trees.cpp</code>, the placement
+realizers and <a href="2r-realization.html">2r-realization</a>; revised the same day after a second code and literature
+review. <code>F1</code>&ndash;<code>F10</code> are owner rulings (<code>F7</code>&ndash;<code>F10</code> resolve the
+review questions, including the former <code>Q1</code>). On 2026-12-11 the overlapping parts of other tasks moved here:
+<code>T25</code> and the fanout parts of steps 1 and 6 from <a href="2t-tmap.html">2t-tmap</a>, and <code>R6</code>,
+<code>R13</code>, the virtual-net model of subtask B, proposals P3 and P4 (now <code>P9</code>, <code>P10</code>) and
+the 2026-12-10 slack-driven tree trial from <a href="2r-realization.html">2r-realization</a>; those rows keep their
+owner status and date. <code>P1</code>&ndash;<code>P10</code> are proposals, not ruled. Nothing is implemented; step 0
+is a measurement that decides whether and where the rest goes ahead.</span></p>
+
+<p>A net with many readers is planned today as buffers alone. The mapper produces a cover, synthesis or placement
+puts a tree under every wide net, and the tree is virtual until the last stage the run reaches
+(<code>synth.place.virtual_buffers</code>). The tree never touches logic: the driver's phase, the driver's copies and
+the cells that read the net are fixed before the tree is planned, and the tree that realizes it is spatial, balanced,
+with one fanout limit for every branch. This task treats a wide net as a small piece of logic: the driver, every
+receiver, and the freedoms of both. Each stage of the flow decides what it has the information for, and one delay
+model prices the net from mapping to realization.</p>
+
+<h2>Why</h2>
+<ul>
+<li><strong>Trees are on the worst paths.</strong> On routed ASAP7 designs late-realized buffers are 10 of 43 stages
+and 23% of the worst path delay on SHA3, and 6 of 9 stages on NVDLA A (<a href="2r-realization.html">2r-realization</a>,
+2026-12-10).</li>
+<li><strong>What remains is not a tree problem.</strong> The same section: the remaining buffer delay on those paths
+is mostly two stages in a row at one place, a shield after a weak driver and then the large buffer, which no tree
+on the same route removes. The driver has to be larger or copied, or the logic around the net different.</li>
+<li><strong>A better tree alone gained nothing.</strong> A van Ginneken dynamic program over the routed gcell tree
+(<code>synth.place.virtual_buffers.timed_trees</code>) measured +0.0%, +0.3% and &minus;0.3% (NVDLA M, SHA3, NVDLA A),
+and the fanout cap at 16, 8 or 6 moved NVDLA M only inside seed noise. Maximizing the worst sink alone was wrong:
+it spent the other sinks' slack until a bound (no sink more than 5 ps later than in the counted tree) was added.</li>
+<li><strong>Trees built without positions cost wire.</strong> In the 2t-tmap step 0 measurement, rebuilding the
+buffers alone removed 48% of the wirelength on minimax (formerly a T25 finding).</li>
+<li><strong>The shape is wrong, not only stretched</strong> (the owner's symptom table in 2r-realization). Ten levels
+with 11 cells is close to a chain, and one driver carries 34 loads, while the good tree spends 27 cells to stay at 6
+levels and 7 loads per driver. Moving cells cannot repair that; the shape has to be chosen when the positions are
+final (R13).</li>
+<li><strong>The model is balanced, the realized trees are not.</strong> The fast timer times a virtual root as a
+balanced tree of <code>ceil(log_fanout N)</code> levels (<code>Wire_model::Virtual_tree</code>,
+<a href="../../pass/place/README.md">pass/place/README.md</a>). The owner's sample in 2r-realization shows a realized
+tree of 10 levels and 34 loads on one driver, which that model does not describe.</li>
+<li><strong>Criticality is used only at the source.</strong> <code>virtual_buffers.critical_sinks</code> (default
+true) keeps the critical sinks on the source when the modeled worst slack improves; <code>plan_buffer_choices</code>
+(<code>pass/place/steiner_repair.cpp</code>) builds spatial trees with one fanout limit (4, 16 or the drive's maximum)
+and uses required times only to pick among finished trees and to size them. The synthesis-only trees
+(<code>pass/synth/fanout_trees.cpp</code>) give long downstream paths the shallow branches, but every branch takes
+the same cap.</li>
+<li><strong>The mapper creates and hides fanout blindly.</strong> Liu et al. (TCAD 2025) measure that over half the
+AIG nodes with more than 4 fanouts lose fanout after mapping (readers' cuts cover through them), while a few nodes
+gain a lot: an AIG node with 2 fanouts became an OR-AND cell on 30 loads, on the critical path, because many cuts
+above stopped at it. <code>pass/tmap</code> prices neither: its cover rounds use the reference pin delay, and two
+attempts at a load term were removed (a subject-fanout load term: ibex and dino slower, 4&ndash;7% larger;
+<code>synth.tmap_fanout_cost</code>: better placed, worse routed on 8 of 8 picorv32 seeds;
+<a href="../../pass/tmap/README.md">pass/tmap/README.md</a>).</li>
+</ul>
+
+<h2 id="decisions">Decisions (owner, 2026-12-11)</h2>
+<table>
+<tr><th>#</th><th>Topic</th><th>Decision</th></tr>
+<tr><td>T25</td><td>High-fanout nets before vs. without placement (2t-tmap, accepted 2026-12-04)</td><td>When
+placement runs (<code>synth.place=true</code>), <code>pass/tmap</code> emits no structural fanout buffer tree: nets over
+<code>max_fanout</code> are registered directly in <code>Options::virtual_buffer_trees</code> (for GP's
+<code>Virtual_tree</code> timer model, <code>expand_virtual_buffers</code> and <code>wl_resynth</code>), and the
+pre-placement NLDM sizing caps their load as virtual trees. When <code>synth.place=false</code> (<code>lhd pass
+usyn</code> or a synthesis-only <code>lhd synth</code>), the mapped netlist is electrically legal on its own. The
+spellings are superseded by F1: the trees are virtual buffers realized at the last stage the run reaches
+(<code>synth.place.virtual_buffers.realize=auto</code>).</td></tr>
+<tr><td>R6</td><td>Virtual buffer before GR (2r-realization, 2026-12-07)</td><td>&ldquo;A virtual buffer is just a
+virtual cell with a timing model depending on load/distance/steiner shape.&rdquo;</td></tr>
+<tr><td>R13</td><td>Tree shape is decided late (2r-realization, 2026-12-07)</td><td>&ldquo;Once we are closer to the
+end, we can have a better buffer (tree fanout).&rdquo; The fanout and depth of a tree are chosen at
+realization.</td></tr>
+<tr><td>F1</td><td>Options</td><td><code>synth.fanout.trees</code> goes. <code>synth.boundary_buffer</code> is gone (it
+behaved as always true). Buffers are handled by the <code>synth.place.virtual_buffers</code> logic only; there is no
+option to handle fanout trees independently of it. Both removals are patches being finished in the repository at the
+time of this plan.</td></tr>
+<tr><td>F2</td><td>Target</td><td>Buffer topologies are thrown away (virtual) and realized late. The gain sought is
+slightly different logic that reduces the intermediate buffers. Delay should decide which logic is better, which
+needs a reasonable wire-delay estimate, and that estimate varies widely with the final placement and
+routing.</td></tr>
+<tr><td>F3</td><td>Cap</td><td><code>synth.fanout.max</code> binds and limits the fanout; for long wires it makes sense
+to bind it even more.</td></tr>
+<tr><td>F4</td><td>Driver duplication</td><td>Duplicating the sender to reduce fanout is handled by the structural cuts
+(mapping on the XAG), not by the tree.</td></tr>
+<tr><td>F5</td><td>Virtual fanout net</td><td>The virtual buffer considers only fanout and inverters, not logic. The
+option: consider the driving cell and all receiving cells, and allow changing or inserting cells so that the result is
+a tree; instead of plain buffers, simpler NOTs and a change of the receiving cell gate can help.</td></tr>
+<tr><td>F6</td><td>Unbalanced realization</td><td>At realization, where the time of each receiving node is known, the
+tree is unbalanced on purpose: shorter branches to the more critical receivers, and likely less fanout on those
+branches. This is part of the plan, not a balanced tree.</td></tr>
+<tr><td>F7</td><td>Gate swaps at realization (was Q1)</td><td>Synthesis records polarity freedom on the canonical
+netlist. Realization (synthesis-only, post-GP or post-GR) may replace a combinational root or swap a receiving cell to
+its input-complemented master in place only when the cell fits the gcell's remaining site and pin capacities and does
+not hurt slack on the cell's other inputs (the local guard of post-GR gate sizing); otherwise it inserts an inverter
+stage.</td></tr>
+<tr><td>F8</td><td>Register fanout stays separate</td><td><code>synth.fanout.replicate</code> (default <code>0</code>)
+is the separate flag that replicates flop <code>Q</code> outputs; this task does not couple or auto-trigger register
+replication. At runtime every wide net (combinational cell, register <code>Q</code>, macro pin, primary input or
+ABC-mapped cell) is still modeled and realized as a virtual fanout net with receiver polarity freedom on its
+combinational readers, while XAG driver complement, driver duplication (F4) and <code>(digest, literal)</code> feedback
+(P6) apply to combinational XAG roots.</td></tr>
+<tr><td>F9</td><td>Post-GR target and best current estimate</td><td>The target is post-placement / post-global-routing
+QoR, where wire-delay estimates are accurate; that is why late realization is the default. When a stage runs before
+placement or a flow stops early for benchmarking (<code>synth.place=false</code>, or early realization before GR), it
+uses the best physical estimate available at that moment: nothing for wire on a cold first run before placement (no
+invented cold fanout-wire penalty), the workdir's recorded physical spans and slacks from the last placement run when
+warm, GP's Steiner RC after GP, and GR's routed gcell tree at GR.</td></tr>
+<tr><td>F10</td><td>Placement resynthesis</td><td>Placement resynthesis (<code>pass.place.resynth.final</code>,
+<code>io_resynth</code>) may be changed as needed so fanout restructuring gets good post-GR results (in particular,
+letting cone resynthesis cross a critical high-fanout combinational driver instead of stopping at <code>fanout &gt;
+1</code> MFFC boundaries). Longer term, placement resynthesis should become reliable enough to stay always on.</td></tr>
+</table>
+
+<h2 id="proposals">Proposals (planning session, not ruled)</h2>
+<table>
+<tr><th>#</th><th>Topic</th><th>Proposal</th></tr>
+<tr><td>P1</td><td>One object and clean region cache</td><td>Every net over the cap (and every net the timer models as
+a tree) is a <em>virtual fanout net</em>, keyed at runtime by its physical driver pin (so register, port, ABC and
+native-tmap nets share one path), with optional <code>(region, subject digest, literal)</code> provenance and
+complement-cell id on combinational XAG roots, plus per-receiver pin, required time, polarity freedom and position once
+one exists, and the net's span. It extends <code>Options::virtual_buffer_trees</code>; the tree topology is never part
+of it. Mapped region bodies never emit throwaway <code>cap_only</code> buffer trees into <code>usyn_cache</code>: one
+cached region body serves both synthesis-only and placed runs, pre-placement <code>pass.tmap.size</code> times both
+intra- and cross-region wide nets through the virtual-net model, synthesis-only runs realize once at design level, and
+<code>buffer_cleanup</code> only strips trees from imported gate-level netlists.</td></tr>
+<tr><td>P2</td><td>Who decides what</td><td>Mapping and post-placement cone resynthesis decide structure (cut coverage
+and driver copies, F4, F10). Synthesis after mapping records root and receiver polarity alternatives on the canonical
+netlist. Realization at the last stage the run reaches decides the topology (F6), the buffer and inverter stages, and
+in-place gcell-legal root/receiver swaps (F7).</td></tr>
+<tr><td>P3</td><td>One delay model</td><td>The virtual-tree model of the fast timer becomes skewed (levels and stage
+load per receiver from its criticality tier) with polarity groups, and warm mapping plus cone resynthesis call the same
+function. Forward-STA circularity is avoided by seeding receiver tiers from structural tail depth on a cold first pass
+and from the prior checkpoint's pin slacks on incremental passes, refreshed after the backward walk. Optimism is
+bounded: a sink past the repeater reach never sees fewer than its repeater stages, and a weak driver whose critical-tier
+load still triggers <code>Strength::isolates</code> includes its mandatory one-stage root shield or inverter.
+<code>LHD_VIRTUAL_TREE_DEBUG</code> checks modeled against realized delay per root and tracks the optimism tail.</td></tr>
+<tr><td>P4</td><td>One tree-graph constructor</td><td>One criticality-skewed bottom-up constructor serves every realizer
+over the tree graph that stage owns: a star graph (no positions) for synthesis-only realization, a Steiner tree for
+post-GP expansion, and the routed gcell tree (<code>original.edges</code> plus spine alternatives, charging
+<code>Fork_room</code> site windows, free pins and gcell edge tracks as branches merge) at late GR realization (R7).
+Operating on the routed gcell tree prevents free-plane clustering from adding unroutable parallel gcell tracks. The
+existing candidates (counted spatial trees, source-only and source-repeater forms, van Ginneken DP) stay as alternatives
+it is scored against.</td></tr>
+<tr><td>P5</td><td>Span cap (F3, F9)</td><td>The effective cap of a net is <code>min(synth.fanout.max,
+cap(span))</code> once a span exists (workdir <code>tree_um</code>, GP Steiner length or GR gcell tree length), and
+<code>synth.fanout.max</code> alone on a cold pre-placement run. No new option.</td></tr>
+<tr><td>P6</td><td>Feedback</td><td>The realized tree of a combinational root is recorded per <code>(digest,
+literal)</code> in <code>Physical_record</code>: levels, <code>tree_um</code> span, worst root-to-sink delay, root
+drive/phase and critical-copy demand. Warm mapping reads it for structure, late-entry pricing and span caps (F9), never
+as a lumped sizing load on the unsplit wire (what made <code>pass.usyn.record_wires</code> lose).</td></tr>
+<tr><td>P7</td><td>Options</td><td>No new user option. Experiments use internal labels; when a step lands it replaces
+the behaviour it supersedes (<code>critical_sinks</code>, <code>timed_trees</code> and the root copies of
+<code>fanout_trees.cpp</code> fold into the constructor and the structural cuts) under the
+<a href="#evaluation">default rule</a>.</td></tr>
+<tr><td>P8</td><td>Equivalence</td><td>Polarity changes, receiver swaps and driver copies are functional rewrites;
+<code>lhd lec</code> runs on the realized netlist, while the logical netlist before realization keeps every receiver on
+the canonical phase.</td></tr>
+<tr><td>P9</td><td>Reading of R6 (was 2r-realization P3)</td><td>The virtual net stores no decision (no &ldquo;isolate
+this sink&rdquo;, no &ldquo;split here&rdquo;), only freedoms and constraints (P1). The realizer decides count,
+grouping, buffer/inverter master, legal gate swaps (F7) and, in the late flow, the gcell fresh from the GR's tree and
+the timing at that moment. The mapper's fanout cap and root buffer master are at most upper bounds.</td></tr>
+<tr><td>P10</td><td>Model coverage (was 2r-realization P4)</td><td>Any net can be a virtual net; the model answers zero
+buffers for a small, short, electrically legal net. Today only an overloaded root that synthesis had buffered (or a net
+under the late repeater model) is modelled as a tree, while pre-placement design sizing sees unbuffered cross-region
+wide nets directly.</td></tr>
+</table>
+
+<h2>Design</h2>
+
+<h3>The virtual fanout net (P1)</h3>
+<ul>
+<li><strong>Driver.</strong> Physical driver pin (combinational cell, register <code>Q</code>, macro pin or primary
+input), plus for a combinational native-mapped cell its region, subject digest and literal (as
+<code>Physical_record</code> names a root) and its complement cell when the library has one. Switching the root to its
+complement prices the root cell's own arc-delay and input-capacitance delta (e.g., <code>AND2</code> &rarr;
+<code>NAND2</code> saves an internal inverter stage; <code>NAND2</code> &rarr; <code>AND2</code> costs one), not only
+the downstream tree stages.</li>
+<li><strong>Receiver.</strong> Cell and pin; required time (structural/SDC synthesis timing before placement, the placed
+timer after); <em>polarity freedom</em>: whether a cell of the same function with that input complemented exists
+(<code>NAND2</code> &harr; <code>NAND2B</code>, <code>AND2</code> &harr; <code>AND2B</code>, <code>AOI</code> &harr;
+<code>OAI</code>, or an inverter absorbed). <code>Match_library</code> already indexes every input negation, so this is
+a lookup storing the replacement master, LEF area/pin delta, target-pin arc delta, and side-input capacitance/delay
+deltas.</li>
+<li><strong>Span.</strong> Following F9: none on a cold pre-placement run; recorded <code>tree_um</code> when the
+workdir has a prior placement (stable across seeds: correlation 0.96&ndash;0.98 on picorv32); Steiner length after GP;
+routed gcell tree length at GR.</li>
+<li>Nets that cross regions gather their receivers at design level across the bound hierarchy (so
+<code>pass.tmap.size</code> and synthesis-only realization see the whole net, eliminating the split between intra-region
+<code>fanout_trees</code> and post-map <code>design_fanout</code>); primary inputs keep the whole cap, and
+<code>synth.fanout.replicate</code> stays the separate flop-copy mechanism (F8).</li>
+</ul>
+
+<h3 id="skewed">Criticality-skewed realization (F6, F7)</h3>
+<ul>
+<li><strong>Shape.</strong> Depth and fanout both follow criticality. The most critical receivers sit on the root (when
+the root is strong enough and within repeater reach) or behind one fast inverter/buffer next to them driving 2&ndash;4
+loads. Less critical tiers sit deeper, in branches that use the full effective cap (P5). Receivers with plenty of slack
+merge first into deep, wide branches, shedding both their pin load and their branch wire load off the critical trunk.</li>
+<li><strong>Construction over the stage's tree (P4).</strong> Bottom-up merge on the stage's tree graph (star in
+synthesis, Steiner at GP, routed gcell tree at GR), generalizing Golumbic's <i>k</i>-ary skewed merge and C-Tree/LT-tree
+clustering under reach and capacity bounds: at each vertex and on merging subtrees, group the latest-required compatible
+receivers first up to the tier's fanout and reach cap, updating the parent stage's required time to the earliest child's
+minus stage + wire Elmore delay. At GR, every candidate stage checks and reserves <code>Fork_room</code> site windows,
+free pins and gcell edge tracks so realization never manufactures track overflow.</li>
+<li><strong>Inverters, polarity groups and in-place swaps (F5, F7).</strong> Each subtree tracks both output parities
+(even and odd, as <code>fanout_trees.cpp</code> does without wires). A receiver reaches the parity it needs either by
+subtree parity or by an in-place swap to its recorded complement master when that swap fits the gcell's remaining
+sites/pins and keeps side-input slack non-worsening (F7). A critical receiver behind a weak driver can take a single
+fast inverter + complement swap (or root complement + single inverter) instead of the two-stage shield-then-buffer
+pair.</li>
+<li><strong>Guards.</strong> Score worst slack and TNS together, and keep the 2r per-sink degradation bound (no receiver
+more than 5 ps later than in the counted tree) and zero growth in electrical or gcell resource shortage. Keep the depth
+cap of <code>plan_buffer_choices</code> (3&middot;ceil(log4 N) + 2 levels plus one per repeater span): its daisy chain
+on vortex's 685-load enable was 95 buffers deep and left the far sinks about 1.5 ns late. The root's load counts both
+direct receivers and first-level subtree cells; when the critical tier alone overloads the root, that net is flagged
+for driver duplication in cone resynthesis (F10) and recorded for warm mapping (P6).</li>
+</ul>
+
+<h3>Mapping and placement-resynthesis side (F4, F9, F10)</h3>
+<ul>
+<li><strong>No blind cold wire penalty (F9).</strong> Cold bottom-up cover rounds apply no global fanout-wire delay term
+(avoiding the area/routability inflation that made <code>synth.tmap_fanout_cost</code> lose after routing on 8 of 8
+picorv32 seeds).</li>
+<li><strong>Breadth-first load consolidation and critical copies in <code>pass/tmap</code>.</strong> Reverse-topological
+covering walks breadth-first (Huang and Jiang) so a node's actual mapped readers and required times are consolidated
+before its cover emission is finalized (and predicted wide outliers from Liu et al.'s &tau;-order fanout tiers are
+tracked). Note that forcing non-critical readers to stop at a wide node would <em>increase</em> its fanout; instead,
+when consolidated mapped readers exceed the effective cap on a critical node, critical readers either cover through the
+node into a fast &le;6-input supergate or receive a <strong>dedicated critical driver copy</strong> of the node's cut
+while non-critical readers share the bulk root. Duplication is gated by the fanin-load delay/area cost on the cut's
+leaves (Marakkalage and De Micheli's over-duplication check), and copies are kept distinct (not merged back by hashing
+or peephole).</li>
+<li><strong>Warm late entry (F9, P6).</strong> When <code>Physical_record</code> supplies <code>tree_um</code> and slack
+for <code>(digest, literal)</code>, a wide cut leaf is charged its virtual-net delay (P3, with span cap P5) so
+<code>pass/tmap</code> and USYN choices push high-fanout signals to late pins where they cost no buffer.</li>
+<li><strong>Post-placement cone resynthesis across wide drivers (F10).</strong> Today
+<code>pass/place/resynthesize.cpp</code> (<code>pass.place.resynth.final</code> / <code>io_resynth</code>) stops growing
+a failing cone at any cell with <code>fanout &gt; 1</code> (strict MFFC), so it never touches or duplicates the weak
+high-fanout driver causing a shield-then-buffer bottleneck, even once real wires are known. Extend cone extraction so a
+critical cone may step across an overloaded combinational driver into its fanins (keeping the existing driver cell for
+its off-critical loads, or splitting loads spatially by slack and cone), remap via <code>tmap</code>'s
+<code>map_cone</code> with actual placed wire RC and the virtual-net model on remaining wide leaves, and commit only
+when incremental <code>pass/timing</code> <code>whatif</code> and local gcell site/pin checks improve WNS/TNS.</li>
+</ul>
+
+<h2 id="steps">Steps</h2>
+<ol start="0">
+<li><strong>Measure (gate for the rest).</strong> Routed ASAP7 SHA3 and NVDLA A (reusing and extending the 2r runs) and
+Sky130 picorv32 and ibex: (a) per worst path and top-K paths, the share of delay in tree stages and in the two-stage
+shield-then-buffer pattern; (b) driver breakdown of those critical wide nets &mdash; combinational XAG roots (and their
+pre-mapping XAG fanout vs. mapped fanout, testing Liu et al.'s outlier claim on USYN+<code>tmap</code>) vs. register
+<code>Q</code> outputs (F8) vs. ports/macros; (c) per critical tree, receiver polarity-freedom rate and criticality-tier
+spread; (d) modeled vs. realized root-to-sink delay and optimism rate from <code>LHD_VIRTUAL_TREE_DEBUG</code>. Stop if
+tree stages and wide-net driver stages are a small share of critical-path delay; shrink steps 3&ndash;5 or step 6
+according to whether tree skew/polarity or driver duplication dominates.</li>
+<li><strong>The object and tree-free cached regions (P1).</strong> Receivers, required times, polarity freedom,
+driver provenance and span in the virtual-net record, persisted with the RC as virtual roots are today. Keep cached
+mapped region bodies free of dummy <code>cap_only</code> fanout trees so synthesis-only and placed runs share one
+<code>usyn_cache</code> entry and pre-placement <code>pass.tmap.size</code> sees every wide net consistently.</li>
+<li><strong>The virtual-net model (R6, F9, P3, P10).</strong> One delay model of load, distance and Steiner shape for
+any net using the best current span estimate (F9): a skewed fanout tree when overloaded, repeaters on a long wire, zero
+buffers otherwise; split by polarity group and guarded against optimism (repeater floor + weak-source shield).
+<code>Wire_model::Virtual_tree</code> becomes it, with the mapper/cone helper beside it. Pre-placement sizing caps any
+wide net's load at the modeled first-stage load (formerly 2t-tmap step 6), and gcell preparation uses its stage-count
+estimate. Calibrate via <code>LHD_VIRTUAL_TREE_DEBUG</code> so both median error and the 40% optimistic tail improve.</li>
+<li><strong>Skewed tree-graph constructor (F6, P4).</strong> One bottom-up skewed constructor over the stage's tree
+(star for synthesis-only early realization, Steiner after GP, routed gcell tree with <code>Fork_room</code> and track
+checks after GR), scored against the existing candidates under the per-sink and capacity guards.</li>
+<li><strong>Polarity and in-place gate swaps (F5, F7).</strong> Dual-parity buffer/inverter stages in the constructor
+and candidate evaluator (lifting its noninverting-only restriction), root complementation and gcell-legal receiver swaps
+priced with driver and side-input arc deltas (F7), proven by <code>lhd lec</code> on realized netlists.</li>
+<li><strong>Span cap (F3, F9, P5).</strong> Distance-dependent effective fanout cap from current span (workdir
+<code>tree_um</code>, GP Steiner or GR gcell tree).</li>
+<li><strong>Mapping and post-placement cone duplication (F4, F9, F10).</strong> Breadth-first reverse-topological load
+consolidation and fanin-priced critical driver copies in <code>pass/tmap</code> (retiring the ad-hoc root copies of
+<code>fanout_trees.cpp</code>), plus extending post-placement cone resynthesis (<code>resynthesize.cpp</code> /
+<code>map_cone</code>) to cross and duplicate/absorb critical high-fanout combinational drivers under real placed wire
+RC and incremental timing <code>whatif</code>.</li>
+<li><strong>Workdir feedback (F9, P6).</strong> Record realized tree depth, <code>tree_um</code>, delay and
+critical-copy demand per <code>(digest, literal)</code> in <code>Physical_record</code>; warm mapping reads them for
+late-entry pricing, span caps and upfront critical copies on the next invocation.</li>
+</ol>
+
+<h2 id="evaluation">Evaluation</h2>
+<ul>
+<li>Every step is judged on routed WNS over multiple GP seeds, with TNS, standard-cell area, zero open nets / zero route
+findings and runtime beside it; HPWL is not a proxy. A step goes on by default when routed WNS is better or neutral,
+clean routing holds, and time or QoR is better, and is removed when it is consistently worse.</li>
+<li>Steps 1&ndash;5 keep mid-flow resynthesis off (<code>synth.place.io_resynth=0</code>) in fresh workdirs to isolate
+the model, tree and polarity gains. Step 6 evaluates cold covering and post-placement cone resynthesis in fresh workdirs
+(and tests enabling resynthesis without regression, F10). Step 7 evaluates warm two-pass workdirs (cold run &rarr; fresh
+placement seeded only with <code>physical_record.json</code>). Heavy runs are never concurrent (48 GB per task).</li>
+<li><code>lhd lec</code> on the realized netlist of every smoke test that swaps a receiver, complements a root, inserts
+inverter stages or duplicates a driver.</li>
+</ul>
+
+<h2>Risks</h2>
+<ul>
+<li>An optimistic model with no way back: after the stable GR placement does not resume (2r-realization R9), so a net
+whose realized tree is slower than its model cannot be fixed in that run. About 40% of today's expanded nets come out
+optimistic, and naive skewing makes critical-sink estimates smaller still; Step 2's repeater-stage floor and
+weak-driver shield guard are mandatory.</li>
+<li>The placement amplifies small netlist differences (the picorv32 record experiment: within 1% at GP iteration
+900, 1.46e9 against 2.43e9 half-perimeter at the cap). Every mapping-side or resynthesis change has to win after
+routing across seeds, not before placement.</li>
+<li>Free-plane sink clustering at GR can multiply parallel gcell tracks and cause open nets (NVDLA A seed 1003 in the
+<code>timed_trees</code> trial); binding Step 3's constructor to the routed gcell tree and <code>Fork_room</code>
+capacities avoids unroutable splits.</li>
+<li>Receivers move before GR; polarity groups and swaps stay uncommitted until realization (F7, P9).</li>
+<li>Root and receiver swaps change cell footprint, pin geometry and upstream/side-input capacitances; swaps at late
+realization must check gcell site/pin room and side-input slack (F7).</li>
+<li>Step 0 may show critical wide-net delay is dominated by the two-stage weak-driver shield (shrinking steps 3&ndash;5
+in favour of step 6) or by register <code>Q</code> drivers (pointing follow-up work at
+<code>synth.fanout.replicate</code>, F8).</li>
+</ul>
+
+<h2 id="history">History moved from other tasks</h2>
+<h3>From 2r-realization, 2026-12-08: two late-planner fixes</h3>
+<ul>
+<li><strong>The late planner ignored which sink sets the slack.</strong> It put critical sinks behind fanout stages. A tree now keeps them on the source when the modeled worst slack of the net improves (<code>virtual_buffers.critical_sinks</code>, default true).</li>
+<li><strong>The estimate before realization was pessimistic by up to 1 ns</strong> (SHA3). The virtual tree is now timed with the strength ladder and the root shield the planner will choose (<code>virtual_buffers.planned_strengths</code>, default true).</li>
+</ul>
+<h3>From 2r-realization, 2026-12-10: slack-driven buffer trees at the late planner (opt-in, no gain measured)</h3>
+<p>Asked: realize the virtual buffers with a tree chosen by delay, wire RC included, as the synthesis-only trees are. On routed ASAP7 designs the worst paths do carry late-realized buffers (SHA3: 10 of 43 stages, 23% of the path delay; NVDLA A: 6 of 9 stages), so the late planner got a second candidate per critical net: a dynamic program over the routed gcell tree (van Ginneken's, with the strength ladder and the same cell and Elmore wire models the planner prices a tree with) that places and sizes buffers for the best worst sink. It is kept only when the modeled worst slack of the net improves and no resource shortage grows (<code>synth.place.virtual_buffers.timed_trees</code>).</p>
+<ul>
+<li><strong>Maximizing the worst slack alone is wrong here.</strong> The first form spent the slack of every other sink: on routed SHA3 a sink that was not critical when the tree was planned sat behind four chained BUFx2 on the worst path. The form in the tree bounds every sink: none may arrive more than 5 ps later than in the counted tree.</li>
+<li><strong>Result (FF corner, default flow, on against off, same binary).</strong> NVDLA M +0.0% (5 seeds), SHA3 +0.3% (10 seeds), NVDLA A -0.3% (10 seeds); the runs of one variant spread over 13% on SHA3 (980 to 1115 MHz without it). 64 nets take the tree on SHA3 (modeled gain 11 ps mean), 20 on NVDLA A (1.3 ps). One of the 25 runs with it ended with 9 open nets (NVDLA A seed 1003; the same seed is clean without); the other 24 and all 25 without are clean. No gain to show, so the default is off.</li>
+<li><strong>Also measured.</strong> The tree fanout cap (<code>synth.max_fanout</code> 16, 8, 6) moves NVDLA M only within seed noise (1348 to 1386 MHz), with 2 to 5% more area at the smaller caps.</li>
+<li><strong>What this says about the remaining buffer delay.</strong> On the worst paths looked at (SHA3, NVDLA A) it is mostly two stages in a row at one place (a shield after a weak driver, then the large buffer), which a tree on the same route cannot remove: the driver would have to be larger or copied, which is the sizing step's and the resynthesis plan's job.</li>
+</ul>
+
+<h2>Literature</h2>
+<p>Read for this plan (<code>tmp/tmap/</code>, <code>tmp/tmap2/</code>). None of the twelve combines pre-mapping or
+cone-level structural driver splitting with receiver polarity swaps and gcell-bound criticality-skewed late
+realization.</p>
+<ul>
+<li>Marakkalage and De Micheli, &ldquo;Fanout-bounded logic synthesis for emerging technologies &ndash; a top-down
+approach&rdquo;, DATE 2023 (and IEEE TCAD 2024). The only one of the twelve that edits the AIG at high-fanout nodes
+before mapping: per node, in reverse topological order, gate copies against a skewed buffer forest at the levels the
+sinks require, without increasing depth; <i>k</i>-ary skewed trees after Golumbic (&ldquo;Combinatorial merging&rdquo;,
+IEEE Trans. Computers C-25(11), 1976) and over-duplication priced at the fanins. Unit delay, fixed fanout bound,
+superconducting targets. Source for the fanin-priced copy-by-required-time rule of step 6.</li>
+<li>Huang and Jiang, &ldquo;A dynamic accuracy-refinement approach to timing-driven technology mapping&rdquo;, ICCD
+2008. Potential fanouts predict a node's load during matching; covering breadth-first from the outputs so a node's
+load is consolidated before its cell is chosen (depth-first covering cost 13% delay, up to 2&times;). Removes a
+585-fanout node ABC's delay mapping made. MCNC genlib, linear delay model.</li>
+<li>Liu et al., &ldquo;A delay-driven iterative technology mapping framework&rdquo;, IEEE TCAD 44(7), 2025. Fanout
+tiers predict which AIG nodes become high-fanout outliers after mapping; a load-slew gate model; Bayesian tuning per
+design. 7% worst delay after routing on sky130, combinational EPFL only, against ABC <code>map</code>.</li>
+<li>Liu et al., &ldquo;AiMap: learning to improve technology mapping for ASICs via delay prediction&rdquo;, ICCD 2023.
+Fanout of a cut's root and leaves as learned delay features.</li>
+<li>Xie, Liu, Liu and Young, &ldquo;UniMap: unified sizing and remapping for ASIC technology mapping on GPU&rdquo;,
+ICCAD 2026. Sizing and one-cell remaps judged together on a local region with incremental timing; no wires, no
+buffering.</li>
+<li>Lan, Pan et al., &ldquo;PigMap2&rdquo; (IEEE TCAD 45(5), 2026), and Pan, Lan et al., &ldquo;PigMap3&rdquo; (ASP-DAC
+2026): placement-derived wirelength and congestion terms in the cover rounds, critical paths from a placement oracle.
+No fanout handling beyond area-flow references; weak baselines (default Yosys).</li>
+<li>Fang et al., &ldquo;E-Layout&rdquo; (ICCAD 2026, arXiv:2610.26432): post-placement MFFC restructuring gated by
+design-level incremental STA; 70% of the winning rewrites split complex cells into simpler gates. Stops at MFFC
+boundaries (<code>fanout &gt; 1</code>).</li>
+<li>Agiza and Reda, &ldquo;OpenPhySyn: an open-source physical synthesis optimization toolkit&rdquo;, WOSET 2020:
+post-placement buffering (van Ginneken), balanced fanout repair, commutative pin swap, load-driven gate cloning, and
+driver-plus-buffer/inverter polarity swaps (<code>AND2</code> + <code>{BUF, INV}</code> &rarr; <code>NAND2</code> +
+<code>{INV, BUF}</code>, Fig.&nbsp;3); does not swap receiving logic cells.</li>
+<li>MCH (Hu et al., DAC 2025, arXiv:2504.12824), CRISTAL (Chen, Yin and Yu, arXiv:2508.14068), emap (Tempia Calvino and
+De Micheli, ICCAD 2023): structural choices and multi-output cells; fanout appears only as MFFC and low-fanout cone
+selection.</li>
+<li>Alpert, Hu, Sapatnekar and Sze, &ldquo;Accurate estimation of global buffer delay within a floorplan&rdquo;, ICCAD
+2004 and IEEE TCAD 25(6), 2006. Closed-form delay estimate for buffered two-pin and multipin nets, with blocks, that
+tracks a realizable insertion. Supports R6 (moved from 2r-realization).</li>
+<li>Touati, Moon, Brayton and Wang, &ldquo;Performance-oriented technology mapping&rdquo;, 6th MIT Conf. Advanced
+Research in VLSI, 1990 (and Touati, PhD dissertation, UC Berkeley, 1990): LT-trees for required-time-skewed fanout
+buffering with inverter polarity.</li>
+<li>Alpert, Gandham, Hrkic, Lillis, Hu, Kahng, Liu, Quay, Sapatnekar and Sullivan, &ldquo;Buffered Steiner trees for
+difficult instances&rdquo;, IEEE TCAD 21(1), 2002: C-Tree sink clustering by spatial and timing proximity.</li>
+</ul>
+
+<h2>Related</h2>
+<ul>
+<li><a href="2r-realization.html">2r-realization</a>: late realization at a stable global route, the late planner,
+<code>critical_sinks</code> and <code>timed_trees</code>.</li>
+<li><a href="2t-tmap.html">2t-tmap</a>: the native mapper, the physical record (step 5), cone resynthesis (step 7).</li>
+<li><a href="../../pass/place/README.md">pass/place/README.md</a>: virtual buffer trees, their timing model and
+expansion.</li>
+<li><a href="../../pass/place/buffering/README.md">pass/place/buffering/README.md</a>: the candidate evaluator.</li>
+<li><a href="../../pass/tmap/README.md">pass/tmap/README.md</a>: the mapper, the record, what was tried and not
+kept.</li>
+<li><a href="../../pass/synth/fanout_trees.hpp">pass/synth/fanout_trees.hpp</a> and
+<a href="../../pass/tmap/design_fanout.hpp">pass/tmap/design_fanout.hpp</a>: today's synthesis trees.</li>
+</ul>
+</main>
+</body>
+</html>

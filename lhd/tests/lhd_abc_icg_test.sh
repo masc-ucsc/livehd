@@ -27,7 +27,7 @@
 # enable function (cvc5 on graphs), an inverted gate enable, a gate taken off the
 # chain and an always-on gate (lgcheck; cvc5's BMC does not close the last one
 # within its budget). abc_icg_n (the `clk | ~latch` flavour) and a library
-# without an ICG cell keep the gates native. With synth.derived_clock=false,
+# without an ICG cell keep the gates native. With synth.clock.derived=false,
 # abc_icg_n also keeps its registers native with the precise reason
 # (derived-clock-native); the default maps them to DFFs on the inverted derived
 # clock. Both forms must prove.
@@ -261,7 +261,7 @@ case_qn() {
 }
 
 case_n() {
-  synth "$W/n" "$PWD/lhd/tests/abc_icg_q.lib" abc_icg_n --set synth.derived_clock=false
+  synth "$W/n" "$PWD/lhd/tests/abc_icg_q.lib" abc_icg_n --set synth.clock.derived=false
   if [ "$MAPPER" = abc ]; then
     grep -q 'derived-clock-native.*an OR (`clk | ~latch`' "$W/n/synth.log" \
       || fail "n: the OR-flavour gate must stay native with its reason: $(grep -o '"derived-clock-native[^}]*' "$W/n/synth.log")"

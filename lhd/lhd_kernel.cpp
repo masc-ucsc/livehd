@@ -87,9 +87,11 @@ std::string canonical_set_key(std::string_view key, std::string_view ctx) {
       const auto dot = candidate.rfind('.');
       const auto pass = std::string_view{candidate}.substr(0, dot);
       const auto flag = std::string_view{candidate}.substr(dot + 1);
-      if ((pass == "pass.abc" || pass == "pass.usyn")
-          && (flag == "delay" || std::find(std::begin(kSynthMapperLabels), std::end(kSynthMapperLabels), flag) != std::end(kSynthMapperLabels))) {
-        return "synth." + std::string{flag};
+      if ((pass == "pass.abc" || pass == "pass.usyn") && flag == "delay") {
+        return "synth.delay";
+      }
+      if (const auto* m = (pass == "pass.abc" || pass == "pass.usyn") ? synth_mapper_label_of_label(flag) : nullptr) {
+        return "synth." + std::string{m->synth_key};
       }
       return candidate;
     }

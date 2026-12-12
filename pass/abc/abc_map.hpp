@@ -84,7 +84,7 @@ struct Map_options : synth::Driver_options {
   // 2-D NLDM tables (the same gate as the buffering tail); the exact re-size
   // additionally needs a `delay` target (there is no budget to size to
   // without one). A crossing net is buffered on BOTH sides: the sink side by
-  // each region (boundary_buffer), the driver side by its real load.
+  // each region (always), the driver side by its real load.
   bool boundary = false;
   // Stand-in Liberty cell driving a region input whose real driver is not a
   // mapped cell (a primary input, a native flop, a memory or child-instance

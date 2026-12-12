@@ -295,6 +295,18 @@ cc_test(
 )
 
 cc_test(
+    name = "fanout_replicate_test",
+    srcs = ["fanout_replicate_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":synth",
+        "//graph",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
     name = "register_merge_test",
     srcs = ["register_merge_test.cpp"],
     copts = COPTS,

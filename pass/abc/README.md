@@ -285,7 +285,7 @@ surrounding data logic is still mapped.
 so a region input, a polarity inverter or a mapped reset cone may drive every asynchronous flop
 of a region on one net. The mapper leaves that net as it is: placement's `pass.pcrs`
 (pass/place/pcrs/README.md) strips and rebuilds every reset distribution as a balanced tree
-under `synth.max_fanout`, timed as ordinary data and pipelined by placement timing
+under `synth.fanout.max`, timed as ordinary data and pipelined by placement timing
 (`synth.place.pcrs.reset_pipeline`).
 
 A register on a **latch-based clock
@@ -306,22 +306,22 @@ keeps working. Anything else (the active-low `clk | ~latch` flavour, a latch
 with a reset or open on the wrong phase, a Liberty without such a cell) keeps
 the gate native (`icg-native` for a recognized gate without a usable cell); pass.color
 keeps a gate's latch in its AND's color so the two meet in one region.
-`synth.derived_clock=true` (the default, shared with pass.usyn) maps those registers to ordinary
+`synth.clock.derived=true` (the default, shared with pass.usyn) maps those registers to ordinary
 DFF / clear / preset cells instead, clocked by the mapped clock logic: the clock
 net crosses ABC as one PO per net (`__dclk<n>`, after the latch-cell POs), the
 read-back wires every cell's clock pin to that mapped net in pass 2b and the
 clock fanout tree buffers it like an ICG output (`icg_fanout`; `lhd synth` with
-`synth.place=true` turns that tree off unless `pass.abc.icg_fanout` is set, because the
+`synth.place=true` turns that tree off unless `synth.clock.icg_fanout` is set, because the
 placed netlist goes to CTS, which owns every clock net). It needs a DFF cell and a flow
 that keeps every latch as crossed, like the ICG and async cells; a negedge
 register takes the inverted mapped clock net, while a multi-bit clock stays native.
-With `synth.derived_clock=false`, unsupported gates keep their registers native
+With `synth.clock.derived=false`, unsupported gates keep their registers native
 with the precise `derived-clock-native` reason. Use derived-clock mapping
 when a physical flow follows (placement refuses a native flop) and the Liberty
 has no usable ICG cell, e.g. ASAP7 with `ICG*` dont_use. A register
 clocked by the OUTPUT OF A MODULE INSTANCE in its own region (a clock-gate wrapper
 whose body maps in a child region, next to a flattened sibling block) is also a derived
-clock, but it needs no ABC clock PO: with `synth.derived_clock=true` the instance is a
+clock, but it needs no ABC clock PO: with `synth.clock.derived=true` the instance is a
 native boundary box, so the register still crosses as a latch and its DFF clock pin is
 wired straight to the rebuilt instance's output, whatever the register's edge
 (`lhd/tests/lhd_abc_instance_clock_test.sh`); without the option it stays native like any
@@ -632,8 +632,8 @@ The option namespace matches the command path (`lhd pass abc`); after the
 | `area_flow` | AREA command string: empty = the former baseline (`&fraig`/`dc2`/`&dch`/`&nf`); used without delay or as a second candidate after meeting a delay budget. Built-ins append `buffer -N {F}; dnsize {B}`, adding `upsize {B}` before `dnsize` for a timed candidate. `none` disables only the second candidate. Custom strings run verbatim (`{D}`/`{L}`/`{F}`/`{B}` substituted, no tail appended); explicit `flow` takes precedence | empty |
 | `reg_margin` | register overhead subtracted from `delay` to form a flop-bearing region's budget: `auto` = the mapped DFF cell's clk→Q + setup read off its Liberty timing tables (ASAP7 DFFHQNx1 83.9 ps, sky130 dfxtp_1 528 ps), a number = that many ps, `0` = no margin — see below | `auto` |
 | `synth.boundary` (shared with pass.usyn) | size every region against what lies beyond its partition (see "Partition boundaries" above): the static estimate while it maps, the exact re-size once every region exists | `false` |
-| `fanout_trees` | `post` builds data fanout trees after mapping, exempts design primary inputs and keeps deeper paths on shallow branches. The `lhd synth` setting `synth.fanout_trees=auto` selects this mode. `mapper` uses ABC buffering. | `mapper` (standalone pass) |
-| `boundary_buffer` | tree every region input's fanout inside the region when it exceeds `max_fanout` -- the design's primary inputs and the sink side of crossing nets alike -- by declaring `boundary_drive` as ABC's driving cell (its `buffer` only trees an input that has a driver); independent of `boundary`; false leaves inputs unbuffered and relies on the exact re-size to upsize the driver | `true` |
+| `fanout_trees` | `post` builds data fanout trees after mapping, exempts design primary inputs (their fanout stays a virtual tree unless the INTERNAL `input_trees` label asks for it: `lhd synth` sets it in a synthesis-only run unless `synth.place.virtual_buffers.realize=false`) and keeps deeper paths on shallow branches. The `lhd synth` setting `synth.fanout.trees=auto` selects this mode. `mapper` uses ABC buffering. | `mapper` (standalone pass) |
+| `fanout_replicate` | `synth.fanout.replicate`: replicas allowed per register whose Q fans out past `max_fanout` (0 to 64), added before the regions are cut and only when the logic after Q is deeper than the logic before D (see "Fanout buffering and placement" in pass/synth/README.md). Region inputs are always fanout-treed (the former `boundary_buffer` is retired): a crossing net's region keeps its share of `max_fanout`, a primary input's the whole cap | `0` |
 | `boundary_drive` | stand-in Liberty cell driving a region input whose real driver is not a mapped cell (a primary input, a flop, a memory or child output, every input under the estimate): empty = the library's smallest ordinary buffer, `none` = an ideal driver | `` |
 | `boundary_rounds` | rounds of the exact re-size (a path through k regions needs k rounds) | `1` |
 | `synth.io_load` | load in fF on a primary output of `--top` (and on a port whose sink cannot be resolved), shared with pass.usyn and pass.opentimer; `auto` = 16 input capacitances of the smallest NOT cell (4xFO4) | `auto` |
