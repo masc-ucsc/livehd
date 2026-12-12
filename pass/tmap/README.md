@@ -122,13 +122,28 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      this numeric client). The estimate picks the pair, the timer judges the
      trade by the same rule, and it costs no area. In the graph the two
      drivers change sink pins on the definition cell.
+   - *Which tree level* (todo 2f-fanout, F5-F7). A fanout tree is planned
+     before any required time is known (`pass/synth/fanout_trees.cpp` ranks
+     its sinks by the cells after them). After the pin trade, each critical
+     input that reads a tree buffer, or the second inverter of a pair, may
+     read the net in front of that cell instead, when the net stays at or
+     under `synth.fanout.max`; above a lone inverter the cell takes its
+     input-complemented twin (XOR2 <-> XNOR2 on ASAP7) and the inverter
+     leaves the path. The timer judges the move by the same rule; one level
+     per sweep. A tree cell left without a load is deleted. When every
+     endpoint already meets its requirement, the selected cells may still
+     move an input up for the worst slack itself: the move costs no area.
    - *How many sweeps.* The window follows the worst path, so each sweep sees
      other cells. Sweeps go on while one gains 0.5% of the total negative slack
      or 1 ps of the worst, up to 12.
    - *Area.* Two sweeps then give a timed cell outside the window, with slack
      beyond the guard band (the window fraction of the longest clock period),
      its smallest drive strength that leaves the endpoint slack below the
-     guard where it was. Nothing moves into the window.
+     guard where it was. Nothing moves into the window. Then a buffer outside
+     the window whose loads all sit in its own module occurrence and fit on
+     the net in front of it under `synth.fanout.max` hands them to that net
+     and is deleted, by the same guard and without losing worst slack: a
+     tree keeps only the cells the timer needs.
    - *Hierarchy.* The occurrences of one cell of a module instantiated several
      times change together, judged on all of them. The cell keeps its node and
      its connections; only its type and its `g<n>_<cell>` name change.
@@ -474,8 +489,10 @@ cell, a cone to two, a shared input inverter, an output inverter and its
 root), that a critical cone is not made slower, and over random covers that
 the netlist stays equivalent and never grows.
 `design_sizer_test` builds mapped graphs and checks the delay move, the area
-move and its guard band, the occurrences of a repeated module, and that
-nothing is sized without a policy. `mapper_test` also simulates every cell
+move and its guard band, the occurrences of a repeated module, that
+nothing is sized without a policy, an input moved above its tree buffer, a
+buffer dissolved outside the window (and kept when its loads pass the cap),
+and an inverter absorbed by an XOR2 that becomes an XNOR2. `mapper_test` also simulates every cell
 against the literal its cover names. `physical_record_test` checks the shard
 round trip, the harvest on a hand-built placement (two instances of a region,
 a register and an added buffer under mapped names, a second timing relation),

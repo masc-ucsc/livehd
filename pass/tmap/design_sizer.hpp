@@ -14,11 +14,19 @@
 //   fastest are tried as transient edits of the timer, and the one that gains the most total negative slack without
 //   losing worst slack (or worst slack without losing total) is kept. Before its size, the cell may trade the nets
 //   of two input pins that read the same way (a pin swap, no area) when one of them is inside the window: the
-//   estimate picks the pair, the timer judges it by the same rule. The window follows the worst path, so the
+//   estimate picks the pair, the timer judges it by the same rule. A critical input that reads a fanout tree (a
+//   buffer, or the second of an inverter pair) may then read the net in front of that cell instead, under the
+//   fanout cap (Design_size_options::max_fanout): a tree built before any required time was known is skewed here,
+//   one level per sweep, toward the sinks the timer finds critical (todo 2f-fanout, F6); a tree cell left without a
+//   load is deleted. Above a lone inverter the cell takes its input-complemented twin when the library has one
+//   (XOR2 <-> XNOR2; todo 2f-fanout, F5/F7): the inverter leaves the path. The window follows the worst path, so the
 //   next sweep sees other cells: sweeps go on while one gains 0.5% of the total negative slack or 1 ps of the worst.
 //   Area sweeps. A timed cell outside the window whose slack clears the guard band (the window fraction of the
 //   longest clock period) takes the smallest drive strength that leaves every endpoint at or below the guard where
-//   it was: no negative slack is created or made worse, and nothing moves into the window.
+//   it was: no negative slack is created or made worse, and nothing moves into the window. Then a buffer there whose
+//   loads fit on the net in front of it under the fanout cap hands them all to that net and goes, by the same rule and
+//   without losing worst slack (todo 2f-fanout: a tree planned before any required time was known keeps only the
+//   cells timing needs).
 //
 // A move may not put a pin it loads or drives over an electrical limit of the library. The occurrences of one
 // definition cell (a region instantiated twice) change together. Without a policy in the inputs
@@ -35,6 +43,9 @@ namespace livehd::tmap {
 
 struct Design_size_options {
   uint32_t delay_sweeps = 12, area_sweeps = 2;  // at most
+  // The net fanout cap (synth.fanout.max): a critical input may move above a tree buffer or an inverter pair onto the
+  // net in front of it while that net stays at or under the cap (todo 2f-fanout, F6). 0: no such move.
+  uint32_t max_fanout = 0;
   // Polled before each cell; false stops the pass, which keeps what it accepted.
   std::function<bool()> admit;
 };
@@ -49,6 +60,10 @@ struct Design_size_stats {
   // Definition cells that end larger or smaller than they started, and the cell occurrences they stand for.
   uint32_t upsized = 0, downsized = 0;
   uint32_t swapped = 0;  // pin pairs of a definition cell that traded nets
+  uint32_t hoisted = 0;  // inputs of a definition cell that moved above a tree buffer or an inverter pair
+  uint32_t removed = 0;  // tree cells left without a load by those moves, deleted
+  uint32_t dissolved = 0;  // buffers outside the window whose loads all moved to the net in front, deleted
+  uint32_t flipped = 0;    // of the moves, those above a lone inverter, the cell taking its input-complemented twin
   uint64_t occurrences = 0;
   float wns_before_ps = 0, tns_before_ps = 0, wns_after_ps = 0, tns_after_ps = 0;
   double area_before = 0, area_after = 0;

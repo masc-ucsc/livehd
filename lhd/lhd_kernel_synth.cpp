@@ -5647,7 +5647,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const auto cells = design_cells("design sizing");
         livehd::tmap::Design_size_stats sized;
         try {
-          sized = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(dir), top, in, *cells);
+          // The fanout cap bounds the nets the sizer's tree moves (todo 2f-fanout) may grow.
+          livehd::tmap::Design_size_options sizing;
+          sizing.max_fanout = static_cast<uint32_t>(std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10));
+          sized = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(dir), top, in, *cells, sizing);
         } catch (const std::exception& error) {
           throw Lhd_error{"unsupported", std::string("design sizing: ") + error.what(), ""};
         }
@@ -5658,11 +5661,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (publish && opts.stats) {
           std::print(
               "synth[stats]: design sizing: {} of {} timed cells in the window, {} selected ({} violating); {} sweep(s), "
-              "{} trial(s); {} cell(s) up, {} down ({} occurrence(s)), {} pin swap(s){}; wns {:.1f} -> {:.1f} ps, "
+              "{} trial(s); {} cell(s) up, {} down ({} occurrence(s)), {} pin swap(s), {} input(s) up a tree ({} flipped), {} buffer(s) dissolved, {} tree cell(s) gone{}; wns {:.1f} -> {:.1f} ps, "
               "tns {:.1f} -> {:.1f} ps, area {:.2f} -> {:.2f}\n",
-              sized.candidates, sized.population, sized.selected, sized.violating, sized.sweeps, sized.trials, sized.upsized, sized.downsized, sized.occurrences,
-              sized.swapped, sized.reverted ? ", reverted" : "", sized.wns_before_ps, sized.wns_after_ps, sized.tns_before_ps, sized.tns_after_ps,
-              sized.area_before, sized.area_after);
+              sized.candidates, sized.population, sized.selected, sized.violating, sized.sweeps, sized.trials, sized.upsized, sized.downsized,
+              sized.occurrences, sized.swapped, sized.hoisted, sized.flipped, sized.dissolved, sized.removed, sized.reverted ? ", reverted" : "",
+              sized.wns_before_ps, sized.wns_after_ps, sized.tns_before_ps, sized.tns_after_ps, sized.area_before, sized.area_after);
         }
         return sized;
       }

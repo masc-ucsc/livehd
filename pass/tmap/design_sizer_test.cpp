@@ -17,15 +17,23 @@ namespace {
 using namespace livehd;
 namespace gu = livehd::graph_util;
 
+// The sized test library with `extra` cells.
+std::string sized_with(const std::string& extra) {
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), extra);
+  return text;
+}
+
 // The sized test library (INVx1/x2/x4: 10 ps + 4/2/1 ps per fF, 1/2/4 fF pins, area 1/2/4) over a mapped graph
 // library, with one virtual clock: inputs launch at 0, outputs are checked at the period with 100 fF behind them.
 struct Design {
   hhds::GraphLibrary library;
-  tmap::Match_library cells = tmap::test::timed_library_of(tmap::test::sized_library());
+  std::string text;
+  tmap::Match_library cells;
   timing::fast::Report_inputs inputs;
 
-  explicit Design(double period_ps, bool select = true) {
-    inputs.liberty_text = tmap::test::sized_library();
+  explicit Design(double period_ps, bool select = true, const std::string& extra = "") : text(sized_with(extra)), cells(tmap::test::timed_library_of(text)) {
+    inputs.liberty_text = text;
     inputs.sdc_text = std::format("create_clock -name v -period {}\n", period_ps);
     inputs.io_load_ff = 100;
     inputs.time_unit_ps = 1;
@@ -257,4 +265,109 @@ TEST(SynthTiming, APrimaryInputFanoutIsTimedAsItsVirtualTree) {
   d.inputs.virtual_input_fanout = 64;
   timing::fast::Synth_timing under(*g, d.inputs);
   EXPECT_EQ(under.engine().virtual_tree_nets(), 0u);
+}
+
+namespace {
+// a -> buffer -> inverter -> y: the buffer stands for one level of a fanout tree.
+std::shared_ptr<hhds::Graph> buffered(Design& d) {
+  auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  top->add_output("y", 2);
+  auto g = top->create_graph();
+  const auto buffer = d.cell(*g, "BUFx1", "t0_BUFx1"), inv = d.cell(*g, "INVx1", "g1_INVx1");
+  g->get_input_pin("a").connect_sink(buffer.create_sink_pin("A"));
+  buffer.create_driver_pin("Y").connect_sink(inv.create_sink_pin("A"));
+  inv.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
+  return g;
+}
+bool has(hhds::Graph& g, std::string_view prefix) {
+  for (auto node : g.body().nodes()) {
+    if (node.get_name().starts_with(prefix)) {
+      return true;
+    }
+  }
+  return false;
+}
+std::string driver_of(hhds::Graph& g, std::string_view cell, std::string_view pin) {
+  for (auto node : g.body().nodes()) {
+    if (node.get_name().starts_with(cell)) {
+      const auto driver = node.get_sink_pin(pin).get_driver_pin();
+      return driver.is_invalid() ? std::string{} : std::string{driver.get_master_node().get_name()};
+    }
+  }
+  return "?";
+}
+}  // namespace
+
+TEST(DesignSizer, ACriticalInputMovesAboveItsTreeBuffer) {
+  // 20 + 410 ps against 300: the inverter reads the input itself and the buffer, left without a load, goes.
+  Design d(300);
+  const auto g = buffered(d);
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16});
+  EXPECT_EQ(stats.hoisted, 1u);
+  EXPECT_EQ(stats.removed, 1u);
+  EXPECT_FALSE(has(*g, "t0_"));
+  EXPECT_LT(stats.wns_after_ps, 300);
+  EXPECT_GT(stats.wns_after_ps, stats.wns_before_ps + 20);
+}
+
+TEST(DesignSizer, WithoutACapTheTreeStays) {
+  Design d(300);
+  const auto g = buffered(d);
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells);
+  EXPECT_EQ(stats.hoisted, 0u);
+  EXPECT_TRUE(has(*g, "t0_"));
+}
+
+TEST(DesignSizer, ABufferOutsideTheWindowIsDissolved) {
+  // 2000 ps: every cell clears the 200 ps guard band, and the buffer's one load fits on the input.
+  Design d(2000);
+  const auto g = buffered(d);
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16});
+  EXPECT_EQ(stats.dissolved, 1u);
+  EXPECT_EQ(stats.removed, 1u);
+  EXPECT_FALSE(has(*g, "t0_"));
+  EXPECT_GT(stats.wns_after_ps, 200);
+}
+
+TEST(DesignSizer, ABufferWhoseLoadsPassTheCapStays) {
+  // The input carries the buffer and two more loads: with a cap of two the buffer's load does not fit there.
+  Design d(2000);
+  const auto g = buffered(d);
+  for (const auto& [name, pos] : {
+           std::pair{"z", 3},
+           std::pair{"w", 4}
+  }) {
+    d.library.find_io("top")->add_output(name, pos);
+    const auto side = d.cell(*g, "INVx1", std::format("g{}_INVx1", pos));
+    g->get_input_pin("a").connect_sink(side.create_sink_pin("A"));
+    side.create_driver_pin("Y").connect_sink(g->get_output_pin(name));
+  }
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 2});
+  EXPECT_EQ(stats.dissolved, 0u);
+  EXPECT_TRUE(has(*g, "t0_"));
+}
+
+TEST(DesignSizer, AReceiverAbsorbsALoneInverterWithItsTwin) {
+  // a -> INV -> XOR2.A, b -> XOR2.B: the XOR2 becomes an XNOR2 reading a, and the inverter goes.
+  const std::string gates
+      = tmap::test::timed_cell("XOR2x1", 2, 1, {"A", "B"}, {15, 15}, 4, "(A^B)") + tmap::test::timed_cell("XNOR2x1", 2, 1, {"A", "B"}, {15, 15}, 4, "!(A^B)");
+  Design d(300, true, gates);
+  auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  top->add_input("b", 2);
+  top->add_output("y", 3);
+  auto g = top->create_graph();
+  const auto inv = d.cell(*g, "INVx1", "n0_INVx1"), gate = d.cell(*g, "XOR2x1", "g1_XOR2x1");
+  g->get_input_pin("a").connect_sink(inv.create_sink_pin("A"));
+  inv.create_driver_pin("Y").connect_sink(gate.create_sink_pin("A"));
+  g->get_input_pin("b").connect_sink(gate.create_sink_pin("B"));
+  gate.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16});
+  EXPECT_EQ(stats.flipped, 1u);
+  EXPECT_FALSE(has(*g, "n0_"));
+  EXPECT_EQ(cell_of(*g, "g1_"), "XNOR2x1");
+  for (const auto pin : {"A", "B"}) {
+    EXPECT_NE(driver_of(*g, "g1_", pin), "n0_INVx1");
+  }
 }

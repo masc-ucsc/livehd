@@ -18,8 +18,10 @@ review questions, including the former <code>Q1</code>). On 2026-12-11 the overl
 <code>T25</code> and the fanout parts of steps 1 and 6 from <a href="2t-tmap.html">2t-tmap</a>, and <code>R6</code>,
 <code>R13</code>, the virtual-net model of subtask B, proposals P3 and P4 (now <code>P9</code>, <code>P10</code>) and
 the 2026-12-10 slack-driven tree trial from <a href="2r-realization.html">2r-realization</a>; those rows keep their
-owner status and date. <code>P1</code>&ndash;<code>P10</code> are proposals, not ruled. Nothing is implemented; step 0
-is a measurement that decides whether and where the rest goes ahead.</span></p>
+owner status and date. <code>P1</code>&ndash;<code>P10</code> are proposals, not ruled. Step 0
+is a measurement that decides whether and where the rest goes ahead. 2026-12-11 (evening): the synthesis-only part is
+implemented in the design sizer and measured on lhdsuite synthesis; see <a href="#status">Status</a>. The placed and
+routed parts (P1, P3&ndash;P6, steps 1&ndash;3, 5&ndash;7) are not started.</span></p>
 
 <p>A net with many readers is planned today as buffers alone. The mapper produces a cover, synthesis or placement
 puts a tree under every wide net, and the tree is virtual until the last stage the run reaches
@@ -292,6 +294,88 @@ RC and incremental timing <code>whatif</code>.</li>
 critical-copy demand per <code>(digest, literal)</code> in <code>Physical_record</code>; warm mapping reads them for
 late-entry pricing, span caps and upfront critical copies on the next invocation.</li>
 </ol>
+
+<h2 id="status">Status (2026-12-11): the synthesis-only realization</h2>
+<p>Goal of the session: implement this task and judge it on lhdsuite synthesis (asap7 FF, the cores' 1&nbsp;GHz SDCs,
+<code>synth.memory=macro</code>) of picorv32, dino, minion, rocket, boom, bitcoin and gemmini. A synthesis-only run has no
+positions, so what it can decide is F2/F6/F7/P9 with the timer's required times: which sinks a tree keeps close to the
+root, which tree cells it needs, and which receiver takes an inverter. The placed and routed steps cannot be measured
+there and are not started.</p>
+
+<h3>Step 0 on synthesis</h3>
+<p>Worst path of the default flow, by stage kind (<code>synth/timing.json</code>): picorv32 7 buffers (23% of the path
+delay) and 13 inverters (22%) of 43 stages; dino 1 buffer (5%) and 7 inverters (23%) of 36. Trees and inverter stages are
+a real share of the synthesized worst path too.</p>
+
+<h3>Kept: timer-driven tree moves in the design sizer (<code>pass/tmap/design_sizer.cpp</code>, phase <code>pass.tmap.size</code>)</h3>
+<ul>
+<li><strong>Hoist (F6, P9).</strong> In a delay sweep, after the pin trade, a critical input that reads a tree buffer or
+the second inverter of a pair reads the net in front of it instead, when that net stays at or under
+<code>synth.fanout.max</code>. Judged by the timer with the sizer's rule (TNS without losing WNS, or the reverse), one level
+per sweep, so a tree planned from structural depth is skewed toward the sinks the timer finds critical. When every
+endpoint meets its requirement the selected cells may still move an input for the worst slack itself (no area cost).</li>
+<li><strong>Inverter absorbed by the receiver (F5, F7).</strong> Above a lone inverter, the receiving cell takes its
+input-complemented twin (same pins, the function with that input complemented; XOR2&nbsp;&harr;&nbsp;XNOR2 on ASAP7, NAND2B-style
+cells where a library has them). The inverter leaves the path, and goes when it has no load left.</li>
+<li><strong>Dissolve (F2, P9).</strong> In an area sweep, a buffer outside the window whose loads all sit in its own module
+occurrence and fit on the net in front of it under the cap hands them to that net and is deleted, when the endpoints
+below the guard band do not lose slack and the worst slack does not drop. Without the last condition the area saved is
+the same, but the met designs spent their slack (picorv32 worst path 791&nbsp;&rarr;&nbsp;855&nbsp;ps against 771 with it).</li>
+<li>All three run by default (<code>Design_size_options::max_fanout</code> = <code>synth.fanout.max</code>; no new option,
+P7). A move is a definition edit, so every occurrence of a module changes together, and edits are written to the graph in
+the order the timer accepted them. Tests: <code>pass/tmap:design_sizer_test</code> (hoist, cap, dissolve, kept buffer
+past the cap, XOR2&nbsp;&rarr;&nbsp;XNOR2).</li>
+<li><strong>Equivalence (P8).</strong> <code>lhd lec</code>, proof effort, of each core's new netlist against the netlist of
+the same binary without the moves: PROVEN-full on picorv32, dino, bitcoin (5 flips), rocket and gemmini (2 flips). The
+netlist-against-design LEC of picorv32 is REFUTED-cex on unmodified HEAD as well (not caused by this work; open).</li>
+</ul>
+
+<h3>Results (one binary, with and without the moves; area and delay after the design passes)</h3>
+<table>
+<tr><th>Core</th><th>Worst path (ps)</th><th>WNS (ps)</th><th>TNS (ps)</th><th>Area (&micro;m&sup2;)</th><th>Moves</th></tr>
+<tr><td>picorv32</td><td>791.2 &rarr; 770.9</td><td>193.5 &rarr; 213.8</td><td>0</td><td>1061.9 &rarr; 1019.8 (&minus;4.0%)</td><td>buffers dissolved</td></tr>
+<tr><td>dino</td><td>725.3 &rarr; 725.3</td><td>259.9 &rarr; 259.9</td><td>0</td><td>2748.9 &rarr; 2673.0 (&minus;2.8%)</td><td>buffers dissolved</td></tr>
+<tr><td>bitcoin</td><td>997.6 &rarr; 991.9</td><td>&minus;11.0 &rarr; &minus;4.3</td><td>&minus;554 &rarr; &minus;168</td><td>27297 &rarr; 26596 (&minus;2.6%)</td><td>16 hoists (5 flips), 667 dissolved</td></tr>
+<tr><td>rocket</td><td>891.6 &rarr; 887.4</td><td>100.1 &rarr; 100.1</td><td>0</td><td>3033.6 &rarr; 2928.1 (&minus;3.5%)</td><td>1451 dissolved</td></tr>
+<tr><td>gemmini</td><td>799.8 &rarr; 791.5</td><td>0.2 &rarr; 8.5</td><td>0</td><td>5389.3 &rarr; 5247.9 (&minus;2.6%)</td><td>9 hoists (2 flips), 599+712 dissolved</td></tr>
+<tr><td>minion*</td><td>1039.7 &rarr; 1039.7</td><td>&minus;547 &rarr; &minus;547</td><td>&minus;5826 &rarr; &minus;5826</td><td>53507 &rarr; 52039 (&minus;2.7%)</td><td>8785 dissolved; run 294 &rarr; 309 s</td></tr>
+<tr><td>boom*</td><td>1589.7 &rarr; 1587.2</td><td>&minus;598.9 &rarr; &minus;596.4</td><td>&minus;688987 &rarr; &minus;684830</td><td>32075 &rarr; 31426 (&minus;2.0%)</td><td>112 hoists (1 flip), 8630 dissolved; run 774 &rarr; 820 s</td></tr>
+</table>
+<p>* minion and boom were measured before the dissolve kept the worst slack; the lhdsuite bazel run below has the final
+form. The bench's <code>synth_area</code>/<code>synth_gates</code> metrics are the mapper's totals (<code>qor.json</code>),
+taken before the design-level trees and the sizing; the area here is the timing report's.
+Runs and scripts: <code>/lscratch/renau/lhdsuite_runs/2f/</code>.</p>
+<p>lhdsuite bench, <code>bazel test //bench:&lt;core&gt;_synth --override_module=livehd=...</code>, HEAD 8286a3bb0 against
+the same tree with the moves (all seven targets pass; area and cells from the saved <code>synth_timing.json</code>):</p>
+<table>
+<tr><th>Core</th><th>Worst path (ps)</th><th>WNS (ps)</th><th>TNS (ps)</th><th>Area (&micro;m&sup2;)</th><th>Cells</th><th>Synthesis (s)</th></tr>
+<tr><td>picorv32</td><td>798.4 &rarr; 778.2</td><td>186.3 &rarr; 206.5</td><td>0</td><td>1061.4 &rarr; 1019.4 (&minus;4.0%)</td><td>10073 &rarr; 9497</td><td>8 &rarr; 9</td></tr>
+<tr><td>dino</td><td>699.9 &rarr; 699.9</td><td>285.3 &rarr; 285.3</td><td>0</td><td>2755.6 &rarr; 2675.8 (&minus;2.9%)</td><td>27154 &rarr; 26060</td><td>54 &rarr; 55</td></tr>
+<tr><td>minion</td><td>1030.3 &rarr; 1030.3</td><td>&minus;537.8 &rarr; &minus;537.8</td><td>&minus;5577 &rarr; &minus;5577</td><td>53547 &rarr; 52080 (&minus;2.7%)</td><td>493371 &rarr; 473242</td><td>343 &rarr; 363</td></tr>
+<tr><td>rocket</td><td>887.6 &rarr; 879.2</td><td>100.7 &rarr; 109.1</td><td>0</td><td>3042.6 &rarr; 2938.9 (&minus;3.4%)</td><td>26734 &rarr; 25313</td><td>128 &rarr; 128</td></tr>
+<tr><td>boom</td><td>1653.3 &rarr; 1651.1</td><td>&minus;666.5 &rarr; &minus;664.2</td><td>&minus;677600 &rarr; &minus;667448</td><td>31983 &rarr; 31384 (&minus;1.9%)</td><td>268254 &rarr; 260049</td><td>750 &rarr; 799</td></tr>
+<tr><td>bitcoin</td><td>997.6 &rarr; 991.9</td><td>&minus;11.0 &rarr; &minus;4.3</td><td>&minus;554 &rarr; &minus;168</td><td>27316 &rarr; 26614 (&minus;2.6%)</td><td>222581 &rarr; 213003</td><td>98 &rarr; 110</td></tr>
+<tr><td>gemmini</td><td>799.8 &rarr; 799.3</td><td>0.2 &rarr; 0.7</td><td>0</td><td>5387.7 &rarr; 4935.3 (&minus;8.4%)</td><td>51182 &rarr; 46215</td><td>44 &rarr; 33</td></tr>
+</table>
+<p>No core loses worst path, WNS or TNS; every core loses 2&ndash;8% area. The sizing costs up to 12% more synthesis time
+on the violating designs (bitcoin, boom, minion: more trials); gemmini is faster because a cheaper cover wins.</p>
+
+<h3>Tried and removed</h3>
+<ul>
+<li><strong>Skewed star trees in <code>fanout_trees.cpp</code></strong> (F6 without a timer): the planner may give the most
+urgent loads a lighter first branch or subtree (a half or a quarter of an even share). Gates +2 to +5%, area after sizing
++0.7 to +1.5% on every core, bitcoin WNS &minus;11.0&nbsp;&rarr;&nbsp;&minus;15.4&nbsp;ps; only dino's worst path gained (725&nbsp;&rarr;&nbsp;709&nbsp;ps)
+on a met clock. The structural urgency is not the timer's criticality.</li>
+<li><strong>Delay-weighted structural tail</strong> (P3's cold seed: each cell after a load counted by its own delay at its
+load instead of as one fast buffer): bitcoin WNS &minus;11.0&nbsp;&rarr;&nbsp;&minus;21.3&nbsp;ps, gemmini area +1.4%, dino worst path +2.5%.
+Combined with the skew it was worse than either.</li>
+</ul>
+
+<h3>Not done</h3>
+<p>P1 (the virtual-net record and tree-free cached regions), P3 (the skewed virtual-tree model in the fast timer), P4 (the
+Steiner and routed-gcell constructors), P5 (span cap), P6 and step 7 (workdir feedback), and step 6 (breadth-first load
+consolidation and critical copies in the native mapper; the default mapper is ABC, so lhdsuite synthesis does not exercise
+<code>pass/tmap</code> covering). They need placement or the native mapper to be judged.</p>
 
 <h2 id="evaluation">Evaluation</h2>
 <ul>
