@@ -193,7 +193,7 @@ class Gui:
                 if not reply.get('ok', True) or reply.get('status') != 'stopped' or reply.get('reason') in ('finished', 'failed'):
                     return reply
         listed = self.call('info_break').get('locations', [])
-        before = next((l['armed'] for l in listed if l.get('location') == until), 'no')
+        before = next((entry['armed'] for entry in listed if entry.get('location') == until), 'no')
         armed = self.call('tbreak', location=until)
         if not armed.get('ok', True):
             return armed
