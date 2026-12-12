@@ -470,17 +470,35 @@ inductive RTarget where
   | rankLe (c : Nat)
   | rankLt (c : Nat)
   | rankSel (c : Nat)
+  /-- causal: the assumption output at `n+1` is its port formula -/
+  | asmdef
+  /-- causal: guarantee `k` holds at `n+1` -/
+  | guar (k : Nat)
   deriving Repr, Inhabited, DecidableEq
+
+/-- A causal target: its obligation assumes the assumption output at `n` only (at `n+1`, the
+input constants). -/
+def RTarget.isCausal : RTarget → Bool
+  | .asmdef | .guar _ => true
+  | _ => false
 
 def rankedChans (sp : RefMapSpec) : List Nat :=
   (List.range sp.chans.length).filter fun c => match sp.chans[c]? with
     | some ch => ch.rank.isSome
     | none => false
 
-def targetsRM (sp : RefMapSpec) : List RTarget :=
+def targetsRM0 (sp : RefMapSpec) : List RTarget :=
   (if sp.active.isSome then [.active] else []) ++ sp.groups.map .comm
     ++ (List.range sp.slots.length).map .allow ++ (List.range sp.slots.length).map .obs
     ++ (rankedChans sp).flatMap fun c => [.rankLe c, .rankLt c, .rankSel c]
+
+/-- The causal targets: none without a causal part. -/
+def causalTargets (sp : RefMapSpec) : List RTarget :=
+  match sp.cz with
+  | some c => .asmdef :: (List.range c.guarF.length).map .guar
+  | none => []
+
+def targetsRM (sp : RefMapSpec) : List RTarget := targetsRM0 sp ++ causalTargets sp
 
 /-- One case's symbolic run: two implementation steps, the map's states, the spec chain, the
 spec's zero-response outputs at the map's state. -/
@@ -497,6 +515,26 @@ structure RunRM where
 /-- The ports of cycle `n` in a step run. -/
 def portsS (sp : RefMapSpec) (a b : StepO) : SPorts :=
   ⟨a.2.1, b.2.1, inputVar sp.inv.inW (layoutSize sp.inv.L)⟩
+
+/-- The ports of cycle `n+1` and of cycle `n` in a step run (for the causal targets). -/
+def portsPS (sp : RefMapSpec) (a b : StepO) : SPortsP :=
+  ⟨inputVar sp.inv.inW (layoutSize sp.inv.L + sp.inv.inW.length), b.2.1,
+   inputVar sp.inv.inW (layoutSize sp.inv.L), a.2.1⟩
+
+/-- The input constants at cycle `n+1` of a step run. -/
+def inLitB (sp : RefMapSpec) : BVLogicalExpr :=
+  inAsmE sp.inv.inW (layoutSize sp.inv.L + sp.inv.inW.length) sp.inv.asmIn
+
+/-- The assumption output's bit (true when there is none). -/
+def asmOutBit (outs : Array BV) (asmOut : Option PropSpec) : Bool :=
+  match asmOut with
+  | none => true
+  | some p => propBit outs p
+
+def asmOutLit (so : SVal) (asmOut : Option PropSpec) : Option BVLogicalExpr :=
+  match asmOut with
+  | none => some (.const true)
+  | some p => propOf so p
 
 def rmRun (DI DS : DesignCert) (RI RS : Stepper) (sp : RefMapSpec) (cas : Case) :
     Except String RunRM :=
@@ -560,6 +598,16 @@ def badLit (sp : RefMapSpec) (R : RunRM) : RTarget → Option BVLogicalExpr
       let sb ← outLeaf R.b.2.1 so
       let re ← reqEnLit sp (portsS sp R.a R.b) sa
       pure (conjE [en, nf, eqBvE rb ra, .not (conjE [eqBvE sb sa, re])])
+  | .asmdef => do
+      let c ← sp.cz
+      let ao ← asmOutLit R.b.2.1 sp.inv.asmOut
+      let f ← c.asmF.sym (portsPS sp R.a R.b)
+      pure (.not (.gate .beq ao (advLit f)))
+  | .guar k => do
+      let c ← sp.cz
+      let g ← c.guarF[k]?
+      let f ← g.sym (portsPS sp R.a R.b)
+      pure (.not (advLit f))
 
 /-- The invariant conjuncts target `t` assumes. -/
 def hypsRM (sp : RefMapSpec) (t : Nat) : List Nat :=
@@ -578,9 +626,25 @@ def commonLits (sp : RefMapSpec) (cas : Case) (R : RunRM) (t : Nat) :
     | some p => propOf R.a.2.1 p
   pure [R.a.1, conjE hs, R.b.1, act]
 
+/-- What a causal target's obligation assumes: as `commonLits`, but at `n+1` only the input
+constants (not the assumption output). -/
+def commonLitsC (sp : RefMapSpec) (cas : Case) (R : RunRM) (t : Nat) :
+    Option (List BVLogicalExpr) := do
+  let s0V := stateVarT sp.inv.L (sp.inv.tmplOf cas) 0
+  let hs ← (hypsRM sp t).mapM fun i => sp.inv.conjs[i]? >>= holdsE s0V R.a.2.1
+  let act ← match sp.active with
+    | none => some (.const true)
+    | some p => propOf R.a.2.1 p
+  pure [R.a.1, conjE hs, inLitB sp, act]
+
+/-- The common part of target `t`'s obligation. -/
+def commonOf (sp : RefMapSpec) (cas : Case) (R : RunRM) (ti : Nat) (t : RTarget) :
+    Option (List BVLogicalExpr) :=
+  if t.isCausal then commonLitsC sp cas R ti else commonLits sp cas R ti
+
 def oblRM (sp : RefMapSpec) (cas : Case) (R : RunRM) (ti : Nat) (t : RTarget) :
     Option BVLogicalExpr := do
-  let cs ← commonLits sp cas R ti
+  let cs ← commonOf sp cas R ti t
   let bad ← badLit sp R t
   pure (coi R.st (conjE (cs ++ [bad])))
 
@@ -607,7 +671,29 @@ def initLits (σR o0 : SVal) : List InitE → Nat → Option (List BVLogicalExpr
       let r ← initLits σR o0 es (k + 1)
       pure (x :: r)
 
-/-- BASE: the assumptions hold up to `R0`, and the active output or the initial map fails. -/
+/-- The ports of cycle 0 as the causal base reads them: the cycle's own, also as the previous
+cycle's. -/
+def portsP0 (sp : RefMapSpec) (s0 : StepO) : SPortsP :=
+  ⟨inputVar sp.inv.inW 0, s0.2.1, inputVar sp.inv.inW 0, s0.2.1⟩
+
+/-- The causal base's bad case: the input constants hold at cycle 0, and the assumption output is
+not its port formula there, or a guarantee fails there. -/
+def baseBadC (sp : RefMapSpec) (c : CausalS) (s0 : StepO) : Option BVLogicalExpr := do
+  let ao ← asmOutLit s0.2.1 sp.inv.asmOut
+  let f ← c.asmF.sym (portsP0 sp s0)
+  let gs ← c.guarF.mapM (·.sym (portsP0 sp s0))
+  pure (conjE [inAsmE sp.inv.inW 0 sp.inv.asmIn,
+    .not (conjE (.gate .beq ao (advLit f) :: gs.map advLit))])
+
+/-- The base obligation's body: its bad case, and with a causal part, the causal base's too. -/
+def baseBody (sp : RefMapSpec) (old : BVLogicalExpr) (nb : Option BVLogicalExpr) :
+    Option BVLogicalExpr :=
+  match sp.cz with
+  | none => some old
+  | some _ => nb.map fun b => .gate .or old b
+
+/-- BASE: the assumptions hold up to `R0`, and the active output or the initial map fails; with a
+causal part, or (from the input constants alone) the causal base fails at cycle 0. -/
 def baseOblRM (sp : RefMapSpec) (st : SymSt) (steps : List StepO) : Option BVLogicalExpr := do
   let s0 ← steps[0]?
   let sR ← steps[sp.R0]?
@@ -616,7 +702,9 @@ def baseOblRM (sp : RefMapSpec) (st : SymSt) (steps : List StepO) : Option BVLog
   let act ← match sp.active with
     | none => some (.const true)
     | some p => propOf sR.2.1 p
-  pure (coi st (conjE [conjE (steps.map (·.1)), .not (conjE (act :: inits))]))
+  let body ← baseBody sp (conjE [conjE (steps.map (·.1)), .not (conjE (act :: inits))])
+    (sp.cz.bind fun c => baseBadC sp c s0)
+  pure (coi st body)
 
 /-! ## The check -/
 
@@ -632,7 +720,7 @@ the spec is memory-free. -/
 def sideRM (DS : DesignCert) (sp : RefMapSpec) : Bool :=
   specSideOK DS sp && (sp.alpha.length == sp.LS.fws.length) && (sp.init.length == sp.LS.fws.length)
     && (List.range sp.LS.fws.length).all (fun k => sp.groups.any (·.contains k))
-    && sp.LS.mds.isEmpty
+    && sp.LS.mds.isEmpty && (sp.cz.isNone || sp.R0 == 0)
 
 def checkRM (sp : RefMapSpec) (rb : Except String (List StepO × SymSt))
     (runs : List (Case × Except String RunRM)) (pfB : ByteArray) (pfS : List (List ByteArray)) :
@@ -888,7 +976,7 @@ theorem nofire_eval {σ : Asg} {C : Ports} (c : Nat) :
 /-- A refuted obligation whose common part holds leaves its bad part false. -/
 theorem obl_bad_false {σ : Asg} {sp : RefMapSpec} {cas : Case} {R : RunRM} {ti : Nat} {t : RTarget}
     {φ : BVLogicalExpr} (hc : R.st.Consistent σ) (h : oblRM sp cas R ti t = some φ) (hU : φ.Unsat)
-    (hcom : ∀ cs, commonLits sp cas R ti = some cs → (conjE cs).eval σ = true) :
+    (hcom : ∀ cs, commonOf sp cas R ti t = some cs → (conjE cs).eval σ = true) :
     ∃ bad, badLit sp R t = some bad ∧ bad.eval σ = false := by
   simp only [oblRM, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.some.injEq] at h
@@ -926,6 +1014,46 @@ theorem commonLits_true {σ : Asg} {sp : RefMapSpec} {cas : Case} {R : RunRM} {t
     simp only [conjE, eval_and, hA, hB, hyps_eval hS ho sp.inv.conjs hall _ _ hhs,
       propOf_sound ho hact', hact]
     rfl
+
+theorem commonLitsC_true {σ : Asg} {sp : RefMapSpec} {cas : Case} {R : RunRM} {ti : Nat}
+    {st : StateM} {outs : Array BV}
+    (hS : SRel σ (stateVarT sp.inv.L (sp.inv.tmplOf cas) 0) (StateM.encStateM st))
+    (ho : SRel σ R.a.2.1 (encBVs outs)) (hA : R.a.1.eval σ = true) (hB : (inLitB sp).eval σ = true)
+    (hall : sp.inv.conjs.all (·.holds st.flops outs) = true) (hact : ActiveAt sp outs) :
+    ∀ cs, commonLitsC sp cas R ti = some cs → (conjE cs).eval σ = true := by
+  intro cs h
+  unfold ActiveAt at hact
+  unfold commonLitsC at h
+  cases hp : sp.active with
+  | none =>
+    simp only [hp, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨hs, hhs, a, rfl, rfl⟩ := h
+    simp only [conjE, eval_and, hA, hB, hyps_eval hS ho sp.inv.conjs hall _ _ hhs]
+    rfl
+  | some p =>
+    simp only [hp] at hact
+    simp only [hp, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨hs, hhs, act, hact', rfl⟩ := h
+    simp only [conjE, eval_and, hA, hB, hyps_eval hS ho sp.inv.conjs hall _ _ hhs,
+      propOf_sound ho hact', hact]
+    rfl
+
+theorem commonOf_true {σ : Asg} {sp : RefMapSpec} {cas : Case} {R : RunRM} {ti : Nat} {t : RTarget}
+    {st : StateM} {outs : Array BV}
+    (hS : SRel σ (stateVarT sp.inv.L (sp.inv.tmplOf cas) 0) (StateM.encStateM st))
+    (ho : SRel σ R.a.2.1 (encBVs outs)) (hA : R.a.1.eval σ = true)
+    (hB : t.isCausal = false → R.b.1.eval σ = true) (hIB : (inLitB sp).eval σ = true)
+    (hall : sp.inv.conjs.all (·.holds st.flops outs) = true) (hact : ActiveAt sp outs) :
+    ∀ cs, commonOf sp cas R ti t = some cs → (conjE cs).eval σ = true := by
+  intro cs h
+  unfold commonOf at h
+  cases hc : t.isCausal
+  · rw [hc] at h
+    exact commonLits_true hS ho hA (hB hc) hall hact cs (by simpa using h)
+  · rw [hc] at h
+    exact commonLitsC_true hS ho hA hIB hall hact cs (by simpa using h)
 
 /-! ## Soundness: the base -/
 
@@ -1020,13 +1148,26 @@ theorem rm_base (hrI : MemResidual DI RI) (hAI : admitsWB DI = true)
     rw [(fj j hj).1]
     exact hgood j (by omega)
   -- so the active output and the initial map hold
-  have key : ∀ act, φB = coi bst (conjE [conjE (bsteps.map (·.1)), .not (conjE (act :: inits))]) →
+  have key : ∀ act body, baseBody sp (conjE [conjE (bsteps.map (·.1)), .not (conjE (act :: inits))])
+        (sp.cz.bind fun c => baseBadC sp c st0) = some body → φB = coi bst body →
       (conjE (act :: inits)).eval (extendSt xs.toArray bst) = true := by
-    intro act hφ
+    intro act body hbody hφ
     cases hb : (conjE (act :: inits)).eval (extendSt xs.toArray bst)
     · exfalso
-      have hev := eval_coi hc (body := conjE [conjE (bsteps.map (·.1)), .not (conjE (act :: inits))])
-        (by rw [eval_conjE]; simp only [List.all_cons, List.all_nil, eval_not, hasm, hb]; rfl)
+      have hold : (conjE [conjE (bsteps.map (·.1)), .not (conjE (act :: inits))]).eval
+          (extendSt xs.toArray bst) = true := by
+        rw [eval_conjE]; simp only [List.all_cons, List.all_nil, eval_not, hasm, hb]; rfl
+      have hbt : body.eval (extendSt xs.toArray bst) = true := by
+        unfold baseBody at hbody
+        split at hbody
+        · simp only [Option.some.injEq] at hbody; subst hbody; exact hold
+        · simp only [Option.map_eq_some_iff] at hbody
+          obtain ⟨b, -, rfl⟩ := hbody
+          simp only [BVLogicalExpr.eval, BoolExpr.eval, Gate.eval]
+          rw [show BoolExpr.eval (fun x => x.eval (extendSt xs.toArray bst))
+            (conjE [conjE (bsteps.map (·.1)), .not (conjE (act :: inits))]) = true from hold]
+          rfl
+      have hev := eval_coi hc (body := body) hbt
       rw [← hφ, hUB] at hev; cases hev
     · rfl
   have hinit : ∀ (inits' : List BVLogicalExpr), (conjE inits').eval (extendSt xs.toArray bst) = true →
@@ -1038,14 +1179,14 @@ theorem rm_base (hrI : MemResidual DI RI) (hAI : admitsWB DI = true)
   cases hp : sp.active with
   | none =>
     simp only [hp, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hrest
-    obtain ⟨_, rfl, hφ⟩ := hrest
-    have hk := key (.const true) hφ.symm
+    obtain ⟨_, rfl, body, hbody, hφ⟩ := hrest
+    have hk := key (.const true) body hbody hφ.symm
     simp only [conjE, eval_and, Bool.and_eq_true] at hk
     exact ⟨hinit inits hk.2 hinits, by simp [ActiveAt, hp], hα.1⟩
   | some p =>
     simp only [hp, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hrest
-    obtain ⟨a, ha, hφ⟩ := hrest
-    have hk := key a hφ.symm
+    obtain ⟨a, ha, body, hbody, hφ⟩ := hrest
+    have hk := key a body hbody hφ.symm
     simp only [conjE, eval_and, Bool.and_eq_true] at hk
     refine ⟨hinit inits hk.2 hinits, ?_, hα.1⟩
     simp only [ActiveAt, hp]
@@ -1056,21 +1197,25 @@ end
 /-! ## Soundness: a step -/
 
 theorem mem_comm {sp : RefMapSpec} {g : List Nat} (h : g ∈ sp.groups) : RTarget.comm g ∈ targetsRM sp := by
-  simp only [targetsRM, List.mem_append, List.mem_map]
+  apply List.mem_append_left
+  simp only [targetsRM0, List.mem_append, List.mem_map]
   exact Or.inl (Or.inl (Or.inl (Or.inr ⟨g, h, rfl⟩)))
 
 theorem mem_allow {sp : RefMapSpec} {j : Nat} (h : j < sp.slots.length) :
     RTarget.allow j ∈ targetsRM sp := by
-  simp only [targetsRM, List.mem_append, List.mem_map, List.mem_range]
+  apply List.mem_append_left
+  simp only [targetsRM0, List.mem_append, List.mem_map, List.mem_range]
   exact Or.inl (Or.inl (Or.inr ⟨j, h, rfl⟩))
 
 theorem mem_obs {sp : RefMapSpec} {j : Nat} (h : j < sp.slots.length) : RTarget.obs j ∈ targetsRM sp := by
-  simp only [targetsRM, List.mem_append, List.mem_map, List.mem_range]
+  apply List.mem_append_left
+  simp only [targetsRM0, List.mem_append, List.mem_map, List.mem_range]
   exact Or.inl (Or.inr ⟨j, h, rfl⟩)
 
 theorem mem_active {sp : RefMapSpec} {p : PropSpec} (h : sp.active = some p) :
     RTarget.active ∈ targetsRM sp := by
-  simp [targetsRM, h]
+  apply List.mem_append_left
+  simp [targetsRM0, h]
 
 theorem mem_ranked {sp : RefMapSpec} {c : Nat} {ch : ChanS} {r : Nat × Nat} (hc : sp.chans[c]? = some ch)
     (hr : ch.rank = some r) :
@@ -1079,7 +1224,8 @@ theorem mem_ranked {sp : RefMapSpec} {c : Nat} {ch : ChanS} {r : Nat × Nat} (hc
     simp only [rankedChans, List.mem_filter, List.mem_range, hc, hr, Option.isSome_some, and_true]
     exact (List.getElem?_eq_some_iff.mp hc).1
   refine ⟨?_, ?_, ?_⟩ <;>
-  · simp only [targetsRM, List.mem_append, List.mem_flatMap]
+  · apply List.mem_append_left
+    simp only [targetsRM0, List.mem_append, List.mem_flatMap]
     exact Or.inr ⟨c, hmem, by simp⟩
 
 theorem bit_of_advLit_false {σ : Asg} {k : BVExpr 1} {rest : List BVLogicalExpr}
@@ -1107,7 +1253,7 @@ theorem rm_step (hrI : MemResidual DI RI) (hAI : admitsWB DI = true)
   unfold sideRM at hsideRM
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range, List.any_eq_true,
     List.contains_iff_mem] at hsideRM
-  obtain ⟨⟨⟨⟨hside, -⟩, -⟩, hcover⟩, -⟩ := hsideRM
+  obtain ⟨⟨⟨⟨⟨hside, -⟩, -⟩, hcover⟩, -⟩, -⟩ := hsideRM
   have hsideC := (conjT_parts hconj).1
   have hinv := invT_all hrI hAI hconj hins
   have rt : ∀ n, runtimeFullOKB DI (ins n) (traceM DI s0 ins n) (edgesAll DI) = true :=
@@ -1175,12 +1321,20 @@ theorem rm_step (hrI : MemResidual DI RI) (hAI : admitsWB DI = true)
   -- every target's bad case is false
   have hA : R.a.1.eval σ = true := by rw [f0.1]; exact hgood n (by omega)
   have hB : R.b.1.eval σ = true := by rw [f1.1]; exact hgood (n + 1) (Nat.le_refl _)
+  have hIB : (inLitB sp).eval σ = true := by
+    have hag1 := insVals_agree hins 2 hag.2 1 (by decide)
+    simp only [Nat.one_mul] at hag1
+    unfold inLitB
+    rw [eval_inAsmE (hins (n + 1)) hag1 sp.inv.asmIn hrange]
+    have := hgood (n + 1) (Nat.le_refl _)
+    simp only [asmBit, Bool.and_eq_true] at this
+    exact this.2
   have tfalse : ∀ t ∈ targetsRM sp, ∃ bad, badLit sp R t = some bad
       ∧ BVLogicalExpr.eval σ bad = false := by
     intro t ht
     obtain ⟨ti, hti, rfl⟩ := List.getElem_of_mem ht
     obtain ⟨φ, hφ, hU⟩ := hobl ti hti
-    exact obl_bad_false hc hφ hU (commonLits_true hS f0.2.1 hA hB hprev hact)
+    exact obl_bad_false hc hφ hU (commonOf_true hS f0.2.1 hA (fun _ => hB) (hIB) hprev hact)
   -- (1) the chain ends in the next cycle's map state
   have hend : chainC DS sp (portsAt DI s0 ins n) (alphaSt sp (outM DI s0 ins n)) sp.slots
       = alphaSt sp (outM DI s0 ins (n + 1)) := by
@@ -1314,6 +1468,249 @@ theorem rm_step (hrI : MemResidual DI RI) (hAI : admitsWB DI = true)
       simp only [selOf, this]
 
 end
+
+/-! ## Soundness: the causal part -/
+
+/-- The ports of cycle `n` and of the cycle before (at cycle 0, the cycle's own). -/
+noncomputable def portsPAt (DI : DesignCert) (s0 : StateM) (ins : Nat → RuntimeInput) : Nat → PortsP
+  | 0 => ⟨ins 0, outM DI s0 ins 0, ins 0, outM DI s0 ins 0⟩
+  | n + 1 => ⟨ins (n + 1), outM DI s0 ins (n + 1), ins n, outM DI s0 ins n⟩
+
+/-- The input constants of a cycle hold. -/
+def InOK (sp : RefMapSpec) (i : RuntimeInput) : Prop := inAsmOK i sp.inv.asmIn = true
+
+/-- **The causal facts of a checked map** with a causal part `c`. At cycle 0, from its input
+constants alone, and at cycle `n+1`, from the assumptions up to `n` and the input constants at
+`n+1`: the assumption output is its port formula, and every guarantee holds. -/
+structure RefMapFactsC (DI : DesignCert) (sp : RefMapSpec) (s0 : StateM)
+    (ins : Nat → RuntimeInput) (c : CausalS) : Prop where
+  zero : InOK sp (ins 0) →
+    asmOutBit (outM DI s0 ins 0) sp.inv.asmOut = c.asmF.bit (portsPAt DI s0 ins 0)
+    ∧ ∀ g ∈ c.guarF, g.bit (portsPAt DI s0 ins 0) = true
+  step : ∀ n, Good DI sp s0 ins n → InOK sp (ins (n + 1)) → ActiveAt sp (outM DI s0 ins n) →
+    asmOutBit (outM DI s0 ins (n + 1)) sp.inv.asmOut = c.asmF.bit (portsPAt DI s0 ins (n + 1))
+    ∧ ∀ g ∈ c.guarF, g.bit (portsPAt DI s0 ins (n + 1)) = true
+
+theorem asmOutLit_sound {σ : Asg} {so : SVal} {outs : Array BV} (ho : SRel σ so (encBVs outs))
+    {asmOut : Option PropSpec} {a : BVLogicalExpr} (h : asmOutLit so asmOut = some a) :
+    a.eval σ = asmOutBit outs asmOut := by
+  cases asmOut with
+  | none => simp only [asmOutLit, Option.some.injEq] at h; subst h; rfl
+  | some p => exact propOf_sound ho h
+
+theorem mem_asmdef {sp : RefMapSpec} {c : CausalS} (h : sp.cz = some c) : RTarget.asmdef ∈ targetsRM sp := by
+  apply List.mem_append_right
+  simp [causalTargets, h]
+
+theorem mem_guar {sp : RefMapSpec} {c : CausalS} (h : sp.cz = some c) {k : Nat} (hk : k < c.guarF.length) :
+    RTarget.guar k ∈ targetsRM sp := by
+  apply List.mem_append_right
+  simp only [causalTargets, h, List.mem_cons, List.mem_map, List.mem_range]
+  exact Or.inr ⟨k, hk, rfl⟩
+
+theorem mapM_sym_all {σ : Asg} {P : SPortsP} {C : PortsP} (hP : PortsPRel σ P C) :
+    ∀ (gs : List PF) (es : List (BVExpr 1)), gs.mapM (·.sym P) = some es →
+      (conjE (es.map advLit)).eval σ = gs.all (·.bit C)
+  | [], es, h => by simp at h; subst h; rfl
+  | g :: gs, es, h => by
+      simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+        Option.some.injEq] at h
+      obtain ⟨e, he, es', hes', rfl⟩ := h
+      simp only [List.map_cons, conjE, eval_and, eval_advLit, PF.sym_sound hP g e he,
+        mapM_sym_all hP gs es' hes', List.all_cons]
+
+section
+variable {DI DS : DesignCert} {RI RS : Stepper} {sp : RefMapSpec} {s0 : StateM}
+  {pfIB pfB : ByteArray} {pfIS pfS : List (List ByteArray)} {ins : Nat → RuntimeInput}
+
+theorem rm_step_c (hrI : MemResidual DI RI) (hAI : admitsWB DI = true)
+    (hrS : MemResidual DS RS) (hAS : admitsWB DS = true)
+    (hchk : runRefMapOf DI DS RI RS sp s0 pfIB pfIS pfB pfS = true)
+    (hins : ∀ n, (ins n).toList.map BV.width = sp.inv.inW) {c : CausalS} (hcz : sp.cz = some c) :
+    ∀ n, Good DI sp s0 ins n → InOK sp (ins (n + 1)) → ActiveAt sp (outM DI s0 ins n) →
+      asmOutBit (outM DI s0 ins (n + 1)) sp.inv.asmOut = c.asmF.bit (portsPAt DI s0 ins (n + 1))
+      ∧ ∀ g ∈ c.guarF, g.bit (portsPAt DI s0 ins (n + 1)) = true := by
+  obtain ⟨hconj, -, -, hcases⟩ := rm_parts hchk
+  have hsideC := (conjT_parts hconj).1
+  have hinv := invT_all hrI hAI hconj hins
+  have rt : ∀ n, runtimeFullOKB DI (ins n) (traceM DI s0 ins n) (edgesAll DI) = true :=
+    fun n => runtime_of_invC hsideC (hinv n).1 (hinv n).2 (hins n)
+  have hrange := (sideOKC_parts hsideC).2.2.2.2.2
+  intro n hgood hin1 hact
+  have hprev := runConjTOf_sound hrI hAI hconj hins n (fun j hj => hgood j hj)
+  obtain ⟨cas, hcasIn, hcase⟩ :
+      ∃ cas ∈ casesRM sp, caseHolds (traceM DI s0 ins n).flops cas = true := by
+    unfold casesRM
+    split
+    · rename_i s hs
+      split
+      · rename_i cs hcs
+        have hm := (List.all_eq_true.mp hprev) _ (List.mem_of_getElem? hcs)
+        simp only [ConjK.holds, List.any_eq_true] at hm
+        exact hm
+      · exact ⟨[], List.mem_singleton_self _, rfl⟩
+    · exact ⟨[], List.mem_singleton_self _, rfl⟩
+  obtain ⟨R, hR, hsc, hobl⟩ := hcases cas hcasIn
+  obtain ⟨st, l0, l1, st1, hstep, hl0, hσ0, hl1, hσ1, hch, hen⟩ := rmRun_parts hR
+  have x1 : st1.Extends R.st := en0S_extends _ _ _ _ hen
+  have x2 : st.Extends R.st := (chainS_extends _ _ _ _ _ _ hch).trans x1
+  have hbS := (unrollO_extends 2 _ _ _ _ _ hstep).1.1
+  let xs := stateVals (traceM DI s0 ins n) ++ insVals ins n 2
+  have hxl : xs.length = R.st.base := by
+    rw [← x2.1, ← hbS, List.length_append, stateVals_length (hinv n).1, insVals_length hins]
+  obtain ⟨hc, hag⟩ := extendSt_agree hxl hsc
+  generalize extendSt xs.toArray R.st = σ at hc hag
+  rw [AgreeAt_append, stateVals_length (hinv n).1, Nat.zero_add] at hag
+  have hT := tmplOf_holds (hinv n).1 hprev hcase
+  have hS := stateVarT_rel (hinv n).1 hag.1 hT
+  have facts := unrollO_sound hrange hrI hAI hins hc 2 n _ _ _ _ _ hstep x2
+    (insVals_agree hins 2 hag.2) hS
+  have f0 := facts 0 (by simp) (fun i hi => by
+    have : i = 0 := by omega
+    subst this; simpa using rt n)
+  have f1 := facts 1 (by simp) (fun i hi => by
+    rcases Nat.lt_or_ge i 1 with h | h
+    · have : i = 0 := by omega
+      subst this; simpa using rt n
+    · have : i = 1 := by omega
+      subst this; simpa using rt (n + 1))
+  simp only [List.getElem_cons_zero, List.getElem_cons_succ, Nat.add_zero] at f0 f1
+  have hag0 := insVals_agree hins 2 hag.2 0 (by decide)
+  simp only [Nat.zero_mul, Nat.add_zero] at hag0
+  have hag1 := insVals_agree hins 2 hag.2 1 (by decide)
+  simp only [Nat.one_mul] at hag1
+  have hPP : PortsPRel σ (portsPS sp R.a R.b) (portsPAt DI s0 ins (n + 1)) :=
+    ⟨inputVar_rel (hins (n + 1)) hag1, f1.2.1, inputVar_rel (hins n) hag0, f0.2.1⟩
+  have hA : R.a.1.eval σ = true := by rw [f0.1]; exact hgood n (Nat.le_refl _)
+  have hIB : (inLitB sp).eval σ = true := by
+    unfold inLitB
+    rw [eval_inAsmE (hins (n + 1)) hag1 sp.inv.asmIn hrange]
+    exact hin1
+  have tfalse : ∀ t ∈ targetsRM sp, t.isCausal = true → ∃ bad, badLit sp R t = some bad
+      ∧ BVLogicalExpr.eval σ bad = false := by
+    intro t ht hct
+    obtain ⟨ti, hti, rfl⟩ := List.getElem_of_mem ht
+    obtain ⟨φ, hφ, hU⟩ := hobl ti hti
+    exact obl_bad_false hc hφ hU (commonOf_true hS f0.2.1 hA (fun h => by rw [hct] at h; cases h)
+      hIB hprev hact)
+  refine ⟨?_, ?_⟩
+  · obtain ⟨bad, hbad, hbf⟩ := tfalse .asmdef (mem_asmdef hcz) rfl
+    simp only [badLit, hcz, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq] at hbad
+    obtain ⟨ao, hao, f, hf, rfl⟩ := hbad
+    simp only [eval_not, Bool.not_eq_false', BVLogicalExpr.eval, BoolExpr.eval, Gate.eval,
+      beq_iff_eq] at hbf
+    rw [← asmOutLit_sound f1.2.1 hao, ← PF.sym_sound hPP c.asmF f hf, ← eval_advLit]
+    exact hbf
+  · intro g hg
+    obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hg
+    obtain ⟨bad, hbad, hbf⟩ := tfalse (.guar k) (mem_guar hcz hk) rfl
+    simp only [badLit, hcz, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq, List.getElem?_eq_getElem hk] at hbad
+    obtain ⟨f, hf, rfl⟩ := hbad
+    simp only [eval_not, Bool.not_eq_false', eval_advLit] at hbf
+    rw [← PF.sym_sound hPP _ f hf]
+    exact hbf
+
+theorem rm_base_c (hrI : MemResidual DI RI) (hAI : admitsWB DI = true)
+    (hconj : runConjTOf DI RI sp.inv s0 pfIB pfIS = true)
+    (hins : ∀ n, (ins n).toList.map BV.width = sp.inv.inW)
+    {bsteps : List StepO} {bst : SymSt} (hbrun : baseRunRM DI RI sp s0 = .ok (bsteps, bst))
+    (hbsc : scopedB bst = true) {φB : BVLogicalExpr} (hφB : baseOblRM sp bst bsteps = some φB)
+    (hUB : φB.Unsat) {c : CausalS} (hcz : sp.cz = some c) :
+    InOK sp (ins 0) →
+      asmOutBit (outM DI s0 ins 0) sp.inv.asmOut = c.asmF.bit (portsPAt DI s0 ins 0)
+      ∧ ∀ g ∈ c.guarF, g.bit (portsPAt DI s0 ins 0) = true := by
+  intro hin0
+  have hside := (conjT_parts hconj).1
+  have hinv := invT_all hrI hAI hconj hins
+  have rt : ∀ n, runtimeFullOKB DI (ins n) (traceM DI s0 ins n) (edgesAll DI) = true :=
+    fun n => runtime_of_invC hside (hinv n).1 (hinv n).2 (hins n)
+  have hrange := (sideOKC_parts hside).2.2.2.2.2
+  obtain ⟨hx, hlen⟩ := unrollO_extends (sp.R0 + 1) _ _ _ _ _ hbrun
+  let xs := insVals ins 0 (sp.R0 + 1)
+  have hxl : xs.length = bst.base := by
+    rw [← hx.1, insVals_length hins]
+  obtain ⟨hc, hag⟩ := extendSt_agree hxl hbsc
+  have facts := unrollO_sound hrange hrI hAI hins hc (sp.R0 + 1) 0 0 _ _ _ _ hbrun (.refl _)
+    (fun j hj => by simpa using insVals_agree hins (sp.R0 + 1) hag j hj) .conc
+  simp only [baseOblRM, Option.bind_eq_bind, Option.bind_eq_some_iff] at hφB
+  obtain ⟨st0, hs0, sR, hsR, ls, hls, inits, hinits, hrest⟩ := hφB
+  have core : ∀ act body, baseBody sp (conjE [conjE (bsteps.map (·.1)), .not (conjE (act :: inits))])
+      (sp.cz.bind fun c => baseBadC sp c st0) = some body → coi bst body = φB →
+      asmOutBit (outM DI s0 ins 0) sp.inv.asmOut = c.asmF.bit (portsPAt DI s0 ins 0)
+      ∧ ∀ g ∈ c.guarF, g.bit (portsPAt DI s0 ins 0) = true := by
+    intro act body hbody hφ
+    have h0lt : 0 < bsteps.length := (List.getElem?_eq_some_iff.mp hs0).1
+    have e0 : bsteps[0]'h0lt = st0 := (List.getElem?_eq_some_iff.mp hs0).2
+    have f0 : StepFactsO (extendSt xs.toArray bst) sp.inv.asmOut sp.inv.asmIn (outM DI s0 ins 0)
+        (ins 0) (traceM DI s0 ins 1) st0 := by
+      have := facts 0 h0lt (fun i _ => by simpa using rt i)
+      rw [e0] at this; simpa using this
+    have hag0 : AgreeAt (extendSt xs.toArray bst) 0 (inputVals (ins 0)) := by
+      simpa using insVals_agree hins (sp.R0 + 1) hag 0 (by omega)
+    have hP0 : PortsPRel (extendSt xs.toArray bst) (portsP0 sp st0) (portsPAt DI s0 ins 0) :=
+      ⟨inputVar_rel (hins 0) hag0, f0.2.1, inputVar_rel (hins 0) hag0, f0.2.1⟩
+    -- the causal disjunct of the body
+    simp only [baseBody, hcz, Option.bind_some, Option.map_eq_some_iff] at hbody
+    obtain ⟨nb, hnb, rfl⟩ := hbody
+    simp only [baseBadC, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at hnb
+    obtain ⟨ao, hao, f, hf, gs, hgs, rfl⟩ := hnb
+    have hnbf : (conjE [inAsmE sp.inv.inW 0 sp.inv.asmIn,
+        .not (conjE (.gate .beq ao (advLit f) :: gs.map advLit))]).eval (extendSt xs.toArray bst) = false := by
+      cases hb : (conjE [inAsmE sp.inv.inW 0 sp.inv.asmIn,
+          .not (conjE (.gate .beq ao (advLit f) :: gs.map advLit))]).eval (extendSt xs.toArray bst)
+      · rfl
+      · exfalso
+        have hev := eval_coi hc (body := .gate .or (conjE [conjE (bsteps.map (·.1)),
+            .not (conjE (act :: inits))]) (conjE [inAsmE sp.inv.inW 0 sp.inv.asmIn,
+            .not (conjE (.gate .beq ao (advLit f) :: gs.map advLit))])) (by
+          simp only [BVLogicalExpr.eval, BoolExpr.eval, Gate.eval] at hb ⊢
+          rw [hb]; simp)
+        rw [hφ, hUB] at hev; cases hev
+    have hin0' : (inAsmE sp.inv.inW 0 sp.inv.asmIn).eval (extendSt xs.toArray bst) = true := by
+      rw [eval_inAsmE (hins 0) hag0 sp.inv.asmIn hrange]; exact hin0
+    have hY : (conjE (.gate .beq ao (advLit f) :: gs.map advLit)).eval (extendSt xs.toArray bst)
+        = true := by
+      rw [eval_conjE] at hnbf
+      simp only [List.all_cons, List.all_nil, hin0', eval_not, Bool.true_and, Bool.and_true,
+        Bool.not_eq_false'] at hnbf
+      exact hnbf
+    rw [eval_conjE, List.all_cons, Bool.and_eq_true] at hY
+    obtain ⟨heq, hall⟩ := hY
+    have heq' : ao.eval (extendSt xs.toArray bst) = (advLit f).eval (extendSt xs.toArray bst) := by
+      simpa [BVLogicalExpr.eval, BoolExpr.eval, Gate.eval] using heq
+    rw [← eval_conjE] at hall
+    refine ⟨?_, ?_⟩
+    · rw [← asmOutLit_sound f0.2.1 hao, ← PF.sym_sound hP0 c.asmF f hf, ← eval_advLit]
+      exact heq'
+    · intro g hg
+      have := mapM_sym_all hP0 c.guarF gs hgs
+      rw [this, List.all_eq_true] at hall
+      exact hall g hg
+  cases hp : sp.active with
+  | none =>
+    simp only [hp, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hrest
+    obtain ⟨_, rfl, body, hbody, hφ⟩ := hrest
+    exact core _ body hbody hφ
+  | some p =>
+    simp only [hp, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hrest
+    obtain ⟨a, -, body, hbody, hφ⟩ := hrest
+    exact core a body hbody hφ
+end
+
+/-- **The causal part of the check is sound**: a map with a causal part `c` that passes has
+`RefMapFactsC`. -/
+theorem runRefMapOf_sound_c {DI DS : DesignCert} {RI RS : Stepper} {sp : RefMapSpec} {s0 : StateM}
+    {pfIB pfB : ByteArray} {pfIS pfS : List (List ByteArray)} (hrI : MemResidual DI RI)
+    (hAI : admitsWB DI = true) (hrS : MemResidual DS RS) (hAS : admitsWB DS = true)
+    (hchk : runRefMapOf DI DS RI RS sp s0 pfIB pfIS pfB pfS = true)
+    {ins : Nat → RuntimeInput} (hins : ∀ n, (ins n).toList.map BV.width = sp.inv.inW)
+    {c : CausalS} (hcz : sp.cz = some c) :
+    RefMapFactsC DI sp s0 ins c := by
+  obtain ⟨hconj, -, ⟨bsteps, bst, hbrun, hbsc, φB, hφB, hUB⟩, -⟩ := rm_parts hchk
+  exact ⟨rm_base_c hrI hAI hconj hins hbrun hbsc hφB hUB hcz, rm_step_c hrI hAI hrS hAS hchk hins hcz⟩
 
 /-- **The refinement-map check is sound.** On every run of the implementation from `s0`, the
 base holds at `R0` and every cycle from `R0` on satisfies `CycleOK`, the active output and the

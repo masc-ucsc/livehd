@@ -17,6 +17,9 @@ import HDLProof.Theory.Progress
 import HDLProof.Check.RefMapRef
 import HDLProof.Check.RefMapExec
 import HDLProof.Check.RefMapWire
+import HDLProof.Check.MooreOut
+import HDLProof.Check.RefMapCausal
+import HDLProof.Check.RefMapWireN
 import HDLProof.Theory.OutOK
 import HDLProof.Sym.Closed
 
@@ -108,5 +111,50 @@ namespace HDLProof
 #audit_axioms Theory.SpecRefinesO.annot_run
 #audit_axioms Theory.SpecRefinesO.chan_run
 #audit_axioms Theory.Exec.map_annot
+
+-- The Moore-only spec facts (AXI plan X2, decision 4): Moore and persistence, no confluence (a memory
+-- spec); a run's refinement and its progress from them.
+#audit_axioms Check.runSpecFactsMOf_sound
+#audit_axioms Check.SpecFactsOK.toM
+#audit_axioms Check.execOf_refines_m
+#audit_axioms Check.progress_of_facts_m
+#audit_axioms Check.SpecFactsMChecked.passes
+#audit_axioms Check.SpecFactsMCheckedOn.passes
+#audit_axioms Check.SpecFactsPass.toM
+#audit_axioms Check.specFactsM_pass
+#audit_axioms Check.refmap_progress_m_any
+#audit_axioms Check.execR_refines_m
+#audit_axioms Theory.channel_progress_p
+-- The per-output Moore check with held inputs (X2, decision 3).
+#audit_axioms Check.isMooreOut_sound
+#audit_axioms Check.refOut_moore
+-- Assumptions and guarantees over ports, in causal form (X2, decision 2): formulas over a cycle's
+-- ports and the previous cycle's, the causal targets' soundness, and the results over ports.
+#audit_axioms Kit.PF.sym_sound
+#audit_axioms Kit.PF.bit_ren
+#audit_axioms Kit.PF.bit_all
+#audit_axioms Check.runRefMapOf_sound_c
+#audit_axioms Check.passesC_parts
+#audit_axioms Check.good_of_port
+#audit_axioms Check.guar_causal
+#audit_axioms Check.portsPR_inp
+#audit_axioms Check.portsPR_out
+#audit_axioms Kit.PF.renEq_bit
+-- Wired products of N components (X2, several wires): the theory, the certificate instance, and
+-- the evaluated checks of a schedule and of a wire's two slots.
+#audit_axioms Theory.prodN_run
+#audit_axioms Theory.Exec.prodN_refines
+#audit_axioms Theory.ag_inductionN
+#audit_axioms Check.proj_sched
+#audit_axioms Check.projN_none
+#audit_axioms Check.schedEvs_def
+#audit_axioms Check.execR_refines_f
+#audit_axioms Check.refmap_wireN
+#audit_axioms Check.wiresApart_of
+#audit_axioms Check.schedBelow_of
+#audit_axioms Check.BitE.renEq_bit
+#audit_axioms Check.refOut_width
+#audit_axioms Check.wordsOK_sound
+#audit_axioms Check.wireCk_sound
 
 end HDLProof

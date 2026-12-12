@@ -5,9 +5,10 @@ stuttering, and the spec's own facts.
   sym_refmap refmap <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [sim|simS|simI:fp|ir|vc (default vc)] [emit:[f1:|f2:]<file>]
                     [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]
                     [cache] [solver:<cadical>] [work:<dir>]
-  sym_refmap specfacts <file.refmap> [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc (default vc)] [emit:[f1:|f2:]<file>]
+  sym_refmap specfacts <file.refmap> [moore] [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc (default vc)] [emit:[f1:|f2:]<file>]
                     [lit] [litS:<module>=<constant>]
                     [cache] [solver:<cadical>] [work:<dir>]
+  sym_refmap moore <cert> held:<input>,... out:<output>,...|all [emit:f1:<file> [lit] [litI:<module>=<constant>]]
   sym_refmap judge <file.refmap> trace:<file.tsv> | random:<steps>,<runs>[,<seed>]
                     [sim:fp|ir|vc] [check:<steps>] [classify:<K>] [horizon:<H>] [tries:<n>]
                     [control:pos|neg [delay:<out>=<k>,...] [flip:<out>@<valid>,...]]
@@ -90,17 +91,31 @@ whatever the run's length, and the remaining runs are skipped.
 The `.refmap` file names both certificates and everything else by the names in their
 `_io.json` sidecars; its grammar is in `pass/lean/tools/formats/refmap.md`.
 
+`moore` is the per-output Moore check with some inputs held (`Check.isMooreOut`, decision 3 of
+the AXI plan's X2): each named output (`out:all` by default) is the same for any two input
+vectors that agree on the held inputs (`held:rst_ni`: a flop with an asynchronous reset on a held
+input is then a register). No solver. `RESULT: MOORE OUTPUTS PROVED` (exit 0), `NOT MOORE: [outputs]`
+(exit 1). `emit:f1:<file>` (with `lit`, `litI:` as for `refmap`) states it as
+`checked : MooreOutChecked DI held outs`.
+
 `refmap` proves, in this order:
 - the implementation's invariant (the `inv` conj spec, as `sym_verify conj:`);
 - the base: from the all-zero state through `reset` cycles, the active output and the
   initial map hold;
 - per case of the invariant's split, one obligation per target: comm per spec register group,
-  allow and obs per slot, active, and rankLe/rankLt/rankSel per ranked channel.
+  allow and obs per slot, active, and rankLe/rankLt/rankSel per ranked channel; with a causal
+  part (`asm_port`, `guar` lines), `asm_port` (the assumption output at `n+1` is its port formula)
+  and `guar#k` per guarantee, each assuming the assumption output at `n` only (at `n+1` the input
+  constants), and the base also checks both at cycle 0 from the input constants alone
+  (`runRefMapOf_sound_c`, `RefMapFactsC`).
 The verdict is the verified check `runRefMapOf` (`runRefMapOf_sound`), evaluated over the
 runs built here: `runConjTOf && sideRM && checkRM`, which is `runRefMapOf` by definition.
 
 `specfacts` proves the spec's Moore and confluence facts (`runSpecFactsOf`,
-`runSpecFactsOf_sound`).
+`runSpecFactsOf_sound`). `specfacts ... moore` (the Moore-only mode, for a spec that is not
+confluent, such as a memory) proves Moore and persistence only (`runSpecFactsMOf`,
+`runSpecFactsMOf_sound`, `SpecFactsMOK`): enough for a run's refinement (`execOf_refines_m`,
+`execR_refines_m`) and for progress (`refmap_progress_m_any`), not for `refmap_compose`.
 
 `emit:` writes a theorem file for the verdict, with the certificates included as text. On fp
 (both designs) it is stated as `Check.RefMapChecked` / `Check.SpecFactsChecked` on the fused
@@ -144,6 +159,7 @@ and the nonzero inputs. Untrusted diagnostics: no verdict uses it.
 -/
 import HDLProof.Check.RefMapCompose
 import HDLProof.Check.RefMapRef
+import HDLProof.Check.MooreOut
 import HDLProof.Kit.Driver
 import HDLProof.Kit.ConjRun
 -- the .refmap file: ports, Booleans, words, chan and slot lines, the judge's contract
@@ -293,6 +309,22 @@ def buildRM (lines : List RMLine) (implCert specCert : String) (invPath : Option
     | _ => return .error "group <reg>,<reg>,..."
   for k in List.range nS do
     unless covered.contains k do groups := groups ++ [[k]]
+  -- the causal part: the assumption output's port formula and the guarantees (decision 2)
+  let asmPort ← match one "asm_port" with
+    | some [tok] => match parsePF NI tok with
+      | .ok f => pure (some f)
+      | .error e => return .error s!"asm_port: {e}"
+    | some _ => return .error "asm_port <formula> (no spaces)"
+    | none => pure none
+  let mut guars : List PF := []
+  for a in get "guar" do
+    match a with
+    | [tok] => match parsePF NI tok with
+      | .ok f => guars := guars ++ [f]
+      | .error e => return .error s!"guar: {e}"
+    | _ => return .error "guar <formula> (no spaces)"
+  let cz : Option CausalS := if asmPort.isNone && guars.isEmpty then none
+    else some { asmF := asmPort.getD .tt, guarF := guars }
   let split ← match one "split" with
     | some [nm] =>
         match conjName.toList.idxOf? nm with
@@ -301,7 +333,7 @@ def buildRM (lines : List RMLine) (implCert specCert : String) (invPath : Option
     | _ => pure none
   let sp : RefMapSpec := {
     inv := invSp, R0, active, alpha := alphaL, init := init.toList, chans := chans.toList,
-    slots := slots.toList, reqs, groups, split, fuelS, specInW := inputWidths DS (inputCount DS), LS }
+    slots := slots.toList, reqs, groups, split, fuelS, specInW := inputWidths DS (inputCount DS), LS, cz }
   return .ok { sp, conjName, chanName, slotName, specNames := NS, implNames := NI }
 
 /-! ## Running -/
@@ -314,6 +346,8 @@ def showTarget (B : Built) : RTarget → String
   | .rankLe c => s!"rankLe {B.chanName.getD c s!"chan{c}"}"
   | .rankLt c => s!"rankLt {B.chanName.getD c s!"chan{c}"}"
   | .rankSel c => s!"rankSel {B.chanName.getD c s!"chan{c}"}"
+  | .asmdef => "asm_port"
+  | .guar k => s!"guar#{k}"
 
 def showSTarget (B : Built) : STarget → String
   | .moore c => s!"moore {B.chanName.getD c s!"chan{c}"}"
@@ -354,7 +388,7 @@ def leanRM (sp : RefMapSpec) : String :=
   s!"\{ inv := {leanConjT sp.inv},\n    R0 := {sp.R0}, active := {pretty sp.active}, alpha := {pretty sp.alpha},\n    \
 init := {pretty sp.init},\n    chans := {pretty sp.chans},\n    slots := {pretty sp.slots},\n    \
 reqs := {pretty sp.reqs}, groups := {pretty sp.groups}, hyps := {pretty sp.hyps}, split := {pretty sp.split},\n    \
-fuelS := {sp.fuelS}, specInW := {pretty sp.specInW}, LS := {pretty sp.LS} }"
+fuelS := {sp.fuelS}, specInW := {pretty sp.specInW}, LS := {pretty sp.LS}{if sp.cz.isSome then s!",\n    cz := {pretty sp.cz}" else ""} }"
 
 /-- `target`'s path relative to directory `dir`, both resolved. -/
 def relPath (dir target : System.FilePath) : IO String := do
@@ -446,7 +480,7 @@ axiom; its docstring records the certificates' and the proofs' hashes. With `lit
 the certificates are the Lean literals they name (`litDef`) instead of `certOf` of their text. -/
 def emitFile (out : System.FilePath) (kind : String) (facts : Bool) (implCert specCert : String)
     (sf wf : Nat) (simI simS : String) (sp : RefMapSpec) (pfs : List ByteArray) (pfDefs : Unit → String)
-    (pfArgs : String) (work : System.FilePath) (lits : List Lit := []) : IO Unit := do
+    (pfArgs : String) (work : System.FilePath) (lits : List Lit := []) (moore : Bool := false) : IO Unit := do
   let dir := out.parent.getD "."
   IO.FS.createDirAll dir
   let name := safeName (out.fileStem.getD "verdict")
@@ -458,17 +492,19 @@ def emitFile (out : System.FilePath) (kind : String) (facts : Bool) (implCert sp
       | some L => litDef t c dir L
       | none => certDef t c dir
     defs := defs ++ d ++ "\n"
-  let what := if facts then s!"the spec `{specCert.splitOn "/" |>.getLast!}` has its Moore and confluence facts"
+  let what := if facts && moore then s!"the spec `{specCert.splitOn "/" |>.getLast!}` has its Moore and persistence facts (Moore-only mode)"
+    else if facts then s!"the spec `{specCert.splitOn "/" |>.getLast!}` has its Moore and confluence facts"
     else s!"`{implCert.splitOn "/" |>.getLast!}` refines `{specCert.splitOn "/" |>.getLast!}`"
   -- fp on every design: the fused-route form; otherwise the form that names each route
   let simL (s : String) : String := if s == "ir" then ".ir" else if s == "vc" then ".vc" else s!"(.fp {sf} {wf})"
   let allFp := simS == "fp" && (facts || simI == "fp")
+  let mo := if moore then "M" else ""
   let stmt := if facts then
-      (if allFp then s!"SpecFactsChecked {sf} {wf} DS spec" else s!"SpecFactsCheckedOn {simL simS} DS spec")
+      (if allFp then s!"SpecFacts{mo}Checked {sf} {wf} DS spec" else s!"SpecFacts{mo}CheckedOn {simL simS} DS spec")
     else if allFp then s!"RefMapChecked {sf} {wf} {sf} {wf} DI DS spec s0"
     else s!"RefMapCheckedOn {simL simI} {simL simS} DI DS spec s0"
   let check := if facts then
-      (if allFp then s!"runSpecFactsF {sf} {wf} DS spec {pfArgs}" else s!"runSpecFactsOn {simL simS} DS spec {pfArgs}")
+      (if allFp then s!"runSpecFacts{mo}F {sf} {wf} DS spec {pfArgs}" else s!"runSpecFacts{mo}On {simL simS} DS spec {pfArgs}")
     else if allFp then s!"runRefMapF {sf} {wf} {sf} {wf} DI DS spec s0 {pfArgs}"
     else s!"runRefMapOn {simL simI} {simL simS} DI DS spec s0 {pfArgs}"
   let routes := if facts then s!"sim:{simS}" else s!"impl sim:{simI}, spec sim:{simS}"
@@ -533,6 +569,9 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
   let jobs := max 1 (((opt "jobs").bind (·.toNat?)).getD 8)
   -- reuse an LRAT proof whose CNF in work/ is byte-identical (the check re-checks it)
   let cache := rest.contains "cache"
+  -- `moore` (specfacts only): the Moore-only mode, Moore and persistence, no confluence
+  let moore := rest.contains "moore"
+  if moore && !facts then IO.eprintln "moore: a specfacts mode (the Moore-only spec facts)"; return 2
   let solver ← match opt "solver" with
     | some s => pure s
     | none => do pure ((← IO.appDir) / "cadical").toString
@@ -610,8 +649,8 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
   if facts then
     -- the spec's Moore and confluence facts
     unless specSideOK DS sp && sp.LS.mds.isEmpty do say "  RESULT: REFUSED (spec side conditions)"; return 4
-    let ts := targetsSF sp
-    say s!"  spec facts: {sp.chans.length} channel(s), {ts.length} obligation(s)"
+    let ts := if moore then targetsSFM sp else targetsSF sp
+    say s!"  spec facts{if moore then " (moore: Moore and persistence, no confluence)" else ""}: {sp.chans.length} channel(s), {ts.length} obligation(s)"
     let mut pfs : Array ByteArray := Array.replicate ts.length ByteArray.empty
     let mut failing : List String := []
     for batch in chunksOf (List.range ts.length) jobs do
@@ -638,13 +677,16 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
     unless failing.isEmpty do
       say s!"  RESULT: SPEC FACTS FAIL: {failing}"
       return 1
-    let ok ← IO.lazyPure (fun _ => runSpecFactsOf DS RS sp pfs.toList)
+    let ok ← IO.lazyPure (fun _ => if moore then runSpecFactsMOf DS RS sp pfs.toList else runSpecFactsOf DS RS sp pfs.toList)
     if ok then
       if let some (kind, out) := emitOpt rest then
         emitFile out kind true "" specCert sf wf simI simS sp pfs.toList
-          (fun _ => s!"def pfF : List ByteArray := {leanBytesL pfs.toList}\n") "pfF" work lits
+          (fun _ => s!"def pfF : List ByteArray := {leanBytesL pfs.toList}\n") "pfF" work lits moore
         say s!"  {kind.toUpper} theorem file: {out}"
-      say "  RESULT: SPEC FACTS PROVED -- runSpecFactsOf_sound: Moore, and the channel spec is confluent"
+      if moore then
+        say "  RESULT: SPEC FACTS PROVED -- moore mode, runSpecFactsMOf_sound: Moore, and persistence (no confluence)"
+      else
+        say "  RESULT: SPEC FACTS PROVED -- runSpecFactsOf_sound: Moore, and the channel spec is confluent"
       return 0
     else
       say "  RESULT: CHECK REJECTED (the verified checker did not accept the proofs)"
@@ -1694,11 +1736,89 @@ def judgeMain (path : String) (rest : List String) : IO UInt32 := do
   say s!"  report: {report}"
   return 0
 
+/-- `sym_refmap moore <cert> held:<input>,... out:<output>,...|out:all [emit:f1:<file> [lit]
+[litI:<module>=<constant>]]`: the per-output Moore check (`Check.isMooreOut`): each named output is
+the same for any two input vectors that agree on the held inputs (typically `rst_ni`, held at 1 on a
+run). No solver: the check is a taint pass over the certificate's graph, verified as it runs
+(`taintCoversH`). `emit:f1:` states it as a named axiom `checked : MooreOutChecked DI held outs`
+(natively evaluated: trust F1); `lit` names the certificate's Lean literal, as for `refmap`. -/
+def mooreMain (cert : String) (rest : List String) : IO UInt32 := do
+  let opt (k : String) : Option String := rest.findSome? (fun t => (t.dropPrefix? (k ++ ":")).map (·.toString))
+  let D ← Projection.CertLoadAny.admitFile cert
+  let N ← loadNames cert
+  say s!"moore {cert}: outputs {D.outputs.size} inputs {N.inW.size}"
+  let mut held : List Nat := []
+  for nm in ((opt "held").getD "").splitOn "," |>.filter (!·.isEmpty) do
+    let some k := N.ins[nm]? | IO.eprintln s!"held: no input {repr nm}"; return 2
+    held := held ++ [k]
+  let outArg := (opt "out").getD "all"
+  let mut os : List Nat := []
+  if outArg == "all" then os := List.range D.outputs.size
+  else
+    for nm in outArg.splitOn "," |>.filter (!·.isEmpty) do
+      let some k := N.outs[nm]? | IO.eprintln s!"out: no output {repr nm}"; return 2
+      os := os ++ [k]
+  let heldN := held.map fun k => (N.inW.getD k ("?", 0)).1
+  let outN := os.map fun k => (N.outW.getD k ("?", 0)).1
+  say s!"  held inputs: {heldN}; outputs checked: {os.length}"
+  let t := heldTaint D held
+  unless taintCoversH D held t do say "  RESULT: REFUSED (the taint does not cover the graph)"; return 4
+  let bad := os.filter fun o => !(outsClean D t [o])
+  unless bad.isEmpty do
+    say s!"  RESULT: NOT MOORE: {bad.map fun k => (N.outW.getD k ("?", 0)).1}"
+    return 1
+  unless isMooreOut D held os do say "  RESULT: CHECK REJECTED"; return 6
+  if let some (kind, out) := emitOpt rest then
+    unless kind == "f1" do IO.eprintln "moore: emit:f1:<file> only (no proofs to embed)"; return 2
+    let dir := out.parent.getD "."
+    IO.FS.createDirAll dir
+    let name := safeName (out.fileStem.getD "verdict")
+    let litOn := rest.contains "lit" || (opt "litI").isSome
+    let (defs, imps, litLine) ← if litOn then do
+        match ← litNames cert (opt "litI") with
+        | .error e => IO.eprintln e; return 2
+        | .ok (m, k) =>
+          unless Compiler.CertIO.renderCert D == (← IO.FS.readBinFile cert) do
+            IO.eprintln s!"lit: {cert} is not the DCERT4 rendering (renderCert) of the certificate it describes"; return 2
+          let L : Lit := { tag := "I", module := m, const := k, hash := Compiler.Ckpt.designHash D }
+          pure (← litDef "I" cert dir L, s!"import LeanSemanticPrimitives.Compiler.Ckpt\nimport {m}\n",
+            s!"\n  literal I: {k} (module {m}), design hash {L.hash}")
+      else pure (← certDef "I" cert dir, "", "")
+    let src := s!"/- Generated by sym_refmap moore: the named outputs of `{cert.splitOn "/" |>.getLast!}` are Moore with
+the held inputs held (`Check.isMooreOut`). The verdict is a named axiom: sym_refmap evaluated the check
+natively (trust F1); the docstring records what it checked. -/
+import HDLProof.Check.MooreOut
+{imps}open Compiler Projection HDLProof HDLProof.Sym HDLProof.Check
+
+namespace RefMapF1.{name}
+
+{defs}
+/-- The held inputs: {heldN}. -/
+def held : List Nat := {held}
+
+/-- The outputs checked: {outN}. -/
+def outs : List Nat := {os}
+
+/-- The named outputs of `{cert.splitOn "/" |>.getLast!}` are the same for any two input vectors that agree
+on the held inputs ({heldN}).
+  certificate I: sha256 {← sha256 cert}{litLine} -/
+axiom checked : MooreOutChecked DI held outs
+
+#print axioms checked
+
+end RefMapF1.{name}
+"
+    IO.FS.writeFile out src
+    say s!"  F1 theorem file: {out}"
+  say s!"  RESULT: MOORE OUTPUTS PROVED -- isMooreOut_sound: {os.length} output(s) depend on no input but {heldN} in the same step"
+  return 0
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | "refmap" :: path :: rest => refmapMain path rest false
   | "specfacts" :: path :: rest => refmapMain path rest true
   | "judge" :: path :: rest => judgeMain path rest
+  | "moore" :: cert :: rest => mooreMain cert rest
   | _ =>
-    IO.eprintln "usage: sym_refmap refmap|specfacts <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file> [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]] [cache] [solver:<cadical>] [work:<dir>]\n       sym_refmap judge <file.refmap> trace:<file.tsv> | random:<steps>,<runs>[,<seed>] [sim:fp|ir|vc] [check:<n>] [classify:<K>] [horizon:<H>] [tries:<n>] [control:pos|neg [delay:<out>=<k>,...] [flip:<out>@<valid>,...]] [sf:<n>] [wf:<n>] [work:<dir>] [label:<name>]"
+    IO.eprintln "usage: sym_refmap refmap|specfacts <file.refmap> [moore (specfacts)] [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file> [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]] [cache] [solver:<cadical>] [work:<dir>]\n       sym_refmap judge <file.refmap> trace:<file.tsv> | random:<steps>,<runs>[,<seed>] [sim:fp|ir|vc] [check:<n>] [classify:<K>] [horizon:<H>] [tries:<n>] [control:pos|neg [delay:<out>=<k>,...] [flip:<out>@<valid>,...]] [sf:<n>] [wf:<n>] [work:<dir>] [label:<name>]\n       sym_refmap moore <cert> held:<input>,... out:<output>,...|all [emit:f1:<file> [lit] [litI:<module>=<constant>]]"
     return 2

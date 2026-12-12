@@ -123,6 +123,75 @@ def parseBitE (N : Names) (s : String) : Except String BitE := do
   unless j == cs.size do throw s!"trailing text in {repr s}"
   pure e
 
+/-! ## Formulas over a cycle's ports and the previous cycle's (`asm_port`, `guar`) -/
+
+/-- `in:<name>[@prev]` or `out:<name>[@prev]`. -/
+def parsePortP (N : Names) (tok : String) : Except String PortP := do
+  let (body, prev) := match tok.dropSuffix? "@prev" with
+    | some b => (b.toString, true)
+    | none => (tok, false)
+  if let some r := body.dropPrefix? "out:" then
+    match N.outs[r.toString]? with
+    | some o => pure (.out o prev)
+    | none => throw s!"no implementation output {repr r.toString}"
+  else if let some r := body.dropPrefix? "in:" then
+    match N.ins[r.toString]? with
+    | some k => pure (.inp k prev)
+    | none => throw s!"no implementation input {repr r.toString}"
+  else throw s!"a port is out:<name>[@prev] or in:<name>[@prev], got {repr tok}"
+
+mutual
+/-- A formula over ports: `!`, `&`, `|`, parentheses; atoms `<port>`, `<port>==<n>`,
+`<port>==<port>`, `1`, `0`. -/
+partial def pfExpr (N : Names) (cs : Array Char) (i : Nat) : Except String (PF × Nat) := do
+  let (a, i) ← pfTerm N cs i
+  let mut acc := a
+  let mut j := i
+  while j < cs.size && cs[j]! == '|' do
+    let (b, k) ← pfTerm N cs (j + 1)
+    acc := .or acc b
+    j := k
+  pure (acc, j)
+
+partial def pfTerm (N : Names) (cs : Array Char) (i : Nat) : Except String (PF × Nat) := do
+  let (a, i) ← pfFactor N cs i
+  let mut acc := a
+  let mut j := i
+  while j < cs.size && cs[j]! == '&' do
+    let (b, k) ← pfFactor N cs (j + 1)
+    acc := .and acc b
+    j := k
+  pure (acc, j)
+
+partial def pfFactor (N : Names) (cs : Array Char) (i : Nat) : Except String (PF × Nat) := do
+  if i < cs.size && cs[i]! == '!' then
+    let (a, j) ← pfFactor N cs (i + 1)
+    pure (.not a, j)
+  else if i < cs.size && cs[i]! == '(' then
+    let (a, j) ← pfExpr N cs (i + 1)
+    unless j < cs.size && cs[j]! == ')' do throw "missing ')'"
+    pure (a, j + 1)
+  else
+    let mut j := i
+    while j < cs.size && !"&|()!".contains cs[j]! do j := j + 1
+    let atom := String.ofList (cs.extract i j).toList
+    if atom == "1" then pure (.tt, j)
+    else if atom == "0" then pure (.ff, j)
+    else match atom.splitOn "==" with
+      | [p] => pure (.nz (← parsePortP N p), j)
+      | [p, v] =>
+          match v.toNat? with
+          | some n => pure (.eqc (← parsePortP N p) n, j)
+          | none => pure (.eqp (← parsePortP N p) (← parsePortP N v), j)
+      | _ => throw s!"cannot read {repr atom}"
+end
+
+def parsePF (N : Names) (s : String) : Except String PF := do
+  let cs := s.toList.toArray
+  let (e, j) ← (pfExpr N cs 0).mapError (s!"{repr s}: " ++ ·)
+  unless j == cs.size do throw s!"trailing text in {repr s}"
+  pure e
+
 /-- An observed word: `<port>`, `<port>[lo:len]`, optionally `?<port>.<bit>`. -/
 def parseObsW (N : Names) (tok : String) : Except String ObsW := do
   let (body, guardTxt) := match tok.splitOn "?" with

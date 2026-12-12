@@ -197,6 +197,25 @@ theorem execR_refines {DI DS : DesignCert} {sp spF : RefMapSpec} {s0 : StateM}
   rw [hd n, portsAt_ref hd n] at this
   exact this
 
+/-- `execR_refines` from the Moore-only spec facts (`SpecFactsMPass`: a spec that is not confluent,
+such as a memory): the run refines the spec's channel spec, and every cycle's annotation is what its
+slots show. -/
+theorem execR_refines_m {DI DS : DesignCert} {sp spF : RefMapSpec} {s0 : StateM}
+    (hD : RefMapPasses DI DS sp s0) (hF : SpecFactsMPass DS spF) (hs : SameSpec spF sp)
+    {ins : Nat → RuntimeInput} (hins : ∀ n, (ins n).toList.map BV.width = sp.inv.inW)
+    (hg : ∀ n, GoodR DI sp (StateM.denote s0) ins n) :
+    (execR DI sp (StateM.denote s0) ins).Refines (specOf DS sp)
+    ∧ ∀ n, sp.R0 ≤ n → (specOf DS sp).annot (alphaSt sp (refOut DI (StateM.denote s0) ins n))
+        (evsL (portsR DI (StateM.denote s0) ins n) sp.slots) = obsL (portsR DI (StateM.denote s0) ins n) sp.slots := by
+  obtain ⟨hAS, hFD, hd⟩ := passes_parts hD hins
+  obtain ⟨hside, hSF⟩ := specFactsM_pass hF hs
+  obtain ⟨hX, hann⟩ := execOf_refines_m hAS hside hSF hFD (fun n => (good_ref hd n).mpr (hg n))
+  rw [execOf_eq_R hd] at hX
+  refine ⟨hX, fun n hn => ?_⟩
+  have := hann n hn
+  rw [hd n, portsAt_ref hd n] at this
+  exact this
+
 /-- **Two checked designs wired by one channel refine the wired product of their specs.** Design A
 refines spec certificate `DSA` (map `spA`) and B refines `DSB` (map `spB`), each verdict on any
 route, each spec with its facts (on its own map `spFA`, `spFB`). The inputs `insA`, `insB` are a run

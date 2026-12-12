@@ -6,8 +6,9 @@ stuttering. `proof/sym_refmap.lean` reads it in two modes:
 ```bash
 sym_refmap refmap    <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
                      [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]       (with emit:f1: only)
-sym_refmap specfacts <file.refmap> [jobs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
+sym_refmap specfacts <file.refmap> [moore] [jobs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
                      [lit] [litS:<module>=<constant>]                                  (with emit:f1: only)
+sym_refmap moore     <cert> held:<input>,... out:<output>,...|all [emit:f1:<file> [lit] [litI:<module>=<constant>]]
 ```
 
 ## The model
@@ -52,6 +53,22 @@ The **spec facts** are checked once per spec, independently of any implementatio
 With the facts, each channel's stream is a function of the environment's answers (Kahn
 determinism). Two implementations that refine one spec show the same streams.
 
+`specfacts ... moore` is the **Moore-only mode**, for a spec that is not confluent by nature (a
+memory: a write and a read of one word, in either order, reach different states): it checks
+`moore` per channel and `persist` per ordered pair only (`runSpecFactsMOf`, `SpecFactsMOK`). That
+is enough for a run's refinement (`execOf_refines_m`, `execR_refines_m`), for progress
+(`refmap_progress_m_any`, from `Theory.channel_progress_p`) and for wired products
+(`refmap_wireN`), not for `refmap_compose` (two implementations of one spec). Its F1 statement is
+`Check.SpecFactsMChecked` (`SpecFactsMCheckedOn` on ir or vc).
+
+`moore` is the **per-output Moore check** (`Check.isMooreOut`): each named output is the same for
+any two input vectors that agree on the held inputs. With `held:rst_ni`, a flop with an
+asynchronous reset on `rst_ni` is a register (`Compiler.Moore.isMoore` taints it, so no design whose
+flops all reset asynchronously passes that check). No solver. Results: `MOORE OUTPUTS PROVED` (exit
+0), `NOT MOORE: [outputs]` (exit 1). `emit:f1:` states `checked : MooreOutChecked DI held outs`;
+`Check.refOut_moore` reads it on a run: such an output at cycle `n` is a function of the state at
+`n` and the held inputs at `n`.
+
 ## Directives
 
 One directive per line; `#` starts a comment. Names are those of the certificates'
@@ -73,6 +90,8 @@ One directive per line; `#` starts a comment. Names are those of the certificate
 | `req <name> en:<bool> fires:<bool>` | an environment requirement, in file order (`j`): enabled, and its helpful action |
 | `group <spec-reg>,<spec-reg>,...` | spec registers checked in one comm obligation; every other register is checked alone |
 | `split <conjunct>` | a `oneof` conjunct of the invariant to split every step obligation on |
+| `asm_port <formula>` | the causal part: what the `asm` output means over ports (at every cycle the `asm` output equals the formula; with no `asm` line, the formula is checked to be true) |
+| `guar <formula>` | the causal part: a guarantee over ports, at every cycle (repeatable) |
 
 A `<bool>` has no spaces: `!`, `&`, `\|`, parentheses; atoms `<port>` (nonzero), `<port>==<n>`,
 `1`, `0`. A `<port>` is `out:<name>` (cycle `n`), `out:<name>@next` (cycle `n+1`) or
@@ -80,6 +99,30 @@ A `<bool>` has no spaces: `!`, `&`, `\|`, parentheses; atoms `<port>` (nonzero),
 
 A `<word>` is `<port>`, or a slice `<port>[lo:len]`, optionally guarded: `<word>?<port>.<bit>`
 reads 0 unless that bit is set.
+
+### The causal part: assumptions and guarantees over ports
+
+`asm_port` and `guar` take a `<formula>` (no spaces) over the ports of a cycle and of the cycle
+before: `!`, `&`, `|`, parentheses; atoms `<p>` (nonzero), `<p>==<n>`, `<p>==<p>` (two ports
+equal by value), `1`, `0`; a `<p>` is `in:<name>`, `out:<name>`, `in:<name>@prev` or
+`out:<name>@prev`. At cycle 0 a `@prev` read reads the cycle itself, so a handshake rule
+(`!(in:v@prev&!in:rdy@prev)|(in:v&in:x==in:x@prev)`: valid held until ready, payload stable)
+holds there. A map with a causal part refines from cycle 0 (`reset 0`; otherwise REFUSED).
+
+The check adds two targets per case: `asm_port` (the `asm` output at `n+1` equals the formula over
+the ports of `n+1` and `n`) and `guar#k` per guarantee (the formula holds at `n+1`). Unlike every
+other target, they assume the `asm` output at cycle `n` only, and at `n+1` only the `in` constants.
+The base checks both at cycle 0 from the `in` constants alone. So (`runRefMapOf_sound_c`,
+`RefMapFactsC`; `Check.RefMapCausal`):
+- `good_of_port`: when the `in` constants and the formula of `asm_port` hold at every cycle,
+  every cycle meets the map's assumptions; the assumption is then a statement about ports;
+- `guar_causal`: at cycle `n`, every guarantee holds when the `in` constants held up to `n` and the
+  `asm_port` formula before `n`: the "assume up to cycle n-1" form circular assume-guarantee needs
+  (`Theory.ag_inductionN`).
+
+A neighbour's guarantee discharges an assumption through the wiring: `Kit.PF.bit_ren` reads a
+formula over one design's ports as the renamed formula over the other's (one design's input is the
+other's output).
 
 ### Lines read only by the judge and the product search
 
@@ -170,6 +213,8 @@ slot b !out:ph_o resp:in:x obs:out:rb_o
 | `NOT A REFINEMENT (step): [targets]` | 1 | the named targets have a counterexample from an invariant state |
 | `COUNTEREXAMPLE (base)` | 1 | `active` or `init` fails at `reset` |
 | `SPEC FACTS FAIL: [targets]` | 1 | the spec is not Moore, or two channels do not commute |
+| `MOORE OUTPUTS PROVED` | 0 | (`moore`) `isMooreOut` holds: `isMooreOut_sound` |
+| `NOT MOORE: [outputs]` | 1 | (`moore`) the named outputs read a free input in the same step |
 | `REFUSED (...)` | 4 | a side condition or the specialization failed (the invariant's too) |
 | `SOLVER FAILED (...)` | 5 | the solver gave no answer, in any phase (the invariant's too) |
 | `CHECK REJECTED` | 6 | the verified checker did not accept the solver's proofs |
@@ -292,3 +337,15 @@ what each leaf's `.refmap` must say about the wire:
   constant (`asmBit_inConst`), or in general `goodR_of_ag` (`Theory.ag_induction`), which needs each
   guarantee at cycle `n` from the assumptions before `n` only (Moore boundaries: registered outputs).
 `tests/wire_toy_test.sh` is the worked example.
+
+`Check.refmap_wireN` (`HDLProof/Check/RefMapWireN.lean`) is the general form: N checked designs
+(`LeafR`) wired by several channels, in both directions, refine `Theory.Spec.prodN` of their
+specs. A **schedule** lists every slot of every design once per cycle, in each design's own order
+(`Covers`), each slot alone (`solo i s`) or as one end of a wire (`wire i s j t f`: design `i`'s slot
+`s` and design `j`'s slot `t` are one handshake, and design `j`'s response words are `f` of design
+`i`'s observed words and response words, so a word the producer receives, such as a free read
+value, can pass through). Product channel `k` is schedule entry `k`. The hypotheses are what
+wiring the ports gives: each wire's two slots fire together and the consumer's `resp:` words are
+`f` of the producer's `obs:`/`resp:` words. The spec facts may be the Moore-only ones. The
+assumptions are discharged with the causal part (`guar_causal`, `good_of_port`,
+`Theory.ag_inductionN`).

@@ -629,4 +629,132 @@ theorem runSpecFactsOf_sound {pfs : List ByteArray} (hrS : MemResidual DS RS) (h
 
 end
 
+/-! ## The Moore-only mode: Moore and persistence, no confluence
+
+A spec whose channels do not commute (a memory: a write and a read of one word, in either order,
+reach different states) fails `comm` and so `runSpecFactsOf`. The refinement of a run needs only
+Moore (`cycle_run_m`), and progress only persistence (`Theory.channel_progress_p`). This mode
+checks those two: `moore c` per channel, and `persist c d` per ordered pair of channels. -/
+
+/-- The Moore-only targets: Moore per channel, persistence per ordered pair. -/
+def targetsSFM (sp : RefMapSpec) : List STarget :=
+  (List.range sp.chans.length).map .moore ++ (chanPairs sp).map fun (c, d) => .persist c d
+
+/-- **The Moore-only spec facts check.** `pfs[i]` is the proof of `targetsSFM sp`'s `i`-th target. -/
+def runSpecFactsMOf (DS : DesignCert) (RS : Stepper) (sp : RefMapSpec) (pfs : List ByteArray) : Bool :=
+  specSideOK DS sp && sp.LS.mds.isEmpty
+    && (targetsSFM sp).zipIdx.all fun (t, i) =>
+      match sfObl DS RS sp t with
+      | some φ => checkUnsat φ (pfs.getD i ByteArray.empty)
+      | none => false
+
+/-- The facts the Moore-only check gives: Moore, and persistence of an allowed channel along an
+event of another channel (with `pres`, the declared shape kept). -/
+structure SpecFactsMOK (DS : DesignCert) (sp : RefMapSpec) : Prop where
+  moore : ∀ (σC : StateM) (c : Nat) (ch : ChanS) (rs : List Int), SpecNorm sp σC →
+    sp.chans[c]? = some ch →
+    propBit (specOuts DS sp σC ch rs) ch.allow = propBit (specOuts DS sp σC ch []) ch.allow
+    ∧ outVals (specOuts DS sp σC ch rs) ch.obsOut = outVals (specOuts DS sp σC ch []) ch.obsOut
+  pres : ∀ σ c r, SpecNorm sp σ → (specOf DS sp).en σ c = true → SpecNorm sp ((specOf DS sp).δ σ c r)
+  persist : ∀ σ c d r, SpecNorm sp σ → c ≠ d → (specOf DS sp).en σ c = true →
+    (specOf DS sp).en σ d = true → (specOf DS sp).en ((specOf DS sp).δ σ c r) d = true
+
+/-- The full facts give the Moore-only ones. -/
+theorem SpecFactsOK.toM {DS : DesignCert} {sp : RefMapSpec} (h : SpecFactsOK DS sp) :
+    SpecFactsMOK DS sp :=
+  ⟨h.moore, h.conf.pres, h.conf.persist⟩
+
+theorem sfm_parts {DS : DesignCert} {RS : Stepper} {sp : RefMapSpec} {pfs : List ByteArray}
+    (h : runSpecFactsMOf DS RS sp pfs = true) :
+    specSideOK DS sp = true ∧ sp.LS.mds = []
+    ∧ ∀ t ∈ targetsSFM sp, ∃ φ, sfObl DS RS sp t = some φ ∧ BVLogicalExpr.Unsat φ := by
+  unfold runSpecFactsMOf at h
+  simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+  obtain ⟨⟨hside, hmd⟩, hall⟩ := h
+  refine ⟨hside, hmd, fun t ht => ?_⟩
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ht
+  have h2 := (List.all_eq_true.mp hall) ((targetsSFM sp)[i], i)
+    (List.mem_zipIdx_iff_getElem?.mpr (by simp))
+  simp only at h2
+  cases ho : sfObl DS RS sp (targetsSFM sp)[i] with
+  | none => rw [ho] at h2; cases h2
+  | some φ => rw [ho] at h2; exact ⟨φ, rfl, checkUnsat_sound h2⟩
+
+theorem mem_moore_m {sp : RefMapSpec} {c : Nat} (h : c < sp.chans.length) :
+    STarget.moore c ∈ targetsSFM sp := by
+  simp only [targetsSFM, List.mem_append, List.mem_map, List.mem_range]
+  exact Or.inl ⟨c, h, rfl⟩
+
+theorem mem_persist_m {sp : RefMapSpec} {c d : Nat} (hc : c < sp.chans.length)
+    (hd : d < sp.chans.length) (hne : c ≠ d) : STarget.persist c d ∈ targetsSFM sp := by
+  have hp : (c, d) ∈ chanPairs sp := by
+    simp only [chanPairs, List.mem_flatMap, List.mem_range, List.mem_filterMap]
+    exact ⟨c, hc, d, hd, by simp [hne]⟩
+  simp only [targetsSFM, List.mem_append, List.mem_map]
+  exact Or.inr ⟨(c, d), hp, rfl⟩
+
+section
+variable {DS : DesignCert} {RS : Stepper} {sp : RefMapSpec}
+
+/-- **The Moore-only spec facts check is sound**: Moore, and persistence. -/
+theorem runSpecFactsMOf_sound {pfs : List ByteArray} (hrS : MemResidual DS RS)
+    (hAS : admitsWB DS = true) (h : runSpecFactsMOf DS RS sp pfs = true) : SpecFactsMOK DS sp := by
+  obtain ⟨hside, hmd, hall⟩ := sfm_parts h
+  refine ⟨?_, ?_, ?_⟩
+  -- Moore
+  · intro σC c ch rs hσ hch
+    have hclt := (List.getElem?_eq_some_iff.mp hch).1
+    obtain ⟨φ, hφ, hU⟩ := hall _ (mem_moore_m hclt)
+    simp only [sfObl, hch, Option.bind_eq_bind, Option.bind_some] at hφ
+    split at hφ
+    · rename_i oA oZ st hrun
+      split at hφ
+      · rename_i hsc
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+          Option.some.injEq] at hφ
+        obtain ⟨alA, halA, alZ, halZ, os, hos, hφ⟩ := hφ
+        obtain ⟨σ, hc, rA, rZ⟩ := mooreRun_facts hrS hAS hside hmd hrun hsc hσ rs
+        have hb := bad_false_of hc hφ hU
+        simp only [eval_not, Bool.not_eq_false'] at hb
+        rw [eval_conjE] at hb
+        simp only [List.all_cons, Bool.and_eq_true] at hb
+        rw [← eval_conjE] at hb
+        obtain ⟨hbeq, hobs⟩ := hb
+        simp only [BVLogicalExpr.eval, BoolExpr.eval, Gate.eval, beq_iff_eq] at hbeq
+        refine ⟨?_, obsEqLits_sound rA rZ ch.obsOut os hos hobs⟩
+        rw [← propOf_sound rA halA, ← propOf_sound rZ halZ]
+        exact hbeq
+      · cases hφ
+    · cases hφ
+  -- pres
+  · intro σ c r hσ hen
+    obtain ⟨ch, hch⟩ := specOf_some hen
+    simp only [specOf, hch]
+    exact specStep_norm hAS hside hσ ch r
+  -- persist
+  · intro σ c d r hσ hne henc hend
+    obtain ⟨chc, hchc⟩ := specOf_some henc
+    obtain ⟨chd, hchd⟩ := specOf_some hend
+    have hcl := (List.getElem?_eq_some_iff.mp hchc).1
+    have hdl := (List.getElem?_eq_some_iff.mp hchd).1
+    obtain ⟨φ, hφ, hU⟩ := hall _ (mem_persist_m hcl hdl hne)
+    simp only [sfObl, hchc, hchd, Option.bind_eq_bind, Option.bind_some] at hφ
+    split at hφ
+    · rename_i R hrun
+      split at hφ
+      · rename_i hsc
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+          Option.some.injEq] at hφ
+        obtain ⟨enC, henC, enD, henD, enCD, henCD, hφ⟩ := hφ
+        obtain ⟨σa, hc, r1, r2, r3, -, -⟩ := pairRun_facts hrS hAS hside hmd hrun hsc hσ r []
+        have hb := bad_false_of hc hφ hU
+        simp only [specOf, hchc, hchd] at henc hend ⊢
+        simp only [conjE, eval_and, eval_not, propOf_sound r1 henC, propOf_sound r2 henD,
+          propOf_sound r3 henCD, henc, hend, Bool.true_and, Bool.and_true] at hb
+        simpa using hb
+      · cases hφ
+    · cases hφ
+
+end
+
 end HDLProof.Check

@@ -41,9 +41,10 @@ def obsL (C : Ports) : List SlotS → List (Nat × (List Int × List Int))
 section
 variable {DS : DesignCert} {sp : RefMapSpec} {C : Ports}
 
-/-- A cycle that satisfies `CycleOK` is a valid spec run that shows what the slots show. -/
-theorem cycle_run (hAS : admitsWB DS = true) (hside : specSideOK DS sp = true)
-    (hSF : SpecFactsOK DS sp) :
+/-- A cycle that satisfies `CycleOK` is a valid spec run that shows what the slots show (Moore
+facts only). -/
+theorem cycle_run_m (hAS : admitsWB DS = true) (hside : specSideOK DS sp = true)
+    (hSF : SpecFactsMOK DS sp) :
     ∀ (sls : List SlotS) (σ σ' : StateM), SpecNorm sp σ → CycleOK DS sp C σ sls σ' →
       (specOf DS sp).Valid σ (evsL C sls) ∧ σ' = (specOf DS sp).run σ (evsL C sls)
       ∧ (specOf DS sp).annot σ (evsL C sls) = obsL C sls
@@ -57,7 +58,7 @@ theorem cycle_run (hAS : admitsWB DS = true) (hside : specSideOK DS sp = true)
       · simp only [hk, if_true] at h
         obtain ⟨ch, hch, hal, hob, hrest⟩ := h
         obtain ⟨mal, mob⟩ := hSF.moore σ sl.chan ch (respOf C sl) hσ hch
-        obtain ⟨ih1, ih2, ih3⟩ := cycle_run hAS hside hSF sls _ σ'
+        obtain ⟨ih1, ih2, ih3⟩ := cycle_run_m hAS hside hSF sls _ σ'
           (specStep_norm hAS hside hσ ch (respOf C sl)) hrest
         simp only [evsL, obsL, hk, if_true, List.singleton_append]
         refine ⟨⟨?_, ?_⟩, ?_, ?_⟩
@@ -70,9 +71,17 @@ theorem cycle_run (hAS : admitsWB DS = true) (hside : specSideOK DS sp = true)
           rw [ih3]
       · have hk' : sl.kind.bit C = false := by simpa using hk
         simp only [hk', Bool.false_eq_true, if_false] at h
-        obtain ⟨ih1, ih2, ih3⟩ := cycle_run hAS hside hSF sls σ σ' hσ h
+        obtain ⟨ih1, ih2, ih3⟩ := cycle_run_m hAS hside hSF sls σ σ' hσ h
         simp only [evsL, obsL, hk', Bool.false_eq_true, if_false, List.nil_append]
         exact ⟨ih1, ih2, ih3⟩
+
+/-- A cycle that satisfies `CycleOK` is a valid spec run that shows what the slots show. -/
+theorem cycle_run (hAS : admitsWB DS = true) (hside : specSideOK DS sp = true)
+    (hSF : SpecFactsOK DS sp) :
+    ∀ (sls : List SlotS) (σ σ' : StateM), SpecNorm sp σ → CycleOK DS sp C σ sls σ' →
+      (specOf DS sp).Valid σ (evsL C sls) ∧ σ' = (specOf DS sp).run σ (evsL C sls)
+      ∧ (specOf DS sp).annot σ (evsL C sls) = obsL C sls :=
+  cycle_run_m hAS hside hSF.toM
 
 end
 
@@ -117,8 +126,10 @@ theorem cycles_of (hF : RefMapFacts DI DS sp s0 ins) (hg : ∀ n, Good DI sp s0 
       rw [show sp.R0 + (k + 1) = sp.R0 + k + 1 by omega]
       exact ⟨this.2.1, this.2.2.2.2⟩
 
-theorem execOf_refines (hAS : admitsWB DS = true) (hside : specSideOK DS sp = true)
-    (hSF : SpecFactsOK DS sp) (hF : RefMapFacts DI DS sp s0 ins) (hg : ∀ n, Good DI sp s0 ins n) :
+/-- **A checked refinement is a run of the spec, from the Moore facts alone** (no confluence: a
+memory spec). -/
+theorem execOf_refines_m (hAS : admitsWB DS = true) (hside : specSideOK DS sp = true)
+    (hSF : SpecFactsMOK DS sp) (hF : RefMapFacts DI DS sp s0 ins) (hg : ∀ n, Good DI sp s0 ins n) :
     (execOf DI sp s0 ins).Refines (specOf DS sp)
     ∧ ∀ n, sp.R0 ≤ n → (specOf DS sp).annot (alphaSt sp (outM DI s0 ins n))
         (evsL (portsAt DI s0 ins n) sp.slots) = obsL (portsAt DI s0 ins n) sp.slots := by
@@ -126,8 +137,15 @@ theorem execOf_refines (hAS : admitsWB DS = true) (hside : specSideOK DS sp = tr
     have hc := cycles_of hF hg (n - sp.R0)
     rw [show sp.R0 + (n - sp.R0) = n by omega] at hc
     have hs := hF.step n hn (hg _) hc.1
-    exact cycle_run hAS hside hSF sp.slots _ _ hc.2 hs.1
+    exact cycle_run_m hAS hside hSF sp.slots _ _ hc.2 hs.1
   refine ⟨fun n hn => ⟨(key n hn).1, (key n hn).2.1⟩, fun n hn => (key n hn).2.2⟩
+
+theorem execOf_refines (hAS : admitsWB DS = true) (hside : specSideOK DS sp = true)
+    (hSF : SpecFactsOK DS sp) (hF : RefMapFacts DI DS sp s0 ins) (hg : ∀ n, Good DI sp s0 ins n) :
+    (execOf DI sp s0 ins).Refines (specOf DS sp)
+    ∧ ∀ n, sp.R0 ≤ n → (specOf DS sp).annot (alphaSt sp (outM DI s0 ins n))
+        (evsL (portsAt DI s0 ins n) sp.slots) = obsL (portsAt DI s0 ins n) sp.slots :=
+  execOf_refines_m hAS hside hSF.toM hF hg
 
 /-- The implementation's streams are the spec run's. -/
 theorem implUpTo_annot (hAS : admitsWB DS = true) (hside : specSideOK DS sp = true)
@@ -262,6 +280,27 @@ theorem specFacts_same {DS : DesignCert} {a b : RefMapSpec} (h : SameSpec a b)
       exact ⟨m1, m2⟩
   · rw [← specOf_same h, ← hP]; exact hS.conf
 
+/-- The Moore-only facts of a spec, for another map of the same spec. -/
+theorem specFactsM_same {DS : DesignCert} {a b : RefMapSpec} (h : SameSpec a b)
+    (hS : SpecFactsMOK DS a) : SpecFactsMOK DS b := by
+  have hP : SpecNorm a = SpecNorm b := funext fun σ => propext (specNorm_same h σ)
+  refine ⟨fun σ c chb rs hσ hchb => ?_, ?_, ?_⟩
+  · have := chans_spec h.1 c
+    cases ha : a.chans[c]? with
+    | none => rw [ha, hchb] at this; cases this
+    | some cha =>
+      rw [ha, hchb] at this
+      have hc : cha.spec = chb.spec := Option.some.inj this
+      obtain ⟨m1, m2⟩ := hS.moore σ c cha rs ((specNorm_same h σ).mpr hσ) ha
+      rw [specOuts_same h hc, specOuts_same h hc] at m1 m2
+      have hal : cha.allow = chb.allow := (by have h' := congrArg ChanS.allow hc; simpa [ChanS.spec] using h')
+      have hob : cha.obsOut = chb.obsOut := (by have h' := congrArg ChanS.obsOut hc; simpa [ChanS.spec] using h')
+      rw [hal] at m1
+      rw [hob] at m2
+      exact ⟨m1, m2⟩
+  · rw [← specOf_same h, ← hP]; exact hS.pres
+  · rw [← specOf_same h, ← hP]; exact hS.persist
+
 /-! ## The composition -/
 
 /-- The composition from the checks' facts (`runRefMapOf_sound`, `runSpecFactsOf_sound`): the
@@ -390,17 +429,17 @@ theorem progOf_sound (hF : RefMapFacts DI DS sp s0 ins) (hg : ∀ n, Good DI sp 
   obtain ⟨r, hr', hrb⟩ := hreq j hj
   simp [hr', hrb]
 
-/-- The progress from the checks' facts. -/
-theorem progress_of_facts (hAS : admitsWB DS = true) (hside : specSideOK DS sp = true)
-    (hSFo : SpecFactsOK DS sp) (hF : RefMapFacts DI DS sp s0 ins) (hg : ∀ n, Good DI sp s0 ins n)
+/-- The progress from the checks' facts, the spec's Moore facts and persistence only. -/
+theorem progress_of_facts_m (hAS : admitsWB DS = true) (hside : specSideOK DS sp = true)
+    (hSFo : SpecFactsMOK DS sp) (hF : RefMapFacts DI DS sp s0 ins) (hg : ∀ n, Good DI sp s0 ins n)
     (hJ : (progOf DI sp s0 ins).Just) {c : Nat} {ch : ChanS} {r : Nat × Nat}
     (hch : sp.chans[c]? = some ch) (hrank : ch.rank = some r) :
     ∀ n, sp.R0 ≤ n → (specOf DS sp).en (alphaSt sp (outM DI s0 ins n)) c = true →
       ∃ m, n ≤ m ∧ ∃ sl ∈ sp.slots, sl.chan = c ∧ sl.kind.bit (portsAt DI s0 ins m) = true := by
-  obtain ⟨hX, -⟩ := execOf_refines hAS hside hSFo hF hg
+  obtain ⟨hX, -⟩ := execOf_refines_m hAS hside hSFo hF hg
   obtain ⟨ro, so⟩ := r
   intro n hn hen
-  obtain ⟨m, hm, e, he, hec⟩ := Theory.channel_progress hSFo.conf hX (cycles_of hF hg 0).2
+  obtain ⟨m, hm, e, he, hec⟩ := Theory.channel_progress_p hSFo.pres hSFo.persist hX (cycles_of hF hg 0).2
     (progOf_sound hF hg hch hrank) hJ n hn hen
   refine ⟨m, hm, ?_⟩
   -- an event of channel c in the cycle's list comes from a slot of c that fires
@@ -421,6 +460,15 @@ theorem progress_of_facts (hAS : admitsWB DS = true) (hside : specSideOK DS sp =
         exact ⟨sl', List.mem_cons_of_mem _ hsl', h1, h2⟩
   obtain ⟨sl, hsl, h1, h2⟩ := this sp.slots he
   exact ⟨sl, hsl, h1.trans hec, h2⟩
+
+/-- The progress from the checks' facts. -/
+theorem progress_of_facts (hAS : admitsWB DS = true) (hside : specSideOK DS sp = true)
+    (hSFo : SpecFactsOK DS sp) (hF : RefMapFacts DI DS sp s0 ins) (hg : ∀ n, Good DI sp s0 ins n)
+    (hJ : (progOf DI sp s0 ins).Just) {c : Nat} {ch : ChanS} {r : Nat × Nat}
+    (hch : sp.chans[c]? = some ch) (hrank : ch.rank = some r) :
+    ∀ n, sp.R0 ≤ n → (specOf DS sp).en (alphaSt sp (outM DI s0 ins n)) c = true →
+      ∃ m, n ≤ m ∧ ∃ sl ∈ sp.slots, sl.chan = c ∧ sl.kind.bit (portsAt DI s0 ins m) = true :=
+  progress_of_facts_m hAS hside hSFo.toM hF hg hJ hch hrank
 
 /-- **Progress.** Under justice of the environment requirements, a ranked channel allowed at a
 cycle from `R0` on gets, at that cycle or later, a slot of its own that fires. -/

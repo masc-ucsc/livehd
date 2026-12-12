@@ -23,6 +23,7 @@ This file holds:
 The obligations, the check and its soundness are in `Check.RefMapSound`. Mathlib-free.
 -/
 import HDLProof.Kit.BitE
+import HDLProof.Kit.PortF
 import HDLProof.Theory.Progress
 
 open Projection
@@ -68,6 +69,18 @@ inductive InitE where
   | free
   deriving Repr, Inhabited
 
+/-- The causal part of a map (decision 2 of the AXI plan's X2): what the assumption output means
+over ports, and what the design guarantees over ports, both at every cycle from the assumptions up
+to the cycle before. With it the composition theorem reads a leaf's assumption and its neighbours'
+guarantees on the wires, and discharges one by the other (`Check.RefMapWireN`). -/
+structure CausalS where
+  /-- the assumption output's meaning: at every cycle it equals this formula over the cycle's ports
+  and the previous cycle's (at cycle 0, the cycle's own) -/
+  asmF  : PF := .tt
+  /-- guarantees: formulas over the same ports that hold at every cycle -/
+  guarF : List PF := []
+  deriving Repr, Inhabited
+
 structure RefMapSpec where
   /-- the implementation's invariant (proved by the conjunctive checker) and its layout -/
   inv     : ConjTSpec
@@ -89,6 +102,8 @@ structure RefMapSpec where
   fuelS   : Nat
   specInW : List Nat
   LS      : Shape
+  /-- the causal part (`asm_port`, `guar` lines); none: the map has none -/
+  cz      : Option CausalS := none
 
 /-! ## The concrete spec -/
 

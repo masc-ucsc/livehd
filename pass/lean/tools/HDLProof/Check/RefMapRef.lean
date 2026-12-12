@@ -116,6 +116,42 @@ theorem runSpecFactsOn_parts {r : Sim} {DS : DesignCert} {sp : RefMapSpec} {pfF 
     exact ⟨RS, Sim.stepper_sound hS, hAS, hr⟩
   · cases hr
 
+/-! ## The Moore-only spec facts check on the fused route and on every route -/
+
+def runSpecFactsMF (sf wf : Nat) (DS : DesignCert) (sp : RefMapSpec) (pfF : List ByteArray) : Bool :=
+  admitsWB DS &&
+    match MemFused.projectMemFDesignAt sf wf DS with
+    | .ok RS => runSpecFactsMOf DS RS sp pfF
+    | .error _ => false
+
+def runSpecFactsMOn (r : Sim) (DS : DesignCert) (sp : RefMapSpec) (pfF : List ByteArray) : Bool :=
+  admitsWB DS &&
+    match r.stepper DS with
+    | some RS => runSpecFactsMOf DS RS sp pfF
+    | none => false
+
+theorem runSpecFactsMF_parts {sf wf : Nat} {DS : DesignCert} {sp : RefMapSpec} {pfF : List ByteArray}
+    (h : runSpecFactsMF sf wf DS sp pfF = true) :
+    ∃ RS, MemResidual DS RS ∧ admitsWB DS = true ∧ runSpecFactsMOf DS RS sp pfF = true := by
+  unfold runSpecFactsMF at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨hAS, hr⟩ := h
+  split at hr
+  · rename_i RS hS
+    exact ⟨RS, MemResidual.of_projF hS, hAS, hr⟩
+  · cases hr
+
+theorem runSpecFactsMOn_parts {r : Sim} {DS : DesignCert} {sp : RefMapSpec} {pfF : List ByteArray}
+    (h : runSpecFactsMOn r DS sp pfF = true) :
+    ∃ RS, MemResidual DS RS ∧ admitsWB DS = true ∧ runSpecFactsMOf DS RS sp pfF = true := by
+  unfold runSpecFactsMOn at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨hAS, hr⟩ := h
+  split at hr
+  · rename_i RS hS
+    exact ⟨RS, Sim.stepper_sound hS, hAS, hr⟩
+  · cases hr
+
 /-! ## The checked trace is the reference trace -/
 
 section
@@ -276,6 +312,39 @@ theorem SpecFactsCheckedOn.passes {r : Sim} {DS : DesignCert} {sp : RefMapSpec}
   obtain ⟨RS, hrS, hAS, hc⟩ := runSpecFactsOn_parts h
   exact ⟨RS, pfF, hrS, hAS, hc⟩
 
+/-- Some proofs pass the Moore-only spec facts check (fp): the statement of
+`sym_refmap specfacts ... moore emit:`. -/
+def SpecFactsMChecked (sf wf : Nat) (DS : DesignCert) (sp : RefMapSpec) : Prop :=
+  ∃ pfF, runSpecFactsMF sf wf DS sp pfF = true
+
+/-- Some proofs pass the Moore-only spec facts check on route `r`. -/
+def SpecFactsMCheckedOn (r : Sim) (DS : DesignCert) (sp : RefMapSpec) : Prop :=
+  ∃ pfF, runSpecFactsMOn r DS sp pfF = true
+
+/-- What every Moore-only spec facts verdict says, the route left out. -/
+def SpecFactsMPass (DS : DesignCert) (sp : RefMapSpec) : Prop :=
+  ∃ (RS : Stepper) (pfF : List ByteArray),
+    MemResidual DS RS ∧ admitsWB DS = true ∧ runSpecFactsMOf DS RS sp pfF = true
+
+theorem SpecFactsMChecked.passes {sf wf : Nat} {DS : DesignCert} {sp : RefMapSpec}
+    (h : SpecFactsMChecked sf wf DS sp) : SpecFactsMPass DS sp := by
+  obtain ⟨pfF, h⟩ := h
+  obtain ⟨RS, hrS, hAS, hc⟩ := runSpecFactsMF_parts h
+  exact ⟨RS, pfF, hrS, hAS, hc⟩
+
+theorem SpecFactsMCheckedOn.passes {r : Sim} {DS : DesignCert} {sp : RefMapSpec}
+    (h : SpecFactsMCheckedOn r DS sp) : SpecFactsMPass DS sp := by
+  obtain ⟨pfF, h⟩ := h
+  obtain ⟨RS, hrS, hAS, hc⟩ := runSpecFactsMOn_parts h
+  exact ⟨RS, pfF, hrS, hAS, hc⟩
+
+/-- A full spec facts verdict passes the Moore-only check's statement too. -/
+theorem SpecFactsPass.toM {DS : DesignCert} {spF sp : RefMapSpec} (h : SpecFactsPass DS spF)
+    (hs : SameSpec spF sp) : specSideOK DS sp = true ∧ SpecFactsMOK DS sp := by
+  obtain ⟨RS, _, hrS, hAS, hc⟩ := h
+  exact ⟨by rw [← specSide_same hs]; exact (sf_parts hc).1,
+    specFactsM_same hs (runSpecFactsOf_sound hrS hAS hc).toM⟩
+
 /-- The parts of a passed map: its facts, and that its trace is the reference trace. -/
 theorem passes_parts {DI DS : DesignCert} {sp : RefMapSpec} {s0 : StateM}
     (h : RefMapPasses DI DS sp s0) {ins : Nat → RuntimeInput}
@@ -306,6 +375,14 @@ theorem specFacts_checked {sf wf : Nat} {DS : DesignCert} {spF sp : RefMapSpec}
     (h : SpecFactsChecked sf wf DS spF) (hs : SameSpec spF sp) :
     specSideOK DS sp = true ∧ SpecFactsOK DS sp :=
   specFacts_pass h.passes hs
+
+/-- The Moore-only facts of a passed spec, for any map with the same spec. -/
+theorem specFactsM_pass {DS : DesignCert} {spF sp : RefMapSpec}
+    (h : SpecFactsMPass DS spF) (hs : SameSpec spF sp) :
+    specSideOK DS sp = true ∧ SpecFactsMOK DS sp := by
+  obtain ⟨RS, _, hrS, hAS, hc⟩ := h
+  exact ⟨by rw [← specSide_same hs]; exact (sfm_parts hc).1,
+    specFactsM_same hs (runSpecFactsMOf_sound hrS hAS hc)⟩
 
 /-! ## The start -/
 
@@ -476,5 +553,27 @@ theorem refmap_progress_ref {sf wf sfS wfS sfF wfF : Nat} {DI DS : DesignCert}
       ∃ m, n ≤ m ∧ ∃ sl ∈ sp.slots, sl.chan = c
         ∧ sl.kind.bit (portsR DI (StateM.denote s0) ins m) = true :=
   refmap_progress_any hchk.passes hF.passes hfs hins hg hJ hch hrank
+
+/-- **Progress, from the Moore-only spec facts** (persistence, no confluence: a memory spec), in
+`interpretDesign`'s semantics. Under justice of the environment requirements, a ranked channel
+that is allowed at a cycle from `R0` on gets, at that cycle or later, a slot of its own that
+fires. -/
+theorem refmap_progress_m_any {DI DS : DesignCert} {sp spF : RefMapSpec} {s0 : StateM}
+    (hchk : RefMapPasses DI DS sp s0)
+    (hF : SpecFactsMPass DS spF) (hfs : SameSpec spF sp)
+    {ins : Nat → RuntimeInput} (hins : ∀ n, (ins n).toList.map BV.width = sp.inv.inW)
+    (hg : ∀ n, GoodR DI sp (StateM.denote s0) ins n)
+    (hJ : (progOfR DI sp (StateM.denote s0) ins).Just) {c : Nat} {ch : ChanS} {r : Nat × Nat}
+    (hch : sp.chans[c]? = some ch) (hrank : ch.rank = some r) :
+    ∀ n, sp.R0 ≤ n → (specOf DS sp).en (alphaSt sp (refOut DI (StateM.denote s0) ins n)) c = true →
+      ∃ m, n ≤ m ∧ ∃ sl ∈ sp.slots, sl.chan = c
+        ∧ sl.kind.bit (portsR DI (StateM.denote s0) ins m) = true := by
+  obtain ⟨hAS, hFc, hd⟩ := passes_parts hchk hins
+  obtain ⟨hside, hSF⟩ := specFactsM_pass hF hfs
+  intro n hn hen
+  rw [← hd] at hen
+  obtain ⟨m, hm, sl, hsl, h1, h2⟩ := progress_of_facts_m hAS hside hSF hFc
+    (fun n => (good_ref hd n).mpr (hg n)) (by rw [progOf_ref hd]; exact hJ) hch hrank n hn hen
+  exact ⟨m, hm, sl, hsl, h1, by rw [← portsAt_ref hd]; exact h2⟩
 
 end HDLProof.Check

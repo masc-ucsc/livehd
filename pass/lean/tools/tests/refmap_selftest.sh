@@ -23,6 +23,14 @@ set -euo pipefail
 #   ncon            a adds, b shifts the same register: SPEC FACTS FAIL
 #                   (comm, outC)
 #   nmoore          presents r + x, the response: SPEC FACTS FAIL (moore)
+#   hs (an accumulator on the handshake v & rdy, with registers of the previous cycle that monitor
+#     the handshake rule) refines accS with a causal part: its assumption output is the rule over
+#     ports (`asm_port`) and acc_o changes only on a handshake (`guar`): REFINEMENT PROVED; a rule
+#     without its payload part fails asm_port, a wrong guarantee fails guar#0, `reset 1` is REFUSED
+#     (a causal map refines from cycle 0); the moore mode: acc_o MOORE OUTPUTS PROVED, ok_o NOT MOORE
+#   the Moore-only mode (`specfacts ... moore`: Moore and persistence, no confluence): ncon
+#     SPEC FACTS PROVED (its events keep each other allowed), npers and nmoore SPEC FACTS FAIL
+#     (persist, moore); ncon's verdict as an F1 file (`SpecFactsMChecked`)
 #   par refines two                     both events in every cycle, a then b
 #   alt refines two                     b, then a on the next cycle; each
 #                                       channel's stutter ranked separately
@@ -231,7 +239,22 @@ module npers(input clk, input sel, input [7:0] x, output oka, output okb, output
   assign oka = 1'b1; assign okb = ~busy; assign ra_o = ra; assign rb_o = rb;
 endmodule
 EOF2
-for d in accS acc1 acc2 two ncon nmoore par alt sqS sqm sqb acc2n acce npers; do
+# the causal part (decision 2 of the AXI plan's X2): an accumulator that adds x on the handshake
+# v & rdy, with an assumption monitor of the handshake rule (valid held until ready, payload stable),
+# made of registers of the previous cycle
+cat > "$OUT/hs.sv" <<'EOF2'
+module hs(input clk, input v, input rdy, input [7:0] x, output [7:0] acc_o, output ok_o);
+  reg [7:0] acc; reg pend; reg [7:0] xq;
+  always @(posedge clk) begin
+    if (v & rdy) acc <= acc + x;
+    pend <= v & ~rdy;
+    xq <= x;
+  end
+  assign acc_o = acc;
+  assign ok_o = ~pend | (v & (x == xq));
+endmodule
+EOF2
+for d in accS acc1 acc2 two ncon nmoore par alt sqS sqm sqb acc2n acce npers hs; do
   "$LHD" compile "$OUT/$d.sv" --reader yosys-slang --top "$d" --set yosys.setundef=zero \
     --emit-dir "lg:$OUT/${d}_lg" --workdir "$OUT/${d}_cw" > "$OUT/$d.compile.log" 2>&1 \
     || { tail -5 "$OUT/$d.compile.log"; echo "FAIL: compile $d"; exit 1; }
@@ -260,12 +283,27 @@ refmap acc2_map acc2 out:adv  nacc  out:acc_o      rk/sl free
 refmap acc2_obs acc2 out:adv  acc_o out:acc_o@next rk/sl 0
 refmap acc2_rk0 acc2 out:adv  acc_o out:acc_o      sl/sl 0
 refmap acc2_ini acc2 out:adv  acc_o out:acc_o      rk/sl 1
+# the causal part: hs's assumption output is the handshake rule over ports (asm_port), and acc_o
+# changes only on a handshake (guar); with a wrong rule (no payload part), a wrong guarantee (acc_o
+# never changes), and from cycle 1 (a causal map refines from cycle 0)
+hs_map() { # <name> <asm_port> <guar> [reset]
+  { echo "impl hs_lean/hs.dcert"; echo "spec accS_lean/accS.dcert"; echo "reset ${4:-0}"
+    echo "asm ok_o"; echo "asm_port $2"; echo "guar $3"
+    echo "alpha acc acc_o"; echo "init acc 0"
+    echo "chan add allow:ok resp:x obs:acc_o"; echo "slot add in:v&in:rdy resp:in:x obs:out:acc_o"; } > "$OUT/$1.refmap"
+}
+HS_RULE='!(in:v@prev&!in:rdy@prev)|(in:v&in:x==in:x@prev)'
+HS_GUAR='(in:v@prev&in:rdy@prev)|out:acc_o==out:acc_o@prev'
+hs_map hs     "$HS_RULE" "$HS_GUAR"
+hs_map hs_ra  '!(in:v@prev&!in:rdy@prev)|in:v' "$HS_GUAR"
+hs_map hs_g   "$HS_RULE" 'out:acc_o==out:acc_o@prev'
+hs_map hs_r1  "$HS_RULE" "$HS_GUAR" 1
 
 ROUTES="${ROUTES:-fp ir vc}"
 rc_of() { # the exit code a sym_refmap verdict promises (formats/refmap.md, Results)
   case "$1" in
-    "REFINEMENT PROVED"|"SPEC FACTS PROVED") echo 0 ;;
-    "NOT A REFINEMENT"|"COUNTEREXAMPLE"|"SPEC FACTS FAIL"|"NOT INDUCTIVE") echo 1 ;;
+    "REFINEMENT PROVED"|"SPEC FACTS PROVED"|"MOORE OUTPUTS PROVED") echo 0 ;;
+    "NOT A REFINEMENT"|"COUNTEREXAMPLE"|"SPEC FACTS FAIL"|"NOT INDUCTIVE"|"NOT MOORE") echo 1 ;;
     "REFUSED") echo 4 ;;
     "SOLVER FAILED") echo 5 ;;
     "CHECK REJECTED") echo 6 ;;
@@ -275,11 +313,13 @@ rc_of() { # the exit code a sym_refmap verdict promises (formats/refmap.md, Resu
 run1() { # <mode> <expect> <refmap> args...: the last RESULT is exactly <expect>, with its exit code
   local mode=$1 expect=$2 rm=$3; shift 3
   local log="$OUT/run_$(( ++N )).log" rc
+  local file="$OUT/$rm.refmap"
+  [[ "$mode" == moore ]] && file="$OUT/$rm"   # the moore mode reads a certificate
   if [[ -n "$SYM_NAT" ]]; then
-    "$SYM_NAT/sym_refmap" "$mode" "$OUT/$rm.refmap" "$@" "work:$OUT/work_$N" > "$log" 2>&1 && rc=0 || rc=$?
+    "$SYM_NAT/sym_refmap" "$mode" "$file" "$@" "work:$OUT/work_$N" > "$log" 2>&1 && rc=0 || rc=$?
   else
     (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev" lean --run "$ROOT/pass/lean/tools/proof/sym_refmap.lean" \
-      "$mode" "$OUT/$rm.refmap" "$@" "work:$OUT/work_$N") > "$log" 2>&1 && rc=0 || rc=$?
+      "$mode" "$file" "$@" "work:$OUT/work_$N") > "$log" 2>&1 && rc=0 || rc=$?
   fi
   local got
   got=$(grep -o 'RESULT: [A-Z -]*' "$log" | tail -1 | sed 's/RESULT: //; s/[ -]*$//')
@@ -427,6 +467,20 @@ run refmap    "NOT A REFINEMENT"   acc2_sl4;  has_last 'NOT A REFINEMENT \(step\
 run refmap    "REFINEMENT PROVED"  par_g;     has_last '\[comm ra,rb\] .*UNSAT'
 run specfacts "SPEC FACTS FAIL"    npers;     has_last 'SPEC FACTS FAIL: .*persist a/b'
 run specfacts "SPEC FACTS FAIL"    ncon;      has_last 'SPEC FACTS FAIL: .*outC a/b'
+# the Moore-only mode (Moore and persistence, no confluence: a memory spec): ncon's events do not
+# commute but keep each other allowed, so it passes; npers and nmoore still fail
+run specfacts "SPEC FACTS PROVED"  ncon moore;   has_last 'RESULT: SPEC FACTS PROVED -- moore mode'
+run specfacts "SPEC FACTS FAIL"    npers moore;  has_last 'SPEC FACTS FAIL: \[persist a/b'
+run specfacts "SPEC FACTS FAIL"    nmoore moore; has_last 'SPEC FACTS FAIL: \[moore a\]'
+# the causal part: the assumption output's port formula and a guarantee, from the assumptions up to
+# the cycle before (RefMapFactsC); the controls fail on the target they break
+run refmap    "REFINEMENT PROVED"  hs;     has_last '\[asm_port\] .*UNSAT'; has_last '\[guar#0\] .*UNSAT'
+run refmap    "NOT A REFINEMENT"   hs_ra;  has_last 'NOT A REFINEMENT \(step\): \[asm_port\]'
+run refmap    "NOT A REFINEMENT"   hs_g;   has_last 'NOT A REFINEMENT \(step\): \[guar#0\]'
+run refmap    "REFUSED"            hs_r1;  has_last 'REFUSED \(map side conditions'
+# the per-output Moore check (decision 3): hs's acc_o is a register, ok_o reads the inputs
+run1 moore "MOORE OUTPUTS PROVED" hs_lean/hs.dcert out:acc_o
+run1 moore "NOT MOORE"            hs_lean/hs.dcert out:acc_o,ok_o; has_last 'NOT MOORE: \[ok_o\]'
 # the verified checkers refuse proofs from a lying solver (an empty LRAT file proves nothing),
 # also of a true refinement; a solver that gives no answer is SOLVER FAILED
 cat > "$OUT/liar.sh" <<'EOF2'
@@ -454,8 +508,12 @@ run refmap    "REFINEMENT PROVED"  par "emit:f2:$T/F2par.lean"
 run refmap    "REFINEMENT PROVED"  alt "emit:f2:$T/F2alt.lean"
 run specfacts "SPEC FACTS PROVED"  two "emit:f2:$T/F2two.lean"
 run refmap    "REFINEMENT PROVED"  acc2 "emit:f1:$T/F1acc2.lean"
+run specfacts "SPEC FACTS PROVED"  ncon moore "emit:f1:$T/F1nconM.lean"
+run refmap    "REFINEMENT PROVED"  hs "emit:f1:$T/F1hs.lean"
+grep -q 'cz := some' "$T/F1hs.lean" || { echo "FAIL: the causal part is not in the theorem file"; exit 1; }
+grep -q 'axiom checked : SpecFactsMChecked ' "$T/F1nconM.lean" || { echo "FAIL: the moore mode's statement is not SpecFactsMChecked"; exit 1; }
 lean_c() { (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev:$T" lean "$@"); }
-for f in F2par F2alt F2two F1acc2; do
+for f in F2par F2alt F2two F1acc2 F1nconM F1hs; do
   lean_c -R "$T" -o "$T/$f.olean" "$T/$f.lean" > "$T/$f.out" 2>&1 \
     || { tail -5 "$T/$f.out"; echo "FAIL: theorem file $f"; exit 1; }
 done
@@ -464,8 +522,10 @@ for f in F2par F2alt F2two; do
   [[ "$(axioms "$T/$f.out")" == "depends on axioms: [propext, Classical.choice, Quot.sound, verdict._native.native_decide.ax_1_1]" ]] \
     || { cat "$T/$f.out"; echo "FAIL: $f axioms"; exit 1; }
 done
-[[ "$(axioms "$T/F1acc2.out")" == "depends on axioms: [propext, Classical.choice, Quot.sound, checked]" ]] \
-  || { cat "$T/F1acc2.out"; echo "FAIL: F1acc2 axioms"; exit 1; }
+for f in F1acc2 F1nconM F1hs; do
+  [[ "$(axioms "$T/$f.out")" == "depends on axioms: [propext, Classical.choice, Quot.sound, checked]" ]] \
+    || { cat "$T/$f.out"; echo "FAIL: $f axioms"; exit 1; }
+done
 grep -q 'proofs: [0-9]* LRAT proofs, [0-9]* bytes, sha256 [0-9a-f]\{64\}' "$T/F1acc2.lean" || { echo "FAIL: F1 provenance"; exit 1; }
 echo "ok: theorem files compile; F2 axioms: standard + one native_decide each; F1: the named verdict"
 cat > "$T/Compose.lean" <<'EOF2'
@@ -664,11 +724,13 @@ lean_lit "" -R "$LT/bad/src" -o "$LT/bad/acc2_Lgraph.olean" "$LT/bad/src/acc2_Lg
 lit_usage() { # <message ERE> <mode> <refmap> args...: exit 2 with the message
   local msg=$1 mode=$2 rm=$3; shift 3
   local log="$OUT/run_$(( ++N )).log" rc
+  local file="$OUT/$rm.refmap"
+  [[ "$mode" == moore ]] && file="$OUT/$rm"   # the moore mode reads a certificate
   if [[ -n "$SYM_NAT" ]]; then
-    "$SYM_NAT/sym_refmap" "$mode" "$OUT/$rm.refmap" "$@" "work:$OUT/work_$N" > "$log" 2>&1 && rc=0 || rc=$?
+    "$SYM_NAT/sym_refmap" "$mode" "$file" "$@" "work:$OUT/work_$N" > "$log" 2>&1 && rc=0 || rc=$?
   else
     (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev" lean --run "$ROOT/pass/lean/tools/proof/sym_refmap.lean" \
-      "$mode" "$OUT/$rm.refmap" "$@" "work:$OUT/work_$N") > "$log" 2>&1 && rc=0 || rc=$?
+      "$mode" "$file" "$@" "work:$OUT/work_$N") > "$log" 2>&1 && rc=0 || rc=$?
   fi
   [[ "$rc" == 2 ]] && grep -qE -- "$msg" "$log" && ! grep -q 'RESULT:' "$log" \
     || { tail -4 "$log"; echo "FAIL: $mode $rm $* -- expected exit 2 /$msg/ before the run, got exit $rc"; exit 1; }

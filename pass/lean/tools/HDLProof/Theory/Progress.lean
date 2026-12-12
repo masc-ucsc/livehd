@@ -73,15 +73,25 @@ end Progress
 
 variable {G : Progress C J}
 
-/-- An allowed channel stays allowed along events on other channels. -/
-theorem Spec.en_run {sp : Spec S C O R} {P : S → Prop} (hc : sp.Confluent P) {c : C} :
+/-- An allowed channel stays allowed along events on other channels, given only that the spec
+keeps `P` and that an event keeps every other allowed channel allowed (`persist`). -/
+theorem Spec.en_run_p {sp : Spec S C O R} {P : S → Prop}
+    (pres : ∀ s c r, P s → sp.en s c = true → P (sp.δ s c r))
+    (persist : ∀ s c d r, P s → c ≠ d → sp.en s c = true → sp.en s d = true →
+      sp.en (sp.δ s c r) d = true) {c : C} :
     ∀ (u : List (Ev C R)) (s : S), P s → sp.Valid s u → Spec.Free c u → sp.en s c = true →
       sp.en (sp.run s u) c = true
   | [], _, _, _, _, h => h
   | (d, p) :: u, s, hP, ⟨hd, hv⟩, hf, h => by
     have hdc : d ≠ c := hf (d, p) (List.mem_cons_self ..)
-    exact Spec.en_run hc u _ (hc.pres s d p hP hd) hv
-      (fun e he => hf e (List.mem_cons_of_mem _ he)) (hc.persist s d c p hP hdc hd h)
+    exact Spec.en_run_p pres persist u _ (pres s d p hP hd) hv
+      (fun e he => hf e (List.mem_cons_of_mem _ he)) (persist s d c p hP hdc hd h)
+
+/-- An allowed channel stays allowed along events on other channels. -/
+theorem Spec.en_run {sp : Spec S C O R} {P : S → Prop} (hc : sp.Confluent P) {c : C} :
+    ∀ (u : List (Ev C R)) (s : S), P s → sp.Valid s u → Spec.Free c u → sp.en s c = true →
+      sp.en (sp.run s u) c = true :=
+  Spec.en_run_p hc.pres hc.persist
 
 /-- `P` holds at every architectural state of a refining run that starts in `P`. -/
 theorem Exec.pres_arch {sp : Spec S C O R} {P : S → Prop}
@@ -93,8 +103,13 @@ theorem Exec.pres_arch {sp : Spec S C O R} {P : S → Prop}
   rw [show X.R0 + (n - X.R0) = n by omega] at hr
   rwa [hr] at this
 
-/-- **Channel progress.** Under justice, a channel allowed at some cycle gets its event later. -/
-theorem channel_progress [DecidableEq C] {sp : Spec S C O R} {P : S → Prop} (hc : sp.Confluent P)
+/-- **Channel progress**, from persistence alone (no commutation): under justice, a channel allowed
+at some cycle gets its event later. The spec keeps `P` (`pres`) and an event keeps every other
+allowed channel allowed (`persist`). -/
+theorem channel_progress_p [DecidableEq C] {sp : Spec S C O R} {P : S → Prop}
+    (pres : ∀ s c r, P s → sp.en s c = true → P (sp.δ s c r))
+    (persist : ∀ s c d r, P s → c ≠ d → sp.en s c = true → sp.en s d = true →
+      sp.en (sp.δ s c r) d = true)
     {X : Exec S C R} (hX : X.Refines sp) (hP : P (X.arch X.R0)) {c : C}
     (hS : G.SoundAt sp X c) (hJ : G.Just) :
     ∀ n, X.R0 ≤ n → sp.en (X.arch n) c = true → ∃ m, n ≤ m ∧ ∃ e ∈ X.evs m, e.1 = c := by
@@ -105,7 +120,7 @@ theorem channel_progress [DecidableEq C] {sp : Spec S C O R} {P : S → Prop} (h
   have hfree : ∀ m, n ≤ m → Spec.Free c (X.evs m) := by
     intro m hm e he hec
     exact hno ⟨m, hm, e, he, hec⟩
-  have hPn := Exec.pres_arch hc.pres hX hP
+  have hPn := Exec.pres_arch pres hX hP
   have hen_all : ∀ m, n ≤ m → sp.en (X.arch m) c = true := by
     intro m hm
     induction m with
@@ -114,7 +129,7 @@ theorem channel_progress [DecidableEq C] {sp : Spec S C O R} {P : S → Prop} (h
       rcases Nat.lt_or_ge n (m + 1) with h | h
       · have ihm := ih (by omega)
         rw [(hX m (by omega)).2]
-        exact Spec.en_run hc (X.evs m) _ (hPn m (by omega)) (hX m (by omega)).1
+        exact Spec.en_run_p pres persist (X.evs m) _ (hPn m (by omega)) (hX m (by omega)).1
           (hfree m (by omega)) ihm
       · rw [show m + 1 = n by omega]; exact hen
   have hob : ∀ m, n ≤ m → _ := fun m hm => hS m (by omega) (hen_all m hm) (hfree m hm)
@@ -174,6 +189,13 @@ theorem channel_progress [DecidableEq C] {sp : Spec S C O R} {P : S → Prop} (h
         exact ih m' (by omega) (by omega)
       · exact stuck m hm (fun m' hm' => Nat.le_of_not_lt (fun h => hdrop ⟨m', hm', h⟩))
   exact key (G.rank n c) n (Nat.le_refl _) (Nat.le_refl _)
+
+/-- **Channel progress.** Under justice, a channel allowed at some cycle gets its event later. -/
+theorem channel_progress [DecidableEq C] {sp : Spec S C O R} {P : S → Prop} (hc : sp.Confluent P)
+    {X : Exec S C R} (hX : X.Refines sp) (hP : P (X.arch X.R0)) {c : C}
+    (hS : G.SoundAt sp X c) (hJ : G.Just) :
+    ∀ n, X.R0 ≤ n → sp.en (X.arch n) c = true → ∃ m, n ≤ m ∧ ∃ e ∈ X.evs m, e.1 = c :=
+  channel_progress_p hc.pres hc.persist hX hP hS hJ
 
 /-- The number of helpful cycles among `n .. n+L-1`. -/
 def Progress.helpfulCount (G : Progress C J) (c : C) (n : Nat) : Nat → Nat
