@@ -52,7 +52,7 @@ protected:
   std::map<std::string, std::string>       import_bindings_;
   [[nodiscard]] std::string                canonical_import_unit(std::string_view spelling) const;
   std::string                              prp_file;
-  // 3f-fluid A: does the source read a valid (`.[valid]` spelled, or any fluid
+  // does the source read a valid (`.[valid]` spelled, or any fluid
   // handshake)? -1 = not scanned yet; computed once per file, reset with prp_file.
   int                                      reads_valid_text_ = -1;
   [[nodiscard]] bool                       reads_valid_text();
@@ -108,7 +108,7 @@ protected:
   // node carries no loc.
   [[noreturn]] void report_error(const Lnast_nid& nid, std::string_view code, std::string_view category, std::string message,
                                  std::string_view hint = {}) const;
-  // Located-error variant from a pre-captured span (2f-stream): the deferred
+  // Located-error variant from a pre-captured span: the deferred
   // undefined-read check runs after the parse arena was reset per construct, so
   // the originating TSNode is gone — the read site's span was captured into
   // Read_site at record time and is replayed here.
@@ -184,7 +184,7 @@ protected:
   // bounds from a `(max=…, min=…, bits=…)` constraint/argument tuple. Returns
   // false when `kw` is not an integer type keyword.
   bool                      int_type_call_bounds(std::string_view kw, TSNode tup, std::string& max_txt, std::string& min_txt);
-  // 2f-type_bound — lower any integer type bound in `type_cast_node` that
+  // lower any integer type bound in `type_cast_node` that
   // resolve_type_int_value cannot fold, into statements emitted AT THE CURRENT
   // STATEMENT POSITION, and stash the resulting refs in prelowered_int_bounds_.
   // Must run BEFORE the declaration's `attr_set` cluster head: the emitted
@@ -239,7 +239,7 @@ protected:
   // `create_ref` directly, so builtins like `cputs` are never recorded. Runs
   // on the producer tree, after the LNAST is built.
   void        check_undefined_reads() const;
-  // 2c-wire — enforce the single-driver net rules on every `wire` declaration:
+  // enforce the single-driver net rules on every `wire` declaration:
   // exactly one driver (one assignment, or one if/match that covers every path);
   // a second driver, an undriven wire, or an incompletely-driven wire are errors.
   // Runs on the pre-elaborate tree (before lnastfmt drops a dead first write).
@@ -272,7 +272,7 @@ protected:
   // this, the body content would also emit as an orphan top-level stmts.
   std::unordered_set<uint32_t> consumed_lambda_body_starts;
 
-  // Early-`return` desugar state (2f-return_leak). A function whose body has a
+  // Early-`return` desugar state. A function whose body has a
   // `return` inside a loop is lowered with a synthesized `mut <flag> = false`
   // declared at its body top; `return_flag_name_` holds that flag's name while
   // lowering the body ("" otherwise, i.e. the clean no-flag scope-rewrite mode).
@@ -306,7 +306,7 @@ protected:
   struct Read_site {
     std::string  name;
     // Captured diagnostic span of the read (start/end byte + 1-based line/col),
-    // taken at record time. Streaming (2f-stream) resets the parse arena between
+    // taken at record time. Streaming resets the parse arena between
     // top-level constructs, so the originating TSNode (Ast*) does NOT outlive the
     // walk — the undefined-read check runs afterward and emits from these fields.
     uint32_t     start_byte = 0, end_byte = 0;
@@ -440,7 +440,7 @@ protected:
   // Statements
   void                                  process_statement(TSNode n);
   void                                  process_scope_statement(TSNode n, Lnast_nid target_stmts);
-  // Scope attributes `{ ::[abc="…", color=…] … }` (2opt-freq B): strict parse
+  // Scope attributes `{ ::[abc="…", color=…] … }`: strict parse
   // of the block's attribute_sq into a region id (+ optional abc string
   // literal node). Region-id bookkeeping: string labels intern per file, auto
   // ids skip explicitly used ones.
@@ -456,16 +456,16 @@ protected:
   // `sat` overflow tokens are visible.
   void                                  walk_statement_block(TSNode parent);
   // Lower a scope's children from index `from`, desugaring early `return`
-  // (2f-return_leak): a guarded `if cond { … return }` pushes the rest of the
+  //: a guarded `if cond { … return }` pushes the rest of the
   // scope into a synthesized `else`; a bare `return` drops the rest.
   void                                  lower_children_range(TSNode parent, uint32_t from);
   // Recover the hidden `wrap`/`sat` overflow keyword from the raw source gap
   // `[prev_end, gap_end)` before a statement (the prpparse CST does not
   // materialize it). Returns "wrap"/"sat"/"" (last identifier run in the gap,
   // comments stripped). Shared by lower_children_range and the streaming
-  // top-level driver (2f-stream).
+  // top-level driver.
   std::string_view                      scan_overflow_in_gap(uint32_t prev_end, uint32_t gap_end) const;
-  // 2f-stream top-level driver: lower one construct pulled from the parse stream,
+  // Top-level driver: lower one construct pulled from the parse stream,
   // tracking the overflow-prefix gap scan + prev_end across calls.
   void                                  lower_streamed_top_level(TSNode c, std::string_view& pending_overflow, uint32_t& prev_end);
   bool                                  is_guarded_return_if(TSNode s, TSNode& cond_out, TSNode& then_out);
@@ -600,14 +600,14 @@ protected:
   void     process_test_statement(TSNode n);
   unsigned simulation_test_depth_ = 0;
   void     process_spawn_statement(TSNode n);
-  // 3f-fluid subtask K: clean `unsupported` rejects for parsed-but-unlowered
+  // clean `unsupported` rejects for parsed-but-unlowered
   // syntax (`try`, `fluid` lambdas and declarations; `Clear` lowers since D).
   void     process_try_statement(TSNode n);
   void     reject_fluid(TSNode anchor, bool lambda) const;
   void     reject_fluid_decl(TSNode decl) const;
   bool     lower_valid_write(TSNode lv, const Lnast_node& value);
   void     reject_unlowered_type_words(const prpparse::Ast* root) const;
-  // 3f-fluid E (prp2lnast_fluid.cpp): desugar every `fluid` lambda of a
+  // prp2lnast_fluid.cpp: desugar every `fluid` lambda of a
   // construct into an ordinary body plus the handshake attributes, and drop the
   // `fluid` prefix of a fluid binding in the other bodies.
   friend class Fluid_desugar;
@@ -691,7 +691,7 @@ protected:
 
   // Type handling
   void                                        emit_type_spec(const Lnast_node& target, TSNode type_cast_node);
-  // 2f-nested_type — stamp `path.<field>` type_specs for a tuple-shaped type,
+  // stamp `path.<field>` type_specs for a tuple-shaped type,
   // descending into nested tuple fields (leaves only). See the definition.
   void                                        emit_tuple_type_field_specs(std::string_view path, TSNode tuple_node);
   // The inner `tuple` node when `type_cast_node`'s type is a tuple SHAPE.
@@ -771,7 +771,7 @@ protected:
   // (A,B-1); bare pipe -> (1,0) (max 0 = unconstrained). pipe[0], zero-min
   // ranges, descending ranges and non-literal depths are compile errors.
   std::pair<int64_t, int64_t> parse_pipe_depth(TSNode pipe_lambda_node);
-  // 3f-fluid P: `pipe[N]` whose N is one name that is not a visible constant
+  // `pipe[N]` whose N is one name that is not a visible constant
   // returns kPipeDepthDeferred and leaves the name here; once the lambda's
   // generics are known, a generic N rides LNAST as `stages(ref N, ref N)`
   // and is folded when the template is specialized (any other name is
@@ -785,7 +785,7 @@ protected:
     return !txt.empty() && txt != "nil" && !(txt.front() >= '0' && txt.front() <= '9') && txt.front() != '-';
   }
 
-  // 2f-type_bound — max/min for an integer type bound this front end cannot
+  // max/min for an integer type bound this front end cannot
   // fold to a constant, most importantly a GENERIC width:
   //   mod m<N=5>(…) { reg r:unsigned(bits=N) = nil … }
   // `N` only has a value at SPECIALIZATION, long after prp2lnast, so no
@@ -815,7 +815,7 @@ protected:
   // at those sites too and turned `mod m<N=8>(a:unsigned(bits=N))` -- which
   // used to compile -- into a hard error.
   absl::flat_hash_set<uint32_t>                    prelower_visited_;
-  // 2f-generic_port_width — PORT/return types of a GENERIC lambda whose integer
+  // PORT/return types of a GENERIC lambda whose integer
   // bound does not fold (`mod m<N=1>(a:unsigned(bits=N * 4))`). The signature
   // is lowered before the body stmts frame exists, so the desugar cannot be
   // emitted at the declaration like prelower_type_bounds does for a body `mut`.
@@ -835,7 +835,7 @@ protected:
   TSNode                                        array_elem_type(TSNode type_node) const;
   void                                          flush_deferred_port_bounds();
   void                                          defer_port_bound(TSNode type_cast, const Lnast_nid& store);
-  // 2c-wire — declarations whose INLINE TUPLE type made emit_type_spec emit a
+  // declarations whose INLINE TUPLE type made emit_type_spec emit a
   // shape-seeding `store(<name>, %tuple_tmp)`. That store carries the TYPE's
   // field layout, not a user assignment, but it is structurally identical to
   // one, so the single-driver counter booked it as driver #1 and
@@ -1102,7 +1102,7 @@ protected:
   // `enum(...NAME, …)` spread can splice NAME (a string becomes a field name; a
   // tuple's named fields are spliced in place) at lowering time — `enum(...a,
   // b=3, ...c)` lowers exactly like `enum("field", b=3, const foo=4)`
-  // (2f-enum group D). Recorded only for top-level `const` decls with a simple
+  // Recorded only for top-level `const` decls with a simple
   // identifier lvalue. The RHS subtree is DEEP-COPIED into `retained_arena_`
   // (below) so it survives the streaming arena reset between constructs — the
   // spread can be in a LATER top-level statement than the const.
@@ -1111,7 +1111,7 @@ protected:
   // is re-lowered into a streamed lambda's prologue.
   bool                                     replaying_capture_enum_{false};
   // Persistent arena holding the cloned `const_rvalue_nodes_` RHS subtrees. The
-  // streaming parser recycles its own arena per construct (2f-stream), so any
+  // streaming parser recycles its own arena per construct, so any
   // CST node a later statement still needs is cloned here instead, keyed off the
   // same `prp_buf` bytes (which outlive the parse). Small: only const string /
   // tuple rvalues that an `enum(...)` spread might reference.
@@ -1177,7 +1177,7 @@ protected:
   };
   std::vector<Hoist>                 pending_hoists_;
   std::vector<prpparse::Ast*>        top_prelude_;  // hoisted aliases of the top-level construct, lowered before it
-  absl::flat_hash_set<std::string>   fluid_stage_lambdas_;  // 3f-fluid FM: the `___fstage_…` lambdas generated so far
+  absl::flat_hash_set<std::string>   fluid_stage_lambdas_;  // The `___fstage_…` lambdas generated so far
   int                                hoisted_alias_counter_ = 0;
   [[nodiscard]] prpparse::Ast*       hoist_type_alias(prpparse::Ast* node, const prpparse::Ast* use, const std::string& expanded_text);
   void                               note_import_binding(const prpparse::Ast* assignment);
@@ -1190,7 +1190,7 @@ protected:
   };
   [[nodiscard]] std::optional<Template_ref> find_type_template(std::string_view name_text) const;
   [[nodiscard]] std::optional<std::string>  import_raw_of(std::string_view binding) const;
-  // 3f-fluid (owner ruling 2026-12-02): whether `name_text` (`inc` bound by
+  // Whether `name_text` (`inc` bound by
   // `const inc = import("lib.inc")`, or `lib.inc` with `const lib = import("lib")`)
   // names a top-level `comb` of the imported unit, read from its source.
   [[nodiscard]] bool                        is_imported_comb(std::string_view name_text) const;
@@ -1201,7 +1201,7 @@ protected:
   // expression (`mut a3 = a1.set_x(...)`) is illegal — only the in-place
   // statement form is allowed. Recorded by name as definitions are lowered
   // (top-down, so a defined-before-use call is caught). See find_ref_param_call /
-  // process_assignment (2f-ufcs).
+  // process_assignment.
   absl::flat_hash_set<std::string> ref_param_funcs_;
   // First call (anywhere in `n`) to a `ref`-param function, else a null node.
   TSNode                           find_ref_param_call(TSNode n) const;
@@ -1273,7 +1273,7 @@ protected:
   // Explicit call-site generic bindings (`f<int,string>(…)` — grammar field
   // `generic`): type-arg refs collected BEFORE the fcall node exists, then
   // attached as `store(__generic_arg, type_ref [, const name])` children ahead
-  // of the actuals. `name` is set for a NAMED bind (`f<T=u8>`, todo 3g C) and
+  // of the actuals. `name` is set for a NAMED bind (`f<T=u8>`) and
   // empty for a positional one.
   struct Generic_call_arg {
     Lnast_node  value;  // the bound type/constant/lambda (a ref or const)
@@ -1339,7 +1339,7 @@ public:
 
   ~Prp2lnast();
 
-  // `lhd sim --set sim.fluid.jitter=P` (3f-fluid subtask I): every fluid stage
+  // `lhd sim --set sim.fluid.jitter=P`: every fluid stage
   // lowered to an fflop.v mod (`___fflop_*`, the default lowering) gets a
   // simulation-only random hold: with probability P% a cycle the flop withholds
   // its token (qValid low to the consumer, resend inside), a legal extra

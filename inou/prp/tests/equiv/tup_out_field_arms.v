@@ -1,4 +1,4 @@
-// Golden for 2i-issues D (corner): tuple output leaves written in if-arms.
+// Golden: tuple output leaves written in if-arms.
 //   c ? (first=1, second=2) : (first=3, second=4)
 module \tup_out_field_arms.top (
    input        c

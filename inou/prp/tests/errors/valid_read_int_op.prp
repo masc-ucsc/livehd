@@ -3,7 +3,7 @@
 :type: error
 :error: operator .\+. requires integer operands
 */
-// 3f-fluid G cleanup: a handshake read (`.[valid]`, `.[retry]`, `.[fire]`)
+// A handshake read (`.[valid]`, `.[retry]`, `.[fire]`)
 // is a Bool like any other (docs 04-variables "Optional"), so integer
 // arithmetic on it is a type error, as on a Bool variable; `U1(x.[valid])`
 // converts it.

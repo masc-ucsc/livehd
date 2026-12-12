@@ -84,7 +84,7 @@ struct Query_result {
   // NOTHING and no extra budget can change it, so it is REFUTED-unsupported
   // (exit 7), never a warning: an exit-0 "undecided" here would be read
   // downstream as "verified", which makes every gate built on this run vacuous
-  // (2f-latch M0).
+  //.
   bool unsupported = false;
 
   // The miter was EMPTY: not one (output, cycle) pair entered the comparison —
@@ -351,7 +351,7 @@ struct Lec_options {
   int spec_mining_work = 0;
   // Deterministic per-query budget (cvc5 `rlimit-per`): a machine-/wall-clock-
   // independent internal resource counter, so the SAME config yields the SAME
-  // verdict on every machine and build mode. The compile tier (2f-formal) sets
+  // verdict on every machine and build mode. The compile tier sets
   // this (with timeout=0) so a verdict that ELIDES a runtime check is
   // reproducible across `-c dbg`/`-c opt` binaries; the verify/lec CLIs default
   // to wall-clock `timeout`. 0 = off. Both may be set (each bounds a checkSat).
@@ -437,7 +437,7 @@ struct Lec_options {
   // needed there either.
   std::vector<std::pair<std::string, std::string>> match;
 
-  // Tier-2 UNCERTAIN state correspondence (2f-lec; produced by pass/semdiff's
+  // Tier-2 UNCERTAIN state correspondence (produced by pass/semdiff's
   // full-match signature pass or replayed pair hints): {ref,impl} pairs applied
   // to the flop name-alias exactly like `match`, but SPECULATIVE. prove_equal
   // enforces the uncertain discipline itself: REFUTED with pairs applied is
@@ -462,7 +462,7 @@ struct Lec_options {
   std::vector<livehd::state_match::Register_projection> _state_projections;
   std::vector<livehd::state_match::Memory_projection> _memory_projections;
 
-  // Confident MEMORY correspondence (2f-lec diverged-use collapse guard; produced
+  // Confident MEMORY correspondence (diverged-use collapse guard; produced
   // by pass/semdiff's full-match signature pass, the mem entries of state_pairs).
   // {ref_mem_hier_name, impl_mem_hier_name}. Unlike flops, memories are NOT
   // name-aliased — they collapse by shape (size×bits) × RTL occurrence order. That
@@ -572,7 +572,7 @@ struct Lec_options {
   // discipline on whatever pairs it is handed.
   bool state_pairing = true;
 
-  // FORMAL PHASE SCHEDULE (2f-lec / 2f-latch M10). When true (the default), a
+  // FORMAL PHASE SCHEDULE. When true (the default), a
   // design holding a latch, a negedge endpoint or a recognized clock gate is
   // encoded over FOUR ordered microsteps per source period instead of being
   // rewritten by `pass.single_edge` first. Read-only: no coloring, no graph
@@ -608,7 +608,7 @@ struct Lec_options {
   // None of that is needed to justify "assume the outputs are equal".
   bool box_seq = true;
 
-  // DESIGN-WIDE CLOCK FOREST (2f-lec "Clock-graph propagation"), resolved
+  // DESIGN-WIDE CLOCK FOREST, resolved
   // TOP-DOWN once per design and carried BY VALUE so it survives the isolated
   // worker fork. See Clock_forest for what it fixes and why per-endpoint
   // bottom-up resolution cannot: an implicit clock has no cone to walk, and a
@@ -693,7 +693,7 @@ struct Lec_options {
   int unchecked_assumes = 0;
   int proven_assumes = 0;  // design `assume`s pass.formal proved (disclosed apart from contracts)
 
-  // Compile tier (2f-formal): treat design `assume` fproperties as NO-OPs — never
+  // Compile tier: treat design `assume` fproperties as NO-OPs — never
   // asserted as constraints, never induction hypotheses (they still occupy an occ
   // slot / a Prop_result, but are neither checked nor used). Sound for the compile
   // tier because a PROVEN invariant assume is auto-satisfied by BMC-from-reset
@@ -935,7 +935,7 @@ std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(hhds::
                                                                           const std::vector<std::pair<std::string, std::string>>& pairs,
                                                                           std::vector<std::string>* reasons = nullptr);
 
-// ── 2f-verify: single-design property BMC (`lhd formal verify`) ─────────────
+// ── single-design property BMC (`lhd formal verify`) ─────────────
 //
 // Per-property verdict from prove_properties. A property is one fproperty Sub
 // (a user assert / assert_always / assume materialized by tolg). Cycle indices
@@ -1281,7 +1281,7 @@ struct Verify_result {
   return n < 0 ? v.checked_steps : n;
 }
 
-// 2f-verify V2: a formal-block MONITOR — the block's property statements
+// A formal-block MONITOR — the block's property statements
 // compiled (through the real Pyrope pipeline, so expression semantics never
 // diverge) into a tiny comb module whose inputs are the design signals the
 // block references. The engine encodes it per cycle with each input bound to

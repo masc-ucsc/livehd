@@ -1,11 +1,11 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// 3f-fluid E: the front-end lowering of a `fluid` lambda.
+// The front-end lowering of a `fluid` lambda.
 //
 // A fluid body is desugared on the prpparse AST, before it lowers, into an
 // ordinary `mod` body plus the handshake attributes tolg maps onto the minted
 // `<port>_valid`/`<port>_retry` pins (docs 06d-fluid "The fluid rules", the
-// Liam rules of todo/pyrope/3f-fluid.html):
+// Liam rules):
 //
 //   * every statement that reads a fluid input (or the result of a fluid call)
 //     sets a read flag `___fl<k>_r<i> = true` where it runs, so the flag's
@@ -26,7 +26,7 @@
 //                   taken as false everywhere (also in the aborts that enable
 //                   an else arm: `___fl<k>_ax<j>`), so it never depends on it
 //       i.[retry] = not (read and not abort), with i's own valid taken as
-//                   true everywhere (decision Q9, subtask M: abort_without_i
+//                   true everywhere (abort_without_i
 //                   or not read_i), so it never depends on its own valid
 //
 //   * isolation: the `mut ___fl0_commit` carries the stage's commit and tolg
@@ -47,14 +47,14 @@
 // aborted stage consumes nothing and presents no valid output. Everything else
 // of the body lowers unchanged.
 //
-// 3f-fluid F: `fluid stage[N] t = e` splits the body into stages (see the
+// `fluid stage[N] t = e` splits the body into stages (see the
 // "fluid stages" section below): every top-level statement belongs to the
 // latest stage it reads, each stage is a root scope with its own flags, abort
 // and commit, and the N fluid flops between two stages are ordinary registers
 // (fflop.v) whose din side is written like an output of the earlier stage and
 // whose q side is read like an input of the later one.
 //
-// 3f-fluid G: `stage[N] r = p(args)` calls a `pipe` (see pipe_stage): the
+// `stage[N] r = p(args)` calls a `pipe` (see pipe_stage): the
 // call starts an operation when its stage commits and its operands are valid
 // (the start is written like an output of the stage), N valid registers
 // (`___ffpv<m>`) carry the token, and r is read N stages later like an input
@@ -286,7 +286,7 @@ public:
       return;  // its own desugar
     }
     if (n->kind == K::lambda) {
-      // The names a body declares `fluid` (decision Q10: only those may be
+      // The names a body declares `fluid` (only those may be
       // passed to a fluid call).
       auto saved = std::move(mod_fluid_names_);
       auto saved_types = std::move(fluid_types_);
@@ -404,7 +404,7 @@ public:
       for (const auto* r : roots) {
         mod_fluid_names_.insert(name_of(r));
       }
-      // The declared payload type of a `fluid mut x:T = nil` (subtask FM: a
+      // The declared payload type of a `fluid mut x:T = nil` (a
       // fluid stage storing x is typed by it).
       if (const auto ty = lvalue_type_text(kid(n, F::f_lvalue)); roots.size() == 1 && !ty.empty()) {
         fluid_types_.emplace(name_of(roots.front()), ty);
@@ -469,7 +469,7 @@ public:
     generic_stack_.pop_back();
   }
 
-  // ── raw fluid blocks (subtask L, decision Q11) ────────────────────────────
+  // ── raw fluid blocks ──────────────────────────────────────────────────────
   // `fluid f::[fluidcheck=false](…)`: the ports stay fluid (tolg mints their
   // valid/retry as for any fluid lambda), the body follows the `mod` rules.
   // Nothing is inferred: no read/write flags, no abort, no commit. The body's
@@ -520,7 +520,7 @@ public:
     raw_scan_writes(code_);
     raw_walk(code_);
     // A `fluid` declaration in the body follows the mod rules too; the fluid
-    // inputs are fluid names a fluid call may take (decision Q10).
+    // inputs are fluid names a fluid call may take.
     mod_fluid_names_.clear();
     fluid_muts_.clear();
     collect_fluid_names(code_);
@@ -711,7 +711,7 @@ public:
       }
       flag = std::format("___flrv{}", ot->second);
     } else {
-      return;  // a mut's valid (subtask A) or a fluid call result's retry (mod rules)
+      return;  // a mut's valid or a fluid call result's retry (mod rules)
     }
     auto* tmpl = synth(std::format("{} = true", flag), lv);
     if (Ast* nlv = kid(tmpl, F::f_lvalue); nlv != nullptr) {
@@ -743,12 +743,12 @@ private:
     bool read = false;
     bool ov = false;            // `x.[retry] = c` override used
     int ov_root = 0;            // the root scope of the stage whose body holds that override
-    int stage = -1;             // the stage that consumes it (subtask F: one stage per token)
+    int stage = -1;             // the stage that consumes it (one stage per token)
     int ff = -1;                // a fluid stage (`fluid stage[N] t = …`): its ffs_ index
     std::string vtext;          // its valid when not `text.[valid]` (a fluid stage: the fluid flop's q valid)
     std::string type;           // `:T` of a data input port, or empty
     std::string rlhs;           // its retry lands in `const rlhs` instead of `text.[retry]`
-    bool pipe = false;          // a pipe token (`stage[N] r = p(…)`, subtask G): it can never be held
+    bool pipe = false;          // a pipe token (`stage[N] r = p(…)`): it can never be held
     const Ast* site = nullptr;  // the first statement that reads it (diagnostics)
     // r8 (fpu pyrope2): where its tokens come from: the fluid call (index in
     // this body) and the local name of that call's result. It is not followed
@@ -763,7 +763,7 @@ private:
     std::string text;
     bool ov = false;                                 // `o.[valid] = c` override used
     int ov_root = 0;                                 // the root scope of the stage whose body holds that override
-    int stage = -1;                                  // the stage that writes it (subtask F)
+    int stage = -1;                                  // the stage that writes it
     std::string rtext;                               // its retry when not `text.[retry]` (a fluid stage's din side)
     std::string vlhs;                                // its valid lands in `const vlhs` instead of `text.[valid]`
     std::string vand;                                // ANDed into its valid (a pipe token: its operands are valid)
@@ -1566,7 +1566,7 @@ private:
                           std::format("fluid output `{}` is written inside a `try` and also before it in the same stage", nm),
                           "write it once per stage: inside the `try`, or in its `else`, or after it");
         }
-        // `o.f = …` writes one field of a tuple output (decision Q7: the
+        // `o.f = …` writes one field of a tuple output (the
         // token is written once every field it writes is, or the whole tuple).
         int f = -1;
         // The dot expression whose receiver is the root (`o.a.b`, `o.a[1]`,
@@ -1747,7 +1747,7 @@ private:
       outs_[ot->second].ov_root = scope_root(k);
       flag = std::format("___flov{}", ot->second);
     } else {
-      return false;  // a mut's valid (subtask A) or a mod-side binding
+      return false;  // a mut's valid or a mod-side binding
     }
     std::set<int> rd;
     scan(kid(s, F::f_rvalue), rd);
@@ -1781,7 +1781,7 @@ private:
   }
 
   // `p.f.[valid] = …` / `p.f.[retry] = …` on a fluid port: a tuple port is one
-  // transaction (decision Q7), so its handshake belongs to the whole port.
+  // transaction, so its handshake belongs to the whole port.
   void field_handshake_check(const Ast* lv) {
     const Ast* arg = kid(lv, F::f_argument);
     if (arg == nullptr || arg->kind == K::identifier) {
@@ -1882,7 +1882,7 @@ private:
     }
   }
 
-  // The data arguments of a fluid call (decision Q10). Positional arguments are
+  // The data arguments of a fluid call. Positional arguments are
   // data; a named one (`a=x`) is data when it names a fluid value of this
   // stage, otherwise it may be a side binding (a Clock, Reset or Clear): tolg,
   // which knows the callee's ports, rejects a non-fluid value bound to a data
@@ -1982,7 +1982,7 @@ private:
     decl->kids.erase(std::remove_if(decl->kids.begin(), decl->kids.end(), [](const Ast* c) { return c->field == F::f_fluid; }), decl->kids.end());
   }
 
-  // ── fluid stage in a mod or a raw fluid block (subtask FM) ───────────────
+  // ── fluid stage in a mod or a raw fluid block ────────────────────────────
   // `fluid stage[N] t = x` in a `mod` (or a raw block, `fluidcheck=false`)
   // stores the fluid name x whole, mod style: the stage takes x's valid (its
   // path condition), x.[retry] reads the stage's retry (fflop.v's dinRetry:
@@ -1990,7 +1990,7 @@ private:
   // t.[valid] says a token is held, t.[retry] = c holds it (never written: always
   // accepted) and t can be handed whole to a fluid call or another fluid stage.
   // It lowers as a call to a generated fluid lambda holding the same fluid stage
-  // (subtask F's fflop.v decomposition, decision Q6), so every mod rule for a
+  // (the fflop.v decomposition), so every mod rule for a
   // fluid call (markers, clear auto-wiring, `clock=`/`reset=`/`clear=` binds)
   // applies unchanged:
   //
@@ -2321,13 +2321,13 @@ private:
     }
   }
 
-  // ── fluid stages (subtask F, R6) ─────────────────────────────────────────
+  // ── fluid stages ─────────────────────────────────────────────────────────
   // `fluid stage[N] t = e` inserts N fluid flops between two stages of the body:
   // writing t is an output of stage s (the din side: dinValid is the inferred
   // valid of that write, dinRetry the first flop's registered retry), reading t
   // is an input of stage s+N (the q side: qValid is the last flop's valid, qRetry
-  // the inferred retry of the reads). Each flop follows fflop.v (USE_SELF_W2R1,
-  // decision Q6) in ordinary registers: q + shadow payloads (no reset), q valid
+  // the inferred retry of the reads). Each flop follows fflop.v (USE_SELF_W2R1)
+  // in ordinary registers: q + shadow payloads (no reset), q valid
   // and shadow valid (reset, and emptied by the unit's clear), dinRetry =
   // shadowValid or reset. Every value of the body belongs to a stage: the latest
   // fluid stage its statement reads (0 when none), so a stage boundary is crossed
@@ -2510,7 +2510,7 @@ private:
       case K::attribute_read: {
         // The handshake of a port (`r.[retry]`, `a.[valid]`) is a signal of
         // the current cycle, not a read of the payload: it ties a statement to
-        // no stage (subtask G: `enable=!r.[retry]` of a gated pipe Clock).
+        // no stage (`enable=!r.[retry]` of a gated pipe Clock).
         const Ast* arg = kid(n, F::f_argument);
         if (arg != nullptr && arg->kind == K::identifier && port_names_.contains(name_of(arg))) {
           bool handshake = true;
@@ -3348,7 +3348,7 @@ private:
   [[nodiscard]] const std::string& fv(int m) const { return cell_names_[m][3]; }
   // fflop.v's dinRetry of fluid flop cell m: its shadow is full, or its reset
   // is high. A clear empties both entries but never retries the producer
-  // (owner ruling R-B, 2026-11-29: a token presented in the clear cycle is
+  // (owner ruling 2026-11-29: a token presented in the clear cycle is
   // dropped, exactly as fflop.v does).
   [[nodiscard]] std::string flop_retry_text(const Ff& f, int m) const { return std::format("({} or {})", fsv(m), f.rst); }
 
@@ -3490,7 +3490,7 @@ private:
     // A clear_pin binds a declared clear (false: none), async goes on the valids.
     const std::string clear_port = fflop_attr(f, "clear_pin").empty() ? std::string{} : std::string{", clear:Clear"};
     const std::string vattr = fflop_attr(f, "async") == "true" ? std::string{":[async=true]"} : std::string{};
-    // `lhd sim --set sim.fluid.jitter=P` (subtask I): a simulation-only random
+    // `lhd sim --set sim.fluid.jitter=P`: a simulation-only random
     // hold. With probability P% a cycle (an xorshift32 per mod, seeded from
     // lhd.seed and the mod's name) the flop withholds its token: qValid is low
     // to the consumer and the flop resends inside (c1), exactly as if the
@@ -3715,7 +3715,7 @@ private:
     for (const auto& [j, f, e] : scopes_[k].wr) {
       t += std::format("{}({} and {})", t.empty() ? "" : " or ", flag_w(k, j, f, e), out_retry(j));
     }
-    // A clear is not an abort cause (owner ruling R-B, 2026-11-29, which
+    // A clear is not an abort cause (owner ruling 2026-11-29, which
     // reverted the cleanup round's item 13): a token taken in the clear cycle
     // is dropped with the state the clear empties, exactly as fflop.v drops one.
     return t.empty() ? std::string{"false"} : t;
@@ -3733,17 +3733,17 @@ private:
     return t.empty() ? std::string{"true"} : t;
   }
 
-  // An excluded port `jx` (decision Q9: the two wires of a port never depend
+  // An excluded port `jx` (the two wires of a port never depend
   // on each other): jx >= 0 is output jx, whose retry is taken as false;
-  // jx <= -2 is input -jx-2, whose valid is taken as true (subtask M: an
+  // jx <= -2 is input -jx-2, whose valid is taken as true (an
   // input's own missing valid is not an abort cause for its own retry).
   [[nodiscard]] static int in_excl(int i) { return -i - 2; }
   [[nodiscard]] static bool skips_in(int jx, int i) { return jx <= -2 && i == -jx - 2; }
   [[nodiscard]] static bool skips_out(int jx, int j) { return jx >= 0 && j == jx; }
 
-  // The same with output jx's retry taken as false everywhere (decision Q9 /
-  // Semantic cleanups: an output's valid never depends on its own retry), or
-  // with input -jx-2's valid taken as true (its retry, subtask M). A
+  // The same with output jx's retry taken as false everywhere (
+  // an output's valid never depends on its own retry), or
+  // with input -jx-2's valid taken as true (its retry). A
   // flag set in the else arm of try e is (path and abort_e and the aborts of
   // the else arms around e); with jx's retry false each abort can only turn
   // false (the terms are monotone in the retries), so the flag becomes
@@ -4006,7 +4006,7 @@ private:
         }
         continue;  // its retry comes from the fluid call it was handed to
       }
-      // Q9 (subtask M): `i.[retry] = abort_without_i or not read_i`, with
+      // `i.[retry] = abort_without_i or not read_i`, with
       // i's own valid taken as true everywhere (its read flags in an else arm
       // and the commits included), as an output's valid takes its own retry
       // as false. Retry never depends on the input's own valid, as `!ready`
@@ -4078,7 +4078,7 @@ void Prp2lnast::desugar_fluid(prpparse::Ast* root) {
       Fluid_desugar fd(*this);
       fd.file_fluid_outs_ = &fluid_out_types_;
       if (fd.is_raw(a)) {
-        fd.run_raw(a);  // `fluidcheck=false` (subtask L): fluid ports, a mod-rules body
+        fd.run_raw(a);  // `fluidcheck=false`: fluid ports, a mod-rules body
       } else {
         fd.run(a);
       }

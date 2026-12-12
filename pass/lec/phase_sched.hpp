@@ -10,7 +10,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "hhds/graph.hpp"  // also brings in ankerl::unordered_dense (the Gid set below)
 
-// todo/livehd/2f-lec + 2f-latch M10 — the HIERARCHY-AWARE FORMAL PHASE SCHEDULE.
+// The HIERARCHY-AWARE FORMAL PHASE SCHEDULE.
 //
 // This is a READ-ONLY analysis. It colors nothing, rewrites no LGraph,
 // synthesizes no phase counter and threads no timing state through module
@@ -182,7 +182,7 @@ struct Phase_plan {
 // `prim_clk_gate`, whose body holds a latch that would otherwise make every
 // design containing one look like it needs a phase schedule.
 // ---------------------------------------------------------------------------
-// THE CLOCK FOREST (2f-lec "Clock-graph propagation"). Built ONCE per design,
+// THE CLOCK FOREST. Built ONCE per design,
 // TOP-DOWN, before any definition is proven.
 //
 // Resolving a clock bottom-up from each endpoint is not enough, and the two ways

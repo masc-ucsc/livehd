@@ -3,7 +3,7 @@
 :type: simulation
 */
 
-// todo/livehd/2f-latch: NEG->POS mixed-edge chain — the direction where
+// NEG->POS mixed-edge chain — the direction where
 // today's edge-blind unified commit (cgen_sim.cpp:2322) and real event-driven
 // semantics AGREE (verified against iverilog): the negedge stage loads at this
 // period's falling edge (qc == this tick's d), and the posedge stage samples

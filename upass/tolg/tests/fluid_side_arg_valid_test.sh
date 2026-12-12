@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-# 3f-fluid cleanup round (item 9): only an argument that binds a DATA port of a
+# Only an argument that binds a DATA port of a
 # fluid callee carries a token. A `clear=` (or `clock=`/`reset=`) argument is
 # a side signal, so the raw `= nil` register feeding it must stay a plain
 # register: before the fix its source joined the valid demand and became an

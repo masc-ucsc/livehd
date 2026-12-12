@@ -3,7 +3,7 @@
 :type: simulation
 */
 
-// todo/livehd/2f-latch — LIVE (promoted at M5). MIXED-EDGE FLOPS, the half-cycle
+// LIVE (promoted at M5). MIXED-EDGE FLOPS, the half-cycle
 // transfer. A posedge flop feeds a negedge flop on the SAME clock: the second
 // stage samples at the falling edge, half a cycle after the first stage loaded,
 // so at every end-of-period observation qb == qa (Icarus, settled sampling

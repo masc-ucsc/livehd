@@ -3,7 +3,7 @@
 :type: compile
 :expect_instances: *=0
 */
-// 3f-fluid C (decision Q4): `::[validcheck=false]` opts a lambda out of the
+// `::[validcheck=false]` opts a lambda out of the
 // invalid-read check: no residual check (zero instances) and no compile-time
 // `invalid-read` error either (the else-path `nil` write into the reset
 // register `slot` is the error of errors/invalid_into_reset_reg.prp). The

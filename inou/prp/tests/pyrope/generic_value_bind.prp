@@ -3,7 +3,7 @@
 :type: compile
 */
 
-// 3g-generics — a generic is a COMPTIME INPUT, so its call-site bind accepts
+// A generic is a COMPTIME INPUT, so its call-site bind accepts
 // any comptime VALUE, not just a literal. Three spellings that all used to die
 // before this landed:
 //   * a named comptime constant  (`<N=SIZE>`)      -> `unresolved reference

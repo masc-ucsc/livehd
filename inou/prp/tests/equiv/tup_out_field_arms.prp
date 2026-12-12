@@ -5,7 +5,7 @@
 :pyrope_top: top
 */
 
-// 2i-issues D (corner) — a tuple OUTPUT port whose leaves are written by per-field
+// A tuple OUTPUT port whose leaves are written by per-field
 // stores INSIDE if-arms (`if c { p.first=1 } else { p.first=3 }`). The 3-child
 // field stores `store(p,'first',v)` sit in the branch bodies; SSA
 // (copy_branch_port_aware) rewrites them to base-name leaf stores `p.first=v` so

@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "inou/lefdef/index_union_find.hpp"
 #include "inou/lefdef/routing_connectivity.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
 
@@ -588,6 +589,62 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
   for (const auto& node : out.nodes) {
     if (!std::isfinite(node.capacitance_ff)) {
       throw std::invalid_argument("routed capacitance overflow");
+    }
+  }
+  // A branch may leave by another via on the same cell pin. Its internal conductor
+  // belongs to the characterized cell, not the routed RC. Match the connectivity
+  // check's single pin node, joining only separate trees with a via landing
+  // or wire inside that pin. Keep separate MUSTJOINALLPORTS accesses distinct.
+  // Runs before loop breaking: a loop elsewhere in the net can hide a split
+  // from an edge count, and the zero-resistance joins never close a loop.
+  ph::Index_union_find forest(out.nodes.size());
+  size_t parts = out.nodes.size();
+  for (const auto& e : out.edges) {
+    parts -= forest.merge(e.from, e.to) ? 1 : 0;
+  }
+  if (parts > 1) {
+    for (const auto& pin : pins) {
+      const auto& endpoint = *endpoints.at(pin.pin);
+      if (endpoint.instance == "PIN") {
+        continue;
+      }
+      const auto& cell = *components->find(endpoint.instance)->second;
+      const auto& macro = tech.macros.at(cell.macro);
+      const auto& port = macro.pins.at(endpoint.pin);
+      if (port.access_count() != 1) {
+        continue;
+      }
+      const auto id = points.at({pin.layer, pin.x, pin.y});
+      const auto join = [&](const Point& tap) {
+        const auto other = points.at(tap);
+        if (forest.merge(id, other)) {
+          out.edges.push_back({id, other, 0});
+        }
+      };
+      for (const auto& shape : port.shapes) {
+        const auto r = ph::placed_rect(macro, cell.place, fp.dbu, shape.rect);
+        for (const auto& via : vias) {
+          for (const auto* tap : {&via.a, &via.b}) {
+            const auto& [layer, x, y] = *tap;
+            if (layer == shape.layer && x > r.xl && x < r.xh && y > r.yl && y < r.yh) {
+              join(*tap);
+            }
+          }
+        }
+        // The via may be outside a pin strap and reach it by a wire ending at
+        // the opposite edge. Require positive centerline overlap inside the pin.
+        for (const auto& s : merged) {
+          const double lo = s.horizontal ? r.xl : r.yl, hi = s.horizontal ? r.xh : r.yh;
+          if (s.layer != shape.layer || s.cross <= (s.horizontal ? r.yl : r.xl) || s.cross >= (s.horizontal ? r.yh : r.xh) || s.lo >= hi || s.hi <= lo) {
+            continue;
+          }
+          if (s.lo >= lo) {
+            join(at(s, s.lo));
+          } else if (s.hi <= hi) {
+            join(at(s, s.hi));
+          }
+        }
+      }
     }
   }
   // Metal loops (a jog joined to its via both along the centerline and through the pad, or two branches of the

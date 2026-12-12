@@ -431,7 +431,7 @@ void splice(hhds::Graph& graph, const Cone& cone, const synth::Cone_mapping& map
   }
 }
 std::vector<std::pair<double, double>> seed_positions(const Cone& cone, const synth::Cone_mapping& mapping);
-// ---- Cone restructuring planned on the incremental timer (todo 2t-tmap, step 7) ------------------------------------
+// ---- Cone restructuring planned on the incremental timer ------------------------------------
 // The cones of the shared targets are cut, mapped and proved one at a time against the what-if timer of the placement:
 // the new cells are added to the timer where they would be seeded, their nets get Steiner wires, and a cone is kept
 // when the design slack gets better and never worse. Nothing is copied or placed while planning; the kept cones are
@@ -931,7 +931,7 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
   std::set<std::string> tried;
   unsigned attempts = 0, accepted = 0;
   // With the shared targets and an incremental timer the cones are planned on that timer, hundreds in the time of one
-  // evaluation, and confirmed together by a full one (todo 2t-tmap, step 7).
+  // evaluation, and confirmed together by a full one.
   const bool planned
       = options.resynth_mffc && options.whatif != nullptr && score.critical_targets && !capture_root && !options.mutation_policy().no_resynthesis;
   const auto admitted = [&] { return (!admit_trial || admit_trial()) && options.trial_available(); };

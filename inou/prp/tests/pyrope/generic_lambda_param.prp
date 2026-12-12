@@ -2,8 +2,8 @@
 :name: generic_lambda_param
 :type: compile
 */
-// TBD feature (docs/pyrope/06-functions.md, 15-tbd.md; todo/livehd/3g.html
-// subtask A): a LAMBDA-valued generic called in the body. The call-site
+// TBD feature (docs/pyrope/06-functions.md, 15-tbd.md):
+// a LAMBDA-valued generic called in the body. The call-site
 // `apply<inc>(…)` already parses and passes arity; the body call of `F`
 // fails:
 //   undefined-call: call to undefined function 'F'

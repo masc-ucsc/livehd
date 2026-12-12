@@ -7,7 +7,7 @@
 #include "hhds/graph.hpp"
 #include "pass.hpp"
 
-// todo/livehd/2f-latch M8 — EDGE NORMALIZATION.
+// EDGE NORMALIZATION.
 //
 // One LGraph->LGraph transformation that REMOVES latches and negedge state, so
 // the cvc5 encoder (and anything else that assumes "one step = one commit")
@@ -168,7 +168,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs = {}, con
 
 }  // namespace livehd::single_edge
 
-// pass.single_edge — the Eprp surface of the above (2f-latch M8 step 1f). The
+// pass.single_edge — the Eprp surface of the above. The
 // artifact the validation harness consumes: `lhd pass single_edge --top M
 // lg:IN --emit-dir lg:OUT`.
 class Pass_single_edge : public Pass {

@@ -1,4 +1,4 @@
-// Golden for 2f-codeblock_expr RTL coverage (verified with lgcheck).
+// Golden for the code-block-expression RTL coverage (verified with lgcheck).
 // a = 300 + in1 - in2 (always >= 45, no underflow); out = a * 4.
 module \codeblock_expr.blk (
   input  [7:0]  in1,

@@ -5,7 +5,7 @@
 :error: invalid read: the value written into .slot. is never valid
 :help: x.\[valid\]
 */
-// 3f-fluid C (R2, decision Q5): `v` is valid only when `c` holds, and the
+// `v` is valid only when `c` holds, and the
 // write commits only when `c` does not, so the path condition proves the
 // committed value is invalid whenever the write takes effect. Neither operand
 // is a comptime nil, so constprop cannot see it; tolg's proof does.

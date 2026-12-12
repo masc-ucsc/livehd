@@ -2,7 +2,7 @@
 :name: cond_multistage_callee
 :type: simulation
 */
-// 3f-fluid B (R1), callee side: a mod with a stage register, called under an
+// A mod with a stage register, called under an
 // if. It is multi-stage, so the caller does not gate its clock (the token in
 // its stage register completes after `start` falls); its state register
 // `sum` homes at stage 1 and loads only under the valid of the token at stage

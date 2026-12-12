@@ -40,7 +40,7 @@ struct Semdiff_options {
   // interfaces retain their normal name-based identity.
   bool matching_io_names = true;
   bool state_pairing = false;  // tier-2: full-match (SRP/ERP signature) pairing
-                               // of name-unmatched state cells (2f-lec consumer)
+                               // of name-unmatched state cells (LEC consumer)
   // Report correspondence of retained register bits after mapping prunes some
   // bits. A projected pair is never a structural identity proof; LEC must
   // discharge its retained-bit transition relation and all output obligations.
@@ -172,7 +172,7 @@ struct State_stats {
   }
 };
 
-// One tier-2 full-match state pair, exported for the LEC consumer (2f-lec).
+// One tier-2 full-match state pair, exported for the LEC consumer.
 // Names are the raw hier names (Node_class::get_hier_name) of the SAME graph
 // objects lec will encode, so they drop directly into lec's uncertain-pair
 // feed ({ref,impl} raw names, canon_flop_name applied at consumption). Tier-1
@@ -226,7 +226,7 @@ struct Match_result {
   // Memories whose correspondence GENUINELY diverges — unpaired with a kind/init
   // mismatch or no counterpart, NOT mere symmetric `ambiguous` (which is
   // occurrence-safe). Raw hier names, for lec's diverged-use collapse guard
-  // (2f-lec): a memory here must NOT be force-collapsed by shape×occurrence.
+  //: a memory here must NOT be force-collapsed by shape×occurrence.
   std::vector<std::string> a_mem_diverged, b_mem_diverged;
 };
 
@@ -331,7 +331,7 @@ using Node_pair_check = std::function<bool(const hhds::Node_class&, const hhds::
 // blackbox, abstracted as UF in proofs) folds only its def-name identity.
 //
 // This one-sided canonical form exists for comparing against a STORED digest
-// (the 2f-fcore verdict cache, 2i-import module dedup). When both graphs are in
+// (the formal verdict cache, import module dedup). When both graphs are in
 // hand, structural_match's joint traversal compares them directly — no
 // canonicalization pass needed.
 //

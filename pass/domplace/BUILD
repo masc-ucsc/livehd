@@ -3,7 +3,7 @@ load("//tools:regression.bzl", "cc_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 
-# Post-freeze provisional domino code (todo/livehd/2d-domplace.html). It lives
+# Post-freeze provisional domino code. It lives
 # outside pass/usyn so that editing it never changes kUsynSrcSalt and never
 # misses the logical region cache; its products are keyed by this salt.
 filegroup(

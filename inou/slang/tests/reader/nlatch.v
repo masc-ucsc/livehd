@@ -1,4 +1,4 @@
-// todo/livehd/2f-latch — transparent-LOW D latch (gate active low), the
+// transparent-LOW D latch (gate active low), the
 // polarity twin of latch.v. LIVE (promoted out of `fixme_nlatch.v` at M1,
 // 2026-07-20). See latch.v's header for the full account of the two bugs that
 // had to fall first: the fixture's own non-LRM procedural write to a net (M0)

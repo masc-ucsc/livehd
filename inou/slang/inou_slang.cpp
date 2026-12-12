@@ -314,7 +314,7 @@ void Inou_slang::work(Eprp_var& var) {
   }
 
   // Timechecks on generated `mod`s are suppressed by default for slang input
-  // (the direct reader predates the io/timing conventions, todo/ 1s subtask E),
+  // (the direct reader predates the io/timing conventions),
   // overridable via --set compile.slang.timecheck=true.
   const bool keep_timecheck = var.has_label("timecheck") && var.get("timecheck") == "true";
 

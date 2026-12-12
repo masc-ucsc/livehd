@@ -45,7 +45,7 @@ Logical_module_result write_logical_module(const Stateful_region& region, std::s
 // when the recorded target is DOMINO; this is not a physical cell emitter.
 Logical_module_result write_logical_module(const Frozen_region& region, Budget& work, uint32_t max_nodes = 2000000);
 
-// The mixed physical module of the provisional domino profile (2d-domplace D).
+// The mixed physical module of the provisional domino profile.
 // The frozen netlist is still expanded and validated as for
 // write_logical_module, which stays the CMOS/LEC reference. Every converted
 // state of `physical` becomes one body-less Sub of its cell interface, named

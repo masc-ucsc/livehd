@@ -1,4 +1,4 @@
-// 3f-fluid C (R2, decision Q4), example 2 of the task page: `v` is valid only
+// `v` is valid only
 // while `start` holds, so the write into the reset register `total` keeps a
 // residual run-time check. On cycle 3 `start` is false: `lhd sim` reports the
 // invalid read once and fails the test.

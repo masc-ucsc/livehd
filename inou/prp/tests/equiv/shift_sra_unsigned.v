@@ -1,4 +1,4 @@
-// Golden for 2i-issues E (corner): the idiom on an UNSIGNED u8 — the right
+// Golden: the idiom on an UNSIGNED u8 — the right
 // shift is logical (zero-fill), not arithmetic.
 module \shift_sra_unsigned.top (
    input  [7:0] a

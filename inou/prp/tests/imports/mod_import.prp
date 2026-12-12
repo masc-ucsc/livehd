@@ -3,7 +3,7 @@
 :type: lgraph
 :files: inou/prp/tests/imports/mod_import.prp
 */
-// 2i-import — a `mod` callee imported via the dotted `import("unit.entity")`
+// A `mod` callee imported via the dotted `import("unit.entity")`
 // form must lower at tolg. constprop folds the callee ref to the string Dlop
 // 'lib_regfile.lib_regfile' (QUOTED, unlike a same-file ref callee), so tolg
 // has to strip the surrounding quotes to resolve the instance — otherwise it

@@ -2,7 +2,7 @@
 :name: internal_output_unguarded
 :type: simulation
 */
-// 3f-fluid finish round (review), then VP: an internal mod output that presents
+// An internal mod output that presents
 // a payload beside its own valid (a valid-qualified bundle, boom4 `IssueSlot*`).
 // The `0sb?` guard written here is no longer needed (the valid crosses the
 // call port and `top` commits the payload only under `e.valid`:

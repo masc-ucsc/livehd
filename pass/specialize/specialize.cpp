@@ -68,7 +68,7 @@ std::vector<hhds::Node_class> zero_index_shifts(hhds::Graph& graph, hhds::Port_i
   return result;
 }
 
-// 3f-fluid H: a body whose `__valid` activation is tied to a nonzero constant
+// A body whose `__valid` activation is tied to a nonzero constant
 // starts a token every cycle, so the valid chain tolg built for it (token_delay:
 // plain 1-bit flops delaying `__valid`, reset to "no token") reads 1 from the
 // first cycle, as in a callee with no activation port at all (an unconditional

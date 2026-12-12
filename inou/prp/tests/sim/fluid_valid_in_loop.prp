@@ -2,7 +2,7 @@
 :name: fluid_valid_in_loop
 :type: simulation
 */
-// 3f-fluid L (review fix): `x.[valid]` read inside a `for` body is the
+// `x.[valid]` read inside a `for` body is the
 // valid of the enclosing unit's variable. A rolled loop's lifted body sees
 // its names as plain ports (valid 1), so such a loop stays unrolled. Before
 // the fix both blocks below read a constant 1.

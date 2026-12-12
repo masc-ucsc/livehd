@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-// Hand-written rules, milestone D: shift composition. All are exact under the
+// Hand-written rules: shift composition. All are exact under the
 // unlimited-precision signed semantics (SHL never drops bits, SRA is floor
 // division). The Sext algebra (sext_sext, sext_getmask) is pattern-shaped and
 // lives in shift.rules.

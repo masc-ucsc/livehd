@@ -5,7 +5,7 @@
 :error: lands at stage 2, pipe declares 1
 */
 
-// 2d-reg — two chained feedforward stage registers give the body sigma=2,
+// Two chained feedforward stage registers give the body sigma=2,
 // which exceeds the declared pipe[1] interface: the inserted-flop deficit
 // (min - sigma) would be negative.
 pipe[1] deep(a:U8) -> (x:U8) {

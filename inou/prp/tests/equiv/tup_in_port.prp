@@ -5,7 +5,7 @@
 :pyrope_top: top
 */
 
-// 2i-issues C — a tuple/struct-typed INPUT port whose fields are read inside an
+// A tuple/struct-typed INPUT port whose fields are read inside an
 // if-EXPRESSION. The io interface flattens to dotted leaves `ar.x`,`ar.y`, but
 // the body's `ar.x`/`ar.y` reads sit inside the if-arm `stmts`, copied by the
 // branch lowering. SSA (upass_ssa copy_branch_port_aware) rewrites those nested

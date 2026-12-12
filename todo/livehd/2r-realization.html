@@ -133,6 +133,8 @@
 </ul>
 <p><strong>ASAP7 LiteEth pin-access repair.</strong> The early baseline routed cleanly and the late full-flow run ended with 13 opens. On the saved late layout, temporarily removing one neighboring wire let the router connect <code>net_8767</code> and restore the neighbor. Three different neighbors worked independently. Each repair left 12 opens, with zero additional findings. All 42,490 components and the other 22,971 signal-net records matched the original DEF. Frequency was not remeasured. <a href="../../../review_runs/2r-realization-20261207/liteeth-open-signal-replay/pair-repairs.json">Three verified DEF comparisons</a>.</p>
 <h3>Roadmap for consideration after review</h3>
+<p>See the <a href="2f-fanmap.html#late-remap">local remapping experiment</a> for relieving local
+pressure when global planning requests a larger core, before stability and any physical realization.</p>
 <ol>
 <li><strong>Recover clean routes.</strong> Finish the large NVDLA and Eyeriss runs. For the two LiteEth regressions, locate the pin and metal blocking each open, starting with ASAP7. The normal router recorded 12 gcell-bound attempts and one stale guide when replaying the 13 opens. Disabling binding and removing the guides gave the same 13 opens. Recovery-only mode bypasses binding, so its runs measure fixed-metal recovery separately. Local wire displacement recovered one open in the saved layout. Remaining work includes checking whether the same repair applies to the other blocked pins. <a href="../../../review_runs/2r-realization-20261207/liteeth-open-signal-replay/comparison.json">ASAP7 pin replay</a>.</li>
 <li><strong>Reduce data-buffer area on NVDLA A.</strong> Compare the current planner with a smaller drive at an isolated source and with smaller drives over a whole tree. The latter trials retain the same forks and check the modeled arrival at every sink, including cumulative delay through series stages. A used 4,512 BUFx12f cells. Of its 1,204 timed one-load BUFx12f instances, 1,183 had positive setup slack. Compare clean detailed routes, functional MHz, actual cell area and runtime before adopting either policy. <a href="../../../review_runs/2r-realization-20261207/asap7-a-buffer-drive.json">Routed load and slack distribution</a>.</li>
@@ -143,9 +145,8 @@
 <p><span class="status">Plan of 2026-12-07, from a discussion with the owner. The experimental switches and measurements are listed under <a href="#implementation">Implementation</a>. In
 <a href="#decisions">Decisions</a>, rows <code>R1</code>&ndash;<code>R5</code> and <code>R7</code>&ndash;<code>R12</code> are owner rulings and change only by an
 owner ruling. <a href="#proposals">Proposals</a> <code>P1</code>, <code>P2</code> and <code>P5</code>&ndash;<code>P8</code> are the planning session's
-additions; the owner has not ruled on them. On 2026-12-11 the virtual-net delay model and the tree shape
-moved to <a href="2f-fanout.html">2f-fanout</a> with the rows that rule them (R6, R13, P3, P4, subtask B's model and the
-2026-12-10 slack-driven tree trial); this page keeps when and where buffers are realized. The code facts were read on 2026-12-07 at commit
+additions awaiting review. <a href="2f-fanmap.html#realization">2f-fanmap</a> covers the virtual-net delay model
+and tree shape. This page keeps when and where buffers are realized. The code facts were read on 2026-12-07 at commit
 <code>6c863f39c</code>.</span></p>
 
 <p>The physical flow turns virtual buffers into real cells right after the first global placement, and builds the
@@ -208,7 +209,7 @@ the native track router. It also sites the cells.</td></tr>
 <tr><td>Top X%</td><td><code>route.crit_frac</code>, <code>route.anchor_frac</code></td><td>The worst-slack share of
 the nets, routed first; their cells are fixed once routed.</td></tr>
 <tr><td>Virtual buffer</td><td>before GR</td><td>A virtual cell with a timing model. No netlist cell, no site
-(<a href="2f-fanout.html">2f-fanout</a> R6).</td></tr>
+(<a href="2f-fanmap.html#realization">2f-fanmap</a>).</td></tr>
 <tr><td>Prepare</td><td>before the stable GR</td><td>A soft, reversible action: an attraction force, a density or
 track reservation, a timing model. No netlist edit and no fixed cell.</td></tr>
 <tr><td>Realize</td><td>after the stable GR</td><td>The netlist edit and the site of a cell, made once.</td></tr>
@@ -298,7 +299,7 @@ second solve does not exist.</td></tr>
 <tr><td>Data buffers</td><td>The fast timer times an overloaded virtual root as the balanced tree it will become
 (<code>Wire_model::Virtual_tree</code>). On six HighTide designs the median ratio of estimated to realized delay is
 about 1.0, and about 40% of the expanded nets come out optimistic.</td><td>No space or track reservation. The model
-is <a href="2f-fanout.html">2f-fanout</a>'s. <code>pass/place/buffering/</code> has a site
+is part of <a href="2f-fanmap.html#realization">2f-fanmap</a>. <code>pass/place/buffering/</code> has a site
 ledger, a negotiation between nets, pulls toward buffer gaps and virtual footprints in the density kernel; it works
 per net, is opt-in (<code>Options.native_gp_buffering</code>) and is not in the production flow.</td></tr>
 </table>
@@ -365,15 +366,15 @@ that call.</p>
 </li>
 <li><strong>B — Space from the virtual-net model.</strong>
   <ul>
-  <li>The delay model of a virtual net (load, distance, Steiner shape, any net) is step 2 of
-  <a href="2f-fanout.html">2f-fanout</a>. Its expected buffer count and area per net feed the space reservation of A.</li>
+  <li><a href="2f-fanmap.html#realization">2f-fanmap</a> models virtual-net delay using load, distance and
+  Steiner shape. Its expected buffer count and area per net feed the space reservation of A.</li>
   </ul>
 </li>
 <li><strong>C — The GR plans the buffers.</strong>
   <ul>
   <li>During the gate's rounds a planner cuts each net's GR tree into stages and assigns each buffer to a tree
   vertex and a gcell. Fanout, depth and buffer master are chosen there by the constructor of
-  <a href="2f-fanout.html">2f-fanout</a>.</li>
+  <a href="2f-fanmap.html#skewed">2f-fanmap</a>.</li>
   <li>The planned buffers are charged to their gcell's cell density, pins and tracks, so the verdict counts
   them.</li>
   <li>The hints handed to the router carry the buffers of each net beside its gcells and tree.</li>
@@ -539,8 +540,8 @@ the call of subtask D.</li>
 <h2>Risks</h2>
 <ul>
 <li><strong>An optimistic model with no way back.</strong> With R9, a net whose realized tree is slower than its
-model cannot be fixed by placement in that run. About 40% of today's expanded nets are optimistic, so the model of
-<a href="2f-fanout.html">2f-fanout</a> step 2 carries weight.</li>
+model cannot be fixed by placement in that run. About 40% of today's expanded nets are optimistic, so calibrating the
+<a href="2f-fanmap.html#realization">2f-fanmap delay model</a> matters.</li>
 <li><strong>The reservation is a guess.</strong> Too little space and the buffers find no site in their gcell; too
 much and the placement is spread for nothing. The workdir record (G) is the correction, one run later.</li>
 <li><strong>The gate still moves every cell.</strong> The picorv32 measurement shows the gate's rounds doing a
@@ -565,7 +566,7 @@ displaced; the Bonn repeater-tree flow, which rebuilds trees from the current pl
 
 <h2>Related</h2>
 <ul>
-<li><a href="2f-fanout.html">2f-fanout</a>: the virtual-net delay model, tree shape by criticality, polarity and
+<li><a href="2f-fanmap.html">2f-fanmap</a> covers the virtual-net delay model, tree shape by criticality, polarity and
 logic around wide nets.</li>
 <li><a href="../../pass/place/README.md">pass/place/README.md</a>: virtual buffer trees, wirelength resynthesis, the
 legroute plan.</li>

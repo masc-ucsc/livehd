@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// Synthesis-boundary coloring (ported from pass/label/label_synth, 2c-color).
+// Synthesis-boundary coloring (ported from pass/label/label_synth).
 // Ids propagate forward along combinational fan-out, bounded by CUT nodes: the
 // loop breaks (flop/mem/latch/stateful sub) always, plus -- in `synth` mode --
 // large arithmetic (Mult/Div, wide Sum).

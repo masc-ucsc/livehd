@@ -1151,7 +1151,7 @@ if [ "$reset_name" != "" ]; then
   # reset, where every input is free again. (`-set-at 0` was a no-op: sat
   # timesteps are 1-based.)
   #
-  # 2d-reg fix: the prior `-set in_reset 1` applied the constraint to EVERY
+  # The prior `-set in_reset 1` applied the constraint to EVERY
   # temporal-induction timestep (not just cycle 0/1), pinning reset high
   # forever — so every reset-bearing register stayed at its reset value and
   # ANY two such circuits proved trivially equivalent (a vacuous pass:

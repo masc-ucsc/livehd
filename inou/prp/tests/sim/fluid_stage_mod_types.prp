@@ -2,7 +2,7 @@
 :name: fluid_stage_mod_types
 :type: simulation
 */
-// 3f-fluid FM review: payload types of a fluid stage in a `mod`. The generated
+// payload types of a fluid stage in a `mod`. The generated
 // fluid lambda sits at file scope, so every type the body can name must reach
 // it: `kbuf` is a generic mod whose payload names a body-local const (`K`,
 // bound like a generic), `abuf` stores a tuple whose fields are typed by a

@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# Direct slang front-end (SV -> LNAST) test driver (todo/ 2s subtask E).
+# Direct slang front-end (SV -> LNAST) test driver.
 #
 # Ladder mode (the bazel slang_compile-* targets):
 #   slang_compile.sh <tier> <file.v>...

@@ -220,7 +220,7 @@ a few designs are also checked against Icarus Verilog.
    To see how often each kernel ran: `lhd sim --set sim.eval_counts=true` writes each kernel's calls
    (and cycle-counter ticks) per instance to `<workdir>/sim/eval_kernels.txt`, and
    `lnast_llvm_run DIR CYCLES CALLS_FILE` writes the calls per kernel of a standalone run.
-   - *Token regions* (3f-fluid TG, TG2; `--set sim.tune.region=off|on|auto`, default `auto` since 2026-11-29 (owner-approved; measured: no design regresses); the debug
+   - *Token regions* (`--set sim.tune.region=off|on|auto`, default `auto` since 2026-11-29 (owner-approved; measured: no design regresses); the debug
      variable `LHD_SIM_LNAST_REGION=0|1|auto` overrides it; minimum size `LHD_SIM_LNAST_REGION_MIN`, 32 words
      gated and 64 not under `on`). A register that loads only under a runtime
      guard (`if (P) r = d`: a stage payload under its token valid, an empty register's fill, a clock

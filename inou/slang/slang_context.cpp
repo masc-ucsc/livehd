@@ -2,7 +2,7 @@
 
 // Shared Slang_context plumbing: root walk, naming, constant evaluation,
 // provenance and diagnostics. The per-concern lowering code lives in
-// slang_structure/stmt/expr/lvalue/types.cpp (todo/ 2s subtask A).
+// slang_structure/stmt/expr/lvalue/types.cpp.
 
 #include "slang_context.hpp"
 

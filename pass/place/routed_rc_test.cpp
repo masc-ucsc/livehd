@@ -213,6 +213,54 @@ TEST(RoutedRc, MissingCharacterizationAndMisboundPinsReject) {
   access[0].x = 1100;
   EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", access, model()), std::invalid_argument);
 }
+TEST(RoutedRc, BranchLeavesThroughAWireCoveringThePinStrap) {
+  Fixture f;
+  f.tech.macros.at("cell").pins.at("A").shapes.push_back({
+      "M2", {.14, .15, .18, .17}
+  });
+  f.net.wires[0].paths.push_back({
+      "M2", {},
+       {},
+       {Route_point{140, 160, 0}, Route_point{350, 160, 0}}
+  });
+  const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
+  EXPECT_NO_THROW(validate_rc_tree(rc));
+  EXPECT_NEAR(capacitance(rc), 1.21 * 3, 1e-9);
+  EXPECT_NEAR(resistance(rc), 14 + 1.21 * 2, 1e-9);
+}
+TEST(RoutedRc, BranchLeavesThroughAnotherLandingOnTheSamePin) {
+  Fixture f;
+  auto& pin = f.tech.macros.at("cell").pins.at("A");
+  pin.shapes.push_back({
+      "M1", {.15, .09, .17, .11}
+  });
+  f.net.wires[0].paths.push_back({
+      "M1", {},
+       {},
+       {Route_point{160, 100, {}}, Route_via{"via"}}
+  });
+  f.net.wires[0].paths.push_back({
+      "M2", {},
+       {},
+       {Route_point{160, 100, 0}, Route_point{160, 300, 0}}
+  });
+  f.net.wires[0].paths[2].steps = {
+      Route_point{ 100, 100, 0},
+      Route_point{ 100,  40, 0},
+      Route_point{1100,  40, 0},
+      Route_point{1100, 100, 0}
+  };
+  const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
+  EXPECT_NO_THROW(validate_rc_tree(rc));
+  EXPECT_NEAR(capacitance(rc), 1.32 * 3, 1e-9);
+  EXPECT_NEAR(resistance(rc), 21 + 1.32 * 2, 1e-9);
+  pin.ports = {
+      {0, ""},
+      {1, ""}
+  };
+  pin.must_join_all_ports = true;
+  EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model()), std::invalid_argument);
+}
 TEST(RoutedRc, LoopBecomesItsMinimumResistanceTreeWithAllItsCapacitance) {
   Fixture f;
   f.net.wires[0].paths.push_back({

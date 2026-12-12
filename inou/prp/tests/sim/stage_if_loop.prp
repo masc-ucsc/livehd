@@ -2,7 +2,7 @@
 :name: stage_if_loop
 :type: simulation
 */
-// 3f-fluid B (R1): the token rule does not depend on how the condition is
+// The token rule does not depend on how the condition is
 // indexed. A statement-level `if c[i]` inside a loop over array lanes reads
 // `c[i]` (a clockless array read) at the stage of the values it writes, so
 // lane i of `o` takes `a[i]` one cycle later only when `c[i]` was true

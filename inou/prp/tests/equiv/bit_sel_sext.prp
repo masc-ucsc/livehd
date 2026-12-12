@@ -5,7 +5,7 @@
 :pyrope_top: bsel
 */
 
-// 2f-bit_sel_sext RTL coverage: a no-operator `#[N]` is a default zext (a bit
+// RTL coverage: a no-operator `#[N]` is a default zext (a bit
 // reads as the unsigned 0/1, NEVER -1); only `#sext` may be negative. The
 // comptime fold of that rule is checked by the adv_bitsel_* comptime tests;
 // this equiv test guards the *RTL datapath* for the three extraction shapes.

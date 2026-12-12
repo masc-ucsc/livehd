@@ -6,7 +6,7 @@
 :name_match_only: false
 */
 
-// LIVE equiv test (promoted 2026-07-20, todo/livehd/2f-latch). A
+// LIVE equiv test (promoted 2026-07-20). A
 // transparent-LOW latch: Q follows D while the gate is 0 and holds while it is
 // 1 — the master half of every master/slave pair and the enable latch of every
 // ICG. lgcheck's bounded miter DISCRIMINATES enable polarity (a port-matched
@@ -15,7 +15,7 @@
 //
 // Today polarity is NOT carried by the Latch cell's `posclk` pin on the
 // Pyrope/slang path — it is baked into the enable cone (`enable = !clk`), and
-// `posclk` is only ever written by the yosys $dlatch importer. 2f-latch M2 makes
+// `posclk` is only ever written by the yosys $dlatch importer. Latch support makes
 // `posclk` authoritative and cross-checks it against the enable cone; a
 // disagreement between the two is the "posclk double-negation" miscompile that a
 // symmetric before/after gate cannot see (hence the cross-model gating rule).

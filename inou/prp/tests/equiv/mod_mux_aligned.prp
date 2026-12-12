@@ -5,7 +5,7 @@
 :pyrope_top: pick
 */
 
-// 2d-reg — a mux whose data legs all land at the SAME cycle (the select
+// A mux whose data legs all land at the SAME cycle (the select
 // never adds path depth): the arm union at the Mux cell is the single cycle
 // 1, matching the declared landing. Arms at DIFFERENT cycles union into a
 // range instead — see mod_twopaths.

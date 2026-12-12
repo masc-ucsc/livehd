@@ -83,7 +83,7 @@ Node make_node(Args&&... args) {
   forget(node.create_driver_pin(0));  // an allocator-recycled pin is a NEW fact
   return node;
 }
-// P7 (todo/livehd/2a-aegraph.html): a literal is ONE const node (Q5), and its
+// P7: a literal is ONE const node (Q5), and its
 // '?' bits are resolved once per literal (sim draws once per literal). A fold
 // result that still carries an operand literal's '?' bits, minted as a NEW
 // constant, is a second literal that resolves independently of its source --

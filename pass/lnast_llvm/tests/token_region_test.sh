@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 3f-fluid TG: token-region kernels (LHD_SIM_LNAST_REGION, todo/pyrope/3f-fluid.html). A region is the
+# token-region kernels (LHD_SIM_LNAST_REGION). A region is the
 # exclusive cone of one predicate's guarded registers, cut into kernels the caller runs only while the
 # predicate holds (no dirty bit, no data compare). Per fixture:
 #   - every REGION x GATE x CHUNK variant of the kernels prints the trace of the plain kernels
@@ -10,7 +10,7 @@
 #   - the Pyrope testbench through `lhd sim` (the tb_llvm dispatcher) agrees, gated and not, and
 #     sim.eval_counts shows the idle region kernels with no call;
 #   - a checkpoint taken while regions are idle replays to the same trace;
-#   - (3f-fluid TG2) the typed option sim.tune.region: on and auto (the cost model) through `lhd sim` print the
+#   - the typed option sim.tune.region: on and auto (the cost model) through `lhd sim` print the
 #     same trace, auto makes no region in a small ungated design, the debug variable overrides the option, and the
 #     option's description and value grammar. Region kernels store their roots without a guard branch (S5), so a
 #     region kernel called while its predicate is off would corrupt the trace every variant compares.
@@ -82,7 +82,7 @@ CHECK_CALLS
       done
     done
   done
-  # 3f-fluid TG2: the sim.tune.region=auto paths (LHD_SIM_LNAST_REGION=auto) with calibration overrides, each printing
+  # The sim.tune.region=auto paths (LHD_SIM_LNAST_REGION=auto) with calibration overrides, each printing
   # the plain trace:
   #   seam   spill cost 50 (LHD_SIM_LNAST_REGION_COST) at chunk 8, gated: SEAM=1 designs drop regions at their seams
   #          (the order restored, the regions placed again) and keep some region kernels;
@@ -147,7 +147,7 @@ CHECK_AUTO
     grep -a "puts:TRACE" "$d/sim_$v.log" | sed "s/.*puts://" >"$d/sim_$v.trace"
     cmp -s "$d/sim_$v.trace" "$d/base.trace" || { diff "$d/sim_$v.trace" "$d/base.trace" | head -6 >&2; fail "lhd sim trace differs ($v)"; return 1; }
   done
-  # 3f-fluid TG2: the typed option (sim.tune.region) instead of the debug variable: on makes region kernels, auto
+  # The typed option (sim.tune.region) instead of the debug variable: on makes region kernels, auto
   # makes none in a small ungated design (one kernel: every region would cut it) and prints the same trace gated,
   # and the debug variable still overrides the option (LHD_SIM_LNAST_REGION=0 with sim.tune.region=on: none).
   # opt_default: no option at all, so the default (auto since 2026-11-29, owner-approved) behaves as opt_auto.
@@ -253,7 +253,7 @@ one_sim() {
   f="$(cd inou/prp/tests/sim && pwd)/$name.prp"
   d="$W/sim_$name"
   mkdir -p "$d"
-  for v in r0 r1g0 r1g1 rautog1; do  # 3f-fluid TG2: rautog1, the cost model gated
+  for v in r0 r1g0 r1g1 rautog1; do  # rautog1, the cost model gated
     local region=1 gate=0
     [ "$v" = r0 ] && region=0
     [ "$v" = rautog1 ] && region=auto
@@ -272,7 +272,7 @@ for name in ${TOKEN_REGION_SIMS-cond_acc_inflight stage_payload_enable fbuf_rand
   [ $(((index - 1) % SHARDS)) -eq "$SHARD" ] || continue
   one_sim "$name" || failed=1
 done
-# 3f-fluid TG2: the option's vocabulary (lhd describe) and its value grammar (off|on|auto, a mode, not a boolean).
+# The option's vocabulary (lhd describe) and its value grammar (off|on|auto, a mode, not a boolean).
 if [ "$SHARD" -eq 0 ]; then
   "$LHD_ABS" describe sim.tune.region --diag-fmt pretty >"$W/describe.log" 2>&1 \
     && grep -q "token-region kernels" "$W/describe.log" && grep -q "off" "$W/describe.log" \

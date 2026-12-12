@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# todo/livehd/2f-latch M8 steps 1h + 3a — the BLAST-RADIUS argument for
+# The BLAST-RADIUS argument for
 # `pass.single_edge`, made falsifiable.
 #
 # Edge normalization is the plan of record for latches and negedge state under
@@ -169,7 +169,7 @@ grep -rq "single_edge_phase" "$W/v_neg_out" \
 echo "ok: a negedge design normalizes to posedge flops plus a phase divider"
 
 # ---- rule 4: COINCIDENT COMMIT EDGES are refused, not approximated ----------
-# M8 step 1b / condition 5, the US7624363 L1 case. A latch is transparent right
+# The US7624363 L1 case. A latch is transparent right
 # up to its closing edge, so anything that commits at that SAME instant samples
 # the latch's D, not its held Q. The flop-with-enable model hands it the held Q
 # instead: a persistent FULL-CYCLE error, silent in Verilog. Slotting does not

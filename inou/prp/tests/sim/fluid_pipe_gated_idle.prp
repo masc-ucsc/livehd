@@ -2,7 +2,7 @@
 :name: fluid_pipe_gated_idle
 :type: simulation
 */
-// 3f-fluid G (R7): a gated pipe Clock that also stops while no request is
+// A gated pipe Clock that also stops while no request is
 // present (`enable=!r.[retry] and a.[valid]`). The result stage may take the
 // frozen output of the stalled pipe; the token then leaves the last valid
 // bit, so it is presented once and never taken twice. Scoreboard under random

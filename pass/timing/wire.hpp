@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 
-// Interconnect of the fast timing engine (todo 2q-fasttimer, step D): the Elmore solution of one RC tree,
+// Interconnect of the fast timing engine: the Elmore solution of one RC tree,
 // with the same moments OpenTimer's `Rct` computes, so the two can be compared on the same RC.
 //
 // A tree is nodes with a capacitance (fF, pin capacitances already included by the caller) and edges with a

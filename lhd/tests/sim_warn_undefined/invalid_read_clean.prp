@@ -1,4 +1,4 @@
-// 3f-fluid C (R2): designs whose commit points are proven valid carry no
+// designs whose commit points are proven valid carry no
 // residual check (invalid_checks:0) and simulate cleanly: the page's
 // `discarded` example (garbage computed, never committed), the block form, and
 // a lambda that opts out with `::[validcheck=false]` (no check even though its

@@ -4,7 +4,7 @@
 :tolg: 1
 :error: minting `clear:Clear` clashes with its output `clear`
 */
-// 3f-fluid D (R4): the minted input is named `clear`; a unit that needs one
+// The minted input is named `clear`; a unit that needs one
 // but already has a port of that name is a clean error.
 mod cnt(en:Bool) -> (q:U8@[0], clear:Bool@[0]) {  // locate_error_here
   reg r:U8 = 0

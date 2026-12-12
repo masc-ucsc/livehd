@@ -2,7 +2,7 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
 # Hierarchical end-to-end test for `lhd pass color` + `lhd pass partition`
-# (2c-color / 2p hierarchical-input; prerequisite for 2a-abc). Unlike
+# (hierarchical input; prerequisite for ABC mapping). Unlike
 # lhd_partition_test.sh (a single flat Verilog module), this drives two
 # multi-module Pyrope fixtures so the passes must descend the hierarchy:
 #

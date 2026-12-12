@@ -30,7 +30,7 @@ using Reset_pins = std::map<std::string, std::vector<std::string>>;  // cell (LE
 // Pre-placement reset buffer tree over the FLAT mapped netlist (synth.place.reset_fanout), the one
 // reset-buffering mechanism of every mapper (abc, usyn, the domino profile). A reset net is a net
 // that drives an asynchronous clear/preset pin of a Liberty register, an `extra_reset_pins` pin (the
-// domino storage RST pins of 2d-domplace U22), or whose driver carries the synthesis reset role (a
+// domino storage RST pins), or whose driver carries the synthesis reset role (a
 // synchronous reset folded into data logic). A reset net with more than `cap` cell loads in all (its
 // data loads included) is dealt out through the library's smallest buffer, `cap` pins per buffer,
 // level by level, until the driver carries at most `cap` loads. Pins are grouped by instance-name

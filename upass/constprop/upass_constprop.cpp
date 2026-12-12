@@ -76,7 +76,7 @@ static Dlop stringify_one(const Dlop& v) {
     return v;
   }
   // `string(bool)` renders the literal word, not the bool's signed all-ones
-  // decimal ("-1"/"0"). (2f-string_cast ruling.) A bool whose bit is UNKNOWN
+  // decimal ("-1"/"0"). A bool whose bit is UNKNOWN
   // (a compare over an `0sb?` operand) is neither word — spell it `0ub?` rather
   // than letting to_pyrope's Boolean branch claim "false".
   if (v.is_bool()) {
@@ -331,7 +331,7 @@ Dlop uPass_constprop::apply_range_mask(const Dlop& value, const Dlop& start, con
   // while folding a still-parametric template body (`x#[x.[bits]-1-i]` with `x`
   // unbound), an unbound param can transiently fold negative — stay silent there
   // and yield a degenerate empty slice (0). is_negative() reads the sign at any
-  // width (an is_just_i64 gate would skip >62-bit values). (2f-neg_bitrange)
+  // width (an is_just_i64 gate would skip >62-bit values).
   auto neg_index_error = [&](std::string_view what) {
     if (!in_template_body()) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
@@ -379,7 +379,7 @@ uPass_constprop::uPass_constprop(std::shared_ptr<upass::Lnast_manager>& _lm) : u
 }
 
 void uPass_constprop::end_run() {
-  // 2c-shortcircuit — a parked illegal-operation diagnostic that no `and`/`or`
+  // A parked illegal-operation diagnostic that no `and`/`or`
   // ever discharged belongs to an operand that WAS evaluated. Report it now,
   // with the span captured at the illegal op, so the message/severity/location
   // are byte-identical to the old eager emit.
@@ -754,7 +754,7 @@ upass::Vote uPass_constprop::process_store(std::string_view dst_name, Bundle& ds
   // to a `___N` temp then trips the bundle's "no __ keys" invariant. Skip the
   // whole store for reg memories — tolg owns the memory's contents.
   //
-  // 2c-wire — a store to a wire is its single combinational driver, consumed by
+  // A store to a wire is its single combinational driver, consumed by
   // tolg as the net's value; never symbolically bind it (reads are
   // position-independent runtime, resolved to the buffered net by tolg).
   const auto dst_mode = decl_mode_of(dst_name);
@@ -884,7 +884,7 @@ void uPass_constprop::process_assign() {
   // the written value into later reads — or dropping the store because the
   // value "is known" — corrupts the state machine. tolg consumes the store.
   //
-  // 2c-wire — a store to a wire is its single combinational driver: tolg owns it
+  // A store to a wire is its single combinational driver: tolg owns it
   // and reads are position-independent, so never bind it here (same as reg).
   const auto lhs_mode = decl_mode_of(lhs_text);
   if (lhs_mode == upass::Mode::reg_kind || lhs_mode == upass::Mode::wire_kind) {
@@ -1471,7 +1471,7 @@ upass::Vote uPass_constprop::process_mult(std::string_view dst_name, Bundle& dst
 }
 
 bool uPass_constprop::report_arith_nil(const Dlop& r) {
-  // 2f-nil_diag — an arithmetic op that folds to a nil (Type::Nil) result is
+  // An arithmetic op that folds to a nil (Type::Nil) result is
   // an illegal/unsupported/degenerate operation on comptime operands (a nil
   // operand, an unsupported mix, a 0-width result, …). Report it and let the
   // template skip the store, so the garbage nil never propagates. The ABSTRACT
@@ -1495,7 +1495,7 @@ bool uPass_constprop::report_arith_nil(const Dlop& r) {
 }
 
 bool uPass_constprop::report_nil_operand(upass::Src_span src) {
-  // 2f-nil — a nil operand reaching any operator other than `==`/`!=` is an
+  // A nil operand reaching any operator other than `==`/`!=` is an
   // illegal use of nil: nil is the absence of a value (07-typesystem.md), valid
   // only as a direct-assignment RHS or inside an equality test. Reaching an
   // arithmetic/logic/shift/compare/reduce operator means an uninitialized or
@@ -1539,7 +1539,7 @@ upass::Vote uPass_constprop::process_div(std::string_view dst_name, Bundle& dst,
   // Division by a comptime-known zero is an illegal operation: Dlop::div_op
   // yields nil, and a nil reaching a constprop output must be REPORTED, not
   // silently folded (`1/0` otherwise compares ==0 AND ==1). Emit a clean
-  // compile error rather than storing the nil. (2f-nil_diag)
+  // compile error rather than storing the nil.
   // Verilog defines `x / 0` as X (Icarus: all-x), and Dlop::div_op folds it
   // to unknown(): a Verilog-origin unit keeps that meaning instead of being
   // rejected (the Verilog -> Pyrope trip of a design whose divisor folded to
@@ -1556,7 +1556,7 @@ upass::Vote uPass_constprop::process_div(std::string_view dst_name, Bundle& dst,
   for (size_t i = 1; i < src.size() && !verilog_x; ++i) {
     const Dlop d = operand_value(src[i]);
     if (d.is_integer() && !d.has_unknowns() && d.is_known_zero()) {
-      // 2c-shortcircuit: park it when this is an operand sub-expression — an
+      // park it when this is an operand sub-expression — an
       // enclosing `and`/`or` may prove it is never evaluated. end_run reports
       // whatever is left.
       defer_or_emit_illegal(dst_name, livehd::diag::Diagnostic{
@@ -1613,7 +1613,7 @@ upass::Vote uPass_constprop::process_mod(std::string_view dst_name, Bundle& dst,
   (void)dst;
   // Modulo by a comptime-known zero is illegal for the same reason as division:
   // Dlop::rem_op yields nil, and a nil reaching a constprop output must be
-  // REPORTED, not silently folded. Mirror process_div's guard. (2f-nil_diag)
+  // REPORTED, not silently folded. Mirror process_div's guard.
   // A Verilog-origin unit keeps Verilog's `x % 0` == X (see process_div).
   const bool verilog_x = lm && lm->get_lnast() && lm->get_lnast()->is_verilog_origin();
   if (verilog_x) {
@@ -1643,7 +1643,7 @@ upass::Vote uPass_constprop::process_mod(std::string_view dst_name, Bundle& dst,
 }
 
 upass::Vote uPass_constprop::process_shl(std::string_view dst_name, Bundle& dst, upass::Src_span src) {
-  propagate_poison(dst_name, src);  // 2c-shortcircuit: this hook bypasses the push_* templates
+  propagate_poison(dst_name, src);  // This hook bypasses the push_* templates
   // A negative shift amount would hard-assert in Dlop::shln (src2 >= 0), so
   // leave the shl unresolved instead of folding. The diagnostic lives in
   // upass.bitwidth (negative-shift), which sees the amount's derived range —
@@ -1702,7 +1702,7 @@ upass::Vote uPass_constprop::process_shl(std::string_view dst_name, Bundle& dst,
 }
 
 upass::Vote uPass_constprop::process_sra(std::string_view dst_name, Bundle& dst, upass::Src_span src) {
-  propagate_poison(dst_name, src);  // 2c-shortcircuit: this hook bypasses the push_* templates
+  propagate_poison(dst_name, src);  // This hook bypasses the push_* templates
   // Same negative-amount rule as process_shl: leave the sra unresolved
   // instead of folding (Dlop::shrn hard-asserts on src2 < 0); the
   // negative-shift diagnostic lives in upass.bitwidth. A nil operand
@@ -1740,7 +1740,7 @@ upass::Vote uPass_constprop::process_log_and(std::string_view dst_name, Bundle& 
   // cassert/attribute-discharge combinators (`cassert(x.[debug] and …)` over an
   // unset/deferred attr), so nil propagates (keeps) for the verifier to resolve.
   (void)dst;
-  // 2c-shortcircuit (02-basics.md, "Evaluation order"): a decisive operand
+  // Short-circuit (02-basics.md, "Evaluation order"): a decisive operand
   // settles the result and the operands after it are NOT evaluated, so an
   // illegal comptime op parked in them is discharged rather than reported.
   if (short_circuit_logical(dst_name, src, /*is_and=*/true)) {
@@ -1752,7 +1752,7 @@ upass::Vote uPass_constprop::process_log_and(std::string_view dst_name, Bundle& 
 
 upass::Vote uPass_constprop::process_log_or(std::string_view dst_name, Bundle& dst, upass::Src_span src) {
   (void)dst;
-  if (short_circuit_logical(dst_name, src, /*is_and=*/false)) {  // 2c-shortcircuit, see process_log_and
+  if (short_circuit_logical(dst_name, src, /*is_and=*/false)) {  // short-circuit, see process_log_and
     return classify_vote();
   }
   return push_nary_passthrough(dst_name, src, [](Dlop n1, Dlop n2) -> Dlop { return *n1.or_op(n2); });
@@ -2196,12 +2196,12 @@ upass::Vote uPass_constprop::process_eq_ne_impl(std::string_view dst_name, upass
 }
 
 upass::Vote uPass_constprop::process_ne(std::string_view dst_name, Bundle& dst, upass::Src_span src) {
-  propagate_poison(dst_name, src);  // 2c-shortcircuit: this hook bypasses the push_* templates
+  propagate_poison(dst_name, src);  // This hook bypasses the push_* templates
   (void)dst;
   return process_eq_ne_impl<true>(dst_name, src);
 }
 upass::Vote uPass_constprop::process_eq(std::string_view dst_name, Bundle& dst, upass::Src_span src) {
-  propagate_poison(dst_name, src);  // 2c-shortcircuit: this hook bypasses the push_* templates
+  propagate_poison(dst_name, src);  // This hook bypasses the push_* templates
   (void)dst;
   return process_eq_ne_impl<false>(dst_name, src);
 }
@@ -2695,7 +2695,7 @@ upass::Vote uPass_constprop::process_tuple_concat(std::string_view dst_name, Bun
 
   auto acc = std::make_shared<Bundle>(dvar);
 
-  // 2f-splice — carry each operand's RUNTIME field slot-refs into the result.
+  // carry each operand's RUNTIME field slot-refs into the result.
   // A spliced bundle's runtime fields (e.g. comb inputs `(...a, …)`) have no
   // comptime value, so they ride tuple_slot_ref; concat must propagate them or
   // a later `m.field` read dangles and the (comptime-only) tuple op leaks a
@@ -5873,7 +5873,7 @@ upass::Emit_decision uPass_constprop::classify_statement_impl() {
   // Writes to reg-declared names are next-state din writes; the
   // write itself is the payload (process_assign never binds them, so the ST
   // can't hold a value — this guard is belt-and-braces against stale state).
-  // 2c-wire — a wire's store is its single combinational driver: always keep it
+  // A wire's store is its single combinational driver: always keep it
   // (tolg wires the net from it); never drop as a "known const".
   const auto lhs_mode = decl_mode_of(lhs_text);
   if (lhs_mode == upass::Mode::reg_kind || lhs_mode == upass::Mode::wire_kind) {
@@ -5979,7 +5979,7 @@ upass::Emit_decision uPass_constprop::classify_statement_impl() {
 // fold_ref deleted — the runner reads Symbol_table::known_const_scalar directly.
 
 upass::Vote uPass_constprop::process_sext(std::string_view dst_name, Bundle& dst, upass::Src_span src) {
-  propagate_poison(dst_name, src);  // 2c-shortcircuit: this hook bypasses the push_* templates
+  propagate_poison(dst_name, src);  // This hook bypasses the push_* templates
   // Sign-extend: [sext: ref(dst), ref_or_const(src), const(sign_bit_pos)]
   // The third operand is the sign bit's INDEX, not a width: `sext_op(from_bit)`
   // reads bit `from_bit` of src and replaces every bit above it with that bit
@@ -6162,7 +6162,7 @@ bool uPass_constprop::report_reduction_nonint(upass::Src_span src) {
 }
 
 upass::Vote uPass_constprop::process_get_mask(std::string_view dst_name, Bundle& dst, upass::Src_span src) {
-  propagate_poison(dst_name, src);  // 2c-shortcircuit: this hook bypasses the push_* templates
+  propagate_poison(dst_name, src);  // This hook bypasses the push_* templates
   // Layout: dst, value, lo, [hi]; missing hi selects one bit.
   (void)dst;
   if (dst_name.empty() || src.size() < 2) {
@@ -6235,7 +6235,7 @@ upass::Vote uPass_constprop::process_get_mask(std::string_view dst_name, Bundle&
 }
 
 upass::Vote uPass_constprop::process_set_mask(std::string_view dst_name, Bundle& dst, upass::Src_span src) {
-  propagate_poison(dst_name, src);  // 2c-shortcircuit: this hook bypasses the push_* templates
+  propagate_poison(dst_name, src);  // This hook bypasses the push_* templates
   // Layout: dst, input, value, lo, [hi]; missing hi replaces one bit.
   (void)dst;
   if (dst_name.empty() || src.size() < 3) {
@@ -6329,7 +6329,7 @@ upass::Vote uPass_constprop::process_set_mask(std::string_view dst_name, Bundle&
 // belongs at the runner's emit-time concat seam, which already rewrites the
 // width operands in place.
 upass::Vote uPass_constprop::process_concat(std::string_view dst_name, Bundle& dst, upass::Src_span src) {
-  propagate_poison(dst_name, src);  // 2c-shortcircuit: this hook bypasses the push_* templates
+  propagate_poison(dst_name, src);  // This hook bypasses the push_* templates
   (void)dst;
   if (dst_name.empty() || src.empty() || (src.size() % 2) != 0) {
     return classify_vote();  // no dst, or a lane with no width operand: fail closed

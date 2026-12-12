@@ -5,7 +5,7 @@
 :pyrope_top: top
 */
 
-// FAILING tracker (generics body-binding gap, todo 3g subtask A): a generic
+// FAILING tracker (generics body-binding gap): a generic
 // type parameter used as a CONSTRUCTOR / cast inside the lambda body — `T(a)`
 // — is not bound. Since the prpparse front-end swap this fails EARLY at name
 // resolution (it used to reach tolg and abort on an `inl1_T` call):

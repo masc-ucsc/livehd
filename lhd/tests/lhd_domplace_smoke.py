@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Provisional domino profile (2d-domplace): mixed netlist, model bundle and LEC."""
+"""Provisional domino profile: mixed netlist, model bundle and LEC."""
 import json
 import os
 from pathlib import Path

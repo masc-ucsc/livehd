@@ -9,7 +9,7 @@
 // from latch_sim_hold.prp
 // ============================================================
 
-// todo/livehd/2f-latch — LIVE (promoted at M5). Simulation of a transparent-HIGH latch:
+// LIVE (promoted at M5). Simulation of a transparent-HIGH latch:
 // open a window, close it with d stable, then wiggle d while closed and check
 // the latch HOLDS. Flips green at M5 (latch commit classes in cgen_sim); M0
 // only changes the failure mode (today `lhd sim` dies with a misleading
@@ -17,7 +17,7 @@
 // real "latch unsupported in sim" diagnostic, and this test keeps failing until
 // M5 actually simulates the latch).
 //
-// ASSERT-VISIBILITY RULE (2f-latch): asserts observe q only in ticks where the
+// ASSERT-VISIBILITY RULE: asserts observe q only in ticks where the
 // latch is CLOSED (gate deasserted) and never straddle a closing edge with a
 // changing d. In those ticks the real-transparency semantics (Icarus on the
 // golden), the commit-at-closing-edge model, and a flop-with-enable encoding
@@ -61,7 +61,7 @@ test lhold8.window_capture_and_hold {
 // from latch_sim_low.prp
 // ============================================================
 
-// todo/livehd/2f-latch — LIVE (promoted at M5). Simulation of a transparent-LOW latch
+// LIVE (promoted at M5). Simulation of a transparent-LOW latch
 // (open while the gate is 0, commits at the RISE of the gate) — the polarity
 // of every ICG enable latch and every master half of a master/slave pair.
 // Mirror of latch_sim_hold; same assert-visibility rule (observe q only while
@@ -103,7 +103,7 @@ test llow8.window_capture_and_hold {
 // from latch_sim_reset.prp
 // ============================================================
 
-// todo/livehd/2f-latch M7 — SIMULATION of a latch with an asynchronous reset,
+// SIMULATION of a latch with an asynchronous reset,
 // the sim twin of the equiv pair tests/equiv/latch_reset.prp.
 //
 // A latch's reset is inherently ASYNCHRONOUS (there is no clock edge to
@@ -146,7 +146,7 @@ test lrst8.async_reset_wins {
 // from latch_sim_master_slave.prp
 // ============================================================
 
-// todo/livehd/2f-latch — LIVE (promoted at M5). THE ONE-CYCLE-LATENCY TEST. A
+// LIVE (promoted at M5). THE ONE-CYCLE-LATENCY TEST. A
 // master/slave latch pair on opposite phases of `clk` IS a posedge flop: d
 // presented while clk is low must appear on q ONE full clk period later, not
 // two. Under the no-time-borrowing scope ruling this must come out right from
@@ -214,7 +214,7 @@ test ms8.one_cycle_latency {
 // from latch_sim_negedge_enable.prp
 // ============================================================
 
-// todo/livehd/2f-latch — LIVE (promoted at M5, regression added after the
+// LIVE (promoted at M5, regression added after the
 // PHASE-2 operand fix). A transparent latch QUALIFYING a negedge flop's
 // ENABLE — the register-file write-strobe shape, and the one that slipped
 // through every other latch/negedge tracker.

@@ -4,7 +4,7 @@
 :error: pipe depth .depth. is neither a literal, a compile-time constant nor a generic of this pipe
 :help: declare the depth as a generic
 */
-// 3f-fluid P: a pipe depth that names something is a compile-time constant
+// A pipe depth that names something is a compile-time constant
 // or a generic of the pipe itself (folded at specialization); any other name
 // is an error.
 pipe[depth] slow(a:U8) -> (y:U8) {  // locate_error_here

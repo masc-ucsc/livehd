@@ -8,7 +8,7 @@
 // Phase 8 — non-size attributes. `debug` and arbitrary user attrs round-trip
 // with whatever value they were given. A heterogeneous aggregate (one field
 // with no numeric envelope) reports `bits == nil`. (The `.[typename]`
-// attribute was removed — task 1f-is_typename.)
+// attribute was removed.)
 
 type complex_t = (a:U32 = nil, b:String = "hello")
 

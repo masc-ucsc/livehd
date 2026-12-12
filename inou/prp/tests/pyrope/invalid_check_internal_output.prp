@@ -3,7 +3,7 @@
 :type: compile
 :expect_instances: e=1 g=1 *=7
 */
-// 3f-fluid VP, docs 04-variables "Reading an invalid value": an output commits
+// Docs 04-variables "Reading an invalid value": an output commits
 // only where its unit is the top of a simulation. The unguarded payload
 // outputs of `entry` and of the specialization of `gentry` keep a TOP-ONLY
 // check each (the simulator drops it inside an instance), because their valid

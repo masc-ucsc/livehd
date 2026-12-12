@@ -2,7 +2,7 @@
 :name: mut_valid_hold
 :type: equiv
 */
-// 3f-fluid A: a `mut` that is valid before an `if` keeps that valid on the
+// A `mut` that is valid before an `if` keeps that valid on the
 // path that does not touch it (the hold of a value valid is 1, not 0), an
 // explicit `x.[valid] = c` is not folded away by a known value, and a nil
 // written only under a runtime condition is not a compile-time nil.

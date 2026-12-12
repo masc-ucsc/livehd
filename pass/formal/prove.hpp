@@ -28,7 +28,7 @@ namespace livehd::formal {
 // one fresh QF_BV solver per query under a deterministic, cone-scaled resource
 // budget. Unsupported nodes OUTSIDE a property's cone are never visited, so they
 // cannot poison its verdict; an unsupported node INSIDE the cone yields Unknown
-// (sound: defer to runtime, never a wrong answer). See todo/livehd/2f-verify.
+// (sound: defer to runtime, never a wrong answer).
 //
 // With `descend_subs` the cone is VIRTUALLY FLAT: a Sub output continues at the
 // driver inside its definition, and that definition's inputs continue at the

@@ -1,4 +1,4 @@
-// todo/livehd/2f-latch — transparent-HIGH D latch, yosys-reader round-trip.
+// transparent-HIGH D latch, yosys-reader round-trip.
 // LIVE (promoted out of `fixme_latch.v` at M1, 2026-07-20). Two independent
 // bugs had to fall before this eight-line module could round-trip; both are
 // worth remembering, because each masqueraded as the other kind of problem.

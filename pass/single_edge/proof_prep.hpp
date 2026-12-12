@@ -33,7 +33,7 @@ namespace livehd::single_edge {
 // Behavioral models of explicit `--lib` cells, keyed by their definition gid.
 using Cell_models = absl::flat_hash_map<hhds::Gid, hhds::Graph*>;
 
-// 2f-latch M9: recognize instantiated clock gates as `Clock_cell` in `top` and
+// recognize instantiated clock gates as `Clock_cell` in `top` and
 // every def. With `sub_lib`, an instance of a `--lib` cell whose own definition
 // has no body (a mapped netlist's cell declaration) is matched against its
 // model. Returns the number recognized.

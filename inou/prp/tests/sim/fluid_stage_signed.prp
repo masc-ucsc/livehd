@@ -2,7 +2,7 @@
 :name: fluid_stage_signed
 :type: simulation
 */
-// 3f-fluid F: an untyped fluid stage keeps its value's sign, as a pipe
+// An untyped fluid stage keeps its value's sign, as a pipe
 // `stage` does. `a - 200` is negative for a < 200; the two fluid flops (and
 // their shadows, filled while the consumer stalls) carry it signed, so the
 // S10 output reads the same negative value.

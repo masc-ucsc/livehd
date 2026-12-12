@@ -4,7 +4,7 @@
 :error: is written inside a .try. and also before it
 :help: write it once per stage
 */
-// 3f-fluid E: a register written before a try and inside it.
+// A register written before a try and inside it.
 pub fluid fluid_try_rewrite(a:U8) -> (r:U8) {
   reg acc:U8 = 0
   acc = 1

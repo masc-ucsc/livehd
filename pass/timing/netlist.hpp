@@ -13,7 +13,7 @@
 
 #include "cell_types.hpp"
 
-// The connectivity side of the fast timing engine (todo 2q-fasttimer, step B): a mapped netlist as numbers.
+// The connectivity side of the fast timing engine: a mapped netlist as numbers.
 //
 // A cell is an index with a type; its pins are the consecutive indices from first_pin(cell), in the order
 // of its type. A net is an index with one driver pin and a list of sink pins. Primary inputs and outputs

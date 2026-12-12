@@ -1,4 +1,4 @@
-// Golden for latch_reset (todo/livehd/2f-latch M7): a transparent-high D latch
+// Golden for latch_reset: a transparent-high D latch
 // with an ASYNCHRONOUS reset to 3. The reset branch precedes the transparency
 // test — a latch has no clock edge to synchronize a reset to, so it cannot be
 // anything but async. This is the $adlatch shape.

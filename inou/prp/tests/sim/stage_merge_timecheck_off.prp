@@ -2,7 +2,7 @@
 :name: stage_merge_timecheck_off
 :type: simulation
 */
-// 3f-fluid FM (S1 finding): in a `::[timecheck=false]` mod a `stage[N]` call
+// In a `::[timecheck=false]` mod a `stage[N]` call
 // result merged under its call condition is timed like in a checked mod: the
 // merge select and `x.[valid]` read the condition delayed with the token
 // (`go_v1`), since B's token chain is semantic, not a check. Before, the

@@ -124,7 +124,7 @@ void validate_emits(const Options& opts) {
 
   // --reader slang emits the current func-style LNAST conventions (io node,
   // declare/store, lambda_kind), so lg:/verilog: emits lower through the same
-  // upass+tolg pipeline as pyrope sources (todo/ 2s).
+  // upass+tolg pipeline as pyrope sources.
   if (opts.command == "compile" && opts.language == "verilog" && opts.reader != "slang") {
     for (const char* k : {"ln", "lnast-dump"}) {
       reject_emit_kind(opts, k,
@@ -1593,7 +1593,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
     // the dead spelling's helpers. Without `--top` (a library compile) every
     // unit still lowers.
     absl::flat_hash_set<const Lnast*> unlowered;
-    std::string valid_port_top;  // 3f-fluid VP: only what the top reaches decides the hidden valid ports
+    std::string valid_port_top;  // Only what the top reaches decides the hidden valid ports
     if (!opts.top.empty() && opts.top != "-auto-top") {
       std::vector<std::string> names;
       for (const auto& ln : var.lnasts) {
@@ -1609,7 +1609,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
       }
     }
     uPass_tolg::set_valid_port_top(std::move(valid_port_top));
-    // 2f-lg: reject two units pinned to the same artifact name (lg="…")
+    // reject two units pinned to the same artifact name (lg="…")
     // before any GraphIO is created.
     uPass_tolg::detect_lg_collisions(var.lnasts);
     // A module of a unit this scope's previous generation held, and the edit
@@ -1759,7 +1759,7 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
   }
   if (!already_final) {
     // pass.legalize -- the one sanctioned structural transform, and the one
-    // owner of combinational loops (todo/livehd/legalize_acyclic.md). It runs
+    // owner of combinational loops. It runs
     // EARLY: right after the first cprop+bitwidth (packed fields are canonical
     // Concat lanes and widths are known). Rewritten loop candidates use the
     // existing second cprop+bitwidth before their verdict; enableopt, satopt
@@ -2170,7 +2170,7 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
       res.recipe_steps.emplace_back("pass.sweep.state");
     }
 
-    // pass.satopt (todo/livehd/2s-satopt A): proof-backed rewrites committed
+    // pass.satopt: proof-backed rewrites committed
     // to the optimized graphs, BEFORE the latch contract check, pass.formal
     // and the freeze -- formal then checks (and stamps) exactly the graph
     // every consumer reads. Every graph is optimized as its own definition; a
@@ -2181,7 +2181,7 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
       run_satopt_step(*active, {}, opts, res);
     }
 
-    // THE LATCH CONTRACT CHECK (todo/livehd/2f-latch M3). Modelling a latch as a
+    // THE LATCH CONTRACT CHECK. Modelling a latch as a
     // flop-with-enable that commits at its window's closing edge is an
     // abstraction with a PRECONDITION — no time borrowing — and a precondition
     // must be CHECKED, never assumed. A restored final graph already passed the
@@ -2580,7 +2580,7 @@ Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool n
     // for the prune and tolg's leftover deferral; roots the prune never
     // deletes). Read after the parse, which publishes the manifest's.
     lg_owners_load(opts, res, lib_path);
-    // 2f-lgimport — absorb any lg: input libraries into the working library
+    // absorb any lg: input libraries into the working library
     // BEFORE lowering, so a source unit's `import("lg:name")` resolves to the
     // pre-compiled graph by name at tolg (the same linker mechanism the
     // ln:+lg: path uses). Name-hash gids make matching names dedup cleanly.

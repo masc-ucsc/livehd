@@ -2,7 +2,7 @@
 :name: empty_reg_unread
 :type: equiv
 */
-// 3f-fluid A (R5): the valid bit of an empty register is hardware only when
+// The valid bit of an empty register is hardware only when
 // something reads it. `s` is declared `= nil` but its `.[valid]` is never
 // read, so it stays the plain no-reset register it always was: no valid flop
 // and no reset port. An input is always valid.

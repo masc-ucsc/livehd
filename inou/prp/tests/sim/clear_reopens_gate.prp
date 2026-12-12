@@ -2,11 +2,11 @@
 :name: clear_reopens_gate
 :type: simulation
 */
-// 3f-fluid D: a conditional call gates its callee's clock, and the gate
+// A conditional call gates its callee's clock, and the gate
 // reopens on a clear exactly as on reset (2026-11-25 ruling), so a clear lands
 // while the call is absent. `lane` takes `clear=` explicitly; `alane` gets the
 // top's declared `flush:Clear` by auto-wiring and holds an `async=true`
-// register, whose clear stays synchronous (decision Q3) and must reopen the
+// register, whose clear stays synchronous and must reopen the
 // gate too. `k` opts out with `clear_pin=false` (one clock domain holding
 // reset and reset|clear state): it is not cleared, but like non-reset state
 // during a reset (the same ruling) it sees the reopened edge.

@@ -501,7 +501,7 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
   livehd::prp_import::Resolver resolver;
   std::vector<Source_unit> out;
   std::set<std::string> had_templates;  // units whose PRIOR snapshot declared type templates
-  std::set<std::string> had_combs;      // units whose PRIOR snapshot declared a comb (3f-fluid importer conversion)
+  std::set<std::string> had_combs;      // units whose PRIOR snapshot declared a comb (importer conversion)
   while (!pending.empty()) {
     std::map<std::string, std::string> next;
     for (const auto& path : pending) {
@@ -731,7 +731,7 @@ uint64_t source_interface_hash(const Lnast& ln) { return semantic_hash(ln); }
 
 bool interface_identical(const Lnast& a, const Lnast& b) { return semantic_identical(a, b); }
 
-// 3f-fluid D (R4, decision Q2): a `clear` input is minted on a callee only
+// A `clear` input is minted on a callee only
 // where a clear binder reaches it, so a mod's interface depends on its CALLERS
 // (the flood runs downward, unlike the minted clock/reset). A caller-side edit
 // that adds, removes or re-routes a binder must therefore re-lower the callees
@@ -852,7 +852,7 @@ std::vector<std::string> clean_units(const std::vector<Source_unit>& units, cons
     }
   }
   propagate(dirty, inlined);
-  // 3f-fluid D: a unit whose clear-flood shape changed dirties everything it
+  // A unit whose clear-flood shape changed dirties everything it
   // (transitively) imports: their minted `clear` inputs may appear or vanish.
   if (!clear_roots.empty()) {
     Dependents imported;  // importer -> the units it imports
@@ -2003,13 +2003,13 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
     meta_flags |= 8;
   }
   if (ln->get_skip_validcheck()) {
-    meta_flags |= 16;  // 3f-fluid C: `::[validcheck=false]`
+    meta_flags |= 16;  // `::[validcheck=false]`
   }
   if (ln->is_fluid()) {
-    meta_flags |= 32;  // 3f-fluid E: a `fluid` lambda (minted handshake ports)
+    meta_flags |= 32;  // A `fluid` lambda (minted handshake ports)
   }
   if (ln->get_skip_fluidcheck()) {
-    meta_flags |= 64;  // 3f-fluid L: `::[fluidcheck=false]` (a raw fluid body)
+    meta_flags |= 64;  // `::[fluidcheck=false]` (a raw fluid body)
   }
   write_pod<uint8_t>(os, meta_flags);
   write_string(os, ln->get_lambda_kind());
@@ -2055,7 +2055,7 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
     tolg_abi_flags |= 64;
   }
   write_pod<uint8_t>(os, tolg_abi_flags);
-  // 3f-fluid D: the registry-derived Clear facts (a restored stub cannot
+  // The registry-derived Clear facts (a restored stub cannot
   // rediscover the clearable state of its descendants, nor its minted clear).
   uint8_t tolg_clear_flags = 0;
   if (const auto clear_down = ln->tolg_clear_down(); clear_down.has_value()) {
@@ -2067,7 +2067,7 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
     tolg_clear_flags |= *needs_clear ? 8 : 0;
   }
   write_pod<uint8_t>(os, tolg_clear_flags);
-  // 3f-fluid VP: the local valid-port facts (a restored stub cannot rescan its
+  // The local valid-port facts (a restored stub cannot rescan its
   // body); "\x00" marks an absent value.
   write_string(os, ln->tolg_valid_summary().has_value() ? *ln->tolg_valid_summary() : std::string(1, '\0'));
   write_string(os, ln->tolg_valid_ports().has_value() ? *ln->tolg_valid_ports() : std::string(1, '\0'));
@@ -2903,7 +2903,7 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
       }
     }
   }
-  // 3f-fluid D: an edited unit whose clear-flood shape moved (clear_flood_shape)
+  // An edited unit whose clear-flood shape moved (clear_flood_shape)
   // re-lowers what it imports. Decoding the prior tree is paid only for edited
   // units, never on the all-clean path.
   std::set<std::string> clear_roots;
@@ -2922,7 +2922,7 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
       }
     }
   }
-  // 3f-fluid VP: the hidden valid ports are bounded at restore time
+  // The hidden valid ports are bounded at restore time
   // (compile_cache_restore_graphs), which needs what each unit may call.
   {
     std::map<std::string, std::vector<std::string>> imported;
@@ -3524,7 +3524,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
     // that name's second occurrence: on a Verilog-derived design full of
     // defaulted parameters (minion: 61 such pairs) no one-module edit could
     // ever reuse a graph.
-    // 3f-fluid VP: the owners that must run live for the hidden valid ports
+    // The owners that must run live for the hidden valid ports
     // (see the loop below). `cached` holds the restored trees; every other
     // entry is re-lowered: its prior metadata stands for it with its body
     // unknown (havoc), and one placeholder per live owner stands for the units
@@ -3761,7 +3761,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
           stale_records.insert(owner);
         }
       }
-      // 3f-fluid VP: a restored body was built with the hidden valid ports (and
+      // A restored body was built with the hidden valid ports (and
       // the output commit placement) its generation solved, and they depend on
       // the units around it. Bound them with every live unit's new body unknown
       // (uPass_tolg::valid_port_unstable); a restored unit whose ports may move,

@@ -5,7 +5,7 @@
 :error: is not bound with .fluid.
 :help: bind it
 */
-// 3f-fluid E (decision Q10): in a mod too, a fluid call result is bound with
+// In a mod too, a fluid call result is bound with
 // `fluid`; `o = f(x)` would ignore the response handshake.
 fluid finc(a:U8) -> (r:U9) {
   r = a + 1

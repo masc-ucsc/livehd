@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 3f-fluid VP: the hidden `<root>__valid` port of a callee exists only where a
+# The hidden `<root>__valid` port of a callee exists only where a
 # caller demands the valid (a commit or a `.[valid]` read) and a `nil` can
 # reach it, so a unit's interface depends on its CALLERS (output ports) and on
 # its own body (a maybe-invalid output, an input whose valid it uses). An edit

@@ -18,7 +18,7 @@ namespace upass {
 // call sites resolve through the function registry exactly as before.
 //
 // This is the front-end of the compile pipeline replacing the old runner-based
-// `func_extract` upass (todo 2g): a direct, materialize-free tree surgery that
+// `func_extract` upass: a direct, materialize-free tree surgery that
 // is a no-op (returns {}) when `ln` defines no extractable lambda — the common
 // case (and the whole win on function-free inputs, where the old pass paid a
 // full re-materialization regardless). slang-origin trees already arrive in the

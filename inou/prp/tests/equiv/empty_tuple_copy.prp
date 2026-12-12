@@ -2,7 +2,7 @@
 :name: empty_tuple_copy
 :type: equiv
 */
-// 3f-fluid A (decision Q7): a whole-tuple write into an empty tuple register
+// A whole-tuple write into an empty tuple register
 // sets its one valid from the VALUE's valid, whatever the value is: an input
 // tuple (valid), a `mut` tuple declared `= nil` and written only under an
 // `if` (valid on that path), or a `mut` tuple whose fields are all written

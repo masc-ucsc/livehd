@@ -5,7 +5,7 @@
 :error: each output has its own handshake
 :help: bind one name per output
 */
-// 3f-fluid E: each output of a fluid call is its own token; inside a fluid
+// Each output of a fluid call is its own token; inside a fluid
 // body a callee with several outputs is bound one name per output.
 fluid one2two(inp:U8) -> (o1:U8, o2:U8) {
   try { o1 = inp } else { o2 = inp }

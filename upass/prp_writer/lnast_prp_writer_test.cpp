@@ -237,7 +237,7 @@ TEST(LnastPrpWriter, BarePortNamesPassThrough) {
   EXPECT_NE(output.find("in"), std::string::npos) << output;
 }
 
-// 3f-fluid subtask K: the re-pinned parser reserves the type word `Clear` and
+// The re-pinned parser reserves the type word `Clear` and
 // the keyword `try`, so a name spelled so (from Verilog, say) must be written
 // back backticked. The lowercase `clear` stays an ordinary, bare name.
 TEST(LnastPrpWriter, ClearAndTryNamesAreBackticked) {
@@ -738,7 +738,7 @@ TEST(LnastPrpWriter, GroupedTimecheckReattachesToStore) {
   EXPECT_NE(output.find("out = src@[2]"), std::string::npos) << output;
 }
 
-// 3f-fluid A/C: a Pyrope `reg e:U8 = nil` is an EMPTY register (a valid bit
+// A Pyrope `reg e:U8 = nil` is an EMPTY register (a valid bit
 // when `.[valid]` is read); the bare `reg e:U8` is the raw register. The writer
 // must keep `= nil` or a write/recompile round trip silently turns the empty
 // register into a raw one. A Verilog-origin unit's nil is the reader's "no

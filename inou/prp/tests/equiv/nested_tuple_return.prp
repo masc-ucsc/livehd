@@ -5,7 +5,7 @@
 :pyrope_top: nested_tuple_return
 */
 
-// 2f-nested_type — a whole-tuple assignment from a call whose return nests two
+// A whole-tuple assignment from a call whose return nests two
 // levels deep. A return is always a tuple, the one-field `io_data` wrapper
 // auto-unwraps, and what is left binds by name at the same level -- ordinary
 // assignment rules, no leaf flattening.

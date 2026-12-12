@@ -5,11 +5,11 @@
 :pyrope_top: ms8
 */
 
-// LIVE equiv test (promoted 2026-07-20, todo/livehd/2f-latch) — THE KEY
+// LIVE equiv test (promoted 2026-07-20) — THE KEY
 // COMMIT-CLASS SHAPE. A master/slave pair on OPPOSITE phases IS a positive-edge
 // flop. The golden is written as the latch pair (not as a flop) so the pair
 // itself is what gets proven; a latch-pair-vs-FLOP golden would be the stronger
-// downstream claim (2f-latch M4, native encoder).
+// downstream claim (native encoder).
 //
 // Why this shape matters under the no-time-borrowing scope ruling: the two
 // latches are never SIMULTANEOUSLY transparent, so each one is soundly modeled
@@ -17,7 +17,7 @@
 // transparent-low -> commits at RISE; slave transparent-high -> commits at
 // FALL), and the pair reconstructs ONE-cycle flop latency from commit classes
 // alone. The one-cycle-latency claim is tested by the SIM fixture
-// tests/sim/latch_sim_basic_lane.prp, master/slave test (2f-latch M5) — sim today emits
+// tests/sim/latch_sim_basic_lane.prp, master/slave test — sim today emits
 // nothing for a Latch; a naive "latch = flop" model without commit classes
 // would give 2 cycles instead of 1, silently. Neither fix may model
 // transparency — opposite-phase commit classes are what make it correct.

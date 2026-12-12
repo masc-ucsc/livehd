@@ -5,7 +5,7 @@
 :pyrope_top: selfref_wire
 */
 
-// 2c-wire / Type-C self-reference, the packed-VECTOR form. The golden's
+// Wire Type-C self-reference, the packed-VECTOR form. The golden's
 //     wire [3:0] t;  assign t = {t[2], t[1], t[0], a[0]};
 // is a word-level "loop" that is ACYCLIC bit by bit, so t settles at {4{a[0]}}
 // (confirmed against iverilog). This Pyrope states that settled value directly.

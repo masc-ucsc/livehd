@@ -62,7 +62,7 @@ struct Options {
   std::string tmap = "abc";
   uint64_t work = 4000000000;
   uint32_t tmap_trials = 2;
-  // The workdir physical record (todo 2t-tmap, step 5). It is always kept up to date; a mapping reads it only with
+  // The workdir physical record. It is always kept up to date; a mapping reads it only with
   // record_wires.
   std::shared_ptr<const livehd::synth::Physical_record> record;
   bool record_wires = false;
@@ -855,7 +855,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("cover_timing_window", "INTERNAL recorded timing window passed by synth.timing.targets", "-1");
   m.add_label_optional("record_wires",
                        "INTERNAL a tmap=native region that maps again is sized with the wires the workdir physical record "
-                       "measured at its roots (todo 2t-tmap step 5). Off: the record is written and no mapping reads it",
+                       "measured at its roots. Off: the record is written and no mapping reads it",
                        "false");
   m.add_label_optional("boundary_drive",
                        "stand-in Liberty cell driving a tmap region input without a mapped driver (empty: smallest buffer; "
@@ -1141,7 +1141,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     options.design.literal_tmap_provider = options.tmap;
     options.design.literal_tmap->cache_directory.clear();  // the experiment's cones must not pollute the mapped cache
   }
-  // What a placement of this design measured (todo 2t-tmap, step 5). The regions that map again read it only on
+  // What a placement of this design measured. The regions that map again read it only on
   // request: the record is advice that has yet to show a gain after placement.
   if (!options.design.cache.directory.empty()) {
     try {
@@ -1242,7 +1242,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     livehd::diag::err("pass.usyn", "publication-refused", "unsupported").msg("{}{}", refusal_prefix(resources), resources.reason).emit();
     return;
   }
-  // The covers of the selected mapping go to the workdir physical record (todo 2t-tmap, step 5): a placement of
+  // The covers of the selected mapping go to the workdir physical record: a placement of
   // this design measures at those roots. A mapper that keeps no cover (ABC) writes nothing.
   if (mapped && !options.design.cache.directory.empty()
       && std::any_of(mapped->regions.begin(), mapped->regions.end(), [](const auto& q) { return !q.structure.empty(); })) {

@@ -5,7 +5,7 @@
 :verilog_top: incr
 :equiv_lec_grep_not: only in (impl|ref)
 */
-// 3f-fluid D (decision Q2): the clear_flood design checked at `incr`. The
+// The clear_flood design checked at `incr`. The
 // caller's clear floods down to every stateful callee, but `incr` holds no
 // state, so its port list is exactly what it declares (no minted `clear`); the
 // grep pin fails on an extra port LEC would otherwise only note.

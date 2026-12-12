@@ -4,7 +4,7 @@
 :tolg: 1
 :error: is not bound with .fluid.
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:398 must give its error.
+// The example at docs/docs/pyrope/06d-fluid.md:398 must give its error.
 // The text between the two marker lines is the snippet, verbatim (indented into a body);
 // anything else only declares what it names.
 type FpuReq  = (op:U7, src1:U64)

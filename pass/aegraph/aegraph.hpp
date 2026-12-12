@@ -5,7 +5,7 @@
 // propagation engine for LGraph: the constant-propagation engine of every
 // compile and every fold site (fold_body.hpp).
 //
-// The engine (milestones B, D):
+// The engine:
 //
 //   1. pre-pass   comb SCC (false-cycle) detection; members are opaque leaves
 //   2. build      forward walk; every pure node is normalized (commutative

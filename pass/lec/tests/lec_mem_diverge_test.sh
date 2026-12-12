@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 2f-lec diverged-use memory collapse guard. Memories collapse across the two
+# Diverged-use memory collapse guard. Memories collapse across the two
 # designs by SHAPE (size x bits) x RTL occurrence order — memory hier-names are
 # positional node-ids, so occurrence is the only pairing. That is a soundness
 # hazard when a shape bucket holds >1 memory per side and the two designs order

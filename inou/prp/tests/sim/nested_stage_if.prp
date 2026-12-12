@@ -2,7 +2,7 @@
 :name: nested_stage_if
 :type: simulation
 */
-// 3f-fluid B (R1): an inner if on a stage-2 value inside an outer if computed
+// An inner if on a stage-2 value inside an outer if computed
 // at stage 0. The accumulate runs at stage 2 under the outer token's valid at
 // stage 2 and the inner condition of the same token (before B the enable
 // mixed `start` of the current cycle with `r > 5` of an older token).

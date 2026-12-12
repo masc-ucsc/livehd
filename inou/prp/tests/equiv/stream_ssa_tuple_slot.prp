@@ -5,7 +5,7 @@
 :pyrope_top: stream_ssa_tuple_slot
 */
 
-// 2f-stream_ssa — a runtime-indexed tuple must read each element's value AS
+// A runtime-indexed tuple must read each element's value AS
 // CAPTURED at the tuple literal. 04-variables.md: "The last write in program
 // order wins".
 //

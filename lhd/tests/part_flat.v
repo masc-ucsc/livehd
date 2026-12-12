@@ -1,4 +1,4 @@
-// Flat top for the pass.color + pass.partition LEC test (2c-color / 2p-partition).
+// Flat top for the pass.color + pass.partition LEC test.
 // Several fan-out points + two output cones give the coloring multiple regions,
 // so partition produces several modules wired through a new top.
 module part_flat(input [7:0] a, input [7:0] b, input [7:0] c, output [7:0] y, output [7:0] z);

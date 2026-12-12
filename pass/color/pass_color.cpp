@@ -592,7 +592,7 @@ void Pass_color::color(Eprp_var& var) {
 
   // `flat` is "one color for everything"; the per-region continuous split would
   // undo that, and so would the size window -- a flat region is a deliberate
-  // whole-design ABC request and is never subdivided (2opt-incr ruling). Force
+  // whole-design ABC request and is never subdivided. Force
   // both off up front so the run and the recorded params (params_json below)
   // reflect the actual single-color behavior.
   if (alg == "flat") {
@@ -1040,7 +1040,7 @@ void Pass_color::color(Eprp_var& var) {
 
   if (top_g != nullptr) {
     // preserve_seeded_info keeps the block-attribute members ("seeded",
-    // "region_opts") alive across this rebuild (2opt-freq B).
+    // "region_opts") alive across this rebuild.
     // Under virtual flattening the per-color region/instance counts describe the
     // FLAT design, so they were captured off the scratch def before it was
     // deleted; top_g's own body holds only the top's share of each color and

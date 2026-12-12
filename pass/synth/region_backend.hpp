@@ -169,7 +169,7 @@ struct Driver_options {
   // Ware trials are skipped when the baseline design maps to more cells than
   // this: each trial re-scores the whole stitched design. 0 disables the limit.
   uint64_t ware_max_cells = 0;
-  // Memory admission (2opt-incr subtask 0) is the MEASURED process ceiling,
+  // Memory admission is the MEASURED process ceiling,
   // lhd.ram_max_mb (cost::configured_budget_bytes): an XSCore flat run once
   // reached 221 GB on a 64 GiB host and was SIGKILLed by the OS. An allocation
   // that still fails is caught at the pass entry as TIMEOUT-memory.

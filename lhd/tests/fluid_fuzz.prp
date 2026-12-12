@@ -1,4 +1,4 @@
-// 3f-fluid subtask I: fixtures of lhd_sim_fluid_fuzz_test.sh (lhd sim --set sim.fuzz.lambda / sim.fluid.jitter).
+// fixtures of lhd_sim_fluid_fuzz_test.sh (lhd sim --set sim.fuzz.lambda / sim.fluid.jitter).
 
 type Pair = (a:U8, b:S8, f:Bool)
 

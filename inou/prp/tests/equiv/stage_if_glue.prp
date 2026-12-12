@@ -4,7 +4,7 @@
 :verilog_top: stage_if_glue
 :pyrope_top: stage_if_glue
 */
-// 3f-fluid B (R1, decision Q1): only path glue is retimed. The merge of a
+// Only path glue is retimed. The merge of a
 // statement-level write under `if opt` reads the token valid of the stage it
 // runs at (`opt` one cycle ago, a reset valid flop); a plain if-expression
 // whose select and arm are at different cycles keeps today's timing (the

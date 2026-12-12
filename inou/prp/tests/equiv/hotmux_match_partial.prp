@@ -5,7 +5,7 @@
 :pyrope_top: msel2
 */
 
-// 1a-ops: statement-form `match` writing TWO variables, with partial writes
+// statement-form `match` writing TWO variables, with partial writes
 // (the else arm writes only `lo`). Both variables merge through their own
 // Hotmux sharing the one selector; an arm that doesn't write a variable
 // feeds that arm's slot from the variable's pre-match value.

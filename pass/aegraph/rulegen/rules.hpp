@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The rule DSL (todo/livehd/2a-aegraph.html, "Rule API"): the syntax tree of a
+// The rule DSL: the syntax tree of a
 // .rules file, its parser, the lints that fail generation, and the emitters
 // (rule C++, the per-group fuzz and prove tests, RULES.md).
 //

@@ -5,7 +5,7 @@
 :verifier_fail: 0
 */
 
-// 2f-overload regression — a candidate is selected by the SAME callability test
+// Regression — a candidate is selected by the SAME callability test
 // the real bind then applies, so the two must classify an actual's kind
 // identically. A bool (or string) VARIABLE passed positionally must drive
 // exception-3 (unique-kind) binding the same way in both: the probe accepting a

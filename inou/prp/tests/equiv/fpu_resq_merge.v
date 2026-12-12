@@ -4,7 +4,7 @@
 //                 res_retry_mult = res_retry | (add_ready & mult_ready)
 //                 res_retry_sqrt = res_retry | ((add_ready | mult_ready) & sqrt_ready)
 //                 res_retry_div  = res_retry | ((add_ready | mult_ready | sqrt_ready) & div_ready)
-// Pyrope (decision Q9, owner ruling R-A): the own valid is left out of each
+// Pyrope: the own valid is left out of each
 // retry (the two agree whenever the input is valid), as below.
 module fpu_resq_merge(input clock, input reset,
                       input  [7:0] add,  input add_valid,  output add_retry,

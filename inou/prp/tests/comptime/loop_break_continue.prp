@@ -7,7 +7,7 @@
 
 // ---- loop_break_continue ----
 {
-// break / continue / non-termination in comptime loops (2f-loop_unroll).
+// break / continue / non-termination in comptime loops.
 // `while true`/`loop` lower to a recomputed `1==1` ref so the body folds each
 // iteration and the break-guard resolves; continue skips the rest of the
 // current iteration; the non-termination check tracks body progress vars.

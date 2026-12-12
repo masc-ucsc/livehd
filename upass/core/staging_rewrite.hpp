@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The post-walk staging rewrite seam (todo 2a-treeaeg). uPass_runner::run()
+// The post-walk staging rewrite seam. uPass_runner::run()
 // hands the complete staging tree to an injected step after the source walk and
 // before the post-walk DCE: the coalescer and detuple have flushed, every pass
 // of the walk has already judged the source form, and the DCE that follows

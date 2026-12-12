@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# End-to-end test for INCREMENTAL `lhd pass <mapper>` (todo/livehd/2opt-incr A+C):
+# End-to-end test for INCREMENTAL `lhd pass <mapper>`:
 # a persistent region cache (under --workdir, lhd.incremental) content-addressed by a
 # canonical region digest. The properties under test, in order of importance:
 #

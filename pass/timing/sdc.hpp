@@ -10,7 +10,7 @@
 #include "engine.hpp"
 #include "netlist.hpp"
 
-// One typed reader for the SDC the synthesis and placement flows use (todo 2q-fasttimer, step B).
+// One typed reader for the SDC the synthesis and placement flows use
 //
 // An SDC file is a Tcl script, and the benchmark constraints use it as one (variables, `expr`, lists, `foreach`
 // over synchronizer pins, `if {[llength ..] == 0} { error .. }`). `read_sdc` therefore runs the text in a small

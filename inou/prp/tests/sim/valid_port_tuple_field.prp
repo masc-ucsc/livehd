@@ -2,7 +2,7 @@
 :name: valid_port_tuple_field
 :type: simulation
 */
-// 3f-fluid VP: a tuple port keeps a valid per entry (docs 04-variables), so a
+// A tuple port keeps a valid per entry (docs 04-variables), so a
 // field left invalid does not invalidate its sibling across a call port, in
 // either direction. `cons` reads only `t.a` while the caller empties `w.b`;
 // `prod` empties only its `t.b` while the caller commits `r.t.a`. Neither

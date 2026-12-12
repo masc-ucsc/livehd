@@ -1,8 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// Shared slang SourceRange -> LiveHD provenance conversion (todo/ 1s
-// subtasks C & D). One place extracts (workspace-relative path, byte span,
+// Shared slang SourceRange -> LiveHD provenance conversion.
+// One place extracts (workspace-relative path, byte span,
 // line:col) from a slang SourceManager; the diagnostic client (C) wraps it into
 // a diag::Span and the LNAST importer (D) mints a hhds::SourceId from the same
 // info, so future provenance changes touch this one function.
@@ -73,14 +73,14 @@ inline livehd::diag::Span to_span(const Loc_info& li) {
   return span;
 }
 
-// Convenience: a diag::Span directly from a SourceRange (subtask C).
+// Convenience: a diag::Span directly from a SourceRange.
 inline livehd::diag::Span span_of(const slang::SourceManager& sm, slang::SourceRange range) { return to_span(extract(sm, range)); }
 
 inline livehd::diag::Span span_of(const slang::SourceManager& sm, slang::SourceLocation loc) {
   return span_of(sm, slang::SourceRange(loc, loc));
 }
 
-// Mint a hhds::SourceId for `range` into `loc` (subtask D), registering the
+// Mint a hhds::SourceId for `range` into `loc`, registering the
 // file's content the first time the path is seen so the ln: save/load round
 // trip keeps full line:col and a reload-time diagnostic still points at the
 // original .v span. Returns SourceId_invalid when the range cannot be resolved.

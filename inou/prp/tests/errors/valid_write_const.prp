@@ -5,7 +5,7 @@
 :error: is a `const`
 :help: mut
 */
-// 3f-fluid A: a `const` is bound once; its valid cannot be written.
+// A `const` is bound once; its valid cannot be written.
 pub mod valid_write_const(c:Bool, a:U8) -> (w:Bool@[0]) {
   const k:U8 = a
   k.[valid] = c                 // locate_error_here

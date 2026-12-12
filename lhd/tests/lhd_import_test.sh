@@ -91,7 +91,7 @@ EOF
 grep -q '"status":"pass"' "$W/r4.json" || fail "chain result not pass: $(cat "$W/r4.json")"
 
 # ── 3. failure modes ──────────────────────────────────────────────────────────
-# Missing unit: hard error naming the import string. (2i-import S1: a single-file
+# Missing unit: hard error naming the import string. (a single-file
 # compile now discovers sibling .prp sources from the importing file's own
 # directory, so the unit must GENUINELY have no file anywhere — not merely be
 # unlisted. `explib.prp` sits next to consumer.prp and is now auto-discovered.)
@@ -202,7 +202,7 @@ grep -q '"status":"pass"' "$W/r8.json" || fail "dead-branch result not pass: $(c
 # Nested and top-level combs reference outer-scope names bound to an imported
 # tuple. func_extract snapshots the import into each extracted body, so the
 # imported value-field / scalar reads fold INSIDE the extracted unit — the
-# import-aware half of the closure-capture rule (ex-todo/ entry 2j).
+# import-aware half of the closure-capture rule.
 cat > "$W/caplib.prp" <<'EOF'
 pub const cfg = (const gain=3, const offset=5)
 pub const k = 100

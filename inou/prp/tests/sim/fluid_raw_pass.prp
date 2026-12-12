@@ -2,7 +2,7 @@
 :name: fluid_raw_pass
 :type: simulation
 */
-// 3f-fluid L (decision Q11, Semantic cleanups): the invalid-read check applies
+// The invalid-read check applies
 // in a raw fluid body, and a fluid output commits its payload only while the
 // `.[valid]` the body drives for it is high. This block forwards its input
 // as is, so the payload is invalid whenever the input is; that is no error,

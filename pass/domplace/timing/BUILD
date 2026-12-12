@@ -3,7 +3,7 @@ load("//tools:regression.bzl", "cc_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 
-# Provisional domino stage timing (todo/livehd/2d-domplace.html, E). A
+# Provisional domino stage timing. A
 # separate package keeps it outside the //pass/domplace:domplace_salt glob:
 # editing the timing model never changes a published bundle or its caches.
 

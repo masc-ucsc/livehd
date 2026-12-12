@@ -3,7 +3,7 @@
 :type: error
 :error: a .stage. pipe call declares one name
 */
-// 3f-fluid G: a pipe result is one token with one name (a pipe with several
+// A pipe result is one token with one name (a pipe with several
 // outputs is read through its fields, `t.x`); a tuple lvalue was reported
 // as a conditional stage.
 pipe[2] p2(a:U8) -> (x:U9, y:U9) {

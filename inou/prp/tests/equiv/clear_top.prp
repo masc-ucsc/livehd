@@ -4,7 +4,7 @@
 :verilog_top: clear_top
 :pyrope_top: clear_top
 */
-// 3f-fluid D (R3/R4), the task-page pair: `clear=flush` at the call binds the
+// `clear=flush` at the call binds the
 // child's minted `clear:Clear` input. Every register with a reset value is
 // restored by reset OR clear; `clear_pin=false` keeps one on reset only. The
 // caller declares no Clear and nothing binds one above it, so no `clear`

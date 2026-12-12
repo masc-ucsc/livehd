@@ -17,7 +17,7 @@ namespace lhd {
 // ---- public entry points ----------------------------------------------------
 
 // Resolve an abbreviated --set/--config key to its canonical
-// "<passtoken>.<flag>" form (2h-set_path). `ctx` is the command-path
+// "<passtoken>.<flag>" form. `ctx` is the command-path
 // established by the command words to the LEFT of the flag, dotted
 // (e.g. "pass.abc" after `lhd pass abc`, "" before any command word). Tries
 // the key as-is, then prepends successively shorter prefixes of `ctx`

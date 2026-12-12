@@ -9,11 +9,11 @@ namespace livehd::domplace {
 
 inline constexpr uint32_t kStageModelVersion = 1;
 
-// One-phase single-terminal schedule (2d-domplace Q1). Launch at posedge nT;
+// One-phase single-terminal schedule. Launch at posedge nT;
 // precharge [nT, nT+T/2); evaluate [nT+T/2, (n+1)T); capture at posedge
 // (n+1)T; the next stage launches at (n+1)T + t_cq. Storage is an edge element
 // in the functional model; pulse-width and skew stay timing requirements.
-// Data only: the timing proxy (subtask E) consumes it, nothing here checks it.
+// Data only: the timing proxy consumes it, nothing here checks it.
 struct Stage_model {
   uint32_t version = kStageModelVersion;
   std::string clock;  // the one constrained domain (a port name) in v1

@@ -5,7 +5,7 @@
 :error: in a fluid body the stage count is the pipe's latency
 :help: stage\[3\]
 */
-// 3f-fluid G (R7): in a fluid body `stage[N]` on a pipe call is its latency;
+// In a fluid body `stage[N]` on a pipe call is its latency;
 // a longer delay is a `fluid stage` after it.
 pipe[3] mul(a:U8, b:U8) -> (c:U16) { c = a * b }
 

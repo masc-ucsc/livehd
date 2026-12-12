@@ -4,7 +4,7 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 load("//tools:regression.bzl", "cc_test")
 
-# The tree aegraph (todo 2a-treeaeg): the aegraph rules on the staged LNAST,
+# The tree aegraph: the aegraph rules on the staged LNAST,
 # run by uPass_runner between the walk and the post-walk DCE (pass.upass
 # injects rewrite_staging, so upass_runner itself does not link the engine).
 cc_library(

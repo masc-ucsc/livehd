@@ -252,7 +252,7 @@ cc_library(
     hdrs = ["routed_rc.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = [":technology_rc", "//core", "//inou/lefdef:inou_lefdef"],
+    deps = [":technology_rc", "//core", "//inou/lefdef:index_union_find", "//inou/lefdef:inou_lefdef"],
 )
 cc_test(
     name = "routed_rc_test",
@@ -723,7 +723,7 @@ cc_test(
     deps = [":row_occupancy", "@googletest//:gtest_main"],
 )
 
-# Same-interface custom cell variants (2d-domplace G1): data and the swap.
+# Same-interface custom cell variants: data and the swap.
 cc_library(
     name = "custom_cells",
     srcs = ["custom_cells.cpp"],
@@ -827,7 +827,7 @@ cc_library(
     deps = ["@dreamplace//dreamplace/native:placer", "@rapidjson"],
 )
 
-# 2i-interact: the interactive placement session, its HTTP server and the embedded page.
+# The interactive placement session, its HTTP server and the embedded page.
 cc_library(
     name = "gui",
     srcs = ["gui/gui_worker.cpp","gui/gui_geometry.cpp","gui/gui_session.cpp", "gui/gui_server.cpp", "gui/gui_page.cpp", "gui/gui_render.cpp", "gui/gui_agent.cpp", "gui/gui_front.cpp", "gui/gui_target.cpp", "gui/gui_ipc.cpp", "gui/gui_scan.cpp", "gui/gui_clock.cpp", "gui/gui_centroid.cpp"],

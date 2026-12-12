@@ -5,7 +5,7 @@
 :error: is not a .fluid. variable
 :help: fluid mut
 */
-// 3f-fluid E (decision Q10): a data argument passed by name is still a data
+// A data argument passed by name is still a data
 // argument; only Clock, Reset and Clear ports take side signals.
 fluid finc(a:U8) -> (r:U9) {
   r = a + 1

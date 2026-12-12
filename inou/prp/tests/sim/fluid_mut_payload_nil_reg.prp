@@ -2,7 +2,7 @@
 :name: fluid_mut_payload_nil_reg
 :type: simulation
 */
-// 3f-fluid cleanup round (item 10): the valid of a `fluid mut` request is the
+// The valid of a `fluid mut` request is the
 // path condition of its assignments (and its explicit `.[valid]` writes), not
 // its payload's. Before, the request's valid ANDed the valid of the value
 // assigned; a payload read from a `= nil` tuple register written only by field

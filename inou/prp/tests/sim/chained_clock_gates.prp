@@ -29,7 +29,7 @@
 // (`posedge (e2 & (clk & e1))`, inputs changed while clk is low):
 //   q = 5, 6, 6, 6, 88   and   ctl = d every cycle.
 //
-// STATUS: LIVE since 2026-08-05 (step 1b). It failed with
+// STATUS: LIVE since 2026-08-05. It failed with
 // `gated-clock-unsupported` when written: `resolve_icg` now recurses, so an
 // operand that is itself a clock operation contributes its clock as the
 // chain's clock and its enables to the guard list.

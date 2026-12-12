@@ -2,7 +2,7 @@
 :name: fluid_tuple_valid
 :type: simulation
 */
-// 3f-fluid L (review fix): the `.[valid]` of a tuple output survives dead-code
+// The `.[valid]` of a tuple output survives dead-code
 // elimination although no statement reads the tuple root (its io entries are
 // the fields). Before the fix r_valid was tied to 0 in both blocks.
 pub fluid fluid_tuple_valid_raw::[fluidcheck=false](a:U8) -> (r:(x:U8, y:U8)) {

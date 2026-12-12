@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# F3 (2f-fcore): `lhd formal verify` under the shared portfolio (engine=auto).
+# F3: `lhd formal verify` under the shared portfolio (engine=auto).
 #
 # engine=auto races two whole-run STRATEGIES as forked children over the shared
 # fork_race harness and merges per-obligation firsts:

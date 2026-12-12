@@ -1,4 +1,4 @@
-// 3f-fluid VP: a memory with a reset value cannot be empty, so a write that
+// A memory with a reset value cannot be empty, so a write that
 // takes effect is a commit point: the child's invalid output is caught where
 // the consumer writes it into the memory (not while the memory is reset).
 mod child(en:Bool, x:U8) -> (o:U8@[0]) {

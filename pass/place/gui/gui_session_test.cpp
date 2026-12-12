@@ -1627,7 +1627,7 @@ TEST(GuiAgent, FindAndHighlightByRegexScopeAndField) {
   EXPECT_NE(s.highlights_json().find("\"h\":[]"), std::string::npos);
 }
 
-// 2026-11-15 adversarial pass over the agent socket (todo/gui-work.html).
+// 2026-11-15 adversarial pass over the agent socket.
 TEST(GuiAgent, RegexSearchRunsInLinearTimeAndRefusesWhatRe2CannotMatch) {
   Session s(Config{.open_browser = false, .start_paused = false});
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};

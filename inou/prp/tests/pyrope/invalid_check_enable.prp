@@ -3,7 +3,7 @@
 :type: compile
 :expect_instances: *=0
 */
-// 3f-fluid C (R2): a write takes effect only on a cycle where the register
+// A write takes effect only on a cycle where the register
 // loads. With `enable=en` the register holds while en is low, which is
 // exactly when `v` is invalid, so the committed value is always valid: no
 // residual check (zero instances), and the write that happens only under !en

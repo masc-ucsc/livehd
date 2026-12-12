@@ -2,7 +2,7 @@
 :name: fluid_pipe_generic
 :type: simulation
 */
-// 3f-fluid G + P: a pipe whose depth is a generic, called from a fluid body
+// A pipe whose depth is a generic, called from a fluid body
 // with its default bind (`inc3(a, clock=g)`, three cycles) and with an
 // explicit one (`inc3<n=2>`). The default bind was spliced as a comb, so
 // the result paired the current request with the valid of one three cycles

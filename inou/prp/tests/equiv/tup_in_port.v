@@ -1,4 +1,4 @@
-// Golden for 2i-issues C: a tuple-typed input port read inside an if-expr.
+// Golden: a tuple-typed input port read inside an if-expr.
 // `comb top(ar:(x:u3,y:i4),cond)->(res:i5)` lowers to escaped dotted leaf ports
 // `\ar.x `,`\ar.y `; this independent reference computes
 //   res = cond ? (u3(x) + 1) : (i4(y) - 1)   as a 5-bit signed value.

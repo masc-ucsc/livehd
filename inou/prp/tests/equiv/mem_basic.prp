@@ -6,7 +6,7 @@
 :name_match_only: false
 */
 
-// 1a-mem — a reg array is an async Memory cell (type 0, fwd on): a write
+// A reg array is an async Memory cell (type 0, fwd on): a write
 // commits at the cycle edge; a same-cycle read of the written address sees
 // the new value through forwarding (part of the cell abstraction). Like a
 // scalar reg read, an ASYNC memory read returns committed state with no

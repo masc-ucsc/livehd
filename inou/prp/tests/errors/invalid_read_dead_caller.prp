@@ -5,7 +5,7 @@
 :error: invalid read: the output .data. is never valid
 :help: validcheck=false
 */
-// 3f-fluid VP: a caller nothing instantiates (a dead wrapper, or one in another
+// A caller nothing instantiates (a dead wrapper, or one in another
 // file) does not turn off the unit's own check (finish round review case
 // dead3.prp): `entry` is a top too, and its provably invalid output is the
 // compile error.

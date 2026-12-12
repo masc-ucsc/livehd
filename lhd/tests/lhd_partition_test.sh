@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# End-to-end test for `lhd pass color` + `lhd pass partition` (2c-color / 2p):
+# End-to-end test for `lhd pass color` + `lhd pass partition`:
 #
 #   verilog -> lg
 #   lhd pass color <alg> --set color.continuous=true   (in-place coloring)

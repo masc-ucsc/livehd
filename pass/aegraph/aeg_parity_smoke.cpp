@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Value-oracle cases for the constant-propagation engine (born as the engine
-// parity suite of todo 2a-aegraph, milestone C, when a classic engine existed).
+// parity suite from when a classic engine existed).
 // Each case builds a small cone, optimizes it, and checks the result against the
 // shared test-only evaluators (pass/cprop/cprop_test_eval.hpp) over every input
 // combination. Only values are checked, so any equal-value form passes.

@@ -2,7 +2,7 @@
 :name: fluid_override_iso
 :type: simulation
 */
-// 3f-fluid E (Semantic cleanups): the handshake overrides hold under isolation.
+// The handshake overrides hold under isolation.
 // `o.[valid] = c` replaces the inferred valid only while the stage commits
 // (it read `a`, so it waits for it; it used to fire on a stale payload with no
 // token), and `b.[retry] = false` consumes only when the stage commits (it
@@ -30,7 +30,7 @@ test fluid_override_iso.route {
     step
     const commit = va and vb and not ro and not rp
     assert(dut.o_valid == (va and vb and not rp and dut.a != 0), "o: overridden valid, never without its stage")
-    // Q9 (subtask M): an input's retry leaves out its own valid, so each one
+    // An input's retry leaves out its own valid, so each one
     // is `not commit` with its own valid taken as true (both were `not commit`
     // before M; the same whenever that input is valid).
     assert(dut.b_retry == not (va and not ro and not rp), "b consumed only when the stage completes")

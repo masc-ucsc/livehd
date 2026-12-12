@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// Functional verification of the pass.abc arithmetic builders (2i-abc_arith),
+// Functional verification of the pass.abc arithmetic builders,
 // independent of ABC/Liberty: instantiate the templates with a software bit
 // model and check every adder architecture + comparator against reference
 // arithmetic across a sweep of widths and block sizes.

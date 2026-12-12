@@ -4,7 +4,7 @@
 :warning: the .Clear. input .flush. of .unit. is bound to the integer value .kill.
 :help:    Bool\(kill\)
 */
-// 3f-fluid G cleanup (the Clock/Reset typing ruling of 2026-11-26): a `Clear`
+// The Clock/Reset typing ruling of 2026-11-26: a `Clear`
 // input is Bool-like and takes a Bool, a `Reset` or another `Clear`; a `U1`
 // (or a constant `0`/`1`) still binds, with a warning that it will be an
 // error, as a `Reset` input does (reset-bind-int).

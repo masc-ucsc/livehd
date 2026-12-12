@@ -5,7 +5,7 @@
 :pyrope_top: top
 */
 
-// 2f-generics — a generic `mod` is a deferred template: each call site's
+// A generic `mod` is a deferred template: each call site's
 // binding mints a per-type module (madd__u8_u8, madd__u16_u16), exactly like
 // the untyped-param path.
 

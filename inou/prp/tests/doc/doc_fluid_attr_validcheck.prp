@@ -2,7 +2,7 @@
 :name: doc_fluid_attr_validcheck
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/04b-attributes.md:782 must elaborate.
+// The example at docs/docs/pyrope/04b-attributes.md:782 must elaborate.
 // The text between the two marker lines is the snippet, verbatim;
 // anything else only declares what it names.
 // ---- begin 04b-attributes.md:782 ----

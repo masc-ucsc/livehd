@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Matched three-arm domplace experiments (todo/livehd/2d-domplace.html, H).
+"""Matched three-arm domplace experiments.
 
 Arm 1 is the ABC all-CMOS baseline, arm 2 the USYN CMOS realization and arm 3
 USYN with the provisional domino profile. Every arm pins the same placement

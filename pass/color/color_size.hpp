@@ -2,7 +2,7 @@
 #pragma once
 
 // The SIZE WINDOW: reshape a per-def coloring so that every region's weight
-// lands inside [min_ge, max_ge] GATE EQUIVALENTS (todo/livehd/2c-color-size.html).
+// lands inside [min_ge, max_ge] GATE EQUIVALENTS.
 //
 // Why a window at all. `pass.color synth` cuts at state and at large arithmetic,
 // which is the right SHAPE for synthesis and the wrong SIZE for it: on XSCore it

@@ -5,7 +5,7 @@
 :error: a .fluid. may call .comb., .pipe. and .fluid. only
 :help: make the callee
 */
-// 3f-fluid E: a fluid instantiates a mod.
+// A fluid instantiates a mod.
 mod m1(a:U8) -> (r:U8@[0]) {
   r = a
 }

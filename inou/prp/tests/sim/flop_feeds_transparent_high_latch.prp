@@ -3,7 +3,7 @@
 :type: simulation
 */
 
-// todo/livehd/3d-sim-color B: event-semantics carve-out from the retired
+// event-semantics carve-out from the retired
 // module scheduler. At the rising edge `f` takes d. The high-transparent latch
 // remains open after that edge, so it observes the NEW f and closes with that
 // value at the fall. Sampling f before its rise commit makes h one period late.

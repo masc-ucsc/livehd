@@ -1,4 +1,4 @@
-# pass/liberty — Liberty cell behavioral models (task 2a-abc companion)
+# pass/liberty — Liberty cell behavioral models
 
 `//pass/liberty:timing_model` also supplies an independent native NLDM reader for
 the timing-closure proxy. It preserves per-library units and slew thresholds,

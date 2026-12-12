@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// Discrete gate sizing of a mapped netlist (todo 2t-tmap, step 6): every cell may become another cell of the same
+// Discrete gate sizing of a mapped netlist: every cell may become another cell of the same
 // function on the same pins (Match_library::sizes). The netlist keeps its structure, so it computes what it did.
 //
 // Delay sweeps visit the cells with negative slack, fanins first. A cell moves to the next larger size, or its
@@ -12,7 +12,7 @@
 // backtracking.
 //
 // This is the cold regional estimate of sizing: the netlist is one region, timed alone against its budget, and what
-// it calls critical is local slack. It reads no Critical_targets (todo 2t-timecrit) and does not count toward that
+// it calls critical is local slack. It reads no Critical_targets and does not count toward that
 // selector's cap. The sizing that does, on the timing of the whole design, is design_sizer.hpp.
 #include <cstdint>
 #include <functional>

@@ -44,7 +44,7 @@ struct Gated_fold_result {
   std::map<std::string, uint64_t> refused;                           // gated registers left alone, by reason code
 };
 
-// The 2d-domplace gated-clock fold (U21), on the flat source of the design top
+// The domino gated-clock fold, on the flat source of the design top
 // right before partitioning (Pass_partition's prepare_src seam), so a gate in
 // a preserved definition (`slcg` -> `NV_CLK_gate_power` -> `CKLNQD12`) is seen
 // with its consumers. A positive-edge register whose clock is a recognized,

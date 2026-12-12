@@ -283,7 +283,7 @@ TEST(SpecializeBits, PerBindingModeKeepsTheDefinitionOfAPartlyConstantInput) {
   EXPECT_EQ(d.graphs.size(), 2u);
 }
 
-// 3f-fluid H: a callee whose `__valid` activation an instance ties to 1 starts a token every cycle. The valid chain
+// A callee whose `__valid` activation an instance ties to 1 starts a token every cycle. The valid chain
 // tolg built for the activation (a 1-bit flop delaying `__valid`, reset to "no token") is 1 from the first cycle, as
 // in a callee with no activation port, so in the copy the chain flop folds away with the payload enable it drove.
 TEST(SpecializeConstants, AnActivationTiedToOneDropsItsValidChain) {

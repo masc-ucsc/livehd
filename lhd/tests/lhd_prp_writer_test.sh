@@ -62,7 +62,7 @@ grep -q '^pub comb rich(' "$TOP" || fail "missing emitted lambda comb rich"
 [ -f "$W/out/writer_rich.rich.prp" ] && fail "per-lambda file writer_rich.rich.prp came back"
 grep -q 'import("writer_rich' "$TOP" && fail "same-file callee must not be imported"
 
-# A comb INPUT default (`b:U4 = 3`, todo 3g E) lives in the body prologue as a
+# A comb INPUT default (`b:U4 = 3`) lives in the body prologue as a
 # `__default_b` store that nothing in the unit's own body reads, so the writer
 # dropped it and re-emitted `b:U4`: a re-parsed caller that omits the argument
 # then no longer compiled. The default goes back into the signature.

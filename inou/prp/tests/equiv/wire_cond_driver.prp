@@ -5,7 +5,7 @@
 :pyrope_top: wcond
 */
 
-// 2c-wire — a `wire` may be driven CONDITIONALLY, as long as it is driven only
+// A `wire` may be driven CONDITIONALLY, as long as it is driven only
 // ONCE. A `wire` is a single-driver net: wherever that one assignment sits, it
 // is still the whole definition of the net, so the wire carries that value on
 // EVERY path — identical to writing the assignment unconditionally. The `if`

@@ -2,7 +2,7 @@
 :name: cond_acc_inflight
 :type: simulation
 */
-// 3f-fluid B (R1): a conditional call of a 2-cycle pipe starts one token per
+// A conditional call of a 2-cycle pipe starts one token per
 // cycle where `start` holds. A one-cycle start pulse still lands its product
 // two cycles later, after `start` fell: the pipe is not clock-gated (tokens
 // in flight complete), and the accumulate is a cycle-2 statement guarded by

@@ -1,10 +1,10 @@
 //------------------------------------------------------------------------------
 // slang_driver.cpp
 //
-// Minimal embedded slang driver for the direct --reader slang front-end
-// (todo/ 1s subtask B). Ported to slang v11: drives only the options
+// Minimal embedded slang driver for the direct --reader slang front-end.
+// Ported to slang v11: drives only the options
 // inou_slang.cpp feeds (-I/-D/-U, --quiet, --ignore-unknown-modules) and routes
-// every slang diagnostic into LiveHD's diag::Sink (subtask C) instead of the
+// every slang diagnostic into LiveHD's diag::Sink instead of the
 // stderr TextDiagnosticClient. The -E/--macros-only/--ast-json/--time-trace
 // passthroughs of the upstream tools/driver/driver.cpp copy are gone.
 //

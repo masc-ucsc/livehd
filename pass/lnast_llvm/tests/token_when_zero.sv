@@ -1,4 +1,4 @@
-// 3f-fluid TG: the when-zero polarity of a token-region predicate. r holds while its condition is ONE
+// The when-zero polarity of a token-region predicate. r holds while its condition is ONE
 // (`nr = (sel == 3) ? r : ...`, the update in the else arm), so its root is 'if (!P) r = data' and
 // both dispatchers (tb_llvm, lnast_llvm_run) must call its region kernel while P is ZERO. s is the
 // usual polarity, for contrast. Two details keep the hold mux visible to the simulator:

@@ -5,7 +5,7 @@
 :pyrope_top: top
 */
 
-// 2i-issues D — a tuple/struct-typed OUTPUT port driven by a single WHOLE-tuple
+// A tuple/struct-typed OUTPUT port driven by a single WHOLE-tuple
 // write `p = (first=1, second=2)`. The io flattens to leaves `p.first`,
 // `p.second`, but the body is a 2-child `store(p, ___p_0)` whole-tuple write.
 // SSA (upass_ssa try_rewrite_port_whole_store) splits it into per-leaf drives

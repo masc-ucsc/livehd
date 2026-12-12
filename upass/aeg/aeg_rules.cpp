@@ -78,7 +78,7 @@ constexpr std::array<std::string_view, 55> kAllowed = {
 
 constexpr std::string_view kAlt = "alt: needs extraction with a cost model (graph engine only)";
 constexpr std::string_view kNotImp = "matches a Mux, Set_mask, Concat or Rem node, which the tree never imports";
-constexpr std::string_view kRange = "post-bitwidth range guard (todo 2a-treeaeg step 4; upass README invariant #6)";
+constexpr std::string_view kRange = "post-bitwidth range guard (upass README invariant #6)";
 constexpr std::string_view kLaneFits = "lane/fits native: guard reads widths the tree does not seed; pending audit";
 
 constexpr std::array<Excluded_rule, 72> kExcluded = {

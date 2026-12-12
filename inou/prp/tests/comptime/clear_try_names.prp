@@ -4,7 +4,7 @@
 :verifier_pass: 5
 :verifier_fail: 0
 */
-// 3f-fluid subtask K: the re-pinned parser reserves the type word `Clear` and the
+// The re-pinned parser reserves the type word `Clear` and the
 // keyword `try`. Backticked, both are ordinary names; the lowercase `clear` stays
 // an ordinary name (also as a named argument), and so do `CLEAR` and `Try`.
 const `Clear` = 3

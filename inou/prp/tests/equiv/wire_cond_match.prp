@@ -5,7 +5,7 @@
 :pyrope_top: wcm
 */
 
-// 2c-wire — the shape the Verilog reader emits for a packed 2-D `automatic`
+// The shape the Verilog reader emits for a packed 2-D `automatic`
 // declared INSIDE a procedural `if` (XiangShan's SSIT `_GEN_NNNN[idx]`): the
 // per-element leaves are module-scope `wire`s, each written once inside the
 // `if`, and read back by a `unique if` in the same block. One conditional

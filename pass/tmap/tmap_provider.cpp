@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// The native mapper as providers of the shared synthesis interfaces (todo 2t-tmap, T14): the `native`
+// The native mapper as providers of the shared synthesis interfaces: the `native`
 // technology-mapping provider pass.usyn selects with pass.usyn.tmap=native, and the `native` cone providers.
 // Both run the shared region pipeline (synth::Region_driver) over tmap::Tmap_backend.
 #include <algorithm>

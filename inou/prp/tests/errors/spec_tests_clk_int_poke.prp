@@ -6,7 +6,7 @@
 // docs 05b "Explicit clock waveform": the waveform a test pokes into a
 // `Clock` input is a Bool expression. An integer (`clock & 1`) is not a Bool
 // (no implicit conversion, as for a Bool input): it used to be taken silently
-// as a level waveform (3f-fluid FB review).
+// as a level waveform.
 
 mod spec_cci_reg(clk:Clock, d:U8) -> (q:U8@[]) {
   reg r:U8:[clock_pin=clk] = 0

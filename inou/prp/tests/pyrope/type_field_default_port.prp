@@ -2,7 +2,7 @@
 :name: type_field_default_port
 :type: compile
 */
-// 3f-fluid finish round (docs 06d `FpuReq`): a tuple type whose fields carry
+// Docs 06d `FpuReq`: a tuple type whose fields carry
 // a default (`f:T = v`, `const f: T = nil`, `mut f:T = v`) or a declaration
 // keyword (`const f:T`) gives a port the same width as the bare `f:T`. The
 // front end stamped the field types of the bare form only, so a port of such

@@ -3,7 +3,7 @@
 :type: error
 :error: `clear_pin` must name a `Clear`, `U1` or `Bool` signal, not an expression
 */
-// 3f-fluid D: `clear_pin` follows the pin-attribute rules (a name, never an
+// `clear_pin` follows the pin-attribute rules (a name, never an
 // expression), like `reset_pin`.
 pub mod clear_pin_expression(a:Bool, b:Bool, en:Bool) -> (q:U8@[0]) {
   reg r:U8:[clear_pin=a or b] = 0  // locate_error_here

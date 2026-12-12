@@ -2,7 +2,7 @@
 :name: valid_port_comb_input
 :type: simulation
 */
-// 3f-fluid VP: the valid of an argument crosses a non-inlined call port. `seen`
+// The valid of an argument crosses a non-inlined call port. `seen`
 // is a `comb` instance (comb calls stay instances by default) that reads
 // `x.[valid]`: its input takes a hidden `x__valid` that the caller drives with
 // the argument's valid, so an empty register handed to it is seen empty. The

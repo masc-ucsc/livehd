@@ -60,7 +60,7 @@ struct Unit_templates {
 // does not parse (the full parse owns the syntax diagnostics).
 [[nodiscard]] Unit_templates scan_unit(std::string_view path, std::string_view source);
 
-// The names of a unit's top-level `comb` lambdas (3f-fluid: an importer's
+// The names of a unit's top-level `comb` lambdas (an importer's
 // `fluid p = f(…)` with such an f becomes `fluid stage[1] p = f(…)`).
 [[nodiscard]] std::set<std::string> scan_unit_combs(std::string_view path, std::string_view source);
 

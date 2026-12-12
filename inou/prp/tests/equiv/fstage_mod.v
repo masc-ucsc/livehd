@@ -1,5 +1,5 @@
-// The handshake LiveHD generates for fstage_mod.prp (todo/pyrope/3f-fluid.html,
-// subtask FM): one fflop between the mod's fluid mut and its consumer. The mod
+// The handshake LiveHD generates for fstage_mod.prp:
+// one fflop between the mod's fluid mut and its consumer. The mod
 // declares no `Clear`, so the flop's clear is tied off.
 module fstage_mod(input clock, input reset,
                   input have, input [7:0] a, input busy,

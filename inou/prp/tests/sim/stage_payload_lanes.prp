@@ -3,7 +3,7 @@
 :type: simulation
 :set: compile.unroll=true
 */
-// 3f-fluid H: `if go[i]` inside a loop over lanes (06b "The index form does
+// `if go[i]` inside a loop over lanes (06b "The index form does
 // not matter"), with a stage whose din reads an array input lane (`a[i]`, a
 // clockless array view). The din is timed through the view, so each lane's
 // payload stages load only under that lane's token valid (they used to stay

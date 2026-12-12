@@ -5,7 +5,7 @@
 :pyrope_top: top
 */
 
-// 2f-type_bound — a GENERIC-parameterized register width.
+// A GENERIC-parameterized register width.
 //
 // `REGS32` has no value until the template is specialized, long after
 // prp2lnast, so no front-end folder can ever see it and the bound has to reach

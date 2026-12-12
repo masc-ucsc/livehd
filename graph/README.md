@@ -48,8 +48,8 @@ just the directory orientation.
   too; a splice stopped there leaves the host partial (`timed_out()`), and the
   caller abandons it.
 
-> Per-pin `bits`/`sign` are HHDS attributes today; the native-storage campaign is
-> tracked in the TODO hub (`todo/livehd/hhds-pinentry.html`).
+> Per-pin `bits`/`sign` are HHDS attributes today; native storage is
+> future work.
 
 ## Hotmux ports
 

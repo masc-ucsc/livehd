@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""2d-domplace cases through synthesis, placement and LEC: unsupported state,
+"""Domplace cases through synthesis, placement and LEC: unsupported state,
 complementary rails, shared consumers, an oversized input count, and cold/warm
 model replay."""
 import json

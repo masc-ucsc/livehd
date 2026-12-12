@@ -139,7 +139,7 @@ void Module_gen::emit_dut(const Dut& d, bool explicit_clock) {
   const auto call = [&](Function* self, const std::string& name, const Dut::Guard* guard = nullptr) {
     llvm::FunctionCallee callee = kernel(name);
     Value* s = self->getArg(0);
-    if (guard != nullptr && guard->word >= 0) {  // 3f-fluid TG: a token-region kernel runs on its predicate alone
+    if (guard != nullptr && guard->word >= 0) {  // A token-region kernel runs on its predicate alone
       bit += d.gate_bits != 0 ? 1 : 0;           // its dirty bit is nobody's business
       uint64_t gmask = 0;
       if (guard->shift < 64) {
@@ -330,13 +330,13 @@ void Module_gen::emit_dut(const Dut& d, bool explicit_clock) {
       return;
     }
     for (size_t i = 0; i < functions.size();) {
-      if (guarded(i)) {  // 3f-fluid TG: outside any group test
+      if (guarded(i)) {  // outside any group test
         call(self, functions[i], &(*guards)[i]);
         ++i;
         continue;
       }
       size_t count = std::min(64 - bit % 64, functions.size() - i);
-      for (size_t j = 1; j < count; ++j) {  // 3f-fluid TG: a group ends at a region kernel
+      for (size_t j = 1; j < count; ++j) {  // A group ends at a region kernel
         if (guarded(i + j)) {
           count = j;
           break;
@@ -406,7 +406,7 @@ void Module_gen::emit_dut(const Dut& d, bool explicit_clock) {
   const size_t fall_bit = d.edge.size();
   const size_t settle_bit = fall_bit + d.fall.size();
   const auto edge = [&](Function* fn, bool fall) {
-    phase(fn, fall ? d.fall : d.edge, fall ? fall_bit : 0, fall ? nullptr : &d.edge_guards);  // 3f-fluid TG: guards
+    phase(fn, fall ? d.fall : d.edge, fall ? fall_bit : 0, fall ? nullptr : &d.edge_guards);  // guards
     const auto& commit = fall ? d.fall_commit : d.commit;
     if (!commit.empty()) {
       plain(fn, commit);

@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-// Hand-written rules, milestone D: two-arm Mux canonicalization (the fixed-shape
+// Hand-written rules: two-arm Mux canonicalization (the fixed-shape
 // ones, mux_sel_arm and mux_sel_not, live in mux.rules). A Mux is
 // `Mux(s, f, t) = s ? t : f` with banks 0 (selector), 1 (f), 2 (t). A Mux with
 // any other port layout is an n-ary selection and no rule here touches it.
@@ -114,7 +114,7 @@ Class_id make_set_mask(Ctx& ctx, const Lane_write& w, Class_id value) {
 // Both arms rewrite the same lane of the same word: select only the lane value,
 //   Mux(s, Set_mask(b, w, v0), Set_mask(b, w, v1)) = Set_mask(b, w, Mux(s, v0, v1))
 // (classic scalar_mux factor_set_mask_pair). It removes the word-wide Mux of a nested
-// `if (reset) bit = R; else if (enable) bit = D;` update. An alt since milestone I: the lane Mux is narrower (hardware
+// `if (reset) bit = R; else if (enable) bit = D;` update. An alt under the cost profiles: the lane Mux is narrower (hardware
 // pays per bit, so `synth` takes it whenever the window is narrower than the word) but a simulator word is a word, and
 // the factored form adds a Get_mask, so `sim` keeps the word Mux of a register of at most 64 bits.
 AEG_NATIVE_RULE(mux_setmask_pair, alt, 35, Ntype_op::Mux) {
@@ -138,7 +138,7 @@ AEG_NATIVE_RULE(mux_setmask_pair, alt, 35, Ntype_op::Mux) {
 //   Mux(s, b, Set_mask(b, w, v)) = Set_mask(b, w, Mux(s, Get_mask(b, w), v))      (and the swapped arms)
 // Slang emits this for every conditional assignment to one bit of a packed register; leaving the Mux outside
 // makes the mapper select the ENTIRE packed word once per written bit (classic scalar_mux
-// factor_set_mask_arm). An alt since milestone I, for the reason mux_setmask_pair gives.
+// factor_set_mask_arm). An alt under the cost profiles, for the reason mux_setmask_pair gives.
 AEG_NATIVE_RULE(mux_setmask_arm, alt, 34, Ntype_op::Mux) {
   if (!two_arm(root)) {
     return;

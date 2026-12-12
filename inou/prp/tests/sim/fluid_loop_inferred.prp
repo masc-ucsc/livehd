@@ -2,7 +2,7 @@
 :name: fluid_loop_inferred
 :type: simulation
 */
-// 3f-fluid L (review fix): a `for` loop inside an inferred fluid. A loop that
+// A `for` loop inside an inferred fluid. A loop that
 // reads no handshake rolls into a lifted body, which is a stateless `comb`
 // (a fluid may not instantiate a `mod`: before the fix every such loop was
 // fluid-calls-mod); a loop that reads `a.[valid]` stays unrolled.

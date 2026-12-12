@@ -4,7 +4,7 @@
 :error: names a field of the fluid port
 :help: on the whole port
 */
-// 3f-fluid E (decision Q7): an inferred body may override the valid of a
+// An inferred body may override the valid of a
 // whole output, not of one of its fields (it was silently ignored).
 pub fluid fluid_handshake_field(a:(x:U8, y:U8)) -> (r:(x:U8, y:U8)) {
   r = a

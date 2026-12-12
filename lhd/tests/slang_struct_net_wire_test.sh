@@ -2,7 +2,7 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
 # Regression — a module-scope STRUCT net that the dataflow sort places AFTER one
-# of its readers must be `wire`-classified (2c-wire), exactly like the scalar in
+# of its readers must be `wire`-classified, exactly like the scalar in
 # the same position. Before the fix it could not be: lower_module pre-declared
 # every struct Variable BEFORE lower_members computed `wire_syms_`, so
 # declare_struct_leaves always read an empty set and locked the leaves into
@@ -122,7 +122,7 @@ if grep -Eq "\.\\\\?coef_i\.[a-z0-9]+ *\(\s*[0-9]+'sb1\?" "$W/sn.v"; then
 $(grep -E "coef_i\." "$W/sn.v")"
 fi
 # pass.legalize inlines u_fma: it is state-free and sits on the res_exc
-# feedback (todo/livehd/legalize_acyclic.md), so the instance ports are not a
+# feedback, so the instance ports are not a
 # stable probe. Prove the connection instead, against a STRUCT-FREE reference
 # (the scalar twin's logic under sn's flattened port names): comparing with
 # sn.sv itself would elaborate both sides through the reader under test, and a
@@ -194,8 +194,8 @@ EOF
 # snk7 -> src7 -> always_comb -> snk7 remains a genuine loop after cleanup:
 # o = fb ^ (fb & x), fb = o + 1. XOR in place of the AND would cancel both
 # copies of fb and reduce o to x, so it would not test loop rejection.
-# pass.legalize reports the real loop -- the one place loops are handled
-# (todo/livehd/legalize_acyclic.md). What must not happen is the wire
+# pass.legalize reports the real loop -- the one place loops are handled.
+# What must not happen is the wire
 # over-promotion this case guards: a self-loop surfaced as unresolved-cycle.
 proc_rc=0
 "$LHD" compile "$W/sn_proc.sv" --top sn_proc --workdir "$W/w_proc" >"$W/proc.log" 2>&1 || proc_rc=$?

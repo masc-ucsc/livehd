@@ -2,9 +2,9 @@
 :name: tuple_copy_valid
 :type: simulation
 */
-// 3f-fluid G cleanup: the valid of a tuple copied out of an empty tuple
+// The valid of a tuple copied out of an empty tuple
 // register, field by field (`tok.a = row.a`) or whole (`tok = row`), is the
-// register's valid (decision Q7: a tuple's valid is its fields'). Both read a
+// register's valid (a tuple's valid is its fields'). Both read a
 // constant 1 before: the demand of `tok.[valid]` did not reach the fields, so
 // `row` built no valid flop, and the whole copy read a versioned root. A copy
 // in the declaration (`const t = row`, `const t:Row = row`, `mut t = row`)

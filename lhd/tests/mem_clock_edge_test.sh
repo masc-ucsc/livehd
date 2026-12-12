@@ -26,7 +26,7 @@
 # memory with `--set formal.ignore_memory=<name>`, which blackboxes it: the
 # reads become one shared free symbol per (port, cycle) across the two designs
 # and the contents are never compared. (A latch may mix phases -- that is what
-# the formal phase schedule is for; see todo/livehd/2f-latch M10.)
+# the formal phase schedule is for;)
 #
 # Every "it is refused" case is paired with a case that must still pass, or a
 # tool that simply rejected all memories would pass the negative half.

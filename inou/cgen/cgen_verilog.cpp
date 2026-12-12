@@ -897,7 +897,7 @@ void Cgen_verilog::process_latch(std::shared_ptr<File_output> fout, const hhds::
   // `reg` written from an `always @(*)` lands here) with no driver at all. The
   // netlist then read X and lgcheck REFUTED the round trip -- e.g. a full
   // `case` with a `default`, which is transparent on every path.
-  // VALUE context: get_expression, not get_wire_or_const (2f-latch M1). A
+  // VALUE context: get_expression, not get_wire_or_const. A
   // computed, single-fanout din/enable driver is INLINED into pin2expr and
   // never gets a wire of its own; get_wire_or_const ignores pin2expr and would
   // emit its bare, undeclared name. iverilog rejects that outright, while yosys
@@ -926,7 +926,7 @@ void Cgen_verilog::process_latch(std::shared_ptr<File_output> fout, const hhds::
     }
   }
 
-  // RESET (2f-latch M7). A latch's reset is inherently ASYNCHRONOUS — there is
+  // RESET. A latch's reset is inherently ASYNCHRONOUS — there is
   // no clock edge to synchronize to — so it is emitted as the FIRST branch,
   // ahead of the transparency test:
   //     always_latch begin
@@ -951,7 +951,7 @@ void Cgen_verilog::process_latch(std::shared_ptr<File_output> fout, const hhds::
 
   note_src(fout, node);
   // `always_latch` + NONBLOCKING `<=`, not `always @*` + blocking `=`
-  // (2f-latch M1). yosys re-infers a latch from either, but our own slang
+  //. yosys re-infers a latch from either, but our own slang
   // reader classifies a non-edge `always` with BLOCKING writes as plain
   // combinational logic — so the old emission could not round-trip through our
   // front end (Verilog -> slang lost the Latch cell entirely). `always_latch`
@@ -2877,13 +2877,13 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
     // emits its first operand VERBATIM, i.e. a Clock_cell would emit its bare
     // `clk_ref` with the gate silently DROPPED, and a two-input one emits
     // syntactically broken text. A dropped clock gate is exactly the silent
-    // miscompile class 2f-latch exists to remove, so name it instead.
+    // miscompile class latch support exists to remove, so name it instead.
     if (txt_op.empty()) {
       livehd::diag::err("inou.cgen", "unsupported-cell", "unsupported")
           .msg("cell `{}` ({}) has no Verilog lowering", debug_name(node), Ntype::get_name(op))
           .hint(
               "a Clock_cell reaches here only if a recognizer ran on the compile/emission path -- recognition is "
-              "scoped to the formal and sim pipelines (2f-latch M9). Otherwise this op needs a lowering arm")
+              "scoped to the formal and sim pipelines. Otherwise this op needs a lowering arm")
           .fatal();
       return {};
     }
@@ -4407,7 +4407,7 @@ void Cgen_verilog::create_locals(std::shared_ptr<File_output> fout, hhds::Graph*
     // A flop whose Q has no readers is still emitted by create_registers (it always
     // assigns `q <= ___next_q`), so it MUST get its `reg` declaration here too —
     // otherwise the netlist references an undeclared name (e.g. a_exmem_valid).
-    // Same for a LATCH (2f-latch M1): create_registers calls process_latch
+    // Same for a LATCH: create_registers calls process_latch
     // unconditionally, so a reader-less latch Q used to have its assignment
     // emitted with no declaration to go with it. is_type_register covers both;
     // Memory cannot reach this line (asserted just above).

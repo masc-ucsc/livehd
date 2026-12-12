@@ -2,7 +2,7 @@
 :name: doc_fluid_attr_fluidcheck
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/04b-attributes.md:803 must elaborate.
+// The example at docs/docs/pyrope/04b-attributes.md:803 must elaborate.
 // The text between the two marker lines is the snippet, verbatim;
 // anything else only declares what it names.
 mod legacy(d:U8, v:Bool, hold:Bool) -> (ready:Bool@[0], done:Bool@[0], q:U8@[0]) {

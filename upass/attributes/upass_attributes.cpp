@@ -440,7 +440,7 @@ void uPass_attributes::process_attr_set() {
   if (attr_name == "__store_clock_pin" || attr_name == "__store_posclk" || attr_name == "__synth_scope" || attr_name.starts_with("synth.")) {
     return;
   }
-  // 3f-fluid E: `x.[retry] = c` is a runtime handshake write tolg binds to a
+  // `x.[retry] = c` is a runtime handshake write tolg binds to a
   // fluid port or call (and checks: fluid-retry-twice), not a value fact.
   if (attr_name == "retry") {
     return;
@@ -463,7 +463,7 @@ void uPass_attributes::process_attr_set() {
       } else if (value_text == "reg") {
         kind = Decl_kind::reg_kind;
       } else if (value_text == "wire") {
-        kind = Decl_kind::wire_kind;  // 2c-wire — single-driver combinational net
+        kind = Decl_kind::wire_kind;  // single-driver combinational net
       } else if (value_text == "await") {
         kind = Decl_kind::await_kind;
       } else if (value_text == "type") {

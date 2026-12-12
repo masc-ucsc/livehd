@@ -5,8 +5,8 @@ is to **propagate compile-time-known values, dead-code-eliminate everything
 those values make redundant, and emit a new LNAST** that replaces the input.
 
 This document is the contract for **how the pipeline works today**: push-based
-dispatch over one runner-owned scope-aware symbol table (the 2b flag-day,
-landed 2026-06-10, on top of the 1b Bundle/Entry reshape landed 2026-06-09).
+dispatch over one runner-owned scope-aware symbol table (the push-dispatch flag-day,
+landed 2026-06-10, on top of the Bundle/Entry reshape landed 2026-06-09).
 When a change lands in this area, update this doc in the same change.
 
 ## 0. Context and scope
@@ -257,8 +257,8 @@ Deferred-emit / dead-store elimination: parks pure scalar defs
 replay seam, DSE on overwrite, drops const-known defs. Comptime `mut` stores
 are parked and never comptime-dropped at flush (see memory
 `comptime_mut_dse_coalescer`). Disabled automatically when nothing
-materializes (`toln:0 && tolg:0`). The remaining lazy-DCE work (sea-of-nodes)
-is [todo/livehd/1d.html](../todo/livehd/1d.html). The park decision rides
+materializes (`toln:0 && tolg:0`). Sea-of-nodes lazy DCE is
+future work. The park decision rides
 the pass's push-hook vote (`consume_park_vote()`).
 
 ### func_extract
@@ -541,7 +541,7 @@ uncertain-arm marking at the if dispatch.
 
 ## 4. Inline (runner virtual-splice)
 
-The comb-call inliner is **runner-owned** (task 1i; design rationale and
+The comb-call inliner is **runner-owned** (design rationale and
 literature refs in the header comment of
 [`upass/runner/upass_runner.cpp`](runner/upass_runner.cpp)). The runner
 maintains a splice stack of callee LNASTs (`active_inline_callees_`),
@@ -662,7 +662,7 @@ LNAST.
 Unresolved `import`s are tracked by constprop statics (`pending_imports_`;
 `ambiguous_units_` for multiply-defined units) rather than per-Bundle
 markers. The kernel iterates `pass.upass` until convergence with whole-file
-retry (task 1m): an invocation that still has unresolved imports defers the
+retry: an invocation that still has unresolved imports defers the
 verifier/assert finishers; the next invocation rebuilds the symbol table
 fresh and re-attempts. Generic, un-inlined function bodies have untyped
 inputs ⇒ no envelope ⇒ no overflow check; they are realized only by inlining
@@ -702,7 +702,7 @@ These must hold after every walk:
   "tracked but unknown". When 1b's typed fields land, revisit `is_invalid()`
   call sites in constprop to confirm each still means "don't fold".
 - **`store` fans out to two dispatch methods (§6).** The LNAST nodes
-  `assign`/`tuple_set` no longer exist (task 1t) — `store` is the single
+  `assign`/`tuple_set` no longer exist — `store` is the single
   write node — but the upass layer still dispatches 2-child stores to
   `process_assign` and 3+-child stores to `process_tuple_set`. Any semantic
   check a pass runs on the LHS of `process_assign` (const-rebind tally,
@@ -742,12 +742,11 @@ grammar permits but the language prohibits.
 
 ## 11. Where this is headed
 
-- [todo/livehd/1d.html](../todo/livehd/1d.html) — sea-of-nodes demand-driven
-  emit (unblocked: the 2b flag-day landed 2026-06-10; the per-name Bundle is
+- Sea-of-nodes demand-driven emit (the per-name Bundle is
   the natural home for the "consumed" bit).
 
-Landed milestones formerly tracked here: the 1b Bundle/Entry reshape
-(2026-06-09) and the 2b push-dispatch flag-day (2026-06-10: runner-owned
+Landed milestones formerly tracked here: the Bundle/Entry reshape
+(2026-06-09) and the push-dispatch flag-day (2026-06-10: runner-owned
 scope-aware symbol table, push hooks + votes, bake, decl_facts,
 Call_resolver, every pull seam and pass-private side map deleted, bw-range
 soundness invariant); earlier: `Handler_registry` dispatch-vector fix,

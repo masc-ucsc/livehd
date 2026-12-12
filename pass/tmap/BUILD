@@ -3,7 +3,7 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 load("//tools:regression.bzl", "cc_test")
 
-# The native technology mapper (todo 2t-tmap): Liberty cells and an AND/XOR
+# The native technology mapper: Liberty cells and an AND/XOR
 # subject graph in, a synth::Cell_netlist out. No ABC, no graph, no pass
 # registration: `mapper` is the algorithm, `pass_tmap` plugs it into the
 # shared region pipeline as the `native` providers.
@@ -89,7 +89,7 @@ cc_library(
 )
 
 # Whole-design sizing of the mapped hierarchy on the native timer (step 6), on the cells the shared selector names
-# (todo 2t-timecrit).
+#.
 cc_library(
     name = "design_sizer",
     srcs = ["design_sizer.cpp"],

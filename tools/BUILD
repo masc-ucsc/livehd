@@ -114,7 +114,7 @@ cc_binary(
     deps = ["//inou/lefdef:inou_lefdef", "//pass/place:late_timing", "//pass/place/objective:proxy_bridge", "@rapidjson", "@zlib//:zlib"],
 )
 
-# Offline domino stage timing (2d-domplace E): the lhd stage report on a saved
+# Offline domino stage timing: the lhd stage report on a saved
 # placement, with coefficient overrides for sweeps that must not re-place.
 cc_binary(
     name = "stage_timing_probe",

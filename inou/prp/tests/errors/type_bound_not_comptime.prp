@@ -5,7 +5,7 @@
 :help: literal, a .comptime const., or a generic parameter
 */
 
-// 2f-type_bound — an integer type bound must be a compile-time value. Here the
+// An integer type bound must be a compile-time value. Here the
 // width depends on a RUNTIME input, so it can never resolve.
 //
 // The `bits=` arm used to be a silent no-op whenever the bound did not fold:

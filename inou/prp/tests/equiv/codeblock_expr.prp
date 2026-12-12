@@ -5,7 +5,7 @@
 :pyrope_top: blk
 */
 
-// 2f-codeblock_expr RTL coverage: a code-block-as-expression over comb INPUTS
+// RTL coverage: a code-block-as-expression over comb INPUTS
 // (so it can't be comptime-folded away) whose value feeds an arithmetic op to
 // the output. a = 300 + in1 - in2 stays >= 45 (no underflow / signed output).
 pub comb blk(in1:U8, in2:U8) -> (out:U16) {

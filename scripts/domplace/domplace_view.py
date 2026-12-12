@@ -1,4 +1,4 @@
-"""Read-only views of a domplace run (todo/livehd/2d-domplace.html, H): the
+"""Read-only views of a domplace run: the
 written DEF, LEF macro sizes, Liberty cell areas, and the area of a placement
 on both bases. Shared by the domplace smokes and scripts/domplace/arms.py;
 standard library only."""

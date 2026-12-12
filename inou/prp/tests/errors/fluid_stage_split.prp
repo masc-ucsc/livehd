@@ -4,7 +4,7 @@
 :error: the fluid value .b. is read in stage 0 and in stage 1: a token is consumed by one stage
 :help: read it in one stage
 */
-// 3f-fluid F: a token is consumed by one stage. `b` is read by stage 0 (with
+// A token is consumed by one stage. `b` is read by stage 0 (with
 // `a`) and by stage 1 (with `t`).
 pub fluid fluid_stage_split(a:U8, b:U8) -> (r:U9, s:U9) {
   fluid stage[1] t = a + b

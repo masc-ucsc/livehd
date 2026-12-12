@@ -2,7 +2,7 @@
 :name: fluid_stage_mod_generic
 :type: simulation
 */
-// 3f-fluid FM: a fluid stage in a generic `mod` whose payload type names the
+// A fluid stage in a generic `mod` whose payload type names the
 // mod's generic (`fluid mut x:Unsigned(bits=W)`). Its generated fluid lambda
 // sits at file scope and takes the type as an explicit generic, specialized
 // per instance (W=8 and W=4 here). The scoreboard checks order and the

@@ -2,7 +2,7 @@
 :name: doc_fluid_pipe_sparse
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06c-pipelining.md:184 must elaborate.
+// The example at docs/docs/pyrope/06c-pipelining.md:184 must elaborate.
 // The text between the two marker lines is the snippet, verbatim;
 // anything else only declares what it names.
 // ---- begin 06c-pipelining.md:184 ----

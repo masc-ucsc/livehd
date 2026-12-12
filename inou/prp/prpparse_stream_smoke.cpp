@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// 2f-stream: the streaming parser seam (Parser::parse_next) must hold only ONE
+// The streaming parser seam (Parser::parse_next) must hold only ONE
 // top-level construct in the CST arena at a time, so resident parse-tree memory
 // stays bounded regardless of file size. This is the win the prpparse front-end
 // swap deferred; prp2lnast drives the LiveHD path through parse_next.

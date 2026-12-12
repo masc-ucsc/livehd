@@ -41,7 +41,7 @@ struct uPass_tolg {
   // is dropped; the gid and an unchanged leading run of ports are kept.
   static void register_io(const std::shared_ptr<Lnast>& lnast, std::string_view lib_path, const Registry& registry);
 
-  // Phase 0 — cross-unit `lg="name"` (2f-lg) collision check. Two units that
+  // Phase 0 — cross-unit `lg="name"` collision check. Two units that
   // resolve to the same effective graph name (an lg override colliding with
   // another lg name or a default `file.entity`) would silently share one
   // GraphIO (find_io reuses it) and emit a broken double-driven module. Fatal
@@ -112,14 +112,14 @@ struct uPass_tolg {
   // performed safely while calls are lowered in arbitrary definition order.
   static void gate_activation_clocks(const std::vector<std::shared_ptr<hhds::Graph>>& graphs);
 
-  // 3f-fluid VP: the hidden `<entry>__valid` ports (the valid that crosses a
+  // The hidden `<entry>__valid` ports (the valid that crosses a
   // call port) are solved over the whole registry. With a named top (`--top`),
   // only the units it reaches count, so a dead caller cannot change a unit's
   // interface; empty for a library compile or a simulation (any unit may be a
   // top). Call before detect_lg_collisions.
   static void set_valid_port_top(std::string top);
 
-  // 3f-fluid VP, for the compile cache. Whether a (pre-upass) tree can mint a
+  // For the compile cache: whether a (pre-upass) tree can mint a
   // `nil` at all: a `nil` literal or an explicit valid write.
   static bool may_mint_nil(const Lnast& ln);
   // One unit of the PREVIOUS generation (its compact metadata tree, which holds

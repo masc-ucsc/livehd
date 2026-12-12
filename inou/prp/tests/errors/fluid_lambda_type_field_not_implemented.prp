@@ -3,7 +3,7 @@
 :type: error
 :error: `fluid` lambdas are not implemented yet
 */
-// 3f-fluid subtask K review: a `fluid` lambda type as a tuple field type used
+// A `fluid` lambda type as a tuple field type used
 // to compile with 0 errors.
 type H = (f:fluid(a:U8) -> (o:U8), d:U8)  // locate_error_here
 pub comb fluid_lambda_type_field_not_implemented(a:U8) -> (o:U8) {

@@ -514,7 +514,7 @@ struct Lambda_extractor {
     const auto func_kind = std::string(current_text());
     // `::[timecheck=false]` on THIS lambda: prp2lnast hangs a marker const off
     // the kind node (lambda_timecheck_false_marker there).
-    // `::[validcheck=false]` (3f-fluid C) rides the same node as
+    // `::[validcheck=false]` rides the same node as
     // `__validcheck_false`; either marker may come first.
     bool timecheck_off = false;
     bool validcheck_off = false;

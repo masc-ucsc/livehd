@@ -4,7 +4,7 @@
 :tolg: 1
 :error: merges results that land 1 and 2 cycles after the condition
 */
-// 3f-fluid FM review: stage results of different fixed latencies merged into
+// stage results of different fixed latencies merged into
 // one variable under the `if` that starts them: one select cannot follow both
 // tokens (each lands in its own cycle). Rejected in checked and
 // `::[timecheck=false]` mods alike.

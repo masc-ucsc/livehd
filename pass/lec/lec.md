@@ -3,11 +3,7 @@
 > **Reference — how and why `pass/lec` works today.** The **hierarchical
 > decomposition** — what a proven submodule means, what is proven where, and the
 > refute-escalation policy — is [`README.md`](README.md) in this directory.
-> Current work and the
-> longer roadmap live in [`todo/livehd/2f-lec.html`](../../todo/livehd/2f-lec.html)
-> (LEC remainder) and [`todo/livehd/2f-fcore.html`](../../todo/livehd/2f-fcore.html)
-> (the shared formal core: proof-DAG runner, verdict cache, case-split, hints). The
-> original Pono+smt-switch implementation plan and the fluid-pipeline research
+> The original Pono+smt-switch implementation plan and the fluid-pipeline research
 > appendix were retired (superseded by the cvc5-direct architecture below); their
 > full text is in git history if needed.
 
@@ -251,7 +247,7 @@ information.
   `full payload equality (the valid-qualified relation was not inductive)`);
   single-step inductive miter). Fluid flops are the verified ones above;
   recognizing flattened fluid flops structurally (inline flops of a netlist that
-  kept no instance) is still open (todo 3f-fluid). A fluid flop's payload is don't-care
+  kept no instance) is still open. A fluid flop's payload is don't-care
   while its valid is clear (owner ruling 2026-11-30, `fflop.v`), so two
   correct implementations may load different garbage there and full equality
   of the payload cut is not inductive (lhdsuite fpu: Verilog `stage` dins are

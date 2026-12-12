@@ -5,7 +5,7 @@
 :help: guard the divisor
 */
 
-// 2c-shortcircuit only skips an OPERAND sub-expression. A statement is always
+// Short-circuit only skips an OPERAND sub-expression. A statement is always
 // evaluated -- 02-basics.md: "Statements are evaluated one after another in
 // program order." `z` is computed before the `or` runs, so hoisting the
 // illegal operation into its own statement must NOT buy the short-circuit

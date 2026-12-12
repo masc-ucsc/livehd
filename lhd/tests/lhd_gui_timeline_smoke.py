@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lhd synth --gui timeline (2i-interact): checkpoints after each phase, review of one, and "replay from here" with
+"""lhd synth --gui timeline: checkpoints after each phase, review of one, and "replay from here" with
 edited flags: the process re-executes (same pid, port and token), replays the recorded actions to the checkpoint without
 blocking, and pauses there with the same placement the checkpoint had."""
 import json

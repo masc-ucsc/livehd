@@ -2,7 +2,7 @@
 :name: doc_fluid_resp_fire
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:844 must elaborate.
+// The example at docs/docs/pyrope/06d-fluid.md:844 must elaborate.
 // The text between the two marker lines is the snippet, verbatim (indented into a body);
 // anything else only declares what it names.
 type FpuReq  = (op:U7, src1:U64)

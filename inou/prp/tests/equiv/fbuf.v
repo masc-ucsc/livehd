@@ -1,6 +1,6 @@
-// The handshake LiveHD generates for fbuf.prp (todo/pyrope/3f-fluid.html): one
+// The handshake LiveHD generates for fbuf.prp: one
 // fflop between the input and the output. fbuf declares no `Clear`, so no
-// clear reaches it (decision Q2: a clear floods down from a binder only) and
+// clear reaches it (a clear floods down from a binder only) and
 // the flop's clear is tied off; sim/fbuf_clear covers a cleared fluid stage.
 module fbuf(input clock, input reset,
             input  [7:0] a, input  a_valid, output a_retry,

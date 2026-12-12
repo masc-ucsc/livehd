@@ -2,7 +2,7 @@
 #pragma once
 
 // pass.legalize acyclicity: the ONE place that reasons about combinational
-// loops (todo/livehd/legalize_acyclic.md). After repair and any deferred
+// loops. After repair and any deferred
 // check following cprop/bitwidth, every definition is
 // acyclic at ARC level: each Sub instance is one call whose output depends on
 // the inputs its callee's port_reach summary lists (its comb arcs; a Moore

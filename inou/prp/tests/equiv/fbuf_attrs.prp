@@ -2,7 +2,7 @@
 :name: fbuf_attrs
 :type: equiv
 */
-// 3f-fluid F: a `fluid stage` passes its register attributes to its fluid
+// A `fluid stage` passes its register attributes to its fluid
 // flops. In a fluid with two clocks and two resets, `clock_pin` and
 // `reset_pin` pick the flop's clock and reset (the producer is also retried
 // while that reset is high), and `clear_pin=false` keeps the unit's clear

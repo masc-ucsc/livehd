@@ -16,7 +16,7 @@
 
 #include "netlist.hpp"
 
-// The propagation of the fast timing engine (todo 2q-fasttimer, step C): arrival and slew forward, required
+// The propagation of the fast timing engine: arrival and slew forward, required
 // time backward, for every Liberty corner in one walk of the levelized pins, in single precision.
 //
 // What it times: delay arcs of combinational cells; edge-triggered flip-flops with ideal or propagated clocks (clock to
@@ -336,7 +336,7 @@ public:
   // The input port pin the earliest arrival at an endpoint starts from, or no_index when it starts at a clock (a launch
   // flop) or is not an endpoint. A trace walk materialized on first use after an evaluation (post-route hold repair).
   [[nodiscard]] uint32_t hold_port_origin(uint32_t endpoint);
-  // ---- Edit sessions (todo 2q-fasttimer, step G): transient edits on top of an evaluate(), settled
+  // ---- Edit sessions: transient edits on top of an evaluate(), settled
   // incrementally and undone exactly. The late setup state (arrival, slew, depth, required, endpoint
   // slack, loads) is kept up to date; the hold walk and the criticality are not (they are stale until the
   // next evaluate()). Edits are journaled; rollback(mark) restores every value stored after the mark.

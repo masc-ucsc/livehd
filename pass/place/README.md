@@ -348,8 +348,8 @@ sample records `timing_evaluated=false` and does not update the detailed timer.
 Placement partitions the core in three roles. Each role has one name, and
 options and docs use exactly these names. `grid` and `region` each have one
 option prefix and one C++ type. `bin` has two prefixes (terminal
-`legalize.bin.*`, SAT `satlegalize.bin.*`) and, until SAT is ported (ruling R5
-in todo 3g-partitions), two capacity models.
+`legalize.bin.*`, SAT `satlegalize.bin.*`) and, until SAT is ported,
+two capacity models.
 
 | Role | Stage | Semantics | Options | C++ |
 |---|---|---|---|---|
@@ -595,7 +595,7 @@ physical clock tree, the route handoff or GUI repair) and reports in
 `resynth_final.json` (`qor.place.resynth_final`): where every root went, the
 kept cones, each confirmation and why one was refused. A cone that grows the
 design is refused when `synth.place.growth` is used up. Numbers:
-`todo/livehd/2t-tmap.html#step7-status`.
+`pass/tmap/README.md`.
 
 ### Pin swap, cloning and guarded area recovery after the final solve (opt-in)
 
@@ -673,7 +673,7 @@ one *virtual node* instead of keeping wide trees whole
   the inverted value. A buffer at a port of an inner module is tree buffering like
   any other and is bypassed; only the buffers that bind the design's own ports stay
   (`boundary` in `buffer_cleanup.jsonl`; the flattening's wiring between them is
-  looked through). Both measured on routed ASAP7 picorv32 (2f-fanout): the synthesis
+  looked through). Both measured on routed ASAP7 picorv32: the synthesis
   BUFx6f at module boundaries were 13% of the worst path, and the two together gave
   +10% frequency. Cells the
   design instantiated (`attrs::user_cell`), fixed cells, ports and clock/reset
@@ -2104,7 +2104,7 @@ objective.
 ## Timing-closure observation controller
 
 `//pass/place:timeclosure` is the independent observation/controller foundation
-for 2t-timeclosure. It has no timer,
+for timing closure. It has no timer,
 placement, thread-pool or graph dependency. Existing placement defaults and
 callbacks are unchanged. Production `synth.place.timeclosure` integration is
 pending the native proxy; the current interface is an offline replay:

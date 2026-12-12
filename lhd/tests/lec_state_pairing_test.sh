@@ -1,5 +1,5 @@
 #!/bin/bash
-# 2f-lec tier-2 uncertain state correspondence: semdiff full-match pairs are
+# Tier-2 uncertain state correspondence: semdiff full-match pairs are
 # injected as UNCERTAIN, PROVEN via the self-certifying inductive proof or a
 # reset-established pair-free BMC retry, REFUTED confirmed pair-free (drop-all
 # + retry once), bounded bmc PASS never claimed directly with pairs applied,

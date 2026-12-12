@@ -1,4 +1,4 @@
-// 3f-fluid C: a loop whose carried `mut` may be invalid stays unrolled (a
+// A loop whose carried `mut` may be invalid stays unrolled (a
 // valid does not cross a rolled body's ports), so the invalid-read check after
 // it still sees the value: on cycle 3 neither iteration writes `v`, and the
 // write into the reset register `total` reports the invalid read.

@@ -18,7 +18,7 @@
 #include "hhds/graph.hpp"
 #include "node_util.hpp"
 
-// todo/livehd/2f-latch M3 — the shared COMMIT-CLASS analysis and the CONTRACT
+// The shared COMMIT-CLASS analysis and the CONTRACT
 // CHECK that guards its precondition. ONE analysis, three intended consumers
 // (sim, LEC, timing), so it lives here rather than inside any one of them.
 //
@@ -227,7 +227,7 @@ struct Icg_cone {
 [[nodiscard]] std::optional<Icg_cone> resolve_icg(const hhds::Pin_class& clock_pin, const Design_clocks& clocks);
 
 // ---------------------------------------------------------------------------
-// 2f-latch M9 — `Clock_cell`, the ONE recognized clock operator.
+// `Clock_cell`, the ONE recognized clock operator.
 //
 // `resolve_icg` above recognizes a gate that is VISIBLE IN THE BODY. Real
 // designs INSTANTIATE the gate, so the flop's `clock_pin` is an opaque `Sub`
@@ -516,7 +516,7 @@ struct Clock_input_ports {
   std::map<uint32_t, std::vector<Reset_expr>> resets;
   bool complete = true;
   bool resets_complete = true;
-  // 3f-fluid D: the Or-terms (over the declared input ports) that are a
+  // The Or-terms (over the declared input ports) that are a
   // CLEAR rather than a reset: the cone of every `__clear_sync…` marker
   // upass.tolg routes a unit's clear through, plus the children's clear terms
   // mapped through their bindings. Sorted, deduplicated.

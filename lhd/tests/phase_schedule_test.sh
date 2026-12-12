@@ -1,15 +1,15 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# Gate for the FORMAL PHASE SCHEDULE (todo/livehd/2f-lec "phase-schedule",
-# 2f-latch M10): one source period is encoded as an ordered sequence of
+# Gate for the FORMAL PHASE SCHEDULE:
+# one source period is encoded as an ordered sequence of
 # microsteps, so a latch closes and a negedge endpoint commits INSIDE the period
 # that the old one-step-is-one-period encoding collapsed.
 #
 # EVERY proof here is paired with a REFUTATION that must still fire. That
 # pairing is the whole point: an encoder that has stopped distinguishing the two
 # machines proves both, and a symmetric "before and after" check cannot see it
-# (the cross-model gating rule, 2f-latch "Rules"). The negative controls are
+# (the cross-model gating rule). The negative controls are
 # built to be indistinguishable from the positive case UNLESS the schedule is
 # real — a wrong microstep assignment, or a clock guard sampled on the wrong
 # phase, flips exactly one of each pair.

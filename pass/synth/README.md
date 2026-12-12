@@ -12,7 +12,6 @@ The shared library's dependency closure is ABC-free: its single-design formal
 helpers use `//pass/lec:lec_encode`, which is separate from the relational query
 engine and ABC cone services. The public USYN pass is also independent; the
 full CLI has an [ABC-free build configuration](../../lhd/README.md#abc-free-build).
-Remaining native synthesis work is tracked in [2u-usyn](../../todo/livehd/2u-usyn.html).
 
 ## Pipeline
 

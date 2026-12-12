@@ -1,6 +1,6 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# The --reader slang coverage ladder (todo/ 2s subtask E): each listed
+# The --reader slang coverage ladder: each listed
 # inou/slang/tests/reader/*.v source (those not subsumed by a larger sibling fixture)
 # appears here with its strongest passing tier
 # (lec > verilog > lnast > error). tests/slang_compile.sh enforces the
@@ -27,14 +27,14 @@ SLANG_LADDER = {
     "fflop": "lec",
     "fixme_array": "lec",
     "fixme_async": "lec",
-    "fixme_hier_test": "error",  # GENUINE comb loops (leaf4 tempo=tempi-2 on one wire; m2/m4 eo<->ei ring): pass.legalize errors (todo/livehd/legalize_acyclic.md)
-    "latch": "lec",  # PROMOTED 2f-latch M0/M1 (was fixme_latch, tier "error"): the FIXTURE was wrong —
+    "fixme_hier_test": "error",  # GENUINE comb loops (leaf4 tempo=tempi-2 on one wire; m2/m4 eo<->ei ring): pass.legalize errors
+    "latch": "lec",  # PROMOTED (was fixme_latch, tier "error"): the FIXTURE was wrong —
                      # `output q` is a net, procedurally written inside always_latch. Fixed to
                      # `output logic q`; M1 then fixed cgen's undeclared-enable emission, so it LECs.
     "fixme_multiport": "lec",
     "nlatch": "lec",  # PROMOTED with latch above (transparent-LOW twin) — the polarity the lgyosys
                       # bounded miter actually discriminates, so its round-trip LEC is not vacuous.
-    # 2f-latch M7: async-reset and set/reset latches. yosys folds both into a
+    # async-reset and set/reset latches. yosys folds both into a
     # plain $dlatch before the importer sees a cell (verified LOSSLESS), so these
     # pin that the fold stays lossless AND that the importer's $adlatch /
     # $dlatchsr hard-error guards stay unreachable.

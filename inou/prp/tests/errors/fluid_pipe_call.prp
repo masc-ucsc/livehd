@@ -5,10 +5,10 @@
 :error: calls the pipe .mulp. directly
 :help: stage
 */
-// 3f-fluid E: a pipe result lands cycles after the stage that consumed the
+// A pipe result lands cycles after the stage that consumed the
 // token, so a direct pipe call inside a fluid body would pair an earlier
 // token's result with the current valid; a fluid body calls a pipe through
-// `stage[N] r = p(…)` (subtask G).
+// `stage[N] r = p(…)`.
 pipe[1] mulp(a:U8, b:U8) -> (c:U16) {
   c = a * b
 }

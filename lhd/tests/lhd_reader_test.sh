@@ -28,7 +28,7 @@ grep -q '"inou.slang' "$W/r1.json" || fail "expected an inou.slang step: $(cat "
 ls "$W/prps/"*.prp >/dev/null 2>&1 || fail "slang reader produced no .prp re-emission"
 
 # slang reader: verilog: emit goes through the same upass+tolg pipeline as
-# pyrope sources (todo/ 2s lifted the old "stops at LNAST" gate)
+# pyrope sources (the old "stops at LNAST" gate is gone)
 "$LHD" compile "$SV" --reader slang --emit verilog:"$W/x.v" --workdir "$W/w3" -q --result-json "$W/r3.json" 2>/dev/null \
   || fail "slang reader verilog: emit exited non-zero: $(cat "$W/r3.json" 2>/dev/null)"
 [ -s "$W/x.v" ] || fail "slang reader produced no verilog"

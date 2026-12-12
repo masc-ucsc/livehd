@@ -2,7 +2,7 @@
 :name: valid_port_output
 :type: simulation
 */
-// 3f-fluid VP: the valid of an output crosses a non-inlined call port, and each
+// The valid of an output crosses a non-inlined call port, and each
 // field of a multi-output call result carries its own output's valid. `slot1`
 // presents its empty register beside the register's own valid (a
 // valid-qualified bundle, boom4 `IssueSlot*`); the caller reads

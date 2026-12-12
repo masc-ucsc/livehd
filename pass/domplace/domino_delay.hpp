@@ -12,7 +12,7 @@
 #include "function.hpp"
 #include "pass/liberty/timing_model.hpp"
 
-// The built-in delay estimate of a provisional domino stage (2d-domplace U1):
+// The built-in delay estimate of a provisional domino stage:
 // Sutherland-Sproull-Harris logical effort for a footed domino gate, in units
 // of the technology's tau, with tau taken from the reference inverter's FO4
 // delay measured on its Liberty NLDM tables. This file is the ONE place the

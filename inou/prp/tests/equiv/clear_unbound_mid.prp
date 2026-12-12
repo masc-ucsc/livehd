@@ -5,7 +5,7 @@
 :verilog_top: mid
 :equiv_lec_grep_not: only in (impl|ref)
 */
-// 3f-fluid D (decision Q2): the clear_unbound_no_port design checked at
+// The clear_unbound_no_port design checked at
 // `mid`: it reaches the clearable `cnt`, but no binder reaches `mid`, so its
 // port list is exactly what it declares (no `clear`), and its child's minted
 // clear is tied to false.

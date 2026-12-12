@@ -5,7 +5,7 @@
 :pyrope_top: cidx
 */
 
-// 1a-mem — comptime indices still become Memory ports (an array-typed reg is
+// comptime indices still become Memory ports (an array-typed reg is
 // ALWAYS a Memory cell; memory<->flop conversion is a later LG pass), and two
 // write sites in one branch mint two write ports sharing the path-condition
 // enable. An async memory read lands @[0] (committed state, like a reg).

@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-// Same-interface custom cell variants (todo/livehd/2d-domplace.html, G):
+// Same-interface custom cell variants:
 // placement-side sizing choices for sequential custom macros that have no
 // Liberty entry, such as the provisional domino masters. Data only, so
 // pass/place never depends on the generator; lhd fills the catalog from the

@@ -5,7 +5,7 @@
 :pyrope_top: top
 */
 
-// FAILING regression for 2i-issues D (residual): a tuple-typed OUTPUT port driven
+// FAILING regression: a tuple-typed OUTPUT port driven
 // by a CONDITIONAL whole-tuple write. The flat unconditional whole-tuple write
 // (tup_out_port) now lowers, but try_rewrite_port_whole_store does NOT handle a
 // whole-store whose RHS is an if-expression: today this compiles with exit 0 and

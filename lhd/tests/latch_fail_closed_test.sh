@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# todo/livehd/2f-latch M0 — LIVE fail-closed test.
+# LIVE fail-closed test.
 #
 # M0's whole thesis is that a tool which cannot handle a construct must SAY SO
 # and exit nonzero. Every shape below used to report SUCCESS (exit 0, or a
@@ -78,7 +78,7 @@ expect_fail_with() { # <label> <code> <cmd...>
 
 # ---- 1 + 2: encoder refusal on a latch design is a HARD failure --------------
 # A closed testbench (no free inputs): stimulus is a pure function of an
-# explicitly-initialized cycle counter, per the 2f-latch fixture conventions.
+# explicitly-initialized cycle counter, per the latch fixture conventions.
 cat > "$W/lverify.prp" <<'EOF'
 pub mod lhold_tb() -> (ok:Bool@[0]) {
   reg cyc:U3 = 0
@@ -137,7 +137,7 @@ echo "ok: a wrong latch claim is REFUTED (the proof above is not vacuous)"
 echo "ok: formal_report.json written"
 
 # ---- 2a: the VERDICT MUST NOT DEPEND ON THE INVOCATION SHAPE ----------------
-# 2f-latch M8 step 0a. `lhd formal verify` runs its bmc-first|ind-first
+# `lhd formal verify` runs its bmc-first|ind-first
 # portfolio either FORKED (results shipped back through serialize_verify) or
 # SEQUENTIALLY IN-PROCESS (when a verdict cache is active, i.e. --workdir and
 # lhd.incremental on). Verify_result::unsupported was missing from that wire codec,

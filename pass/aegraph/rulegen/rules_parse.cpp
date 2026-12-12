@@ -1186,7 +1186,7 @@ public:
           } else if (at != "proven") {
             err(path_, p.line, "unregistered contract attribute {" + at + "} (registered: proven)");
           } else {
-            err(path_, p.line, "{proven} constructors need the Hotmux obligation machinery (milestone F); not available yet");
+            err(path_, p.line, "{proven} constructors need the Hotmux obligation machinery; not available yet");
           }
         }
         for (const auto& a : p.args) {
@@ -1363,7 +1363,7 @@ public:
         } else if (const auto it = sc.find(arm.lit); it == sc.end() || it->second != 'q') {
           err(path_, arm.line, "`" + arm.lit + "` is not a ? literal bound on the left");
         } else if (!arm.nonzero && !arm.value) {
-          err(path_, arm.line, "expression assignment `" + arm.lit + " := " + arm.assign_text + "` needs the choice milestone (J)");
+          err(path_, arm.line, "expression assignment `" + arm.lit + " := " + arm.assign_text + "` needs expression choices; not available yet");
         }
       }
     } else {

@@ -245,7 +245,7 @@ static Clk_root<Pin> resolve_clk_input(Pin p) {
   return Clk_root<Pin>{base, bit};
 }
 
-// 2f-latch M9 -- decode a clock_pin driver that is (or reaches, through the
+// decode a clock_pin driver that is (or reaches, through the
 // width-mask wrappers a typed port read picks up) a `Clock_cell`.
 //
 // Deliberately SEPARATE from resolve_clk_input rather than a hop inside it:
@@ -1453,8 +1453,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
   // A structural REFUSAL: a cell or shape this encoder does not model. Distinct
   // from the budget-out `fail`s (see Encoded::unsupported) — a refusal decides
   // nothing and a bigger `formal.work_budget` cannot change that, so the CLI turns
-  // it into a hard error instead of an exit-0 "inconclusive" warning (2f-latch
-  // M0: a latch design used to report status:pass, making every gate vacuous).
+  // it into a hard error instead of an exit-0 "inconclusive" warning:
+  // a latch design used to report status:pass, making every gate vacuous.
   auto fail_unsupported = [&](const std::string& msg) -> Encoded& {
     const bool first = out.ok;
     fail(msg);
@@ -1955,7 +1955,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     bool is_comb = false;
     hhds::Occurrence_pin ra_pin;  // async read_all driver pin (size*bits)
     cvc5::Term ra_fresh;          // deferred read_all symbol (tied in phase 2)
-    // 2f-latch M9: enable of the Clock_cell gating each CLOCK SINK, keyed like
+    // enable of the Clock_cell gating each CLOCK SINK, keyed like
     // Memory_clocks::lanes (port block; 0 when `clocks.single`). Absent = a
     // plain clock; an invalid pin = an identity cell (commits every step).
     // PER SINK, not per memory: with per-port clocks, port 1 on a plain clk_b
@@ -2064,7 +2064,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           // not wire the buffer cell to clock_pin directly -- it wraps it in a
           // Set_mask concat -- so the immediate driver is a Set_mask and the Sub
           // exemption alone refuses every mapped memory.
-          // 2f-latch M9 -- a recognized Clock_cell IS modellable, and this is the
+          // A recognized Clock_cell IS modellable, and this is the
           // half the M8 fold structurally cannot reach: that fold rewrites flop
           // clocks into enables and never touches a Memory's clock_pin. Gate the
           // writes on the cell's enable instead of refusing.
@@ -3149,7 +3149,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       }
       const bool step_granular_timing = single_step() && (clock_wrapper || clock_control_timing.contains(node.get_occurrence_index()));
       if (op == Ntype_op::Clock_cell || step_granular_timing) {
-        // 2f-latch M9: a Clock_cell has NO DATA VALUE. Its output is a CLOCK, and
+        // A Clock_cell has NO DATA VALUE. Its output is a CLOCK, and
         // the binding rule is that it may only reach a clock sink -- the flop and
         // memory paths below resolve THROUGH it to a commit condition rather than
         // reading it as a bit. Encoding it as data is precisely the modelling
@@ -4031,7 +4031,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     }
   }
 
-  // ---- 2f-verify property obligations (gated: set_emit_props). Each `fproperty`
+  // ---- Property obligations (gated: set_emit_props). Each `fproperty`
   // Sub carries a 1-bit `cond` sink plus "<kind>\x1f<loc>\x1f<msg>" in its name
   // attr (see graph_util::fproperty_module_name). Its cond CONE was encoded by
   // the fixpoint above (the cone nodes have out-edges; the fproperty itself has
@@ -4183,7 +4183,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     }
   }
 
-  // ---- 2f-verify submodule port taps (gated: set_port_taps). For every Sub
+  // ---- Submodule port taps (gated: set_port_taps). For every Sub
   // instance whose hier name was requested, emit each resolvable input/output
   // port value as a synthetic output "\x05tap:<inst>.<port>", fitted to the
   // port DECLARATION's width — the same width the verify CLI types the monitor
@@ -4285,7 +4285,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
   //
   // hier_sink_driver above uses occurrence edges rather than class-local pins,
   // which is required for a state endpoint inside an instance.
-  // ---- CLOCK AWARENESS (todo/livehd/2f-latch M4) ----------------------------
+  // ---- CLOCK AWARENESS ----------------------------
   // This encoder never read `clock_pin` or `posclk`: the sink classifier
   // DISCARDED them, so the transition function was
   //     N = ITE(reset, initial, ITE(enable, din, Q))
@@ -4391,7 +4391,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     const Val& qv = pin2val[qpin.get_occurrence_index()];  // Q (output stage) current-state, seeded above
     bool ok = true;
 
-    // ---- PHASE SCHEDULE (2f-lec / 2f-latch M10) -------------------------------
+    // ---- PHASE SCHEDULE -------------------------------
     // Which microstep does this endpoint commit in, and is it THIS one? An
     // endpoint outside its batch simply HOLDS, which is how a later batch in the
     // same source period observes what an earlier one committed.
@@ -4595,7 +4595,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       const auto cop = gu::type_op_of(cn);
       const auto clk_in = resolve_clk_input(clk_d);
       if (cop == Ntype_op::Clock_cell) {
-        // 2f-latch M9 -- the ONE recognized clock operator. The cell encodes the
+        // The ONE recognized clock operator. The cell encodes the
         // glitch-free ICG CONTRACT: `en` is sampled AT clk_ref's active edge.
         // One encoder step IS that edge, so the commit condition is simply
         // "en held at this step" -- the same term the inline M8 fold produces,
@@ -4885,7 +4885,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     }
   }
 
-  // ---- SAMPLED CLOCK GUARDS (2f-lec M10) ------------------------------------
+  // ---- SAMPLED CLOCK GUARDS ------------------------------------
   // A recognized clock gate is timing metadata, never an SMT data value and
   // never a scheduled endpoint. Its only effect is to gate the endpoints that
   // consume its output, through ONE guard sampled per source period on the
@@ -4978,7 +4978,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       return arr;
     };
 
-    // 2f-latch M9 -- the memory's COMMIT condition, when a recognized
+    // The memory's COMMIT condition, when a recognized
     // Clock_cell gates its clock. Built once here (phase 2, where the
     // combinational fixpoint has run) and folded into ALL THREE places a memory
     // commits: the whole-array update, each per-port write mask, and the

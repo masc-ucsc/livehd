@@ -60,7 +60,7 @@ inline bool is_builtin_attr_name(std::string_view name) {
          "inp", "out", "crand", "rand", "type",
          // Category B — LGraph wiring attrs
          "clock", "reset", "debug", "_debug", "async", "initial", "clock_pin", "din", "enable", "negreset", "posclk",
-         // `enable_high` is the LATCH spelling of `posclk` (2f-latch M2): on a Latch
+         // `enable_high` is the LATCH spelling of `posclk`: on a Latch
          // pid 6 is the enable POLARITY, not a clock edge.
          "enable_high",
          // `latch` is a DECLARATION-MODE marker (`reg x:T:[latch=true]` — the
@@ -68,9 +68,9 @@ inline bool is_builtin_attr_name(std::string_view name) {
          // at declaration and is NOT readable back as `.[latch]`; listed so the
          // vocabulary is complete.
          "latch", "reset_pin",
-         // 3f-fluid D: the register's clear (`false` opts out, a name binds another Clear/Bool).
+         // The register's clear (`false` opts out, a name binds another Clear/Bool).
          "clear_pin", "valid", "stop",
-         // 3f-fluid E: the back pressure of a fluid value and `valid and !retry`
+         // The back pressure of a fluid value and `valid and !retry`
          // (runtime handshake reads/writes tolg binds to the fluid ports).
          "retry", "fire", "lat", "num", "addr", "fwd", "wensize", "rdport",
          // Memory same-cycle read/write ordering

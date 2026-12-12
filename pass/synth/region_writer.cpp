@@ -140,7 +140,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // --- read back: each mapped gate -> a 1-bit blackbox Sub in the body ---
   auto* body = rb.body;
 
-  // Source-map carry-through (task 2a-abc): ABC's strash/dch destroy per-node
+  // Source-map carry-through: ABC's strash/dch destroy per-node
   // provenance, so re-mint each output port's original driver srcid. Into the
   // output LIBRARY's shared srcmap, never the body's own locator: a per-body
   // import re-copies the per-FILE metadata (line-offset tables) into every

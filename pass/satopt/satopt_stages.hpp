@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The satopt coordinator (todo/livehd/2s-satopt K): one engine, independently
+// The satopt coordinator: one engine, independently
 // selectable stages, one shared budget and a per-stage report. The stages run
 // in a fixed order whatever order a caller lists them in; the set only selects
 // which searches run. Correctness rules are never options: every enabled

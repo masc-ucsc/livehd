@@ -5,7 +5,7 @@
 :error: is handed to two fluid calls
 :help: a token has one consumer
 */
-// 3f-fluid E: in a mod, one `fluid mut` handed to two fluid calls would be
+// In a mod, one `fluid mut` handed to two fluid calls would be
 // consumed twice (each callee answers its own retry).
 fluid finc(a:U8) -> (r:U9) {
   r = a + 1

@@ -1,4 +1,4 @@
-// 3f-fluid VP: a value that may be invalid across a call port (the child's
+// A value that may be invalid across a call port (the child's
 // output) enters a rolled loop body on a hidden valid, and its carried value
 // leaves on its own: the write into `r` after the loop is checked.
 mod child(en:Bool, x:U8) -> (o:U8@[0]) {

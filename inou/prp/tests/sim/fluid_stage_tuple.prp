@@ -2,7 +2,7 @@
 :name: fluid_stage_tuple
 :type: simulation
 */
-// 3f-fluid FM (Q7): a tuple payload is one token in a fluid stage; its fluid
+// A tuple payload is one token in a fluid stage; its fluid
 // flops copy the tuple whole and one valid covers every field. `fbuf_pair`
 // stores a tuple input port (an untyped fluid stage of a port takes the port's
 // type), `fpack` stores a tuple literal under a declared type, and the mod

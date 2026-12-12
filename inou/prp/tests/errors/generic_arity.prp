@@ -5,7 +5,7 @@
 :help: declare a default
 */
 
-// 3g-generics — an explicit `<…>` binding list may be PARTIAL (named and/or
+// An explicit `<…>` binding list may be PARTIAL (named and/or
 // positional), but every generic must end up bound: by an explicit bind, or by a
 // declaration default (`<T2=…>`). Here `two<T1=signed>` binds T1 and leaves T2
 // with no bind and no default — a hard miss. (T1 is named because two same-role

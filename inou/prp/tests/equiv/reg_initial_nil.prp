@@ -2,7 +2,7 @@
 :name: reg_initial_nil
 :type: equiv
 */
-// Semantic cleanup (3f-fluid RUL review): on a scalar register `initial=` is
+// Semantic cleanup: on a scalar register `initial=` is
 // the reset value, so `reg s:T:[initial=5] = nil` resets to 5 and mints the
 // implicit reset like `= 5` (it used to fail with an internal setup_io error;
 // `reset_pin=false` makes it the power-on value instead). An initializer

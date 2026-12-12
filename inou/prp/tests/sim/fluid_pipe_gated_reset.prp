@@ -2,7 +2,7 @@
 :name: fluid_pipe_gated_reset
 :type: simulation
 */
-// 3f-fluid G (R7): the valid bits of a pipe stalled by a gated Clock run on
+// The valid bits of a pipe stalled by a gated Clock run on
 // the ungated Clock and move only when the pipe advances, so a reset asserted
 // while the pipe is stalled (its result retried) empties them: no token that
 // was in flight before the reset comes out after it.

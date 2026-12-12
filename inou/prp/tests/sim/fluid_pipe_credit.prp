@@ -2,7 +2,7 @@
 :name: fluid_pipe_credit
 :type: simulation
 */
-// 3f-fluid G (R7), the second explicit fix of docs 06d "pipe inside a fluid
+// The second explicit fix of docs 06d "pipe inside a fluid
 // path": an operation starts only when its result is sure to be accepted. The
 // result is stored in a fluid stage (two entries), and `started - done`
 // counts the tokens in the pipe and in the fluid flop; a new operation starts

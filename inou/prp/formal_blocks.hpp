@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// 2f-verify V2: extraction of `formal name.dotted { ... }` blocks from a .prp
+// extraction of `formal name.dotted { ... }` blocks from a .prp
 // file. A formal block is a declarative verification overlay: its body is
 // ordinary Pyrope statement syntax (alias bindings + assert/assume/
 // assert_always calls whose expressions read design signals through dotted

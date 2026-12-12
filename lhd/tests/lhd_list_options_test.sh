@@ -200,7 +200,7 @@ echo "$out" | grep -q '^compile\.upass\.' && fail "filter leaked non-cgen option
 grep -q 'bad regex' "$W/e4" || fail "bad-regex error text missing: $(cat "$W/e4")"
 
 # 5. describe pass.flag: full help. jsonl when piped, prose with --diag-fmt pretty.
-#    An abbreviated key resolves to its compile.* namespace (2h-set_path), so
+#    An abbreviated key resolves to its compile.* namespace, so
 #    `describe cgen.srcmap` still works and reports the canonical name.
 out=$("$LHD" describe cgen.srcmap)
 echo "$out" | grep -q '"kind":"option"' || fail "describe jsonl kind missing: $out"

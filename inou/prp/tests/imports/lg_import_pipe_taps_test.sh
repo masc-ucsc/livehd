@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 3f-fluid finish round review: a conditionally called `pipe[N]` takes the
+# A conditionally called `pipe[N]` takes the
 # token valid of its inner stages on the hidden inputs `__valid_v1` ..
 # `__valid_v<N-1>`. An instance of such a pipe imported as an lg: black box
 # (no callee LNAST) must get them driven from the caller's token chain, as a

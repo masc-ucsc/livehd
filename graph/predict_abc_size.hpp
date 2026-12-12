@@ -263,7 +263,7 @@ struct Ctrl_pids {
 
     // ---- state --------------------------------------------------------------
     // A level-sensitive Latch is an UNCONDITIONAL native boundary in pass.abc
-    // (abc_map.cpp `latch_boundary`, 2f-latch M2): q enters the AIG as a fresh
+    // (abc_map.cpp `latch_boundary`): q enters the AIG as a fresh
     // PI and din/enable leave as POs, so the node itself mints no gate and
     // nothing is folded into it. Its control logic is charged to the driver
     // nodes that compute it, like any other cut.

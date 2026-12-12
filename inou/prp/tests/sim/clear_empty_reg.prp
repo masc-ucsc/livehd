@@ -2,7 +2,7 @@
 :name: clear_empty_reg
 :type: simulation
 */
-// 3f-fluid A + D (R3/R5): a clear empties an empty register exactly as reset
+// A clear empties an empty register exactly as reset
 // does (its valid flop takes reset|clear; the payload keeps no reset), and
 // restores a register with a reset value. `clear=flush` at the call binds the
 // child's minted clear; reset still works on its own.

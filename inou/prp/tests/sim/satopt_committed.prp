@@ -4,7 +4,7 @@
 :set: pass.satopt=true
 */
 // pass.satopt commits proof-backed rewrites before simulation
-// (todo/livehd/2s-satopt A): a select proven never true is tied off and a mux
+//: a select proven never true is tied off and a mux
 // arm proven constant when selected is rebuilt. The simulated values must not
 // change.
 pub comb never_true(x:U8, a:U8, b:U8) -> (out:U8) {

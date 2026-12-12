@@ -5,7 +5,7 @@
 :pyrope_top: wreset
 */
 
-// 2c-wire — a computed clear wired into a register's `reset_pin` via a forward
+// A computed clear wired into a register's `reset_pin` via a forward
 // `wire`: the driver of `clr` appears AFTER the reg declaration that uses it.
 // acc is a state accumulator; its synchronous reset is the computed net
 // `clr = rst or do_flush`.

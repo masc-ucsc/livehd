@@ -388,7 +388,7 @@ if [ "$fail" -eq 0 ]; then
   OUT=$("$LHD" lec --set formal.effort=proof --ref "lg:$W/feedback_a" --impl "lg:$W/feedback_b" --top feedback_top \
         --set formal.lec.semdiff=none --workdir "$W/wd_feedback_boundary" 2>&1); RC=$?
   # loop_o -> fb is a Moore feedback (loop_o = q): no cycle at arc level, so
-  # pass.legalize keeps the instance (todo/livehd/legalize_acyclic.md) and the
+  # pass.legalize keeps the instance and the
   # occurrence view resolves fb through u's body to q. LEC proves the design
   # as-is (u's refutation is absorbed by feedback_top's flat confirmation).
   if [ "$RC" -ne 0 ]; then

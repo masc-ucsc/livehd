@@ -4,7 +4,7 @@
 :error: .try. is not valid in a raw fluid block
 :help: drive the handshake explicitly
 */
-// 3f-fluid L (decision Q11): a raw body has no inferred stage to abort.
+// A raw body has no inferred stage to abort.
 pub fluid fluid_raw_try::[fluidcheck=false](a:U8) -> (r:U8) {
   try {  // locate_error_here
     r = a

@@ -5,7 +5,7 @@
 */
 
 // Comptime accumulation that overflows a small unsigned type. The `for` loop is
-// unrolled in the upass runner (task 2u) into four `acc = acc + 5` stores;
+// unrolled in the upass runner into four `acc = acc + 5` stores;
 // upass.bitwidth then tracks acc's range climbing to 20, which does not fit
 // u4 [0, 15].
 

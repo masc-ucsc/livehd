@@ -2,7 +2,7 @@
 :name: fluid_raw_fwd_fire
 :type: simulation
 */
-// 3f-fluid L (review fix): a raw fluid body that hands its input to a fluid
+// A raw fluid body that hands its input to a fluid
 // call still reads that input's handshake (the mod rule): its body never
 // writes `a.[retry]`, so `a.[retry]` is the callee's retry and `a.[fire]`
 // is `a.[valid] and !a.[retry]`. Before the fix the read marked the retry as

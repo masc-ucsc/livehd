@@ -5,7 +5,7 @@
 :error: crosses the call boundary on the hidden port .a__valid.
 :help: where the hidden valid ports go
 */
-// 3f-fluid VP: the valid of input `a` crosses the call port on the hidden
+// The valid of input `a` crosses the call port on the hidden
 // input `a__valid` (the caller passes a value that may be invalid and the
 // output it reaches is committed by the caller), which clashes with the
 // declared input of that name.

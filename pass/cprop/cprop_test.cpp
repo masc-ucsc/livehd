@@ -421,7 +421,7 @@ TEST(CpropMux, UndrivenArmsDoNotDropASharedSelect) {
 
 // ---- Q1: an out-of-range or disconnected Mux selection is '?' ---------------
 //
-// todo/livehd/2a-aegraph.html, ruling Q1: for Mux(s, p1..pn) a selection that
+// For Mux(s, p1..pn) a selection that
 // is out of range or names a disconnected arm yields a '?' the optimizer may
 // resolve to any value (an arm, 0, ...). An in-range selection of a CONNECTED
 // arm must keep that arm. The tests below pin both halves.

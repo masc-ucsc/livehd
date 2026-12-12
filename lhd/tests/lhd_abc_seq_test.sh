@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# End-to-end test for the sequential `lhd pass <mapper>` knobs (task 2a-abc subtask 5):
+# End-to-end test for the sequential `lhd pass <mapper>` knobs:
 # technology-map a colored SEQUENTIAL design to a standard-cell netlist and prove
 # it LEC-equivalent to the original logic, exercising both register-mapping modes
 # and both memory-mapping modes.

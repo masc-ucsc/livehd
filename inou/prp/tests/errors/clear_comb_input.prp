@@ -3,7 +3,7 @@
 :type: error
 :error: `comb` input `c` is a `Clear`: a comb holds no state
 */
-// 3f-fluid D (R3): a comb has nothing to clear, so it can not declare a
+// A comb has nothing to clear, so it can not declare a
 // `Clear` input (the comb-clock-reset-input rule).
 pub comb clear_comb_input(c:Clear, a:U8) -> (o:U8) {  // locate_error_here
   o = a

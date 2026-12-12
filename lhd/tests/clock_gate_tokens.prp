@@ -1,4 +1,4 @@
-// 3f-fluid H (lhd_clock_gate_test section 5): clock gates from token valids.
+// lhd_clock_gate_test section 5: clock gates from token valids.
 // The payload stages of a pipe
 // called under `if start` load only under the token valid at their stage
 // (`start`, then its one-bit chain), and an empty register's payload loads only

@@ -2,7 +2,7 @@
 :name: generic_pipe_depth
 :type: compile
 */
-// 3f-fluid P: the depth of a `pipe` may be one of its generics
+// The depth of a `pipe` may be one of its generics
 // (`pipe[latency] f<latency=3>(…)`): the template keeps `stages(ref latency)`
 // and each specialization folds its own literal depth, so two binds are two
 // pipes of different latency (lhdsuite boom4 PipelinedMultiplier). The default

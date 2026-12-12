@@ -77,7 +77,7 @@ bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
 
 # Taskflow (the formal proof DAG and OpenTimer) is consumed via
 # @opentimer//:taskflow — the copy OpenTimer bundles under ot/taskflow — NOT a
-# second upstream archive. lhd links pass/opentimer (2opt-freq D), and two
+# second upstream archive. lhd links pass/opentimer, and two
 # taskflow versions in one binary are an ODR violation that corrupts
 # tf::Executor at runtime (different tf:: layouts behind one set of weak inline
 # symbols). Do not add a standalone Taskflow archive while OpenTimer is linked

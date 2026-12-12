@@ -2,15 +2,15 @@
 :name: posneg_sub_cross_ring
 :type: simulation
 */
-// todo/livehd/3d-sim-color: a posedge and a negedge register cross-coupled
+// A posedge and a negedge register cross-coupled
 // through TWO occurrences of the SAME comb module, one in each direction. The
 // POS->NEG leg must execute in the post-rise window (the fall samples this
 // period's post-rise P: negedge_through_sub.prp pins the single-direction
 // case); the NEG->POS leg must execute against the post-fall N of the
 // PREVIOUS period (edge_negpos.prp pins that direction). Here BOTH legs exist
 // at once, so a single-window schedule cannot host both `mix` occurrences:
-// subtask B must place the two structurally identical colors in DIFFERENT
-// execution slots, and subtask C's coarsening must not merge them (or merge
+// the scheduler must place the two structurally identical colors in DIFFERENT
+// execution slots, and the coarsening must not merge them (or merge
 // either with the wrong register color) just because they are small, adjacent,
 // and identical. Subtask F sees two hash-identical views whose slots differ.
 //

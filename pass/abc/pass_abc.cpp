@@ -364,7 +364,7 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "(`lhd pass abc` defaults it to <workdir>/qor.json when --workdir is set)",
                        "");
   m.add_label_optional("cache_dir",
-                       "INTERNAL kernel plumbing: the INCREMENTAL synthesis region cache (2opt-incr) directory, always "
+                       "INTERNAL kernel plumbing: the INCREMENTAL synthesis region cache directory, always "
                        "<workdir>/abc_cache (set after user --set merging, so it is not customizable). A region whose "
                        "logic, boundary and resolved ABC recipe are unchanged since a prior run is cloned from the cache "
                        "instead of re-running ABC; salted by the Liberty content and the register/memory mapping mode. "
@@ -391,7 +391,7 @@ bool truthy(std::string_view v) { return v != "false" && v != "0" && v != ""; }
 std::string jesc(std::string_view text) { return livehd::json_util::escape(text); }
 
 // Aggregate the per-region QoR rows, print the one-line summary (the step log
-// under lhd), and optionally write the qor.json sidecar (2opt-freq A). The
+// under lhd), and optionally write the qor.json sidecar. The
 // design max delay is the worst REGION delay — an ABC estimate blind to
 // cross-region paths; pass.opentimer is the whole-design scorer.
 // Physical instantiation counts, read off the EMITTED netlist library: the
@@ -1261,7 +1261,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
 
   auto& outlib = livehd::Hhds_graph_library::instance(out);
 
-  // Incremental region cache (2opt-incr A+C). ON by default (`lhd.incremental`),
+  // Incremental region cache. ON by default (`lhd.incremental`),
   // but only WITH a place to live: the kernel points cache_dir at
   // <workdir>/abc_cache exactly when the user passed --workdir (the formal-cache
   // convention -- a fabricated scratch workdir would start cold every run and

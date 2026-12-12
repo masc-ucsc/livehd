@@ -5,7 +5,7 @@
 :error: mixes values at different cycles
 */
 
-// 2d-reg — the 06c `bad_mix` analog: with `=` (not `+=`) tmp is a one-stage
+// The 06c `bad_mix` analog: with `=` (not `+=`) tmp is a one-stage
 // delay (stage register, sigma(q)=1); `tmp + a` then adds yesterday's a+b
 // to today's a — a cross-stage operand mix.
 pipe[1] bad_mix(a:U8, b:U8) -> (x:U10) {

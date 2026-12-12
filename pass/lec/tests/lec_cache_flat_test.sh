@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 2f-fcore F2 tail: the verdict cache on the FLAT (non-hierarchical) lec path.
+# The verdict cache on the FLAT (non-hierarchical) lec path.
 # The hierarchical driver has cached verdicts since F2; this pins the same store on
 # `--set formal.lec.hier=false`, which proves the whole design as ONE top-pair miter
 # and so stores/hits exactly ONE verdict. Cold run stores; identical warm re-run hits

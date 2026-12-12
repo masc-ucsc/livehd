@@ -10,7 +10,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "lnast.hpp"
 
-// A defaulted comb input (`b:u8 = chk(a=a)`, todo 3g E) is lowered as the
+// A defaulted comb input (`b:u8 = chk(a=a)`) is lowered as the
 // body PROLOGUE: the default expression's statements, then
 // `store(__default_b, <value>)`. The default is only USED where an inlined call
 // omits the argument; the comb's own module reads its input port, and a call

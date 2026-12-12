@@ -11,7 +11,7 @@
 #      to two gates on the clock, and the collapsed netlist PROVES (the cascade itself does not: pass.lec recognizes an inline
 #      ICG only on an input clock).
 #   4. native USYN (synth.mapper=usyn) infers the same gates and proves too.
-#   5. clock_gate_tokens.prp (3f-fluid H): the token valids are register enables. The two payload stages of a pipe called under
+#   5. clock_gate_tokens.prp: the token valids are register enables. The two payload stages of a pipe called under
 #      `if start` (one flop each, loading under `start` and under its one-bit chain) and an empty register's payload (loading
 #      on a valid write) each get a gate beside the accumulator's: 4 gates over 58 bits, where the one depth-2 payload flop of
 #      the pipe used to shift every cycle and was never gated (2 gates over 40 bits). The mapped netlist PROVES.
@@ -72,7 +72,7 @@ grep -q "clock gating inferred 3 gate(s) over 4 register(s)" "$W/usyn.log" || fa
 prove usyn clock_gate_share
 echo "ok: usyn"
 
-# ---- 5. token valids as enables (3f-fluid H) ---------------------------------------------------------------------------------
+# ---- 5. token valids as enables ---------------------------------------------------------------------------------
 synth tokens lhd/tests/clock_gate_tokens.prp cg_tokens --set synth.clock.gate=true --set synth.clock.gate_min_bits=8
 grep -q "clock gating inferred 4 gate(s) over 4 register(s) (58 bit(s); 4 enable(s) absorbed)" "$W/tokens.log" \
   || fail "tokens: expected 4 gates over 58 bits: $(grep -h 'clock gating' "$W/tokens.log" | head -2)"

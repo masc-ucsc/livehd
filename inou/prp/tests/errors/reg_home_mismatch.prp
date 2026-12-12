@@ -5,7 +5,7 @@
 :error: homes at stage 0 but its declared landing cycle 2 requires home 2
 */
 
-// 2d-reg — a state register output declares its landing cycle at the
+// A state register output declares its landing cycle at the
 // interface: `reg count:U8@[2]` requires the register's home stage (where
 // its din logic lives) to be 2, but the body writes it from cycle-0 values.
 mod counter2(enable:Bool) -> (reg count:U8@[2]:[reset_pin=false] = 0sb?) {

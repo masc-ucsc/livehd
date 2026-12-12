@@ -2,7 +2,7 @@
 :name: stage_payload_enable
 :type: simulation
 */
-// 3f-fluid H: every payload stage loads only under the token valid at that
+// Every payload stage loads only under the token valid at that
 // stage, and in-flight tokens still complete. Three shapes: a caller-side
 // `stage[2] x = v` under an if (one depth-2 flop split into two flops enabled
 // by `start` and by its one-bit chain), the deficit flops of a call that lands

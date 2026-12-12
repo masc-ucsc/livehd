@@ -4,7 +4,7 @@
 :error: a .fluid stage. depth is at most 1024
 :help: a deeper buffer is a queue
 */
-// 3f-fluid F: each level of a fluid stage is a fluid flop; a depth past 1024
+// Each level of a fluid stage is a fluid flop; a depth past 1024
 // (here one past a 32-bit int) is an error, not a crash or a huge netlist.
 pub fluid fluid_stage_deep(a:U8) -> (r:U8) {
   fluid stage[99999999999] t = a  // locate_error_here

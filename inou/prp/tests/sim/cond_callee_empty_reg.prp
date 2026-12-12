@@ -2,7 +2,7 @@
 :name: cond_callee_empty_reg
 :type: simulation
 */
-// 3f-fluid B (R1) with A (R5): an empty register in a multi-stage callee
+// An empty register in a multi-stage callee
 // reached by a conditional call. Its compiler-owned valid flop is state, homed
 // with its payload at stage 1 (not a stage register, although `.[valid]`
 // drives an output directly), and it loads only under the stage-1 token valid

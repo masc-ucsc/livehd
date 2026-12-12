@@ -5,7 +5,7 @@
 :help: widen the declared type
 */
 
-// 2f-mem_multidim — [4][8]u8 types every element as u8: an element store
+// [4][8]u8 types every element as u8: an element store
 // outside the envelope is the same bitwidth-overflow as a scalar one.
 
 mut b:[4][8]U8 = 13

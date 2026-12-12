@@ -3,7 +3,7 @@
 :type: simulation
 :sim_sweep: sim.tune.backend=slop,llvm
 */
-// P7 (todo/livehd/2a-aegraph.html): a '?' literal is ONE const node, so it has
+// P7: a '?' literal is ONE const node, so it has
 // one value at all its uses. Here `c` is read whole by `all` and through two
 // slices by `lo` and `mid`. Classic cprop folded each slice into a NEW
 // constant (`0ub????????` for `lo`), a second literal that sim drew on its

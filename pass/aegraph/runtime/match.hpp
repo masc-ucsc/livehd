@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// pass/aegraph/runtime: the rule runtime (milestone D).
+// pass/aegraph/runtime: the rule runtime.
 //
 // A rule is a C++ function over the e-graph. It never sees an LGraph handle:
 // it reads classes through a Ctx, builds new e-nodes through Ctx::make (which
@@ -12,7 +12,7 @@
 //                (Cranelift's subsume); the first one in priority order wins
 //   add(c)       `alt`: c is unioned with the class; extraction picks one
 //   choice(...)  `choice`: an alt tagged with a `?` literal assignment (off
-//                until the choice milestone; ignored while choices=off)
+//                for now; ignored while choices=off)
 //
 // Rules are declared with AEG_RULE / AEG_NATIVE_RULE and register themselves
 // at startup. The registry fixes Rule_id and the dispatch table per root op.

@@ -4,7 +4,7 @@
 :pyrope_top: top
 :verilog_top: top
 */
-// 2f-type_bound — a generic width on a PORT type. A generic parameter is a
+// A generic width on a PORT type. A generic parameter is a
 // comptime input, so `Unsigned(bits=N)` on a port of the generic lambda itself
 // resolves at specialization exactly like a body declaration does; the golden
 // pins the port at eight bits (it lowered as `input a`, ONE bit, with only a

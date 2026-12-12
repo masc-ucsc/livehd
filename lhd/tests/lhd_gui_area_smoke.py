@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lhd synth --gui area (2i-interact): the `area` command moves one edge of the core. The flow restarts at the latest
+"""lhd synth --gui area: the `area` command moves one edge of the core. The flow restarts at the latest
 checkpoint with synth.place.die/core set to the new frame; a pin set before it is replayed (moved along when growing
 past the origin), a frame that cannot hold the design is refused with a note, and the final DEF has the new die."""
 import json

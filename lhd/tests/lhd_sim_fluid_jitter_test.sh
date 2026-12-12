@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 3f-fluid subtask I: `lhd sim --set sim.fluid.jitter=P` randomly holds the token of every fluid flop (each typed fluid
+# `lhd sim --set sim.fluid.jitter=P` randomly holds the token of every fluid flop (each typed fluid
 # stage is a ___fflop mod by default; Prp2lnast::Sim_fluid_jitter). Holding is legal fluid behaviour that only adds
 # latency: a latency-insensitive pipeline still passes the randomized harness, a design that assumes the fluid flop's
 # one-cycle latency passes without jitter and fails with it, the hold really happens (more cycles at full rate), and

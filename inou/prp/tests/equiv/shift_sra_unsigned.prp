@@ -5,7 +5,7 @@
 :pyrope_top: top
 */
 
-// 2i-issues E (corner) — the SAME idiom on an UNSIGNED u8. The fix must NOT
+// The SAME idiom on an UNSIGNED u8. The fix must NOT
 // `$signed`-wrap an unsigned operand: `a >> b` here is a logical (zero-fill)
 // shift. Guards against over-applying the SRA signedness cast (is_unsign gate).
 pub comb top(a:U8, b:U2) -> (r:U8) { wrap r = (a << b) ^ (a >> b) }

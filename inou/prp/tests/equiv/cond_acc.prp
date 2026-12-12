@@ -4,7 +4,7 @@
 :verilog_top: cond_acc
 :pyrope_top: cond_acc
 */
-// 3f-fluid B (R1), the task-page pair: a conditional call of a 2-cycle pipe
+// A conditional call of a 2-cycle pipe
 // feeding an accumulator. The `if` around the call starts one token whose
 // valid is `start`; the token travels with the stage registers, so the
 // cycle-2 accumulate runs under `start` two cycles ago, and products already

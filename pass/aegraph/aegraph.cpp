@@ -1791,7 +1791,7 @@ void Engine::check_full() {
   }
 }
 
-// Extraction: the cheapest member of each union class under the cost profile (cost/<profile>.cost, milestone I).
+// Extraction: the cheapest member of each union class under the cost profile (cost/<profile>.cost).
 //
 //   * a node's own price is the profile's price of (op, result width, operand widths and constants); the width is
 //     the class's range-analysis bound in bits (a declared input or register width is a bound), else the profile's

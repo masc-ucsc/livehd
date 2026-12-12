@@ -5,7 +5,7 @@
 :pyrope_top: acc
 */
 
-// 2d-reg — a state register SCC (acc_r feeds its own din combinationally
+// A state register SCC (acc_r feeds its own din combinationally
 // via ^) with a conditional-write enable and reset, read out at cycle 0.
 // XOR feedback is wrap-free by construction. (The "state q ⊕ current input"
 // coherent-mix variant is covered by pipe_state_acc; here the output reads

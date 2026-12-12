@@ -6,7 +6,7 @@
 :name_match_only: false
 */
 
-// Rewritten 2026-07-20 (2f-latch M0 retriage) from the pre-latch-support shape
+// Rewritten 2026-07-20 from the pre-latch-support shape
 // (a comb whose output was only conditionally assigned) to the shipped
 // `reg NAME:TYPE:[latch=true]` spelling, and PROMOTED: lgcheck's cascade ends
 // in a bounded miter that decides latch designs, so the pair proves today.

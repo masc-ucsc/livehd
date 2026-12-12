@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The native technology mapper (todo 2t-tmap, step 1): an AND/XOR subject graph in, a cell netlist out.
+// The native technology mapper: an AND/XOR subject graph in, a cell netlist out.
 //
 // Both phases of every node are mapped. A phase is a library cell over a cut, or an inverter on the node's other
 // phase. One delay round picks the fastest cover, area-flow rounds and exact-area rounds then recover area under
@@ -71,7 +71,7 @@ struct Map_options {
   uint32_t max_fanout = 0;
   std::vector<double> output_load_ff;  // per output, for the final timing; empty: the library reference load
   // Per subject literal: the capacitance of the wire a cell that realizes the literal drives, as a placement of the
-  // same logic measured it (todo 2t-tmap, step 5). It loads that cell in the sizing and in the final timing. Empty,
+  // same logic measured it. It loads that cell in the sizing and in the final timing. Empty,
   // or 0 for a literal: no wire, the cell drives the pins it feeds alone.
   std::vector<float> wire_ff;
   // The wire of a cell with no measured literal (a tree buffer, or logic the placement saw in another structure):
@@ -108,7 +108,7 @@ struct Map_result {
   synth::Cell_netlist netlist;  // sources: the inputs then the latch outputs, as Kind::source and Kind::latch
   // The cover, in cell order: the subject literal (2 * node + complement) each cell of `netlist` realizes; kNoRoot
   // for a constant and for a buffer of a fanout tree. With the digest of the subject graph it names a mapped root
-  // from one run to the next (todo 2t-tmap, step 5).
+  // from one run to the next.
   std::vector<uint32_t> roots;
   Map_stats stats;
 };

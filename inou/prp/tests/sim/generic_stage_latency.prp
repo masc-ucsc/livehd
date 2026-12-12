@@ -2,7 +2,7 @@
 :name: generic_stage_latency
 :type: simulation
 */
-// 3f-fluid P: a generic stage count and a generic pipe depth deliver their
+// A generic stage count and a generic pipe depth deliver their
 // value exactly that many cycles later, per specialization.
 pipe[n] dlyp<n=1>(a:U8) -> (y:U8) { y = a }
 

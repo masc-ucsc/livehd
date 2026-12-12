@@ -2,7 +2,7 @@
 :name: fluid_mem_forward
 :type: simulation
 */
-// 3f-fluid E: a memory read after a write in the same fluid stage forwards the
+// A memory read after a write in the same fluid stage forwards the
 // write under its path condition, while the stage commit gates only the
 // physical write enable (isolation). With the commit in the forwarded value the
 // output payload depended on the stage's own retry, and feeding it to the docs'

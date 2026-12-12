@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The tree aegraph (todo 2a-treeaeg): the aegraph rules on the staged LNAST of
+// The tree aegraph: the aegraph rules on the staged LNAST of
 // one unit, after the uPass walk and before the post-walk DCE, so the algebra
 // simplifies before lnast.tolg builds the LGraph and less reaches the graph
 // engine. Only a body tolg alone reads (a concrete mod or pipe; a comb's body

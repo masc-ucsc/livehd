@@ -174,7 +174,7 @@ protected:
   // reuse cache stores (see render_colors).
   std::string sta_block_;
 
-  std::string qor_path;        // timing JSON sidecar (2opt-freq D); empty => none
+  std::string qor_path;        // timing JSON sidecar; empty => none
   std::string top_filter;      // analyze only the def with this name; empty => the single def
   std::string hier_setting_;   // `hier` label: true (default, structural flatten) | false (one module per run) | stitch (legacy walk)
   std::string report_module_;  // display name for reports; empty => the analyzed graph's own name

@@ -117,7 +117,7 @@ public:
   upass::Emit_decision classify_statement_impl();
   upass::Vote classify_vote() { return classify_statement_impl().kind == upass::Emit_kind::drop_subtree ? upass::Vote::drop : upass::Vote::keep; }
 
-  // 2f-nil_diag: an arithmetic op that folded to a nil (Type::Nil) result —
+  // An arithmetic op that folded to a nil (Type::Nil) result —
   // an illegal/unsupported/degenerate op on comptime operands (a nil operand,
   // a degenerate width, …) — is a compile error; the garbage nil is never
   // stored. Returns true (and emits the diagnostic) when `r` is nil; the
@@ -126,7 +126,7 @@ public:
   // the genuine error resurfaces when the body is realized at a real call.
   bool report_arith_nil(const Dlop& r);
 
-  // 2f-nil: a nil operand reaching a non-`==`/`!=` operator is an illegal use
+  // A nil operand reaching a non-`==`/`!=` operator is an illegal use
   // of nil — nil is only valid in an equality test (`==`/`!=`) or a direct
   // assignment. Scans the operands; on the first nil it emits the diagnostic
   // and returns true so the fold template bails (no fold/store). Template
@@ -231,7 +231,7 @@ protected:
   // mask); the first-write coercion is `v & max`. No width/to_i.
   std::optional<std::string> pending_unsigned_overflow_msg_;
 
-  // 2c-shortcircuit — `and`/`or` short-circuit (02-basics.md "Evaluation
+  // `and`/`or` short-circuit (02-basics.md "Evaluation
   // order": "in `a and b`, `b` is not evaluated if `a` is false"). Since Pyrope
   // expressions have no side effects the ONLY observable consequence is at
   // compile time: an illegal operation inside an operand the logical fold never
@@ -240,7 +240,7 @@ protected:
   //
   // Why a side table and not a poisoned nil VALUE: prp2lnast flattens an
   // expression tree into PEER SSA statements, so `%t = 64 % N` is walked long
-  // before the enclosing `or` exists, and constprop's 2f-nil_diag invariant (a
+  // before the enclosing `or` exists, and constprop's nil-diagnostic invariant (a
   // nil reaching a constprop output must be REPORTED, never silently folded) is
   // about the VALUE plane. Keeping div/mod storing nothing preserves that
   // invariant verbatim; only the diagnostic's TIMING moves here.
@@ -529,7 +529,7 @@ protected:
 
   // Push-form fold templates (the cursor-walking originals below die with
   // the cursor-walking originals).
-  // report_nil (2f-nil_diag): true ONLY for genuine arithmetic ops (+ - * / %)
+  // report_nil: true ONLY for genuine arithmetic ops (+ - * / %)
   // — a nil RESULT there (from non-nil operands, e.g. a degenerate width) is an
   // illegal operation worth a compile error. A nil OPERAND is rejected up front
   // by report_nil_operand in every template below (it is illegal in any
@@ -539,7 +539,7 @@ protected:
     if (dst.empty() || src.empty()) {
       return upass::Vote::keep;
     }
-    propagate_poison(dst, src);  // 2c-shortcircuit: a deferred illegal op rides the operand chain
+    propagate_poison(dst, src);  // A deferred illegal op rides the operand chain
     if (report_nil_operand(src)) {
       return classify_vote();
     }
@@ -571,7 +571,7 @@ protected:
     if (dst.empty() || src.size() < 2) {
       return upass::Vote::keep;
     }
-    propagate_poison(dst, src);  // 2c-shortcircuit
+    propagate_poison(dst, src);
     if (nil_operand_error && report_nil_operand(src)) {
       return classify_vote();
     }
@@ -600,7 +600,7 @@ protected:
     if (dst.empty() || src.size() < 2) {
       return upass::Vote::keep;
     }
-    propagate_poison(dst, src);  // 2c-shortcircuit
+    propagate_poison(dst, src);
     if (has_runtime_seed_operand(src)) {
       return keep_runtime_seed(dst);  // `and`/`or` over a runtime comb result → keep structural
     }
@@ -638,7 +638,7 @@ protected:
     if (dst.empty() || src.empty()) {
       return upass::Vote::keep;
     }
-    propagate_poison(dst, src);  // 2c-shortcircuit
+    propagate_poison(dst, src);
     if (nil_operand_error && report_nil_operand(src)) {
       return classify_vote();
     }
@@ -660,7 +660,7 @@ protected:
     if (dst.empty() || src.empty()) {
       return upass::Vote::keep;
     }
-    propagate_poison(dst, src);          // 2c-shortcircuit
+    propagate_poison(dst, src);
     if (report_reduction_nonint(src)) {  // foo must be an integer/boolean
       return classify_vote();
     }

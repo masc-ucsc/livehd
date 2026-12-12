@@ -2,10 +2,10 @@
 :name: tuple_loop_valid
 :type: simulation
 */
-// 3f-fluid G cleanup (lhdsuite S6, BranchKillablePipeline): a tuple empty
+// lhdsuite BranchKillablePipeline: a tuple empty
 // register in an unrolled loop whose fields are copied into a `mut` carried
-// to the next iteration. The carried tuple's valid is the AND of its fields'
-// (decision Q7), and each field's is the valid of the register it was copied
+// to the next iteration. The carried tuple's valid is the AND of its fields',
+// and each field's is the valid of the register it was copied
 // from, so the token's valid travels with it: two register stages, two cycles.
 // The field copies made no valid flop and the valid read a constant 1.
 type Row = (a:U4, b:U4)

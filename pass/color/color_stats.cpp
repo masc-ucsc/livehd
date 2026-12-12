@@ -80,8 +80,8 @@ std::vector<uint64_t> Color_stats::sizes_desc(bool by_ge) const {
 }
 
 // Log2-bucketed size histogram, decade-ish buckets chosen to straddle the two
-// numbers that matter: the 1k-5k incremental-resynthesis band (2opt-incr E) and
-// the 200k-GE memory-fit ceiling (2c-color-size R2).
+// numbers that matter: the 1k-5k incremental-resynthesis band and
+// the 200k-GE memory-fit ceiling.
 void Color_stats::print_histogram(const std::vector<uint64_t>& ge_desc) {
   struct Bucket {
     uint64_t lo, hi;
@@ -122,8 +122,8 @@ void Color_stats::report(std::string_view alg, bool per_def, uint64_t min_ge, ui
   const double avg = static_cast<double>(total) / static_cast<double>(sizes.size());
   const uint64_t med = sizes[sizes.size() / 2];
   const auto singl = std::count(sizes.begin(), sizes.end(), uint64_t{1});
-  // The 2opt-incr sweet spot: synthesis time is super-linear above it, tool
-  // overhead dominates below it (todo/livehd/2opt-incr.html).
+  // The incremental-synthesis sweet spot: synthesis time is super-linear above it, tool
+  // overhead dominates below it.
   const auto band = std::count_if(sizes.begin(), sizes.end(), [](uint64_t n) { return n >= 1000 && n <= 5000; });
   // "% of design" is against the INSTANCE-WEIGHTED total, not the per-def sum. A
   // 100-node partition in a top that also holds a 10-node def instantiated 1000

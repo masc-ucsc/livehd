@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2f-fanmap — Native mapping for routable fanout</title>
+<link rel="stylesheet" href="../todo.css">
+<style>
+[id] { scroll-margin-top: 7rem; }
+.table-wrap { overflow-x: auto; }
+caption { text-align: left; font-weight: 600; margin-bottom: .45rem; }
+.numbers td { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.numbers td:first-child { text-align: left; }
+summary { cursor: pointer; color: var(--accent); }
+</style>
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a>
+<a href="#evidence">Evidence</a><a href="#audit">Fanout rules</a><a href="#cuts">Mapping</a>
+<a href="#late-remap">Late remap</a><a href="#evaluation">Benchmarks</a></nav>
+<main>
+<h1><strong class="item-id">2f-fanmap</strong> Native mapping for routable fanout</h1>
+<p><strong>Plan · 2026-12-12 · code through <code>0d0fba212</code>.</strong>
+Choose logic and polarity early enough to avoid expensive distribution trees. Use the actual route to decide
+where the remaining branches go. One overdriven flop can set the period even when the fanout histogram looks good.</p>
+<blockquote><strong>Success means a legal, equivalent design that goes from global to detailed routing with few retries.</strong>
+Among designs that pass, prioritize extracted frequency, then achieved density, then routing time.
+Keep colors stable so a local edit or a placement-driven remap stays local.</blockquote>
+<p><strong>Target user defaults</strong> are USYN synthesis and native technology mapping.
+Keep ABC selectable for synthesis. Today <code>synth.mapper</code> defaults to <code>abc</code> and USYN's
+mapping provider defaults to ABC. The intended default invocation must match explicit
+<code>--set synth.mapper=usyn --set pass.usyn.tmap=native</code>. See the
+<a href="#defaults">default migration</a>. No fanout number changes by implication.</p>
+<ol>
+<li><a href="#inputs">Close the primary-input gap</a> and give reset its own limit. Count every load across colors.</li>
+<li><a href="#cuts">Compare structural cuts and phase choices</a> against the current cover plus legal repair at the same cap.</li>
+<li><a href="#late-remap">Remap before growing the core</a> during global planning, before any physical realization.</li>
+<li><a href="#evaluation">Decide on paired routes</a>, including failed seeds and the cost of rejected attempts.</li>
+</ol>
+
+<h2 id="evidence">What the data changes</h2>
+<h3>Gate fanout now passes. Primary inputs still escape.</h3>
+<p>The 2026-12-12 rerun in <code>fanout1.md</code> used the optimized <code>0d0fba212</code> build
+with local driver and routing edits. The earlier control was <code>a18f75208</code>. Both used lhdsuite
+<code>1fbeee2</code>, <code>picorv32_top</code>, macro memory, merged ASAP7 RVT FF, 500 ps with 20% I/O
+delays and <code>synth.place.virtual_buffers.realize=true</code>. Synthesis only, no LEF or wire RC.
+Peak counts non-clock loads on a cell output. It excludes top-level input drivers.</p>
+<blockquote><strong>Native at cap 4</strong> had a peak gate fanout of 4, yet 20 <code>mem_rdata</code>
+bits each drove 5 loads. At every tested cap <code>resetn</code> drove 311 gates directly. The SDC marks
+that port as a false path. ABC buffered reset and had no over-cap inputs. Audit data inputs and reset
+roots separately before comparing mapper cost.</blockquote>
+<div class="table-wrap">
+<table class="numbers">
+<caption>PicoRV32 at <code>0d0fba212</code>, synthesis only, pin loads only</caption>
+<thead><tr><th>Flow</th><th>Cap</th><th>Gate peak</th><th>WNS (ps)</th><th>Cells</th><th>INV %</th><th>BUF %</th><th>Area (µm²)</th></tr></thead>
+<tbody>
+<tr><td>ABC</td><td>4</td><td>4</td><td>+11.8</td><td>9,198</td><td>32.5</td><td>7.8</td><td>897.2</td></tr>
+<tr><td>ABC</td><td>8</td><td>8</td><td>+17</td><td>7,226</td><td>19.2</td><td>4.9</td><td>793.1</td></tr>
+<tr><td>ABC</td><td>12</td><td>12</td><td>+13.6</td><td>6,751</td><td>13.6</td><td>5.2</td><td>770.9</td></tr>
+<tr><td>ABC</td><td>16</td><td>16</td><td>+12.6</td><td>6,518</td><td>11</td><td>4.9</td><td>758.7</td></tr>
+<tr><td>ABC</td><td>20</td><td>20</td><td>+16.6</td><td>6,423</td><td>10.2</td><td>4.5</td><td>752.6</td></tr>
+<tr><td>ABC</td><td>8192</td><td>99</td><td>+8.6</td><td>6,145</td><td>8</td><td>2.8</td><td>736.4</td></tr>
+<tr><td>USYN + native</td><td>4</td><td>4</td><td>−0.2</td><td>9,307</td><td>26.3</td><td>13.2</td><td>952.9</td></tr>
+<tr><td>USYN + native</td><td>8</td><td>8</td><td>−11</td><td>7,256</td><td>14</td><td>9.1</td><td>836.4</td></tr>
+<tr><td>USYN + native</td><td>12</td><td>12</td><td>−12.7</td><td>6,760</td><td>10.2</td><td>7.3</td><td>809.1</td></tr>
+<tr><td>USYN + native</td><td>16</td><td>16</td><td>−9.5</td><td>6,300</td><td>9.2</td><td>6.1</td><td>795.8</td></tr>
+<tr><td>USYN + native</td><td>20</td><td>20</td><td>−8.8</td><td>6,530</td><td>9.8</td><td>4.9</td><td>794.2</td></tr>
+<tr><td>USYN + native</td><td>8192</td><td>97</td><td>−13.9</td><td>6,223</td><td>8.8</td><td>1.9</td><td>772.2</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>Cost of a tight cap.</strong> At 4 versus 8192, native adds 3,084 cells and 23.4% area,
+while INV + BUF rises from 10.7% to 39.6% of cells. ABC adds 3,053 cells and 21.8% area.
+Every ABC row meets 500 ps, so its sizing stops and recovers area. Every native row misses and keeps the
+best of eight covers. The cell and area columns are therefore not at equal timing. Rank frequency at a
+period both flows miss, then with extracted RC.</li>
+<li><strong>What changed.</strong> ABC at 4 cleared six gate nets previously driving five loads.
+Native at 16 gained three cells and WNS fell from −7.4 to −9.5 ps, reproduced in a solo run.
+Both 8192 rows were unchanged, so keep the original polarity analysis below.</li>
+<li><strong>Cover selection matters.</strong> Native at 20 has 230 more cells than at 16.
+The eight-cover search chose <code>timing_balance</code> at 16 and <code>depth_unshared</code> everywhere
+else. Log each cover before and after input repair, then compare fixed covers across caps and the auto
+winner separately. Native took about 130 s per run, three at a time, because
+<code>synth.covers=auto</code> maps and sizes all eight covers after a timing miss. ABC took 7–10 s and
+never entered that search. Time one cover (<code>synth.covers=false</code>) under matched concurrency
+before comparing mapper speed.</li>
+</ul>
+
+<h3>At 8192, where do the remaining cells come from?</h3>
+<p>INV + BUF still accounts for 10.8% under ABC and 10.7% under native. The flattened connectivity in
+<code>fanout1.md</code> gives the following overlapping clues. A cell can appear in several rows.</p>
+<table>
+<thead><tr><th>Observation</th><th>ABC</th><th>Native</th><th>Next check</th></tr></thead>
+<tbody>
+<tr><td>INV total / single load / over 8</td><td>494 / 224 / 27</td><td>547 / 274 / 83</td><td>Separate polarity from drive and measure the high-load tail.</td></tr>
+<tr><td>INV after QN / feeding D</td><td>169 / 54</td><td>116 / 149</td><td>Price both sides of the register and all mixed-phase readers together.</td></tr>
+<tr><td>Single-use gate → INV, complement usable / blocked</td><td>74 / 62</td><td>31 / 182</td><td>Verify function, input permutation, legality and drive for each candidate.</td></tr>
+<tr><td>INV → INV</td><td>20</td><td>33</td><td>Check side loads and delay before bypassing.</td></tr>
+<tr><td>INV whose only load is the memory</td><td>1</td><td>30</td><td>Check the write-port polarity and the lowered write logic before blaming the cover.</td></tr>
+<tr><td>BUF total / input also has peers</td><td>170 / 170</td><td>119 / 118</td><td>Median output fanout 9 / 11, peak 92 / 97. Test branch isolation against a timed bypass.</td></tr>
+</tbody></table>
+<p>In the bench <code>asap7-rvt-ff.lib.gz</code>, 81 of 202 cells are <code>dont_use</code>, including
+the only AOI32 strength, <code>AOI32xp33</code>. Native has 142 AO32 → INV pairs. A direct merge is blocked.
+The legal DFFHQN family offers x1, x2 and x3, while DFFHQ offers x4. Recheck each library and corner.
+Keep <code>dont_use</code> intact. Connectivity alone cannot tell which pass inserted a buffer or whether it still helps.</p>
+
+<h3 id="status">What landed and where the cap still leaks</h3>
+<ul>
+<li><strong>Synthesis only.</strong> <a href="../../pass/tmap/design_fanout.cpp">bound_design_fanout</a>
+walks hierarchy, copies wiring and splits bus bits ahead of design sizing. At <code>0d0fba212</code> the
+<a href="../../lhd/lhd_kernel_synth.cpp">driver</a> gates this on post trees, STA, no placement,
+no domino and cap ≥ 2. Minion at 12 went from 2,668 over-limit gate nets (peak 388) to zero, with
+24,524 → 27,255 buffers and 377 → 382 CPU seconds. At 16 it cleared 341 violations (peak 394)
+while reducing buffers from 23,959 to 21,812. Rocket and PicoRV32 stayed within both caps.
+Each row is one synthesis run at that commit, six at a time. Minion WNS at 12 moved from −554.0 to
+−542.9 ps. Minion placement timed out. The separate Pyrope Minion
+attempts in <code>fanout1.md</code> stopped on a carry validation error or, with SAT optimization disabled,
+a concat width error. Keep those failures separate from the successful synthesis rows.</li>
+<li><strong>With placement.</strong> <code>b453e4dea</code> bypasses inner boundary buffers, collapses partial
+inverter pairs and compares direct critical sinks with a dedicated root stage. On routed ASAP7 PicoRV32
+at 700 ps over seeds 1012–1023, the reported median moved from 1215.6 to 1267.3 MHz and CPU from
+248 to 293 s. Seven opens on one seed fell to zero. The final arm also changed router copying and repair.
+Dino frequency was roughly flat. Keep these improvements as the control.</li>
+<li><strong>Open cases.</strong> Placed Rocket with SRAM, seed 1000, cap 12, finished detailed routing
+with 99 opens against 121 for the control. The two runs diverge at the first GP step, so the open count
+says nothing about the cap. The leak is separate. Two NAND2x2 roots in the flop register file drove 21 and
+19 loads. The plan hit pin shortages and a full source tile. Its fallback left 16 direct sinks plus five
+branch inputs on one root, where the control used a single root stage. Two primary inputs drove 16 each
+with no admissible tree. PCRS leaves driving 24 clocks belong to the clock policy. Placed PicoRV32 without
+<code>synth.route</code> emits up to 772 loads on one driver. Those trees are virtual by design, so the
+report has to label them.</li>
+</ul>
+<p>These results and the earlier mapper trials are archived in Git at <code>0d0fba212</code> under
+<code>todo/livehd/2f-fanout.html</code> and <code>todo/livehd/2t-tmap.html</code>.</p>
+
+<h3 id="route-evidence">The HighTide handoff exposes both kinds of failure</h3>
+<p>In the earlier ABC-based review at <code>5e96be63c</code> with HighTide <code>8af13424</code> and local router trials, 10 of 14 design/process
+pairs passed the initial global gate. Five of those ten finished clean detail. Selected fixes reached nine,
+including a standalone ASAP7 C replay. SKY130HD LiteEth also finished after changing the placement density
+target to 0.57. These runs used different options and establish controls for future mapping trials.</p>
+<table>
+<thead><tr><th>Saved pre-route DEF</th><th>Distinct sink pins on one flop output</th><th>Interpretation</th></tr></thead>
+<tbody>
+<tr><td>SKY130HD NVDLA C</td><td><code>sc2buf_dat_rd_shift_d5[0].Q</code> → 228, including 97 NOR3 A pins</td><td>Zero global overflow still left 644 detail findings in the baseline.</td></tr>
+<tr><td>ASAP7 NVDLA C</td><td><code>bank25_wr1_en_d1.QN</code> → 72 AOI22 B1 pins</td><td>193 missing connections cleared in standalone replay with the same placement input.</td></tr>
+<tr><td>LiteEth, both libraries</td><td><code>liteethmac_fsm0_state0[1]</code> → 17 on ASAP7, 18 on SKY130HD</td><td>Include near-limit cases even on clean routes.</td></tr>
+</tbody></table>
+<p>The four counts persisted in the final DEF exports. All four nets routed. In the baseline
+<code>feedback.tsv</code>, SKY130HD C <code>net_75220</code> took 5 calls and 294,586 search expansions,
+while ASAP7 C <code>net_82551</code> took 12 calls and 3,017,591 expansions. Both LiteEth nets took one
+call each. Trace these drivers into timing and congestion separately. Fanout alone cannot rank routing effort. On ASAP7 SHA3,
+shared pin access alone cleared 65 missing connections and reduced search from 1,126 to 624 s on a fixed
+DEF. SKY130HD LiteEth needed 89 s of search but 843 s in the route phase including rejected hold work.
+Keep pin access, guide defects and repair time visible alongside mapper costs.</p>
+
+<h2 id="audit">1. Enforce fanout from the first driver to the last branch</h2>
+<p><strong>First deliverable.</strong> From one driver bit, list every physical sink pin, its color,
+phase, timing role and load. Follow aliases, bus slices, repeated instances, wiring and module ports.
+Count two pins on one cell twice and one shared physical macro pin once. Include branch inputs and direct
+loads simultaneously. Cross-color estimates must reconcile to the flattened total. Report unresolved bindings
+explicitly. Recount independently from flattened Verilog with macro pin models and from each realized DEF.</p>
+<table>
+<thead><tr><th>Network</th><th>Rule to enforce</th></tr></thead>
+<tbody>
+<tr><td>Data, including enables and selects</td><td>Apply the effective <code>synth.fanout.max</code>
+to combinational roots, flop Q/QN, macro outputs, primary inputs and every BUF/INV stage, across all
+receiving colors. Also check Liberty max capacitance and slew. Long wires may require a smaller local
+branch even below the cap.</td></tr>
+<tr><td>Reset distribution</td><td>Use a separate reset threshold. Check synchronous setup/hold or
+asynchronous recovery/removal as appropriate, including deassertion and missing constraints.</td></tr>
+<tr><td>ICG outputs and clock trees</td><td>Use their respective clock-gate and tree limits, with gating
+checks, skew, latency, transition and min/max timing. Classify by pin function. An ICG enable still has
+a data path. Report mixed-use nets explicitly and check every applicable constraint.</td></tr>
+</tbody></table>
+<h3 id="inputs">Always cover primary inputs</h3>
+<p><strong>No input-specific option.</strong> For each top-level data input bit, apply the ordinary data
+limit to the aggregate of all direct loads and first-stage branch inputs. A port feeding four regions gets
+one budget across the design. Follow aliases, sliced buses and repeated instances. Preserve valid existing
+branches, avoid double buffering, and leave electrically legal short connections alone.</p>
+<p><strong>Trace the handoff.</strong> The <a href="../../lhd/lhd_kernel_synth.cpp">driver</a> already
+requests <code>input_trees</code> for synthesis-only auto/true. The
+<a href="../../pass/tmap/tmap_provider.cpp">native provider</a> forwards it to the
+<a href="../../pass/synth/region_driver.cpp">region driver</a>, which computes primary exemptions and shares.
+The later <a href="../../pass/tmap/design_fanout.cpp">design-wide walk</a> explicitly skips primary inputs
+without a cell node. Trace each failing bit through those decisions, cover selection and hierarchy read-back.
+Find where the load count diverges before choosing the repair site.</p>
+<p><strong>The two symptoms differ.</strong> At cap 4 the <code>mem_rdata</code> bits are one load over.
+By design each region is one load of the input's virtual tree and trees its own share under the whole cap
+(<a href="../../pass/synth/fanout_budget.hpp">fanout_budget.hpp</a>). In a synthesis-only run nothing sums
+the regions afterward. Check that first on one bit. <code>resetn</code> has no tree at all, so look for a
+reset exemption before a counting error.</p>
+<p>Count and cost the tree for every candidate before selecting a winner, including its effect on input
+arrival, slew, area and downstream slack. Use the external drive or transition constraint where available.
+In synthesis-only output, materialize required branches and recount the exported pins. With placement,
+carry the same root and sink set as virtual demand until normal realization. Recheck after sizing, hold
+repair and export. Report infeasible roots explicitly. Test both synthesis engines, auto/post/mapper,
+no STA and intermediate stops. Keep the current data cap 0 behavior (synthesis trees disabled,
+placement uses 16). Identify intentionally virtual outputs in reports.</p>
+
+<h3 id="reset">Give reset its own maximum fanout</h3>
+<p>Provide an independent reset limit shared by synthesis and physical reset distribution. Apply it from
+the primary or internally generated reset root through each reset stage. In the current
+<a href="../../lhd/lhd_kernel_synth.cpp">placement options</a>, <code>reset_fanout</code> comes from
+<code>synth.fanout.max</code> and <code>virtual_buffer_fanout</code> copies it. Separate both assignments
+and update the <a href="../../lhd/lhd.hpp">option contract</a>. Keep ICG and clock rules independent too.
+The synthesis-only <code>synth.clock.icg_fanout=auto</code> can currently inherit the data cap.
+The option name is open. Reset options live under <code>synth.place.pcrs.reset_*</code> today, while this
+limit also binds synthesis-only runs. Use one spelling for both mappers.</p>
+<p>Reset remains the least timing-critical network. A placed run may pipeline it
+(<code>synth.place.pcrs.reset_pipeline</code>) and realize it last, so the limit applies to each stage.
+A synthesis-only run has no PCRS stage and can only buffer.</p>
+<p>Carry reset intent through inversion, hierarchy and logic lowering, including synchronous reset logic
+that maps to ordinary gates. Use source and sequential control semantics to classify loads. Neither a
+port name nor a false-path exception establishes reset intent. A timing exception never waives electrical
+limits. Preserve the SDC exception, identify untested reset paths and use a separately constrained fixture
+to demonstrate reset timing. Include the effective limits in reports and cache keys.</p>
+<p><strong>Exit tests.</strong> At data cap 4, all 20 affected PicoRV32 data bits must have at most
+four immediate loads each. Sweep the reset maximum independently below 311 and verify the root and
+every stage obey it even with the false path. Hold reset fixed while varying data, then reverse the sweep.
+Include a reset source spanning colors, an ordinary false-path data input, a mixed-use signal and a
+clock input. Require the correct policy for each, equivalence and timing checks on constrained paths.</p>
+
+<h3>Report the worst offenders and the cost of repair</h3>
+<p>Record the worst offending nets even if only one fails, plus p95/p99, over-limit count and excess
+by driver type, phase and crossing. Join each to pin and wire capacitance, slew, span, critical endpoint,
+path delay, tile demand, retries and final findings. Tag whether each BUF/INV came from the cover, port
+binding, tree repair, sizing, legalization or hold work. Reconcile created, bypassed and surviving cells
+and area at each stage. Separate each cell's origin from the function it now serves.</p>
+
+<h3 id="colors">A color is both a policy boundary and a reuse boundary</h3>
+<ul>
+<li><strong>Source first.</strong> Extend the <a href="../../core/synth_policy.hpp">synthesis attribute vocabulary</a>
+so a Pyrope block marked with <code>synth.color</code> can carry a fanout rule alongside its synthesis
+options. Preserve named and numeric groups, repeated snippets, nested scopes, declaration attributes and
+<code>grow=false</code>. Follow <a href="../../lhd/tests/lhd_synth_attributes_smoke.py">the source policy tests</a>.
+A color-wide limit must agree across its annotated members, even when their operation-specific adder choices
+differ. Diagnose conflicting pins at their source spans. For example, extend the existing
+<code>synth=(color="lane",grow=false)</code> fixture with a limit of 8 on one snippet. Verify that
+both snippets in <code>lane</code> inherit 8 while <code>other</code> keeps the design limit of 16.</li>
+<li><strong>Same policy through the driver.</strong> Extend <code>synth.region_opts</code> and the
+<a href="../../pass/synth/region_driver.cpp">region override path</a> with the same validated value.
+Test the proposed precedence from lowest to highest, starting with the design setting, then graph
+<code>coloring_info.region_opts</code>, CLI region override and explicit source pins.
+Show the effective limit and its origin in <code>synth_groups.json</code> and the fanout audit.
+Exercise both synthesis engines and verify the result after hierarchy read-back.</li>
+<li id="ownership"><strong>Proposed ownership.</strong> Start with the design limit as a ceiling. A driving
+color can tighten it. Charge all direct sinks and branches to that driver once, even when five different
+colors consume it. Each new local driver inherits the policy of its owning color. Record ownership across
+flattening and physical insertion. Use the design rule for uncolored inputs. Today a crossing net splits
+the cap across its reading colors, using word-level reader counts taken before mapping
+(<a href="../../pass/synth/fanout_budget.hpp">fanout_budget.hpp</a>). A primary input keeps the whole cap in
+every region. The audit must show that the mapped shares sum to at most the driver's limit.</li>
+<li><strong>Preserve locality.</strong> First try different cuts inside existing colors. If a wide LGraph
+output still dominates, test a deterministic local split of the producer cone or move a small cut toward
+its users. Preserve explicit groups, unaffected identities and port ordering. Compare against unchanged
+coloring. Avoid design-wide recoloring on a timing fluctuation.</li>
+</ul>
+<p><strong>Replay test.</strong> Synthesize two named regions with a shared producer, rerun unchanged,
+edit one consumer, then change just one fanout attribute. Compare cold and warm equivalence, group membership,
+changed boundary signatures, cache hits, remapped area, moved cells and elapsed time. Key mapping and physical
+feedback by effective policy and relevant boundary loads. Invalidate affected neighbors when their interface
+changes. Unrelated groups must remain reusable and keep their placement.</p>
+
+<h2 id="cuts">2. Spend less on distribution during native mapping</h2>
+<p>Build on the <a href="../../pass/tmap/mapper.cpp">existing priority cuts, two-phase matching and
+delay/area rounds</a>, <a href="../../pass/tmap/peephole.cpp">peephole</a> and
+<a href="../../pass/tmap/design_sizer.cpp">design sizing</a>. Test one change at a time on the same USYN
+subject, first with fixed colors. Keep the original cover with legal repair as a candidate.</p>
+<h3>Compare a shared root with an earlier cut</h3>
+<ol>
+<li>For the largest electrical or timing outliers, collect live references per literal and phase after
+covering. Include off-color readers, shared fan-ins and external loads. A source with 100 sinks and cap 12
+needs at least eight extra single-output stages if its logic stays shared. Each adds at most 11 net sink
+slots. Use that lower bound to screen candidates, then time their actual trees.</li>
+<li>Try exposing a different cut, absorbing a small root into its consumers, or duplicating the
+combinational sender for a group of readers. Partition by reusable cone, phase and required time,
+adding measured proximity when available. Recompute upstream fanout, input slew, pin capacitance, new
+wires and area after dereferencing the old choice. Reject a copy that just moves the overload upstream.
+Keep register replication separate and opt-in with <code>synth.fanout.replicate</code>.</li>
+<li>Compare legal candidates on estimated worst arrival and slack distribution, then total added area,
+pins and local routing demand. Bound alternatives per affected cone and account for search time.
+Check model ranking against extracted results before expanding the search. The unplaced comparison
+has only load, drive and logic depth to work with.</li>
+</ol>
+<p><a href="https://www2.eecs.berkeley.edu/Pubs/TechRpts/1990/ERL-90-109.pdf">Touati's mapping work</a>
+motivates costing fanout while covering. Adapt the
+<a href="https://si2.epfl.ch/demichel/publications/archive/2023/DATE2023.pdf">DATE duplication versus buffering experiment</a>
+to ASIC cell and wire costs. RustEDA's RustSys at <code>87f6c3c</code> (<code>src/map/mapper.rs</code>, <code>fanout_recovery</code>) offers a useful control
+with optional fanout recovery priced from a buffer. Check that approximation against measured repair cost.</p>
+
+<h3>Choose which side pays for polarity</h3>
+<p>Start with the 31 native merge candidates and 33 inverter chains. Trace the 30 inverters that feed only
+the memory separately. Then target AO32 → INV → D.
+Compare a legal alternate decomposition, complemented D with the matching state polarity, and Q/QN
+distribution to groups of readers. Charge a shared inverter once while it has references, including readers
+outside the edited cone. Account for the heavier true-output flop, mixed-phase loads, setup, clock-to-Q,
+hold, reset/set, enable and initial state. Prove the state relation for sequential polarity changes.
+Leave the flop unchanged if the proof or legal cell is missing.</p>
+<p>Use <a href="https://si2.epfl.ch/demichel/graduates/theses/alessandro.pdf#page=122">Calvino's standard-cell
+mapping discussion</a> to test phase pruning and reference accounting. Compare the same opportunities on
+SKY130HD. Report absorbed, legally blocked, timing-rejected and necessary drive cells separately, including
+the effect on wire RC. A smaller INV count alone earns no promotion.</p>
+
+<h2 id="realization">3. Make virtual estimates survive realization</h2>
+<p>Fanmap owns the logic, predicted demand, phase freedom, branch shape and electrical checks.
+<a href="2r-realization.html">2r-realization</a> owns when to reserve capacity, bind sites, legalize
+and update the route. Share one per-net description and retain the origin of every branch across both.</p>
+<table>
+<thead><tr><th>Available information</th><th>Decision</th></tr></thead>
+<tbody>
+<tr><td>Cold synthesis</td><td>Use Liberty drive, pin load and slew plus expected stages and area.
+Keep topology virtual for placement. A synthesis-only deliverable must materialize legal trees and retime them.</td></tr>
+<tr id="cover-feedback"><td>Compatible prior run</td><td>Reuse measured spans, wire capacitance, sink delay,
+arrival and required times via <code>synth.timing.targets</code>. Match subject digest, literal, phase,
+occurrence and physical context. Explicit current boundary data wins. Reject stale hints on changed loads,
+library, constraints or floorplan.</td></tr>
+<tr><td>Global placement</td><td>Update from Steiner RC and receiver locations. Predict buffer area, sites,
+pins and tracks for reservation. Calibrate predicted versus realized sink delay, branch count and demand
+by span and load, including long low-fanout wires.</td></tr>
+<tr><td>Global route and later</td><td>Fit branches to actual guide forks and available gcells. Compare
+direct critical sinks, the existing dedicated stage and less balanced trees. Time source loading and every
+side path. Recheck the realized netlist and guide after all late edits.</td></tr>
+</tbody></table>
+
+<h3 id="late-remap">First physical experiment · remap before growing the core</h3>
+<p><strong>Trigger on a global planning request for more area.</strong> The initial native cover supplies
+real cells and pins for placement. Keep enough provenance to recover the cuts, alternatives and source
+color of an affected cone. Reopen that cone while the global plan is still provisional, before declaring
+stability, siting clocks, realizing any virtual buffers or routing individual nets. Use estimated demand
+from the planner. No detailed-route feedback is needed to trigger this experiment.</p>
+<blockquote>Initial cover → placement → global plan requests growth → local trial at the same core
+size → fresh global plan → accept a passing plan or restore the original growth request.</blockquote>
+<p>Start at <code>growth_pending = overflow_left &amp;&amp; may_grow</code> in
+<a href="../../pass/place/place.cpp">place.cpp</a> before the
+<a href="../../lhd/lhd_kernel_synth.cpp">driver handles a routing-driven <code>Placement_area_restart</code></a>.
+Today that path can skip
+the real-capacity verdict. Preserve the selected round, the proposed new area and the reason for growth.
+Fixed cores, hard macros and exhausted restart budgets can suppress growth. Report those cases separately.
+Keep the existing restrictions. A future trial on persistent local pressure could cover them without
+authorizing area growth.</p>
+<p><strong>Keep it off the default path while it is measured.</strong> The trial saves state, tries and may
+restore. The default run avoids that kind of search unless correctness needs it. Run it behind an internal
+switch, at most once per growth request. When the budget runs out, record the obstruction and the rejected
+candidates in the workdir so the next invocation can map with them. Use the existing mid-flow paths as
+controls. Whole-color resynthesis (<code>synth.place.io_resynth</code>) runs one round with a placement
+restart and requires the ABC mapper today. The final cone step is <code>pass.place.resynth.final</code>.</p>
+<table>
+<thead><tr><th>Global planning signal</th><th>Try first on noncritical logic</th><th>Measure at fixed core area</th></tr></thead>
+<tbody>
+<tr><td>Pin or site pressure near a congested edge</td><td>Absorb an inverter, simplify a cone, or
+choose a smaller legal cell. Move slack-rich neighbors into adjacent free sites.</td><td>Freed sites,
+pin demand and remaining capacity in the affected gcells.</td></tr>
+<tr><td>Excess demand across a cut</td><td>Regroup a shared term or compute it on the far side if its
+inputs already cross. Compare a different color output cut.</td><td>Crossing demand and overflow on the
+target cut and adjacent cuts.</td></tr>
+<tr><td>Wide driver with no room for its predicted tree</td><td>Free space around the fork by moving
+unrelated noncritical logic, or change the producer cover and polarity.</td><td>Predicted branch area,
+pins and track demand, including new loads upstream.</td></tr>
+</tbody></table>
+<ol>
+<li>Use the planner's worst edges, cut and gcells to select one small cone or color. Rank movable
+neighbors by available setup and hold slack. Protect critical paths and treat unknown slack as unsafe.
+Skip diffuse or search-limited failures when there is no local opportunity.</li>
+<li>From the same checkpoint compare ordinary growth, local moves alone, native remap alone and remap
+with bounded local movement. Freeze the exterior, fixed pins, macro sites, state and source-defined
+groups. Honor no-resynthesis, no-sizing and no-buffer-edit controls separately. Do not spend a full
+placement restart on each candidate.</li>
+<li>Allow a locally useful change even if total cell area or estimated WNS worsens within a declared
+budget. Require lower demand at the obstruction, no new hotspot, and preserved constraints and
+protected path margins. Prove the changed cone, legalize locally, invalidate changed hints and RC,
+then recompute boundary timing, virtual demand and the global plan at the original dimensions.</li>
+<li>Require the normal real-capacity verdict before declaring success. Bound trial count, elapsed time
+and visits per growth request. If it still needs growth, restore the saved graph, placement, timing and
+plan, then resume the original area decision without looping. Do not resume global placement after stability.</li>
+</ol>
+<p><strong>Score the intervention</strong> by growth requests avoided, requested versus accepted core
+area, overflow, unresolved nets, displaced cells and added planning seconds. Only afterward run normal
+realization and detail on the winning plan. Check whether the saved area survives without extra retries
+or unacceptable extracted timing loss. Use an eligible generated-core case for this test and report
+how often the trigger actually fires.</p>
+
+<h3 id="skewed">Separate realization check · recover the full-source-tile case</h3>
+<p>Replay the Rocket failure at <a href="../../pass/place/legroute_buffer_plan.cpp">branch planning</a>.
+Check the direct sinks plus child stages on every candidate, including fallback and retry. If the source
+tile is full, try a bounded search along legal nearby guide branches for a first stage, regroup sinks or
+request local reallocation. Check remaining area as well as slot count, pin access, tracks and detour.
+An infeasible tree must report the blocked resource, driver and excess and fail the cap check. Never label
+an over-cap fallback as clean.</p>
+<p>Permit an in-place complementary combinational root or receiver only where the cover recorded a proven
+polarity alternative. Check site fit, pin geometry, other-input slack and hold. Otherwise pay for a legal
+inverter stage. Keep logic duplication in the mapper. Roll back the local edit and incident wires together
+on lost legality, connectivity or timing.</p>
+<p>The <a href="2r-realization.html">GT2N SHA3 trial</a> illustrates why to rerank after repair.
+Redistributing area cut a 600-sink XOR's extracted root load from 363.65 to 0.95 fF. The next limiting
+path used a fully routed 130-sink NOR with a 2,160.6 ps crossing. Two tree segments remained open.
+Use that as a failure fixture, with no frequency claim.</p>
+
+<h3 id="step7-status">Feed back only what can change a decision</h3>
+<p>For a subsequent run, let <a href="../../pass/place/resynthesize.cpp">local resynthesis</a>
+look past a shared combinational driver when an ordinary fanout-free cone stops too early.
+Freeze exterior logic and placement. Preserve every side output, price all outside loads, prove the
+replacement, legalize locally and refresh the global plan. Bound candidates and retries by measured cost.
+Compare against no remap and the existing cone selector on identical checkpoints.
+<a href="https://arxiv.org/abs/2408.07886">PigMAP</a> suggests using placement in mapping. Test measured
+local wire costs here before paying for an extra global placement.</p>
+<details open>
+<summary>Experiments that change the burden of proof</summary>
+<ul>
+<li>The <a href="../../pass/tmap/README.md">removed fanout price</a> improved placed PicoRV32 WNS on
+8/8 seeds but worsened routed WNS from −0.43 to −1.44 ns at 5 ns. Routed Ibex TNS lost on 4/4 seeds.
+A fixed fanout penalty needs new evidence before reconsideration.</li>
+<li>In the earlier SHA3 cone test the 10% arm improved pre-route WNS from −70.95 to −43.49 ps.
+Once both replays routed cleanly, setup TNS was −192.18 ps versus −104.64 ps for single-path selection.
+Check near-critical endpoints as well as the original worst path.</li>
+<li>Earlier span-only tightening and a slack tier in the fast virtual model lost routed quality.
+The latter won 3/8 PicoRV32 seeds, with median frequency falling from 1279.6 to 1264.0 MHz.
+Keep the late critical-stage comparison. Defer broader choice generation, new technology databases and
+whole-design searches until a measured miss requires them.</li>
+</ul>
+</details>
+
+<h2 id="evaluation">4. Decide using complete routes</h2>
+<ol>
+<li><strong>Check correctness cheaply.</strong> Build small in-repo fixtures for cap − 1, cap, cap + 1,
+a single 100-load flop, repeated cross-color bus reads, macro and primary drivers, mixed Q/QN, constrained
+reset and gated clocks, and a full source tile. Test source/CLI conflicts and incremental replay.
+Require independent pin counts and equivalence before measuring QoR. Record proof failures, timeouts
+and unsupported cases separately. The prior PicoRV32 cap-12 Yosys check proved 63,811 points.
+The native LEC encoder failed even on self-comparison, so track that separately.</li>
+<li><strong>Isolate causes.</strong> Pin one optimized build, RTL, libraries, memory mapping, SDC, floorplan,
+threads and seeds. Rerun PicoRV32 at 4/8/12/16/20/8192 with ABC, USYN + ABC mapping and USYN + native.
+Separate <code>synth.covers=false</code> from auto and cold from warm. Test Minion and Rocket at 12/16
+with explicit memory choices. Compare cleanup, structural choices, color changes, model and realization
+individually before combining them. Report synthesis time and peak memory alongside QoR.
+Use a fresh workdir per run and at least eight seeds on PicoRV32. Three seeds once read a 7-of-8 loss
+as harmless. Keep <code>synth.place.io_resynth=0</code> unless resynthesis is the arm under test. Never
+time heavy cases concurrently.</li>
+<li><strong>Screen, then confirm.</strong> Start on LiteEth, SHA3 and NVDLA C. Confirm on all HighTide
+SHA3, LiteEth and NVDLA A/C/M/O/P pairs on ASAP7 and SKY130HD. Keep global failures such as O on both
+processes and SKY130HD SHA3 in the denominator. First hold core area fixed, then sweep density with
+the same power grid and pin constraints. Use paired seeds and repeat identical runs to estimate GP noise.
+Freeze DEF and guides for router-only replays. Regenerate placement for each changed netlist.</li>
+<li><strong>Run OpenROAD two ways per candidate.</strong> First read the same LiveHD pre-route DEF with
+its power and clock geometry, record legalization moves and route. Then read the matching pre-route
+Verilog, retain mapping, buffers and clocks, and let OpenROAD re-place and try denser cores. Match
+layers, macros, grid, timing constraints and repair budget. Report any PDN, CTS or capacity differences
+separately. The earlier netlist re-floorplan lacked a regenerated power grid.</li>
+</ol>
+<table>
+<caption>One row per design, process, flow, density and seed</caption>
+<thead><tr><th>Decision order</th><th>What to retain</th></tr></thead>
+<tbody>
+<tr><td>Eligibility</td><td>Proof, placement legality, fanout and electrical checks. Record global overflow,
+unrouted nets, rebuilt guide residuals, first-pass clean fraction, retries, missing nets, opens and geometry
+errors separately. Inspect final <code>qor.place.route.complete</code>, findings and exported DEF after
+all repairs. Keep standalone successes distinct from integrated ones.</td></tr>
+<tr><td>1 · Frequency</td><td>Re-extract clean routes with matched OpenRCX and OpenSTA, propagated clocks,
+fixed I/O delays and both clock edges. Report RC coverage, setup limit by period sweep, setup/hold WNS
+and TNS, gating, recovery/removal and unconstrained paths. A setup limit with a negative min check
+is provisional. SKY130HD A measured 104.2 versus 104.5 MHz on matched DEFs, while the same-edge estimate
+alone gave 150.54 MHz.</td></tr>
+<tr><td>2 · Density</td><td>At comparable timing, report the smallest clean core, achieved utilization,
+cell area by class, macro/PDN exclusions, wire length, vias and local pin pressure. Extra buffers occupying
+the same die do not count as a density gain.</td></tr>
+<tr><td>3 · Runtime</td><td>Report wall and CPU seconds for synthesis, placement, global route, detail search,
+verification and rejected repairs. Include total elapsed time and retry counts. Use matched thread counts,
+medians, worst seeds, win counts and failures.</td></tr>
+</tbody></table>
+<p><strong>Promotion rule.</strong> Keep a new mapping heuristic only if the paired results preserve clean
+handoffs and timing safety, reduce retries or improve the ranked objectives beyond repeat noise, and
+retain incremental reuse. Publish regressions by case. If a placement gain disappears after extraction,
+keep the simpler control. Remove a heuristic that loses everywhere. A mixed result keeps it selectable.
+Record the evidence in <a href="../../pass/tmap/README.md">pass/tmap/README.md</a>.</p>
+
+<h3 id="defaults">Deliver USYN + native as the user default</h3>
+<p>Keep the synthesis choice independent of technology mapping. Verify ABC synthesis can hand off to
+native mapping before advertising that combination. Keep explicit ABC mapping for comparison. Document
+unsupported combinations and fail clearly if a requested provider is unavailable. Avoid silent backend
+switches. Audit placement too. The <a href="../../pass/tmap/tmap_provider.cpp">native providers</a> include
+<code>native.color</code> and <code>native.color.delay</code>, while the driver's whole-color trial list
+still requests ABC. <code>synth.place.io_resynth</code> (default 5) also runs only with the ABC mapper, so
+a native default silently drops the mid-flow resynthesis. Port it or retire it, and report which.
+Treat the requested default as a distinct deliverable from experimental heuristics.</p>
+<p>Test implicit versus explicit USYN + native on fresh and replayed workdirs, including provider identity
+in reports, manifests and cache keys. Cover CLI, pass entry points, help, examples and the ABC-free build
+(<code>--define=livehd_abc=false</code>). Run <code>bazel test -c opt --config=all //...</code> for the
+implementation. Keep external benchmarks outside LiveHD tests. Credit adopted methods in the project
+acknowledgements with the implementation.</p>
+</main>
+<footer>LiveHD TODO · 2f-fanmap</footer>
+</body>
+</html>

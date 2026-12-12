@@ -421,7 +421,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
       if (up.net == kNone || netlist.driver_of(up.net) == kNone) {
         return {};
       }
-      // The pair, else the lone inverter absorbed by the cell's input-complemented twin (todo 2f-fanout, F5/F7).
+      // The pair, else the lone inverter absorbed by the cell's input-complemented twin.
       const auto second = netlist.cell_of(netlist.driver_of(up.net));
       if (tree_kind(second) < 0 && definition_of(second) == home && bound.cell_context[second] == bound.cell_context[c]) {
         up = {input_net(second), 2};
@@ -497,7 +497,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
     }
     return true;
   };
-  // Every occurrence of a buffer group hands all its loads to the net in front of it (todo 2f-fanout, F2/P9: the
+  // Every occurrence of a buffer group hands all its loads to the net in front of it (the
   // realization with real required times decides how many tree cells a net needs). The buffer stays on that net in
   // the timer, driving nothing, and is deleted when the result is written. False when an occurrence cannot: a load
   // outside the buffer's own definition occurrence (a port), a net in front that is not driven or would pass the cap.
@@ -661,7 +661,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
           }
         }
       }
-      // Then the critical inputs that read a tree cell, each one level up (todo 2f-fanout, F6).
+      // Then the critical inputs that read a tree cell, each one level up.
       bool flipped = false;
       if (options.max_fanout >= 2) {
         const auto& ports = cells.cells().type(gate_of[current]);

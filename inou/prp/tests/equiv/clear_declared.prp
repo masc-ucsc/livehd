@@ -2,7 +2,7 @@
 :name: clear_declared
 :type: equiv
 */
-// 3f-fluid D (R3/R4): a declared `clr:Clear` input (any name) is the unit's
+// A declared `clr:Clear` input (any name) is the unit's
 // clear, and the body may read it like `reset`. A register with a reset value
 // takes `reset | clr`; `clear_pin=false` keeps one on reset only; an empty
 // register (`= nil` whose `.[valid]` is read) becomes empty again; a register

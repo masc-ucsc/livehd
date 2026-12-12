@@ -2,7 +2,7 @@
 :name: stage_timecheck_off_tokens
 :type: simulation
 */
-// 3f-fluid FM review: a `::[timecheck=false]` mod with a `stage[N]` under an
+// A `::[timecheck=false]` mod with a `stage[N]` under an
 // `if` follows its tokens (its conditional caller does not clock-gate it), but
 // only that `if` reads its condition with the token: its other registers, the
 // unconditional stage `d` and `last`, still load under the CURRENT call

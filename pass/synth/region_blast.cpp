@@ -1872,7 +1872,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     bool flop_boundary = gu::is_type_flop(n)
                          && (options.logical_state ? !logical_sources.contains(n.get_debug_nid())
                                                    : !options.map_register || clk_demoted.contains(n) || reset_demoted.contains(n));
-    // A LATCH is a boundary in BOTH modes, unconditionally (2f-latch M2).
+    // A LATCH is a boundary in BOTH modes, unconditionally.
     // TERMINOLOGY TRAP: an ABC/AIGER "latch" is an edge-triggered unit-delay
     // register on an implicit global clock, NOT a level-sensitive latch — and
     // ABC's BLIF reader silently DISCARDS the `.latch` control tokens. So
@@ -2043,7 +2043,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         continue;  // flop: a 1-bit latch in seq mode, a native boundary in !seq mode -- never bit-blasted
       }
       if (op == Ntype_op::Latch) {
-        continue;  // level-sensitive latch: always a native boundary (2f-latch M2), never bit-blasted
+        continue;  // level-sensitive latch: always a native boundary, never bit-blasted
       }
       if (icg_absorbed.contains(n)) {
         continue;  // a recognized clock gate's AND / 1-bit identities: the ICG cell computes the gated clock

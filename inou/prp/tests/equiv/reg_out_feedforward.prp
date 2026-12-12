@@ -5,7 +5,7 @@
 :pyrope_top: addreg
 */
 
-// 2d-reg — a feedforward register OUTPUT on a mod (`-> (reg q:U9@[1])`):
+// A feedforward register OUTPUT on a mod (`-> (reg q:U9@[1])`):
 // the q pin is the output; the unconditional write makes it a stage
 // crossing, so sigma(q) = 1 matches the declared landing cycle. No initial =>
 // NO reset input is minted.

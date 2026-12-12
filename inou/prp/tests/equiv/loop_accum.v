@@ -1,4 +1,4 @@
-// Golden for loop_accum.prp (task 2u): z = 3*a, w = a, with a an unsigned u8.
+// Golden for loop_accum.prp: z = 3*a, w = a, with a an unsigned u8.
 module \loop_accum.top (
    input signed [7:0] a
   ,output signed [9:0] z

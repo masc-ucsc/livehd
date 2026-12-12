@@ -60,7 +60,7 @@ struct Design_options {
   // Its converted states are emitted as body-less provisional cell instances
   // (write_physical_module) instead of Flops.
   Physical_selector physical{};
-  // 2d-domplace U21: fold registers on recognized clock gates of this domain
+  // fold registers on recognized clock gates of this domain
   // (synth::fold_gated_clocks) on the flat design top right before it is
   // partitioned. Only the domino profile sets it.
   std::optional<synth::Gated_fold_options> gated_fold{};

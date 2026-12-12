@@ -4,7 +4,7 @@
 :error: fluid output 'r' declares a landing cycle
 :help: drop the
 */
-// 3f-fluid E: a fluid output with a landing cycle.
+// A fluid output with a landing cycle.
 pub fluid fluid_output_timing(a:U8) -> (r:U8@[1]) {  // locate_error_here
   r = a
 }

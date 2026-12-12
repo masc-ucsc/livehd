@@ -27,7 +27,7 @@ TEST(RulegenInteger, DecimalCostsAndHexadecimalRuleLiterals) {
   EXPECT_EQ(value, -10);
 }
 
-// bool01 is implemented in the runtime; the rest are declared only (milestone G).
+// bool01 is implemented in the runtime; the rest are declared only.
 const char* const kAnalyses = R"(
 (analysis bool01 (x) :type bool  :spec (and (<= 0 x) (<= x 1)))
 (analysis range  (x) :type Range :spec (and (<= LO x) (<= x HI)))
@@ -180,14 +180,14 @@ TEST(RulegenLint, FreshQuestionMarkAndCreateConstOfIt) {
 TEST(RulegenLint, ChoiceArms) {
   EXPECT_TRUE(mentions(lint_text("(choice c (Mult (as x ?q)) => 0 | x [?q := 1] :example (Mult $x 3))"), "choice arm without a ?-assignment"));
   EXPECT_TRUE(mentions(lint_text("(choice c (Mult (as x y)) => 0 [?q := 0] :example (Mult $x 3))"), "binds no ?literal"));
-  EXPECT_TRUE(mentions(lint_text("(choice c (Mult (as x ?q)) => x [?q := x] :example (Mult $x 3))"), "milestone (J)"));
+  EXPECT_TRUE(mentions(lint_text("(choice c (Mult (as x ?q)) => x [?q := x] :example (Mult $x 3))"), "needs expression choices"));
   EXPECT_TRUE(mentions(lint_text("(simplify c (Mult (as x ?q)) => 0 [?q := 0] :example (Mult $x 3))"), "only `choice` arms"));
   EXPECT_TRUE(lint_text("(choice c (Mult (as x ?q)) => 0 [?q := 0] | x [?q := 1] :example (Mult $x 3))").empty());
 }
 
 TEST(RulegenLint, AttributesProfilesProofsAndExamples) {
   EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Not{bogus} x) :example (Not $x))"), "unregistered contract attribute {bogus}"));
-  EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Not{proven} x) :example (Not $x))"), "milestone F"));
+  EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Not{proven} x) :example (Not $x))"), "Hotmux obligation machinery"));
   EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Xor x -1) :expect (nonesuch rhs) :example (Not $x))"), "unknown cost profile `nonesuch`"));
   EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Xor x -1) :expect (synth middle) :example (Not $x))"), "lhs or rhs"));
   EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Xor x -1) :proof magic :example (Not $x))"), ":proof is"));

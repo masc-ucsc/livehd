@@ -740,7 +740,7 @@ protected:
   // unit's default-only prologue (`b:u8 = g(a=a)`): kept as calls in its own
   // walk (user ruling 2026-09-28 (39)), see try_inline_func_call.
   absl::flat_hash_set<int64_t> default_prologue_calls_;
-  // 1i-inline — the `inl<N>_<port>` locals an inlined `comb` frame mints for
+  // The `inl<N>_<port>` locals an inlined `comb` frame mints for
   // the CALLEE's output ports. io_output_names_ holds only the TOP unit's own
   // ports (initialize_stream_port_abi), and an inlined output is declared with
   // a bare `type_spec` so it carries no storage mode either — which left it
@@ -798,8 +798,8 @@ protected:
     std::optional<std::string> init_ref;
     std::optional<std::string> shape_tmp;
     uPass_detuple_registry::Layout fields;
-    bool init_nil{false};                                       // `reg t:T = nil`: an empty tuple register (3f-fluid A)
-    bool mut_nil{false};                                        // `mut t:T = nil`: every field starts invalid (3f-fluid A)
+    bool init_nil{false};                                       // `reg t:T = nil`: an empty tuple register
+    bool mut_nil{false};                                        // `mut t:T = nil`: every field starts invalid
     std::optional<std::pair<std::string, std::string>> stages;  // `stage[N] t:T = …`: (min, max) for every leaf
   };
   struct Detuple_split {
@@ -810,7 +810,7 @@ protected:
     // The first whole-tuple store is the CONSTRUCTION (its unnamed values bind
     // like call arguments); later whole-tuple stores are plain assignments.
     bool whole_bound{false};
-    // `reg t:T = nil` (3f-fluid A): its leaves are empty registers sharing one
+    // `reg t:T = nil`: its leaves are empty registers sharing one
     // valid, so a whole-tuple write also writes `t.[valid]`.
     bool init_nil{false};
   };
@@ -826,7 +826,7 @@ protected:
   // (`type_spec(io.a,T)...; declare(io,none,wire)`). Cache that already-seen
   // shape so the declaration can split immediately without looking ahead.
   absl::flat_hash_map<std::string, uPass_detuple_registry::Layout> detuple_predecl_fields_;
-  // 2f-defaulted_tuple — the NAMED-child twin of detuple_shape_fields_.
+  // The NAMED-child twin of detuple_shape_fields_.
   //
   // prp2lnast lowers a tuple type's field two different ways. Without a
   // default (`type D = (a:bool, b:u5)`) the field is a `typed_field` and
@@ -857,7 +857,7 @@ protected:
   bool try_detuple_declare();
   bool try_detuple_store();
   bool try_detuple_store_impl();
-  // 3f-fluid A: does the unit being lowered read a `.[valid]` anywhere? The
+  // does the unit being lowered read a `.[valid]` anywhere? The
   // detupler's valid markers (empty tuple registers, `mut t:T = nil`) are
   // emitted only then, so a design that never reads a valid is unchanged.
   bool unit_reads_valid();
@@ -876,7 +876,7 @@ protected:
   void detuple_flush_pending_decl();
   void detuple_flush_pending_before_current();
   void detuple_publish_named_type(std::string_view name, std::string_view rhs);
-  // 2f-nested_type — flatten a (possibly NESTED) tuple VALUE into dotted leaf
+  // flatten a (possibly NESTED) tuple VALUE into dotted leaf
   // paths, so a whole-tuple assignment can bind it against a split destination
   // whose field names are themselves dotted leaf paths. Flat input yields the
   // same list it went in as.
@@ -1012,7 +1012,7 @@ protected:
   const Lnast_io_entry* array_actual_port(std::string_view name) const;
   void stash_sub_instance_port_facts(std::string_view handle, const std::shared_ptr<Lnast>& callee, const std::vector<Spec_port>* out_inject = nullptr);
 
-  // ── generic `<T,…>` per-call-site binding (2f-generics) ──────────────────
+  // ── generic `<T,…>` per-call-site binding ──────────────────
   // One resolved binding per generic name: pure type-macro expansion — the
   // bound type substitutes into `a:T` params, `-> (r:T)` outputs and body
   // `:T` slots; normal typing rules apply afterwards (no special coercion).
@@ -1026,7 +1026,7 @@ protected:
     // A CONSTANT-valued generic (`f<3>`): the literal substituted for body reads
     // of the generic name (`r = a + N` → `a + 3`). Non-empty ⇒ constant bind;
     // `kind`/`max`/`min` still carry its envelope (so a constant bound into a
-    // type slot has a width — todo 3g D). Never inferred (explicit/default only).
+    // type slot has a width). Never inferred (explicit/default only).
     std::string const_text = {};
     std::shared_ptr<Bundle> const_record;
     bool is_value() const { return const_record || !const_text.empty(); }
@@ -1039,7 +1039,7 @@ protected:
     std::optional<Dlop> decl_min = {};
     // A LAMBDA-valued generic (`f<inc>`): the bound callee name, registered in
     // func_param_bindings_ (frame-tagged) so a body call `F(v)` dispatches to
-    // it (todo 3g A).
+    // it.
     std::string func_name = {};
     // This bind came from the DECLARATION DEFAULT (`<N=8>`), not from an
     // explicit `<…>` argument and not from inference. A call that defaults
@@ -1049,7 +1049,7 @@ protected:
   };
   // One explicit `<…>` argument at a call site. `value` is the bound entity's
   // text (a type ref / tmp, a constant, or a lambda name); `name` is set for a
-  // NAMED bind (`f<T=u8>`, todo 3g C) and empty for a positional one.
+  // NAMED bind (`f<T=u8>`) and empty for a positional one.
   // `src_name`/`src_base` are a bare identifier's SOURCE spelling (see
   // Actual::src_name).
   struct Generic_actual {
@@ -1286,7 +1286,7 @@ protected:
   std::shared_ptr<Lnast> clone_template_specialized(const std::shared_ptr<Lnast>& tmpl, const std::string& mangled, const std::vector<Spec_port>& inject,
                                                     const std::vector<Spec_port>& vports, const std::string& vname, const std::vector<Spec_port>& out_inject,
                                                     const absl::flat_hash_map<std::string, Generic_bind>& type_subst);
-  // 2f-generic_port_width — fold a deferred port bound of `tmpl` (a `%tmp`
+  // fold a deferred port bound of `tmpl` (a `%tmp`
   // defined by its straight-line body prologue, a generic name, or a literal)
   // under `binds`. nullopt = not a compile-time integer; `unbound` (when set)
   // receives the first generic of `tmpl` the bound needs but `binds` lacks.
@@ -1372,7 +1372,7 @@ protected:
   // `init` function-name string or the `init.N` overload list, tuple order.
   std::vector<std::string> init_candidates_of(std::string_view tn);
 
-  // ── overload-gathering call dispatch (2f-overload) ───────────────────────
+  // ── overload-gathering call dispatch ───────────────────────
   // One gathered/parsed actual argument of a call. Hoisted out of
   // try_inline_func_call so the overload pre-resolution and the normal bind
   // path gather identically (gather_actuals).
@@ -1631,7 +1631,7 @@ protected:
   // false=seed, true=value) in tolg — the only way to get a mux (no select node).
   void emit_staging_guarded_store(const std::string& cond, const std::string& dst, const Lnast_node& value);
 
-  // 2f-mem_comptime_init — when a reg-array declare's initializer is a ref to a
+  // When a reg-array declare's initializer is a ref to a
   // fully-comptime bundle (built by a loop, not a tuple literal), tolg can't
   // resolve it (it only sees literal tuple_adds). Cursor is at the declare
   // node. If this is such a case, materialize the bundle's flattened comptime
@@ -1651,7 +1651,7 @@ protected:
   // vector shaped by `dims`. Returns the name of the outermost tuple temp.
   std::string materialize_array_literal(const std::vector<int64_t>& dims, size_t level, const std::vector<Dlop>& flat, size_t start);
 
-  // 2f-nil_diag — an if/match/while condition that folds to a nil (Type::Nil)
+  // An if/match/while condition that folds to a nil (Type::Nil)
   // value is an illegal use of nil in a conditional: emit a compile error.
   // `which` names the construct ("if"/"match"/"while") for the message. The
   // cursor must be on the condition node (its span is used). Template bodies
@@ -1766,11 +1766,11 @@ protected:
   // Type-valued generic used as a constructor/cast in the body (`T(a)` with T
   // bound to `u8`): maps the generic's FRAME-TAGGED name (`inl<N>_T`, as read
   // in the body) to the concrete cast token (`u8`/`s4`/`bool`) so
-  // try_lower_typecast reclassifies `T(a)` as that scalar cast (todo 3g A).
+  // try_lower_typecast reclassifies `T(a)` as that scalar cast.
   // Frame-scoped and saved/restored around each body walk, like
   // func_param_bindings_.
   absl::flat_hash_map<std::string, std::string> generic_cast_binds_;
-  // 3f-fluid G cleanup: the results of handshake reads (`x.[valid]`,
+  // The results of handshake reads (`x.[valid]`,
   // `.[retry]`, `.[fire]`): Bools, so a scalar cast converts them.
   absl::flat_hash_set<std::string> handshake_bool_;
   // Tuple registers declared `reset_pin=false` (raw): never empty, so a whole
@@ -1953,7 +1953,7 @@ protected:
     absl::flat_hash_set<std::string> regs;       // declared `reg`
     absl::flat_hash_set<std::string> arrays;     // declared with an array type (also via a `type` alias)
     absl::flat_hash_set<std::string> comptimes;  // declared `comptime` (never a carry of a rolled body)
-    // 3f-fluid C: the names whose valid may be false -- a `= nil` store or an
+    // The names whose valid may be false -- a `= nil` store or an
     // explicit `x.[valid] = …` write, closed forward through every statement
     // that reads one (flow-insensitive, so conservative). A valid does not cross
     // a lifted loop body's ports, so such a name never becomes one (the loop

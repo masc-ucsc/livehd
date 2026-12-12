@@ -5,7 +5,7 @@
 :verifier_fail: 0
 */
 
-// Corner cases for the new typesystem (task 1v in todo/). These
+// Corner cases for the new typesystem. These
 // exercise behaviors NOT covered by the phase8_*.prp suite:
 //   - using a variable as a type (`mut b:a = ...`)
 //   - structural equality across different named types (`==` is structural)
@@ -16,7 +16,7 @@
 //   - heterogeneous bundle poison for `[bits]` (complex-typed field)
 //
 // Nominal type identity (`is`) and the `.[typename]` attribute were removed
-// (task 1f-is_typename) — structural `does`/`equals`/`case` are the only
+// — structural `does`/`equals`/`case` are the only
 // type-comparison ops, so this file no longer asserts on typenames.
 //
 // Cases that would require a compile-error path (writing a `const`,

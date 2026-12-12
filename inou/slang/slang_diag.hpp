@@ -2,11 +2,11 @@
 #pragma once
 
 // slang DiagnosticClient that routes slang's lexer/parser/elaboration
-// diagnostics into LiveHD's diag::Sink (todo/ 1s subtask C) instead of the
+// diagnostics into LiveHD's diag::Sink instead of the
 // TextDiagnosticClient-to-stderr path. Each slang ReportedDiagnostic becomes
 // one livehd::diag::Diagnostic: severity mapped, code = slang's stable
 // diagnostic name, pass = "inou.slang", span minted through the shared
-// slang_loc helper (same conversion the LNAST importer uses, subtask D).
+// slang_loc helper (same conversion the LNAST importer uses).
 
 #include <string>
 #include <utility>

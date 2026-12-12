@@ -3,7 +3,7 @@
 :type: error
 :error: is only valid inside a .fluid. lambda
 */
-// 3f-fluid E: a `try` that ends a code block of a comb is a statement, never the
+// A `try` that ends a code block of a comb is a statement, never the
 // block's value, and is an error outside a `fluid` lambda.
 pub comb try_block_value_outside_fluid(a:U8) -> (o:U8) {
   mut x:U8 = a

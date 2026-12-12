@@ -4,7 +4,7 @@
 :error: .clock_pin. on a .stage. pipe call
 :help: bind the Clock at the call
 */
-// 3f-fluid G: the Clock of a pipe called from a fluid body is bound at the
+// The Clock of a pipe called from a fluid body is bound at the
 // call (`p(…, clock=g)`); a `clock_pin=` on the declaration reached only the
 // valid bits, and the call then had two Clock variables to choose from.
 pipe[3] inc3(a:U8) -> (c:U9) { c = a + 1 }

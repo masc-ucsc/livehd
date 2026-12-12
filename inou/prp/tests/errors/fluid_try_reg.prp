@@ -4,7 +4,7 @@
 :error: is declared inside a .try.
 :help: declare it before
 */
-// 3f-fluid E: a register belongs to the stage; a try restores what it wrote.
+// A register belongs to the stage; a try restores what it wrote.
 pub fluid fluid_try_reg(a:U8) -> (o:U8) {
   try {
     reg q:U8 = 0  // locate_error_here

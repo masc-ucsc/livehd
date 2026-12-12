@@ -2,7 +2,7 @@
 :name: clear_memory
 :type: simulation
 */
-// 3f-fluid D (R3): a register array with a reset value is cleared like it is
+// A register array with a reset value is cleared like it is
 // reset (every entry restored in one cycle through the whole-array reset);
 // `clear_pin=false` keeps one on reset only.
 mod mem(we:Bool, wa:U2, din:U8, ra:U2) -> (o:U8@[0], p:U8@[0]) {

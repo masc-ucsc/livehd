@@ -77,12 +77,12 @@ namespace {
 
 // Built-in flow, for combinational and sequential regions alike: latches only
 // carry the registers across ABC so it can optimize the logic BETWEEN them.
-// Retiming (`dretime`) is deliberately NOT in it (2opt-freq E ruling): moving
+// Retiming (`dretime`) is deliberately NOT in it: moving
 // registers reshapes the latch count/order, which (a) drops the register-
 // preserving flop read-back to anonymous per-latch flops (breaking the tier-1
-// name correspondence post-synthesis LEC relies on, 3a-synth), (b) loses the
+// name correspondence post-synthesis LEC relies on), (b) loses the
 // din-cone source attribution, and (c) is a latency-visible transform the
-// 2opt-freq loop's cycle-accurate gate forbids. Opt in explicitly per run or
+// frequency-optimization loop's cycle-accurate gate forbids. Opt in explicitly per run or
 // per region when that is understood: `--set pass.abc.flow="strash; &get -n;
 // &dc4; dretime; &dch -f; &nf {D}; &put"` (the read-back stays robust to
 // reshaped latches).
@@ -931,7 +931,7 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
 
   ctx.resume_graph();
 
-  // --- QoR read-back (2opt-freq A): critical delay/area/gates from the Liberty
+  // --- QoR read-back: critical delay/area/gates from the Liberty
   // pin-to-pin data while the flow's result is still a mapped LOGIC network
   // (Abc_NtkDelayTrace requires one; the netlist conversion below is only for
   // the gate read-back). Per-region numbers: paths crossing the region or

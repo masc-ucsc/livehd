@@ -288,7 +288,7 @@ Phase_t<Pin> resolve_phase(Pin p, bool stop_at_clock_cell = false) {
       if (stop_at_clock_cell) {
         break;  // the cell IS the root for this caller (see the parameter note)
       }
-      // 2f-latch M9. A gated clock's ROOT is its REFERENCE clock: the cell is an
+      // A gated clock's ROOT is its REFERENCE clock: the cell is an
       // enable, not a new clock domain, so a gated flop and an ungated one on
       // the same reference share ONE commit class and therefore one slot.
       //
@@ -2492,7 +2492,7 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
   for (auto n : def->body().nodes()) {
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::Or) {
-      // 3f-fluid D: upass.tolg routes every clear through one marker Or per
+      // upass.tolg routes every clear through one marker Or per
       // unit whose driver pin is named `__clear_sync…`; its cone is a clear
       // term, which lets the gate below accept a domain mixing reset and
       // reset|clear (or clear-only) state.
@@ -2521,7 +2521,7 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
     // lnast_llvm), so it must not require reopening the shared clock.
     if (op == Ntype_op::Flop || op == Ntype_op::Fflop || op == Ntype_op::Latch) {
       const bool is_async = (op != Ntype_op::Latch) && const_true(gu::get_driver_of_sink_name(n, "async"));
-      // 3f-fluid D (decision Q3): an async register's CLEAR stays synchronous,
+      // An async register's CLEAR stays synchronous,
       // lowered by upass.tolg as `din = sel ? reset value : din` whose select
       // is a marker pin named `__clear_sync…`. That synchronous load needs the
       // clock edge, so it reopens the gate exactly like a synchronous reset.
@@ -2860,7 +2860,7 @@ std::optional<Icg_cone> resolve_icg_depth(const hhds::Pin_class& clock_pin, cons
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// 2f-latch M9 — Clock_cell: recognition and materialization.
+// Clock_cell: recognition and materialization.
 
 std::optional<Icg_cone> clock_cell_cone(const hhds::Node_class& n, const Design_clocks& clocks) {
   if (gu::type_op_of(n) != Ntype_op::Clock_cell) {
@@ -4195,7 +4195,7 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
       }
     }
 
-    // 3f-fluid B (R1): a multi-stage callee follows its tokens (in-flight ones
+    // A multi-stage callee follows its tokens (in-flight ones
     // complete, each state register loads under its own token valid), so the
     // whole-callee gate, which would freeze them, applies only to a callee
     // with no value past cycle 0 (the single-stage freeze, ruling 2026-11-25).
@@ -4265,7 +4265,7 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
       return std::to_string(pid);
     };
     // Validate every domain before creating gates or rewiring the instance.
-    // 3f-fluid D: a clear reopens the gate exactly like reset. State on
+    // A clear reopens the gate exactly like reset. State on
     // `reset`, on `reset | clear`, on `reset | other_clear` or on a clear
     // only (the synchronous clear of an async register) share one domain:
     // once the clear terms are set aside, every binding must be the same

@@ -1363,7 +1363,7 @@ upass::Vote uPass_bitwidth::process_popcount(std::string_view dst_name, Bundle& 
   // hold the value), and get_sbits() then reports 64 — but the popcount of a
   // 128-bit all-ones value is 128, which would violate the bw-soundness check
   // against a [0,64] range. Leave the result unbounded for a wide input; the
-  // concrete count is supplied by hlop (Dlop::popcount_op). (2f-bignum: no const
+  // concrete count is supplied by hlop (Dlop::popcount_op). (no const
   // op — or its range — is computed in LiveHD for values hlop owns.)
   if (in.unbounded) {
     // A wide input still has its declared width.

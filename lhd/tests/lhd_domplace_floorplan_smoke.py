@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""2d-domplace placement into an imported pinless floorplan frame too narrow
+"""Domplace placement into an imported pinless floorplan frame too narrow
 for two anchors side by side: each two-row anchor fragments the row pairs
 above and below it, and a frame without a wide enough row pair fails
 atomically, naming the cell."""

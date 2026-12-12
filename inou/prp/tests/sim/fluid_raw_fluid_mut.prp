@@ -2,7 +2,7 @@
 :name: fluid_raw_fluid_mut
 :type: simulation
 */
-// 3f-fluid L (review fix): a raw fluid body follows the mod rules, so a
+// A raw fluid body follows the mod rules, so a
 // `fluid mut` assigned under a condition is a fluid call argument whose valid
 // is that path condition (before the fix: fluid-call-arg). The body takes its
 // input into q only while the callee's input is not retried.

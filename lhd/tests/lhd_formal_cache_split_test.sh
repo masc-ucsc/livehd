@@ -1,6 +1,6 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-# 2f-fcore F2/F4: serialized verify-obligation cache + shared case splitting.
+# serialized verify-obligation cache + shared case splitting.
 
 set -u
 LHD=lhd/lhd

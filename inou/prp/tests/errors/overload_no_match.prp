@@ -5,7 +5,7 @@
 :help: none of the 2 gathered lambdas accepts these arguments
 */
 
-// 2f-overload — when no gathered lambda accepts the call (here: too few
+// When no gathered lambda accepts the call (here: too few
 // arguments for either the 2-arg or the 3-arg candidate), dispatch fails with
 // a clear compile error rather than silently picking one.
 

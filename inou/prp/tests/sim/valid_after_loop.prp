@@ -2,7 +2,7 @@
 :name: valid_after_loop
 :type: simulation
 */
-// 3f-fluid C: a loop whose carried `mut` may be invalid (`nil`) is not lifted
+// A loop whose carried `mut` may be invalid (`nil`) is not lifted
 // into a rolled body (a valid does not cross its ports), so the value's valid
 // after the loop is exact: `.[valid]` reads false when no iteration wrote it,
 // and the invalid-read check at the output still sees it (the output `o` is

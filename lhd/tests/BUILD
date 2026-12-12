@@ -1,6 +1,6 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-# lhd kernel tests (task 1y-bazel):
+# lhd kernel tests:
 #  - trivial_net: the //tools:lhd.bzl ruleset driving `lhd compile verilog`
 #    as a hermetic genrule action.
 #  - lhd_flow-<in>-to-<out>: the kind matrix on the inou/prp/tests/equiv
@@ -209,7 +209,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# 3f-fluid D: a callee's minted `clear` depends on its caller's binders, so a
+# A callee's minted `clear` depends on its caller's binders, so a
 # caller-side `clear=` edit must re-lower the unchanged cached callee.
 sh_test(
     name = "lhd_compile_cache_clear_test",
@@ -217,7 +217,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# 3f-fluid B/FIN: a callee's activation ABI (`__valid`, a pipe's stage valid
+# A callee's activation ABI (`__valid`, a pipe's stage valid
 # taps) depends on whether a caller calls it under an `if`, so an importer's
 # uncond <-> cond edit must re-lower the unchanged cached callee.
 sh_test(
@@ -226,7 +226,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# 3f-fluid VP: a hidden `<root>__valid` port depends on the callers' demand and
+# A hidden `<root>__valid` port depends on the callers' demand and
 # the callee's body, so an edit on either side must re-lower the other side.
 sh_test(
     name = "lhd_compile_cache_valid_port_test",
@@ -234,7 +234,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# 3f-fluid VP: a caller the --top never reaches does not change the top's ports.
+# A caller the --top never reaches does not change the top's ports.
 sh_test(
     name = "valid_port_top_test",
     srcs = ["valid_port_top_test.sh"],
@@ -495,7 +495,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# 2c-color / 2p-partition: `lhd pass color <alg>` colors a flat top, `lhd pass
+# `lhd pass color <alg>` colors a flat top, `lhd pass
 # partition` rebuilds it as one-module-per-region + a new top, and the
 # partitioned Verilog is LEC-equivalent to the original (acyclic + synth).
 sh_test(
@@ -505,7 +505,7 @@ sh_test(
     data = _FLOW_DATA + ["part_flat.v"],
 )
 
-# 2f-semdiff: `lhd pass semdiff` structurally matches two lg: libraries (marks the
+# `lhd pass semdiff` structurally matches two lg: libraries (marks the
 # `match` attribute), the diff is greppable (tool grep match=0 / -v) and
 # visualizable (tool diff --match); covers commutative full-match, an isolated
 # difference, the matching_names flop anchor, and id_granularity=region.
@@ -516,7 +516,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# 2f-formal: a refuted assert/assume/Hotmux one-hotness is recorded as a build
+# A refuted assert/assume/Hotmux one-hotness is recorded as a build
 # error (exit != 0) but the compile CONTINUES so cgen still emits the design
 # with the failing check kept as a runtime check (never elided / optimized).
 # Clocks and resets bind BY TYPE (docs 04b): the emitted Verilog's per-register
@@ -535,7 +535,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# 2f-verify V1: `lhd formal verify` — single-design assert/assume BMC on the
+# `lhd formal verify` — single-design assert/assume BMC on the
 # pass/lec engine: per-assert bounded-proven / refuted-at-cycle-with-trace
 # verdict table, assume-as-disclosed-constraint, per-obligation timeout
 # isolation and unconditional UNKNOWN failure, formal.*/lec.* knob aliases, `formal lec` alias.
@@ -679,7 +679,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# F3 (2f-fcore): `lhd formal verify` under the engine=auto portfolio — the
+# F3: `lhd formal verify` under the engine=auto portfolio — the
 # induction-first strategy promotes a deep-state invariant to UNBOUNDED, the
 # per-obligation merge takes bmc-first's deep reachable refute, and auto never
 # regresses a bmc verdict.
@@ -690,7 +690,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# 2f-formal: pass.formal mode=normal rebased onto the shared BMC-from-reset +
+# pass.formal mode=normal rebased onto the shared BMC-from-reset +
 # 1-induction engine — the stateful verdict ladder (inductive->elide, reachable
 # refute->hard error, out-of-budget->deferred) and the deterministic rlimit budget.
 sh_test(
@@ -833,7 +833,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# 2f-lec tier-2 uncertain state correspondence: semdiff full-match pairs
+# Tier-2 uncertain state correspondence: semdiff full-match pairs
 # injected as uncertain (self-certifying ind PASS, drop-all+retry-once on
 # REFUTE, bounded bmc accepted only after pair-free reset/no-reset retry),
 # entity-keyed pair hints replayed warm.
@@ -995,7 +995,7 @@ test_suite(
     tests = [":slang_minion_features_" + group + "_test" for group in ["frontend", "unsigned_widen", "dynamic_write", "output_boundary"]],
 )
 
-# LIVE blast-radius test for todo/livehd/2f-latch M8 (steps 1h + 3a): edge
+# LIVE blast-radius test: edge
 # normalization must stay OFF the synthesis path (lhd compile still emits a real
 # always_latch / negedge -- the netlist handed to ABC has to contain the actual
 # hardware), and must be SKIPPED rather than run-as-a-no-op on a design with no
@@ -1008,7 +1008,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# LIVE TRACKER for todo/livehd/2f-latch: a latch or negedge flop inside a DEF is
+# LIVE TRACKER: a latch or negedge flop inside a DEF is
 # refused (not lowered), which is exactly why lhdsuite's minion still needs its
 # `lec_trust` list -- running minion_lec with an EMPTY list refuses naming
 # `prim_rf_1r1w_preview_p2` and friends. This pins that the refusal is HONEST and
@@ -1023,7 +1023,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# todo/livehd/2f-latch M9 — Clock_cell recognition at the Sub boundary: the
+# Clock_cell recognition at the Sub boundary: the
 # cases INLINING structurally cannot cover (a TRUSTED gate, a MEMORY clock, and
 # an enable that is a CONE rather than a bare port).
 sh_test(
@@ -1033,7 +1033,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# Gate for the FORMAL PHASE SCHEDULE (2f-lec "phase-schedule" / 2f-latch M10):
+# Gate for the FORMAL PHASE SCHEDULE:
 # one source period encoded as ordered microsteps, so a latch closes and a
 # negedge endpoint commits INSIDE the period the old encoding collapsed. Every
 # proof is paired with a REFUTATION that must still fire -- a symmetric
@@ -1166,7 +1166,7 @@ sh_test(
     ],
 )
 
-# LIVE test for CLOCK GATING (todo/livehd/2f-latch): an ICG is recognized and
+# LIVE test for CLOCK GATING: an ICG is recognized and
 # rewritten into a FLOP ENABLE rather than modelled as a gated clock -- sound
 # (the encoder has no clock-identity model, so gated and ungated otherwise look
 # identical) and cheaper (no per-step commit term). Checks the rewrite through
@@ -1294,7 +1294,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# LIVE test for todo/livehd/2f-latch M8 steps 3b + 3g: all FOUR commit classes
+# LIVE test: all FOUR commit classes
 # (posedge, negedge, transparent-high, transparent-low) in ONE module.
 # Discrimination is checked through `lhd lec` (collapsing any two classes must
 # REFUTE, and a semantically-identical rewrite must still PROVE). With
@@ -1311,7 +1311,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# LIVE test for todo/livehd/2f-latch M2 (landed 2026-07-20) — the latch's cell
+# LIVE test — the latch's cell
 # identity and the consumers that had to learn about it. Its headline is a
 # NEGATIVE case: implementing Pyrope-authored active-low enable as a bare
 # polarity-pin flip is a SILENT MISCOMPILE (tolg bakes `din = cond ? d : q` from
@@ -1334,7 +1334,7 @@ sh_test(
     ],
 )
 
-# LIVE test for todo/livehd/2f-latch M1 (landed 2026-07-20) — latch Verilog
+# LIVE test — latch Verilog
 # emission + round-trip. Both bugs M1 fixed were invisible to a yosys-only gate,
 # which is why the six live prp-equiv-latch_* pairs kept PROVING while the
 # emitter was broken: (1) `process_latch` read din/enable through
@@ -1385,7 +1385,7 @@ sh_test(
     ],
 )
 
-# LIVE fail-closed test for todo/livehd/2f-latch M0 (landed 2026-07-20). Every
+# LIVE fail-closed test. Every
 # shape it covers used to report SUCCESS while silently doing the wrong thing,
 # which makes every downstream gate vacuous: a latch design under `lhd formal
 # verify` exited 0 on an ENCODER REFUSAL (distinct from a solver give-up — no
@@ -1402,7 +1402,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# LIVE test for todo/livehd/2f-latch M3 (landed 2026-07-20) — the latch CONTRACT
+# LIVE test — the latch CONTRACT
 # CHECK. The flop-with-enable/commit-class latch model is an abstraction with a
 # PRECONDITION (no time borrowing), so the precondition is checked, never
 # assumed: graph/latch_contract.cpp fails closed with a distinct diagnostic on
@@ -1487,7 +1487,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# 2c-color / 2p hierarchical-input (prerequisite for 2a-abc): color + partition
+# Hierarchical input (prerequisite for ABC mapping): color + partition
 # descend a multi-module Pyrope hierarchy (combinational + sequential fixtures),
 # re-link Sub instances, and the partitioned design stays LEC-equivalent.
 sh_test(
@@ -1509,7 +1509,7 @@ sh_test(
     data = _FLOW_DATA + ["//inou/prp:hier_tests"],
 )
 
-# 2c-color-synthcones: `pass.color synth --set pass.color.synth.mode=cones` -- one BACKWARD
+# `pass.color synth --set pass.color.synth.mode=cones` -- one BACKWARD
 # cone per register din/enable, merged by shared logic under a predicted-AIG
 # threshold. The gtests pin the walk and the merge; this pins the plumbing they
 # cannot reach: the --set spelling, the recorded coloring_info (mode,
@@ -1539,7 +1539,7 @@ sh_test(
     data = _FLOW_DATA,
 )
 
-# 2a-abc: `lhd pass abc` technology-maps a colored combinational design to a
+# `lhd pass abc` technology-maps a colored combinational design to a
 # standard-cell netlist (blackbox Sub cells), `pass liberty gensim` models each
 # cell, and the netlist is LEC-equivalent to the original logic (+ a negative
 # control). Hermetic via a small vendored Liberty.
@@ -1590,7 +1590,7 @@ sh_test(
     ],
 )
 
-# 2opt-incr A+C: incremental pass.abc. A persistent region cache keyed by a
+# incremental pass.abc. A persistent region cache keyed by a
 # canonical digest: a NoChange run is all hits and zero ABC; editing one module
 # re-synthesizes only the regions it touched; every assembled netlist is
 # LEC-gated against the original logic.
@@ -1634,7 +1634,7 @@ sh_test(
     ],
 )
 
-# 2opt-incr subtask 0: pass.abc memory admission. A whole-design ABC region can
+# pass.abc memory admission. A whole-design ABC region can
 # exhaust the machine (flat XSCore reached 221 GB before the OS killed it), so
 # pass.abc samples its own RSS while bit-blasting and refuses a region that will
 # not fit. Pinned with lhd.ram_max_mb below lhd's own footprint so the refusal
@@ -1659,7 +1659,7 @@ sh_test(
     data = _FLOW_DATA + ["//inou/prp:abc_tests"],
 )
 
-# 2opt-freq D: `lhd pass opentimer` STA on pass.abc-mapped modules — comb
+# `lhd pass opentimer` STA on pass.abc-mapped modules — comb
 # region + flat sequential (flop-boundary), timing.json + envelope qor member,
 # and the non-Liberty-Sub / bogus-top negative controls.
 sh_test(
@@ -1697,7 +1697,7 @@ sh_test(
     data = _FLOW_DATA + ["//inou/prp:abc_tests"],
 )
 
-# 2opt-freq B: `{ ::[abc='…', color=N] … }` block-scoped synthesis attributes —
+# `{ ::[abc='…', color=N] … }` block-scoped synthesis attributes —
 # LEC-invariant annotation, own region + per-region flow override (with and
 # without a pass.color run: seeded precedence), netlist LEC vs the partition
 # twin, and the unknown-attr / interpolation-trap negative controls.
@@ -1763,7 +1763,7 @@ test_suite(
     env = {"ZERO_BITS_CASE": claim},
 ) for claim in ["shift", "mem", "select", "lanes", "shared"]]
 
-# 2i-abc_arith: every selectable adder architecture (rca/cska/cla + block_size)
+# Every selectable adder architecture (rca/cska/cla + block_size)
 # tech-maps the arithmetic fixture and is LEC-equivalent to the original logic
 # (MAPPER=abc; the _usyn twin proves native USYN mapped, residual-off and
 # tmap=none outputs LEC-equivalent and refuses the removed adder options).
@@ -1775,7 +1775,7 @@ test_suite(
     env = {"MAPPER": mapper},
 ) for suffix, mapper in _MAPPERS]
 
-# 2a-abc follow-on: the multiplier (array), right-shift (sra) and division
+# The multiplier (array), right-shift (sra) and division
 # bit-blast. Maps mult/sra/div (no div-blackbox diagnostic), proving the mapped
 # hierarchy LEC-equivalent to the original logic over signed and unsigned
 # operands, plus a non-default adder (MAPPER=abc) and a no-lib negative control.
@@ -2114,7 +2114,7 @@ sh_test(
     env = {"MAPPER": mapper},
 ) for suffix, mapper in _MAPPERS]
 
-# 2a-abc subtask 5: sequential tech-mapping (seq=true). Flops cross into ABC as
+# Sequential tech-mapping (seq=true). Flops cross into ABC as
 # latches and return as native flops (name + reset preserved); memories and Sub
 # instances are blackbox boundaries. Each region is sequentially LEC-equivalent
 # (yosys BMC/induction) to its original-logic twin, plus a negative control.
@@ -2257,7 +2257,7 @@ sh_test(
     ],
 )
 
-# 2c-color: every coloring algorithm (acyclic|cgen|synth|path|mincut|flat) +
+# Every coloring algorithm (acyclic|cgen|synth|path|mincut|flat) +
 # continuous + clear run through the lhd CLI on a real design.
 sh_test(
     name = "lhd_color_test",
@@ -2301,7 +2301,7 @@ sh_test(
     ],
 )
 
-# 2h-set_path: --set namespace = command path + context-relative key
+# --set namespace = command path + context-relative key
 # abbreviation (all five forms of pass.color.continuous behave identically).
 sh_test(
     name = "lhd_set_path_test",
@@ -2506,7 +2506,7 @@ sh_test(
     ],
 )
 
-# 3f-fluid subtask I: `lhd sim --set sim.fuzz.lambda`, the generated randomized harness for a fluid or pipe lambda
+# `lhd sim --set sim.fuzz.lambda`, the generated randomized harness for a fluid or pipe lambda
 # (random valid/retry, in-order scoreboard against a reference, located first mismatch, reproducible seed), and
 # `--set sim.fluid.jitter`, random legal holds in every fluid flop that expose latency assumptions.
 sh_test(
@@ -3012,9 +3012,9 @@ _SIM_WARN_CASES = [
     "div",
     "mem",
     "vmem",
-    "invalid",  # 3f-fluid C: residual invalid-read checks fail the test
-    "pipe",  # 3f-fluid G: a pipe token lost in a fluid body fails the test
-    "fluidreq",  # 3f-fluid cleanup round: a fluid request's payload, `and` order
+    "invalid",  # residual invalid-read checks fail the test
+    "pipe",  # A pipe token lost in a fluid body fails the test
+    "fluidreq",  # A fluid request's payload, `and` order
 ]
 
 [
@@ -3353,7 +3353,7 @@ sh_test(
     data = ["//inou/lefdef:test_data", "//lhd:lhd_gui_fixture"],
 )
 
-# 2i-interact: timeline checkpoints and "replay from here" with edited flags (the process re-executes).
+# timeline checkpoints and "replay from here" with edited flags (the process re-executes).
 sh_test(
     name = "lhd_gui_timeline_smoke",
     size = "small",
@@ -3365,7 +3365,7 @@ sh_test(
     ],
 )
 
-# 2i-interact: `area` moves one edge of the core; the flow restarts with the new die/core and replays the pins.
+# `area` moves one edge of the core; the flow restarts with the new die/core and replays the pins.
 sh_test(
     name = "lhd_gui_area_smoke",
     size = "small",
@@ -3377,7 +3377,7 @@ sh_test(
     ],
 )
 
-# 2i-interact: `fork` extracts a region of the placement as a design of its own, run in a child session.
+# `fork` extracts a region of the placement as a design of its own, run in a child session.
 sh_test(
     name = "lhd_gui_fork_smoke",
     size = "small",
@@ -3389,7 +3389,7 @@ sh_test(
     ],
 )
 
-# 2i-interact: the `regions` layer: the region mesh and the boundary-pin crossings of its borders.
+# The `regions` layer: the region mesh and the boundary-pin crossings of its borders.
 sh_test(
     name = "lhd_gui_regions_smoke",
     size = "small",
@@ -3401,7 +3401,7 @@ sh_test(
     ],
 )
 
-# 2i-interact: a failing run is shown in the page and the server stays up until the user exits.
+# A failing run is shown in the page and the server stays up until the user exits.
 sh_test(
     name = "lhd_gui_failure_smoke",
     size = "small",
@@ -3413,7 +3413,7 @@ sh_test(
     ],
 )
 
-# 2i-interact: register cells (clocked) are flagged and named; the timeline records one snapshot per GP poll.
+# register cells (clocked) are flagged and named; the timeline records one snapshot per GP poll.
 sh_test(
     name = "lhd_gui_register_smoke",
     size = "small",
@@ -3426,7 +3426,7 @@ sh_test(
     ],
 )
 
-# 2i-interact G5: draggable floorplan centroids.
+# draggable floorplan centroids.
 sh_test(
     name = "lhd_gui_centroid_smoke",
     size = "small",
@@ -3439,7 +3439,7 @@ sh_test(
     tags = ["pnr-full"],
 )
 
-# 2i-interact: lhd synth --gui pause/pin/finish over HTTP, the action trace and its batch replay.
+# lhd synth --gui pause/pin/finish over HTTP, the action trace and its batch replay.
 sh_test(
     name = "lhd_gui_smoke",
     size = "small",
@@ -3519,7 +3519,7 @@ sh_test(
     ],
 )
 
-# 2d-domplace H cases: unsupported (retained) states, a complemented rail, a
+# Domplace cases: unsupported (retained) states, a complemented rail, a
 # converted Q shared by an output port and other domino rails, an endpoint
 # wider than one gate, LEC of the placed netlist, and warm/model-knob replay.
 sh_test(
@@ -3534,7 +3534,7 @@ sh_test(
     ],
 )
 
-# 2d-domplace U21: registers on recognized clock gates (inline latch + AND with a
+# registers on recognized clock gates (inline latch + AND with a
 # test enable, a Liberty ICG, a gate in a wrapped definition) convert on the
 # root clock with the enable as a data input, dropped gates and sequential LEC;
 # the stack, definition-port and inverted cases retain with their reasons.
@@ -3578,7 +3578,7 @@ sh_test(
     tags = ["pnr-full"],
 )
 
-# pass.usyn.tmap=native (pass/tmap, todo 2t-tmap step 1): USYN's logic mapped by the LiveHD mapper with no ABC
+# pass.usyn.tmap=native (pass/tmap): USYN's logic mapped by the LiveHD mapper with no ABC
 # step, timed, restored from the mapped-region cache and LEC-proven against the source.
 sh_test(
     name = "lhd_tmap_native_smoke",
@@ -3604,7 +3604,7 @@ sh_test(
     ],
 )
 
-# The workdir physical record (pass/synth/physical_record.hpp, todo 2t-tmap step 5): a placed run with the native
+# The workdir physical record (pass/synth/physical_record.hpp): a placed run with the native
 # mapper records what it measured at the mapped roots, and the same logic mapped again takes the measured wires.
 sh_test(
     name = "lhd_tmap_record_smoke",
@@ -3617,7 +3617,7 @@ sh_test(
     ],
 )
 
-# Cone restructuring on the incremental timer (pass/place/resynthesize.cpp, todo 2t-tmap step 7): with the shared
+# Cone restructuring on the incremental timer (pass/place/resynthesize.cpp): with the shared
 # targets and the native mapper, the fanout-free cones of the targets are planned on the what-if timer of the final
 # placement, and a kept cone is spliced, confirmed and proved. sky130hd_comb7.*.part adds seven combinational cells
 # to the fixture library (copied unchanged from the OpenROAD-flow-scripts sky130hd platform, SkyWater PDK, Apache-2.0):
@@ -3652,7 +3652,7 @@ sh_test(
     ],
 )
 
-# 2d-domplace U22: a converted register's synchronous or asynchronous reset
+# A converted register's synchronous or asynchronous reset
 # drives its storage RST pin (never a PDN rail), the stage timer counts it as
 # a false path, and the placed netlist is LEC-proven with the bundle models.
 sh_test(
@@ -3667,7 +3667,7 @@ sh_test(
     ],
 )
 
-# 2d-domplace H: two-row anchors in an imported pinless floorplan frame that
+# two-row anchors in an imported pinless floorplan frame that
 # fits one anchor per row pair, and the named atomic failure one site narrower.
 sh_test(
     name = "lhd_domplace_floorplan_smoke",
@@ -3681,7 +3681,7 @@ sh_test(
     ],
 )
 
-# 2d-domplace: the opt-in provisional domino profile through lhd synth -- the
+# The opt-in provisional domino profile through lhd synth -- the
 # mixed netlist, the model bundle, usage refusals, sequential LEC with the
 # bundle's models (and not without them), and two-row placement to DEF/LEF.
 sh_test(
@@ -3696,7 +3696,7 @@ sh_test(
     ],
 )
 
-# 2d-domplace G: synth.place.domino_sizing on a fixture with a second register
+# synth.place.domino_sizing on a fixture with a second register
 # rung written to TEST_TMPDIR -- an up-size that displaces a neighbour, a
 # growth a dense core cannot pack (the DEF of the unsized run), legality,
 # placed-netlist LEC and a warm replay.
@@ -3712,7 +3712,7 @@ sh_test(
     ],
 )
 
-# 2d-domplace E: synth.place.stage_timing on the final placement -- the
+# synth.place.stage_timing on the final placement -- the
 # domino arm's partial coverage and its explicit failures, and the CMOS arm's
 # native flop-to-flop slack against OpenTimer on the same placement.
 sh_test(

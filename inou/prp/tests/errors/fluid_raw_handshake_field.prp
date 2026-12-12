@@ -4,7 +4,7 @@
 :error: names a field of the fluid port
 :help: on the whole port
 */
-// 3f-fluid L (decision Q7): a tuple port is one token, so its handshake
+// A tuple port is one token, so its handshake
 // belongs to the whole port, also in a raw fluid block.
 pub fluid fluid_raw_handshake_field::[fluidcheck=false](a:(x:U8, y:U8)) -> (r:(x:U8, y:U8)) {
   r = a

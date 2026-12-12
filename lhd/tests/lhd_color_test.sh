@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# Smoke test for `lhd pass color` (2c-color): every algorithm
+# Smoke test for `lhd pass color`: every algorithm
 # (acyclic|cgen|synth|path|mincut|flat) colors a real (cprop-optimized) design
 # via the CLI, the active coloring metadata is recorded on the top graph, and
 # `clear` removes the coloring. Per-algorithm coloring invariants are covered by

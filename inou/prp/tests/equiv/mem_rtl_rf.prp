@@ -5,7 +5,7 @@
 :pyrope_top: rtlmem
 */
 
-// 1a-mem — __memory(cfg) RTL instantiation (08-memories.md), cfg vocabulary
+// __memory(cfg) RTL instantiation (08-memories.md), cfg vocabulary
 // = the Memory cell pins VERBATIM (no `latency`; `type` picks 0 async /
 // 1 sync / 2 array; rdport entries are 0/1). A 2rd+1wr RF, fwd off: reads
 // are async (combinational on the current address) and see the committed

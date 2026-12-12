@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// ── Generic fork-per-method race harness (F3, 2f-fcore) ─────────────────────
+// ── Generic fork-per-method race harness (F3) ─────────────────────
 // The shared parallel-proof primitive extracted from run_auto_portfolio's
 // ind|bmc fork race so BOTH lec (Query_result method ladder) and verify
 // (Verify_result strategy race) run over the same fork/pipe/poll/reap loop.

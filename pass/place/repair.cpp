@@ -2319,7 +2319,7 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     const auto targets = sinks(output(original, *cell));
     // A buffer at a port of its module binds that port for the mapper. In the flattened copy only the design's own
     // ports still have one: with virtual buffer trees, a buffer at the boundary of an inner module is tree buffering
-    // like any other and is bypassed (2f-fanout; picorv32 routed: its BUFx6f were 13% of the worst path).
+    // like any other and is bypassed (picorv32 routed: its BUFx6f were 13% of the worst path).
     // The flattening leaves wiring (a single-input OR, a sign extension) where an instance port was: look through it.
     const auto wiring = [](Node n) {
       const auto op = gu::type_op_of(n);

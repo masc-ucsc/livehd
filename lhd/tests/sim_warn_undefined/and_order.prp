@@ -1,4 +1,4 @@
-// 3f-fluid cleanup round (item 12): `and` short-circuits validity left to
+// `and` short-circuits validity left to
 // right, so the operand that guards must come first. `(s.resp != d) and done`
 // reads the payload of an absent response whenever there is none (the valid
 // of its first operand is needed before `done` can hide it): one invalid read

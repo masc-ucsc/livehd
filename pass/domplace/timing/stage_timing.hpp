@@ -17,7 +17,7 @@
 #include "inou/lefdef/physical.hpp"
 #include "pass/place/sdc_subset.hpp"
 
-// Half-cycle stage timing and the stage report (2d-domplace E): the native
+// Half-cycle stage timing and the stage report: the native
 // late proxy with the provisional domino cells, per launch/capture class
 // slack, the separate internal and precharge checks, coverage, clock
 // accounting and electrical counts. Setup only: early (hold) checks are

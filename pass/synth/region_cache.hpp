@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The incremental region cache (todo/livehd/2opt-incr.html subtasks A + C) --
+// The incremental region cache --
 // lgraph compare edition. Backend neutral: the region driver consults it for
 // every mapper, keyed by the backend's recipe and salted by its engine.
 //

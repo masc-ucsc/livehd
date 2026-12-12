@@ -172,7 +172,7 @@ sh_test(
     data = glob(["tests/blackbox/*"]) + ["//lhd"],
 )
 
-# The --reader slang coverage ladder (todo/ 2s subtask E): one slang_compile-*
+# The --reader slang coverage ladder: one slang_compile-*
 # target per ladder entry (a tests/reader/*.v source not subsumed by a
 # larger sibling), pinned to its strongest passing tier
 # in slang_ladder.bzl (lec > verilog > lnast > error — see

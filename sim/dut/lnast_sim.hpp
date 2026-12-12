@@ -27,7 +27,7 @@ struct Sim_request {
   bool incremental = true;
   bool unknown_zero = false;                // sim.unknown_zero: `?` bits are 0, else drawn once per run
   std::string dirty = "auto";               // sim.tune.dirty: on | off | auto (activity gating of the kernels)
-  std::string region = "auto";              // sim.tune.region: off | on | auto (3f-fluid TG2)
+  std::string region = "auto";              // sim.tune.region: off | on | auto
   std::vector<std::string> observed_cells;  // paths relative to each DUT
   bool prune_dead = false;                  // drop registers no output can see (nothing observes internal state)
 };
@@ -38,7 +38,7 @@ struct Sim_emitted {
   std::vector<sim::Dut> duts;  // native DUT descriptors written (`<stem>.dut.json`)
   size_t words = 0;
   size_t instructions = 0;
-  size_t invalid_checks = 0;  // 3f-fluid C: residual invalid-read checks the kernels evaluate
+  size_t invalid_checks = 0;  // residual invalid-read checks the kernels evaluate
 };
 
 Sim_emitted emit_sim(const Sim_request& request);

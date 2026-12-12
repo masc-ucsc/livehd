@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// Unit tests for the structural matcher (task 2f-semdiff). Two designs are built
+// Unit tests for the structural matcher. Two designs are built
 // in SEPARATE graph libraries (independent gids/attr stores — the cross-library
 // trap) and matched in place; assertions read the `match` attribute back.
 
@@ -1395,7 +1395,7 @@ TEST(Semdiff, StatePairingAmbiguousTwinsStayUnpaired) {
   }
 }
 
-// Differing const reset values refuse to full-match (the 2f-lec pair
+// Differing const reset values refuse to full-match (the LEC pair
 // precondition folds into the signature).
 TEST(Semdiff, StatePairingInitMismatchRefuses) {
   auto with_init = [](const std::string& dir, const std::string& nm, int64_t init) {

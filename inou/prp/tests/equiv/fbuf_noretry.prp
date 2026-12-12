@@ -2,7 +2,7 @@
 :name: fbuf_noretry
 :type: equiv
 */
-// 3f-fluid F (R6): a fluid stage nothing retries. Stage 1 reads `t` and writes
+// A fluid stage nothing retries. Stage 1 reads `t` and writes
 // only a register, so nothing ever retries `t`. The stage is still one whole
 // fluid flop (owner ruling 2026-11-30: one Fflop cell = fflop.v, unused shadow
 // entries stay): its shadow valid simply never sets. The golden instantiates

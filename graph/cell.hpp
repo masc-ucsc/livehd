@@ -92,7 +92,7 @@ enum class Ntype_op : uint8_t {
   Hotmux,  // Interleaved (control, value) pairs, optional trailing default.
            // Controls are one-bit and mutually exclusive (one-hot-or-zero).
 
-  // The ONE recognized clock operator (2f-latch M9): gate / invert / divide.
+  // The ONE recognized clock operator: gate / invert / divide.
   // COMBINATIONAL by construction -- the enable-sampling latch of a real ICG
   // is NOT in the graph, because the cell encodes the glitch-free CONTRACT
   // ("en is sampled at clk_ref's active edge") rather than the implementation.

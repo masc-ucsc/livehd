@@ -5,7 +5,7 @@
 :help: name it
 */
 
-// 3g-generics — positional generic binds follow the SAME naming exceptions as
+// positional generic binds follow the SAME naming exceptions as
 // call arguments: a single generic, a matching name, or a unique role (type vs
 // value). `two<T1,T2>` has TWO free type-role generics, so a positional type
 // bind is ambiguous and must be named (`<T1=signed, T2=string>`).

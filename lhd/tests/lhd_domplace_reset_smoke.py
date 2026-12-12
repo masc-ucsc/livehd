@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""2d-domplace U22: a converted register's reset leaves the PDN for a storage
+"""A converted register's reset leaves the PDN for a storage
 reset pin (RST) with the source's polarity, kind and value; the reset net
 stays CMOS, the stage timer excludes it as a false path, and the netlist is
 sequentially equivalent with the bundle's models."""

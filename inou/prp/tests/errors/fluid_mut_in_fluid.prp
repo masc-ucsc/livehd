@@ -4,7 +4,7 @@
 :error: a .fluid mut. inside a .fluid. lambda is not supported
 :help: call the fluid lambda from a .mod.
 */
-// 3f-fluid E: a fluid mut inside a fluid body.
+// A fluid mut inside a fluid body.
 pub fluid fluid_mut_in_fluid(a:U8) -> (r:U8) {
   fluid mut t:U8 = nil  // locate_error_here
   t = a

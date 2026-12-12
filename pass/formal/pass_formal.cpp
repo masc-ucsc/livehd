@@ -149,8 +149,8 @@ bool any_assume_reachable(const std::vector<std::shared_ptr<hhds::Graph>>& roots
   return false;
 }
 
-// A refuted property (the solver found a definitive counterexample). Per
-// 2f-formal the FAIL is RECORDED but the compile CONTINUES (non-fatal .emit()),
+// A refuted property (the solver found a definitive counterexample).
+// The FAIL is RECORDED but the compile CONTINUES (non-fatal .emit()),
 // and the caller keeps the runtime check without ever eliding it or using it to
 // optimize. The proof reasons over free module inputs (and any cut register
 // state) in ISOLATION, so a different top-level instantiation may constrain them
@@ -179,8 +179,8 @@ void report_refuted(std::string_view code, const std::string& what, std::string_
   livehd::diag::err("pass.formal", code, "comptime").msg("{} in '{}'{}{}", what, module, detail, cex).hint(hint).deferred().emit();
 }
 
-// A REACHABLE-from-reset refutation found by the shared BMC engine (mode=normal,
-// 2f-formal rebase). Unlike the single-frame free-state refute, the witness is
+// A REACHABLE-from-reset refutation found by the shared BMC engine (mode=normal).
+// Unlike the single-frame free-state refute, the witness is
 // reachable from reset within the compile budget, so it is a genuine violation
 // (no "may be unreachable" caveat). Recorded as a deferred (non-fatal) error so
 // the pipeline finishes with the failing check kept at runtime.
@@ -383,7 +383,7 @@ void Pass_formal::work(Eprp_var& var) {
     budget.total = n;
   }
 
-  // mode=normal BMC-from-reset unroll depth (2f-formal): a TINY bound — the
+  // mode=normal BMC-from-reset unroll depth: a TINY bound — the
   // single-frame base case plus enough free cycles that shallow reachable
   // violations surface within a compile-safe budget. The 1-induction rung proves
   // UNBOUNDED invariants regardless of it; the bound only caps how deep a
@@ -1053,7 +1053,7 @@ void Pass_formal::work(Eprp_var& var) {
         }
       }
     } else {
-      // mode=normal (2f-formal rebase): the shared BMC-from-reset + 1-induction
+      // mode=normal: the shared BMC-from-reset + 1-induction
       // engine (lec::prove_properties) is THE assert engine. Prove every
       // obligation of g at once under a deterministic rlimit (no forks, no
       // wall-clock — reproducible across build modes), then map each verdict back

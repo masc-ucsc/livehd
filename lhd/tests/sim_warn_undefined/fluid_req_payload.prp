@@ -1,4 +1,4 @@
-// 3f-fluid cleanup round (item 10): the valid of a `fluid mut` request is the
+// The valid of a `fluid mut` request is the
 // path condition of its assignment; its payload commits where the fluid call
 // takes it. Here the request is valid every cycle while its payload `p` is
 // nil on cycle 3: `lhd sim` reports one invalid read at the call and fails.

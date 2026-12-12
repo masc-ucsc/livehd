@@ -2,7 +2,7 @@
 :name: fluid_stage_mod
 :type: simulation
 */
-// 3f-fluid FM: `fluid stage[N] t = x` inside a `mod` (docs 06d "Storage is
+// `fluid stage[N] t = x` inside a `mod` (docs 06d "Storage is
 // explicit"). The mod drives the handshake itself: the stage stores the fluid
 // mut `a` whole (its valid is the path condition `have`), `a.[retry]` reads the
 // stage's registered retry (shadow full or reset), `t.[valid]` says a token is

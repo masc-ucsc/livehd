@@ -142,7 +142,7 @@ cassert(x + y + z == 0)
 
 // ---- destructure_bare_field ----
 {
-// 2i-import (A8/5b): a single call on the RHS is unambiguous, so the rename
+// A single call on the RHS is unambiguous, so the rename
 // source may be a BARE output name (no callee prefix). `(r = q) = f(...)` binds
 // r to f's `q` output — same result as the verbose `(r = f.q) = f(...)` form.
 

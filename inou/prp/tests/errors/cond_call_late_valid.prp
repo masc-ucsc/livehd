@@ -4,7 +4,7 @@
 :tolg: 1
 :error: mixes values at different cycles .*path condition of the call lands after its arguments
 */
-// 3f-fluid B (R1): a call's path condition may be computed EARLIER than its
+// A call's path condition may be computed EARLIER than its
 // arguments (the token pass delays it to them) but never later: `c` lands at
 // cycle 2 while the argument `a` is a cycle-0 value, so the activation and
 // the data belong to different tokens.

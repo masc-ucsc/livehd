@@ -3,8 +3,8 @@
 
 #include "pass.hpp"
 
-// pass.color — hierarchical node coloring (the revived pass/label, task
-// 2c-color). One method takes the algorithm as the `alg` label
+// pass.color — hierarchical node coloring (the revived pass/label).
+// One method takes the algorithm as the `alg` label
 // (acyclic|cgen|synth|path|mincut|flat|clear); every other knob rides --set pass.color.*.
 class Pass_color : public Pass {
 public:

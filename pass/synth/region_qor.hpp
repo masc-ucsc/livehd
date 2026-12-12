@@ -35,9 +35,9 @@ struct Ware_score : Ware_qor {
 };
 
 // Per-region (color-keyed) overrides of the mapping options that vary per
-// region (2opt-freq C). Unset fields inherit the run-level options. Two
+// region. Unset fields inherit the run-level options. Two
 // sources, later wins: a "region_opts" member inside the source graph's
-// coloring_info JSON (the block-attribute channel, 2opt-freq B), then the
+// coloring_info JSON (the block-attribute channel), then the
 // --set synth.region_opts CLI JSON. `flow` and `load` are the backend's own
 // command strings; the driver carries them to the backend unread.
 struct Region_opts {
@@ -58,7 +58,7 @@ using Region_opts_map = std::map<int, Region_opts>;
 // mistyped hint must never silently no-op). Returns nullopt after a diag.
 std::optional<Region_opts_map> parse_region_opts(std::string_view json, std::string_view where);
 
-// Per-region quality of results (2opt-freq A). The region driver fills the
+// Per-region quality of results. The region driver fills the
 // identity and input-size fields, the backend the mapped result: `gates`/
 // `area`/`logic_depth`/`delay`/`crit_*` (the base the region cache stores),
 // and the objective and boundary-refinement fields it reports. With ABC,

@@ -229,7 +229,7 @@ void Pass_upass::setup() {
                         "the user-facing checks formerly in pass.lnastfmt)",
                         "true");
   m1.add_label_optional("tolg",
-                        "lower each fully-specified function tree to an LGraph (task 1l); leaves graphs on the pass var "
+                        "lower each fully-specified function tree to an LGraph; leaves graphs on the pass var "
                         "for inou.cgen.verilog. Terminal step: runs after ssa+bitwidth. Default off.",
                         "false");
   m1.add_label_optional("toln",
@@ -261,7 +261,7 @@ void Pass_upass::setup() {
   m1.add_label_optional("verifier_fail", "verifier: expected count of comptime-known-false casserts (omit or -1 to disable check)", "");
   m1.add_label_optional("verifier_include_funcs", "verifier: also tally casserts inside func_extract-spawned function bodies (default false)", "false");
   m1.add_label_optional("import_defer",
-                        "task 1m: surface unresolved live imports on the pass var (kernel iterate loop) instead of "
+                        "surface unresolved live imports on the pass var (kernel iterate loop) instead of "
                         "hard-erroring (default false)",
                         "false");
   m1.add_label_optional("default_top", "INTERNAL instantiate this generic entry point with its declaration defaults", "");
@@ -894,7 +894,7 @@ void Pass_upass::work(Eprp_var& var) {
   // Two-phase: register every module's GraphIO first so call
   // sites can bind callee GraphIOs (Sub instances) regardless of build order.
   if (up.run_tolg) {
-    // 2f-lg: reject two units pinned to the same artifact name before any
+    // reject two units pinned to the same artifact name before any
     // GraphIO is created (shared helper; see upass_tolg).
     uPass_tolg::detect_lg_collisions(var.lnasts);
     for (const auto& ln : var.lnasts) {

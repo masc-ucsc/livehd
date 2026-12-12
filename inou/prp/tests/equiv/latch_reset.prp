@@ -5,7 +5,7 @@
 :pyrope_top: lrst8
 */
 
-// todo/livehd/2f-latch M7 — a latch with a RESET value.
+// A latch with a RESET value.
 //
 // A latch's reset is inherently ASYNCHRONOUS: there is no clock edge to
 // synchronize to, so it is emitted as the FIRST branch, ahead of the

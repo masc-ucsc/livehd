@@ -4,7 +4,7 @@
 :error: a .fluid stage. must be at the top level of the fluid body
 :help: move it to the top level
 */
-// 3f-fluid F: the fluid flops of a fluid stage always exist; the handshake says
+// The fluid flops of a fluid stage always exist; the handshake says
 // when a token moves.
 pub fluid fluid_stage_conditional(a:U8, c:Bool) -> (r:U8) {
   if c {

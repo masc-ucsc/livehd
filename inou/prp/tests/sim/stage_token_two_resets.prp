@@ -2,7 +2,7 @@
 :name: stage_token_two_resets
 :type: simulation
 */
-// 3f-fluid B (R1): a unit with two `Reset` inputs has no implicit reset, so
+// A unit with two `Reset` inputs has no implicit reset, so
 // the token valid feeding a state register takes that register's own reset: a
 // token started while `r1` is asserted does not commit into `total` after
 // the reset, the same as with a single implicit reset (sim/stage_else_token).

@@ -3,7 +3,7 @@
 :type: compile
 :expect_instances: *=0
 */
-// 3f-fluid C (R2): a register on a gated clock (`Clock(clock_pin=…,
+// A register on a gated clock (`Clock(clock_pin=…,
 // enable=en)`) takes no edge while en is low, which is exactly when `v` is
 // invalid, so its write is always valid when it takes effect: no residual
 // check (zero instances).

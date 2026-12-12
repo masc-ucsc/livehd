@@ -21,7 +21,7 @@
 #include "si.hpp"
 #include "wire.hpp"
 
-// The fast engine behind the placement `rank` callback (todo 2q-fasttimer, step E): the placed, mapped
+// The fast engine behind the placement `rank` callback: the placed, mapped
 // graph and the placer's RC snapshot in, the `Feedback::Ranking` the global placer weights nets with out.
 //
 // The graph is bound to the numeric netlist when its structure changes (hhds body epoch); a resize keeps the

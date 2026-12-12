@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# todo/livehd/2f-latch M9 — `Clock_cell`, the ONE recognized clock operator.
+# `Clock_cell`, the ONE recognized clock operator.
 #
 # M8 folds a clock gate into a flop enable when the gate is VISIBLE IN THE BODY.
 # Real designs INSTANTIATE the gate, so the flop's `clock_pin` is an opaque

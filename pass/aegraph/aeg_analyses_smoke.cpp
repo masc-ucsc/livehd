@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-// The analysis soundness fuzz (milestone G): the analyses of rules/analyses.decl, as implemented in
+// The analysis soundness fuzz: the analyses of rules/analyses.decl, as implemented in
 // runtime/analyses.cpp, against their own :spec on random e-graphs with concrete leaf values.
 
 #include <cstdint>

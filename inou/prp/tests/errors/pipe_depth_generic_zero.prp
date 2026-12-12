@@ -4,7 +4,7 @@
 :error: invalid pipe depth .pipe.latency.. in .mulp.: the generic .latency. is bound to 0, but a pipe has at least one stage
 :help: bind .latency. to an integer of at least 1
 */
-// 3f-fluid P: a generic pipe depth is held to the rule of a literal one
+// A generic pipe depth is held to the rule of a literal one
 // (`pipe[0]` is invalid-pipe-depth) when the call binds it.
 pipe[latency] mulp<latency=2>(a:U8, b:U8) -> (c:U16) { c = a * b }
 

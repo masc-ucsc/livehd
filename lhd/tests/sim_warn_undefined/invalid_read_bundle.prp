@@ -1,4 +1,4 @@
-// 3f-fluid VP: a valid-qualified output bundle (boom4 `IssueSlot*`) needs no
+// A valid-qualified output bundle (boom4 `IssueSlot*`) needs no
 // `0sb?` guard and no `validcheck=false`: the payload's valid crosses the
 // call port and the consumer commits the payload only under the bundle's own
 // valid. The one residual check (at `o`, which the prover cannot see through

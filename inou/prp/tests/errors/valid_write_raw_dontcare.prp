@@ -5,7 +5,7 @@
 :error: is a raw register
 :help: empty register
 */
-// 3f-fluid A (R5) with the owner ruling R-C raw spelling: `= 0sb?` is no
+// The raw spelling: `= 0sb?` is no
 // reset value, so the message names a raw register (not "has a reset value").
 pub mod valid_write_raw_dontcare(k:Bool, p:Bool, d:U8) -> (q:U8@[0]) {
   reg s:U8:[reset_pin=false] = 0sb?

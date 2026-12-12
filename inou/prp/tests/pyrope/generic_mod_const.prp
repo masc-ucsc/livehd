@@ -3,14 +3,14 @@
 :type: compile
 */
 
-// 3g-generics subtask F — mangling for non-type binds. A `mod`/`pipe` generic
+// mangling for non-type binds. A `mod`/`pipe` generic
 // bound to a CONSTANT (`addk<3>`) or a LAMBDA (`applymod<inc>`) is realized as a
 // specialized module; its mangled name must carry a stable per-bind token
 // (`addk__u8_N_3`, `applymod__u8_G_inc`) so two DISTINCT binds produce distinct
 // modules (else the name-keyed dedup silently merges them and mis-wires the
 // second instance). Two constant binds and two lambda binds of the same
 // template exercise the collision path; the body substitutes the concrete
-// constant / lambda (todo 3g A/F).
+// constant / lambda.
 
 comb inc(v:U8) -> (o:U9) { o = v + 1 }
 comb dec(v:U8) -> (o:U9) { wrap o = v - 1 }

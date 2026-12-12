@@ -49,7 +49,7 @@ per timing relation and corner. `synth.timing.max_cell_percent` limits the
 ranked set to a percentage of the timed editable mapped cells. Each percent
 defaults to 10. Sinks receive individual branch scores, so different sinks on
 one net can get different priority. The legacy OpenTimer annotation continues
-to serve the reporting interface. The mapper roadmap records the [cover handoff and routed comparisons](../../todo/livehd/2t-tmap.html#cover-feedback).
+to serve the reporting interface.
 
 ## Launch groups
 

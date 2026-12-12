@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-// Rvalue expression lowering (todo/ 2s subtask B). Two-tier constant
+// Rvalue expression lowering. Two-tier constant
 // evaluation: slang's own expr.eval() first (parameters, genvars, loop-var
 // locals bound in eval_ctx_ fold here), structural LNAST lowering only for
 // runtime values. Every lowered value satisfies the invariant that it sits
@@ -699,7 +699,7 @@ std::string Slang_context::read_symbol(const slang::ast::ValueSymbol& sym, slang
   }
 
   // Drivers emit in dataflow dependency order (lower_members), so most reads are
-  // plain. A combinational-cycle net is declared a `wire` (2c-wire): its reads
+  // plain. A combinational-cycle net is declared a `wire`: its reads
   // are position-independent, so a forward reference (a read before the driver
   // emits) binds to the resolved net — just read it by name. tolg wires the
   // net's single driver as a delay-free feedback edge (LEC-exact). Most such

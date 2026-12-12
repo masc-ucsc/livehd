@@ -2,7 +2,7 @@
 #pragma once
 
 // Word-level simulation of an LGraph cone for satopt's candidate filters
-// (todo/livehd/2s-satopt C). Every value is a column of Dlops, one per
+//. Every value is a column of Dlops, one per
 // pattern: a few corner patterns (0, all ones, alternating bits, signed
 // min/max, 1), then seeded random patterns, then counterexamples fed back
 // from the prover. A leaf's pattern depends only on its instance path, node,

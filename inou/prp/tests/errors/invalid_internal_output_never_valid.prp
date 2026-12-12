@@ -5,7 +5,7 @@
 :error: invalid read: the output .data. is never valid
 :help: validcheck=false
 */
-// 3f-fluid finish round review, then VP: an output of an instantiated unit is a
+// An output of an instantiated unit is a
 // run-time commit point only at the top (its valid crosses the call port to the
 // consumer), but an output that is invalid whenever it is presented stays the
 // compile error in every context.

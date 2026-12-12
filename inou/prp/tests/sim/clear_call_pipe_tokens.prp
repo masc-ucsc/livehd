@@ -2,7 +2,7 @@
 :name: clear_call_pipe_tokens
 :type: simulation
 */
-// 3f-fluid R3: `clear=` at a call clears everything under the callee, its
+// `clear=` at a call clears everything under the callee, its
 // tokens included. `mul` holds no clearable state (a comb-body pipe), so the
 // clear has no input to bind, yet the tokens of this call (its result valid,
 // and the stage valids `mul` takes from the caller's chain) are dropped: a

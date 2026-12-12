@@ -923,7 +923,7 @@ TEST(Aegraph, PostStepsKeepTheGraphEquivalent) {
   EXPECT_NE(result.verdict, livehd::lec::Verdict::Refuted) << result.detail;
 }
 
-// ---- milestone G: the packed ready/valid shape of br_amba_axi_demux ---------------
+// ---- the packed ready/valid shape of br_amba_axi_demux ---------------
 
 // Test-only rule for the preflight tests (rules_only selects it): the low bit of x as the second bit of
 // 2x, Rxor(x, 1) = Get_mask(Mult(x, 2), 1, 2). Value-preserving; the interior Mult is unbounded over a
@@ -1155,7 +1155,7 @@ TEST(Aegraph, RuleTableTagsTheRulesThatReadWidthFacts) {
   EXPECT_TRUE(reg.rule(*gen).bits) << "a generated rule guarded by bool01";
 }
 
-// ---- milestone H -------------------------------------------------------------
+// ---- mux, lane-write and packed-read rules -------------------------------------------------------------
 
 // The readers of a node are counted over its whole structural twin group before the walk: A = i0 + i1 feeds
 // C = A + i2 while a twin A' = i0 + i1 (created later, read by an output) arrives AFTER C was inserted. Absorbing A

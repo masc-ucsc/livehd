@@ -4,7 +4,7 @@
 :error: close arguments
 :help: opened here
 */
-// The `is` / `!is` nominal type operator was removed (task 1f-is_typename):
+// The `is` / `!is` nominal type operator was removed:
 // `a is b` is no longer valid syntax (the tree-sitter-pyrope grammar dropped
 // the `is` infix operator, so it parses as an unexpected token). Structural
 // `does` / `equals` / `case` are the only type-comparison operators.

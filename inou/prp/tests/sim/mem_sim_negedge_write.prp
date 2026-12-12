@@ -3,7 +3,7 @@
 :type: simulation
 */
 
-// todo/livehd/2f-latch — SILENT SIM BUG TRACKER (2026-07-25 audit).
+// SILENT SIM BUG TRACKER (2026-07-25 audit).
 // FIXED 2026-08-02: this is now a live regression; the failure description
 // below records the pre-fix behavior.
 //

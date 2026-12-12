@@ -1226,10 +1226,10 @@ void Lnast_prp_writer::write_module() {
   // `file.entity` (Verilog flattens to the entity at emission), so re-emitting
   // an inert `lg=` would only mislead. A re-compiled `fun3` is named
   // `<file>.fun3` exactly as the original was.
-  // `validcheck=false` (3f-fluid C) round-trips the source's own opt-out of
+  // `validcheck=false` round-trips the source's own opt-out of
   // the invalid-read check. A Verilog-origin unit has no check either, but
-  // its re-emitted Pyrope is not marked here (decision Q4 leaves marking the
-  // direct-translation trees to their owners).
+  // its re-emitted Pyrope is not marked here (marking the
+  // direct-translation trees is left to their owners).
   {
     const bool tc = !is_pipe && lnast->is_timecheck_off();
     const bool vc = lnast->get_skip_validcheck();
@@ -1254,7 +1254,7 @@ void Lnast_prp_writer::write_module() {
     // declare at the top of the function — usually before X's driver.  The
     // writer used to fix this by RELOCATING X's whole dependency cone above
     // the declares, with its own dependency graph, topological sort and a
-    // cycle-repair fallback — the machinery behind the fixme 1f/1f-bis silent
+    // cycle-repair fallback — the machinery behind earlier silent
     // miscompiles.  It now makes X POSITION-INDEPENDENT instead and leaves
     // every statement in body order: see the pin_wire_hoist / pin_alias
     // decision below.
@@ -3064,7 +3064,7 @@ void Lnast_prp_writer::emit_port_group(Lnast_nid tup_nid, bool is_output, bool i
   print(")");
 }
 
-// A defaulted comb input (`b:u4 = a ^ 5`, todo 3g E) keeps its default
+// A defaulted comb input (`b:u4 = a ^ 5`) keeps its default
 // expression in the body PROLOGUE, as `store(__default_b, <value>)`. Nothing in
 // the unit's own body reads that local (its port is read instead), so the
 // dead-signal pass drops the store; the default belongs back in the signature.
@@ -4847,8 +4847,8 @@ void Lnast_prp_writer::write_declare() {
   // slang reader, lg2lnast) it is the "no reset / no initializer" sentinel:
   // emit a bare declaration (`reg r:u8`, the raw register) so tolg gives the
   // flop no reset pin (sync reset is carried by the body mux instead). From
-  // Pyrope it is the source's `reg x:T = nil`, an EMPTY register (3f-fluid
-  // A: a valid bit when `.[valid]` is read), which the bare form would turn
+  // Pyrope it is the source's `reg x:T = nil`, an EMPTY register (
+  // a valid bit when `.[valid]` is read), which the bare form would turn
   // into a raw one on recompile: keep `= nil` there.
   const bool nil_value = has_value && current_ntype() == Lnast_ntype::Lnast_ntype_const && current_text() == "nil";
   const bool nil_empty_reg = nil_value && !lnast->is_verilog_origin() && (kw == "reg" || kw.starts_with("reg ")) && kw.find("latch") == std::string::npos;

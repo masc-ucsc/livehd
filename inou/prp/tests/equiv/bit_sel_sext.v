@@ -1,4 +1,4 @@
-// Golden for 2f-bit_sel_sext RTL coverage (verified with lgcheck).
+// Golden for the bit-select extension RTL coverage (verified with lgcheck).
 // zout: pure-unsigned arithmetic over the 1-bit zext (a[3]) and 2-bit zext
 // (a[1:0]) — a set bit reads as 1, so zout is 0..1030 (never wraps negative).
 // sout: the 2-bit field a[7:6] sign-extended on its own signed port (-2..1).

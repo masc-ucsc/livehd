@@ -4,7 +4,7 @@
 :error: is computed in stage 0 of this fluid lambda and read in stage 1
 :help: store it too
 */
-// 3f-fluid F: a value belongs to the stage that computes it; a later stage
+// A value belongs to the stage that computes it; a later stage
 // reads it only through a fluid stage (`fluid stage[1] k_s = k`, which the
 // later stage then joins with `t`).
 pub fluid fluid_stage_cross(a:U8) -> (r:U9) {

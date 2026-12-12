@@ -4,7 +4,7 @@
 :error: cannot be written: for the fluid output
 :help: to present the token
 */
-// 3f-fluid L: a raw body drives the retry of its inputs and the valid of its
+// A raw body drives the retry of its inputs and the valid of its
 // outputs; the other half of each port is its peer's.
 pub fluid fluid_raw_handshake_write::[fluidcheck=false](a:U8) -> (r:U8) {
   r = a

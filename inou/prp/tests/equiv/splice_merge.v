@@ -1,4 +1,4 @@
-// Golden for 2f-splice RTL coverage (verified with lgcheck).
+// Golden for the splice RTL coverage (verified with lgcheck).
 // out = (in1 + in2 + 7) * 2, computed in 16-bit unsigned arithmetic.
 module \splice_merge.spl (
   input  [7:0]  in1,

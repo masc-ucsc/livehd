@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The workdir physical record (todo 2t-tmap, step 5): what a placed run measured at the mapped roots of every region,
+// The workdir physical record: what a placed run measured at the mapped roots of every region,
 // kept for the next mapping of the same logic.
 //
 // A region is written twice. When it is mapped, the mapper leaves its cover: the digest of the logic it mapped and,
@@ -133,8 +133,8 @@ struct Physical_record {
   // Records the sample on every region that has a cover and cells in the placement. Of the instances of a region the
   // one with the least slack is kept. Slacks of another timing model are dropped first.
   Harvest measure(const Physical_sample& sample);
-  // How critical a recorded root is under a window of `window_percent` (synth.timing.window_percent), by the rule of
-  // todo 2t-timecrit on the recorded slack and the row of its timing relation: the score in [0, 1] (above 0.5: the
+  // How critical a recorded root is under a window of `window_percent` (synth.timing.window_percent), by the
+  // timing-criticality window rule on the recorded slack and the row of its timing relation: the score in [0, 1] (above 0.5: the
   // slack is negative), or below 0 outside the window and without a timed path. It is derived at every use, so a run
   // with another window reads the same record.
   [[nodiscard]] float score(const Root& root, double window_percent) const { return score(root.slack_ps, root.period_ps, window_percent); }

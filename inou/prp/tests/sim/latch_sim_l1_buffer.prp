@@ -3,7 +3,7 @@
 :type: simulation
 */
 
-// todo/livehd/2f-latch — SILENT SIM BUG TRACKER (2026-07-25 audit).
+// SILENT SIM BUG TRACKER (2026-07-25 audit).
 // FIXED 2026-08-02: this is now a live regression; the failure description
 // below records the pre-fix behavior.
 //
@@ -19,8 +19,8 @@
 // at end-of-tick, so the consumer flop reads the latch's PREVIOUS commit and
 // lands a full period late. No diagnostic; `lhd sim` reports 0 errors.
 //
-// This is the same rule `pass.single_edge` enforces for LEC/formal (2f-latch
-// condition 5, step 1b), where a coincident-edge latch/flop pair is REFUSED by
+// This is the same rule `pass.single_edge` enforces for LEC/formal,
+// where a coincident-edge latch/flop pair is REFUSED by
 // name. Sim has no equivalent: the rule lives only in the pass, and the plan
 // deliberately does not apply the pass to sim — so the two halves of the tool
 // disagree, and sim is the silent one.

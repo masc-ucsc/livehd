@@ -4,7 +4,7 @@
 :error: a .fluid stage. must be at the top level of the .mod. body
 :help: steer the token with the .if. that assigns the .fluid mut. it stores
 */
-// 3f-fluid FM: a fluid stage in a `mod` always exists, like a fluid call
+// A fluid stage in a `mod` always exists, like a fluid call
 // (fluid-call-conditional): the handshake says when a token moves, so the
 // `if` goes around the assignment of the `fluid mut` it stores.
 pub mod fluid_stage_mod_conditional(go:Bool, a:U8) -> (o:U8@[]) {

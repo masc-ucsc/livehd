@@ -2,7 +2,7 @@
 :name: stage_valid_gated_clock
 :type: simulation
 */
-// 3f-fluid H (the B gap found in G): a unit with two `Clock` variables (the
+// A unit with two `Clock` variables (the
 // input `clk` and the gated `g` built in the body) has no implicit clock. A
 // `.[valid]` read of a stage value at cycle 3 used to fail with
 // `clock-ambiguous`: the placeholder that carries the valid lands with its value

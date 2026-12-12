@@ -5,7 +5,7 @@
 :pyrope_top: mutarr
 */
 
-// 1a-mem — a runtime-indexed mut array is NOT a memory (no cross-cycle
+// A runtime-indexed mut array is NOT a memory (no cross-cycle
 // persistence) but lowers through the same interface as a type=2 comb array:
 // the init contents are the per-cycle default (the Memory `init` pin), a
 // write overrides its entry for the rest of the cycle, reads are

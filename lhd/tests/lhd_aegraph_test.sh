@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# pass.aegraph through the lhd kernel (todo/livehd/2a-aegraph.html, milestone B):
+# pass.aegraph through the lhd kernel:
 #  - determinism: compiling twice gives structurally identical libraries
 #    (`tool diff --structural`),
 #  - the engine's own summary line names the run in the pass log,

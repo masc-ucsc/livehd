@@ -1,4 +1,4 @@
-// 3f-fluid C: `::[validcheck=false]` must survive the Pyrope writer (a
+// `::[validcheck=false]` must survive the Pyrope writer (a
 // write/recompile round trip keeps the opt-out).
 pub mod optout::[validcheck=false](start:Bool, a:U8) -> (reg total:U16@[0] = 0) {
   mut v:U8 = nil

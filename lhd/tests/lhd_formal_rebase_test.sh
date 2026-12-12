@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 2f-formal: pass.formal mode=normal REBASED onto the shared BMC-from-reset +
+# pass.formal mode=normal REBASED onto the shared BMC-from-reset +
 # 1-induction engine (lec::prove_properties). Pins the stateful verdict ladder
 # and the determinism knob:
 #   * a 1-INDUCTIVE stateful invariant the single-frame Prover only DEFERS

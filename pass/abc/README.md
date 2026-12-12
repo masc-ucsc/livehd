@@ -1,4 +1,4 @@
-# pass/abc — ABC technology mapping (task 2a-abc)
+# pass/abc — ABC technology mapping
 
 ## Code organization
 
@@ -167,7 +167,7 @@ Per region (`Region_body` from the partition seam):
    logic synthesis in between. Multi-bit module IO becomes per-bit ABC
    PIs/POs (the bit-blast boundary). Supported cells: `and/or/xor/not/ror`,
    `mux/hotmux`, `get_mask/set_mask/sext` (constant endpoints/position), `sum` +
-   `lt/gt/eq` (via the selectable adder library, 2i-abc_arith), `mult` (a simple
+   `lt/gt/eq` (via the selectable adder library), `mult` (a simple
    single-cycle array multiplier whose partial-product additions reuse the
    selectable adder; sign/zero-extended to the magnitude width then multiplied
    mod 2^W, matching the LEC for signed and unsigned alike), `shl` (a constant
@@ -207,9 +207,9 @@ Per region (`Region_body` from the partition seam):
    const0 silently; the read-back now also hard-errors on any unreadable
    mapped node. The result then passes through `Abc_NtkToNetlist`. Retiming
    (`dretime`) is deliberately
-   NOT in the default seq flow (2opt-freq ruling): it reshapes the latch
+   NOT in the default seq flow: it reshapes the latch
    count/order, which drops register name preservation (post-synthesis LEC
-   tier-1 correspondence, 3a-synth) and the din-cone source attribution, and
+   tier-1 correspondence) and the din-cone source attribution, and
    it is a latency-visible transform the cycle-accurate loop gate forbids.
    Opt in explicitly via `flow` when that is understood.
 3. **from ABC** — each mapped gate becomes a 1-bit blackbox `Sub` named after the
@@ -608,7 +608,7 @@ hierarchy.
 ## Options (`--set pass.abc.<flag>=value`)
 
 The option namespace matches the command path (`lhd pass abc`); after the
-`pass abc` words the key may be abbreviated (`--set adder=cla`), see 2h-set_path.
+`pass abc` words the key may be abbreviated (`--set adder=cla`).
 
 | flag | meaning | default |
 |------|---------|---------|
@@ -787,7 +787,7 @@ A delay target that arrives ONLY through the graph-embedded `coloring_info`
 run-level `delay` or a `--set` `region_opts` delay is what enables the SCL
 path in `start()`.
 
-### Per-region overrides (`region_opts`, 2opt-freq C)
+### Per-region overrides (`region_opts`)
 
 `flow`/`delay`/`load`/`adder`/`block_size`/`multiplier` can be overridden **per
 color region**, so an agent can spend synthesis effort on the critical region
@@ -800,8 +800,8 @@ only:
 
 Keys are color ids (the region `<mod>__c<N>` suffix). Unset fields inherit the
 global options. Two sources, later wins: a `"region_opts"` member embedded in
-the source graph's `coloring_info` JSON (the Pyrope block-attribute channel,
-2opt-freq B), then the CLI JSON above. Unknown option names, non-integer color
+the source graph's `coloring_info` JSON (the Pyrope block-attribute channel),
+then the CLI JSON above. Unknown option names, non-integer color
 keys, or malformed values are **hard errors** — a mistyped hint never silently
 no-ops. Each application is logged
 (`region '…': color N options override applied (…)`); a region whose
@@ -840,7 +840,7 @@ technology-mapping step (`&nf {D}`) for the read-back to find cells, e.g.
 `lhd describe pass.abc.flow` for the in-tool cheat-sheet + the upstream `abc.rc`
 link. Keep `kAbcAliases` and that help text in sync.
 
-## QoR read-back (2opt-freq A)
+## QoR read-back
 
 `regions[].logic_depth` reports integer mapped-gate levels from ABC, independent
 of the timing library and delay target. State and region boundaries cut paths;
@@ -909,7 +909,7 @@ emitted netlist therefore points back to the pre-ABC RTL (verify with `cgen --se
 cgen.srcmap=1`). Attribution is per-cone, not per-gate — ABC's optimization is
 lossy, so exact gate lineage is unrecoverable.
 
-## Incremental reuse (2opt-incr, `pass/synth/region_cache.cpp`)
+## Incremental reuse (`pass/synth/region_cache.cpp`)
 
 The oracle loop — edit a little RTL, resynthesize, compare QoR — changes a handful
 of regions per iteration; the rest map to the *same* netlist. `--workdir W` turns
@@ -1004,8 +1004,7 @@ the write-priority case of `//lhd/tests:mem_ordering_test`. The `mult`/`shl`/`sr
 (array multiplier, constant + runtime barrel shifters) are LEC-verified by the
 arith fixture. `div` (and `mod`, which lowers through `div`) stays blackboxed.
 QoR read-back (gates/area/delay + `qor.json`, above) is in. Not yet
-implemented: per-region `flow` overrides (2opt-freq C). See
-`todo/livehd/2opt-freq.html`.
+implemented: per-region `flow` overrides.
 
 
 Synthesis partitions come from `pass.color synth`, whose default mode is

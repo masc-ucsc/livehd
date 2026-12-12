@@ -2,7 +2,7 @@
 :name: stage_async_clear
 :type: simulation
 */
-// 3f-fluid B (R1) with D (Q3): a clear is synchronous also on an
+// A clear is synchronous also on an
 // `async=true` register, and it is a reset, not a token: it lands in its own
 // cycle whether or not a token is in flight. The state register `n` loads
 // under the stage-1 token valid of `c` (c_v1), but its clear term stays

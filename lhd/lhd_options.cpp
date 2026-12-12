@@ -223,7 +223,7 @@ bool is_bare_key(std::string_view s) {
   return true;
 }
 
-// A --config table name = the command-path namespace (2h-set_path): one or
+// A --config table name = the command-path namespace: one or
 // more bare segments joined by dots, e.g. [cgen], [upass], [pass.abc].
 bool is_table_name(std::string_view s) {
   size_t start = 0;
@@ -483,7 +483,7 @@ Options parse_args(int argc, char** argv) {
   bool raw_mode = false;
   bool want_help = false;
   // The command-path established by the command words seen so far, dotted
-  // (2h-set_path): "" before the command word, the command after it, and
+  //: "" before the command word, the command after it, and
   // "pass.<sub>" once a `pass` sub-command is read. Each --set key to its
   // right is canonicalized against this so abbreviated keys resolve.
   std::string cmd_path;
@@ -634,7 +634,7 @@ Options parse_args(int argc, char** argv) {
       }
       // Canonicalize the key against the command path seen so far so an
       // abbreviated key (`adder` after `pass abc`) resolves to `pass.abc.adder`
-      // (2h-set_path). Fully-qualified keys pass through unchanged.
+      //. Fully-qualified keys pass through unchanged.
       auto key = canonical_set_key(kv.substr(0, pos), cmd_path);
       auto val = kv.substr(pos + 1);
       add_cli_set(opts, std::move(key), std::move(val));
@@ -905,7 +905,7 @@ Options parse_args(int argc, char** argv) {
         // ln:/lg: inputs all keep their place — tool_command classifies them.
         // `tools` is silently accepted as an alias for `tool` (common typo).
         opts.command = (a == "tools") ? std::string{"tool"} : std::string{a};
-        // Command-path root for --set abbreviation (2h-set_path). `synth` runs
+        // Command-path root for --set abbreviation. `synth` runs
         // the pass.color / pass.abc / pass.opentimer steps, so its root is
         // `pass`: `--set abc.adder=cla` resolves to pass.abc exactly as it does
         // after `lhd pass abc` (the synth.* namespace itself never collects a
@@ -936,14 +936,14 @@ Options parse_args(int argc, char** argv) {
       if (!route_positional(opts, a)) {
         // The first `pass` positional is the sub-command (abc/color/partition/
         // liberty): extend the command path to pass.<sub> so a --set to its
-        // right may drop the `pass.<sub>.` prefix (2h-set_path).
+        // right may drop the `pass.<sub>.` prefix.
         if (opts.command == "pass" && opts.files.empty()) {
           cmd_path = "pass." + std::string{a};
         }
         opts.files.emplace_back(a);
       }
     } else if (opts.command == "formal") {
-      // `formal <sub>`: the first positional picks the engine face (2f-verify).
+      // `formal <sub>`: the first positional picks the engine face.
       // `formal lec` IS the lec command (behavior-preserving rename — rewrite the
       // command word so everything downstream, --impl/--ref included, is
       // untouched); `formal verify` keeps command=formal with the subcommand in

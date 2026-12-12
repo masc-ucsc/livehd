@@ -3,7 +3,7 @@
 :type: lgraph compile
 */
 
-// 2opt-freq B fixture: the second cone lives in its own synthesis partition
+// Fixture: the second cone lives in its own synthesis partition
 // region via a block attribute, with a per-region ABC flow override. The
 // annotation must never change semantics (LEC-invariant vs the plain block —
 // the companion test strips the `::[…]` line and proves equivalence).

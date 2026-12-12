@@ -1,7 +1,7 @@
 // cond_acc.v: expected behaviour. In-flight products complete after start falls.
 // The task page writes it flat (one payload flop per stage, s1 and s2, clocked
 // only for a valid token); here the pipe stays an instance, as the Pyrope does,
-// so the state pairs by name (subtask H): the pipe's payload stages
+// so the state pairs by name: the pipe's payload stages
 // ___pipe0_c and c load only under the token valid at their stage (the call's
 // activation, here `go`, and its own one-bit chain valid_v1, power-on 0 since
 // the pipe has no reset). The Pyrope pipe's activation port is the minted

@@ -129,7 +129,7 @@ cc_library(
         "//core",
         "//graph",
         "//pass/timing:fast_timing",  # Elmore delays of measured root nets
-        "//pass/timing:window",  # the 2t-timecrit window rule, for the scores of the physical record
+        "//pass/timing:window",  # the timing-criticality window rule, for the scores of the physical record
         "//pass/aegraph:fold_engine",
         "//pass/aegraph:pass_aegraph",  # livehd::fold_body (loop cleanup, memory modules)
         "//pass/bitwidth:pass_bitwidth",
@@ -352,7 +352,7 @@ cc_test(
     deps = ["@googletest//:gtest_main"],
 )
 
-# The incremental-synthesis region digest (2opt-incr A): the cache-key contract.
+# The incremental-synthesis region digest: the cache-key contract.
 cc_test(
     name = "region_cache_test",
     srcs = ["region_cache_test.cpp"],

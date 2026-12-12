@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // pass.satopt: bounded, proof-backed simplification of the graphs it is given,
-// committed in place (todo/livehd/2s-satopt A). Every rewrite is proven on the
+// committed in place. Every rewrite is proven on the
 // definition with free inputs, so it holds for every instance, and keeps every
 // observable check (satopt_stages.hpp, Profile::shared). The optimized graphs
 // are what later emits, simulation, LEC and synthesis read. lhd synth also

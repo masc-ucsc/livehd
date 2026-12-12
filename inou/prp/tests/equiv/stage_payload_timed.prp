@@ -8,7 +8,7 @@
 :equiv_impl_grep: ^if \(c1\) begin\ny <=
 :equiv_impl_grep: ^always @\(posedge clock \) begin\n___pipe0_y <=
 */
-// 3f-fluid H: how a stage payload is timed against its token. Each stage
+// How a stage payload is timed against its token. Each stage
 // loads only under the token valid at the cycle it loads:
 //  * t: the din reads an array input (`a[1]`, a clockless array view) and is
 //    timed through it (cycle 0), so both stages wait for `go`;

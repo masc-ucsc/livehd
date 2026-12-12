@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""2d-domplace U21: registers on recognized clock gates convert on the root
+"""Registers on recognized clock gates convert on the root
 clock with the gate's enable as a data input (next = en ? f : Q), the gate
 stays only for CMOS consumers, and the converted netlists are sequentially
 equivalent with the bundle's models. Gates the fold must not touch retain

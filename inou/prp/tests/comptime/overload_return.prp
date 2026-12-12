@@ -5,7 +5,7 @@
 :verifier_fail: 0
 */
 
-// 2f-overload — dispatch honors the RETURN side. Among candidates that accept
+// dispatch honors the RETURN side. Among candidates that accept
 // the call on their inputs, the one whose OUTPUTS bind to how the result is
 // consumed is selected (06-functions.md §"Binding return values") — so "can
 // handle" is the whole `c = f(args)`, not just the call. A destructure can skip an input-matching candidate whose outputs do not bind.

@@ -3,7 +3,7 @@
 :type: lgraph compile
 */
 
-// Flat combinational fixture for pass.abc (task 2a-abc): purely bitwise logic
+// Flat combinational fixture for pass.abc: purely bitwise logic
 // plus a mux, no hierarchy and no narrowing, so the design stays a clean
 // combinational cone that ABC can bit-blast, optimize and technology-map.
 // Exercises And / Or / Xor / Not / Mux and a near-passthrough output.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# todo/livehd/2f-latch — TRACKER: a latch or negedge flop INSIDE A DEF.
+# TRACKER: a latch or negedge flop INSIDE A DEF.
 #
 # This is the shape that keeps lhdsuite's minion from dropping its `lec_trust`
 # knob. Measured 2026-07-25: `minion_lec` proves 110/140 defs and TRUSTS 32, and

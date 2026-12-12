@@ -4,7 +4,7 @@
 :tolg: 1
 :error: .out. in .* lands at cycle\(s\) \(4,4\) but \(5,5\) is asserted
 */
-// 3f-fluid finish round: `stage[1] out@[k] = …` (docs 06d "Relation to
+// `stage[1] out@[k] = …` (docs 06d "Relation to
 // pipe") checks the stage register's landing cycle. The front end declares the
 // register after the check and tolg builds its flop at the din store, so the
 // check waits for it (it reported "the value never materialized" before).

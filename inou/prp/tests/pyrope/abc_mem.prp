@@ -6,12 +6,12 @@
 // NOTE: `:type: lgraph` (not `lgraph compile`) on purpose. The auto-generated
 // `compile` sub-test runs recipe O2, whose cprop/bitwidth pass still trips on
 // this memory ("input has more bits than memory width" — a pre-existing
-// single-vs-multiport memory limitation tracked by 2m-multiport_mem, not abc).
+// single-vs-multiport memory limitation, not abc).
 // The pass.abc seq flow (lhd_abc_seq_test) drives this fixture at recipe O1,
 // which lowers and tech-maps it cleanly.
 
-// Sequential fixture exercising pass.abc seq=true memory-as-blackbox handling
-// (task 2a-abc subtask 5): a small 1-read / 1-write register-array memory with
+// Sequential fixture exercising pass.abc seq=true memory-as-blackbox handling:
+// a small 1-read / 1-write register-array memory with
 // surrounding combinational logic. abc must NOT bit-blast the memory; it cuts
 // the memory at the region boundary (its read data becomes an ABC source, its
 // address/data/enable cones become ABC sinks), maps only the surrounding logic

@@ -340,7 +340,7 @@ inline constexpr hier_color_t hier_color{};
 // Graph-level active coloring descriptor (serialized JSON, one per top graph)
 // produced by pass/color and consumed by pass/partition. Stored on the
 // Graph's own Attr_host under a sentinel key (graph_util::coloring_info_key),
-// so it persists inside the graph_library with the body. See 2c-color.
+// so it persists inside the graph_library with the body.
 struct coloring_info_t {
   using value_type = std::string;
   using storage = hhds::flat_storage;
@@ -363,7 +363,7 @@ struct simulation_init_t {
 };
 inline constexpr simulation_init_t simulation_init{};
 
-// 3f-fluid VP: newline-separated, sorted names of the hidden `<entry>__valid`
+// newline-separated, sorted names of the hidden `<entry>__valid`
 // INPUTS tolg minted on this module (the valid that crosses a call port),
 // stored on the module input node. A simulation whose top is this module ties
 // them to 1 (its testbench drives valid values); a declared port is never one,
@@ -398,7 +398,7 @@ struct comb_reach_t {
 };
 inline constexpr comb_reach_t comb_reach{};
 
-// On a definition's input node (3f-fluid B, R1): set when some value of the
+// On a definition's input node: set when some value of the
 // body lands after cycle 0 (a stage register, a pipe output, a call with a
 // latency). Such a body follows its tokens -- in-flight tokens complete and
 // every state register loads only under its token's valid -- so a conditional
@@ -410,8 +410,8 @@ struct stage_tokens_t {
 };
 inline constexpr stage_tokens_t stage_tokens{};
 
-// Per-node / per-pin structural-correspondence id (pass/semdiff, task
-// 2f-semdiff). Two corresponding nodes across a ref/impl pair share one id; a
+// Per-node / per-pin structural-correspondence id (pass/semdiff).
+// Two corresponding nodes across a ref/impl pair share one id; a
 // node with no counterpart gets 0. Stamped on the node AND its driver pin(s)
 // with the same id so both node-target and pin-target `tool grep` work.
 //

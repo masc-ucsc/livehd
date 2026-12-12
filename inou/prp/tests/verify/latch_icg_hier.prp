@@ -7,7 +7,7 @@
 :verify_refuted: 0
 */
 
-// todo/livehd/2f-latch — AN INTEGRATED CLOCK GATE ONE LEVEL DOWN.
+// AN INTEGRATED CLOCK GATE ONE LEVEL DOWN.
 //
 // The hierarchical companion to tests/equiv/latch_icg.prp, and the small fast
 // reproduction of lhdsuite fixme issue 1a. Everything here exists to put the

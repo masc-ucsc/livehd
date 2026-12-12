@@ -3,7 +3,7 @@
 :type: compile
 :expect_instances: *=0
 */
-// 3f-fluid C (R2), example 3 of the task page: garbage is computed on an
+// garbage is computed on an
 // invalid `v` when !start, but it is never committed (the output reads it only
 // under `v.[valid]`), so the compiler proves the output valid and emits no
 // residual check (no `lgundef` marker: zero instances; `lhd sim` reports

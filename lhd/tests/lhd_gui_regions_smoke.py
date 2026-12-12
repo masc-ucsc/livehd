@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lhd synth --gui regions (2i-interact): the page's `regions` layer shows the region mesh (cut lines) and where nets cross its
+"""lhd synth --gui regions: the page's `regions` layer shows the region mesh (cut lines) and where nets cross its
 borders (the boundary pins). A design that fits region.max_cells is one region and says how to partition it; lowering
 region.max_cells gives several rectangles that tile the placement area and net crossings on their borders."""
 import json

@@ -2,7 +2,7 @@
 :name: doc_fluid_stage_mod
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:676 must elaborate.
+// The example at docs/docs/pyrope/06d-fluid.md:676 must elaborate.
 // The text between the two marker lines is the snippet, verbatim;
 // anything else only declares what it names.
 // ---- begin 06d-fluid.md:676 ----

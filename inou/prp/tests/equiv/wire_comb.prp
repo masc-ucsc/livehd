@@ -5,7 +5,7 @@
 :pyrope_top: wcomb
 */
 
-// 2c-wire — a `wire` is a single-driver combinational net read
+// A `wire` is a single-driver combinational net read
 // position-independently: `o` reads `x` BEFORE its driver appears textually and
 // sees the one resolved value (a+1), not nil. (Replaces the old `x.[defer]`.)
 pub comb wcomb(a:U8) -> (o:U9) {

@@ -1,6 +1,6 @@
 # pass/domplace — provisional domino placement
 
-Post-freeze code for [2d-domplace](../../todo/livehd/2d-domplace.html): it turns
+Post-freeze domino placement code: it turns
 USYN's frozen one-phase selection into a mixed CMOS/domino physical netlist
 with provisional cell models. Everything here is opt-in. The logical
 selection, its artifacts and the logical region cache are unchanged: the

@@ -7,7 +7,7 @@
 
 // ---- overload_named_first ----
 {
-// 2f-overload — named-argument dispatch and tuple-order (first-match) priority.
+// named-argument dispatch and tuple-order (first-match) priority.
 
 // Named arguments bind by name; arity still selects the overload.
 comb sub2(a:Signed, b:Signed)        -> (r:Signed) { r = a - b }
@@ -28,7 +28,7 @@ cassert(pick(a=4, b=5) == 1)   // both match → first wins
 
 // ---- overload_arity ----
 {
-// 2f-overload — a gathered lambda set dispatches a call to the first candidate
+// A gathered lambda set dispatches a call to the first candidate
 // whose signature accepts it (tuple-order priority). Overloaded and plain calls
 // share the SAME argument rules, so same-kind args are named (`a=...`); the
 // arity then selects the overload.
@@ -44,7 +44,7 @@ cassert(add(a=1, b=2, c=3) == 6)    // 3 args → add3
 
 // ---- overload_typed ----
 {
-// 2f-overload — dispatch on argument TYPES, not just arity. A candidate whose
+// dispatch on argument TYPES, not just arity. A candidate whose
 // declared parameter type cannot accept an actual (wrong scalar kind, or a
 // literal that overflows the declared width) is skipped, and the next is tried.
 

@@ -3,7 +3,7 @@
 :type: compile
 :expect_instances: *=0
 */
-// 3f-fluid C (R2): a write into a register with a reset value is checked only
+// A write into a register with a reset value is checked only
 // where it takes effect, and a later write in program order replaces an
 // earlier one (last write wins). Every value these registers commit is valid,
 // so no residual check (zero instances) and no compile-time `invalid-read`:

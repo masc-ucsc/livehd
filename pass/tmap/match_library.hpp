@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The cell side of the native technology mapper (todo 2t-tmap, step 1): the usable single-output combinational
+// The cell side of the native technology mapper: the usable single-output combinational
 // cells of a Liberty library, and for every function of at most six inputs that one of them realizes under an
 // input permutation and input negations (NP), the cells that do. Output negation is not enumerated: the mapper
 // maps both phases of a node and asks for the complemented function itself.

@@ -2,7 +2,7 @@
 :name: fluid_pipe_gated
 :type: simulation
 */
-// 3f-fluid G (R7), the first explicit fix of docs 06d "pipe inside a fluid
+// The first explicit fix of docs 06d "pipe inside a fluid
 // path": the pipe is stalled by a gated Clock that stops while the result is
 // retried, so a token in flight is never lost. The pipe's valid chain moves
 // with the pipe (it runs on the ungated Clock, enabled by the gate's enable),

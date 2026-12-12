@@ -5,7 +5,7 @@
 :tolg: 1
 */
 
-// 2f-mem_multidim — multi-dimensional memories lower with flattened
+// multi-dimensional memories lower with flattened
 // row-major addressing, but every access must supply one index per
 // dimension (there is no partial-row select on a runtime memory).
 mod f(a:U8, i:U1, j:U2) -> (z:U8@[0]) {

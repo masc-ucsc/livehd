@@ -1,9 +1,9 @@
-# pass/opentimer — OpenTimer STA on a tech-mapped module (2opt-freq D)
+# pass/opentimer — OpenTimer STA on a tech-mapped module
 
 `lhd pass opentimer --top <module> lg:netlist cells.lib [file.sdc file.spef]`
 runs OpenTimer static timing analysis on **one** `pass.abc` tech-mapped module
 and reports the critical path machine-readably. It is the phase-2 (accurate,
-whole-module) frequency oracle of the 2opt-freq loop; `pass.abc`'s own QoR
+whole-module) frequency oracle of the frequency-optimization loop; `pass.abc`'s own QoR
 read-back is the cheap per-region phase-1 estimate.
 
 ## Usage

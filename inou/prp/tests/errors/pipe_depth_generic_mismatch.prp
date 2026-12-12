@@ -4,7 +4,7 @@
 :tolg: 1
 :error: stage.3. on .r. is outside the callee's declared latency range .2, 2.
 */
-// 3f-fluid P: a generic-depth pipe called with its default bind is a pipe of
+// A generic-depth pipe called with its default bind is a pipe of
 // that depth (it was spliced as a comb, so any stage count passed): stage[N]
 // is checked against it as for a literal depth.
 pipe[latency] mulp<latency=2>(a:U8, b:U8) -> (c:U16) { c = a * b }

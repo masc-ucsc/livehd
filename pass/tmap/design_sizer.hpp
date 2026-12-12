@@ -1,8 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// Whole-design gate sizing of a mapped hierarchy (todo 2t-tmap, step 6): the drive strength of the cells the shared
-// selector names (todo 2t-timecrit, timing::Critical_targets), judged by the native timer on the whole design.
+// Whole-design gate sizing of a mapped hierarchy: the drive strength of the cells the shared
+// selector names (timing::Critical_targets), judged by the native timer on the whole design.
 //
 // The pass at the end of mapping (sizer.hpp) sees one region against its own budget: a cold regional estimate. This
 // one sees the design. The mapped hierarchy is bound and timed in place with the constraints and the wire estimate
@@ -17,15 +17,15 @@
 //   estimate picks the pair, the timer judges it by the same rule. A critical input that reads a fanout tree (a
 //   buffer, or the second of an inverter pair) may then read the net in front of that cell instead, under the
 //   fanout cap (Design_size_options::max_fanout): a tree built before any required time was known is skewed here,
-//   one level per sweep, toward the sinks the timer finds critical (todo 2f-fanout, F6); a tree cell left without a
+//   one level per sweep, toward the sinks the timer finds critical; a tree cell left without a
 //   load is deleted. Above a lone inverter the cell takes its input-complemented twin when the library has one
-//   (XOR2 <-> XNOR2; todo 2f-fanout, F5/F7): the inverter leaves the path. The window follows the worst path, so the
+//   (XOR2 <-> XNOR2): the inverter leaves the path. The window follows the worst path, so the
 //   next sweep sees other cells: sweeps go on while one gains 0.5% of the total negative slack or 1 ps of the worst.
 //   Area sweeps. A timed cell outside the window whose slack clears the guard band (the window fraction of the
 //   longest clock period) takes the smallest drive strength that leaves every endpoint at or below the guard where
 //   it was: no negative slack is created or made worse, and nothing moves into the window. Then a buffer there whose
 //   loads fit on the net in front of it under the fanout cap hands them all to that net and goes, by the same rule and
-//   without losing worst slack (todo 2f-fanout: a tree planned before any required time was known keeps only the
+//   without losing worst slack (a tree planned before any required time was known keeps only the
 //   cells timing needs).
 //
 // A move may not put a pin it loads or drives over an electrical limit of the library. The occurrences of one
@@ -44,7 +44,7 @@ namespace livehd::tmap {
 struct Design_size_options {
   uint32_t delay_sweeps = 12, area_sweeps = 2;  // at most
   // The net fanout cap (synth.fanout.max): a critical input may move above a tree buffer or an inverter pair onto the
-  // net in front of it while that net stays at or under the cap (todo 2f-fanout, F6). 0: no such move.
+  // net in front of it while that net stays at or under the cap. 0: no such move.
   uint32_t max_fanout = 0;
   // Polled before each cell; false stops the pass, which keeps what it accepted.
   std::function<bool()> admit;

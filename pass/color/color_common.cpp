@@ -69,7 +69,7 @@ int apply_coloring(hhds::Graph* g, const Node2Id& node2id_in, const Color_opts& 
   const Node2Id local = opts.continuous ? split_continuous(g, node2id_in) : node2id_in;
   const Node2Id& node2id = opts.continuous ? local : node2id_in;
 
-  // Source-seeded colors (2opt-freq B block attributes, coloring_info
+  // Source-seeded colors (block attributes, coloring_info
   // algorithm=="block-attr" or a carried "seeded":true): user block regions
   // beat any algorithm run by default — keep them, and shift the
   // algorithm-minted ids (every algorithm starts at 1) above the max seeded

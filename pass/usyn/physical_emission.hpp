@@ -11,7 +11,7 @@
 
 namespace livehd::usyn {
 
-// The post-freeze physical choice of every frozen state (2d-domplace). Data
+// The post-freeze physical choice of every frozen state. Data
 // only: the selection lives in pass/domplace, outside usyn_salt, and is never
 // part of the logical cache. The frozen netlist stays the logical authority.
 enum class Physical_decision : uint8_t { domino, retained_cmos };
@@ -27,7 +27,7 @@ struct Physical_cell_interface {
   std::string reset;  // "RST" when the storage has a reset (U22); declared after the rails
 };
 
-// The output storage's reset of a converted stage (2d-domplace U22): the
+// The output storage's reset of a converted stage: the
 // source register's reset reaches the stage's RST pin, never the PDN. The RST
 // net is a frozen input, a frozen state's Q, or the source's asynchronous
 // reset control.
@@ -62,7 +62,7 @@ struct Physical_state {
   // a_cmos is priced only under select=area; absent means not computed.
   double a_domino = 0, a_rail_not = 0;
   std::optional<double> a_cmos;
-  // A register on a folded clock gate (2d-domplace U21, synth::fold_gated_clocks):
+  // A register on a folded clock gate (synth::fold_gated_clocks):
   // a converted stage's CLK reads frozen input clock_root (the ungated root)
   // instead of the clock control; a retained register's clock_pin reads frozen
   // input gated_clock (the original gated clock) when it is set.

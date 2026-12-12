@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# todo/livehd/2f-latch — CLOCK GATING, encoded as a FLOP ENABLE.
+# CLOCK GATING, encoded as a FLOP ENABLE.
 #
 # An integrated clock gate is the commonest latch structure in real hardware:
 #

@@ -4,7 +4,7 @@
 :error: .x. is written from a fluid stage that reads it
 :help: give the later value its own name
 */
-// 3f-fluid F: every write of a variable belongs to the latest stage that
+// Every write of a variable belongs to the latest stage that
 // writes it, so writing `x` from the fluid stage that reads it would move the
 // stage after itself.
 pub fluid fluid_stage_cycle(a:U8) -> (r:U8) {

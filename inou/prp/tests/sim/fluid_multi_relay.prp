@@ -2,7 +2,7 @@
 :name: fluid_multi_relay
 :type: simulation
 */
-// 3f-fluid E: inside a fluid body a callee with several outputs is bound one
+// inside a fluid body a callee with several outputs is bound one
 // name per output (`fluid (o1, o2) = f(x)`, here renamed `(p1=o1, p2=o2)`);
 // each name is its own token, read (consumed) by its own statement.
 fluid one2two(inp:U8) -> (o1:U8, o2:U8) {

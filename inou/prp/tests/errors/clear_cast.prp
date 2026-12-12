@@ -3,7 +3,7 @@
 :type: error
 :error: `Clear\(...\)` is not a cast
 */
-// 3f-fluid D: `Clear` is a type word, not a cast; a Bool binds to it as is.
+// `Clear` is a type word, not a cast; a Bool binds to it as is.
 pub comb clear_cast(a:Bool) -> (o:Bool) {
   o = Clear(a)  // locate_error_here
 }

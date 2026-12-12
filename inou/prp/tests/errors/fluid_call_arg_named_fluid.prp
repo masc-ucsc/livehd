@@ -5,7 +5,7 @@
 :error: is not a fluid value of this stage
 :help: fluid stage
 */
-// 3f-fluid E: inside a fluid body a data argument (by position or by name) is
+// inside a fluid body a data argument (by position or by name) is
 // a fluid input or another fluid call's result, never a computed value.
 fluid finc(a:U8) -> (r:U9) {
   r = a + 1

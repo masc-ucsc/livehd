@@ -464,7 +464,7 @@ const old = past[2](counter)  // pipelined: inserts 2 flops, shifts landing cycl
   wire-ring/comb-loop check); plain regs become cycle-0 state and an undriven
   `wire` reads `x`. The Verilog importer and the Pyrope writer set it;
   hand-written code uses it only as an escape hatch.
-* Invalid reads (3f-fluid C): a value that may be `nil` must not be COMMITTED
+* Invalid reads: a value that may be `nil` must not be COMMITTED
   (written into a `reg` with a reset value, driven on an output, or read by
   an `assert`) unless the path proves it valid (`if start { v = a }` then
   `if start { total = total + v }` or `if v.[valid] { … }`). Provably invalid
@@ -885,8 +885,8 @@ Do not generate these unless explicitly asked:
   a fluid stage holding a tuple (`fluid-stage-tuple`); a plain `stage[N]` or a
   `fluid mut` inside a `fluid` body (`fluid-plain-stage`,
   `fluid-mut-in-fluid`), and a direct `pipe` call inside a `fluid` body
-  (`fluid-pipe-call`). `fluid` lambdas themselves lower (3f-fluid E), as
-  does `fluid stage[N]` inside a fluid body (3f-fluid F), and
+  (`fluid-pipe-call`). `fluid` lambdas themselves lower, as
+  does `fluid stage[N]` inside a fluid body, and
   `try { … } else { … }` is valid only inside one (`try-outside-fluid`).
   Bind every fluid call result with `fluid` (`fluid r = f(x)`, one name per
   output for several outputs: `fluid (o1, o2) = f(x)`); `const r = f(x)` or an

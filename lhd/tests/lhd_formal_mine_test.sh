@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# P3 invariant mining (2f-verify): a stuck run (hard multiplier obligation whose
+# P3 invariant mining: a stuck run (hard multiplier obligation whose
 # cone includes a wrap-at-5 counter) mines the counter's range invariant under
 # the formal.spec_mining_work budget. Contract under test:
 #   * the run reports "mined N inductive invariant(s)" with N >= 1;

@@ -7,7 +7,7 @@
 :equiv_impl_grep: ^reg valid_v2;
 :equiv_impl_grep: ^reg go_v3;
 */
-// 3f-fluid finish round review: a conditionally called pipe with its own
+// A conditionally called pipe with its own
 // `Clear` input keeps its own token chain. The stage valid taps
 // (`__valid_v1` ..) carry the caller's chain, which never sees the pipe's
 // clear, so such a pipe takes no taps: its `valid_v1`, `valid_v2` empty on

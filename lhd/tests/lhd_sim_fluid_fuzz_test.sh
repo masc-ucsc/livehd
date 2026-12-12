@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 3f-fluid subtask I: `lhd sim --set sim.fuzz.lambda=NAME`, the randomized harness for a fluid or pipe lambda
+# `lhd sim --set sim.fuzz.lambda=NAME`, the randomized harness for a fluid or pipe lambda
 # (lhd/lhd_sim_fuzz.hpp). fluid_fuzz.prp holds the fixtures. Checks: a correct two-stage fluid pipeline passes against
 # a second instance of itself and against its comb reference; a pipe[2] passes against its comb; a stage that ignores
 # retry is caught with the output, token index and cycle of the first mismatch; the harness is reproducible from the

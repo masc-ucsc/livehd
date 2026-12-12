@@ -175,7 +175,7 @@ int describe_option(const Options& opts, const std::string& name) {
   }
   // A known pass with an unknown flag gets a targeted hint. The pass token is
   // everything up to the LAST dot (the flag), so dotted command-path
-  // namespaces like `pass.abc` are reported whole (2h-set_path).
+  // namespaces like `pass.abc` are reported whole.
   auto prefix = name.substr(0, name.rfind('.'));
   for (const auto& o : all) {
     if (o.name.size() > prefix.size() && o.name.compare(0, prefix.size(), prefix) == 0 && o.name[prefix.size()] == '.') {
@@ -573,7 +573,7 @@ int describe_command(const Options& opts) {
   // subcommand, so each gets its own record. `formal lec` IS `lec`.
   if (name == "formal") {
     print_json_line(
-        R"json({"schema_version":1,"name":"formal","description":"Formal verification command family (2f-verify): a dispatcher, not a flow. `formal verify <design> [sidecar.prp ...] [BLOCK]` proves ONE design's assert/assert_always/assume obligations by BMC from reset — use it to answer \"does this design satisfy the properties I wrote?\". `formal lec --impl X --ref Y` is the equivalence check (an alias of `lhd lec`) — use it to answer \"are these two designs the same function?\". Both share the --set formal.* knob namespace (bound/work_budget/solver/...; lec pairing machinery is formal.lec.*). Describe a subcommand for its own record: `lhd describe 'formal verify'` / `lhd describe lec`","args":{"required":[{"name":"subcommand","type":"verify|lec","positional":true}],"optional":[]},"subcommands":[{"name":"verify","summary":"prove one design's assert/assume obligations by BMC from reset"},{"name":"lec","summary":"logic equivalence check: prove_equal(ref, impl) (= lhd lec)"}],"inputs":["verilog","pyrope","lg"],"outputs":[],"examples":["lhd formal verify foo.prp --top foo","lhd formal verify ALU.prp ALU.verify.prp --list-tests","lhd formal lec --impl impl.prp --ref ref.v"]})json");
+        R"json({"schema_version":1,"name":"formal","description":"Formal verification command family: a dispatcher, not a flow. `formal verify <design> [sidecar.prp ...] [BLOCK]` proves ONE design's assert/assert_always/assume obligations by BMC from reset — use it to answer \"does this design satisfy the properties I wrote?\". `formal lec --impl X --ref Y` is the equivalence check (an alias of `lhd lec`) — use it to answer \"are these two designs the same function?\". Both share the --set formal.* knob namespace (bound/work_budget/solver/...; lec pairing machinery is formal.lec.*). Describe a subcommand for its own record: `lhd describe 'formal verify'` / `lhd describe lec`","args":{"required":[{"name":"subcommand","type":"verify|lec","positional":true}],"optional":[]},"subcommands":[{"name":"verify","summary":"prove one design's assert/assume obligations by BMC from reset"},{"name":"lec","summary":"logic equivalence check: prove_equal(ref, impl) (= lhd lec)"}],"inputs":["verilog","pyrope","lg"],"outputs":[],"examples":["lhd formal verify foo.prp --top foo","lhd formal verify ALU.prp ALU.verify.prp --list-tests","lhd formal lec --impl impl.prp --ref ref.v"]})json");
     return 0;
   }
   if (name == "formal verify") {
@@ -662,7 +662,7 @@ int describe_command(const Options& opts) {
   }
   if (name == "pyrope lsp" || name == "lsp") {
     print_json_line(
-        R"json({"schema_version":1,"name":"pyrope lsp","description":"Pyrope LSP server (task 1n): JSON-RPC over stdio, Content-Length framed. Drives prp2lnast + pass.upass + core/diag per buffer; .prp only, ephemeral, no lgdb. stdio belongs to the protocol, so no result JSON is written","args":{},"examples":["lhd pyrope lsp"]})json");
+        R"json({"schema_version":1,"name":"pyrope lsp","description":"Pyrope LSP server: JSON-RPC over stdio, Content-Length framed. Drives prp2lnast + pass.upass + core/diag per buffer; .prp only, ephemeral, no lgdb. stdio belongs to the protocol, so no result JSON is written","args":{},"examples":["lhd pyrope lsp"]})json");
     return 0;
   }
   if (name == "pass satopt") {
@@ -699,7 +699,7 @@ int describe_command(const Options& opts) {
   // commands above are not --set/--config options). Canonicalize against the
   // `compile` context first, so an abbreviated key (`cgen.srcmap`,
   // `upass.verifier`) resolves to its `compile.*` namespace just like
-  // `lhd compile --set` does (2h-set_path).
+  // `lhd compile --set` does.
   if (name.find('.') != std::string::npos) {
     int rc = describe_option(opts, canonical_set_key(name, "compile"));
     if (rc >= 0) {
@@ -1249,7 +1249,7 @@ int help_pass(const std::string& sub) {
         "\n"
         "usage: lhd pass opentimer --top M lg:DIR [cells.lib] [file.sdc file.spef]\n"
         "  Reports the critical path of ONE tech-mapped module machine-readably (the\n"
-        "  accurate frequency oracle of the 2opt-freq loop). Timing files are POSITIONAL\n"
+        "  accurate frequency oracle). Timing files are POSITIONAL\n"
         "  (like `pass liberty gensim`): 1-2 Liberty files (.lib; a 2nd = min corner) plus\n"
         "  optional .sdc / .spef. Supply the Liberty files positionally or with --set synth.liberty.\n"
         "\n"
@@ -1397,7 +1397,7 @@ constexpr std::string_view kJsonPassPartition
     = R"json({"schema_version":1,"name":"pass partition","description":"Split a design into region -> module Subs (LEC-equivalent). --emit-dir lg: (must differ from the input) receives the partitioned library","args":{"required":[{"name":"inputs","type":"lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"},{"name":"set","type":"pass.partition.flag=value","repeatable":true}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass partition --top m lg:dir --emit-dir lg:parts"]})json";
 
 constexpr std::string_view kJsonPassSingleEdge
-    = R"json({"schema_version":1,"name":"pass single_edge","description":"Edge normalization (2f-latch M8): rewrite latches and negedge state into plain posedge flops, carrying the original timing with a synthesized phase divider plus per-flop slot enables. CONDITIONAL - a design with no latch, no negedge flop and one clock net is skipped entirely, not run as a no-op. Verification and simulation ONLY: never on the synthesis path, since slot enables cost QoR and the netlist handed to ABC must still contain a real always_latch. --emit-dir lg: (must differ from the input) receives the normalized library","args":{"required":[{"name":"inputs","type":"lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass single_edge --top m lg:dir --emit-dir lg:norm"]})json";
+    = R"json({"schema_version":1,"name":"pass single_edge","description":"Edge normalization: rewrite latches and negedge state into plain posedge flops, carrying the original timing with a synthesized phase divider plus per-flop slot enables. CONDITIONAL - a design with no latch, no negedge flop and one clock net is skipped entirely, not run as a no-op. Verification and simulation ONLY: never on the synthesis path, since slot enables cost QoR and the netlist handed to ABC must still contain a real always_latch. --emit-dir lg: (must differ from the input) receives the normalized library","args":{"required":[{"name":"inputs","type":"lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass single_edge --top m lg:dir --emit-dir lg:norm"]})json";
 
 constexpr std::string_view kJsonPassAbc
     = R"json({"schema_version":1,"name":"pass abc","description":"Combinational ABC tech-map: bit-blast -> AIG -> Liberty blackboxes. Supply the target cell library with --set synth.liberty. --emit-dir lg: (must differ from the input) receives the mapped netlist. --stats adds one QoR row per mapped color with resynth=1|0","args":{"required":[{"name":"inputs","type":"lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"},{"name":"stats","type":"flag"},{"name":"set","type":"synth.liberty=PATH | lhd.jobs=N | pass.abc.flag=value","repeatable":true}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass abc --top m lg:dir --emit-dir lg:net --set synth.liberty=cells.lib --stats"]})json";
@@ -1711,7 +1711,7 @@ int help_command(const Options& opts) {
   // actually run, so neither dumps the other's flags.
   if (topic == "formal" && sub.empty()) {
     std::print(
-        "lhd formal — formal verification family (2f-verify)\n"
+        "lhd formal — formal verification family\n"
         "\n"
         "usage: lhd formal <subcommand> [args] [flags]\n"
         "\n"

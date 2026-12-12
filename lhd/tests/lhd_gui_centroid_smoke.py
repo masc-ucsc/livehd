@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lhd synth --gui floorplan centroids (2i-interact G5): the FP candidates are draggable targets; dragging one
+"""lhd synth --gui floorplan centroids: the FP candidates are draggable targets; dragging one
 pulls its members, recorded in the trace and reproduced by a batch replay."""
 import json
 import os

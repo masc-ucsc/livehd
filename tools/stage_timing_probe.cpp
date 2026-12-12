@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// Offline domino stage timing (2d-domplace E): the lhd synth.place.stage_timing
+// Offline domino stage timing: the lhd synth.place.stage_timing
 // report on a saved placement, with coefficient overrides for sweeps that
 // must not re-place. Never synthesizes or places the input.
 #include <algorithm>

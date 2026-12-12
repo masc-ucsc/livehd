@@ -64,7 +64,7 @@ static constexpr std::string_view call_inst_name_marker = "__inst_name";
 // `::[timecheck=false]`. upass/func_extract stamps the extracted lambda (and
 // only it) as timing-check free; keep the spelling in sync there.
 static constexpr std::string_view lambda_timecheck_false_marker = "__timecheck_false";
-// Likewise for `::[validcheck=false]` (3f-fluid C: no invalid-read check).
+// Likewise for `::[validcheck=false]` (no invalid-read check).
 static constexpr std::string_view lambda_validcheck_false_marker = "__validcheck_false";
 
 namespace {
@@ -278,7 +278,7 @@ Prp2lnast::Prp2lnast(std::string_view filename, std::string_view module_name, st
     prp_buf = std::make_unique<prpparse::Source_buffer>(src_relpath.empty() ? src_filename : src_relpath, prp_file);
     prp_parser = std::make_unique<prpparse::Parser>(*prp_buf);
 
-    // 2f-stream: process_description pulls one top-level construct at a time from
+    // process_description pulls one top-level construct at a time from
     // prp_parser->parse_next() and lowers it, recycling the parser's CST arena
     // before the next — so no whole-file parse tree is built on the LiveHD path
     // (resident parse-tree memory stays bounded to one construct). The CLI /
@@ -669,8 +669,8 @@ void prp_collect_sig_targets(const Lnast* ln, const Lnast_nid& node, absl::flat_
 // `ref` children of its generics tuple (func_def child index 2 — see
 // process_lambda: name, kind, generics, inputs, outputs, body). A generic
 // binds a comptime entity (type / constant / lambda) that is visible
-// throughout the body — exactly like a param for name-resolution purposes
-// (todo 3g subtask A), even though it carries no runtime value. Empty when the
+// throughout the body — exactly like a param for name-resolution purposes,
+// even though it carries no runtime value. Empty when the
 // lambda has no `<…>` clause.
 void prp_collect_generic_names(const Lnast* ln, const Lnast_nid& func_def, absl::flat_hash_set<std::string>& out) {
   auto c = ln->get_first_child(func_def);  // name
@@ -837,7 +837,7 @@ void Prp2lnast::check_writes_in_scope(const Lnast_nid& scope_stmts, std::vector<
         scope_stack[lvl].insert(name);
       } else if (!c0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c0)) && !c1.is_invalid()
                  && (lnast->get_name(c1) == "valid" || lnast->get_name(c1) == "retry")) {
-        // 3f-fluid A: `x.[valid] = c` (or `t.f.[valid] = c`) writes a variable,
+        // `x.[valid] = c` (or `t.f.[valid] = c`) writes a variable,
         // so it must be declared like the target of any other write.
         const auto target = lnast->get_name(c0);
         const auto name = target.substr(0, target.find('.'));
@@ -1012,7 +1012,7 @@ bool Prp2lnast::read_is_visible(const Read_site& rs) const {
         prp_collect_sig_targets(lnast.get(), p, sig);
         // Generic names (`comb f<T>(…)`) are visible in the body too — as a
         // type (`mut tmp:T`), a value (`a + N`), or a callee (`T(a)`, `F(v)`);
-        // the runner substitutes the bound entity per call site (todo 3g A).
+        // the runner substitutes the bound entity per call site.
         prp_collect_generic_names(lnast.get(), p, sig);
         if (sig.contains(rs.name)) {
           return true;
@@ -1122,7 +1122,7 @@ void Prp2lnast::check_undefined_reads() const {
                       std::format("use `{}` for the built-in type or cast, or declare `{}` before using it as a name", renamed, rs.name));
     }
     // report_error throws — the first undefined read aborts the parse. The
-    // pre-captured span (2f-stream: the originating TSNode is gone) locates it.
+    // pre-captured span (the originating TSNode is gone) locates it.
     if (rs.is_call) {
       if (prp_builtins::is_removed_int_keyword(rs.name)) {
         // `int(x)`/`uint(x)`/`integer(x)` were removed in favor of explicit
@@ -1188,7 +1188,7 @@ std::string_view Prp2lnast::trim(std::string_view s) {
 }
 
 namespace {
-// 2c-wire — does `nid` store a (non-nil) value into wire `w`? A `wire w = nil`
+// does `nid` store a (non-nil) value into wire `w`? A `wire w = nil`
 // forward-declare (a 2-child store of const nil) is NOT a driver.
 bool prp_wire_driver_store(const Lnast& ln, const Lnast_nid& nid, std::string_view w) {
   if (!Lnast_ntype::is_store(ln.get_type(nid))) {
@@ -1208,7 +1208,7 @@ bool prp_wire_driver_store(const Lnast& ln, const Lnast_nid& nid, std::string_vi
   return true;
 }
 
-// 2c-wire — is `nid` the write-back half of a bit-range PARTIAL write to `w`?
+// is `nid` the write-back half of a bit-range PARTIAL write to `w`?
 // `w#[lo..=hi] = rhs` lowers to a read-modify-write PAIR (the bit_selection arm
 // of process_lvalue_for_assign): `set_mask %t, w, mask, rhs` immediately
 // followed by `store(w, %t)`. `prev` is the statement before `nid` in the same
@@ -1486,7 +1486,7 @@ void gather_subtree_write_wires(const Lnast& ln, const Lnast_nid& nid, absl::fla
 // at least one WHOLE-value driver (so a >1 count on a wire absent from `full` is
 // a bit-field assembly, not a multiple-driver error).
 //
-// 2c-wire — COVERAGE is deliberately NOT tracked: a wire driven on only SOME
+// COVERAGE is deliberately NOT tracked: a wire driven on only SOME
 // control paths is legal. Its one driver defines the net, so the write behaves
 // as if it were unconditional (upass.tolg fills the unwritten paths with the
 // written value — see lower_if's wire don't-care fill). What stays illegal is a
@@ -1744,7 +1744,7 @@ void Prp2lnast::check_wire_scope(const Lnast_nid& node) const {
         if (loop_wires.contains(wname)) {
           continue;
         }
-        // 3f-fluid F: the fluid desugar's `wire ___flrst:Bool` is the unit's
+        // The fluid desugar's `wire ___flrst:Bool` is the unit's
         // reset, which upass.tolg drives (finalize_wires).
         if (wname.starts_with("___flrst")) {
           continue;
@@ -1853,7 +1853,7 @@ inline TSNode Prp2lnast::child_by_field(const TSNode& node, const char* field) c
 
 // ---------------- Top level ----------------
 
-// 2f-stream top-level driver: lower ONE construct pulled from the parse stream.
+// Top-level driver: lower ONE construct pulled from the parse stream.
 // Mirrors the lower_children_range loop body for the file scope — the hidden
 // wrap/sat overflow-prefix gap scan + process_statement — but NOT the early-
 // `return` rewrite, which is inert at file scope (`return` is only valid inside a
@@ -1899,7 +1899,7 @@ void Prp2lnast::process_description() {
   builder.idx_stmts = lnast->add_child(lnast->get_root(), Lnast_ntype::create_stmts());
   fluid_out_types_.clear();  // r2: per file (desugar_fluid)
   file_comb_names_.clear();
-  // 2f-stream: stream the file's top-level constructs. Each parse_next() yields
+  // stream the file's top-level constructs. Each parse_next() yields
   // one construct and recycles the previous one's CST arena, so the whole parse
   // tree never exists at once. Nested scopes within a construct still lower via
   // walk_statement_block/lower_children_range (the construct is fully alive
@@ -1926,7 +1926,7 @@ void Prp2lnast::process_description() {
         p.type_alias_depth_ = 0;
       }
     } construct_state_guard{*this};
-    reject_unlowered_type_words(c_ast);  // 3f-fluid K: `fluid` signatures in any type position
+    reject_unlowered_type_words(c_ast);  // `fluid` signatures in any type position
     construct_expansions_.clear();
     expand_type_applications(c_ast);
     for (const auto& h : pending_hoists_) {
@@ -1939,7 +1939,7 @@ void Prp2lnast::process_description() {
       h.stmt->parent = h.list;
     }
     pending_hoists_.clear();
-    desugar_fluid(c_ast);  // 3f-fluid E: `fluid` lambdas become ordinary bodies plus the handshake
+    desugar_fluid(c_ast);  // `fluid` lambdas become ordinary bodies plus the handshake
     prpparse::link_parents(c_ast);
     for (prpparse::Ast* pre : top_prelude_) {
       prpparse::link_parents(pre);
@@ -1965,7 +1965,7 @@ void Prp2lnast::finalize_current_lnast() {
   check_undeclared_writes();
   check_undefined_reads();
   rewrite_decls_to_declare();
-  // 2c-wire — enforce the single-driver rules AFTER the decl-merge (so each
+  // enforce the single-driver rules AFTER the decl-merge (so each
   // `wire` is a `declare(name, type, "wire")`) but on the pre-elaborate tree
   // (before lnastfmt drops a dead first write, which would hide a double-drive).
   check_wire_drivers();
@@ -1989,8 +1989,8 @@ void Prp2lnast::push_streamed_destination(std::string_view name, std::string_vie
   // Verilog-origin (user ruling 2026-09-28 (22)).
   lnast->set_skip_timecheck(timecheck_off);
   lnast->set_skip_validcheck(validcheck_off);
-  lnast->set_fluid(fluid);                              // 3f-fluid E: a desugared `fluid` lambda (lowers as a mod)
-  lnast->set_skip_fluidcheck(fluid && fluidcheck_off);  // 3f-fluid L: a raw fluid body
+  lnast->set_fluid(fluid);                              // A desugared `fluid` lambda (lowers as a mod)
+  lnast->set_skip_fluidcheck(fluid && fluidcheck_off);  // A raw fluid body
   if (!lg_name.empty()) {
     lnast->set_lg_name(lg_name);
   }
@@ -2088,7 +2088,7 @@ uint64_t stable_source_fingerprint(std::string_view txt) {
   return std::hash<std::string>{}(norm);
 }
 
-// Deep-copy a prpparse CST subtree into `dst` (2f-stream). The streaming parser
+// Deep-copy a prpparse CST subtree into `dst`. The streaming parser
 // recycles its arena per construct, so a CST node a later statement still needs
 // (an `enum(...NAME)` spread's const rvalue) is cloned into a persistent arena.
 // Byte offsets are preserved — they index the still-live source buffer — so
@@ -2412,8 +2412,8 @@ void Prp2lnast::walk_statement_block(TSNode parent) { lower_children_range(paren
 
 // Lower a scope's child statements starting at child index `from`. Besides the
 // normal per-statement lowering (with the hidden `wrap`/`sat` overflow-prefix
-// gap-scan), this honors early `return` by restructuring the scope (per the
-// 2f-return_leak design): a bare `return` drops the rest of the scope, and a
+// gap-scan), this honors early `return` by restructuring the scope:
+// a bare `return` drops the rest of the scope, and a
 // guarded `if cond { … return }` pushes the rest of the scope into a synthesized
 // `else`. Both leave NO `func_return` node, so the existing if-scope machinery
 // handles early termination — no runner flag. `return` is only valid inside a
@@ -2491,7 +2491,7 @@ void Prp2lnast::lower_children_range(TSNode parent, uint32_t from) {
       continue;
     }
 
-    // Scope attributes (`{ ::[abc=…, color=…] … }`, 2opt-freq B) are consumed
+    // Scope attributes (`{ ::[abc=…, color=…] … }`) are consumed
     // by process_scope_statement — never a statement. Skip by TYPE so every
     // walk over this child list (including the guarded-return re-entries at
     // lower_children_range(parent, i+1)) stays clean.
@@ -2640,7 +2640,7 @@ void Prp2lnast::process_statement(TSNode n) {
     return;
   }
   if (t == "formal_statement") {
-    // 2f-verify `formal name.dotted { ... }` block: a declarative verification
+    // `formal name.dotted { ... }` block: a declarative verification
     // overlay consumed ONLY by `lhd formal` (which re-parses the file and
     // evaluates the body against the design's encoded signals). It never
     // lowers to hardware — the design compile skips it entirely, like a
@@ -2875,7 +2875,7 @@ void Prp2lnast::process_scope_statement(TSNode n, Lnast_nid /*target_stmts*/) {
     builder.pop_stmts();
     return;
   }
-  // 2opt-freq B: `{ ::[abc="…", color=…] stmts }` — the annotated block is its
+  // `{ ::[abc="…", color=…] stmts }` — the annotated block is its
   // own synthesis partition region. Lower to a NESTED stmts (tolg recurses
   // plain stmts transparently) whose first statement is one compiler-minted
   // marker
@@ -3052,7 +3052,7 @@ static std::string_view storage_kind_from_node_type(std::string_view t) {
     return "reg";
   }
   if (t == "wire_decl") {
-    // 2c-wire — single-driver combinational net; like `mut` its value is built
+    // single-driver combinational net; like `mut` its value is built
     // from if/match, but reads are position-independent (see Mode::wire_kind).
     return "wire";
   }
@@ -3158,7 +3158,7 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
   // through and only surfaced far downstream as tolg's baffling "instance of
   // clocked 'c' but 'top' has no clock to forward (needs_clock bug)". A latch
   // (`reg l:u8:[latch=true]`) is spelled `reg`, so it is covered here too
-  // (2f-latch M0; the six latch fixtures moved to `pub mod` for this reason).
+  // (the six latch fixtures moved to `pub mod` for this reason).
   if (kind == "reg" && !lambda_kind_stack_.empty() && lambda_kind_stack_.back() == "comb") {
     report_error(decl_node, "reg-in-comb", "type", "a `comb` may not declare a `reg` (combinational logic holds no state)",
                  "move the register into a `pipe`/`mod` body, or pass the value through an output");
@@ -3182,7 +3182,7 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
       // the export up by the declaration's canonical name.
       lnast->add_pub(canonical_escaped_ident(trim(get_text(id))), "value", mint_src(id));
     }
-    // 2f-type_bound — emit any non-foldable integer type bound's statements
+    // emit any non-foldable integer type bound's statements
     // FIRST. They must precede the `declare` that consumes them, and
     // rewrite_decls_to_declare merges a CONTIGUOUS attr_set/type_spec run, so
     // nothing may be inserted once the cluster head below is emitted.
@@ -3218,7 +3218,7 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
         TSNode storage = ts_node_child_by_field_name(decl_node, "storage", 7);
         auto [min_txt, max_txt] = parse_stage_slot(storage);
         auto st = lnast->add_child(idx, Lnast_ntype::create_stages());
-        // A generic count (3f-fluid P) is a ref the specialization folds.
+        // A generic count is a ref the specialization folds.
         lnast->add_child(st, stage_count_is_name(min_txt) ? Lnast_node::create_ref(min_txt) : Lnast_node::create_const(min_txt));
         lnast->add_child(st, stage_count_is_name(max_txt) ? Lnast_node::create_ref(max_txt) : Lnast_node::create_const(max_txt));
       }
@@ -3420,7 +3420,7 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
           };
           walk(src_node);
           if (rhs_is_fcall && prefix != rhs_fcall_name) {
-            // 2i-import (A8/5b): a single call on the RHS is unambiguous, so a
+            // A single call on the RHS is unambiguous, so a
             // bare output name needs no callee prefix — `(r = io_result) = f(…)`
             // binds r to f's `io_result` output. Reinterpret the lone identifier
             // as a field pick on the single call's return. A dotted source that
@@ -3648,7 +3648,7 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
       }
     }
 
-    // 2f-type_bound — same rule as the bare-declaration path in emit_decl_attrs:
+    // same rule as the bare-declaration path in emit_decl_attrs:
     // a non-foldable integer type bound lowers to statements that must precede
     // the contiguous attr_set/type_spec cluster below. This is the path a
     // declaration WITH an initializer takes (`reg d:unsigned(bits=N) = nil`).
@@ -3681,7 +3681,7 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
         TSNode storage = ts_node_child_by_field_name(decl_node, "storage", 7);
         auto [min_txt, max_txt] = parse_stage_slot(storage);
         auto st = lnast->add_child(idx, Lnast_ntype::create_stages());
-        // A generic count (3f-fluid P) is a ref the specialization folds.
+        // A generic count is a ref the specialization folds.
         lnast->add_child(st, stage_count_is_name(min_txt) ? Lnast_node::create_ref(min_txt) : Lnast_node::create_const(min_txt));
         lnast->add_child(st, stage_count_is_name(max_txt) ? Lnast_node::create_ref(max_txt) : Lnast_node::create_const(max_txt));
       }
@@ -3730,7 +3730,7 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
       if (!ts_node_is_null(ty) && std::string_view(ts_node_type(ty)) == "expression_type") {
         for (TSNode child : ts_node_named_children(ty)) {
           if (std::string_view(ts_node_type(child)) == "tuple") {
-            // 3f-fluid A: the nil still clears the valid (docs 04-variables
+            // The nil still clears the valid (docs 04-variables
             // "Optional"): `mut t:(…) = nil` is `t.[valid] = false` over the
             // defaults. Only a file that reads a valid says so, so no other
             // design's LNAST changes.
@@ -3758,7 +3758,7 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
     // grow it. Seed it with an empty tuple (which establishes a tuple shape, so
     // typecheck's "nil scalar cannot re-shape to a tuple" guard never fires)
     // instead of a nil scalar. Sized arrays (`:[N]T`) keep their prefill path;
-    // reg arrays are left to the declare cluster. (2f-splice: array_nil_shape.)
+    // reg arrays are left to the declare cluster. (array_nil_shape.)
     if (has_decl && reg_decl_head.is_invalid() && !ts_node_is_null(tc) && rvalue.is_const() && rvalue.get_name() == "nil") {
       TSNode ty = child_by_field(tc, "type");
       if (!ts_node_is_null(ty) && std::string_view(ts_node_type(ty)) == "array_type" && extract_array_dims(tc).empty()) {
@@ -3845,7 +3845,7 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
     // every flat slot so later element reads (`data[i][j]`) fold even though
     // each `tuple_set data i j …` would otherwise erase the bare scalar
     // trivial that `data = scalar` first stored. NOT for a `reg` array
-    // (1a-mem): its scalar init rides the declare's [value] child (power-on
+    //: its scalar init rides the declare's [value] child (power-on
     // contents on the Memory `initial` pin); pre-fill stores would lower as
     // unconditional every-cycle write ports, and reg element reads are
     // runtime q reads that never fold regardless.
@@ -4228,7 +4228,7 @@ bool Prp2lnast::lower_valid_write(TSNode lv, const Lnast_node& value) {
       }
     }
   }
-  // `retry` (3f-fluid E): the back pressure of a fluid value, written the same
+  // `retry`: the back pressure of a fluid value, written the same
   // way (`tok.[retry] = true` holds a token; tolg binds it to the handshake).
   if (names.size() != 1 || (get_text(names.front()) != "valid" && get_text(names.front()) != "retry")) {
     return false;
@@ -4274,7 +4274,7 @@ void Prp2lnast::process_assignment(TSNode n) {
   // receiver, so its RESULT cannot be consumed in a right-hand-side expression
   // (`mut a3 = a1.set_x(...)`). Only the in-place statement form `a1.set_x(...)`
   // is allowed (the receiver IS the result). A `mod`/`pipe` whole-rhs bind stays
-  // legal — those return a value without mutating the caller (2f-ufcs).
+  // legal — those return a value without mutating the caller.
   if (!ts_node_is_null(rv) && !ref_param_funcs_.empty()) {
     if (TSNode bad = find_ref_param_call(rv); !ts_node_is_null(bad)) {
       report_error(bad, "ref-method-in-rhs", "type",
@@ -4291,7 +4291,7 @@ void Prp2lnast::process_assignment(TSNode n) {
   if (!ts_node_is_null(decl) && !ts_node_is_null(lv) && !ts_node_is_null(rv) && conditional_depth_ == 0 && std::string_view(ts_node_type(lv)) == "identifier"
       && decode_decl(decl).kind == "const") {
     if (std::string_view rvt(ts_node_type(rv)); rvt == "constant" || rvt == "tuple" || rvt == "enum_definition") {
-      // Clone the RHS subtree into the persistent arena (2f-stream): the spread
+      // Clone the RHS subtree into the persistent arena: the spread
       // can be a LATER top-level statement, after this construct's arena is reset.
       prpparse::Ast* kept = clone_prp_subtree(retained_arena_, rv.a);
       prpparse::link_parents(kept);
@@ -4362,7 +4362,7 @@ void Prp2lnast::process_assignment(TSNode n) {
     op_kind = "assign";  // assignment without an explicit operator defaults to plain `=`
   }
 
-  // 2f-mutconst: a tuple-literal DECLARATION — an untyped `const`/`mut` binding —
+  // A tuple-literal DECLARATION — an untyped `const`/`mut` binding —
   // must declare each NAMED field's kind (`const`/`mut`); a bare `b = 2` is a
   // compile error. The field kind is NOT required where it comes from context:
   // function-call args / comparison RHS (those never reach here as a `decl`) and
@@ -4420,7 +4420,7 @@ void Prp2lnast::process_assignment(TSNode n) {
     rvalue_node = expr_to_node(rv);
   }
 
-  // 3f-fluid A: `x.[valid] = c` (docs 04-variables "Optional") is an explicit
+  // `x.[valid] = c` (docs 04-variables "Optional") is an explicit
   // valid write, lowered to `attr_set(x, 'valid', c)`: the next valid of an
   // empty register, the current valid of a `mut`. Other attribute lvalues keep
   // the plain-name path (and its assign-no-decl error).
@@ -5223,7 +5223,7 @@ std::vector<Prp2lnast::Generic_call_arg> Prp2lnast::collect_generic_args(TSNode 
   // fcall node is created: a primitive/constrained type becomes a
   // `declare(tmp, prim_type_*, 'type')` statement (the int-type-call shape —
   // see does_operand_to_node) whose ref rides the marker; a named type
-  // passes its ref through directly. A NAMED bind (`f<T=u8>`, todo 3g C)
+  // passes its ref through directly. A NAMED bind (`f<T=u8>`)
   // arrives as an `arg_assignment` (lvalue=name, rvalue=type): the name rides
   // alongside the lowered value.
   std::vector<Generic_call_arg> out;
@@ -5268,8 +5268,8 @@ std::vector<Prp2lnast::Generic_call_arg> Prp2lnast::collect_generic_args(TSNode 
       record_name_reads(ty, Generic_read::argument);  // passed through by name: the runner binds the entity
       // A CONSTANT-valued generic (`f<3>`, `f<true>`, `f<'s'>`) rides as a
       // const, not a ref — a ref named `3` is malformed (lnastfmt) and the
-      // runner substitutes the literal for body reads of the generic (todo 3g
-      // A/D). A named type / lambda stays a ref (resolved at bind time).
+      // runner substitutes the literal for body reads of the generic.
+      // A named type / lambda stays a ref (resolved at bind time).
       const char c0 = txt.empty() ? '\0' : txt.front();
       const bool is_const_arg = std::isdigit(static_cast<unsigned char>(c0)) || c0 == '\'' || c0 == '"' || txt == "true" || txt == "false";
       return is_const_arg ? Lnast_node::create_const(std::string(txt)) : Lnast_node::create_ref(std::string(txt));
@@ -5304,7 +5304,7 @@ void Prp2lnast::add_generic_args_to_fcall(const Lnast_nid& fcall_idx, const std:
     lnast->add_child(aidx, Lnast_node::create_ref(call_generic_arg_marker));
     lnast->add_child(aidx, g.value);
     // A named bind carries the target generic name as a trailing const child;
-    // gather_actuals reads it to bind by name (todo 3g C).
+    // gather_actuals reads it to bind by name.
     if (!g.name.empty()) {
       lnast->add_child(aidx, Lnast_node::create_const(g.name));
     }
@@ -6339,7 +6339,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     std::tie(stages_min, stages_max) = parse_pipe_depth(func_type_node);
     kind = "pipe";
   }
-  // 3f-fluid E: a `fluid` lambda lowers as a `mod` whose body desugar_fluid
+  // A `fluid` lambda lowers as a `mod` whose body desugar_fluid
   // already rewrote (the read/write flags and the handshake attributes); the
   // tree carries the fluid flag, so tolg mints its valid/retry ports and wires
   // its call sites. Only a named definition streams into its own unit.
@@ -6367,7 +6367,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     }
   }
 
-  // `::[lg="name"]` — explicit lgraph/module-name override (todo/pyrope/2f-lg).
+  // `::[lg="name"]` — explicit lgraph/module-name override.
   // The attribute rides the function_definition_decl's `pipe_config` slot
   // (grammar `_attr_prefix` = `:: attribute_sq`); it can only appear here, on a
   // lambda name. Rules: pub-only, value is a comptime string, non-sticky (it
@@ -6378,8 +6378,8 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   std::string lg_value;
   bool has_lg = false;
   bool timecheck_off = false;   // `::[timecheck=false]` (old spelling `::[hdl]`): timing checks off
-  bool validcheck_off = false;  // `::[validcheck=false]` (3f-fluid C): no invalid-read check
-  bool fluidcheck_off = false;  // `::[fluidcheck=false]` (3f-fluid L): a raw fluid body
+  bool validcheck_off = false;  // `::[validcheck=false]`: no invalid-read check
+  bool fluidcheck_off = false;  // `::[fluidcheck=false]`: a raw fluid body
   TSNode lg_node{};
   if (!ts_node_is_null(fdef)) {
     // The `::[…]` prefix lands in the function_definition_decl's `pipe_config`
@@ -6440,7 +6440,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
           continue;
         }
         if (key == "validcheck") {
-          // `validcheck=false` (3f-fluid C, decision Q4) opts a lambda out of
+          // `validcheck=false` opts a lambda out of
           // the invalid-read check: no compile-time `invalid-read` error and no
           // simulation check at its commit points (a register with a reset
           // value, an output, an assert). Hardware is the same either way.
@@ -6448,7 +6448,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
           continue;
         }
         if (key == "fluidcheck") {
-          // `fluidcheck=false` (3f-fluid L, decision Q11): a raw fluid block.
+          // `fluidcheck=false`: a raw fluid block.
           // The ports stay fluid; the body follows the `mod` rules (desugar_fluid
           // infers nothing, it drives the handshake itself and may instantiate
           // a `mod`). Only a `fluid` lambda has fluid rules to turn off, and
@@ -6495,7 +6495,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
       report_error(pub_node, "pub-needs-name", "syntax", "`pub` requires a named definition", "anonymous lambdas cannot be exported");
     }
     // Normalize the fluid kind text ("fluid …" variants) to the bare kind.
-    std::string_view pub_kind = kind;  // a fluid lambda already reads "mod" (3f-fluid E)
+    std::string_view pub_kind = kind;  // a fluid lambda already reads "mod"
     lnast->add_pub(canonical_escaped_ident(trim(get_text(name_node))), pub_kind, mint_src(name_node), lg_value);
   }
   // The `lg` rename is pub-only: a non-pub (file-local) unit has no stable
@@ -6754,7 +6754,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
           } else {
             gref = lnast->add_child(gen_idx, Lnast_node::create_ref(generic_name));
           }
-          // A DECLARATION default (`<T, N=1>`, todo 3g B) rides as the default's
+          // A DECLARATION default (`<T, N=1>`) rides as the default's
           // source text in a `const` child of the generic ref: func_extract
           // lifts it into Lnast::generic_defaults_, and the runner re-classifies
           // it (type / constant / lambda) exactly like an explicit `<…>` arg.
@@ -6851,7 +6851,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
       }
     }
   }
-  // 2f-generic_port_width — a port bound of THIS lambda may read its generics
+  // A port bound of THIS lambda may read its generics
   // (see Pending_port_bound). Scoped to the signature: restored once the body
   // frame opens (flush_deferred_port_bounds below), so a nested lambda starts
   // clean.
@@ -6875,7 +6875,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   // output (the counter idiom). Collected here; a matching `reg` declare is
   // synthesized at body entry below so tolg lowers the output as a Flop.
   std::vector<std::pair<TSNode, TSNode>> output_regs;  // (typed_identifier, definition)
-  // Comb INPUT defaults (`comb f(in1:u4, in2=3)`, todo 3g E): (param name,
+  // Comb INPUT defaults (`comb f(in1:u4, in2=3)`): (param name,
   // default expr node), in declaration order. Lowered as a body-prologue
   // `store(name, expr)` after the body stmts open (so the default evaluates in
   // param-tuple scope — an EARLIER param is readable — and is self-contained).
@@ -6914,7 +6914,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
                   names_out->emplace_back(get_text(id));
                 }
                 // A comb INPUT default (and a mod/pipe one that does not fold here)
-                // rides to the body prologue (todo 3g E); the io slot only carries
+                // rides to the body prologue; the io slot only carries
                 // the `__default` sentinel (see emit_arg_assign).
                 if (input_default_in_prologue(pending_def, kind, is_io_output, pending_is_vararg)) {
                   input_defaults.emplace_back(std::string(trim(get_text(id))), pending_def);
@@ -6934,7 +6934,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
               // the ref param becomes the caller's variable. A `mod`/`pipe` is a real
               // module boundary (not inlined), so a non-`self` `ref` parameter there
               // is a compile error. (`ref self` methods expand locally via UFCS and
-              // never expose the receiver as a port.) (2f-ref_wrap_sat B.)
+              // never expose the receiver as a port.)
               if (pending_is_ref && !is_io_output && kind != "comb") {
                 TSNode rid = child_by_field(pending_typed, "identifier");
                 std::string_view rname = ts_node_is_null(rid) ? std::string_view{} : get_text(rid);
@@ -6987,7 +6987,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
           }
           flush();
         };
-  fluid_signature_ = is_fluid_kind;  // 3f-fluid E: emit_arg_assign's output-cycle rule
+  fluid_signature_ = is_fluid_kind;  // emit_arg_assign's output-cycle rule
   if (!ts_node_is_null(fdef)) {
     TSNode inp = child_by_field(fdef, "input");
     if (!ts_node_is_null(inp)) {
@@ -7032,7 +7032,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   // Stamp stages(min,max) as the TRAILING child of every OUTPUT io
   // store entry (after the optional type subtree; downstream identifies it by
   // ntype, never by position). Inputs never carry the annotation.
-  // 3f-fluid P: `pipe[N]` with N a generic of this lambda rides as `ref N`;
+  // `pipe[N]` with N a generic of this lambda rides as `ref N`;
   // the specialization folds it (copy_subtree_into substitutes the bound
   // constant), so every clone has its own literal depth.
   std::string depth_generic;
@@ -7128,7 +7128,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     // compute them.
     emit_capture_plan(capture_plan, body_idx);
   }
-  // Comb INPUT defaults (todo 3g E): the FIRST body statements, in declaration
+  // Comb INPUT defaults: the FIRST body statements, in declaration
   // order, so the default evaluates in param-tuple scope (an earlier param is
   // already visible) and is self-contained (survives func_extract). The value
   // lands in the Lnast_io_entry::default_value_name() local, never in the port:
@@ -7138,7 +7138,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   // tmp here too (not in the enclosing frame). Emitted before the reg/attr
   // prologues below and the user body.
   //
-  // 2f-generic_port_width — port bounds deferred by emit_arg_assign: lower
+  // port bounds deferred by emit_arg_assign: lower
   // their desugar into the body prologue (the frame is body_idx now) and point
   // the io leaves at the results. Before the input defaults and the body, so a
   // lambda nested in the body starts with a clean generic flag.
@@ -7170,7 +7170,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
       continue;
     }
     if (ts_node_is_null(or_def)) {
-      report_reg_needs_init(or_typed, or_typed);  // owner ruling R-C: `-> (reg q:T)` states its reset too
+      report_reg_needs_init(or_typed, or_typed);  // `-> (reg q:T)` states its reset too
     }
     auto or_ref = Lnast_node::create_ref(get_text(or_id));
     auto setix = builder.add_child(Lnast_ntype::create_attr_set());
@@ -7268,7 +7268,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
       lnast->add_child(aidx, Lnast_node::create_ref(output_refs.front()));
       lnast->add_child(aidx, val);
     } else {
-      // Early-return desugar (2f-return_leak): a body with a `return` inside a
+      // Early-return desugar: a body with a `return` inside a
       // loop gets a synthesized `mut <flag> = false` at its top; returns then
       // set the flag (and `break`), and post-loop continuations guard on it.
       // Straight-line / `if` returns still use the clean no-flag scope-rewrite.
@@ -7501,7 +7501,7 @@ std::pair<int64_t, int64_t> Prp2lnast::parse_pipe_depth(TSNode pipe_lambda_node)
   }
 
   // A single name that is no visible constant may be a generic of this
-  // lambda, whose generics are read after the kind (3f-fluid P): the caller
+  // lambda, whose generics are read after the kind: the caller
   // decides once they are known.
   if (!ts_node_is_null(index_n) && std::string_view(ts_node_type(index_n)) == "identifier") {
     pipe_depth_name_ = std::string(canonical_escaped_ident(trim(get_text(index_n))));
@@ -7600,7 +7600,7 @@ std::pair<std::string, std::string> Prp2lnast::parse_stage_slot(TSNode storage_n
     }
   }
 
-  // 3f-fluid P: a generic of the enclosing lambda (`stage[latency]`) rides as
+  // A generic of the enclosing lambda (`stage[latency]`) rides as
   // `ref latency`; the specialization folds it to the bound constant. So does a
   // `comptime const` whose value is only known then (`tail = latency - 1`):
   // the runner folds it at the declaration.
@@ -7803,7 +7803,7 @@ void Prp2lnast::parse_enum_definition_entries(TSNode enum_def_node, std::vector<
     // `enum(...NAME, …)`: a `...` mod flags the NEXT identifier as a SPREAD of a
     // comptime const — a const string splices as a field name, a const tuple
     // splices its named fields, so `enum(...a, b=3, ...c)` lowers exactly like
-    // `enum("field", b=3, const foo=4)` (03-bundle.md, 2f-enum group D).
+    // `enum("field", b=3, const foo=4)` (03-bundle.md).
     if (fname && std::string_view(fname) == "mod" && trim(get_text(c)) == "...") {
       pending_spread = true;
       continue;
@@ -7933,7 +7933,7 @@ Lnast_node Prp2lnast::lower_enum_def(std::string_view enum_name, TSNode enum_lev
   // An INTEGER level type (`enum V:u8`, `:unsigned(bits=4)`, an alias of one)
   // forces SEQUENTIAL ordinal numbering (0,1,2,…), not the default one-hot, and
   // makes an explicit entry value an ORDINAL (not a payload construction) that
-  // resets the sequence. (2f-enum group B.)
+  // resets the sequence.
   const bool level_is_int = int_type_of(enum_level_type).has_value();
   const auto one_hot_bit = [&](std::string_view entry) {
     if (bit >= kMaxOneHotEnumBits) {
@@ -9161,14 +9161,14 @@ void Prp2lnast::process_spawn_statement(TSNode n) {
                "`if not <cond> { continue }`, and check an invariant with an `if`-block inside the loop");
 }
 
-// 3f-fluid subtask K: the not-implemented rejects for the syntax the re-pinned
-// parser accepts before LiveHD lowers it (todo/pyrope/3f-fluid.html). Each is a
+// The not-implemented rejects for the syntax the re-pinned
+// parser accepts before LiveHD lowers it. Each is a
 // clean `unsupported` error, never a silent drop: `try` lowers with the fluid
-// handshake (subtask E; `Clear` with clear/clear_pin landed with subtask D), `fluid`
-// lambdas and declarations with E and F. Those subtasks replace these calls.
+// handshake (`Clear` with clear/clear_pin already lowers), `fluid`
+// lambdas and declarations with the fluid desugar, which replaces these calls.
 void Prp2lnast::process_try_statement(TSNode n) {
   // `try { … } [else { … }]` (try_statement: code, else_code) is the abort
-  // scope of a fluid stage (3f-fluid E): desugar_fluid expands every `try` of a
+  // scope of a fluid stage: desugar_fluid expands every `try` of a
   // `fluid` body before it lowers, so one that reaches here sits in a comb,
   // pipe, mod or test, where nothing can abort.
   report_error(n, "try-outside-fluid", "type", "`try` is only valid inside a `fluid` lambda (it scopes the abort of a fluid stage, and nothing else aborts)",
@@ -9205,7 +9205,7 @@ void Prp2lnast::reject_unlowered_type_words(const prpparse::Ast* root) const {
     if (a->kind == prpparse::Kind::fluid_lambda) {
       reject_fluid(TSNode{a, prp_buf.get()}, /*lambda=*/true);
     }
-    // 3f-fluid E: a fluid lambda DEFINITION (a lambda with a body) lowers; a
+    // A fluid lambda DEFINITION (a lambda with a body) lowers; a
     // fluid lambda TYPE (a port, a field, an alias, a return) still has none.
     const bool definition = a->kind == prpparse::Kind::lambda
                             && std::any_of(a->kids.begin(), a->kids.end(), [](const prpparse::Ast* k) { return k->field == prpparse::Field::f_code; });
@@ -9222,8 +9222,8 @@ void Prp2lnast::reject_fluid_decl(TSNode decl) const {
   // `fluid stage[1] t = a` / `fluid mut x = …` (the var_or_let_or_reg `fluid`
   // field): decode_decl reads only the storage word, so the prefix used to be
   // dropped and the plain register or variable built. desugar_fluid lowers a
-  // `fluid stage` inside a fluid body (subtask F), in a mod or a raw fluid block
-  // (subtask FM) and a `fluid mut` of a mod; what reaches here (a `fluid
+  // `fluid stage` inside a fluid body, in a mod or a raw fluid block
+  // and a `fluid mut` of a mod; what reaches here (a `fluid
   // stage` in a `comb` or a `pipe`, `fluid reg`) is rejected.
   if (ts_node_is_null(decl)) {
     return;
@@ -9349,7 +9349,7 @@ Lnast_node Prp2lnast::expr_to_node(TSNode n) {
       // bundle, never grouping. A `unary_expression` is grouping too — `(-x)`,
       // `(~x)`, `(not x)` unwrap so the inner value keeps its scalar kind (a
       // 1-tuple would stamp Kind::tuple and a parent `+`/`&`/`==` would reject
-      // it; see 2f-unary_type) — EXCEPT a spread `...x`, which is a genuine
+      // it) — EXCEPT a spread `...x`, which is a genuine
       // 1-element bundle.
       // A `typed_field` (`(val:Signed)`) is a one-field tuple TYPE, never grouping.
       bool plain = itt != "assignment" && itt != "typed_field" && itt != "comment";
@@ -9393,7 +9393,7 @@ Lnast_node Prp2lnast::expr_to_node(TSNode n) {
     TSNode id = child_by_field(n, "identifier");
     Lnast_node aref = ts_node_is_null(id) ? Lnast_node::create_const("nil") : expr_to_node(id);
     TSNode tc = child_by_field(n, "type");
-    // 2f-nested_type — a SCALAR field's type_spec against the bare field ref is
+    // A SCALAR field's type_spec against the bare field ref is
     // harmless (it is what `does`/`equals`/enum bodies consume), but a
     // TUPLE-shaped field's would emit a statement-level `store(ref '<field>',
     // %tmp)` against a name that was never declared. The shape is stamped by
@@ -9423,7 +9423,7 @@ Lnast_node Prp2lnast::expr_to_node(TSNode n) {
     // yield the value of its LAST expression (05b-statements.md "Code block").
     // Inner declarations stay scoped to the block (Conditional_scope bump). A
     // block whose last item is a statement (assignment/decl/control) has no
-    // value → nil. (2f-codeblock_expr — was unconditionally folding to 0/nil.)
+    // value → nil. (was unconditionally folding to 0/nil.)
     static const absl::flat_hash_set<std::string_view> block_stmt_kinds = {
         "declaration_statement",
         "assignment",
@@ -9612,7 +9612,7 @@ Lnast_node Prp2lnast::identifier_to_node(TSNode n, bool for_lvalue) {
   // they have no statement-level declaration the scope walk could find.
   if (!name_in_inflight_scope(name)) {
     note_capture_read(name, n);
-    // Capture the read site's span NOW (2f-stream): the streaming arena reset
+    // Capture the read site's span NOW: the streaming arena reset
     // means `n` (its Ast) will not outlive this construct, but the undefined-read
     // check runs after the whole walk.
     push_read_site(n, std::string{name}, /*no_frame=*/false);
@@ -9934,7 +9934,7 @@ bool Prp2lnast::int_type_has_unfoldable_bound(TSNode ty) const {
   return false;
 }
 
-// 2f-generic_port_width — a port (or port tuple field) type of a GENERIC
+// A port (or port tuple field) type of a GENERIC
 // lambda whose integer bound does not fold here: the placeholder entry makes
 // int_type_call_bounds treat the site as deferred (no warning) and
 // emit_type_expr emit `nil` for now; flush_deferred_port_bounds rewrites the
@@ -9973,7 +9973,7 @@ void Prp2lnast::defer_port_bound(TSNode type_cast, const Lnast_nid& store) {
   }
 }
 
-// 2f-generic_port_width — see Pending_port_bound. Runs once the body stmts
+// see Pending_port_bound. Runs once the body stmts
 // frame is open: the desugar lands in the body prologue and the io leaves are
 // rewritten IN PLACE (the tree is append-only, and SSA's flatten_assign takes
 // the FIRST type child, so appending a second prim_type_int would not do).
@@ -10147,7 +10147,7 @@ bool Prp2lnast::int_type_call_bounds(std::string_view kw, TSNode tup, std::strin
       report_warning(rv, "type-bound-not-comptime", "type", bound_not_comptime(which), bound_hint);
     };
     if (key == "max") {
-      // 2f-type_bound — `val` defaults to the RAW SOURCE TEXT, so an unfoldable
+      // `val` defaults to the RAW SOURCE TEXT, so an unfoldable
       // bound used to be written into a `const` node verbatim. Never do that:
       // either it folded, or it was deferred as a ref, or it is an error.
       if (folded) {
@@ -10440,7 +10440,7 @@ Lnast_node Prp2lnast::does_operand_to_node(TSNode n) {
   return expr_to_node(n);
 }
 
-// 2f-nested_type — the inner `tuple` node when this type cast's type is a tuple
+// The inner `tuple` node when this type cast's type is a tuple
 // SHAPE (`:(a:u1, b:u1)`), else a null node. Used to recurse into a nested
 // tuple-typed FIELD instead of re-entering emit_type_spec, which would emit a
 // statement-level store against a bare field name.
@@ -10472,7 +10472,7 @@ void Prp2lnast::emit_tuple_type_field_specs(std::string_view path, TSNode tuple_
       fid = child_by_field(item, "identifier");
       ftc = child_by_field(item, "type");
     } else if (itype == "assignment") {
-      // 3f-fluid finish round: a typed field with a default (`state:U10 = nil`,
+      // A typed field with a default (`state:U10 = nil`,
       // `const state: U10 = nil`, docs 06d `FpuReq`) has a width like the bare
       // `state:U10`: stamp it too, or a port of the type has no width.
       TSNode lv = child_by_field(item, "lvalue");
@@ -10529,7 +10529,7 @@ void Prp2lnast::emit_type_spec(const Lnast_node& target, TSNode type_cast_node) 
           // A tuple used as a TYPE must have NAMED fields (`name:type`, parsed as
           // `typed_field`). A bare type entry like `(int, int, int)` has no field
           // name and is malformed — point the user at an array `[N]T` (uniform
-          // elements) or a named field. (2f-arg_naming_tuple.)
+          // elements) or a named field.
           for (TSNode item : ts_node_named_children(inner)) {
             // A bare `identifier` item (`(int, int, int)`) is a TYPE with no field
             // name. Named fields (`x:int` → typed_field, `x=nil` → assignment) are
@@ -10554,7 +10554,7 @@ void Prp2lnast::emit_type_spec(const Lnast_node& target, TSNode type_cast_node) 
           auto aidx = builder.add_child(Lnast_ntype::create_store());
           lnast->add_child(aidx, target);
           lnast->add_child(aidx, bundle_ref);
-          // 2c-wire: this store is the TYPE's shape, not a driver. Record the
+          // This store is the TYPE's shape, not a driver. Record the
           // target so the single-driver counter discounts it (see the member).
           decl_shape_seed_stores_.insert(aidx);
           // The tuple-shape store above carries the field VALUES/shape, and
@@ -10836,7 +10836,7 @@ void Prp2lnast::emit_type_expr(const Lnast_nid& parent, TSNode type_node) {
       min_txt = "0";  // docs 04-variables: `Unsigned` is `Signed(min=0)`
     }
     auto idx = lnast->add_child(parent, Lnast_ntype::create_prim_type_int());
-    // 2f-type_bound — a bound prelower_type_bounds could not fold rides as a
+    // A bound prelower_type_bounds could not fold rides as a
     // REF to the statements it emitted just above; the runner folds it once
     // the generic is bound (bake_decl_pre_step). Everything else stays a const.
     const Prelowered_bounds* pre = nullptr;
@@ -10974,7 +10974,7 @@ void Prp2lnast::reject_common_mistakes_attr_name(TSNode node, std::string_view n
   // `pub` lambda name (`pub comb f::[lg="name"]`), where it is consumed by
   // process_lambda_statement_named before reaching this path. Any `lg` that
   // arrives here is attached to a non-lambda (a variable/expression attribute
-  // bracket), which has no module artifact to rename — reject it. (2f-lg)
+  // bracket), which has no module artifact to rename — reject it.
   if (name == "lg") {
     report_error(node, "lg-not-lambda", "type", "the `lg` attribute is only valid on a `pub` lambda definition, not on a value",
                  "move `lg=\"name\"` onto the `pub comb`/`mod`/`pipe` definition");
@@ -11190,7 +11190,7 @@ void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_iden
   // sentinel) is never silently lost if the grammar admits `...args = e`.
   // A comb INPUT default is lowered later as a body-prologue store into its
   // default-value local (evaluated in param-tuple scope, self-contained →
-  // survives extraction, todo 3g E): the io slot only records that a default
+  // survives extraction): the io slot only records that a default
   // EXISTS via the `__default` sentinel (SSA turns it into
   // io_meta.has_default). Emitting it here via expr_to_node would (for an
   // expression default) pollute the ENCLOSING frame with a dangling tmp — so
@@ -11237,7 +11237,7 @@ void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_iden
       } else {
         check_decl_init_kind(trim(get_text(id)), arg_val, ty, type_cast);
       }
-      // 2f-generic_port_width — see Pending_port_bound. Also a field of a
+      // see Pending_port_bound. Also a field of a
       // tuple-typed port (lambda_kind is empty there).
       defer_port_bound(type_cast, aidx);
       emit_arg_type(aidx, ty);
@@ -11330,7 +11330,7 @@ void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_iden
     // The deleted check was `(is_mod || is_pipe) && !has_type && arg_name !=
     // "self"` → "lambda-needs-types".
     if (is_mod && is_io_output && fluid_signature_ && !ts_node_is_null(timing)) {
-      // 3f-fluid E (docs 06d): a fluid output is latency-insensitive; retry can
+      // Docs 06d: a fluid output is latency-insensitive; retry can
       // delay any token, so it has no landing cycle (it lowers as `@[]`).
       report_error(timing, "fluid-output-timing", "type",
                    std::format("fluid output '{}' declares a landing cycle: a fluid value is latency-insensitive", arg_name),
@@ -11558,7 +11558,7 @@ void Prp2lnast::check_attribute_value(TSNode item, std::string_view key, TSNode 
       };
       const std::string_view rv_type(ts_node_type(rv));
       if (key == "clear_pin" && (rv_type == "constant" || rv_type == "bool_literal" || rv_type == "integer_literal")) {
-        // 3f-fluid D: a clear pin names a signal; the only constant is the
+        // A clear pin names a signal; the only constant is the
         // opt-out `false` (`0`). `clear_pin=true` would clear every cycle.
         const auto txt = trim(get_text(rv));
         if (txt != "false" && txt != "0") {
@@ -12005,7 +12005,7 @@ Lnast_node Prp2lnast::binary_expr_to_node(TSNode n) {
     }
     // `!in` was removed from the grammar (`a !in b` is now a syntax error), so
     // there is no `op_not_in` compare-op branch. `op_is` / `op_not_is` were
-    // likewise removed (task 1f-is_typename,
+    // likewise removed (
     // tree-sitter-pyrope daf3508): `a is b` is now a syntax error, so there is
     // no compare-op branch for it. Structural `does` / `equals` / `case` remain.
     if (kind == "op_does") {
@@ -13306,7 +13306,7 @@ Lnast_node Prp2lnast::attribute_read_to_node(TSNode n) {
                      "each elaboration may compute a different legal range; branch on `.[max]`/`.[min]` instead");
       }
       if (get_text(name_n) == "typename") {
-        // Nominal type identity was removed (task 1f-is_typename): the
+        // Nominal type identity was removed: the
         // `typename` attribute is no longer a readable user attribute.
         report_error(name_n, "typename-attr-removed", "type", "the `.[typename]` attribute has been removed",
                      "use the structural `does` / `equals` / `case` operators for type comparison");

@@ -5,7 +5,7 @@
 :pyrope_top: top
 */
 
-// PASSING regression for 2i-issues E (now FIXED): a signed-shift idiom
+// PASSING regression (now FIXED): a signed-shift idiom
 // `(a << b) ^ (a >> b)` on i8. In an 8-bit assignment context the left shift
 // wraps to the low 8 bits and the right shift is arithmetic (sign-preserving).
 //

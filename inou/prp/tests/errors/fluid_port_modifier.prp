@@ -4,7 +4,7 @@
 :error: port modifier is not valid on a .fluid. lambda
 :help: declare it plainly
 */
-// 3f-fluid E: every data port of a fluid lambda is a token.
+// Every data port of a fluid lambda is a token.
 pub fluid fluid_port_modifier(reg a:U8) -> (o:U8) {  // locate_error_here
   o = a
 }

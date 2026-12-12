@@ -1397,7 +1397,7 @@ void Partitioner::name_ports() {
         // width/sign -> broken Verilog (it also skips the port=node assign when
         // the names match). Give the port a distinct name so cgen emits a clean
         // `port = node` assign, exactly like a normal module's flop-driven output.
-        // is_type_register, not an explicit Flop||Memory list (2f-latch M2): a
+        // is_type_register, not an explicit Flop||Memory list: a
         // LATCH-driven region output hit the exact broken-Verilog mode the
         // comment above describes, because a latch also gets an emitted reg
         // wire under its own name. Fflop is covered for the same reason.
@@ -1753,7 +1753,7 @@ void Partitioner::build_module(uint32_t r) {
   auto body = gio->create_graph();
   stamp_region_input_pins(r, body.get());
 
-  // Body-builder hook (task 2a-abc): hand the region interface + contents to the
+  // Body-builder hook: hand the region interface + contents to the
   // caller, which fills the body (e.g. an ABC-mapped netlist) instead of the
   // original logic. The IO pins are already materialized on `body`.
   if (hook_ || batch_hook_) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 2f-lgimport — the lg: import (compiled lgraph) two-step flow + LEC, plus the
+# The lg: import (compiled lgraph) two-step flow + LEC, plus the
 # not-found and port-mismatch diagnostics and an lg: unit from each producer
 # (slang Verilog and Pyrope). Self-contained: generates its own fixtures.
 set -u

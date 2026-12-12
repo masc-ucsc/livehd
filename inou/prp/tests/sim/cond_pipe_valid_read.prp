@@ -2,7 +2,7 @@
 :name: cond_pipe_valid_read
 :type: simulation
 */
-// 3f-fluid B (R1): `.[valid]` of a conditional pipe call's result and of a
+// `.[valid]` of a conditional pipe call's result and of a
 // stage value is the valid of the token that wrote it, at the cycle the value
 // lands: `start` two cycles ago. The unit has no reset (nothing in it has a
 // reset value), so its valid chain flops start at power-on 0. The result merged into `x` (empty before the

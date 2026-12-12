@@ -5,7 +5,7 @@
 :error: is read before
 :help: after the call
 */
-// 3f-fluid L: a raw body that never writes `a.[retry]` reads the live retry,
+// A raw body that never writes `a.[retry]` reads the live retry,
 // which is the callee's once `a` is handed to a fluid call; a read before
 // the call cannot see it.
 fluid finc4(a:U8) -> (r:U8) { wrap r = a + 1 }

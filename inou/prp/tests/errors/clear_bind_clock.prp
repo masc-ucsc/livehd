@@ -4,7 +4,7 @@
 :tolg: 1
 :error: is a `Clock`: a Clock is never a clear
 */
-// 3f-fluid D (R4): a Bool binds to a `Clear` input, a Clock never does. Here
+// A Bool binds to a `Clear` input, a Clock never does. Here
 // the child's MINTED clear is bound by name.
 mod cnt(en:Bool) -> (q:U8@[0]) {
   reg r:U8 = 0

@@ -5,7 +5,7 @@
 :pyrope_top: mcii
 */
 
-// 2f-mem_comptime_init — the INFERRED form: a reg with no array type whose
+// The INFERRED form: a reg with no array type whose
 // initializer is a comptime-computed array bundle. The runner synthesizes the
 // reg's comp_type_array (dims + element envelope) from the initializer and
 // materializes the literal, so it lowers to a memory exactly like the typed

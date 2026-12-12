@@ -125,7 +125,7 @@ enum class Flatten_mode { off, on, automatic };
 }  // namespace livehd::partition
 
 // pass.partition — build a new graph_library from the colors produced by
-// pass.color (task 2p-partition). One module per colored region, instantiated
+// pass.color. One module per colored region, instantiated
 // once per region in a fresh top that is LEC-equivalent to the original.
 // A prior pass.color is optional: color 0 (an uncolored node) is treated as
 // just another color, so an uncolored design folds into one color-0 region
@@ -137,7 +137,7 @@ public:
   static void setup();
   static void partition(Eprp_var& var);
 
-  // Reusable decomposition seam (task 2a-abc): partition the whole hierarchy
+  // Reusable decomposition seam: partition the whole hierarchy
   // reachable from `top` (children-first) into `outlib`. With a `hook`, each
   // region body is filled by the caller (e.g. an ABC-mapped netlist) instead of
   // the original logic. When flattening (see Flatten_mode), the hierarchy is

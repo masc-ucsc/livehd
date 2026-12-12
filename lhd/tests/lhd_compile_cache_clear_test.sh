@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 3f-fluid D (decision Q2): a `clear` input is minted on a callee only where a
+# A `clear` input is minted on a callee only where a
 # clear binder reaches it, so the callee's interface depends on its CALLER.
 # Adding or removing `clear=` at a call in an edited importer must re-lower the
 # unchanged, cached callee: the warm compile emits what a cold compile emits.

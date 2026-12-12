@@ -72,7 +72,7 @@ public:
   // single region there is nothing to share it with anyway.
   void set_flat(bool f) { flat_ = f; }
 
-  // Incremental mapping (2opt-incr A+C): with a cache attached, map_region
+  // Incremental mapping: with a cache attached, map_region
   // digests each region first and clones the previously mapped netlist on a
   // hit instead of running the backend. nullptr = every region maps normally.
   void set_incr(Region_cache* c) { incr_ = c; }
@@ -195,7 +195,7 @@ private:
   }
   bool dff_preset_ = false;
   hhds::GraphLibrary* outlib_ = nullptr;  // where blackbox cell defs are declared
-  Region_cache* incr_ = nullptr;          // optional region cache (2opt-incr)
+  Region_cache* incr_ = nullptr;          // optional region cache
   std::vector<Region_qor> qor_;
   uint32_t next_region_id_ = 1;  // report-only key stamped on mapped region graphs
   Region_opts_map region_opts_cli_;

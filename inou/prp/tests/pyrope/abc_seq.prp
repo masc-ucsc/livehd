@@ -3,7 +3,7 @@
 :type: lgraph compile
 */
 
-// Flat sequential fixture for pass.abc seq=true (task 2a-abc subtask 5): two
+// Flat sequential fixture for pass.abc seq=true: two
 // independent registers, each fed by its own combinational cone, no hierarchy
 // and no narrowing. `pass color synth` splits the def at each register, so abc
 // maps the combinational cones to standard cells and carries each flop across

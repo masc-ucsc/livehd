@@ -3,7 +3,7 @@
 :type: error
 :error: (nil|condition)
 */
-// 2f-nil_diag — a nil value used as a `while` condition is illegal.
+// A nil value used as a `while` condition is illegal.
 const c = nil
 while c {         // locate_error_here
   cputs("x")

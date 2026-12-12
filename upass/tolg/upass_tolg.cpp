@@ -347,7 +347,7 @@ struct Pending_rec {
 // different cycles (`vld@[1]`, `q@[0]`) is seen at each one.
 using Sub_out_times = absl::flat_hash_map<std::pair<uint64_t, uint64_t>, std::pair<int64_t, int64_t>>;
 
-// 3f-fluid B (R1): the per-stage token valid. The path condition of a call or
+// The per-stage token valid. The path condition of a call or
 // of an if is the valid of the token it starts; that valid travels with the
 // stage registers. After the time checker has given every value its cycle,
 // each place where a token valid (path glue) is read at a LATER cycle than it
@@ -380,7 +380,7 @@ struct Token_mem_enable {
   int64_t cycle = 0;
   hhds::Pin_class clock;
 };
-// 3f-fluid H: a feedforward stage flop (`stage[N]`, an LN-inserted pipe output
+// A feedforward stage flop (`stage[N]`, an LN-inserted pipe output
 // flop, a call's deficit flop) whose token valid is `path` (its store's
 // effect path, the __valid activation included): its din lands `delta` cycles
 // after `path`, and each of its `depth` stages loads only under the token
@@ -823,15 +823,15 @@ struct Io_setup {
   std::string valid_name;
   bool valid_minted = false;
   bool valid_active = false;
-  // 3f-fluid D: the unit's Clear (its declared `Clear` input, or the minted
+  // The unit's Clear (its declared `Clear` input, or the minted
   // `clear`); empty = no clear reaches it (the constant false).
   std::string clear_name;
   bool clear_minted = false;
-  // 3f-fluid finish round (16): the token valid of each inner stage of an
+  // The token valid of each inner stage of an
   // activation-capable `pipe[N]` comes from its caller (`__valid_v1` ..
   // `__valid_v<N-1>`), so the caller's token chain is the only one.
   int32_t valid_taps = 0;
-  // 3f-fluid VP: the data port entries whose valid crosses the boundary on a
+  // The data port entries whose valid crosses the boundary on a
   // hidden `<entry>__valid` input / output (solve_valid_ports), and whether
   // the outputs are the unit's own commit points (Valid_ports::local_commit).
   std::vector<std::string> valid_in_ports;
@@ -839,7 +839,7 @@ struct Io_setup {
   bool valid_local_commit = true;
 };
 
-// ── 3f-fluid E: the handshake ports of a fluid unit ─────────────────────────
+// ── The handshake ports of a fluid unit ─────────────────────────
 // Every top-level DATA port of a `fluid` unit (a tuple port's leaves `req.op`
 // share the root `req`; Clock, Reset and Clear ports are side signals) carries
 // one transaction: an input root `r` gets the minted input `r_valid` and output
@@ -876,7 +876,7 @@ struct Fluid_roots {
   return r;
 }
 
-// ── 3f-fluid A (R5): empty registers and the `.[valid]` demand ─────────────
+// ── empty registers and the `.[valid]` demand ─────────────
 // A value's valid bit is hardware only when something READS it. The demand is
 // the set of names whose valid an `attr_get(…, 'valid')` reads, closed through
 // the copies and operators that compute it (`a = b op c` is valid when b and c
@@ -886,7 +886,7 @@ struct Fluid_roots {
 struct Valid_demand {
   absl::flat_hash_set<std::string> names;     // valid is read (directly or through a copy/operator)
   absl::flat_hash_set<std::string> raw_regs;  // `reset_pin=false`: a raw register, always valid
-  // 3f-fluid C (R2): names whose valid a COMMIT POINT needs (an output, a value
+  // names whose valid a COMMIT POINT needs (an output, a value
   // stored into a register with a reset value, an assert condition), closed
   // the same way. Check-only: a name here never mints a valid flop (an empty
   // register reached only through it reads valid), so the hardware does not
@@ -900,7 +900,7 @@ struct Valid_demand {
   [[nodiscard]] bool empty() const { return names.empty() && chk.empty(); }
   // A register name is valid-tracked when its own name or its tuple ROOT (the
   // name before the first '.') is demanded: a tuple register shares one valid
-  // across its fields (decision Q7).
+  // across its fields.
   [[nodiscard]] static std::string_view root_of(std::string_view n) {
     const auto dot = n.find('.');
     return dot == std::string_view::npos ? n : n.substr(0, dot);
@@ -951,16 +951,16 @@ struct Valid_demand {
          || N::is_eq(t) || N::is_lt(t) || N::is_le(t) || N::is_gt(t) || N::is_ge(t);
 }
 
-// `checks` (3f-fluid C): also close the commit-point demand (Valid_demand::chk)
+// `checks`: also close the commit-point demand (Valid_demand::chk)
 // when the unit can produce an invalid value at all: a `nil` store, an
 // explicit valid write or a `.[valid]` read. Every other unit (almost all of
 // them) collects nothing more.
-// `extra` (3f-fluid E): names whose valid is read without a `.[valid]` (the
+// `extra`: names whose valid is read without a `.[valid]` (the
 // data arguments of a fluid call, whose valid drives the callee's `_valid`;
-// 3f-fluid VP: a demanded output root and an argument whose valid crosses into
-// a callee). `force_chk` (3f-fluid VP): close the commit-point demand even with
+// A demanded output root and an argument whose valid crosses into
+// a callee). `force_chk`: close the commit-point demand even with
 // no local `nil`: a valid that arrives on a port may be invalid. `extra_chk`
-// (3f-fluid VP): check-only roots besides the commit points (an argument whose
+//: check-only roots besides the commit points (an argument whose
 // valid a callee checks but does not read).
 [[nodiscard]] inline Valid_demand compute_valid_demand(const Lnast& lnast, bool checks = false, const std::vector<std::string>* extra = nullptr,
                                                        bool force_chk = false, const std::vector<std::string>* extra_chk = nullptr) {
@@ -1087,7 +1087,7 @@ struct Valid_demand {
   absl::flat_hash_map<std::string, std::vector<std::string>> sources;
   absl::flat_hash_map<std::string, int> tmp_uses;                           // every ref occurrence of a read temp
   absl::flat_hash_map<std::string, std::vector<std::string>> valid_copy;    // read temp -> the names whose valid it sets
-  std::vector<std::string> chk_roots;                                       // 3f-fluid C: commit points (want_chk)
+  std::vector<std::string> chk_roots;                                       // commit points (want_chk)
   std::vector<std::string> reset_regs;                                      // registers with a reset value (want_chk)
   absl::flat_hash_map<std::string, std::vector<std::string>> entry_writes;  // memory -> the values its entry writes store (want_chk)
   std::function<void(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) {
@@ -1095,7 +1095,7 @@ struct Valid_demand {
     if (Lnast_ntype::is_func_call(t)) {
       // A named argument `store(ref port, value)` binds the CALLEE's port: it
       // is not a write of a local that happens to share the port's name
-      // (3f-fluid F: `finc(a=x)` inside a fluid with an input `a` made the
+      // (`finc(a=x)` inside a fluid with an input `a` made the
       // valid read of `a` demand x's).
       for (auto c = lnast.get_first_child(nid); !c.is_invalid(); c = lnast.get_sibling_next(c)) {
         if (Lnast_ntype::is_store(lnast.get_type(c))) {
@@ -1151,7 +1151,7 @@ struct Valid_demand {
       } else if (Lnast_ntype::is_store(t)) {
         if (want_chk && !c1.is_invalid() && !lnast.get_sibling_next(c1).is_invalid() && !Lnast_ntype::is_type(lnast.get_type(lnast.get_sibling_next(c1)))) {
           // store(mem, idx…, val): an entry write (a commit point when the
-          // memory has a reset value, 3f-fluid VP).
+          // memory has a reset value).
           auto last = c1;
           for (auto c = c1; !c.is_invalid(); c = lnast.get_sibling_next(c)) {
             last = c;
@@ -1201,7 +1201,7 @@ struct Valid_demand {
     }
   };
   walk(lnast.get_root());
-  // A tuple's valid is the AND of its fields' (decision Q7): demanding the
+  // A tuple's valid is the AND of its fields': demanding the
   // root demands each field the body writes (`tok.a = row.a` after the
   // detuple), so the valid of the value a field is copied from is tracked too
   // (semantic cleanup G: a field-by-field copy from an empty tuple register
@@ -1272,7 +1272,7 @@ struct Valid_demand {
     }
     // Item 10: the payload of a fluid request commits where the call takes it.
     chk_roots.insert(chk_roots.end(), fluid_payloads.begin(), fluid_payloads.end());
-    if (extra_chk != nullptr) {  // 3f-fluid VP: an argument whose valid a callee checks
+    if (extra_chk != nullptr) {  // An argument whose valid a callee checks
       chk_roots.insert(chk_roots.end(), extra_chk->begin(), extra_chk->end());
     }
     while (!chk_roots.empty()) {
@@ -1309,7 +1309,7 @@ struct Valid_demand {
   return name;
 }
 
-// ── 3f-fluid VP: the valid across a call port ───────────────────────────────
+// ── The valid across a call port ───────────────────────────────
 // The valid of a value crosses a non-inlined call boundary on a hidden 1-bit
 // port, one per data port ENTRY (a scalar port, or one leaf of a tuple port:
 // docs 04-variables keeps a valid per tuple entry): `<leaf>__valid` beside an
@@ -1689,7 +1689,7 @@ private:
   absl::flat_hash_set<std::string> nil_regs;      // declared `= nil` (empty)
   absl::flat_hash_set<std::string> reset_regs;    // with a reset value: a write is a commit point
   absl::flat_hash_set<std::string> raw;           // `reset_pin=false`
-  absl::flat_hash_set<std::string> arrays;        // an array (a memory) keeps no valid (decision Q8)
+  absl::flat_hash_set<std::string> arrays;        // an array (a memory) keeps no valid
   absl::flat_hash_set<std::string> reset_arrays;  // a reg array with a reset value: a write is a commit point
   absl::flat_hash_set<std::string> wires;
   absl::flat_hash_map<std::string, int> tmp_uses;    // `.[valid]` read temps -> their uses
@@ -1898,7 +1898,7 @@ private:
       const auto it = wire_final.find(r);
       return it == wire_final.end() ? Set{} : it->second;
     }
-    return {};  // an array (decision Q8)
+    return {};  // an array
   };
   const auto subs_of = [&](std::string_view n, Set& s) { env.for_each_field(env.find_id(n), [&](int fid) { uni(s, *env.get(fid)); }); };
   const auto read = [&](std::string_view raw_name) -> Set {
@@ -2410,7 +2410,7 @@ private:
   return f;
 }
 
-// 3f-fluid VP: the hidden valid ports of one unit (solve_valid_ports).
+// The hidden valid ports of one unit (solve_valid_ports).
 struct Valid_ports {
   std::vector<std::string> in;   // input entries with `<entry>__valid`, in port order
   std::vector<std::string> out;  // output entries with `<entry>__valid`, in port order
@@ -2432,7 +2432,7 @@ const Valid_ports& valid_ports_of(const Lnast* ln, const uPass_tolg::Registry& r
 // an exact-name index first).
 std::shared_ptr<Lnast> valid_port_callee(std::string_view name, const uPass_tolg::Registry& registry, std::string_view caller);
 
-// 3f-fluid VP: one unit of the registry solve (solve_valid_ports).
+// One unit of the registry solve (solve_valid_ports).
 struct Vp_unit {
   const Lnast* ln = nullptr;
   Vp_kind kind = Vp_kind::none;
@@ -3072,7 +3072,7 @@ private:
     std::string min_txt;
     std::string max_txt;
     Lnast_nid decl_nid;      // for located diagnostics
-    int32_t decl_color = 0;  // block region at the declare (2opt-freq B)
+    int32_t decl_color = 0;  // block region at the declare
   };
 
   // Per call-result name: the callee output's declared stages
@@ -3200,13 +3200,13 @@ public:
     decl_reset_pin_.clear();  // one unit per walk; never carry a name across modules
     collect_decl_reset_pins(top);
     scan_arm_scopes(top);
-    // 3f-fluid A: empty when no `.[valid]` is read. 3f-fluid C: plus the
+    // Empty when no `.[valid]` is read; plus the
     // commit-point demand when the unit is checked (not Verilog-origin, no
     // `validcheck=false`) and can produce an invalid value at all.
     vld_check_on_ = lib_ != nullptr && !lnast_->is_validcheck_off();
     {
-      auto extra = fluid_call_arg_names();  // 3f-fluid E: their valid drives a callee's `_valid`
-      // 3f-fluid VP: a demanded output's valid drives its `<root>__valid`, and
+      auto extra = fluid_call_arg_names();  // their valid drives a callee's `_valid`
+      // A demanded output's valid drives its `<root>__valid`, and
       // an argument's valid the callee's `<root>__valid` input. A valid that
       // arrives on a port (an input, a call result) may be invalid, so the
       // commit points are checked even with no `nil` in this body.
@@ -3223,7 +3223,7 @@ public:
       vld_demand_ = compute_valid_demand(*lnast_, vld_check_on_ || (lib_ != nullptr && (force_chk || !extra_chk.empty())), extra.empty() ? nullptr : &extra,
                                          force_chk || !extra_chk.empty(), extra_chk.empty() ? nullptr : &extra_chk);
     }
-    // 3f-fluid VP: name the hidden valid inputs, so a simulation whose top this
+    // name the hidden valid inputs, so a simulation whose top this
     // is ties them to 1 (its testbench drives valid values) -- never by
     // spelling: a declared `foo__valid` port is data.
     if (!vld_in_ports_.empty()) {
@@ -3270,7 +3270,7 @@ public:
     // Bind any deferred field reads (forward references to a call result
     // lowered later) now that every call's Sub result exists.
     resolve_pending_tgets();
-    // 2c-wire — wire each `wire` net's buffer input to its single accumulated
+    // wire each `wire` net's buffer input to its single accumulated
     // driver (position-independent reads already bind to the buffer output),
     // and enforce the single-driver / undriven rules. Runs after finalize_regs
     // so a `reset_pin = <wire>` resolves the wire's buffer pin, and after
@@ -3280,11 +3280,11 @@ public:
     cur_color_ = 0;  // the last wire's region must not leak into output glue
     check_nil_array_outputs();
 
-    // 3f-fluid VP: drive each hidden output valid (after the registers, so an
+    // drive each hidden output valid (after the registers, so an
     // empty register's valid flop exists).
     drive_valid_out_ports();
-    // 3f-fluid C: every output is presented as valid (a commit point); then
-    // decide every commit point seen during the walk. 3f-fluid VP: an output
+    // Every output is presented as valid (a commit point); then
+    // decide every commit point seen during the walk. An output
     // of a `comb`/`mod` commits only where this unit is the top of a
     // simulation (a top-only check, lnast_llvm): inside an instance its valid
     // crosses the port wherever a consumer demands it (solve_valid_ports), and
@@ -3302,7 +3302,7 @@ public:
         const auto at = out_store_nid_.find(ename);
         const auto nid = at == out_store_nid_.end() ? Lnast_nid{} : at->second;
         if (const auto froot = fluid_port_root(ename, /*want_in=*/false); !froot.empty()) {
-          // 3f-fluid L: a fluid output of a raw fluid block (the only fluid unit
+          // A fluid output of a raw fluid block (the only fluid unit
           // with the check on) commits its payload only while its own
           // `.[valid]`, which the body drives, is high.
           const auto vit = fluid_out_drv_.find(froot + "_valid");
@@ -3317,7 +3317,7 @@ public:
       }
     }
     finalize_valid_checks();
-    finalize_fluid();  // 3f-fluid E: the minted handshake outputs
+    finalize_fluid();  // The minted handshake outputs
 
     // Outputs: connect each output's bound driver to its graph output sink. The
     // GraphIO carries the port widths cgen emits; fetch it so an unbounded
@@ -3399,7 +3399,7 @@ public:
                pending_stage_.begin()->first, lnast_->get_top_module_name());
     }
 
-    // Persist the block-attribute regions (2opt-freq B): the coloring_info
+    // Persist the block-attribute regions: the coloring_info
     // JSON's "region_opts" member is what pass.abc reads for per-region ABC
     // options; the node colors themselves were stamped by make_node.
     apply_synth_targets();
@@ -3681,7 +3681,7 @@ private:
   // stamped with it, so LGraph nodes resolve back to Pyrope source.
   hhds::SourceId cur_srcid_{0};
 
-  // Block-scoped synthesis region (2opt-freq B): the active `{ ::[abc=…,
+  // Block-scoped synthesis region: the active `{ ::[abc=…,
   // color=…] }` region id, set by the block's `__region` marker and restored
   // at the enclosing stmts' exit; every node make_node mints while it is
   // non-zero gets livehd::attrs::color, which pass.partition/pass.abc turn
@@ -3835,12 +3835,12 @@ private:
     if (cur_srcid_ != hhds::SourceId_invalid) {
       n.attr(hhds::attrs::srcid).set(cur_srcid_);
     }
-    if (glue_depth_ > 0) {  // 3f-fluid B: path glue (Glue_scope)
+    if (glue_depth_ > 0) {  // path glue (Glue_scope)
       const auto op = livehd::graph_util::type_op_of(n);
       if (op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Mux || op == Ntype_op::Hotmux) {
         glue_nids_.insert(n.get_debug_nid());
         if (!if_frames_.empty()) {
-          glue_frame_.insert_or_assign(n.get_debug_nid(), if_frames_.back());  // 3f-fluid FM
+          glue_frame_.insert_or_assign(n.get_debug_nid(), if_frames_.back());
         }
       }
     }
@@ -4032,7 +4032,7 @@ private:
       return;
     }
     if ((attr_name == "retry" || attr_name == "fire") && !dst.is_invalid() && !base.is_invalid()) {
-      record(lnast_->get_name(dst), fluid_attr_read(nid, lnast_->get_name(base), attr_name), 1);  // 3f-fluid E
+      record(lnast_->get_name(dst), fluid_attr_read(nid, lnast_->get_name(base), attr_name), 1);
       return;
     }
     if (attr_name == "bits" || attr_name == "max" || attr_name == "min" || attr_name == "sign") {
@@ -4062,7 +4062,7 @@ private:
     pending_tgets_.clear();
   }
 
-  // ── 2c-wire — single-driver combinational nets
+  // ── single-driver combinational nets
   // ────────────────────────────── A `wire` declares a passthrough buffer (Or)
   // whose OUTPUT every read binds to (record() at declare →
   // position-independent: a read before the driver appears textually still sees
@@ -4111,7 +4111,7 @@ private:
           mw = mw_lookup(din_key(name));
         }
       } else if (lnast_->is_fluid() && name.substr(0, name.find("___ssa_")).starts_with("___flrst")) {
-        // 3f-fluid F: the fluid desugar's `wire ___flrst:Bool` is the unit's
+        // The fluid desugar's `wire ___flrst:Bool` is the unit's
         // implicit reset (a fluid flop retries its input while reset is high,
         // as fflop.v does), or 0 in a unit without one; `___flrst<i>__<pin>`
         // is the `reset_pin=<pin>` of one fluid stage, active as its flops'.
@@ -4388,7 +4388,7 @@ private:
       return;
     }
     if (lnast_->get_name(key_n) == "__region" || lnast_->get_name(key_n) == "__region_ware" || lnast_->get_name(key_n) == "__region_delay") {
-      // Synthesis-region marker (2opt-freq B): attr_set(%__region_<id>,
+      // Synthesis-region marker: attr_set(%__region_<id>,
       // "__region", <abc-string | true>) — first statement of an annotated
       // `{ ::[…] … }` block. The region id rides the target name; a quoted
       // value is the per-region ABC flow payload. lower_stmts restores
@@ -4431,11 +4431,11 @@ private:
       return;
     }
     if (lnast_->get_name(key_n) == "valid") {
-      lower_valid_write(nid, tgt, lnast_->get_sibling_next(key_n));  // 3f-fluid A: `x.[valid] = c`
+      lower_valid_write(nid, tgt, lnast_->get_sibling_next(key_n));  // `x.[valid] = c`
       return;
     }
     if (lnast_->get_name(key_n) == "retry") {
-      fluid_retry_write(nid, lnast_->get_name(tgt), lnast_->get_sibling_next(key_n));  // 3f-fluid E: `x.[retry] = c`
+      fluid_retry_write(nid, lnast_->get_name(tgt), lnast_->get_sibling_next(key_n));  // `x.[retry] = c`
       return;
     }
     auto it = reg_info_.find(std::string(lnast_->get_name(tgt)));
@@ -4476,8 +4476,8 @@ private:
       // node type is only visible at the attr_set.
       info.enable_is_const = val_n.is_invalid() || Lnast_ntype::is_const(lnast_->get_type(val_n));
     } else if ((key == "posclk") || (key == "enable_high")) {
-      // `enable_high` is the LATCH-facing spelling of the same pin (2f-latch
-      // M2): on a latch, pid 6 is the ENABLE POLARITY, not a clock edge, so
+      // `enable_high` is the LATCH-facing spelling of the same pin:
+      // on a latch, pid 6 is the ENABLE POLARITY, not a clock edge, so
       // `posclk` reads as a lie there. Both map to the same slot — the IR pin
       // keeps the Flop-shared name because find_sink_pin() resolves an unknown
       // name to invalid SILENTLY, and a rename that missed a consumer would
@@ -4538,7 +4538,7 @@ private:
     }
   }
 
-  // Persist the block-attribute regions (2opt-freq B) as the graph-level
+  // Persist the block-attribute regions as the graph-level
   // coloring_info JSON: algorithm "block-attr" marks the colors as
   // SOURCE-SEEDED (pass.color preserves seeded colors and allocates its own
   // ids above them), and "region_opts" carries each region's abc= flow string
@@ -4824,7 +4824,7 @@ private:
   // Resolve a reg-attribute signal NAME (`clock_pin=`, `enable=`) to its
   // driver pin. IO inputs FIRST (a port is not in pin_map_, while an unrelated
   // same-named value might be, which is why a pin_map_-first lookup is wrong);
-  // then a 2c-wire's DRIVER rather than its passthrough buffer (cgen drops a
+  // then a wire's DRIVER rather than its passthrough buffer (cgen drops a
   // buffer whose only consumer is a flop control pin); then any ordinary
   // value/temp. Invalid = the module has no such input/wire/value.
   [[nodiscard]] Pin resolve_attr_signal(const std::string& nm) {
@@ -4857,7 +4857,7 @@ private:
   // Wire each declared reg's din / enable / reset_pin / initial /
   // async / negreset after the whole body has been lowered (stores and attr
   // overrides arrive in any order relative to the declare).
-  // 3f-fluid E (Liam isolation): a register of a fluid unit updates only when
+  // Liam isolation: a register of a fluid unit updates only when
   // its stage completes. The desugared body assigns the stage's commit once to
   // `mut ___fl0_commit` (a DCE root), read here after the walk; reads in the
   // body see the uncommitted values.
@@ -4874,7 +4874,7 @@ private:
   Pin fluid_go_pin_;
   bool fluid_go_pin_valid_ = false;
 
-  // 3f-fluid F: the commit a register of a fluid unit updates under. A
+  // The commit a register of a fluid unit updates under. A
   // fluid flop register (`___ff…`, a `fluid stage`) follows its own
   // handshake and is never gated; a register written in a later stage of the
   // body has its stage's commit in `mut ___flc_<reg>`; any other register
@@ -4897,7 +4897,7 @@ private:
     return fluid_go();
   }
 
-  // 3f-fluid F: the value of a Boolean cone its constant operands decide
+  // The value of a Boolean cone its constant operands decide
   // (And/Or/Xor/EQ/Not/Mux over 1-bit values), else nullopt. tolg builds a
   // folded `x and false` as an And cell; the folder runs after tolg.
   [[nodiscard]] static std::optional<bool> known_bool(const Pin& p, int depth = 0) {
@@ -4985,7 +4985,7 @@ private:
     }
   }
 
-  // 3f-fluid F: a fluid flop whose shadow valid can never be set (its next
+  // A fluid flop whose shadow valid can never be set (its next
   // value folded to 0: no retry reaches the flop) is a single register and a
   // valid bit, like a pipe stage (docs 06d "Storage is explicit"). Its shadow
   // valid reads 0 and its shadow payload, then unread, is not built.
@@ -5155,7 +5155,7 @@ private:
     return pin_can_be_negative(p);
   }
 
-  // 3f-fluid F: an untyped fluid flop register keeps its value's sign, as a
+  // An untyped fluid flop register keeps its value's sign, as a
   // pipe `stage` does (token_delay): its q is signed when its next value can
   // be negative, to a fixed point through the flop chain (q, shadow, next
   // cell). A plain untyped `reg` is unchanged.
@@ -5213,7 +5213,7 @@ private:
       auto& info = reg_info_.at(name);
       auto& flop = info.flop;
 
-      // 3f-fluid F: a fluid flop register `___ff<role><m>__<label>` takes its
+      // A fluid flop register `___ff<role><m>__<label>` takes its
       // label (`t_q`, `t_valid`, …) as its netlist name.
       if (lnast_->is_fluid() && info.name_override.empty() && name.starts_with("___ff")) {
         const std::string_view base = std::string_view(name).substr(0, name.find("___ssa_"));
@@ -5283,10 +5283,10 @@ private:
           din = canonical_latch_din(din, q, eit->second);
         }
       }
-      // 3f-fluid D (R3): a register with a reset value is also restored by its
+      // A register with a reset value is also restored by its
       // clear. A synchronous reset takes `reset | clear` (wire_flop_reset_pin);
       // an `async=true` one keeps its async reset and gets the clear as a
-      // synchronous load (decision Q3): `din = clear ? reset value : din`,
+      // synchronous load: `din = clear ? reset value : din`,
       // `enable |= clear`. A register without a reset value is never cleared
       // (an empty register's valid flop is, finalize_valid_regs).
       Pin reg_clr;
@@ -5340,7 +5340,7 @@ private:
       setup_sink_by_name(flop, "din").connect_driver(din);
 
       if (info.is_latch) {
-        // FAIL CLOSED on an attr this branch cannot honor (2f-latch M0), now
+        // FAIL CLOSED on an attr this branch cannot honor, now
         // narrowed to the ones M2 did NOT wire. Before M0 every one of these
         // was silently DISCARDED: a
         // `reg l:u8:[latch=true, clock_pin=ck2, posclk=false, initial=3]`
@@ -5357,7 +5357,7 @@ private:
         // ruled in.
         {
           std::string_view dropped;
-          std::string_view why = "todo/livehd/2f-latch M7 wires the reset family";
+          std::string_view why = "not supported on a latch";
           if (!info.clock_pin_name.empty()) {
             dropped = "clock_pin";
             why
@@ -5385,7 +5385,7 @@ private:
           }
         }
         // A latch now FALLS THROUGH to the shared q-width / enable / reset
-        // wiring below (2f-latch M7) instead of duplicating the first two and
+        // wiring below instead of duplicating the first two and
         // refusing the third. Only the clock/posclk block is skipped: a latch's
         // gate IS its enable, so it has no clock identity to bind.
       }
@@ -5400,7 +5400,7 @@ private:
       if (info.is_latch) {
         // no clock identity: the gate IS the enable
       } else if (!info.clock_pin_name.empty()) {
-        // 2c-wire — a wire clock signal (a gated/derived clock): use its DRIVER
+        // A wire clock signal (a gated/derived clock): use its DRIVER
         // (din) directly, not the passthrough buffer (cgen drops a buffer whose
         // only consumer is a flop control pin).
         auto cp = info.clock_pin_is_const ? Pin{} : resolve_attr_signal(info.clock_pin_name);
@@ -5646,7 +5646,7 @@ private:
             name);
         return;
       }
-      // 3f-fluid A: the payload of an empty register whose valid is read is
+      // The payload of an empty register whose valid is read is
       // never reset, even with an explicit `reset_pin=` (that reset empties
       // its valid flop, finalize_valid_regs).
       const bool wants_reset = (has_init || (!info.reset_pin_name.empty() && !rp_false)) && !rp_false && !(!has_init && vld_root_.contains(name));
@@ -5887,7 +5887,7 @@ private:
       return;
     }
     if (lhs_text.starts_with("___flb_")) {
-      // 3f-fluid E: the desugar's marker of a `fluid` name (a fluid mut, or a
+      // The desugar's marker of a `fluid` name (a fluid mut, or a
       // fluid call result it reads). It builds no hardware.
       auto v = std::string_view{lhs_text}.substr(7);
       v = v.substr(0, std::min(v.find('.'), v.find("___ssa_")));
@@ -5913,15 +5913,15 @@ private:
       return;
     }
     if (lnast_->is_fluid() && lhs_text.starts_with("___flp")) {
-      // 3f-fluid G: `mut ___flp<N>_<r> = r`, the desugar's marker of a pipe
+      // `mut ___flp<N>_<r> = r`, the desugar's marker of a pipe
       // called through `stage[N] r = p(…)` in an inferred fluid body.
       claim_fluid_pipe_call(nid, lhs_text, rhs);
       return;
     }
     if (lnast_->is_fluid() && lhs_text.starts_with("___fll_")) {
-      // 3f-fluid G: `mut ___fll_<r> = lost`, true when a token of the pipe
+      // `mut ___fll_<r> = lost`, true when a token of the pipe
       // result r arrived and its stage did not take it: an invalid-read site
-      // (a simulation error, decision Q4), opted out by `validcheck=false`.
+      // (a simulation error), opted out by `validcheck=false`.
       if (!lnast_->get_skip_validcheck() && lib_ != nullptr) {
         const Val lost = leaf(rhs);
         if (!lost.pin.is_invalid() && !(lost.pin.is_const() && livehd::graph_util::const_of(lost.pin).is_known_false())) {
@@ -5935,10 +5935,10 @@ private:
       return;
     }
     if (!vld_demand_.empty()) {
-      note_store_valid(lhs_text, rhs);  // 3f-fluid A: the valid shadow of a demanded `mut`/temp
+      note_store_valid(lhs_text, rhs);  // The valid shadow of a demanded `mut`/temp
       if (!vld_demand_.chk.empty()) {
         if (std::string okey{canon_io_name(lhs_text)}; is_output_port(okey)) {
-          out_store_nid_.insert_or_assign(std::move(okey), nid);  // 3f-fluid C: the output check's anchor
+          out_store_nid_.insert_or_assign(std::move(okey), nid);  // The output check's anchor
         }
       }
     }
@@ -6054,7 +6054,7 @@ private:
       lower_array_index_assert(index, view.size, nid);
       return;
     }
-    // 1a-mem — an indexed store to a declared memory becomes a write port;
+    // An indexed store to a declared memory becomes a write port;
     // the 2-child whole-array form is the mut/const array initializer.
     if (auto mit = mem_map_.find(std::string(lnast_->get_name(lhs))); mit != mem_map_.end()) {
       if (lnast_->get_sibling_next(rhs).is_invalid()) {
@@ -6137,7 +6137,7 @@ private:
         return;
       }
       if (vld_check_on_ && !vld_demand_.chk.empty() && reg_has_reset_value(lhs_name)) {
-        // 3f-fluid C: a register with a reset value cannot be empty, so a
+        // A register with a reset value cannot be empty, so a
         // write that takes effect is a commit point (an invalid one is the R2
         // error). Every write is recorded, valid ones included: a later write
         // in program order replaces an earlier one (finalize_valid_checks).
@@ -6152,7 +6152,7 @@ private:
       return;
     }
     if (wire_names_.contains(std::string(lhs_name))) {
-      // 2c-wire — a store to a wire is (part of) its single combinational
+      // A store to a wire is (part of) its single combinational
       // driver, recorded on the SHADOW din key (reads keep seeing the buffer
       // output, so they stay position-independent). The branch-mux machinery
       // merges conditional writes before the buffer input is bound. A
@@ -6165,7 +6165,7 @@ private:
       maybe_bind_wire_shadow(din_key(lhs_name), v.pin, v.mw);
       return;
     }
-    // 1a-mem — a plain `name = <tuple-literal-ref>` / `name = <__memory
+    // A plain `name = <tuple-literal-ref>` / `name = <__memory
     // result>` aliases the record instead of binding a scalar pin (the
     // literal/result has no pin; its consumers resolve through the record).
     if (Lnast_ntype::is_ref(lnast_->get_type(rhs))) {
@@ -6245,7 +6245,7 @@ private:
   }
 
   // declare(ref(name), type, const("wire")): a single-driver combinational net
-  // (2c-wire). Create the passthrough buffer (Or) and bind the name to its
+  //. Create the passthrough buffer (Or) and bind the name to its
   // OUTPUT so every read — including one before the driver appears textually —
   // resolves to the net (position-independent). Stores record the din shadow;
   // the completed write binds the buffer input; finalize_wires() only enforces
@@ -6300,7 +6300,7 @@ private:
     // Under `::[timecheck=false]` (and in a Verilog net) a comb-cycle net may
     // close a same-cycle ring (e.g. a ready/valid handshake whose dataflow
     // loops through a submodule instance but is not a real comb loop). Cut its
-    // buffer in-edge for the loop check, preserving the pre-2c-wire leniency.
+    // buffer in-edge for the loop check, preserving the earlier leniency.
     // Other Pyrope wires are NEVER cut, so a real comb loop through a wire
     // surfaces as a hard error.
     if (lnast_->is_timecheck_off()) {
@@ -6344,7 +6344,7 @@ private:
         break;
       }
     }
-    // 2c-wire — a single-driver combinational net: declare its passthrough
+    // A single-driver combinational net: declare its passthrough
     // buffer now so position-independent reads (a read before the driver) bind
     // to it; the completed write wires the buffer input to the single driver.
     if (mode == "wire" || mode.starts_with("wire ")) {
@@ -6382,7 +6382,7 @@ private:
         scalar_decl_.insert(std::string(canon_io_name(lnast_->get_name(name_nid))));
       }
       if (mode == "mut" || mode.starts_with("mut ")) {
-        // 3f-fluid A: a mut tuple's leaves, so `t.[valid] = c` writes each one.
+        // A mut tuple's leaves, so `t.[valid] = c` writes each one.
         const std::string leaf{canon_io_name(lnast_->get_name(name_nid))};
         if (const auto dot = leaf.find('.'); dot != std::string::npos) {
           mut_leaves_[leaf.substr(0, dot)].push_back(leaf);
@@ -6490,7 +6490,7 @@ private:
     const bool empty_reg = !is_latch && info.init_txt == "nil";
     reg_info_.emplace(std::string(name), std::move(info));
     if (empty_reg) {
-      declare_valid_reg(name);  // 3f-fluid A: only when its `.[valid]` is read
+      declare_valid_reg(name);  // Only when its `.[valid]` is read
     }
     plain_reg_flops_[flop.get_debug_nid()] = std::string(name);
     // Seed the enable shadow false: a store rebinds it true, the branch-mux
@@ -6510,7 +6510,7 @@ private:
     // Per-reg flop-attr overrides (04b-attributes.md): a per-reg `sync` beats
     // the upass.reset_style flag; `reset_pin=false` opts out of reset.
     std::string reset_pin_name;       // explicit reset_pin=NAME / "false"
-    std::string clear_pin_name;       // 3f-fluid D: explicit clear_pin=NAME / "false"
+    std::string clear_pin_name;       // explicit clear_pin=NAME / "false"
     bool clear_pin_is_const = false;  // …a constant (`false`/`0` opts out)
     std::string clock_pin_name;       // explicit clock_pin=NAME (beats implicit clock)
     bool clock_pin_is_const = false;  // …that constprop folded to a constant (`const k = 0`)
@@ -6529,7 +6529,7 @@ private:
     std::string name_override;  // explicit `name=` — replaces the local flop name
     std::string hier_prefix;    // runner-stamped `__hier` instance path (e.g.
                                 // "pipeB_ex_mem")
-    // 3f-fluid C: set by finalize_regs for the invalid-read check of a write
+    // set by finalize_regs for the invalid-read check of a write
     // (finalize_valid_checks): the explicit `enable=` condition (invalid =
     // none) and the async register's synchronous clear select (a cycle where
     // the register loads its reset value, not the written one).
@@ -6557,7 +6557,7 @@ private:
   // lives in resolve_reset_signal, which finalize_mems shares), else the
   // implicit reset. Returns whether the reset is active low, or nullopt
   // (reported) when the unit has no reset input to bind.
-  // A synchronous clear (`clr`, 3f-fluid D) joins the reset: the pin takes the
+  // A synchronous clear (`clr`) joins the reset: the pin takes the
   // active-high `reset | clear` and the flop loses its negreset.
   [[nodiscard]] std::optional<bool> wire_flop_reset_pin(hhds::Node_class& flop, const Reg_info& info, const std::string& what, const Pin& clr = Pin{}) {
     Pin rpin;
@@ -6589,11 +6589,11 @@ private:
     }
   }
 
-  // ── 3f-fluid A (R5): empty registers and value valids ──────────────────────
+  // ── empty registers and value valids ──────────────────────
   // `reg x:T = nil` is an EMPTY register when its `.[valid]` is demanded
   // (Valid_demand): a 1-bit valid flop beside the payload, reset (implicit or
   // the reg's reset_pin) to 0; the payload keeps no reset. A tuple register
-  // shares one valid across its fields (decision Q7), keyed by the tuple root.
+  // shares one valid across its fields, keyed by the tuple root.
   // `\x01vdin:<root>` is the valid flop's next-state shadow (seeded with its
   // q, so an unwritten path holds); `\x01vld:<name>` is the CURRENT valid of a
   // demanded mut/temp (absent = valid). A register whose valid is never read
@@ -6687,12 +6687,12 @@ private:
   // identity), so the common all-valid case mints nothing.
   [[nodiscard]] Pin valid_of_name(std::string_view name_in) {
     const std::string name{canon_io_name(name_in)};
-    // 3f-fluid E: a data input of a fluid unit is valid when its producer says
+    // A data input of a fluid unit is valid when its producer says
     // so; a fluid call result when its callee does.
     if (const auto r = fluid_port_root(name, /*want_in=*/true); !r.empty()) {
       return g_->get_input_pin(r + "_valid");
     }
-    // 3f-fluid VP: an input whose valid crosses the call port reads it.
+    // An input whose valid crosses the call port reads it.
     if (!vld_in_ports_.empty()) {
       if (auto v = input_port_valid(name); v.has_value()) {
         return *v;
@@ -6728,7 +6728,7 @@ private:
     }
     // A tuple built from values (`const t = row`, which the runner spells
     // `%tuplecopy = (a=row.a, b=row.b)` then `t = %tuplecopy`): the AND of
-    // its fields' valids (decision Q7).
+    // its fields' valids.
     if (const auto it = tuple_recs_.find(name); it != tuple_recs_.end()) {
       const auto rec = it->second;  // copy: valid_of_leaf may grow the maps
       Pin all;
@@ -6785,7 +6785,7 @@ private:
         || array_scalar_views_.contains(std::string(lhs)) || mem_map_.contains(std::string(lhs))) {
       // A wire's `= nil` is a forward declaration, not a value (reads are
       // position-independent); an array (`= nil`, built lane by lane) keeps
-      // no valid (decision Q8).
+      // no valid.
       return;
     }
     const std::string name{canon_io_name(lhs)};
@@ -6823,7 +6823,7 @@ private:
     note_valid_field(name);
   }
 
-  // 3f-fluid C: the merge of a CHECK-ONLY valid shadow (a name the invalid-read
+  // The merge of a CHECK-ONLY valid shadow (a name the invalid-read
   // check tracks but no `.[valid]` reads, so it never reaches hardware) whose
   // every arm carries the same valid -- the same pin, or the constant true --
   // is that valid: no merge mux of equal arms for the prover to see through
@@ -6841,7 +6841,7 @@ private:
     return same;
   }
 
-  // 3f-fluid C: a valid write inside a branch into a check-only name whose
+  // A valid write inside a branch into a check-only name whose
   // visible shadow is absent or already true changes nothing (the merge holds
   // an absent shadow as valid), so it records nothing: no merge mux of
   // constant ones for the prover to see through. Names a `.[valid]` read
@@ -6993,14 +6993,14 @@ private:
       }
       return;  // a never-read empty register: no valid hardware
     }
-    // 3f-fluid E: the valid of a fluid output is the minted `<root>_valid`
+    // The valid of a fluid output is the minted `<root>_valid`
     // (the desugared body writes it once, from the Liam rules).
     if (const auto froot = fluid_port_root(name, /*want_in=*/false); !froot.empty()) {
       fluid_out_drv_.insert_or_assign(froot + "_valid", bool_value_of(val_n));
       return;
     }
     // A `const` is bound once, and an output's valid is not a value of this
-    // unit (a fluid output's is, 3f-fluid B): neither may be written.
+    // unit (a fluid output's is): neither may be written.
     const std::string vroot{Valid_demand::root_of(name)};
     // An output named `name`, or any output under the root `vroot`.
     const bool is_out = io_name_index().out_names.contains(name) || io_name_index().out_roots.contains(vroot);
@@ -7034,7 +7034,7 @@ private:
     }
   }
 
-  // ── 3f-fluid C (R2): the invalid-read check ─────────────────────────────────
+  // ── The invalid-read check ─────────────────────────────────
   // Hardware is unchanged: an invalid value is a don't-care for synthesis. The
   // check sits at COMMIT POINTS only (a value stored into a register with a
   // reset value, an output, an assert condition); garbage that is computed and
@@ -7049,7 +7049,7 @@ private:
     Pin path;          // effect path condition at the commit (invalid = always)
     Pin vld;           // the committed value's valid
     std::string desc;  // "value written into `total`", "output `o`", "assert condition"
-    // 3f-fluid VP: an output commits only at the top of a simulation; inside an
+    // An output commits only at the top of a simulation; inside an
     // instance its valid crosses the port and its consumer commits it.
     bool top_only = false;
   };
@@ -7073,7 +7073,7 @@ private:
     vld_checks_.push_back(Valid_check{nid, effect_path_cond(), vld, std::move(desc), top_only});
   }
 
-  // 3f-fluid VP: drive `<entry>__valid` of each output entry whose valid
+  // drive `<entry>__valid` of each output entry whose valid
   // crosses the boundary: the entry's own valid (the one its commit point reads).
   void drive_valid_out_ports() {
     for (const auto& e : vld_out_ports_) {
@@ -7086,7 +7086,7 @@ private:
     }
   }
 
-  // 3f-fluid VP: the valid of an input name whose valid arrives on a hidden
+  // The valid of an input name whose valid arrives on a hidden
   // port: an entry (or a field or bit below it) reads its `<entry>__valid`, a
   // tuple root the AND of its entries' (an entry with no port is valid).
   // nullopt: no hidden port covers the name.
@@ -7126,7 +7126,7 @@ private:
     Pin vld;
   };
 
-  // 3f-fluid VP: one entry write into a memory with a reset value whose value
+  // One entry write into a memory with a reset value whose value
   // may be invalid: it commits where its path holds and the memory is not
   // being reset (a register write is not checked during its reset either).
   struct Mem_store_check {
@@ -7201,7 +7201,7 @@ private:
   // (program order: last write wins) does, and the register loads. Each write
   // whose value may be invalid becomes one commit point over that condition.
   void collect_reg_store_checks() {
-    Glue_scope glue(*this);  // 3f-fluid B: commit conditions are path glue
+    Glue_scope glue(*this);  // commit conditions are path glue
     for (const auto& reg : reg_store_order_) {
       auto& stores = reg_store_checks_.at(reg);
       const auto it = reg_info_.find(reg);
@@ -7474,14 +7474,14 @@ private:
       flop.set_name(vr.name);
       plain_reg_flops_[flop.get_debug_nid()] = vr.name;  // a state register for the time checker, like its payload
       if (!info.flop.is_invalid()) {
-        valid_flop_payload_[flop.get_debug_nid()] = info.flop.get_debug_nid();  // 3f-fluid B: timed like its payload
+        valid_flop_payload_[flop.get_debug_nid()] = info.flop.get_debug_nid();  // timed like its payload
       }
       Pin din = q;
       if (auto it = pin_map_.find(vdin_key(root)); it != pin_map_.end()) {
         din = it->second;
       }
       if (const Pin fgo = fluid_go_of(root); !fgo.is_invalid() && din != q) {
-        // 3f-fluid E: an aborted fluid stage neither fills nor empties it.
+        // An aborted fluid stage neither fills nor empties it.
         auto mux = make_node(Ntype_op::Mux);
         livehd::graph_util::setup_sink_pid(mux, 0).connect_driver(fgo);
         livehd::graph_util::setup_sink_pid(mux, 1).connect_driver(q);
@@ -7489,9 +7489,9 @@ private:
         din = mux.create_driver_pin(0);
         set_ubits(din, 1);
       }
-      // 3f-fluid D (R3/R5): a clear empties the register like reset does (its
+      // A clear empties the register like reset does (its
       // payload keeps no reset). On an `async=true` register the clear stays
-      // synchronous (decision Q3): `din = clear ? 0 : din`, `enable |= clear`.
+      // synchronous: `din = clear ? 0 : din`, `enable |= clear`.
       const Pin vclr = state_clear(info.clear_pin_name, info.clear_pin_is_const, std::format("empty register '{}'", root), info.decl_nid);
       Pin vclr_ld;  // the async register's synchronous clear select
       if (!vclr.is_invalid() && (info.has_sync ? !info.sync_val : reset_async_default_)) {
@@ -7528,7 +7528,7 @@ private:
     }
   }
   Valid_demand vld_demand_;
-  // 3f-fluid C: the invalid-read check is on for this unit (see note_commit),
+  // The invalid-read check is on for this unit (see note_commit),
   // the commit points seen so far, the last store into each output (the
   // output check's anchor).
   bool vld_check_on_ = false;
@@ -7558,7 +7558,7 @@ private:
   // don't-care none-of slot. `var` is a din shadow key iff it carries the
   // din_key() `\x01din:` prefix.
   [[nodiscard]] std::optional<Pin> reg_hold_pin(std::string_view var) {
-    // 3f-fluid A: an empty register's next valid holds its current valid. A
+    // An empty register's next valid holds its current valid. A
     // value valid shadow with no recorded pre-if entry is VALID (an absent
     // shadow means valid; a nil store records its 0 explicitly), or, for a mut
     // tuple root, the AND of its fields' shadows. Never the 64-bit nil_pin(),
@@ -7594,7 +7594,7 @@ private:
     return std::nullopt;
   }
 
-  // 2c-wire — is `var` the din shadow key of a declared `wire`? Unlike a reg, a
+  // is `var` the din shadow key of a declared `wire`? Unlike a reg, a
   // wire has NO hold value on a branch path that does not write it: the net is
   // defined by its ONE driver, so an unwritten path is a DON'T-CARE, not an X.
   // A conditionally written wire therefore carries the driver's value on EVERY
@@ -7639,7 +7639,7 @@ private:
     return pin;
   }
 
-  // ── 1a-mem: array-typed reg → Ntype_op::Memory
+  // ── array-typed reg → Ntype_op::Memory
   // ────────────────────────────── One Memory cell per declared `reg
   // name:[N]T`; one write port per store site and one read port per tuple_get
   // site (no port merging here — that is a future LG pass). Per-port sink pids
@@ -7753,7 +7753,7 @@ private:
     // {0, 0} => none. The replay runs once every consumer of the dout is wired.
     std::vector<std::pair<int, int>> rd_replay;
     int64_t wensize = 1;  // the chunk count forward_mem_read splits a chunked write by
-    // 3f-fluid E: a write port's cell enable carries its fluid stage commit
+    // A write port's cell enable carries its fluid stage commit
     // (lower_if, fluid_mem_gate_) that its forwarding must not: the cell
     // forwards nothing and same-cycle reads replay the writes in logic.
     bool fluid_gated = false;
@@ -7991,7 +7991,7 @@ private:
     path_folded_valid_ = std::min(path_folded_valid_, depth);
   }
 
-  // `!guard || cond` as path glue (3f-fluid B: the guard is retimed to the
+  // `!guard || cond` as path glue (the guard is retimed to the
   // cycle of cond); an invalid guard leaves cond exactly as it was.
   [[nodiscard]] Pin guard_implies(const Pin& guard, const Pin& cond) {
     if (guard.is_invalid()) {
@@ -8850,7 +8850,7 @@ private:
     tuple_recs_[std::string(name)] = std::move(rec);
   }
 
-  // tuple_concat(ref dst, op…) — the `...` splice / `++` result. 2f-splice: a
+  // tuple_concat(ref dst, op…) — the `...` splice / `++` result. A
   // tuple op is fully comptime, so by the time it reaches tolg its real data
   // has already folded into wire refs upstream (the runner propagates each
   // operand's runtime field slot-refs through the concat). The surviving node
@@ -9321,7 +9321,7 @@ private:
     return init;
   }
 
-  // 1a-mem — the bound result of a `__memory(cfg)` call: `res[N]` reads the
+  // The bound result of a `__memory(cfg)` call: `res[N]` reads the
   // N-th READ port's data (driver pid n_wr + N, port order).
   struct Mem_result {
     hhds::Node_class node;
@@ -9729,7 +9729,7 @@ private:
     }
     auto val = idxs.back();
     idxs.pop_back();
-    // 3f-fluid VP: a memory with a reset value cannot be empty, so a write that
+    // A memory with a reset value cannot be empty, so a write that
     // takes effect is a commit point (docs 04-variables "Reading an invalid
     // value"); decided once its reset is wired (collect_mem_store_checks).
     if (vld_check_on_ && !mi.is_array && mi.reset_init.has_value()) {
@@ -9874,7 +9874,7 @@ private:
     livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 3)).connect_driver(din);   // din
     auto en = path_en.is_invalid() ? en_const(true) : path_en;
     if (!fluid_mem_gate_.empty() && !mi.is_array) {
-      // 3f-fluid E: the stage commit gates the cell's enable; the forwarding
+      // The stage commit gates the cell's enable; the forwarding
       // (Wr_site::en, replayed in logic by forward_mem_read) keeps path_en.
       for (const auto& g : fluid_mem_gate_) {
         en = and2(en, g);
@@ -10232,7 +10232,7 @@ private:
           if (auto fit = sft->second.find(joined); fit != sft->second.end()) {
             const auto v = fit->second;  // record may grow the maps
             record(lnast_->get_name(dst), v.pin, v.mw);
-            // 3f-fluid B (R1): the field of a `stage[N]` over a call carries
+            // The field of a `stage[N]` over a call carries
             // the stage's token valid (recorded on the root).
             if (const std::string vname{canon_io_name(lnast_->get_name(dst))}; vld_demand_.tracked(vname)) {
               if (const auto rit = pin_map_.find(vld_key(canon_io_name(src_name))); rit != pin_map_.end()) {
@@ -10339,12 +10339,12 @@ private:
           array_scalar_views_[std::string(lnast_->get_name(dst))] = array_view_of(*oe);
         }
         const auto v = sub_output_val(srt->second.sub, *oe);
-        // 3f-fluid VP: a field of a multi-output result carries its output's valid.
+        // A field of a multi-output result carries its output's valid.
         Pin pv;
         if (const auto vit = srt->second.out_valid.find(canon_io_name(oe->name)); vit != srt->second.out_valid.end()) {
           pv = vit->second;
         }
-        // 3f-fluid B (R1): and its token valid (a conditional pipe/mod call,
+        // and its token valid (a conditional pipe/mod call,
         // or the `stage[N]` over it: the root's valid).
         if (const auto tit = srt->second.tok_valid.find(canon_io_name(oe->name)); tit != srt->second.tok_valid.end()) {
           pv = and2(pv, tit->second);
@@ -10358,7 +10358,7 @@ private:
         }
         return;
       }
-      // 1a-mem — res[N] on a __memory result: bind the N-th read port's dout.
+      // res[N] on a __memory result: bind the N-th read port's dout.
       if (auto mrt = mem_results_.find(std::string(lnast_->get_name(src))); mrt != mem_results_.end()) {
         const auto& mr = mrt->second;
         if (!Lnast_ntype::is_const(lnast_->get_type(idx)) || !lnast_->get_sibling_next(idx).is_invalid()) {
@@ -11366,10 +11366,10 @@ private:
           } else if (auto sv = attr_of("sync"); !sv.empty()) {
             mem_async = sv == "false" || sv == "0";
           }
-          // 3f-fluid D (R3): a memory with a reset value is cleared like it is
+          // A memory with a reset value is cleared like it is
           // reset (`clear_pin=false` opts out, a name binds another clear).
           // The whole-array reset has one edge, so an `async=true` memory
-          // cannot take the synchronous clear (decision Q3): fail closed.
+          // cannot take the synchronous clear: fail closed.
           {
             const auto cpn = attr_of("clear_pin");
             const bool cpn_const = is_const_pin_text(cpn);
@@ -11394,7 +11394,7 @@ private:
           const int32_t lane_en = static_cast<int32_t>(mi.has_masked_wr ? mi.wensize : mem_wensize_attr(name));
           mi.not_rst = not_rst;
           if (!not_rst.is_invalid() && !not_rst.is_const() && !livehd::graph_util::is_graph_input_pin(not_rst)) {
-            reset_gate_nids_.insert(key_nid(not_rst));  // 3f-fluid B: the write gate stays current
+            reset_gate_nids_.insert(key_nid(not_rst));  // The write gate stays current
           }
           for (int u = 0; u < mi.n_user_wr; ++u) {
             const auto pid = static_cast<uint64_t>(u * kMemPortStride + 4);
@@ -11419,7 +11419,7 @@ private:
             mi.node.attr(livehd::attrs::memory_async_reset).set(1);
           }
         } else if (const auto cpn = attr_of("clear_pin"); !cpn.empty() && !is_const_pin_text(cpn)) {
-          // 3f-fluid D (R3): the memory twin of finalize_regs' check -- a
+          // The memory twin of finalize_regs' check -- a
           // clear restores the reset value, so naming one on a memory with
           // nothing to restore is an error, not a silently dropped pin.
           error_hint_at(mi.decl_nid, {"clear-pin-no-reset", "time"},
@@ -11631,7 +11631,7 @@ private:
         fields[oname] = make_stage_flop(absl::StrCat(name, "_", oname), sub_output_val(res.sub, res.outputs[i]), deficit[i], deficit[i]);
       }
     }
-    // 3f-fluid B (R1): the stage carries the token that wrote it, as the
+    // The stage carries the token that wrote it, as the
     // single-output stage does (note_stage_valid): valid where its store ran
     // and where the call result was, at cycle n. Every output lands at n now,
     // so the root holds one valid that each field read takes.
@@ -11682,7 +11682,7 @@ private:
     for (const auto& [key, value] : rec.named) {
       stage_field(std::string(canon_io_name(key)), value);
     }
-    // 3f-fluid B (Q7): a staged tuple is one token; its one valid (shared by
+    // A staged tuple is one token; its one valid (shared by
     // the fields) lands with them.
     if (!vld_demand_.empty() && !fields.empty()) {
       std::string first;
@@ -11830,7 +11830,7 @@ private:
         const int64_t realized = so.cmin;
         so.node.attr(livehd::attrs::time_range).set({realized, realized});
         sub_time_[{so.node.get_debug_nid(), so.out_pid}] = {realized, realized};
-        stage_sub_outs_.insert({so.node.get_debug_nid(), so.out_pid});  // 3f-fluid FM: timed under timecheck=false too
+        stage_sub_outs_.insert({so.node.get_debug_nid(), so.out_pid});  // timed under timecheck=false too
         note_local_stage();
       }
     } else if (min_nil || max_nil) {
@@ -11853,7 +11853,7 @@ private:
     note_stage_valid(name, rhs, q.pin);
   }
 
-  // 3f-fluid B (R1): a stage value carries the token that wrote it: valid
+  // A stage value carries the token that wrote it: valid
   // where its store ran and where its source was valid, at the stage's cycle.
   void note_stage_valid(std::string_view name, const Lnast_nid& rhs, const Pin& value) {
     if (vld_demand_.empty()) {
@@ -11886,7 +11886,7 @@ private:
   Val make_stage_flop(std::string_view name, const Val& v, int64_t emin, int64_t emax) {
     auto flop = make_node(Ntype_op::Flop);
     flop_depth_[flop.get_debug_nid()] = {emin, emax};
-    // 3f-fluid H: the token valid of the value this stage carries (the store's
+    // The token valid of the value this stage carries (the store's
     // path, the __valid activation included); the token pass gives each stage
     // of the flop the valid of the token at that stage as its enable.
     if (const Pin path = effect_path_cond(); !path.is_invalid() && !path.is_const()) {
@@ -12143,7 +12143,7 @@ private:
         return;
       }
       sub.create_driver_pin(*op).connect_sink(sub.create_sink_pin(*ip));
-      // 3f-fluid VP: a carried value's hidden valid rides the same self-edge
+      // A carried value's hidden valid rides the same self-edge
       // (solve_valid_ports mints a carry's two valid ports together).
       const auto vip = input_pid(valid_port_name(lnast_->get_name(in_n)));
       const auto vop = output_pid(valid_port_name(lnast_->get_name(out_n)));
@@ -12341,7 +12341,7 @@ private:
                                 *cls == Io_sig::reset ? "a `Reset`, not a Clock" : "data, not a Clock (there are no derived clocks)"),
                     "bind a `Clock` (a clock input of this module); gate a clock with an enable instead of logic");
     }
-    // 3f-fluid D: a `Clear` is Bool-like (a Bool, a Reset or another Clear
+    // A `Clear` is Bool-like (a Bool, a Reset or another Clear
     // binds to it), but a Clock never does: a Clock is not data.
     if (ce->sig == Io_sig::clear && *cls == Io_sig::clock) {
       error_hint_at(nid, {"clear-bind-clock", "type"},
@@ -12875,7 +12875,7 @@ private:
     }
     std::string callee_name(lnast_->get_name(callee_n));
 
-    // 1a-mem — direct Memory-cell instantiation builtin.
+    // direct Memory-cell instantiation builtin.
     if (try_lower_memory_builtin(nid, callee_name)) {
       return;
     }
@@ -12951,7 +12951,7 @@ private:
           continue;  // implicit; wired from the parent below, not an argument
         }
         if (d.name.starts_with("__valid_v")) {
-          continue;  // 3f-fluid finish round (16): a stage valid tap, driven by drive_valid_taps
+          continue;  // A stage valid tap, driven by drive_valid_taps
         }
         cio_lg.inputs.push_back(
             Lnast_io_entry{.name = d.name, .bits = static_cast<int32_t>(d.bits), .is_signed = !d.unsign, .kind = kind_of_bits(d.bits), .sig = sig_of(d)});
@@ -13013,7 +13013,7 @@ private:
         return;
       }
 
-      // 3f-fluid E (docs 06d "Calling fluid blocks"): `mod` and `fluid` may call
+      // Docs 06d "Calling fluid blocks": `mod` and `fluid` may call
       // a fluid; `comb` and `pipe` may not, and a `fluid` may not instantiate a
       // `mod` (it has no handshake to wait on).
       if (callee->is_fluid()) {
@@ -13027,7 +13027,7 @@ private:
                                 : "a comb has no handshake to wait on; call the fluid from a `mod` or a `fluid`");
         }
       } else if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck() && kind == "pipe") {
-        // 3f-fluid G (R7): a pipe inside an inferred fluid body is called
+        // A pipe inside an inferred fluid body is called
         // through `stage[N] r = p(…)` (the desugar's `___flp<N>_<r>` marker
         // claims it, check_fluid_pipe_calls); the call is untimed here, since
         // the fluid stage carries the token (stamp_sub_out_time). Any other
@@ -13035,7 +13035,7 @@ private:
         // token's valid: fluid-pipe-call.
         fluid_pipe_calls_.push_back(Fluid_pipe_call{nid, std::string(callee_name), {}, {}, 0, 0, false});
       } else if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck() && kind == "mod" && callee_name.find("___fflop_") == std::string_view::npos) {
-        // A raw fluid block (`fluidcheck=false`, 3f-fluid L) instantiates what
+        // A raw fluid block (`fluidcheck=false`) instantiates what
         // a `mod` may: nothing in its body is inferred, so nothing freezes.
         // The `___fflop_*` mod of a `fflop=true` fluid stage is the desugar's
         // own fluid flop: it runs every cycle by design (graph/fflop.hpp).
@@ -13061,7 +13061,7 @@ private:
         return;
       }
 
-      // 2f-lg: the callee's GraphIO is keyed by its effective graph name (lg
+      // The callee's GraphIO is keyed by its effective graph name (lg
       // override or mangled name) — the same key register_io/setup_io_impl
       // used. resolve_callee_lnast above still matched by top_module_name (the
       // import/call identity), so the rename never affects call resolution.
@@ -13090,11 +13090,11 @@ private:
     // descendants see the same guard that clocked state already receives.
     const Pin call_guard = effect_path_cond();
     if (kind != "comb" && !call_guard.is_invalid()) {
-      ++token_calls_;  // 3f-fluid H: a conditional pipe/mod call starts a token (see lower_if)
+      ++token_calls_;  // A conditional pipe/mod call starts a token (see lower_if)
       note_token_path(call_guard);
     }
     if (callee && callee->is_fluid() && !call_guard.is_invalid()) {
-      // 3f-fluid E: a fluid instance always exists; the handshake says when a
+      // A fluid instance always exists; the handshake says when a
       // token moves (docs 06d "Calling fluid blocks").
       error_hint_at(nid, {"fluid-call-conditional", "type"},
                     std::format("the call to the fluid '{}' is conditional: a fluid call must be unconditional", callee_name),
@@ -13184,7 +13184,7 @@ private:
     const std::string_view callee_bare = std::string_view(callee_full).substr(callee_full.rfind('.') + 1);
     std::size_t pos = 0;
     absl::flat_hash_set<std::string> bound_ports;
-    // 3f-fluid R3: a `clear=` bound to a callee with no clearable state still
+    // A `clear=` bound to a callee with no clearable state still
     // drops the call's tokens: its result valids and inner stage valids clear on it.
     Pin call_clear;
     std::vector<std::pair<Pin, Pin>> deferred_clocks;  // (Sub sink, ungated parent clock)
@@ -13196,7 +13196,7 @@ private:
     // read them (an idle memory port's enable may be bound after its clock,
     // positionally, or by a default).
     absl::flat_hash_map<std::string, Pin> bound_pins;
-    absl::flat_hash_map<std::string, Lnast_nid> bound_vals;              // 3f-fluid E: the actual of each bound input
+    absl::flat_hash_map<std::string, Lnast_nid> bound_vals;              // The actual of each bound input
     std::vector<std::tuple<std::string, Pin, bool>> const_clock_checks;  // (port, value, from_default)
     // A body-less lg: black box has no Clock/Reset types and its implicit
     // `clock`/`reset` are not in cio_lg: name them as a Verilog unit does.
@@ -13272,12 +13272,12 @@ private:
         v.pin = and2(nonzero1(v.pin), call_guard);
         v.mw = 1;
       }
-      // 2f-lgimport — validate the port name BEFORE create_sink_pin: an unknown
+      // validate the port name BEFORE create_sink_pin: an unknown
       // port (e.g. a typo, or a call shaped for a different module) otherwise
       // asserts inside resolve_sink_port (graph.cpp). The compiler must never
       // abort on user input — emit a clean port-mismatch diagnostic instead.
       if (!gio->has_input(pname)) {
-        // 3f-fluid D: `clear=` binds a child's MINTED clear, which exists only
+        // `clear=` binds a child's MINTED clear, which exists only
         // where the child holds clearable state; with none there is nothing to
         // clear and the binding has no effect.
         if (pname == "clear" && callee && !callee->is_verilog_origin() && cio.find("clear") == nullptr
@@ -13343,7 +13343,7 @@ private:
       sub.create_sink_pin("__valid").connect_driver(active);
       bound_ports.insert("__valid");
     }
-    // 3f-fluid VP: an input entry whose valid crosses the port takes its bound
+    // An input entry whose valid crosses the port takes its bound
     // actual's valid (an omitted input, bound to its default, is valid). A
     // callee whose data inputs carry no valid (a `pipe`, a rolled loop body, a
     // unit read from Verilog, a black box) consumes what it is handed as
@@ -13445,7 +13445,7 @@ private:
           continue;
         }
         if (auto_wire && is_clear_candidate(ie)) {
-          // 3f-fluid D (R4): an unbound child `Clear` is wired to this caller's
+          // An unbound child `Clear` is wired to this caller's
           // clear, or to false when no clear reaches the caller.
           const Pin clr = clear_sig();
           sub.create_sink_pin(pname).connect_driver(clr.is_invalid() ? create_const(*g_, *Dlop::create_integer(0)) : clr);
@@ -13477,7 +13477,7 @@ private:
       }
     }
 
-    // 3f-fluid E: the handshake of a fluid callee (its minted `<root>_valid` /
+    // The handshake of a fluid callee (its minted `<root>_valid` /
     // `<root>_retry` ports, fluid_roots). An argument that is itself a fluid
     // value of this unit (a fluid input, or another fluid call's result) hands
     // its token over: its valid drives the callee and the callee's retry is its
@@ -13546,9 +13546,9 @@ private:
             // mod a `fluid`-declared name (its `___flb_` marker). Whether the
             // argument is written by position or by name does not matter.
             const auto plain = fluid_plain(xname);
-            // A raw fluid block (`fluidcheck=false`, 3f-fluid L) follows the mod
+            // A raw fluid block (`fluidcheck=false`) follows the mod
             // rule: a `fluid mut` of its body is a fluid name.
-            // A `fluid stage` of an inferred body (3f-fluid F) is marked like a
+            // A `fluid stage` of an inferred body is marked like a
             // fluid mut: its valid is the fluid flop's q valid.
             if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck() && !has_fluid_marker(plain)) {
               error_hint_at(nid, {"fluid-call-arg", "type"},
@@ -13569,7 +13569,7 @@ private:
               error_hint_at(nid, {"fluid-token-shared", "type"}, std::format("the fluid value `{}` is handed to two fluid calls", plain),
                             "a token has one consumer: copy it into a second `fluid mut` under the same condition");
             }
-            // 3f-fluid F: a fluid stage presents its fluid flop's q valid
+            // A fluid stage presents its fluid flop's q valid
             // (`mut ___flv_<name>`, left by the desugar).
             if (const auto vk = "___flv_" + plain; lnast_->is_fluid() && pin_map_.contains(vk)) {
               valid = resolve(vk);
@@ -13715,7 +13715,7 @@ private:
       pending_resets.emplace_back(r, "reset");
     }
 
-    // 3f-fluid D (R4): the callee's minted `clear` (prepare_registry_abi
+    // The callee's minted `clear` (prepare_registry_abi
     // minted it because a clear binder reaches it) takes this caller's clear,
     // or false when no clear reaches the caller (another caller binds it).
     // A conditional call needs nothing more here: a Pyrope callee reached
@@ -13756,7 +13756,7 @@ private:
         sink.connect_driver(raw_clock);
       }
       deferred_clocks.clear();
-      // 3f-fluid finish round (16): its inner stage valids are this unit's
+      // Its inner stage valids are this unit's
       // token chain (drive_valid_taps, once the activation is retimed).
       // An lg: black box (no callee Lnast) takes them too, on its implicit
       // `clock`; a Verilog-origin callee is bound by name like any port.
@@ -13794,7 +13794,7 @@ private:
 
     std::string dst_name(lnast_->get_name(dst));
     if (!fluid_pipe_calls_.empty() && fluid_pipe_calls_.back().nid == nid) {
-      fluid_pipe_calls_.back().dst = fluid_plain(dst_name);  // 3f-fluid G: matched by the `___flp` marker
+      fluid_pipe_calls_.back().dst = fluid_plain(dst_name);  // matched by the `___flp` marker
     }
 
     if (cio.outputs.empty()) {
@@ -13818,14 +13818,14 @@ private:
           return;
         }
         auto out_dpin = sub.create_driver_pin(output_name);
-        note_fluid_pin(output_name, out_dpin);  // 3f-fluid E
+        note_fluid_pin(output_name, out_dpin);
         if (const auto t = stamp_sub_out_time(sub, out_dpin, oe2, kind)) {
           out_stages.emplace_back(Sub_out{oe2.stages_min, oe2.stages_max, kind == "pipe", sub, out_dpin.get_port_id()});
         } else {
           out_stages.emplace_back(std::nullopt);
         }
       }
-      // 3f-fluid B (R1): each output of a pipe/mod call is a token valid
+      // Each output of a pipe/mod call is a token valid
       // where the call ran, at the cycle that output lands (the single-output
       // rule below, per output): `if v { const r = two(a, b); t = r.s }`.
       absl::flat_hash_map<std::string, Pin> tok_valid;
@@ -13845,7 +13845,7 @@ private:
           sub_output_valids(sub, gio, cio, kind),
           std::move(tok_valid),
       };
-      note_fluid_names(dst_name);  // 3f-fluid E
+      note_fluid_names(dst_name);
       return;
     }
 
@@ -13857,7 +13857,7 @@ private:
       return;
     }
     auto out_dpin = sub.create_driver_pin(output_name);
-    note_fluid_pin(output_name, out_dpin);  // 3f-fluid E
+    note_fluid_pin(output_name, out_dpin);
     note_fluid_names(dst_name);
     int32_t mw = io_mw(oe);
     if (oe.kind == Io_kind::boolean) {
@@ -13885,9 +13885,9 @@ private:
     // read via `.out` left the field unbound (the port wire was dropped and the
     // consumer wired to nil). The bare-result form (`r = f(...)`) keeps using
     // the direct record above (resolve() reads pin_map_).
-    // 3f-fluid B (R1): the result of a pipe/mod call is one token, valid where
+    // The result of a pipe/mod call is one token, valid where
     // the call ran, at the cycle the result lands (`r.[valid]`).
-    // 3f-fluid VP: and the callee's own valid of the output, when it crosses.
+    // and the callee's own valid of the output, when it crosses.
     auto out_valids = sub_output_valids(sub, gio, cio, kind);
     if (!vld_demand_.empty()) {
       const std::string vname{canon_io_name(dst_name)};
@@ -13931,7 +13931,7 @@ private:
       return std::nullopt;
     }
     if (kind == "pipe" && lnast_->is_fluid() && !lnast_->get_skip_fluidcheck()) {
-      // 3f-fluid G: a pipe called from an inferred fluid body is untimed (the
+      // A pipe called from an inferred fluid body is untimed (the
       // fluid stage that holds its result is the timing); record its latency
       // for the `stage[N]` check (check_fluid_pipe_calls).
       if (!fluid_pipe_calls_.empty() && !fluid_pipe_calls_.back().claimed) {
@@ -13977,7 +13977,7 @@ private:
     const int64_t a_max = mx.is_invalid() ? a_min : const_val(mx);
     auto it = pin_map_.find(name);
     if (it == pin_map_.end()) {
-      // 3f-fluid finish round: `stage[1] out@[4] = add(…)` (docs 06d) checks
+      // `stage[1] out@[4] = add(…)` (docs 06d) checks
       // a stage register the front end declares after the check; its flop is
       // built at the din store, later in the walk (resolve_deferred_timechecks).
       deferred_timechecks_.push_back({name, a_min, a_max, cur_srcid_});
@@ -14269,7 +14269,7 @@ private:
     return reset_pin_;
   }
 
-  // 3f-fluid D (R4): the unit's clear -- its ONE `Clear` input or the minted
+  // The unit's clear -- its ONE `Clear` input or the minted
   // `clear` -- as a 1-bit pin; invalid when no clear reaches the unit (the
   // constant false: nothing is built). Two or more `Clear` inputs leave no
   // implicit clear: the first register or call relying on it reports it.
@@ -14341,7 +14341,7 @@ private:
   // (graph/latch_contract.cpp) reads it as a CLEAR term, so a callee mixing
   // reset-only, reset|clear and clear-only state on one clock opens its gate
   // on the union instead of reporting ambiguous resets. A synchronous clear
-  // on an `async=true` register (decision Q3) is a din mux
+  // on an `async=true` register is a din mux
   // (`clr ? reset value : din`) plus `enable |= clr`, not the async reset
   // pin, and its select is this marker too, so the gate reopens on it exactly
   // as on a synchronous reset.
@@ -14656,7 +14656,7 @@ private:
   }
 
   // The `lgundef` Sub itself: `eff_cond` already folds in the path (true while
-  // the value is defined). Shared with the 3f-fluid C commit-point checks.
+  // the value is defined). Shared with the commit-point checks.
   void mint_undefined_marker(const Lnast_nid& nid, const Pin& eff_cond, std::string msg) {
     auto gio = lib_->find_io(livehd::graph_util::lgundef_module_name);
     if (!gio) {
@@ -14751,7 +14751,7 @@ private:
       return;
     }
     if (kind == "assert" || kind == "assert_always") {
-      note_commit(nid, valid_of_leaf(cond_nid), "assert condition");  // 3f-fluid C: a side effect reads it
+      note_commit(nid, valid_of_leaf(cond_nid), "assert condition");  // A side effect reads it
     }
     auto gio = lib_->find_io(livehd::graph_util::fproperty_module_name);
     if (!gio) {
@@ -14903,7 +14903,7 @@ private:
   // conditional partial write, which is why the unconditional form and a plain
   // identifier both looked fine.
   //
-  // 2c-wire — a `wire` needs a seed too, but the test above can never
+  // A `wire` needs a seed too, but the test above can never
   // fire for one: lower_wire_declare records the passthrough-Or OUTPUT under
   // the wire's name (so reads are position independent), so a wire is ALWAYS
   // in pin_map_. Taking leaf(val) there seeded the chain with the wire's own
@@ -16935,7 +16935,7 @@ private:
     if (child.is_invalid()) {
       return;
     }
-    // 3f-fluid E (Liam isolation): `if ___fl<k>_go { m[a] = d }` is how the
+    // Liam isolation: `if ___fl<k>_go { m[a] = d }` is how the
     // fluid desugar spells "this memory write lands only when its stage
     // commits". The commit gates the PHYSICAL write enable only; the path
     // condition the stage's later reads forward under stays the write's own
@@ -16950,7 +16950,7 @@ private:
         return;
       }
     }
-    // 3f-fluid FM: this `if` is a frame for the glue its arms and merges build.
+    // This `if` is a frame for the glue its arms and merges build.
     struct If_frame_scope {
       std::vector<uint32_t>& frames;
       If_frame_scope(std::vector<uint32_t>& f, uint32_t id) : frames(f) { frames.push_back(id); }
@@ -16961,13 +16961,13 @@ private:
     // A field read deferred to the end of the body (resolve_pending_tgets) is
     // lowered there against the final name state, not at its reference.
     const size_t tgets_base = pending_tgets_.size();
-    // 3f-fluid H (Q1): an if/match EXPRESSION whose arm calls a pipe/mod is
+    // An if/match EXPRESSION whose arm calls a pipe/mod is
     // that call's path glue, like the statement form (`o = if c { p(a) } else
     // { 0 }` == `if c { o = p(a) } else { o = 0 }`); only a plain one keeps
     // its select's cycle.
     const size_t calls_base = token_calls_;
 
-    // 1a-mem — memory write enables need each branch's full path condition;
+    // memory write enables need each branch's full path condition;
     // R1 — so do assert/assume guards (lower_cassert turns the path condition
     // into an IMPLICATION, where a memory enable uses it as a CONJUNCTION).
     // Tracking is UNCONDITIONAL: the stack holds the raw condition pins (which
@@ -17097,7 +17097,7 @@ private:
     }
 
     for (const auto& var : all_vars) {
-      // 3f-fluid B (Q1): the merge of a statement-level write is path glue; the
+      // The merge of a statement-level write is path glue; the
       // result temp of an if-expression is not (its select keeps today's
       // timing) unless an arm starts a token (H).
       Glue_scope glue(*this, arm_token || is_path_glue_var(var));
@@ -17114,7 +17114,7 @@ private:
       auto ew = else_writes.find(var);
       const int n = static_cast<int>(branches.size());
       const int last_cond = has_else ? n - 2 : n - 1;
-      // 2c-wire — a wire's din shadow has no pre-if value to hold and no X to
+      // A wire's din shadow has no pre-if value to hold and no X to
       // fall back to (see is_wire_din): the unwritten paths are don't-cares, so
       // fill them with a value the wire IS written with. `wire_seed` is the
       // lowest-priority writing arm, which becomes the chain's base — with a
@@ -17218,7 +17218,7 @@ private:
               visit(wr != branches[i].writes.end() ? wr->second : pre);
             }
           })) {
-        record(var, cur, 1);  // 3f-fluid C: every arm carries the same valid; no merge mux
+        record(var, cur, 1);  // Every arm carries the same valid; no merge mux
         continue;
       }
       bool minted = false;
@@ -17245,7 +17245,7 @@ private:
         }
       }
       if (!minted) {
-        // 2c-wire with a single writing arm: `cur` IS that arm's driver pin,
+        // A wire with a single writing arm: `cur` IS that arm's driver pin,
         // owned by the node that produced it. record() it (bind_result would
         // re-stamp a pin this merge did not mint).
         record(var, cur, mw);
@@ -17514,7 +17514,7 @@ private:
         break;
       }
       const auto& var = vi < all_vars.size() ? all_vars[vi] : carriers[vi - all_vars.size()];
-      Glue_scope glue(*this, arm_token || is_path_glue_var(var));  // 3f-fluid B (Q1), H
+      Glue_scope glue(*this, arm_token || is_path_glue_var(var));
       auto base = pin_map_.find(var);
       bool has_pre = base != pin_map_.end();
       // A reg's din shadow with no recorded pre-value still HOLDS on an
@@ -17525,7 +17525,7 @@ private:
       // don't-care none-of slot.
       auto ew = else_writes.find(var);
       const bool has_ev = ew != else_writes.end();
-      // 2c-wire — a wire's din shadow has no hold and no X fallback (see
+      // A wire's din shadow has no hold and no X fallback (see
       // is_wire_din): every unwritten arm and the none-of slot are don't-cares,
       // so fill them with a value the wire IS written with instead of an
       // unknown. When that is the ONLY value written, the wire's driver needs no
@@ -17693,7 +17693,7 @@ private:
   std::vector<absl::flat_hash_map<std::string, Branch_restore>> branch_restore_;
   WriteMap empty_writes_;
 
-  // 2c-wire — per-wire lowering state recorded at the declare. Binding connects
+  // per-wire lowering state recorded at the declare. Binding connects
   // the buffer input to the accumulated driver and restamps untyped outputs;
   // finalize_wires() handles only still-unbound/undriven declarations.
   struct Wire_info {
@@ -17701,7 +17701,7 @@ private:
     hhds::Node_class narrow;  // typed-wire Get_mask/Sext of the CURRENT bind (dropped on rebind)
     Pin out;                  // the buffer output (what reads bind to)
     Lnast_nid decl_nid;       // diag anchor (the `wire x` site)
-    int32_t decl_color = 0;   // block region at the declare (2opt-freq B)
+    int32_t decl_color = 0;   // block region at the declare
     int32_t decl_mw = 0;      // declared width; 0 = untyped (restamp from driver)
     bool is_signed = false;
     bool bound = false;
@@ -17837,12 +17837,12 @@ private:
   bool valid_active_ = false;
   Pin valid_pin_;
   bool valid_pin_valid_ = false;
-  std::string clear_name_;  // 3f-fluid D: empty = no clear
+  std::string clear_name_;  // empty = no clear
   bool clear_minted_ = false;
   Pin clear_pin_;
   bool clear_pin_valid_ = false;
   absl::flat_hash_map<Pin, Pin> clear_sync_ix_;  // clear -> its marker (clear_sync_markers_, by lookup)
-  // ── 3f-fluid E: the fluid handshake ─────────────────────────────────────────
+  // ── The fluid handshake ─────────────────────────────────────────
   // fluid_out_drv_: the driver of each minted handshake OUTPUT of this fluid
   // unit (`<out>_valid`, `<in>_retry`), set by the desugared body's
   // `o.[valid] = …` / `i.[retry] = …` or by a fluid call an input is handed to.
@@ -17944,7 +17944,7 @@ private:
       }
     }
   }
-  // 3f-fluid G: a pipe called from an inferred fluid body, claimed by the
+  // A pipe called from an inferred fluid body, claimed by the
   // desugar's `___flp<N>_<r>` marker of `stage[N] r = p(…)`.
   struct Fluid_pipe_call {
     Lnast_nid nid;
@@ -18210,7 +18210,7 @@ private:
   }
   // `x.[retry]` / `x.[fire]` reads (lower_attr_get).
   [[nodiscard]] Pin fluid_attr_read(const Lnast_nid& at, std::string_view base, std::string_view attr) {
-    // A raw fluid block (3f-fluid L) reading the retry of an input whose retry
+    // A raw fluid block reading the retry of an input whose retry
     // its body never writes (the desugar replaces the reads of a retry it
     // writes): the callee's retry when the input is handed to a fluid call
     // (the mod rule), else held (1). A handoff after such a read is reported
@@ -18428,7 +18428,7 @@ private:
       const auto it = fluid_out_drv_.find(nm);
       sink.connect_driver(it != fluid_out_drv_.end() ? it->second : en_const(dflt));
     };
-    // Owner ruling R-A (2026-11-29), decision Q9: in an inferred body the
+    // Owner ruling (2026-11-29): in an inferred body the
     // two wires of a port never depend on each other, whatever handshake
     // tests the body itself wrote (`if a.[valid] { o = a }`: a test of an
     // attribute is an observation, not a consumption). An input's retry is
@@ -18454,7 +18454,7 @@ private:
       drive(r + "_valid", false);
     }
   }
-  // 3f-fluid VP: the arguments whose valid this unit must compute although no
+  // The arguments whose valid this unit must compute although no
   // `.[valid]` reads it (compute_valid_demand extra_chk): one bound to a callee
   // input that takes a hidden `<entry>__valid`, or handed to a callee whose
   // data inputs carry no valid (a commit point here). `any_result` is set when
@@ -18512,7 +18512,7 @@ private:
     if (registry_ == nullptr) {
       return out;
     }
-    // 3f-fluid F: a fluid stage presents its fluid flop's valid (`___flv_<name>`),
+    // A fluid stage presents its fluid flop's valid (`___flv_<name>`),
     // not the A valid of its payload register.
     absl::flat_hash_set<std::string> staged;
     if (lnast_->is_fluid()) {
@@ -18585,14 +18585,14 @@ private:
   bool en_false_valid_ = false;
 
   absl::flat_hash_map<std::string, Pending_stage> pending_stage_;
-  // 3f-fluid B (R1): the path-glue cells (see Glue_scope), each `.[valid]`
+  // The path-glue cells (see Glue_scope), each `.[valid]`
   // placeholder of a stage value or call result -> the value it is the valid
   // of (the time checker gives the placeholder that value's cycle), and the
   // valid chains already built (driver nid, driver port, delay, clock, reset
   // owner) -> q.
   absl::flat_hash_set<uint64_t> glue_nids_;
   int glue_depth_ = 0;
-  // 3f-fluid H: conditional pipe/mod calls lowered so far (lower_if: an
+  // conditional pipe/mod calls lowered so far (lower_if: an
   // if/match expression whose arm starts a token merges as path glue).
   size_t token_calls_ = 0;
   // The reset write gate of each memory (finalize_mems), and the valid flop of
@@ -18600,18 +18600,18 @@ private:
   absl::flat_hash_set<uint64_t> reset_gate_nids_;
   absl::flat_hash_map<uint64_t, uint64_t> valid_flop_payload_;
   absl::flat_hash_map<uint64_t, Pin> vread_targets_;
-  // 3f-fluid H: each stage flop -> the token valid of the value it carries.
+  // Each stage flop -> the token valid of the value it carries.
   absl::flat_hash_map<uint64_t, Pin> stage_flop_path_;
   absl::flat_hash_map<std::tuple<uint64_t, uint64_t, int64_t, uint64_t, uint64_t, uint64_t>, Pin> token_delay_memo_;
   // drive_valid_taps of an UNCONDITIONAL call (constant activation): the tap is a
   // real reset-to-0 flop chain fed by the constant, not the constant itself, so
   // the callee's stage enables stay closed while the pipeline fills.
   bool token_delay_through_const_ = false;
-  // 3f-fluid finish round (16): this pipe's inner token valids arrive on
+  // This pipe's inner token valids arrive on
   // `__valid_v1` .. `__valid_v<valid_taps_>` (Io_setup::valid_taps), and the
   // instances whose callee takes them, with that callee's clock port.
   int32_t valid_taps_ = 0;
-  // 3f-fluid VP: the input entries whose valid arrives on `<entry>__valid`, the
+  // The input entries whose valid arrives on `<entry>__valid`, the
   // output entries whose valid this unit drives on `<entry>__valid`, and
   // whether its outputs are its own commit points (else top-only checks).
   absl::flat_hash_set<std::string> vld_in_ports_;
@@ -18628,7 +18628,7 @@ private:
     Lnast_nid nid;
   };
   std::vector<Fluid_req_site> fluid_req_sites_;
-  // 3f-fluid R3: a call-site `clear=` of a callee with no clearable state, by
+  // A call-site `clear=` of a callee with no clearable state, by
   // the tap instance and by the result-valid placeholder (token_valid): the
   // token chain built for them also empties on it (token_delay `extra_clear`).
   absl::flat_hash_map<uint64_t, Pin> tap_clear_;
@@ -18636,11 +18636,11 @@ private:
   absl::flat_hash_set<std::string> token_names_;
   const absl::flat_hash_set<uint64_t>* token_uniform_ = nullptr;
   [[nodiscard]] static uint64_t key_nid(const Pin& p) { return p.get_master_node().get_debug_nid(); }
-  // 3f-fluid FM: the pins of a token's path condition (each branch condition of
+  // The pins of a token's path condition (each branch condition of
   // the ifs around a conditional call or stage, their running ANDs, the
   // activation): under `::[timecheck=false]` only these are retimed.
   absl::flat_hash_set<std::pair<uint64_t, uint64_t>> token_path_pins_;
-  // 3f-fluid FM: the `if` statements being lowered (innermost last), the ones
+  // The `if` statements being lowered (innermost last), the ones
   // whose arms hold a `stage[N]` (a stage flop or a stage-claimed call), and
   // the `if` each path-glue cell was built in. Under timecheck=false only the
   // glue of those ifs is retimed: another `if` over the same condition keeps
@@ -18724,7 +18724,7 @@ private:
     return false;
   }
   absl::flat_hash_map<std::string, Sub_out> sub_out_stages_;
-  // 3f-fluid FM: the instance outputs a `stage[N] x = call(…)` claims (their
+  // The instance outputs a `stage[N] x = call(…)` claims (their
   // latency is the stage's, also in a `::[timecheck=false]` unit).
   absl::flat_hash_set<std::pair<uint64_t, uint64_t>> stage_sub_outs_;
   // Multi-output instance results: fcall dst name -> (Sub node, callee
@@ -18739,7 +18739,7 @@ private:
     // result IS that tuple (06-functions "Binding return values"), so `t.a`
     // reads output `r.a`. Empty otherwise (a mod/pipe handle keeps `m.r.a`).
     std::string unwrap;
-    // 3f-fluid VP: output entry -> the callee's `<entry>__valid` driver pin,
+    // output entry -> the callee's `<entry>__valid` driver pin,
     // for each output whose valid crosses the boundary.
     absl::flat_hash_map<std::string, Pin> out_valid;
     // A MULTI-output pipe/mod call under a condition: output entry -> the
@@ -18747,7 +18747,7 @@ private:
     // output lands), as the single-output result's `r.[valid]`.
     absl::flat_hash_map<std::string, Pin> tok_valid;
   };
-  // 3f-fluid VP: the hidden output valids an instance presents (timed like their outputs).
+  // The hidden output valids an instance presents (timed like their outputs).
   [[nodiscard]] absl::flat_hash_map<std::string, Pin> sub_output_valids(const hhds::Node_class& sub, const auto& gio, const auto& cio, std::string_view kind) {
     absl::flat_hash_map<std::string, Pin> out;
     for (const auto& oe : cio.outputs) {
@@ -18913,7 +18913,7 @@ private:
     }
     std::sort(names.begin(), names.end());  // deterministic mux creation order
     names.erase(std::unique(names.begin(), names.end()), names.end());
-    Glue_scope glue(*this);  // 3f-fluid B: instance results merged by a statement-level if
+    Glue_scope glue(*this);  // instance results merged by a statement-level if
     const int n = static_cast<int>(branches.size());
     const int last_cond = has_else ? n - 2 : n - 1;
     using Fields = absl::flat_hash_map<std::string, Val>;
@@ -19026,11 +19026,11 @@ private:
   Sub_out_times sub_time_;
   absl::flat_hash_map<uint64_t, std::string> plain_reg_flops_;
   absl::flat_hash_set<uint64_t> inserted_flops_;
-  // 2c-wire — comb-cycle wire buffers of a `::[timecheck=false]` (or
+  // comb-cycle wire buffers of a `::[timecheck=false]` (or
   // Verilog-read) unit: a net that may close a same-cycle ring through a
   // submodule instance; a later lgraph pass detects/handles real ones. The
   // time-checker cuts these nodes' in-edges instead of flagging the loop,
-  // preserving the pre-2c-wire leniency. Other wire buffers are NEVER added
+  // preserving the earlier leniency. Other wire buffers are NEVER added
   // here, so a real comb loop through a Pyrope wire is flagged as an error.
   absl::flat_hash_set<uint64_t> wire_cut_nids_;
 
@@ -19121,7 +19121,7 @@ public:
   [[nodiscard]] absl::flat_hash_set<uint64_t>&& take_wire_cuts() { return std::move(wire_cut_nids_); }
   [[nodiscard]] absl::flat_hash_set<std::pair<uint64_t, uint64_t>>&& take_stage_sub_outs() { return std::move(stage_sub_outs_); }
   [[nodiscard]] absl::flat_hash_set<std::pair<uint64_t, uint64_t>>&& take_token_path_pins() { return std::move(token_path_pins_); }
-  // 3f-fluid FM: the path-glue cells built by an `if` that holds a stage.
+  // The path-glue cells built by an `if` that holds a stage.
   [[nodiscard]] absl::flat_hash_set<uint64_t> take_token_glue() {
     absl::flat_hash_set<uint64_t> out;
     for (const auto& [nid, frame] : glue_frame_) {
@@ -19140,7 +19140,7 @@ public:
   [[nodiscard]] absl::flat_hash_map<uint64_t, uint64_t>&& take_valid_flop_payloads() { return std::move(valid_flop_payload_); }
   [[nodiscard]] absl::flat_hash_map<uint64_t, Pin>&& take_stage_flop_paths() { return std::move(stage_flop_path_); }
 
-  // 3f-fluid B (R1): build what the time checker asked for (Stage_tokens).
+  // build what the time checker asked for (Stage_tokens).
   // Every early read is fed through the valid chain of its driver; a state
   // register of a multi-stage, activation-capable unit loads only under the
   // __valid of the token at its home stage.
@@ -19175,7 +19175,7 @@ public:
         if (!e.path.is_invalid()) {
           en = and2(en, nonzero1(token_delay(e.path, e.en_delta, clk, flop)));
         }
-        // A synchronous clear on an async register (decision Q3) is a reset:
+        // A synchronous clear on an async register is a reset:
         // it loads in its own cycle, with or without a token.
         if (!e.clear.is_invalid()) {
           en = or2(en, e.clear);
@@ -19211,7 +19211,7 @@ public:
     token_uniform_ = nullptr;
   }
 
-  // 3f-fluid finish round (16): drive the inner stage valids of every pipe
+  // drive the inner stage valids of every pipe
   // instance that takes them (`__valid_v<k>`, Io_setup::valid_taps) from this
   // unit's token chain: its activation (as retimed by apply_stage_tokens)
   // delayed k cycles on the instance's clock. The memoized chain is the one
@@ -19407,7 +19407,7 @@ public:
     }
   }
 
-  // 3f-fluid H: stage flop `s.flop` (depth N, din landing `s.delta` cycles
+  // stage flop `s.flop` (depth N, din landing `s.delta` cycles
   // after its token valid `s.path`) becomes N depth-1 flops, stage i loading
   // only under the token valid at its cycle. The original node stays the last
   // stage (its q keeps every reader and its name); the earlier stages are
@@ -19514,7 +19514,7 @@ public:
   }
 
 private:
-  // 3f-fluid B: cells built while a scope is open are path glue (the time
+  // cells built while a scope is open are path glue (the time
   // checker may retime their early operands instead of reporting a mix).
   struct Glue_scope {
     Tolg& t;
@@ -19535,7 +19535,7 @@ private:
 
   // The merge of a statement-level write (a variable, or the din/en/valid
   // shadow of one) is path glue; the result temp of an if/match EXPRESSION is
-  // not (decision Q1: its select keeps today's timing).
+  // not (its select keeps today's timing).
   [[nodiscard]] static bool is_path_glue_var(std::string_view var) {
     if (!var.empty() && var.front() == '\x01') {
       if (const auto colon = var.find(':'); colon != std::string_view::npos) {
@@ -19635,7 +19635,7 @@ private:
     if (reset_name_.empty() && !reset_owner.is_invalid() && !livehd::graph_util::get_driver_of_sink_name(reset_owner, "reset_pin").is_invalid()) {
       owner = reset_owner;
     }
-    // 3f-fluid finish round (16): in a pipe that takes its inner token valids
+    // In a pipe that takes its inner token valids
     // from the caller, the activation delayed by k <= N-1 cycles is the
     // caller's chain tap `__valid_v<k>` (one chain per token, not two).
     if (valid_taps_ > 0 && owner.is_invalid() && extra_clear.is_invalid() && !valid_name_.empty() && implicit_clock_ok() && clk == clock_pin()
@@ -19718,7 +19718,7 @@ private:
       }
     }
     if (!clr.is_invalid() && (!reset || async)) {
-      // A clear is synchronous (decision Q3): load 0 in the clear cycle.
+      // A clear is synchronous: load 0 in the clear cycle.
       auto mux = make_node(Ntype_op::Mux);
       livehd::graph_util::setup_sink_pid(mux, 0).connect_driver(clear_sync_select(clr));
       livehd::graph_util::setup_sink_pid(mux, 1).connect_driver(din);
@@ -19974,7 +19974,7 @@ public:
     };
     // Every driver pin feeding node i, i.e. its in-edges.
     auto for_each_in_driver = [&](size_t i, const auto& fn) {
-      // 2c-wire — a Verilog-origin comb-cycle wire buffer: cut its in-edge for
+      // A Verilog-origin comb-cycle wire buffer: cut its in-edge for
       // loop detection (like a state flop's q). Such a net may legally close a
       // same-cycle ring through a submodule; a later lgraph pass handles real
       // comb loops. Pyrope wire buffers are never in this set, so a real comb
@@ -19983,7 +19983,7 @@ public:
         return;
       }
       const bool keeps_own_bits = partial_keep_.contains(nodes[i].get_debug_nid());
-      // 3f-fluid B: a `.[valid]` placeholder takes the cycle of its value, so
+      // A `.[valid]` placeholder takes the cycle of its value, so
       // the value is evaluated first.
       if (const auto vit = vread_.find(nodes[i].get_debug_nid()); vit != vread_.end() && !vit->second.is_invalid()) {
         fn(vit->second);
@@ -20059,7 +20059,7 @@ public:
         }
       }
     }
-    // 3f-fluid B: the compiler-owned valid flop of an empty register is state
+    // The compiler-owned valid flop of an empty register is state
     // whenever its payload is (it homes with it), even when a `.[valid]` read
     // drives a declared output directly (which alone marks a feedforward reg).
     for (const auto& [vnid, pnid] : valid_payload_) {
@@ -20216,7 +20216,7 @@ public:
       error_at_node(vertex_at(first), "upass.tolg: combinational loop in '{}'", ln_->get_top_module_name());
     }
 
-    // 2c-wire — a `comb` runs steps 1-3 ONLY (acyclicity), to catch a comb loop
+    // A `comb` runs steps 1-3 ONLY (acyclicity), to catch a comb loop
     // through a self-feeding wire in a standalone-compiled comb top. It has no
     // flops and no `@[N]` landing cycles, so the σ-timing phase below is
     // pipe/mod-specific and skipped. A `::[timecheck=false]` (or Verilog-read)
@@ -20456,7 +20456,7 @@ public:
     timed_ = true;
   }
 
-  // 3f-fluid FM: the instance outputs a `stage[N]` declaration claims. Set
+  // The instance outputs a `stage[N]` declaration claims. Set
   // before run().
   void set_stage_sub_outs(absl::flat_hash_set<std::pair<uint64_t, uint64_t>>&& outs, absl::flat_hash_set<std::pair<uint64_t, uint64_t>>&& token_pins,
                           absl::flat_hash_set<uint64_t>&& token_glue, bool local_stage) {
@@ -20466,7 +20466,7 @@ public:
     local_stage_ = local_stage;
   }
 
-  // 3f-fluid FM: whether a register's din was merged by an `if` that holds a
+  // Whether a register's din was merged by an `if` that holds a
   // stage (its write lands with that stage's token): the glue muxes of its din.
   [[nodiscard]] bool token_written(const hhds::Pin_class& din) const {
     using livehd::graph_util::type_op_of;
@@ -20499,7 +20499,7 @@ public:
     return false;
   }
 
-  // 3f-fluid FM: under timecheck=false only a token's own path condition is
+  // Under timecheck=false only a token's own path condition is
   // retimed (Q1: the glue of the call's path condition): a branch condition of
   // the ifs around a conditional call or stage, or glue built only from them.
   [[nodiscard]] bool token_path(const hhds::Pin_class& p, int depth = 0) const {
@@ -20531,7 +20531,7 @@ public:
     return true;
   }
 
-  // 3f-fluid B: tolg's memory reset write gates and empty-register valid
+  // tolg's memory reset write gates and empty-register valid
   // flops (-> their payloads). Set before run().
   void set_token_info(absl::flat_hash_set<uint64_t>&& reset_gates, absl::flat_hash_map<uint64_t, uint64_t>&& valid_payload,
                       absl::flat_hash_map<uint64_t, hhds::Pin_class>&& stage_paths) {
@@ -20540,7 +20540,7 @@ public:
     stage_paths_ = std::move(stage_paths);
   }
 
-  // 3f-fluid B (R1): after run(), where a token valid is read later than it
+  // After run(), where a token valid is read later than it
   // was computed. Empty unless some value lands after cycle 0 (every σ is 0
   // otherwise, and the unit is single-stage: its conditional calls keep the
   // whole-callee clock gate). `valid_active`: the unit has the __valid
@@ -20591,7 +20591,7 @@ public:
         return;
       }
       if (lenient_ && (!token_path(drv) || (glue_.contains(at.get_debug_nid()) && !token_glue_.contains(at.get_debug_nid())))) {
-        return;  // 3f-fluid FM: timecheck=false retimes a token's own path condition, in the glue of its own `if`, only
+        return;  // timecheck=false retimes a token's own path condition, in the glue of its own `if`, only
       }
       if (clk.is_invalid()) {
         clk = producer_clock(late_from);
@@ -20653,7 +20653,7 @@ public:
           }
         }
         if (late_arms.size() > 1 && (!lenient_ || token_glue_.contains(nid))) {
-          // 3f-fluid FM: results of different fixed latencies merged by an `if`
+          // results of different fixed latencies merged by an `if`
           // whose condition starts their tokens: one select cannot follow both
           // (each arm lands in its own cycle), so the merge is rejected.
           bool token_sel = false;
@@ -20713,7 +20713,7 @@ public:
         continue;
       }
       if (is_type_flop(node) && !state_.contains(nid)) {
-        // 3f-fluid H: a feedforward stage flop loads its payload only under
+        // A feedforward stage flop loads its payload only under
         // the token valid of each of its stages (the din lands at s, stage i
         // loads at s + i). A din read through an array view is timed through
         // it; a din with no cycle of its own (a constant) lands with its path.
@@ -20745,9 +20745,9 @@ public:
       if (is_type_flop(node) && state_.contains(nid) && plain_regs_.contains(nid)) {
         // A state register at home stage h loads only under the valid of the
         // token at h. A synchronous clear of an async register (`enable |=
-        // clear`, decision Q3) is a reset: it stays current, with or without
+        // clear`) is a reset: it stays current, with or without
         // a token.
-        // 3f-fluid FM: under timecheck=false state stays at cycle 0; a write
+        // Under timecheck=false state stays at cycle 0; a write
         // merged by an `if` that holds a stage lands at the cycle of its din (a
         // stage result written under the path that started it), any other
         // write loads under the current condition.
@@ -20760,7 +20760,7 @@ public:
         const auto [path, path_sink, clear] = split_clear(node, drv);
         if (valid_active) {
           const TR t = path.is_invalid() ? TR{0, 0, true} : pin_tr(path);
-          const bool may = !lenient_ || token_path(path);  // 3f-fluid FM
+          const bool may = !lenient_ || token_path(path);
           out.enables.push_back(Token_enable{node, drv, path, clear, may && fixed(t) && t.min < h ? h - t.min : 0, h});
         } else if (!path.is_invalid()) {
           late(node, path_sink.is_invalid() ? sink : path_sink, path, h, clk, {}, node);
@@ -20885,12 +20885,12 @@ public:
   }
 
 private:
-  // 3f-fluid B: the cycle of a path condition. A read of a clockless array
+  // The cycle of a path condition. A read of a clockless array
   // (a type-2 Memory, e.g. `c[i]` of an input array in a loop) is state to the
   // time checker, so it carries no cycle there; for the token pass it is
   // combinational and lands with the latest of its inputs.
   //
-  // through_comb (3f-fluid H, the din of a stage flop): a combinational cell
+  // through_comb (the din of a stage flop): a combinational cell
   // the time checker left unconstrained because an input is such an array
   // read (`a[i] + 1`) also lands with the latest of its timed inputs.
   [[nodiscard]] TR token_tr(const hhds::Pin_class& drv, int depth = 0, bool through_comb = false) {
@@ -20952,7 +20952,7 @@ private:
     return m;
   }
 
-  // 3f-fluid B: the clock of the registers that put `vals` at their (late)
+  // The clock of the registers that put `vals` at their (late)
   // cycle: the clock of the first stage flop, memory or call each one reaches
   // backwards through combinational cells. Invalid when there is none or they
   // disagree.
@@ -20984,7 +20984,7 @@ private:
       }
       // A `.[valid]` placeholder lands with its value, not with its (early)
       // input: follow the value (a stage flop or a call result on a gated
-      // Clock in a unit with two Clock variables, subtask H).
+      // Clock in a unit with two Clock variables).
       if (const auto vit = vread_.find(n.get_debug_nid()); vit != vread_.end()) {
         work.push_back(vit->second);
         continue;
@@ -21025,9 +21025,9 @@ private:
     return conflict ? hhds::Pin_class{} : found;
   }
 
-  // 3f-fluid B: the enable `drv` of a state register split into its path part
+  // The enable `drv` of a state register split into its path part
   // (with the sink edge that reads it, when `drv` is `path | clear`) and the
-  // synchronous clear marker of an async register (decision Q3: `enable |=
+  // synchronous clear marker of an async register (`enable |=
   // clear`, `din = clear ? reset value : din`). With no enable the clear is
   // read off the din mux.
   struct Clear_split {
@@ -21070,7 +21070,7 @@ private:
     return r;
   }
 
-  // 3f-fluid B: an instance input that carries a token valid rather than data
+  // An instance input that carries a token valid rather than data
   // (the activation, an assert's diagnostic guard).
   [[nodiscard]] static bool is_token_control_sink(const auto& gio, std::string_view name) {
     return name == "__valid" || (name == "guard" && gio.get_name() == livehd::graph_util::fproperty_module_name);
@@ -21295,13 +21295,13 @@ private:
     // function; pass 1 leaves it unconstrained.
     if (state_.contains(nid)) {
       if (lenient_) {
-        tr_[nid] = {0, 0, false};  // 3f-fluid FM: cycle-0 state under timecheck=false
+        tr_[nid] = {0, 0, false};  // cycle-0 state under timecheck=false
       } else if (!tr_.contains(nid)) {
         tr_[nid] = {0, 0, true};
       }
       return;
     }
-    // 3f-fluid B: a `.[valid]` placeholder lands with its value (the token
+    // A `.[valid]` placeholder lands with its value (the token
     // pass retimes its input to that cycle).
     if (const auto vit = vread_.find(nid); vit != vread_.end()) {
       if (const TR t = pin_tr(vit->second); !t.any) {
@@ -21321,7 +21321,7 @@ private:
     // chain muxes true/false), the select's σ times the value instead.
     // Everything else meets all inputs (consts unify).
     absl::flat_hash_set<uint64_t> skip_pids;
-    absl::flat_hash_set<uint64_t> token_pids;  // a Sub's token-control sinks (3f-fluid B)
+    absl::flat_hash_set<uint64_t> token_pids;  // a Sub's token-control sinks
     std::vector<std::pair<uint64_t, hhds::Pin_class>> token_drvs;
     const bool is_and = type_op_of(node) == Ntype_op::And;
     bool din_only = false;
@@ -21349,7 +21349,7 @@ private:
       // Ruling 83: a Clock carries no cycle; the gate is timed by its enable.
       skip_pids.insert(static_cast<uint64_t>(Ntype::get_sink_pid(Ntype_op::Clock_cell, "clk_ref")));
     } else if (is_mem) {
-      // 2f-mem — a memory is treated like a register (08-memories.md): an
+      // A memory is treated like a register (08-memories.md): an
       // ASYNC read (type 0/2) returns committed state with no added stage,
       // exactly like a scalar reg read — @[0] from the read address. Only a
       // SYNC read (type=1, registered dout) charges the +1 crossing. The
@@ -21378,7 +21378,7 @@ private:
           if (upass::io_port::verilog_clock_name(d.name) || upass::io_port::verilog_reset_name(d.name)) {
             skip_pids.insert(static_cast<uint64_t>(d.port_id));
           }
-          // 3f-fluid B: the activation (__valid) and an assert's diagnostic
+          // The activation (__valid) and an assert's diagnostic
           // guard are path glue: the token pass retimes them to the data
           // (met after the data inputs, below).
           if (is_token_control_sink(*gio, d.name)) {
@@ -21390,7 +21390,7 @@ private:
     const auto din_pid = static_cast<uint64_t>(Ntype::get_sink_pid(Ntype_op::Flop, "din"));
 
     if (is_mem && lenient_) {
-      // 3f-fluid FM: under timecheck=false a memory is cycle-0 state: a read
+      // Under timecheck=false a memory is cycle-0 state: a read
       // lands with its address (a write never times it, a registered read adds
       // nothing).
       constexpr int kStride = static_cast<int>(Ntype::Memory_port_stride);
@@ -21438,7 +21438,7 @@ private:
       for (const auto& drv : sink.get_driver_pins()) {
         if (is_and && !reset_gates_.empty() && !drv.is_invalid() && !drv.is_const() && !livehd::graph_util::is_graph_input_pin(drv)
             && reset_gates_.contains(drv.get_master_node().get_debug_nid())) {
-          continue;  // 3f-fluid B: a memory's reset write gate is read in the current cycle
+          continue;  // A memory's reset write gate is read in the current cycle
         }
         TR t = pin_tr(drv);
         if (t.any) {
@@ -21454,7 +21454,7 @@ private:
             continue;
           }
           if ((glue_logic && meet.min == meet.max && t.min == t.max) || lenient_) {
-            // 3f-fluid B: path glue over conditions of different cycles runs at
+            // path glue over conditions of different cycles runs at
             // the latest one; the token pass delays the earlier operands. Under
             // timecheck=false (FM) any mix lands at the latest cycle, unchecked.
             meet = {std::max(meet.min, t.min), std::max(meet.max, t.max), false};
@@ -21469,7 +21469,7 @@ private:
       }
     }
 
-    // 3f-fluid B: a call's activation may be computed earlier than its data
+    // A call's activation may be computed earlier than its data
     // (the token pass delays it) but never later: that mixes two tokens. A
     // call with no timed data input runs at its activation's cycle.
     for (const auto& [spid, drv] : token_drvs) {
@@ -21528,7 +21528,7 @@ private:
   Sub_out_times sub_time_;
   absl::flat_hash_map<uint64_t, std::string> plain_regs_;
   absl::flat_hash_set<uint64_t> inserted_;
-  absl::flat_hash_set<uint64_t> wire_cuts_;  // 2c-wire: cut Verilog comb-cycle wire in-edges
+  absl::flat_hash_set<uint64_t> wire_cuts_;  // cut Verilog comb-cycle wire in-edges
   absl::flat_hash_map<std::string, uint64_t> reg_flop_by_name_;
   absl::flat_hash_set<uint64_t> decl_cycle_regs_;  // regs with an explicit @[N]/interface cycle
                                                    // (feedforward)
@@ -21537,7 +21537,7 @@ private:
   absl::flat_hash_map<uint64_t, TR> tr_;
   absl::flat_hash_set<uint64_t> split_;                            // Subs split per output (on a ring)
   absl::flat_hash_map<std::pair<uint64_t, uint64_t>, TR> out_tr_;  // their pinned (nid, output pid) cycles
-  // 3f-fluid FM: a `::[timecheck=false]` mod (not read from Verilog) still
+  // A `::[timecheck=false]` mod (not read from Verilog) still
   // times the values of its `stage[N]` declarations, for the token pass only
   // (B's token chain is semantic, not a check): no timing error, every register
   // and memory is cycle-0 state, and only a stage flop or an instance output a
@@ -21550,7 +21550,7 @@ private:
   // unit without one is not timed at all: a conditional caller gates it).
   absl::flat_hash_set<uint64_t> token_glue_;
   bool local_stage_ = false;
-  // 3f-fluid B (R1): the path-glue cells, the `.[valid]` placeholders (-> the
+  // The path-glue cells, the `.[valid]` placeholders (-> the
   // value whose cycle they take), and whether the full σ analysis ran.
   absl::flat_hash_set<uint64_t> glue_;
   absl::flat_hash_map<uint64_t, hhds::Pin_class> vread_;
@@ -21613,7 +21613,7 @@ private:
     if (lnast->is_dce_dead(nid)) {
       return false;
     }
-    // 1a-mem — a __memory(cfg) instantiation needs the clock too (a type=2
+    // A __memory(cfg) instantiation needs the clock too (a type=2
     // array config leaves the minted input unused; acceptable, documented).
     if (Lnast_ntype::is_func_call(lnast->get_type(nid))) {
       auto c0 = lnast->get_first_child(nid);
@@ -21679,7 +21679,7 @@ void collect_callee_names_impl(const std::shared_ptr<Lnast>& lnast, std::vector<
           if (nm.size() >= 2 && nm.front() == '\'' && nm.back() == '\'') {
             nm = nm.substr(1, nm.size() - 2);
           }
-          // 3f-fluid D: whether this call binds `clear=` by name (a Clear
+          // Whether this call binds `clear=` by name (a Clear
           // binder) or leaves the callee's clear to the caller.
           bool binds_clear = false;
           for (auto a = lnast->get_sibling_next(c1); !a.is_invalid() && !binds_clear; a = lnast->get_sibling_next(a)) {
@@ -21786,8 +21786,8 @@ struct Registry_abi_cache {
   absl::flat_hash_map<const Lnast*, bool> needs_clock;
   absl::flat_hash_map<const Lnast*, bool> needs_reset;
   absl::flat_hash_map<const Lnast*, bool> activation_capable;
-  absl::flat_hash_map<const Lnast*, bool> needs_clear;               // 3f-fluid D: a `clear` input is minted
-  absl::flat_hash_map<const Lnast*, Valid_ports> valid_ports;        // 3f-fluid VP: the hidden valid ports (solve_valid_ports)
+  absl::flat_hash_map<const Lnast*, bool> needs_clear;               // A `clear` input is minted
+  absl::flat_hash_map<const Lnast*, Valid_ports> valid_ports;        // The hidden valid ports (solve_valid_ports)
   std::string vp_top;                                                // ... solved for this top (valid_port_top_name)
   absl::flat_hash_map<std::string, std::shared_ptr<Lnast>> by_name;  // concrete units by exact name (valid_port_callee)
 };
@@ -21891,7 +21891,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
         auto c2 = c1.is_invalid() ? c1 : lnast->get_sibling_next(c1);
         if (!c2.is_invalid() && Lnast_ntype::is_const(lnast->get_type(c2))) {
           auto mode = lnast->get_name(c2);
-          // 1a-mem — an array reg is a memory, and `reg arr:[N]T = <const>`
+          // An array reg is a memory, and `reg arr:[N]T = <const>`
           // means exactly what it means on a scalar: that const is the RESET
           // value of every entry, so an init'd array
           // needs the implicit reset input just like a flop does (finalize_mems
@@ -21899,7 +21899,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
           // in one cycle). `0sb?` is the array spelling of "no reset
           // value" (lower_mem_declare stops on it exactly like `nil`).
           const bool is_array = !c1.is_invalid() && Lnast_ntype::is_comp_type_array(lnast->get_type(c1));
-          // "latch" counts too (2f-latch M7): a latch with a reset value needs
+          // "latch" counts too: a latch with a reset value needs
           // the module's reset input created just as a flop does. Keying this
           // on "reg" alone is why `reg l:u8:[latch=true] = 3` used to die with
           // "has a reset value but <mod> has no reset input (setup_io bug)" —
@@ -21930,7 +21930,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
                     && !explicit_rp.contains(std::string(lnast->get_name(c0)))) {
                   return true;
                 }
-                // 3f-fluid A: an empty register whose `.[valid]` is read has a
+                // An empty register whose `.[valid]` is read has a
                 // valid flop reset by the implicit reset (unless it binds its own
                 // reset_pin, or is raw with `reset_pin=false`).
                 if (nil_init && txt == "nil" && !is_array && mode != "latch" && !explicit_rp.contains(std::string(lnast->get_name(c0)))) {
@@ -21971,7 +21971,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
   return *slot;
 }
 
-// 3f-fluid D (R3): the state a `Clear` restores in this unit -- a reg/latch
+// The state a `Clear` restores in this unit -- a reg/latch
 // or register array with a reset value (its own `reset_pin=` included: a
 // clear rides any reset), or an empty register whose `.[valid]` is read (its
 // valid flop empties) -- that names no `clear_pin` of its own (`false` opts
@@ -22079,7 +22079,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
   return needs_transitive(lnast, registry, memo, visiting, &tree_declares_reset_reg);
 }
 
-// 3f-fluid D: whether this unit mints a `clear` input (prepare_registry_abi).
+// Whether this unit mints a `clear` input (prepare_registry_abi).
 [[nodiscard]] bool needs_clear_mint(const std::shared_ptr<Lnast>& lnast, const uPass_tolg::Registry& registry) {
   prepare_registry_abi(registry);
   if (const auto it = registry_abi_cache().needs_clear.find(lnast.get()); it != registry_abi_cache().needs_clear.end()) {
@@ -22124,14 +22124,14 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
   return out;
 }
 
-// 3f-fluid VP: the top a compile names (uPass_tolg::set_valid_port_top); empty
+// The top a compile names (uPass_tolg::set_valid_port_top); empty
 // for a library compile or a simulation (any unit may be a top).
 std::string& valid_port_top_name() {
   static std::string name;
   return name;
 }
 
-// 3f-fluid VP: the registry as solve_valid_ports inputs. A unit restored from
+// The registry as solve_valid_ports inputs. A unit restored from
 // the compile cache has a metadata-only tree: its facts are the ones persisted
 // when it was lowered. `resolve` maps a callee spelling of a caller to an index.
 template <typename Resolve>
@@ -22200,7 +22200,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
     return it == by_ptr.end() ? std::nullopt : std::optional<size_t>{it->second};
   };
 
-  // 3f-fluid VP: the hidden valid ports, where a demand meets a maybe-invalid
+  // The hidden valid ports, where a demand meets a maybe-invalid
   // value (they add no state, so nothing below depends on them).
   {
     // The concrete unit a call lowers to (valid_port_callee), never a template.
@@ -22348,7 +22348,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
   flood(activation, edges);
   flood(clock, clock_reverse);
   flood(reset, reset_reverse);
-  // 3f-fluid D (R4, decision Q2): a `clear` input is minted on a unit only
+  // A `clear` input is minted on a unit only
   // where a clear actually reaches it. It floods DOWN from its binders -- a
   // unit with a declared `Clear` input, and a call that binds `clear=` by
   // name -- through the mod/pipe calls that leave the clear to the caller,
@@ -23067,11 +23067,11 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
     }
   }
 
-  // 3f-fluid D (R4): the Clear binds by type like the Reset. A declared
+  // The Clear binds by type like the Reset. A declared
   // `Clear` input is the unit's clear (two or more are reported lazily by
   // clear_sig(), like reset_pin()); with none, a `clear` input is minted only
   // where a clear binder reaches clearable state (prepare_registry_abi, the
-  // downward flood of decision Q2). Everywhere else the clear is false and no
+  // downward flood). Everywhere else the clear is false and no
   // port appears.
   std::string clear_name;
   bool clear_minted = false;
@@ -23119,7 +23119,7 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
     }
   }
 
-  // 3f-fluid E: the handshake of every data port of a fluid unit (fluid_roots),
+  // The handshake of every data port of a fluid unit (fluid_roots),
   // appended after the implicit ports.
   if (lnast->is_fluid()) {
     absl::flat_hash_set<std::string> taken;
@@ -23163,7 +23163,7 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
     }
   }
 
-  // 3f-fluid finish round (16): an activation-capable `pipe[N]` (one fixed
+  // An activation-capable `pipe[N]` (one fixed
   // latency N >= 2 on every output, at most one Clock) takes the token valid
   // of its inner stages from the caller, which already keeps that chain for
   // the result's valid: `__valid_v1` .. `__valid_v<N-1>`, appended last so no
@@ -23225,7 +23225,7 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
     }
   }
 
-  // 3f-fluid VP: the hidden valid port of each data entry whose valid crosses
+  // The hidden valid port of each data entry whose valid crosses
   // the boundary (solve_valid_ports), appended last so no existing port moves.
   std::vector<std::string> valid_in_ports;
   std::vector<std::string> valid_out_ports;
@@ -23872,7 +23872,7 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
   const_clock_memo().clear();  // a body lowered since the last unit may have replaced one it read
 
   auto& lib = livehd::Hhds_graph_library::instance(lib_path);
-  auto gio = lib.find_io(std::string(lnast->get_graph_name()));  // 2f-lg: lg override or mangled name
+  auto gio = lib.find_io(std::string(lnast->get_graph_name()));  // lg override or mangled name
   // Re-emitting into a --emit-dir that already holds a prior build: instance()
   // deserializes the persisted bodies from disk (GraphLibrary::load
   // materializes every graph_<gid>/body.bin), so gio->has_graph() is true here
@@ -23899,7 +23899,7 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
     absl::flat_hash_set<uint64_t> tap_uniform;  // the time checker's uniform glue (Stage_tokens::uniform)
 
     // The combined pipe/mod time checker at the tolg seam. A `comb` runs it too
-    // (2c-wire) — but only its acyclicity phase — to catch a combinational loop
+    // — but only its acyclicity phase — to catch a combinational loop
     // through a self-feeding wire in a standalone-compiled comb top.
     {
       const auto kind = lnast->get_lambda_kind();
@@ -23910,7 +23910,7 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
         checker.set_token_info(builder.take_reset_gates(), builder.take_valid_flop_payloads(), builder.take_stage_flop_paths());
         checker.set_stage_sub_outs(builder.take_stage_sub_outs(), builder.take_token_path_pins(), builder.take_token_glue(), builder.has_local_stage());
         checker.run();
-        // 3f-fluid B (R1): the per-stage token valids, and the marker that
+        // The per-stage token valids, and the marker that
         // tells a conditional caller this body follows its tokens (no
         // whole-callee clock gate, graph/latch_contract.cpp).
         const auto tokens = checker.collect_tokens(builder.is_valid_active(), builder.has_single_implicit_clock());
@@ -23927,7 +23927,7 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
         }
       }
     }
-    builder.drive_valid_taps(&tap_uniform);  // 3f-fluid finish round (16): after the activation is retimed
+    builder.drive_valid_taps(&tap_uniform);  // After the activation is retimed
     builder.emit_fluid_stable_checks();      // 06d "Protocol checks": a held token stays (check-only)
   }
   // If duplicate names replaced a body, keep the provenance of the surviving definition.

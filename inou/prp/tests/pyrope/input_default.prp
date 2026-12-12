@@ -3,7 +3,7 @@
 :type: compile
 */
 // TBD feature (docs/pyrope/06-functions.md and the 04-variables.md
-// tuple-scope example, 15-tbd.md; todo/livehd/3g.html subtask E): INPUT
+// tuple-scope example, 15-tbd.md): INPUT
 // default values — no generics involved. Both declarations parse, but every
 // call omitting a defaulted input fails:
 //   fcall-missing-arg

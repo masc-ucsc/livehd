@@ -2,7 +2,7 @@
 :name: fraw_buf
 :type: equiv
 */
-// 3f-fluid L (decision Q11): a raw fluid block. The ports are fluid (each gets
+// A raw fluid block. The ports are fluid (each gets
 // its minted `_valid`/`_retry` pair, exactly as for an inferred fluid), the
 // body follows the `mod` rules: nothing is inferred, the registers update
 // every cycle, and the body drives `a.[retry]` and `r.[valid]` itself. A

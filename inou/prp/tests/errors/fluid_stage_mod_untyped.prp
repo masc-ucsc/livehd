@@ -4,7 +4,7 @@
 :error: has no declared type: its fluid flops need the payload's width
 :help: fluid mut a:T = nil
 */
-// 3f-fluid FM review: a fluid stage in a `mod` storing an untyped `fluid mut`
+// A fluid stage in a `mod` storing an untyped `fluid mut`
 // names what to declare (not the generated lambda's ports).
 pub mod fluid_stage_mod_untyped(have:Bool, busy:Bool, d:U8) -> (o:U8@[0], v:Bool@[0]) {
   fluid mut a = nil

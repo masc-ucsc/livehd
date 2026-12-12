@@ -3,7 +3,7 @@
 
 #include <algorithm>
 
-// The window rule of todo 2t-timecrit, in one place: the selector (Engine::criticality_pass) applies it to the slacks
+// The timing-criticality window rule, in one place: the selector (Engine::criticality_pass) applies it to the slacks
 // it computes, and a client that keeps raw slacks (the workdir physical record, pass/synth/physical_record.hpp)
 // applies it again under the policy of its own run. No dependency: any layer may include it.
 namespace livehd::timing {

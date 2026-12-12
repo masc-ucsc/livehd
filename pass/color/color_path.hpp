@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// Flop-path coloring (ported from pass/label/label_path, 2c-color). Colors
+// Flop-path coloring (ported from pass/label/label_path). Colors
 // nodes adjacent to flops/registers, propagating along FF paths and stopping at
 // real wire names; clock/reset wires are skipped to avoid false aliases. An
 // optional instance-name seed restricts seeding to named nodes and propagates

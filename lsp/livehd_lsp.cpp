@@ -366,7 +366,7 @@ void collect_semantic_state(const std::vector<std::shared_ptr<Lnast>>& lnasts, S
 
 //============================ analysis ============================
 
-// 2i-import S1 — raw `import("…")` strings of a parsed unit (quotes stripped).
+// raw `import("…")` strings of a parsed unit (quotes stripped).
 std::vector<std::string> import_strings(const std::shared_ptr<Lnast>& ln) {
   std::vector<std::string> out;
   for (const auto& nid : ln->tree().body().nodes(hhds::Tree_order::preorder)) {
@@ -396,7 +396,7 @@ std::vector<std::string> import_strings(const std::shared_ptr<Lnast>& ln) {
   return out;
 }
 
-// 2i-import S1 — the LSP analyzes a single buffer, so cross-file imports would
+// The LSP analyzes a single buffer, so cross-file imports would
 // otherwise all read as unresolved (the A7 false-squiggle). Mirror the
 // compile-time resolver: pull in importer-directory-relative sibling `.prp`
 // files from disk so imports resolve. Transitive to a fixpoint; reads siblings
@@ -518,7 +518,7 @@ std::vector<livehd::diag::Diagnostic> analyze(std::string_view virtual_path, std
   if (lnast) {
     Eprp_var var;
     var.add(lnast);
-    // 2i-import S1 — resolve cross-file imports from this buffer's own directory
+    // resolve cross-file imports from this buffer's own directory
     // (sibling .prp read from disk) so the editor stops flagging them. Order the
     // exporters before the importing buffer (discovery appends siblings BFS, so
     // reverse approximates leaf-first) → imports resolve in upass's single pass;

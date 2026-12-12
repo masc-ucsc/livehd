@@ -1,4 +1,4 @@
-// 3f-fluid cleanup round (item 10): an unconditional assignment makes a
+// An unconditional assignment makes a
 // `fluid mut` request valid whatever statement order the desugar leaves its
 // marker in (the `fluid mut` set is collected before lowering). Both requests
 // are valid every cycle while their payload `p` is nil on cycle 3: one

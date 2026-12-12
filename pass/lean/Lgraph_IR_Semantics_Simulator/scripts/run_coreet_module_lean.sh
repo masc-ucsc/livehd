@@ -10,7 +10,7 @@ set -uo pipefail
 #   * `lhd pass single_edge` runs between compile and pass.lean, because
 #     pass.lean fatals on Ntype_op::Latch (pass_lean.cpp:1064) and core-et's
 #     tech_generic primitives are two-phase latch cells.  It is a no-op on a
-#     plain posedge design (todo/livehd/2f-latch M8);
+#     plain posedge design;
 #   * the RTL-vs-LGraph LEC gate is wired in, which pass/lean/README.md calls
 #     mandatory and the CVA6 runner omits.
 #
@@ -146,7 +146,7 @@ echo "compile exit=$status"
 [[ "$STOP_AFTER" == "compile" ]] && exit 0
 
 # ---------------------------------------------------------------------------
-# 2. latches / negedge state -> posedge Flop (todo/livehd/2f-latch M8).
+# 2. latches / negedge state -> posedge Flop.
 #    Skips itself on a plain posedge single-clock design, so this costs nothing
 #    on the blocks that do not need it.  Fails closed: it declines a whole
 #    design rather than half-transform it.
@@ -166,7 +166,7 @@ fi
 # 3. LEC gate: raw RTL == the normalized LGraph pass.lean will consume.
 #    This is what lets steps 4-5 restrict their claim to "model = certificate"
 #    instead of re-proving RTL semantics.  It is also the only thing that
-#    catches the 2f-latch READERS bugs, which build a wrong graph silently.
+#    catches the latch READERS bugs, which build a wrong graph silently.
 # ---------------------------------------------------------------------------
 if [[ "$RUN_LEC_GATE" == "true" ]]; then
   # RTL equivalence: the compiled LGraph against the raw RTL read INDEPENDENTLY.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 2f-fcore §6 global budget scheduler. `formal.work_budget` is a TOTAL wall-clock budget
+# Global budget scheduler. `formal.work_budget` is a TOTAL wall-clock budget
 # for the whole hierarchical `lhd lec` command, not a budget PER def. With N hard
 # sub-defs and jobs=1 the OLD behavior spent N*timeout (each def got the full
 # budget); the scheduler caps the TOTAL at ~timeout by handing each def only the

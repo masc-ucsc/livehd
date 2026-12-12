@@ -36,19 +36,19 @@ sites (all in this commit's diff):
 | loop_unroll | loop_break_continue, loops_while_02/13, loops_for_02, mix_loop_accum_11 (+ new loop_break_continue test) | `while true`/`loop` now lower to a recomputed `1==1` ref (const cond skipped the in-loop body fold → break mis-fired iter 1); `loop_continue_hit_` for continue; non-term signature broadened to body-written mut vars; enumerate is now the native pair form `for (index, value) in t` (`.enumerate()` dropped) |
 | string_fmt_positional | string_basic_07, string_interp_19 (DELETED) | feature DROPPED, not implemented — the positional `String("…{}…", args)` form is redundant with double-quote interpolation `"…{x:spec}…"` (which keeps the `:d`/`:b`/`:x` specs). Removed from `../docs/docs/pyrope/02-basics.md` + both tests deleted |
 
-### Still OPEN (30 adv tests + bit_select) — see todo/pyrope/2f-*
+### Still OPEN (30 adv tests + bit_select)
 
-Each open family has a `todo/pyrope/2f-*.html` work order with the verified
+Each open family is listed with the verified
 root-cause + fix-site from the diagnostic sweep:
 
-* **2f-enum** — enum_cast_12, enum_cast_19, enum_match_identity, match_locals_19, enum_hier_05 (string→enum parse fold; captured-free-var not aliased into inline frame), enum_hier_14 (`enum(...)` spread)
-* **2f-ref_wrap_sat** — init_ctor_18, ufcs_21 (wrap/sat through `ref self`/`init`; plain `ref` arg now lands)
-* **2f-init_dispatch** — init_ctor_06, init_ctor_11, mix_deep_fold_21 (ctor overload kind-aware + single-param-absorbs-tuple + inline-tuple ctor)
-* **2f-arg_naming_tuple** — mix_generic_tuple_03/04, overload_18 (flattened tuple param/output regrouping + positional type elems)
-* **2f-ufcs_ref_self** — ufcs_05, ufcs_14 (copy-return self write-back suppression; const-tuple extension-method attach)
-* **2f-does_positional** — does_op_08, overload_13, equals_is_has_in_09 (positional `does`; 08/09 also need the new const/mut field syntax)
-* **2f-array_index_range** — array_basic_06 (custom-range array dims `[-4..<4]S5`)
-* **2f-comptime_param** — comptime_param_01 (grammar: `[...]` comptime-param slot in lambda decl)
+* **enum** — enum_cast_12, enum_cast_19, enum_match_identity, match_locals_19, enum_hier_05 (string→enum parse fold; captured-free-var not aliased into inline frame), enum_hier_14 (`enum(...)` spread)
+* **ref wrap/sat** — init_ctor_18, ufcs_21 (wrap/sat through `ref self`/`init`; plain `ref` arg now lands)
+* **init dispatch** — init_ctor_06, init_ctor_11, mix_deep_fold_21 (ctor overload kind-aware + single-param-absorbs-tuple + inline-tuple ctor)
+* **argument naming of tuples** — mix_generic_tuple_03/04, overload_18 (flattened tuple param/output regrouping + positional type elems)
+* **UFCS ref self** — ufcs_05, ufcs_14 (copy-return self write-back suppression; const-tuple extension-method attach)
+* **positional does** — does_op_08, overload_13, equals_is_has_in_09 (positional `does`; 08/09 also need the new const/mut field syntax)
+* **array index range** — array_basic_06 (custom-range array dims `[-4..<4]S5`)
+* **comptime param** — comptime_param_01 (grammar: `[...]` comptime-param slot in lambda decl)
 
 Plus two non-adversarial, separately-tracked: `slang_compile-long_BTBsa`
 (slang ladder) and `lhd_setmask_bitread_test` (Set_mask chain resolver).

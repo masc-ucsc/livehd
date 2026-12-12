@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-// Assignment-target lowering (todo/ 2s subtask B). Targets decompose the
+// Assignment-target lowering. Targets decompose the
 // yosys-slang LValue::analyze way - variable, element/range select (through
 // the same base+offset math as the rvalue side, onto set_mask), packed
 // member access, concatenation (MSB-first split of the RHS), memory element

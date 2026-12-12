@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// Ported from the old pass/label synth test (2c-color) onto the current hhds::Graph API.
+// Ported from the old pass/label synth test onto the current hhds::Graph API.
 
 #include "color_synth.hpp"
 
@@ -321,7 +321,7 @@ TEST(ColorSynth, SizeWindowPreservesArithmeticBoundaries) {
   EXPECT_EQ(count_regions(), raw_regions) << "wide adders must remain independently replaceable";
 }
 
-// Source-seeded regions (the 2opt-freq block-attribute channel) are the user's,
+// Source-seeded regions (the block-attribute channel) are the user's,
 // not the algorithm's: they win outright and the window must not resize them.
 // pass.abc binds its per-region `region_opts` by exact color id, so renumbering
 // a seeded region silently binds its ABC flow to the wrong logic.

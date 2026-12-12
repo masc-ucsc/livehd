@@ -1,7 +1,7 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
 # pass.satopt: bounded, proof-backed logic simplification of an LGraph
-# (todo/livehd/2s-satopt). One engine serves the standalone pass, compile's
+#. One engine serves the standalone pass, compile's
 # opt-in and pass.abc's synthesis copy. It calls no ABC: pass/abc registers its
 # bit-level mux-fact prover (satopt_mux.hpp) when it is linked.
 

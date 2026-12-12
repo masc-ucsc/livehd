@@ -1,4 +1,4 @@
-// 3f-fluid VP: a rolled loop body is a caller too. The nil handed to the
+// A rolled loop body is a caller too. The nil handed to the
 // non-inlined comb crosses into it, the comb's result carries it back into the
 // carried `acc`, whose valid rides beside it around the loop and out of it:
 // the top-level output catches the invalid lane at cycle 3.

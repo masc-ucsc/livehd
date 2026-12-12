@@ -606,7 +606,7 @@ front-ends) with an occurrence fallback for the unnamed remainder. With two
 interchangeable instances of one def, a wrong pairing makes A fail on a named
 port — a *false* refutation, but a well-localized one. The fix is a permutation
 retry over the symmetric bucket, the same shape as the same-shape-memory
-permutation retry in `todo/livehd/2f-lec.html`.
+permutation retry.
 
 A box key present on **one side only** yields one-sided obligations, which the
 miters gate to an incomplete correspondence — never a Proven or a Refuted.
@@ -623,8 +623,7 @@ stores something else there, or nothing at all (a narrower register).
 
 ## 5. Timing: the phase schedule
 
-Orthogonal to the above, and documented in `todo/livehd/2f-lec.html`
-(§phase-schedule) and `todo/livehd/2f-latch.html` (§m10). In brief: a design with
+Orthogonal to the above. In brief: a design with
 a latch, a negedge endpoint or a recognized clock gate is encoded over an ordered
 sequence of **microsteps** per source period —
 

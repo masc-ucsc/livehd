@@ -3,7 +3,7 @@
 :type: compile
 :expect_instances: *=2
 */
-// 3f-fluid C (R2), example 2 of the task page: `v` is valid only when `start`
+// `v` is valid only when `start`
 // holds, and both commits (the write into the reset register `total` and the
 // output `o`) happen every cycle, so neither is provable: each keeps one
 // residual run-time check (an `lgundef` marker, no hardware; the simulation

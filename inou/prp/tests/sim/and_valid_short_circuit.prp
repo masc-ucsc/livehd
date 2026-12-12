@@ -2,7 +2,7 @@
 :name: and_valid_short_circuit
 :type: simulation
 */
-// 3f-fluid cleanup round (item 12): `and`, `or` and if-expressions
+// `and`, `or` and if-expressions
 // short-circuit validity, left to right. `a and b` is valid when a is valid
 // and false, or when both are valid (valid(a) and (!a or valid(b))); `a or b`
 // when a is valid and true, or both are valid. An if-expression takes the valid

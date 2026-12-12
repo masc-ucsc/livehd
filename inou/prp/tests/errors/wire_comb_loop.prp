@@ -5,7 +5,7 @@
 :error: combinational loop
 */
 
-// 2c-wire — a `wire` removes only textual ordering, NOT cyclic dataflow. A wire
+// A `wire` removes only textual ordering, NOT cyclic dataflow. A wire
 // combinationally driven by a function of itself (here `w` and `v` form a comb
 // cycle with no register to break it) is a real combinational loop and is
 // rejected by the time-checker's SCC over combinational edges — including for a

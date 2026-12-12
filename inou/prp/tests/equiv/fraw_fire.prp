@@ -2,7 +2,7 @@
 :name: fraw_fire
 :type: equiv
 */
-// 3f-fluid L (decision Q11): a raw fluid body reads the handshake it drives in
+// A raw fluid body reads the handshake it drives in
 // program order, like any mod value: `r.[valid]` and `a.[retry]` are what it
 // wrote so far, and `.[fire]` is `valid and !retry` of the port. A
 // full-throughput one-entry buffer: a full buffer takes a token only in the

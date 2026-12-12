@@ -315,7 +315,7 @@ constexpr std::string_view Ntype::get_sink_name_slow(Ntype_op op, hhds::Port_id 
       }
       break;
     case Ntype_op::Latch:
-      // Pin ids are deliberately IDENTICAL to Flop's (2f-latch M2): a latch is
+      // Pin ids are deliberately IDENTICAL to Flop's: a latch is
       // modelled as a flop-with-enable that commits at the CLOSING edge of its
       // transparent window, so every consumer that already resolves a flop's
       // control pins by name resolves a latch's the same way and the shared
@@ -387,7 +387,7 @@ constexpr std::string_view Ntype::get_sink_name_slow(Ntype_op op, hhds::Port_id 
       }
       break;
     case Ntype_op::Clock_cell:
-      // The ONE recognized clock operator (2f-latch M9). Pin ids follow the
+      // The ONE recognized clock operator. Pin ids follow the
       // Flop/Latch/Memory convention where it exists -- `clk_ref` at 2 like
       // `clock_pin`, `en` at 4 like `enable` -- because get_sink_pid's fast path
       // derives the pid from the leading char for 'a'..'f' (pid == c - 'a') and

@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-// Hand-written rules, milestone D, in the order of the parity-gap list
+// Hand-written rules, in the order of the parity-gap list
 // (scripts/cprop_engine_sweep.py: what classic cprop still removes after the
 // aegraph): the identities, cancellation and flattening of the commutative
 // banks (Xor, And, Or, Sum, Mult), the comparison and Not folds.

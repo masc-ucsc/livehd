@@ -266,12 +266,12 @@ inline constexpr std::string_view lgundef_module_name = "lgundef";
 // consumers recognize the marker by this payload (no fproperty kind or lgassert
 // location starts with \x1f).
 inline constexpr std::string_view lgundef_name_prefix = "\x1flgundef\x1f";
-// The <what> of a 3f-fluid C invalid-read check (an `lgundef` minted by tolg at
+// The <what> of an invalid-read check (an `lgundef` minted by tolg at
 // a commit point; "invalid read (<detail>)"). Unlike the other sites, a hit is a
-// simulation ERROR (decision Q4): the simulator fails the test. Recognized by
+// simulation ERROR: the simulator fails the test. Recognized by
 // this prefix.
 inline constexpr std::string_view lgundef_invalid_read = "invalid read";
-// 3f-fluid VP: a <what> prefix for a check that applies only while its module
+// A <what> prefix for a check that applies only while its module
 // is the TOP of the simulation (an output commit point: inside an instance the
 // output's valid crosses the call port and the consumer checks it), followed
 // by the module's graph name and a space. The simulator drops such a site
@@ -279,8 +279,8 @@ inline constexpr std::string_view lgundef_invalid_read = "invalid read";
 // its module's name) and strips the prefix.
 inline constexpr std::string_view lgundef_top_only = "@top ";
 
-// Reserved sub-module name for a materialized user property (pass/formal, task
-// 2f-formal): an `fproperty` Sub instance carries a 1-bit `cond` plus, packed in
+// Reserved sub-module name for a materialized user property (pass/formal):
+// an `fproperty` Sub instance carries a 1-bit `cond` plus, packed in
 // its instance-name attr, "<kind>\x1f<loc>\x1f<msg>" (kind = assert |
 // assert_always | assume | assume_nocheck). pass.formal proves/defers it; cgen emits a runtime
 // check for the ones it could not prove (skipping any marked `proven`). Like
@@ -295,7 +295,7 @@ inline constexpr std::string_view fproperty_module_name = "fproperty";
 }
 
 // Name of the phase register pass.single_edge synthesizes when it slots a design
-// into P > 1 sub-steps (2f-latch M8). Chosen to survive canon_flop_name (no '$'
+// into P > 1 sub-steps. Chosen to survive canon_flop_name (no '$'
 // decoration, no "___ssa_", no '.'), and NEVER derived from a nid, so both sides
 // of a miter spell it identically and it lands in shared_inputs instead of the
 // per-side fallback.
@@ -1782,7 +1782,7 @@ template <typename Resolve, typename IsOpaque>
 // 200k-node region of wide datapath sails through any node-count gate and still
 // exhausts the host. Anything sizing a region against a memory budget therefore
 // weighs nodes in GATE EQUIVALENTS: one GE is roughly one bit-blasted gate
-// (the `min=`/`max=` window of pass.color, todo/livehd/2c-color-size.html R1).
+// (the `min=`/`max=` window of pass.color).
 //
 // The model:
 //   * bitwise / mux / shift / Sext / Get_mask / Set_mask / Sum, and the flops

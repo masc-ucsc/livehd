@@ -2,7 +2,7 @@
 :name: valid_port_loop_caller
 :type: simulation
 */
-// 3f-fluid VP: a rolled loop body is a caller like any other unit: the valid
+// A rolled loop body is a caller like any other unit: the valid
 // of a lane's local (empty unless its go bit is set) crosses into the
 // non-inlined `seen`, so each lane sees its own valid.
 comb seen(x:U8) -> (v:Bool) {

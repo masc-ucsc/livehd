@@ -5,7 +5,7 @@
 :error: clash with its input .__valid_v1.
 :help: rename .__valid_v1.
 */
-// 3f-fluid finish round review: a conditionally called `pipe[N]` takes the
+// A conditionally called `pipe[N]` takes the
 // token valid of its inner stages on the hidden inputs `__valid_v1` ..
 // `__valid_v<N-1>`. A declared port with one of those names was taken over
 // silently (narrowed to 1 bit, used as a stage enable, and the caller stopped

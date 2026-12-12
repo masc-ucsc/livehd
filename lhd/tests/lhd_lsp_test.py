@@ -106,7 +106,7 @@ def main():
         fail('utf-8 position encoding not negotiated: %r' % caps)
     if 'diagnosticProvider' not in caps:
         fail('server did not advertise pull diagnostics: %r' % caps)
-    if not caps.get('hoverProvider'):  # task 2n Phase B
+    if not caps.get('hoverProvider'):
         fail('server did not advertise hoverProvider: %r' % caps)
     if not caps.get('definitionProvider'):  # 2n Phase C
         fail('server did not advertise definitionProvider: %r' % caps)
@@ -140,7 +140,7 @@ def main():
     if diag.get('result', {}).get('items'):
         fail('diagnostics did not clear after didChange fix: %r' % diag)
 
-    # Hover (task 2n Phase B) on the `z` store in GOOD
+    # Hover on the `z` store in GOOD
     # ('comb f(a:U8) -> (z:U8) { z = a }'): z is at line 0, character 25. The
     # server returns the variable's type + range and a covering range.
     send(proc, {'jsonrpc': '2.0', 'id': 6, 'method': 'textDocument/hover',

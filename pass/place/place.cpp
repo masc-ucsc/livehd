@@ -5658,7 +5658,7 @@ bool legalize_edits(View& v, const ph::Technology& tech, const ph::Floorplan& re
   make_arrays(v, tech);
   return true;
 }
-// ---- 2i-interact: the adapter between the solver and gui::Session ---------------------------------------------------
+// ---- The adapter between the solver and gui::Session ---------------------------------------------------
 // Pins and the action trace use node *names*; the scene maps them to this phase's solver indices.
 // Keep chunk IO and detail-final region lanes tied to the same logical bit identity.
 Bus_bit physical_bus_bit(const View& v, const ph::Technology& tech, const Endpoint& driver, const std::vector<Endpoint>& sinks) {
@@ -8245,7 +8245,7 @@ void gui_attach(dp::Options& control, const Options& options, View& v, const ph:
   };
 }
 
-// 2i-interact fork: the cells of a region as a design of their own. The netlist comes from the placer's own bit-level
+// Interactive fork: the cells of a region as a design of their own. The netlist comes from the placer's own bit-level
 // connectivity (View::nets), so buffers and ties added by the flow so far are real cells of it; every net that
 // crosses the region becomes a top port of the new design, fixed in its floorplan DEF where the net crossed the box.
 // Nets from a real top input / to a real top output keep that port's name, so the SDC still applies to them.
@@ -8640,7 +8640,7 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
       throw std::runtime_error("fixed reference violates placement clearance");
     }
   }
-  if (window_hint) {  // 2i-interact: the first window is the edited region, not just the hull of the changed cells
+  if (window_hint) {  // The first window is the edited region, not just the hull of the changed cells
     bounds = bounds.hull(*window_hint);
   }
   stats.used = true;
@@ -8812,7 +8812,7 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
   throw std::runtime_error("ECO window expansion exhausted");
 }
 
-// 2i-interact: post-legalization edit mode. After the final legalization the session lets the user move cells and
+// post-legalization edit mode. After the final legalization the session lets the user move cells and
 // macros; the edits of one "Apply" are re-placed by the ECO windowed placer (a few GP iterations with the moved
 // objects held, then legalization, no detailed placement), confined to the Region_mesh region that holds each object.
 // A move that crosses a region requests an explicit relaxation scope. The flow runs several final passes (restarts, region
@@ -11437,7 +11437,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       add_pack_obstacle(c);
     }
   }
-  // 2i-interact: a memory proxy the user dragged or aligned in the page goes to the legal spot NEAREST to where it was put
+  // A memory proxy the user dragged or aligned in the page goes to the legal spot NEAREST to where it was put
   // (same rule as the packing: halo against cells, channel against another macro), so a drop that breaks the spacing moves
   // a little instead of failing the run. They become obstacles for the rest, which is packed around them. The session
   // replays these positions from its action trace on every restart.
@@ -11597,7 +11597,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       for (const auto& c : options.restart_seed->components) {
         positions.emplace(c.name, c.place);
       }
-      if (options.gui) {  // 2i-interact: the edit mode's legal placement supersedes the seed captured before it
+      if (options.gui) {  // The edit mode's legal placement supersedes the seed captured before it
         for (const auto& [name, p] : options.gui->placement_override()) {
           if (const auto it = positions.find(name); it != positions.end()) {
             it->second.x = p[0];

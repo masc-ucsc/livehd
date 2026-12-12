@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# End-to-end test for `lhd pass opentimer` (2opt-freq D): OpenTimer STA on a
+# End-to-end test for `lhd pass opentimer`: OpenTimer STA on a
 # pass.abc tech-mapped module, emitting the machine-readable timing report.
 #
 #   prp -> lg

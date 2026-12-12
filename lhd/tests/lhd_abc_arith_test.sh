@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# End-to-end test for the pass.abc arithmetic bit-blast (task 2i-abc_arith):
+# End-to-end test for the pass.abc arithmetic bit-blast:
 # technology-map a colored combinational arithmetic design (2- and 3-operand
 # adders + LT/GT/EQ comparators) to a standard-cell netlist with EACH selectable
 # adder architecture, and prove every one equivalent to the original logic with
@@ -108,7 +108,7 @@ if [ "$MAPPER" = abc ]; then
   # Carry-skip, auto block_size and an explicit one.
   map_and_lec cska auto --set synth.adder=cska
   map_and_lec cska 4 --set synth.adder=cska --set synth.block_size=4
-  # Carry-lookahead, auto and explicit. Also exercise the 2h-set_path abbreviation
+  # Carry-lookahead, auto and explicit. Also exercise the --set path abbreviation
   # (`--set adder=cla` after `pass <mapper>` resolves to synth.adder).
   map_and_lec cla auto --set adder=cla
   map_and_lec cla 3 --set synth.adder=cla --set synth.block_size=3
@@ -125,7 +125,7 @@ else
   # Residual round off: the unoptimized native XAG expansion of the adders and
   # comparators is itself equivalent, and the option is honored (no residual
   # rewrite/resubstitution win, cost unchanged by the round). Also exercise the
-  # 2h-set_path abbreviation: bare `--set stack=3` after `pass usyn` resolves to
+  # --set path abbreviation: bare `--set stack=3` after `pass usyn` resolves to
   # pass.usyn.stack and reaches the reported gate constraints.
   map_and_lec usyn nores --set pass.usyn.residual=false --set stack=3
   [ "$(usyn_report_field "$W/wa_usyn_nores" 'd["constraints"]["stack"]')" = 3 ] \

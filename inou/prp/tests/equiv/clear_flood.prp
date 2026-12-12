@@ -4,7 +4,7 @@
 :pyrope_top: clear_flood
 :verilog_top: clear_flood
 */
-// 3f-fluid D (R4, decision Q2): the clear floods DOWN from a declared `Clear`
+// The clear floods DOWN from a declared `Clear`
 // input through calls that leave it to the caller. `mid` holds no state but
 // reaches `leaf`, so both mint `clear` and are auto-wired from `clr`; `incr`
 // has no state and gets no port; an explicit `clear=` at a call overrides the

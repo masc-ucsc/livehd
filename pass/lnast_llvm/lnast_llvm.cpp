@@ -2,7 +2,7 @@
 #include "lnast_llvm.hpp"
 
 #include <algorithm>
-#include <array>  // 3f-fluid TG
+#include <array>
 #include <bit>
 #include <cctype>
 #include <chrono>
@@ -57,7 +57,7 @@ struct Expand_loop {
   Loop_site site;
 };
 
-// 3f-fluid TG2: sim.tune.region=auto gated a design too large to gate for regions that did not survive qualify_regions:
+// sim.tune.region=auto gated a design too large to gate for regions that did not survive qualify_regions:
 // generate_sim plans it again ungated.
 struct Ungate_retry {};
 
@@ -2367,7 +2367,7 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
         std::string what = sep == std::string::npos ? std::string{"undefined value"} : text.substr(0, sep);
         std::string where = sep == std::string::npos ? text : text.substr(sep + 1);
         if (what.starts_with(livehd::graph_util::lgundef_top_only)) {
-          // 3f-fluid VP: an output commit point checks only at the top; inside an
+          // An output commit point checks only at the top; inside an
           // instance the consumer checks the valid that crossed the port. The
           // marker names its module ("@top <module> invalid read (…)"): an
           // instance body spliced into its parent keeps its own name (a
@@ -3503,7 +3503,7 @@ struct Root {
   uint32_t q = Tape::none;  // a register's root: the op that reads the register (its current value)
 };
 
-// 3f-fluid TG: a token region of a view (see assign_regions): the ops only the guarded register roots
+// A token region of a view (see assign_regions): the ops only the guarded register roots
 // of one predicate need, as one block of the order, and the kernels it was cut into.
 struct Region_key {
   Tape::Ref pred;
@@ -3515,7 +3515,7 @@ struct Region {
   uint32_t begin = 0, end = 0;     // positions in View::order
   size_t k_first = 0, k_last = 0;  // its kernels (qualify_regions)
   bool ok = false;                 // its kernels run only while the predicate holds
-  // 3f-fluid TG2: its predicate key (assign_regions), its words of code, the words it reads that other ops of the
+  // Its predicate key (assign_regions), its words of code, the words it reads that other ops of the
   // view compute (each becomes a spill), and what the cost model (region_gain) expects it to save per cycle.
   uint32_t key = 0;
   uint64_t words = 0;
@@ -3553,7 +3553,7 @@ struct View {
   uint64_t size = 0;                // words of code (cut_kernels)
   std::vector<uint8_t> fold_state;  // per op: 0 not evaluated, 1 not a constant, 2 the constant fold_value
   std::vector<uint64_t> fold_value;
-  // 3f-fluid TG: the token regions (assign_regions), the kernel breaks at their bounds (cut_kernels) and
+  // The token regions (assign_regions), the kernel breaks at their bounds (cut_kernels) and
   // per kernel the region whose predicate alone decides whether it runs (qualify_regions; -1: none).
   std::vector<Region> regions;
   std::vector<uint32_t> region_breaks;
@@ -4233,20 +4233,20 @@ size_t rank_readers_first(const Tape& t, const View& v, std::vector<uint32_t>& r
   return behind;
 }
 
-// ---- 3f-fluid TG: token regions (todo/pyrope/3f-fluid.html, subtask TG) ----
+// ---- token regions ----
 // A guarded register root 'if (P) r = data' with a runtime guard publishes nothing while P is off
 // (fluid is gating: a stage without a token holds). The ops that only the guarded roots of ONE
 // predicate need -- their exclusive cone -- form a region. Emitted as a contiguous block and cut into
 // kernels of their own, a region computes nothing anybody else reads, so the caller may skip its
-// kernels on P alone: no dirty bit, no compare of the data it reads, gated or not. 3f-fluid TG2: the option
+// kernels on P alone: no dirty bit, no compare of the data it reads, gated or not. The option
 // sim.tune.region=off|on|auto (Sim_objects::region, default auto; LHD_SIM_LNAST_REGION overrides it;
 // LHD_SIM_LNAST_REGION_MIN: words a region needs), auto through the cost model (Region_costs).
 constexpr uint32_t kTagNone = ~uint32_t{0}, kTagMany = ~uint32_t{0} - 1, kTagSeveral = ~uint32_t{0} - 2;
 
-// 3f-fluid TG: a root that may join a region: a register (not a latch) under a runtime guard.
+// A root that may join a region: a register (not a latch) under a runtime guard.
 bool region_root(const View& v, const Root& root) { return root.guarded && root.q != Tape::none && root_mode(v, root) == 2; }
 
-// 3f-fluid TG: the distinct predicates (guard view and polarity) of the region roots.
+// The distinct predicates (guard view and polarity) of the region roots.
 struct Region_keys {
   std::vector<Region_key> keys;
   absl::flat_hash_map<std::tuple<uint32_t, uint32_t, bool, bool>, uint32_t> index;
@@ -4259,7 +4259,7 @@ struct Region_keys {
   }
 };
 
-// 3f-fluid TG: per op of view 'v' the one predicate whose region roots alone need it (an index into
+// per op of view 'v' the one predicate whose region roots alone need it (an index into
 // 'keys'), else kTagSeveral (only region roots, of several predicates), kTagMany (something that runs
 // regardless needs it: another root, a guard, a memory read or write, a latch, a loop that is not all
 // one region) or kTagNone (not live). Iterated to a fixed point, so an op inside a loop that is read
@@ -4362,7 +4362,7 @@ std::vector<uint32_t> region_tags(const Tape& t, const View& v, Region_keys& key
   return tag;
 }
 
-// 3f-fluid TG2: sim.tune.region=auto forms a region only where a static cost model expects it to pay (no profiling
+// sim.tune.region=auto forms a region only where a static cost model expects it to pay (no profiling
 // run: setup does not simulate). Per region and cycle, in words of code (an op on a 64-bit value is one):
 //  - saved: its words while the predicate is off. The idle share is a guess from the predicate alone: a token valid or
 //    a clock-gate activation (a latch) is idle most cycles, any other enable less. Ungated, LLVM already sinks much of
@@ -4425,7 +4425,7 @@ struct Region_policy {
 // The smallest region (words of code) on forms, gated and not; LHD_SIM_LNAST_REGION_MIN (debug) overrides it.
 constexpr uint64_t kRegionGatedMinWords = 32, kRegionUngatedMinWords = 64;
 
-// 3f-fluid TG2: sim.tune.region (Sim_objects::region): off, on (every region of the minimum size) or auto (the cost
+// sim.tune.region (Sim_objects::region): off, on (every region of the minimum size) or auto (the cost
 // model). LHD_SIM_LNAST_REGION (debug) overrides it: 0 or off, 1 or on, auto.
 enum class Region_mode : uint8_t { off, on, automatic };
 Region_mode region_mode_of(std::string_view option) {
@@ -4442,7 +4442,7 @@ double region_spill_words(const Region_policy& p) {
   return p.gated ? c.spill_gated : c.spill_ungated;
 }
 
-// 3f-fluid TG2: words saved minus words paid per cycle (see Region_costs), before the seams.
+// words saved minus words paid per cycle (see Region_costs), before the seams.
 double region_gain(const Region_policy& p, uint64_t words, uint64_t in_spill, double idle) {
   const auto& c = Region_costs::get();
   const double kernels = std::max<double>(1.0, std::ceil(static_cast<double>(words) / static_cast<double>(2 * std::max<uint64_t>(1, p.chunk))));
@@ -4450,7 +4450,7 @@ double region_gain(const Region_policy& p, uint64_t words, uint64_t in_spill, do
   return saved - kernels * (c.test + (1.0 - idle) * c.call) - (p.gated ? c.in_gated : c.in_ungated) * static_cast<double>(in_spill);
 }
 
-// 3f-fluid TG2: the share of the words of view 'v' its regions take: all of them, or only those qualify_regions kept.
+// The share of the words of view 'v' its regions take: all of them, or only those qualify_regions kept.
 double region_words_share(const Tape& t, const View& v, bool kept_only) {
   uint64_t total = 0, covered = 0;
   for (const auto id : v.order) {
@@ -4462,13 +4462,13 @@ double region_words_share(const Tape& t, const View& v, bool kept_only) {
   return total == 0 ? 0.0 : static_cast<double>(covered) / static_cast<double>(total);
 }
 
-// 3f-fluid TG: form the regions of the rise view 'v' (its final order): a predicate whose exclusive
+// form the regions of the rise view 'v' (its final order): a predicate whose exclusive
 // ops come to 'min_words' words of code or more gets them as ONE contiguous block, placed where its
 // last op was (or right after the predicate, when that is computed later), so every op the block
 // reads is computed before it -- nothing outside a region reads an op of it, so moving its ops later
 // keeps the order a dataflow order. 'form' false: only the statistics ('print').
 void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool print, const std::function<std::string(uint32_t)>& name_of,
-                    Region_policy* policy = nullptr) {  // 3f-fluid TG2: policy
+                    Region_policy* policy = nullptr) {  // policy
   using K = Tape::K;
   v.regions.clear();
   v.region_breaks.clear();
@@ -4547,7 +4547,7 @@ void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool 
   std::array<size_t, 6> size_hist{}, in_hist{};
   const auto bucket = [](uint64_t w) -> size_t { return w < 8 ? 0 : w < 32 ? 1 : w < 128 ? 2 : w < 512 ? 3 : w < 2048 ? 4 : 5; };
   uint64_t taken_words = 0;
-  std::vector<uint64_t> spill_of(nkeys, 0);  // 3f-fluid TG2
+  std::vector<uint64_t> spill_of(nkeys, 0);
   std::vector<double> gain_of(nkeys, 0);
   if (policy != nullptr) {
     policy->declined = 0;
@@ -4572,7 +4572,7 @@ void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool 
     if (!form || words[g] < min_words || roots[g] == 0 || pred.width > 64 || p.width > 64 || p.width == 0) {
       continue;
     }
-    {  // 3f-fluid TG2: what it reads that other ops compute, and (auto) whether it pays
+    {  // What it reads that other ops compute, and (auto) whether it pays
       uint64_t in_spill = 0;
       for (const auto id : reads[g]) {
         if (t.ops[id].kind != K::input && !Tape::is_free(t.ops[id].kind)) {
@@ -4733,7 +4733,7 @@ void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool 
                  named_and, static_cast<size_t>(std::ranges::count(taken, 1)), static_cast<unsigned long long>(min_words),
                  static_cast<unsigned long long>(taken_words), live_loops, region_loops);
   }
-  if (print && livehd::debug::env<"LHD_SIM_LNAST_REGION_NAMES">() != nullptr) {  // 3f-fluid TG debug: the predicates
+  if (print && livehd::debug::env<"LHD_SIM_LNAST_REGION_NAMES">() != nullptr) {  // debug: the predicates
     for (uint32_t g = 0; g < nkeys; ++g) {
       const auto& pr = keys.keys[g].pred;
       std::fprintf(stderr,
@@ -4741,7 +4741,7 @@ void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool 
                    "gain %.1f%s\n",
                    g, pr.id, static_cast<int>(t.ops[pr.id].kind), pr.width, pred_name(pr, 0).c_str(), keys.keys[g].neg ? " (when zero)" : "",
                    static_cast<unsigned long long>(words[g]), roots[g],
-                   static_cast<unsigned long long>(spill_of[g]),  // 3f-fluid TG2
+                   static_cast<unsigned long long>(spill_of[g]),
                    gain_of[g], taken[g] != 0 ? " taken" : "");
     }
   }
@@ -4800,7 +4800,7 @@ void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool 
         Region r;
         r.pred = keys.keys[g].pred;
         r.neg = keys.keys[g].neg;
-        r.key = g;  // 3f-fluid TG2
+        r.key = g;
         r.words = words[g];
         r.in_spill = spill_of[g];
         r.gain = gain_of[g];
@@ -4825,7 +4825,7 @@ void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool 
   v.groups = std::move(groups);
 }
 
-// 3f-fluid TG2: per region of 'v' (placed by assign_regions) the words its block makes cross kernels: a value computed
+// per region of 'v' (placed by assign_regions) the words its block makes cross kernels: a value computed
 // before the block and read after it crosses kernels now, where it did so before only if a cut fell between its
 // definition and its last read anyway. The kernels are 'chunk' to 2 x 'chunk' words, so a value whose definition and
 // read are 'span' words of code apart (the block not counted) already crossed with probability span / (1.5 x chunk).
@@ -4873,7 +4873,7 @@ std::vector<double> region_seam_words(const Tape& t, const View& v, uint64_t chu
   return seam;
 }
 
-// 3f-fluid TG2: sim.tune.region=auto on view 'v': the regions the cost model takes ('policy'), placed, measured at
+// sim.tune.region=auto on view 'v': the regions the cost model takes ('policy'), placed, measured at
 // their seams, then placed again without the ones whose seams cost more than they save. Returns how many regions the
 // model declined and how many were dropped at their seams.
 std::pair<size_t, size_t> place_auto_regions(const Tape& t, View& v, uint64_t min_words, Region_policy& policy, bool print,
@@ -4906,7 +4906,7 @@ std::pair<size_t, size_t> place_auto_regions(const Tape& t, View& v, uint64_t mi
   return {declined, dropped};
 }
 
-// 3f-fluid TG2: the share of the words of view 'v' that sim.tune.region=auto would give regions were the view gated: on
+// The share of the words of view 'v' that sim.tune.region=auto would give regions were the view gated: on
 // a copy, ordered and sized as a gated view, the regions place_auto_regions takes (the same minimum, gain test and
 // seams as the gated run).
 double auto_region_trial(const Tape& t, const View& v, uint64_t min_words, const std::function<std::string(uint32_t)>& name_of) {
@@ -4925,7 +4925,7 @@ double auto_region_trial(const Tape& t, const View& v, uint64_t min_words, const
   return region_words_share(t, trial, false);
 }
 
-// 3f-fluid TG: once the view is cut and its registers placed (in place or pending), keep the regions
+// Once the view is cut and its registers placed (in place or pending), keep the regions
 // whose kernels may be skipped on their predicate alone: its kernels hold its ops and nothing else,
 // publish only its roots, all in place (the commit copies a pending word blindly, and reset writes
 // only the home word), and nothing outside reads what they compute; the predicate is readable when
@@ -5115,15 +5115,15 @@ void cut_kernels(const Tape& t, View& v, uint64_t target, bool gated) {
   // twice (boom: 13 kernels 26.4k cycles/s and 7.8 s of LLVM, 55 kernels 35.0k and 1.7 s).
   v.size = size_to[n];
   v.cut.push_back(0);
-  // 3f-fluid TG: a token region is always kernels of its own, whatever the size of the view.
+  // A token region is always kernels of its own, whatever the size of the view.
   if (size_to[n] > 4 * target || !v.region_breaks.empty()) {
     std::vector<uint32_t> seg_breaks{0, n};
-    for (const auto b : v.region_breaks) {  // 3f-fluid TG
+    for (const auto b : v.region_breaks) {
       if (b > 0 && b < n) {
         seg_breaks.push_back(b);
       }
     }
-    std::ranges::sort(seg_breaks);  // 3f-fluid TG
+    std::ranges::sort(seg_breaks);
     seg_breaks.erase(std::unique(seg_breaks.begin(), seg_breaks.end()), seg_breaks.end());
     const size_t G = v.groups.size();
     if (G >= 2 && livehd::debug::env<"LHD_SIM_LNAST_NO_DEDUP_CUT">() == nullptr) {
@@ -5636,7 +5636,7 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
   using K = Tape::K;
   const auto here = [&](uint32_t id) { return v.pos[id] != Tape::none && v.pos[id] >= job.begin && v.pos[id] < job.end; };
 
-  // 3f-fluid TG2: a token-region kernel runs only while its predicate holds (qualify_regions, edge_guards): its roots
+  // A token-region kernel runs only while its predicate holds (qualify_regions, edge_guards): its roots
   // under that predicate are plain stores (no branch), and the predicate reads as the constant it is implied to be.
   const Region* region = job.index < v.kguard.size() && v.kguard[job.index] >= 0 ? &v.regions[static_cast<size_t>(v.kguard[job.index])] : nullptr;
   const auto assumed = [&](const Root& root) {
@@ -5674,7 +5674,7 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
   for (const auto& [id, index] : in_index) {
     map[id] = k.input(index);
   }
-  if (region != nullptr) {  // 3f-fluid TG2: the predicate, read whole: zero (when zero) or a one-bit one
+  if (region != nullptr) {  // The predicate, read whole: zero (when zero) or a one-bit one
     const auto& d = t.ops[region->pred.id];
     if (in_index.contains(region->pred.id) && region->pred.width == d.width && (region->neg || d.width == 1)) {
       map[region->pred.id] = k.constant(d.width, region->neg ? 0 : 1, d.unsign);
@@ -5756,13 +5756,13 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
     map[id] = value;
   };
   std::string error;
-  const bool late_publish = livehd::debug::env<"LHD_SIM_LNAST_LATE_PUBLISH">() != nullptr;  // 3f-fluid TG2: named
+  const bool late_publish = livehd::debug::env<"LHD_SIM_LNAST_LATE_PUBLISH">() != nullptr;  // named
   const bool immediate = !gate.on && !late_publish;
   const auto store_spill = [&](uint32_t i) {
     if (v.spill[i] != 0 && !v.folded(i)) {
       const auto& d = t.ops[i];
       auto marks = gate.marks(slot[i], self);
-      // 3f-fluid TG2: a region kernel's spill is read only by the region's later kernels, which are nobody's
+      // A region kernel's spill is read only by the region's later kernels, which are nobody's
       // readers: no marks, so it is stored right away even when gated (not kept live to the end of the kernel).
       const bool now = immediate || (region != nullptr && marks.empty() && !late_publish);
       if (!k.add_state_output(t.locs[slot[i]], t.locs[slot[i]], val(Tape::Ref{i, d.width, d.unsign}), marks, error, t.spill_byte[slot[i]], now)) {
@@ -5772,7 +5772,7 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
   };
   const auto publish = [&](const Root* root, bool now) {
     const auto word = t.locs[root->loc];
-    const auto mode = assumed(*root) ? 1 : root_mode(v, *root);  // 3f-fluid TG2: 1 under the region's predicate
+    const auto mode = assumed(*root) ? 1 : root_mode(v, *root);  // 1 under the region's predicate
     bool ok = false;
     // What changes is the register (at the commit, when the value goes to a pending word first).
     const auto changes = is_pending(*root) ? root->home : root->loc;
@@ -6204,7 +6204,7 @@ Result Gen::run(const Sim_objects& out) {
     const absl::flat_hash_set<std::string> valid_tie(out.valid_tie_inputs.begin(), out.valid_tie_inputs.end());
     for (const auto& f : top_->in) {
       top_in[f.name] = top_->clocks.contains(f.name) ? tape.clock() : tape.input(f.word, f.bits, !f.sign);
-      // 3f-fluid VP: a hidden `<entry>__valid` input (the valid that crosses a
+      // A hidden `<entry>__valid` input (the valid that crosses a
       // call port when the unit is instantiated; tolg names them, never the
       // spelling) reads 1 at the top: the testbench drives valid values.
       if (valid_tie.contains(f.name)) {
@@ -6635,7 +6635,7 @@ Result Gen::run(const Sim_objects& out) {
     // anything it loses more at the cuts (picorv32 6.5M -> 2.3M cycles/s, dino 5.8M -> 4.4M): only a
     // large design is gated. LHD_SIM_LNAST_GATE (debug): 0 never, 1 always.
     bool gated = false;
-    // 3f-fluid TG2: token regions (sim.tune.region; LHD_SIM_LNAST_REGION, debug, overrides it). auto_gated: the design
+    // token regions (sim.tune.region; LHD_SIM_LNAST_REGION, debug, overrides it). auto_gated: the design
     // is gated only because auto expects its regions to pay for it (checked again once they are qualified, below).
     const auto region_mode = region_mode_of(out.region);
     bool auto_gated = false;
@@ -6680,7 +6680,7 @@ Result Gen::run(const Sim_objects& out) {
       // the same code in 150 big ungated kernels in 14 s (Verilator 5 s). A design that large is ungated by default;
       // sim.tune.dirty=on gates it anyway.
       constexpr uint64_t kGateMinWords = 200000, kGateMaxWords = 1000000;
-      // 3f-fluid TG2: LHD_SIM_LNAST_GATE_WORDS (debug, calibration): "min,max" in place of the two bounds.
+      // LHD_SIM_LNAST_GATE_WORDS (debug, calibration): "min,max" in place of the two bounds.
       uint64_t gate_min = kGateMinWords, gate_max = kGateMaxWords;
       if (const char* bounds = livehd::debug::env<"LHD_SIM_LNAST_GATE_WORDS">(); bounds != nullptr) {
         char* next = nullptr;
@@ -6695,7 +6695,7 @@ Result Gen::run(const Sim_objects& out) {
         gated = false;
       } else {
         gated = size > gate_min && size <= gate_max;
-        // 3f-fluid TG2: sim.tune.region=auto on a design too large to gate: gated with its token regions when the regions
+        // sim.tune.region=auto on a design too large to gate: gated with its token regions when the regions
         // auto would take gated (auto_region_trial: the cost model's minimum, gain test and seams) are a large share of
         // it (mixed_soc 36k cycles: ungated 6.94 s, gated with regions 6.56 s).
         if (!gated && size > gate_max && region_mode == Region_mode::automatic) {
@@ -6792,16 +6792,16 @@ Result Gen::run(const Sim_objects& out) {
         }
       }
     }
-    // 3f-fluid TG: token regions of the rise view (LHD_SIM_LNAST_REGION, debug, off by default): each
+    // token regions of the rise view (LHD_SIM_LNAST_REGION, debug, off by default): each
     // becomes kernels of its own that the caller runs only while its predicate holds. Statistics only
     // under LHD_SIM_LNAST_TIME.
-    // 3f-fluid TG2: sim.tune.region (region_mode, above): on forms every region of the minimum size, auto only those the
+    // sim.tune.region (region_mode, above): on forms every region of the minimum size, auto only those the
     // cost model expects to pay (Region_policy), placed, then measured at their seams, then placed again without the
     // ones whose seams cost more than they save.
     const bool regions_on = region_mode != Region_mode::off;
     if (regions_on || timer.on) {
       const uint64_t min_words = region_min(gated);
-      Region_policy policy;  // 3f-fluid TG2
+      Region_policy policy;
       policy.cost_model = region_mode == Region_mode::automatic;
       policy.gated = gated;
       policy.chunk = rise.chunk_words;
@@ -6872,7 +6872,7 @@ Result Gen::run(const Sim_objects& out) {
       }
     }
 
-    // 3f-fluid TG: the regions whose kernels may run on their predicate alone.
+    // The regions whose kernels may run on their predicate alone.
     if (!rise.regions.empty()) {
       const auto why = qualify_regions(tape, rise);
       if (timer.on) {
@@ -6889,7 +6889,7 @@ Result Gen::run(const Sim_objects& out) {
                      reasons.empty() ? "" : "; dropped: ", reasons.c_str());
       }
     }
-    // 3f-fluid TG2: a design auto gated for its regions (auto_region_trial) whose regions, once cut and qualified, no
+    // A design auto gated for its regions (auto_region_trial) whose regions, once cut and qualified, no
     // longer cover the share that paid for it is planned again ungated (generate_sim): gated without them it runs the
     // small kernels a dense design loses at (see kGateMaxWords).
     if (auto_gated) {
@@ -6930,11 +6930,11 @@ Result Gen::run(const Sim_objects& out) {
         for (size_t c = 0; c + 1 < v->cut.size(); ++c) {
           const auto bit = static_cast<uint32_t>(v->first_bit + c);
           const auto begin = v->cut[c], end = v->cut[c + 1];
-          // 3f-fluid TG: a region kernel runs on its predicate alone: it reads without being a reader (no
+          // A region kernel runs on its predicate alone: it reads without being a reader (no
           // producer compares or marks on its behalf).
           const bool guard_only = c < v->kguard.size() && v->kguard[c] >= 0;
           kernel_operands(tape, *v, c, begin, end, [&](uint32_t id) {
-            if (guard_only) {  // 3f-fluid TG
+            if (guard_only) {
               return;
             }
             const auto& d = tape.ops[id];
@@ -7414,7 +7414,7 @@ Result Gen::run(const Sim_objects& out) {
                          dup_by_kind[static_cast<size_t>(K3::concat)], count_by_kind[static_cast<size_t>(K3::concat)],
                          dup_by_kind[static_cast<size_t>(K3::resize)], count_by_kind[static_cast<size_t>(K3::resize)]);
           }
-          {  // ops needed only under one guard: they could be computed inside its branch (3f-fluid TG: region_tags,
+          {  // ops needed only under one guard: they could be computed inside its branch (region_tags,
              // counted by assign_regions, which always runs under LHD_SIM_LNAST_TIME)
             const auto [only_one, several, many, dead] = rise.tag_counts;
             std::fprintf(stderr,
@@ -7611,7 +7611,7 @@ Result Gen::run(const Sim_objects& out) {
       f.word = tape.locs[f.word];
     }
     timer.lap("prune + cut + layout");
-    // 3f-fluid TG: where the caller reads the predicate of each region kernel (lnast_llvm.hpp, edge_guards).
+    // Where the caller reads the predicate of each region kernel (lnast_llvm.hpp, edge_guards).
     if (std::ranges::any_of(rise.kguard, [](int32_t g) { return g >= 0; })) {
       res.edge_guards.assign(rise.cut.size() - 1, Result::Guard{});
       for (size_t c = 0; c < rise.kguard.size(); ++c) {
@@ -7915,7 +7915,7 @@ Result generate_sim(const Lnast& ln, const std::vector<std::shared_ptr<Lnast>>& 
       return g.run(o);
     } catch (const Expand_loop& loop) {
       expanded.insert(loop.site);
-    } catch (const Ungate_retry&) {  // 3f-fluid TG2
+    } catch (const Ungate_retry&) {
       o.dirty = "off";
     }
   }

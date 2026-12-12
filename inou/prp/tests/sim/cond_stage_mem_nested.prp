@@ -2,7 +2,7 @@
 :name: cond_stage_mem_nested
 :type: simulation
 */
-// 3f-fluid B (R1): a memory write under nested ifs whose inner condition is a
+// A memory write under nested ifs whose inner condition is a
 // stage-1 value and whose data lands at stage 2. The write enable reads both
 // path terms at stage 2 (start two cycles ago AND c1 one cycle ago); the reset
 // write gate tolg ANDs into it stays current. (It used to fail with a time

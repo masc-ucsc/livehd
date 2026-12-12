@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# pass.satopt end to end (todo/livehd/2s-satopt A/K): the committed standalone
+# pass.satopt end to end: the committed standalone
 # pass and the compile opt-in rewrite the graph, the result stays equivalent
 # (whole-design LEC against the unoptimized compile), a second run is a no-op,
 # proofs are reused under one workdir, stages select the searches, and synthesis

@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The native mapping backend (todo 2t-tmap, step 1): a region arrives translated (synth::Region_blast, or the
+// The native mapping backend: a region arrives translated (synth::Region_blast, or the
 // region hook's rewrite of it), becomes an AND/XOR subject graph, is covered with cells of the Liberty library by
 // tmap::map and leaves as a synth::Cell_netlist. No ABC object is involved. Latches are kept as crossed.
 #include <cstdint>

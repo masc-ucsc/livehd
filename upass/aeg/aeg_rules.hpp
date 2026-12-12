@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The rule subset the tree aegraph runs (todo 2a-treeaeg step 6). An explicit
+// The rule subset the tree aegraph runs. An explicit
 // allowlist, not a tag or width filter: a rule joins only after someone checked
 // that its result is spellable as one LNAST statement and that its guard is
 // structural (no leaf seeds, no bitwidth ranges reach the tree e-graph). Every

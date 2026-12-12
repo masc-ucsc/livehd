@@ -2,7 +2,7 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
 # End-to-end test for the pass.abc multiplier / right-shift bit-blast and the
-# division bit-blast (task 2a-abc follow-on): technology-map a colored
+# division bit-blast: technology-map a colored
 # combinational design that uses `*`, `>>` and `/` to a standard-cell netlist and
 # prove the mapped hierarchy equivalent to the original logic with `lhd lec` (the
 # graph-native cvc5 engine).

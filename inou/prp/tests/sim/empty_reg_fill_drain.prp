@@ -2,11 +2,11 @@
 :name: empty_reg_fill_drain
 :type: simulation
 */
-// 3f-fluid A (R5): `reg x:T = nil` is an empty register. Reset empties it, a
+// `reg x:T = nil` is an empty register. Reset empties it, a
 // valid write fills it, `x = nil` drains it, and copying one empty register
 // into another moves the bubble (the copy's valid is the source's). A valid
 // homes with its payload: `late` and `late_q` read the same state register
-// (cycle 0 in a mod), so both are `@[0]` (3f-fluid B semantic cleanup; the
+// (cycle 0 in a mod), so both are `@[0]` (the
 // valid used to be timed as a feedforward stage when it drove an output).
 pub mod empty_reg_fill_drain(push:Bool, pop:Bool, d:U8) -> (q:U8@[0], full:Bool@[0], late:Bool@[0], late_q:U8@[0]) {
   reg slot:U8 = nil

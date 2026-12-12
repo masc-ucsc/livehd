@@ -2,7 +2,7 @@
 :name: doc_fluid_empty_reg_slot
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/04-variables.md:1427 must elaborate.
+// The example at docs/docs/pyrope/04-variables.md:1427 must elaborate.
 // The text between the two marker lines is the snippet, verbatim (indented into a body);
 // anything else only declares what it names.
 mod slots(pop:Bool, push:Bool, d:U8) -> (full_o:Bool@[0], q:U8@[0]) {

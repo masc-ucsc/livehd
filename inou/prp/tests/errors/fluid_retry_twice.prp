@@ -5,7 +5,7 @@
 :error: is bound twice
 :help: write it once
 */
-// 3f-fluid E: the back pressure of a fluid call result is written once.
+// The back pressure of a fluid call result is written once.
 fluid finc(a:U8) -> (r:U9) {
   r = a + 1
 }

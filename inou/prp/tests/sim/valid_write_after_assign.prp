@@ -2,7 +2,7 @@
 :name: valid_write_after_assign
 :type: simulation
 */
-// 3f-fluid cleanup round: `x.[valid] = c` after an unconditional `x = d`
+// `x.[valid] = c` after an unconditional `x = d`
 // changes the valid of the value x now holds. The SSA pass used to leave the
 // attr_set on the declaration's version, so the write vanished: a plain mut
 // read the assignment's valid, and a `fluid mut` request was valid every

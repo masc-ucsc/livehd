@@ -707,7 +707,7 @@ namespace {
 // Race the inductive flop-cut miter and the BMC-from-reset engine, and take the
 // first TRUSTWORTHY verdict. The pairing is complementary: the inductive miter
 // PROVES (deep state — e.g. a register file), BMC finds shallow REAL bugs. The
-// content is the verdict-trust asymmetry (see todo/livehd/lec.html):
+// content is the verdict-trust asymmetry:
 //   inductive Proven (UNSAT + complete correspondence) -> trust as PASS;
 //   BMC Refuted (reachable CEX from reset)             -> trust as FAIL + witness;
 //   inductive Refuted (single-step assumes ARBITRARY equal state, so the CEX may
@@ -845,7 +845,7 @@ std::string serialize_result(const Query_result& r) {
   for (const auto& d : r.cone_proven) {
     put_str(b, d);
   }
-  // Encoder-REFUSAL flag (2f-latch M0). This codec is the process boundary of
+  // Encoder-REFUSAL flag. This codec is the process boundary of
   // the auto ind|bmc fork race, so a field missing here is SILENTLY LOST: the
   // parent then sees unsupported=false and the CLI reports a clean exit-0
   // "inconclusive" for a design the encoder never even encoded. Found exactly
@@ -1307,7 +1307,7 @@ std::string serialize_verify(const Verify_result& v) {
     }
     b.push_back(static_cast<char>(m.inductive ? 1 : 0));
   }
-  // Refusal flags (2f-latch M8 step 0a) — the SAME trap serialize_result's tail
+  // Refusal flags — the SAME trap serialize_result's tail
   // documents, and it was still live here: the F3 verify strategy race forks,
   // so a field missing from this codec is SILENTLY LOST and the parent sees
   // unsupported=false. Reproduced: `lhd formal verify latch_verify_hold.prp`
@@ -1775,7 +1775,7 @@ Query_result make_undecided(const Query_result& ind, const Query_result& bmc, co
 // Bounded-BMC PASS policy: a BMC that found no CEX up to the bound AND actually
 // compared outputs is a BOUNDED proof — `auto` reports it as PROVEN (clearly
 // labelled bounded), not inconclusive. Deeper-than-bound cycles are out of scope
-// by design (see todo/livehd/2d-cex_debug, lec). An inductive FULL proof, if found,
+// by design. An inductive FULL proof, if found,
 // already won earlier in the race; this is the fallback when ind is Unknown.
 bool try_bounded_proven(const Query_result& bmc, Query_result& out, const Query_result* ind = nullptr) {
   if (bmc.verdict != Verdict::Proven || bmc.output_checks <= 0) {
@@ -3688,7 +3688,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     return res;
   }
 
-  // ── Tier-2 uncertain-pair discipline (2f-lec) ──────────────────────────────
+  // ── Tier-2 uncertain-pair discipline ──────────────────────────────
   // Speculative pairs are merged into `match` for one full solve (any engine /
   // the whole portfolio), then the verdict is post-processed per the settled
   // rules — see Lec_options::uncertain_match. The recursion is bounded: the
@@ -4810,7 +4810,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (opts.work_budget > 0) {
     solver.setOption("reproducible-resource-limit", rlimit_of_ticks(static_cast<long long>(opts.work_budget) * 1000));
   }
-  // Deterministic per-query budget (2f-formal): a machine-independent resource
+  // Deterministic per-query budget: a machine-independent resource
   // counter, so a verdict is reproducible across build modes / machines. Resets
   // per checkSat, like tlimit-per, and a resource-out returns `unknown` (the same
   // SOUND degrade). The compile tier sets this with timeout=0; both may be set.
@@ -4915,7 +4915,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     solver.setOption("produce-models", "true");
   }
 
-  // ── diverged-use memory collapse guard (2f-lec) ───────────────────────────
+  // ── diverged-use memory collapse guard ───────────────────────────
   // Memories collapse by SHAPE (size×bits) × the correspondence key built above:
   // name-first, occurrence order for the remainder. A NAME pair is the tier-1
   // name pairing (lec's correspondence basis). An OCCURRENCE pair is a
@@ -5491,7 +5491,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     enc.set_shared_bbox(&shared_bbox);
     enc.set_box_dead_inputs(&box_dead_inputs);
 
-    // ---- FORMAL PHASE SCHEDULE (2f-lec / 2f-latch M10) -----------------------
+    // ---- FORMAL PHASE SCHEDULE -----------------------
     // One source period becomes FOUR microsteps whenever either design holds a
     // latch, a negedge endpoint or a recognized clock gate. Both sides then run
     // on the SAME time base -- encoding one side phase-scheduled and the other
@@ -8637,7 +8637,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     return Val{cat, total_width, false};
   };
 
-  // ── PHASE-SCHEDULED INDUCTIVE STEP (2f-lec / 2f-latch M10) ─────────────────
+  // ── PHASE-SCHEDULED INDUCTIVE STEP ─────────────────
   // The ordinary single-step miter below assumes one step = one source period,
   // which is exactly what a phase schedule denies: a latch closes, and a negedge
   // endpoint commits, INSIDE the step it would collapse.
@@ -13490,10 +13490,10 @@ Query_result int_blast_retry(hhds::Graph* ref, hhds::Graph* impl, const Lec_opti
   return r2;
 }
 
-// ── 2f-verify: single-design property BMC ───────────────────────────────────
+// ── single-design property BMC ───────────────────────────────────
 // Mirrors the prove_equal bmc branch's unroll (reset detection, phases,
 // fresh-var state pinning, bank hold) simplified to ONE design, with the solve
-// restructured per the 2f-verify plan: instead of one monolithic OR + one
+// restructured: instead of one monolithic OR + one
 // checkSat, each fproperty obligation is checked per cycle as a retractable
 // checkSatAssuming, and every proven obligation is immediately re-asserted as
 // a fact (a "frontier assume" — an entailed fact, so it prunes the search for
@@ -14091,7 +14091,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     m.detail = "auto verify: " + std::string(cache_active ? "ran" : "raced") + " bmc-first(bound=" + std::to_string(A.checked_steps)
                + ") | ind-first(bound=" + std::to_string(B.checked_steps) + "), " + std::to_string(n_ind_unbounded)
                + " obligation(s) proven unbounded by induction-first; bmc-first: " + A.detail + " || ind-first: " + B.detail;
-    m.unsupported = A.unsupported || B.unsupported;  // shared encoder (2f-latch M0)
+    m.unsupported = A.unsupported || B.unsupported;  // shared encoder
     aggregate_verify_verdict(m);                     // re-run with the merged unsupported flag
     m.elapsed_work = now_ms(t0);
     return m;
@@ -14182,7 +14182,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   if (opts.work_budget > 0) {
     solver.setOption("reproducible-resource-limit", rlimit_of_ticks(static_cast<long long>(opts.work_budget) * 1000));
   }
-  // Deterministic per-obligation budget (2f-formal compile tier): machine- and
+  // Deterministic per-obligation budget (compile tier): machine- and
   // build-mode-independent, so an elided runtime check is reproducible. rlimit-per
   // resets per checkSatAssuming, so each obligation gets the same budget.
   if (opts.compile_resource_limit > 0) {
@@ -14221,7 +14221,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   if (opts.witness) {
     solver.setOption("produce-models", "true");
   }
-  // 2f-verify timeout-core diagnosis (formal.spec_mining_work): unsat-core production
+  // Timeout-core diagnosis (formal.spec_mining_work): unsat-core production
   // AND the timeout-core budget must be armed at setup — both are rejected once
   // the solver is "fully initialized" (after the first checkSat). Opt-in only
   // (default 0), so a normal run pays nothing. The same gate arms the P3 mining
@@ -14236,7 +14236,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     }
   }
 
-  // ── Total solver-time budget (2f-verify; on iff timeout>0 && rlimit==0) ───
+  // ── Total solver-time budget (on iff timeout>0 && rlimit==0) ───
   // Mirror the hierarchical lec scheduler at OBLIGATION granularity: bound the
   // whole prove_properties run to ~opts.work_budget of cvc5 time across every
   // obligation-check and cycle, instead of opts.work_budget PER checkSatAssuming (the
@@ -14861,7 +14861,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     Encoded e = enc.encode(design, &sh, "d" + std::to_string(cyc) + "_", &mem, &reads);
     if (!e.ok) {
       res.verdict = Verdict::Undecided;
-      res.unsupported = e.unsupported;  // refusal, not a budget-out (2f-latch M0)
+      res.unsupported = e.unsupported;  // refusal, not a budget-out
       res.detail += "; encode failed: " + e.error;
       res.elapsed_work = now_ms(t0);
       return res;

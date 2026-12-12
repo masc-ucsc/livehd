@@ -198,7 +198,7 @@ TEST(CpropHotmuxCse, IdenticalValuesDoNotEraseUnprovenOverlap) {
   EXPECT_FALSE(gu::has_proven(root.get_master_node()));
 }
 
-// P5 (todo/livehd/2a-aegraph.html): path pruning zeroes a Hotmux control that
+// P5: path pruning zeroes a Hotmux control that
 // is false on the path. It must keep whatever proven code the Hotmux already
 // carries (none stays none, kFormalAssumeUnchecked stays unchecked) instead of
 // stamping kFormalOnehot, and the zeroed control must not break the Hotmux's

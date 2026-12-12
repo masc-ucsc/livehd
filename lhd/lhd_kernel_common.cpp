@@ -838,7 +838,7 @@ void install_crash_reporter() {
 // from this table (the flags themselves are each method's registered EPRP
 // labels — add_label_optional/required is the single registration point).
 // The set-name is the command-path namespace the option is reached under
-// (2h-set_path): standalone `lhd pass <sub>` commands take `pass.<sub>.*`,
+//: standalone `lhd pass <sub>` commands take `pass.<sub>.*`,
 // `lhd lec` (= `lhd formal lec`) roots at `formal.lec` (the shared knobs are
 // `formal.*`; the old `lec.*` namespace is REMOVED, see kRenamedSetPasses), and the passes that
 // only run inside `lhd compile` (upass/cprop/bitwidth/cgen/prp_writer — no
@@ -2986,10 +2986,10 @@ void restore_unit_meta(const rapidjson::Value& u, Lnast& ln) {
     ln.set_skip_validcheck(u["skip_validcheck"].GetBool());
   }
   if (u.HasMember("fluid") && u["fluid"].IsBool()) {
-    ln.set_fluid(u["fluid"].GetBool());  // 3f-fluid E
+    ln.set_fluid(u["fluid"].GetBool());
   }
   if (u.HasMember("skip_fluidcheck") && u["skip_fluidcheck"].IsBool()) {
-    ln.set_skip_fluidcheck(u["skip_fluidcheck"].GetBool());  // 3f-fluid L
+    ln.set_skip_fluidcheck(u["skip_fluidcheck"].GetBool());
   }
   if (u.HasMember("lg_name") && u["lg_name"].IsString()) {
     ln.set_lg_name(u["lg_name"].GetString());

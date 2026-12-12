@@ -1,4 +1,4 @@
-// The handshake LiveHD generates for fraw_stage.prp, the same as for fbuf.prp (todo/pyrope/3f-fluid.html): one
+// The handshake LiveHD generates for fraw_stage.prp, the same as for fbuf.prp: one
 // fflop between the input and the output. fraw_stage declares no `Clear`, so
 // the flop's clear is tied off.
 module fraw_stage(input clock, input reset,

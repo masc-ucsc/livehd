@@ -10,7 +10,7 @@
 # design — a vacuous pass).
 #
 # The leaf here holds a LATCH, and case 1 pins what changed with the formal
-# phase schedule (todo/livehd/2f-lec, 2f-latch M10): a latch leaf used to be the
+# phase schedule: a latch leaf used to be the
 # canonical thing trust existed to hide, because the encoder REFUSED the cell
 # ("sequential op 'latch' not supported yet"). It no longer does — the leaf
 # proves on its own — so trust is no longer a workaround for a latch. It stays
@@ -70,7 +70,7 @@ run() {  # $1=label ; $2..=lhd lec args ; sets RC/OUT (default hier driver)
 }
 
 # 1) NO trust: the latch leaf is scheduled for proof and now PROVES on its own
-#    (2f-latch M10 — the phase schedule encodes the cell instead of refusing it).
+#    (the phase schedule encodes the cell instead of refusing it).
 #    semdiff=none forces the solver — else the identical ref/impl are dropped as
 #    structurally-equal with NO encoding, so the latch is never reached and the
 #    check would be vacuous.

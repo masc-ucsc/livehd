@@ -4,7 +4,7 @@
 // This is minion's prim_rf_*_preview shape (preview_clk_i + rf_clk_i, bound to
 // the same net at all 32 instantiation sites) reduced to 14 lines. Proving that
 // family is the largest single win available to the trust list, and it is the
-// reason 2f-lec's clock analysis must be a DESIGN-WIDE, top-down pass over the
+// reason LEC's clock analysis must be a DESIGN-WIDE, top-down pass over the
 // clock inputs rather than something resolved per definition: the leaves-first
 // driver proves every def with that def as its own top, and as a top these two
 // ports are unbound free inputs. Today that is

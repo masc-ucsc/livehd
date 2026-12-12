@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# todo/livehd/2f-latch M1 — LIVE test for latch Verilog emission + round-trip.
+# LIVE test for latch Verilog emission + round-trip.
 #
 # The two bugs M1 fixed were both invisible to a yosys-only gate, which is why
 # the six live prp-equiv-latch_* pairs kept PROVING while the emitter was

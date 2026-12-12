@@ -5,7 +5,7 @@
 :pyrope_top: ovdispatch
 */
 
-// 2f-overload — overload dispatch is resolved at compile time, so the gathered
+// overload dispatch is resolved at compile time, so the gathered
 // call lowers to the selected lambda's body inlined into the module. Here the
 // 2-arg call picks add2 (x+y) and the 3-arg call picks add3 (x+y+z).
 

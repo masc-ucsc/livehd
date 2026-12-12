@@ -6,7 +6,7 @@
 :name_match_only: false
 */
 
-// 1a-mem — a read-less memory is LEGAL (warning only, never an error): its
+// A read-less memory is LEGAL (warning only, never an error): its
 // contents may be observed by a scan chain, and a future remote regref can
 // attach reads (a `pub` reg silences the warning entirely). The memory still
 // lowers — cgen ties off the smallest wrapper's dummy read port — so the

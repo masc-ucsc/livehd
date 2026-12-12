@@ -4,7 +4,7 @@
 :tolg: 1
 :error: names `clear_pin=flush` but has no reset value
 */
-// 3f-fluid D (R3): a clear restores the reset value, so a raw register
+// A clear restores the reset value, so a raw register
 // (`reset_pin=false`) can not name a clear.
 pub mod clear_pin_no_reset(flush:Bool, en:Bool, d:U8) -> (q:U8@[0]) {
   reg r:U8:[reset_pin=false, clear_pin=flush] = nil  // locate_error_here

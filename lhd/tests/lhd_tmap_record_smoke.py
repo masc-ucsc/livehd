@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The workdir physical record of the native mapper (pass/tmap, todo 2t-tmap step 5).
+"""The workdir physical record of the native mapper (pass/tmap).
 
 A: a placed run with pass.usyn.tmap=native writes <workdir>/usyn_cache/physical_record.json: every measured root is
    a literal of the cover of its region, measured after the final placement, with the row of its timing relation;

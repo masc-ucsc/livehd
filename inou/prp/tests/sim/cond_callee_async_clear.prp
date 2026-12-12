@@ -2,7 +2,7 @@
 :name: cond_callee_async_clear
 :type: simulation
 */
-// 3f-fluid B (R1) with D (Q3), callee side: a multi-stage callee reached by a
+// A multi-stage callee reached by a
 // conditional call loads its state register under the token valid of its home
 // stage (Token_enable), but the synchronous clear of its `async=true`
 // register is ORed back in after the token valid: a `flush` landing while no

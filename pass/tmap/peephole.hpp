@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// Peephole rewrites of a mapped region across the boundaries of its cover (todo 2t-tmap, step 6). The cover chooses
+// Peephole rewrites of a mapped region across the boundaries of its cover. The cover chooses
 // one cell per cut, and two neighbouring cells of two cuts often compute together what one smaller cell (or two
 // others) does, or keep an inverter a reader or a driver could absorb. Three rewrites, each taken only when the area
 // drops and the timing allows:

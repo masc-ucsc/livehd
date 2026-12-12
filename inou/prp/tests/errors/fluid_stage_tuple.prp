@@ -4,7 +4,7 @@
 :error: a .fluid stage. holding a tuple literal needs a declared type
 :help: declare it: .fluid stage\[N\] t:T = \(…\). with a tuple type T
 */
-// 3f-fluid F, FM (Q7): a tuple payload is one token, its fluid flops copy it
+// A tuple payload is one token, its fluid flops copy it
 // whole (sim/fluid_stage_tuple, equiv/fbuf_tuple); a tuple literal names no type
 // for them, so an untyped fluid stage of one is rejected.
 pub fluid fluid_stage_tuple(a:U8, b:U8) -> (r:U9) {

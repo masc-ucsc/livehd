@@ -2,7 +2,7 @@
 #pragma once
 
 // Acyclic combinational partitioning (ported from the deleted
-// pass/label/label_acyclic on the current hhds::Graph API; see 2c-color).
+// pass/label/label_acyclic on the current hhds::Graph API).
 // Grows acyclic regions backward from roots (graph outputs + fan-out>1 nodes),
 // optionally merges small same-parent / single-parent partitions, then writes a
 // color id per node.

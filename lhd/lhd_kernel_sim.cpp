@@ -463,7 +463,7 @@ void sim_command(Options& opts, Result& res) {
   if (run_only && opts.sim_dump_bitcode) {
     throw Lhd_error{"usage", "sim.dump_bitcode requires simulator setup", "use --setup-only to write LLVM bitcode"};
   }
-  // 3f-fluid subtask I (lhd_sim_fuzz.hpp): --set sim.fluid.jitter gives every fflop-lowered fluid stage a random hold
+  // lhd_sim_fuzz.hpp: --set sim.fluid.jitter gives every fflop-lowered fluid stage a random hold
   // The frontend generates the jitter. Fuzzing builds the kernels first, then
   // elaborates the generated harness against the resulting DUT descriptors.
   const auto fuzz = decode_fuzz(opts);

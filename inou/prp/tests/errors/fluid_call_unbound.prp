@@ -5,7 +5,7 @@
 :error: is not bound with .fluid.
 :help: bind it
 */
-// 3f-fluid E (decision Q10): a fluid call result is bound with `fluid`. A
+// A fluid call result is bound with `fluid`. A
 // `const` binding (or an inline call) would drop the callee's handshake: the
 // stage would present its output while the callee still holds the request.
 fluid slowinc(req:U8) -> (resp:U9) {

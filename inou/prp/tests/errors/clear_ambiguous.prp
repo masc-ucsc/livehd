@@ -5,7 +5,7 @@
 :error: has 2 `Clear` inputs
 :help: clear_pin=
 */
-// 3f-fluid D (R4): with two `Clear` inputs there is no implicit clear, so a
+// With two `Clear` inputs there is no implicit clear, so a
 // register with a reset value that names no `clear_pin` is an error.
 pub mod clear_ambiguous(c1:Clear, c2:Clear, en:Bool) -> (q:U8@[0]) {
   reg r:U8 = 0  // locate_error_here

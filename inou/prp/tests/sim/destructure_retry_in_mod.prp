@@ -2,7 +2,7 @@
 :name: destructure_retry_in_mod
 :type: simulation
 */
-// 3f-fluid cleanup round (item 11): a destructured fluid call result in a mod.
+// A destructured fluid call result in a mod.
 // `fluid (r=resp) = f(a)` binds `r` to the tuple output `resp`; `r` is
 // that output's token, so `r.[retry] = busy`, `r.[valid]` and `r.[fire]`
 // are its handshake (before, the retry write failed with "`r` is not the

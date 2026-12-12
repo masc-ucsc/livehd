@@ -6,7 +6,7 @@
 :name_match_only: false
 */
 
-// 1a-mem — a tuple-literal reg-array initializer packs per entry onto the
+// A tuple-literal reg-array initializer packs per entry onto the
 // Memory `init` pin (entry 0 in the low bits): power-on contents, same
 // mechanism as a mut array's initializer, and the per-entry RESET value too
 // (`= <literal>` says the same thing on an array that it says on a scalar reg).

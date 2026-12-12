@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-// Post-legal sizing of custom sequential variants (todo/livehd/2d-domplace.html,
-// G): instances of Options::custom_cells (the provisional domino masters)
+// Post-legal sizing of custom sequential variants:
+// instances of Options::custom_cells (the provisional domino masters)
 // change drive variant within their family. A critical instance (negative
 // output slack) steps up; once its family's top variant is in place, or its
 // up move was rejected, its output net is buffered (the smallest inventory

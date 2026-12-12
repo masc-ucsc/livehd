@@ -151,7 +151,7 @@ struct Def_color_sizes {
   // Gate equivalents per color, same keys as `color_nodes`. This -- not the node
   // count -- is what the size window bounds and what predicts ABC's memory: a
   // 200k-node region of wide datapath passes any node gate and still OOMs
-  // (todo/livehd/2c-color-size.html R1).
+  //.
   absl::flat_hash_map<int, uint64_t> color_ge;
   // Diagnose a window escape without another graph walk: an over-max region is
   // normally caused by one indivisible graph node heavier than max_ge. Keep the
@@ -330,7 +330,7 @@ struct Color_opts {
 // absent from node2id are cleared (unless keep_colored leaves an existing
 // color in place). Returns the number of distinct color ids written; fills
 // `sizes` when non-null.
-// Source-SEEDED colors (2opt-freq B block attributes: coloring_info
+// Source-SEEDED colors (block attributes: coloring_info
 // algorithm=="block-attr", or "seeded":true carried by a later rebuild) win
 // over the algorithm: seeded nodes keep their color and algorithm ids shift
 // above the max seeded id.

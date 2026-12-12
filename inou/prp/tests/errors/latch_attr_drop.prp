@@ -4,7 +4,7 @@
 :tolg: 1
 :error: SILENTLY DROPPED
 */
-// todo/livehd/2f-latch M0 fail-closed test.
+// Latch fail-closed test.
 //
 // The Latch cell is a 3-pin skeleton (din / enable / posclk — graph/cell.cpp),
 // and tolg's finalize_regs latch branch `continue`s BEFORE the clock / posclk /

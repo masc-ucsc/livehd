@@ -2,7 +2,7 @@
 :name: fbuf_random_retry
 :type: simulation
 */
-// 3f-fluid F (R6): a fluid stage under random valid and random retry. The mod
+// A fluid stage under random valid and random retry. The mod
 // presents a counter as the request whenever `have` is set, advances it when
 // the request is taken (`not a.[retry]`), and checks every response that
 // fires against the next value it expects: no token is lost, none is

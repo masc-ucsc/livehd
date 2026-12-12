@@ -1000,7 +1000,7 @@ struct Lg_absorbed {
 // `absorbed` feeds tolg's stale-instance hint; null when none was absorbed.
 void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& lib_path, bool need_graphs,
                   const Lg_absorbed* absorbed = nullptr);
-// 2i-import S1 — transitively pull in imported sibling .prp sources from each
+// transitively pull in imported sibling .prp sources from each
 // importing file's own directory (fixpoint; importer-dir-relative only), so a
 // single-file load needs no dependency list. `seed_files` are the already-parsed
 // on-disk sources (they seed unit->dir); `n_imports` is the index of the first

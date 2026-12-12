@@ -4,7 +4,7 @@
 :tolg: 1
 :error: invalid read: the value written into .total. is never valid when it commits
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/04-variables.md:1511 must give its error.
+// The example at docs/docs/pyrope/04-variables.md:1511 must give its error.
 // The text between the two marker lines is the snippet, verbatim (indented into a body);
 // anything else only declares what it names.
 pub mod invalid_read(start:Bool, a:U8) -> (o:U8@[0], t:U16@[0]) {

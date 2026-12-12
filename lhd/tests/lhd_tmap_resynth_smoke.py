@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cone restructuring planned on the incremental timer (pass/place/resynthesize.cpp, todo 2t-tmap step 7).
+"""Cone restructuring planned on the incremental timer (pass/place/resynthesize.cpp).
 
 The seven-cell fixture library gives the mapper nothing to change in a cone, so the run uses it with seven more
 combinational cells (lhd/tests/sky130hd_comb7.{lib,lef}.part: inv_2, nand3_1, and2_1, or2_1, a21oi_1, o21ai_1 and

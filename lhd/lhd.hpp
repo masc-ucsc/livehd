@@ -175,7 +175,7 @@ struct Options {
   size_t style_max_findings         = 20;
 
   std::string result_json;
-  // 2i-interact: `lhd synth --gui` serves the live placement on 127.0.0.1 (never part of the run id).
+  // `lhd synth --gui` serves the live placement on 127.0.0.1 (never part of the run id).
   bool        gui         = false;
   int         gui_port    = 0;      // 0: any free port
   bool          gui_interactive = false;
@@ -455,7 +455,7 @@ struct Result {
   std::vector<std::pair<std::string, std::string>> compile_cache_unit_keys;
   std::vector<std::pair<std::string, uint64_t>>    compile_cache_unit_interfaces;  // source interface hash per unit
   std::vector<std::string>                         compile_cache_clean_units;
-  // 3f-fluid VP: each source unit and the source units it imports (a re-lowered
+  // Each source unit and the source units it imports (a re-lowered
   // unit may call any of them: lhd_compile_cache valid-port bounds).
   std::vector<std::pair<std::string, std::vector<std::string>>> compile_cache_imports;
   std::vector<std::string>                         compile_cache_restored_graphs;
@@ -499,7 +499,7 @@ struct Result {
   // driver's debug sidecar, embedded verbatim as the result's "debug" member.
   std::string sim_debug_json;
 
-  // `lhd sim --query` payload (2f-sim): the {schema_version, kind:"sim_query_result",
+  // `lhd sim --query` payload: the {schema_version, kind:"sim_query_result",
   // run, results} object embedded verbatim as the result's "query" member. Built
   // from the runtime's <simdir>/sim_query.json sidecar, in request order.
   std::string sim_query_json;
@@ -513,7 +513,7 @@ struct Result {
   std::string sim_tune_json;
   std::string sim_tune_note;
 
-  // `lhd pass abc` QoR payload (2opt-freq A): the qor.json sidecar content
+  // `lhd pass abc` QoR payload: the qor.json sidecar content
   // (per-region + total mapped gates/area/critical delay, source-attributed),
   // embedded verbatim as the result's "qor" member.
   std::string qor_json;
@@ -566,7 +566,7 @@ bool replay_recorded_invocation(Options& opts);
 double placement_search_density(double utilization, double max_density);
 
 // Resolve an abbreviated --set/--config key to its canonical
-// "<passtoken>.<flag>" form (2h-set_path), given the command-path context
+// "<passtoken>.<flag>" form, given the command-path context
 // (the dotted command words to the LEFT of the flag, e.g. "pass.abc"; "" when
 // the flag precedes any command word). Returns the key unchanged when it does
 // not resolve. Uses only the constexpr pass-name table — no init_engine().
@@ -668,7 +668,7 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
      "or remainder by zero, a memory write or read outside its array -- naming the source location and cycle. One "
      "line per site (a soft limit, not a count); the simulated value is unchanged (X for a division, a dropped write, "
      "a 0 read). Usually a design bug, hence on by default", Sim_set_option::Stage::run},
-    // ---- sim.fuzz.* / sim.fluid.*: the randomized fluid harness and the fluid-flop jitter (3f-fluid subtask I,
+    // ---- sim.fuzz.* / sim.fluid.*: the randomized fluid harness and the fluid-flop jitter (
     // lhd_sim_fuzz.hpp). Off by default; one seed for both, lhd.seed (--seed).
     {"fuzz.lambda",
      "", Sim_set_option::Kind::path,
@@ -2041,6 +2041,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with pin-window trials and joint checks, gather alternatives for placed endpoints within this setup/hold slack margin and select by a wire-RC delay proxy (0 disables)"},
     {"route.pocket_rip", "0", Synth_set_option::Kind::integer,
      "try rerouting up to this many wires that bound a trapped pin's reachable region before moving its cell"},
+    {"route.access_patterns", "false", Synth_set_option::Kind::boolean,
+     "reserve joint pin escapes on shared-track cells during detailed routing, in addition to reservations required by the technology"},
     {"route.shared_pin_first", "0", Synth_set_option::Kind::integer,
      "route data nets with at least this many sinks on shared-track cells ahead of other data nets"},
     {"route.detour_max", "3", Synth_set_option::Kind::file,
@@ -2065,9 +2067,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "is lost (never a foreign net, never a cell with a critical routed net); 0: off"},
     {"route.elastic_moves", "4", Synth_set_option::Kind::file, "with route.elastic: free sites tried per failed net, nearest first"},
     {"route.verify_repair", "0", Synth_set_option::Kind::file,
-     "with route: rounds of a last pass after the router's verify: the routed signal nets its geometry "
-     "findings name (shorts, spacing, rect-only, cut spacing, minimum length) are ripped and routed again, and a round is "
-     "kept only when the findings drop and no net is lost; 0: off"},
+     "with route: rounds of rerouting disconnected signal wires and signal nets with geometry violations after verification. "
+     "Keep a round only when total findings drop, geometry violations do not increase and no connection is lost. 0 disables repair"},
     {"route.via_reduce", "2", Synth_set_option::Kind::file,
      "with route: passes of a post-route via reduction: routed signal nets of at most 10 pins with at least 2 vias per pin "
      "are routed again one at a time, every other net fixed (never a clock or PCRS net), with vias priced higher; a new "
@@ -2451,7 +2452,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "lint: large-memory-reset needs at most this many ports (at least one; per-entry reset writes are not ports)"},
 };
 
-// Renamed synth.* options. Placement partitions are named by role (todo 3g-partitions): `grid` for the
+// Renamed synth.* options. Placement partitions are named by role: `grid` for the
 // uniform GP force fields (synth.place.grid.*), `region` for the detail-final
 // rectangles (synth.place.region.*), `bin` for legalization capacity cells
 // (synth.place.legalize.bin.*, synth.place.satlegalize.bin.*). The synthesis clock options are grouped under

@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# Contract for the 2f-fcore verdict cache (lhd.incremental, --workdir
+# Contract for the verdict cache (lhd.incremental, --workdir
 # formal_cache.json). A def-pair whose hierarchical (Merkle) canonical digests
 # AND verdict-relevant options match a stored PROVEN record is settled with no
 # analysis at all; anything else re-proves. Soundness: only definitive Proven

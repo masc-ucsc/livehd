@@ -5,7 +5,7 @@
 :pyrope_top: top
 */
 
-// FAILING regression for 2i-issues D (residual): a NESTED tuple-typed OUTPUT port
+// FAILING regression: a NESTED tuple-typed OUTPUT port
 // driven by a whole-tuple literal. Per-leaf nested drives (p.lo.hi=..; p.lo.mid=..)
 // already work, but a single whole-tuple write with a nested literal hard-errors
 // in upass.tolg ("field/index read of '___p_N' could not be resolved") because

@@ -391,6 +391,40 @@ TEST(RouteRules, BlockedLandingsSkipSearchUntilTheTrackIsFreed) {
   }
 }
 
+TEST(RouteRules, LandingProbeFindsOnlyARippableSignalAndLeavesItsMetal) {
+  auto r = mux_router();
+  r.probe_skip.resize(r.nets.size());
+  r.opt.ripup = 1;
+  const int ni = net_index(r, "a2"), other = net_index(r, "s0");
+  ASSERT_GE(ni, 0);
+  ASSERT_GE(other, 0);
+  auto& owner = r.nets[other];
+  owner.selected = owner.routed = true;
+  owner.slack = 1;
+  // One direct pin landing on a clear met1 track, away from the mux's own escape reservations.
+  Pin pin;
+  Cand c;
+  c.t = 5;
+  c.s = int(r.L[0].stops.size() / 2);
+  r.xy(0, c.t, c.s, c.x, c.y);
+  pin.cands = {c};
+  ASSERT_TRUE(r.cand_ok(ni, c));
+  EXPECT_EQ(r.landing_owner(ni, pin), -1);
+  const int at = r.L[c.L].stops[c.s];
+  r.block(c.L, c.t, at - 1, at + 1, other);
+  ASSERT_FALSE(r.cand_ok(ni, c));
+  ASSERT_TRUE(r.own_at(c.L, c.t, other, at));
+  ASSERT_EQ(r.find_blockers(ni, pin), std::vector<int>{other});
+  EXPECT_EQ(r.landing_owner(ni, pin), other);
+  EXPECT_FALSE(r.probing);
+  EXPECT_FALSE(r.cand_ok(ni, c));
+  owner.held = true;
+  EXPECT_EQ(r.landing_owner(ni, pin), -1);
+  owner.held = false;
+  owner.clock = true;
+  EXPECT_EQ(r.landing_owner(ni, pin), -1);
+}
+
 TEST(RouteRules, CrossingProbeAndRejectedRepairPreserveFailedNetsPocket) {
   auto r = mux_router();
   r.touched.resize(r.nets.size());
@@ -416,6 +450,30 @@ TEST(RouteRules, CrossingProbeAndRejectedRepairPreserveFailedNetsPocket) {
   EXPECT_EQ(net.fail_pin, 1);
   EXPECT_EQ(net.fail_why, "pocket-blocked");
   EXPECT_EQ(net.fail_pocket_owners, std::vector<int>{blocker});
+}
+
+TEST(RouteRules, TrappedMuxInputRetriesAtThePinEdge) {
+  auto comps = kMux;
+  for (auto pos = comps.find("PLACED"); pos != std::string::npos; pos = comps.find("PLACED")) {
+    comps.replace(pos, 6, "FIXED");
+  }
+  const auto def = write("mux_edge.def", frame(comps, "NETS 1 ;\n- a2 ( u0 A2 ) ( u1 Y ) + USE SIGNAL ;\nEND NETS\n"));
+  Router r;
+  r.setup(lefs(), def);
+  const int ni = net_index(r, "a2");
+  ASSERT_GE(ni, 0);
+  // Neighbouring signal pads close the left met2 column. On the right
+  // column the central landing would leave a notch between the two pads.
+  r.obstacle("met1", {9375, 3795, 9665, 4025}, -1);
+  r.obstacle("met1", {10715, 3795, 11005, 4025}, -1);
+  r.run();
+  const auto& net = r.nets[ni];
+  ASSERT_TRUE(net.routed) << net.fail_why;
+  const auto input = std::ranges::find(net.pins, "A2", &Pin::lef);
+  ASSERT_NE(input, net.pins.end());
+  EXPECT_TRUE(input->extra_access);
+  ASSERT_GE(input->used, 0);
+  EXPECT_GT(input->cands[input->used].x, kCellX + 5415);
 }
 
 TEST(RouteRules, MinimaxA2JogToTheNearMet2TrackPassesEnclosureAndCutRules) {
@@ -517,6 +575,136 @@ END LIBRARY
   const auto routed = ph::read_def(output);
   ASSERT_TRUE(ph::check_route_connectivity(r.tech, routed, routed.nets.at(0)).connected);
 }
+TEST(RouteRepair, LegalizationStartsAdoptedWiresAtTheirExistingPins) {
+  const auto def = write("adopt.def", frame(kMux, kNets));
+  Router r;
+  r.setup(lefs(), def);
+  const int net = net_index(r, "a2");
+  ASSERT_GE(net, 0);
+  r.touched.resize(r.nets.size());
+  r.probe_skip.assign(r.nets.size(), 0);
+  r.keep_tracks.resize(r.nets.size());
+  ASSERT_TRUE(r.route_net(net)) << r.nets[net].fail_why;
+  const auto output = (tmp_dir() / "adopt-routed.def").string();
+  r.write_def(def, output);
+
+  Router retry;
+  retry.opt.adopt = true;
+  retry.opt.prelegal = true;
+  retry.setup(lefs(), output);
+  ASSERT_EQ(retry.stat["adopt_nets"], 1);
+  for (const auto& pin : retry.nets[net].pins) {
+    ASSERT_GE(pin.comp, 0);
+    const auto& cell = retry.cinfo[pin.comp];
+    EXPECT_TRUE(cell.settled);
+    EXPECT_TRUE(cell.movable);
+    EXPECT_FALSE(cell.fixed_wire);
+    EXPECT_FALSE(pin.cands.empty());
+  }
+}
+
+TEST(RouteRules, InteriorSupplyStrapBelongsToTheCellAndDoesNotBlockTheRow) {
+  auto libraries = lefs();
+  libraries.push_back(write("island.lef", R"(VERSION 5.8 ;
+MACRO island
+  CLASS CORE ; ORIGIN 0 0 ; SIZE 1.38 BY 2.72 ; SYMMETRY X Y ; SITE unithd ;
+  PIN VPWR
+    DIRECTION INOUT ; USE POWER ;
+    PORT
+      LAYER met1 ; RECT 0 2.48 1.38 2.96 ;
+    END
+  END VPWR
+  PIN KAPWR
+    DIRECTION INOUT ; USE POWER ;
+    PORT
+      LAYER met1 ; RECT 0.07 2.14 1.31 2.34 ;
+    END
+  END KAPWR
+END island
+END LIBRARY
+)"));
+  Router r;
+  r.setup(libraries, write("island.def", frame("COMPONENTS 1 ;\n- a island + FIXED ( 4600 0 ) N ;\nEND COMPONENTS\n", "NETS 0 ;\nEND NETS\n")));
+  ASSERT_TRUE(r.upper_metal(0));
+  const int l = layer_index(r, "met1");
+  ASSERT_GE(l, 0);
+  const int t = r.find(r.L[l].tc, 2210);
+  ASSERT_GE(t, 0);
+  int lo, hi;
+  EXPECT_FALSE(r.free_range(l, t, 0, 5200, lo, hi));
+  EXPECT_TRUE(r.free_range(l, t, 0, 15100, lo, hi));
+}
+
+TEST(RouteRules, DoubleHeightCellRailsAreCarriedByTheRows) {
+  auto libraries = lefs();
+  libraries.push_back(write("double.lef", R"(VERSION 5.8 ;
+MACRO double
+  CLASS CORE ; ORIGIN 0 0 ; SIZE 1.38 BY 5.44 ; SYMMETRY X Y ; SITE unithd ;
+  PIN VGND
+    DIRECTION INOUT ; USE GROUND ;
+    PORT
+      LAYER met1 ; RECT 0 -0.24 1.38 0.24 ;
+      LAYER met1 ; RECT 0 5.2 1.38 5.68 ;
+    END
+  END VGND
+  PIN VPWR
+    DIRECTION INOUT ; USE POWER ;
+    PORT
+      LAYER met1 ; RECT 0 2.48 1.38 2.96 ;
+    END
+  END VPWR
+END double
+END LIBRARY
+)"));
+  Router r;
+  r.setup(libraries, write("double.def", frame("COMPONENTS 1 ;\n- a double + FIXED ( 4600 0 ) N ;\nEND COMPONENTS\n", "NETS 0 ;\nEND NETS\n")));
+  EXPECT_FALSE(r.upper_metal(0));
+}
+
+TEST(RouteRules, UnusedUpperPinStrapIsNotAnIsolatedDefWire) {
+  auto libraries = lefs();
+  libraries.push_back(write("strap.lef", R"(VERSION 5.8 ;
+MACRO strap
+  CLASS CORE ; ORIGIN 0 0 ; SIZE 2.76 BY 2.72 ; SYMMETRY X Y ; SITE unithd ;
+  PIN A
+    DIRECTION INPUT ; USE SIGNAL ;
+    PORT
+      LAYER li1 ; RECT 0.15 0.5 0.75 2.2 ;
+      LAYER met1 ; RECT 1.2 0.44 2.2 0.58 ;
+    END
+  END A
+END strap
+END LIBRARY
+)"));
+  const auto def = write("strap.def", frame("COMPONENTS 2 ;\n- a strap + PLACED ( 20240 2720 ) FS ;\n"
+                                            "- b sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\nEND COMPONENTS\n",
+                                            "NETS 1 ;\n- n ( a A ) ( b Y ) + USE SIGNAL ;\nEND NETS\n"));
+  Router r;
+  r.setup(libraries, def);
+  const int net = net_index(r, "n");
+  ASSERT_GE(net, 0);
+  r.run();
+  ASSERT_TRUE(r.nets[net].routed);
+  ASSERT_EQ(r.own[net].size(), 1u);
+  const auto output = (tmp_dir() / "strap_out.def").string();
+  r.write_def(def, output);
+  const auto routed = ph::read_def(output);
+  EXPECT_TRUE(ph::check_route_connectivity(r.tech, routed, routed.nets.at(0)).connected);
+  EXPECT_EQ(text(output).find("met1 ( 21440 4930 0 ) ( 22440 * 0 )"), std::string::npos);
+
+  const auto& strap = r.own[net].front();
+  const auto& pin = r.nets[net].pins[strap.pin];
+  Cand contact;
+  contact.L = strap.l;
+  contact.t = strap.t;
+  contact.x = strap.lo;
+  EXPECT_EQ(r.contact_along(net, pin, contact), strap.lo + r.grid);
+  contact.x = strap.hi;
+  EXPECT_EQ(r.contact_along(net, pin, contact), strap.hi - r.grid);
+  contact.cut = 1;
+  EXPECT_EQ(r.contact_along(net, pin, contact), strap.hi);
+}
+
 TEST(RouteRules, WidthViaMapDropsPinLandingsThatNeedAnotherVia) {
   // A2 is a 0.33 um wide li1 bar. The stack has one pin via, chosen for default-width metal.
   const auto landings = [](const std::string& name, const std::string& map) {
@@ -667,6 +855,26 @@ TEST(RouteRules, NearbyTerminalsRetryDistinctViaApproachesInTheLocalWindow) {
 
 // With RECTONLY, a jog on a blocked port track would join the bar and landing into a nonrectangular polygon.
 // Exercise the same edge pin with and without the layer rule.
+TEST(RouteRules, TwoPortJogsDoNotEncloseASliverBetweenTheSamePairOfTracks) {
+  const std::string comps
+      = "COMPONENTS 1 ;\n- u1 sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\nEND COMPONENTS\n"
+        "PINS 1 ;\n- p + NET p + DIRECTION INPUT + USE SIGNAL + LAYER met2 ( -70 -245 ) ( 70 245 ) + PLACED ( 4830 245 ) N ;\nEND PINS\n";
+  Router r;
+  r.setup(lefs(), write("two_jogs.def", frame(comps, "NETS 1 ;\n- p ( PIN p ) ( u1 A ) + USE SIGNAL ;\nEND NETS\n")));
+  const int ni = net_index(r, "p");
+  ASSERT_GE(ni, 0);
+  const auto& pins = r.nets[ni].pins;
+  const auto port = std::ranges::find_if(pins, [](const Pin& p) { return p.comp < 0; });
+  ASSERT_NE(port, pins.end());
+  const int pi = int(port - pins.begin());
+  ASSERT_FALSE(r.tech.layers.at("met2").rules.min_enclosed_area.empty());
+  ASSERT_TRUE(r.port_jog(ni, pi));
+  ASSERT_TRUE(r.port_jog(ni, pi));
+  const auto& a = r.jogs.front();
+  const auto& b = r.jogs.back();
+  EXPECT_NE(std::min(a.t, a.ta), std::min(b.t, b.ta));
+}
+
 TEST(RouteRules, PortJogIsNotMadeOnARectOnlyLayer) {
   const std::string comps
       = "COMPONENTS 1 ;\n- u1 sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\nEND COMPONENTS\n"
@@ -1512,6 +1720,38 @@ TEST(RouteViaReduce, NeverTouchesClockOrFixedNets) {
     EXPECT_EQ(r.stat["via_reduce_tried"], 0);
     EXPECT_EQ(sorted_segs(r, a), segs);
   }
+}
+
+TEST(RouteRepair, RetainsEachConnectedNetAndRestoresItsReport) {
+  Router before;
+  before.nets.resize(2);
+  before.nets[0].name = "a";
+  before.nets[0].routed = true;
+  before.nets[1].name = "b";
+  before.verify_found.push_back({"no-wires", "", "b"});
+  before.opt.verify_report = (tmp_dir() / "repair.tsv").string();
+  auto trial = before;
+  trial.nets[0].routed = false;
+  trial.nets[1].routed = true;
+  EXPECT_FALSE(preserves_connections(before, trial));
+  trial.nets[0].routed = true;
+  trial.verify_found = {
+      {"open", "", "a (2 parts: disconnected)"}
+  };
+  // The explanation can contain words that are also net names.
+  trial.nets[1].name = "parts:";
+  EXPECT_EQ(verified_repair_nets(trial), std::set<int>{0});
+  trial.nets[0].clock = true;
+  EXPECT_TRUE(verified_repair_nets(trial).empty());
+  trial.nets[0].clock = false;
+  trial.nets[1].name = "b";
+  EXPECT_FALSE(preserves_connections(before, trial));
+  trial.write_verify_report();
+  EXPECT_NE(text(before.opt.verify_report).find("disconnected"), std::string::npos);
+  before.write_verify_report();
+  EXPECT_EQ(text(before.opt.verify_report), "kind\tlayer\tnets\txl\tyl\txh\tyh\nno-wires\t\tb\t0\t0\t0\t0\n");
+  trial.verify_found.clear();
+  EXPECT_TRUE(preserves_connections(before, trial));
 }
 
 // End to end: with the verify the pass is a round judged on the written DEF; the delivered DEF reads back.

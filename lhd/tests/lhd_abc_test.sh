@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# End-to-end test for `lhd pass abc` (task 2a-abc): technology-map a colored
+# End-to-end test for `lhd pass abc`: technology-map a colored
 # combinational design to a standard-cell netlist of blackbox Sub cells, and
 # prove it LEC-equivalent to the original logic. The companion
 # `pass liberty gensim` supplies a behavioral model per cell so the LEC stays
@@ -269,8 +269,8 @@ lec_proven --impl lg:"$P/net" --ref lg:"$P/lg" --top wide_wiring.wide_wiring --w
 echo "PASS: wide constant pack/unpack remains exact native zero-delay wiring"
 
 # ---------------------------------------------------------------------------
-# A real combinational SCC is a DESIGN error, reported once by pass.legalize
-# (todo/livehd/legalize_acyclic.md): no later pass -- ABC, opentimer, sim, LEC
+# A real combinational SCC is a DESIGN error, reported once by pass.legalize:
+# no later pass -- ABC, opentimer, sim, LEC
 # -- ever sees a combinational loop. This is the IssueQueueVlduVstu shape.
 # ---------------------------------------------------------------------------
 C="$W/comb_loop"

@@ -2,7 +2,7 @@
 :name: fluid_unread_result
 :type: simulation
 */
-// 3f-fluid E: a fluid call result the stage never reads is retried (held),
+// A fluid call result the stage never reads is retried (held),
 // so the token handed to the callee is not consumed: it used to be dropped
 // (the call was removed as dead code and the input's retry tied to 0).
 fluid inc(a:U8) -> (r:U8) {

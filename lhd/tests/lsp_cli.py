@@ -7,8 +7,8 @@
 #
 # This is the interactive twin of the automated regression in
 # lhd/tests/lhd_lsp_test.py: use it to poke hover / definition / references /
-# documentSymbol / workspaceSymbol by hand while implementing task 2n phases
-# B-D (see todo/livehd/2n.html "Command-line testing").
+# documentSymbol / workspaceSymbol by hand while working on the language
+# server (command-line testing).
 #
 # Usage:
 #   python3 lhd/tests/lsp_cli.py FILE.prp diagnostic

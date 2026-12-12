@@ -5,7 +5,7 @@
 :error: invalid read: the output .o. is never valid
 :help: validcheck=false
 */
-// 3f-fluid C (R2): an output is presented as valid, so it is a commit point.
+// An output is presented as valid, so it is a commit point.
 // `v` is only ever `nil` (a direct assignment, which constprop accepts), so
 // the output is provably invalid.
 pub mod invalid_output_never_valid(a:U8) -> (o:U8@[0], p:U8@[0]) {

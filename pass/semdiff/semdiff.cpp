@@ -386,7 +386,7 @@ uint64_t fold_operands(uint64_t base, absl::flat_hash_map<int, std::vector<uint6
 // Full-match only, ambiguity-conservative: no half/partial relaxation — the
 // paper's full matches were the 100%-precise tier, and lec re-verifies anyway.
 // Clock/reset/comptime pins are excluded (globally shared, no discriminating
-// information); init values fold into the signature (the 2f-lec pair
+// information); init values fold into the signature (the LEC pair
 // precondition: never pair state whose reset values differ).
 
 // The sink ports of a state cell that carry DATA (traced by the sequential
@@ -492,7 +492,7 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
       }
     }
     c.kind = hcombine(hstr("\x01skind"), static_cast<uint64_t>(op));
-    // COMMIT CLASS folds into the identity for Flop AND Latch (2f-latch M2),
+    // COMMIT CLASS folds into the identity for Flop AND Latch,
     // mirroring the initial-value fold below. `posclk` means posedge-vs-negedge
     // on a flop and enable-active-high-vs-low on a latch; either way two cells
     // that commit on OPPOSITE edges are not the same state element and must not
@@ -512,7 +512,7 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
     }
     c.kind_ni = c.kind;
     if (op == Ntype_op::Flop || op == Ntype_op::Fflop) {
-      // Reset/init value folds into the identity — the 2f-lec precondition:
+      // Reset/init value folds into the identity — the LEC precondition:
       // state with differing reset values must never pair.
       if (auto init_d = gu::get_driver_of_sink_name(node, "initial"); init_d.is_const()) {
         c.has_init = true;
@@ -1467,7 +1467,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
   // the sharpened signatures go around again — until a round adds nothing or
   // synalign_maxiter caps it. Tier-1-complete common path: no unresolved cell
   // on a side means nothing can pair — the signature pass never runs
-  // (2f-lec acceptance: all-names-match designs do zero tier-2 work).
+  // (acceptance: all-names-match designs do zero tier-2 work).
   auto has_unresolved = [](const State_side& ss) {
     for (const auto& c : ss.cells) {
       if (c.token == 0) {
@@ -1778,7 +1778,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
         ambiguous += c.ambiguous ? 1 : 0;
         // A memory with a GENUINE mismatch (kind/init clash or no counterpart —
         // not mere symmetric ambiguity, which is occurrence-safe) must not be
-        // force-collapsed by lec: its correspondence diverges. See 2f-lec guard.
+        // force-collapsed by lec: its correspondence diverges. See the LEC diverged-use guard.
         if (c.is_mem && !c.ambiguous) {
           mem_diverged.push_back(std::string(c.node.get_hier_name()));
         }

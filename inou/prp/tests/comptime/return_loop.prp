@@ -5,7 +5,7 @@
 :verifier_fail: 0
 */
 // Early `return` inside a comptime-unrolled loop must stop the loop AND skip the
-// rest of the function (2f-return_leak: prp2lnast desugars it to a synthesized
+// rest of the function (prp2lnast desugars it to a synthesized
 // `mut` flag + `break` + a post-loop `if flag {} else { rest }` guard, so the
 // existing if-scope / break machinery handles it — no runner flag).
 comb sum_until(n, stop) -> (r) {

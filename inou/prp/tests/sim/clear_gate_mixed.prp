@@ -2,8 +2,8 @@
 :name: clear_gate_mixed
 :type: simulation
 */
-// 3f-fluid D: one clock domain may mix state whose only binding is a clear
-// (the synchronous clear of an `async=true` register, decision Q3) with
+// One clock domain may mix state whose only binding is a clear
+// (the synchronous clear of an `async=true` register) with
 // reset-only state (`clear_pin=false`), or state on two different clears
 // (`clear_pin=c1` / `clear_pin=c2`). The conditional call's gate opens on
 // reset or any clear; state sees the reopened edge during a clear it does not

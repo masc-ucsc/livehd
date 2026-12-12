@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 2f-verify / 2f-formal: three post-V1 `lhd formal verify` knobs.
+# Three `lhd formal verify` knobs.
 #   * TOTAL solver budget (on whenever timeout>0 and rlimit==0): `formal.work_budget`
 #     is a TOTAL cvc5-time budget spent across every obligation-check, not
 #     `timeout` PER check (the O×C hazard). An easy sibling still proves; a hard

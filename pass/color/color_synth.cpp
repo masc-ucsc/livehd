@@ -163,7 +163,7 @@ int Color_synth::data_cone_id(const hhds::Node_class& node) {
   return get_free_id();
 }
 
-// Source-seeded nodes (2opt-freq block attributes) are not this algorithm's to
+// Source-seeded nodes (block attributes) are not this algorithm's to
 // color: apply_coloring hands them back their own id afterwards. They must be
 // excluded from the walk as well, not merely overwritten at the end -- a seeded
 // node left in the walk RECEIVES an id and, through set_id, welds the two cones

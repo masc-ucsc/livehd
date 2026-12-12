@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// The size window (todo/livehd/2c-color-size.html subtask C). These tests drive
+// The size window. These tests drive
 // apply_size_window directly with a hand-built Node2Id rather than through
 // Color_synth: the engine's contract is "any coloring in, a windowed coloring
 // out", and a hand-built map is the only way to pin the two shapes that matter --

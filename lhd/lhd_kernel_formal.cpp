@@ -2024,7 +2024,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     }
   }
 
-  // ── DESIGN-WIDE CLOCK FOREST (2f-lec, "Clock-graph propagation") ───────────
+  // ── DESIGN-WIDE CLOCK FOREST ───────────
   // Resolve clocks ONCE, TOP-DOWN, before any def is proven. Per-endpoint
   // bottom-up resolution cannot do this: a Pyrope `reg x = 0` has NO clock cone
   // at all (it commits on its module's own clock), and a cone that stops at an
@@ -3069,7 +3069,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       }
     };
 
-    // 2f-fcore verdict cache: digest-equal def-pair (hierarchical Merkle
+    // Verdict cache: digest-equal def-pair (hierarchical Merkle
     // digest) + identical verdict-relevant options => the stored PROVEN
     // verdict transfers. A hit needs no encode and no solver — an unchanged
     // submodule is instantaneous. Undigestable graphs (anonymous state cell)
@@ -3204,7 +3204,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // The same structural_match call doubles as the tier-2 producer
     // (state_pairing): its full-match signature pass pairs the state cells
     // tier-1 names left unmatched, and the surviving pairs are injected as
-    // UNCERTAIN correspondence (2f-lec discipline enforced inside prove_equal).
+    // UNCERTAIN correspondence (discipline enforced inside prove_equal).
     const bool want_pairing = o.state_pairing && !pairs_from_hint;
     // semdiff's still-unpaired state, kept past its scope for the result report.
     std::vector<std::string> state_unpaired_ref, state_unpaired_impl;
@@ -3288,7 +3288,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         state_unpaired_ref = m.a_state_unpaired;
         state_unpaired_impl = m.b_state_unpaired;
       }
-      // 2f-lec diverged-use guard: memories semdiff flagged as genuinely diverged
+      // Diverged-use guard: memories semdiff flagged as genuinely diverged
       // (kind/init mismatch or no counterpart) must not be force-collapsed.
       o.mem_diverged.clear();
       o.mem_diverged.insert(o.mem_diverged.end(), m.a_mem_diverged.begin(), m.a_mem_diverged.end());
@@ -6020,7 +6020,7 @@ void lec_command(Options& opts, Result& res) {
   auto& sub_lib = library.graphs;
   const auto* sub_lib_ptr = sub_lib.empty() ? nullptr : &sub_lib;
 
-  // ── 2f-latch M8: EDGE NORMALIZATION, MITER-WIDE ───────────────────────────
+  // ── EDGE NORMALIZATION, MITER-WIDE ───────────────────────────
   // The trigger is evaluated over the MITER, not per side. This is the single
   // most dangerous failure mode of a conditional pass: if one side holds a
   // latch and the other is its already-lowered round-trip, a per-side trigger
@@ -6056,7 +6056,7 @@ void lec_command(Options& opts, Result& res) {
     // No loop preparation here: pass.legalize, the one owner of combinational
     // loops, ran on every graph-producing path -- every compile, including the
     // yosys reader and `lhd compile lg:` -- so each side is acyclic at arc
-    // level already (todo/livehd/legalize_acyclic.md).
+    // level already.
 
     std::vector<hhds::Graph*> ref_defs, impl_defs;
     for (const auto& sp : ref_var.graphs) {
@@ -6314,7 +6314,7 @@ void lec_command(Options& opts, Result& res) {
            o.work_budget > 0 ? std::format("timeout={}s", o.work_budget) : std::string{"no timeout"})
       .emit();
 
-  // 2f-fcore verdict cache: persistent only under a user-named --workdir
+  // Verdict cache: persistent only under a user-named --workdir
   // (formal_cache.json; opt out with --set lhd.incremental=false). Keyed cache-wide
   // by kFormalSrcSalt — the build-time content hash of the prover sources — so
   // a prover change invalidates every stored verdict automatically. v1 wires
@@ -6476,7 +6476,7 @@ void lec_command(Options& opts, Result& res) {
     }
     // Tier-2 uncertain state pairing (flat path): replay a validated pair
     // hint, else run semdiff's signature pass fresh on the top pair (per-def
-    // scope — flattened child flops are 3a-synth territory). The uncertain
+    // scope — flattened child flops are synthesis territory). The uncertain
     // discipline lives inside prove_equal; this path has no digest cache, so
     // the pairs only shape the solve.
     bool pairs_from_hint = false;
@@ -6503,7 +6503,7 @@ void lec_command(Options& opts, Result& res) {
         o._memory_projections = m.memory_projections;
         flat_unpaired_ref = m.a_state_unpaired;
         flat_unpaired_impl = m.b_state_unpaired;
-        // 2f-lec diverged-use guard: keep genuinely-diverged memories uncollapsed.
+        // Diverged-use guard: keep genuinely-diverged memories uncollapsed.
         o.mem_diverged.clear();
         o.mem_diverged.insert(o.mem_diverged.end(), m.a_mem_diverged.begin(), m.a_mem_diverged.end());
         o.mem_diverged.insert(o.mem_diverged.end(), m.b_mem_diverged.begin(), m.b_mem_diverged.end());
@@ -6540,7 +6540,7 @@ void lec_command(Options& opts, Result& res) {
         }
       }
     }
-    // 2f-fcore verdict cache on the FLAT path (F2 tail): the same store the
+    // Verdict cache on the FLAT path: the same store the
     // hierarchical driver uses, applied to the single top-pair miter. Keyed by the
     // canonical digest of each side + the verdict-relevant options (via
     // lec_pair_cache_key, incl. the um=[…] uncertain-pair segment settled above and
@@ -6898,7 +6898,7 @@ void lec_command(Options& opts, Result& res) {
     const bool on_box = !o.trust.empty() || r.witness.find("bbin:") != std::string::npos || r.witness.find("bbox:") != std::string::npos
                         || livehd::lec::one_sided_box_counterexample(r);
     if (simfail && lec_single_edge_slots > 1) {
-      // 2f-latch M8 step 2d, same reason as the verify half: the generator
+      // Same reason as the verify half: the generator
       // re-emits the un-normalized sides and drives the trace at the reported
       // index, which after normalization counts SUB-steps. A replay that runs
       // clean would read as "the counterexample was spurious", so skip honestly.
@@ -7850,7 +7850,7 @@ static void emit_mined_block(const std::string& path, const std::string& design_
   }
 }
 
-// ---- formal verify (2f-verify V1: single-design assert/assume BMC) ----------
+// ---- formal verify (single-design assert/assume BMC) ----------
 
 // `lhd formal verify <design> [--top m] [--set formal.bound=N ...]`: prove the
 // design's fproperty obligations (user assert / assert_always / assume) by BMC
@@ -8121,7 +8121,7 @@ void formal_verify_command(Options& opts, Result& res) {
   auto& sub_lib = library.graphs;
   const auto* sub_lib_ptr = sub_lib.empty() ? nullptr : &sub_lib;
 
-  // ── 2f-latch M8: EDGE NORMALIZATION ───────────────────────────────────────
+  // ── EDGE NORMALIZATION ───────────────────────────────────────
   // Rewrite latches and negedge state into posedge flops before the encoder
   // ever sees them. Placed HERE — after the --lib cell-model graphs load, so a
   // latch inside a cell model is not left as an opaque blackbox, and before the
@@ -8175,7 +8175,7 @@ void formal_verify_command(Options& opts, Result& res) {
     o.bound *= single_edge_slots;
   }
 
-  // ── Formal-block monitors (2f-verify V2) ──────────────────────────────────
+  // ── Formal-block monitors ──────────────────────────────────
   // Extract every `formal name.dotted { ... }` block from the block sources,
   // filter by --formal <glob>, resolve each referenced dotted path against the
   // design (top input/output ports; registers by canonical hierarchical name),
@@ -9235,7 +9235,7 @@ void formal_verify_command(Options& opts, Result& res) {
               "counterexample may rely on a box output value, which a source replay cannot drive")
           .emit();
     } else if (has_trace && simfail && single_edge_slots > 1) {
-      // 2f-latch M8 step 2d. The replay generator re-emits the UN-NORMALIZED
+      // The replay generator re-emits the UN-NORMALIZED
       // source and embeds the assert at the raw cycle index the engine reported
       // — but after edge normalization that index counts SUB-STEPS, so the
       // testbench would drive the wrong cycle and simply not reproduce. Emitting

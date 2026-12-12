@@ -5,7 +5,7 @@
 :error: invalid read: the value written into .slot. is never valid
 :help: validcheck=false
 */
-// 3f-fluid C (R2, decision Q5): a register with a reset value can never be
+// A register with a reset value can never be
 // empty, so writing `nil` into it is a compile error when it is provable: the
 // else-path write is invalid every time it takes effect. (An EMPTY register,
 // `reg slot:U8 = nil`, takes the same write legally: the bubble moves.)

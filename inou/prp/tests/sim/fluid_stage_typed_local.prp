@@ -2,7 +2,7 @@
 :name: fluid_stage_typed_local
 :type: simulation
 */
-// 3f-fluid FM review: in a fluid body an untyped fluid stage of a typed local
+// In a fluid body an untyped fluid stage of a typed local
 // (`const v:Beat = …`) takes the local's type, as one of an input port does,
 // so a tuple payload needs no second declaration on the stage. The scoreboard
 // checks every field of every token under random valid and retry.

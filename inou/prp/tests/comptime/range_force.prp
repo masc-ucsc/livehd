@@ -20,10 +20,10 @@
 // only opts out of the SIGN interpretation. wrap/sat stay for the genuinely
 // different modulo / clamp semantics.
 //
-// See the LiveHD docs (T4) and todo/ [[1b]].
+// See the LiveHD docs.
 // The compile-error cases below cannot be exercised yet (no :expect_fail:
-// harness — todo//todo/ [[4h]]); they are kept as comments describing
-// the diagnostic 1b must add.
+// harness); they are kept as comments describing
+// the diagnostic still to add.
 
 // ── a SIGNED value that does not fit an unsigned destination ─────────────────
 // 0xFF is +255 (an implicit leading sign-0); ORing it onto a negative value
@@ -69,7 +69,7 @@ const ab     = 0xab                  // 0b1010_1011
 const lownib = ab#[0..=3]            // low nibble = 0xb
 cassert(lownib == 11)
 
-// ── signed range-fit enforcement (task 1b, LANDED): in-range fits silently;
+// ── signed range-fit enforcement: in-range fits silently;
 //    a SIGNED overflow is a hard error (no reinterpret — unlike the unsigned
 //    negative-pattern coercion above). ────────────────────────────────────────
 const sfit:S8 = -100                 // fits [-128, 127]

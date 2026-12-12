@@ -2,7 +2,7 @@
 :name: fluid_pipe_tuple
 :type: simulation
 */
-// 3f-fluid G (R7): a pipe with several outputs called from a fluid body
+// A pipe with several outputs called from a fluid body
 // through `stage[N] t = p(…)`: one token, read through its fields. It was
 // rejected as a direct pipe call (`fluid-pipe-call`). The fluid_pipe_gated
 // scoreboard checks a value built from both fields.

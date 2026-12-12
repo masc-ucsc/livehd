@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 2f-verify V1: `lhd formal verify` — single-design assert/assume BMC on the
+# `lhd formal verify` — single-design assert/assume BMC on the
 # pass/lec engine (lec::prove_properties). Contract under test:
 #   * a true STATE invariant (that single-frame induction defers) is PROVEN to
 #     the bound, per-assert, with a per-cycle depth in the table;

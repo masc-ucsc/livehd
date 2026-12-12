@@ -15,7 +15,7 @@
 #include "pass/place/late_timing.hpp"
 #include "physical_emission.hpp"
 
-// The provisional domino timing model (2d-domplace E): one characterized cell
+// The provisional domino timing model: one characterized cell
 // per bundle variant for the native late proxy. It lives outside the
 // //pass/domplace:domplace_salt glob, so editing it never changes a bundle.
 namespace livehd::domplace::timing {

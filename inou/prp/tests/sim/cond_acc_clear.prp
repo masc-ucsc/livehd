@@ -2,7 +2,7 @@
 :name: cond_acc_clear
 :type: simulation
 */
-// 3f-fluid B (R1, R3): the token valids of a conditional pipe call are reset
+// The token valids of a conditional pipe call are reset
 // to 0 by the implicit reset and emptied by the unit's clear, like any state
 // register with a reset value: a `flush` drops the tokens in flight (the
 // products still in the pipe never accumulate) and restores `total`.

@@ -11,8 +11,8 @@
 #include "netlist.hpp"
 #include "sdc.hpp"
 
-// Binding of a flat, technology-mapped graph to the numeric netlist of the fast timing engine (todo
-// 2q-fasttimer, step B). The graph is the authority on connectivity; the netlist is built from it once per
+// Binding of a flat, technology-mapped graph to the numeric netlist of the fast timing engine.
+// The graph is the authority on connectivity; the netlist is built from it once per
 // topology and keeps, per cell index, the graph node it came from, so that results can be written back.
 //
 // What is bound: Sub instances of body-less Liberty cells (the cell is found by the name of its IO

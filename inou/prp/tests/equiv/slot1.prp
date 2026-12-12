@@ -2,7 +2,7 @@
 :name: slot1
 :type: equiv
 */
-// 3f-fluid A (R5): a one-entry holding register with no hand-written valid
+// A one-entry holding register with no hand-written valid
 // bit. `reg slot:U8 = nil` is an EMPTY register: its valid flop resets to 0
 // (the implicit `reset` is minted for it), the payload has no reset, a `nil`
 // write empties it and a valid write fills it.

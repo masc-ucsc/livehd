@@ -2,7 +2,7 @@
 :name: fluid_from_mod
 :type: simulation
 */
-// 3f-fluid E: a `mod` drives a `fluid` and handles the raw handshake itself
+// A `mod` drives a `fluid` and handles the raw handshake itself
 // (docs 06d "Calling fluid blocks"): the request's valid is the path condition
 // of its assignment, `a.[retry]` says it was not taken, `s.[retry] = busy`
 // pushes back on the response and `s.[fire]` says a response moved. The

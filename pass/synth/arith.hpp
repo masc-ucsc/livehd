@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// Backend-agnostic combinational arithmetic expansion for pass.abc (2i-abc_arith).
+// Backend-agnostic combinational arithmetic expansion for pass.abc.
 //
 // Non-trivial cells (Sum, comparators) are expanded into a network of trivial
 // gates here, then handed to ABC's normal optimize+map flow (the chosen adder

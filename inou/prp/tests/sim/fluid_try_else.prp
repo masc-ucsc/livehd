@@ -2,7 +2,7 @@
 :name: fluid_try_else
 :type: simulation
 */
-// 3f-fluid E: `try` scopes the abort of a fluid stage (docs 06d "try blocks").
+// `try` scopes the abort of a fluid stage (docs 06d "try blocks").
 // The token goes to o1 when o1 takes it, else to o2; when both push back the
 // stage aborts and inp is held. An output's valid never reads its own retry
 // (o1 stays presented while o1 is retried), so exactly one output fires per
@@ -28,7 +28,7 @@ test fluid_try_else.route {
     step
     assert(dut.o1_valid == v, "o1 presented whenever a token is (its valid never reads its own retry, even through the else arm)")
     assert(dut.o2_valid == (v and r1), "o2 presented when o1 is retried")
-    // Q9 (subtask M): inp's retry leaves out its own valid (it was
+    // inp's retry leaves out its own valid (it was
     // `not v or (r1 and r2)` before M; the same whenever a token is present).
     assert(dut.inp_retry == (r1 and r2), "inp retried while both outputs push back (Q9: never on its own valid)")
     const f1 = dut.o1_valid and not r1

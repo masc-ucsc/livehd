@@ -259,7 +259,7 @@ size_t prune(hhds::Graph& graph, const Decode& decode, const Boolean& boolean) {
         if (auto truth = visit.facts.truth(c.pins[i], decode); truth && !*truth) {
           // Removing an activation preserves global exclusivity; asserting one
           // only under a path would invalidate the global proof outside it.
-          // P5 (todo/livehd/2a-aegraph.html): no proven code is stamped. A
+          // P5: no proven code is stamped. A
           // candidate was exclusive() before, and zeroing a control keeps it
           // so structurally (a subset of one selector's distinct constants,
           // or no live control at all). A stamp would overwrite an existing

@@ -4,7 +4,7 @@
 :error: is not a .fluid. variable: every data argument of a fluid call
 :help: fluid mut
 */
-// 3f-fluid E (decision Q10): a data argument of a fluid call is an explicit
+// A data argument of a fluid call is an explicit
 // `fluid` variable or port; a plain input of a mod has no valid to present.
 fluid finc(a:U8) -> (r:U9) {
   r = a + 1

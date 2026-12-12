@@ -78,7 +78,7 @@ struct Encoded {
   bool ok = true;
   std::string error;  // first unsupported-op / structural error, when !ok
 
-  // REFUSAL vs GIVE-UP (2f-latch M0). `ok == false` covers two very different
+  // REFUSAL vs GIVE-UP. `ok == false` covers two very different
   // outcomes that used to be indistinguishable downstream:
   //   * unsupported == true  — the encoder REFUSES: a cell/shape it does not
   //     model (a Latch, a non-constant Get_mask, an unknown op). Re-running with
@@ -608,7 +608,7 @@ public:
   // its value is not a function of the array and the address.
   void set_undef_read_free(bool on) { undef_read_free_ = on; }
 
-  // 2f-verify: while true, each `fproperty` Sub (a user assert/assume/
+  // While true, each `fproperty` Sub (a user assert/assume/
   // assert_always materialized by tolg — see graph_util::fproperty_module_name)
   // emits its resolved cond as a synthetic output keyed
   //   "\x04prop:<occ>\x1f<kind>\x1f<loc>\x1f<msg>"
@@ -628,7 +628,7 @@ public:
   // stays one clock -- holds two or more names.
   void set_force_multi_clock(bool on) { force_multi_clock_ = on; }
 
-  // The 4-microstep FORMAL PHASE SCHEDULE (2f-lec / 2f-latch M10). `plan` is
+  // The 4-microstep FORMAL PHASE SCHEDULE. `plan` is
   // read-only metadata built once per design by plan_phases(); `microstep`
   // selects which batch COMMITS in this encode (0 close_low, 1 rise,
   // 2 close_high, 3 fall). Every other state endpoint HOLDS, so one source
@@ -651,7 +651,7 @@ public:
     microstep_ = microstep;
   }
 
-  // 2f-verify submodule port taps: for every Sub instance whose HIER name is in
+  // Submodule port taps: for every Sub instance whose HIER name is in
   // `insts`, emit each resolvable input/output port value as a synthetic output
   //   "\x05tap:<inst_hier>.<port>"
   // so a formal-block monitor can bind a SUBMODULE port exactly like a top-level
@@ -660,7 +660,7 @@ public:
   // with). Default nullptr: no taps, zero cost. The set must outlive the encoder.
   void set_port_taps(const absl::flat_hash_set<std::string>* insts) { port_taps_ = insts; }
 
-  // Budget-aware encode (2f-lec): a wall-clock budget, in SECONDS, bounding each
+  // Budget-aware encode: a wall-clock budget, in SECONDS, bounding each
   // top-level encode() call. encode() is where deep/late hierarchical parents can
   // spend minutes flattening the instance tree BEFORE cvc5 is ever called (the
   // `while(progress)` fixpoint), so the per-checkSat `tlimit-per` never bounds it.
@@ -710,7 +710,7 @@ private:
   // for a flop. Used for both its current-state lookup and its next-state output.
   std::string flop_key(std::string_view hier) const;
 
-  // Clock-edge state (2f-latch M4). A commit CLASS that is NOT "the one clock,
+  // Clock-edge state. A commit CLASS that is NOT "the one clock,
   // every step" carries a 1-bit previous-level element so its commit can be a
   // real EDGE. It is an artifact of the ENCODING, not a design register, so it
   // must be IDENTICAL on both sides of the miter: seeded per side, the solver
@@ -742,13 +742,13 @@ private:
   bool x_dontcare_ = false;       // ref-side X = don't-care (lec.gold_x=ignore)
   bool undef_read_free_ = false;  // impl-side undefined read = free value
   Initial_read initial_read_ = Initial_read::symbolic;
-  bool emit_props_ = false;                                      // emit fproperty conds as \x04prop: outputs (2f-verify)
+  bool emit_props_ = false;                                      // emit fproperty conds as \x04prop: outputs
   bool force_multi_clock_ = false;                               // see set_force_multi_clock
   const absl::flat_hash_set<std::string>* port_taps_ = nullptr;  // sub instances whose ports get \x05tap: outputs
   const Phase_plan* phase_plan_ = nullptr;                       // 4-microstep schedule (M10); null = legacy
   int microstep_ = -1;                                           // which batch commits; <0 = single-step (see set_phase_plan)
   [[nodiscard]] bool single_step() const { return microstep_ < 0; }
-  int budget_work_ = 0;                        // per-encode work allowance in work units (2f-lec); 0 = none
+  int budget_work_ = 0;                        // per-encode work allowance in work units; 0 = none
   livehd::work_clock::time_point deadline_{};  // zero is unlimited
 };
 

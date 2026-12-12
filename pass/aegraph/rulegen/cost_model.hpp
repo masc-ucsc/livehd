@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The cost profiles of the aegraph (todo/livehd/2a-aegraph.html, milestone I): pass/aegraph/cost/<profile>.cost.
+// The cost profiles of the aegraph: pass/aegraph/cost/<profile>.cost.
 //
 //   (profile NAME [:default-width N] [:doc "..."])
 //   (cost NAME PATTERN [:when GUARD...] PRICE [:doc "..."])

@@ -2,7 +2,7 @@
 :name: cond_call_two_clocks
 :type: simulation
 */
-// 3f-fluid B (R1): in a unit with two `Clock` inputs (no implicit clock) the
+// In a unit with two `Clock` inputs (no implicit clock) the
 // token valid of an if runs on the clock of the register or call that puts
 // the later value at its cycle: `start` is delayed on `ca` (the clock bound
 // to the pipe call) and `c` on `cb` (the clock of `t`). This used to fail

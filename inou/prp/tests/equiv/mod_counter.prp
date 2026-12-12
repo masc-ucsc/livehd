@@ -5,7 +5,7 @@
 :pyrope_top: counter
 */
 
-// 2d-reg — the counter idiom in a mod: a state register (conditional write
+// The counter idiom in a mod: a state register (conditional write
 // => OR-of-conditions enable + last-write-wins din), home stage 0 feeding a
 // cycle-0 output, implicit sync reset from the non-nil init. Wrap-free by
 // bounding: count_r < 200 keeps count_r + 1 inside u8.

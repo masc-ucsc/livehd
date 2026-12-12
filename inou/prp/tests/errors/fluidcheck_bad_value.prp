@@ -4,7 +4,7 @@
 :error: the .fluidcheck. attribute must be .false.
 :help: write .fluidcheck=false.
 */
-// 3f-fluid L: only `true` and `false` spell the attribute.
+// Only `true` and `false` spell the attribute.
 pub fluid fluidcheck_bad_value::[fluidcheck=0](a:U8) -> (r:U8) {  // locate_error_here
   r = a
 }

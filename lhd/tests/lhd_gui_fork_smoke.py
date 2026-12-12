@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lhd synth --gui fork (2i-interact): a region of the parent's placement becomes a design of its own. The parent writes the
+"""lhd synth --gui fork: a region of the parent's placement becomes a design of its own. The parent writes the
 region's netlist, a floorplan DEF with the boundary pins fixed where the nets crossed the box, and the cells' positions; a
 child `lhd synth --gui` runs on them with its own page. The child is a normal session: it has exactly the region's cells, the
 boundary pins sit on its edge, the cells start where they were in the parent, and an options change reruns it."""

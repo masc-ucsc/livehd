@@ -5,7 +5,7 @@
 :pyrope_top: mci
 */
 
-// 2f-mem_comptime_init — a reg-array initializer that is a COMPTIME-COMPUTED
+// A reg-array initializer that is a COMPTIME-COMPUTED
 // bundle (filled by a loop, not a tuple literal). The runner materializes the
 // fully-comptime bundle into nested tuple_add literals on the emitted declare
 // so tolg can pack it onto the Memory `init` pin (entry 0 in the low bits),

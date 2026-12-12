@@ -3,7 +3,7 @@
 :type: compile
 :expect_instances: u_loop_0=1 *=1
 */
-// 3f-fluid C (boom4 ITLB): no `nil` in the source, but each inlined `entry`
+// boom4 ITLB: no `nil` in the source, but each inlined `entry`
 // call seeds its outputs with `nil`, so the unit runs the invalid-read
 // analysis. The output's valid holds on every path; the merges of its
 // check-only valid shadow used to keep one mux per branch whose arms were all

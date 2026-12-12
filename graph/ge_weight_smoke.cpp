@@ -1,8 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Tests ge_weight() in node_util.hpp: the GATE-EQUIVALENT weight that the
-// pass.color min/max size window sizes regions with (todo/livehd/2c-color-size.html
-// R1). The whole point of the metric is that it is WIDTH-aware where a node count
+// pass.color min/max size window sizes regions with.
+// The whole point of the metric is that it is WIDTH-aware where a node count
 // is not, so every test here pins a width -- and the bits==0 degradation, which is
 // what a pre-bitwidth run gets, is pinned too.
 //

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lhd synth --gui (2i-interact): stops at a breakpoint at the first gate, a pin set while paused is held through GP and
+"""lhd synth --gui: stops at a breakpoint at the first gate, a pin set while paused is held through GP and
 honored by the final DEF, the action trace records only the released edit, and replaying the trace in batch
 reproduces the interactive DEF byte for byte."""
 import json

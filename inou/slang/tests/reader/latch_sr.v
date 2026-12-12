@@ -1,4 +1,4 @@
-// todo/livehd/2f-latch M7 — a SET/RESET latch through the yosys reader.
+// A SET/RESET latch through the yosys reader.
 //
 // The twin of latch_async.v, pinning the same negative claim for `$dlatchsr`.
 // That cell had a nastier bug than $adlatch: `strncmp(type, "$dlatch", 7)` is a

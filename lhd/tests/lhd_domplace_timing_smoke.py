@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native stage timing of the final placement (2d-domplace E): synth.place.stage_timing."""
+"""Native stage timing of the final placement: synth.place.stage_timing."""
 import json
 import os
 from pathlib import Path

@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// The lgraph-compare incremental-synthesis cache (2opt-incr A+C). The contract
+// The lgraph-compare incremental-synthesis cache. The contract
 // under test: a region reuses its cached mapped netlist iff its pre-ABC logic is
 // STRUCTURALLY IDENTICAL to the cached one (semdiff) AND the resolved ABC recipe
 // matches -- across a recompile that shifts nids. A changed region, a changed

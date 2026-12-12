@@ -285,7 +285,7 @@ These tests share the five-second internal LEC budget and ten-second watchdog
 below. Dedicated tests remain for warning details, generated storage complexity,
 file lists, determinism, and other behavior a value comparison cannot check.
 
-## The coverage ladder (todo/ 2s subtask E)
+## The coverage ladder
 
 Paired behavior fixtures live in `../prp/tests/equiv`, beside their handwritten
 Pyrope models. The legacy `slang_compile-*` names listed in that directory's

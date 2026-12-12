@@ -2,7 +2,7 @@
 :name: finc
 :type: equiv
 */
-// 3f-fluid E (R2, R6), the task-page pair: one fluid input, the handshake
+// One fluid input, the handshake
 // passes straight through. The body is written as if `a` were always there;
 // the compiler derives the valid/retry ports from the Liam rules: reading `a`
 // waits for `a.[valid]`, writing `r` aborts while `r.[retry]`. The fluid

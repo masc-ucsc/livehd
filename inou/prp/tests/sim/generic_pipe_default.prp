@@ -2,7 +2,7 @@
 :name: generic_pipe_default
 :type: simulation
 */
-// 3f-fluid P: a pipe whose depth is a generic is a pipe of that depth also
+// A pipe whose depth is a generic is a pipe of that depth also
 // when the call takes the default bind (`p(a)`, two cycles): it was spliced
 // as a comb, so `o = p(a)` landed at cycle 0. The explicit bind `p<N=3>`
 // lands three cycles later.

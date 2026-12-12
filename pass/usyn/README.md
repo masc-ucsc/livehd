@@ -77,7 +77,7 @@ Equivalence is checked separately with `lhd lec`; synthesis invokes no prover.
 
 ## Register-rooted redesign in progress
 
-Remaining work is tracked in [2u-usyn](../../todo/livehd/2u-usyn.html). The
+The
 public entry now uses the native CMOS design driver and optional tmap interface. `pass.satopt` is off by default for every command;
 explicit user opt-in is preserved, and USYN does not enable it.
 

@@ -1,4 +1,4 @@
-// 3f-fluid TG: token-region kernels (todo/pyrope/3f-fluid.html). Four lanes, each a 3-stage pipe started
+// token-region kernels. Four lanes, each a 3-stage pipe started
 // under its own token: the payload cone of a stage is exclusive to that stage's token valid, so it
 // becomes a region kernel the caller runs only while the token is there. Lane 0 starts 1 cycle in 4,
 // lane 1 1 in 8, lane 2 1 in 256 and lane 3 never in a short run (its kernels must not run at all).

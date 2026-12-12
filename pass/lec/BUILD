@@ -396,7 +396,7 @@ sh_test(
     srcs = ["tests/lec_budget_test.sh"],
     args = ["budget"],
     data = ["//lhd"],
-    tags = ["no-sandbox"],  # 2f-fcore §6 global budget scheduler: formal.work_budget is a TOTAL, not per-def
+    tags = ["no-sandbox"],  # Global budget scheduler: formal.work_budget is a TOTAL, not per-def
 )
 
 sh_test(
@@ -412,7 +412,7 @@ sh_test(
     name = "lec_cache_flat_test",
     srcs = ["tests/lec_cache_flat_test.sh"],
     data = ["//lhd"],
-    tags = ["no-sandbox"],  # 2f-fcore F2 tail: verdict cache on the flat (non-hierarchical) lec path
+    tags = ["no-sandbox"],  # verdict cache on the flat (non-hierarchical) lec path
 )
 
 sh_test(
@@ -620,7 +620,7 @@ sh_test(
 
 # Every formal-engine source, hashed at build time into the verdict-cache salt
 # (lhd//:formal_salt genrule): a change to the prover auto-invalidates cached
-# verdicts with no human in the loop (2f-fcore ruling 2026-07-10).
+# verdicts with no human in the loop.
 filegroup(
     name = "formal_srcs",
     srcs = glob([
@@ -630,7 +630,7 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
-# 2f-fcore verdict cache (lec.cache, --workdir formal_cache.json): identical
+# Verdict cache (lec.cache, --workdir formal_cache.json): identical
 # re-run all-hit; a def edit re-proves that def and (Merkle) its ancestors while
 # defs below the edit still hit; option change = key change; a REFUTE is never
 # cached; lec.cache=false opts out; strategy hints persisted.
@@ -693,7 +693,7 @@ sh_test(
     name = "lec_mem_diverge_test",
     srcs = ["tests/lec_mem_diverge_test.sh"],
     data = ["//lhd"],
-    tags = ["no-sandbox"],  # 2f-lec diverged-use memory collapse guard (no false PROVEN on crossed mems)
+    tags = ["no-sandbox"],  # Diverged-use memory collapse guard (no false PROVEN on crossed mems)
 )
 
 sh_test(

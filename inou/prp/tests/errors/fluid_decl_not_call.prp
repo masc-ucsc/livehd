@@ -4,7 +4,7 @@
 :error: names the result of a fluid call
 :help: read the fluid value directly
 */
-// 3f-fluid E: inside a fluid body `fluid p = …` binds a fluid call result.
+// inside a fluid body `fluid p = …` binds a fluid call result.
 pub fluid fluid_decl_not_call(a:U8) -> (o:U8) {
   fluid p = a  // locate_error_here
   o = p

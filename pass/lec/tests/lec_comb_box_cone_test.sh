@@ -20,7 +20,7 @@
 # as soon as its four comb boxes are expanded.
 #
 # EXPECTED TO FAIL until Comb_box emits `bbin:` obligations plus a comb analogue
-# of boxcong (todo/livehd/2f-lec.html, "Hierarchy and collapse"). Tagged fixme.
+# of boxcong. Tagged fixme.
 # Run it with:  bazel test //pass/lec:lec_comb_box_cone_test --test_tag_filters=
 
 set -u

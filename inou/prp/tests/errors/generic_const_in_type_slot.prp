@@ -5,7 +5,7 @@
 :help: bind a type there
 */
 
-// 3g-generics subtask D — kind validation. A generic may bind a type, a
+// kind validation. A generic may bind a type, a
 // compile-time constant, or a lambda, but a CONSTANT (`f<3>`) may not stand
 // where a TYPE is required — a param/output `:G` type slot. Silently compiling
 // `f<3>(a:N)` to a plain passthrough (ignoring the `:N` annotation) is the one

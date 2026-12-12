@@ -17,7 +17,7 @@ enum class Kind : uint8_t { unknown, integer, boolean, string, range, tuple, nil
 // Bundle-level field, never per-Entry). Mirrors the attributes pass's
 // Decl_kind vocabulary so the eventual migration is a typedef swap.
 //
-// `wire_kind` is a single-driver combinational net (2c-wire): like `mut` it
+// `wire_kind` is a single-driver combinational net: like `mut` it
 // builds its value from if/match, but its reads are POSITION-INDEPENDENT (every
 // read sees the one resolved driver, even before it appears textually — the
 // Verilog continuous-assign / net model). Treated like `reg_kind` in the runner

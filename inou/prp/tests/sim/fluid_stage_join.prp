@@ -2,7 +2,7 @@
 :name: fluid_stage_join
 :type: simulation
 */
-// 3f-fluid F (R6): fluid stages inside a fluid body. `x` is a token stage 0
+// fluid stages inside a fluid body. `x` is a token stage 0
 // computes and stores; it is handed whole to a fluid call; the call's result
 // goes through two more fluid flops (`fluid stage[2]`); the last stage joins it
 // with a second input `b`. Each value belongs to a stage (the latest fluid

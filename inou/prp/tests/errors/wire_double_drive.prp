@@ -4,7 +4,7 @@
 :error: more than one driver
 */
 
-// 2c-wire — a `wire` is a single-driver net. Two unconditional assignments are a
+// A `wire` is a single-driver net. Two unconditional assignments are a
 // compile error (the first write is dead, but it is still a second driver). Use
 // `mut` for last-write-wins semantics.
 comb t(a:U8, b:U8) -> (o:U8) {

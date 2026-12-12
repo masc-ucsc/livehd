@@ -4,7 +4,7 @@
 :tolg: 1
 :error: clashes with its variable `clear`
 */
-// 3f-fluid D (R4): a body variable named `clear` would read the minted input
+// A body variable named `clear` would read the minted input
 // instead of itself, so it is a clean error too.
 mod cnt(en:Bool) -> (q:U8@[0]) {
   reg r:U8 = 0

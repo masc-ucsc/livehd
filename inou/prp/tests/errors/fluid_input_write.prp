@@ -4,7 +4,7 @@
 :error: is a fluid input of this lambda and cannot be assigned
 :help: copy it into a .mut.
 */
-// 3f-fluid E: assigning a fluid input.
+// assigning a fluid input.
 pub fluid fluid_input_write(a:U8) -> (r:U8) {
   a = 3  // locate_error_here
   r = a

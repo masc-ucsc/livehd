@@ -4,7 +4,7 @@
 :tolg: 1
 :error: independent reset bindings
 */
-// 3f-fluid D: only a CLEAR may join a conditional callee's reset domain (the
+// Only a CLEAR may join a conditional callee's reset domain (the
 // gate opens on reset or clear). A hand-written soft reset `rst or soft`
 // next to plain `rst` state on the same clock is still two reset bindings.
 mod lane(rst:Reset, soft:Bool) -> (q:U8@[0], k:U8@[0]) {

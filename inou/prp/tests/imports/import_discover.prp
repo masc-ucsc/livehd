@@ -5,7 +5,7 @@
 :verifier_pass: 2
 :verifier_fail: 0
 */
-// 2i-import S1 — single-file compile must discover the sibling `lib_add.prp`
+// single-file compile must discover the sibling `lib_add.prp`
 // from THIS file's own directory. NOTE: :files: lists only this file (unlike
 // import_not_pub, which lists lib_add too) — the importer-directory-relative
 // resolver pulls lib_add in transitively.

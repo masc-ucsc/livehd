@@ -184,7 +184,7 @@ Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid
     auto max_nid = lnast->get_first_child(type_nid);
     std::optional<Dlop> max_v;
     std::optional<Dlop> min_v;
-    // 2f-generic_port_width — a REF bound (a deferred generic width, e.g.
+    // A REF bound (a deferred generic width, e.g.
     // `unsigned(bits=N * 4)` on a generic lambda's port): keep both leaves'
     // text for the specializer; bits stays 0 so nothing reads a 1-bit port.
     if (!max_nid.is_invalid()) {
@@ -850,7 +850,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     if (collect_is_ref && !rhs_nid.is_invalid() && Lnast_ntype::is_const(lnast->get_type(rhs_nid)) && lnast->get_name(rhs_nid) == "...") {
       is_vararg = true;
     }
-    // Input DEFAULT (`comb f(in1:u4, in2=3)`, todo 3g E): the slot carries the
+    // Input DEFAULT (`comb f(in1:u4, in2=3)`): the slot carries the
     // `__default` sentinel; the value itself is a body-prologue store. Records
     // io_meta.has_default so the comb inliner tolerates an omitted arg (and
     // skips the prologue when the arg is provided).
@@ -1027,7 +1027,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         staging->add_child(ty, Lnast_node::create_const(std::string(upass::max_from_bits(f.bits, f.is_signed).to_pyrope())));
         staging->add_child(ty, Lnast_node::create_const(std::string(upass::min_from_bits(f.bits, f.is_signed).to_pyrope())));
       } else if (f.has_deferred_bound()) {
-        // 2f-generic_port_width — keep the deferred shape through an SSA
+        // keep the deferred shape through an SSA
         // rebuild so the specializer's in-place patch
         // (clone_template_specialized) still finds the ref leaves.
         auto leaf = [](const std::string& txt) {
@@ -1049,7 +1049,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       // and lnast_to_slop read io_meta, but the dump stays source-of-truth).
       // A mod re-emits EVERY output's slot: `@[0]` (0,0) is a real check the
       // LG checker must see, and the `@[]` opt-out (-1) re-emits as `nil` so
-      // tolg skips the pending record (1a-mem follow-up).
+      // tolg skips the pending record.
       if (const auto dit = deferred_stage_refs.find(f.name); !is_input && dit != deferred_stage_refs.end()) {
         auto leaf = [](const std::string& txt) {
           const bool lit = txt.empty() || txt == "nil" || std::isdigit(static_cast<unsigned char>(txt.front())) != 0;
@@ -1175,7 +1175,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // them would split the din writes off the declared name (a dangling flop)
   // and rewrite q reads to the comb value.
   //
-  // 2c-wire — a `wire` (single-driver combinational net) is treated the same:
+  // A `wire` (single-driver combinational net) is treated the same:
   // its reads are position-independent (every read sees the one resolved
   // driver, even before it appears textually), so it must NOT be versioned
   // either — a read before the driver must stay on the base name, not bind to a
@@ -2280,7 +2280,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       // temps) and attr_get/attr_set entities stay verbatim.
       // `x.[valid] = c` (attr_set(x, 'valid', c)) changes the valid of the
       // value x holds NOW: after `x = d` it is x___ssa_1's, not the stale
-      // declaration version's (3f-fluid cleanup round: the write vanished, and
+      // declaration version's (the write vanished, and
       // `x.[valid]` read the assignment's valid).
       const auto key_sub = lnast->get_sibling_next(lnast->get_first_child(child));
       const bool valid_set

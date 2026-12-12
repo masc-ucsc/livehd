@@ -1,4 +1,4 @@
-// 2i-import fixture: a stateful `mod` (file name == lambda name, the shape the
+// Fixture: a stateful `mod` (file name == lambda name, the shape the
 // prp_writer emits for a Verilog-origin unit). Imported by mod_import.prp via
 // the dotted `import("lib_regfile.lib_regfile")` form. The `reg` makes it
 // reset-carrying, so the importer must forward clock+reset even though it

@@ -5,7 +5,7 @@
 :error: a fluid call must be unconditional
 :help: set the request's valid
 */
-// 3f-fluid E: a fluid call under an if.
+// A fluid call under an if.
 fluid finc(a:U8) -> (r:U9) {
   r = a + 1
 }

@@ -5,7 +5,7 @@
 
 namespace livehd {
 
-// LiveHD-generated provisional cells (todo/livehd/2d-domplace.html): body-less
+// LiveHD-generated provisional cells: body-less
 // netlist declarations whose models live in a separate bundle, never in the
 // netlist. A consumer that cannot model one (simulation, STA) refuses it by
 // this reserved name prefix without depending on the generator.

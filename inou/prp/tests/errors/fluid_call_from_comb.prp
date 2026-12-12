@@ -5,7 +5,7 @@
 :error: only .mod. and .fluid. bodies may call a fluid lambda
 :help: comb has no handshake
 */
-// 3f-fluid E: fluid call from a comb.
+// fluid call from a comb.
 fluid finc(a:U8) -> (r:U9) {
   r = a + 1
 }

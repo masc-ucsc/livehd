@@ -5,7 +5,7 @@
 :verifier_fail: 0
 */
 
-// 2f-generics — `<T,…>` is a per-call-site type-macro expansion: explicit
+// `<T,…>` is a per-call-site type-macro expansion: explicit
 // `f<type,…>(…)` bindings win, otherwise T is inferred (unified) from the
 // declared types of the actuals at `:T` positions; bare literals leave T as
 // the unbounded kind (T = signed). Strict argument naming applies as usual.

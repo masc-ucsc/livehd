@@ -2,7 +2,7 @@
 :name: mut_valid_read
 :type: equiv
 */
-// 3f-fluid A: `.[valid]` of a `mut` follows its writes: `nil` is invalid,
+// `.[valid]` of a `mut` follows its writes: `nil` is invalid,
 // a value is valid, and `a = b op c` is valid when b and c are. The garbage
 // computed from an invalid `v` is never selected.
 pub mod mut_valid_read(start:Bool, a:U8) -> (o:U9@[0], w:Bool@[0]) {

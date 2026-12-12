@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The value sweep (todo/livehd/2s-satopt D, F). Word-level simulation
+// The value sweep. Word-level simulation
 // (satopt_sim.hpp) nominates operation outputs that are constant, equal to a
 // value computed earlier, or its complement; one word-level query proves each
 // nomination and every proven one becomes an unconditional rewrite: the output's

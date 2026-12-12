@@ -2,8 +2,8 @@
 :name: fbuf_clear
 :type: simulation
 */
-// 3f-fluid F (R3, R6): a clear empties both entries of a fluid flop. The mod
-// binds `clear=kill` at the call (decision Q2: a clear floods down from an
+// A clear empties both entries of a fluid flop. The mod
+// binds `clear=kill` at the call (a clear floods down from an
 // explicit binding), so fbuf gets a clear port and its fluid flop's two valid
 // registers are emptied by it like a reset; the payloads keep no reset. The
 // test fills both entries while the consumer stalls, clears, and checks that

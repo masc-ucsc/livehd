@@ -4,7 +4,7 @@
 :equiv_impl_grep: ^if \(start\) begin\n___pipe0_x <=
 :equiv_impl_grep: ^if \(start_v1\) begin\nx <=
 */
-// 3f-fluid H: a `stage[2]` under an if is two payload flops, each loading only
+// A `stage[2]` under an if is two payload flops, each loading only
 // under the token valid at its stage (`start`, then `start_v1`), named like
 // cgen's expansion of a depth-2 flop (`___pipe0_x`, `x`) so the state pairs
 // by name. The unit has no reset: the valid chain is power-on empty. LEC

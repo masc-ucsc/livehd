@@ -5,7 +5,7 @@
 :pyrope_top: ovret
 */
 
-// 2f-overload — dispatch resolves the WHOLE `c = f(args)`, return side included.
+// dispatch resolves the WHOLE `c = f(args)`, return side included.
 // The gathered set lists the multi-output `mk_two` FIRST, and it accepts the
 // call on its inputs (u8 → u8). But the result is bound to the scalar output
 // `s:U9`, which cannot hold the named output tuple — so `mk_two` cannot

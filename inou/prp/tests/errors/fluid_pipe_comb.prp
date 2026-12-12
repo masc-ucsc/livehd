@@ -5,7 +5,7 @@
 :error: does not call a .pipe.
 :help: fluid stage
 */
-// 3f-fluid G: a plain `stage[N]` in a fluid body calls a pipe; over a comb
+// A plain `stage[N]` in a fluid body calls a pipe; over a comb
 // call the valid was delayed N cycles but the value was not.
 comb add1(a:U8) -> (c:U9) { c = a + 1 }
 

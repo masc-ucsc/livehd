@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// `lhd sim --set sim.fuzz.lambda=NAME` (todo/pyrope/3f-fluid.html subtask I): the randomized harness for any
+// `lhd sim --set sim.fuzz.lambda=NAME`: the randomized harness for any
 // `fluid` or `pipe` lambda (or a mod with fluid-style `x`/`x_valid`/`x_retry` ports).
 // lhd writes `<workdir>/fuzz/fuzz_<NAME>.prp` from the prepared DUT descriptors.
 // The usual frontend, uPass and LLVM flow elaborate and run the harness.

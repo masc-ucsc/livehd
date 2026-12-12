@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-// Statement lowering (todo/ 2s subtask B). Structured statements stay
+// Statement lowering. Structured statements stay
 // structured: if/case become LNAST if/unique_if tree nodes and the upass SSA
 // machinery does branch merging. Loops are const-evaluated and unrolled
 // slang-side with a capped, diagnosed budget (yosys-slang

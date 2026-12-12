@@ -2,7 +2,7 @@
 :name: inline_const_default
 :type: simulation
 */
-// 1i-inline — a constant DEFAULT followed by a conditional override, inside a
+// A constant DEFAULT followed by a conditional override, inside a
 // `comb` that the compiler INLINES. 04-variables.md: "The last write in program
 // order wins, so an unconditional write is the default for the cycle and a
 // later conditional write overrides it."

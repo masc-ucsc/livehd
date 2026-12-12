@@ -1,9 +1,9 @@
 # pass/tmap — the native technology mapper
 
 `pass/tmap` covers a logic network with the combinational cells of a Liberty
-library. It is LiveHD code and links no ABC. It is the first step of
-[2t-tmap](../../todo/livehd/2t-tmap.html), with the gate sizing of step 6; the
-later steps (choices, placement-aware mapping, the technology DB) build on it.
+library. It is LiveHD code and links no ABC. It also holds the
+gate sizing that follows the cover. Structural choices and placement-aware
+mapping would build on it.
 
 It is opt-in. The default mapper of USYN is still the ABC provider.
 
@@ -122,7 +122,7 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      this numeric client). The estimate picks the pair, the timer judges the
      trade by the same rule, and it costs no area. In the graph the two
      drivers change sink pins on the definition cell.
-   - *Which tree level* (todo 2f-fanout, F5-F7). A fanout tree is planned
+   - *Which tree level*. A fanout tree is planned
      before any required time is known (`pass/synth/fanout_trees.cpp` ranks
      its sinks by the cells after them). After the pin trade, each critical
      input that reads a tree buffer, or the second inverter of a pair, may
@@ -441,7 +441,7 @@ sizing line after sizing, area the design area after sizing.
   recovery (`native.area`). On picorv32 (8 seeds) that is 28 ps of WNS and
   2.5% of TNS, never worse. 30% of the cones need area the placement has
   already spent. There are no decomposition tables and no ranked candidates
-  yet (`todo/livehd/2t-tmap.html#step7-status`).
+  yet.
 - A fanout tree across more regions than the cap. `design_fanout.{hpp,cpp}`
   (`bound_design_fanout`, a step of a synthesis-only `lhd synth`) gives each
   region entry of a crossing net one buffer and a balanced tree under it: for

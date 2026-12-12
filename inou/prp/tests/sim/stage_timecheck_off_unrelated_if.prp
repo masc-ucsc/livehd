@@ -2,7 +2,7 @@
 :name: stage_timecheck_off_unrelated_if
 :type: simulation
 */
-// 3f-fluid FM review: under `::[timecheck=false]` only the `if` that starts a
+// Under `::[timecheck=false]` only the `if` that starts a
 // stage reads its condition with the token. Another `if` over the SAME
 // condition (`if go { zz = pb }`, `if go { h = pb }`) keeps the current `go`,
 // exactly as when the stage's `if` uses a different signal (`ns`).

@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-// Hand-written rules, milestone G: window reads through the persistent lane layout
+// Hand-written rules: window reads through the persistent lane layout
 // (runtime/analyses.hpp) and the n-ary Concat clean-ups. The fixed-shape window rules
 // (Get_mask of Get_mask / SHL / SRA / Set_mask, Set_mask and Concat shapes, comparisons by range) are
 // in mask.rules.

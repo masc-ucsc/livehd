@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
   struct Call {
     livehd::sim::Native_function fn;
     long bit;  // -1: always (a commit kernel, or no gating)
-    // 3f-fluid TG: a token-region kernel (lnast_llvm.hpp edge_guards) runs exactly when bits [shift, shift +
+    // A token-region kernel (lnast_llvm.hpp edge_guards) runs exactly when bits [shift, shift +
     // width) of state word `guard` are non-zero (zero when `neg`); its dirty bit is ignored.
     long guard = -1;
     unsigned shift = 0, width = 0;
@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
       }
       Call call{entry, gated && gate_bits != 0 ? next_bit : -1};
       call.name = fn;
-      // 3f-fluid TG: the edge kernels are numbered first, so next_bit is the edge index here
+      // The edge kernels are numbered first, so next_bit is the edge index here
       if (edge && static_cast<size_t>(next_bit) < dut.edge_guards.size() && dut.edge_guards[next_bit].word >= 0) {
         const auto& guard = dut.edge_guards[next_bit];
         call.guard = static_cast<long>(guard.word);
@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
   uint64_t kernel_runs = 0;
   const auto entry = [&](uint64_t* state, void** resources) {
     for (auto& call : calls) {
-      if (call.guard >= 0) {  // 3f-fluid TG
+      if (call.guard >= 0) {
         uint64_t v = state[call.guard] >> call.shift;
         if (call.width < 64) {
           v &= (uint64_t{1} << call.width) - 1;
@@ -186,7 +186,7 @@ int main(int argc, char** argv) {
       std::printf("\n");
     }
   }
-  if (argc > 3) {  // 3f-fluid TG: lnast_llvm_run DIR CYCLES CALLS_FILE writes the calls per kernel
+  if (argc > 3) {  // lnast_llvm_run DIR CYCLES CALLS_FILE writes the calls per kernel
     std::ofstream out(argv[3]);
     for (const auto& call : calls) {
       out << call.name << " " << call.runs << (call.guard >= 0 ? " token" : "") << "\n";

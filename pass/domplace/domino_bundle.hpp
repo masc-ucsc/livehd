@@ -21,7 +21,7 @@
 namespace livehd::domplace {
 
 // The provisional model bundle written beside pass.usyn's report as
-// <qor>.domino/ (2d-domplace C5). Placement reads the LEF, LEC reads the lg
+// <qor>.domino/. Placement reads the LEF, LEC reads the lg
 // models, external simulators read the Verilog models; the sidecar records the
 // units, corner, technology, reference cells, coefficients, masters and the
 // original state that owns every instance.

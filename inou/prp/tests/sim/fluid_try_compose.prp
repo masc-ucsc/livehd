@@ -2,7 +2,7 @@
 :name: fluid_try_compose
 :type: simulation
 */
-// 3f-fluid E (Semantic cleanups): an output's valid never depends on its own
+// An output's valid never depends on its own
 // retry, also through a try's else arm. The docs' try/else block (one2two)
 // feeding the docs' finc used to close o1_valid -> finc.a_retry -> o1_retry ->
 // o1_valid (o1's valid read its own retry through the abort that enables the

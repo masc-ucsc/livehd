@@ -2,7 +2,7 @@
 :name: cond_stage_mem_write
 :type: simulation
 */
-// 3f-fluid B (R1): a memory write at stage 2 under an if computed at stage 0.
+// A memory write at stage 2 under an if computed at stage 0.
 // Its write enable is the token valid at stage 2 (`start` two cycles ago,
 // retimed through a valid flop chain), ANDed with the current reset gate
 // (writes are suppressed while reset is high). The same-cycle read forwards

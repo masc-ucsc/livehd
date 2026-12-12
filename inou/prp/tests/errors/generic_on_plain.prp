@@ -5,7 +5,7 @@
 :help: drop the
 */
 
-// 2f-generics — `<…>` at a call site is only meaningful on a generic lambda.
+// `<…>` at a call site is only meaningful on a generic lambda.
 
 comb f(a:U8, b:U8) -> (r) { r = a + b }
 cassert(f<U8>(a=1, b=2) == 3)

@@ -5,7 +5,7 @@
 :pyrope_top: clear_unbound_no_port
 :equiv_lec_grep_not: only in (impl|ref)
 */
-// 3f-fluid D (decision Q2): the clear floods DOWN from its binders and never
+// The clear floods DOWN from its binders and never
 // up. `cnt` holds clearable state and one call binds `clear=flush`, so
 // `cnt` mints `clear:Clear`. `mid` also reaches `cnt`, but no binder
 // reaches `mid` (the top declares no Clear and passes none), so `mid` keeps

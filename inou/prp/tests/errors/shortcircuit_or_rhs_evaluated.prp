@@ -5,7 +5,7 @@
 :help: guard the divisor
 */
 
-// 2c-shortcircuit, the NEGATIVE side. `or` only skips its right operand when
+// Short-circuit, the NEGATIVE side. `or` only skips its right operand when
 // the LEFT one is already TRUE (02-basics.md, "Evaluation order"). Here the
 // left operand is comptime FALSE, so the right operand IS evaluated and the
 // illegal `% 0` must still be reported. The twin positive case (`N == 0 or …`,

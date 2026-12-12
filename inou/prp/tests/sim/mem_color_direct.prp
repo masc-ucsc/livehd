@@ -3,7 +3,7 @@
 :type: simulation
 */
 
-// Live 3d-sim-color memory gate: the occurrence-wide scheduler must preserve
+// Live memory gate: the occurrence-wide scheduler must preserve
 // committed old-value reads and same-cycle forwarding without treating the
 // array object as a scalar state-Q boundary. The existing mem_ordering_and_reset_lane
 // fixture retains the harder program-order read-modify-write fallback until

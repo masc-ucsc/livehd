@@ -2,9 +2,9 @@
 :name: fluid_stage_mod_clear
 :type: simulation
 */
-// 3f-fluid FM (R3, Q2): a clear empties both entries of a fluid stage in a
+// A clear empties both entries of a fluid stage in a
 // `mod`. `fluid_stage_mod_clear` declares `kill:Clear`, so its fluid stage
-// `t` is cleared by it (a declared Clear input is a binder, decision Q2);
+// `t` is cleared by it (a declared Clear input is a binder);
 // `u` names another clear with `clear_pin=flush`, and `w` opts out with
 // `clear_pin=false`. Each test fills both entries while the consumer stalls,
 // clears, and checks that nothing is presented afterwards and that the next

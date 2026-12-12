@@ -309,7 +309,7 @@ namespace {
 
 // One override entry {"flow":…,"delay":…,"load":…,"adder":…,"block_size":…,
 // "multiplier":…} -> Region_opts. Unknown keys / bad values are hard errors:
-// a mistyped agent hint must never silently no-op (2opt-freq contract).
+// a mistyped agent hint must never silently no-op.
 bool parse_region_opts_entry(const rapidjson::Value& v, Region_opts& ro, std::string_view where, std::string_view color_key) {
   auto bad = [&](std::string_view what) {
     livehd::diag::err("pass.abc", "region-opts", "io").msg("{}: region_opts[\"{}\"]: {}", where, color_key, what).fatal();
@@ -721,7 +721,7 @@ bool Region_driver::apply_region_overrides(const livehd::partition::Region_body&
 
 namespace {
 // Resolve the original source "file:line" of region output `po` into q.crit_*
-// (2opt-freq A). Best-effort: a missing srcid or an unresolvable span just
+//. Best-effort: a missing srcid or an unresolvable span just
 // leaves crit_src empty — the QoR row is still useful without provenance.
 void qor_src_of_output(const livehd::partition::Region_body& rb, size_t po, Region_qor& q) {
   q.crit_output = rb.outputs[po].name;
@@ -741,7 +741,7 @@ void qor_src_of_output(const livehd::partition::Region_body& rb, size_t po, Regi
 
 }  // namespace
 
-// Memory admission (2opt-incr subtask 0). MEASURED, never predicted: a static
+// Memory admission. MEASURED, never predicted: a static
 // op/width model cannot see the phase that actually blows up (the peak is inside
 // Cmd_CommandExecute's strash/&dch/&nf, which hold several network forms at
 // once), so the gate reads this process's own footprint at every stage and
@@ -1368,7 +1368,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     std::fflush(stdout);
   }
 
-  // Incremental reuse (2opt-incr A+C), lgraph-compare edition: the PARTITIONER
+  // Incremental reuse, lgraph-compare edition: the PARTITIONER
   // rebuilt the region's pre-ABC logic into a throwaway lib (rb.pre_body, via the
   // SAME build_module construction the classic path uses -- a byte-stable
   // compare artifact, unlike a hand re-derivation which drifts). Structurally

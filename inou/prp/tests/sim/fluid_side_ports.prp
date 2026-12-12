@@ -2,7 +2,7 @@
 :name: fluid_side_ports
 :type: simulation
 */
-// 3f-fluid E: a Clock port spelled through a type alias is a side signal like
+// A Clock port spelled through a type alias is a side signal like
 // `c:Clock` (both passes now classify it alike; the desugar used to give it a
 // handshake tolg never minted), and a `wire` written inside a `try` is not
 // restored when the try aborts (it has no state, so restoring it added a

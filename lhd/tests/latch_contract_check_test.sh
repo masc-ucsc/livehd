@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# LIVE test for todo/livehd/2f-latch (M3) — THE CONTRACT CHECK (landed
+# LIVE test — THE CONTRACT CHECK (landed
 # 2026-07-20; this file was the fixme tracker that drove it). The
 # no-time-borrowing scope ruling is an ABSTRACTION PRECONDITION, not a
 # semantics: modeling a latch as a flop-with-enable that commits at the closing

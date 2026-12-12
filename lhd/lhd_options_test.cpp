@@ -957,6 +957,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                     "synth.route.port_access_retry",  "false"},
            {                  "synth.route.retry_branch_history",      "0"},
            {                            "synth.route.pocket_rip",      "0"},
+           {                       "synth.route.access_patterns",  "false"},
            {                      "synth.route.shared_pin_first",      "0"},
            {                   "synth.route.post_size_target_ps",      "0"},
            {                       "synth.route.post_size_cells",    "100"},

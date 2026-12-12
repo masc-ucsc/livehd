@@ -4,7 +4,7 @@
 :verifier_pass: 8
 :verifier_fail: 0
 */
-// 3f-fluid A: `.[valid]` folds at compile time wherever the value is static
+// `.[valid]` folds at compile time wherever the value is static
 // (docs 04-variables "Optional"): a known value is valid, `nil` is not, and
 // unknown bits (`0sb?`) are still a valid value.
 const k = 3

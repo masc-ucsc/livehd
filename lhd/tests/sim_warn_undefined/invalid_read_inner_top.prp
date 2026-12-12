@@ -1,4 +1,4 @@
-// 3f-fluid VP: a test that drives a unit directly still checks its outputs.
+// A test that drives a unit directly still checks its outputs.
 // `inner` is also instantiated by `outer`, so its output takes a hidden
 // valid and its own check is a top-only one: here `inner` IS the top, so the
 // check fires at its output when `go` drops on cycle 2.

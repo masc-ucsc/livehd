@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# End-to-end test for block-scoped synthesis attributes (2opt-freq B):
+# End-to-end test for block-scoped synthesis attributes:
 #   `{ ::[abc='<flow>', color=N] stmts }` makes the block its own synthesis
 #   partition region with a per-region ABC flow override.
 #

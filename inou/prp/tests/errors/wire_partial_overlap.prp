@@ -4,7 +4,7 @@
 :error: more than one driver
 */
 
-// 2c-wire — the bit-range exemption is about DISJOINTNESS, not about the write
+// The bit-range exemption is about DISJOINTNESS, not about the write
 // being partial. `w#[0..=3] = a; w#[4..=7] = b` is one net assembled from two
 // fields and is legal; two writes that land on the SAME lane are a genuine
 // double-drive, and upass.tolg chains them on one din accumulator, so the later

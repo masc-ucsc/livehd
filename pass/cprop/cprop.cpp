@@ -1233,7 +1233,7 @@ bool Cprop::try_constant_prop(hhds::Node_class& node, Inp_pins& inp_edges_ordere
   return false;
 }
 
-// P4 (todo/livehd/2a-aegraph.html): a Div/Rem with ONE operand disconnected.
+// P4: a Div/Rem with ONE operand disconnected.
 // A missing operand is an invalid value, and LGraph reads an invalid value as
 // all-unknown '?' owned by this node -- the same '?' that x/0 and x%0 give
 // (Q2, hlop Dlop::div_op/rem_op). Each rewrite below is a legal refinement
@@ -1294,7 +1294,7 @@ void Cprop::try_collapse_forward(hhds::Node_class& node, Inp_pins& inp_edges_ord
       return;
     }
     if (op == Ntype_op::Mux) {
-      // Q1 (todo/livehd/2a-aegraph.html): an out-of-range or disconnected
+      // Q1: an out-of-range or disconnected
       // selection is '?', so comparing only the CONNECTED arms is sound --
       // Mux(s, a, a, a) and Mux(s, a, <unconnected>, a) are both `a`, because
       // the '?' of every other selection may resolve to `a`.
@@ -2392,7 +2392,7 @@ void Cprop::scalar_sext(hhds::Node_class& node, Inp_pins& inp_edges_ordered) {
   // Sext(X,1) maps boolean 1 to -1. It preserves truthiness only, so bypass
   // it on a selector with a proven boolean input, never on a Mux data arm.
   // An n-ary Mux reads -1 as an OUT-OF-RANGE selection, which is '?' under Q1
-  // (todo/livehd/2a-aegraph.html), so resolving it to arm 2 (selector 1) is a
+  //, so resolving it to arm 2 (selector 1) is a
   // legal refinement there too.
   if (self_pos == 1 && is_bool01(wire_dpin)) {
     for (auto sink : consumer_sinks(node)) {

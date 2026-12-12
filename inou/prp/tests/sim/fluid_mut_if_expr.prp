@@ -2,7 +2,7 @@
 :name: fluid_mut_if_expr
 :type: simulation
 */
-// 3f-fluid cleanup round (item 10): an if expression stored whole into a
+// An if expression stored whole into a
 // `fluid mut` request is its statement form: `a = if ok { d } else { nil }`
 // is `if ok { a = d } else { a = nil }`, so the `nil` arm empties the request
 // (valid = ok) instead of making a valid request with an invalid payload (a

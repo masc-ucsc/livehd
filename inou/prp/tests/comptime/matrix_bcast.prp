@@ -5,7 +5,7 @@
 :verifier_fail: 0
 */
 
-// 2f-mem_multidim — the task's comptime example: a scalar initializer
+// The task's comptime example: a scalar initializer
 // broadcasts to every entry of a multi-dimensional array, and an element
 // write touches only its slot.
 mut b:[4][8]U8 = 13

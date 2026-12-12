@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# End-to-end test for `lhd pass semdiff` (task 2f-semdiff): the structural diff/match
+# End-to-end test for `lhd pass semdiff`: the structural diff/match
 # marks corresponding nodes of two lg: libraries with a shared `match` attribute,
 # and the diff is greppable (`tool grep match=0`) and visualizable
 # (`tool diff --match`). Covers: identical/commutative full match, a real

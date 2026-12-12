@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Post-legal domino sizing (2d-domplace G): synth.place.domino_sizing on a
+"""Post-legal domino sizing: synth.place.domino_sizing on a
 sky130 fixture given a second register rung, so each domino master has two
 drive variants: an up-size that displaces a neighbour, an output buffer once
 the top variant is in place, a growth a dense core cannot pack, a step past

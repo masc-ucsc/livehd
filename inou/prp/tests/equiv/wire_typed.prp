@@ -5,7 +5,7 @@
 :pyrope_top: wt
 */
 
-// 2c-wire — a TYPED wire narrows its driver to the declared width (Verilog net
+// A TYPED wire narrows its driver to the declared width (Verilog net
 // truncation), and the constraint must survive cprop's buffer collapse (O0 == O2).
 // Two consumers so the buffer cannot be trivially inlined away.
 pub comb wt(a:U8) -> (o1:U4, o2:U4) {

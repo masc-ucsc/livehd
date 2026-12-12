@@ -1801,7 +1801,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
           .fatal();
     }
     ++native_state_nodes_;
-    // Path boundary, not a cell (2opt-freq D): pass.abc keeps flops, latches,
+    // Path boundary, not a cell: pass.abc keeps flops, latches,
     // memories, and unsupported Div/Rem operators native — the Liberty stays
     // combinational. Each consumed output becomes a virtual primary input
     // arriving at 0, so the mapped cones on either side are still scored. A
@@ -2329,7 +2329,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
   const auto& pins = timer.pins();
   const bool render = !qor_path.empty();
 
-  // Every annotated gate output, kept for the timing report (2opt-freq D).
+  // Every annotated gate output, kept for the timing report.
   struct Arrival {
     float delay;
     std::string pin;

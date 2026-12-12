@@ -5,7 +5,7 @@
 :pyrope_top: top
 */
 
-// Regression for 2i-issues F (now FIXED): cgen must escape SystemVerilog-2012
+// Regression (now FIXED): cgen must escape SystemVerilog-2012
 // reserved words used as signal names. `packed` is an IEEE-1800 keyword. cgen's
 // get_scaped_name (inou/cgen/cgen_verilog.cpp) now escapes the full IEEE-1800
 // keyword set, so it emits `\packed ` (escaped) instead of a bare `packed` that

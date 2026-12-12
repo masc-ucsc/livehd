@@ -2,7 +2,7 @@
 :name: empty_tuple_unread_copy
 :type: equiv
 */
-// 3f-fluid A: copying one empty tuple register into another copies its valid,
+// copying one empty tuple register into another copies its valid,
 // but a valid nobody reads is no hardware: no valid flop and no implicit reset
 // is added, even when the unit reads some other `.[valid]` (here a module
 // with a plain `reset:U1` data input would otherwise clash with a minted

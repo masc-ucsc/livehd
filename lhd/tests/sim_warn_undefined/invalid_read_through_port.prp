@@ -1,4 +1,4 @@
-// 3f-fluid VP: a nil handed to a non-inlined comb crosses its input port and
+// A nil handed to a non-inlined comb crosses its input port and
 // comes back on its output port; the consumer commits it into a register.
 comb pass1(a:U8) -> (b:U8) {
   b = a

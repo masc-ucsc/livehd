@@ -1,4 +1,4 @@
-// 3f-fluid TG: token-region traps (todo/pyrope/3f-fluid.html). Registers with reset values that load
+// token-region traps. Registers with reset values that load
 // only under a rare enable (reset lands while their region is idle), a multi-bit enable (e != 0), the
 // update in the else arm (the register holds while the condition is one), a loop inside a region, an
 // issue-slot-like entry (fill-only payload next to fields updated every cycle) and a register read by

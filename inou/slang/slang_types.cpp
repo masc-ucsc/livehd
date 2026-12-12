@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-// Type mapping + the single materialize-conversion seam (todo/ 2s subtask A).
+// Type mapping + the single materialize-conversion seam.
 // LNAST is infinite-precision integer semantics: a lowered value always sits
 // in the range of its slang type, so widening is free and only truncation /
 // sign-reinterpretation emit nodes. CIRCT's materializeConversion is the

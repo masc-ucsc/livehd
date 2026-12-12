@@ -3,7 +3,7 @@
 :type: lgraph compile
 */
 
-// Flat combinational arithmetic fixture for pass.abc (task 2i-abc_arith):
+// Flat combinational arithmetic fixture for pass.abc:
 // adders (2- and 3-operand Sum) plus the comparators LT/GT/EQ, with no
 // hierarchy and no narrowing (every output is wide enough to hold its value),
 // so the design stays a clean combinational cone that ABC can bit-blast with

@@ -6,7 +6,7 @@
 :name_match_only: false
 */
 
-// 2f-mem_multidim — nested tuple init contents flatten row-major:
+// nested tuple init contents flatten row-major:
 // ((1,2),(3,4)) → entries 1,2,3,4 at flat addresses 0..3; `reset` restores
 // them per entry.
 pub mod mdi(reset:Reset, i:U1, j:U1) -> (z:U4@[0]) {

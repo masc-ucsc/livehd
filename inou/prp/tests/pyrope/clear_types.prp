@@ -2,8 +2,8 @@
 :name: clear_types
 :type: compile
 */
-// 3f-fluid D (docs 07-typesystem): `Clear` is a distinct Bool-like basic type,
-// like `Reset`. Every type position the not-implemented rejects of subtask K
+// Docs 07-typesystem: `Clear` is a distinct Bool-like basic type,
+// like `Reset`. Every type position the not-implemented rejects
 // used to cover now lowers: a port, an alias (also of an array), an enum field,
 // a lambda-type signature, a local, the bare type word as a value, and `does`.
 type Flush   = Clear

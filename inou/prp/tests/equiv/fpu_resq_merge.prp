@@ -6,8 +6,8 @@
 // the result queue of the MASC FPU (mascrtl code/fpu/rtl/fp_result_queue.v), a
 // priority merge of four unit results into one fflop stage (`s_res_q`). Each
 // arm TESTS an input's valid (`if add.[valid]`); the test is an observation,
-// never a consumption, so an input's retry never depends on its own valid
-// (decision Q9): mult_retry = add_valid || res_retry. The hand-written RTL has
+// never a consumption, so an input's retry never depends on its own valid:
+// mult_retry = add_valid || res_retry. The hand-written RTL has
 // res_retry_mult = res_retry | (add_ready & mult_ready), the same whenever
 // mult is valid (the golden keeps the Q9 form; see fpu_resq_merge.v). The
 // stage register is a fluid stage: no hand-written stage module.

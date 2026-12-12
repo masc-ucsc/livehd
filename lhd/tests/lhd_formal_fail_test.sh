@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 2f-formal FAIL policy: a refuted (definitive counterexample) formal property —
+# FAIL policy: a refuted (definitive counterexample) formal property —
 # assert / assume / Hotmux one-hotness — is RECORDED as a build error and the
 # build fails (exit != 0), but the compile CONTINUES so cgen still emits the
 # design with the failing check kept as a runtime check (never elided, never
@@ -105,7 +105,7 @@ grep -q '"code":"onehot-violated"' "$DIAG" || fail "missing onehot-violated diag
 [ -s "$VOUT" ] || fail "compile must CONTINUE (not fatal-abort) and still emit on a refuted Hotmux"
 
 # ---------------------------------------------------------------------------
-# 3b. pass.satopt keeps every observable check (todo/livehd/2s-satopt B): the
+# 3b. pass.satopt keeps every observable check: the
 #     overlapping `unique if` feeds only an arm satopt proves never selected,
 #     so its data becomes dead -- the exclusivity obligation still fails the
 #     build. A failing assert survives satopt the same way.
@@ -375,4 +375,4 @@ expr = d.group(1)
 assert "c1" in expr and "c2" in expr, f"write enable {sig} = {expr} must depend on BOTH guards"
 PYEOF
 
-echo "PASS: 2f-formal FAIL policy (record+continue+emit; proven clean; modes; not-enough-top defers; on_refute downgrade; R1 dead-guard vacuity warning; 2026-07-26 review fixes)"
+echo "PASS: formal FAIL policy (record+continue+emit; proven clean; modes; not-enough-top defers; on_refute downgrade; R1 dead-guard vacuity warning; 2026-07-26 review fixes)"

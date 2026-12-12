@@ -2,7 +2,7 @@
 :name: fraw_stage
 :type: equiv
 */
-// 3f-fluid FM: a `fluid stage` inside a raw fluid block (`fluidcheck=false`)
+// A `fluid stage` inside a raw fluid block (`fluidcheck=false`)
 // follows the mod rules: it stores the fluid input `a` whole (`a.[retry]` is
 // the stage's retry, read live since the body never writes it), and the body
 // drives the output handshake itself from `t`. The result is the same fluid

@@ -7,7 +7,7 @@
 :verify_refuted: 0
 */
 
-// todo/livehd/2f-latch tracker (fixme) — BMC twin of the sim fixture
+// BMC twin of the sim fixture
 // tests/sim/latch_sim_basic_lane.prp: the SAME window-capture-and-hold property,
 // self-checking (a cycle counter drives the stimulus, so there are no free
 // data inputs for the solver to abuse), stated as design-body asserts for
@@ -17,13 +17,13 @@
 // REFUSAL: no obligation is checked; M0 replaced the old exit-0 vacuous pass).
 // The harness fails on the zero proven count.
 // Flips green when the native encoder learns the commit-class latch encoding
-// (2f-latch M4).
+//.
 //
 // CONVENTIONS this fixture bakes (mirror them in any new dual fixture):
 //   * the property is stated TWICE across the twin files — body asserts here,
 //     test-block asserts in the sim twin — because today test-block asserts
 //     are invisible to formal verify AND body asserts are not executed by
-//     `lhd sim` (cgen_sim.cpp skips lgassert subs; 2f-formal runtime-fallback);
+//     `lhd sim` (cgen_sim.cpp skips lgassert subs; the formal runtime fallback);
 //   * `implies` form, NOT `if guard { assert(...) }`: an assert inside an if
 //     block LOSES its guard when hoisted into a formal obligation and refutes
 //     spuriously at cycle 0 (verified 2026-07-20);

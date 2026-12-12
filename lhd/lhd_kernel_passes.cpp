@@ -258,7 +258,7 @@ void semdiff_command(Options& opts, Result& res) {
                                             hier, o.id_granularity, inline_absent ? " inline_absent:true" : ""));
 
   // The state-correspondence stats line — the per-def and aggregate instrument
-  // for iterating on the tier-2 matcher (2f-lec two-tier correspondence).
+  // for iterating on the tier-2 matcher (two-tier correspondence).
   auto print_state = [](std::string_view tag, const livehd::semdiff::State_stats& st) {
     std::print(
         "semdiff[state]{}: state ref/impl {}/{} (mems {}/{}), name-paired {} (grouped {}/{}), full-paired {} ({} rounds), "
@@ -681,7 +681,7 @@ void set_top_label(const Options& opts, const Eprp_var& var, Eprp_var::Eprp_dict
 }
 
 // Slurp a pass's "qor" sidecar label into the envelope's "qor" member so an
-// agent loop reads its score straight from --result-json (2opt-freq A/D).
+// agent loop reads its score straight from --result-json.
 void embed_qor_sidecar(const Eprp_var::Eprp_dict& labels, Result& res) {
   auto qit = labels.find("qor");
   if (qit == labels.end() || qit->second.empty() || !fs::exists(qit->second)) {
@@ -1067,7 +1067,7 @@ void pass_command(Options& opts, Result& res) {
       ensure_dir(lg_out->path);
       labels["out"] = lg_out->path;
     }
-    // QoR sidecar (2opt-freq A): default under --workdir. A stats request
+    // QoR sidecar: default under --workdir. A stats request
     // without a user workdir gets an ephemeral sidecar. A native mapper's report
     // is written even without --stats: qor.json is embedded in the result (for
     // mapped USYN output that is the technology-map report), while the native
@@ -1103,7 +1103,7 @@ void pass_command(Options& opts, Result& res) {
     if (opts.stats) {
       labels["stats"] = "true";
     }
-    // Incremental region cache (2opt-incr): lives under the USER's workdir,
+    // Incremental region cache: lives under the USER's workdir,
     // exactly like lec's formal_cache.json -- a scratch workdir would make
     // every run cold, so no --workdir means no cache. The location is kernel
     // policy, not a user knob (set AFTER merge_sets on purpose); the user
@@ -1149,7 +1149,7 @@ void pass_command(Options& opts, Result& res) {
     }
   } else if (sub == "opentimer") {
     // `lhd pass opentimer --top <module> lg:net cells.lib [file.sdc file.spef]`
-    // (2opt-freq D): STA on ONE tech-mapped module. Timing files are the bare
+    //: STA on ONE tech-mapped module. Timing files are the bare
     // positional args after the subcommand (like `pass liberty gensim`);
     // `files` is a kernel-managed label, so the kernel builds it here.
     std::vector<std::string> tfiles(opts.files.begin() + 1, opts.files.end());
@@ -1272,7 +1272,7 @@ void pass_command(Options& opts, Result& res) {
     merge_sets(opts, "pass.formal", labels);
     run_step("pass.formal", var, labels, opts, res);  // marks proven/runtime_check in place; errors on a real violation
   } else if (sub == "single_edge") {
-    // 2f-latch M8 step 1f. Deliberately NOT part of any recipe and NOT reachable
+    // Deliberately NOT part of any recipe and NOT reachable
     // from `lhd compile`: edge normalization is for verification and simulation
     // only (slot enables and a phase divider cost QoR, and the netlist handed to
     // ABC must still hold a real always_latch). This subcommand exists so the

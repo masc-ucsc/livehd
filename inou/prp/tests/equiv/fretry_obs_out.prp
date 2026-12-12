@@ -2,9 +2,9 @@
 :name: fretry_obs_out
 :type: equiv
 */
-// Owner ruling R-A (2026-11-29), the output side of fretry_obs: `if p.[retry]`
-// writes p only when it is not retried, yet p's valid leaves its own retry out
-// (decision Q9). Before the ruling p_valid was b_valid && !p_retry.
+// Owner ruling (2026-11-29), the output side of fretry_obs: `if p.[retry]`
+// writes p only when it is not retried, yet p's valid leaves its own retry out.
+// Before the ruling p_valid was b_valid && !p_retry.
 pub fluid fretry_obs_out(b:U8) -> (p:U8) {
   if p.[retry] { } else { p = b }
 }

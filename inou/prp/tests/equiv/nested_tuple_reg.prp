@@ -5,7 +5,7 @@
 :pyrope_top: nested_tuple_reg
 */
 
-// 2f-nested_type — a NESTED tuple type used as register storage. It splits into
+// A NESTED tuple type used as register storage. It splits into
 // one flop per LEAF, named by the dotted path (`ctl.ex.aa`), exactly as the
 // flat spelling splits per field.
 //

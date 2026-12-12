@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 2h-set_path: the --set/--config option namespace matches the command path
+# The --set/--config option namespace matches the command path
 # (`lhd pass color` -> pass.color.*), and a key may drop any leading segment
 # the command words to its LEFT already supply. All forms below set the same
 # canonical pass.color.continuous and must behave identically; a fully

@@ -2,7 +2,7 @@
 :name: stage_else_token
 :type: simulation
 */
-// 3f-fluid B (R1): both arms of an if computed at stage 0 run at stage 1 for
+// Both arms of an if computed at stage 0 run at stage 1 for
 // the token of that cycle; the else arm's valid (`!c` one cycle ago) is
 // delayed as a whole, so after a reset there is no token and neither arm
 // runs (copying the negation over a delayed `c` would fire the else arm in

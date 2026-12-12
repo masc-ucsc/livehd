@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// 2f-fcore verdict cache (todo/livehd/2f-fcore.html §3): --workdir-persistent
+// Verdict cache: --workdir-persistent
 // definitive-verdict records + strategy hints for the formal engines.
 //
 // Soundness (rule F): only DEFINITIVE verdicts are cached — v1 stores PROVEN
@@ -66,7 +66,7 @@ struct Budget_attempt {
   long long spent_work  = 0;  // work ticks it spent (stats)
 };
 
-// Fifth record kind (2f-lec tier-2): state-pair hints — the uncertain flop
+// Fifth record kind (tier-2): state-pair hints — the uncertain flop
 // pairs that participated in a PASS, keyed by canonical entity NAME like
 // strategy hints (and surviving salt like them), so a warm run injects the
 // known-good pairing without re-running semdiff's signature pass. UNLIKE

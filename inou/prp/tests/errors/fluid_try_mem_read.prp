@@ -4,7 +4,7 @@
 :error: is written inside a .try. and read after it
 :help: read it inside that
 */
-// 3f-fluid E: a memory written in a try lands only when the try commits, so
+// A memory written in a try lands only when the try commits, so
 // a read after the try in the same stage cannot see it in program order.
 pub fluid fluid_try_mem_read(wa:U2, wd:U8, ra:U2) -> (o:U8) {
   reg m:[4]U8 = 0

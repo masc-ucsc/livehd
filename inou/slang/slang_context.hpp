@@ -1,8 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// Direct SystemVerilog -> LNAST lowering context (todo/verilog/2s.html
-// subtask A). One Slang_context per slang Compilation; the per-concern
+// Direct SystemVerilog -> LNAST lowering context.
+// One Slang_context per slang Compilation; the per-concern
 // visitor code lives in:
 //   slang_structure.cpp - modules, ports, processes, instances, generate
 //   slang_stmt.cpp      - statements (if/case/loops/blocks)
@@ -167,7 +167,7 @@ struct Slang_module_state {
   absl::flat_hash_map<const slang::ast::Scope*, absl::flat_hash_map<const slang::ast::Symbol*, std::pair<int, bool>>>
       net_census_cache_;
   absl::flat_hash_set<const slang::ast::Symbol*>
-      wire_syms_;  // 2c-wire — comb-cycle nets: declared `wire` so reads are position-independent
+      wire_syms_;  // comb-cycle nets: declared `wire` so reads are position-independent
   // A `wire` net that is MULTIPLY written (a case/priority-if or bit-slice
   // pattern) cannot be a single-driver wire directly. It is SPLIT: the writes
   // go to a `mut <name>` accumulator (program-order last-wins), reads through

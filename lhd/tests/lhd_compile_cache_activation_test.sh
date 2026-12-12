@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 3f-fluid B/FIN: a callee reached from a call under a runtime `if` arm gets
+# A callee reached from a call under a runtime `if` arm gets
 # the activation ABI (`__valid`, and on a `pipe[N]` the stage valid taps
 # `__valid_v1` ..), so its interface depends on its CALLERS. Turning an
 # unconditional call into a conditional one (or back) in an edited importer must

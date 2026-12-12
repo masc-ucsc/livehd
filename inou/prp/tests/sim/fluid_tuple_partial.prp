@@ -2,7 +2,7 @@
 :name: fluid_tuple_partial
 :type: simulation
 */
-// 3f-fluid E (decision Q7, Semantic cleanups): a tuple output is one token,
+// A tuple output is one token,
 // written when the whole tuple is or when every field it ever writes by a field
 // path is. `r` writes q only under c, so r is valid only then (it used to be
 // valid with an undefined q); `s` writes both fields on every path.

@@ -2,7 +2,7 @@
 :name: fluid_const_out_retry
 :type: simulation
 */
-// 3f-fluid L (review fix): `r.[retry]` is a fact of the fluid output r, not of
+// `r.[retry]` is a fact of the fluid output r, not of
 // the value assigned to it: `r = 0` followed by `a.[retry] = r.[retry]` reads
 // the consumer's retry (before the fix constant propagation read `0.[retry]`
 // and the compile failed with fluid-attr-not-fluid). Raw and inferred.

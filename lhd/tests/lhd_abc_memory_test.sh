@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 2opt-incr subtask 0: `lhd pass <mapper>` memory admission.
+# `lhd pass <mapper>` memory admission.
 #
 # A region is bit-blasted into ABC, so a whole-design region costs millions of
 # gates and several network forms at once — a flat XSCore run reached 221 GB on

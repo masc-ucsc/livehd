@@ -2,7 +2,7 @@
 :name: empty_reg_enable
 :type: equiv
 */
-// 3f-fluid A (R5): the payload's `enable=` gates the valid too (a write the
+// The payload's `enable=` gates the valid too (a write the
 // enable blocks neither stores the data nor fills the register), an explicit
 // `reset_pin=` empties the register without resetting its payload, and a
 // design that already names a register `t_valid` keeps that name (the

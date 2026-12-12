@@ -2,7 +2,7 @@
 :name: valid_port_user_name
 :type: simulation
 */
-// 3f-fluid VP: a declared port spelled like a hidden valid port is data: the
+// A declared port spelled like a hidden valid port is data: the
 // simulator ties only the hidden ports tolg mints (it names them), so the value
 // a test drives on `foo__valid` arrives.
 pub mod valid_port_user_name(foo:U8, foo__valid:Bool) -> (o:Bool@[0], d:U8@[0]) {

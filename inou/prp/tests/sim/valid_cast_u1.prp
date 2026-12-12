@@ -2,7 +2,7 @@
 :name: valid_cast_u1
 :type: simulation
 */
-// 3f-fluid G cleanup: a handshake read is a Bool like any other, so a scalar
+// A handshake read is a Bool like any other, so a scalar
 // cast converts it (`U1(x.[valid])` was rejected with "no scalar operand"):
 // directly, through a const copy, and widened.
 pub mod valid_cast_u1(v:Bool, a:U4) -> (o:U1@[0], c:U1@[0], w:U3@[0]) {

@@ -234,7 +234,7 @@ TEST(DesignPrepare, ClockExpansionRefusalDiscardsPrivateCopyAndPreservesSource) 
 // either, ::guarded only the guarded one, ::none neither), but the expansion's
 // fold is the e-graph engine, whose flatten rule already merges a same-color
 // Or chain into one n-ary Or, so every mode ends with one Or and the reassoc
-// step has nothing left to absorb (todo 2a-treeaeg: loop_reassoc vs flatten).
+// step has nothing left to absorb (loop_reassoc vs flatten).
 // The source graphs never change.
 TEST(DesignPrepare, LoopReassocMergesGuardedChainsForGuardedAndEveryChainForAll) {
   namespace gu = graph_util;

@@ -2,7 +2,7 @@
 :name: doc_fluid_lat_attrs
 :type: compile
 */
-// 3f-fluid: the example at docs/docs/pyrope/06d-fluid.md must compile. The
+// The example at docs/docs/pyrope/06d-fluid.md must compile. The
 // protocol attributes are accepted and ignored with a TBD warning (owner ruling
 // 2026-12-02; tests/warnings/fluid_config_tbd.prp checks the warning).
 // The text between the two marker lines is the snippet, verbatim;

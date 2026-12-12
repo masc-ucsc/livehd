@@ -1,7 +1,7 @@
 # pass/satopt — bounded, proof-backed logic simplification
 
-`pass/satopt` is one engine with independently selectable stages
-(todo/livehd/2s-satopt). It simplifies an LGraph with rewrites that are each
+`pass/satopt` is one engine with independently selectable stages.
+It simplifies an LGraph with rewrites that are each
 proven, commits them to the graph, and reports what each stage cost and did.
 It is an independent pass (no mapper runs it, and it needs no ABC). It runs in
 these places:

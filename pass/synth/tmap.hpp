@@ -62,7 +62,7 @@ struct Tmap_options {
   // abc_map.hpp). The native provider always covers with the library's delays.
   bool timed_cells = false;
   std::string cache_directory;  // internal; empty disables mapped reuse
-  // What a placement of this design measured at the roots of an earlier mapping (todo 2t-tmap, step 5). A provider
+  // What a placement of this design measured at the roots of an earlier mapping. A provider
   // that keeps a cover applies it to a region it maps whose logic is the one that was measured. Null: none.
   std::shared_ptr<const Physical_record> physical;
   std::optional<double> timing_window_percent;  // recorded timing in cold cover rounds, when selected

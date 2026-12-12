@@ -2,7 +2,7 @@
 :name: aeg_tree_fold
 :type: equiv
 */
-// The tree aegraph (upass/aeg, todo 2a-treeaeg) with every rule on, against a golden that never went through
+// The tree aegraph (upass/aeg) with every rule on, against a golden that never went through
 // it: shared sums read one name (x, y, z), a difference of one value is the constant 0 its reader takes (p), a
 // compare of one value with itself is `true` (e), products by powers of two are shifts rewritten in place (m, n),
 // and a const alias is read through its name (w). The pyrope-vs-pyrope aeg_tree_* groups LEC a forwarded

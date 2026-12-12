@@ -11,5 +11,5 @@ Criticality coloring (populate_table / backpath_set_color), pending rework:
 The timing report (timing.json / envelope "qor", see README.md) does not
 depend on this coloring — only `--set pass.opentimer.margin` users see it.
 The historical set_mask/lgshell failures listed here previously are gone: the
-driver is `lhd pass opentimer` (2opt-freq D) and masks route through the pin
+driver is `lhd pass opentimer` and masks route through the pin
 tracker; see //lhd/tests:lhd_opentimer_test.

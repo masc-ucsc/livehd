@@ -28,7 +28,7 @@ namespace {
 }  // namespace
 
 // find, and a def with no gate at all is not touched in any way.
-// 2f-latch M9 — RECOGNIZE instantiated clock gates as `Clock_cell`, everywhere
+// RECOGNIZE instantiated clock gates as `Clock_cell`, everywhere
 // the hierarchical driver will encode. Runs BEFORE the inline+fold below, and
 // takes precedence over it: what this recognizes, the fold never sees.
 //

@@ -2,7 +2,7 @@
 :name: doc_fluid_raw_payload
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:448 must elaborate.
+// The example at docs/docs/pyrope/06d-fluid.md:448 must elaborate.
 // The text between the two marker lines is the snippet, verbatim (indented into a body);
 // anything else only declares what it names.
 fluid slowinc(a:U8) -> (r:U9) { r = a + 1 }

@@ -5,7 +5,7 @@
 :pyrope_top: wreg
 */
 
-// 2c-wire — the next-state-read pattern that replaces a register's `.[defer]`:
+// The next-state-read pattern that replaces a register's `.[defer]`:
 // name the next-state value as a `wire` (`nx`) and feed BOTH the register and
 // the consumer. `o` sees the in-cycle value (a+1) combinationally, while `r`
 // holds the registered (one-cycle-late) copy.

@@ -13,7 +13,7 @@
 #include "physical_emission.hpp"
 
 namespace livehd::domplace {
-// Provisional two-row LEF abstracts for domino masters (2d-domplace C) and the
+// Provisional two-row LEF abstracts for domino masters and the
 // transformed pin-access check that F repeats on placed frames.
 //
 // One PG edge rail of the reference inverter in rail-local DBU: y about the

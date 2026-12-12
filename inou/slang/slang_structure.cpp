@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-// Module / process / instance lowering (todo/ 2s subtasks A+C). Two-phase
+// Module / process / instance lowering. Two-phase
 // like CIRCT Structure.cpp: each module body is collected (state-variable
 // classification seeded from always-block timing patterns, the yosys-slang
 // async_pattern.cc model) before its members lower in source order. Every
@@ -2250,7 +2250,7 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
         latch_syms_.insert(sym);
       }
     }
-    // INFERRED LATCH from a BLOCKING write (2f-latch). A level-sensitive process
+    // INFERRED LATCH from a BLOCKING write. A level-sensitive process
     // that leaves a variable unwritten on some path is a latch, not comb — the
     // textbook `always @(*) if (en) q = d;`. Before this, such a block was
     // classified as pure combinational logic and emitted `q = en ? d : X`, so the
@@ -3788,7 +3788,7 @@ void Slang_context::declare_value_symbol(const slang::ast::ValueSymbol& sym, boo
   auto ti = tinfo(type);
   auto name = lname_of(sym);
 
-  // 2c-wire — a net in a combinational dependency cycle is a `wire`: its single
+  // A net in a combinational dependency cycle is a `wire`: its single
   // continuous driver is the net's value, and reads of it are position-
   // independent (a read before the driver binds to the resolved net). No poison
   // init (that would be a competing driver) — the driver supplies the value.
@@ -6141,7 +6141,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
 
   // ── pass 4: emit ──────────────────────────────────────────────────────────
   // Cyclic drivers emit last (after the topologically-ordered ones); their nets
-  // are declared `wire` (2c-wire), so a forward read binds to the resolved net.
+  // are declared `wire`, so a forward read binds to the resolved net.
   //
   // Split wires (multiply-written): pre-declare `mut <tmp>` (poison) + `wire
   // <net>` (real width) up front, before any driver — the wire is
@@ -8798,7 +8798,7 @@ std::optional<std::string> Slang_context::read_xmr(const slang::ast::ValueSymbol
 }
 
 void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
-  // 2c-wire — a cyclic handshake's forward reference to a not-yet-lowered net is
+  // A cyclic handshake's forward reference to a not-yet-lowered net is
   // handled by declaring that net a `wire` (position-independent reads), so no
   // transient cycle flag needs preserving across the recursive lower_module.
   const auto& definition = inst.getDefinition();

@@ -199,7 +199,7 @@ class PrpRunner:
         # so an error at any stage (parse, upass) is caught. run_error() adds
         # the --emit diagnostics: slot itself.
         #
-        # Optional `:tolg: 1` header tag (task 1r): extend the pipeline with
+        # Optional `:tolg: 1` header tag: extend the pipeline with
         # the LNAST->LGraph compilation (lg: emit) so errors that
         # only fire at tolg (e.g. a func_call with no hardware lowering) are
         # exercisable as error tests.
@@ -249,7 +249,7 @@ class PrpRunner:
         # per-module Verilog into `odir`. run_equiv() then LECs the generated
         # Verilog against the sibling golden `.v` via default lhd lec.
         #
-        # Optional `:reset_style: async` header tag (task 2d-reg): set the
+        # Optional `:reset_style: async` header tag: set the
         # upass.reset_style elaboration flag so the implicit-reset flops wire
         # an async reset and the golden can assert the async always-block.
         cmd = self.lhd_upass(test, 'equiv')
@@ -766,7 +766,7 @@ class PrpRunner:
         # `:equiv_impl_grep:` / `:equiv_impl_grep_not:` (repeatable) pin a shape of
         # the Verilog LiveHD emits for the Pyrope side (impl.v; Python re,
         # MULTILINE): what the output-only LEC and the by-name state pairing
-        # cannot see, such as a register's enable (3f-fluid H). The plain leg
+        # cannot see, such as a register's enable. The plain leg
         # only: -bitfuzz reshapes the wires the patterns name.
         impl_txt = None
         for tag, want in () if self.equiv_sets else (('equiv_impl_grep', True), ('equiv_impl_grep_not', False)):

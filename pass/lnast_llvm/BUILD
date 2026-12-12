@@ -153,7 +153,7 @@ sh_test(
     data = glob(["tests/*.sv", "tests/*.prp", "tests/gen_tb.py"]) + ["//lhd", ":lnast_llvm_run"],
 )
 
-# 3f-fluid TG: token-region kernels (LHD_SIM_LNAST_REGION): traces identical across REGION x GATE x CHUNK,
+# token-region kernels (LHD_SIM_LNAST_REGION): traces identical across REGION x GATE x CHUNK,
 # idle region kernels never called, the Pyrope testbench and a checkpoint replay agree.
 sh_test(
     name = "token_region_test",

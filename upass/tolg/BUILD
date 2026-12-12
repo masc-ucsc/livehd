@@ -80,7 +80,7 @@ sh_test(
 )
 
 # A `clear=`/`clock=` argument of a fluid call is a side signal: its source
-# never joins the valid demand (3f-fluid cleanup round, item 9;
+# never joins the valid demand (
 # tests/fluid_side_arg_valid_test.sh).
 sh_test(
     name = "fluid_side_arg_valid_test",

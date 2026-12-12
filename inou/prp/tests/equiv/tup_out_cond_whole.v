@@ -1,4 +1,4 @@
-// Golden for tup_out_cond_whole (2i-issues D residual). The tuple output flattens
+// Golden for tup_out_cond_whole. The tuple output flattens
 // to escaped leaf ports \p.first / \p.second; the conditional whole-tuple write
 // must select per arm on c.
 module top(input c, output [7:0] \p.first , output [7:0] \p.second );

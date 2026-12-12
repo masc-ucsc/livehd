@@ -368,7 +368,7 @@ struct Rt_ctx : prp_tb::Rt {
   // firing costs one byte test instead of building and looking up a string pair every flagged cycle. Only grows with
   // `reported`; restore_checkpoint replaces `reported` and clears it.
   std::vector<std::vector<uint8_t>> inst_seen;
-  size_t undefined_errors = 0;  // fatal sites hit (3f-fluid C): each fails the test
+  size_t undefined_errors = 0;  // fatal sites hit: each fails the test
 };
 
 long poll_period(const Ckpt_cfg& c) { return c.every > 0 ? c.every : 256; }
@@ -1061,7 +1061,7 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
       continue;  // a trace replay re-runs a test that already reported
     }
     if (u.fatal) {
-      // 3f-fluid C (decision Q4): a value that may be invalid (`nil`) reached a
+      // A value that may be invalid (`nil`) reached a
       // commit point the compiler could not prove valid, and it was invalid.
       std::fprintf(stderr,
                    "lhd sim: error: %s at %s%s: the committed value is invalid (nil); later occurrences at this site are not "
@@ -1881,7 +1881,7 @@ int main(int argc, char** argv) {
     }
 
     long fails = -1;
-    long invalid_reads = 0;  // 3f-fluid C: invalid-read checks hit (part of `fails`)
+    long invalid_reads = 0;  // invalid-read checks hit (part of `fails`)
     Fail_info first;
     std::string eval_json;
     uint64_t sim_cycles = 0;
@@ -2062,7 +2062,7 @@ int main(int argc, char** argv) {
             fails = run(&rt, state.data(), args.data());
             if (fails >= 0 && rt.undefined_errors > 0) {
               invalid_reads = static_cast<long>(rt.undefined_errors);
-              fails += invalid_reads;  // 3f-fluid C: an invalid read fails the test
+              fails += invalid_reads;  // An invalid read fails the test
             }
             for (const auto& inst : t["instances"].GetArray()) {
               if (!inst.HasMember("eval_word")) {
@@ -2152,7 +2152,7 @@ int main(int argc, char** argv) {
       std::printf("FAIL %s (%s)\n", name.c_str(), err.c_str());
       ++fail_tests;
     } else if (fails > 0) {
-      // An invalid read (3f-fluid C) is counted apart from the failed asserts.
+      // An invalid read is counted apart from the failed asserts.
       std::string what = std::format("{} assert(s) failed", fails - invalid_reads);
       if (invalid_reads > 0) {
         what = fails == invalid_reads ? std::format("{} invalid read(s)", invalid_reads) : std::format("{}, {} invalid read(s)", what, invalid_reads);

@@ -3,7 +3,7 @@
 :type: error
 :error: comb
 */
-// todo/livehd/2f-latch M0 fail-closed test.
+// Latch fail-closed test.
 //
 // Ruling (user, 2026-07-20): a `comb` may hold NO reg, latch or not —
 // combinational logic is all at cycle 0 and holds no state.

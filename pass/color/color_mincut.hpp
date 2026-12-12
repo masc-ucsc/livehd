@@ -2,7 +2,7 @@
 #pragma once
 
 // Min-cut partitioning via the external VieCut library (ported from
-// pass/label/label_mincut, 2c-color). Gathers the non-const/non-IO nodes, emits
+// pass/label/label_mincut). Gathers the non-const/non-IO nodes, emits
 // a METIS connectivity file, runs VieCut, and colors from the partition.
 
 #include <string>

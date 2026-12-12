@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 3f-fluid VP: with a named top (--top), only the units the top reaches decide
+# With a named top (--top), only the units the top reaches decide
 # the hidden `<entry>__valid` ports, so a caller the top never reaches (a dead
 # wrapper, or another file) cannot change the top's interface: the emitted
 # module is the same with and without it, and has no hidden port.

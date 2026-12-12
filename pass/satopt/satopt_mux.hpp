@@ -53,7 +53,7 @@ std::shared_ptr<const Satopt_result> mux_satopt(hhds::Graph* graph, const Mux_pr
 Mux_satopt optimize_muxes(hhds::Graph* graph, const Mux_prover& prover, std::string_view cache_dir = {}, bool all_regions = false,
                           Profile profile = Profile::synthesis, Meter* meter = nullptr);
 
-// Hotmux collapse (todo/livehd/2s-satopt I). A Hotmux whose `unique if`
+// Hotmux collapse. A Hotmux whose `unique if`
 // exclusivity is proven -- globally, never under a parent's context -- is
 // stamped proven, the obligation formal would discharge; cprop's mux sharing
 // (pass/cprop/cprop_mux.cpp: region collection, composed activation

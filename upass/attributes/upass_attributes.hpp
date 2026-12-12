@@ -415,7 +415,7 @@ private:
   // first foldable answer.
   std::optional<Dlop> resolve_value(std::string_view var) const;
   std::optional<Dlop> derive_valid(std::string_view base) const;
-  // 3f-fluid A: names (and their tuple roots) an explicit `x.[valid] = c`
+  // names (and their tuple roots) an explicit `x.[valid] = c`
   // writes. Their valid is path-dependent, so `.[valid]` never folds here.
   absl::flat_hash_set<std::string> valid_written_;
 };

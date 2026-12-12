@@ -1,4 +1,4 @@
-// Golden for 2i-issues C (corner): tuple input port read inside match arms.
+// Golden: tuple input port read inside match arms.
 //   res = match s { 0->x ; 1->y ; 2->x+y ; else 0 }  as a 5-bit value.
 module \tup_in_match.top (
    input  [3:0] \ar.x

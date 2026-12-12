@@ -3,7 +3,7 @@
 :type: error
 :error: cannot bind boolean value to input .v. of .sub.
 */
-// 3f-fluid G cleanup: a handshake read is a Bool, so it does not bind to an
+// A handshake read is a Bool, so it does not bind to an
 // integer (`U1`) input; pass `U1(x.[valid])`.
 mod sub(v:U1) -> (o:U1@[0]) { o = v }
 

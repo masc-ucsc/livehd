@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// pass/aegraph/runtime: the analyses a rule guard may ask about (milestone G).
+// pass/aegraph/runtime: the analyses a rule guard may ask about.
 //
 // Every analysis a guard can name is declared in rules/analyses.decl (with the :spec that is both the
 // hypothesis of its proof obligations and the sampler of the generated fuzz) and implemented here, in

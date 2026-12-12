@@ -145,7 +145,7 @@ struct Preroute_settings {
 };
 namespace gui {
 int serve_frozen_owner(int socket, int parent, uint64_t native_identity = 0);
-class Session;  // pass/place/gui/gui_session.hpp (2i-interact)
+class Session;  // pass/place/gui/gui_session.hpp
 }  // namespace gui
 using Clock_driver_pins = std::set<std::pair<Name, Name>>;
 struct Options {
@@ -402,7 +402,7 @@ struct Options {
   // synth.place.reset_fanout: the pre-placement reset buffer tree of every mapper
   // (reset_tree.hpp): a reset net with more loads is dealt through buffers of at
   // most this many loads (0: off). `reset_pins`, by LEF macro, adds reset pins the
-  // Liberty does not describe: the domino storage resets (RST) of 2d-domplace U22.
+  // Liberty does not describe: the domino storage resets (RST).
   unsigned reset_fanout = 0;
   // synth.place.pcrs: rebuild every reset distribution as a balanced pipelined tree (pass.pcrs) with
   // `reset_fanout` loads per driver, and treat the reset as data. Off: the pre-pcrs buffer tree and the
@@ -588,7 +588,7 @@ struct Options {
   Rank_trees gp_rank_trees;                      // when set, GP timing checkpoints rank from numeric trees
   std::shared_ptr<timing::Whatif*> gui_journal;  // owned by the private detailed evaluator
   Rank gui_evaluate;                             // explicit full timing at published coordinates
-  Rank gui_rank;                                 // 2i-interact: read-only timing refresh for the panel
+  Rank gui_rank;                                 // read-only timing refresh for the panel
   double fp_minimum = 3000, fp_attraction = .25, fp_repulsion = 5, fp_anchor = .25;
   bool fp_distance_attraction = true;
   bool fp_anchor_macros_only = false;  // frozen targets; retain all-member normalization

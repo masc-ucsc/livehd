@@ -20,7 +20,7 @@
 // Measured at scale on minion, where cvc5 cannot mop up: 52 of
 // minion_dcache_top's 78 residual cuts and all four of vpu_lane's come from
 // exactly this, and minion_dcache_top reaches PROVEN the moment its four comb
-// boxes are expanded. Note the residue also violates 2f-lec's own acceptance
+// boxes are expanded. Note the residue also violates LEC's own acceptance
 // criterion, "collapse yields the same verdict as expansion".
 //
 // instance_collapse_order already covers a purely combinational parent; the

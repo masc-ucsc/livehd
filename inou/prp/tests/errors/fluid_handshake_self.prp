@@ -4,7 +4,7 @@
 :error: is computed by this fluid stage itself
 :help: the producer's valid
 */
-// 3f-fluid E: a stage reads a handshake bit it computes.
+// A stage reads a handshake bit it computes.
 pub fluid fluid_handshake_self(a:U8) -> (r:U8) {
   if a.[retry] {  // locate_error_here
     r = 0

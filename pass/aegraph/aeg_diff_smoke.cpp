@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// Random-DAG differential fuzzer (todo/livehd/2a-aegraph.html, milestone C).
+// Random-DAG differential fuzzer.
 //
 // Each iteration generates a random combinational DAG over the comb vocabulary
 // in unbounded integers (no truncation: every interior cell is stamped with a

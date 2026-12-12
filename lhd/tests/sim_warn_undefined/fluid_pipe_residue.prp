@@ -1,4 +1,4 @@
-// 3f-fluid G (R7), the run-time residue of the pipe-in-fluid check: the
+// The run-time residue of the pipe-in-fluid check: the
 // credit scheme of inou/prp/tests/sim/fluid_pipe_credit.prp with one credit too
 // many (3 tokens for a two-entry fluid stage). The compiler cannot prove the
 // loss (the arrival stage only waits on the fluid flop), so the check stays

@@ -2,7 +2,7 @@
 :name: fluid_raw_div_ip
 :type: simulation
 */
-// 3f-fluid L (decision Q11): a raw fluid block. `fluidcheck=false` keeps the
+// A raw fluid block. `fluidcheck=false` keeps the
 // fluid ports of `div_ip` (its caller binds it with `fluid` and sees an
 // ordinary valid/retry handshake) and makes the body raw: nothing is inferred,
 // it instantiates a `mod` (a multi-cycle divider with its own start/ready and

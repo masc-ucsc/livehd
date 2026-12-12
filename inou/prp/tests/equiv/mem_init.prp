@@ -5,7 +5,7 @@
 :pyrope_top: mem_init
 */
 
-// 2f-mem_multidim — per-entry reset contents: a reg array with a tuple
+// per-entry reset contents: a reg array with a tuple
 // initializer re-loads (1,2,3,4) while `reset` is held, every entry in ONE
 // cycle exactly like a scalar reg (the memory's whole-array reset pin); reads
 // during reset return the committed contents. The declared `reset:Bool` is

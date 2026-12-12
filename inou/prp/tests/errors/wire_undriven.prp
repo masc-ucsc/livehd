@@ -4,7 +4,7 @@
 :error: never driven
 */
 
-// 2c-wire — an undriven wire (declared with `= nil`, never assigned) is a
+// An undriven wire (declared with `= nil`, never assigned) is a
 // compile error: a `wire` must have exactly one driver.
 comb t(a:U8) -> (o:U8) {
   wire w = nil   // locate_error_here

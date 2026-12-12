@@ -2,7 +2,7 @@
 :name: cond_callee_mem
 :type: simulation
 */
-// 3f-fluid B (R1): a memory is state like a register. In a multi-stage callee
+// A memory is state like a register. In a multi-stage callee
 // reached by a conditional call (no whole-callee clock gate), every memory
 // write also takes the __valid of the token at the write port's cycle, so a
 // cycle with no call writes nothing. `wr` writes `m[a1] = d1` at stage 1;

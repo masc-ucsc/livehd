@@ -14,7 +14,7 @@
 #include "pass/liberty/clock_topology.hpp"
 #include "pass/liberty/timing_model.hpp"
 
-// The cell side of the fast timing engine (todo 2q-fasttimer, step A): the cells of N Liberty corners
+// The cell side of the fast timing engine: the cells of N Liberty corners
 // as one table of types, with pooled single-precision NLDM tables.
 //
 // A type has pins, arcs and, for every corner, a pin capacitance and the tables of each arc. The tables of

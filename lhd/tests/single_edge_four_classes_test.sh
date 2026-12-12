@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# todo/livehd/2f-latch M8 steps 3b + 3g — ALL FOUR COMMIT CLASSES IN ONE MODULE,
+# ALL FOUR COMMIT CLASSES IN ONE MODULE,
 # discriminated through `lhd lec` and validated against ICARUS VERILOG.
 #
 # Before this test no design in the tree held more than two of the four commit

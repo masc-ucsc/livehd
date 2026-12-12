@@ -2,7 +2,7 @@
 :name: fluid_retry_peek
 :type: simulation
 */
-// 3f-fluid E: an explicit `tok.[retry] = true` looks at a token without
+// An explicit `tok.[retry] = true` looks at a token without
 // consuming it (docs 06d "Holding a transaction"). An odd token is held for
 // two cycles (the stage completes, so `held` counts), then forwarded; an
 // even token passes at once. When `out` is retried the stage aborts: the

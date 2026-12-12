@@ -174,7 +174,7 @@ enum class Io_kind : uint8_t { none, integer, boolean, string };
 // that only drives clock pins), so every width/kind path treats it as a `Bool`
 // port and only the binding rules (implicit clock/reset, call-site auto-wire)
 // read `sig`.
-// `Clear` (3f-fluid D) is Bool-like and binds by type like a Reset; appended so
+// `Clear` is Bool-like and binds by type like a Reset; appended so
 // the persisted values (compile cache, ln: manifest) keep their meaning.
 enum class Io_sig : uint8_t { none, clock, reset, clear };
 
@@ -216,7 +216,7 @@ struct Lnast_io_entry {
   // the compile cache and the ln: manifest persist it for a restored unit.
   std::optional<Dlop> wide_range_min = {};
   std::optional<Dlop> wide_range_max = {};
-  // Input declared with a DEFAULT value (`comb f(in1:u4, in2=3)`, todo 3g E).
+  // Input declared with a DEFAULT value (`comb f(in1:u4, in2=3)`).
   // The default expression is lowered as a body-prologue store into the
   // default_value_name() local, never into the port itself (self-contained, so
   // it survives func_extract and evaluates in param-tuple scope). The port is
@@ -244,7 +244,7 @@ struct Lnast_io_entry {
   // row), outermost first; empty for a one-dimensional port. The leaf element
   // is elem_bits / product(inner_dims) bits wide and elem_signed.
   std::vector<int64_t> inner_dims = {};
-  // 2f-generic_port_width — an integer port bound prp2lnast could not fold
+  // An integer port bound prp2lnast could not fold
   // (`a:unsigned(bits=N * 4)` on a GENERIC lambda): the RAW TEXT of each
   // prim_type_int bound leaf (a `%tmp` ref defined by the body prologue, a
   // generic name, or a literal such as `0`/`nil`), set only when at least one
@@ -323,7 +323,7 @@ struct Lnast_pub_entry {
   // Explicit lgraph/module-name override (`pub comb f::[lg="name"]`). Empty
   // when unset (the artifact keeps the mangled `<file>.<entity>` name). The
   // `lg` attribute is pub-only, so this rides the pub entry; func_extract copies
-  // it onto the extracted Lnast's lg_name_ (see todo/pyrope/2f-lg). Default
+  // it onto the extracted Lnast's lg_name_. Default
   // member initializer so existing `{name, kind}` / `{name, kind, srcid}`
   // aggregate initializers stay valid (no -Wmissing-field-initializers).
   std::string lg = {};
@@ -338,7 +338,7 @@ private:
     std::optional<bool> needs_clock;
     std::optional<bool> needs_reset;
     std::optional<bool> activation_capable;
-    // 3f-fluid D (Clear): the leaf scan (state a clear restores), the
+    // Clear: the leaf scan (state a clear restores), the
     // transitive need (this unit or a mod/pipe it reaches holds such state),
     // and the registry result (a `clear` input is minted here).
     std::optional<bool> declares_clearable;
@@ -349,11 +349,11 @@ private:
     // that do not (one entry per call), filled with callee_names.
     std::optional<std::vector<std::string>> clear_bound_callees;
     std::optional<std::vector<std::string>> clear_omitted_callees;
-    // 3f-fluid VP: the unit's local valid-port facts (upass_tolg
+    // The unit's local valid-port facts (upass_tolg
     // valid_port_facts, text form), set by the registry pass and persisted by
     // the compile cache: a restored metadata-only tree cannot rescan its body.
     std::optional<std::string> valid_summary;
-    // 3f-fluid VP: the unit's solved hidden valid ports (valid_ports_text), set
+    // The unit's solved hidden valid ports (valid_ports_text), set
     // by the registry pass and persisted with the lowered metadata: a restored
     // body was built with them, and the compile cache compares them.
     std::optional<std::string> valid_ports;
@@ -398,7 +398,7 @@ private:
   // func_extract from the file-level pub entry's `lg`. tolg uses this as the
   // GraphIO/graph name (so cgen emits `module <lg>` and `import("lg:<lg>")`
   // resolves) WITHOUT changing top_module_name — the `import("file.entity")`
-  // key is unchanged. In-memory only (sibling to lambda_kind_). See 2f-lg.
+  // key is unchanged. In-memory only (sibling to lambda_kind_).
   std::string lg_name_;
   // Durable "deferred template" flag. A not-fully-typed lambda — an
   // untyped non-`self` input, a `...args` var-arg param, or an unbound generic
@@ -440,19 +440,19 @@ private:
   // or a tree inou.slang produced: the TIMING checks are off (see
   // is_timecheck_off). Persisted by the compile cache and the ln: manifest.
   bool skip_timecheck_ = false;
-  // `::[validcheck=false]` on this lambda (3f-fluid C, decision Q4): no
+  // `::[validcheck=false]` on this lambda: no
   // invalid-read check (compile time or simulation) at its commit points. A
   // Verilog-origin unit never gets the check either (see is_validcheck_off).
   // Persisted by the compile cache and the ln: manifest.
   bool skip_validcheck_ = false;
-  // 3f-fluid E: this unit is a `fluid` lambda. prp2lnast desugars its body into
+  // This unit is a `fluid` lambda. prp2lnast desugars its body into
   // ordinary statements plus the handshake attributes (`x.[valid]`,
   // `x.[retry]`); it lowers like a `mod` (lambda kind "mod") whose GraphIO
   // tolg extends with one `<port>_valid`/`<port>_retry` pair per top-level data
   // port (never in io_meta, so call arity and result shape are unchanged).
   // Persisted by the compile cache and the ln: manifest.
   bool fluid_ = false;
-  // 3f-fluid L (decision Q11): `::[fluidcheck=false]` on a fluid lambda, a raw
+  // `::[fluidcheck=false]` on a fluid lambda, a raw
   // fluid block. Its ports stay fluid (tolg mints the handshake as for any
   // fluid unit) but its body follows the `mod` rules: prp2lnast infers
   // nothing, tolg lets it instantiate a `mod` or a `pipe`, and the
@@ -482,7 +482,7 @@ private:
   // in a follow-up goal; this only preserves the names so a template carrying
   // generics is detected and its mangling reserved).
   std::vector<std::string> generics_;
-  // Declaration DEFAULT for each generic (`<T, N=1>`, todo 3g B), aligned with
+  // Declaration DEFAULT for each generic (`<T, N=1>`), aligned with
   // generics_ (empty string = no default). The stored text is the default's
   // source form (a type `u8`, a constant `1`, or a lambda name `inc`) — the
   // runner re-classifies it exactly like an explicit `<…>` argument when the
@@ -776,7 +776,7 @@ public:
   }
   const absl::flat_hash_map<std::string, std::string>& get_ssa_demoted() const noexcept { return ssa_demoted_; }
 
-  // ── explicit lgraph/module name override (`::[lg="name"]`; see 2f-lg) ──────
+  // ── explicit lgraph/module name override (`::[lg="name"]`) ──────
   std::string_view get_lg_name() const noexcept { return lg_name_; }
   void set_lg_name(std::string_view name) { lg_name_ = name; }
   // Effective artifact name = the mangled, always-unique top_module_name
@@ -855,18 +855,18 @@ public:
   // ── `::[timecheck=false]` (also stamped by inou.slang); see is_timecheck_off
   bool get_skip_timecheck() const noexcept { return skip_timecheck_; }
   void set_skip_timecheck(bool t) noexcept { skip_timecheck_ = t; }
-  // ── `::[validcheck=false]` (3f-fluid C): the invalid-read check is off.
+  // ── `::[validcheck=false]`: the invalid-read check is off.
   // is_validcheck_off() also holds for every Verilog-origin unit.
   bool get_skip_validcheck() const noexcept { return skip_validcheck_; }
   void set_skip_validcheck(bool t) noexcept { skip_validcheck_ = t; }
   // A fluid unit's payloads are don't-care wherever its handshake valid is
-  // false, so the invalid-read check never applies to it (3f-fluid E); a raw
-  // fluid body (`fluidcheck=false`, 3f-fluid L) is checked as a `mod` is.
+  // false, so the invalid-read check never applies to it; a raw
+  // fluid body (`fluidcheck=false`) is checked as a `mod` is.
   bool is_validcheck_off() const noexcept { return verilog_origin_ || skip_validcheck_ || (fluid_ && !skip_fluidcheck_); }
-  // ── 3f-fluid E: a `fluid` lambda (see fluid_)
+  // ── A `fluid` lambda (see fluid_)
   bool is_fluid() const noexcept { return fluid_; }
   void set_fluid(bool f) noexcept { fluid_ = f; }
-  // ── 3f-fluid L: `::[fluidcheck=false]`, a raw fluid body (see skip_fluidcheck_)
+  // ── `::[fluidcheck=false]`, a raw fluid body (see skip_fluidcheck_)
   bool get_skip_fluidcheck() const noexcept { return skip_fluidcheck_; }
   void set_skip_fluidcheck(bool t) noexcept { skip_fluidcheck_ = t; }
   bool is_raw_fluid() const noexcept { return fluid_ && skip_fluidcheck_; }

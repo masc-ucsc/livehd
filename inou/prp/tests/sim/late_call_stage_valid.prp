@@ -2,7 +2,7 @@
 :name: late_call_stage_valid
 :type: simulation
 */
-// 3f-fluid B (R1): a call made at stage 2 under an if computed at stage 0.
+// A call made at stage 2 under an if computed at stage 0.
 // The call's activation is the token valid at stage 2 (`start` two cycles
 // ago), so the single-stage counter is clock-gated by that delayed valid and
 // accumulates the stage-2 value of the same token. (Before B the call's

@@ -4,7 +4,7 @@
 :error: this stage may not also
 :help: a token has one consumer
 */
-// 3f-fluid E: a fluid input is both read and handed to a fluid call.
+// A fluid input is both read and handed to a fluid call.
 fluid finc(a:U8) -> (r:U9) {
   r = a + 1
 }

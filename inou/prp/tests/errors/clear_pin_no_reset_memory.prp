@@ -4,7 +4,7 @@
 :tolg: 1
 :error: memory 'm' names `clear_pin=flush` but has no reset value
 */
-// 3f-fluid D (R3): the memory twin of clear_pin_no_reset -- a register array
+// The memory twin of clear_pin_no_reset -- a register array
 // with no reset value (`= nil`) has nothing for a clear to restore.
 pub mod clear_pin_no_reset_memory(flush:Bool, we:Bool, wa:U2, wd:U8, ra:U2) -> (rd:U8@[0]) {
   reg m:[4]U8:[clear_pin=flush] = nil  // locate_error_here

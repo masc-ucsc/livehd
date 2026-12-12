@@ -9,7 +9,7 @@
 // specific to `mut` tuple literals.)
 //
 // Currently the frontend ACCEPTS this (no error), so this test fails with
-// "expected a compile error, none was emitted" until 2f-mutconst lands.
+// "expected a compile error, none was emitted" until the mut/const field check lands.
 // The :error: regex above is a placeholder — align it to the real message.
 mut y = (ff = 1, zz = 3)
 cassert(y.ff == 1)

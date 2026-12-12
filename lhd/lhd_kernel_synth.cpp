@@ -430,7 +430,7 @@ std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var:
   return recipes;
 }
 
-// The stage-timing clock (2d-domplace E): synth.place.stage_timing.clock_port,
+// The stage-timing clock: synth.place.stage_timing.clock_port,
 // else pass.usyn.domino_clock, else the SDC's one clock port. Period, name and
 // waveform are those of the SDC clock on that port; an SDC with one clock
 // whose port cannot be resolved lends its period. With several clocks and
@@ -485,7 +485,7 @@ stage::Clock_spec stage_timing_clock(const std::string& port, const Eprp_var::Ep
   }
   return spec;
 }
-// The stage timer of this run (2d-domplace E): the Liberty, the bundle's
+// The stage timer of this run: the Liberty, the bundle's
 // provisional cells, the SDC or the clock spec and the placement LEFs, built
 // once for the report and every domino sizing trial. A native memory is placed
 // as a virtual proxy macro (pass/place/memory_proxy.cpp) declared only in
@@ -3964,7 +3964,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     place_options.color_resynth_max_cells = static_cast<unsigned>(cells);
   }
-  // 2i-interact: the interactive session serves the whole run and keeps the process alive afterwards.
+  // The interactive session serves the whole run and keeps the process alive afterwards.
   std::shared_ptr<livehd::placement::gui::Session> gui_session;
   std::string gui_video_out;
   const std::string gui_replay = synth_set(opts, "place.gui.replay", "");
@@ -4580,7 +4580,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   if (run_place && !spef.empty()) {
     throw Lhd_error{"usage", "synth.spef cannot be combined with generated placement RC", ""};
   }
-  // Native stage timing of the final placement (2d-domplace E): opt-in and
+  // Native stage timing of the final placement: opt-in and
   // report-only, with or without the domino profile, never cached.
   const bool run_stage_timing = truthy(synth_set(opts, "place.stage_timing", "false"));
   place_options.allow_missing_wire_rc = !run_sta && !run_timing_place && !run_resize && !run_resynth && !run_stage_timing;
@@ -4609,7 +4609,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     stage_clock = stage_timing_clock(stage_timing_port, usyn_sets, sdc, usyn_liberty);
   }
-  // Post-legal domino sizing (2d-domplace G): opt-in, against stage timing.
+  // Post-legal domino sizing: opt-in, against stage timing.
   const bool run_domino_sizing = truthy(synth_set(opts, "place.domino_sizing", "false"));
   bool domino_sizing_ran = false;  // this run wrote place/domino_sizing.json
   livehd::placement::Custom_sizing_options domino_sizing;
@@ -5563,8 +5563,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         write_groups();
       }
     }
-    // Whole-design sizing of the native mapper's cells (todo 2t-tmap step 6) on the cells the shared selector names
-    // (synth.timing.targets, todo 2t-timecrit): the mapped hierarchy timed as the synthesis report times it, with the
+    // Whole-design sizing of the native mapper's cells on the cells the shared selector names
+    // (synth.timing.targets): the mapped hierarchy timed as the synthesis report times it, with the
     // constraints and the wire estimate, before it is saved or placed. Without the selector nothing is sized here.
     // synth.design_size=true sizes whichever mapper ran (ABC's regions are sized one at a time against stand-in
     // boundaries, so a net that crosses regions is never sized on its real load).
@@ -5648,7 +5648,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const auto cells = design_cells("design sizing");
         livehd::tmap::Design_size_stats sized;
         try {
-          // The fanout cap bounds the nets the sizer's tree moves (todo 2f-fanout) may grow.
+          // The fanout cap bounds the nets the sizer's tree moves may grow.
           livehd::tmap::Design_size_options sizing;
           sizing.max_fanout = static_cast<uint32_t>(std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10));
           sized = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(dir), top, in, *cells, sizing);
@@ -6595,7 +6595,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         set_crash_context(phase_step, phase_log);
         return livehd::placement::prects_data_timing(std::move(feedback), controls);
       };
-      // The ranking engine (2q-fasttimer E): OpenTimer's Elmore ranking, the native engine, or both with a comparison.
+      // The ranking engine: OpenTimer's Elmore ranking, the native engine, or both with a comparison.
       const auto timing_engine = synth_set(opts, "timing.engine", "fast");
       if (timing_engine != "opentimer" && timing_engine != "fast" && timing_engine != "compare") {
         throw Lhd_error{"usage", "synth.timing.engine expects opentimer, fast or compare, got '" + timing_engine + "'", ""};
@@ -6756,7 +6756,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             pairs.size(), only_reference, only_fast, clock_mismatch, at(.5), at(.9), at(.99), diffs.empty() ? 0. : diffs.back(), worst_a, worst_b, kept,
             std::min(top_count, pairs.size()));
       };
-      // 2i-interact: the panel shows the numbers every STA evaluation of the flow already computes (read-only).
+      // The panel shows the numbers every STA evaluation of the flow already computes (read-only).
       const auto show_timing = [&](const livehd::timing::Feedback& fb) {
         if (gui_session && fb.wns) {
           gui_session->set_timing(*fb.wns * fb.time_unit_ps, fb.tns ? *fb.tns * fb.time_unit_ps : std::nan(""), -1);
@@ -8565,7 +8565,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       const bool experimental_repair = bool(place_options.repair_trials);
       const bool terminal_resize = experimental_repair ? opts.gui_repair_mode.contains("sizing") || opts.gui_repair_mode.contains("buffering") : run_resize;
       const bool terminal_resynth = experimental_repair ? opts.gui_repair_mode.contains("resynthesis") : run_resynth;
-      // The cones planned on the incremental timer (todo 2t-tmap, step 7) are cut on the placement that is delivered.
+      // The cones planned on the incremental timer are cut on the placement that is delivered.
       // When a final solve follows, it moves every cell: cones judged before it are judged on wires the design will not
       // have. Run them before the final solve only when they cannot run afterwards.
       const auto cones_after_final = [&] {
@@ -8833,7 +8833,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                     return livehd::synth::map_cone(cone_provider, logic, boundary, library);
                   },
                   std::move(prior),
-                  // Cones planned on the incremental timer (todo 2t-tmap, step 7) need one evaluation to bring the
+                  // Cones planned on the incremental timer need one evaluation to bring the
                   // timer to this placement and one per confirmation: they keep that much when the shared budget is
                   // spent.
                   place_options.resynth_mffc
@@ -9444,7 +9444,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           livehd::physical::write_def(placed.floorplan, root + "/place/out.def");
           placed.graph->get_input_node().attr(livehd::attrs::placement_rc).set(livehd::physical::serialize_parasitics(*placed.parasitics));
         }
-        // The cones of the shared targets once more, on the placement that is delivered (todo 2t-tmap, step 7): the
+        // The cones of the shared targets once more, on the placement that is delivered: the
         // final solve moved the cells, so what the cones were judged on before it is not what the design has now.
         if (cones_after_final()) {
           Phase_timer cone_phase(res, "pass.place.resynth.final");
@@ -9978,6 +9978,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         if (truthy(synth_set(opts, "route.retry_failed_branch", "false"))) {
           args.emplace_back("--retry-failed-branch");
+        }
+        if (truthy(synth_set(opts, "route.access_patterns", "false"))) {
+          args.emplace_back("--access-patterns");
         }
         for (const char* flag : {"upper_wide_pads", "guide_heur", "search_closed"}) {
           if (truthy(synth_set(opts, std::string("route.") + flag, "true"))) {  // all three on by default
@@ -10852,7 +10855,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         placed.qor = buffer.GetString();
       }
       place_qor = placed.qor;
-      // The workdir physical record (todo 2t-tmap, step 5): this placement measured at the roots of the native
+      // The workdir physical record: this placement measured at the roots of the native
       // mapper's covers, kept for the next mapping of the same logic. It costs one evaluation of the placed design.
       if (native_tmap && timing_engine == "fast" && user_workdir && opts.incremental && placed.parasitics && placed.graph) {
         Phase_timer phase(res, "pass.tmap.record");

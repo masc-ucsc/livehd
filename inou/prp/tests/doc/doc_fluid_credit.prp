@@ -2,7 +2,7 @@
 :name: doc_fluid_credit
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:758 must elaborate.
+// The example at docs/docs/pyrope/06d-fluid.md:758 must elaborate.
 // The text between the two marker lines is the snippet, verbatim;
 // anything else only declares what it names.
 pipe[3] mul(a:U16, b:U16) -> (c:U32) { c = a * b }

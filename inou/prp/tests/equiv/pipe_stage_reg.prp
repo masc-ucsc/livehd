@@ -5,7 +5,7 @@
 :pyrope_top: split
 */
 
-// 2d-reg — the 06c `split` analog: an unconditional feedforward write makes
+// The 06c `split` analog: an unconditional feedforward write makes
 // tmp a STAGE register (sigma(q) = 1), so the explicit reg IS the pipeline
 // flop. First REAL narrowing: body sigma=1 in pipe[1] => the LN-inserted
 // output flop narrows to (0,0) and realizes as a wire. The golden has
