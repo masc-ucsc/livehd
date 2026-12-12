@@ -9,7 +9,8 @@
     engine_lockstep <A> <B> smc
     engine_lockstep <A> <B> <elf> [max:N]
 
-`<A>` and `<B>` name engines (`LIFTRVSail/Engine.lean`: `fast`, `arch`, `generated`, `cached`, `block`). The harness
+`<A>` and `<B>` name engines (`LIFTRVSail/Engine.lean`: `arch`, or the knobs' spelling: `fast`, `generated`,
+`fast+cache`, `generated+cache`, `fast+block`, `generated+block`; `cache` and `block` are knob spellings). The harness
 is `LIFTRVSail/EngineLockstep.lean`; `A` is the engine under test (its memory is read at the end), `B`
 the one whose view gives each step's pc, instruction and store bytes. The programs are
 `lift_lockstep`'s (`Sail_Oracle/Programs.lean`), assembled in Lean at run time.

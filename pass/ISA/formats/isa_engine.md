@@ -146,7 +146,6 @@ def knobEngine : Knobs → Engine Fast_Engine.M
 def engines : List (AnyEngine RefState) :=              -- fast, arch, generated, fast+cache, generated+cache,
   ...                                                   -- fast+block, generated+block
 def defaultEngine : String := "fast"
-def engineAliases : List (String × String) := [("gen", "generated"), ("cached", "fast+cache")]
 def canonicalEngineName (name : String) : String
 def selectEngine (name : String) : Except String (AnyEngine RefState) :=
   select engines (canonicalEngineName name)
@@ -171,15 +170,13 @@ def selectEngine (name : String) : Except String (AnyEngine RefState) :=
   `Arch_Model`'s driver step on the view). Each code proves the contract once (`handContract`,
   `generatedContract`), and every combination has the engine contract by instantiation
   (`knobEngine_sound`, section 3).
-- `selectEngine name` returns the engine whose name is `name`'s canonical name: a deprecated alias
-  stands for its engine's name, a knob spelling for its canonical spelling.
-- **Deprecated aliases:** `gen` (`generated`'s name before the explicit names) and `cached` (M5b's
-  engine, now `fast+cache`) still select those engines (`engineAliases`), kept for one census cycle.
-  They are not in `engines`; `lift_run`'s usage message names them on its own line,
-  `aliases (deprecated): gen = generated, cached = fast+cache`. The other old words, `cache` and
-  `block`, are knob spellings: they select `fast+cache` and `fast+block` with no alias. An engine
-  selected by an old word is called by its canonical name (in the lockstep lines and the `stats`
-  counters).
+- `selectEngine name` returns the engine whose name is `name`'s canonical name: a knob spelling
+  stands for its canonical spelling.
+- **Old words.** `cache` and `block`, the words of M5b's and M5c's engines, are knob spellings: they
+  select `fast+cache` and `fast+block`. An engine selected by them is called by its canonical name (in
+  the lockstep lines and the `stats` counters). The deprecated aliases `gen` (`generated`'s name before
+  the explicit names) and `cached` (M5b's engine) were removed once the census used the canonical
+  names: they are unknown engines.
 - An unknown name gives the message `unknown engine <name> (engines: fast, arch, generated, fast+cache,
   generated+cache, fast+block, generated+block)`.
 - `AnyEngine` holds a type, so it lives in `Type 1`, and an `IO` action cannot return it. Match on
@@ -247,10 +244,10 @@ lift_run <elf> [engine:<spelling>] [max:N] [stats] [log:commits:<file>]
 
 - `engine:<spelling>` selects the engine by its knobs (`engine:generated+block`) or `engine:arch`; the
   default is `fast`.
-- `engine:gen` and `engine:cached` select `generated` and `fast+cache` (the deprecated aliases above);
-  `engine:cache` and `engine:block` are knob spellings of `fast+cache` and `fast+block`.
+- `engine:cache` and `engine:block` are knob spellings of `fast+cache` and `fast+block`.
 - An unknown engine exits 2, before the file is read, with the message above and the usage message
-  (its second line names the aliases, its third the knob words).
+  (its third line names the knob words). `engine:gen` and `engine:cached`, the removed aliases, are
+  unknown engines.
 - Every engine prints the same line (section 5).
 
 ```
@@ -349,13 +346,13 @@ RISC-V route 1 (`LIFTRVSail/EngineSound.lean`, gate in `LIFTRVSail/Audit.lean`):
 | `Cached_Engine.run_eq` | `Cached_Engine.run m n = Fast_Engine.run m n`: `fast+cache`'s run is `fast`'s (`Cache_Dispatch.run_eq` at `handContract`, then `Step_Dispatch.run_hand`) | `Fast_Arch_Proof.Inv m` |
 | `Cached_Engine.stepF_next_k` | a step of `Fast_Engine.stepF` that ends on the fast path (`.next`) leaves `k`, so HTIF's `done`, unchanged (`Step_Dispatch.stepOf_next_k` at the hand code) | nothing |
 | `cachedEngine_sound`, `generatedCacheEngine_sound` | `cachedEngine` (`fast+cache`) and `generatedCacheEngine` have the contract (`cacheDispatchEngine_sound` at `handContract` and `generatedContract`; `cachedEngine_run`: its run is `fast`'s; `generatedCacheEngine_run`: `generated`'s) | nothing |
-| `cachedEngine_run_view` | the same form as `fastEngine_run_view` for `cached` | `Fast_Arch_Proof.Inv m` |
-| `cachedEngine_load_inv` | `cached`'s loaded state has `Fast_Arch_Proof.Inv` | `PagesOK (Fast_Engine.pagesOf img)` |
+| `cachedEngine_run_view` | the same form as `fastEngine_run_view` for `fast+cache` | `Fast_Arch_Proof.Inv m` |
+| `cachedEngine_load_inv` | `fast+cache`'s loaded state has `Fast_Arch_Proof.Inv` | `PagesOK (Fast_Engine.pagesOf img)` |
 | `Block_Engine.run_eq_cache` | `Block_Engine.run m n = Cached_Engine.run m n`: `fast+block`'s run is `fast+cache`'s (`Block_Dispatch.run_eq_cache` at `handContract`) | nothing |
 | `Block_Engine.run_eq` | `Block_Engine.run m n = Fast_Engine.run m n` (with `Cached_Engine.run_eq`) | `Fast_Arch_Proof.Inv m` |
 | `blockEngine_sound`, `generatedBlockEngine_sound` | `blockEngine` (`fast+block`) and `generatedBlockEngine` have the contract (`blockDispatchEngine_sound` at `handContract` and `generatedContract`; `blockEngine_run`: its run is `fast`'s; `generatedBlockEngine_run`: `generated`'s) | nothing |
-| `blockEngine_run_view` | the same form as `fastEngine_run_view` for `block` | `Fast_Arch_Proof.Inv m` |
-| `blockEngine_load_inv` | `block`'s loaded state has `Fast_Arch_Proof.Inv` | `PagesOK (Fast_Engine.pagesOf img)` |
+| `blockEngine_run_view` | the same form as `fastEngine_run_view` for `fast+block` | `Fast_Arch_Proof.Inv m` |
+| `blockEngine_load_inv` | `fast+block`'s loaded state has `Fast_Arch_Proof.Inv` | `PagesOK (Fast_Engine.pagesOf img)` |
 | `Fast_Engine.runStats_run`, `Fast_Engine.loopStats_loop`, `Fast_Engine.runN_eq_runByStep` | `Fast_Engine`'s counting loop runs as its loop; `Fast_Engine.runN` is `runByStep` on `Fast_Engine.step` | nothing |
 | `selectEngine_sound` | every engine `selectEngine` returns has the contract, and its loaded state has its invariant | `PagesOK (Fast_Engine.pagesOf img)` |
 | `selectEngine_run` | `lift_run engine:<name>`: the selected engine's run (plain and counting) from the loaded image is `Fast_Engine.archRunN n (archStart img tohost)` | `PagesOK (Fast_Engine.pagesOf img)` |
@@ -462,8 +459,8 @@ Drivers:
     rewriting the loop's first instruction or the instruction right after it, after it ran), and each
     program's own check must pass: an engine with a decode cache must drop what a store overwrites.
     Step by step, each step is a run of one step, so a cache inside `run` starts empty at every step;
-    only whole runs reach its hits. For `block`, a run of one step has a budget of 0, so step by step
-    it is `cached`'s step; only whole runs reach its blocks.
+    only whole runs reach its hits. For `fast+block`, a run of one step has a budget of 0, so step by step
+    it is `fast+cache`'s step; only whole runs reach its blocks.
 - The Sail oracle's lockstep, `lift_lockstep` (`Sail_Oracle/Lockstep.lean`, lake only), compares `Arch_Model`
   with Sail's model. It is another instance of the same harness (`Sim.lockstepLoop`), on Sail's model
   and `Arch_Model` as core engines of its own (`sailLockstepEngine`, `archLockstepEngine`: one

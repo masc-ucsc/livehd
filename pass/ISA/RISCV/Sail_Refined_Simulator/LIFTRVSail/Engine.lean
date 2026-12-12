@@ -43,9 +43,9 @@ the same text for the same run.
 (`Engine_Knobs.lean`), the instruction code (`fast`: the hand-written arms; `generated`) and the dispatch
 (`step`, `cache`, `block`), spelled with `+` (`engine:generated+cache`); `knobEngine` maps the knobs to the six
 engines above, and `arch` is the reference. `defaultEngine` is `fast`. The canonical names are the knobs'
-spellings: `cachedEngine` is called `fast+cache` and `blockEngine` `fast+block`. The words `gen` and `cached`
-are deprecated aliases (`engineAliases`), kept for one census cycle; `cache` and `block` are knob spellings
-(the default code with that dispatch).
+spellings: `cachedEngine` is called `fast+cache` and `blockEngine` `fast+block`. `cache` and `block` are knob
+spellings (the default code with that dispatch). The old words `gen` and `cached` (deprecated aliases from the
+explicit names until the census used the canonical names) are gone: they are unknown engines now.
 
 The contract of each engine, the M2.3 form `view (run s n) = Fast_Engine.archRunN n (view s)`, and the
 selector's: `EngineSound.lean`. What the contract gives on Sail's model:
@@ -210,17 +210,10 @@ def engines : List (AnyEngine RefState) :=
 /-- The engine `lift_run` runs when none is named. -/
 def defaultEngine : String := "fast"
 
-/-- The deprecated engine names, each with the canonical name of the engine it stands for: `gen` was
-`generated`'s name before the explicit names, `cached` was M5b's engine, now `fast+cache`. Kept for one
-census cycle. (`cache` and `block`, the other old words, are knob spellings now: the knob word on the
-default code, so they select `fast+cache` and `fast+block` with no alias.) -/
-def engineAliases : List (String × String) := [("gen", "generated"), ("cached", "fast+cache")]
-
-/-- The canonical name `lift_run engine:<name>` stands for: a deprecated alias stands for its engine's
-name, and a knob spelling (`Knobs.parse`) for its knobs' canonical spelling; any other name stands for
-itself (`arch`, or a name no engine has). -/
+/-- The canonical name `lift_run engine:<name>` stands for: a knob spelling (`Knobs.parse`) stands for its
+knobs' canonical spelling; any other name stands for itself (`arch`, or a name no engine has). The
+old words `cache` and `block` are knob spellings (the knob word on the default code). -/
 def canonicalEngineName (name : String) : String :=
-  let name := (List.lookup name engineAliases).getD name
   match Knobs.parse name with
   | some kn => kn.name
   | none => name
@@ -229,10 +222,13 @@ def canonicalEngineName (name : String) : String :=
 def selectEngine (name : String) : Except String (AnyEngine RefState) :=
   select engines (canonicalEngineName name)
 
-#guard canonicalEngineName "cached" = "fast+cache"
 #guard canonicalEngineName "cache" = "fast+cache"
 #guard canonicalEngineName "block" = "fast+block"
-#guard canonicalEngineName "gen" = "generated"
+#guard canonicalEngineName "cached" = "cached"
+#guard canonicalEngineName "gen" = "gen"
+#guard (selectEngine "cached").toOption.isNone
+#guard (selectEngine "gen").toOption.isNone
+#guard (selectEngine "cache").toOption.map (·.engine.name) = some "fast+cache"
 #guard canonicalEngineName "fast+step+block" = "fast+block"
 #guard canonicalEngineName "arch" = "arch"
 #guard canonicalEngineName "nope" = "nope"

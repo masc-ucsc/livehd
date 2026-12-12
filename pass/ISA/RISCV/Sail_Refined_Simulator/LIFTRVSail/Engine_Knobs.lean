@@ -86,6 +86,9 @@ def Knobs.all : List Knobs :=
 #guard Knobs.parse "generated+cache+step" = some ⟨.generated, .step⟩
 #guard Knobs.parse "nope" = none
 #guard Knobs.parse "arch" = none
+-- the words removed with the deprecated aliases (2026-12-12) are not knob words
+#guard Knobs.parse "gen" = none
+#guard Knobs.parse "cached" = none
 #guard Knobs.parse "" = none
 #guard Knobs.parse "fast+" = none
 #guard Knobs.all.map Knobs.name =

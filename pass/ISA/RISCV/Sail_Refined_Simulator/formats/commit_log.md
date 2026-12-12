@@ -4,9 +4,10 @@ The commit log has one line per retired instruction, in the syntax of Spike's `-
 that a log of LIFT, of Spike and of Sail's C emulator can be compared line by line
 (`tests/commit_diff.py`).
 
-Every engine writes the same log (`lift_run <elf> engine:fast|arch|generated|cached|block log:commits:<file>`): each line
+Every engine writes the same log (`lift_run <elf> engine:<name> log:commits:<file>`, `<name>` one of `arch`,
+`fast`, `generated`, `fast+cache`, `generated+cache`, `fast+block`, `generated+block`): each line
 is `Fast_Engine.commitLineOf` on `Arch_Model`'s state before the step, the engine's view
-(`pass/ISA/formats/isa_engine.md`). `tests/engine_riscv_tests.sh` compares the two engines' logs.
+(`pass/ISA/formats/isa_engine.md`). `tests/engine_riscv_tests.sh` compares each engine's log with `fast`'s.
 
 ## A line
 

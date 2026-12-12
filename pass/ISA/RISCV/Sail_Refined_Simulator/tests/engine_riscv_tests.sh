@@ -11,15 +11,15 @@
 #   4. the engine generated (milestone G3): `lift_run <test> engine:generated stats` gives the same verdict, steps
 #      and minstret as 1, its commit log equals engine:fast's, and `engine_lockstep generated fast <test>`
 #      is the same at every step;
-#   5. the engine cached (milestone M5b: Fast_Engine with a decode cache): `lift_run <test> engine:cached stats`
+#   5. the engine fast+cache (milestone M5b's cached: Fast_Engine with a decode cache): `lift_run <test> engine:fast+cache stats`
 #      gives the same verdict, steps and minstret as 1 and the same slow-path count as engine:fast's
 #      (a whole run: the cache's hits, fills, store invalidations and drops), its commit log equals
-#      engine:fast's, and `engine_lockstep cached fast <test>` is the same at every step;
+#      engine:fast's, and `engine_lockstep fast+cache fast <test>` is the same at every step;
 #   6. the engine block (milestone M5c: basic blocks over cache's decode cache): `lift_run <test>
 #      engine:block stats` gives the same verdict, steps and minstret as 1 and the same slow-path count
 #      as engine:fast's (a whole run: runs of blocks, their budgets, chaining, in-block store
-#      invalidation, then `cached`'s step), its commit log equals engine:fast's, and `engine_lockstep
-#      block fast <test>` is the same at every step (each step a run of one step: `cached`'s step);
+#      invalidation, then `fast+cache`'s step), its commit log equals engine:fast's, and `engine_lockstep
+#      block fast <test>` is the same at every step (each step a run of one step: `fast+cache`'s step);
 #   7. the knob settings generated+cache and generated+block (milestone G4: the cache and block dispatch
 #      over the generated instruction code): each as 5 and 6, against engine:fast's run, slow-path
 #      count and commit log, and `engine_lockstep <setting> fast <test>` the same at every step.
@@ -122,28 +122,28 @@ while IFS=$'\t' read -r test verdict steps minstret; do
     sed -n '2,12p' "$OUT/$test.lockstep_gen.txt"
     bad=$((bad + 1))
   fi
-  # cached (M5b): the same verdict, steps, minstret and slow-path count as fast, fast's commit log, and
-  # cached = fast at every step
-  lc=$("$X" "$T/$test" engine:cached stats 2>&1 | tail -1)
+  # fast+cache (M5b's cached): the same verdict, steps, minstret and slow-path count as fast, fast's commit
+  # log, and fast+cache = fast at every step
+  lc=$("$X" "$T/$test" engine:fast+cache stats 2>&1 | tail -1)
   echo "$lc" >> "$OUT/runs.txt"
   read -r cv cs cm cslow <<< "$(awk '{sub("steps=","",$3); sub("minstret=","",$4); print $2, $3, $4, $8}' <<< "$lc")"
   fslow=$(awk '{print $8}' <<< "$lf")
   if [[ "$cv $cs $cm" != "$want" || "$cslow" != "$fslow" || "$cslow" != slow=* ]]; then
-    echo "FAIL engine_riscv_tests: lift_run engine:cached $test: '$lc', expected '$want' and engine:fast's $fslow"
+    echo "FAIL engine_riscv_tests: lift_run engine:fast+cache $test: '$lc', expected '$want' and engine:fast's $fslow"
     bad=$((bad + 1))
   fi
-  "$X" "$T/$test" engine:cached "log:commits:$d.cached" > /dev/null 2>&1
+  "$X" "$T/$test" engine:fast+cache "log:commits:$d.cached" > /dev/null 2>&1
   if [[ ! -s "$d.cached" ]] || ! cmp -s "$d.fast" "$d.cached"; then
-    echo "FAIL engine_riscv_tests: $test: the commit logs of engine:fast and engine:cached differ ($d.fast, $d.cached)"
+    echo "FAIL engine_riscv_tests: $test: the commit logs of engine:fast and engine:fast+cache differ ($d.fast, $d.cached)"
     bad=$((bad + 1))
   fi
-  "$Y" cached fast "$T/$test" > "$OUT/$test.lockstep_cache.txt" 2>&1
+  "$Y" fast+cache fast "$T/$test" > "$OUT/$test.lockstep_cache.txt" 2>&1
   l4=$(head -1 "$OUT/$test.lockstep_cache.txt")
   echo "$l4" >> "$OUT/runs.txt"
   if [[ "$l4" == "$test SAME steps=$steps verdict=$verdict minstret=$minstret "* ]]; then
     ncsame=$((ncsame + 1))
   else
-    echo "FAIL engine_riscv_tests: engine_lockstep cached fast $test: '$l4'"
+    echo "FAIL engine_riscv_tests: engine_lockstep fast+cache fast $test: '$l4'"
     sed -n '2,12p' "$OUT/$test.lockstep_cache.txt"
     bad=$((bad + 1))
   fi
@@ -176,4 +176,4 @@ while IFS=$'\t' read -r test verdict steps minstret; do
   dispatch_leg generated+block generated_block ngbsame
 done < "$HERE/oracle_riscv_tests.tsv"
 [[ $n -gt 0 && $bad -eq 0 ]] || { [[ $n -gt 0 ]] || echo "FAIL engine_riscv_tests: no test listed"; exit 1; }
-echo "PASS engine_riscv_tests: $n tests: lift_run engine:arch gives the table's verdict, steps and minstret on all (rv32uc-p-rvc and rv32mi-p-ma_fetch run compressed instructions); its commit logs equal engine:fast's; arch and fast the same at every step to the end on $nsame; generated: the same verdicts, steps and minstret, commit logs equal to engine:fast's, and generated and fast the same at every step to the end on $ngsame; cached: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and cached and fast the same at every step to the end on $ncsame; block: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and block and fast the same at every step to the end on $nbsame; generated+cache and generated+block: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and the same as fast at every step to the end on $ngcsame and $ngbsame"
+echo "PASS engine_riscv_tests: $n tests: lift_run engine:arch gives the table's verdict, steps and minstret on all (rv32uc-p-rvc and rv32mi-p-ma_fetch run compressed instructions); its commit logs equal engine:fast's; arch and fast the same at every step to the end on $nsame; generated: the same verdicts, steps and minstret, commit logs equal to engine:fast's, and generated and fast the same at every step to the end on $ngsame; fast+cache: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and fast+cache and fast the same at every step to the end on $ncsame; block: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and block and fast the same at every step to the end on $nbsame; generated+cache and generated+block: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and the same as fast at every step to the end on $ngcsame and $ngbsame"

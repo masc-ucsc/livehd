@@ -3,7 +3,7 @@
 # Route 1 and an RTL design: `lift_run`'s engines (milestone M3a)
 
 `LIFT.fast_rtl_streams` at route 1's reference, `archRef` (`Arch_Model`'s driver loop), for every engine
-`lift_run engine:<name>` selects (`selectEngine`: `fast`, `arch`, `generated`, `cached`, `block`). The model's
+`lift_run engine:<name>` selects (`selectEngine`: `arch` and the six knob engines). The model's
 side (`hP`, `hEP`) is stated about `Arch_Model`'s run from the image (`archStart`) only; the selector's contract and
 the loaded state's invariant (`selectEngine_loaded`) carry it to the selected engine. The spec, the
 map of `Arch_Model`'s runs into it and the design stay quantified: an instance (M3b: PicoRV32 through

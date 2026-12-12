@@ -35,7 +35,7 @@ Kernel-only, gated in `LIFTRVSail/Audit.lean`.
   `blockEngine_run_view`: each engine's run in the form of M2.3's `Fast_Engine.runN_view`:
   `(view (run s n).1, (run s n).2) = Fast_Engine.archRunN n (view s)`.
 - `selectEngine_sound`, `selectEngine_run`: every engine the selector returns (`arch`, or a knob engine by
-  its spelling or a deprecated alias) has the contract, and `lift_run engine:<name>` runs `Arch_Model`'s
+  its spelling) has the contract, and `lift_run engine:<name>` runs `Arch_Model`'s
   driver loop from `archStart`, assuming the loaded pages are well formed (`PagesOK`: the knob engines
   need it for their invariant, `arch` does not).
 - `selectEngine_loaded`, `selectEngine_run_image`: the same with no assumption. The loader is proved

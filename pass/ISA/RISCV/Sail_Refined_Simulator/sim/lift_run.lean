@@ -19,8 +19,8 @@ The engines are `fast` (`Fast_Engine`, the simulator), `generated`, `fast+cache`
 `generated+block`, and `arch` (`Arch_Model` itself, the reference, slow). Each cache and block engine is proved
 once for every instruction code with the contract (`Cache_Dispatch/Sound.lean`, `Block_Dispatch/Sound.lean`,
 `Instruction_Code/Contract.lean`); `engine:cache` and `engine:block` (the old engines' words) are knob spellings
-of `fast+cache` and `fast+block`; `cached` and `gen` are deprecated aliases of `fast+cache` and `generated`
-(`engineAliases`, listed on the usage message's second line), kept for one census cycle.
+of `fast+cache` and `fast+block`. The old aliases `cached` and `gen` were removed once the census used the
+canonical names: they are unknown engines (exit 2).
 `Arch_Model` mirrors Sail RISC-V's RV32IMC configuration (`Sail/intake/configs/rv32imc_lift.json`). Every
 engine the selector returns runs `Arch_Model`'s driver loop (`EngineSound.lean`, `selectEngine_run`).
 
@@ -73,7 +73,6 @@ open LIFTRVSail.Fast_Engine (hexW)
 def usage : String :=
   s!"usage: lift_run <elf> [engine:{"|".intercalate (engines.map (·.engine.name))}] [max:N] [stats] [log:commits:<file>]
        lift_run <elf> profile:pico [max:N] [log:commits:<file>]
-  aliases (deprecated): {", ".intercalate (engineAliases.map fun (a, e) => s!"{a} = {e}")}
   knobs: <code>[+<dispatch>], code fast|generated, dispatch step|cache|block (a later word overrides)"
 
 /-- The start state, before the timer starts. -/

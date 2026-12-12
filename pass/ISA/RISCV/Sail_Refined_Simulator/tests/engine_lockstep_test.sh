@@ -18,20 +18,20 @@
 #      programs, step by step), `engine_lockstep generated fast random count:20` (20 random programs, step
 #      by step against Fast_Engine), `engine_lockstep generated arch runs count:5` (whole runs by each path lift_run
 #      takes, on both engines);
-#   6. the engine cached (milestone M5b: Fast_Engine with a decode cache) against arch and fast:
-#      `engine_lockstep cached arch selftest` and `cache fast random count:20` (step by step: each
-#      step is a run of one step, so a fresh cache and its fill), `engine_lockstep cached arch runs
-#      count:5` and `cache fast runs count:20` (whole runs: the cache's hits, fills, invalidations and
-#      drops, by each path lift_run takes), and `engine_lockstep cached arch smc` (whole runs of four
+#   6. the engine fast+cache (milestone M5b's cached: Fast_Engine with a decode cache) against arch and fast:
+#      `engine_lockstep fast+cache arch selftest` and `fast+cache fast random count:20` (step by step: each
+#      step is a run of one step, so a fresh cache and its fill), `engine_lockstep fast+cache arch
+#      runs count:5` and `fast+cache fast runs count:20` (whole runs: the cache's hits, fills, invalidations and
+#      drops, by each path lift_run takes), and `engine_lockstep fast+cache arch smc` (whole runs of four
 #      self-modifying programs: an instruction rewritten by SW, SH, SB, and by a SW from another page,
 #      after it ran; each program checks its own result), with `fast arch smc` as the reference;
-#   7. the engine block (milestone M5c: basic blocks over cache's decode cache) against arch, fast and
-#      cached: `engine_lockstep block arch selftest` and `block fast random count:20` (step by step:
-#      each step is a run of one step, a budget of 0, so `cached`'s step), `engine_lockstep block arch
-#      runs count:5`, `block fast runs count:20` and `block cached runs count:20` (whole runs: runs of
+#   7. the engine fast+block (milestone M5c's block: basic blocks over the decode cache) against arch,
+#      fast and fast+cache: `engine_lockstep fast+block arch selftest` and `fast+block fast random count:20` (step by step:
+#      each step is a run of one step, a budget of 0, so `fast+cache`'s step), `engine_lockstep fast+block
+#      arch runs count:5`, `fast+block fast runs count:20` and `fast+block fast+cache runs count:20` (whole runs: runs of
 #      blocks, chaining through branches and jumps, the interrupt budget (the timer self-test takes its
-#      interrupt in a spin loop), stores, by each path lift_run takes), and `engine_lockstep block arch
-#      smc` (the self-modifying programs as whole runs, among them two whose rewriting store runs
+#      interrupt in a spin loop), stores, by each path lift_run takes), and `engine_lockstep fast+block
+#      arch smc` (the self-modifying programs as whole runs, among them two whose rewriting store runs
 #      inside a block: one rewrites the loop's first instruction, one the instruction right after it);
 #   8. the engine generated+cache (G4: the cache dispatch over the generated arms) against arch, fast and
 #      generated: `engine_lockstep generated+cache arch selftest`, `generated+cache fast random count:20`,
@@ -41,11 +41,11 @@
 #      generated and generated+cache: `engine_lockstep generated+block arch selftest`, `generated+block fast
 #      random count:20`, `generated+block arch runs count:5`, `generated+block generated runs count:20`,
 #      `generated+block generated+cache runs count:20` and `generated+block arch smc`;
-#  10. the knob words and the deprecated aliases (G4): `cached` and `cache` select fast+cache, `block`
-#      fast+block, `gen` generated, `generated+cache+block` generated+block (a later word overrides), each
-#      printed by its canonical name;
+#  10. the knob words (G4): `cache` selects fast+cache, `block` fast+block, `generated+cache+block`
+#      generated+block (a later word overrides), each printed by its canonical name;
 #  11. the selector: `lift_run <file> engine:nope` and `engine_lockstep nope arch selftest` exit 2
-#      and name the engines there are, before reading any file.
+#      and name the engines there are, before reading any file; so do the removed aliases `cached` and
+#      `gen` (`lift_run <file> engine:cached`, `engine_lockstep gen arch selftest`).
 # Prints `PASS engine_lockstep: ...` (exit 0), else one FAIL line per part that failed (exit 1).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -80,14 +80,14 @@ part runs_fast_arch '^PASS engine_lockstep_runs: fast against arch: ' fast arch 
 part selftest_generated_arch '^PASS engine_lockstep_selftest: generated against arch: ' generated arch selftest
 part random_generated_fast '^PASS engine_lockstep_random: generated against fast: ' generated fast random count:20 steps:2000 seed:1 body:1000
 part runs_generated_arch '^PASS engine_lockstep_runs: generated against arch: ' generated arch runs count:5 steps:2000 seed:1 body:1000
-# cached (M5b) against arch and fast; the self-modifying programs on cached and on fast
+# fast+cache (M5b's cached) against arch and fast; the self-modifying programs on it and on fast
 part selftest_cached_arch '^PASS engine_lockstep_selftest: fast\+cache against arch: ' fast+cache arch selftest
 part random_cached_fast '^PASS engine_lockstep_random: fast\+cache against fast: ' fast+cache fast random count:20 steps:2000 seed:1 body:1000
 part runs_cached_arch '^PASS engine_lockstep_runs: fast\+cache against arch: ' fast+cache arch runs count:5 steps:2000 seed:1 body:1000
 part runs_cached_fast '^PASS engine_lockstep_runs: fast\+cache against fast: ' fast+cache fast runs count:20 steps:2000 seed:1 body:1000
 part smc_cached_arch '^PASS engine_lockstep_smc: fast\+cache against arch: ' fast+cache arch smc
 part smc_fast_arch '^PASS engine_lockstep_smc: fast against arch: ' fast arch smc
-# block (M5c) against arch, fast and cached; the self-modifying programs on block
+# fast+block (M5c's block) against arch, fast and fast+cache; the self-modifying programs on it
 part selftest_block_arch '^PASS engine_lockstep_selftest: fast\+block against arch: ' fast+block arch selftest
 part random_block_fast '^PASS engine_lockstep_random: fast\+block against fast: ' fast+block fast random count:20 steps:2000 seed:1 body:1000
 part runs_block_arch '^PASS engine_lockstep_runs: fast\+block against arch: ' fast+block arch runs count:5 steps:2000 seed:1 body:1000
@@ -112,23 +112,24 @@ part runs_genblock_generated '^PASS engine_lockstep_runs: generated\+block again
 part runs_genblock_gencache '^PASS engine_lockstep_runs: generated\+block against generated\+cache: ' generated+block generated+cache runs count:20 steps:2000 seed:1 body:1000
 part smc_genblock_arch '^PASS engine_lockstep_smc: generated\+block against arch: ' generated+block arch smc
 
-# the knob words and the deprecated aliases select the engines by their canonical names (G4): `cached` and
-# `cache` are fast+cache, `block` is fast+block, `gen` is generated, and a later knob word overrides
-part alias_cached '^PASS engine_lockstep_selftest: fast\+cache against arch: ' cached arch selftest
-part alias_cache '^PASS engine_lockstep_selftest: fast\+cache against arch: ' cache arch selftest
-part alias_block '^PASS engine_lockstep_selftest: fast\+block against arch: ' block arch selftest
-part alias_gen '^PASS engine_lockstep_selftest: generated against arch: ' gen arch selftest
+# the knob words select the engines by their canonical names (G4): `cache` is fast+cache, `block` is
+# fast+block, and a later knob word overrides
+part knob_cache '^PASS engine_lockstep_selftest: fast\+cache against arch: ' cache arch selftest
+part knob_block '^PASS engine_lockstep_selftest: fast\+block against arch: ' block arch selftest
 part knobs_override '^PASS engine_lockstep_selftest: generated\+block against fast: ' generated+cache+block fast+step selftest
 
-# the selector refuses an unknown engine (exit 2, naming the engines) before it reads the file
-want='unknown engine nope (engines: fast, arch, generated, fast+cache, generated+cache, fast+block, generated+block)'
-"$NATROOT/nat/lift_run" "$OUT/no_such.elf" engine:nope > "$OUT/select_lift_run.txt" 2>&1; rc=$?
-if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_lift_run.txt"; then
-  echo "FAIL engine_lockstep: lift_run engine:nope (exit $rc; $OUT/select_lift_run.txt)"; bad=1
-fi
-"$X" nope arch selftest > "$OUT/select_engine_lockstep.txt" 2>&1; rc=$?
-if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_engine_lockstep.txt"; then
-  echo "FAIL engine_lockstep: engine_lockstep nope (exit $rc; $OUT/select_engine_lockstep.txt)"; bad=1
-fi
+# the selector refuses an unknown engine (exit 2, naming the engines) before it reads the file; the removed
+# aliases `cached` and `gen` are unknown engines
+for w in nope cached gen; do
+  want="unknown engine $w (engines: fast, arch, generated, fast+cache, generated+cache, fast+block, generated+block)"
+  "$NATROOT/nat/lift_run" "$OUT/no_such.elf" "engine:$w" > "$OUT/select_lift_run_$w.txt" 2>&1; rc=$?
+  if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_lift_run_$w.txt"; then
+    echo "FAIL engine_lockstep: lift_run engine:$w (exit $rc; $OUT/select_lift_run_$w.txt)"; bad=1
+  fi
+  "$X" "$w" arch selftest > "$OUT/select_engine_lockstep_$w.txt" 2>&1; rc=$?
+  if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_engine_lockstep_$w.txt"; then
+    echo "FAIL engine_lockstep: engine_lockstep $w (exit $rc; $OUT/select_engine_lockstep_$w.txt)"; bad=1
+  fi
+done
 [[ $bad -eq 0 ]] || exit 1
-echo "PASS engine_lockstep: the harness's control on both orders, the self-tests with arch under test, whole runs of 30 programs on both engines (run, runStats, logRun), generated against arch (self-tests, whole runs) and fast (20 random programs), fast+cache against arch (self-tests, whole runs, 6 self-modifying programs) and fast (20 random programs, whole runs of 30), fast+block against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs, whole runs of 30) and fast+cache (whole runs of 30), generated+cache against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs) and generated (whole runs of 30), generated+block against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs), generated and generated+cache (whole runs of 30), the knob words and the deprecated aliases, and the selector's refusal (results in $OUT)"
+echo "PASS engine_lockstep: the harness's control on both orders, the self-tests with arch under test, whole runs of 30 programs on both engines (run, runStats, logRun), generated against arch (self-tests, whole runs) and fast (20 random programs), fast+cache against arch (self-tests, whole runs, 6 self-modifying programs) and fast (20 random programs, whole runs of 30), fast+block against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs, whole runs of 30) and fast+cache (whole runs of 30), generated+cache against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs) and generated (whole runs of 30), generated+block against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs), generated and generated+cache (whole runs of 30), the knob words, and the selector's refusal of an unknown engine and of the removed aliases cached and gen (results in $OUT)"
