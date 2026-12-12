@@ -25,6 +25,11 @@ refines the same spec: the engine's event streams and the design's agree.
 - `fast_rtl_prefix`, `fast_rtl_result`: when the design has shown at least as many events on a
   channel as the engine's run, the engine's stream is a prefix of the design's; as many, they are
   equal, and so is every result read off them (an exit code, a console output).
+- `IsaRef.trace`, `IsaRef.exec_annot`, `IsaRef.exec_stream` (milestone M3b): a reference's own record
+  of what each step shows; when each step's events present exactly that record, the run's events and
+  streams as a spec run are the record's, so a theorem about the streams is one about the record and
+  the spec is only the proof's. `EventMap.map`, `IsaRef.exec_map`: a map of the reference's runs seen
+  through a spec refinement (`Exec.map_refines` then carries `hP` from one spec to the next).
 
 The proof is `HDLProof.Check.refmap_compose_exec_any` after `exec_eq`. Mathlib-free, no ISA.
 -/
@@ -125,6 +130,117 @@ theorem IsaRef.exec_refines {sp : Theory.Spec S C O Rs} (R : IsaRef Ref) (M : Ev
   rcases runByStep_succ R.step R.done n r0 with ⟨hf, hd, hs⟩ | ⟨hf, he⟩
   · simp only [hf, ↓reduceIte]; exact (hstep _ hIn hd _ hs).2
   · simp only [hf, ↓reduceIte, he]; exact ⟨trivial, rfl⟩
+
+/-! ## The reference's own record of its run (milestone M3b)
+
+A reference may record what each step shows (`A r`, for example the bus transactions and the
+retirement of the instruction it executes). `IsaRef.trace R A r n` is that record over the first `n`
+steps, in the run's own terms. When the events a map gives each step present exactly the record
+(`sp.annot (M.st r) (M.evs r) = A r`), the run's streams as a spec run are the record's
+(`IsaRef.exec_stream`): a theorem about the streams is then a theorem about the record, and the
+spec and the map are only the proof's. -/
+
+/-- The record of the first `n` steps of the reference's run from `r`: `A` of each state a step
+was taken from, in order (a step not taken, once the run has stopped, adds nothing). -/
+def IsaRef.trace {α : Type} (R : IsaRef Ref) (A : Ref → List α) (r : Ref) : Nat → List α
+  | 0 => []
+  | n + 1 => R.trace A r n ++ (if (R.runN (n + 1) r).2.1 = .fuel then A (R.runN n r).1 else [])
+
+/-- **Induction over the record**: a property of a state and the record so far that holds at the
+start and is kept by every step taken holds after any number of steps. -/
+theorem IsaRef.trace_induct {α : Type} (R : IsaRef Ref) (A : Ref → List α) (I : Ref → List α → Prop)
+    {r0 : Ref} (h0 : I r0 [])
+    (hstep : ∀ r l, I r l → R.done r = false → ∀ r', R.step r = some r' → I r' (l ++ A r)) :
+    ∀ n, I (R.runN n r0).1 (R.trace A r0 n) := by
+  intro n
+  induction n with
+  | zero => exact h0
+  | succ n ih =>
+    simp only [IsaRef.trace, IsaRef.runN] at ih ⊢
+    rcases runByStep_succ R.step R.done n r0 with ⟨hf, hd, hs⟩ | ⟨hf, he⟩
+    · simp only [hf, ↓reduceIte]; exact hstep _ _ ih hd _ hs
+    · simp only [hf, ↓reduceIte, List.append_nil, he]; exact ih
+
+/-- The record seen through a map of its entries. -/
+theorem IsaRef.trace_map {α β : Type} (R : IsaRef Ref) (A : Ref → List α) (f : α → β) (r : Ref) :
+    ∀ n, R.trace (fun s => (A s).map f) r n = (R.trace A r n).map f
+  | 0 => rfl
+  | n + 1 => by
+    simp only [IsaRef.trace, List.map_append, IsaRef.trace_map R A f r n]
+    split <;> rfl
+
+/-- The run's events so far, as a spec run, are the record of the map's events. -/
+theorem IsaRef.exec_upTo (R : IsaRef Ref) (M : EventMap Ref S C Rs) (r : Ref) :
+    ∀ n, (R.exec M r).upTo n = R.trace M.evs r n
+  | 0 => rfl
+  | n + 1 => by
+    simp only [Theory.Exec.upTo, IsaRef.trace, IsaRef.exec_upTo R M r n]
+    rfl
+
+/-- **The run's events are the reference's own record.** If every step the reference takes from a
+state with `I` keeps `I`, its events are allowed, take the spec state of the old reference state to
+that of the new one, and present exactly the record `A` of the step, then the run's events so far,
+each with what it presents, are the record of the steps so far. -/
+theorem IsaRef.exec_annot {sp : Theory.Spec S C O Rs} (R : IsaRef Ref)
+    (M : EventMap Ref S C Rs) (I : Ref → Prop) (A : Ref → List (C × (O × Rs)))
+    (hstep : ∀ r, I r → R.done r = false → ∀ r', R.step r = some r' →
+      I r' ∧ sp.Valid (M.st r) (M.evs r) ∧ M.st r' = sp.run (M.st r) (M.evs r)
+        ∧ sp.annot (M.st r) (M.evs r) = A r)
+    {r0 : Ref} (h0 : I r0) :
+    ∀ n, sp.annot ((R.exec M r0).arch (R.exec M r0).R0) ((R.exec M r0).upTo n) = R.trace A r0 n := by
+  have key : ∀ n, I (R.runN n r0).1 ∧ sp.run (M.st r0) (R.trace M.evs r0 n) = M.st (R.runN n r0).1
+      ∧ sp.annot (M.st r0) (R.trace M.evs r0 n) = R.trace A r0 n := by
+    intro n
+    induction n with
+    | zero => exact ⟨h0, rfl, rfl⟩
+    | succ n ih =>
+      obtain ⟨hI, hr, ha⟩ := ih
+      simp only [IsaRef.trace, IsaRef.runN] at hI hr ha ⊢
+      rcases runByStep_succ R.step R.done n r0 with ⟨hf, hd, hs⟩ | ⟨hf, he⟩
+      · obtain ⟨hI', -, hr', ha'⟩ := hstep _ hI hd _ hs
+        simp only [hf, ↓reduceIte]
+        refine ⟨hI', ?_, ?_⟩
+        · rw [Theory.Spec.run_append, hr, hr']
+        · rw [Theory.Spec.annot_append, ha, hr, ha']
+      · simp only [hf, ↓reduceIte, List.append_nil, he]
+        exact ⟨hI, hr, ha⟩
+  intro n
+  rw [IsaRef.exec_upTo]
+  exact (key n).2.2
+
+/-- **The run's streams are the reference's own record**: under `exec_annot`'s hypotheses, the
+run's stream on every channel, as a run of the spec, is the record's entries on that channel. -/
+theorem IsaRef.exec_stream [DecidableEq C] {sp : Theory.Spec S C O Rs} (R : IsaRef Ref)
+    (M : EventMap Ref S C Rs) (I : Ref → Prop) (A : Ref → List (C × (O × Rs)))
+    (hstep : ∀ r, I r → R.done r = false → ∀ r', R.step r = some r' →
+      I r' ∧ sp.Valid (M.st r) (M.evs r) ∧ M.st r' = sp.run (M.st r) (M.evs r)
+        ∧ sp.annot (M.st r) (M.evs r) = A r)
+    {r0 : Ref} (h0 : I r0) :
+    ∀ n x, (R.exec M r0).stream sp x n = Theory.Spec.chanOf x (R.trace A r0 n) := by
+  intro n x
+  unfold Theory.Exec.stream
+  rw [Theory.Spec.chan_eq_annot, IsaRef.exec_annot R M I A hstep h0 n]
+
+/-! ## A map of the reference's runs, seen through a spec refinement -/
+
+/-- The map `M` composed with a refinement of its spec into another (`HDLProof.Theory.SpecRefines`):
+the other spec's state of the refined state, and the other spec's events of the step's events. -/
+def EventMap.map {S₂ C₂ O₁ O₂ R₂ : Type} {sp1 : Theory.Spec S C O₁ Rs} {sp2 : Theory.Spec S₂ C₂ O₂ R₂}
+    {P1 : S → Prop} (h : Theory.SpecRefines sp1 sp2 P1) (M : EventMap Ref S C Rs) :
+    EventMap Ref S₂ C₂ R₂ where
+  st r := h.π (M.st r)
+  evs r := h.decList (M.st r) (M.evs r)
+
+/-- The run through the composed map is the run seen through the refinement (`Exec.map`), so
+`Exec.map_refines` carries a refinement of the first spec to the second. -/
+theorem IsaRef.exec_map {S₂ C₂ O₁ O₂ R₂ : Type} {sp1 : Theory.Spec S C O₁ Rs}
+    {sp2 : Theory.Spec S₂ C₂ O₂ R₂} {P1 : S → Prop} (h : Theory.SpecRefines sp1 sp2 P1)
+    (R : IsaRef Ref) (M : EventMap Ref S C Rs) (r : Ref) :
+    R.exec (M.map h) r = (R.exec M r).map h := by
+  simp only [IsaRef.exec, runExec, Theory.Exec.map, EventMap.map]
+  congr 1
+  funext n
+  split <;> rfl
 
 /-- **LIFT's streams equal an RTL design's, for verdicts of any route.** For every ISA reference `R`
 (a profile) and every engine with the contract loaded from an image, every spec certificate `DS`

@@ -12,6 +12,7 @@ its reset state, and `Fast_Engine`'s step, run loop and start state rest on no a
 `sorry`, no native evaluation).
 -/
 import LIFTRVSail.ISA_Profile
+import LIFTRVSail.Pico_Profile
 import LIFTRVSail.Arch_Model.Step
 import LIFTRVSail.Fast_Engine.Step
 import LIFTRVSail.Fast_Engine.Lockstep
@@ -32,6 +33,15 @@ import LIFTRVSail.Step_Dispatch.Sound
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFTRVSail.rv32i_eq
+-- the `pico` profile's reference (`Pico_Profile.lean`, milestone M3b): its step, its engine's contract,
+-- its record answered by the memory, its rules the `pico` profile's
+#audit_axioms LIFTRVSail.Pico.next
+#audit_axioms LIFTRVSail.Pico.decode
+#audit_axioms LIFTRVSail.Pico.engine_sound
+#audit_axioms LIFTRVSail.Pico.exec_mem
+#audit_axioms LIFTRVSail.Pico.next_mem
+#audit_axioms LIFTRVSail.Pico.trace_mem
+#audit_axioms LIFTRVSail.Pico.profile_pico
 #audit_axioms LIFTRVSail.Arch_Model.try_step
 #audit_axioms LIFTRVSail.Arch_Model.driverStep
 #audit_axioms LIFTRVSail.Arch_Model.tick_clock

@@ -31,7 +31,10 @@ machine-word code over `Fast_Engine`'s state, proved once for every term, its co
 and the engine `generated` made of it, with the engine contract; since M3a, the RTL link stated once for
 every spec, ISA reference, engine, design and observation map: an engine's event streams equal a
 design's when the design passes its refinement-map check and the reference refines the same spec;
-its toy instance proved, and checked on a toy design and its mutant in the quick tier; since G3's
+its toy instance proved, and checked on a toy design and its mutant in the quick tier; since M3b's R1-L3/L5 (2026-12-11), the `pico`
+profile as a reference with its record of PicoRV32's port events, and the generic lemmas that state a
+run's streams as the reference's own record (PicoRV32 itself, through Run 3's spec S, is proved in
+pico_proofs, not here); since G3's
 speed fixes, the compiled code in continuation style, proved to be the direct code with its
 continuations, so that each branch of `generated`'s step ends in the end of a step as `fast`'s does, and the
 decoder's immediates used as the decoder computes them, sign-extended or in place, each form's
@@ -125,7 +128,10 @@ by instantiation, with every theorem about the selected engine).
 | The same for `lift_run`'s engines: every engine the selector returns (`fast`, `arch`, `generated`, `cached`, `block`), the model's side stated on `Arch_Model`'s run from the image | **proved** (M3a; the spec, its map and the design quantified) | `LIFTRVSail/RTL_Link.lean`: `lift_rtl_streams` |
 | The toy instance: a 4-bit counter spec exported by lhd, a toy model (an engine and its reference) whose refinement of it is proved by evaluating the certificate in the kernel; for every design that passes its check against it, with a map that starts the count at 0, the model's stream and the design's agree | **proved** (M3a), with the two verdicts as hypotheses | `pass/ISA/Shared/LIFT/RTLToy.lean`: `LIFT.RTLToy.rtl_streams`, `ctr_refines`, `ctr_interp` |
 | The toy design `ctrI` (counts when `go` is high, stalls otherwise) passes its check, its mutant `ctrM` (counts on a stall at 7) fails it (`comm c`), and `rtl_streams` applied to the two verdicts `sym_refmap` emits builds with only those verdicts as extra axioms; `ctrI`'s stream, computed on two stall patterns, is the counts in order | **tested** (quick tier, `rtl_toy_test`; the verdicts are SAT/LRAT runs, not kernel proofs) | `pass/lean/tools/tests/rtl_toy_test.sh`, `fixtures/rtl_toy/` |
-| LIFT's events equal a real core's (PicoRV32 through Run 3's spec S, M3b; any core with an RVFI port, M3c) | **not yet**: needs a RISC-V spec, its `hP` and each core's check | — |
+| The `pico` profile as a reference (M3b): PicoRV32's RV32I (P0's configuration: no C, M, counters or IRQ; traps halt; misaligned accesses and jump targets trap; every SYSTEM word, FENCE.I and every other non-RV32I word illegal; reset at 0), one step per instruction, each step's record of what PicoRV32 shows on its ports (its bus transactions in PicoRV32's order with the memory's response words, then its retirement); its engine (`lift_run profile:pico`) has the contract; every response in the record of any run from an image is the image's word after the earlier requests' writes | **proved** (the contract and the memory; standard axioms). Its rules cite `picorv32.v` (the fork M3b's RTL proof uses) and PicoRV32's README. **Trust:** the profile was written by agents reading `picorv32.v` and is not checked by the user yet; its rules fix what M3b's theorem compares, so they need review (pico_proofs' README, section "Trust" of LIFT M3b). Not proved: that its instruction semantics are Sail's (it is its own RV32I, checked against PicoRV32 through S only) | `LIFTRVSail/Pico_Profile.lean`: `Pico.ref`, `Pico.next`, `Pico.txs`, `Pico.trace`, `Pico.engine_sound`, `Pico.trace_mem`, `Pico.profile_pico`; `sim/lift_run.lean` (`profile:pico`, tested, not proved) |
+| A reference's own record of its run, and maps through spec refinements (M3b, generic): the record over `n` steps and induction over it; when each step's events present exactly the step's record, the run's events and streams as a spec run are the record's; a map of a reference's runs through a spec refinement is the run seen through it (`Exec.map`); through a one-to-one refinement, a run's events present the first spec's requests, mapped | **proved** (standard axioms) | `pass/ISA/Shared/LIFT/RTL.lean`: `IsaRef.trace`, `IsaRef.trace_induct`, `IsaRef.trace_map`, `IsaRef.exec_upTo`, `IsaRef.exec_annot`, `IsaRef.exec_stream`, `EventMap.map`, `IsaRef.exec_map`; `pass/lean/tools/HDLProof/Theory/Compose.lean`: `SpecRefines.OneToOne`, `OneToOne.annot` |
+| LIFT's events equal a real core's: PicoRV32 P0 through Run 3's spec S (M3b) | **proved outside LiveHD** (pico_proofs, its own gate, kernel-only): the `pico` reference refines SL, S's readable model (`Pico.exec_refines`, every word's decoding agreed by `Pico.agreeI`); with SL's refinement of S's certificate, S's spec facts and P0's refinement verdicts (two F1 axioms), the `pico` engine's record of any image equals P0's port streams on the common prefix (`Pico.fast_rtl_trace`), given inputs of P0's widths, a register file reading 0 at cycle 0, and the image's memory answering P0's bus. **Trust:** S, SL and the `pico` profile were written by agents and are not checked by the user yet; S and SL are middle terms of the proof, the profile's rules and the refinement map's slots fix what is compared (pico_proofs' README, "Trust"). Tested: LIFT's record on 30 programs (18,686 events) against S's certificate on `cert_run`, 0 differences | pico_proofs `contract3_run3_isa_refinement/lean/PicoProofs/{PicoDec,PicoSL,PicoRTL}.lean` |
+| LIFT's events equal any core with an RVFI port (M3c) | **not yet** | — |
 
 **ClassI**, the class the proofs to Sail cover today. A step of `Arch_Model` is a ClassI step
 (`Sail_Bridge/Step.lean`, `StepI`) when all of these hold:
@@ -960,9 +966,15 @@ theorem LIFT.fast_rtl_streams (hEng : Eng.SoundWith R Inv) (img) (tohost) (hl : 
 | R1-L0 | the RTL refinement's F1 axioms re-issued on DCERT4 certificates (outside LiveHD) |
 | R1-L1 | translation validation of S: `S.F.correct : S.F e i st = interpretDesign S.DS e i st` |
 | R1-L2 | `SL`, a readable Lean model of S, proved to refine S |
-| R1-L3 | the `pico` profile proved to refine `SL`: `Pico.exec_refines` |
+| R1-L3 | the `pico` profile proved to refine `SL`: `Pico.exec_refines` (done 2026-12-11: LiveHD `LIFTRVSail/Pico_Profile.lean`, the profile; pico_proofs, the proof) |
 | R1-L4 | the generic composition lemma of M3a |
-| R1-L5 | `Pico.fast_rtl_streams`: M3a's theorem at the spec S and the `pico` profile, still quantified over the design |
+| R1-L5 | `Pico.fast_rtl_streams`: M3a's theorem at the spec S and the `pico` profile, with P0's verdict; `Pico.fast_rtl_trace`, the same over LIFT's own record (done 2026-12-11, pico_proofs) |
+
+What LiveHD holds of M3b is the profile and generic lemmas only. Everything that names S or SL (the
+map `Pico.M`, `Pico.exec_refines`, the instance) is in pico_proofs, because S, SL and the profile were
+written by agents reading `picorv32.v` and the user has not checked them yet. The profile's rules (the
+module header of `Pico_Profile.lean`, each with its source) decide what M3b's theorem says, so they are
+the part of LiveHD to review.
 
 ## Speed steps (each proved against `Arch_Model` before it is used)
 
@@ -1084,6 +1096,7 @@ and JAL/JALR ends, kept by M5b, measured 6 to 15% slower on `count`, which runs 
 |---|---|---|
 | `Sail/` | the reference: Sail RISC-V's RV32IMC model as executable Lean (`LeanRV32IMC`), its intake and patches (`Sail/README.md`, `Sail/INTAKE.md`) | lake |
 | `LIFTRVSail/ISA_Profile.lean` | the profiles: `rv32imc`, `rv32i`, `pico` | `.build-proj.sh` |
+| `LIFTRVSail/Pico_Profile.lean` | the `pico` profile's reference (M3b): PicoRV32's RV32I, one instruction per step with its record of PicoRV32's port events (`Pico.ref`, `Pico.next`, `Pico.txs`, `Pico.trace`), its engine (`lift_run profile:pico`), the memory answering the record (`Pico.trace_mem`) | `.build-proj.sh` |
 | `LIFTRVSail/Arch_Model/` | `Arch_Model`: Sail's RV32IMC configuration as plain functions over `BitVec`, `Nat` and `Bool`, one per Sail function with Sail's name and case structure (`Types`, `Machine`: the state, the configuration's constants, the reset; `Csr`, `Mem`: the platform, CLINT, HTIF and memory accesses; `Trap`, `Decode`, `Exec`, `Step`: `try_step` and the driver's clock). It imports no Sail. Compressed instructions are not modelled yet (M4), except the all-zero illegal one | `.build-proj.sh` (lake too, for the lockstep) |
 | `LIFTRVSail/Fast_Engine/` | `Fast_Engine`, the simulator (`Mem`: memory in 4 KiB `ByteArray` pages, and its view as `LIFT.Mem`; `State`: the state, `view` as `Arch_Model`'s state and `ofArch` back; `Decode`: the fast path's decoder; `Step`: the fast path, the slow path through `Arch_Model.driverStep`, the run loop; `Log`: program loading and the commit log; `Lockstep`: `Fast_Engine` against `Arch_Model`, step by step). It imports no Sail | `.build-proj.sh`; natives by `build-opt.sh` |
 | `LIFTRVSail/Fast_Arch_Proof/` | the proof that `Fast_Engine` refines `Arch_Model` (`ArchFast.lean`: `Fast_Engine.step_view`, `Fast_Engine.runN_view`, `Fast_Engine.loop_eq_runN`, `Fast_Engine.run_init`; `Loader.lean`: the loader, `pagesOf_ok`, `viewMem_pagesOf`, the image's memory `imageMem`, `Fast_Engine.run_load`; the other modules are lemmas, each with a header saying what it proves). Kernel-only | `.build-proj.sh` (about 1 minute) |

@@ -11,10 +11,11 @@ profile is what one run of that interpreter implements:
 - `pico`: PicoRV32's RV32I as Run 3's ISA spec defines it (to be proved against that spec): a trap
   commits with its trap flag and halts the hart, and every SYSTEM word is illegal.
 
-Nothing reads these profiles yet. Route 1's engines (`Engine.lean`) and `Arch_Model` implement one
-configuration, Sail's RV32IMC (`rv32imc` here; `Sail/intake/configs/rv32imc_lift.json`), fixed in
-their code; no engine runs `rv32i` or `pico` (`pico` against Run 3's spec is step R1-L3 of the
-route's README). Only the audit imports this module, for `rv32i_eq`'s gate line.
+Route 1's engines (`Engine.lean`) and `Arch_Model` implement one configuration, Sail's RV32IMC
+(`rv32imc` here; `Sail/intake/configs/rv32imc_lift.json`), fixed in their code; no engine runs `rv32i`.
+`pico` has its own reference and engine, `Pico_Profile.lean` (milestone M3b, `lift_run profile:pico`),
+which reads its reset pc and states its rules as this record's (`Pico.profile_pico`); it is proved
+against Run 3's spec S, and through it against PicoRV32's RTL, in pico_proofs.
 -/
 
 namespace LIFTRVSail

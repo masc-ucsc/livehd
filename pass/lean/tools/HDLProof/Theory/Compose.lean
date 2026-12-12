@@ -10,7 +10,9 @@ import HDLProof.Theory.Stutter
   deterministic spec.
 - **Vertical (`Exec.map_refines`).** If a spec `sp1` refines a spec `sp2` event by event, every run
   refining `sp1` refines `sp2` through the composed map. Long refinement gaps can be split into
-  chains.
+  chains. When each `sp1` event is one `sp2` event (`SpecRefines.OneToOne`), the
+  `sp2` events of a valid run present the `sp1` events' requests and responses, mapped
+  (`OneToOne.annot`).
 
 `Spec.envAfter` and `envAfter_apply` restate obedience as "each response is `E c` of the
 channel's requests so far", the form a hardware statement uses.
@@ -139,6 +141,30 @@ theorem run_map : ∀ (u : List (Ev C₁ R₁)) (s : S₁), P1 s → sp1.Valid s
     refine ⟨Spec.valid_append.mpr ⟨hv1, ?_⟩, ?_⟩
     · rw [← hr1]; exact hv2
     · simp only [decList, Spec.run, Spec.run_append]; rw [hr2, hr1]
+
+/-- A refinement whose events map one to one: an allowed `sp1` event on channel `c` with response
+`r` is the one `sp2` event on channel `ch c` with response `rs c r`, and that event presents
+`ob c o` where the `sp1` event presents `o`. -/
+structure OneToOne (h : SpecRefines sp1 sp2 P1) (ch : C₁ → C₂) (ob : C₁ → O₁ → O₂)
+    (rs : C₁ → R₁ → R₂) : Prop where
+  dec : ∀ s c r, P1 s → sp1.en s c = true → h.dec s (c, r) = [(ch c, rs c r)]
+  out : ∀ s c, P1 s → sp1.en s c = true → sp2.out (h.π s) (ch c) = ob c (sp1.out s c)
+
+/-- **What a run presents, through a one-to-one refinement**: the `sp2` events of a valid `sp1` run
+present the `sp1` events' requests and responses, mapped. -/
+theorem OneToOne.annot {ch : C₁ → C₂} {ob : C₁ → O₁ → O₂} {rs : C₁ → R₁ → R₂}
+    (ho : h.OneToOne ch ob rs) : ∀ (u : List (Ev C₁ R₁)) (s : S₁), P1 s → sp1.Valid s u →
+      sp2.annot (h.π s) (h.decList s u)
+        = (sp1.annot s u).map fun e => (ch e.1, (ob e.1 e.2.1, rs e.1 e.2.2))
+  | [], _, _, _ => rfl
+  | (c, r) :: u, s, hP, ⟨he, hv⟩ => by
+    have hr1 := (h.step s c r hP he).2
+    rw [ho.dec s c r hP he] at hr1
+    simp only [decList, Spec.annot, List.map_cons]
+    rw [ho.dec s c r hP he, List.singleton_append, Spec.annot, ← ho.out s c hP he]
+    congr 1
+    rw [show sp2.δ (h.π s) (ch c) (rs c r) = h.π (sp1.δ s c r) from hr1.symm]
+    exact OneToOne.annot ho u _ (h.pres s c r hP he) hv
 
 end SpecRefines
 

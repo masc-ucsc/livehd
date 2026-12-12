@@ -36,6 +36,7 @@ namespace HDLProof
 #audit_axioms Theory.PipelineRefinement.exec_refines
 #audit_axioms Theory.compose
 #audit_axioms Theory.Exec.map_refines
+#audit_axioms Theory.SpecRefines.OneToOne.annot
 #audit_axioms Theory.channel_progress
 #audit_axioms Theory.helpful_bound
 

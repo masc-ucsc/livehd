@@ -3,6 +3,7 @@
 # lift_run: LIFT's RISC-V simulator (route 1)
 
     lift_run <elf> [engine:<spelling>] [max:N] [stats] [log:commits:<file>]
+    lift_run <elf> profile:pico [max:N] [log:commits:<file>]
 
 Runs a RISC-V ELF on one of route 1's engines (`LIFTRVSail/Engine.lean`,
 `pass/ISA/formats/isa_engine.md`), chosen by `engine:<spelling>`. Since G4 the engines are composed of two
@@ -51,18 +52,27 @@ Options:
   `--log-commits` format (`formats/commit_log.md`), the same text on every engine. It runs one step
   at a time (`IsaEngine.logRun`), so it is slower.
 
+`profile:pico` runs the `pico` profile instead (`LIFTRVSail/Pico_Profile.lean`, milestone M3b): PicoRV32's RV32I,
+its reference run step by step (`Pico.engine`), reset at address 0 (the ELF's entry is not used), the image's
+segments in memory. A program ends by trapping (EBREAK, ECALL, an illegal word, a misaligned access or target),
+which halts the hart. Output: `<name> HALT(pc=0x…,insn=0x…) steps=<n> retired=<n> time_s=<s>`, or `TIMEOUT`;
+exit 0 on HALT. `log:commits:<file>` writes one line per retirement (`Pico.commitLine`, ` trap` on the last).
+`engine:` and `stats` do not apply to it.
+
 Built by `.build-proj.sh` (its imports) and natively by
 `formal/lean/Futamura_Projection_Scripts/build-opt.sh` (with `NO_DEFAULT_ROOTS=1`, only its own
 modules).
 -/
 import HDLProof.Run.Image
 import LIFTRVSail.Engine
+import LIFTRVSail.Pico_Profile
 
 open LIFT LIFTRVSail
 open LIFTRVSail.Fast_Engine (hexW)
 
 def usage : String :=
   s!"usage: lift_run <elf> [engine:{"|".intercalate (engines.map (·.engine.name))}] [max:N] [stats] [log:commits:<file>]
+       lift_run <elf> profile:pico [max:N] [log:commits:<file>]
   aliases (deprecated): {", ".intercalate (engineAliases.map fun (a, e) => s!"{a} = {e}")}
   knobs: <code>[+<dispatch>], code fast|generated, dispatch step|cache|block (a later word overrides)"
 
@@ -108,6 +118,33 @@ def runWith {σ : Type} (E : Engine σ) (path : String) (b : ByteArray) (img : H
   IO.println line
   return (if verdict == "PASS" then 0 else 1)
 
+@[noinline] def runPicoIO (m : Pico.State) (n : Nat) : IO (Pico.State × Stop × Nat) :=
+  pure (Pico.engine.run m n)
+
+/-- Run `img` on the `pico` profile's engine and print the result line. -/
+def runPico (path : String) (img : HDLProof.Run.Image) (maxSteps : Nat) (logFile : Option String) :
+    IO UInt32 := do
+  let E := Pico.engine
+  let m0 := E.load img none
+  let t0 ← IO.monoNanosNow
+  let ((m, stop, left), _) ← match logFile with
+    | some f =>
+      let h ← IO.FS.Handle.mk f .write
+      let r ← E.logRun h.putStrLn m0 maxSteps
+      h.flush
+      pure r
+    | none => do let r ← runPicoIO m0 maxSteps; pure (r, #[])
+  let t1 ← IO.monoNanosNow
+  let steps := maxSteps - left
+  let secs := (t1 - t0).toFloat / 1e9
+  let retired := steps - (if steps > 0 then 1 else 0)
+  let verdict := match stop with
+    | .done => s!"HALT(pc={hexW m.pc.toNat 8},insn={hexW m.w.toNat 8})"
+    | .unsupported => "UNSUPPORTED"
+    | .fuel => "TIMEOUT"
+  IO.println s!"{(path.splitOn "/").getLast!} {verdict} steps={steps} retired={retired} time_s={secs}"
+  return (if stop == .done then 0 else 1)
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | [] => IO.eprintln usage; return 2
@@ -116,6 +153,7 @@ def main (args : List String) : IO UInt32 := do
     let mut stats := false
     let mut logFile : Option String := none
     let mut engine := defaultEngine
+    let mut pico := false
     for o in opts do
       match o.splitOn ":" with
       | ["max", n] => match n.toNat? with
@@ -123,8 +161,17 @@ def main (args : List String) : IO UInt32 := do
         | none => IO.eprintln usage; return 2
       | ["engine", e] => engine := e
       | ["stats"] => stats := true
+      | ["profile", "pico"] => pico := true
       | "log" :: "commits" :: rest@(_ :: _) => logFile := some (":".intercalate rest)
       | _ => IO.eprintln s!"unknown option {o}\n{usage}"; return 2
+    if pico then
+      if stats || engine != defaultEngine then
+        IO.eprintln s!"profile:pico takes no engine: and no stats\n{usage}"; return 2
+      let b ← IO.FS.readBinFile path
+      let img ← match HDLProof.Run.parseElf b with
+        | .ok i => pure i
+        | .error e => IO.eprintln s!"{path}: {e}"; return 2
+      return ← runPico path img maxSteps logFile
     match selectEngine engine with
     | .error e => IO.eprintln s!"{e}\n{usage}"; return 2
     | .ok sel =>

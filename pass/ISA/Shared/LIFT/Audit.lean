@@ -101,6 +101,14 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.IsaEngine.SoundWith.exec_eq
 #audit_axioms LIFT.runByStep_succ
 #audit_axioms LIFT.IsaRef.exec_refines
+-- the reference's own record (milestone M3b): induction over it, its map, the run's events and
+-- streams as the record, and a map of the reference's runs through a spec refinement
+#audit_axioms LIFT.IsaRef.trace_induct
+#audit_axioms LIFT.IsaRef.trace_map
+#audit_axioms LIFT.IsaRef.exec_upTo
+#audit_axioms LIFT.IsaRef.exec_annot
+#audit_axioms LIFT.IsaRef.exec_stream
+#audit_axioms LIFT.IsaRef.exec_map
 #audit_axioms LIFT.fast_rtl_streams_any
 #audit_axioms LIFT.fast_rtl_streams
 #audit_axioms LIFT.fast_rtl_prefix
