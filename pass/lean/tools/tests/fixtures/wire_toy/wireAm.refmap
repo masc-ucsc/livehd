@@ -1,0 +1,11 @@
+# wireAm, the mutant of wireA, with wireA's map and guarantee: its check must fail (active, obs)
+impl wireAm.dcert
+spec wireAS.dcert
+inv wireAm.inv
+reset 0
+active !d_hi
+alpha k a_k
+init k 0
+chan put allow:ok obs:lo,hi rank:rk/sl
+slot put out:v&in:rdy obs:out:d_lo,out:d_hi
+req rdy en:out:v fires:in:rdy

@@ -1,0 +1,4 @@
+# the wire toy's consumer spec: its spec facts
+spec wireBS.dcert
+chan in sel:sel=0 resp:lo,hi allow:ok_in
+chan out sel:sel=1 obs:wlo_o,whi_o allow:ok_out

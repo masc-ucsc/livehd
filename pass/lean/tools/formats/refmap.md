@@ -274,3 +274,21 @@ different routes and in different forms compose:
 `refmap_compose_ref`, `start_ref` and `refmap_progress_ref` are the same theorems for the fp
 form, taken directly. The selftest's `thm/Compose.lean` (fp) and `thm/ComposeAny.lean` (vc,
 vc with an fp spec, ir; and the fp form mixed with the route form) are complete examples.
+
+## Wired products: what a leaf verdict must provide
+
+`Check.refmap_wire1` (`HDLProof/Check/RefMapWire.lean`) composes two verdicts whose designs are wired
+by one channel into a refinement of the wired product of their specs (`Theory.Spec.wire`). It fixes
+what each leaf's `.refmap` must say about the wire:
+- **wire names in slots:** the producer's slot and the consumer's slot of the wire name the same
+  handshake (one design's `out:<valid>` is the other's `in:<valid>`, and back for ready), and the
+  consumer's `resp:` words are the producer's `obs:` words, in order and of the same widths;
+- **slot order within a cycle:** each design keeps its own order; the product runs the producer's
+  slots before the wire, the consumer's slots before the wire, the wire, then the rest of each. With
+  several wires both designs must list the wire slots in the same relative order (not covered by
+  `refmap_wire1`, which has one wire);
+- **assumptions:** each design's `asm`/`in` lines are discharged by its neighbour's guarantees:
+  an `active` line of the neighbour's map (`active_all`), carried through the wiring to an `in`
+  constant (`asmBit_inConst`), or in general `goodR_of_ag` (`Theory.ag_induction`), which needs each
+  guarantee at cycle `n` from the assumptions before `n` only (Moore boundaries: registered outputs).
+`tests/wire_toy_test.sh` is the worked example.

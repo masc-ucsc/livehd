@@ -35,7 +35,10 @@
 #          fixtures, lgraph-sim's command line), the operator corpus on every engine against ref
 #          (opcorpus_test.sh, interpreted), sym_observe_test, LIFT's RTL theorem on a toy design
 #          (rtl_toy_test.sh: the refinement-map check on fixtures/rtl_toy, passing and failing, and
-#          LIFT.RTLToy.rtl_streams applied to the emitted verdicts), reach_selftest, judge_selftest, and
+#          LIFT.RTLToy.rtl_streams applied to the emitted verdicts), the wired product of two checked
+#          designs (wire_toy_test.sh: fixtures/wire_toy, a producer and a consumer wired by one
+#          registered channel, their mutants failing, Check.refmap_wire1 applied to the four
+#          verdicts, the consumer's assumption from the producer's guarantee), reach_selftest, judge_selftest, and
 #          one design under lhd sim and cert_run from the same inputs, compared cycle by cycle
 #          (sim_compare_test.sh: scripts/sim_compare.py's stimulus bridge and comparison, and their
 #          controls).
@@ -283,6 +286,9 @@ run_test sym_observe_test '^PASS sym_observe_test' env OUT="$OUT/out_observe" ba
 # LIFT's RTL theorem on a toy design (milestone M3a): the refinement-map check on the committed toy
 # certificates (the design passes, its mutant fails), and LIFT.RTLToy.rtl_streams applied to the verdicts
 run_test rtl_toy_test '^PASS rtl_toy_test' env OUT="$OUT/out_rtl_toy" bash "$SCRIPT_DIR/rtl_toy_test.sh"
+# the wired product of two checked designs (Check.refmap_wire1) on a toy: a producer and a consumer
+# wired by one registered channel, their mutants failing, the composed theorem on the four verdicts
+run_test wire_toy_test '^PASS wire_toy_test' env OUT="$OUT/out_wire_toy" bash "$SCRIPT_DIR/wire_toy_test.sh"
 if [[ -x "$LHD" ]]; then
   run_test reach_selftest '^PASS reach_selftest' env LHD="$LHD" OUT="$OUT/out_reach" bash "$SCRIPT_DIR/reach_selftest.sh"
   run_test judge_selftest 'judge self-test: all passed' env LHD="$LHD" OUT="$OUT/out_judge" bash "$SCRIPT_DIR/judge_selftest.sh"

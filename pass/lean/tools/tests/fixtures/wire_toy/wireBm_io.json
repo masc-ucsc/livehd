@@ -1,0 +1,30 @@
+{
+  "schema_version": 2,
+  "kind": "lean_design_io",
+  "top": "wireBm",
+  "runtime_input_arity": 5,
+  "inputs": [
+    {"name": "clk", "ordinal": 0, "width": 1, "used_by_model": false},
+    {"name": "in_dhi", "ordinal": 1, "width": 1, "used_by_model": false},
+    {"name": "in_dlo", "ordinal": 2, "width": 3, "used_by_model": true},
+    {"name": "in_v", "ordinal": 3, "width": 1, "used_by_model": true},
+    {"name": "o_rdy", "ordinal": 4, "width": 1, "used_by_model": true}
+  ],
+  "outputs": [
+    {"name": "in_rdy", "ordinal": 0, "width": 1, "used_by_model": true},
+    {"name": "o_dhi", "ordinal": 1, "width": 1, "used_by_model": true},
+    {"name": "o_dlo", "ordinal": 2, "width": 3, "used_by_model": true},
+    {"name": "o_v", "ordinal": 3, "width": 1, "used_by_model": true},
+    {"name": "rk", "ordinal": 4, "width": 1, "used_by_model": true},
+    {"name": "sl_in", "ordinal": 5, "width": 2, "used_by_model": true},
+    {"name": "sl_out", "ordinal": 6, "width": 2, "used_by_model": true}
+  ],
+  "clocks": [
+    {"name": "clk", "ordinal": 0, "implicit": false}
+  ],
+  "flops": [
+    {"name": "f", "ordinal": 0, "width": 1, "sim": "f"},
+    {"name": "q", "ordinal": 1, "width": 3, "sim": "q"}
+  ],
+  "memories": []
+}

@@ -1,0 +1,3 @@
+# the wire toy's producer spec: its spec facts
+spec wireAS.dcert
+chan put allow:ok obs:lo,hi

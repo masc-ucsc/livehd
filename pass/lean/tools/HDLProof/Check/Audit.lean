@@ -16,6 +16,7 @@ import HDLProof.Sym.ConjT
 import HDLProof.Theory.Progress
 import HDLProof.Check.RefMapRef
 import HDLProof.Check.RefMapExec
+import HDLProof.Check.RefMapWire
 import HDLProof.Sym.Closed
 
 namespace HDLProof
@@ -84,5 +85,22 @@ namespace HDLProof
 #audit_axioms Check.refmap_compose_exec_ref
 #audit_axioms Theory.PrefixAgree.isPrefix_of_length_le
 #audit_axioms Theory.PrefixAgree.eq_of_length_eq
+-- Wired products (theory extension 2 of the AXI plan, `Theory.Wire`, `Check.RefMapWire`): two runs
+-- wired at channel boundaries refine the wired product of their specs; circular assume-guarantee
+-- with assumptions up to the previous cycle; two checked designs wired by one channel.
+#audit_axioms Theory.wire_run
+#audit_axioms Theory.proj_append
+#audit_axioms Theory.Exec.wire_refines
+#audit_axioms Theory.ag_induction
+#audit_axioms Theory.wired_refines
+#audit_axioms Check.proj_wireEvs
+#audit_axioms Check.obs_at_slot
+#audit_axioms Check.execR_refines
+#audit_axioms Check.refmap_wire1
+#audit_axioms Check.goodR_of_ag
+#audit_axioms Check.asmBit_inConst
+#audit_axioms Check.active_all
+#audit_axioms Check.propBit_zero
+#audit_axioms Check.obsW_whole
 
 end HDLProof

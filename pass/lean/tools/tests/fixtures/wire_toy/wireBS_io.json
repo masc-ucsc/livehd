@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "kind": "lean_design_io",
+  "top": "wireBS",
+  "runtime_input_arity": 4,
+  "inputs": [
+    {"name": "clk", "ordinal": 0, "width": 1, "used_by_model": false},
+    {"name": "hi", "ordinal": 1, "width": 1, "used_by_model": true},
+    {"name": "lo", "ordinal": 2, "width": 3, "used_by_model": true},
+    {"name": "sel", "ordinal": 3, "width": 1, "used_by_model": true}
+  ],
+  "outputs": [
+    {"name": "ok_in", "ordinal": 0, "width": 1, "used_by_model": true},
+    {"name": "ok_out", "ordinal": 1, "width": 1, "used_by_model": true},
+    {"name": "whi_o", "ordinal": 2, "width": 1, "used_by_model": true},
+    {"name": "wlo_o", "ordinal": 3, "width": 3, "used_by_model": true}
+  ],
+  "clocks": [
+    {"name": "clk", "ordinal": 0, "implicit": false}
+  ],
+  "flops": [
+    {"name": "f", "ordinal": 0, "width": 1, "sim": "f"},
+    {"name": "whi", "ordinal": 1, "width": 1, "sim": "whi"},
+    {"name": "wlo", "ordinal": 2, "width": 3, "sim": "wlo"}
+  ],
+  "memories": []
+}

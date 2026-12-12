@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "kind": "lean_design_io",
+  "top": "wireAS",
+  "runtime_input_arity": 0,
+  "inputs": [
+    {"name": "clk", "ordinal": 0, "width": 1, "used_by_model": false}
+  ],
+  "outputs": [
+    {"name": "hi", "ordinal": 0, "width": 1, "used_by_model": true},
+    {"name": "lo", "ordinal": 1, "width": 3, "used_by_model": true},
+    {"name": "ok", "ordinal": 2, "width": 1, "used_by_model": true}
+  ],
+  "clocks": [
+    {"name": "clk", "ordinal": 0, "implicit": false}
+  ],
+  "flops": [
+    {"name": "k", "ordinal": 0, "width": 3, "sim": "k"}
+  ],
+  "memories": []
+}

@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "kind": "lean_design_io",
+  "top": "wireA",
+  "runtime_input_arity": 2,
+  "inputs": [
+    {"name": "clk", "ordinal": 0, "width": 1, "used_by_model": false},
+    {"name": "rdy", "ordinal": 1, "width": 1, "used_by_model": true}
+  ],
+  "outputs": [
+    {"name": "a_k", "ordinal": 0, "width": 3, "used_by_model": true},
+    {"name": "d_hi", "ordinal": 1, "width": 1, "used_by_model": true},
+    {"name": "d_lo", "ordinal": 2, "width": 3, "used_by_model": true},
+    {"name": "i_c", "ordinal": 3, "width": 1, "used_by_model": true},
+    {"name": "rk", "ordinal": 4, "width": 1, "used_by_model": true},
+    {"name": "sl", "ordinal": 5, "width": 1, "used_by_model": true},
+    {"name": "v", "ordinal": 6, "width": 1, "used_by_model": true}
+  ],
+  "clocks": [
+    {"name": "clk", "ordinal": 0, "implicit": false}
+  ],
+  "flops": [
+    {"name": "c", "ordinal": 0, "width": 4, "sim": "c"},
+    {"name": "dr", "ordinal": 1, "width": 4, "sim": "dr"},
+    {"name": "vr", "ordinal": 2, "width": 1, "sim": "vr"}
+  ],
+  "memories": []
+}
