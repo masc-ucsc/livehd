@@ -4,7 +4,7 @@ An ISA has several simulators in LIFT. RISC-V route 1 has seven today: `Arch_Mod
 proofs, and six engines composed of two knobs (G4): an instruction code, `Fast_Engine`'s hand-written arms (`fast`)
 or the code generated from the `ISem` terms (`generated`, G3), and a dispatch, fetch and decode every step,
 a decode cache (`+cache`, M5b) or basic blocks over the decode cache (`+block`, M5c).
-More will come: route 2's generated code. Each one is an **engine**. Drivers, tests and proofs use every engine through one
+More may come: route 2's generated code. Each one is an **engine**. Drivers, tests and proofs use every engine through one
 interface, so each of them is written once.
 
 This document says what an engine is, how to choose one, what is proved about engines, and the
@@ -32,8 +32,10 @@ The code:
 |---|---|
 | `pass/ISA/Shared/LIFT/Engine.lean` | the interface, ISA-independent: `Stop`, `IsaRef`, `IsaEngine`, the contract `IsaEngine.SoundWith`, `runByStep`, `IsaEngine.ofStep`, `logRun`, `select` |
 | `pass/ISA/Shared/LIFT/Engine_Core_Instance.lean` | an engine as a core engine (`IsaEngine.toEngineCore`), its contract as the core's |
-| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine.lean` | route 1's reference `archRef`, the engines `fastEngine`, `archEngine` and `generatedEngine`, the selector `selectEngine` |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine.lean` | route 1's reference `archRef`, the engines (`arch` and the six knob engines, `knobEngine`), the selector `selectEngine` |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine_Knobs.lean` | the knobs: the instruction code and the dispatch, their words and spellings |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineSound.lean` | each engine's contract, and the selector's |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Fast_Engine/Ckpt.lean`, `Fast_Arch_Proof/Ckpt.lean` | the knob engines' checkpoints (`lift-ckpt v1`, section 6) and `restore (save m) = .ok m` |
 | `formal/lean/LeanSemanticPrimitives/Sim/Engine_Core.lean` | the core engine structure every Lean engine maps into (`Sim.Engine_Core`), its contract and what follows, stated once |
 | `formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean` | the one lockstep harness over core engines (`Sim.lockstepLoop`, `Sim.lockstepCompare`) |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineLockstep.lean` | route 1's instance of the lockstep harness, over any two engines, and the output lines |
@@ -192,13 +194,13 @@ match selectEngine name with
 
 | name | engine | `σ` | its run | speed |
 |---|---|---|---|---|
-| `fast` (the default) | `fastEngine` | `Fast_Engine.M` | `Fast_Engine.run`, the tail-recursive loop, unchanged | 40 to 60 MIPS on M0's workloads |
+| `fast` (the default) | `fastEngine` | `Fast_Engine.M` | `Fast_Engine.run`, the tail-recursive loop, unchanged | 46 to 59 MIPS on M0's workloads (the server's census, `census/LIFT_speed.tsv`, 2026-12-09) |
 | `arch` | `archEngine` | `RefState` | `runByStep` on `Arch_Model.driverStep` | slow: tens of thousands of instructions per second on riscv-tests; its memory is a function of the writes, so a read walks back through every store |
-| `generated` (G3) | `generatedEngine` | `Fast_Engine.M` | `Generated_Engine.genRun`: `Fast_Engine.loop` with `Generated_Engine.genStepF` (`Fast_Engine`'s guards and decoder, then the functions generated from the `ISem` terms, else `Fast_Engine`'s slow path) | of `fast`'s order; not yet measured on the server |
-| `fast+cache` (M5b's `cached`) | `cachedEngine` = `knobEngine ⟨.hand, .cache⟩` | `Fast_Engine.M` | `Cache_Dispatch.run .hand` (`Cached_Engine.run`): `Fast_Engine`'s guards, arms and slow path with a decode cache; HTIF's `done` tested only after a slow step | 1.23 to 1.36 times `fast` on M0's workloads (indicative, a development machine); as the cache dispatch's instance (G4), 0.96 to 1.04 times M5b's engine; not yet measured on the server |
-| `fast+block` (M5c's `block`) | `blockEngine` = `knobEngine ⟨.hand, .block⟩` | `Fast_Engine.M` | `Block_Dispatch.run .hand` (`Block_Engine.run`): runs of basic blocks over the decode cache (the guards, the interrupt test, the fuel test and the counters once per run of blocks), then the cache's step | 2.56 to 4.60 times `fast` and 2.04 to 3.40 times `cached` on M0's workloads, 0.98 to 1.30 times M0's v8 probe (indicative, a development machine); as the block dispatch's instance (G4), 0.95 to 1.00 times M5c's engine; not yet measured on the server |
-| `generated+cache` (G4) | `generatedCacheEngine` = `knobEngine ⟨.generated, .cache⟩` | `Fast_Engine.M` | `Cache_Dispatch.run .generated`: the decode cache over the generated arms | 1.26 to 1.47 times `generated` and 1.15 to 1.20 times `fast+cache` on M0's workloads (G4, indicative, a development machine); not yet measured on the server |
-| `generated+block` (G4) | `generatedBlockEngine` = `knobEngine ⟨.generated, .block⟩` | `Fast_Engine.M` | `Block_Dispatch.run .generated`: basic blocks over the generated arms | 2.35 to 3.91 times `generated` and 0.94 to 1.10 times `fast+block` on M0's workloads (G4, indicative); not yet measured on the server |
+| `generated` (G3) | `generatedEngine` | `Fast_Engine.M` | `Generated_Engine.genRun`: `Fast_Engine.loop` with `Generated_Engine.genStepF` (`Fast_Engine`'s guards and decoder, then the functions generated from the `ISem` terms, else `Fast_Engine`'s slow path) | 51 to 64 MIPS, 1.09 to 1.14 times `fast` (census, 2026-12-09) |
+| `fast+cache` (M5b's `cached`) | `cachedEngine` = `knobEngine ⟨.hand, .cache⟩` | `Fast_Engine.M` | `Cache_Dispatch.run .hand` (`Cached_Engine.run`): `Fast_Engine`'s guards, arms and slow path with a decode cache; HTIF's `done` tested only after a slow step | 60 to 77 MIPS, 1.25 to 1.31 times `fast` (census, 2026-12-09) |
+| `fast+block` (M5c's `block`) | `blockEngine` = `knobEngine ⟨.hand, .block⟩` | `Fast_Engine.M` | `Block_Dispatch.run .hand` (`Block_Engine.run`): runs of basic blocks over the decode cache (the guards, the interrupt test, the fuel test and the counters once per run of blocks), then the cache's step | 151 to 276 MIPS, 3.29 to 4.98 times `fast`, 1.05 to 1.55 times M0's v8 probe, 0.63 to 1.11 times Spike (census, 2026-12-09) |
+| `generated+cache` (G4) | `generatedCacheEngine` = `knobEngine ⟨.generated, .cache⟩` | `Fast_Engine.M` | `Cache_Dispatch.run .generated`: the decode cache over the generated arms | 64 to 88 MIPS, 1.25 to 1.37 times `generated` (census, 2026-12-09) |
+| `generated+block` (G4) | `generatedBlockEngine` = `knobEngine ⟨.generated, .block⟩` | `Fast_Engine.M` | `Block_Dispatch.run .generated`: basic blocks over the generated arms | 154 to 298 MIPS, 0.95 to 1.08 times `fast+block` (census, 2026-12-09) |
 
 - `fast` is the simulator. Its counters are `fast` and `slow`. Its commit line is
   `Fast_Engine.commitLine`.
@@ -523,8 +525,55 @@ A driver's summary line is `PASS <driver>_<mode>: …` or `FAIL <driver>_<mode>:
 ## 6. Checkpoints
 
 `save?` and `restore?` are part of the interface; the contract's `ckpt` field says what they must
-do. No engine has them yet: both are `none`, and the field holds trivially. The checkpoint format,
-`lift-ckpt v1`, with `restore (save m)` proved, is milestone M6.
+do: a restored checkpoint has `Inv` and stands for the state that was saved.
+
+**RISC-V route 1: `lift-ckpt v1`** (milestone M6; `LIFTRVSail/Fast_Engine/Ckpt.lean`). The six knob
+engines share `Fast_Engine`'s state `M` (their decode caches live inside one `run`), so they share one
+format: `save?` is `Fast_Engine.Ckpt.save` and `restore?` is `Fast_Engine.Ckpt.restore` on each, and a
+checkpoint written by one engine resumes on any other. `arch` has none (both `none`): its memory is a
+function of the writes, which cannot be listed.
+
+The file, every number unsigned and little-endian:
+
+| field | bytes |
+|---|---|
+| the line `lift-ckpt v1` | 13 (with its newline) |
+| `pc` | 4 |
+| the number of register entries (33), then each entry: x0..x31, then `Arch_Model`'s stored `x 0` | 4, then 4 each |
+| `minstret`, `mcycle`, `mtime` | 8 each |
+| `mip` | 4 |
+| Sail's `minstret_increment`, the driver's tick count (one step since the last tick) | 1 each (0 or 1) |
+| `mstatus` | 8 |
+| `misa`, `mie`, `mtvec`, `mscratch`, `mepc`, `mcause`, `mtval`, `mcountinhibit` | 4 each |
+| `mtimecmp` | 8 |
+| `tselect` | 4 |
+| the privilege | 1 (0 User, 1 Supervisor, 3 Machine) |
+| HTIF's `tohost` address: 0 (none), or 1 and the address | 1, then 8 |
+| HTIF's `tohost`, `done`, `exit_code`, `cmd_write`, `payload_writes` | 8, 1, 8, 1, 1 |
+| the number of pages written, then each page: its index (its address / 4096) and its 4096 bytes, by increasing index | 4, then 4 + 4096 each |
+| the line `end` | 4 (with its newline) |
+
+- A page never written reads as zeros and is not stored. The HTIF window's bounds are not stored:
+  `restore` computes them from the `tohost` address, as the loader does.
+- `restore` refuses (`.error`, with a message starting `lift-ckpt:`) a file that does not start with
+  the first line, a truncated file, bytes after the last line, a register count other than 33, an x0
+  entry that is not 0, a privilege, flag or boolean byte out of range, and a page index at or past 2^20.
+  There is no digest.
+
+**Proved** (`LIFTRVSail/Fast_Arch_Proof/Ckpt.lean`, gate in `LIFTRVSail/Audit.lean`): `restore_save`, for
+every state with `Fast_Engine`'s invariant, `restore (save m) = .ok m`: the exact state, so a resumed run
+is the run that was saved, on every knob engine. `ckpt_fast_state` gives the contract's `ckpt` field of
+the six knob engines (`fastEngine_sound`, `generatedEngine_sound`, `cacheDispatchEngine_sound`,
+`blockDispatchEngine_sound`). Not proved: reading and writing the file (`IO.FS`), and what `restore` does
+with bytes `save` did not write (it refuses them, or returns a state; its checks are meant to give
+that state the invariant, but this is not proved).
+
+**Use.** `lift_run <elf> engine:<e> max:N ckpt-out:<file>` stops after `N` steps and saves;
+`lift_run <elf> engine:<e'> ckpt-in:<file>` goes on from the checkpoint (the ELF is still read; `steps=`
+counts this run's steps, `minstret=` the state's). `engine_lockstep <A> <B> ckpt` cuts each self-test and
+random program after 1, half and all but one of its steps, saves with `A`, restores and runs on with `B`,
+and compares with `A`'s whole run (quick tier); `engine_riscv_tests.sh` cuts every riscv-tests program at
+half its steps on `fast+block` and resumes on `generated` (full tier).
 
 ## 7. How to add an engine (RISC-V route 1)
 

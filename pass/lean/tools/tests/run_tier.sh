@@ -18,7 +18,7 @@
 #          caught), LIFT's engines through their one interface (lift_engine_lockstep:
 #          engine_lockstep_test.sh: the harness's control on both orders, the self-tests with arch
 #          under test, whole runs by each path lift_run takes, the engine generated against arch and
-#          fast, the selector's refusal), the bridge's
+#          fast, checkpoints saved by one engine and resumed on another, the selector's refusal), the bridge's
 #          generated register lemmas and its text (lift_bridge_gen: bridge_test.sh
 #          --text-only), LIFT's ISem terms of RV32I, M and the CSR and system instructions against
 #          Arch_Model, run as compiled code on random states (lift_isem: isem_test.sh: isem_random built
@@ -72,7 +72,8 @@
 #          and sail_riscv_sim's on rv32ui, rv32um and rv32mi, each difference in an explained
 #          class; lift_engine_riscv_tests: lift_run engine:arch and engine:generated give the table's
 #          verdicts, steps and minstret and engine:fast's commit log, and arch and generated are each the
-#          same as fast at every step),
+#          same as fast at every step; each program cut at half its steps, saved and resumed on
+#          another engine),
 #          LIFT's bridge, Arch_Model equal to the Sail model on ClassI (lift_bridge: lake builds
 #          LIFTRVSail.Sail_Bridge.Audit, every gate line with only the standard axioms), the
 #          exporter's oracles (pass/lean/Exporter/Frontend/scripts/*_oracle.sh: small designs
@@ -205,7 +206,8 @@ run_test lift_fast_lockstep '^PASS fast_lockstep: ' env NATROOT="$LIFT_NATROOT" 
   bash "$SR/tests/fast_lockstep_test.sh" "$OUT/out_lift_fast"
 # LIFT route 1's engines through their one interface (no Sail): engine_lockstep built natively, the
 # harness's control on both orders, the self-tests with arch under test, whole runs by each path
-# lift_run takes, the engine generated (G3) against arch and fast, the selector's refusal
+# lift_run takes, the engine generated (G3) against arch and fast, checkpoints (M6) saved by one engine and
+# resumed on another, the selector's refusal
 run_test lift_engine_lockstep '^PASS engine_lockstep: ' env NATROOT="$LIFT_NATROOT" \
   bash "$SR/tests/engine_lockstep_test.sh" "$OUT/out_lift_engine"
 # LIFT route 1's bridge (Arch_Model = Sail on ClassI): its generated register lemmas and its text

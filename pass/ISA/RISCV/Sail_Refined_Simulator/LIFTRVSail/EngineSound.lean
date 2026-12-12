@@ -54,6 +54,7 @@ import LIFTRVSail.Cached_Engine.Sound
 import LIFTRVSail.Cache_Dispatch.Sound
 import LIFTRVSail.Block_Engine.Sound
 import LIFTRVSail.Block_Dispatch.Sound
+import LIFTRVSail.Fast_Arch_Proof.Ckpt
 
 namespace LIFTRVSail
 
@@ -109,6 +110,16 @@ theorem Fast_Engine.runStats_run (m : Fast_Engine.M) (n : Nat) :
     ((Fast_Engine.runStats m n).1, (Fast_Engine.runStats m n).2.1, (Fast_Engine.runStats m n).2.2.1) = Fast_Engine.run m n :=
   Fast_Engine.loopStats_loop n _ _ _ _ _ _ _ _ _ _ 0
 
+/-- **The knob engines' checkpoints** (`lift-ckpt v1`, milestone M6): their `save?` and `restore?` are
+`Fast_Engine.Ckpt.save` and `restore`, and a restored checkpoint is the state saved
+(`Fast_Arch_Proof.restore_save`), so the contract's `ckpt` field holds with that state. -/
+theorem ckpt_fast_state {sv : Fast_Engine.M → ByteArray} {rs : ByteArray → Except String Fast_Engine.M}
+    (hsv : some Fast_Engine.Ckpt.save = some sv) (hrs : some Fast_Engine.Ckpt.restore = some rs)
+    (s : Fast_Engine.M) (hs : Fast_Arch_Proof.Inv s) :
+    ∃ s', rs (sv s) = .ok s' ∧ Fast_Arch_Proof.Inv s' ∧ Fast_Engine.view s' = Fast_Engine.view s := by
+  cases hsv; cases hrs
+  exact ⟨s, Fast_Arch_Proof.restore_save s hs, hs, rfl⟩
+
 /-- `fast`'s run is `Fast_Engine.runN`. -/
 theorem fastEngine_run (m : Fast_Engine.M) (n : Nat) : fastEngine.run m n = Fast_Engine.runN n m :=
   Fast_Engine.loop_eq_runN n m
@@ -124,7 +135,7 @@ theorem fastEngine_sound : fastEngine.SoundWith archRef Fast_Arch_Proof.Inv wher
     show (match Fast_Engine.runStats m n with
       | (m', st, left, slow) => ((m', st, left), #[("fast", n - left - slow), ("slow", slow)])).1 = Fast_Engine.run m n
     rw [← Fast_Engine.runStats_run m n]
-  ckpt _ _ h := by simp [fastEngine] at h
+  ckpt _ _ hsv hrs s hs := ckpt_fast_state hsv hrs s hs
 
 /-- `fast`'s run in M2.3's form: `n` steps are `n` steps of `Arch_Model`'s driver loop on the view. -/
 theorem fastEngine_run_view (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat) :
@@ -177,7 +188,7 @@ theorem generatedEngine_sound : generatedEngine.SoundWith archRef Fast_Arch_Proo
     show (match Generated_Engine.genRunStats m n with
       | (m', st, left, slow) => ((m', st, left), #[("generated", n - left - slow), ("slow", slow)])).1 = Generated_Engine.genRun m n
     rw [← Generated_Engine.genRunStats_run m n]
-  ckpt _ _ h := by simp [generatedEngine] at h
+  ckpt _ _ hsv hrs s hs := ckpt_fast_state hsv hrs s hs
 
 /-- `generated`'s run in M2.3's form: `n` steps are `n` steps of `Arch_Model`'s driver loop on the view. -/
 theorem generatedEngine_run_view (m : Fast_Engine.M) (h : Fast_Arch_Proof.Inv m) (n : Nat) :
@@ -214,7 +225,7 @@ theorem cacheDispatchEngine_sound (code : Instruction_Code.CodeKnob)
       | (m', st, left, slow) => ((m', st, left), #[(Knobs.name ⟨code, .cache⟩, n - left - slow), ("slow", slow)])).1 =
         Cache_Dispatch.run code m n
     rw [← Cache_Dispatch.runStats_run m n]
-  ckpt _ _ h := by simp [cacheDispatchEngine] at h
+  ckpt _ _ hsv hrs s hs := ckpt_fast_state hsv hrs s hs
 
 /-! ## `cached` (milestone M5b): the cache dispatch over the hand-written arms -/
 
@@ -283,7 +294,7 @@ theorem blockDispatchEngine_sound (code : Instruction_Code.CodeKnob)
       | (m', st, left, slow) => ((m', st, left), #[(Knobs.name ⟨code, .block⟩, n - left - slow), ("slow", slow)])).1 =
         Block_Dispatch.run code m n
     rw [← Block_Dispatch.runStats_run m n]
-  ckpt _ _ h := by simp [blockDispatchEngine] at h
+  ckpt _ _ hsv hrs s hs := ckpt_fast_state hsv hrs s hs
 
 /-! ## `block` (milestone M5c): the block dispatch over the hand-written arms -/
 

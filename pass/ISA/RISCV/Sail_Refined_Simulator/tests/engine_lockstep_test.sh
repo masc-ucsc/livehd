@@ -43,7 +43,12 @@
 #      `generated+block generated+cache runs count:20` and `generated+block arch smc`;
 #  10. the knob words (G4): `cache` selects fast+cache, `block` fast+block, `generated+cache+block`
 #      generated+block (a later word overrides), each printed by its canonical name;
-#  11. the selector: `lift_run <file> engine:nope` and `engine_lockstep nope arch selftest` exit 2
+#  11. checkpoints (milestone M6, `lift-ckpt v1`): `engine_lockstep fast+block generated ckpt count:5` and
+#      `generated+cache fast ckpt count:5`: each self-test and random program cut after 1, half and all but
+#      one of its steps, saved by the first engine, restored and run on by the second, ends as the whole
+#      run; saved again, the same bytes; one byte short, refused; `arch fast ckpt` is refused (no
+#      checkpoints for arch);
+#  12. the selector: `lift_run <file> engine:nope` and `engine_lockstep nope arch selftest` exit 2
 #      and name the engines there are, before reading any file; so do the removed aliases `cached` and
 #      `gen` (`lift_run <file> engine:cached`, `engine_lockstep gen arch selftest`).
 # Prints `PASS engine_lockstep: ...` (exit 0), else one FAIL line per part that failed (exit 1).
@@ -118,6 +123,14 @@ part knob_cache '^PASS engine_lockstep_selftest: fast\+cache against arch: ' cac
 part knob_block '^PASS engine_lockstep_selftest: fast\+block against arch: ' block arch selftest
 part knobs_override '^PASS engine_lockstep_selftest: generated\+block against fast: ' generated+cache+block fast+step selftest
 
+# checkpoints (M6): cut, saved by one engine, restored and run on by another; arch has none
+part ckpt_block_generated '^PASS engine_lockstep_ckpt: fast\+block against generated: ' fast+block generated ckpt count:5 steps:2000 seed:1 body:1000
+part ckpt_gencache_fast '^PASS engine_lockstep_ckpt: generated\+cache against fast: ' generated+cache fast ckpt count:5 steps:2000 seed:1 body:1000
+"$X" arch fast ckpt count:0 > "$OUT/ckpt_arch.txt" 2>&1; rc=$?
+if [[ $rc -ne 1 ]] || ! grep -q 'REFUSED: arch or fast has no checkpoints' "$OUT/ckpt_arch.txt"; then
+  echo "FAIL engine_lockstep: engine_lockstep arch fast ckpt was not refused (exit $rc; $OUT/ckpt_arch.txt)"; bad=1
+fi
+
 # the selector refuses an unknown engine (exit 2, naming the engines) before it reads the file; the removed
 # aliases `cached` and `gen` are unknown engines
 for w in nope cached gen; do
@@ -132,4 +145,4 @@ for w in nope cached gen; do
   fi
 done
 [[ $bad -eq 0 ]] || exit 1
-echo "PASS engine_lockstep: the harness's control on both orders, the self-tests with arch under test, whole runs of 30 programs on both engines (run, runStats, logRun), generated against arch (self-tests, whole runs) and fast (20 random programs), fast+cache against arch (self-tests, whole runs, 6 self-modifying programs) and fast (20 random programs, whole runs of 30), fast+block against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs, whole runs of 30) and fast+cache (whole runs of 30), generated+cache against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs) and generated (whole runs of 30), generated+block against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs), generated and generated+cache (whole runs of 30), the knob words, and the selector's refusal of an unknown engine and of the removed aliases cached and gen (results in $OUT)"
+echo "PASS engine_lockstep: the harness's control on both orders, the self-tests with arch under test, whole runs of 30 programs on both engines (run, runStats, logRun), generated against arch (self-tests, whole runs) and fast (20 random programs), fast+cache against arch (self-tests, whole runs, 6 self-modifying programs) and fast (20 random programs, whole runs of 30), fast+block against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs, whole runs of 30) and fast+cache (whole runs of 30), generated+cache against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs) and generated (whole runs of 30), generated+block against arch (self-tests, whole runs, 6 self-modifying programs), fast (20 random programs), generated and generated+cache (whole runs of 30), the knob words, checkpoints cut, saved and resumed across engines (fast+block to generated, generated+cache to fast; arch refused), and the selector's refusal of an unknown engine and of the removed aliases cached and gen (results in $OUT)"

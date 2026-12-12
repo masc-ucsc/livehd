@@ -22,7 +22,10 @@
 #      block fast <test>` is the same at every step (each step a run of one step: `fast+cache`'s step);
 #   7. the knob settings generated+cache and generated+block (milestone G4: the cache and block dispatch
 #      over the generated instruction code): each as 5 and 6, against engine:fast's run, slow-path
-#      count and commit log, and `engine_lockstep <setting> fast <test>` the same at every step.
+#      count and commit log, and `engine_lockstep <setting> fast <test>` the same at every step;
+#   8. checkpoints (milestone M6, `lift-ckpt v1`): `lift_run <test> engine:fast+block max:<half the steps>
+#      ckpt-out:<file>`, then `lift_run <test> engine:generated ckpt-in:<file>`: the resumed run gives the
+#      table's verdict and minstret, and the two runs' steps add up to the table's.
 # Needs NATROOT/nat/{lift_run,engine_lockstep} (NATROOT default OUT_DIR/natroot;
 # engine_lockstep_test.sh builds them). Prints `PASS engine_riscv_tests: ...` (exit 0) or one
 # `FAIL ...` line per difference (exit 1).
@@ -40,7 +43,7 @@ bash "$ROOT/pass/lean/tools/tests/check_fresh.sh" "$ROOT" "$NATROOT/nat" lift_ru
   || { echo "FAIL engine_riscv_tests: the natives are not builds of the current sources"; exit 1; }
 mkdir -p "$OUT/logs"
 : > "$OUT/runs.txt"
-n=0; bad=0; nsame=0; ngsame=0; ncsame=0; nbsame=0; ngcsame=0; ngbsame=0
+n=0; bad=0; nsame=0; ngsame=0; ncsame=0; nbsame=0; ngcsame=0; ngbsame=0; nckpt=0
 # dispatch_leg SETTING TAG COUNTER: the checks of 5 and 6 for one knob setting, on the current test
 dispatch_leg() {
   local w=$1 tag=$2; local -n cnt=$3
@@ -174,6 +177,18 @@ while IFS=$'\t' read -r test verdict steps minstret; do
   # generated+cache and generated+block (G4)
   dispatch_leg generated+cache generated_cache ngcsame
   dispatch_leg generated+block generated_block ngbsame
+  # checkpoints (M6): cut at half the steps on fast+block and saved; resumed on generated
+  half=$((steps / 2))
+  "$X" "$T/$test" engine:fast+block "max:$half" "ckpt-out:$d.ckpt" > "$d.ckpt_first.txt" 2>&1
+  lk=$("$X" "$T/$test" engine:generated "ckpt-in:$d.ckpt" 2>&1 | tail -1)
+  echo "$lk" >> "$OUT/runs.txt"
+  read -r kv ks km <<< "$(awk '{sub("steps=","",$3); sub("minstret=","",$4); print $2, $3, $4}' <<< "$lk")"
+  if [[ "$kv" == "$verdict" && "$km" == "$minstret" && "$ks" =~ ^[0-9]+$ && $((half + ks)) -eq $steps ]]; then
+    nckpt=$((nckpt + 1))
+  else
+    echo "FAIL engine_riscv_tests: $test: cut at $half steps on fast+block, resumed on generated: '$lk', expected '$verdict' after $((steps - half)) steps, minstret $minstret ($d.ckpt_first.txt)"
+    bad=$((bad + 1))
+  fi
 done < "$HERE/oracle_riscv_tests.tsv"
 [[ $n -gt 0 && $bad -eq 0 ]] || { [[ $n -gt 0 ]] || echo "FAIL engine_riscv_tests: no test listed"; exit 1; }
-echo "PASS engine_riscv_tests: $n tests: lift_run engine:arch gives the table's verdict, steps and minstret on all (rv32uc-p-rvc and rv32mi-p-ma_fetch run compressed instructions); its commit logs equal engine:fast's; arch and fast the same at every step to the end on $nsame; generated: the same verdicts, steps and minstret, commit logs equal to engine:fast's, and generated and fast the same at every step to the end on $ngsame; fast+cache: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and fast+cache and fast the same at every step to the end on $ncsame; block: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and block and fast the same at every step to the end on $nbsame; generated+cache and generated+block: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and the same as fast at every step to the end on $ngcsame and $ngbsame"
+echo "PASS engine_riscv_tests: $n tests: lift_run engine:arch gives the table's verdict, steps and minstret on all (rv32uc-p-rvc and rv32mi-p-ma_fetch run compressed instructions); its commit logs equal engine:fast's; arch and fast the same at every step to the end on $nsame; generated: the same verdicts, steps and minstret, commit logs equal to engine:fast's, and generated and fast the same at every step to the end on $ngsame; fast+cache: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and fast+cache and fast the same at every step to the end on $ncsame; block: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and block and fast the same at every step to the end on $nbsame; generated+cache and generated+block: the same verdicts, steps, minstret and slow-path counts as engine:fast, commit logs equal to engine:fast's, and the same as fast at every step to the end on $ngcsame and $ngbsame; checkpoints: cut at half the steps on fast+block and resumed on generated, the table's verdict, minstret and steps on $nckpt"

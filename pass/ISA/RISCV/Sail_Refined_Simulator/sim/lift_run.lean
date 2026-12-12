@@ -2,7 +2,7 @@
 /-
 # lift_run: LIFT's RISC-V simulator (route 1)
 
-    lift_run <elf> [engine:<spelling>] [max:N] [stats] [log:commits:<file>]
+    lift_run <elf> [engine:<spelling>] [max:N] [stats] [log:commits:<file>] [ckpt-in:<file>] [ckpt-out:<file>]
     lift_run <elf> profile:pico [max:N] [log:commits:<file>]
 
 Runs a RISC-V ELF on one of route 1's engines (`LIFTRVSail/Engine.lean`,
@@ -51,6 +51,13 @@ Options:
 - `log:commits:<file>` writes the commit log, one line per retired instruction, in Spike's
   `--log-commits` format (`formats/commit_log.md`), the same text on every engine. It runs one step
   at a time (`IsaEngine.logRun`), so it is slower.
+- `ckpt-out:<file>` writes the state at the end of the run as a checkpoint (`lift-ckpt v1`,
+  `pass/ISA/formats/isa_engine.md` §6, milestone M6); `ckpt-in:<file>` starts the run from a checkpoint
+  instead of the ELF's start (the ELF is still read). The six knob engines share their state, so a
+  checkpoint written by one resumes on any other; `arch` has no checkpoints (exit 2). With `max:N` and
+  `ckpt-out:`, a run stops after `N` steps and saves; a run from that checkpoint goes on as the whole run
+  would (`Fast_Arch_Proof.restore_save`: `restore (save m) = .ok m`). `steps=` counts the steps of this run;
+  `minstret=` is the state's, so it counts from the program's start. A file that is not a checkpoint exits 2.
 
 `profile:pico` runs the `pico` profile instead (`LIFTRVSail/Pico_Profile.lean`, milestone M3b): PicoRV32's RV32I,
 its reference run step by step (`Pico.engine`), reset at address 0 (the ELF's entry is not used), the image's
@@ -71,7 +78,7 @@ open LIFT LIFTRVSail
 open LIFTRVSail.Fast_Engine (hexW)
 
 def usage : String :=
-  s!"usage: lift_run <elf> [engine:{"|".intercalate (engines.map (·.engine.name))}] [max:N] [stats] [log:commits:<file>]
+  s!"usage: lift_run <elf> [engine:{"|".intercalate (engines.map (·.engine.name))}] [max:N] [stats] [log:commits:<file>] [ckpt-in:<file>] [ckpt-out:<file>]
        lift_run <elf> profile:pico [max:N] [log:commits:<file>]
   knobs: <code>[+<dispatch>], code fast|generated, dispatch step|cache|block (a later word overrides)"
 
@@ -86,8 +93,15 @@ def usage : String :=
 
 /-- Run `img` on the engine `E` and print the result line. -/
 def runWith {σ : Type} (E : Engine σ) (path : String) (b : ByteArray) (img : HDLProof.Run.Image)
-    (maxSteps : Nat) (stats : Bool) (logFile : Option String) : IO UInt32 := do
-  let m0 ← loadIO E img (HDLProof.Run.elfSymbol? b "tohost")
+    (maxSteps : Nat) (stats : Bool) (logFile : Option String) (ckptIn ckptOut : Option String) : IO UInt32 := do
+  if (ckptIn.isSome && E.restore?.isNone) || (ckptOut.isSome && E.save?.isNone) then
+    IO.eprintln s!"engine {E.name} has no checkpoints\n{usage}"; return 2
+  let mut m0 ← loadIO E img (HDLProof.Run.elfSymbol? b "tohost")
+  if let (some f, some rs) := (ckptIn, E.restore?) then
+    let bytes ← IO.FS.readBinFile f
+    match rs bytes with
+    | .ok m => m0 := m
+    | .error e => IO.eprintln s!"{f}: {e}"; return 2
   let t0 ← IO.monoNanosNow
   let ((m, stop, left), counters) ← match logFile with
     | some f =>
@@ -115,6 +129,7 @@ def runWith {σ : Type} (E : Engine σ) (path : String) (b : ByteArray) (img : H
       let pct := if steps > 0 then n.toFloat * 100 / steps.toFloat else 0
       line := line ++ s!" {c}_pct={pct}"
   IO.println line
+  if let (some f, some sv) := (ckptOut, E.save?) then IO.FS.writeBinFile f (sv m)
   return (if verdict == "PASS" then 0 else 1)
 
 @[noinline] def runPicoIO (m : Pico.State) (n : Nat) : IO (Pico.State × Stop × Nat) :=
@@ -153,6 +168,8 @@ def main (args : List String) : IO UInt32 := do
     let mut logFile : Option String := none
     let mut engine := defaultEngine
     let mut pico := false
+    let mut ckptIn : Option String := none
+    let mut ckptOut : Option String := none
     for o in opts do
       match o.splitOn ":" with
       | ["max", n] => match n.toNat? with
@@ -162,10 +179,12 @@ def main (args : List String) : IO UInt32 := do
       | ["stats"] => stats := true
       | ["profile", "pico"] => pico := true
       | "log" :: "commits" :: rest@(_ :: _) => logFile := some (":".intercalate rest)
+      | "ckpt-in" :: rest@(_ :: _) => ckptIn := some (":".intercalate rest)
+      | "ckpt-out" :: rest@(_ :: _) => ckptOut := some (":".intercalate rest)
       | _ => IO.eprintln s!"unknown option {o}\n{usage}"; return 2
     if pico then
-      if stats || engine != defaultEngine then
-        IO.eprintln s!"profile:pico takes no engine: and no stats\n{usage}"; return 2
+      if stats || engine != defaultEngine || ckptIn.isSome || ckptOut.isSome then
+        IO.eprintln s!"profile:pico takes no engine:, no stats and no checkpoints\n{usage}"; return 2
       let b ← IO.FS.readBinFile path
       let img ← match HDLProof.Run.parseElf b with
         | .ok i => pure i
@@ -178,4 +197,4 @@ def main (args : List String) : IO UInt32 := do
       let img ← match HDLProof.Run.parseElf b with
         | .ok i => pure i
         | .error e => IO.eprintln s!"{path}: {e}"; return 2
-      runWith sel.engine path b img maxSteps stats logFile
+      runWith sel.engine path b img maxSteps stats logFile ckptIn ckptOut

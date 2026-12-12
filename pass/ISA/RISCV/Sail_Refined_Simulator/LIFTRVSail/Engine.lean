@@ -39,6 +39,10 @@ Route 1's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_
 The engines' commit lines are `Fast_Engine.commitLineOf` on the state before the step, so their logs are
 the same text for the same run.
 
+The six knob engines share `Fast_Engine`'s state `M`, so they share its checkpoints (`lift-ckpt v1`, milestone
+M6, `Fast_Engine/Ckpt.lean`): `save?` and `restore?` are `Fast_Engine.Ckpt.save` and `restore`, and a checkpoint
+saved by one resumes on any other. `arch` has none: its memory is a function of the writes.
+
 `selectEngine name` picks one by name (`lift_run engine:<name>`): the engines are composed of two knobs
 (`Engine_Knobs.lean`), the instruction code (`fast`: the hand-written arms; `generated`) and the dispatch
 (`step`, `cache`, `block`), spelled with `+` (`engine:generated+cache`); `knobEngine` maps the knobs to the six
@@ -59,6 +63,7 @@ import LIFTRVSail.Cache_Dispatch.Step
 import LIFTRVSail.Block_Dispatch.Step
 import LIFTRVSail.Engine_Knobs
 import LIFTRVSail.Block_Engine.Step
+import LIFTRVSail.Fast_Engine.Ckpt
 
 namespace LIFTRVSail
 
@@ -96,6 +101,8 @@ def fastEngine : Engine Fast_Engine.M where
     | (m', st, left, slow) => ((m', st, left), #[("fast", n - left - slow), ("slow", slow)])
   view := Fast_Engine.view
   commitLine := Fast_Engine.commitLine
+  save? := some Fast_Engine.Ckpt.save
+  restore? := some Fast_Engine.Ckpt.restore
 
 /-! ## `arch`: `Arch_Model` itself -/
 
@@ -131,6 +138,8 @@ def generatedEngine : Engine Fast_Engine.M where
     | (m', st, left, slow) => ((m', st, left), #[("generated", n - left - slow), ("slow", slow)])
   view := Fast_Engine.view
   commitLine := Fast_Engine.commitLine
+  save? := some Fast_Engine.Ckpt.save
+  restore? := some Fast_Engine.Ckpt.restore
 
 /-! ## The cache dispatch (milestone M5b; any instruction code since G4) -/
 
@@ -149,6 +158,8 @@ loop of each engine below is compiled for its literal code. -/
     | (m', st, left, slow) => ((m', st, left), #[(Knobs.name ⟨code, .cache⟩, n - left - slow), ("slow", slow)])
   view := Fast_Engine.view
   commitLine := Fast_Engine.commitLine
+  save? := some Fast_Engine.Ckpt.save
+  restore? := some Fast_Engine.Ckpt.restore
 
 /-- `fast+cache` (milestone M5b's `cached`): the cache dispatch over the hand-written arms (`Fast_Engine`'s). -/
 def cachedEngine : Engine Fast_Engine.M := cacheDispatchEngine .hand
@@ -174,6 +185,8 @@ compiled for its literal code. -/
     | (m', st, left, slow) => ((m', st, left), #[(Knobs.name ⟨code, .block⟩, n - left - slow), ("slow", slow)])
   view := Fast_Engine.view
   commitLine := Fast_Engine.commitLine
+  save? := some Fast_Engine.Ckpt.save
+  restore? := some Fast_Engine.Ckpt.restore
 
 /-- `fast+block` (milestone M5c's `block`): the block dispatch over the hand-written arms (`Fast_Engine`'s). -/
 def blockEngine : Engine Fast_Engine.M := blockDispatchEngine .hand

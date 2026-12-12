@@ -435,6 +435,64 @@ def runs {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (count
   IO.println s!"FAIL engine_lockstep_runs: {pairText E₁ E₂}: {bad} of {n} programs"
   return 1
 
+/-! ## Checkpoints (milestone M6: `lift-ckpt v1`) -/
+
+/-- A run of `E₁` on one program cut after `k` steps, for each `k` of 1, half and all but one of the steps
+`E₁`'s whole run takes: saved by `E₁` (`save?`), restored by `E₂` (`restore?`) and run on by `E₂` with the
+fuel left. Each must end as `E₁`'s whole run ends (the same fields, stop reason and steps left); the
+restored state saved by `E₂` must be the same bytes; and the checkpoint with its last byte cut off must be
+refused. An engine without checkpoints (`arch`) is refused here. -/
+def ckptRun {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (name : String) (img : HDLProof.Run.Image)
+    (tohost : Option Nat) (maxSteps : Nat) : IO Outcome := do
+  match E₁.save?, E₂.restore?, E₂.save? with
+  | some sv₁, some rs₂, some sv₂ =>
+    let (q, st, l) := E₁.run (← loadIO E₁ img tohost) maxSteps
+    let v := E₁.view q
+    let total := maxSteps - l
+    let mut d := #[]
+    let cuts := ([1, total / 2, total - 1].filter (fun k => 0 < k && k < total)).eraseDups
+    for k in cuts do
+      let (a, _, la) := E₁.run (← loadIO E₁ img tohost) k
+      let bytes := sv₁ a
+      match rs₂ bytes with
+      | .error e => d := d.push s!"  cut at {k}: {E₂.name} refused {E₁.name}'s checkpoint: {e}"
+      | .ok b =>
+        if (sv₂ b).data != bytes.data then d := d.push s!"  cut at {k}: the restored state, saved again, is other bytes"
+        let (q', st', l') := E₂.run b (maxSteps - (k - la))
+        d := d ++ diffs s!"{E₁.name}" s!"cut@{k}+{E₂.name}" v (E₂.view q')
+        if st' != st || l' != l then
+          d := d.push s!"  cut at {k}: the resumed run {repr st'} left={l'}, the whole run {repr st} left={l}"
+      match rs₂ (bytes.extract 0 (bytes.size - 1)) with
+      | .ok _ => d := d.push s!"  cut at {k}: the checkpoint without its last byte was restored"
+      | .error _ => pure ()
+    if !d.isEmpty then
+      return { status := "DIFF", line := s!"{name} DIFF (checkpoints)", details := d }
+    return { status := "SAME", verdict := verdictOf v.1, steps := total,
+             line := s!"{name} SAME steps={total} verdict={verdictOf v.1} minstret={v.1.csr.minstret.toNat} cuts={cuts.length}" }
+  | _, _, _ => return { status := "NOCKPT", line := s!"{name} REFUSED: {E₁.name} or {E₂.name} has no checkpoints" }
+
+/-- Checkpoints on the self-tests and `count` random programs (`ckptRun`). -/
+def ckpt {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (count steps seed body : Nat) : IO UInt32 := do
+  let mut bad := 0
+  let mut n := 0
+  for (name, prog, _) in LIFTRVSail.Programs.selftests do
+    let o ← ckptRun E₁ E₂ name (HDLProof.Run.imageOfBin prog 0x80000000) (some LIFTRVSail.Programs.tohostAt) 100000
+    report o
+    n := n + 1
+    if o.status != "SAME" then bad := bad + 1
+  for k in [0:count] do
+    let sd := seed + k
+    let img := HDLProof.Run.imageOfBin (LIFTRVSail.Programs.randomProgram sd body) LIFTRVSail.Programs.rpBase
+    let o ← ckptRun E₁ E₂ s!"random seed={sd}" img (some LIFTRVSail.Programs.rpTohost) steps
+    report o
+    n := n + 1
+    if o.status != "SAME" then bad := bad + 1
+  if bad == 0 then
+    IO.println s!"PASS engine_lockstep_ckpt: {pairText E₁ E₂}: {n} programs ({LIFTRVSail.Programs.selftests.length} self-tests, {count} random), each cut after 1, half and all but one of its steps, saved by {E₁.name}, restored and run on by {E₂.name}: the whole run's end, the same bytes saved again, a checkpoint one byte short refused"
+    return 0
+  IO.println s!"FAIL engine_lockstep_ckpt: {pairText E₁ E₂}: {bad} of {n} programs"
+  return 1
+
 /-! ## Self-modifying programs (milestone M5b: the engine `cached`) -/
 
 section Smc

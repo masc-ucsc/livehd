@@ -629,3 +629,20 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.knobEngine_name
 #audit_axioms LIFTRVSail.knobEngine_sound
 #audit_axioms LIFTRVSail.knobEngine_load_inv
+-- milestone M6, checkpoints (`Fast_Engine/Ckpt.lean`, `Fast_Arch_Proof/Ckpt.lean`, `EngineSound.lean`): each field's
+-- bytes give it back; the written pages give the pages back; `restore (save m) = .ok m` under `Fast_Engine`'s
+-- invariant; the knob engines' contract field `ckpt`; `save` and `restore` themselves
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.decN_encN
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.takeN_append
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.decList_flatMap
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.decHtif_encHtif
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.decK_encK
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.decPagesAux_flatMap
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.foldl_setPage
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.foldl_written
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.decPages_encPages
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.decode_encode
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.restore_save
+#audit_axioms LIFTRVSail.ckpt_fast_state
+#audit_axioms LIFTRVSail.Fast_Engine.Ckpt.save
+#audit_axioms LIFTRVSail.Fast_Engine.Ckpt.restore

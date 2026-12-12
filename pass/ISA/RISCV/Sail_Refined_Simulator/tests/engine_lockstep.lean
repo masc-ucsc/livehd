@@ -7,6 +7,7 @@
     engine_lockstep <A> <B> random [count:N] [steps:N] [seed:S] [body:N]
     engine_lockstep <A> <B> runs [count:N] [steps:N] [seed:S] [body:N]
     engine_lockstep <A> <B> smc
+    engine_lockstep <A> <B> ckpt [count:N] [steps:N] [seed:S] [body:N]
     engine_lockstep <A> <B> <elf> [max:N]
 
 `<A>` and `<B>` name engines (`LIFTRVSail/Engine.lean`: `arch`, or the knobs' spelling: `fast`, `generated`,
@@ -24,7 +25,10 @@ the one whose view gives each step's pc, instruction and store bytes. The progra
   both engines, counters that add up to the steps, the same commit log;
 - `smc` (milestone M5b): the same whole runs on self-modifying programs (an instruction rewritten by
   SW, SH, SB, by a SW from another page, and, since M5c, by a SW that runs inside a block, after it
-  ran), and each program's own check passes.
+  ran), and each program's own check passes;
+- `ckpt` (milestone M6): each self-test and random program cut after 1, half and all but one of its
+  steps, saved by `A` (`lift-ckpt v1`), restored and run on by `B`: it ends as `A`'s whole run ends, the
+  restored state saved again is the same bytes, and the checkpoint one byte short is refused.
 
 Prints `PASS engine_lockstep_<mode>: <A> against <B>: ...` and exits 0, or `FAIL ...` and exits 1;
 exits 2 on a usage error, an unknown engine included.
@@ -39,7 +43,7 @@ open LIFT LIFTRVSail LIFTRVSail.EngineLockstep
 namespace EngineLockstepMain
 
 def usage : String :=
-  s!"usage: engine_lockstep <A> <B> (selftest | control | random [count:N] [steps:N] [seed:S] [body:N] | runs [count:N] [steps:N] [seed:S] [body:N] | smc | <elf> [max:N]); engines: {", ".intercalate (engines.map (·.engine.name))}"
+  s!"usage: engine_lockstep <A> <B> (selftest | control | random [count:N] [steps:N] [seed:S] [body:N] | runs [count:N] [steps:N] [seed:S] [body:N] | smc | ckpt [count:N] [steps:N] [seed:S] [body:N] | <elf> [max:N]); engines: {", ".intercalate (engines.map (·.engine.name))}"
 
 /-- `key:value` options with natural values. -/
 def opts (args : List String) (keys : List String) : Except String (List (String × Nat)) := do
@@ -68,6 +72,10 @@ def runMode {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) : L
   | "runs" :: rest =>
     match opts rest ["count", "steps", "seed", "body"] with
     | .ok os => runs E₁ E₂ (getOpt os "count" 20) (getOpt os "steps" 2000) (getOpt os "seed" 1) (getOpt os "body" 1000)
+    | .error e => do IO.eprintln s!"{e}\n{usage}"; return 2
+  | "ckpt" :: rest =>
+    match opts rest ["count", "steps", "seed", "body"] with
+    | .ok os => ckpt E₁ E₂ (getOpt os "count" 20) (getOpt os "steps" 2000) (getOpt os "seed" 1) (getOpt os "body" 1000)
     | .error e => do IO.eprintln s!"{e}\n{usage}"; return 2
   | path :: rest =>
     match opts rest ["max"] with
