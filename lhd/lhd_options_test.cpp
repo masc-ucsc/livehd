@@ -512,11 +512,13 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
     lhd::merge_mapper_sets(opts, method, labels);
     return labels;
   };
-  EXPECT_FALSE(merged({}).contains("icg_fanout"));
-  EXPECT_FALSE(merged({
-                          {"synth.place", "false"}
+  // A synthesis-only run: the clock tree holds the fanout cap.
+  EXPECT_EQ(merged({}).at("icg_fanout"), "16");
+  EXPECT_EQ(merged({
+                       {"synth.place", "false"}
   })
-                   .contains("icg_fanout"));
+                .at("icg_fanout"),
+            "16");
   EXPECT_EQ(merged({
                        {"synth.place", "true"}
   })
@@ -630,8 +632,22 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
     EXPECT_EQ(labels.at("derived_clock"), "false");
     EXPECT_EQ(labels.at("max_fanout"), "4");
     EXPECT_EQ(labels.at("fanout_trees"), "mapper");
-    // auto keeps the mapper's own default when nothing later owns the clock nets.
-    EXPECT_FALSE(merged({{"synth.clock.icg_fanout", "auto"}}, method).contains("icg_fanout"));
+    // auto: when nothing later owns the clock nets, the clock tree's stages hold the fanout cap.
+    EXPECT_EQ(merged(
+                  {
+                      {"synth.clock.icg_fanout", "auto"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "16");
+    EXPECT_EQ(merged(
+                  {
+                      {"synth.clock.icg_fanout", "auto"},
+                      {      "synth.fanout.max",   "12"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "12");
   }
   // auto under a placed ABC run: CTS owns the clock nets.
   EXPECT_EQ(merged({{"synth.place", "true"}, {"synth.clock.icg_fanout", "auto"}}, "pass.abc").at("icg_fanout"), "0");

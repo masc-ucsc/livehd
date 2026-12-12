@@ -446,6 +446,121 @@ previous evaluation's slacks could seed them). With the critical tier at the lat
 pessimistic for exactly the sinks that set the slack, which the bitcoin model-only run above shows; it is the next step.
 P1, P4, P6, steps 6 and 7 as above.</p>
 
+<h2 id="status-cap">Status (2026-12-12): the cap on every gate, synthesis only</h2>
+<p>Owner goal: with <code>synth.fanout.max=N</code> no gate of a large design drives more than N loads, the
+buffer/inverter count grows little, and the critical loads sit on the short branches of the trees, without slowing
+<code>lhd</code>. Measured on lhdsuite minion, rocket and picorv32 (ASAP7 FF, the bench's synthesis command), fanout read on the
+emitted Verilog flattened by yosys with the memory macros black boxes (a macro pin is one load; the behavioral models
+inflated the counts before). Harness: <code>/lscratch/renau/lhdsuite_runs/2f/fo/</code> (<code>run.py</code>,
+<code>fanout.py</code>, <code>sinks.py</code>, <code>lec.py</code>).</p>
+<h3>Kept (default)</h3>
+<ul>
+<li><strong>Clock gates at the cap.</strong> <code>clock.icg_fanout=auto</code> is <code>synth.fanout.max</code> in a
+synthesis-only run (16 in a placed one, as before). At 12, HEAD left 2224 clock buffers driving 16.</li>
+<li><strong>The design pass follows a bit through wiring and module ports</strong> (<code>bound_design_fanout</code>,
+<code>pass/tmap/design_fanout.cpp</code>): Concat lanes, Get_mask/Set_mask ranges, and module inputs and outputs, down
+and up, to where the bit is alone on a one-bit pin again (a tree can go there) or reaches a load. A use the walk cannot
+follow stands for an even share of the loads the binding sees and the walk did not.</li>
+<li><strong>Wiring copies.</strong> A wiring node (Concat, Get_mask, Set_mask, And, Or, shifts, Sext) whose output reaches
+more loads than the cap over two or more uses is copied. Each copy reads the same inputs and drives one group of the
+uses (minion: 7 copies; the <code>fb_f1a_h</code> bits into 17 <code>ppg</code> instances).</li>
+<li><strong>Bus bit splits.</strong> A bus pin read by more instances than the cap on some bit: the bit is taken out once
+(Get_mask), and each group of readers reads the bus with that bit set back in from a buffer of its own (Set_mask). minion:
+60 bits, picorv32: 35.</li>
+<li><strong>A memory's clock pins stay on one cell.</strong> Ports whose clocks read one net share one clock pin of the
+macro (cgen). Dealing them out over buffers made cgen emit <code>cgen_memory_multiclock_*</code> wrappers with 15&ndash;19
+clock pins (7 in one minion region). They are one use now. The timing binding has no sink for a memory's clock pin, nor
+for a memory macro's (an uncharacterized module, or a wrapper around a memory): a clock net counts them too, through
+module ports up and down (minion at 16: a clock gate inside <code>prim_clk_gate</code> drove 12 flops, 4 clock buffers
+and 6 macros, 22 pins, while the binding saw 16).</li>
+<li><strong>Critical loads first.</strong> At each level of a tree, the slots the branches leave free take the loads with
+the least slack, one level up (an entry's loads are ordered by slack; a driver tree takes its one-load uses). The tree
+has the same depth and no more cells, and often fewer: picorv32 437&nbsp;&rarr;&nbsp;423 tree buffers. A tree below the
+net's driver keeps at its root only what it reported to the level above.</li>
+</ul>
+<table>
+<tr><th>cap 12</th><th>max gate fanout</th><th>gate nets over</th><th>BUF</th><th>INV</th><th>WNS / TNS (ps)</th><th>CPU</th></tr>
+<tr><td>minion HEAD</td><td>388</td><td>2668</td><td>24524</td><td>78598</td><td>&minus;554.0 / &minus;5911</td><td>377 s</td></tr>
+<tr><td>minion</td><td>12</td><td>0</td><td>27255 (+11%)</td><td>78558</td><td>&minus;542.9 / &minus;5731</td><td>382 s</td></tr>
+<tr><td>rocket HEAD / now</td><td>12 / 12</td><td>0 / 0</td><td>835 / 834</td><td>4276 / 4276</td><td>+100.2 / +100.2</td><td>91 / 91 s</td></tr>
+<tr><td>picorv32 HEAD / now</td><td>12 / 12</td><td>0 / 0</td><td>813 / 723</td><td>1476 / 1476</td><td>+157.9 / +157.9</td><td>10 / 10 s</td></tr>
+<tr><th>cap 16 (default)</th><th></th><th></th><th></th><th></th><th></th><th></th></tr>
+<tr><td>minion HEAD</td><td>394</td><td>341</td><td>23959</td><td>67135</td><td>&minus;547.1 / &minus;5826</td><td>374 s</td></tr>
+<tr><td>minion</td><td>16</td><td>0</td><td>21812 (&minus;9%)</td><td>67139</td><td>&minus;540.5 / &minus;5736</td><td>375 s</td></tr>
+<tr><td>rocket HEAD / now</td><td>16 / 16</td><td>0 / 0</td><td>757 / 757</td><td>3721 / 3721</td><td>+100.1 / +100.1</td><td>91 / 91 s</td></tr>
+<tr><td>picorv32 HEAD / now</td><td>16 / 16</td><td>0 / 0</td><td>635 / 609</td><td>1223 / 1223</td><td>+207.9 / +207.9</td><td>10 / 10 s</td></tr>
+</table>
+<p>CPU is user time of one run each, six runs at a time on the machine. The extra minion buffers at 12 are about one per
+net HEAD left over the cap; at 16 the netlist has 9% fewer buffers than HEAD's (not broken down by pass). Equivalence: the picorv32 netlist at 12
+(1 wiring copy, 35 bus bits split, critical-first trees) against HEAD's, by yosys <code>equiv_simple</code>/<code>equiv_induct</code>
+over the liberty functions: 63811 of 63811 proven. <code>lhd lec</code> on the two <code>lg:</code> netlists crashes in the
+encoder (also HEAD against itself), so it was not used.</p>
+<h3>Placed and routed</h3>
+<p>None of the above runs in a placed flow: the design pass is synthesis-only (<code>!run_place</code>), and the clock gate
+cap keeps 16 there. picorv32 at 700&nbsp;ps, seed 1012, HEAD against this code (harness <code>pnr/pnr.py</code>, new
+<code>EMITV=1</code> emits the Verilog): global route only, cap 12: identical (777.2&nbsp;MHz, TNS &minus;29439 both); cap 16:
+838.1 against 843.8&nbsp;MHz. Detailed route: cap 16 923.7 against 931.4&nbsp;MHz, cap 12 935.9 against 944.8&nbsp;MHz, 0 open
+nets except 10 on the HEAD cap-16 run. The differences are the run-to-run GP nondeterminism above, not the change. After
+the detailed route every data net is within the cap (the virtual trees are realized: 1196&ndash;1587 buffers). The only
+nets over it are the PCRS clock leaves, 72 of them at 24 flops (the leaf band of the clock design, 6&ndash;30). Without
+<code>synth.route</code> the emitted netlist keeps the trees virtual (fanout up to 772, no buffers).</p>
+<p>rocket, seed 1000, cap 12, <code>synth.memory=sram</code> (two macros, 160&nbsp;Kib): placed without the route, HEAD and
+this code give the same result (531.1&nbsp;MHz, WNS &minus;882.8&nbsp;ps), as they must. Detailed route: 596.1&nbsp;MHz with 121
+open nets (HEAD) against 567.9 with 99. The two runs part at the first GP step (repulsion coefficient 7.339e-05 against
+7.14e-05) and the second needed five route plans against one, so this is the nondeterminism again. HEAD has no gate over 12
+except the PCRS leaves at 24. This code's run has two more: two <code>NAND2x2</code> in <code>core.rf_ext.Memory</code>
+(a register file in flops) drive 21 and 19 loads. legroute did buffer those nets, but its plan hit pin shortages, fitted the
+branch sites to local capacity, and the fallback for blocked forks kept 16 sinks on the source next to 5 stages (worst root
+22, and 21 after <code>legroute_buffer_verdict</code>'s retry). HEAD's run buffered the same net with a single root stage.
+<code>cut_buffer_tree</code> already puts stages at the source tile when it has room, so the source tile was full here.
+Holding the cap there means a stage past the local capacity, or one placed away from the source: a routability trade-off,
+not done. Two input ports also drive 16 sinks in that run (no admissible buffered tree).</p>
+<h3>Found, open: a many-port memory folded to flops stalls ABC</h3>
+<p>rocket has one 131072-bit memory with 2 read and 4 write ports. The lhdsuite synthesis keeps it native
+(<code>synth.memory=macro</code>). With <code>synth.place</code> the default <code>auto</code> makes a macro only for a
+fakeram shape (at most 2 ports), so this memory is folded to flops (as with <code>synth.memory=flops</code>): one region of 152407 nodes,
+2282301 GE and 131072 register bits (<code>cgen_memory_2rd_4wr_*_blasted</code>). The built-in timing flow then spends
+minutes in each <code>&amp;mfs</code>/<code>&amp;dch</code> step and ends in <code>dnsize</code>: stopped after 80 minutes on
+one core, the same on HEAD and on this code, so it is not this change. (The partition summary's 132774 GE region is a
+different one and maps in 11&nbsp;s.) The placed rocket and minion runs here use <code>synth.memory=sram</code>, a macro for
+any port count. Owner decision (2026-12-12): <code>auto</code> is the default and should use a macro when one is
+available, else a synthetic SRAM for a large memory, whatever its port count; flop arrays and plain macros are only for
+comparisons with OpenROAD, which has nothing else. Not implemented yet: today <code>auto</code> with placement still folds
+this memory to flops.</p>
+<h3>Summary and pending (2026-12-12)</h3>
+<table>
+<tr><th>Flow</th><th>Design</th><th>Cap</th><th>HEAD</th><th>This code</th></tr>
+<tr><td>synthesis</td><td>minion</td><td>12</td><td>max fanout 388, 2668 gates over, BUF 24524, INV 78598, WNS &minus;554.0, 377&nbsp;s</td><td>max 12, 0 over, BUF 27255, INV 78558, WNS &minus;542.9, 382&nbsp;s</td></tr>
+<tr><td>synthesis</td><td>minion</td><td>16</td><td>max 394, 341 over, BUF 23959, INV 67135, WNS &minus;547.1, 374&nbsp;s</td><td>max 16, 0 over, BUF 21812, INV 67139, WNS &minus;540.5, 375&nbsp;s</td></tr>
+<tr><td>synthesis</td><td>rocket</td><td>12</td><td>&mdash;</td><td>max 12, 0 over, BUF 834, WNS +100.2, 91&nbsp;s</td></tr>
+<tr><td>synthesis</td><td>picorv32</td><td>12</td><td>max 12, 0 over, BUF 813, INV 1476, WNS +157.9</td><td>max 12, 0 over, BUF 723, INV 1476, WNS +157.9 (yosys: equivalent)</td></tr>
+<tr><td>synthesis</td><td>picorv32</td><td>16</td><td>max 16, 0 over, BUF 635</td><td>max 16, 0 over, BUF 609</td></tr>
+<tr><td>detailed route, 700&nbsp;ps</td><td>picorv32</td><td>12</td><td>935.9&nbsp;MHz</td><td>944.8&nbsp;MHz, 0 open; over the cap: PCRS leaves only</td></tr>
+<tr><td>detailed route, 700&nbsp;ps</td><td>picorv32</td><td>16</td><td>923.7&nbsp;MHz, 10 open</td><td>931.4&nbsp;MHz, 0 open; PCRS leaves only</td></tr>
+<tr><td>placed, <code>synth.memory=sram</code></td><td>rocket</td><td>12</td><td>531.1&nbsp;MHz</td><td>531.1&nbsp;MHz (identical)</td></tr>
+<tr><td>detailed route, <code>sram</code></td><td>rocket</td><td>12</td><td>596.1&nbsp;MHz, 121 open; PCRS leaves only</td><td>567.9&nbsp;MHz, 99 open; PCRS leaves and 2 NAND2 at 21/19 (legroute, above)</td></tr>
+<tr><td>placed, <code>sram</code></td><td>minion</td><td>12</td><td colspan="2">stopped in global placement after 2 h 8 min on one core (both binaries in step), no result</td></tr>
+</table>
+<p>The placed and routed rows differ by the GP nondeterminism only: the design pass does not run there. Done: the cap on
+every gate in synthesis (bit walk, wiring copies, bus bit splits, memory clocks on one cell, unbound clock loads,
+critical loads first), clock gates at the cap in synthesis, CPU within 1%. A code review of the change (2026-12-12) fixed:
+the memory clock gather now lands on the cell a tree moved the clock pins to; bus bit splits keep the bus width and sign;
+a single use carrying more loads than the cap forces the real pass; region entries whose root tree already deals out all
+their uses are skipped; the loads of a net inside a context are counted up the context parent chain.</p>
+<p>Pending, for the owner: (1) legroute's recovered-fork fallback can leave a source over the cap when its tile is full
+(rocket NAND2 at 21): a stage past the local capacity or away from the source, a routability trade-off; (2)
+<code>synth.memory=auto</code> as decided above; (3) whether the PCRS leaves (24 flops) follow <code>synth.fanout.max</code>;
+(4) minion placed and routed; (5) P1, P4, P6 and steps 6&ndash;7, proposals not ruled.</p>
+<h3>Tried and rejected: P3, a critical tier in the virtual-tree model</h3>
+<p>The fast timer's virtual tree (<code>Engine::plan_virtual_trees</code>) with the late planner's tier: on a net whose
+sinks the previous evaluation found critical (criticality &gt; 0), the sinks within one stage delay of its worst previous
+slack (at most min(4, fanout/2)) sat behind one root stage of their own; the rest kept the balanced tree. The engine of
+<code>Physical_ranker</code> persists across evaluations, so its last arrivals and requirements seeded the tiers. picorv32 at
+700&nbsp;ps, detailed route, 8 seeds (1012&ndash;1019), one binary: median 1279.6 off against 1264.0&nbsp;MHz on (&minus;1.2%,
+3 of 8 seeds better), TNS &minus;2077 against &minus;2423, no open nets either way. The estimate at global route hardly
+moved (median &minus;331&nbsp;ps both): at the default cap the missing tier is not what makes the global-route estimate
+pessimistic. The cap-12 gap (777 against 936&nbsp;MHz, one seed) was not tested with it. Not landed.</p>
+
 <h2 id="evaluation">Evaluation</h2>
 <ul>
 <li>Every step is judged on routed WNS over multiple GP seeds, with TNS, standard-cell area, zero open nets / zero route

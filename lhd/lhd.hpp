@@ -2412,7 +2412,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"clock.icg_fanout", "auto", Synth_set_option::Kind::file,
      "max register clock pins one clock net drives inside a mapped region (a clock gate's output, a region input another "
      "region gates): past it the mapper deals the net out through a tree of the library's smallest buffer, either mapper. "
-     "0 leaves the net whole for the clock tree. auto: 16, except 0 when a later step owns the clock nets (synth.mapper=abc "
+     "0 leaves the net whole for the clock tree. auto: synth.fanout.max (when at least 2, else 16) in a synthesis-only run, 16 in a placed one, except 0 "
+     "when a later step owns the clock nets (synth.mapper=abc "
      "with synth.place: CTS; synth.mapper=usyn with clock.tree.after_gr or place.virtual_buffers.after_gr: pcrs groups the "
      "flops by position)"},
     {"clock.icg_input_min", "8192", Synth_set_option::Kind::integer,

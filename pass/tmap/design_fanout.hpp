@@ -41,6 +41,8 @@ struct Design_fanout_stats {
   uint32_t over = 0;       // nets left over the cap: one use in the driver's region carries more loads than the cap
   uint32_t drivers = 0;    // nets still over the cap after the entries that got a tree in the driver's region
   uint32_t weak = 0;     // nets under the cap whose entries got buffers: the driver was too weak for its loads
+  uint32_t splits = 0;   // copies of wiring nodes (a bus read by more instances than the cap) that took a group of its uses
+  uint32_t bit_splits = 0;  // bus bits read by more instances than the cap, buffered once per group of the bus's uses
 };
 
 // Bound the fanout of the nets of the mapped design `top` of `library` that cross regions, in place. `inputs` are the

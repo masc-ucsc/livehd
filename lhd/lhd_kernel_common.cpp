@@ -1512,6 +1512,17 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
     if (method == "pass.usyn" && usyn_keeps_gated_clocks_whole(opts)) {
       labels["icg_fanout"] = "0";
     }
+    // A synthesis-only netlist keeps its clock tree, and its stages hold the design's fanout cap (synth.fanout.max)
+    // like every other net.
+    const auto place = synth_set(opts, "place", "false");
+    if (!labels.contains("icg_fanout") && (place.empty() || place == "false" || place == "0" || place == "off")) {
+      const auto cap = synth_set(opts, "fanout.max", "16");
+      char* end = nullptr;
+      const auto n = std::strtoul(cap.c_str(), &end, 10);
+      if (end != cap.c_str() && *end == '\0' && n >= 2) {
+        labels["icg_fanout"] = std::to_string(n);
+      }
+    }
   }
   // The shared clock fraction applies when an SDC actually defines a clock.
   // Explicit mapper budgets win; an explicit fraction without a clock is an

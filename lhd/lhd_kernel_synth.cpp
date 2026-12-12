@@ -5629,9 +5629,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           res.recipe_steps.emplace_back(std::format("synth.tmap.fanout.nets={}.buffers={}.over={}", trees.nets, trees.buffers, trees.over));
         }
         if (publish && opts.stats) {
-          std::print("synth[stats]: design fanout: {} net(s) over {} loads across regions, {} region entr(ies) buffered with {} buffer(s); {} "
-                     "net(s) still over the cap\n",
-                     trees.nets, design_fanout, trees.entries, trees.buffers, trees.over);
+          std::print(
+              "synth[stats]: design fanout: {} net(s) over {} loads across regions, {} region entr(ies) buffered with {} buffer(s), {} "
+              "wiring cop(ies), {} bus bit(s) split; {} net(s) still over the cap\n",
+              trees.nets, design_fanout, trees.entries, trees.buffers, trees.splits, trees.bit_splits, trees.over);
         }
       }
       if (!size_design) {
