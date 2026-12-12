@@ -4180,9 +4180,8 @@ void set_auto_terminal_shape(ph::Terminal& t, const ph::Rect& die, const ph::Tec
     };
   }
 }
-// Rectangular Hungarian assignment; cost is Manhattan distance to each net's
-// current cell-pin centroid. Already fixed terminals reserve their slots. Slots
-// lie on the DIEAREA boundary, which an imported floorplan may set outside the core.
+// Pin assignment minimizes distance to the cell-pin centroids on ordinary designs.
+// Slots lie on the DIEAREA boundary, which an imported floorplan may set outside the core.
 void assign_io(View& v, const ph::Technology& tech, const Options& options, bool preserve_seed_order = false) {
   const auto& l = v.design.layout;
   const double pitch = std::min(l.site_width, l.row_height);
@@ -4193,10 +4192,23 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
   // pins next to each other the logic and the hold/repair buffers they pull in pile up in a strip a few microns
   // long at the die edge (vortex: 115 pins in 12 um, thousands of ORFS hold buffers that did not legalize); see
   // io_spread_dbu. The spacing relaxes step by step when the edges cannot hold every pin.
-  size_t movable_count = 0;
-  for (const auto& t : v.fp.terminals) {
-    movable_count += t.status != Status::FIXED;
+  const auto& die = v.fp.die;
+  std::vector<size_t> movable;
+  std::vector<const ph::Terminal*> fixed_x;
+  for (size_t i = 0; i < v.fp.terminals.size(); ++i) {
+    const auto& terminal = v.fp.terminals[i];
+    if (terminal.status == Status::FIXED) {
+      fixed_x.push_back(&terminal);
+    } else {
+      movable.push_back(i);
+    }
   }
+  if (movable.empty()) {
+    return;
+  }
+  auto fixed_y = fixed_x;
+  std::ranges::sort(fixed_x, {}, &ph::Terminal::x);
+  std::ranges::sort(fixed_y, {}, &ph::Terminal::y);
   const double spread = options.io_spread ? io_spread_dbu(v.fp, tech.dbu) : 0;
   const std::array<Io_slot_spacing, 4> ladder = {
       Io_slot_spacing{.min_tracks = Io_spread_policy::tracks,
@@ -4247,14 +4259,21 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
         slots = all_slots;  // the supply filter is a preference: never leave fewer slots than pins
       }
     }
-    std::erase_if(slots, [&](const auto& s) {
-      for (const auto& t : v.fp.terminals) {
-        if (t.status == Status::FIXED && std::abs(t.x - s.first) + std::abs(t.y - s.second) < pitch / 2) {
-          return true;
+    if (!fixed_x.empty()) {
+      std::erase_if(slots, [&](const auto& slot) {
+        const bool vertical_edge = slot.first == die.xl || slot.first == die.xh;
+        const auto& fixed = vertical_edge ? fixed_y : fixed_x;
+        const double along_slot = vertical_edge ? slot.second : slot.first;
+        const auto along_terminal = [&](const ph::Terminal* terminal) { return vertical_edge ? terminal->y : terminal->x; };
+        const auto first = std::ranges::lower_bound(fixed, along_slot - pitch / 2, {}, along_terminal);
+        for (auto it = first; it != fixed.end() && along_terminal(*it) < along_slot + pitch / 2; ++it) {
+          if (std::abs((*it)->x - slot.first) + std::abs((*it)->y - slot.second) < pitch / 2) {
+            return true;
+          }
         }
-      }
-      return false;
-    });
+        return false;
+      });
+    }
     return slots;
   };
   std::vector<std::pair<double, double>> slots;
@@ -4263,18 +4282,9 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
       continue;
     }
     slots = available_slots(spacing);
-    if (slots.size() >= movable_count) {
+    if (slots.size() >= movable.size()) {
       break;
     }
-  }
-  std::vector<size_t> movable;
-  for (size_t i = 0; i < v.fp.terminals.size(); ++i) {
-    if (v.fp.terminals[i].status != Status::FIXED) {
-      movable.push_back(i);
-    }
-  }
-  if (movable.empty()) {
-    return;
   }
   if (slots.size() < movable.size()) {
     throw std::runtime_error("not enough die-edge slots for IO pins; enlarge the floorplan");
@@ -4285,28 +4295,21 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
     set_auto_terminal_shape(t, v.fp.die, tech, layers);
     t.status = Status::PLACED;
   };
-  if (preserve_seed_order) {
-    // The chunk producer has perimeter seeds, but no placed cell centroids yet.
-    // Keep their cyclic bus order while snapping each signal to an available track.
-    const auto& die = v.fp.die;
-    const double w = die.xh - die.xl, h = die.yh - die.yl;
-    const auto along = [&](double x, double y) {
-      if (x == die.xl) {
-        return double(y - die.yl);
-      }
-      if (y == die.yh) {
-        return h + x - die.xl;
-      }
-      if (x == die.xh) {
-        return h + w + die.yh - y;
-      }
-      return 2 * h + w + die.xh - x;
-    };
-    auto pin_position = [&](size_t pin) {
-      const auto& t = v.fp.terminals[pin];
-      return along(t.x, t.y);
-    };
-    auto position = [&](const auto& slot) { return along(slot.first, slot.second); };
+  const double width = die.xh - die.xl, height = die.yh - die.yl;
+  const auto along = [&](double x, double y) {
+    if (x == die.xl) {
+      return double(y - die.yl);
+    }
+    if (y == die.yh) {
+      return height + x - die.xl;
+    }
+    if (x == die.xh) {
+      return height + width + die.yh - y;
+    }
+    return 2 * height + width + die.xh - x;
+  };
+  const auto assign_perimeter = [&](const auto& pin_position) {
+    const auto position = [&](const auto& slot) { return along(slot.first, slot.second); };
     std::stable_sort(movable.begin(), movable.end(), [&](auto i, auto j) { return pin_position(i) < pin_position(j); });
     std::ranges::sort(slots, {}, position);
     auto first = slots.begin();
@@ -4321,6 +4324,14 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
       install_slot(v.fp.terminals[movable[i]], *best);
       first = best + 1;
     }
+  };
+  if (preserve_seed_order) {
+    // The chunk producer has perimeter seeds, but no placed cell centroids yet.
+    // Keep their cyclic bus order while snapping each signal to an available track.
+    assign_perimeter([&](size_t pin) {
+      const auto& terminal = v.fp.terminals[pin];
+      return along(terminal.x, terminal.y);
+    });
     return;
   }
   std::vector<std::pair<double, double>> centers(v.fp.terminals.size(), {(l.xl + l.xh) / 2, (l.yl + l.yh) / 2});
@@ -4355,6 +4366,24 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
     if (const auto& [x, y, count] = sums[terminal]; count) {
       centers[terminal] = {x / count, y / count};
     }
+  }
+  // An augmenting-path search needs at least one slot scan per pin. Bound that
+  // cost for very large interfaces by assigning projected centroids in perimeter order.
+  constexpr size_t max_dense_pair_costs = 1'000'000'000;
+  if (slots.size() > max_dense_pair_costs / movable.size()) {
+    livehd::diag::warn("pass.place", "io-perimeter-assignment", "unsupported")
+        .msg("assigning {} I/O pins to {} slots in projected perimeter order", movable.size(), slots.size())
+        .emit();
+    assign_perimeter([&](size_t pin) {
+      const auto [cx, cy] = centers[pin];
+      const double x = std::clamp(cx, double(die.xl), double(die.xh));
+      const double y = std::clamp(cy, double(die.yl), double(die.yh));
+      const std::array distances{x - die.xl, die.yh - y, die.xh - x, y - die.yl};
+      const auto nearest = std::ranges::min_element(distances) - distances.begin();
+      const std::array positions{along(die.xl, y), along(x, die.yh), along(die.xh, y), along(x, die.yl)};
+      return positions[nearest];
+    });
+    return;
   }
   // Detour around the hard macros between a slot and the pin's logic (zero without macros or with the option off).
   auto blockers = options.io_macro_detour ? pin_blockers(v.design, lef_track_capacity(tech)) : Pin_blockers{};

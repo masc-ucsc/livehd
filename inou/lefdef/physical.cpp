@@ -1839,7 +1839,13 @@ size_t routing_stack_base(const Technology& tech) {
     }
   }
   const auto& order = tech.routing_layers;
-  const auto lowest = std::ranges::find_if(order, [&](const auto& layer) { return pin_metals.contains(layer); });
+  // Some CORE cells expose backside signal shapes as well as frontside pins.
+  // Use the frontside shapes to find the base for the signal access stack.
+  const auto frontside = [&](const auto& layer) { return !tech.layers.at(layer).rules.properties.contains("LEF58_BACKSIDE"); };
+  auto lowest = std::ranges::find_if(order, [&](const auto& layer) { return frontside(layer) && pin_metals.contains(layer); });
+  if (lowest == order.end()) {
+    lowest = std::ranges::find_if(order, frontside);
+  }
   // The track router needs two crossing metals above its base. When every cell exposes only upper pins,
   // the crossing pair can include the pin metal itself and a track below it.
   return std::min(lowest == order.end() ? 0 : size_t(lowest - order.begin()), order.size() > 2 ? order.size() - 3 : size_t{0});
