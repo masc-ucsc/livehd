@@ -17,6 +17,7 @@ import HDLProof.Theory.Progress
 import HDLProof.Check.RefMapRef
 import HDLProof.Check.RefMapExec
 import HDLProof.Check.RefMapWire
+import HDLProof.Theory.OutOK
 import HDLProof.Sym.Closed
 
 namespace HDLProof
@@ -102,5 +103,10 @@ namespace HDLProof
 #audit_axioms Check.active_all
 #audit_axioms Check.propBit_zero
 #audit_axioms Check.obsW_whole
+-- Spec refinement with outputs (theory extension 1, `Theory.OutOK`): the outOK clause, what a
+-- refined run presents.
+#audit_axioms Theory.SpecRefinesO.annot_run
+#audit_axioms Theory.SpecRefinesO.chan_run
+#audit_axioms Theory.Exec.map_annot
 
 end HDLProof
