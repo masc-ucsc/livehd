@@ -71,8 +71,9 @@ mutant() {
   cp -as "$L/.olean-dev/LIFTRVSail" "$M/olean/" || return 1
   for f in $mods; do
     rm -f "$M/olean/LIFTRVSail/$f.olean" "$M/olean/LIFTRVSail/$f.ilean"
-    LEAN_PATH="$M/olean:$L/.olean-dev" lean -R "$M/src" -o "$M/olean/LIFTRVSail/$f.olean" \
-      "$M/src/LIFTRVSail/$f.lean" > "$M/build_${f//\//_}.log" 2>&1 || { echo "mutant $f does not build"; return 1; }
+    # from formal/lean, so elan takes its pinned toolchain (lean-toolchain), not the user's default
+    (cd "$L" && LEAN_PATH="$M/olean:$L/.olean-dev" lean -R "$M/src" -o "$M/olean/LIFTRVSail/$f.olean" \
+      "$M/src/LIFTRVSail/$f.lean") > "$M/build_${f//\//_}.log" 2>&1 || { echo "mutant $f does not build"; return 1; }
   done
   (cd "$L" && LEAN_PATH="$M/olean:$L/.olean-dev" lean --run "$SR/tests/fast_lockstep.lean" \
     random count:3 steps:2000 seed:1 body:1000) > "$M/run.txt" 2>&1
