@@ -38,7 +38,11 @@
 #          LIFT.RTLToy.rtl_streams applied to the emitted verdicts), the wired product of two checked
 #          designs (wire_toy_test.sh: fixtures/wire_toy, a producer and a consumer wired by one
 #          registered channel, their mutants failing, Check.refmap_wire1 applied to the four
-#          verdicts, the consumer's assumption from the producer's guarantee), reach_selftest, judge_selftest, and
+#          verdicts, the consumer's assumption from the producer's guarantee), the product check
+#          (prodref_selftest.sh: fixtures/prodref, two buffers whose wired product refines a two-place
+#          FIFO on three routes; a wrong wiring, a wrong end spec, a wrong init and a missing guard
+#          fail, an ill-formed wiring is refused, a lying solver is rejected; the F1 file and
+#          ProdRefPasses.toRef / prodRef_exec on it build), reach_selftest, judge_selftest, and
 #          one design under lhd sim and cert_run from the same inputs, compared cycle by cycle
 #          (sim_compare_test.sh: scripts/sim_compare.py's stimulus bridge and comparison, and their
 #          controls).
@@ -289,6 +293,9 @@ run_test rtl_toy_test '^PASS rtl_toy_test' env OUT="$OUT/out_rtl_toy" bash "$SCR
 # the wired product of two checked designs (Check.refmap_wire1) on a toy: a producer and a consumer
 # wired by one registered channel, their mutants failing, the composed theorem on the four verdicts
 run_test wire_toy_test '^PASS wire_toy_test' env OUT="$OUT/out_wire_toy" bash "$SCRIPT_DIR/wire_toy_test.sh"
+# the product check (sym_refmap prodref, Check.ProdRef): a wired product of spec certificates refines an
+# end spec; its negative controls (a wrong wiring, a wrong end spec, a wrong init, a missing guard)
+run_test prodref_selftest '^PASS prodref_selftest' env OUT="$OUT/out_prodref" bash "$SCRIPT_DIR/prodref_selftest.sh"
 if [[ -x "$LHD" ]]; then
   run_test reach_selftest '^PASS reach_selftest' env LHD="$LHD" OUT="$OUT/out_reach" bash "$SCRIPT_DIR/reach_selftest.sh"
   run_test judge_selftest 'judge self-test: all passed' env LHD="$LHD" OUT="$OUT/out_judge" bash "$SCRIPT_DIR/judge_selftest.sh"

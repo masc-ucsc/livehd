@@ -1,0 +1,17 @@
+# The prodref toy with a guard: the product refines prEn (the low bits only) on the events whose
+# top bit is 0 (`rok ain 1 1`: A.in's response word 1 is below 1). The glue's invariant: a full
+# buffer holds a word whose top bit is 0.
+comp A prBuf.specfacts
+comp B prBuf.specfacts
+end E prEn.specfacts
+glue prGlueN.dcert
+alpha cnt cnt
+alpha lo0 lo0
+alpha lo1 lo1
+inv inv
+pchan ain A.in
+pchan ab A.out > B.in o0,o1
+pchan bout B.out
+dec ain push resp:r0,r1
+dec bout pop obs:o0,o1
+rok ain 1 1

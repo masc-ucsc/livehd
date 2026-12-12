@@ -1,0 +1,7 @@
+# prodref toy: the component spec (a one-place buffer), its channels and initial values
+spec prBuf.dcert
+chan in sel:sel=0 resp:lo,hi allow:ok_in
+chan out sel:sel=1 obs:wlo_o,whi_o allow:ok_out
+init f 0
+init whi 0
+init wlo 0

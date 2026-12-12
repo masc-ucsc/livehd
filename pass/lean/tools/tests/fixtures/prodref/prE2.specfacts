@@ -1,0 +1,9 @@
+# prodref toy: the end spec prE2, its channels and initial values
+spec prE2.dcert
+chan push sel:sel=0 resp:lo,hi allow:ok_push
+chan pop sel:sel=1 obs:lo_o,hi_o allow:ok_pop
+init cnt 0
+init lo0 0
+init hi0 0
+init lo1 0
+init hi1 0

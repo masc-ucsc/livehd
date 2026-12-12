@@ -1,0 +1,18 @@
+# A WRONG wiring of the prodref toy: the wire runs from B to A (B.out is A.in) and A.out is the
+# FIFO's pop, while the glue reads B as the older place. Must fail (A presents its own word while
+# the FIFO's oldest word is B's).
+comp A prBuf.specfacts
+comp B prBuf.specfacts
+end E prE2.specfacts
+glue prGlue.dcert
+alpha cnt cnt
+alpha lo0 lo0
+alpha hi0 hi0
+alpha lo1 lo1
+alpha hi1 hi1
+inv inv
+pchan ain A.in
+pchan ba B.out > A.in o0,o1
+pchan aout A.out
+dec ain push resp:r0,r1
+dec aout pop obs:o0,o1

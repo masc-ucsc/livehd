@@ -1,0 +1,7 @@
+# prodref toy: the end spec that keeps the low bits only
+spec prEn.dcert
+chan push sel:sel=0 resp:lo,hi allow:ok_push
+chan pop sel:sel=1 obs:lo_o,hi_o allow:ok_pop
+init cnt 0
+init lo0 0
+init lo1 0

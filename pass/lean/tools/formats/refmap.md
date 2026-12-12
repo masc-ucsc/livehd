@@ -9,7 +9,10 @@ sym_refmap refmap    <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [emit
 sym_refmap specfacts <file.refmap> [moore] [jobs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
                      [lit] [litS:<module>=<constant>]                                  (with emit:f1: only)
 sym_refmap moore     <cert> held:<input>,... out:<output>,...|all [emit:f1:<file> [lit] [litI:<module>=<constant>]]
+sym_refmap prodref   <file.prodref> [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc] [emit:f1:<file> [lit]] [cache] [solver:<cadical>] [work:<dir>]
 ```
+
+`prodref` reads a `.prodref` file, not a `.refmap` file: see "The product check" at the end.
 
 ## The model
 
@@ -349,3 +352,79 @@ wiring the ports gives: each wire's two slots fire together and the consumer's `
 `f` of the producer's `obs:`/`resp:` words. The spec facts may be the Moore-only ones. The
 assumptions are discharged with the causal part (`guar_causal`, `good_of_port`,
 `Theory.ag_inductionN`).
+
+## The product check (`prodref`): a wired product of spec certificates refines an end spec
+
+`Check.refmap_wireN` turns N leaf verdicts into a refinement of `Theory.Spec.prodN` of their spec
+certificates (the product). `sym_refmap prodref` checks, once, that the product refines one more
+spec certificate, the **end spec** E (`Check.ProdRef`). The system theorem then follows by vertical
+composition: the product run refines E through the map (`Check.prodRef_exec`,
+`Theory.Exec.mapG_refines`), and its visible events are a hidden trace of E
+(`Theory.Exec.mapG_htrace`: E's internal events, such as a write's commit, hidden).
+
+The map from the product's state to E's state is a **glue** certificate: a combinational design (no
+flops, no memories) whose inputs are the components' flops, component by component, each in its
+certificate's flop order (lhd sorts a design's inputs by name, so name them for that order). Its
+outputs give E's flops (`alpha`) and one invariant bit (`inv`). Each product event maps to a list of
+E events (`dec`); none is a stutter of E.
+
+The check builds, per product channel, one symbolic step from a FREE product state (every
+component's flops free, of the declared widths) with free response words. It assumes the glue's
+invariant bit, the channel's allow bit (both ends of a wire) and the response bounds (`rok`). It
+asks the solver to refute:
+- `pres`: the invariant bit fails after the event;
+- `allow #m`: E's m-th event is not allowed in E's state reached so far;
+- `obs #m`: E's m-th event does not present its declared words;
+- `comm g`: E's flops in group g, after E's events, differ from the map's after the event.
+
+The **base** asks that, from any product state whose components meet their `init` constants, the
+invariant holds and the map's state meets E's `init` constants.
+
+`runProdRefOf_sound`: if the check passes, `ProdRefFacts` hold, and
+`ProdRefFacts.toRef : Theory.SpecRefinesOG (prodSpec DSs ps) (specOf DE ps.E.rm) (P1Of DG ps) (GOf ps)`
+(`Theory.Hide`): a refinement with outputs, guarded. The guard `GOf ps` admits the events whose
+response words keep their `rok` bounds: an environment assumption about the answers (the masters
+use mapped addresses only), never about the state. `prodRef_exec` needs every event of the run
+admitted (`Exec.Admitted`). The product's channels of a wired system are `schedEnts L sched`
+(`schedPD_eq`), so `refmap_wireN`'s conclusion is a run of `prodSpec`.
+
+### Directives
+
+| directive | meaning |
+|---|---|
+| `comp <name> <file> [init:<file>]` | component i (in file order): the `spec` and `chan` lines of `<file>` (a `.specfacts` or `.refmap` file; its other lines are ignored), and the constant `init <register> <value>` lines of the init file (default `<file>`); the leaf's `.refmap` is the natural init file |
+| `end <name> <file> [init:<file>]` | the end spec, read the same way |
+| `glue <cert>` | the glue certificate |
+| `alpha <E-register> <glue-output>` | the map, one line per E register |
+| `inv [!]<glue-output>` | the glue's invariant bit |
+| `group <E-reg>,<E-reg>,...` | E registers checked in one `comm` obligation; every other register alone |
+| `pchan <name> <comp>.<chan>` | a product channel: a component's channel alone |
+| `pchan <name> <comp>.<chan> > <comp>.<chan> <src>,...` | a wire: the producer's channel, then the consumer's, whose response words are the sources, in order |
+| `dec <pchan> <E-chan> [resp:<src>,...] [obs:<src>,...]` | one E event of a product event, in order: E's channel, its response words, and the words it must present |
+| `rok <pchan> <j> <b>` | the guard: the product channel's response word `j` is below `b` (repeatable) |
+
+A source `<src>` reads the product event's words as `Check.wireF` does: `o<k>` the producer's
+presented word k, `r<k>` its response word k, `g<g>.<a>.<b>` presented word a when presented word g
+is nonzero, else response word b (read data compared only on a watched word, passed on whole). A
+`dec`'s `obs:` sources are `o<k>` only: E presents what the product presents. Product channel k is the
+k-th `pchan` line; a wired system's product channels must be its schedule's (`schedEnts`), in order.
+
+### Results
+
+| result | exit | meaning |
+|---|---|---|
+| `PRODUCT REFINEMENT PROVED` | 0 | `runProdRefOn` accepted the proofs: `runProdRefOf_sound` |
+| `NOT A REFINEMENT (step): [<pchan> \| <target>]` | 1 | the named targets have a counterexample from an invariant state |
+| `COUNTEREXAMPLE (base)` | 1 | the invariant or E's `init` fails from the components' `init` |
+| `REFUSED (...)` | 4 | a side condition (shapes, the glue combinational with inputs below the components' flop count, wires between different components, a `dec`'s `obs:` reading a response word) or a run failed (a word that does not resolve, a width that differs) |
+| `SOLVER FAILED (...)` | 5 | the solver gave no answer |
+| `CHECK REJECTED` | 6 | the verified checker did not accept the solver's proofs |
+
+A step counterexample is written to `<work>/cti_<pchan>_<target>.txt`: the response words, the
+invariant after the event, the E registers on which E after its events differs from the map after
+the event, the map before the event (the glue run concretely), and the nonzero product state. The
+base's is `<work>/cti_base.txt`. `<work>/prodref_table.tsv` has clauses and solver time per
+obligation. `emit:f1:<file>` (with `lit` as for `refmap`, every certificate's literal beside it)
+states `checked : ProdRefCheckedOn <route> DSs DE DG ps`; `checked.passes : ProdRefPasses` feeds
+`ProdRefPasses.toRef` and `prodRef_exec`. `tests/prodref_selftest.sh` is the worked example, with a
+wrong wiring, a wrong end spec, a wrong `init`, a missing guard and a lying solver.

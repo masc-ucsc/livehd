@@ -1,0 +1,25 @@
+{
+  "schema_version": 2,
+  "kind": "lean_design_io",
+  "top": "prGlueN",
+  "runtime_input_arity": 6,
+  "inputs": [
+    {"name": "a0_f", "ordinal": 0, "width": 1, "used_by_model": true},
+    {"name": "a1_whi", "ordinal": 1, "width": 1, "used_by_model": true},
+    {"name": "a2_wlo", "ordinal": 2, "width": 3, "used_by_model": true},
+    {"name": "b0_f", "ordinal": 3, "width": 1, "used_by_model": true},
+    {"name": "b1_whi", "ordinal": 4, "width": 1, "used_by_model": true},
+    {"name": "b2_wlo", "ordinal": 5, "width": 3, "used_by_model": true}
+  ],
+  "outputs": [
+    {"name": "cnt", "ordinal": 0, "width": 2, "used_by_model": true},
+    {"name": "inv", "ordinal": 1, "width": 1, "used_by_model": true},
+    {"name": "lo0", "ordinal": 2, "width": 3, "used_by_model": true},
+    {"name": "lo1", "ordinal": 3, "width": 3, "used_by_model": true}
+  ],
+  "clocks": [
+    {"name": "clock", "ordinal": 0, "implicit": true}
+  ],
+  "flops": [],
+  "memories": []
+}

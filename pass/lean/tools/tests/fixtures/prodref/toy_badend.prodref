@@ -1,0 +1,17 @@
+# A WRONG end spec (a LIFO) for the prodref toy: two one-place buffers A -> B, wired by one channel (A.out is B.in), refine a
+# two-place FIFO. A.in is the FIFO's push, B.out its pop; the wire is a stutter of the FIFO.
+comp A prBuf.specfacts
+comp B prBuf.specfacts
+end E prE2m.specfacts
+glue prGlue.dcert
+alpha cnt cnt
+alpha lo0 lo0
+alpha hi0 hi0
+alpha lo1 lo1
+alpha hi1 hi1
+inv inv
+pchan ain A.in
+pchan ab A.out > B.in o0,o1
+pchan bout B.out
+dec ain push resp:r0,r1
+dec bout pop obs:o0,o1

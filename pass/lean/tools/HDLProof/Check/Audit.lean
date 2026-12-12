@@ -20,6 +20,7 @@ import HDLProof.Check.RefMapWire
 import HDLProof.Check.MooreOut
 import HDLProof.Check.RefMapCausal
 import HDLProof.Check.RefMapWireN
+import HDLProof.Check.ProdRef
 import HDLProof.Theory.OutOK
 import HDLProof.Sym.Closed
 
@@ -156,5 +157,29 @@ namespace HDLProof
 #audit_axioms Check.refOut_width
 #audit_axioms Check.wordsOK_sound
 #audit_axioms Check.wireCk_sound
+
+-- The end-spec link (X2, option (a)): a guarded refinement with outputs and hiding internal events
+-- (`Theory.Hide`), and the product check (`Check.ProdRef`): a wired product of spec certificates
+-- refines an end-spec certificate.
+#audit_axioms Theory.SpecRefinesOG.run_map
+#audit_axioms Theory.Exec.presG
+#audit_axioms Theory.Exec.mapG_refines
+#audit_axioms Theory.Exec.mapG_annot
+#audit_axioms Theory.Exec.mapG_annot_upTo
+#audit_axioms Theory.hideA_flatMap
+#audit_axioms Theory.Exec.mapG_htrace
+#audit_axioms Check.ProdRefFacts.toRef
+#audit_axioms Check.wireFS_sound
+#audit_axioms Check.wireFS_obs
+#audit_axioms Check.glueRunS_sound
+#audit_axioms Check.eChainS_sound
+#audit_axioms Check.compStepS_sound
+#audit_axioms Check.runPR_parts
+#audit_axioms Check.runProdRefOf_sound
+#audit_axioms Check.ProdRefCheckedOn.passes
+#audit_axioms Check.ProdRefPasses.facts
+#audit_axioms Check.ProdRefPasses.toRef
+#audit_axioms Check.prodRef_exec
+#audit_axioms Check.schedPD_eq
 
 end HDLProof

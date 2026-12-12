@@ -9,6 +9,8 @@ stuttering, and the spec's own facts.
                     [lit] [litS:<module>=<constant>]
                     [cache] [solver:<cadical>] [work:<dir>]
   sym_refmap moore <cert> held:<input>,... out:<output>,...|all [emit:f1:<file> [lit] [litI:<module>=<constant>]]
+  sym_refmap prodref <file.prodref> [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc] [emit:f1:<file> [lit]]
+                    [cache] [solver:<cadical>] [work:<dir>]
   sym_refmap judge <file.refmap> trace:<file.tsv> | random:<steps>,<runs>[,<seed>]
                     [sim:fp|ir|vc] [check:<steps>] [classify:<K>] [horizon:<H>] [tries:<n>]
                     [control:pos|neg [delay:<out>=<k>,...] [flip:<out>@<valid>,...]]
@@ -98,6 +100,18 @@ input is then a register). No solver. `RESULT: MOORE OUTPUTS PROVED` (exit 0), `
 (exit 1). `emit:f1:<file>` (with `lit`, `litI:` as for `refmap`) states it as
 `checked : MooreOutChecked DI held outs`.
 
+`prodref` is the product check (`Check.ProdRef`, the AXI plan's end-spec link): a wired product of
+spec certificates (`comp` lines, product channels `pchan`, each a component's channel alone or a
+wire) refines one more spec certificate, the end spec (`end`), through a combinational glue
+certificate (`glue`: its inputs the components' flops, its outputs the end spec's flops by `alpha`
+and an invariant bit `inv`), each product event decoded into end-spec events (`dec`), the events
+admitted by response bounds (`rok`). Per product channel, from a free product state under the
+invariant: `pres`, `allow #m`, `obs #m`, `comm <group>`; and a base from the components' `init`
+constants. `RESULT: PRODUCT REFINEMENT PROVED` (exit 0); the verdict is `runProdRefOn` evaluated
+natively (`runProdRefOf_sound`, `ProdRefFacts.toRef`, `prodRef_exec`); `emit:f1:` states
+`checked : ProdRefCheckedOn <route> DSs DE DG ps`. The format: `formats/refmap.md`, "The product
+check".
+
 `refmap` proves, in this order:
 - the implementation's invariant (the `inv` conj spec, as `sym_verify conj:`);
 - the base: from the all-zero state through `reset` cycles, the active output and the
@@ -160,6 +174,7 @@ and the nonzero inputs. Untrusted diagnostics: no verdict uses it.
 import HDLProof.Check.RefMapCompose
 import HDLProof.Check.RefMapRef
 import HDLProof.Check.MooreOut
+import HDLProof.Check.ProdRef
 import HDLProof.Kit.Driver
 import HDLProof.Kit.ConjRun
 -- the .refmap file: ports, Booleans, words, chan and slot lines, the judge's contract
@@ -1813,12 +1828,417 @@ end RefMapF1.{name}
   say s!"  RESULT: MOORE OUTPUTS PROVED -- isMooreOut_sound: {os.length} output(s) depend on no input but {heldN} in the same step"
   return 0
 
+/-! ## The product check: a wired product of spec certificates refines an end spec (`prodref`) -/
+
+/-- One `comp`/`end` line's spec: its certificate, names, channel names and record. -/
+structure PRComp where
+  name  : String
+  cert  : String
+  D     : DesignCert
+  N     : Names
+  chanN : Array String
+  cs    : CompS
+
+/-- A wire source token: `o<k>` (the producer's presented word k), `r<k>` (its response word k),
+`g<g>.<a>.<b>` (word a when word g is nonzero, else response word b). -/
+def parseSrc (tok : String) : Except String WSrc := do
+  if let some r := tok.dropPrefix? "o" then
+    match r.toString.toNat? with | some k => return .obs k | none => pure ()
+  if let some r := tok.dropPrefix? "r" then
+    match r.toString.toNat? with | some k => return .resp k | none => pure ()
+  if let some r := tok.dropPrefix? "g" then
+    match (r.toString.splitOn ".").map String.toNat? with
+    | [some g, some a, some b] => return .gated g a b
+    | _ => pure ()
+  throw s!"bad word source {repr tok}: o<k> | r<k> | g<g>.<a>.<b>"
+
+def parseSrcs (s : String) : Except String (List WSrc) :=
+  ((s.splitOn ",").filter (!·.isEmpty)).mapM parseSrc
+
+/-- A `comp <name> <file> [init:<file>]` or `end <name> <file> [init:<file>]` line: the spec
+certificate and channel lines of `<file>` (a `.specfacts` or `.refmap` file; its other lines are
+ignored), the constant `init` lines of the init file (default: `<file>` itself). -/
+def loadPRComp (dir : System.FilePath) (sim : String) (sf wf : Nat) (args : List String) :
+    IO (Except String (PRComp × Stepper × String)) := do
+  match args with
+  | nm :: file :: rest =>
+    let res (base : System.FilePath) (p : String) : String :=
+      if p.startsWith "/" then p else (base / p).toString
+    let fpath := res dir file
+    let fdir := (System.FilePath.mk fpath).parent.getD "."
+    unless ← (System.FilePath.mk fpath).pathExists do return .error s!"{nm}: no file {fpath}"
+    let fl := parseRM (← IO.FS.readFile fpath)
+    let some specA := (fl.find? (·.key == "spec")).bind (·.args.head?) | return .error s!"{fpath}: no spec line"
+    let cert := res fdir specA
+    let D ← Projection.CertLoadAny.admitFile cert
+    unless HwMem.admitsWB D do return .error s!"{nm}: the memory route does not admit {cert}"
+    let N ← loadNames cert
+    let mut chans : Array ChanS := #[]
+    let mut chanN : Array String := #[]
+    for l in fl.filter (·.key == "chan") do
+      match parseChan N none l.args with
+      | .ok (cn, c) => chans := chans.push c; chanN := chanN.push cn
+      | .error e => return .error s!"{fpath}: {e}"
+    let ipath := match argOf rest "init" with
+      | some p => res dir p
+      | none => fpath
+    let il ← if ipath == fpath then pure fl else do pure (parseRM (← IO.FS.readFile ipath))
+    let LS := shapeOf D
+    let mut init : Array InitE := Array.replicate LS.fws.length .free
+    for l in il.filter (·.key == "init") do
+      match l.args with
+      | [r, v] =>
+        let some k := N.flops[r]? | return .error s!"{ipath}: init: no register {repr r} in {cert}"
+        if let some z := v.toInt? then init := init.set! k (.cnst z)
+      | _ => return .error s!"{ipath}: init <register> <value>"
+    match ← symRouteOf sim D sf wf with
+    | .error e => return .error s!"{nm}: {e}"
+    | .ok (RS, fuel, rname) =>
+      let c : CompS := ⟨chans.toList, inputWidths D (inputCount D), LS, fuel, init.toList⟩
+      return .ok ({ name := nm, cert, D, N, chanN, cs := c }, RS, rname)
+  | _ => return .error "comp|end <name> <file> [init:<file>]"
+
+def showPT (E : PRComp) : PTarget → String
+  | .pres => "pres"
+  | .allow m => s!"allow #{m}"
+  | .obs m => s!"obs #{m}"
+  | .comm g => s!"comm {",".intercalate (g.map fun k => (E.N.flopN.getD k ("", 0)).1)}"
+
+/-- A theorem file for a product verdict (`emit:f1:` only: the proofs are not embedded). -/
+def emitProdRef (out : System.FilePath) (certs : List (String × String)) (lits : List Lit)
+    (simS : String) (sf wf : Nat) (ps : ProdSpec) (nComp : Nat) (pfs : List ByteArray)
+    (work : System.FilePath) (what : String) : IO Unit := do
+  let dir := out.parent.getD "."
+  IO.FS.createDirAll dir
+  let name := safeName (out.fileStem.getD "verdict")
+  let mut defs := ""
+  for (t, c) in certs do
+    let d ← match lits.find? (·.tag == t) with
+      | some L => litDef t c dir L
+      | none => certDef t c dir
+    defs := defs ++ d ++ "\n"
+  let simL := if simS == "ir" then ".ir" else if simS == "vc" then ".vc" else s!"(.fp {sf} {wf})"
+  let mut prov := s!"\n  route: sim:{simS}"
+  for (t, c) in certs do prov := prov ++ s!"\n  certificate {t}: sha256 {← sha256 c}"
+  for L in lits do prov := prov ++ s!"\n  literal {L.tag}: {L.const} (module {L.module}), design hash {L.hash}"
+  prov := prov ++ s!"\n  proofs: {pfs.length} LRAT proofs, {pfs.foldl (· + ·.size) 0} bytes, sha256 {← proofsHash work pfs}"
+  let litImports := if lits.isEmpty then "" else
+    "import LeanSemanticPrimitives.Compiler.Ckpt\n" ++
+      String.join ((lits.map (·.module)).eraseDups.map (s!"import {·}\n"))
+  let dss := ", ".intercalate ((List.range nComp).map fun i => s!"DS{i}")
+  let certsAre := if lits.isEmpty then "The certificates are included as text."
+    else "The certificates are Lean literals (imported); build-time guards tie each to its
+certificate file, included as text, and to the certificate sym_refmap checked."
+  let src := s!"/- Generated by sym_refmap prodref: {what} (sim:{simS}).
+{certsAre} The verdict is a named axiom: sym_refmap evaluated the verified product check
+`Check.runProdRefOn` on the proofs natively (trust F1); the docstring records what it checked. -/
+import HDLProof.Check.ProdRef
+{litImports}open Compiler Projection HDLProof HDLProof.Sym HDLProof.Check
+
+namespace RefMapF1.{name}
+
+{defs}/-- The components' spec certificates, in order. -/
+def DSs : List DesignCert := [{dss}]
+
+/-- The product, its map to the end spec, the decoding and the guard. -/
+def ps : ProdSpec :=
+  {pretty ps}
+
+/-- {what}: the proofs passed the product check, natively evaluated by sym_refmap.{prov} -/
+axiom checked : ProdRefCheckedOn {simL} DSs DE DG ps
+
+#print axioms checked
+
+end RefMapF1.{name}
+"
+  IO.FS.writeFile out src
+
+/-- `sym_refmap prodref <file.prodref>`: the wired product of the components' spec certificates
+refines the end spec (`Check.runProdRefOf`, `runProdRefOf_sound`). -/
+def prodrefMain (path : String) (rest : List String) : IO UInt32 := do
+  let opt (k : String) : Option String := rest.findSome? (fun t => (t.dropPrefix? (k ++ ":")).map (·.toString))
+  let sf := ((opt "sf").bind (·.toNat?)).getD 20000
+  let wf := ((opt "wf").bind (·.toNat?)).getD 200
+  let jobs := max 1 (((opt "jobs").bind (·.toNat?)).getD 8)
+  let cache := rest.contains "cache"
+  let solver ← match opt "solver" with
+    | some s => pure s
+    | none => do pure ((← IO.appDir) / "cadical").toString
+  let work := System.FilePath.mk ((opt "work").getD "prodref_work")
+  IO.FS.createDirAll work
+  let dir := (System.FilePath.mk path).parent.getD "."
+  let lines := parseRM (← IO.FS.readFile path)
+  let get (k : String) : List (List String) := (lines.filter (·.key == k)).map (·.args)
+  let emit := emitOpt rest
+  if let some (kind, _) := emit then
+    unless kind == "f1" do IO.eprintln "prodref: emit:f1:<file> only (the proofs are not embedded)"; return 2
+  let litOn := rest.contains "lit"
+  if litOn && emit.isNone then IO.eprintln "lit names the certificates' Lean literals in an F1 file: give emit:f1:<file>"; return 2
+  let sim := defaultSim (opt "sim") emit.isSome
+  say s!"prodref {path}: route sim:{sim}{simWhy (opt "sim") emit.isSome}"
+  let t0 ← IO.monoMsNow
+  -- the components, the end spec, the glue
+  let mut comps : Array PRComp := #[]
+  let mut RSs : Array Stepper := #[]
+  for a in get "comp" do
+    match ← loadPRComp dir sim sf wf a with
+    | .ok (c, RS, rn) =>
+        say s!"  comp {comps.size} {c.name}: {c.cert}: flops {c.D.flops.size}, {c.cs.chans.length} channel(s); {rn}"
+        comps := comps.push c; RSs := RSs.push RS
+    | .error e => IO.eprintln s!"{path}: {e}"; return 2
+  if comps.isEmpty then IO.eprintln s!"{path}: no comp line"; return 2
+  let some ea := (get "end").head? | IO.eprintln s!"{path}: no end line"; return 2
+  let (E, RE) ← match ← loadPRComp dir sim sf wf ea with
+    | .ok (c, RS, rn) => do
+        say s!"  end {c.name}: {c.cert}: flops {c.D.flops.size}, {c.cs.chans.length} channel(s); {rn}"
+        pure (c, RS)
+    | .error e => do IO.eprintln s!"{path}: {e}"; return 2
+  let some ga := ((get "glue").head?).bind (·.head?) | IO.eprintln s!"{path}: no glue <certificate> line"; return 2
+  let gcert := if ga.startsWith "/" then ga else (dir / ga).toString
+  let DG ← Projection.CertLoadAny.admitFile gcert
+  unless HwMem.admitsWB DG do say "  RESULT: REFUSED (the memory route does not admit the glue)"; return 4
+  let NG ← loadNames gcert
+  let (RG, fuelG) ← match ← symRouteOf sim DG sf wf with
+    | .ok (R, f, rn) => do say s!"  glue {gcert}: inputs {NG.inW.size}, outputs {NG.outW.size}; {rn}"; pure (R, f)
+    | .error e => do say s!"  RESULT: REFUSED (glue: {e})"; return 4
+  -- the map: alpha per end-spec register, the invariant, the groups
+  let nE := E.cs.LS.fws.length
+  let mut alpha : Array (Option Nat) := Array.replicate nE none
+  for a in get "alpha" do
+    match a with
+    | [r, o] =>
+        let some k := E.N.flops[r]? | IO.eprintln s!"alpha: no end-spec register {repr r}"; return 2
+        let some g := NG.outs[o]? | IO.eprintln s!"alpha: no glue output {repr o}"; return 2
+        alpha := alpha.set! k (some g)
+    | _ => IO.eprintln "alpha <end-spec register> <glue output>"; return 2
+  let mut alphaL : List Nat := []
+  for (a, k) in alpha.toList.zipIdx do
+    match a with
+    | some g => alphaL := alphaL ++ [g]
+    | none => IO.eprintln s!"no alpha for end-spec register {repr (E.N.flopN.getD k ("", 0)).1}"; return 2
+  let inv ← match get "inv" with
+    | [[tok]] => match specProp NG tok with
+      | .ok p => pure p
+      | .error e => do IO.eprintln s!"inv: {e} (a glue output)"; return 2
+    | _ => do IO.eprintln "one inv [!]<glue output> line"; return 2
+  let mut groups : List (List Nat) := []
+  let mut covered : Std.HashSet Nat := {}
+  for a in get "group" do
+    match a with
+    | [g] =>
+        let mut ks : List Nat := []
+        for f in (g.splitOn ",").filter (!·.isEmpty) do
+          let some k := E.N.flops[f]? | IO.eprintln s!"group: no end-spec register {repr f}"; return 2
+          ks := ks ++ [k]; covered := covered.insert k
+        groups := groups ++ [ks]
+    | _ => IO.eprintln "group <reg>,<reg>,..."; return 2
+  for k in List.range nE do
+    unless covered.contains k do groups := groups ++ [[k]]
+  -- the product channels, their decodings and guards
+  let compIdx := nameIdx (comps.map (·.name, 0))
+  let chanRef (s : String) : Except String (Nat × Nat) := do
+    match s.splitOn "." with
+    | [cn, ch] =>
+      let some i := compIdx[cn]? | throw s!"no comp {repr cn}"
+      let some c := (nameIdx (((comps[i]?).map (·.chanN)).getD #[] |>.map (·, 0)))[ch]? | throw s!"comp {cn}: no channel {repr ch}"
+      pure (i, c)
+    | _ => throw s!"<comp>.<channel>, got {repr s}"
+  let mut ents : Array PEnt := #[]
+  let mut entN : Array String := #[]
+  for a in get "pchan" do
+    let r : Except String PEnt := match a with
+      | [_, p] => do let (i, c) ← chanRef p; pure (.solo i c)
+      | [_, p, ">", q, srcs] => do
+          let (i, c) ← chanRef p
+          let (j, d) ← chanRef q
+          pure (.wire i c j d (← parseSrcs srcs))
+      | _ => throw "pchan <name> <comp>.<chan> [> <comp>.<chan> <src>,...]"
+    match r with
+    | .ok e => ents := ents.push e; entN := entN.push (a.headD "")
+    | .error e => IO.eprintln s!"pchan: {e}"; return 2
+  let entIdx := nameIdx (entN.map (·, 0))
+  let eChanIdx := nameIdx (E.chanN.map (·, 0))
+  let mut dec : Array (List DecE) := Array.replicate ents.size []
+  for a in get "dec" do
+    match a with
+    | pn :: en :: more =>
+      let some k := entIdx[pn]? | IO.eprintln s!"dec: no pchan {repr pn}"; return 2
+      let some c := eChanIdx[en]? | IO.eprintln s!"dec: no end-spec channel {repr en}"; return 2
+      match parseSrcs ((argOf more "resp").getD ""), parseSrcs ((argOf more "obs").getD "") with
+      | .ok rs, .ok os => dec := dec.set! k (dec[k]! ++ [{ chan := c, resp := rs, obs := os }])
+      | .error e, _ | _, .error e => IO.eprintln s!"dec: {e}"; return 2
+    | _ => IO.eprintln "dec <pchan> <end-spec channel> [resp:<src>,...] [obs:<src>,...]"; return 2
+  let mut rok : Array (List (Nat × Nat)) := Array.replicate ents.size []
+  for a in get "rok" do
+    match a with
+    | [pn, j, b] =>
+      let some k := entIdx[pn]? | IO.eprintln s!"rok: no pchan {repr pn}"; return 2
+      match j.toNat?, b.toNat? with
+      | some jj, some bb => rok := rok.set! k (rok[k]! ++ [(jj, bb)])
+      | _, _ => IO.eprintln "rok <pchan> <response word> <bound>"; return 2
+    | _ => IO.eprintln "rok <pchan> <response word> <bound>"; return 2
+  let ps : ProdSpec := ⟨(comps.map (·.cs)).toList, ents.toList, dec.toList, rok.toList, E.cs, alphaL, inv, groups, fuelG⟩
+  let DSs := (comps.map (·.D)).toList
+  let RSL := RSs.toList
+  say s!"  product: {ps.comps.length} component(s), {ps.ents.length} product channel(s), {(ps.dec.map List.length).foldl (· + ·) 0} end-spec event(s), {ps.groups.length} group(s); glue invariant {repr (NG.outW.getD inv.out ("?", 0)).1}"
+  unless sidePR DSs E.D DG ps do
+    let why := if !(List.range ps.comps.length).all (fun i => specSideOK (DSs.getD i default) (ps.comps.getD i default).rm) then "a component's shape"
+      else if !specSideOK E.D ps.E.rm then "the end spec's shape"
+      else if !glueSideOK DG (nStateOf ps.comps) then s!"the glue: no flops, no memories, inputs below {nStateOf ps.comps} (the components' flops)"
+      else if !(ps.dec.all fun ds => ds.all obsOK) then "a decoding's obs: reads a response word (only o<k>)"
+      else if !ps.ents.all (fun e => match e with | .wire i _ j _ _ => i != j | _ => true) then "a wire joins a component to itself"
+      else "side conditions"
+    say s!"  RESULT: REFUSED ({why})"; return 4
+  let lits ← if !litOn then pure [] else do
+    let mut out : List Lit := []
+    let cs := (comps.toList.zipIdx.map fun (c, i) => (s!"S{i}", c.cert, c.D)) ++ [("E", E.cert, E.D), ("G", gcert, DG)]
+    for (t, c, D) in cs do
+      match ← litNames c none with
+      | .error e => IO.eprintln e; return 2
+      | .ok (m, k) =>
+        unless Compiler.CertIO.renderCert D == (← IO.FS.readBinFile c) do
+          IO.eprintln s!"lit: {c} is not the DCERT4 rendering (renderCert) of the certificate it describes"; return 2
+        out := out ++ [{ tag := t, module := m, const := k, hash := Compiler.Ckpt.designHash D }]
+    pure out
+  let t1 ← IO.monoMsNow
+  say s!"  [time] setup {t1 - t0}"
+  let table := work / "prodref_table.tsv"
+  IO.FS.writeFile table "target\tclauses\tbuild_ms\tsolve_ms\tverdict\n"
+  let row (t : String) (nc bb sat : Nat) (v : String) : IO Unit := do
+    let h ← IO.FS.Handle.mk table .append
+    h.putStrLn s!"{t}\t{nc}\t{bb}\t{sat}\t{v}"
+  let nS := nStateOf ps.comps
+  -- names of the product state's variables, component by component, for reports
+  let stNames : Array String := (comps.toList.flatMap fun c => c.N.flopN.toList.map fun (n, _) => s!"{c.name}.{n}").toArray
+  let stW : List Nat := ps.comps.flatMap (·.LS.fws)
+  -- the base
+  let pfB ← match baseRunPR DG RG ps with
+    | .error e => do say s!"  RESULT: REFUSED (base: {e})"; return 4
+    | .ok (st, φ) =>
+      unless scopedB st do say "  RESULT: REFUSED (base definitions not scoped)"; return 4
+      let (a, bb, sat, nc) ← solve solver work "pr_base" φ (cache := cache)
+      match a with
+      | .unsat p => do row "base" nc bb sat "UNSAT"; say s!"  base: {nc} clauses, solver {sat} ms: UNSAT"; pure p
+      | .sat model => do
+          row "base" nc bb sat "SAT"
+          let nodes := atomNodes φ.bitblast.aig
+          let m := parseModel model
+          let vals := stW.zipIdx.map fun (w, i) => (stNames.getD i s!"x{i}", modelValue nodes m i w)
+          let f := work / "cti_base.txt"
+          IO.FS.writeFile f s!"base counterexample: the components meet their init constants, and the glue's invariant or the end spec's init fails\nnonzero product state:\n{"\n".intercalate ((vals.filter (·.2 != 0)).map fun (n, v) => s!"  {n} = {v}")}\n"
+          say s!"  RESULT: COUNTEREXAMPLE (base): see {f}"; return 1
+      | .failed w => do say s!"  RESULT: SOLVER FAILED (base): {w}"; return 5
+  -- one symbolic run per product channel
+  let mut runs : Array (Except String RunPR) := Array.replicate ps.ents.length (.error "not run")
+  for batch in chunksOf (List.range ps.ents.length) jobs do
+    let mut tcs := #[]
+    for k in batch do
+      tcs := tcs.push (k, ← IO.asTask (prio := .dedicated) (IO.lazyPure fun _ => runPR DSs RSL E.D DG RE RG ps k))
+    for (k, task) in tcs.toList do
+      match ← IO.wait task with
+      | .ok r => runs := runs.set! k r
+      | .error e => do say s!"  RESULT: REFUSED ({e})"; return 4
+  for (r, k) in runs.toList.zipIdx do
+    match r with
+    | .ok R => unless scopedB R.st do say s!"  RESULT: REFUSED (product channel {entN[k]!}: not scoped)"; return 4
+    | .error e => do say s!"  RESULT: REFUSED (product channel {entN[k]!}: {e})"; return 4
+  let t2 ← IO.monoMsNow
+  let mut items : Array (Nat × Nat × PTarget) := #[]
+  for k in List.range ps.ents.length do
+    for (t, ti) in (targetsPR ps k).zipIdx do items := items.push (k, ti, t)
+  say s!"  runs: {ps.ents.length} product channel(s) in {t2 - t1} ms; {items.size} obligation(s)"
+  let mut pfs : Array (Array ByteArray) := (List.range ps.ents.length).toArray.map fun k =>
+    Array.replicate (targetsPR ps k).length ByteArray.empty
+  let mut failing : List String := []
+  let mut totalC := 0
+  let mut maxC := 0
+  for batch in chunksOf (List.range items.size) jobs do
+    let mut tasks := #[]
+    for j in batch do
+      let (k, ti, t) := items[j]!
+      tasks := tasks.push (← IO.asTask (prio := .dedicated) (do
+        let .ok R := runs[k]! | return (j, SatAnswer.failed "no run", 0, 0, 0, none)
+        let some φ := oblPR R t | return (j, SatAnswer.failed "the obligation could not be built", 0, 0, 0, none)
+        let (ans, bb, sat, nc) ← solve solver work s!"pr_{k}_{ti}" φ (cache := cache)
+        return (j, ans, bb, sat, nc, some φ)))
+    for task in tasks do
+      match ← IO.wait task with
+      | .error e => do say s!"  RESULT: SOLVER FAILED (task: {e})"; return 5
+      | .ok (j, ans, bb, sat, nc, φo) =>
+        let (k, ti, t) := items[j]!
+        let tag := s!"{entN[k]!} | {showPT E t}{match t with | .allow m | .obs m => s!" {(E.chanN.getD ((ps.dec.getD k []).getD m default).chan "?")}" | _ => ""}"
+        totalC := totalC + nc
+        maxC := max maxC nc
+        match ans with
+        | .unsat p =>
+            pfs := pfs.modify k (·.set! ti p)
+            say s!"  [{tag}] {nc} clauses, solver {sat} ms: UNSAT"; row tag nc bb sat "UNSAT"
+        | .sat model =>
+            failing := failing ++ [tag]
+            say s!"  [{tag}] {nc} clauses, solver {sat} ms: SAT"; row tag nc bb sat "SAT"
+            if let (some φ, .ok R) := (φo, runs[k]!) then
+              let nodes := atomNodes φ.bitblast.aig
+              let m := parseModel model
+              let ent := ps.ents.getD k default
+              let rW := respWs (ps.comps.getD ent.prod.1 default).specInW
+                ((ps.comps.getD ent.prod.1 default).chans.getD ent.prod.2 default)
+              let ws := stW ++ rW
+              let xs : Array PBV := (ws.zipIdx.map fun (w, i) => pbvOf (mk_bv w (Int.ofNat (modelValue nodes m i w)))).toArray
+              let σa := extendD xs R.st
+              let getv := fun i => σa.getD i ⟨0#0⟩
+              let stv := stW.zipIdx.map fun (w, i) => (stNames.getD i s!"x{i}", modelValue nodes m i w)
+              let rv := rW.zipIdx.map fun (w, i) => modelValue nodes m (nS + i) w
+              let re := specRegs E.N getv R.σe nE
+              let rb := specRegs E.N getv R.piB nE
+              let diff := (re.zip rb).filterMap fun ((nm, a), (_, b)) =>
+                if a == b then none else some s!"  {nm}: end spec after its events {a}, map after the event {b}"
+              -- the map before the event: the glue run concretely on the product state
+              let gin : RuntimeInput := (stW.zipIdx.map fun (w, i) => mk_bv w (Int.ofNat (modelValue nodes m i w))).toArray
+              let before : List String := match fpResidual sf wf DG with
+                | .ok RP => match mkMemSimOfW DG RP with
+                  | some gs => match runMemSim gs (edgesAll DG) gin ⟨#[], #[]⟩ with
+                    | some r => alphaL.zipIdx.map fun (o, k) =>
+                        s!"  {(E.N.flopN.getD k ("", 0)).1} = {bv_uint (r.outputs.getD o default)}"
+                    | none => ["  (the glue did not run)"]
+                  | none => ["  (no glue simulator)"]
+                | .error e => [s!"  (no fp residual of the glue: {e})"]
+              let base := safeName tag
+              let base := if base.length ≤ 120 then base else s!"{base.take 80}__{k}_{ti}"
+              let f := work / s!"cti_{base}.txt"
+              IO.FS.writeFile f s!"counterexample for {tag}\nproduct channel {entN[k]!}: response words {rv}\n\
+invariant after the event: {evalLD getv R.invB}\n\
+end-spec registers where the end spec after its events differs from the map after the event:\n{"\n".intercalate diff}\n\
+map before the event (the end spec's state):\n{"\n".intercalate before}\n\
+nonzero product state before the event:\n{"\n".intercalate ((stv.filter (·.2 != 0)).map fun (n, v) => s!"  {n} = {v}")}\n"
+              say s!"  [{tag}] counterexample in {f}"
+        | .failed w => do say s!"  [{tag}] RESULT: SOLVER FAILED: {w}"; return 5
+  let t3 ← IO.monoMsNow
+  say s!"  targets: {items.size} obligation(s), {totalC} clauses in total, largest {maxC}; {t3 - t2} ms"
+  unless failing.isEmpty do
+    say s!"  RESULT: NOT A REFINEMENT (step): {failing}"
+    return 1
+  let simR : Sim := if sim == "ir" then .ir else if sim == "vc" then .vc else .fp sf wf
+  let pfL := pfs.toList.map (·.toList)
+  let ok ← IO.lazyPure (fun _ => runProdRefOn simR DSs E.D DG ps pfB pfL)
+  let t4 ← IO.monoMsNow
+  say s!"  verified check (runProdRefOn: every run again, LRAT-check all) in {t4 - t3} ms; total {t4 - t0} ms"
+  unless ok do say "  RESULT: CHECK REJECTED (the verified checker did not accept the proofs)"; return 6
+  if let some (_, out) := emit then
+    let certs := (comps.toList.zipIdx.map fun (c, i) => (s!"S{i}", c.cert)) ++ [("E", E.cert), ("G", gcert)]
+    let what := s!"the wired product of {", ".intercalate (comps.toList.map (·.name))} refines the end spec `{E.name}`"
+    emitProdRef out certs lits sim sf wf ps comps.size ([pfB] ++ pfL.flatten) work what
+    say s!"  F1 theorem file: {out}"
+  say "  RESULT: PRODUCT REFINEMENT PROVED -- runProdRefOf_sound: the wired product of the components' specs refines the end spec (guarded, with outputs)"
+  return 0
+
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | "refmap" :: path :: rest => refmapMain path rest false
   | "specfacts" :: path :: rest => refmapMain path rest true
   | "judge" :: path :: rest => judgeMain path rest
   | "moore" :: cert :: rest => mooreMain cert rest
+  | "prodref" :: path :: rest => prodrefMain path rest
   | _ =>
-    IO.eprintln "usage: sym_refmap refmap|specfacts <file.refmap> [moore (specfacts)] [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file> [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]] [cache] [solver:<cadical>] [work:<dir>]\n       sym_refmap judge <file.refmap> trace:<file.tsv> | random:<steps>,<runs>[,<seed>] [sim:fp|ir|vc] [check:<n>] [classify:<K>] [horizon:<H>] [tries:<n>] [control:pos|neg [delay:<out>=<k>,...] [flip:<out>@<valid>,...]] [sf:<n>] [wf:<n>] [work:<dir>] [label:<name>]\n       sym_refmap moore <cert> held:<input>,... out:<output>,...|all [emit:f1:<file> [lit] [litI:<module>=<constant>]]"
+    IO.eprintln "usage: sym_refmap refmap|specfacts <file.refmap> [moore (specfacts)] [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file> [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]] [cache] [solver:<cadical>] [work:<dir>]\n       sym_refmap judge <file.refmap> trace:<file.tsv> | random:<steps>,<runs>[,<seed>] [sim:fp|ir|vc] [check:<n>] [classify:<K>] [horizon:<H>] [tries:<n>] [control:pos|neg [delay:<out>=<k>,...] [flip:<out>@<valid>,...]] [sf:<n>] [wf:<n>] [work:<dir>] [label:<name>]\n       sym_refmap moore <cert> held:<input>,... out:<output>,...|all [emit:f1:<file> [lit] [litI:<module>=<constant>]]\n       sym_refmap prodref <file.prodref> [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc] [emit:f1:<file> [lit]] [cache] [solver:<cadical>] [work:<dir>]"
     return 2

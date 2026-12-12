@@ -1,0 +1,2 @@
+# a wrong initial value for the end spec (the base must fail)
+init cnt 1

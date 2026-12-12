@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "kind": "lean_design_io",
+  "top": "prE2",
+  "runtime_input_arity": 4,
+  "inputs": [
+    {"name": "clk", "ordinal": 0, "width": 1, "used_by_model": false},
+    {"name": "hi", "ordinal": 1, "width": 1, "used_by_model": true},
+    {"name": "lo", "ordinal": 2, "width": 3, "used_by_model": true},
+    {"name": "sel", "ordinal": 3, "width": 1, "used_by_model": true}
+  ],
+  "outputs": [
+    {"name": "hi_o", "ordinal": 0, "width": 1, "used_by_model": true},
+    {"name": "lo_o", "ordinal": 1, "width": 3, "used_by_model": true},
+    {"name": "ok_pop", "ordinal": 2, "width": 1, "used_by_model": true},
+    {"name": "ok_push", "ordinal": 3, "width": 1, "used_by_model": true}
+  ],
+  "clocks": [
+    {"name": "clk", "ordinal": 0, "implicit": false}
+  ],
+  "flops": [
+    {"name": "cnt", "ordinal": 0, "width": 2, "sim": "cnt"},
+    {"name": "hi0", "ordinal": 1, "width": 1, "sim": "hi0"},
+    {"name": "hi1", "ordinal": 2, "width": 1, "sim": "hi1"},
+    {"name": "lo0", "ordinal": 3, "width": 3, "sim": "lo0"},
+    {"name": "lo1", "ordinal": 4, "width": 3, "sim": "lo1"}
+  ],
+  "memories": []
+}

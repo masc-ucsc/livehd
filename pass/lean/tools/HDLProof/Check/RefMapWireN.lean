@@ -48,6 +48,10 @@ word `k`. -/
 inductive WSrc where
   | obs (k : Nat)
   | resp (k : Nat)
+  /-- the producer's observed word `a` when its observed word `g` is nonzero, else its response word
+  `b`: a word the producer presents only in some events (read data compared only on the watched word,
+  `a` the data guarded by `g`, `b` the whole data) passed on as the consumer's response -/
+  | gated (g a b : Nat)
   deriving DecidableEq, Repr
 
 /-- The wire's translation: the consumer's response words from the producer's observed words `o`
@@ -56,6 +60,7 @@ def wireF (srcs : List WSrc) : List Int → List Int → List Int := fun o r =>
   srcs.map fun s => match s with
     | .obs k => o.getD k 0
     | .resp k => r.getD k 0
+    | .gated g a b => if o.getD g 0 ≠ 0 then o.getD a 0 else r.getD b 0
 
 /-- A schedule entry: a leaf's slot alone, or the two ends of a wire (the consumer's response words
 are `wireF srcs` of the producer's words). -/
@@ -667,7 +672,9 @@ theorem BitE.renEq_bit {W : PortMapW} {C C' : Ports} (hW : ∀ pq ∈ W, pq.2.va
   | .or _ _, .not _, h | .or _ _, .and _ _, h => by simp [BitE.renEq] at h
 
 /-- The consumer's response word `m` reads, through `W`, the producer's word `srcs[m]`: an observed
-word that is a whole output of the producer, read at the output's width, or a response word. -/
+word that is a whole output of the producer, read at the output's width, or a response word; for
+`.gated g a b`, response word `b` (an output of the producer), whose observed word `a` is that output
+read whole under the guard bit 0 of the port observed word `g` reads (bit 0, one bit wide). -/
 def wordsOK (DIp : DesignCert) (W : PortMapW) (slp : SlotS) : List PortW → List WSrc → Bool
   | [], [] => true
   | pc :: pcs, s :: ss =>
@@ -680,7 +687,15 @@ def wordsOK (DIp : DesignCert) (W : PortMapW) (slp : SlotS) : List PortW → Lis
           | none => false
         | .resp k => match slp.resp[k]? with
           | some pp => W.img pp == some pc
-          | none => false) && wordsOK DIp W slp pcs ss
+          | none => false
+        | .gated g a b => match slp.obs[g]?, slp.obs[a]?, slp.resp[b]? with
+          | some wg, some wa, some pp =>
+              W.img pp == some pc && wg.lo == 0 && wg.len == 1 && wg.guard.isNone
+                && wa.lo == 0 && wa.port == pp && wa.guard == some (wg.port, 0)
+                && (match pp with
+                  | .out o false => (DIp.outputs[o]?.map (·.width)) == some wa.len
+                  | _ => false)
+          | _, _, _ => false) && wordsOK DIp W slp pcs ss
   | _, _ => false
 
 /-- **The wire check**: the consumer slot fires on the producer slot's formula read through `W`,
@@ -753,6 +768,75 @@ theorem wordsOK_sound {DIp : DesignCert} {r0 : RuntimeState} {insP : Nat → Run
         simp only [respOf, portVals, List.getD_eq_getElem?_getD, List.getElem?_map, hp,
           Option.map_some, Option.getD_some]
         rw [heq]
+    | gated g a b =>
+      simp only at h1
+      cases hwg : slp.obs[g]? with
+      | none => rw [hwg] at h1; cases h1
+      | some wg =>
+      cases hwa : slp.obs[a]? with
+      | none => rw [hwg, hwa] at h1; cases h1
+      | some wa =>
+      cases hp : slp.resp[b]? with
+      | none => rw [hwg, hwa, hp] at h1; cases h1
+      | some pp =>
+      rw [hwg, hwa, hp] at h1
+      simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at h1
+      obtain ⟨⟨⟨⟨⟨⟨⟨himg, hglo⟩, hglen⟩, hgg⟩, halo⟩, haport⟩, haguard⟩, hpw⟩ := h1
+      have heq := hW _ (PortMapW.img_mem himg)
+      have hr : (respOf (portsR DIp r0 insP n) slp).getD b 0
+          = ((pp.val (portsR DIp r0 insP n)).map bv_uint).getD 0 := by
+        simp only [respOf, portVals, List.getD_eq_getElem?_getD, List.getElem?_map, hp,
+          Option.map_some, Option.getD_some]
+      have hoa : (obsOf (portsR DIp r0 insP n) slp).getD a 0 = (wa.val (portsR DIp r0 insP n)).getD 0 := by
+        simp only [obsOf, List.getD_eq_getElem?_getD, List.getElem?_map, hwa, Option.map_some,
+          Option.getD_some]
+      have hog : (obsOf (portsR DIp r0 insP n) slp).getD g 0 = (wg.val (portsR DIp r0 insP n)).getD 0 := by
+        simp only [obsOf, List.getD_eq_getElem?_getD, List.getElem?_map, hwg, Option.map_some,
+          Option.getD_some]
+      show _ = (if (obsOf (portsR DIp r0 insP n) slp).getD g 0 ≠ 0 then (obsOf (portsR DIp r0 insP n) slp).getD a 0
+        else (respOf (portsR DIp r0 insP n) slp).getD b 0)
+      rw [hr, hoa, hog, heq]
+      split
+      · rename_i hne
+        obtain ⟨gport, glo, glen, gguard⟩ := wg
+        obtain ⟨aport, alo, alen, aguard⟩ := wa
+        simp only at hglo hglen hgg halo haport haguard hne ⊢
+        subst hglo; subst hglen; subst hgg; subst halo; subst aport; subst haguard
+        cases pp with
+        | inp _ => simp at hpw
+        | out o nx =>
+          cases nx with
+          | true => simp at hpw
+          | false =>
+            cases hb : (PortW.out o false).val (portsR DIp r0 insP n) with
+            | none => simp [ObsW.val, hb]
+            | some b' =>
+              cases hgb : gport.val (portsR DIp r0 insP n) with
+              | none => simp [ObsW.val, hgb] at hne
+              | some gb =>
+                have hbit : (BV.bits gb).getLsbD 0 = true := by
+                  simp only [ObsW.val, hgb, Option.bind_eq_bind, Option.bind_some, sliceBits,
+                    Option.pure_def, Option.getD_some] at hne
+                  simp only [BitVec.getLsbD, Nat.testBit, Nat.shiftRight_zero, Nat.one_and_eq_mod_two]
+                  have : ((BV.bits gb).extractLsb' 0 1).toNat ≠ 0 := by exact_mod_cast hne
+                  rw [BitVec.extractLsb'_toNat, Nat.shiftRight_zero, Nat.pow_one] at this
+                  simp only [bne_iff_ne, ne_eq]
+                  omega
+                have hwd : (DIp.outputs[o]?.map (·.width)) = some b'.width := refOut_width (by
+                  simpa [PortW.val, portsR] using hb)
+                have hlen : b'.width = alen := by
+                  have hpw' : (DIp.outputs[o]?.map (·.width)) = some alen := by simpa using hpw
+                  rw [hwd] at hpw'
+                  exact Option.some.inj hpw'
+                subst hlen
+                have hwhole := obsW_whole (C := portsR DIp r0 insP n) (p := PortW.out o false) hb
+                simp only [ObsW.val, hb, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
+                  Option.some.injEq] at hwhole
+                simp only [ObsW.val, hb, hgb, Option.bind_eq_bind, Option.bind_some, sliceBits, hbit,
+                  if_true, Option.pure_def, Option.map_some, Option.getD_some]
+                simp only [sliceBits] at hwhole
+                rw [hwhole]
+      · rfl
   | [], _ :: _, h => by simp [wordsOK] at h
   | _ :: _, [], h => by simp [wordsOK] at h
 
