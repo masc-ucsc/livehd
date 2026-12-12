@@ -10,7 +10,7 @@ paints (highlights, selection) shows up in the page at once.
   tools/lhd_gui.py --workdir W help                  # the overview; help try | help target | help all=true
   tools/lhd_gui.py --workdir W find where=path by=src                     # what the worst path is made of, by source line
   tools/lhd_gui.py --workdir W highlight where='regs & hier:core.rob' label=rob
-  tools/lhd_gui.py --workdir W advance until=finished                     # continue through the gates
+  tools/lhd_gui.py --workdir W advance until=macro                        # tbreak + continue + wait: the next macro stop
   tools/lhd_gui.py --workdir W try where=src:FILE.prp:LINE action=adder adder=brent keep_if='wns>=5'   # one A/B verdict
   tools/lhd_gui.py --workdir W try where=sel action=move dx_um=2 tier=T2   # then: keep | drop
   tools/lhd_gui.py --workdir W highlight regex='^pc' scope=regs color='#ffd23f' label=pc
@@ -19,7 +19,7 @@ paints (highlights, selection) shows up in the page at once.
   tools/lhd_gui.py --workdir W describe name=ram0
   tools/lhd_gui.py --workdir W '{"cmd":"cmd","command":{"cmd":"pause"}}'
   tools/lhd_gui.py --workdir W screenshot out=/tmp/fp.png w=900 h=900 layers=macros,comb,regs   # a PNG to look at
-  tools/lhd_gui.py --workdir W wait state=gate timeout=300   # until the flow reaches a gate (also phase=, gate=)
+  tools/lhd_gui.py --workdir W wait timeout_ms=60000         # the next stop; "still running" after the timeout
   tools/lhd_gui.py --workdir W macros                        # every macro: pose, size, orientation, pinned
   tools/lhd_gui.py --workdir W macro_scan node=ram0 grid='{"nx":12,"ny":12}' top=5   # ranked positions by pin wirelength
   tools/lhd_gui.py --retry 120 --workdir W state             # any command, riding out a restart: the socket is down for a moment
@@ -109,6 +109,8 @@ def request(path, payload, timeout=30):
     wait = payload.get('wait_ms')
     if wait is None and payload.get('cmd') in ('try', 'keep', 'drop', 'view'):
         wait = 60000  # their default: they answer when the fork has been measured
+    if payload.get('cmd') == 'wait' or (payload.get('cmd') == 'continue' and payload.get('wait') is True):
+        wait = payload.get('timeout_ms', 60000)  # the session answers by then: at the next stop, or "still running"
     if type(wait) is int and 0 <= wait <= 600000:
         timeout = max(timeout, wait / 1000 + 5)
     conn = Unix_connection(path, timeout)
@@ -172,25 +174,38 @@ class Gui:
         return self.call('cmd', command=command)
 
     def advance(self, until='finished', timeout=600):
-        """Continue through the gates until the flow has finished, or stops at the gate named by `until`."""
-        deadline, continued = time.time() + timeout, None
-        while True:
-            try:
-                state = request(find_socket(self.args), {'cmd': 'state'}, self.args.timeout)
-            except (ConnectionRefusedError, FileNotFoundError, ConnectionResetError, http.client.RemoteDisconnected, json.JSONDecodeError, SystemExit):
-                state = {}  # restarting
-            if state.get('error'):
-                return {'ok': False, 'error': state['error'], 'state': state.get('state')}
-            if state.get('finished') or (state.get('state') == 'gate' and state.get('gate') == until):
-                return state if until == 'finished' or not state.get('finished') else dict(state, ok=False, error=f'the flow finished without stopping at gate {until}')
-            if state.get('state') == 'gate' and continued != (state.get('epoch'), state.get('frame')):
-                continued = (state.get('epoch'), state.get('frame'))
-                reply = self.page(cmd='continue')
-                if not reply.get('ok', True):
+        """Run to `until` and return the session's reply for that stop. A location: tbreak there, continue, wait. If the
+        flow stops somewhere else first, the breakpoint at `until` is put back as it was, and the reply's `advance` says
+        so. finished: continue through every stop until the reason is finished or failed. A wait the session answers
+        with "still running" is asked again until `timeout` seconds have passed."""
+        deadline = time.time() + timeout
+        remaining = lambda: max(0, min(60000, int((deadline - time.time()) * 1000)))
+
+        def next_stop():
+            reply = self.call('continue', wait=True, timeout_ms=remaining())
+            while reply.get('status') == 'still running' and remaining() > 0:
+                reply = self.call('wait', timeout_ms=remaining())
+            return reply
+
+        if until == 'finished':
+            while True:
+                reply = next_stop()
+                if not reply.get('ok', True) or reply.get('status') != 'stopped' or reply.get('reason') in ('finished', 'failed'):
                     return reply
-            if time.time() >= deadline:
-                return {'ok': False, 'error': f'timed out after {timeout:g}s advancing to {until}', **{k: state.get(k) for k in ('state', 'phase', 'gate')}}
-            time.sleep(0.2)
+        listed = self.call('info_break').get('locations', [])
+        before = next((l['armed'] for l in listed if l.get('location') == until), 'no')
+        armed = self.call('tbreak', location=until)
+        if not armed.get('ok', True):
+            return armed
+        reply = next_stop()
+        if reply.get('status') == 'stopped' and reply.get('stop') != until:
+            restore = {'no': 'delete', 'always': 'break'}.get(before)
+            if restore:
+                self.call(restore, location=until)
+            reply['advance'] = f'stopped before {until}; its breakpoint is back to {before}'
+        elif reply.get('status') == 'still running':
+            reply['advance'] = f'timed out; {until} is still armed once'
+        return reply
 
 
 def local_command(args):
@@ -260,23 +275,6 @@ def local_command(args):
         with open(out, 'wb') as f:
             f.write(body)
         return {'ok': True, 'path': os.path.abspath(out), 'bytes': len(body)}
-    if args.command == 'wait':
-        timeout = float(pairs.pop('timeout', 300))
-        deadline = time.time() + timeout
-        while True:
-            try:
-                state = with_retry(args, lambda sock: request(sock, {'cmd': 'state'}, args.timeout))
-                state.pop('ok', None)
-            except (ConnectionRefusedError, FileNotFoundError, ConnectionResetError, http.client.RemoteDisconnected, json.JSONDecodeError, SystemExit):
-                state = {}  # restarting
-            if state and all(state.get(k) == v for k, v in (pairs or {'state': 'gate'}).items()):
-                keys = ('state', 'phase', 'gate', 'iter', 'frame', 'hpwl', 'wns', 'tns', 'paused', 'finished', 'note', 'error')
-                return {'ok': True, **{k: state.get(k) for k in keys if k in state}}
-            if state.get('error'):
-                return {'ok': False, 'error': state['error'], 'state': state.get('state')}
-            if time.time() >= deadline:
-                return {'ok': False, 'error': f'timed out after {timeout:g}s waiting for {pairs or {"state": "gate"}}', 'state': state.get('state'), 'phase': state.get('phase')}
-            time.sleep(0.2)
     if args.command == 'macros' and call({'cmd':'hello'}).get('mode') == 'chunk':
         return call(dict(cmd='find', kind='macro', **pairs))
     if args.command == 'macros':

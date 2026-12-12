@@ -137,7 +137,8 @@ std::string project(const std::string& reply, const std::vector<Field>& fields, 
 // What "where is the flow and how good is it" needs. Everything else of the state is one fields= away.
 constexpr const char* kBriefState
     = "frame,epoch,phase,state,gate,paused,finished,iter,hpwl,wns,tns,period,"
-      "frequency_mhz=summary.timing.endpoints.frequency_mhz,adder_trial=adder_trial.status,pending,note,error";
+      "frequency_mhz=summary.timing.endpoints.frequency_mhz,adder_trial=adder_trial.status,pending,note,error,"
+      "session,stop,stop_number,reason";  // hit and round: state full=true, wait and continue
 
 // ---- try: metrics, criteria, verdict -------------------------------------------------------------------------------
 // One vocabulary for every engine: the criteria are written with these names and the verdict reports them.

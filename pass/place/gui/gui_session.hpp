@@ -3,7 +3,7 @@
 #include "gui_chunks.hpp"
 #include "gui_policy.hpp"
 #include "rapidjson/fwd.h"
-// Interactive placement session (`lhd synth --gui`; agent channel: .claude/skills/livehd/agent_socket.md).
+// Interactive placement session (`lhd synth --gui`; agent channel: .agents/skills/livehd/agent_socket.md).
 //
 // The flow thread publishes frames and blocks inside poll()/gate() while the
 // user has paused; one server thread (gui_server.cpp) turns HTTP requests into
@@ -278,10 +278,14 @@ struct Timing_query {
   std::vector<std::pair<std::string, double>> critical;  // out: instance name and its worst pin slack (ps), ascending
 };
 using Timing_provider = std::function<bool(Timing_query&)>;
+// A location where the flow can stop (a gate). `on` keeps its old meaning, "run through": on == false is a breakpoint
+// armed at this location (`break`), and with `once` it disarms when it next stops the flow (`tbreak`).
 struct Stage_switch {
   std::string name;
   bool on = true;
   bool available = true;  // false: the options never run it
+  bool once = false;
+  std::string reach;  // not empty: whether the run reaches it is decided while it runs (this says on what)
 };
 // "Replay from a checkpoint with other flags": the flow is re-run with the recorded actions up to the checkpoint.
 struct Restart_request {
@@ -473,6 +477,8 @@ public:
 
   // ---- flow thread -----------------------------------------------------------------------
   void set_stages(std::vector<Stage_switch>);
+  // A breakpoint is armed at `location` now (the flow builds the post_cts view only when it will stop there).
+  bool breakpoint_armed(const std::string& location) const;
   // A new placement phase: publishes the scene and the starting positions.
   // mark_pins_dirty = false for the edit phase: surviving pins are already part of the placement.
   void begin_phase(std::shared_ptr<const Scene>, const double* x, const double* y, size_t n, bool mark_pins_dirty = true);
@@ -593,6 +599,9 @@ private:
     int cp = -1;                             // restart: checkpoint index (-1: from the start)
     std::map<std::string, std::string> set;  // restart: flag overrides
     bool on = true, final_ = true;
+    bool once = false;     // stage (tbreak): the breakpoint disarms when it next stops the flow
+    bool releases = false;  // stage, the old form: switching on the location the flow is stopped at releases it
+    uint64_t at_stop = 0;  // run/continue: the stop it was sent at (0: the flow was not stopped)
     int count = 0;
     std::string edge;      // area: "left", "right", "bottom" or "top"
     double delta = 0;      // area: um, positive grows the area
@@ -651,6 +660,25 @@ private:
   void trace_locked(const Command&);
   Edits take_edits_locked();
   bool switch_on_locked(const std::string& stage) const;
+  // Run control (break, tbreak, delete, continue, wait, pause, info_break) on this session.
+  struct Stop {
+    std::string location, reason;  // reason: breakpoint, pause, finished, failed
+    uint64_t number = 0, frame = 0;
+    int hit = 0;
+    uint64_t round = 0;  // the scene the flow stopped in
+  };
+  Stop stop_;                // the latest stop (number 0: none yet)
+  bool restart_stop_ = false;  // the next stop is where a restart's replay handed control back
+  bool stopped_ = false;     // the flow is held at stop_
+  uint64_t left_stop_ = 0;   // the stop the latest continue left: `wait` waits for a later one
+  void stop_locked(const std::string& location, const char* reason);
+  void leave_stop_locked();
+  bool fire_once_locked(const std::string& location);
+  std::string location_error_locked(const std::string& location) const;
+  std::string stop_fields_locked() const;
+  std::string locations_json_locked() const;
+  std::string run_control_call(const rapidjson::Value& request, const std::string& cmd);
+  std::string run_control_worker(const rapidjson::Value& request, const std::string& cmd, const std::string& target);
   void bump_locked();
 
   std::weak_ptr<const Scene> chunk_query_scene_;

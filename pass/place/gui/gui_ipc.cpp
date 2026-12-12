@@ -144,6 +144,8 @@ struct Controller {
       s.set_note(data);
     } else if (op == "stages") {
       s.set_stages(read<std::vector<Stage_switch>>(data));
+    } else if (op == "armed") {
+      return pack(s.breakpoint_armed(data));
     } else if (op == "period") {
       s.set_clock_period_ps(read<double>(data));
     } else if (op == "set_timing") {

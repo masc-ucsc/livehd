@@ -67,7 +67,7 @@ def command(work, *extra):
 
 def session(work, edit):
     """Runs one GUI session to the gate before `macro` and returns the centroid positions there."""
-    proc = subprocess.Popen(command(work, '--set', 'synth.place.gui.pause=true', '--gui-interactive', '--gui-no-open'), stdout=subprocess.DEVNULL, stderr=open(root / (work.name + '.log'), 'w'))
+    proc = subprocess.Popen(command(work, '--set', 'synth.place.gui.break=fp', '--gui-interactive', '--gui-no-open'), stdout=subprocess.DEVNULL, stderr=open(root / (work.name + '.log'), 'w'))
     url = None
     watchdog = time.time() + 240  # loud watchdog only (a hang); lhd exiting early fails at once
     while url is None and proc.poll() is None and time.time() < watchdog:
@@ -100,8 +100,9 @@ def session(work, edit):
         design = get('/design')
         assert len(design['centroids']) == 2, design['centroids']
         edit(post, design)
-        assert post({'cmd': 'stage', 'name': 'macro', 'on': False})['ok']
-        assert post({'cmd': 'run'})['ok']
+        assert post({'cmd': 'delete', 'location': 'fp'})['ok']
+        assert post({'cmd': 'break', 'location': 'macro'})['ok']
+        assert post({'cmd': 'continue'})['ok']
         wait(lambda s: s['state'] == 'gate' and s['gate'] == 'macro')
         raw = get('/frame', raw=True)
         n = struct.unpack('<I', raw[4:8])[0]
@@ -110,7 +111,6 @@ def session(work, edit):
         assert m == 2, m
         cx = struct.unpack(f'<{m}f', raw[off + 4:off + 4 + 4 * m])
         cy = struct.unpack(f'<{m}f', raw[off + 4 + 4 * m:off + 4 + 8 * m])
-        assert post({'cmd': 'stage', 'name': 'macro', 'on': True})['ok']
         assert post({'cmd': 'finish'})['ok']
         assert proc.wait() == 0  # bazel's test timeout is the watchdog: a debug build needs far more than a fixed 120 s
         return design, list(zip(cx, cy))

@@ -1,12 +1,12 @@
 # Live floorplan GUI and agent socket
 
-## Connect to the planning gate
+## Connect to the planning stop
 
-Start the usual `lhd synth chunk init` recipe with `--gui`, or open an existing project with `lhd synth chunk update --workdir W --gui`. For socket-only use, add `--gui-no-open`. Once the gate is open, issue successive edits in that session. From the repository root, use the same workdir for the client.
+Start the usual `lhd synth chunk init` recipe with `--gui`, or open an existing project with `lhd synth chunk update --workdir W --gui`. For socket-only use, add `--gui-no-open`. Once the flow is at the planning stop, issue successive edits in that session. From the repository root, use the same workdir for the client.
 
 ```sh
 gui() { python3 tools/lhd_gui.py --workdir W "$@"; }
-gui wait state=gate phase=fp
+gui wait                      # the planning stop: the chunk flow stops at fp
 gui export what=chunks
 ```
 
@@ -111,7 +111,7 @@ socket.
 
 ```sh
 lhd synth <design files> --top T --workdir W \
-  --set synth.place=true --gui --set synth.place.gui.pause=true
+  --set synth.place=true --gui --set synth.place.gui.tbreak=macro
 ```
 
 stderr prints the socket path:
@@ -121,9 +121,11 @@ lhd synth --gui agent socket (local, mode 0600): /…/lhd-gui-<pid>.sock   (tool
 ```
 
 The path and pid are also written to `W/synth/place/gui_agent.json`.
-`synth.place.gui.pause=true` holds the flow at the first gate (before global
-placement) so you can work on a stable frame. The process stays up after the
-flow ends, until it receives `cmd command={"cmd":"finish"}`.
+`synth.place.gui.tbreak=macro` stops the flow once, before macro placement,
+before anything moves, so you can work on a stable frame (`fp` for the chunked
+flow, `final` for a design without macros); `synth.place.gui.break` stops at
+every occurrence instead. The process stays up after the flow ends, until it
+receives `cmd command={"cmd":"finish"}`.
 
 ## Talk to it
 
@@ -137,7 +139,7 @@ tools/lhd_gui.py --workdir W help try    # one command or group; help target: ho
 tools/lhd_gui.py --workdir W state       # brief: frame, phase, gate, finished, WNS/TNS, frequency
 tools/lhd_gui.py --workdir W state fields=summary.timing.hold_wns_ps,cps    # any values of the whole record
 tools/lhd_gui.py --workdir W hello fields=options     # invocation, files, capabilities, options (large: pick fields)
-tools/lhd_gui.py --workdir W advance until=finished   # continue through the gates and wait
+tools/lhd_gui.py --workdir W continue wait=true        # run to the next breakpoint or the end; reports that stop
 tools/lhd_gui.py --workdir W critical n=20
 tools/lhd_gui.py --workdir W '{"cmd":"whatif","candidates":[{"cmd":"move","nodes":["ram0"],"dx":[2000],"dy":[0]}]}'
 ```
@@ -151,12 +153,12 @@ reply is JSON, and the client exits with status 1 when the reply has
 Keep replies small. Every command takes `fields=a,b.c` (or `name=path`) and
 then returns only those values of its reply; paths are dotted, with array
 indices, and a name that is not in the reply comes back in `unknown_fields`.
-`state` is brief by default; `state full=true` is the whole record
-(checkpoints, stages, summary, `adder_trial.scopes`).
+`state` is brief by default, and says where and why the flow stopped; `state
+full=true` is the whole record (checkpoints, stages, locations, summary,
+`adder_trial.scopes`).
 
 The client adds a few helpers of its own:
-- `advance until=finished|GATE timeout=S` continues past the gates until the flow finishes or stops at that gate.
-- `wait state=gate|phase=..|gate=.. timeout=S` polls `state`.
+- `advance until=LOCATION|finished timeout=S` (600 s by default). A location: `tbreak` there, `continue`, `wait`; if the flow stops somewhere else first, the breakpoint at LOCATION is put back as it was and the reply's `advance` says so. `finished`: continues through every stop until the reason is `finished` or `failed`.
 - `macros` prints every macro's pose, size and orientation, plus the core outline (`export what=macros` underneath).
 - `screenshot out=FILE` saves a PNG.
 - `--retry S` rides out a restart.
@@ -240,17 +242,54 @@ tools/lhd_gui.py --workdir W keep        # or: drop | view side=a|b (adder)
 | try | `try`, `keep`, `drop`, `view` | One experiment: target + action, a matched fork, one verdict, the decision |
 | inspect | `find`, `members`, `cone`, `describe`, `selection`, `critical`, `geometry`, `maps`, `clusters`, `signature`, `leverage`, `evidence` | Cells, macros, critical paths, congestion maps, channels and dead space |
 | paint | `highlight`, `highlight_names`, `select`, `clear_highlight`, `highlights` | Show findings in the page; the user's clicks come back through `selection` |
-| edit | `move`, `batch`, `macro_move`, `macro_scan`, `pin`, `unpin`, `relax`, `legalize`, `evaluate`, `command_status`, `cmd` | Change the main placement (DBU); `macro_move` places an already-placed macro (restart); `cmd` reaches any page command (run, pause, run_until, stage, area, restart, fork, screenshot, finish, ...) |
+| edit | `move`, `batch`, `macro_move`, `macro_scan`, `pin`, `unpin`, `relax`, `legalize`, `evaluate`, `command_status`, `cmd` | Change the main placement (DBU); `macro_move` places an already-placed macro (restart); `cmd` reaches any page command (run, area, restart, fork, screenshot, finish, ...) |
 | explore | `whatif`, `explore`, `explore_begin`, `explore_wait`, `explorations`, `compare`, `similarity`, `explore_discard`, `score_config` | Test candidates without touching main: tiers T0 (geometry) to T4 (routed); compare at a matched baseline |
 | clock | `clock`, `clock_edit` | Inspect the native clock tree and stage decisions for its rebuild |
 | centroids | `centroids`, `centroid_edit` | Group cells, flops, memories and macros around a point; edit the records the placement reads |
 | collateral | `export`, `intent_preview`, `intent_apply` | Save the result |
+| flow | `break`, `tbreak`, `delete`, `continue`, `wait`, `pause`, `info_break` | Stop the flow where you need it (see Run control) |
+
+## Run control
+
+The flow stops at a breakpoint, after `pause`, where a restart hands back
+control, and at the end or on a failure. A location is a named place where it
+can stop: `fp`, `macro`, `macro_legalize`, `final`, `legalize`, `edit`,
+`route`, `post_cts`. `info_break` lists the ones this run can reach, in flow
+order, with their breakpoints and how often the flow has reached each.
+
+```sh
+gui break location=macro     # stop at every macro placement from now on
+gui tbreak location=macro    # stop at the next one only (a later one when the flow is already there)
+gui delete location=macro    # disarm; the flow stays where it is
+gui continue wait=true       # resume, and reply with the next stop
+gui wait                     # the next stop after the one the last continue left
+gui pause                    # stop at the flow's next check
+gui info_break
+```
+
+Every stop has a number. `continue` replies at once with `from_stop`, the stop
+it left, and `wait` never returns that stop. A stop reports `stop` (the
+location; after `pause`, the phase it paused in), `stop_number`, `epoch` (the
+process the numbers belong to), `hit` (how often the flow has reached this
+location), `round`, `frame` and `reason`: `breakpoint`, `pause`, `restart`
+(where a restart's replay hands control back), `finished` or `failed`. The
+brief `state` carries `stop`, `stop_number` and `reason`; `hit` and `round`
+come with `wait`, `continue` and `state full=true`. `wait` gives up after
+`timeout_ms` (60000 at most) with status `still running`: call it again. A
+replay passes every breakpoint before its resume point.
+
+These commands act on `main` unless `target=ID` names an exploration. They
+never default to the foreground exploration; while one is open, `main` refuses
+to move and the refusal names the exploration, with both ways on: `target=ID`,
+or `explore_discard id=ID`. `gp_end` is reached at the end of every global
+placement and has no breakpoint of its own yet: it stops only when the flow is
+paused or `legalize` is armed. There, `cmd command={"cmd":"run"}` adds
+global-placement iterations and stops again.
 
 ## Loop
 
-1. `state` until the flow sits at a gate (`fp`, `macro`,
-   `macro_legalize`, `final`, `legalize`, `edit`). To advance it, use
-   `advance until=GATE|finished` or `cmd command={"cmd":"run_until","gate":"..."}`.
+1. Stop where you want to work: `tbreak location=LOCATION`, then
+   `continue wait=true` (`info_break` lists this run's locations).
    For one change with a clear target, `try` (above) covers steps 2 to 4.
 2. Inspect with `critical`, `geometry`, `maps` and `describe`. Paint what
    you find so the user can see it.
@@ -292,7 +331,7 @@ that viewer unless the user asks for a separate run.
 - For options listed in the viewer's Options panel, submit a `restart` with
   the changes in `set`. Use the checkpoint index when the placement actions
   can be replayed on the new frame.
-- For an adder, once the flow has finished (`advance until=finished`):
+- For an adder, once the flow has finished (`advance until=finished`, or a stop with reason `finished`):
 
   ```sh
   tools/lhd_gui.py --workdir W try where=src:FILE:LINE action=adder adder=prefix keep_if='wns>=5'
@@ -358,7 +397,7 @@ gui clock_edit op=show                                      # what is staged (st
 gui clock_edit op=apply                                     # writes the decision files and restarts with --set
 ```
 
-`apply` restarts from the start unless you pass `checkpoint` (an index of `state.cps`). The restart stops at the same gates as the first run, so continue through them, wait for the tree, and read `clock` again. A staged `drive` on a leaf replaces the entry the tree was built with for that leaf; other leaves keep theirs. Loads the handoff does not name (retained on the source, driven by a gate) cannot be scheduled, and the reply says so. Compare two trees only inside one session and build, and judge a decision by setup and hold over the whole design, not by the clock numbers alone.
+`apply` restarts from the start unless you pass `checkpoint` (an index of `state.cps`). The restarted flow stops at the same breakpoints as the first run, so `continue wait=true` through them, wait for the tree, and read `clock` again. A staged `drive` on a leaf replaces the entry the tree was built with for that leaf; other leaves keep theirs. Loads the handoff does not name (retained on the source, driven by a gate) cannot be scheduled, and the reply says so. Compare two trees only inside one session and build, and judge a decision by setup and hold over the whole design, not by the clock numbers alone.
 
 ## Centroids
 
@@ -378,7 +417,7 @@ An edit is applied through `intent_apply` at a placement gate (so `expect` and t
 
 ## Reading results after a restart
 
-- A submit returns `queued` at once, and `state` may still show the previous gate for a moment. Record `state.epoch` before submitting, then poll until the epoch changes **and** `state=gate` again. A plain `wait state=gate` right after a submit can return the stale gate.
+- A restart is a new process, and its stops are numbered from 1 again: a stop report whose `epoch` differs from the one you had means the numbers restarted. After a restart, call `wait` without `after` (the client's `--retry S` rides out the moment the socket is down): the first stop is the resume point, with reason `restart`.
 - After every `macro_move`, read the client `macros` listing and diff it against the request, including orientation. The packer moves each macro to the nearest legal spot: halo against cells, `max(channel, 2*halo)` against other macros, routing tracks, rows. A drop that is too tight silently becomes a different layout. Large shifts mean the experiment did not test what you intended.
 - `geometry` → `macros[].pin_access_proxy` gives, per side, `pins` and `connected_pins`. Unconnected pins cost nothing, so decide by connected pins.
 

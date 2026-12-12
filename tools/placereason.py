@@ -64,7 +64,7 @@ def prepare(args):
                '--workdir', str(work), '--result-json', str(work/'result.json'), '--emit-dir', 'def:'+str(work/'def')]
     if not args.batch:
         command.extend(['--gui', '--gui-no-open'])
-        flags['synth.place.gui.pause'] = 'true'
+        flags['synth.place.gui.tbreak'] = 'macro'
         if args.flow:
             flags['synth.place.explore.scorer'] = Path(__file__).resolve().with_name('placereason_score.py')
             flags['synth.place.explore.flow'] = args.flow.resolve()

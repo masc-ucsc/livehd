@@ -21,7 +21,7 @@ lib = Path('inou/lefdef/tests/data')
 command = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '--set', f'synth.liberty={lib}/sky130hd.lib',
            '--set', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef', '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.core_margin=0',
            '--set', 'synth.place.iterations=120', '--set', 'synth.place.grid.density=8', '--set', 'synth.place.timing_driven=false',
-           '--set', 'synth.place.gui.poll=5', '--workdir', str(root / 'W'), '--set', 'synth.place.gui.pause=true', '--gui-interactive', '--gui-no-open', '-q']
+           '--set', 'synth.place.gui.poll=5', '--workdir', str(root / 'W'), '--set', 'synth.place.gui.break=final,edit', '--gui-interactive', '--gui-no-open', '-q']
 log = open(root / 'err.log', 'w')
 proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=log)
 url = None
@@ -128,6 +128,7 @@ try:
     assert q['pinned'] and abs(q['x'] - (cx + shift)) < dbu, (q, cx, shift)
 
     # It runs to the end in the new frame: the DEF has the die the flags give.
+    assert post({'cmd': 'delete', 'location': 'final'})['ok']  # the final passes after edit mode reach final again
     assert post({'cmd': 'continue'})['ok']
     wait(lambda s: s['state'] == 'gate' and s['gate'] == 'edit')
     assert post({'cmd': 'continue'})['ok']

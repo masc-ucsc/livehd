@@ -369,6 +369,7 @@ void Session::checkpoint_locked(const std::string& label) {
     replay_active_ = false;  // the replay reached the checkpoint: from here the user drives
     resumed_ = true;
     paused_ = true;
+    restart_stop_ = true;
     note_ = std::format("replayed to checkpoint {} #{}", label, nth);
   }
   bump_locked();
@@ -558,7 +559,14 @@ std::string Session::baseline_identity_locked() const {
   if (!frame_ || !scene_) {
     return {};
   }
-  return std::format("{:016x}", hash_util::fnv1a64(wire::pack(cfg_.input_identity, hint_hash_, cfg_.policy, pins_, cpins_, stages_, frame_->iteration,
+  // Breakpoints count as the stage switches did: name, on and availability. A trial worker replays them from `stage` lines,
+  // which do not say one-shot.
+  auto stages = stages_;
+  for (auto& s : stages) {
+    s.once = false;
+    s.reach.clear();
+  }
+  return std::format("{:016x}", hash_util::fnv1a64(wire::pack(cfg_.input_identity, hint_hash_, cfg_.policy, pins_, cpins_, stages, frame_->iteration,
                                                               frame_->stats.optimizer_identity, frame_->cx, frame_->cy, frame_->cr),
                                                    pose_hash_));
 }
@@ -639,6 +647,251 @@ bool Session::switch_on_locked(const std::string& stage) const {
   return true;
 }
 
+// ---- run control ---------------------------------------------------------------------------------------------------
+// The flow stops at a location (a gate, gp_end, edit), at a poll after `pause`, or at its end. Every stop gets the next
+// number, so `wait` can name the stop it waits past and never mistakes the stop a `continue` just left for the next one.
+void Session::stop_locked(const std::string& location, const char* reason) {
+  const auto hits = label_count_.find(location);
+  if (std::exchange(restart_stop_, false)) {
+    reason = "restart";
+  }
+  stop_ = {location, reason, stop_.number + 1, frame_ ? frame_->id : 0, hits == label_count_.end() ? 0 : hits->second, scene_version_};
+  stopped_ = true;
+  bump_locked();
+}
+
+void Session::leave_stop_locked() { stopped_ = false; }
+
+// A one-shot breakpoint at `location` stops the flow now: it is disarmed, and traced as the switch going back on.
+bool Session::fire_once_locked(const std::string& location) {
+  if (finishing_ || replaying()) {
+    return false;
+  }
+  for (auto& s : stages_) {
+    if (s.name == location && s.available && !s.on && s.once) {
+      s.on = true;
+      s.once = false;
+      Command disarmed;
+      disarmed.cmd = "stage";
+      disarmed.name = location;
+      disarmed.on = true;
+      trace_locked(disarmed);
+      return true;
+    }
+  }
+  return false;
+}
+
+// "" when a breakpoint can be set at `location` in this run.
+std::string Session::location_error_locked(const std::string& location) const {
+  std::string names;
+  bool known = false;
+  for (const auto& s : stages_) {
+    known = known || s.name == location;
+    if (s.available) {
+      names += (names.empty() ? "" : ", ") + s.name;
+    }
+  }
+  const auto valid = names.empty() ? std::string("this run has none") : "this run's locations: " + names;
+  if (location == "gp_end") {
+    return "gp_end has no breakpoint of its own: it is reached at the end of every global placement and stops only when legalize is "
+           "armed or the flow is paused; " + valid;
+  }
+  if (!known) {
+    return "unknown location " + location + "; " + valid;
+  }
+  for (const auto& s : stages_) {
+    if (s.name == location && !s.available) {
+      return "location " + location + " is not reached in this run; " + valid;
+    }
+  }
+  return {};
+}
+
+// The stop report: the session, the latest stop number, and while the flow is held, where and why.
+std::string Session::stop_fields_locked() const {
+  auto out = std::format(R"("session":"{}","stop_number":{})", esc(cfg_.target), stop_.number);
+  if (!stopped_) {
+    return out + R"(,"stop":null)";
+  }
+  return out
+         + std::format(R"(,"stop":"{}","hit":{},"round":{},"reason":"{}")", esc(stop_.location), stop_.hit, stop_.round, esc(stop_.reason));
+}
+
+// Every location this run can reach, in flow order, with its breakpoint and how often the flow has reached it.
+std::string Session::locations_json_locked() const {
+  const auto armed = [](const Stage_switch& s) { return s.on ? "no" : s.once ? "once" : "always"; };
+  const auto hits = [&](const std::string& name) {
+    const auto found = label_count_.find(name);
+    return found == label_count_.end() ? 0 : found->second;
+  };
+  const Stage_switch* legalize = nullptr;
+  for (const auto& s : stages_) {
+    legalize = s.name == "legalize" && s.available ? &s : legalize;
+  }
+  std::string out = "[";
+  for (const auto& s : stages_) {
+    if (!s.available) {
+      continue;
+    }
+    const bool known = s.reach.empty() || hits(s.name) > 0;
+    out += std::format(R"({}{{"location":"{}","armed":"{}","hits":{},"reachable":{}{}}})", out.size() > 1 ? "," : "", esc(s.name), armed(s),
+                       hits(s.name), known ? "true" : R"("unknown")", known ? std::string() : R"(,"reached_when":")" + esc(s.reach) + "\"");
+    if (s.name == "final") {  // the end of each global placement, before legalization
+      out += std::format(R"(,{{"location":"gp_end","armed":"{}","hits":{},"note":"reached at the end of every global placement; no breakpoint of its own yet: stops only when the flow is paused or legalize is armed"}})",
+                         legalize ? armed(*legalize) : "no", hits("gp_end"));
+    }
+  }
+  return out + "]";
+}
+
+std::string Session::run_control_call(const rapidjson::Value& d, const std::string& cmd) {
+  const auto session = std::format(R"("session":"{}")", esc(cfg_.target));
+  const auto refuse = [&](const std::string& why) { return std::format(R"({{"ok":false,{},"error":"{}"}})", session, esc(why)); };
+  const auto has_bool = [&](const char* key) { return d.HasMember(key) && d[key].IsBool() && d[key].GetBool(); };
+  if ((d.HasMember("wait") && !d["wait"].IsBool()) || (d.HasMember("after") && !d["after"].IsUint64())) {
+    return refuse("wait is true or false, and after is a stop number");
+  }
+  int timeout_ms = 60000;
+  if (d.HasMember("timeout_ms")) {
+    if (!d["timeout_ms"].IsInt() || d["timeout_ms"].GetInt() < 0 || d["timeout_ms"].GetInt() > 60000) {
+      return refuse("timeout_ms must be an integer in [0, 60000]");
+    }
+    timeout_ms = d["timeout_ms"].GetInt();
+  }
+  // Blocks until a stop numbered after `after`, or the timeout.
+  const auto wait_for_stop = [&](uint64_t after) {
+    std::unique_lock lk(m_);
+    updates_.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return stop_.number > after || exit_.load(); });
+    if (stop_.number > after) {
+      return std::format(R"({{"ok":true,"status":"stopped",{},"epoch":"{}","frame":{},"state":"{}"}})", stop_fields_locked(), esc(epoch_), stop_.frame,
+                         esc(state_name_));
+    }
+    return std::format(R"({{"ok":true,"status":"still running",{},"epoch":"{}","state":"{}","phase":"{}","iter":{},"frame":{},"since_flow_s":{:.1f}}})",
+                       stop_fields_locked(), esc(epoch_), esc(state_name_), esc(stage_name_), iteration_, frame_ ? frame_->id : 0,
+                       std::chrono::duration<double>(std::chrono::steady_clock::now() - last_flow_).count());
+  };
+  if (cmd == "info_break") {
+    std::lock_guard lk(m_);
+    return std::format(R"({{"ok":true,{},"locations":{}}})", stop_fields_locked(), locations_json_locked());
+  }
+  if (cmd == "wait") {
+    uint64_t after = 0;
+    {
+      std::lock_guard lk(m_);
+      after = d.HasMember("after") ? d["after"].GetUint64() : left_stop_;
+    }
+    return wait_for_stop(after);
+  }
+  // break, tbreak, delete, pause and continue are queued for the flow thread, like the page's commands.
+  rapidjson::StringBuffer buffer;
+  rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+  d.Accept(writer);
+  std::string from_stop = "null";
+  uint64_t after = 0;
+  if (cmd == "continue") {
+    std::lock_guard lk(m_);
+    after = stop_.number;
+    if (stopped_) {
+      from_stop = std::format(R"({{"stop":"{}","stop_number":{},"epoch":"{}","hit":{},"round":{},"frame":{},"reason":"{}"}})", esc(stop_.location),
+                              stop_.number, esc(epoch_), stop_.hit, stop_.round, stop_.frame, esc(stop_.reason));
+    }
+  }
+  uint64_t sequence = 0;
+  if (auto why = submit(buffer.GetString(), &sequence); !why.empty()) {
+    return refuse(why);
+  }
+  if (cmd != "continue") {
+    return std::format(R"({{"ok":true,{},"status":"queued","sequence":{}}})", session, sequence);
+  }
+  if (!has_bool("wait")) {
+    return std::format(R"({{"ok":true,{},"status":"queued","sequence":{},"from_stop":{}}})", session, sequence, from_stop);
+  }
+  auto reply = wait_for_stop(after);
+  reply.pop_back();
+  return reply + std::format(R"(,"sequence":{},"from_stop":{}}})", sequence, from_stop);
+}
+
+// Run control on an exploration: its own session answers. A background one is driven by this session, so it can only
+// be watched. The worker's channel answers within 20 s, so a longer wait is asked for in slices.
+std::string Session::run_control_worker(const rapidjson::Value& d, const std::string& cmd, const std::string& target) {
+  const auto refuse = [&](const std::string& why) { return std::format(R"({{"ok":false,"session":"{}","error":"{}"}})", esc(target), esc(why)); };
+  std::shared_ptr<Replay_worker> worker;
+  {
+    std::lock_guard lk(m_);
+    if (foreground_ && target == foreground_id_) {
+      worker = foreground_;
+    } else if (const auto found = background_.find(target); found != background_.end()) {
+      if (cmd != "wait" && cmd != "info_break") {
+        return refuse("a background exploration is driven by the session: wait and info_break only");
+      }
+      worker = found->second.worker;
+    } else {
+      return refuse("unknown or closed exploration");
+    }
+  }
+  if (!worker || !worker->ready()) {
+    return refuse("exploration is not ready");
+  }
+  const auto dump = [](const rapidjson::Value& v) {
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+    v.Accept(writer);
+    return std::string(buffer.GetString());
+  };
+  const bool waits = cmd == "wait" || (cmd == "continue" && d.HasMember("wait") && d["wait"].IsBool() && d["wait"].GetBool());
+  if (!waits) {
+    return worker->agent(dump(d));
+  }
+  int timeout_ms = 60000;
+  if (d.HasMember("timeout_ms")) {
+    if (!d["timeout_ms"].IsInt() || d["timeout_ms"].GetInt() < 0 || d["timeout_ms"].GetInt() > 60000) {
+      return refuse("timeout_ms must be an integer in [0, 60000]");
+    }
+    timeout_ms = d["timeout_ms"].GetInt();
+  }
+  std::string continued;  // the continue's own reply: sequence and from_stop, the stop it left
+  if (cmd == "continue") {
+    rapidjson::Document request;
+    request.CopyFrom(d, request.GetAllocator());
+    request.RemoveMember("wait");
+    request.RemoveMember("timeout_ms");
+    continued = worker->agent(dump(request));
+    rapidjson::Document reply;
+    reply.Parse(continued.c_str());
+    if (!reply.IsObject() || !reply.HasMember("ok") || !reply["ok"].IsBool() || !reply["ok"].GetBool()) {
+      return continued;
+    }
+  }
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  for (;;) {
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+    auto request = std::format(R"({{"cmd":"wait","target":"{}","timeout_ms":{})", esc(target), std::clamp<long long>(remaining, 0, 15000));
+    if (cmd == "wait" && d.HasMember("after")) {
+      request += std::format(R"(,"after":{})", dump(d["after"]));
+    }
+    auto answer = worker->agent(request + "}");
+    rapidjson::Document reply;
+    reply.Parse(answer.c_str());
+    const bool still = reply.IsObject() && reply.HasMember("status") && reply["status"].IsString() && std::string_view(reply["status"].GetString()) == "still running";
+    if (!still || remaining <= 15000) {
+      if (!continued.empty() && reply.IsObject()) {  // the same reply as main's continue wait=true
+        rapidjson::Document head;
+        head.Parse(continued.c_str());
+        auto& a = reply.GetAllocator();
+        for (const char* key : {"sequence", "from_stop"}) {
+          if (head.HasMember(key)) {
+            reply.RemoveMember(key);
+            reply.AddMember(rapidjson::Value(key, a), rapidjson::Value(head[key], a), a);
+          }
+        }
+        answer = dump(reply);
+      }
+      return answer;
+    }
+  }
+}
+
 Mutation_policy Session::policy() const {
   if (controller_) {
     return wire::read<Mutation_policy>(controller_->call("policy"));
@@ -655,6 +908,14 @@ void Session::set_stages(std::vector<Stage_switch> st) {
   std::lock_guard lk(m_);
   stages_ = std::move(st);
   bump_locked();
+}
+
+bool Session::breakpoint_armed(const std::string& location) const {
+  if (controller_) {
+    return wire::read<bool>(controller_->call("armed", location));
+  }
+  std::lock_guard lk(m_);
+  return !switch_on_locked(location) && !finishing_;
 }
 
 void Session::set_clock_period_ps(double period_ps) {
@@ -2044,6 +2305,7 @@ void Session::apply_locked(const Command& c, Edits& edits) {
       for (auto& stage : stages_) {
         if (!stage.on && stage.available) {
           stage.on = true;
+          stage.once = false;
           Command enabled;
           enabled.cmd = "stage";
           enabled.name = stage.name;
@@ -2053,11 +2315,13 @@ void Session::apply_locked(const Command& c, Edits& edits) {
       }
     }
     paused_ = false;
-    gate_released_ = true;
-    if (at_edit_) {
+    // A run or continue sent while the flow was running clears a pause but never skips the next breakpoint.
+    const bool releases = (c.cmd != "run" && c.cmd != "continue") || (stopped_ && c.at_stop == stop_.number);
+    gate_released_ = gate_released_ || releases;
+    if (at_edit_ && releases) {
       edit_decided_ = true;
     }
-    if (at_gp_end_) {
+    if (at_gp_end_ && releases) {
       gp_decided_ = true;
       gp_extend_ = c.cmd == "run" ? cfg_.min_iters : 0;
       repause_ = false;
@@ -2074,9 +2338,14 @@ void Session::apply_locked(const Command& c, Edits& edits) {
     for (auto& s : stages_) {
       if (s.name == c.name && s.available) {
         s.on = c.on;
-        if (at_gp_end_ && s.name == "legalize" && c.on) {
+        s.once = !c.on && c.once;
+        // The old form resumes the flow when it switches on where the flow is stopped. `delete` only disarms.
+        if (at_gp_end_ && s.name == "legalize" && c.on && c.releases) {
           gp_decided_ = true;
           gp_extend_ = 0;
+        }
+        if (c.on && c.releases && stopped_ && gate_name_ == c.name) {
+          gate_released_ = true;
         }
       }
     }
@@ -2319,6 +2588,7 @@ void Session::apply_locked(const Command& c, Edits& edits) {
     paused_ = false;
     for (auto& s : stages_) {
       s.on = true;
+      s.once = false;
     }
   }
   bump_locked();
@@ -2612,6 +2882,7 @@ Edits Session::poll(int iteration, const double* x, const double* y, size_t n, c
     label_count_[pause_label] = poll_nth - 1;
     checkpoint_locked(pause_label);
     legalize_available_ = bool(legalizer_);
+    stop_locked(stage_name_, "pause");  // where: the phase (state.gate keeps the poll's checkpoint label)
   }
   service_map(lk, maps, true);
   service_timing(lk, timing, true);
@@ -2626,6 +2897,7 @@ Edits Session::poll(int iteration, const double* x, const double* y, size_t n, c
       // a move while paused only accumulates; the published frame already shows it
     }
   }
+  leave_stop_locked();
   if (gate_name_ == pause_label) {
     gate_name_.clear();
   }
@@ -2684,6 +2956,8 @@ Session::End_result Session::gp_end(const double* x, const double* y, size_t n, 
   gate_name_ = "gp_end";
   legalize_available_ = bool(legalizer_);
   publish_locked(x, y, n, st, "gate");
+  // gp_end has no breakpoint of its own yet: the legalize one stops here too (a one-shot one is kept for legalize).
+  stop_locked("gp_end", switch_on_locked("legalize") ? "pause" : "breakpoint");
   service_map(lk, maps, true);
   service_timing(lk, timing, false);
   while (!gp_decided_ && !finishing_ && !exit_.load()) {
@@ -2693,6 +2967,7 @@ Session::End_result Session::gp_end(const double* x, const double* y, size_t n, 
     service_map(lk, maps, false);
     service_timing(lk, timing, false);
   }
+  leave_stop_locked();
   at_gp_end_ = false;
   gate_name_.clear();
   legalize_available_ = false;
@@ -2799,6 +3074,7 @@ Session::Edit_result Session::edit_wait(const double* x, const double* y, size_t
     return out;
   }
   publish_locked(x, y, n, st, "running");
+  const bool fired = !finishing_ && fire_once_locked("edit");  // before the checkpoint, as in gate()
   checkpoint_locked("edit");
   if (replaying()) {
     replay_locked(0, discard, lk);
@@ -2807,7 +3083,7 @@ Session::Edit_result Session::edit_wait(const double* x, const double* y, size_t
     edit_left_ = !out.again;
     return out;
   }
-  const bool block = !finishing_ && (paused_ || !switch_on_locked("edit"));
+  const bool block = !finishing_ && (paused_ || fired || !switch_on_locked("edit"));
   if (!block) {
     publish_locked(x, y, n, st, "running");
     edit_left_ = true;
@@ -2818,6 +3094,7 @@ Session::Edit_result Session::edit_wait(const double* x, const double* y, size_t
   gate_name_ = "edit";
   legalize_available_ = bool(legalizer_);
   publish_locked(x, y, n, st, "gate");
+  stop_locked("edit", fired || !switch_on_locked("edit") ? "breakpoint" : "pause");
   service_map(lk, maps, true);
   service_timing(lk, timing, false);
   while (!edit_decided_ && !finishing_ && !exit_.load()) {
@@ -2827,6 +3104,7 @@ Session::Edit_result Session::edit_wait(const double* x, const double* y, size_t
     service_map(lk, maps, false);
     service_timing(lk, timing, false);
   }
+  leave_stop_locked();
   at_edit_ = false;
   gate_name_.clear();
   legalize_available_ = false;
@@ -2864,11 +3142,14 @@ Edits Session::gate(const std::string& stage, const double* x, const double* y, 
   Edits discard;
   drain_locked(discard, lk);
   replay_locked(0, discard, lk);
-  const auto blocked
-      = [&] { return stage == "repair_result" || (!finishing_ && (paused_ || ((stage == "post_cts" || !switch_on_locked(stage)) && !gate_released_))); };
   gate_name_ = stage;
   legalize_available_ = bool(legalizer_);
   publish_locked(x, y, n, st, "running");
+  // Whether a breakpoint stops the flow here is decided on arrival: disarming it later does not resume. A one-shot one
+  // is disarmed before the checkpoint, so a restart from this checkpoint replays it disarmed. A replay passes
+  // breakpoints (as gp_end and edit_wait do) until its resume checkpoint, where it stops anyway.
+  const bool armed = fire_once_locked(stage) || !switch_on_locked(stage);
+  const auto blocked = [&] { return stage == "repair_result" || (!finishing_ && (paused_ || (armed && !replaying() && !gate_released_))); };
   checkpoint_locked(stage);
   if (!dirty_pins_.empty() && scene_ && frame_) {
     // Pins that reach the solver only when this gate lets go (replayed ones, or macros pinned in an earlier phase) are
@@ -2895,7 +3176,7 @@ Edits Session::gate(const std::string& stage, const double* x, const double* y, 
     if (stage == "post_cts") {  // sizing, buffering and the clock tree are in: show this netlist's Fmax unasked
       full_timing_wanted_ = timing_wanted_ = true;
     }
-    bump_locked();
+    stop_locked(stage, armed || stage == "repair_result" ? "breakpoint" : "pause");
   }
   service_map(lk, maps, true);
   service_timing(lk, timing, false);
@@ -2906,6 +3187,7 @@ Edits Session::gate(const std::string& stage, const double* x, const double* y, 
     service_map(lk, maps, false);
     service_timing(lk, timing, false);
   }
+  leave_stop_locked();
   gate_name_.clear();
   legalize_available_ = false;
   state_name_ = "running";
@@ -2957,7 +3239,7 @@ void Session::fail(const std::string& title, const std::string& detail) {
   replay_active_ = false;
   state_name_ = "failed";
   paused_ = false;
-  bump_locked();
+  stop_locked("failed", "failed");
   Edits discard;
   while (!finishing_ && !exit_.load()) {
     cv_.wait_for(lk, std::chrono::milliseconds(200),
@@ -3072,6 +3354,7 @@ void Session::wait_finish(std::string adder_scopes, Adder_provider adder_provide
     evaluated_frame_ = frame_->id;
   }
   checkpoint_locked("finished");
+  stop_locked("finished", "finished");
   while (!finishing_ && !exit_.load()) {
     cv_.wait_for(lk, std::chrono::milliseconds(200),
                  [&] { return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load(); });
@@ -3660,10 +3943,11 @@ std::string Session::state_json() const {
       }());
 
   for (size_t i = 0; i < stages_.size(); ++i) {
-    out += std::format(R"({}{{"name":"{}","on":{},"available":{}}})", i ? "," : "", esc(stages_[i].name), stages_[i].on ? "true" : "false",
-                       stages_[i].available ? "true" : "false");
+    out += std::format(R"({}{{"name":"{}","on":{},"available":{},"once":{}}})", i ? "," : "", esc(stages_[i].name), stages_[i].on ? "true" : "false",
+                       stages_[i].available ? "true" : "false", stages_[i].once);
   }
-  out += std::format(R"(],"policy":{{"no_resynthesis":{},"no_sizing":{},"no_buffer_edits":{}}})", cfg_.policy.no_resynthesis, cfg_.policy.no_sizing,
+  out += "]," + stop_fields_locked() + R"(,"locations":)" + locations_json_locked();
+  out += std::format(R"(,"policy":{{"no_resynthesis":{},"no_sizing":{},"no_buffer_edits":{}}})", cfg_.policy.no_resynthesis, cfg_.policy.no_sizing,
                      cfg_.policy.no_buffer_edits);
   out += std::format(R"(,"work":{},"replay_work":{},"timing_budget_exhausted":{})", work_.json(), replay_work_.json(), timing_budget_exhausted_);
   // Seconds since the flow last published a frame. While it is "running" and this keeps growing the flow is inside a stage
@@ -3993,7 +4277,7 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
     }
     c.name = d["gate"].GetString();
   }
-  if (!known.contains(c.cmd)) {
+  if (!known.contains(c.cmd) && c.cmd != "break" && c.cmd != "tbreak" && c.cmd != "delete") {
     return "unknown command: " + c.cmd;
   }
   if (c.cmd == "adder_preview") {
@@ -4309,12 +4593,22 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
     if (c.name != "none" && c.name != "rudy" && c.name != "rsmt" && c.name != "all") {
       return "map kind must be none, rudy, rsmt or all";
     }
+  } else if (c.cmd == "break" || c.cmd == "tbreak" || c.cmd == "delete") {
+    // A breakpoint is the stage switch of its location: queued, applied and traced as `stage` (on:false arms it).
+    if (!d.HasMember("location") || !d["location"].IsString()) {
+      return c.cmd + " needs location";
+    }
+    c.name = d["location"].GetString();
+    c.on = c.cmd == "delete";
+    c.once = c.cmd == "tbreak";
+    c.cmd = "stage";
   } else if (c.cmd == "stage") {
     if (!d.HasMember("name") || !d["name"].IsString() || !d.HasMember("on") || !d["on"].IsBool()) {
       return "stage needs name and on";
     }
     c.name = d["name"].GetString();
     c.on = d["on"].GetBool();
+    c.releases = true;
   } else if (c.cmd == "screenshot") {
     if (d.HasMember("file") && d["file"].IsString()) {
       c.file = d["file"].GetString();
@@ -4577,7 +4871,9 @@ std::string Session::submit(const std::string& json, uint64_t* sequence) {
       return "this command starts a separate flow and requires the main session";
     }
     if (!foreground_id_.empty()) {
-      return "discard the foreground exploration before changing main";
+      return std::format("main does not change while foreground exploration {0} is open: send this with target={0} to act on it, or "
+                         "close it with explore_discard id={0}",
+                         foreground_id_);
     }
     if (c.cmd.starts_with("adder_") && (!finished_ || !frame_ || !adder_provider_)) {
       return "adder trials require an accepted legal placement with native timing";
@@ -4593,6 +4889,15 @@ std::string Session::submit(const std::string& json, uint64_t* sequence) {
     }
     if ((c.cmd == "legalize" || c.cmd == "relax") && !legalize_available_) {
       return "legalization requires a placement or edit gate";
+    }
+    if (c.cmd == "stage") {
+      if (auto why = location_error_locked(c.name); !why.empty()) {
+        return why;
+      }
+    }
+    if (c.cmd == "run" || c.cmd == "continue") {
+      c.at_stop = stopped_ ? stop_.number : 0;  // released only if the flow is still there when the command is applied
+      left_stop_ = stop_.number;
     }
     if (auto why = check_expectation_locked(c); !why.empty()) {
       return why;

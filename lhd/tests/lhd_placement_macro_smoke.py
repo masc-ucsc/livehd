@@ -773,7 +773,7 @@ def check_macro_fork():
  argv=base.copy()
  argv[argv.index('--workdir')+1]=str(root/'macro-fork')
  argv[argv.index('synth.place.macro=h2d')]='synth.place.macro=none'
- argv+=['--set',f'synth.place.floorplan={floorplan}','--set','synth.place.gui.pause=true','--gui-no-open','--gui-interactive']
+ argv+=['--set',f'synth.place.floorplan={floorplan}','--set','synth.place.gui.break=macro,final','--gui-no-open','--gui-interactive']  # any first stop: the parent forks there
  log=root/'macro-fork.log'
  with log.open('w') as output:
   parent=subprocess.Popen(argv,stdout=output,stderr=subprocess.STDOUT)
