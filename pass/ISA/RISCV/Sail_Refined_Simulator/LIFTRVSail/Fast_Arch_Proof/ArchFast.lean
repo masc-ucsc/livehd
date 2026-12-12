@@ -131,7 +131,7 @@ theorem init_inv (entry : UInt32) (tohost : Option UInt64) (pages : Pages) (hp :
 theorem view_init (entry : UInt32) (tohost : Option UInt64) (pages : Pages) :
     view (init entry tohost pages) = (Arch_Model.init entry.toBitVec (tohost.map (·.toBitVec)) (viewMem pages), 0) := by
   unfold init
-  exact view_ofArch _ _ _ rfl (by decide) rfl
+  exact view_ofArch _ _ _ rfl (by decide) rfl rfl
 
 /-- The simulator's run (`Fast_Engine.run`, what `lift_run` calls) from the start state is `Arch_Model`'s driver
 loop from `Arch_Model.init`. -/

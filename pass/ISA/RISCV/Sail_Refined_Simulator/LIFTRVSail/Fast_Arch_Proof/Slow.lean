@@ -92,13 +92,13 @@ theorem xOfArch_zero (f : Fin 32 → BitVec 32) : (xOfArch f)[0]? = some 0 := by
 
 /-! ## The way back from `Arch_Model` -/
 
-/-- `view` undoes `ofArch`, for a state whose `nextPC` is its pc, whose tick count is 0 or 1, and
-whose memory the pages hold. -/
+/-- `view` undoes `ofArch`, for a state whose `nextPC` is its pc, whose tick count is 0 or 1, whose
+memory the pages hold, and whose platform is route 1's (`Platform.lift`, the one `view` gives). -/
 theorem view_ofArch (pages : Pages) (a : Arch_Model.Machine) (n : Nat) (hpc : a.nextPC = a.pc) (hn : n ≤ 1)
-    (hmem : viewMem pages = a.mem) : view (ofArch pages a n) = (a, n) := by
-  obtain ⟨⟨pc, x, csr, priv⟩, nextPC, minc, htif, mem⟩ := a
-  simp only at hpc hmem
-  subst hpc hmem
+    (hmem : viewMem pages = a.mem) (hplat : a.plat = Arch_Model.Platform.lift) : view (ofArch pages a n) = (a, n) := by
+  obtain ⟨⟨pc, x, csr, priv⟩, nextPC, minc, htif, mem, plat⟩ := a
+  simp only at hpc hmem hplat
+  subst hpc hmem hplat
   unfold view ofArch
   simp only [viewX_xOfArch, Prod.mk.injEq]
   refine ⟨rfl, ?_⟩
@@ -142,7 +142,9 @@ theorem slowF_spec (m : M) (h : Inv m) :
           rw [hframe y this, hvm]
       refine ⟨⟨xOfArch_size _, xOfArch_zero _, hpok, rfl⟩, ?_⟩
       show _ = some (view (ofArch _ a' n'))
-      rw [view_ofArch _ _ _ hpc (hcnt hn) hmem, hv]
+      have hplat : a'.plat = Arch_Model.Platform.lift := by
+        rw [driverStep_plat _ _ _ _ hds, ← hv]; rfl
+      rw [view_ofArch _ _ _ hpc (hcnt hn) hmem hplat, hv]
       exact hds
 
 end LIFTRVSail.Fast_Arch_Proof

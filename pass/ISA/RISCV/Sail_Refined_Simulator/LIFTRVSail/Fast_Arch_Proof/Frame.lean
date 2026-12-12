@@ -64,19 +64,23 @@ theorem mmio_write_mem (m : Machine) (p w d) : (mmio_write m p w d).2.mem = m.me
     · exact htif_store_mem ..
     · rfl
 
-theorem within_phys_mem_bound (p : physaddr) (w : Nat) (h : within_phys_mem p w = true) :
-    p.toNat + w ≤ 2 ^ 32 := by
-  unfold within_phys_mem plat_ram_base plat_ram_size plat_rom_base plat_rom_size at h
+/-- An access below 2^32 inside RAM or the ROM ends at or below 2^32 (`Platform.ram_fits`,
+`Platform.rom_fits`). -/
+theorem within_phys_mem_bound (pl : Platform) (p : physaddr) (hp : p.toNat < 2 ^ 32) (w : Nat)
+    (h : within_phys_mem pl p w = true) : p.toNat + w ≤ 2 ^ 32 := by
+  have h1 := pl.ram_fits
+  have h2 := pl.rom_fits
+  unfold within_phys_mem at h
   simp at h; omega
 
-theorem checked_mem_write_mem (m : Machine) (p : physaddr) (w d) (x : Nat)
+theorem checked_mem_write_mem (m : Machine) (p : physaddr) (hp : p.toNat < 2 ^ 32) (w d) (x : Nat)
     (h : x < p.toNat ∨ p.toNat + w ≤ x ∨ 2 ^ 32 ≤ x) : (checked_mem_write m p w d).2.mem x = m.mem x := by
   unfold checked_mem_write
   split
   · rw [mmio_write_mem]
   · split
-    · rename_i hp
-      have := within_phys_mem_bound p w hp
+    · rename_i hpm
+      have := within_phys_mem_bound m.plat p hp w hpm
       exact writeBytes_other _ _ _ _ _ (by omega)
     · rfl
 
@@ -95,8 +99,10 @@ theorem vmem_write_mem (m : Machine) (rs : regidx) (off : BitVec 32) (width : Na
     rw [translateAddr_eq]
     dsimp only
     unfold mem_write_value
-    have hx := checked_mem_write_mem m ((ext_data_get_addr m rs off).zeroExtend 34) width d x
-      (by simp [BitVec.toNat_setWidth]; have := (ext_data_get_addr m rs off).isLt; rw [Nat.mod_eq_of_lt (by omega)]; omega)
+    have hlt := (ext_data_get_addr m rs off).isLt
+    have hx := checked_mem_write_mem m ((ext_data_get_addr m rs off).zeroExtend 34)
+      (by simp [BitVec.toNat_setWidth]; rw [Nat.mod_eq_of_lt (by omega)]; omega) width d x
+      (by simp [BitVec.toNat_setWidth]; rw [Nat.mod_eq_of_lt (by omega)]; omega)
     split <;> rename_i heq <;> rw [heq] at hx <;> exact hx
 
 
@@ -308,6 +314,173 @@ theorem driverStep_frame (a a' : Machine) (n n' : Nat) (h : driverStep a n = som
     · refine ⟨fun x hx => ?_, hpc, ?_⟩
       · rw [hmem]; exact run_hart_active_mem a _ x hx
       · intro hn; rename_i hne; simp [plat_insns_per_tick] at hne; omega
+
+/-! ## No step changes the platform
+
+`Machine.plat` (Sail's `plat_*` registers) is never assigned: each function below builds its machine
+with `{ m with ... }` on other fields. The chain mirrors the memory's above. -/
+
+@[simp] theorem setCsr_plat (m : Machine) (c : Csr) : (m.setCsr c).plat = m.plat := rfl
+@[simp] theorem wX_bits_plat (m : Machine) (r v) : (wX_bits m r v).plat = m.plat := rfl
+@[simp] theorem set_next_pc_plat (m : Machine) (p) : (set_next_pc m p).plat = m.plat := rfl
+@[simp] theorem tick_pc_plat (m : Machine) : (tick_pc m).plat = m.plat := rfl
+@[simp] theorem clint_dispatch_plat (m : Machine) : (clint_dispatch m).plat = m.plat := rfl
+@[simp] theorem tick_clock_plat (m : Machine) : (tick_clock m).plat = m.plat := by
+  unfold tick_clock; split <;> rfl
+theorem trap_handler_plat (m : Machine) (p i c pc info) : (trap_handler m p i c pc info).2.plat = m.plat := by
+  unfold trap_handler; split <;> rfl
+theorem exception_handler_plat (m : Machine) (p c pc) : (exception_handler m p c pc).2.plat = m.plat := by
+  unfold exception_handler; split
+  · exact trap_handler_plat ..
+  · rfl
+  · rfl
+theorem handle_exception_plat (m : Machine) (v e) : (handle_exception m v e).plat = m.plat := by
+  unfold handle_exception; simp only [set_next_pc_plat]; exact exception_handler_plat ..
+theorem handle_interrupt_plat (m : Machine) (i p) : (handle_interrupt m i p).plat = m.plat := by
+  unfold handle_interrupt; simp only [set_next_pc_plat]; exact trap_handler_plat ..
+theorem write_CSR_plat (m : Machine) (c v) : (write_CSR m c v).2.plat = m.plat := by
+  unfold write_CSR; split <;> first | rfl | (simp [set_mtvec, set_xepc])
+theorem doCSR_plat (m : Machine) (c v rd op w) : (doCSR m c v rd op w).2.plat = m.plat := by
+  unfold doCSR; split
+  · rfl
+  · split <;> simp [write_CSR_plat]
+theorem jump_to_plat (m : Machine) (t) : (jump_to m t).2.plat = m.plat := by
+  unfold jump_to; split <;> rfl
+theorem clint_store_plat (m : Machine) (p w d) : (clint_store m p w d).2.plat = m.plat := by
+  unfold clint_store; dsimp only; repeat' split
+  all_goals rfl
+theorem htif_store_plat (m : Machine) (p w d) : (htif_store m p w d).2.plat = m.plat := by
+  unfold htif_store; dsimp only; repeat' split
+  all_goals rfl
+theorem mmio_write_plat (m : Machine) (p w d) : (mmio_write m p w d).2.plat = m.plat := by
+  unfold mmio_write; split
+  · exact clint_store_plat ..
+  · split
+    · exact htif_store_plat ..
+    · rfl
+theorem checked_mem_write_plat (m : Machine) (p w d) : (checked_mem_write m p w d).2.plat = m.plat := by
+  unfold checked_mem_write; split
+  · exact mmio_write_plat ..
+  · split <;> rfl
+theorem vmem_write_plat (m : Machine) (rs : regidx) (off : BitVec 32) (width : Nat) (d) (acc) :
+    (vmem_write m rs off width d acc).2.plat = m.plat := by
+  unfold vmem_write; dsimp only; split
+  · rfl
+  · unfold vmem_write_addr; rw [translateAddr_eq]; dsimp only; unfold mem_write_value
+    have hx := checked_mem_write_plat m ((ext_data_get_addr m rs off).zeroExtend 34) width d
+    split <;> rename_i heq <;> rw [heq] at hx <;> exact hx
+
+/-- `execute_plat` for an instruction that is not compressed. -/
+theorem execute_plat_base (m : Machine) (i : Instr) (hc : isC i = false) : (execute m i).2.plat = m.plat := by
+  cases i with
+  | STORE imm rs2 rs1 width =>
+    unfold execute execute_STORE; dsimp only
+    have := vmem_write_plat m rs1 (imm.signExtend 32) width
+      (((rX_bits m rs2).extractLsb (width * 8 - 1) 0).setWidth (8 * width)) .Write
+    split <;> rename_i heq <;> rw [heq] at this <;> exact this
+  | JAL imm rd =>
+    unfold execute execute_JAL; dsimp only
+    have := jump_to_plat m (m.pc + imm.signExtend 32)
+    rcases hj : jump_to m (m.pc + imm.signExtend 32) with ⟨r, m'⟩
+    rw [hj] at this
+    cases r <;> simp_all
+  | JALR imm rs1 rd =>
+    unfold execute execute_JALR; dsimp only
+    have := jump_to_plat m (updateSubrange (rX_bits m rs1 + imm.signExtend 32) 0 0 0#1)
+    rcases hj : jump_to m (updateSubrange (rX_bits m rs1 + imm.signExtend 32) 0 0 0#1) with ⟨r, m'⟩
+    rw [hj] at this
+    cases r <;> simp_all
+  | BTYPE imm rs2 rs1 op =>
+    unfold execute execute_BTYPE; dsimp only
+    split <;> split
+    all_goals first | rfl | exact jump_to_plat _ _
+  | LOAD imm rs1 rd u w =>
+    unfold execute execute_LOAD; dsimp only
+    split <;> rfl
+  | MRET =>
+    unfold execute execute_MRET; dsimp only
+    split
+    · rfl
+    · simp only [set_next_pc_plat]; rw [exception_handler_plat]
+  | SRET =>
+    unfold execute execute_SRET; dsimp only
+    repeat' split
+    all_goals first | rfl | exact exception_handler_plat _ _ _ _
+  | WFI => unfold execute execute_WFI; dsimp only; split <;> (try split) <;> rfl
+  | CSRReg csr rs1 rd op => unfold execute execute_CSRReg; rw [doCSR_plat]
+  | CSRImm csr imm rd op => unfold execute execute_CSRImm; rw [doCSR_plat]
+  | _ => first | (cases hc; done) | rfl
+
+/-- **No instruction changes the platform.** -/
+theorem execute_plat (m : Machine) (i : Instr) : (execute m i).2.plat = m.plat := by
+  rw [execute_expandC]
+  exact execute_plat_base m (expandC i) (isC_expandC i)
+
+theorem run_hart_active_plat (a : Machine) : (run_hart_active a).2.plat = a.plat := by
+  unfold run_hart_active
+  dsimp only
+  split
+  · rfl
+  · split
+    · rfl
+    · split
+      · split
+        · rfl
+        · exact execute_plat _ _
+      · rfl
+    · exact execute_plat _ _
+
+/-- **No step of `try_step` changes the platform.** -/
+theorem try_step_plat (a a' : Machine) (w : Bool) (h : try_step a = .stepped w a') : a'.plat = a.plat := by
+  unfold try_step at h
+  dsimp only at h
+  have hp := run_hart_active_plat { a with minstret_increment := should_inc_minstret a a.priv }
+  rcases hr : run_hart_active { a with minstret_increment := should_inc_minstret a a.priv } with ⟨sv, m1⟩
+  rw [hr] at h hp
+  dsimp only at h hp
+  cases sv with
+  | Step_Unsupported_C hh => simp at h
+  | Step_Pending_Interrupt i p =>
+    simp only [TryStep.stepped.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    split <;> simp [handle_interrupt_plat, hp]
+  | Step_Fetch_Failure v e =>
+    simp only [TryStep.stepped.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    split <;> simp [handle_exception_plat, hp]
+  | Step_Execute r ib =>
+    cases r with
+    | Trap p c pc =>
+      simp only [TryStep.stepped.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      split <;> simp [exception_handler_plat, hp]
+    | Memory_Exception v e =>
+      simp only [TryStep.stepped.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      split <;> simp [handle_exception_plat, hp]
+    | Illegal_Instruction =>
+      simp only [TryStep.stepped.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      split <;> simp [handle_exception_plat, hp]
+    | _ =>
+      simp only [TryStep.stepped.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      split <;> simp [hp]
+
+/-- **No driver step changes the platform.** -/
+theorem driverStep_plat (a a' : Machine) (n n' : Nat) (h : driverStep a n = some (a', n')) :
+    a'.plat = a.plat := by
+  unfold driverStep at h
+  split at h
+  · simp at h
+  · rename_i w m hts
+    have := try_step_plat a m w hts
+    obtain ⟨hw, -, -⟩ := try_step_stepped a m w hts
+    subst hw
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    split at h <;> simp only [Option.some.injEq, Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h
+    · rw [tick_clock_plat, this]
+    · exact this
 
 /-! ## `Arch_Model` never stops (milestone M4: C)
 

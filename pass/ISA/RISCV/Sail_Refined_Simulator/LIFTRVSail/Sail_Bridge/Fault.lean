@@ -56,7 +56,7 @@ structure FaultOK (a : Arch_Model.Machine) (v : BitVec 32) (w : Nat) : Prop wher
   width : w = 1 ∨ w = 2 ∨ w = 4
   aligned : v.toNat % w = 0
   fault : (Arch_Model.within_mmio_readable a (v.zeroExtend 34) w = true ∧ ¬ (w = 4 ∧ devReg a (v.zeroExtend 34) = true)) ∨
-    (Arch_Model.within_mmio_readable a (v.zeroExtend 34) w = false ∧ Arch_Model.within_phys_mem (v.zeroExtend 34) w = false)
+    (Arch_Model.within_mmio_readable a (v.zeroExtend 34) w = false ∧ Arch_Model.within_phys_mem a.plat (v.zeroExtend 34) w = false)
 
 /-- For the widths of a load or store, the readable and writable device regions are the same. -/
 theorem mmio_writable_eq_readable (p : BitVec 34) {w : Nat} (hw : w = 1 ∨ w = 2 ∨ w = 4) :
@@ -64,15 +64,15 @@ theorem mmio_writable_eq_readable (p : BitVec 34) {w : Nat} (hw : w = 1 ∨ w = 
   unfold Arch_Model.within_mmio_writable Arch_Model.within_mmio_readable Arch_Model.within_htif_readable
   rcases hw with rfl | rfl | rfl <;> simp
 
-theorem FaultOK.congr {a' : Arch_Model.Machine} {v : BitVec 32} {w : Nat} (hf : FaultOK a v w) (hh : a'.htif = a.htif) :
-    FaultOK a' v w where
+theorem FaultOK.congr {a' : Arch_Model.Machine} {v : BitVec 32} {w : Nat} (hf : FaultOK a v w) (hh : a'.htif = a.htif)
+    (hp : a'.plat = a.plat := by rfl) : FaultOK a' v w where
   width := hf.width
   aligned := hf.aligned
   fault := by
     have hr : Arch_Model.within_mmio_readable a' (v.zeroExtend 34) w = Arch_Model.within_mmio_readable a (v.zeroExtend 34) w := by
-      unfold Arch_Model.within_mmio_readable Arch_Model.within_htif_readable Arch_Model.within_htif_writable; rw [hh]
-    have hd : devReg a' (v.zeroExtend 34) = devReg a (v.zeroExtend 34) := by unfold devReg; rw [hh]
-    rw [hr, hd]; exact hf.fault
+      unfold Arch_Model.within_mmio_readable Arch_Model.within_htif_readable Arch_Model.within_htif_writable; rw [hh, hp]
+    have hd : devReg a' (v.zeroExtend 34) = devReg a (v.zeroExtend 34) := by unfold devReg; rw [hh, hp]
+    rw [hr, hd, hp]; exact hf.fault
 
 /-- A misaligned access, in the form the `ISem` terms test it: the branch to the trap is taken. -/
 theorem MisOK.urem_beq {v : BitVec 32} {w : Nat} (hm : MisOK v w) : (v % BitVec.ofNat 32 w == 0#32) = false := by
@@ -121,44 +121,44 @@ theorem htif_store_err {p b : BitVec 34} {w : Nat} (hb : a.htif.tohost_base = so
     simp [hb, h1, h2]
 
 /-- What `devReg` false says in the CLINT, as the five offset tests. -/
-def clintOff (p : BitVec 34) : Prop :=
-  p - Arch_Model.plat_clint_base ≠ Arch_Model.MSIP_BASE ∧ p - Arch_Model.plat_clint_base ≠ Arch_Model.MTIMECMP_BASE ∧
-    p - Arch_Model.plat_clint_base ≠ Arch_Model.MTIMECMP_BASE_HI ∧ p - Arch_Model.plat_clint_base ≠ Arch_Model.MTIME_BASE ∧
-    p - Arch_Model.plat_clint_base ≠ Arch_Model.MTIME_BASE_HI
+def clintOff (pl : Arch_Model.Platform) (p : BitVec 34) : Prop :=
+  p - pl.clint_base ≠ Arch_Model.MSIP_BASE ∧ p - pl.clint_base ≠ Arch_Model.MTIMECMP_BASE ∧
+    p - pl.clint_base ≠ Arch_Model.MTIMECMP_BASE_HI ∧ p - pl.clint_base ≠ Arch_Model.MTIME_BASE ∧
+    p - pl.clint_base ≠ Arch_Model.MTIME_BASE_HI
 
 /-- In the CLINT, at a width of 1 or 2, or at width 4 away from its registers, `Arch_Model`'s CLINT load
 faults. -/
-theorem clint_load_err {p : BitVec 34} {w : Nat} (hw : w = 1 ∨ w = 2 ∨ w = 4) (hn : ¬ (w = 4 ∧ ¬ clintOff p)) :
+theorem clint_load_err {p : BitVec 34} {w : Nat} (hw : w = 1 ∨ w = 2 ∨ w = 4) (hn : ¬ (w = 4 ∧ ¬ clintOff a.plat p)) :
     Arch_Model.clint_load a .Read p w = .Err .E_Load_Access_Fault := by
   unfold Arch_Model.clint_load
   rcases hw with rfl | rfl | rfl
   · simp [Arch_Model.accessFault]
   · simp [Arch_Model.accessFault]
-  · have ho : clintOff p := by simpa using hn
+  · have ho : clintOff a.plat p := by simpa using hn
     obtain ⟨o1, o2, o3, o4, o5⟩ := ho
     simp [o1, o2, o3, o4, o5, Arch_Model.accessFault]
 
 /-- The same for the CLINT's store: a fault, the machine unchanged. -/
-theorem clint_store_err {p : BitVec 34} {w : Nat} (hw : w = 1 ∨ w = 2 ∨ w = 4) (hn : ¬ (w = 4 ∧ ¬ clintOff p))
+theorem clint_store_err {p : BitVec 34} {w : Nat} (hw : w = 1 ∨ w = 2 ∨ w = 4) (hn : ¬ (w = 4 ∧ ¬ clintOff a.plat p))
     (d : BitVec (8 * w)) : Arch_Model.clint_store a p w d = (.Err .E_SAMO_Access_Fault, a) := by
   unfold Arch_Model.clint_store
   rcases hw with rfl | rfl | rfl
   · simp
   · simp
-  · have ho : clintOff p := by simpa using hn
+  · have ho : clintOff a.plat p := by simpa using hn
     obtain ⟨o1, o2, o3, o4, o5⟩ := ho
     simp [o1, o2, o3, o4, o5]
 
 /-- `devReg` false, where the access is in the CLINT: the offset is none of the registers'. -/
-theorem clintOff_of_devReg {p : BitVec 34} (hc : Arch_Model.within_clint p 4 = true) (hd : devReg a p = false) :
-    clintOff p := by
+theorem clintOff_of_devReg {p : BitVec 34} (hc : Arch_Model.within_clint a.plat p 4 = true) (hd : devReg a p = false) :
+    clintOff a.plat p := by
   unfold devReg at hd
   simp only [hc, ↓reduceIte, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hd
   obtain ⟨⟨⟨⟨o1, o2⟩, o3⟩, o4⟩, o5⟩ := hd
   exact ⟨o1, o2, o3, o4, o5⟩
 
 /-- `devReg` false, where the access is in HTIF's window: not `tohost`'s halves. -/
-theorem htifOff_of_devReg {p b : BitVec 34} (hc : Arch_Model.within_clint p 4 = false) (hb : a.htif.tohost_base = some b)
+theorem htifOff_of_devReg {p b : BitVec 34} (hc : Arch_Model.within_clint a.plat p 4 = false) (hb : a.htif.tohost_base = some b)
     (hd : devReg a p = false) : ¬ (p = b ∨ p = b + 4#34) := by
   unfold devReg at hd
   simp only [hc, hb, Bool.false_eq_true, ↓reduceIte, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hd
@@ -174,7 +174,7 @@ theorem FaultOK.read_err {v : BitVec 32} {w : Nat} (hf : FaultOK a v w) :
   rcases hfault with ⟨hm, hnd⟩ | ⟨hm, hp⟩
   · simp only [hm, ↓reduceIte]
     unfold Arch_Model.mmio_read
-    cases hc : Arch_Model.within_clint (v.zeroExtend 34) w
+    cases hc : Arch_Model.within_clint a.plat (v.zeroExtend 34) w
     · have hh : Arch_Model.within_htif_readable a (v.zeroExtend 34) w = true := by
         simp only [Arch_Model.within_mmio_readable, hc, Bool.false_or, Bool.and_eq_true] at hm; exact hm.1
       obtain ⟨b, hb⟩ := htif_base_of (a := a) (p := v.zeroExtend 34) (w := w) hh
@@ -203,7 +203,7 @@ theorem FaultOK.write_err {v : BitVec 32} {w : Nat} (hf : FaultOK a v w) (d : Bi
   rcases hfault with ⟨hm, hnd⟩ | ⟨hm, hp⟩
   · simp only [hm, ↓reduceIte]
     unfold Arch_Model.mmio_write
-    cases hc : Arch_Model.within_clint (v.zeroExtend 34) w
+    cases hc : Arch_Model.within_clint a.plat (v.zeroExtend 34) w
     · have hh : Arch_Model.within_htif_writable a (v.zeroExtend 34) w = true := by
         simp only [Arch_Model.within_mmio_readable, Arch_Model.within_htif_readable, hc, Bool.false_or, Bool.and_eq_true] at hm
         exact hm.1
@@ -295,7 +295,7 @@ theorem Rel.vmem_write_mis {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel 
 /-- A data read where there is no device and no memory: Sail's `mem_read` gives an access fault and
 leaves the state alone. -/
 theorem Rel.mem_read_none (h : Rel a s) (p : BitVec 34) (w : Nat) (hm : Arch_Model.within_mmio_readable a p w = false)
-    (hp : Arch_Model.within_phys_mem p w = false) :
+    (hp : Arch_Model.within_phys_mem a.plat p w = false) :
     LeanRV32IMC.Functions.mem_read (AccessType.Read Data) (.Physaddr p) w false false false s =
       .ok (Sail.Result.Err (ExceptionType.E_Load_Access_Fault ())) s := by
   sail_rw [LeanRV32IMC.Functions.mem_read, h.readReg .mstatus _ rfl, h.readReg .cur_privilege _ rfl,
@@ -306,7 +306,7 @@ theorem Rel.mem_read_none (h : Rel a s) (p : BitVec 34) (w : Nat) (hm : Arch_Mod
 /-- A data write where there is no device and no memory: Sail's `mem_write_value` gives an access fault
 and leaves the state alone. -/
 theorem Rel.mem_write_value_none (h : Rel a s) (p : BitVec 34) (w : Nat) (d : BitVec (8 * w))
-    (hm : Arch_Model.within_mmio_writable a p w = false) (hp : Arch_Model.within_phys_mem p w = false) :
+    (hm : Arch_Model.within_mmio_writable a p w = false) (hp : Arch_Model.within_phys_mem a.plat p w = false) :
     LeanRV32IMC.Functions.mem_write_value (.Physaddr p) w d false false false s =
       .ok (Sail.Result.Err (ExceptionType.E_SAMO_Access_Fault ())) s := by
   sail_rw [LeanRV32IMC.Functions.mem_write_value, mem_write_value_meta, h.readReg .mstatus _ rfl,
@@ -340,7 +340,7 @@ theorem Rel.mem_read_mmio_narrow (h : Rel a s) (p : BitVec 34) {w : Nat} (hw : w
       .ok (Sail.Result.Err (ExceptionType.E_Load_Access_Fault ())) s := by
   have hmr : LeanRV32IMC.Functions.mmio_read (AccessType.Read Data) (.Physaddr p) w s =
       .ok (Sail.Result.Err (ExceptionType.E_Load_Access_Fault ())) s := by
-    cases hc : Arch_Model.within_clint p w
+    cases hc : Arch_Model.within_clint a.plat p w
     · have hh : Arch_Model.within_htif_readable a p w = true := by
         simp only [Arch_Model.within_mmio_readable, hc, Bool.false_or, Bool.and_eq_true] at hm; exact hm.1
       obtain ⟨b, hb⟩ := htif_base_of (a := a) (p := p) (w := w) hh
@@ -379,7 +379,7 @@ theorem Rel.mem_write_value_mmio_narrow (h : Rel a s) (p : BitVec 34) {w : Nat} 
       .ok (Sail.Result.Err (ExceptionType.E_SAMO_Access_Fault ())) s := by
   have hmw : LeanRV32IMC.Functions.mmio_write (.Physaddr p) w d s =
       .ok (Sail.Result.Err (ExceptionType.E_SAMO_Access_Fault ())) s := by
-    cases hc : Arch_Model.within_clint p w
+    cases hc : Arch_Model.within_clint a.plat p w
     · have hh : Arch_Model.within_htif_writable a p w = true := by
         simp only [Arch_Model.within_mmio_writable, hc, Bool.false_or, Bool.and_eq_true] at hm; exact hm.1
       obtain ⟨b, hb⟩ := htif_base_of (a := a) (p := p) (w := w) hh

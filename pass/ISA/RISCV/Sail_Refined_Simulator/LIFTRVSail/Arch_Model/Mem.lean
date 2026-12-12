@@ -2,7 +2,8 @@
 /-
 # LIFT route 1, `Arch_Model`: the platform and the memory accesses
 
-Mirrors Sail's platform (`Platform.lean`: the memory map, the CLINT, HTIF, `tick_clock`), its
+Mirrors Sail's platform (`Platform.lean`: the memory map, read from `Machine.plat`, the CLINT, HTIF,
+`tick_clock`), its
 physical memory accesses (`Mem.lean`, `PreludeMem.lean`), address translation (`Vmem.lean`, in
 Bare mode) and the virtual accesses of loads and stores (`VmemUtils.lean`).
 
@@ -39,16 +40,16 @@ def writeBytes (mem : LIFT.Mem) (a : Nat) : (n : Nat) → BitVec (8 * n) → LIF
 
 /-! ## The memory map (`within_*`) -/
 
-/-- Sail's `within_phys_mem`: inside RAM or ROM. -/
-def within_phys_mem (paddr : physaddr) (width : Nat) : Bool :=
+/-- Sail's `within_phys_mem`: inside RAM or ROM of the platform `pl`. -/
+def within_phys_mem (pl : Platform) (paddr : physaddr) (width : Nat) : Bool :=
   let addr := paddr.toNat
-  (decide (plat_ram_base ≤ addr) && decide (addr + width ≤ plat_ram_base + plat_ram_size)) ||
-  (decide (plat_rom_base ≤ addr) && decide (addr + width ≤ plat_rom_base + plat_rom_size))
+  (decide (pl.ram_base.toNat ≤ addr) && decide (addr + width ≤ pl.ram_base.toNat + pl.ram_size.toNat)) ||
+  (decide (pl.rom_base.toNat ≤ addr) && decide (addr + width ≤ pl.rom_base.toNat + pl.rom_size.toNat))
 
-/-- Sail's `within_clint`. -/
-def within_clint (paddr : physaddr) (width : Nat) : Bool :=
+/-- Sail's `within_clint`, on the platform `pl`. -/
+def within_clint (pl : Platform) (paddr : physaddr) (width : Nat) : Bool :=
   let addr := paddr.toNat
-  decide (plat_clint_base.toNat ≤ addr) && decide (addr + width ≤ plat_clint_base.toNat + plat_clint_size)
+  decide (pl.clint_base.toNat ≤ addr) && decide (addr + width ≤ pl.clint_base.toNat + pl.clint_size.toNat)
 
 /-- Sail's `within_htif_writable`. Note Sail's test `addr + width ≥ base`: an access that ends
 exactly at `tohost` counts as an HTIF access too (and then faults in `htif_store`). -/
@@ -65,11 +66,11 @@ def within_htif_readable (m : Machine) (paddr : physaddr) (width : Nat) : Bool :
 
 /-- Sail's `within_mmio_readable` (RVFI is off). -/
 def within_mmio_readable (m : Machine) (paddr : physaddr) (width : Nat) : Bool :=
-  within_clint paddr width || (within_htif_readable m paddr width && decide (1 ≤ width))
+  within_clint m.plat paddr width || (within_htif_readable m paddr width && decide (1 ≤ width))
 
 /-- Sail's `within_mmio_writable` (RVFI is off). -/
 def within_mmio_writable (m : Machine) (paddr : physaddr) (width : Nat) : Bool :=
-  within_clint paddr width || (within_htif_writable m paddr width && decide (width ≤ 8))
+  within_clint m.plat paddr width || (within_htif_writable m paddr width && decide (width ≤ 8))
 
 /-- The access fault of an access type (the last case of Sail's `clint_load`, `htif_load`,
 `mmio_read`, `checked_mem_read`). -/
@@ -90,7 +91,7 @@ def MTIME_BASE_HI : physaddr := 0x0BFFC#34
 generated code does; the cases that give them have `width = 4`. -/
 def clint_load (m : Machine) (t : AccessType) (paddr : physaddr) (width : Nat) :
     Result (BitVec (8 * width)) ExceptionType :=
-  let addr := paddr - plat_clint_base
+  let addr := paddr - m.plat.clint_base
   if addr == MSIP_BASE && (width == 8 || width == 4) then
     .Ok ((_get_Minterrupts_MSI m.csr.mip).zeroExtend (8 * width))
   else if addr == MTIMECMP_BASE && width == 4 then
@@ -117,7 +118,7 @@ def clint_dispatch (m : Machine) : Machine :=
 its generated code does. -/
 def clint_store (m : Machine) (paddr : physaddr) (width : Nat) (data : BitVec (8 * width)) :
     Result Bool ExceptionType × Machine :=
-  let addr := paddr - plat_clint_base
+  let addr := paddr - m.plat.clint_base
   if addr == MSIP_BASE && (width == 8 || width == 4) then
     let m := m.setCsr { m.csr with mip := updateSubrange m.csr.mip 3 3 (access data 0) }
     (.Ok true, clint_dispatch m)
@@ -206,14 +207,14 @@ def htif_store (m : Machine) (paddr : physaddr) (width : Nat) (data : BitVec (8 
 /-- Sail's `mmio_read`. -/
 def mmio_read (m : Machine) (t : AccessType) (paddr : physaddr) (width : Nat) :
     Result (BitVec (8 * width)) ExceptionType :=
-  if within_clint paddr width then clint_load m t paddr width
+  if within_clint m.plat paddr width then clint_load m t paddr width
   else if within_htif_readable m paddr width then htif_load m t paddr width
   else .Err (accessFault t)
 
 /-- Sail's `mmio_write`. -/
 def mmio_write (m : Machine) (paddr : physaddr) (width : Nat) (data : BitVec (8 * width)) :
     Result Bool ExceptionType × Machine :=
-  if within_clint paddr width then clint_store m paddr width data
+  if within_clint m.plat paddr width then clint_store m paddr width data
   else if within_htif_writable m paddr width then htif_store m paddr width data
   else (.Err .E_SAMO_Access_Fault, m)
 
@@ -233,7 +234,7 @@ def phys_mem_read (m : Machine) (paddr : physaddr) (width : Nat) : Result (BitVe
 def checked_mem_read (m : Machine) (t : AccessType) (paddr : physaddr) (width : Nat) :
     Result (BitVec (8 * width)) ExceptionType :=
   if within_mmio_readable m paddr width then mmio_read m t paddr width
-  else if within_phys_mem paddr width then phys_mem_read m paddr width
+  else if within_phys_mem m.plat paddr width then phys_mem_read m paddr width
   else .Err (accessFault t)
 
 /-- Sail's `effectivePrivilege`: `mstatus.MPRV` redirects data accesses to `mstatus.MPP`. MPRV
@@ -252,7 +253,7 @@ def mem_read (m : Machine) (typ : AccessType) (paddr : physaddr) (width : Nat) :
 def checked_mem_write (m : Machine) (paddr : physaddr) (width : Nat) (data : BitVec (8 * width)) :
     Result Bool ExceptionType × Machine :=
   if within_mmio_writable m paddr width then mmio_write m paddr width data
-  else if within_phys_mem paddr width then (.Ok true, write_ram m paddr width data)
+  else if within_phys_mem m.plat paddr width then (.Ok true, write_ram m paddr width data)
   else (.Err .E_SAMO_Access_Fault, m)
 
 /-- Sail's `mem_write_value` (with `mem_write_value_meta`, `mem_write_value_priv_meta`). -/

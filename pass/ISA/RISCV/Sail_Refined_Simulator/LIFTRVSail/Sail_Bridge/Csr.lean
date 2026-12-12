@@ -488,8 +488,9 @@ theorem readReg_setReg_same (s : St) (r : Register) (v : RegisterType r) :
 `Inv`), and the frame. -/
 theorem Rel.write1 (h : Rel a s) (k : Register) (x : RegisterType k) (a' : Arch_Model.Machine)
     (hk : expect a' k = some x) (hr : ∀ r, r ≠ k → expect a' r = expect a r) (hx : a'.x = a.x)
-    (hmem : a'.mem = a.mem) (hinv : Inv a') : Rel a' (s.setReg k x) ∧ Frame s (s.setReg k x) :=
-  ⟨h.setReg k x hk hr hx hmem hinv, Frame.setReg s k x (Or.inr ⟨a', by rw [hk]; simp⟩)⟩
+    (hmem : a'.mem = a.mem) (hinv : Inv a') (hkp : k ≠ .plat_ram_base ∧ k ≠ .plat_ram_size := by decide) :
+    Rel a' (s.setReg k x) ∧ Frame s (s.setReg k x) :=
+  ⟨h.setReg k x hk hr hx hmem hinv hkp, Frame.setReg s k x (Or.inr ⟨a', by rw [hk]; simp⟩) hkp⟩
 
 /-- The rewriting of Sail's `write_CSR` on a literal number: its match (the cases after the PMP ranges too) and
 the reads before the write. -/

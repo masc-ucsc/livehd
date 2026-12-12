@@ -122,7 +122,7 @@ theorem vmem_write_ram (m : M) (h : Inv m) (rs : UInt32) (hrs : rs.toNat < 32) (
   unfold vmem_write_addr
   rw [translateAddr_eq]
   simp only
-  rw [mem_write_ram m h ea width hw4 hge hend hok d (preExec m) rfl]
+  rw [mem_write_ram m h ea width hw4 hge hend hok d (preExec m) rfl rfl]
   rfl
 
 theorem execute_STORE_eq (m : Machine) (imm : BitVec 12) (rs2 rs1 : regidx) (width : Nat) :

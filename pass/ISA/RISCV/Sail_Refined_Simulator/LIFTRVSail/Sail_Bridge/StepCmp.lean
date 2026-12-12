@@ -42,17 +42,17 @@ def fetchHalf (a : Arch_Model.Machine) : BitVec 16 := Arch_Model.readBytes a.mem
 /-- A fetch of a compressed instruction from RAM: the two bytes at the pc are in RAM and not a
 device's, and the parcel is compressed (`isRVC`). -/
 structure FetchOKC (a : Arch_Model.Machine) : Prop where
-  ram : ∀ k, k < 2 → inRAM (a.pc.toNat + k)
+  ram : ∀ k, k < 2 → inRAM a.plat (a.pc.toNat + k)
   mmio_lo : Arch_Model.within_mmio_readable a (a.pc.zeroExtend 34) 2 = false
   word : Arch_Model.isRVC (fetchHalf a) = true
 
 theorem FetchOKC.congr {a a' : Arch_Model.Machine} (h : FetchOKC a) (hpc : a'.pc = a.pc) (hm : a'.mem = a.mem)
-    (hh : a'.htif = a.htif) : FetchOKC a' where
-  ram := by rw [hpc]; exact h.ram
+    (hh : a'.htif = a.htif) (hp : a'.plat = a.plat := by rfl) : FetchOKC a' where
+  ram := by rw [hpc, hp]; exact h.ram
   mmio_lo := by
     have := h.mmio_lo
     unfold Arch_Model.within_mmio_readable Arch_Model.within_htif_readable Arch_Model.within_htif_writable at this ⊢
-    rw [hpc, hh]; exact this
+    rw [hpc, hh, hp]; exact this
   word := by unfold fetchHalf; rw [hpc, hm]; exact h.word
 
 /-- `Arch_Model.fetch` on a compressed parcel from RAM, with Zca on. -/

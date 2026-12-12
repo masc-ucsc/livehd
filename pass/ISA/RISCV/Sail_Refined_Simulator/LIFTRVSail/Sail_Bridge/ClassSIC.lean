@@ -16,7 +16,7 @@ misaligned or faulting. This module takes it into the run, engine and end-to-end
 
 With them, a program with compressed instructions steps inside the class (the oracle's `traps` self-test
 among them: it runs `C_ILLEGAL`), as long as it does not fetch from the ROM and does not run a compressed
-parcel with C off. That a given run is a `ClassSICRun` is a fact about that run, which the theorems take as
+parcel with C off (`ClassCOff.lean` adds that step). That a given run is a `ClassSICRun` is a fact about that run, which the theorems take as
 their hypothesis.
 
 Built by lake only: it imports the Sail model.

@@ -13,6 +13,7 @@ its reset state, and `Fast_Engine`'s step, run loop and start state rest on no a
 -/
 import LIFTRVSail.ISA_Profile
 import LIFTRVSail.Pico_Profile
+import LIFTRVSail.Pico_Arch_Proof
 import LIFTRVSail.Arch_Model.Step
 import LIFTRVSail.Fast_Engine.Step
 import LIFTRVSail.Fast_Engine.Lockstep
@@ -42,6 +43,12 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Pico.next_mem
 #audit_axioms LIFTRVSail.Pico.trace_mem
 #audit_axioms LIFTRVSail.Pico.profile_pico
+-- the `pico` profile is `Arch_Model` on the pico platform (`Pico_Arch_Proof.lean`, milestone M3b, R1-L6):
+-- the invariant at the start, the step through the view, the reset step and the run
+#audit_axioms LIFTRVSail.Pico.archInv_start
+#audit_axioms LIFTRVSail.Pico.step_eq
+#audit_axioms LIFTRVSail.Pico.next_start
+#audit_axioms LIFTRVSail.Pico.trace_eq
 #audit_axioms LIFTRVSail.Arch_Model.try_step
 #audit_axioms LIFTRVSail.Arch_Model.driverStep
 #audit_axioms LIFTRVSail.Arch_Model.tick_clock

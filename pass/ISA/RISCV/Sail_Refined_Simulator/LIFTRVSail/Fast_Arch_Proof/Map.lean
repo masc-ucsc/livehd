@@ -57,16 +57,19 @@ theorem htif_out (m : M) (h : Inv m) (a : UInt32) (hok : hOK m.k a = true) (n : 
   htif_out' m h a a hok n (Nat.le_refl _) (by omega)
 
 theorem clint_out (a : UInt32) (ha : 0x80000000 ≤ a.toNat) (n : Nat) :
-    within_clint (a.toBitVec.zeroExtend 34) n = false := by
-  unfold within_clint plat_clint_base plat_clint_size
+    within_clint Platform.lift (a.toBitVec.zeroExtend 34) n = false := by
+  unfold within_clint Platform.lift plat_clint_base
   simp only [zext34_toNat, Bool.and_eq_false_imp, decide_eq_true_eq, decide_eq_false_iff_not]
-  intro _; have : (0x2000000#34 : BitVec 34).toNat = 0x2000000 := rfl; rw [this]; omega
+  intro _; have : (0x2000000#34 : BitVec 34).toNat = 0x2000000 := rfl
+  have h2 : (786432#34 : BitVec 34).toNat = 786432 := rfl
+  rw [this, h2]; omega
 
 theorem phys_in (a : UInt32) (ha : 0x80000000 ≤ a.toNat) (n : Nat) (han : a.toNat + n ≤ 2 ^ 32) :
-    within_phys_mem (a.toBitVec.zeroExtend 34) n = true := by
-  unfold within_phys_mem plat_ram_base plat_ram_size
+    within_phys_mem Platform.lift (a.toBitVec.zeroExtend 34) n = true := by
+  unfold within_phys_mem Platform.lift
   simp only [zext34_toNat, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
-  left; omega
+  have h1 : (2147483648#34 : BitVec 34).toNat = 2147483648 := rfl
+  rw [h1]; left; omega
 
 /-- A read of `n` bytes (1 to 4) in RAM, outside the HTIF window, is a plain RAM read. -/
 theorem mem_read_ram (m : M) (h : Inv m) (a0 a : UInt32) (n : Nat) (h1 : a0.toNat ≤ a.toNat)
@@ -74,7 +77,7 @@ theorem mem_read_ram (m : M) (h : Inv m) (a0 a : UInt32) (n : Nat) (h1 : a0.toNa
     (han : a.toNat + n ≤ 2 ^ 32) (hok : hOK m.k a0 = true) (t : AccessType) :
     mem_read (view m).1 t (a.toBitVec.zeroExtend 34) n = .Ok (readBytes (viewMem m.pages) n a.toNat) := by
   unfold mem_read checked_mem_read within_mmio_readable within_htif_readable
-  rw [clint_out a ha, htif_out' m h a0 a hok n h1 hn, phys_in a ha n han]
+  rw [show (view m).1.plat = Platform.lift from rfl, clint_out a ha, htif_out' m h a0 a hok n h1 hn, phys_in a ha n han]
   simp only [Bool.false_and, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
   unfold phys_mem_read read_ram
   rw [zext34_toNat]; rfl
@@ -82,12 +85,12 @@ theorem mem_read_ram (m : M) (h : Inv m) (a0 a : UInt32) (n : Nat) (h1 : a0.toNa
 /-- A write of `n` bytes (1 to 4) in RAM, outside the HTIF window, is a plain RAM write. -/
 theorem mem_write_ram (m : M) (h : Inv m) (a : UInt32) (n : Nat) (hn : n ≤ 4) (ha : 0x80000000 ≤ a.toNat)
     (han : a.toNat + n ≤ 2 ^ 32) (hok : hOK m.k a = true) (d : BitVec (8 * n)) (a0 : Machine)
-    (ha0 : a0.htif = (view m).1.htif) :
+    (ha0 : a0.htif = (view m).1.htif) (ha0p : a0.plat = Platform.lift) :
     mem_write_value a0 (a.toBitVec.zeroExtend 34) n d = (.Ok true, write_ram a0 (a.toBitVec.zeroExtend 34) n d) := by
   unfold mem_write_value checked_mem_write within_mmio_writable
   have e : within_htif_writable a0 (a.toBitVec.zeroExtend 34) n = within_htif_writable (view m).1 (a.toBitVec.zeroExtend 34) n := by
     unfold within_htif_writable; rw [ha0]
-  rw [clint_out a ha, e, htif_out m h a hok n hn, phys_in a ha n han]
+  rw [ha0p, clint_out a ha, e, htif_out m h a hok n hn, phys_in a ha n han]
   simp
 
 theorem getLsbD_append_lo {n m : Nat} (x : BitVec n) (y : BitVec m) (i : Nat) (h : i < m) :

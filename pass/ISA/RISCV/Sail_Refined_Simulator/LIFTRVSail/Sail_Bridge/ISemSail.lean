@@ -209,14 +209,14 @@ theorem Rel.sail_wrMem (h : Rel a s) {n : Nat} {x : BitVec 32} (hm : MemOK a x n
 theorem arch_rdMem {n : Nat} {x : BitVec 32} (hm : MemOK a x n) :
     archIface.rdMem a n x = .ok (Arch_Model.readBytes a.mem n x.toNat) := by
   have hr : Arch_Model.within_mmio_readable a (x.setWidth 34) n = false := hm.mmio_r
-  have hp : Arch_Model.within_phys_mem (x.setWidth 34) n = true := hm.phys
+  have hp : Arch_Model.within_phys_mem a.plat (x.setWidth 34) n = true := hm.phys
   simp only [archIface, Arch_Model.mem_read, Arch_Model.checked_mem_read, hr, hp, Arch_Model.phys_mem_read, Arch_Model.read_ram,
     setWidth34_toNat, Bool.false_eq_true, ite_false, ite_true]
 
 theorem arch_wrMem {n : Nat} {x : BitVec 32} (hm : MemOK a x n) (v : BitVec (8 * n)) :
     archIface.wrMem a n x v = (none, { a with mem := Arch_Model.writeBytes a.mem x.toNat n v }) := by
   have hw : Arch_Model.within_mmio_writable a (x.setWidth 34) n = false := hm.mmio_w
-  have hp : Arch_Model.within_phys_mem (x.setWidth 34) n = true := hm.phys
+  have hp : Arch_Model.within_phys_mem a.plat (x.setWidth 34) n = true := hm.phys
   simp only [archIface, Arch_Model.mem_write_value, Arch_Model.checked_mem_write, hw, hp, Arch_Model.write_ram,
     setWidth34_toNat, Bool.false_eq_true, ite_false, ite_true]
 
@@ -251,7 +251,7 @@ theorem sailSim (s₀ : St) :
   rdMem n x h hm := (h.1.sail_rdMem hm).trans (arch_rdMem hm).symm
   wrMem n x v h hm := by
     rw [h.1.sail_wrMem hm, arch_wrMem hm]
-    exact ⟨rfl, h.1.writeBytes x.toNat n v, h.2.trans (Frame.writeBytes _ _ n _ hm.ram)⟩
+    exact ⟨rfl, h.1.writeBytes x.toNat n v, h.2.trans (Frame.writeBytes h.1 _ n _ hm.ram)⟩
   priv h := h.1.sail_priv
   csrOK c w h := h.1.sail_csrOK c w
   rdCsrChk c w h hc := h.1.sail_rdCsr_chk hc

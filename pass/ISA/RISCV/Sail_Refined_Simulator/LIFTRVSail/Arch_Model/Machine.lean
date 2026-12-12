@@ -23,9 +23,20 @@ are off), or the register belongs to an unselected extension. `Arch_Model` uses 
 | `elp` | 0 (`NO_LP_EXPECTED`) | written only by Zicfilp |
 | `mvendorid`, `marchid`, `mimpid`, `mhartid`, `mconfigptr` | 0 | read-only CSRs |
 | `hart_state` | `HART_ACTIVE` | WFI is a nop (`wait_is_nop WAIT_WFI`); no other wait exists |
-| `plat_ram_*`, `plat_rom_*`, `plat_clint_*` | the configuration's map | set once by `sail_model_init` |
+| `plat_ram_*`, `plat_rom_*`, `plat_clint_*` | the platform's map (`Machine.plat`) | set once at the start (`sail_model_init`, or a start sequence after it); no instruction writes them |
 
 The lockstep harness (`Sail_Oracle/Lockstep.lean`) checks these values on Sail's side after every step.
+
+## The platform
+
+The memory map is Sail's six registers `plat_ram_base` .. `plat_clint_size`. They are constant during
+a run, but a start sequence may set them after `sail_model_init` (Sail's `init_model` then checks that
+the regions do not overlap). `Machine.plat` holds them, so one `Arch_Model` serves every platform:
+- `Platform.lift`, the configuration's map (`rv32imc_lift.json`: RAM at 0x80000000, 2 GiB; ROM at
+  0x1000; CLINT at 0x2000000). It is `Machine.plat`'s default: route 1's engines and `archStart` use it;
+- `Platform.pico`, PicoRV32's (milestone M3b): RAM the whole 32-bit space [0, 2^32), the ROM and
+  the CLINT above it (physical addresses have 34 bits in RV32; a load, store or fetch reaches only
+  the first 2^32).
 -/
 import LIFT.Mem
 import LIFTRV.Arch
@@ -57,6 +68,61 @@ def sys_writable_hpm_counters : BitVec 32 := 0xFFFFFFFF#32
 /-- `base.writable_misa`. -/
 def sys_enable_writable_misa : Bool := true
 
+/-! ## The platform: Sail's memory-map registers -/
+
+/-- A platform's memory map: Sail's registers `plat_ram_base`, `plat_ram_size`, `plat_rom_base`,
+`plat_rom_size`, `plat_clint_base` and `plat_clint_size` (34-bit physical addresses in RV32), with
+two facts every platform here has: RAM ends at or below 2^32, and the ROM ends at or below 2^32 or
+starts at or above it. A load, store or fetch reaches only the first 2^32 physical addresses (Bare
+translation of a 32-bit address), so with them an access inside RAM or the ROM ends below 2^32. -/
+structure Platform where
+  ram_base   : BitVec 34
+  ram_size   : BitVec 34
+  rom_base   : BitVec 34
+  rom_size   : BitVec 34
+  clint_base : BitVec 34
+  clint_size : BitVec 34
+  ram_fits   : ram_base.toNat + ram_size.toNat ≤ 2 ^ 32
+  rom_fits   : rom_base.toNat + rom_size.toNat ≤ 2 ^ 32 ∨ 2 ^ 32 ≤ rom_base.toNat
+
+/-- Two platforms are equal when their six registers are. -/
+theorem Platform.ext {p q : Platform} (h1 : p.ram_base = q.ram_base) (h2 : p.ram_size = q.ram_size)
+    (h3 : p.rom_base = q.rom_base) (h4 : p.rom_size = q.rom_size) (h5 : p.clint_base = q.clint_base)
+    (h6 : p.clint_size = q.clint_size) : p = q := by
+  cases p; cases q; simp only at h1 h2 h3 h4 h5 h6; subst h1 h2 h3 h4 h5 h6; rfl
+
+/-- The configuration's map (`rv32imc_lift.json`), the values `sail_model_init` writes: the constants
+above. -/
+def Platform.lift : Platform where
+  ram_base := 0x80000000#34
+  ram_size := 0x80000000#34
+  rom_base := 0x1000#34
+  rom_size := 0x1000#34
+  clint_base := plat_clint_base
+  clint_size := 0xC0000#34
+  ram_fits := by decide
+  rom_fits := by decide
+
+/-- PicoRV32's map (milestone M3b): RAM is [0, 2^32), every address a load, store or fetch can
+reach; the ROM (4 KiB) and the CLINT (Sail's size) sit above it, at 2^32 + 0x1000 and
+2^32 + 0x2000000, where no access reaches them. -/
+def Platform.pico : Platform where
+  ram_base := 0#34
+  ram_size := 0x100000000#34
+  rom_base := 0x100001000#34
+  rom_size := 0x1000#34
+  clint_base := 0x102000000#34
+  clint_size := 0xC0000#34
+  ram_fits := by decide
+  rom_fits := by decide
+
+theorem Platform.lift_ram_base : Platform.lift.ram_base.toNat = plat_ram_base := rfl
+theorem Platform.lift_ram_size : Platform.lift.ram_size.toNat = plat_ram_size := rfl
+theorem Platform.lift_rom_base : Platform.lift.rom_base.toNat = plat_rom_base := rfl
+theorem Platform.lift_rom_size : Platform.lift.rom_size.toNat = plat_rom_size := rfl
+theorem Platform.lift_clint_base : Platform.lift.clint_base = plat_clint_base := rfl
+theorem Platform.lift_clint_size : Platform.lift.clint_size.toNat = plat_clint_size := rfl
+
 /-! ## The machine -/
 
 /-- The HTIF device: Sail's registers `htif_tohost_base`, `htif_tohost`, `htif_done`,
@@ -79,6 +145,8 @@ structure Machine extends LIFTRV.State where
   htif               : Htif
   /-- physical memory, by byte address (Sail's memory map; every byte present) -/
   mem                : LIFT.Mem
+  /-- the platform's memory map (Sail's `plat_*` registers); no step changes it -/
+  plat               : Platform := Platform.lift
 
 /-- A register index as a `Fin 32`. -/
 def regFin (r : regidx) : Fin 32 := ⟨r.toNat, r.isLt⟩
@@ -148,5 +216,14 @@ def init (entry : BitVec 32) (tohost : Option (BitVec 64)) (mem : LIFT.Mem) : Ma
   let s := (s.writeX 10 0#32).writeX 11 (BitVec.ofNat 32 4096)
   { toState := s, nextPC := entry, minstret_increment := false,
     htif := { tohost_base := tohost.map (fun a => a.truncate 34) }, mem := mem }
+
+/-- The start on platform `pl` with `misa` reset to `misa` and every register 0: `init`'s machine
+without `init_boot_requirements` (x10 and x11 stay 0), with `misa` and the platform replaced. A
+start sequence that runs `sail_model_init`, writes the platform registers, `set_pc_reset_address`,
+`init_model` and then writes `misa` ends in it (`Sail_Bridge/OracleStart.lean`). -/
+def initOn (pl : Platform) (misa : BitVec 32) (entry : BitVec 32) (tohost : Option (BitVec 64))
+    (mem : LIFT.Mem) : Machine :=
+  let m := init entry tohost mem
+  { m with x := fun _ => 0#32, csr := { m.csr with misa := misa }, plat := pl }
 
 end LIFTRVSail.Arch_Model

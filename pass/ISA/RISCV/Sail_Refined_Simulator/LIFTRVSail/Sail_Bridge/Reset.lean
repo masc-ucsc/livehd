@@ -521,14 +521,14 @@ macro "rel_x_simp" : tactic => `(tactic| (simp [xget_1, xget_2, xget_3, xget_4, 
 
 /-- The tactic for one other register of the relation at the start. -/
 macro "rel_o_simp" : tactic => `(tactic| (simp [setReg_get_same, setReg_get_ne, *, resetVal, Arch_Model.init, privToSail,
-  trunc_entry, trunc_tohost, writeX_csr, writeX_pc, writeX_priv]) <;> (try decide +kernel))
+  trunc_entry, trunc_tohost, writeX_csr, writeX_pc, writeX_priv, Arch_Model.Platform.lift]) <;> (try decide +kernel))
 
 set_option maxHeartbeats 4000000 in
 /-- **The start.** Sail's start sequence, run on a state whose registers are at their reset values
 (`RegsAtReset`) and whose RAM holds `mem` at every byte, succeeds; it ends in a state related by
 `Rel` to `Arch_Model.init` at the same entry and `tohost` with memory `mem`, and it writes no memory. -/
 theorem startSeq_rel (entry : Nat) (tohost : Option Nat) (mem : LIFT.Mem) (s0 : St) (hregs : RegsAtReset s0)
-    (hmem : ∀ k, inRAM k → s0.mem.get? k = some (mem k)) (heven : entry % 2 = 0) :
+    (hmem : ∀ k, inRAM Arch_Model.Platform.lift k → s0.mem.get? k = some (mem k)) (heven : entry % 2 = 0) :
     ∃ s1, Sail_Oracle.startSeq entry tohost s0 = .ok () s1 ∧
       Rel (Arch_Model.init entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec)) mem) s1 ∧
       s1.mem = s0.mem := by

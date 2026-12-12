@@ -13,9 +13,11 @@ profile is what one run of that interpreter implements:
 
 Route 1's engines (`Engine.lean`) and `Arch_Model` implement one configuration, Sail's RV32IMC
 (`rv32imc` here; `Sail/intake/configs/rv32imc_lift.json`), fixed in their code; no engine runs `rv32i`.
+`Arch_Model` also takes the platform's memory map (`Machine.plat`; the configuration's by default).
 `pico` has its own reference and engine, `Pico_Profile.lean` (milestone M3b, `lift_run profile:pico`),
 which reads its reset pc and states its rules as this record's (`Pico.profile_pico`); it is proved
-against Run 3's spec S, and through it against PicoRV32's RTL, in pico_proofs.
+against Run 3's spec S, and through it against PicoRV32's RTL, in pico_proofs, and equal to
+`Arch_Model` on the pico platform (`Arch_Model.Platform.pico`, `Pico_Arch_Proof.lean`).
 -/
 
 namespace LIFTRVSail

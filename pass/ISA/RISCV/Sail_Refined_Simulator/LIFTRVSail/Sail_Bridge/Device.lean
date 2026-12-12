@@ -132,7 +132,7 @@ theorem Rel.clint_load (h : Rel a s) (p : BitVec 34) :
   sail_rw [LeanRV32IMC.Functions.clint_load, h.readReg .plat_clint_base _ rfl, h.readReg .mip _ rfl,
     h.readReg .mtimecmp _ rfl, h.readReg .mtime _ rfl, c1, c2, c3, c4, c5]
   unfold Arch_Model.clint_load
-  simp only [Arch_Model.plat_clint_base, zero_extend, Sail.BitVec.zeroExtend, Sail.BitVec.extractLsb,
+  simp only [zero_extend, Sail.BitVec.zeroExtend, Sail.BitVec.extractLsb,
     _get_Minterrupts_MSI, Arch_Model._get_Minterrupts_MSI]
   repeat' (first | rfl | (split <;> rename_i hc <;> try simp only [hc, ↓reduceIte, resultToSail]))
 
@@ -163,7 +163,7 @@ theorem Rel.mmio_read (h : Rel a s) (p : BitVec 34) (hm : Arch_Model.within_mmio
     LeanRV32IMC.Functions.mmio_read (AccessType.Read Data) (.Physaddr p) 4 s =
       .ok (resultToSail (Arch_Model.mmio_read a .Read p 4)) s := by
   unfold Arch_Model.mmio_read
-  cases hc : Arch_Model.within_clint p 4
+  cases hc : Arch_Model.within_clint a.plat p 4
   · have hh : Arch_Model.within_htif_readable a p 4 = true := by
       simpa [Arch_Model.within_mmio_readable, hc] using hm
     obtain ⟨base, hb⟩ := htif_base_of (a := a) (p := p) (w := 4) hh
@@ -189,9 +189,9 @@ theorem Rel.setMtimecmp (h : Rel a s) (v : BitVec 64) :
   h.setReg .mtimecmp v rfl (by expect_ne) rfl rfl (h.inv.congr rfl rfl rfl h.inv.pc0)
 
 /-- A write of one register `Arch_Model` models keeps the frame. -/
-theorem Frame.setExpect (s : St) (k : Register) (v : RegisterType k) (hk : expect (Arch_Model.init 0 none (fun _ => 0)) k ≠ none) :
-    Frame s (s.setReg k v) :=
-  Frame.setReg s k v (Or.inr ⟨_, hk⟩)
+theorem Frame.setExpect (s : St) (k : Register) (v : RegisterType k) (hk : expect (Arch_Model.init 0 none (fun _ => 0)) k ≠ none)
+    (hp : k ≠ .plat_ram_base ∧ k ≠ .plat_ram_size := by decide) : Frame s (s.setReg k v) :=
+  Frame.setReg s k v (Or.inr ⟨_, hk⟩) hp
 
 /-- `clint_dispatch` after a CLINT register write: `Arch_Model.clint_dispatch`'s machine, frame kept. -/
 theorem Rel.clint_dispatch_frame {a1 : Arch_Model.Machine} {s1 : St} (h1 : Rel a1 s1) :
@@ -207,10 +207,11 @@ theorem join1_access {w : Nat} (d : BitVec w) (i : Nat) :
 
 /-- One CLINT register write (`k`, `v`), related to `Arch_Model`'s machine `a1`, then `clint_dispatch`. -/
 theorem clint_write_rel {k : Register} {v : RegisterType k} {a1 : Arch_Model.Machine} (h1 : Rel a1 (s.setReg k v))
-    (hk : expect (Arch_Model.init 0 none (fun _ => 0)) k ≠ none) :
+    (hk : expect (Arch_Model.init 0 none (fun _ => 0)) k ≠ none)
+    (hp : k ≠ .plat_ram_base ∧ k ≠ .plat_ram_size := by decide) :
     Rel (Arch_Model.clint_dispatch a1) ((s.setReg k v).setReg .mip (clintMip a1)) ∧
       Frame s ((s.setReg k v).setReg .mip (clintMip a1)) :=
-  ⟨h1.setMip (clintMip a1), (Frame.setExpect s k v hk).trans (Frame.setExpect _ .mip _ (by simp [expect]))⟩
+  ⟨h1.setMip (clintMip a1), (Frame.setExpect s k v hk hp).trans (Frame.setExpect _ .mip _ (by simp [expect]))⟩
 
 /-- Sail's `clint_store` of 4 bytes is `Arch_Model`'s, for every address: the result, and a state related
 to `Arch_Model`'s machine (the register written, then `clint_dispatch`; nothing on a fault), frame kept. -/
@@ -242,7 +243,7 @@ theorem Rel.clint_store (h : Rel a s) (p : BitVec 34) (d : BitVec (8 * 4)) :
     h.readReg .mtimecmp _ rfl, h.readReg .mtime _ rfl, c1, c2, c3, c4, c5, hmsip.clint_dispatch,
     hcl.clint_dispatch, hch.clint_dispatch, htl.clint_dispatch, hth.clint_dispatch]
   unfold Arch_Model.clint_store
-  simp only [Arch_Model.plat_clint_base, beq_four_eight, Bool.false_or, Bool.or_false, Bool.and_false, Bool.false_eq_true,
+  simp only [beq_four_eight, Bool.false_or, Bool.or_false, Bool.and_false, Bool.false_eq_true,
     ↓reduceIte]
   repeat' (first
     | (exact ⟨s, rfl, h, Frame.refl s⟩)
@@ -283,7 +284,9 @@ theorem Rel.setHtif (h : Rel a s) (h' : Arch_Model.Htif) (s' : St) (hb : h'.toho
   have hx : ∀ r : Register, xidx r ≠ 0 → s'.regs.get? r = s.regs.get? r := fun r hr =>
     hfr r (by rintro rfl; exact hr rfl) (by rintro rfl; exact hr rfl) (by rintro rfl; exact hr rfl)
       (by rintro rfl; exact hr rfl) (by rintro rfl; exact hr rfl)
-  refine ⟨⟨fun i hi => ?_, fun r v hv => ?_, fun k hk => ?_, h.inv.congr rfl rfl rfl h.inv.pc0⟩, ?_, ?_⟩
+  refine ⟨⟨fun i hi => ?_, fun r v hv => ?_, fun k hk => ?_, h.inv.congr rfl rfl rfl h.inv.pc0⟩, ?_, ?_,
+    hfr _ (by decide) (by decide) (by decide) (by decide) (by decide),
+    hfr _ (by decide) (by decide) (by decide) (by decide) (by decide)⟩
   · have := h.x i hi
     simp only [xget] at this ⊢
     rw [hx _ (by rw [xidx_xregN i.val i.isLt]; exact hi)]
@@ -379,7 +382,7 @@ theorem Rel.mmio_write (h : Rel a s) (p : BitVec 34) (d : BitVec (8 * 4))
     ∃ s', LeanRV32IMC.Functions.mmio_write (.Physaddr p) 4 d s = .ok (resultToSail (Arch_Model.mmio_write a p 4 d).1) s' ∧
       Rel (Arch_Model.mmio_write a p 4 d).2 s' ∧ Frame s s' := by
   unfold Arch_Model.mmio_write
-  cases hc : Arch_Model.within_clint p 4
+  cases hc : Arch_Model.within_clint a.plat p 4
   · have hh : Arch_Model.within_htif_writable a p 4 = true := by
       simpa [Arch_Model.within_mmio_writable, hc] using hm
     obtain ⟨base, hb⟩ := htif_base_of (a := a) (p := p) (w := 4) hh
@@ -467,8 +470,8 @@ theorem vmem_write_of_mem_write_value (h : Rel a s) (rs : BitVec 5) (off v : Bit
 `htif_load`/`htif_store`): in the CLINT, `msip`, `mtimecmp` and its high half, `mtime` and its high
 half (offsets from the CLINT's base); otherwise, in HTIF's window, `tohost` and `tohost + 4`. -/
 def devReg (a : Arch_Model.Machine) (p : BitVec 34) : Bool :=
-  if Arch_Model.within_clint p 4 then
-    let o := p - Arch_Model.plat_clint_base
+  if Arch_Model.within_clint a.plat p 4 then
+    let o := p - a.plat.clint_base
     o == Arch_Model.MSIP_BASE || o == Arch_Model.MTIMECMP_BASE || o == Arch_Model.MTIMECMP_BASE_HI || o == Arch_Model.MTIME_BASE ||
       o == Arch_Model.MTIME_BASE_HI
   else
@@ -504,17 +507,17 @@ theorem DevOK.mmio_w {v : BitVec 32} {w : Nat} (hm : DevOK a v w) :
   simp only [Arch_Model.within_mmio_readable, Arch_Model.within_htif_readable, Arch_Model.within_mmio_writable] at this ⊢
   simpa using this
 
-theorem DevOK.congr {a' : Arch_Model.Machine} {v : BitVec 32} {w : Nat} (hm : DevOK a v w) (hh : a'.htif = a.htif) :
-    DevOK a' v w where
+theorem DevOK.congr {a' : Arch_Model.Machine} {v : BitVec 32} {w : Nat} (hm : DevOK a v w) (hh : a'.htif = a.htif)
+    (hp : a'.plat = a.plat := by rfl) : DevOK a' v w where
   width := hm.width
   aligned := hm.aligned
   mmio := by
     have := hm.mmio
     unfold Arch_Model.within_mmio_readable Arch_Model.within_htif_readable Arch_Model.within_htif_writable at this ⊢
-    rw [hh]; exact this
-  reg := by have := hm.reg; unfold devReg at this ⊢; rw [hh]; exact this
+    rw [hh, hp]; exact this
+  reg := by have := hm.reg; unfold devReg at this ⊢; rw [hh, hp]; exact this
 
-theorem htif_window_base {p : BitVec 34} {w : Nat} (hc : Arch_Model.within_clint p w = false)
+theorem htif_window_base {p : BitVec 34} {w : Nat} (hc : Arch_Model.within_clint a.plat p w = false)
     (hm : Arch_Model.within_mmio_readable a p w = true) : ∃ b, a.htif.tohost_base = some b := by
   have hh : Arch_Model.within_htif_writable a p w = true := by
     simp only [Arch_Model.within_mmio_readable, Arch_Model.within_htif_readable, hc, Bool.false_or, Bool.and_eq_true] at hm
@@ -531,7 +534,7 @@ theorem DevOK.read_ok {v : BitVec 32} {w : Nat} (hm : DevOK a v w) :
   have hr := hm.reg
   unfold devReg at hr
   unfold Arch_Model.mmio_read
-  cases hc : Arch_Model.within_clint (v.zeroExtend 34) 4
+  cases hc : Arch_Model.within_clint a.plat (v.zeroExtend 34) 4
   · obtain ⟨b, hb⟩ := htif_window_base hc hm.mmio
     have hh : Arch_Model.within_htif_readable a (v.zeroExtend 34) 4 = true := by
       simpa [Arch_Model.within_mmio_readable, hc] using hm.mmio
@@ -550,7 +553,7 @@ theorem DevOK.write_ok {v : BitVec 32} {w : Nat} (hm : DevOK a v w) (d : BitVec 
   have hr := hm.reg
   unfold devReg at hr
   unfold Arch_Model.mmio_write
-  cases hc : Arch_Model.within_clint (v.zeroExtend 34) 4
+  cases hc : Arch_Model.within_clint a.plat (v.zeroExtend 34) 4
   · obtain ⟨b, hb⟩ := htif_window_base hc hm.mmio
     have hh : Arch_Model.within_htif_writable a (v.zeroExtend 34) 4 = true := by
       simpa [Arch_Model.within_mmio_readable, Arch_Model.within_htif_readable, hc] using hm.mmio

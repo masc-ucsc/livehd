@@ -86,7 +86,7 @@ theorem mem_write_cview (m : M) (s : CS) (h : COk m s) (a : UInt32) (n : Nat) (m
       (.Ok true, { cview m s with mem := writeBytes (viewMem s.pages) a.toNat n d }) := by
   obtain ⟨_, hge, hok, hend⟩ := ram_parts m.k a n mask hmask hn hr
   have hn4 : n ≤ 4 := by rcases hn with rfl | rfl | rfl <;> omega
-  rw [mem_write_ram { m with pages := s.pages } (inv_pages m s h) a n hn4 hge hend hok d (cview m s) rfl]
+  rw [mem_write_ram { m with pages := s.pages } (inv_pages m s h) a n hn4 hge hend hok d (cview m s) rfl rfl]
   simp only [write_ram, zext34_toNat]
   rfl
 

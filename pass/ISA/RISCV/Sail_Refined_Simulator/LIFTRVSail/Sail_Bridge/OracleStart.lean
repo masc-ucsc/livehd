@@ -83,15 +83,22 @@ theorem segsInsert_get (k : Nat) : ∀ (l : List HDLProof.Run.Segment) (m : Std.
       simp only [foldl_insert_range, segStep, covers]
       by_cases hc : seg.addr ≤ k ∧ k < seg.addr + seg.memsz <;> simp [hc]
 
-/-- The oracle's start memory as folds: the RAM fill, then each segment's bytes. -/
-theorem initMem_eq (img : HDLProof.Run.Image) (F : Nat) :
-    LIFTRVSail.Sail_Oracle.initMem img F =
-      segsInsert img.segments.toList ((List.range (F * 1024)).foldl (fun m i => m.insert (0x80000000 + i) 0) ∅) := by
-  simp only [LIFTRVSail.Sail_Oracle.initMem, Id.run, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size,
+/-- The oracle's start memory with the fill from `base`, as folds: the RAM fill, then each segment's
+bytes. -/
+theorem initMemAt_eq (base : Nat) (img : HDLProof.Run.Image) (F : Nat) :
+    LIFTRVSail.Sail_Oracle.initMemAt base img F =
+      segsInsert img.segments.toList ((List.range (F * 1024)).foldl (fun m i => m.insert (base + i) 0) ∅) := by
+  simp only [LIFTRVSail.Sail_Oracle.initMemAt, Id.run, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size,
     Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one, List.range'_eq_map_range, List.forIn_map, Nat.zero_add,
     List.forIn_pure_yield_eq_foldl, bind_pure, pure_bind, segByte_ofNat, Array.forIn_pure_yield_eq_foldl,
     List.map_id', segsInsert, ← Array.foldl_toList]
   rfl
+
+/-- The oracle's start memory as folds: the RAM fill, then each segment's bytes. -/
+theorem initMem_eq (img : HDLProof.Run.Image) (F : Nat) :
+    LIFTRVSail.Sail_Oracle.initMem img F =
+      segsInsert img.segments.toList ((List.range (F * 1024)).foldl (fun m i => m.insert (0x80000000 + i) 0) ∅) :=
+  initMemAt_eq 0x80000000 img F
 
 /-- The number of KiB of RAM in this configuration (2 GiB): `lift_oracle fill:2097152` makes every
 RAM byte present. -/
@@ -99,12 +106,14 @@ def ramKiB : Nat := 2097152
 
 /-- With the whole RAM filled, every RAM byte of the oracle's start memory is present and holds the
 image's byte (`imageMem`). -/
-theorem initMem_ram (img : HDLProof.Run.Image) (k : Nat) (hk : inRAM k) :
+theorem initMem_ram (img : HDLProof.Run.Image) (k : Nat) (hk : inRAM Arch_Model.Platform.lift k) :
     (LIFTRVSail.Sail_Oracle.initMem img ramKiB).get? k = some (imageMem img k) := by
   rw [initMem_eq, segsInsert_get, foldl_insert_range 0x80000000 (fun _ => 0)]
-  have hk2 : k < 2 ^ 32 := by have := hk.2; simp [Arch_Model.plat_ram_base, Arch_Model.plat_ram_size] at this; omega
-  have hk3 : 0x80000000 ≤ k ∧ k < 0x80000000 + ramKiB * 1024 := by
-    have := hk; simp [inRAM, Arch_Model.plat_ram_base, Arch_Model.plat_ram_size] at this; unfold ramKiB; omega
+  have hk' := hk
+  simp only [inRAM, Arch_Model.Platform.lift_ram_base, Arch_Model.Platform.lift_ram_size, Arch_Model.plat_ram_base,
+    Arch_Model.plat_ram_size] at hk'
+  have hk2 : k < 2 ^ 32 := by omega
+  have hk3 : 0x80000000 ≤ k ∧ k < 0x80000000 + ramKiB * 1024 := by unfold ramKiB; omega
   unfold imageMem imageByte?
   rw [ite_t hk2, ← Array.foldl_toList]
   cases img.segments.toList.foldl (segStep k) none with
@@ -115,14 +124,20 @@ theorem initMem_ram (img : HDLProof.Run.Image) (k : Nat) (hk : inRAM k) :
 
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 10000000 in
-/-- **The oracle's registers** before the start sequence (`initRegs`, every register at its
-default) are at their reset values. One lookup through `initRegs`'s 166 inserts per register
-`resetVal` names. -/
-theorem initRegs_atReset (img : HDLProof.Run.Image) (F : Nat) : RegsAtReset (LIFTRVSail.Sail_Oracle.startState img F) := by
+/-- **The oracle's registers** before the start sequence, with the fill from any `base`
+(`initRegs`, every register at its default), are at their reset values. One lookup through
+`initRegs`'s 166 inserts per register `resetVal` names. -/
+theorem initRegs_atReset_at (base : Nat) (img : HDLProof.Run.Image) (F : Nat) :
+    RegsAtReset (LIFTRVSail.Sail_Oracle.startStateAt base img F) := by
   intro r hr
   cases r <;> simp only [resetVal, ne_eq, not_true_eq_false] at hr ⊢ <;>
-    simp only [LIFTRVSail.Sail_Oracle.startState, LIFTRVSail.Sail_Oracle.initRegs, Std.ExtDHashMap.get?_insert, reduceCtorEq,
+    simp only [LIFTRVSail.Sail_Oracle.startStateAt, LIFTRVSail.Sail_Oracle.initRegs, Std.ExtDHashMap.get?_insert, reduceCtorEq,
       beq_iff_eq, dite_false, dite_true, Std.ExtDHashMap.get?_insert_self] <;> rfl
+
+/-- **The oracle's registers** before the start sequence (`initRegs`, every register at its
+default) are at their reset values. -/
+theorem initRegs_atReset (img : HDLProof.Run.Image) (F : Nat) : RegsAtReset (LIFTRVSail.Sail_Oracle.startState img F) :=
+  initRegs_atReset_at 0x80000000 img F
 
 /-! ## The start -/
 

@@ -28,7 +28,7 @@ theorem arch_translateAddr (v : BitVec 32) (t : Arch_Model.AccessType) :
 /-- `Arch_Model`'s load from RAM, aligned, outside the CLINT and HTIF: the bytes. -/
 theorem arch_vmem_read (rs : BitVec 5) (off v : BitVec 32) (hv : Arch_Model.rX_bits a rs + off = v) (w : Nat)
     (hal : v.toNat % w = 0) (hm : Arch_Model.within_mmio_readable a (v.zeroExtend 34) w = false)
-    (hp : Arch_Model.within_phys_mem (v.zeroExtend 34) w = true) :
+    (hp : Arch_Model.within_phys_mem a.plat (v.zeroExtend 34) w = true) :
     Arch_Model.vmem_read a rs off w .Read = .Ok (Arch_Model.readBytes a.mem w v.toNat) := by
   have hz : (v.zeroExtend 34).toNat = v.toNat := by simp; omega
   simp [Arch_Model.vmem_read, Arch_Model.ext_data_get_addr, hv, Arch_Model.check_misaligned, Arch_Model.plat_enable_misaligned_access,
@@ -38,7 +38,7 @@ theorem arch_vmem_read (rs : BitVec 5) (off v : BitVec 32) (hv : Arch_Model.rX_b
 /-- `Arch_Model`'s store to RAM, aligned, outside the CLINT and HTIF: `writeBytes`. -/
 theorem arch_vmem_write (rs : BitVec 5) (off v : BitVec 32) (hv : Arch_Model.rX_bits a rs + off = v) (w : Nat)
     (data : BitVec (8 * w)) (hal : v.toNat % w = 0) (hm : Arch_Model.within_mmio_writable a (v.zeroExtend 34) w = false)
-    (hp : Arch_Model.within_phys_mem (v.zeroExtend 34) w = true) :
+    (hp : Arch_Model.within_phys_mem a.plat (v.zeroExtend 34) w = true) :
     Arch_Model.vmem_write a rs off w data .Write = (.Ok true, { a with mem := Arch_Model.writeBytes a.mem v.toNat w data }) := by
   have hz : (v.zeroExtend 34).toNat = v.toNat := by simp; omega
   simp [Arch_Model.vmem_write, Arch_Model.ext_data_get_addr, hv, Arch_Model.check_misaligned, Arch_Model.plat_enable_misaligned_access,
@@ -50,11 +50,11 @@ configuration decodes, aligned, every byte in RAM, and not the CLINT or the HTIF
 structure MemOK (a : Arch_Model.Machine) (v : BitVec 32) (w : Nat) : Prop where
   width : w = 1 ∨ w = 2 ∨ w = 4
   aligned : v.toNat % w = 0
-  ram : ∀ k, k < w → inRAM (v.toNat + k)
+  ram : ∀ k, k < w → inRAM a.plat (v.toNat + k)
   mmio_r : Arch_Model.within_mmio_readable a (v.zeroExtend 34) w = false
   mmio_w : Arch_Model.within_mmio_writable a (v.zeroExtend 34) w = false
 
-theorem MemOK.phys (hm : MemOK a v w) : Arch_Model.within_phys_mem (v.zeroExtend 34) w = true := by
+theorem MemOK.phys (hm : MemOK a v w) : Arch_Model.within_phys_mem a.plat (v.zeroExtend 34) w = true := by
   have hz : (v.zeroExtend 34).toNat = v.toNat := by simp; omega
   apply phys_of_ram _ w (by rcases hm.width with rfl | rfl | rfl <;> omega)
   rw [hz]; exact hm.ram
@@ -79,7 +79,7 @@ theorem exec_STORE (h : Rel a s) (imm : BitVec 12) (rs2 rs1 : BitVec 5) (w : Nat
   have hw4 : w ≤ 4 := by rcases hm.width with rfl | rfl | rfl <;> omega
   refine ⟨sailWrite s (Arch_Model.rX_bits a rs1 + imm.signExtend 32).toNat w (fun i =>
     (((Arch_Model.rX_bits a rs2).extractLsb (w * 8 - 1) 0).setWidth (8 * w)).extractLsb' (8 * i) 8),
-    ?_, ?_, Frame.writeBytes s _ w _ hm.ram⟩
+    ?_, ?_, Frame.writeBytes h _ w _ hm.ram⟩
   · rcases hm.width with rfl | rfl | rfl <;>
     sail_simp [Instr.toSail, execute, execute_STORE, sign_extend, Sail.BitVec.signExtend, hs, h.rX_bits,
       Arch_Model.execute, Arch_Model.execute_STORE, ha, resToSail, LeanRV32IMC.Functions.xlen_bytes, hw4] <;>

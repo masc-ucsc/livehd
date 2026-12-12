@@ -126,19 +126,18 @@ variable {a : Arch_Model.Machine} {s : St}
 
 set_option maxHeartbeats 4000000 in
 theorem Rel.within_phys_mem (h : Rel a s) (p : BitVec 34) (w : Nat) :
-    LeanRV32IMC.Functions.within_phys_mem (.Physaddr p) (w : Int) s = EStateM.Result.ok (Arch_Model.within_phys_mem p w) s := by
+    LeanRV32IMC.Functions.within_phys_mem (.Physaddr p) (w : Int) s = EStateM.Result.ok (Arch_Model.within_phys_mem a.plat p w) s := by
   sail_simp [↓Bool.and_eq_true, ↓Bool.or_eq_true, ↓decide_eq_true_eq, LeanRV32IMC.Functions.within_phys_mem, h.readReg .plat_ram_base _ rfl, h.readReg .plat_ram_size _ rfl,
     h.readReg .plat_rom_base _ rfl, h.readReg .plat_rom_size _ rfl, Sail.BitVec.toNatInt, get_config_print_platform]
   split <;> (try split) <;> simp only [EStateM.pure, EStateM.Result.ok.injEq, and_true] <;> rw [eq_comm, Bool.eq_iff_iff] <;> unfold Arch_Model.within_phys_mem <;>
-    simp [↓Bool.and_eq_true, ↓Bool.or_eq_true, ↓decide_eq_true_eq, Arch_Model.plat_ram_base, Arch_Model.plat_ram_size,
-      Arch_Model.plat_rom_base, Arch_Model.plat_rom_size] <;> omega
+    simp [↓Bool.and_eq_true, ↓Bool.or_eq_true, ↓decide_eq_true_eq] <;> omega
 
 set_option maxHeartbeats 4000000 in
 theorem Rel.within_clint (h : Rel a s) (p : BitVec 34) (w : Nat) :
-    LeanRV32IMC.Functions.within_clint (.Physaddr p) w s = EStateM.Result.ok (Arch_Model.within_clint p w) s := by
+    LeanRV32IMC.Functions.within_clint (.Physaddr p) w s = EStateM.Result.ok (Arch_Model.within_clint a.plat p w) s := by
   dsimp only [LeanRV32IMC.Functions.within_clint, Sail.BitVec.toNatInt]
   sail_simp [LeanRV32IMC.Functions.within_clint, h.readReg .plat_clint_base _ rfl, h.readReg .plat_clint_size _ rfl,
-    Sail.BitVec.toNatInt, Arch_Model.within_clint, Arch_Model.plat_clint_base, Arch_Model.plat_clint_size]
+    Sail.BitVec.toNatInt, Arch_Model.within_clint]
   rw [Bool.eq_iff_iff]; simp; omega
 
 set_option maxHeartbeats 4000000 in
@@ -197,8 +196,8 @@ theorem Rel.translateAddr (h : Rel a s) (v : BitVec 32) (t : AccessType Unit) :
 
 /-- A read of `w` bytes from RAM (outside the CLINT and the HTIF window) returns `Arch_Model`'s bytes. -/
 theorem Rel.mem_read (h : Rel a s) (t : AccessType Unit) (p : BitVec 34) (w : Nat)
-    (hm : Arch_Model.within_mmio_readable a p w = false) (hp : Arch_Model.within_phys_mem p w = true)
-    (hb : ∀ k, k < w → inRAM (p.toNat + k)) :
+    (hm : Arch_Model.within_mmio_readable a p w = false) (hp : Arch_Model.within_phys_mem a.plat p w = true)
+    (hb : ∀ k, k < w → inRAM a.plat (p.toNat + k)) :
     LeanRV32IMC.Functions.mem_read t (.Physaddr p) w false false false s =
       EStateM.Result.ok (Sail.Result.Ok (Arch_Model.readBytes a.mem w p.toNat)) s := by
   have hr := readBytes_eq s a.mem w p.toNat (fun k hk => h.mem _ (hb k hk))
@@ -213,7 +212,7 @@ theorem Rel.mem_read (h : Rel a s) (t : AccessType Unit) (p : BitVec 34) (w : Na
 
 /-- A write of `w` bytes to RAM (outside the CLINT and the HTIF window) writes `Arch_Model`'s bytes. -/
 theorem Rel.mem_write_value (h : Rel a s) (p : BitVec 34) (w : Nat) (v : BitVec (8 * w))
-    (hm : Arch_Model.within_mmio_writable a p w = false) (hp : Arch_Model.within_phys_mem p w = true) :
+    (hm : Arch_Model.within_mmio_writable a p w = false) (hp : Arch_Model.within_phys_mem a.plat p w = true) :
     LeanRV32IMC.Functions.mem_write_value (.Physaddr p) w v false false false s =
       EStateM.Result.ok (Sail.Result.Ok true) (sailWrite s p.toNat w (fun i => v.extractLsb' (8 * i) 8)) := by
   have hw := h.within_phys_mem p w
@@ -248,23 +247,24 @@ theorem Rel.writeBytes (h : Rel a s) (addr w : Nat) (v : BitVec (8 * w)) :
     · exact h.mem k hk
   inv := h.inv.congr rfl rfl rfl h.inv.pc0
 
-/-- A write of RAM bytes keeps the frame. -/
-theorem Frame.writeBytes (s : St) (addr w : Nat) (g : Nat → BitVec 8) (hb : ∀ k, k < w → inRAM (addr + k)) :
+/-- A write of RAM bytes (RAM of the machine `s` holds) keeps the frame. -/
+theorem Frame.writeBytes (h : Rel a s) (addr w : Nat) (g : Nat → BitVec 8) (hb : ∀ k, k < w → inRAM a.plat (addr + k)) :
     Frame s (sailWrite s addr w g) := by
-  refine ⟨fun r _ _ => by rw [sailWrite_regs], fun k hk => ?_⟩
+  refine ⟨fun r _ _ => by rw [sailWrite_regs], fun k hk => ?_, by rw [sailWrite_regs], by rw [sailWrite_regs]⟩
   rw [sailWrite_get, ite_neg']
   intro ⟨h1, h2⟩
   apply hk
   have := hb (k - addr) (by omega)
-  rwa [show addr + (k - addr) = k by omega] at this
+  rw [show addr + (k - addr) = k by omega] at this
+  exact (h.inRAMs_iff k).2 this
 
-theorem phys_of_ram (p : BitVec 34) (w : Nat) (hw : 0 < w) (hb : ∀ k, k < w → inRAM (p.toNat + k)) :
-    Arch_Model.within_phys_mem p w = true := by
+theorem phys_of_ram {pl : Arch_Model.Platform} (p : BitVec 34) (w : Nat) (hw : 0 < w)
+    (hb : ∀ k, k < w → inRAM pl (p.toNat + k)) : Arch_Model.within_phys_mem pl p w = true := by
   have h0 := hb 0 hw
   have h1 := hb (w - 1) (by omega)
-  simp only [inRAM, Arch_Model.plat_ram_base, Arch_Model.plat_ram_size] at h0 h1
+  simp only [inRAM] at h0 h1
   unfold Arch_Model.within_phys_mem
-  simp [↓Bool.and_eq_true, ↓Bool.or_eq_true, ↓decide_eq_true_eq, Arch_Model.plat_ram_base, Arch_Model.plat_ram_size]
+  simp [↓Bool.and_eq_true, ↓Bool.or_eq_true, ↓decide_eq_true_eq]
   omega
 
 theorem tmod_nat (m n : Nat) : Int.tmod (m : Int) (n : Int) = ((m % n : Nat) : Int) := rfl
@@ -272,7 +272,7 @@ theorem tmod_nat (m n : Nat) : Int.tmod (m : Int) (n : Int) = ((m % n : Nat) : I
 theorem Rel.vmem_read (h : Rel a s) (rs : BitVec 5) (off v : BitVec 32) (hv : Arch_Model.rX_bits a rs + off = v)
     (w : Nat) (hw : w = 1 ∨ w = 2 ∨ w = 4) (hal : v.toNat % w = 0)
     (hm : Arch_Model.within_mmio_readable a (v.zeroExtend 34) w = false)
-    (hb : ∀ k, k < w → inRAM (v.toNat + k)) :
+    (hb : ∀ k, k < w → inRAM a.plat (v.toNat + k)) :
     LeanRV32IMC.Functions.vmem_read (regidx.Regidx rs) off w (AccessType.Read Data) false false false s =
       EStateM.Result.ok (Sail.Result.Ok (Arch_Model.readBytes a.mem w v.toNat)) s := by
   have hp : (v.zeroExtend 34).toNat = v.toNat := by simp; omega
@@ -290,7 +290,7 @@ theorem Rel.vmem_read (h : Rel a s) (rs : BitVec 5) (off v : BitVec 32) (hv : Ar
 theorem Rel.vmem_write (h : Rel a s) (rs : BitVec 5) (off v : BitVec 32) (hv : Arch_Model.rX_bits a rs + off = v)
     (w : Nat) (hw : w = 1 ∨ w = 2 ∨ w = 4) (hal : v.toNat % w = 0)
     (hm : Arch_Model.within_mmio_writable a (v.zeroExtend 34) w = false)
-    (hb : ∀ k, k < w → inRAM (v.toNat + k)) (data : BitVec (8 * w)) :
+    (hb : ∀ k, k < w → inRAM a.plat (v.toNat + k)) (data : BitVec (8 * w)) :
     LeanRV32IMC.Functions.vmem_write (regidx.Regidx rs) off w data (AccessType.Write Data) false false false s =
       EStateM.Result.ok (Sail.Result.Ok true) (sailWrite s v.toNat w (fun i => data.extractLsb' (8 * i) 8)) := by
   have hp : (v.zeroExtend 34).toNat = v.toNat := by simp; omega

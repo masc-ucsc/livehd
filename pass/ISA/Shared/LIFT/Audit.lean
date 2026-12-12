@@ -17,6 +17,7 @@ import LIFT.ISemBridge
 import LIFT.ISemCompile
 import LIFT.ISemGen
 import LIFT.RTL
+import LIFT.RTLLive
 import LIFT.RTLToy
 import LeanSemanticPrimitives.Projection.AxiomGate
 
@@ -113,6 +114,13 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.fast_rtl_streams
 #audit_axioms LIFT.fast_rtl_prefix
 #audit_axioms LIFT.fast_rtl_result
+-- progress (`RTLLive.lean`, milestone M3b): Kahn's argument on a confluent spec, and under the
+-- environment's justice the design shows every event of the engine's run (a prefix of its streams)
+#audit_axioms LIFT.Live.chan_append
+#audit_axioms LIFT.Live.run_move_front
+#audit_axioms LIFT.Live.live
+#audit_axioms LIFT.fast_rtl_live_any
+#audit_axioms LIFT.fast_rtl_live
 -- the toy instance (`RTLToy.lean`, M3a's self-test): the engine's contract, the toy spec certificate's
 -- step evaluated in the kernel, the model's refinement and environment, the start from the map's
 -- init, and `fast_rtl_streams` at the toy spec

@@ -67,9 +67,10 @@ a store's response is the word before the store, and PicoRV32 ignores it.
   memory's answer: the image's word after the earlier requests' writes).
 - pico_proofs (M3b): the reference's run refines Run 3's ISA spec S, and through it a PicoRV32 core
   that passed its refinement check shows the same record on its ports.
-- Not proved: that this profile is RISC-V as Sail defines it (route 1's `Arch_Model` with traps
-  that halt); the instruction semantics here are written from the RISC-V spec and checked only
-  through S against PicoRV32. Not tested against Spike or Sail.
+- `Pico_Arch_Proof.lean` (R1-L6): this profile is route 1's `Arch_Model` on the pico platform, step by
+  step, on the pico class (`Pico_Arch.lean`: no CSR instruction, MRET, WFI, FENCE.I or reserved
+  FENCE.TSO encoding; no store into the prefetched word), with traps that halt; and through the
+  bridge, Sail's model. Tested against Sail and `Arch_Model` by `lift_lockstep pico`.
 -/
 import LIFT.RTL
 import LIFT.Mem

@@ -92,14 +92,13 @@ with C on), the four bytes are in RAM and not a device's, and the low half-word 
 compressed instruction. -/
 structure FetchOK (a : Arch_Model.Machine) : Prop where
   align : (Arch_Model.access a.pc 1 != 0#1 && !Arch_Model.currentlyEnabled a .Ext_Zca) = false
-  ram : ∀ k, k < 4 → inRAM (a.pc.toNat + k)
+  ram : ∀ k, k < 4 → inRAM a.plat (a.pc.toNat + k)
   mmio_lo : Arch_Model.within_mmio_readable a (a.pc.zeroExtend 34) 2 = false
   mmio_hi : Arch_Model.within_mmio_readable a ((a.pc + 2#32).zeroExtend 34) 2 = false
   word : Arch_Model.isRVC (Arch_Model.readBytes a.mem 2 a.pc.toNat) = false
 
 theorem FetchOK.pc2 (hf : FetchOK a) : (a.pc + 2#32).toNat = a.pc.toNat + 2 := by
-  have := hf.ram 3 (by omega)
-  simp only [inRAM, Arch_Model.plat_ram_base, Arch_Model.plat_ram_size] at this
+  have := (hf.ram 3 (by omega)).lt
   rw [BitVec.toNat_add]; simp; omega
 
 theorem arch_fetch (hf : FetchOK a) (h0 : a.pc[0] = false) : Arch_Model.fetch a = .F_Base (fetchWord a) := by

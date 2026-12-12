@@ -7,6 +7,7 @@
     lift_lockstep control
     lift_lockstep random [count:N] [steps:N] [seed:S] [body:N]
     lift_lockstep decode [count:N] [seed:S]
+    lift_lockstep pico <bin>... [max:N] [fill:KiB]
 
 `Arch_Model` (`LIFTRVSail/Arch_Model`) is LIFT's plain model of Sail RISC-V's RV32IMC configuration. This
 driver runs it and Sail's own Lean model (`LeanRV32IMC`) side by side on the same program.
@@ -32,6 +33,7 @@ Compared after every step (and after the start):
 - every CSR `Arch_Model` models: mstatus (64 bits), misa, mie, mip, mtvec, mscratch, mepc, mcause,
   mtval, mcountinhibit, mcycle, minstret, mtime, mtimecmp, tselect, and minstret_increment;
 - the HTIF state: tohost_base, tohost, done, exit_code, cmd_write, payload_writes;
+- the platform's memory map: Sail's six `plat_*` registers against `Arch_Model`'s `Machine.plat`;
 - the memory bytes the step's store wrote (the store's address and width, from the instruction);
 - on Sail's side, the registers `Arch_Model` takes as constants (`Arch_Model/Machine.lean`): medeleg, mideleg,
   mcounteren, scounteren, menvcfg, senvcfg, mseccfg, satp, mcyclecfg, minstretcfg, elp, the
@@ -59,7 +61,9 @@ every opcode × funct3 × funct7 (three register choices) and on `count` random 
 import LeanRV32IMC
 import HDLProof.Run.Image
 import LIFTRVSail.Sail_Oracle.Regs
+import LIFTRVSail.Sail_Oracle.Start
 import LIFTRVSail.Sail_Oracle.Programs
+import LIFTRVSail.Pico_Arch
 import LIFTRVSail.Arch_Model.Step
 import LIFTRVSail.EngineLockstep
 import LeanSemanticPrimitives.Sim.Engine_Lockstep
@@ -165,7 +169,14 @@ def fields : Array Field := Id.run do
     ⟨"htif_done", fun s => get s .htif_done (fun b => if b then 1 else 0), fun m => if m.htif.done then 1 else 0⟩,
     ⟨"htif_exit_code", fun s => get s .htif_exit_code (·.toNat), fun m => m.htif.exit_code.toNat⟩,
     ⟨"htif_cmd_write", fun s => get s .htif_cmd_write (·.toNat), fun m => m.htif.cmd_write.toNat⟩,
-    ⟨"htif_payload_writes", fun s => get s .htif_payload_writes (·.toNat), fun m => m.htif.payload_writes.toNat⟩]
+    ⟨"htif_payload_writes", fun s => get s .htif_payload_writes (·.toNat), fun m => m.htif.payload_writes.toNat⟩,
+    -- the platform's memory map: Sail's registers, `Arch_Model`'s `Machine.plat`
+    ⟨"plat_ram_base", fun s => get s .plat_ram_base (·.toNat), fun m => m.plat.ram_base.toNat⟩,
+    ⟨"plat_ram_size", fun s => get s .plat_ram_size (·.toNat), fun m => m.plat.ram_size.toNat⟩,
+    ⟨"plat_rom_base", fun s => get s .plat_rom_base (·.toNat), fun m => m.plat.rom_base.toNat⟩,
+    ⟨"plat_rom_size", fun s => get s .plat_rom_size (·.toNat), fun m => m.plat.rom_size.toNat⟩,
+    ⟨"plat_clint_base", fun s => get s .plat_clint_base (·.toNat), fun m => m.plat.clint_base.toNat⟩,
+    ⟨"plat_clint_size", fun s => get s .plat_clint_size (·.toNat), fun m => m.plat.clint_size.toNat⟩]
   return fs
 
 /-- Sail registers `Arch_Model` takes as constants, with their values (`Arch_Model/Machine.lean`). -/
@@ -616,8 +627,99 @@ def decode (count seed : Nat) : IO UInt32 := do
   IO.println s!"FAIL lift_lockstep_decode: {bad} of {n + 1} decodes differ"
   return 1
 
+/-! ## The pico platform (milestone M3b, R1-L6)
+
+`lift_lockstep pico <bin>...`: each file is a raw program image loaded at address 0. Three models
+run it side by side on the pico platform:
+- Sail's model from `startSeqPico` (`Sail_Oracle/Start.lean`: the platform registers set after
+  `sail_model_init`, reset at 0, `misa` RV32I, no HTIF, no `init_boot_requirements`), the first `fill`
+  KiB of RAM from address 0 zero, then the image;
+- `Arch_Model` from `Pico.archStart`;
+- the `pico` profile (`Pico.next`, what `lift_run profile:pico` runs) from its start, after its
+  reset fetch.
+
+After the start and after every step, Sail's state is compared with `Arch_Model`'s (`diffs`, and the
+bytes of the step's store); before every step, the profile's record of the step with `Arch_Model`'s
+(`Pico.archTxs`), and the reset fetch with `Pico.resetTx`. A run ends at the first step that traps
+(the profile halts there), at the first step outside the pico class (`Pico.stepOK` false: reported),
+or at `max` steps. A test of `Pico.trace_eq` and `Sail_Bridge.pico_arch_eq_sail`, not a proof. -/
+
+/-- One program on the pico platform: `(status, steps, events, line)`; status `SAME`, `OUTSIDE`
+(left the class at the reported step, the same before it), `DIFF` or `ERROR`. -/
+def picoOne (name : String) (bytes : ByteArray) (fillKiB maxSteps : Nat) : String × Nat × Nat × String := Id.run do
+  let img : HDLProof.Run.Image := { segments := #[{ addr := 0, bytes := bytes, memsz := bytes.size }], entry := 0 }
+  let mut st ← match runM LIFTRVSail.Sail_Oracle.startSeqPico (LIFTRVSail.Sail_Oracle.startStateAt 0 img fillKiB) with
+    | (.ok (), s) => pure s
+    | (.error e, _) => return ("ERROR", 0, 0, s!"{name} ERROR start: {e}")
+  let mut a := Pico.archStart img
+  let d0 := diffs st a
+  if !d0.isEmpty then
+    return ("DIFF", 0, 0, s!"{name} DIFF step=0 (after the start)\n" ++ "\n".intercalate d0.toList)
+  let (ps0, r0) := Pico.next (Pico.start img none)
+  if r0 != [Pico.resetTx img] then return ("DIFF", 0, 0, s!"{name} DIFF the reset fetch")
+  let mut ps := ps0
+  let mut cnt := 0
+  let mut events := 1
+  for k in [0:maxSteps] do
+    if !Pico.stepOK a then
+      return ("OUTSIDE", k, events, s!"{name} OUTSIDE step={k} pc={hex a.pc.toNat} insn={insnText a}: not in the pico class; the same before it")
+    let tA := Pico.archTxs a
+    let (ps', tP) := Pico.next ps
+    if tA != tP then
+      return ("DIFF", k, events, s!"{name} DIFF step={k} pc={hex a.pc.toNat} insn={insnText a}: the profile's record and Arch_Model's differ")
+    events := events + tA.length
+    let trapped := Pico.archTraps a
+    let fp := storeFootprint a
+    -- Sail: one iteration of the oracle's loop (`try_step`, then `tick_clock` every second step)
+    match runM (try_step cnt true) st with
+    | (.error e, _) => return ("ERROR", k, events, s!"{name} ERROR step={k + 1}: Sail: {e}")
+    | (.ok w, s1) =>
+      if w then return ("DIFF", k, events, s!"{name} DIFF step={k + 1}: Sail waits")
+      st := s1
+    -- Arch_Model: its driver step (the same tick)
+    match Arch_Model.driverStep a cnt with
+    | none => return ("ERROR", k, events, s!"{name} ERROR step={k + 1}: Arch_Model stopped")
+    | some (a', cnt') =>
+      if cnt' == 0 then
+        match runM (tick_clock ()) st with
+        | (.error e, _) => return ("ERROR", k, events, s!"{name} ERROR step={k + 1} tick_clock: Sail: {e}")
+        | (.ok _, s2) => st := s2
+      a := a'
+      cnt := cnt'
+    let mut d := diffs st a
+    if let some (ad, wd) := fp then
+      for j in [0:wd] do
+        let sb := sailByte st (ad + j)
+        let ab := (a.mem (ad + j)).toNat
+        if sb != ab then d := d.push (EngineLockstep.memLine (ad + j) "sail" sb "arch" ab)
+    if !d.isEmpty then
+      return ("DIFF", k + 1, events, s!"{name} DIFF step={k + 1}\n" ++ "\n".intercalate d.toList)
+    if trapped then
+      return ("SAME", k + 1, events, s!"{name} SAME steps={k + 1} events={events} (ends with a trap)")
+    ps := ps'
+  return ("SAME", maxSteps, events, s!"{name} SAME steps={maxSteps} events={events} (max)")
+
+/-- `lift_lockstep pico <bin>...`. -/
+def pico (paths : List String) (fillKiB maxSteps : Nat) : IO UInt32 := do
+  let mut bad := 0
+  let mut same := 0
+  let mut outside := 0
+  let mut events := 0
+  let mut steps := 0
+  for p in paths do
+    let b ← IO.FS.readBinFile p
+    let (st, k, ev, line) := picoOne ((p.splitOn "/").getLast!) b fillKiB maxSteps
+    IO.println line
+    steps := steps + k
+    events := events + ev
+    if st == "SAME" then same := same + 1
+    else if st == "OUTSIDE" then outside := outside + 1
+    else bad := bad + 1
+  IO.println s!"lift_lockstep pico: {paths.length} programs, {same} the same to their end, {outside} the same up to a step outside the class, {bad} different; {steps} steps, {events} events"
+  return (if bad == 0 then 0 else 1)
+
 def usage : String :=
-  "usage: lift_lockstep <elf> [max:N] [fill:KiB] | selftest | control | random [count:N] [steps:N] [seed:S] [body:N] | decode [count:N] [seed:S]"
+  "usage: lift_lockstep <elf> [max:N] [fill:KiB] | selftest | control | random [count:N] [steps:N] [seed:S] [body:N] | decode [count:N] [seed:S] | pico <bin>... [max:N] [fill:KiB]"
 
 /-- `key:value` options with natural values. -/
 def opts (args : List String) (keys : List String) : Except String (List (String × Nat)) := do
@@ -640,6 +742,11 @@ def main (args : List String) : IO UInt32 := do
   | "random" :: rest =>
     match opts rest ["count", "steps", "seed", "body"] with
     | .ok os => random (getOpt os "count" 100) (getOpt os "steps" 2000) (getOpt os "seed" 1) (getOpt os "body" 1000)
+    | .error e => IO.eprintln s!"{e}\n{usage}"; return 2
+  | "pico" :: rest =>
+    let (os, paths) := rest.partition (fun a => (a.splitOn ":").length == 2)
+    match opts os ["max", "fill"] with
+    | .ok os => pico paths (getOpt os "fill" 64) (getOpt os "max" 1000000)
     | .error e => IO.eprintln s!"{e}\n{usage}"; return 2
   | "decode" :: rest =>
     match opts rest ["count", "seed"] with

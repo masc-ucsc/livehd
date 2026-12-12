@@ -8,12 +8,14 @@
   the pc, `nextPC`, the privilege, the CSRs `Arch_Model` models, `minstret_increment` and the HTIF
   state, and also the registers `Arch_Model` takes as constants (`Arch_Model/Machine.lean`): their Sail value
   is the constant;
-- `mem`: every RAM byte is present in Sail's memory map and equals `a`'s byte. RAM is
-  [0x80000000, 0x100000000) (`plat_ram_base`, `plat_ram_size`);
+- `mem`: every RAM byte is present in Sail's memory map and equals `a`'s byte. RAM is the
+  machine's platform's (`inRAM a.plat`: [0x80000000, 0x100000000) on the LIFT platform, [0, 2^32)
+  on the pico platform), which Sail's registers `plat_ram_base` and `plat_ram_size` hold (`o`);
 - `inv`: `Arch_Model`'s invariants (`Inv`).
 
 Every other Sail register is a frame: `Rel` says nothing about it, and `Frame s s'` says that a
-step left it unchanged (and every memory byte outside RAM too).
+step left it unchanged (and every memory byte outside RAM too, RAM as `s`'s registers
+`plat_ram_base` and `plat_ram_size` give it, which the step also keeps).
 
 The lemmas below read registers under `Rel` and keep `Rel` across Sail's register writes.
 -/
@@ -100,12 +102,13 @@ def expect (a : Machine) : (r : Register) → Option (RegisterType r)
   | .mhartid => some 0#32
   | .mconfigptr => some 0#32
   | .hart_state => some (.HART_ACTIVE ())
-  | .plat_ram_base => some (0x80000000#34 : BitVec 34)
-  | .plat_ram_size => some (0x80000000#34 : BitVec 34)
-  | .plat_rom_base => some (0x1000#34 : BitVec 34)
-  | .plat_rom_size => some (0x1000#34 : BitVec 34)
-  | .plat_clint_base => some (0x2000000#34 : BitVec 34)
-  | .plat_clint_size => some (0xC0000#34 : BitVec 34)
+  -- the platform's memory map (`Machine.plat`)
+  | .plat_ram_base => some a.plat.ram_base
+  | .plat_ram_size => some a.plat.ram_size
+  | .plat_rom_base => some a.plat.rom_base
+  | .plat_rom_size => some a.plat.rom_size
+  | .plat_clint_base => some a.plat.clint_base
+  | .plat_clint_size => some a.plat.clint_size
   | _ => none
 
 /-- A register `expect` fixes is not an integer register. -/
@@ -115,20 +118,33 @@ theorem expect_xidx {a : Machine} {r : Register} {v : RegisterType r} (h : expec
 
 /-- `expect` does not look at the integer registers. -/
 theorem expect_x {a a' : Machine} (h : a'.toState = { a.toState with x := a'.x }) (hn : a'.nextPC = a.nextPC)
-    (hi : a'.minstret_increment = a.minstret_increment) (hh : a'.htif = a.htif) (r : Register) :
-    expect a' r = expect a r := by
-  obtain ⟨⟨pc, x, csr, priv⟩, nextPC, mi, htif, mem⟩ := a
-  obtain ⟨⟨pc', x', csr', priv'⟩, nextPC', mi', htif', mem'⟩ := a'
+    (hi : a'.minstret_increment = a.minstret_increment) (hh : a'.htif = a.htif) (hp : a'.plat = a.plat)
+    (r : Register) : expect a' r = expect a r := by
+  obtain ⟨⟨pc, x, csr, priv⟩, nextPC, mi, htif, mem, plat⟩ := a
+  obtain ⟨⟨pc', x', csr', priv'⟩, nextPC', mi', htif', mem', plat'⟩ := a'
   simp only [LIFTRV.State.mk.injEq] at h
   obtain ⟨rfl, -, rfl, rfl⟩ := h
-  simp only at hn hi hh
-  subst hn hi hh
+  simp only at hn hi hh hp
+  subst hn hi hh hp
   cases r <;> rfl
 
-/-- RAM, as byte addresses: [0x80000000, 0x100000000). -/
-def inRAM (k : Nat) : Prop := Arch_Model.plat_ram_base ≤ k ∧ k < Arch_Model.plat_ram_base + Arch_Model.plat_ram_size
+/-- The RAM of the platform `pl`, as byte addresses: [`ram_base`, `ram_base + ram_size`). On the
+LIFT platform it is [0x80000000, 0x100000000); on the pico platform [0, 0x100000000). Every
+platform's RAM ends at or below 2^32 (`Platform.ram_fits`). -/
+def inRAM (pl : Arch_Model.Platform) (k : Nat) : Prop :=
+  pl.ram_base.toNat ≤ k ∧ k < pl.ram_base.toNat + pl.ram_size.toNat
 
-instance (k : Nat) : Decidable (inRAM k) := inferInstanceAs (Decidable (_ ∧ _))
+instance (pl : Arch_Model.Platform) (k : Nat) : Decidable (inRAM pl k) := inferInstanceAs (Decidable (_ ∧ _))
+
+/-- A RAM byte's address is below 2^32. -/
+theorem inRAM.lt {pl : Arch_Model.Platform} {k : Nat} (h : inRAM pl k) : k < 2 ^ 32 := by
+  have := pl.ram_fits; unfold inRAM at h; omega
+
+/-- RAM as Sail's state `s` gives it: the registers `plat_ram_base` and `plat_ram_size` are present,
+and `k` is in [base, base + size). The frame's memory clause uses it: `Frame` names no machine. -/
+def inRAMs (s : St) (k : Nat) : Prop :=
+  ∃ b z : BitVec 34, s.regs.get? .plat_ram_base = some b ∧ s.regs.get? .plat_ram_size = some z ∧
+    b.toNat ≤ k ∧ k < b.toNat + z.toNat
 
 /-! ## The relation -/
 
@@ -136,24 +152,54 @@ instance (k : Nat) : Decidable (inRAM k) := inferInstanceAs (Decidable (_ ∧ _)
 structure Rel (a : Machine) (s : St) : Prop where
   x : ∀ i : Fin 32, i.val ≠ 0 → xget s i.val = some (a.x i)
   o : ∀ (r : Register) (v : RegisterType r), expect a r = some v → s.regs.get? r = some v
-  mem : ∀ k, inRAM k → s.mem.get? k = some (a.mem k)
+  mem : ∀ k, inRAM a.plat k → s.mem.get? k = some (a.mem k)
   inv : Inv a
 
-/-- `s'` changes no Sail register outside those `Arch_Model` models (x1..x31 and `expect`'s), and no
-memory byte outside RAM. -/
+/-- Under `Rel`, RAM as Sail's registers give it is the machine's RAM. -/
+theorem Rel.inRAMs_iff {a : Machine} {s : St} (h : Rel a s) (k : Nat) : inRAMs s k ↔ inRAM a.plat k := by
+  have hb := h.o .plat_ram_base a.plat.ram_base rfl
+  have hz := h.o .plat_ram_size a.plat.ram_size rfl
+  constructor
+  · rintro ⟨b, z, h1, h2, h3, h4⟩
+    rw [hb, Option.some.injEq] at h1
+    rw [hz, Option.some.injEq] at h2
+    subst h1 h2
+    exact ⟨h3, h4⟩
+  · intro hk
+    exact ⟨a.plat.ram_base, a.plat.ram_size, hb, hz, hk.1, hk.2⟩
+
+/-- `s'` changes no Sail register outside those `Arch_Model` models (x1..x31 and `expect`'s), no memory
+byte outside RAM (`inRAMs s`, RAM as `s`'s registers give it), and not the registers `plat_ram_base`
+and `plat_ram_size` (so RAM is the same in `s'`). -/
 def Frame (s s' : St) : Prop :=
   (∀ r : Register, xidx r = 0 → (∀ a, expect a r = none) → s'.regs.get? r = s.regs.get? r) ∧
-  (∀ k, ¬ inRAM k → s'.mem.get? k = s.mem.get? k)
+  (∀ k, ¬ inRAMs s k → s'.mem.get? k = s.mem.get? k) ∧
+  s'.regs.get? .plat_ram_base = s.regs.get? .plat_ram_base ∧
+  s'.regs.get? .plat_ram_size = s.regs.get? .plat_ram_size
 
-theorem Frame.refl (s : St) : Frame s s := ⟨fun _ _ _ => rfl, fun _ _ => rfl⟩
+theorem Frame.refl (s : St) : Frame s s := ⟨fun _ _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩
+
+/-- Under the frame, RAM is the same in both states. -/
+theorem Frame.inRAMs_iff {s s' : St} (h : Frame s s') (k : Nat) : inRAMs s' k ↔ inRAMs s k := by
+  unfold inRAMs
+  rw [h.2.2.1, h.2.2.2]
 
 theorem Frame.trans {s1 s2 s3 : St} (h1 : Frame s1 s2) (h2 : Frame s2 s3) : Frame s1 s3 :=
-  ⟨fun r hx he => (h2.1 r hx he).trans (h1.1 r hx he), fun k hk => (h2.2 k hk).trans (h1.2 k hk)⟩
+  ⟨fun r hx he => (h2.1 r hx he).trans (h1.1 r hx he),
+   fun k hk => (h2.2.1 k (by rwa [h1.inRAMs_iff k])).trans (h1.2.1 k hk),
+   h2.2.2.1.trans h1.2.2.1, h2.2.2.2.trans h1.2.2.2⟩
 
-/-- Writing a register `Arch_Model` models keeps the frame. -/
-theorem Frame.setReg (s : St) (k : Register) (v : RegisterType k) (hk : xidx k ≠ 0 ∨ ∃ a, expect a k ≠ none) :
+/-- An integer register is neither `plat_ram_base` nor `plat_ram_size`. -/
+theorem not_plat_of_xidx {k : Register} (hk : xidx k ≠ 0) : k ≠ .plat_ram_base ∧ k ≠ .plat_ram_size :=
+  ⟨by rintro rfl; exact hk rfl, by rintro rfl; exact hk rfl⟩
+
+/-- Writing a register `Arch_Model` models, other than RAM's two (`plat_ram_base`, `plat_ram_size`;
+no step writes them, and the side condition holds by `decide` on a concrete register), keeps the
+frame. -/
+theorem Frame.setReg (s : St) (k : Register) (v : RegisterType k) (hk : xidx k ≠ 0 ∨ ∃ a, expect a k ≠ none)
+    (hp : k ≠ .plat_ram_base ∧ k ≠ .plat_ram_size := by decide) :
     Frame s (s.setReg k v) := by
-  refine ⟨fun r hx he => setReg_get_ne s v ?_, fun _ _ => rfl⟩
+  refine ⟨fun r hx he => setReg_get_ne s v ?_, fun _ _ => rfl, setReg_get_ne s v hp.1, setReg_get_ne s v hp.2⟩
   rintro rfl
   rcases hk with hk | ⟨a, ha⟩
   · exact hk hx
@@ -184,10 +230,13 @@ theorem Rel.rX_bits {a : Machine} {s : St} (h : Rel a s) (b : BitVec 5) :
 /-! ## Writes under `Rel` -/
 
 /-- Writing a register `expect` fixes, with the value of the new machine `a'`, keeps `Rel` when
-`a'` differs from `a` only there (and keeps the invariants). -/
+`a'` differs from `a` only there (and keeps the invariants). The register is not one of RAM's two
+(`plat_ram_base`, `plat_ram_size`), whose change would move RAM: the side condition holds by `decide`
+on a concrete register. -/
 theorem Rel.setReg {a a' : Machine} {s : St} (h : Rel a s) (k : Register) (v : RegisterType k)
     (hk : expect a' k = some v) (hr : ∀ r, r ≠ k → expect a' r = expect a r)
-    (hx : a'.x = a.x) (hmem : a'.mem = a.mem) (hinv : Inv a') : Rel a' (s.setReg k v) where
+    (hx : a'.x = a.x) (hmem : a'.mem = a.mem) (hinv : Inv a')
+    (hkp : k ≠ .plat_ram_base ∧ k ≠ .plat_ram_size := by decide) : Rel a' (s.setReg k v) where
   x i hi := by
     have hxk : xidx k = 0 := expect_xidx hk
     have hne : k ≠ xregN i.val := by
@@ -206,7 +255,12 @@ theorem Rel.setReg {a a' : Machine} {s : St} (h : Rel a s) (k : Register) (v : R
       exact setReg_get_same s r _
     · rw [setReg_get_ne s v (Ne.symm hrk)]
       exact h.o r w (by rw [← hr r hrk]; exact hw)
-  mem k hk := by rw [hmem]; exact h.mem k hk
+  mem j hj := by
+    have e1 := hr .plat_ram_base (Ne.symm hkp.1)
+    have e2 := hr .plat_ram_size (Ne.symm hkp.2)
+    simp only [expect, Option.some.injEq] at e1 e2
+    rw [hmem]
+    exact h.mem j (by unfold inRAM at hj ⊢; rw [← e1, ← e2]; exact hj)
   inv := hinv
 
 /-- Sail's `wX` on index `b` keeps `Rel` with `Arch_Model`'s `wX_bits`. -/
@@ -248,6 +302,7 @@ theorem Rel.wX {a : Machine} {s : St} (h : Rel a s) (b : BitVec 5) (v : BitVec 3
       · rfl
       · rfl
       · rfl
+      · rfl
     rw [he] at hw
     by_cases hb : b.toNat = 0
     · simp only [setX, hb, ite_true]; exact h.o r w hw
@@ -278,10 +333,8 @@ theorem Frame.wX (s : St) (b : BitVec 5) (v : BitVec 32) : Frame s (setX s b.toN
   split
   · exact Frame.refl s
   · next hb =>
-    apply Frame.setReg
-    left
-    rw [xidx_xregN b.toNat b.isLt]
-    exact hb
+    have hx : xidx (xregN b.toNat) ≠ 0 := by rw [xidx_xregN b.toNat b.isLt]; exact hb
+    exact Frame.setReg _ _ _ (Or.inl hx) (not_plat_of_xidx hx)
 
 /-! ## The register writes of a step -/
 
@@ -321,9 +374,9 @@ theorem Rel.setMip {a : Machine} {s : St} (h : Rel a s) (v : BitVec 32) :
 theorem Frame.setModeled (s : St) (k : Register) (v : RegisterType k)
     (hk : k = .nextPC ∨ k = .PC ∨ k = .minstret_increment ∨ k = .minstret ∨ k = .mcycle ∨ k = .mtime ∨
       k = .mip) : Frame s (s.setReg k v) := by
-  apply Frame.setReg
-  right
-  refine ⟨Arch_Model.init 0 none (fun _ => 0), ?_⟩
+  have hp : k ≠ .plat_ram_base ∧ k ≠ .plat_ram_size := by
+    rcases hk with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+  refine Frame.setReg s k v (Or.inr ⟨Arch_Model.init 0 none (fun _ => 0), ?_⟩) hp
   rcases hk with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [expect]
 
 end LIFTRVSail.Sail_Bridge

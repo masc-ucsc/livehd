@@ -50,7 +50,7 @@ set_option maxHeartbeats 4000000
 window), or where there is no device and no memory (not RAM, not the ROM). -/
 def FetchFaultAt (a : Arch_Model.Machine) (x : BitVec 32) : Prop :=
   Arch_Model.within_mmio_readable a (x.zeroExtend 34) 2 = true ∨
-    (Arch_Model.within_mmio_readable a (x.zeroExtend 34) 2 = false ∧ Arch_Model.within_phys_mem (x.zeroExtend 34) 2 = false)
+    (Arch_Model.within_mmio_readable a (x.zeroExtend 34) 2 = false ∧ Arch_Model.within_phys_mem a.plat (x.zeroExtend 34) 2 = false)
 
 /-- **A fetch that fails** (next to `FetchOK`), in one of three ways. -/
 inductive FetchFault (a : Arch_Model.Machine) : Prop where
@@ -62,30 +62,30 @@ inductive FetchFault (a : Arch_Model.Machine) : Prop where
   /-- the half-word at the pc is read from RAM and is not a compressed instruction, and the half-word at
   pc + 2 faults: `E_Fetch_Access_Fault` at pc + 2 -/
   | hi (hal : (Arch_Model.access a.pc 1 != 0#1 && !Arch_Model.currentlyEnabled a .Ext_Zca) = false)
-      (hram : ∀ k, k < 2 → inRAM (a.pc.toNat + k))
+      (hram : ∀ k, k < 2 → inRAM a.plat (a.pc.toNat + k))
       (hm : Arch_Model.within_mmio_readable a (a.pc.zeroExtend 34) 2 = false)
       (hw : Arch_Model.isRVC (Arch_Model.readBytes a.mem 2 a.pc.toNat) = false)
       (hf : FetchFaultAt a (a.pc + 2#32))
 
-theorem FetchFaultAt.congr {a a' : Arch_Model.Machine} {x : BitVec 32} (h : FetchFaultAt a x) (hh : a'.htif = a.htif) :
-    FetchFaultAt a' x := by
+theorem FetchFaultAt.congr {a a' : Arch_Model.Machine} {x : BitVec 32} (h : FetchFaultAt a x) (hh : a'.htif = a.htif)
+    (hp : a'.plat = a.plat := by rfl) : FetchFaultAt a' x := by
   unfold FetchFaultAt Arch_Model.within_mmio_readable Arch_Model.within_htif_readable Arch_Model.within_htif_writable at h ⊢
-  rw [hh]; exact h
+  rw [hh, hp]; exact h
 
 /-- `FetchFault` reads only the pc, the memory, `misa` and HTIF. -/
 theorem FetchFault.congr {a a' : Arch_Model.Machine} (h : FetchFault a) (hpc : a'.pc = a.pc) (hm : a'.mem = a.mem)
-    (hh : a'.htif = a.htif) (hmisa : a'.csr.misa = a.csr.misa) : FetchFault a' := by
+    (hh : a'.htif = a.htif) (hmisa : a'.csr.misa = a.csr.misa) (hp : a'.plat = a.plat := by rfl) : FetchFault a' := by
   have hc : (Arch_Model.access a'.pc 1 != 0#1 && !Arch_Model.currentlyEnabled a' .Ext_Zca) =
       (Arch_Model.access a.pc 1 != 0#1 && !Arch_Model.currentlyEnabled a .Ext_Zca) := by
     simp only [Arch_Model.currentlyEnabled, hpc, hmisa]
   cases h with
   | misaligned hal => exact .misaligned (hc ▸ hal)
-  | lo hal hf => exact .lo (hc ▸ hal) (hpc ▸ hf.congr hh)
+  | lo hal hf => exact .lo (hc ▸ hal) (hpc ▸ hf.congr hh hp)
   | hi hal hram hmm hw hf =>
-    refine .hi (hc ▸ hal) (hpc ▸ hram) ?_ (by rw [hpc, hm]; exact hw) (hpc ▸ hf.congr hh)
+    refine .hi (hc ▸ hal) (by rw [hpc, hp]; exact hram) ?_ (by rw [hpc, hm]; exact hw) (hpc ▸ hf.congr hh hp)
     have := hmm
     unfold Arch_Model.within_mmio_readable Arch_Model.within_htif_readable Arch_Model.within_htif_writable at this ⊢
-    rw [hpc, hh]; exact this
+    rw [hpc, hh, hp]; exact this
 
 /-! ## `Arch_Model`'s fetch -/
 
@@ -102,7 +102,7 @@ theorem arch_mem_read_fetchFault {x : BitVec 32} (hf : FetchFaultAt a x) :
   · simp [Arch_Model.mem_read, Arch_Model.checked_mem_read, hm, hp, Arch_Model.accessFault]
 
 /-- `Arch_Model`'s read of the half-word at the pc from RAM. -/
-theorem arch_mem_read_lo (hram : ∀ k, k < 2 → inRAM (a.pc.toNat + k))
+theorem arch_mem_read_lo (hram : ∀ k, k < 2 → inRAM a.plat (a.pc.toNat + k))
     (hm : Arch_Model.within_mmio_readable a (a.pc.zeroExtend 34) 2 = false) :
     Arch_Model.mem_read a .InstructionFetch (a.pc.zeroExtend 34) 2 = .Ok (Arch_Model.readBytes a.mem 2 a.pc.toNat) := by
   have hz0 : (a.pc.zeroExtend 34).toNat = a.pc.toNat := by simp; omega
@@ -134,7 +134,7 @@ theorem arch_fetch_lo (h0 : a.pc[0] = false)
 faults. -/
 theorem arch_fetch_hi (h0 : a.pc[0] = false)
     (hal : (Arch_Model.access a.pc 1 != 0#1 && !Arch_Model.currentlyEnabled a .Ext_Zca) = false)
-    (hram : ∀ k, k < 2 → inRAM (a.pc.toNat + k)) (hm : Arch_Model.within_mmio_readable a (a.pc.zeroExtend 34) 2 = false)
+    (hram : ∀ k, k < 2 → inRAM a.plat (a.pc.toNat + k)) (hm : Arch_Model.within_mmio_readable a (a.pc.zeroExtend 34) 2 = false)
     (hw : Arch_Model.isRVC (Arch_Model.readBytes a.mem 2 a.pc.toNat) = false) (hf : FetchFaultAt a (a.pc + 2#32)) :
     Arch_Model.fetch a = .F_Error .E_Fetch_Access_Fault (a.pc + 2#32) := by
   unfold Arch_Model.fetch; rw [fetch_align_eq h0, hal]
@@ -171,7 +171,7 @@ theorem Rel.mem_read_mmio_fetch (h : Rel a s) (p : BitVec 34) (hm : Arch_Model.w
       .ok (Sail.Result.Err (ExceptionType.E_Fetch_Access_Fault ())) s := by
   have hmr : LeanRV32IMC.Functions.mmio_read (AccessType.InstructionFetch ()) (.Physaddr p) 2 s =
       .ok (Sail.Result.Err (ExceptionType.E_Fetch_Access_Fault ())) s := by
-    cases hc : Arch_Model.within_clint p 2
+    cases hc : Arch_Model.within_clint a.plat p 2
     · have hh : Arch_Model.within_htif_readable a p 2 = true := by
         simp only [Arch_Model.within_mmio_readable, hc, Bool.false_or, Bool.and_eq_true] at hm; exact hm.1
       obtain ⟨b, hb⟩ := htif_base_of (a := a) (p := p) (w := 2) hh
@@ -186,7 +186,7 @@ theorem Rel.mem_read_mmio_fetch (h : Rel a s) (p : BitVec 34) (hm : Arch_Model.w
 /-- **A 2-byte fetch where there is no device and no memory**: Sail's `mem_read` gives an access fault,
 state unchanged. -/
 theorem Rel.mem_read_none_fetch (h : Rel a s) (p : BitVec 34) (hm : Arch_Model.within_mmio_readable a p 2 = false)
-    (hp : Arch_Model.within_phys_mem p 2 = false) :
+    (hp : Arch_Model.within_phys_mem a.plat p 2 = false) :
     LeanRV32IMC.Functions.mem_read (AccessType.InstructionFetch ()) (.Physaddr p) 2 false false false s =
       .ok (Sail.Result.Err (ExceptionType.E_Fetch_Access_Fault ())) s := by
   sail_rw [LeanRV32IMC.Functions.mem_read, h.readReg .mstatus _ rfl, h.readReg .cur_privilege _ rfl,

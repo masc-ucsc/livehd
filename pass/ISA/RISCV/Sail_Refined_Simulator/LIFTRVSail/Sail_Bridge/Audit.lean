@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# The bridge's axiom gate (`Arch_Model` = Sail on ClassI, milestone M2.4; with M, G2 and M4: devices, traps, CSR and system instructions, interrupts and fetch faults)
+# The bridge's axiom gate (`Arch_Model` = Sail on ClassI, milestone M2.4; with M, G2 and M4: devices, traps, CSR and system instructions, interrupts and fetch faults; M3b: the platform as a parameter, the pico start and pico runs)
 
 Built by lake (`lake build LIFTRVSail.Sail_Bridge.Audit`): the bridge imports Sail's model. Each line
 fails the build on any axiom beyond `propext`, `Classical.choice` and `Quot.sound`
@@ -23,6 +23,9 @@ import LIFTRVSail.Sail_Bridge.DecodeCmp
 import LIFTRVSail.Sail_Bridge.ExecCmp
 import LIFTRVSail.Sail_Bridge.StepCmp
 import LIFTRVSail.Sail_Bridge.ClassSIC
+import LIFTRVSail.Sail_Bridge.PicoStart
+import LIFTRVSail.Sail_Bridge.ClassCOff
+import LIFTRVSail.Sail_Bridge.ClassPico
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the relation and its register writes
@@ -686,3 +689,111 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Sail_Bridge.engine_eq_sail_to_end_from_image_classSIC
 #audit_axioms LIFTRVSail.Sail_Bridge.lift_eq_sail_to_end_from_image_classSIC
 #audit_axioms LIFTRVSail.Sail_Bridge.lift_exit_eq_sail_to_end_classSIC
+
+-- milestone M3b: the platform as a parameter (`Rel.lean`, `OracleStart.lean`)
+#audit_axioms LIFTRVSail.Sail_Bridge.inRAM.lt
+#audit_axioms LIFTRVSail.Sail_Bridge.Rel.inRAMs_iff
+#audit_axioms LIFTRVSail.Sail_Bridge.Frame.inRAMs_iff
+#audit_axioms LIFTRVSail.Sail_Bridge.not_plat_of_xidx
+#audit_axioms LIFTRVSail.Sail_Bridge.Frame.setReg
+#audit_axioms LIFTRVSail.Sail_Bridge.Frame.refl
+#audit_axioms LIFTRVSail.Sail_Bridge.Frame.trans
+#audit_axioms LIFTRVSail.Sail_Bridge.Frame.writeBytes
+#audit_axioms LIFTRVSail.Sail_Bridge.phys_of_ram
+#audit_axioms LIFTRVSail.Sail_Bridge.initMemAt_eq
+#audit_axioms LIFTRVSail.Sail_Bridge.initRegs_atReset_at
+-- milestone M3b: the start on the pico platform (`PicoStart.lean`)
+#audit_axioms LIFTRVSail.Sail_Bridge.pico_imageByte_eq
+#audit_axioms LIFTRVSail.Sail_Bridge.initMemAt_pico
+#audit_axioms LIFTRVSail.Sail_Bridge.pico_ram_base
+#audit_axioms LIFTRVSail.Sail_Bridge.pico_ram_size
+#audit_axioms LIFTRVSail.Sail_Bridge.pico_rom_base
+#audit_axioms LIFTRVSail.Sail_Bridge.pico_rom_size
+#audit_axioms LIFTRVSail.Sail_Bridge.pico_clint_base
+#audit_axioms LIFTRVSail.Sail_Bridge.pico_clint_size
+#audit_axioms LIFTRVSail.Sail_Bridge.config_is_valid_eq_pico
+#audit_axioms LIFTRVSail.Sail_Bridge.config_is_valid_bind_pico
+#audit_axioms LIFTRVSail.Sail_Bridge.misaPico_eq
+#audit_axioms LIFTRVSail.Sail_Bridge.startSeqPico_rel
+#audit_axioms LIFTRVSail.Sail_Bridge.oracle_start_rel_pico
+-- milestone M3b: a compressed parcel with C off, and its union with ClassSIC (`ClassCOff.lean`)
+#audit_axioms LIFTRVSail.Sail_Bridge.arch_fetchCOff
+#audit_axioms LIFTRVSail.Sail_Bridge.Rel.fetchCOff
+#audit_axioms LIFTRVSail.Sail_Bridge.arch_try_step_cOff
+#audit_axioms LIFTRVSail.Sail_Bridge.run_hart_active_cOff
+#audit_axioms LIFTRVSail.Sail_Bridge.try_step_cOff
+#audit_axioms LIFTRVSail.Sail_Bridge.stepNext_cOff
+#audit_axioms LIFTRVSail.Sail_Bridge.StepCOff.agree
+#audit_axioms LIFTRVSail.Sail_Bridge.cOffResult_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.StepSICCOff.agree
+#audit_axioms LIFTRVSail.Sail_Bridge.stepSICCOffR_run
+#audit_axioms LIFTRVSail.Sail_Bridge.ClassSICRun.toClassSICCOffRun
+#audit_axioms LIFTRVSail.Sail_Bridge.arch_eq_sail_on_classSICCOff
+#audit_axioms LIFTRVSail.Sail_Bridge.sail_loop_on_classSICCOff
+-- milestone M3b: pico runs equal Sail's model (`ClassPico.lean`)
+#audit_axioms LIFTRVSail.Sail_Bridge.bits_of_mod4
+#audit_axioms LIFTRVSail.Sail_Bridge.mod4_of_bits
+#audit_axioms LIFTRVSail.Sail_Bridge.decode_decOK
+#audit_axioms LIFTRVSail.Sail_Bridge.decode_classS
+#audit_axioms LIFTRVSail.Sail_Bridge.decode_width
+#audit_axioms LIFTRVSail.Sail_Bridge.decode_sysW
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.intr
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.zca
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.pc0
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.pc1
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.mmio_r
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.mmio_w
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.ram
+#audit_axioms LIFTRVSail.Sail_Bridge.setCsr_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.wX_bits_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.set_next_pc_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.tick_pc_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.clint_store_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.mmio_write_htif_none
+#audit_axioms LIFTRVSail.Sail_Bridge.checked_mem_write_htif_none
+#audit_axioms LIFTRVSail.Sail_Bridge.vmem_write_htif_none
+#audit_axioms LIFTRVSail.Sail_Bridge.trap_handler_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.exception_handler_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.handle_exception_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.handle_interrupt_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.write_CSR_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.doCSR_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.jump_to_htif
+#audit_axioms LIFTRVSail.Sail_Bridge.execute_htif_base
+#audit_axioms LIFTRVSail.Sail_Bridge.execute_htif_none
+#audit_axioms LIFTRVSail.Sail_Bridge.run_hart_active_htif_none
+#audit_axioms LIFTRVSail.Sail_Bridge.try_step_htif_none
+#audit_axioms LIFTRVSail.Sail_Bridge.wX_bits_csr
+#audit_axioms LIFTRVSail.Sail_Bridge.clint_store_keep
+#audit_axioms LIFTRVSail.Sail_Bridge.htif_store_keep
+#audit_axioms LIFTRVSail.Sail_Bridge.mmio_write_keep
+#audit_axioms LIFTRVSail.Sail_Bridge.checked_mem_write_keep
+#audit_axioms LIFTRVSail.Sail_Bridge.vmem_write_keep
+#audit_axioms LIFTRVSail.Sail_Bridge.trap_handler_keep
+#audit_axioms LIFTRVSail.Sail_Bridge.exception_handler_keep
+#audit_axioms LIFTRVSail.Sail_Bridge.jump_to_csr
+#audit_axioms LIFTRVSail.Sail_Bridge.execute_csr_base
+#audit_axioms LIFTRVSail.Sail_Bridge.jump_to_nextPC4
+#audit_axioms LIFTRVSail.Sail_Bridge.execute_nextPC_base
+#audit_axioms LIFTRVSail.Sail_Bridge.isC_decode
+#audit_axioms LIFTRVSail.Sail_Bridge.fetchWord_rd32
+#audit_axioms LIFTRVSail.Sail_Bridge.wordOK_sysW
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.fetchOK
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.fetchOKC
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.access
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.memSideT
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.step
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.done_next
+#audit_axioms LIFTRVSail.Sail_Bridge.driverStep_of_try
+#audit_axioms LIFTRVSail.Sail_Bridge.arch_run_hart_active_base
+#audit_axioms LIFTRVSail.Sail_Bridge.arch_try_step_retire
+#audit_axioms LIFTRVSail.Sail_Bridge.retire_of_archTraps
+#audit_axioms LIFTRVSail.Sail_Bridge.archTraps_cOff
+#audit_axioms LIFTRVSail.Sail_Bridge.tick_clock_keep
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoInv.next
+#audit_axioms LIFTRVSail.Sail_Bridge.picoInv_start
+#audit_axioms LIFTRVSail.Sail_Bridge.picoRun_classRun
+#audit_axioms LIFTRVSail.Sail_Bridge.picoRun_classRun_start
+#audit_axioms LIFTRVSail.Sail_Bridge.PicoRun.le
+#audit_axioms LIFTRVSail.Sail_Bridge.pico_arch_eq_sail
+#audit_axioms LIFTRVSail.Sail_Bridge.pico_arch_eq_sail_le

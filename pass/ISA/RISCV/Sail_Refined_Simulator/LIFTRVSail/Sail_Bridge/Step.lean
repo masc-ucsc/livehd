@@ -84,13 +84,13 @@ def stepResult (a : Arch_Model.Machine) : Arch_Model.Machine :=
   let m := Arch_Model.tick_pc (Arch_Model.execute (preExec a) (instrAt a)).2
   if m.minstret_increment then m.setCsr { m.csr with minstret := m.csr.minstret + 1#64 } else m
 
-theorem MemOK.congr {a a' : Arch_Model.Machine} {v : BitVec 32} {w : Nat} (h : MemOK a v w) (hh : a'.htif = a.htif) :
-    MemOK a' v w where
+theorem MemOK.congr {a a' : Arch_Model.Machine} {v : BitVec 32} {w : Nat} (h : MemOK a v w) (hh : a'.htif = a.htif)
+    (hp : a'.plat = a.plat := by rfl) : MemOK a' v w where
   width := h.width
   aligned := h.aligned
-  ram := h.ram
-  mmio_r := by have := h.mmio_r; unfold Arch_Model.within_mmio_readable Arch_Model.within_htif_readable Arch_Model.within_htif_writable at this ⊢; rw [hh]; exact this
-  mmio_w := by have := h.mmio_w; unfold Arch_Model.within_mmio_writable Arch_Model.within_htif_writable at this ⊢; rw [hh]; exact this
+  ram := hp ▸ h.ram
+  mmio_r := by have := h.mmio_r; unfold Arch_Model.within_mmio_readable Arch_Model.within_htif_readable Arch_Model.within_htif_writable at this ⊢; rw [hh, hp]; exact this
+  mmio_w := by have := h.mmio_w; unfold Arch_Model.within_mmio_writable Arch_Model.within_htif_writable at this ⊢; rw [hh, hp]; exact this
 
 theorem rX_preExec (r : BitVec 5) : Arch_Model.rX_bits (preExec a) r = Arch_Model.rX_bits a r := rfl
 theorem pc_preExec : (preExec a).pc = a.pc := rfl
@@ -113,19 +113,19 @@ theorem StepI.side (hs : StepI a) (hinv : Inv a) : ExecSide (preExec a) (instrAt
 abbrev withInc (a : Arch_Model.Machine) : Arch_Model.Machine := { a with minstret_increment := Arch_Model.should_inc_minstret a a.priv }
 
 theorem FetchOK.congr {a a' : Arch_Model.Machine} (h : FetchOK a) (hpc : a'.pc = a.pc) (hm : a'.mem = a.mem)
-    (hh : a'.htif = a.htif) (hmisa : a'.csr.misa = a.csr.misa) : FetchOK a' where
+    (hh : a'.htif = a.htif) (hmisa : a'.csr.misa = a.csr.misa) (hp : a'.plat = a.plat := by rfl) : FetchOK a' where
   align := by
     have := h.align
     simp only [Arch_Model.currentlyEnabled, hpc, hmisa] at this ⊢; exact this
-  ram := by rw [hpc]; exact h.ram
+  ram := by rw [hpc, hp]; exact h.ram
   mmio_lo := by
     have := h.mmio_lo
     unfold Arch_Model.within_mmio_readable Arch_Model.within_htif_readable Arch_Model.within_htif_writable at this ⊢
-    rw [hpc, hh]; exact this
+    rw [hpc, hh, hp]; exact this
   mmio_hi := by
     have := h.mmio_hi
     unfold Arch_Model.within_mmio_readable Arch_Model.within_htif_readable Arch_Model.within_htif_writable at this ⊢
-    rw [hpc, hh]; exact this
+    rw [hpc, hh, hp]; exact this
   word := by rw [hpc, hm]; exact h.word
 
 theorem fetchWord_congr {a a' : Arch_Model.Machine} (hpc : a'.pc = a.pc) (hm : a'.mem = a.mem) :
