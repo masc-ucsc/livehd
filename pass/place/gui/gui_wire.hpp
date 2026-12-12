@@ -68,7 +68,7 @@ void field(A& a, Adder_trial& v) {
 }
 template <class A>
 void field(A& a, Stage_switch& v) {
-  fields(a, v.name, v.on, v.available);
+  fields(a, v.name, v.on, v.available, v.once, v.reach);
 }
 template <class A>
 void field(A& a, Stats& v) {

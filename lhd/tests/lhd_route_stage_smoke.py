@@ -124,7 +124,7 @@ for flag in ('false', '0'):
 gui_log = root / 'gui.log'
 with gui_log.open('w') as log:
     proc = subprocess.Popen(base + ['--set', f'synth.lef={default_lefs}', '--set', 'synth.route=true', '--gui-interactive', '--gui-no-open',
-                                    '--set', 'synth.place.gui.pause=true', '--workdir', str(root / 'gui'),
+                                    '--set', 'synth.place.gui.break=route', '--workdir', str(root / 'gui'),
                                     '--result-json', str(root / 'gui.json')], stdout=log, stderr=log)
 try:
     def wait(probe, timeout=45):
@@ -152,10 +152,8 @@ try:
     def send(cmd, **fields):
         assert request('cmd', dict(cmd=cmd, **fields))['ok'], (cmd, fields)
 
-    wait(lambda: state_matches(lambda state: state['state'] == 'gate'))
-    send('stage', name='route', on=False)
-    send('continue')
-    gate = wait(lambda: state_matches(lambda state: state['gate'] == 'route'))
+    gate = wait(lambda: state_matches(lambda state: state['state'] == 'gate' and state['gate'] == 'route'))
+    assert gate['stop'] == 'route' and gate['reason'] == 'breakpoint', gate
     assert not gate['legalize_available'], gate
     assert not (root / 'gui/synth/route/routed.def').exists()
     send('continue')

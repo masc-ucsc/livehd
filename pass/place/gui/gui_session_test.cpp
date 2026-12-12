@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <thread>
 
@@ -904,6 +905,386 @@ TEST(GuiSession, RunAtGpEndExtendsThenPausesAgainAndContinueMovesOn) {
   http(port, "POST", "/cmd?" + t, R"({"cmd":"continue"})");
   flow.join();
   EXPECT_EQ(extends, (std::vector<int>{20, 20, 0}));
+}
+
+// ---- breakpoints ---------------------------------------------------------------------------------------------------
+namespace {
+rapidjson::Document json_of(const std::string& text) {
+  rapidjson::Document d;
+  d.Parse(text.c_str());
+  EXPECT_FALSE(d.HasParseError()) << text;
+  return d;
+}
+// "location#hit reason" of a stop report.
+std::string stop_of(const rapidjson::Document& r) {
+  if (!r.IsObject() || !r.HasMember("stop") || !r["stop"].IsString()) {
+    return "no stop";
+  }
+  return std::format("{}#{} {}", r["stop"].GetString(), r["hit"].GetInt(), r["reason"].GetString());
+}
+std::string armed_at(Session& s, const std::string& location) {
+  const auto info = json_of(s.agent_call(R"({"cmd":"info_break"})"));
+  for (const auto& l : info["locations"].GetArray()) {
+    if (l["location"].GetString() == location) {
+      return std::format("{} hits {}", l["armed"].GetString(), l["hits"].GetInt());
+    }
+  }
+  return "not listed";
+}
+// The flow passes these gates in order, then, unless `polling` is set, waits for finish; with `polling` it polls the
+// final GP until `polling` is cleared first. Finished (and joined) when it goes out of scope.
+struct Scripted_flow {
+  Session& s;
+  std::atomic<bool>* polling;
+  std::jthread thread;
+  Scripted_flow(Session& session, std::vector<std::string> gates, std::atomic<bool>* poll = nullptr) : s(session), polling(poll) {
+    thread = std::jthread([this, gates = std::move(gates)] {
+      const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
+      for (const auto& g : gates) {
+        s.gate(g, x, y, 4, {});
+      }
+      for (int i = 1; polling && polling->load(); ++i) {
+        s.poll(i, x, y, 4, {});
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      s.wait_finish();
+    });
+  }
+  ~Scripted_flow() {
+    if (polling) {
+      *polling = false;
+    }
+    s.submit(R"({"cmd":"finish"})");
+  }
+};
+const double kX[4] = {1, 2, 3, 4}, kY[4] = {5, 6, 7, 8};
+}  // namespace
+
+TEST(GuiBreakpoints, TbreakAtAMacroStopStopsAtTheNextMacroOnly) {
+  Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
+  s.set_stages({
+      {   "fp",  true, true},
+      {"macro", false, true},
+      {"final",  true, true}
+  });  // break at macro from the start
+  s.begin_phase(scene(), kX, kY, 4);
+  Scripted_flow flow(s, {"fp", "macro", "macro", "macro", "final"});
+  const auto first = json_of(s.agent_call(R"({"cmd":"wait"})"));
+  ASSERT_EQ(stop_of(first), "macro#1 breakpoint");
+  const auto n = first["stop_number"].GetUint64();
+  EXPECT_STREQ(first["session"].GetString(), "main");
+  EXPECT_TRUE(json_of(s.agent_call(R"({"cmd":"tbreak","location":"macro"})"))["ok"].GetBool());
+  const auto next = json_of(s.agent_call(R"({"cmd":"continue","wait":true})"));
+  EXPECT_EQ(next["from_stop"]["stop_number"].GetUint64(), n);  // the reply names the stop it left ...
+  EXPECT_STREQ(next["from_stop"]["stop"].GetString(), "macro");
+  EXPECT_STREQ(next["from_stop"]["epoch"].GetString(), s.epoch().c_str());  // the process the numbers belong to
+  EXPECT_STREQ(next["epoch"].GetString(), s.epoch().c_str());
+  EXPECT_EQ(stop_of(next), "macro#2 breakpoint");  // ... and the next one
+  EXPECT_EQ(next["stop_number"].GetUint64(), n + 1);
+  EXPECT_EQ(armed_at(s, "macro"), "no hits 2");  // the one-shot breakpoint disarmed when it fired
+  const auto end = json_of(s.agent_call(R"({"cmd":"continue","wait":true})"));
+  EXPECT_EQ(stop_of(end), "finished#1 finished");  // not at the third macro
+  EXPECT_EQ(end["stop_number"].GetUint64(), n + 2);
+  EXPECT_EQ(armed_at(s, "macro"), "no hits 3");
+}
+
+TEST(GuiBreakpoints, WaitAfterContinueNeverReturnsTheStopJustLeft) {
+  Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
+  s.set_stages({
+      {"macro", false, true}
+  });
+  s.begin_phase(scene(), kX, kY, 4);
+  // Sent while the flow runs: it clears nothing it was not sent for, so the first breakpoint still stops.
+  ASSERT_TRUE(s.submit(R"({"cmd":"continue"})").empty());
+  Scripted_flow flow(s, {"macro", "macro"});
+  const auto first = json_of(s.agent_call(R"({"cmd":"wait"})"));
+  ASSERT_EQ(stop_of(first), "macro#1 breakpoint");
+  const auto n = first["stop_number"].GetUint64();
+  // The flow thread has not taken the continue yet when wait arrives; wait still answers with the next stop.
+  const auto left = json_of(s.agent_call(R"({"cmd":"continue"})"));
+  EXPECT_EQ(left["from_stop"]["stop_number"].GetUint64(), n);
+  const auto next = json_of(s.agent_call(R"({"cmd":"wait"})"));
+  EXPECT_EQ(next["stop_number"].GetUint64(), n + 1);
+  EXPECT_EQ(stop_of(next), "macro#2 breakpoint");
+  // after= names the stop to wait past; a stop already passed is answered with the latest one
+  EXPECT_EQ(json_of(s.agent_call(std::format(R"({{"cmd":"wait","after":{}}})", n - 1)))["stop_number"].GetUint64(), n + 1);
+}
+
+TEST(GuiBreakpoints, BreakStopsEveryTimeDeleteNoneAndPauseStopsMidRun) {
+  Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
+  s.set_stages({
+      {"macro", true, true},
+      {"final", true, true}
+  });
+  s.begin_phase(scene(), kX, kY, 4);
+  ASSERT_TRUE(json_of(s.agent_call(R"({"cmd":"break","location":"macro"})"))["ok"].GetBool());
+  std::atomic<bool> polling{true};
+  Scripted_flow flow(s, {"final", "macro", "macro", "macro", "macro"}, &polling);
+  EXPECT_EQ(stop_of(json_of(s.agent_call(R"({"cmd":"wait"})"))), "macro#1 breakpoint");
+  EXPECT_EQ(armed_at(s, "macro"), "always hits 1");
+  EXPECT_EQ(stop_of(json_of(s.agent_call(R"({"cmd":"continue","wait":true})"))), "macro#2 breakpoint");
+  EXPECT_TRUE(json_of(s.agent_call(R"({"cmd":"delete","location":"macro"})"))["ok"].GetBool());
+  // Stopped at macro #2 still: delete only disarms; the two remaining macros run through into the GP
+  const auto running = json_of(s.agent_call(R"({"cmd":"continue","wait":true,"timeout_ms":300})"));
+  EXPECT_STREQ(running["status"].GetString(), "still running");
+  EXPECT_TRUE(running["stop"].IsNull());
+  EXPECT_TRUE(json_of(s.agent_call(R"({"cmd":"pause"})"))["ok"].GetBool());
+  const auto paused = json_of(s.agent_call(R"({"cmd":"wait"})"));
+  EXPECT_STREQ(paused["reason"].GetString(), "pause");
+  EXPECT_STREQ(paused["stop"].GetString(), "final");  // the phase it paused in
+  EXPECT_STREQ(paused["state"].GetString(), "paused");
+  EXPECT_TRUE(std::string(json_of(s.state_json())["gate"].GetString()).starts_with("pause_final_"));
+  EXPECT_EQ(armed_at(s, "macro"), "no hits 4");
+  s.agent_call(R"({"cmd":"continue"})");
+}
+
+TEST(GuiBreakpoints, WaitTimesOutWithTheCurrentState) {
+  Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
+  s.begin_phase(scene(), kX, kY, 4);
+  std::atomic<bool> polling{true};
+  Scripted_flow flow(s, {}, &polling);
+  const auto start = std::chrono::steady_clock::now();
+  const auto reply = json_of(s.agent_call(R"({"cmd":"wait","timeout_ms":200})"));
+  EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(200));
+  EXPECT_TRUE(reply["ok"].GetBool());
+  EXPECT_STREQ(reply["status"].GetString(), "still running");
+  EXPECT_STREQ(reply["state"].GetString(), "running");
+  EXPECT_STREQ(reply["phase"].GetString(), "final");
+  EXPECT_EQ(reply["stop_number"].GetUint64(), 0u);
+  EXPECT_STREQ(reply["session"].GetString(), "main");
+  EXPECT_NE(s.agent_call(R"({"cmd":"wait","timeout_ms":60001})").find("timeout_ms must be an integer in [0, 60000]"), std::string::npos);
+}
+
+TEST(GuiBreakpoints, PostCtsStopsOnlyWhenArmed) {
+  {
+    Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
+    s.set_stages({
+        {   "final",  true, true},
+        {"post_cts", false, true}
+    });
+    s.begin_phase(scene(), kX, kY, 4);
+    Scripted_flow flow(s, {"final", "post_cts", "post_cts"});
+    EXPECT_EQ(stop_of(json_of(s.agent_call(R"({"cmd":"wait"})"))), "post_cts#1 breakpoint");
+    EXPECT_TRUE(json_of(s.agent_call(R"({"cmd":"delete","location":"post_cts"})"))["ok"].GetBool());
+    EXPECT_EQ(stop_of(json_of(s.agent_call(R"({"cmd":"continue","wait":true})"))), "finished#1 finished");
+  }
+  Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
+  s.set_stages({
+      {   "final", true, true},
+      {"post_cts", true, true}
+  });
+  s.begin_phase(scene(), kX, kY, 4);
+  Scripted_flow flow(s, {"final", "post_cts"});
+  EXPECT_EQ(stop_of(json_of(s.agent_call(R"({"cmd":"wait"})"))), "finished#1 finished");  // not armed: no stop
+}
+
+TEST(GuiBreakpoints, LocationsThisRunCannotReachAreRefusedWithTheValidOnes) {
+  Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
+  s.set_stages({
+      {      "fp", true,  true},
+      {   "macro", true,  true},
+      {   "final", true,  true},
+      {"legalize", true, false}
+  });
+  const auto refused = [&](const std::string& request) {
+    const auto r = json_of(s.agent_call(request));
+    EXPECT_FALSE(r["ok"].GetBool()) << request;
+    EXPECT_STREQ(r["session"].GetString(), "main");
+    return std::string(r["error"].GetString());
+  };
+  EXPECT_EQ(refused(R"({"cmd":"break","location":"macros"})"), "unknown location macros; this run's locations: fp, macro, final");
+  EXPECT_EQ(refused(R"({"cmd":"tbreak","location":"legalize"})"), "location legalize is not reached in this run; this run's locations: fp, macro, final");
+  EXPECT_NE(refused(R"({"cmd":"break","location":"gp_end"})").find("gp_end has no breakpoint of its own"), std::string::npos);
+  EXPECT_EQ(refused(R"({"cmd":"delete"})"), "delete needs location");
+  EXPECT_NE(s.submit(R"({"cmd":"stage","name":"macros","on":false})").find("unknown location macros"), std::string::npos);  // the old form too
+  const auto info = json_of(s.agent_call(R"({"cmd":"info_break"})"));
+  std::string listed;
+  for (const auto& l : info["locations"].GetArray()) {
+    listed += std::string(listed.empty() ? "" : ",") + l["location"].GetString();
+  }
+  EXPECT_EQ(listed, "fp,macro,final,gp_end");  // flow order; legalize is not reached
+}
+
+TEST(GuiBreakpoints, RunControlActsOnMainUnlessTargetNamesAnExploration) {
+  Session s(Config{.open_browser = false, .interactive = true, .start_paused = true});
+  s.set_stages({
+      {"macro", true, true}
+  });
+  s.begin_phase(scene(), kX, kY, 4);
+  Scripted_flow flow(s, {"macro"});
+  const auto main = json_of(s.agent_call(R"({"cmd":"wait","target":"main"})"));
+  EXPECT_EQ(stop_of(main), "macro#1 pause");
+  EXPECT_STREQ(main["session"].GetString(), "main");
+  const auto brief = json_of(s.agent_call(R"({"cmd":"state"})"));  // the brief state carries where and why it stopped
+  EXPECT_STREQ(brief["stop"].GetString(), "macro");
+  EXPECT_STREQ(brief["reason"].GetString(), "pause");
+  EXPECT_FALSE(brief.HasMember("hit"));
+  EXPECT_EQ(brief["stop_number"].GetUint64(), main["stop_number"].GetUint64());
+  for (const auto* cmd : {"continue", "wait", "info_break", "break"}) {
+    const auto other = json_of(s.agent_call(std::format(R"({{"cmd":"{}",{}"target":"x9"}})", cmd, cmd == std::string("break") ? R"("location":"macro",)" : "")));
+    EXPECT_FALSE(other["ok"].GetBool()) << cmd;
+    EXPECT_STREQ(other["session"].GetString(), "x9");
+    EXPECT_STREQ(other["error"].GetString(), "unknown or closed exploration");
+  }
+  EXPECT_NE(s.agent_call(R"({"cmd":"continue","target":7})").find("invalid target"), std::string::npos);
+  // An argument a command does not take is refused, not ignored
+  EXPECT_STREQ(json_of(s.agent_call(R"({"cmd":"wait","timeout":300})"))["error"].GetString(), "wait takes after, timeout_ms, target; not timeout");
+  EXPECT_FALSE(json_of(s.agent_call(R"({"cmd":"continue","time":1})"))["ok"].GetBool());
+  EXPECT_EQ(stop_of(json_of(s.agent_call(R"({"cmd":"continue","wait":true})"))), "finished#1 finished");
+}
+
+TEST(GuiBreakpoints, ARestartPassesBreakpointsUntilItsCheckpointThenStopsThereAndAtTheNextOne) {
+  const auto trace = std::filesystem::temp_directory_path() / ("gui_restart_" + std::to_string(::getpid()) + ".jsonl");
+  std::ofstream(trace).close();  // nothing recorded: the breakpoints come from the startup option
+  // Restart from macro #2 with break=macro,final, as the re-executed process does.
+  Session s(Config{.open_browser = false, .interactive = true, .replay_path = trace.string(), .resume_label = "macro", .resume_nth = 2});
+  s.set_stages({
+      {   "fp",  true, true},
+      {"macro", false, true},
+      {"final", false, true}
+  });
+  s.begin_phase(scene(), kX, kY, 4);
+  EXPECT_TRUE(s.replaying());
+  Scripted_flow flow(s, {"fp", "macro", "macro", "final"});
+  const auto resumed = json_of(s.agent_call(R"({"cmd":"wait"})"));
+  EXPECT_EQ(stop_of(resumed), "macro#2 restart");  // not at macro #1, which the replay passed
+  EXPECT_EQ(resumed["stop_number"].GetUint64(), 1u);  // only real stops are numbered ...
+  EXPECT_EQ(armed_at(s, "macro"), "always hits 2");  // ... while every location passed counts as a hit
+  EXPECT_FALSE(s.replaying());
+  const auto next = json_of(s.agent_call(R"({"cmd":"continue","wait":true})"));
+  EXPECT_EQ(stop_of(next), "final#1 breakpoint");
+  EXPECT_EQ(next["stop_number"].GetUint64(), 2u);
+  std::filesystem::remove(trace);
+}
+
+TEST(GuiBreakpoints, ABatchReplayNeverStopsAtBreakpoints) {
+  const auto trace = std::filesystem::temp_directory_path() / ("gui_batch_" + std::to_string(::getpid()) + ".jsonl");
+  {
+    std::ofstream f(trace);  // armed in the recorded session, and armed again here: a batch replay still runs through
+    f << R"({"seq":1,"phase":"final","iter":0,"cmd":"stage","name":"macro","on":false})" << "\n";
+  }
+  Session s(Config{.open_browser = false, .replay_path = trace.string()});
+  s.set_stages({
+      {"macro", false, true},
+      {"final", false, true}
+  });
+  s.begin_phase(scene(), kX, kY, 4);
+  auto run = std::async(std::launch::async, [&] {
+    for (const auto* g : {"macro", "macro", "final"}) {
+      s.gate(g, kX, kY, 4, {});
+    }
+    s.poll(10, kX, kY, 4, {});
+    s.gp_end(kX, kY, 4, {});
+    s.wait_finish();  // a batch replay has nobody to press finish
+  });
+  const bool through = run.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
+  if (!through) {
+    s.submit(R"({"cmd":"finish"})");
+  }
+  EXPECT_TRUE(through);
+  EXPECT_TRUE(s.replaying());
+  EXPECT_EQ(json_of(s.agent_call(R"({"cmd":"info_break"})"))["stop_number"].GetUint64(), 0u);
+  EXPECT_EQ(armed_at(s, "macro"), "always hits 2");
+  std::filesystem::remove(trace);
+}
+
+TEST(GuiBreakpoints, ArmingChangesTheBaselineIdentityAsASwitchDidAndOneShotDoesNot) {
+  Session s(Config{.open_browser = false, .start_paused = false});
+  s.set_stages({
+      {"macro", true, true},
+      {"final", true, true}
+  });
+  s.begin_phase(scene(), kX, kY, 4);
+  // Each command is applied at the next poll; the same iteration and poses keep everything else equal.
+  const auto identity_after = [&](const char* command) {
+    if (command) {
+      EXPECT_TRUE(s.submit(command).empty()) << command;
+    }
+    s.poll(1, kX, kY, 4, {});
+    return std::string(json_of(s.state_json())["baseline_identity"].GetString());
+  };
+  const auto none = identity_after(nullptr);
+  const auto armed = identity_after(R"({"cmd":"break","location":"macro"})");
+  EXPECT_NE(armed, none);
+  // a trial worker replays `stage` lines, which do not say one-shot: both arm the same baseline
+  EXPECT_EQ(identity_after(R"({"cmd":"tbreak","location":"macro"})"), armed);
+  EXPECT_EQ(identity_after(R"({"cmd":"delete","location":"macro"})"), none);
+}
+
+TEST(GuiBreakpoints, BreakpointsAreTracedAsStageLinesAndAResumedReplayStopsAtTheSamePlaces) {
+  const auto trace = std::filesystem::temp_directory_path() / ("gui_breakpoints_" + std::to_string(::getpid()) + ".jsonl");
+  const std::vector<Stage_switch> stages{
+      {   "fp", true, true},
+      {"macro", true, true},
+      {"final", true, true}
+  };
+  const std::vector<std::string> gates{"fp", "macro", "macro", "final"};
+  // Every stop from the given one on, until the end.
+  const auto stops_until_end = [](Session& s, std::vector<std::string>& seen) {
+    for (auto r = json_of(s.agent_call(R"({"cmd":"wait"})")); seen.push_back(stop_of(r)), std::string(r["reason"].GetString()) != "finished";
+         r = json_of(s.agent_call(R"({"cmd":"continue","wait":true})"))) {
+      if (seen.back() == "final#1 breakpoint") {
+        s.agent_call(R"({"cmd":"delete","location":"final"})");
+      }
+    }
+  };
+  std::vector<std::string> original;
+  uint64_t macro_seq = 0;
+  {
+    Session s(Config{.open_browser = false, .interactive = true, .trace_path = trace.string(), .start_paused = true});
+    s.set_stages(stages);
+    s.begin_phase(scene(), kX, kY, 4);
+    Scripted_flow flow(s, gates);
+    ASSERT_EQ(stop_of(json_of(s.agent_call(R"({"cmd":"wait"})"))), "fp#1 pause");
+    s.agent_call(R"({"cmd":"break","location":"final"})");
+    s.agent_call(R"({"cmd":"tbreak","location":"macro"})");
+    s.agent_call(R"({"cmd":"continue"})");
+    stops_until_end(s, original);
+    const auto state = json_of(s.state_json());
+    for (const auto& cp : state["cps"].GetArray()) {
+      if (std::string_view(cp["label"].GetString()) == "macro" && cp["nth"].GetInt() == 1) {
+        macro_seq = cp["seq"].GetUint64();
+      }
+    }
+  }
+  EXPECT_EQ(original, (std::vector<std::string>{"macro#1 breakpoint", "final#1 breakpoint", "finished#1 finished"}));
+  std::vector<std::string> lines;
+  {
+    std::ifstream in(trace);
+    for (std::string line; std::getline(in, line);) {
+      const auto d = json_of(line);
+      if (std::string_view(d["cmd"].GetString()) == "stage") {
+        lines.push_back(std::format("{} {}", d["name"].GetString(), d["on"].GetBool() ? "on" : "off"));
+      }
+    }
+  }
+  // break and tbreak arm (on:false); the one-shot one is switched back on where it fired; delete switches it on
+  EXPECT_EQ(lines, (std::vector<std::string>{"final off", "macro off", "macro on", "final on"}));
+  // A restart from the first macro checkpoint replays the arming and stops where the original did.
+  ASSERT_GT(macro_seq, 0u);
+  Session replay(Config{.open_browser = false,
+                        .interactive = true,
+                        .replay_path = trace.string(),
+                        .resume_label = "macro",
+                        .resume_nth = 1,
+                        .replay_limit_seq = macro_seq});
+  replay.set_stages(stages);
+  replay.begin_phase(scene(), kX, kY, 4);
+  std::vector<std::string> replayed;
+  {
+    Scripted_flow flow(replay, gates);
+    stops_until_end(replay, replayed);
+  }
+  // The same places; the first stop is where the restart hands control back (the one-shot breakpoint was replayed disarmed)
+  const auto places = [](std::vector<std::string> stops) {
+    for (auto& stop : stops) {
+      stop.resize(stop.find(' '));
+    }
+    return stops;
+  };
+  EXPECT_EQ(places(replayed), places(original));
+  EXPECT_EQ(replayed.front(), "macro#1 restart");
+  std::filesystem::remove(trace);
 }
 
 TEST(GuiSession, DeltaFramesCarryOnlyTheChangedNodes) {

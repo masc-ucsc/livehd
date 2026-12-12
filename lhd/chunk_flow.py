@@ -1073,8 +1073,8 @@ def export_args(argv, managed):
     args = list(argv)
     index = args.index('--') if '--' in args else len(args)
     flags = ['--set', 'synth.place=true', '--set', 'synth.place.fp=chunks', '--set', 'synth.place.chunk.run=export']
-    if any(a in ('--gui', '--gui-interactive', '--gui-no-open') for a in args[:index]) and not any(a.startswith('synth.place.gui.pause=') for a in args[:index]):
-        flags += ['--set', 'synth.place.gui.pause=true']
+    if any(a in ('--gui', '--gui-interactive', '--gui-no-open') for a in args[:index]) and not any(a.startswith('synth.place.gui.break=') for a in args[:index]):
+        flags += ['--set', 'synth.place.gui.break=fp']
     if managed:
         flags += ['--set', 'synth.place.chunk.pack_scopes=true']
     args[index:index] = flags
@@ -1231,8 +1231,8 @@ def setup_project(exe, page, argv, updating):
         if updating:
             native = [a for a in native if a not in ('--gui', '--gui-no-open', '--gui-interactive')]
             native += gui_args
-            if any(a in gui_args for a in ('--gui', '--gui-interactive')) and not any(a.startswith('synth.place.gui.pause=') for a in native):
-                native += ['--set', 'synth.place.gui.pause=true']
+            if any(a in gui_args for a in ('--gui', '--gui-interactive')) and not any(a.startswith('synth.place.gui.break=') for a in native):
+                native += ['--set', 'synth.place.gui.break=fp']
             if opts.guidance is not None:
                 native.append(str(opts.guidance.resolve(strict=True)))
             elif project.get('guidance'):

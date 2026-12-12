@@ -18753,7 +18753,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     }
   }
   result.prects = v.prects;
-  if (options.gui_post_cts && options.has_physical_clock_tree() && options.gui && final_handoff && !options.optimization_pending) {
+  // post_cts is an ordinary location: its view is built only when a breakpoint is armed there as the flow arrives.
+  if (options.gui_post_cts && options.has_physical_clock_tree() && options.gui && final_handoff && !options.optimization_pending
+      && options.gui->breakpoint_armed("post_cts")) {
     auto clock_view = std::make_shared<View>(v);
     clock_view->fp.rows = placement_rows;
     clock_view->fp.blockages = placement_blockages;

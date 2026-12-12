@@ -23,7 +23,7 @@ work = root/'W'
 argv = ['lhd/lhd_gui_fixture', 'synth', str(dut), '--top', 'chip', '--workdir', str(work), '--gui-interactive', '--gui-no-open',
         '--set', f'synth.sdc={sdc}', '--set', f'synth.liberty={tech}/sky130hd.lib', '--set', f'synth.lef={tech}/sky130hd.tlef,{tech}/sky130hd.lef',
         '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.timing=true','--set','synth.place.resize=false', '--set', 'synth.place.timing_driven=false',
-        '--set', 'synth.place.explore.history_mb=1', '--set', 'synth.place.gui.pause=true','--set','synth.place.iterations=20','--set','synth.place.grid.density=8']
+        '--set', 'synth.place.explore.history_mb=1', '--set', 'synth.place.gui.break=final,edit','--set','synth.place.iterations=20','--set','synth.place.grid.density=8']
 native = '--native-gp' in sys.argv
 snapshot = '--snapshot' in sys.argv
 lifecycle = '--lifecycle' in sys.argv
@@ -34,6 +34,7 @@ unavailable = '--unavailable-timing' in sys.argv
 check_bundle = '--joined-metadata' in sys.argv
 agent_workflows = '--agent-workflows' in sys.argv
 if agent_workflows:
+    argv[argv.index('synth.place.gui.break=final,edit')] = 'synth.place.gui.break=final,edit,post_cts'
     dut.write_text('''module tile(input clk, input [7:0] d, output reg [7:0] q);
   always @(posedge clk) q <= (q ^ d) + {q[6:0], q[7]};
 endmodule
@@ -46,7 +47,7 @@ endmodule
                    'set_input_delay -clock clk 0 [get_ports d*]\n'
                    'set_output_delay -clock clk 0 [all_outputs]\n')
     argv += ['--set', 'synth.timing.engine=fast', '--set', 'synth.place.pcrs.clock=true',
-             '--set', 'synth.place.pcrs.leaf_fanout=4', '--set', 'synth.place.gui.post_cts=true',
+             '--set', 'synth.place.pcrs.leaf_fanout=4',
              '--set', 'synth.place.legroute=false', '--set', 'synth.place.resynth=false',
              '--set', 'synth.place.wl_resynth=false', '--set', 'synth.place.virtual_buffers=false',
              '--set', 'synth.place.explore.jobs=1',
@@ -355,6 +356,11 @@ with temp as long_temp, log.open('w') as output:
             child=call('explore_begin')
             ready=next(r for r in call('explore_wait',ids=[child['id']],timeout_ms=20000)['explorations'] if r['id']==child['id'])
             assert ready['state']=='ready',ready
+            # Run control acts on main, never on the open foreground exploration by default: main refuses to move.
+            held=call('continue')
+            assert not held['ok'] and held['session']=='main' and f"target={child['id']}" in held['error'] and f"explore_discard id={child['id']}" in held['error'], held
+            assert call('info_break')['session']=='main'
+            assert call('info_break',target=child['id'])['session']==child['id']
             controller=before['controller_pid']
             def processes():
                 table={}

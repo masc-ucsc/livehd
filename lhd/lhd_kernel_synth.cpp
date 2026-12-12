@@ -4211,7 +4211,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     gc.poll = std::max(1, std::min(20, std::atoi(synth_set(opts, "place.gui.poll", "10").c_str())));
     gc.min_iters = std::max(1, std::atoi(synth_set(opts, "place.gui.min_iters", "20").c_str()));
-    gc.start_paused = truthy(synth_set(opts, "place.gui.pause", "false"));  // default: run untouched, the page just watches
+    gc.start_paused = false;  // the flow runs on its own; synth.place.gui.break arms where it stops
     gc.history_every = std::max(1, std::atoi(synth_set(opts, "place.gui.history_every", "50").c_str()));
     gc.history_mb = std::max(1, std::atoi(synth_set(opts, "place.gui.history_mb", "256").c_str()));
     gc.timing_budget = std::clamp(std::atoi(synth_set(opts, "place.gui.timing_budget", "10").c_str()), 0, 100);
@@ -4366,15 +4366,55 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     if (!pure_replay) {
       livehd::placement::gui::set_active_session(gui_session);
-      gui_session->set_stages({
-          {"fp", true, true},
-          {"macro", true, true},
-          {"macro_legalize", true, true},
-          {"final", true, true},
+      // Every location in flow order. `available` false: these options never reach it (why: `never`). `reach` not empty:
+      // the design decides while the flow runs. synth.place.gui.break arms some at startup. A trial worker builds the same
+      // list (its replayed baseline identity must match main's); its replay passes them until its checkpoint.
+      const bool clock_view = place_options.full && place_options.clock_tree && place_options.final_cells;
+      const std::string by_router = "legalization is handed to the router (synth.place.legalize=true legalizes in placement)";
+      const std::map<std::string, std::string> never{
+          {"legalize", place_options.route_handoff ? by_router : ""},
+          {"edit", place_options.route_handoff ? by_router : ""},
+          {"route", place_options.route_handoff ? "" : "placement legalizes itself (synth.place.legalize=true): its last stop is legalize"},
+          {"post_cts", clock_view ? "" : "it needs the native clock tree (synth.place.pcrs.clock=true with full placement)"}};
+      const std::string by_design = "the design and its floorplan decide it while the flow runs";
+      std::vector<livehd::placement::gui::Stage_switch> stages{
+          {"fp", true, true, false, by_design},
+          {"macro", true, true, false, by_design},
+          {"macro_legalize", true, true, false, by_design},
+          {"final", true, true, false, by_design},
           {"legalize", true, !place_options.route_handoff},
-          {"edit", !truthy(synth_set(opts, "place.gui.edit_pause", "true")), !place_options.route_handoff},
-          {"route", true, run_route}
-      });
+          {"edit", true, !place_options.route_handoff},
+          {"route", true, place_options.route_handoff},
+          {"post_cts", true, clock_view, false, "only when the flow builds the native clock tree"}
+      };
+      std::string names;
+      for (const auto& s : stages) {
+        names += (names.empty() ? "" : ", ") + s.name;
+      }
+      // synth.place.gui.break arms every occurrence, synth.place.gui.tbreak the next one only (the socket's break and tbreak).
+      for (const auto* option : {"place.gui.break", "place.gui.tbreak"}) {
+        const bool once = std::string_view(option) == "place.gui.tbreak";
+        for (const auto part : absl::StrSplit(synth_set(opts, option, ""), absl::ByAnyChar(", "), absl::SkipEmpty())) {
+          const std::string location(part);
+          const auto found = std::ranges::find(stages, location, &livehd::placement::gui::Stage_switch::name);
+          if (found == stages.end()) {
+            throw Lhd_error{"usage", std::format("synth.{}: unknown location '{}'", option, location), "locations: " + names};
+          }
+          if (!found->available) {
+            throw Lhd_error{"usage", std::format("synth.{}: this run never reaches {}: {}", option, location, never.at(location)), ""};
+          }
+          if (!found->on && found->once != once) {
+            throw Lhd_error{"usage", std::format("synth.place.gui.break and synth.place.gui.tbreak both name {}", location), "keep it in one of them"};
+          }
+          // fp, macro and final are how a run holds at its start: info_break says whether they were reached, no warning.
+          if (!found->reach.empty() && location != "fp" && location != "macro" && location != "final") {
+            std::fprintf(stderr, "synth.%s: %s is armed; whether this run reaches it is not known yet (%s)\n", option, location.c_str(), found->reach.c_str());
+          }
+          found->on = false;
+          found->once = once;
+        }
+      }
+      gui_session->set_stages(std::move(stages));
       std::fprintf(stderr, "lhd synth --gui: %s\n", gui_session->url().c_str());
       if (!gui_session->agent_socket().empty()) {
         std::fprintf(stderr, "lhd synth --gui agent socket (local, mode 0600): %s   (tools/lhd_gui.py --workdir W help)\n",
@@ -4434,7 +4474,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   } gui_finish{gui_session, std::uncaught_exceptions(), gui_video_out, opts.workdir, {}, {}};
   Adder_sources adder_sources;
   place_options.capture_exploration_end = opts.gui_worker_tier == "T2-end";
-  place_options.gui_post_cts = opts.gui_worker_tier.empty() && truthy(synth_set(opts, "place.gui.post_cts", "false"));
+  place_options.gui_post_cts = opts.gui_worker_tier.empty();  // the view is built only if post_cts is armed (place.cpp)
   place_options.resynth_capture = synth_set(opts, "place.resynth.capture", "");
   if (opts.gui_worker_tier == "T3") {
     place_options.repair_trials

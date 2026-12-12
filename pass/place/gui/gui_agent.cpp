@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// The agent channel of the placement GUI (.claude/skills/livehd/agent_socket.md): a local process (an assistant, a script) asks
+// The agent channel of the placement GUI (.agents/skills/livehd/agent_socket.md): a local process (an assistant, a script) asks
 // questions and paints on the page. Highlights and the selection live in the session, so the page and the agent see the
 // same thing; "critical" is answered by the flow thread through the timing provider.
 #include <algorithm>
@@ -1688,6 +1688,30 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     return str("encoding") == "json_text" ? std::format(R"("records_json":"{}")", esc(records)) : std::format(R"("records":{})", records);
   };
 
+  if (cmd == "break" || cmd == "tbreak" || cmd == "delete" || cmd == "continue" || cmd == "wait" || cmd == "pause" || cmd == "info_break") {
+    // Run control acts on main unless target names an exploration: never on the foreground one by default.
+    if (d.HasMember("target") && !d["target"].IsString()) {
+      return err_json("invalid target");
+    }
+    const auto target = str("target", cfg_.target);
+    // An argument these commands do not take is refused, not ignored (wait timeout=300 must not wait 60 s quietly).
+    const std::string takes = cmd == "break" || cmd == "tbreak" || cmd == "delete" ? "location, target, expect"
+                              : cmd == "continue"                                 ? "wait, timeout_ms, target, expect"
+                              : cmd == "wait"                                     ? "after, timeout_ms, target"
+                              : cmd == "pause"                                    ? "target, expect"
+                                                                                  : "target";
+    for (const auto& m : d.GetObject()) {
+      const std::string key(m.name.GetString(), m.name.GetStringLength());
+      if (key != "cmd" && (", " + takes + ",").find(", " + key + ",") == std::string::npos) {
+        return std::format(R"({{"ok":false,"session":"{}","error":"{} takes {}; not {}"}})", esc(target), cmd, takes, esc(key));
+      }
+    }
+    if (target == cfg_.target) {
+      return run_control_call(d, cmd);
+    }
+    return run_control_worker(d, cmd, target);
+  }
+
   if (cmd == "inspect") {
     const auto what = str("what", "nodes");
     if (what != "nodes" && what != "macros" && what != "geometry" && what != "critical" && what != "maps" && what != "clock" && what != "selection"
@@ -3316,7 +3340,9 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     }
     std::lock_guard lock(m_);
     if (!foreground_id_.empty()) {
-      return err_json("discard the foreground exploration before changing main");
+      return err_json(std::format("main does not change while foreground exploration {0} is open: send this with target={0} to act on it, or "
+                                  "close it with explore_discard id={0}",
+                                  foreground_id_));
     }
     cfg_.score = std::move(config);
     cfg_.score_estimator = estimator;
@@ -4317,9 +4343,10 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
   if (cmd == "help") {
     // "overview" is the short map an agent reads first; "commands" is the full argument reference.
     return R"HELP({"ok":true,
-"client":"tools/lhd_gui.py --workdir W <command> key=value ... (or --socket PATH, or LHD_GUI_SOCKET); a JSON object as <command> is sent verbatim. Guide: .claude/skills/livehd/agent_socket.md",
+"client":"tools/lhd_gui.py --workdir W <command> key=value ... (or --socket PATH, or LHD_GUI_SOCKET); a JSON object as <command> is sent verbatim. Guide: .agents/skills/livehd/agent_socket.md",
 "overview":{
 "start":["hello","state","inspect","summary","help"],
+"flow":["break","tbreak","delete","continue","wait","pause","info_break"],
 "try":["try","keep","drop","view"],
 "trials":["screen","trial","trials","compare","apply","discard","undo"],
 "inspect":["find","members","cone","describe","selection","critical","geometry","maps","clusters","signature","leverage","evidence"],
@@ -4330,7 +4357,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
 "edit":["move","batch","macro_move","macro_scan","pin","unpin","relax","legalize","evaluate","command_status","cmd"],
 "explore":["whatif","explore","explore_begin","explore_wait","explorations","compare","similarity","explore_discard","score_config"],
 "collateral":["export","chunk_edit","chunk_interface","intent_preview","intent_apply"],
-"loop":"state -> find/highlight where=TARGET (what to change) -> try where=TARGET action=... keep_if=... (a matched A/B fork, one verdict) -> keep | drop -> export. Advance the flow with cmd command={cmd:continue}. Any command takes fields=a,b.c to return only those values"},
+"loop":"state -> find/highlight where=TARGET (what to change) -> try where=TARGET action=... keep_if=... (a matched A/B fork, one verdict) -> keep | drop -> export. Stop the flow with break or tbreak location=X (info_break lists this run's locations), then continue wait=true: it resumes and replies with the next stop. Run control acts on main unless target names an exploration. Any command takes fields=a,b.c to return only those values"},
 "commands":{
 "trial":"{trial?,tier?,branches,scope?,budget?,wait_ms?,hypothesis?,expect?,maps?,capture?,replay_reference?} -> matched branches with an empty control. Each branch has one of moves:[{name,x_dbu,y_dbu}], mesh:{members,columns,origin_dbu,gap_dbu?}, copy:{source,target,offset_dbu} or clock:{option:value}. T2 scope.clock_branch freezes every cell outside the branch. T3 capture names the flop whose data cone to resynthesize. For clock or cone trials replay_reference=true requires identical worker starting poses and permits a separate reference from the live poses",
 "screen":"same branch format as trial; uses T0 geometry",
@@ -4393,9 +4420,16 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
 "select":"{where} or {names:[...]} or {regex, scope?, field?} -> the page's selection",
 "selection":"{} -> details of what the user selected in the page (name, kind, master, class, size/position in um, pins)",
 "describe":"{name} -> the same details for one node",
-"state":"{full?: true} -> where the flow is and how good: frame, epoch, phase, state, gate, finished, hpwl, wns, tns, period, frequency_mhz. full=true is the whole record (checkpoints, stages, summary, adder_trial.scopes, ...); fields=summary.timing.hold_wns_ps picks from it",
+"break":"{location, target?} -> stop at every occurrence of location from now on; info_break lists this run's locations",
+"tbreak":"{location, target?} -> stop at the next occurrence only, then disarm; when the flow is already at location, a later one",
+"delete":"{location, target?} -> disarm location; the flow stays where it is",
+"continue":"{target?, wait?: true, timeout_ms? (default 60000; at most 60000)} -> resume until the next breakpoint, a pause or the end; replies at once with from_stop, the stop it left; wait=true also replies with the next stop, as wait does",
+"wait":"{target?, after? (a stop number), timeout_ms? (default 60000; at most 60000)} -> the next stop after the one the last continue left, or after the given one: stop (location), stop_number, epoch (the process the numbers belong to), hit (times this location was reached), round, frame, reason (breakpoint, pause, restart, finished or failed); after a pause, stop is the phase it paused in; on timeout returns status \"still running\" with the current state, so call wait again",
+"pause":"{target?} -> stop at the flow's next check (a GP poll or a location)",
+"info_break":"{target?} -> every location this run can reach, in flow order, with armed (no, always or once) and hits so far. gp_end is reached at the end of every global placement; it has no breakpoint of its own yet: it stops only when the flow is paused or legalize is armed.",
+"state":"{full?: true} -> where the flow is and how good: frame, epoch, phase, state, gate, finished, hpwl, wns, tns, period, frequency_mhz, and the stop report (session, stop, stop_number, hit, round, reason). full=true is the whole record (checkpoints, stages, locations, summary, adder_trial.scopes, ...); fields=summary.timing.hold_wns_ps picks from it",
 "command_status":"{target?,sequence} -> queued, applied, rejected, stale, processed or expired; applied moves include DBU poses, pin state and conflicts",
-"cmd":"{command: {...}, target?, expect?} -> any page command (run, pause, continue, stage, move, unpin, centroid, map, timing, screenshot, restart, area {edge,delta um | box:[xl,yl,xh,yh]}, fork {box:[xl,yl,xh,yh] um | nodes:[...]} -> a new page for the region (state.forks), ...)"}})HELP";
+"cmd":"{command: {...}, target?, expect?} -> any page command (run, move, unpin, centroid, map, timing, screenshot, restart, area {edge,delta um | box:[xl,yl,xh,yh]}, fork {box:[xl,yl,xh,yh] um | nodes:[...]} -> a new page for the region (state.forks), ...); run control has its own top-level commands (see the flow group)"}})HELP";
   }
   if (cmd == "state") {
     return state_json();

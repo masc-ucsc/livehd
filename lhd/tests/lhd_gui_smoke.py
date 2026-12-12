@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lhd synth --gui (2i-interact): starts paused at the first gate, a pin set while paused is held through GP and
+"""lhd synth --gui (2i-interact): stops at a breakpoint at the first gate, a pin set while paused is held through GP and
 honored by the final DEF, the action trace records only the released edit, and replaying the trace in batch
 reproduces the interactive DEF byte for byte."""
 import json
@@ -31,7 +31,7 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut',
 
 work = root / 'W'
 log = open(root / 'err.log', 'w')
-proc = subprocess.Popen(base + ['--workdir', str(work), '--set', 'synth.place.gui.pause=true', '--gui-interactive', '--gui-no-open', '--result-json', str(root / 'interactive.json')], stdout=subprocess.DEVNULL, stderr=log)
+proc = subprocess.Popen(base + ['--workdir', str(work), '--set', 'synth.place.gui.tbreak=final', '--set', 'synth.place.gui.break=edit', '--gui-interactive', '--gui-no-open', '--result-json', str(root / 'interactive.json')], stdout=subprocess.DEVNULL, stderr=log)
 url = None
 for _ in range(400):
     time.sleep(0.05)
@@ -80,7 +80,7 @@ try:
         assert e.code == 403
 
     s = wait(lambda s: s['state'] == 'gate')
-    assert s['paused'] and s['gate'] == 'final' and not s['finished'], s
+    assert s['stop'] == 'final' and s['reason'] == 'breakpoint' and s['gate'] == 'final' and not s['finished'], s
     design = get('/design')
     cells = [i for i, k in enumerate(design['kinds']) if k == '0']
     assert len(cells) > 20 and design['kinds'].count('9') > 10, design['kinds']
@@ -163,16 +163,18 @@ finally:
         proc.kill()
 
 trace = [json.loads(l) for l in (work / 'synth/place/gui_trace.jsonl').read_text().splitlines()]
-assert [t['cmd'] for t in trace] == ['timing', 'move', 'stage', 'run', 'run', 'extend', 'continue', 'stage', 'move', 'run', 'continue', 'screenshot', 'finish'], trace  # the drag step is not traced
-assert trace[1]['nodes'] == [name] and trace[1]['phase'] == 'final', trace
+assert [t['cmd'] for t in trace] == ['stage', 'timing', 'move', 'stage', 'run', 'run', 'extend', 'continue', 'stage', 'move', 'run', 'continue', 'screenshot', 'finish'], trace  # the drag step is not traced
+assert trace[0]['name'] == 'final' and trace[0]['on'], trace  # tbreak=final disarmed where it stopped the flow
+assert trace[2]['nodes'] == [name] and trace[2]['phase'] == 'final', trace
 interactive = (work / 'synth/place/out.def').read_text()
-assert trace[8]['phase'] == 'edit' and trace[8]['nodes'] == [other_name], trace
+assert trace[9]['phase'] == 'edit' and trace[9]['nodes'] == [other_name], trace
 placed2 = re.search(rf'- {re.escape(other_name)} \S+ \+ PLACED \( (\d+) (\d+) \)', interactive)
 assert abs(int(placed2.group(1)) - target2[0]) < 4000 and abs(int(placed2.group(2)) - target2[1]) < 4000, (placed2.group(0), target2)
 
 replay = root / 'R'
+# Breakpoints never stop a batch replay: it runs to the end with nobody to continue it.
 subprocess.run(base + ['--workdir', str(replay), '--set', f'synth.place.gui.replay={work}/synth/place/gui_trace.jsonl',
-                       '--result-json', str(root / 'replay.json')], check=True, capture_output=True, timeout=60)
+                       '--set', 'synth.place.gui.break=final,edit', '--result-json', str(root / 'replay.json')], check=True, capture_output=True, timeout=60)
 sta = lambda f: json.loads((root / f).read_text())['qor']['sta']['designs'][0]
 assert (sta('interactive.json')['wns'], sta('interactive.json')['tns']) == (sta('replay.json')['wns'], sta('replay.json')['tns']), 'timing refreshes changed the STA result'
 assert (replay / 'synth/place/out.def').read_text() == interactive, 'replay differs from the interactive run'
@@ -192,7 +194,7 @@ adder.write_text('module dut(input [15:0] a,b, output [15:0] y, output x);\n'
 work = root / 'adder'
 with (root / 'adder.log').open('w') as log:
     proc = subprocess.Popen([base[0], 'synth', str(adder), *base[3:], '--workdir', str(work), '--gui-interactive',
-                             '--gui-no-open', '--set', 'synth.adder=rca', '--set', 'synth.place.io_resynth=0',
+                             '--gui-no-open', '--set', 'synth.place.gui.break=edit', '--set', 'synth.adder=rca', '--set', 'synth.place.io_resynth=0',
                              '--set', 'synth.place.resize=false', '--set', 'synth.place.wl_resynth=false'],
                             stdout=subprocess.DEVNULL, stderr=log)
 try:

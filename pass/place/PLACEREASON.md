@@ -1,6 +1,6 @@
 # Interactive placement with `lhd synth --gui`
 
-Start a placement with `--set synth.place=true --gui`. Add `--set synth.place.gui.pause=true` to stop at the first gate. The log prints the browser URL and a mode-0600 Unix socket. The commands below accept the socket path or its entire log line. With a named workdir, `--workdir W` reads the socket from `W/synth/place/gui_agent.json`.
+Start a placement with `--set synth.place=true --gui`. `tools/placereason.py` adds `--set synth.place.gui.tbreak=macro`, which stops once, before macro placement. The log prints the browser URL and a mode-0600 Unix socket. The commands below accept the socket path or its entire log line. With a named workdir, `--workdir W` reads the socket from `W/synth/place/gui_agent.json`.
 
 ```sh
 export LHD_GUI_SOCKET="$socket"
@@ -262,4 +262,4 @@ The routed **View** shows final downstream setup timing and the quality score co
 
 To route directly from the GUI, prepare the session with `tools/placereason.py "$data/bp_fe" --aspect 2:1 --workdir W --flow "$placereasoner_beta" --openroad "$openroad" --run`. At a stable gate submit `explore tier=T4 'patch=[]'` or a list of macro moves. An optional nonnegative `placement_seconds` records the time spent producing imported coordinates. Otherwise the result includes elapsed session time through submission. The ledger separates this value from worker and queue wall time. While the result is open, fetch `/validation/receipt.json?x=ID`, `/validation/score/row.csv?x=ID`, `/validation/score/macro_poses.tsv?x=ID` or the named evidence files through the local socket. Downstream timing is in ns. The archived scene describes the submitted macro proposal and the TSV records OpenROAD’s actual applied coordinates.
 
-Use `cmd 'command={"cmd":"continue"}'` to release a gate. At GP end, `run` requests additional iterations. `finish` lets the flow complete. The final flow QoR is in the synthesis result and the placement report in the workdir.
+Use `continue wait=true` to run to the next breakpoint and see where the flow stopped (`info_break` lists the locations). At GP end, `cmd 'command={"cmd":"run"}'` requests additional iterations. `finish` lets the flow complete. The final flow QoR is in the synthesis result and the placement report in the workdir.

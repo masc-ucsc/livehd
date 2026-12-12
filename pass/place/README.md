@@ -286,9 +286,9 @@ If a clock or capture trial reports a stale live reference, opt in to
 workers still need identical starting placements and the same source and build.
 `compare` reports their shared identity as `replayed_baseline`. These trials
 can inform the agent's choice of recipe.
-With native CTS, opt in to `synth.place.gui.post_cts=true` and leave the earlier edit gate
-with `continue` (or set `synth.place.gui.edit_pause=false` to run through it) to pause at the
-legalized clock tree, after final sizing and buffering. That gate measures full timing on its own. Use `clock what=nets` to find a branch
+With native CTS, set `synth.place.gui.break=post_cts` (or `break location=post_cts` on the socket before
+the flow gets there) to stop at the legalized clock tree, after final sizing and buffering. That stop
+measures full timing on its own. Use `clock what=nets` to find a branch
 and `clock what=branch branch=DRIVER highlight=true` to paint its downstream flops.
 `trial tier=T2` with `scope={"clock_branch":"DRIVER"}` only moves the movable flops served
 by that branch. The post-CTS gate keeps those edits in the trial. Clock topology and drive

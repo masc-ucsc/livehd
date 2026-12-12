@@ -157,7 +157,7 @@ struct Options {
     bool started = false;
   };
   bool capture_exploration_end = false;
-  bool gui_post_cts = false;
+  bool gui_post_cts = false;  // the --gui main session (not a trial worker); the post_cts view is built only if armed there
   std::string resynth_capture;
   bool resynth_mffc = false;                     // native mapped cones use fanout-free interiors
   std::shared_ptr<Repair_trials> repair_trials;  // shared by copies of a bounded experimental repair

@@ -26,7 +26,7 @@ After accepting the plan, use `chunk list` and `show` to select physical chunk I
 
 ## Explore macro poses in whole-design placement
 
-1. Start the design’s existing synthesis recipe with `--set synth.place=true --gui --set synth.place.gui.pause=true`. At a stable gate, inspect `hello`, `state` and the macro inventory.
+1. Start the design’s existing synthesis recipe with `--set synth.place=true --gui --set synth.place.gui.tbreak=macro`. At that stop, inspect `hello`, `state` and the macro inventory.
    - Check units, pin access, floorplan exclusions and clock constraints.
    - Check movability per gate. At the chunk floorplan gate, each color or macro is a coarse member of a physical home. In the macro placement phase, inspect each macro’s movability before requesting a pose edit. Macros are fixed during final placement. A placed macro moves only through `macro_move`, which restarts the flow.
    - `allowed_orientations` lists what the solver may choose, and a fixed node reports only `N`. `macro_move orientation=` can still mirror a synthetic memory proxy.

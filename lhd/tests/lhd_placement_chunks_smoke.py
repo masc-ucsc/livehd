@@ -173,7 +173,7 @@ for setting in ('pass.color.reuse_min_ge=0', 'synth.flat_sweep=false', f'synth.l
 log = root / 'gui.log'
 with log.open('w') as output:
     proc = subprocess.Popen(args + [str(keep), '--workdir', str(root/'gui'), '--gui-interactive', '--gui-no-open',
-                                    '--set','synth.place.gui.pause=true'], stdout=output, stderr=output)
+                                    '--set','synth.place.gui.break=fp'], stdout=output, stderr=output)
 try:
     def wait(fn):
         end=time.monotonic()+20
@@ -442,7 +442,7 @@ assert rows(root/'whole-home/metadata.json','chunk_feedback')[0]['status']=='pla
 log = root/'measure-gui.log'
 with log.open('w') as output:
     proc = subprocess.Popen(args+[str(index),'--workdir',str(root/'measure-gui'),'--gui-interactive','--gui-no-open',
-                                  '--set','synth.place.gui.pause=true','--set','synth.place.chunk.run=export',
+                                  '--set','synth.place.gui.break=fp','--set','synth.place.chunk.run=export',
                                   '--set','synth.place.chunk.require_fit=false'], stdout=output,stderr=output)
 try:
     host,token=wait(lambda: re.search(r'http://127[^\s]+',log.read_text())).group(0).split('/?t=')

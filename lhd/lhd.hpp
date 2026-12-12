@@ -1015,9 +1015,19 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "global-placement target density, at least utilization; 0: utilization + 0.05"},
     {"place.snapshots", "false", Synth_set_option::Kind::boolean, "save physical GP coordinates before legalization"},
-    {"place.gui.pause", "false", Synth_set_option::Kind::boolean, "--gui: stop at the first gate (before the first global placement) until Run is pressed; the default runs on its own and the page shows the placer moving"},
-    {"place.gui.edit_pause", "true", Synth_set_option::Kind::boolean,
-     "--gui: stop at the post-legalization edit gate, before final sizing, buffering and clock tree; false runs through it (the page's stage boxes can still arm it)"},
+    {"place.gui.break", "", Synth_set_option::Kind::file,
+     "--gui: comma-separated locations where the flow stops every time it reaches them, like the socket's break command: fp, "
+     "macro, macro_legalize, final, legalize, edit, route, post_cts. Empty: no breakpoints, the flow runs on its own. To hold "
+     "before anything moves: fp for the chunked flow (it comes first), macro for the whole-design flow, final for a design "
+     "without macros. legalize and edit are reached only with synth.place.legalize=true; route, the end of placement, only "
+     "without it (the default, where legalization is handed to the router); post_cts only with the native clock tree. A "
+     "location these options never reach is refused at startup. Whether the design reaches fp, macro, macro_legalize, final "
+     "or post_cts is known only while it runs: they are armed (macro_legalize and post_cts with a warning), and the socket's "
+     "info_break says whether each was reached"},
+    {"place.gui.tbreak", "", Synth_set_option::Kind::file,
+     "--gui: like synth.place.gui.break, but each location stops the flow only the next time it is reached, like the "
+     "socket's tbreak command. tbreak=macro holds a run before anything moves and lets later macro rounds run through. A "
+     "location in both lists is refused"},
     {"place.window.move", "", Synth_set_option::Kind::file,
      "NAME,X_UM,Y_UM: move a placed macro and redo only the area around it (--from pass.pcrs.clock.final)"},
     {"place.window.apply", "true", Synth_set_option::Kind::boolean,
@@ -1027,8 +1037,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "local global-placement cap in the box (1 iteration before legalization by default)"},
     {"place.window.unbuffer", "false", Synth_set_option::Kind::boolean, "remove earlier repair buffers inside the box first"},
     {"place.window.rounds", "2", Synth_set_option::Kind::integer, "sizing and buffer-tree repair rounds inside the box"},
-    {"place.gui.post_cts", "false", Synth_set_option::Kind::boolean,
-     "--gui: pause at the legalized native clock tree for inspection and isolated placement trials"},
     {"place.gui.poll", "10", Synth_set_option::Kind::integer, "--gui: GP iterations between polls of the interactive session (1..20)"},
     {"place.gui.replay", "", Synth_set_option::Kind::file, "replay a --gui action trace (JSONL) in batch: the recorded moves and unpins are applied at the same phase and GP iteration, with no browser"},
     {"place.gui.video", "", Synth_set_option::Kind::file, "replay only: write one PNG per frame to <path>.frames/ (or <path> when it is a directory) and an .mp4 with ffmpeg when <path> ends in .mp4 and ffmpeg is on the PATH"},

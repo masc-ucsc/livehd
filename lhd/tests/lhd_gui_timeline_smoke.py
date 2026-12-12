@@ -22,7 +22,7 @@ lib = Path('inou/lefdef/tests/data')
 command = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '--set', f'synth.liberty={lib}/sky130hd.lib',
            '--set', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef', '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.place.legalize=true',
            '--set', 'synth.place.iterations=120', '--set', 'synth.place.grid.density=8', '--set', 'synth.place.timing_driven=false',
-           '--set', 'synth.place.gui.poll=5', '--workdir', str(root / 'W'), '--set', 'synth.place.gui.pause=true', '--gui-interactive', '--gui-no-open', '-q']
+           '--set', 'synth.place.gui.poll=5', '--workdir', str(root / 'W'), '--set', 'synth.place.gui.break=final,edit', '--gui-interactive', '--gui-no-open', '-q']
 log = open(root / 'err.log', 'w')
 proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=log)
 url = None
@@ -76,7 +76,7 @@ try:
     assert next(o for o in shown if o['name'] == 'synth.place')['ro'] and next(o for o in shown if o['name'] == 'synth.place.iterations')['ro'] is False
     kinds = {o['kind'] for o in shown}
     assert {'boolean', 'integer', 'text'} <= kinds, kinds
-    # "Rerun from start" with an edited option: the process re-executes and the new run is paused at its first gate.
+    # "Rerun from start" with an edited option: the process re-executes and the new run stops at its first gate.
     growth = next(o for o in shown if o['name'] == 'synth.place.growth')
     first_epoch = s['epoch']
     assert post({'cmd': 'restart', 'checkpoint': -1, 'set': {'synth.place.growth': '0.07'}})['ok']
@@ -129,6 +129,7 @@ try:
 
     # The resumed session is a normal interactive one: it continues to the end.
     assert post({'cmd': 'stage', 'name': 'legalize', 'on': True})['ok']
+    assert post({'cmd': 'delete', 'location': 'final'})['ok']  # the final passes after edit mode reach final again
     assert post({'cmd': 'continue'})['ok']
     wait(lambda s: s['state'] == 'gate' and s['gate'] == 'edit')
     assert post({'cmd': 'continue'})['ok']

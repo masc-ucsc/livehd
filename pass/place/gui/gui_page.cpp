@@ -91,7 +91,7 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <label><input type="checkbox" id="no_buffer_edits">No buffer edits</label>
 <button id="freeze">Freeze implementation</button>
 <div id="slowwork" class="mut"></div></details>
-<h4>Stop before stage</h4><div id="stages" class="mut">-</div>
+<h4>Breakpoints</h4><div id="stages" class="mut">-</div>
 <h4>Explorations</h4>
 <div id="explist" aria-live="polite"></div>
 <fieldset id="xeval"><legend>Evaluate this frame</legend>
@@ -284,7 +284,7 @@ function setupViewer(){
  $('al').closest('details').classList.add('flow-control');
  $('chunkDensity').closest('label').classList.add('flow-control');
  $('freeze').closest('details').classList.add('flow-control');
- const headings=new Set(['Stop before stage','Options','Core area']);
+ const headings=new Set(['Breakpoints','Options','Core area']);
  document.querySelectorAll('#panel h4').forEach(h=>{if(headings.has(h.firstChild.textContent.trim()))h.classList.add('flow-control')});
  for(const summary of document.querySelectorAll('#chunks summary')){
    if(/move a physical|physical homes/i.test(summary.textContent))summary.parentNode.classList.add('flow-control');
@@ -1796,9 +1796,9 @@ function ui(){areaInfo();forkList();loadClock();renderAdder();$('s_phase').textC
  if(intentOverlay&&(S.epoch!==intentOverlay.epoch||S.frame!==intentOverlay.frame)){const frame=intentOverlay.frame;clearIntentOverlay();$('ilegend').textContent='Measured at frame '+frame}
  if(S.policy)for(const gate of ['no_resynthesis','no_sizing','no_buffer_edits'])$(gate).checked=S.policy[gate];
  const b=$('run');b.textContent=S.finished?'Exit lhd':(S.paused||S.state==='gate'||S.state==='ready'||S.state==='starting')?'Run':'Pause';b.disabled=false;const ge=S.state==='gate'&&S.gate==='gp_end',ee=S.state==='gate'&&S.gate==='edit';if(ge)b.textContent='Run (+'+S.min_iters+' iter)';if(ee)b.textContent='Apply edits';$('cont').style.display=ge||ee?'':'none';$('msg').textContent=S.note||'';
- const box=$('stages');if(S.stages&&S.stages.length&&box.dataset.k!==JSON.stringify(S.stages)){box.dataset.k=JSON.stringify(S.stages);box.innerHTML='';
-  for(const s of S.stages){const l=document.createElement('label');if(!s.available)l.className='na';const c=document.createElement('input');c.type='checkbox';c.checked=!s.on;c.disabled=resultView()||!s.available;
-   c.onchange=()=>cmd({cmd:'stage',name:s.name,on:!c.checked});l.appendChild(c);l.appendChild(document.createTextNode(s.name));box.appendChild(l)}}
+ const box=$('stages'),locs=S.locations||[];if(locs.length&&box.dataset.k!==JSON.stringify(locs)){box.dataset.k=JSON.stringify(locs);box.innerHTML='';
+  for(const s of locs){const l=document.createElement('label');const c=document.createElement('input');c.type='checkbox';c.checked=s.armed!=='no';c.disabled=resultView()||s.location==='gp_end';l.title=s.note||s.reached_when||'';
+   c.onchange=()=>cmd(c.checked?{cmd:'break',location:s.location}:{cmd:'delete',location:s.location});l.appendChild(c);l.appendChild(document.createTextNode(s.location+(s.armed==='once'?' (once)':'')+(s.hits?' \u00d7'+s.hits:'')));box.appendChild(l)}}
  const label=$('viewName');label.hidden=!exploration;
  if(exploration)label.textContent=routed?'Routed result '+exploration+' · showing route input geometry':resultView()?'Result '+exploration+' · read only':'Exploring '+exploration;
  if(resultView()){
