@@ -991,7 +991,7 @@ Options parse_args(int argc, char** argv) {
 
   if (opts.command != "synth" && opts.command != "help" && (opts.step_list || opts.step_strict_binary || !opts.step_from.empty() || !opts.step_until.empty())) {
     throw Lhd_error{"usage", "--from/--until/--only/--list-steps/--strict-binary belong to lhd synth",
-                    "e.g. `lhd synth --workdir W --only pass.timing` (or `lhd step pass.timing --workdir W`)"};
+                    "e.g. `lhd synth --workdir W --only signoff.timing` (or `lhd step signoff.timing --workdir W`)"};
   }
   if (opts.command != "route" && opts.command != "help") {
     for (const auto& in : opts.ins) {

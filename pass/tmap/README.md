@@ -435,7 +435,7 @@ sizing line after sizing, area the design area after sizing.
 - Most of the cone rewrite of step 7. What exists: with
   `synth.timing.targets=true` the fanout-free cones of the failing targets
   are mapped again by `map_cone`, tried on the incremental timer and
-  committed after the final placement (`pass.place.resynth.final`,
+  committed after the final placement (`global_router.resynth`,
   `pass/place/resynthesize.cpp`). A cone has two candidates: the delay
   mapping (`native`) and, when that is not kept, the mapping with area
   recovery (`native.area`). On picorv32 (8 seeds) that is 28 ps of WNS and

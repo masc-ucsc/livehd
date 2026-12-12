@@ -1,4 +1,5 @@
-// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for
+// details.
 #include "design_fanout.hpp"
 
 #include <algorithm>
@@ -24,55 +25,64 @@
 namespace livehd::tmap {
 namespace {
 namespace fast = timing::fast;
-namespace gu   = livehd::graph_util;
+namespace gu = livehd::graph_util;
 
 constexpr uint32_t kNone = fast::no_index;
-// The delay model of the trees inside a region (pass/synth/fanout_trees.cpp): a cell's delay is a line over its load,
-// a load counts kSlew times for the slower edge it leaves its readers, and a buffer must gain kMinGain of its own
+// The delay model of the trees inside a region (pass/synth/fanout_trees.cpp): a
+// cell's delay is a line over its load, a load counts kSlew times for the
+// slower edge it leaves its readers, and a buffer must gain kMinGain of its own
 // unloaded delay.
-constexpr float kSlew    = 1.5F;
+constexpr float kSlew = 1.5F;
 constexpr float kMinGain = 0.5F;
 
-using Key = std::pair<hhds::Gid, uint64_t>;  // a definition pin
+using Key = std::pair<hhds::Gid, uint64_t>; // a definition pin
 
-Key key_of(const hhds::Pin_class& pin) {
+Key key_of(const hhds::Pin_class &pin) {
   const auto index = pin.get_definition_index();
   return {index.gid, static_cast<uint64_t>(index.value)};
 }
 
 // The loads behind one entry of a region, in the order the binding lists them.
 struct Entry {
-  hhds::Pin_class              root;
+  hhds::Pin_class root;
   std::vector<hhds::Pin_class> sinks;
-  bool clock = false;  // a clock net: buffers only, no inverter pairs
+  bool clock = false; // a clock net: buffers only, no inverter pairs
 };
 
-// A use of a driver pin in its own region, and the loads of the design it stands for: one for a cell next to the
-// driver, the loads outside the region it carries for a port or wiring use.
+// A use of a driver pin in its own region, and the loads of the design it
+// stands for: one for a cell next to the driver, the loads outside the region
+// it carries for a port or wiring use.
 struct Use {
   hhds::Pin_class sink;
   uint32_t weight = 1;
-  uint32_t copy = 0;  // of a split wiring node: the copy the use goes to (0: the node itself)
+  uint32_t copy = 0; // of a split wiring node: the copy the use goes to (0: the
+                     // node itself)
 };
-// A wiring node whose output is split over copies of it, each reading the same inputs and driving one group of its
-// uses: `starts` are the first use of each group in the order of the output's edges.
+// A wiring node whose output is split over copies of it, each reading the same
+// inputs and driving one group of its uses: `starts` are the first use of each
+// group in the order of the output's edges.
 struct Split {
   hhds::Node_class node;
   hhds::Pin_class out;
   std::vector<size_t> starts;
-  std::vector<std::map<hhds::Port_id, hhds::Pin_class>> inputs;  // of each copy, made once the binding is gone
+  std::vector<std::map<hhds::Port_id, hhds::Pin_class>>
+      inputs; // of each copy, made once the binding is gone
 };
-// A bus pin read by more instances than the cap on some of its bits: each such bit is taken out (Get_mask), and each
-// group of the pin's uses reads the bus with those bits from a buffer of its own (Set_mask). `starts` are the first use
-// of each group in the order of the pin's edges.
+// A bus pin read by more instances than the cap on some of its bits: each such
+// bit is taken out (Get_mask), and each group of the pin's uses reads the bus
+// with those bits from a buffer of its own (Set_mask). `starts` are the first
+// use of each group in the order of the pin's edges.
 struct Bit_split {
   hhds::Pin_class pin;
   std::vector<size_t> starts;
   std::set<int> bits;
-  int width = 0;  // of the bus, as the walk read it (a module port's pin carries no width of its own)
+  int width = 0; // of the bus, as the walk read it (a module port's pin carries
+                 // no width of its own)
 };
-// Uses in edge order cut into groups of about even loads, each within `cap` where one use alone allows it.
-std::vector<size_t> group_starts(const std::vector<uint64_t>& loads, uint64_t cap) {
+// Uses in edge order cut into groups of about even loads, each within `cap`
+// where one use alone allows it.
+std::vector<size_t> group_starts(const std::vector<uint64_t> &loads,
+                                 uint64_t cap) {
   uint64_t sum = 0;
   for (const auto k : loads) {
     sum += k;
@@ -92,29 +102,36 @@ std::vector<size_t> group_starts(const std::vector<uint64_t>& loads, uint64_t ca
 }
 // The wiring the binding follows bit by bit: a copy of it reads the same bits.
 bool is_wiring(Ntype_op op) {
-  return op == Ntype_op::Get_mask || op == Ntype_op::Set_mask || op == Ntype_op::Concat || op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::SHL
-         || op == Ntype_op::SRA || op == Ntype_op::Sext;
+  return op == Ntype_op::Get_mask || op == Ntype_op::Set_mask ||
+         op == Ntype_op::Concat || op == Ntype_op::And || op == Ntype_op::Or ||
+         op == Ntype_op::SHL || op == Ntype_op::SRA || op == Ntype_op::Sext;
 }
-// A clock pin of a memory. The ports of a memory whose clocks read one net share one clock pin of its macro (cgen):
-// one load, and the pins move together or the macro becomes a multiclock one.
-bool memory_clock(const hhds::Pin_class& sink) {
-  static const auto clock_off = Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin");
-  return sink.get_port_id() % Ntype::Memory_port_stride == clock_off && gu::type_op_of(sink.get_master_node()) == Ntype_op::Memory;
+// A clock pin of a memory. The ports of a memory whose clocks read one net
+// share one clock pin of its macro (cgen): one load, and the pins move together
+// or the macro becomes a multiclock one.
+bool memory_clock(const hhds::Pin_class &sink) {
+  static const auto clock_off =
+      Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin");
+  return sink.get_port_id() % Ntype::Memory_port_stride == clock_off &&
+         gu::type_op_of(sink.get_master_node()) == Ntype_op::Memory;
 }
-Key node_key(const hhds::Node_class& node) {
+Key node_key(const hhds::Node_class &node) {
   const auto index = node.get_definition_index();
   return {index.gid, static_cast<uint64_t>(index.value)};
 }
-// The memory of `sink` when it is a clock pin of one whose clock pins all read one net.
-std::optional<hhds::Node_class> one_clock_memory(const hhds::Pin_class& sink) {
+// The memory of `sink` when it is a clock pin of one whose clock pins all read
+// one net.
+std::optional<hhds::Node_class> one_clock_memory(const hhds::Pin_class &sink) {
   if (!memory_clock(sink)) {
     return std::nullopt;
   }
   const auto node = sink.get_master_node();
   const auto from = key_of(sink.get_driver_pin());
-  for (const auto& pin : node.inp_sorted_pins()) {
-    const auto driver = pin.get_driver_pin();  // a constant one reads the shared clock too (cgen)
-    if (memory_clock(pin) && !driver.is_invalid() && !driver.is_const() && key_of(driver) != from) {
+  for (const auto &pin : node.inp_sorted_pins()) {
+    const auto driver = pin.get_driver_pin(); // a constant one reads the shared
+                                              // clock too (cgen)
+    if (memory_clock(pin) && !driver.is_invalid() && !driver.is_const() &&
+        key_of(driver) != from) {
       return std::nullopt;
     }
   }
@@ -124,17 +141,22 @@ struct Driver_tree {
   hhds::Pin_class root;
   std::vector<Use> uses;
   uint64_t total = 0;
-  uint64_t budget = 0;  // the most loads the root may keep: the cap, less what the levels above it keep beside it
+  uint64_t budget = 0; // the most loads the root may keep: the cap, less what
+                       // the levels above it keep beside it
 };
 
-// The tree buffer (or, `inverting`, the tree inverter): the smallest one that drives a full stage of loads at near the
-// best delay (the rule of synth::Cell_library::select_fanout_buffer), else the smallest one of an untimed library.
-std::optional<uint32_t> tree_cell(const Match_library& cells, uint32_t max_fanout, bool inverting) {
-  const auto&                             types   = cells.cells();
-  const float                             load    = cells.reference_load_ff() * 0.25F * static_cast<float>(max_fanout);
-  float                                   fastest = std::numeric_limits<float>::infinity();
+// The tree buffer (or, `inverting`, the tree inverter): the smallest one that
+// drives a full stage of loads at near the best delay (the rule of
+// synth::Cell_library::select_fanout_buffer), else the smallest one of an
+// untimed library.
+std::optional<uint32_t> tree_cell(const Match_library &cells,
+                                  uint32_t max_fanout, bool inverting) {
+  const auto &types = cells.cells();
+  const float load =
+      cells.reference_load_ff() * 0.25F * static_cast<float>(max_fanout);
+  float fastest = std::numeric_limits<float>::infinity();
   std::vector<std::pair<uint32_t, float>> timed;
-  std::optional<uint32_t>                 smallest, choice;
+  std::optional<uint32_t> smallest, choice;
   for (uint32_t id = 0; id < cells.size(); ++id) {
     if (inverting ? !types.is_inverter(id) : !types.is_identity(id)) {
       continue;
@@ -142,25 +164,31 @@ std::optional<uint32_t> tree_cell(const Match_library& cells, uint32_t max_fanou
     if (!smallest || types.type(id).area < types.type(*smallest).area) {
       smallest = id;
     }
-    const auto& gate = cells.gate(id);
+    const auto &gate = cells.gate(id);
     if (!cells.timed() || gate.arcs[0].delay.empty()) {
       continue;
     }
-    if (const float delay = gate.loaded_delay(0, cells.reference_slew_ps(), load); std::isfinite(delay) && delay >= 0) {
+    if (const float delay =
+            gate.loaded_delay(0, cells.reference_slew_ps(), load);
+        std::isfinite(delay) && delay >= 0) {
       timed.emplace_back(id, delay);
       fastest = std::min(fastest, delay);
     }
   }
-  for (const auto& [id, delay] : timed) {
-    if (delay <= 1.2F * fastest && (!choice || types.type(id).area < types.type(*choice).area)) {
+  for (const auto &[id, delay] : timed) {
+    if (delay <= 1.2F * fastest &&
+        (!choice || types.type(id).area < types.type(*choice).area)) {
       choice = id;
     }
   }
   return choice ? choice : smallest;
 }
-}  // namespace
+} // namespace
 
-Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string_view top, const fast::Report_inputs& inputs, const Match_library& cells,
+Design_fanout_stats bound_design_fanout(hhds::GraphLibrary &library,
+                                        std::string_view top,
+                                        const fast::Report_inputs &inputs,
+                                        const Match_library &cells,
                                         uint32_t max_fanout) {
   Design_fanout_stats stats;
   if (max_fanout < 2) {
@@ -176,100 +204,121 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     float unloaded = 0, slope = 0;
   };
   const auto line_of = [&](uint32_t gate) -> std::optional<Line> {
-    const auto& g = cells.gate(gate);
+    const auto &g = cells.gate(gate);
     if (!cells.timed() || g.pins == 0 || g.arcs[0].delay.empty()) {
       return std::nullopt;
     }
     const float load = typical_ff * static_cast<float>(max_fanout);
-    const float unloaded = g.loaded_delay(0, cells.reference_slew_ps(), 0), loaded = g.loaded_delay(0, cells.reference_slew_ps(), load);
-    if (!std::isfinite(unloaded) || !std::isfinite(loaded) || !(loaded > unloaded)) {
+    const float unloaded = g.loaded_delay(0, cells.reference_slew_ps(), 0),
+                loaded = g.loaded_delay(0, cells.reference_slew_ps(), load);
+    if (!std::isfinite(unloaded) || !std::isfinite(loaded) ||
+        !(loaded > unloaded)) {
       return std::nullopt;
     }
     return Line{unloaded, (loaded - unloaded) / load};
   };
   const auto buffer_line = line_of(*buffer);
-  // Buffers and inverters are one family of tree cells. Two levels of a tree are a pair of inverter levels when the
-  // library's inverter drives a full stage of loads faster than its buffer does (a buffer is two stages inside); a
-  // level left over, and an entry of one level, is a buffer. Every load is behind an even number of inverters.
+  // Buffers and inverters are one family of tree cells. Two levels of a tree
+  // are a pair of inverter levels when the library's inverter drives a full
+  // stage of loads faster than its buffer does (a buffer is two stages inside);
+  // a level left over, and an entry of one level, is a buffer. Every load is
+  // behind an even number of inverters.
   const auto inverter = tree_cell(cells, max_fanout, true);
   bool pairs = false;
   if (inverter && buffer_line) {
     if (const auto line = line_of(*inverter)) {
       const float stage = typical_ff * static_cast<float>(max_fanout);
-      pairs = line->unloaded + kSlew * line->slope * stage < buffer_line->unloaded + kSlew * buffer_line->slope * stage;
+      pairs = line->unloaded + kSlew * line->slope * stage <
+              buffer_line->unloaded + kSlew * buffer_line->slope * stage;
     }
   }
   const auto io = library.find_io(top);
   if (!io || !io->get_graph()) {
     throw std::runtime_error(std::format("design fanout: no module {}", top));
   }
-  // Entries by definition pin: the occurrences of a region share them, and the order is the same in every run.
+  // Entries by definition pin: the occurrences of a region share them, and the
+  // order is the same in every run.
   std::map<Key, Entry> entries;
-  std::map<Key, Driver_tree> drivers;  // nets still over the cap after the entries, by driver pin
-  std::map<Key, Split> splits;         // wiring nodes over the cap, by output pin
-  std::map<Key, Bit_split> bit_splits;  // bus pins with bits over the cap, by pin
-  // Memories whose clock pins read one net, by node, with the driver pin of that net: they stay on one.
+  std::map<Key, Driver_tree>
+      drivers; // nets still over the cap after the entries, by driver pin
+  std::map<Key, Split> splits; // wiring nodes over the cap, by output pin
+  std::map<Key, Bit_split>
+      bit_splits; // bus pins with bits over the cap, by pin
+  // Memories whose clock pins read one net, by node, with the driver pin of
+  // that net: they stay on one.
   std::map<Key, std::pair<hhds::Node_class, Key>> memories;
-  std::map<Key, float> slack_of;  // of the sink pins of the nets the pass looks at, the worst occurrence's
+  std::map<Key, float> slack_of; // of the sink pins of the nets the pass looks
+                                 // at, the worst occurrence's
   {
     fast::Synth_timing session(*io->get_graph(), inputs);
-    const auto&        bound   = session.bound();
-    const auto&        netlist = *bound.netlist;
-    const auto& engine = session.engine();
-    std::set<Key>      listed;  // sinks already in an entry (a second occurrence of their region)
-    // The mapper's cell behind every type of the binding, and its delay as a line over its load.
-    const auto&           types = netlist.types();
+    const auto &bound = session.bound();
+    const auto &netlist = *bound.netlist;
+    const auto &engine = session.engine();
+    std::set<Key> listed; // sinks already in an entry (a second occurrence of
+                          // their region)
+    // The mapper's cell behind every type of the binding, and its delay as a
+    // line over its load.
+    const auto &types = netlist.types();
     std::vector<uint32_t> gate_of(types.types(), kNone);
     for (uint32_t gate = 0; gate < cells.size(); ++gate) {
       if (const auto type = types.find(cells.gate(gate).name); type != kNone) {
         gate_of[type] = gate;
       }
     }
-    const float buffer_ff   = cells.gate(*buffer).cap[0];
-    const auto  pin_ff      = [&](uint32_t sink) {
+    const float buffer_ff = cells.gate(*buffer).cap[0];
+    const auto pin_ff = [&](uint32_t sink) {
       const auto gate = gate_of[netlist.type_of(netlist.cell_of(sink))];
       if (gate == kNone) {
-        return typical_ff;  // a register, a macro
+        return typical_ff; // a register, a macro
       }
-      const auto& pins = cells.cells().type(gate).inputs;
-      const auto  at   = std::find(pins.begin(), pins.end(), netlist.pin_type(sink).name);
-      return at == pins.end() ? typical_ff : cells.gate(gate).cap[static_cast<size_t>(at - pins.begin())];
+      const auto &pins = cells.cells().type(gate).inputs;
+      const auto at =
+          std::find(pins.begin(), pins.end(), netlist.pin_type(sink).name);
+      return at == pins.end()
+                 ? typical_ff
+                 : cells.gate(gate).cap[static_cast<size_t>(at - pins.begin())];
     };
-    // Of one net: the entry of each load outside the driver's region, per occurrence of that region.
+    // Of one net: the entry of each load outside the driver's region, per
+    // occurrence of that region.
     struct Behind {
-      Key             key;
-      uint32_t        context;
+      Key key;
+      uint32_t context;
       hhds::Pin_class from, pin;
-      float           ff;
+      float ff;
     };
-    std::vector<Behind>                               found;
-    std::vector<std::pair<Key, uint32_t>>             behind;
-    std::map<std::pair<Key, uint32_t>, std::pair<size_t, float>> shares;  // of one net: loads and capacitance per entry
-    // The context of each instance path, for the walk up from an instance to its parent.
+    std::vector<Behind> found;
+    std::vector<std::pair<Key, uint32_t>> behind;
+    std::map<std::pair<Key, uint32_t>, std::pair<size_t, float>>
+        shares; // of one net: loads and capacitance per entry
+    // The context of each instance path, for the walk up from an instance to
+    // its parent.
     std::map<std::vector<std::pair<uint64_t, uint64_t>>, uint32_t> context_of;
     const auto path_key = [&](uint32_t ctx, size_t length) {
       std::vector<std::pair<uint64_t, uint64_t>> key;
-      const auto& path = bound.context_paths[ctx];
+      const auto &path = bound.context_paths[ctx];
       for (size_t i = 0; i < length; ++i) {
-        key.emplace_back(static_cast<uint64_t>(path[i].site_gid), static_cast<uint64_t>(path[i].site_value));
+        key.emplace_back(static_cast<uint64_t>(path[i].site_gid),
+                         static_cast<uint64_t>(path[i].site_value));
       }
       return key;
     };
     for (uint32_t ctx = 0; ctx < bound.context_paths.size(); ++ctx) {
       context_of.emplace(path_key(ctx, bound.context_paths[ctx].size()), ctx);
     }
-    const auto one_bit_input = [](const hhds::Graph& graph, std::string_view name) {
-      for (const auto& d : graph.get_io()->get_input_pin_decls()) {
+    const auto one_bit_input = [](const hhds::Graph &graph,
+                                  std::string_view name) {
+      for (const auto &d : graph.get_io()->get_input_pin_decls()) {
         if (d.name == name) {
-          return d.bits <= 1;  // one bit, or not sized
+          return d.bits <= 1; // one bit, or not sized
         }
       }
       return false;
     };
-    const auto one_bit_output = [](const hhds::Graph& graph, std::string_view name) {
-      for (const auto& d : graph.get_io()->get_output_pin_decls()) {
+    const auto one_bit_output = [](const hhds::Graph &graph,
+                                   std::string_view name) {
+      for (const auto &d : graph.get_io()->get_output_pin_decls()) {
         if (d.name == name) {
-          return d.bits <= 1;  // one bit, or not sized
+          return d.bits <= 1; // one bit, or not sized
         }
       }
       return false;
@@ -278,22 +327,24 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     std::vector<uint32_t> parent_of(bound.context_paths.size(), kNone);
     for (uint32_t ctx = 0; ctx < bound.context_paths.size(); ++ctx) {
       for (auto length = bound.context_paths[ctx].size(); length-- > 0;) {
-        if (const auto at = context_of.find(path_key(ctx, length)); at != context_of.end() && at->second != ctx) {
+        if (const auto at = context_of.find(path_key(ctx, length));
+            at != context_of.end() && at->second != ctx) {
           parent_of[ctx] = at->second;
           break;
         }
       }
     }
-    // Of the net being settled: the loads it has inside a context after its entries (one per entry, the loads of its
-    // own driver pin's region one each), counted once per net over the contexts that hold each entry.
+    // Of the net being settled: the loads it has inside a context after its
+    // entries (one per entry, the loads of its own driver pin's region one
+    // each), counted once per net over the contexts that hold each entry.
     std::set<std::pair<Key, uint32_t>> counted;
-    std::map<uint32_t, uint32_t> inside;  // by context
+    std::map<uint32_t, uint32_t> inside; // by context
     bool inside_ready = false;
     const auto loads_inside = [&](uint32_t ctx) {
       if (!inside_ready) {
         inside.clear();
         counted.clear();
-        for (const auto& load : found) {
+        for (const auto &load : found) {
           if (counted.emplace(load.key, load.context).second) {
             for (auto c = load.context; c != kNone; c = parent_of[c]) {
               ++inside[c];
@@ -306,42 +357,57 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       return at == inside.end() ? 0U : at->second;
     };
     // The context of an instance node of the graph of context `ctx`.
-    const auto child_context = [&](uint32_t ctx, const hhds::Node_class& inst) -> std::optional<uint32_t> {
+    const auto child_context =
+        [&](uint32_t ctx,
+            const hhds::Node_class &inst) -> std::optional<uint32_t> {
       auto key = path_key(ctx, bound.context_paths[ctx].size());
       const auto site = inst.get_definition_index();
-      key.emplace_back(static_cast<uint64_t>(site.gid), static_cast<uint64_t>(site.value));
+      key.emplace_back(static_cast<uint64_t>(site.gid),
+                       static_cast<uint64_t>(site.value));
       const auto at = context_of.find(key);
-      return at == context_of.end() ? std::nullopt : std::optional<uint32_t>{at->second};
+      return at == context_of.end() ? std::nullopt
+                                    : std::optional<uint32_t>{at->second};
     };
-    const auto has_body = [](const hhds::Node_class& node) {
+    const auto has_body = [](const hhds::Node_class &node) {
       const auto child = node.get_subnode_graph();
-      return child && node.get_subnode_io() && child->body().nodes().begin() != child->body().nodes().end();
+      return child && node.get_subnode_io() &&
+             child->body().nodes().begin() != child->body().nodes().end();
     };
-    // Each net is walked twice: dry, to count the loads the walk follows exactly (`seen_loads`, past the cells next to
-    // the driver) and the uses it cannot follow (`seen_opaque`); then for real, each of those uses standing for an
-    // even share (`opaque_share`) of the net's loads the dry walk did not see.
+    // Each net is walked twice: dry, to count the loads the walk follows
+    // exactly (`seen_loads`, past the cells next to the driver) and the uses it
+    // cannot follow (`seen_opaque`); then for real, each of those uses standing
+    // for an even share (`opaque_share`) of the net's loads the dry walk did
+    // not see.
     bool dry = false;
     uint64_t seen_loads = 0;
     uint64_t seen_opaque = 0;
     uint64_t opaque_share = 1;
-    bool left_over = false;  // a use alone carries more loads than the cap: the wiring past it must split them
-    std::function<uint64_t(const hhds::Pin_class&, uint32_t, uint64_t, int, bool)> settle;
-    // The bit of the net on a pin of several bits, followed forward to where it is alone on a one-bit pin again (a tree
-    // can go there: settle) or reaches a load: through concat lanes, bit ranges, and module ports down and up. Returns
-    // the loads the walk keeps on the bit; `visited` stops a cycle of wiring.
+    bool left_over = false; // a use alone carries more loads than the cap: the
+                            // wiring past it must split them
+    std::function<uint64_t(const hhds::Pin_class &, uint32_t, uint64_t, int,
+                           bool)>
+        settle;
+    // The bit of the net on a pin of several bits, followed forward to where it
+    // is alone on a one-bit pin again (a tree can go there: settle) or reaches
+    // a load: through concat lanes, bit ranges, and module ports down and up.
+    // Returns the loads the walk keeps on the bit; `visited` stops a cycle of
+    // wiring.
     std::set<std::tuple<Key, int, uint32_t>> visited;
-    std::function<uint64_t(const hhds::Pin_class&, int, uint32_t, int, bool)> follow_pin;
-    std::function<uint64_t(const hhds::Pin_class&, int, uint32_t, int, bool)> follow_sink;
-    const auto width_of = [](const hhds::Pin_class& pin) -> int {
+    std::function<uint64_t(const hhds::Pin_class &, int, uint32_t, int, bool)>
+        follow_pin;
+    std::function<uint64_t(const hhds::Pin_class &, int, uint32_t, int, bool)>
+        follow_sink;
+    const auto width_of = [](const hhds::Pin_class &pin) -> int {
       if (const auto bits = gu::bits_of(pin); bits > 0) {
         return bits;
       }
       const auto node = pin.get_master_node();
       if (node.is_input_node()) {
-        return static_cast<int>(pin.get_graph()->get_io()->get_bits(gu::pin_name_of(pin)));
+        return static_cast<int>(
+            pin.get_graph()->get_io()->get_bits(gu::pin_name_of(pin)));
       }
       if (gu::type_op_of(node) == Ntype_op::Sub && node.get_subnode_io()) {
-        for (const auto& d : node.get_subnode_io()->get_output_pin_decls()) {
+        for (const auto &d : node.get_subnode_io()->get_output_pin_decls()) {
           if (static_cast<hhds::Port_id>(d.port_id) == pin.get_port_id()) {
             return static_cast<int>(d.bits);
           }
@@ -349,24 +415,29 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       }
       return 0;
     };
-    follow_pin = [&](const hhds::Pin_class& pin, int bit, uint32_t ctx, int depth, bool is_clock) -> uint64_t {
+    follow_pin = [&](const hhds::Pin_class &pin, int bit, uint32_t ctx,
+                     int depth, bool is_clock) -> uint64_t {
       if (depth > 24 || !visited.emplace(key_of(pin), bit, ctx).second) {
         return 0;
       }
       if (width_of(pin) == 1 && bit == 0) {
-        return std::max<uint64_t>(1, settle(pin, ctx, max_fanout, depth + 1, is_clock));
+        return std::max<uint64_t>(
+            1, settle(pin, ctx, max_fanout, depth + 1, is_clock));
       }
       std::vector<uint64_t> per_use;
       uint64_t loads = 0;
-      for (const auto& edge : pin.out_edges()) {
-        per_use.push_back(follow_sink(edge.sink, bit, ctx, depth + 1, is_clock));
+      for (const auto &edge : pin.out_edges()) {
+        per_use.push_back(
+            follow_sink(edge.sink, bit, ctx, depth + 1, is_clock));
         loads += per_use.back();
       }
-      if (loads <= max_fanout || per_use.size() < 2 || bit < 0 || bit >= width_of(pin)) {
+      if (loads <= max_fanout || per_use.size() < 2 || bit < 0 ||
+          bit >= width_of(pin)) {
         return loads;
       }
-      // Past the cap on a bus: the bit goes out on its own and back in, one buffer per group of the uses.
-      auto& split = bit_splits[key_of(pin)];
+      // Past the cap on a bus: the bit goes out on its own and back in, one
+      // buffer per group of the uses.
+      auto &split = bit_splits[key_of(pin)];
       if (split.starts.empty()) {
         split.pin = pin;
         split.starts = group_starts(per_use, max_fanout);
@@ -375,43 +446,55 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       split.bits.insert(bit);
       return split.starts.size();
     };
-    follow_sink = [&](const hhds::Pin_class& sink, int bit, uint32_t ctx, int depth, bool is_clock) -> uint64_t {
+    follow_sink = [&](const hhds::Pin_class &sink, int bit, uint32_t ctx,
+                      int depth, bool is_clock) -> uint64_t {
       const auto node = sink.get_master_node();
       const auto op = gu::type_op_of(node);
       if (node.is_output_node()) {
-        const auto& path = bound.context_paths[ctx];
+        const auto &path = bound.context_paths[ctx];
         if (ctx == 0 || path.empty()) {
           ++seen_loads;
-          return 1;  // an output of the design
+          return 1; // an output of the design
         }
         const auto parent = context_of.find(path_key(ctx, path.size() - 1));
         const auto graph = library.get_graph(path.back().site_gid);
         if (parent == context_of.end() || !graph) {
           return 1;
         }
-        const auto inst = graph->get_node(hhds::Class_index{path.back().site_value});
-        const auto up = inst.is_invalid() ? hhds::Pin_class{} : inst.get_driver_pin(gu::pin_name_of(sink));
-        return up.is_invalid() ? 1 : follow_pin(up, bit, parent->second, depth, is_clock);
+        const auto inst =
+            graph->get_node(hhds::Class_index{path.back().site_value});
+        const auto up = inst.is_invalid()
+                            ? hhds::Pin_class{}
+                            : inst.get_driver_pin(gu::pin_name_of(sink));
+        return up.is_invalid()
+                   ? 1
+                   : follow_pin(up, bit, parent->second, depth, is_clock);
       }
       if (op == Ntype_op::Sub && !node.is_loop_subnode() && has_body(node)) {
         std::string_view name;
-        for (const auto& d : node.get_subnode_io()->get_input_pin_decls()) {
+        for (const auto &d : node.get_subnode_io()->get_input_pin_decls()) {
           if (static_cast<hhds::Port_id>(d.port_id) == sink.get_port_id()) {
             name = d.name;
           }
         }
         const auto child = child_context(ctx, node);
-        const auto inner = name.empty() ? hhds::Pin_class{} : node.get_subnode_graph()->get_input_pin(name);
-        return !child || inner.is_invalid() ? 1 : follow_pin(inner, bit, *child, depth, is_clock);
+        const auto inner = name.empty()
+                               ? hhds::Pin_class{}
+                               : node.get_subnode_graph()->get_input_pin(name);
+        return !child || inner.is_invalid()
+                   ? 1
+                   : follow_pin(inner, bit, *child, depth, is_clock);
       }
       if (op == Ntype_op::Concat) {
         const auto lanes = gu::concat_lanes(node);
         const auto lane = static_cast<size_t>(sink.get_port_id() / 2);
-        if (sink.get_port_id() % 2 != 0 || lane >= lanes.size() || bit >= lanes[lane].width) {
-          return 0;  // a width operand, or a bit past the lane
+        if (sink.get_port_id() % 2 != 0 || lane >= lanes.size() ||
+            bit >= lanes[lane].width) {
+          return 0; // a width operand, or a bit past the lane
         }
-        for (const auto& edge : node.out_edges()) {
-          return follow_pin(edge.driver, lanes[lane].offset + bit, ctx, depth, is_clock);
+        for (const auto &edge : node.out_edges()) {
+          return follow_pin(edge.driver, lanes[lane].offset + bit, ctx, depth,
+                            is_clock);
         }
         return 0;
       }
@@ -424,50 +507,59 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         int out = -1;
         if (sink.get_port_id() == Ntype::get_sink_pid(op, "a")) {
           if (op == Ntype_op::Get_mask) {
-            out = bit >= range->first && bit < range->second ? bit - range->first : -1;
+            out = bit >= range->first && bit < range->second
+                      ? bit - range->first
+                      : -1;
           } else {
             out = bit >= range->first && bit < range->second ? -1 : bit;
           }
-        } else if (op == Ntype_op::Set_mask && sink.get_port_id() == Ntype::get_sink_pid(op, "value")) {
+        } else if (op == Ntype_op::Set_mask &&
+                   sink.get_port_id() == Ntype::get_sink_pid(op, "value")) {
           out = bit + range->first;
         }
         if (out < 0) {
-          return 0;  // the bit is not in what the node passes on
+          return 0; // the bit is not in what the node passes on
         }
-        for (const auto& edge : node.out_edges()) {
+        for (const auto &edge : node.out_edges()) {
           return follow_pin(edge.driver, out, ctx, depth, is_clock);
         }
         return 0;
       }
       ++seen_loads;
-      return 1;  // a cell, a memory, wiring the walk does not follow
+      return 1; // a cell, a memory, wiring the walk does not follow
     };
-    settle = [&](const hhds::Pin_class& pin, uint32_t ctx, uint64_t budget, int depth, bool is_clock) -> uint64_t {
+    settle = [&](const hhds::Pin_class &pin, uint32_t ctx, uint64_t budget,
+                 int depth, bool is_clock) -> uint64_t {
       Driver_tree tree{pin, {}, 0, std::max<uint64_t>(1, budget)};
       uint64_t total = 0;
-      std::vector<std::pair<size_t, hhds::Pin_class>> ups;  // (use, the parent's driver pin) of the graph outputs
+      std::vector<std::pair<size_t, hhds::Pin_class>>
+          ups; // (use, the parent's driver pin) of the graph outputs
       std::vector<uint32_t> up_ctx;
-      std::vector<size_t> opaque;  // the uses the walk cannot follow
-      std::set<Key> clocked;       // the memories whose clock pin is already a use
-      const auto add = [&](const hhds::Pin_class& sink, uint64_t weight, uint32_t copy = 0) {
+      std::vector<size_t> opaque; // the uses the walk cannot follow
+      std::set<Key> clocked; // the memories whose clock pin is already a use
+      const auto add = [&](const hhds::Pin_class &sink, uint64_t weight,
+                           uint32_t copy = 0) {
         tree.uses.push_back({sink, static_cast<uint32_t>(weight), copy});
         total += weight;
         seen_loads += weight;
       };
-      for (const auto& edge : pin.out_edges()) {
+      for (const auto &edge : pin.out_edges()) {
         const auto sink = edge.sink;
         const auto node = sink.get_master_node();
         const auto op = gu::type_op_of(node);
         if (node.is_output_node()) {
           if (ctx != 0 && depth < 16) {
-            const auto& path = bound.context_paths[ctx];
+            const auto &path = bound.context_paths[ctx];
             const auto name = gu::pin_name_of(sink);
             if (!path.empty() && one_bit_output(*pin.get_graph(), name)) {
-              const auto parent = context_of.find(path_key(ctx, path.size() - 1));
+              const auto parent =
+                  context_of.find(path_key(ctx, path.size() - 1));
               const auto graph = library.get_graph(path.back().site_gid);
               if (parent != context_of.end() && graph) {
-                const auto inst = graph->get_node(hhds::Class_index{path.back().site_value});
-                const auto up = inst.is_invalid() ? hhds::Pin_class{} : inst.get_driver_pin(name);
+                const auto inst =
+                    graph->get_node(hhds::Class_index{path.back().site_value});
+                const auto up = inst.is_invalid() ? hhds::Pin_class{}
+                                                  : inst.get_driver_pin(name);
                 if (!up.is_invalid()) {
                   tree.uses.push_back({sink, 1, 0});
                   ups.emplace_back(tree.uses.size() - 1, up);
@@ -480,14 +572,16 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
             opaque.push_back(tree.uses.size() - 1);
             continue;
           }
-          add(sink, 1);  // an output of the design
+          add(sink, 1); // an output of the design
           continue;
         }
         if (op == Ntype_op::Memory) {
           if (const auto memory = one_clock_memory(sink)) {
-            memories.emplace(node_key(*memory), std::pair{*memory, key_of(pin)});
+            memories.emplace(node_key(*memory),
+                             std::pair{*memory, key_of(pin)});
             if (!clocked.insert(node_key(*memory)).second) {
-              add(sink, 0);  // another clock pin of a memory this driver already feeds: the same pin of the macro
+              add(sink, 0); // another clock pin of a memory this driver already
+                            // feeds: the same pin of the macro
               continue;
             }
           }
@@ -496,32 +590,41 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         }
         if (op == Ntype_op::Sub && !node.is_loop_subnode()) {
           if (!has_body(node)) {
-            add(sink, 1);                      // a cell
-            seen_loads -= depth == 0 ? 1 : 0;  // next to the driver: not one of the loads `outside` counts
+            add(sink, 1);                     // a cell
+            seen_loads -= depth == 0 ? 1 : 0; // next to the driver: not one of
+                                              // the loads `outside` counts
             continue;
           }
           std::string_view name;
-          for (const auto& d : node.get_subnode_io()->get_input_pin_decls()) {
+          for (const auto &d : node.get_subnode_io()->get_input_pin_decls()) {
             if (static_cast<hhds::Port_id>(d.port_id) == sink.get_port_id()) {
               name = d.name;
             }
           }
           const auto child = node.get_subnode_graph();
-          const auto inner = name.empty() || !one_bit_input(*child, name) ? hhds::Pin_class{} : child->get_input_pin(name);
-          const auto inner_ctx = inner.is_invalid() ? std::nullopt : child_context(ctx, node);
+          const auto inner = name.empty() || !one_bit_input(*child, name)
+                                 ? hhds::Pin_class{}
+                                 : child->get_input_pin(name);
+          const auto inner_ctx =
+              inner.is_invalid() ? std::nullopt : child_context(ctx, node);
           if (!inner_ctx) {
             const auto before = seen_loads;
-            const auto loads = std::max<uint64_t>(1, follow_sink(sink, 0, ctx, depth + 1, is_clock));  // a bus input
+            const auto loads =
+                std::max<uint64_t>(1, follow_sink(sink, 0, ctx, depth + 1,
+                                                  is_clock)); // a bus input
             seen_loads = before;
             add(sink, loads);
             continue;
           }
           std::vector<hhds::Pin_class> loads;
-          bool wired = false;           // a load inside carries the bit further: wiring, a module instance
-          std::set<Key> inner_clocked;  // one clock pin of a memory stands for all: the rest follow it at the end
-          for (const auto& in : inner.out_edges()) {
+          bool wired = false; // a load inside carries the bit further: wiring,
+                              // a module instance
+          std::set<Key> inner_clocked; // one clock pin of a memory stands for
+                                       // all: the rest follow it at the end
+          for (const auto &in : inner.out_edges()) {
             if (const auto memory = one_clock_memory(in.sink)) {
-              memories.emplace(node_key(*memory), std::pair{*memory, key_of(inner)});
+              memories.emplace(node_key(*memory),
+                               std::pair{*memory, key_of(inner)});
               if (!inner_clocked.insert(node_key(*memory)).second) {
                 continue;
               }
@@ -529,16 +632,19 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
             loads.push_back(in.sink);
             const auto next = in.sink.get_master_node();
             const auto kind = gu::type_op_of(next);
-            wired |= is_wiring(kind) || (kind == Ntype_op::Sub && !next.is_loop_subnode() && has_body(next));
+            wired |=
+                is_wiring(kind) || (kind == Ntype_op::Sub &&
+                                    !next.is_loop_subnode() && has_body(next));
           }
           if (wired && depth < 16) {
-            const auto kept = std::max<uint64_t>(1, settle(inner, *inner_ctx, max_fanout, depth + 1, is_clock));
+            const auto kept = std::max<uint64_t>(
+                1, settle(inner, *inner_ctx, max_fanout, depth + 1, is_clock));
             add(sink, kept);
-            seen_loads -= kept;  // the walk inside counted its own
+            seen_loads -= kept; // the walk inside counted its own
             continue;
           }
           if (loads.size() >= 2) {
-            auto& entry = entries[key_of(inner)];
+            auto &entry = entries[key_of(inner)];
             if (entry.sinks.size() < loads.size()) {
               entry.root = inner;
               entry.sinks = std::move(loads);
@@ -546,14 +652,17 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
             entry.clock |= is_clock;
           }
           add(sink, 1);
-          seen_loads += std::max<uint32_t>(1, loads_inside(*inner_ctx)) - 1;  // the entry holds them all
+          seen_loads += std::max<uint32_t>(1, loads_inside(*inner_ctx)) -
+                        1; // the entry holds them all
           continue;
         }
         if (is_wiring(op)) {
-          // The loads behind each use of the node's output, the bit followed through it.
-          std::optional<hhds::Pin_class> out;  // the one output pin, when the node has one
+          // The loads behind each use of the node's output, the bit followed
+          // through it.
+          std::optional<hhds::Pin_class>
+              out; // the one output pin, when the node has one
           bool outs_one = true;
-          for (const auto& e : node.out_edges()) {
+          for (const auto &e : node.out_edges()) {
             if (!out) {
               out = e.driver;
             } else if (key_of(e.driver) != key_of(*out)) {
@@ -562,47 +671,65 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
           }
           std::vector<uint32_t> behind_uses;
           const auto before = seen_loads;
-          if (out && outs_one && (op == Ntype_op::Concat || op == Ntype_op::Get_mask || op == Ntype_op::Set_mask)) {
-            // Where the bit lands on the output: one step of follow_sink, then each use of the output on its own.
+          if (out && outs_one &&
+              (op == Ntype_op::Concat || op == Ntype_op::Get_mask ||
+               op == Ntype_op::Set_mask)) {
+            // Where the bit lands on the output: one step of follow_sink, then
+            // each use of the output on its own.
             int bit_out = -1;
             if (op == Ntype_op::Concat) {
               const auto lanes = gu::concat_lanes(node);
               const auto lane = static_cast<size_t>(sink.get_port_id() / 2);
-              bit_out = sink.get_port_id() % 2 == 0 && lane < lanes.size() ? lanes[lane].offset : -1;
+              bit_out = sink.get_port_id() % 2 == 0 && lane < lanes.size()
+                            ? lanes[lane].offset
+                            : -1;
             } else if (const auto range = gu::bit_range(node)) {
               if (sink.get_port_id() == Ntype::get_sink_pid(op, "a")) {
-                bit_out = op == Ntype_op::Get_mask ? (range->first == 0 ? 0 : -1) : (range->first > 0 ? 0 : -1);
-              } else if (op == Ntype_op::Set_mask && sink.get_port_id() == Ntype::get_sink_pid(op, "value")) {
+                bit_out = op == Ntype_op::Get_mask
+                              ? (range->first == 0 ? 0 : -1)
+                              : (range->first > 0 ? 0 : -1);
+              } else if (op == Ntype_op::Set_mask &&
+                         sink.get_port_id() ==
+                             Ntype::get_sink_pid(op, "value")) {
                 bit_out = range->first;
               }
             }
-            if (bit_out >= 0 && visited.emplace(key_of(*out), bit_out, ctx).second) {
-              for (const auto& e : out->out_edges()) {
-                behind_uses.push_back(static_cast<uint32_t>(follow_sink(e.sink, bit_out, ctx, depth + 1, is_clock)));
+            if (bit_out >= 0 &&
+                visited.emplace(key_of(*out), bit_out, ctx).second) {
+              for (const auto &e : out->out_edges()) {
+                behind_uses.push_back(static_cast<uint32_t>(
+                    follow_sink(e.sink, bit_out, ctx, depth + 1, is_clock)));
               }
             }
           } else {
-            behind_uses.push_back(static_cast<uint32_t>(follow_sink(sink, 0, ctx, depth + 1, is_clock)));
+            behind_uses.push_back(static_cast<uint32_t>(
+                follow_sink(sink, 0, ctx, depth + 1, is_clock)));
           }
-          seen_loads = before;  // counted again below, as the weight of this use
+          seen_loads = before; // counted again below, as the weight of this use
           uint64_t sum = 0;
           for (const auto k : behind_uses) {
             sum += k;
           }
-          if (sum <= max_fanout || behind_uses.size() < 2 || !out || !outs_one) {
+          if (sum <= max_fanout || behind_uses.size() < 2 || !out ||
+              !outs_one) {
             add(sink, std::max<uint64_t>(1, sum));
             continue;
           }
-          // Past the cap: groups of uses in edge order, each within the cap where one use alone allows it.
-          auto [at, fresh] = splits.try_emplace(key_of(*out), Split{node, *out, {}, {}});
+          // Past the cap: groups of uses in edge order, each within the cap
+          // where one use alone allows it.
+          auto [at, fresh] =
+              splits.try_emplace(key_of(*out), Split{node, *out, {}, {}});
           if (fresh) {
-            at->second.starts = group_starts({behind_uses.begin(), behind_uses.end()}, max_fanout);
+            at->second.starts = group_starts(
+                {behind_uses.begin(), behind_uses.end()}, max_fanout);
           }
-          const auto& starts = at->second.starts;
+          const auto &starts = at->second.starts;
           for (size_t g = 0; g < starts.size(); ++g) {
-            const auto last = g + 1 < starts.size() ? starts[g + 1] : behind_uses.size();
+            const auto last =
+                g + 1 < starts.size() ? starts[g + 1] : behind_uses.size();
             uint64_t load = 0;
-            for (size_t u = starts[g]; u < last && u < behind_uses.size(); ++u) {
+            for (size_t u = starts[g]; u < last && u < behind_uses.size();
+                 ++u) {
               load += behind_uses[u];
             }
             add(sink, load, static_cast<uint32_t>(g));
@@ -618,127 +745,163 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         total += opaque_share;
       }
       for (size_t u = 0; u < ups.size(); ++u) {
-        const auto later = ups.size() - 1 - u;  // one load kept for each output still to settle
+        const auto later =
+            ups.size() - 1 - u; // one load kept for each output still to settle
         const auto room = budget > total + later ? budget - total - later : 1;
-        const auto kept = std::max<uint64_t>(1, settle(ups[u].second, up_ctx[u], room, depth + 1, is_clock));
+        const auto kept = std::max<uint64_t>(
+            1, settle(ups[u].second, up_ctx[u], room, depth + 1, is_clock));
         tree.uses[ups[u].first].weight = static_cast<uint32_t>(kept);
         total += kept;
       }
       tree.total = total;
-      if (total <= budget || (tree.uses.size() < 2 && (tree.uses.empty() || tree.uses.front().weight <= max_fanout))) {
+      if (total <= budget ||
+          (tree.uses.size() < 2 &&
+           (tree.uses.empty() || tree.uses.front().weight <= max_fanout))) {
         return total;
       }
-      const auto kept = std::clamp<uint64_t>((total + max_fanout - 1) / max_fanout, std::min<uint64_t>(2, tree.budget), max_fanout);
+      const auto kept =
+          std::clamp<uint64_t>((total + max_fanout - 1) / max_fanout,
+                               std::min<uint64_t>(2, tree.budget), max_fanout);
       if (dry) {
         return std::min<uint64_t>(kept, tree.uses.size());
       }
-      left_over |= std::any_of(tree.uses.begin(), tree.uses.end(), [&](const Use& use) { return use.weight > max_fanout; });
+      left_over |=
+          std::any_of(tree.uses.begin(), tree.uses.end(),
+                      [&](const Use &use) { return use.weight > max_fanout; });
       if (depth > 0) {
-        tree.budget = std::min<uint64_t>(tree.budget, kept);  // the level above counts the root for `kept` loads
+        tree.budget = std::min<uint64_t>(
+            tree.budget,
+            kept); // the level above counts the root for `kept` loads
       }
       const auto key = key_of(pin);
       auto [at, fresh] = drivers.try_emplace(key, tree);
       if (!fresh && at->second.total < tree.total) {
-        at->second = std::move(tree);  // another occurrence of the module: the one with the most loads decides
+        at->second = std::move(tree); // another occurrence of the module: the
+                                      // one with the most loads decides
       }
       return std::min<uint64_t>(kept, at->second.uses.size());
     };
-    // The loads of a pin the binding has no sink for: the memories it clocks, and the instances of uncharacterized
-    // modules (memory macros), in its own graph and, through the graph's outputs, in the graphs above it.
-    std::function<size_t(const hhds::Pin_class&, uint32_t, int)> unbound_loads = [&](const hhds::Pin_class& pin, uint32_t ctx, int depth) {
-      std::set<Key> clocked;
-      size_t above = 0;
-      for (const auto& edge : pin.out_edges()) {
-        if (memory_clock(edge.sink)) {
-          clocked.insert(node_key(edge.sink.get_master_node()));
-          continue;
-        }
-        if (const auto node = edge.sink.get_master_node(); gu::type_op_of(node) == Ntype_op::Sub && !node.is_loop_subnode()) {
-          const auto io = node.get_subnode_io();
-          if (!io) {
-            continue;
-          }
-          if (!has_body(node)) {
-            above += types.find(io->get_name()) == kNone ? 1 : 0;
-            continue;
-          }
-          // A module input: the loads inside (a memory macro's wrapper holds the memory).
-          std::string_view name;
-          for (const auto& d : io->get_input_pin_decls()) {
-            if (static_cast<hhds::Port_id>(d.port_id) == edge.sink.get_port_id()) {
-              name = d.name;
+    // The loads of a pin the binding has no sink for: the memories it clocks,
+    // and the instances of uncharacterized modules (memory macros), in its own
+    // graph and, through the graph's outputs, in the graphs above it.
+    std::function<size_t(const hhds::Pin_class &, uint32_t, int)>
+        unbound_loads = [&](const hhds::Pin_class &pin, uint32_t ctx,
+                            int depth) {
+          std::set<Key> clocked;
+          size_t above = 0;
+          for (const auto &edge : pin.out_edges()) {
+            if (memory_clock(edge.sink)) {
+              clocked.insert(node_key(edge.sink.get_master_node()));
+              continue;
+            }
+            if (const auto node = edge.sink.get_master_node();
+                gu::type_op_of(node) == Ntype_op::Sub &&
+                !node.is_loop_subnode()) {
+              const auto io2 = node.get_subnode_io();
+              if (!io2) {
+                continue;
+              }
+              if (!has_body(node)) {
+                above += types.find(io2->get_name()) == kNone ? 1 : 0;
+                continue;
+              }
+              // A module input: the loads inside (a memory macro's wrapper
+              // holds the memory).
+              std::string_view name;
+              for (const auto &d : io2->get_input_pin_decls()) {
+                if (static_cast<hhds::Port_id>(d.port_id) ==
+                    edge.sink.get_port_id()) {
+                  name = d.name;
+                }
+              }
+              const auto child = node.get_subnode_graph();
+              const auto inner = child_context(ctx, node);
+              if (!name.empty() && child && inner && depth < 16 &&
+                  one_bit_input(*child, name)) {
+                above += unbound_loads(child->get_input_pin(name), *inner,
+                                       depth + 1);
+              }
+              continue;
+            }
+            const auto &path = bound.context_paths[ctx];
+            if (!edge.sink.get_master_node().is_output_node() || path.empty() ||
+                depth >= 16) {
+              continue;
+            }
+            const auto parent = context_of.find(path_key(ctx, path.size() - 1));
+            const auto graph = library.get_graph(path.back().site_gid);
+            if (parent == context_of.end() || !graph) {
+              continue;
+            }
+            const auto inst =
+                graph->get_node(hhds::Class_index{path.back().site_value});
+            const auto up =
+                inst.is_invalid()
+                    ? hhds::Pin_class{}
+                    : inst.get_driver_pin(gu::pin_name_of(edge.sink));
+            if (!up.is_invalid()) {
+              above += unbound_loads(up, parent->second, depth + 1);
             }
           }
-          const auto child = node.get_subnode_graph();
-          const auto inner = child_context(ctx, node);
-          if (!name.empty() && child && inner && depth < 16 && one_bit_input(*child, name)) {
-            above += unbound_loads(child->get_input_pin(name), *inner, depth + 1);
-          }
-          continue;
-        }
-        const auto& path = bound.context_paths[ctx];
-        if (!edge.sink.get_master_node().is_output_node() || path.empty() || depth >= 16) {
-          continue;
-        }
-        const auto parent = context_of.find(path_key(ctx, path.size() - 1));
-        const auto graph = library.get_graph(path.back().site_gid);
-        if (parent == context_of.end() || !graph) {
-          continue;
-        }
-        const auto inst = graph->get_node(hhds::Class_index{path.back().site_value});
-        const auto up = inst.is_invalid() ? hhds::Pin_class{} : inst.get_driver_pin(gu::pin_name_of(edge.sink));
-        if (!up.is_invalid()) {
-          above += unbound_loads(up, parent->second, depth + 1);
-        }
-      }
-      return clocked.size() + above;
-    };
+          return clocked.size() + above;
+        };
     for (uint32_t net = 0; net < netlist.nets(); ++net) {
       const auto driver = netlist.driver_of(net);
-      const auto sinks  = netlist.sinks_of(net);
+      const auto sinks = netlist.sinks_of(net);
       bool wide = sinks.size() > max_fanout;
       if (driver == kNone || sinks.size() < 2 || (!wide && !buffer_line)) {
         continue;
       }
-      const auto& driver_node = bound.cell_node[netlist.cell_of(driver)];
+      const auto &driver_node = bound.cell_node[netlist.cell_of(driver)];
       if (driver_node.is_invalid()) {
-        continue;  // a primary input
+        continue; // a primary input
       }
       bool clock = false;
       for (const auto sink : sinks) {
         clock |= netlist.pin_type(sink).clock;
       }
       if (clock && !wide) {
-        // A memory's clock pin and a macro's are no sinks of the binding: they count too.
-        const auto at = driver_node.get_driver_pin(netlist.pin_type(driver).name);
-        wide = sinks.size() + unbound_loads(at, bound.cell_context[netlist.cell_of(driver)], 0) > max_fanout;
+        // A memory's clock pin and a macro's are no sinks of the binding: they
+        // count too.
+        const auto at =
+            driver_node.get_driver_pin(netlist.pin_type(driver).name);
+        wide = sinks.size() +
+                   unbound_loads(
+                       at, bound.cell_context[netlist.cell_of(driver)], 0) >
+               max_fanout;
       }
       if (clock && !wide) {
-        continue;  // a clock net under the cap is the clock tree's, not a weak driver's
+        continue; // a clock net under the cap is the clock tree's, not a weak
+                  // driver's
       }
-      const auto driver_key = key_of(driver_node.get_driver_pin(netlist.pin_type(driver).name));
+      const auto driver_key =
+          key_of(driver_node.get_driver_pin(netlist.pin_type(driver).name));
       float total_ff = 0;
-      size_t ports = 0;  // design ports and memory pins
+      size_t ports = 0; // design ports and memory pins
       behind.clear();
       found.clear();
       inside_ready = false;
       for (const auto sink : sinks) {
-        const auto  cell = netlist.cell_of(sink);
-        const auto& node = bound.cell_node[cell];
+        const auto cell = netlist.cell_of(sink);
+        const auto &node = bound.cell_node[cell];
         if (node.is_invalid()) {
-          ++ports;  // settle finds it in its graph
+          ++ports; // settle finds it in its graph
           continue;
         }
         const float ff = pin_ff(sink);
         total_ff += ff;
-        const auto pin  = node.get_sink_pin(netlist.pin_type(sink).name);
+        const auto pin = node.get_sink_pin(netlist.pin_type(sink).name);
         const auto from = pin.get_driver_pin();
         if (!clock) {
-          const auto [at, fresh] = slack_of.try_emplace(key_of(pin), engine.slack(sink));
-          at->second = fresh ? at->second : std::min(at->second, engine.slack(sink));  // the worst occurrence
+          const auto [at, fresh] =
+              slack_of.try_emplace(key_of(pin), engine.slack(sink));
+          at->second =
+              fresh ? at->second
+                    : std::min(at->second,
+                               engine.slack(sink)); // the worst occurrence
         }
         if (from.is_invalid() || key_of(from) == driver_key) {
-          continue;  // next to the driver
+          continue; // next to the driver
         }
         const auto key = key_of(from);
         behind.emplace_back(key, bound.cell_context[cell]);
@@ -748,35 +911,39 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         continue;
       }
       if (!wide) {
-        // Under the cap: a buffer at each entry of two loads or more, when the driver is too weak for what it carries.
-        // The region that holds the loads could not tell: it does not see the driver.
+        // Under the cap: a buffer at each entry of two loads or more, when the
+        // driver is too weak for what it carries. The region that holds the
+        // loads could not tell: it does not see the driver.
         const auto gate = gate_of[netlist.type_of(netlist.cell_of(driver))];
         const auto line = gate == kNone ? std::nullopt : line_of(gate);
         if (!line) {
           continue;
         }
         shares.clear();
-        for (const auto& load : found) {
-          auto& share = shares[{load.key, load.context}];
+        for (const auto &load : found) {
+          auto &share = shares[{load.key, load.context}];
           ++share.first;
           share.second += load.ff;
         }
         float kept_ff = total_ff, worst = 0;
-        for (const auto& [entry, share] : shares) {
+        for (const auto &[entry, share] : shares) {
           if (share.first >= 2) {
             kept_ff += buffer_ff - share.second;
-            worst    = std::max(worst, buffer_line->unloaded + kSlew * buffer_line->slope * share.second);
+            worst =
+                std::max(worst, buffer_line->unloaded +
+                                    kSlew * buffer_line->slope * share.second);
           }
         }
-        if (!(kSlew * line->slope * (total_ff - kept_ff) - worst >= kMinGain * buffer_line->unloaded)) {
+        if (!(kSlew * line->slope * (total_ff - kept_ff) - worst >=
+              kMinGain * buffer_line->unloaded)) {
           continue;
         }
         ++stats.weak;
       }
-      for (const auto& load : found) {
+      for (const auto &load : found) {
         if (listed.insert(key_of(load.pin)).second) {
-          auto& entry = entries[load.key];
-          entry.root  = load.from;
+          auto &entry = entries[load.key];
+          entry.root = load.from;
           entry.sinks.push_back(load.pin);
           entry.clock |= clock;
         }
@@ -785,8 +952,10 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         continue;
       }
       ++stats.nets;
-      // What the driver keeps after the entries: walked through the hierarchy from the driver pin (settle).
-      const auto root = driver_node.get_driver_pin(netlist.pin_type(driver).name);
+      // What the driver keeps after the entries: walked through the hierarchy
+      // from the driver pin (settle).
+      const auto root =
+          driver_node.get_driver_pin(netlist.pin_type(driver).name);
       std::sort(behind.begin(), behind.end());
       behind.erase(std::unique(behind.begin(), behind.end()), behind.end());
       const auto ctx = bound.cell_context[netlist.cell_of(driver)];
@@ -798,7 +967,10 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       opaque_share = 1;
       settle(root, ctx, max_fanout, 0, clock);
       const auto unseen = outside > seen_loads ? outside - seen_loads : 0;
-      opaque_share = seen_opaque == 0 ? 1 : std::max<uint64_t>(1, (unseen + seen_opaque - 1) / seen_opaque);
+      opaque_share =
+          seen_opaque == 0
+              ? 1
+              : std::max<uint64_t>(1, (unseen + seen_opaque - 1) / seen_opaque);
       dry = false;
       visited.clear();
       left_over = false;
@@ -806,18 +978,21 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         ++stats.over;
       }
     }
-  }  // the session is gone before the graphs change
+  } // the session is gone before the graphs change
 
-  // The decl of each kind is taken on its first cell: a design without one leaves no unused decl in the library.
+  // The decl of each kind is taken on its first cell: a design without one
+  // leaves no unused decl in the library.
   std::optional<synth::Cell_decl> decls[2];
-  const auto add_cell = [&](const hhds::Pin_class& source, bool inverting) {
-    auto& decl = decls[inverting ? 1 : 0];
+  const auto add_cell = [&](const hhds::Pin_class &source, bool inverting) {
+    auto &decl = decls[inverting ? 1 : 0];
     if (!decl) {
-      decl = synth::declare_cell(library, cells.cells().type(inverting ? *inverter : *buffer));
+      decl = synth::declare_cell(
+          library, cells.cells().type(inverting ? *inverter : *buffer));
     }
     auto node = gu::create_typed_node(*source.get_graph(), Ntype_op::Sub);
     node.set_subnode(decl->io);
-    node.attr(hhds::attrs::name).set(std::format("xf{}_{}", stats.buffers, decl->name));
+    node.attr(hhds::attrs::name)
+        .set(std::format("xf{}_{}", stats.buffers, decl->name));
     source.connect_sink(node.create_sink_pin(decl->input_names.front()));
     auto output = node.create_driver_pin(decl->output_name);
     gu::set_bits(output, 1);
@@ -827,34 +1002,37 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     return output;
   };
 
-  // The split wiring: copies that read the same inputs, each driving one group of the node's uses. The uses are read
-  // before any copy is made (a copy of a node that reads another split node adds uses to it).
+  // The split wiring: copies that read the same inputs, each driving one group
+  // of the node's uses. The uses are read before any copy is made (a copy of a
+  // node that reads another split node adds uses to it).
   std::vector<std::vector<hhds::Pin_class>> split_uses;
-  for (auto& [key, split] : splits) {
-    auto& uses = split_uses.emplace_back();
-    for (const auto& edge : split.out.out_edges()) {
+  for (auto &[key, split] : splits) {
+    auto &uses = split_uses.emplace_back();
+    for (const auto &edge : split.out.out_edges()) {
       uses.push_back(edge.sink);
     }
   }
   size_t which = 0;
-  for (auto& [key, split] : splits) {
-    const auto& uses = split_uses[which++];
+  for (auto &[key, split] : splits) {
+    const auto &uses = split_uses[which++];
     const auto node = split.node;
     const auto out = split.out;
-    std::vector<std::pair<hhds::Pin_class, hhds::Pin_class>> reads;  // (sink pin, its driver)
+    std::vector<std::pair<hhds::Pin_class, hhds::Pin_class>>
+        reads; // (sink pin, its driver)
     for (const auto sink : node.inp_sorted_pins()) {
       reads.emplace_back(sink, sink.get_driver_pin());
     }
     split.inputs.emplace_back();
-    for (const auto& [sink, driver] : reads) {
+    for (const auto &[sink, driver] : reads) {
       split.inputs.front().emplace(sink.get_port_id(), sink);
     }
     const gu::Carry_policy unnamed{.names = false};
     for (size_t g = 1; g < split.starts.size(); ++g) {
-      auto copy = gu::create_typed_node(*node.get_graph(), gu::type_op_of(node));
+      auto copy =
+          gu::create_typed_node(*node.get_graph(), gu::type_op_of(node));
       gu::carry_node_attrs(node, copy, unnamed);
-      auto& pins = split.inputs.emplace_back();
-      for (const auto& [sink, driver] : reads) {
+      auto &pins = split.inputs.emplace_back();
+      for (const auto &[sink, driver] : reads) {
         auto pin = gu::setup_sink_pid(copy, sink.get_port_id());
         gu::carry_pin_attrs(sink, pin, unnamed);
         driver.connect_sink(pin);
@@ -862,7 +1040,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       }
       auto driver = copy.create_driver_pin(out.get_port_id());
       gu::carry_pin_attrs(out, driver, unnamed);
-      const auto last = g + 1 < split.starts.size() ? split.starts[g + 1] : uses.size();
+      const auto last =
+          g + 1 < split.starts.size() ? split.starts[g + 1] : uses.size();
       for (size_t u = split.starts[g]; u < last && u < uses.size(); ++u) {
         uses[u].del_sink(out);
         driver.connect_sink(uses[u]);
@@ -870,20 +1049,22 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       ++stats.splits;
     }
   }
-  // The bus bits over the cap: each taken out of the pin once, and buffered once per group of the pin's uses, which
-  // read the bus with the buffered bits set in.
-  for (auto& [key, split] : bit_splits) {
+  // The bus bits over the cap: each taken out of the pin once, and buffered
+  // once per group of the pin's uses, which read the bus with the buffered bits
+  // set in.
+  for (auto &[key, split] : bit_splits) {
     if (split.starts.size() < 2 || split.bits.empty()) {
       continue;
     }
-    auto& graph = *split.pin.get_graph();
+    auto &graph = *split.pin.get_graph();
     std::vector<hhds::Pin_class> uses;
-    for (const auto& edge : split.pin.out_edges()) {
+    for (const auto &edge : split.pin.out_edges()) {
       uses.push_back(edge.sink);
     }
-    const auto width = std::max<int32_t>({gu::bits_of(split.pin), split.width, *split.bits.rbegin() + 1});
+    const auto width = std::max<int32_t>(
+        {gu::bits_of(split.pin), split.width, *split.bits.rbegin() + 1});
     const bool sign = !gu::is_unsign(split.pin);
-    std::map<int, hhds::Pin_class> alone;  // each bit on its own
+    std::map<int, hhds::Pin_class> alone; // each bit on its own
     for (const auto bit : split.bits) {
       auto take = gu::create_get_mask(graph, split.pin, bit);
       auto out = take.create_driver_pin(0);
@@ -892,16 +1073,17 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     }
     for (size_t g = 0; g < split.starts.size(); ++g) {
       auto bus = split.pin;
-      for (const auto& [bit, value] : alone) {
+      for (const auto &[bit, value] : alone) {
         auto set = gu::create_set_mask(graph, bus, add_cell(value, false), bit);
         bus = set.create_driver_pin(0);
         if (sign) {
-          gu::set_sbits(bus, width);  // the readers see the bus as they did
+          gu::set_sbits(bus, width); // the readers see the bus as they did
         } else {
           gu::set_ubits(bus, width);
         }
       }
-      const auto last = g + 1 < split.starts.size() ? split.starts[g + 1] : uses.size();
+      const auto last =
+          g + 1 < split.starts.size() ? split.starts[g + 1] : uses.size();
       for (size_t u = split.starts[g]; u < last && u < uses.size(); ++u) {
         uses[u].del_sink(split.pin);
         bus.connect_sink(uses[u]);
@@ -910,13 +1092,13 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     stats.bit_splits += static_cast<uint32_t>(split.bits.size());
   }
   // A use of a split node goes to its copy.
-  for (auto& [key, tree] : drivers) {
-    for (auto& use : tree.uses) {
+  for (auto &[key, tree] : drivers) {
+    for (auto &use : tree.uses) {
       if (use.copy == 0) {
         continue;
       }
       auto at = splits.end();
-      for (const auto& e : use.sink.get_master_node().out_edges()) {
+      for (const auto &e : use.sink.get_master_node().out_edges()) {
         at = splits.find(key_of(e.driver));
         break;
       }
@@ -926,13 +1108,18 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     }
   }
 
-  // The worst slack of a sink pin's occurrences, +inf when the pass did not time it.
-  const auto slack = [&](const hhds::Pin_class& pin) {
+  // The worst slack of a sink pin's occurrences, +inf when the pass did not
+  // time it.
+  const auto slack = [&](const hhds::Pin_class &pin) {
     const auto at = slack_of.find(key_of(pin));
-    return at == slack_of.end() ? std::numeric_limits<float>::infinity() : at->second;
+    return at == slack_of.end() ? std::numeric_limits<float>::infinity()
+                                : at->second;
   };
-  // Each level deals its loads out evenly over the fewest branches that fit the cap.
-  const auto branches_of = [&](size_t count) { return std::min<size_t>(max_fanout, 1 + (count - 1) / max_fanout); };
+  // Each level deals its loads out evenly over the fewest branches that fit the
+  // cap.
+  const auto branches_of = [&](size_t count) {
+    return std::min<size_t>(max_fanout, 1 + (count - 1) / max_fanout);
+  };
   // The levels of cells a source needs below it to reach `count` loads.
   const auto levels_below = [&](size_t count) {
     uint32_t levels = 0;
@@ -943,28 +1130,36 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   };
   struct Job {
     hhds::Pin_class source;
-    size_t          first, last;
-    bool odd;  // `source` carries the complement of the net
+    size_t first, last;
+    bool odd; // `source` carries the complement of the net
   };
   std::vector<Job> jobs;
-  for (auto& [key, entry] : entries) {
+  for (auto &[key, entry] : entries) {
     if (entry.sinks.size() < 2) {
-      continue;  // a buffer in front of one load isolates nothing
+      continue; // a buffer in front of one load isolates nothing
     }
-    if (const auto tree = drivers.find(key); tree != drivers.end() && tree->second.total > tree->second.budget) {
-      continue;  // the driver tree of its root deals out every use of it, these loads among them
+    if (const auto tree = drivers.find(key);
+        tree != drivers.end() && tree->second.total > tree->second.budget) {
+      continue; // the driver tree of its root deals out every use of it, these
+                // loads among them
     }
     ++stats.entries;
-    for (const auto& sink : entry.sinks) {
+    for (const auto &sink : entry.sinks) {
       sink.del_sink(entry.root);
     }
-    // The most critical loads first: a level hands its free slots to the first of its loads (see below).
-    std::stable_sort(entry.sinks.begin(), entry.sinks.end(), [&](const hhds::Pin_class& a, const hhds::Pin_class& b) { return slack(a) < slack(b); });
-    // One cell at the entry, and under it a balanced tree. A cell with a level still to come below it is an inverter
-    // when the library favors pairs (the level below then is one too); a cell under an inverted source always is.
+    // The most critical loads first: a level hands its free slots to the first
+    // of its loads (see below).
+    std::stable_sort(entry.sinks.begin(), entry.sinks.end(),
+                     [&](const hhds::Pin_class &a, const hhds::Pin_class &b) {
+                       return slack(a) < slack(b);
+                     });
+    // One cell at the entry, and under it a balanced tree. A cell with a level
+    // still to come below it is an inverter when the library favors pairs (the
+    // level below then is one too); a cell under an inverted source always is.
     const bool use_pairs = pairs && !entry.clock;
     const bool first_odd = use_pairs && levels_below(entry.sinks.size()) >= 1;
-    jobs.push_back({add_cell(entry.root, first_odd), 0, entry.sinks.size(), first_odd});
+    jobs.push_back(
+        {add_cell(entry.root, first_odd), 0, entry.sinks.size(), first_odd});
     while (!jobs.empty()) {
       const auto job = jobs.back();
       jobs.pop_back();
@@ -976,9 +1171,10 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         continue;
       }
       const size_t branches = count <= max_fanout ? 1 : branches_of(count);
-      size_t       at       = job.first;
+      size_t at = job.first;
       if (!job.odd && count > max_fanout) {
-        // The slots the branches leave free take the most critical loads, a level up: the rest only fit better.
+        // The slots the branches leave free take the most critical loads, a
+        // level up: the rest only fit better.
         for (const auto end = at + (max_fanout - branches); at < end; ++at) {
           job.source.connect_sink(entry.sinks[at]);
         }
@@ -988,58 +1184,73 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         if (share == 1 && !job.odd) {
           job.source.connect_sink(entry.sinks[at]);
         } else {
-          const bool inverting = job.odd || (use_pairs && levels_below(share) >= 1);
-          jobs.push_back({add_cell(job.source, inverting), at, at + share, job.odd != inverting});
+          const bool inverting =
+              job.odd || (use_pairs && levels_below(share) >= 1);
+          jobs.push_back({add_cell(job.source, inverting), at, at + share,
+                          job.odd != inverting});
         }
         at += share;
       }
     }
   }
-  // The driver trees: buffers only (a use may be a port, whose polarity the parent reads), each level packing the
-  // uses into the fewest branches that fit the cap, the heaviest use first into the lightest branch.
+  // The driver trees: buffers only (a use may be a port, whose polarity the
+  // parent reads), each level packing the uses into the fewest branches that
+  // fit the cap, the heaviest use first into the lightest branch.
   struct Pack {
     hhds::Pin_class source;
     std::vector<Use> uses;
-    uint64_t budget = 0;  // the root: the most branches it may keep; below it the cap
+    uint64_t budget =
+        0; // the root: the most branches it may keep; below it the cap
   };
   std::vector<Pack> packs;
-  for (auto& [key, tree] : drivers) {
+  for (auto &[key, tree] : drivers) {
     if (tree.total <= tree.budget) {
       continue;
     }
     ++stats.drivers;
-    for (const auto& use : tree.uses) {
+    for (const auto &use : tree.uses) {
       use.sink.del_sink(tree.root);
     }
-    std::stable_sort(tree.uses.begin(), tree.uses.end(), [](const Use& a, const Use& b) { return a.weight > b.weight; });
+    std::stable_sort(
+        tree.uses.begin(), tree.uses.end(),
+        [](const Use &a, const Use &b) { return a.weight > b.weight; });
     packs.push_back({tree.root, std::move(tree.uses), tree.budget});
     while (!packs.empty()) {
       auto pack = std::move(packs.back());
       packs.pop_back();
       uint64_t total = 0;
-      for (const auto& use : pack.uses) {
+      for (const auto &use : pack.uses) {
         total += use.weight;
       }
       const uint64_t room = pack.budget != 0 ? pack.budget : max_fanout;
       if (total <= room || pack.uses.size() < 2) {
-        for (const auto& use : pack.uses) {
+        for (const auto &use : pack.uses) {
           pack.source.connect_sink(use.sink);
         }
         continue;
       }
-      const size_t count = std::max<size_t>(std::min<uint64_t>(2, room),
-                                            std::min<size_t>({max_fanout, pack.uses.size(), static_cast<size_t>((total + max_fanout - 1) / max_fanout)}));
-      // The slots the branches leave free take the most critical loads of one pin each, a level up.
+      const size_t count = std::max<size_t>(
+          std::min<uint64_t>(2, room),
+          std::min<size_t>(
+              {max_fanout, pack.uses.size(),
+               static_cast<size_t>((total + max_fanout - 1) / max_fanout)}));
+      // The slots the branches leave free take the most critical loads of one
+      // pin each, a level up.
       if (room > count) {
         std::vector<size_t> single;
         for (size_t u = 0; u < pack.uses.size(); ++u) {
-          if (pack.uses[u].weight == 1 && std::isfinite(slack(pack.uses[u].sink))) {
+          if (pack.uses[u].weight == 1 &&
+              std::isfinite(slack(pack.uses[u].sink))) {
             single.push_back(u);
           }
         }
         const auto direct = std::min<size_t>(room - count, single.size());
-        std::partial_sort(single.begin(), single.begin() + static_cast<std::ptrdiff_t>(direct), single.end(),
-                          [&](size_t a, size_t b) { return slack(pack.uses[a].sink) < slack(pack.uses[b].sink); });
+        std::partial_sort(single.begin(),
+                          single.begin() + static_cast<std::ptrdiff_t>(direct),
+                          single.end(), [&](size_t a, size_t b) {
+                            return slack(pack.uses[a].sink) <
+                                   slack(pack.uses[b].sink);
+                          });
         std::vector<bool> taken(pack.uses.size());
         for (size_t i = 0; i < direct; ++i) {
           taken[single[i]] = true;
@@ -1055,32 +1266,38 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       }
       std::vector<std::vector<Use>> branches(count);
       std::vector<uint64_t> load(count, 0);
-      for (const auto& use : pack.uses) {  // sorted heaviest first, and a subset of a sorted list stays sorted
-        const auto b = static_cast<size_t>(std::min_element(load.begin(), load.end()) - load.begin());
+      for (const auto &use : pack.uses) { // sorted heaviest first, and a subset
+                                          // of a sorted list stays sorted
+        const auto b = static_cast<size_t>(
+            std::min_element(load.begin(), load.end()) - load.begin());
         branches[b].push_back(use);
         load[b] += use.weight;
       }
-      for (auto& branch : branches) {
+      for (auto &branch : branches) {
         if (branch.size() == 1 && branch.front().weight <= 1) {
-          pack.source.connect_sink(branch.front().sink);  // a buffer in front of one load isolates nothing
+          pack.source.connect_sink(
+              branch.front()
+                  .sink); // a buffer in front of one load isolates nothing
         } else if (!branch.empty()) {
           packs.push_back({add_cell(pack.source, false), std::move(branch), 0});
         }
       }
     }
   }
-  // The clock pins of a memory that read one net read it from one cell again: the one a tree moved a clock pin to (the
-  // pins a tree did not take still read the net's driver), else the first.
-  for (const auto& [key, held] : memories) {
-    const auto& [memory, from] = held;
+  // The clock pins of a memory that read one net read it from one cell again:
+  // the one a tree moved a clock pin to (the pins a tree did not take still
+  // read the net's driver), else the first.
+  for (const auto &[key, held] : memories) {
+    const auto &[memory, from] = held;
     hhds::Pin_class clock;
-    for (const auto& pin : memory.inp_sorted_pins()) {
+    for (const auto &pin : memory.inp_sorted_pins()) {
       const auto driver = pin.get_driver_pin();
-      if (memory_clock(pin) && !driver.is_invalid() && !driver.is_const() && (clock.is_invalid() || key_of(clock) == from)) {
+      if (memory_clock(pin) && !driver.is_invalid() && !driver.is_const() &&
+          (clock.is_invalid() || key_of(clock) == from)) {
         clock = driver;
       }
     }
-    for (const auto& pin : memory.inp_sorted_pins()) {
+    for (const auto &pin : memory.inp_sorted_pins()) {
       const auto driver = pin.get_driver_pin();
       if (!memory_clock(pin) || driver.is_invalid() || driver.is_const()) {
         continue;
@@ -1094,4 +1311,4 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   return stats;
 }
 
-}  // namespace livehd::tmap
+} // namespace livehd::tmap

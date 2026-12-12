@@ -30,8 +30,8 @@ void Fp_rep_options::validate() const {
   const auto unit = [](double v) { return std::isfinite(v) && v >= 0 && v <= 1; };
   if (!unit(share) || !unit(min_copy_share) || !unit(tolerance) || min_copies < 2 || fp_min_macros < 0 || fp_min_copies < 2) {
     throw std::invalid_argument(
-        "synth.place.fp.auto_* shares/tolerance must be in [0,1], auto_min_copies at least 2, fp_min_macros "
-        "nonnegative and fp_min_copies at least 2");
+        "synth.place.fp.auto.* shares/tolerance must be in [0,1], auto.min_copies at least 2, fp.min_macros "
+        "nonnegative and fp.min_copies at least 2");
   }
 }
 

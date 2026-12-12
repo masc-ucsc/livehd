@@ -565,22 +565,22 @@ struct Options {
   std::string macro_seed = "free", macro_seed_state;
   std::shared_ptr<const std::vector<Macro_pose>> macro_replay_poses;
   bool macro_seed_optional = false;  // replayed state came from the workdir's training: a stale one warns and places freely
-  // synth.place.macro.explore (auto|true|false): the macro plan also tries these generators and keeps the arrangement whose
-  // handoff (or, with eval_iterations, short final-cell GP) is best by macro_explore_metric beyond the margin; a
+  // synth.place.macro.arrangement_search (auto|true|false): the macro plan also tries these generators and keeps the arrangement whose
+  // handoff (or, with eval_iterations, short final-cell GP) is best by arrangement_search_metric beyond the margin; a
   // generator's own macro stage spreads its cells with cell_iterations.
-  std::string macro_explore = "auto";
-  std::vector<std::string> macro_explore_candidates{"color-quadratic", "hierarchy-spread"};
-  unsigned macro_explore_cell_iterations = 0;               // 0: the macro stage's own GP budget
-  std::vector<unsigned> macro_explore_eval_iterations;      // empty: compare handoffs; 0: the final pass's own count
-  std::string macro_explore_metric = "hpwl";                // hpwl | wns
-  double macro_explore_margin_ps = 0, macro_explore_margin_pct = 2;
+  std::string arrangement_search = "auto";
+  std::vector<std::string> arrangement_search_candidates{"color-quadratic", "hierarchy-spread"};
+  unsigned arrangement_search_cell_iterations = 0;           // 0: the macro stage's own GP budget
+  std::vector<unsigned> arrangement_search_eval_iterations;  // empty: compare handoffs; 0: the final pass's own count
+  std::string arrangement_search_metric = "hpwl";            // hpwl | wns
+  double arrangement_search_margin_ps = 0, arrangement_search_margin_pct = 2;
   // synth.place.macro.untangle: bus-ordered boundary-pin rounds on a regular (half-tile shifted) grid in the macro stage
   unsigned macro_untangle_rounds = 0, macro_untangle_tile_rows = 256, macro_untangle_iterations = 50;
   bool macro_start_def = false;  // synth.place.macro.start_def: write macro/start.def before the macro GP
   std::pair<std::string, std::string> macro_start_swap;  // synth.place.macro.start_swap=A,B (diagnostic)
-  Evaluate macro_explore_evaluate;  // the flow's setup timing of a placed Result (unset: no exploration)
+  Evaluate arrangement_search_evaluate;                  // the flow's setup timing of a placed Result (unset: no exploration)
   // called with true before the exploration runs and false after them: a shared evaluation budget is restored
-  std::function<void(bool)> macro_explore_scope;
+  std::function<void(bool)> arrangement_search_scope;
   // Optional lightweight path ranking for placement weights. Detailed timing
   // remains available through fp_evaluate for resizing and resynthesis.
   Rank chunk_timing;  // Detailed boundary timing at packet export.
@@ -743,7 +743,7 @@ struct Options {
   // flow runs the collapse pass after the edge snap and before routing-track alignment. See macro_dead_space.hpp and
   // README "Macro dead space".
   std::optional<Dead_space_options> macro_dead_space;
-  // macro.refine_rounds / refine_iterations: after the native macro-stage GP and its macro legalization (with edge
+  // macro.refine.rounds / .iterations: after the native macro-stage GP and its macro legalization (with edge
   // snap and dead-space collapse), resume GP for `macro_refine_iterations` steps from the legalized pose with the
   // macros movable again, then legalize (snap, collapse, track alignment) again; `macro_refine_rounds` times.
   // Zero rounds (the default) changes nothing.

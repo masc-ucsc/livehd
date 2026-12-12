@@ -130,7 +130,7 @@ wire widths, with oxide dielectric. The timing report records the length and RC 
 `wire.hpp`: the Elmore delay and impulse variance of one RC tree (Ω, fF, ps), the same moments as OpenTimer's
 `Rct`. `sdc.hpp`: the constraint reader, below. `physical_rank.hpp`: the engine
 behind the placement ranking callback, selectable with `--set synth.timing.engine=opentimer|fast|compare` (compare runs
-both and logs the agreement per call in the placement's `pass.opentimer.incremental` log). `--set synth.timing.engine=fast`
+both and logs the agreement per call in the placement's `timing.incremental` log). `--set synth.timing.engine=fast`
 also runs the detailed evaluations and the what-if edits of repair on the engine (`Physical_ranker::whatif()`: resize,
 add_cell, set_net with rollback, settled incrementally; OpenTimer stays for the final report). A new cell takes its
 place in the evaluation order when its first input is connected; while it drives nothing it moves behind a later
@@ -160,7 +160,7 @@ RustSTA's crosstalk.rs). The engine adds `k_late * C` to the late load of the ne
 load (`Wire_model::si_late_cap_ff`, `si_early_cap_ff`; one load per net, so the worst transition). The windows come from
 the timing they change: evaluate() runs at most N more evaluations and keeps the factors for the next call (warm start).
 The wire delay of a sink is not rescaled, only the loads. Every later evaluation of the routed design (post-route sizing,
-hold repair, the timing report) sees the correction; a restart `--from pass.timing` does not have the pairs and reports
+hold repair, the timing report) sees the correction; a restart `--from signoff.timing` does not have the pairs and reports
 without it. qor `route.si` has the extraction's timing at factor 1 (`base_*`) and corrected.
 
 picorv32, full sky130hd, 5 ns, an estimated coupling profile (met1 ground 0.09 + coupling 0.045 fF/um per track,

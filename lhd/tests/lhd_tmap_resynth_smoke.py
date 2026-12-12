@@ -8,11 +8,11 @@ under Apache-2.0).
 
 A: a placed run with pass.usyn.tmap=native and synth.timing.targets=true cuts the fanout-free cone of every shared
    target that is a root of mapped logic, maps and proves it, and tries it on the what-if timer of the placement
-   that is delivered: after the final solve (pass.place.resynth.final, qor.place.resynth_final), not before it.
+   that is delivered: after the final solve (global_router.resynth, qor.place.resynth_final), not before it.
    Every root is accounted for, the plan never leaves the slack worse than it found it, the kept cones are spliced
    and confirmed by a full evaluation (kept only when that one is not slower), what the final solve reported stays
    in the QoR, and the netlist is PROVEN-full against the source.
-B: without the shared targets the cones are not planned: the run has the older pass.place.resynth and no plan."""
+B: without the shared targets the cones are not planned: the run has the older final_plan.resynth and no plan."""
 import json
 import os
 from pathlib import Path
@@ -73,7 +73,7 @@ def place(tag, *extra):
 # Exercise every qualifying cone in this small fixture so the test reaches the splice.
 data = place('targets', '--set', 'synth.timing.targets=true', '--set', 'synth.timing.window_percent=100',
              '--set', 'synth.timing.max_cell_percent=100')
-assert 'pass.place.resynth.final' in data['recipe'] and 'pass.place.resynth' not in data['recipe'], data['recipe']
+assert 'global_router.resynth' in data['recipe'] and 'final_plan.resynth' not in data['recipe'], data['recipe']
 qor = data['qor']['place']
 assert 'resynth' not in qor and 'final_legalization' in qor and 'before_final_legalization' in qor, sorted(qor)
 report = qor['resynth_final']
@@ -119,7 +119,7 @@ assert verdict['lec']['verdict'] == 'proven-full' and not verdict['lec']['bounde
 
 # B: without the shared targets nothing is planned.
 data = place('plain')
-assert 'pass.place.resynth' in data['recipe'] and 'pass.place.resynth.final' not in data['recipe'], data['recipe']
+assert 'final_plan.resynth' in data['recipe'] and 'global_router.resynth' not in data['recipe'], data['recipe']
 report = data['qor']['place']['resynth']
 assert 'resynth_final' not in data['qor']['place'] and 'plan' not in report and 'commits' not in report, report
 print('PASS')

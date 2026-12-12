@@ -1,0 +1,280 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "place_internal.hpp"
+
+// Reset distribution after placement, and the global-route hints and verdict of a placed frame.
+namespace livehd::placement {
+void realize_reset_distribution(Result& placed, const Options& options) {
+  if (!placed.stable_global_route || !pcrs_active(options) || !options.reset_fanout) {
+    return;
+  }
+  auto& frame = placed.floorplan;
+  const auto& cells = options.technology().cells;
+  auto tech = options.technology().lef;
+  const auto rc = technology_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
+                                     cells.contents);
+  // PCRS may retire the upstream reset logic. Keep the accepted frame and graph together until the distribution is rebound.
+  auto library = std::make_shared<hhds::GraphLibrary>();
+  auto graph = copy_with_callees(*library, *placed.graph);
+  if (!graph) {
+    throw std::runtime_error("cannot clone the accepted graph for reset distribution");
+  }
+  const auto reset_memories = memory_proxies(*graph, tech, options.liberty, options.legroute_options.route_layers);
+  pcrs::Stage_ties stage_ties;
+  if (cells.dffs.empty() && !frame.rows.empty()) {
+    const auto ties = find_tie_cells(options, tech, frame.rows.front().site);
+    for (size_t i = 0; i < ties.size(); ++i) {
+      if (ties[i]) {
+        stage_ties[i] = {constant_cell_io(*library, ties[i]->cell.name, &ties[i]->cell), ties[i]->output};
+      }
+    }
+  }
+  std::map<std::string, std::string> owners;
+  auto stats = pcrs::distribute_resets(*graph, tech, cells,
+                                       {.fanout = options.reset_fanout,
+                                        .depth = options.pcrs_depth.get(),
+                                        .seed = &frame,
+                                        .no_gp = false,
+                                        .wire_ff_per_unit = std::max(rc.horizontal_c, rc.vertical_c) / tech.dbu,
+                                        .minted_owners = &owners,
+                                        .stage_ties = &stage_ties,
+                                        .route_layers = options.legroute_options.route_layers});
+  placed.pcrs_stats = std::make_shared<const pcrs::Stats>(stats);
+  if (!stats.networks) {
+    return;
+  }
+  const auto before = frame;
+  std::map<Name, Ann_place> poses;
+  std::map<Name, Name> masters;
+  for (const auto& cell : frame.components) {
+    poses.emplace(cell.name, cell.place);
+    masters.emplace(cell.name, cell.macro);
+  }
+  std::map<Name, Node> nodes;
+  for (auto node : graph->body().nodes()) {
+    if (auto io = node.get_subnode_io()) {
+      nodes.emplace(Name(node.get_name()), node);
+    }
+  }
+  std::set<Name> retired;
+  for (auto n : placed.graph->body().nodes()) {
+    if (n.get_subnode_io() && !nodes.contains(Name(n.get_name()))) {
+      retired.emplace(n.get_name());
+    }
+  }
+  std::erase_if(frame.components, [&](const auto& cell) { return owners.contains(cell.name.str()); });
+  for (const auto& [name, owner] : owners) {
+    if (!nodes.contains(name)) {
+      continue;
+    }
+    const auto& n = nodes.at(name);
+    const auto master = std::string(n.get_subnode_io()->get_name());
+    const auto& m = tech.macros.at(master);
+    auto anchor = owner;
+    for (size_t depth = 0; !poses.contains(anchor) && owners.contains(anchor) && depth < owners.size(); ++depth) {
+      anchor = owners.at(anchor);
+    }
+    const auto w = std::llround(m.width * frame.dbu), h = std::llround(m.height * frame.dbu);
+    int64_t x = frame.die.xl + (frame.die.xh - frame.die.xl - w) / 2, y = frame.die.yl + (frame.die.yh - frame.die.yl - h) / 2;
+    if (const auto it = poses.find(anchor); it != poses.end()) {
+      x = it->second.x + (it->second.width - w) / 2;
+      y = it->second.y + (it->second.height - h) / 2;
+    }
+    Ann_place pose(x, y, w, h);
+    pose.status = Ann_place::Status::PLACED;
+    n.attr(attrs::place).set(pose);
+    frame.components.push_back({name, master, pose});
+    poses.insert_or_assign(name, pose);
+    masters.insert_or_assign(name, master);
+    for (const auto& [pin, port] : m.pins) {
+      if (port.use != "POWER" && port.use != "GROUND") {
+        continue;
+      }
+      for (auto& supply : frame.special_nets) {
+        if (supply.use != port.use) {
+          continue;
+        }
+        if (std::ranges::none_of(supply.connections, [&](const auto& conn) { return conn.instance == "*" && conn.pin == pin; })) {
+          supply.connections.push_back({name, pin});
+        }
+        break;
+      }
+    }
+  }
+  std::erase_if(frame.components, [&](const auto& cell) { return retired.contains(cell.name); });
+  // The detailed router treats multi-row cells as fixed obstacles. Give each new
+  // pipeline flop a legal footprint in all of its rows before handing it over.
+  if (std::ranges::any_of(frame.components, [&](const auto& c) { return owners.contains(c.name.str()) && is_multirow_core(tech, tech.macros.at(c.macro)); })) {
+    auto local = frame;
+    for (auto& c : local.components) {
+      if (!owners.contains(c.name.str()) && c.place.status == Status::PLACED && is_multirow_core(tech, tech.macros.at(c.macro))) {
+        c.place.status = Status::FIXED;
+      }
+    }
+    Multirow_options anchors;
+    anchors.access = options.row_access ? &*options.row_access : nullptr;
+    anchors.templates = &options.multirow_templates;
+    anchors.occupancy.padding_sites = 0;
+    anchors.occupancy.max_density = 1;
+    anchors.window_only = true;
+    if (placed.buffer_plan && !placed.buffer_plan->empty()) {
+      const auto& grid = *placed.buffer_plan;
+      anchors.window_rows = grid.tile_h / std::llround(tech.sites.at(frame.rows.front().site).height * frame.dbu);
+      anchors.window_sites = grid.tile_w / frame.rows.front().step;
+    }
+    const auto packed = anchor_multirow_cells(tech, local, anchors);
+    for (const auto& anchor : packed.anchors) {
+      const auto& legal = local.components[anchor.component];
+      auto& moved = frame.components[anchor.component];
+      auto& node = nodes.at(moved.name);
+      if (legal.macro != moved.macro) {
+        change_custom_declaration(node, legal.macro.str());
+        masters.at(moved.name) = legal.macro;
+      }
+      moved = legal;
+      node.attr(attrs::place).set(moved.place);
+    }
+  }
+  for (auto& supply : frame.special_nets) {
+    std::erase_if(supply.connections, [&](const auto& pin) { return retired.contains(pin.instance); });
+  }
+  std::set<size_t> retired_driver_nets;
+  std::set<Name> terminals_in, net_names;
+  for (const auto& t : frame.terminals) {
+    if (t.direction == "INPUT") {
+      terminals_in.insert(t.name);
+    }
+  }
+  std::map<Pin_label, size_t> old_sink, by_source;
+  for (size_t i = 0; i < frame.nets.size(); ++i) {
+    auto& net = frame.nets[i];
+    net_names.insert(net.name);
+    for (const auto& c : net.connections) {
+      const bool output = c.instance == "PIN" ? terminals_in.contains(c.pin) : tech.macros.at(masters.at(c.instance)).pins.at(c.pin).direction == "OUTPUT";
+      if (output && retired.contains(c.instance)) {
+        retired_driver_nets.insert(i);
+      }
+      (output ? by_source : old_sink).emplace(Pin_label(c.instance, c.pin), i);
+    }
+    std::erase_if(net.connections, [&](const auto& c) { return retired.contains(c.instance); });
+  }
+  Resolver resolver(tech, reset_memories, options.unknown_const_zero);
+  std::set<Pin_label> detached;
+  const auto bind = [&](const ph::Connection& load, const Pin& pin, unsigned bit) {
+    const auto source = resolver.bit(pin, bit);
+    if (source.constant >= 0) {
+      return;  // the physical tie cell for this sink is already present
+    }
+    const Pin_label driver(source.instance, source.pin), sink(load.instance, load.pin);
+    auto to = by_source.find(driver);
+    const auto from = old_sink.find(sink);
+    if (from != old_sink.end() && to != by_source.end() && from->second == to->second) {
+      return;
+    }
+    const bool minted = owners.contains(source.instance.str()) || owners.contains(load.instance.str());
+    if (!minted && (from == old_sink.end() || !retired_driver_nets.contains(from->second))) {
+      return;
+    }
+    if (to == by_source.end()) {
+      std::string name = std::format("__pcrs_net_{}", frame.nets.size());
+      while (!net_names.emplace(name).second) {
+        name += "_";
+      }
+      to = by_source.emplace(driver, frame.nets.size()).first;
+      ph::Net net;
+      net.name = name;
+      net.use = "SIGNAL";
+      net.connections.push_back({source.instance, source.pin});
+      frame.nets.push_back(std::move(net));
+    }
+    if (from != old_sink.end()) {
+      detached.insert(sink);
+    }
+    auto& net = frame.nets[to->second];
+    if (!net.wires.empty()) {
+      net.wires.clear();  // a clock with a new pipeline flop needs another landing
+    }
+    net.connections.push_back(load);
+    if (net.use != "CLOCK") {
+      placed.late_reset_nets.insert(net.name.str());
+    }
+  };
+  for (const auto& [instance, node] : nodes) {
+    if (!masters.contains(instance)) {
+      continue;
+    }
+    const auto& macro = tech.macros.at(masters.at(instance));
+    for (const auto& sink : node.inp_sorted_pins()) {
+      const auto drivers = sink.get_driver_pins();
+      if (drivers.size() != 1) {
+        continue;
+      }
+      const auto pin = pin_name(sink);
+      if (macro.pins.contains(pin)) {
+        bind({instance, pin}, drivers.front(), 0);
+      } else {
+        for (unsigned b = 0;; ++b) {
+          const auto bit = std::format("{}[{}]", pin, b);
+          if (!macro.pins.contains(bit)) {
+            break;
+          }
+          bind({instance, bit}, drivers.front(), b);
+        }
+      }
+    }
+  }
+  for (const auto& decl : graph->get_io()->get_output_pin_decls()) {
+    const auto drivers = graph->get_output_pin(decl.name).get_driver_pins();
+    if (drivers.size() != 1) {
+      continue;
+    }
+    for (int bit = 0; bit < std::max(1, int(decl.bits)); ++bit) {
+      bind({"PIN", bit_name(decl.name, std::max(1, int(decl.bits)), bit)}, drivers.front(), bit);
+    }
+  }
+  for (const auto& sink : detached) {
+    auto& old = frame.nets[old_sink.at(sink)];
+    std::erase_if(old.connections, [&](const auto& c) { return Pin_label(c.instance, c.pin) == sink; });
+    old.wires.clear();
+  }
+  std::erase_if(frame.nets, [](const auto& net) { return net.connections.empty(); });
+  sync_signal_terminal_nets(frame);
+  placed.graph = std::move(graph);
+  placed.fp_library = std::move(library);
+  refresh_changed_parasitics(placed, before, options);
+}
+gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report, const Timing_feedback& timing) {
+  const auto& tech = options.technology().lef;
+  auto frame = placed;
+  // The detailed router uses the anchored poses of multi-row cells as fixed obstacles.
+  for (auto& cell : frame.components) {
+    if (cell.place.status == Status::PLACED && is_multirow_core(tech, tech.macros.at(cell.macro))) {
+      cell.place.status = Status::FIXED;
+    }
+  }
+  auto lopt = options.legroute_options;
+  lopt.capacity_share = legroute_capacity_share(options);
+  if (lopt.keep_edge_capacity) {
+    lopt = real_capacity_options(lopt);
+  }
+  gcell::Hints hints;
+  auto plan = legroute_buffer_verdict(tech, frame, timing, lopt, {}, physical::detect_tech_profile(tech), options.legroute_plan.net_pops, &hints);
+  if (report) {
+    *report = std::move(plan);
+  }
+  return hints;
+}
+Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const Options& options) {
+  const auto& tech = options.technology().lef;
+  auto frame = placed;
+  auto lopt = options.legroute_options;
+  lopt.capacity_share = legroute_capacity_share(options);
+  // the gate's macro halo (place(): macro_halo of the effective halo, on the row site and height)
+  const auto rows = row_gaps(tech, frame, "legroute verdict");
+  if (!rows.empty()) {
+    const auto [hx, hy] = effective_halo(resolve_macro_halo(options, double(rows.front().height) / tech.dbu));
+    lopt.macro_halo_x_dbu = macro_halo(hx, tech.dbu, rows.front().step);
+    lopt.macro_halo_y_dbu = macro_halo(hy, tech.dbu, rows.front().height);
+  }
+  return legroute_plan(tech, frame, timing::Feedback{}, real_capacity_options(lopt), {}, physical::detect_tech_profile(tech), options.legroute_plan.net_pops);
+}
+}  // namespace livehd::placement

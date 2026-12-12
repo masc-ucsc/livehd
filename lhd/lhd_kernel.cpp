@@ -218,7 +218,7 @@ std::vector<Set_option> list_set_options() {
   out.push_back(Set_option{"lhd.steps", "lhd", "off",
                            "off|light|full: `lhd synth` flow-step records in the <workdir>/steps directory. "
                            "light: a manifest per step (status, the options it depends on, the binary, deterministic counters) "
-                           "and the entry checkpoints of the steps that can restart (pass.pcrs.clock.final, pass.timing), so "
+                           "and the entry checkpoints of the steps that can restart (final_plan.clock_tree, signoff.timing), so "
                            "`--from STEP`, `--only STEP`, `--until STEP` and `lhd step STEP --workdir W` work on the workdir; full: "
                            "the same (every built boundary is checkpointed in light today). off writes nothing. --from/--only/"
                            "--until imply light. Never changes a result"});

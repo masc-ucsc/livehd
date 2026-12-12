@@ -158,7 +158,7 @@ else
     || fail "cold run: the USYN logical cache must miss and store all $REGIONS region(s): $(jeval "$W/r.json" 'u["cache"]')"
   [ -d "$W/w/usyn_cache/tmap" ] || fail "the tmap mapping cache was not created under usyn_cache/"
 fi
-for p in pass.color "pass.$MAPPER" pass.timing lg.save; do has_phase "$W/r.json" $p || fail "phase $p missing from the envelope"; done
+for p in pass.color "pass.$MAPPER" signoff.timing lg.save; do has_phase "$W/r.json" $p || fail "phase $p missing from the envelope"; done
 [ "$(jget "$W/r.json" incremental.compile.enabled)" = true ] || fail "compile tier not enabled under a user --workdir"
 [ "$(jget "$W/r.json" qor.abc.incremental.hits)" = 0 ] || fail "cold run reported abc hits"
 [ "$(jget "$W/r.json" qor.abc.incremental.misses)" = "$TREGIONS" ] || fail "cold run: every one of the $TREGIONS regions must miss, got '$(jget "$W/r.json" qor.abc.incremental.misses)'"
@@ -282,7 +282,7 @@ group_scratch() {
   [ -s "$W/rep/qor.json" ] || fail "--emit-dir report: qor.json missing"
   [ -e "$W/rep/timing.json" ] && fail "synth.timing=false still produced timing.json"
   [ -z "$(jget "$RJ" qor.sta)" ] || fail "synth.timing=false still embedded an sta report"
-  has_phase "$RJ" pass.timing && fail "synth.timing=false still ran pass.timing"
+  has_phase "$RJ" signoff.timing && fail "synth.timing=false still ran signoff.timing"
   [ -z "$(jget "$RJ" incremental.compile.enabled)" ] || fail "no --workdir must report no compile tier"
   grep -q "\"$W/net_only\"" "$RJ" || fail "--emit-dir lg: not declared as an output"
   grep -q "synth/net" "$RJ" && fail "a scratch workdir path leaked into the declared outputs: $(cat "$RJ")"
@@ -306,7 +306,7 @@ group_logic() {
       --emit verilog:"$W/logic.v"
   [ "$(jeval "$RJ" 'q["abc"],"sta" in q,u["tmap"],u["output"]')" = "(None, False, 'none', 'logical-cmos')" ] \
     || fail "tmap=none: expected qor.abc=null, no STA and a logical-cmos USYN report: $(head -c 600 "$RJ")"
-  has_phase "$RJ" pass.timing && fail "tmap=none still ran pass.timing"
+  has_phase "$RJ" signoff.timing && fail "tmap=none still ran signoff.timing"
   [ -e "$W/w_logic/synth/timing.json" ] && fail "tmap=none produced timing.json"
   [ "$(jget "$W/w_logic/synth/qor.json" kind)" = usyn ] || fail "tmap=none: qor.json must be the native USYN report"
   # the same original registers, now native (one always block per bit), no cells

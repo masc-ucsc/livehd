@@ -48,7 +48,7 @@ def calls(name):
 
 
 def steps(value):
-    return [s for s in value['recipe'] if s.startswith('pass.place.color_resynth')]
+    return [s for s in value['recipe'] if s.startswith(('final_plan.color_resynth', 'global_router.color_resynth'))]
 
 
 # Off by default: no step, no report.
@@ -59,8 +59,8 @@ assert off['qor']['place']['legal'] and not steps(off) and not calls('off'), ste
 # is cut, mapped by both flows, and each mapping is proved before it is placed and timed.
 on = run('on', ['--set', 'synth.place.color_resynth=true'])
 recipe = [s.split()[0] for s in on['recipe']]
-assert steps(on) == ['pass.place.color_resynth'], steps(on)
-assert recipe.index('pass.place.repair') < recipe.index('pass.place.color_resynth') < recipe.index('pass.place.resynth'), recipe
+assert steps(on) == ['final_plan.color_resynth'], steps(on)
+assert recipe.index('final_plan.repair') < recipe.index('final_plan.color_resynth') < recipe.index('final_plan.resynth'), recipe
 assert on['qor']['place']['legal'], on['qor']['place']
 (timing,) = calls('on')
 assert timing['goal'] == 'timing' and timing['candidates'] == 1 and timing['attempts'] == 2, timing
@@ -85,7 +85,7 @@ tight = ['--set', 'synth.place.die=0,0,77,77', '--set', 'synth.place.core=1.38,2
 plain = run('tight_off', tight)
 assert plain['qor']['place']['legal'] and not steps(plain), plain['qor']['place']
 fit = run('tight_on', tight + ['--set', 'synth.place.color_resynth=true'])
-assert 'pass.place.color_resynth.area' in steps(fit), (steps(fit), 'the fixed frame no longer overflows with padding')
+assert 'global_router.color_resynth_area' in steps(fit), (steps(fit), 'the fixed frame no longer overflows with padding')
 assert fit['qor']['place']['legal'], fit['qor']['place']
 area = [c for c in calls('tight_on') if c['goal'] != 'timing']
 assert area and area[0]['goal'] == 'area' and area[0]['candidates'] == 1, area

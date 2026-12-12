@@ -92,9 +92,9 @@ assert native['qor']['sta']['engine'] == 'fast' or native['qor']['sta']['physica
 
 assert json.loads((root/'terminal_default/synth/place/route_options.json').read_text())['stages']['final']['model'] == 'rsmt'
 phases = [p['name'] for p in native['phases']]
-assert 'pass.place.post_synth_timing' in phases, phases
-assert 'pass.place.timing_driven' in phases and 'pass.place.resize' in phases, phases
-assert phases.index('pass.place.resize') < phases.index('pass.place.final_legalize'), phases
+assert 'fp_plan.net_weights' in phases, phases
+assert 'final_plan.timing_driven' in phases and 'final_plan.resize' in phases, phases
+assert phases.index('final_plan.resize') < phases.index('global_router'), phases
 # Explicit router grids must survive the generated frame and DEF handoff.
 tracks = root / 'tracks.tcl'
 # Once a design has TRACKS, only the tracked layers route (OpenROAD make_tracks): give the whole sky130hd stack.
@@ -129,7 +129,7 @@ assert td['initial_timing_source'] == 'post_synthesis_estimated_wire', td
 assert set(td['initial_weights'].values()) == {1}, td
 assert td['timing_min_weight'] == .5 and td['timing_max_weight'] == 2 and td['timing_smoothing'] == .5, td
 assert td['skipped_setup_met'] and td['rounds'] == [], td
-assert 'pass.place.post_synth_timing' in [p['name'] for p in timed['phases']]
+assert 'fp_plan.net_weights' in [p['name'] for p in timed['phases']]
 
 # The same XOR paths get extra weight when their clock period leaves no setup slack.
 tight = run('tight', ['--set', 'synth.place=true'], period=0.4)
@@ -139,7 +139,7 @@ assert max(tight_td['initial_weights'].values()) > 1, tight_td
 assert not tight_td['skipped_setup_met'] and tight_td['rounds'], tight_td
 
 debug = run('debug', ['--set', 'synth.place=true', '--set', 'synth.place.timing_driven=false',
-                      '--set', 'synth.place.macro.align_weight=0', '--set', 'synth.place.preserve_imported_ties=true'])
+                      '--set', 'synth.place.macro.align.weight=0', '--set', 'synth.place.preserve_imported_ties=true'])
 assert json.loads((root/'debug/synth/place/alignment.json').read_text())['weight'] == 0
 assert debug['qor']['place']['preserve_imported_ties'] is True
 assert not debug['qor']['place']['cells_legalized'] and 'timing_driven' not in debug['qor']['place']
@@ -224,16 +224,16 @@ gated_result = run('fp_gated', ['--set', 'synth.place=true', '--set', 'synth.pla
                  '--set', 'synth.place.fp.timing_after_density=true',
                  '--set', 'synth.place.timing_spread_weight=1',
                  '--set', 'synth.place.macro.timing_interval=10',
-                 '--set', 'synth.place.macro.align_global=true', '--set', 'synth.place.macro.align_weight=1',
-                 '--set', 'synth.place.macro.align_sigma=0.25', '--set', 'synth.place.macro.align_start=0',
-                 '--set', 'synth.place.macro.align_full=20',
-                 '--set', 'synth.place.fp.align_weight=1', '--set', 'synth.place.fp.align_start=0',
-                 '--set', 'synth.place.fp.align_full=20',
+                 '--set', 'synth.place.macro.align.global=true', '--set', 'synth.place.macro.align.weight=1',
+                 '--set', 'synth.place.macro.align.sigma=0.25', '--set', 'synth.place.macro.align.start=0',
+                 '--set', 'synth.place.macro.align.full=20',
+                 '--set', 'synth.place.fp.align.weight=1', '--set', 'synth.place.fp.align.start=0',
+                 '--set', 'synth.place.fp.align.full=20',
                  '--set', 'synth.place.fp.parent_weight=1', '--set', 'synth.place.fp.parent_outside=4',
-                 '--set', 'synth.place.fp.anchor_macros_only=true',
-                 '--set', 'synth.place.fp.pin_adjust=true', '--set', 'synth.place.fp.pin_interval=10',
-                 '--set', 'synth.place.macro.pin_adjust=true', '--set', 'synth.place.macro.pin_interval=10',
-                 '--set', 'synth.place.macro.pin_step=0.05', '--set', 'synth.place.macro.pin_improvement=0',
+                 '--set', 'synth.place.fp.anchor.macros_only=true',
+                 '--set', 'synth.place.fp.pin_adjust=true', '--set', 'synth.place.fp.pin_adjust.interval=10',
+                 '--set', 'synth.place.macro.pin_adjust=true', '--set', 'synth.place.macro.pin_adjust.interval=10',
+                 '--set', 'synth.place.macro.pin_adjust.step=0.05', '--set', 'synth.place.macro.pin_adjust.improvement=0',
                  '--set', 'synth.place.routability_macro_weight=0', '--set', 'synth.place.routability_macro_range=3',
                  '--set', 'synth.place.timing_max_weight=3', '--set', 'synth.place.timing_smoothing=0.25',
                  '--set', 'synth.place.stop_overflow=0.08', '--set', 'synth.place.initial_density_weight=0.02',
@@ -290,11 +290,11 @@ for path in (root/'fp_gated/synth/place').rglob('gp_history.json'):
 assert gated['timing_density_schedule'], gated
 for sample in gated['timing_density_schedule']:
     assert not sample['invoked'] or sample['forced'] or sample['overflow'] <= gated['timing_stop_overflow'], sample
-run('fp_align_bad', ['--set', 'synth.place=true', '--set', 'synth.place.fp.align_weight=-1'],
+run('fp_align_bad', ['--set', 'synth.place=true', '--set', 'synth.place.fp.align.weight=-1'],
     success=False, expect='fp alignment')
 run('macro_interval_negative', ['--set', 'synth.place=true', '--set', 'synth.place.macro.timing_interval=-1'],
     success=False, expect='macro.timing_interval')
-run('macro_pin_interval_zero', ['--set', 'synth.place=true', '--set', 'synth.place.macro.pin_interval=0'],
+run('macro_pin_interval_zero', ['--set', 'synth.place=true', '--set', 'synth.place.macro.pin_adjust.interval=0'],
     success=False, expect='macro pin adjustment')
 run('routing_weight_negative', ['--set', 'synth.place=true', '--set', 'synth.place.routability_macro_weight=-1'],
     success=False, expect='macro routing pressure')
@@ -313,5 +313,5 @@ for name, setting in [('weight_below_one', 'timing_max_weight=0.5'),
     run(name, ['--set', 'synth.place=true', '--set', 'synth.place.' + setting], success=False,
         expect='timing/density tuning controls')
 assert not list(root.rglob('resize_timing_*.json')), 'placement feedback wrote per-trial timing JSON'
-assert any(p['name'] == 'pass.opentimer.incremental' for p in timed['phases'])
+assert any(p['name'] == 'timing.incremental' for p in timed['phases'])
 print('placement timing defaults: weighted full flow, debug opt-out, synthesis/GP modes passed')

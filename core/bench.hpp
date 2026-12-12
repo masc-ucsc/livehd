@@ -56,6 +56,12 @@ struct Report {
 // (lhd.jobs), used to point at long steps that ran on one thread; 0 when unknown.
 Report finish(unsigned jobs = 0);
 
+// The recorder's clock, the time base of the trace (0 while nothing is recorded).
+uint64_t now_ns() noexcept;
+// A slice that already ended, on this thread's track: [start_ns, end_ns) of now_ns(). For a region whose edges the
+// caller cannot wrap in a Scope, because a library times its own steps and reports their durations afterwards.
+void slice(std::string_view category, std::string_view name, uint64_t start_ns, uint64_t end_ns) noexcept;
+
 // The label for a worker thread started here: the innermost region open on this thread ("worker" when none),
 // nullptr while nothing is recorded. The pointer stays valid for the process lifetime.
 const char* worker_label() noexcept;

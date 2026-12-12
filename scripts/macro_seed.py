@@ -26,7 +26,7 @@ OWNED = {
     "synth.place.gp_seed",
     "synth.place.io_resynth",
     "synth.place.macro.measure",
-    "synth.place.macro.explore",
+    "synth.place.macro.arrangement_search",
     "synth.place.macro.seed_method",
     "synth.place.macro.seed_state",
 }
@@ -66,7 +66,7 @@ def trial(options, study, name, seed, state=None):
     work = directory / "work"
     result = directory / "result.json"
     # A trial is one arrangement through the whole flow: the macro plan must not explore on its own.
-    settings = {"synth.place": "true", "synth.place.final": "true", "synth.place.gp_seed": str(seed), "synth.place.macro.explore": "false"}
+    settings = {"synth.place": "true", "synth.place.final": "true", "synth.place.gp_seed": str(seed), "synth.place.macro.arrangement_search": "false"}
     if not options.keep_resynth:
         settings["synth.place.io_resynth"] = "0"
     if state:

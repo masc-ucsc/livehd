@@ -7,6 +7,20 @@ plans chunks before native full placement. A small design can use one chunk. To 
 single chunk at the floorplan GUI gate, set `synth.place.fp=chunks`. Set it to `false` to
 bypass floorplanning, or `centroid` to use the older centroid experiment.
 
+## Source layout
+
+The placer's steps are named by flow category (`flow_trace.hpp`: fp_plan, macro_plan, final_plan, global_router,
+detail_router; see "Step names and trace categories" in `docs/placer.html`). The sources follow them:
+
+- `place.cpp`: one stage's placement (`place_single_frame`): frame, gp_cache lookup, seed, DREAMPlace GP, the
+  legroute gate (global_route rounds), verdict and repair.
+- `place_stages.cpp`: the staged driver (fp_plan, macro_plan with its arrangement search, final_plan) and `place()`.
+- `place_io.cpp`: rows and IO pins of the frame. `place_rc.cpp`: wire RC and wire trees of a placement.
+- `gp_cache.cpp`: the GP cache (`gp_cache.lookup`, `physical_cache.store`). `place_eco.cpp`: incremental placement.
+- `place_gui.cpp`: the interactive placer. `reset_distribution.cpp`: reset distribution, global-route hints and verdict.
+- `place_internal.hpp`: what these files share (`place_impl`: the netlist view, its cells and the helpers between them).
+- `flow_trace.hpp`: the step and category names of the trace and the result phases.
+
 ## Measuring and reusing a macro seed
 
 Train once with the same source files, technology, SDC and placement options that the project normally uses.
@@ -416,7 +430,7 @@ at its far sinks (the impulse-variance slew used before was ~2x low there, and a
 at most its Elmore delay). Every pin is checked against Liberty `max_transition` (the library `default_max_transition`
 for pins without one) and every driver against `max_capacitance`. Tree repair proposes a net whose far sinks break
 `max_transition` even when its strong driver does not (reason `sink_slew` in `qor.place.repair`) and spends the growth
-allowance on the worst net stress first. Once setup is met, `pass.place.repair_electrical` runs one tree sweep with
+allowance on the worst net stress first. Once setup is met, `final_plan.repair_electrical` runs one tree sweep with
 `synth.place.growth.electrical` (default 0.3) of extra cell/area allowance on top of `synth.place.growth`, usable only
 by nets that break an electrical limit; while setup still fails electrical trees stay within `synth.place.growth`, so
 they cannot take the room the timing repair loop needs. Measured on HighTide (virtual buffers on, OpenSTA): litepci WNS
@@ -502,7 +516,7 @@ buffers, its placement/RC attributes and final boundary measurements as one
 generation. An unchanged invocation restores that generation without repeating
 IO resynthesis, placement or physical repair. The restored IO report records
 zero new resynthesis attempts and identical used/measured boundary values;
-`reused_final_state` identifies replay, and `pass.place.restore` measures it.
+`reused_final_state` identifies replay, and `physical_cache.lookup` measures it.
 This avoids applying final feedback to the earlier, unrepaired ABC body.
 The gate checks compiled graph/attribute bytes, all explicit options, engine
 identity, Liberty/LEF, SDC and physical RC/floorplan contents. Missing, changed
@@ -590,7 +604,7 @@ again (delay mapping, then the mapping with area recovery), proved, and tried
 on the what-if timer without copying or placing anything. The cones the timer
 keeps are spliced together, ECO-legalized and confirmed by one full
 evaluation; when it refuses them the more critical half is tried. The step
-runs after the final solve as `pass.place.resynth.final` (before it with a
+runs after the final solve as `global_router.resynth` (before it with a
 physical clock tree, the route handoff or GUI repair) and reports in
 `resynth_final.json` (`qor.place.resynth_final`): where every root went, the
 kept cones, each confirmation and why one was refused. A cone that grows the
@@ -600,8 +614,8 @@ design is refused when `synth.place.growth` is used up. Numbers:
 ### Pin swap, cloning and guarded area recovery after the final solve (opt-in)
 
 `synth.place.resize.pin_swap`, `synth.place.resize.clone` and `synth.place.resize.area_recovery` (all default on since 2026-12-10; `false` turns a move off)
-run `polish_placed` (`resize_engine.cpp`) as `pass.place.resize.final`, after the final solve and after
-`pass.place.resynth.final`, on the placement that is delivered (not with a physical clock tree, data buffers after
+run `polish_placed` (`resize_engine.cpp`) as `global_router.resize_polish`, after the final solve and after
+`global_router.resynth`, on the placement that is delivered (not with a physical clock tree, data buffers after
 the global route, or GUI repair). The resize planner runs in a polish mode with only these moves on the what-if timer;
 the accepted plan gets one ECO placement of the changed cells and one full evaluation, kept on `polish_accepts`
 (`resize_accepts` plus hold WNS not worse below zero); a refused plan is retried with its first half of groups.
@@ -715,7 +729,7 @@ one *virtual node* instead of keeping wide trees whole
   every data net over the fanout cap or with a long Steiner branch is timed as
   the tree the global-route plan would build. The final placed RC carries the
   model (`physical::Parasitics::virtual_roots`, `virtual_default`,
-  `virtual_strengths`, persisted with the RC and in the `pass.timing` entry),
+  `virtual_strengths`, persisted with the RC and in the `signoff.timing` entry),
   and `timing.json` times it the same way and says so in
   `designs[0].virtual_buffers` (`"estimate": true`, roots, nets timed as
   trees): a timing estimate never forces routing. `realize=true` restores the
@@ -1008,9 +1022,9 @@ the checkpoint before the final clock tree, so the run being edited needs
 the finished workdir:
 
 ```sh
-lhd synth <same sources and options> --workdir W_move --from pass.pcrs.clock.final \
+lhd synth <same sources and options> --workdir W_move --from final_plan.clock_tree \
   --set synth.place.window.move=rf.words,49.608,29.712
-lhd synth <same sources and options> --workdir W_ctl --from pass.pcrs.clock.final \
+lhd synth <same sources and options> --workdir W_ctl --from final_plan.clock_tree \
   --set synth.place.window.move=rf.words,49.608,29.712 --set synth.place.window.apply=false
 ```
 
@@ -1374,12 +1388,12 @@ Values: `off`; `metric` (report only, placement byte-identical to `off`);
 `metric`, `collapse`, `narrow=<um>|auto`, `pocket=<fraction>`, `cells=<N>`,
 `hpwl=<fraction>`, `move_hpwl=<fraction>`, `moves=<N>`, `grid=<cells per axis>`.
 
-#### Macro refine rounds (`synth.place.macro.refine_rounds`, `refine_iterations`)
+#### Macro refine rounds (`synth.place.macro.refine.rounds`, `.iterations`)
 
-`synth.place.macro.refine_rounds=R` (default `0`: unchanged) alternates, after
+`synth.place.macro.refine.rounds=R` (default `0`: unchanged) alternates, after
 the native macro-stage GP and its macro legalization hook (edge snap,
 dead-space collapse, routing-track alignment), a short GP burst of
-`synth.place.macro.refine_iterations=K` steps (default 30) with the macros
+`synth.place.macro.refine.iterations=K` steps (default 30) with the macros
 movable again, starting from the legalized/snapped/collapsed pose, followed by
 the same macro legalization hook; R times. Cells adapt to the moved macros
 during the burst, so the next legalization, snap and collapse land on an
@@ -1404,7 +1418,7 @@ anchors remain opt-in. To enable all four explicitly:
 
 ```
 --set synth.place.macro.edge_snap=auto --set synth.place.macro.dead_space=auto \
---set synth.place.macro.refine_rounds=1 --set synth.place.macro.anchor=true
+--set synth.place.macro.refine.rounds=1 --set synth.place.macro.anchor=true
 ```
 
 `physical_repair` accepts the equivalent `"macro_edge_snap": "auto"`,
@@ -1497,7 +1511,7 @@ before flattening, passes physical macros and LEF symmetry to DREAMPlace, then
 fixes the selected legal macro frame for standard-cell placement, cache reuse,
 ECO and timing repair. The post-synthesis timing snapshot skips H2D.
 Under `macro=h2d` the controls that belong to the plain flow default off, so the one flag is enough: the movable-macro GP
-controls (`macro.pin_adjust`, `macro.align_weight`, `macro.snap`) and the native repulsion experiment controls
+controls (`macro.pin_adjust`, `macro.align.weight`, `macro.snap`) and the native repulsion experiment controls
 (`scale_macro_density`, `exact_macro_density`, `adaptive_density`, `routability`, `macro_overlap`, `macro_jitter`,
 `io_iterations`, `schedule_iterations`); setting one of them on explicitly is still an error. H2D runs macros and cells in
 one native solver call, so `lhd synth --gui` has no fp/macro/final GP gates for it (the page says so) and shows only
@@ -1709,7 +1723,7 @@ final hard pass becomes a correction. It reuses existing machinery:
   GP iteration cap are late, and only late target runs execute expensive
   passes such as the `macro.dead_space` collapse (slow on IBM-size designs);
   earlier targets skip them (dead-space QoR counters, like the edge-snap
-  counters, describe only the final pass). `macro.refine_rounds` bursts run
+  counters, describe only the final pass). `macro.refine.rounds` bursts run
   after the anchored GP without pulls. The legal macro
   centers are the targets; nothing is applied to GP and the final hard pass is
   the same code. Edge-snap counters in QoR describe only the final pass. A
@@ -1883,7 +1897,7 @@ at most `max_fanout` pins. Each register on the path starts a new stage. The tra
 Each pair becomes one optimizer-only native pair anchor (a smoothed two-pin pull between the macro centers, ramped
 in with `1 - overflow`, never a physical net), with weight `weight * min(bits, 64)`. The total weight is
 capped at `max_share` times the active real nets touching a movable macro. The trace runs again after a retry
-rebuilds the design. Only GP-placed macros are affected: a seeded macro-plan candidate (`macro.explore`) has no
+rebuilds the design. Only GP-placed macros are affected: a seeded macro-plan candidate (`macro.arrangement_search`) has no
 macro GP. `macro/macro_affinity.json` lists the pairs, their stage/hop distance, bits, weights and trace time.
 The idea follows the multi-hop macro affinity of RustEDA's RustROAD macro placer. LiveHD counts register stages
 as Hier-RTLMP does.
@@ -1907,7 +1921,7 @@ The trace takes at most 6 ms. Liteeth sky130 at 6 ns (5 macros, 4 pairs, gp_seed
 | weight=1 | -1.09 | -8.3 | 946k |
 | weight=16 | -0.88 | -3.7 | 869k |
 
-NVDLA partition_p asap7, tight SDC, `macro.explore=false` (6 macros, 3 pairs; seeds 1000-1002 give the same macro
+NVDLA partition_p asap7, tight SDC, `macro.arrangement_search=false` (6 macros, 3 pairs; seeds 1000-1002 give the same macro
 plan, so only the final-cell GP varies):
 
 | Arm | mean WNS (ps) | mean TNS (ps) | per-seed WNS (ps) |

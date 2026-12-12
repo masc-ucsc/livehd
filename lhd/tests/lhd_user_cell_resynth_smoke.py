@@ -37,7 +37,7 @@ command = [str(lhd), 'synth', str(source), '--top', 'dut', '-q', '--workdir', st
            '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef',
            '--set', 'synth.place.iterations=20', '--set', 'synth.place.grid.density=8',
            '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.resize=false',
-           '--set', 'synth.place.macro.align_weight=0', '--set', 'synth.place.halo=0',
+           '--set', 'synth.place.macro.align.weight=0', '--set', 'synth.place.halo=0',
            '--emit', f'verilog:{netlist}', '--result-json', str(result)]
 p = subprocess.run(command, capture_output=True, text=True, timeout=60)
 value = json.loads(result.read_text()) if result.exists() else {}

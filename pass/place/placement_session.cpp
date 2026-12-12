@@ -8,6 +8,8 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "flow_trace.hpp"
+
 namespace livehd::placement {
 namespace dp = DreamPlace::native;
 dp::Result Placement_session::advance(dp::Design& design, const dp::Options& options, const std::vector<std::string>& identities, std::string phase,
@@ -64,7 +66,7 @@ dp::Result Placement_session::advance(dp::Design& design, const dp::Options& opt
   }
   auto candidate = design;
   auto optimizer = current.optimizer;
-  const auto result = dp::place(candidate, controls, &optimizer, &binding);
+  const auto result = flow_trace::dreamplace([&] { return dp::place(candidate, controls, &optimizer, &binding); });
   if (optimizer.signature && optimizer.physical.node_x.size() != candidate_names.size()) {
     throw std::runtime_error("placement session topology callback must publish physical identities before continuation");
   }

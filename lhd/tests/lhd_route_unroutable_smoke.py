@@ -48,7 +48,7 @@ def run(name, extra=(), code=0):
 # adjustment, so the real share would default to the steering share) passes: the flow routes, and the comfort plan's
 # failure is still reported.
 real_passes, _ = run('real_passes', ['--set', 'synth.place.legroute.real_share=0.8'])
-assert 'pass.route' in real_passes['recipe'], real_passes.get('error')
+assert 'detail_router.route' in real_passes['recipe'], real_passes.get('error')
 legroute = real_passes['qor']['place']['legroute']
 assert not legroute['failure']['failed'] and legroute['failure']['model'] == 'real', legroute['failure']
 assert legroute['comfort_failure']['failed'] and legroute['verdict_seconds'] > 0, legroute['comfort_failure']
@@ -61,7 +61,7 @@ message = stopped['error']['message']
 assert 'global router failed' in message and 'legroute_plan_selection.json' in message, message
 assert 'worst gcells: route_' in message, message  # where, which term, value
 assert 'continue_on_failure=true' in stopped['error']['hint'], stopped['error']
-assert 'pass.route' not in stopped['recipe'], stopped['recipe']
+assert 'detail_router.route' not in stopped['recipe'], stopped['recipe']
 work = root / 'stopped/synth'
 gate = json.loads((work / 'place/final/legroute_plan_selection.json').read_text())
 assert gate['failure']['failed'] and 'global_route_overflow' in gate['failure']['reasons'], gate['failure']
@@ -79,13 +79,13 @@ assert place_qor['route']['stopped'] == 'unroutable' and not place_qor['route'][
 assert 'legroute gate: global route FAILED' in (log + ''.join(p.read_text(errors='replace') for p in (root / 'stopped/logs').glob('*place*'))), 'the one log line'
 
 retried, _ = run('stopped', ['--set', 'synth.place.legroute.real_share=0.8'])
-assert 'pass.route' in retried['recipe']
+assert 'detail_router.route' in retried['recipe']
 assert not (work / 'route/unroutable.json').exists()
 
 # Debugging: the same placement routed anyway; the report is still written.
 anyway, _ = run('anyway', IMPOSSIBLE + ['--set', 'synth.place.legroute.continue_on_failure=true'])
 route = anyway['qor']['place']['route']
-assert 'pass.route' in anyway['recipe'] and 'stopped' not in route, route
+assert 'detail_router.route' in anyway['recipe'] and 'stopped' not in route, route
 assert anyway['qor']['place']['legroute']['failure']['failed'], anyway['qor']['place']['legroute']
 assert (root / 'anyway/synth/place/final/legroute_plan_selection.json').is_file()
 

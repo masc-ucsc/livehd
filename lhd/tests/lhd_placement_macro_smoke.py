@@ -49,7 +49,7 @@ base=['lhd/lhd','synth',str(source),'--top','top','--workdir',str(root/'W'),'--s
 # Keep shared bank definitions and their colors for the floorplan grouping checks.
 base += ['--set', 'synth.flat_sweep=false']
 # H2D and the older isolated-stage checks pin the old plain controls.
-base += [x for key,value in {'fp':'false','fp.pin_adjust':'false','macro.pin_adjust':'false','final':'false','macro.snap':'false','macro.align_weight':'0','scale_macro_density':'false','exact_macro_density':'false','adaptive_density':'false','routability':'false','macro_overlap':'0','macro_jitter':'0','schedule_iterations':'0','io_iterations':'0'}.items() for x in ['--set','synth.place.'+key+'='+value]]
+base += [x for key,value in {'fp':'false','fp.pin_adjust':'false','macro.pin_adjust':'false','final':'false','macro.snap':'false','macro.align.weight':'0','scale_macro_density':'false','exact_macro_density':'false','adaptive_density':'false','routability':'false','macro_overlap':'0','macro_jitter':'0','schedule_iterations':'0','io_iterations':'0'}.items() for x in ['--set','synth.place.'+key+'='+value]]
 def run(name,extra=(),success=True,unset=()):
  result=root/(name+'.json')
  overrides={extra[i+1].split('=',1)[0] for i in range(len(extra)-1) if extra[i]=='--set'}|{'synth.place.'+k for k in unset}
@@ -585,14 +585,14 @@ def check_default_flow():
  assert not (p/'macro/fp_place.json').exists()
  assert json.loads((p/'macro/alignment.json').read_text())['snap']
  print('Legacy fp=false macro/cell stages retain macro snap without FP anchors')
- run('hierarchy_regular_snap',['--set','synth.place.fp=false','--set',f'synth.wire_rc={tech_rc}','--set','lhd.incremental=false','--set','synth.place.iterations=20','--set','synth.place.io_iterations=10','--set','synth.place.snapshots=true','--set','synth.place.macro.snap_mode=symmetry'])
+ run('hierarchy_regular_snap',['--set','synth.place.fp=false','--set',f'synth.wire_rc={tech_rc}','--set','lhd.incremental=false','--set','synth.place.iterations=20','--set','synth.place.io_iterations=10','--set','synth.place.snapshots=true','--set','synth.place.macro.snap.mode=symmetry'])
  a=json.loads((p/'macro/alignment.json').read_text())
  assert a['snap_mode']=='symmetry' and a['snap'],a
  classes={n['node']:n['class'] for n in a['snap_classes']}
  assert len(classes)==24 and len(set(classes.values()))==4,a['snap_classes']
  for left,right,axis,offset in a['soft_constraints']:
   assert classes[left]==classes[right],(left,right)
- run('bad_snap_mode',['--set','synth.place.macro=none','--set','synth.place.macro.snap_mode=unknown'],False)
+ run('bad_snap_mode',['--set','synth.place.macro=none','--set','synth.place.macro.snap.mode=unknown'],False)
  print('Same-hierarchy/master regularity snap is opt-in and excludes cross-scope arcs')
 
 # Chunk work, the batch floorplan checks and the default flow use independent workdirs: one shard each.
@@ -611,7 +611,7 @@ def check_macro_seed():
             'synth.place.final.iterations': 10, 'synth.place.grid.density': 8, 'synth.place.halo': 0.5, 'synth.place.utilization': 0.1,
             'synth.place.io_resynth': 0, 'synth.place.resize': 'false', 'synth.place.timing_driven': 'false', 'synth.place.pcrs': 'false',
             'synth.place.resynth': 'false', 'synth.place.wl_resynth': 'false', 'synth.place.legroute': 'false', 'synth.route': 'false',
-            'synth.place.macro.explore.cell_iterations': 10, 'synth.place.macro.explore.eval_iterations': 10}
+            'synth.place.macro.arrangement_search.cell_iterations': 10, 'synth.place.macro.arrangement_search.eval_iterations': 10}
     args = [str(design), '--top', 'top'] + [x for k,v in opts.items() for x in ('--set', f'{k}={v}')]
     work = root / 'trained'
     def synth(where, *extra, success=True):
@@ -636,7 +636,7 @@ def check_macro_seed():
     if plan['selected'] != 'free':
         chosen = json.loads((explored / 'macro/macro_seed.json').read_text())[0]['templates'][0]['hints']
         assert {h['subject'][0] for h in chosen} == set(memories(explored / 'out.def'))
-    off = synth(root / 'unexplored', '--set', 'synth.place.macro.explore=false')
+    off = synth(root / 'unexplored', '--set', 'synth.place.macro.arrangement_search=false')
     assert not (off / 'macro/explore.json').exists()
     # Offline training: each arrangement through the whole flow, exploration off.
     report = train(work)
@@ -683,7 +683,7 @@ def check_macro_seed():
     synth(root / 'stale', '--set', f'synth.place.macro.seed_state={stale}', success=False)
     (root / 'stale-work/macro_seed').mkdir(parents=True)
     (root / 'stale-work/macro_seed/selected.json').write_text(stale.read_text())
-    ret = subprocess.run(['lhd/lhd', 'synth', *args, '--workdir', str(root / 'stale-work'), '--set', 'synth.place.macro.explore=false'],
+    ret = subprocess.run(['lhd/lhd', 'synth', *args, '--workdir', str(root / 'stale-work'), '--set', 'synth.place.macro.arrangement_search=false'],
                          capture_output=True, timeout=25)
     assert ret.returncode == 0 and b'macro-seed-stale' in ret.stdout + ret.stderr, (ret.stdout, ret.stderr)
     # Multiple homes force routing-track snapping at chunk edges. Every candidate must
@@ -743,7 +743,12 @@ for key,value in [('search','bogus'),('K','0'),('alpha','nan'),('anchors','bogus
  run('bad_'+key,['--set',f'synth.place.macro.{key}={value}'],False)
 run('bad_mode',['--set','synth.place.macro=gp'],False)
 run('bad_gp',['--set','synth.place.mode=gp'],False)
-run('bad_align',['--set','synth.place.macro=none','--set','synth.place.macro.align_weight=25','--set','synth.place.macro.align_start=100','--set','synth.place.macro.align_full=100'],False)
+for i, setting in enumerate(('eval_iterations=10,2oops', 'eval_iterations=-1', 'eval_iterations=4294967296',
+                             'eval_iterations=invalid', 'eval_iterations=10,,20', 'margin_ps=NaN', 'margin_ps=2ps')):
+    key = 'synth.place.macro.arrangement_search.' + setting
+    bad = run(f'bad_arrangement_{i}', ['--set', key], False)
+    assert key.split('=')[0] in bad['error']['message'], bad
+run('bad_align',['--set','synth.place.macro=none','--set','synth.place.macro.align.weight=25','--set','synth.place.macro.align.start=100','--set','synth.place.macro.align.full=100'],False)
 run('bad_snap_gp',['--set','synth.place.macro=none','--set','synth.place.mode=gp','--set','synth.place.macro.snap=true'],False)
 outputs=Path(os.environ['TEST_UNDECLARED_OUTPUTS_DIR'])
 outputs.mkdir(parents=True,exist_ok=True)
@@ -933,7 +938,7 @@ competition=['macro_edge_snap','macro_dead_space','macro_refine','macro_anchor']
 qor=json.loads((root/'W/synth/place/qor.json').read_text())
 assert not [k for k in competition if k in qor],qor.keys()  # the default values leave every optional feature off
 # Explicit opt-ins exercise every optional feature.
-run('competition_opt_in',common+['--set','synth.place.macro=none','--set','synth.place.macro.edge_snap=auto','--set','synth.place.macro.dead_space=auto','--set','synth.place.macro.refine_rounds=1','--set','synth.place.macro.anchor=true'])
+run('competition_opt_in',common+['--set','synth.place.macro=none','--set','synth.place.macro.edge_snap=auto','--set','synth.place.macro.dead_space=auto','--set','synth.place.macro.refine.rounds=1','--set','synth.place.macro.anchor=true'])
 qor=json.loads((root/'W/synth/place/qor.json').read_text())
 assert all(k in qor for k in competition),qor.keys()
 # Floorplan GP and snap are independent of the legacy macro experiment mode.
@@ -944,7 +949,7 @@ assert fp['fp_iterations']>0 and fp['refinement_repulsion_weight']==0 and fp['fi
 assert (root/'W/synth/place/fp_gp.json').is_file() and (root/'W/synth/place/gp.json').is_file()
 assert all(len(c[k])==2 for c in fp['candidates'] for k in ['before','target','refinement_gp','legal']),fp
 assert not fp['placement_cache_reused'],fp
-run('bad_fp',['--set','synth.place.macro=none','--set','synth.place.fp=true','--set','synth.place.fp.alignment=-1'],False)
+run('bad_fp',['--set','synth.place.macro=none','--set','synth.place.fp=true','--set','synth.place.fp.snap.alignment=-1'],False)
 run('fp_h2d',['--set','synth.place.macro=h2d','--set','synth.place.fp=true'],False)
 print('Opt-in floorplan GP, circle snap, frozen targets and zero refinement repulsion pass')
 
@@ -956,7 +961,7 @@ assert fp['fixed_targets_enabled'] and fp['refinement_iterations']>0,fp
 assert all(c['target']==c['before'] for c in fp['candidates']),fp
 # With a separate FP cap, zero main iterations legalizes that first GP directly.
 direct_common=[v if v!='synth.place.iterations=20' else 'synth.place.iterations=0' for v in common]
-run('fp_direct',direct_common+['--set','synth.place.macro=none','--set','synth.place.fp=true','--set','synth.place.fp.snap=false','--set','synth.place.fp.iterations=20','--set','synth.place.fp.anchor=0'])
+run('fp_direct',direct_common+['--set','synth.place.macro=none','--set','synth.place.fp=true','--set','synth.place.fp.snap=false','--set','synth.place.fp.iterations=20','--set','synth.place.fp.anchor.weight=0'])
 fp=json.loads((root/'W/synth/place/fp_place.json').read_text())
 assert fp['mode']=='fp-direct-macro-frame' and fp['fp_iterations']>0 and fp['refinement_iterations']==0,fp
 assert not fp['fixed_targets_enabled'] and not fp['snap_enabled'],fp
@@ -1002,7 +1007,7 @@ assert json.loads((root/'W/synth/place/qor.json').read_text())['fp_auto']['enabl
 assert (root/'W/synth/place/fp_place.json').is_file()
 for stale in ['fp_place.json','fp_auto.json']:
  (root/'W/synth/place'/stale).unlink()
-run('fp_auto_off',default_common+['--set','synth.place.macro=none','--set','synth.place.fp=auto','--set','synth.place.fp.auto_min_copies=5'])
+run('fp_auto_off',default_common+['--set','synth.place.macro=none','--set','synth.place.fp=auto','--set','synth.place.fp.auto.min_copies=5'])
 auto=json.loads((root/'W/synth/place/fp_auto.json').read_text())
 assert not auto['enabled'] and auto['trigger']=='none' and not auto['groups'],auto
 assert not (root/'W/synth/place/fp_place.json').exists()
@@ -1021,7 +1026,7 @@ assert not (root/'W/synth/place/fp_auto.json').exists() and not (root/'W/synth/p
 assert 'fp_auto' not in json.loads((root/'W/synth/place/qor.json').read_text())
 for value in ['maybe','2']:
  run('bad_fp_mode_'+value,['--set','synth.place.macro=none','--set','synth.place.fp='+value],False)
-run('bad_fp_auto_share',['--set','synth.place.macro=none','--set','synth.place.fp=auto','--set','synth.place.fp.auto_share=1.5'],False)
+run('bad_fp_auto_share',['--set','synth.place.macro=none','--set','synth.place.fp=auto','--set','synth.place.fp.auto.share=1.5'],False)
 print('fp=auto selects the floorplan stage only for repeated flop+memory area')
 if shards == 1:
     check_default_flow()  # last: it rewrites the shared LEF, source and base command

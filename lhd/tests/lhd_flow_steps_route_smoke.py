@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Flow steps of the route group: a tiny placed and routed design runs once with
-lhd.steps=light, then every step from pass.route on restarts on its workdir (--from, and --only through `lhd step`).
+lhd.steps=light, then every step from detail_router.route on restarts on its workdir (--from, and --only through `lhd step`).
 Each restart must give the files of the uninterrupted run byte for byte (routed.def, timing.json, place/qor.json, the
 post-route reports; place/qor.json with its seconds masked) and the same QoR (statistics masked) and phase list. An option read before the step is refused
 (exit 14); one read by the step is accepted."""
@@ -62,7 +62,7 @@ STATS = re.compile(rb'"([A-Za-z_]*(seconds|_ms|ms|_s))":-?[0-9.e+-]+')
 def files():
     out = {f: (synth / f).read_bytes() for f in FILES if (synth / f).exists()}
     out['place/qor.json'] = STATS.sub(rb'"\1":X', out['place/qor.json'])  # the route's timer seconds are re-measured
-    stats = json.loads(out['route/stats.json'])  # the router's own times (statistics) are re-measured by a pass.route restart
+    stats = json.loads(out['route/stats.json'])  # the router's own times (statistics) are re-measured by a detail_router.route restart
     out['route/stats.json'] = {k: v for k, v in stats.items() if not re.search(r'(^ms_|_ms$|_s$)', k)}
     t = json.loads((synth / 'timing.json').read_text())
     t.pop('incremental', None)
@@ -73,14 +73,14 @@ def files():
 ref = run(full, 'full')
 ref_files = files()
 assert 'route/routed.def' in ref_files and 'route/post_hold.json' in ref_files, sorted(ref_files)
-for e in ['200-pass.route', '210-pass.route.timing', '220-pass.route.post_size', '230-pass.route.hold_repair',
-          '260-pass.place.save']:
+for e in ['200-detail_router.route', '210-detail_router.timing', '220-detail_router.post_size', '230-detail_router.hold_repair',
+          '260-physical_cache.store']:
     assert (w / 'steps' / e / 'entry/entry.json').exists(), e
 listing = subprocess.run([lhd, 'synth', '--workdir', str(w), '--list-steps', '-q'], capture_output=True, text=True, cwd=root)
-assert re.search(r'200\s+pass\.route\s+done\s+\S+\s+entry', listing.stdout), listing.stdout
+assert re.search(r'200\s+detail_router\.route\s+done\s+\S+\s+entry', listing.stdout), listing.stdout
 
 # R3 on each step, latest first (a restart rewrites the entries after its step, never the one it starts from)
-for step in ['pass.place.save', 'pass.route.hold_repair', 'pass.route.post_size', 'pass.route.timing', 'pass.route']:
+for step in ['physical_cache.store', 'detail_router.hold_repair', 'detail_router.post_size', 'detail_router.timing', 'detail_router.route']:
     again = run([lhd, 'synth', '--workdir', str(w), '--from', step], 'from_' + step)
     got = files()
     for f in ref_files:
@@ -90,12 +90,12 @@ for step in ['pass.place.save', 'pass.route.hold_repair', 'pass.route.post_size'
     assert any(f'restarted at {step}' in r for r in again['recipe']), again['recipe']
 
 # --only through `lhd step`: the hold repair alone (the retired LHD_HOLD_PRE_DEF: its entry holds the routed DEF before it)
-only = run([lhd, 'step', 'pass.route.hold_repair', '--workdir', str(w)], 'only_hold')
-assert any('stopped after pass.route.hold_repair' in r for r in only['recipe']), only['recipe']
+only = run([lhd, 'step', 'detail_router.hold_repair', '--workdir', str(w)], 'only_hold')
+assert any('stopped after detail_router.hold_repair' in r for r in only['recipe']), only['recipe']
 assert (synth / 'route/routed.def').read_bytes() == ref_files['route/routed.def']
-assert (w / 'steps/210-pass.route.timing/entry/routed.def').exists()
+assert (w / 'steps/210-detail_router.timing/entry/routed.def').exists()
 
-# R5: synth.route.seed is read by pass.route: refused after it, accepted by it (not run here)
-changed = run([lhd, 'step', 'pass.route.timing', '--workdir', str(w), '--set', 'synth.route.seed=7'], 'r5', code=14)
-assert 'synth.route.seed=7' in changed['error']['message'] and 'pass.route' in changed['error']['message'], changed['error']
+# R5: synth.route.seed is read by detail_router.route: refused after it, accepted by it (not run here)
+changed = run([lhd, 'step', 'detail_router.timing', '--workdir', str(w), '--set', 'synth.route.seed=7'], 'r5', code=14)
+assert 'synth.route.seed=7' in changed['error']['message'] and 'detail_router.route' in changed['error']['message'], changed['error']
 print('flow steps route smoke: ok')

@@ -930,7 +930,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                       "synth.place.macro.edge_snap",    "off"},
            {                       "synth.place.macro.row_strip",   "auto"},
            {                      "synth.place.macro.dead_space",    "off"},
-           {                   "synth.place.macro.refine_rounds",      "0"},
+           {                   "synth.place.macro.refine.rounds",      "0"},
            {                          "synth.place.macro.anchor",  "false"},
            {           "synth.place.macro.anchor.start_overflow",    "0.3"},
            {                    "synth.place.macro.anchor.swaps",  "false"},
@@ -1124,15 +1124,15 @@ TEST(LhdOptions, MacroPlacementRefinementsRemainOptIn) {
            {                        "synth.place.macro.pdn",        "auto"},
            {                 "synth.place.macro.pdn_origin",        "core"},
            {                               "synth.place.fp",        "auto"},
-           {                    "synth.place.fp.auto_share",         "0.2"},
-           {               "synth.place.fp.auto_min_copies",           "2"},
-           {           "synth.place.fp.auto_min_copy_share",        "0.02"},
-           {               "synth.place.fp.auto_candidates",        "true"},
-           {                "synth.place.fp.auto_tolerance",        "0.05"},
+           {                    "synth.place.fp.auto.share",         "0.2"},
+           {               "synth.place.fp.auto.min_copies",           "2"},
+           {           "synth.place.fp.auto.min_copy_share",        "0.02"},
+           {               "synth.place.fp.auto.candidates",        "true"},
+           {                "synth.place.fp.auto.tolerance",        "0.05"},
            {                  "synth.place.macro.edge_snap",         "off"},
            {                 "synth.place.macro.dead_space",         "off"},
-           {              "synth.place.macro.refine_rounds",           "0"},
-           {          "synth.place.macro.refine_iterations",          "30"},
+           {              "synth.place.macro.refine.rounds",           "0"},
+           {          "synth.place.macro.refine.iterations",          "30"},
            {                     "synth.place.macro.anchor",       "false"},
            {              "synth.place.macro.anchor.select", "edge+random"},
            {         "synth.place.macro.anchor.edge_weight",           "4"},
@@ -1166,14 +1166,14 @@ TEST(LhdOptions, MacroPlacementRefinementsRemainOptIn) {
   opts.sets = {
       {    "synth.place.macro.edge_snap",   "off"},
       {   "synth.place.macro.dead_space",   "off"},
-      {"synth.place.macro.refine_rounds",     "0"},
+      {"synth.place.macro.refine.rounds",     "0"},
       {       "synth.place.macro.anchor", "false"},
   };
   EXPECT_NO_THROW(lhd::check_known_set_passes(opts));
   opts.sets = {
       {    "synth.place.macro.edge_snap", "auto"},
       {   "synth.place.macro.dead_space", "auto"},
-      {"synth.place.macro.refine_rounds",    "1"},
+      {"synth.place.macro.refine.rounds",    "1"},
       {       "synth.place.macro.anchor", "true"},
   };
   EXPECT_NO_THROW(lhd::check_known_set_passes(opts));

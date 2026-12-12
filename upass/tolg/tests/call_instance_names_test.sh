@@ -33,5 +33,5 @@ lhd/lhd synth "$W/calls.prp" --top top --workdir "$W/work" \
     exit 1
   }
 # Ensure the failing phase actually ran; a compile/synthesis-only run masks it.
-grep -q '"name":"pass.place.post_synth_timing"' "$W/result.json"
+grep -q '"name":"fp_plan.net_weights"' "$W/result.json"
 echo 'PASS: repeated call destinations survive timing seed and full placement'

@@ -39,7 +39,7 @@ mapping provider defaults to ABC. The intended default invocation must match exp
 </ol>
 
 <h2 id="evidence">What the data changes</h2>
-<h3>Gate fanout now passes. Primary inputs still escape.</h3>
+<h3>PicoRV32 passed the gate fanout check. Primary inputs still escape.</h3>
 <p>The 2026-12-12 rerun in <code>fanout1.md</code> used the optimized <code>0d0fba212</code> build
 with local driver and routing edits. The earlier control was <code>a18f75208</code>. Both used lhdsuite
 <code>1fbeee2</code>, <code>picorv32_top</code>, macro memory, merged ASAP7 RVT FF, 500 ps with 20% I/O
@@ -171,6 +171,18 @@ asynchronous recovery/removal as appropriate, including deassertion and missing 
 checks, skew, latency, transition and min/max timing. Classify by pin function. An ICG enable still has
 a data path. Report mixed-use nets explicitly and check every applicable constraint.</td></tr>
 </tbody></table>
+<h3 id="repeated-q">Trace a flop Q repeated across an 8-bit bus</h3>
+<p><strong>Open report · 2026-12-12. No reproducer available.</strong> In current LiveHD, one flop Q
+appeared to drive four pins, three in its own color and one in another color. The wiring repeated the
+same bit across an 8-bit bus, with each consumer using all eight bits. The reported total was 56 loads.
+Four consumers with one sink per bit would account for 32. Trace the actual sink pins to explain the
+total and distinguish immediate loads on Q from loads behind buffers.</p>
+<p>Build a small fixture with the 3+1 split. Vary one thing at a time by keeping all four consumers
+in one color or replacing <code>{8{q}}</code> with a scalar connection. Compare the word-level reader
+counts in <a href="../../pass/synth/fanout_budget.hpp">crossing_fanout_share</a> with mapped pins by
+color and bus lane, then recount in flattened Verilog. Check whether the receiving color treats Q as
+a primary input or repeated lanes collapse into one use. Verify the cap on Q and every branch.</p>
+
 <h3 id="inputs">Always cover primary inputs</h3>
 <p><strong>No input-specific option.</strong> For each top-level data input bit, apply the ordinary data
 limit to the aggregate of all direct loads and first-stage branch inputs. A port feeding four regions gets

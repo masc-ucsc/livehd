@@ -27,25 +27,49 @@ constexpr Step_def kSteps[] = {
     {"compile", 10, "lg.save", false, "inou.slang/upass/tolg/aegraph/bitwidth/legalize/formal: <workdir>/synth/lg", true},
     {"pass.color", 20, "pass.color", false, "synthesis regions (colors)", true},
     {"pass.abc", 30, "pass.abc", false, "technology mapping: <workdir>/synth/net, qor.json", true},
-    {"pass.place.io_resynth", 110, "pass.place.io_resynth", true, "boundary resynthesis before placement"},
-    {"pass.place.buffer_cleanup", 120, "pass.place.buffer_cleanup", false, "mapped buffer cleanup"},
-    {"pass.place.post_synth_timing", 130, "pass.place.post_synth_timing", false, "timing seed (net weights)"},
-    {"pass.place", 140, "pass.place", true, "floorplan, macro and cell global placement"},
-    {"pass.place.virtual_buffers", 150, "pass.place.virtual_buffers", true, "virtual buffer tree expansion"},
-    {"pass.place.optimize", 160, "", true, "initial clock, timing-driven placement, sizing, repair, resynthesis"},
-    {"pass.pcrs.clock.final", 170, "pass.pcrs.clock", true, "final PCRS clock tree: place/pcrs_clock.json"},
-    {"pass.place.final_legalize", 180, "pass.place.final_legalize", true, "legroute gate, verdict, legalization: place/out.def"},
-    {"pass.route.clock", 185, "pass.route.clock", false, "clock-net routing stage (off by default)"},
-    {"pass.place.domino_sizing", 186, "pass.place.domino_sizing", false, "domino sizing (optional)"},
-    {"pass.place.io_resynth.final", 190, "log:pass.place.io_resynth.final", false, "boundary resynthesis after placement"},
-    {"pass.place.preroute", 195, "pass.place.preroute", false, "pre-routing (optional)"},
-    {"pass.route", 200, "pass.route", true, "global-router stop, verdict, detailed route: route/routed.def"},
-    {"pass.route.timing", 210, "pass.route.timing", true, "post-route RC extraction and timing"},
-    {"pass.route.post_size", 220, "pass.route.post_size", true, "post-route sizing (off by default)"},
-    {"pass.route.hold_repair", 230, "pass.route.hold_repair", true, "post-route hold repair"},
-    {"pass.timing", 240, "pass.timing", true, "final STA: synth/timing.json"},
-    {"pass.place.stage_timing", 250, "pass.place.stage_timing", false, "stage timing report (optional)"},
-    {"pass.place.save", 260, "pass.place.save", true, "reports and the physical cache"},
+    {"fp_plan.boundary_resynth", 110, "fp_plan.boundary_resynth", true, "boundary resynthesis before placement"},
+    {"fp_plan.buffer_cleanup", 120, "fp_plan.buffer_cleanup", false, "mapped buffer cleanup"},
+    {"fp_plan.net_weights", 130, "fp_plan.net_weights", false, "net weights from the timing after synthesis"},
+    {"fp_plan.frame", 140, "", true, "frame, floorplan and macro plans, cell global placement"},
+    {"final_plan.virtual_buffers", 150, "final_plan.virtual_buffers", true, "virtual buffer tree expansion"},
+    {"final_plan.optimize", 160, "", true, "initial clock, timing-driven placement, sizing, repair, resynthesis"},
+    {"final_plan.clock_tree", 170, "final_plan.clock_tree", true, "final PCRS clock tree: place/pcrs_clock.json"},
+    {"global_router", 180, "", true, "legroute gate, verdict, repair and late realization: place/out.def"},
+    {"global_router.clock_route", 185, "global_router.clock_route", false, "clock-net routing stage (off by default)"},
+    {"global_router.domino_sizing", 186, "global_router.domino_sizing", false, "domino sizing (optional)"},
+    {"global_router.boundary_resynth", 190, "log:global_router.boundary_resynth", false, "boundary resynthesis after placement"},
+    {"detail_router.preroute", 195, "detail_router.preroute", false, "pre-routing (optional)"},
+    {"detail_router.route", 200, "detail_router.route", true, "global-router stop, verdict, detailed route: route/routed.def"},
+    {"detail_router.timing", 210, "detail_router.timing", true, "post-route RC extraction and timing"},
+    {"detail_router.post_size", 220, "detail_router.post_size", true, "post-route sizing (off by default)"},
+    {"detail_router.hold_repair", 230, "detail_router.hold_repair", true, "post-route hold repair"},
+    {"signoff.timing", 240, "signoff.timing", true, "final STA: synth/timing.json"},
+    {"signoff.stage_timing", 250, "signoff.stage_timing", false, "stage timing report (optional)"},
+    {"physical_cache.store", 260, "physical_cache.store", true, "reports and the physical cache"},
+};
+
+// The step names before the flow's steps were grouped by category (fp_plan, macro_plan, final_plan, global_router,
+// detail_router): refused with the new name.
+constexpr std::pair<std::string_view, std::string_view> kRetiredSteps[] = {
+    {"pass.place.io_resynth", "fp_plan.boundary_resynth"},
+    {"pass.place.buffer_cleanup", "fp_plan.buffer_cleanup"},
+    {"pass.place.post_synth_timing", "fp_plan.net_weights"},
+    {"pass.place", "fp_plan.frame"},
+    {"pass.place.virtual_buffers", "final_plan.virtual_buffers"},
+    {"pass.place.optimize", "final_plan.optimize"},
+    {"pass.pcrs.clock.final", "final_plan.clock_tree"},
+    {"pass.place.final_legalize", "global_router"},
+    {"pass.route.clock", "global_router.clock_route"},
+    {"pass.place.domino_sizing", "global_router.domino_sizing"},
+    {"pass.place.io_resynth.final", "global_router.boundary_resynth"},
+    {"pass.place.preroute", "detail_router.preroute"},
+    {"pass.route", "detail_router.route"},
+    {"pass.route.timing", "detail_router.timing"},
+    {"pass.route.post_size", "detail_router.post_size"},
+    {"pass.route.hold_repair", "detail_router.hold_repair"},
+    {"pass.timing", "signoff.timing"},
+    {"pass.place.stage_timing", "signoff.stage_timing"},
+    {"pass.place.save", "physical_cache.store"},
 };
 
 // Prefix rules, the first match wins (so a longer prefix goes first). A key that matches no rule is semantic and read
@@ -66,44 +90,47 @@ constexpr Prefix_rule kRules[] = {
     {                  "synth.route.watchdog_s",  true,                   "compile", Option_class::nonsemantic},
     // placement reads synth.route itself (route handoff, wished positions) and the clock stage option
     {                             "synth.route",  true,                   "compile",    Option_class::semantic},
-    {                      "synth.route.layers",  true,     "pass.place.io_resynth",    Option_class::semantic},
-    {                     "synth.route.hi_cost",  true, "pass.place.final_legalize",    Option_class::semantic},
-    {              "synth.route.trunk_min_rows",  true, "pass.place.final_legalize",    Option_class::semantic},
-    {        "synth.clock.route_trunk_discount",  true, "pass.place.final_legalize",    Option_class::semantic},
-    {                 "synth.clock.route_stage",  true, "pass.place.final_legalize",    Option_class::semantic},
-    {                       "synth.route.hold_", false,    "pass.route.hold_repair",    Option_class::semantic},
-    {                   "synth.route.post_size", false,      "pass.route.post_size",    Option_class::semantic},
+    {                      "synth.route.layers",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {                     "synth.route.hi_cost",  true,             "global_router",    Option_class::semantic},
+    {              "synth.route.trunk_min_rows",  true,             "global_router",    Option_class::semantic},
+    {        "synth.clock.route_trunk_discount",  true,             "global_router",    Option_class::semantic},
+    {                 "synth.clock.route_stage",  true,             "global_router",    Option_class::semantic},
+    {                       "synth.route.hold_", false, "detail_router.hold_repair",    Option_class::semantic},
+    {                   "synth.route.post_size", false,   "detail_router.post_size",    Option_class::semantic},
     // Clock planning can consume the same coupling characterization before routing.
-    {             "synth.route.timing_coupling",  true,     "pass.place.io_resynth",    Option_class::semantic},
-    {                      "synth.route.timing", false,         "pass.route.timing",    Option_class::semantic},
-    {                            "synth.route.", false,                "pass.route",    Option_class::semantic},
-    // read by the stop before the detailed route (part of pass.route); the gate only reports continue_on_failure (its
-    // "stop" field), so a stopped run is resumed with --from pass.route --set ...continue_on_failure=true
-    {"synth.place.legroute.continue_on_failure",  true,                "pass.route",    Option_class::semantic},
+    {             "synth.route.timing_coupling",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {                      "synth.route.timing", false,      "detail_router.timing",    Option_class::semantic},
+    {                            "synth.route.", false,       "detail_router.route",    Option_class::semantic},
+    // read by the stop before the detailed route (part of detail_router.route); the gate only reports continue_on_failure (its
+    // "stop" field), so a stopped run is resumed with --from detail_router.route --set ...continue_on_failure=true
+    {"synth.place.legroute.continue_on_failure",  true,       "detail_router.route",    Option_class::semantic},
     // the final local repair runs after the gate's verdict, in the final placement
-    {             "synth.place.legroute.repair",  true, "pass.place.final_legalize",    Option_class::semantic},
-    {       "synth.place.legroute.repair_moves",  true, "pass.place.final_legalize",    Option_class::semantic},
-    {       "synth.place.legroute.repair_reach",  true, "pass.place.final_legalize",    Option_class::semantic},
-    {        "synth.place.legroute.rescue_pops",  true, "pass.place.final_legalize",    Option_class::semantic},
-    {      "synth.place.legroute.verdict_frame",  true,                "pass.route",    Option_class::semantic},
+    {             "synth.place.legroute.repair",  true,             "global_router",    Option_class::semantic},
+    {       "synth.place.legroute.repair_moves",  true,             "global_router",    Option_class::semantic},
+    {       "synth.place.legroute.repair_reach",  true,             "global_router",    Option_class::semantic},
+    {        "synth.place.legroute.rescue_pops",  true,             "global_router",    Option_class::semantic},
+    {      "synth.place.legroute.verdict_frame",  true,       "detail_router.route",    Option_class::semantic},
     // the unplaced wire estimate of technology mapping (pass.tmap.size, inside pass.abc) sizes its die with these
     {                 "synth.place.utilization",  true,                  "pass.abc",    Option_class::semantic},
     {           "synth.place.area_search.start",  true,                  "pass.abc",    Option_class::semantic},
     // a windowed macro move applied to the state entering the final clock tree
-    {                     "synth.place.window.", false,     "pass.pcrs.clock.final",    Option_class::semantic},
+    {                     "synth.place.window.", false,     "final_plan.clock_tree",    Option_class::semantic},
     // The physical clock options (synth.clock.tree*, the clock-gate flatten of buffer cleanup, the clock weight of the
     // quadratic seed) are placement options: read by the first placement step, like synth.place.*.
-    {                        "synth.clock.tree", false,     "pass.place.io_resynth",    Option_class::semantic},
-    {                "synth.clock.gate_flatten",  true,     "pass.place.io_resynth",    Option_class::semantic},
-    {              "synth.clock.quadratic_seed",  true,     "pass.place.io_resynth",    Option_class::semantic},
+    {                        "synth.clock.tree", false,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {                "synth.clock.gate_flatten",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {              "synth.clock.quadratic_seed",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
     // Conservative until the per-prefix restart test (R4) narrows it: every placement option is read by the first
     // placement step.
-    {                            "synth.place.", false,     "pass.place.io_resynth",    Option_class::semantic},
+    {                            "synth.place.", false,  "fp_plan.boundary_resynth",    Option_class::semantic},
 };
 
 const Step_def& step_or_throw(std::string_view name) {
   const auto* s = find(name);
   if (!s) {
+    if (const auto renamed = retired_step(name); !renamed.empty()) {
+      throw Step_error("usage", std::format("flow step '{}' was renamed to '{}'", name, renamed), "lhd synth --list-steps names them");
+    }
     throw Step_error("usage", std::format("unknown flow step '{}'", name), "lhd synth --list-steps names them");
   }
   return *s;
@@ -168,6 +195,15 @@ Workdir_steps* g_current = nullptr;
 }  // namespace
 
 std::span<const Step_def> table() { return kSteps; }
+
+std::string_view retired_step(std::string_view name) {
+  for (const auto& [old_name, new_name] : kRetiredSteps) {
+    if (old_name == name) {
+      return new_name;
+    }
+  }
+  return {};
+}
 
 const Step_def* find(std::string_view key) {
   unsigned ordinal = 0;

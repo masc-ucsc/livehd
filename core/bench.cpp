@@ -1026,6 +1026,36 @@ const char* worker_label() noexcept {
   }
 }
 
+uint64_t now_ns() noexcept { return on() ? wall_ns() : 0; }
+
+void slice(std::string_view category, std::string_view name, uint64_t start_ns, uint64_t end_ns) noexcept {
+  if (!on() || end_ns <= start_ns || g_forked.load(std::memory_order_relaxed)) {
+    return;
+  }
+  try {
+    auto& t = me();
+    if (!t.attached) {
+      return;
+    }
+    const auto dur = end_ns - start_ns;
+    std::lock_guard mine(t.mu);
+    const auto* interned = intern(t, name);
+    auto& agg = t.slices[interned];
+    agg.n += 1;
+    agg.wall_ns += dur;
+    if (dur >= rec().min_slice_ns) {
+      Event e;
+      e.lane = t.lane;
+      e.category = intern(t, category);
+      e.name = interned;
+      e.ts_ns = start_ns;
+      e.dur_ns = dur;
+      t.events.push_back(std::move(e));
+    }
+  } catch (...) {  // NOLINT(bugprone-empty-catch) -- a lost event must never fail the run it describes
+  }
+}
+
 void Scope::begin(std::string_view category, std::string_view name, std::string_view detail) {
   if (open_ || !on()) {
     return;

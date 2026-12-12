@@ -47,11 +47,11 @@ struct Fp_rep_design {
   size_t top = 0;
 };
 struct Fp_rep_options {
-  double share = .2;            // synth.place.fp.auto_share
-  int min_copies = 2;           // synth.place.fp.auto_min_copies
-  double min_copy_share = .02;  // synth.place.fp.auto_min_copy_share: each copy's own share
-  double tolerance = .05;       // synth.place.fp.auto_tolerance: flop-count / memory-area mismatch
-  // synth.place.fp.auto_candidates: count only groups the floorplan stage can
+  double share = .2;            // synth.place.fp.auto.share
+  int min_copies = 2;           // synth.place.fp.auto.min_copies
+  double min_copy_share = .02;  // synth.place.fp.auto.min_copy_share: each copy's own share
+  double tolerance = .05;       // synth.place.fp.auto.tolerance: flop-count / memory-area mismatch
+  // synth.place.fp.auto.candidates: count only groups the floorplan stage can
   // center (more than fp_min_macros memories per copy, fp_min_copies copies).
   bool candidates = true;
   int fp_min_macros = 2;  // synth.place.fp.min_macros

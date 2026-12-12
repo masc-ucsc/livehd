@@ -106,6 +106,7 @@
 #include "pass/place/chunk_memory.hpp"
 #include "pass/place/chunk_refine.hpp"
 #include "pass/place/custom_sizing.hpp"
+#include "pass/place/flow_trace.hpp"
 #include "pass/place/growth_budget.hpp"
 #include "pass/place/gui/gui_session.hpp"
 #include "pass/place/io_timing.hpp"
@@ -863,23 +864,23 @@ livehd::placement::Options placement_options(const Options& opts) {
   if (out.macro_seed != "free" && out.macro_seed != "color-quadratic" && out.macro_seed != "hierarchy-spread") {
     throw Lhd_error{"usage", "unknown macro seed " + out.macro_seed, "expected free, color-quadratic or hierarchy-spread"};
   }
-  out.macro_explore = synth_set(opts, "place.macro.explore", "auto");
-  if (out.macro_explore != "auto" && out.macro_explore != "true" && out.macro_explore != "false") {
-    throw Lhd_error{"usage", "invalid synth.place.macro.explore: " + out.macro_explore, "expected auto, true or false"};
+  out.arrangement_search = synth_set(opts, "place.macro.arrangement_search", "auto");
+  if (out.arrangement_search != "auto" && out.arrangement_search != "true" && out.arrangement_search != "false") {
+    throw Lhd_error{"usage", "invalid synth.place.macro.arrangement_search: " + out.arrangement_search, "expected auto, true or false"};
   }
-  out.macro_explore_candidates.clear();
-  for (std::stringstream list(synth_set(opts, "place.macro.explore.candidates", "color-quadratic,hierarchy-spread")); list.good();) {
+  out.arrangement_search_candidates.clear();
+  for (std::stringstream list(synth_set(opts, "place.macro.arrangement_search.candidates", "color-quadratic,hierarchy-spread")); list.good();) {
     std::string name;
     std::getline(list, name, ',');
     if (name.empty()) {
       continue;
     }
     if (name != "color-quadratic" && name != "hierarchy-spread") {
-      throw Lhd_error{"usage", "unknown macro explore candidate " + name, "expected color-quadratic or hierarchy-spread"};
+      throw Lhd_error{"usage", "unknown synth.place.macro.arrangement_search.candidates entry " + name, "expected color-quadratic or hierarchy-spread"};
     }
-    out.macro_explore_candidates.push_back(name);
+    out.arrangement_search_candidates.push_back(name);
   }
-  out.macro_explore_cell_iterations = static_cast<unsigned>(integer("place.macro.explore.cell_iterations", "0"));
+  out.arrangement_search_cell_iterations = static_cast<unsigned>(integer("place.macro.arrangement_search.cell_iterations", "0"));
   out.macro_untangle_rounds = static_cast<unsigned>(integer("place.macro.untangle", "0"));
   out.macro_start_def = truthy(synth_set(opts, "place.macro.start_def", "false"));
   if (const auto swap = synth_set(opts, "place.macro.start_swap", ""); !swap.empty()) {
@@ -891,23 +892,28 @@ livehd::placement::Options placement_options(const Options& opts) {
   }
   out.macro_untangle_tile_rows = static_cast<unsigned>(std::max<int64_t>(1, integer("place.macro.untangle.tile_rows", "256")));
   out.macro_untangle_iterations = static_cast<unsigned>(integer("place.macro.untangle.iterations", "50"));
-  out.macro_explore_metric = synth_set(opts, "place.macro.explore.metric", "hpwl");
-  if (out.macro_explore_metric != "hpwl" && out.macro_explore_metric != "wns") {
-    throw Lhd_error{"usage", "invalid synth.place.macro.explore.metric: " + out.macro_explore_metric, "expected hpwl or wns"};
+  out.arrangement_search_metric = synth_set(opts, "place.macro.arrangement_search.metric", "hpwl");
+  if (out.arrangement_search_metric != "hpwl" && out.arrangement_search_metric != "wns") {
+    throw Lhd_error{"usage", "invalid synth.place.macro.arrangement_search.metric: " + out.arrangement_search_metric, "expected hpwl or wns"};
   }
-  out.macro_explore_margin_pct = placement_number(opts, "place.macro.explore.margin_pct", "2");
-  if (out.macro_explore_margin_pct < 0 || out.macro_explore_margin_pct >= 100) {
-    throw Lhd_error{"usage", "invalid synth.place.macro.explore.margin_pct", "expected a percentage in [0,100)"};
+  out.arrangement_search_margin_pct = placement_number(opts, "place.macro.arrangement_search.margin_pct", "2");
+  if (out.arrangement_search_margin_pct < 0 || out.arrangement_search_margin_pct >= 100) {
+    throw Lhd_error{"usage", "invalid synth.place.macro.arrangement_search.margin_pct", "expected a percentage in [0,100)"};
   }
-  out.macro_explore_eval_iterations.clear();
-  for (std::stringstream list(synth_set(opts, "place.macro.explore.eval_iterations", "")); list.good();) {
-    std::string count;
-    std::getline(list, count, ',');
-    if (!count.empty()) {
-      out.macro_explore_eval_iterations.push_back(static_cast<unsigned>(std::stoul(count)));
+  out.arrangement_search_eval_iterations.clear();
+  const auto counts = synth_set(opts, "place.macro.arrangement_search.eval_iterations", "");
+  if (!counts.empty()) {
+    for (const std::string_view count : absl::StrSplit(counts, ',')) {
+      unsigned value = 0;
+      const auto [end, error] = std::from_chars(count.data(), count.data() + count.size(), value);
+      if (error != std::errc{} || end != count.data() + count.size() || value > 1000000) {
+        throw Lhd_error{"usage", "invalid synth.place.macro.arrangement_search.eval_iterations: " + counts,
+                        "expected comma-separated nonnegative integers <= 1000000"};
+      }
+      out.arrangement_search_eval_iterations.push_back(value);
     }
   }
-  out.macro_explore_margin_ps = std::stod(synth_set(opts, "place.macro.explore.margin_ps", "0"));
+  out.arrangement_search_margin_ps = number("place.macro.arrangement_search.margin_ps", "0");
   if (!out.macro_seed_state.empty()) {
     check_inputs_exist({out.macro_seed_state});
     if (out.macro_seed != "free") {
@@ -1497,14 +1503,14 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.local_density_bins = integer("place.grid.local", "512");
   out.local_density_range = number("place.local_density_range", "4");
   out.local_density_reach = number("place.local_density_reach", "1.5");
-  out.cell_repulsion_weight = number("place.cell_repulsion_weight", "1");
-  out.cell_repulsion_reach = number("place.cell_repulsion_reach", "1.5");
-  out.cell_repulsion_start = static_cast<int>(integer("place.cell_repulsion_start", "100"));
+  out.cell_repulsion_weight = number("place.cell_repulsion.weight", "1");
+  out.cell_repulsion_reach = number("place.cell_repulsion.reach", "1.5");
+  out.cell_repulsion_start = static_cast<int>(integer("place.cell_repulsion.start", "100"));
   out.local_density_jitter = number("place.local_density_jitter", "0.01");
-  out.macro_cell_density_weight = number("place.macro.cell_density_weight", "0");
-  out.macro_cell_density_reach = number("place.macro.cell_density_reach", "2");
-  out.macro_density_pull_weight = number("place.macro.density_pull_weight", "0");
-  out.macro_density_pull_range = number("place.macro.density_pull_range", "4");
+  out.macro_cell_density_weight = number("place.macro.cell_density.weight", "0");
+  out.macro_cell_density_reach = number("place.macro.cell_density.reach", "2");
+  out.macro_density_pull_weight = number("place.macro.density_pull.weight", "0");
+  out.macro_density_pull_range = number("place.macro.density_pull.range", "4");
   out.scale_macro_density = truthy(synth_set(opts, "place.scale_macro_density", plain("true")));
   out.exact_macro_density = truthy(synth_set(opts, "place.exact_macro_density", plain("true")));
   out.adaptive_density = truthy(synth_set(opts, "place.adaptive_density", plain("true")));
@@ -1663,8 +1669,8 @@ livehd::placement::Options placement_options(const Options& opts) {
   }
   out.macro_dead_space = livehd::placement::parse_dead_space_options(synth_set(opts, "place.macro.dead_space", "off"));
   for (const auto& [key, fallback, target] : {
-           std::tuple{    "place.macro.refine_rounds",  "0",     &out.macro_refine_rounds},
-           std::tuple{"place.macro.refine_iterations", "30", &out.macro_refine_iterations}
+           std::tuple{    "place.macro.refine.rounds",  "0",     &out.macro_refine_rounds},
+           std::tuple{"place.macro.refine.iterations", "30", &out.macro_refine_iterations}
   }) {
     const auto text = synth_set(opts, key, fallback);
     unsigned value = 0;
@@ -1771,15 +1777,15 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.fp_partition_optional = out.fp_chunks && !out.explicit_chunk_gate;
   out.fp_auto = !out.fp_chunks && fp_mode == "auto";
   out.fp_place = !out.fp_chunks && !out.fp_auto && truthy(fp_mode);
-  out.fp_auto_options = {.share = number("place.fp.auto_share", "0.2"),
-                         .min_copies = static_cast<int>(integer("place.fp.auto_min_copies", "2")),
-                         .min_copy_share = number("place.fp.auto_min_copy_share", "0.02"),
-                         .tolerance = number("place.fp.auto_tolerance", "0.05"),
-                         .candidates = truthy(synth_set(opts, "place.fp.auto_candidates", "true"))};
+  out.fp_auto_options = {.share = number("place.fp.auto.share", "0.2"),
+                         .min_copies = static_cast<int>(integer("place.fp.auto.min_copies", "2")),
+                         .min_copy_share = number("place.fp.auto.min_copy_share", "0.02"),
+                         .tolerance = number("place.fp.auto.tolerance", "0.05"),
+                         .candidates = truthy(synth_set(opts, "place.fp.auto.candidates", "true"))};
   try {
     out.fp_auto_options.validate();
   } catch (const std::invalid_argument& e) {
-    throw Lhd_error{"usage", "invalid synth.place.fp.auto_* controls", e.what()};
+    throw Lhd_error{"usage", "invalid synth.place.fp.auto.* controls", e.what()};
   }
   out.fp_snap_enabled = truthy(synth_set(opts, "place.fp.snap", "true"));
   out.fp_colors = truthy(synth_set(opts, "place.fp.colors", "false"));
@@ -1788,13 +1794,13 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.fp_color_maximum = number("place.fp.color_maximum", "30000");
   out.preserve_imported_io = truthy(synth_set(opts, "place.preserve_imported_io", "false"));
   out.fp_pin_adjust = truthy(synth_set(opts, "place.fp.pin_adjust", "true"));
-  out.fp_pin_interval = integer("place.fp.pin_interval", "50");
-  out.fp_pin_step = number("place.fp.pin_step", "0.01");
-  out.fp_pin_improvement = number("place.fp.pin_improvement", "0.001");
+  out.fp_pin_interval = integer("place.fp.pin_adjust.interval", "50");
+  out.fp_pin_step = number("place.fp.pin_adjust.step", "0.01");
+  out.fp_pin_improvement = number("place.fp.pin_adjust.improvement", "0.001");
   out.macro_pin_adjust = truthy(synth_set(opts, "place.macro.pin_adjust", h2d_macro ? "false" : "true"));
-  out.macro_pin_interval = integer("place.macro.pin_interval", "50");
-  out.macro_pin_step = number("place.macro.pin_step", "0.01");
-  out.macro_pin_improvement = number("place.macro.pin_improvement", "0.001");
+  out.macro_pin_interval = integer("place.macro.pin_adjust.interval", "50");
+  out.macro_pin_step = number("place.macro.pin_adjust.step", "0.01");
+  out.macro_pin_improvement = number("place.macro.pin_adjust.improvement", "0.001");
   if (out.macro_pin_interval < 1 || out.macro_pin_step <= 0 || out.macro_pin_step > .5 || out.macro_pin_improvement < 0 || out.macro_pin_improvement >= 1) {
     throw Lhd_error{"usage", "invalid macro pin adjustment settings", "positive interval, step in (0, 0.5], gain in [0, 1) required"};
   }
@@ -1849,7 +1855,7 @@ livehd::placement::Options placement_options(const Options& opts) {
   }
   out.tie_masters = {synth_set(opts, "place.tie_low", ""), synth_set(opts, "place.tie_high", "")};
   out.resize_vt_swap = truthy(synth_set(opts, "place.resize.vt_swap", "false"));
-  // pass.place.resize.final moves: on by default since 2026-12-10 (owner)
+  // global_router.resize_polish moves: on by default since 2026-12-10 (owner)
   out.resize_pin_swap = truthy(synth_set(opts, "place.resize.pin_swap", "true"));
   out.resize_clone = truthy(synth_set(opts, "place.resize.clone", "true"));
   out.resize_area_recovery = truthy(synth_set(opts, "place.resize.area_recovery", "true"));
@@ -2138,24 +2144,24 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.fp_min_macros = integer("place.fp.min_macros", "2");
   out.fp_attraction = number("place.fp.attraction", "0.25");
   out.fp_repulsion = number("place.fp.repulsion", "5");
-  out.fp_align_weight = number("place.fp.align_weight", "0");
-  out.fp_align_sigma = number("place.fp.align_sigma", "0.25");
-  out.fp_align_start = integer("place.fp.align_start", "100");
-  out.fp_align_full = integer("place.fp.align_full", "500");
+  out.fp_align_weight = number("place.fp.align.weight", "0");
+  out.fp_align_sigma = number("place.fp.align.sigma", "0.25");
+  out.fp_align_start = integer("place.fp.align.start", "100");
+  out.fp_align_full = integer("place.fp.align.full", "500");
   if (out.fp_align_weight < 0 || out.fp_align_sigma < 0 || (out.fp_align_weight > 0 && (out.fp_align_start < 0 || out.fp_align_start >= out.fp_align_full))) {
     throw Lhd_error{"usage", "invalid synth.place.fp alignment controls", "nonnegative weight/sigma and start < full required"};
   }
   out.fp_parent_weight = number("place.fp.parent_weight", "0");
   out.fp_parent_outside = number("place.fp.parent_outside", "4");
-  out.fp_anchor_macros_only = truthy(synth_set(opts, "place.fp.anchor_macros_only", "false"));
-  out.fp_anchor = number("place.fp.anchor", "0.25");
+  out.fp_anchor_macros_only = truthy(synth_set(opts, "place.fp.anchor.macros_only", "false"));
+  out.fp_anchor = number("place.fp.anchor.weight", "0.25");
   out.fp_distance_attraction = truthy(synth_set(opts, "place.fp.distance_attraction", "true"));
   out.fp_attraction_outside = number("place.fp.attraction_outside", "4");
-  out.fp_snap.alignment_tolerance = number("place.fp.alignment", "1");
-  out.fp_snap.spacing_tolerance = number("place.fp.spacing_tolerance", "0.25");
-  out.fp_snap.spacing_penalty = number("place.fp.spacing_penalty", "0.02");
-  out.fp_snap.symmetry_tolerance = number("place.fp.symmetry", "1");
-  out.fp_snap.max_displacement = number("place.fp.max_displacement", "1");
+  out.fp_snap.alignment_tolerance = number("place.fp.snap.alignment", "1");
+  out.fp_snap.spacing_tolerance = number("place.fp.snap.spacing_tolerance", "0.25");
+  out.fp_snap.spacing_penalty = number("place.fp.snap.spacing_penalty", "0.02");
+  out.fp_snap.symmetry_tolerance = number("place.fp.snap.symmetry", "1");
+  out.fp_snap.max_displacement = number("place.fp.snap.displacement", "1");
   if (out.fp_min_macros < 0) {
     throw Lhd_error{"usage", "synth.place.fp.min_macros must be at least 0", "a candidate needs more than this many movable macros"};
   }
@@ -2177,51 +2183,51 @@ livehd::placement::Options placement_options(const Options& opts) {
   if (out.macro_mode != "none" && out.macro_mode != "h2d") {
     throw Lhd_error{"usage", "synth.place.macro must be none or h2d", ""};
   }
-  out.macro_align_weight = number("place.macro.align_weight", out.macro_mode == "h2d" ? "0" : "25");
-  out.macro_align_sigma = number("place.macro.align_sigma", "0.25");
-  out.macro_align_overlap_boost = number("place.macro.align_overlap_boost", "0");
-  out.macro_align_start = integer("place.macro.align_start", "100");
-  out.macro_align_full = integer("place.macro.align_full", "500");
-  out.macro_align_nearest = truthy(synth_set(opts, "place.macro.align_nearest", "false"));
-  out.macro_align_global = truthy(synth_set(opts, "place.macro.align_global", "true"));
+  out.macro_align_weight = number("place.macro.align.weight", out.macro_mode == "h2d" ? "0" : "25");
+  out.macro_align_sigma = number("place.macro.align.sigma", "0.25");
+  out.macro_align_overlap_boost = number("place.macro.align.overlap_boost", "0");
+  out.macro_align_start = integer("place.macro.align.start", "100");
+  out.macro_align_full = integer("place.macro.align.full", "500");
+  out.macro_align_nearest = truthy(synth_set(opts, "place.macro.align.nearest", "false"));
+  out.macro_align_global = truthy(synth_set(opts, "place.macro.align.global", "true"));
   out.macro_magnet.enabled = truthy(synth_set(opts, "place.macro.magnet", "false"));
-  out.macro_magnet.before_snap = truthy(synth_set(opts, "place.macro.magnet_before_snap", "false"));
-  out.macro_magnet.start_displacement = number("place.macro.magnet_start_displacement", "0.10");
-  out.macro_magnet.settle_window = integer("place.macro.magnet_settle_window", "10");
-  out.macro_magnet.settle_displacement = number("place.macro.magnet_settle_displacement", "0.05");
-  out.macro_magnet.max_gap = number("place.macro.magnet_max_gap", "1");
-  out.macro_magnet.density_fraction = number("place.macro.magnet_density_fraction", "0.25");
-  out.macro_magnet.max_per_round = integer("place.macro.magnet_max_per_round", "0");
-  out.macro_magnet.max_rounds = integer("place.macro.magnet_max_rounds", "0");
+  out.macro_magnet.before_snap = truthy(synth_set(opts, "place.macro.magnet.before_snap", "false"));
+  out.macro_magnet.start_displacement = number("place.macro.magnet.start_displacement", "0.10");
+  out.macro_magnet.settle_window = integer("place.macro.magnet.settle_window", "10");
+  out.macro_magnet.settle_displacement = number("place.macro.magnet.settle_displacement", "0.05");
+  out.macro_magnet.max_gap = number("place.macro.magnet.max_gap", "1");
+  out.macro_magnet.density_fraction = number("place.macro.magnet.density_fraction", "0.25");
+  out.macro_magnet.max_per_round = integer("place.macro.magnet.max_per_round", "0");
+  out.macro_magnet.max_rounds = integer("place.macro.magnet.max_rounds", "0");
   try {
     out.macro_magnet.validate();
   } catch (const std::invalid_argument& error) {
-    throw Lhd_error{"usage", error.what(), "check synth.place.macro.magnet_* controls"};
+    throw Lhd_error{"usage", error.what(), "check synth.place.macro.magnet.* controls"};
   }
   if (out.macro_magnet.enabled && (out.macro_mode != "none" || !out.full)) {
     throw Lhd_error{"usage", "macro magnet requires native full placement", "use synth.place.macro=none; final=false stops after macro_plan"};
   }
   out.macro_snap = truthy(synth_set(opts, "place.macro.snap", out.full && out.macro_mode != "h2d" ? "true" : "false"));
-  out.macro_snap_mode = synth_set(opts, "place.macro.snap_mode", "alignment");
-  out.macro_snap_options.alignment_tolerance = number("place.macro.snap_alignment", "1");
-  out.macro_snap_options.spacing_tolerance = number("place.macro.snap_spacing_tolerance", "0.25");
-  out.macro_snap_options.spacing_penalty = number("place.macro.snap_spacing_penalty", "0.02");
-  out.macro_snap_options.symmetry_tolerance = number("place.macro.snap_symmetry", "1");
-  out.macro_snap_options.max_displacement = number("place.macro.snap_displacement", "1");
+  out.macro_snap_mode = synth_set(opts, "place.macro.snap.mode", "alignment");
+  out.macro_snap_options.alignment_tolerance = number("place.macro.snap.alignment", "1");
+  out.macro_snap_options.spacing_tolerance = number("place.macro.snap.spacing_tolerance", "0.25");
+  out.macro_snap_options.spacing_penalty = number("place.macro.snap.spacing_penalty", "0.02");
+  out.macro_snap_options.symmetry_tolerance = number("place.macro.snap.symmetry", "1");
+  out.macro_snap_options.max_displacement = number("place.macro.snap.displacement", "1");
   if ((out.macro_snap_mode != "alignment" && out.macro_snap_mode != "symmetry") || out.macro_snap_options.alignment_tolerance < 0
       || out.macro_snap_options.spacing_tolerance < 0 || out.macro_snap_options.spacing_penalty < 0 || out.macro_snap_options.symmetry_tolerance < 0
       || out.macro_snap_options.max_displacement < 0) {
     throw Lhd_error{"usage", "invalid macro snap mode or regularity controls", "expected alignment or symmetry and nonnegative controls"};
   }
-  out.macro_snap_tolerance = number("place.macro.snap_tolerance", "0.25");
-  out.macro_snap_weight = integer("place.macro.snap_weight", "100");
+  out.macro_snap_tolerance = number("place.macro.snap.tolerance", "0.25");
+  out.macro_snap_weight = integer("place.macro.snap.weight", "100");
   if (out.macro_align_weight < 0 || out.macro_align_sigma < 0 || out.macro_align_overlap_boost < 0
       || (out.macro_align_weight > 0 && out.macro_align_start >= out.macro_align_full) || out.macro_snap_tolerance < 0 || out.macro_snap_weight == 0) {
     throw Lhd_error{"usage", "invalid synth.place.macro alignment/snap controls", "alignment requires start < full"};
   }
   if ((out.macro_align_weight > 0 || out.macro_snap || out.macro_pin_adjust) && out.macro_mode == "h2d") {
     throw Lhd_error{"usage", "macro alignment/snap/pin adjustment requires synth.place.macro=none",
-                    "they are off by default under place.macro=h2d; do not set place.macro.align_weight>0, place.macro.snap=true or "
+                    "they are off by default under place.macro=h2d; do not set place.macro.align.weight>0, place.macro.snap=true or "
                     "place.macro.pin_adjust=true with it"};
   }
   if (out.macro_snap && !out.full) {
@@ -2833,7 +2839,7 @@ static void synth_command_flow(Options& opts, Result& res) {
       if (auto* steps = lhd::steps::current()) {
         if (steps->restarting()) {  // the restarted step asked for an earlier one (a larger core re-places)
           throw Lhd_error{"step_retry", std::format("the restarted flow asked for an area retry (utilization {:.4f})", restart.utilization),
-                          "an area retry re-runs placement: rerun the full flow (pass.place cannot restart yet)"};
+                          "an area retry re-runs placement: rerun the full flow (fp_plan.frame cannot restart yet)"};
         }
         steps->set_attempt(restarts + 1);
       }
@@ -2997,6 +3003,8 @@ std::string steps_result_snapshot(const Result& res) {
   w.Uint64(c.store_failed);
   w.Uint64(c.refused);
   w.EndArray();
+  w.Key("category");  // the open flow category (flow_trace.hpp): a restart resumes in it
+  w.String(livehd::placement::flow_trace::current().c_str());
   w.EndObject();
   return {sb.GetString(), sb.GetSize()};
 }
@@ -3021,6 +3029,9 @@ void steps_restore_result(Result& res, const rapidjson::Value& v) {
   }
   const auto& c = v["compile_cache"];
   res.compile_cache = {c[0].GetBool(), c[1].GetBool(), c[2].GetUint64(), c[3].GetUint64(), c[4].GetDouble(), c[5].GetUint64(), c[6].GetUint64()};
+  if (v.HasMember("category") && v["category"].IsString()) {
+    livehd::placement::flow_trace::resume(v["category"].GetString());
+  }
 }
 
 // The clock/reset role tables placement carries (prects): role metadata by pin and port name, the flow's own state at
@@ -3141,7 +3152,7 @@ livehd::physical::Pin_locations steps_pin_locations(const livehd::physical::Floo
   return out;
 }
 
-// The opts.sets an area retry appended (synth_command_flow set_point): a restart past pass.place re-applies them, so the
+// The opts.sets an area retry appended (synth_command_flow set_point): a restart past fp_plan.frame re-applies them, so the
 // placement options it rebuilds are the ones the recorded attempt ran with.
 constexpr std::string_view kStepsAreaKeys[] = {"synth.place.utilization", "synth.place.density", "synth.place.region.max_cells", "synth.place.mesh_variant"};
 void steps_apply_area_sets(Options& opts, const fs::path& entry_dir) {
@@ -3158,12 +3169,12 @@ void steps_apply_area_sets(Options& opts, const fs::path& entry_dir) {
     opts.sets.emplace_back(kv[0].GetString(), kv[1].GetString());
   }
 }
-// What a route-group entry adds to the placed state: the route Outcome (from pass.route.timing on) and the routed RC
-// with its counters (from pass.route.post_size on). `from` is the --from ordinal of a route-group restart (0: none).
+// What a route-group entry adds to the placed state: the route Outcome (from detail_router.timing on) and the routed RC
+// with its counters (from detail_router.post_size on). `from` is the --from ordinal of a route-group restart (0: none).
 struct Steps_route_state {
   uint16_t from = 0;
   livehd::routing::Outcome outcome;
-  fs::path routed_def;  // the entry's copy of route/routed.def as pass.route wrote it
+  fs::path routed_def;  // the entry's copy of route/routed.def as detail_router.route wrote it
   bool routed_rc = false;
   int64_t rc_routed = 0, rc_kept = 0, rc_unrouted = 0, rc_loops = 0;
   std::map<std::string, int64_t> rc_fallback;
@@ -3505,6 +3516,9 @@ std::unique_ptr<lhd::steps::Workdir_steps> steps_open(const Options& opts) {
       return {};
     }
     const auto* s = st::find(key);
+    if (!s && !st::retired_step(key).empty()) {
+      throw Lhd_error{"usage", std::format("{}: flow step '{}' was renamed to '{}'", flag, key, st::retired_step(key)), "lhd synth --list-steps names them"};
+    }
     if (!s) {
       std::string names;
       for (const auto& d : st::table()) {
@@ -3552,7 +3566,7 @@ std::unique_ptr<lhd::steps::Workdir_steps> steps_open(const Options& opts) {
     }
   }
   if (!plan.from.empty()) {
-    // every placed entry (150-180) checkpoints the placement session pass.place.final_legalize continues
+    // every placed entry (150-180) checkpoints the placement session global_router continues
     // (pass/place/placed_checkpoint.hpp), so a restart there may run to the end
     if (std::stod(synth_set(opts, "place.utilization", "0.30")) <= 0) {
       throw Lhd_error{"usage", "a step restart does not support the core search (synth.place.utilization=0)",
@@ -3798,6 +3812,30 @@ bool density_failure(const std::exception& e, const livehd::placement::Options& 
              || std::string_view(e.what()).find("legalization failed") != std::string_view::npos
              || std::string_view(e.what()).find("does not fit core") != std::string_view::npos);
 }
+// The categories of the physical flow (pass/place/flow_trace.hpp) as result phases: the open one ends when the next
+// begins, the last one when the flow leaves (also through an exception).
+class Flow_categories {
+public:
+  explicit Flow_categories(Result& res) : res_(res) {
+    livehd::placement::flow_trace::set_hook([this](std::string_view category) {
+      phase_.reset();
+      if (!category.empty()) {
+        phase_.emplace(res_, category);
+      }
+    });
+  }
+  Flow_categories(const Flow_categories&) = delete;
+  Flow_categories& operator=(const Flow_categories&) = delete;
+  ~Flow_categories() {
+    livehd::placement::flow_trace::leave();
+    livehd::placement::flow_trace::set_hook({});
+  }
+
+private:
+  Result& res_;
+  std::optional<Phase_timer> phase_;
+};
+
 // The cause of a density_failure for its log line: a node larger than the core is not a dense core, but the legroute
 // widening holds every cell within half the core width (and plan.tile_cell_max caps its ratio), so it is the node's
 // own size (a macro with its halo, a cell wider than a small core) and the larger core is the remedy.
@@ -4772,9 +4810,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // coloring, no mapping; the entry checkpoint of S puts back the state those steps produced.
   auto* const flow_steps = lhd::steps::current();
   const bool steps_resume = flow_steps && flow_steps->restarting();
-  // save_resume: --from pass.place.save, the reports from its entry (the pass.timing entry plus the report's STA)
-  const bool save_resume = flow_steps && flow_steps->resumes_at("pass.place.save");
-  const bool tail_resume = save_resume || (flow_steps && flow_steps->resumes_at("pass.timing"));
+  // save_resume: --from physical_cache.store, the reports from its entry (the signoff.timing entry plus the report's STA)
+  const bool save_resume = flow_steps && flow_steps->resumes_at("physical_cache.store");
+  const bool tail_resume = save_resume || (flow_steps && flow_steps->resumes_at("signoff.timing"));
   // a rerun (--from compile, pass.color, pass.abc) recomputes the placement: no completed generation, no placement hint
   const bool steps_rerun = flow_steps && !flow_steps->plan().rerun.empty();
   if (!steps_resume) {
@@ -5977,16 +6015,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
   }
 
-  // The entry of pass.place.io_resynth (lhd/flow_steps.hpp): the mapped netlist as synthesis left it (the recorded run
+  // The entry of fp_plan.boundary_resynth (lhd/flow_steps.hpp): the mapped netlist as synthesis left it (the recorded run
   // later replaced synth/net with the placed one), the in-memory IO store and the mapper options the IO flow remaps
   // with. A restart there puts the netlist back into synth/net; the result is restored where the flow reaches the step.
-  const bool io_resume = flow_steps && flow_steps->resumes_at("pass.place.io_resynth");
+  const bool io_resume = flow_steps && flow_steps->resumes_at("fp_plan.boundary_resynth");
   rapidjson::Document io_entry_state;
   if (io_resume) {
-    const auto loaded = flow_steps->load_entry("pass.place.io_resynth");
+    const auto loaded = flow_steps->load_entry("fp_plan.boundary_resynth");
     io_entry_state.Parse<rapidjson::kParseFullPrecisionFlag>(loaded.state.c_str());
     if (io_entry_state.HasParseError() || !io_entry_state.IsObject()) {
-      throw Lhd_error{"checkpoint", "unreadable entry state of pass.place.io_resynth", (loaded.dir / "state.json").string()};
+      throw Lhd_error{"checkpoint", "unreadable entry state of fp_plan.boundary_resynth", (loaded.dir / "state.json").string()};
     }
     std::error_code ec;
     fs::remove_all(net_dir, ec);
@@ -5997,7 +6035,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     if (io_store) {
       const auto text = livehd::file_utils::read_file((loaded.dir / "io_store.json").string());
       if (!text) {
-        throw Lhd_error{"checkpoint", "the pass.place.io_resynth entry has no IO store snapshot", loaded.dir.string()};
+        throw Lhd_error{"checkpoint", "the fp_plan.boundary_resynth entry has no IO store snapshot", loaded.dir.string()};
       }
       io_store->restore(*text);
     }
@@ -6294,7 +6332,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   livehd::placement::Repair_result domino_sized;
   std::string place_qor;
   std::string routed_def;                                   // synth.route: the routed DEF this command delivers
-  // synth.route.timing_si: the routed coupling pairs, for the timing report of the routed design (pass.timing)
+  // synth.route.timing_si: the routed coupling pairs, for the timing report of the routed design (signoff.timing)
   std::shared_ptr<const std::vector<livehd::timing::fast::Si_coupling>> route_si_couplings;
   std::vector<livehd::routing::Pin_slack> route_pin_slack;  // synth.route: the final placement's pin slacks, for the router
   int64_t tie_count = -1, tie_far_count = -1;               // tie cells, and those far from their load
@@ -6304,33 +6342,35 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const std::string clock_sdc_path = root + "/place/pcrs_clock.sdc";
   bool physical_clock_ready = false;
   fs::path previous_clock_report;
+  // The physical flow's categories (pass/place/flow_trace.hpp) as result phases, for --stats and lhd --bench.
+  Flow_categories flow_categories(res);
   if (run_place && !tail_resume) {
     bool restored = false;
     // the restart of a step continues the recorded run: never its completed generation (the physical cache)
-    // clock_resume: the restart enters at a placed boundary (pass.pcrs.clock.final or pass.place.final_legalize): the
+    // clock_resume: the restart enters at a placed boundary (final_plan.clock_tree or global_router): the
     // placement steps before it are skipped and their state comes from the entry checkpoint (legal_resume: the final
     // clock tree too)
-    const bool legal_resume = flow_steps && flow_steps->resumes_at("pass.place.final_legalize");
-    // route_state.from: a restart at a step of the route group (pass.route .. pass.route.hold_repair): every placement
+    const bool legal_resume = flow_steps && flow_steps->resumes_at("global_router");
+    // route_state.from: a restart at a step of the route group (detail_router.route .. detail_router.hold_repair): every placement
     // step, the clock and the final legalization are skipped; the entry holds the frame the router gets
     Steps_route_state route_state;
-    for (const auto* s : {"pass.route", "pass.route.timing", "pass.route.post_size", "pass.route.hold_repair"}) {
+    for (const auto* s : {"detail_router.route", "detail_router.timing", "detail_router.post_size", "detail_router.hold_repair"}) {
       if (flow_steps && flow_steps->resumes_at(s)) {
         route_state.from = lhd::steps::find(s)->ordinal;
       }
     }
     const bool route_resume = route_state.from != 0;
-    const bool clock_resume = legal_resume || route_resume || (flow_steps && flow_steps->resumes_at("pass.pcrs.clock.final"));
-    // vb_resume, opt_resume: the restart enters before pass.place.virtual_buffers or pass.place.optimize; placed_resume:
-    // at any placed boundary (pass.place and the steps before it are skipped)
-    const bool vb_resume = flow_steps && flow_steps->resumes_at("pass.place.virtual_buffers");
-    const bool opt_resume = flow_steps && flow_steps->resumes_at("pass.place.optimize");
+    const bool clock_resume = legal_resume || route_resume || (flow_steps && flow_steps->resumes_at("final_plan.clock_tree"));
+    // vb_resume, opt_resume: the restart enters before final_plan.virtual_buffers or final_plan.optimize; placed_resume:
+    // at any placed boundary (fp_plan.frame and the steps before it are skipped)
+    const bool vb_resume = flow_steps && flow_steps->resumes_at("final_plan.virtual_buffers");
+    const bool opt_resume = flow_steps && flow_steps->resumes_at("final_plan.optimize");
     const bool placed_resume = clock_resume || vb_resume || opt_resume;
-    // place_resume: the restart enters before pass.place (IO resynthesis, buffer cleanup and the timing seed are skipped;
+    // place_resume: the restart enters before fp_plan.frame (IO resynthesis, buffer cleanup and the timing seed are skipped;
     // the IO flow is rebuilt from its checkpoint)
-    const bool place_resume = flow_steps && flow_steps->resumes_at("pass.place");
+    const bool place_resume = flow_steps && flow_steps->resumes_at("fp_plan.frame");
     if (physical_cache && !learn_realization && place_options.chunk_manifest.empty() && !steps_resume && !steps_rerun) {
-      Phase_timer phase(res, "pass.place.restore");
+      Phase_timer phase(res, "physical_cache.lookup");
       const auto restored_net = root + "/repaired_net";
       restored = physical_cache->restore(restored_net, root + "/place", route_dir);
       if (restored) {
@@ -6422,7 +6462,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
         q.Accept(writer);
         place_qor = buffer.GetString();
-        res.recipe_steps.emplace_back("pass.place.restore");
+        res.recipe_steps.emplace_back("physical_cache.lookup");
         res.outputs.push_back(net_dir);
       }
     }
@@ -6570,7 +6610,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       std::string phase_log;
       // The session runs in-process (no run_step), so keep Liberty/timer prints off the protocol stdout here.
       // Nested redirects (calls from inside place()/repair, already logged) restore correctly.
-      const auto timing_log = next_log_path(opts, "pass.opentimer.incremental");
+      const auto timing_log = next_log_path(opts, "timing.incremental");
       const auto& timing_tech = place_options.technology().lef;
       const bool timing_profile = truthy(synth_set(opts, "place.timing_profile", "false"));
       const livehd::placement::Prects_networks no_prects_exclusions;
@@ -6829,7 +6869,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (gui_session) {
           gui_session->solver_timing_call(true);
         }
-        Phase_timer phase(res, "pass.opentimer.incremental");
+        Phase_timer phase(res, "timing.incremental");
         auto controls
             = physical_clock_ready ? livehd::placement::Prects_networks{} : livehd::placement::prects_networks(timing_tech, state.floorplan, state.prects);
         if (reset_cuts) {
@@ -6861,18 +6901,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (measure_macro) {
         place_options.macro_handoff_evaluate = evaluate;
       }
-      if (place_options.macro_explore != "false" && !sdc.empty()) {
-        place_options.macro_explore_evaluate = evaluate;
+      if (place_options.arrangement_search != "false" && !sdc.empty()) {
+        place_options.arrangement_search_evaluate = evaluate;
       }
       const auto rank = [&](const livehd::placement::Ranking_view& state) {
         if (gui_session) {
           gui_session->solver_timing_call(false);
         }
         if (timing_engine == "fast") {
-          Phase_timer phase(res, "pass.timing.fast_ranking");
+          Phase_timer phase(res, "timing.rank");
           return fast_rank(state);
         }
-        Phase_timer phase(res, "pass.opentimer.ranking");
+        Phase_timer phase(res, "timing.opentimer_rank");
         auto reference = estimate(state, livehd::opentimer::Physical_session::Purpose::ranking);
         if (timing_engine == "compare") {
           compare_rankings(reference, fast_rank(state));
@@ -6897,7 +6937,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       const livehd::placement::Trial_admission admit_trial = [&] { return detailed_count() < eval_budget; };
       // Macro exploration times candidates the flow then discards: what it spends goes back to the shared budget, so
       // the selected arrangement continues exactly as without exploration.
-      place_options.macro_explore_scope = [&, start = std::make_shared<size_t>(0)](bool entering) {
+      place_options.arrangement_search_scope = [&, start = std::make_shared<size_t>(0)](bool entering) {
         if (entering) {
           *start = detailed_count();
         } else {
@@ -6955,15 +6995,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         return admit_trial() && (!run_resize || detailed_count() < eval_budget - 2);
       };
       if (flow_steps && place_options.chunk_manifest.empty()) {
-        constexpr auto io_step = "pass.place.io_resynth";
+        constexpr auto io_step = "fp_plan.boundary_resynth";
         if (io_resume) {
           steps_evaluations = io_entry_state["evaluations"].GetInt64() - int64_t(detailed_count());
           steps_restore_place_cache(place_options.cache_dir, root, io_entry_state["dir"].GetString());
           steps_restore_result(res, io_entry_state["result"]);
           if (io_entry_state.HasMember("binary_differs")) {
-            res.recipe_steps.emplace_back("steps: the pass.place.io_resynth entry was written by another binary");
+            res.recipe_steps.emplace_back("steps: the fp_plan.boundary_resynth entry was written by another binary");
           }
-          res.recipe_steps.emplace_back(std::string("steps: restarted at pass.place.io_resynth from ") + io_entry_state["dir"].GetString());
+          res.recipe_steps.emplace_back(std::string("steps: restarted at fp_plan.boundary_resynth from ") + io_entry_state["dir"].GetString());
         } else if (!flow_steps->before_from(io_step)) {
           const auto edir = flow_steps->entry_dir(io_step);
           std::error_code ec;
@@ -7004,17 +7044,25 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         flow_steps->stop_after("pass.abc");  // --until pass.abc (or earlier, after the compile/color stops)
       }
+      // A checkpoint opens its own category when its result is restored. Opening one here as well would
+      // leave a duplicate in the trace, even though the restore replaces the result rows.
+      if (!placed_resume && !place_resume) {
+        livehd::placement::flow_trace::enter("fp_plan");
+      }
       std::unique_ptr<livehd::placement::Io_timing_flow> io_flow;
       if (io_store && !placed_resume) {
-        const auto io_log = next_log_path(opts, "pass.place.io_resynth");
-        Phase_timer phase(res, "pass.place.io_resynth.before");
+        const auto io_log = next_log_path(opts, "fp_plan.boundary_resynth");
+        std::optional<Phase_timer> phase;
+        if (!place_resume) {
+          phase.emplace(res, "fp_plan.boundary_resynth");
+        }
         Stdout_to_log redirect(io_log);
         io_flow = std::make_unique<livehd::placement::Io_timing_flow>(*found, place_options, io_store, io_mapper_options, evaluate, io_resynth_percent);
-        if (place_resume) {  // the flow as the entry of pass.place saw it, instead of its pre-placement check
-          const auto loaded = flow_steps->load_entry("pass.place");
+        if (place_resume) {  // the flow as the entry of fp_plan.frame saw it, instead of its pre-placement check
+          const auto loaded = flow_steps->load_entry("fp_plan.frame");
           const auto state = livehd::file_utils::read_file((loaded.dir / "io_flow.bin").string());
           if (!state) {
-            throw Lhd_error{"checkpoint", "the pass.place entry has no IO flow state", loaded.dir.string()};
+            throw Lhd_error{"checkpoint", "the fp_plan.frame entry has no IO flow state", loaded.dir.string()};
           }
           livehd::placement::checkpoint::restore_io_flow(*io_flow, *state);
         } else if (!place_options.mutation_policy().no_resynthesis) {
@@ -7022,7 +7070,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         color_history = [&io_flow](uint32_t region) { return io_flow->target_history(region); };
         place_options.after_stage = [&, io_log](auto stage, const auto& state) {
-          Phase_timer io_phase(res, "pass.place.io_resynth");
+          Phase_timer io_phase(res, livehd::placement::flow_trace::name("boundary_resynth"));
           Stdout_to_log io_redirect(io_log);
           return !place_options.mutation_policy().no_resynthesis && io_flow->after_stage(stage, state);
         };
@@ -7054,7 +7102,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (!place_options.full || !run_buffer_cleanup || place_options.mutation_policy().no_buffer_edits) {
           return *found;
         }
-        Phase_timer phase(res, "pass.place.buffer_cleanup");
+        Phase_timer phase(res, "fp_plan.buffer_cleanup");
         auto library = std::make_unique<hhds::GraphLibrary>();
         const auto cleaned = livehd::placement::remove_synthesis_buffers(**found, *library, place_options);
         fs::create_directories(place_options.output_dir);
@@ -7088,11 +7136,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             livehd::placement::placement_hint_scopes(**found, place_options.technology().lef));
       }
       if (flow_steps) {
-        flow_steps->stop_after("pass.place.io_resynth");  // --until: place/io_resynth.json is written
+        flow_steps->stop_after("fp_plan.boundary_resynth");  // --until: place/io_resynth.json is written
       }
       auto placement_input = placed_resume || place_resume ? decltype(prepare_input()){} : prepare_input();
       if (flow_steps) {
-        flow_steps->stop_after("pass.place.buffer_cleanup");  // --until: place/buffer_cleanup.jsonl is written
+        flow_steps->stop_after("fp_plan.buffer_cleanup");  // --until: place/buffer_cleanup.jsonl is written
       }
       if (run_timing_place && (place_options.fp_timing_interval > 0 || place_options.macro_timing_interval > 0)) {
         place_options.fp_evaluate = evaluate;
@@ -7103,7 +7151,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (gui_session) {
               gui_session->solver_timing_call(false);
             }
-            Phase_timer phase(res, "pass.timing.fast_ranking");
+            Phase_timer phase(res, "timing.rank");
             Stdout_to_log redirect(timing_log);
             ensure_fast_ranker();
             return livehd::placement::prects_data_timing(
@@ -7167,7 +7215,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         place_options.gp_rank = rank;
         place_options.macro_timing_interval = 0;
       }
-      std::shared_ptr<livehd::physical::Parasitics> seed_rc;  // the net order the pass.place entry stores its maps in
+      std::shared_ptr<livehd::physical::Parasitics> seed_rc;  // the net order the fp_plan.frame entry stores its maps in
       if (run_timing_place && prepare_final_input && !placed_resume && !place_resume) {
         seed_library = std::make_unique<hhds::GraphLibrary>();
         auto seed_options = place_options;
@@ -7175,11 +7223,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         seed_options.macro_magnet.enabled = false;
         seed_options.cache_dir.clear();
         seed_options.output_dir += "/post_synth";
-        Phase_timer phase(res, "pass.place.post_synth_timing");
-        // Like pass.place below: DREAMPlace prints to stdout, which is reserved
+        Phase_timer phase(res, "fp_plan.net_weights");
+        // Like fp_plan.frame below: DREAMPlace prints to stdout, which is reserved
         // for the result protocol, and a refusal is a placement failure.
-        const auto seed_log = next_log_path(opts, "pass.place.post_synth_timing");
-        phase_step = "pass.place.post_synth_timing";
+        const auto seed_log = next_log_path(opts, "fp_plan.net_weights");
+        phase_step = "fp_plan.net_weights";
         phase_log = seed_log;
         set_crash_context(phase_step, phase_log);
         livehd::placement::Result seed;
@@ -7229,27 +7277,27 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (place_options.net_weights.empty()) {
           throw Lhd_error{"unsupported", "post-synthesis timing has no constrained data nets for placement weighting", "check synth.sdc"};
         }
-        res.recipe_steps.emplace_back("pass.place.post_synth_timing");
+        res.recipe_steps.emplace_back("fp_plan.net_weights");
       }
-      // The entry of pass.place (lhd/flow_steps.hpp): the graph global placement starts from (the timing seed's flattened
+      // The entry of fp_plan.frame (lhd/flow_steps.hpp): the graph global placement starts from (the timing seed's flattened
       // copy, or the cleaned netlist), the mapped netlist the IO flow remaps, the IO flow and store, the placement cache,
       // and the options the steps before set: the seed's net weights and the virtual buffer trees (dense, in the order of
       // the seed's RC nets, stored exactly), the core of the attempt and the evaluation count.
       if (flow_steps && !macro_plan_only && place_options.chunk_manifest.empty() && !placed_resume) {
-        constexpr auto place_step = "pass.place";
+        constexpr auto place_step = "fp_plan.frame";
         if (place_resume) {
           const auto loaded = flow_steps->load_entry(place_step);
           rapidjson::Document s;
           s.Parse<rapidjson::kParseFullPrecisionFlag>(loaded.state.c_str());
           if (s.HasParseError() || !s.IsObject()) {
-            throw Lhd_error{"checkpoint", "unreadable entry state of pass.place", (loaded.dir / "state.json").string()};
+            throw Lhd_error{"checkpoint", "unreadable entry state of fp_plan.frame", (loaded.dir / "state.json").string()};
           }
           if (!std::string_view(s["io_flow_issue"].GetString()).empty()) {
-            throw Lhd_error{"checkpoint", std::format("the pass.place entry cannot restart: {}", s["io_flow_issue"].GetString()),
-                            "restart at pass.place.io_resynth"};
+            throw Lhd_error{"checkpoint", std::format("the fp_plan.frame entry cannot restart: {}", s["io_flow_issue"].GetString()),
+                            "restart at fp_plan.boundary_resynth"};
           }
           if (s["io_flow"].GetBool() != (io_flow != nullptr)) {
-            throw Lhd_error{"checkpoint", "the pass.place entry and this run disagree on IO resynthesis", "rerun the flow"};
+            throw Lhd_error{"checkpoint", "the fp_plan.frame entry and this run disagree on IO resynthesis", "rerun the flow"};
           }
           if (io_store) {
             io_store->restore(livehd::file_utils::read_file((loaded.dir / "io_store.json").string()).value_or(""));
@@ -7258,7 +7306,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           seed_library->load((loaded.dir / "input").string());
           const auto io = seed_library->find_io(s["input_top"].GetString());
           if (!io || !io->get_graph()) {
-            throw Lhd_error{"checkpoint", "the pass.place entry graph has no top", (loaded.dir / "input").string()};
+            throw Lhd_error{"checkpoint", "the fp_plan.frame entry graph has no top", (loaded.dir / "input").string()};
           }
           placement_input = io->get_graph();
           if (const auto rc = loaded.dir / "seed_rc.json"; fs::is_regular_file(rc)) {
@@ -7293,9 +7341,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           steps_evaluations = s["evaluations"].GetInt64() - (int64_t(detailed_count()) - steps_evaluations);
           steps_restore_result(res, s["result"]);
           if (loaded.binary_differs) {
-            res.recipe_steps.emplace_back("steps: the pass.place entry was written by another binary");
+            res.recipe_steps.emplace_back("steps: the fp_plan.frame entry was written by another binary");
           }
-          res.recipe_steps.emplace_back("steps: restarted at pass.place from " + loaded.dir.string());
+          res.recipe_steps.emplace_back("steps: restarted at fp_plan.frame from " + loaded.dir.string());
         } else if (!flow_steps->before_from(place_step)) {
           const auto edir = flow_steps->entry_dir(place_step);
           std::error_code ec;
@@ -7306,11 +7354,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           };
           placement_input->get_io()->get_library()->save((edir / "input").string());
           (*found)->get_io()->get_library()->save((edir / "net").string());
-          if (const auto io_net = flow_steps->entry_dir("pass.place.io_resynth") / "net";
+          if (const auto io_net = flow_steps->entry_dir("fp_plan.boundary_resynth") / "net";
               fs::is_directory(io_net)
               && lhd::steps::hex(lhd::steps::hash_path(edir / "net"))
                      == livehd::file_utils::read_file((io_net.parent_path() / "net.hhds_hash").string()).value_or("")) {
-            fs::remove_all(edir / "net", ec);  // unchanged since pass.place.io_resynth: a reference to that entry's copy
+            fs::remove_all(edir / "net", ec);  // unchanged since fp_plan.boundary_resynth: a reference to that entry's copy
             std::ofstream((edir / "net.path").string()) << fs::absolute(io_net).string();
             files.push_back({"net.path", false});
             files.push_back({fs::absolute(io_net), true});
@@ -7404,35 +7452,35 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       }
       if (flow_steps) {
-        flow_steps->stop_after("pass.place.post_synth_timing");  // --until: place/post_synth/ and the pass.place entry are written
+        flow_steps->stop_after("fp_plan.net_weights");  // --until: place/post_synth/ and the fp_plan.frame entry are written
       }
-      const auto log = next_log_path(opts, "pass.place");
-      phase_step = "pass.place";
+      const auto log = next_log_path(opts, "fp_plan.frame");
+      phase_step = "fp_plan.frame";
       phase_log = log;
       set_crash_context(phase_step, phase_log);
       livehd::placement::Result placed;
       std::vector<Wire_ledger_row> wire_ledger;  // A3: HPWL after each placement stage (statistics only)
       const auto note_wire
           = [&](std::string stage) { wire_ledger.push_back(wire_ledger_row(std::move(stage), place_options.technology().lef, placed.floorplan)); };
-      // The entry of pass.pcrs.clock.final (lhd/flow_steps.hpp): the placed state after pass.place.optimize. The graph is
+      // The entry of final_plan.clock_tree (lhd/flow_steps.hpp): the placed state after final_plan.optimize. The graph is
       // the flow's own library (hhds save), the frame its DEF, the RC the exact serialization the flow persists; the pin
       // locations follow from the frame (stored only if that ever disagreed), the role tables are small metadata.
       // What every placed entry (150-180) carries beyond the graph, frame and RC (lhd/flow_steps.hpp): the Result fields the
-      // later steps read (net weights dense by RC net, the GP density weight), the placement options pass.place and its
+      // later steps read (net weights dense by RC net, the GP density weight), the placement options fp_plan.frame and its
       // seed set (the seed's net weights, the virtual buffer trees), the mapped netlist the IO flow remaps and an area
       // retry cleans again (the recorded run replaces synth/net later), and the detailed evaluations so far (the shared
       // trial budget). A restart at 150 or 160 recomputes the prior timing the step takes (one evaluation, deterministic).
-      const auto vb_entry = "pass.place.virtual_buffers";
-      const auto opt_entry = "pass.place.optimize";
+      const auto vb_entry = "final_plan.virtual_buffers";
+      const auto opt_entry = "final_plan.optimize";
       const auto write_entry_extra = [&](rapidjson::Writer<rapidjson::StringBuffer>& w, const livehd::placement::Result& state, const fs::path& edir,
                                          std::vector<lhd::steps::File_entry>& files) {
         const auto* rc = state.parasitics.get();
         (*found)->get_io()->get_library()->save((edir / "net").string());
-        if (const auto io_net = flow_steps->entry_dir("pass.place.io_resynth") / "net";
+        if (const auto io_net = flow_steps->entry_dir("fp_plan.boundary_resynth") / "net";
             fs::is_directory(io_net)
             && lhd::steps::hex(lhd::steps::hash_path(edir / "net"))
                    == livehd::file_utils::read_file((io_net.parent_path() / "net.hhds_hash").string()).value_or("")) {
-          std::error_code ec;  // unchanged since pass.place.io_resynth: a reference to that entry's copy
+          std::error_code ec;  // unchanged since fp_plan.boundary_resynth: a reference to that entry's copy
           fs::remove_all(edir / "net", ec);
           std::ofstream((edir / "net.path").string()) << fs::absolute(io_net).string();
           files.push_back({"net.path", false});
@@ -7545,12 +7593,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         steps_evaluations = x["evaluations"].GetInt64() - (int64_t(detailed_count()) - steps_evaluations);
       };
-      const auto clock_entry = "pass.pcrs.clock.final";
-      // The entry of pass.place.final_legalize is the same state after the final clock tree, plus the clock handoff. Both
+      const auto clock_entry = "final_plan.clock_tree";
+      // The entry of global_router is the same state after the final clock tree, plus the clock handoff. Both
       // carry what lives only in memory between the steps: the retained placement session (its GpState is what the
       // gate's round-0 re-GP continues), the IO-resynthesis flow and store, the area-retry carry and the reports the
       // later steps append to (pass/place/placed_checkpoint.hpp).
-      const auto legal_entry = "pass.place.final_legalize";
+      const auto legal_entry = "global_router";
       // the native ranker's counters at the entry: the restarted flow's report continues them
       livehd::timing::fast::Physical_ranker::Statistics placed_ranker_base{};
       const auto save_clock_entry = [&](const livehd::placement::Result& state, const char* step, bool prior_timing) {
@@ -7640,7 +7688,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           files.push_back({"io_store.json", false});
         }
         const bool legal = std::string_view(step) == legal_entry;
-        if (legal && physical_clock_ready) {  // the clock handoff of pass.pcrs.clock.final
+        if (legal && physical_clock_ready) {  // the clock handoff of final_plan.clock_tree
           fs::copy_file(clock_sdc_path, edir / "pcrs_clock.sdc", fs::copy_options::overwrite_existing, ec);
           files.push_back({"pcrs_clock.sdc", false});
         }
@@ -7671,7 +7719,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // the timing the final legalization takes as its prior when no physical clock replaced it (not checkpointed)
         w.Key("prior_timing");
         w.Bool(prior_timing);
-        w.Key("area");  // the core the attempt placed on (area retries inside pass.place and of the whole command)
+        w.Key("area");  // the core the attempt placed on (area retries inside fp_plan.frame and of the whole command)
         w.StartObject();
         w.Key("utilization");
         w.Double(place_options.utilization);
@@ -7785,11 +7833,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         rapidjson::Document s;
         s.Parse<rapidjson::kParseFullPrecisionFlag>(loaded.state.c_str());
         if (s.HasParseError() || !s.IsObject()) {
-          throw Lhd_error{"checkpoint", "unreadable entry state of pass.pcrs.clock.final", (loaded.dir / "state.json").string()};
+          throw Lhd_error{"checkpoint", "unreadable entry state of final_plan.clock_tree", (loaded.dir / "state.json").string()};
         }
         if (std::string_view(s["frame_exact"].GetString()) != "true" || s["hold_pin_access"].GetBool()) {
           throw Lhd_error{"checkpoint",
-                          std::format("the pass.pcrs.clock.final entry cannot restart exactly: {}",
+                          std::format("the final_plan.clock_tree entry cannot restart exactly: {}",
                                       s["hold_pin_access"].GetBool() ? "the SAT pin-access grid is not checkpointed" : s["frame_exact"].GetString()),
                           "rerun the flow"};
         }
@@ -7797,7 +7845,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         library->load((loaded.dir / "graph").string());
         const auto io = library->find_io(top);
         if (!io || !io->get_graph()) {
-          throw Lhd_error{"checkpoint", "the pass.pcrs.clock.final entry graph has no top", (loaded.dir / "graph").string()};
+          throw Lhd_error{"checkpoint", "the final_plan.clock_tree entry graph has no top", (loaded.dir / "graph").string()};
         }
         state.fp_library = library;
         state.graph = io->get_graph();
@@ -7831,7 +7879,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (const auto meta = loaded.dir / "metadata.json"; fs::is_regular_file(meta)) {
           place_options.metadata = std::make_shared<const livehd::metadata::Bundle>(livehd::metadata::Bundle::read(meta.string()));
         }
-        // The in-memory state the later steps continue. --only pass.pcrs.clock.final needs none of it (an entry of an
+        // The in-memory state the later steps continue. --only final_plan.clock_tree needs none of it (an entry of an
         // older binary lacks it); a restart that continues past the clock does.
         const bool continues = !flow_steps->plan().only || std::string_view(step) == legal_entry;
         entry_complete = s.HasMember("session");
@@ -7929,7 +7977,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
         if (std::string_view(step) == legal_entry && physical_clock_ready) {
-          // the clock handoff of pass.pcrs.clock.final (build_clock): its constraints, the timers on them
+          // the clock handoff of final_plan.clock_tree (build_clock): its constraints, the timers on them
           fs::create_directories(fs::path(clock_sdc_path).parent_path());
           fs::copy_file(loaded.dir / "pcrs_clock.sdc", clock_sdc_path, fs::copy_options::overwrite_existing);
           if (!sdc.empty()) {
@@ -7952,9 +8000,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         res.recipe_steps.emplace_back(std::format("steps: restarted at {} from {}", step, loaded.dir.string()));
       };
       // The entries of the route group (lhd/flow_steps.hpp): the frame the router gets and what the steps after it read.
-      // pass.route owns the placed state (graph, frame DEF, RC, pcrs_clock.json, the clock driver pins); pass.route.timing
-      // adds the route's Outcome (routed.def as the router wrote it, access.bin, verify.tsv); pass.route.post_size and
-      // pass.route.hold_repair add the routed RC. A later entry references the files of an earlier one (hash checked).
+      // detail_router.route owns the placed state (graph, frame DEF, RC, pcrs_clock.json, the clock driver pins); detail_router.timing
+      // adds the route's Outcome (routed.def as the router wrote it, access.bin, verify.tsv); detail_router.post_size and
+      // detail_router.hold_repair add the routed RC. A later entry references the files of an earlier one (hash checked).
       livehd::timing::fast::Physical_ranker::Statistics steps_ranker_base{};  // the ranker counters a restart continues
       std::string route_entry_inexact;                                        // why a restart cannot be exact (refused)
       bool steps_ranker_bound = false;                                        // the recorded ranker was bound at the entry: a restart's first bind is extra
@@ -7962,8 +8010,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         namespace st = lhd::steps;
         const auto start = std::chrono::steady_clock::now();
         const auto edir = flow_steps->entry_dir(step);
-        const auto base = flow_steps->entry_dir("pass.route");
-        const auto t210 = flow_steps->entry_dir("pass.route.timing");
+        const auto base = flow_steps->entry_dir("detail_router.route");
+        const auto t210 = flow_steps->entry_dir("detail_router.timing");
         std::error_code ec;
         fs::remove_all(edir, ec);
         fs::create_directories(edir, ec);
@@ -7982,7 +8030,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         };
         std::string graph, frame, rc_path, clock_json, drivers, pin_slack, routed_copy, access, verify, pins, buffer_plan;
-        if (step == "pass.route") {
+        if (step == "detail_router.route") {
           route_entry_inexact.clear();
           graph = own("graph");
           placed.graph->get_io()->get_library()->save(graph);
@@ -8069,16 +8117,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           if (fs::is_regular_file(base / "pin_locations.bin")) {
             pins = ref(base / "pin_locations.bin");
           }
-          if (step == "pass.route.post_size") {
+          if (step == "detail_router.post_size") {
             rc_path = own("rc.json");  // the routed RC
             std::ofstream(rc_path) << livehd::physical::serialize_parasitics(*placed.parasitics);
-          } else if (step == "pass.route.hold_repair") {
-            rc_path = ref(flow_steps->entry_dir("pass.route.post_size") / "rc.json");
+          } else if (step == "detail_router.hold_repair") {
+            rc_path = ref(flow_steps->entry_dir("detail_router.post_size") / "rc.json");
           } else if (fs::is_regular_file(base / "rc.json")) {
             rc_path = ref(base / "rc.json");
           }
         }
-        if (outcome && step == "pass.route.timing") {
+        if (outcome && step == "detail_router.timing") {
           routed_copy = own("routed.def");  // as the router wrote it: hold repair rewrites route/routed.def later
           fs::copy_file(route_dir / "routed.def", routed_copy, fs::copy_options::overwrite_existing, ec);
           access = own("access.bin");
@@ -8221,8 +8269,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (run_domino_sizing) {
           throw Lhd_error{"checkpoint", "synth.place.domino_sizing sizes the placement again before the route: not restartable", "rerun the flow"};
         }
-        if (step == "pass.route.hold_repair" && s["post_size"].GetBool()) {
-          throw Lhd_error{"checkpoint", "with synth.route.post_size the hold repair starts from post-route sizing's result", "use --from pass.route.post_size"};
+        if (step == "detail_router.hold_repair" && s["post_size"].GetBool()) {
+          throw Lhd_error{"checkpoint", "with synth.route.post_size the hold repair starts from post-route sizing's result",
+                          "use --from detail_router.post_size"};
         }
         const auto text = [&](const char* key) { return std::string(s[key].GetString()); };
         auto library = std::make_shared<hhds::GraphLibrary>();
@@ -8267,7 +8316,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (const auto drivers = text("clock_drivers"); !drivers.empty()) {
           place_options.clock_net_drivers = std::make_shared<const livehd::placement::Clock_driver_pins>(steps_read_clock_drivers(drivers, state.floorplan));
         }
-        if (physical_clock_ready) {  // the clock handoff of pass.pcrs.clock.final (build_clock): the timers on its constraints
+        if (physical_clock_ready) {  // the clock handoff of final_plan.clock_tree (build_clock): the timers on its constraints
           if (!sdc.empty()) {
             timing_options.dict["files"] = sta_liberty + "," + clock_sdc_path;
             timing_options.set_stage_labels(timing_options.dict);
@@ -8332,12 +8381,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         load_clock_entry(placed, legal_resume ? legal_entry : clock_resume ? clock_entry : vb_resume ? vb_entry : opt_entry);
       } else {
         try {
-          Phase_timer phase(res, "pass.place");
+          lhd::steps::Step_scope place_step("fp_plan.frame");
+          // the main placement enters fp_plan, macro_plan and final_plan as it reaches them
+          const livehd::placement::flow_trace::Stages stages(true);
           Stdout_to_log redirect(log);
           auto* generation = &placed_library;
           unsigned area_restarts = 0, resynthesis_restarts = 0;
           const auto mesh_max_cells = place_options.region.max_cells;  // the mesh as asked; the variants scale it
           for (;;) {
+            livehd::placement::flow_trace::enter("fp_plan");  // a placement that runs again starts over
             try {
               placed = livehd::placement::place(*placement_input, *generation, place_options, [&] {
                 // The last stage has copied all declarations and provenance. Do
@@ -8384,7 +8436,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               generation = retry_library.get();
               place_options.restart_seed = std::make_shared<livehd::physical::Floorplan>(restart.seed);
               place_options.cache_dir.clear();
-              res.recipe_steps.emplace_back("pass.place.io_resynth.restart");
+              res.recipe_steps.emplace_back("fp_plan.boundary_resynth.restart");
             } catch (const std::runtime_error& e) {  // the legalizer cannot close it: too dense for the core
               if (!density_failure(e, place_options) || ++area_restarts > place_options.area_restarts) {
                 throw;
@@ -8404,6 +8456,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               res.recipe_steps.emplace_back(std::format("pass.place.area_restart.utilization={:.3f}", utilization));
             }
           }
+          place_step.done();
         } catch (const livehd::placement::Placement_area_restart&) {
           throw;  // the whole command runs again at another utilization (synth_command)
         } catch (const std::exception& e) {
@@ -8422,8 +8475,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (!run_timing_place) {
           note_unknown_tied(placed);  // the seed (above) already reported it when it ran
         }
-        res.recipe_steps.emplace_back("pass.place");
+        res.recipe_steps.emplace_back("place");
         note_wire("place");
+      }
+      if (livehd::placement::flow_trace::current() == "fp_plan") {
+        livehd::placement::flow_trace::enter("final_plan");  // a restart at a placed boundary, or a placement without stages
       }
       // Optimization trials can be rejected; only their accepted final state
       // should replace the completed-stage feedback.
@@ -8448,7 +8504,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         save_clock_entry(placed, vb_entry, timed_placement.timing.has_value());
       }
       if (flow_steps) {
-        flow_steps->stop_after("pass.place");  // --until pass.place: the entry of pass.place.virtual_buffers is written
+        flow_steps->stop_after("fp_plan.frame");  // --until fp_plan.frame: the entry of final_plan.virtual_buffers is written
       }
       // LHD_VIRTUAL_TREE_DEBUG: per virtual root, the worst root-to-sink delay the balanced-tree model estimated
       // (timed now, before the expansion) against what the realized netlist gives (timed after it), in
@@ -8499,9 +8555,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                   && !place_options.virtual_buffer_trees->empty()))) {
         // Realize the virtual buffer trees now that global placement has converged: each wide net the mapper had
         // buffered gets a position-aware tree, legalized in place, before timing-driven placement and repair.
-        Phase_timer phase(res, "pass.place.virtual_buffers");
+        Phase_timer phase(res, "final_plan.virtual_buffers");
         livehd::placement::Virtual_expansion stats;
-        Stdout_to_log redirect(next_log_path(opts, "pass.place.virtual_buffers"));
+        Stdout_to_log redirect(next_log_path(opts, "final_plan.virtual_buffers"));
         if (place_options.wl_resynth) {
           // Speculation must not consume later repair's timing budget or
           // leave its incremental solver bound to a rejected netlist.
@@ -8533,7 +8589,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (virtual_expanded.timing) {
           timed_placement.timing = std::move(virtual_expanded.timing);
         }
-        res.recipe_steps.emplace_back(std::format("pass.place.virtual_buffers.expanded={}.buffers={}", stats.expanded, stats.buffers));
+        res.recipe_steps.emplace_back(std::format("final_plan.virtual_buffers.expanded={}.buffers={}", stats.expanded, stats.buffers));
         note_wire(place_options.wl_resynth ? "wl_resynth" : "virtual_buffers");
         if (virtual_debug && !virtual_estimate.empty()) {
           const auto real = evaluate(placed);
@@ -8560,7 +8616,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         save_clock_entry(placed, opt_entry, timed_placement.timing.has_value());
       }
       if (flow_steps) {
-        flow_steps->stop_after("pass.place.virtual_buffers");  // --until: the entry of pass.place.optimize is written
+        flow_steps->stop_after("final_plan.virtual_buffers");  // --until: the entry of final_plan.optimize is written
       }
       const bool experimental_repair = bool(place_options.repair_trials);
       const bool terminal_resize = experimental_repair ? opts.gui_repair_mode.contains("sizing") || opts.gui_repair_mode.contains("buffering") : run_resize;
@@ -8580,7 +8636,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                   })
                 : livehd::synth::Cone_provider{};
       const auto build_clock = [&](bool final) {
-        const std::string stage = final ? "pass.pcrs.clock" : "pass.pcrs.clock.initial";
+        const std::string stage = final ? "final_plan.clock_tree" : "final_plan.clock_tree_initial";
         Phase_timer phase(res, stage);
         const std::vector<std::string> libraries = absl::StrSplit(extra_libs(), absl::ByAnyChar(", \t\n"), absl::SkipEmpty());
         std::string clock_constraints;
@@ -8630,8 +8686,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       };
       if (!macro_plan_only && !clock_resume && (terminal_resize || run_timing_place || terminal_resynth || experimental_repair)) {
         // Every round/trial below re-runs placement (and resynth a fresh ABC frame
-        // per cone): keep their output off the protocol stdout, as for pass.place.
-        phase_step = "pass.place.optimize";
+        // per cone): keep their output off the protocol stdout, as for fp_plan.frame.
+        phase_step = "final_plan.optimize";
         phase_log = next_log_path(opts, phase_step);
         set_crash_context(phase_step, phase_log);
         try {
@@ -8654,35 +8710,35 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
           }
           if (run_timing_place) {
-            Phase_timer phase(res, "pass.place.timing_driven");
+            Phase_timer phase(res, "final_plan.timing_driven");
             timed_placement = livehd::placement::timing_place(std::move(placed), place_options, evaluate, timing_rounds, std::move(timed_placement.timing),
                                                               admit_refinement);
             placed = std::move(timed_placement.placed);
-            res.recipe_steps.emplace_back("pass.place.timing_driven");
+            res.recipe_steps.emplace_back("final_plan.timing_driven");
             note_wire("timing_driven");
           }
           if (place_options.boundarypins.enabled) {
             // The region refinements (bus order, boundary pins, pin alignment) are pre-legalization steps: once the
             // timing-driven placement has converged, run them exactly once, and let timing react if they moved cells.
             {
-              Phase_timer phase(res, "pass.place.regions");
+              Phase_timer phase(res, "final_plan.regions");
               region_refined = livehd::placement::refine_regions(std::move(placed), place_options, evaluate);
               placed = std::move(region_refined.placed);
-              res.recipe_steps.emplace_back("pass.place.regions");
+              res.recipe_steps.emplace_back("final_plan.regions");
               note_wire("regions");
             }
             timed_placement.timing = std::move(region_refined.timing);
             // A timing-driven placement that ran out of GP budget before converging was refused; the one after the
             // refinement starts from nearly the same placement and weights, with the same budget (159 s on minion).
             if (run_timing_place && region_refined.moved_cells > 0 && !timed_placement.gp_unconverged) {
-              Phase_timer phase(res, "pass.place.timing_driven.regions");
+              Phase_timer phase(res, "final_plan.timing_driven_regions");
               auto kick_options = place_options;
               kick_options.output_dir += "/regions";  // its rounds next to the refinement, not over the first rounds
               timing_kick = livehd::placement::timing_place(std::move(placed), kick_options, evaluate, timing_rounds, std::move(timed_placement.timing),
                                                             admit_refinement);
               placed = std::move(timing_kick.placed);
               timed_placement.timing = std::move(timing_kick.timing);
-              res.recipe_steps.emplace_back("pass.place.timing_driven.regions");
+              res.recipe_steps.emplace_back("final_plan.timing_driven_regions");
               note_wire("timing_driven.regions");
             }
           }
@@ -8695,32 +8751,32 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             gui_session->begin_terminal_repair({!terminal_resynth, !mode.contains("sizing"), !mode.contains("buffering")});
           }
           if (terminal_resize && place_options.resize_engine == "new") {
-            Phase_timer phase(res, "pass.place.resize");
+            Phase_timer phase(res, "final_plan.resize");
             repaired = livehd::placement::resize_placed(std::move(placed), place_options, evaluate);
             placed = std::move(repaired.placed);
-            res.recipe_steps.emplace_back("pass.place.resize");
+            res.recipe_steps.emplace_back("final_plan.resize");
             note_wire("resize");
           } else if (terminal_resize) {
-            Phase_timer phase(res, "pass.place.resize");
+            Phase_timer phase(res, "final_plan.resize");
             repaired = livehd::placement::repair_buffers(std::move(placed), place_options, evaluate, livehd::placement::Repair_scope::sizing,
                                                          std::move(timed_placement.timing), admit_sizing);
             placed = std::move(repaired.placed);
-            res.recipe_steps.emplace_back("pass.place.resize");
+            res.recipe_steps.emplace_back("final_plan.resize");
             note_wire("resize");
           }
           if (terminal_resize && place_options.resize_engine != "new") {
-            Phase_timer phase(res, "pass.place.repair");
+            Phase_timer phase(res, "final_plan.repair");
             design_repaired = livehd::placement::repair_buffers(
                 std::move(placed), place_options, evaluate, livehd::placement::Repair_scope::design_after_sizing, std::move(repaired.timing), admit_buffering);
             placed = std::move(design_repaired.placed);
-            res.recipe_steps.emplace_back("pass.place.repair");
+            res.recipe_steps.emplace_back("final_plan.repair");
             note_wire("repair");
           }
           // Whole-color resynthesis, timing call. The first sizing and buffering pass has run, so each color's boundary
           // times are real. A color on a failing path gets a new body mapped against them and is placed again alone;
           // the repair loop below then re-places warm, sizes and buffers it like everything else.
           if (place_options.color_resynth && terminal_resynth && !experimental_repair && !place_options.mutation_policy().no_resynthesis) {
-            Phase_timer phase(res, "pass.place.color_resynth");
+            Phase_timer phase(res, "final_plan.color_resynth");
             auto& carried = terminal_resize ? (place_options.resize_engine == "new" ? repaired.timing : design_repaired.timing) : timed_placement.timing;
             auto request = color_request(livehd::placement::Color_request::Goal::timing);
             auto colored
@@ -8729,7 +8785,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             carried = std::move(colored.timing);
             color_serial += static_cast<unsigned>(colored.colors_tried.size()) * static_cast<unsigned>(color_flows.size());
             repair_loop_keep.push_back(std::move(colored));
-            res.recipe_steps.emplace_back("pass.place.color_resynth");
+            res.recipe_steps.emplace_back("final_plan.color_resynth");
             note_wire("color_resynth");
           }
           // Repair loop: buffers and sizes change the timing picture and, once they exist, the placement they were
@@ -8738,7 +8794,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           // Each iteration may use a larger multiple of the growth allowance: the loop stops when more does not help.
           if (!experimental_repair && run_resize && place_options.resize_engine != "new" && place_options.repair_iterations > 0 && design_repaired.timing
               && !design_repaired.timing->ranking_only) {
-            Phase_timer phase(res, "pass.place.repair_loop");
+            Phase_timer phase(res, "final_plan.repair_loop");
             auto best_timing = *design_repaired.timing;
             repair_loop_report = "[";
             // Detailed evaluations one iteration may use: half for the placement kick and sizing, half for
@@ -8796,7 +8852,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
             repair_loop_report += "]";
             design_repaired.timing = std::move(best_timing);  // the prior of the final legalization
-            res.recipe_steps.emplace_back("pass.place.repair_loop");
+            res.recipe_steps.emplace_back("final_plan.repair_loop");
             note_wire("repair_loop");
           }
           // Electrical cleanup: once setup is met, the slew/capacitance violations left (wide nets the timing repair had
@@ -8808,7 +8864,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               && (design_repaired.timing->violations > 0 || design_repaired.timing->electrical_excess > 1e-6 || place_options.repair_fanout_limit > 0
                   || place_options.repair_split_wire_um > 0)
               && !place_options.mutation_policy().no_buffer_edits) {
-            Phase_timer phase(res, "pass.place.repair_electrical");
+            Phase_timer phase(res, "final_plan.repair_electrical");
             auto cleanup = livehd::placement::repair_buffers(std::move(placed), place_options, evaluate, livehd::placement::Repair_scope::forest,
                                                              design_repaired.timing, {});
             placed = std::move(cleanup.placed);
@@ -8816,7 +8872,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               design_repaired.timing = std::move(cleanup.timing);
             }
             repair_loop_keep.push_back(std::move(cleanup));
-            res.recipe_steps.emplace_back("pass.place.repair_electrical");
+            res.recipe_steps.emplace_back("final_plan.repair_electrical");
             note_wire("repair_electrical");
           }
           if (terminal_resynth && !place_options.mutation_policy().no_resynthesis) {
@@ -8826,7 +8882,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               resynthesized.placed = std::move(placed);
               resynthesized.timing = std::move(prior);
             } else {
-              Phase_timer phase(res, "pass.place.resynth");
+              Phase_timer phase(res, "final_plan.resynth");
               resynthesized = livehd::placement::resynthesize_cones(
                   std::move(placed), place_options, evaluate,
                   [&cone_provider](const auto& logic, const auto& boundary, const auto& library) {
@@ -8840,18 +8896,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                       ? livehd::placement::Trial_admission([&, base = detailed_count()] { return admit_trial() || detailed_count() - base < 4; })
                       : admit_trial,
                   "resynth", cone_alternative);
-              res.recipe_steps.emplace_back("pass.place.resynth");
+              res.recipe_steps.emplace_back("final_plan.resynth");
             }
             placed = std::move(resynthesized.placed);
             note_wire("resynth");
           }
           if (place_options.satlegalize) {
             // The last pre-legalization step: nothing resizes after it, and it does not re-run timing-driven placement.
-            Phase_timer phase(res, "pass.place.satlegalize");
+            Phase_timer phase(res, "final_plan.satlegalize");
             sat_aligned = livehd::placement::sat_align_placed(std::move(placed), place_options, evaluate);
             placed = std::move(sat_aligned.placed);
             sat_step_ran = true;
-            res.recipe_steps.emplace_back("pass.place.satlegalize");
+            res.recipe_steps.emplace_back("final_plan.satlegalize");
             note_wire("satlegalize");
           }
         } catch (const livehd::placement::Placement_area_restart&) {
@@ -8870,11 +8926,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         phase_log.clear();
         set_crash_context({}, {});
         if (flow_steps) {
-          flow_steps->mark_done("pass.place.optimize");
+          flow_steps->mark_done("final_plan.optimize");
         }
       }
       // the timing the final legalization would take as its prior (when no physical clock replaces it): not
-      // checkpointed, so an entry that would need it cannot continue into pass.place.final_legalize
+      // checkpointed, so an entry that would need it cannot continue into global_router
       const auto final_prior = [&]() -> const std::optional<livehd::placement::Timing_feedback>& {
         return sat_step_ran       ? sat_aligned.timing
                : terminal_resynth ? resynthesized.timing
@@ -8911,8 +8967,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         window.margin_um = coordinate(synth_set(opts, "place.window.margin_um", "5"));
         window.iterations = static_cast<unsigned>(std::clamp(std::atoi(synth_set(opts, "place.window.iterations", "1").c_str()), 1, 10000));
         window.rounds = static_cast<unsigned>(std::clamp(std::atoi(synth_set(opts, "place.window.rounds", "2").c_str()), 0, 8));
-        Phase_timer phase(res, "pass.place.window_edit");
-        phase_step = "pass.place.window_edit";
+        Phase_timer phase(res, "final_plan.window_edit");
+        phase_step = "final_plan.window_edit";
         phase_log = next_log_path(opts, phase_step);
         set_crash_context(phase_step, phase_log);
         try {
@@ -8930,7 +8986,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           auto edited = livehd::placement::window_edit(std::move(placed), place_options, window, evaluate);
           placed = std::move(edited.placed);
-          res.recipe_steps.emplace_back("pass.place.window_edit " + edited.report);
+          res.recipe_steps.emplace_back("final_plan.window_edit " + edited.report);
           repair_loop_keep.push_back(std::move(edited));
         } catch (const std::exception& e) {
           throw Lhd_error{"unsupported", std::string("window edit failed: ") + e.what(), "see " + phase_log};
@@ -8944,12 +9000,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         save_clock_entry(placed, clock_entry, final_prior().has_value());
       }
       if (flow_steps && !clock_resume) {
-        flow_steps->stop_after("pass.place.optimize");  // --until pass.place.optimize (or earlier): the clock entry is written
+        flow_steps->stop_after("final_plan.optimize");  // --until final_plan.optimize (or earlier): the clock entry is written
       }
       if (build_pcrs_clock && !place_options.clock_after_gr && !legal_resume && !route_resume) {
         // The final tree gets the same containment as the first one: its output stays off the protocol stdout, a crash names
         // the phase and its log, and a failure of the build is an error of this step, not an internal one.
-        phase_step = "pass.pcrs.clock.final";
+        phase_step = "final_plan.clock_tree";
         phase_log = next_log_path(opts, phase_step);
         set_crash_context(phase_step, phase_log);
         try {
@@ -8979,7 +9035,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         save_clock_entry(placed, legal_entry, final_prior().has_value());
       }
       if (flow_steps && build_pcrs_clock && !legal_resume) {
-        flow_steps->stop_after(clock_entry);  // --until (or --only) pass.pcrs.clock.final: pcrs_clock.json is written
+        flow_steps->stop_after(clock_entry);  // --until (or --only) final_plan.clock_tree: pcrs_clock.json is written
       }
       if (clock_resume && !route_resume && entry_prior_timing && !physical_clock_ready) {
         throw Lhd_error{"checkpoint",
@@ -8987,9 +9043,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                         "(no physical clock tree replaced it)",
                         "rerun the flow"};
       }
+      if (place_options.full && !macro_plan_only) {
+        livehd::placement::flow_trace::enter("global_router");
+      }
       if (place_options.optimization_pending || experimental_repair) {
-        Phase_timer phase(res, "pass.place.final_legalize");
-        const auto final_log = next_log_path(opts, "pass.place.final_legalize");
+        lhd::steps::Step_scope global_router_step("global_router");
+        const auto final_log = next_log_path(opts, "global_router");
         Stdout_to_log redirect(final_log);
         // Intermediate timing and repair borrowed Result::parasitics. Persist
         // the accepted final geometry before saving or invoking standalone STA.
@@ -9040,7 +9099,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const bool any = !smaller.colors.empty();
           auto timing = std::move(smaller.timing);
           repair_loop_keep.push_back(std::move(smaller));
-          res.recipe_steps.emplace_back("pass.place.color_resynth.area");
+          res.recipe_steps.emplace_back("global_router.color_resynth_area");
           return std::pair{any, std::move(timing)};
         };
         place_options.terminal_unfit_keeps_padding = color_area;
@@ -9073,7 +9132,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           place_options.legroute_options.retained_tile_width = finalized.placed.buffer_plan->tile_w;
         }
         if (late_resize && finalized.placed.stable_global_route) {
-          Phase_timer resize_phase(res, "pass.place.resize_at_gr");
+          Phase_timer resize_phase(res, "global_router.resize");
           const auto cuts = place_options.pcrs_depth && place_options.pcrs_depth->max_depth && livehd::placement::pcrs_active(place_options)
                                 ? livehd::placement::reset_timing_cuts(finalized.placed)
                                 : std::set<std::string>{};
@@ -9081,7 +9140,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const auto timing = size_timing(finalized.placed);
           auto sized = livehd::placement::resize_at_global_route(finalized.placed, place_options, timing, size_timing);
           finalized.timing = std::move(sized.timing);
-          res.recipe_steps.emplace_back(std::format("pass.place.resize_at_gr.proposed={}.accepted={}", sized.proposed, sized.accepted));
+          res.recipe_steps.emplace_back(std::format("global_router.resize.proposed={}.accepted={}", sized.proposed, sized.accepted));
           std::ofstream(root + "/place/gr_resize.json") << std::format(
               "{{\"proposed\":{},\"batches\":{},\"accepted\":{},\"larger_footprints\":{},\"smaller_footprints\":{},\"accepted_footprint_delta_um2\":{},"
               "\"area_before\":{},\"area_after\":{},\"wns_before\":{},\"wns_after\":{},\"reason\":\"{}\"}}",
@@ -9091,7 +9150,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // Reset pipeline stages clocked from the unconditional domain are real clock loads.
         // Build and retarget them on the accepted grid before PCRS selects and routes its clock tree.
         const auto realize_late_reset = [&] {
-          Phase_timer reset_phase(res, "pass.pcrs.reset.after_gr");
+          Phase_timer reset_phase(res, "global_router.realize_reset");
           livehd::placement::realize_reset_distribution(placed, place_options);
           auto reset_timing = evaluate(placed);
           while (placed.pcrs_stats && place_options.pcrs_depth && reset_timing.wns.value_or(0) < 0
@@ -9099,7 +9158,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             livehd::placement::realize_reset_distribution(placed, place_options);
             reset_timing = evaluate(placed);
           }
-          res.recipe_steps.emplace_back(std::format("pass.pcrs.reset.after_gr.nets={}", placed.late_reset_nets.size()));
+          res.recipe_steps.emplace_back(std::format("global_router.realize_reset.nets={}", placed.late_reset_nets.size()));
           return reset_timing;
         };
         // A failed gate still publishes its placement, QoR and detailed failure through the normal route stop.
@@ -9116,7 +9175,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           finalized.timing.reset();
         }
         if (run_route && !late_gate_blocked && (place_options.clock_after_gr || truthy(synth_set(opts, "clock.route_stage", "false")))) {
-          Phase_timer clock_phase(res, "pass.route.clock");
+          Phase_timer clock_phase(res, "global_router.clock_route");
           fs::create_directories(route_dir);
           livehd::routing::Frame creq;
           creq.input_def = root + "/place/out.def";
@@ -9344,7 +9403,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                         clock_nets_routed, moved),
                             "see " + creq.output_def};
           }
-          res.recipe_steps.emplace_back(std::format("pass.route.clock.cells={}.nets={}.routed={}", fixed, clock_nets, clock_nets_routed));
+          res.recipe_steps.emplace_back(std::format("global_router.clock_route.cells={}.nets={}.routed={}", fixed, clock_nets, clock_nets_routed));
           res.outputs.push_back(creq.output_def);
         }
         placed = std::move(finalized.placed);
@@ -9384,7 +9443,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
         if (place_options.buffers_after_gr && placed.stable_global_route) {
-          Phase_timer realization_phase(res, "pass.place.realize_buffers");
+          Phase_timer realization_phase(res, "global_router.realize_buffers");
           auto late = place_options;
           late.realizing_buffers = true;
           std::optional<livehd::timing::Feedback> predicted;
@@ -9426,7 +9485,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           livehd::placement::write_tree_shapes(placed.floorplan, late, realized_roots, late.output_dir + "/tree_shapes_realized.tsv");
           repair_loop_keep.push_back(std::move(expanded));
-          res.recipe_steps.emplace_back(std::format("pass.place.realize_buffers.expanded={}.buffers={}", stats.expanded, stats.buffers));
+          res.recipe_steps.emplace_back(std::format("global_router.realize_buffers.expanded={}.buffers={}", stats.expanded, stats.buffers));
         }
         if (!late_gate_blocked && place_options.reset_after_gr && !place_options.clock_after_gr) {
           finalized.timing = realize_late_reset();
@@ -9447,7 +9506,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // The cones of the shared targets once more, on the placement that is delivered: the
         // final solve moved the cells, so what the cones were judged on before it is not what the design has now.
         if (cones_after_final()) {
-          Phase_timer cone_phase(res, "pass.place.resynth.final");
+          Phase_timer cone_phase(res, "global_router.resynth");
           auto again = livehd::placement::resynthesize_cones(
               std::move(placed), place_options, evaluate,
               [&cone_provider](const auto& logic, const auto& boundary, const auto& library) {
@@ -9457,18 +9516,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           placed = std::move(again.placed);
           finalized.timing = std::move(again.timing);
           repair_loop_keep.push_back(std::move(again));
-          res.recipe_steps.emplace_back("pass.place.resynth.final");
+          res.recipe_steps.emplace_back("global_router.resynth");
         }
         // The resize moves (pin swap, clone, guarded area recovery), also on the placement that is delivered. A routed
         // run sizes late (resize_at_global_route, route.post_size): run_resize is false there and these moves do not run.
         if ((place_options.resize_pin_swap || place_options.resize_clone || place_options.resize_area_recovery) && run_resize && place_options.whatif
             && !place_options.buffers_after_gr && place_options.optimization_pending && !experimental_repair && !physical_clock_ready) {
-          Phase_timer polish_phase(res, "pass.place.resize.final");
+          Phase_timer polish_phase(res, "global_router.resize_polish");
           auto polished = livehd::placement::polish_placed(std::move(placed), place_options, evaluate);
           placed = std::move(polished.placed);
           finalized.timing = std::move(polished.timing);
           repair_loop_keep.push_back(std::move(polished));
-          res.recipe_steps.emplace_back("pass.place.resize.final");
+          res.recipe_steps.emplace_back("global_router.resize_polish");
         }
         {
           // Report tie cells placed far from their single load. Each needs a long wire to carry a constant.
@@ -9581,12 +9640,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
           });
         }
-        res.recipe_steps.emplace_back("pass.place.final_legalize");
-        note_wire("final_legalize");
+        res.recipe_steps.emplace_back("global_router");
+        note_wire("global_router");
         write_wire_ledger(wire_ledger, root + "/place/wire_ledger.json");
+        global_router_step.done();
       }
       if (flow_steps) {
-        flow_steps->stop_after(legal_entry);  // --until (or --only) pass.place.final_legalize: place/out.def is written
+        flow_steps->stop_after(legal_entry);  // --until (or --only) global_router: place/out.def is written
       }
       const auto terminal_policy = place_options.mutation_policy();
       if (!experimental_repair && run_domino_sizing && (!terminal_policy.no_sizing || (domino_sizing.buffers && !terminal_policy.no_buffer_edits))) {
@@ -9607,11 +9667,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           return timing.feedback;
         };
-        phase_step = "pass.place.domino_sizing";
+        phase_step = "global_router.domino_sizing";
         phase_log = next_log_path(opts, phase_step);
         set_crash_context(phase_step, phase_log);
         try {
-          Phase_timer phase(res, "pass.place.domino_sizing");
+          Phase_timer phase(res, "global_router.domino_sizing");
           Stdout_to_log redirect(phase_log);
           domino_sized = livehd::placement::size_custom_placed(std::move(placed), place_options, stage_evaluate, domino_sizing);
           placed = std::move(domino_sized.placed);
@@ -9621,7 +9681,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         phase_step.clear();
         phase_log.clear();
         set_crash_context({}, {});
-        res.recipe_steps.emplace_back("pass.place.domino_sizing");
+        res.recipe_steps.emplace_back("global_router.domino_sizing");
         domino_sizing_ran = true;
         if (user_workdir) {  // a scratch workdir's file does not survive the run
           res.outputs.push_back(root + "/place/domino_sizing.json");
@@ -9653,7 +9713,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       }
       if (io_flow) {
-        const auto io_log = next_log_path(opts, "pass.place.io_resynth.final");
+        Phase_timer io_phase(res, "global_router.boundary_resynth");
+        const auto io_log = next_log_path(opts, "global_router.boundary_resynth");
         Stdout_to_log redirect(io_log);
         if (!place_options.mutation_policy().no_resynthesis) {
           (void)io_flow->after_stage(livehd::placement::Placement_stage::final, placed, std::move(finalized.timing));
@@ -9670,10 +9731,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         res.outputs.push_back(root + "/place/io_resynth.json");
       }
+      if (run_route || place_options.preroute.enabled) {
+        livehd::placement::flow_trace::enter("detail_router");
+      }
       if (place_options.preroute.enabled) {
         const auto previous_owner = placed.fp_library;
-        Phase_timer phase(res, "pass.place.preroute");
-        const auto preroute_log = next_log_path(opts, "pass.place.preroute");
+        Phase_timer phase(res, "detail_router.preroute");
+        const auto preroute_log = next_log_path(opts, "detail_router.preroute");
         try {
           Stdout_to_log redirect(preroute_log);
           livehd::placement::preroute_placed(placed, place_options, evaluate);
@@ -9682,14 +9746,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         } catch (const std::exception& error) {
           throw Lhd_error{"unsupported", std::string("pre-routing failed: ") + error.what(), "see " + preroute_log};
         }
-        res.recipe_steps.emplace_back("pass.place.preroute");
+        res.recipe_steps.emplace_back("detail_router.preroute");
         res.outputs.push_back(root + "/place/preroute.json");
       }
-      if (flow_steps && run_route && !route_resume && !flow_steps->before_from("pass.route")) {
-        save_route_entry("pass.route", nullptr, nullptr);
+      if (flow_steps && run_route && !route_resume && !flow_steps->before_from("detail_router.route")) {
+        save_route_entry("detail_router.route", nullptr, nullptr);
       }
       if (flow_steps) {
-        flow_steps->stop_after("pass.place.preroute");  // --until any step before the route stops here (its entry is written)
+        flow_steps->stop_after("detail_router.preroute");  // --until any step before the route stops here (its entry is written)
       }
       // The global router failed (legroute_failure: after the gate's rounds and core growths the plan
       // still has overflow, unconnected nets or a gcell over a real capacity): the flow stops before the detailed route
@@ -9706,7 +9770,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       const bool legal_verdict = run_route && verdict_frame == "legal";
       bool legal_stop = false;
-      if (run_route && route_state.from <= 200) {  // a restart after pass.route has routed
+      if (run_route && route_state.from <= 200) {  // a restart after detail_router.route has routed
         fs::remove(route_dir / "post_window.json");
         fs::remove(route_dir / "post_window_first_pass.json");
         rapidjson::Document q;
@@ -9783,7 +9847,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         throw Lhd_error{"unroutable", "late realization requires a connected real-capacity global route", place_options.output_dir + "/final/legroute_plan_selection.json"};
       }
       if (run_route && !route_stopped_short) {
-        Phase_timer phase(res, "pass.route");
+        Phase_timer phase(res, "detail_router.route");
         if (gui_session) {
           gui_session->set_note("Routing and legalizing cells");
         }
@@ -9889,7 +9953,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             args.insert(args.end(), {"--pin-guard-span", span});
           }
         }
-        if (truthy(synth_set(opts, "route.gcell_bind", "true")) && route_state.from < 210) {  // after pass.route: routed
+        if (truthy(synth_set(opts, "route.gcell_bind", "true")) && route_state.from < 210) {  // after detail_router.route: routed
           // The guide: the global route of the frame the router gets, as gcell hints. Route-first is bound to them.
           if (truthy(synth_set(opts, "route.gcell_repair", "auto"))) {
             place_options.legroute_options.keep_edge_capacity = true;
@@ -10019,7 +10083,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         livehd::routing::Outcome result;
         bool repaired_def = false;      // a post-route step replaced the routed DEF: the route's own check is not of what is delivered
-        if (route_state.from >= 210) {  // a restart after pass.route: its Outcome and routed.def as the router wrote them
+        if (route_state.from >= 210) {  // a restart after detail_router.route: its Outcome and routed.def as the router wrote them
           result = std::move(route_state.outcome);
           fs::copy_file(route_state.routed_def, request.output_def, fs::copy_options::overwrite_existing);
         }
@@ -10028,7 +10092,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           // reach the detailed router): the router's own legalizer with the route's settings and gcell hints, in
           // memory, then the real capacity plan on that legal placement; the router still legalizes the handed-over
           // frame itself (single legalization), this copy only predicts it. A failure stops before pass 0.
-          Phase_timer verdict_phase(res, "pass.route.legal_verdict");
+          Phase_timer verdict_phase(res, "detail_router.legal_verdict");
           const auto verdict_start = std::chrono::steady_clock::now();
           livehd::physical::Floorplan legal;
           std::map<std::string, int64_t> legal_stats;
@@ -10199,11 +10263,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
         std::ofstream(route_dir / "stats.json") << result.stats << '\n';
-        if (flow_steps && !legal_stop && route_state.from < 210 && !flow_steps->before_from("pass.route.timing")) {
-          save_route_entry("pass.route.timing", &result, nullptr);
+        if (flow_steps && !legal_stop && route_state.from < 210 && !flow_steps->before_from("detail_router.timing")) {
+          save_route_entry("detail_router.timing", &result, nullptr);
         }
         if (flow_steps && !legal_stop) {
-          flow_steps->stop_after("pass.route");  // --until pass.route: routed.def is written
+          flow_steps->stop_after("detail_router.route");  // --until detail_router.route: routed.def is written
         }
         result.access.insert(result.access.end(), clock_access.begin(), clock_access.end());
         // Post-route timing: the RC of every routed net whose landings the router reported, extracted from its wires
@@ -10235,7 +10299,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         };
         if (!legal_stop && synth_set(opts, "route.timing", "true") != "false" && !result.access.empty() && placed.parasitics) {
           try {
-            Phase_timer route_timing_phase(res, "pass.route.timing");
+            Phase_timer route_timing_phase(res, "detail_router.timing");
             auto routed_fp = livehd::physical::read_def(request.output_def);
             const auto& rtech = place_options.technology().lef;
             auto model = livehd::placement::technology_route_rc(rtech, place_options.liberty, place_options.tech_rc_file);
@@ -10416,11 +10480,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               counts.rc_unrouted = rc_unrouted;
               counts.rc_loops = rc_loop_nets;
               counts.rc_fallback = rc_fallback;
-              if (!flow_steps->before_from("pass.route.post_size")) {
-                save_route_entry("pass.route.post_size", &result, &counts);
+              if (!flow_steps->before_from("detail_router.post_size")) {
+                save_route_entry("detail_router.post_size", &result, &counts);
               }
-              if (!flow_steps->before_from("pass.route.hold_repair")) {
-                save_route_entry("pass.route.hold_repair", &result, &counts);
+              if (!flow_steps->before_from("detail_router.hold_repair")) {
+                save_route_entry("detail_router.hold_repair", &result, &counts);
               }
             }
             auto fb = evaluate(placed);
@@ -10481,12 +10545,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
             if (flow_steps) {
-              flow_steps->stop_after("pass.route.timing");  // --until pass.route.timing: the routed timing files are written
+              flow_steps->stop_after("detail_router.timing");  // --until detail_router.timing: the routed timing files are written
             }
             bool post_size_changed = false;  // fb no longer times the routed design
             // Post-route in-place sizing on the routed RC (synth.route.post_size; B9 first version, pass/place/post_route_size).
             auto finish_sizing = [&] {
-              Phase_timer post_phase(res, late_resize ? "pass.route.final_size" : "pass.route.post_size");
+              Phase_timer post_phase(res, late_resize ? "detail_router.final_size" : "detail_router.post_size");
               livehd::placement::Post_route_size_io io;
               io.model = model;
               io.dir = route_dir.string();
@@ -10539,7 +10603,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
               auto post = livehd::placement::post_route_size(placed, place_options, evaluate, std::move(routed_fp), baseline, fb, io);
               routed_fp = std::move(post.routed);
-              res.recipe_steps.emplace_back(std::format("pass.route.{}.changed={}", late_resize ? "final_size" : "post_size", post.changed));
+              res.recipe_steps.emplace_back(std::format("detail_router.{}.changed={}", late_resize ? "final_size" : "post_size", post.changed));
               std::ofstream(route_dir / "post_size.json") << post.report << '\n';
               if (post.changed) {
                 fb = post.timing;
@@ -10561,7 +10625,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               finish_sizing();
             }
             if (flow_steps) {
-              flow_steps->stop_after("pass.route.post_size");
+              flow_steps->stop_after("detail_router.post_size");
             }
             // Post-route hold repair on the routed RC (synth.route.hold_repair, pass/place/post_route_hold).
             // On by default (2026-12-02). A design whose routed timing already meets the target pays nothing: no re-timing,
@@ -10574,7 +10638,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                   hold_target_ps) << '\n';
               livehd::diag::outcome("pass.route", "hold-repair", "time").msg("post-route hold repair: hold met, skipped").emit();
             } else if (hold_wanted) {
-              Phase_timer hold_phase(res, "pass.route.hold_repair");
+              Phase_timer hold_phase(res, "detail_router.hold_repair");
               livehd::placement::Post_route_hold_io io;
               io.model = model;
               io.dir = route_dir.string();
@@ -10620,8 +10684,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               if (timing_engine == "fast" && fast_ranker) {
                 io.starts = [&](const std::vector<std::string>& endpoints) { return fast_ranker->hold_starts(endpoints); };
               }
-              // the routed DEF before the repair (a paired sign-off check): steps/230-pass.route.hold_repair/entry with
-              // lhd.steps=light, and --from pass.route.hold_repair repeats the repair from it
+              // the routed DEF before the repair (a paired sign-off check): steps/230-detail_router.hold_repair/entry with
+              // lhd.steps=light, and --from detail_router.hold_repair repeats the repair from it
               std::vector<livehd::placement::Verify_record> baseline;
               for (const auto& f : result.verify_findings) {
                 baseline.push_back({f.kind, f.nets, f.xl, f.yl, f.xh, f.yh});
@@ -10793,7 +10857,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             fs::rename(tmp, realization_path);
           }
 
-          res.recipe_steps.emplace_back("pass.route");
+          res.recipe_steps.emplace_back("detail_router.route");
           res.outputs.push_back(routed_def);
           res.outputs.push_back((route_dir / "findings.tsv").string());
           if (gui_session) {
@@ -10802,11 +10866,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
       }
+      livehd::placement::flow_trace::leave();
       if (build_pcrs_clock && physical_clock_ready) {
         livehd::placement::record_final_clock_leaf_geometry(placed, place_options.output_dir);
       }
       // Buffers this flow holds virtual (never realized in it): the parasitics carry the model, so the timing report and
-      // every later reader of this placed graph (the pass.timing entry, a standalone STA) time those trees as the
+      // every later reader of this placed graph (the signoff.timing entry, a standalone STA) time those trees as the
       // placement did -- an estimate of the realized design, not one driver carrying every load. A flow that realizes
       // them on the global route times what it built; a restart's fresh ranker still holds the estimate's defaults,
       // so the timer's state alone does not tell.
@@ -11001,7 +11066,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               = [trials = std::move(trials)](auto action, const auto& scope, const auto& choice) { return trials->run(action, scope, choice); };
         }
       }
-      place_options.macro_explore_scope = {};  // captures this block's evaluation counters by reference
+      place_options.arrangement_search_scope = {};  // captures this block's evaluation counters by reference
     }
     for (const auto& path : place_options.lefs) {
       res.inputs.push_back(path);
@@ -11072,15 +11137,19 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       export_lef_views(def_out->path, views, res.outputs);
     }
   }
-  // The entry of pass.timing (lhd/flow_steps.hpp): what the report and its STA read from the steps before it. A flow
-  // with lhd.steps writes it here; `--from pass.timing` puts it back instead of running the steps before.
+  if ((run_sta || run_stage_timing) && !macro_plan_only && !tail_resume) {
+    // A tail restart opens signoff when it restores the entry below.
+    livehd::placement::flow_trace::enter("signoff");
+  }
+  // The entry of signoff.timing (lhd/flow_steps.hpp): what the report and its STA read from the steps before it. A flow
+  // with lhd.steps writes it here; `--from signoff.timing` puts it back instead of running the steps before.
   std::unique_ptr<hhds::GraphLibrary> steps_library;  // the placed netlist of a restart, alive through the reports
-  std::string steps_sta_qor;                          // --from pass.place.save: the report's STA as the recorded run wrote it
+  std::string steps_sta_qor;                          // --from physical_cache.store: the report's STA as the recorded run wrote it
   const bool steps_tail = flow_steps && run_place && run_sta && !macro_plan_only && place_options.chunk_manifest.empty();
   if (steps_tail) {
     namespace st = lhd::steps;
     if (tail_resume) {
-      const auto loaded = flow_steps->load_entry(flow_steps->plan().from);  // pass.timing or pass.place.save
+      const auto loaded = flow_steps->load_entry(flow_steps->plan().from);  // signoff.timing or physical_cache.store
       rapidjson::Document s;
       s.Parse<rapidjson::kParseFullPrecisionFlag>(loaded.state.c_str());
       if (s.HasParseError() || !s.IsObject()) {
@@ -11088,7 +11157,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       if (save_resume) {
         if (s["stage_timing"].GetBool()) {
-          throw Lhd_error{"checkpoint", "the stage timing report (synth.place.stage_timing) is not checkpointed", "use --from pass.timing"};
+          throw Lhd_error{"checkpoint", "the stage timing report (synth.place.stage_timing) is not checkpointed", "use --from signoff.timing"};
         }
         steps_sta_qor = s["sta_qor"].GetString();
       }
@@ -11104,7 +11173,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       steps_library->load(net_dir);
       const auto io = steps_library->find_io(top);
       if (!io || !io->get_graph()) {
-        throw Lhd_error{"checkpoint", "the placed netlist of the pass.timing entry has no top", net_dir};
+        throw Lhd_error{"checkpoint", "the placed netlist of the signoff.timing entry has no top", net_dir};
       }
       net.graphs = {io->get_graph()};
       // the placed RC the flow held in memory: the graph's own copy, read back exactly (or the entry's, if they differed)
@@ -11120,7 +11189,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         net.physical_timing_cuts = rc->timing_cuts;
         net.physical_rc = std::move(rc);
       }
-      // synth.route.timing_si: the routed coupling pairs pass.route.timing gave the report (a restart skips that step)
+      // synth.route.timing_si: the routed coupling pairs detail_router.timing gave the report (a restart skips that step)
       if (s.HasMember("si") && s["si"].GetBool()) {
         const auto si_file = loaded.dir / "si.json";
         rapidjson::Document si;
@@ -11138,10 +11207,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       steps_restore_result(res, s["result"]);
       if (loaded.binary_differs) {
-        res.recipe_steps.emplace_back("steps: the pass.timing entry was written by another binary");
+        res.recipe_steps.emplace_back("steps: the signoff.timing entry was written by another binary");
       }
       res.recipe_steps.emplace_back("steps: restarted at " + flow_steps->plan().from + " from " + loaded.dir.string());
-    } else if (!flow_steps->before_from("pass.timing")) {
+    } else if (!flow_steps->before_from("signoff.timing")) {
       std::vector<st::File_entry> files{
           { fs::absolute(net_dir), true},
           {fs::absolute(qor_path), true}
@@ -11158,13 +11227,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         if (!same) {
           std::error_code ec;
-          fs::create_directories(flow_steps->entry_dir("pass.timing"), ec);
-          std::ofstream(flow_steps->entry_dir("pass.timing") / "rc.json") << text;
+          fs::create_directories(flow_steps->entry_dir("signoff.timing"), ec);
+          std::ofstream(flow_steps->entry_dir("signoff.timing") / "rc.json") << text;
           files.push_back({"rc.json", false});
           rc_note = "entry";
         }
       }
-      // synth.route.timing_si: the routed coupling pairs the report times, set by pass.route.timing (skipped by a restart)
+      // synth.route.timing_si: the routed coupling pairs the report times, set by detail_router.timing (skipped by a restart)
       if (route_si_couplings) {
         rapidjson::StringBuffer sib;
         rapidjson::Writer<rapidjson::StringBuffer> siw(sib);
@@ -11179,8 +11248,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         siw.EndArray();
         std::error_code ec;
-        fs::create_directories(flow_steps->entry_dir("pass.timing"), ec);
-        std::ofstream(flow_steps->entry_dir("pass.timing") / "si.json") << std::string_view{sib.GetString(), sib.GetSize()};
+        fs::create_directories(flow_steps->entry_dir("signoff.timing"), ec);
+        std::ofstream(flow_steps->entry_dir("signoff.timing") / "si.json") << std::string_view{sib.GetString(), sib.GetSize()};
         files.push_back({"si.json", false});
       }
       rapidjson::StringBuffer sb;
@@ -11215,16 +11284,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (!routed_def.empty()) {
         files.push_back({fs::absolute(routed_def), true});
       }
-      flow_steps->save_entry("pass.timing", files, std::string_view{sb.GetString(), sb.GetSize()});
+      flow_steps->save_entry("signoff.timing", files, std::string_view{sb.GetString(), sb.GetSize()});
     }
   }
   if (flow_steps) {
-    flow_steps->stop_after("pass.route.hold_repair");  // --until any step up to here stops at this boundary
+    flow_steps->stop_after("detail_router.hold_repair");  // --until any step up to here stops at this boundary
   }
 
   // ---- 4. STA -----------------------------------------------------------------
   const std::string timing_path = root + "/timing.json";
-  std::string sta_qor = steps_sta_qor;  // --from pass.place.save: the recorded report, not run again
+  std::string sta_qor = steps_sta_qor;  // --from physical_cache.store: the recorded report, not run again
   const auto report_engine = synth_set(opts, "timing.engine", "fast");
   if (run_sta && !macro_plan_only && report_engine == "fast" && !save_resume) {
     // The native engine (pass/timing): the placed RC after placement, else the synthesis wire estimate.
@@ -11242,7 +11311,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                         "add --set synth.timing.engine=opentimer, or drop synth.spef (placement provides RC)"};
       }
     }
-    Phase_timer phase(res, "pass.timing");
+    Phase_timer phase(res, "signoff.timing");
     livehd::timing::fast::Report_inputs in;
     in.physical_clock_tree = physical_clock_ready;
     if (use_critical_targets) {
@@ -11397,11 +11466,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                              hit ? 1 : 0, cache_on && !hit ? 1 : 0, digestable ? "true" : "false", lookup_ms);
     }
     std::ofstream(timing_path) << sta_qor << '\n';
-    res.recipe_steps.emplace_back("pass.timing engine:fast");
+    res.recipe_steps.emplace_back("signoff.timing engine:fast");
     if (user_workdir) {
       res.outputs.push_back(timing_path);
     }
   } else if (run_sta && !macro_plan_only && !save_resume) {
+    Phase_timer phase(res, "signoff.timing");
     std::string files = sta_liberty;
     if (!sdc.empty()) {
       files += "," + (physical_clock_ready ? clock_sdc_path : sdc);
@@ -11442,7 +11512,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
 
   if (flow_steps && run_sta && !macro_plan_only) {
-    flow_steps->stop_after("pass.timing");  // --until pass.timing (or --only pass.timing): timing.json is written
+    flow_steps->stop_after("signoff.timing");  // --until signoff.timing (or --only signoff.timing): timing.json is written
   }
   // Stage timing reruns on fresh and restored placement alike; a restored
   // QoR or report from an earlier run never stands in for it.
@@ -11450,7 +11520,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   std::optional<stage::Stage_timing> stage_timing;
   if (run_place) {
     if (run_stage_timing) {
-      Phase_timer phase(res, "pass.place.stage_timing");
+      Phase_timer phase(res, "signoff.stage_timing");
       if (!stage_timer) {
         stage_timer = make_stage_timer(usyn_liberty, sdc, top, bundle_path, place_options.lefs, root + "/place", *stage_clock, stage_timing_uncertainty,
                                        std::max(0.0, std::strtod(resolve_io_load(opts, usyn_liberty).c_str(), nullptr)));
@@ -11463,7 +11533,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       }
       stage_timing = stage_timing_report(*stage_timer, *graph, rc.get(), root + "/place/out.def", stage_timing_path);
-      res.recipe_steps.emplace_back("pass.place.stage_timing");
+      res.recipe_steps.emplace_back("signoff.stage_timing");
       if (user_workdir) {
         res.outputs.push_back(stage_timing_path);
       }
@@ -11472,11 +11542,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       fs::remove(stage_timing_path, ec);
     }
   }
-  // The entry of pass.place.save: the pass.timing entry (its files and state) plus the report's STA and the result so far.
-  if (steps_tail && !save_resume && !flow_steps->before_from("pass.place.save")) {
+  // The entry of physical_cache.store: the signoff.timing entry (its files and state) plus the report's STA and the result so far.
+  if (steps_tail && !save_resume && !flow_steps->before_from("physical_cache.store")) {
     namespace st = lhd::steps;
-    const auto t240 = flow_steps->entry_dir("pass.timing");
-    const auto edir = flow_steps->entry_dir("pass.place.save");
+    const auto t240 = flow_steps->entry_dir("signoff.timing");
+    const auto edir = flow_steps->entry_dir("physical_cache.store");
     const auto e240 = livehd::file_utils::read_file((t240 / "entry.json").string());
     const auto s240 = livehd::file_utils::read_file((t240 / "state.json").string());
     std::error_code ec;
@@ -11495,7 +11565,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const std::string path = f["path"].GetString();
         if (f["ref"].GetBool()) {
           files.push_back({path, true});
-        } else if (path != "state.json") {  // an owned file of the pass.timing entry (rc.json): copied, it is small
+        } else if (path != "state.json") {  // an owned file of the signoff.timing entry (rc.json): copied, it is small
           fs::copy_file(t240 / path, edir / path, fs::copy_options::overwrite_existing, ec);
           files.push_back({path, false});
         }
@@ -11511,11 +11581,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       rapidjson::StringBuffer sb;
       rapidjson::Writer<rapidjson::StringBuffer> w(sb);
       s.Accept(w);
-      flow_steps->save_entry("pass.place.save", files, std::string_view{sb.GetString(), sb.GetSize()});
+      flow_steps->save_entry("physical_cache.store", files, std::string_view{sb.GetString(), sb.GetSize()});
     }
   }
   if (flow_steps) {
-    flow_steps->stop_after("pass.place.stage_timing");  // --until pass.place.stage_timing: every report but the save's
+    flow_steps->stop_after("signoff.stage_timing");  // --until signoff.stage_timing: every report but the save's
   }
   if (run_place) {
     rapidjson::Document placement, timing;
@@ -11700,8 +11770,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // after every output of the placement is written, and before the physical cache keeps it
     throw *unroutable_stop;
   }
+  livehd::placement::flow_trace::leave();
   if (physical_cache && !restored_library) {
-    Phase_timer phase(res, "pass.place.save");
+    Phase_timer phase(res, "physical_cache.store");
     try {
       physical_cache->publish(net_dir, root + "/place", route_dir);
     } catch (const std::exception& error) {
@@ -11745,7 +11816,7 @@ void gui_report_failure(const Result& res) {
   }
 }
 
-// lhd pcrs-replay DEF OUT_DIR [--clock-port PORT]... synth ARGS...: the final PCRS clock build (pass.pcrs.clock.final) alone
+// lhd pcrs-replay DEF OUT_DIR [--clock-port PORT]... synth ARGS...: the final PCRS clock build (final_plan.clock_tree) alone
 // on a placed DEF, with the placement options the given `lhd synth` arguments resolve to. The graph is rebuilt from the DEF
 // connectivity, so it carries no clock roles: the clock ports are the --clock-port names, else the DEF pins with USE CLOCK,
 // else the ports of the SDC's create_clock. pcrs_clock.json and pcrs_clock.def go to OUT_DIR.

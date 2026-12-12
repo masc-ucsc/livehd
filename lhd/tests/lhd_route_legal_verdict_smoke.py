@@ -43,7 +43,7 @@ def run(name, extra=(), code=0):
 
 
 passes = run('passes', ['--set', 'synth.place.legroute.real_share=0.8'])
-assert 'pass.route' in passes['recipe'], passes.get('error')
+assert 'detail_router.route' in passes['recipe'], passes.get('error')
 verdict = json.loads((root / 'passes/synth/route/legal_verdict.json').read_text())
 assert not verdict['legal_frame']['failure']['failed'], verdict['legal_frame']['failure']
 assert verdict['legal_frame']['failure']['model'] == 'real, legal frame', verdict['legal_frame']['failure']
@@ -57,7 +57,7 @@ assert stopped['status'] == 'fail' and stopped['error']['class'] == 'unroutable'
 message = stopped['error']['message']
 assert 'legal frame' in message and 'legal_verdict.json' in message, message
 assert 'continue_on_failure=true' in stopped['error']['hint'], stopped['error']
-assert 'pass.route' not in stopped['recipe'], stopped['recipe']
+assert 'detail_router.route' not in stopped['recipe'], stopped['recipe']
 work = root / 'stopped/synth'
 verdict = json.loads((work / 'route/legal_verdict.json').read_text())
 assert verdict['legal_frame']['failure']['failed'], verdict['legal_frame']['failure']

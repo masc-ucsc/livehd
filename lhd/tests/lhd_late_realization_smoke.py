@@ -54,12 +54,12 @@ for iteration in range(3):
     value = json.loads(result.read_text())
     recipe = value['recipe']
     assert ('pass.place.realization_history.loaded' in recipe) == (iteration == 1), recipe
-    assert 'pass.place.restore' not in recipe, recipe
-    reset = next(step for step in recipe if step.startswith('pass.pcrs.reset.after_gr.nets='))
+    assert 'physical_cache.lookup' not in recipe, recipe
+    reset = next(step for step in recipe if step.startswith('global_router.realize_reset.nets='))
     assert int(reset.rsplit('=', 1)[1]) > 0, reset
-    clock = next(step for step in recipe if step.startswith('pass.pcrs.clock.buffers='))
-    gr_size = next(step for step in recipe if step.startswith('pass.place.resize_at_gr.'))
-    final_size = next(step for step in recipe if step.startswith('pass.route.final_size.'))
+    clock = next(step for step in recipe if step.startswith('final_plan.clock_tree.buffers='))
+    gr_size = next(step for step in recipe if step.startswith('global_router.resize.'))
+    final_size = next(step for step in recipe if step.startswith('detail_router.final_size.'))
     assert recipe.index(gr_size) < recipe.index(reset) < recipe.index(clock) < recipe.index(final_size), recipe
     cleanup = (work/'synth/place/buffer_cleanup.jsonl').read_text().splitlines()
     assert cleanup and 'virtual_trees' in json.loads(cleanup[-1]), cleanup
@@ -136,9 +136,9 @@ for key in command[command.index('--set') + 1::2]:
     early_clock_command.extend(['--set', key])
 subprocess.run(early_clock_command, check=True)
 early = json.loads(result.read_text())
-assert any(step.startswith('pass.place.realize_buffers.expanded=') for step in early['recipe']), early['recipe']
-assert not any(step.startswith('pass.pcrs.reset.after_gr') for step in early['recipe']), early['recipe']
+assert any(step.startswith('global_router.realize_buffers.expanded=') for step in early['recipe']), early['recipe']
+assert not any(step.startswith('global_router.realize_reset') for step in early['recipe']), early['recipe']
 assert early['qor']['place']['route']['unrouted'] == 0, early['qor']['place']['route']
-clock = next(i for i, step in enumerate(early['recipe']) if step.startswith('pass.pcrs.clock.buffers='))
-data = next(i for i, step in enumerate(early['recipe']) if step.startswith('pass.place.realize_buffers.expanded='))
+clock = next(i for i, step in enumerate(early['recipe']) if step.startswith('final_plan.clock_tree.buffers='))
+data = next(i for i, step in enumerate(early['recipe']) if step.startswith('global_router.realize_buffers.expanded='))
 assert clock < data and early['qor']['place']['route']['complete'], early['recipe']

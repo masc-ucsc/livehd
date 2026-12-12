@@ -32,7 +32,7 @@ opt_in = ['--set', 'synth.place.macro.legalize_cells=true']
 ok = run('plain', opt_in)
 assert ok.returncode == 0, ok.text[-1500:]
 assert (root / 'plain/synth/place/out.def').is_file()
-for flag in ('synth.place.macro.snap=true', 'synth.place.macro.pin_adjust=true', 'synth.place.macro.align_weight=10'):
+for flag in ('synth.place.macro.snap=true', 'synth.place.macro.pin_adjust=true', 'synth.place.macro.align.weight=10'):
     bad = run('bad', opt_in + ['--set', flag])
     assert bad.returncode != 0, flag
     text = bad.text

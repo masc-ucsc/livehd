@@ -86,8 +86,8 @@ endmodule
     hints[0]['value']=2
     metadata.write_text(json.dumps(hints,indent=2))
     warm=run('warm')
-    assert any(p['name']=='pass.place.restore' for p in warm['phases']),warm['phases']
-    assert not any(p['name']=='pass.place' for p in warm['phases']),warm['phases']
+    assert any(p['name']=='physical_cache.lookup' for p in warm['phases']),warm['phases']
+    assert not any(p['name']=='fp_plan.frame' for p in warm['phases']),warm['phases']
     assert (root/'work/synth/place/out.def').read_bytes()==before
     bundle=json.loads(output.read_text())
     assert next(x for x in bundle if x['class']=='foreign.second')['value']==3

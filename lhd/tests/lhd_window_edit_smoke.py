@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""synth.place.window.*: a windowed macro move on a finished lhd.steps=light run (--from pass.pcrs.clock.final). The
+"""synth.place.window.*: a windowed macro move on a finished lhd.steps=light run (--from final_plan.clock_tree). The
 moved run keeps the macro at the requested position through the final clock tree and legalization; its matched control
 (place.window.apply=false) leaves the macro where it was; both are legal and report the same box."""
 import json
@@ -90,7 +90,7 @@ move = f'synth.place.window.move={name},{to:.3f},{y:.3f}'
 def trial(tag, extra, code=0):
     w = root / tag
     shutil.copytree(base, w, symlinks=True)
-    value = run(flow(w) + ['--from', 'pass.pcrs.clock.final', '--set', move] + extra, tag, code)
+    value = run(flow(w) + ['--from', 'final_plan.clock_tree', '--set', move] + extra, tag, code)
     return w, value
 
 
@@ -117,9 +117,9 @@ assert value['qor']['place']['legal'], value['qor']['place']
 
 # The edit needs a checkpoint to start from, and a macro to move.
 refused = run(flow(root / 'fresh') + ['--set', move], 'fresh', 2)
-assert '--from pass.pcrs.clock.final' in refused['error']['hint'], refused['error']
+assert '--from final_plan.clock_tree' in refused['error']['hint'], refused['error']
 w = root / 'unknown'
 shutil.copytree(base, w, symlinks=True)
-refused = run(flow(w) + ['--from', 'pass.pcrs.clock.final', '--set', 'synth.place.window.move=nothing,1,1'], 'unknown', 7)
+refused = run(flow(w) + ['--from', 'final_plan.clock_tree', '--set', 'synth.place.window.move=nothing,1,1'], 'unknown', 7)
 assert 'nothing' in refused['error']['message'], refused['error']
 print('ok')

@@ -45,7 +45,7 @@ cold = run('cold', ['--set', 'synth.place=true', '--emit-dir', f'def:{root}/def'
                     '--emit', f'verilog:{root}/placed.v'])
 place = cold['qor']['place']
 assert place['legal'] and place['mode'] == 'full', place
-assert 'pass.place.resynth' in cold['recipe'], cold['recipe']
+assert 'final_plan.resynth' in cold['recipe'], cold['recipe']
 assert (root/'W/synth/place/wl_resynth/report.json').is_file()
 assert (root/'def/out.def').is_file()
 exported_lefs = json.loads((root/'def/lefs.json').read_text())
@@ -53,7 +53,7 @@ assert len(exported_lefs) == 2, exported_lefs
 for name, original in zip(exported_lefs, ['sky130hd.tlef', 'sky130hd.lef']):
     assert (root/'def'/name).read_bytes() == (libdir/original).read_bytes()
     assert str(root/'def'/name) in cold['outputs'], cold['outputs']
-assert any(p['name'] == 'pass.place' for p in cold['phases']), cold['phases']
+assert any(p['name'] == 'fp_plan' for p in cold['phases']), cold['phases']
 sta = cold['qor']['sta']['designs'][0]
 assert sta['parasitics']['nets'] > 0 and sta['parasitics']['identity'] == place['rc_identity'], sta
 assert 'wns' in sta and 'tns' in sta, sta
@@ -100,8 +100,8 @@ if os.environ.get('MAPPER', 'abc') == 'abc':
         assert io['fired'] == io['accepted'] == io['restarts'] == 0, io
         assert all(c['used'] == c['placed'] for c in io['colors']), io
         assert repeat['qor']['sta']['designs'][0]['max_delay'] == sta['max_delay']
-        assert not any(p['name'] in ('pass.place.resize', 'pass.place.repair',
-                                    'pass.place.io_resynth') for p in repeat['phases'])
+        assert not any(p['name'] in ('final_plan.resize', 'final_plan.repair',
+                                    'fp_plan.boundary_resynth') for p in repeat['phases'])
     original_sdc = sdc.read_text()
     sdc.write_text(original_sdc.replace('set_output_delay -clock virtual 0 ',
                                       'set_output_delay -clock virtual 1 '))
@@ -139,7 +139,7 @@ assert not td['skipped_setup_met'] and 1 <= len(td['rounds']) <= 2, td
 assert (len(td['rounds']) == 2 or td['rounds'][-1]['stopped_unconverged']
         or td['timing_budget_exhausted']), td['rounds']
 assert td['initial_timing_source'] == 'post_synthesis_estimated_wire' and max(td['initial_weights'].values()) > 1, td
-assert 'pass.place.post_synth_timing' in [p['name'] for p in timed['phases']]
+assert 'fp_plan.net_weights' in [p['name'] for p in timed['phases']]
 
 # Exercise the full final-GP hook and persistence path alongside the formal
 # libraries linked into lhd. Missing routing-access candidates must fall back.
@@ -215,7 +215,7 @@ assert resized['qor']['place']['halo']['x_um'] == 0
 assert resized['qor']['place']['resize']['attempts'] <= 24
 assert resized['qor']['place']['repair']['attempts'] <= 24
 phases = [p['name'] for p in resized['phases']]
-assert phases.index('pass.place.resize') < phases.index('pass.place.repair')
+assert phases.index('final_plan.resize') < phases.index('final_plan.repair')
 eco_connected = run("eco_connectivity", ["--set", "synth.place=true", "--set", "synth.place.resize=true",
                                        "--set", "synth.place.legalize.eco_connectivity_weight=1"])
 assert eco_connected["qor"]["place"]["legal"]
@@ -235,7 +235,7 @@ assert new_report['engine'] == 'new' and 1 <= len(new_report['rounds']) <= 4, ne
 assert new_report['after']['wns_ps'] >= new_report['before']['wns_ps'] - 1e-3, new_report
 assert new_report['after']['tns_ps'] >= new_report['before']['tns_ps'] - 1e-3, new_report
 new_phases = [p['name'] for p in resized_new['phases']]
-assert 'pass.place.resize' in new_phases and 'pass.place.repair' not in new_phases, new_phases
+assert 'final_plan.resize' in new_phases and 'final_plan.repair' not in new_phases, new_phases
 run('bad_engine', ['--set', 'synth.place=true', '--set', 'synth.place.resize=true',
                    '--set', 'synth.place.resize.engine=fast'], False)
 resynth = run('resynth', ['--set', 'synth.place=true', '--set', 'synth.place.wl_resynth=false'])
@@ -243,7 +243,7 @@ assert resynth['qor']['place']['legal']
 assert 0 < resynth['qor']['place']['resynth']['attempts'] <= 4
 assert not any(s.startswith('pass.place.wl_resynth.') for s in resynth['recipe'])
 wirelength = run('wirelength', ['--set', 'synth.place=true', '--set', 'synth.place.resynth=false'])
-assert 'pass.place.resynth' not in wirelength['recipe']
+assert 'final_plan.resynth' not in wirelength['recipe']
 assert any(s.startswith('pass.place.wl_resynth.') for s in wirelength['recipe'])
 run('bad_resynth', ['--set', 'synth.place.resynth=true'], False)
 run('bad_resize', ['--set', 'synth.place.resize=true'], False)

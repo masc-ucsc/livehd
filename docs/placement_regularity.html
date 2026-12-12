@@ -62,7 +62,7 @@ default is 2). A hierarchy candidate needs <em>more</em> than that many movable 
 one- and few-macro tiles would never become hierarchy candidates: they would fall back to unsnapped color centroids and the
 floorplan snap would not be exercised. With 0, every repeated tile (four or more siblings under one parent,
 <code>synth.place.fp.min_copies</code>) is a snap-eligible hierarchy candidate. Snapshots are required: missing stage data fails the run.
-The optional <code>--snap-mode alignment|symmetry</code> sets <code>synth.place.macro.snap_mode</code> for the macro stage.</p>
+The optional <code>--snap-mode alignment|symmetry</code> sets <code>synth.place.macro.snap.mode</code> for the macro stage.</p>
 <p>The mesh and hierarchy cases start with all macros movable. The serpentine imports a generated DEF containing
 only its four corner macros as FIXED components; all 28 other macros and all standard cells remain movable.
 The runner verifies each fixed corner survives unchanged and that the macro-stage handoff preserves every macro.

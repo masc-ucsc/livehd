@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Flow steps, the placement boundaries: the entries of pass.pcrs.clock.final
-and pass.place.final_legalize carry the placed graph, the frame DEF, the RC and the in-memory state the later steps
+"""Flow steps, the placement boundaries: the entries of final_plan.clock_tree
+and global_router carry the placed graph, the frame DEF, the RC and the in-memory state the later steps
 continue (the retained placement session, IO resynthesis, the area-retry carry; pass/place/placed_checkpoint.hpp).
 R1: the graph saved in an entry iterates as the live one (LHD_STEPS_DEBUG). R2: each entry's frame DEF round-trips.
-R3: a full run with lhd.steps=light, then --from pass.place.final_legalize and --from pass.pcrs.clock.final on its
-workdir, and a fresh --until pass.place.optimize followed by --from pass.pcrs.clock.final, all give the same placement
+R3: a full run with lhd.steps=light, then --from global_router and --from final_plan.clock_tree on its
+workdir, and a fresh --until final_plan.optimize followed by --from final_plan.clock_tree, all give the same placement
 DEF, routed DEF, timing.json and placement QoR as the uninterrupted run."""
 import json
 import os
@@ -74,7 +74,7 @@ env = dict(os.environ, LHD_STEPS_DEBUG='1')
 _, p = run(flow(w), 'full', env=env)
 assert p.stderr.count('steps: R1 graph order same') >= 2 and 'R1 graph order DIFFERS' not in p.stderr, p.stderr[-3000:]  # R1
 ref = outputs(w)
-for step in ('170-pass.pcrs.clock.final', '180-pass.place.final_legalize'):
+for step in ('170-final_plan.clock_tree', '180-global_router'):
     entry = w / 'steps' / step / 'entry'
     state = json.loads((entry / 'state.json').read_text())
     assert state['frame_exact'] == 'true', (step, state['frame_exact'])  # R2
@@ -83,15 +83,15 @@ for step in ('170-pass.pcrs.clock.final', '180-pass.place.final_legalize'):
     assert {'graph', 'frame.def', 'session.bin'} <= files, (step, files)
 
 # R3 on the full run's workdir: the later boundary first (the earlier restart writes a new entry of the later one)
-run([lhd, 'synth', '--workdir', str(w), '--from', 'pass.place.final_legalize'], 'r180')
-same(ref, outputs(w), '--from pass.place.final_legalize')
-run([lhd, 'synth', '--workdir', str(w), '--from', 'pass.pcrs.clock.final'], 'r170')
-same(ref, outputs(w), '--from pass.pcrs.clock.final')
+run([lhd, 'synth', '--workdir', str(w), '--from', 'global_router'], 'r180')
+same(ref, outputs(w), '--from global_router')
+run([lhd, 'synth', '--workdir', str(w), '--from', 'final_plan.clock_tree'], 'r170')
+same(ref, outputs(w), '--from final_plan.clock_tree')
 
-# R3 from a partial run: --until pass.place.optimize writes the clock entry and stops
+# R3 from a partial run: --until final_plan.optimize writes the clock entry and stops
 w2 = root / 'w2'
-part, _ = run(flow(w2) + ['--until', 'pass.place.optimize'], 'until160')
+part, _ = run(flow(w2) + ['--until', 'final_plan.optimize'], 'until160')
 assert part['steps']['partial'], part['steps']
-run([lhd, 'synth', '--workdir', str(w2), '--from', 'pass.pcrs.clock.final'], 'w2_r170')
-same(ref, outputs(w2), '--until pass.place.optimize, then --from pass.pcrs.clock.final')
+run([lhd, 'synth', '--workdir', str(w2), '--from', 'final_plan.clock_tree'], 'w2_r170')
+same(ref, outputs(w2), '--until final_plan.optimize, then --from final_plan.clock_tree')
 print('ok')

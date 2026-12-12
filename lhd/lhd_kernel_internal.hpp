@@ -703,7 +703,8 @@ namespace phase_mem = livehd::debug::phase_mem;
 class Phase_timer {
 public:
   Phase_timer(Result& res, std::string_view name)
-      : res_(res), name_(name), t0_(std::chrono::steady_clock::now()), cpu0_ms_(process_cpu_ms()) {
+      : res_(res), name_(name), t0_(std::chrono::steady_clock::now()), cpu0_ms_(process_cpu_ms()), first_row_(res.phase_ms.size()),
+        first_cpu_row_(res.phase_cpu_ms.size()) {
     bench_.begin_phase(name_);  // `lhd --bench`: every timed phase is a phase of the trace (a no-op otherwise)
     if (phase_mem::on()) {
       phase_mem::sample_peak();
@@ -768,8 +769,18 @@ public:
     } catch (...) {  // NOLINT(bugprone-empty-catch) — a step record must never abort the run it describes
     }
     try {
-      res_.phase_ms.emplace_back(std::move(name_), dt.count());
-      res_.phase_cpu_ms.emplace_back(res_.phase_ms.size() - 1, cpu_ms);
+      // The trace and step manifest measure the full interval. The result rows are additive: all descendants
+      // have already appended their exclusive times, so subtract each row exactly once, even for deeper nesting.
+      double own_ms = dt.count();
+      double own_cpu_ms = cpu_ms;
+      for (size_t i = first_row_; i < res_.phase_ms.size(); ++i) {
+        own_ms -= res_.phase_ms[i].second;
+      }
+      for (size_t i = first_cpu_row_; i < res_.phase_cpu_ms.size(); ++i) {
+        own_cpu_ms -= res_.phase_cpu_ms[i].second;
+      }
+      res_.phase_ms.emplace_back(std::move(name_), std::max(0.0, own_ms));
+      res_.phase_cpu_ms.emplace_back(res_.phase_ms.size() - 1, std::max(0.0, own_cpu_ms));
     } catch (...) {  // NOLINT(bugprone-empty-catch) — see above: dropping the row is the fix
     }
   }
@@ -788,6 +799,8 @@ private:
   std::string                           name_;
   std::chrono::steady_clock::time_point t0_;
   double                                cpu0_ms_  = 0;  // process CPU when the phase started
+  size_t                                first_row_;
+  size_t                                first_cpu_row_;
   bool                                  done_     = false;
   uint64_t                              start_kb_ = 0;  // LHD_PHASE_MEM: resident memory when the phase started
   uint64_t                              peak_kb_  = 0;

@@ -49,7 +49,7 @@ def run(name, extra=(), success=True, emit=True, lefs=default_lefs):
 
 # Without routing: the placed DEF is the deliverable and nothing is routed.
 plain = run('plain')
-assert 'route' not in plain['qor']['place'] and 'pass.route' not in plain['recipe'], plain['recipe']
+assert 'route' not in plain['qor']['place'] and 'detail_router.route' not in plain['recipe'], plain['recipe']
 assert not plain['qor']['place']['cells_legalized'], plain['qor']['place']
 
 # With routing: one command, one routed and complete DEF, wires in it, cells still on sites.
@@ -58,7 +58,7 @@ route = routed['qor']['place']['route']
 assert route['complete'] and route['unrouted'] == 0 and route['findings'] == 0, route
 # Tie cells beside their load: a far tie is a long wire for a constant (it once made Sky130HD routing 20 times slower).
 assert route['ties'] >= 1 and route['ties_far'] == 0, route
-assert 'pass.route' in routed['recipe'], routed['recipe']
+assert 'detail_router.route' in routed['recipe'], routed['recipe']
 delivered = (root / 'routed_def/out.def').read_text()
 assert delivered == Path(route['routed_def']).read_text(), 'the emitted DEF is the routed one'
 assert ' ROUTED ' in delivered and 'NEW met' in delivered, 'no wires in the delivered DEF'
@@ -72,7 +72,7 @@ assert placed_def != delivered
 Path(route['routed_def']).unlink()
 (root / 'routed_def/out.def').unlink()
 warm = run('routed', ['--set', 'synth.route=true'])
-assert 'pass.place.restore' in warm['recipe'], warm['recipe']
+assert 'physical_cache.lookup' in warm['recipe'], warm['recipe']
 assert delivered == (root / 'routed_def/out.def').read_text() == Path(route['routed_def']).read_text()
 assert warm['qor']['place']['route'] == route
 
@@ -90,7 +90,7 @@ clock = run('clock_stage', ['--set', 'synth.route=true', '--set', 'synth.clock.r
             emit=False, lefs=f'{colored_tech},{colored_cells}')
 clock_route = clock['qor']['place']['route']
 assert clock_route['complete'] and clock_route['unrouted'] == 0 and clock_route['findings'] == 0, clock_route
-assert 'pass.route.clock.cells=' in str(clock['recipe']), clock['recipe']
+assert 'global_router.clock_route.cells=' in str(clock['recipe']), clock['recipe']
 
 # One legalization without routing (synth.place.wished): wished positions through the optimization steps, and a legal
 # placed DEF at the end. Every placed cell is on a row and on the site grid.

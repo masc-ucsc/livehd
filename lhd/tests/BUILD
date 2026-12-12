@@ -3147,8 +3147,8 @@ sh_test(
     ],
 )
 
-# Flow steps, group 3 (route and after): --from/--only at pass.route, .timing, .post_size, .hold_repair and
-# pass.place.save give the uninterrupted run's files and QoR.
+# Flow steps, group 3 (route and after): --from/--only at detail_router.route, .timing, .post_size, .hold_repair and
+# physical_cache.store give the uninterrupted run's files and QoR.
 sh_test(
     name = "lhd_flow_steps_route_smoke",
     size = "small",
@@ -3160,7 +3160,7 @@ sh_test(
     ],
 )
 
-# A windowed macro move from the pass.pcrs.clock.final checkpoint, its matched control and the refusals.
+# A windowed macro move from the final_plan.clock_tree checkpoint, its matched control and the refusals.
 sh_test(
     name = "lhd_window_edit_smoke",
     size = "small",
@@ -3172,7 +3172,7 @@ sh_test(
     ],
 )
 
-# Flow steps, group 2 (placement boundaries): restarts at pass.pcrs.clock.final and pass.place.final_legalize give the
+# Flow steps, group 2 (placement boundaries): restarts at final_plan.clock_tree and global_router give the
 # uninterrupted run's DEFs, timing and QoR (pass/place/placed_checkpoint.hpp).
 sh_test(
     name = "lhd_flow_steps_placed_smoke",
@@ -3185,8 +3185,8 @@ sh_test(
     ],
 )
 
-# Flow steps, group 4 (front end and early placement): restarts at pass.place.io_resynth, pass.place.virtual_buffers,
-# pass.place.optimize, the restart point of a step without its own entry, and the front-end rerun.
+# Flow steps, group 4 (front end and early placement): restarts at fp_plan.boundary_resynth, final_plan.virtual_buffers,
+# final_plan.optimize, the restart point of a step without its own entry, and the front-end rerun.
 sh_test(
     name = "lhd_flow_steps_rest_smoke",
     size = "small",

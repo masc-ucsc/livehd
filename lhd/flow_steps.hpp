@@ -40,9 +40,11 @@ struct Step_def {
   bool             rerun = false;
 };
 std::span<const Step_def> table();
+// The step a retired step name became (the names before the category grouping), "" for any other name.
+std::string_view retired_step(std::string_view name);
 // By name or by ordinal ("170"); nullptr when unknown.
 const Step_def*           find(std::string_view name_or_ordinal);
-// "pass.pcrs.clock.final (170), pass.timing (240)": the steps --from/--only accept, for error hints.
+// "final_plan.clock_tree (170), signoff.timing (240)": the steps --from/--only accept, for error hints.
 std::string               restartable_names();
 // Where `--from step` starts: the step itself when it has an entry checkpoint (or reruns), else the nearest such step
 // before it (the steps in between run again, from that state). nullptr when none.

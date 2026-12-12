@@ -263,7 +263,7 @@ int main(int argc, char** argv) {
     // not byte-identical to the flow). A workdir run with lhd.steps=light restarts the real step instead.
     std::fprintf(stderr,
                  "lhd pcrs-replay: kept for DEFs without a step checkpoint; on a workdir run with --set lhd.steps=light use "
-                 "`lhd step pass.pcrs.clock.final --workdir W` (the flow's own state, byte-identical)\n");
+                 "`lhd step final_plan.clock_tree --workdir W` (the flow's own state, byte-identical)\n");
     return lhd::pcrs_replay(argc, argv);
   }
   if (argc == 4 && std::string_view(argv[1]) == "--placement-snapshot-owner") {
