@@ -457,6 +457,44 @@ model with a profile (`Sail/intake/generate.sh --profile rv64imac`), the reading
 | rows | the tables of 135 kinds | the dispatches |
 | control layer | `LIFTRV64Sail/Arch_Model/` (fetch, decoder, traps, interrupts, CSR file, memory map, reset), the AMO fault fix-up | — |
 
+## G5c stage 2 (done): S and U modes, Sv39 and Sail's TLB, still read off Sail
+
+Stage 2 turns on S, U, Svbare and Sv39 in the RV64 profile (`configs/rv64imac_lift.json`; no Sail module changes)
+and adds the control layer for them by hand (delegation, SRET's handler, the S-mode CSRs, Sv39 translation, the
+page walk and Sail's 64-entry TLB, `LIFTRV64Sail/Arch_Model/Vmem.lean`). The instruction bodies stay read off Sail.
+
+- **Effects `ISem` has no statement for**: a translation's TLB fill before a read (`ISem`'s read does not change the
+  state), SC's check of the reservation against a translated address (an expression cannot translate), SRET's trap
+  return (`ISem`'s one `xret` is MRET's) and SFENCE.VMA's flush. Each is a write to a CSR number no instruction
+  reaches (0x8C2-0x8C6, after stage 1's reservation at 0x8C0, 0x8C1), with the same meaning in `Arch_Model`'s and
+  Sail's interface. The memory accesses of both interfaces translate (a write keeps its TLB fill; a write of 0 bytes
+  only translates: SC's fault check). `ISem` is unchanged.
+- **One shared change, a generalization of the reading** (`LIFT/ISemRead.lean`): a memory access of a state that is a
+  chain of writes on the current state is read as those writes, then the access on that state (the TLB fill before
+  a load or an AMO's read); a CSR read through the second interface of a state the expressions do not read, in a
+  branch condition or at a leaf, is read as those writes, then `rdcsr` (SC reads back its reservation check).
+  Inputs the reading accepted before read as before: RV32's terms and stage 1's other terms are unchanged.
+- **`SailPrim`'s fields** become translation-aware: each load and store as Sail's translation and access through
+  `sailIface64` (`vread`, `vwrite`, `vreadRes`, `vwriteRes`, under `XlatNT` and `XlatWNT`: the translation is
+  `XlatOK`, the physical read is `MemNT` and the physical write `WrNT`, with the access width first), the AMO's
+  translation and accesses (`amoTrans`, `rXrw`, `amoEa`, `amoRead`, `amoWrite`, under `AmoOK`: `AmoXlat`, then `RamOK`
+  on the fill), S and U enabled as misa's bits (`cES`, `cEU`), FIOM as the privilege and the envcfg CSRs (`fiom`),
+  SRET's handler (`sret`, for any privilege argument: the handler reads neither it nor its pc) and SFENCE.VMA's flush
+  (`flush`). 27 fields. `XlatOK` states what a term's several translations need of Sail's one: no failure in Sail's
+  monad, a fill that changes only Sail's TLB, a second translation on the fill with the same result and state, and a
+  fault `Arch_Model` names.
+- **136 kinds, all proved** by the bridge's proof: the new SFENCE.VMA and SRET in the tables, FENCE after a case on
+  FIOM (its FIOM-on case collapses by `simp`: every fence set is a barrier), SC after cases on its translation and its
+  reservation check.
+
+| piece | hand-written | generated / read from Sail |
+|---|---|---|
+| Sail's RV64 model | `configs/rv64imac_lift.json` (S, U, Svbare, Sv39 on) | `Sail/model/LeanRV64IMAC` |
+| instruction bodies (136 kinds) | — | `LIFTRV64Sail/ISemTerms.lean` |
+| per-kind equation, Sail side | the cases before FENCE's, SC's, the CSR kinds' and MRET's proofs; FENCE's FIOM-on case | `sail_read64.<NAME>` (136 kinds), the bridge's proof |
+| configuration | the effect numbers (`ISemIface.lean`, `Sail_Bridge/Iface.lean`), the translation-aware `SailPrim`, `XlatOK`, `XlatNT`, `XlatWNT`, `AmoXlat`, `AmoOK`, SFENCE.VMA's `match` as an `if` | — |
+| control layer | S/U, delegation, SRET, the S-mode CSRs, Sv39 translation, the page walk and the TLB, fetch with translation, the AMO fix-ups | — |
+
 ## Can `Arch_Model` itself be generated from Sail's Lean output?
 
 G1 shows that `Arch_Model`'s instructions follow a small set of shapes (state passing, result pairs,
@@ -483,8 +521,8 @@ the decoder) is small and stays written by hand, mirroring Sail by name as now. 
 
 ## When
 
-- G2 is done (above). G5a is done (above); G5c stage 1 (RV64IMAC, Machine mode) is done (above); G5b (RV32 for
-  SoomRV) and G5c's later stages are next in the plan.
+- G2 is done (above). G5a is done (above); G5c stages 1 (RV64IMAC, Machine mode) and 2 (S, U, Sv39) are done
+  (above); G5b (RV32 for SoomRV) and G5c's later stages are next in the plan.
 - G3 starts with or right after M4 (`Fast_Engine` covers what `Arch_Model` covers).
 - An ISA without a formal spec cannot use the generator. It gets a hand-written `Arch_Model` as its spec,
   or route 2, which derives the model from the RTL and needs no ISA spec.

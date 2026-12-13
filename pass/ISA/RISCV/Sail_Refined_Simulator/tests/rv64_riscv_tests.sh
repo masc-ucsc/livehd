@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# rv64_riscv_tests.sh OUT_DIR: LIFT's RV64 simulator (lift_run64, G5c stage 1) on riscv-tests, against Sail.
+# rv64_riscv_tests.sh OUT_DIR: LIFT's RV64 simulator (lift_run64, G5c) on riscv-tests, against Sail: the user suites
+# in physical (-p-) and virtual-memory (-v-) form, rv64mi-p and rv64si-p (Machine, Supervisor and User modes, Sv39).
 #   1. builds lift_run64 natively (build-opt.sh, NO_DEFAULT_ROOTS=1) into NATROOT (default OUT_DIR/natroot);
 #   2. `lift_run64 <test>` on every program of oracle_riscv_tests_rv64.tsv ($RISCV_TESTS/<test>): the verdict,
 #      steps and minstret of Sail's Lean RV64IMAC model (lift_oracle64), which agree with Spike's verdicts and
 #      sail_riscv_sim's steps (the table's header);
-#   3. with SAIL_SIM (sail_riscv_sim) set: lift_run64's commit log against sail_riscv_sim's trace with the
-#      configuration Sail/intake/configs/rv64imac_lift.json, on every program (commit_diff64.py: the same commits).
+#   3. with SAIL_SIM (sail_riscv_sim) set: lift_run64's commit log against sail_riscv_sim's trace (one block per
+#      step) with the configuration Sail/intake/configs/rv64imac_lift.json, on every program (commit_diff64.py: the
+#      same commits, each with its register, CSR and memory items at physical addresses and every PTE its page walks
+#      read).
 # Prints `PASS rv64_riscv_tests: ...` (exit 0) or one `FAIL ...` line per difference (exit 1).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,7 +40,7 @@ while IFS=$'\t' read -r test verdict steps minstret; do
   [[ "$verdict" == PASS ]] && npass=$((npass + 1))
   if [[ -n "${SAIL_SIM:-}" && -x "${SAIL_SIM:-}" ]]; then
     ndiff=$((ndiff + 1))
-    timeout 600 "$SAIL_SIM" --config "$CFG" --trace-instr --trace-reg --trace-mem --trace-platform \
+    timeout 600 "$SAIL_SIM" --config "$CFG" --trace-instr --trace-reg --trace-mem --trace-platform --trace-step \
       --trace-output "$d.sail" "$T/$test" > "$d.sail.out" 2>&1
     if python3 -I "$HERE/commit_diff64.py" --lift "$d.lift" --sail "$d.sail" --name "$test" > "$d.diff" 2>&1; then
       nsame=$((nsame + 1))

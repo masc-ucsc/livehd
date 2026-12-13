@@ -519,8 +519,8 @@ def hartSupports (merge_var : extension) : Bool :=
   | .Ext_D => (false && (hartSupports Ext_F))
   | .Ext_B => false
   | .Ext_V => false
-  | .Ext_S => false
-  | .Ext_U => false
+  | .Ext_S => true
+  | .Ext_U => true
   | .Ext_H => false
   | .Ext_Zicbom => false
   | .Ext_Zicbop => false
@@ -592,9 +592,9 @@ def hartSupports (merge_var : extension) : Bool :=
   | .Ext_Zvksg => ((hartSupports Ext_Zvks) && (hartSupports Ext_Zvkg))
   | .Ext_Sscofpmf => false
   | .Ext_Sstc => false
-  | .Ext_Svbare => false
+  | .Ext_Svbare => true
   | .Ext_Sv32 => ((false : Bool) && (xlen == 32))
-  | .Ext_Sv39 => ((false : Bool) && (xlen == 64))
+  | .Ext_Sv39 => ((true : Bool) && (xlen == 64))
   | .Ext_Sv48 => ((false : Bool) && (xlen == 64))
   | .Ext_Sv57 => ((false : Bool) && (xlen == 64))
   | .Ext_Svinval => false

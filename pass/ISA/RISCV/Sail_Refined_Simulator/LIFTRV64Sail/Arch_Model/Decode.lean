@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c stage 1), `Arch_Model`: the decoder
+# LIFT route 1 on RV64 (G5c), `Arch_Model`: the decoder
 
 Route 1's RV32 decoder (`LIFTRVSail/Arch_Model/Decode.lean`) at RV64: the RV64 patterns of Sail's `encdec` and
 `encdec_compressed` decode (6-bit shift amounts, `ADDIW`, the `*W` operations, `LD`, `LWU`, `SD`, `C.LD`, `C.SD`,
@@ -8,11 +8,13 @@ Route 1's RV32 decoder (`LIFTRVSail/Arch_Model/Decode.lean`) at RV64: the RV64 p
 (word and doubleword; `AMOCAS` needs Zacas and the byte and half-word forms Zabha, both off) and LR/SC, each when
 `misa.A` is set (Sail's `currentlyEnabled Ext_Zaamo`, `Ext_Zalrsc`). Proved equal to Sail's decoder for every word
 (`Sail_Bridge/Decode.lean`, `ext_decode_eq`, `ext_decode_compressed_eq`); `lift_decode64` (`Sail_Oracle/Decode.lean`,
-`tests/rv64_decode_test.sh`) also compares the two on 2.9 million decodes.
+`tests/rv64_decode_test.sh`) also compares the two on 3.6 million decodes.
 
 Facts of this configuration the decoder uses: every 5-bit register field is a register (the E base is off);
 `MUL*` need M or Zmmul, `DIV*` and `REM*` need M (both follow `misa.M`); CSR instructions need Zicsr and `FENCE.I`
-Zifencei (both on); `SFENCE.VMA` needs S and `LPAD` Zicfilp (both off), so those words are `ILLEGAL`. The compressed
+Zifencei (both on); `SFENCE.VMA` decodes when virtual memory is supported (Sv39, which follows misa.S: Sail's
+`virtual_memory_supported() | not(sfence_vma_illegal_if_svbare_only)`, the second false here); `LPAD` needs
+Zicfilp (off), so its words are `ILLEGAL`. The compressed
 decoder is Sail's with Zca on; `run_hart_active` executes its result only when Zca is on (`misa.C`), as Sail does.
 -/
 import LIFTRV64Sail.Arch_Model.Csr
@@ -205,6 +207,8 @@ def ext_decode (m : Machine) (w : BitVec 32) : Instr :=
     else if w == 0x10200073#32 then .SRET
     else if w == 0x00100073#32 then .EBREAK
     else if w == 0x10500073#32 then .WFI
+    else if funct7 == 0b0001001#7 && funct3 == 0b000#3 && rd == 0#5 then
+      (if virtual_memory_supported m then .SFENCE_VMA rs1 rs2 else .ILLEGAL w)
     else if funct3.extractLsb 1 0 == 0b00#2 then .ILLEGAL w
     else if !currentlyEnabled m .Ext_Zicsr then .ILLEGAL w
     else if funct3.extractLsb 2 2 == 0#1 then

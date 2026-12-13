@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# rv64_oracle_riscv_tests.sh OUT_DIR: lift_oracle64 (Sail's RV64IMAC model, LIFT G5c) on every riscv-tests
+# rv64_oracle_riscv_tests.sh OUT_DIR: lift_oracle64 (Sail's RV64IMAC model with S, U and Sv39, LIFT G5c) on every riscv-tests
 # program of oracle_riscv_tests_rv64.tsv
 # ($RISCV_TESTS/<test>, riscv-tests' build/isa), each against its expected verdict, steps and
 # minstret. Needs formal/lean/.lake/build/bin/lift_oracle64 (rv64_sail_oracle_test.sh builds it).

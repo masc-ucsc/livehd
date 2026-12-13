@@ -1,9 +1,10 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c stage 1), `Arch_Model`: the types
+# LIFT route 1 on RV64 (G5c), `Arch_Model`: the types
 
-`Arch_Model` for RV64 is a plain model of the RV64IMAC configuration of Sail RISC-V (`Sail/model/LeanRV64IMAC`,
-`Sail/intake/configs/rv64imac_lift.json`), over `BitVec`, `Nat` and `Bool`. As route 1's RV32 `Arch_Model`
+`Arch_Model` for RV64 is a plain model of the RV64IMAC configuration of Sail RISC-V with Machine, Supervisor and
+User modes and Sv39 (`Sail/model/LeanRV64IMAC`, `Sail/intake/configs/rv64imac_lift.json`), over `BitVec`, `Nat`
+and `Bool`. As route 1's RV32 `Arch_Model`
 (`LIFTRVSail/Arch_Model`), it mirrors Sail by name. Since G5a its instruction bodies are not written by hand:
 they are `ISem` terms read off Sail's own `execute_*` (`LIFTRV64Sail/ISemTerms.lean`, generated); this module
 and the other `Arch_Model` modules are the control layer.
@@ -51,8 +52,8 @@ abbrev regidx := BitVec 5
 abbrev cregidx := BitVec 3
 
 /-- The instructions this configuration decodes: Sail's `instruction` constructors for RV64I, M, A (Zaamo,
-Zalrsc), Zicsr, Zifencei and Zca, with Sail's names and fields (widths in bytes as `Nat`). Not here: `SFENCE_VMA`
-(needs S), `LPAD` (Zicfilp), `C_JAL` (RV32 only). -/
+Zalrsc), Zicsr, Zifencei, Zca and S (`SFENCE_VMA`), with Sail's names and fields (widths in bytes as `Nat`). Not
+here: `LPAD` (Zicfilp), `C_JAL` (RV32 only). -/
 inductive Instr where
   | UTYPE (imm : BitVec 20) (rd : regidx) (op : uop)
   | JAL (imm : BitVec 21) (rd : regidx)
@@ -73,6 +74,7 @@ inductive Instr where
   | SRET
   | EBREAK
   | WFI
+  | SFENCE_VMA (rs1 : regidx) (rs2 : regidx)
   | FENCE_RESERVED (fm : BitVec 4) (pred : BitVec 4) (succ : BitVec 4) (rs : regidx) (rd : regidx)
   | FENCEI_RESERVED (imm : BitVec 12) (rs : regidx) (rd : regidx)
   | AMO (op : amoop) (aq : Bool) (rl : Bool) (rs2 : regidx) (rs1 : regidx) (width : Nat) (rd : regidx)
@@ -148,6 +150,9 @@ inductive ExceptionType where
   | E_U_EnvCall
   | E_S_EnvCall
   | E_M_EnvCall
+  | E_Fetch_Page_Fault
+  | E_Load_Page_Fault
+  | E_SAMO_Page_Fault
   deriving Repr, DecidableEq, Inhabited
 
 def exceptionType_bits_forwards : ExceptionType → BitVec 6
@@ -162,6 +167,9 @@ def exceptionType_bits_forwards : ExceptionType → BitVec 6
   | .E_U_EnvCall => 0b001000#6
   | .E_S_EnvCall => 0b001001#6
   | .E_M_EnvCall => 0b001011#6
+  | .E_Fetch_Page_Fault => 0b001100#6
+  | .E_Load_Page_Fault => 0b001101#6
+  | .E_SAMO_Page_Fault => 0b001111#6
 
 inductive InterruptType where
   | I_S_Software | I_M_Software | I_S_Timer | I_M_Timer | I_S_External | I_M_External
@@ -251,6 +259,9 @@ def _get_Mstatus_TW (v : BitVec 64) : BitVec 1 := v.extractLsb 21 21
 def _get_Mstatus_TSR (v : BitVec 64) : BitVec 1 := v.extractLsb 22 22
 def _get_Mstatus_SPELP (v : BitVec 64) : BitVec 1 := v.extractLsb 23 23
 def _get_Mstatus_MPELP (v : BitVec 64) : BitVec 1 := v.extractLsb 41 41
+def _get_Mstatus_UXL (v : BitVec 64) : BitVec 2 := v.extractLsb 33 32
+def _get_Mstatus_SXL (v : BitVec 64) : BitVec 2 := v.extractLsb 35 34
+def _get_Mstatus_SD (v : BitVec 64) : BitVec 1 := v.extractLsb 63 63
 
 def _update_Mstatus_SIE (v : BitVec 64) (x : BitVec 1) : BitVec 64 := updateSubrange v 1 1 x
 def _update_Mstatus_MIE (v : BitVec 64) (x : BitVec 1) : BitVec 64 := updateSubrange v 3 3 x
@@ -271,6 +282,8 @@ def _update_Mstatus_SPELP (v : BitVec 64) (x : BitVec 1) : BitVec 64 := updateSu
 def _update_Mstatus_MPELP (v : BitVec 64) (x : BitVec 1) : BitVec 64 := updateSubrange v 41 41 x
 /-- RV64's `SD` is bit 63 (RV32's bit 31). -/
 def _update_Mstatus_SD (v : BitVec 64) (x : BitVec 1) : BitVec 64 := updateSubrange v 63 63 x
+def _update_Mstatus_UXL (v : BitVec 64) (x : BitVec 2) : BitVec 64 := updateSubrange v 33 32 x
+def _update_Mstatus_SXL (v : BitVec 64) (x : BitVec 2) : BitVec 64 := updateSubrange v 35 34 x
 
 -- misa (64 bits; MXL at 63..62)
 def _get_Misa_A (v : BitVec 64) : BitVec 1 := v.extractLsb 0 0
@@ -323,6 +336,47 @@ def _get_Mcause_Cause (v : BitVec 64) : BitVec 63 := v.extractLsb 62 0
 
 def _get_Counterin_CY (v : BitVec 32) : BitVec 1 := v.extractLsb 0 0
 def _get_Counterin_IR (v : BitVec 32) : BitVec 1 := v.extractLsb 2 2
+
+-- sstatus (Sail's `Sstatus`, a view of mstatus: SD, UXL, SPELP, MXR, SUM, XS, FS, VS, SPP, SPIE, SIE)
+def _get_Sstatus_UXL (v : BitVec 64) : BitVec 2 := v.extractLsb 33 32
+def _get_Sstatus_SPELP (v : BitVec 64) : BitVec 1 := v.extractLsb 23 23
+def _get_Sstatus_MXR (v : BitVec 64) : BitVec 1 := v.extractLsb 19 19
+def _get_Sstatus_SUM (v : BitVec 64) : BitVec 1 := v.extractLsb 18 18
+def _get_Sstatus_XS (v : BitVec 64) : BitVec 2 := v.extractLsb 16 15
+def _get_Sstatus_FS (v : BitVec 64) : BitVec 2 := v.extractLsb 14 13
+def _get_Sstatus_VS (v : BitVec 64) : BitVec 2 := v.extractLsb 10 9
+def _get_Sstatus_SPP (v : BitVec 64) : BitVec 1 := v.extractLsb 8 8
+def _get_Sstatus_SPIE (v : BitVec 64) : BitVec 1 := v.extractLsb 5 5
+def _get_Sstatus_SIE (v : BitVec 64) : BitVec 1 := v.extractLsb 1 1
+
+-- the S-mode interrupt view (Sail's `Sinterrupts`)
+def _get_Sinterrupts_SEI (v : BitVec 64) : BitVec 1 := v.extractLsb 9 9
+def _get_Sinterrupts_STI (v : BitVec 64) : BitVec 1 := v.extractLsb 5 5
+def _get_Sinterrupts_SSI (v : BitVec 64) : BitVec 1 := v.extractLsb 1 1
+
+-- satp (Sail's `Satp64`)
+def _get_Satp64_Mode (v : BitVec 64) : BitVec 4 := v.extractLsb 63 60
+def _get_Satp64_Asid (v : BitVec 64) : BitVec 16 := v.extractLsb 59 44
+def _get_Satp64_PPN (v : BitVec 64) : BitVec 44 := v.extractLsb 43 0
+
+-- menvcfg / senvcfg (only FIOM is writable in this configuration)
+def _get_Envcfg_FIOM (v : BitVec 64) : BitVec 1 := v.extractLsb 0 0
+
+-- PTE flags (Sail's `PTE_Flags`) and the PTE's extension bits (`PTE_Ext`)
+def _get_PTE_Flags_D (v : BitVec 8) : BitVec 1 := v.extractLsb 7 7
+def _get_PTE_Flags_A (v : BitVec 8) : BitVec 1 := v.extractLsb 6 6
+def _get_PTE_Flags_G (v : BitVec 8) : BitVec 1 := v.extractLsb 5 5
+def _get_PTE_Flags_U (v : BitVec 8) : BitVec 1 := v.extractLsb 4 4
+def _get_PTE_Flags_X (v : BitVec 8) : BitVec 1 := v.extractLsb 3 3
+def _get_PTE_Flags_W (v : BitVec 8) : BitVec 1 := v.extractLsb 2 2
+def _get_PTE_Flags_R (v : BitVec 8) : BitVec 1 := v.extractLsb 1 1
+def _get_PTE_Flags_V (v : BitVec 8) : BitVec 1 := v.extractLsb 0 0
+def _update_PTE_Flags_D (v : BitVec 8) (x : BitVec 1) : BitVec 8 := updateSubrange v 7 7 x
+def _update_PTE_Flags_A (v : BitVec 8) (x : BitVec 1) : BitVec 8 := updateSubrange v 6 6 x
+def _get_PTE_Ext_N (v : BitVec 10) : BitVec 1 := v.extractLsb 9 9
+def _get_PTE_Ext_PBMT (v : BitVec 10) : BitVec 2 := v.extractLsb 8 7
+def _get_PTE_Ext_RSW_60t59b (v : BitVec 10) : BitVec 2 := v.extractLsb 6 5
+def _get_PTE_Ext_reserved (v : BitVec 10) : BitVec 5 := v.extractLsb 4 0
 
 inductive TrapVectorMode where | TV_Direct | TV_Vector | TV_Reserved
   deriving Repr, DecidableEq, Inhabited

@@ -1,12 +1,12 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c stage 1), `Arch_Model`: one step
+# LIFT route 1 on RV64 (G5c), `Arch_Model`: one step
 
 Route 1's RV32 `Arch_Model/Step.lean` at RV64: Sail's `fetch`, `run_hart_active` and `try_step`, and the driver
 loop of the C emulator (`lift_oracle64` follows it): `try_step`, and `tick_clock` every `plat_insns_per_tick` steps.
 1. `minstret_increment` is set from `mcountinhibit.IR`.
-2. A pending, enabled interrupt is taken; otherwise the instruction is fetched (two 16-bit parcels, each of which
-   can fault), decoded and executed. `nextPC` is the next instruction before `execute`; a jump, a trap or `MRET`
+2. A pending, enabled interrupt is taken; otherwise the instruction is fetched (two 16-bit parcels, each translated
+   for an instruction fetch, filling the TLB as Sail does, and each of which can fault), decoded and executed. `nextPC` is the next instruction before `execute`; a jump, a trap or `MRET`
    moves it.
 3. A trap result is handled (`handle_exception`, `exception_handler`).
 4. `PC` takes `nextPC`, and `minstret` counts the instruction if it retired and nothing cleared
@@ -20,26 +20,27 @@ namespace LIFTRV64Sail.Arch_Model
 
 open LIFTRV
 
-/-- Sail's `fetch`: two 16-bit reads; a compressed parcel is the whole instruction. -/
-def fetch (m : Machine) : FetchResult :=
+/-- Sail's `fetch`: two 16-bit reads, each at its translated address (the translation may fill the TLB: the
+machine after the fetch); a compressed parcel is the whole instruction. -/
+def fetch (m : Machine) : FetchResult × Machine :=
   if access m.pc 0 != 0#1 || (access m.pc 1 != 0#1 && !currentlyEnabled m .Ext_Zca) then
-    .F_Error .E_Fetch_Addr_Align m.pc
+    (.F_Error .E_Fetch_Addr_Align m.pc, m)
   else
     match translateAddr m m.pc .InstructionFetch with
-    | .Err e => .F_Error e m.pc
-    | .Ok ppclo =>
+    | (.Err e, m) => (.F_Error e m.pc, m)
+    | (.Ok ppclo, m) =>
       match mem_read m .InstructionFetch ppclo 2 with
-      | .Err e => .F_Error e m.pc
+      | .Err e => (.F_Error e m.pc, m)
       | .Ok ilo =>
-        if isRVC ilo then .F_RVC ilo
+        if isRVC ilo then (.F_RVC ilo, m)
         else
           let PC_hi := m.pc + 2#64
           match translateAddr m PC_hi .InstructionFetch with
-          | .Err e => .F_Error e PC_hi
-          | .Ok ppchi =>
+          | (.Err e, m) => (.F_Error e PC_hi, m)
+          | (.Ok ppchi, m) =>
             match mem_read m .InstructionFetch ppchi 2 with
-            | .Err e => .F_Error e PC_hi
-            | .Ok ihi => .F_Base (ihi ++ ilo)
+            | .Err e => (.F_Error e PC_hi, m)
+            | .Ok ihi => (.F_Base (ihi ++ ilo), m)
 
 /-- Sail's `run_hart_active`: an interrupt, a fetch failure, or one executed instruction. A compressed parcel is
 decoded and, when C is on (Zca), executed with `nextPC = pc + 2`; when C is off, it is an illegal instruction. -/
@@ -48,15 +49,15 @@ def run_hart_active (m : Machine) : Step × Machine :=
   | some (intr, priv) => (.Step_Pending_Interrupt intr priv, m)
   | none =>
     match fetch m with
-    | .F_Error e addr => (.Step_Fetch_Failure addr e, m)
-    | .F_RVC h =>
+    | (.F_Error e addr, m) => (.Step_Fetch_Failure addr e, m)
+    | (.F_RVC h, m) =>
       let instbits : BitVec 32 := h.zeroExtend 32
       if currentlyEnabled m .Ext_Zca then
         let m := set_next_pc m (m.pc + 2#64)
         let (r, m) := execute m (ext_decode_compressed h)
         (.Step_Execute r instbits, m)
       else (.Step_Execute .Illegal_Instruction instbits, m)
-    | .F_Base w =>
+    | (.F_Base w, m) =>
       let instruction := ext_decode m w
       let m := set_next_pc m (m.pc + 4#64)
       let (r, m) := execute m instruction

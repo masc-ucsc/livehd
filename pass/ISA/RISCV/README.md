@@ -8,14 +8,15 @@ RISC-V is LIFT's first ISA. This folder holds its shared modules and one folder 
 |---|---|---|---|---|
 | `rv32imc` | RV32I + M + C + Zicsr + Zicntr + Zifencei | M-mode only | the privileged spec (mepc, mcause, mtval, mtvec) | Sail RISC-V |
 | `rv32i` | the same model with M and C off at reset | M-mode only | as `rv32imc` | Sail RISC-V |
-| `rv64imac` (G5c stage 1) | RV64I + M + A + C + Zicsr + Zicntr + Zifencei | M-mode only | as `rv32imc` | Sail RISC-V (`Sail_Refined_Simulator/README_RV64.md`) |
+| `rv64imac` (G5c stages 1 and 2) | RV64I + M + A + C + Zicsr + Zicntr + Zifencei, Sv39 | M, S and U modes | the privileged spec with delegation to S (medeleg, mideleg, sepc, scause, stval, stvec) | Sail RISC-V (`Sail_Refined_Simulator/README_RV64.md`) |
 
 - Misaligned loads and stores trap in every profile, as on Spike.
 - A core's own profile (for example RV32I without CSRs, a trap that commits with a trap flag and halts
   the hart: `TrapPolicy.haltOnTrap`) is a `Profile` value with its own reference and engine, defined
   in the core's repository on the modules here.
-- RV64IMAC in Machine mode is route 1's second configuration (milestone G5c stage 1, prefix `LIFTRV64Sail`,
-  `Sail_Refined_Simulator/README_RV64.md`); the S and U modes, virtual memory, F and D, B come in G5c's later stages.
+- RV64IMAC with Machine, Supervisor and User modes and Sv39 virtual memory is route 1's second configuration
+  (milestone G5c stages 1 and 2, prefix `LIFTRV64Sail`, `Sail_Refined_Simulator/README_RV64.md`); F and D, B come in
+  G5c's later stages.
 - The profiles are defined in `Sail_Refined_Simulator/LIFTRVSail/ISA_Profile.lean`.
 
 ## Folders
@@ -24,7 +25,7 @@ RISC-V is LIFT's first ISA. This folder holds its shared modules and one folder 
 |---|---|---|---|
 | `Shared/` | `LIFTRV` | what both routes share: the RV32 architectural state (`LIFTRV.Arch`), RV32's widths for `ISem` (`LIFTRV.ISem`) | state type and its register lemmas |
 | `Sail_Refined_Simulator/` | `LIFTRVSail` | route 1: Sail's model, refined into a fast interpreter, proved | Sail model and oracle done (M1); `Arch_Model`, the simulator `Fast_Engine` (`lift_run`), the proof that `Fast_Engine` refines `Arch_Model`, and `Arch_Model` = Sail on ClassI done (M2.1 to M2.4, M2); the engines `fast` and `arch` behind one interface, the Sail result once for every engine (M2.5); `Arch_Model`'s 46 RV32I and M instruction kinds as `ISem` terms, each proved equal to `Arch_Model.execute` (G1) |
-| `Sail_Refined_Simulator/` | `LIFTRV64Sail` | route 1 on RV64IMAC, Machine mode (G5c stage 1) | Sail's RV64 model as Lean (intake profile `rv64imac`); `Arch_Model`'s 135 instruction kinds read off Sail's `execute` (all 135 with the reader's proof); `lift_run64`; riscv-tests compared with it (`README_RV64.md`) |
+| `Sail_Refined_Simulator/` | `LIFTRV64Sail` | route 1 on RV64IMAC with S, U and Sv39 (G5c stages 1 and 2) | Sail's RV64 model as Lean (intake profile `rv64imac`); `Arch_Model`'s 136 instruction kinds read off Sail's `execute` (all 136 with the reader's proof); `lift_run64`; 192 riscv-tests compared with it (`README_RV64.md`) |
 | `RTL_Derived_ILA_Simulator/` | `LIFTRVIla` | route 2: an instruction-level abstraction derived from a core's RTL | expression language only, embedded in `ISem`'s with its value kept (G1) |
 
 ## The two routes

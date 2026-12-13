@@ -1,12 +1,13 @@
 /-
-# lift_decode64: the RV64 `Arch_Model`'s decoder against Sail's (LIFT G5c stage 1)
+# lift_decode64: the RV64 `Arch_Model`'s decoder against Sail's (LIFT G5c)
 
     lift_decode64 [count:N] [seed:S]
 
 The RV64 decoder (`LIFTRV64Sail/Arch_Model/Decode.lean`) is written by hand and not proved equal to Sail's
 (`ext_decode`, `ext_decode_compressed`). This program compares the two:
 - 32-bit words: every opcode × funct3 × funct7 with four choices of rd, rs1 and rs2 (524,288 words), then `count`
-  random words (default 200,000, from `seed`), each with `misa`'s M and A on and off (four settings);
+  random words (default 200,000, from `seed`), each with `misa`'s M and A on and off with S on, and with M and A
+  on and S off (five settings: S decides whether SFENCE.VMA decodes);
 - compressed parcels: all 65,536, with C on (`Arch_Model`'s compressed decoder is Sail's with Zca on; with C off
   Sail decodes none and `run_hart_active` makes every parcel illegal, as `Arch_Model`'s does).
 Sail's instruction is mapped to `Arch_Model`'s (`ofSail`: the constructors `Arch_Model` decodes; `none` otherwise),
@@ -58,6 +59,7 @@ def ofSail : instruction → Option Arch_Model.Instr
   | .SRET () => some .SRET
   | .EBREAK () => some .EBREAK
   | .WFI () => some .WFI
+  | .SFENCE_VMA (.Regidx rs1, .Regidx rs2) => some (.SFENCE_VMA rs1 rs2)
   | .FENCE_RESERVED (fm, p, s, .Regidx rs, .Regidx rd) => some (.FENCE_RESERVED fm p s rs rd)
   | .FENCEI_RESERVED (imm, .Regidx rs, .Regidx rd) => some (.FENCEI_RESERVED imm rs rd)
   | .AMO (op, aq, rl, .Regidx rs2, .Regidx rs1, w, .Regidx rd) => some (.AMO (match op with
@@ -135,9 +137,11 @@ def decode (count seed : Nat) : IO UInt32 := do
     words := words.push ((x >>> 32).toNat % 2 ^ 32)
   let mut bad := 0
   let mut n := 0
-  for (mOn, aOn) in [(true, true), (false, true), (true, false), (false, false)] do
+  for (mOn, aOn, sOn) in [(true, true, true), (false, true, true), (true, false, true), (false, false, true),
+      (true, true, false)] do
     let misa := Arch_Model._update_Misa_A (Arch_Model._update_Misa_M m0.csr.misa (if mOn then 1#1 else 0#1))
       (if aOn then 1#1 else 0#1)
+    let misa := Arch_Model._update_Misa_S misa (if sOn then 1#1 else 0#1)
     let (r0, s1) := runM (Sail.writeReg Register.misa misa) st
     st := s1
     if let .error e := r0 then IO.println s!"FAIL lift_decode64: {e}"; return 1
@@ -151,11 +155,11 @@ def decode (count seed : Nat) : IO UInt32 := do
       match rs with
       | .error e =>
         bad := bad + 1
-        if bad ≤ 20 then IO.println s!"  {hex w} (M={mOn} A={aOn}): Sail error {e}"
+        if bad ≤ 20 then IO.println s!"  {hex w} (M={mOn} A={aOn} S={sOn}): Sail error {e}"
       | .ok i =>
         if ofSail i != some a then
           bad := bad + 1
-          if bad ≤ 20 then IO.println s!"  {hex w} (M={mOn} A={aOn}): sail={repr i} arch={repr a}"
+          if bad ≤ 20 then IO.println s!"  {hex w} (M={mOn} A={aOn} S={sOn}): sail={repr i} arch={repr a}"
   -- every compressed parcel, C on (the reset misa)
   let (r1, s3) := runM (Sail.writeReg Register.misa m0.csr.misa) st
   st := s3
@@ -176,7 +180,7 @@ def decode (count seed : Nat) : IO UInt32 := do
         bad := bad + 1
         if bad ≤ 20 then IO.println s!"  compressed {hex h}: sail={repr i} arch={repr a}"
   if bad == 0 then
-    IO.println s!"PASS lift_decode64: {n} decodes the same ({words.size} words with misa.M and misa.A on and off, seed {seed}; the 49152 compressed parcels with C on)"
+    IO.println s!"PASS lift_decode64: {n} decodes the same ({words.size} words with misa.M and misa.A on and off with S on, and with S off, seed {seed}; the 49152 compressed parcels with C on)"
     return 0
   IO.println s!"FAIL lift_decode64: {bad} of {n} decodes differ"
   return 1

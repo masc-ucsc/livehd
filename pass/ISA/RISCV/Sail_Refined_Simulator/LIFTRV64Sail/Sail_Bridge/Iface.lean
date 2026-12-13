@@ -1,15 +1,20 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c stage 1), the bridge: Sail's RV64 state as an `ISem` state
+# LIFT route 1 on RV64 (G5c), the bridge: Sail's RV64 state as an `ISem` state
 
 Route 1's RV32 bridge (`LIFTRVSail/Sail_Bridge/ISemSail.lean`) gives Sail's state an `ISem` interface from Sail's
 own operations (`sailIface`). This module does the same for the RV64IMAC model (`LeanRV64IMAC`): `sailIface64`.
 - the pc, the fall-through pc: Sail's `PC` and `nextPC`; a pc update writes `nextPC`;
 - registers: the value of Sail's `rX_bits` and the state of its `wX_bits`;
-- memory: Sail's `mem_read` of a data read and `mem_write_value` at the 64-bit physical address (Bare);
-- CSRs: Sail's `read_CSR` and the state after `write_CSR`; the reservation of LR/SC at the two numbers
-  `Arch_Model` uses (`ISemIface.lean`: 0x8C0 the valid bit as 1 or 0, 0x8C1 the address), Sail's registers
-  `lift_reservation_valid` and `lift_reservation`;
+- memory: a read is Sail's `translateAddr` for a data read (its result; the state is not kept) and `mem_read` at
+  the physical address; a write is `translateAddr` for a data write (its state kept: the TLB fill) and
+  `mem_write_value` at the physical address (a write of 0 bytes: the translation only);
+- CSRs: Sail's `read_CSR` and the state after `write_CSR`; at the effect numbers of `Arch_Model`'s interface
+  (`ISemIface.lean`): the reservation of LR/SC (0x8C0 the valid bit as 1 or 0, 0x8C1 the address; a write of the
+  address stores its translation), Sail's registers `lift_reservation_valid` and `lift_reservation`; the TLB fill of
+  a read's or an AMO's translation (0x8C2, 0x8C3: the state of `translateAddr`); the reservation check of SC
+  (0x8C4); SRET's trap return (0x8C5: the state of `exception_handler … CTL_SRET`); SFENCE.VMA's flush (0x8C6: the
+  state of `flush_TLB`);
 - the privilege: `sailPriv`, Sail's `cur_privilege` as the routes' `LIFTRV.Priv` (a virtual privilege, which no
   state of this configuration holds, reads as Machine); the CSR access check: Sail's `check_CSR`; the trap
   return: Sail's `exception_handler … CTL_MRET`.
@@ -30,7 +35,8 @@ namespace LIFTRV64Sail.Sail_Bridge
 
 open PreSail LeanRV64IMAC.Functions
 open LIFT.ISem
-open LIFTRV64Sail.ISem (isemSig64 resValidCsr resAddrCsr toResult)
+open LIFTRV64Sail.ISem (isemSig64 resValidCsr resAddrCsr xlatRCsr xlatRWCsr resChkCsr sretCsr sfenceCsr sfenceEnc
+  sfenceAsid sfenceAddr toResult)
 
 abbrev St := LIFTRV64Sail.Sail_Oracle.St
 
@@ -106,6 +112,7 @@ def Instr.toSail : Arch_Model.Instr → instruction
   | .SRET => .SRET ()
   | .EBREAK => .EBREAK ()
   | .WFI => .WFI ()
+  | .SFENCE_VMA rs1 rs2 => .SFENCE_VMA (.Regidx rs1, .Regidx rs2)
   | .FENCE_RESERVED fm pred succ rs rd => .FENCE_RESERVED (fm, pred, succ, .Regidx rs, .Regidx rd)
   | .FENCEI_RESERVED imm rs rd => .FENCEI_RESERVED (imm, .Regidx rs, .Regidx rd)
   | .AMO op aq rl rs2 rs1 width rd => .AMO (amoopToSail op, aq, rl, .Regidx rs2, .Regidx rs1, (width : Int), .Regidx rd)
@@ -173,6 +180,9 @@ def excToSail : Arch_Model.ExceptionType → ExceptionType
   | .E_U_EnvCall => .E_U_EnvCall ()
   | .E_S_EnvCall => .E_S_EnvCall ()
   | .E_M_EnvCall => .E_M_EnvCall ()
+  | .E_Fetch_Page_Fault => .E_Fetch_Page_Fault ()
+  | .E_Load_Page_Fault => .E_Load_Page_Fault ()
+  | .E_SAMO_Page_Fault => .E_SAMO_Page_Fault ()
 
 /-- Sail's exception as `Arch_Model`'s; the causes `Arch_Model` has no constructor for never arise in this
 configuration (they map to an access fault). -/
@@ -188,6 +198,9 @@ def excOfSail : ExceptionType → Arch_Model.ExceptionType
   | .E_U_EnvCall () => .E_U_EnvCall
   | .E_S_EnvCall () => .E_S_EnvCall
   | .E_M_EnvCall () => .E_M_EnvCall
+  | .E_Fetch_Page_Fault () => .E_Fetch_Page_Fault
+  | .E_Load_Page_Fault () => .E_Load_Page_Fault
+  | .E_SAMO_Page_Fault () => .E_SAMO_Page_Fault
   | _ => .E_Load_Access_Fault
 
 def ctlToSail : Arch_Model.ctl_result → ctl_result
@@ -231,18 +244,65 @@ def sailPriv (s : St) : LIFTRV.Priv :=
   | .Supervisor => .supervisor
   | _ => .machine
 
-/-- CSR `c`, and the reservation at its two numbers. -/
+/-- Sail's translation of `a` for the access type `acc`: the physical address or the fault (a failure in Sail's
+monad: an access fault of the access type). -/
+def sailXlat (s : St) (a : BitVec 64) (acc : AccessType Unit) : Sail.Result (BitVec 64) ExceptionType :=
+  match translateAddr (.Virtaddr a) acc s with
+  | .ok (.Ok (.Physaddr pa, _)) _ => .Ok pa
+  | .ok (.Err (e, _)) _ => .Err e
+  | .error _ _ => .Err (.E_Load_Access_Fault ())
+
+/-- The state after Sail's translation of `a` for `acc` (its TLB fill). -/
+def sailFill (s : St) (a : BitVec 64) (acc : AccessType Unit) : St := stateOf (translateAddr (.Virtaddr a) acc) s
+
+/-- CSR `c`; the reservation at its two numbers; the other effect numbers read 0. -/
 def sailRdCsr (s : St) (c : BitVec 12) : BitVec 64 :=
   if c == resValidCsr then
     (if readOr (PreSail.readReg Register.lift_reservation_valid : SailM Bool) false s then 1#64 else 0#64)
   else if c == resAddrCsr then readOr (PreSail.readReg Register.lift_reservation : SailM (BitVec 64)) 0#64 s
+  else if c == xlatRCsr || c == xlatRWCsr || c == resChkCsr || c == sretCsr || c == sfenceCsr then 0#64
   else readOr (read_CSR c) 0#64 s
 
-/-- Write CSR `c` (Sail's `write_CSR`), and the reservation at its two numbers. -/
+/-- Write CSR `c` (Sail's `write_CSR`), and the effects at their numbers. -/
 def sailWrCsr (s : St) (c : BitVec 12) (v : BitVec 64) : St :=
   if c == resValidCsr then s.setReg .lift_reservation_valid (v != 0#64)
-  else if c == resAddrCsr then s.setReg .lift_reservation v
+  else if c == resAddrCsr then
+    s.setReg .lift_reservation (match sailXlat s v (AccessType.Read Data) with | .Ok pa => pa | .Err _ => v)
+  else if c == xlatRCsr then sailFill s v (AccessType.Read Data)
+  else if c == xlatRWCsr then sailFill s v (AccessType.ReadWrite (Data, Data))
+  else if c == resChkCsr then
+    s.setReg .lift_reservation_valid
+      (readOr (PreSail.readReg Register.lift_reservation_valid : SailM Bool) false s &&
+        match sailXlat s v (AccessType.Write Data) with
+        | .Ok pa => readOr (PreSail.readReg Register.lift_reservation : SailM (BitVec 64)) 0#64 s == pa
+        | .Err _ => false)
+  else if c == sretCsr then
+    stateOf (LeanRV64IMAC.Functions.exception_handler .Supervisor (ctl_result.CTL_SRET ())
+      (readOr (PreSail.readReg Register.PC : SailM (BitVec 64)) 0#64 s)) s
+  else if c == sfenceCsr then stateOf (flush_TLB (sfenceAsid v) (sfenceAddr v)) s
   else stateOf (write_CSR c v) s
+
+/-- A data read of `n` bytes at the virtual address `a`: Sail's translation (its state dropped), then `mem_read`. -/
+def sailRdMem (s : St) (n : Nat) (a : BitVec 64) : Except Arch_Model.ExceptionType (BitVec (8 * n)) :=
+  match sailXlat s a (AccessType.Read Data) with
+  | .Err e => .error (excOfSail e)
+  | .Ok pa => match mem_read (AccessType.Read Data) (.Physaddr pa) n false false false s with
+    | .ok (.Ok v) _ => .ok v
+    | .ok (.Err e) _ => .error (excOfSail e)
+    | .error _ _ => .error .E_Load_Access_Fault
+
+/-- A data write of `n` bytes at the virtual address `a`: Sail's translation (its state kept), then
+`mem_write_value`; 0 bytes: the translation only. -/
+def sailWrMem (s : St) (n : Nat) (a : BitVec 64) (v : BitVec (8 * n)) : Option Arch_Model.ExceptionType × St :=
+  match translateAddr (.Virtaddr a) (AccessType.Write Data) s with
+  | .ok (.Err (e, _)) s' => (some (excOfSail e), s')
+  | .ok (.Ok (pa, _)) s' =>
+    if n == 0 then (none, s')
+    else match mem_write_value pa n v false false false s' with
+      | .ok (.Ok _) s'' => (none, s'')
+      | .ok (.Err e) s'' => (some (excOfSail e), s'')
+      | .error _ s'' => (some .E_SAMO_Access_Fault, s'')
+  | .error _ s' => (some .E_SAMO_Access_Fault, s')
 
 /-- Sail's CSR access check at a privilege (the interface's at the state's privilege). -/
 def sailCheck (s : St) (c : BitVec 12) (p : LIFTRV.Priv) (w : Bool) : Bool :=
@@ -255,14 +315,8 @@ def sailIface64 : Iface isemSig64 Arch_Model.ExceptionType St where
   setPc s v := s.setReg .nextPC v
   rdReg := sailRdReg
   wrReg s r v := stateOf (wX_bits (regidx.Regidx r) v) s
-  rdMem s n a := match mem_read (AccessType.Read Data) (.Physaddr a) n false false false s with
-    | .ok (.Ok v) _ => .ok v
-    | .ok (.Err e) _ => .error (excOfSail e)
-    | .error _ _ => .error .E_Load_Access_Fault
-  wrMem s n a v := match mem_write_value (.Physaddr a) n v false false false s with
-    | .ok (.Ok _) s' => (none, s')
-    | .ok (.Err e) s' => (some (excOfSail e), s')
-    | .error _ s' => (some .E_SAMO_Access_Fault, s')
+  rdMem := sailRdMem
+  wrMem := sailWrMem
   rdCsr := sailRdCsr
   wrCsr := sailWrCsr
   priv s := (Arch_Model.privLevel_to_bits (sailPriv s)).setWidth 64

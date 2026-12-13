@@ -48,8 +48,8 @@ theorem dec_MISCMEM (h : DecRegs m s) (w : BitVec 32) (hop : w.extractLsb 6 0 = 
          by_cases hrd : w.extractLsb 11 7 = 0#5 <;> by_cases hfm0 : w.extractLsb 31 28 = 0#4 <;>
          by_cases hfm8 : w.extractLsb 31 28 = 8#4 <;> dlxC)
 
-/-- ECALL, MRET, SRET, EBREAK, WFI (whole words); the CSR instructions (funct3 1, 2, 3, 5, 6, 7); else illegal
-(SFENCE.VMA too: no virtual memory). -/
+/-- ECALL, MRET, SRET, EBREAK, WFI (whole words); SFENCE.VMA (funct7 9, funct3 0, rd 0) when virtual memory is
+supported (`misa.S`); the CSR instructions (funct3 1, 2, 3, 5, 6, 7); else illegal. -/
 theorem dec_SYSTEM (h : DecRegs m s) (w : BitVec 32) (hop : w.extractLsb 6 0 = 0x73#7) : DecOK m s w := by
   by_cases h1 : w = 0x00000073#32
   · subst h1; dlwC
@@ -64,6 +64,7 @@ theorem dec_SYSTEM (h : DecRegs m s) (w : BitVec 32) (hop : w.extractLsb 6 0 = 0
   f3casesC
   all_goals first
     | (dlxC; done)
-    | (by_cases hsf : w.extractLsb 31 25 = 9#7 <;> by_cases hrd : w.extractLsb 11 7 = 0#5 <;> dlxC)
+    | (by_cases hsf : w.extractLsb 31 25 = 9#7 <;> by_cases hrd : w.extractLsb 11 7 = 0#5 <;>
+         cases hvm : Arch_Model.virtual_memory_supported m <;> dlxC)
 
 end LIFTRV64Sail.Sail_Bridge.Dec

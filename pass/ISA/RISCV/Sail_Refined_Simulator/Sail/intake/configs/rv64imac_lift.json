@@ -82,10 +82,10 @@
       "supported": false
     },
     "S": {
-      "supported": false
+      "supported": true
     },
     "U": {
-      "supported": false
+      "supported": true
     },
     "Zicbom": {
       "supported": false
@@ -275,14 +275,14 @@
       "supported": false
     },
     "Svbare": {
-      "supported": false,
+      "supported": true,
       "sfence_vma_illegal_if_svbare_only": true
     },
     "Sv32": {
       "supported": false
     },
     "Sv39": {
-      "supported": false
+      "supported": true
     },
     "Sv48": {
       "supported": false

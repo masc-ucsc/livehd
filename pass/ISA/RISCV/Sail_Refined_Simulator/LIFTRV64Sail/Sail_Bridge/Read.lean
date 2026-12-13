@@ -86,7 +86,7 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
   | OR (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .RTYPE rs2 rs1 rd .OR
   | AND (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .RTYPE rs2 rs1 rd .AND
 
-/-! ## RV64I: the word operations and FENCE -/
+/-! ## RV64I: the word operations -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
     fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
@@ -100,7 +100,28 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
   | SLLIW (shamt : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .SHIFTIWOP shamt rs1 rd .SLLIW
   | SRLIW (shamt : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .SHIFTIWOP shamt rs1 rd .SRLIW
   | SRAIW (shamt : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .SHIFTIWOP shamt rs1 rd .SRAIW
+
+/-! ## FENCE, read and checked; proved below with a case on FIOM -/
+
+isem_read_table sailRead64 LIFTRV64Sail.ISem :
+    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | FENCE (pred : BitVec 4) (succ : BitVec 4) => .FENCE pred succ
+
+/-- **FENCE, proved by a case on FIOM first.** With S and U, whether FIOM is active depends on the privilege and on
+`menvcfg`/`senvcfg` (`SailPrim.fiom`). FIOM off: the bridge's proof, as in stage 1. FIOM on: the fence sets are
+composite terms, too many for the proof loop's case analysis; every case of Sail's `match` on them is a barrier
+(`pure ()`), so the cases collapse (`ite_self`) and Sail's `execute` retires with the state unchanged, as the term
+(`.ret`) does. -/
+theorem sail_read64.FENCE (pred succ : BitVec 4) (s : St) (hp : SailPrim s) (_ : ReadSide s (.FENCE pred succ)) :
+    LeanRV64IMAC.Functions.execute (Instr.toSail (.FENCE pred succ)) s =
+      sailRun64 LIFTRV64Sail.ISem.sem_FENCE (.cons pred (.cons succ .nil)) s := by
+  cases hf : sailFiom s
+  · isem_read_bridge sailReadProof64
+  · simp only [sailRun64, sailRes, LIFTRV64Sail.ISem.toResult, resToSail, LIFTRV64Sail.ISem.sem_FENCE, Stmt.run,
+      Stmt.exec, Instr.toSail, LeanRV64IMAC.Functions.execute, execute_FENCE, sail_bind_apply, hp.fiom, hf,
+      Sail.ConcurrencyInterfaceV1.sail_barrier, PreSail.ConcurrencyInterfaceV1.sail_barrier, ite_self, sail_pure_apply,
+      LeanRV64IMAC.Functions.RETIRE_SUCCESS]
 
 /-! ## M -/
 
@@ -161,24 +182,29 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem :
   | SC_W (aq : Bool) (rl : Bool) (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .STORECON aq rl rs2 rs1 4 rd
   | SC_D (aq : Bool) (rl : Bool) (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .STORECON aq rl rs2 rs1 8 rd
 
-/-- **SC, proved by a case on the reservation first.** The bridge's proof loop does not split the `if` on the
-reservation in Sail's `vmem_write` result (it sits in a `match` discriminant); given the reservation's test as a
-hypothesis, the same proof closes both cases. The statements are the table's (`sail_read64.<NAME>`). -/
+/-- **SC, proved by a case on its translation and on the reservation check first.** The bridge's proof loop does not
+split the `if` on the reservation in Sail's `vmem_write` result (it sits in a `match` discriminant); given the result
+of the translation (the write of 0 bytes: a fault, or the state after it) and the check's value as hypotheses, the
+same proof closes each case. The statements are the table's (`sail_read64.<NAME>`). -/
 theorem sail_read64.SC_W (aq rl : Bool) (rs2 rs1 rd : BitVec 5) (s : St) (_ : SailPrim s)
     (_ : ReadSide s (.STORECON aq rl rs2 rs1 4 rd)) :
     LeanRV64IMAC.Functions.execute (Instr.toSail (.STORECON aq rl rs2 rs1 4 rd)) s =
       sailRun64 LIFTRV64Sail.ISem.sem_SC_W (.cons aq (.cons rl (.cons rs2 (.cons rs1 (.cons rd .nil))))) s := by
-  by_cases hc : (sailRdCsr s 2240#12 == 1#64 && sailRdCsr s 2241#12 == sailRdReg s rs1) = true
-  · isem_read_bridge sailReadProof64
-  · isem_read_bridge sailReadProof64
+  rcases hw : sailIface64.wrMem s 0 (sailRdReg s rs1) 0#0 with ⟨_ | e, s1⟩
+  all_goals
+    by_cases hc : (sailRdCsr (sailIface64.wrCsr s1 LIFTRV64Sail.ISem.resChkCsr (sailRdReg s rs1)) 2240#12 == 1#64) = true
+    · isem_read_bridge sailReadProof64
+    · isem_read_bridge sailReadProof64
 
 theorem sail_read64.SC_D (aq rl : Bool) (rs2 rs1 rd : BitVec 5) (s : St) (_ : SailPrim s)
     (_ : ReadSide s (.STORECON aq rl rs2 rs1 8 rd)) :
     LeanRV64IMAC.Functions.execute (Instr.toSail (.STORECON aq rl rs2 rs1 8 rd)) s =
       sailRun64 LIFTRV64Sail.ISem.sem_SC_D (.cons aq (.cons rl (.cons rs2 (.cons rs1 (.cons rd .nil))))) s := by
-  by_cases hc : (sailRdCsr s 2240#12 == 1#64 && sailRdCsr s 2241#12 == sailRdReg s rs1) = true
-  · isem_read_bridge sailReadProof64
-  · isem_read_bridge sailReadProof64
+  rcases hw : sailIface64.wrMem s 0 (sailRdReg s rs1) 0#0 with ⟨_ | e, s1⟩
+  all_goals
+    by_cases hc : (sailRdCsr (sailIface64.wrCsr s1 LIFTRV64Sail.ISem.resChkCsr (sailRdReg s rs1)) 2240#12 == 1#64) = true
+    · isem_read_bridge sailReadProof64
+    · isem_read_bridge sailReadProof64
 
 /-! ## The CSR instructions, read and checked; proved in `Sys.lean` -/
 
@@ -214,6 +240,7 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | SRET => .SRET
   | WFI => .WFI
+  | SFENCE_VMA (rs1 : BitVec 5) (rs2 : BitVec 5) => .SFENCE_VMA rs1 rs2
   | FENCEI => .FENCEI
   | FENCE_TSO => .FENCE_TSO
   | FENCEI_RESERVED (imm : BitVec 12) (rs : BitVec 5) (rd : BitVec 5) => .FENCEI_RESERVED imm rs rd

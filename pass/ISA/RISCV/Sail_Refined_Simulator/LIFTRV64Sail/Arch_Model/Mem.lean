@@ -1,20 +1,18 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c stage 1), `Arch_Model`: the platform and the memory accesses
+# LIFT route 1 on RV64 (G5c), `Arch_Model`: the platform and the physical memory accesses
 
 Route 1's RV32 `Arch_Model/Mem.lean` at RV64's widths: physical addresses have 64 bits, the platform is the
 configuration's fixed map, and an access type `ReadWrite` (the AMOs') faults as a store. The data loads and stores
 of the instructions are not here: the instruction terms (`ISemTerms.lean`) read and write through the interface
 (`ISemIface.lean`, `mem_read` and `mem_write_value`).
 
-As the RV32 module, it mirrors Sail's platform (`Platform.lean`), its physical memory accesses (`Mem.lean`,
-`PreludeMem.lean`) and address translation (`Vmem.lean`, Bare: Machine mode never translates, and in User mode,
-reached only after an MRET with `mstatus.MPP` at its reset value, `satp` is 0).
+As the RV32 module, it mirrors Sail's platform (`Platform.lean`) and its physical memory accesses (`Mem.lean`,
+`PreludeMem.lean`). Address translation (Sv39 and the TLB) is `Vmem.lean`.
 Simplifications, each exact in this configuration:
 - The acquire, release and reserved flags (`aq`, `rl`, `res`) change nothing in a sequential model; the
   functions take no such arguments (the reservation of LR/SC is the interface's, `ISemIface.lean`).
 - There are no PMP entries (`sys_pmp_count = 0`), so `phys_access_check` never fails.
-- Translation is always Bare: `satp` is 0, and Machine mode never translates.
 - Misaligned accesses trap, so Sail's split loop (`split_misaligned`, `untilFuelM`) always makes exactly one
   access of the full width.
 - Memory is `LIFT.Mem`, total: every byte is present. Sail's memory map fails on a byte never
@@ -241,8 +239,7 @@ def checked_mem_read (m : Machine) (t : AccessType) (paddr : physaddr) (width : 
   else if within_phys_mem paddr width then phys_mem_read m paddr width
   else .Err (accessFault t)
 
-/-- Sail's `effectivePrivilege`: `mstatus.MPRV` redirects data accesses to `mstatus.MPP`. MPRV
-is always 0 here (it is writable only with U). -/
+/-- Sail's `effectivePrivilege`: `mstatus.MPRV` redirects data accesses to `mstatus.MPP`. -/
 def effectivePrivilege (t : AccessType) (mstatus : BitVec 64) (priv : Priv) : Priv :=
   if t != .InstructionFetch && _get_Mstatus_MPRV mstatus == 1#1 then privLevel_of_bits (_get_Mstatus_MPP mstatus)
   else priv
@@ -265,11 +262,7 @@ def mem_write_value (m : Machine) (paddr : physaddr) (width : Nat) (value : BitV
     Result Bool ExceptionType × Machine :=
   checked_mem_write m paddr width value
 
-/-! ## Translation -/
-
-/-- Sail's `translateAddr`: Bare, the physical address is the virtual one (64 bits; no Sv39 here). -/
-def translateAddr (_m : Machine) (vAddr : BitVec 64) (_ac : AccessType) : Result physaddr ExceptionType :=
-  .Ok vAddr
+/-! ## Alignment -/
 
 /-- Sail's `is_aligned_vaddr`. -/
 def is_aligned_vaddr (vaddr : BitVec 64) (width : Nat) : Bool := vaddr.toNat % width == 0

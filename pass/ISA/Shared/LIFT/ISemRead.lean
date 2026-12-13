@@ -27,7 +27,11 @@ partial model needs:
 - `simp` leaves a `decide`'s instance stated on the condition before it rewrote it; the reading
   re-synthesizes it (`normDecide`), so that the lemmas about `decide` apply;
 - a branch whose two sides read to the same statement is that statement (Sail's FENCE: each case of its
-  fence set retires).
+  fence set retires);
+- a memory access of a state that is a chain of writes on the current state (the model wrote an effect before
+  its access, RV64's TLB fill before a load) is those writes, then the access on that state; a CSR read through
+  the second interface of a state other than the one the expressions read (after a write or a store) is those
+  writes, then `rdcsr` (RV64's SC reads its reservation check back). Readings that do neither are unchanged.
 
 The reading is a program, and it is not trusted: what it produces is a term. That term is then
 - written to a generated module as Lean source (`termSrc`, `isem_read_table` with `isem.read.emit`), so that
@@ -179,6 +183,11 @@ def okOf (call v st : Expr) : MetaM Expr := do
   unless rty.isAppOf ``EStateM.Result do throwError "isem_read: not a monadic action:{indentExpr call}"
   return mkAppN (mkConst ``EStateM.Result.ok rty.getAppFn.constLevels!) (rty.getAppArgs ++ #[v, st])
 
+/-- A CSR read through the second interface (`Iface.rdCsr I st c`) of a state `st` other than the one the
+expressions read (the current state after a store, or a chain of writes on it), in `e`. -/
+def findStateCsrRead (s0 : Expr) (e : Expr) : Option Expr :=
+  findCallWhere ``LIFT.ISem.Iface.rdCsr (fun c => c.getAppNumArgs == 6 && c.getArg! 4 != s0) e
+
 /-- The `ISem` statement of the second model's result `e`. -/
 partial def readStmt (e : Expr) (depth : Nat := 0) : RM Expr := do
   let ctx := (← read).base
@@ -186,6 +195,16 @@ partial def readStmt (e : Expr) (depth : Nat := 0) : RM Expr := do
   let cfg := ctx.cfg
   if depth > 64 then throwError "isem_read: more than 64 nested branches and actions; a condition does not simplify"
   let go (e : Expr) : RM Expr := readStmt e (depth + 1)
+  -- a CSR read of a state the expressions do not read: the writes of that state, then `rdcsr` on it
+  let stateRead (call : Expr) (e : Expr) : RM Expr := do
+    let st := call.getArg! 4
+    let cI ← rE (call.getArg! 5)
+    let vty ← whnfR (← inferType call)
+    let some w ← bvWidth vty | throwError "isem_read: a CSR read that is not a bit vector:{indentExpr call}"
+    let k ← withLocalDeclD `v vty fun v => do
+      let k ← withVar v (tyBv w) (withCur st (go (e.replace fun x => if x == call then some v else none)))
+      liftM (mkS ``LIFT.ISem.Stmt.rdcsr #[cI, k])
+    readEffects st k
   let e ← simpR e
   trace[isem.reify] "read{indentExpr e}"
   -- a `match` on the privilege: one branch per privilege, the last one the final `else`
@@ -202,6 +221,8 @@ partial def readStmt (e : Expr) (depth : Nat := 0) : RM Expr := do
     return t
   -- a branch
   if let some c ← findStmtIte e then
+    -- its condition reads a CSR of a state the expressions do not read: that read first
+    if let some call := findStateCsrRead ctx.s0 c then return ← stateRead call e
     let cI ← liftM (reifyP c)
     let eT ← withLocalDeclD `h c fun h => simpR e #[h]
     let eF ← withLocalDeclD `h (mkNot c) fun h => simpR e #[h]
@@ -213,7 +234,8 @@ partial def readStmt (e : Expr) (depth : Nat := 0) : RM Expr := do
   -- a memory read through the second interface: `Iface.rdMem I s n a`
   if let some call := findCall ``LIFT.ISem.Iface.rdMem e then
     let args := call.getAppArgs
-    unless args[4]! == ctx.cur do throwError "isem_read: a read of another state:{indentExpr call}"
+    -- a read of a chain of writes on the current state: the writes, then the read on that state
+    unless args[4]! == ctx.cur do return ← readEffects args[4]! (← withCur args[4]! (go e))
     let n := args[5]!
     let aI ← rE args[6]!
     let rty ← whnfR (← inferType call)
@@ -225,7 +247,8 @@ partial def readStmt (e : Expr) (depth : Nat := 0) : RM Expr := do
   -- a memory write through the second interface: `Iface.wrMem I s n a v`
   if let some call := findCall ``LIFT.ISem.Iface.wrMem e then
     let args := call.getAppArgs
-    unless args[4]! == ctx.cur do throwError "isem_read: a write to another state:{indentExpr call}"
+    -- a write to a chain of writes on the current state: the writes, then the write on that state
+    unless args[4]! == ctx.cur do return ← readEffects args[4]! (← withCur args[4]! (go e))
     let n := args[5]!
     let aI ← rE args[6]!
     let dI ← rE args[7]!
@@ -272,6 +295,8 @@ partial def readStmt (e : Expr) (depth : Nat := 0) : RM Expr := do
       let ok ← okOf call v s'
       let k ← withVar v (tyBv w) (withCur s' (go (e.replace fun x => if x == call then some ok else none)))
       liftM (mkS ``LIFT.ISem.Stmt.xret #[k])
+  -- a CSR read of a state the expressions do not read, left in the leaf
+  if let some call := findStateCsrRead ctx.s0 e then return ← stateRead call e
   -- a leaf: `EStateM.Result.ok r st`
   let e := e.consumeMData
   unless e.isAppOfArity ``EStateM.Result.ok 5 do throwError "isem_read: not a result:{indentExpr e}"

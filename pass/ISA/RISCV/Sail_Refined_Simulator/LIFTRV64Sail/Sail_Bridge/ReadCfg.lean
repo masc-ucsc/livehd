@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c stage 1), the bridge: what the reading of Sail's RV64 `execute` needs
+# LIFT route 1 on RV64 (G5c), the bridge: what the reading of Sail's RV64 `execute` needs
 
 The reading of a monadic second model (`pass/ISA/Shared/LIFT/ISemRead.lean`, G5a) reads Sail's own `execute_*`
 into `ISem` terms. Route 1's RV32 configuration (`LIFTRVSail/Sail_Bridge/ISemSailReadCfg.lean`) reads with
@@ -18,7 +18,8 @@ What it gives the reading:
   every state (`Prim.lean`);
 - the privilege `sailPriv` (a `match` on Sail's privilege is split on the routes' three privileges), the CSR check
   `sailCheck`, Sail's CSR read and write, MRET's trap return and the CSR callbacks (read as `rdcsr`, a CSR write,
-  `xret` and nothing).
+  `xret` and nothing); SRET's trap return and SFENCE.VMA's flush through `SailPrim`'s fields (read as writes to
+  their effect numbers, `ISemIface.lean`).
 
 Built by lake only: it imports the Sail model.
 -/
@@ -31,33 +32,34 @@ namespace LIFTRV64Sail.Sail_Bridge
 
 open PreSail LeanRV64IMAC.Functions
 open LIFT.ISem
-open LIFTRV64Sail.ISem (isemSig64 resValidCsr resAddrCsr toResult trapPriv)
+open LIFTRV64Sail.ISem (isemSig64 resValidCsr resAddrCsr xlatRCsr xlatRWCsr resChkCsr sretCsr sfenceCsr toResult
+  trapPriv)
 
 /-! ## The side condition -/
 
 /-- **The reading's side condition** on an instruction of `Arch_Model` from Sail's state `s`: an even jump or branch
-target (Sail's `jump_to` asserts it); a load's physical read and a store's physical write that do not fail in Sail's
-monad and fault only with their access fault (`MemNT`, `WrNT`); an AMO's address in RAM outside the MMIO windows
-(`RamOK`). Nothing for the other instructions. -/
+target (Sail's `jump_to` asserts it); a load's or store's translation that is `XlatOK` and a physical read or write at
+its result that does not fail in Sail's monad and faults only with its access fault (`XlatNT`, `XlatWNT`); an AMO's
+translation that succeeds into RAM outside the MMIO windows (`AmoOK`). Nothing for the other instructions. -/
 def ReadSide (s : St) : Arch_Model.Instr → Prop
   | .JAL imm _ => (sailPc s + imm.signExtend 64).getLsbD 0 = false
   | .BTYPE imm _ _ _ => (sailPc s + imm.signExtend 64).getLsbD 0 = false
   | .C_J imm => (sailPc s + ((imm ++ 0#1).signExtend 21).signExtend 64).getLsbD 0 = false
   | .C_BEQZ imm _ => (sailPc s + ((imm ++ 0#1).signExtend 13).signExtend 64).getLsbD 0 = false
   | .C_BNEZ imm _ => (sailPc s + ((imm ++ 0#1).signExtend 13).signExtend 64).getLsbD 0 = false
-  | .LOAD imm rs1 _ _ w => MemNT s (sailRdReg s rs1 + imm.signExtend 64) w
-  | .STORE imm _ rs1 w => WrNT s (sailRdReg s rs1 + imm.signExtend 64) w
-  | .LOADRES _ _ rs1 w _ => MemNT s (sailRdReg s rs1) w
-  | .STORECON _ _ _ rs1 w _ => WrNT s (sailRdReg s rs1) w
-  | .AMO _ _ _ _ rs1 w _ => RamOK s (sailRdReg s rs1) w
-  | .C_LW uimm rsc _ => MemNT s (sailRdReg s ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
-  | .C_LD uimm rsc _ => MemNT s (sailRdReg s ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
-  | .C_SW uimm rsc1 _ => WrNT s (sailRdReg s ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
-  | .C_SD uimm rsc1 _ => WrNT s (sailRdReg s ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
-  | .C_LWSP uimm _ => MemNT s (sailRdReg s 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
-  | .C_LDSP uimm _ => MemNT s (sailRdReg s 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
-  | .C_SWSP uimm _ => WrNT s (sailRdReg s 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
-  | .C_SDSP uimm _ => WrNT s (sailRdReg s 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
+  | .LOAD imm rs1 _ _ w => XlatNT s (sailRdReg s rs1 + imm.signExtend 64) w
+  | .STORE imm _ rs1 w => XlatWNT s (sailRdReg s rs1 + imm.signExtend 64) w
+  | .LOADRES _ _ rs1 w _ => XlatNT s (sailRdReg s rs1) w
+  | .STORECON _ _ _ rs1 w _ => XlatWNT s (sailRdReg s rs1) w
+  | .AMO _ _ _ _ rs1 w _ => AmoOK s (sailRdReg s rs1) w
+  | .C_LW uimm rsc _ => XlatNT s (sailRdReg s ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
+  | .C_LD uimm rsc _ => XlatNT s (sailRdReg s ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
+  | .C_SW uimm rsc1 _ => XlatWNT s (sailRdReg s ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
+  | .C_SD uimm rsc1 _ => XlatWNT s (sailRdReg s ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
+  | .C_LWSP uimm _ => XlatNT s (sailRdReg s 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
+  | .C_LDSP uimm _ => XlatNT s (sailRdReg s 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
+  | .C_SWSP uimm _ => XlatWNT s (sailRdReg s 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
+  | .C_SDSP uimm _ => XlatWNT s (sailRdReg s 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
   | _ => True
 
 /-! ## Sail's spellings -/
@@ -290,6 +292,39 @@ theorem sail_get_Mstatus_TW_eq (v : BitVec 64) :
     LeanRV64IMAC.Functions._get_Mstatus_TW v = v.extractLsb' 21 1 := by
   simp [LeanRV64IMAC.Functions._get_Mstatus_TW, Sail.BitVec.extractLsb, BitVec.extractLsb]
 
+/-- SRET's `mstatus.TSR`, as `TW`. -/
+theorem sail_get_Mstatus_TSR_eq (v : BitVec 64) :
+    LeanRV64IMAC.Functions._get_Mstatus_TSR v = v.extractLsb' 22 1 := by
+  simp [LeanRV64IMAC.Functions._get_Mstatus_TSR, Sail.BitVec.extractLsb, BitVec.extractLsb]
+
+/-- SFENCE.VMA's `match` on `mstatus.TVM` (`| 1 => … | _ => …`) as an `if`. -/
+theorem sfence_tvm_match {α : Type} (x : BitVec 1) (a : Unit → α) (b : BitVec 1 → α) :
+    LeanRV64IMAC.Functions.execute_SFENCE_VMA.match_1 (fun _ => α) x a b = if x = 1#1 then a () else b x := by
+  unfold LeanRV64IMAC.Functions.execute_SFENCE_VMA.match_1
+  split
+  · subst_vars; rfl
+  · simp_all
+
+/-- A one-bit field is 1 when its bit is set (the proofs' normal form of SFENCE.VMA's TVM test). -/
+theorem extractLsb'_one_eq_one {w : Nat} (x : BitVec w) (i : Nat) :
+    (x.extractLsb' i 1 = 1#1) = (x.getLsbD i = true) := by
+  apply propext
+  constructor
+  · intro h
+    have := congrArg (fun v : BitVec 1 => v.getLsbD 0) h
+    simpa using this
+  · intro h
+    apply BitVec.eq_of_getLsbD_eq
+    intro j hj
+    have : j = 0 := by omega
+    subst this
+    simpa using h
+
+/-- SFENCE.VMA's `mstatus.TVM`, as `TW`. -/
+theorem sail_get_Mstatus_TVM_eq (v : BitVec 64) :
+    LeanRV64IMAC.Functions._get_Mstatus_TVM v = v.extractLsb' 20 1 := by
+  simp [LeanRV64IMAC.Functions._get_Mstatus_TVM, Sail.BitVec.extractLsb, BitVec.extractLsb]
+
 theorem writeReg_apply_s (r : Register) (v : RegisterType r) (s : St) :
     (Sail.writeReg r v : SailM PUnit) s = .ok () (s.setReg r v) := writeReg_apply_r r v s
 
@@ -329,6 +364,7 @@ def sailRead64 : LIFT.ISemReify.ReadConfig where
     ``execute_RTYPEW, ``execute_SHIFTIWOP, ``execute_FENCE, ``execute_MUL, ``execute_DIV, ``execute_REM,
     ``execute_MULW, ``execute_DIVW, ``execute_REMW, ``execute_AMO, ``execute_LOADRES, ``execute_STORECON,
     ``execute_ECALL, ``execute_EBREAK, ``execute_WFI, ``execute_SRET, ``execute_MRET, ``execute_FENCEI,
+    ``execute_SFENCE_VMA, ``LeanRV64IMAC.Functions.asidlen, ``LIFTRV64Sail.ISem.sfenceEnc,
     ``LeanRV64IMAC.Functions.execute_FENCE_TSO, ``execute_FENCEI_RESERVED, ``LeanRV64IMAC.Functions.execute_FENCE_RESERVED,
     ``execute_ILLEGAL, ``execute_CSRReg, ``execute_CSRImm, ``LeanRV64IMAC.Functions.doCSR, ``ext_check_CSR,
     ``ext_check_xret_priv, ``LeanRV64IMAC.Functions.RETIRE_SUCCESS, ``LeanRV64IMAC.Functions.extend_value,
@@ -355,7 +391,8 @@ def sailRead64 : LIFT.ISemReify.ReadConfig where
     ``amo_swap_cas, ``amo_add_cas, ``amo_xor_cas, ``amo_and_cas, ``amo_or_cas, ``amo_min_cas, ``amo_max_cas,
     ``amo_minu_cas, ``amo_maxu_cas,
     ``privToSail_user, ``privToSail_supervisor, ``privToSail_machine, ``privToSail_beq_machine,
-    ``LeanRV64IMAC.Functions._get_Mstatus_TW, ``trapPriv, ``ctlToSail, ``excToSail,
+    ``LeanRV64IMAC.Functions._get_Mstatus_TW, ``LeanRV64IMAC.Functions._get_Mstatus_TSR,
+    ``LeanRV64IMAC.Functions._get_Mstatus_TVM, ``trapPriv, ``ctlToSail, ``excToSail,
     ``BitVec.getLsbD_extractLsb', ``Nat.zero_add, ``Nat.reduceLT, ``reduceCtorEq, ``beq_self_eq_true,
     -- Booleans
     ``Bool.false_eq_true, ``Bool.true_and, ``Bool.and_true, ``Bool.false_and, ``Bool.and_false,
@@ -370,8 +407,9 @@ def sailRead64 : LIFT.ISemReify.ReadConfig where
   regRead := ``sailRdReg
   regWrite := ``LIFT.ISem.Iface.wrReg
   pcWrite := ``LIFT.ISem.Iface.setPc
-  -- misa (the jumps' C), mstatus (WFI's TW), the reservation's valid bit and address (SC)
-  csrs := #[0x301, 0x300, 0x8C0, 0x8C1]
+  -- misa (the jumps' C; S and U enabled), mstatus (WFI's TW, SRET's TSR, SFENCE.VMA's TVM), the reservation's valid
+  -- bit and address (SC), sepc (SRET's return pc), menvcfg and senvcfg (FIOM)
+  csrs := #[0x301, 0x300, 0x8C0, 0x8C1, 0x141, 0x30A, 0x10A]
   memRead := ``LIFT.ISem.Iface.rdMem
   memReadArgs := (4, 6, 5)
   memWrite := ``LIFT.ISem.Iface.wrMem
@@ -383,13 +421,15 @@ def sailRead64 : LIFT.ISemReify.ReadConfig where
   privCases := #[(``LIFTRV.Priv.user, 0), (``LIFTRV.Priv.supervisor, 1), (``LIFTRV.Priv.machine, 3)]
   csrCheck := ``sailCheck
   toResult := ``sailRes
-  hypUnfold := #[``ReadSide]
+  hypUnfold := #[``ReadSide, ``AmoOK]
   hypLemmas := #[``SailPrim.rX, ``SailPrim.readPC, ``SailPrim.archPc, ``SailPrim.nextPc, ``SailPrim.priv,
     ``SailPrim.mstatus, ``SailPrim.cES, ``SailPrim.cEU, ``SailPrim.elp, ``SailPrim.fiom, ``SailPrim.jump,
-    ``SailPrim.vread, ``SailPrim.vwrite, ``SailPrim.vreadRes, ``SailPrim.vwriteRes, ``SailPrim.amoAddr,
-    ``SailPrim.amoTrans, ``SailPrim.amoEa, ``SailPrim.amoRead, ``SailPrim.amoWrite, ``SailPrim.check]
+    ``SailPrim.vread, ``SailPrim.vwrite, ``SailPrim.vreadRes, ``SailPrim.vwriteRes, ``SailPrim.amoAddr, ``SailPrim.rXrw,
+    ``SailPrim.amoTrans, ``SailPrim.amoEa, ``SailPrim.amoRead, ``SailPrim.amoWrite, ``SailPrim.check,
+    ``SailPrim.sret, ``SailPrim.flush]
   readSimp := #[``vreadS, ``vwriteS, ``vreadResS, ``vwriteResS, ``amoReadS, ``amoWriteS, ``wX_bits_i,
-    ``set_next_pc_i, ``writeReg_apply_s, ``cancel_reservation_i, ``sail_get_Mstatus_TW_eq, ``regidx_beq_regidx,
+    ``set_next_pc_i, ``writeReg_apply_s, ``cancel_reservation_i, ``sail_get_Mstatus_TW_eq, ``sail_get_Mstatus_TSR_eq,
+    ``sail_get_Mstatus_TVM_eq, ``sfence_tvm_match, ``regidx_beq_regidx, ``sailFiom,
     ``execute_C_ADDI4SPN, ``execute_C_LW, ``execute_C_LD, ``execute_C_SW, ``execute_C_SD, ``execute_C_ADDI,
     ``execute_C_ADDIW, ``execute_C_LI, ``execute_C_ADDI16SP, ``execute_C_LUI, ``execute_C_SRLI, ``execute_C_SRAI,
     ``execute_C_ANDI, ``execute_C_SUB, ``execute_C_XOR, ``execute_C_OR, ``execute_C_AND, ``execute_C_SUBW,
@@ -398,7 +438,8 @@ def sailRead64 : LIFT.ISemReify.ReadConfig where
     ``execute_C_EBREAK, ``execute_C_ADD, ``execute_C_NOP, ``execute_C_ILLEGAL,
     ``LeanRV64IMAC.Functions.creg2reg_idx, ``LeanRV64IMAC.Functions.zreg, ``LeanRV64IMAC.Functions.ra,
     ``LeanRV64IMAC.Functions.sp]
-  readExclude := #[``LeanRV64IMAC.Functions._get_Mstatus_TW]
+  readExclude := #[``LeanRV64IMAC.Functions._get_Mstatus_TW, ``LeanRV64IMAC.Functions._get_Mstatus_TSR,
+    ``LeanRV64IMAC.Functions._get_Mstatus_TVM]
   iface2 := ``sailIface64
   actCsrRead := ``LeanRV64IMAC.Functions.read_CSR
   actCsrWrite := ``LeanRV64IMAC.Functions.write_CSR
@@ -411,8 +452,9 @@ lemmas and with Sail's priv comparisons as numbers, the hypotheses' lemmas, and 
 `sailIface64` case-split on both sides. -/
 def sailReadProof64 : LIFT.ISemReify.BridgeConfig :=
   { sailRead64.toBridgeConfig with
-    simp := sailRead64.simp ++ sailRead64.readSimp.filter (fun n => ![``sail_get_Mstatus_TW_eq].contains n) ++
-      #[``priv_beq, ``privNat]
+    simp := sailRead64.simp ++ sailRead64.readSimp.filter (fun n => ![``sail_get_Mstatus_TW_eq,
+      ``sail_get_Mstatus_TSR_eq, ``sail_get_Mstatus_TVM_eq, ``sailFiom].contains n) ++
+      #[``priv_beq, ``privNat, ``extractLsb'_one_eq_one]
     hypUnfold := sailRead64.hypUnfold ++ #[``LeanRV64IMAC.Functions.creg2reg_idx, ``LeanRV64IMAC.Functions.zreg,
       ``BitVec.zeroExtend] }
 

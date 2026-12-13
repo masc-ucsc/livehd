@@ -79,27 +79,34 @@ Known differences with Spike, each counted by `commit_diff.py` and not reported 
 With Sail's C emulator no class applies: the logs are the same (compressed instructions included,
 since M4's C slice).
 
-## RV64 (`lift_run64 <elf> log:commits:<file>`, LIFT G5c stage 1)
+## RV64 (`lift_run64 <elf> log:commits:<file>`, LIFT G5c)
 
 The RV64 simulator (`README_RV64.md`) writes the same syntax at 64 bits, plus a line for each trap, so that a core's
-RVFI trace, which reports traps, can be compared with it (`tests/cva6_compare.py`):
+RVFI trace, which reports traps, can be compared with it, and, with translation on, what the comparison with Sail's
+trace needs (the physical addresses and the page walks):
 
 ```
-core   0: <priv> 0x<pc16> (0x<insn>)[ x<rd> 0x<value16>][ c<number>_<name> 0x<value16>][ mem 0x<addr16>[ 0x<value>]]...
+core   0: <priv> 0x<pc16> (0x<insn>)[ x<rd> 0x<value16>][ c<number>_<name> 0x<value16>][ mem 0x<addr16>[ 0x<value>]]...[ va 0x<addr16>][ pte 0x<addr16>]...
 core   0: <priv> 0x<pc16> (0x<insn>) exception <cause>
 core   0: <priv> 0x<pc16> exception <cause>
 core   0: <priv> 0x<pc16> interrupt <cause>
 ```
 
-- `<pc16>`, `<value16>` and `<addr16>` have 16 hex digits; a store's value has 2 digits per byte stored (2, 4, 8 or 16).
+- `<priv>` is the privilege the instruction runs at (0 User, 1 Supervisor, 3 Machine); `<pc16>`, `<value16>` and
+  `<addr16>` have 16 hex digits; a store's value has 2 digits per byte stored (2, 4, 8 or 16).
 - A retired instruction's items are those of the RV32 log, with RV64's instructions: a word operation, `LD`, `LWU`
   and `SD` and their compressed forms as the others; an AMO writes its register, then ` mem 0x<addr>` (its read) and
   ` mem 0x<addr> 0x<value>` (the value it left in memory); LR ` mem 0x<addr>`; an SC that succeeds ` mem 0x<addr>
-  0x<value>`, one that fails no memory item (both write their register). MRET writes `c768_mstatus` (RV64 has no
-  `mstatush`).
+  0x<value>`, one that fails no memory item (both write their register). MRET and SRET write `c768_mstatus` (RV64
+  has no `mstatush`).
+- ` mem 0x<addr>` is the access's **physical** address. When the access is translated to another address, ` va
+  0x<addr>` gives its virtual address. ` pte 0x<addr>` is one PTE a page walk of the step reads (the walks of the
+  instruction's fetch, then of its data access; none on a TLB hit or without translation), so that the log shows
+  the TLB's hits and misses.
 - `exception <cause>`: an instruction that trapped (an illegal instruction, ECALL, EBREAK, a misaligned or faulting
-  access), with Sail's cause code in decimal; with no instruction word, a fetch that failed. `interrupt <cause>`: a
-  step that took an interrupt. None of them retires; their CSR writes (`mepc`, `mcause`, `mtval`, `mstatus`) are not
-  logged.
-- `tests/commit_diff64.py` compares this log with sail_riscv_sim's trace (its trap lines dropped, as Sail's trapped
-  instructions are): the same on all 101 RV64 riscv-tests of `tests/oracle_riscv_tests_rv64.tsv`.
+  access, a page fault), with Sail's cause code in decimal; with no instruction word, a fetch that failed.
+  `interrupt <cause>`: a step that took an interrupt. None of them retires; their CSR writes (`mepc`/`sepc`,
+  `mcause`/`scause`, `mtval`/`stval`, `mstatus`) are not logged.
+- `tests/commit_diff64.py` compares this log with sail_riscv_sim's trace (`--trace-step`: one block per step; a
+  step whose instruction trapped, a fetch fault and an interrupt are dropped, as LIFT's trap lines are; Sail's page
+  walk reads are its `mem[R,...]` lines): the same on all 192 RV64 riscv-tests of `tests/oracle_riscv_tests_rv64.tsv`.

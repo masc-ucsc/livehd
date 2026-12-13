@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# The axiom gate of LIFT route 1 on RV64 (G5c stage 1, prefix `LIFTRV64Sail`)
+# The axiom gate of LIFT route 1 on RV64 (G5c, prefix `LIFTRV64Sail`)
 
 Every theorem of the prefix's Sail-free modules gets an `#audit_axioms` line here (only `propext`,
 `Classical.choice`, `Quot.sound`). A root of `.build-proj.sh`; nothing imports it. It also imports the RV64
@@ -17,8 +17,13 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Arch_Model.try_step
 #audit_axioms LIFTRV64Sail.Arch_Model.driverStep
 #audit_axioms LIFTRV64Sail.Arch_Model.init
+#audit_axioms LIFTRV64Sail.Arch_Model.translateAddr
+#audit_axioms LIFTRV64Sail.Arch_Model.pt_walk
+#audit_axioms LIFTRV64Sail.Arch_Model.flush_TLB
+#audit_axioms LIFTRV64Sail.Arch_Model.exception_handler
 #audit_axioms LIFTRV64Sail.Run.run
 #audit_axioms LIFTRV64Sail.Run.commitLine
+#audit_axioms LIFTRV64Sail.Run.fold
 -- `execute` is the term of `semOf` on every instruction of the table but the AMOs (the AMO fault fix-up)
 #audit_axioms LIFTRV64Sail.ISem.semOf.sound
 -- the generated dispatches: each row's `disp` (by `rfl`)
@@ -118,6 +123,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.ISem.sem_MRET.disp
 #audit_axioms LIFTRV64Sail.ISem.sem_SRET.disp
 #audit_axioms LIFTRV64Sail.ISem.sem_WFI.disp
+#audit_axioms LIFTRV64Sail.ISem.sem_SFENCE_VMA.disp
 #audit_axioms LIFTRV64Sail.ISem.sem_FENCEI.disp
 #audit_axioms LIFTRV64Sail.ISem.sem_FENCE_TSO.disp
 #audit_axioms LIFTRV64Sail.ISem.sem_FENCEI_RESERVED.disp

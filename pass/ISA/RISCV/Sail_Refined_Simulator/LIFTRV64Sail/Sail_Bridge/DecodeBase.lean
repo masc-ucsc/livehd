@@ -11,9 +11,10 @@ decoders on that case. This is route 1's RV32 proof (`LIFTRVSail/Sail_Bridge/Dec
 
 **What the decoders read of the state** (`DecRegs`). Sail's decoder reads the state only through `currentlyEnabled`
 (and `virtual_memory_supported`, which calls it): `Ext_Zicfilp` on every word (the first attempt, `LPAD`), and
-`Ext_M`, `Ext_Zmmul`, `Ext_Zaamo`, `Ext_Zalrsc`, `Ext_Zacas`, `Ext_Zabha`, `Ext_Sv32`..`Ext_Sv57`, `Ext_Zicsr`,
-`Ext_Zifencei` on the words of their patterns; the compressed decoder reads `Ext_Zca`. All but `Ext_Zicfilp` read only
-`misa` (or nothing): `DecRegs.misa`. `Ext_Zicfilp` reads the privilege and, by privilege, `mseccfg`, `menvcfg` or
+`Ext_M`, `Ext_Zmmul`, `Ext_Zaamo`, `Ext_Zalrsc`, `Ext_Zacas`, `Ext_Zabha`, `Ext_Sv32`..`Ext_Sv57` (SFENCE.VMA's,
+through `virtual_memory_supported`: Sv39 follows `misa.S`), `Ext_Zicsr`, `Ext_Zifencei` on the words of their
+patterns; the compressed decoder reads `Ext_Zca`. All but `Ext_Zicfilp` read only `misa` (or nothing):
+`DecRegs.misa`. `Ext_Zicfilp` reads the privilege and, by privilege, `mseccfg`, `menvcfg` or
 `senvcfg` (Sail's `get_xLPE`): `DecRegs.zicfilp` states its value. Each `currentlyEnabled` lemma below is proved from
 these two fields alone.
 
@@ -60,8 +61,10 @@ theorem DecRegs.of_regs {m : Arch_Model.Machine} {s : St}
     obtain ⟨v2, h2⟩ := hmenv
     obtain ⟨v3, h3⟩ := hsenv
     cases hp : m.priv <;> simp only [hp, privToSail] at hpriv <;>
+      by_cases hS : _get_Misa_S m.csr.misa = 1#1 <;>
       simp [currentlyEnabled, get_xLPE, hartSupports, hpriv, h1, h2, h3, hmisa, bind, EStateM.bind, pure,
-        EStateM.pure, LeanRV64IMAC.Functions.not, Arch_Model.currentlyEnabled, Arch_Model.hartSupports]
+        EStateM.pure, LeanRV64IMAC.Functions.not, Arch_Model.currentlyEnabled, Arch_Model.hartSupports, hS,
+        Sail.readReg]
 
 namespace Dec
 
@@ -95,10 +98,12 @@ theorem cE_Zacas (h : DecRegs m s) : currentlyEnabled .Ext_Zacas s = .ok false s
 theorem cE_Zca (h : DecRegs m s) :
     currentlyEnabled .Ext_Zca s = .ok (Arch_Model.currentlyEnabled m .Ext_Zca) s := by ce64_simp h
 
+/-- Sail's `virtual_memory_supported`: Sv39 is supported, and enabled when `misa.S` is set. -/
 theorem virtual_memory_supported_eq (h : DecRegs m s) :
-    LeanRV64IMAC.Functions.virtual_memory_supported () s = .ok false s := by
+    LeanRV64IMAC.Functions.virtual_memory_supported () s = .ok (Arch_Model.virtual_memory_supported m) s := by
   simp [LeanRV64IMAC.Functions.virtual_memory_supported, currentlyEnabled, hartSupports,
-    LeanRV64IMAC.Functions.xlen, h.misa, bind, EStateM.bind, pure, EStateM.pure]
+    LeanRV64IMAC.Functions.xlen, h.misa, bind, EStateM.bind, pure, EStateM.pure, Arch_Model.virtual_memory_supported,
+    Arch_Model.currentlyEnabled, Arch_Model.hartSupports, _get_Misa_S, Arch_Model._get_Misa_S, Sail.BitVec.extractLsb]
 
 /-! ## Sail's helpers, closed -/
 
