@@ -42,7 +42,10 @@
 #          (prodref_selftest.sh: fixtures/prodref, two buffers whose wired product refines a two-place
 #          FIFO on three routes; a wrong wiring, a wrong end spec, a wrong init and a missing guard
 #          fail, an ill-formed wiring is refused, a lying solver is rejected; the F1 file and
-#          ProdRefPasses.toRef / prodRef_exec on it build), reach_selftest, judge_selftest, and
+#          ProdRefPasses.toRef / prodRef_exec on it build), a reset cycle (reset_all_test.sh:
+#          fixtures/reset_toy, Check.resetAllB decided and resetAll_next applied, a design with a
+#          flop without reset refused, sym_refmap's init:reset verdicts both ways), reach_selftest,
+#          judge_selftest, and
 #          one design under lhd sim and cert_run from the same inputs, compared cycle by cycle
 #          (sim_compare_test.sh: scripts/sim_compare.py's stimulus bridge and comparison, and their
 #          controls).
@@ -298,6 +301,10 @@ run_test wire_toy_test '^PASS wire_toy_test' env OUT="$OUT/out_wire_toy" bash "$
 # the product check (sym_refmap prodref, Check.ProdRef): a wired product of spec certificates refines an
 # end spec; its negative controls (a wrong wiring, a wrong end spec, a wrong init, a missing guard)
 run_test prodref_selftest '^PASS prodref_selftest' env OUT="$OUT/out_prodref" bash "$SCRIPT_DIR/prodref_selftest.sh"
+# a reset cycle returns every flop to its reset value (Check.ResetAll): the decided check and
+# resetAll_next on a toy, a design with a flop without reset refused, a mutated guard failing, and
+# sym_refmap's verdict from the power-on state (init:reset), passing and failing both ways
+run_test reset_all_test '^PASS reset_all_test' env OUT="$OUT/out_reset_all" bash "$SCRIPT_DIR/reset_all_test.sh"
 if [[ -x "$LHD" ]]; then
   run_test reach_selftest '^PASS reach_selftest' env LHD="$LHD" OUT="$OUT/out_reach" bash "$SCRIPT_DIR/reach_selftest.sh"
   run_test judge_selftest 'judge self-test: all passed' env LHD="$LHD" OUT="$OUT/out_judge" bash "$SCRIPT_DIR/judge_selftest.sh"

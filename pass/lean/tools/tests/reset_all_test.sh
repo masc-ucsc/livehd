@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# reset_all_test.sh: a reset cycle returns every flop to its reset value (Check.ResetAll, AXI plan
+# X2b: reset in the middle of a transaction) on a toy. Needs no lhd: the certificates are lhd's
+# exports, committed in fixtures/reset_toy/ (rstA.sv, rstB.sv are their sources; RstALit.lean,
+# RstBLit.lean their Lean literals, cert_module.py's output).
+#
+#   rstA   every flop resets asynchronously, active low, on rst_ni (input 2); k resets to 5; lhd
+#          drives the reset pins by a 1-bit sign extension of rst_ni (a node, not the input itself)
+#   rstB   the negative control: flop d has no reset
+#
+#   ResetToy.lean builds: resetAllB rstA 2 decided in the kernel, resetAll_next applied to it (the
+#     next state after a cycle with rst_ni 0 is the reset state, for every state, input and edge),
+#     axioms the standard three; its #guards: resetAllB refuses rstA on another input and rstB on
+#     rst_ni, rstA's reset state is not all-zero (resetZeroB false) and is [0, 5, 0]
+#   a mutated copy whose guard claims rstB passes fails to build (the guards are live)
+#   sym_refmap refmap ... init:reset (the verdict from the power-on state): rstA refines rstAS (its
+#     registers as one channel); rstAk0 (k starts at 0) is PROVED from the all-zero state and fails
+#     its base from the power-on state, rstAk5 (k starts at 5) the reverse; rstAk5's F1 file on the
+#     literals (`s0 := initStateOf DI`) builds
+#
+# Runs against formal/lean/.olean-dev (formal/lean/.build-proj.sh). OUT: the work folder.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+OUT="${OUT:-$ROOT/generated/master_port/reset_all_test}"
+FX="$SCRIPT_DIR/fixtures/reset_toy"
+bash "$SCRIPT_DIR/check_fresh.sh" "$ROOT" || exit 1
+rm -rf -- "$OUT"
+mkdir -p "$OUT/olean" "$OUT/src" "$OUT/thm"
+
+lean_in() { # <lean args...>: against .olean-dev and $OUT/olean
+  (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev:$OUT/olean" lean "$@")
+}
+for m in RstALit RstBLit; do
+  lean_in -R "$FX" -o "$OUT/olean/$m.olean" "$FX/$m.lean" > "$OUT/$m.out" 2>&1 \
+    || { tail -5 "$OUT/$m.out"; echo "FAIL: $m.lean"; exit 1; }
+done
+lean_in -R "$FX" "$FX/ResetToy.lean" > "$OUT/ResetToy.out" 2>&1 \
+  || { tail -12 "$OUT/ResetToy.out"; echo "FAIL: ResetToy.lean does not build"; exit 1; }
+ax=$(tr '\n' ' ' < "$OUT/ResetToy.out" | grep -o "'rstA_next' depends on axioms: \[[^]]*\]" | sed 's/.*\[//; s/\]//' \
+  | tr ',' '\n' | sed 's/^ *//' | LC_ALL=C sort | tr '\n' ' ')
+[[ "$ax" == "Classical.choice Quot.sound propext " ]] || { echo "FAIL: rstA_next's axioms: '$ax'"; exit 1; }
+echo "ok: ResetToy.lean: resetAllB rstA decided, resetAll_next applied; axioms standard; the guards hold"
+# the negative control of the guards themselves: a copy claiming that rstB resets everything fails
+sed 's/#guard resetAllB rstB_designCert 2 == false/#guard resetAllB rstB_designCert 2 == true/' "$FX/ResetToy.lean" > "$OUT/src/ResetToyBad.lean"
+if lean_in -R "$FX" "$OUT/src/ResetToyBad.lean" > "$OUT/ResetToyBad.out" 2>&1; then
+  echo "FAIL: the mutated guard (rstB accepted) built"; exit 1
+fi
+grep -q "did not evaluate to" "$OUT/ResetToyBad.out" || { tail -5 "$OUT/ResetToyBad.out"; echo "FAIL: the mutant failed for another reason"; exit 1; }
+echo "ok: the mutated guard (rstB accepted) fails to build"
+# sym_refmap from the power-on state (init:reset)
+cp "$FX"/*.dcert "$FX"/*_io.json "$FX"/*.refmap "$OUT/"
+lean_in -R "$FX" -o "$OUT/olean/RstASLit.olean" "$FX/RstASLit.lean" > "$OUT/RstASLit.out" 2>&1 \
+  || { tail -5 "$OUT/RstASLit.out"; echo "FAIL: RstASLit.lean"; exit 1; }
+N=0
+run1() { # <expect> <refmap> args...: the last RESULT starts with <expect>
+  local expect=$1 rm=$2; shift 2
+  local log="$OUT/run_$(( ++N )).log"
+  lean_in --run "$ROOT/pass/lean/tools/proof/sym_refmap.lean" refmap "$OUT/$rm.refmap" "$@" "work:$OUT/work_$N" > "$log" 2>&1 || true
+  grep -q "RESULT: $expect" "$log" || { tail -4 "$log"; echo "FAIL: $rm $* -- expected '$expect'"; exit 1; }
+  echo "ok: $rm $* -> $expect"
+}
+run1 "REFINEMENT PROVED" rstAk0
+run1 "COUNTEREXAMPLE (base)" rstAk0 init:reset
+run1 "COUNTEREXAMPLE (base)" rstAk5
+run1 "REFINEMENT PROVED" rstAk5 init:reset emit:f1:"$OUT/thm/RstAk5.lean" lit litI:RstALit=rstA_designCert litS:RstASLit=rstAS_designCert
+grep -q "def s0 : StateM := Projection.HwMem.initStateOf DI" "$OUT/thm/RstAk5.lean" || { echo "FAIL: the F1 file's start is not initStateOf"; exit 1; }
+lean_in -R "$OUT/thm" "$OUT/thm/RstAk5.lean" > "$OUT/RstAk5.out" 2>&1 \
+  || { tail -8 "$OUT/RstAk5.out"; echo "FAIL: RstAk5.lean does not build"; exit 1; }
+echo "ok: init:reset: the verdicts from the power-on state, both ways; the F1 file (s0 := initStateOf DI) builds"
+echo "PASS reset_all_test: a reset cycle gives the reset state (resetAll_next) on the toy; rstB and another input refused; init:reset verdicts"

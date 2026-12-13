@@ -22,6 +22,7 @@ import HDLProof.Check.RefMapCausal
 import HDLProof.Check.RefMapWireN
 import HDLProof.Check.ProdRef
 import HDLProof.Check.ProdRefWire
+import HDLProof.Check.ResetAll
 import HDLProof.Theory.DataIndep
 import HDLProof.Theory.OutOK
 import HDLProof.Sym.Closed
@@ -195,5 +196,15 @@ namespace HDLProof
 #audit_axioms Check.piOf_wire
 #audit_axioms Theory.memOK_iff_forall_wordOK
 #audit_axioms Theory.memAfter_proj
+
+-- A reset cycle returns every flop to its reset value (AXI plan X2b: reset in the middle of a
+-- transaction): the decided check of the certificate and what it gives on runs.
+#audit_axioms Check.evalGraphG_src_node
+#audit_axioms Check.pinLow_sound
+#audit_axioms Check.resetAll_next
+#audit_axioms Check.resetState_zero
+#audit_axioms Check.refState_add
+#audit_axioms Check.refState_after_reset
+#audit_axioms Check.refOut_after_reset
 
 end HDLProof

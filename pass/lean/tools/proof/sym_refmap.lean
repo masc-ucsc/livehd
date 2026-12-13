@@ -2,7 +2,7 @@
 `sym_refmap` -- refinement maps: an implementation certificate refines a spec certificate with
 stuttering, and the spec's own facts.
 
-  sym_refmap refmap <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [sim|simS|simI:fp|ir|vc (default vc)] [emit:[f1:|f2:]<file>]
+  sym_refmap refmap <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [init:reset] [sim|simS|simI:fp|ir|vc (default vc)] [emit:[f1:|f2:]<file>]
                     [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]
                     [cache] [solver:<cadical>] [work:<dir>]
   sym_refmap specfacts <file.refmap> [moore] [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc (default vc)] [emit:[f1:|f2:]<file>]
@@ -495,7 +495,8 @@ axiom; its docstring records the certificates' and the proofs' hashes. With `lit
 the certificates are the Lean literals they name (`litDef`) instead of `certOf` of their text. -/
 def emitFile (out : System.FilePath) (kind : String) (facts : Bool) (implCert specCert : String)
     (sf wf : Nat) (simI simS : String) (sp : RefMapSpec) (pfs : List ByteArray) (pfDefs : Unit → String)
-    (pfArgs : String) (work : System.FilePath) (lits : List Lit := []) (moore : Bool := false) : IO Unit := do
+    (pfArgs : String) (work : System.FilePath) (lits : List Lit := []) (moore : Bool := false)
+    (initReset : Bool := false) : IO Unit := do
   let dir := out.parent.getD "."
   IO.FS.createDirAll dir
   let name := safeName (out.fileStem.getD "verdict")
@@ -523,7 +524,10 @@ def emitFile (out : System.FilePath) (kind : String) (facts : Bool) (implCert sp
     else if allFp then s!"runRefMapF {sf} {wf} {sf} {wf} DI DS spec s0 {pfArgs}"
     else s!"runRefMapOn {simL simI} {simL simS} DI DS spec s0 {pfArgs}"
   let routes := if facts then s!"sim:{simS}" else s!"impl sim:{simI}, spec sim:{simS}"
-  let s0Def := if facts then "" else "def s0 : StateM :=
+  let s0Def := if facts then "" else if initReset then "/-- The start: the power-on state (`init:reset`: every flop at its reset value). -/
+def s0 : StateM := Projection.HwMem.initStateOf DI
+
+" else "def s0 : StateM :=
   { flops := DI.flops.map (fun f => mk_bv f.width 0)
   , mems  := DI.memories.map (fun md =>
       { words := List.replicate (2 ^ md.aw) (mk_bv md.dw 0), dflt := mk_bv md.dw 0 }) }
@@ -707,7 +711,12 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
       say "  RESULT: CHECK REJECTED (the verified checker did not accept the proofs)"
       return 6
   -- the refinement map
-  let s0 := zeroState DI
+  -- the start: the all-zero state, or with `init:reset` the power-on state (every flop at its reset
+  -- value, `initStateOf`); every check below and the verdict's statement take it as given
+  let initReset := opt "init" == some "reset"
+  if (opt "init").isSome && !initReset then IO.eprintln "init: only init:reset"; return 2
+  let s0 := if initReset then Projection.HwMem.initStateOf DI else zeroState DI
+  if initReset then say "  start: the power-on state (init:reset: every flop at its reset value)"
   say s!"  map: {sp.alpha.length} spec registers, {sp.chans.length} channel(s), {sp.slots.length} slot(s), \
 {sp.reqs.length} requirement(s), {sp.groups.length} commutation group(s), reset {sp.R0}"
   unless sideRM DS sp do say "  RESULT: REFUSED (map side conditions: spec shape, alpha/init per register, groups)"; return 4
@@ -842,10 +851,10 @@ implementation state at cycle n:\n{"\n".intercalate ((groupedState flopNames st0
       emitFile out kind false implCert specCert sf wf simI simS sp ([pfIB] ++ pfIS.flatten ++ [pfB] ++ pfL.flatten)
         (fun _ => s!"def pfIB : ByteArray := {leanBytes pfIB}\ndef pfIS : List (List ByteArray) := {leanBytesLL pfIS}\n\
 def pfB : ByteArray := {leanBytes pfB}\ndef pfS : List (List ByteArray) := {leanBytesLL pfL}\n")
-        "pfIB pfIS pfB pfS" work lits
+        "pfIB pfIS pfB pfS" work lits (initReset := initReset)
       say s!"  {kind.toUpper} theorem file: {out}"
-    say "  RESULT: REFINEMENT PROVED (refinement map) -- runRefMapOf_sound: on every run from the all-zero state, \
-the map refines the spec with stuttering from the first refined cycle on"
+    say s!"  RESULT: REFINEMENT PROVED (refinement map) -- runRefMapOf_sound: on every run from the \
+{if initReset then "power-on" else "all-zero"} state, the map refines the spec with stuttering from the first refined cycle on"
     return 0
   else
     say "  RESULT: CHECK REJECTED (the verified checker did not accept the proofs)"

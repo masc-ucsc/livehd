@@ -4,7 +4,7 @@ A `.refmap` file says how an implementation certificate refines a spec certifica
 stuttering. `proof/sym_refmap.lean` reads it in two modes:
 
 ```bash
-sym_refmap refmap    <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
+sym_refmap refmap    <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [init:reset] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
                      [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]       (with emit:f1: only)
 sym_refmap specfacts <file.refmap> [moore] [jobs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
                      [lit] [litS:<module>=<constant>]                                  (with emit:f1: only)
@@ -44,7 +44,10 @@ Per cycle `n` from `reset` on, the check proves:
   - `rankSel`: when it stays, the selector stays and its requirement is enabled.
 
 The **base** proves that `active` and the `init` constraints hold at cycle `reset`, from the
-all-zero state. The implementation's **invariant** (`inv`) is proved first, by the
+all-zero state, or with `init:reset` from the power-on state (`initStateOf`: every flop at its reset
+value; the theorem file then defines `s0` as it). The invariant's base starts from the same state, and
+the verdict covers the runs from it: a design whose flops do not all reset to 0 starts where the
+hardware does after a reset. The implementation's **invariant** (`inv`) is proved first, by the
 conjunctive checker. Every step obligation assumes it at cycle `n`.
 
 The **spec facts** are checked once per spec, independently of any implementation:

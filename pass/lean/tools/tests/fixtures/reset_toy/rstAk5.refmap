@@ -1,0 +1,13 @@
+# The reset toy (tests/reset_all_test.sh): rstA refines rstAS; k starts at 5
+impl rstA.dcert
+spec rstAS.dcert
+reset 0
+in rst_ni=1
+alpha c q
+alpha v v_o
+alpha k k_o
+init c 0
+init v 0
+init k 5
+chan step sel:sel=0 allow:ok
+slot step in:go
