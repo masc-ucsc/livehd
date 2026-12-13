@@ -135,6 +135,8 @@ defrData::defrData(const defrCallbacks* pCallbacks, const defrSettings* pSetting
     , viaWarnings(0)
     , virtual_is_keyword(0)
     , deftokenLength(TOKEN_SIZE)
+    , uc_token_size(TOKEN_SIZE)
+    , pv_deftoken_size(TOKEN_SIZE)
     , warningMsg(NULL)
     , specialWire_routeStatus((char*)"ROUTED")
     , specialWire_routeStatusName((char*)"")

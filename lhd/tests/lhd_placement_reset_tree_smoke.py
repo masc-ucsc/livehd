@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""synth.fanout.max as the reset-tree cap with synth.place.pcrs=false (the pre-pcrs path, still used for the domino storage resets): every
-flat reset net gets a buffer tree before placement (default 32, 0 off); reset repair stays rejected, and reset nets keep
+"""Check inherited and explicit reset-tree caps with synth.place.pcrs=false (the pre-pcrs path, still used for the domino storage resets): every
+flat reset net gets a buffer tree before placement (default 18); reset repair stays rejected, and reset nets keep
 their pre-CTS placement exclusion. The default pcrs tree is covered by lhd_placement_pcrs_smoke."""
 import json
 import os
@@ -59,26 +59,46 @@ def reset_loads(name, pins=('RESET_B',)):
     return worst, len(re.findall(r'^\s*- \S*__place_rsttree\S* ', components, re.M))
 
 
-# The tree's cap is the design's net fanout cap, synth.fanout.max (default 16): the 48-pin reset net is
-# dealt through buffers.
+# Synthesis-only repair must retain the independent reset default when data fanout is tight.
+mapped = root / 'mapped'
+subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'dut', '--workdir', str(mapped),
+                '--set', f'synth.liberty={root}/arst.lib', '--set', f'synth.sdc={sdc}', '--set', 'synth.fanout.max=4',
+                '--set', 'synth.place.virtual_buffers.realize=true', '--set', 'synth.fanout.audit=true', '-q'], check=True)
+audit = json.loads((mapped / 'synth/fanout.json').read_text())
+reset = [n for n in audit['nets'] if n['role'] == 'reset']
+assert len(reset) >= 4 and all(n['limit'] == 18 and n['loads'] <= 18 for n in reset), reset
+
+# Reset defaults to 18 independently of the 16-load data limit.
 default = run('default', [])
 info = default['qor']['place']['reset_tree']
 # nets/sinks/added describe the last placement call; a flow that places twice built the tree in the first one.
-assert info['fanout'] == 16 and info['buffers'] >= 3, info
+assert info['fanout'] == 18 and info['buffers'] >= 3, info
 loads, buffers = reset_loads('default')
-assert loads <= 16 and buffers == info['buffers'], (loads, buffers, info)
+assert loads <= 18 and buffers == info['buffers'], (loads, buffers, info)
 
-frozen = run('frozen', ['--set', 'synth.fanout.max=8', '--set', 'synth.place.policy.no_buffer_edits=true'])
+frozen = run('frozen', ['--set', 'synth.fanout.reset_max=8', '--set', 'synth.place.policy.no_buffer_edits=true'])
 info = frozen['qor']['place']['reset_tree']
 assert info['fanout'] == 8 and info['added'] == info['buffers'] == 0, info
 loads, buffers = reset_loads('frozen')
 assert loads >= 48 and buffers == 0, (loads, buffers)
 
-tree = run('tree', ['--set', 'synth.fanout.max=8'])
+tree = run('tree', ['--set', 'synth.fanout.max=8', '--set', 'synth.fanout.reset_max=0'])
 info = tree['qor']['place']['reset_tree']
 assert info['fanout'] == 8 and info['buffers'] >= 6, info
 loads, buffers = reset_loads('tree')
 assert loads <= 8 and buffers == info['buffers'], (loads, buffers, info)
+
+
+separate = run('separate', ['--set', 'synth.fanout.max=16', '--set', 'synth.fanout.reset_max=6', '--set', 'synth.fanout.audit=true'])
+policy = separate['qor']['place']['reset_tree']
+assert policy['fanout'] == 6 and policy['buffers'] >= 8, policy
+assert reset_loads('separate')[0] <= 6
+audit = json.loads((root / 'separate/synth/place/fanout.json').read_text())
+reset = [n for n in audit['nets'] if n['role'] == 'reset']
+assert len(reset) >= 9 and all(n['limit'] == 6 and n['loads'] <= 6 for n in reset), reset
+assert any(n['role'] == 'clock' and n['limit'] == 0 for n in audit['nets']), audit
+refused = run('bad_reset', ['--set', 'synth.fanout.reset_max=1'], False)
+assert 'fanout.reset_max' in json.dumps(refused['error']), refused
 
 
 def buffer_excess(name):
@@ -123,7 +143,7 @@ verdict = json.loads(proof.read_text())['lec']['verdict']
 assert verdict in ('proven-full', 'timeout-budget', 'timeout-memory'), verdict
 
 # A deeper tree.
-deep = run('deep', ['--set', 'synth.fanout.max=2'])
+deep = run('deep', ['--set', 'synth.fanout.max=2', '--set', 'synth.fanout.reset_max=0'])
 assert deep['qor']['place']['reset_tree']['buffers'] >= 40, deep['qor']['place']['reset_tree']  # five levels or more
 assert reset_loads('deep')[0] <= 2
 # A flop with a clear AND a preset (ASAP7 DFFASRHQN-shaped) ties one pin inactive: the tie is not a reset net, in the seed
@@ -157,13 +177,13 @@ def tie_fanout(name):
 plain = run_dual('dual_default', ['--set', 'synth.place.timing_driven=true'])
 tied = tie_fanout('dual_default')
 assert tied >= 48, tied  # 24 + 24 inactive pins, each on a local tie
-treed = run_dual('dual_tree', ['--set', 'synth.place.timing_driven=true', '--set', 'synth.fanout.max=8'])
+treed = run_dual('dual_tree', ['--set', 'synth.place.timing_driven=true', '--set', 'synth.fanout.reset_max=8'])
 assert tie_fanout('dual_tree') == tied, (tie_fanout('dual_tree'), tied)
 assert treed['qor']['place']['reset_tree']['buffers'] > 0 and reset_loads('dual_tree', ('RESET_B', 'SET_B'))[0] <= 8
-# The reset tree's own cap is gone: synth.fanout.max is the one net fanout cap.
+# Retired placement-only spelling should point to the shared reset option.
 refused = run('retired_cap', ['--set', 'synth.place.reset_fanout=8'], False)
-assert 'synth.fanout.max' in json.dumps(refused['error']), refused['error']
-print('placement: the legacy reset tree bounds the flat reset net by synth.fanout.max (16), LEC-proven, reset repair retired')
+assert 'synth.fanout.reset_max' in json.dumps(refused['error']), refused['error']
+print('placement: the legacy reset tree bounds the flat reset net by synth.fanout.reset_max (18), LEC-proven, reset repair retired')
 
 # A registered synchronous reset loses its reset-pin connection during mapping.
 # Synthesis role metadata must keep its Q network excluded automatically, even
@@ -243,7 +263,7 @@ source.write_text("""module dut(input clk, input rst, input [47:0] d, output reg
   always @(posedge clk) if (rst) q <= 48'h0; else q <= d;
 endmodule
 """)
-sync = run('sync_tree', ['--set', 'synth.fanout.max=2'])['qor']['place']
+sync = run('sync_tree', ['--set', 'synth.fanout.max=2', '--set', 'synth.fanout.reset_max=0'])['qor']['place']
 # One fanout cap (synth.fanout.max) for logic and reset: the mapper may already bound the reset-logic net, else the tree does.
 assert (sync['prects_controls']['reset_ports'] == ['rst'] or sync['prects_controls']['reset_pins']) and (
     sync['reset_tree']['buffers'] > 0 or sync['prects_controls']['reset_pins']), sync

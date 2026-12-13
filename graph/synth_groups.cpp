@@ -155,7 +155,7 @@ bool seed_groups(hhds::Graph* g) {
     // One explicit group is one region, mapped by one ABC run: the region-level
     // options cannot differ between its cells. Reported here, at compile time and
     // at the second pin's own source line, whatever mapper is selected later.
-    for (const auto* key : {"abc", "abc_pre", "delay", "ware"}) {
+    for (const auto* key : {"abc", "abc_pre", "delay", "ware", "fanout.max"}) {
       const auto it = p.find(key);
       if (it == p.end()) {
         continue;

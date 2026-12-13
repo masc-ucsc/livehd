@@ -153,7 +153,7 @@ class Parser {
       if (!token.quoted && std::string_view("{():,").find(token.text) != std::string_view::npos) {
         throw std::invalid_argument("invalid Liberty attribute/group name: " + token.text);
       }
-      const auto key = token.text;
+      auto key = std::move(token.text);
       advance();
       if (is(":")) {
         advance();
@@ -163,7 +163,7 @@ class Parser {
         if ((!token.quoted && token.text.empty()) || is("}") || is("{") || is(";")) {
           throw std::invalid_argument("missing Liberty attribute value: " + key);
         }
-        std::string value = token.text;
+        std::string value = std::move(token.text);
         advance();
         if (voltage_level_attribute(owner.kind, key)) {
           // The shared expression reader validated the formula. Keep its rails symbolic.
@@ -172,11 +172,12 @@ class Parser {
             if (ahead.next().text == ":") {
               break;  // next attribute without a semicolon
             }
-            value += " " + token.text;
+            value += ' ';
+            value += token.text;
             advance();
           }
         }
-        owner.attributes[key] = {std::move(value)};
+        owner.attributes[std::move(key)] = {std::move(value)};
         if (is(";")) {
           advance();
         }
@@ -184,11 +185,11 @@ class Parser {
         auto args = arguments();
         if (is("{")) {
           advance();
-          Group child{key, std::move(args)};
+          Group child{std::move(key), std::move(args)};
           body(child, true);
           owner.groups.push_back(std::move(child));
         } else {
-          owner.attributes[key] = std::move(args);
+          owner.attributes[std::move(key)] = std::move(args);
           if (is(";")) {
             advance();
           }
@@ -239,14 +240,23 @@ std::optional<double> number(const Group& group, const std::string& key, double 
   }
   return value;
 }
+// The separators of a number list: commas and the classic-locale white space a stream read splits words at.
+bool number_separator(char c) { return c == ',' || c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'; }
 std::vector<double> numbers(const std::vector<std::string>& arguments) {
   std::vector<double> result;
-  for (auto argument : arguments) {
-    std::replace(argument.begin(), argument.end(), ',', ' ');
-    std::istringstream input(argument);
-    std::string token;
-    while (input >> token) {
-      result.push_back(numeric(token));
+  for (const auto& argument : arguments) {
+    const std::string_view text(argument);
+    for (size_t at = 0; at < text.size();) {
+      if (number_separator(text[at])) {
+        ++at;
+        continue;
+      }
+      auto end = at + 1;
+      while (end < text.size() && !number_separator(text[end])) {
+        ++end;
+      }
+      result.push_back(numeric(text.substr(at, end - at)));
+      at = end;
     }
   }
   return result;

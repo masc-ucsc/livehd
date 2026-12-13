@@ -510,7 +510,10 @@ int defrData::sublex(YYSTYPE* pYylval) {
   double numVal;
   char* outMsg;
 
-  pv_deftoken = (char*)realloc(pv_deftoken, deftokenLength);
+  if (deftokenLength > pv_deftoken_size) {
+    pv_deftoken      = (char*)realloc(pv_deftoken, deftokenLength);
+    pv_deftoken_size = deftokenLength;
+  }
   strcpy(pv_deftoken, deftoken);
 
   /* First, we eat all the things the parser should be unaware of.
@@ -524,7 +527,10 @@ int defrData::sublex(YYSTYPE* pYylval) {
       return 0;
     }
     fc = deftoken[0];
-    uc_token = (char*)realloc(uc_token, deftokenLength);
+    if (deftokenLength > uc_token_size) {
+      uc_token      = (char*)realloc(uc_token, deftokenLength);
+      uc_token_size = deftokenLength;
+    }
 
     /* first, check for # comments or &alias statements.  # comments
     we ignore, and &alias statements are eaten and recorded by the

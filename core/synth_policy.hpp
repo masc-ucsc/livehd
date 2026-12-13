@@ -47,6 +47,7 @@ inline constexpr Attr_spec kAttributes[] = {
     {      "multiplier",          "\"tdm\"",                                                        "Mult"},
     {          "barrel",      "\"reverse\"",                                                    "SHL, SRA"},
     {      "block_size",                "8",                                      "Sum, LT, GT, Mult, Div"},
+    {      "fanout.max",                "8",                  "a region: tighten the data fanout ceiling"},
     {           "delay",             "1000",                           "a region: its timing budget in ps"},
     {            "ware",             "true", "a region: whether its arithmetic/shift modules are explored"},
     {             "abc",   "\"strash;map\"",                               "a region: the ABC flow script"},
@@ -159,6 +160,12 @@ inline void validate(std::string_view key, std::string_view value) {
   }
   if (key == "grow" || key == "ware" || key == "preroute_exclude" || key == "stop_mux" || key == "stop_arith" || key == "stop_cmp" || key == "stop_shift") {
     if (!d.IsBool()) {
+      bad();
+    }
+    return;
+  }
+  if (key == "fanout.max") {
+    if (!d.IsUint() || d.GetUint() < 2) {
       bad();
     }
     return;

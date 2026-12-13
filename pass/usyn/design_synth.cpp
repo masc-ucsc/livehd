@@ -327,6 +327,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       }
     };
   }
+  std::unordered_map<const hhds::Graph*, synth::Region_opts_map> graph_opts;
   const auto build = [&](const partition::Region_body& rb) {
     if (failed) {
       return;
@@ -361,7 +362,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
             .msg("region '{}': synth.abc / synth.abc_pre only apply to the abc mapper; ignored by USYN", rb.module_name)
             .emit();
       }
-      for (const auto* key : {"delay", "ware"}) {
+      for (const auto* key : {"delay", "ware", "fanout.max"}) {
         if (auto hint = p.find(key); hint != p.end()) {
           auto old = mapping_policy.find(key);
           if (old != mapping_policy.end() && old->second.rank == hint->second.rank && old->second.value != hint->second.value) {
@@ -405,6 +406,18 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       blast_options.multiplier_adder = synth::arith::Adder_kind::brent;
       blast_options.comparator_adder = synth::arith::Adder_kind::brent;
       blast_options.comparator_adder_min_width = 8;
+    }
+    // The mapper receives a fresh logical graph with its own color ids. Resolve the source
+    // region here and carry the policy with its nodes into either technology provider.
+    auto [gopts, inserted] = graph_opts.try_emplace(rb.src);
+    if (inserted) {
+      gopts->second = synth::graph_region_options(*rb.src);
+    }
+    const auto source_limit = static_cast<uint32_t>(std::stoul(synth_attr::get(mapping_policy, "fanout.max", "0")));
+    const auto fanout = synth::region_fanout(rb.color, gopts->second, options.region_opts, source_limit);
+    if (fanout.requested) {
+      mapping_policy["fanout.max"] = {std::to_string(fanout.requested), 3};
+      mapping_policy["_fanout_origin"] = {synth_attr::quote(fanout.origin), 3};
     }
     if (auto it = options.region_opts.find(rb.color); it != options.region_opts.end()) {
       const auto& ro = it->second;
@@ -774,6 +787,11 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       return;
     }
     output->gated_dropped += emitted.dropped_gates;
+    // The provider can repartition the logical graph. Keep the original owner without
+    // coloring the emitted gates (that would constrain its partitioner).
+    if (rb.color > 0) {
+      rb.body->get_input_node().attr(attrs::color).set(rb.color);
+    }
     if (!mapping_policy.empty()) {
       for (auto node : rb.body->body().nodes()) {
         node.attr(attrs::synth_policy).set(synth_attr::write(mapping_policy));

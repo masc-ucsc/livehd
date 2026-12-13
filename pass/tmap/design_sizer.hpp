@@ -46,6 +46,7 @@ struct Design_size_options {
   // The net fanout cap (synth.fanout.max): a critical input may move above a tree buffer or an inverter pair onto the
   // net in front of it while that net stays at or under the cap. 0: no such move.
   uint32_t max_fanout = 0;
+  uint32_t reset_max = 0;  // zero inherits max_fanout
   // Polled before each cell; false stops the pass, which keeps what it accepted.
   std::function<bool()> admit;
 };

@@ -37,7 +37,7 @@
 # inverter cell of the clock, which the graph LEC must see through (prove; its
 # wrong-polarity / swapped-D twins refute).
 #
-# MAPPER=usyn (native USYN, default tmap=abc): a transparent latch is never a
+# MAPPER=usyn (native USYN, default tmap=native): a transparent latch is never a
 # USYN endpoint (the schema-5 report counts 0 register bits / 0 endpoints on
 # every fixture) and stays native through logical synthesis; the ABC tmap
 # provider then maps it onto the same Liberty latch cells, or keeps it native

@@ -27,8 +27,8 @@ struct Reset_tree_stats {
 using Constant_test = std::function<bool(const hhds::Pin_class&)>;
 using Reset_pins = std::map<std::string, std::vector<std::string>>;  // cell (LEF macro) name -> pin names
 
-// Pre-placement reset buffer tree over the FLAT mapped netlist (synth.place.reset_fanout), the one
-// reset-buffering mechanism of every mapper (abc, usyn, the domino profile). A reset net is a net
+// Pre-placement reset buffer tree over the flat mapped netlist (synth.fanout.reset_max)
+// for non-PCRS placement and domino storage resets. A reset net is a net
 // that drives an asynchronous clear/preset pin of a Liberty register, an `extra_reset_pins` pin (the
 // domino storage RST pins), or whose driver carries the synthesis reset role (a
 // synchronous reset folded into data logic). A reset net with more than `cap` cell loads in all (its

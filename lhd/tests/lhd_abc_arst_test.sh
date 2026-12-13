@@ -27,7 +27,7 @@
 # synchronous in the reference (lgyosys; the graph-native LEC abstracts one
 # commit per step and cannot tell async from sync at P==1).
 #
-# MAPPER=usyn runs the native USYN entry (Liberty => tmap=abc) through the
+# MAPPER=usyn runs the native USYN entry (Liberty => tmap=native) through the
 # same cell/pin/polarity, proof and broken-twin checks. Only one claim is
 # ABC-internal: pass.abc's reset tracer follows the in-region `~rst_n` of c
 # back to rst_n and reuses the shared abc_reset_inv. USYN keeps a computed

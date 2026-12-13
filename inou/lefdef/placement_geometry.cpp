@@ -3,6 +3,41 @@
 #include "physical.hpp"
 
 namespace livehd::physical {
+std::optional<Orientation> row_site_at(const Technology& tech, const Row& row, const Macro& m, int64_t x, int64_t width, int64_t dbu) {
+  if (row.step <= 0 || x < row.x || width <= 0 || x + width > row.x + row.count * row.step) {
+    return {};
+  }
+  const auto phase = (x - row.x) % row.step;
+  if (m.site.empty() || row.site == m.site) {
+    return phase == 0 ? std::optional{row.orientation} : std::nullopt;
+  }
+  const auto& parent = tech.sites.at(row.site);
+  if (parent.row_pattern.empty() || swaps_axes(row.orientation)) {
+    return {};
+  }
+  const auto flip_x = [](Orientation o) { return o == Orientation::FS || o == Orientation::S; };
+  const auto flip_y = [](Orientation o) { return o == Orientation::FN || o == Orientation::S; };
+  int64_t offset = 0;
+  std::optional<Orientation> result;
+  for (const auto& [name, o] : parent.row_pattern) {
+    const auto it = tech.sites.find(name);
+    if (it == tech.sites.end() || !it->second.row_pattern.empty() || swaps_axes(o)
+        || std::llround(it->second.height * dbu) != std::llround(parent.height * dbu)) {
+      return {};
+    }
+    const auto part = std::llround(it->second.width * dbu);
+    if (part <= 0 || part > row.step - offset) {
+      return {};
+    }
+    const auto start = flip_y(row.orientation) ? row.step - offset - part : offset;
+    if (name == m.site && phase == start && width <= part) {
+      const bool fx = flip_x(o) != flip_x(row.orientation), fy = flip_y(o) != flip_y(row.orientation);
+      result = fx ? (fy ? Orientation::S : Orientation::FS) : (fy ? Orientation::FN : Orientation::N);
+    }
+    offset += part;
+  }
+  return offset == row.step ? result : std::nullopt;
+}
 std::vector<Rect> placement_outline(const Technology& tech, const Component& cell, int64_t dbu) {
   std::vector<Rect> pieces;
   const auto& macro = tech.macros.at(cell.macro);

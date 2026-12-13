@@ -1,5 +1,19 @@
 # pass/abc — ABC technology mapping
 
+## Choosing the technology mapper
+
+Use `--set synth.mapper=abc` to select ABC synthesis with ABC mapping.
+The default `lhd synth` flow uses USYN and native mapping. To use ABC only
+for the mapping step of USYN, set `pass.usyn.tmap=abc`.
+
+`--set synth.mapper=abc --set pass.abc.tmap=native` runs ABC AIG balancing
+and rewriting followed by the [native Liberty cover](../tmap/README.md).
+The bridge preserves register boundaries and initial values. It accepts
+allow-listed `pre` steps, including source overrides. A custom ABC mapping
+flow or ABC ware trials require `pass.abc.tmap=abc` (the default). The
+technology report names the provider and changing it invalidates mapped
+regions. A native cover can use `synth.tmap_wire_cost` and `synth.tmap_pairs`.
+
 ## Code organization
 
 `pass/abc` is the **ABC calling interface** and nothing else: every file here
@@ -15,6 +29,7 @@ trials -- is backend-neutral and lives in [`pass/synth`](../synth/README.md).
 | `pass_abc.cpp` | the `pass.abc` entry: options, the private copy, dead-logic drop, extraction, the driver run |
 | `abc_map.hpp` | `Map_options` (the driver's options plus ABC's) and `Mapper` (driver + ABC backend) |
 | `abc_backend.{hpp,cpp}` | `Abc_backend`: the session per lane, flow strings, the budget ladder, `map()` of one region, whole-design refine and score |
+| `abc_native.cpp` | ABC combinational optimization and transfer of the resulting AIG to `Tmap_backend` |
 | `abc_flow.{hpp,cpp}` | `execute_flow`: the flow, budget ladder and area candidate in one entered frame; SCL QoR |
 | `abc_boundary.{hpp,cpp}` | the partition-boundary environment (static estimate, exact re-size) |
 | `abc_io.cpp` | placement-aware whole-color remapper registration; typed IO/RC feedback, native-state cuts, and exact boundary re-size |
@@ -281,11 +296,12 @@ no clear (or preset) cell for a needed value, the reset value is not a
 constant, the reset is multi-bit, or a user `flow` may reshape latches; its
 surrounding data logic is still mapped.
 
-**Reset distribution is placement's.** The clear/preset pins never enter ABC's logic network,
+**Reset distribution.** The clear/preset pins never enter ABC's logic network,
 so a region input, a polarity inverter or a mapped reset cone may drive every asynchronous flop
-of a region on one net. The mapper leaves that net as it is: placement's `pass.pcrs`
-(pass/place/pcrs/README.md) strips and rebuilds every reset distribution as a balanced tree
-under `synth.fanout.max`, timed as ordinary data and pipelined by placement timing
+of a region on one net. Synthesis-only runs bound it after hierarchy read-back.
+For placement, `pass.pcrs` (pass/place/pcrs/README.md) strips and rebuilds reset
+distribution under `synth.fanout.reset_max` (default 18, zero inherits `synth.fanout.max`).
+Placement can pipeline the tree
 (`synth.place.pcrs.reset_pipeline`).
 
 A register on a **latch-based clock
@@ -1013,7 +1029,7 @@ predicted-AIG-gate threshold (`pass.color.synth.max_gate`). `--set
 pass.color.synth.mode=synth` (or `pipe`) instead propagates one id forward and
 reshapes with the 500–5,000 GE size window
 (`pass.color.synth.min_ge`/`pass.color.synth.max_ge`), which `cones` ignores.
-Under `lhd synth` the default `mapper=abc` color profile also cuts at every
+Under `lhd synth --set synth.mapper=abc` the ABC color profile also cuts at every
 `pass.color.synth.stop_*` operator (mux/arith/cmp/shift), keeping ABC regions
 small; `synth.mapper=usyn` turns those cuts off. `max_gate` is a soft target:
 a color under `pass.color.synth.min_color_nodes` (default 12) nodes that is also

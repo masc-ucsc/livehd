@@ -6576,6 +6576,8 @@ private:
       rpin = or2(neg ? not1(rpin) : nonzero1(rpin), clear_sync_select(clr));
       neg = false;
     }
+    // Synchronous reset may subsequently become ordinary data logic. Keep its source role through that lowering.
+    livehd::graph_util::add_signal_roles(rpin, livehd::attrs::signal_reset);
     setup_sink_by_name(flop, "reset_pin").connect_driver(rpin);
     return neg;
   }
@@ -19709,6 +19711,7 @@ private:
         rpin = or2(neg ? not1(rpin) : nonzero1(rpin), clear_sync_select(clr));
         neg = false;
       }
+      livehd::graph_util::add_signal_roles(rpin, livehd::attrs::signal_reset);
       setup_sink_by_name(flop, "reset_pin").connect_driver(rpin);
       if (neg) {
         setup_sink_by_name(flop, "negreset").connect_driver(create_const(*g_, *Dlop::create_integer(1)));

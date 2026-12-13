@@ -21,7 +21,9 @@
 #include <thread>
 #include <unordered_set>
 
+#include "abc_backend.hpp"
 #include "abc_map.hpp"
+#include "abc_native.hpp"
 #include "abc_salt.hpp"
 #include "abc_satopt.hpp"
 #include "color_boundary.hpp"
@@ -68,6 +70,9 @@ void Pass_abc::setup() {
 void Pass_abc::add_mapping_labels(Eprp_method& m) {
   // The top module is the shared kernel `--top` flag (lhd plumbs it into the
   // `top` label), not a per-pass --set option.
+  m.add_label_optional("tmap", "abc|native technology mapper after ABC synthesis. Native uses latch-preserving AIG balancing and rewriting", "abc");
+  m.add_label_optional("tmap_wire_cost", "Native cover cost per live net in percent of inverter area (0..100)", "0");
+  m.add_label_optional("tmap_peephole", "Enable small native cover rewrites", "true");
   m.add_label_optional("pre",
                        "`;`-separated ABC optimization steps run before the built-in flow's mapper, e.g. `dc2; &dch -f` "
                        "(AIG commands after the first strash, `&` commands after `&get -n`). Allow-listed vocabulary: "
@@ -538,7 +543,7 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
   std::string j = "{";
   // The shared technology-map report (the same core as pass.usyn's: kind, provider, top, library, delay target,
   // physical knobs, scope, total, regions, incremental); register/memory/dff/parallel are ABC's own fields.
-  j += "\"schema_version\":2,\"kind\":\"technology-map\",\"mapper\":\"abc\",\"provider\":\"abc\",";
+  j += std::format("\"schema_version\":2,\"kind\":\"technology-map\",\"mapper\":\"abc\",\"provider\":\"{}\",", opts.native_tmap ? "native" : "abc");
   j += std::format("\"top\":\"{}\",", jesc(top));
   j += std::format("\"library\":\"{}\",", jesc(opts.library));
   {
@@ -1302,10 +1307,32 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
       livehd::diag::warn("pass.abc", "dont-use", "io").msg("pass.abc ignored {} Liberty cell(s) marked dont_use (e.g. {})", skipped.size(), eg).emit();
     }
   }
+  std::unique_ptr<livehd::synth::Region_backend> backend;
+  const auto provider = var.get("tmap", "abc");
+  if (provider == "native") {
+    if (opts.region_hook || !opts.flow.empty() || opts.io_feedback || opts.ware_trials) {
+      livehd::diag::err("pass.abc", "abc-native-options", "unsupported")
+          .msg("pass.abc.tmap=native uses a fixed AIG flow and requires custom flows, ABC boundary feedback and ware trials to be off").fatal();
+      return;
+    }
+    const auto cost = var.get("tmap_wire_cost", "0");
+    const auto peephole = var.get("tmap_peephole", "true");
+    unsigned price = 0;
+    const auto [ptr, err] = std::from_chars(cost.data(), cost.data() + cost.size(), price);
+    if (err != std::errc{} || ptr != cost.data() + cost.size() || price > 100 || (peephole != "false" && peephole != "true")) {
+      livehd::diag::err("pass.abc", "abc-native-options", "syntax").msg("expected tmap_wire_cost in [0,100] and tmap_peephole true|false").fatal();
+      return;
+    }
+    opts.native_tmap = true;
+    backend = livehd::abc::native_cover(opts, price, peephole == "true");
+  } else if (provider != "abc") {
+    livehd::diag::err("pass.abc", "bad-tmap", "syntax").msg("pass.abc.tmap expects abc|native").fatal();
+    return;
+  }
   opts.tune_salt = livehd::synth::Region_cache::make_salt(
       livehd::fold_salt_mix(livehd::abc::kAbcSrcSalt), opts.library, opts.map_register, opts.memory_fold, opts.memory_max_bits,
       livehd::liberty::dff_selection_descriptor(dff_sel, opts.dff_cell) + (opts.drop_init ? "+drop_init" : "") + (opts.port_bypass ? "+port_bypass" : "")
-          + (opts.derived_clock ? "+derived_clock" : "") + (opts.timed_cells ? "+timed_cells" : ""));
+          + (opts.derived_clock ? "+derived_clock" : "") + (opts.timed_cells ? "+timed_cells" : "") + (opts.native_tmap ? opts.region_hook_recipe : ""));
   if (!cache_dir.empty()) {
     std::error_code ec;
     const auto canon_cache = std::filesystem::weakly_canonical(cache_dir, ec);
@@ -1355,7 +1382,10 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
 
   livehd::debug::stage_memory("pass.abc", "prepared");  // source copy, sweeps, cache snapshot loaded
-  livehd::abc::Mapper mapper(opts);
+  if (!backend) {
+    backend = std::make_unique<livehd::abc::Abc_backend>(opts);
+  }
+  livehd::synth::Region_driver mapper(opts, std::move(backend));
   mapper.set_outlib(&outlib);
   mapper.set_flat(flat_whole_design);
   mapper.set_region_opts(std::move(region_opts));

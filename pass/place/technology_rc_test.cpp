@@ -434,4 +434,65 @@ TEST(Steiner_rc, ReportsGeometricLengthIndependentlyOfRcUnits) {
   }
 }
 
+// The RC file and the Liberty header are parsed once per content: a rewritten file is read again, a line that
+// fails keeps failing, and the header ends at the first `cell (` group, not at a longer word that ends in cell.
+TEST_F(Technology_rc, RepeatedQueriesFollowTheFileContents) {
+  const auto file = write("rc.tcl", "set_cmd_units -resistance ohm -capacitance ff\nset_wire_rc -signal -resistance 3 -capacitance 4\n");
+  for (int i = 0; i < 2; ++i) {
+    const auto wire = technology_wire_rc(tech, "", file);
+    EXPECT_DOUBLE_EQ(wire.horizontal_r, 3);
+    EXPECT_DOUBLE_EQ(wire.vertical_c, 4);
+  }
+  write("rc.tcl", "set_cmd_units -resistance kohm -capacitance ff\nset_wire_rc -signal -resistance 0.5 -capacitance 40\n");
+  const auto rewritten = technology_wire_rc(tech, "", file);
+  EXPECT_DOUBLE_EQ(rewritten.horizontal_r, 500);
+  EXPECT_DOUBLE_EQ(rewritten.vertical_c, 40);
+  // Same size, written right after the previous query: a size or timestamp key could not tell them apart.
+  write("rc.tcl", "set_cmd_units -resistance kohm -capacitance ff\nset_wire_rc -signal -resistance 0.7 -capacitance 40\n");
+  EXPECT_DOUBLE_EQ(technology_wire_rc(tech, "", file).horizontal_r, 700);
+  const auto bad = write("bad.tcl", "set_cmd_units -resistance ohm -capacitance ff\nset_wire_rc -signal -resistance 3 -capacitance 4\nsource x.tcl\n");
+  for (int i = 0; i < 2; ++i) {
+    try {
+      (void)technology_wire_rc(tech, "", bad);
+      ADD_FAILURE() << "an unsupported command must throw";
+    } catch (const std::runtime_error& error) {
+      EXPECT_EQ(std::string(error.what()), bad + ":3: unsupported technology RC data command: source");
+    }
+  }
+  const std::string header = R"(library(main) {
+ lu_cell (x) { }
+ pulling_resistance_unit : "1kohm";
+ capacitive_load_unit(1,pf);
+ cell (inv) { pulling_resistance_unit : "1ohm"; }
+})";
+  const auto units = write("units.tcl", "set_wire_rc -signal -resistance 2 -capacitance 3\n");
+  const auto lib = write("cells.lib", header);
+  for (int i = 0; i < 2; ++i) {
+    for (const auto& wire : {technology_wire_rc(tech, lib, units), technology_wire_rc(tech, "main", units, -1, -1, 1, std::string_view(header))}) {
+      EXPECT_DOUBLE_EQ(wire.horizontal_r, 2000);
+      EXPECT_DOUBLE_EQ(wire.vertical_c, 3000);
+    }
+  }
+  auto same_size = header;
+  same_size.replace(same_size.find("1kohm"), 5, "2kohm");
+  write("cells.lib", same_size);
+  EXPECT_DOUBLE_EQ(technology_wire_rc(tech, lib, units).horizontal_r, 4000);
+}
+// Only the Liberty header is read from a file; a header longer than one read chunk, whose first cell group
+// starts across a chunk boundary, still ends at that group.
+TEST_F(Technology_rc, LongLibertyHeaderIsReadUpToTheFirstCell) {
+  const auto units = write("units.tcl", "set_wire_rc -signal -resistance 2 -capacitance 3\n");
+  for (const size_t pad : {size_t{65530}, size_t{200000}}) {
+    std::string lib_text = "library(main) {\n /*" + std::string(pad, 'x') + "*/\n pulling_resistance_unit : \"1kohm\";\n";
+    lib_text += " capacitive_load_unit(1,pf);\n" + std::string(70, ' ') + "cell" + std::string(70000, ' ') + "(inv) { }\n}\n";
+    const auto lib = write("long.lib", lib_text);
+    const auto wire = technology_wire_rc(tech, lib, units);
+    EXPECT_DOUBLE_EQ(wire.horizontal_r, 2000);
+    EXPECT_DOUBLE_EQ(wire.vertical_c, 3000);
+    const auto from_text = technology_wire_rc(tech, "main", units, -1, -1, 1, std::string_view(lib_text));
+    EXPECT_DOUBLE_EQ(from_text.horizontal_r, wire.horizontal_r);
+    EXPECT_DOUBLE_EQ(from_text.vertical_c, wire.vertical_c);
+  }
+}
+
 }  // namespace livehd::placement

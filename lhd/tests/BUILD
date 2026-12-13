@@ -3051,6 +3051,18 @@ test_suite(
 )
 
 sh_test(
+    name = "lhd_fanmap_smoke",
+    size = "small",
+    srcs = ["lhd_fanmap_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//inou/prp:abc_tests",
+        "//lhd",
+    ],
+    tags = ["pnr-full"],
+)
+
+sh_test(
     name = "lhd_synth_attributes_smoke",
     size = "medium",
     srcs = ["lhd_synth_attributes_smoke.py"],
@@ -3598,6 +3610,7 @@ sh_test(
     size = "small",
     timeout = "moderate",
     srcs = ["lhd_synth_covers_smoke.py"],
+    shard_count = 3,  # USYN, ABC and native mapping with both synthesis providers.
     data = [
         "//inou/lefdef:test_data",
         "//lhd",

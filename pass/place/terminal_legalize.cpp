@@ -277,7 +277,9 @@ struct Model {
     // cells fixed later by this transaction. Taps/spacers need no sizing pad;
     // neighboring movable cells retain their own required padding.
     bin_rows.resize(size_t(options.bins_x) * options.bins_y);
-    auto occupancy = row_occupancy(tech, fp, occupancy_controls(options), "terminal legalization",
+    auto row_controls = occupancy_controls(options);
+    row_controls.refine_patterns = true;
+    auto occupancy = row_occupancy(tech, fp, row_controls, "terminal legalization",
                                    /*hard_exclusions=*/false, [&](size_t bin, size_t row, double) { bin_rows[bin].push_back(row); });
     rows = std::move(occupancy.rows);
     grid = std::move(occupancy.grid);
@@ -327,7 +329,14 @@ struct Model {
     const auto& c = fp.components[cell];
     const auto& m = tech.macros.at(c.macro);
     const auto& r = rows[row];
-    return m.site == fp.rows[r.source].site && c.place.height == r.height && ph::orientation_allowed(m, fp.rows[r.source].orientation);
+    const auto& source = fp.rows[r.source];
+    if (c.place.height != r.height) {
+      return false;
+    }
+    if (m.site == source.site) {
+      return ph::orientation_allowed(m, source.orientation);
+    }
+    return std::ranges::any_of(tech.sites.at(source.site).row_pattern, [&](const auto& part) { return part.first == m.site; });
   }
   unsigned padding(size_t cell) const {
     if (critical[cell]) {
@@ -446,7 +455,16 @@ struct Model {
     auto p = original[cell];
     p.x = r.x + (start + padding(cell)) * r.step;
     p.y = r.y;
-    p.orientation = fp.rows[r.source].orientation;
+    const auto& source = fp.rows[r.source];
+    p.orientation = source.orientation;
+    const auto& master = tech.macros.at(fp.components[cell].macro);
+    if (source.step != r.step || master.site != source.site) {
+      const auto orientation = ph::row_site_at(tech, source, master, p.x, p.width, fp.dbu);
+      if (!orientation || !ph::orientation_allowed(master, *orientation)) {
+        return false;
+      }
+      p.orientation = *orientation;
+    }
     p.status = ph::Status::PLACED;
     if (!origin_allowed(cell, p.x, p.y)) {
       return false;
@@ -570,7 +588,7 @@ struct Model {
       const auto chosen = std::clamp(wanted, a, b);
       if (dense_menu || !pack_from_gaps) {
         const auto usable = candidate(cell, row, chosen, result, limit, !dense_menu, complete_menu);
-        if (!usable && !dense_menu && has_pair_rules(cell)) {
+        if (!usable && !dense_menu && (has_pair_rules(cell) || r.step != fp.rows[r.source].step)) {
           // Implant keepouts may end inside the free interval. Try each direction
           // up to its first usable site, before considering the far end of the row.
           for (auto left = chosen; left > a;) {

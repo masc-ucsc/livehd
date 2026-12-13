@@ -229,7 +229,9 @@ lefrData::lefrData()
     , current_token((char*)malloc(TOKEN_SIZE))
     , pv_token((char*)malloc(TOKEN_SIZE))
     , uc_token((char*)malloc(TOKEN_SIZE))
-    , tokenSize(TOKEN_SIZE) {
+    , tokenSize(TOKEN_SIZE)
+    , uc_token_size(TOKEN_SIZE)
+    , pv_token_size(TOKEN_SIZE) {
   Hist_text.push_back('\0');
 
   // Initialization of arrays.

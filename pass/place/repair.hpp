@@ -43,6 +43,9 @@ void refresh_timing_weights(Result& state, const Options& options, const Timing_
 Prects_networks timing_weight_controls(const Result& state, const Options& options, const Timing_feedback& timing, const Prects_library& library_roles);
 std::map<std::string, double> smoothed_timing_weights(const physical::Parasitics& nets, const Options& options, const Timing_feedback& timing,
                                                       const std::map<std::string, double>& previous, const Prects_networks* controls);
+// smoothed_timing_weights of weights, in place: kept entries are updated rather than rebuilt.
+void smooth_timing_weights(std::map<std::string, double>& weights, const physical::Parasitics& nets, const Options& options, const Timing_feedback& timing,
+                           const Prects_networks* controls);
 // All edges of one newly inserted tree share half the source's excess pull.
 void inherit_buffer_weights(std::map<std::string, double>& weights, const std::string& driver, const std::vector<std::string>& outputs);
 struct Repair_result {
@@ -67,6 +70,7 @@ struct Repair_result {
 void refresh_changed_parasitics(Result& placed, const physical::Floorplan& before, const Options& options);
 void sync_signal_terminal_nets(physical::Floorplan& frame);
 Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds::Graph& graph);
+void add_fork_drives(const Options& options, Legroute_options::Buffer_drive& drive);
 struct Physical_size;
 // Recheck the buffer budget on the clocked frame. Only movable logic may relieve a local site or pin shortage.
 gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, const Timing_feedback& clock_timing, const Evaluate& evaluate, Legroute_plan_report& report);
@@ -74,12 +78,18 @@ Physical_size global_buffer_plan_size(const gcell::Buffer_assignments& plans, co
 struct Virtual_expansion {
   unsigned roots = 0, expanded = 0, fixed = 0, buffers = 0, skipped = 0, failed = 0, wide = 0,
            unrecorded = 0;                       // fixed: the timer-independent tree
+  unsigned paired_buffers = 0;  // two output nets sharing one physical master
   unsigned placed_buffers = 0, moved_cells = 0;  // legalized new buffers; existing cells legalization moved
   double buffer_mean_um = 0, buffer_max_um = 0;  // new buffer: planned position to legal site
   double moved_mean_um = 0, moved_max_um = 0;    // existing cells that moved, by how much
 };
+// A deferred batch must pack every requested branch. Its single-output placeholders
+// cannot be committed, so pass back the reason for restoring the ordinary plan.
+unsigned pack_virtual_forks(Repair_result& result, const Options& options, const Evaluate& evaluate, const std::set<std::string>& branches,
+                            const std::set<std::string>& protected_names, unsigned* merged_new = nullptr, std::string* deferred_refusal = nullptr);
 Repair_result expand_virtual_buffers(Result initial, const Options& options, const Evaluate& evaluate, Virtual_expansion* stats = nullptr);
 // Re-read connectivity and pin geometry from each measured frame. Distances are Manhattan pin-to-pin distances.
+size_t write_def_fanout(const physical::Floorplan&, const Result&, const Options&, const std::string& path, bool routed);
 void write_tree_shapes(const physical::Floorplan&, const Options&, const std::vector<std::string>& roots, const std::string& path);
 Repair_result wirelength_resynthesize(Result initial, const Options& options, const Evaluate& evaluate, const Evaluate& trial_evaluate,
                                       Virtual_expansion& stats);
@@ -180,6 +190,8 @@ struct Color_request {
   unsigned max_colors = 4;
   unsigned serial = 0;  // offset of the trial numbers, so that two calls do not share names
   std::string prover = "abc";
+  bool boundary_feedback = false;  // one placed-boundary pass before realizing virtual trees
+  std::set<std::string> pressure_cells;  // nonempty for a bounded pre-growth trial on the provisional frame
   std::string occurrence;  // one exact placement block for an explicit preview
   uint64_t source_id = 0;
   std::string adder;

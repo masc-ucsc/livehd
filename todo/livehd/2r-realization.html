@@ -135,6 +135,11 @@
 <h3>Roadmap for consideration after review</h3>
 <p>See the <a href="2f-fanmap.html#late-remap">local remapping experiment</a> for relieving local
 pressure when global planning requests a larger core, before stability and any physical realization.</p>
+<p id="buffer-forks"><strong>Multi-output buffers at data forks.</strong> Compare the
+<a href="2f-fanmap.html#multi-output-buffers">two virtual branch fixtures</a> with separate buffers
+or a buffer and inverter. Reserve one footprint with access to both outputs. After the stable global
+route, bind one instance, route both nets independently and verify every sink's polarity. If either
+branch fails, restore the whole fork and its capacity before trying separate cells.</p>
 <ol>
 <li><strong>Recover clean routes.</strong> Finish the large NVDLA and Eyeriss runs. For the two LiteEth regressions, locate the pin and metal blocking each open, starting with ASAP7. The normal router recorded 12 gcell-bound attempts and one stale guide when replaying the 13 opens. Disabling binding and removing the guides gave the same 13 opens. Recovery-only mode bypasses binding, so its runs measure fixed-metal recovery separately. Local wire displacement recovered one open in the saved layout. Remaining work includes checking whether the same repair applies to the other blocked pins. <a href="../../../review_runs/2r-realization-20261207/liteeth-open-signal-replay/comparison.json">ASAP7 pin replay</a>.</li>
 <li><strong>Reduce data-buffer area on NVDLA A.</strong> Compare the current planner with a smaller drive at an isolated source and with smaller drives over a whole tree. The latter trials retain the same forks and check the modeled arrival at every sink, including cumulative delay through series stages. A used 4,512 BUFx12f cells. Of its 1,204 timed one-load BUFx12f instances, 1,183 had positive setup slack. Compare clean detailed routes, functional MHz, actual cell area and runtime before adopting either policy. <a href="../../../review_runs/2r-realization-20261207/asap7-a-buffer-drive.json">Routed load and slack distribution</a>.</li>

@@ -99,6 +99,14 @@ struct Monotone_search {
   }
 };
 
+// Per-thread working storage (detail::thread_scratch) of pattern_tree, which runs for most nets of every global route:
+// each call reuses the capacity the previous one left. pattern_tree is not reentrant, and every call resets what it reads.
+struct Pattern_scratch {
+  std::vector<int> tiles;
+  std::vector<uint32_t> offsets, adjacent, parent, queue;
+  std::vector<char> kept;
+};
+
 Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::function<double(int, int)>& cost, size_t budget,
                            Steiner_topology* on_pins = nullptr) {
   Pattern_route result;
@@ -115,6 +123,7 @@ Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::func
   if (!net.pin_xy.empty()) {
     // The tree is made on the pins, not on their tiles: the detailed router follows the same tree.
     std::vector<Steiner_location> pins;
+    pins.reserve(net.pin_xy.size());
     for (const auto& [x, y] : net.pin_xy) {
       if (!tick()) {
         return result;
@@ -147,6 +156,7 @@ Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::func
       return result;
     }
     std::vector<Steiner_location> pins;
+    pins.reserve(net.endpoints.size());
     for (int t : net.endpoints) {
       if (!tick()) {
         return result;
@@ -173,47 +183,83 @@ Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::func
   // Pattern branches may overlap in cycles. A deterministic BFS spanning tree,
   // restricted to root-to-endpoint paths, removes cycles and dangling Steiner
   // branches before any edge is reserved. Cleanup shares the same work bound.
-  std::map<int, std::vector<int>> adjacent;
+  // The pattern's tiles are numbered in ascending order; each keeps its neighbors in edge order (flat lists).
+  auto& scratch = placement::detail::thread_scratch<Pattern_scratch>();
+  auto& tiles = scratch.tiles;
+  tiles.assign(1, net.endpoints.front());
   for (const auto& [a, b] : pattern.edges) {
     if (!tick()) {
       return result;
     }
-    adjacent[a].push_back(b);
-    adjacent[b].push_back(a);
+    tiles.push_back(a);
+    tiles.push_back(b);
   }
-  std::map<int, int> parent{
-      {net.endpoints.front(), -1}
-  };
-  std::vector<int> queue{net.endpoints.front()};
+  std::ranges::sort(tiles);
+  tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+  const auto id = [&](int t) { return uint32_t(std::ranges::lower_bound(tiles, t) - tiles.begin()); };
+  auto& offsets = scratch.offsets;
+  auto& adjacent = scratch.adjacent;
+  offsets.assign(tiles.size() + 1, 0);
+  for (const auto& [a, b] : pattern.edges) {
+    ++offsets[id(a) + 1];
+    ++offsets[id(b) + 1];
+  }
+  for (size_t i = 0; i < tiles.size(); ++i) {
+    offsets[i + 1] += offsets[i];
+  }
+  adjacent.resize(offsets.back());
+  for (const auto& [a, b] : pattern.edges) {
+    const auto ia = id(a), ib = id(b);
+    adjacent[offsets[ia]++] = ib;
+    adjacent[offsets[ib]++] = ia;
+  }
+  for (size_t i = tiles.size(); i > 0; --i) {
+    offsets[i] = offsets[i - 1];
+  }
+  offsets[0] = 0;
+  constexpr uint32_t unreached = std::numeric_limits<uint32_t>::max();
+  auto& parent = scratch.parent;  // per tile: the tile it was reached from (itself for the root)
+  auto& queue = scratch.queue;
+  const uint32_t root = id(net.endpoints.front());
+  parent.assign(tiles.size(), unreached);
+  parent[root] = root;
+  queue.assign(1, root);
   for (size_t at = 0; at < queue.size(); ++at) {
     if (!tick()) {
       return result;
     }
-    for (int q : adjacent[queue[at]]) {
+    const uint32_t here = queue[at];
+    for (uint32_t k = offsets[here]; k < offsets[here + 1]; ++k) {
       if (!tick()) {
         return result;
       }
-      if (parent.emplace(q, queue[at]).second) {
+      if (const uint32_t q = adjacent[k]; parent[q] == unreached) {
+        parent[q] = here;
         queue.push_back(q);
       }
     }
   }
-  std::unordered_set<int> kept{net.endpoints.front()};
+  auto& kept = scratch.kept;
+  kept.assign(tiles.size(), 0);
+  kept[root] = 1;
   std::vector<std::pair<int, int>> edges;
+  edges.reserve(tiles.size() - 1);
   for (int endpoint : net.endpoints) {
     if (!tick()) {
       return result;
     }
-    if (!parent.contains(endpoint)) {
+    const auto at = std::ranges::lower_bound(tiles, endpoint);
+    if (at == tiles.end() || *at != endpoint || parent[at - tiles.begin()] == unreached) {
       return result;
     }
-    for (int t = endpoint; kept.insert(t).second;) {
+    for (uint32_t i = at - tiles.begin(); !kept[i];) {
+      kept[i] = 1;
       if (!tick()) {
         return result;
       }
-      const int p = parent.at(t);
+      const int t = tiles[i], p = tiles[parent[i]];
       edges.emplace_back(std::min(t, p), std::max(t, p));
-      t = p;
+      i = parent[i];
     }
   }
   std::ranges::sort(edges);
@@ -323,6 +369,14 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   // frontier; scanning every remaining sink per expansion would be quadratic.
   using Item = std::tuple<double, double, int, size_t>;  // f, -g, tile, goal epoch
   std::vector<int> tree_tiles;
+  // The maze frontier, a binary heap kept exactly as std::priority_queue<Item, std::vector<Item>, std::greater<>> keeps
+  // it, and the path being attached: both reused across searches.
+  std::vector<Item> heap;
+  std::vector<int> attach;
+  const auto push = [&](double f, double negative_g, int tile, size_t epoch) {
+    heap.emplace_back(f, negative_g, tile, epoch);
+    std::push_heap(heap.begin(), heap.end(), std::greater<>{});
+  };
   std::vector<unsigned> pend(N, 0);  // pending endpoint: pend[t] == this net's mark
   unsigned mark = 0;
   double next_progress = 30;
@@ -431,7 +485,6 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     S.reach[size_t(net.endpoints.front())] = 0;
     pend[size_t(net.endpoints.front())] = 0;
     std::vector<std::pair<int, int>> edges;
-    std::vector<int> attach;
     size_t left = net.endpoints.size() - 1;
     const size_t initial_pops = out.search_pops;
     bool limited = false;
@@ -462,13 +515,13 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       const int r0 = std::max(0, sp[1] - margin), r1 = std::min(g.rows - 1, sp[3] + margin);
       ++S.gen;
       ++out.search_restarts;
-      std::priority_queue<Item, std::vector<Item>, std::greater<>> heap;
+      heap.clear();
       for (int t : tree_tiles) {
         S.stamp[size_t(t)] = S.gen;
         S.tree_stamp[size_t(t)] = S.gen;
         S.dist[size_t(t)] = path_share * S.reach[size_t(t)];
         S.parent[size_t(t)] = -1;
-        heap.emplace(S.dist[size_t(t)] + heuristic(t), -S.dist[size_t(t)], t, left);
+        push(S.dist[size_t(t)] + heuristic(t), -S.dist[size_t(t)], t, left);
         ++out.search_pushes;
       }
       while (!heap.empty() && left) {
@@ -477,9 +530,10 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
           ++out.search_limited;
           break;
         }
-        const auto [priority, negative_distance, t, epoch] = heap.top();
+        std::pop_heap(heap.begin(), heap.end(), std::greater<>{});
+        const auto [priority, negative_distance, t, epoch] = heap.back();
         const double dd = -negative_distance;
-        heap.pop();
+        heap.pop_back();
         ++out.search_pops;
         if (out.search_pops % 65536 == 0) {
           // the placement watchdog (synth.place.watchdog_s): fails the run on a livelock, never shortens the search
@@ -499,7 +553,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
         if (guided && epoch != left) {
           // Removing a goal only increases its heuristic (also when weighted).
           // Rekey stale entries to preserve the current search-priority order.
-          heap.emplace(dd + heuristic(t), -dd, t, left);
+          push(dd + heuristic(t), -dd, t, left);
           ++out.search_pushes;
           continue;
         }
@@ -521,7 +575,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
             tree_tiles.push_back(q);
             S.dist[size_t(q)] = path_share * S.reach[size_t(q)];
             S.parent[size_t(q)] = -1;
-            heap.emplace(S.dist[size_t(q)] + heuristic(q), -S.dist[size_t(q)], q, left);
+            push(S.dist[size_t(q)] + heuristic(q), -S.dist[size_t(q)], q, left);
             ++out.search_pushes;
             prev = q;
           }
@@ -548,7 +602,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
             S.stamp[size_t(q)] = S.gen;
             S.dist[size_t(q)] = nd;
             S.parent[size_t(q)] = t;
-            heap.emplace(nd + heuristic(q), -nd, q, left);
+            push(nd + heuristic(q), -nd, q, left);
             ++out.search_pushes;
           }
         }

@@ -534,6 +534,41 @@ TEST(CutRulesRoute, InterLayerSameNetRuleLetsTheViasOfANetStackUnlessNoStack) {
   EXPECT_EQ(cut_pairs(layout_of(routed.def), own_stacked), 0);
 }
 
+TEST(CutRulesRoute, FixedSupplyViasKeepTheirNetNamesAndSpacing) {
+  livehd::routing::Frame request;
+  request.lefs = {write("supplies.lef", v2_table("SPACINGTABLE LAYER V1 CUTCLASS SQ SQ 0.16 0.30 ;"))};
+  const std::string rails = R"(SPECIALNETS 2 ;
+- feed + USE POWER + FIXED M1 140 ( 1800 3600 ) VIA12 ;
+- sink + USE GROUND + FIXED M2 140 ( 2200 3600 ) VIA23_P ;
+END SPECIALNETS
+NETS 0 ;)";
+  const auto verify = [&](const std::string& wiring) {
+    request.input_def = write("supplies.def", with(def_of({}, {}), "NETS 0 ;", wiring));
+    return livehd::routing::verify_frame(request, {});
+  };
+  const auto result = verify(rails);
+  ASSERT_EQ(result.verify_findings.size(), 1u) << listed(result.findings);
+  const auto& f = result.verify_findings.front();
+  EXPECT_EQ(f.kind, "cut-layer-spacing");
+  EXPECT_EQ(f.layer, "V2");
+  EXPECT_EQ(f.nets, "sink feed");
+  EXPECT_TRUE(verify(with(rails, "2200", "2600")).verify_findings.empty());
+}
+
+TEST(CutRulesRoute, StackLimitRestrictsOnlyTransitionsInRange) {
+  const auto limited = with(toy_lef(), "END M4", "END M4\nMAXVIASTACK 1 RANGE M1 M3 ;");
+  const auto stack = stack_of("limit", limited);
+  ASSERT_EQ(stack.cuts.size(), 3u);
+  EXPECT_FALSE(stack.cuts[1].below.stack);
+  EXPECT_TRUE(stack.cuts[2].below.stack);
+  EXPECT_TRUE(stack.cuts[1].below.violated({0, 0, 140, 140}, {139, 139, 279, 279}, true));
+  EXPECT_FALSE(stack.cuts[1].below.violated({0, 0, 140, 140}, {140, 139, 280, 279}, true));
+  const auto routed = route("limit_route", limited);
+  expect_connected(routed);
+  EXPECT_EQ(cut_pairs(layout_of(routed.def), [](bool same, int dx, int dy) { return same && stacked(dx, dy); }), 0);
+  EXPECT_THROW(stack_of("bad_limit", with(limited, "RANGE M1 M3", "RANGE M3 M1")), std::runtime_error);
+}
+
 TEST(CutRulesRoute, InterLayerClassicSpacingBindsEveryPairAndStacksOnlyWithStack) {
   const Too_near own_stacked = [](bool one_net, int dx, int dy) { return one_net && stacked(dx, dy); };
   // SPACING 0.30 LAYER V1: the cuts of every two vias, of one net too, and they do not sit on each other.

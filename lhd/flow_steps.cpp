@@ -26,7 +26,7 @@ namespace {
 constexpr Step_def kSteps[] = {
     {"compile", 10, "lg.save", false, "inou.slang/upass/tolg/aegraph/bitwidth/legalize/formal: <workdir>/synth/lg", true},
     {"pass.color", 20, "pass.color", false, "synthesis regions (colors)", true},
-    {"pass.abc", 30, "pass.abc", false, "technology mapping: <workdir>/synth/net, qor.json", true},
+    {"pass.abc", 30, "pass.abc", false, "USYN or ABC mapping: <workdir>/synth/net, qor.json (alias: pass.usyn)", true},
     {"fp_plan.boundary_resynth", 110, "fp_plan.boundary_resynth", true, "boundary resynthesis before placement"},
     {"fp_plan.buffer_cleanup", 120, "fp_plan.buffer_cleanup", false, "mapped buffer cleanup"},
     {"fp_plan.net_weights", 130, "fp_plan.net_weights", false, "net weights from the timing after synthesis"},
@@ -206,6 +206,10 @@ std::string_view retired_step(std::string_view name) {
 }
 
 const Step_def* find(std::string_view key) {
+  // Step 30 retains its original name on disk for existing workdirs and restart commands.
+  if (key == "pass.usyn") {
+    key = "pass.abc";
+  }
   unsigned ordinal = 0;
   const auto [end, error] = std::from_chars(key.data(), key.data() + key.size(), ordinal);
   const bool numeric = error == std::errc{} && end == key.data() + key.size();
@@ -384,6 +388,9 @@ void Workdir_steps::stop_after(std::string_view step) {
 fs::path Workdir_steps::dir(std::string_view step) const { return root_ / dir_name(step_or_throw(step)); }
 
 void Workdir_steps::note_phase(std::string_view phase, double ms) {
+  if (phase == "pass.usyn") {
+    phase = "pass.abc";
+  }
   for (const auto& s : kSteps) {
     if (before_from(s.name)) {
       continue;  // a phase that encloses the --from step (pass.route encloses pass.route.timing): the step was restored
@@ -406,6 +413,9 @@ void Workdir_steps::mark_failed(std::string_view step) {
 }
 
 void Workdir_steps::note_phase_failed(std::string_view phase) {
+  if (phase == "pass.usyn") {
+    phase = "pass.abc";
+  }
   for (const auto& s : kSteps) {
     if (!s.phase.empty() && s.phase == phase && !before_from(s.name)) {
       note_step_unwound(s.name);

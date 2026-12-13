@@ -576,6 +576,8 @@ std::string mapping_report(const synth::Mapped_design& design, std::string_view 
   w.Key("reg_margin");
   text(w, options.reg_margin);
   number(w, "area_relax", options.area_relax_pct);
+  number(w, "cut_limit", options.cut_limit);
+  number(w, "wire_cost", options.wire_cost);
   w.Key("tmap_pre");
   text(w, options.pre);
   w.EndObject();

@@ -2,6 +2,7 @@
 // The `native` technology-mapping provider (pass/tmap) behind the interface pass.usyn uses: the same
 // contract //pass/abc:abc_tmap_test holds the ABC provider to, with no ABC linked into this test.
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -22,6 +23,32 @@
 namespace livehd::tmap {
 namespace {
 namespace gu = graph_util;
+TEST(NativeProof, AllColorOutputsMustMatchIncludingTheHighHalfOfAWideLut) {
+  using Net = synth::Lnet;
+  const auto build = [](bool broken) {
+    Net net;
+    std::array<synth::Lid, 8> pins;
+    for (auto& pin : pins) {
+      pin = net.add_input("");
+    }
+    std::array<uint64_t, 4> truth{0, 0, 0, broken ? 0ULL : (1ULL << 63)};
+    net.add_output(Net::kConst0, "zero");
+    net.add_output(net.add_lut(pins, truth), "all");
+    return net;
+  };
+  Net ref;
+  auto term = ref.add_input("");
+  for (int i = 1; i < 8; ++i) {
+    term = ref.add_lut({term, ref.add_input("")}, Net::kAnd2);
+  }
+  ref.add_output(Net::kConst0, "zero");
+  ref.add_output(term, "all");
+  EXPECT_EQ(synth::prove_equivalent("native", ref, build(false)), true);
+  EXPECT_EQ(synth::prove_equivalent("native", ref, build(true)), false);
+  ref.add_latch("state", '0');
+  EXPECT_EQ(synth::prove_equivalent("native", ref, ref), false);
+}
+
 class NativeTmap : public ::testing::Test {
 protected:
   hhds::GraphLibrary library;

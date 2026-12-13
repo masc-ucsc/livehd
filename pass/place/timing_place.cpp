@@ -19,8 +19,26 @@
 #include "repair.hpp"
 namespace livehd::placement {
 namespace {
-std::map<std::string, double> data_timing_weights(const physical::Parasitics& nets, const Timing_feedback& timing, double min_weight, double max_weight,
-                                                  double margin, double exponent, const Prects_networks* controls) {
+// Timing weights by driver label, sorted by the label text with one entry per label: the first a driver is given
+// (keep_first) or the last, as an insert or an assignment into a map keyed by the text would keep. Labels are not
+// spelled out: every timing refresh weighs each net of the design.
+using Weight_list = std::vector<std::pair<Pin_label, double>>;
+Weight_list sorted_weights(Weight_list list, bool keep_first) {
+  std::ranges::stable_sort(list, [](const auto& a, const auto& b) { return a.first < b.first; });
+  size_t out = 0;
+  for (size_t i = 0; i < list.size();) {
+    size_t j = i + 1;
+    while (j < list.size() && !(list[i].first < list[j].first)) {
+      ++j;
+    }
+    list[out++] = list[keep_first ? i : j - 1];
+    i = j;
+  }
+  list.resize(out);
+  return list;
+}
+Weight_list timing_weight_list(const physical::Parasitics& nets, const Timing_feedback& timing, double min_weight, double max_weight, double margin,
+                               double exponent, const Prects_networks* controls) {
   if (!std::isfinite(max_weight) || max_weight < 1 || max_weight > max_net_weight) {
     throw std::invalid_argument("maximum timing weight must be finite and in [1, 100]");
   }
@@ -34,7 +52,7 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
     throw std::invalid_argument("timing exponent must be finite and in (0, 8]");
   }
   if (timing.critical_targets) {
-    std::map<std::string, double> weights;
+    Weight_list weights;
     for (const auto& net : nets.nets) {
       float score = -1.f;
       bool clock = false;
@@ -56,10 +74,10 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
       }
       if (timed && !clock) {
         const double extra = sinks == 1 ? std::pow(std::max(0.f, score), exponent) : 0.;
-        weights.emplace(net.driver.str(), 1 + (max_weight - 1) * extra);
+        weights.emplace_back(net.driver, 1 + (max_weight - 1) * extra);
       }
     }
-    return weights;
+    return sorted_weights(std::move(weights), true);
   }
   struct Timed_net {
     double slack, period;
@@ -124,7 +142,8 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
   if (timed.empty()) {
     return {};
   }
-  std::map<std::string, double> target;
+  Weight_list target;
+  target.reserve(timed.size());
   if (margin > 0 && any_period) {
     // Criticality from the slack RELATIVE TO THE CLOCK PERIOD of the net's own domain, x = slack / period. A net
     // with x >= margin is comfortable and weighs exactly 1, however it ranks: a design that meets timing with room
@@ -191,9 +210,9 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
           w = 1 - (1 - min_weight) * std::clamp((x - margin) / (relax_at - margin), 0., 1.);
         }
       }
-      target[std::string(net.driver)] = w;
+      target.emplace_back(net.driver, w);
     }
-    return target;
+    return sorted_weights(std::move(target), false);
   }
   // Legacy (margin 0, or a timing source that reports no clock period): every timed non-clock net gets a weight
   // from its slack RANK, never from the sign or scale of the slack. Piecewise linear in the rank percentile p (0 =
@@ -209,11 +228,19 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
     const double p = n > 1 ? .5 * double(begin + end - 1) / double(n - 1) : .5;  // mean rank / (n-1)
     const double w = p <= .5 ? max_weight - (max_weight - 1) * (p / .5) : 1 - (1 - min_weight) * ((p - .5) / .5);
     for (size_t i = begin; i < end; ++i) {
-      target[std::string(timed[i].driver)] = w;
+      target.emplace_back(timed[i].driver, w);
     }
     begin = end;
   }
-  return target;
+  return sorted_weights(std::move(target), false);
+}
+std::map<std::string, double> data_timing_weights(const physical::Parasitics& nets, const Timing_feedback& timing, double min_weight, double max_weight,
+                                                  double margin, double exponent, const Prects_networks* controls) {
+  std::map<std::string, double> weights;
+  for (const auto& [driver, weight] : timing_weight_list(nets, timing, min_weight, max_weight, margin, exponent, controls)) {
+    weights.emplace_hint(weights.end(), driver.str(), weight);
+  }
+  return weights;
 }
 }  // namespace
 std::map<std::string, double> timing_weights(const physical::Parasitics& nets, const Timing_feedback& timing, double min_weight, double max_weight,
@@ -227,7 +254,7 @@ void refresh_timing_weights(Result& state, const Options& options, const Timing_
 }
 void refresh_timing_weights(Result& state, const Options& options, const Timing_feedback& timing, const Prects_library& library_roles) {
   const auto controls = timing_weight_controls(state, options, timing, library_roles);
-  state.net_weights = smoothed_timing_weights(*state.parasitics, options, timing, state.net_weights, &controls);
+  smooth_timing_weights(state.net_weights, *state.parasitics, options, timing, &controls);
 }
 Prects_networks timing_weight_controls(const Result& state, const Options& options, const Timing_feedback& timing, const Prects_library& library_roles) {
   if (state.floorplan.nets.empty()) {
@@ -242,22 +269,49 @@ Prects_networks timing_weight_controls(const Result& state, const Options& optio
 }
 std::map<std::string, double> smoothed_timing_weights(const physical::Parasitics& nets, const Options& options, const Timing_feedback& timing,
                                                       const std::map<std::string, double>& previous, const Prects_networks* controls) {
-  auto target
-      = data_timing_weights(nets, timing, options.timing_min_weight, options.timing_max_weight, options.timing_margin, options.timing_exponent, controls);
-  auto old = previous.begin();
-  for (auto& [driver, weight] : target) {
-    while (old != previous.end() && old->first < driver) {
-      ++old;
-    }
-    const double before = old != previous.end() && old->first == driver ? old->second : 1.0;
-    weight = (1 - options.timing_smoothing) * before + options.timing_smoothing * weight;
-  }
+  auto weights = previous;
+  smooth_timing_weights(weights, nets, options, timing, controls);
+  return weights;
+}
+void smooth_timing_weights(std::map<std::string, double>& weights, const physical::Parasitics& nets, const Options& options, const Timing_feedback& timing,
+                           const Prects_networks* controls) {
+  const auto target
+      = timing_weight_list(nets, timing, options.timing_min_weight, options.timing_max_weight, options.timing_margin, options.timing_exponent, controls);
+  // Without a weight for every net, each other driver weighs 1.
+  std::vector<Pin_label> drivers;
   if (target.size() < nets.nets.size()) {
+    drivers.reserve(nets.nets.size());
     for (const auto& net : nets.nets) {
-      target.try_emplace(net.driver.str(), 1.0);
+      drivers.push_back(net.driver);
     }
+    std::ranges::sort(drivers);
+    drivers.erase(std::unique(drivers.begin(), drivers.end(), [](const auto& a, const auto& b) { return !(a < b) && !(b < a); }), drivers.end());
   }
-  return target;
+  // One walk over the old weights in label order: a target blends with the old weight (1 when it had none), a
+  // filled driver weighs 1, and a label that is neither is dropped. Kept entries are updated where they are.
+  auto old = weights.begin();
+  size_t t = 0, d = 0;
+  while (t < target.size() || d < drivers.size()) {
+    const bool targeted = d == drivers.size() || (t < target.size() && !(drivers[d] < target[t].first));
+    const auto& label = targeted ? target[t].first : drivers[d];
+    if (d < drivers.size() && !(drivers[d] < label) && !(label < drivers[d])) {
+      ++d;
+    }
+    while (old != weights.end() && label > old->first) {
+      old = weights.erase(old);
+    }
+    const bool found = old != weights.end() && label == old->first;
+    const double before = found ? old->second : 1.0;
+    const double weight = targeted ? (1 - options.timing_smoothing) * before + options.timing_smoothing * target[t].second : 1.0;
+    if (found) {
+      old->second = weight;
+      ++old;
+    } else {
+      weights.emplace_hint(old, label.str(), weight);
+    }
+    t += targeted;
+  }
+  weights.erase(old, weights.end());
 }
 void inherit_buffer_weights(std::map<std::string, double>& weights, const std::string& driver, const std::vector<std::string>& outputs) {
   if (outputs.empty()) {

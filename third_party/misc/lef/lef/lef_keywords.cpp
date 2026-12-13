@@ -663,8 +663,14 @@ int lefsublex() {
     }
 
     // Token size can change. Do preventive re-alloc.
-    lefData->uc_token = (char*)realloc(lefData->uc_token, lefData->tokenSize);
-    lefData->pv_token = (char*)realloc(lefData->pv_token, lefData->tokenSize);
+    if (lefData->tokenSize > lefData->uc_token_size) {
+      lefData->uc_token      = (char*)realloc(lefData->uc_token, lefData->tokenSize);
+      lefData->uc_token_size = lefData->tokenSize;
+    }
+    if (lefData->tokenSize > lefData->pv_token_size) {
+      lefData->pv_token      = (char*)realloc(lefData->pv_token, lefData->tokenSize);
+      lefData->pv_token_size = lefData->tokenSize;
+    }
 
     fc = lefData->current_token[0];
 

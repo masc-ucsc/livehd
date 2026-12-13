@@ -26,9 +26,11 @@ public:
     return out;
   }
   void add(std::string_view graph_name) {
-    exact_.emplace(graph_name, graph_name);
-    const auto name = graph_util::logical_hier_name(graph_name, true);
-    const auto [it, added] = semantic_.emplace(name, graph_name);
+    if (const auto at = exact_.lower_bound(graph_name); at == exact_.end() || at->first != graph_name) {
+      exact_.emplace_hint(at, graph_name, graph_name);
+    }
+    auto name = graph_util::logical_hier_name(graph_name, true);
+    const auto [it, added] = semantic_.try_emplace(std::move(name), graph_name);
     if (!added && it->second != graph_name) {
       it->second.clear();
     }

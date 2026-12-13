@@ -51,6 +51,11 @@ std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cel
                                         const std::string& control_ports = {}, const Timing_feedback* timing = nullptr);
 void write_eco_floorplan(const physical::Floorplan& floorplan, const std::string& path);
 std::string physical_label(Pin p);
+struct Fanout_networks {
+  std::vector<bool> clock, reset;
+};
+Fanout_networks fanout_networks(const physical::Floorplan& frame, const Result& state, const Options& options);
+gcell::Buffer_assignments deferred_forks(const Result& state, const Options& options);
 std::shared_ptr<hhds::GraphIO> buffer_io(hhds::Graph& graph, const Buffer& b);
 void change_master(Node n, const Buffer& from, const Buffer& to);
 Physical_sink physical_pin(hhds::Graph& graph, const std::string& label, const Node_index& nodes, bool driver);

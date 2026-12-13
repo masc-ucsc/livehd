@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -267,6 +268,26 @@ Row_occupancy row_occupancy(const ph::Technology& tech, const ph::Floorplan& fp,
   auto& rows = occupancy.rows;
   auto& grid = occupancy.grid;
   rows = row_gaps(tech, fp, owner);
+  if (controls.refine_patterns) {
+    for (auto& r : rows) {
+      // Account for a child footprint on the common subgrid. The DEF keeps the parent repeat.
+      const auto& pattern = tech.sites.at(fp.rows[r.source].site).row_pattern;
+      if (!pattern.empty()) {
+        int64_t step = r.step;
+        for (const auto& part : pattern) {
+          step = std::gcd(step, std::llround(tech.sites.at(part.first).width * fp.dbu));
+        }
+        const auto scale = r.step / step;
+        std::map<int64_t, int64_t> gaps;
+        for (const auto& [lo, hi] : r.free) {
+          gaps.emplace(lo * scale, hi * scale);
+        }
+        r.free = std::move(gaps);
+        r.count *= scale;
+        r.step = step;
+      }
+    }
+  }
   grid = Capacity_bins(gaps_extent(rows), controls.bins_x, controls.bins_y);
   occupancy.roles.reserve(fp.components.size());
   for (const auto& c : fp.components) {

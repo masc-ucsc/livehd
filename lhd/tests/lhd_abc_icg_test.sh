@@ -32,7 +32,7 @@
 # (derived-clock-native); the default maps them to DFFs on the inverted derived
 # clock. Both forms must prove.
 #
-# MAPPER=usyn (native USYN, default tmap=abc): a recognized clock gate is a
+# MAPPER=usyn (native USYN, default tmap=native): a recognized clock gate is a
 # native ICG barrier (clock-control state, never a USYN endpoint), so no ICG
 # cell appears; with these ICG-cell libraries (no data-latch cell) its latch
 # stays an always_latch and the `clk & latch` gating is ordinary mapped logic.

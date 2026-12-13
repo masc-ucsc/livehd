@@ -53,7 +53,7 @@ subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(lib), '--emit-dir', f'lg:{
 def synth(tag, work, *extra):
     result = root / f'{tag}.json'
     argv = [lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(work), '--set',
-            f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native', '--emit',
+            f'synth.liberty={lib}', '--emit',
             f'verilog:{root}/{tag}.v', '--result-json', str(result)] + list(extra)
     completed = subprocess.run(argv, capture_output=True, text=True, timeout=240)
     assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])
@@ -70,7 +70,7 @@ def lec(tag, work):
     assert data['lec']['verdict'] == 'proven-full' and not data['lec']['bounded'], (tag, data['lec']['verdict'])
 
 
-# A: mapped by the native provider, cells of the library only, timed and proven.
+# A: the implicit defaults map with the native provider, cells of the library only, timed and proven.
 work = root / 'W'
 code, data = synth('cold', work)
 assert code == 0, data.get('error')
@@ -87,11 +87,33 @@ assert sta['timing_cells_complete'] and sta['max_delay'] > 0, sta
 lec('cold', work)
 
 # B: nothing changed, every region is a cache hit.
-code, data = synth('warm', work)
+explicit = ('--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native')
+code, data = synth('warm', work, *explicit)
 assert code == 0, data.get('error')
 warm = data['qor']['abc']
 assert warm['incremental']['hits'] == warm['incremental']['regions'] and warm['incremental']['misses'] == 0, warm['incremental']
 assert warm['total'] == mapped['total'], (warm['total'], mapped['total'])
+
+# An explicit request for a missing provider must never fall back to the native default.
+if not json.loads(subprocess.check_output([lhd, 'list', 'options', '^pass.abc.tmap$']))['items']:
+    for tag, option in [('abc_logic', 'synth.mapper=abc'), ('abc_map', 'pass.usyn.tmap=abc')]:
+        code, result = synth(tag, root / tag, '--set', option)
+        assert code == 7 and result['error']['class'] == 'unsupported', result.get('error')
+        assert 'unavailable' in result['error']['message'] and not (root / f'{tag}.v').exists()
+
+# The two spellings must agree in a fresh workdir and reuse each other's cache in either direction.
+other = root / 'explicit'
+for tag, args, cached in [('explicit', explicit, False), ('implicit', (), True)]:
+    code, data = synth(tag, other, *args)
+    assert code == 0, data.get('error')
+    report = data['qor']['abc']
+    assert (report['mapper'], report['provider'], data['qor']['usyn']['tmap']) == ('usyn', 'native', 'native')
+    saved = json.loads((other / 'synth/manifest.json').read_text())['synth']['qor']
+    assert (saved['abc']['mapper'], saved['abc']['provider'], saved['usyn']['tmap']) == ('usyn', 'native', 'native')
+    assert (other / 'usyn_cache/tmap/native').is_dir()
+    assert report['total'] == mapped['total'] and (root / f'{tag}.v').read_text() == netlist
+    cache = report['incremental']
+    assert cache['hits' if cached else 'misses'] == cache['regions'] > 0, cache
 
 # C: with a delay target.
 (root / 'alu.sdc').write_text('create_clock -name clk -period 4 [get_ports clk]\n')

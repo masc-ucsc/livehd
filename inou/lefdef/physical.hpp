@@ -274,6 +274,7 @@ struct Cut_layer {
   std::vector<std::pair<double, double>>           orthogonal_spacing{};
   std::optional<Array_spacing>                     array_spacing{};
   std::vector<Cut_spacing>                         qualified_spacing{};
+  std::optional<std::pair<std::string, std::string>> tsv_layers{};  // explicit LEF58_TYPE TSV endpoints
   friend bool                                     operator==(const Cut_layer&, const Cut_layer&) = default;
 };
 struct Eol_spacing {
@@ -403,6 +404,11 @@ struct Width_via_rule {
   std::string           via;
   bool                  pg_only, use_cut_class;
 };
+struct Max_via_stack {
+  int limit = 0;
+  std::string bottom, top;  // empty for all routing layers
+  friend bool operator==(const Max_via_stack&, const Max_via_stack&) = default;
+};
 struct Technology {
   int64_t                          dbu = 1000;
   std::map<std::string, Site>      sites;
@@ -429,6 +435,7 @@ struct Technology {
   std::string bus_bits = "[]", divider = "/";
   std::map<std::string, std::vector<std::string>>    library_rules{};
   std::map<std::string, std::vector<Width_via_rule>> width_via_rules{};  // indexed by cut layer
+  std::optional<Max_via_stack> max_via_stack{};
 };
 // Resolve the library-wide default when using a macro obstruction for DRC.
 Obstruction_rule       effective_obs_rule(const Technology&, const Shape&);
@@ -448,6 +455,9 @@ struct Row {
   Orientation orientation                        = Orientation::N;
   friend bool operator==(const Row&, const Row&) = default;
 };
+// Return the site orientation at the given origin, including horizontal ROWPATTERN members.
+// An empty master site imposes no name restriction.
+std::optional<Orientation> row_site_at(const Technology&, const Row&, const Macro&, int64_t x, int64_t width, int64_t dbu);
 // Component, connection and net names are interned (interned_name.hpp): a design repeats each instance name once
 // per connection, and a hierarchical name is about a hundred characters.
 struct Component {
@@ -485,7 +495,13 @@ struct Connection {
 };
 // Timing/demand endpoint identity: "instance:pin", or the bare DEF PIN name.
 inline std::string connection_label(const std::string& instance, const std::string& pin) {
-  return instance == "PIN" ? pin : instance + ":" + pin;
+  if (instance == "PIN") {
+    return pin;
+  }
+  std::string label;
+  label.reserve(instance.size() + 1 + pin.size());
+  label.append(instance).append(1, ':').append(pin);
+  return label;
 }
 inline std::string connection_label(const Connection& c) { return connection_label(c.instance, c.pin); }
 // Routing geometry uses integer DEF DBU, including via-local coordinates.
@@ -637,6 +653,14 @@ enum class Frame_step { site_width, track_pitch };
 int64_t frame_step_dbu(const std::string& def, const std::vector<std::string>& lefs, Frame_step step);
 Floorplan                        read_def(const std::string& path);
 Floorplan                        read_def_snapshot(const std::string& path, const Technology* = nullptr);
+// read_def and read_def_snapshot of DEF text already in memory (a DEF this process just wrote): the same floorplan and
+// the same errors as reading that text from a file named `name`.
+Floorplan                        read_def_text(const std::string& text, const std::string& name);
+Floorplan                        read_def_snapshot_text(const std::string& text, const std::string& name, const Technology* = nullptr);
+// A read_def_snapshot result of a text with no snapshot-only part (no BLOCKAGES, no nondefault rule spacing, net
+// assignment or LEF library rule) is what read_def gives for that text: returns true, the floorplan now as read_def
+// would have returned it. Otherwise returns false and leaves it unchanged.
+bool                             snapshot_as_full_read(Floorplan& fp);
 void                             write_def(const Floorplan& floorplan, const std::string& path);
 // The same text on a stream: a stage that hands the frame on in memory still serializes it once, for the DEF it delivers.
 void                             write_def(const Floorplan& floorplan, std::ostream& out);

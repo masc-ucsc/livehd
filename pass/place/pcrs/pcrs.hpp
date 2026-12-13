@@ -145,7 +145,7 @@ std::string retarget_for_wns(const Stats& stats, const std::vector<std::string>&
 std::vector<std::string> retarget_shrink(const Stats& stats, const Timing_of& timing, double margin, Depth_state& state);
 
 // One placement call's reset distribution, the placer's only entry into this pass. Everything it knows comes
-// in as values (no placement Options): the tree cap (synth.fanout.max), the flow's shared depth decisions
+// in as values (no placement Options): the tree cap (synth.fanout.reset_max), the flow's shared depth decisions
 // (synth.place.pcrs.reset_pipeline=false caps them at 0), the placement the call starts from, and the wire
 // capacitance per DBU the cells are sized for. A tree built before the first placement groups its sinks by
 // instance name; the first call that starts from a placement regroups them by position, once. A call without

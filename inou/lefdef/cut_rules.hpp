@@ -130,9 +130,10 @@ struct Cut_rule_set {
     bool centres = false;      // CENTERSPACING: one spacing per pair, between the cut centres
     bool maxxy = false;        // PRL ... MAXXY
     bool has_default = false;  // DEFAULT
-    // A condition this model does not follow (a PRL per class pair or per direction): the larger spacing of a pair
-    // stands for both.
+    // Per-pair PRLs or directional MAXXY use the larger spacing of each pair.
     bool flat = false;
+    int prl_axis = -1;                         // 0 horizontal, 1 vertical, -1 either
+    std::optional<double> except_enclosure{};  // DBU on the upper metal
     int64_t fallback = 0;              // DEFAULT: the entries written '-' and the pairs the table leaves out
     int64_t floor = 0;                 // the largest spacing a header condition of its own asks (PRLSPACING, PRLTWOSIDES, ...)
     int64_t extension = 0;             // ENDEXTENSION and SIDEEXTENSION, for the two cuts together
@@ -146,6 +147,9 @@ struct Cut_rule_set {
     std::string text;
   };
   std::vector<Cross_table> cross_tables;
+  // Same-layer tables without mask/edge qualifiers can use the actual pair at verification.
+  std::vector<Cross_table> local_tables;
+  bool exact_local = true;
   // The class of a cut of this size (x, y): its index, no_class, or illegal_orientation when the size is that of a
   // class whose ORIENT forbids this direction.
   int class_of(const std::array<int64_t, 2>& size) const;
@@ -179,6 +183,7 @@ struct Cut_cross_spacing {
     double prl = 0;        // negative: cuts that pass within that distance of each other count as beside
     bool maxxy = false;    // beside is measured along x or along y (the larger gap), not corner to corner
     bool centres = false;  // between the cut centres instead of the nearest edges
+    int prl_axis = -1;
     friend bool operator==(const Distances&, const Distances&) = default;
   };
   std::optional<Distances> other_nets, same_net;
@@ -194,7 +199,10 @@ struct Cut_cross_spacing {
 // the classes of that layer. Empty result: no rule between the two layers. Throws std::invalid_argument for table
 // text it cannot bound and for a row that names a class `below` does not have.
 Cut_cross_spacing cut_cross_spacing(const Cut_layer& cut, const std::string& below_name, const Cut_layer& below, int64_t dbu,
-                                    const std::optional<std::array<int64_t, 2>>& cut_size = {}, const std::optional<std::array<int64_t, 2>>& below_size = {});
+                                    const std::optional<std::array<int64_t, 2>>& cut_size = {}, const std::optional<std::array<int64_t, 2>>& below_size = {},
+                                    std::optional<int64_t> upper_enclosure = {});
+// Empty when the verifier must retain the conservative layer bound.
+std::optional<int64_t> local_cut_spacing(const Cut_rule_set&, const Cut_cross_spacing::Box&, const Cut_cross_spacing::Box&, bool same_net);
 // The layers the inter-layer cut spacing rules of a cut layer name. Throws like cut_cross_spacing().
 std::set<std::string> cut_cross_layers(const Cut_layer&, int64_t dbu);
 // Whether a cut layer has an inter-layer rule at all: a cheap test before the calls above.

@@ -315,4 +315,46 @@ TEST(RoutingConnectivity, ConductorInputMustBeNonemptyNativeMetal) {
   };
   EXPECT_FALSE(check_conductor_connectivity(f.tech, f.fp, {}, metal, {}).connected);
 }
+TEST(RoutingConnectivity, ManyShapeNetsKeepEdgeContactAndComponentCounts) {
+  // Short nets compare metal directly; long ones move it into the spatial index.
+  // Both must agree on contact, corner-only separation and component counts.
+  for (const int segments : {5, 200}) {
+    Fixture f;
+    auto& paths = f.net.wires.front().paths;
+    paths.pop_back();
+    const int step = 1000 / segments;
+    for (int x = 100; x < 1100; x += step) {
+      paths.push_back({
+          "M2", {},
+           {},
+           {Route_point{x, 100, {}}, Route_point{x + step, 100, {}}}
+      });
+    }
+    EXPECT_TRUE(check_route_connectivity(f.tech, f.fp, f.net).connected) << segments;
+    // Two wires that meet only at a corner (2110, 2010) stay separate.
+    paths.push_back({
+        "M1", {},
+         {},
+         {Route_point{2000, 2000, {}}, Route_point{2100, 2000, {}}}
+    });
+    paths.push_back({
+        "M1", {},
+         {},
+         {Route_point{2120, 2020, {}}, Route_point{2120, 2100, {}}}
+    });
+    const auto open = check_route_connectivity(f.tech, f.fp, f.net);
+    EXPECT_FALSE(open.connected) << segments;
+    EXPECT_EQ(open.components, 3u) << segments;
+    EXPECT_EQ(open.reason, "disconnected route or endpoint") << segments;
+    // Sharing an edge joins them.
+    paths.back().steps.front() = Route_point{2120, 2000, {}};
+    EXPECT_EQ(check_route_connectivity(f.tech, f.fp, f.net).components, 2u) << segments;
+    paths.push_back({
+        "M2", {},
+         {},
+         {Route_point{100, 100, {}}, Route_point{100, 100, {}}}
+    });
+    EXPECT_EQ(check_route_connectivity(f.tech, f.fp, f.net).reason, "non-Manhattan or zero-length route segment") << segments;
+  }
+}
 }  // namespace livehd::physical

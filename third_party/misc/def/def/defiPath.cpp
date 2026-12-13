@@ -42,7 +42,7 @@ defiPath::defiPath(defrData* data)
     : defData(data)
     , keys_(NULL)
     , data_(NULL)
-    , pointer_(NULL)
+    , pointer_(-1)
     , numUsed_(0)
     , numAllocated_(0)
     , numX_(0)
@@ -56,7 +56,6 @@ defiPath::defiPath(defrData* data)
 defiPath::defiPath(defiPath* defiPathRef) {
   *this = *defiPathRef;
 
-  defiPathRef->pointer_ = NULL;
   defiPathRef->keys_ = NULL;
   defiPathRef->data_ = NULL;
 }
@@ -69,8 +68,7 @@ void defiPath::Init() {
 
   numUsed_ = 0;
   numAllocated_ = 0;
-  pointer_ = new int;
-  *pointer_ = -1;
+  pointer_ = -1;
 
   numX_ = 0;
   numY_ = 0;
@@ -92,9 +90,6 @@ void defiPath::clear() {
   }
 
   numUsed_ = 0;
-
-  delete pointer_;
-  pointer_ = NULL;
 }
 
 void defiPath::Destroy() {
@@ -126,13 +121,13 @@ void defiPath::reverseOrder() {
   }
 }
 
-void defiPath::initTraverse() const { *(pointer_) = -1; }
+void defiPath::initTraverse() const { pointer_ = -1; }
 
-void defiPath::initTraverseBackwards() const { *(pointer_) = numUsed_; }
+void defiPath::initTraverseBackwards() const { pointer_ = numUsed_; }
 
 int defiPath::currentType() const {
-  if (*(pointer_) >= 0 && *(pointer_) < numUsed_) {
-    switch (keys_[*(pointer_)]) {
+  if (pointer_ >= 0 && pointer_ < numUsed_) {
+    switch (keys_[pointer_]) {
       case 'L': return DEFIPATH_LAYER;
       case 'V': return DEFIPATH_VIA;
       case 'W': return DEFIPATH_WIDTH;
@@ -156,94 +151,94 @@ int defiPath::currentType() const {
 }
 
 int defiPath::next() const {
-  (*(pointer_))++;
+  (pointer_)++;
 
   return currentType();
 }
 
 int defiPath::prev() const {
-  (*(pointer_))--;
+  (pointer_)--;
 
   return currentType();
 }
 
 int defiPath::getTaper() const {
-  if (keys_[*(pointer_)] != 'T') {
+  if (keys_[pointer_] != 'T') {
     return 0;
   }
   return 1;
 }
 
 const char* defiPath::getTaperRule() const {
-  if (keys_[*(pointer_)] != 'R') {
+  if (keys_[pointer_] != 'R') {
     return 0;
   }
-  return (char*)(data_[*(pointer_)]);
+  return (char*)(data_[pointer_]);
 }
 
 const char* defiPath::getLayer() const {
-  if (keys_[*(pointer_)] != 'L') {
+  if (keys_[pointer_] != 'L') {
     return 0;
   }
-  return (char*)(data_[*(pointer_)]);
+  return (char*)(data_[pointer_]);
 }
 
 const char* defiPath::getVia() const {
-  if (keys_[*(pointer_)] != 'V') {
+  if (keys_[pointer_] != 'V') {
     return 0;
   }
-  return (char*)(data_[*(pointer_)]);
+  return (char*)(data_[pointer_]);
 }
 
 const char* defiPath::getShape() const {
-  if (keys_[*(pointer_)] != 'S') {
+  if (keys_[pointer_] != 'S') {
     return 0;
   }
-  return (char*)(data_[*(pointer_)]);
+  return (char*)(data_[pointer_]);
 }
 
 int defiPath::getStyle() const {
   int* style;
-  if (keys_[*(pointer_)] != 'Y') {
+  if (keys_[pointer_] != 'Y') {
     return 0;
   }
-  style = (int*)(data_[*(pointer_)]);
+  style = (int*)(data_[pointer_]);
   return *style;
 }
 
 int defiPath::getWidth() const {
   int* wptr;
-  if (keys_[*(pointer_)] != 'W') {
+  if (keys_[pointer_] != 'W') {
     return 0;
   }
-  wptr = (int*)(data_[*(pointer_)]);
+  wptr = (int*)(data_[pointer_]);
   return *wptr;
 }
 
 int defiPath::getViaRotation() const {
   int* wptr;
-  if (keys_[*(pointer_)] != 'O') {
+  if (keys_[pointer_] != 'O') {
     return 0;
   }
-  wptr = (int*)(data_[*(pointer_)]);
+  wptr = (int*)(data_[pointer_]);
   return *wptr;
 }
 
 int defiPath::getMask() const {
   int* wptr;
-  if (keys_[*(pointer_)] != 'M') {
+  if (keys_[pointer_] != 'M') {
     return 0;
   }
-  wptr = (int*)(data_[*(pointer_)]);
+  wptr = (int*)(data_[pointer_]);
   return *wptr;
 }
 
 int defiPath::getViaBottomMask() const {
   int* wptr;
-  if (keys_[*(pointer_)] != 'C') {
+  if (keys_[pointer_] != 'C') {
     return 0;
   }
-  wptr = (int*)(data_[*(pointer_)]);
+  wptr = (int*)(data_[pointer_]);
 
   int viaMask = *wptr;
 
@@ -252,10 +247,10 @@ int defiPath::getViaBottomMask() const {
 
 int defiPath::getViaCutMask() const {
   int* wptr;
-  if (keys_[*(pointer_)] != 'C') {
+  if (keys_[pointer_] != 'C') {
     return 0;
   }
-  wptr = (int*)(data_[*(pointer_)]);
+  wptr = (int*)(data_[pointer_]);
 
   int viaMask = *wptr;
 
@@ -264,10 +259,10 @@ int defiPath::getViaCutMask() const {
 
 int defiPath::getViaTopMask() const {
   int* wptr;
-  if (keys_[*(pointer_)] != 'C') {
+  if (keys_[pointer_] != 'C') {
     return 0;
   }
-  wptr = (int*)(data_[*(pointer_)]);
+  wptr = (int*)(data_[pointer_]);
 
   int viaMask = *wptr;
 
@@ -276,56 +271,56 @@ int defiPath::getViaTopMask() const {
 
 const char* defiPath::getViaRotationStr() const {
   int* wptr;
-  if (keys_[*(pointer_)] != 'O') {
+  if (keys_[pointer_] != 'O') {
     return 0;
   }
-  wptr = (int*)(data_[*(pointer_)]);
+  wptr = (int*)(data_[pointer_]);
   return defiOrientStr(*wptr);
 }
 
 void defiPath::getViaRect(int* deltaX1, int* deltaY1, int* deltaX2, int* deltaY2) const {
-  if (keys_[*(pointer_)] != 'E') {
+  if (keys_[pointer_] != 'E') {
     return;
   }
-  *deltaX1 = ((struct defiViaRect*)(data_[*(pointer_)]))->deltaX1;
-  *deltaY1 = ((struct defiViaRect*)(data_[*(pointer_)]))->deltaY1;
-  *deltaX2 = ((struct defiViaRect*)(data_[*(pointer_)]))->deltaX2;
-  *deltaY2 = ((struct defiViaRect*)(data_[*(pointer_)]))->deltaY2;
+  *deltaX1 = ((struct defiViaRect*)(data_[pointer_]))->deltaX1;
+  *deltaY1 = ((struct defiViaRect*)(data_[pointer_]))->deltaY1;
+  *deltaX2 = ((struct defiViaRect*)(data_[pointer_]))->deltaX2;
+  *deltaY2 = ((struct defiViaRect*)(data_[pointer_]))->deltaY2;
 }
 
 void defiPath::getViaData(int* numX, int* numY, int* stepX, int* stepY) const {
-  if (keys_[*(pointer_)] != 'D') {
+  if (keys_[pointer_] != 'D') {
     return;
   }
-  *numX = ((struct defiViaData*)(data_[*(pointer_)]))->numX;
-  *numY = ((struct defiViaData*)(data_[*(pointer_)]))->numY;
-  *stepX = ((struct defiViaData*)(data_[*(pointer_)]))->stepX;
-  *stepY = ((struct defiViaData*)(data_[*(pointer_)]))->stepY;
+  *numX = ((struct defiViaData*)(data_[pointer_]))->numX;
+  *numY = ((struct defiViaData*)(data_[pointer_]))->numY;
+  *stepX = ((struct defiViaData*)(data_[pointer_]))->stepX;
+  *stepY = ((struct defiViaData*)(data_[pointer_]))->stepY;
 }
 
 void defiPath::getFlushPoint(int* x, int* y, int* ext) const {
-  if (keys_[*(pointer_)] != 'F') {
+  if (keys_[pointer_] != 'F') {
     return;
   }
-  *x = ((struct defiPnt*)(data_[*(pointer_)]))->x;
-  *y = ((struct defiPnt*)(data_[*(pointer_)]))->y;
-  *ext = ((struct defiPnt*)(data_[*(pointer_)]))->ext;
+  *x = ((struct defiPnt*)(data_[pointer_]))->x;
+  *y = ((struct defiPnt*)(data_[pointer_]))->y;
+  *ext = ((struct defiPnt*)(data_[pointer_]))->ext;
 }
 
 void defiPath::getVirtualPoint(int* x, int* y) const {
-  if (keys_[*(pointer_)] != 'U') {
+  if (keys_[pointer_] != 'U') {
     return;
   }
-  *x = ((struct defiPnt*)(data_[*(pointer_)]))->x;
-  *y = ((struct defiPnt*)(data_[*(pointer_)]))->y;
+  *x = ((struct defiPnt*)(data_[pointer_]))->x;
+  *y = ((struct defiPnt*)(data_[pointer_]))->y;
 }
 
 void defiPath::getPoint(int* x, int* y) const {
-  if (keys_[*(pointer_)] != 'P') {
+  if (keys_[pointer_] != 'P') {
     return;
   }
-  *x = ((struct defiPnt*)(data_[*(pointer_)]))->x;
-  *y = ((struct defiPnt*)(data_[*(pointer_)]))->y;
+  *x = ((struct defiPnt*)(data_[pointer_]))->x;
+  *y = ((struct defiPnt*)(data_[pointer_]))->y;
 }
 
 void defiPath::addWidth(int w) {

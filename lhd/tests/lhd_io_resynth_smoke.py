@@ -17,7 +17,7 @@ sdc.write_text('create_clock -name virtual -period 10\n'
                'set_input_delay -clock virtual 9.9 [all_inputs]\n'
                'set_output_delay -clock virtual 0 [all_outputs]\n')
 base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
-        '--set', f'synth.liberty={data}/sky130hd.lib',
+        '--set', 'synth.mapper=abc', '--set', f'synth.liberty={data}/sky130hd.lib',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.place.legalize=true',
         '--set', 'synth.place.iterations=20', '--set', 'synth.place.grid.density=8',
         '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.resize=false',

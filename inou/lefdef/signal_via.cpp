@@ -226,17 +226,19 @@ Rule_check check_signal_via(const Technology& tech, const Floorplan& fp, const S
     // Same-net cuts still need spacing. A trial cannot reuse an existing cut
     // implicitly; shared via reuse is an explicit routing-graph operation.
     const auto cut_reach = std::max(intrinsic.cut_spacing, rules.obstruction_clearance(cut.layer));
-    for (auto id : occupancy.query(cut.layer, cut.rect, cut_reach)) {
-      if (violates_cut_spacing(occupancy.at(id).shape, cut.rect, intrinsic.cut_spacing, fp.dbu, tech.clearance_measure)) {
+    std::vector<size_t> hits;  // reused by every query below
+    occupancy.query_into(hits, cut.layer, cut.rect, cut_reach);
+    for (auto id : hits) {
+      if (violates_cut_spacing(occupancy.shape_at(id), cut.rect, intrinsic.cut_spacing, fp.dbu, tech.clearance_measure)) {
         return fail("signal cut spacing");
       }
     }
     // Inter-layer cut spacing: the cuts of the cut layer below, and of the one above when its rules name this one.
     for (const auto& pair : cut_layer_pairs(tech, cut.layer, fp.dbu)) {
       const auto& other_layer = pair.upper == cut.layer ? pair.lower : pair.upper;
-      for (auto id : occupancy.query(other_layer, cut.rect, pair.spacing.reach())) {
-        const auto other = occupancy.at(id);
-        if (pair.spacing.violated(box_of(cut.rect), box_of(other.shape.rect), !own_net.empty() && other.net == own_net)) {
+      occupancy.query_into(hits, other_layer, cut.rect, pair.spacing.reach());
+      for (auto id : hits) {
+        if (pair.spacing.violated(box_of(cut.rect), box_of(occupancy.rect_at(id)), !own_net.empty() && occupancy.net_at(id) == own_net)) {
           return fail("signal cut spacing to " + other_layer);
         }
       }
@@ -253,8 +255,9 @@ Rule_check check_signal_via(const Technology& tech, const Floorplan& fp, const S
       if (!clearance) {
         return fail("unsupported landing spacing rules");
       }
-      for (auto id : occupancy.query(landing.layer, landing.rect, *clearance, own_net)) {
-        const auto separated = rules.spacing_with_union(landing, occupancy.at(id).shape, owner_union);
+      occupancy.query_into(hits, landing.layer, landing.rect, *clearance, own_net);
+      for (auto id : hits) {
+        const auto separated = rules.spacing_with_union(landing, occupancy.shape_at(id), owner_union);
         if (!separated.legal) {
           return separated;
         }

@@ -99,7 +99,7 @@ assert outputs(w)[0] == ref[0]
 
 # a partial fresh run, then the rest of the flow from its checkpoint
 w2 = root / 'w2'
-r = run(flow(w2) + ['--until', 'pass.abc'], 'until030')
+r = run(flow(w2) + ['--until', 'pass.usyn'], 'until030')
 assert any('stopped after pass.abc' in x for x in r['recipe']), r['recipe']
 assert not (w2 / 'synth/place/out.def').exists()
 run([lhd, 'synth', '--workdir', str(w2), '--from', 'fp_plan.boundary_resynth'], 'w2r110')

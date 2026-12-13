@@ -106,6 +106,31 @@ std::string failure(Fixture& f) {
 bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 }  // namespace
 
+TEST(Multirow, MatchingSiteIsRequiredAcrossEveryCoveredBand) {
+  Fixture f(16, 5);
+  f.tech.sites["other"] = f.tech.sites.at("core");
+  const auto i = f.cell(3, 0);
+  f.fp.rows[1].site = f.fp.rows[3].site = "other";
+  EXPECT_NE(failure(f).find("no 2 consecutive core rows of site core"), std::string::npos);
+  f.fp.rows[3].site = "core";
+  const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
+  EXPECT_EQ(f.at(i).y, 200);
+  expect_legal(f, report);
+  f.fp.rows[3].site = "other";
+  EXPECT_THROW(check_legality(f.tech, f.fp), std::runtime_error);
+
+  Fixture missing;
+  missing.tech.sites["other"] = missing.tech.sites.at("core");
+  for (auto& row : missing.fp.rows) {
+    row.site = "other";
+  }
+  missing.cell(4, 0);
+  const auto diagnostic = failure(missing);
+  EXPECT_NE(diagnostic.find("c0 (dom)"), std::string::npos);
+  EXPECT_NE(diagnostic.find("site core (needs 2 rows)"), std::string::npos);
+  EXPECT_NE(diagnostic.find("available: other"), std::string::npos);
+}
+
 TEST(Multirow, RowCountsAndStartChecks) {
   Fixture f;
   f.macro("triple", "CORE", 2, 3);

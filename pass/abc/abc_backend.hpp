@@ -21,6 +21,9 @@
 
 namespace livehd::abc {
 
+void install_abc_aliases(void* frame);
+std::string with_abc_pre(std::string flow, std::string_view pre);
+
 class Abc_backend final : public synth::Region_backend {
 public:
   explicit Abc_backend(const Map_options& opts) : base_(opts), region_(opts) {}

@@ -1435,7 +1435,11 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
   for (const auto& cell : removed) {
     area_delta -= master_area(std::string(cell.get_subnode_io()->get_name()));
   }
-  const auto proposed = admit_growth(static_cast<int64_t>(plan.buffers.size()) - static_cast<int64_t>(removed.size()), area_delta);
+  // A deferred fork is built on a private graph. The two branch handles must collapse to
+  // this exact master before any timing evaluation or publication of the trial.
+  const auto proposed = assigned && edit.reason == "shared_fork"
+                            ? admit_growth(1, master_area(assigned->forks.at(0).master))
+                            : admit_growth(static_cast<int64_t>(plan.buffers.size()) - static_cast<int64_t>(removed.size()), area_delta);
   if (source && source->width > 1) {
     root = gu::create_get_mask(graph, root, source->bit).get_driver_pin(0);
     gu::set_bits(root, 1);
@@ -1979,6 +1983,23 @@ Physical_size global_buffer_plan_size(const gcell::Buffer_assignments& plans, co
   return size;
 }
 
+static auto owner_limits(const Options& options, hhds::Graph& graph) {
+  using Limits = std::map<std::string, unsigned, std::less<>>;
+  std::shared_ptr<Limits> limits;
+  if (!options.region_fanout.empty()) {
+    limits = std::make_shared<Limits>();
+    for (auto node : graph.body().nodes()) {
+      if (auto region = node.attr(attrs::synth_region_id); region.has()) {
+        const auto cap = options.region_fanout.find(region.get());
+        if (cap != options.region_fanout.end() && !node.get_name().empty()) {
+          limits->emplace(node.get_name(), cap->second);
+        }
+      }
+    }
+  }
+  return limits;
+}
+
 Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds::Graph& graph) {
   const auto& tech = options.technology().lef;
   const auto cells = inventory(options, tech);
@@ -1996,6 +2017,7 @@ Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds:
   const unsigned fanout = best->max_fanout ? unsigned(std::clamp(*best->max_fanout, 2., double(cap))) : cap;
   Legroute_options::Buffer_drive drive{best->name, best->inputs.front(), best->output, fanout, wire_limit(*best, r, c) * tech.dbu};
   if (options.plan_global_buffers) {
+    drive.owner_limits = owner_limits(options, graph);
     drive.alternate_trees = options.alternate_buffer_trees;
     drive.critical_sinks = options.critical_buffer_sinks;
     drive.timed_trees = options.timed_buffer_trees;
@@ -2016,6 +2038,9 @@ Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds:
       }
     }
     drive.pins = std::move(pins);
+    if (options.pair_virtual_buffers) {
+      add_fork_drives(options, drive);
+    }
     for (const auto& [name, cell] : cells) {
       if (!identity(cell) || matches_dont_use(name, options) || cell.inputs != best->inputs || cell.output != best->output || cell.intrinsic_ps <= 0
           || cell.resistance_ohm <= 0 || cell.input_capacitance_ff.empty()) {
@@ -2692,6 +2717,163 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
   return result;
 }
 
+Fanout_networks detail::fanout_networks(const physical::Floorplan& frame, const Result& state, const Options& options) {
+  auto roles = state.prects;
+  roles.reset_is_data = false;
+  roles.override_controls = true;
+  roles.ports.clear();
+  roles.pins.clear();
+  // PCRS keeps synchronous reset paths in the placement timing graph. Its pre-CTS
+  // exclusion sets deliberately omit them. Recover the electrical role on a private
+  // copy, including both sides of each pipeline stage, then follow physical links.
+  const auto seed = [&](const Node& node) {
+    const bool stage = node.attr(attrs::pcrs_stage).has();
+    for (const auto pin : node.out_sorted_pins()) {
+      if (!stage && !(gu::signal_roles_of(pin) & attrs::signal_reset)) {
+        continue;
+      }
+      const auto label = physical_label(pin);
+      if (label.empty()) {
+        continue;
+      }
+      auto& names = node.is_input_node() ? roles.reset_ports : roles.reset_pins;
+      if (gu::bits_of(pin) <= 1) {
+        names.insert(label);
+      } else {
+        for (int i = 0; i < gu::bits_of(pin); ++i) {
+          names.insert(std::format("{}[{}]", label, i));
+        }
+      }
+    }
+    if (stage) {
+      const auto io = node.get_subnode_io();
+      if (!io) {
+        return;
+      }
+      const auto& cells = options.technology().cells;
+      for (const auto* group : {&cells.dffs, &cells.async_dffs}) {
+        const auto it = std::ranges::find(*group, io->get_name(), &liberty::Dff_cell::name);
+        if (it != group->end()) {
+          roles.reset_pins.insert(physical::connection_label(std::string(node.get_name()), it->d_pin));
+          break;
+        }
+      }
+    }
+  };
+  seed(state.graph->get_input_node());
+  for (const auto node : state.graph->body().nodes()) {
+    seed(node);
+  }
+  auto networks = prects_networks(options.technology().lef, frame, roles);
+  for (size_t i = 0; i < frame.nets.size(); ++i) {
+    const auto& net = frame.nets[i];
+    networks.clock_nets[i] = networks.clock_nets[i] || net.use == "CLOCK";
+    networks.ignored[i] = !networks.clock_nets[i] && (net.use == "RESET" || state.late_reset_nets.contains(net.name.str()) || networks.ignored[i]);
+  }
+  return {std::move(networks.clock_nets), std::move(networks.ignored)};
+}
+
+// Independent of the mapper and the timing graph. Count the physical contacts of each exported
+// net even if a missing model or a second driver prevents assigning a limit to it.
+size_t write_def_fanout(const physical::Floorplan& frame, const Result& state, const Options& options, const std::string& path, bool routed) {
+  const auto& tech = options.technology().lef;
+  const auto networks = fanout_networks(frame, state, options);
+  const auto limits = owner_limits(options, *state.graph);
+  std::unordered_map<std::string_view, const physical::Macro*> components;
+  for (const auto& c : frame.components) {
+    const auto m = tech.macros.find(c.macro);
+    if (m != tech.macros.end()) {
+      components.emplace(c.name.view(), &m->second);
+    }
+  }
+  std::unordered_map<std::string_view, std::string_view> ports;
+  for (const auto& t : frame.terminals) {
+    ports.emplace(t.name, t.direction);
+  }
+  std::ofstream out(path);
+  out.exceptions(std::ios::failbit | std::ios::badbit);
+  size_t over = 0, excess = 0, unresolved = 0, deferred = 0;
+  const bool held = !routed && options.hold_buffers;
+  out << std::format(R"({{"schema_version":1,"stage":"{}","data_trees_held":{},"nets":[)", routed ? "routed" : "placed", held);
+  bool first = true;
+  for (size_t i = 0; i < frame.nets.size(); ++i) {
+    const auto& net = frame.nets[i];
+    if (net.tie >= 0 || net.use == "POWER" || net.use == "GROUND") {
+      continue;
+    }
+    const physical::Connection* driver = nullptr;
+    size_t drivers = 0, loads = 0, unknown = 0;
+    for (const auto& pin : net.connections) {
+      const bool port = pin.instance == "PIN";
+      std::string_view direction;
+      if (port) {
+        if (auto it = ports.find(pin.pin.view()); it != ports.end()) {
+          direction = it->second;
+        }
+      } else if (auto it = components.find(pin.instance.view()); it != components.end()) {
+        const auto& pins = it->second->pins;
+        if (auto p = pins.find(pin.pin); p != pins.end()) {
+          direction = p->second.direction;
+        }
+      }
+      if (direction == (port ? "INPUT" : "OUTPUT")) {
+        driver = &pin;
+        ++drivers;
+      } else if (direction == (port ? "OUTPUT" : "INPUT")) {
+        ++loads;
+      } else {
+        ++unknown;
+      }
+    }
+    const bool clock = networks.clock[i];
+    const bool reset = networks.reset[i];
+    auto cap = clock ? 0u : reset ? options.reset_fanout : options.virtual_buffer_fanout;
+    if (limits && driver && !reset && !clock) {
+      if (auto it = limits->find(driver->instance.view()); it != limits->end()) {
+        cap = std::min(cap, it->second);
+      }
+    }
+    // Count the exported pins even when the placer still models a tree virtually.
+    // A deferred data tree cannot excuse an overloaded reset or a routed net.
+    const char* status = cap ? "ok" : "excluded";
+    if (drivers != 1 || unknown) {
+      status = "unresolved";
+      ++unresolved;
+    } else if (cap && loads > cap) {
+      const bool pending = held && !reset;
+      status = pending ? "deferred" : "over";
+      deferred += pending;
+      ++over;
+      excess += loads - cap;
+    }
+    rapidjson::StringBuffer row;
+    rapidjson::Writer<rapidjson::StringBuffer> w(row);
+    w.StartObject();
+    w.Key("net");
+    w.String(net.name.str().c_str());
+    w.Key("driver");
+    w.String(drivers == 1 ? physical::connection_label(*driver).c_str() : "");
+    w.Key("role");
+    w.String(clock ? "clock" : reset ? "reset" : "data");
+    w.Key("status");
+    w.String(status);
+    w.Key("limit");
+    w.Uint(cap);
+    w.Key("loads");
+    w.Uint64(loads);
+    w.Key("drivers");
+    w.Uint64(drivers);
+    w.Key("unknown");
+    w.Uint64(unknown);
+    w.EndObject();
+    out << (first ? "" : ",") << row.GetString();
+    first = false;
+  }
+  out << std::format(R"(],"over":{},"excess":{},"deferred":{},"unresolved":{},"passes":{}}})", over, excess, deferred, unresolved, !over && !unresolved)
+      << '\n';
+  return over;
+}
+
 void write_tree_shapes(const physical::Floorplan& frame, const Options& options, const std::vector<std::string>& roots, const std::string& path) {
   std::ofstream out(path);
   out.exceptions(std::ios::failbit | std::ios::badbit);
@@ -2919,7 +3101,9 @@ static void install_realized_trees(Result& placed, const Options& options, const
   placed.cells_legal = false;      // the detailed router assigns sites to the floating buffers
 }
 
-Repair_result expand_virtual_buffers(Result initial, const Options& options, const Evaluate& evaluate, Virtual_expansion* stats) {
+static Repair_result expand_buffer_plans(Result initial, const Options& options, const Evaluate& evaluate, Virtual_expansion* stats,
+                                         const Timing_feedback* fallback_timing = nullptr) {
+  const bool shared_only = fallback_timing != nullptr;
   Repair_result result;
   Virtual_expansion local;
   auto& st = stats ? *stats : local;
@@ -2934,7 +3118,15 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
   const bool protect_reset = options.reset_after_gr || !pcrs_active(options);
   const auto protected_names
       = protected_buffers(*result.placed.graph, cells, scan_special_pins(options.technology().cells, protect_reset), protect_reset, options.control_ports);
-  const unsigned fanout = std::max(2U, options.virtual_buffer_fanout);
+  const auto limits = owner_limits(options, *result.placed.graph);
+  const auto limit_of = [&](std::string_view owner) {
+    if (limits) {
+      if (const auto it = limits->find(owner); it != limits->end()) {
+        return it->second;
+      }
+    }
+    return std::max(2U, options.virtual_buffer_fanout);
+  };
   // The fallback drive: the smallest identity buffer that may be used.
   const Buffer* fallback = nullptr;
   for (const auto& [name, cell] : cells) {
@@ -2943,7 +3135,7 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
     }
   }
   // Pin capacitances for the electrical estimate below; the tree itself does not depend on the timer's slack or slew.
-  auto score = evaluate(result.placed);
+  auto score = shared_only ? *fallback_timing : evaluate(result.placed);
   std::map<std::pair<std::string, std::string>, liberty::Output_drive> state_drives;
   for (const auto& drive : options.technology().cells.drives) {
     if (drive.sequential) {
@@ -3034,15 +3226,22 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
     for (const auto& [driver, assignment] : result.placed.buffer_plan->buffers) {
       Pin_label label(driver);
       const auto owner = label.bare() ? "__port_" + driver : label.instance().str();
-      selected.push_back({"global_buffer", owner, assignment.master, fanout, 0, driver, "global_buffer", 1});
+      selected.push_back({"global_buffer", owner, assignment.master, limit_of(owner), 0, driver,
+                          shared_only && !assignment.forks.empty() ? "shared_fork" : "global_buffer", 1});
     }
   } else {
     for (const auto& net : result.placed.parasitics->nets) {
+      const auto colon = net.driver.rfind(':');
+      const auto owner = colon == std::string::npos ? "__port_" + net.driver : net.driver.substr(0, colon);
+      const auto fanout = limit_of(owner);
+      auto route_fanout = options.virtual_buffer_route_fanout;
+      if (fanout < options.virtual_buffer_fanout) {
+        route_fanout = route_fanout ? std::min(fanout, route_fanout) : fanout;
+      }
       const auto tree = roots.find(net.driver);
       if (tree == roots.end()) {
         // A partition-boundary buffer or primary port can exceed the routing fanout limit without a recorded tree.
         // The clock tree handles clock nets separately.
-        const auto route_fanout = static_cast<int64_t>(options.virtual_buffer_route_fanout);
         if ((!options.virtual_repeater_model && route_fanout <= 0) || fallback == nullptr) {
           continue;
         }
@@ -3060,8 +3259,6 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
             }
           }
         }
-        const auto colon = net.driver.rfind(':');
-        const auto owner = colon == std::string::npos ? "__port_" + net.driver : net.driver.substr(0, colon);
         if (clocked || protected_names.contains(owner) || protected_names.contains("@port:" + net.driver)) {
           continue;
         }
@@ -3071,15 +3268,13 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
       }
       ++st.roots;
       const auto loads = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
-      const bool wide = options.virtual_buffer_route_fanout > 0 && loads > static_cast<int64_t>(options.virtual_buffer_route_fanout);
+      const bool wide = route_fanout > 0 && loads > route_fanout;
       const bool heavy = overloaded(net);
       if (options.virtual_repeater_model ? (!wide && !heavy && !long_branch(net)) : (loads <= static_cast<int64_t>(fanout) || (!wide && !heavy))) {
         ++st.skipped;  // within the mapper's fanout (GP-time repair or a narrow tree), or electrically fine direct
         continue;
       }
       st.wide += !heavy;
-      const auto colon = net.driver.rfind(':');
-      const auto owner = colon == std::string::npos ? "__port_" + net.driver : net.driver.substr(0, colon);
       if (protected_names.contains(owner) || protected_names.contains("@port:" + net.driver)) {
         ++st.skipped;
         continue;
@@ -3090,7 +3285,7 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
         ++st.failed;
         continue;
       }
-      selected.push_back({"virtual", owner, master->name, fanout, 0, net.driver, heavy ? "virtual" : "wide", 1, double(loads) / fanout});
+      selected.push_back({"virtual", owner, master->name, fanout, 0, net.driver, heavy && fanout == options.virtual_buffer_fanout ? "virtual" : "wide", 1, double(loads) / fanout});
     }
   }
   std::sort(selected.begin(), selected.end(), [&](const Edit& a, const Edit& b) {
@@ -3100,6 +3295,9 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
     return a.driver < b.driver;
   });
   if (selected.empty()) {
+    if (options.pair_virtual_buffers && options.plan_global_buffers && options.realizing_buffers) {
+      result.timing = std::move(score);
+    }
     return result;
   }
   auto draft = std::make_shared<hhds::GraphLibrary>();
@@ -3116,7 +3314,7 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
   }
   std::ofstream refusals;
   if (options.realizing_buffers) {
-    refusals.open(options.output_dir + "/buffer_refusals.tsv");
+    refusals.open(options.output_dir + (shared_only ? "/fork_refusals.tsv" : "/buffer_refusals.tsv"));
     refusals.exceptions(std::ios::failbit | std::ios::badbit);
     refusals << "driver\treason\n";
   }
@@ -3136,6 +3334,9 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
       } catch (const std::runtime_error& e) {
         if (options.realizing_buffers && (options.plan_global_buffers || attempt.kind == "virtual_fixed")) {
           refusals << edit.driver << '\t' << e.what() << '\n';
+        }
+        if (shared_only) {
+          return {};
         }
         if (options.plan_global_buffers) {
           throw std::runtime_error("cannot realize global buffer plan for " + edit.driver + ": " + e.what());
@@ -3170,7 +3371,31 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
     result.placed.graph = std::move(graph);
     result.placed.fp_library = std::move(draft);
     result.placed.net_weights = std::move(index.weights);
-    result.timing = evaluate(result.placed);
+    if (shared_only) {
+      result.timing = std::move(score);  // measured fallback with the original direct loads
+    } else {
+      result.timing = evaluate(result.placed);
+    }
+    if (options.pair_virtual_buffers) {
+      std::set<std::string> branches;
+      for (const auto& tree : realized) {
+        if (!shared_only || !result.placed.buffer_plan->buffers.at(tree.driver).forks.empty()) {
+          branches.insert(tree.buffers.begin(), tree.buffers.end());
+        }
+      }
+      unsigned merged_new = 0;
+      std::string reason;
+      st.paired_buffers = pack_virtual_forks(result, realization_options ? *realization_options : options, evaluate, branches, protected_names, &merged_new,
+                                             shared_only ? &reason : nullptr);
+      if (!reason.empty()) {
+        for (const auto& [driver, tree] : result.placed.buffer_plan->buffers) {
+          if (!tree.forks.empty()) {
+            refusals << driver << '\t' << reason << '\n';
+          }
+        }
+      }
+      st.buffers -= merged_new;
+    }
     return result;
   }
   auto trial_options = options;
@@ -3244,6 +3469,30 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
       st.roots, st.expanded, st.fixed, st.buffers, st.skipped, st.failed, st.wide, st.unrecorded, st.buffer_mean_um, st.buffer_max_um, st.moved_cells,
       st.moved_mean_um, st.moved_max_um, score.wns.value_or(0), next.wns.value_or(0));
   result.timing = std::move(next);
+  return result;
+}
+Repair_result expand_virtual_buffers(Result initial, const Options& options, const Evaluate& evaluate, Virtual_expansion* stats) {
+  if (!options.pair_virtual_buffers || !options.plan_global_buffers || !options.virtual_buffers || !options.realizing_buffers
+      || !options.buffer_repair_allowed() || !initial.buffer_plan || !initial.graph || !initial.parasitics) {
+    return expand_buffer_plans(std::move(initial), options, evaluate, stats);
+  }
+  auto plans = deferred_forks(initial, options);
+  if (plans.empty()) {
+    return expand_buffer_plans(std::move(initial), options, evaluate, stats);
+  }
+  Virtual_expansion original, extra;
+  auto result = expand_buffer_plans(initial, options, evaluate, &original);
+  const auto required = std::ranges::count_if(plans, [](const auto& entry) { return !entry.second.forks.empty(); });
+  initial.buffer_plan = std::make_shared<gcell::Hints>(*initial.buffer_plan);
+  initial.buffer_plan->buffers = std::move(plans);
+  auto trial = expand_buffer_plans(std::move(initial), options, evaluate, &extra, &result.timing.value());
+  if (extra.paired_buffers == required) {
+    result = std::move(trial);
+    original = extra;
+  }
+  if (stats) {
+    *stats = original;
+  }
   return result;
 }
 bool timing_improves(const Timing_feedback& before, const Timing_feedback& after) { return retain(before, after); }

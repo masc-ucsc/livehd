@@ -32,7 +32,7 @@ sdc.write_text('create_clock -name virtual -period 10\n'
 netlist = root / 'out.v'
 result = root / 'r.json'
 command = [str(lhd), 'synth', str(source), '--top', 'dut', '-q', '--workdir', str(root / 'w'),
-           '--set', f'synth.liberty={data}/sky130hd.lib', '--set', 'compile.slang.liberty_cells=true',
+           '--set', 'synth.mapper=abc', '--set', f'synth.liberty={data}/sky130hd.lib', '--set', 'compile.slang.liberty_cells=true',
            '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true',
            '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef',
            '--set', 'synth.place.iterations=20', '--set', 'synth.place.grid.density=8',

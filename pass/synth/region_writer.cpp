@@ -870,6 +870,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
           if (!rst_src.is_invalid()) {
             const auto rdrv = level(rst_src, pin_low != lm.rst_src_low, "rst");
             auto rsink = sub.create_sink_pin(cell.reset_pin(v));
+            gu::add_signal_roles(rdrv, attrs::signal_reset);
             rdrv.connect_sink(rsink);
           } else {
             I(lm.rst_po[pin_low ? 1 : 0] >= 0);
@@ -1518,6 +1519,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
             pending_resets.push_back({sub, cell.reset_pin(aval), po, true});
           } else if (auto rdrv = reset_drive(*af, cell.reset_low(aval)); !rdrv.is_invalid()) {
             auto rsink = sub.create_sink_pin(cell.reset_pin(aval));
+            gu::add_signal_roles(rdrv, attrs::signal_reset);
             rdrv.connect_sink(rsink);
           }
         }
@@ -1851,10 +1853,12 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       return false;
     }
     auto rsink = pr.sub.create_sink_pin(pr.pin);
+    if (pr.async_reset) {
+      gu::add_signal_roles(drv, attrs::signal_reset);
+    }
     drv.connect_sink(rsink);
   }
-  // Reset distribution (clear/preset pins included) is placement's: pass.pcrs rebuilds every reset tree under
-  // synth.fanout.max and pipelines it by timing.
+  // The design-wide pass sees reset loads across all regions. With placement PCRS owns reset distribution.
   // Those inverters are minted standard cells the mapped LOGIC network never
   // saw: count them where the identity-buffer bypass corrected the same row,
   // so abc.json `gates`/`area` (what lhdtrack scores as lhd_area, and what the

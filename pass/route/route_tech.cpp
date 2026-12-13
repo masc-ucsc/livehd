@@ -778,6 +778,22 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
       throw std::runtime_error("cut layer " + c.name + " has an unsupported spacing rule: " + e.what());
     }
   }
+  // A depth of one is exactly a pairwise exclusion on adjacent transitions.
+  // Larger limits require history across transitions and are checked in the delivered geometry.
+  if (const auto& stack = tech.max_via_stack; stack && stack->limit == 1) {
+    const auto& order = tech.routing_layers;
+    const auto lo = stack->bottom.empty() ? order.begin() : std::ranges::find(order, stack->bottom);
+    const auto hi = stack->top.empty() ? order.end() : std::ranges::find(order, stack->top);
+    for (size_t k = 1; k < out.cuts.size(); ++k) {
+      auto& c = out.cuts[k];
+      if (std::ranges::find(order, out.cuts[k - 1].lower) >= lo && std::ranges::find(order, c.upper) <= hi) {
+        c.below.stack = false;
+        if (!c.below.same_net) {
+          c.below.same_net.emplace();
+        }
+      }
+    }
+  }
   // Keep the full geometry for existing pins, obstructions, and verification even when search is restricted.
   out.signal_end = std::min(out.signal_end, int(out.layers.size()));
   if (out.signal_end - out.first_signal < 2) {

@@ -320,7 +320,7 @@ bool Sizer::delay_sweep(bool swaps) {
     if (need_[cell.output].first - arr_[cell.output] >= -kEps) {
       continue;
     }
-    if (swaps) {  // the latest input on the pin that suits it, among the pins that read the same way
+    if (swaps && cell.fanins.size() <= kMaxLeaves) {  // the latest input on the pin that suits it, among the pins that read the same way
       const auto late = uint32_t{critical_pin_[c]};
       const auto& g = lib_.gate(cell.type);
       double best = local(c, cell.type) + kEps;

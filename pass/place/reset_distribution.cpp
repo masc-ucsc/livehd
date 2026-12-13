@@ -271,7 +271,7 @@ Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const
   // the gate's macro halo (place(): macro_halo of the effective halo, on the row site and height)
   const auto rows = row_gaps(tech, frame, "legroute verdict");
   if (!rows.empty()) {
-    const auto [hx, hy] = effective_halo(resolve_macro_halo(options, double(rows.front().height) / tech.dbu));
+    const auto [hx, hy] = effective_halo(options, resolved_macro_halo(options, double(rows.front().height) / tech.dbu));
     lopt.macro_halo_x_dbu = macro_halo(hx, tech.dbu, rows.front().step);
     lopt.macro_halo_y_dbu = macro_halo(hy, tech.dbu, rows.front().height);
   }

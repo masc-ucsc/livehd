@@ -8,17 +8,17 @@ optimization or fall back to ABC synthesis.
 
 ```
 lhd synth design.v --top top --set synth.mapper=usyn --set pass.usyn.tmap=none --workdir W
-lhd synth design.v --top top --set synth.mapper=usyn --set synth.liberty=cells.lib --workdir W
+lhd synth design.v --top top --set synth.liberty=cells.lib --workdir W
 lhd pass usyn lg:source --top top --set pass.usyn.tmap=none --emit-dir lg:net --workdir W
 ```
 
 `tmap=none` needs neither Liberty nor an ABC provider. Fused synthesis skips
-OpenTimer in that mode; explicitly requesting STA is an error. The default
+OpenTimer in that mode. Explicitly requesting STA is an error. Selecting
 `tmap=abc` requires Liberty and the registered optional provider, and maps the
 whole selected logical network. An unavailable provider produces a diagnostic.
 
-`tmap=native` maps with LiveHD's own mapper ([pass/tmap](../tmap/README.md)) and
-needs Liberty but no ABC. It is opt-in: it covers with one cell per function,
+Both `lhd synth` and `lhd pass usyn` default to `tmap=native`. LiveHD's
+[mapper](../tmap/README.md) needs Liberty and runs without ABC. It covers with one cell per function,
 sizes the gates of each region against its budget, and reads `delay`,
 `max_fanout` and `reg_margin`; `tmap_pre`,
 `area_relax`, the `boundary*` options and `io_load` have no effect on it. Its
@@ -607,7 +607,7 @@ All options below use the `pass.usyn.` prefix.
 
 | Options | Defaults and purpose |
 |---|---|
-| `tmap`, `target` | `abc`, `cmos`; `tmap=none` emits logical CMOS; `tmap=native` maps with [pass/tmap](../tmap/README.md), no ABC |
+| `tmap`, `target` | `native`, `cmos`. `tmap=none` emits logical CMOS. `tmap=abc` selects ABC for mapping only. |
 | `adder` | `auto`; prefix carry trees for Sum cells at least 16 bits wide and the final multiplier addition, balanced comparison trees at least 8 bits wide, ripple for narrow sums/comparisons and division. Explicit `rca`, `cska`, `cla`, `prefix` apply throughout arithmetic |
 | `adder_block` | 0; derive CSKA/CLA group width from operating width |
 | `eq_balance` | Balanced equality reductions retain all extension and guard bits. Defaults to true. Setting it to false shares prefixes across equality tests. |
@@ -630,6 +630,7 @@ All options below use the `pass.usyn.` prefix.
 | `tmap_pre` | `&dch -f -C 500`; `;`-separated ABC GIA commands on the logic handed to the mapper, just before `&nf` (empty maps it as is). Two sequences have names: `timing` is pass.abc's depth-first restructuring (SOP balancing between two rounds of LUT mapping with choices, without its `&mfs`, which took 145 of 171 s on the lhdsuite fma for the same slack) and `depth` is the SOP balancing alone followed by the default choices. With an unreachable period over the 184 lhdsuite designs at ASAP7, `timing` alone is 5.7% faster for 7.4% more area and `depth` 2.9% for 3.8%, each losing on a good share of the designs (XOR trees double in area), so neither is the default: `synth.covers` tries them, paired with the other recipes, when the design misses its SDC |
 | `tmap_cells` | `unit`; the delay of a cell in the mapper's cover. `unit` counts every cell as one level: the smallest area, and the least delay when the levels are alike. `timed` gives each cell its own delay (the gain-100 GENLIB of the Liberty): faster when the unit cover leans on two-stage AND-OR cells, and larger (lhdsuite at ASAP7 with an unreachable period: +8% frequency, +21% area). `synth.covers` tries its recipes with `timed` |
 | `tmap_sharing_fanout` | 16; shared scalar-cone mapping boundary, 0 disables, otherwise threshold 2..4096; suppressed by explicit whole-module flattening; no DOMINO boundaries are pinned |
+| `tmap_cut_limit` | Native priority cuts kept per node (1–64, default 12). Independent of input count and fanout. See [guarded cut trials](../tmap/README.md#guarded-cut-trials). |
 | `sop_tree` | false; explicit symbolic decoded-SOP/mux alternative, implying final CMOS cleanup. May increase native cost; judge mapped evidence |
 | `cmos_cleanup` | true; optimize the private validated behavioral CMOS expansion after endpoint freeze, using the remaining design search allowance |
 | `npn4`, `rewrite_cuts` | true, 8 cuts (1..32); generated complete NPN4 class coverage with area/depth candidates. Not an optimal library claim |
@@ -941,7 +942,9 @@ python3 pass/usyn/compare.py design.v --top top --liberty cells.lib \
 ```
 
 The driver compiles once and gives every variant a private copy of the same
-USYN-profile colored snapshot. Fresh workdirs make the comparisons cold. Commands
+USYN-profile colored snapshot. It explicitly selects ABC technology mapping for
+both synthesis passes to isolate their logic optimizations.
+Fresh workdirs make the comparisons cold. Commands
 run serially through `measure_synth` with common wall/process-tree memory limits;
 `--delay` applies the same mapping target to both mappers. Native technology-map
 reports include each region's applied `budget` in ps. The separate fused-command

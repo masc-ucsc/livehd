@@ -303,7 +303,7 @@ run lec --set formal.effort=proof --impl "lg:$W/mapped" --ref "lg:$W/logical/syn
 python3 - "$W/result.json" "$W/mapping/qor.json.usyn.json" <<'PY'
 import json,sys
 r=json.load(open(sys.argv[1])); assert r['lec']['verdict']=='proven-full',r
-p=json.load(open(sys.argv[2])); assert p['tmap']=='abc' and p['output']=='mapped-cmos',p
+p=json.load(open(sys.argv[2])); assert p['tmap']=='native' and p['output']=='mapped-cmos',p
 assert p['totals']['register_bits']==1,p
 PY
 run synth "$W/pipe.v" --top pipe --set synth.mapper=usyn --set synth.liberty="$LIB" \
@@ -344,7 +344,7 @@ grep -q "qor: usyn 'pipe' (logical-cmos)" "$W/pretty_standalone"
 "$LHD" synth "lg:$W/logical/synth/lg" --top pipe --set synth.mapper=usyn \
   --set synth.liberty="$LIB" --set synth.timing=false --diag-fmt pretty --stats -q >"$W/pretty_mapped"
 grep -q "qor: usyn 'pipe' (mapped-cmos)" "$W/pretty_mapped"
-grep -q "qor: technology-map 'pipe' provider=abc:" "$W/pretty_mapped"
+grep -q "qor: technology-map 'pipe' provider=native:" "$W/pretty_mapped"
 grep -q 'tmap\[stats\]:' "$W/pretty_mapped"
 if "$LHD" pass usyn "lg:$W/logical/synth/lg" --top pipe --set pass.usyn.tmap=none \
   --set pass.usyn.literals=16 --emit "diagnostics:$W/obsolete.jsonl" -q >"$W/fail.log" 2>&1; then

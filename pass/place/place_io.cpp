@@ -17,7 +17,9 @@ void validate_rows(const ph::Technology& tech, ph::Floorplan& fp) {
   const auto sw = std::llround(it->second.width * tech.dbu), rh = std::llround(it->second.height * tech.dbu);
   for (size_t i = 0; i < fp.rows.size(); ++i) {
     const auto& r = fp.rows[i];
-    if (r.site != first.site || r.count != first.count || r.x != first.x || r.step != sw || r.y != first.y + static_cast<int64_t>(i) * rh
+    const auto s = tech.sites.find(r.site);
+    if (s == tech.sites.end() || std::llround(s->second.width * tech.dbu) != sw || std::llround(s->second.height * tech.dbu) != rh || r.count != first.count
+        || r.x != first.x || r.step != sw || r.y != first.y + static_cast<int64_t>(i) * rh
         || (r.orientation != Orientation::N && r.orientation != Orientation::FS)) {
       throw std::runtime_error("floorplan requires contiguous equal-width N/FS rows; row gaps and rotated rows are unsupported");
     }

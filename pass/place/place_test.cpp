@@ -361,6 +361,27 @@ TEST(Placement, LegrouteKeepsItsBestRoundOnAFixedCoreAndReportsTheRemainingOverf
     EXPECT_TRUE(restart.routing);
   }
   EXPECT_STREQ(read_json(options.output_dir + "/legroute_plan_selection.json")["outcome"].GetString(), "area_restart");
+  options.legroute_pre_growth = true;
+  for (const auto share : {.01, 1.0}) {
+    options.legroute_options.real_share = share;
+    // Even with all tracks available the generated core has too many pins in one tile.
+    // No timing feedback is available to justify moving its cells.
+    options.output_dir = std::string(std::getenv("TEST_TMPDIR")) + (share == 1 ? "/probe_pins" : "/probe_tracks");
+    hhds::GraphLibrary probe_library;
+    EXPECT_THROW((void)place(*graph, probe_library, options), Placement_area_restart);
+    const auto selection = read_json(options.output_dir + "/legroute_plan_selection.json");
+    ASSERT_FALSE(selection.HasParseError());
+    const auto& probe = selection["pre_growth"];
+    EXPECT_TRUE(probe["tried"].GetBool());
+    EXPECT_FALSE(probe["avoided"].GetBool());
+    EXPECT_TRUE(probe["initial"]["failed"].GetBool());
+    if (share == 1) {
+      EXPECT_GT(probe["initial"]["pin_full_gcells"].GetUint64(), 0u);
+    }
+    EXPECT_STREQ(selection["outcome"].GetString(), "area_restart");
+  }
+  options.legroute_pre_growth = false;
+  options.legroute_options.real_share = 0;
   // Once legroute.area_restarts growths are used up, the best round continues with its overflow (no endless growth).
   options.legroute_area_restarts_used = options.legroute_area_restarts;
   options.output_dir = std::string(std::getenv("TEST_TMPDIR")) + "/legroute_generated_used_up";

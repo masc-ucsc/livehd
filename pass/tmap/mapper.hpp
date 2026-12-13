@@ -69,6 +69,7 @@ struct Map_options {
   std::vector<double> required;       // per output; empty: target
   // Past this many cell readers a net is driven through a balanced tree of the library buffer. 0: no tree.
   uint32_t max_fanout = 0;
+  uint32_t post_fanout = 0;            // cap used to price trees when synthesis realizes them after mapping
   std::vector<double> output_load_ff;  // per output, for the final timing; empty: the library reference load
   // Per subject literal: the capacitance of the wire a cell that realizes the literal drives, as a placement of the
   // same logic measured it. It loads that cell in the sizing and in the final timing. Empty,
@@ -81,6 +82,7 @@ struct Map_options {
   std::vector<uint32_t> critical_roots;
   std::vector<float> wire_delay_ps;  // worst measured sink delay of a literal with the same structural identity
   bool cover_wires = false;
+  uint32_t wire_cost = 0;  // price of a live net in percent of minimum inverter area
   // After the cover, rewrite small cones of mapped cells across cover boundaries with one or two cells, and absorb
   // inverters into their readers or drivers, when area drops and timing allows (peephole.hpp).
   bool peephole = false;

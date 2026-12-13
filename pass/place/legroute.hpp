@@ -68,6 +68,16 @@ struct Legroute_options {
     // first. Set when a previous pass left one of them without a tree. The others, and nets of the same size, keep
     // their order (most critical first).
     size_t largest_first_over = 0;
+    std::shared_ptr<const std::map<std::string, unsigned, std::less<>>> owner_limits;
+    struct Fork {
+      std::string master, input, output0, output1;
+      double input_ff;
+      double max_fanout0 = 0, max_fanout1 = 0;
+      bool fits(size_t first, size_t second) const {
+        return (max_fanout0 <= 0 || first <= max_fanout0) && (max_fanout1 <= 0 || second <= max_fanout1);
+      }
+    };
+    std::vector<Fork> forks;  // characterized dual identity buffers with accessible pins
   };
   std::shared_ptr<const gcell::Realization_history> history;
   std::shared_ptr<const gcell::Hints> retained_guides;  // selected grid for the post-verdict local repair

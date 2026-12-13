@@ -156,6 +156,11 @@ std::string file_text(const std::string& path);                                 
 std::pair<double, double> effective_halo(const Options& options);                                                                                   // place.cpp
 void validate_cell_halo(const Options& options);                                                                                                    // place.cpp
 Options resolve_macro_halo(const Options& options, double row_height);                                                                              // place.cpp
+// The macro halo {x, y} resolve_macro_halo would set, without a copy of the options.
+std::pair<double, double> resolved_macro_halo(const Options& options, double row_height);  // place.cpp
+void resolve_macro_halo_in_place(Options& options, double row_height);                     // place.cpp
+// effective_halo of options whose macro halo is macro_halo.
+std::pair<double, double> effective_halo(const Options& options, std::pair<double, double> macro_halo);                                             // place.cpp
 int64_t macro_halo(double microns, int64_t dbu, int64_t pitch);                                                                                     // place.cpp
 const ph::Tech_profile& placement_tech_profile(const ph::Technology& tech, const Options& options);                                                 // place.cpp
 std::shared_ptr<hhds::GraphIO> constant_cell_io(hhds::GraphLibrary& library, const std::string& master_name, const liberty::Constant_cell* model);  // place.cpp
@@ -576,6 +581,10 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
 Net_wire_rc placement_wire_rc(const View& view, const dp::Design& design, const ph::Technology& tech, const Options& options);            // place_rc.cpp
 std::shared_ptr<ph::Parasitics> estimate_rc(const Geometry_view& geometry, const ph::Technology& tech, const Options& options, ph::Pin_locations* pin_locations,
                                             Rc_cache* cache = nullptr, Rc_reuse_stats* reuse = nullptr, bool provenance = true);  // place_rc.cpp
+// estimate_rc with options.full taken as false (the partial RC of a GP checkpoint), without a copy of the options.
+std::shared_ptr<ph::Parasitics> estimate_partial_rc(const Geometry_view& geometry, const ph::Technology& tech, const Options& options,
+                                                    ph::Pin_locations* pin_locations, Rc_cache* cache = nullptr, Rc_reuse_stats* reuse = nullptr,
+                                                    bool provenance = true);                                                      // place_rc.cpp
 std::shared_ptr<Tree_cache> make_tree_cache(const Geometry_view& geometry);                                                       // place_rc.cpp
 timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, const ph::Technology& tech, const Options& options, Tree_cache& cache,
                                              ph::Parasitics* named, ph::Pin_locations* pin_locations, const Timing_feedback& previous);  // place_rc.cpp

@@ -30,7 +30,7 @@ inline std::string rich_library() {
 inline std::string nand_library() { return "library(nand) {\n" + cell("INV", 1, {"A"}, "!A") + cell("NAND2", 2, {"A", "B"}, "!(A&B)") + "}\n"; }
 
 inline Match_library library_of(const std::string& text) {
-  const auto cells = liberty::scan_comb_cells_text(text);
+  const auto cells = liberty::scan_comb_cells_text(text, kMaxGatePins);
   std::string why;
   auto library = Match_library::build(cells, nullptr, why);
   if (!library) {
@@ -73,7 +73,7 @@ inline std::string sized_library() {
   return text + "}\n";
 }
 inline Match_library timed_library_of(const std::string& text) {
-  const auto cells = liberty::scan_comb_cells_text(text);
+  const auto cells = liberty::scan_comb_cells_text(text, kMaxGatePins);
   const auto timing = liberty::timing::parse(text);
   std::string why;
   auto library = Match_library::build(cells, &timing, why);
@@ -105,7 +105,7 @@ inline std::vector<uint64_t> simulate(const synth::Cell_netlist& net, const synt
       return value[signal];
     }
     const auto& cell = net.cells[net.signals[signal].index];
-    const auto truth = lib.type(cell.type).truth;
+    const auto& type = lib.type(cell.type);
     std::vector<uint64_t> in;
     for (const auto f : cell.fanins) {
       in.push_back(self(self, f));
@@ -116,7 +116,7 @@ inline std::vector<uint64_t> simulate(const synth::Cell_netlist& net, const synt
       for (size_t p = 0; p < in.size(); ++p) {
         x |= static_cast<unsigned>((in[p] >> bit) & 1U) << p;
       }
-      out |= ((truth >> x) & 1U) << bit;
+      out |= uint64_t{type.evaluate(x)} << bit;
     }
     value[signal] = out;
     known[signal] = 1;

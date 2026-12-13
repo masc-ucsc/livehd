@@ -2,11 +2,15 @@
 #include "routing_connectivity.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <unordered_map>
 
+#include "absl/container/inlined_vector.h"
 #include "index_union_find.hpp"
 #include "routing_geometry.hpp"
 #include "routing_occupancy.hpp"
@@ -41,24 +45,67 @@ bool Route_components::needs_route(const Technology& tech, const Net& net) const
 namespace {
 Route_connectivity check_connectivity(const Technology& tech, const Floorplan& fp, const Net& net, const Route_components* components,
                                       const Route_width_rules* trial_rules, std::span<const Shape> fixed_metal,
-                                      std::span<const std::vector<Shape>> physical_pin_unions, bool require_route_pair) {
+                                      std::span<const std::vector<Shape>> physical_pin_unions, bool require_route_pair, Route_via_cache* via_cache = nullptr) {
   Route_connectivity out;
   try {
     if (require_route_pair && (net.connections.empty() || net.wires.empty())) {
       throw std::runtime_error("missing endpoints or route");
     }
-    Routing_occupancy index(fp.dbu);
+    // Same bucket-size check as the spatial index the metal moves into once a net grows.
+    if (fp.dbu <= 0 || fp.dbu > std::numeric_limits<int32_t>::max()) {
+      throw std::invalid_argument("invalid occupancy bucket size");
+    }
     Index_union_find graph;
-    std::vector<size_t> nodes;
+    // Most nets have a few dozen metal rectangles: scan them in insertion order,
+    // which finds the same touching shapes in the same ascending order as the
+    // index query. Larger nets move every rectangle, in order, into the index.
+    constexpr size_t small_net = 64;
+    absl::InlinedVector<size_t, small_net> nodes;
+    struct Metal {
+      const std::string* layer;  // key of tech.layers; equal pointers mean the same layer
+      Rect rect;
+    };
+    absl::InlinedVector<Metal, small_net> metals;
+    std::optional<Routing_occupancy> index;
+    std::vector<size_t> hits;
     const auto append = [&](const Shape& s) {
       const auto node = graph.add();
-      if (tech.layers.contains(s.layer)) {
-        for (auto id : index.query(s.layer, s.rect, 0)) {
-          if (s.rect.touches(index.at(id).shape.rect)) {
-            graph.merge(node, nodes[id]);
+      if (const auto layer = tech.layers.find(s.layer); layer != tech.layers.end()) {
+        if (!index) {
+          // The index rejects the same rectangles with the same messages.
+          if (!integral_dbu(s.rect)) {
+            throw std::invalid_argument("routing occupancy requires integer DEF coordinates");
+          }
+          if (s.rect.empty()) {
+            throw std::invalid_argument("empty routing obstacle");
+          }
+          for (size_t id = 0; id < metals.size(); ++id) {
+            if (metals[id].layer == &layer->first && s.rect.touches(metals[id].rect)) {
+              graph.merge(node, nodes[id]);
+            }
+          }
+          if (s.layer.empty()) {
+            throw std::invalid_argument("routing obstacle has no layer");
+          }
+          if (metals.size() < small_net) {
+            metals.push_back({&layer->first, s.rect});
+            nodes.push_back(node);
+            return node;
+          }
+          index.emplace(fp.dbu);
+          for (const auto& m : metals) {
+            index->insert({*m.layer, m.rect}, {});
+          }
+          metals.clear();
+        } else {
+          index->query_into(hits, s.layer, s.rect, 0);
+          for (auto id : hits) {
+            if (s.rect.touches(index->rect_at(id))) {
+              graph.merge(node, nodes[id]);
+            }
           }
         }
-        const auto id = index.insert({s, {}});
+        const auto id = index->insert(s, {});
         if (id != nodes.size()) {
           throw std::runtime_error("connectivity index mismatch");
         }
@@ -68,26 +115,42 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
       }
       return node;
     };
+    // Per via placement: the tech.layers key of each shape, null for a cut.
+    absl::InlinedVector<const std::string*, 8> via_metal;
     const auto connect_via = [&](std::span<const Shape> shapes, const Route_point& at) {
       // append allocates one graph node per shape, in the decoder's order.
       const size_t first = graph.size();
       for (const auto& s : shapes) {
         append({s.layer, s.rect.translated(at.x, at.y)});
       }
+      via_metal.clear();
+      for (const auto& s : shapes) {
+        const auto layer = tech.layers.find(s.layer);
+        via_metal.push_back(layer == tech.layers.end() ? nullptr : &layer->first);
+      }
       bool has_cut = false;
       for (size_t i = 0; i < shapes.size(); ++i) {
-        if (tech.layers.contains(shapes[i].layer)) {
+        if (via_metal[i]) {
           continue;
         }
         has_cut = true;
-        std::set<std::string> reached;
+        // Distinct landing layers reached by this cut; only "exactly two" matters.
+        std::array<const std::string*, 2> reached{};
+        size_t reached_count = 0;
         for (size_t j = 0; j < shapes.size(); ++j) {
-          if (tech.layers.contains(shapes[j].layer) && shapes[i].rect.overlaps(shapes[j].rect)) {
-            reached.insert(shapes[j].layer);
+          if (via_metal[j] && shapes[i].rect.overlaps(shapes[j].rect)) {
+            if (reached_count < 3
+                && std::find(reached.begin(), reached.begin() + std::min<size_t>(reached_count, 2), via_metal[j])
+                       == reached.begin() + std::min<size_t>(reached_count, 2)) {
+              if (reached_count < 2) {
+                reached[reached_count] = via_metal[j];
+              }
+              ++reached_count;
+            }
             graph.merge(first + i, first + j);
           }
         }
-        if (reached.size() != 2) {
+        if (reached_count != 2) {
           throw std::runtime_error("cut does not contact both via landings");
         }
       }
@@ -95,7 +158,7 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
         throw std::runtime_error("invalid via stack");
       }
     };
-    visit_route_pieces(tech, fp, net, append, connect_via, false, trial_rules);
+    visit_route_pieces(tech, fp, net, append, connect_via, false, trial_rules, via_cache);
     for (const auto& shape : fixed_metal) {
       if (!tech.layers.contains(shape.layer) || shape.rect.empty()) {
         throw std::runtime_error("unsupported fixed conductor shape");
@@ -198,8 +261,8 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
 }  // namespace
 
 Route_connectivity check_route_connectivity(const Technology& tech, const Floorplan& fp, const Net& net, const Route_components* components,
-                                            const Route_width_rules* trial_rules) {
-  return check_connectivity(tech, fp, net, components, trial_rules, {}, {}, true);
+                                            const Route_width_rules* trial_rules, Route_via_cache* via_cache) {
+  return check_connectivity(tech, fp, net, components, trial_rules, {}, {}, true, via_cache);
 }
 
 Route_connectivity check_conductor_connectivity(const Technology& tech, const Floorplan& fp, std::span<const Route_path> paths,

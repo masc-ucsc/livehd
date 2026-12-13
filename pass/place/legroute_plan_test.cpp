@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -12,6 +13,78 @@
 
 namespace livehd::placement {
 using Fixture = Legroute_test_frame;
+
+TEST(LegroutePlan, SharedBufferMeasuresBothBranchesAndKeepsTheFallbackAcrossReplay) {
+  Fixture f;
+  f.tech.macros["buf"] = f.tech.macros.at("inv");
+  auto& fork = f.tech.macros["fork"] = f.tech.macros.at("inv");
+  fork.pins["Z"] = fork.pins.at("Y");
+  std::vector<std::pair<size_t, std::string>> pins{
+      {f.cell("inv", 0, 1000), "Y"}
+  };
+  for (int i = 0; i < 8; ++i) {
+    pins.emplace_back(f.cell("inv", 100 + 100 * i, 1000), "A");
+  }
+  f.net(pins);
+  Legroute_options opt;
+  opt.keep_edge_capacity = true;
+  opt.clock_charge = false;
+  opt.tile_rows = 8;
+  opt.retained_tile_width = 2000;  // Both groups of four are on one tile.
+  opt.buffer_drive = {"buf", "A", "Y", 4, 10000};
+  opt.buffer_drive.strengths.push_back({"buf", 1., 10., 100., .025, 0., 4});
+  opt.buffer_drive.forks.push_back({"fork", "A", "Y", "Z", 1.5});
+  // A lane below four rules out this 4 + 4 split even when the parent load and area fit.
+  for (const auto& [load, limit] : std::array{std::pair{1.5, 4}, std::pair{3., 4}, std::pair{1.5, 3}}) {
+    opt.buffer_drive.forks[0].input_ff = load;
+    opt.buffer_drive.forks[0].max_fanout1 = limit;
+    gcell::Hints hints;
+    const auto plan = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
+    EXPECT_EQ(plan.unrouted, 0u);
+    std::stringstream saved;
+    gcell::write_hints(hints, saved);
+    auto replay = gcell::read_hints(saved);
+    ASSERT_EQ(replay.buffers.size(), 1u);
+    const auto& tree = replay.buffers.begin()->second;
+    ASSERT_EQ(tree.instances.size(), 2u) << saved.str();
+    for (const auto& b : tree.topology.branches) {
+      EXPECT_EQ(b.loads.size(), 4U);
+    }
+    ASSERT_EQ(tree.forks.size(), load < 2 && limit >= 4 ? 1u : 0u) << saved.str();
+    if (!tree.forks.empty()) {
+      const auto& kept = tree.forks.front();
+      EXPECT_NE(kept.first, kept.second);
+      EXPECT_EQ(kept.master, "fork");
+      EXPECT_EQ(kept.input, "A");
+      EXPECT_EQ(kept.output0, "Y");
+      EXPECT_EQ(kept.output1, "Z");
+    }
+  }
+  // A 4 + 3 split needs the fourth load on the stronger output. Reverse the
+  // limits, keeping the branch and parent identities fixed across replay.
+  // Four local sinks and three a tile farther away need sibling stages at
+  // the first crossing. Without a reach limit the root serves three directly.
+  f.fp.nets.front().connections.pop_back();
+  opt.buffer_drive.reach_dbu = 2100;
+  for (size_t i = 1; i <= 7; ++i) {
+    f.fp.components[i].place.x += i <= 4 ? 2000 : 4000;
+  }
+  for (int first : {3, 4}) {
+    opt.buffer_drive.forks[0] = {"fork", "A", "Y", "Z", 1.5, double(first), double(7 - first)};
+    gcell::Hints hints;
+    const auto plan = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
+    EXPECT_EQ(plan.unrouted, 0u);
+    std::stringstream saved;
+    gcell::write_hints(hints, saved);
+    const auto replay = gcell::read_hints(saved);
+    ASSERT_EQ(replay.buffers.size(), 1u);
+    const auto& tree = replay.buffers.begin()->second;
+    ASSERT_EQ(tree.forks.size(), 1u) << saved.str();
+    const auto& kept = tree.forks.front();
+    EXPECT_EQ(tree.topology.branches.at(kept.first).loads.size(), kept.output0 == "Y" ? first : 7 - first);
+    EXPECT_EQ(tree.topology.branches.at(kept.second).loads.size(), kept.output1 == "Y" ? first : 7 - first);
+  }
+}
 
 TEST(LegroutePlan, PreservesAreaForADeferredMultilevelTreeAtTheFinalVerdict) {
   Fixture f;

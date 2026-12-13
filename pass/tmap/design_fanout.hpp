@@ -13,8 +13,8 @@
 // the library's inverter drives a stage of loads faster than its buffer, two levels of a tree are a pair of inverter
 // levels (two stages where two buffers are four), and only a level left over is a buffer.
 //
-// Primary inputs are not buffered (their driver is outside the design), and a net with a clock pin among its loads is
-// left alone. A region instantiated more than once is edited once: its occurrences share the tree.
+// Primary data inputs get one budget per bit across the design unless their trees are explicitly virtual.
+// Leave primary clocks to clock distribution. All occurrences of a region share its entry tree.
 //
 // A net that enters more regions than the cap is still over it after the entries. When the driver's region hands it
 // out through many uses (ports, or a bus that repeats the net bit after bit, which the parent deals out to the
@@ -25,7 +25,9 @@
 // A run with placement does not call this: the placer strips synthesis buffers into virtual trees and realizes them
 // from positions, so a cross-region net is its to buffer.
 #include <cstdint>
+#include <iosfwd>
 #include <string_view>
+#include <vector>
 
 #include "hhds/graph.hpp"
 #include "match_library.hpp"
@@ -42,14 +44,35 @@ struct Design_fanout_stats {
   uint32_t drivers = 0;    // nets still over the cap after the entries that got a tree in the driver's region
   uint32_t weak = 0;     // nets under the cap whose entries got buffers: the driver was too weak for its loads
   uint32_t splits = 0;   // copies of wiring nodes (a bus read by more instances than the cap) that took a group of its uses
+  uint32_t inputs = 0;  // over-cap primary data bits included in nets
+  uint32_t resets = 0;  // over-cap reset nets (can include inputs)
   uint32_t bit_splits = 0;  // bus bits read by more instances than the cap, buffered once per group of the bus's uses
 };
+
+struct Design_fanout_options {
+  uint32_t reset_max = 0;  // zero inherits the data policy
+  bool timing = true;      // false binds connectivity without running STA
+  bool virtual_inputs = false;
+};
+
+struct Fanout_audit {
+  size_t over, excess, unresolved;
+};
+Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const timing::fast::Report_inputs& inputs, const Match_library& cells,
+                                  uint32_t data_max, Design_fanout_options options = {});
+
+// Per net, apply the policy of the driving definition (uncolored inputs use the design cap).
+std::vector<uint32_t> fanout_limits(const timing::fast::Bound_graph& bound, uint32_t design_max);
+
+// Resolve source control annotations across mapped buffer and inverter chains. Indexed by timing net.
+std::vector<uint8_t> fanout_roles(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding,
+                                  const Match_library& cells, const std::vector<uint32_t>& gate_of);
 
 // Bound the fanout of the nets of the mapped design `top` of `library` that cross regions, in place. `inputs` are the
 // synthesis report's (the Liberty text is what binds the cells); `cells` is the mapper's view of the same Liberty and
 // names the buffer. A cap below two, or a library without a buffer, changes nothing. Throws std::runtime_error when
 // the design cannot be bound.
 Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string_view top, const timing::fast::Report_inputs& inputs,
-                                        const Match_library& cells, uint32_t max_fanout);
+                                        const Match_library& cells, uint32_t max_fanout, Design_fanout_options options = {});
 
 }  // namespace livehd::tmap

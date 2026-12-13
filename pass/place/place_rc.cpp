@@ -267,10 +267,10 @@ void write_wire_provenance(const Net_wire_rc& wire, const Options& options) {
     throw std::runtime_error("cannot write technology RC provenance");
   }
 }
-}  // namespace
-namespace place_impl {
-std::shared_ptr<ph::Parasitics> estimate_rc(const Geometry_view& geometry, const ph::Technology& tech, const Options& options, ph::Pin_locations* pin_locations,
-                                            Rc_cache* cache, Rc_reuse_stats* reuse, bool provenance) {
+// The RC of a placement at the fidelity `full` rather than options.full: a partial checkpoint estimate needs no copy
+// of the options.
+std::shared_ptr<ph::Parasitics> estimate_rc_with(const Geometry_view& geometry, const ph::Technology& tech, const Options& options, bool full,
+                                                 ph::Pin_locations* pin_locations, Rc_cache* cache, Rc_reuse_stats* reuse, bool provenance) {
   const auto& v = geometry.view;
   const auto wire = placement_wire_rc(v, geometry.design, tech, options);
   if (provenance) {
@@ -278,8 +278,7 @@ std::shared_ptr<ph::Parasitics> estimate_rc(const Geometry_view& geometry, const
   }
   const Rc_policy policy{per_um(wire.signal), double(tech.dbu), wire.signal.source};
   const Rc_policy clock_policy{per_um(wire.clock), double(tech.dbu), wire.clock.source};
-  const auto numeric
-      = estimate_numeric_rc(geometry, policy, clock_policy, options.clock_tree, options.full, cache, options.timing_seed ? options.utilization : 0);
+  const auto numeric = estimate_numeric_rc(geometry, policy, clock_policy, options.clock_tree, full, cache, options.timing_seed ? options.utilization : 0);
   if (reuse) {
     *reuse = numeric.cache.stats;
   }
@@ -290,7 +289,17 @@ std::shared_ptr<ph::Parasitics> estimate_rc(const Geometry_view& geometry, const
       }
     });
   }
-  return bind_rc_timing(numeric, v, !options.full);
+  return bind_rc_timing(numeric, v, !full);
+}
+}  // namespace
+namespace place_impl {
+std::shared_ptr<ph::Parasitics> estimate_rc(const Geometry_view& geometry, const ph::Technology& tech, const Options& options, ph::Pin_locations* pin_locations,
+                                            Rc_cache* cache, Rc_reuse_stats* reuse, bool provenance) {
+  return estimate_rc_with(geometry, tech, options, options.full, pin_locations, cache, reuse, provenance);
+}
+std::shared_ptr<ph::Parasitics> estimate_partial_rc(const Geometry_view& geometry, const ph::Technology& tech, const Options& options,
+                                                    ph::Pin_locations* pin_locations, Rc_cache* cache, Rc_reuse_stats* reuse, bool provenance) {
+  return estimate_rc_with(geometry, tech, options, false, pin_locations, cache, reuse, provenance);
 }
 std::shared_ptr<Tree_cache> make_tree_cache(const Geometry_view& geometry) {
   const auto& v = geometry.view;

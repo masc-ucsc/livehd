@@ -523,6 +523,7 @@ filegroup(
         "//pass/place/buffering:timing_sources",
         "//pass/place/objective:timing_sources",
         "//pass/liberty:timing_model_sources",
+        "paired_forks.cpp",
         "repair.cpp",
         "repair.hpp",
         "repair_internal.hpp",
@@ -944,6 +945,7 @@ cc_library(
         "reset_distribution.cpp",
         "placement_hints.cpp",
         "placement_technology.cpp",
+        "paired_forks.cpp",
         "repair.cpp",
         "growth_budget.cpp",
         "reset_tree.cpp",
@@ -1064,6 +1066,7 @@ cc_library(
         "//pass/liberty:liberty_dff",
         "//pass/partition:flatten",
         "//pass/synth",
+        "//pass/tmap:paired_cells",
         "@dreamplace",
         "@dreamplace//:macro_hhds",
         "@dreamplace//:macro_place",
@@ -1180,6 +1183,7 @@ cc_test(
         ":place",
         "//pass/abc:pass_abc",
         "//pass/opentimer:pass_opentimer",
+        "//pass/tmap:pass_tmap",
         "@googletest//:gtest_main",
     ],
 )
@@ -1347,6 +1351,7 @@ cc_library(
     hdrs = ["gcell_buffer_tree.hpp", "gcell_hints.hpp", "gcell_ledger.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
+    deps = ["@abseil-cpp//absl/container:inlined_vector"],
 )
 
 cc_library(
@@ -1553,7 +1558,12 @@ cc_library(
     hdrs = ["steiner_net.hpp", "steiner_topology.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = ["//inou/lefdef:index_union_find", "//pass/timing:fast_timing", "@dreamplace//thirdparty/flute"],
+    deps = [
+        "//inou/lefdef:index_union_find",
+        "//pass/timing:fast_timing",
+        "@abseil-cpp//absl/container:inlined_vector",
+        "@dreamplace//thirdparty/flute",
+    ],
 )
 
 cc_library(
@@ -1562,6 +1572,7 @@ cc_library(
     hdrs = ["fast_route_pattern.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
+    deps = ["@abseil-cpp//absl/container:flat_hash_map"],
 )
 
 cc_test(

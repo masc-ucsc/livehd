@@ -272,12 +272,20 @@ std::string Abc_backend::subst_flow(std::string f) const {
 // The region's optimization steps spliced into a BUILT-IN flow: AIG commands
 // right after its first `strash`, GIA (`&`) commands right after its first
 // `&get -n`, so the flow's own restructuring and mapper run on the result.
-std::string Abc_backend::with_pre(std::string f) const {
-  if (region_.pre.empty()) {
+std::string Abc_backend::with_pre(std::string f) const { return with_abc_pre(std::move(f), region_.pre); }
+
+void install_abc_aliases(void* frame) {
+  for (auto a : kAbcAliases) {
+    Cmd_CommandExecute(static_cast<Abc_Frame_t*>(frame), std::string{a}.c_str());
+  }
+}
+
+std::string with_abc_pre(std::string f, std::string_view pre) {
+  if (pre.empty()) {
     return f;
   }
   std::string aig, gia;
-  for (std::string_view rest = region_.pre; !rest.empty();) {
+  for (std::string_view rest = pre; !rest.empty();) {
     const auto cut = rest.find(';');
     auto cmd = rest.substr(0, cut);
     while (!cmd.empty() && (cmd.front() == ' ' || cmd.front() == '\t')) {
@@ -394,9 +402,7 @@ bool Abc_backend::start_session() {
   // Install the abc.rc synthesis-script aliases (resyn2, compress2rs, ...) so a
   // user `--set pass.abc.flow="resyn2"` resolves. Best-effort: a malformed alias
   // would only fail later when used in `flow`, so do not abort the run here.
-  for (auto a : kAbcAliases) {
-    Cmd_CommandExecute(frame, std::string{a}.c_str());
-  }
+  install_abc_aliases(frame);
   // What `read_lib -s` loads, without ABC reading the Liberty (abc_scl.hpp): pass/liberty streams the file, ABC's
   // reader sees only the part it looks at, once per library, and every session loads the result.
   // -s skips multi-output cells (sky130 fa/ha/...): the gate read-back speaks
@@ -514,6 +520,7 @@ synth::Region_plan Abc_backend::plan(const synth::Region_ctx& ctx) {
   // options, then this backend's own per-region choices.
   region_ = base_;
   static_cast<synth::Driver_options&>(region_) = ctx.options;
+  region_.max_fanout = ctx.options.region_fanout.limit(region_.max_fanout);
   // A ware trial re-maps a remembered region: its flow is the one recorded.
   tool_owned_flow_ = ctx.ware_trial ? ctx.flow.value_or(base_.flow).empty() : base_.flow.empty();
   // A coarse size tier is intentionally selected before color-keyed overrides:

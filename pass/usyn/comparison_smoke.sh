@@ -53,6 +53,7 @@ for mapper in ('usyn-selection', 'usyn-residual', 'usyn', 'abc'):
     assert (work / f'fused-{mapper}.v').is_file(), fused
     assert (fused / 'qor.json.usyn.json').exists() == (mapper == 'usyn'), fused
     qor = json.loads((fused / 'qor.json').read_text())
+    assert qor['provider'] == ('native' if mapper == 'usyn' else 'abc'), qor
     assert qor['regions'] and all(row['budget'] == 120 for row in qor['regions']), qor
 usyn = json.loads((root / 'usyn/qor.json.usyn.json').read_text())
 # Equivalence is the separate `lhd lec` step above; synthesis itself proves nothing.

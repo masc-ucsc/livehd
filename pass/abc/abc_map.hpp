@@ -18,6 +18,7 @@ using synth::Region_qor;
 
 // The region driver's options plus ABC's own.
 struct Map_options : synth::Driver_options {
+  bool native_tmap = false;  // ABC AIG optimization followed by a native cover
   std::string flow;  // ABC command string (empty => built-in default)
   // `;`-separated optimization steps run before the BUILT-IN flow's mapper
   // (pass.abc.pre / synth.abc_pre / per-region `pre`). Ignored under a custom

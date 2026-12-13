@@ -890,7 +890,15 @@ std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double 
     Interval span;
     int delta;
   };
-  std::map<double, std::vector<Edge>> events;
+  // Sorted by x, then by insertion: edges sharing an x apply in input order,
+  // and the first inserted x of a group of equal values names its slab bound.
+  struct Event {
+    double x;
+    uint32_t order;
+    Edge edge;
+  };
+  std::vector<Event> events;
+  events.reserve(2 * metal.size());
   Rect bounds{};
   bool seeded = false;
   for (const auto& r : metal) {
@@ -900,15 +908,14 @@ std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double 
     // A degenerate rectangle must not stretch the frame that separates holes from the exterior.
     bounds = seeded ? bounds.hull(r) : r;
     seeded = true;
-    events[r.xl].push_back({
-        {r.yl, r.yh},
-        1
+    events.push_back({
+        r.xl, uint32_t(events.size()), {{r.yl, r.yh}, 1}
     });
-    events[r.xh].push_back({
-        {r.yl, r.yh},
-        -1
+    events.push_back({
+        r.xh, uint32_t(events.size()), {{r.yl, r.yh}, -1}
     });
   }
+  std::sort(events.begin(), events.end(), [](const Event& a, const Event& b) { return a.x < b.x || (!(b.x < a.x) && a.order < b.order); });
   struct Gap {
     Rect box;
     long double area;
@@ -916,20 +923,29 @@ std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double 
   };
   Index_union_find components;
   std::vector<Gap> gaps;
-  std::map<Interval, int> active;
-  std::vector<size_t> prev;
-  for (auto it = events.begin(); it != events.end(); ++it) {
-    for (const auto& edge : it->second) {
-      if ((active[edge.span] += edge.delta) == 0) {
-        active.erase(edge.span);
+  // Open metal intervals in ascending order with their multiplicity; a span
+  // keeps the value it was first inserted with until its count returns to zero.
+  std::vector<std::pair<Interval, int>> active;
+  std::vector<size_t> prev, current;
+  for (size_t group = 0; group < events.size();) {
+    const auto xl = events[group].x;
+    size_t end = group;
+    for (; end < events.size() && !(xl < events[end].x); ++end) {
+      const auto& edge = events[end].edge;
+      auto slot = std::lower_bound(active.begin(), active.end(), edge.span, [](const auto& a, const Interval& b) { return a.first < b; });
+      if (slot == active.end() || edge.span < slot->first) {
+        slot = active.insert(slot, {edge.span, 0});
+      }
+      if ((slot->second += edge.delta) == 0) {
+        active.erase(slot);
       }
     }
-    const auto next = std::next(it);
-    if (next == events.end()) {
+    if (end == events.size()) {
       break;
     }
-    const auto xl = it->first, xh = next->first;
-    std::vector<size_t> current;
+    const auto xh = events[end].x;
+    group = end;
+    current.clear();
     size_t j = 0;
     const auto gap = [&](double yl, double yh) {
       if (yl >= yh) {
@@ -954,7 +970,7 @@ std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double 
       y = std::max(y, span.second);
     }
     gap(y, bounds.yh);
-    prev = std::move(current);
+    std::swap(prev, current);
   }
   for (size_t i = 0; i < gaps.size(); ++i) {
     const auto root = components.find(i);
@@ -990,7 +1006,13 @@ void check_routed_pin_rules(const Technology& tech, const Floorplan& fp,
   const Signal_metal_rules rules(tech, fp);
   const auto index = routing_occupancy(tech, fp, fp.dbu, {}, nullptr, Signal_wires::include, layers);
   std::map<std::string, int64_t> width_bounds;
+  std::vector<size_t> hits;
+  const std::string any_net;
   for (size_t i = 0; i < index.size(); ++i) {
+    // Most indexed shapes carry no pin rule; skip them before copying names.
+    if (!index.obstruction_rule_at(i).pin_rule) {
+      continue;
+    }
     const auto pin = index.at(i);
     const auto& shape = pin.shape;
     const auto& rule = shape.obstruction_rule;
@@ -1014,16 +1036,17 @@ void check_routed_pin_rules(const Technology& tech, const Floorplan& fp,
       }
       reach = bound->second;
     }
-    for (const auto id : index.query(shape.layer, shape.rect, reach, is_cut ? "" : pin.net)) {
-      const auto wire = index.at(id);
-      if (!wire.routed) {
+    index.query_into(hits, shape.layer, shape.rect, reach, is_cut ? any_net : pin.net);
+    for (const auto id : hits) {
+      if (!index.routed_at(id)) {
         continue;
       }
-      const bool conflict = is_cut               ? violates_cut_spacing(wire.shape.rect, shape.rect, reach, tech.clearance_measure)
-                            : rule.has_spacing() ? spacing_conflict(wire.shape.rect, shape.rect, reach, tech.clearance_measure)
-                                                 : !rules.spacing(wire.shape, shape).legal;
+      const auto wire = index.shape_at(id);
+      const bool conflict = is_cut               ? violates_cut_spacing(wire.rect, shape.rect, reach, tech.clearance_measure)
+                            : rule.has_spacing() ? spacing_conflict(wire.rect, shape.rect, reach, tech.clearance_measure)
+                                                 : !rules.spacing(wire, shape).legal;
       if (conflict) {
-        violation(wire.shape, wire.net, pin.net);
+        violation(wire, index.net_at(id), pin.net);
       }
     }
   }

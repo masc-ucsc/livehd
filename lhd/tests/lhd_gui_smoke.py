@@ -194,7 +194,7 @@ adder.write_text('module dut(input [15:0] a,b, output [15:0] y, output x);\n'
 work = root / 'adder'
 with (root / 'adder.log').open('w') as log:
     proc = subprocess.Popen([base[0], 'synth', str(adder), *base[3:], '--workdir', str(work), '--gui-interactive',
-                             '--gui-no-open', '--set', 'synth.place.gui.break=edit', '--set', 'synth.adder=rca', '--set', 'synth.place.io_resynth=0',
+                             '--gui-no-open', '--set', 'synth.place.gui.break=edit', '--set', 'synth.mapper=abc', '--set', 'synth.adder=rca', '--set', 'synth.place.io_resynth=0',
                              '--set', 'synth.place.resize=false', '--set', 'synth.place.wl_resynth=false'],
                             stdout=subprocess.DEVNULL, stderr=log)
 try:

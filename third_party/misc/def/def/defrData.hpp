@@ -205,6 +205,10 @@ public:
   int       viaWarnings;
   int       virtual_is_keyword;
   int       deftokenLength;
+  // Allocated sizes of uc_token/pv_deftoken: sublex only grows them when the
+  // token buffer grew, instead of calling realloc on every token.
+  int       uc_token_size;
+  int       pv_deftoken_size;
   long long nlines;
 
   std::vector<char> History_text;

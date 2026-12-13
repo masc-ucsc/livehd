@@ -18,7 +18,7 @@ with open(sys.argv[1], 'w') as f:
 PY
 run_synth() {
   "$LHD" synth "$W/parallel.prp" --top parallel --workdir "$W/$1" \
-    --set synth.liberty="$LIB" --set synth.timing=false --set lhd.jobs="$2" \
+    --set synth.mapper=abc --set synth.liberty="$LIB" --set synth.timing=false --set lhd.jobs="$2" \
     --set synth.adder=rca --set synth.multiplier=array --set synth.barrel=log --set synth.boundary=false --emit verilog:"$W/$1.v" --result-json "$W/$1-result.json" -q
 }
 run_synth serial 1
@@ -96,7 +96,7 @@ CHECK_PASS_THREADS
 done
 
 # A worker error must join the other workers before destroying region storage.
-if "$LHD" synth "$W/parallel.prp" --top parallel --set synth.liberty="$LIB" \
+if "$LHD" synth "$W/parallel.prp" --top parallel --set synth.mapper=abc --set synth.liberty="$LIB" \
     --set synth.timing=false --set lhd.jobs=2 --set synth.adder=rca --set synth.multiplier=array --set synth.barrel=log \
     --set abc.flow=invalid_parallel_test_command --workdir "$W/worker-error" \
     --result-json "$W/worker-error.json" -q; then

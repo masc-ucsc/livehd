@@ -1001,6 +1001,124 @@ TEST(RouteVerify, ReturnsTheWrittenLayoutForPostRouteTiming) {
   }
 }
 
+bool same_floorplan(const ph::Floorplan& a, const ph::Floorplan& b) {
+  return a.design == b.design && a.dbu == b.dbu && a.die == b.die && a.rows == b.rows && a.tracks == b.tracks && a.components == b.components
+         && a.terminals == b.terminals && a.nets == b.nets && a.blockages == b.blockages && a.vias == b.vias && a.special_nets == b.special_nets
+         && a.gcell_grid == b.gcell_grid && a.nondefault_rules == b.nondefault_rules && a.snapshot_blockages == b.snapshot_blockages
+         && a.snapshot_ndr == b.snapshot_ndr;
+}
+// The router reads the DEF it delivered from memory and hands its verify's parse on: the routed floorplan route_frame
+// returns is the one read_def gives for the written file, field by field, in every configuration. A BLOCKAGES section
+// is read apart by a snapshot read, so that parse is not handed on as read_def's.
+TEST(RouteVerify, DeliveredReadsAreThoseOfTheWrittenFile) {
+  for (const bool blocked : {false, true}) {
+    livehd::routing::Frame request;
+    request.lefs = lefs();
+    const std::string blockage = blocked ? "BLOCKAGES 1 ;\n- PLACEMENT RECT ( 0 8160 ) ( 2300 10880 ) ;\nEND BLOCKAGES\n" : "";
+    request.input_def = write("delivered.def", frame(kMux + blockage, kNets));
+    request.output_def = (tmp_dir() / "delivered_out.def").string();
+    const std::vector<std::vector<std::string>> configurations{
+        {},
+        {"--verify"},
+        {"--verify", "--via-reduce", "0"},
+        {"--verify", "--verify-repair", "1"},
+        {"--verify", "--via-reduce", "2", "--via-reduce-min-vias", "0", "--via-reduce-cost", "4", "--via-reduce-work", "0"},
+    };
+    const auto tech = ph::read_lef(request.lefs);
+    for (const auto& args : configurations) {
+      ph::Floorplan parsed;
+      const auto result = livehd::routing::route_frame(request, livehd::routing::parse_settings(args), &parsed);
+      const auto file = ph::read_def(request.output_def);
+      ASSERT_EQ(file.blockages.size(), blocked ? 1U : 0U);
+      EXPECT_TRUE(same_floorplan(file, parsed)) << blocked << ' ' << result.stats;
+      const auto written = text(request.output_def);
+      EXPECT_TRUE(same_floorplan(ph::read_def_text(written, request.output_def), file));
+      auto snapshot = ph::read_def_snapshot_text(written, request.output_def, &tech);
+      EXPECT_TRUE(same_floorplan(snapshot, ph::read_def_snapshot(request.output_def, &tech)));
+      EXPECT_EQ(ph::snapshot_as_full_read(snapshot), !blocked);
+      EXPECT_TRUE(same_floorplan(snapshot, blocked ? ph::read_def_snapshot(request.output_def, &tech) : file));
+    }
+  }
+  // empty text reads as an empty file does
+  const auto empty = write("delivered_empty.def", "");
+  const auto outcome = [](const auto& read) -> std::string {
+    try {
+      return "read " + read().design;
+    } catch (const std::exception& e) {
+      return e.what();
+    }
+  };
+  EXPECT_EQ(outcome([&] { return ph::read_def_text("", empty); }), outcome([&] { return ph::read_def(empty); }));
+}
+// A caller that reads the routed DEF later takes the router's own read of it: read_def's floorplan while the file
+// still holds what the router wrote, and the file's when a later step rewrote it or the name differs.
+TEST(RouteVerify, HandedOnReadIsThatOfTheFileWhenTaken) {
+  for (const bool blocked : {false, true}) {
+    livehd::routing::Frame request;
+    request.lefs = lefs();
+    const std::string blockage = blocked ? "BLOCKAGES 1 ;\n- PLACEMENT RECT ( 0 8160 ) ( 2300 10880 ) ;\nEND BLOCKAGES\n" : "";
+    request.input_def = write("handed_on.def", frame(kMux + blockage, kNets));
+    request.output_def = (tmp_dir() / "handed_on_out.def").string();
+    for (const auto& args : std::vector<std::vector<std::string>>{
+             {},
+             {"--verify"},
+             {"--verify", "--via-reduce", "0"}
+    }) {
+      livehd::routing::Delivered_def delivered;
+      const auto result = livehd::routing::route_frame(request, livehd::routing::parse_settings(args), nullptr, &delivered);
+      ASSERT_TRUE(delivered.text) << result.stats;
+      EXPECT_EQ(*delivered.text, text(request.output_def));
+      EXPECT_EQ(bool(delivered.parse), args.size() > 0);
+      EXPECT_TRUE(same_floorplan(delivered.take(request.output_def), ph::read_def(request.output_def))) << blocked << ' ' << result.stats;
+      EXPECT_FALSE(delivered.text || delivered.parse);  // given up once taken
+    }
+    livehd::routing::Delivered_def delivered;
+    livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}), nullptr, &delivered);
+    const auto other = write("handed_on_other.def", text(request.output_def));
+    EXPECT_TRUE(same_floorplan(delivered.take(other), ph::read_def(other)));
+    livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}), nullptr, &delivered);
+    write("handed_on_out.def", text(request.input_def));  // a later step rewrote the delivered DEF
+    EXPECT_TRUE(same_floorplan(delivered.take(request.output_def), ph::read_def(request.input_def)));
+  }
+}
+// The file is compared with the kept text block by block: a change in the first or the last block, or a byte more
+// or less, makes it another file, read as such.
+TEST(RouteVerify, HandedOnReadComparesTheWholeFile) {
+  livehd::routing::Frame request;
+  request.lefs = lefs();
+  std::string padding;  // comment lines put the components and nets past the first blocks of the comparison
+  for (int i = 0; i < 40000; ++i) {
+    padding += "# a comment line that spreads the text over more than one block of the comparison\n";
+  }
+  request.input_def = write("handed_blocks.def", frame(padding + kMux, kNets));
+  request.output_def = (tmp_dir() / "handed_blocks_out.def").string();
+  for (int change = 0; change < 5; ++change) {
+    SCOPED_TRACE(change);
+    livehd::routing::Delivered_def delivered;
+    const auto result = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}), nullptr, &delivered);
+    ASSERT_TRUE(delivered.text && delivered.parse) << result.stats;
+    auto changed = *delivered.text;
+    ASSERT_GT(changed.size(), size_t{3} << 20);
+    if (change == 1) {
+      changed += "\n";
+    } else if (change == 2) {
+      changed.pop_back();
+    } else if (change == 3) {  // a placement, in the last block
+      const auto at = changed.rfind("PLACED ( ");
+      ASSERT_NE(at, std::string::npos);
+      changed.insert(at + 9, "1");
+    } else if (change == 4) {  // the design name, in the first block
+      const auto at = changed.find("DESIGN t ;");
+      ASSERT_NE(at, std::string::npos);
+      changed.replace(at, 10, "DESIGN u ;");
+    }
+    write("handed_blocks_out.def", changed);
+    const auto file = ph::read_def(request.output_def);
+    EXPECT_EQ(change == 3 || change == 4, !same_floorplan(file, ph::read_def_text(*delivered.text, request.output_def)));
+    EXPECT_TRUE(same_floorplan(delivered.take(request.output_def), file));
+  }
+}
+
 TEST(RouteVerify, MaxSpacingCountsTheViasLeftAlone) {
   // LEF58_MAXSPACING on the one via of a cut layer does not stop the router: it counts the vias that end up with no
   // other cut of the layer within the distance.
@@ -1087,6 +1205,39 @@ TEST(RouteVerify, JogAcrossTheTracksOfARectOnlyLayer) {
     r.setup({tlef_path, lefs()[1]}, def);
     EXPECT_EQ(verify_count(r, def, "verify_rect_only"), rect_only ? 1 : 0);
     EXPECT_EQ(r.stat["verify_metal_spacing"], 0) << "one net's own metal";
+  }
+}
+// A port's metal is metal of its net for the minimum enclosed area: three met2 wires of a net close a 0.067 um^2 hole
+// (met2: 0.14) with the net's port bar only. The ports are listed apart from their nets' order, with a net without
+// wires before, between and after.
+TEST(RouteVerify, PortMetalClosesASmallHole) {
+  const auto ring = [](const std::string& net, int x) {  // the port bar spans x - 70 .. x + 70 and y 1000 .. 1490
+    const auto at = [](int px, int py) { return "( " + std::to_string(px) + " " + std::to_string(py) + " )"; };
+    return "- " + net + " ( PIN " + net + " ) + ROUTED met2 " + at(x, 1420) + " " + at(x + 460, 1420) + "\n  NEW met2 " + at(x + 460, 1420) + " "
+           + at(x + 460, 1070) + "\n  NEW met2 " + at(x + 460, 1070) + " " + at(x, 1070) + " ;\n";
+  };
+  const auto port = [](const std::string& name, const std::string& net, int x) {
+    return "- " + name + " + NET " + net + " + DIRECTION INPUT + USE SIGNAL + LAYER met2 ( -70 -245 ) ( 70 245 ) + PLACED ( " + std::to_string(x)
+           + " 1245 ) N ;\n";
+  };
+  const std::string nets = "NETS 5 ;\n- w0 ( PIN w0 ) ;\n" + ring("p", 4830) + "- w1 ( PIN w1 ) ;\n" + ring("q", 9430) + "- w2 ( PIN w2 ) ;\nEND NETS\n";
+  for (const bool own : {true, false}) {
+    SCOPED_TRACE(own);
+    // without their own ports the bars belong to nets without wires: the rings stay open
+    const std::string comps = "COMPONENTS 0 ;\nEND COMPONENTS\nPINS 5 ;\n" + port("w2", "w2", 20010) + port("q", own ? "q" : "w1", 9430)
+                              + port("w0", "w0", 23010) + port("p", own ? "p" : "w0", 4830) + port("w1", "w1", 26010) + "END PINS\n";
+    Router r;
+    const auto def = write(own ? "port_hole.def" : "port_no_hole.def", frame(comps, nets));
+    r.setup(lefs(), def);
+    EXPECT_EQ(verify_count(r, def, "verify_min_enclosed_area"), own ? 2 : 0);
+    std::vector<std::string> holes;
+    for (const auto& f : r.verify_found) {
+      if (f.kind == "minimum-enclosed-area") {
+        holes.push_back(f.nets + " " + std::to_string(f.xl) + " " + std::to_string(f.yl) + " " + std::to_string(f.xh) + " " + std::to_string(f.yh));
+      }
+    }
+    const std::vector<std::string> expected{"p 4900 1140 5220 1350", "q 9500 1140 9820 1350"};
+    EXPECT_EQ(holes, own ? expected : std::vector<std::string>{});
   }
 }
 }  // namespace

@@ -30,6 +30,10 @@ struct Cell_type {
   // Replicated 64-bit truth table over the inputs (bit x = f(x)) for at most
   // six pins; 0 for a wider cell.
   uint64_t truth = 0;
+  std::vector<uint64_t> wide_truth;  // optional, 64 rows per word in input pin order for seven to nine inputs
+  [[nodiscard]] bool evaluate(unsigned row) const {
+    return ((wide_truth.empty() ? truth : wide_truth.at(row / 64)) >> (row % 64)) & 1U;
+  }
 };
 
 // The cell IO decl in an output library, find-or-create: pid k+1 is input

@@ -89,6 +89,7 @@ cc_library(
         "//pass/satopt",
         "//pass/semdiff",
         "//pass/synth",
+        "//pass/tmap:pass_tmap",
         "@abc",
         "@abseil-cpp//absl/container:node_hash_map",
         "@rapidjson",

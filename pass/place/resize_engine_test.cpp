@@ -576,6 +576,7 @@ TEST_F(Resize_engine, PolishClonesTheDriverOfASpreadNetForItsFarSinks) {
   for (unsigned i = 0; i < 8; ++i) {
     output(i == 0 ? std::string("y") : "y" + std::to_string(i), i, gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(i), g));
   }
+  output("tap", 8, gate("sky130_fd_sc_hd__inv_1", "tap_inv", pre));
   auto initial = place(*graph, flat, options);
   constexpr int64_t x_right = 200000;
   auto frame = initial.floorplan;
@@ -610,6 +611,15 @@ TEST_F(Resize_engine, PolishClonesTheDriverOfASpreadNetForItsFarSinks) {
   const auto before = timing(placed);
   ASSERT_LT(ps(before, before.wns), 0);
   options.resize_clone = true;
+  // The two loads on pre fill a reset branch, even though PCRS treats the
+  // path as data for timing. A third load from cloning g must be refused.
+  placed.prects.reset_is_data = true;
+  placed.prects.reset_pins.insert("pre:X");
+  options.reset_fanout = 2;
+  auto limited = polish_placed(std::move(placed), options, [&](const Result& r) { return timing(r); });
+  EXPECT_EQ(count(limited.placed, "__place_clone_g"), 0u) << limited.report;
+  placed = std::move(limited.placed);
+  options.reset_fanout = 3;
   auto result = polish_placed(std::move(placed), options, [&](const Result& r) { return timing(r); });
   SCOPED_TRACE(result.report);
   const auto after = timing(result.placed);

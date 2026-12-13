@@ -202,7 +202,13 @@ TEST(BindGraph, HierarchyIsBoundInPlaceLikeAFlattenedCopy) {
   nw.create_driver_pin(2).connect_sink(tg->get_output_pin("o2"));
   sn.create_driver_pin(2).connect_sink(tg->get_output_pin("o3"));
 
-  const auto hier = fast::bind_hier(*tg, cells.types);
+  // Pin indices are local to this binding. A previous memory clock must not
+  // add a phantom load to the next design bound into the same storage.
+  fast::Fanout_binding fanout;
+  fanout.memory_clocks[0].push_back({"old:clock_0", 0, 0});
+  const auto hier = fast::bind_hier(*tg, cells.types, nullptr, &fanout);
+  EXPECT_TRUE(fanout.memory_clocks.empty());
+  EXPECT_EQ(fanout.sources.size(), 2u);
   const auto& net = *hier.netlist;
   EXPECT_TRUE(hier.hierarchical());
   EXPECT_EQ(hier.mapped_cells, 5u);

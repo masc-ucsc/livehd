@@ -74,6 +74,9 @@ fail() {
   exit 1
 }
 run() {
+  if [ "${1:-}" = pass ] && [ "${2:-}" = usyn ]; then
+    set -- "$@" --set pass.usyn.tmap=abc
+  fi
   if [ "${1:-}" = pass ] && [ "${2:-}" = abc ] && [ -n "${ABC_TEST_THREADS:-}" ]; then
     set -- "$@" --set "lhd.jobs=$ABC_TEST_THREADS"
   fi
@@ -189,7 +192,7 @@ run pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_fan" --set sy
 run compile lg:"$W/net_fan" --top "$TOP2" --emit-dir verilog:"$W/v_fan" --workdir "$W/wv_fan"
 n=$(cat "$W/v_fan/"*.v | grep -cE '^\s*BUFx1\s')
 [ "$n" -ge 4 ] || fail "primary input with fanout 64 got $n buffer(s), expected a tree of >= 4"
-if "$LHD" pass "$MAPPER" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_fan_off" --set synth.liberty="$LIB" \
+if "$LHD" pass "$MAPPER" --set "pass.$MAPPER.tmap=abc" --top "$TOP2" lg:"$W/lg2" --emit-dir lg:"$W/net_fan_off" --set synth.liberty="$LIB" \
     --set "synth.boundary_buffer=false" -q --workdir "$W/w_fan_off" >"$W/fan_off.err" 2>&1; then
   fail "the retired synth.boundary_buffer was accepted"
 fi

@@ -348,6 +348,7 @@ private:
   std::unordered_map<std::string, Point> pos_;
   std::unordered_set<std::string> blocked_drivers_;  // clock/protected nets: never touched
   std::unordered_set<std::string> names_, constant_drivers_;
+  std::unordered_map<std::string, unsigned> clone_input_limits_;
   std::unordered_map<std::string, double> pin_cap_, original_area_;
   std::vector<std::function<void()>> journal_;
   std::vector<Resize_edit> edits_;
@@ -442,6 +443,15 @@ private:
       if (!io) {
         continue;
       }
+      if (options_.resize_clone && !options_.region_fanout.empty()) {
+        if (auto region = n.attr(attrs::synth_region_id); region.has()) {
+          if (auto it = options_.region_fanout.find(region.get()); it != options_.region_fanout.end()) {
+            for (const auto& pin : io->get_output_pin_decls()) {
+              clone_input_limits_[name + ":" + pin.name] = std::min(it->second, options_.virtual_buffer_fanout);
+            }
+          }
+        }
+      }
       Inst inst;
       inst.master = std::string(io->get_name());
       if (const auto c = components.find(name); c != components.end()) {
@@ -487,6 +497,16 @@ private:
         }
       }
       insts_.emplace(name, std::move(inst));
+    }
+    if (options_.resize_clone && options_.reset_fanout && (options_.reset_fanout != options_.virtual_buffer_fanout || !options_.region_fanout.empty())) {
+      const auto networks = fanout_networks(state_.floorplan, state_, options_);
+      for (size_t i = 0; i < networks.reset.size(); ++i) {
+        if (networks.reset[i]) {
+          for (const auto& pin : state_.floorplan.nets[i].connections) {
+            clone_input_limits_[physical::connection_label(pin)] = options_.reset_fanout;
+          }
+        }
+      }
     }
     for (const auto& net : state_.parasitics->nets) {
       auto& sinks = nets_[net.driver];
@@ -1793,9 +1813,19 @@ private:
       ++clone_skips_[0];
       return;
     }
+    // A clone adds a load on every input, including repeated reads of the same
+    // driver. Use the live model so earlier moves in this plan spend the same budget.
+    std::unordered_map<std::string, unsigned> extra;
     for (const auto& in : inst.inputs) {
       const auto d = net_of_.find(in);
       if (d == net_of_.end() || blocked_drivers_.contains(d->second)) {
+        return;
+      }
+      const auto& driver = d->second;
+      const auto limit = clone_input_limits_.find(driver);
+      const auto cap = limit == clone_input_limits_.end() ? options_.virtual_buffer_fanout : limit->second;
+      if (cap && nets_.at(driver).size() + ++extra[driver] > cap) {
+        ++clone_skips_[0];
         return;
       }
     }

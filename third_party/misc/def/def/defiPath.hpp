@@ -149,7 +149,7 @@ protected:
   void** data_;          // extra data
   int    numUsed_;       // number of items used in array
   int    numAllocated_;  // allocated size of keys and data
-  int*   pointer_;       // traversal pointer, allocated because used
+  mutable int pointer_;  // traversal index, mutable because it is used
                          // as iterator in const traversal functions.
   int numX_;
   int numY_;

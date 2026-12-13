@@ -47,7 +47,7 @@ TEST(UsynMappedChoices, WinnerOwnsItsNativeArtifactsAndWarmTrialsRemainDetermini
   output.connect_sink(top->get_output_pin("y"));
   unsigned calls = 0;
   bool refuse_second = false, tie_cost = false;
-  ASSERT_TRUE(register_tmap_provider("abc", [&](const auto& source, const auto& options) {
+  ASSERT_TRUE(register_tmap_provider("native", [&](const auto& source, const auto& options) {
     EXPECT_TRUE(!options.admission || options.admission("mock"));
     const bool second = calls++ % 2;
     if (second && refuse_second) {

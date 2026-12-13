@@ -24,27 +24,31 @@
 
 namespace livehd::tmap {
 
+// Ordinary NP cuts stay at six. A grouped cut stores the sizes of disjoint OR groups under an AND,
+// smallest first, one nibble per group. De Morgan gives the dual using the same cut.
+inline constexpr unsigned kMaxGatePins = 9;
+
 struct Gate {
   std::string name;
   double area = 0;
   uint64_t truth = 0;  // over its pins, in pin order
   uint8_t pins = 0;
   // Pin-to-output delay at the library reference point (ps), or 1 per pin when the library has no tables.
-  std::array<float, kMaxLeaves> delay{};
-  std::array<float, kMaxLeaves> cap{};  // input capacitance, fF
+  std::array<float, kMaxGatePins> delay{};
+  std::array<float, kMaxGatePins> cap{};  // input capacitance, fF
   // Worst-edge delay and output slew of each pin's arc; absent in an untimed library.
   [[nodiscard]] float loaded_delay(unsigned pin, float slew_ps, float load_ff) const;
   struct Arc {
     std::vector<liberty::timing::Table> delay, slew;  // every table of the arcs from this pin (rise, fall, each `when`)
   };
-  std::array<Arc, kMaxLeaves> arcs;
+  std::array<Arc, kMaxGatePins> arcs;
 };
 
 // A cell realizing a cut function: cut leaf i is read by pin leaf_pin[i], complemented when bit i of neg is set.
 struct Match {
   uint32_t gate = 0;
-  std::array<uint8_t, kMaxLeaves> leaf_pin{};
-  uint8_t neg = 0;
+  std::array<uint8_t, kMaxGatePins> leaf_pin{};
+  uint16_t neg = 0;
 };
 
 class Match_library {
@@ -62,6 +66,7 @@ public:
   [[nodiscard]] std::span<const uint32_t> sizes(uint32_t gate) const { return size_lists_[size_list_[gate]]; }
   [[nodiscard]] uint32_t inverter() const { return inverter_; }
   [[nodiscard]] std::optional<uint32_t> buffer() const { return buffer_; }
+  [[nodiscard]] bool has_grouped() const { return grouped_; }
   // False: the library realizes no two-input XOR in either phase; the mapper lowers XOR nodes to ANDs.
   [[nodiscard]] bool maps_xor() const { return maps_xor_; }
   // Delays are picoseconds from the library tables (false: unit delays).
@@ -93,7 +98,7 @@ private:
   synth::Cell_library cells_;
   uint32_t inverter_ = 0;
   std::optional<uint32_t> buffer_;
-  bool maps_xor_ = false, timed_ = false;
+  bool maps_xor_ = false, timed_ = false, grouped_ = false;
   float load_ff_ = 0, slew_ps_ = 0;
 };
 

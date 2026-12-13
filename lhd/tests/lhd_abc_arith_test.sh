@@ -116,11 +116,10 @@ if [ "$MAPPER" = abc ]; then
   map_and_lec brent fixed --set synth.adder=brent --set synth.multiplier=array --set synth.barrel=log
   NET_CTRL="$W/net_rca_default"
 else
-  # Default native flow (tmap=abc: the selected logical network is only
-  # technology-mapped). The report describes a mapped CMOS output.
+  # The native default maps the selected logical network to CMOS cells.
   map_and_lec usyn default
   [ "$(usyn_report_field "$W/wa_usyn_default" 'd["schema_version"],d["kind"],d["tmap"],d["output"]')" \
-    = "(5, 'usyn', 'abc', 'mapped-cmos')" ] \
+    = "(5, 'usyn', 'native', 'mapped-cmos')" ] \
     || fail "usyn default: report is not a schema-5 mapped-cmos decision report: $(head -c 400 "$W/wa_usyn_default/qor.json.usyn.json")"
   # Residual round off: the unoptimized native XAG expansion of the adders and
   # comparators is itself equivalent, and the option is honored (no residual

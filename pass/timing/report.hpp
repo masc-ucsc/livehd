@@ -15,6 +15,7 @@ namespace livehd::timing::fast {
 
 class Engine;
 struct Bound_graph;
+struct Fanout_binding;
 // Summarizes an evaluated engine and traces only the worst setup path. Times are in ps.
 std::string setup_summary_json(const Engine&, const Bound_graph&);
 
@@ -72,7 +73,7 @@ std::string report_json(hhds::GraphLibrary& library, std::string_view top, const
 // policy, the criticality select_critical_targets reads. The graph must outlive the session and keep its cells.
 class Synth_timing {
 public:
-  Synth_timing(hhds::Graph& top, const Report_inputs& inputs);
+  Synth_timing(hhds::Graph& top, const Report_inputs& inputs, Fanout_binding* fanout = nullptr);
   ~Synth_timing();
   Synth_timing(const Synth_timing&) = delete;
   Synth_timing& operator=(const Synth_timing&) = delete;

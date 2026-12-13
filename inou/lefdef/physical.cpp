@@ -8,6 +8,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <format>
 #include <fstream>
 #include <map>
@@ -1310,6 +1311,7 @@ int gcell_grid_cb(defrCallbackType_e, defiGcellGrid* grid, defiUserData data) {
 // has them) reads back as it was written. Every other escape is retained.
 std::string plain_divider(const char* text) {
   std::string out;
+  out.reserve(std::strlen(text));
   for (const char* p = text; *p; ++p) {
     if (p[0] == '\\' && p[1] != 0) {
       if (p[1] != '/') {
@@ -1322,6 +1324,8 @@ std::string plain_divider(const char* text) {
   }
   return out;
 }
+// plain_divider as a name: text without an escape is interned as it is, with no intermediate copy.
+Name plain_divider_name(const char* text) { return std::strchr(text, '\\') ? Name(plain_divider(text)) : Name(std::string_view(text)); }
 int component_cb(defrCallbackType_e, defiComponent* component, defiUserData data) {
   auto& c = *static_cast<DefContext*>(data);
   Ann_place p;
@@ -1329,7 +1333,7 @@ int component_cb(defrCallbackType_e, defiComponent* component, defiUserData data
   p.y = component->placementY();
   p.orientation = parse_orientation(component->placementOrientStr());
   p.status = component->isFixed() || component->isCover() ? Status::FIXED : component->isPlaced() ? Status::PLACED : Status::UNPLACED;
-  c.fp.components.push_back({plain_divider(component->id()), component->name(), p});
+  c.fp.components.push_back({plain_divider_name(component->id()), component->name(), p});
   return 0;
 }
 int terminal_cb(defrCallbackType_e, defiPin* pin, defiUserData data) {
@@ -1410,7 +1414,7 @@ int nondefault_cb(defrCallbackType_e, defiNonDefault* source, defiUserData data)
 int net_cb(defrCallbackType_e kind, defiNet* net, defiUserData data) {
   auto& c = *static_cast<DefContext*>(data);
   Net n;
-  n.name = plain_divider(net->name());
+  n.name = plain_divider_name(net->name());
   if (net->hasUse()) {
     n.use = net->use();
   }
@@ -1419,8 +1423,9 @@ int net_cb(defrCallbackType_e kind, defiNet* net, defiUserData data) {
       n.tie = net->propNumber(i) != 0 ? 1 : 0;
     }
   }
+  n.connections.reserve(net->numConnections());
   for (int i = 0; i < net->numConnections(); ++i) {
-    n.connections.push_back({plain_divider(net->instance(i)), plain_divider(net->pin(i))});
+    n.connections.push_back({plain_divider_name(net->instance(i)), plain_divider_name(net->pin(i))});
   }
   // Never silently drop a route feature: doing so could open a FIXED net or
   // erase a power-grid obstruction while leaving the handoff apparently valid.
@@ -1432,6 +1437,7 @@ int net_cb(defrCallbackType_e kind, defiNet* net, defiUserData data) {
   if (net->hasNonDefaultRule()) {
     c.fp.snapshot_ndr.net_rules.emplace(n.name.str(), net->nonDefaultRule());
   }
+  n.wires.reserve(net->numWires());
   for (int i = 0; i < net->numWires(); ++i) {
     auto* input = net->wire(i);
     Wire wire;
@@ -1440,9 +1446,17 @@ int net_cb(defrCallbackType_e kind, defiNet* net, defiUserData data) {
       c.error = "unsupported DEF wire type on net " + n.name;
       return 1;
     }
+    wire.paths.reserve(input->numPaths());
     for (int j = 0; j < input->numPaths(); ++j) {
       auto* source = input->path(j);
       Route_path path;
+      // Size the steps first: a routed design has millions of short paths.
+      size_t steps = 0;
+      source->initTraverse();
+      for (int token = source->next(); token != DEFIPATH_DONE; token = source->next()) {
+        steps += token == DEFIPATH_POINT || token == DEFIPATH_FLUSHPOINT || token == DEFIPATH_RECT || token == DEFIPATH_VIA;
+      }
+      path.steps.reserve(steps);
       source->initTraverse();
       for (int token = source->next(); token != DEFIPATH_DONE; token = source->next()) {
         switch (token) {
@@ -1638,28 +1652,36 @@ void validate_blockages(const Floorplan& fp) {
     }
   }
 }
-std::string identifier(const std::string& text) {
+bool identifier_special(unsigned char c) { return c <= ' ' || c == '(' || c == ')' || c == ';' || c == '+' || c == '/'; }  // `/` is the DIVIDERCHAR
+// A name as DEF text, written straight into the DEF stream: the writer spells every instance, net and pin name.
+struct Def_identifier {
+  const std::string& text;
+};
+Def_identifier identifier(const std::string& text) {
+  if (text.empty()) {
+    throw std::runtime_error("empty DEF identifier");
+  }
+  return {text};
+}
+std::ostream& operator<<(std::ostream& out, const Def_identifier& id) {
   // The text is already DEF-escaped (the reader retains escapes): copy `\x`
   // pairs as-is and escape only bare specials.
-  std::string out;
+  const auto& text = id.text;
+  size_t verbatim = 0;  // the first character not written yet
   for (size_t i = 0; i < text.size(); ++i) {
     const unsigned char c = text[i];
     if (c == '\\') {
-      out += '\\';
+      out.write(text.data() + verbatim, std::streamsize(i - verbatim));
       // A trailing lone backslash would escape the following separator, so
       // escape it itself.
-      out += i + 1 < text.size() ? text[++i] : '\\';
-      continue;
+      out.put('\\').put(i + 1 < text.size() ? text[++i] : '\\');
+      verbatim = i + 1;
+    } else if (identifier_special(c)) {
+      out.write(text.data() + verbatim, std::streamsize(i - verbatim)).put('\\');
+      verbatim = i;
     }
-    if (c <= ' ' || c == '(' || c == ')' || c == ';' || c == '+' || c == '/') {  // `/` is the DIVIDERCHAR
-      out += '\\';
-    }
-    out += char(c);
   }
-  if (out.empty()) {
-    throw std::runtime_error("empty DEF identifier");
-  }
-  return out;
+  return out.write(text.data() + verbatim, std::streamsize(text.size() - verbatim));
 }
 const char* status_name(Status status) { return status == Status::FIXED || status == Status::LOCKED ? "FIXED" : "PLACED"; }
 void validate_wires(const Floorplan& fp, const std::vector<Net>& nets, bool special) {
@@ -1841,14 +1863,20 @@ size_t routing_stack_base(const Technology& tech) {
   const auto& order = tech.routing_layers;
   // Some CORE cells expose backside signal shapes as well as frontside pins.
   // Use the frontside shapes to find the base for the signal access stack.
-  const auto frontside = [&](const auto& layer) { return !tech.layers.at(layer).rules.properties.contains("LEF58_BACKSIDE"); };
+  const auto frontside = [&](const auto& layer) { return !tech.layers.at(layer).rules.modeled_properties.contains("LEF58_BACKSIDE"); };
   auto lowest = std::ranges::find_if(order, [&](const auto& layer) { return frontside(layer) && pin_metals.contains(layer); });
   if (lowest == order.end()) {
     lowest = std::ranges::find_if(order, frontside);
   }
   // The track router needs two crossing metals above its base. When every cell exposes only upper pins,
   // the crossing pair can include the pin metal itself and a track below it.
-  return std::min(lowest == order.end() ? 0 : size_t(lowest - order.begin()), order.size() > 2 ? order.size() - 3 : size_t{0});
+  if (lowest == order.end()) {
+    return 0;
+  }
+  while (lowest != order.begin() && order.end() - lowest < 3 && frontside(*std::prev(lowest))) {
+    --lowest;
+  }
+  return size_t(lowest - order.begin());
 }
 Technology read_lef(const std::vector<std::string>& paths) {
   std::scoped_lock lock(reader_mutex);
@@ -1914,6 +1942,20 @@ Technology read_lef(const std::vector<std::string>& paths) {
     lefrSetUseMinSpacingCbk(min_spacing_cb);
     lefrSetClearanceMeasureCbk(clearance_cb);
     lefrSetManufacturingCbk(manufacturing_grid_cb);
+    lefrSetMaxStackViaCbk([](lefrCallbackType_e, lefiMaxStackVia* v, lefiUserData d) {
+      auto& c = *static_cast<LefContext*>(d);
+      Max_via_stack rule{v->maxStackVia(), {}, {}};
+      if (v->hasMaxStackViaRange()) {
+        rule.bottom = v->maxStackViaBottomLayer();
+        rule.top = v->maxStackViaTopLayer();
+      }
+      if (rule.limit < 1 || (c.tech.max_via_stack && *c.tech.max_via_stack != rule)) {
+        c.error = "invalid or conflicting MAXVIASTACK";
+        return 1;
+      }
+      c.tech.max_via_stack = std::move(rule);
+      return 0;
+    });
     lefrSetSiteCbk(site_cb);
     lefrSetLayerCbk(layer_cb);
     lefrSetViaCbk(lef_via_cb);
@@ -1957,6 +1999,57 @@ Technology read_lef(const std::vector<std::string>& paths) {
         throw std::runtime_error("LEF SPACING exceeds layer maximum: " + name + "/" + shape.layer);
       }
     });
+  }
+  const auto backside = [](const auto& name, auto& rules) {
+    const auto it = rules.properties.find("LEF58_BACKSIDE");
+    if (it == rules.properties.end()) {
+      return false;
+    }
+    for (const auto& text : it->second) {
+      if (lef58_tokens(text) != std::vector<std::string>{"BACKSIDE", ";"}) {
+        throw std::runtime_error("invalid LEF58_BACKSIDE on layer " + name);
+      }
+    }
+    rules.unsupported.erase("PROPERTY LEF58_BACKSIDE");
+    return true;
+  };
+  for (auto& [name, layer] : c.tech.layers) {
+    auto& rules = layer.rules;
+    if (backside(name, rules)) {
+      rules.modeled_properties.insert(rules.properties.extract("LEF58_BACKSIDE"));
+    }
+  }
+  for (auto& [name, layer] : c.tech.cut_layers) {
+    const bool back = backside(name, layer);
+    const auto types = layer.properties.find("LEF58_TYPE");
+    if (types == layer.properties.end()) {
+      continue;
+    }
+    for (const auto& text : types->second) {
+      const auto words = lef58_tokens(text);
+      if (words.size() < 2 || words[0] != "TYPE" || words[1] != "TSV") {
+        continue;
+      }
+      if (back || types->second.size() != 1 || words.back() != ";") {
+        throw std::runtime_error("invalid or conflicting TSV type on cut layer " + name);
+      }
+      if (words.size() == 3) {
+        continue;  // unnamed endpoints
+      }
+      const auto& order = c.tech.routing_layers;
+      if (words.size() != 6 || words[2] != "LAYER" || !c.tech.layers.contains(words[4])
+          || std::ranges::find(order, words[3]) >= std::ranges::find(order, words[4])) {
+        throw std::runtime_error("invalid TSV routing layers on cut layer " + name);
+      }
+      layer.tsv_layers.emplace(words[3], words[4]);
+    }
+  }
+  if (const auto& stack = c.tech.max_via_stack; stack && !stack->bottom.empty()) {
+    const auto& metals = c.tech.routing_layers;
+    auto lo = std::ranges::find(metals, stack->bottom), hi = std::ranges::find(metals, stack->top);
+    if (hi == metals.end() || lo >= hi) {
+      throw std::runtime_error("invalid MAXVIASTACK RANGE " + stack->bottom + " " + stack->top);
+    }
   }
   read_width_via_rules(c.tech);
   return std::move(c.tech);
@@ -2010,9 +2103,17 @@ void resolve_library_rules(Floorplan& fp, const Technology& tech) {
     }
   }
 }
-Floorplan read_def_impl(const std::string& path, bool snapshot, const Technology* tech) {
+// The Si2 reader takes a FILE*: text in memory is read through one, as the file it was written to would be.
+File open_text(const std::string& text, const std::string& name) {
+  File file(text.empty() ? std::fopen("/dev/null", "r") : fmemopen(const_cast<char*>(text.data()), text.size(), "r"));
+  if (!file) {
+    throw std::runtime_error("cannot open physical input: " + name);
+  }
+  return file;
+}
+Floorplan read_def_impl(const std::string& path, bool snapshot, const Technology* tech, const std::string* text = nullptr) {
   std::scoped_lock lock(reader_mutex);
-  auto file = open_file(path);
+  auto file = text ? open_text(*text, path) : open_file(path);
   DefContext c;
   c.snapshot = snapshot;
   defrInit();
@@ -2048,6 +2149,18 @@ Floorplan read_def_impl(const std::string& path, bool snapshot, const Technology
 }  // namespace
 Floorplan read_def(const std::string& path) { return read_def_impl(path, false, nullptr); }
 Floorplan read_def_snapshot(const std::string& path, const Technology* tech) { return read_def_impl(path, true, tech); }
+Floorplan read_def_text(const std::string& text, const std::string& name) { return read_def_impl(name, false, nullptr, &text); }
+Floorplan read_def_snapshot_text(const std::string& text, const std::string& name, const Technology* tech) { return read_def_impl(name, true, tech, &text); }
+bool snapshot_as_full_read(Floorplan& fp) {
+  // The two readers differ only in the callbacks of BLOCKAGES, nondefault rules (spacing, net assignment, TAPER) and
+  // in the LEF library rules a snapshot resolves; read_def then checks the blockages. A snapshot without any of these
+  // went through the same callbacks with the same results.
+  if (!fp.snapshot_blockages.empty() || fp.snapshot_ndr != Snapshot_ndr{}) {
+    return false;
+  }
+  validate_blockages(fp);
+  return true;
+}
 int64_t frame_step_dbu(const std::string& def, const std::vector<std::string>& lefs, Frame_step step) {
   struct Grid {
     Frame_step step;
@@ -2637,9 +2750,10 @@ Floorplan rectangular_placement_frame(const Floorplan& original, const Technolog
   int64_t xl = first.x, yl = first.y, xh = first.x, yh = first.y;
   std::map<int64_t, std::vector<const Row*>> levels;
   for (const auto& row : original.rows) {
-    if (row.site != first.site || row.step != sw || row.count <= 0 || row.count > INT_MAX / sw
-        || (row.orientation != Orientation::N && row.orientation != Orientation::FS) || row.x < original.die.xl || row.y < original.die.yl
-        || row.x + row.count * sw > original.die.xh || row.y + rh > original.die.yh) {
+    const auto s = technology.sites.find(row.site);
+    if (s == technology.sites.end() || std::llround(s->second.width * technology.dbu) != sw || std::llround(s->second.height * technology.dbu) != rh
+        || row.step != sw || row.count <= 0 || row.count > INT_MAX / sw || (row.orientation != Orientation::N && row.orientation != Orientation::FS)
+        || row.x < original.die.xl || row.y < original.die.yl || row.x + row.count * sw > original.die.xh || row.y + rh > original.die.yh) {
       throw std::invalid_argument(
           "placement frame requires positive on-grid "
           "N/FS row segments within DIEAREA");
@@ -2671,6 +2785,9 @@ Floorplan rectangular_placement_frame(const Floorplan& original, const Technolog
     int64_t cursor = xl;
     std::vector<std::pair<int64_t, int64_t>> gaps;
     for (const auto* row : segments) {
+      if (row->site != segments.front()->site) {
+        throw std::invalid_argument("placement frame cannot combine different sites within a row band");
+      }
       if (row->orientation != orientation || row->x < cursor) {
         throw std::invalid_argument(
             "placement frame has overlapping or "
@@ -2696,7 +2813,8 @@ Floorplan rectangular_placement_frame(const Floorplan& original, const Technolog
       current.emplace(gap, index);
     }
     previous = std::move(current);
-    result.rows.push_back({"__lhd_rect_row_" + std::to_string(result.rows.size()), first.site, xl, y, (xh - xl) / sw, sw, orientation});
+    result.rows.push_back({"__lhd_rect_row_" + std::to_string(result.rows.size()), segments.empty() ? first.site : segments.front()->site, xl, y,
+                           (xh - xl) / sw, sw, orientation});
   }
   if (routing_gaps) {
     routing_gaps->clear();

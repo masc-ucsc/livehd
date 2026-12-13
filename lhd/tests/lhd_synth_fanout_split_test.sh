@@ -50,7 +50,7 @@ done
 echo "PASS: no replica by default"
 
 "$LHD" synth "$SHARE" --top fanw --result-json "$W/r_share.json" --workdir "$W/W_share" --emit-dir lg:"$W/net_share" \
-  --set synth.liberty="$LIB" --set synth.stop_cmp=true --set synth.stop_arith=true -d fanout-share >"$W/share.log" 2>&1 \
+  --set synth.mapper=abc --set synth.liberty="$LIB" --set synth.stop_cmp=true --set synth.stop_arith=true -d fanout-share >"$W/share.log" 2>&1 \
   || fail "share synth -> $(cat "$W/r_share.json" 2>/dev/null)"
 n=$(grep -c "keep this share of max_fanout 16 (i=input, o=output): i[0-9]*:4," "$W/share.log" || true)
 [ "$n" = 4 ] || fail "expected four reading regions with a share of 4, got $n: $(grep fanout-share "$W/share.log")"

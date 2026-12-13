@@ -3,7 +3,7 @@
 """Shared definitions, occurrence specialization, and incremental source edits.
 
 USYN with a Liberty library runs native logical selection and then the separate
-ABC technology map (pass.usyn.tmap=abc, the default). The fused envelope keeps
+native technology map. The fused envelope keeps
 the schema-5 native decision report under qor.usyn (regions, cache counters,
 per-region cache_key/artifact) and the technology-map report under qor.abc.
 The logical cache lives in <workdir>/usyn_cache, the mapping cache beside it.
@@ -112,8 +112,8 @@ def synth(label, directory):
     # Synthesis proves nothing itself: prove() below is the separate `lhd lec`.
     # With Liberty, native selection is followed by the separate technology map.
     assert (report["schema_version"], report["kind"], report["target"], report["tmap"], report["output"]) == (
-        5, "usyn", "cmos", "abc", "mapped-cmos"), (label, report)
-    assert mapping["kind"] == "technology-map" and mapping["provider"] == "abc" and mapping["regions"], (label, mapping)
+        5, "usyn", "cmos", "native", "mapped-cmos"), (label, report)
+    assert mapping["kind"] == "technology-map" and mapping["provider"] == "native" and mapping["regions"], (label, mapping)
     assert mapping["incremental"]["enabled"] and mapping["incremental"]["regions"] == len(mapping["regions"]), (label, mapping)
     rows = report["regions"]
     assert rows and report["totals"]["regions"] == len(rows) and len(keys(report)) == len(rows), (label, report)

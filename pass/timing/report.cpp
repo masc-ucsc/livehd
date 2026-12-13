@@ -258,7 +258,7 @@ struct Synth_timing::State {
   std::unique_ptr<Engine> engine;
 };
 
-Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs) {
+Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs, Fanout_binding* fanout) {
   const auto liberty = liberty::timing::parse(inputs.liberty_text);
   std::optional<liberty::timing::Library> hold;
   if (!inputs.hold_liberty_text.empty()) {
@@ -270,7 +270,7 @@ Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs) {
   state_ = std::make_unique<State>(Cell_types::build(std::span(libraries).first(corners), std::span(corner_names).first(corners)));
   auto& s = *state_;
   const Sdc_units units{liberty.time_unit_ps, liberty.capacitance_unit_ff};
-  s.bound = bind_hier(top, s.types);
+  s.bound = bind_hier(top, s.types, nullptr, fanout);
   const Bound_names names(s.bound);
   s.constraints = read_constraints(inputs.sdc_text, units, *s.bound.netlist, &names);
   complete_constraints(s.constraints, *s.bound.netlist, inputs.sdc_text.empty(), true, Physical_ranker::Options{}.default_period_ps, inputs.io_load_ff);

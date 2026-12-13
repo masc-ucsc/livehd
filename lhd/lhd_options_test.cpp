@@ -564,7 +564,7 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
     return std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; });
   };
   for (const auto* name : {"synth.clock.gate", "synth.clock.gate_min_bits", "synth.clock.gate_depth", "synth.clock.derived",
-                           "synth.clock.icg_fanout", "synth.clock.icg_input_min", "synth.clock.report", "synth.fanout.max",
+                           "synth.clock.icg_fanout", "synth.clock.icg_input_min", "synth.clock.report", "synth.fanout.max", "synth.fanout.reset_max",
                            "synth.fanout.trees", "synth.clock.tree", "synth.clock.tree.leaf_fanout", "synth.clock.tree.layers",
                            "synth.clock.gate_flatten", "synth.clock.quadratic_seed", "synth.clock.route_stage"}) {
     EXPECT_TRUE(has(name)) << name;
@@ -904,6 +904,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                                  "synth.area_relax",    "100"},
            {                                    "synth.boundary",  "false"},
            {                                  "synth.fanout.max",     "16"},
+           {                            "synth.fanout.reset_max",     "18"},
            {                                  "synth.delay_frac",    "0.4"},
            {                                   "synth.partition", "coarse"},
            {                   "synth.place.pcrs.reset_pipeline",   "true"},
@@ -1012,6 +1013,7 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {                         "synth.place.legroute",           "true"},
       {             "synth.place.legroute.plan.rounds",              "2"},
       {           "synth.place.legroute.area_restarts",              "1"},
+      {              "synth.place.legroute.pre_growth",          "false"},
       {     "synth.place.legroute.continue_on_failure",          "false"},
       {                 "synth.place.legroute.verdict",           "real"},
       {           "synth.place.legroute.verdict_frame",           "gate"},

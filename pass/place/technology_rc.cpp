@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <sstream>
@@ -79,34 +81,185 @@ double scale(std::string value, bool resistance) {
 struct Units {
   double r = 0, c = 0, distance_um = 1;
 };
-Units liberty_units(const std::string& path, std::optional<std::string_view> contents) {
-  Units result;
-  if (path.empty()) {
-    return result;
+// The classic-locale classes the header expressions below match with: \s and the \w of \b.
+bool header_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'; }
+bool header_word(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+// The library header: the text before the first `\bcell\s*\(`. Scanned by hand, since a Liberty file is
+// megabytes and every wire RC query reads its units.
+std::string_view liberty_header(std::string_view text) {
+  for (auto at = text.find("cell"); at != std::string_view::npos; at = text.find("cell", at + 1)) {
+    if (at > 0 && header_word(text[at - 1])) {
+      continue;
+    }
+    auto next = at + 4;
+    while (next < text.size() && header_space(text[next])) {
+      ++next;
+    }
+    if (next < text.size() && text[next] == '(') {
+      return text.substr(0, at);
+    }
   }
-  const auto owned = contents ? std::string{} : text(path);
-  auto view = contents.value_or(owned);
-  const std::regex first_cell(R"rc(\bcell\s*\()rc"), resistance(R"rc(pulling_resistance_unit\s*:\s*"([^"]+)")rc"),
+  return text;
+}
+Units header_units(std::string_view header) {
+  static const std::regex resistance(R"rc(pulling_resistance_unit\s*:\s*"([^"]+)")rc"),
       capacitance(R"rc(capacitive_load_unit\s*\(\s*([0-9.eE+\-]+)\s*,\s*"?([a-zA-Z]+)"?\s*\))rc");
-  std::match_results<std::string_view::const_iterator> cell_match;
-  if (std::regex_search(view.begin(), view.end(), cell_match, first_cell)) {
-    view = view.substr(0, cell_match.position());
+  Units result;
+  std::match_results<std::string_view::const_iterator> match;
+  if (std::regex_search(header.begin(), header.end(), match, resistance)) {
+    result.r = scale(match[1].str(), true);
   }
-  const std::string header(view);
-  std::smatch match;
-  if (std::regex_search(header, match, resistance)) {
-    result.r = scale(match[1], true);
-  }
-  if (std::regex_search(header, match, capacitance)) {
-    result.c = number(match[1]) * scale(match[2], false);
+  if (std::regex_search(header.begin(), header.end(), match, capacitance)) {
+    result.c = number(match[1].str()) * scale(match[2].str(), false);
   }
   return result;
+}
+// Placement, repair and clock planning ask for the wire RC once per net batch, frame and trial; the Liberty
+// header and the RC file are parsed once per content. The caches compare the text itself, never a file size or
+// timestamp, since a file rewritten with the same size inside one timestamp tick would be served stale. Failures
+// are never cached, so they repeat.
+std::mutex rc_cache_mutex;
+// The Liberty text up to the end of its header (the whole file when it has no cell). The units come from the
+// header alone and the megabytes of cells after it are never needed, so reading stops at the first cell group;
+// the chunk doubles so a long header is still scanned in linear time.
+std::string liberty_header_text(const std::string& path) {
+  std::ifstream in(path);
+  if (!in) {
+    throw std::runtime_error("cannot read technology RC input: " + path);
+  }
+  std::string result;
+  for (size_t chunk = 65536;; chunk = std::min<size_t>(chunk * 2, size_t{1} << 24)) {
+    const auto old = result.size();
+    result.resize(old + chunk);
+    in.read(result.data() + old, static_cast<std::streamsize>(chunk));
+    result.resize(old + static_cast<size_t>(in.gcount()));
+    if (!in) {
+      if (!in.eof()) {
+        throw std::runtime_error("incomplete technology RC input: " + path);
+      }
+      return result;
+    }
+    // A match found in the prefix is the file's first one: every earlier candidate ends before it.
+    if (const auto header = liberty_header(result); header.size() != result.size()) {
+      result.resize(header.size());
+      return result;
+    }
+  }
+}
+Units cached_header_units(std::string_view header) {
+  static std::vector<std::pair<std::string, Units>> parsed;
+  {
+    const std::lock_guard lock(rc_cache_mutex);
+    for (const auto& [text, units] : parsed) {
+      if (text == header) {
+        return units;
+      }
+    }
+  }
+  const auto units = header_units(header);
+  const std::lock_guard lock(rc_cache_mutex);
+  if (parsed.size() >= 8) {
+    parsed.erase(parsed.begin());
+  }
+  parsed.emplace_back(std::string(header), units);
+  return units;
+}
+Units liberty_units(const std::string& path, std::optional<std::string_view> contents) {
+  if (path.empty()) {
+    return {};
+  }
+  if (contents) {
+    return cached_header_units(liberty_header(*contents));
+  }
+  const auto header = liberty_header_text(path);
+  return cached_header_units(liberty_header(header));
 }
 bool valid(const Rc& rc) { return rc.r >= 0 && rc.c >= 0 && std::isfinite(rc.r) && std::isfinite(rc.c); }
 struct Parsed_rc {
   Route_technology_rc table;
   std::optional<Rc> signal, clock;
 };
+// One data line of a technology RC file: its command and options, or the error its text raises when it is reached
+// (the lines after that one are never read).
+struct Rc_line {
+  unsigned number = 0;
+  std::string command, error;
+  std::map<std::string, std::string> args;
+};
+std::vector<Rc_line> rc_lines(const std::string& rc_file, const std::string& raw) {
+  static const std::regex continuation("\\\\\r?\n");
+  auto data = std::regex_replace(raw, continuation, " ");
+  std::vector<Rc_line> result;
+  std::istringstream lines(data);
+  std::string line;
+  unsigned line_number = 0;
+  while (std::getline(lines, line)) {
+    ++line_number;
+    line.erase(line.find('#') == std::string::npos ? line.size() : line.find('#'));
+    std::istringstream input(line);
+    std::vector<std::string> words;
+    for (std::string word; input >> word;) {
+      words.push_back(unquote(word));
+    }
+    if (words.empty()) {
+      continue;
+    }
+    auto& out = result.emplace_back();
+    out.number = line_number;
+    out.command = words.front();
+    const auto& command = out.command;
+    if (command != "set_wire_rc" && command != "set_layer_rc" && command != "set_cmd_units" && command != "set_units") {
+      out.error = rc_file + ":" + std::to_string(line_number) + ": unsupported technology RC data command: " + command;
+      break;
+    }
+    auto& args = out.args;
+    for (size_t i = 1; i < words.size(); ++i) {
+      const auto key = words[i];
+      if (key == "-signal" || key == "-clock") {
+        args[key] = "true";
+      } else {
+        if (++i == words.size()) {
+          out.error = "missing technology RC option value: " + key;
+          break;
+        }
+        args[key] = words[i];
+      }
+    }
+    if (!out.error.empty()) {
+      break;
+    }
+    const std::vector<std::string> allowed
+        = command == "set_cmd_units" || command == "set_units"
+              ? std::vector<std::string>{"-resistance", "-capacitance", "-distance", "-time", "-power", "-voltage", "-current"}
+              : std::vector<std::string>{"-signal", "-clock", "-resistance", "-capacitance", "-layer", "-via"};
+    for (const auto& [key, value] : args) {
+      (void)value;
+      if (std::find(allowed.begin(), allowed.end(), key) == allowed.end()) {
+        out.error = rc_file + ":" + std::to_string(line_number) + ": unsupported technology RC option: " + key;
+        break;
+      }
+    }
+    if (!out.error.empty()) {
+      break;
+    }
+  }
+  return result;
+}
+// The RC file is a few lines, so reading it again to compare is cheap next to the regex and stream parse it skips.
+std::shared_ptr<const std::vector<Rc_line>> cached_rc_lines(const std::string& rc_file) {
+  static std::map<std::string, std::pair<std::string, std::shared_ptr<const std::vector<Rc_line>>>, std::less<>> by_file;
+  auto raw = text(rc_file);
+  {
+    const std::lock_guard lock(rc_cache_mutex);
+    if (const auto it = by_file.find(rc_file); it != by_file.end() && it->second.first == raw) {
+      return it->second.second;
+    }
+  }
+  auto lines = std::make_shared<const std::vector<Rc_line>>(rc_lines(rc_file, raw));
+  const std::lock_guard lock(rc_cache_mutex);
+  by_file.insert_or_assign(rc_file, std::pair{std::move(raw), lines});
+  return lines;
+}
 Parsed_rc parse_rc(const physical::Technology& tech, const std::string& liberty, const std::string& rc_file, bool detailed,
                    std::optional<std::string_view> contents = std::nullopt, bool standalone_layers = false) {
   Parsed_rc parsed;
@@ -124,47 +277,14 @@ Parsed_rc parse_rc(const physical::Technology& tech, const std::string& liberty,
   }
   if (!rc_file.empty()) {
     auto units = liberty_units(liberty, contents);
-    auto data = std::regex_replace(text(rc_file), std::regex("\\\\\r?\n"), " ");
-    std::istringstream lines(data);
-    std::string line;
-    unsigned line_number = 0;
-    while (std::getline(lines, line)) {
-      ++line_number;
-      line.erase(line.find('#') == std::string::npos ? line.size() : line.find('#'));
-      std::istringstream input(line);
-      std::vector<std::string> words;
-      for (std::string word; input >> word;) {
-        words.push_back(unquote(word));
+    const auto lines = cached_rc_lines(rc_file);
+    for (const auto& line : *lines) {
+      if (!line.error.empty()) {
+        throw std::runtime_error(line.error);
       }
-      if (words.empty()) {
-        continue;
-      }
-      const auto& command = words.front();
-      if (command != "set_wire_rc" && command != "set_layer_rc" && command != "set_cmd_units" && command != "set_units") {
-        throw std::runtime_error(rc_file + ":" + std::to_string(line_number) + ": unsupported technology RC data command: " + command);
-      }
-      std::map<std::string, std::string> args;
-      for (size_t i = 1; i < words.size(); ++i) {
-        const auto key = words[i];
-        if (key == "-signal" || key == "-clock") {
-          args[key] = "true";
-        } else {
-          if (++i == words.size()) {
-            throw std::runtime_error("missing technology RC option value: " + key);
-          }
-          args[key] = words[i];
-        }
-      }
-      const std::vector<std::string> allowed
-          = command == "set_cmd_units" || command == "set_units"
-                ? std::vector<std::string>{"-resistance", "-capacitance", "-distance", "-time", "-power", "-voltage", "-current"}
-                : std::vector<std::string>{"-signal", "-clock", "-resistance", "-capacitance", "-layer", "-via"};
-      for (const auto& [key, value] : args) {
-        (void)value;
-        if (std::find(allowed.begin(), allowed.end(), key) == allowed.end()) {
-          throw std::runtime_error(rc_file + ":" + std::to_string(line_number) + ": unsupported technology RC option: " + key);
-        }
-      }
+      const unsigned line_number = line.number;
+      const auto& command = line.command;
+      const auto& args = line.args;
       if (command == "set_cmd_units" || command == "set_units") {
         if (args.contains("-resistance")) {
           units.r = scale(args.at("-resistance"), true);

@@ -399,10 +399,9 @@ struct Options {
   bool resize_pin_swap = false, resize_clone = false, resize_area_recovery = false;
   // What-if handle of the timer behind fp_evaluate/evaluate (required by engine=new).
   livehd::timing::Whatif* whatif = nullptr;
-  // synth.place.reset_fanout: the pre-placement reset buffer tree of every mapper
-  // (reset_tree.hpp): a reset net with more loads is dealt through buffers of at
-  // most this many loads (0: off). `reset_pins`, by LEF macro, adds reset pins the
-  // Liberty does not describe: the domino storage resets (RST).
+  // The CLI resolves synth.fanout.reset_max (default 18, zero inherits the data cap)
+  // before placement. A zero here disables the tree for direct callers. `reset_pins`
+  // adds reset pins missing from Liberty by LEF macro, including domino storage RST.
   unsigned reset_fanout = 0;
   // synth.place.pcrs: rebuild every reset distribution as a balanced pipelined tree (pass.pcrs) with
   // `reset_fanout` loads per driver, and treat the reset as data. Off: the pre-pcrs buffer tree and the
@@ -556,6 +555,8 @@ struct Options {
   bool hold_buffers = false;
   bool preparing_buffers() const { return (buffers_after_gr || hold_buffers) && !realizing_buffers; }
   bool buffer_repair_allowed() const { return !preparing_buffers() && !mutation_policy().no_buffer_edits; }
+  bool pair_virtual_buffers = false;  // compare two-output forks after realizing the ordinary plan
+  std::map<uint32_t, unsigned> region_fanout;  // mapped region id -> tighter data limit, retained through flattening
   unsigned virtual_buffer_fanout = 16;  // synth.fanout.max
   // loads above which a recorded tree is realized whatever its driver can carry (routability); 0: drive limits only
   unsigned virtual_buffer_route_fanout = 0;
@@ -649,6 +650,10 @@ struct Options {
   // core growths legroute's leftover overflow may ask for; once used up the best plan round continues (with its
   // overflow reported) to the terminal legalizer, as on a fixed core
   unsigned legroute_area_restarts = 1;
+  bool legroute_pre_growth = false;  // one real-capacity trial at the selected dimensions before a routing restart
+  // A failed verdict may be reopened once on the provisional frame. False
+  // leaves the original restart and the retained GP session intact.
+  std::function<bool(Result&, const Options&, const std::set<std::string>&)> growth_remap;
   unsigned legroute_area_restarts_used = 0;  // runtime: growths already taken (driver)
   // The plan is short of tracks: in both directions the selected round overflows on at least
   // legroute_short_edges of the direction's gcell edges and its routed demand over capacity (whole grid) is at least

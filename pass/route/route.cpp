@@ -42,12 +42,14 @@
 #include <unordered_map>
 #include <vector>
 
+#include "absl/container/inlined_vector.h"
 #include "inou/lefdef/cell_edge_rules.hpp"
 #include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/physical.hpp"
 #include "inou/lefdef/routing_connectivity.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
 #include "inou/lefdef/routing_rules.hpp"
+#include "inou/lefdef/via_checks.hpp"
 #include "pass/liberty/liberty_dff.hpp"
 #include "pass/place/gcell_hints.hpp"
 #include "pass/place/gcell_ledger.hpp"
@@ -160,6 +162,9 @@ struct Track {
 struct Cut {
   int xl, yl, xh, yh, net;
 };
+// The cuts or pads of one spatial bin: most bins hold one or two, kept in the map's node (the router copies whole
+// maps of them for its undo points).
+using Cut_bin = absl::InlinedVector<Cut, 2>;
 struct Layer {
   std::string name;
   bool horiz = false;
@@ -199,7 +204,7 @@ struct Layer {
 struct Cut_layer : livehd::routing::Tech_cut {
   double resistance = -1;
   int cross_reach = 0;  // how far a cut of the layer below can be and still be bound by `below`
-  std::unordered_map<uint64_t, std::vector<Cut>> buckets{};
+  std::unordered_map<uint64_t, Cut_bin> buckets{};
 };
 uint64_t bkey(int bx, int by) { return (uint64_t(uint32_t(bx)) << 32) | uint32_t(by); }
 
@@ -704,7 +709,7 @@ struct Router {
   }
   // R5. Two via pads wider than their wires can violate spacing on neighbouring tracks even when each pad clears a wire.
   // Track those pads on their metal layer and enforce spacing between nets.
-  std::vector<std::unordered_map<uint64_t, std::vector<Cut>>> pads;  // per routed layer; unused where bump is 0
+  std::vector<std::unordered_map<uint64_t, Cut_bin>> pads;           // per routed layer; unused where bump is 0
   static constexpr int provisional = -9;                             // owner of the vias of a path while it is being committed
   static constexpr int row_rail = -3;                                // owner of the supply rails of the rows: legal beside the metal of any cell
   static bool is_cell_owner(int owner) { return owner <= -10 && owner > -100000000; }
@@ -1540,9 +1545,16 @@ struct Router {
   }
 
   // ---------- setup ----------
-  void setup(const std::vector<std::string>& lefs, const std::string& def, const ph::Floorplan* frame = nullptr) {
+  // `input`: without a frame, the parse of `def` is also handed back, for a check of the same text that follows.
+  void setup(const std::vector<std::string>& lefs, const std::string& def, const ph::Floorplan* frame = nullptr,
+             std::shared_ptr<ph::Floorplan>* input = nullptr) {
     tech = ph::read_lef(lefs);
-    fp = frame ? *frame : ph::read_def_snapshot(def, &tech);
+    if (input && !frame) {
+      *input = std::make_shared<ph::Floorplan>(ph::read_def_snapshot(def, &tech));
+      fp = **input;
+    } else {
+      fp = frame ? *frame : ph::read_def_snapshot(def, &tech);
+    }
     for (const auto& b : fp.snapshot_blockages) {
       if (!b.polygons.empty() || b.spacing >= 0 || b.design_rule_width >= 0 || b.partial_density >= 0 || b.mask != 0) {
         throw std::runtime_error("rf_route models rectangular DEF BLOCKAGES without spacing, width, density or mask only");
@@ -11002,10 +11014,20 @@ struct Router {
     }
   }
 
-  // Re-read the written DEF to check the delivered geometry.
-  void verify(const std::string& def, ph::Floorplan* routed = nullptr) {
+  // Re-read the written DEF to check the delivered geometry. `read`: the caller's parse of the same text, read the same
+  // way (the setup of a check that has just read it).
+  void verify(const std::string& def, ph::Floorplan* routed = nullptr, std::shared_ptr<ph::Floorplan> read = nullptr) {
     const double check_t0 = now_s(), check_c0 = cpu_s();  // vcheck_ms: the verify's own time (not a verify_* finding)
-    auto out = routed && fp.snapshot_ndr.net_rules.empty() && fp.snapshot_ndr.library_rules.empty() ? ph::read_def(def) : ph::read_def_snapshot(def, &tech);
+    const bool full = routed && fp.snapshot_ndr.net_rules.empty() && fp.snapshot_ndr.library_rules.empty();
+    auto parsed = std::move(read);
+    if (!parsed && !routed) {
+      parsed = kept_parse(def);  // a round that delivered the same text again
+    }
+    if (!parsed) {
+      drop_parse();  // a kept parse of another text is freed before the new read, not after it
+      parsed = std::make_shared<ph::Floorplan>(read_delivered(def, full));
+    }
+    const ph::Floorplan& out = *parsed;
     // Every finding names its nets and its geometry, so a count can be traced to a place in the layout.
     verify_found.clear();
     auto& found = verify_found;
@@ -11029,7 +11051,11 @@ struct Router {
       bool routed = false;  // written by the route (a pad or a jog), not a port, pin, obstruction or power shape
     };
     std::vector<Loose> loose;  // wide or off-track metal
-    std::vector<std::vector<Cut>> cuts(CL.size());
+    std::map<std::string, int64_t> cut_bounds;
+    for (const auto& c : CL) {
+      cut_bounds.emplace(c.name, c.space);
+    }
+    ph::Via_checks via_checks(tech, out.dbu, 2 * bucket, std::move(cut_bounds));
     std::map<std::string, long double> hole_area;
     for (const auto& [layer, model] : tech.layers) {
       for (const auto& [area, width] : model.rules.min_enclosed_area) {
@@ -11039,14 +11065,26 @@ struct Router {
       }
     }
     int64_t small_holes = 0;
-    std::map<int, std::vector<ph::Shape>> terminal_metal;
-    const auto add = [&](const ph::Shape& sh, int net, bool routed = false) {
-      for (size_t k = 0; k < CL.size(); ++k) {
-        if (CL[k].name == sh.layer) {
-          cuts[k].push_back({int(sh.rect.xl), int(sh.rect.yl), int(sh.rect.xh), int(sh.rect.yh), net});
-          return;
+    // The layers with a minimum enclosed area, in hole_area's (name) order: a net's metal on them is gathered by layer.
+    std::vector<const std::string*> hole_layers;
+    for (const auto& [layer, area] : hole_area) {
+      hole_layers.push_back(&layer);
+    }
+    const auto hole_of = [&](const std::string& layer) {
+      for (size_t h = 0; h < hole_layers.size(); ++h) {
+        if (*hole_layers[h] == layer) {
+          return int(h);
         }
       }
+      return -1;
+    };
+    // A port's metal on those layers with its net, in the order of the ports (grouped by net, in that order, below).
+    struct Terminal_metal {
+      int net, hole;
+      ph::Rect rect;
+    };
+    std::vector<Terminal_metal> terminal_metal;
+    const auto add = [&](const ph::Shape& sh, int net, bool routed = false) {
       for (size_t l = 0; l < L.size(); ++l) {
         const auto& ly = L[l];
         if (ly.name != sh.layer) {
@@ -11063,11 +11101,32 @@ struct Router {
       }
     };
     int id = 0;
+    ph::Route_via_cache vias;  // `out` is not edited below: each via is decoded once for all nets
+    const auto visit = [&](const ph::Net& n, bool special, const auto& consume) {
+      ph::visit_route_pieces(
+          tech, out, n,
+          [&](const ph::Shape& sh) {
+            if (via_checks.needs_metal()) {
+              via_checks.add(sh, n.name.str());
+            }
+            consume(sh);
+          },
+          [&](std::span<const ph::Shape> shapes, const ph::Route_point& at) {
+            via_checks.via(shapes, at, n.name.str());
+            for (const auto& s : shapes) {
+              consume(ph::Shape{s.layer, s.rect.translated(at.x, at.y)});
+            }
+          },
+          special, nullptr, &vias);
+    };
     for (const auto& n : out.special_nets) {
-      ph::visit_route_geometry(tech, out, n, [&](const ph::Shape& sh) { add(sh, -1); }, true);
+      visit(n, true, [&](const ph::Shape& sh) { add(sh, -1); });
     }
-    std::unordered_map<std::string, int> net_id;
-    std::unordered_map<std::string, const ph::Component*> cell_of;
+    // The keys view the names in `out`, which outlives both maps.
+    std::unordered_map<std::string_view, int> net_id;
+    std::unordered_map<std::string_view, const ph::Component*> cell_of;
+    cell_of.reserve(out.components.size());
+    net_id.reserve(out.nets.size());
     for (const auto& c : out.components) {
       cell_of.emplace(c.name.str(), &c);
     }
@@ -11078,24 +11137,45 @@ struct Router {
       const auto it = net_id.find(t.net);
       for (const auto& sh : t.shapes) {
         ph::Shape shape{sh.layer, ph::orient_rect(sh.rect, 0, 0, t.orientation).translated(t.x, t.y)};
-        if (it != net_id.end() && hole_area.contains(sh.layer)) {
-          terminal_metal[it->second].push_back(shape);
+        if (const int h = it == net_id.end() ? -1 : hole_of(sh.layer); h >= 0) {
+          terminal_metal.push_back({it->second, h, shape.rect});
         }
         add(shape, it == net_id.end() ? -1 : it->second);
+        via_checks.add(shape, t.net);
       }
     }
+    std::stable_sort(terminal_metal.begin(), terminal_metal.end(), [](const Terminal_metal& a, const Terminal_metal& b) { return a.net < b.net; });
+    size_t next_terminal = 0;  // the first port metal of a net the loop below has not reached
     const ph::Route_components cells(out);
     int64_t open_nets = 0, bare_nets = 0, off_pin = 0;
     // A macro pin sits at the macro edge inside the macro's own blockage: the wire that continues the pin outwards
     // touches that blockage by construction. Such a piece is recognised by the pin of its net that it covers.
     std::unordered_map<int, std::vector<Loose>> edge_pins;
-    // The net of each connected cell pin, for the pin metal on routed layers (the metal spacing check below).
-    std::unordered_map<const ph::Component*, std::vector<std::pair<std::string, int>>> pin_nets;
+    // The net of each connected cell pin, for the pin metal on routed layers (the metal spacing check below): gathered
+    // in net order, grouped by cell in that order below.
+    struct Pin_net {
+      uint32_t cell;  // index in out.components
+      int net;
+      std::string_view pin;
+    };
+    std::vector<Pin_net> pin_nets;
+    {
+      size_t connections = 0;
+      for (const auto& n : out.nets) {
+        connections += n.connections.size();
+      }
+      pin_nets.reserve(connections);
+    }
+    // A net's metal on the layers with a minimum enclosed area, by layer, and the pin metal on the pin layer: buffers
+    // kept from one net to the next.
+    std::vector<std::vector<ph::Rect>> contours(hole_layers.size());
+    std::vector<char> routed_layers(hole_layers.size());  // a hole in pin metal alone belongs to the library, not to this route
+    std::vector<ph::Rect> pin_m1;                         // M1 metal of the pins this net connects
     for (const auto& n : out.nets) {
       ++id;
       for (const auto& c : n.connections) {
         if (const auto it = cell_of.find(c.instance.str()); it != cell_of.end()) {
-          pin_nets[it->second].emplace_back(c.pin.str(), id);
+          pin_nets.push_back({uint32_t(it->second - out.components.data()), id, c.pin.str()});
         }
       }
       if (n.wires.empty()) {
@@ -11105,13 +11185,16 @@ struct Router {
         }
         continue;
       }
-      std::map<std::string, std::vector<ph::Rect>> contours;
-      if (auto terms = terminal_metal.find(id); terms != terminal_metal.end()) {
-        for (const auto& shape : terms->second) {
-          contours[shape.layer].push_back(shape.rect);
+      for (auto& rects : contours) {
+        rects.clear();
+      }
+      std::fill(routed_layers.begin(), routed_layers.end(), 0);
+      pin_m1.clear();
+      for (; next_terminal < terminal_metal.size() && terminal_metal[next_terminal].net <= id; ++next_terminal) {
+        if (const auto& term = terminal_metal[next_terminal]; term.net == id) {
+          contours[size_t(term.hole)].push_back(term.rect);
         }
       }
-      std::vector<ph::Rect> pin_m1;  // M1 metal of the pins this net connects
       for (const auto& c : n.connections) {
         const auto it = cell_of.find(c.instance.str());
         if (it == cell_of.end()) {
@@ -11121,8 +11204,8 @@ struct Router {
         const auto pp = mc.pins.find(c.pin.str());
         if (pp != mc.pins.end()) {
           for (const auto& sh : pp->second.shapes) {
-            if (hole_area.contains(sh.layer) && !sh.rect.empty()) {
-              contours[sh.layer].push_back(ph::placed_rect(mc, it->second->place, out.dbu, sh.rect));
+            if (const int h = hole_of(sh.layer); h >= 0 && !sh.rect.empty()) {
+              contours[size_t(h)].push_back(ph::placed_rect(mc, it->second->place, out.dbu, sh.rect));
             }
             if (sh.layer == pin_layer) {
               pin_m1.push_back(ph::placed_rect(mc, it->second->place, out.dbu, sh.rect));
@@ -11136,29 +11219,29 @@ struct Router {
           }
         }
       }
-      std::set<std::string> routed_layers;  // a hole in pin metal alone belongs to the library, not to this route
-      ph::visit_route_geometry(tech, out, n, [&](const ph::Shape& sh) {
-        add(sh, id, true);
-        if (hole_area.contains(sh.layer)) {
-          contours[sh.layer].push_back(sh.rect);
-          routed_layers.insert(sh.layer);
-        }
-        if (sh.layer == pin_layer && !ph::rect_union_covers(sh.rect, pin_m1)) {  // a via must land inside the pin it reaches
-          ++off_pin;
-          note("v1-off-pin", pin_layer, n.name.str(), int(sh.rect.xl), int(sh.rect.yl), int(sh.rect.xh), int(sh.rect.yh));
-        }
-      });
-      for (const auto& [layer, rects] : contours) {
-        if (!routed_layers.contains(layer)) {
+      visit(n, false, [&](const ph::Shape& sh) {
+            add(sh, id, true);
+            if (const int h = hole_of(sh.layer); h >= 0) {
+              contours[size_t(h)].push_back(sh.rect);
+              routed_layers[size_t(h)] = 1;
+            }
+            if (sh.layer == pin_layer && !ph::rect_union_covers(sh.rect, pin_m1)) {  // a via must land inside the pin it reaches
+              ++off_pin;
+              note("v1-off-pin", pin_layer, n.name.str(), int(sh.rect.xl), int(sh.rect.yl), int(sh.rect.xh), int(sh.rect.yh));
+            }
+          });
+      for (size_t h = 0; h < hole_layers.size(); ++h) {
+        if (!routed_layers[h]) {
           continue;
         }
-        for (const auto& r : ph::small_enclosed_areas(rects, hole_area.at(layer))) {
+        const auto& layer = *hole_layers[h];
+        for (const auto& r : ph::small_enclosed_areas(contours[h], hole_area.at(layer))) {
           ++small_holes;
           note("minimum-enclosed-area", layer, n.name.str(), int(r.xl), int(r.yl), int(r.xh), int(r.yh));
         }
       }
       if (cells.needs_route(tech, n)) {
-        const auto r = ph::check_route_connectivity(tech, out, n, &cells);
+        const auto r = ph::check_route_connectivity(tech, out, n, &cells, nullptr, &vias);
         if (!r.connected) {
           ++open_nets;
           note("open", "", n.name.str() + " (" + std::to_string(r.components) + " parts: " + r.reason + ")", 0, 0, 0, 0);
@@ -11168,24 +11251,42 @@ struct Router {
     for (const auto& c : out.components) {  // cell obstructions above M1 are fixed metal too
       const auto& mc = tech.macros.at(c.macro.str());
       for (const auto& o : mc.obstructions) {
-        if (above_pins(o.layer)) {
-          add({o.layer, ph::placed_rect(mc, c.place, out.dbu, o.rect)}, -1);
+        if (above_pins(o.layer) || tech.cut_layers.contains(o.layer)) {
+          const ph::Shape shape{o.layer, ph::placed_rect(mc, c.place, out.dbu, o.rect), o.obstruction_rule};
+          via_checks.add(shape, {});
+          add(shape, -1);
         }
       }
     }
     std::vector<std::unordered_map<int, std::vector<ph::Rect>>> pin_areas(L.size());
     std::vector<Loose> pin_metal;  // cell pin metal on routed layers, with the pin's net (-1: unconnected or power)
+    // pin_nets by cell, each cell's pins from pins_at[cell] to pins_at[cell + 1] in net order (a counting sort)
+    std::vector<uint32_t> pins_at(out.components.size() + 1, 0);
+    for (const auto& p : pin_nets) {
+      ++pins_at[p.cell + 1];
+    }
+    std::partial_sum(pins_at.begin(), pins_at.end(), pins_at.begin());
+    std::vector<std::pair<std::string_view, int>> cell_pins(pin_nets.size());
+    {
+      auto at = pins_at;
+      for (const auto& p : pin_nets) {
+        cell_pins[at[p.cell]++] = {p.pin, p.net};
+      }
+      std::vector<Pin_net>().swap(pin_nets);  // not held beside its grouped copy
+    }
     for (const auto& c : out.components) {
       const auto& mc = tech.macros.at(c.macro.str());
-      const auto conns = pin_nets.find(&c);
+      const auto cell = size_t(&c - out.components.data());
+      const std::span<const std::pair<std::string_view, int>> conns(cell_pins.data() + pins_at[cell], pins_at[cell + 1] - pins_at[cell]);
       for (const auto& [pin_name, pin] : mc.pins) {
         int net = -1;
-        if (conns != pin_nets.end()) {
-          for (const auto& [p, n] : conns->second) {
-            net = p == pin_name ? n : net;
-          }
+        for (const auto& [p, n] : conns) {
+          net = p == pin_name ? n : net;
         }
         for (const auto& sh : pin.shapes) {
+          if (via_checks.needs_metal() && !sh.rect.empty() && tech.layers.contains(sh.layer)) {
+            via_checks.add({sh.layer, ph::placed_rect(mc, c.place, out.dbu, sh.rect)}, net > 0 ? net_name(net) : std::string{});
+          }
           for (size_t l = 0; l < L.size(); ++l) {
             if (L[l].name == sh.layer && !sh.rect.empty()) {
               const auto r = ph::placed_rect(mc, c.place, out.dbu, sh.rect);
@@ -11198,7 +11299,7 @@ struct Router {
         }
       }
     }
-    int64_t shorts = 0, end_to_end = 0, facing = 0, min_len = 0, cut_space = 0, cut_dup = 0, wide = 0;
+    int64_t shorts = 0, end_to_end = 0, facing = 0, min_len = 0, wide = 0;
     // Via pads wider than the wire are loose metal of their net. They count toward the minimum area of the piece
     // they sit on.
     std::unordered_map<int64_t, std::vector<size_t>> pads_of;  // layer and net -> loose shapes
@@ -11207,11 +11308,12 @@ struct Router {
         pads_of[int64_t(loose[i].l) << 40 | loose[i].net].push_back(i);
       }
     }
+    std::vector<Piece> merged;  // reused: each track's merged pieces swap with its old list
     for (size_t l = 0; l < L.size(); ++l) {
       const auto& ly = L[l];
       for (auto& [t, v] : on[l]) {  // merge what touches inside one net
         std::sort(v.begin(), v.end(), [](const Piece& a, const Piece& b) { return std::tie(a.net, a.lo) < std::tie(b.net, b.lo); });
-        std::vector<Piece> merged;
+        merged.clear();
         for (const auto& p : v) {
           if (!merged.empty() && merged.back().net == p.net && merged.back().hi >= p.lo) {
             merged.back().hi = std::max(merged.back().hi, p.hi);
@@ -11219,7 +11321,7 @@ struct Router {
             merged.push_back(p);
           }
         }
-        v = std::move(merged);
+        v.swap(merged);
         std::sort(v.begin(), v.end(), [](const Piece& a, const Piece& b) { return a.lo < b.lo; });
         for (size_t i = 0; i < v.size(); ++i) {
           int64_t beside = 0;  // largest pad area outside the strip of this piece
@@ -11521,84 +11623,14 @@ struct Router {
         }
       }
     }
-    for (size_t k = 0; k < CL.size(); ++k) {
-      auto& v = cuts[k];
-      std::sort(v.begin(), v.end(), [](const Cut& a, const Cut& b) { return std::tie(a.xl, a.yl) < std::tie(b.xl, b.yl); });
-      // A power strap stacks thousands of cuts on one x, so neighbours are looked up in a grid keyed by the low corner.
-      const int cell = 2 * bucket, space = CL[k].space;
-      int maxw = 0, maxh = 0;
-      std::unordered_map<uint64_t, std::vector<uint32_t>> grid;
-      for (size_t i = 0; i < v.size(); ++i) {
-        maxw = std::max(maxw, v[i].xh - v[i].xl);
-        maxh = std::max(maxh, v[i].yh - v[i].yl);
-        if (v[i].net >= 0) {  // two fixed cuts are never compared
-          grid[bkey((v[i].xl + (1 << 24)) / cell, (v[i].yl + (1 << 24)) / cell)].push_back(uint32_t(i));
-        }
-      }
-      for (size_t i = 0; i < v.size(); ++i) {
-        for (int bx = (v[i].xl - space - maxw + (1 << 24)) / cell; bx <= (v[i].xh + space + (1 << 24)) / cell; ++bx) {
-          for (int by = (v[i].yl - space - maxh + (1 << 24)) / cell; by <= (v[i].yh + space + (1 << 24)) / cell; ++by) {
-            const auto bucket_it = grid.find(bkey(bx, by));
-            if (bucket_it == grid.end()) {
-              continue;
-            }
-            for (const uint32_t j : bucket_it->second) {
-              if (j == i || (v[i].net >= 0 && j < i)) {  // a pair of signal cuts is seen from its first cut only
-                continue;
-              }
-              const int64_t dx = std::max({0, v[j].xl - v[i].xh, v[i].xl - v[j].xh}), dy = std::max({0, v[j].yl - v[i].yh, v[i].yl - v[j].yh});
-              const auto both = net_name(v[i].net) + " " + net_name(v[j].net);
-              if (v[i].xl == v[j].xl && v[i].yl == v[j].yl && v[i].xh == v[j].xh && v[i].yh == v[j].yh && v[i].net == v[j].net) {
-                ++cut_dup;
-                note("cut-duplicate", CL[k].name, both, v[i].xl, v[i].yl, v[i].xh, v[i].yh);
-              } else if (dx * dx + dy * dy < int64_t(space) * space) {
-                ++cut_space;
-                note("cut-spacing", CL[k].name, both, std::min(v[i].xl, v[j].xl), std::min(v[i].yl, v[j].yl), std::max(v[i].xh, v[j].xh),
-                     std::max(v[i].yh, v[j].yh));
-              }
-            }
-          }
-        }
-      }
+    for (const auto* key : {"verify_cut_spacing", "verify_cut_duplicate", "verify_cut_layer_spacing", "verify_parallel_enclosure", "verify_max_via_stack"}) {
+      stat[key] = 0;
     }
-    // Inter-layer cut spacing, on the cuts as written: each cut of a layer with the rule against the cuts of the
-    // cut layer below.
-    int64_t cut_layer_space = 0;
-    for (size_t k = 1; k < CL.size(); ++k) {
-      const auto& rule = CL[k].below;
-      if (rule.empty()) {
-        continue;
-      }
-      const auto& lower = cuts[k - 1];
-      const int cell = 2 * bucket, reach = CL[k].cross_reach;
-      int maxw = 0, maxh = 0;
-      std::unordered_map<uint64_t, std::vector<uint32_t>> grid;
-      for (size_t j = 0; j < lower.size(); ++j) {
-        maxw = std::max(maxw, lower[j].xh - lower[j].xl);
-        maxh = std::max(maxh, lower[j].yh - lower[j].yl);
-        grid[bkey((lower[j].xl + (1 << 24)) / cell, (lower[j].yl + (1 << 24)) / cell)].push_back(uint32_t(j));
-      }
-      for (const auto& a : cuts[k]) {
-        for (int bx = (a.xl - reach - maxw + (1 << 24)) / cell; bx <= (a.xh + reach + (1 << 24)) / cell; ++bx) {
-          for (int by = (a.yl - reach - maxh + (1 << 24)) / cell; by <= (a.yh + reach + (1 << 24)) / cell; ++by) {
-            const auto bucket_it = grid.find(bkey(bx, by));
-            if (bucket_it == grid.end()) {
-              continue;
-            }
-            for (const uint32_t j : bucket_it->second) {
-              const auto& b = lower[j];
-              if (a.net < 0 && b.net < 0) {  // two fixed cuts are never compared
-                continue;
-              }
-              if (rule.violated({a.xl, a.yl, a.xh, a.yh}, {b.xl, b.yl, b.xh, b.yh}, a.net >= 0 && a.net == b.net)) {
-                ++cut_layer_space;
-                note("cut-layer-spacing", CL[k].name, net_name(a.net) + " " + net_name(b.net), std::min(a.xl, b.xl), std::min(a.yl, b.yl), std::max(a.xh, b.xh),
-                     std::max(a.yh, b.yh));
-              }
-            }
-          }
-        }
-      }
+    for (const auto& f : via_checks.check()) {
+      note(f.kind.c_str(), f.layer, f.nets, int(f.box.xl), int(f.box.yl), int(f.box.xh), int(f.box.yh));
+      auto key = "verify_" + f.kind;
+      std::ranges::replace(key, '-', '_');
+      ++stat[key];
     }
     // placement: a cell sits on the site grid inside one ROW statement and overlaps no other cell, no hard placement
     // blockage and no taller cell that reaches into its row
@@ -11608,6 +11640,10 @@ struct Router {
       bool cell;
     };
     std::map<int, std::vector<Used>> rows;
+    std::map<int64_t, std::vector<const ph::Row*>> sites;
+    for (const auto& row : out.rows) {
+      sites[row.y].push_back(&row);
+    }
     const auto cover = [&](const ph::Rect& r, int skip_y) {
       for (const auto& [y, parts] : row_parts) {
         if (y != skip_y && y < r.yh && y + row_h > r.yl) {
@@ -11627,17 +11663,19 @@ struct Router {
       const auto box = footprint(m, c.place, out.dbu);
       const int w = int(box.xh - box.xl), h = int(box.yh - box.yl);
       rows[int(c.place.y)].push_back({int(c.place.x), int(c.place.x) + w, true});
-      if (h > row_h + 1 || m.klass.starts_with("BLOCK")) {  // a macro is not a row cell, whatever its height
+      if (h > row_h + 1 || m.klass.starts_with("BLOCK")) {
         cover(box, int(c.place.y));
-        continue;
-      }
-      const auto parts = row_parts.find(int(c.place.y));
-      bool legal = false;
-      if (parts != row_parts.end() && ph::orientation_allowed(m, c.place.orientation)
-          && (c.place.orientation == row_orient.at(int(c.place.y)) || c.place.orientation == mirrored(row_orient.at(int(c.place.y))))) {
-        for (const auto& [lo, hi] : parts->second) {
-          legal = legal || (c.place.x >= lo && c.place.x + w <= hi && (int(c.place.x) - parts->second.front().first) % site == 0);
+        if (!m.klass.starts_with("CORE")) {
+          continue;
         }
+      }
+      bool legal = h > 0 && h % row_h == 0 && ph::orientation_allowed(m, c.place.orientation);
+      for (int64_t dy = 0; legal && dy < h; dy += row_h) {
+        const auto band = sites.find(c.place.y + dy);
+        legal = band != sites.end() && std::ranges::any_of(band->second, [&](const ph::Row* row) {
+                  const auto o = ph::row_site_at(tech, *row, m, c.place.x, w, out.dbu);
+                  return o && (dy != 0 || c.place.orientation == *o || c.place.orientation == mirrored(*o));
+                });
       }
       if (!legal) {
         ++off_site;
@@ -11674,9 +11712,6 @@ struct Router {
     stat["verify_end_to_end"] = end_to_end;
     stat["verify_facing_ends"] = facing;
     stat["verify_min_length"] = min_len;
-    stat["verify_cut_spacing"] = cut_space;
-    stat["verify_cut_layer_spacing"] = cut_layer_space;
-    stat["verify_cut_duplicate"] = cut_dup;
     stat["verify_wide_spacing"] = wide;
     stat["verify_cell_overlap"] = overlaps;
     stat["verify_cell_off_site"] = off_site;
@@ -11694,7 +11729,10 @@ struct Router {
       std::cerr << "verify " << x.kind << ' ' << x.layer << ' ' << x.nets << " (" << x.xl << ' ' << x.yl << ") (" << x.xh << ' ' << x.yh << ")\n";
     }
     if (routed) {
-      *routed = std::move(out);
+      *routed = parsed.use_count() == 1 ? std::move(*parsed) : *parsed;
+    } else if (keep_parse && written && written_path == def) {
+      parsed_text = written;
+      parsed_def = std::move(parsed);
     }
   }
 
@@ -11736,6 +11774,49 @@ struct Router {
       return true;
     }
     return false;
+  }
+
+  // ---------- the delivered DEF ----------
+  // The text write_def last delivered to written_path (with keep_written), for the reads of that file that follow: the
+  // verify, the undo of a via-reduction round, the chunk check and route_frame's hand-off read it from memory. The
+  // verify keeps its parse of that text (with keep_parse) for a later read of the same text. The text is shared with the
+  // undo copies of the post-route rounds, which go back to it; the parse is not (drop_parse): a round that changes the
+  // route makes it stale, and holding it beside the undo copy and the round's own parse would raise peak memory.
+  bool keep_written = false, keep_parse = false;
+  std::string written_path;
+  std::shared_ptr<const std::string> written;
+  std::shared_ptr<const std::string> parsed_text;  // the text parsed_def was read from (read_def_snapshot with tech)
+  std::shared_ptr<ph::Floorplan> parsed_def;
+  void drop_parse() {
+    parsed_def.reset();
+    parsed_text.reset();
+  }
+  // The kept parse when it is of the text last delivered to `def`, else null.
+  std::shared_ptr<ph::Floorplan> kept_parse(const std::string& def) const {
+    if (written && written_path == def && parsed_def && parsed_text && (parsed_text == written || *parsed_text == *written)) {
+      return parsed_def;
+    }
+    return nullptr;
+  }
+  // `def` read as read_def_snapshot(def, &tech) reads it (full: as read_def does); from memory when this router
+  // delivered the text there.
+  ph::Floorplan read_delivered(const std::string& def, bool full) const {
+    if (written && written_path == def) {
+      return full ? ph::read_def_text(*written, def) : ph::read_def_snapshot_text(*written, def, &tech);
+    }
+    return full ? ph::read_def(def) : ph::read_def_snapshot(def, &tech);
+  }
+  // The same read for the routed floorplan handed to route_frame's caller: the kept parse of the same text goes with it
+  // when it is that floorplan.
+  ph::Floorplan take_delivered(const std::string& def, bool full) {
+    if (auto kept = kept_parse(def)) {
+      drop_parse();
+      auto read = kept.use_count() == 1 ? std::move(*kept) : *kept;
+      if (!full || ph::snapshot_as_full_read(read)) {
+        return read;
+      }
+    }
+    return read_delivered(def, full);
   }
 
   // ---------- output ----------
@@ -12054,8 +12135,31 @@ struct Router {
     if (net != nets.size() || component != fp.components.size() - gap_width.size()) {
       throw std::runtime_error("DEF output record count differs from parsed floorplan");
     }
+    written.reset();
     std::ofstream out_file(out);
     out_file.exceptions(std::ios::failbit | std::ios::badbit);
+    if (keep_written) {  // the same bytes, kept for the reads of the file that follow
+      size_t size = src.size();
+      for (const auto& edit : edits) {
+        size += edit.value.size();
+        size -= edit.length;
+      }
+      std::string text;
+      text.reserve(size);
+      size_t copied = 0;
+      for (auto& edit : edits) {  // each wire string is freed once copied: the wires are not held twice
+        text.append(src, copied, edit.offset - copied);
+        text += edit.value;
+        std::string().swap(edit.value);
+        copied = edit.offset + edit.length;
+      }
+      text.append(src, copied);
+      out_file << text;
+      out_file.close();
+      written = std::make_shared<const std::string>(std::move(text));
+      written_path = out;
+      return;
+    }
     size_t copied = 0;
     for (const auto& edit : edits) {
       out_file.write(src.data() + copied, edit.offset - copied);
@@ -12393,7 +12497,11 @@ std::vector<bool> contained_routes(const Router& router, const std::string& def)
   if (!file.eof() || boxes.empty()) {
     throw std::invalid_argument("cannot read chunk region rectangles from " + router.opt.chunk_region);
   }
-  const auto frame = ph::read_def_snapshot(def, &router.tech);
+  auto read = router.kept_parse(def);
+  if (!read) {
+    read = std::make_shared<ph::Floorplan>(router.read_delivered(def, false));
+  }
+  const ph::Floorplan& frame = *read;
   const Chunk_boundary boundary(router.tech, frame, std::move(boxes));
   // The written DEF is expected to list the router's nets in order. Match by name so a reordered writer cannot shift them.
   std::unordered_map<std::string_view, size_t> written;
@@ -12486,6 +12594,10 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
     }
   }
   const double t0 = now_s(), c0 = cpu_s();
+  // The delivered text stays in memory for the reads of it below and route_frame's hand-off; the parse of it is kept
+  // for those that can take it.
+  r.keep_written = r.keep_written || r.opt.verify || routed_frame || !r.opt.chunk_region.empty();
+  r.keep_parse = r.keep_parse || routed_frame || !r.opt.chunk_region.empty();
   r.pin_slack = frame.pin_slack;
   for (const auto& stub : frame.edge_stubs) {
     r.kept_stubs[{stub.pin, stub.layer, int(stub.across), int(stub.pin_lo)}] = {int(stub.lo), int(stub.hi)};
@@ -12616,12 +12728,14 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
     for (size_t i = 0; i < r.nets.size(); ++i) {
       index.emplace(r.nets[i].name, int(i));
     }
+    r.drop_parse();  // the rounds change the route: neither they nor the undo copy hold the verified text's parse
     auto keep = std::make_unique<Router>(r);
     const auto slurp = [](const std::string& path) {
       std::ifstream in(path, std::ios::binary);
       return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     };
-    const std::string written = slurp(frame.output_def);
+    // the verified text, delivered again when the pass is undone
+    const auto written = r.written && r.written_path == frame.output_def ? r.written : std::make_shared<const std::string>(slurp(frame.output_def));
     // A round whose verify finds more is tried again from the verified route with the nets it changed that a new
     // finding names left as they were; at most three rounds.
     std::vector<char> frozen(r.nets.size(), 0);
@@ -12681,7 +12795,7 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
       }
       r = std::move(*keep);
       r.stat = std::move(restored);
-      std::ofstream(frame.output_def, std::ios::binary | std::ios::trunc) << written;
+      std::ofstream(frame.output_def, std::ios::binary | std::ios::trunc) << *written;
       r.write_verify_report();
     }
     r.stat["via_reduce_rounds"] = rounds;
@@ -12703,6 +12817,7 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
     const auto before = r.verify_found.size();
     const auto geometry_before = geometry();
     const double w0 = now_s(), c0r = cpu_s();
+    r.drop_parse();  // the round changes the route: neither it nor the undo copy hold the verified text's parse
     auto keep = std::make_unique<Router>(r);
     for (const int ni : victims) {
       r.rip(ni);
@@ -12894,17 +13009,60 @@ static Outcome outcome(const Router& router, std::string stats) {
   return result;
 }
 
-Outcome route_frame(const Frame& frame, const Settings& settings, ph::Floorplan* routed) {
+Outcome route_frame(const Frame& frame, const Settings& settings, ph::Floorplan* routed, Delivered_def* delivered) {
   Router router;
   router.opt = settings;
   router.hints = frame.gcell_hints;
+  router.keep_written = router.keep_parse = delivered != nullptr;
+  if (delivered) {
+    *delivered = {};  // what an earlier route handed on is not held through this one
+  }
   std::ostringstream summary;
   run(router, frame, settings.report, settings.agent, summary, routed);
   if (routed && (!settings.verify || settings.verify_repair > 0 || settings.via_reduce > 0)) {
-    *routed = router.fp.snapshot_ndr.net_rules.empty() && router.fp.snapshot_ndr.library_rules.empty() ? ph::read_def(frame.output_def)
-                                                                                                       : ph::read_def_snapshot(frame.output_def, &router.tech);
+    *routed = router.take_delivered(frame.output_def, router.fp.snapshot_ndr.net_rules.empty() && router.fp.snapshot_ndr.library_rules.empty());
+  }
+  if (delivered) {
+    const bool mine = router.written && router.written_path == frame.output_def;
+    *delivered = {frame.output_def, mine ? router.written : nullptr, mine ? router.kept_parse(frame.output_def) : nullptr};
   }
   return outcome(router, summary.str());
+}
+
+// Whether `file` holds exactly `text`: compared block by block, so the file is not held in memory beside the text.
+static bool file_holds(const std::string& file, const std::string& text) {
+  std::ifstream in(file, std::ios::binary);
+  if (!in) {
+    return false;
+  }
+  std::vector<char> block(size_t{1} << 20);
+  size_t at = 0;
+  for (;;) {
+    in.read(block.data(), std::streamsize(block.size()));
+    const auto got = size_t(in.gcount());
+    if (got > text.size() - at || std::string_view(block.data(), got) != std::string_view(text).substr(at, got)) {
+      return false;
+    }
+    at += got;
+    if (got < block.size()) {
+      return !in.bad() && at == text.size();
+    }
+  }
+}
+
+ph::Floorplan Delivered_def::take(const std::string& file) {
+  const auto kept_text = std::move(text);
+  auto kept = std::move(parse);
+  if (kept_text && file == path && file_holds(file, *kept_text)) {
+    if (kept) {
+      auto read = kept.use_count() == 1 ? std::move(*kept) : *kept;
+      if (ph::snapshot_as_full_read(read)) {
+        return read;
+      }
+    }
+    return ph::read_def_text(*kept_text, file);
+  }
+  return ph::read_def(file);
 }
 
 std::map<std::string, int64_t> legalize_frame(const Frame& frame, const Settings& settings, ph::Floorplan& legal) {
@@ -12924,13 +13082,14 @@ std::map<std::string, int64_t> legalize_frame(const Frame& frame, const Settings
 std::function<Outcome()> fixed_route_verifier(const Frame& frame, const Settings& settings) {
   // The candidate file is first written after the search has chosen its wires.
   return [router = std::shared_ptr<Router>{}, lefs = frame.lefs, def = frame.input_def, settings]() mutable {
+    std::shared_ptr<ph::Floorplan> input;  // the first check is of the text the setup has just read
     if (!router) {
       auto fresh = std::make_shared<Router>();
       fresh->opt = settings;
-      fresh->setup(lefs, def);
+      fresh->setup(lefs, def, nullptr, &input);
       router = std::move(fresh);
     }
-    router->verify(def);
+    router->verify(def, nullptr, std::move(input));
     std::ostringstream counts;
     for (const auto& [key, value] : router->stat) {
       if (key.starts_with("verify_")) {

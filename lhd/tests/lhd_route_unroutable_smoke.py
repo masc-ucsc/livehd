@@ -34,9 +34,9 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
         '--set', 'synth.place.legroute.plan.tile_rounds=1']
 
 
-def run(name, extra=(), code=0):
+def run(name, extra=(), code=0, *, options=base):
     result = root / (name + '.json')
-    command = base + list(extra) + ['--workdir', str(root / name), '--result-json', str(result),
+    command = options + list(extra) + ['--workdir', str(root / name), '--result-json', str(result),
                                     '--emit-dir', f'def:{root / name}_def']
     p = subprocess.run(command, capture_output=True, text=True, timeout=180)
     value = json.loads(result.read_text() if result.exists() else p.stdout)
@@ -53,8 +53,32 @@ legroute = real_passes['qor']['place']['legroute']
 assert not legroute['failure']['failed'] and legroute['failure']['model'] == 'real', legroute['failure']
 assert legroute['comfort_failure']['failed'] and legroute['verdict_seconds'] > 0, legroute['comfort_failure']
 
+# One restart is available. The real plan fits on the original core despite the steering overflow.
+grow = ['synth.place.legroute.area_restarts=1' if arg == 'synth.place.legroute.area_restarts=0' else arg for arg in base]
+kept, _ = run('kept', ['--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native', '--set', 'synth.place.io_resynth=0',
+                       '--set', 'synth.place.legroute.real_share=0.8', '--set', 'synth.place.legroute.pre_growth=true',
+                       '--set', 'synth.fanout.audit=true'], options=grow)
+selection = json.loads((root / 'kept/synth/place/final/legroute_plan_selection.json').read_text())
+assert selection['outcome'] == 'growth_avoided' and selection['overflow_left'], selection
+assert selection['pre_growth']['avoided'] and not selection['failure']['failed'], selection['pre_growth']
+assert kept['qor']['place']['route']['complete'], kept['qor']['place']['route']
+
+routed = json.loads((root / 'kept/synth/place/fanout_routed.json').read_text())
+assert routed['stage'] == 'routed' and routed['unresolved'] == 0 and routed['nets'], routed
+
 # 5% of the tracks for the verdict too: the global router fails, so the flow stops before the detailed route.
 IMPOSSIBLE = ['--set', 'synth.place.legroute.real_share=0.05']
+# A failing real plan reaches the native callback during final placement.
+# No safe remap can fit this core. Suppress the outer area retry to inspect the original request.
+run('rejected', IMPOSSIBLE + ['--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
+                              '--set', 'synth.place.io_resynth=0', '--set', 'synth.place.legroute.pre_growth=true',
+                              '--set', 'synth.place.handoff.taps=false', '--set', 'synth.place.area_restarts=0'],
+    code=7, options=grow)
+rejected = json.loads((root / 'rejected/pre_growth_trial0.json').read_text())
+probe = rejected['pre_growth']
+assert rejected['outcome'] == 'area_restart' and probe['tried'] and not probe['avoided'], probe
+assert probe['remap']['pressure_cells'] == probe['pressure_cells'] > 0 and not probe['remap']['accepted'], probe
+
 stopped, log = run('stopped', IMPOSSIBLE, code=13)
 assert stopped['status'] == 'fail' and stopped['error']['class'] == 'unroutable', stopped.get('error')
 message = stopped['error']['message']

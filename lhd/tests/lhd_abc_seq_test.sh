@@ -322,7 +322,7 @@ if selected registers; then
   rsrun pass color synth --top abc_resetless_sync lg:"$RSD/lg" --workdir "$RSD/w2"
   rsrun pass partition --top abc_resetless_sync lg:"$RSD/lg" --emit-dir lg:"$RSD/re" --workdir "$RSD/w3"
   rsqor=()
-  [ "$MAPPER" = abc ] || rsqor=(--emit-dir report:"$RSD")
+  [ "$MAPPER" = abc ] || rsqor=(--set pass.usyn.tmap=abc --emit-dir report:"$RSD")
   rsrun pass "$MAPPER" --top abc_resetless_sync lg:"$RSD/lg" --emit-dir lg:"$RSD/net" --set synth.liberty="$LIB" \
     ${rsqor[@]+"${rsqor[@]}"} --workdir "$RSD/w4"
   prepare_models "$LIB" plain
@@ -387,7 +387,7 @@ run_qn() {
   prepare_models "$QLIB" qn
   prepare_fixture "lhd/tests/${fix}.prp" "$top" "qn_$fix" synth
   cp -R "$W/base_qn_$fix/lg" "$d/lg"
-  local qorset=(--emit-dir report:"$d/rep")
+  local qorset=(--set "pass.$MAPPER.tmap=abc" --emit-dir report:"$d/rep")
   qrun pass "$MAPPER" --top "$top" lg:"$d/lg" --emit-dir lg:"$d/net" --emit-dir verilog:"$d/netv" \
     --set synth.liberty="$QLIB" "${qorset[@]}" "$@" --workdir "$d/w4"
   qrun lec --impl lg:"$d/net" --ref lg:"$W/base_qn_$fix/re" --lib lg:"$W/models_qn" --top "$top" \
@@ -492,7 +492,7 @@ if selected registers; then
   arrun pass color synth --top abc_async_reset lg:"$ARD/lg" --workdir "$ARD/w2"
   arrun pass partition --top abc_async_reset lg:"$ARD/lg" --emit-dir lg:"$ARD/re" --workdir "$ARD/w3"
   arqor=()
-  [ "$MAPPER" = abc ] || arqor=(--emit-dir report:"$ARD")
+  [ "$MAPPER" = abc ] || arqor=(--set pass.usyn.tmap=abc --emit-dir report:"$ARD")
   arrun pass "$MAPPER" --top abc_async_reset lg:"$ARD/lg" --emit-dir lg:"$ARD/net" --set synth.liberty="$LIB" \
     ${arqor[@]+"${arqor[@]}"} --workdir "$ARD/w4"
   prepare_models "$LIB" plain

@@ -153,6 +153,8 @@ protected:
     gu::set_bits(out, 1);
     return out;
   }
+  void fork_library(bool mixed, bool accessible);
+  void fork_trial(bool mixed, unsigned left_loads, bool accessible);
   void add_allowed_buffer_variant() {
     // The small checked-in library contains only buf_1. Add a distinct,
     // stronger identity with the same pin/footprint and legal physical shape.
@@ -253,6 +255,309 @@ protected:
     }
   }
 };
+void Buffer_repair::fork_library(bool mixed, bool accessible) {
+  std::filesystem::create_directories(options.output_dir);
+  std::ifstream lib_input(options.liberty);
+  std::string lib{std::istreambuf_iterator<char>(lib_input), {}};
+  std::string master = "cell(FORK) { area: 1; pin(A) {direction: input; capacitance: 0.001;} ";
+  for (const auto* name : {"X", "Z"}) {
+    const auto* function = mixed && std::string_view(name) == "Z" ? "!A" : "A";
+    master += std::string("pin(") + name + ") {direction: output; max_fanout: 4; function: \"" + function + "\"; timing() { related_pin: \"A\"; ";
+    for (const auto* arc : {"cell_rise", "cell_fall", "rise_transition", "fall_transition"}) {
+      master += std::string(arc) + "(scalar) {values(\"0.01\");} ";
+    }
+    master += "}}";
+  }
+  lib.insert(lib.rfind('}'), master + "}\n");
+  options.liberty = options.output_dir + "/fork.lib";
+  std::ofstream(options.liberty) << lib;
+  const std::string base = "sky130_fd_sc_hd__buf_1";
+  std::ifstream lef_input(options.lefs.back());
+  std::string lef{std::istreambuf_iterator<char>(lef_input), {}};
+  const auto start = lef.find("MACRO " + base), end = lef.find("  OBS", start);
+  ASSERT_NE(start, std::string::npos);
+  ASSERT_NE(end, std::string::npos);
+  auto macro = lef.substr(start, end - start);
+  macro = std::regex_replace(macro, std::regex(base), "FORK");
+  options.lefs.push_back(options.output_dir + "/fork.lef");
+  std::ofstream(options.lefs.back()) << "VERSION 5.8 ;\n"
+                                     << macro
+                                     << (accessible ? "  PIN Z\n    DIRECTION OUTPUT ;\n    USE SIGNAL ;\n    PORT\n      LAYER li1 ;\n"
+                                                      "      RECT 0.550 0.255 0.800 0.760 ;\n    END\n  END Z\n" : "")
+                                     << "END FORK\nEND LIBRARY\n";
+}
+void Buffer_repair::fork_trial(bool mixed, unsigned left_loads, bool accessible) {
+  fork_library(mixed, accessible);
+  const std::string base = "sky130_fd_sc_hd__buf_1";
+  auto in = graph->get_input_pin("a");
+  const auto left = gate(base, "left", in), right = gate(mixed ? "sky130_fd_sc_hd__inv_1" : base, "right", in);
+  for (int i = 0; i < 8; ++i) {
+    const auto name = "z" + std::to_string(i);
+    graph->get_io()->add_output(name, i + 1);
+    graph->get_io()->set_bits(name, 1);
+    graph->get_output_pin(name).connect_driver(gate("sky130_fd_sc_hd__inv_1", "load" + std::to_string(i), static_cast<unsigned>(i) < left_loads ? left : right));
+  }
+  graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__inv_1", "direct", in));
+  for (int k = 0; k < 2; ++k) {
+    const auto name = std::format("direct{}", k);
+    graph->get_io()->add_output(name, 9 + k);
+    graph->get_io()->set_bits(name, 1);
+    graph->get_output_pin(name).connect_driver(gate("sky130_fd_sc_hd__inv_1", name + "_inv", in));
+  }
+  options.virtual_buffer_fanout = 4;
+  Repair_result result;
+  result.placed = place(*graph, flat, options);
+  result.timing.emplace();
+  result.timing->area = 100;
+  result.timing->delay = 10;
+  result.timing->hold_wns = 1;
+  const auto before = result.placed.graph;
+  auto planning = options;
+  planning.pair_virtual_buffers = planning.plan_global_buffers = true;
+  const auto drive = global_buffer_drive(planning, *before);
+  EXPECT_EQ(drive.forks.size(), accessible && !mixed ? 1U : 0U);
+  if (!drive.forks.empty()) {
+    EXPECT_TRUE(drive.forks.front().fits(4, 4));
+    EXPECT_FALSE(drive.forks.front().fits(5, 3));
+    EXPECT_FALSE(drive.forks.front().fits(3, 5));
+  }
+  std::set<std::string> branches{"left"};
+  if (!mixed) {
+    branches.insert("right");
+  }
+  const std::set<std::string> protected_names{"direct", "direct0_inv", "direct1_inv"};
+  unsigned attempts = 0;
+  auto trial = [&](const auto& state) {
+    ++attempts;
+    EXPECT_NE(state.graph, before);
+    EXPECT_NE(state.parasitics, result.placed.parasitics);
+    Timing_feedback feedback = *result.timing;
+    feedback.area = 99;
+    feedback.hold_wns = -1;
+    return feedback;
+  };
+  EXPECT_EQ(pack_virtual_forks(result, options, trial, branches, protected_names), 0u);
+  EXPECT_EQ(result.placed.graph, before);
+  if (!accessible || left_loads != 4) {
+    EXPECT_EQ(attempts, 0U);
+    return;
+  }
+  EXPECT_EQ(attempts, mixed ? 1u : 2u);
+  if (!mixed) {
+    // Replay the physical pin order first. A hold failure can try the opposite
+    // order once. Stale pin names invalidate the reservation before evaluation.
+    auto prior = result.placed.buffer_plan;
+    auto hints = std::make_shared<gcell::Hints>();
+    auto& tree = hints->buffers["a"];
+    tree.instances = {"left", "right"};
+    tree.forks.push_back({0, 1, "FORK", "A", "Z", "X"});
+    result.placed.buffer_plan = hints;
+    std::vector<std::string> tried;
+    const auto reject = [&](const auto& state) {
+      const auto reader = state.graph->get_output_pin("z0").get_driver_pin().get_master_node();
+      tried.emplace_back(reader.get_sink_pin("A").get_driver_pin().get_pin_name());
+      return trial(state);
+    };
+    EXPECT_EQ(pack_virtual_forks(result, planning, reject, branches, protected_names), 0u);
+    EXPECT_EQ(tried, (std::vector<std::string>{"Z", "X"}));
+    tree.forks.front().output0 = "missing";
+    tried.clear();
+    EXPECT_EQ(pack_virtual_forks(result, planning, reject, branches, protected_names), 0u);
+    EXPECT_TRUE(tried.empty());
+    EXPECT_EQ(result.placed.graph, before);
+    result.placed.buffer_plan = std::move(prior);
+  }
+  const auto accept = [&](const auto& state) {
+    auto feedback = trial(state);
+    // Same-phase outputs can differ in drive. Only the swapped assignment meets hold here.
+    const auto load = state.graph->get_output_pin("z0").get_driver_pin().get_master_node();
+    if (mixed || load.get_sink_pin("A").get_driver_pin().get_pin_name() == "Z") {
+      feedback.hold_wns = 1;
+    }
+    return feedback;
+  };
+  unsigned removed = 0;
+  ASSERT_EQ(pack_virtual_forks(result, options, accept, branches, protected_names, &removed), 1u);
+  EXPECT_EQ(removed, mixed ? 0u : 1u);
+  EXPECT_EQ(result.placed.graph->get_input_pin("a").out_edges().size(), 4u);
+  for (int i = 0; i < 8; ++i) {
+    const auto gate_node = result.placed.graph->get_output_pin(std::format("z{}", i)).get_driver_pin().get_master_node();
+    const auto pin = gate_node.get_sink_pin("A").get_driver_pin();
+    ASSERT_EQ(pin.get_master_node().get_subnode_io()->get_name(), "FORK");
+    if (mixed) {
+      EXPECT_EQ(pin.get_pin_name(), i < 4 ? "X" : "Z");
+    }
+  }
+  const auto path = options.output_dir + "/paired.def";
+  physical::write_def(result.placed.floorplan, path);
+  const auto frame = physical::read_def(path);
+  EXPECT_EQ(std::ranges::count_if(frame.components, [](const auto& c) { return c.macro == "FORK"; }), 1);
+  std::set<std::string> outputs;
+  unsigned inputs = 0;
+  for (const auto& c : frame.components) {
+    if (c.macro != "FORK") {
+      continue;
+    }
+    for (const auto& net : frame.nets) {
+      for (const auto& pin : net.connections) {
+        if (pin.instance == c.name) {
+          if (pin.pin == "A") {
+            ++inputs;
+          } else {
+            outputs.emplace(pin.pin.str());
+            EXPECT_EQ(net.connections.size(), 5U);
+          }
+        }
+      }
+    }
+  }
+  EXPECT_EQ(inputs, 1u);
+  EXPECT_EQ(outputs, (std::set<std::string>{"X", "Z"}));
+}
+
+TEST_F(Buffer_repair, VirtualForkKeepsBothPhysicalOutputsAndRollsBackTogether) { fork_trial(false, 4, true); }
+TEST_F(Buffer_repair, VirtualForkKeepsInvertedReaders) { fork_trial(true, 4, true); }
+TEST_F(Buffer_repair, VirtualForkRejectsOverloadedLane) { fork_trial(false, 5, true); }
+TEST_F(Buffer_repair, VirtualForkRejectsMissingTerminal) { fork_trial(false, 4, false); }
+
+TEST_F(Buffer_repair, DeferredForkCanSpendTheLastCellWithoutReservingTwoBuffers) {
+  fork_library(false, true);
+  for (unsigned i = 0; i < 11; ++i) {
+    const auto name = i ? std::format("out{}", i) : "y";
+    if (i) {
+      graph->get_io()->add_output(name, i);
+      graph->get_io()->set_bits(name, 1);
+    }
+    graph->get_output_pin(name).connect_driver(gate("sky130_fd_sc_hd__inv_1", std::format("read{}", i), graph->get_input_pin("a")));
+  }
+  options.utilization = .2;
+  auto placed = place(*graph, flat, options);
+  options.virtual_buffers = options.buffers_after_gr = options.realizing_buffers = options.plan_global_buffers = true;
+  options.virtual_buffer_fanout = 4;
+  initialize_growth_budget(*placed.graph, options);
+  options.growth_budget->fraction = 0;
+  options.growth_budget->electrical_fraction = .1;
+  auto& route = options.legroute_options;
+  route.keep_edge_capacity = true;
+  route.buffer_drive = global_buffer_drive(options, *placed.graph);
+  ASSERT_EQ(route.buffer_drive.max_cells, 1u);
+  Legroute_plan_report report;
+  placed.buffer_plan = std::make_shared<gcell::Hints>(global_route_hints(placed.floorplan, options, &report));
+  ASSERT_TRUE(placed.buffer_plan->buffers.empty());
+  ASSERT_EQ(report.buffer_demand.worst_root, 11u);
+  ASSERT_FALSE(legroute_failure(report, false, "real").failed);
+  const auto original = placed.graph;
+  unsigned attempts = 0;
+  bool reject = true;
+  Legroute_plan_report packed;
+  const auto measure = [&](const Result& state) {
+    Timing_feedback feedback;
+    feedback.delay = 10;
+    feedback.hold_wns = 1;
+    if (state.graph != original) {
+      ++attempts;
+      EXPECT_EQ(count(state, "__gr_fork_"), 1u);
+      EXPECT_EQ(state.graph->get_input_pin("a").out_edges().size(), 4u);
+      feedback.hold_wns = reject ? -1 : 1;
+      if (!reject) {
+        auto check = options;
+        check.legroute_options.buffer_drive = {};
+        global_route_hints(state.floorplan, check, &packed, feedback);
+      }
+    }
+    return feedback;
+  };
+  EXPECT_EQ(expand_virtual_buffers(placed, options, measure).placed.graph, original);
+  options.pair_virtual_buffers = true;
+  options.growth_budget->electrical_fraction = 0;
+  EXPECT_EQ(expand_virtual_buffers(placed, options, measure).placed.graph, original);
+  EXPECT_EQ(attempts, 0u);
+  options.growth_budget->electrical_fraction = .1;
+  auto rollback = expand_virtual_buffers(placed, options, measure);
+  EXPECT_EQ(attempts, 2u);
+  EXPECT_EQ(rollback.placed.graph, original);
+  EXPECT_EQ(rollback.placed.parasitics, placed.parasitics);
+  EXPECT_EQ(rollback.placed.buffer_plan, placed.buffer_plan);
+  EXPECT_EQ(original->get_input_pin("a").out_edges().size(), 11u);
+  reject = false;
+  // Good slack still leaves a track shortage. Measure the packed frame independently.
+  EXPECT_EQ(expand_virtual_buffers(placed, options, measure).placed.graph, original);
+  EXPECT_TRUE(legroute_failure(packed, false, "real").failed);
+  EXPECT_GT(packed.overflow_tracks, 0u);
+  // A wider tile has room for the fork. The steering limit alone cannot veto the real plan.
+  route.tile_rows = 8;
+  route.retained_tile_width = 20000;
+  route.hard_pin_limit = 2.75;
+  placed.buffer_plan = std::make_shared<gcell::Hints>(global_route_hints(placed.floorplan, options, &report));
+  ASSERT_FALSE(legroute_failure(report, false, "real").failed);
+  Virtual_expansion stats;
+  auto accepted = expand_virtual_buffers(placed, options, measure, &stats);
+  ASSERT_EQ(stats.paired_buffers, 1u);
+  EXPECT_EQ(packed.hard_pin_excess, 1u);
+  EXPECT_FALSE(legroute_failure(packed, false, "real").failed);
+  EXPECT_EQ(stats.buffers, 1u);
+  EXPECT_EQ(stats.expanded, 1u);
+  EXPECT_EQ(accepted.realized_roots, (std::vector<std::string>{"a"}));
+  EXPECT_EQ(accepted.placed.floorplan.components.size(), placed.floorplan.components.size() + 1);
+  EXPECT_NE(accepted.placed.buffer_plan, placed.buffer_plan);
+  EXPECT_EQ(accepted.placed.graph->get_input_pin("a").out_edges().size(), 4u);
+  std::map<std::string, size_t> lanes;
+  for (auto node : accepted.placed.graph->body().nodes()) {
+    if (node.get_name().starts_with("__gr_fork_")) {
+      EXPECT_EQ(node.get_subnode_io()->get_name(), "FORK");
+      for (auto pin : node.out_sorted_pins()) {
+        lanes.emplace(pin.get_pin_name(), pin.out_edges().size());
+      }
+    }
+  }
+  EXPECT_EQ(lanes, (std::map<std::string, size_t>{{"X", 4}, {"Z", 4}}));
+  EXPECT_EQ(write_def_fanout(accepted.placed.floorplan, accepted.placed, options, options.output_dir + "/fork.json", false), 0u);
+}
+
+TEST_F(Buffer_repair, DeferredFanoutIsVisibleAndNeverPassesAsRealized) {
+  const auto source_pin = graph->get_input_pin("a");
+  for (int i = 0; i < 5; ++i) {
+    const auto name = i == 0 ? std::string("y") : std::format("y{}", i);
+    if (i) {
+      graph->get_io()->add_output(name, i);
+      graph->get_io()->set_bits(name, 1);
+    }
+    graph->get_output_pin(name).connect_driver(gate("sky130_fd_sc_hd__inv_1", std::format("g{}", i), source_pin));
+  }
+  const auto state = place(*graph, flat, options);
+  options.virtual_buffer_fanout = options.reset_fanout = 4;
+  options.hold_buffers = true;
+  const auto path = options.output_dir + "/fanout.json";
+  const auto check = [&](bool routed, bool reset) {
+    auto view = state;
+    if (reset) {
+      view.prects.reset_ports.insert("a");
+    }
+    EXPECT_EQ(write_def_fanout(view.floorplan, view, options, path, routed), 1u);
+    std::ifstream in(path);
+    const std::string text{std::istreambuf_iterator<char>(in), {}};
+    rapidjson::Document audit;
+    audit.Parse(text.c_str());
+    ASSERT_FALSE(audit.HasParseError()) << text;
+    EXPECT_FALSE(audit["passes"].GetBool());
+    EXPECT_EQ(audit["data_trees_held"].GetBool(), !routed);
+    EXPECT_EQ(audit["over"].GetUint(), 1u);
+    EXPECT_EQ(audit["excess"].GetUint(), 1u);
+    EXPECT_EQ(audit["deferred"].GetUint(), !routed && !reset ? 1u : 0u);
+    for (const auto& net : audit["nets"].GetArray()) {
+      if (std::string_view(net["driver"].GetString()) == "a") {
+        EXPECT_STREQ(net["status"].GetString(), !routed && !reset ? "deferred" : "over");
+        EXPECT_EQ(net["loads"].GetUint(), 5u);
+        return;
+      }
+    }
+    FAIL() << text;
+  };
+  check(false, false);
+  check(true, false);
+  check(false, true);
+}
+
 TEST_F(Buffer_repair, Gcell_size_limit_stops_at_next_occupant_or_tile_edge) {
   const auto& tech = options.technology().lef;
   const auto& master = tech.macros.at("sky130_fd_sc_hd__buf_1");
@@ -333,6 +638,22 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupKeepsTreesWiderThanTheCap) {
   hhds::GraphLibrary third;
   EXPECT_EQ(remove_synthesis_buffers(*graph, third, options).removed, 1U);
 }
+TEST_F(Buffer_repair, OnlyTheDrivingRegionTightensThePhysicalTree) {
+  const auto first = gate("sky130_fd_sc_hd__inv_1", "local", graph->get_input_pin("a"));
+  const auto other = gate("sky130_fd_sc_hd__inv_1", "other", first);
+  first.get_master_node().attr(attrs::synth_region_id).set(7);
+  other.get_master_node().attr(attrs::synth_region_id).set(8);
+  graph->get_output_pin("y").connect_driver(other);
+  options.plan_global_buffers = true;
+  options.region_fanout[7] = 3;
+  const auto placed = place(*graph, flat, options);
+  const auto drive = global_buffer_drive(options, *placed.graph);
+  ASSERT_TRUE(drive.owner_limits);
+  ASSERT_EQ(drive.owner_limits->size(), 1u);
+  EXPECT_EQ(drive.owner_limits->at("local"), 3u);
+  EXPECT_GT(drive.fanout, 3u);
+}
+
 TEST_F(Buffer_repair, WirelengthMovesOrCopiesOneRootOnAPrivatePlacement) {
   // Only the root is a virtual target. An unrelated sink keeps the input
   // net's bounding box wide, so an extra local driver does not lengthen it.
@@ -730,6 +1051,23 @@ TEST_F(Buffer_repair, FrozenRailDistributionDoesNotReuseBufferedPlacement) {
   EXPECT_EQ(frozen, run(true, false, 0));
   EXPECT_NE(frozen, run(true, true, 0));  // Same rail topology, different repair permission.
   EXPECT_EQ(buffered, run(false, false, 1));
+  // Keep the graph and all rail settings fixed while varying the data tree policy.
+  options.virtual_buffers = true;
+  const auto singles = run(false, false, 1);
+  options.pair_virtual_buffers = true;
+  const auto paired = run(false, false, 1);
+  EXPECT_NE(singles, paired);
+  EXPECT_EQ(paired, run(false, false, 1));
+  options.virtual_buffer_fanout = 12;
+  const auto capped = run(false, false, 1);
+  EXPECT_NE(capped, paired);
+  options.region_fanout[7] = 8;
+  const auto local = run(false, false, 1);
+  EXPECT_NE(local, capped);
+  options.legroute_pre_growth = true;
+  EXPECT_NE(local, run(false, false, 1));
+  options.legroute_pre_growth = false;
+  EXPECT_EQ(local, run(false, false, 1));
 }
 
 TEST_F(Buffer_repair, SynthesisBufferCleanupProtectsControlsAcrossHierarchy) {
@@ -1100,6 +1438,55 @@ TEST_F(Buffer_repair, SingleCellLegalizationKeepsEveryExistingNeighborFixed) {
   EXPECT_TRUE(qor["eco"]["single_cell"].GetBool());
   equivalent(after);
 }
+TEST_F(Buffer_repair, PreGrowthRemapsOnlySlackRichCellsAndRechecksTheGrid) {
+  auto pin = graph->get_input_pin("a");
+  for (unsigned i = 0; i < 5; ++i) {
+    pin = gate("sky130_fd_sc_hd__inv_1", std::format("i{}", i), pin);
+  }
+  graph->get_output_pin("y").connect_driver(pin);
+  options.utilization = .15;
+  auto initial = place(*graph, flat, options);
+  for (const auto& n : initial.graph->body().nodes()) {
+    gu::Placement_block::set(n, "region");
+  }
+  Color_request request;
+  request.goal = Color_request::Goal::area;
+  request.prover = "native";
+  request.max_colors = 1;
+  request.pressure_cells = {"i1", "i2", "i3"};
+  const std::vector<std::pair<std::string, synth::Cone_provider>> providers{
+      {"native", [](const auto& logic, const auto& boundary, const auto& lib) { return synth::map_cone("native.color", logic, boundary, lib); }}};
+  // Hold margins are controlled independently of the actual placed setup times.
+  for (const int mode : {0, 1, 2}) {
+    const auto evaluate = [&](const Result& frame) {
+      auto t = timing(frame);
+      t.hold_wns = mode == 1 && count(frame, "__place_color") ? -1 : 1;
+      for (const auto& [name, xy] : frame.pin_locations) {
+        t.pin(std::string(name)).slack = 1;
+        if (mode == 0) {
+          t.pin(std::string(name)).hold_slack.reset();
+        } else {
+          t.pin(std::string(name)).hold_slack = 1;
+        }
+      }
+      return t;
+    };
+    const auto result = resynthesize_colors(initial, options, evaluate, providers, request);
+    SCOPED_TRACE(result.report);
+    EXPECT_EQ(count(initial, "i"), 5u);
+    EXPECT_EQ(result.colors_tried.size(), mode == 0 ? 0u : 1u);
+    EXPECT_EQ(result.colors.size(), mode == 2 ? 1u : 0u);
+    EXPECT_EQ(count(result.placed, "i"), mode == 2 ? 2u : 5u);
+    if (mode == 2) {
+      EXPECT_TRUE(result.placed.cells_legal);
+      EXPECT_TRUE(result.placed.stable_global_route);
+      EXPECT_TRUE(result.placed.buffer_plan);
+      EXPECT_NE(result.report.find("sat_equivalent"), std::string::npos);
+      EXPECT_EQ(count(result.placed, "__place_color"), 1u);
+    }
+  }
+}
+
 TEST(PhysicalAcceptance, SetupProgressDoesNotRequireChangingTheLongestArrival) {
   Timing_feedback before;
   before.delay = 100;

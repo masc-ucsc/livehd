@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "cell_netlist.hpp"
+#include "design_fanout.hpp"
+#include "attrs.hpp"
 #include "pass/timing/bind_graph.hpp"
 #include "pass/timing/critical_targets.hpp"
 #include "truth.hpp"
@@ -68,7 +70,8 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
   if (!io || !io->get_graph()) {
     throw std::runtime_error(std::format("design sizing: no module {}", top));
   }
-  fast::Synth_timing session(*io->get_graph(), inputs);
+  fast::Fanout_binding binding;
+  fast::Synth_timing session(*io->get_graph(), inputs, options.reset_max ? &binding : nullptr);
   const auto& bound = session.bound();
   auto& netlist = *bound.netlist;
   const auto& types = netlist.types();
@@ -111,6 +114,11 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
     }
   }
 
+  const auto net_limits = fanout_limits(bound, options.max_fanout);
+  const auto roles = options.reset_max ? fanout_roles(bound, binding, cells, gate_of) : std::vector<uint8_t>{};
+  const auto fanout_limit = [&](uint32_t net) {
+    return net < roles.size() && (roles[net] & attrs::signal_reset) && !(roles[net] & attrs::signal_clock) ? options.reset_max : net_limits.at(net);
+  };
   // The occurrences of one definition cell are one decision.
   std::vector<std::vector<uint32_t>> groups;
   std::vector<uint32_t> original;
@@ -133,7 +141,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
         for (unsigned i = 0; i < gate.pins; ++i) {
           for (unsigned j = i + 1; j < gate.pins; ++j) {
             const auto a = netlist.pin(c, ports.inputs[i]), b = netlist.pin(c, ports.inputs[j]);
-            if (swap_vars(gate.truth, i, j) == gate.truth && a != kNone && b != kNone) {
+            if (gate.pins <= kMaxLeaves && swap_vars(gate.truth, i, j) == gate.truth && a != kNone && b != kNone) {
               alike.push_back({netlist.local_of(a), netlist.local_of(b), static_cast<uint8_t>(i), static_cast<uint8_t>(j)});
             }
           }
@@ -431,7 +439,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
         return {};
       }
     }
-    if (up.net == kNone || netlist.driver_of(up.net) == kNone || netlist.sinks_of(up.net).size() >= options.max_fanout) {
+    if (up.net == kNone || netlist.driver_of(up.net) == kNone || netlist.sinks_of(up.net).size() >= fanout_limit(up.net)) {
       return {};
     }
     return up;
@@ -520,7 +528,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
       const auto from = out_pin == kNone ? kNone : netlist.net_of(out_pin);
       const auto to = input_net(c);
       if (from == kNone || to == kNone || netlist.driver_of(to) == kNone || netlist.sinks_of(from).empty()
-          || netlist.sinks_of(to).size() - 1 + netlist.sinks_of(from).size() > options.max_fanout) {
+          || netlist.sinks_of(to).size() - 1 + netlist.sinks_of(from).size() > fanout_limit(to)) {
         return false;
       }
       for (const auto sink : netlist.sinks_of(from)) {

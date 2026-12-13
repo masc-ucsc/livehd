@@ -13,6 +13,7 @@
 #include "attrs.hpp"
 #include "graph_library_singleton.hpp"
 #include "growth_budget.hpp"
+#include "gui/gui_session.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
 #include "pass/synth/arith.hpp"
@@ -31,6 +32,16 @@ namespace {
 namespace gu = graph_util;
 using Node = hhds::Node_class;
 using Pin = hhds::Pin_class;
+
+// A user pin identifies a physical instance across scene rebuilds. Treat it as a cone boundary
+// so a proved replacement cannot discard a cell the user has anchored.
+void protect_pinned_instances(const Options& options, std::set<std::string>& names) {
+  if (options.gui) {
+    for (const auto& [name, position] : options.gui->pin_positions()) {
+      names.insert(name);
+    }
+  }
+}
 using Cells = std::map<std::string, liberty::Comb_cell>;
 std::string label(Node n, const std::string& pin) { return std::string(n.get_name()) + ":" + pin; }
 const liberty::Comb_cell* cell(Node n, const Cells& cells) {
@@ -941,6 +952,7 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
   }
   if (planned && admitted() && score.critical_targets) {
     auto protected_names = detail::protected_buffers(*result.placed.graph, cells, controls, /*protect_reset=*/true, {}, &score);
+    protect_pinned_instances(options, protected_names);
     if (!options.control_ports.empty()) {
       protected_names.merge(detail::protected_buffers(*result.placed.graph, cells, controls, true, options.control_ports));
     }
@@ -1164,6 +1176,7 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
         throw std::runtime_error("cannot clone cone trial");
       }
       auto protected_names = detail::protected_buffers(*graph, cells, controls, /*protect_reset=*/true, {}, &score);
+      protect_pinned_instances(options, protected_names);
       if (!options.control_ports.empty()) {
         protected_names.merge(detail::protected_buffers(*graph, cells, controls, true, options.control_ports));
       }
@@ -1940,6 +1953,8 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
     throw std::invalid_argument("color re-synthesis requires full placement and a provider");
   }
   const bool preview = request.goal == Color_request::Goal::preview;
+  const bool growth = !request.pressure_cells.empty();
+  const bool frozen = preview || growth;
   const auto adder = synth::arith::parse_adder_kind(request.adder);
   if (preview && (!initial.cells_legal || request.occurrence.empty() || !adder)) {
     throw std::invalid_argument(
@@ -1959,15 +1974,52 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
   w.StartObject();
   w.Key("model");
   w.String("proved_color_resynthesis");
+  if (request.boundary_feedback) {
+    w.Key("provider");
+    w.String(request.prover.c_str());
+    w.Key("threshold_percent");
+    w.Double(100.0 * request.trigger);
+  }
   w.Key("goal");
-  w.String(preview ? "preview" : timing_goal ? "timing" : request.goal == Color_request::Goal::area ? "area" : "area_any");
+  w.String(growth ? "pre_growth" : preview ? "preview" : timing_goal ? "timing" : request.goal == Color_request::Goal::area ? "area" : "area_any");
   w.Key("before_delay");
   w.Double(score.delay);
+  std::set<std::string> eligible = request.pressure_cells;
+  if (growth) {
+    // Missing hold or setup data freezes the cell, even on a path omitted
+    // from the timing optimizer's target set.
+    std::set<std::string> timed;
+    score.for_each_pin([&](std::string_view label, const auto& pin) {
+      const std::string name(label.substr(0, label.rfind(':')));
+      if (!eligible.contains(name)) {
+        return;
+      }
+      const auto positive = [](const auto& slack) { return slack && std::isfinite(*slack) && *slack > 0; };
+      if (pin.clock || !positive(pin.slack) || !positive(pin.hold_slack)) {
+        eligible.erase(name);
+      } else {
+        timed.insert(name);
+      }
+    });
+    std::erase_if(eligible, [&](const auto& name) { return !timed.contains(name); });
+    w.Key("pressure_cells");
+    w.Uint64(request.pressure_cells.size());
+    w.Key("eligible");
+    w.Uint64(eligible.size());
+  }
   const auto protect = [&](hhds::Graph& graph) {
     auto names = detail::protected_buffers(graph, cells, controls,
                                            /*protect_reset=*/true, {}, &score);
+    protect_pinned_instances(options, names);
     if (!options.control_ports.empty()) {
       names.merge(detail::protected_buffers(graph, cells, controls, true, options.control_ports));
+    }
+    if (growth) {
+      for (const auto& node : graph.body().nodes()) {
+        if (!eligible.contains(std::string(node.get_name()))) {
+          names.emplace(node.get_name());
+        }
+      }
     }
     return names;
   };
@@ -1977,7 +2029,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
     const char* why = "";
   };
   std::vector<Candidate> candidates;
-  unsigned skipped_size = 0, skipped_history = 0, skipped_done = 0;
+  unsigned skipped_size = 0, skipped_history = 0, skipped_done = 0, checked = 0;
   for (auto& b : block_views(*result.placed.graph, cells, score, protect(*result.placed.graph))) {
     if (preview && b.name != request.occurrence) {
       continue;
@@ -1986,28 +2038,37 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
       ++skipped_done;
       continue;
     }
-    if (b.cells < 8 || (request.max_cells != 0 && b.cells > request.max_cells)) {
+    if (b.cells < (growth ? 2u : 8u) || (request.max_cells != 0 && b.cells > request.max_cells)) {
       ++skipped_size;
       continue;
     }
     if (!timing_goal) {
-      candidates.push_back({std::move(b), preview ? "explicit occurrence" : "does not fit"});
+      candidates.push_back({std::move(b), growth ? "local route pressure" : preview ? "explicit occurrence" : "does not fit"});
       continue;
     }
     // Smallest-area bodies get timing once they fail. A body that was mapped
     // with timing and missed its target has nothing left to give; one that met
     // it is tried again only when the placement moved it well past the target.
     const int history = request.history ? request.history(b.region) : 0;
+    if (std::isfinite(b.slack_ps)) {
+      ++checked;
+    }
     if (!std::isfinite(b.slack_ps) || b.slack_ps >= 0 || history == 2) {
       skipped_history += history == 2;
       continue;
     }
-    if (score.critical_targets ? !b.critical
+    if (request.boundary_feedback) {
+      const double period = b.period_ps > 0 ? b.period_ps : score.delay * score.time_unit_ps;
+      if (b.slack_ps > -request.trigger * period || (score.critical_targets && !b.critical)) {
+        continue;
+      }
+    } else if (score.critical_targets ? !b.critical
                                : history == 1 && b.slack_ps > -request.trigger * (b.period_ps > 0 ? b.period_ps : score.delay * score.time_unit_ps)) {
       ++skipped_history;
       continue;
     }
-    candidates.push_back({std::move(b), history == 1 ? "met its target, now fails" : "untimed body on a failing path"});
+    candidates.push_back({std::move(b), request.boundary_feedback ? "placed boundary missed its margin"
+                                                               : history == 1 ? "met its target, now fails" : "untimed body on a failing path"});
   }
   std::stable_sort(candidates.begin(), candidates.end(), [&](const Candidate& a, const Candidate& b) {
     if (timing_goal) {
@@ -2017,6 +2078,12 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
   });
   w.Key("candidates");
   w.Uint64(candidates.size());
+  if (request.boundary_feedback) {
+    w.Key("checked");
+    w.Uint(checked);
+    w.Key("fired");
+    w.Uint64(candidates.size());
+  }
   w.Key("skipped_size");
   w.Uint(skipped_size);
   w.Key("skipped_history");
@@ -2026,6 +2093,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
   w.Key("trials");
   w.StartArray();
   unsigned attempts = 0, accepted = 0;
+  std::string remap_plan, remap_failure;
   for (const auto& candidate : candidates) {
     if (attempts >= request.max_colors || !options.trial_available() || options.mutation_policy().no_resynthesis) {
       break;
@@ -2041,6 +2109,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
       std::unique_ptr<hhds::GraphLibrary> owner;
       Timing_feedback timing;
       double area = 0;
+      std::string plan, failure;
     };
     std::optional<Passed> best;
     for (const auto& [flow, provider] : providers) {
@@ -2072,7 +2141,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
         // still has to be placed, buffered and sized.
         const double period = candidate.view.period_ps > 0 ? candidate.view.period_ps : score.delay * score.time_unit_ps;
         const auto cut = [&](hhds::Graph& graph) {
-          return extract_block(graph, candidate.view.id, cells, score, protect(graph), budget, timing_goal ? 0.1 * period : 0.0,
+          return extract_block(graph, candidate.view.id, cells, score, protect(graph), budget, timing_goal ? (request.boundary_feedback ? request.trigger : 0.1) * period : 0.0,
                                preview ? request.source_id : 0);
         };
         auto cone = cut(source);
@@ -2159,13 +2228,25 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
         cone = cut(*graph);
         const auto seeds = seed_positions(cone, *mapping);
         std::set<std::string> inserted;
-        splice(*graph, cone, *mapping, request.serial + attempts, "__place_color", &seeds, preview ? &inserted : nullptr);
+        splice(*graph, cone, *mapping, request.serial + attempts, "__place_color", &seeds, frozen ? &inserted : nullptr);
         auto trial = options;
         trial.cache_dir.clear();
+        if (request.boundary_feedback || growth) {
+          trial.growth_remap = {};
+          trial.after_stage = {};
+          trial.placement_session.reset();
+          trial.gui.reset();
+          trial.native_gp_timing.reset();
+          trial.native_gp_buffering.reset();
+        }
         trial.legalize_cells = true;
         trial.net_weights = result.placed.net_weights;
         trial.previous = std::make_shared<physical::Floorplan>(result.placed.floorplan);
-        if (preview) {
+        if (growth) {
+          trial.allow_increase_area = false;
+          trial.route_handoff = false;
+        }
+        if (frozen) {
           trial.freeze_eco_exterior = true;
           trial.gui.reset();
           trial.fp_place = trial.fp_auto = trial.fp_chunks = false;
@@ -2195,9 +2276,9 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
         auto owner = std::make_unique<hhds::GraphLibrary>();
         require_growth_budget(*graph, trial);
         auto placed = place(*graph, *owner, trial);
-        if (preview) {
+        if (frozen) {
           if (!placed.cells_legal) {
-            throw std::runtime_error("the adder trial did not produce legal placement");
+            throw std::runtime_error("the local trial did not produce legal placement");
           }
           verify_color_placement(*trial.previous, placed.floorplan, removed, inserted);
         }
@@ -2213,8 +2294,39 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
         kept = request.goal == Color_request::Goal::timing ? timing_improves(score, next)
                : request.goal == Color_request::Goal::area ? no_timing_loss(score, next)
                                                            : true;
+        std::string plan, failure;
+        if (kept && (request.boundary_feedback || growth)) {
+          kept = next.violations <= score.violations && next.electrical_excess <= score.electrical_excess
+                 && (!score.hold_wns || (next.hold_wns && *next.hold_wns >= std::min(0.0, *score.hold_wns)));
+          if (growth) {
+            kept = kept && score.wns && score.tns && score.hold_wns && next.wns && next.tns && next.hold_wns;
+          }
+          if (kept && (result.placed.buffer_plan || growth)) {
+            auto check = options;
+            check.legroute_options.keep_edge_capacity = true;
+            if (result.placed.buffer_plan) {
+              check.legroute_options.retained_tile_width = result.placed.buffer_plan->tile_w;
+            }
+            if (options.buffers_after_gr) {
+              check.legroute_options.buffer_drive = global_buffer_drive(options, *placed.graph);
+            }
+            check.legroute_options.retained_guides.reset();
+            Legroute_plan_report report;
+            auto hints = global_route_hints(placed.floorplan, check, &report, next);
+            kept = !legroute_failure(report, false, "real").failed;
+            w.Key("verdict");
+            const auto verdict = legroute_failure(report, false, "real").json();
+            w.RawValue(verdict.data(), verdict.size(), rapidjson::kObjectType);
+            if (kept) {
+              placed.buffer_plan = std::make_shared<gcell::Hints>(std::move(hints));
+              placed.stable_global_route = true;
+              plan = legroute_plan_json(report);
+              failure = verdict;
+            }
+          }
+        }
         if (kept && (!best || (timing_goal ? timing_improves(best->timing, next) : after_area < best->area))) {
-          best = Passed{std::move(placed), std::move(owner), next, after_area};
+          best = Passed{std::move(placed), std::move(owner), next, after_area, std::move(plan), std::move(failure)};
         }
       } catch (const std::exception& e) {
         w.Key("reason");
@@ -2226,6 +2338,8 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
     }
     if (best) {
       result.placed = std::move(best->placed);
+      remap_plan = std::move(best->plan);
+      remap_failure = std::move(best->failure);
       result.libraries.push_back(std::move(best->owner));
       score = std::move(best->timing);
       ++accepted;
@@ -2241,10 +2355,24 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
   w.Double(score.delay);
   w.EndObject();
   result.report = trace.GetString();
+  if (!remap_plan.empty()) {
+    rapidjson::Document info, plan, failure;
+    info.Parse(result.placed.qor.c_str());
+    plan.Parse(remap_plan.c_str());
+    failure.Parse(remap_failure.c_str());
+    auto& a = info.GetAllocator();
+    plan.AddMember("failure", rapidjson::Value(failure, plan.GetAllocator()), plan.GetAllocator());
+    info.RemoveMember("legroute");
+    info.AddMember("legroute", rapidjson::Value(plan, a), a);
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+    info.Accept(writer);
+    result.placed.qor = buffer.GetString();
+  }
   if (accepted != 0) {
     physical::write_def(result.placed.floorplan, options.output_dir + "/out.def");
   }
-  const char* key = preview ? "adder_trial" : timing_goal ? "color_resynth" : "color_resynth_area";
+  const char* key = request.boundary_feedback ? "io_resynth" : preview ? "adder_trial" : timing_goal ? "color_resynth" : "color_resynth_area";
   detail::publish_engine_qor(result.placed, prior_qor, {}, {}, key, result.report, options.output_dir);
   std::ofstream(options.output_dir + "/" + key + ".json") << result.report << '\n';
   // The area call can run several times in one final legalization; every call

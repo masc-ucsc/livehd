@@ -98,6 +98,16 @@ std::vector<std::vector<size_t>> reference_neighbors(const std::vector<Steiner_l
   }
   return neighbors;
 }
+// The flat neighbor lists as one list per location, to compare against the oracle.
+std::vector<std::vector<size_t>> lists(const detail::Timing_neighbors& neighbors) {
+  EXPECT_EQ(neighbors.offsets.size(), neighbors.size() + 1);
+  EXPECT_EQ(neighbors.offsets.back(), neighbors.data.size());
+  std::vector<std::vector<size_t>> result(neighbors.size());
+  for (size_t n = 0; n < neighbors.size(); ++n) {
+    result[n].assign(neighbors[n].begin(), neighbors[n].end());
+  }
+  return result;
+}
 std::vector<int64_t> path_lengths(const Steiner_topology& tree, size_t driver) {
   std::vector<std::vector<size_t>> adjacent(tree.locations.size());
   for (const auto& [a, b] : tree.edges) {
@@ -123,7 +133,8 @@ std::vector<int64_t> path_lengths(const Steiner_topology& tree, size_t driver) {
 }  // namespace
 TEST(SteinerTopology, IndexedNeighborsPreserveQuadraticSweepOrder) {
   std::mt19937 random(271828);
-  EXPECT_TRUE(detail::timing_neighbors({}).empty());
+  EXPECT_EQ(detail::timing_neighbors({}).size(), 0);
+  detail::Timing_neighbors reused;
   for (int sample = 0; sample < 120; ++sample) {
     std::vector<Steiner_location> points;
     for (int i = 0; i < (sample < 60 ? 100 + sample : 600 + sample); ++i) {
@@ -137,7 +148,10 @@ TEST(SteinerTopology, IndexedNeighborsPreserveQuadraticSweepOrder) {
     std::sort(points.begin(), points.end());
     points.erase(std::unique(points.begin(), points.end()), points.end());
     std::shuffle(points.begin(), points.end(), random);
-    EXPECT_EQ(detail::timing_neighbors(points), reference_neighbors(points)) << "sample " << sample;
+    EXPECT_EQ(lists(detail::timing_neighbors(points)), reference_neighbors(points)) << "sample " << sample;
+    // A caller-owned buffer reused across nets of different sizes gives the same lists.
+    detail::timing_neighbors(points, reused);
+    EXPECT_EQ(lists(reused), reference_neighbors(points)) << "reused sample " << sample;
   }
   for (int geometry = 0; geometry < 4; ++geometry) {
     std::vector<Steiner_location> points;
@@ -155,7 +169,7 @@ TEST(SteinerTopology, IndexedNeighborsPreserveQuadraticSweepOrder) {
         points.emplace_back(i, i < 500 ? 1 : 0);
       }
     }
-    EXPECT_EQ(detail::timing_neighbors(points), reference_neighbors(points)) << "geometry " << geometry;
+    EXPECT_EQ(lists(detail::timing_neighbors(points)), reference_neighbors(points)) << "geometry " << geometry;
   }
 }
 TEST(SteinerTopology, TimingTreeSharesWireAndRetainsCoincidentTerminals) {

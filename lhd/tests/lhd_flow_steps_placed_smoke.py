@@ -94,4 +94,12 @@ part, _ = run(flow(w2) + ['--until', 'final_plan.optimize'], 'until160')
 assert part['steps']['partial'], part['steps']
 run([lhd, 'synth', '--workdir', str(w2), '--from', 'final_plan.clock_tree'], 'w2_r170')
 same(ref, outputs(w2), '--until final_plan.optimize, then --from final_plan.clock_tree')
+
+# Stop at the handoff to inspect realized branches without running detail.
+w3 = root / 'w3'
+partial, _ = run(flow(w3) + ['--set', 'synth.fanout.audit=true', '--until', 'global_router'], 'until180')
+assert partial['steps']['partial'], partial['steps']
+audit = json.loads((w3 / 'synth/place/fanout.json').read_text())
+assert audit['stage'] == 'placed' and audit['nets'] and not audit['unresolved']
+assert not (w3 / 'synth/place/fanout_routed.json').exists()
 print('ok')

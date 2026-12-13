@@ -16,30 +16,334 @@ summary { cursor: pointer; color: var(--accent); }
 </head>
 <body>
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a>
-<a href="#evidence">Evidence</a><a href="#audit">Fanout rules</a><a href="#cuts">Mapping</a>
+<a href="#implementation">Status</a><a href="#evidence">Evidence</a><a href="#audit">Fanout rules</a><a href="#cuts">Mapping</a>
 <a href="#late-remap">Late remap</a><a href="#evaluation">Benchmarks</a></nav>
 <main>
 <h1><strong class="item-id">2f-fanmap</strong> Native mapping for routable fanout</h1>
-<p><strong>Plan · 2026-12-12 · code through <code>0d0fba212</code>.</strong>
+<p><strong>Baseline · 2026-12-12 · code through <code>0d0fba212</code>.</strong>
 Choose logic and polarity early enough to avoid expensive distribution trees. Use the actual route to decide
 where the remaining branches go. One overdriven flop can set the period even when the fanout histogram looks good.</p>
 <blockquote><strong>Success means a legal, equivalent design that goes from global to detailed routing with few retries.</strong>
 Among designs that pass, prioritize extracted frequency, then achieved density, then routing time.
 Keep colors stable so a local edit or a placement-driven remap stays local.</blockquote>
-<p><strong>Target user defaults</strong> are USYN synthesis and native technology mapping.
-Keep ABC selectable for synthesis. Today <code>synth.mapper</code> defaults to <code>abc</code> and USYN's
-mapping provider defaults to ABC. The intended default invocation must match explicit
-<code>--set synth.mapper=usyn --set pass.usyn.tmap=native</code>. See the
-<a href="#defaults">default migration</a>. No fanout number changes by implication.</p>
+<p><strong>Default flow.</strong> <code>lhd synth</code> now uses USYN synthesis and native technology mapping.
+Select <code>--set synth.mapper=abc</code> for the previous flow. See the
+<a href="#defaults">provider checks</a>. Fanout limits are unchanged.</p>
 <ol>
 <li><a href="#inputs">Close the primary-input gap</a> and give reset its own limit. Count every load across colors.</li>
 <li><a href="#cuts">Compare structural cuts and phase choices</a> against the current cover plus legal repair at the same cap.</li>
+<li><a href="#complex-cells">Test complex cells on low-fanout logic too.</a> Allow some duplication when it saves routed wire.</li>
+<li><a href="#multi-output-buffers">Try one multi-output buffer at a fork</a> for two branches of the same or opposite polarity.</li>
+<li><a href="#multi-output-logic">Test two logic outputs in one cell</a> once both pins can survive mapping and export.</li>
 <li><a href="#late-remap">Remap before growing the core</a> during global planning, before any physical realization.</li>
 <li><a href="#evaluation">Decide on paired routes</a>, including failed seeds and the cost of rejected attempts.</li>
 </ol>
 
-<h2 id="evidence">What the data changes</h2>
-<h3>PicoRV32 passed the gate fanout check. Primary inputs still escape.</h3>
+<h2 id="implementation">Implementation and checks · 2026-12-12</h2>
+<p>Both mappers use the hierarchical repair and audit in synthesis-only runs.
+Wire pricing and multi-output pairing remain opt-in.</p>
+<table>
+<thead><tr><th>Control</th><th>What to check</th></tr></thead>
+<tbody>
+<tr><td><code>synth.mapper=abc</code> with <code>pass.abc.tmap=native</code></td><td>
+<a href="../../pass/abc/abc_native.cpp">ABC balances and rewrites the AIG</a>, then the native
+mapper covers it. The <a href="../../lhd/tests/lhd_synth_covers_smoke.py">registered ALU check</a>
+proved full equivalence against RTL, hit every region on replay and missed on switching back to
+ABC mapping. Custom ABC mapping scripts still require <code>pass.abc.tmap=abc</code>.</td></tr>
+<tr><td>Native <code>synth.place.io_resynth=5</code></td><td>Explicitly request a single round at the
+placed boundary, before buffer realization. The <a href="../../lhd/tests/lhd_color_resynth_smoke.py">color test</a>
+checks the 4% and 5% thresholds, two native proofs per run and the final <code>io_resynth</code> report.
+The native path uses measured arrivals and required times without the ABC feedback cache.</td></tr>
+<tr><td><code>synth.fanout.reset_max=18</code></td><td>Reset defaults to 18 loads per driver and data to 16. Zero inherits the data setting.
+Reset roles follow port aliases and inversion. Clocks retain their own distribution policy.</td></tr>
+<tr><td><code>::[synth.color="lane",synth.fanout.max=8]</code></td><td>One pin applies to the driving color.
+<code>synth_groups.json</code> reports the effective limit and source. A source pin wins over
+<code>--set 'synth.region_opts={"4":{"fanout.max":6}}'</code>, which wins over graph settings.
+The design ceiling still applies. Check inheritance and conflicts in
+<a href="../../lhd/tests/lhd_synth_attributes_smoke.py">the attribute regression</a>.</td></tr>
+<tr><td><code>synth.fanout.audit=true</code></td><td>Read <code>W/synth/fanout.json</code> after mapping with
+<code>--workdir W</code>. It lists immediate sink pins per driver and reports excess, crossings,
+percentiles and unresolved bindings. Compare <code>W/synth/place/fanout.json</code> and
+<code>fanout_routed.json</code> for the placed and routed connections. These count physical
+contacts independently by port and LEF pin direction. A held data tree over the limit has status
+<code>deferred</code>. It still contributes to <code>over</code> and <code>excess</code>.
+The physical report sets <code>passes</code> only with no overloads or unresolved bindings.</td></tr>
+<tr><td><code>--until global_router</code> with <code>synth.route=true</code> and the audit enabled</td><td>
+Stop after realization to check the placed report before detailed routing.
+The <a href="../../lhd/tests/lhd_flow_steps_placed_smoke.py">flow-step regression</a>
+checks that a fresh partial run writes only the placed DEF audit.</td></tr>
+<tr><td>Native matching</td><td><a href="../../pass/tmap/mapper_test.cpp">Synthetic tests</a> cover
+AO2222, AO333, AOI333, OA333 and OAI333, shared subterms, the ninth input's phase and rejected
+alternatives. The bounded matcher checks grouped functions through nine inputs. Other wide
+functions still decompose. The CLI fixture also checks all 768 AO2222 and AOI333 vectors on
+the exported pin assignments with STA enabled. Omitting an input arc or its falling transition forces decomposition.
+Flop arrays remain separate.</td></tr>
+<tr><td><code>synth.tmap_wire_cost=20</code></td><td>Charge 20% of an inverter's area per live net plus
+an input load term and incremental branch costs. The synthetic AO2222 example keeps a shared
+AND2 for another consumer and absorbs its logic into the wide cell. A new upstream overload
+reverses the decision. Default zero. Automatic cover trials retain an unpriced control.</td></tr>
+<tr><td><code>synth.tmap_pairs=true</code></td><td>Pack compatible NAND2/NOR2 results in one color
+or two sibling branches sharing a source. <a href="../../lhd/tests/lhd_fanmap_smoke.py">The CLI regression</a>
+checks all 16 vectors for each independent pair, distinct exported output nets and warm replay.
+The <a href="../../pass/tmap/design_pairs_test.cpp">graph tests</a> also exercise one or two
+shared inputs with reversed pin order and reject mismatched drivers.
+Synthetic Sky130 LEF and Liberty fixtures check legal placement and detailed routing of each pair.
+Each output drives a separate port and XOR input. The test requires wires on both outputs in the
+routed DEF and checks the routed fanout report.
+<a href="../../pass/place/repair_test.cpp">The fork regression</a> checks BUF/BUF and BUF/INV through DEF,
+an inaccessible pin, a 5+3 split, swapped outputs and hold rollback. The <a href="../../pass/place/legroute_plan_test.cpp">planner replay test</a> checks a
+4 + 4 split on one tile. A 1.5 fF parent load replaces two 1 fF inputs. At 3 fF the pair is rejected.
+Each output must fit its own Liberty limit. A 4 + 3 split survives replay with the fourth load
+on the stronger output in either pin order. A stale output name invalidates the reservation.
+The <a href="#multi-output-buffers">one-cell trial</a> also covers an eleven-reader source
+where the ordinary plan has no room for two buffers. A changed physical fork needs a fresh
+passing plan. The CLI regression checks pin polarity, detailed wires on each output and
+byte-identical Verilog and routed DEF on replay for both kinds of buffer.</td></tr>
+<tr><td><code>synth.place.legroute.pre_growth=true</code></td><td>Check real capacity at the
+selected core size first. On local pressure, try one batch of at most 16 moves with positive
+setup and hold margins. Require fresh RC, timing and a passing plan. Restore the area request
+on failure. Inspect <code>pre_growth</code> in <code>legroute_plan_selection.json</code>.</td></tr>
+</tbody></table>
+<details>
+<summary>Run the focused checks with the in-tree fixtures</summary>
+<pre><code>bazel test -c opt --config=all \
+  //pass/tmap:mapper_test //pass/tmap:design_pairs_test //pass/tmap:design_fanout_test \
+  //pass/place:legroute_global_test //pass/place:legroute_plan_test //pass/place:repair_test //pass/place:resize_engine_test \
+  //lhd/tests:lhd_fanmap_smoke //lhd/tests:lhd_placement_pcrs_smoke //lhd/tests:lhd_flow_steps_placed_smoke</code></pre>
+<p>The mapper tests create their own wide and two-output cells. The CLI checks use synthetic
+Liberty functions and pin assignments, then extend the small Sky130 fixture for the physical check.
+The external designs measured below are separate experiments.</p>
+<p>After changing the defaults, <code>bazel test -c opt --config=all --keep_going //...</code>
+passed all 4,486 tests in 285.9 s, with 359 cached. The fanmap CLI test took 3.4 s,
+the native mapping test 21.5 s and the cover comparison 30.1 s. The ABC-free run passed all
+ten checks with eight cached. The fanmap CLI test took 2.4 s there and the native test
+took 16.3 s, including checks that explicit ABC requests report an unavailable provider.</p>
+<pre><code>bazel test -c opt --config=all --define=livehd_abc=false \
+  //pass/tmap:all //lhd/tests:lhd_fanmap_smoke //lhd/tests:lhd_tmap_native_smoke</code></pre>
+</details>
+<p><strong>Mapped PicoRV32.</strong> Optimized working tree based on <code>7271b16f7</code>,
+binary SHA-256 <code>7aead7387e1698f5df15dbe986c6cb9a90427877b05b85b2f5abf994970db490</code>.
+Same ASAP7 RVT FF inputs as below, 500 ps clock, macro memory, four jobs, fresh workdirs,
+<code>synth.covers=false</code>, primary trees realized and reset limit 8. Wall time includes
+the audit. Other builds shared the machine. These figures precede placement.</p>
+<table class="numbers">
+<thead><tr><th>Flow</th><th>Data cap</th><th>Checked nets</th><th>Peak data / reset</th><th>Area</th><th>WNS ps</th><th>TNS ps</th><th>Wall s</th></tr></thead>
+<tbody>
+<tr><td>ABC</td><td>4</td><td>9,282</td><td>4 / 4</td><td>897.82</td><td>+11.46</td><td>0</td><td>7.03</td></tr>
+<tr><td>USYN + native</td><td>4</td><td>9,018</td><td>4 / 8</td><td>949.74</td><td>−27.02</td><td>−283.49</td><td>12.47</td></tr>
+<tr><td>Native, wire cost 20</td><td>4</td><td>8,968</td><td>4 / 8</td><td>947.09</td><td>−42.97</td><td>−1,277.87</td><td>12.26</td></tr>
+<tr><td>Native, mapper trees</td><td>4</td><td>8,331</td><td>4 / 8</td><td>944.17</td><td>−54.54</td><td>−1,604.42</td><td>16.85</td></tr>
+<tr><td>Native, timing off</td><td>4</td><td>9,165</td><td>4 / 8</td><td>—</td><td>—</td><td>—</td><td>9.25</td></tr>
+<tr><td>USYN + native</td><td>8</td><td>7,064</td><td>8 / 8</td><td>837.77</td><td>−28.75</td><td>−413.68</td><td>12.90</td></tr>
+</tbody></table>
+<p>All six audits reported zero excess and zero unresolved sinks. Independent exported Verilog counts
+include 610 register clocks and the shared memory clock. At data cap 4, every <code>mem_rdata</code> bit fits.
+Pricing wire saved 50 checked nets but lost 15.95 ps of worst slack. Leave it opt-in pending routed evidence.</p>
+
+<details>
+<summary>All six data caps and three mapper combinations on PicoRV32</summary>
+<p>Same constraints and fresh workdirs as above. Binary SHA-256
+<code>6d0e76646230a3ecbfa8b0111a92565c73e48b7f4f33e5c45f5cde8c49cc0d9b</code>.
+Serial optimized runs with <code>/usr/bin/time -lp</code>. Other builds shared the machine.
+RSS is peak resident memory in MiB. These are synthesis and mapped timing measurements.</p>
+<table class="numbers">
+<thead><tr><th>Data cap</th><th>Flow</th><th>Checked nets</th><th>Peak data / reset</th><th>Cells</th><th>Area</th><th>WNS ps</th><th>TNS ps</th><th>Wall s</th><th>RSS MiB</th></tr></thead>
+<tbody>
+<tr><td>4</td><td>ABC</td><td>9282</td><td>4 / 4</td><td>9199</td><td>897.82</td><td>11.46</td><td>0.0</td><td>7.07</td><td>564</td></tr>
+<tr><td>4</td><td>USYN + ABC</td><td>8052</td><td>4 / 8</td><td>7957</td><td>823.11</td><td>-140.64</td><td>-4183.73</td><td>11.45</td><td>493</td></tr>
+<tr><td>4</td><td>USYN + native</td><td>9017</td><td>4 / 8</td><td>8922</td><td>949.67</td><td>-27.02</td><td>-283.49</td><td>11.51</td><td>564</td></tr>
+<tr><td>8</td><td>ABC</td><td>7318</td><td>8 / 8</td><td>7226</td><td>793.15</td><td>16.97</td><td>0.0</td><td>7.10</td><td>472</td></tr>
+<tr><td>8</td><td>USYN + ABC</td><td>6431</td><td>8 / 8</td><td>6336</td><td>743.74</td><td>-172.91</td><td>-5239.74</td><td>13.27</td><td>507</td></tr>
+<tr><td>8</td><td>USYN + native</td><td>7064</td><td>8 / 8</td><td>6969</td><td>837.77</td><td>-28.75</td><td>-413.68</td><td>11.57</td><td>468</td></tr>
+<tr><td>12</td><td>ABC</td><td>6891</td><td>12 / 8</td><td>6797</td><td>777.65</td><td>13.56</td><td>0.0</td><td>7.28</td><td>468</td></tr>
+<tr><td>12</td><td>USYN + ABC</td><td>6056</td><td>12 / 8</td><td>5961</td><td>728.75</td><td>-179.37</td><td>-5277.52</td><td>10.74</td><td>475</td></tr>
+<tr><td>12</td><td>USYN + native</td><td>6549</td><td>12 / 8</td><td>6454</td><td>810.37</td><td>-21.45</td><td>-391.19</td><td>11.96</td><td>470</td></tr>
+<tr><td>16</td><td>ABC</td><td>6646</td><td>16 / 8</td><td>6552</td><td>763.69</td><td>12.6</td><td>0.0</td><td>6.81</td><td>467</td></tr>
+<tr><td>16</td><td>USYN + ABC</td><td>5912</td><td>16 / 8</td><td>5817</td><td>722.29</td><td>-179.83</td><td>-5649.58</td><td>10.81</td><td>472</td></tr>
+<tr><td>16</td><td>USYN + native</td><td>6375</td><td>16 / 8</td><td>6280</td><td>799.67</td><td>-25.0</td><td>-486.09</td><td>11.75</td><td>543</td></tr>
+<tr><td>20</td><td>ABC</td><td>6557</td><td>20 / 8</td><td>6463</td><td>758.44</td><td>16.57</td><td>0.0</td><td>7.64</td><td>471</td></tr>
+<tr><td>20</td><td>USYN + ABC</td><td>5816</td><td>20 / 8</td><td>5721</td><td>717.0</td><td>-179.83</td><td>-5558.6</td><td>11.42</td><td>471</td></tr>
+<tr><td>20</td><td>USYN + native</td><td>6300</td><td>20 / 8</td><td>6205</td><td>795.47</td><td>-8.63</td><td>-25.86</td><td>16.41</td><td>558</td></tr>
+<tr><td>8192</td><td>ABC</td><td>6275</td><td>99 / 8</td><td>6181</td><td>752.18</td><td>8.55</td><td>0.0</td><td>6.92</td><td>466</td></tr>
+<tr><td>8192</td><td>USYN + ABC</td><td>5514</td><td>86 / 8</td><td>5419</td><td>713.36</td><td>-179.87</td><td>-5916.16</td><td>10.63</td><td>429</td></tr>
+<tr><td>8192</td><td>USYN + native</td><td>6017</td><td>66 / 8</td><td>5922</td><td>791.52</td><td>-25.0</td><td>-542.53</td><td>12.50</td><td>546</td></tr>
+</tbody></table>
+<p>All 18 audits had zero excess and zero unresolved pins. The first USYN + ABC cap-12
+trial had a 13-load buffer. Repair stopped at constant shifts. Following lane indices through
+shifts and sign extension fixed that case and the
+<a href="../../pass/tmap/design_fanout_test.cpp">three-direct-plus-two-shifted regression</a>.
+At cap 12, native used 343 fewer timed cells than ABC, but took 4.68 s longer and missed
+the clock by 21.45 ps. USYN + ABC used the least area and lost the most slack.</p>
+<p>Yosys flattened each export with the Liberty and memory models, expanded the memory,
+and checked the connections. Each combinational SAT miter against the native cap-12 export
+passed with 637 matched state groups and 2,369 comparison bits including next state and clocks.
+The earlier cap-4 native export also passed against the other five rows above.
+These proofs compare exports at matched state boundaries. They do not prove PicoRV32 against the RTL.</p>
+</details>
+
+<p><strong>Independent reset limits.</strong> With data fixed at 12, USYN + native on binary
+<code>66858ed34a45</code> reached exactly the requested reset limits 4, 8 and 16.
+The three synthesis-only runs reported 151, 59 and 59 reset nets, respectively.
+All had zero excess and zero unresolved bindings. The same next-state SAT comparison passed
+for all three. Mapped WNS stayed at −21.45 ps. Elapsed times were 23.25, 23.70 and 23.97 s
+while the full regression ran.</p>
+
+<p><strong>Native automatic covers.</strong> With macro memory, price 20 and caps 12 / 8,
+binary <code>5a7576d98780</code> tried the requested cover, zero price, unshared cones,
+flat unshared cones, balancing and a prefix adder. Each trial changed a setting used by the
+native provider. The unshared variants gave the same slack and area on this design.
+The <a href="../../lhd/tests/lhd_synth_covers_smoke.py">ALU regression</a> checks the trial
+list and proves the chosen cover equivalent to RTL.</p>
+<table class="numbers">
+<thead><tr><th>Mode</th><th>Checked nets</th><th>Cells</th><th>Area</th><th>WNS ps</th><th>TNS ps</th><th>Cold s</th><th>Warm s</th><th>Second warm s</th></tr></thead>
+<tbody>
+<tr><td>Off</td><td>6,547</td><td>6,453</td><td>810.17</td><td>−23.64</td><td>−180.36</td><td>12.78</td><td>5.11</td><td>5.09</td></tr>
+<tr><td>Auto, balance kept</td><td>6,521</td><td>6,426</td><td>808.59</td><td>−13.00</td><td>−58.35</td><td>61.90</td><td>28.51</td><td>31.38</td></tr>
+</tbody></table>
+<p>Both modes passed the same next-state SAT check and all six audits were clean. Within
+each mode all three Verilog exports were byte-identical. Repeating the full invocation
+still measures the alternatives on a warm workdir. A build shared the machine during replay.</p>
+
+<p><strong>ABC synthesis with native mapping.</strong> On the same PicoRV32 inputs and caps 12 / 8,
+binary <code>a8a4df7ebf83</code> ran in 5.27 s with 6,422 timed cells, area 746.01, WNS −6.25 ps
+and TNS −45.56 ps. All 6,517 checked nets fit. The same next-state SAT comparison passed against
+USYN + native at cap 12. This later build includes support for the source's ABC pre-mapping steps.</p>
+
+<p><strong>RocketTile.</strong> The 18-run sweep binary mapped the lhdsuite Verilog file list with USYN
+and native, macro memory and the supplied 1,000 ps constraints. Cap 12 produced 23,637 checked nets,
+area 2,896.59 and +101.07 ps WNS in 34.45 s (1,556 MiB). Cap 16 produced 23,009 checked nets,
+area 2,855.55 and +100.13 ps WNS in 22.83 s (1,561 MiB). Each audit found zero excess and zero
+unresolved pins. No placement was requested in these two runs.</p>
+
+<p><strong>RocketTile through global routing.</strong> Replayed <code>--only global_router</code>
+from copies of the same SRAM workdir with seed and GP seed 1000, four jobs, cap 12,
+wire price zero, automatic covers off and <code>synth.place.io_resynth=0</code>.
+The register file peaked at 11 loads, data inputs at five and the reset port at eight.
+The remaining three overloads were in the instruction cache tag array. The source tile
+could not take the required forks.</p>
+<table class="numbers">
+<thead><tr><th>Planner · binary SHA-256 prefix</th><th>INV Y</th><th>Address 0 QN</th><th>Address 1 QN</th><th>Excess loads</th><th>Cells</th><th>Area (µm²)</th><th>HPWL (µm)</th></tr></thead>
+<tbody>
+<tr><td>Guide only · <code>cca3b62d7cce</code></td><td>168</td><td>673</td><td>337</td><td>1,142</td><td>42,083</td><td>6,235.79</td><td>726,958</td></tr>
+<tr><td>Nearby forks · <code>99e53ba59672</code></td><td>2</td><td>6</td><td>10</td><td>0</td><td>42,324</td><td>6,301.32</td><td>742,096</td></tr>
+</tbody></table>
+<p>The planner searched up to eight grid edges, charging the return wires as well as the
+outgoing wires. Reserving room for the last deferred tree cut the peak from 337 to 12.
+Independent DEF counts matched all 42,525 records. The 42,181 data nets and 120 reset nets
+both peaked at 12. The 224 clock nets peaked at 24 under their separate policy.
+The reduced-capacity estimate missed one connection. At real capacity the global route
+connected every net with zero overflow. Replays took 113 and 205 s. The second overlapped
+the regression suite. Detailed routing remains unverified on this placement.</p>
+
+<p><strong>Minion.</strong> The RocketTile setup with Minion’s Verilog list and own constraints
+produced the following mapped results. Both audits reported zero excess and zero unresolved pins.
+The two runs were sequential. Other builds shared the machine. Neither run met timing.</p>
+<table class="numbers">
+<thead><tr><th>Cap</th><th>Checked nets</th><th>Peak</th><th>Timed cells</th><th>Area</th><th>WNS ps</th><th>TNS ps</th><th>Wall s</th><th>RSS MiB</th></tr></thead>
+<tbody>
+<tr><td>12</td><td>464,875</td><td>12</td><td>456,016</td><td>55,229.89</td><td>−914.48</td><td>−320,534.81</td><td>297.44</td><td>23,582</td></tr>
+<tr><td>16</td><td>452,328</td><td>16</td><td>442,377</td><td>54,352.37</td><td>−904.53</td><td>−332,516.56</td><td>336.01</td><td>20,136</td></tr>
+</tbody></table>
+
+<p><strong>Global planning.</strong> The
+<a href="../../pass/place/legroute_global_test.cpp">full-source-tile test</a> splits four sinks
+between two guide forks with a limit of two. Losing one fork or one stage of area rejects the
+whole tree and preserves the original resources. A second test puts all three sinks on the
+full source tile. The only fork is two tiles away. The planner spends two tracks on each
+crossing to reach the fork and return to its sinks. With one track missing it restores the
+original net, pin counts and area. The
+<a href="../../lhd/tests/lhd_route_unroutable_smoke.py">Sky130 adder</a> requested growth at
+5% steering capacity. At 80% real capacity the original core passed with zero overflow and
+zero unrouted nets. Both native wire prices (0 and 20) completed detailed routing.
+With binary <code>4e0af42a12c8</code>, the placed and routed audits counted 214 and 235 data
+nets respectively, plus seven clock nets each. Neither audit found excess or unresolved pins.
+However,
+<code>qor.place.legal</code> was false. These runs demonstrate the trigger only.</p>
+<p>The <a href="../../pass/place/repair_test.cpp">local remap test</a> freezes two exterior inverters
+and replaces three interior inverters with one. It checks SAT equivalence, legal sites, a new
+real-capacity plan and rollback with missing or degraded hold timing.
+At 5% real capacity the adder also exercises the final placement callback. The rejected remap
+retains the original area restart in <code>W/pre_growth_trial0.json</code>.</p>
+<p><strong>Paired Sky130 routes.</strong> On the same adder and capacity settings, binary
+<code>ff72298aa8da</code> ran the native cover at wire prices 0 and 20 with four jobs and
+<code>synth.place.gp_seed</code> 1012 through 1019. All 16 runs completed with zero findings,
+unrouted nets, unresolved pins or fanout excess. An independent check of the final DEF against
+the LEF verified row and site alignment, row orientation and non-overlap for all 206–210 cells.
+The two routed DEFs were byte-identical for every seed. The router reported 221 extracted nets,
+zero estimated nets, median setup WNS +1,659 ps and zero TNS on a 3.6 ns clock. Median elapsed
+time was 2.80 s at price 0 and 2.51 s at 20 while regressions shared the machine. This small
+design gives no evidence that pricing wires improves the routed cover.</p>
+<p><strong>First PicoRV32 physical trial.</strong> The synthesis-only macro lacked a clock pin model
+and LEF. On binary <code>be30f0e33a46</code> the replacement was a generated 1 Kib SRAM
+(<code>synth.memory=sram</code>, <code>synth.memory.max_bits=256</code>). With the same
+500 ps clock, data and reset limits 12 and 8, four jobs, <code>lhd.seed=1012</code>,
+default GP seed and native boundary feedback off, wire prices 0 and 20 gave 6,484 and 6,442
+global guides. Both had zero overflow and no unrouted guides. Both timed out at 240 s total
+during detail. Count both as incomplete. These results do not establish a routed timing gain.</p>
+<p><strong>Reset fanout after placement.</strong> Counting physical pins on binary
+<code>66858ed34a45</code> exposed three PCRS stages driving nine loads at a limit of eight.
+In each case placement cloned a gate reading a full reset branch. The
+<a href="../../pass/place/resize_engine_test.cpp">clone regression</a> exercises the same
+decision at limits two and three. With the fix on <code>68e16791eb31</code>, all 87 reset
+nets fit. The placement-only run still had 174 over-limit data nets awaiting realization.
+With routing enabled and <code>--until global_router</code>, binary <code>d501539003f8</code>
+reported 6,420 data nets, 96 reset nets and 33 clock nets. Data and reset peaked at 12 and 8.
+An independent count from the exported DEF, cell LEF and SRAM Liberty matched every driver
+and load count. No nets exceeded the data or reset cap.</p>
+<details>
+<summary>PicoRV32 · eight matched seeds through the global router</summary>
+<p>Binary <code>d501539003f8</code>, the same SRAM and 500 ps constraints, <code>lhd.seed=1012</code>,
+<code>synth.place.gp_seed</code> 1012–1019, data and reset limits 12 and 8, four jobs,
+<code>synth.covers=false</code> and <code>synth.place.io_resynth=0</code>. Fresh runs alternated
+which price went first. All 16 stopped at <code>--until global_router</code>. All guides fit with
+zero track overflow. Each independent DEF count agreed with the report and found peaks of
+12 and 8, zero excess and zero unresolved pins.</p>
+<table class="numbers">
+<thead><tr><th>At handoff</th><th>Median at 0</th><th>Median at 20</th><th>Worst at 0</th><th>Worst at 20</th><th>Wins at 20</th></tr></thead>
+<tbody>
+<tr><td>DEF nets</td><td>6,539.5</td><td>6,513.5</td><td>6,562.0</td><td>6,538.0</td><td>6/8</td></tr>
+<tr><td>Cells</td><td>6,411.5</td><td>6,386.5</td><td>6,434.0</td><td>6,411.0</td><td>6/8</td></tr>
+<tr><td>Pins</td><td>24,524.0</td><td>24,392.5</td><td>24,581.0</td><td>24,434.0</td><td>8/8</td></tr>
+<tr><td>Cell area (µm²)</td><td>896.55</td><td>890.68</td><td>901.57</td><td>895.79</td><td>6/8</td></tr>
+<tr><td>HPWL (µm)</td><td>47,659.5</td><td>45,460.4</td><td>49,960.5</td><td>46,478.2</td><td>7/8</td></tr>
+<tr><td>FLUTE length (µm)</td><td>52,250.8</td><td>50,221.0</td><td>54,646.9</td><td>51,322.8</td><td>7/8</td></tr>
+<tr><td>Setup WNS (ps)</td><td>−208.25</td><td>−191.89</td><td>−228.14</td><td>−205.16</td><td>8/8</td></tr>
+<tr><td>Setup TNS (ps)</td><td>−19,957.2</td><td>−14,736.4</td><td>−24,865.3</td><td>−16,041.2</td><td>8/8</td></tr>
+<tr><td>Hold WNS (ps)</td><td>2.60</td><td>2.35</td><td>−6.57</td><td>−1.77</td><td>4/8</td></tr>
+<tr><td>Wall time (s)</td><td>29.45</td><td>27.36</td><td>63.11</td><td>61.52</td><td>5/8</td></tr>
+</tbody></table>
+<p>Net counts include clocks. Geometry and area use the global-router row of
+<code>place/wire_ledger.json</code>. Slacks cover the 717 endpoints with hold checks in
+<code>place/preroute_slack.tsv</code>. Elapsed time includes synthesis and placement.
+Other builds overlapped some runs. These estimates precede detailed legalization and routing.</p>
+<p>Price 20 removed a median of 19 nets within pairs and lowered HPWL by a median of 4.91%.
+It improved setup WNS in all eight pairs by a median of 11.27 ps. Neither price met setup.
+Hold failed at seeds 1015 and 1019 for zero and 1012 and 1016 for 20. Keep pricing opt-in
+pending complete routes with extracted setup and hold.</p>
+</details>
+<p><strong>Detailed routing on PicoRV32.</strong> Repeating both default-GP-seed runs with
+<code>d501539003f8</code> and no external time cutoff produced two incomplete routes.
+Each had a clean global plan. Independent counts from both routed DEFs matched all
+6,549 and 6,507 fanout records respectively. Every open was on a data net.</p>
+<table class="numbers">
+<thead><tr><th>Price</th><th>Open nets</th><th>Failures at SRAM pins</th><th>Routed wire (µm)</th><th>Vias</th><th>Search CPU (s)</th><th>Total CPU (s)</th><th>Wall (s)</th></tr></thead>
+<tbody>
+<tr><td>0</td><td>73</td><td>35</td><td>56,799</td><td>60,797</td><td>180.8</td><td>219.0</td><td>220.4</td></tr>
+<tr><td>20</td><td>71</td><td>39</td><td>53,219</td><td>59,530</td><td>218.5</td><td>259.9</td><td>319.8</td></tr>
+</tbody></table>
+<p>At zero, <code>route/feedback.tsv</code> reported 41 blocked sources, 31 blocked roots and
+one blocked pocket. At 20, it reported 36 blocked sources and 35 blocked roots. Single-load nets
+accounted for 42 and 44 opens. The wire totals omit open nets. Other builds shared the machine.
+The timer extracted 6,444 and 6,404 nets and estimated the rest. The reported setup WNS of
+−270.47 and −222.27 ps therefore cannot establish an extracted frequency improvement.</p>
+<p><strong>Outstanding.</strong> Complementary branches require a live inverter at realization.
+Rocket detailed routing and matched
+large-design routes across seeds remain open. This checkout lacked an OpenROAD executable
+and the generated HighTide SHA3 Verilog for the external comparisons. The sections below
+retain the baseline evidence and the acceptance criteria.</p>
+
+<h2 id="evidence">Baseline measurements</h2>
+<h3>PicoRV32 passed the gate fanout check while primary inputs escaped.</h3>
 <p>The 2026-12-12 rerun in <code>fanout1.md</code> used the optimized <code>0d0fba212</code> build
 with local driver and routing edits. The earlier control was <code>a18f75208</code>. Both used lhdsuite
 <code>1fbeee2</code>, <code>picorv32_top</code>, macro memory, merged ASAP7 RVT FF, 500 ps with 20% I/O
@@ -103,7 +407,7 @@ the only AOI32 strength, <code>AOI32xp33</code>. Native has 142 AO32 → INV pai
 The legal DFFHQN family offers x1, x2 and x3, while DFFHQ offers x4. Recheck each library and corner.
 Keep <code>dont_use</code> intact. Connectivity alone cannot tell which pass inserted a buffer or whether it still helps.</p>
 
-<h3 id="status">What landed and where the cap still leaks</h3>
+<h3 id="status">Historical repair results and remaining physical cases</h3>
 <ul>
 <li><strong>Synthesis only.</strong> <a href="../../pass/tmap/design_fanout.cpp">bound_design_fanout</a>
 walks hierarchy, copies wiring and splits bus bits ahead of design sizing. At <code>0d0fba212</code> the
@@ -172,12 +476,21 @@ checks, skew, latency, transition and min/max timing. Classify by pin function. 
 a data path. Report mixed-use nets explicitly and check every applicable constraint.</td></tr>
 </tbody></table>
 <h3 id="repeated-q">Trace a flop Q repeated across an 8-bit bus</h3>
-<p><strong>Open report · 2026-12-12. No reproducer available.</strong> In current LiveHD, one flop Q
+<p><strong>Original report · 2026-12-12. The original design is unavailable.</strong> In that run, one flop Q
 appeared to drive four pins, three in its own color and one in another color. The wiring repeated the
 same bit across an 8-bit bus, with each consumer using all eight bits. The reported total was 56 loads.
 Four consumers with one sink per bit would account for 32. Trace the actual sink pins to explain the
 total and distinguish immediate loads on Q from loads behind buffers.</p>
-<p>Build a small fixture with the 3+1 split. Vary one thing at a time by keeping all four consumers
+<p><strong>Reproduced the 3+1 topology.</strong> In
+<a href="../../pass/tmap/design_fanout_test.cpp">RepeatedFlopBitCountsAllPhysicalReadersByColor</a>,
+the scalar case has four loads. Eight lanes have 24 same-color and eight other-color loads.
+Putting all readers in one color still gives 32. At cap four, a second binding checks Q and every
+new branch. A scalar 100-load case at cap 12 checks the lower bound of eight added buffers
+and recounts the entire tree across one or two colors. A separate dual-output flop drives
+three, four or five loads on Q and the remaining five, four or three on QN. At cap four
+only the overloaded output gets a tree. The test traces every reader back to its state
+polarity after repair. Explaining 56 still requires the original design.</p>
+<p>For the original reproducer, use the 3+1 split. Vary one thing at a time by keeping all four consumers
 in one color or replacing <code>{8{q}}</code> with a scalar connection. Compare the word-level reader
 counts in <a href="../../pass/synth/fanout_budget.hpp">crossing_fanout_share</a> with mapped pins by
 color and bus lane, then recount in flattened Verilog. Check whether the receiving color treats Q as
@@ -188,18 +501,11 @@ a primary input or repeated lanes collapse into one use. Verify the cap on Q and
 limit to the aggregate of all direct loads and first-stage branch inputs. A port feeding four regions gets
 one budget across the design. Follow aliases, sliced buses and repeated instances. Preserve valid existing
 branches, avoid double buffering, and leave electrically legal short connections alone.</p>
-<p><strong>Trace the handoff.</strong> The <a href="../../lhd/lhd_kernel_synth.cpp">driver</a> already
-requests <code>input_trees</code> for synthesis-only auto/true. The
-<a href="../../pass/tmap/tmap_provider.cpp">native provider</a> forwards it to the
-<a href="../../pass/synth/region_driver.cpp">region driver</a>, which computes primary exemptions and shares.
-The later <a href="../../pass/tmap/design_fanout.cpp">design-wide walk</a> explicitly skips primary inputs
-without a cell node. Trace each failing bit through those decisions, cover selection and hierarchy read-back.
-Find where the load count diverges before choosing the repair site.</p>
-<p><strong>The two symptoms differ.</strong> At cap 4 the <code>mem_rdata</code> bits are one load over.
-By design each region is one load of the input's virtual tree and trees its own share under the whole cap
-(<a href="../../pass/synth/fanout_budget.hpp">fanout_budget.hpp</a>). In a synthesis-only run nothing sums
-the regions afterward. Check that first on one bit. <code>resetn</code> has no tree at all, so look for a
-reset exemption before a counting error.</p>
+<p><strong>Repair the aggregate after mapping.</strong> In the baseline, each region used the
+entire input cap. The <a href="../../pass/tmap/design_fanout.cpp">design-wide walk</a> skipped
+primary sources without a cell node, so it missed the extra load on each affected
+<code>mem_rdata</code> bit. The binder now records the source port and bit. The repair walks
+all readers together, including first-stage branch pins, even when STA is disabled.</p>
 <p>Count and cost the tree for every candidate before selecting a winner, including its effect on input
 arrival, slew, area and downstream slack. Use the external drive or transition constraint where available.
 In synthesis-only output, materialize required branches and recount the exported pins. With placement,
@@ -209,15 +515,11 @@ no STA and intermediate stops. Keep the current data cap 0 behavior (synthesis t
 placement uses 16). Identify intentionally virtual outputs in reports.</p>
 
 <h3 id="reset">Give reset its own maximum fanout</h3>
-<p>Provide an independent reset limit shared by synthesis and physical reset distribution. Apply it from
-the primary or internally generated reset root through each reset stage. In the current
-<a href="../../lhd/lhd_kernel_synth.cpp">placement options</a>, <code>reset_fanout</code> comes from
-<code>synth.fanout.max</code> and <code>virtual_buffer_fanout</code> copies it. Separate both assignments
-and update the <a href="../../lhd/lhd.hpp">option contract</a>. Keep ICG and clock rules independent too.
-The synthesis-only <code>synth.clock.icg_fanout=auto</code> can currently inherit the data cap.
-The option name is open. Reset options live under <code>synth.place.pcrs.reset_*</code> today, while this
-limit also binds synthesis-only runs. Use one spelling for both mappers.</p>
-<p>Reset remains the least timing-critical network. A placed run may pipeline it
+<p><code>synth.fanout.reset_max</code> controls synthesis and physical reset distribution.
+The default is 18 loads per driver, independent of the data limit. Zero inherits the data setting.
+<a href="../../lhd/lhd_kernel_synth.cpp">Placement</a> keeps the existing fallback of 16 when
+both settings are zero. Clock trees and the ICG fanout rule remain separate.</p>
+<p>Check reset timing where reset feeds logic. A placed run may pipeline it
 (<code>synth.place.pcrs.reset_pipeline</code>) and realize it last, so the limit applies to each stage.
 A synthesis-only run has no PCRS stage and can only buffer.</p>
 <p>Carry reset intent through inversion, hierarchy and logic lowering, including synchronous reset logic
@@ -230,6 +532,18 @@ four immediate loads each. Sweep the reset maximum independently below 311 and v
 every stage obey it even with the false path. Hold reset fixed while varying data, then reverse the sweep.
 Include a reset source spanning colors, an ordinary false-path data input, a mixed-use signal and a
 clock input. Require the correct policy for each, equivalence and timing checks on constrained paths.</p>
+
+<h3 id="guarded-cuts">Protect critical endpoints when choosing cuts</h3>
+<p>The 2026-12-12 PicoRV32 sweep in <code>fanout1.md</code> held reset at 18 and varied data
+fanout over 4, 8, 12, 16, 20 and 8192. At 16, the independent reset setting saved 31 INV/BUF
+compared with inheritance. At 12 it added six. Both policies now enforce the primary input limits.</p>
+<p>At data cap 12, <a href="../../pass/tmap/guarded_cuts.py">guarded cut trials</a> kept the
+winning unshared recipe fixed. Seven priority cuts per node reduced INV/BUF from 702/539
+to 680/517 (18.35% to 17.76%). WNS improved from −12.83 to −11.24 ps. Each of the worst 37
+of 727 timed endpoints improved by at least 0.20 ps. With 10% protected the baseline won,
+since seven cuts slowed 18 of the worst 73 endpoints. Keep the default budget at 12.
+The <a href="../../pass/tmap/README.md#guarded-cut-trials">selection checks</a> cover mapped
+setup timing. Repeat on other designs and after routing before considering automatic selection.</p>
 
 <h3>Report the worst offenders and the cost of repair</h3>
 <p>Record the worst offending nets even if only one fails, plus p95/p99, over-limit count and excess
@@ -281,8 +595,10 @@ subject, first with fixed colors. Keep the original cover with legal repair as a
 <ol>
 <li>For the largest electrical or timing outliers, collect live references per literal and phase after
 covering. Include off-color readers, shared fan-ins and external loads. A source with 100 sinks and cap 12
-needs at least eight extra single-output stages if its logic stays shared. Each adds at most 11 net sink
-slots. Use that lower bound to screen candidates, then time their actual trees.</li>
+needs at least eight extra stages with single-output buffers alone. Each adds at most 11 net sink
+slots. A <a href="#multi-output-buffers">dual-output buffer</a> can add up to 23 if both outputs
+can serve 12 loads each and its input consumes one slot. Use the bound for the eligible cell mix,
+then time the actual trees.</li>
 <li>Try exposing a different cut, absorbing a small root into its consumers, or duplicating the
 combinational sender for a group of readers. Partition by reusable cone, phase and required time,
 adding measured proximity when available. Recompute upstream fanout, input slew, pin capacitance, new
@@ -290,8 +606,8 @@ wires and area after dereferencing the old choice. Reject a copy that just moves
 Keep register replication separate and opt-in with <code>synth.fanout.replicate</code>.</li>
 <li>Compare legal candidates on estimated worst arrival and slack distribution, then total added area,
 pins and local routing demand. Bound alternatives per affected cone and account for search time.
-Check model ranking against extracted results before expanding the search. The unplaced comparison
-has only load, drive and logic depth to work with.</li>
+Check model ranking against extracted results before expanding the search. Without placement, use
+connectivity and electrical estimates. Measure wire length once locations are available.</li>
 </ol>
 <p><a href="https://www2.eecs.berkeley.edu/Pubs/TechRpts/1990/ERL-90-109.pdf">Touati's mapping work</a>
 motivates costing fanout while covering. Adapt the
@@ -299,7 +615,185 @@ motivates costing fanout while covering. Adapt the
 to ASIC cell and wire costs. RustEDA's RustSys at <code>87f6c3c</code> (<code>src/map/mapper.rs</code>, <code>fanout_recovery</code>) offers a useful control
 with optional fanout recovery priced from a buffer. Check that approximation against measured repair cost.</p>
 
+<h3 id="complex-cells">Can a complex cell remove enough wire to justify repeating logic?</h3>
+<p><strong>Implemented limit · nine combinational inputs.</strong> This covers four pairs in AO2222
+and three triples in AO333 and AOI333. Stop at nine for logic matching and its tests. Flop arrays
+and multi-bit flops may have more pins. Handle them separately in sequential mapping.</p>
+<p>Look for cones with many intermediate nets even when every net has fanout one.
+For <code>y = (a&amp;b) | (c&amp;d) | (e&amp;f) | (g&amp;h)</code>, one AO2222 can replace two AO22s
+and an OR2, eliminating two internal nets. If another output needs <code>z = a&amp;b</code>, keep its AND2.
+The wide cell can still compute that product locally. Count the extra loads on <code>a</code> and
+<code>b</code> and the branch saved on <code>z</code> before deciding whether to share.</p>
+
+<p><strong>Native rerun.</strong> With the new matcher, the ASAP7 example maps AO332 directly.
+Giving the area rounds a 500 ps target also selects AO222, AO322 and AO333 as single cells.
+AO2222 decomposes in this library. Each sweep passed 1,472 exhaustive exported-netlist checks.</p>
+<p><strong>Checked examples · 2026-12-12.</strong> The merged ASAP7 RVT FF library in the PicoRV32
+sweep has AO222x2, AO322x2 and AO332x1/x2. It has no AO2222. Use AO332 for a real eight-input trial
+and a small synthetic Liberty for the exact AO2222 case. Keep <code>dont_use</code> in force,
+including on AOI332xp33.</p>
+<p><strong>Nine-input library check.</strong> The same library offers AO333 and OA333 at x1 and x2.
+It marks AOI333xp33 and OAI333xp33 <code>dont_use</code>. All six Liberty functions matched their
+expected expressions on all 512 input vectors each. For example,
+<code>AOI333 = !((a&amp;b&amp;c) | (d&amp;e&amp;f) | (g&amp;h&amp;i))</code>.
+Use the enabled cells for real mapping trials and synthetic cells to test direct inverted matches.
+The function check did not run the mapper.</p>
+<div class="table-wrap">
+<table>
+<caption>USYN with two mapping providers. Each entry gives cells / internal nets / cell input pins.</caption>
+<thead><tr><th>Function</th><th>Expression for y</th><th>Native</th><th>ABC</th></tr></thead>
+<tbody>
+<tr><td>AO222</td><td><code>ab + cd + ef</code></td><td>4 / 3 / 9</td><td>1 / 0 / 6</td></tr>
+<tr><td>AO322</td><td><code>abc + de + fg</code></td><td>4 / 3 / 10</td><td>2 / 1 / 8</td></tr>
+<tr><td>AO332</td><td><code>abc + def + gh</code></td><td>4 / 3 / 11</td><td>2 / 1 / 9</td></tr>
+<tr><td>AO2222</td><td><code>ab + cd + ef + gh</code></td><td>3 / 2 / 10</td><td>3 / 2 / 10</td></tr>
+<tr><td>AO2222 with side output</td><td>Same y, also <code>z = ab</code></td><td>4 / 2 / 12</td><td>4 / 2 / 11</td></tr>
+</tbody></table></div>
+<p>Native used two inverters, AOI22 and OAI21 for AO222. ABC used AO222 directly. For AO332,
+ABC used AO33 and AO21 while native used four NANDs. In the last row native already repeated
+<code>ab</code> inside an AOI22. ABC reused the AND2 output. Equal net counts hid different loads.
+With a legal AO2222 plus AND2, the last row would be 2 / 0 / 10 before electrical repair.</p>
+<details>
+<summary>Reproduce the five synthesis checks</summary>
+<p>Use one scalar Verilog module per row, inputs in alphabetical order. Adjacent letters mean AND,
+plus means OR. For the last row use the source below. Run each provider in a fresh workdir with
+the benchmark Liberty from lhdsuite <code>1fbeee2</code>. Decompress
+<code>tech/asap7/asap7-rvt-ff.lib.gz</code> to <code>asap7.lib</code>.</p>
+<pre><code>module top(input a,b,c,d,e,f,g,h,output y,z);
+  assign y = (a&amp;b) | (c&amp;d) | (e&amp;f) | (g&amp;h);
+  assign z = a&amp;b;
+endmodule</code></pre>
+<pre><code>for provider in native abc; do
+  bazel-bin/lhd/lhd synth top.v --top top --workdir "w-$provider" \
+    --emit "verilog:$provider.v" --set synth.liberty=asap7.lib \
+    --set synth.mapper=usyn --set "pass.usyn.tmap=$provider" \
+    --set synth.covers=false --set synth.timing=false
+done</code></pre>
+<p>Local binary SHA-256 prefix <code>1b591f67a2ee</code>, decompressed Liberty <code>e82bd402c255</code>.
+Count driven nets after collapsing output aliases, excluding module ports. Count each cell input pin
+once. Evaluating the emitted instances from their Liberty functions matched all outputs for every
+input vector across the ten netlists (1,920 checks). These runs establish connectivity only.
+They had no STA, placement or routing.</p>
+</details>
+
+<h4>Separate missing candidates from cost decisions</h4>
+<ol>
+<li><strong>Trace AO222 first.</strong> It fits the ordinary six-leaf cut limit. Record which legal functions
+enter the library, which cuts survive pruning, the matches by phase, and the delay and area decisions
+through peephole and sizing. Repeat by family and input count on the benchmark suite. Distinguish an
+absent or disabled cell, an unsupported width, a missed cut and a match that lost on cost.</li>
+<li><strong>Try bounded matches for seven through nine inputs.</strong> At <code>7271b16f7</code> the
+<a href="../../pass/liberty/liberty_dff.cpp">combinational reader</a> filters above six inputs.
+The <a href="../../pass/tmap/truth.hpp">one-word truth table</a>,
+<a href="../../pass/tmap/match_library.cpp">matcher</a>, priority cuts and peephole also stop at six.
+Extending the current permutation and input-negation loops directly would try
+9! × 2<sup>9</sup> = 185,794,560 combinations per nine-input function before deduplication.
+Keep ordinary cuts cheap. Match grouped AND/OR structures across several nodes of the subject graph,
+exploiting symmetric pins. This lets a nine-leaf cone span several smaller LUTs while keeping
+<a href="../../pass/synth/lnet.hpp">Lnet's eight-input LUT limit</a>. Verify the complete function
+and pin binding in both phases. Bound work per root and measure library build time, mapping time
+and peak memory.</li>
+<li><strong>Build a self-contained synthetic Liberty fixture.</strong> Include INV, AND2, AO21, AO22,
+AO221, AO222, AO322, AO2222 and AO333 to exercise every input count from one through nine. Add OR2 for
+decomposition, AO332 for different eight-input pin groups, and AOI333, OA333 and OAI333 for phase
+and dual-function tests. Extend the
+<a href="../../pass/tmap/test_library.hpp">test evaluator</a> to check all 2<sup>n</sup> vectors
+per function, including 128 for seven inputs, 256 for eight and 512 for nine. Verify every input
+affects the output. Include a match that complements only the ninth leaf to catch truncation of the
+current <a href="../../pass/tmap/match_library.hpp">eight-bit input negation mask</a>.</li>
+<li><strong>Test selection independently.</strong> Give each wide cell a clear area and timing win,
+then remove it, mark it <code>dont_use</code>, or make it miss timing in separate trials. Require
+the single cell in the winning case and a legal decomposition in each blocked case. Permute the pin
+groups and reject an incorrect binding. Recheck all outputs after sizing and export, including
+<code>z</code> in the shared-product case.</li>
+<li><strong>Price replication after repair.</strong> Compare sharing, complex cells alone and complex
+cells with one repeated product. Put the side reader near the cone, then across a congested cut.
+Also start <code>a</code> at its cap so an extra sink needs a branch. Credit only nets that lose
+their last reader. Charge extra pins, capacitance, buffers and area. Allow a small area increase
+within a stated budget when timing is safe and estimated wiring falls. Recheck the actual route.</li>
+</ol>
+
+<h3 id="multi-output-logic">Pack two NAND or NOR gates into one cell</h3>
+<p><strong>Routed synthetic pairs.</strong> With <code>99e53ba59672</code>, run the
+<a href="../../lhd/tests/lhd_fanmap_smoke.py">Sky130 pair fixture</a> in fresh workdirs
+with <code>synth.tmap_pairs=false</code> and <code>true</code>. The initial NAND footprint
+left three nets open. Centering the six pins on <code>li1</code> tracks in two rows gave
+zero opens, zero findings and passing fanout checks on all four runs.</p>
+<table class="numbers">
+<thead><tr><th>Cover</th><th>Cells</th><th>Area (µm²)</th><th>Nets</th><th>DEF wire (µm)</th><th>Vias</th><th>Route CPU (ms)</th></tr></thead>
+<tbody>
+<tr><td>Separate NAND</td><td>4</td><td>20.019</td><td>8</td><td>50.645</td><td>25</td><td>0.67</td></tr>
+<tr><td>ND2MB2</td><td>2</td><td>15.014</td><td>7</td><td>42.785</td><td>25</td><td>1.97</td></tr>
+<tr><td>Separate NOR</td><td>4</td><td>20.019</td><td>8</td><td>48.330</td><td>24</td><td>0.42</td></tr>
+<tr><td>NR2MB2</td><td>2</td><td>15.014</td><td>7</td><td>40.660</td><td>25</td><td>2.04</td></tr>
+</tbody></table>
+<p>Each separate cover included a buffer and the common XOR. The pair kept the XOR and
+avoided the buffer. Wire is the sum of segment centerline lengths in the final DEF.
+These small unconstrained examples check connectivity and packing. They cannot establish
+a runtime or timing advantage.</p>
+<p><strong>Timing changes the tradeoff.</strong> Binary <code>34f8d800e45d</code> reproduced
+all four unconstrained wire lengths and via counts above. With the same 5 ns virtual clock,
+zero I/O delays and <code>sky130_fd_sc_hd__buf_1</code> driving input <code>a</code> as in the
+<a href="#multi-output-buffers">buffer experiment</a>, both paired covers used more wire.
+All eight runs had legal DEF rows and sites, no overlaps, zero opens or findings, no fanout
+violations and full RC extraction. The synthetic lane delays are 20 ps. Keep pairing selectable.</p>
+<table class="numbers">
+<caption>Constrained rerun, one sample per cover</caption>
+<thead><tr><th>Cover</th><th>Cells</th><th>Area (µm²)</th><th>Nets</th><th>DEF wire (µm)</th>
+<th>Vias</th><th>WNS (ns)</th><th>Route CPU (ms)</th></tr></thead>
+<tbody>
+<tr><td>Separate NAND</td><td>3</td><td>16.266</td><td>7</td><td>39.135</td><td>18</td><td>3.9909</td><td>0.60</td></tr>
+<tr><td>ND2MB2</td><td>2</td><td>15.014</td><td>7</td><td>40.115</td><td>23</td><td>4.3543</td><td>2.72</td></tr>
+<tr><td>Separate NOR</td><td>4</td><td>20.019</td><td>8</td><td>44.255</td><td>22</td><td>3.7514</td><td>0.52</td></tr>
+<tr><td>NR2MB2</td><td>2</td><td>15.014</td><td>7</td><td>44.740</td><td>28</td><td>4.3507</td><td>0.65</td></tr>
+</tbody></table>
+<p>Start with <code>ND2MB2</code>- and <code>NR2MB2</code>-style cells. Neither name appears in the
+benchmark ASAP7 RVT FF file. Use each Liberty output's function to determine which inputs it reads.
+Two independent gates in one footprint can save area while keeping all four input loads and both
+output nets. Measure whether placing them together shortens wires or pulls one gate away from its sinks.</p>
+<table>
+<caption>Synthetic two-output Liberty and LEF fixtures. Compare each row with two separate gates.</caption>
+<thead><tr><th>Case</th><th>Output Y0</th><th>Output Y1</th><th>Check both outputs</th></tr></thead>
+<tbody>
+<tr><td>Two NAND lanes</td><td><code>!(A &amp; B)</code></td><td><code>!(C &amp; D)</code></td><td>All 16 vectors</td></tr>
+<tr><td>Two NOR lanes</td><td><code>!(A | B)</code></td><td><code>!(C | D)</code></td><td>All 16 vectors</td></tr>
+<tr><td>NAND and NOR sharing pins</td><td><code>!(A &amp; B)</code></td><td><code>!(A | B)</code></td><td>All 4 vectors</td></tr>
+</tbody></table>
+<ol>
+<li><strong>Represent one instance with two drivers.</strong> Reuse
+<a href="../../pass/liberty/liberty_dff.hpp">scan_function_cells</a> and per-output drive data.
+The <a href="../../pass/synth/cell_netlist.hpp">mapped netlist</a> and
+<a href="../../pass/tmap/mapper.cpp">native emitter</a> give the ordinary cover one output per cell.
+<a href="../../pass/tmap/design_pairs.cpp">Pairing</a> runs on the resulting graph, where
+one instance can have two driver pins.
+Track each signal by instance and output pin through sizing, timing, graph read-back and export.
+Share this bookkeeping with <a href="#multi-output-buffers">multi-output buffers</a>.</li>
+<li><strong>Try local pairs after the ordinary cover.</strong> Within one color, consider a bounded
+number of nearby gates with two live results and no dependency between them. Use one consistent
+input binding for both functions. Count each physical input pin once, even when it feeds both
+outputs. Two pins tied to the same net still count twice. Charge area once and time every affected
+arc with its own output load. Accept or undo both replacements together.</li>
+<li><strong>Test where packing loses.</strong> Compare adjacent lanes with widely separated lanes,
+swap output pin order, give one lane a critical load and try a pair with only one live result.
+Keep separate gates when the pair violates timing or pin access, and skip incomplete pairs.
+Prove both cones and check one instance with two distinct driven nets in Verilog and DEF.
+Report eligible and accepted pairs, area, routed wire, vias, extracted slack and runtime against
+the unpacked cover before expanding the search.</li>
+</ol>
+
 <h3>Choose which side pays for polarity</h3>
+<p><strong>Open · use both outputs of one flop.</strong> The
+<a href="../../pass/liberty/liberty_dff.cpp">Liberty reader</a> prefers Q and stores one selected output.
+The <a href="../../pass/synth/region_writer.cpp">mapped writer</a> connects that pin.
+The <a href="#repeated-q">fanout check</a> already handles independent loads on Q and QN
+when both are wired. It does not select the two outputs during mapping.</p>
+<p>Checked with a copy of <a href="../../inou/prp/tests/abc/test.lib">test.lib</a>.
+Duplicate the DFF output and clock arc, with Q reading <code>IQ</code> and QN reading
+<code>IQN</code>. Expose both <code>q</code> and <code>~q</code> from a rising-edge D flop.
+Native mapping, native with <code>synth.tmap_pairs=true</code> and ABC each emitted Q plus
+one inverter, in both Liberty pin orders. A future trial should connect Q and QN directly
+when both are legal and cheaper. Check each output's timing arcs, capacitance and fanout
+separately, charge the flop once, prove both outputs and retain single-output controls.</p>
 <p>Start with the 31 native merge candidates and 33 inverter chains. Trace the 30 inverters that feed only
 the memory separately. Then target AO32 → INV → D.
 Compare a legal alternate decomposition, complemented D with the matching state polarity, and Q/QN
@@ -333,6 +827,80 @@ direct critical sinks, the existing dedicated stage and less balanced trees. Tim
 side path. Recheck the realized netlist and guide after all late edits.</td></tr>
 </tbody></table>
 
+<h3 id="multi-output-buffers">Realize two virtual branches with one multi-output buffer</h3>
+<p><strong>One spare cell.</strong> The <a href="../../pass/place/paired_forks.cpp">shared fork trial</a>
+uses the ordinary realization as a control. Up to 16 unserved data roots can try one shared
+identity buffer each. A one-reader repeater may give up its slot. Keep every existing fanout
+tree. Charge the actual shared footprint once and recheck the complete graph after packing.
+Reject the whole batch on a missed binding, budget, timing, electrical or real-capacity check.
+Inspect <code>place/fork_refusals.tsv</code> and <code>global_router.realize_buffers.paired</code>.</p>
+<p>The <a href="../../pass/place/repair_test.cpp">eleven-reader test</a> leaves three sinks
+direct and puts four on each output. A zero growth budget, a hold violation or track overflow
+keeps the original graph. A wider grid fits the new cell at real capacity even with one
+hard pin over the steering limit. The placement cache checks distinguish the pairing option,
+design and region limits, and the pre-growth trial.</p>
+<p>The <a href="../../lhd/tests/lhd_fanmap_smoke.py">routed fixture</a> models the source with
+<code>set_driving_cell</code> and checks both polarities in separate runs. With two identity
+outputs, the input feeds eleven XOR readers. With complementary outputs, an XOR result feeds
+four NAND readers in each phase. Check every reader against its bit index. The mixed trial
+removes the existing inverter only when all its readers transfer to the negative output.</p>
+<table class="numbers">
+<caption>Sky130HD with a synthetic fork, fanout cap 4, 5 ns virtual clock.
+Optimized binary SHA-256 prefix <code>34f8d800e45d</code>. One run per case.</caption>
+<thead><tr><th>Outputs</th><th>Pairing</th><th>Cells</th><th>Area (µm²)</th><th>Nets</th>
+<th>Wire (µm)</th><th>Vias</th><th>Drivers over cap</th><th>WNS (ns)</th><th>Route CPU (ms)</th></tr></thead>
+<tbody>
+<tr><td>I, I</td><td>Off</td><td>12</td><td>100.096</td><td>24</td><td>226.405</td><td>85</td><td>1</td><td>3.8940</td><td>36.0</td></tr>
+<tr><td>I, I</td><td>On</td><td>12</td><td>100.096</td><td>25</td><td>211.020</td><td>87</td><td>0</td><td>4.2229</td><td>26.5</td></tr>
+<tr><td>I, !I</td><td>Off</td><td>11</td><td>46.294</td><td>21</td><td>136.885</td><td>75</td><td>0</td><td>4.3595</td><td>10.4</td></tr>
+<tr><td>I, !I</td><td>On</td><td>10</td><td>42.541</td><td>21</td><td>130.730</td><td>66</td><td>0</td><td>4.5543</td><td>10.4</td></tr>
+</tbody></table>
+<p>All four routes finished with zero opens or findings. Every net had extracted RC.
+Wire sums DEF segment lengths. An independent check of the final DEF found every cell on a
+legal site, inside its row, correctly oriented and free of overlap. The identity control
+spent its one spare slot on a single reader and left 11 loads on <code>a</code>. Pairing cut
+that to four and saved 6.8% wire despite an extra net and two more vias. Without the input
+drive and timing constraints, the delay check vetoed this swap (<code>max_delay</code>).
+The complementary fork saved 4.5% wire and nine vias. Both runs met the cap in that case.</p>
+<p>At a fork, compare two separate cells with one cell that takes one input load on the parent
+and drives two distinct nets. A shared cell can free a parent fanout slot or fit a crowded fork.
+Separate cells can sit closer to their sinks. Compare both placements on the same global route.</p>
+<table>
+<thead><tr><th>Output functions</th><th>Single-output control</th><th>Trial at fanout cap 4</th></tr></thead>
+<tbody>
+<tr><td><code>Z0 = I</code>, <code>Z1 = I</code></td><td>Two buffers</td>
+<td>Send four sinks east and four west. Keep separate output nets even though their values agree.
+Never tie the outputs together.</td></tr>
+<tr><td><code>Z = I</code>, <code>ZN = !I</code></td><td>One buffer and one inverter</td>
+<td>Drive four true and four inverted sinks. Preserve each sink's required phase from the cover.
+Remove an existing inverter only after accounting for all its readers.</td></tr>
+</tbody></table>
+<ol>
+<li><strong>Identify eligible cells by function.</strong> The
+<a href="../../pass/liberty/liberty_dff.cpp">combinational reader</a> accepts one output and
+<a href="../../pass/place/repair.cpp">global_buffer_drive</a> selects an identity buffer.
+The <a href="../../pass/tmap/paired_cells.cpp">paired-cell inventory</a> checks for one
+data input and independently driven outputs. Check Liberty
+functions, timing arcs, <code>dont_use</code> and LEF pin access. Exclude sequential, tri-state and
+isolation cells. Multiple access shapes on one pin still describe one output.</li>
+<li><strong>Plan one instance with two branches.</strong> Carry the shared instance, output pin,
+polarity and sink list through the <a href="../../pass/place/gcell_buffer_tree.hpp">virtual tree</a>,
+<a href="../../pass/place/legroute_buffer_plan.cpp">global plan</a> and
+<a href="2r-realization.html#buffer-forks">realization</a>. Charge the footprint and actual input
+capacitance once. Reserve access for all three pins. Check each output's fanout, wire RC, load,
+slew and setup/hold paths with both branches active. Try both assignments for unequal same-phase
+drives. Bind the cell after the stable global route. If either branch fails, roll back both branches
+and the shared reservation together and retry the separate-cell plan.</li>
+<li><strong>Verify the realized fork.</strong> The benchmark ASAP7 RVT FF file has no one-input
+multi-output cell. Build synthetic Liberty and LEF fixtures for both rows. Add three direct parent
+loads so one shared input reaches cap 4 and two separate inputs require repair. Check both input
+values at every sink. Force a 5 + 3 split, an inaccessible second output and a missing timing arc
+in separate trials. Require repartition or legal fallback. Verify one instance and two distinct
+driven nets in Verilog and DEF for each accepted pair, including after sizing, hold repair and replay.
+Compare with repaired controls on area, parent load, routed wire, vias, pin access, extracted timing,
+clean completion and runtime. Keep the ordinary path unchanged when no eligible cell exists.</li>
+</ol>
+
 <h3 id="late-remap">First physical experiment · remap before growing the core</h3>
 <p><strong>Trigger on a global planning request for more area.</strong> The initial native cover supplies
 real cells and pins for placement. Keep enough provenance to recover the cuts, alternatives and source
@@ -344,8 +912,7 @@ size → fresh global plan → accept a passing plan or restore the original gro
 <p>Start at <code>growth_pending = overflow_left &amp;&amp; may_grow</code> in
 <a href="../../pass/place/place.cpp">place.cpp</a> before the
 <a href="../../lhd/lhd_kernel_synth.cpp">driver handles a routing-driven <code>Placement_area_restart</code></a>.
-Today that path can skip
-the real-capacity verdict. Preserve the selected round, the proposed new area and the reason for growth.
+The default path skips the real-capacity verdict on a growth request. Preserve the selected round, the proposed new area and the reason for growth.
 Fixed cores, hard macros and exhausted restart budgets can suppress growth. Report those cases separately.
 Keep the existing restrictions. A future trial on persistent local pressure could cover them without
 authorizing area growth.</p>
@@ -354,7 +921,8 @@ restore. The default run avoids that kind of search unless correctness needs it.
 switch, at most once per growth request. When the budget runs out, record the obstruction and the rejected
 candidates in the workdir so the next invocation can map with them. Use the existing mid-flow paths as
 controls. Whole-color resynthesis (<code>synth.place.io_resynth</code>) runs one round with a placement
-restart and requires the ABC mapper today. The final cone step is <code>pass.place.resynth.final</code>.</p>
+restart on ABC. Native mapping can explicitly request a proved replacement in a private placement.
+The final cone step is <code>pass.place.resynth.final</code>.</p>
 <table>
 <thead><tr><th>Global planning signal</th><th>Try first on noncritical logic</th><th>Measure at fixed core area</th></tr></thead>
 <tbody>
@@ -471,7 +1039,9 @@ and TNS, gating, recovery/removal and unconstrained paths. A setup limit with a 
 is provisional. SKY130HD A measured 104.2 versus 104.5 MHz on matched DEFs, while the same-edge estimate
 alone gave 150.54 MHz.</td></tr>
 <tr><td>2 · Density</td><td>At comparable timing, report the smallest clean core, achieved utilization,
-cell area by class, macro/PDN exclusions, wire length, vias and local pin pressure. Extra buffers occupying
+cell area by class and macro/PDN exclusions. For <a href="#complex-cells">complex covers</a>, compare
+live signal nets and sink pins after repair, placed HPWL, detailed signal wire length by layer, vias
+and local pin pressure at fixed core size. Extra buffers occupying
 the same die do not count as a density gain.</td></tr>
 <tr><td>3 · Runtime</td><td>Report wall and CPU seconds for synthesis, placement, global route, detail search,
 verification and rejected repairs. Include total elapsed time and retry counts. Use matched thread counts,
@@ -483,20 +1053,19 @@ retain incremental reuse. Publish regressions by case. If a placement gain disap
 keep the simpler control. Remove a heuristic that loses everywhere. A mixed result keeps it selectable.
 Record the evidence in <a href="../../pass/tmap/README.md">pass/tmap/README.md</a>.</p>
 
-<h3 id="defaults">Deliver USYN + native as the user default</h3>
-<p>Keep the synthesis choice independent of technology mapping. Verify ABC synthesis can hand off to
-native mapping before advertising that combination. Keep explicit ABC mapping for comparison. Document
-unsupported combinations and fail clearly if a requested provider is unavailable. Avoid silent backend
-switches. Audit placement too. The <a href="../../pass/tmap/tmap_provider.cpp">native providers</a> include
-<code>native.color</code> and <code>native.color.delay</code>, while the driver's whole-color trial list
-still requests ABC. <code>synth.place.io_resynth</code> (default 5) also runs only with the ABC mapper, so
-a native default silently drops the mid-flow resynthesis. Port it or retire it, and report which.
-Treat the requested default as a distinct deliverable from experimental heuristics.</p>
-<p>Test implicit versus explicit USYN + native on fresh and replayed workdirs, including provider identity
-in reports, manifests and cache keys. Cover CLI, pass entry points, help, examples and the ABC-free build
-(<code>--define=livehd_abc=false</code>). Run <code>bazel test -c opt --config=all //...</code> for the
-implementation. Keep external benchmarks outside LiveHD tests. Credit adopted methods in the project
-acknowledgements with the implementation.</p>
+<h3 id="defaults">USYN and native mapping are the defaults</h3>
+<p>The <a href="../../lhd/tests/lhd_tmap_native_smoke.py">registered ALU test</a> compares
+<code>lhd synth</code> against explicit <code>--set synth.mapper=usyn --set pass.usyn.tmap=native</code>.
+Run both orders in separate workdirs. Check the exported Verilog byte for byte, the mapper and
+provider in the result and manifest, and all mapped regions for cache hits on the second run.
+Standalone <code>lhd pass usyn</code> also defaults to native mapping. Select
+<code>pass.usyn.tmap=abc</code> for ABC mapping only.
+The <a href="../../lhd/README.md">CLI guide</a> lists all four combinations.</p>
+<p>The <a href="../../pass/tmap/tmap_provider.cpp">native providers</a> include
+<code>native.color</code> and <code>native.color.delay</code>, and native placement now selects both for its whole-color trials.
+The <a href="../../pass/tmap/native_proof.cpp">native SAT check</a> proved both replacements
+on the <a href="../../lhd/tests/lhd_color_resynth_smoke.py">Sky130 color fixture</a>. The automatic
+5% boundary feedback still belongs to ABC. The explicit native path passed at 4% and 5%.</p>
 </main>
 <footer>LiveHD TODO · 2f-fanmap</footer>
 </body>

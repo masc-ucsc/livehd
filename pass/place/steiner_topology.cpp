@@ -16,6 +16,7 @@
 #include <string>
 #include <tuple>
 
+#include "absl/container/inlined_vector.h"
 #include "inou/lefdef/index_union_find.hpp"
 #include "thirdparty/flute/flute.hpp"
 namespace livehd::placement {
@@ -29,29 +30,33 @@ Steiner_topology steiner_topology(const std::vector<Steiner_location>& pins) {
   if (pins.empty()) {
     throw std::invalid_argument("Steiner topology requires pins");
   }
-  std::map<Steiner_location, size_t> vertices;
   constexpr auto limit = std::numeric_limits<int>::max() / 4;
   for (const auto& p : pins) {
     if (p.first < -limit || p.first > limit || p.second < -limit || p.second > limit) {
       throw std::invalid_argument("coordinates exceed FLUTE integer range");
     }
-    vertices.emplace(p, 0);
   }
-  if (vertices.size() > 1000) {
+  // Pin locations are numbered in ascending (x, y) order; a pin's terminal is its location's index.
+  Steiner_topology out;
+  out.locations.assign(pins.begin(), pins.end());
+  std::sort(out.locations.begin(), out.locations.end());
+  out.locations.erase(std::unique(out.locations.begin(), out.locations.end()), out.locations.end());
+  const size_t distinct = out.locations.size();
+  if (distinct > 1000) {
     throw std::invalid_argument("Steiner topology exceeds FLUTE degree limit");
   }
-  Steiner_topology out;
   std::vector<int> xs, ys;
-  for (auto& [p, index] : vertices) {
-    index = out.locations.size();
-    out.locations.push_back(p);
+  xs.reserve(distinct);
+  ys.reserve(distinct);
+  for (const auto& p : out.locations) {
     xs.push_back(p.first);
     ys.push_back(p.second);
   }
+  out.terminals.reserve(pins.size());
   for (const auto& p : pins) {
-    out.terminals.push_back(vertices.at(p));
+    out.terminals.push_back(std::lower_bound(out.locations.begin(), out.locations.end(), p) - out.locations.begin());
   }
-  if (vertices.size() == 1) {
+  if (distinct == 1) {
     return out;
   }
   initialize_flute_tables();
@@ -61,12 +66,21 @@ Steiner_topology steiner_topology(const std::vector<Steiner_location>& pins) {
   if (!branches || tree.deg != static_cast<int>(xs.size())) {
     throw std::runtime_error("invalid FLUTE topology");
   }
-  const auto vertex = [&](Steiner_location p) {
-    auto [it, added] = vertices.emplace(p, out.locations.size());
-    if (added) {
-      out.locations.push_back(p);
+  // Steiner points take the next indices in the order the branches first name them.
+  std::vector<std::pair<Steiner_location, size_t>> added;  // sorted by location
+  const auto vertex = [&](Steiner_location p) -> size_t {
+    const auto pins_end = out.locations.begin() + distinct;
+    if (const auto it = std::lower_bound(out.locations.begin(), pins_end, p); it != pins_end && *it == p) {
+      return it - out.locations.begin();
     }
-    return it->second;
+    const auto at = std::lower_bound(added.begin(), added.end(), p, [](const auto& entry, const Steiner_location& key) { return entry.first < key; });
+    if (at != added.end() && at->first == p) {
+      return at->second;
+    }
+    const size_t index = out.locations.size();
+    added.insert(at, {p, index});
+    out.locations.push_back(p);
+    return index;
   };
   for (int i = 0; i < 2 * tree.deg - 2; ++i) {
     const auto& a = tree.branch[i];
@@ -90,18 +104,62 @@ Steiner_topology steiner_topology(const std::vector<Steiner_location>& pins) {
   return out;
 }
 
-std::vector<std::vector<size_t>> detail::timing_neighbors(const std::vector<Steiner_location>& locations) {
+namespace {
+// Per-thread working storage of the timing tree. Placement and routing build millions of small trees; each one reuses
+// the capacity the previous one left instead of allocating its lists again (detail::thread_scratch). Nothing here calls
+// back into a user of the same storage, and every call resets what it reads.
+struct Neighbor_scratch {
+  std::vector<uint32_t> order;
+  std::vector<int64_t> upper_right, upper_left, xs;
+  std::vector<size_t> x_rank, tree;
+  std::vector<std::pair<uint32_t, uint32_t>> found;  // (location, neighbor) in discovery order
+};
+// Visibility lists and searches can grow quadratically on a pathological net. Such a net must not leave that storage
+// behind for the life of the thread.
+template <class T>
+void release_if_large(std::vector<T>& v) {
+  if (v.capacity() > (size_t{1} << 16)) {
+    std::vector<T>().swap(v);
+  }
+}
+
+using Timing_search = std::tuple<float, size_t, size_t, int64_t, size_t>;
+struct Timing_candidate {
+  int64_t gain;
+  Steiner_location point;
+  size_t node, first, second, generation;
+  bool operator<(const Timing_candidate& other) const { return std::tie(gain, point, node) < std::tie(other.gain, other.point, other.node); }
+};
+struct Timing_scratch {
+  detail::Timing_neighbors neighbors;
+  // Binary heaps kept exactly as std::priority_queue keeps them (push_heap/pop_heap on a vector).
+  std::vector<Timing_search> search;
+  std::vector<Timing_candidate> candidates;
+  std::vector<float> weights;
+  std::vector<size_t> generations;
+  std::vector<char> visited;
+  std::vector<absl::InlinedVector<uint32_t, 4>> adjacent;  // a tree node rarely has more than four branches
+};
+}  // namespace
+
+void detail::timing_neighbors(const std::vector<Steiner_location>& locations, Timing_neighbors& out) {
   const size_t count = locations.size();
+  auto& scratch = thread_scratch<Neighbor_scratch>();
+  auto& found = scratch.found;
+  auto& order = scratch.order;
+  found.clear();
+  order.resize(count);
+  std::iota(order.begin(), order.end(), 0U);
+  const auto by_row
+      = [&](uint32_t a, uint32_t b) { return std::pair{locations[a].second, locations[a].first} < std::pair{locations[b].second, locations[b].first}; };
   // Linear scans have lower setup cost on small nets; indexed queries pay off
   // only once the quadratic scan dominates. This changes no neighbor choices.
   if (count <= 512) {
-    std::vector<size_t> order(count);
-    std::iota(order.begin(), order.end(), 0);
-    std::sort(order.begin(), order.end(),
-              [&](size_t a, size_t b) { return std::pair{locations[a].second, locations[a].first} < std::pair{locations[b].second, locations[b].first}; });
-    std::vector<std::vector<size_t>> neighbors(count);
-    std::vector<int64_t> upper_right(count, std::numeric_limits<int64_t>::max());
-    std::vector<int64_t> upper_left(count, std::numeric_limits<int64_t>::min());
+    std::sort(order.begin(), order.end(), by_row);
+    auto& upper_right = scratch.upper_right;
+    auto& upper_left = scratch.upper_left;
+    upper_right.assign(count, std::numeric_limits<int64_t>::max());
+    upper_left.assign(count, std::numeric_limits<int64_t>::min());
     for (size_t idx = 0; idx < count; ++idx) {
       const auto n = order[idx];
       const auto x = locations[n].first;
@@ -109,10 +167,10 @@ std::vector<std::vector<size_t>> detail::timing_neighbors(const std::vector<Stei
         const auto below = order[i];
         const auto bx = locations[below].first;
         if (bx <= x && x < upper_right[below]) {
-          neighbors[below].push_back(n);
+          found.emplace_back(below, n);
           upper_right[below] = x;
         } else if (upper_left[below] < x && x < bx) {
-          neighbors[below].push_back(n);
+          found.emplace_back(below, n);
           upper_left[below] = x;
         }
       }
@@ -121,142 +179,177 @@ std::vector<std::vector<size_t>> detail::timing_neighbors(const std::vector<Stei
         const auto below = order[i - 1];
         const auto bx = locations[below].first;
         if (x <= bx && bx < right) {
-          neighbors[n].push_back(below);
+          found.emplace_back(n, below);
           right = bx;
         } else if (left < bx && bx < x) {
-          neighbors[n].push_back(below);
+          found.emplace_back(n, below);
           left = bx;
         }
       }
     }
-    return neighbors;
-  }
-  std::vector<size_t> order(count), x_rank(count);
-  std::iota(order.begin(), order.end(), 0);
-  std::vector<int64_t> xs;
-  for (const auto& p : locations) {
-    xs.push_back(p.first);
-  }
-  std::sort(xs.begin(), xs.end());
-  xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
-  for (size_t i = 0; i < count; ++i) {
-    x_rank[i] = std::lower_bound(xs.begin(), xs.end(), locations[i].first) - xs.begin();
-  }
-  std::sort(order.begin(), order.end(),
-            [&](size_t a, size_t b) { return std::pair{locations[a].second, locations[a].first} < std::pair{locations[b].second, locations[b].first}; });
-  size_t base = 1;
-  while (base < xs.size()) {
-    base *= 2;
-  }
-  std::vector<size_t> tree(2 * base);
-  const auto latest = [&](size_t left, size_t right) {
-    size_t stamp = 0;
-    for (left += base, right += base; left < right; left /= 2, right /= 2) {
-      if (left & 1) {
-        stamp = std::max(stamp, tree[left++]);
-      }
-      if (right & 1) {
-        stamp = std::max(stamp, tree[--right]);
-      }
+  } else {
+    auto& xs = scratch.xs;
+    auto& x_rank = scratch.x_rank;
+    xs.clear();
+    for (const auto& p : locations) {
+      xs.push_back(p.first);
     }
-    return stamp;
-  };
-  std::vector<std::vector<size_t>> neighbors(count);
-  // Separated rows can expose quadratically many visible pairs. Preserve
-  // previous inputs exactly, but bound work before trying a spatial fallback
-  // on larger nets. Count both directed sweeps in the budget.
-  size_t visible_edges = 0;
-  const size_t edge_budget = count <= 1000 ? std::numeric_limits<size_t>::max() : 64 * count;
-  for (bool reverse : {false, true}) {
-    std::fill(tree.begin(), tree.end(), 0);
-    for (size_t step = 0; step < count; ++step) {
-      const size_t n = order[reverse ? count - step - 1 : step];
-      const size_t x = x_rank[n];
-      size_t left = latest(0, x), right = latest(x, xs.size());
-      // The newest visible point in each quadrant bounds the next query.
-      // Merge the quadrants by sweep time, reproducing the old scan's order.
-      while (left || right) {
-        const size_t stamp = std::max(left, right);
-        const size_t other = order[reverse ? count - stamp : stamp - 1];
-        if (++visible_edges > edge_budget) {
-          throw std::length_error("timing Steiner visibility exceeds work bound");
+    std::sort(xs.begin(), xs.end());
+    xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+    x_rank.resize(count);
+    for (size_t i = 0; i < count; ++i) {
+      x_rank[i] = std::lower_bound(xs.begin(), xs.end(), locations[i].first) - xs.begin();
+    }
+    std::sort(order.begin(), order.end(), by_row);
+    size_t base = 1;
+    while (base < xs.size()) {
+      base *= 2;
+    }
+    auto& tree = scratch.tree;
+    tree.assign(2 * base, 0);
+    const auto latest = [&](size_t left, size_t right) {
+      size_t stamp = 0;
+      for (left += base, right += base; left < right; left /= 2, right /= 2) {
+        if (left & 1) {
+          stamp = std::max(stamp, tree[left++]);
         }
-        neighbors[n].push_back(other);
-        if (left > right) {
-          left = latest(x_rank[other] + 1, x);
-        } else {
-          right = latest(x, x_rank[other]);
+        if (right & 1) {
+          stamp = std::max(stamp, tree[--right]);
         }
       }
-      size_t node = base + x;
-      tree[node] = step + 1;
-      while ((node /= 2) != 0) {
-        tree[node] = std::max(tree[2 * node], tree[2 * node + 1]);
+      return stamp;
+    };
+    // Separated rows can expose quadratically many visible pairs. Preserve
+    // previous inputs exactly, but bound work before trying a spatial fallback
+    // on larger nets. Count both directed sweeps in the budget.
+    size_t visible_edges = 0;
+    const size_t edge_budget = count <= 1000 ? std::numeric_limits<size_t>::max() : 64 * count;
+    for (bool reverse : {false, true}) {
+      std::fill(tree.begin(), tree.end(), 0);
+      for (size_t step = 0; step < count; ++step) {
+        const uint32_t n = order[reverse ? count - step - 1 : step];
+        const size_t x = x_rank[n];
+        size_t left = latest(0, x), right = latest(x, xs.size());
+        // The newest visible point in each quadrant bounds the next query.
+        // Merge the quadrants by sweep time, reproducing the old scan's order.
+        while (left || right) {
+          const size_t stamp = std::max(left, right);
+          const uint32_t other = order[reverse ? count - stamp : stamp - 1];
+          if (++visible_edges > edge_budget) {
+            throw std::length_error("timing Steiner visibility exceeds work bound");
+          }
+          found.emplace_back(n, other);
+          if (left > right) {
+            left = latest(x_rank[other] + 1, x);
+          } else {
+            right = latest(x, x_rank[other]);
+          }
+        }
+        size_t node = base + x;
+        tree[node] = step + 1;
+        while ((node /= 2) != 0) {
+          tree[node] = std::max(tree[2 * node], tree[2 * node + 1]);
+        }
       }
     }
   }
-  return neighbors;
+  // Group by location with a stable counting sort: each list keeps its discovery order.
+  auto& offsets = out.offsets;
+  offsets.assign(count + 1, 0);
+  for (const auto& entry : found) {
+    ++offsets[entry.first + 1];
+  }
+  for (size_t n = 0; n < count; ++n) {
+    offsets[n + 1] += offsets[n];
+  }
+  out.data.resize(found.size());
+  for (const auto& [n, other] : found) {
+    out.data[offsets[n]++] = other;
+  }
+  for (size_t n = count; n > 0; --n) {
+    offsets[n] = offsets[n - 1];
+  }
+  offsets[0] = 0;
+  release_if_large(found);
 }
 
-Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pins, size_t driver) {
+detail::Timing_neighbors detail::timing_neighbors(const std::vector<Steiner_location>& locations) {
+  Timing_neighbors out;
+  timing_neighbors(locations, out);
+  return out;
+}
+
+void timing_steiner_topology(const std::vector<Steiner_location>& pins, size_t driver, Steiner_topology& out) {
   if (driver >= pins.size()) {
     throw std::invalid_argument("timing Steiner topology requires a valid driver");
   }
-  std::map<Steiner_location, size_t> vertices;
   constexpr auto limit = std::numeric_limits<int>::max() / 4;
   for (const auto& p : pins) {
     if (p.first < -limit || p.first > limit || p.second < -limit || p.second > limit) {
       throw std::invalid_argument("coordinates exceed Steiner integer range");
     }
-    vertices.emplace(p, 0);
   }
-  Steiner_topology out;
-  for (auto& [p, index] : vertices) {
-    index = out.locations.size();
-    out.locations.push_back(p);
-  }
+  // Pin locations are numbered in ascending (x, y) order; a pin's terminal is its location's index.
+  out.locations.assign(pins.begin(), pins.end());
+  std::sort(out.locations.begin(), out.locations.end());
+  out.locations.erase(std::unique(out.locations.begin(), out.locations.end()), out.locations.end());
+  out.terminals.clear();
+  out.edges.clear();
+  out.terminals.reserve(pins.size());
   for (const auto& p : pins) {
-    out.terminals.push_back(vertices.at(p));
+    out.terminals.push_back(std::lower_bound(out.locations.begin(), out.locations.end(), p) - out.locations.begin());
   }
   const size_t count = out.locations.size();
   if (count == 1) {
-    return out;
+    return;
   }
   const auto distance = [&](size_t a, size_t b) {
     return std::abs(out.locations[a].first - out.locations[b].first) + std::abs(out.locations[a].second - out.locations[b].second);
   };
+  auto& scratch = detail::thread_scratch<Timing_scratch>();
   // Indexed quadrant queries cost O((pins + visible edges) log pins), rather
   // than scanning every earlier pin, without changing neighbor or tie order.
-  const auto neighbors = detail::timing_neighbors(out.locations);
+  const auto& neighbors = scratch.neighbors;
+  detail::timing_neighbors(out.locations, scratch.neighbors);
   // Alpha weights distance already traveled from the driver. An unrooted
   // minimum-length tree can leave distant sinks behind long shared RC trunks.
   // The 0.3 balance matches the placement estimator used for independent STA.
-  using Search = std::tuple<float, size_t, size_t, int64_t, size_t>;
-  std::priority_queue<Search, std::vector<Search>, std::greater<Search>> search;
-  std::vector<float> weights(count, std::numeric_limits<float>::infinity());
-  std::vector<size_t> generations(count);
-  std::vector<bool> visited(count);
-  std::vector<std::vector<size_t>> adjacent(count);
+  auto& search = scratch.search;
+  search.clear();
+  const auto push_search = [&](float cost, size_t parent, size_t node, int64_t length, size_t generation) {
+    search.emplace_back(cost, parent, node, length, generation);
+    std::push_heap(search.begin(), search.end(), std::greater<Timing_search>{});
+  };
+  auto& weights = scratch.weights;
+  auto& generations = scratch.generations;
+  auto& visited = scratch.visited;
+  auto& adjacent = scratch.adjacent;
+  weights.assign(count, std::numeric_limits<float>::infinity());
+  generations.assign(count, 0);
+  visited.assign(count, 0);
+  adjacent.clear();
+  adjacent.resize(count);
   const auto connect = [&](size_t a, size_t b) {
-    adjacent[a].push_back(b);
-    adjacent[b].push_back(a);
+    adjacent[a].push_back(uint32_t(b));
+    adjacent[b].push_back(uint32_t(a));
   };
   const size_t root = out.terminals[driver];
   weights[root] = 0;
-  search.emplace(0, root, root, 0, 0);
+  push_search(0, root, root, 0, 0);
   size_t reached = 0;
   while (!search.empty()) {
-    const auto [weight, parent, node, length, generation] = search.top();
-    search.pop();
+    std::pop_heap(search.begin(), search.end(), std::greater<Timing_search>{});
+    const auto [weight, parent, node, length, generation] = search.back();
+    search.pop_back();
     if (visited[node] || generation != generations[node]) {
       continue;
     }
-    visited[node] = true;
+    visited[node] = 1;
     ++reached;
     if (node != root) {
       connect(parent, node);
     }
-    for (const auto next : neighbors[node]) {
+    for (const size_t next : neighbors[node]) {
       if (visited[next]) {
         continue;
       }
@@ -264,7 +357,7 @@ Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pi
       const float cost = edge_length + 0.3F * length;
       if (cost <= weights[next]) {
         weights[next] = cost;
-        search.emplace(cost, node, next, length + edge_length, ++generations[next]);
+        push_search(cost, node, next, length + edge_length, ++generations[next]);
       }
     }
   }
@@ -273,19 +366,14 @@ Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pi
   }
   // Share the longest common rectilinear portion of two incident branches.
   // This never increases driver-to-sink path length and reduces wire load.
-  struct Candidate {
-    int64_t gain;
-    Steiner_location point;
-    size_t node, first, second, generation;
-    bool operator<(const Candidate& other) const { return std::tie(gain, point, node) < std::tie(other.gain, other.point, other.node); }
-  };
-  std::priority_queue<Candidate> candidates;
+  auto& candidates = scratch.candidates;
+  candidates.clear();
   generations.assign(count, 0);
   size_t branch_work = 0;
   const size_t branch_budget = count <= 1000 ? std::numeric_limits<size_t>::max() : 1024 * count;
   const auto refresh = [&](size_t node) {
     const auto center = out.locations[node];
-    Candidate best{0, center, node, node, node, ++generations[node]};
+    Timing_candidate best{0, center, node, node, node, ++generations[node]};
     const auto& links = adjacent[node];
     for (size_t i = links.size(); i > 0; --i) {
       const auto a = out.locations[links[i - 1]];
@@ -306,15 +394,21 @@ Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pi
       }
     }
     if (best.gain > 0) {
-      candidates.push(best);
+      candidates.push_back(best);
+      std::push_heap(candidates.begin(), candidates.end());
     }
   };
   for (size_t node = 0; node < count; ++node) {
     refresh(node);
   }
+  const auto unlink = [&](size_t a, size_t b) {
+    auto& links = adjacent[a];
+    links.erase(std::remove(links.begin(), links.end(), uint32_t(b)), links.end());
+  };
   while (!candidates.empty()) {
-    const auto best = candidates.top();
-    candidates.pop();
+    std::pop_heap(candidates.begin(), candidates.end());
+    const auto best = candidates.back();
+    candidates.pop_back();
     if (best.generation != generations[best.node]) {
       continue;
     }
@@ -332,8 +426,8 @@ Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pi
     }
     for (const auto other : {best.first, best.second}) {
       if (other != junction) {
-        std::erase(adjacent[best.node], other);
-        std::erase(adjacent[other], best.node);
+        unlink(best.node, other);
+        unlink(other, best.node);
         connect(junction, other);
       }
     }
@@ -345,16 +439,25 @@ Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pi
     refresh(best.first);
     refresh(best.second);
   }
+  out.edges.reserve(adjacent.size() - 1);
   for (size_t a = 0; a < adjacent.size(); ++a) {
-    for (const auto b : adjacent[a]) {
+    for (const size_t b : adjacent[a]) {
       if (a < b) {
         out.edges.emplace_back(a, b);
       }
     }
   }
+  release_if_large(scratch.neighbors.data);
+  release_if_large(search);
+  release_if_large(candidates);
   if (out.edges.size() + 1 != out.locations.size()) {
     throw std::logic_error("invalid timing Steiner topology");
   }
+}
+
+Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pins, size_t driver) {
+  Steiner_topology out;
+  timing_steiner_topology(pins, driver, out);
   return out;
 }
 

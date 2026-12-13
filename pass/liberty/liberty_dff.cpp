@@ -547,7 +547,7 @@ std::vector<std::vector<double>> table_values(const std::string& table_body) {
       break;
     }
     std::vector<double> row;
-    std::string text = table_body.substr(q0 + 1, q1 - (q0 + 1));
+    const auto text = std::string_view(table_body).substr(q0 + 1, q1 - (q0 + 1));
     for (size_t b = 0; b < text.size();) {
       size_t e = text.find(',', b);
       if (e == std::string::npos) {
@@ -1738,6 +1738,7 @@ namespace {
 class Comb_visitor : public Liberty_visitor {
 public:
   std::vector<Comb_cell> cells;
+  unsigned max_inputs = 6;
 
   void library_close(const Liberty_cursor& at) override { units_.of(at); }
   void cell(const Liberty_cursor& at, std::string_view args, const std::string& body) override {
@@ -1807,7 +1808,7 @@ public:
         break;
       }
     }
-    if (legal && !cell.inputs.empty() && cell.inputs.size() <= 6 && !cell.output.empty() && !cell.function.empty()) {
+    if (legal && !cell.inputs.empty() && cell.inputs.size() <= max_inputs && !cell.output.empty() && !cell.function.empty()) {
       cells.push_back(std::move(cell));
     }
   }
@@ -1817,8 +1818,9 @@ private:
 };
 }  // namespace
 
-std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents) {
+std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents, unsigned max_inputs) {
   Comb_visitor scan;
+  scan.max_inputs = max_inputs;
   scan_liberty_text(contents, scan);
   return std::move(scan.cells);
 }
@@ -1833,11 +1835,13 @@ namespace {
 class Function_visitor : public Liberty_visitor {
 public:
   std::vector<Function_cell> cells;
+  Library_units units;
+  void library_close(const Liberty_cursor& at) override { units.of(at); }
   bool complete = false;
 
   void input_end(const Liberty_cursor& at, bool unclosed) override { complete = at.libraries > 0 && !unclosed; }
 
-  void cell(const Liberty_cursor& /*at*/, std::string_view args, const std::string& body) override {
+  void cell(const Liberty_cursor& at, std::string_view args, const std::string& body) override {
     std::string ignored;
     if (cell_is_dont_use(body) || !scalar_attr(top_level_only(body), "clock_gating_integrated_cell").empty()) {
       return;
@@ -1853,6 +1857,10 @@ public:
     }
     Function_cell cell;
     cell.name = unquote_trim(args);
+    cell.area = parse_area(body);
+    const auto own = top_level_only(body);
+    cell.physical_barrier = scalar_attr(own, "is_isolation_cell") == "true" || scalar_attr(own, "is_level_shifter") == "true"
+                            || scalar_attr(own, "always_on") == "true";
     const auto known = [&](const std::string& name) {
       return std::find(cell.inputs.begin(), cell.inputs.end(), name) != cell.inputs.end()
              || std::ranges::any_of(cell.outputs, [&](const auto& out) { return out.first == name; });
@@ -1871,6 +1879,8 @@ public:
           return;
         }
         cell.outputs.emplace_back(port.name, std::move(function));
+        const auto limit = positive_number(scalar_attr(attrs, "max_fanout"));
+        cell.max_fanout.push_back(limit ? limit : units.of(at).fanout);
       } else {
         return;
       }

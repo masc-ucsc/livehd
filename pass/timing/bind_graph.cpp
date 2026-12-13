@@ -84,8 +84,9 @@ struct Terminal {
 // signed one repeats bit w-1).
 class Binder {
 public:
-  Binder(hhds::Graph& top, const Cell_types& types, Bound_graph& out, bool hier, absl::flat_hash_map<uint32_t, bool>* constants = nullptr)
-      : top_(top), types_(types), out_(out), hier_(hier), constants_(constants) {}
+  Binder(hhds::Graph& top, const Cell_types& types, Bound_graph& out, bool hier, absl::flat_hash_map<uint32_t, bool>* constants = nullptr,
+         Fanout_binding* fanout = nullptr)
+      : top_(top), types_(types), out_(out), hier_(hier), constants_(constants), fanout_(fanout) {}
 
   void run() {
     auto& netlist = *out_.netlist;
@@ -101,6 +102,9 @@ public:
         const auto cell = netlist.add_input_port(name);
         add_port_row(name);
         input_bit_.emplace(name, netlist.pin(cell, 0u));
+        if (fanout_) {
+          fanout_->sources.emplace(netlist.pin(cell, 0u), Fanout_binding::Source{top_.get_input_pin(decl.name), b, bits, 0, true});
+        }
       }
     }
     struct Output_bit {
@@ -164,8 +168,21 @@ public:
     // Memory endpoints: every runtime bit a memory samples (address, write data, enable, whole-array update,
     // its enable and the reset), checked like an output with no delay. A constant bit has nothing to check.
     for (const auto& [ctx, node] : memories_) {
+      absl::flat_hash_set<uint32_t> memory_clocks;
       for (const auto sink : node.inp_sorted_pins()) {
         const auto off = sink.get_port_id() % Ntype::Memory_port_stride;
+        if (fanout_ && off == Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin")) {
+          const auto drivers = sink.get_driver_pins();
+          if (drivers.size() == 1 && !drivers.front().is_const()) {
+            const auto source = resolve(ctx, drivers.front(), 0, 0);
+            if (source.kind == Terminal::Kind::driver && memory_clocks.insert(source.pin).second) {
+              fanout_->roles[source.pin] |= attrs::signal_clock;
+              fanout_->memory_clocks[source.pin].push_back(
+                  {std::format("{}:clock_{}", name_of(ctx, node), sink.get_port_id()), gu::node_color_of(node), ctx});
+            }
+          }
+          continue;
+        }
         if (off != 0 && off != 3 && off != 4 && off != 12 && off != 13 && off != 14) {
           continue;
         }
@@ -213,6 +230,7 @@ private:
     uint32_t prefix = 0;                                // out_.prefixes
     std::string physical;                               // the same path with the scope of every unnamed wrapper
     std::vector<hhds::Hier_attr_step> steps;            // the instance path, as hierarchical attributes key it
+    int32_t mapped_color = 0;  // a mapped region stamps its input node once for all its leaf cells
     absl::flat_hash_map<hhds::Nid, uint32_t> children;  // Sub (nid) in this graph -> its context
   };
   // The declared ports of a definition, for the boundary hops.
@@ -228,6 +246,11 @@ private:
   };
 
   void walk(uint32_t ctx) {
+    auto& context = contexts_[ctx];
+    const auto input = context.graph->get_input_node();
+    if (input.attr(attrs::synth_region_id).has()) {
+      context.mapped_color = gu::node_color_of(input);
+    }
     auto* graph = contexts_[ctx].graph;
     for (auto node : graph->body().nodes(hhds::Node_order::forward)) {
       if (node.get_debug_nid() == hhds::Graph::INPUT_NODE || node.get_debug_nid() == hhds::Graph::OUTPUT_NODE) {
@@ -357,6 +380,9 @@ private:
     // The occurrence color (pass/partition Flat_origin::color): the hierarchical override at this instance path (a Sub
     // sits at its own call path), else the definition color.
     int32_t color = gu::node_color_of(node);
+    if (!color) {
+      color = c.mapped_color;
+    }
     if (ctx != 0 && c.graph->has_attr(livehd::attrs::hier_color)) {
       auto steps = c.steps;
       const auto site = node.get_definition_index();
@@ -517,6 +543,9 @@ private:
         out = {Terminal::Kind::constant, no_index, false};  // past a bus output's width
       } else if (const auto member = cell_pin_of_bit(types_, type, name, bits, b); member != no_index) {
         out = {Terminal::Kind::driver, out_.netlist->pin(cell->second, member), false};  // a macro bus output bit
+        if (fanout_) {
+          fanout_->sources.emplace(out.pin, Fanout_binding::Source{pin, b, bits, ctx, false});
+        }
       }
     } else {
       const auto op = gu::type_op_of(node);
@@ -609,6 +638,11 @@ private:
         }
       }  // anything else (a memory, an unmapped operator) leaves the terminal unknown
     }
+    if (fanout_ && out.kind == Terminal::Kind::driver) {
+      if (const auto roles = gu::signal_roles_of(pin)) {
+        fanout_->roles[out.pin] |= roles;
+      }
+    }
     busy_.erase(key);
     memo_.emplace(key, out);
     return out;
@@ -623,6 +657,9 @@ private:
     const auto cell = out_.netlist->add_input_port(name);
     add_port_row(name);
     const auto start = out_.netlist->pin(cell, 0u);
+    if (fanout_) {
+      fanout_->sources.emplace(start, Fanout_binding::Source{pin, b, std::max(1, gu::bits_of(pin)), ctx, false});
+    }
     input_bit_.emplace(std::move(name), start);
     return start;
   }
@@ -632,6 +669,7 @@ private:
   Bound_graph& out_;
   const bool hier_;
   absl::flat_hash_map<uint32_t, bool>* constants_;
+  Fanout_binding* fanout_;
   std::vector<Context> contexts_;
   std::vector<std::pair<uint32_t, hhds::Node_class>> cells_, memories_;
   absl::flat_hash_map<hhds::Graph*, Ports> ports_;
@@ -657,13 +695,18 @@ Bound_graph bind_graph(const hhds::Graph& flat, const Cell_types& types) {
 
 Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types) { return bind_hier(top, types, nullptr); }
 
-Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash_map<uint32_t, bool>* constants) {
+Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash_map<uint32_t, bool>* constants, Fanout_binding* fanout) {
   if (constants) {
     constants->clear();
   }
   Bound_graph out;
   out.netlist = std::make_unique<Netlist>(types);
-  Binder(top, types, out, true, constants).run();
+  if (fanout) {
+    fanout->memory_clocks.clear();
+    fanout->sources.clear();
+    fanout->roles.clear();
+  }
+  Binder(top, types, out, true, constants, fanout).run();
   return out;
 }
 

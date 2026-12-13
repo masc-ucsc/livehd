@@ -64,8 +64,29 @@ Bound_graph bind_graph(const hhds::Graph& flat, const Cell_types& types);
 // driver across instance boundaries by the occurrence connectivity. Names are the dotted instance paths a flattened copy
 // would carry, so constraints and reports see the same design.
 Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types);
+// Optional synthesis provenance. Port and memory bits are both modeled as input cells. Retain their actual
+// graph pins and collect control roles from all aliases traversed while resolving a driver, including region inputs.
+struct Fanout_binding {
+  struct Source {
+    hhds::Pin_class pin;
+    int bit;
+    int width;
+    uint32_t context;
+    bool primary;
+  };
+  // A native memory samples its clock but has no Liberty timing endpoint for it. Keep
+  // these physical loads out of the STA graph and count each shared pin once in audits.
+  struct Memory_clock {
+    std::string pin;
+    int32_t color;
+    uint32_t context;
+  };
+  absl::flat_hash_map<uint32_t, std::vector<Memory_clock>> memory_clocks;
+  absl::flat_hash_map<uint32_t, Source> sources;  // driver pin index in the timing netlist
+  absl::flat_hash_map<uint32_t, uint8_t> roles;   // same key, attrs::signal_roles
+};
 // Optionally retain the bound values of literal sink pins for structural analysis.
-Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash_map<uint32_t, bool>* constants);
+Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash_map<uint32_t, bool>* constants, Fanout_binding* fanout = nullptr);
 
 // The names of a bound graph for the constraint reader: instances by their name in the graph, nets by the name
 // of the pin that drives them (the name the Verilog writer gives the wire: the pin's own name, or the name of

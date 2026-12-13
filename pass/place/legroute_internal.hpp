@@ -175,6 +175,7 @@ struct Buffer_resources {
   std::vector<int> edge_limit, edge_use;  // east, north per tile
   std::vector<double> free_sites, free_pins;
   std::vector<double> window_sites;  // remaining sites in the real verdict's five-by-five density windows
+  const char* refusal = nullptr;  // final blocking constraint for the current tree, if any
 };
 struct Buffer_fit {
   gcell::Buffer_topology topology;

@@ -196,9 +196,59 @@ constexpr bool driven(uint32_t lit) { return lit > 1 && lit != Subject::kUndrive
 
 struct Cut {
   uint64_t truth = 0;
-  std::array<uint32_t, kMaxLeaves> leaves{};
+  std::array<uint32_t, kMaxGatePins> leaves{};
+  uint16_t neg = 0;  // wide cuts only, truth holds the group sizes
   uint8_t k = 0;
 };
+
+// One additional cut for a pair of associative levels. A positive subject node is an AND.
+// Each negative AND below it is an OR of the complemented inputs. Keep the actual phases
+// and pin order so both the direct and De Morgan cell see their correct input arrivals.
+std::optional<Cut> grouped_cut(const Subject& g, uint32_t node) {
+  if (g.nodes[node].kind != Subject::Kind::and2) {
+    return std::nullopt;
+  }
+  using Literals = std::array<uint32_t, kMaxGatePins>;
+  const auto flatten = [&](auto&& self, uint32_t lit, Literals& out, unsigned& count, unsigned depth) -> bool {
+    if (count == out.size() || depth >= out.size()) {
+      return false;
+    }
+    const auto& n = g.nodes[lit >> 1];
+    if ((lit & 1) == 0 && n.kind == Subject::Kind::and2) {
+      return self(self, n.in[0], out, count, depth + 1) && self(self, n.in[1], out, count, depth + 1);
+    }
+    out[count++] = lit;
+    return true;
+  };
+  Literals terms, leaves;
+  unsigned groups = 0, count = 0;
+  if (!flatten(flatten, 2 * node, terms, groups, 0)) {
+    return std::nullopt;
+  }
+  std::array<std::pair<unsigned, unsigned>, kMaxGatePins> order;
+  for (unsigned i = 0; i < groups; ++i) {
+    const unsigned start = count;
+    if (!flatten(flatten, terms[i] ^ 1U, leaves, count, 0)) {
+      return std::nullopt;
+    }
+    order[i] = {count - start, start};
+  }
+  if (count <= kMaxLeaves) {
+    return std::nullopt;
+  }
+  std::sort(order.begin(), order.begin() + groups);
+  Cut cut;
+  for (unsigned i = 0; i < groups; ++i) {
+    const auto [size, start] = order[i];
+    cut.truth = (cut.truth << 4) | size;
+    for (unsigned j = 0; j < size; ++j) {
+      const auto lit = leaves[start + j] ^ 1U;
+      cut.neg |= static_cast<uint16_t>((lit & 1U) << cut.k);
+      cut.leaves[cut.k++] = lit >> 1U;
+    }
+  }
+  return cut;
+}
 
 // The table of `cut` over the leaves of `merged`, which contain its own.
 uint64_t expand(const Cut& cut, const Cut& merged) {
@@ -247,7 +297,13 @@ bool subset(const Cut& a, const Cut& b) {  // leaves(a) within leaves(b); both s
 class Mapper {
 public:
   Mapper(const Subject& subject, const Match_library& library, const Map_options& options)
-      : g_(subject), lib_(library), opt_(options), inv_(library.gate(library.inverter())) {}
+      : g_(subject), lib_(library), opt_(options), inv_(library.gate(library.inverter())) {
+    wire_price_ = options.wire_cost * inv_.area / 100.0;
+    branch_cap_ = options.post_fanout ? options.post_fanout : options.max_fanout;
+    if (wire_price_ && library.buffer()) {
+      branch_price_ = library.gate(*library.buffer()).area + wire_price_;
+    }
+  }
 
   Map_result run();
 
@@ -279,11 +335,29 @@ private:
   std::vector<uint32_t> refs_;
   std::vector<uint32_t> stack_;
   std::vector<Cut> fresh_, left_, right_;  // the candidate cuts of the node being enumerated and of its fanins
-  double cover_area_ = 0;
+  double wire_price_ = 0, branch_price_ = 0;
+  uint32_t branch_cap_ = 0;
+
+  // One new single-output buffer consumes one slot on its parent and creates at most cap-1 new ones.
+  // Charge a step only on crossing a threshold. The reference counts include direct outputs and both phases.
+  [[nodiscard]] double branch_cost(uint32_t readers) const {
+    return branch_cap_ >= 2 && readers > branch_cap_ && (readers - branch_cap_ - 1) % (branch_cap_ - 1) == 0 ? branch_price_ : 0;
+  }
+  [[nodiscard]] double gate_cost(const Gate& gate) const {
+    if (wire_price_ == 0) {
+      return gate.area;
+    }
+    const double typical = lib_.reference_load_ff() / 4.0;
+    double pins = 0;
+    for (unsigned i = 0; i < gate.pins; ++i) {
+      pins += typical > 0 && gate.cap[i] > 0 ? gate.cap[i] / typical : 1;
+    }
+    return gate.area + wire_price_ * (1 + pins / kMaxGatePins);
+  }
   std::vector<float> root_limits_;
   std::vector<float> out_req_;  // per output, set by the first cover
 
-  [[nodiscard]] static uint32_t leaf_lit(const Cut& cut, const Match& match, unsigned i) { return 2 * cut.leaves[i] + ((match.neg >> i) & 1U); }
+  [[nodiscard]] static uint32_t leaf_lit(const Cut& cut, const Match& match, unsigned i) { return 2 * cut.leaves[i] + (((match.neg ^ cut.neg) >> i) & 1U); }
   template <class F>
   void for_each_leaf(uint32_t v, F&& f) const {
     const auto& impl = impl_[v];
@@ -298,7 +372,7 @@ private:
   }
   [[nodiscard]] double cell_area(uint32_t v) const {
     const auto& impl = impl_[v];
-    return impl.kind == Kind::gate ? lib_.gate(impl.match->gate).area : impl.kind == Kind::inverter ? inv_.area : 0.0;
+    return impl.kind == Kind::gate ? gate_cost(lib_.gate(impl.match->gate)) : impl.kind == Kind::inverter ? gate_cost(inv_) : 0.0;
   }
   // `v` became referenced: reference what implements it. Returns the area that brings in, its own cell included.
   double acquire(uint32_t v) {
@@ -312,26 +386,25 @@ private:
       for_each_leaf(u, [&](uint32_t leaf) {
         if (refs_[leaf]++ == 0) {
           stack_.push_back(leaf);
+        } else if (branch_price_) {
+          area += branch_cost(refs_[leaf]);
         }
       });
     }
     return area;
   }
-  double release(uint32_t v) {
-    double area = 0;
+  void release(uint32_t v) {
     const auto base = stack_.size();
     stack_.push_back(v);
     while (stack_.size() > base) {
       const auto u = stack_.back();
       stack_.pop_back();
-      area += cell_area(u);
       for_each_leaf(u, [&](uint32_t leaf) {
         if (--refs_[leaf] == 0) {
           stack_.push_back(leaf);
         }
       });
     }
-    return area;
   }
 
   [[nodiscard]] float wire_delay(uint32_t literal) const { return literal < opt_.wire_delay_ps.size() ? opt_.wire_delay_ps[literal] : 0.f; }
@@ -359,11 +432,13 @@ private:
   }
   // The area a match would add to the cover as it stands.
   [[nodiscard]] float match_exact(const Cut& cut, const Match& match) {
-    double area = lib_.gate(match.gate).area;
+    double area = gate_cost(lib_.gate(match.gate));
     for (unsigned i = 0; i < cut.k; ++i) {
       const auto leaf = leaf_lit(cut, match, i);
       if (refs_[leaf]++ == 0) {
         area += acquire(leaf);
+      } else if (branch_price_) {
+        area += branch_cost(refs_[leaf]);
       }
     }
     for (unsigned i = 0; i < cut.k; ++i) {
@@ -445,7 +520,11 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
     trivial.leaves[0] = m;
     trivial.truth = kVar[0];
     out.push_back(trivial);
-    out.insert(out.end(), cuts_.begin() + cut_begin_[m], cuts_.begin() + cut_begin_[m + 1]);
+    auto end = cut_begin_[m + 1];
+    if (end > cut_begin_[m] && cuts_[end - 1].k > kMaxLeaves) {
+      --end;  // the grouped cut participates in covering, never in ordinary truth-table merging
+    }
+    out.insert(out.end(), cuts_.begin() + cut_begin_[m], cuts_.begin() + end);
   };
   left_.clear();
   right_.clear();
@@ -520,6 +599,9 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
   const auto same = [](const Cut& a, const Cut& b) { return a.k == b.k && std::equal(a.leaves.begin(), a.leaves.begin() + a.k, b.leaves.begin()); };
   cuts_.push_back(fresh_[0]);
   for (const auto& cut : forced) {
+    if (cut.k > kMaxLeaves) {
+      continue;  // regenerated independently below
+    }
     if (std::none_of(cuts_.begin() + first, cuts_.end(), [&](const Cut& kept) { return same(kept, cut); })) {
       cuts_.push_back(cut);
     }
@@ -536,6 +618,11 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
     }
     if (!redundant) {
       cuts_.push_back(cut);
+    }
+  }
+  if (lib_.has_grouped()) {
+    if (const auto cut = grouped_cut(g_, node); cut && (!lib_.matches(cut->truth, cut->k).empty() || !lib_.matches(~cut->truth, cut->k).empty())) {
+      cuts_.push_back(*cut);
     }
   }
   cut_begin_[node + 1] = static_cast<uint32_t>(cuts_.size());
@@ -599,7 +686,7 @@ bool Mapper::select_exact(uint32_t node) {
   if (!real[0].valid() && !real[1].valid()) {
     return false;
   }
-  const auto inv_area = static_cast<float>(inv_.area);
+  const auto inv_area = static_cast<float>(gate_cost(inv_));
   // Option 2: both phases are cells. Option p (0 or 1): phase p is an inverter on the other one.
   int choice = -1;
   float cost = kInf;
@@ -646,10 +733,9 @@ bool Mapper::select_exact(uint32_t node) {
 // The cover the current choices imply: reference counts from the outputs and required times back from them.
 void Mapper::cover() {
   std::fill(refs_.begin(), refs_.end(), 0U);
-  cover_area_ = 0;
   for (const auto out : g_.outputs) {
     if (driven(out) && refs_[out]++ == 0) {
-      cover_area_ += acquire(out);
+      acquire(out);
     }
   }
   std::fill(req_.begin(), req_.end(), kInf);

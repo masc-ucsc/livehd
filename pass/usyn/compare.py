@@ -83,7 +83,8 @@ def main():
         parser.error("time, memory and color-size limits must be positive")
     if args.delay is not None and (not math.isfinite(args.delay) or args.delay < 0):
         parser.error("--delay must be finite and nonnegative")
-    settings = {}
+    # Hold the mapping provider fixed across the logic-synthesis variants.
+    settings = {"tmap": "abc"}
     for item in args.usyn_set:
         key, separator, value = item.partition("=")
         if not separator or not key or not value:

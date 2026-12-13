@@ -69,6 +69,7 @@ struct Occupancy_controls {
   double max_density = .8;
   unsigned padding_sites = 1;
   int64_t macro_halo_x_dbu = 0, macro_halo_y_dbu = 0;
+  bool refine_patterns = false;  // only for callers checking child phase and orientation
 };
 // The occupancy model of a frame.
 struct Row_occupancy {

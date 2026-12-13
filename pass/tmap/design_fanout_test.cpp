@@ -3,6 +3,7 @@
 
 #include <format>
 #include <memory>
+#include <sstream>
 #include <string>
 
 #include "cell.hpp"
@@ -11,6 +12,7 @@
 #include "hhds/attrs/name.hpp"
 #include "hhds/graph.hpp"
 #include "node_util.hpp"
+#include "rapidjson/document.h"
 #include "test_library.hpp"
 
 namespace {
@@ -288,14 +290,14 @@ TEST(DesignFanout, ANetRepeatedOnManyPortsGetsATreeInTheDriversRegion) {
   EXPECT_EQ(again.over, 0u);
 }
 
-// A region reading bit 0 of a two-bit input `a` with one inverter.
-std::shared_ptr<hhds::GraphIO> bus_reader(Design& d) {
-  auto io = d.library.create_io("bus_reader");
+// A region reading one bit of a two-bit input `a` with one inverter.
+std::shared_ptr<hhds::GraphIO> bus_reader(Design& d, int bit_index = 0) {
+  auto io = d.library.create_io(std::format("bus_reader{}", bit_index));
   io->add_input("a", 1);
   io->set_bits("a", 2);
   io->add_output("y", 2);
   auto g = io->create_graph();
-  auto take = gu::create_get_mask(*g, g->get_input_pin("a"), 0);
+  auto take = gu::create_get_mask(*g, g->get_input_pin("a"), bit_index);
   auto bit = take.create_driver_pin(0);
   gu::set_ubits(bit, 1);
   const auto u = d.cell(*g, "INVx1", "g0_INVx1");
@@ -442,8 +444,10 @@ TEST(DesignFanout, ABusBitPastTheCapIsBufferedPerGroupOfReaders) {
   EXPECT_EQ(again.over, 0u);
 }
 
-TEST(DesignFanout, APrimaryInputIsNotBuffered) {
+TEST(DesignFanout, PrimaryInputTreesCanStayVirtual) {
   Design d;
+  d.inputs.virtual_input_buffer = "BUFx1";
+  d.inputs.virtual_input_fanout = 4;
   const auto region = d.reader("reader", 3);
   d.top(region, 3, 3, false);
   const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
@@ -451,10 +455,336 @@ TEST(DesignFanout, APrimaryInputIsNotBuffered) {
   EXPECT_EQ(stats.buffers, 0u);
 }
 
+TEST(DesignFanout, PrimaryInputSharesOneBudgetAcrossOccurrences) {
+  for (int copies : {3, 4, 5, 9}) {
+    Design d;
+    const auto region = d.reader("reader", 1);
+    const auto top = d.top(region, 1, copies, false);
+    const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
+    EXPECT_EQ(stats.inputs, copies > 4 ? 1u : 0u);
+    EXPECT_EQ(stats.over, 0u);
+    EXPECT_EQ(stats.buffers == 0, copies <= 4);
+    EXPECT_LE(Design::widest(*top), 4u);
+    const auto again = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
+    EXPECT_EQ(again.nets, 0u);
+    EXPECT_EQ(again.buffers, 0u);
+  }
+}
+
+TEST(DesignFanout, RepeatedFlopBitCountsAllPhysicalReadersByColor) {
+  // Four groups of 25 readers give one scalar flop 100 loads at cap 12. The eight-bit case
+  // repeats Q through a bus to four consumers and checks a 3+1 color split.
+  for (const int lanes : {1, 8, 25}) {
+    const uint32_t cap = lanes == 25 ? 12 : 4;
+    for (const bool crossing : {false, true}) {
+      Design d;
+      d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), R"(
+        cell(FF) { area : 4; ff(IQ,IQN) { next_state : "D"; clocked_on : "CLK"; }
+          pin(CLK) { direction : input; clock : true; }
+          pin(D) { direction : input; }
+          pin(Q) { direction : output; function : "IQ"; } }
+      )");
+      auto ff = d.library.create_io("FF");
+      ff->add_input("CLK", 1);
+      ff->add_input("D", 2);
+      ff->add_output("Q", 3);
+      auto io = d.library.create_io("top");
+      io->add_input("clk", 1);
+      io->add_input("d", 2);
+      for (int i = 0; i < 4 * lanes; ++i) {
+        io->add_output(std::format("y{}", i), static_cast<hhds::Port_id>(3 + i));
+      }
+      auto graph = io->create_graph();
+      auto flop = gu::create_typed_node(*graph, Ntype_op::Sub);
+      flop.set_subnode(ff);
+      flop.attr(hhds::attrs::name).set("state");
+      flop.attr(attrs::color).set(1);
+      graph->get_input_pin("clk").connect_sink(flop.create_sink_pin("CLK"));
+      graph->get_input_pin("d").connect_sink(flop.create_sink_pin("D"));
+      auto q = flop.create_driver_pin("Q");
+      gu::set_ubits(q, 1);
+      auto bus = q;
+      if (lanes == 8) {
+        auto cat = gu::create_typed_node(*graph, Ntype_op::Concat);
+        for (int i = 0; i < lanes; ++i) {
+          q.connect_sink(gu::setup_sink_pid(cat, static_cast<hhds::Port_id>(2 * i)));
+          gu::create_const(*graph, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(cat, static_cast<hhds::Port_id>(2 * i + 1)));
+        }
+        bus = cat.create_driver_pin(0);
+        gu::set_ubits(bus, lanes);
+      }
+      for (int i = 0; i < 4 * lanes; ++i) {
+        auto input = bus;
+        if (lanes == 8) {
+          auto take = gu::create_get_mask(*graph, bus, i % lanes);
+          input = take.create_driver_pin(0);
+          gu::set_ubits(input, 1);
+        }
+        auto cell = d.cell(*graph, "INVx1", std::format("r{}", i));
+        cell.attr(attrs::color).set(crossing && i >= 3 * lanes ? 2 : 1);
+        input.connect_sink(cell.create_sink_pin("A"));
+        cell.create_driver_pin("Y").connect_sink(graph->get_output_pin(std::format("y{}", i)));
+      }
+      std::ostringstream before, after;
+      const auto audit = tmap::audit_design_fanout(before, *graph, d.inputs, d.cells, cap, {.timing = false});
+      EXPECT_EQ(audit.excess, 4u * lanes - cap);
+      EXPECT_EQ(audit.unresolved, 0u);
+      rapidjson::Document report;
+      report.Parse(before.str().c_str());
+      ASSERT_FALSE(report.HasParseError()) << before.str();
+      int readers[3] = {};
+      for (const auto& net : report["nets"].GetArray()) {
+        if (std::string_view(net["driver"].GetString()) == "state.Q") {
+          for (const auto& sink : net["sinks"].GetArray()) {
+            ++readers[sink["color"].GetInt()];
+          }
+        }
+      }
+      EXPECT_EQ(readers[1], (crossing ? 3 : 4) * lanes);
+      EXPECT_EQ(readers[2], crossing ? lanes : 0);
+      const auto trees = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, cap, {.timing = false});
+      EXPECT_EQ(trees.nets, lanes > 1 ? 1u : 0u);
+      if (lanes == 25) {
+        EXPECT_GE(trees.buffers, 8u);  // Each buffer adds at most 11 slots.
+      }
+      const auto result = tmap::audit_design_fanout(after, *graph, d.inputs, d.cells, cap, {.timing = false});
+      EXPECT_EQ(result.over, 0u) << after.str();
+      EXPECT_EQ(result.unresolved, 0u);
+    }
+  }
+}
+
+TEST(DesignFanout, FlipFlopOutputsHaveSeparateBudgetsAndKeepTheirPhase) {
+  // Same state, two physical drivers. Each side independently exercises cap-1, cap and cap+1.
+  for (int q_loads : {3, 4, 5}) {
+    SCOPED_TRACE(q_loads);
+    Design d;
+    d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), R"(
+      cell(FF2) { area : 4; ff(IQ,IQN) { next_state : "D"; clocked_on : "CLK"; }
+        pin(CLK) { direction : input; clock : true; }
+        pin(D) { direction : input; }
+        pin(Q) { direction : output; function : "IQ"; }
+        pin(QN) { direction : output; function : "IQN"; } }
+    )");
+    auto ff = d.library.create_io("FF2");
+    ff->add_input("CLK", 1);
+    ff->add_input("D", 2);
+    ff->add_output("Q", 3);
+    ff->add_output("QN", 4);
+    auto io = d.library.create_io("top");
+    io->add_input("clk", 1);
+    io->add_input("d", 2);
+    for (int i = 0; i < 8; ++i) {
+      io->add_output(std::format("y{}", i), i + 3);
+    }
+    auto graph = io->create_graph();
+    auto flop = gu::create_typed_node(*graph, Ntype_op::Sub);
+    flop.set_subnode(ff);
+    flop.attr(hhds::attrs::name).set("state");
+    graph->get_input_pin("clk").connect_sink(flop.create_sink_pin("CLK"));
+    graph->get_input_pin("d").connect_sink(flop.create_sink_pin("D"));
+    const auto q = flop.create_driver_pin("Q"), qn = flop.create_driver_pin("QN");
+    gu::set_ubits(q, 1);
+    gu::set_ubits(qn, 1);
+    for (int i = 0; i < 8; ++i) {
+      auto reader = d.cell(*graph, "INVx1", std::format("r{}", i));
+      (i < q_loads ? q : qn).connect_sink(reader.create_sink_pin("A"));
+      reader.create_driver_pin("Y").connect_sink(graph->get_output_pin(std::format("y{}", i)));
+    }
+    std::ostringstream before, after;
+    const auto audit = tmap::audit_design_fanout(before, *graph, d.inputs, d.cells, 4, {.timing = false});
+    EXPECT_EQ(audit.excess, q_loads == 4 ? 0u : 1u) << before.str();
+    EXPECT_EQ(audit.unresolved, 0u);
+    const auto trees = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, {.timing = false});
+    EXPECT_EQ(trees.nets, q_loads == 4 ? 0u : 1u);
+    EXPECT_LE(q.out_edges().size(), 4u);
+    EXPECT_LE(qn.out_edges().size(), 4u);
+    const auto repaired = tmap::audit_design_fanout(after, *graph, d.inputs, d.cells, 4, {.timing = false});
+    EXPECT_EQ(repaired.over, 0u) << after.str();
+    EXPECT_EQ(repaired.unresolved, 0u);
+    for (int i = 0; i < 8; ++i) {
+      const auto reader = graph->get_output_pin(std::format("y{}", i)).get_driver_pin().get_master_node();
+      auto from = reader.get_sink_pin("A").get_driver_pin();
+      bool inverted = false;
+      for (int depth = 0; from.get_master_node() != flop; ++depth) {
+        ASSERT_LT(depth, 8);
+        const auto via = from.get_master_node();
+        const auto type = via.get_subnode_io()->get_name();
+        ASSERT_TRUE(type.starts_with("INV") || type.starts_with("BUF")) << type;
+        inverted ^= type.starts_with("INV");
+        from = via.get_sink_pin("A").get_driver_pin();
+      }
+      EXPECT_EQ(inverted ^ (from == qn), i >= q_loads) << i;
+    }
+  }
+}
+
+TEST(DesignFanout, CountShiftedReadersAlongsideDirectLoads) {
+  for (const auto op : {Ntype_op::SHL, Ntype_op::SRA, Ntype_op::Sext}) {
+    Design d;
+    auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    for (int i = 0; i < 5; ++i) {
+      io->add_output(std::format("y{}", i), static_cast<hhds::Port_id>(i + 2));
+    }
+    auto g = io->create_graph();
+    auto root = d.cell(*g, "BUFx1", "source");
+    g->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+    auto q = root.create_driver_pin("Y");
+    gu::set_ubits(q, 1);
+    auto cat = gu::create_typed_node(*g, Ntype_op::Concat);
+    q.connect_sink(gu::setup_sink_pid(cat, 0));
+    gu::create_const(*g, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(cat, 1));
+    gu::create_const(*g, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_pid(cat, 2));
+    gu::create_const(*g, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(cat, 3));
+    auto bus = cat.create_driver_pin(0);
+    gu::set_ubits(bus, 2);
+    auto shift = gu::create_typed_node(*g, op);
+    bus.connect_sink(gu::setup_sink_pid(shift, Ntype::get_sink_pid(op, "a")));
+    gu::create_const(*g, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(shift, Ntype::get_sink_pid(op, "b")));
+    auto word = shift.create_driver_pin(0);
+    gu::set_ubits(word, op == Ntype_op::SRA ? 1 : 3);
+    for (int i = 0; i < 5; ++i) {
+      auto in = q;
+      if (i >= 3) {
+        const int bit = op == Ntype_op::SRA ? 0 : op == Ntype_op::Sext ? i - 2 : 2;
+        in = gu::create_get_mask(*g, word, bit).create_driver_pin(0);
+        gu::set_ubits(in, 1);
+      }
+      auto cell = d.cell(*g, "INVx1", std::format("r{}", i));
+      in.connect_sink(cell.create_sink_pin("A"));
+      cell.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", i)));
+    }
+    std::ostringstream before, after;
+    EXPECT_EQ(tmap::audit_design_fanout(before, *g, d.inputs, d.cells, 4, {.timing = false}).excess, 1u);
+    const auto trees = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, {.timing = false});
+    EXPECT_EQ(trees.over, 0u);
+    EXPECT_EQ(tmap::audit_design_fanout(after, *g, d.inputs, d.cells, 4, {.timing = false}).over, 0u);
+  }
+}
+
+TEST(DesignFanout, DriverOwnsColorCeilingAcrossFiveReaders) {
+  for (const bool driver : {false, true}) {
+    Design d;
+    const auto region = d.reader("reader", 1);
+    d.top(region, 1, 5);
+    auto owner = d.library.find_io(driver ? "driver" : "reader")->get_graph();
+    owner->get_input_node().attr(attrs::synth_policy).set(R"({"fanout.max":{"value":3,"rank":3}})");
+    const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 8, {.timing = false});
+    EXPECT_EQ(stats.nets, driver ? 1u : 0u);
+    EXPECT_EQ(stats.buffers > 0, driver);
+    EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 8, {.timing = false}).nets, 0u);
+  }
+}
+
+TEST(DesignFanout, PrimaryInputCanUseOneSharedDefinitionEntry) {
+  Design d;
+  const auto region = d.reader("reader", 3);
+  d.top(region, 3, 3, false);
+  const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
+  EXPECT_EQ(stats.inputs, 1u);
+  EXPECT_EQ(stats.entries, 1u);
+  EXPECT_EQ(stats.buffers, 1u);
+  EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4).nets, 0u);
+}
+
+TEST(DesignFanout, ResetRoleCrossesRegionsAndInversionEvenWithoutTiming) {
+  for (const bool timed : {true, false}) {
+    for (const uint32_t data_max : {0u, 8u}) {
+      Design d;
+      const auto region = d.reader("reader", 1);
+      const auto top = d.top(region, 1, 7);
+      // A synchronous reset can end at ordinary logic. Its role may be attached on the other side of an inverter.
+      gu::add_signal_roles(top->get_input_pin("a"), attrs::signal_reset);
+      if (!timed) {
+        d.inputs.sdc_text = "not a timing constraint";
+      }
+      const tmap::Design_fanout_options policy{.reset_max = 3, .timing = timed};
+      const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, data_max, policy);
+      EXPECT_EQ(stats.resets, 1u);
+      EXPECT_EQ(stats.inputs, 0u);
+      EXPECT_EQ(stats.over, 0u);
+      EXPECT_GT(stats.buffers, 0u);
+      EXPECT_LE(Design::widest(*top), 3u);
+      EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, data_max, policy).nets, 0u);
+    }
+  }
+}
+
+TEST(DesignFanout, FalsePathAloneDoesNotChooseResetPolicy) {
+  for (const uint8_t role : {uint8_t{0}, attrs::signal_reset, attrs::signal_clock}) {
+    Design d;
+    const auto region = d.reader("reader", 1);
+    d.top(region, 1, 5, false);
+    // The tag is inside an instantiated definition, the primary input is outside.
+    gu::add_signal_roles(region->get_graph()->get_input_pin("a"), role);
+    d.inputs.sdc_text += "set_false_path -from [get_ports a]\n";
+    const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, {.reset_max = 8});
+    EXPECT_EQ(stats.inputs, role == 0 ? 1u : 0u);
+    EXPECT_EQ(stats.buffers > 0, role == 0);
+    EXPECT_EQ(stats.over, 0u);
+  }
+}
+
+TEST(DesignFanout, PrimaryBusSplitsOnlyTheOverloadedLane) {
+  Design d;
+  const auto reader = bus_reader(d);
+  auto io = d.library.create_io("top");
+  io->add_input("data", 1);
+  io->set_bits("data", 2);
+  constexpr int copies = 5;
+  for (int c = 0; c < copies; ++c) {
+    io->add_output(std::format("y{}", c), static_cast<hhds::Port_id>(c + 2));
+  }
+  auto g = io->create_graph();
+  const auto bus = g->get_input_pin("data");
+  read_bus(*g, reader, bus, copies);
+  const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
+  EXPECT_EQ(stats.inputs, 1u);
+  EXPECT_EQ(stats.bit_splits, 1u);
+  EXPECT_EQ(stats.buffers, 2u);
+  EXPECT_EQ(stats.over, 0u);
+  for (const auto& pin : reader_inputs(*g)) {
+    const auto node = pin.get_master_node();
+    ASSERT_EQ(gu::type_op_of(node), Ntype_op::Set_mask);
+    EXPECT_EQ(node.get_sink_pin(Ntype::get_sink_pid(Ntype_op::Set_mask, "a")).get_driver_pin(), bus);
+    ASSERT_TRUE(gu::bit_range(node));
+    EXPECT_EQ(gu::bit_range(node)->first, 0);
+  }
+  EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4).nets, 0u);
+}
+
 TEST(DesignFanout, ACapBelowTwoDisables) {
   Design d;
   const auto region = d.reader("reader", 3);
   d.top(region, 3, 3);
   EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 1).buffers, 0u);
+}
+
+TEST(DesignFanout, PrimaryBusLanesNeedDifferentSplitsAndSeveralLevels) {
+  Design d;
+  const auto low = bus_reader(d), high = bus_reader(d, 1);
+  auto io = d.library.create_io("top");
+  io->add_input("data", 1);
+  io->set_bits("data", 2);
+  auto g = io->create_graph();
+  // A shared set of cut points leaves all five high-bit loads on the same branch.
+  for (int i = 0; i < 22; ++i) {
+    const auto name = std::format("y{}", i);
+    io->add_output(name, static_cast<hhds::Port_id>(i + 2));
+    auto reader = gu::create_typed_node(*g, Ntype_op::Sub);
+    reader.set_subnode(i < 17 ? low : high);
+    reader.attr(hhds::attrs::name).set(std::format("r{}", i));
+    g->get_input_pin("data").connect_sink(reader.create_sink_pin("a"));
+    reader.create_driver_pin("y").connect_sink(g->get_output_pin(name));
+  }
+  const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
+  EXPECT_EQ(stats.inputs, 2u);
+  EXPECT_EQ(stats.bit_splits, 2u);
+  EXPECT_EQ(stats.over, 0u);
+  EXPECT_EQ(stats.buffers, 9u);  // 17 -> 5 -> 2 and 5 -> 2
+  const auto again = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
+  EXPECT_EQ(again.nets, 0u);
+  EXPECT_EQ(again.buffers, 0u);
 }
 }  // namespace

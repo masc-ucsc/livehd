@@ -16,6 +16,9 @@ std::string Tmap_backend::recipe(const Backend_options& options) {
   if (options.timing_window_percent) {
     recipe += std::format("|cover_window={}", *options.timing_window_percent);
   }
+  if (options.wire_cost) {
+    recipe += std::format("|wire_cost={}", options.wire_cost);
+  }
   if (options.peephole) {
     recipe += "|peephole=1";
   }
@@ -79,6 +82,12 @@ synth::Region_plan Tmap_backend::plan(const synth::Region_ctx& ctx) {
   plan.custom_flow = false;
   plan.preserves_latches = true;  // the cover is combinational: every latch stays as crossed
   plan.recipe = recipe(base_);
+  if (ctx.flow || ctx.pre) {
+    plan.recipe += std::format("|flow_override={}|pre_override={}", ctx.flow.value_or(""), ctx.pre.value_or(""));
+  }
+  if (ctx.options.region_fanout.requested) {
+    plan.recipe += std::format("|cap={}", ctx.options.region_fanout.limit(base_.max_fanout));
+  }
   plan.recipe += ctx.budget > 0.0F ? std::format("|budget={}", ctx.budget) : std::string{"|budget=none"};
   plan.recipe += ctx.rb.ctrl ? "|ctrl=1" : "|ctrl=0";
   plan.recipe += ctx.options.map_register ? "|register=cell" : "|register=native";
@@ -130,8 +139,10 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   options.cut_limit = base_.cut_limit;
   options.flow_rounds = base_.flow_rounds;
   options.exact_rounds = base_.exact_rounds;
-  options.max_fanout = base_.post_fanout != 0 ? 0 : base_.max_fanout;  // synthesis builds the trees after mapping
+  options.max_fanout = base_.post_fanout != 0 ? 0 : ctx.options.region_fanout.limit(base_.max_fanout);  // synthesis builds the trees after mapping
   options.size = base_.sizing;
+  options.post_fanout = ctx.options.post_fanout;
+  options.wire_cost = base_.wire_cost;
   options.peephole = base_.peephole;
   options.admit = [&] { return admitted("native-map"); };
   // A delay target means picoseconds: an untimed library maps for depth and then for area.

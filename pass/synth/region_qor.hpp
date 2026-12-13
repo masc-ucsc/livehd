@@ -4,6 +4,7 @@
 // The region driver's vocabulary shared with every backend: a region's QoR
 // row, the stitched-design score of the ware trials, and the per-region option
 // overrides (region_opts).
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -15,6 +16,8 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "arith.hpp"
+
+namespace hhds { class Graph; }
 
 namespace livehd::synth {
 
@@ -50,8 +53,32 @@ struct Region_opts {
   std::optional<int> block_size;
   std::optional<arith::Mult_kind> multiplier;
   std::optional<bool> reverse_barrel;
+  std::optional<uint32_t> fanout_max;
 };
 using Region_opts_map = std::map<int, Region_opts>;
+Region_opts_map graph_region_options(const hhds::Graph& graph);
+
+// A region can only tighten a live design cap. Preserve the requested policy separately so that
+// changing the design ceiling or reusing a mapped body never loses the original setting.
+struct Region_fanout {
+  uint32_t requested = 0;
+  std::string_view origin = "design";
+
+  uint32_t limit(uint32_t design) const { return requested ? std::min(design, requested) : design; }
+};
+
+inline Region_fanout region_fanout(int color, const Region_opts_map& graph, const Region_opts_map& cli, uint32_t source) {
+  if (source) {
+    return {source, "source"};
+  }
+  if (const auto it = cli.find(color); it != cli.end() && it->second.fanout_max) {
+    return {*it->second.fanout_max, "cli"};
+  }
+  if (const auto it = graph.find(color); it != graph.end() && it->second.fanout_max) {
+    return {*it->second.fanout_max, "graph"};
+  }
+  return {};
+}
 
 // Parse {"<color>":{"flow":…,"delay":…,"load":…,"adder":…,"block_size":…,
 // "multiplier":…},…}. Unknown keys and malformed values are hard errors (a

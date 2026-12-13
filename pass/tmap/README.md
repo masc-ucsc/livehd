@@ -5,11 +5,13 @@ library. It is LiveHD code and links no ABC. It also holds the
 gate sizing that follows the cover. Structural choices and placement-aware
 mapping would build on it.
 
-It is opt-in. The default mapper of USYN is still the ABC provider.
+USYN is the default synthesis pass and uses native technology mapping.
+Explicit ABC synthesis still defaults to ABC mapping.
 
 ```
-lhd synth design.v --top top --set synth.mapper=usyn --set pass.usyn.tmap=native \
-    --set synth.liberty=cells.lib --workdir W
+lhd synth design.v --top top --set synth.liberty=cells.lib --workdir W
+lhd synth design.v --top top --set synth.mapper=abc --set pass.abc.tmap=native \
+    --set synth.liberty=cells.lib --workdir W_abc
 ```
 
 ## Where it plugs in
@@ -17,7 +19,7 @@ lhd synth design.v --top top --set synth.mapper=usyn --set pass.usyn.tmap=native
 | Interface (`pass/synth`) | Name | Used by |
 |---|---|---|
 | `Tmap_provider` (`tmap.hpp`) | `native` | `pass.usyn.tmap=native` |
-| `Cone_provider` (`cone_map.hpp`) | `native`, `native.area`, `native.color`, `native.color.delay` | registered; placement still asks for the `abc` ones |
+| `Cone_provider` (`cone_map.hpp`) | `native`, `native.area`, `native.color`, `native.color.delay` | native placement cone and whole-color trials |
 
 Both run the shared region pipeline (`synth::Region_driver`) over
 `Tmap_backend`, a `synth::Region_backend`. Preparation, partition, memory
@@ -39,6 +41,8 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 | `mapper.{hpp,cpp}` | the subject graph (`Subject`), `subject_from_lnet`, the mapper (`map`) and the netlist timer (`time_netlist`) |
 | `peephole.{hpp,cpp}` | opt-in rewrites of a mapped region across cover boundaries: small cones to one or two cells, absorbed inverters (`peephole`) |
 | `sizer.{hpp,cpp}` | gate sizing and pin swap of one mapped region against the region budget (`size_netlist`) |
+| `design_fanout.cpp`, `fanout_audit.cpp` | hierarchical tree repair and post-edit sink recount |
+| `paired_cells.cpp`, `design_pairs.cpp` | two-output Liberty inventory and atomic mapped graph replacements |
 | `design_sizer.{hpp,cpp}` | gate sizing and pin swap of the whole mapped design on the native timer, on the cells [the shared selector](../timing/README.md#setup-targets) selects (`size_design`) |
 | `tmap_backend.{hpp,cpp}` | the `Region_backend`; it reports the cover and reads the workdir physical record |
 | `tmap_provider.cpp` | the `Tmap_provider` and the cone providers |
@@ -55,11 +59,22 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    takes a truth table and a leaf count and returns the cells that compute it,
    with the pin of each leaf and the leaves that must be complemented. The
    parsed library is reused while its path, size and modification time match.
+   For seven through nine inputs, the mapper evaluates the full Liberty
+   function in 64-row blocks. It accepts disjoint AND groups feeding an OR,
+   their duals and either output phase. Every row must match and every input
+   must participate. A timed library must supply delay tables for all pins.
+   The index uses sorted group sizes and a pin permutation. This avoids
+   enumerating all permutations and phases of nine inputs.
 2. **Subject graph.** A structurally hashed AND/XOR graph with complemented
    edges, built from the region's LUT network. A LUT of more than two inputs is
    expanded on its inputs. XOR nodes are used only when the library has an XOR
    or XNOR cell; otherwise an XOR is three ANDs.
-3. **Cuts.** Priority cuts of up to 6 leaves with their truth tables, 12 per
+3. **Cuts.** When the library has wide gates, each AND root can add one
+   grouped cut by walking two associative levels. The mapper tracks the
+   phase of each leaf and evaluates this cut in delay, area-flow and exact
+   area rounds. A shared product retains its other readers. The grouped cut
+   stays outside the ordinary cut merge and the six-input peephole.
+   Priority cuts of up to 6 leaves with their truth tables, 12 per
    node besides the node's fanin cut. Supports are reduced and dominated cuts
    dropped.
 4. **Both phases.** Every node is mapped in both phases. A phase is a library
@@ -70,6 +85,13 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    by the area a cell really adds or frees in the cover. A target the delay
    round cannot meet is relaxed to what it reached. Every round is one forward
    pass: no trial networks, no backtracking.
+   With `synth.tmap_wire_cost=N` (0 to 100, default 0), a driven net
+   costs N percent of a reference inverter's area plus a term for pin
+   capacitance. The exact round charges a new buffer at each fanout
+   threshold. A cut can repeat part of a shared term when the eliminated
+   nets outweigh the extra logic and upstream loads. This is a connectivity
+   estimate. Measure the repaired, routed result separately. Automatic
+   cover trials include a zero-price control when enabled.
 6. **Fanout.** Past `pass.usyn.max_fanout` cell readers a net is driven
    through a balanced tree of the library buffer.
 6b. **Peephole** (`synth.tmap_peephole`, on by default since 2026-12-11,
@@ -86,6 +108,39 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    miss); a rewrite may make its output later only while that output keeps a
    guard band of 10% of the latest required time, and may load an input net
    only when that net keeps the guard band. Two passes.
+6c. **Paired cells** (`synth.tmap_pairs=true`, default off). After
+   whole-design sizing, `design_pairs.cpp` considers two live NAND2 or
+   NOR2 results in one definition and color. It also considers sibling
+   BUF/BUF and BUF/INV branches in synthesis-only runs. The inventory uses
+   each Liberty output function and its support. Two NAND/NOR lanes
+   may share zero, one or both inputs. A shared input pin
+   counts once. Distinct pins tied to the same net count separately.
+   Each result keeps its own driver pin and loads. A timed trial checks
+   setup, hold and electrical limits and restores both lanes on rejection.
+   In global planning, a sibling pair on one tile can use a dual
+   identity buffer if the combined input load does not increase.
+   The alternate frame is routed with one physical instance, three
+   signal pins and two separate nets. The original guides and both
+   branches stay available on replay. At realization,
+   `pass/place/paired_forks.cpp` also considers a buffer and an
+   existing inverter sharing the source. It checks the footprint and pin shapes, refreshes
+   changed parasitics and evaluates the two branches together. On failure
+   it retries interchangeable outputs once with reversed assignments.
+   A retained route plan must be rebuilt and pass at real capacity.
+   The single-output plan remains the fallback. An overloaded root
+   without a tree can spend a single remaining slot on a shared fork.
+   With a cap of four, three direct loads plus the shared input fit
+   alongside two groups of four. Both [synthetic buffer
+   forks](../../todo/livehd/2f-fanmap.html#multi-output-buffers) reduced
+   routed wire. The [NAND and NOR pairs](../../todo/livehd/2f-fanmap.html#multi-output-logic)
+   saved area in both experiments, but saved wire only in the unconstrained
+   runs. Check a candidate library with its actual timing constraints.
+
+   On the 500 ps ASAP7 PicoRV32 run recorded in
+   [2f-fanmap](../../todo/livehd/2f-fanmap.html#implementation), a price of 20
+   saved 50 checked signal nets at data cap 4 and reset cap 8, but reduced
+   mapped WNS by 15.95 ps. Keep the price opt-in. These are pre-placement
+   estimates.
 7. **Sizing.** With NLDM tables and a required time, the cells of the cover
    are sized (`sizer.hpp`). A full timing of the netlist precedes every sweep.
    One sweep moves the latest input of a cell with negative slack to another
@@ -323,7 +378,7 @@ sizing below.
 | minion | native, not sized | 237,490 | 24,226.3 | 1,556 | −728 | 6,778 |
 | minion | abc | 184,744 | 18,951.0 | 1,636 | −648 | 35,864 |
 
-- Against the default ABC provider the native netlist is 11 to 37% faster and
+- Against the ABC provider the native netlist is 11 to 37% faster and
   16 to 34% larger, and maps 4 to 6.5 times faster.
 - Region sizing buys 6 to 11% of the worst path for 1.5 to 2.8% of the area.
 - Against ABC without its `&dch` step (`tmap_pre=`) the unsized area is
@@ -447,8 +502,11 @@ sizing line after sizing, area the design area after sizing.
   region entry of a crossing net one buffer and a balanced tree under it: for
   a net over `max_fanout`, and for a net under it whose real driver is too
   weak for what it carries (the region of the loads cannot see that driver).
-  A net that enters more regions than the cap with one load in each is only
-  counted (`over`). When the library's inverter drives a stage of loads
+  If the region entries alone exceed the cap, a tree at the driver
+  distributes those entries. Primary inputs have one budget per bit across
+  all occurrences. Wiring nodes can split a bus without buffering cold lanes.
+  Explicitly virtual inputs and clock distribution stay with their respective
+  owners. Reset has a separate limit (`synth.fanout.reset_max`, default 18). When the library's inverter drives a stage of loads
   faster than its buffer, two levels of such a tree are a pair of inverter
   levels and only a level left over is a buffer; every load stays behind an
   even number of inverters.
@@ -458,20 +516,111 @@ sizing line after sizing, area the design area after sizing.
 - The load-slew delay model of the cover rounds (step 3).
 - Structural choices and the direct `Xag` + `Xag_choice` handoff from USYN
   (step 4). The mapper sees the CMOS-expanded network USYN emits.
-- Multi-output cells (step 2). Full and half adders are not matched.
+- General multi-output cuts, including full and half adders. The paired-cell pass handles the cases listed in 6c.
 - One pin assignment per function, input order and negation in the cover
   rounds. The pin swap of the sizing moves the latest input afterwards.
 - The rest of step 5. The record is written after the final placement only
   (not after the floorplan and macro stages, and not in the flow-step
   entries). The cover rounds use no position: no wire RC from position, no
-  wirelength or congestion round. No region is mapped again within a run
-  (`synth.place.io_resynth`), and a region whose logic changed does not use
+  wirelength or congestion round. A region whose logic changed does not use
   its recorded ports. Port bits behind a register or a memory of the region
   are not found (picorv32: 971 of 1,639 bits are). The timing identity of the record is the string
   `fast`, not a salt of `pass/timing`.
-- The `native` `Io_mapper` and the placement callers; high-fanout nets
-  handed to placement as virtual buffer trees (T25).
+- On a native cover, an explicit positive `synth.place.io_resynth` requests
+  one placed-boundary round before buffer realization. Its percentage
+  selects a failing color and sets the timing headroom. The two native
+  trials use measured input arrivals and output requirements. Inspect
+  `place/io_resynth.json` for the threshold and decisions. This path
+  keeps no ABC boundary cache. The independent `synth.place.color_resynth`
+  step also supports native area and delay trials. `native_proof.cpp` checks
+  their combinational boundaries with CaDiCaL. A mismatch or an exhausted
+  SAT budget keeps the original color.
 - The mapping report still prints the ABC-only physical knobs.
+
+## Guarded cut trials
+
+`pass.usyn.tmap_cut_limit` sets the native priority cut budget per node (1–64, default 12).
+The direct fanin cut, retained choices and grouped matches have separate slots. Changing the
+budget can change which phases and shared terms survive area recovery. Fewer cuts do not
+always mean fewer buffers. Compare the actual cell mix after tree realization and sizing.
+
+Run [guarded_cuts.py](guarded_cuts.py) from the repository root with a fresh directory and
+the usual synthesis-only inputs after `--`. The first budget is the baseline.
+
+```bash
+python3 pass/tmap/guarded_cuts.py --workdir trials --protect 5 --cuts 12 7 10 -- \
+  design.v --top top --set synth.liberty=cells.lib --set synth.sdc=top.sdc --set synth.fanout.max=12
+```
+
+Each budget runs a complete USYN + native synthesis with realized buffers and a fanout audit.
+Use `--set synth.covers=false` after `--` to hold the cover recipe fixed. The script counts
+buffer and inverter instances by library function. It selects the lowest combined count
+that improves on the baseline without increasing area or degrading setup WNS or TNS.
+It checks the worst setup slack at every baseline endpoint in the requested percentage
+(rounded up, including ties) and every rank in the same worst-slack range. The second
+check catches new critical paths. Coverage must match, and the audit must resolve all
+loads and meet the caps. Untimed endpoints are excluded from ranking.
+
+`trials/selection.json` records the selected budget and rejected trials. Read the netlist
+at `trials/<selected>/net.v`. The comparison protects mapped setup slack per endpoint.
+It does not guarantee identical paths, hold slack, placed timing or equivalence.
+
+## Checking fanout
+
+Use `--set synth.fanout.audit=true` with `--workdir W`. For example,
+`--set synth.fanout.max=12 --set synth.fanout.reset_max=8` limits
+data drivers to 12 loads and reset drivers to eight. A zero reset
+setting inherits the data limit. The clock tree has its own policy.
+
+- `W/synth/fanout.json` lists drivers, immediate pin loads, color,
+  effective limit, origin, deferred trees and timing when available.
+  `buffers` and `inverters` count instances. Timed audits include `setup_endpoints`
+  with pin names and `slack_ps` (null for untimed endpoints).
+  Check `checked.over` and `unresolved` separately.
+- `W/synth/place/fanout.json` counts physical contacts by LEF and DEF
+  direction. Placement alone can still have virtual trees. To inspect
+  realized branches before detail, enable placement and routing and
+  stop with `--until global_router`. This report counts PCRS reset
+  stages even when their paths participate in normal timing. Before
+  cloning a gate, placement checks the budget on each input driver.
+- `W/synth/place/fanout_routed.json` recounts the routed connections.
+  Both physical reports count all excess pin loads. When
+  `data_trees_held` is true, `deferred` counts over-limit data nets
+  awaiting realization. These still contribute to `over` and `excess`.
+  A reset overload or a routed overload always has status `over`.
+  The fanout check `passes` only if `over` and `unresolved` are both zero.
+  A clean fanout report says nothing about routing completion.
+
+## Fanout measurements
+
+On RocketTile with SRAM at seed 1000, allowing nearby forks reduced
+three tag-array roots from 168, 673 and 337 loads to 2, 6 and 10.
+All 42,525 global-router DEF nets passed the audit at cap 12 with the
+clock policy separate. The repair added 241 cells and 2.1% HPWL.
+The real-capacity global route connected every net with zero overflow.
+
+On the ASAP7 PicoRV32 SRAM fixture through the global router, all eight
+seed pairs met the 12/8 data/reset limits. Wire price 20 reduced HPWL
+on seven seeds (median paired reduction 4.91%) and improved setup WNS
+on eight (median gain 11.27 ps). Neither arm met the 500 ps clock.
+Each arm had two seeds with negative hold slack. Median elapsed time
+was 29.45 s at zero and 27.36 s at 20 with some concurrent build load.
+These are pre-route measurements.
+
+The [PicoRV32 sweep](../../todo/livehd/2f-fanmap.html#implementation)
+used fresh workdirs, a 500 ps clock and a reset limit of eight on ASAP7.
+At a data cap of 12, native mapping after USYN produced 6,454 timed
+cells and −21.45 ps WNS in 11.96 s (470 MiB peak RSS). ABC synthesis
+and mapping produced 6,797 cells and +13.56 ps WNS in 7.28 s (468 MiB).
+All three compared flows met all six caps. The earlier cap-four wire-price
+trial reduced net count and lost slack. Keep the price selectable until
+matched routed timing and density results are available. On the small
+Sky130 adder, all eight paired GP seeds produced identical routed DEFs
+at prices 0 and 20. The first PicoRV32 trials hit the 240 s cutoff in
+detailed routing. With the cutoff removed, both default-GP-seed runs
+passed the post-route fanout check but left 73 and 71 nets open.
+Routing search consumed 180.8 and 218.5 CPU seconds. Both timing
+reports include estimated RC on the missing connections.
 
 ## Tests
 

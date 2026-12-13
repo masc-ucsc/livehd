@@ -270,6 +270,10 @@ public:
   lefIntMap    defineb_set;
   lefStringMap defines_set;
   int          tokenSize;
+  // Allocated sizes of uc_token/pv_token: lefsublex only grows them when the
+  // token buffer grew, instead of calling realloc on every token.
+  int          uc_token_size;
+  int          pv_token_size;
 
   // ARRAYS
   // Ring buffer storage

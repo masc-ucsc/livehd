@@ -63,6 +63,153 @@ uint32_t count_cells(const Map_result& mapped, const Match_library& lib, const s
   return n;
 }
 
+struct Compound {
+  std::string name, groups;
+  bool products = true;
+  bool inverted = false;
+
+  std::string cell(bool timed = false, double delay = 1) const {
+    std::vector<std::string> pins;
+    std::string expr;
+    for (char n : groups) {
+      if (!expr.empty()) {
+        expr += products ? "|" : "&";
+      }
+      expr += "(";
+      for (int i = 0; i < n - '0'; ++i) {
+        if (i) {
+          expr += products ? "&" : "|";
+        }
+        pins.emplace_back(1, static_cast<char>('A' + pins.size()));
+        expr += pins.back();
+      }
+      expr += ")";
+    }
+    if (inverted) {
+      expr = "!(" + expr + ")";
+    }
+    std::reverse(pins.begin(), pins.end());  // the declaration order differs from the expression
+    return timed ? test::timed_cell(name, 1, 1, pins, std::vector<double>(pins.size(), delay), 0, expr) : test::cell(name, 1, pins, expr);
+  }
+
+  Subject subject(bool ninth = false, bool side = false) const {
+    Subject g;
+    uint32_t result = products ? 0 : 1;
+    for (char n : groups) {
+      uint32_t term = products ? 1 : 0;
+      for (int i = 0; i < n - '0'; ++i) {
+        const auto input = g.add_source();
+        const auto value = input ^ (ninth && g.sources.size() == 9 ? 1U : 0U);
+        term = products ? g.add_and(term, value) : g.add_or(term, value);
+      }
+      if (side && g.outputs.empty()) {
+        g.outputs.push_back(term);
+      }
+      result = products ? g.add_or(result, term) : g.add_and(result, term);
+    }
+    g.outputs.push_back(result ^ static_cast<unsigned>(inverted));
+    return g;
+  }
+};
+
+void exhaustive(const Subject& g, const Map_result& mapped, const Match_library& lib) {
+  ASSERT_TRUE(mapped.ok) << mapped.reason;
+  const auto count = g.sources.size();
+  ASSERT_LE(count, kMaxGatePins);
+  for (unsigned base = 0; base < (1U << count); base += 64) {
+    std::vector<uint64_t> inputs(count);
+    for (unsigned i = 0; i < count; ++i) {
+      inputs[i] = i < kMaxLeaves ? kVar[i] : ((base >> i) & 1U) ? ~uint64_t{0} : 0;
+    }
+    EXPECT_EQ(test::simulate(mapped.netlist, lib.cells(), inputs), test::simulate(g, inputs)) << base;
+  }
+}
+
+TEST(Mapper, GroupedCellsUseAllNinePinsAndKeepSideReaders) {
+  const std::vector<Compound> cases{
+      {"AO21", "21"},
+      {"AO22", "22"},
+      {"AO221", "221"},
+      {"AO222", "222"},
+      {"AO322", "322"},
+      {"AO332", "332"},
+      {"AO2222", "2222"},
+      {"AO333", "333"},
+      {"AOI333", "333", true, true},
+      {"OA333", "333", false},
+      {"OAI333", "333", false, true}
+  };
+  std::string cells = test::cell("INV", 1, {"A"}, "!A") + test::cell("AND2", 1, {"A", "B"}, "A&B") + test::cell("OR2", 1, {"A", "B"}, "A|B");
+  for (const auto& c : cases) {
+    cells += c.cell();
+  }
+  const auto lib = test::library_of("library(wide) {" + cells + "}");
+  ASSERT_TRUE(lib.has_grouped());
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.name);
+    const auto g = c.subject();
+    const auto mapped = map(g, lib, {.peephole = true});
+    exhaustive(g, mapped, lib);
+    ASSERT_EQ(mapped.netlist.cells.size(), 1U);
+    EXPECT_EQ(lib.gate(mapped.netlist.cells.front().type).name, c.name);
+  }
+  const auto side = Compound{"AO2222", "2222"}.subject(false, true);
+  const auto shared = map(side, lib, {.peephole = true});
+  exhaustive(side, shared, lib);
+  EXPECT_EQ(shared.netlist.cells.size(), 2U);
+  const auto ninth = Compound{"AOI333", "333", true, true}.subject(true);
+  const auto mapped = map(ninth, lib, {.peephole = true});
+  exhaustive(ninth, mapped, lib);
+  EXPECT_EQ(mapped.netlist.cells.size(), 2U);
+}
+
+TEST(Mapper, PriceOnlyLiveNetsAndIncludeTheExtraBranchOfARepeatedProduct) {
+  const Compound c{"AO2222", "2222"};
+  auto wide = c.cell();
+  wide.replace(wide.find("1.000000"), 8, "6.400000");
+  const auto lib = test::library_of("library(w) {" + test::cell("INV", 1, {"A"}, "!A") + test::cell("BUF", 2, {"A"}, "A")
+                                    + test::cell("AND2", 1, {"A", "B"}, "A&B") + test::cell("OR2", 1, {"A", "B"}, "A|B") + wide + "}");
+  auto g = c.subject(false, true);
+  Map_options options;
+  options.target = 10;
+  options.post_fanout = 2;
+  const auto baseline = map(g, lib, options);
+  exhaustive(g, baseline, lib);
+  EXPECT_EQ(baseline.stats.gates, 7U);
+  options.wire_cost = 20;
+  const auto fewer = map(g, lib, options);
+  exhaustive(g, fewer, lib);
+  EXPECT_EQ(fewer.stats.gates, 2U);
+  EXPECT_GT(fewer.stats.area, baseline.stats.area);
+  // Another reader of A takes the last free slot. Computing A&B inside the wide cell now needs a buffer.
+  g.outputs.push_back(2 * g.sources.front());
+  const auto full = map(g, lib, options);
+  exhaustive(g, full, lib);
+  EXPECT_EQ(full.stats.gates, 7U);
+}
+
+TEST(Mapper, GroupedCellsRespectTimingAndLibraryEligibility) {
+  const Compound c{"AO333", "333"};
+  const auto g = c.subject();
+  for (const auto trial : {"win", "late", "absent", "disabled", "different"}) {
+    SCOPED_TRACE(trial);
+    std::string text = test::sized_library();
+    std::string extra = c.cell(true, std::string_view(trial) == "late" ? 10000 : 1);
+    if (std::string_view(trial) == "disabled") {
+      extra.insert(extra.find('{') + 1, " dont_use : true;");
+    } else if (std::string_view(trial) == "absent") {
+      extra.clear();
+    } else if (std::string_view(trial) == "different") {
+      extra = Compound{"AO333", "432"}.cell(true);
+    }
+    text.insert(text.rfind('}'), extra);
+    const auto lib = test::timed_library_of(text);
+    const auto mapped = map(g, lib, {.target = 500, .peephole = true, .size = true});
+    exhaustive(g, mapped, lib);
+    EXPECT_EQ(mapped.netlist.cells.size() == 1, std::string_view(trial) == "win");
+  }
+}
+
 TEST(Mapper, MapsEveryTwoInputFunctionOfALutNetwork) {
   const auto lib = test::library_of(test::rich_library());
   for (uint64_t fn = 0; fn < 16; ++fn) {

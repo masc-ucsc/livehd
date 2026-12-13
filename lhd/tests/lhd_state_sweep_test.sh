@@ -172,7 +172,7 @@ for mode in false true; do
   d="$W/mem_$mode"
   mkdir -p "$d"
   "$LHD" synth -d pass.abc,pass.usyn --result-json "$d/r.json" --reader slang --top sweep_mem --workdir "$d/W" --emit-dir lg:"$d/net" \
-    --emit-dir verilog:"$d/netv" --set synth.liberty="$LIB" --set synth.memory=flops --set synth.state_sweep="$mode" \
+    --emit-dir verilog:"$d/netv" --set synth.mapper=abc --set synth.liberty="$LIB" --set synth.memory=flops --set synth.state_sweep="$mode" \
     -- "$MEM_SRC" > "$d/synth.log" 2>&1 || fail "mem $mode: synth -> $(cat "$d/r.json" 2>/dev/null)"
   cat "$d/netv/"*.v > "$d/net.v"
 done
@@ -197,7 +197,7 @@ if [ "$part" = all ] || [ "$part" = memory_compile ]; then
 d="$W/mem_both"
 mkdir -p "$d"
 "$LHD" synth --result-json "$d/r.json" --reader slang --top sweep_mem --workdir "$d/W" --emit-dir lg:"$d/net" \
-  --emit-dir verilog:"$d/netv" --set synth.liberty="$LIB" --set synth.memory=flops --set compile.flatten=true \
+  --emit-dir verilog:"$d/netv" --set synth.mapper=abc --set synth.liberty="$LIB" --set synth.memory=flops --set compile.flatten=true \
   --set compile.sweep=true --set synth.state_sweep=true -- "$MEM_SRC" > "$d/synth.log" 2>&1 \
   || fail "mem both: synth -> $(cat "$d/r.json" 2>/dev/null)"
 cat "$d/netv/"*.v > "$d/net.v"

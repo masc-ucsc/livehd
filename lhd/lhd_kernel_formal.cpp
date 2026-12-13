@@ -1197,6 +1197,51 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
 }
 
 // Fluid-flop verification constructs proof shells after inlining cell models and wiring valid qualifiers.
+// A mapped partition can place a retry stage inside an anonymous region and its input register
+// in a sibling region. Expose the stage in its logical parent before checking the input clock
+// and pairing instances. Keep named hierarchy and the stage itself for the usual behavior proof.
+static void expose_fluid_stages(Eprp_var& side) {
+  namespace gu = livehd::graph_util;
+  absl::flat_hash_set<hhds::Gid> stages;
+  for (const auto& graph : side.graphs) {
+    if (graph && !livehd::fflop::def_family(graph->get_name()).empty()) {
+      stages.insert(graph->get_gid());
+    }
+  }
+  if (stages.empty()) {
+    return;
+  }
+  absl::flat_hash_set<hhds::Gid> parents;
+  for (const auto& graph : side.graphs) {
+    if (!graph) {
+      continue;
+    }
+    for (const auto n : graph->body().nodes()) {
+      if (gu::type_op_of(n) == Ntype_op::Sub && stages.contains(n.get_subnode_gid())) {
+        parents.insert(graph->get_gid());
+        break;
+      }
+    }
+  }
+  for (const auto& graph : side.graphs) {
+    if (!graph || parents.empty()) {
+      continue;
+    }
+    std::vector<hhds::Node_class> wrappers;
+    for (const auto n : graph->body().nodes()) {
+      if (gu::type_op_of(n) == Ntype_op::Sub && !n.is_loop_subnode() && parents.contains(n.get_subnode_gid())
+          && gu::logical_instance_prefix(n).empty()) {
+        wrappers.push_back(n);
+      }
+    }
+    for (const auto& wrapper : wrappers) {
+      if (!gu::inline_sub_instance(graph.get(), wrapper, "pass.lec")) {
+        throw Lhd_error{"unsupported", "cannot expose a fluid stage through its mapping region", ""};
+      }
+    }
+  }
+}
+
 // A remaining instance could change independently of its shell, so only cache fully flattened proofs.
 static livehd::semdiff::Canonical_digest flat_fluid_digest(hhds::Graph* graph) {
   for (auto node : graph->body().nodes()) {
@@ -5712,6 +5757,7 @@ void lec_command(Options& opts, Result& res) {
     std::set<std::string> keys[2];
     int si = 0;
     for (auto* side : {&ref_var, &impl_var}) {
+      expose_fluid_stages(*side);
       for (const auto& g : side->graphs) {
         if (g) {
           (void)livehd::lec::collapse_verified_fluid_flops(

@@ -807,6 +807,8 @@ struct Mapper {
   // and the fused envelope's `qor.<report>` member. Empty: none.
   std::string_view report;
 };
+inline constexpr std::string_view kDefaultSynthMapper = "usyn";
+inline constexpr std::string_view kDefaultUsynTmap = "native";
 inline constexpr Mapper kMappers[] = {
     { "abc",  "pass.abc",  "abc_cache",  "abc", false, false,     ""},
     {"usyn", "pass.usyn", "usyn_cache", "usyn", false,  true, "usyn"},
@@ -891,6 +893,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.legroute.area_restarts", "1", Synth_set_option::Kind::integer,
      "with legroute and allow_increase_area on a generated core: core growths the plan's leftover routing overflow "
      "may ask for; after that the best measured round goes to the terminal legalizer with its overflow reported"},
+    {"place.legroute.pre_growth", "false", Synth_set_option::Kind::boolean,
+     "before a routing-driven growth request, check the selected frame at real capacity and try one bounded local repair "
+     "when timing allows. Keep the original restart on failure"},
     {"place.legroute.continue_on_failure", "false", Synth_set_option::Kind::boolean,
      "with legroute and route: when the global router fails (after the gate's rounds and core growths "
      "the plan still has overflow, nets it did not connect, or a gcell over a real capacity: route use, cell density, "
@@ -1078,7 +1083,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.pcrs", "true", Synth_set_option::Kind::boolean,
      "rebuild every reset distribution "
      "(reset-role nets and asynchronous clear/preset pins) as one balanced tree per (reset root, clock domain), at most "
-     "synth.fanout.max loads per driver, timed and repaired as ordinary data. false: no pcrs (the legacy buffer tree, outside "
+     "synth.fanout.reset_max loads per driver (0 inherits synth.fanout.max), timed and repaired as ordinary data. false: no pcrs (the legacy buffer tree, outside "
      "timing)"},
     {"clock.report", "false", Synth_set_option::Kind::boolean,
      "write the mapped hierarchy clock structure and RTL feedback to pcrs_clock_structure.json before placement"},
@@ -2118,8 +2123,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with color_resynth: the most replaceable cells one color occurrence may have (0: no limit)"},
     {"place.io_resynth", "5", Synth_set_option::Kind::file,
      "whole-color placement-aware resynthesis: critical margin and tightening threshold as percent of the clock period; "
-     "0 disables; the default runs when an SDC clock is available; an explicit positive value requires a resolvable SDC clock, "
-     "ABC full placement with timing and --workdir; at most one automatic round, then rerun on the same workdir"},
+     "0 disables. ABC runs by default with an SDC clock. For native mapping an explicit positive value tries one failing "
+     "color before buffer realization. Requires a resolvable SDC clock, full placement with timing and --workdir"},
     {"place.resize", "true", Synth_set_option::Kind::boolean, "timing-checked gate sizing, buffer removal and Steiner repair with single-cell legalization"},
     {"place.buffer_cleanup", "auto", Synth_set_option::Kind::file,
      "auto|true|false: bypass internal non-inverting synthesis buffers on the physical copy before full placement; auto "
@@ -2261,13 +2266,22 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "the budgets the previous round propagated across the hierarchy (a path through k regions needs k rounds), 1..64"},
     {"fanout.max", "16", Synth_set_option::Kind::integer,
      "maximum cell and register data loads per driver: the synthesis fanout trees (any mapped driver, logic gates "
-     "included), the virtual buffer trees and their realization, the primary inputs' virtual trees and the pcrs reset "
-     "trees (0 disables the synthesis trees; the placement trees then keep 16)"},
+     "included), the virtual buffer trees and their realization, including primary inputs. 0 disables synthesis data "
+     "trees and keeps 16 for placement. Reset has its own limit (fanout.reset_max, default 18)"},
+    {"fanout.audit", "false", Synth_set_option::Kind::boolean,
+     "write mapped driver and sink pins, per-color limits, loads and violations to synth/fanout.json in a named workdir"},
+    {"fanout.reset_max", "18", Synth_set_option::Kind::integer,
+     "maximum loads per reset driver in mapped synthesis and placement, including PCRS stages. 0 follows fanout.max, "
+     "otherwise at least 2. Leaves the data and clock limits unchanged"},
     {"fanout.replicate", "0", Synth_set_option::Kind::integer,
      "replicas a register may get when its Q drives more than synth.fanout.max loads and the logic after Q is at least two "
      "levels deeper than the logic before D (a word-level estimate before mapping). Each replica reads the same D, clock, "
      "reset, enable and initial value; one goes into each other color that reads the register (the crossing net becomes "
      "one per color), the rest split the register's own readers. 0 = off, at most 64"},
+    {"tmap_pairs", "false", Synth_set_option::Kind::boolean,
+     "try two-output NAND/NOR and buffer cells in native mapping when the area decreases and timing permits"},
+    {"tmap_wire_cost", "0", Synth_set_option::Kind::integer,
+     "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads and estimated buffer trees in exact area recovery"},
     {"tmap_peephole", "true", Synth_set_option::Kind::boolean,
      "native mapper (pass.usyn.tmap=native): after the cover, replace cones of up to five mapped cells by one or two "
      "cells and absorb inverters into their readers or drivers, when area drops without making a cell with little "
@@ -2285,7 +2299,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "tried. Needs the design sizing (synth.design_size)"},
     {"fanout.trees", "auto", Synth_set_option::Kind::file,
      "auto|post|mapper: auto selects post. After mapping, synthesis buffers internal data nets, placing sinks with deeper "
-     "downstream logic on shallower branches. The design inputs' fanout stays virtual (place.virtual_buffers.realize). "
+     "downstream logic on shallower branches. Input trees follow place.virtual_buffers.realize in both modes. "
      "Placement can virtualize the trees during buffer "
      "cleanup. Select mapper to use the technology mapper's own buffering"},
     {"reg_margin", "auto", Synth_set_option::Kind::file,
@@ -2293,7 +2307,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "setup from its Liberty tables, a number = that many ps, 0 = no margin"},
     {"region_opts", "", Synth_set_option::Kind::file,
      "per-region option overrides as JSON keyed by color id, e.g. '{\"4\":{\"adder\":\"cla\"}}'; overridable per region: "
-     "flow|delay|load|adder|block_size|multiplier|barrel|ware (unknown keys or malformed values are hard errors)"},
+     "flow|delay|load|adder|block_size|multiplier|barrel|ware|fanout.max (unknown keys or malformed values are hard errors)"},
     {"memory", "auto", Synth_set_option::Kind::file,
      "auto|flops|macro|sram|sram_fit: bit-blast memories to flops + decode (flops), keep the native memory instance (macro), "
      "let the size threshold and the port count decide (auto; with synth.place auto generates a macro only for a "
@@ -2341,9 +2355,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"tune.patience", "3", Synth_set_option::Kind::integer, "stop exploring a region after this many consecutive non-improving candidates (0 = never)"},
     {"tune.min_share", "0.02", Synth_set_option::Kind::file,
      "skip regions below this fraction of the mapped area (area objective); regions are explored most-critical / largest first"},
-    {"mapper", "abc", Synth_set_option::Kind::mapper,
-     "abc|usyn: ABC synthesis (pass.abc), or unate synthesis (pass.usyn: a domino-gate LUT cover of every region, "
-     "technology-mapped by ABC, with the ABC flow as the fallback)"},
+    {"mapper", kDefaultSynthMapper, Synth_set_option::Kind::mapper,
+     "usyn|abc: register-rooted XAG synthesis with native technology mapping by default (pass.usyn), or ABC synthesis (pass.abc)"},
     {"macro_liberty", "", Synth_set_option::Kind::file,
      "comma-separated Liberty files of hard macros (blackbox modules with a MACRO in synth.lef), read by the timers "
      "after synth.liberty"},

@@ -643,10 +643,8 @@ bool gui_timing(const View& v, const ph::Technology& tech, const Options& option
   checkpoint.graph = result.graph;
   checkpoint.net_weights = v.weights;
   checkpoint.fp_library = result.fp_library;
-  auto rc_options = options;
-  rc_options.full = false;
   const auto rc_start = std::chrono::steady_clock::now();
-  checkpoint.parasitics = estimate_rc(geometry, tech, rc_options, nullptr, nullptr, nullptr, false);
+  checkpoint.parasitics = estimate_partial_rc(geometry, tech, options, nullptr, nullptr, nullptr, false);
   record_poses(*checkpoint.parasitics, geometry);
   const auto sta_start = std::chrono::steady_clock::now();
   q.rc_s = std::chrono::duration<double>(sta_start - rc_start).count();

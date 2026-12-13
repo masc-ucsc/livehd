@@ -88,6 +88,15 @@ class Routing_occupancy {
   std::vector<std::string>                     names_;
   uint32_t                                     intern(const std::string&);
   std::unordered_map<std::string, Layer_index> layers_;
+  // Appends this level's candidates after the base's, with no argument checks.
+  void query_append(std::vector<size_t>&, const std::string& layer, const Rect&, int64_t clearance_dbu, const std::string& ignore_net) const;
+  // The owner of a public ID, the physical record and its local logical ID.
+  struct Located {
+    const Routing_occupancy* owner;
+    size_t physical, logical;
+  };
+  Located locate(size_t id) const;
+  Rect local_rect(size_t physical, size_t logical) const;
 
 public:
   explicit Routing_occupancy(int64_t bucket_size_dbu);
@@ -109,6 +118,8 @@ public:
   // Interval/word capacity plus strip objects, excluding allocator overhead.
   size_t              bitmap_bytes() const;
   size_t              insert(Occupied_shape);
+  // Same as insert({shape, net, routed}) without copying the strings.
+  size_t insert(const Shape&, const std::string& net, bool routed = false);
   // Exact arithmetic progression of identical rectangles, including reversed
   // or diagonal progressions. Queries return individual cut IDs, never a hull.
   size_t              insert_run(Occupied_shape first, int64_t dx, int64_t dy, size_t count);
@@ -116,8 +127,18 @@ public:
   // submit only fully accepted nets; failed search trials do not mutate this.
   void                insert_many(const std::vector<Occupied_shape>&);
   std::vector<size_t> query(const std::string& layer, const Rect&, int64_t clearance_dbu, const std::string& ignore_net = {}) const;
+  // Same IDs in the same order as query(), written into a caller-owned buffer
+  // so a loop of queries reuses one allocation.
+  void query_into(std::vector<size_t>& out, const std::string& layer, const Rect&, int64_t clearance_dbu, const std::string& ignore_net = {}) const;
   // Reconstruct owning strings at the API boundary; stored coordinates remain exact DBU.
   Occupied_shape      at(size_t id) const;
+  // Parts of at(id) without building the owning strings it does not need.
+  Rect rect_at(size_t id) const;
+  Shape shape_at(size_t id) const;
+  const std::string& layer_at(size_t id) const;
+  const std::string& net_at(size_t id) const;
+  bool routed_at(size_t id) const;
+  Obstruction_rule obstruction_rule_at(size_t id) const;
   size_t              size() const { return base_size_ + logical_size_; }
 };
 // Same special-net wiring, ignoring connections: new cells may join existing rails.

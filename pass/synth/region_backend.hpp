@@ -63,6 +63,7 @@ struct Driver_options {
   // synth.fanout.trees=post: a mapped region's data nets past this many loads are dealt out through a balanced tree of the
   // library's smallest buffer after mapping (fanout_trees.hpp), and the mapper builds none. 0: the mapper's own buffering.
   uint32_t post_fanout = 0;
+  Region_fanout region_fanout;
   // A placement follows and realizes these trees from positions: synthesis only bounds the nets past the cap.
   bool post_cap_only = false;
   // With post_fanout: also tree the loads of the design's primary inputs (the inputs of a graph no other graph

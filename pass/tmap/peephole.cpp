@@ -194,7 +194,7 @@ private:
   // An output may get later only while it keeps the guard band.
   [[nodiscard]] bool in_time(uint32_t signal, double arr) const { return arr <= arr_[signal] + kTimeEps || arr <= req_[signal] - guard_; }
   [[nodiscard]] bool plain_fanins(uint32_t cell) const {
-    return std::ranges::none_of(net_.cells[cell].fanins, [](uint32_t s) { return s == kNone; });
+    return net_.cells[cell].fanins.size() <= kMaxLeaves && std::ranges::none_of(net_.cells[cell].fanins, [](uint32_t s) { return s == kNone; });
   }
 
   [[nodiscard]] Arc arc(uint32_t type, unsigned pin, double slew, double load) const;

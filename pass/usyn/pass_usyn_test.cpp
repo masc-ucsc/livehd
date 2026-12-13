@@ -277,6 +277,8 @@ TEST_F(PassSynth, PublicSearchControlsReachNativeSelectionAndRejectInvalidSettin
            std::pair{          "cost_mode",       "bad"},
            std::pair{"tmap_sharing_fanout",         "1"},
            std::pair{"tmap_sharing_fanout",      "4097"},
+           std::pair{     "tmap_cut_limit",         "0"},
+           std::pair{     "tmap_cut_limit",        "65"},
            std::pair{               "npn4",       "bad"},
            std::pair{              "sweep",       "bad"},
            std::pair{            "balance",       "bad"},

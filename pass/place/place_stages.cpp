@@ -532,7 +532,7 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   auto macro = place_single(source, *macro_library, macro_options);
   search_macro_arrangements(source, options, macro_options, final_input, macro, macro_library);
   const auto macro_end = std::chrono::steady_clock::now();
-  const auto staged_options = resolve_macro_halo(options, tech.sites.at(macro.floorplan.rows.front().site).height);
+  const auto staged_halo = resolved_macro_halo(options, tech.sites.at(macro.floorplan.rows.front().site).height);
   int fixed_macros = 0;
   auto cell_options = final_input(macro, macro_options.output_dir, fixed_macros);
   flow_trace::stage("final_plan");
@@ -600,7 +600,7 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
       seconds(start, macro_end), seconds(macro_end, end));
   if (options.cell_halo) {
     text.pop_back();
-    text += std::format(R"(,"macro_halo_um":[{},{}],"cell_halo_um":[{},{}]}})", staged_options.halo_x, staged_options.halo_y, options.cell_halo->first,
+    text += std::format(R"(,"macro_halo_um":[{},{}],"cell_halo_um":[{},{}]}})", staged_halo.first, staged_halo.second, options.cell_halo->first,
                         options.cell_halo->second);
   }
   std::ofstream out(options.output_dir + "/flow.json");

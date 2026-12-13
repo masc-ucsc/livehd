@@ -102,7 +102,7 @@ std::optional<Clock_gate_form> clock_gate_form(const Comb_cell& cell);
 std::vector<Comb_cell> scan_comb_cells(const std::string& lib_files);
 // Parse an owned content snapshot so a cost table and its cache digest cannot
 // observe different bytes if a library file is replaced during an invocation.
-std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents);
+std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents, unsigned max_inputs = 6);
 
 // Every combinational cell a behavioral model can be written for: any number of scalar inputs and one or more
 // scalar outputs, each with a function (a full or half adder has two). Excludes dont_use, state, clock-gate,
@@ -111,6 +111,9 @@ struct Function_cell {
   std::string name;
   std::vector<std::string> inputs;
   std::vector<std::pair<std::string, std::string>> outputs;  // pin, function
+  double area = 0;
+  bool physical_barrier = false;
+  std::vector<std::optional<double>> max_fanout;  // same order as outputs
 };
 std::vector<Function_cell> scan_function_cells_text(const std::string& contents);
 // One file. An unreadable file or incomplete library group yields nullopt.

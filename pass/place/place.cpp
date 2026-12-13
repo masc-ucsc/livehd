@@ -308,36 +308,46 @@ std::pair<double, double> effective_halo(const Options& options) {
   return options.cell_stage && options.cell_halo && !options.timing_seed && !options.retain_placement ? *options.cell_halo
                                                                                                       : std::pair{options.halo_x, options.halo_y};
 }
-void validate_cell_halo(const Options& options) {
-  if (options.cell_halo
-      && (!std::isfinite(options.cell_halo->first) || !std::isfinite(options.cell_halo->second) || options.cell_halo->first < 0
-          || options.cell_halo->second < 0)) {
+std::pair<double, double> effective_halo(const Options& options, std::pair<double, double> macro_halo) {
+  return options.cell_stage && options.cell_halo && !options.timing_seed && !options.retain_placement ? *options.cell_halo : macro_halo;
+}
+namespace {
+void validate_cell_halo(const std::optional<std::pair<double, double>>& cell_halo, double halo_x, double halo_y) {
+  if (cell_halo && (!std::isfinite(cell_halo->first) || !std::isfinite(cell_halo->second) || cell_halo->first < 0 || cell_halo->second < 0)) {
     throw std::invalid_argument("cell halo must be finite and nonnegative");
   }
-  if (options.cell_halo
-      && ((options.halo_x >= 0 && options.cell_halo->first > options.halo_x) || (options.halo_y >= 0 && options.cell_halo->second > options.halo_y))) {
+  if (cell_halo && ((halo_x >= 0 && cell_halo->first > halo_x) || (halo_y >= 0 && cell_halo->second > halo_y))) {
     throw std::invalid_argument("cell halo cannot exceed macro halo on either axis");
   }
 }
-Options resolve_macro_halo(const Options& options, double row_height) {
-  auto resolved = options;
-  if (resolved.halo_x == -1 || resolved.halo_y == -1) {
+}  // namespace
+void validate_cell_halo(const Options& options) { validate_cell_halo(options.cell_halo, options.halo_x, options.halo_y); }
+std::pair<double, double> resolved_macro_halo(const Options& options, double row_height) {
+  auto halo = std::pair{options.halo_x, options.halo_y};
+  if (halo.first == -1 || halo.second == -1) {
     if (!std::isfinite(row_height) || row_height <= 0) {
       throw std::invalid_argument("automatic macro halo requires a positive placement-row height");
     }
-    if (resolved.halo_x == -1) {
-      resolved.halo_x = 10 * row_height;
+    if (halo.first == -1) {
+      halo.first = 10 * row_height;
     }
-    if (resolved.halo_y == -1) {
-      resolved.halo_y = 10 * row_height;
+    if (halo.second == -1) {
+      halo.second = 10 * row_height;
     }
   }
-  validate_cell_halo(resolved);
+  validate_cell_halo(options.cell_halo, halo.first, halo.second);
+  return halo;
+}
+void resolve_macro_halo_in_place(Options& options, double row_height) { std::tie(options.halo_x, options.halo_y) = resolved_macro_halo(options, row_height); }
+Options resolve_macro_halo(const Options& options, double row_height) {
+  auto resolved = options;
+  resolve_macro_halo_in_place(resolved, row_height);
   return resolved;
 }
 }  // namespace place_impl
 namespace {
-void check_macro_halo(const ph::Technology& tech, const ph::Floorplan& fp, const Options& options) {
+// halo: the resolved macro halo {x, y} of options.
+void check_macro_halo(const ph::Technology& tech, const ph::Floorplan& fp, const Options& options, std::pair<double, double> halo) {
   if (!options.cell_stage || !options.cell_halo || options.timing_seed || options.retain_placement) {
     return;
   }
@@ -356,7 +366,10 @@ void check_macro_halo(const ph::Technology& tech, const ph::Floorplan& fp, const
     }
   }
   const auto [cx, cy] = macro_legality_channel(tech, component_masters(macros), options);
-  check_geometry(tech, macros, options.halo_x, options.halo_y, double(cx) / tech.dbu, double(cy) / tech.dbu);
+  check_geometry(tech, macros, halo.first, halo.second, double(cx) / tech.dbu, double(cy) / tech.dbu);
+}
+void check_macro_halo(const ph::Technology& tech, const ph::Floorplan& fp, const Options& options) {
+  check_macro_halo(tech, fp, options, {options.halo_x, options.halo_y});
 }
 }  // namespace
 namespace place_impl {
@@ -388,6 +401,15 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   }
   h = hash_text("placement-mask-semantics-v2", h);
   const auto mutations = o.mutation_policy();
+  if (o.legroute_pre_growth) {
+    h = hash_text("legroute-pre-growth-v1", h);
+  }
+  if (o.virtual_buffers || o.buffers_after_gr || o.plan_global_buffers) {
+    h = hash_text(std::format("virtual-fanout:{}:{}", o.virtual_buffer_fanout, o.pair_virtual_buffers), h);
+    for (const auto& [region, cap] : o.region_fanout) {
+      h = hash_text(std::format("region-fanout:{}:{}", region, cap), h);
+    }
+  }
   if (o.hold_buffers && !o.buffers_after_gr) {
     h = hash_text("buffers:hold", h);
   }
@@ -1123,14 +1145,14 @@ dp::PinTiming shared_pin_timing(const std::vector<Endpoint>& pins, const dp::Des
     }
     const auto driver = design.flat_net2pin[begin];
     const auto& from = pins[driver];
-    if (controls.pins.contains(Pin_label(from.label())) || feedback.pin_rank(from.instance.str(), from.pin.str()).clock) {
+    if (controls.pins.contains(from.label()) || feedback.pin_rank(from.instance.str(), from.pin.str()).clock) {
       continue;
     }
     for (int i = begin + 1; i < end; ++i) {
       const auto sink = design.flat_net2pin[i];
       const auto& to = pins[sink];
       const auto pin = feedback.pin_rank(to.instance.str(), to.pin.str());
-      if (pin.criticality <= 0 || pin.clock || controls.pins.contains(Pin_label(to.label()))) {
+      if (pin.criticality <= 0 || pin.clock || controls.pins.contains(to.label())) {
         continue;
       }
       result.driver[sink] = driver;
@@ -3664,8 +3686,8 @@ void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell
 }
 }  // namespace
 std::pair<int64_t, int64_t> placement_cell_halo(const Options& options, const physical::Site& site, int64_t dbu) {
-  const auto resolved = resolve_macro_halo(options, site.height);
-  auto [hx, hy] = resolved.cell_halo.value_or(std::pair{resolved.halo_x, resolved.halo_y});
+  const auto macro = resolved_macro_halo(options, site.height);
+  auto [hx, hy] = options.cell_halo.value_or(macro);
   return {macro_halo(hx, dbu, std::llround(site.width * dbu)), macro_halo(hy, dbu, std::llround(site.height * dbu))};
 }
 void detail::install_handoff_io(dp::Design& design, std::vector<ph::Terminal>& signal_pins, size_t terminal_begin,
@@ -4878,7 +4900,9 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
   for (const auto& row : fp.rows) {
     const double right = double(row.x) + double(row.count) * row.step;
     const double top = double(row.y) + rh;
-    if (row.site != fp.rows.front().site || row.step != sw || row.count <= 0
+    const auto s = tech.sites.find(row.site);
+    if (s == tech.sites.end() || std::llround(s->second.width * tech.dbu) != sw || std::llround(s->second.height * tech.dbu) != rh
+        || row.step != sw || row.count <= 0
         || (has_die && (row.x < fp.die.xl || row.y < fp.die.yl || right > fp.die.xh || top > fp.die.yh)) || right > std::numeric_limits<int32_t>::max()
         || top > std::numeric_limits<int32_t>::max()) {
       throw std::runtime_error("invalid physical row: " + row.name);
@@ -4995,11 +5019,10 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
       std::vector<Orientation> spanned;  // orientations of the rows it covers, bottom up
       for (int64_t y = p.y; y < p.y + p.height; y += rh) {
         const auto band = rows_at_y.find(y);
-        const ph::Row* containing = nullptr;
+        std::optional<Orientation> containing;
         if (band != rows_at_y.end()) {
           for (const auto* row : band->second) {
-            if (p.x >= row->x && p.x + p.width <= row->x + row->count * sw && (p.x - row->x) % sw == 0) {
-              containing = row;
+            if ((containing = ph::row_site_at(tech, *row, macro, p.x, p.width, fp.dbu))) {
               break;
             }
           }
@@ -5008,12 +5031,12 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
           throw std::runtime_error("cell outside row segments/off site: " + a.name);
         }
         if (p.height > rh) {
-          spanned.push_back(containing->orientation);
+          spanned.push_back(*containing);
         }
         if (y != p.y) {
           continue;
         }
-        const auto orientation = containing->orientation;
+        const auto orientation = *containing;
         const bool mirrored_y
             = (orientation == Orientation::N && p.orientation == Orientation::FN) || (orientation == Orientation::FN && p.orientation == Orientation::N)
               || (orientation == Orientation::FS && p.orientation == Orientation::S) || (orientation == Orientation::S && p.orientation == Orientation::FS);
@@ -5137,9 +5160,9 @@ void check_legality(const ph::Technology& tech, const ph::Floorplan& fp, const O
 }
 namespace {
 void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, const Options& requested) {
-  const auto options = resolve_macro_halo(requested, fp.rows.empty() ? 0 : tech.sites.at(fp.rows.front().site).height);
-  check_macro_halo(tech, fp, options);
-  const auto [x, y] = effective_halo(options);
+  const auto halo = resolved_macro_halo(requested, fp.rows.empty() ? 0 : tech.sites.at(fp.rows.front().site).height);
+  check_macro_halo(tech, fp, requested, halo);
+  const auto [x, y] = effective_halo(requested, halo);
   const auto [cx, cy] = macro_legality_channel(tech, component_masters(fp), requested);
   const auto channel_x = double(cx) / tech.dbu, channel_y = double(cy) / tech.dbu;
   const auto tap_master = requested.handoff_taps ? placement_tech_profile(tech, requested).tap_master : std::string{};
@@ -5865,7 +5888,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   const auto* halo_frame = imported_frame ? &*imported_frame : options.previous.get();
   const auto row_height = halo_frame && !halo_frame->rows.empty() ? tech.sites.at(halo_frame->rows.front().site).height : site.height;
   if (automatic_options) {
-    *automatic_options = resolve_macro_halo(options, row_height);
+    resolve_macro_halo_in_place(*automatic_options, row_height);
   }
   const auto [cell_halo_x, cell_halo_y] = effective_halo(options);
   const auto bus_endpoint = [&](Pin pin, int bit) {
@@ -7785,9 +7808,19 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   const bool macro_legalizes_cells = options.full && (macro_active || options.completed_stage == Placement_stage::macro) && !defer_macro_cells
                                      && !options.timing_seed && !options.retain_placement && !options.analyze_colors_only;
   size_t multirow_cells = 0;
+  const bool mixed_sites = options.optimization_pending && std::ranges::any_of(v.fp.rows, [&](const auto& row) { return row.site != v.fp.rows.front().site; });
   for (const auto& cell : v.cells) {
-    multirow_cells += !cell.locked && cell.place.status != Ann_place::Status::FIXED && cell.place.status != Ann_place::Status::LOCKED
-                      && is_multirow_core(tech, tech.macros.at(cell.macro));
+    if (cell.locked || cell.place.status == Ann_place::Status::FIXED || cell.place.status == Ann_place::Status::LOCKED) {
+      continue;
+    }
+    const auto& master = tech.macros.at(cell.macro);
+    multirow_cells += is_multirow_core(tech, master);
+    // Native placement only knows the uniform lattice. Let the final terminal
+    // legalizer pick a compatible row and pattern phase for a restricted site.
+    if (options.optimization_pending && !v.fp.rows.empty() && master.klass.starts_with("CORE") && !master.site.empty()
+        && (mixed_sites || master.site != v.fp.rows.front().site)) {
+      provisional_cells = true;
+    }
   }
   const bool defer_multirow_edits = multirow_cells && !options.multirow_eco && (options.route_handoff || options.optimization_pending);
   if (multirow_cells) {
@@ -7976,6 +8009,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     double verdict_seconds = 0;        // the real capacity verdict plan's time (0: not run)
   };
   std::optional<Plan_outcome> plan_outcome;
+  std::optional<Placement_area_restart> pending_growth;
+  std::set<std::string> pressure_cells;
   std::optional<Multirow_report> multirow_report;
   std::optional<Multirow_eco_report> multirow_eco_report;
   std::pair<unsigned, unsigned> multirow_eco_grid;  // its terminal bin grid
@@ -8480,9 +8515,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           const auto refresh = [&](Result& state) {
             refresh_floorplan_view(v, baseline, state, tech, options.unknown_const_zero, options.ignore_tie);
             state.pin_locations.clear();
-            auto rc_options = options;
-            rc_options.full = false;
-            state.parasitics = estimate_rc(v, tech, rc_options, &state.pin_locations);
+            state.parasitics = estimate_partial_rc(v, tech, options, &state.pin_locations);
             record_poses(*state.parasitics, v);
           };
           refresh(checkpoint);
@@ -8575,9 +8608,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         checkpoint.graph = result.graph;
         checkpoint.fp_library = result.fp_library;
         snapshot_frame(checkpoint.floorplan, view);
-        auto rc_options = options;
-        rc_options.full = false;
-        checkpoint.parasitics = estimate_rc(view, tech, rc_options, &checkpoint.pin_locations);
+        checkpoint.parasitics = estimate_partial_rc(view, tech, options, &checkpoint.pin_locations);
         for (const auto& c : view.cells) {
           c.node.attr(attrs::place).set(c.place);
         }
@@ -8752,8 +8783,6 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           checkpoint.net_weights = v.weights;
           snapshot_frame(checkpoint.floorplan, geometry);
         }
-        auto rc_options = options;
-        rc_options.full = false;
         fs::create_directories(options.output_dir);
         // Ordinary ranking consumes RC, not a duplicate string-keyed map of
         // every pin position. The selected macro handoff still owns that map.
@@ -8763,14 +8792,14 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         std::optional<timing::fast::Wire_trees> wire_trees;
         if (trial_scoring) {
           // Trial coordinates must not change the topology retained by the accepted placement.
-          checkpoint.parasitics = estimate_rc(geometry, tech, rc_options, pin_locations);
+          checkpoint.parasitics = estimate_partial_rc(geometry, tech, options, pin_locations);
         } else {
           if (!tree_cache) {
             tree_cache = make_tree_cache(geometry);
           }
           checkpoint.parasitics = from_trees ? tree_cache->skeleton : std::make_shared<ph::Parasitics>();
-          wire_trees = estimate_wire_trees(geometry, tech, rc_options, *tree_cache, from_trees ? nullptr : checkpoint.parasitics.get(), pin_locations,
-                                           final_gp_timing);
+          wire_trees
+              = estimate_wire_trees(geometry, tech, options, *tree_cache, from_trees ? nullptr : checkpoint.parasitics.get(), pin_locations, final_gp_timing);
         }
         if (!from_trees) {
           record_poses(*checkpoint.parasitics, geometry);
@@ -8814,12 +8843,27 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           }
           controls = timing_weight_controls(checkpoint, options, timing, weight_roles);
         }
-        v.weights = smoothed_timing_weights(*checkpoint.parasitics, options, timing, v.weights, active_controls);
+        smooth_timing_weights(v.weights, *checkpoint.parasitics, options, timing, active_controls);
         dp::GpUpdate update = std::move(topology_update);
-        update.net_weights.reserve(v.drivers.size());
-        for (const auto& driver : v.drivers) {
-          const auto found = v.weights.find(driver.label());
-          update.net_weights.push_back(found != v.weights.end() ? found->second : 1.);
+        {
+          // The drivers in label order, matched to the sorted weights in one walk: no label text is built.
+          std::vector<std::pair<Pin_label, uint32_t>> labels;
+          labels.reserve(v.drivers.size());
+          for (const auto& driver : v.drivers) {
+            labels.emplace_back(Pin_label(driver.instance, driver.pin), static_cast<uint32_t>(labels.size()));
+          }
+          std::ranges::sort(labels, [](const auto& a, const auto& b) { return a.first < b.first; });
+          const auto base = update.net_weights.size();
+          update.net_weights.resize(base + v.drivers.size(), 1.);
+          auto found = v.weights.begin();
+          for (const auto& [label, index] : labels) {
+            while (found != v.weights.end() && label > found->first) {
+              ++found;
+            }
+            if (found != v.weights.end() && label == found->first) {
+              update.net_weights[base + index] = found->second;
+            }
+          }
         }
 #ifdef DREAMPLACE_NATIVE_PIN_TIMING_API
         if (timing.critical_targets) {
@@ -8900,33 +8944,36 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         return update;
       };
     }
+    const auto time_trial = [&](const dp::Design& physical) {
+      // The timer owns mutable incremental caches. Score serially, restore
+      // host graph placements, and leave net weights/normal checkpoints alone.
+      std::vector<Ann_place> saved;
+      saved.reserve(v.cells.size());
+      for (const auto& c : v.cells) {
+        saved.push_back(c.node.attr(attrs::place).get());
+      }
+      const auto restore = [&] {
+        trial_scoring = false;
+        for (size_t i = 0; i < v.cells.size(); ++i) {
+          v.cells[i].node.attr(attrs::place).set(saved[i]);
+        }
+      };
+      trial_scoring = true;
+      try {
+        control.checkpoint(physical, -1);
+      } catch (...) {
+        restore();
+        throw;
+      }
+      restore();
+    };
     if (final_timing && options.gp_search.enabled) {
       if (!control.checkpoint || options.boundarypins.enabled || options.cell_jump.depth > 1) {
         throw std::invalid_argument("gp_ab requires timing feedback and fixed terminals, with cell_jump at most one");
       }
       control.gp_search = options.gp_search;
       control.trial_timing = [&](const dp::Design& physical) {
-        // The timer owns mutable incremental caches. Score serially, restore
-        // host graph placements, and leave net weights/normal checkpoints alone.
-        std::vector<Ann_place> saved;
-        saved.reserve(v.cells.size());
-        for (const auto& c : v.cells) {
-          saved.push_back(c.node.attr(attrs::place).get());
-        }
-        const auto restore = [&] {
-          trial_scoring = false;
-          for (size_t i = 0; i < v.cells.size(); ++i) {
-            v.cells[i].node.attr(attrs::place).set(saved[i]);
-          }
-        };
-        trial_scoring = true;
-        try {
-          control.checkpoint(physical, -1);
-        } catch (...) {
-          restore();
-          throw;
-        }
-        restore();
+        time_trial(physical);
         if (!trial_gp_timing.wns || !trial_gp_timing.tns || !std::isfinite(*trial_gp_timing.wns) || !std::isfinite(*trial_gp_timing.tns)
             || !(trial_gp_timing.time_unit_ps > 0)) {
           throw std::runtime_error("gp_ab requires finite WNS/TNS and a timing unit for every trial");
@@ -9388,13 +9435,11 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         checkpoint.fp_library = result.fp_library;
         checkpoint.net_weights = v.weights;
         snapshot_frame(checkpoint.floorplan, view);
-        auto rc_options = options;
-        rc_options.full = false;
         Rc_reuse_stats reuse;
-        checkpoint.parasitics = estimate_rc(view, tech, rc_options, &checkpoint.pin_locations, rc_cache.get(), &reuse);
+        checkpoint.parasitics = estimate_partial_rc(view, tech, options, &checkpoint.pin_locations, rc_cache.get(), &reuse);
         if (options.gp_observer_rc_verify) {
           ph::Pin_locations fresh_locations;
-          const auto fresh = estimate_rc(view, tech, rc_options, &fresh_locations);
+          const auto fresh = estimate_partial_rc(view, tech, options, &fresh_locations);
           if (fresh->nets != checkpoint.parasitics->nets || fresh->identity != checkpoint.parasitics->identity
               || fresh->approximate != checkpoint.parasitics->approximate || fresh_locations != checkpoint.pin_locations) {
             throw std::runtime_error("reused checkpoint RC differs from fresh full construction");
@@ -9506,10 +9551,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           check_legality(tech, reference.fp, options);
           legal = true;
           make_arrays(reference, tech);
-          auto reference_options = options;
-          reference_options.full = false;
           ph::Pin_locations locations;
-          const auto rc = estimate_rc(reference, tech, reference_options, &locations, nullptr, nullptr, false);
+          const auto rc = estimate_partial_rc(reference, tech, options, &locations, nullptr, nullptr, false);
           const double period = session->set_legal_reference(*rc, true);
           write_legal_acceptance({.reference_period_ps = period, .reason = "final output not evaluated"}, false, true);
         } catch (const std::exception& error) {
@@ -9520,9 +9563,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       if (config.startup_coefficient > 0) {
         const auto begin = std::chrono::steady_clock::now();
         ph::Pin_locations locations;
-        auto rc_options = options;
-        rc_options.full = false;
-        const auto rc = estimate_rc(v, tech, rc_options, &locations, nullptr, nullptr, false);
+        const auto rc = estimate_partial_rc(v, tech, options, &locations, nullptr, nullptr, false);
         const auto initial = session->startup_weights(*rc);
         dp::PinTiming bias;
         bias.coefficient = config.startup_coefficient;
@@ -9591,10 +9632,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       control.checkpoint = [&, session, rc_cache, trace, buffering_state, bind_weights](const dp::Design& physical, int iteration) {
         auto view = v;
         view.design = physical;
-        auto rc_options = options;
-        rc_options.full = false;
         ph::Pin_locations locations;
-        const auto rc = estimate_rc(view, tech, rc_options, &locations, rc_cache.get(), nullptr, false);
+        const auto rc = estimate_partial_rc(view, tech, options, &locations, rc_cache.get(), nullptr, false);
         if (options.native_gp_buffering) {
           for (size_t i = 0; i < view.cells.size(); ++i) {
             auto& cell = view.cells[i];
@@ -9821,10 +9860,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           const auto started = std::chrono::steady_clock::now();
           auto view = v;
           view.design = physical;
-          auto rc_options = options;
-          rc_options.full = false;
           ph::Pin_locations locations;
-          const auto rc = estimate_rc(view, tech, rc_options, &locations);
+          const auto rc = estimate_partial_rc(view, tech, options, &locations);
           const auto fresh = session->legalization_weights(*rc);
           timeclosure::Legalization_binding binding;
           binding.nodes = physical.node_x.size();
@@ -9913,10 +9950,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           const auto started = std::chrono::steady_clock::now();
           auto view = v;
           view.design = physical;
-          auto rc_options = options;
-          rc_options.full = false;
           ph::Pin_locations locations;
-          const auto rc = estimate_rc(view, tech, rc_options, &locations);
+          const auto rc = estimate_partial_rc(view, tech, options, &locations);
           const bool legal = dp::is_legal(physical);
           const auto observed = session->check_legal_output(*rc, legal);
           rapidjson::StringBuffer buffer;
@@ -11388,17 +11423,21 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
                             && options.legroute_area_restarts_used < options.legroute_area_restarts;
       // B5: the one definition of "the global router fails" (legroute_failure); growth is the last resort, so a plan
       // that restarts on a larger core has not failed yet
-      const bool growth_pending = overflow_left && may_grow;
+      bool growth_pending = overflow_left && may_grow;
+      const bool probe = growth_pending && options.legroute_pre_growth && options.legroute_verdict_real;
+      std::string_view remap_reason = probe ? "already_fits" : "no_trial";
+      std::string probe_report = "null";
       const auto comfort_failure = legroute_failure(selected_report, growth_pending, "comfort");
       // The verdict (owner rules 2026-12-02): the comfort route above steered the rounds; ONE plan at real capacity
-      // (real_capacity_options) on the selected round's frame decides whether the global router failed. Not run when the
-      // plan restarts on a larger core (nothing is judged yet).
+      // (real_capacity_options) on the selected round's frame decides whether the global router failed.
+      // A pending area restart only needs this check when the pre-growth trial is enabled.
       std::optional<Legroute_plan_report> verdict_report;
       double verdict_seconds = 0;
       unsigned repair_passes = 0;
       size_t repair_moved = 0, repair_skipped = 0;
       double repair_displacement = 0, repair_seconds = 0;
-      if (options.legroute_verdict_real && !growth_pending && best_plan) {
+      if (options.legroute_verdict_real && (!growth_pending || probe) && best_plan) {
+        const auto previous_hints = result.buffer_plan;
         const auto verdict_start = std::chrono::steady_clock::now();
         // the repair's proposal is only computed when the plan has a gcell over a real pin or density capacity
         auto verdict_options = real_capacity_options(best_plan->lopt);
@@ -11425,12 +11464,25 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           verdict_report = verdict_plan();
         }
         verdict_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - verdict_start).count();
+        if (probe) {
+          // The steering route can overflow while the real grid already fits. Try the unchanged
+          // winner first. An unsuccessful trial must never leave guides for a different area.
+          const auto check = legroute_failure(*verdict_report, false, "real");
+          growth_pending = check.failed;
+          probe_report = check.json();
+          if (growth_pending) {
+            result.buffer_plan = previous_hints;
+          }
+        }
         std::optional<flow_trace::Step> repair_step;
         // The final local repair (legroute.repair): a verdict that fails only on gcells over a real pin or density
         // capacity (a few cells left by the global placement in gcells mostly under a macro halo, or a dense pocket) gets
         // bounded passes of local moves on the selected round, each measured again by the same verdict plan. Global
         // rounds would cost a GP slice each for what a few cell moves clear. Unconnected nets and hard pins require a different repair.
-        for (unsigned pass = 1; pass <= options.legroute_repair_passes; ++pass) {
+        const bool can_trial = probe && growth_pending && final_timing && control.checkpoint && options.fp_evaluate && !options.native_gp_timing
+                               && !options.boundarypins.enabled && options.cell_jump.depth <= 1 && !multirow_cells && !options.handoff_taps;
+        const auto pass_limit = probe ? unsigned(can_trial && options.legroute_repair_passes > 0) : options.legroute_repair_passes;
+        for (unsigned pass = 1; pass <= pass_limit; ++pass) {
           const auto& r = *verdict_report;
           // A few conflicting tracks need not prevent a local pin or density repair. Price the changed pin
           // accesses against the retained trees and adopt this extra trial only if the whole real verdict passes.
@@ -11442,6 +11494,34 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
             repair_step.emplace("repair");
           }
           const auto repair_start = std::chrono::steady_clock::now();
+          std::optional<Timing_feedback> reference;
+          std::map<std::string_view, bool> movable;
+          if (probe) {
+            time_trial(design);
+            if (!trial_gp_timing.wns || !trial_gp_timing.tns || !trial_gp_timing.hold_wns) {
+              break;
+            }
+            reference = std::move(trial_gp_timing);
+            // Freeze cells with missing setup or hold data, including those with only a
+            // ranking estimate. One protected path through the cell vetoes its movement.
+            for (const auto& move : r.repairs) {
+              if (move.component < best_plan->frame.components.size()) {
+                movable.emplace(best_plan->frame.components[move.component].name.view(), false);
+              }
+            }
+            reference->for_each_pin([&](std::string_view label, const auto& pin) {
+              auto it = movable.find(label.substr(0, label.rfind(':')));
+              if (it == movable.end()) {
+                return;
+              }
+              const auto positive = [](const auto& value) { return value && std::isfinite(*value) && *value > 0; };
+              if (pin.clock || !positive(pin.slack) || !positive(pin.hold_slack)) {
+                movable.erase(it);
+              } else {
+                it->second = true;
+              }
+            });
+          }
           std::vector<std::pair<size_t, Ann_place>> saved_poses;
           size_t applied = 0;
           double pass_displacement = 0;
@@ -11450,6 +11530,16 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
             if (c >= size_t(design.num_movable) || c >= best_plan->frame.components.size()) {
               ++repair_skipped;
               continue;
+            }
+            if (probe) {
+              if (applied == 16) {
+                break;
+              }
+              const auto allowed = movable.find(best_plan->frame.components[c].name.view());
+              if (c >= v.cells.size() || v.cells[c].locked || allowed == movable.end() || !allowed->second) {
+                ++repair_skipped;
+                continue;
+              }
             }
             if (!design.node_boxes.empty()) {  // a region-bound cell stays in its region
               const auto& box = design.node_boxes.at(c);
@@ -11468,7 +11558,47 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           if (!applied) {
             break;
           }
-          if (mixed) {
+          if (probe) {
+            // Only the proposed cells move. Freeze all exterior coordinates, pin locations and topology.
+            auto local = design;
+            for (const auto& [idx, old] : saved_poses) {
+              const auto& pose = best_plan->frame.components[idx].place;
+              local.node_x[idx] = pose.x;
+              local.node_y[idx] = pose.y;
+            }
+            time_trial(local);
+            const auto& old = *reference;
+            const auto& now = trial_gp_timing;
+            const auto safe = [](const auto& before, const auto& after) {
+              return before && after && std::isfinite(*before) && std::isfinite(*after) && *after >= std::min(0.0, *before);
+            };
+            bool guarded = safe(old.wns, now.wns) && safe(old.tns, now.tns) && safe(old.hold_wns, now.hold_wns)
+                           && now.violations <= old.violations && now.electrical_excess <= old.electrical_excess;
+            old.for_each_pin([&](const auto& label, const auto& pin) {
+              const auto* current = now.find_label(label);
+              if ((pin.slack && (!current || !safe(pin.slack, current->slack))) || (pin.hold_slack && (!current || !safe(pin.hold_slack, current->hold_slack)))) {
+                guarded = false;
+              }
+            });
+            if (guarded) {
+              auto hints = options.buffers_after_gr ? std::make_shared<gcell::Hints>() : nullptr;
+              auto candidate = legroute_buffer_verdict(tech, best_plan->frame, now, verdict_options, best_plan->power, best_plan->profile,
+                                                       options.legroute_plan.net_pops, hints.get());
+              if (!legroute_failure(candidate, false, "real").failed) {
+                growth_pending = false;
+                result.buffer_plan = std::move(hints);
+                verdict_report = std::move(candidate);
+                final_gp_timing = best_plan->timing = now;
+              }
+            }
+            if (growth_pending) {
+              for (const auto& [idx, pose] : saved_poses) {
+                best_plan->frame.components[idx].place = pose;
+              }
+              repair_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - repair_start).count();
+              break;
+            }
+          } else if (mixed) {
             auto candidate_options = verdict_options;
             candidate_options.retained_guides = result.buffer_plan;
             auto hints = std::make_shared<gcell::Hints>();
@@ -11499,7 +11629,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           repair_displacement += pass_displacement;
           repair_moved += applied;
           ++repair_passes;
-          if (!mixed) {
+          if (!mixed && !probe) {
             verdict_report = verdict_plan();
           }
           const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - repair_start).count();
@@ -11521,6 +11651,50 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
                      "tracks, %zu not connected)\n",
                      selected, verdict_seconds, verdict_report->overflow_tracks, verdict_report->overflow_edges, verdict_report->unrouted,
                      verdict_report->rescue_connected, verdict_report->rescue_attempts, selected_report.overflow_tracks, selected_report.unrouted);
+      }
+      if (growth_pending) {
+        if (probe && verdict_report) {
+          remap_reason = !options.growth_remap ? "provider_or_policy"
+                         : options.completed_stage != Placement_stage::final || options.timing_seed || options.fp_place || options.retain_placement ? "stage"
+                         : options.gui || options.handoff_taps ? "fixed_geometry"
+                         : verdict_report->search_limited || verdict_report->topology_disconnected ? "search_or_connectivity"
+                         : "local_pressure";
+        }
+        if (remap_reason == "local_pressure") {
+          const auto& route = *verdict_report;
+          // Keep the obstructed tile and its immediate neighbors. Avoid a
+          // design-wide rewrite for a diffuse capacity shortfall.
+          const auto& frame = best_plan->frame;
+          std::vector<std::pair<double, size_t>> ranked;
+          for (size_t c = 0; c < std::min({frame.components.size(), route.component_pressure.size(), size_t(design.num_movable)}); ++c) {
+            if (route.component_pressure[c] > 1 && c < v.cells.size() && !v.cells[c].locked) {
+              ranked.emplace_back(-route.component_pressure[c], c);
+            }
+          }
+          if (!ranked.empty()) {
+            const auto& center = frame.components[std::min_element(ranked.begin(), ranked.end())->second].place;
+            const auto count = std::min<size_t>(ranked.size(), 128);
+            std::partial_sort(ranked.begin(), ranked.begin() + static_cast<ptrdiff_t>(count), ranked.end());
+            for (size_t k = 0; k < count && pressure_cells.size() < 64; ++k) {
+              const auto& cell = frame.components[ranked[k].second];
+              if (std::abs(cell.place.x - center.x) <= 2 * route.tile_width_dbu && std::abs(cell.place.y - center.y) <= 2 * route.tile_height_dbu) {
+                pressure_cells.emplace(cell.name.str());
+              }
+            }
+          }
+          for (const auto& move : route.repairs) {
+            if (pressure_cells.size() >= 64) {
+              break;
+            }
+            if (move.component < frame.components.size() && move.component < v.cells.size() && !v.cells[move.component].locked) {
+              pressure_cells.emplace(frame.components[move.component].name.str());
+            }
+          }
+          if (pressure_cells.size() < 2) {
+            remap_reason = "no_local_cone";
+          }
+        }
+        verdict_report.reset();  // preserve the comfort result and the original area decision on a failed trial
       }
       const auto failure = verdict_report ? legroute_failure(*verdict_report, false, "real") : comfort_failure;
       // The late realization builds on this round. continue_on_failure (debugging) routes a failed gate anyway, so the
@@ -11559,9 +11733,13 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
             R"({{"selected_round":{},"rounds_run":{},"stop_reason":"{}","routing_residual":{},"unresolved_and_overflow":{},"moved_cells":{},"displacement_dbu":{},"overflow_left":{},"outcome":"{}","local_scope":{},"gate":{},)",
             selected, attempts_run, stop_reason, best, selected_report.unrouted + selected_report.overflow_tracks, moved, displacement, overflow_left,
             !overflow_left ? "fits"
+            : probe && !growth_pending ? "growth_avoided"
             : may_grow     ? "area_restart"
                            : "continued_with_overflow",
             selected_local_scope, gate_json)
+               << std::format(R"("pre_growth":{{"tried":{},"avoided":{},"requested_utilization":{},"seconds":{},"initial":{},"remap_reason":"{}","pressure_cells":{}}},)",
+                              probe, probe && !growth_pending, options.utilization * options.area_step, probe ? verdict_seconds : 0., probe_report,
+                              remap_reason, pressure_cells.size())
                << "\"short\":" << short_json << ",\"failure\":" << failure.json() << ",\"comfort_failure\":" << comfort_failure.json() << ",\"verdict\":"
                << (verdict_report ? std::format(R"({{"model":"real","seconds":{},"plan":{}}})", verdict_seconds, legroute_plan_json(*verdict_report))
                                   : std::string(R"({"model":"comfort"})"))
@@ -11576,7 +11754,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
                                   gate_resumes,    gate_gp_seconds, gate_seconds,   gate_stop.empty() ? stop_reason : gate_stop,
                                   gate_cut_reason, short_json,      failure.json(), comfort_failure.json(),
                                   verdict_seconds};
-      if (!overflow_left) {
+      if (!overflow_left || (probe && !growth_pending)) {
         return;
       }
       const auto why = std::format(
@@ -11600,6 +11778,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       std::fprintf(stderr, "legroute plan: %s; retained global placement retries at utilization %.3f\n", why.c_str(), utilization);
       Placement_area_restart restart(utilization, std::min(options.density, utilization + .05));
       restart.routing = true;
+      if (pressure_cells.size() >= 2) {
+        // Finish the provisional frame and its RC before opening a private
+        // replacement. Live GP arrays still index the original cells here.
+        pending_growth = restart;
+        return;
+      }
       throw restart;
     };
     if (live_session && control.checkpoint) {
@@ -14719,6 +14903,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   result.floorplan = std::move(v.fp);
   result.fp_resized_cells = fp_resized;
   result.fp_repair_edits = fp_repairs;
+  if (pending_growth && !options.growth_remap(result, options, pressure_cells)) {
+    throw *pending_growth;
+  }
   notify_after_stage = !terminal_active;
   return result;
 }

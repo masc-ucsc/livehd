@@ -1,7 +1,17 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
-load("//tools:regression.bzl", "cc_test")
+load("//tools:regression.bzl", "cc_test", "py_test")
+
+py_test(
+    name = "guarded_cuts_test",
+    srcs = [
+        "guarded_cuts.py",
+        "guarded_cuts_test.py",
+    ],
+    imports = ["."],
+    legacy_create_init = 0,
+)
 
 # The native technology mapper: Liberty cells and an AND/XOR
 # subject graph in, a synth::Cell_netlist out. No ABC, no graph, no pass
@@ -61,6 +71,7 @@ cc_library(
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
+        "//pass/liberty:clock_function",
         "//pass/liberty:liberty_dff",
         "//pass/liberty:liberty_text",
         "//pass/liberty:timing_model",
@@ -70,10 +81,43 @@ cc_library(
     ],
 )
 
+cc_library(
+    name = "paired_cells",
+    srcs = ["paired_cells.cpp"],
+    hdrs = ["paired_cells.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":mapper",
+        "//pass/liberty:clock_function",
+        "//pass/liberty:liberty_dff",
+        "//pass/liberty:timing_model",
+    ],
+)
+
+cc_library(
+    name = "design_pairs",
+    srcs = ["design_pairs.cpp"],
+    hdrs = ["design_pairs.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":mapper",
+        ":paired_cells",
+        "//graph",
+        "//pass/synth",
+        "//pass/timing:bind_graph",
+        "//pass/timing:timing_report",
+        "@hhds//hhds:graph",
+    ],
+)
+
 # Fanout trees of the nets that cross regions of the mapped hierarchy (synth.fanout.trees=post, synthesis only).
 cc_library(
     name = "design_fanout",
-    srcs = ["design_fanout.cpp"],
+    srcs = ["design_fanout.cpp", "fanout_audit.cpp"],
     hdrs = ["design_fanout.hpp"],
     copts = COPTS,
     includes = ["."],
@@ -98,6 +142,7 @@ cc_library(
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
+        ":design_fanout",
         ":mapper",
         "//graph",
         "//pass/synth",
@@ -111,6 +156,7 @@ cc_library(
 cc_library(
     name = "pass_tmap",
     srcs = [
+        "native_proof.cpp",
         "tmap_backend.cpp",
         "tmap_provider.cpp",
     ],
@@ -130,6 +176,7 @@ cc_library(
         "//pass/liberty:liberty_dff",
         "//pass/partition:pass_partition",
         "//pass/synth",
+        "@cvc5//:sat_solver",
     ],
     alwayslink = True,  # static provider registration
 )
@@ -247,5 +294,23 @@ cc_test(
         "//pass/usyn:usyn_semantic",
         "@googletest//:gtest_main",
         "@hhds//hhds:core",
+    ],
+)
+
+cc_test(
+    name = "design_pairs_test",
+    size = "small",
+    srcs = [
+        "design_pairs_test.cpp",
+        "test_library.hpp",
+    ],
+    copts = COPTS,
+    deps = [
+        ":design_pairs",
+        ":mapper",
+        "//graph",
+        "//pass/liberty:clock_function",
+        "//pass/synth",
+        "@googletest//:gtest_main",
     ],
 )

@@ -56,10 +56,12 @@ bool parse(std::string_view text, T& value) {
   return error == std::errc{} && end == text.data() + text.size();
 }
 
+constexpr char kDefaultTmap[] = "native";
+
 struct Options {
   livehd::usyn::Design_options design;
   livehd::synth::Tmap_options mapping;
-  std::string tmap = "abc";
+  std::string tmap = kDefaultTmap;
   uint64_t work = 4000000000;
   uint32_t tmap_trials = 2;
   // The workdir physical record. It is always kept up to date; a mapping reads it only with
@@ -157,7 +159,7 @@ bool read_options(const Eprp_var& var, Options& options) {
     return false;
   }
   options.design.mux_tree = mux_lowering == "tree";
-  options.tmap = var.get_stage("tmap", "abc");
+  options.tmap = var.get_stage("tmap", kDefaultTmap);
   options.mapping.library = var.get_stage("library", "");
   const auto target = var.get_stage("target", "cmos");
   if (target != "cmos") {
@@ -268,6 +270,12 @@ bool read_options(const Eprp_var& var, Options& options) {
   }
   if (!read("boundary_rounds", "1", mapping.boundary_rounds) || mapping.boundary_rounds < 1 || mapping.boundary_rounds > 64) {
     return invalid_option("boundary_rounds", "an integer in [1, 64]");
+  }
+  if (!read("tmap_cut_limit", "12", mapping.cut_limit) || mapping.cut_limit < 1 || mapping.cut_limit > 64) {
+    return invalid_option("tmap_cut_limit", "an integer in [1, 64]");
+  }
+  if (!read("tmap_wire_cost", "0", mapping.wire_cost) || mapping.wire_cost > 100) {
+    return invalid_option("tmap_wire_cost", "an integer in [0, 100]");
   }
   if (const auto v = var.get_stage("tmap_peephole", "true"); v == "true" || v == "false") {
     mapping.peephole = v == "true";
@@ -589,7 +597,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("tmap",
                        "Optional technology mapping: none (logical CMOS, no Liberty), abc (mapping only) or native (the "
                        "LiveHD mapper of pass/tmap, no ABC: cut-based delay cover, area recovery and gate sizing against the region budget)",
-                       "abc");
+                       kDefaultTmap);
   m.add_label_optional("tmap_trials",
                        "At most two complete native networks: 2 also tries p1+multi_rep and keeps fewer actual mapped gates; "
                        "shares native work and process/time limits; tmap=none runs one network",
@@ -736,6 +744,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("static_not", "Positive static inverter cost proxy", "1");
   m.add_label_optional("rewrite_cuts", "Maximum priority cuts per NPN4 root (1..32)", "8");
   m.add_label_optional("tmap_sharing_fanout", "Complete shared-cone mapping boundary; default 16, 0 disables, otherwise 2..4096", "16");
+  m.add_label_optional("tmap_cut_limit", "Priority cuts retained per node by native mapping (1..64)", "12");
   m.add_label_optional("p1", "Bounded light native cleanup before unate endpoint selection", "false");
   m.add_label_optional("sop_tree", "Experimental symbolic SOP/mux alternative; implies final CMOS cleanup", "false");
   m.add_label_optional("literal_extract",
@@ -862,6 +871,7 @@ void Pass_usyn::setup() {
                        "none: ideal driver)",
                        "");
   m.add_label_optional("boundary_rounds", "rounds of the exact tmap boundary re-size (1..64)", "1");
+  m.add_label_optional("tmap_wire_cost", "tmap=native price per live net in percent of inverter area, 0 disables distribution cost", "0");
   m.add_label_optional("tmap_peephole", "tmap=native: replace small mapped cones and absorb inverters after covering when area drops (on by default since 2026-12-11)", "true");
   m.add_label_optional("io_load", "load in fF on a primary output for tmap sizing; negative = one typical input pin", "-1");
   m.add_label_optional("threads", "INTERNAL shared worker setting; USYN currently serializes synthesis", "1");

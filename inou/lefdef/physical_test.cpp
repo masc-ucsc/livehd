@@ -73,6 +73,40 @@ END LIBRARY
   return path;
 }
 }  // namespace
+TEST(Physical, BacksideAndNamedTsvLandings) {
+  const auto path = std::filesystem::path(testing::TempDir()) / "faces.lef";
+  const auto load = [&](const std::string& endpoints, const std::string& extra = "") {
+    std::ofstream(path) << R"(VERSION 5.8 ;
+PROPERTYDEFINITIONS
+ LAYER LEF58_BACKSIDE STRING ;
+ LAYER LEF58_TYPE STRING ;
+END PROPERTYDEFINITIONS
+LAYER rear TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 1 ; WIDTH 0.2 ;
+ PROPERTY LEF58_BACKSIDE "BACKSIDE ;" ; END rear
+LAYER first TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 1 ; WIDTH 0.2 ; END first
+LAYER last TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 1 ; WIDTH 0.2 ; END last
+LAYER tunnel TYPE CUT ; PROPERTY LEF58_TYPE "TYPE TSV LAYER )"
+                        << endpoints << " ;\" ; " << extra << " END tunnel\nEND LIBRARY\n";
+    return read_lef({path.string()});
+  };
+  auto t = load("rear last");
+  EXPECT_EQ(routing_stack_base(t), 1);
+  EXPECT_TRUE(t.layers.at("rear").rules.modeled_properties.contains("LEF58_BACKSIDE"));
+  Floorplan fp;
+  fp.dbu = 1000;
+  auto& shapes = t.vias["bridge"].shapes;
+  shapes = {
+      {  "rear",       {0, 0, .2, .2}},
+      {"tunnel", {.02, .02, .18, .18}},
+      {  "last",       {0, 0, .2, .2}}
+  };
+  EXPECT_EQ(via_geometry(t, fp, {"bridge"}).size(), 3u);
+  shapes.back().layer = "first";
+  EXPECT_THROW(via_geometry(t, fp, {"bridge"}), std::runtime_error);
+  EXPECT_THROW(load("rear unknown"), std::runtime_error);
+  EXPECT_THROW(load("rear last", R"(PROPERTY LEF58_BACKSIDE "BACKSIDE ;" ;)"), std::runtime_error);
+}
+
 TEST(Physical, GzipLibraryPreservesSitePatternsAndExcludesRegionFromRouting) {
   const auto path = std::filesystem::path(testing::TempDir()) / "sites.lef.gz";
   const std::string source = R"(VERSION 5.8 ;

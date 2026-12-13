@@ -21,6 +21,7 @@ struct Backend_options : synth::Driver_options {
   uint32_t cut_limit = 12;
   uint32_t flow_rounds = 2, exact_rounds = 2;  // 0 and 0: map for delay alone
   bool sizing = true;                          // size the gates of every region against its budget (sizer.hpp)
+  uint32_t wire_cost = 0;                      // price of a live net in percent of minimum inverter area
   bool peephole = false;                       // rewrite small cones after the cover (Map_options::peephole)
   // The workdir physical record: a region with the measured logic is timed and sized with the measured wires.
   std::shared_ptr<const synth::Physical_record> physical;

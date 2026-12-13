@@ -57,6 +57,9 @@ def synth(tag, mapper, sdc, *extra):
     argv = [lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '--stats', '--workdir', str(work), '--set',
             f'synth.liberty={lib}', '--set', f'synth.mapper={mapper}', '--set', f'synth.sdc={root}/{sdc}.sdc',
             '--result-json', str(result)] + list(extra)
+    # The GIA recipe comparison requires the ABC mapping provider.
+    if mapper == 'usyn' and not any(a.startswith('pass.usyn.tmap=') for a in extra):
+        argv += ['--set', 'pass.usyn.tmap=abc']
     done = subprocess.run(argv, capture_output=True, text=True, timeout=280)
     assert done.returncode == 0 and result.is_file(), (tag, done.returncode, done.stdout[-2000:], done.stderr[-2000:])
     steps = [step for step in json.loads(result.read_text())['recipe'] if step.startswith('synth.covers.')]
@@ -73,7 +76,7 @@ def lec(tag, work):
     assert data['lec']['verdict'] == 'proven-full' and not data['lec']['bounded'], (tag, data['lec']['verdict'])
 
 
-for mapper, own in (('usyn', 'pass.usyn.tmap_pre=&dch'), ('abc', 'pass.abc.pre=balance')):
+def check_recipes(mapper, own):
     # A: every recipe is tried, the best is kept and is what the run ends with.
     work, out, steps = synth(f'{mapper}_tight', mapper, 'tight')
     covers = COVERS.search(out)
@@ -101,4 +104,54 @@ for mapper, own in (('usyn', 'pass.usyn.tmap_pre=&dch'), ('abc', 'pass.abc.pre=b
     _, out, steps = synth(f'{mapper}_own', mapper, 'tight', '--set', own)
     fewer = COVERS.search(out)
     assert (int(fewer.group(1)) if fewer else 1) < len(tried), (fewer and fewer.group(0), tried)
+
+
+def check_native():
+    # A priced native cover keeps an unpriced control. A native provider does
+    # not run ABC's GIA recipes, so a change to those options alone is no trial.
+    work, out, steps = synth('native_price', 'usyn', 'tight', '--set', 'pass.usyn.tmap=native',
+                             '--set', 'synth.tmap_wire_cost=20', '--set', 'synth.fanout.audit=true')
+    covers = COVERS.search(out)
+    assert covers, out[-3000:]
+    names = re.findall(r'(\w+) wns ', covers.group(3))
+    assert names[:2] == ['base', 'unpriced'] and len(names) == len(set(names)), names
+    assert set(names) - {'base', 'unpriced', 'flat_unshared'} == {'unshared', 'balance', 'prefix'}, names
+    assert steps == [f'synth.covers.tried={len(names)}.kept={covers.group(2)}'], steps
+    audit = json.loads((work / 'synth/fanout.json').read_text())
+    assert not audit['checked']['over'] and not audit['unresolved'], audit['checked']
+    slacks = [e['slack_ps'] for e in audit['setup_endpoints'] if e['slack_ps'] is not None]
+    sta = json.loads((work / 'synth/timing.json').read_text())
+    timing = sta['designs'][0]
+    assert sta['time_unit'] == 'ns' and slacks and abs(min(slacks) - timing['wns'] * 1000) < 0.01, (slacks, timing['wns'])
+    assert 0 < audit['buffers'] + audit['inverters'] <= timing['cells']
+    lec('native_price', work)
+
+    # ABC AIG synthesis followed by the native technology mapper, including a
+    # register boundary. Reusing the directory with another provider must miss.
+    for provider, warm in [('native', False), ('native', True), ('abc', False)]:
+        tag = 'abc_handoff'
+        work, _, _ = synth(tag, 'abc', 'tight', '--set', f'pass.abc.tmap={provider}', '--set', 'synth.covers=false',
+                           '--set', 'pass.abc.pre=resyn2')
+        result = json.loads((root / f'{tag}.json').read_text())
+        report = result['qor']['abc']
+        assert report['mapper'] == 'abc' and report['provider'] == provider, report
+        cache = report['incremental']
+        assert cache['hits' if warm else 'misses'] == cache['regions'] > 0, cache
+        if provider == 'native' and not warm:
+            assert result['qor']['sta']['designs'][0]['timing_cells_complete']
+            lec(tag, work)
+
+
+# Keep each provider's proof and replay in the same workdir. Direct runs check all three paths.
+shards = int(os.environ.get('TEST_TOTAL_SHARDS', 1))
+shard = int(os.environ.get('TEST_SHARD_INDEX', 0))
+assert shards in (1, 3) and 0 <= shard < shards, (shards, shard)
+if shards > 1:
+    Path(os.environ['TEST_SHARD_STATUS_FILE']).touch()
+if shards == 1 or shard == 0:
+    check_recipes('usyn', 'pass.usyn.tmap_pre=&dch')
+if shards == 1 or shard == 1:
+    check_recipes('abc', 'pass.abc.pre=balance')
+if shards == 1 or shard == 2:
+    check_native()
 print('ok')

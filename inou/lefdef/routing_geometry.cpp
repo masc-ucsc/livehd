@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "absl/container/inlined_vector.h"
+
 namespace livehd::physical {
 namespace {
 // DEF coordinates are signed 32-bit in the reader and in OpenDB. Check before
@@ -93,13 +95,59 @@ std::vector<Shape> via_geometry(const Technology& tech, const Floorplan& fp, con
     if (!tech.layers.contains(shape.layer) && !tech.cut_layers.contains(shape.layer)) {
       throw std::runtime_error("unknown via layer: " + shape.layer);
     }
+    if (const auto cut = tech.cut_layers.find(shape.layer); cut != tech.cut_layers.end() && cut->second.tsv_layers) {
+      const auto& [bottom, top] = *cut->second.tsv_layers;
+      bool lower = false, upper = false;
+      for (const auto& s : shapes) {
+        lower |= s.layer == bottom;
+        upper |= s.layer == top;
+        if (s.layer != bottom && s.layer != top && tech.layers.contains(s.layer)) {
+          throw std::runtime_error("unexpected TSV landing on " + s.layer + " in " + via.name);
+        }
+      }
+      if (!lower || !upper) {
+        throw std::runtime_error("TSV " + via.name + " must join " + bottom + " and " + top);
+      }
+    }
     shape.rect = orient_rect(shape.rect, 0, 0, via.orientation);
   }
   return shapes;
 }
 
+void Route_via_cache::prepare(const Technology& tech, const Floorplan& fp) {
+  if (tech_ != &tech || dbu_ != fp.dbu || vias_ != fp.vias.data() || via_count_ != fp.vias.size()) {
+    entries_.clear();
+    tech_ = &tech;
+    dbu_ = fp.dbu;
+    vias_ = fp.vias.data();
+    via_count_ = fp.vias.size();
+  }
+}
+const Route_via_cache::Entry& Route_via_cache::get(const Technology& tech, const Floorplan& fp, const Route_via& via) {
+  if (const auto it = entries_.find(std::pair<std::string_view, Orientation>{via.name, via.orientation}); it != entries_.end()) {
+    return it->second;
+  }
+  Entry decoded{via_geometry(tech, fp, via), {}, 0, {}};
+  auto& entry = entries_.emplace(std::pair{via.name, via.orientation}, std::move(decoded)).first->second;
+  entry.bounds = entry.shapes.front().rect;
+  for (const auto& shape : entry.shapes) {
+    entry.bounds = entry.bounds.hull(shape.rect);
+    if (entry.metal_count < 3 && tech.layers.contains(shape.layer)) {
+      const auto seen = std::find_if(entry.metals.begin(), entry.metals.begin() + std::min<size_t>(entry.metal_count, 2),
+                                     [&](const std::string* m) { return *m == shape.layer; });
+      if (seen == entry.metals.begin() + std::min<size_t>(entry.metal_count, 2)) {
+        if (entry.metal_count < 2) {
+          entry.metals[entry.metal_count] = &shape.layer;
+        }
+        ++entry.metal_count;
+      }
+    }
+  }
+  return entry;
+}
 void visit_route_pieces(const Technology& tech, const Floorplan& fp, const Net& net, const std::function<void(const Shape&)>& visit,
-                        const std::function<void(std::span<const Shape>, const Route_point&)>& visit_via, bool special, const Route_width_rules* trial_rules) {
+                        const std::function<void(std::span<const Shape>, const Route_point&)>& visit_via, bool special, const Route_width_rules* trial_rules,
+                        Route_via_cache* via_cache) {
   if (trial_rules) {
     for (const auto& [name, widths] : *trial_rules) {
       const auto installed = fp.nondefault_rules.find(name);
@@ -112,17 +160,17 @@ void visit_route_pieces(const Technology& tech, const Floorplan& fp, const Net& 
   if (const auto rule = fp.snapshot_ndr.net_rules.find(net.name.str()); rule != fp.snapshot_ndr.net_rules.end()) {
     net_widths = &fp.nondefault_rules.at(rule->second);
   }
-  struct Cached_via {
-    std::vector<Shape> shapes;
-    std::set<std::string> metals;
-    Rect bounds;
-  };
-  std::map<std::pair<std::string, Orientation>, Cached_via> vias;
+  std::optional<Route_via_cache> local_vias;
+  if (!via_cache) {
+    via_cache = &local_vias.emplace();
+  }
+  via_cache->prepare(tech, fp);
   for (const auto& wire : net.wires) {
     for (const auto& path : wire.paths) {
-      auto layer = path.layer;
+      // Points at the path's layer, then at a layer name held by the via cache.
+      const std::string* layer = &path.layer;
       std::optional<Route_point> previous;
-      if (!tech.layers.contains(layer) || path.steps.empty() || !std::holds_alternative<Route_point>(path.steps.front())
+      if (!tech.layers.contains(*layer) || path.steps.empty() || !std::holds_alternative<Route_point>(path.steps.front())
           || (special && (!path.width || !path.taper_rule.empty())) || (!special && path.width)) {
         throw std::runtime_error("invalid route path on " + net.name);
       }
@@ -134,7 +182,7 @@ void visit_route_pieces(const Technology& tech, const Floorplan& fp, const Net& 
             throw std::runtime_error("negative route extension");
           }
           if (previous) {
-            double width = path.width ? double(*path.width) : tech.layers.at(layer).width * fp.dbu;
+            double width = path.width ? double(*path.width) : tech.layers.at(*layer).width * fp.dbu;
             if (!path.taper_rule.empty()) {
               const auto installed = fp.nondefault_rules.find(path.taper_rule);
               const std::map<std::string, int64_t>* widths = installed == fp.nondefault_rules.end() ? nullptr : &installed->second;
@@ -144,12 +192,12 @@ void visit_route_pieces(const Technology& tech, const Floorplan& fp, const Net& 
                   widths = &trial->second;
                 }
               }
-              if (!widths || !widths->contains(layer)) {
-                throw std::runtime_error("undefined DEF taper rule width on " + layer);
+              if (!widths || !widths->contains(*layer)) {
+                throw std::runtime_error("undefined DEF taper rule width on " + *layer);
               }
-              width = widths->at(layer);
+              width = widths->at(*layer);
             } else if (net_widths && !path.taper && !special) {
-              if (const auto found = net_widths->find(layer); found != net_widths->end()) {
+              if (const auto found = net_widths->find(*layer); found != net_widths->end()) {
                 width = found->second;
               }
             }
@@ -172,7 +220,7 @@ void visit_route_pieces(const Technology& tech, const Floorplan& fp, const Net& 
             } else {
               throw std::runtime_error("non-Manhattan or zero-length route segment");
             }
-            visit({layer, scaled(r, 1)});
+            visit({*layer, scaled(r, 1)});
           }
           previous = *point;
         } else if (const auto* rect = std::get_if<Route_rect>(&step)) {
@@ -181,53 +229,41 @@ void visit_route_pieces(const Technology& tech, const Floorplan& fp, const Net& 
           }
           // Add in floating point before validating integer DBU bounds so
           // malformed offsets cannot overflow signed integer arithmetic.
-          visit({layer, scaled({double(previous->x) + coordinate(rect->xl), double(previous->y) + coordinate(rect->yl),
-                                double(previous->x) + coordinate(rect->xh), double(previous->y) + coordinate(rect->yh)},
-                               1)});
+          visit({*layer, scaled({double(previous->x) + coordinate(rect->xl), double(previous->y) + coordinate(rect->yl),
+                                 double(previous->x) + coordinate(rect->xh), double(previous->y) + coordinate(rect->yh)},
+                                1)});
         } else {
           const auto& via = std::get<Route_via>(step);
-          const auto key = std::pair{via.name, via.orientation};
-          auto it = vias.find(key);
-          if (it == vias.end()) {
-            Cached_via decoded{via_geometry(tech, fp, via), {}, {}};
-            decoded.bounds = decoded.shapes.front().rect;
-            for (const auto& shape : decoded.shapes) {
-              decoded.bounds = decoded.bounds.hull(shape.rect);
-              if (tech.layers.contains(shape.layer)) {
-                decoded.metals.insert(shape.layer);
-              }
-            }
-            it = vias.emplace(key, std::move(decoded)).first;
-          }
+          const auto& decoded = via_cache->get(tech, fp, via);
           // The decoded rectangles and route point are already integral DBU. Check the translated
           // extrema once per via placement, including every cut in a generated array.
-          const auto bounds = it->second.bounds.translated(previous->x, previous->y);
+          const auto bounds = decoded.bounds.translated(previous->x, previous->y);
           if (bounds.xl < INT32_MIN || bounds.yl < INT32_MIN || bounds.xh > INT32_MAX || bounds.yh > INT32_MAX) {
             throw std::runtime_error("routing geometry cannot be represented in integer DEF DBU");
           }
-          visit_via(it->second.shapes, *previous);
-          const auto& metals = it->second.metals;
-          if (metals.size() != 2 || !metals.contains(layer)) {
+          visit_via(decoded.shapes, *previous);
+          if (decoded.metal_count != 2 || (*decoded.metals[0] != *layer && *decoded.metals[1] != *layer)) {
             throw std::runtime_error("via does not connect current route layer");
           }
-          layer = layer == *metals.begin() ? *metals.rbegin() : *metals.begin();
+          layer = *decoded.metals[0] == *layer ? decoded.metals[1] : decoded.metals[0];
         }
       }
     }
   }
 }
 void visit_route_geometry(const Technology& tech, const Floorplan& fp, const Net& net, const std::function<void(const Shape&)>& visit, bool special,
-                          const Route_width_rules* trial_rules) {
+                          const Route_width_rules* trial_rules, Route_via_cache* via_cache) {
   const auto via = [&](std::span<const Shape> shapes, const Route_point& at) {
     for (const auto& shape : shapes) {
       visit({shape.layer, shape.rect.translated(at.x, at.y)});
     }
   };
-  visit_route_pieces(tech, fp, net, visit, via, special, trial_rules);
+  visit_route_pieces(tech, fp, net, visit, via, special, trial_rules, via_cache);
 }
-std::vector<Shape> route_geometry(const Technology& tech, const Floorplan& fp, const Net& net, bool special, const Route_width_rules* trial_rules) {
+std::vector<Shape> route_geometry(const Technology& tech, const Floorplan& fp, const Net& net, bool special, const Route_width_rules* trial_rules,
+                                  Route_via_cache* via_cache) {
   std::vector<Shape> shapes;
-  visit_route_geometry(tech, fp, net, [&](const Shape& shape) { shapes.push_back(shape); }, special, trial_rules);
+  visit_route_geometry(tech, fp, net, [&](const Shape& shape) { shapes.push_back(shape); }, special, trial_rules, via_cache);
   return shapes;
 }
 std::vector<Shape> coalesce_route_metal(const Technology& tech, std::span<const Shape> shapes) {
@@ -288,8 +324,13 @@ bool rect_union_covers(const Rect& r, std::span<const Rect> rects) {
   if (r.empty()) {
     return false;
   }
-  std::vector<double> xs{r.xl, r.xh};
+  // Typical queries test a landing against a handful of pin or patch rectangles.
+  absl::InlinedVector<double, 16> xs{r.xl, r.xh};
   for (const auto& s : rects) {
+    // One rectangle covering the query covers every slab below as well.
+    if (s.contains(r)) {
+      return true;
+    }
     if (s.xl > r.xl && s.xl < r.xh) {
       xs.push_back(s.xl);
     }
@@ -297,10 +338,14 @@ bool rect_union_covers(const Rect& r, std::span<const Rect> rects) {
       xs.push_back(s.xh);
     }
   }
+  if (rects.empty()) {
+    return false;
+  }
   std::sort(xs.begin(), xs.end());
   xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+  absl::InlinedVector<std::pair<double, double>, 8> ys;
   for (size_t i = 1; i < xs.size(); ++i) {
-    std::vector<std::pair<double, double>> ys;
+    ys.clear();
     for (const auto& s : rects) {
       if (!s.empty() && s.xl <= xs[i - 1] && s.xh >= xs[i]) {
         ys.emplace_back(s.yl, s.yh);

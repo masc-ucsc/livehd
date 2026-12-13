@@ -56,6 +56,23 @@ For a rectangular grid, use `--set route.grid=2x2` in place of the placement pla
 
 Every completed invocation returns the standard result envelope. The `qor.complete` flag requires zero open nets and zero native geometry findings. Inspect `qor.unrouted` and `qor.violations` for the counts. `lhd route verify` checks the existing wires. A named workdir keeps its findings under `W/route-verify`. `--result-json FILE` saves the envelope. `W/route` points to the latest completed checkpoint. Earlier trials remain in `W/route-runs`. Repeating a chunk operation in the same workspace reuses compatible worker packets. Use `reuse:CHECKPOINT` to choose a specific source or `--set lhd.incremental=false` for fresh workers. `lhd route --help` and `lhd list options route` describe the routing settings.
 
+## Synthesis defaults
+
+`lhd synth design.v --top top --set synth.liberty=cells.lib --workdir W`
+uses USYN and native technology mapping. The options below select each combination.
+
+| Synthesis | Technology mapping | Options |
+| --- | --- | --- |
+| USYN | Native | Default, equivalent to `--set synth.mapper=usyn --set pass.usyn.tmap=native` |
+| USYN | ABC | `--set pass.usyn.tmap=abc` |
+| ABC | ABC | `--set synth.mapper=abc` |
+| ABC | Native | `--set synth.mapper=abc --set pass.abc.tmap=native` |
+
+For the previous default flow and for ABC synthesis scripts, set
+`synth.mapper=abc`. USYN does not inherit `pass.abc.*` options. Check
+`qor.abc.mapper` and `qor.abc.provider` for the synthesis and mapping choices
+in the mapped result. The report keeps its historical `qor.abc` key.
+
 ## ABC-free build
 
 The normal build retains ABC for alternative synthesis and optional services.
@@ -64,13 +81,13 @@ Build the same CLI without those dependencies with:
 ```
 bazel build -c opt --define=livehd_abc=false //lhd
 ./bazel-bin/lhd/lhd synth design.v --top top --set synth.mapper=usyn --set pass.usyn.tmap=none --emit verilog:logical.v
-./bazel-bin/lhd/lhd synth design.v --top top --set synth.mapper=usyn --set pass.usyn.tmap=native --set synth.liberty=cells.lib --workdir W
+./bazel-bin/lhd/lhd synth design.v --top top --set synth.liberty=cells.lib --workdir W
 ./bazel-bin/lhd/lhd pass liberty gensim cells.lib --emit-dir lg:cells
 ./bazel-bin/lhd/lhd lec --impl lg:W/synth/net --ref verilog:design.v --top top --lib lg:cells
 ```
 
-This configuration omits the ABC mapper/tmap provider (`pass.usyn.tmap=abc`, the
-default, is refused: ask for `native` or `none`) and the Yosys integration
+This configuration supports the default flow. It omits ABC synthesis, the
+optional ABC mapping provider (`pass.usyn.tmap=abc`) and the Yosys integration
 (whose kernel links ABC). Native Slang/Pyrope compilation, USYN logical
 synthesis, the native technology mapper ([pass/tmap](../pass/tmap/README.md)),
 Liberty model generation (`pass liberty gensim` reads Liberty with LiveHD's own

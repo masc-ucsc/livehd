@@ -27,7 +27,7 @@ set -u
 # envelope, warm/cold/disabled reuse, byte-identical netlists, the lg:-input
 # contract, the memory LEC and the negative controls hold for both. Only the
 # REPORT SHAPE differs: under abc, qor.abc is pass.abc's technology-map report (its
-# `total` block, one abc[stats] row per region); under usyn (default
+# `total` block, one abc[stats] row per region); under usyn (explicit
 # tmap=abc), qor.usyn is the schema-5 native decision report (definition
 # regions, preserved register bits, the logical usyn_cache counters) and qor.abc
 # the separate technology-map report of the ABC tmap provider (its own region
@@ -91,6 +91,7 @@ tree_sum() { (cd "$1" && find . -type f | LC_ALL=C sort | xargs shasum | shasum 
 # The def names embed the FILE name (internal naming = file.entity).
 cp "$FIX" "$W/dut.prp"
 SYNTH=(synth "$W/dut.prp" --top top --set synth.liberty="$LIB" --set synth.mapper="$MAPPER")
+if [ "$MAPPER" = usyn ]; then SYNTH+=(--set pass.usyn.tmap=abc); fi
 
 # How many ABC regions the shipped coloring opens on this fixture is a QoR
 # choice that moves whenever the coloring is tuned (it dropped from 8 to 2 when

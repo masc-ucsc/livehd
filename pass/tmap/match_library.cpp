@@ -3,11 +3,13 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <filesystem>
 #include <limits>
 #include <map>
 #include <mutex>
 
+#include "pass/liberty/clock_function.hpp"
 #include "pass/liberty/liberty_text.hpp"
 
 namespace livehd::tmap {
@@ -34,6 +36,84 @@ struct Entry {
   uint8_t leaves;
 };
 
+// Extract disjoint products from the minimal true rows (or disjoint sums from
+// the minimal zero sets). Verify all rows so a more general function that
+// happens to share those rows can never map to the same shape.
+std::optional<Entry> grouped_cell(const liberty::Comb_cell& cell, std::vector<uint64_t>& words) {
+  const auto tree = liberty::function_tree(cell.function, cell.inputs);
+  if (!tree) {
+    return std::nullopt;
+  }
+  const auto pins = static_cast<unsigned>(cell.inputs.size());
+  const auto mask = (1U << pins) - 1;
+  words.resize((mask + 1) / 64);
+  std::vector<uint64_t> values(tree->nodes.size());
+  for (unsigned w = 0; w < words.size(); ++w) {
+    for (unsigned i = 0; i < values.size(); ++i) {
+      const auto& n = tree->nodes[i];
+      using Op = liberty::Function_node::Op;
+      switch (n.op) {
+        case Op::zero: values[i] = 0; break;
+        case Op::one : values[i] = ~uint64_t{0}; break;
+        case Op::pin : values[i] = n.a < kMaxLeaves ? kVar[n.a] : 0 - uint64_t{(w >> (n.a - kMaxLeaves)) & 1U}; break;
+        case Op::inv : values[i] = ~values[n.a]; break;
+        case Op::and2: values[i] = values[n.a] & values[n.b]; break;
+        case Op::or2 : values[i] = values[n.a] | values[n.b]; break;
+        case Op::xor2: values[i] = values[n.a] ^ values[n.b]; break;
+      }
+    }
+    words[w] = values[tree->root];
+  }
+  const auto bit = [&](unsigned x) { return (words[x / 64] >> (x % 64)) & 1U; };
+  if (bit(0) == bit(mask)) {
+    return std::nullopt;
+  }
+  for (const bool products : {true, false}) {
+    const auto base = products ? 0U : mask;
+    const auto active = [&](unsigned x) { return bit(x ^ base) != bit(base); };
+    unsigned used = 0;
+    std::vector<unsigned> groups;
+    for (unsigned x = 1; x <= mask; ++x) {
+      if (!active(x) || std::ranges::any_of(groups, [&](unsigned g) { return (g & x) == g; })) {
+        continue;
+      }
+      if (x & used) {
+        break;
+      }
+      groups.push_back(x);
+      used |= x;
+    }
+    if (used != mask || groups.size() < 2) {
+      continue;
+    }
+    bool exact = true;
+    for (unsigned x = 0; x <= mask; ++x) {
+      if (active(x) != std::ranges::any_of(groups, [&](unsigned g) { return (g & x) == g; })) {
+        exact = false;
+        break;
+      }
+    }
+    if (!exact) {
+      continue;
+    }
+    std::stable_sort(groups.begin(), groups.end(), [](auto a, auto b) { return std::popcount(a) < std::popcount(b); });
+    Entry entry{0, {}, static_cast<uint8_t>(pins)};
+    unsigned leaf = 0;
+    for (auto group : groups) {
+      entry.truth = (entry.truth << 4) | static_cast<unsigned>(std::popcount(group));
+      while (group) {
+        entry.match.leaf_pin[leaf++] = static_cast<uint8_t>(std::countr_zero(group));
+        group &= group - 1;
+      }
+    }
+    entry.match.neg = static_cast<uint16_t>(base ^ mask);
+    if (!bit(base)) {
+      entry.truth = ~entry.truth;
+    }
+    return entry;
+  }
+  return std::nullopt;
+}
 }  // namespace
 
 float Gate::loaded_delay(unsigned pin, float slew_ps, float load_ff) const {
@@ -42,24 +122,36 @@ float Gate::loaded_delay(unsigned pin, float slew_ps, float load_ff) const {
 
 std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_cell> cells, const liberty::timing::Library* timing, std::string& why) {
   Match_library lib;
+  std::vector<Entry> grouped;
   // --- the usable cells: an exact truth table that depends on every pin ---
   for (const auto& cell : cells) {
-    const auto truth = liberty::cell_truth(cell);
     const auto pins = cell.inputs.size();
-    if (!truth || pins == 0 || pins > kMaxLeaves || cell.physical_barrier) {
+    if (pins == 0 || pins > kMaxGatePins || cell.physical_barrier) {
       continue;
     }
-    bool full = true;
-    for (unsigned i = 0; i < pins; ++i) {
-      full = full && depends_on(*truth, i);
-    }
-    if (!full) {
-      continue;
+    synth::Cell_type type;
+    if (pins > kMaxLeaves) {
+      auto entry = grouped_cell(cell, type.wide_truth);
+      if (!entry) {
+        continue;
+      }
+      entry->match.gate = static_cast<uint32_t>(lib.gates_.size());
+      grouped.push_back(*entry);
+    } else {
+      const auto truth = liberty::cell_truth(cell);
+      bool full = truth.has_value();
+      for (unsigned i = 0; i < pins; ++i) {
+        full = full && depends_on(*truth, i);
+      }
+      if (!full) {
+        continue;
+      }
+      type.truth = *truth;
     }
     Gate gate;
     gate.name = cell.name;
     gate.area = cell.area;
-    gate.truth = *truth;
+    gate.truth = type.truth;
     gate.pins = static_cast<uint8_t>(pins);
     for (unsigned i = 0; i < pins; ++i) {
       gate.cap[i] = i < cell.input_capacitance_ff.size() ? static_cast<float>(cell.input_capacitance_ff[i]) : 0.0F;
@@ -70,6 +162,10 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
           for (const auto& arc : out->second.arcs) {
             const auto pin = std::find(cell.inputs.begin(), cell.inputs.end(), arc.related_pin);
             if (pin == cell.inputs.end()) {
+              continue;
+            }
+            // A partial arc on a wide compound cell must not displace a fully characterized decomposition.
+            if (pins > kMaxLeaves && (!arc.unsupported.empty() || !arc.delay[0] || !arc.delay[1] || !arc.slew[0] || !arc.slew[1])) {
               continue;
             }
             auto& tables = gate.arcs[static_cast<size_t>(pin - cell.inputs.begin())];
@@ -85,12 +181,10 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
         }
       }
     }
-    synth::Cell_type type;
     type.name = cell.name;
     type.inputs = cell.inputs;
     type.output = cell.output;
     type.area = cell.area;
-    type.truth = *truth;
     lib.cells_.add(std::move(type));
     lib.gates_.push_back(std::move(gate));
   }
@@ -99,6 +193,9 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
   std::optional<uint32_t> timing_inverter;
   for (uint32_t id = 0; id < lib.gates_.size(); ++id) {
     const auto& gate = lib.gates_[id];
+    if (gate.pins > kMaxLeaves) {
+      continue;
+    }
     const auto key = std::pair<unsigned, uint64_t>{gate.pins, gate.truth};
     const auto [it, fresh] = classes.emplace(key, id);
     if (gate.pins == 1 && gate.truth == ~kVar[0] && !gate.arcs[0].delay.empty() && !gate.arcs[0].slew.empty()
@@ -144,6 +241,9 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
   // A missing arc cannot win a timing comparison with a characterized cell.
   for (uint32_t id = 0; id < lib.gates_.size(); ++id) {
     const auto& gate = lib.gates_[id];
+    if (gate.pins > kMaxLeaves) {
+      continue;
+    }
     auto& rep = classes.at({gate.pins, gate.truth});
     if (gate.area == lib.gates_[rep].area && pin_delay_sum[id] < pin_delay_sum[rep]) {
       rep = id;
@@ -157,6 +257,7 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
   // --- the drive strengths of every function ---
   {
     std::map<std::pair<unsigned, uint64_t>, uint32_t> lists;
+    std::map<std::vector<uint64_t>, uint32_t> wide_lists;
     lib.size_list_.resize(lib.gates_.size());
     for (uint32_t id = 0; id < lib.gates_.size(); ++id) {
       const auto& gate = lib.gates_[id];
@@ -169,12 +270,18 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
         lib.size_lists_.push_back({id});
         continue;
       }
-      const auto [it, fresh] = lists.emplace(std::pair<unsigned, uint64_t>{gate.pins, gate.truth}, static_cast<uint32_t>(lib.size_lists_.size()));
+      const auto next = static_cast<uint32_t>(lib.size_lists_.size());
+      const auto list_id = [&](auto& index, const auto& key) {
+        const auto [it, fresh] = index.emplace(key, next);
+        return std::pair{it->second, fresh};
+      };
+      const auto [list, fresh]
+          = gate.pins > kMaxLeaves ? list_id(wide_lists, lib.cells_.type(id).wide_truth) : list_id(lists, std::pair<unsigned, uint64_t>{gate.pins, gate.truth});
       if (fresh) {
         lib.size_lists_.emplace_back();
       }
-      lib.size_list_[id] = it->second;
-      lib.size_lists_[it->second].push_back(id);
+      lib.size_list_[id] = list;
+      lib.size_lists_[list].push_back(id);
     }
     for (auto& list : lib.size_lists_) {
       std::stable_sort(list.begin(), list.end(), [&](uint32_t a, uint32_t b) { return lib.gates_[a].area < lib.gates_[b].area; });
@@ -183,7 +290,8 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
   // --- every input permutation and negation of every representative ---
   struct Slot {
     uint64_t truth;
-    uint8_t leaves, neg;
+    uint8_t leaves;
+    uint16_t neg;
     bool operator==(const Slot&) const = default;
   };
   struct Slot_hash {
@@ -249,6 +357,13 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     }
   }
   std::vector<Entry> entries;
+  for (const auto& entry : grouped) {
+    // A wide function with incomplete timing arcs cannot displace a characterized cover.
+    if (std::isfinite(pin_delay_sum[entry.match.gate])) {
+      entries.push_back(entry);
+      lib.grouped_ = true;
+    }
+  }
   entries.reserve(best.size());
   for (const auto& [slot, match] : best) {
     entries.push_back({slot.truth, match, slot.leaves});
@@ -332,7 +447,7 @@ std::shared_ptr<const Match_library> shared_match_library(const std::string& lib
     why = "cannot read the Liberty file";
     return nullptr;
   }
-  const auto cells = liberty::scan_comb_cells_text(*text);
+  const auto cells = liberty::scan_comb_cells_text(*text, kMaxGatePins);
   std::optional<liberty::timing::Library> timing;
   try {
     timing = liberty::timing::parse(*text);

@@ -317,8 +317,17 @@ Settings parse_settings(const std::vector<std::string>& args);
 // Diagnose a reduced fanout group on a private frame. Returns search work and failed
 // terminals only. No routed geometry from the probe can reach the delivered layout.
 int64_t probe_route_pins(const Frame&, const Settings&, std::vector<Blocked_pin>&);
+// The routed DEF a route_frame call delivered, for a caller that reads that file later: take(path) gives what
+// physical::read_def(path) gives, from the text and the parse the router kept while the file still holds that text,
+// else by reading the file. It gives up what it kept.
+struct Delivered_def {
+  std::string path;
+  std::shared_ptr<const std::string> text;
+  std::shared_ptr<physical::Floorplan> parse;  // the router's snapshot read of text, or null
+  physical::Floorplan take(const std::string& file);
+};
 // When requested, return the written DEF parsed with the placement reader for downstream timing/repair.
-Outcome route_frame(const Frame& frame, const Settings& settings, physical::Floorplan* routed = nullptr);
+Outcome route_frame(const Frame& frame, const Settings& settings, physical::Floorplan* routed = nullptr, Delivered_def* delivered = nullptr);
 
 // The placement the router would route: the frame legalized by the router's own legalizer (Settings::legalize_only)
 // with the same settings and gcell hints as the route, in memory, before any wire. A cell the legalizer cannot seat

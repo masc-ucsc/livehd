@@ -23,6 +23,13 @@ struct Buffer_assignment {
   std::string master;
   std::vector<std::string> sinks, instances, masters;
   Buffer_topology topology;
+  // The singles are retained as a complete rollback plan. Each measured alternative consumes
+  // one input and keeps both branches, with the first branch providing the shared site.
+  struct Fork {
+    size_t first, second;
+    std::string master, input, output0, output1;
+  };
+  std::vector<Fork> forks;
 };
 using Buffer_assignments = std::map<std::string, Buffer_assignment>;
 struct Realization_history {
@@ -157,6 +164,11 @@ inline void write_hints(const Hints& h, std::ostream& out) {
     }
     out << '\n';
   }
+  for (const auto& [driver, plan] : h.buffers) {
+    for (const auto& f : plan.forks) {
+      out << "fork " << driver << ' ' << f.first << ' ' << f.second << ' ' << f.master << ' ' << f.input << ' ' << f.output0 << ' ' << f.output1 << '\n';
+    }
+  }
   for (const auto& [name, g] : h.cells) {
     out << "cell " << name << ' ' << g << '\n';
   }
@@ -178,6 +190,20 @@ inline Hints read_hints(std::istream& in) {
         throw std::runtime_error("missing reset net name");
       }
       h.reset_nets.insert(std::move(net));
+    } else if (key == "fork") {
+      std::string driver;
+      Buffer_assignment::Fork f;
+      if (!(ls >> driver >> f.first >> f.second >> f.master >> f.input >> f.output0 >> f.output1) || !h.buffers.contains(driver)) {
+        throw std::runtime_error("invalid global fork");
+      }
+      auto& plan = h.buffers.at(driver);
+      if (f.first >= plan.instances.size() || f.second >= plan.instances.size() || f.first == f.second || f.output0 == f.output1
+          || std::ranges::any_of(plan.forks, [&](const auto& prior) {
+               return f.first == prior.first || f.first == prior.second || f.second == prior.first || f.second == prior.second;
+             })) {
+        throw std::runtime_error("invalid global fork branches");
+      }
+      plan.forks.push_back(std::move(f));
     } else if (key == "buffers") {
       std::string driver;
       Buffer_assignment plan;

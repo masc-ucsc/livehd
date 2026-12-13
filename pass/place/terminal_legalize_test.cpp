@@ -97,6 +97,37 @@ struct Fixture {
 };
 }  // namespace
 
+TEST(TerminalLegalize, ChildOffsetAndOrientationFollowTheRepeat) {
+  using physical::Orientation;
+  Fixture f(80, 2);
+  f.tech.sites["leading"] = {3, 1, true};
+  auto& parent = f.tech.sites["repeat"];
+  parent.width = 4;
+  parent.height = 1;
+  parent.row_pattern = {
+      {"leading",  Orientation::N},
+      {   "site", Orientation::FN}
+  };
+  f.tech.macros.at("cell").symmetry_y = true;
+  for (auto& row : f.fp.rows) {
+    row.site = "repeat";
+    row.step = 400;
+    row.count = 20;
+    row.orientation = Orientation::FS;
+  }
+  const auto id = f.cell(14, 0);
+  terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  const auto& pose = f.fp.components[id].place;
+  EXPECT_EQ(pose.x % 400, 300);
+  EXPECT_EQ(pose.orientation, Orientation::S);
+  const auto& m = f.tech.macros.at("cell");
+  auto row = f.fp.rows.front();
+  row.orientation = Orientation::FN;
+  EXPECT_EQ(physical::row_site_at(f.tech, row, m, 400, 100, f.fp.dbu), Orientation::N);
+  EXPECT_FALSE(physical::row_site_at(f.tech, row, m, 700, 100, f.fp.dbu));
+  EXPECT_FALSE(physical::row_site_at(f.tech, row, m, 400, 200, f.fp.dbu));
+}
+
 TEST(TerminalLegalize, KeepsTypedCellEdgesApartAndAccountsForMirroring) {
   Fixture f(10, 1);
   f.options.bins_x = f.options.bins_y = 1;

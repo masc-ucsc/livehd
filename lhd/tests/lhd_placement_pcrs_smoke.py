@@ -90,11 +90,11 @@ def part(i):
 
 
 if part(0):
-    # The 48 reset loads share a clock domain and exceed the default fanout of 16, so PCRS adds one flop level.
+    # The 48 reset loads share a clock domain and exceed the default reset fanout of 18, so PCRS adds one flop level.
     default = run('default', [])
     place = default['qor']['place']
     info = place['pcrs']
-    assert info['fanout'] == 16 and info['networks'] == 1 and info['skipped'] == 0, info
+    assert info['fanout'] == 18 and info['networks'] == 1 and info['skipped'] == 0, info
     assert len(info['domains']) == 1, info
     domain = info['domains'][0]
     assert domain['name'] == 'rst_n@clk' and domain['depth'] == 1 and domain['sinks'] >= 48, domain
@@ -102,19 +102,30 @@ if part(0):
     # first and kept it in the second. `flops` counts what is in the placed netlist.
     assert info['flops'] == domain['flops'] >= 2 and info['max_depth'] == 1, info
     assert stage_flops('default') == info['flops'], (stage_flops('default'), info)
-    assert widest_driver('default') <= 16, widest_driver('default')  # synth.fanout.max
+    assert widest_driver('default') <= 18, widest_driver('default')  # synth.fanout.reset_max
     # The reset is data now: only the clock net stays out of wirelength and timing.
     assert place['prects_controls']['ignored_nets'] <= 2, place['prects_controls']
 
     # A smaller cap needs more leaf flops; the depth stays at one level for every sink.
-    narrow = run('narrow', ['--set', 'synth.fanout.max=8'])['qor']['place']['pcrs']
+    narrow = run('narrow', ['--set', 'synth.fanout.max=8', '--set', 'synth.fanout.reset_max=0'])['qor']['place']['pcrs']
     assert narrow['flops'] > info['flops'] and narrow['max_depth'] == 1 and narrow['fanout'] == 8, narrow
     assert widest_driver('narrow') <= 8, widest_driver('narrow')
+
+    # The placement timer keeps the pipeline as data. The audit must independently
+    # recognize both sides of every reset stage and use the separate reset limit.
+    split = run('split', ['--set', 'synth.fanout.max=16', '--set', 'synth.fanout.reset_max=8', '--set', 'synth.fanout.audit=true'])
+    distribution = split['qor']['place']['pcrs']
+    assert distribution['fanout'] == 8 and distribution['flops'] > 0, distribution
+    audit = json.loads((root / 'split/synth/place/fanout.json').read_text())
+    resets = [n for n in audit['nets'] if n['role'] == 'reset']
+    assert any(n['driver'] == 'rst_n' for n in resets), resets
+    assert sum('__pcrs_rstf' in n['driver'] for n in resets) == distribution['flops'], resets
+    assert all(n['limit'] == 8 and n['loads'] <= 8 for n in resets), resets
 
     # No pipeline: pcrs still rebuilds the tree as data, with 0 flop levels.
     flat = run('flat', ['--set', 'synth.place.pcrs.reset_pipeline=false'])['qor']['place']['pcrs']
     assert flat['max_depth'] == 0 and stage_flops('flat') == 0, flat
-    assert widest_driver('flat') <= 16, widest_driver('flat')
+    assert widest_driver('flat') <= 18, widest_driver('flat')
 
     # Off: the pre-pcrs buffer tree and the reset exclusion come back (nothing of pcrs in the report or the netlist).
     off = run('off', ['--set', 'synth.place.pcrs=false'])

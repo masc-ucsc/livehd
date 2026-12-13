@@ -13,6 +13,8 @@
 #include <tuple>
 #include <vector>
 
+#include "absl/container/inlined_vector.h"
+
 namespace livehd::gcell {
 // Nonnegative loads index the original sink list. Negative loads encode an earlier branch as -1-index.
 struct Buffer_branch {
@@ -40,38 +42,67 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
     char direct = 0;  // 0: in the fanout stages; 1: on the source; 2: behind a root stage of its own
   };
   struct Vertex {
-    std::vector<int> adjacent;
-    std::vector<Load> loads;
+    absl::InlinedVector<Load, 4> loads;  // a route tile mostly passes a few loads up
     int parent = -1;
+    uint32_t up = 0;  // the index of the parent tile
   };
-  std::map<int, Vertex> vertices;
+  // The route's tiles and the pins' tiles in ascending order; each keeps its neighbors in edge order (flat lists of
+  // tile indices, which sort like the tiles).
+  std::vector<int> tiles;
+  tiles.reserve(2 * edges.size() + pins.size());
   for (const auto& [a, b] : edges) {
-    vertices[a].adjacent.push_back(b);
-    vertices[b].adjacent.push_back(a);
+    tiles.push_back(a);
+    tiles.push_back(b);
   }
+  tiles.insert(tiles.end(), pins.begin(), pins.end());
+  std::ranges::sort(tiles);
+  tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+  const auto id = [&](int tile) { return uint32_t(std::ranges::lower_bound(tiles, tile) - tiles.begin()); };
+  std::vector<uint32_t> offsets(tiles.size() + 1, 0), adjacent(2 * edges.size());
+  for (const auto& [a, b] : edges) {
+    ++offsets[id(a) + 1];
+    ++offsets[id(b) + 1];
+  }
+  for (size_t i = 0; i < tiles.size(); ++i) {
+    offsets[i + 1] += offsets[i];
+  }
+  for (const auto& [a, b] : edges) {
+    const auto ia = id(a), ib = id(b);
+    adjacent[offsets[ia]++] = ib;
+    adjacent[offsets[ib]++] = ia;
+  }
+  for (size_t i = tiles.size(); i > 0; --i) {
+    offsets[i] = offsets[i - 1];
+  }
+  offsets[0] = 0;
+  std::vector<Vertex> vertices(tiles.size());
   const int root = pins.front();
-  vertices[root].parent = root;
+  vertices[id(root)].parent = root;
+  vertices[id(root)].up = id(root);
   for (size_t i = 1; i < pins.size(); ++i) {
-    vertices[pins[i]].loads.push_back({int(i - 1), 0, 0, i - 1 < direct.size() ? direct[i - 1] : char(0)});
+    vertices[id(pins[i])].loads.push_back({int(i - 1), 0, 0, i - 1 < direct.size() ? direct[i - 1] : char(0)});
   }
-  std::vector<int> order{root};
+  std::vector<uint32_t> order{id(root)};
+  order.reserve(tiles.size());
   for (size_t i = 0; i < order.size(); ++i) {
-    auto& here = vertices.at(order[i]);
-    std::ranges::sort(here.adjacent);
-    for (int tile : here.adjacent) {
-      auto& child = vertices.at(tile);
+    const uint32_t at = order[i];
+    const auto neighbors = std::span(adjacent).subspan(offsets[at], offsets[at + 1] - offsets[at]);
+    std::ranges::sort(neighbors);
+    for (const uint32_t next : neighbors) {
+      auto& child = vertices[next];
       if (child.parent < 0) {
-        child.parent = order[i];
-        order.push_back(tile);
+        child.parent = tiles[at];
+        child.up = at;
+        order.push_back(next);
       }
     }
   }
-  if (order.size() != vertices.size()) {
+  if (order.size() != tiles.size()) {
     throw std::invalid_argument("disconnected global buffer tree");
   }
   for (auto it = order.rbegin(); it != order.rend(); ++it) {
-    const int tile = *it;
-    auto& here = vertices.at(tile);
+    const int tile = tiles[*it];
+    auto& here = vertices[*it];
     auto& loads = here.loads;
     const auto available = [&] { return !reserve || reserve(tile); };
     const auto stage = [&](std::span<const Load> group) {
@@ -86,12 +117,14 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
     };
     // Direct loads stay out of the fanout stages below and count against the root's own fanout.
     std::vector<Load> kept;
-    std::erase_if(loads, [&](const Load& load) {
-      if (load.direct) {
-        kept.push_back(load);
-      }
-      return load.direct != 0;
-    });
+    loads.erase(std::remove_if(loads.begin(), loads.end(),
+                               [&](const Load& load) {
+                                 if (load.direct) {
+                                   kept.push_back(load);
+                                 }
+                                 return load.direct != 0;
+                               }),
+                loads.end());
     if (tile == root) {
       std::vector<Load> critical;
       std::erase_if(kept, [&](const Load& load) {
@@ -134,7 +167,7 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
     }
     if (tile == root && loads.size() + kept.size() > fanout) {
       const auto later = [](const Load& a, const Load& b) { return std::tuple{a.depth, -a.distance, a.index} > std::tuple{b.depth, -b.distance, b.index}; };
-      std::priority_queue<Load, std::vector<Load>, decltype(later)> waiting(later, std::move(loads));
+      std::priority_queue<Load, std::vector<Load>, decltype(later)> waiting(later, std::vector<Load>(loads.begin(), loads.end()));
       loads.clear();
       while (waiting.size() + kept.size() > fanout && waiting.size() > 1 && available()) {
         std::vector<Load> group;
@@ -156,7 +189,7 @@ inline Buffer_topology cut_buffer_tree(std::span<const std::pair<int, int>> edge
       }
       break;
     }
-    auto& parent = vertices.at(here.parent);
+    auto& parent = vertices[here.up];
     const double step = tile / columns == here.parent / columns ? width : height;
     std::vector<Load> at_limit, direct_at_limit;
     for (auto load : loads) {

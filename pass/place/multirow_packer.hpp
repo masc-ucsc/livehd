@@ -170,6 +170,9 @@ struct Packer {
     const auto [it, added] = by_site.try_emplace(site);
     if (added) {
       auto& s = it->second;
+      if (!options.core_origins.contains(site) && std::ranges::none_of(fp.rows, [&](const auto& r) { return r.site == site; })) {
+        return s;  // give the caller a chance to name the instance and its required span
+      }
       s.origin = first_core_y(fp, options, site);
       for (size_t r = 0; r < rows.size(); ++r) {
         const auto& row = rows[r];
@@ -321,6 +324,13 @@ struct Packer {
                + " starts miss the row-access template, " + std::to_string(tally.rails) + " starts have the other PG rail parity and no rail twin fits";
     } else {
       reason = "no " + std::to_string(k) + " consecutive core rows of site " + m.site;
+      const auto origins = first_core_rows(fp);
+      if (!origins.contains(m.site)) {
+        reason = "multirow packing found no row of the master's site " + m.site + " (needs " + std::to_string(k) + " rows), available:";
+        for (const auto& origin : origins) {
+          reason += " " + origin.first;
+        }
+      }
     }
     return "multirow packing cannot anchor " + c.name + " (" + c.macro + "): " + reason + "; no output committed";
   }

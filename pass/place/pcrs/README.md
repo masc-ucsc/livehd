@@ -141,7 +141,7 @@ call**: the previous buffers, inverters and pass flops are stripped, the loads a
   design behaves as before after a longer reset. N is a timing choice (0 is a plain buffer tree). Both polarities of a
   domain share N; an inverter in front of the tree (or the parity of an inverting-Q flop family) keeps each sink's
   polarity. Asynchronous reset pins are served the same way: the reset is registered to the clock edge.
-* **Fanout.** No driver of the tree carries more than `synth.fanout.max` loads (default 16): a reset tree is ordinary logic. Level sizes follow
+* **Fanout.** Each reset tree driver is limited by `synth.fanout.reset_max` (default 18). Zero inherits `synth.fanout.max`. Level sizes follow
   from the sink count: `ceil(sinks/f)` leaf flops, `ceil(that/f)` above, and a buffer tree in front of level 1 if needed.
   Sinks cluster by placement when positions are known (recursive bisection), else by instance name (source hierarchy):
   the placer passes the positions of the placement a call starts from, and the first such call rebuilds every tree

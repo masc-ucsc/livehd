@@ -48,7 +48,7 @@ esac
 if [ "$MAPPER" = abc ]; then
   MAP_OPTS="--set synth.adder=rca --set synth.multiplier=array --set synth.barrel=log"
 else
-  MAP_OPTS=""
+  MAP_OPTS="--set pass.usyn.tmap=abc"
 fi
 
 LHD=lhd/lhd

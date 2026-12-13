@@ -330,6 +330,105 @@ std::vector<Legroute_plan_report::Pin_move> repair_full_gcells(const lr::Design&
 }
 }  // namespace
 
+// Measure dual identity cells on exactly the same sink partitions as the ordinary plan.
+// The alternative never borrows area from the fallback. A common tile avoids moving a branch
+// across a guide edge. Complementary forks require a real inverter and are checked at realization.
+static void measure_forks(const physical::Technology& tech, const physical::Floorplan& singles, const timing::Feedback& timing, const Legroute_options& measure,
+                          const Legroute_options::Buffer_drive& drive, const Legroute_power& power, const physical::Tech_profile* profile, size_t net_pops,
+                          gcell::Buffer_assignments& plans) {
+  using Fork = gcell::Buffer_assignment::Fork;
+  struct Change {
+    std::string keep, input, output, master;
+    bool remove;
+  };
+  std::map<std::string, Change, std::less<>> changes;
+  const auto input_ff = [&](const auto& master) {
+    const auto at = std::ranges::find(drive.strengths, master, &Legroute_options::Buffer_drive::Strength::master);
+    return at == drive.strengths.end() ? 0. : at->input_ff;
+  };
+  for (auto& [driver, plan] : plans) {
+    const auto pair = [&](const auto& loads) {
+      std::map<int, size_t> first;
+      for (int id : loads) {
+        if (id >= 0) {
+          continue;
+        }
+        const size_t b = -1 - id;
+        const int tile = plan.topology.branches.at(b).tile;
+        const auto [it, fresh] = first.emplace(tile, b);
+        if (fresh) {
+          continue;
+        }
+        const auto a = it->second;
+        const auto& left = plan.masters.at(a);
+        const auto& right = plan.masters.at(b);
+        const double load = input_ff(left) + input_ff(right);
+        const size_t nleft = plan.topology.branches.at(a).loads.size(), nright = plan.topology.branches.at(b).loads.size();
+        for (const auto& fork : drive.forks) {
+          // Count immediate pin loads on each branch, including downstream buffers.
+          const bool reverse = !fork.fits(nleft, nright);
+          if (reverse && !fork.fits(nright, nleft)) {
+            continue;
+          }
+          const auto& macro = tech.macros.at(fork.master);
+          if (fork.input_ff > load || macro.width > tech.macros.at(left).width + tech.macros.at(right).width || macro.height != tech.macros.at(left).height) {
+            continue;
+          }
+          const auto& name = plan.instances.at(a);
+          const auto& out_a = reverse ? fork.output1 : fork.output0;
+          const auto& out_b = reverse ? fork.output0 : fork.output1;
+          changes.emplace(name, Change{name, fork.input, out_a, fork.master, false});
+          changes.emplace(plan.instances.at(b), Change{name, fork.input, out_b, fork.master, true});
+          plan.forks.push_back(Fork{a, b, fork.master, fork.input, out_a, out_b});
+          first.erase(it);
+          break;
+        }
+      }
+    };
+    pair(plan.topology.root);
+    for (const auto& branch : plan.topology.branches) {
+      pair(branch.loads);
+    }
+  }
+  if (changes.empty()) {
+    return;
+  }
+  auto trial = singles;
+  std::erase_if(trial.components, [&](const auto& c) {
+    const auto at = changes.find(c.name.str());
+    return at != changes.end() && at->second.remove;
+  });
+  for (auto& c : trial.components) {
+    if (const auto it = changes.find(c.name.str()); it != changes.end()) {
+      c.macro = it->second.master;
+      const auto old_width = c.place.width;
+      c.place.width = std::llround(tech.macros.at(c.macro).width * tech.dbu);
+      c.place.x += (old_width - c.place.width) / 2;
+    }
+  }
+  for (auto& net : trial.nets) {
+    std::erase_if(net.connections, [&](const auto& pin) {
+      const auto at = changes.find(pin.instance.str());
+      return at != changes.end() && at->second.remove && pin.pin == drive.input;
+    });
+    for (auto& pin : net.connections) {
+      if (const auto at = changes.find(pin.instance.str()); at != changes.end()) {
+        const auto& change = at->second;
+        pin.instance = change.keep;
+        pin.pin = pin.pin == drive.input ? change.input : change.output;
+      }
+    }
+  }
+  auto check = real_capacity_options(measure);
+  check.buffer_guides.reset();
+  const auto report = legroute_plan(tech, trial, timing, check, power, profile, net_pops);
+  if (legroute_failure(report, false, "real").failed) {
+    for (auto& [driver, plan] : plans) {
+      plan.forks.clear();
+    }
+  }
+}
+
 Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::Floorplan& fp, const timing::Feedback& timing, const Legroute_options& requested,
                                    const Legroute_power& power, const physical::Tech_profile* profile, size_t net_pops, Legroute_congestion* congestion,
                                    std::ostream* tree_report, gcell::Hints* hints, Legroute_cut_check* cut) {
@@ -848,13 +947,21 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         }
         continue;
       }
+      const auto& driver_pin = net.pins[net.driver];
+      auto fanout = drive.fanout;
+      if (driver_pin.comp >= 0 && drive.owner_limits) {
+        const auto it = drive.owner_limits->find(fp.components.at(driver_pin.comp).name.str());
+        if (it != drive.owner_limits->end()) {
+          fanout = std::min(fanout, it->second);
+        }
+      }
       const size_t sinks_count = net.pins.size() - 1;
       const auto refused = [&](Refusal why) {
         if (why != Refusal::control) {
           out.buffer_demand.worst_root = std::max(out.buffer_demand.worst_root, sinks_count);
         }
         beyond_reach(why);
-        if (sinks_count <= drive.fanout) {
+        if (sinks_count <= fanout) {
           return;
         }
         if (why != Refusal::control) {
@@ -869,7 +976,6 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
           }
         }
       };
-      const auto& driver_pin = net.pins[net.driver];
       if (drive.control_drivers
           && (driver_pin.comp < 0 ? drive.control_drivers->contains("@port:" + fp.terminals.at(driver_pin.term).name)
                                   : drive.control_drivers->contains(fp.components.at(driver_pin.comp).name.str()))) {
@@ -881,7 +987,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         continue;
       }
       const bool driven_input = driver_pin.comp < 0 && timing.port_drives && timing.port_drives->contains(fp.terminals.at(driver_pin.term).name);
-      const bool short_net = net.pins.size() <= drive.fanout + 1 && tree.edges.size() * double(std::max(g.tile_w, g.tile_h)) <= drive.reach_dbu;
+      const bool short_net = net.pins.size() <= fanout + 1 && tree.edges.size() * double(std::max(g.tile_w, g.tile_h)) <= drive.reach_dbu;
       const double default_ff = smallest == drive.strengths.end() ? 0 : smallest->input_ff;
       const auto wire_ff = [&] {  // the route's gcell edges plus each pin's way to its gcell centre
         double length = 0;
@@ -965,11 +1071,25 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
           continue;
         }
       }
-      auto selected = lr::choose_buffer_tree(g, nets[i], tree, drive, sink_ff, source_ohm, base_area, remaining, remaining_area,
+      std::optional<Legroute_options::Buffer_drive> local;
+      if (fanout != drive.fanout) {
+        local = drive;
+        local->fanout = fanout;
+        for (auto& strength : local->strengths) {
+          strength.fanout = std::min(strength.fanout, fanout);
+        }
+      }
+      auto selected = lr::choose_buffer_tree(g, nets[i], tree, local ? *local : drive, sink_ff, source_ohm, base_area, remaining, remaining_area,
                                              timing.clock_period * timing.time_unit_ps, buffer_resources, sink_slack);
       if (!selected) {
+        if (sinks_count > fanout && buffer_resources.refusal && starved.size() < 16) {
+          const auto label
+              = driver_pin.comp < 0 ? fp.terminals.at(driver_pin.term).name : std::format("{}:{}", fp.components.at(driver_pin.comp).name, driver_pin.name);
+          std::fprintf(stderr, "legroute plan: %s from %s exceeds fanout by %zu (%zu loads, cap %u), blocked by %s\n", fp.nets[net.frame].name.str().c_str(),
+                       label.c_str(), sinks_count - fanout, sinks_count, fanout, buffer_resources.refusal);
+        }
         // Each stage can take at most fanout - 1 direct loads off the source.
-        const size_t minimum = sinks_count > drive.fanout ? (sinks_count - 2) / (drive.fanout - 1) : 0;
+        const size_t minimum = sinks_count > fanout ? (sinks_count - 2) / (fanout - 1) : 0;
         refused(minimum > remaining || minimum * base_area > remaining_area + 1e-9 ? Refusal::growth : Refusal::no_fit);
         continue;
       }
@@ -1125,6 +1245,9 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       measure.retained_tile_width = g.tile_w;
       auto report = legroute_plan(tech, *staged, timing, measure, power, profile, net_pops, congestion, tree_report, hints, cut);
       if (hints) {
+        if (!drive.forks.empty() && !legroute_failure(report, false, "real").failed) {
+          measure_forks(tech, *staged, timing, measure, drive, power, profile, net_pops, plans);
+        }
         hints->buffers = std::move(plans);
       }
       for (auto& fail : report.failures) {

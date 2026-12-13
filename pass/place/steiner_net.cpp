@@ -14,64 +14,127 @@
 
 namespace livehd::placement {
 
+namespace {
+// Per-thread working storage (detail::thread_scratch) of the RC tree builder, which runs for every net at every timing
+// update: each build reuses the capacity the previous one left. Nothing here calls back into a user of the same
+// storage, and every build resets what it reads.
+struct Net_scratch {
+  std::vector<std::pair<int, int>> positions, distinct;
+  std::vector<std::pair<std::pair<int, int>, unsigned>> by_position;  // (position, pin), sorted
+  std::vector<unsigned> pin_location, location_node, rc_vertex, parent, size;
+  std::vector<Steiner_location> locations;
+  std::vector<double> edge_capacitance, edge_length;
+  Steiner_topology tree;
+};
+// The critical-sink search of a moving net: every evaluation overwrites all of these.
+struct Refine_scratch {
+  timing::fast::Elmore solver;
+  std::vector<timing::fast::Wire_edge> edges;
+  std::vector<float> caps;
+};
+// A moving net's rebuild: the tree is made in the spare and swapped in, so a net's old storage serves the next rebuild.
+struct Rebuild_scratch {
+  Steiner_net spare;
+  std::vector<std::pair<int, int>> coordinates;
+  std::vector<std::pair<std::pair<int, int>, unsigned>> terminals;
+  std::vector<std::pair<int, unsigned>> x_tracks, y_tracks;
+  std::vector<std::pair<unsigned, unsigned>> tracks;
+};
+}  // namespace
+
 // Placement RC uses driver-aware Steiner trees, with half each wire's capacitance on each end. Coincident pins
 // attach to a shared junction through 1e-9 ohm edges. If driver-aware construction exceeds its work bound, spatial
 // FLUTE groups are joined by representative trees and any cycles are removed.
-static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>>& pins, size_t driver_index, const std::array<double, 4>& per_um, double dbu,
-                                     bool* approximate, std::vector<std::pair<int, int>>* coordinates) {
+static void build_steiner_net(const std::vector<std::pair<double, double>>& pins, size_t driver_index, const std::array<double, 4>& per_um, double dbu,
+                              bool* approximate, std::vector<std::pair<int, int>>* coordinates, Steiner_net& rc) {
   if (driver_index >= pins.size()) {
     throw std::invalid_argument("Steiner RC requires a driver pin");
   }
   struct {
     double horizontal_r, horizontal_c, vertical_r, vertical_c;
   } wire{per_um[0], per_um[1], per_um[2], per_um[3]};
-  Steiner_net rc;
-  std::vector<int> xs, ys;
-  std::map<std::pair<int, int>, unsigned> junction;
-  std::vector<std::pair<int, int>> positions;
+  auto& scratch = detail::thread_scratch<Net_scratch>();
+  auto& positions = scratch.positions;
+  positions.clear();
   for (const auto& xy : pins) {
     if (!std::isfinite(xy.first) || !std::isfinite(xy.second) || std::abs(xy.first) > std::numeric_limits<int>::max() / 4.0
         || std::abs(xy.second) > std::numeric_limits<int>::max() / 4.0) {
       throw std::runtime_error("coordinates exceed FLUTE integer range");
     }
     positions.emplace_back(std::llround(xy.first), std::llround(xy.second));
-    rc.node_cap_ff.push_back(0);
   }
+  rc.node_cap_ff.clear();
+  rc.edges.clear();
+  rc.wire_length_um = 0;
   if (coordinates) {
     *coordinates = positions;
   }
   if (wire.horizontal_r == 0 && wire.vertical_r == 0 && wire.horizontal_c == 0 && wire.vertical_c == 0) {
     // One ideal junction gives every pin the same load and zero wire delay.
-    const auto hub = static_cast<unsigned>(rc.node_cap_ff.size());
-    rc.node_cap_ff.push_back(0);
+    const auto hub = static_cast<unsigned>(pins.size());
+    rc.node_cap_ff.assign(pins.size() + 1, 0);
     if (coordinates) {
       coordinates->push_back(positions[driver_index]);
     }
+    rc.edges.reserve(hub);
     for (unsigned pin = 0; pin < hub; ++pin) {
       rc.edges.push_back({pin, hub, 0});
     }
-    return rc;
+    return;
   }
-  auto vertex = [&](std::pair<int, int> xy) {
-    auto [it, added] = junction.emplace(xy, rc.node_cap_ff.size());
-    if (added) {
+  // The distinct pin locations in ascending order (the order a timing or FLUTE tree numbers them), and each pin's.
+  auto& by_position = scratch.by_position;
+  auto& distinct = scratch.distinct;
+  auto& pin_location = scratch.pin_location;
+  by_position.clear();
+  for (unsigned i = 0; i < positions.size(); ++i) {
+    by_position.emplace_back(positions[i], i);
+  }
+  std::sort(by_position.begin(), by_position.end());
+  distinct.clear();
+  pin_location.resize(positions.size());
+  for (const auto& [xy, pin] : by_position) {
+    if (distinct.empty() || distinct.back() != xy) {
+      distinct.push_back(xy);
+    }
+    pin_location[pin] = distinct.size() - 1;
+  }
+  bool timing_tree_built = false;
+  auto& timing = scratch.tree;
+  auto& locations = scratch.locations;
+  if (distinct.size() > 1) {
+    locations.assign(distinct.begin(), distinct.end());
+    const auto root_location
+        = std::lower_bound(locations.begin(), locations.end(), Steiner_location{positions[driver_index].first, positions[driver_index].second});
+    try {
+      timing_steiner_topology(locations, root_location - locations.begin(), timing);
+      timing_tree_built = true;
+    } catch (const std::length_error&) {
+      // Construction has not modified the RC graph, so fallback starts clean.
+    }
+  }
+  // Pins first, then one junction per distinct location in the order of the first pin there, then the timing tree's
+  // own junctions; every pin hangs off its location's junction.
+  rc.node_cap_ff.reserve(pins.size() + (timing_tree_built ? timing.locations.size() : distinct.size()));
+  rc.edges.reserve(pins.size() + (timing_tree_built ? timing.edges.size() : 0));
+  rc.node_cap_ff.assign(pins.size(), 0);
+  auto& location_node = scratch.location_node;
+  constexpr auto unassigned = std::numeric_limits<unsigned>::max();
+  location_node.assign(distinct.size(), unassigned);
+  auto& edge_capacitance = scratch.edge_capacitance;
+  auto& edge_length = scratch.edge_length;
+  edge_capacitance.assign(positions.size(), 0);
+  edge_length.assign(positions.size(), 0);
+  for (size_t i = 0; i < positions.size(); ++i) {
+    auto& node = location_node[pin_location[i]];
+    if (node == unassigned) {
+      node = rc.node_cap_ff.size();
       if (coordinates) {
-        coordinates->push_back(xy);
+        coordinates->push_back(positions[i]);
       }
       rc.node_cap_ff.push_back(0);
     }
-    return it->second;
-  };
-  std::vector<double> edge_capacitance, edge_length;
-  for (size_t i = 0; i < positions.size(); ++i) {
-    edge_capacitance.push_back(0);
-    edge_length.push_back(0);
-    rc.edges.push_back({static_cast<unsigned>(i), vertex(positions[i]), 1e-9});
-  }
-  for (const auto& [xy, index] : junction) {
-    (void)index;
-    xs.push_back(xy.first);
-    ys.push_back(xy.second);
+    rc.edges.push_back({static_cast<unsigned>(i), node, 1e-9});
   }
   auto add_edge = [&](unsigned a, unsigned b, double dx, double dy) {
     if (a == b) {
@@ -86,40 +149,32 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
     rc.node_cap_ff[a] += capacitance / 2;
     rc.node_cap_ff[b] += capacitance / 2;
   };
-  bool timing_tree_built = false;
-  if (xs.size() > 1) {
-    std::vector<Steiner_location> locations;
-    for (size_t i = 0; i < xs.size(); ++i) {
-      locations.emplace_back(xs[i], ys[i]);
+  if (timing_tree_built) {
+    auto& rc_vertex = scratch.rc_vertex;
+    rc_vertex.assign(timing.locations.size(), 0);
+    for (const auto terminal : timing.terminals) {
+      // Every terminal is one of the distinct pin locations the tree was built on.
+      const auto& xy = timing.locations[terminal];
+      const auto at = std::lower_bound(locations.begin(), locations.end(), xy);
+      if (at == locations.end() || *at != xy) {
+        throw std::logic_error("timing Steiner terminal off its pin locations");
+      }
+      rc_vertex[terminal] = location_node[at - locations.begin()];
     }
-    const auto root_location = std::find(locations.begin(), locations.end(), Steiner_location{positions[driver_index].first, positions[driver_index].second});
-    Steiner_topology tree;
-    try {
-      tree = timing_steiner_topology(locations, root_location - locations.begin());
-      timing_tree_built = true;
-    } catch (const std::length_error&) {
-      // Construction has not modified the RC graph, so fallback starts clean.
+    for (size_t i = locations.size(); i < timing.locations.size(); ++i) {
+      if (coordinates) {
+        coordinates->push_back(timing.locations[i]);
+      }
+      rc_vertex[i] = rc.node_cap_ff.size();
+      rc.node_cap_ff.push_back(0);
     }
-    if (timing_tree_built) {
-      std::vector<unsigned> rc_vertex(tree.locations.size());
-      for (const auto terminal : tree.terminals) {
-        rc_vertex[terminal] = vertex(tree.locations[terminal]);
-      }
-      for (size_t i = locations.size(); i < tree.locations.size(); ++i) {
-        if (coordinates) {
-          coordinates->push_back(tree.locations[i]);
-        }
-        rc_vertex[i] = rc.node_cap_ff.size();
-        rc.node_cap_ff.push_back(0);
-      }
-      for (const auto& [ai, bi] : tree.edges) {
-        const auto& a = tree.locations[ai];
-        const auto& b = tree.locations[bi];
-        add_edge(rc_vertex[ai], rc_vertex[bi], std::abs(double(a.first) - b.first), std::abs(double(a.second) - b.second));
-      }
+    for (const auto& [ai, bi] : timing.edges) {
+      const auto& a = timing.locations[ai];
+      const auto& b = timing.locations[bi];
+      add_edge(rc_vertex[ai], rc_vertex[bi], std::abs(double(a.first) - b.first), std::abs(double(a.second) - b.second));
     }
   }
-  if (xs.size() > 1 && !timing_tree_built) {
+  if (distinct.size() > 1 && !timing_tree_built) {
     // Work-bounded fallback: FLUTE trees over spatial groups of at most
     // 1000 locations (recursive median bisection), joined by a FLUTE tree over
     // each group's location nearest the driver. A star from the driver would
@@ -128,11 +183,22 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
     if (approximate) {
       *approximate = true;
     }
-    std::vector<std::pair<int, int>> points;
-    for (const auto& [xy, index] : junction) {
-      (void)index;
-      points.push_back(xy);
+    // FLUTE adds junctions of its own here: look them up, or number them in the order they appear.
+    std::map<std::pair<int, int>, unsigned> junction;
+    for (size_t l = 0; l < distinct.size(); ++l) {
+      junction.emplace_hint(junction.end(), distinct[l], location_node[l]);
     }
+    auto vertex = [&](std::pair<int, int> xy) {
+      auto [it, added] = junction.emplace(xy, rc.node_cap_ff.size());
+      if (added) {
+        if (coordinates) {
+          coordinates->push_back(xy);
+        }
+        rc.node_cap_ff.push_back(0);
+      }
+      return it->second;
+    };
+    const std::vector<std::pair<int, int>> points(distinct.begin(), distinct.end());
     std::set<std::pair<unsigned, unsigned>> edges;
     const auto tree = [&](const std::vector<std::pair<int, int>>& group) {
       if (group.size() < 2) {
@@ -189,7 +255,10 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
   // tree: edge deduplication alone leaves cycles, which RC traversal cannot
   // time. Leave an already valid tree's edges and capacitance sums untouched.
   if (!rc.node_cap_ff.empty()) {
-    std::vector<unsigned> parent(rc.node_cap_ff.size()), size(rc.node_cap_ff.size(), 1);
+    auto& parent = scratch.parent;
+    auto& size = scratch.size;
+    parent.resize(rc.node_cap_ff.size());
+    size.resize(rc.node_cap_ff.size());
     const auto reset = [&] {
       std::iota(parent.begin(), parent.end(), 0);
       std::fill(size.begin(), size.end(), 1);
@@ -263,10 +332,11 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
       }
     }
   }
-  return rc;
 }
 Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size_t driver, const std::array<double, 4>& per_um, double dbu, bool* approximate) {
-  return build_steiner_net(pins, driver, per_um, dbu, approximate, nullptr);
+  Steiner_net rc;
+  build_steiner_net(pins, driver, per_um, dbu, approximate, nullptr, rc);
+  return rc;
 }
 
 void Moving_steiner_net::update_segments(const std::vector<Point>& pins) {
@@ -309,9 +379,13 @@ void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const 
   if (sink == none) {
     return;
   }
-  timing::fast::Elmore solver;
-  std::vector<timing::fast::Wire_edge> edges(tree_.edges.size());
-  std::vector<float> caps(tree_.node_cap_ff.size());
+  // Every evaluation overwrites all of these, so one thread's buffers serve every net it refines.
+  auto& scratch = detail::thread_scratch<Refine_scratch>();
+  auto& solver = scratch.solver;
+  auto& edges = scratch.edges;
+  auto& caps = scratch.caps;
+  edges.resize(tree_.edges.size());
+  caps.resize(tree_.node_cap_ff.size());
   auto cost = [&] {
     std::copy(tree_.node_cap_ff.begin(), tree_.node_cap_ff.end(), caps.begin());
     for (size_t i = 0; i < pin_caps_ff.size(); ++i) {
@@ -412,30 +486,54 @@ const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, si
       return tree_;
     }
   }
-  std::vector<std::pair<int, int>> coordinates;
+  // Rebuilt trees are made in this thread's spare and swapped in, so a net's old storage serves the next rebuild.
+  auto& scratch = detail::thread_scratch<Rebuild_scratch>();
+  auto& spare = scratch.spare;
+  auto& coordinates = scratch.coordinates;
+  auto& terminals = scratch.terminals;
+  auto& x_tracks = scratch.x_tracks;
+  auto& y_tracks = scratch.y_tracks;
+  auto& tracks = scratch.tracks;
   bool approximate = false;
-  auto tree = build_steiner_net(pins, driver, per_um, dbu, &approximate, &coordinates);
-  std::map<int, unsigned> x_tracks, y_tracks;
-  std::map<std::pair<int, int>, unsigned> terminals;
-  std::vector<std::pair<unsigned, unsigned>> tracks;
+  build_steiner_net(pins, driver, per_um, dbu, &approximate, &coordinates, spare);
+  // Each coordinate maps to the first pin on it: (key, pin) pairs sorted, then the first entry of a key.
+  terminals.clear();
+  x_tracks.clear();
+  y_tracks.clear();
+  for (unsigned i = 0; i < pins.size(); ++i) {
+    terminals.emplace_back(coordinates[i], i);
+    x_tracks.emplace_back(coordinates[i].first, i);
+    y_tracks.emplace_back(coordinates[i].second, i);
+  }
+  std::sort(terminals.begin(), terminals.end());
+  std::sort(x_tracks.begin(), x_tracks.end());
+  std::sort(y_tracks.begin(), y_tracks.end());
+  const auto first_pin = [](const auto& sorted, const auto& key) {
+    return std::lower_bound(sorted.begin(), sorted.end(), key, [](const auto& entry, const auto& k) { return entry.first < k; });
+  };
+  const auto track = [&](const auto& sorted, int key) {
+    const auto at = first_pin(sorted, key);
+    if (at == sorted.end() || at->first != key) {
+      throw std::out_of_range("map::at:  key not found");
+    }
+    return at->second;
+  };
+  tracks.clear();
   tracks.reserve(coordinates.size());
   for (unsigned i = 0; i < pins.size(); ++i) {
     tracks.emplace_back(i, i);
-    terminals.try_emplace(coordinates[i], i);
-    x_tracks.try_emplace(coordinates[i].first, i);
-    y_tracks.try_emplace(coordinates[i].second, i);
   }
   for (size_t i = pins.size(); i < coordinates.size(); ++i) {
     const auto [x, y] = coordinates[i];
-    if (const auto at = terminals.find(coordinates[i]); at != terminals.end()) {
+    if (const auto at = first_pin(terminals, coordinates[i]); at != terminals.end() && at->first == coordinates[i]) {
       tracks.emplace_back(at->second, at->second);
     } else {
-      tracks.emplace_back(x_tracks.at(x), y_tracks.at(y));
+      tracks.emplace_back(track(x_tracks, x), track(y_tracks, y));
     }
   }
   reference_ = pins;
-  tree_ = std::move(tree);
-  tracks_ = std::move(tracks);
+  std::swap(tree_, spare);
+  tracks_.assign(tracks.begin(), tracks.end());
   baseline_box_ = box;
   baseline_length_ = tree_.wire_length_um;
   driver_ = driver;

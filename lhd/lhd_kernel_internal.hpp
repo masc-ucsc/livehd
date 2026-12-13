@@ -369,7 +369,7 @@ inline constexpr Synth_mapper_label kSynthMapperLabels[] = {
     {"derived_clock", "clock.derived", "use --set synth.clock.derived: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
     {"icg_fanout", "clock.icg_fanout", "use --set synth.clock.icg_fanout: one clock fanout cap for either mapper"},
     {"icg_input_min", "clock.icg_input_min", "use --set synth.clock.icg_input_min: one spelling for either mapper"},
-    {"max_fanout", "fanout.max", "use --set synth.fanout.max: one data fanout cap for synthesis, the virtual buffers and the reset trees"},
+    {"max_fanout", "fanout.max", "use --set synth.fanout.max: data fanout cap and fallback for synth.fanout.reset_max"},
     {"fanout_trees", "fanout.trees", "use --set synth.fanout.trees: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
     {"fanout_replicate", "fanout.replicate", "use --set synth.fanout.replicate: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
 };
@@ -470,8 +470,7 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
       return "use --set synth.delay (ps) or synth.delay_frac: one spelling shared by `lhd synth` and `lhd pass abc|usyn`";
     }
     if (flag == "reset_fanout") {
-      return "the mapper reset trees were removed: placement's pcrs rebuilds every reset tree under synth.fanout.max "
-             "(synth.place.pcrs.reset_pipeline pipelines it)";
+      return "use synth.fanout.reset_max for synthesis and placement (0 inherits synth.fanout.max)";
     }
     if (flag == "boundary_buffer") {
       return "region inputs are always fanout-treed now (each under its share of synth.fanout.max, a primary input "
@@ -610,8 +609,7 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
     return "use --set synth.wire_rc=<ohm/um,fF/um | RC file | auto>: one wire RC for synthesis timing and placement";
   }
   if (method == "synth" && flag == "place.reset_fanout") {
-    return "a reset tree is ordinary logic now: its cap per driver is synth.fanout.max (pipelining: "
-           "synth.place.pcrs.reset_pipeline)";
+    return "use synth.fanout.reset_max for synthesis and placement (0 inherits synth.fanout.max)";
   }
   if (method == "synth" && flag == "place.repair.reset") {
     return "this retired control was removed (clock/reset networks are never sized pre-CTS); drop the setting";

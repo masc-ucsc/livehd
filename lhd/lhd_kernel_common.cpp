@@ -1614,6 +1614,9 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
   // color), only true forces the whole design into one region. There is no never-flatten mode.
   labels["flatten"] = flatten_label(opts);
   merge_sets(opts, method, labels);
+  if (method == "pass.usyn") {
+    labels.try_emplace("tmap", kDefaultUsynTmap);
+  }
   const auto profile = synth_set(opts, "tune.profile", "auto");
   const auto validate = synth_set(opts, "tune.validate", "structural");
   if (profile != "auto" && profile != "on" && profile != "off") {
@@ -1647,13 +1650,20 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
 }
 
 bool mapper_maps_cells(const Options& opts, std::string_view method) {
+  if (method == "pass.abc") {
+    Eprp_var::Eprp_dict labels;
+    merge_sets(opts, method, labels);
+    if (const auto it = labels.find("tmap"); it != labels.end() && it->second != "abc" && it->second != "native") {
+      throw Lhd_error{"usage", "pass.abc.tmap expects abc|native", ""};
+    }
+  }
   if (method != "pass.usyn") {
     return true;
   }
   Eprp_var::Eprp_dict labels;
   merge_sets(opts, method, labels);
   const auto it = labels.find("tmap");
-  const auto mode = it == labels.end() ? std::string_view{"abc"} : std::string_view{it->second};
+  const auto mode = it == labels.end() ? kDefaultUsynTmap : std::string_view{it->second};
   if (mode != "none" && mode != "abc" && mode != "native") {
     throw Lhd_error{"usage", "pass.usyn.tmap expects none|abc|native", ""};
   }
@@ -1702,6 +1712,16 @@ std::string leaf_match_hint(std::string_view flag) {
 }
 
 void check_known_set_passes(const Options& opts) {
+#if !LIVEHD_WITH_ABC
+  const bool abc_pass = opts.command == "pass" && !opts.files.empty() && opts.files.front() == "abc";
+  const bool abc_synth = opts.command == "synth" && synth_set(opts, "mapper", kDefaultSynthMapper) == "abc"
+                         && !str_tools::parse_bool(synth_set(opts, "input_mapped", "false")).value_or(false)
+                         && synth_set(opts, "input_mapped_def", "").empty();
+  if (abc_pass || abc_synth) {
+    throw Lhd_error{"unsupported", "ABC synthesis is unavailable in this build",
+                    abc_pass ? "use lhd pass usyn or build with ABC enabled" : "use synth.mapper=usyn or build with ABC enabled"};
+  }
+#endif
   for (const auto& [key, value] : opts.sets) {
     if (key.starts_with("route.")) {
       if (opts.command != "route") {

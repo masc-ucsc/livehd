@@ -22,6 +22,9 @@ def run(*args, ok=True):
 def synth(name, source, *settings):
     timer = "synth.timing=true" if "synth.timing=true" in settings else "synth.timing=false"
     settings = [v for v in settings if v != "synth.timing=true"]
+    # The section policies and ware statistics below exercise the ABC flow.
+    if not any(v.startswith("synth.mapper=") for v in settings):
+        settings = ["synth.mapper=abc", *settings]
     # Fine partitioning unless the caller picks one: a repeated --set is a usage error.
     if not any(v.startswith("synth.partition=") for v in settings):
         settings = ["synth.partition=fine", *settings]
@@ -32,7 +35,7 @@ def synth(name, source, *settings):
 
 guided = work / "guided.prp"
 guided.write_text('''pub comb guided::[timecheck=false](a:U16,b:U16,c:U16)->(x:U16,y:U16,z:U16) {
- {::[synth=(color="lane",grow=false),synth.adder="brent"] x=(a+b)#[0..=15] }
+ {::[synth=(color="lane",grow=false),synth.fanout.max=8,synth.adder="brent"] x=(a+b)#[0..=15] }
  {::[synth.color="lane",synth.adder="rca"] y=(b+c)#[0..=15] }
  mut right::[synth.color="other",synth.adder="cla"]=(a+c)#[0..=15]
  z=right
@@ -46,6 +49,15 @@ members = json.loads((work / "guided/synth/synth_groups.json").read_text())["def
 pins = {n["source_policy"]["adder"]["value"] for d in members for n in d["members"]
         if "adder" in n.get("source_policy", {})}
 assert pins == {"rca", "brent", "cla"}, pins
+def check_caps(definitions, expected):
+    pinned = {n["source_policy"]["adder"]["value"]: n for d in definitions for n in d["members"]
+              if "adder" in n.get("source_policy", {})}
+    for name in ("brent", "rca"):
+        assert (pinned[name]["fanout_max"], pinned[name]["fanout_origin"]) == (8, "source"), pinned
+    assert (pinned["cla"]["fanout_max"], pinned["cla"]["fanout_origin"]) == expected, pinned
+    return pinned["brent"]["color"], pinned["cla"]["color"]
+
+lane_id, other_id = check_caps(members, (16, "design"))
 cold = {r["module"]: r["gates"] for r in rows}
 warm, _ = synth("guided", guided)
 assert {r["module"]: r["gates"] for r in warm["qor"]["abc"]["regions"]} == cold
@@ -56,7 +68,21 @@ proof, _ = run("lec", "--set", "formal.effort=proof", "--impl", "lg:" + str(work
                "--workdir", work / "proof", "--set", "formal.work_budget=10")
 assert proof["lec"]["verdict"] == "proven-full", proof
 
-for attrs, code in [("synth.foo=1", "synth-value"),
+overrides = "synth.region_opts=" + json.dumps({lane_id: {"fanout.max": 4}, other_id: {"fanout.max": 6}})
+for mapper in (["synth.mapper=abc"], ["synth.mapper=usyn", "pass.usyn.tmap=native"]):
+    synth("guided", guided, overrides, "synth.fanout.audit=true", *mapper)
+    check_caps(json.loads((work / "guided/synth/synth_groups.json").read_text())["definitions"], (6, "cli"))
+    audit = json.loads((work / "guided/synth/fanout.json").read_text())
+    owners = {(n["color"], n["limit"], n["origin"]) for n in audit["nets"]}
+    assert owners == {(0, 16, "design"), (lane_id, 8, "source"), (other_id, 6, "cli")}, owners
+    assert all(n["loads"] <= n["limit"] for n in audit["nets"]), audit["checked"]
+
+conflicting = work / "conflict.prp"
+conflicting.write_text(guided.read_text().replace("comb guided", "comb conflict").replace('synth.adder="rca"', 'synth.adder="rca",synth.fanout.max=5'))
+_, log = run("synth", conflicting, "--top", "conflict", "--workdir", work / "conflict", "--set", "synth.liberty=" + lib, ok=False)
+assert "synth-group-conflict" in log and "fanout.max" in log and '"start_line":3' in log, log
+
+for attrs, code in [("synth.foo=1", "synth-value"), ("synth.fanout.max=1", "synth-value"),
                     ('synth=(color="a"),synth.color="b"', "synth-duplicate")]:
     bad = work / "bad.prp"
     bad.write_text('pub comb bad::[timecheck=false](a:U8)->(y:U8) { {::[' + attrs + '] y=a+1 } }')
@@ -424,7 +450,7 @@ wide.write_text('''pub mod wide_clk::[timecheck=false](clk:Clock, d:U200, rst:Re
   r = d
   q = r
 }''')
-small_doc, _ = synth("wide_clk", wide)
+small_doc, _ = synth("wide_clk", wide, "synth.mapper=usyn", "synth.partition=auto")
 flat_doc, _ = run("synth", wide, "--top", "wide_clk", "--workdir", work / "wide_clk_flat", "--set", "synth.liberty=" + lib,
                   "--set", "synth.timing=false", "--set", "synth.clock.icg_fanout=0")
 tree_doc, _ = run("synth", wide, "--top", "wide_clk", "--workdir", work / "wide_clk_tree", "--set", "synth.liberty=" + lib,

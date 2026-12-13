@@ -154,6 +154,7 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
   const bool has_width_map = tech.width_via_rules.contains(layers.cut);
   Floorplan via_frame;
   via_frame.dbu = fp.dbu;
+  std::vector<size_t> hits;  // reused by every occupancy query below
   for (const auto& [name, via] : tech.vias) {
     // DEF VIAS override identically named LEF templates at emission/readback.
     // This enumerator validates LEF templates only; never silently emit a
@@ -258,16 +259,18 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
           return false;
         };
         if (occupancy) {
-          for (auto id : occupancy->query(layers.escape, escape.rect, *clearance, own_net)) {
-            if (blocked(occupancy->at(id).shape)) {
+          occupancy->query_into(hits, layers.escape, escape.rect, *clearance, own_net);
+          for (auto id : hits) {
+            if (blocked(occupancy->shape_at(id))) {
               clear = false;
               break;
             }
           }
           // Same-net cuts are not exempt from cut spacing.
           if (clear) {
-            for (auto id : occupancy->query(layers.cut, cut_rect, cut_reach)) {
-              if (blocked(occupancy->at(id).shape)) {
+            occupancy->query_into(hits, layers.cut, cut_rect, cut_reach);
+            for (auto id : hits) {
+              if (blocked(occupancy->shape_at(id))) {
                 clear = false;
                 break;
               }

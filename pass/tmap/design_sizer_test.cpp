@@ -4,6 +4,7 @@
 #include <format>
 #include <memory>
 #include <string>
+#include <tuple>
 
 #include "cell.hpp"
 #include "cell_netlist.hpp"
@@ -344,6 +345,26 @@ TEST(DesignSizer, ABufferWhoseLoadsPassTheCapStays) {
     side.create_driver_pin("Y").connect_sink(g->get_output_pin(name));
   }
   const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 2});
+  EXPECT_EQ(stats.dissolved, 0u);
+  EXPECT_TRUE(has(*g, "t0_"));
+}
+
+TEST(DesignSizer, ResetCapPreventsDissolvingABuffer) {
+  Design d(2000);
+  const auto g = buffered(d);
+  const auto root = g->get_input_pin("a");
+  gu::add_signal_roles(root, attrs::signal_reset);
+  const auto stage = root.out_edges().front().sink.get_master_node().get_driver_pin("Y");
+  for (const auto& [source, name, pos] : {
+           std::tuple{ root, "z", 3},
+           std::tuple{stage, "w", 4}
+  }) {
+    d.library.find_io("top")->add_output(name, pos);
+    const auto side = d.cell(*g, "INVx1", std::format("g{}_INVx1", pos));
+    source.connect_sink(side.create_sink_pin("A"));
+    side.create_driver_pin("Y").connect_sink(g->get_output_pin(name));
+  }
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16, .reset_max = 2});
   EXPECT_EQ(stats.dissolved, 0u);
   EXPECT_TRUE(has(*g, "t0_"));
 }

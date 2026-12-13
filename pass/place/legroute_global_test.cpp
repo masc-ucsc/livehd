@@ -180,6 +180,88 @@ TEST(LegrouteGlobal, BufferedNetChangesItsSteinerSplitAcrossTheGrid) {
   EXPECT_EQ(no_budget.free_sites, old_room.free_sites);
 }
 
+TEST(LegrouteGlobal, FullSourceUsesTwoLegalGuideForksOrLeavesTheBudgetUntouched) {
+  auto g = grid(7, 1);
+  g.tile_w = g.tile_h = 10;
+  g.site = g.row_h = g.dbu = 1;
+  g.placeable_sites.assign(g.size(), 20);
+  Global_net net;
+  net.endpoints = {0, 3, 6};
+  net.pin_tile = {3, 0, 0, 6, 6};
+  for (int tile : net.pin_tile) {
+    net.pin_xy.emplace_back(g.cx(g.col(tile)), g.cy(g.row(tile)));
+  }
+  Global_tree original;
+  Buffer_resources room;
+  room.edge_limit.assign(2 * g.size(), 8);
+  room.edge_use.assign(2 * g.size(), 0);
+  room.free_sites.assign(g.size(), 20);
+  room.window_sites.assign(g.size(), 20);
+  room.free_pins.assign(g.size(), 0);
+  room.free_pins[1] = room.free_pins[5] = 2;
+  for (int t = 0; t < 6; ++t) {
+    original.edges.emplace_back(t, t + 1);
+    room.edge_use[2 * t] = 1;
+  }
+  Legroute_options::Buffer_drive drive{"BUF", "A", "Y", 2, 1000};
+  drive.strengths.push_back({"BUF", 0.2, 1, 100, 1, 100, 2});
+  const auto solve = [&](double area) { return choose_buffer_tree(g, net, original, drive, std::vector<double>(4, 10.), 3000, 1, 2, area, 1000, room); };
+  const auto before = room;
+  EXPECT_FALSE(solve(1));
+  room.free_pins[5] = 0;
+  EXPECT_FALSE(solve(2));  // one stage leaves three loads at the root
+  EXPECT_EQ(room.free_pins[1], 2);
+  EXPECT_EQ(room.window_sites, before.window_sites);
+  EXPECT_EQ(room.edge_use, before.edge_use);
+  room = before;
+  const auto fit = solve(2);
+  ASSERT_TRUE(fit);
+  EXPECT_TRUE(fit->recovered_forks);
+  EXPECT_EQ(fit->topology.root.size(), 2u);
+  ASSERT_EQ(fit->topology.branches.size(), 2u);
+  EXPECT_EQ(fit->topology.branches[0].loads, (std::vector<int>{0, 1}));
+  EXPECT_EQ(fit->topology.branches[1].loads, (std::vector<int>{2, 3}));
+  EXPECT_EQ(room.free_pins[1], 0);
+  EXPECT_EQ(room.free_pins[5], 0);
+}
+
+TEST(LegrouteGlobal, ForkOutsideTheGuidePaysForBothDirections) {
+  auto g = grid(3, 1);
+  g.tile_w = g.tile_h = 10;
+  g.site = g.row_h = g.dbu = 1;
+  g.placeable_sites.assign(g.size(), 20);
+  Global_net net;
+  net.endpoints = {0};
+  net.pin_tile.assign(4, 0);
+  net.pin_xy.assign(4, {g.cx(0), g.cy(0)});
+  Buffer_resources room;
+  room.edge_limit.assign(2 * g.size(), 2);
+  room.edge_use.assign(2 * g.size(), 0);
+  room.free_sites.assign(g.size(), 20);
+  room.window_sites.assign(g.size(), 20);
+  room.free_pins = {0, 0, 2};
+  Legroute_options::Buffer_drive drive{"BUF", "A", "Y", 2, 1000};
+  drive.strengths.push_back({"BUF", 0.2, 1, 100, 1, 100, 2});
+  const auto solve = [&] { return choose_buffer_tree(g, net, {}, drive, std::vector<double>(3, 10.), 3000, 1, 1, 1, 1000, room); };
+  room.edge_use[2] = 1;
+  const auto before = room;
+  EXPECT_FALSE(solve());
+  EXPECT_STREQ(room.refusal, "fork capacity");
+  EXPECT_EQ(room.edge_use, before.edge_use);
+  EXPECT_EQ(room.free_pins, before.free_pins);
+  EXPECT_EQ(room.window_sites, before.window_sites);
+  room.edge_use[2] = 0;
+  const auto fit = solve();
+  ASSERT_TRUE(fit);
+  EXPECT_EQ(room.refusal, nullptr);
+  ASSERT_EQ(fit->topology.branches.size(), 1u);
+  EXPECT_EQ(fit->topology.branches[0].tile, 2);
+  EXPECT_EQ(fit->topology.branches[0].loads.size(), 2u);
+  EXPECT_EQ(fit->topology.root.size(), 2u);
+  EXPECT_EQ(room.edge_use, (std::vector<int>{2, 0, 2, 0, 0, 0}));
+  EXPECT_EQ(room.free_pins[2], 0);
+}
+
 TEST(LegrouteGlobal, HighFanoutTreeRegroupsAtAnAvailableForkAcrossTheGrid) {
   auto g = grid(9, 1);
   g.tile_w = g.tile_h = 10;

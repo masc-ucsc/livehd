@@ -321,9 +321,44 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   label) and the netlist compares directly with another tool's. With
   `realize=false` the netlist keeps the input's loads, and every synthesis
   timing (design sizing, covers, timing.json `designs[0].virtual_buffers`)
-  times a net past `synth.fanout.max` as the tree its realization builds. Nets that cross regions are bounded afterwards at design
-  scope (`pass/tmap/design_fanout`), and the whole design is sized on the
-  native timer when there is an SDC (`synth.design_size`).
+  times a net past `synth.fanout.max` as the tree its realization builds.
+  After read-back, `pass/tmap/design_fanout` binds each primary bit to its
+  direct loads across every instance. It counts an existing branch as one
+  load and repairs excess fanout even with `synth.timing=false`. Timing
+  enables slack ranking and sizing on the native timer (`synth.design_size`).
+
+- **Color policy.** A Pyrope block can pin a tighter limit with
+  `::[synth.color="lane",synth.fanout.max=8]`. The entire driving color
+  inherits it, even across separate snippets. Conflicting pins in a
+  named group are errors. For a numbered region use
+  `--set 'synth.region_opts={"4":{"fanout.max":8}}'`. A source pin
+  wins over a CLI region setting, which wins over a graph region setting.
+  Each must be an integer of at least two. The design cap bounds the
+  result and zero still disables synthesis data trees. See each member's
+  `fanout_max` and `fanout_origin` in `synth/synth_groups.json`.
+- **Pin audit.** With `--workdir W --set synth.fanout.audit=true`,
+  `W/synth/fanout.json` is a fresh hierarchical binding after cover
+  selection, sizing and packing. Every row lists the driver and its
+  immediate sink pins, including individual port bits. A tree input counts
+  once on the parent. Look up its output separately for downstream loads.
+  The report groups counts by role, driver type and crossings. It lists
+  clock loads and deferred primary trees separately from the enforced
+  limits. Check unresolved, undriven, multiple-driver and opaque counts
+  alongside the excess. Timing adds load, slew, slack and electrical
+  violations. A placed run records this snapshot before physical edits.
+  Compare it with `W/synth/place/fanout.json` and, after detail routing,
+  `W/synth/place/fanout_routed.json`. Both count DEF contacts by LEF and
+  port direction. Inspect `over`, `excess` and `unresolved` separately.
+  Limit zero on a clock leaves it to the clock policy.
+
+- **Reset.** `synth.fanout.reset_max` defaults to 18 loads per driver in
+  synthesis and placement, independent of the data limit (default 16).
+  Set it to at least two for a different cap or to zero to inherit
+  `synth.fanout.max`. With both at zero, synthesis omits the trees and
+  placement retains its limit of 16. Register reset annotations follow the
+  signal through ports, buffers and inverters even when the reset becomes
+  data logic. A timing exception alone does not identify a reset or waive
+  its limit. Clock distribution uses the clock options.
 
   Buffers and inverters are one family of tree cells
   (`Cell_library::tree_buffers`, `tree_inverters`). A level is either kind,
@@ -399,7 +434,13 @@ mapping; the trials stop at the first cover that meets the SDC.
 The recipes are in `cover_recipes` (`lhd/lhd_kernel_synth.cpp`). The mapper
 skips any recipe that would override an explicit option.
 
-- **Cell delays.** The default cover counts every cell as one level
+- **Native technology mapping.** USYN can disable shared-cone boundaries,
+  combine that change with flattening, balance with duplication or use
+  prefix adders. ABC synthesis followed by native mapping tries flattening
+  and prefix adders. When `synth.tmap_wire_cost` is positive, both try a
+  zero-price control first. The native mapper skips trials that would
+  change only ABC's GIA preprocessing or cell delay selector.
+- **ABC cell delays.** The default ABC cover counts every cell as one level
   (`pass.abc.cells=unit`, `pass.usyn.tmap_cells=unit`): the smallest area, and
   the least delay when the levels are alike. They are not: an ASAP7 `AO222x2`
   is 45 ps, three NANDs' worth, and the unit cover takes it wherever it saves

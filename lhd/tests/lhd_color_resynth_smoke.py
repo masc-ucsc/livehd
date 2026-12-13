@@ -57,7 +57,7 @@ assert off['qor']['place']['legal'] and not steps(off) and not calls('off'), ste
 
 # On: the timing call runs once, after the first sizing and buffering and before the repair loop. The failing color
 # is cut, mapped by both flows, and each mapping is proved before it is placed and timed.
-on = run('on', ['--set', 'synth.place.color_resynth=true'])
+on = run('on', ['--set', 'synth.mapper=abc', '--set', 'synth.place.color_resynth=true'])
 recipe = [s.split()[0] for s in on['recipe']]
 assert steps(on) == ['final_plan.color_resynth'], steps(on)
 assert recipe.index('final_plan.repair') < recipe.index('final_plan.color_resynth') < recipe.index('final_plan.resynth'), recipe
@@ -70,6 +70,26 @@ for trial in timing['trials']:
 assert {t['flow'] for t in timing['trials']} == {'abc', 'abc.delay'}, timing['trials']
 assert timing['accepted'] <= 1, timing
 
+# Keep both whole-color trials on the chosen technology provider. A shorter period
+# makes this a timing target even when the native cover is faster than ABC.
+sdc.write_text(sdc.read_text().replace("period 3.0", "period 1.0"))
+native = run('native', ['--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
+                        '--set', 'synth.place.color_resynth=true'])
+for percent in (4, 5):
+    name = f'boundary_{percent}'
+    boundary = run(name, ['--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
+                          '--set', f'synth.place.io_resynth={percent}'])
+    assert 'fp_plan.boundary_resynth.native' in boundary['recipe'], boundary['recipe']
+    feedback = json.loads((root / name / 'synth/place/io_resynth.json').read_text())
+    assert feedback['provider'] == 'native' and feedback['threshold_percent'] == percent, feedback
+    assert feedback['checked'] >= feedback['fired'] >= 1 and feedback['attempts'] == 2, feedback
+    assert {t['flow'] for t in feedback['trials'] if t.get('proof') == 'sat_equivalent'} == {'native', 'native.delay'}, feedback
+    assert boundary['qor']['place']['legal'] and boundary['qor']['place']['io_resynth']['provider'] == 'native', boundary['qor']['place'].keys()
+sdc.write_text(sdc.read_text().replace("period 1.0", "period 3.0"))
+assert native['qor']['place']['legal'], native
+native_trials = [t for call in calls('native') for t in call['trials']]
+assert {t['flow'] for t in native_trials if t.get('proof') == 'sat_equivalent'} == {'native', 'native.delay'}, native_trials
+
 # A color larger than the limit is left alone.
 small = run('small', ['--set', 'synth.place.color_resynth=true', '--set', 'synth.place.color_resynth.max_cells=10'])
 (limited,) = calls('small')
@@ -81,7 +101,7 @@ assert frozen['qor']['place']['legal'] and not steps(frozen) and not calls('froz
 
 # A fixed core the cells do not fit with their padding: the area call runs from final legalization, before the
 # legalizer gives up the padding. Whatever it decides, the placement that comes out is legal.
-tight = ['--set', 'synth.place.die=0,0,77,77', '--set', 'synth.place.core=1.38,2.72,75.62,74.28']
+tight = ['--set', 'synth.mapper=abc', '--set', 'synth.place.die=0,0,77,77', '--set', 'synth.place.core=1.38,2.72,75.62,74.28']
 plain = run('tight_off', tight)
 assert plain['qor']['place']['legal'] and not steps(plain), plain['qor']['place']
 fit = run('tight_on', tight + ['--set', 'synth.place.color_resynth=true'])

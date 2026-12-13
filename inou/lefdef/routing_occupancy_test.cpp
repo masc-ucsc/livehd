@@ -824,4 +824,56 @@ TEST(RoutingOccupancy, PowerGridRejectsUnknownPathAndViaLayers) {
   EXPECT_EQ(indexed.query("V1", {195, 95, 205, 105}, 0).size(), 1);
   EXPECT_EQ(indexed.query("M1", {190, 90, 210, 110}, 0).size(), 1);
 }
+TEST(RoutingOccupancy, QueryIntoAndPartAccessorsMatchQueryAndAt) {
+  Routing_occupancy base(64);
+  std::mt19937 random(911);
+  std::uniform_int_distribution<int> coordinate(-1500, 1500), extent(1, 90);
+  for (int i = 0; i < 120; ++i) {
+    const int x = coordinate(random), y = coordinate(random);
+    Shape shape{
+        i % 3 ? "M2" : "V1", {double(x), double(y), double(x + extent(random)), double(y + extent(random))}
+    };
+    if (i % 7 == 0) {
+      shape.obstruction_rule = {Obstruction_rule::spacing, .05, false, 0, true};
+    }
+    if (i % 11 == 0) {
+      base.insert_run({shape, "VDD", true}, 36, i % 2 ? 0 : 18, 9);
+    } else {
+      base.insert({shape, i % 2 ? "a" : "b", i % 5 == 0});
+    }
+  }
+  Routing_occupancy overlay(std::make_shared<const Routing_occupancy>(std::move(base)));
+  for (int i = 0; i < 60; ++i) {
+    const int x = coordinate(random), y = coordinate(random);
+    overlay.insert(
+        {
+            "M2", {double(x), double(y), double(x + extent(random)), double(y + extent(random))}
+    },
+        i % 2 ? "a" : "c", i % 3 == 0);
+  }
+  std::vector<size_t> buffer{7, 7, 7};
+  for (int i = 0; i < 400; ++i) {
+    const int x = coordinate(random), y = coordinate(random);
+    const Rect q{double(x), double(y), double(x + extent(random)), double(y + extent(random))};
+    for (const std::string layer : {"M2", "V1", "M3"}) {
+      for (const std::string owner : {"", "a", "VDD", "missing"}) {
+        overlay.query_into(buffer, layer, q, i % 40, owner);
+        EXPECT_EQ(buffer, overlay.query(layer, q, i % 40, owner));
+      }
+    }
+  }
+  EXPECT_THROW(overlay.query_into(buffer, "M2", {0, 0, 0, 10}, 0), std::invalid_argument);
+  EXPECT_THROW(overlay.query_into(buffer, "M2", {0, 0, 10, 10}, -1), std::invalid_argument);
+  for (size_t id = 0; id < overlay.size(); ++id) {
+    const auto whole = overlay.at(id);
+    EXPECT_EQ(overlay.shape_at(id), whole.shape);
+    EXPECT_EQ(overlay.rect_at(id), whole.shape.rect);
+    EXPECT_EQ(overlay.layer_at(id), whole.shape.layer);
+    EXPECT_EQ(overlay.obstruction_rule_at(id), whole.shape.obstruction_rule);
+    EXPECT_EQ(overlay.net_at(id), whole.net);
+    EXPECT_EQ(overlay.routed_at(id), whole.routed);
+  }
+  EXPECT_THROW(overlay.rect_at(overlay.size()), std::out_of_range);
+  EXPECT_THROW(overlay.net_at(overlay.size()), std::out_of_range);
+}
 }  // namespace livehd::physical

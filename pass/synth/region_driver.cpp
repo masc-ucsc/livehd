@@ -321,7 +321,12 @@ bool parse_region_opts_entry(const rapidjson::Value& v, Region_opts& ro, std::st
   for (const auto& mem : v.GetObject()) {
     const std::string_view key{mem.name.GetString(), mem.name.GetStringLength()};
     const auto& val = mem.value;
-    if (key == "ware") {
+    if (key == "fanout.max") {
+      if (!val.IsUint() || val.GetUint() < 2) {
+        return bad("'fanout.max' must be an unsigned integer of at least 2");
+      }
+      ro.fanout_max = val.GetUint();
+    } else if (key == "ware") {
       if (!val.IsBool()) {
         return bad("'ware' must be true or false");
       }
@@ -408,7 +413,7 @@ bool parse_region_opts_object(const rapidjson::Value& obj, Region_opts_map& out,
 
 }  // namespace
 
-static Region_opts_map graph_region_options(const hhds::Graph& graph) {
+Region_opts_map graph_region_options(const hhds::Graph& graph) {
   Region_opts_map options;
   const auto doc = coloring_info::read(graph);
   if (const auto* value = coloring_info::member(doc, "region_opts")) {
@@ -632,7 +637,7 @@ bool Region_driver::apply_region_overrides(const livehd::partition::Region_body&
   for (const auto& node : rb.nodes) {
     if (auto a = node.attr(livehd::attrs::synth_policy); a.has()) {
       for (const auto& [key, h] : livehd::synth_attr::read(a.get())) {
-        if (key == "delay" || key == "ware" || key == "abc" || key == "abc_pre") {
+        if (key == "delay" || key == "ware" || key == "abc" || key == "abc_pre" || key == "fanout.max") {
           ++seen[key][h.value];
           auto it = source.find(key);
           if (it == source.end() || it->second.rank <= h.rank) {
@@ -684,6 +689,20 @@ bool Region_driver::apply_region_overrides(const livehd::partition::Region_body&
   if (auto it = region_opts_cli_.find(rb.color); it != region_opts_cli_.end()) {
     apply(it->second, "--set region_opts");
   }
+  const auto pinned = static_cast<uint32_t>(std::stoul(synth_attr::get(source, "fanout.max", "0")));
+  opts_.region_fanout = region_fanout(rb.color, git->second, region_opts_cli_, pinned);
+  if (pinned) {
+    for (const auto& node : rb.nodes) {
+      if (auto attr = node.attr(attrs::synth_policy); attr.has()) {
+        const auto origin = synth_attr::get(synth_attr::read(attr.get()), "_fanout_origin");
+        if (origin == "graph" || origin == "cli") {
+          opts_.region_fanout.origin = origin == "graph" ? "graph" : "cli";
+          break;
+        }
+      }
+    }
+  }
+  opts_.post_fanout = opts_.region_fanout.limit(opts_.post_fanout);
   for (const auto& n : rb.nodes) {
     auto a = n.attr(attrs::synth_policy);
     if (!a.has()) {
@@ -1224,11 +1243,20 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     const livehd::partition::Region_body* rb;
     uint32_t region_id;
     const bool* resynthesized;
+    int32_t owner;
+    Region_fanout fanout{};
     ~Region_report_stamp() {
       auto input = rb->body->get_input_node();
       input.attr(livehd::attrs::synth_region).set(rb->module_name);
+      if (fanout.requested) {
+        auto attr = input.attr(attrs::synth_policy);
+        auto policy = attr.has() ? synth_attr::read(attr.get()) : synth_attr::Policy{};
+        policy["fanout.max"] = {std::to_string(fanout.requested), 3};
+        policy["_fanout_origin"] = {synth_attr::quote(fanout.origin), 3};
+        attr.set(synth_attr::write(policy));
+      }
       input.attr(livehd::attrs::synth_region_id).set(region_id);
-      input.attr(livehd::attrs::color).set(rb->color);
+      input.attr(livehd::attrs::color).set(owner);
       if (rb->color > 0) {
         // One group for the whole region: its text is stored once, each node holds the id.
         gu::Color_group::Writer groups(rb->body);
@@ -1246,7 +1274,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
         input.attr(livehd::attrs::resynth).del();
       }
     }
-  } report_stamp{&rb, region_id, &resynthesized};
+  } report_stamp{&rb, region_id, &resynthesized, rb.color > 0 || !rb.src ? rb.color : gu::color_of(rb.src->get_input_node())};
 
   // Per-region options are temporary (every helper below reads opts_) and are
   // restored on every exit path.
@@ -1299,6 +1327,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   if (!ware_trial_) {
     (void)apply_region_overrides(rb, overrides);
   }
+  report_stamp.fanout = opts_.region_fanout;
   if (!ware_trial_) {
     auto key = tune_key(rb, opts_, overrides.flow.value_or(""), overrides.load.value_or("") + "|pre=" + overrides.pre.value_or(""), opts_.tune_salt);
     auto* owner = coordinator_ ? coordinator_ : this;

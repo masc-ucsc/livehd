@@ -630,7 +630,9 @@ the accepted plan gets one ECO placement of the changed cells and one full evalu
 - **Clone**: a single-output combinational driver (never sequential) of a net with 4+ sinks spanning at least 8
   sites is copied for the half of its sinks farther from it (and, separately, for the critical sink alone), seeded at
   their center, reading the same input nets (`Resize_edit::Kind::clone`, `__place_clone_<gate>_<n>`). A plan that
-  adds cells past `synth.place.growth` is not proposed or placed.
+  adds cells past `synth.place.growth` is not proposed or placed. Each cloned input consumes a fanout slot
+  on its driver. Count repeated pins separately and honor tighter color limits and the reset limit, including
+  PCRS stages that participate in normal data timing.
 
 With `synth.place.resize.engine=new` the swap and clone moves are also proposed on the engine's own paths.
 Report: `resize_polish.json` (`qor.resize_polish` when kept; the plan's `opt_in` block counts each move and the
@@ -750,6 +752,17 @@ one *virtual node* instead of keeping wide trees whole
   timed trial. New cells are legalized by the single-cell ECO and the result is
   re-timed; `virtual_buffers/report.json` records roots, expanded nets, buffers,
   and the displacement figures below.
+- **Shared forks.** With `synth.tmap_pairs=true`, two same-source branches on one tile can
+  share a two-output buffer. The planner keeps the two original branches available.
+  Realization can also pair a buffer with an existing inverter. Each output retains its
+  own net and drive limits. If a data root lacks a legal tree, one additional batch can
+  try up to 16 dual identity buffers. Each takes one instance, including when only
+  one slot is free. A one-reader repeater may give up its slot. The baseline and its
+  guides stay intact until all pairs fit, fresh timing and electrical checks pass and
+  the global route fits at real capacity. Check `place/fork_refusals.tsv` for a rejected
+  batch and `global_router.realize_buffers.paired` in the recipe for the accepted count.
+  See [native mapping](../tmap/README.md#checking-fanout)
+  for the physical fanout reports and how to stop before detailed routing.
 - **Space.** No area is reserved during GP. The bypassed trees' area is
   already in the density budget, and expansion inserts far fewer buffers than it
   removed (minimax 445 vs 1149, sha3 562 vs 701, litedram 416 vs 1610), only on
@@ -2092,6 +2105,29 @@ utilization, DRC and detour labels from a routed DEF and scores RUDY, RSMT or
 any other map against them. The learned third estimator was removed.
 
 ### Legroute plan (`synth.place.legroute`, on by default)
+
+With `synth.place.legroute.pre_growth=true`, a pending routing-driven
+area restart first checks the selected placement at real capacity.
+A passing plan keeps the core. A failing plan with local pin or density
+pressure can try up to 16 slack-positive cell moves in one batch. Missing
+timing margins veto a move. The trial recomputes parasitics, setup, hold
+and the global plan. With native mapping, one local color is also
+eligible for a proof-checked remap with a frozen exterior. Inspect
+`pre_growth_trial0.json` at the workdir root after a rejected remap.
+Failure restores the original growth request.
+See `pre_growth` in `legroute_plan_selection.json`. The default is off.
+
+A region's tighter data cap follows its mapped region ID through flattening.
+The global tree planner counts direct sinks and child inputs together. When
+the source tile has no room, it can group descendants on the first four
+edges of their guide. If that still leaves too many loads, it searches
+up to eight grid edges for a fork with pin and density capacity. A branch
+that doubles back spends a separate track in each direction. The planner
+recomputes each sink's delay against the unbuffered net and rejects any
+slowdown on this fallback. No stage may exceed the fanout limit.
+Check `synth.fanout.audit=true` for residual over-limit nets in the placed
+and routed DEFs, including nets left without an admissible tree.
+
 
 With placement the legroute plan runs by default: after global placement converges, plan rounds route the
 placement on a tile grid, widen the cells of congested nets and resume GP; the best measured round goes to the

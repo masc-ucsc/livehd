@@ -6,6 +6,7 @@
 #include "physical.hpp"
 
 namespace livehd::physical {
+class Route_via_cache;
 // Reuse for routes in one floorplan. Component names and array membership must
 // remain unchanged; placement/status updates preserve the stored pointers.
 class Route_components {
@@ -31,8 +32,9 @@ struct Route_connectivity {
 // connects only the metal landings of its own via with positive-area overlap.
 // Shapes within one port are equivalent. MUSTJOINALLPORTS requires external connectivity between ports. Missing/unplaced IO,
 // polygon pins and malformed geometry fail closed. This is not a DRC check.
+// A via_cache shared by a loop over the nets of one floorplan decodes each via once.
 Route_connectivity check_route_connectivity(const Technology&, const Floorplan&, const Net&, const Route_components* = nullptr,
-                                            const Route_width_rules* trial_rules = nullptr);
+                                            const Route_width_rules* trial_rules = nullptr, Route_via_cache* via_cache = nullptr);
 // Native-coordinate conductor check without invented logical endpoints. All
 // path/fixed-metal components are obligations, regardless of their labels.
 // Only explicit native via cuts join routing layers. Each pin union is one
