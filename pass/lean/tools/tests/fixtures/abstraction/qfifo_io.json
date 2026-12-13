@@ -1,0 +1,66 @@
+{
+ "schema_version": 1,
+ "kind": "io",
+ "top": "qfifo",
+ "inputs": [
+  {
+   "name": "clk_i",
+   "ordinal": 0,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "data_i",
+   "ordinal": 1,
+   "width": 8,
+   "used_by_model": true
+  },
+  {
+   "name": "pop_i",
+   "ordinal": 2,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "push_i",
+   "ordinal": 3,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "rst_ni",
+   "ordinal": 4,
+   "width": 1,
+   "used_by_model": true
+  }
+ ],
+ "outputs": [
+  {
+   "name": "data_o",
+   "ordinal": 0,
+   "width": 8,
+   "used_by_model": true
+  },
+  {
+   "name": "empty_o",
+   "ordinal": 1,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "full_o",
+   "ordinal": 2,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "usage_o",
+   "ordinal": 3,
+   "width": 2,
+   "used_by_model": true
+  }
+ ],
+ "clocks": [],
+ "flops": [],
+ "memories": []
+}

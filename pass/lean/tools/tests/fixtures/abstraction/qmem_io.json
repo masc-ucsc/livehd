@@ -1,0 +1,54 @@
+{
+ "schema_version": 1,
+ "kind": "io",
+ "top": "qmem",
+ "inputs": [
+  {
+   "name": "clk_i",
+   "ordinal": 0,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "mem_gnt_i",
+   "ordinal": 1,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "mem_rdata_i",
+   "ordinal": 2,
+   "width": 8,
+   "used_by_model": true
+  },
+  {
+   "name": "mem_rvalid_i",
+   "ordinal": 3,
+   "width": 1,
+   "used_by_model": true
+  }
+ ],
+ "outputs": [
+  {
+   "name": "mem_addr_o",
+   "ordinal": 0,
+   "width": 4,
+   "used_by_model": true
+  },
+  {
+   "name": "mem_req_o",
+   "ordinal": 1,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "mem_we_o",
+   "ordinal": 2,
+   "width": 1,
+   "used_by_model": true
+  }
+ ],
+ "clocks": [],
+ "flops": [],
+ "memories": []
+}

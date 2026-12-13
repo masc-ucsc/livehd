@@ -1,0 +1,3 @@
+valid_in in valid/ready fires:in:valid_i&out:ready_o fields:data=data_i
+valid_out out valid/ready fires:out:valid_o&in:ready_i fields:data=data_o
+rest: in:clk_i in:rst_ni

@@ -5,6 +5,7 @@ residual (M3).
     sym_verify <cert> [!]<output>[,[!]<output>...] [asm:[!]<output>] [in:<input>=<value>]...
                [k:<n>[,<n>...]] [base] [closed|rebuild] [sim:fp|ir|vc (default vc)] [route:fused|var|plain] [emit:<file>] [sf:<n>] [wf:<n>]
                [solver:<cadical>] [work:<dir>] [init:zero|reset|ckpt:<file>] [unreach:<ckpt>]
+    sym_verify <cert> conj:<spec> [houdini] [asm:...] [in:...] [jobs:<n>] [sim:...] [solver:...] [work:<dir>]
 
 The specializer is `MemFused.projectMemFDesignAt`: the memory interpreter
 with `env0` inlined and the node fold fused into its readers, whose residual
@@ -69,6 +70,14 @@ initial state over the cycles 0..k-1. Its results are `COUNTEREXAMPLE (base, rep
 or `NO COUNTEREXAMPLE UP TO k = <k>` (exit 8), a search result and not a proof: with several k
 values the search deepens until a counterexample.
 
+`conj:<spec> houdini` (Houdini, `Kit.Houdini`): the largest inductive subset of the spec's lines.
+Each round drops the lines whose conjunct is not preserved under the kept lines, and the lines whose
+conjunct fails from the start state (each solved alone), until a round proves all kept lines; that
+round's verified check is the verdict (`INVARIANT PROVED (...; Houdini kept k of n lines)`), and
+`<work>/houdini.tsv` lists every line as kept or dropped, with the round and the reason. A dropped
+line is not refuted: it may hold on every reachable state and still not be inductive with the rest.
+`NOT INDUCTIVE (Houdini: no line is left)` when every line is dropped.
+
 RESULT lines: `INVARIANT PROVED (k=…)`, `COUNTEREXAMPLE (base)`,
 `NOT K-INDUCTIVE (step)`, or a refusal with its reason. With several
 candidates or k values each attempt's line is prefixed `[<out> k=<k>]` and a
@@ -81,6 +90,7 @@ import LeanSemanticPrimitives.Projection.CertLoadAny
 import Lean.Data.Json
 import HDLProof.Kit.Driver
 import HDLProof.Kit.ConjRun
+import HDLProof.Kit.Houdini
 import HDLProof.Kit.SymRoute
 -- leanStr: the string literals of the theorem files
 import HDLProof.Kit.LeanText
@@ -421,16 +431,6 @@ def conjMain (cert specPath : String) (rest : List String) : IO UInt32 := do
   let propOfTok (tok : String) : IO (Option PropSpec) := do
     let (nz, name) := if tok.startsWith "!" then (false, (tok.drop 1).toString) else (true, tok)
     return (← resolvePort cert "outputs" name).map fun n => { out := n, nz }
-  -- the conjuncts (Kit.ConjRun.buildConj: the builder sym_refmap reads its `inv` file with)
-  let C ← match ← buildConj lines fidx L.fws (fun tok => do
-      return match ← propOfTok tok with
-        | some p => .ok p
-        | none => .error s!"no output {repr tok}") with
-    | .ok C => pure C
-    | .error e => do IO.eprintln e; return 2
-  let conjs := C.conjs
-  let cname := C.names
-  let n := conjs.size
   let asmOut ← match opt "asm" with
     | none => pure none
     | some a => do
@@ -444,6 +444,15 @@ def conjMain (cert specPath : String) (rest : List String) : IO UInt32 := do
         let some v := vs.toInt? | IO.eprintln s!"bad value {repr vs}"; return 2
         asmIn := asmIn ++ [(k, v)]
     | _ => IO.eprintln s!"in:<input>=<value>, got {repr tok}"; return 2
+  -- the conjuncts of a list of lines (Kit.ConjRun.buildConj: the builder sym_refmap reads its
+  -- `inv` file with)
+  let partsOf (ls : List SpecLine) : IO (Except String ConjParts) := buildConj ls fidx L.fws (fun tok => do
+      return match ← propOfTok tok with
+        | some p => .ok p
+        | none => .error s!"no output {repr tok}")
+  match ← partsOf lines with
+  | .ok _ => pure ()
+  | .error e => IO.eprintln e; return 2
   say s!"{cert}"
   say s!"  shape: sources {D.sources.size} nodes {D.nodes.size} outputs {D.outputs.size} \
 flops {D.flops.size} memories {D.memories.size} clocks {D.clocks.size}"
@@ -459,37 +468,80 @@ flops {D.flops.size} memories {D.memories.size} clocks {D.clocks.size}"
   say s!"  route sim:{sim}{simWhy (opt "sim") fpOnly}: {rt.name}, set up in {t1 - t0} ms"
   say s!"  [time] setup {t1 - t0}"
   let s0 := zeroState D
-  let sp : ConjTSpec := { conjs := conjs.toList, hyps := C.hyps.toList, split := C.split.toList, asmOut, asmIn,
-                          fuel := rt.fuel, inW := inputWidths D (inputCount D), L }
-  let allC := sp.allCases
-  let nObl := (List.range n).foldl (fun acc t => acc + (sp.casesOf t).length) 0
-  say s!"  conjunctive invariant: {lines.length} lines, {n} conjuncts, {allC.length} case(s), {nObl} step obligations; \
-k = 1; jobs {jobs}; initial state all-zero"
-  -- the runs, the obligations and their counterexample reports: Kit.ConjRun's loop, which the
-  -- `inv` phase of sym_refmap runs too
-  let job : ConjJob :=
-    { D, S := rt.S, sp, s0, names := cname, flopNames, inNames := (← ioNames cert "inputs"), solver, work, jobs
-    , runJobs := max 1 (((opt "runs").bind (·.toNat?)).getD jobs), filePre := "conj"
-    , replay := if rest.contains "replay" then some ((fun _ => rt.fpProgramE sf wf D), s!"sf:{sf} wf:{wf}") else none }
-  match ← proveConj job with
-  | .refused why => say s!"  RESULT: REFUSED ({why})"; return 4
-  | .baseCex => say "  RESULT: COUNTEREXAMPLE (base): some conjunct fails from the initial state"; return 1
-  | .solverBase w => say s!"  RESULT: SOLVER FAILED (base): {w}"; return 5
-  | .solverStep tag w => say s!"  [{tag}] RESULT: SOLVER FAILED: {w}"; return 5
-  | .solverTask e => say s!"  RESULT: SOLVER FAILED (task: {e})"; return 5
-  | .notInductive failing =>
-      say s!"  RESULT: NOT INDUCTIVE (step): not preserved under their hypotheses: {failing}"; return 1
-  | .proved pfB pfL rb r0 runList _ =>
-    let t3 ← IO.monoMsNow
-    let ok ← IO.lazyPure (fun _ => sideOKC D sp.plain s0 && checkT sp s0 rb r0 runList pfB pfL)
-    let t4 ← IO.monoMsNow
-    say s!"  verified check (runConjTOf = sideOKC && checkT over the runs above; LRAT-check all) in {t4 - t3} ms"
-    if ok then
-      say s!"  RESULT: INVARIANT PROVED (conjunctive, k=1) -- runConjTOf_sound_ref: on every run from the all-zero state, every conjunct holds at every cycle whose assumptions held"
-      return 0
-    else
-      say "  RESULT: CHECK REJECTED (the verified checker did not accept the proofs)"
-      return 6
+  let houdini := rest.contains "houdini"
+  let inNames ← ioNames cert "inputs"
+  -- Houdini (Kit.Houdini): drop the lines a round does not prove until one round proves all
+  let mut cur := lines
+  let mut drops : List HoudiniDrop := []
+  let mut round := 0
+  repeat
+    round := round + 1
+    let C ← match ← partsOf cur with
+      | .ok C => pure C
+      | .error e => do IO.eprintln e; return 2
+    let conjs := C.conjs
+    let n := conjs.size
+    let sp : ConjTSpec := { conjs := conjs.toList, hyps := C.hyps.toList, split := C.split.toList, asmOut, asmIn,
+                            fuel := rt.fuel, inW := inputWidths D (inputCount D), L }
+    let allC := sp.allCases
+    let nObl := (List.range n).foldl (fun acc t => acc + (sp.casesOf t).length) 0
+    say s!"  conjunctive invariant{if houdini then s!" (Houdini round {round})" else ""}: {cur.length} lines, {n} conjuncts, \
+{allC.length} case(s), {nObl} step obligations; k = 1; jobs {jobs}; initial state all-zero"
+    -- the runs, the obligations and their counterexample reports: Kit.ConjRun's loop, which the
+    -- `inv` phase of sym_refmap runs too
+    let job : ConjJob :=
+      { D, S := rt.S, sp, s0, names := C.names, flopNames, inNames, solver, work, jobs
+      , runJobs := max 1 (((opt "runs").bind (·.toNat?)).getD jobs), filePre := "conj"
+      , ctiPre := if houdini then s!"r{round}_" else ""
+      , replay := if rest.contains "replay" then some ((fun _ => rt.fpProgramE sf wf D), s!"sf:{sf} wf:{wf}") else none }
+    let r ← proveConj job
+    match r with
+    | .refused why => say s!"  RESULT: REFUSED ({why})"; return 4
+    | .solverBase w => say s!"  RESULT: SOLVER FAILED (base): {w}"; return 5
+    | .solverStep tag w => say s!"  [{tag}] RESULT: SOLVER FAILED: {w}"; return 5
+    | .solverTask e => say s!"  RESULT: SOLVER FAILED (task: {e})"; return 5
+    | .baseCex =>
+      if !houdini then
+        say "  RESULT: COUNTEREXAMPLE (base): some conjunct fails from the initial state"; return 1
+      let bad ← match ← baseFailing job C.names (cur.map (·.name)) with
+        | .ok b => pure b
+        | .error e => do say s!"  RESULT: SOLVER FAILED (Houdini base): {e}"; return 5
+      if bad.isEmpty then
+        say "  RESULT: SOLVER FAILED (Houdini: the base fails but no line fails alone)"; return 5
+      say s!"  Houdini round {round}: dropped (fail from the start state): {bad}"
+      drops := drops ++ bad.map fun l => { line := l, round, reason := "fails from the start state" }
+      cur := keepLines cur bad
+    | .notInductive failing =>
+      if !houdini then
+        say s!"  RESULT: NOT INDUCTIVE (step): not preserved under their hypotheses: {failing}"; return 1
+      let bad := (failing.map lineOfTag).eraseDups
+      say s!"  Houdini round {round}: dropped (not preserved): {bad}"
+      drops := drops ++ bad.map fun l => { line := l, round, reason := "not preserved" }
+      cur := keepLines cur bad
+    | .proved pfB pfL rb r0 runList _ =>
+      let t3 ← IO.monoMsNow
+      let ok ← IO.lazyPure (fun _ => sideOKC D sp.plain s0 && checkT sp s0 rb r0 runList pfB pfL)
+      let t4 ← IO.monoMsNow
+      say s!"  verified check (runConjTOf = sideOKC && checkT over the runs above; LRAT-check all) in {t4 - t3} ms"
+      if houdini then
+        let tsv := "line\tverdict\tround\treason\n" ++ String.join (cur.map fun l => s!"{l.name}\tkept\t{round}\tproved\n")
+          ++ String.join (drops.map fun d => s!"{d.line}\tdropped\t{d.round}\t{d.reason}\n")
+        IO.FS.writeFile (work / "houdini.tsv") tsv
+        say s!"  Houdini: kept {cur.length} of {lines.length} lines in {round} round(s): {cur.map (·.name)}"
+        for d in drops do say s!"  Houdini: dropped {d.line} (round {d.round}: {d.reason})"
+      if ok then
+        say s!"  RESULT: INVARIANT PROVED (conjunctive, k=1{if houdini then s!"; Houdini kept {cur.length} of {lines.length} lines" else ""}) -- runConjTOf_sound_ref: on every run from the all-zero state, every conjunct holds at every cycle whose assumptions held"
+        return 0
+      else
+        say "  RESULT: CHECK REJECTED (the verified checker did not accept the proofs)"
+        return 6
+    if cur.isEmpty then
+      let tsv := "line\tverdict\tround\treason\n" ++ String.join (drops.map fun d => s!"{d.line}\tdropped\t{d.round}\t{d.reason}\n")
+      IO.FS.writeFile (work / "houdini.tsv") tsv
+      for d in drops do say s!"  Houdini: dropped {d.line} (round {d.round}: {d.reason})"
+      say s!"  RESULT: NOT INDUCTIVE (Houdini: no line is left)"
+      return 1
+  return 1
 
 def main (args : List String) : IO UInt32 := do
   match args with

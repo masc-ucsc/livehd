@@ -1,0 +1,72 @@
+{
+ "schema_version": 1,
+ "kind": "io",
+ "top": "qport",
+ "inputs": [
+  {
+   "name": "clk_i",
+   "ordinal": 0,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "cfg_i",
+   "ordinal": 1,
+   "width": 3,
+   "used_by_model": true
+  },
+  {
+   "name": "s_a_addr",
+   "ordinal": 2,
+   "width": 8,
+   "used_by_model": true
+  },
+  {
+   "name": "s_a_id",
+   "ordinal": 3,
+   "width": 2,
+   "used_by_model": true
+  },
+  {
+   "name": "s_a_valid",
+   "ordinal": 4,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "s_b_ready",
+   "ordinal": 5,
+   "width": 1,
+   "used_by_model": true
+  }
+ ],
+ "outputs": [
+  {
+   "name": "s_a_ready",
+   "ordinal": 0,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "s_b_data",
+   "ordinal": 1,
+   "width": 8,
+   "used_by_model": true
+  },
+  {
+   "name": "s_b_id",
+   "ordinal": 2,
+   "width": 2,
+   "used_by_model": true
+  },
+  {
+   "name": "s_b_valid",
+   "ordinal": 3,
+   "width": 1,
+   "used_by_model": true
+  }
+ ],
+ "clocks": [],
+ "flops": [],
+ "memories": []
+}

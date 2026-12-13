@@ -110,6 +110,8 @@ ROOTS=(
   HDLProof.Sym.Diag
   HDLProof.Kit.Judge
   HDLProof.Kit.Driver
+  # Houdini: the largest inductive subset of a conj spec (sym_verify conj: houdini)
+  HDLProof.Kit.Houdini
   HDLProof.Reach.Refute
   HDLProof.Run.Sound
   HDLProof.Run.Vcd

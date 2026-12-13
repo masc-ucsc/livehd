@@ -26,6 +26,8 @@ import HDLProof.Check.ResetAll
 import HDLProof.Theory.DataIndep
 import HDLProof.Theory.OutOK
 import HDLProof.Sym.Closed
+import HDLProof.Abstraction.Manifest
+import HDLProof.Abstraction.Templates
 
 namespace HDLProof
 
@@ -206,5 +208,13 @@ namespace HDLProof
 #audit_axioms Check.refState_add
 #audit_axioms Check.refState_after_reset
 #audit_axioms Check.refOut_after_reset
+
+-- A design's manifest (components, channels, wires): what the accepted checker gives.
+#audit_axioms Abstraction.Manifest.chanFaults_nil
+#audit_axioms Abstraction.Manifest.wireFaults_nil
+#audit_axioms Abstraction.Manifest.check_sound
+-- The template language's generic family: a coarser point allows what a finer one does.
+#audit_axioms Abstraction.Templates.cap_mono
+#audit_axioms Abstraction.Templates.bag_of_fifo
 
 end HDLProof

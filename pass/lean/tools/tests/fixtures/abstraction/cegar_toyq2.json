@@ -1,0 +1,4 @@
+{"fields": [["data", 4]], "capmax": 3, "time_limit": 60,
+ "components": [{"name": "q0", "faithful": {"order_f": "fifo", "data_f": "unchanged", "cap_f": 2}},
+                {"name": "q1", "faithful": {"order_f": "fifo", "data_f": "unchanged", "cap_f": 2}}],
+ "goal": {"order_f": "fifo", "data_f": "unchanged", "cap_f": 4}}

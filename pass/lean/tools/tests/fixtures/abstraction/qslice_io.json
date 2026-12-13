@@ -1,0 +1,60 @@
+{
+ "schema_version": 1,
+ "kind": "io",
+ "top": "qslice",
+ "inputs": [
+  {
+   "name": "clk_i",
+   "ordinal": 0,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "data_i",
+   "ordinal": 1,
+   "width": 8,
+   "used_by_model": true
+  },
+  {
+   "name": "ready_i",
+   "ordinal": 2,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "rst_ni",
+   "ordinal": 3,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "valid_i",
+   "ordinal": 4,
+   "width": 1,
+   "used_by_model": true
+  }
+ ],
+ "outputs": [
+  {
+   "name": "data_o",
+   "ordinal": 0,
+   "width": 8,
+   "used_by_model": true
+  },
+  {
+   "name": "ready_o",
+   "ordinal": 1,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "valid_o",
+   "ordinal": 2,
+   "width": 1,
+   "used_by_model": true
+  }
+ ],
+ "clocks": [],
+ "flops": [],
+ "memories": []
+}

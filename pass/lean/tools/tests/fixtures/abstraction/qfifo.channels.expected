@@ -1,0 +1,3 @@
+pop out pop/empty fires:!out:empty_o&in:pop_i fields:data=data_o
+push in push/full fires:in:push_i&!out:full_o fields:data=data_i
+rest: in:clk_i in:rst_ni out:usage_o

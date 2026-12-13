@@ -1,0 +1,3 @@
+s_a in valid/ready fires:in:s_a_valid&out:s_a_ready fields:addr=s_a_addr,id=s_a_id key:id
+s_b out valid/ready fires:out:s_b_valid&in:s_b_ready fields:data=s_b_data,id=s_b_id key:id
+rest: in:clk_i in:cfg_i

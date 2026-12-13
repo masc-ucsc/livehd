@@ -48,7 +48,10 @@
 #          fail, an ill-formed wiring is refused, a lying solver is rejected; the F1 file and
 #          ProdRefPasses.toRef / prodRef_exec on it build), a reset cycle (reset_all_test.sh:
 #          fixtures/reset_toy, Check.resetAllB decided and resetAll_next applied, a design with a
-#          flop without reset refused, sym_refmap's init:reset verdicts both ways), reach_selftest,
+#          flop without reset refused, sym_refmap's init:reset verdicts both ways), the abstraction
+#          driver's tools (abstraction_selftest.sh: fixtures/abstraction, channel inference on four
+#          port tables, the manifest checker accepting two manifests and refusing nine wrong ones by
+#          name, the emitted manifest theorem built by decide), reach_selftest,
 #          judge_selftest, and
 #          one design under lhd sim and cert_run from the same inputs, compared cycle by cycle
 #          (sim_compare_test.sh: scripts/sim_compare.py's stimulus bridge and comparison, and their
@@ -329,9 +332,17 @@ run_test prodref_selftest '^PASS prodref_selftest' env OUT="$OUT/out_prodref" ba
 # resetAll_next on a toy, a design with a flop without reset refused, a mutated guard failing, and
 # sym_refmap's verdict from the power-on state (init:reset), passing and failing both ways
 run_test reset_all_test '^PASS reset_all_test' env OUT="$OUT/out_reset_all" bash "$SCRIPT_DIR/reset_all_test.sh"
+# the abstraction driver's tools on toys: channel inference, the manifest checker and its controls
+run_test abstraction_selftest '^PASS abstraction_selftest' env OUT="$OUT/out_abstraction" bash "$SCRIPT_DIR/abstraction_selftest.sh"
 if [[ -x "$LHD" ]]; then
   run_test reach_selftest '^PASS reach_selftest' env LHD="$LHD" OUT="$OUT/out_reach" bash "$SCRIPT_DIR/reach_selftest.sh"
   run_test judge_selftest 'judge self-test: all passed' env LHD="$LHD" OUT="$OUT/out_judge" bash "$SCRIPT_DIR/judge_selftest.sh"
+  # the abstraction driver's search on toys: the faithful search, the refinement from the kept map,
+  # a mutant's refuted order, component-level CEGAR (needs the native tools, Verilator, rIC3)
+  if [[ -n "${SYM_NAT:-}" ]]; then
+    run_test abstraction_driver_test '^PASS abstraction_driver_test' env LHD="$LHD" OUT="$OUT/out_abstraction_driver" \
+      bash "$SCRIPT_DIR/abstraction_driver_test.sh"
+  fi
   # lhd sim and cert_run on one design from the same inputs (sim/formats/vcd.md, trace.md)
   run_test sim_compare_test '^PASS sim_compare_test' env LHD="$LHD" OUT="$OUT/out_sim_compare" bash "$SCRIPT_DIR/sim_compare_test.sh"
 else

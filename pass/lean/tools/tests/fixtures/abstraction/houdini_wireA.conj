@@ -1,0 +1,5 @@
+# Houdini control: two inductive lines, one that fails from the start, one not preserved
+inv i_c
+nohi !d_hi
+valid v
+rank rk

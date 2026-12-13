@@ -1,0 +1,13 @@
+# The wire toy as a manifest (tests/abstraction_selftest.sh): the producer wireA's channel `put`
+# wired to the consumer wireB's channel `in`; wireB's `out` open to the environment.
+manifest wire_toy
+comp A ../wire_toy/wireA.dcert
+comp B ../wire_toy/wireB.dcert
+chan A put out valid:v ready:rdy fields:lo=d_lo,hi=d_hi
+chan B in in valid:in_v ready:in_rdy fields:lo=in_dlo,hi=in_dhi
+chan B out out valid:o_v ready:o_rdy fields:lo=o_dlo,hi=o_dhi
+wire A.put > B.in
+open B.out
+open B.in
+env A clk
+env B clk

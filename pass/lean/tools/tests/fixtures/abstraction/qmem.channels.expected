@@ -1,0 +1,3 @@
+mem out req/gnt fires:out:mem_req_o&in:mem_gnt_i fields:addr=mem_addr_o,we=mem_we_o
+mem_r in valid only fires:in:mem_rvalid_i fields:rdata=mem_rdata_i
+rest: in:clk_i
