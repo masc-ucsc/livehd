@@ -372,13 +372,13 @@ end Arms
 /-- **One step of `generated`, on the state's fields, is `Arch_Model`'s driver step on the view** (M2.3's `RSpec`). -/
 theorem genStepF_spec (m : M) (h : Inv m) :
     RSpec m (genStepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
-  unfold genStepF
+  unfold genStepF genStepFM
+  dsimp only [K.withMisa_self]
   split
   next hg =>
     simp only [Bool.and_eq_true] at hg
     obtain ⟨hirq, hpc⟩ := hg
     have hspec := decode_spec (rd32 m.pages m.pc) (m.k.misa &&& 0x1000 != 0) _ rfl
-    dsimp only
     generalize fastDecode (rd32 m.pages m.pc) (m.k.misa &&& 0x1000 != 0) = d at hspec ⊢
     cases d with
     | slow => exact slowF_spec m h
@@ -573,8 +573,8 @@ theorem genStepF_stop (m : M) (pc' x' pages' minstret' mcycle' mtime' mip' minc'
     (h : genStepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k =
       .stop pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') :
     (⟨pc', x', pages', minstret', mcycle', mtime', mip', minc', cnt', k'⟩ : M) = m := by
-  unfold genStepF at h
-  dsimp only at h
+  unfold genStepF genStepFM at h
+  dsimp only [K.withMisa_self] at h
   split at h
   · generalize fastDecode (rd32 m.pages m.pc) (m.k.misa &&& 0x1000 != 0) = d at h
     -- an arm: the generated function is the compiler's code (`gen_NAME.eq`), which stops only on the

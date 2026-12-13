@@ -89,6 +89,14 @@ structure K where
   hlo           : UInt64
   hhi           : UInt64
 
+/-- `k` with `misa` replaced by `v`: the `K` the decoder and the jump check read in a step folded to a fixed
+`misa` (`Fast_Engine/Step.lean`: `stepFM`; `Profile_Fold.lean`). -/
+@[inline] def K.withMisa (k : K) (v : UInt32) : K := { k with misa := v }
+
+@[simp] theorem K.withMisa_self (k : K) : k.withMisa k.misa = k := rfl
+
+theorem K.withMisa_of_eq {k : K} {v : UInt32} (h : k.misa = v) : k.withMisa v = k := by subst h; rfl
+
 /-- The state of `Fast_Engine`, as a record (the run loop takes its fields as arguments). -/
 structure M where
   pc       : UInt32

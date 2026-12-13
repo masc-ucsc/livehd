@@ -13,7 +13,8 @@ open LIFTRVSail Fast_Engine LIFTRV Arch_Model
 /-- One step of `Fast_Engine`, on the state's fields, is `Arch_Model`'s driver step on the view. -/
 theorem stepF_spec (m : M) (h : Inv m) :
     RSpec m (stepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
-  unfold stepF
+  unfold stepF stepFM
+  dsimp only [K.withMisa_self]
   split
   next hg =>
     simp only [Bool.and_eq_true] at hg

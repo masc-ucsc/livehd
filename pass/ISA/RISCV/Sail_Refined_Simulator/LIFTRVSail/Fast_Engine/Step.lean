@@ -152,25 +152,29 @@ reads the pages) is gone, so the pages are no longer shared and `copyBack` chang
     .next pc x pages minstret mcycle mtime mip minc false k
   else .next pc x pages minstret mcycle mtime mip minc true k
 
-/-- One step on the state's fields. -/
-@[inline] def stepF (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
+/-- One step on the state's fields, with the decoder and the jump check reading `misa` from `mi` (`kd`, `k`
+with `misa := mi`) and everything else from `k`. `stepF` is it at `mi = k.misa`; the loop folded to the profile's
+`misa` (`Profile_Fold.lean`) calls it at that value as a literal, which the compiler folds into the decoder and
+the jump check (`kd` is read only through its fields, so it is never built). -/
+@[inline] def stepFM (mi pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
+  let kd := k.withMisa mi
   if noIrq mip k && ramOK k pc 3 then
     let nx := pc + 4
     let r (v : UInt32) (rd : Reg) : R := fin nx (rset x rd v) pages minstret mcycle mtime mip cnt k
     let go (t : UInt32) : R :=
-      if jumpOK k t then fin t x pages minstret mcycle mtime mip cnt k
+      if jumpOK kd t then fin t x pages minstret mcycle mtime mip cnt k
       else slowF pc x pages minstret mcycle mtime mip minc cnt k
-    match fastDecode (rd32 pages pc) (k.misa &&& 0x1000 != 0) with
+    match fastDecode (rd32 pages pc) (kd.misa &&& 0x1000 != 0) with
     | .lui rd imm => r imm rd
     | .auipc rd imm => r (pc + imm) rd
     | .jal rd imm =>
       let t := pc + imm
-      if jumpOK k t then fin t (rset x rd nx) pages minstret mcycle mtime mip cnt k
+      if jumpOK kd t then fin t (rset x rd nx) pages minstret mcycle mtime mip cnt k
       else slowF pc x pages minstret mcycle mtime mip minc cnt k
     | .jalr rd rs1 imm =>
       let t := (rget x rs1 + imm) &&& 0xFFFFFFFE
-      if jumpOK k t then fin t (rset x rd nx) pages minstret mcycle mtime mip cnt k
+      if jumpOK kd t then fin t (rset x rd nx) pages minstret mcycle mtime mip cnt k
       else slowF pc x pages minstret mcycle mtime mip minc cnt k
     | .beq a b imm => if rget x a == rget x b then go (pc + imm) else fin nx x pages minstret mcycle mtime mip cnt k
     | .bne a b imm => if rget x a != rget x b then go (pc + imm) else fin nx x pages minstret mcycle mtime mip cnt k
@@ -235,6 +239,11 @@ reads the pages) is gone, so the pages are no longer shared and `copyBack` chang
     | .fence => fin nx x pages minstret mcycle mtime mip cnt k
     | .slow => slowF pc x pages minstret mcycle mtime mip minc cnt k
   else slowF pc x pages minstret mcycle mtime mip minc cnt k
+
+/-- One step on the state's fields. -/
+@[inline] def stepF (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
+    (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
+  stepFM k.misa pc x pages minstret mcycle mtime mip minc cnt k
 
 /-! ## The step and the run, on the record -/
 

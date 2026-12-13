@@ -64,6 +64,7 @@ import LIFTRVSail.Block_Dispatch.Step
 import LIFTRVSail.Engine_Knobs
 import LIFTRVSail.Block_Engine.Step
 import LIFTRVSail.Fast_Engine.Ckpt
+import LIFTRVSail.Profile_Fold
 
 namespace LIFTRVSail
 

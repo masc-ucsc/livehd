@@ -661,6 +661,34 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Fast_Arch_Proof.rX_bits_view
 #audit_axioms LIFTRVSail.Fast_Arch_Proof.wX_bits_view
 #audit_axioms LIFTRVSail.Fast_Arch_Proof.xOfArch_zero
+-- LIFT-B: the engines folded to the profile's `misa` (`Profile_Fold.lean`): each engine's run equals its run with
+-- the folded loop (`@[csimp]`), so the compiled engines run the folded loops and every engine theorem holds of them
+#audit_axioms LIFTRVSail.Fast_Engine.K.withMisa_self
+#audit_axioms LIFTRVSail.Fast_Engine.K.withMisa_of_eq
+#audit_axioms LIFTRVSail.Profile_Fold.fin_next_k
+#audit_axioms LIFTRVSail.Profile_Fold.slowF_ne_next
+#audit_axioms LIFTRVSail.Profile_Fold.stepFM_next_k
+#audit_axioms LIFTRVSail.Profile_Fold.armK_next_k
+#audit_axioms LIFTRVSail.Profile_Fold.genStepFM_next_k
+#audit_axioms LIFTRVSail.Profile_Fold.profileMisa_eq
+#audit_axioms LIFTRVSail.Profile_Fold.init_misa
+#audit_axioms LIFTRVSail.Profile_Fold.stepFM_eq
+#audit_axioms LIFTRVSail.Profile_Fold.stepF_next_k
+#audit_axioms LIFTRVSail.Profile_Fold.loopFP_eq
+#audit_axioms LIFTRVSail.Profile_Fold.run_eq_runFP
+#audit_axioms LIFTRVSail.Profile_Fold.genStepFM_eq
+#audit_axioms LIFTRVSail.Profile_Fold.genStepF_next_k
+#audit_axioms LIFTRVSail.Profile_Fold.genLoopFP_eq
+#audit_axioms LIFTRVSail.Profile_Fold.genRun_eq_genRunFP
+#audit_axioms LIFTRVSail.Profile_Fold.stepCFM_eq
+#audit_axioms LIFTRVSail.Profile_Fold.stepCFM_of_eq
+#audit_axioms LIFTRVSail.Profile_Fold.loopCP_eq
+#audit_axioms LIFTRVSail.Profile_Fold.run_eq_runCP
+#audit_axioms LIFTRVSail.Profile_Fold.execBlockFM_eq
+#audit_axioms LIFTRVSail.Profile_Fold.enterBlockFM_eq
+#audit_axioms LIFTRVSail.Profile_Fold.enterBlockFM_of_eq
+#audit_axioms LIFTRVSail.Profile_Fold.loopBP_eq
+#audit_axioms LIFTRVSail.Profile_Fold.run_eq_runBP
 -- G4's speed passes (`Fast_Engine/Mem.lean`, `Cache_Dispatch/Step.lean`, `Block_Dispatch/Step.lean`): each compiled
 -- form equals the form the proofs use (`@[csimp]`), so every existing theorem holds of the compiled code
 #audit_axioms LIFTRVSail.Fast_Engine.pageOff_le

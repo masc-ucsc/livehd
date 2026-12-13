@@ -86,8 +86,8 @@ theorem stepF_stop (m : M) (pc' x' pages' minstret' mcycle' mtime' mip' minc' cn
     (h : stepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k =
       .stop pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') :
     (⟨pc', x', pages', minstret', mcycle', mtime', mip', minc', cnt', k'⟩ : M) = m := by
-  unfold stepF at h
-  dsimp only at h
+  unfold stepF stepFM at h
+  dsimp only [K.withMisa_self] at h
   split at h
   · generalize fastDecode (rd32 m.pages m.pc) (m.k.misa &&& 0x1000 != 0) = d at h
     cases d <;> dsimp only at h <;> (repeat' split at h) <;>
