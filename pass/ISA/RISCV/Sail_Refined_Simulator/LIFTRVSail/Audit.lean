@@ -29,6 +29,7 @@ import LIFTRVSail.Generated_Engine.Funs
 import LIFTRVSail.Generated_Engine.Sound
 import LIFTRVSail.RTL_Link
 import LIFTRVSail.Pico_Commit
+import LIFTRVSail.Pico_Commit_Arch
 import LIFTRVSail.Instruction_Code.Hand_Arms_Sound
 import LIFTRVSail.Instruction_Code.Generated_Arms_Sound
 import LIFTRVSail.Step_Dispatch.Sound
@@ -735,3 +736,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.PicoCommit.loadData_eq
 #audit_axioms LIFTRVSail.PicoCommit.recsOK
 #audit_axioms LIFTRVSail.PicoCommit.obeys
+#audit_axioms LIFTRVSail.PicoCommit.step_cross
+#audit_axioms LIFTRVSail.PicoCommit.trace_cross
+#audit_axioms LIFTRVSail.PicoCommit.commits_cross
+#audit_axioms LIFTRVSail.PicoCommit.commits_arch

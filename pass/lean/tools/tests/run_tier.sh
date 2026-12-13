@@ -35,7 +35,10 @@
 #          fixtures, lgraph-sim's command line), the operator corpus on every engine against ref
 #          (opcorpus_test.sh, interpreted), sym_observe_test, LIFT's RTL theorem on a toy design
 #          (rtl_toy_test.sh: the refinement-map check on fixtures/rtl_toy, passing and failing, and
-#          LIFT.RTLToy.rtl_streams applied to the emitted verdicts), the wired product of two checked
+#          LIFT.RTLToy.rtl_streams applied to the emitted verdicts), LIFT's commit level on a toy core
+#          with an RVFI-style port (rtl_commit_toy_test.sh: fixtures/commit_toy, the core passing, its
+#          mutant failing, LIFT.CommitToy.rtl_streams applied to the verdicts), the commit level's
+#          certificates (lift_commit_cert_gen: commit_cert_test.sh --text-only), the wired product of two checked
 #          designs (wire_toy_test.sh: fixtures/wire_toy, a producer and a consumer wired by one
 #          registered channel, their mutants failing, Check.refmap_wire1 applied to the four
 #          verdicts, the consumer's assumption from the producer's guarantee), the product check
@@ -78,7 +81,9 @@
 #          same as fast at every step; each program cut at half its steps, saved and resumed on
 #          another engine),
 #          LIFT's bridge, Arch_Model equal to the Sail model on ClassI (lift_bridge: lake builds
-#          LIFTRVSail.Sail_Bridge.Audit, every gate line with only the standard axioms), the
+#          LIFTRVSail.Sail_Bridge.Audit, every gate line with only the standard axioms), C_pico equal
+#          to the pico profile's commit step (lift_commit_cert: commit_cert_test.sh, lake builds
+#          LIFTRVSail.Pico_Commit_Cert.Audit, every gate line with only the standard axioms), the
 #          exporter's oracles (pass/lean/Exporter/Frontend/scripts/*_oracle.sh: small designs
 #          exported by lhd, every Lean route on their certificates against iverilog on the source,
 #          and the value gates on the real scanner's certificates), all 21 in one test (about 30
@@ -295,6 +300,14 @@ run_test sym_observe_test '^PASS sym_observe_test' env OUT="$OUT/out_observe" ba
 # LIFT's RTL theorem on a toy design (milestone M3a): the refinement-map check on the committed toy
 # certificates (the design passes, its mutant fails), and LIFT.RTLToy.rtl_streams applied to the verdicts
 run_test rtl_toy_test '^PASS rtl_toy_test' env OUT="$OUT/out_rtl_toy" bash "$SCRIPT_DIR/rtl_toy_test.sh"
+# LIFT's commit level (milestone M3c) on a toy: a toy core with an RVFI-style port passes its check against
+# the toy profile's commit spec C_toy, its mutant fails, LIFT.CommitToy.rtl_streams applied to the verdicts
+run_test rtl_commit_toy_test '^PASS rtl_commit_toy_test' env OUT="$OUT/out_rtl_commit_toy" \
+  bash "$SCRIPT_DIR/rtl_commit_toy_test.sh"
+# the commit level's certificates (M3c): C_pico's and C_toy's generated files are their writers', C_pico
+# against a Python transcription of the profile on random states and its control, no forbidden word
+run_test lift_commit_cert_gen '^PASS commit_cert_test: ' bash "$SR/tests/commit_cert_test.sh" \
+  "$OUT/lift_commit_cert_gen" --text-only
 # the wired product of two checked designs (Check.refmap_wire1) on a toy: a producer and a consumer
 # wired by one registered channel, their mutants failing, the composed theorem on the four verdicts
 run_test wire_toy_test '^PASS wire_toy_test' env OUT="$OUT/out_wire_toy" bash "$SCRIPT_DIR/wire_toy_test.sh"
@@ -392,6 +405,9 @@ if [[ "$TIER" == full ]]; then
   # LIFT route 1's bridge: Arch_Model equal to the Sail model on ClassI, kernel-only, under its axiom gate
   run_test lift_bridge '^PASS bridge_test: .*gate lines with only propext' bash "$SR/tests/bridge_test.sh" \
     "$OUT/out_lift_bridge"
+  # C_pico proved equal to the pico profile's commit step (M3c): lake builds LIFTRVSail.Pico_Commit_Cert.Audit
+  run_test lift_commit_cert '^PASS commit_cert_test: .*gate lines with only propext' \
+    bash "$SR/tests/commit_cert_test.sh" "$OUT/out_lift_commit_cert"
   if [[ -n "${SAIL_ROOT:-}" && -n "${SAIL_RISCV:-}" ]]; then
     run_test lift_sail_regen '^PASS check_intake: .*byte for byte' env STRICT=1 \
       bash "$SR/Sail/intake/check_intake.sh" "$OUT/out_lift_regen"

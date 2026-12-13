@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "kind": "lean_design_io",
+  "top": "toyC",
+  "runtime_input_arity": 2,
+  "inputs": [
+    {
+      "name": "clk",
+      "ordinal": 0,
+      "width": 1,
+      "used_by_model": false
+    },
+    {
+      "name": "rsp",
+      "ordinal": 1,
+      "width": 2,
+      "used_by_model": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "ok",
+      "ordinal": 0,
+      "width": 1,
+      "used_by_model": true
+    },
+    {
+      "name": "tag",
+      "ordinal": 1,
+      "width": 2,
+      "used_by_model": true
+    },
+    {
+      "name": "o1",
+      "ordinal": 2,
+      "width": 2,
+      "used_by_model": true
+    },
+    {
+      "name": "o2",
+      "ordinal": 3,
+      "width": 2,
+      "used_by_model": true
+    },
+    {
+      "name": "o3",
+      "ordinal": 4,
+      "width": 2,
+      "used_by_model": true
+    },
+    {
+      "name": "o4",
+      "ordinal": 5,
+      "width": 2,
+      "used_by_model": true
+    }
+  ],
+  "clocks": [
+    {
+      "name": "clk",
+      "ordinal": 0,
+      "implicit": false
+    }
+  ],
+  "flops": [
+    {
+      "name": "ph",
+      "ordinal": 0,
+      "width": 2
+    },
+    {
+      "name": "pc",
+      "ordinal": 1,
+      "width": 2
+    },
+    {
+      "name": "insn",
+      "ordinal": 2,
+      "width": 2
+    },
+    {
+      "name": "ld",
+      "ordinal": 3,
+      "width": 2
+    },
+    {
+      "name": "acc",
+      "ordinal": 4,
+      "width": 2
+    }
+  ],
+  "memories": []
+}

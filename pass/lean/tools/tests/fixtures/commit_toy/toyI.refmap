@@ -1,0 +1,20 @@
+# toyI against the toy commit spec C_toy through its RVFI-style port (tests/rtl_commit_toy_test.sh):
+# on every cycle where rvfi_valid is 1, three slots (fetch, mem, wb) present the commit record's words
+# and take the instruction word and the load data; every other cycle is a stutter
+impl toyI.dcert
+spec toyC.dcert
+reset 0
+alpha ph a_ph
+alpha pc a_pc
+alpha insn a_zero
+alpha ld a_zero
+alpha acc a_acc
+init ph 0
+init pc 0
+init insn 0
+init ld 0
+init acc 0
+chan c allow:ok resp:rsp obs:tag,o1,o2,o3,o4
+slot c out:rvfi_valid resp:out:c_insn obs:out:k0,out:c_pc,out:z2,out:z2,out:z2
+slot c out:rvfi_valid resp:out:c_rdata obs:out:k1,out:c_addr,out:c_rmask,out:c_wmask,out:c_wdata
+slot c out:rvfi_valid resp:out:z2 obs:out:k2,out:c_rd,out:c_value,out:c_trap,out:c_pcnext

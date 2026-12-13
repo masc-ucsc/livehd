@@ -2,6 +2,11 @@
 /-
 # LIFT, RISC-V route 1: the `pico` profile at commit level (milestone M3c, instance B)
 
+TEMPORARY: to be replaced by the user's spec. `accOf`, `retOf` and `sem` (the commit record of an
+instruction: its access and its retirement) are written by hand from the profile's definitions; they are
+not generated from `Arch_Model` or Sail. What ties them to `Arch_Model`: the profile is `Arch_Model` on the
+pico platform (R1-L6), and the records' pc, word and trap are `Arch_Model`'s (`commits_arch`).
+
 `LIFT.Commit` (`LIFT/Commit.lean`) is the commit-level spec of a profile: one commit record per
 instruction, the instruction word and the load data as inputs. This module is its instance for the
 `pico` profile (`Pico_Profile.lean`: PicoRV32's RV32I, traps halt), from the profile's own
@@ -28,6 +33,8 @@ equal to `Arch_Model` on the pico platform (`Pico_Arch_Proof.lean`, `Pico.step_e
   instructions but the previous one (PicoRV32 fetches the next word before an instruction's data
   access: `Pico_Profile.lean`, rule 5), each load the image after all earlier stores (`envMem`).
   **`obeys`**: the reference's run obeys it (`hEP`).
+- The cross-check with the bus level (M3b): **`commits_cross`**: the commit records' (pc, word, trap)
+  are the retirement entries (`Tx.commit`) of the bus-level record `trace img n`, in order.
 
 Mathlib-free, kernel-only.
 -/
@@ -289,5 +296,54 @@ theorem obeys (img : HDLProof.Run.Image) :
     View.annot sem (by decide) ref view (fun _ => True) (fun s _ hd s' hs => ⟨trivial, step_ok s hd s' hs⟩)
       trivial n]
   exact MemIf.obeysA_recs memIf (imageByte img) _ [] (recsOK img n)
+
+/-! ## The cross-check with the bus level (M3b) -/
+
+/-- A bus-level record's retirement entry (`Tx.commit`): its pc, word and trap. -/
+def commitOf : Tx → Option (BitVec 32 × BitVec 32 × Bool)
+  | .commit pc w t => some (pc, w, t)
+  | .bus _ _ => none
+
+/-- A commit record's pc, word and trap. -/
+def pit (c : Rec 32 32 4) : BitVec 32 × BitVec 32 × Bool := (c.pc, c.insn, c.ret.trap)
+
+/-- Each step: its commit record's (pc, word, trap) is its bus-level record's one retirement entry. -/
+theorem step_cross (s : State) : (view.recs sem s).map pit = (txs s).filterMap commitOf := by
+  cases hst : s.status with
+  | reset => simp [View.recs, view, hst, txs, next, issue, commitOf, List.filterMap_cons, List.filterMap_nil]
+  | halt => simp [View.recs, view, hst, txs, next]
+  | run =>
+    have hr : view.recs sem s = [sem.record ⟨s.pc, s.x⟩ s.w (loadData s)] := by simp [View.recs, view, hst]
+    have hx : txs s = (exec s).2 := by simp [txs, next, hst]
+    rw [hr, hx]
+    obtain ⟨e, he⟩ : ∃ e, effect (decode s.w) s.pc s.x = e := ⟨_, rfl⟩
+    cases e with
+    | next rd v => simp [exec, he, issue, commitOf, pit, Sem.record, sem, retOf, List.filterMap_cons, List.filterMap_nil]
+    | jump rd v t =>
+      by_cases h : misTarget t <;> simp [exec, he, issue, commitOf, pit, Sem.record, sem, retOf, List.filterMap_cons, List.filterMap_nil, h, trapRet]
+    | branch taken t =>
+      cases taken <;> by_cases h : misTarget t <;>
+        simp [exec, he, issue, commitOf, pit, Sem.record, sem, retOf, List.filterMap_cons, List.filterMap_nil, h, trapRet]
+    | load wd u rd a =>
+      by_cases h : misaligned wd a <;> simp [exec, he, issue, commitOf, pit, Sem.record, sem, retOf, List.filterMap_cons, List.filterMap_nil, h, trapRet]
+    | store wd a v =>
+      by_cases h : misaligned wd a <;> simp [exec, he, issue, commitOf, pit, Sem.record, sem, retOf, List.filterMap_cons, List.filterMap_nil, h, trapRet]
+    | illegal => simp [exec, he, issue, commitOf, pit, Sem.record, sem, retOf, List.filterMap_cons, List.filterMap_nil, trapRet]
+
+theorem trace_cross (r : State) :
+    ∀ n, (ref.trace (view.recs sem) r n).map pit = (ref.trace txs r n).filterMap commitOf
+  | 0 => rfl
+  | n + 1 => by
+    simp only [IsaRef.trace, List.map_append, List.filterMap_append, trace_cross r n]
+    split
+    · rw [step_cross]
+    · rfl
+
+/-- **The commit level and the bus level retire the same instructions**: the commit records of `n`
+steps from an image, each as its (pc, word, trap), are the retirement entries of the bus-level record
+of the same `n` steps (`trace img n`, M3b's left side), in order. -/
+theorem commits_cross (img : HDLProof.Run.Image) (n : Nat) :
+    (commits img n).map pit = (trace img n).filterMap commitOf :=
+  trace_cross _ n
 
 end LIFTRVSail.PicoCommit

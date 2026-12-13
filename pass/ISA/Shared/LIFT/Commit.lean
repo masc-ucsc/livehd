@@ -57,6 +57,13 @@ environment that answers each fetch and load from the memory after the earlier s
 fetches the next word before an instruction's data access (PicoRV32) does. `envInts` is the same on
 the certificate's words.
 
+## Through a certificate of the spec (`hP` and `hEP` of `fast_rtl_streams`)
+
+Given a one-to-one refinement of `spec P` by a certificate's channel spec (`SpecRefines` with
+`OneToOne`, words `Obs.ints`, responses `rsInts`), proved once per profile: `View.refinesC` (the
+reference's run refines the certificate: `hP`), `View.streamC` (its stream is the records' words,
+`recInts`), `View.obeysC` (it obeys the memory on the certificate's words: `hEP`).
+
 Mathlib-free, no ISA.
 -/
 import LIFT.RTL

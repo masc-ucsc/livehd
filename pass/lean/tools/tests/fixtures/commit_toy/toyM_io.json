@@ -1,0 +1,43 @@
+{
+  "schema_version": 2,
+  "kind": "lean_design_io",
+  "top": "toyM",
+  "runtime_input_arity": 4,
+  "inputs": [
+    {"name": "clk", "ordinal": 0, "width": 1, "used_by_model": false},
+    {"name": "dmem", "ordinal": 1, "width": 2, "used_by_model": true},
+    {"name": "go", "ordinal": 2, "width": 1, "used_by_model": true},
+    {"name": "imem", "ordinal": 3, "width": 2, "used_by_model": true}
+  ],
+  "outputs": [
+    {"name": "a_acc", "ordinal": 0, "width": 2, "used_by_model": true},
+    {"name": "a_pc", "ordinal": 1, "width": 2, "used_by_model": true},
+    {"name": "a_ph", "ordinal": 2, "width": 2, "used_by_model": true},
+    {"name": "a_zero", "ordinal": 3, "width": 2, "used_by_model": true},
+    {"name": "c_addr", "ordinal": 4, "width": 2, "used_by_model": true},
+    {"name": "c_insn", "ordinal": 5, "width": 2, "used_by_model": true},
+    {"name": "c_pc", "ordinal": 6, "width": 2, "used_by_model": true},
+    {"name": "c_pcnext", "ordinal": 7, "width": 2, "used_by_model": true},
+    {"name": "c_rd", "ordinal": 8, "width": 2, "used_by_model": true},
+    {"name": "c_rdata", "ordinal": 9, "width": 2, "used_by_model": true},
+    {"name": "c_rmask", "ordinal": 10, "width": 2, "used_by_model": true},
+    {"name": "c_trap", "ordinal": 11, "width": 2, "used_by_model": true},
+    {"name": "c_value", "ordinal": 12, "width": 2, "used_by_model": true},
+    {"name": "c_wdata", "ordinal": 13, "width": 2, "used_by_model": true},
+    {"name": "c_wmask", "ordinal": 14, "width": 2, "used_by_model": true},
+    {"name": "k0", "ordinal": 15, "width": 2, "used_by_model": true},
+    {"name": "k1", "ordinal": 16, "width": 2, "used_by_model": true},
+    {"name": "k2", "ordinal": 17, "width": 2, "used_by_model": true},
+    {"name": "rvfi_valid", "ordinal": 18, "width": 1, "used_by_model": true},
+    {"name": "z2", "ordinal": 19, "width": 2, "used_by_model": true}
+  ],
+  "clocks": [
+    {"name": "clk", "ordinal": 0, "implicit": false}
+  ],
+  "flops": [
+    {"name": "acc", "ordinal": 0, "width": 2, "sim": "acc"},
+    {"name": "halted", "ordinal": 1, "width": 1, "sim": "halted"},
+    {"name": "pc", "ordinal": 2, "width": 2, "sim": "pc"}
+  ],
+  "memories": []
+}
