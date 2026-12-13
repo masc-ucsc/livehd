@@ -1,8 +1,9 @@
 # LIFT, RISC-V route 1 on RV64IMAC in Machine mode (milestone G5c, stage 1; prefix `LIFTRV64Sail`)
 
 Route 1 (`README.md`) turns Sail's RV32IMC model into a proved simulator. G5c gives LIFT a second ISA
-configuration of the same route: Sail's RV64 model, so that the Linux CVA6 (`cv64a6_imafdc_sv39`) can be run
-against LIFT commit by commit. Stage 1 is RV64IMAC with Zicsr, Zicntr and Zifencei, Machine mode only. Stages 2
+configuration of the same route: Sail's RV64 model, so that an RV64 core's RVFI trace can be compared with LIFT
+commit by commit (such a comparison, with a core's own harness and profile, lives in a separate design
+repository; LiveHD holds the generic tools). Stage 1 is RV64IMAC with Zicsr, Zicntr and Zifencei, Machine mode only. Stages 2
 (S/U and Sv39), 3 (F/D) and 4 (B, Zcb, Zicond) are later (the last section says what they need from here).
 
 ## What is proved, and what is not
@@ -19,7 +20,7 @@ Status on 2026-12-13 (G5c stage 1):
 | **`SailPrim`'s equations** (a register read, the pc reads, `jump_to` on an even target, the data loads and stores, LR's and SC's accesses with the reservation, the AMO's physical accesses, the CSR check, the CSR read and legalized write of a checked CSR, MRET's handler: 24 fields) | **proved** for every Sail state that holds an `Arch_Model` machine in Machine mode: `Sail_Bridge.SailPrim.of_rel : Rel a s → a.priv = .machine → SailPrim s` (`PrimRel.lean`; the CSR fields from `Csr.lean`), on the standard axioms. So each per-kind theorem holds for every such state under its side condition `ReadSide` alone. In User mode (reached only by an MRET while `mstatus.MPP` holds its reset value 0b00) Sail's translation stops with an internal error (its `translationMode` reads `architecture(Supervisor)`, `mstatus.SXL` = 0 with S off: `core/types.sail:61`), so its loads and stores have no equation there, while `Arch_Model` translates Bare. The equations for every state (`wX_bits`, `set_next_pc`, `writeReg`, the reservation's cancel) are proved too |
 | **`Arch_Model` = Sail per instruction** (route 1's RV32 `exec_isem`: both run the same term, and a simulation `Rel` between the two states makes the runs agree, `Stmt.run_sim`) | **proved for all 135 kinds**: `Sail_Bridge.exec_isem64 : Rel a s → a.priv = .machine → covered i → ExecSide a i → ExecRel a s i` (`Exec.lean`): for every instruction of `semOf`'s or `semOfC`'s tables, Sail's `execute (Instr.toSail i)` returns `resToSail (Arch_Model.execute a i).1` in a state related to `(Arch_Model.execute a i).2`. The side condition `ExecSide` is on `Arch_Model`'s machine: a jump or branch target even, a load's or store's bytes in RAM outside the CLINT and the HTIF window (aligned or not), an AMO's address aligned there; under `Rel` it gives the reader's `ReadSide` (`Rel.readSide`). Composed from `semOf.sound` (the AMO fix-up idle: no access faults, `exec_noLF`), the simulation (`sail_sim64_run`, with `csrsIn` by evaluation and `AccessOKX` per kind) and the reader's `sail_read64.<NAME>` with `SailPrim.of_rel`. Machine mode is a hypothesis: in User mode Sail's loads and stores stop with an internal error (above). Under it: the relation and the control layer's pieces under it are proved (`Sail_Bridge/Rel.lean`; `Mem.lean`: RAM reads and writes, the memory map, Bare translation, `vmem_read`/`vmem_write` on RAM; `Csr.lean`: the access check for every CSR number, the reads of the 21 accessible CSRs, the legalized writes of the 13 writable ones, MRET's handler; `Trap.lean`: trap entry and `handle_exception`/`handle_interrupt`; `Clock.lean`: `should_inc_minstret`, the pending interrupt, `tick_clock`; route 1's RV32 `Rel` at RV64: x1..x31, the registers `Arch_Model` models or takes as constants, every RAM byte, the invariants `Inv` of the reachable states (the privilege not Supervisor, `mstatus.MPP` 0b00 or 0b11, MPRV 0, a direct or vectored trap vector, an even pc; `Inv.init`: they hold at reset, where MPP is 0b00); register reads, `rX_bits`, `wX_bits` and the step's register writes keep it; MRET from MPP 0b00 enters User mode in both models). **The simulation is proved**: `Sail_Bridge.sailSim64 : Sim archIface sailIface64 Rel memOK64 csrRd64 csrWr64` (`Sim.lean`: memory where its bytes are in RAM outside the CLINT and the HTIF window, `MemOK`; the CSRs read at a literal number, `mstatus`, `misa` and the reservation's two numbers; the reservation written at its two numbers; CSR reads and writes where `Arch_Model`'s check passes; the privilege, the check and MRET's return everywhere), and with it `sail_sim64`: a term run on both from related states ends with the same outcome in related states, given `Stmt.AccessOKX` (the shared `Stmt.AccessOK`, with LR's and SC's `wrcsr` at the reservation's numbers accepted; `Stmt.exec_simX` is the shared `Stmt.exec_sim` for it). Tested: `lift_run64` and Sail agree on all 101 riscv-tests, commit for commit (below) |
 | **The decoders** (`Arch_Model.ext_decode`, `Arch_Model.ext_decode_compressed`, written by hand) | **proved equal to Sail's for every word**, the state kept: `Sail_Bridge.ext_decode_eq` (every 32-bit word with low bits 0b11) and `Sail_Bridge.ext_decode_compressed_eq` (every 16-bit parcel: `Arch_Model`'s instruction with Zca on, `C_ILLEGAL` with Zca off, which Sail's `run_hart_active` then drops for `Illegal_Instruction`, as `Arch_Model`'s does without decoding), under `DecRegs m s`: Sail's `misa` read gives `m`'s, and Sail's `currentlyEnabled Ext_Zicfilp` gives `Arch_Model`'s (`DecRegs.of_regs` builds it from the reads of `misa`, the privilege, `mseccfg`, `menvcfg`, `senvcfg`). Kernel-checked, split per opcode group (`Sail_Bridge/Decode{Base,A,B,C,D,Cmp,}.lean`), 92 gate lines on the standard axioms. Also tested: `lift_decode64` on 2.9 million decodes |
-| fetch, traps, interrupts, the CSR file, the memory map (the rest of the control layer, written by hand) | not proved equal to Sail's; tested by the riscv-tests and the CVA6 comparison |
+| fetch, traps, interrupts, the CSR file, the memory map (the rest of the control layer, written by hand) | not proved equal to Sail's; tested by the riscv-tests |
 | Sail's translation of the RISC-V spec into Lean | tested: the oracle against Spike and Sail's C emulator |
 
 The AMO fix-up (`Arch_Model/Exec.lean`): Sail's AMO reads with the access type `ReadWrite`, whose fault is the
@@ -30,7 +31,7 @@ into Sail's cause. The bridge covers AMOs in RAM outside the MMIO windows (`Read
 
 - RV64 is a second configuration of route 1 (a Sail model refined into a simulator), not a new route, so it lives
   in route 1's folder (plan section 1.1: one folder per ISA family, one per route) and shares its intake
-  (`Sail/intake`, one script with a profile) and its tests folder (`tests/rv64_*`, `tests/cva6*`).
+  (`Sail/intake`, one script with a profile) and its tests folder (`tests/rv64_*`).
 - It has its own prefix, `LIFTRV64Sail` (`source_roots.tsv`, a lake library, `LIFTRV64Sail.Audit` a root of
   `.build-proj.sh`), because its Sail model is another Lean library (`LeanRV64IMAC`: 64-bit `xlenbits`, its own
   `Register` and `instruction` types), and because the RV32 modules (`LIFTRVSail`) keep their statements unchanged
@@ -73,26 +74,12 @@ the same number of instructions from the entry to the `tohost` write on 83; rv64
 LR/SC loop on Spike (Spike's SC failed once, which the spec allows; Sail's and LIFT's did not), and rv64ui-p-ma_data
 takes another path to its failure.
 
-## CVA6 against LIFT (`tests/rv64_cva6_test.sh`)
+## A core against LIFT
 
-- **The core**: CVA6 at aa4f5a54, `cv64a6_imafdc_sv39` (2 commit ports), built with Verilator 5.048 by
-  `tests/cva6/build.sh` from a clean copy of the commit, with a second tracer (`tests/cva6/rvfi_commit_tracer.sv`:
-  one line per RVFI commit, port 0 first) and CVA6's ELF-loading DPI functions on upstream Spike's libfesvr
-  (`tests/cva6/fesvr_dpi_port.cc`). About 3.5 min and 3.3 GB to build; 0.5 s and 530 MB per program.
-- **The comparison** (`tests/cva6_compare.py`): every event of the core's RVFI trace, ordered by `rvfi_order`, against
-  `lift_run64`'s commit log: privilege, pc, instruction, register write, memory access (address; store data on the
-  stored width), exceptions and interrupts. Explained classes, each a configuration difference or an RVFI reporting
-  habit, are counted and the comparison goes on (the counters; `misa` and the id CSRs; CSRs one configuration has
-  and the other has not, with the probe's block; the core's User mode where stage 1 stays in Machine mode; LR/SC and
-  AMO reporting; the end of test). Any other difference ends the program's comparison.
-- **Results** (`tests/cva6_expected.tsv`, 2026-12-13): 101 programs, 34,974 events compared. 95 the same up to the
-  classes. 6 diverge, none a LIFT bug:
-  - core deviations: rv64mi-p-access (the core fetches at 0x80000000800001f0, where no memory is, with no access
-    fault; FAIL(2) on the core), rv64mi-p-breakpoint (no debug triggers: `tselect` is illegal; FAIL(2) on the core),
-    rv64mi-p-ma_fetch (`misa` is read-only on the core, writable in Sail's configuration: a profile setting);
-  - out of stage 1's scope: rv64mi-p-csr, rv64mi-p-illegal, rv64mi-p-scall (they probe User and Supervisor modes,
-    which the core has and stage 1 has not).
-- The core passes 98 of the 101 programs on its own (ma_data, access and breakpoint fail).
+`lift_run64`'s commit log (`formats/commit_log.md`, "RV64") carries what a comparison with a core's RVFI trace needs:
+the privilege, the pc, the instruction, the register write, the memory access (virtual and physical address, store
+data), exceptions and interrupts. A core's harness, its profile (its deviations from Sail's configuration) and its
+expected results live in that core's design repository, built against a LiveHD clone; none is in LiveHD.
 
 ## What is here
 
@@ -106,7 +93,7 @@ takes another path to its failure.
 | `LIFTRV64Sail/Sail_Bridge/` | `Iface` (`sailIface64`), `Prim` (`SailPrim`, the equations for every state), `ReadCfg` (the reading's configuration), `Read` (the tables, the per-kind theorems), `Sys` (the CSR kinds and MRET), `Rel` (the relation to `Arch_Model`'s machine), `Mem` (memory under `Rel`), `Gen/Xregs` (the integer registers index by index, written by `gen_xregs64.py`), `Audit` (lake) |
 | `LIFTRV64Sail/Sail_Oracle/`, `LIFTRV64Sail/SailAudit.lean` | `lift_oracle64`, `lift_decode64` (the decoder against Sail's), the model's axiom gate (lake) |
 | `LIFTRV64Sail/Audit.lean` | the Sail-free axiom gate, a root of `.build-proj.sh` |
-| `tests/rv64_*.sh`, `tests/oracle_riscv_tests_rv64.tsv`, `tests/commit_diff64.py`, `tests/cva6_compare.py`, `tests/cva6_expected.tsv`, `tests/cva6/` | the tests (full tier: `lift_rv64_sail_oracle`, `lift_rv64_sail_riscv_tests`, `lift_rv64_sail_regen`, `lift_rv64_bridge`, `lift_rv64_decode`, `lift_rv64_riscv_tests`, `lift_rv64_cva6`, SKIP without a CVA6 build; quick tier: `lift_rv64_sail_intake`, and `.build-proj.sh` builds `LIFTRV64Sail.Audit`) |
+| `tests/rv64_*.sh`, `tests/oracle_riscv_tests_rv64.tsv`, `tests/commit_diff64.py` | the tests (full tier: `lift_rv64_sail_oracle`, `lift_rv64_sail_riscv_tests`, `lift_rv64_sail_regen`, `lift_rv64_bridge`, `lift_rv64_decode`, `lift_rv64_riscv_tests`; quick tier: `lift_rv64_sail_intake`, and `.build-proj.sh` builds `LIFTRV64Sail.Audit`) |
 
 ## Run the oracle and the bridge
 
@@ -125,8 +112,8 @@ python3 ../../pass/ISA/Generator/gen_isem_terms.py --profile rv64imac [--check]
   `lift_ext_off` list; `Arch_Model`'s control layer gains the S-mode CSRs, delegation, `SRET`, `SFENCE.VMA` and
   translation (its `translateAddr` is Bare today); the reading needs no change for the base kinds, but its
   `SailPrim.vread/vwrite` equations become translation-aware (a page walk is not an `ISem` effect: as in G5a, an
-  equation per access kind, now with the walk in the control layer). CVA6's User-mode runs then compare without
-  the `profile_priv` class, and the three out-of-scope programs come in.
+  equation per access kind, now with the walk in the control layer). A core's User-mode runs then compare with
+  LIFT's.
 - **Stage 3 (F/D):** waits for the IEEE-754 decision; `ISem` has no floating-point operators, and Sail's F/D call
   softfloat externs (`riscv_f64Add`, …), which the import file stubs.
 - **Stage 4 (B, Zcb, Zicond):** Sail modules and rows only; the spelling lemmas for Sail's bit-manipulation helpers
