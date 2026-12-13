@@ -1,7 +1,7 @@
 /-
 `Kit.PortF` -- formulas over a design's ports at a cycle and at the cycle before.
 
-Decision 2 of the AXI plan's X2: an assumption is a formula over ports, with a previous-cycle form,
+An assumption is a formula over ports, with a previous-cycle form,
 so that a neighbour's guarantee (a formula over ITS ports) discharges it through the wiring, with
 no reference to a monitor's internal state. The handshake rules need the previous cycle ("valid
 held until ready, payload stable": `prev valid & !prev ready -> valid & payload == prev payload`).

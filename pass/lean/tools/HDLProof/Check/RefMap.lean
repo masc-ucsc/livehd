@@ -69,7 +69,7 @@ inductive InitE where
   | free
   deriving Repr, Inhabited
 
-/-- The causal part of a map (decision 2 of the AXI plan's X2): what the assumption output means
+/-- The causal part of a map: what the assumption output means
 over ports, and what the design guarantees over ports, both at every cycle from the assumptions up
 to the cycle before. With it the composition theorem reads a leaf's assumption and its neighbours'
 guarantees on the wires, and discharges one by the other (`Check.RefMapWireN`). -/

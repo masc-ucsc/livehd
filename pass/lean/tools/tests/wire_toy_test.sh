@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# wire_toy_test.sh: the wired product of two checked designs (Check.refmap_wire1, theory extension 2
-# of the AXI plan) on a toy: a producer and a consumer wired by one registered channel. Needs no lhd:
+# wire_toy_test.sh: the wired product of two checked designs (Check.refmap_wire1)
+# on a toy: a producer and a consumer wired by one registered channel. Needs no lhd:
 # the certificates are lhd's exports, committed in fixtures/wire_toy/ (the .sv files are their
 # sources; the *Lit.lean files their Lean literals, cert_module.py's output).
 #

@@ -331,7 +331,7 @@ composed of knobs (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine_Knobs.lean`, 
   (`wr16F`, `wr32F`: check hoisting), the cache entry read in place (`stepCF`), and per-block fuel
   (`execBlockF`: the budget taken once per straight-line part of a run of blocks);
 - the measurements: reads alone 1.12 times the binary before (`fast` 1.28, `generated` 1.19, `fast+cache` 1.06, `generated+cache` 0.97, `fast+block` 1.20, `generated+block` 1.04); writes alone 1.05 times the binary before (`fast` 1.00, `generated` 1.00, `fast+cache` 1.12, `generated+cache` 1.01, `fast+block` 0.94, `generated+block` 1.26); the cache entry alone 1.04 times the binary before (`fast` 0.99, `generated` 1.01, `fast+cache` 1.30, `generated+cache` 0.96, `fast+block` 0.82, `generated+block` 1.25); per-block fuel alone 0.99 times the binary before (`fast` 1.00, `generated` 1.00, `fast+cache` 1.02, `generated+cache` 0.98, `fast+block` 0.98, `generated+block` 0.95); the four together 1.16;
-- not done: register promotion (in an interpreter registers are data). Its nearest steps were done in LIFT-B
+- not done: register promotion (in an interpreter registers are data). Its nearest steps were done on 2026-12-12
   (2026-12-13), each proved: the register file's size in its type (1.14 times the binary before it) and the
   engines folded to the profile's `misa` (1.01 times; the route README has the numbers per engine).
 - The block loops are large (6,000 to 13,000 lines of C), and an unrelated change moves their speed by up to

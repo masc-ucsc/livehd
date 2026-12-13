@@ -3,7 +3,7 @@ import HDLProof.Theory.Progress
 /-!
 # Spec refinement with outputs (`SpecRefinesO`, the `outOK` clause)
 
-Theory extension 1 of the AXI automated-abstraction plan. `SpecRefines sp1 sp2 P1` (`Compose`) says
+`SpecRefines sp1 sp2 P1` (`Compose`) says
 that each `sp1` event is a list of `sp2` events (`dec`) that is allowed and moves `π`'s state as the
 `sp1` event moves its own. It says nothing about what those `sp2` events PRESENT, so a vertical chain
 (RTL ⊑ L1 ⊑ L2 ⊑ spec) proved with it alone tells nothing about the words a master observes.

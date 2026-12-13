@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # RTL differential for an ASYNCHRONOUS reset that is a combinational function
-# of primary inputs (decision 2B; CORE-ET B05's DFT reset mux
+# of primary inputs (CORE-ET B05's DFT reset mux
 # `rst_n = scanmode ? scan_rst_n : rst_ni`).
 #
 # `SourceDesc.flopQAsync` reads its reset from ONE input ordinal, so the

@@ -239,7 +239,7 @@ module npers(input clk, input sel, input [7:0] x, output oka, output okb, output
   assign oka = 1'b1; assign okb = ~busy; assign ra_o = ra; assign rb_o = rb;
 endmodule
 EOF2
-# the causal part (decision 2 of the AXI plan's X2): an accumulator that adds x on the handshake
+# the causal part of a map: an accumulator that adds x on the handshake
 # v & rdy, with an assumption monitor of the handshake rule (valid held until ready, payload stable),
 # made of registers of the previous cycle
 cat > "$OUT/hs.sv" <<'EOF2'
@@ -478,7 +478,7 @@ run refmap    "REFINEMENT PROVED"  hs;     has_last '\[asm_port\] .*UNSAT'; has_
 run refmap    "NOT A REFINEMENT"   hs_ra;  has_last 'NOT A REFINEMENT \(step\): \[asm_port\]'
 run refmap    "NOT A REFINEMENT"   hs_g;   has_last 'NOT A REFINEMENT \(step\): \[guar#0\]'
 run refmap    "REFUSED"            hs_r1;  has_last 'REFUSED \(map side conditions'
-# the per-output Moore check (decision 3): hs's acc_o is a register, ok_o reads the inputs
+# the per-output Moore check: hs's acc_o is a register, ok_o reads the inputs
 run1 moore "MOORE OUTPUTS PROVED" hs_lean/hs.dcert out:acc_o
 run1 moore "NOT MOORE"            hs_lean/hs.dcert out:acc_o,ok_o; has_last 'NOT MOORE: \[ok_o\]'
 # the verified checkers refuse proofs from a lying solver (an empty LRAT file proves nothing),

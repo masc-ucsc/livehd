@@ -1,9 +1,9 @@
 /-
-`Check.MooreOut` -- a per-output Moore check with some inputs held (decision 3 of the AXI plan's X2).
+`Check.MooreOut` -- a per-output Moore check with some inputs held.
 
 `Compiler.Moore.isMoore` asks that NO output depend on ANY input in the same step, and it taints every
-flop with an asynchronous reset (its value reads the reset input in the same step). Every pulp flop
-has an asynchronous reset, so no pulp design passes it, although its registered outputs depend on
+flop with an asynchronous reset (its value reads the reset input in the same step). A design whose every flop
+has an asynchronous reset does not pass it, although its registered outputs depend on
 the inputs only through `rst_ni`. This check asks less:
 - only the outputs it names;
 - with the inputs it names HELD: two input vectors that agree on the held inputs (typically

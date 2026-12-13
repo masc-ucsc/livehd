@@ -18,7 +18,7 @@ open LIFTRVSail Fast_Engine LIFTRV
 
 /-- The invariant of `Fast_Engine`'s state: register entry 0 zero, the pages in shape, and the HTIF
 window's bounds those of `tohost`. (The register file's size, 33, is in its type, `Regs`; before
-LIFT-B it was a field here, `xsize`.) -/
+2026-12-12 it was a field here, `xsize`.) -/
 structure Inv (m : M) : Prop where
   x0 : m.x.toArray[0]? = some 0
   pages : PagesOK m.pages

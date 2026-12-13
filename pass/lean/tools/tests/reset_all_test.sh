@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# reset_all_test.sh: a reset cycle returns every flop to its reset value (Check.ResetAll, AXI plan
-# X2b: reset in the middle of a transaction) on a toy. Needs no lhd: the certificates are lhd's
+# reset_all_test.sh: a reset cycle returns every flop to its reset value (Check.ResetAll, for a
+# reset in the middle of a transaction) on a toy. Needs no lhd: the certificates are lhd's
 # exports, committed in fixtures/reset_toy/ (rstA.sv, rstB.sv are their sources; RstALit.lean,
 # RstBLit.lean their Lean literals, cert_module.py's output).
 #

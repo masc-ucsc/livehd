@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# prodref_selftest.sh: `sym_refmap prodref` (Check.ProdRef, the AXI plan's end-spec link): a wired
+# prodref_selftest.sh: `sym_refmap prodref` (Check.ProdRef, the end-spec link): a wired
 # product of spec certificates refines an end-spec certificate. Needs no lhd: the certificates are
 # lhd's exports, committed in fixtures/prodref/ (the .sv files are their sources; the *_Lgraph.lean
 # files their Lean literals, cert_module.py's output).

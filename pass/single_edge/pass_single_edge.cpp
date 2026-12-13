@@ -3142,7 +3142,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
     }
   }
 
-  // ---- decision 3A: same-edge readers get the latch's value AT the edge ----
+  // ---- same-edge readers get the latch's value AT the edge ----
   // After every element is lowered, so each forwarded value is built from the
   // latch's FINAL enable, din and reset.
   if (!plan.forwards.empty()) {

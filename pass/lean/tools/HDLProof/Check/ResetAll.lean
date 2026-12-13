@@ -11,7 +11,7 @@ cycle `r + 1` as a run from the reset state on the shifted inputs (`refState_aft
 `refOut_after_reset`): every theorem about runs from the reset state applies to what follows a
 reset in the middle of a run. `resetAllB` is a decided check of the certificate.
 
-Used by the AXI proof of concept (X2b: reset in the middle of a transaction).
+It serves a proof about a reset in the middle of a transaction.
 -/
 
 namespace HDLProof.Check

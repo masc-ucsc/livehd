@@ -1,6 +1,6 @@
 /-
 `Check.ProdRef` -- a wired product of spec certificates refines an end-spec certificate
-(the AXI plan's X2, decision 1: the end-spec link, option (a)).
+(the end-spec link).
 
 `Check.refmap_wireN` turns the verdicts of N wired leaves into a refinement of
 `Theory.Spec.prodN` of their spec certificates' channel specs. This file checks, once, that that

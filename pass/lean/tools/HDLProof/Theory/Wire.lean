@@ -3,7 +3,7 @@ import HDLProof.Theory.Compose
 /-!
 # Wired products: two refining runs, wired at channel boundaries, refine the wired product of their specs
 
-Theory extension 2 of the AXI automated-abstraction plan. Two components A and B refine their own
+Two components A and B refine their own
 channel specs `spA` and `spB`. A **wiring** joins some of A's channels to some of B's: on wire `k`
 from A to B, A's channel `aOut k` presents a word and B's channel `bIn k` takes it as its response
 (through `ab k`, a translation of words); wires from B to A are the mirror image. The **wired

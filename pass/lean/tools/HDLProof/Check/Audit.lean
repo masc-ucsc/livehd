@@ -95,7 +95,7 @@ namespace HDLProof
 #audit_axioms Check.refmap_compose_exec_ref
 #audit_axioms Theory.PrefixAgree.isPrefix_of_length_le
 #audit_axioms Theory.PrefixAgree.eq_of_length_eq
--- Wired products (theory extension 2 of the AXI plan, `Theory.Wire`, `Check.RefMapWire`): two runs
+-- Wired products (`Theory.Wire`, `Check.RefMapWire`): two runs
 -- wired at channel boundaries refine the wired product of their specs; circular assume-guarantee
 -- with assumptions up to the previous cycle; two checked designs wired by one channel.
 #audit_axioms Theory.wire_run
@@ -112,13 +112,13 @@ namespace HDLProof
 #audit_axioms Check.active_all
 #audit_axioms Check.propBit_zero
 #audit_axioms Check.obsW_whole
--- Spec refinement with outputs (theory extension 1, `Theory.OutOK`): the outOK clause, what a
+-- Spec refinement with outputs (`Theory.OutOK`): the outOK clause, what a
 -- refined run presents.
 #audit_axioms Theory.SpecRefinesO.annot_run
 #audit_axioms Theory.SpecRefinesO.chan_run
 #audit_axioms Theory.Exec.map_annot
 
--- The Moore-only spec facts (AXI plan X2, decision 4): Moore and persistence, no confluence (a memory
+-- The Moore-only spec facts: Moore and persistence, no confluence (a memory
 -- spec); a run's refinement and its progress from them.
 #audit_axioms Check.runSpecFactsMOf_sound
 #audit_axioms Check.SpecFactsOK.toM
@@ -131,10 +131,10 @@ namespace HDLProof
 #audit_axioms Check.refmap_progress_m_any
 #audit_axioms Check.execR_refines_m
 #audit_axioms Theory.channel_progress_p
--- The per-output Moore check with held inputs (X2, decision 3).
+-- The per-output Moore check with held inputs.
 #audit_axioms Check.isMooreOut_sound
 #audit_axioms Check.refOut_moore
--- Assumptions and guarantees over ports, in causal form (X2, decision 2): formulas over a cycle's
+-- Assumptions and guarantees over ports, in causal form: formulas over a cycle's
 -- ports and the previous cycle's, the causal targets' soundness, and the results over ports.
 #audit_axioms Kit.PF.sym_sound
 #audit_axioms Kit.PF.bit_ren
@@ -146,7 +146,7 @@ namespace HDLProof
 #audit_axioms Check.portsPR_inp
 #audit_axioms Check.portsPR_out
 #audit_axioms Kit.PF.renEq_bit
--- Wired products of N components (X2, several wires): the theory, the certificate instance, and
+-- Wired products of N components (several wires): the theory, the certificate instance, and
 -- the evaluated checks of a schedule and of a wire's two slots.
 #audit_axioms Theory.prodN_run
 #audit_axioms Theory.Exec.prodN_refines
@@ -163,7 +163,7 @@ namespace HDLProof
 #audit_axioms Check.wordsOK_sound
 #audit_axioms Check.wireCk_sound
 
--- The end-spec link (X2, option (a)): a guarded refinement with outputs and hiding internal events
+-- The end-spec link: a guarded refinement with outputs and hiding internal events
 -- (`Theory.Hide`), and the product check (`Check.ProdRef`): a wired product of spec certificates
 -- refines an end-spec certificate.
 #audit_axioms Theory.SpecRefinesOG.run_map
@@ -187,8 +187,8 @@ namespace HDLProof
 #audit_axioms Check.prodRef_exec
 #audit_axioms Check.schedPD_eq
 
--- A wired system through a product verdict (X2, the system theorem's last step), and data
--- independence (theory extension 3: a memory is the conjunction of its words).
+-- A wired system through a product verdict (a system theorem's last step), and data
+-- independence (a memory is the conjunction of its words).
 #audit_axioms Check.wired_start
 #audit_axioms Check.evsFrom_admitted
 #audit_axioms Check.sched_admitted
@@ -199,7 +199,7 @@ namespace HDLProof
 #audit_axioms Theory.memOK_iff_forall_wordOK
 #audit_axioms Theory.memAfter_proj
 
--- A reset cycle returns every flop to its reset value (AXI plan X2b: reset in the middle of a
+-- A reset cycle returns every flop to its reset value (for a reset in the middle of a
 -- transaction): the decided check of the certificate and what it gives on runs.
 #audit_axioms Check.evalGraphG_src_node
 #audit_axioms Check.pinLow_sound

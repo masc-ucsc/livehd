@@ -37,7 +37,7 @@ def cview (m : M) (s : CS) : Machine := afterExec (view m).1 s.npc s.regs s.page
 
 /-- What compiled code keeps: `Fast_Engine`'s invariant on the state before the instruction, and
 registers (with the pending write) with entry 0 zero and well-formed pages in its own state. (The
-register file's size is in its type, `Regs`; before LIFT-B it was a conjunct here.) -/
+register file's size is in its type, `Regs`; before 2026-12-12 it was a conjunct here.) -/
 def COk (m : M) (s : CS) : Prop := Inv m ∧ s.regs.toArray[0]? = some 0 ∧ PagesOK s.pages
 
 theorem cview_start (m : M) : cview m (start m) = preExec m := preExec_after m

@@ -629,7 +629,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.ckpt_fast_state
 #audit_axioms LIFTRVSail.Fast_Engine.Ckpt.save
 #audit_axioms LIFTRVSail.Fast_Engine.Ckpt.restore
--- LIFT-B: the register file's size in its type (`Regs`, `Vector UInt32 33`) and register numbers with their bound
+-- the register file's size in its type (`Regs`, `Vector UInt32 33`) and register numbers with their bound
 -- (`Reg`), so a register read or write has no bound check (`Fast_Engine/State.lean`, `Fast_Arch_Proof/Regs.lean`)
 #audit_axioms LIFTRVSail.Fast_Engine.and31_lt
 #audit_axioms LIFTRVSail.Fast_Engine.Reg.idx_lt
@@ -644,7 +644,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Fast_Arch_Proof.rX_bits_view
 #audit_axioms LIFTRVSail.Fast_Arch_Proof.wX_bits_view
 #audit_axioms LIFTRVSail.Fast_Arch_Proof.xOfArch_zero
--- LIFT-B: the engines folded to the profile's `misa` (`Profile_Fold.lean`): each engine's run equals its run with
+-- the engines folded to the profile's `misa` (`Profile_Fold.lean`): each engine's run equals its run with
 -- the folded loop (`@[csimp]`), so the compiled engines run the folded loops and every engine theorem holds of them
 #audit_axioms LIFTRVSail.Fast_Engine.K.withMisa_self
 #audit_axioms LIFTRVSail.Fast_Engine.K.withMisa_of_eq

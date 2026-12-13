@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, LIFT-B: the engines folded to the profile's `misa`
+# LIFT route 1: the engines folded to the profile's `misa`
 
 The decoder and the jump check read `misa`: the decoder decodes M only when `misa.M` is on
 (`fastDecode … (k.misa &&& 0x1000 != 0)`), the jump check lets a target with bit 1 set go only when

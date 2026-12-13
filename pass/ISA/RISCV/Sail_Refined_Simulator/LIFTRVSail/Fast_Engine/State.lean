@@ -10,7 +10,7 @@ steps since the last clock tick), in machine words:
   `x 0`, which `Arch_Model` never reads (its `readX` gives 0 for x0), so that the conversion back from
   `Arch_Model` loses nothing. A register number is a `Reg`: a `UInt32` with a proof that it is below 32
   (the decoder makes it from a 5-bit field of the word), so a register read or write is one array access
-  with no bound check and no fallback (LIFT-B, 2026-12-12; before, an `Array UInt32` and a test of the
+  with no bound check and no fallback (since 2026-12-12; before, an `Array UInt32` and a test of the
   index against the array's size at every access);
 - memory in pages (`Fast_Engine/Mem.lean`);
 - the fields the fast path changes: `minstret`, `mcycle`, `mtime`, `mip`, Sail's

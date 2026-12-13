@@ -30,7 +30,7 @@ struct CertificateBuilder {
   std::map<uint32_t, MemoryLowering> memory_state;
   uint32_t next_id = 1000000000;
   // ASYNCHRONOUS flops whose reset is a combinational function of PRIMARY
-  // INPUTS only (decision 2B). `SourceDesc.flopQAsync` reads its reset from one
+  // INPUTS only (a reset read from a primary input, or from a combinational function of inputs). `SourceDesc.flopQAsync` reads its reset from one
   // input ordinal, so such a flop is read through an explicit override node,
   // `reset asserted ? resetValue : Q`, emitted once on first reference; its
   // commit side keeps `FlopDesc.resetPin`/`asyncReset`. Input-only is what makes

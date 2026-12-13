@@ -1127,7 +1127,7 @@ example : bv_uint ((reset_fixture_step #[mk_bv 1 0, mk_bv 1 1, mk_bv 1 1]
 // repair. Without it the positive case above could be satisfied by a rule that
 // follows any Sext at all.
 //
-// Since decision 2B such a reset is a combinational function of primary inputs
+// Such a reset is a combinational function of primary inputs
 // and lowers through an override node whose selector is the Sext ITSELF, so
 // the condition is exact. What must still never happen is the shortcut this
 // test guards: resolving to the raw input (a `flopQAsync` reading `rst`).

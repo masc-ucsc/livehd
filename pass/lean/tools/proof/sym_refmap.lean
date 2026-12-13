@@ -93,14 +93,13 @@ whatever the run's length, and the remaining runs are skipped.
 The `.refmap` file names both certificates and everything else by the names in their
 `_io.json` sidecars; its grammar is in `pass/lean/tools/formats/refmap.md`.
 
-`moore` is the per-output Moore check with some inputs held (`Check.isMooreOut`, decision 3 of
-the AXI plan's X2): each named output (`out:all` by default) is the same for any two input
+`moore` is the per-output Moore check with some inputs held (`Check.isMooreOut`): each named output (`out:all` by default) is the same for any two input
 vectors that agree on the held inputs (`held:rst_ni`: a flop with an asynchronous reset on a held
 input is then a register). No solver. `RESULT: MOORE OUTPUTS PROVED` (exit 0), `NOT MOORE: [outputs]`
 (exit 1). `emit:f1:<file>` (with `lit`, `litI:` as for `refmap`) states it as
 `checked : MooreOutChecked DI held outs`.
 
-`prodref` is the product check (`Check.ProdRef`, the AXI plan's end-spec link): a wired product of
+`prodref` is the product check (`Check.ProdRef`, the end-spec link): a wired product of
 spec certificates (`comp` lines, product channels `pchan`, each a component's channel alone or a
 wire) refines one more spec certificate, the end spec (`end`), through a combinational glue
 certificate (`glue`: its inputs the components' flops, its outputs the end spec's flops by `alpha`
@@ -329,7 +328,7 @@ def buildRM (lines : List RMLine) (implCert specCert : String) (invPath : Option
     | _ => return .error "group <reg>,<reg>,..."
   for k in List.range nS do
     unless covered.contains k do groups := groups ++ [[k]]
-  -- the causal part: the assumption output's port formula and the guarantees (decision 2)
+  -- the causal part: the assumption output's port formula and the guarantees
   let asmPort ← match one "asm_port" with
     | some [tok] => match parsePF NI tok with
       | .ok f => pure (some f)

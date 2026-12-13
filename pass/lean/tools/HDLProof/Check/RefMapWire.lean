@@ -1,6 +1,6 @@
 /-
 `Check.RefMapWire` -- two checked implementations wired by one channel refine the wired product of
-their specs (theory extension 2 of the AXI automated-abstraction plan, on certificates).
+their specs (on certificates; the theory is `Theory.Wire`).
 
 Design A's slot `jA` (channel `slA.chan` of A's spec) and design B's slot `jB` (channel `slB.chan` of
 B's spec) are the two ends of one wire from A to B: the same valid/ready handshake, A presenting the

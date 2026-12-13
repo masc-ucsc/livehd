@@ -3,7 +3,7 @@ import HDLProof.Theory.OutOK
 /-!
 # Guarded refinement with outputs, and hiding internal events
 
-Two pieces the AXI plan's system theorem needs (X2: the end-spec link and theory extension 4).
+Two pieces a system theorem over wired components needs: the end-spec link and hiding internal events.
 
 **Guarded refinement (`SpecRefinesOG`).** `SpecRefinesO` (`OutOK`) asks every allowed `sp1` event to map
 to allowed `sp2` events. A product of component specs allows events the environment never makes (a

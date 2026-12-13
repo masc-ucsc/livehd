@@ -1,6 +1,6 @@
 /-
 `Check.RefMapWireN` -- N checked designs wired by several channels refine the wired product of their
-specs (theory extension 2 of the AXI plan, on certificates; generalizes `refmap_wire1`).
+specs (on certificates; generalizes `refmap_wire1`).
 
 The leaves are indexed by `Nat` (`LeafR`): a design, its spec certificate, its map, the spec's own
 map (its facts' map), its initial runtime state and its inputs. A **schedule** lists, once per

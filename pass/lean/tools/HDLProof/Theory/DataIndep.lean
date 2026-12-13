@@ -1,5 +1,5 @@
 /-!
-# Data independence: a memory is the conjunction of its words (theory extension 3)
+# Data independence: a memory is the conjunction of its words
 
 A memory linearizable per operation, with each operation's linearization point fixed, is local
 (Herlihy and Wing's locality, with the points fixed): a sequence of operations is a run of the whole
@@ -10,9 +10,8 @@ operation is free (a read of another address returns anything). `memOK_iff_foral
 whole memory is the conjunction over addresses of the single words.
 
 The words are of any type and a write is any update function: a write per byte lane (a strobe
-merge) is one. The AXI instance: a watched-address stub holds the single word `wordOK` describes,
-and the memory with every word is the conjunction over every watched address
-(axi_proofs `AxiProofs.DataIndep`).
+merge) is one. For example, a stub that watches one address holds the single word `wordOK` describes,
+and the memory with every word is the conjunction over every watched address.
 
 Pure Lean (no Mathlib, no hardware).
 -/
