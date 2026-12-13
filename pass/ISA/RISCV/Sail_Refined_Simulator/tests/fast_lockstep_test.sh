@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # fast_lockstep_test.sh OUT_DIR: LIFT's simulator `Fast_Engine` against `Arch_Model`, step by step, with no Sail.
 #   1. build-opt.sh builds the natives lift_run and fast_lockstep (NO_DEFAULT_ROOTS=1: only their own
-#      modules) into NATROOT (default OUT_DIR/natroot); check_fresh.sh checks they are builds of the
-#      current sources;
+#      modules; each links only its own import closure) into NATROOT (default OUT_DIR/natroot);
+#      check_fresh.sh checks they are builds of the current sources;
 #   2. `fast_lockstep control`: nine perturbations of Fast_Engine's state must each be reported in their field;
 #   3. `fast_lockstep selftest`: the directed programs of Sail_Oracle/Programs.lean, the same at every step,
 #      verdicts as expected;

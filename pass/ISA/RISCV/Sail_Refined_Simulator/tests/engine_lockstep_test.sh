@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # engine_lockstep_test.sh OUT_DIR: LIFT's RISC-V engines (LIFTRVSail/Engine.lean) through their one
 # interface, with no Sail and no program file.
-#   1. build-opt.sh builds the natives lift_run, fast_lockstep and engine_lockstep (NO_DEFAULT_ROOTS=1)
+#   1. build-opt.sh builds the natives lift_run, fast_lockstep and engine_lockstep (NO_DEFAULT_ROOTS=1;
+#      each links only its own import closure, so lift_run carries no test code)
 #      into NATROOT (default OUT_DIR/natroot; the quick tier shares fast_lockstep_test.sh's);
 #      check_fresh.sh checks they are builds of the current sources;
 #   2. `engine_lockstep fast arch control` and `engine_lockstep arch fast control`: the harness's

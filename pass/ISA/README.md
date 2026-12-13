@@ -187,8 +187,9 @@ bash ../../pass/lean/tools/tests/run_tier.sh quick                              
   there, plus a `[[lean_lib]]` in `formal/lean/lakefile.toml` for the lake side.
 - **`.build-proj.sh`** builds each prefix's `Audit` module and what it imports, with their gate
   lines, and any `sim/*.lean` or `tests/*.lean` under a route.
-- **`build-opt.sh`** builds natives. `NO_DEFAULT_ROOTS=1` links a LIFT driver with only its own
-  import closure.
+- **`build-opt.sh`** builds natives. Every driver links exactly its own import closure, whatever is
+  built with it, so `lift_run` is the same binary whichever tests share its build folder.
+  `NO_DEFAULT_ROOTS=1` also skips building the RTL routes' modules, which a LIFT driver does not import.
 - **The quick tier** (`pass/lean/tools/tests/run_tier.sh quick`) covers LIFT's modules through the
   build, the axiom and csimp gates, `no_name_gate.sh`, the Sail model's text and licences, and the
   simulator `Fast_Engine` against `Arch_Model`, step by step (with a mutant of `Fast_Engine` that must be caught), and
