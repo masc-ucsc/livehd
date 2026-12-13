@@ -15,6 +15,7 @@ import LIFTRV64Sail.Sail_Bridge.Mem
 import LIFTRV64Sail.Sail_Bridge.Decode
 import LIFTRV64Sail.Sail_Bridge.DecodeCmp
 import LIFTRV64Sail.Sail_Bridge.Csr
+import LIFTRV64Sail.Sail_Bridge.Trap
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -458,3 +459,24 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_wrCsr
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_mstatus
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_mret
+-- Sail's trap entry under Rel (Trap.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.tvec_addr_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.tvec_addr_ne_none
+#audit_axioms LIFTRV64Sail.Sail_Bridge.add_bit0_64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.prepare_trap_vector_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_exception_delegatee
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.exception_delegatee
+#audit_axioms LIFTRV64Sail.Sail_Bridge.csr_name_mcause
+#audit_axioms LIFTRV64Sail.Sail_Bridge.csr_name_mtval
+#audit_axioms LIFTRV64Sail.Sail_Bridge.csr_name_mepc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.tval_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.get_Mstatus_MIE_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.trap_handler
+#audit_axioms LIFTRV64Sail.Sail_Bridge.exceptionType_bits_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.exception_handler_trap
+#audit_axioms LIFTRV64Sail.Sail_Bridge.set_next_pc_setReg
+#audit_axioms LIFTRV64Sail.Sail_Bridge.handle_exception_nextPC_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.handle_exception
+#audit_axioms LIFTRV64Sail.Sail_Bridge.interruptType_bits_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.handle_interrupt_nextPC_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.handle_interrupt
