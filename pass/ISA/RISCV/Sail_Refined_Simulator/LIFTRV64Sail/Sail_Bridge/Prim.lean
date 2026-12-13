@@ -11,16 +11,17 @@ so the equations are about Sail alone. They are:
 - **proved for every state** (this module): Sail's register write (`wX_bits_i`), its `nextPC` write
   (`set_next_pc_i`), `writeReg` (`writeReg_apply_r`), the reservation's cancel (`cancel_reservation_i`);
 - **the fields of `SailPrim s`**, about the state `s` an instruction starts from: the reads of registers, the pc,
-  the privilege and `mstatus`; `jump_to` on an even target; the data loads and stores (plain, LR's and SC's) on an
-  access whose physical read or write does not fail in Sail's monad (`MemNT`); the AMO's address, translation and
-  physical accesses on RAM; the CSR access check; the CSR read and the legalized CSR write of a CSR the check
+  the privilege and `mstatus`; `jump_to` on an even target; the data loads (plain and LR's) on an access whose
+  physical read does not fail in Sail's monad (`MemNT`) and the stores (plain and SC's) on one whose physical write
+  does not (`WrNT`); the AMO's address, translation and physical accesses on RAM outside the MMIO windows (`RamOK`); the CSR access check; the CSR read and the legalized CSR write of a CSR the check
   accepts; MRET's handler. `SailPrim` is a hypothesis of each per-instruction theorem
   (`Read.lean`, `sail_read64.<NAME>`); it holds of the states the lockstep test visits (`tests/rv64_*`), and
   the fields proved from a well-formed state (`SailPrim.of_wf`, when present) are listed in `README_RV64.md`.
 
 **The side condition** (`ReadSide`): a jump or branch target is even (Sail's `jump_to` asserts it), a load's or
-store's physical access does not fail in Sail's monad (`MemNT`: Sail's memory map fails on a byte never written,
-the ROM's bytes among them), an AMO's address is in RAM. The reading does not drop a branch with it: the terms keep
+store's physical access does not fail in Sail's monad and faults, if at all, with its access fault (`MemNT`, `WrNT`:
+Sail's memory map fails on a byte never written, the ROM's bytes among them), an AMO's address is in RAM outside the
+MMIO windows (`RamOK`). The reading does not drop a branch with it: the terms keep
 the misaligned traps and the faults.
 
 Built by lake only: it imports the Sail model.
@@ -37,14 +38,29 @@ open LIFTRV64Sail.ISem (isemSig64 resValidCsr resAddrCsr)
 
 /-! ## The accesses -/
 
-/-- Sail's physical data read of `w` bytes at `a` returns, without changing the state (Sail's memory map fails on a
-byte never written: every RAM byte present, and no ROM byte, which the oracle's memory does not hold). -/
-def MemNT (s : St) (a : BitVec 64) (w : Nat) : Prop :=
-  ∃ r, mem_read (AccessType.Read Data) (.Physaddr a) w false false false s = .ok r s
+/-- An access width of RV64IMAC's loads and stores (Sail's `width ∈ {1, 2, 4, 8}` of `vmem_read`). -/
+def MemW (w : Nat) : Prop := w = 1 ∨ w = 2 ∨ w = 4 ∨ w = 8
 
-/-- The address `a` is in RAM, aligned to `w` bytes (an AMO's access). -/
-def RamOK (a : BitVec 64) (w : Nat) : Prop :=
-  0x80000000 ≤ a.toNat ∧ a.toNat + w ≤ 0x100000000 ∧ a.toNat % w = 0
+/-- The fault of a Sail access result, if it has one, is `e`. -/
+def ErrIs {α : Type} (r : Sail.Result α ExceptionType) (e : ExceptionType) : Prop := ∀ x, r = .Err x → x = e
+
+/-- Sail's physical data read of `w` bytes at `a` returns, without changing the state (Sail's memory map fails on a
+byte never written: every RAM byte present, and no ROM byte, which the oracle's memory does not hold), and its only
+fault is the load access fault. -/
+def MemNT (s : St) (a : BitVec 64) (w : Nat) : Prop :=
+  ∃ r, mem_read (AccessType.Read Data) (.Physaddr a) w false false false s = .ok r s ∧ ErrIs r (.E_Load_Access_Fault ())
+
+/-- Sail's physical data write of `w` bytes at `a` does not fail in Sail's monad, and it succeeds (`Ok true`) or
+faults with the store/AMO access fault. -/
+def WrNT (s : St) (a : BitVec 64) (w : Nat) : Prop :=
+  ∀ d : BitVec (8 * w), ∃ r s', mem_write_value (.Physaddr a) w d false false false s = .ok r s' ∧
+    (r = .Ok true ∨ r = .Err (.E_SAMO_Access_Fault ()))
+
+/-- The address `a` is in RAM, aligned to `w` bytes, outside the CLINT and the HTIF window (an AMO's access: in an
+MMIO window Sail's read-write access faults with another cause than a plain read). -/
+def RamOK (s : St) (a : BitVec 64) (w : Nat) : Prop :=
+  0x80000000 ≤ a.toNat ∧ a.toNat + w ≤ 0x100000000 ∧ a.toNat % w = 0 ∧
+    within_mmio_readable (.Physaddr a) w s = .ok false s ∧ within_mmio_writable (.Physaddr a) w s = .ok false s
 
 /-! ## Sail's loads and stores, as the reading steps through them -/
 
@@ -117,15 +133,16 @@ structure SailPrim (s : St) : Prop where
     jump_to t s = if (t.getLsbD 1 && !(sailRdCsr s 0x301#12).getLsbD 2) = true then
         .ok (ExecutionResult.Memory_Exception (.Virtaddr t, .E_Fetch_Addr_Align ())) s
       else .ok (ExecutionResult.Retire_Success ()) (sailIface64.setPc s t)
-  vread : ∀ (rs : BitVec 5) (off : BitVec 64) (w : Nat), MemNT s (sailRdReg s rs + off) w →
+  vread : ∀ (rs : BitVec 5) (off : BitVec 64) (w : Nat), (w = 1 ∨ w = 2 ∨ w = 4 ∨ w = 8) → MemNT s (sailRdReg s rs + off) w →
     vmem_read (regidx.Regidx rs) off w (AccessType.Read Data) false false false s =
       .ok (vreadS s (sailRdReg s rs + off) w) s
-  vwrite : ∀ (rs : BitVec 5) (off : BitVec 64) (w : Nat) (data : BitVec (8 * w)), MemNT s (sailRdReg s rs + off) w →
+  vwrite : ∀ (rs : BitVec 5) (off : BitVec 64) (w : Nat) (data : BitVec (8 * w)), (w = 1 ∨ w = 2 ∨ w = 4 ∨ w = 8) →
+    WrNT s (sailRdReg s rs + off) w →
     vmem_write (regidx.Regidx rs) off w data (AccessType.Write Data) false false false s =
       vwriteS s (sailRdReg s rs + off) w data
-  vreadRes : ∀ (rs : BitVec 5) (w : Nat) (aq rl : Bool), MemNT s (sailRdReg s rs) w →
+  vreadRes : ∀ (rs : BitVec 5) (w : Nat) (aq rl : Bool), (w = 1 ∨ w = 2 ∨ w = 4 ∨ w = 8) → MemNT s (sailRdReg s rs) w →
     vmem_read (regidx.Regidx rs) 0#64 w (AccessType.Read Data) aq (aq && rl) true s = vreadResS s (sailRdReg s rs) w
-  vwriteRes : ∀ (rs : BitVec 5) (w : Nat) (data : BitVec (8 * w)) (aq rl : Bool), MemNT s (sailRdReg s rs) w →
+  vwriteRes : ∀ (rs : BitVec 5) (w : Nat) (data : BitVec (8 * w)) (aq rl : Bool), (w = 1 ∨ w = 2 ∨ w = 4 ∨ w = 8) → WrNT s (sailRdReg s rs) w →
     vmem_write (regidx.Regidx rs) 0#64 w data (AccessType.Write Data) (aq && rl) rl true s =
       vwriteResS s (sailRdReg s rs) w data
   amoAddr : ∀ (rs : BitVec 5) (w : Nat),
@@ -133,11 +150,11 @@ structure SailPrim (s : St) : Prop where
       .ok (Ext_DataAddr_Check.Ext_DataAddr_OK (.Virtaddr (sailRdReg s rs))) s
   amoTrans : ∀ a : BitVec 64, translateAddr (.Virtaddr a) (AccessType.ReadWrite (Data, Data)) s =
       .ok (Sail.Result.Ok (.Physaddr a, ())) s
-  amoEa : ∀ (a : BitVec 64) (w : Nat) (aq rl : Bool), RamOK a w →
+  amoEa : ∀ (a : BitVec 64) (w : Nat) (aq rl : Bool), RamOK s a w →
     mem_write_ea (.Physaddr a) w (aq && rl) rl true s = .ok (Sail.Result.Ok ()) s
-  amoRead : ∀ (a : BitVec 64) (w : Nat) (aq rl : Bool), RamOK a w →
+  amoRead : ∀ (a : BitVec 64) (w : Nat) (aq rl : Bool), (w = 1 ∨ w = 2 ∨ w = 4 ∨ w = 8) → RamOK s a w →
     mem_read (AccessType.ReadWrite (Data, Data)) (.Physaddr a) w aq (aq && rl) true s = amoReadS s a w
-  amoWrite : ∀ (a : BitVec 64) (w : Nat) (data : BitVec (8 * w)) (aq rl : Bool), RamOK a w →
+  amoWrite : ∀ (a : BitVec 64) (w : Nat) (data : BitVec (8 * w)) (aq rl : Bool), (w = 1 ∨ w = 2 ∨ w = 4 ∨ w = 8) → RamOK s a w →
     mem_write_value (.Physaddr a) w data (aq && rl) rl true s = amoWriteS s a w data
   check : ∀ (c : BitVec 12) (p : LIFTRV.Priv) (w : Bool),
     LeanRV64IMAC.Functions.check_CSR c (privToSail p) w s = .ok (sailCheck s c p w) s

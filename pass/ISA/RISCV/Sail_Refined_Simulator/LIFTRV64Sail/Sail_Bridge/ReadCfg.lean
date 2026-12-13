@@ -36,8 +36,9 @@ open LIFTRV64Sail.ISem (isemSig64 resValidCsr resAddrCsr toResult trapPriv)
 /-! ## The side condition -/
 
 /-- **The reading's side condition** on an instruction of `Arch_Model` from Sail's state `s`: an even jump or branch
-target (Sail's `jump_to` asserts it); a load's or store's physical access that does not fail in Sail's monad
-(`MemNT`); an AMO's address in RAM (`RamOK`). Nothing for the other instructions. -/
+target (Sail's `jump_to` asserts it); a load's physical read and a store's physical write that do not fail in Sail's
+monad and fault only with their access fault (`MemNT`, `WrNT`); an AMO's address in RAM outside the MMIO windows
+(`RamOK`). Nothing for the other instructions. -/
 def ReadSide (s : St) : Arch_Model.Instr → Prop
   | .JAL imm _ => (sailPc s + imm.signExtend 64).getLsbD 0 = false
   | .BTYPE imm _ _ _ => (sailPc s + imm.signExtend 64).getLsbD 0 = false
@@ -45,18 +46,18 @@ def ReadSide (s : St) : Arch_Model.Instr → Prop
   | .C_BEQZ imm _ => (sailPc s + ((imm ++ 0#1).signExtend 13).signExtend 64).getLsbD 0 = false
   | .C_BNEZ imm _ => (sailPc s + ((imm ++ 0#1).signExtend 13).signExtend 64).getLsbD 0 = false
   | .LOAD imm rs1 _ _ w => MemNT s (sailRdReg s rs1 + imm.signExtend 64) w
-  | .STORE imm _ rs1 w => MemNT s (sailRdReg s rs1 + imm.signExtend 64) w
+  | .STORE imm _ rs1 w => WrNT s (sailRdReg s rs1 + imm.signExtend 64) w
   | .LOADRES _ _ rs1 w _ => MemNT s (sailRdReg s rs1) w
-  | .STORECON _ _ _ rs1 w _ => MemNT s (sailRdReg s rs1) w
-  | .AMO _ _ _ _ rs1 w _ => RamOK (sailRdReg s rs1) w
+  | .STORECON _ _ _ rs1 w _ => WrNT s (sailRdReg s rs1) w
+  | .AMO _ _ _ _ rs1 w _ => RamOK s (sailRdReg s rs1) w
   | .C_LW uimm rsc _ => MemNT s (sailRdReg s ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
   | .C_LD uimm rsc _ => MemNT s (sailRdReg s ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
-  | .C_SW uimm rsc1 _ => MemNT s (sailRdReg s ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
-  | .C_SD uimm rsc1 _ => MemNT s (sailRdReg s ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
+  | .C_SW uimm rsc1 _ => WrNT s (sailRdReg s ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
+  | .C_SD uimm rsc1 _ => WrNT s (sailRdReg s ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
   | .C_LWSP uimm _ => MemNT s (sailRdReg s 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
   | .C_LDSP uimm _ => MemNT s (sailRdReg s 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
-  | .C_SWSP uimm _ => MemNT s (sailRdReg s 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
-  | .C_SDSP uimm _ => MemNT s (sailRdReg s 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
+  | .C_SWSP uimm _ => WrNT s (sailRdReg s 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
+  | .C_SDSP uimm _ => WrNT s (sailRdReg s 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
   | _ => True
 
 /-! ## Sail's spellings -/
@@ -360,7 +361,9 @@ def sailRead64 : LIFT.ISemReify.ReadConfig where
     ``Bool.false_eq_true, ``Bool.true_and, ``Bool.and_true, ``Bool.false_and, ``Bool.and_false,
     ``Bool.not_true, ``Bool.not_false, ``Bool.or_false, ``Bool.false_or, ``Bool.true_or, ``Bool.or_true,
     ``Bool.not_not, ``Bool.true_eq_false, ``BitVec.or_zero, ``Nat.mod_one, ``eq_self_iff_true, ``ite_true,
-    ``ite_false]
+    ``ite_false,
+    -- the access widths of `SailPrim`'s memory fields
+    ``true_or, ``or_true, ``false_or, ``or_false, ``Nat.reduceEqDiff]
   proofSimp := #[``sailRes, ``toResult, ``resToSail, ``excToSail, ``ctlToSail, ``privToSail, ``trapPriv,
     ``sailIface64_pc, ``sailIface64_npc, ``sailIface64_rdReg, ``sailIface64_rdCsr, ``sailIface64_csrOK,
     ``sailIface64_priv, ``Arch_Model.privLevel_to_bits, ``LIFTRV64Sail.ISem.resValidCsr, ``LIFTRV64Sail.ISem.resAddrCsr]

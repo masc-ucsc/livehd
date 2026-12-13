@@ -190,12 +190,12 @@ theorem Rel.rX_bits (h : Rel a s) (b : BitVec 5) :
 
 /-! ## `sailIface64`'s reads under `Rel` -/
 
-theorem Rel.sailPc (h : Rel a s) : sailPc s = a.pc := readOr_of_ok (h.readReg .PC _ rfl)
-theorem Rel.sailNpc (h : Rel a s) : sailNpc s = a.nextPC := readOr_of_ok (h.readReg .nextPC _ rfl)
-theorem Rel.sailRdReg (h : Rel a s) (r : BitVec 5) : sailRdReg s r = Arch_Model.rX_bits a r :=
+theorem Rel.sailPc_eq (h : Rel a s) : sailPc s = a.pc := readOr_of_ok (h.readReg .PC _ rfl)
+theorem Rel.sailNpc_eq (h : Rel a s) : sailNpc s = a.nextPC := readOr_of_ok (h.readReg .nextPC _ rfl)
+theorem Rel.sailRdReg_eq (h : Rel a s) (r : BitVec 5) : sailRdReg s r = Arch_Model.rX_bits a r :=
   readOr_of_ok (h.rX_bits r)
 
-theorem Rel.sailPriv (h : Rel a s) : sailPriv s = a.priv := by
+theorem Rel.sailPriv_eq (h : Rel a s) : sailPriv s = a.priv := by
   simp only [LIFTRV64Sail.Sail_Bridge.sailPriv, readOr_of_ok (h.readReg .cur_privilege _ rfl)]
   cases a.priv <;> rfl
 

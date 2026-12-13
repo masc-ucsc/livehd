@@ -11,6 +11,7 @@ equations proved for every state (`Prim.lean`), Sail's spellings (`ReadCfg.lean`
 -/
 import LIFTRV64Sail.Sail_Bridge.Sys
 import LIFTRV64Sail.Sail_Bridge.Rel
+import LIFTRV64Sail.Sail_Bridge.Mem
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -239,10 +240,10 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.get
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.rX
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.rX_bits
-#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailPc
-#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailNpc
-#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailRdReg
-#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailPriv
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailPc_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailNpc_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailRdReg_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailPriv_eq
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setReg
 #audit_axioms LIFTRV64Sail.Sail_Bridge.expect_wX
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.wX
@@ -256,3 +257,32 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setMip
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setResValid
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setResAddr
+-- memory under Rel (Mem.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.mem_ite_app
+#audit_axioms LIFTRV64Sail.Sail_Bridge.mem_estate_pure_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.readByte_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.readBytes_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.extractLsb'_extractLsb'
+#audit_axioms LIFTRV64Sail.Sail_Bridge.writeByte_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.forM_writeBytes
+#audit_axioms LIFTRV64Sail.Sail_Bridge.writeBytes_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sailWrite_get
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_writeBytes
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sailWrite_regs
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.writeBytes
+#audit_axioms LIFTRV64Sail.Sail_Bridge.toNatInt_ofNat64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.within_phys_mem
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.within_clint
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.within_htif_writable
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.within_htif_readable
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.within_mmio_readable
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.within_mmio_writable
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.effectivePrivilege
+#audit_axioms LIFTRV64Sail.Sail_Bridge.satp_beq_bare
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.translateAddr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mem_read
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mem_write_value
+#audit_axioms LIFTRV64Sail.Sail_Bridge.phys_of_ram
+#audit_axioms LIFTRV64Sail.Sail_Bridge.tmod_nat
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.vmem_read
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.vmem_write
