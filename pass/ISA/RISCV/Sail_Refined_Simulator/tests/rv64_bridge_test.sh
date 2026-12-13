@@ -8,7 +8,8 @@
 #   3. the build printed every gate line of Sail_Bridge/Audit.lean, each naming only axioms among propext,
 #      Classical.choice and Quot.sound;
 #   4. LIFTRV64Sail/ISemTerms.lean is byte for byte what pass/ISA/Generator/gen_isem_terms.py --profile rv64imac
-#      writes from that reading (--check).
+#      writes from that reading (--check);
+#   5. LIFTRV64Sail/Sail_Bridge/Gen/Xregs.lean is byte for byte what Sail_Bridge/gen_xregs64.py writes.
 # Prints `PASS rv64_bridge_test: ...` (exit 0) or `FAIL rv64_bridge_test: ...` (exit 1).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,4 +39,7 @@ got=$(grep -cE "Sail_Bridge/Audit\.lean:.*(depends on axioms: \[$std(, $std)*\]|
 nthm=$(grep -c '^#audit_axioms.*sail_read64\.' "$P/Sail_Bridge/Audit.lean")
 python3 "$ROOT/pass/ISA/Generator/gen_isem_terms.py" --profile rv64imac --check --keep "$OUT/gen_isem" > "$OUT/gen_isem.log" 2>&1 ||
   fail "LIFTRV64Sail/ISemTerms.lean is not what gen_isem_terms.py --profile rv64imac writes ($OUT/gen_isem.log)"
-echo "PASS rv64_bridge_test: $texts; lake built the bridge ($nthm per-instruction theorems), $got gate lines with only propext, Classical.choice, Quot.sound; ISemTerms.lean is gen_isem_terms.py's reading of Sail"
+python3 "$P/Sail_Bridge/gen_xregs64.py" "$OUT/gen_xregs" > /dev/null 2>&1 &&
+  cmp -s "$OUT/gen_xregs/Xregs.lean" "$P/Sail_Bridge/Gen/Xregs.lean" ||
+  fail "LIFTRV64Sail/Sail_Bridge/Gen/Xregs.lean is not what gen_xregs64.py writes"
+echo "PASS rv64_bridge_test: $texts; lake built the bridge ($nthm per-instruction theorems), $got gate lines with only propext, Classical.choice, Quot.sound; ISemTerms.lean is gen_isem_terms.py's reading of Sail; Gen/Xregs.lean is gen_xregs64.py's"

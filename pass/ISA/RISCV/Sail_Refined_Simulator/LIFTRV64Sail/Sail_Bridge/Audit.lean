@@ -10,6 +10,7 @@ equations proved for every state (`Prim.lean`), Sail's spellings (`ReadCfg.lean`
 (`Iface.lean`).
 -/
 import LIFTRV64Sail.Sail_Bridge.Sys
+import LIFTRV64Sail.Sail_Bridge.Rel
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -223,3 +224,35 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.C_MV
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.C_EBREAK
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.C_ADD
+-- the relation between Arch_Model's machine and Sail's state (Gen/Xregs.lean, Rel.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.xregN_ty
+#audit_axioms LIFTRV64Sail.Sail_Bridge.xidx_xregN
+#audit_axioms LIFTRV64Sail.Sail_Bridge.rX_zero
+#audit_axioms LIFTRV64Sail.Sail_Bridge.rX_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.wX_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.setReg_get_same
+#audit_axioms LIFTRV64Sail.Sail_Bridge.setReg_get_ne
+#audit_axioms LIFTRV64Sail.Sail_Bridge.readReg_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Inv.congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.expect_xidx
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.readReg
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.get
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.rX
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.rX_bits
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailPc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailNpc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailRdReg
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailPriv
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setReg
+#audit_axioms LIFTRV64Sail.Sail_Bridge.expect_wX
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.wX
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sailIface64_wrReg_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setNextPC
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setMinstretIncrement
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.tickPC
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setMinstret
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setMcycle
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setMtime
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setMip
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setResValid
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setResAddr
