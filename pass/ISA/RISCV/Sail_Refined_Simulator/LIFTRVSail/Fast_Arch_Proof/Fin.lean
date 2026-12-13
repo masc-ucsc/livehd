@@ -90,22 +90,22 @@ theorem mip_tick (mip : UInt32) (c : Bool) :
 
 /-- The machine an instruction of the fast path leaves, before `tick_pc`: `minstret_increment` set
 at the step's start, the next pc in `nextPC`, the new registers and memory. -/
-def afterExec (a : Machine) (pc' : UInt32) (x' : Array UInt32) (pages' : Pages) : Machine :=
+def afterExec (a : Machine) (pc' : UInt32) (x' : Regs) (pages' : Pages) : Machine :=
   { a with minstret_increment := should_inc_minstret a a.priv, nextPC := pc'.toBitVec, x := viewX x',
            mem := viewMem pages' }
 
 /-- `afterExec` with `minstret_increment` given. -/
-def afterExec' (a : Machine) (b : Bool) (pc' : UInt32) (x' : Array UInt32) (pages' : Pages) : Machine :=
+def afterExec' (a : Machine) (b : Bool) (pc' : UInt32) (x' : Regs) (pages' : Pages) : Machine :=
   { a with minstret_increment := b, nextPC := pc'.toBitVec, x := viewX x', mem := viewMem pages' }
 
-theorem afterExec_minc (m : M) (pc' : UInt32) (x' : Array UInt32) (pages' : Pages) :
+theorem afterExec_minc (m : M) (pc' : UInt32) (x' : Regs) (pages' : Pages) :
     afterExec (view m).1 pc' x' pages' = afterExec' (view m).1 (m.k.mcountinhibit &&& 4 == 0) pc' x' pages' := by
   unfold afterExec afterExec'; rw [should_inc_minstret_eq _ m.k.mcountinhibit rfl]
 
 /-- The end of a step on the fast path is `Arch_Model`'s `finish`, from the machine the instruction left
 (the new pc in `nextPC`, the new registers and memory). -/
-theorem fin_rspec (m : M) (h : Inv m) (pc' : UInt32) (x' : Array UInt32) (pages' : Pages)
-    (hx1 : x'.size = 33) (hx2 : x'[0]? = some 0) (hp : PagesOK pages')
+theorem fin_rspec (m : M) (h : Inv m) (pc' : UInt32) (x' : Regs) (pages' : Pages)
+    (hx2 : x'.toArray[0]? = some 0) (hp : PagesOK pages')
     (hd : Arch_Model.driverStep (view m).1 (view m).2 =
       finish (afterExec (view m).1 pc' x' pages') (view m).2) :
     RSpec m (fin pc' x' pages' m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
@@ -113,11 +113,11 @@ theorem fin_rspec (m : M) (h : Inv m) (pc' : UInt32) (x' : Array UInt32) (pages'
   obtain ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ := m
   unfold fin
   cases cnt
-  · refine ⟨⟨hx1, hx2, hp, h.hb⟩, ?_⟩
+  · refine ⟨⟨hx2, hp, h.hb⟩, ?_⟩
     rw [hd]
     simp only [finish, afterExec', view, Bool.false_eq_true, ↓reduceIte, plat_insns_per_tick]
     cases (k.mcountinhibit &&& 4 == 0) <;> simp [tick_pc, Machine.setCsr, viewCsr]
-  · refine ⟨⟨hx1, hx2, hp, h.hb⟩, ?_⟩
+  · refine ⟨⟨hx2, hp, h.hb⟩, ?_⟩
     rw [hd]
     simp only [finish, afterExec', view, ↓reduceIte, plat_insns_per_tick]
     simp only [tick_clock, clint_dispatch, should_inc_mcycle_bit]

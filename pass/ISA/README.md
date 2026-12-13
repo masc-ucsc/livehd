@@ -159,7 +159,8 @@ next.
 - **The fast interpreter's shape:**
   - the machine's fields are passed as arguments of a total, tail-recursive loop, so each
     instruction compiles to a jump with no allocation;
-  - registers are an `Array UInt32`;
+  - registers are a fixed-size array (an `Array UInt32` in the probe; route 1's `Fast_Engine` has a
+    `Vector UInt32 33` read at bounded register numbers, with no bound check, since LIFT-B);
   - memory is `ByteArray` pages;
   - instructions decode into an inductive type;
   - a decode cache is the base for basic blocks;

@@ -2,8 +2,8 @@
 /-
 # LIFT route 1, `Fast_Engine` refines `Arch_Model`: the invariant and the slow path
 
-- `Inv`: the invariant of `Fast_Engine`'s state (33 registers with entry 0 zero, the pages in shape, the
-  HTIF window's bounds those of `tohost`).
+- `Inv`: the invariant of `Fast_Engine`'s state (register entry 0 zero, the pages in shape, the HTIF
+  window's bounds those of `tohost`).
 - `RSpec`: what a step's result must satisfy: the next state keeps `Inv` and is `Arch_Model`'s driver step
   on the view; or the state is unchanged and `Arch_Model` stops.
 - `view_ofArch`: `view` undoes `ofArch`, for a state whose `nextPC` is its pc, whose tick count is 0 or
@@ -16,11 +16,11 @@ import LIFTRVSail.Fast_Arch_Proof.Mem
 namespace LIFTRVSail.Fast_Arch_Proof
 open LIFTRVSail Fast_Engine LIFTRV
 
-/-- The invariant of `Fast_Engine`'s state: 33 registers with entry 0 zero, the pages in shape, and the
-HTIF window's bounds those of `tohost`. -/
+/-- The invariant of `Fast_Engine`'s state: register entry 0 zero, the pages in shape, and the HTIF
+window's bounds those of `tohost`. (The register file's size, 33, is in its type, `Regs`; before
+LIFT-B it was a field here, `xsize`.) -/
 structure Inv (m : M) : Prop where
-  xsize : m.x.size = 33
-  x0 : m.x[0]? = some 0
+  x0 : m.x.toArray[0]? = some 0
   pages : PagesOK m.pages
   hb : (m.k.hlo, m.k.hhi) = hBounds m.k.htif.tohost_base
 
@@ -84,9 +84,9 @@ theorem viewX_xOfArch (f : Fin 32 → BitVec 32) : viewX (xOfArch f) = f := by
     have : ¬ i.val = 32 := by omega
     simp only [this, ↓reduceDIte, Option.getD_some]
 
-theorem xOfArch_size (f : Fin 32 → BitVec 32) : (xOfArch f).size = 33 := Array.size_ofFn
+theorem xOfArch_size (f : Fin 32 → BitVec 32) : (xOfArch f).size = 33 := rfl
 
-theorem xOfArch_zero (f : Fin 32 → BitVec 32) : (xOfArch f)[0]? = some 0 := by
+theorem xOfArch_zero (f : Fin 32 → BitVec 32) : (xOfArch f).toArray[0]? = some 0 := by
   simp [xOfArch]
 
 
@@ -140,7 +140,7 @@ theorem slowF_spec (m : M) (h : Inv m) :
             · exact .inr (Nat.le_of_not_lt fun hlt => hy ⟨hy1, hlt⟩)
             · exact .inl hy1
           rw [hframe y this, hvm]
-      refine ⟨⟨xOfArch_size _, xOfArch_zero _, hpok, rfl⟩, ?_⟩
+      refine ⟨⟨xOfArch_zero _, hpok, rfl⟩, ?_⟩
       show _ = some (view (ofArch _ a' n'))
       have hplat : a'.plat = Arch_Model.Platform.lift := by
         rw [driverStep_plat _ _ _ _ hds, ← hv]; rfl

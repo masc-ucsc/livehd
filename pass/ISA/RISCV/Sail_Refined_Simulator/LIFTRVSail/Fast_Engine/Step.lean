@@ -42,11 +42,11 @@ slow path (`nextS`), or `stop` with the state unchanged when `Arch_Model` stops 
 it did not model before M4's C slice; `Arch_Model` never stops since, `Fast_Arch_Proof/Frame.lean`). `stop` carries the state back so that the loop holds no reference to the pages
 during a step, and a write to them never copies the page table. -/
 inductive R where
-  | next (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
+  | next (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
       (mip : UInt32) (minc cnt : Bool) (k : K)
-  | nextS (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
+  | nextS (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
       (mip : UInt32) (minc cnt : Bool) (k : K)
-  | stop (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
+  | stop (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
       (mip : UInt32) (minc cnt : Bool) (k : K)
 
 /-! ## Arithmetic on machine words -/
@@ -128,7 +128,7 @@ reads the pages) is gone, so the pages are no longer shared and `copyBack` chang
     some { m := ofArch #[] a' n', writes := (footprint a).map fun addr => (addr, ⟨a'.mem addr⟩) }
 
 /-- The slow path: `Arch_Model`'s step, then the copy-back. -/
-@[noinline] def slowF (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
+@[noinline] def slowF (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
   match slowA ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ with
   | none => .stop pc x pages minstret mcycle mtime mip minc cnt k
@@ -141,7 +141,7 @@ reads the pages) is gone, so the pages are no longer shared and `copyBack` chang
 /-- The end of a step that retired an instruction on the fast path: Sail's `minstret` update
 (`minstret_increment` is `mcountinhibit.IR` off), then the driver's clock: every second step,
 `tick_clock` (`mcycle` unless `mcountinhibit.CY`, `mtime`, and `mip.MTI := mtimecmp ≤ mtime`). -/
-@[inline] def fin (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
+@[inline] def fin (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (cnt : Bool) (k : K) : R :=
   let minc := k.mcountinhibit &&& 4 == 0
   let minstret := if minc then minstret + 1 else minstret
@@ -153,11 +153,11 @@ reads the pages) is gone, so the pages are no longer shared and `copyBack` chang
   else .next pc x pages minstret mcycle mtime mip minc true k
 
 /-- One step on the state's fields. -/
-@[inline] def stepF (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
+@[inline] def stepF (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
   if noIrq mip k && ramOK k pc 3 then
     let nx := pc + 4
-    let r (v : UInt32) (rd : UInt32) : R := fin nx (rset x rd v) pages minstret mcycle mtime mip cnt k
+    let r (v : UInt32) (rd : Reg) : R := fin nx (rset x rd v) pages minstret mcycle mtime mip cnt k
     let go (t : UInt32) : R :=
       if jumpOK k t then fin t x pages minstret mcycle mtime mip cnt k
       else slowF pc x pages minstret mcycle mtime mip minc cnt k
@@ -261,7 +261,7 @@ def runN : Nat → M → M × Stop × Nat
       | none => (m, .unsupported, n + 1)
 
 /-- `runN` with the state's fields as the loop's arguments: the simulator's loop. -/
-def loop (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32)
+def loop (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32)
     (minc cnt : Bool) (k : K) : Nat → M × Stop × Nat
   | 0 => (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .fuel, 0)
   | n + 1 =>
@@ -277,7 +277,7 @@ def loop (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime
   loop m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
 
 /-- The same loop, counting the steps of the slow path (`lift_run stats`). -/
-def loopStats (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32)
+def loopStats (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32)
     (minc cnt : Bool) (k : K) (slow : Nat) : Nat → M × Stop × Nat × Nat
   | 0 => (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .fuel, 0, slow)
   | n + 1 =>

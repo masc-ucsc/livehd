@@ -5,10 +5,13 @@
 `Fast_Engine`'s state holds the same information as `Arch_Model`'s (`Arch_Model.Machine`, plus the driver's count of
 steps since the last clock tick), in machine words:
 
-- `pc`, and the registers in an `Array UInt32` of 33 entries: entries 0..31 are x0..x31, with
-  entry 0 always 0, so a read needs no test for x0; entry 32 keeps `Arch_Model`'s stored `x 0`, which
-  `Arch_Model` never reads (its `readX` gives 0 for x0), so that the conversion back from `Arch_Model` loses
-  nothing;
+- `pc`, and the registers in a `Vector UInt32 33` (`Regs`, the size in the type): entries 0..31 are
+  x0..x31, with entry 0 always 0, so a read needs no test for x0; entry 32 keeps `Arch_Model`'s stored
+  `x 0`, which `Arch_Model` never reads (its `readX` gives 0 for x0), so that the conversion back from
+  `Arch_Model` loses nothing. A register number is a `Reg`: a `UInt32` with a proof that it is below 32
+  (the decoder makes it from a 5-bit field of the word), so a register read or write is one array access
+  with no bound check and no fallback (LIFT-B, 2026-12-12; before, an `Array UInt32` and a test of the
+  index against the array's size at every access);
 - memory in pages (`Fast_Engine/Mem.lean`);
 - the fields the fast path changes: `minstret`, `mcycle`, `mtime`, `mip`, Sail's
   `minstret_increment` (`minc`) and the driver's tick count (`cnt`: one step since the last tick);
@@ -27,6 +30,45 @@ import LIFTRVSail.Arch_Model.Step
 namespace LIFTRVSail.Fast_Engine
 
 open LIFTRV
+
+/-! ## Registers -/
+
+/-- A register number, 0..31, with its bound. At run time it is a `UInt32` (the bound is a proof, and
+erased), so a read or write at it is one array access with no bound check (`rget`, `rset`). The decoder
+makes it from a 5-bit field of the word (`Fast_Engine/Decode.lean`: `rdR`, `rs1R`, `rs2R`). -/
+structure Reg where
+  val : UInt32
+  lt  : val.toNat < 32
+
+instance : Repr Reg := ⟨fun r p => reprPrec r.val p⟩
+
+/-- x0, the register number 0. -/
+instance : OfNat Reg 0 := ⟨⟨0, by decide⟩⟩
+
+/-- A value masked to its low 5 bits is below 32. -/
+theorem and31_lt (v : UInt32) : (v &&& 31).toNat < 32 := by
+  rw [UInt32.toNat_and]; exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+
+/-- The register numbered by the low 5 bits of `r` (the generated code's register fields, which arrive as
+`UInt32` words: `Generated_Engine/Iface.lean`). -/
+@[inline] def Reg.ofLow (r : UInt32) : Reg := ⟨r &&& 31, and31_lt r⟩
+
+/-- A register number as an index into the register file: below 33. -/
+theorem Reg.idx_lt (r : Reg) : r.val.toUSize.toNat < 33 := by
+  rw [UInt32.toNat_toUSize]; have := r.lt; omega
+
+/-- The register file: 33 entries (entries 0..31 are x0..x31, entry 0 always 0; entry 32 is
+`Arch_Model`'s stored `x 0`), its size in its type. -/
+abbrev Regs := Vector UInt32 33
+
+/-- Register `r`; entry 0 is always 0. One array access: `r` is below 32 and the file has 33 entries. -/
+@[inline] def rget (x : Regs) (r : Reg) : UInt32 :=
+  x.uget r.val.toUSize r.idx_lt
+
+/-- Write register `r`; a write to x0 changes nothing. One array write, no bound check. -/
+@[inline] def rset (x : Regs) (r : Reg) (v : UInt32) : Regs :=
+  if r.val == 0 then x else
+  ⟨x.toArray.uset r.val.toUSize v (by rw [x.size_toArray]; exact r.idx_lt), by simp⟩
 
 /-- What the fast path never changes. -/
 structure K where
@@ -50,7 +92,7 @@ structure K where
 /-- The state of `Fast_Engine`, as a record (the run loop takes its fields as arguments). -/
 structure M where
   pc       : UInt32
-  x        : Array UInt32
+  x        : Regs
   pages    : Pages
   minstret : UInt64
   mcycle   : UInt64
@@ -62,27 +104,16 @@ structure M where
   cnt      : Bool
   k        : K
 
-/-! ## Registers -/
-
-/-- Register `r` (0..31); entry 0 is always 0. -/
-@[inline] def rget (x : Array UInt32) (r : UInt32) : UInt32 :=
-  let i := r.toUSize
-  if h : i < x.usize then x.uget i (ar_lt h) else 0
-
-/-- Write register `r` (0..31); a write to x0 changes nothing. -/
-@[inline] def rset (x : Array UInt32) (r v : UInt32) : Array UInt32 :=
-  if r == 0 then x else
-  let i := r.toUSize
-  if h : i < x.usize then x.uset i v (ar_lt h) else x
+/-! ## The view of the registers -/
 
 /-- `Arch_Model`'s registers: x1..x31 from entries 1..31, and its stored `x 0` from entry 32. -/
-def viewX (x : Array UInt32) : Fin 32 → BitVec 32 :=
-  fun i => if i.val = 0 then (x[32]?.getD 0).toBitVec else (x[i.val]?.getD 0).toBitVec
+def viewX (x : Regs) : Fin 32 → BitVec 32 :=
+  fun i => if i.val = 0 then (x.toArray[32]?.getD 0).toBitVec else (x.toArray[i.val]?.getD 0).toBitVec
 
 /-- The registers from `Arch_Model`'s: entry 0 is 0, entry 32 is `Arch_Model`'s stored `x 0`. -/
-def xOfArch (f : Fin 32 → BitVec 32) : Array UInt32 :=
-  Array.ofFn (n := 33) fun i =>
-    if h : i.val = 32 then ⟨f 0⟩ else if i.val = 0 then 0 else ⟨f ⟨i.val, by omega⟩⟩
+def xOfArch (f : Fin 32 → BitVec 32) : Regs :=
+  ⟨Array.ofFn (n := 33) fun i =>
+    if h : i.val = 32 then ⟨f 0⟩ else if i.val = 0 then 0 else ⟨f ⟨i.val, by omega⟩⟩, Array.size_ofFn⟩
 
 /-! ## The HTIF window -/
 

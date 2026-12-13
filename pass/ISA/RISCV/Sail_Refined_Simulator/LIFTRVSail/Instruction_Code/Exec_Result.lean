@@ -29,16 +29,16 @@ open LIFTRVSail.Fast_Engine
 /-- What one instruction did on the fast path (see the module's header). -/
 inductive ExecResult where
   | next
-  | nextWrite (rd v : UInt32)
+  | nextWrite (rd : Reg) (v : UInt32)
   | jump (t : UInt32)
-  | jumpWrite (t rd v : UInt32)
+  | jumpWrite (t : UInt32) (rd : Reg) (v : UInt32)
   | store (pages : Pages) (ea : UInt32)
   | slow
   | miss
 
 /-- The continuation an `ExecResult` chooses, applied to its fields. -/
-@[inline] def ExecResult.elim {β : Type} (r : ExecResult) (next : Unit → β) (nextWrite : UInt32 → UInt32 → β)
-    (jump : UInt32 → β) (jumpWrite : UInt32 → UInt32 → UInt32 → β) (store : Pages → UInt32 → β)
+@[inline] def ExecResult.elim {β : Type} (r : ExecResult) (next : Unit → β) (nextWrite : Reg → UInt32 → β)
+    (jump : UInt32 → β) (jumpWrite : UInt32 → Reg → UInt32 → β) (store : Pages → UInt32 → β)
     (slow : Unit → β) (miss : Unit → β) : β :=
   match r with
   | .next => next ()

@@ -211,11 +211,11 @@ theorem rr_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK
     (hx : execute (preExec m) i = (RETIRE_SUCCESS, wX_bits (preExec m) ((rdOf (rd32 m.pages m.pc)).toBitVec.setWidth 5)
       (g (rX_bits (preExec m) ((rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5))
         (rX_bits (preExec m) ((rs2Of (rd32 m.pages m.pc)).toBitVec.setWidth 5))))) :
-    RSpec m (fin (m.pc + 4) (rset m.x (rdOf (rd32 m.pages m.pc))
-      (f (rget m.x (rs1Of (rd32 m.pages m.pc))) (rget m.x (rs2Of (rd32 m.pages m.pc)))))
+    RSpec m (fin (m.pc + 4) (rset m.x (rdR (rd32 m.pages m.pc))
+      (f (rget m.x (rs1R (rd32 m.pages m.pc))) (rget m.x (rs2R (rd32 m.pages m.pc)))))
       m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
-  apply reg_result m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec _ _ (rdOf_lt _)
-  rw [hx, rX_bits_view _ m.x h.xsize h.x0 rfl _ (rs1Of_lt _), rX_bits_view _ m.x h.xsize h.x0 rfl _ (rs2Of_lt _), hf]
+  apply reg_result m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec _ _
+  rw [hx, rX_bits_view _ m.x h.x0 rfl (rs1R _), rX_bits_view _ m.x h.x0 rfl (rs2R _), hf]
 
 /-! ## FENCE -/
 
@@ -258,7 +258,7 @@ theorem fence_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ra
     apply UInt32.toBitVec_inj.mp
     simp only [UInt32.toBitVec_and, BitVec.and_assoc]
     congr 1
-  apply fast_retire m h hirq hpc hlow _ (fence_dec _ _ hw) (m.pc + 4) m.x m.pages h.xsize h.x0 h.pages
+  apply fast_retire m h hirq hpc hlow _ (fence_dec _ _ hw) (m.pc + 4) m.x m.pages h.x0 h.pages
   rw [preExec_after]; rfl
 
 end LIFTRVSail.Fast_Arch_Proof

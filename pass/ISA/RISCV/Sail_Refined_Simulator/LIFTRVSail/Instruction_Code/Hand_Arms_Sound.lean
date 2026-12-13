@@ -19,27 +19,27 @@ namespace LIFTRVSail.Instruction_Code
 open LIFTRVSail.Fast_Engine LIFTRVSail.Fast_Arch_Proof
 
 /-- **The hand code's step is `Fast_Engine.stepF`.** -/
-theorem stepOf_hand (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
+theorem stepOf_hand (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) :
     stepOf .hand pc x pages minstret mcycle mtime mip minc cnt k =
       stepF pc x pages minstret mcycle mtime mip minc cnt k := rfl
 
 theorem elim_ite {β : Type} (c : Prop) [Decidable c] (a b : ExecResult) (next : Unit → β)
-    (nextWrite : UInt32 → UInt32 → β) (jump : UInt32 → β) (jumpWrite : UInt32 → UInt32 → UInt32 → β)
+    (nextWrite : Reg → UInt32 → β) (jump : UInt32 → β) (jumpWrite : UInt32 → Reg → UInt32 → β)
     (store : Pages → UInt32 → β) (slow miss : Unit → β) :
     (if c then a else b).elim next nextWrite jump jumpWrite store slow miss =
       if c then a.elim next nextWrite jump jumpWrite store slow miss
       else b.elim next nextWrite jump jumpWrite store slow miss := by
   split <;> rfl
 
-theorem hand_exec_result {β : Type} (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pages) (k : K)
-    (next : Unit → β) (nextWrite : UInt32 → UInt32 → β) (jump : UInt32 → β)
-    (jumpWrite : UInt32 → UInt32 → UInt32 → β) (store : Pages → UInt32 → β) (slow miss : Unit → β) :
+theorem hand_exec_result {β : Type} (d : DI) (pc : UInt32) (x : Regs) (pages : Pages) (k : K)
+    (next : Unit → β) (nextWrite : Reg → UInt32 → β) (jump : UInt32 → β)
+    (jumpWrite : UInt32 → Reg → UInt32 → β) (store : Pages → UInt32 → β) (slow miss : Unit → β) :
     handExec d pc x pages k next nextWrite jump jumpWrite store slow miss =
       (resultOf .hand d pc x pages k).elim next nextWrite jump jumpWrite store slow miss := by
   cases d <;> simp only [resultOf, execOf, handExec, elim_ite] <;> rfl
 
-theorem hand_result_miss (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pages) (k : K) :
+theorem hand_result_miss (d : DI) (pc : UInt32) (x : Regs) (pages : Pages) (k : K) :
     resultOf .hand d pc x pages k = .miss ↔ d = .slow := by
   cases d <;> simp only [resultOf, execOf, handExec] <;> (repeat' split) <;> simp
 
@@ -64,7 +64,7 @@ theorem wr32_word_ok (pages : Pages) (hp : PagesOK pages) (k : K) (ea : UInt32) 
   exact ⟨pagesOK_wr32 _ hp _ ha _, fun y hy => by
     rw [viewMem_wr32 _ hp _ ha]; exact writeBytes_other _ _ _ _ _ (by omega)⟩
 
-theorem hand_store_ok (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pages) (k : K)
+theorem hand_store_ok (d : DI) (pc : UInt32) (x : Regs) (pages : Pages) (k : K)
     (pages' : Pages) (ea : UInt32)
     (h : resultOf .hand d pc x pages k = .store pages' ea) (hp : PagesOK pages) :
     PagesOK pages' ∧ ∀ y, y / 4 ≠ ea.toNat / 4 → viewMem pages' y = viewMem pages y := by

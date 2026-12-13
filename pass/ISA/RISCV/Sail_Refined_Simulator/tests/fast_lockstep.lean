@@ -58,7 +58,7 @@ as a difference in its field (the memory byte, which no instruction touches, onl
 def control : IO UInt32 := do
   let img := HDLProof.Run.imageOfBin LIFTRVSail.Programs.traps 0x80000000
   let cases : List (String × String × (M → M)) := [
-    ("x12", "  x12 ", fun m => { m with x := rset m.x 12 (rget m.x 12 + 1) }),
+    ("x12", "  x12 ", fun m => { m with x := rset m.x ⟨12, by decide⟩ (rget m.x ⟨12, by decide⟩ + 1) }),
     ("x0 (stored)", "  x0 ", fun m => { m with x := m.x.set! 32 7 }),
     ("mstatus", "  mstatus ", fun m => { m with k := { m.k with mstatus := m.k.mstatus ^^^ 0x80 } }),
     ("mip", "  mip ", fun m => { m with mip := m.mip ^^^ 0x8 }),

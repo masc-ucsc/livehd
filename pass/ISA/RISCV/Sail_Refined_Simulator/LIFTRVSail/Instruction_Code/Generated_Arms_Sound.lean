@@ -52,7 +52,7 @@ theorem ashr32_rs2 (a w : UInt32) : ashr32 a (rs2Of w) = ashr32 a (w >>> 20) := 
 /-! ## The step -/
 
 /-- **The generated code's step is `Generated_Engine.genStepF`.** -/
-theorem stepOf_generated (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
+theorem stepOf_generated (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) :
     stepOf .generated pc x pages minstret mcycle mtime mip minc cnt k =
       genStepF pc x pages minstret mcycle mtime mip minc cnt k := by
@@ -84,17 +84,17 @@ theorem stepOf_generated (pc : UInt32) (x : Array UInt32) (pages : Pages) (minst
     case sb a b imm =>
       simp only [generatedExec]
       unfold gen_SB
-      by_cases hr : ramOK k (rget x (regIdx a) + imm) 0 = true <;>
+      by_cases hr : ramOK k (rget x (regIdx a.val) + imm) 0 = true <;>
         simp only [hr, CS.regs, Bool.cond_false, Bool.false_eq_true, ↓reduceIte] <;> with_unfolding_all rfl
     case sh a b imm =>
       simp only [generatedExec]
       unfold gen_SH
-      by_cases hr : ramOK k (rget x (regIdx a) + imm) 1 = true <;>
+      by_cases hr : ramOK k (rget x (regIdx a.val) + imm) 1 = true <;>
         simp only [hr, CS.regs, Bool.cond_false, Bool.false_eq_true, ↓reduceIte] <;> with_unfolding_all rfl
     case sw a b imm =>
       simp only [generatedExec]
       unfold gen_SW
-      by_cases hr : ramOK k (rget x (regIdx a) + imm) 3 = true <;>
+      by_cases hr : ramOK k (rget x (regIdx a.val) + imm) 3 = true <;>
         simp only [hr, CS.regs, Bool.cond_false, Bool.false_eq_true, ↓reduceIte] <;> with_unfolding_all rfl
     case fence =>
       simp only [generatedExec]
@@ -108,8 +108,8 @@ theorem stepOf_generated (pc : UInt32) (x : Array UInt32) (pages : Pages) (minst
 section Arms
 
 variable {β : Type} {fm : List FForm} {Γ : List Ty} {t : Stmt LIFTRV.isemSig Arch_Model.ExceptionType Γ}
-  {env : REnv Γ} {c : M} {s : CS} {next : Unit → β} {nextWrite : UInt32 → UInt32 → β} {jump : UInt32 → β}
-  {jumpWrite : UInt32 → UInt32 → UInt32 → β} {store : Pages → UInt32 → β} {slow miss : Unit → β}
+  {env : REnv Γ} {c : M} {s : CS} {next : Unit → β} {nextWrite : Reg → UInt32 → β} {jump : UInt32 → β}
+  {jumpWrite : UInt32 → Reg → UInt32 → β} {store : Pages → UInt32 → β} {slow miss : Unit → β}
 
 theorem next_elim : compileRunK fastIface β fm t env c s (retNext next nextWrite slow) slow =
     (compileRunK fastIface ExecResult fm t env c s (retNext (fun _ => .next) .nextWrite (fun _ => .slow))
@@ -165,21 +165,21 @@ theorem store_kind (ea : UInt32) : compileRunK fastIface ExecResult fm t env c s
 
 end Arms
 
-theorem generated_exec_result {β : Type} (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pages) (k : K)
-    (next : Unit → β) (nextWrite : UInt32 → UInt32 → β) (jump : UInt32 → β)
-    (jumpWrite : UInt32 → UInt32 → UInt32 → β) (store : Pages → UInt32 → β) (slow miss : Unit → β) :
+theorem generated_exec_result {β : Type} (d : DI) (pc : UInt32) (x : Regs) (pages : Pages) (k : K)
+    (next : Unit → β) (nextWrite : Reg → UInt32 → β) (jump : UInt32 → β)
+    (jumpWrite : UInt32 → Reg → UInt32 → β) (store : Pages → UInt32 → β) (slow miss : Unit → β) :
     generatedExec d pc x pages k next nextWrite jump jumpWrite store slow miss =
       (resultOf .generated d pc x pages k).elim next nextWrite jump jumpWrite store slow miss := by
   cases d <;> simp only [resultOf, execOf, generatedExec] <;> (try simp_gen) <;>
     first | exact next_elim | exact jump_elim | exact store_elim _ | rfl
 
-theorem generated_result_miss (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pages) (k : K) :
+theorem generated_result_miss (d : DI) (pc : UInt32) (x : Regs) (pages : Pages) (k : K) :
     resultOf .generated d pc x pages k = .miss ↔ d = .slow := by
   cases d <;> simp only [resultOf, execOf, generatedExec, reduceCtorEq, iff_false] <;> (try simp_gen) <;>
     first | exact (next_kind _ rfl).1 | exact (jump_kind _ rfl).1 | exact store_kind _ |
       exact ⟨fun _ => rfl, fun _ => rfl⟩
 
-theorem generated_store_ok (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pages) (k : K)
+theorem generated_store_ok (d : DI) (pc : UInt32) (x : Regs) (pages : Pages) (k : K)
     (pages' : Pages) (ea : UInt32)
     (h : resultOf .generated d pc x pages k = .store pages' ea) (hp : PagesOK pages) :
     PagesOK pages' ∧ ∀ y, y / 4 ≠ ea.toNat / 4 → viewMem pages' y = viewMem pages y := by
@@ -187,7 +187,7 @@ theorem generated_store_ok (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pa
   case sb a b imm =>
     simp only [resultOf, execOf, generatedExec] at h
     unfold gen_SB at h
-    by_cases hr : ramOK k (rget x (regIdx a) + imm) 0 = true <;>
+    by_cases hr : ramOK k (rget x (regIdx a.val) + imm) 0 = true <;>
       simp only [hr, CS.regs, Bool.cond_false, Bool.false_eq_true, ↓reduceIte, retStore, reduceCtorEq,
         ExecResult.store.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
@@ -195,8 +195,8 @@ theorem generated_store_ok (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pa
   case sh a b imm =>
     simp only [resultOf, execOf, generatedExec] at h
     unfold gen_SH at h
-    by_cases ha : ((rget x (regIdx a) + imm) % 2 == 0) = true
-    · by_cases hr : ramOK k (rget x (regIdx a) + imm) 1 = true <;>
+    by_cases ha : ((rget x (regIdx a.val) + imm) % 2 == 0) = true
+    · by_cases hr : ramOK k (rget x (regIdx a.val) + imm) 1 = true <;>
         simp only [ha, hr, CS.regs, Bool.cond_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte, retStore,
           reduceCtorEq, ExecResult.store.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
@@ -205,8 +205,8 @@ theorem generated_store_ok (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pa
   case sw a b imm =>
     simp only [resultOf, execOf, generatedExec] at h
     unfold gen_SW at h
-    by_cases ha : ((rget x (regIdx a) + imm) % 4 == 0) = true
-    · by_cases hr : ramOK k (rget x (regIdx a) + imm) 3 = true <;>
+    by_cases ha : ((rget x (regIdx a.val) + imm) % 4 == 0) = true
+    · by_cases hr : ramOK k (rget x (regIdx a.val) + imm) 3 = true <;>
         simp only [ha, hr, CS.regs, Bool.cond_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte, retStore,
           reduceCtorEq, ExecResult.store.injEq] at h
       obtain ⟨rfl, rfl⟩ := h

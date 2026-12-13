@@ -206,8 +206,9 @@ Today `Fast_Engine`'s fast path is written by hand and proved per instruction cl
 
 - **The compiler** maps each node to machine-word code: a 32-bit `add` to `UInt32` addition, `slt`
   to an `Int32` compare, `mulhss` to an `Int64` product shifted, `udiv` to `UInt32` division,
-  `urem x 4` (the alignment test) to `x &&& 3`. Registers are `Fast_Engine`'s `Array UInt32`, memory its
-  pages. Widths other than 1, 8, 16, 32, 64 fall back to `BitVec`.
+  `urem x 4` (the alignment test) to `x &&& 3`. Registers are `Fast_Engine`'s `Regs` (a `Vector UInt32 33`,
+  at a register number masked to 5 bits), memory its pages. Widths other than 1, 8, 16, 32, 64 fall back
+  to `BitVec`.
 - **Its theorem, once:** for every term `t`, fields `env` and fast state `s`,
   `view (compileRun t env s) = Stmt.run archIface t env (view s)`. The proof is an induction on
   `Expr` and `Stmt` from two lemma sets: one lemma per operator and width (`UInt32` add is `BitVec`

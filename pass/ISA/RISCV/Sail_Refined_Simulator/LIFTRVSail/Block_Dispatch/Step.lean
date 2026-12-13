@@ -114,28 +114,28 @@ taken branch or a jump to `t` (`jump`); retired, a store to a word that had an e
 dropped, so the run of blocks ends (`exit`); or not run here (`slow`: no entry, or its own guard
 fails), so the run of blocks ends before it. -/
 inductive BI (code : CodeKnob) where
-  | cont (x : Array UInt32) (pages : Pages)
-  | jump (t : UInt32) (x : Array UInt32)
-  | exit (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+  | cont (x : Regs) (pages : Pages)
+  | jump (t : UInt32) (x : Regs)
+  | exit (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
   | slow
 
 /-- The end of a store in a block (`cinval`, unfolded): no entry at its word, go on; else drop it
 and end the run of blocks. -/
-@[inline] def storeEnd (code : CodeKnob) (c : DC code) (nx : UInt32) (x : Array UInt32) (pages : Pages)
+@[inline] def storeEnd (code : CodeKnob) (c : DC code) (nx : UInt32) (x : Regs) (pages : Pages)
     (ea : UInt32) : BI code :=
   if isUnknownOf code (cget code c ea) then .cont x pages else .exit nx x pages (cclear code c ea)
 
 /-- The end in a block of an instruction that retires at `pc + 4` and changes nothing else (`cont`): the
 arms' `next` in `execI`, expanded in each arm that calls it (see the module's header). -/
-@[inline] def nextEnd (code : CodeKnob) (x : Array UInt32) (pages : Pages) (_ : Unit) : BI code :=
+@[inline] def nextEnd (code : CodeKnob) (x : Regs) (pages : Pages) (_ : Unit) : BI code :=
   .cont x pages
 
 /-- JAL's and JALR's end in a block (`jump t` with `rd := v`): the arms' `jumpWrite` in `execI`. -/
-@[inline] def jumpWriteEnd (code : CodeKnob) (x : Array UInt32) (t rd v : UInt32) : BI code :=
+@[inline] def jumpWriteEnd (code : CodeKnob) (x : Regs) (t : UInt32) (rd : Reg) (v : UInt32) : BI code :=
   .jump t (rset x rd v)
 
 /-- The end in a block of the store at `pc` (`storeEnd` at `pc + 4`): the arms' `store` in `execI`. -/
-@[inline] def storeEndAt (code : CodeKnob) (c : DC code) (pc : UInt32) (x : Array UInt32) (pages' : Pages)
+@[inline] def storeEndAt (code : CodeKnob) (c : DC code) (pc : UInt32) (x : Regs) (pages' : Pages)
     (ea : UInt32) : BI code :=
   storeEnd code c (pc + 4) x pages' ea
 
@@ -143,7 +143,7 @@ arms' `next` in `execI`, expanded in each arm that calls it (see the module's he
 `jump`/`jumpWrite` are `jump t`, a store's `cinval` is `storeEnd`, the slow path and `miss` are `slow`;
 `next`, `jumpWrite` and `store` as `nextEnd`, `jumpWriteEnd` and `storeEndAt` applied in part, so the
 compiler copies them into each arm (see the module's header). -/
-@[inline] def execI (code : CodeKnob) (d : DecodedOf code) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+@[inline] def execI (code : CodeKnob) (d : DecodedOf code) (pc : UInt32) (x : Regs) (pages : Pages)
     (c : DC code) (k : K) : BI code :=
   execOf code d pc x pages k
     (nextEnd code x pages)
@@ -159,7 +159,7 @@ compiler copies them into each arm (see the module's header). -/
 /-- Where a run of blocks ended: the state's pc, registers, pages and cache, and the budget left. -/
 structure SR (code : CodeKnob) where
   pc    : UInt32
-  x     : Array UInt32
+  x     : Regs
   pages : Pages
   c     : DC code
   b     : UInt64
@@ -195,7 +195,7 @@ theorem sub_one_lt {b : UInt64} (h : ¬ b = 0) : (b - 1).toNat < b.toNat := by
 `jump t` goes on at `t` when `t` is 4-aligned (in the same page, the same array; else `t`'s page's
 array, when it has one); `exit` and `slow` end the run, after or before the instruction. -/
 @[specialize code] def execBlock (code : CodeKnob) (k : K) (c : DC code) (p : Array (DecodedOf code)) (e : USize) (he : e ≤ p.usize) (j : USize)
-    (pc : UInt32) (x : Array UInt32) (pages : Pages) (b : UInt64) : SR code :=
+    (pc : UInt32) (x : Regs) (pages : Pages) (b : UInt64) : SR code :=
   if b = 0 then ⟨pc, x, pages, c, b⟩
   else if h : j < e then
     match execI code (p.uget j (lt_of_lt_pageEnd h he)) pc x pages c k with
@@ -213,7 +213,7 @@ termination_by b.toNat
 decreasing_by all_goals exact sub_one_lt ‹_›
 
 /-- A run of blocks from `pc`, when `pc` is 4-aligned and its page has an array. -/
-@[inline] def enterBlock (code : CodeKnob) (k : K) (c : DC code) (pc : UInt32) (x : Array UInt32) (pages : Pages) (b : UInt64) : SR code :=
+@[inline] def enterBlock (code : CodeKnob) (k : K) (c : DC code) (pc : UInt32) (x : Regs) (pages : Pages) (b : UInt64) : SR code :=
   if pc &&& 3 == 0 then
     withPage code c pc (fun _ => ⟨pc, x, pages, c, b⟩) fun p e he => execBlock code k c p e he (slotIdx pc) pc x pages b
   else ⟨pc, x, pages, c, b⟩
@@ -308,7 +308,7 @@ theorem dec_jump {lim j : USize} {r : UInt64} (h : j < lim) (e' j' : USize) :
 for each run of slots up to `lim` (`limOf`), so an instruction tests only `j < lim`; the budget is put
 back together (`r + (lim - j)`) where the run ends or jumps. -/
 @[specialize code] def execBlockF (code : CodeKnob) (k : K) (c : DC code) (p : Array (DecodedOf code)) (e : USize)
-    (he : e ≤ p.usize) (lim : USize) (hl : lim ≤ e) (j : USize) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+    (he : e ≤ p.usize) (lim : USize) (hl : lim ≤ e) (j : USize) (pc : UInt32) (x : Regs) (pages : Pages)
     (r : UInt64) : SR code :=
   if h : j < lim then
     match execI code (p.uget j (lt_of_lt_pageEnd (USize.lt_of_lt_of_le h hl) he)) pc x pages c k with
@@ -367,7 +367,7 @@ theorem bud_eq0 {lim j : USize} {r b : UInt64} (h : j < lim) (hb : b.toNat = r.t
 
 /-- **`execBlockF` is `execBlock`**, from every split of the budget `FInv` allows. -/
 theorem execBlockF_eq (code : CodeKnob) (k : K) (c : DC code) : ∀ (n : Nat) (p : Array (DecodedOf code)) (e : USize)
-    (he : e ≤ p.usize) (lim : USize) (hl : lim ≤ e) (j : USize) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+    (he : e ≤ p.usize) (lim : USize) (hl : lim ≤ e) (j : USize) (pc : UInt32) (x : Regs) (pages : Pages)
     (r b : UInt64), b.toNat = n → FInv e lim j r b →
       execBlockF code k c p e he lim hl j pc x pages r = execBlock code k c p e he j pc x pages b := by
   intro n
@@ -435,7 +435,7 @@ theorem execBlockF_eq (code : CodeKnob) (k : K) (c : DC code) : ∀ (n : Nat) (p
     · simp only [hb0, hor.resolve_left hb0, ↓reduceIte, ↓reduceDIte]
 
 /-- `enterBlock` with the budget per straight-line part (`execBlockF`). -/
-@[inline] def enterBlockF (code : CodeKnob) (k : K) (c : DC code) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+@[inline] def enterBlockF (code : CodeKnob) (k : K) (c : DC code) (pc : UInt32) (x : Regs) (pages : Pages)
     (b : UInt64) : SR code :=
   if pc &&& 3 == 0 then
     withPage code c pc (fun _ => ⟨pc, x, pages, c, b⟩) fun p e he =>
@@ -464,7 +464,7 @@ counters by `adv`, then one step of the cache dispatch (`Cache_Dispatch.stepC co
 fast step go on; after a slow step stop when HTIF is done (and a step is left), else go on with the
 cache dropped. `done` is not tested before a run of blocks (the caller has tested it, and fast steps
 keep `k`). Returns `Fast_Engine.loop`'s result. -/
-@[specialize code] def loopB (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
+@[specialize code] def loopB (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) (n : Nat) : M × Fast_Engine.Stop × Nat :=
   match n with
   | 0 => (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .fuel, 0)
@@ -491,7 +491,7 @@ decreasing_by all_goals omega
   else loopB code m.pc m.x m.pages #[] m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
 
 /-- The same loop, counting the steps of the slow path (`lift_run stats`). -/
-@[specialize code] def loopBStats (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
+@[specialize code] def loopBStats (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) (slow : Nat) (n : Nat) : M × Fast_Engine.Stop × Nat × Nat :=
   match n with
   | 0 => (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .fuel, 0, slow)

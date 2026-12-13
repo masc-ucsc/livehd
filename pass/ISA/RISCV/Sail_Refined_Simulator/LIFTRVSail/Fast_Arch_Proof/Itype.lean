@@ -39,11 +39,11 @@ theorem itype_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ra
     (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec =
       .ITYPE ((rd32 m.pages m.pc).toBitVec.extractLsb 31 20) ((rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5)
         ((rdOf (rd32 m.pages m.pc)).toBitVec.setWidth 5) op) :
-    RSpec m (fin (m.pc + 4) (rset m.x (rdOf (rd32 m.pages m.pc))
-      (f (rget m.x (rs1Of (rd32 m.pages m.pc))) (immI (rd32 m.pages m.pc))))
+    RSpec m (fin (m.pc + 4) (rset m.x (rdR (rd32 m.pages m.pc))
+      (f (rget m.x (rs1R (rd32 m.pages m.pc))) (immI (rd32 m.pages m.pc))))
       m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
-  apply reg_result m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec _ _ (rdOf_lt _)
-  rw [execute_ITYPE_eq, rX_bits_view _ m.x h.xsize h.x0 rfl _ (rs1Of_lt _), ← immI_eq, hf]
+  apply reg_result m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec _ _
+  rw [execute_ITYPE_eq, rX_bits_view _ m.x h.x0 rfl (rs1R _), ← immI_eq, hf]
 
 macro "dec_itype_tac" h1:term:max h2:term:max : tactic => `(tactic| (
   rw [← rs1_eq, ← rd_eq]; unfold ext_decode
@@ -95,11 +95,11 @@ theorem shift_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ra
     (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec =
       .SHIFTIOP ((rd32 m.pages m.pc).toBitVec.extractLsb 25 20) ((rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5)
         ((rdOf (rd32 m.pages m.pc)).toBitVec.setWidth 5) op) :
-    RSpec m (fin (m.pc + 4) (rset m.x (rdOf (rd32 m.pages m.pc))
-      (f (rget m.x (rs1Of (rd32 m.pages m.pc))) (rs2Of (rd32 m.pages m.pc))))
+    RSpec m (fin (m.pc + 4) (rset m.x (rdR (rd32 m.pages m.pc))
+      (f (rget m.x (rs1R (rd32 m.pages m.pc))) (rs2Of (rd32 m.pages m.pc))))
       m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
-  apply reg_result m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec _ _ (rdOf_lt _)
-  rw [execute_SHIFTIOP_eq, rX_bits_view _ m.x h.xsize h.x0 rfl _ (rs1Of_lt _), hf]
+  apply reg_result m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec _ _
+  rw [execute_SHIFTIOP_eq, rX_bits_view _ m.x h.x0 rfl (rs1R _), hf]
 
 theorem hi6_zero (w : UInt32) (h : f7Of w = 0) : w.toBitVec.extractLsb 31 26 = 0#6 := by
   apply BitVec.eq_of_toNat_eq; rw [hi6_of_f7, h]; rfl
@@ -122,9 +122,9 @@ theorem utype_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ra
       v.toBitVec)
     (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec =
       .UTYPE ((rd32 m.pages m.pc).toBitVec.extractLsb 31 12) ((rdOf (rd32 m.pages m.pc)).toBitVec.setWidth 5) op) :
-    RSpec m (fin (m.pc + 4) (rset m.x (rdOf (rd32 m.pages m.pc)) v)
+    RSpec m (fin (m.pc + 4) (rset m.x (rdR (rd32 m.pages m.pc)) v)
       m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
-  apply reg_result m h hirq hpc (low_of_op _ _ hop hc) _ hdec _ _ (rdOf_lt _)
+  apply reg_result m h hirq hpc (low_of_op _ _ hop hc) _ hdec _ _
   simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_UTYPE
   rw [← hv]
   cases op <;> rfl

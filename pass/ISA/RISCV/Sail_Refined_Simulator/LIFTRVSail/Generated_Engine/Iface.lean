@@ -6,8 +6,8 @@ The compiler (`pass/ISA/Shared/LIFT/ISemCompile.lean`) turns an `ISem` term into
 of machine words (`FIface`). This module gives `Fast_Engine`'s state that interface, `fastIface`:
 - the context is `Fast_Engine`'s state before the instruction (`Fast_Engine.M`): the pc and `K` (for `misa`, the
   RAM bounds and the HTIF window) are read from it;
-- the state the code changes is `CS`: the next pc, the registers (`Fast_Engine`'s `Array UInt32`, read with
-  `rget`, the register number masked to 5 bits) and the pages. A register write is recorded as the
+- the state the code changes is `CS`: the next pc, the registers (`Fast_Engine`'s `Regs`, read with
+  `rget`, the register number masked to 5 bits, a `Reg`) and the pages. A register write is recorded as the
   state's one pending write (`w`, `rd`, `v`), after the one before it, if any, is done (`CS.regs`: the
   registers with the pending write, by `rset`); the end of `generated`'s step does it (`Generated_Engine/Step.lean`), in
   one place for every kind, as `fast`'s shared join point does. Every term keeps its meaning whatever
@@ -33,20 +33,21 @@ one pending write (`w`: there is one; `rd`, `v`: its register and value), which 
 (`CS.regs`), so that a step makes its register write in one place, as `fast`'s step does. -/
 structure CS where
   npc   : UInt32
-  x     : Array UInt32
+  x     : Regs
   pages : Pages
   w     : Bool
-  rd    : UInt32
+  rd    : Reg
   v     : UInt32
 
 /-- The registers a state stands for: `x` with its pending write. -/
-@[inline] def CS.regs (s : CS) : Array UInt32 := bif s.w then rset s.x s.rd s.v else s.x
+@[inline] def CS.regs (s : CS) : Regs := bif s.w then rset s.x s.rd s.v else s.x
 
 /-- The compiled code's start from `Fast_Engine`'s state: the next pc is pc + 4, no write pending. -/
 @[inline] def start (m : M) : CS := ⟨m.pc + 4, m.x, m.pages, false, 0, 0⟩
 
-/-- A register number: its low 5 bits (a 5-bit field arrives as a `UInt32` whose low bits are it). -/
-@[inline] def regIdx (r : UInt32) : UInt32 := r &&& 31
+/-- A register number: its low 5 bits (a 5-bit field arrives as a `UInt32` whose low bits are it), as a
+`Reg` (the mask gives the bound, so the read or write at it has no bound check). -/
+@[inline] def regIdx (r : UInt32) : Reg := Reg.ofLow r
 
 /-- What `generated`'s step promises about the decoder's fields, by the field's sort (`isem_gen`'s `forms`):
 the 12-, 13- and 21-bit immediates (I, S, B, J) are the decoder's `immI`/`immS`/`immB`/`immJ`, already

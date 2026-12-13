@@ -100,9 +100,9 @@ theorem stepF_spec (m : M) (h : Inv m) :
             (rd32 m.pages m.pc).toBitVec.extractLsb 11 8 ++ 0#1)
           ((rs2Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) ((rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) .BEQ := by
         rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl
-      have hc := taken_beq (rget m.x (rs1Of (rd32 m.pages m.pc))) (rget m.x (rs2Of (rd32 m.pages m.pc)))
-      rw [← rX_bits_view (preExec m) m.x h.xsize h.x0 rfl _ (rs1Of_lt _),
-        ← rX_bits_view (preExec m) m.x h.xsize h.x0 rfl _ (rs2Of_lt _)] at hc
+      have hc := taken_beq (rget m.x (rs1R (rd32 m.pages m.pc))) (rget m.x (rs2R (rd32 m.pages m.pc)))
+      rw [← rX_bits_view (preExec m) m.x h.x0 rfl (rs1R _),
+        ← rX_bits_view (preExec m) m.x h.x0 rfl (rs2R _)] at hc
       exact branch_case m h hirq hpc .BEQ _ _ _ h1 hdec _ (by rw [hc, Bool.decide_eq_true]) _ (by rw [← immB_eq, UInt32.toBitVec_add])
     | bne a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
@@ -111,9 +111,9 @@ theorem stepF_spec (m : M) (h : Inv m) :
             (rd32 m.pages m.pc).toBitVec.extractLsb 11 8 ++ 0#1)
           ((rs2Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) ((rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) .BNE := by
         rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl
-      have hc := taken_bne (rget m.x (rs1Of (rd32 m.pages m.pc))) (rget m.x (rs2Of (rd32 m.pages m.pc)))
-      rw [← rX_bits_view (preExec m) m.x h.xsize h.x0 rfl _ (rs1Of_lt _),
-        ← rX_bits_view (preExec m) m.x h.xsize h.x0 rfl _ (rs2Of_lt _)] at hc
+      have hc := taken_bne (rget m.x (rs1R (rd32 m.pages m.pc))) (rget m.x (rs2R (rd32 m.pages m.pc)))
+      rw [← rX_bits_view (preExec m) m.x h.x0 rfl (rs1R _),
+        ← rX_bits_view (preExec m) m.x h.x0 rfl (rs2R _)] at hc
       exact branch_case m h hirq hpc .BNE _ _ _ h1 hdec _ (by rw [hc, Bool.decide_eq_true]) _ (by rw [← immB_eq, UInt32.toBitVec_add])
     | blt a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
@@ -122,9 +122,9 @@ theorem stepF_spec (m : M) (h : Inv m) :
             (rd32 m.pages m.pc).toBitVec.extractLsb 11 8 ++ 0#1)
           ((rs2Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) ((rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) .BLT := by
         rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl
-      have hc := taken_blt (rget m.x (rs1Of (rd32 m.pages m.pc))) (rget m.x (rs2Of (rd32 m.pages m.pc)))
-      rw [← rX_bits_view (preExec m) m.x h.xsize h.x0 rfl _ (rs1Of_lt _),
-        ← rX_bits_view (preExec m) m.x h.xsize h.x0 rfl _ (rs2Of_lt _)] at hc
+      have hc := taken_blt (rget m.x (rs1R (rd32 m.pages m.pc))) (rget m.x (rs2R (rd32 m.pages m.pc)))
+      rw [← rX_bits_view (preExec m) m.x h.x0 rfl (rs1R _),
+        ← rX_bits_view (preExec m) m.x h.x0 rfl (rs2R _)] at hc
       exact branch_case m h hirq hpc .BLT _ _ _ h1 hdec _ (by rw [hc, Bool.decide_eq_true]) _ (by rw [← immB_eq, UInt32.toBitVec_add])
     | bge a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
@@ -133,9 +133,9 @@ theorem stepF_spec (m : M) (h : Inv m) :
             (rd32 m.pages m.pc).toBitVec.extractLsb 11 8 ++ 0#1)
           ((rs2Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) ((rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) .BGE := by
         rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl
-      have hc := taken_bge (rget m.x (rs1Of (rd32 m.pages m.pc))) (rget m.x (rs2Of (rd32 m.pages m.pc)))
-      rw [← rX_bits_view (preExec m) m.x h.xsize h.x0 rfl _ (rs1Of_lt _),
-        ← rX_bits_view (preExec m) m.x h.xsize h.x0 rfl _ (rs2Of_lt _)] at hc
+      have hc := taken_bge (rget m.x (rs1R (rd32 m.pages m.pc))) (rget m.x (rs2R (rd32 m.pages m.pc)))
+      rw [← rX_bits_view (preExec m) m.x h.x0 rfl (rs1R _),
+        ← rX_bits_view (preExec m) m.x h.x0 rfl (rs2R _)] at hc
       exact branch_case' m h hirq hpc .BGE _ _ _ h1 hdec _ (by rw [hc, Bool.decide_eq_true]) _ (by rw [← immB_eq, UInt32.toBitVec_add])
     | bltu a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
@@ -144,9 +144,9 @@ theorem stepF_spec (m : M) (h : Inv m) :
             (rd32 m.pages m.pc).toBitVec.extractLsb 11 8 ++ 0#1)
           ((rs2Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) ((rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) .BLTU := by
         rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl
-      have hc := taken_bltu (rget m.x (rs1Of (rd32 m.pages m.pc))) (rget m.x (rs2Of (rd32 m.pages m.pc)))
-      rw [← rX_bits_view (preExec m) m.x h.xsize h.x0 rfl _ (rs1Of_lt _),
-        ← rX_bits_view (preExec m) m.x h.xsize h.x0 rfl _ (rs2Of_lt _)] at hc
+      have hc := taken_bltu (rget m.x (rs1R (rd32 m.pages m.pc))) (rget m.x (rs2R (rd32 m.pages m.pc)))
+      rw [← rX_bits_view (preExec m) m.x h.x0 rfl (rs1R _),
+        ← rX_bits_view (preExec m) m.x h.x0 rfl (rs2R _)] at hc
       exact branch_case m h hirq hpc .BLTU _ _ _ h1 hdec _ hc _ (by rw [← immB_eq, UInt32.toBitVec_add])
     | bgeu a b imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
@@ -155,9 +155,9 @@ theorem stepF_spec (m : M) (h : Inv m) :
             (rd32 m.pages m.pc).toBitVec.extractLsb 11 8 ++ 0#1)
           ((rs2Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) ((rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) .BGEU := by
         rw [← rs2_eq, ← rs1_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl
-      have hc := taken_bgeu (rget m.x (rs1Of (rd32 m.pages m.pc))) (rget m.x (rs2Of (rd32 m.pages m.pc)))
-      rw [← rX_bits_view (preExec m) m.x h.xsize h.x0 rfl _ (rs1Of_lt _),
-        ← rX_bits_view (preExec m) m.x h.xsize h.x0 rfl _ (rs2Of_lt _)] at hc
+      have hc := taken_bgeu (rget m.x (rs1R (rd32 m.pages m.pc))) (rget m.x (rs2R (rd32 m.pages m.pc)))
+      rw [← rX_bits_view (preExec m) m.x h.x0 rfl (rs1R _),
+        ← rX_bits_view (preExec m) m.x h.x0 rfl (rs2R _)] at hc
       exact branch_case' m h hirq hpc .BGEU _ _ _ h1 hdec _ hc _ (by rw [← immB_eq, UInt32.toBitVec_add])
     | jal rd imm =>
       obtain ⟨h1, rfl, rfl⟩ := hspec
@@ -168,7 +168,7 @@ theorem stepF_spec (m : M) (h : Inv m) :
         rw [← rd_eq]; unfold ext_decode; simp only [op_lit _ _ h1]; rfl
       dsimp only
       split
-      · exact jal_spec m h hirq hpc _ _ (rdOf_lt _) h1 hdec _ (by rw [← immJ_eq, UInt32.toBitVec_add]) ‹_›
+      · exact jal_spec m h hirq hpc _ _ h1 hdec _ (by rw [← immJ_eq, UInt32.toBitVec_add]) ‹_›
       · exact slowF_spec m h
     | jalr rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec
@@ -177,7 +177,7 @@ theorem stepF_spec (m : M) (h : Inv m) :
         rw [← rs1_eq, ← rd_eq]; unfold ext_decode; simp only [op_lit _ _ h1, f3_lit _ _ h2]; rfl
       dsimp only
       split
-      · exact jalr_spec m h hirq hpc _ _ (rdOf_lt _) (rs1Of_lt _) h1 hdec ‹_›
+      · exact jalr_spec m h hirq hpc _ _ h1 hdec ‹_›
       · exact slowF_spec m h
     | lb rd a imm =>
       obtain ⟨h1, h2, rfl, rfl, rfl⟩ := hspec

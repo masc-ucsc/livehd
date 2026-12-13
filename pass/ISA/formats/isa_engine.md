@@ -64,7 +64,8 @@ abbrev Counters := Array (String × Nat)
 ```
 
 - `σ` is the engine's own state. An engine keeps whatever makes it fast. `Fast_Engine` keeps machine words,
-  a register array and memory pages. `Arch_Model` keeps its own state.
+  a register file of fixed size (`Vector UInt32 33`, read at bounded register numbers with no bound check)
+  and memory pages. `Arch_Model` keeps its own state.
 - `Ref` is the ISA's reference state, the one the proofs speak about. For RISC-V route 1 it is
   `RefState := Arch_Model.Machine × Nat`: `Arch_Model`'s machine, and the driver's count of steps since the last
   clock tick.

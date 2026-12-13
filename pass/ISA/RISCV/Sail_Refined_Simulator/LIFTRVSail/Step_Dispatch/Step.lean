@@ -24,7 +24,7 @@ def step (code : CodeKnob) (m : M) : Option M :=
   | .stop .. => none
 
 /-- At most `n` steps of a code on the state's fields (`Fast_Engine.loop` with `stepOf code`). -/
-@[specialize code] def loop (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+@[specialize code] def loop (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) : Nat → M × Fast_Engine.Stop × Nat
   | 0 => (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .fuel, 0)
   | n + 1 =>

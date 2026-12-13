@@ -35,11 +35,11 @@ theorem rtype_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ra
     (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec =
       .RTYPE ((rs2Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) ((rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5)
         ((rdOf (rd32 m.pages m.pc)).toBitVec.setWidth 5) op) :
-    RSpec m (fin (m.pc + 4) (rset m.x (rdOf (rd32 m.pages m.pc))
-      (f (rget m.x (rs1Of (rd32 m.pages m.pc))) (rget m.x (rs2Of (rd32 m.pages m.pc)))))
+    RSpec m (fin (m.pc + 4) (rset m.x (rdR (rd32 m.pages m.pc))
+      (f (rget m.x (rs1R (rd32 m.pages m.pc))) (rget m.x (rs2R (rd32 m.pages m.pc)))))
       m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
-  apply reg_result m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec _ _ (rdOf_lt _)
-  rw [execute_RTYPE_eq, rX_bits_view _ m.x h.xsize h.x0 rfl _ (rs1Of_lt _),
-    rX_bits_view _ m.x h.xsize h.x0 rfl _ (rs2Of_lt _), hf]
+  apply reg_result m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec _ _
+  rw [execute_RTYPE_eq, rX_bits_view _ m.x h.x0 rfl (rs1R _),
+    rX_bits_view _ m.x h.x0 rfl (rs2R _), hf]
 
 end LIFTRVSail.Fast_Arch_Proof

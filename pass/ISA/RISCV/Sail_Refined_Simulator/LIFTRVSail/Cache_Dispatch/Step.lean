@@ -106,12 +106,12 @@ one. A store to a word that was never run, the common case, changes nothing. -/
 /-- The result of a step: a fast step (`next`, with the cache; `k` is unchanged, so the loop keeps
 its own), or the slow path's result (`slow`; the loop drops the cache). -/
 inductive RC (code : CodeKnob) where
-  | next (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
+  | next (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
       (mip : UInt32) (minc cnt : Bool)
   | slow (r : R)
 
 /-- `Fast_Engine.fin` (Sail's `minstret` update, then every second step the clock tick), with the cache. -/
-@[inline] def finC (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+@[inline] def finC (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (cnt : Bool) (k : K) : RC code :=
   let minc := k.mcountinhibit &&& 4 == 0
   let minstret := if minc then minstret + 1 else minstret
@@ -125,18 +125,18 @@ inductive RC (code : CodeKnob) where
 /-- `finC` after an instruction that retires at `pc + 4` and changes nothing else (a branch not taken,
 FENCE): the arms' `next` in `stepC`, a function of `()` that the compiler expands in each arm that calls it
 (see the module's header). -/
-@[inline] def finNext (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+@[inline] def finNext (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (cnt : Bool) (k : K) (_ : Unit) : RC code :=
   finC code (pc + 4) x pages c minstret mcycle mtime mip cnt k
 
 /-- `finC` after a taken branch to `t`: the arms' `jump` in `stepC`, expanded in each arm that calls it. -/
-@[inline] def finJump (code : CodeKnob) (x : Array UInt32) (pages : Pages) (c : DC code)
+@[inline] def finJump (code : CodeKnob) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (cnt : Bool) (k : K) (t : UInt32) : RC code :=
   finC code t x pages c minstret mcycle mtime mip cnt k
 
 /-- A miss: fetch and decode as the code's step does (`rd32`, `decodeOf code`), record the result, and
 run it; the slow path when the decoder does not know the word. -/
-@[noinline, specialize code] def missC (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+@[noinline, specialize code] def missC (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages)
     (c : DC code) (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) : RC code :=
   let d := decodeOf code (rd32 pages pc) k
   let c := cset code c pc d
@@ -153,7 +153,7 @@ run it; the slow path when the decoder does not know the word. -/
 The code's arms with the cache's ends of a step: `finC` for `fin` (for `next` and `jump` as `finNext` and
 `finJump`, which the compiler copies into each arm: see the module's header), a store dropping the entry
 of the word it writes (`cinval`), the slow path's result wrapped in `slow`. -/
-@[inline] def stepC (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+@[inline] def stepC (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) : RC code :=
   if noIrq mip k && ramOK k pc 3 then
     execOf code (cget code c pc) pc x pages k
@@ -177,14 +177,14 @@ borrowed; with no entry it calls `missC` straight away (the code's arm on `unkno
 compiled loop steps with it, and every theorem about `stepC` holds of that code unchanged. -/
 
 /-- A code's arm on its unknown instruction is the miss. -/
-theorem execOf_unknown {β : Type} (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (k : K)
-    (next : Unit → β) (nextWrite : UInt32 → UInt32 → β) (jump : UInt32 → β)
-    (jumpWrite : UInt32 → UInt32 → UInt32 → β) (store : Pages → UInt32 → β) (slow miss : Unit → β) :
+theorem execOf_unknown {β : Type} (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages) (k : K)
+    (next : Unit → β) (nextWrite : Reg → UInt32 → β) (jump : UInt32 → β)
+    (jumpWrite : UInt32 → Reg → UInt32 → β) (store : Pages → UInt32 → β) (slow miss : Unit → β) :
     execOf code (unknownOf code) pc x pages k next nextWrite jump jumpWrite store slow miss = miss () := by
   cases code <;> rfl
 
 /-- `stepC`, with the cache entry read where the code's arm matches on it. -/
-@[inline] def stepCF (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+@[inline] def stepCF (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) : RC code :=
   if noIrq mip k && ramOK k pc 3 then
     let i := pageIdx pc
@@ -223,7 +223,7 @@ theorem execOf_unknown {β : Type} (code : CodeKnob) (pc : UInt32) (x : Array UI
 /-- At most `n` steps, with the cache `c`; `done` is not tested here before a step (the caller has
 tested it, and a fast step keeps `k`). After a slow step: stop when HTIF is done (and a step is left),
 else go on with the cache dropped. Returns `Fast_Engine.loop`'s result. -/
-@[specialize code] def loopC (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+@[specialize code] def loopC (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) : Nat → M × Fast_Engine.Stop × Nat
   | 0 => (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .fuel, 0)
   | n + 1 =>
@@ -242,7 +242,7 @@ else go on with the cache dropped. Returns `Fast_Engine.loop`'s result. -/
   else loopC code m.pc m.x m.pages #[] m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
 
 /-- The same loop, counting the steps of the slow path (`lift_run stats`). -/
-@[specialize code] def loopCStats (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+@[specialize code] def loopCStats (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (slow : Nat) :
     Nat → M × Fast_Engine.Stop × Nat × Nat
   | 0 => (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .fuel, 0, slow)

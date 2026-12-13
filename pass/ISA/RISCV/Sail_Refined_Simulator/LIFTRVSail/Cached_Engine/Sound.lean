@@ -32,16 +32,16 @@ theorem runStats_run (m : M) (n : Nat) :
   Cache_Dispatch.runStats_run m n
 
 /-- **A step of `Fast_Engine` on the fast path leaves `k` unchanged.** -/
-theorem stepF_next_k {pc : UInt32} {x : Array UInt32} {pages : Pages} {minstret mcycle mtime : UInt64}
-    {mip : UInt32} {minc cnt : Bool} {k : K} {pc' : UInt32} {x' : Array UInt32} {pages' : Pages}
+theorem stepF_next_k {pc : UInt32} {x : Regs} {pages : Pages} {minstret mcycle mtime : UInt64}
+    {mip : UInt32} {minc cnt : Bool} {k : K} {pc' : UInt32} {x' : Regs} {pages' : Pages}
     {minstret' mcycle' mtime' : UInt64} {mip' : UInt32} {minc' cnt' : Bool} {k' : K}
     (h : stepF pc x pages minstret mcycle mtime mip minc cnt k = .next pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') :
     k' = k :=
   Step_Dispatch.stepOf_next_k handContract (by rw [stepOf_hand]; exact h)
 
 /-- **So a fast step cannot change HTIF's `done`**: testing it only after slow steps loses nothing. -/
-theorem stepF_next_done {pc : UInt32} {x : Array UInt32} {pages : Pages} {minstret mcycle mtime : UInt64}
-    {mip : UInt32} {minc cnt : Bool} {k : K} {pc' : UInt32} {x' : Array UInt32} {pages' : Pages}
+theorem stepF_next_done {pc : UInt32} {x : Regs} {pages : Pages} {minstret mcycle mtime : UInt64}
+    {mip : UInt32} {minc cnt : Bool} {k : K} {pc' : UInt32} {x' : Regs} {pages' : Pages}
     {minstret' mcycle' mtime' : UInt64} {mip' : UInt32} {minc' cnt' : Bool} {k' : K}
     (h : stepF pc x pages minstret mcycle mtime mip minc cnt k = .next pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') :
     k'.htif.done = k.htif.done := by

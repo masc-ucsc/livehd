@@ -18,9 +18,9 @@ open LIFTRVSail.Fast_Engine
 
 /-- `Fast_Engine.stepF`'s arms on the decoded instruction `d` at `pc`, in continuation style (see the
 module's header). -/
-@[inline] def handExec {β : Type} (d : DI) (pc : UInt32) (x : Array UInt32) (pages : Pages) (k : K)
-    (next : Unit → β) (nextWrite : UInt32 → UInt32 → β) (jump : UInt32 → β)
-    (jumpWrite : UInt32 → UInt32 → UInt32 → β) (store : Pages → UInt32 → β) (slow : Unit → β)
+@[inline] def handExec {β : Type} (d : DI) (pc : UInt32) (x : Regs) (pages : Pages) (k : K)
+    (next : Unit → β) (nextWrite : Reg → UInt32 → β) (jump : UInt32 → β)
+    (jumpWrite : UInt32 → Reg → UInt32 → β) (store : Pages → UInt32 → β) (slow : Unit → β)
     (miss : Unit → β) : β :=
     let nx := pc + 4
     let go (t : UInt32) : β := if jumpOK k t then jump t else slow ()

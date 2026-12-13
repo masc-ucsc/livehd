@@ -79,7 +79,7 @@ theorem branch_not (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ra
       .BTYPE imm (rs2.toBitVec.setWidth 5) (rs1.toBitVec.setWidth 5) op)
     (htk : takenVal op (rX_bits (preExec m) (rs1.toBitVec.setWidth 5)) (rX_bits (preExec m) (rs2.toBitVec.setWidth 5)) = false) :
     RSpec m (fin (m.pc + 4) m.x m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
-  apply fast_retire m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec (m.pc + 4) m.x m.pages h.xsize h.x0 h.pages
+  apply fast_retire m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec (m.pc + 4) m.x m.pages h.x0 h.pages
   rw [execute_BTYPE_eq, htk, preExec_after]; rfl
 
 /-- A branch on the fast path, taken, to a target that cannot fault. -/
@@ -90,7 +90,7 @@ theorem branch_taken (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : 
     (htk : takenVal op (rX_bits (preExec m) (rs1.toBitVec.setWidth 5)) (rX_bits (preExec m) (rs2.toBitVec.setWidth 5)) = true)
     (t : UInt32) (ht : m.pc.toBitVec + imm.signExtend 32 = t.toBitVec) (hj : jumpOK m.k t = true) :
     RSpec m (fin t m.x m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
-  apply fast_retire m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t m.x m.pages h.xsize h.x0 h.pages
+  apply fast_retire m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t m.x m.pages h.x0 h.pages
   rw [execute_BTYPE_eq, htk]
   simp only [↓reduceIte]
   rw [show (preExec m).pc = m.pc.toBitVec from rfl, ht, jump_ok _ m.k rfl t hj]
@@ -98,37 +98,37 @@ theorem branch_taken (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : 
 
 /-- JAL on the fast path, to a target that cannot fault. -/
 theorem jal_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
-    (imm : BitVec 21) (rd : UInt32) (hrd : rd.toNat < 32) (hop : opOf (rd32 m.pages m.pc) = 0x6f)
-    (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec = .JAL imm (rd.toBitVec.setWidth 5))
+    (imm : BitVec 21) (rd : Reg) (hop : opOf (rd32 m.pages m.pc) = 0x6f)
+    (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec = .JAL imm (rd.val.toBitVec.setWidth 5))
     (t : UInt32) (ht : m.pc.toBitVec + imm.signExtend 32 = t.toBitVec) (hj : jumpOK m.k t = true) :
     RSpec m (fin t (rset m.x rd (m.pc + 4)) m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   apply fast_retire m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ m.pages
-    (rset_size _ h.xsize _ _ hrd) (rset_zero _ h.xsize h.x0 _ _ hrd) h.pages
+    (rset_zero _ h.x0 _ _) h.pages
   simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_JAL
   dsimp only
   rw [show (preExec m).pc = m.pc.toBitVec from rfl, ht, jump_ok _ m.k rfl t hj]
   simp only
   rw [show (preExec m).nextPC = (m.pc + 4).toBitVec from (pc4_toBitVec _).symm,
-    wX_bits_view _ m.x h.xsize rfl rd hrd]
+    wX_bits_view _ m.x rfl rd]
   simp only [afterExec, preExec, set_next_pc, view]
 
 /-- JALR on the fast path, to a target that cannot fault. -/
 theorem jalr_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
-    (rd rs1 : UInt32) (hrd : rd.toNat < 32) (hrs1 : rs1.toNat < 32) (hop : opOf (rd32 m.pages m.pc) = 0x67)
+    (rd rs1 : Reg) (hop : opOf (rd32 m.pages m.pc) = 0x67)
     (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec =
-      .JALR ((rd32 m.pages m.pc).toBitVec.extractLsb 31 20) (rs1.toBitVec.setWidth 5) (rd.toBitVec.setWidth 5))
+      .JALR ((rd32 m.pages m.pc).toBitVec.extractLsb 31 20) (rs1.val.toBitVec.setWidth 5) (rd.val.toBitVec.setWidth 5))
     (hj : jumpOK m.k ((rget m.x rs1 + immI (rd32 m.pages m.pc)) &&& 0xFFFFFFFE) = true) :
     RSpec m (fin ((rget m.x rs1 + immI (rd32 m.pages m.pc)) &&& 0xFFFFFFFE) (rset m.x rd (m.pc + 4)) m.pages
       m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   apply fast_retire m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec _ _ m.pages
-    (rset_size _ h.xsize _ _ hrd) (rset_zero _ h.xsize h.x0 _ _ hrd) h.pages
+    (rset_zero _ h.x0 _ _) h.pages
   simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_JALR
   dsimp only
-  rw [rX_bits_view _ m.x h.xsize h.x0 rfl _ hrs1, ← immI_eq, ← UInt32.toBitVec_add, clear_bit0,
+  rw [rX_bits_view _ m.x h.x0 rfl rs1, ← immI_eq, ← UInt32.toBitVec_add, clear_bit0,
     jump_ok _ m.k rfl _ hj]
   simp only
   rw [show (preExec m).nextPC = (m.pc + 4).toBitVec from (pc4_toBitVec _).symm,
-    wX_bits_view _ m.x h.xsize rfl rd hrd]
+    wX_bits_view _ m.x rfl rd]
   simp only [afterExec, preExec, set_next_pc, view]
 
 /-- The branch arm of `stepF`: taken (to `t`, unless it can fault) or not. -/

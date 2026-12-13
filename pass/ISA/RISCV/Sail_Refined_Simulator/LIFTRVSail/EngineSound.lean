@@ -89,7 +89,7 @@ theorem Fast_Engine.runN_eq_runByStep : ∀ (n : Nat) (m : Fast_Engine.M),
       | some m' => exact Fast_Engine.runN_eq_runByStep n m'
 
 /-- The counting loop runs as the loop: the same state, stop reason and steps left. -/
-theorem Fast_Engine.loopStats_loop : ∀ (n : Nat) (pc : UInt32) (x : Array UInt32) (pages : Fast_Engine.Pages)
+theorem Fast_Engine.loopStats_loop : ∀ (n : Nat) (pc : UInt32) (x : Regs) (pages : Fast_Engine.Pages)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : Fast_Engine.K) (slow : Nat),
     ((Fast_Engine.loopStats pc x pages minstret mcycle mtime mip minc cnt k slow n).1,
       (Fast_Engine.loopStats pc x pages minstret mcycle mtime mip minc cnt k slow n).2.1,

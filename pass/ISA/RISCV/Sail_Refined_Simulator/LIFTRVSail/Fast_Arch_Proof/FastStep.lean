@@ -23,23 +23,22 @@ decodes to `i`, and `i` retires leaving `afterExec … pc' x' pages'`. -/
 theorem fast_retire (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
     (hlow : rd32 m.pages m.pc &&& 3 = 3) (i : Instr)
     (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec = i)
-    (pc' : UInt32) (x' : Array UInt32) (pages' : Pages) (hx1 : x'.size = 33) (hx2 : x'[0]? = some 0)
+    (pc' : UInt32) (x' : Regs) (pages' : Pages) (hx2 : x'.toArray[0]? = some 0)
     (hp : PagesOK pages')
     (hx : execute (preExec m) i = (.Retire_Success, afterExec (view m).1 pc' x' pages')) :
     RSpec m (fin pc' x' pages' m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
-  apply fin_rspec m h pc' x' pages' hx1 hx2 hp
+  apply fin_rspec m h pc' x' pages' hx2 hp
   apply driverStep_retire _ _ (rd32 m.pages m.pc).toBitVec _ (noIrq_dispatch m hirq _ rfl) (fetch_fast m h hpc hlow)
   rw [hdec]; exact hx
 
 /-- An instruction that writes register `rd` with `v` and goes on to pc + 4. -/
 theorem reg_result (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
     (hlow : rd32 m.pages m.pc &&& 3 = 3) (i : Instr)
-    (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec = i) (rd v : UInt32) (hrd : rd.toNat < 32)
-    (hx : execute (preExec m) i = (RETIRE_SUCCESS, wX_bits (preExec m) (rd.toBitVec.setWidth 5) v.toBitVec)) :
+    (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec = i) (rd : Reg) (v : UInt32)
+    (hx : execute (preExec m) i = (RETIRE_SUCCESS, wX_bits (preExec m) (rd.val.toBitVec.setWidth 5) v.toBitVec)) :
     RSpec m (fin (m.pc + 4) (rset m.x rd v) m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
-  apply fast_retire m h hirq hpc hlow i hdec _ _ _ (rset_size _ h.xsize _ _ hrd) (rset_zero _ h.xsize h.x0 _ _ hrd)
-    h.pages
-  rw [hx, wX_bits_view _ m.x h.xsize rfl rd hrd v]
+  apply fast_retire m h hirq hpc hlow i hdec _ _ _ (rset_zero _ h.x0 _ _) h.pages
+  rw [hx, wX_bits_view _ m.x rfl rd v]
   simp only [afterExec, preExec, set_next_pc, view, pc4_toBitVec]
 
 end LIFTRVSail.Fast_Arch_Proof

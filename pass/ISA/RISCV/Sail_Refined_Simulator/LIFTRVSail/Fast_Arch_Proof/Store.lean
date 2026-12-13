@@ -104,17 +104,17 @@ theorem writeBytes_one (mem : LIFT.Mem) (a : Nat) (v : BitVec 8) :
     writeBytes mem a 1 v = mem.write a (v.extractLsb' 0 8) := rfl
 
 /-- A store the fast path makes: aligned, in RAM, outside the HTIF window. -/
-theorem vmem_write_ram (m : M) (h : Inv m) (rs : UInt32) (hrs : rs.toNat < 32) (off : BitVec 32) (width : Nat)
+theorem vmem_write_ram (m : M) (h : Inv m) (rs : Reg) (off : BitVec 32) (width : Nat)
     (ea : UInt32) (hea : (rget m.x rs).toBitVec + off = ea.toBitVec) (hal : ea.toNat % width = 0)
     (hw : width = 1 ∨ width = 2 ∨ width = 4) (hge : 0x80000000 ≤ ea.toNat) (hok : hOK m.k ea = true)
     (d : BitVec (8 * width)) :
-    vmem_write (preExec m) (rs.toBitVec.setWidth 5) off width d .Write =
+    vmem_write (preExec m) (rs.val.toBitVec.setWidth 5) off width d .Write =
       (.Ok true, write_ram (preExec m) (ea.toBitVec.zeroExtend 34) width d) := by
   have hlt := ea.toNat_lt
   have hw4 : width ≤ 4 := by rcases hw with rfl | rfl | rfl <;> omega
   have hend : ea.toNat + width ≤ 2 ^ 32 := by rcases hw with rfl | rfl | rfl <;> omega
   unfold vmem_write ext_data_get_addr
-  rw [rX_bits_view _ m.x h.xsize h.x0 rfl rs hrs, hea]
+  rw [rX_bits_view _ m.x h.x0 rfl rs, hea]
   have hmis : check_misaligned ea.toBitVec width = false := by
     unfold check_misaligned plat_enable_misaligned_access is_aligned_vaddr
     simp [hal]
@@ -139,17 +139,17 @@ theorem store_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ra
     (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec =
       .STORE ((rd32 m.pages m.pc).toBitVec.extractLsb 31 25 ++ (rd32 m.pages m.pc).toBitVec.extractLsb 11 7)
         ((rs2Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) ((rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5) width)
-    (hal : (rget m.x (rs1Of (rd32 m.pages m.pc)) + immS (rd32 m.pages m.pc)).toNat % width = 0)
-    (hge : 0x80000000 ≤ (rget m.x (rs1Of (rd32 m.pages m.pc)) + immS (rd32 m.pages m.pc)).toNat)
-    (hok : hOK m.k (rget m.x (rs1Of (rd32 m.pages m.pc)) + immS (rd32 m.pages m.pc)) = true)
+    (hal : (rget m.x (rs1R (rd32 m.pages m.pc)) + immS (rd32 m.pages m.pc)).toNat % width = 0)
+    (hge : 0x80000000 ≤ (rget m.x (rs1R (rd32 m.pages m.pc)) + immS (rd32 m.pages m.pc)).toNat)
+    (hok : hOK m.k (rget m.x (rs1R (rd32 m.pages m.pc)) + immS (rd32 m.pages m.pc)) = true)
     (pages' : Pages) (hp' : PagesOK pages')
-    (hmem : writeBytes (viewMem m.pages) (rget m.x (rs1Of (rd32 m.pages m.pc)) + immS (rd32 m.pages m.pc)).toNat width
-      (((rget m.x (rs2Of (rd32 m.pages m.pc))).toBitVec.extractLsb (width * 8 - 1) 0).setWidth (8 * width)) =
+    (hmem : writeBytes (viewMem m.pages) (rget m.x (rs1R (rd32 m.pages m.pc)) + immS (rd32 m.pages m.pc)).toNat width
+      (((rget m.x (rs2R (rd32 m.pages m.pc))).toBitVec.extractLsb (width * 8 - 1) 0).setWidth (8 * width)) =
       viewMem pages') :
     RSpec m (fin (m.pc + 4) m.x pages' m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
-  apply fast_retire m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec (m.pc + 4) m.x pages' h.xsize h.x0 hp'
-  rw [execute_STORE_eq, rX_bits_view _ m.x h.xsize h.x0 rfl _ (rs2Of_lt _),
-    vmem_write_ram m h _ (rs1Of_lt _) _ width _ (by rw [← immS_eq, UInt32.toBitVec_add]) hal hw hge hok]
+  apply fast_retire m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec (m.pc + 4) m.x pages' h.x0 hp'
+  rw [execute_STORE_eq, rX_bits_view _ m.x h.x0 rfl (rs2R _),
+    vmem_write_ram m h (rs1R _) _ width _ (by rw [← immS_eq, UInt32.toBitVec_add]) hal hw hge hok]
   simp only
   unfold write_ram
   rw [zext34_toNat]

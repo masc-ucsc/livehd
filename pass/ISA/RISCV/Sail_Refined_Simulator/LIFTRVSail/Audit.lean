@@ -646,6 +646,21 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.ckpt_fast_state
 #audit_axioms LIFTRVSail.Fast_Engine.Ckpt.save
 #audit_axioms LIFTRVSail.Fast_Engine.Ckpt.restore
+-- LIFT-B: the register file's size in its type (`Regs`, `Vector UInt32 33`) and register numbers with their bound
+-- (`Reg`), so a register read or write has no bound check (`Fast_Engine/State.lean`, `Fast_Arch_Proof/Regs.lean`)
+#audit_axioms LIFTRVSail.Fast_Engine.and31_lt
+#audit_axioms LIFTRVSail.Fast_Engine.Reg.idx_lt
+#audit_axioms LIFTRVSail.Fast_Engine.rdR_val
+#audit_axioms LIFTRVSail.Fast_Engine.rs1R_val
+#audit_axioms LIFTRVSail.Fast_Engine.rs2R_val
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.rget_eq
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.rset_toArray
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.rset_eq
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.rset_size
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.rset_zero
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.rX_bits_view
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.wX_bits_view
+#audit_axioms LIFTRVSail.Fast_Arch_Proof.xOfArch_zero
 -- G4's speed passes (`Fast_Engine/Mem.lean`, `Cache_Dispatch/Step.lean`, `Block_Dispatch/Step.lean`): each compiled
 -- form equals the form the proofs use (`@[csimp]`), so every existing theorem holds of the compiled code
 #audit_axioms LIFTRVSail.Fast_Engine.pageOff_le

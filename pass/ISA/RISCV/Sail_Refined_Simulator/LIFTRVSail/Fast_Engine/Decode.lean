@@ -13,56 +13,59 @@ funct fields, in machine words. M needs `misa.M` (the `mOn` argument), as in `Ar
 (`Fast_Arch_Proof/ArchFast.lean`) show that each `DI` it gives is the instruction `Arch_Model.ext_decode` gives.
 -/
 
+import LIFTRVSail.Fast_Engine.State
+
 namespace LIFTRVSail.Fast_Engine
 
-/-- An instruction of the fast path, decoded. Registers are 0..31; immediates are sign-extended to
-32 bits; for the immediate shifts, `sh` is the shift amount (0..31). -/
+/-- An instruction of the fast path, decoded. Registers are `Reg`s (0..31, with the bound, so a read or
+write at them needs no check); immediates are sign-extended to 32 bits; for the immediate shifts, `sh`
+is the shift amount (0..31). -/
 inductive DI where
-  | lui (rd imm : UInt32)
-  | auipc (rd imm : UInt32)
-  | jal (rd imm : UInt32)
-  | jalr (rd rs1 imm : UInt32)
-  | beq (rs1 rs2 imm : UInt32)
-  | bne (rs1 rs2 imm : UInt32)
-  | blt (rs1 rs2 imm : UInt32)
-  | bge (rs1 rs2 imm : UInt32)
-  | bltu (rs1 rs2 imm : UInt32)
-  | bgeu (rs1 rs2 imm : UInt32)
-  | lb (rd rs1 imm : UInt32)
-  | lh (rd rs1 imm : UInt32)
-  | lw (rd rs1 imm : UInt32)
-  | lbu (rd rs1 imm : UInt32)
-  | lhu (rd rs1 imm : UInt32)
-  | sb (rs1 rs2 imm : UInt32)
-  | sh (rs1 rs2 imm : UInt32)
-  | sw (rs1 rs2 imm : UInt32)
-  | addi (rd rs1 imm : UInt32)
-  | slti (rd rs1 imm : UInt32)
-  | sltiu (rd rs1 imm : UInt32)
-  | xori (rd rs1 imm : UInt32)
-  | ori (rd rs1 imm : UInt32)
-  | andi (rd rs1 imm : UInt32)
-  | slli (rd rs1 sh : UInt32)
-  | srli (rd rs1 sh : UInt32)
-  | srai (rd rs1 sh : UInt32)
-  | add (rd rs1 rs2 : UInt32)
-  | sub (rd rs1 rs2 : UInt32)
-  | sll (rd rs1 rs2 : UInt32)
-  | slt (rd rs1 rs2 : UInt32)
-  | sltu (rd rs1 rs2 : UInt32)
-  | xor (rd rs1 rs2 : UInt32)
-  | srl (rd rs1 rs2 : UInt32)
-  | sra (rd rs1 rs2 : UInt32)
-  | or (rd rs1 rs2 : UInt32)
-  | and (rd rs1 rs2 : UInt32)
-  | mul (rd rs1 rs2 : UInt32)
-  | mulh (rd rs1 rs2 : UInt32)
-  | mulhsu (rd rs1 rs2 : UInt32)
-  | mulhu (rd rs1 rs2 : UInt32)
-  | div (rd rs1 rs2 : UInt32)
-  | divu (rd rs1 rs2 : UInt32)
-  | rem (rd rs1 rs2 : UInt32)
-  | remu (rd rs1 rs2 : UInt32)
+  | lui (rd : Reg) (imm : UInt32)
+  | auipc (rd : Reg) (imm : UInt32)
+  | jal (rd : Reg) (imm : UInt32)
+  | jalr (rd rs1 : Reg) (imm : UInt32)
+  | beq (rs1 rs2 : Reg) (imm : UInt32)
+  | bne (rs1 rs2 : Reg) (imm : UInt32)
+  | blt (rs1 rs2 : Reg) (imm : UInt32)
+  | bge (rs1 rs2 : Reg) (imm : UInt32)
+  | bltu (rs1 rs2 : Reg) (imm : UInt32)
+  | bgeu (rs1 rs2 : Reg) (imm : UInt32)
+  | lb (rd rs1 : Reg) (imm : UInt32)
+  | lh (rd rs1 : Reg) (imm : UInt32)
+  | lw (rd rs1 : Reg) (imm : UInt32)
+  | lbu (rd rs1 : Reg) (imm : UInt32)
+  | lhu (rd rs1 : Reg) (imm : UInt32)
+  | sb (rs1 rs2 : Reg) (imm : UInt32)
+  | sh (rs1 rs2 : Reg) (imm : UInt32)
+  | sw (rs1 rs2 : Reg) (imm : UInt32)
+  | addi (rd rs1 : Reg) (imm : UInt32)
+  | slti (rd rs1 : Reg) (imm : UInt32)
+  | sltiu (rd rs1 : Reg) (imm : UInt32)
+  | xori (rd rs1 : Reg) (imm : UInt32)
+  | ori (rd rs1 : Reg) (imm : UInt32)
+  | andi (rd rs1 : Reg) (imm : UInt32)
+  | slli (rd rs1 : Reg) (sh : UInt32)
+  | srli (rd rs1 : Reg) (sh : UInt32)
+  | srai (rd rs1 : Reg) (sh : UInt32)
+  | add (rd rs1 rs2 : Reg)
+  | sub (rd rs1 rs2 : Reg)
+  | sll (rd rs1 rs2 : Reg)
+  | slt (rd rs1 rs2 : Reg)
+  | sltu (rd rs1 rs2 : Reg)
+  | xor (rd rs1 rs2 : Reg)
+  | srl (rd rs1 rs2 : Reg)
+  | sra (rd rs1 rs2 : Reg)
+  | or (rd rs1 rs2 : Reg)
+  | and (rd rs1 rs2 : Reg)
+  | mul (rd rs1 rs2 : Reg)
+  | mulh (rd rs1 rs2 : Reg)
+  | mulhsu (rd rs1 rs2 : Reg)
+  | mulhu (rd rs1 rs2 : Reg)
+  | div (rd rs1 rs2 : Reg)
+  | divu (rd rs1 rs2 : Reg)
+  | rem (rd rs1 rs2 : Reg)
+  | remu (rd rs1 rs2 : Reg)
   | fence
   /-- anything else: the slow path -/
   | slow
@@ -76,6 +79,15 @@ inductive DI where
 @[inline] def rs1Of (w : UInt32) : UInt32 := (w >>> 15) &&& 31
 @[inline] def rs2Of (w : UInt32) : UInt32 := (w >>> 20) &&& 31
 @[inline] def f7Of (w : UInt32) : UInt32 := w >>> 25
+
+/-- The register fields as register numbers, with their bound (a 5-bit field is below 32). -/
+abbrev rdR (w : UInt32) : Reg := ⟨rdOf w, and31_lt _⟩
+abbrev rs1R (w : UInt32) : Reg := ⟨rs1Of w, and31_lt _⟩
+abbrev rs2R (w : UInt32) : Reg := ⟨rs2Of w, and31_lt _⟩
+
+@[simp] theorem rdR_val (w : UInt32) : (rdR w).val = rdOf w := rfl
+@[simp] theorem rs1R_val (w : UInt32) : (rs1R w).val = rs1Of w := rfl
+@[simp] theorem rs2R_val (w : UInt32) : (rs2R w).val = rs2Of w := rfl
 
 /-- Bits 31..20, sign-extended (I format). -/
 @[inline] def immI (w : UInt32) : UInt32 := (w.toInt32 >>> 20).toUInt32
@@ -97,10 +109,11 @@ inductive DI where
 /-- The decoder of the fast path (`Arch_Model.ext_decode`'s tests, in machine words). `mOn` is `misa.M`. -/
 @[inline] def fastDecode (w : UInt32) (mOn : Bool) : DI :=
   let op := opOf w
-  let rd := rdOf w
+  let rd := rdR w
   let f3 := f3Of w
-  let rs1 := rs1Of w
-  let rs2 := rs2Of w
+  let rs1 := rs1R w
+  let rs2 := rs2R w
+  let sh := rs2Of w
   let f7 := f7Of w
   if op == 0x13 then
     if f3 == 0 then .addi rd rs1 (immI w)
@@ -109,9 +122,9 @@ inductive DI where
     else if f3 == 4 then .xori rd rs1 (immI w)
     else if f3 == 6 then .ori rd rs1 (immI w)
     else if f3 == 7 then .andi rd rs1 (immI w)
-    else if f3 == 1 then (if f7 == 0 then .slli rd rs1 rs2 else .slow)
-    else if f7 == 0 then .srli rd rs1 rs2
-    else if f7 == 0x20 then .srai rd rs1 rs2
+    else if f3 == 1 then (if f7 == 0 then .slli rd rs1 sh else .slow)
+    else if f7 == 0 then .srli rd rs1 sh
+    else if f7 == 0x20 then .srai rd rs1 sh
     else .slow
   else if op == 0x33 then
     if f7 == 0 then

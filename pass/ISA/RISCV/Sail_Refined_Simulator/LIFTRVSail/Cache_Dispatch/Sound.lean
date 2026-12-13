@@ -300,12 +300,12 @@ def RC.cok (k : K) : RC code → Prop
   | .next _ _ pages c _ _ _ _ _ _ => CacheOK code c pages k
   | .slow _ => True
 
-theorem forget_finC (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
+theorem forget_finC (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (cnt : Bool) (k : K) :
     (finC code pc x pages c minstret mcycle mtime mip cnt k).forget k = fin pc x pages minstret mcycle mtime mip cnt k := by
   cases cnt <;> rfl
 
-theorem cok_finC (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
+theorem cok_finC (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (cnt : Bool) (k : K) :
     (finC code pc x pages c minstret mcycle mtime mip cnt k).cok k = CacheOK code c pages k := by
   cases cnt <;> rfl
@@ -313,7 +313,7 @@ theorem cok_finC (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) 
 /-- **The ends of a step, one by one**: the cache's ends of a step on a direct result are the code's
 step's once the cache is dropped (the `miss` end is `miss`, which must be the slow path when the result
 is `miss`). -/
-theorem forget_elim (r : ExecResult) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+theorem forget_elim (r : ExecResult) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (miss : Unit → RC code)
     (hm : r = .miss → (miss ()).forget k = slowF pc x pages minstret mcycle mtime mip minc cnt k) :
     (r.elim (fun _ => finC code (pc + 4) x pages c minstret mcycle mtime mip cnt k)
@@ -335,7 +335,7 @@ theorem forget_elim (r : ExecResult) (pc : UInt32) (x : Array UInt32) (pages : P
 
 /-- **The ends of a step keep `CacheOK`**: a store drops the entry of its word (the contract's
 `store_ok`), every other end keeps the cache and the pages. -/
-theorem cok_elim (hcon : Contract code) (d : DecodedOf code) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+theorem cok_elim (hcon : Contract code) (d : DecodedOf code) (pc : UInt32) (x : Regs) (pages : Pages)
     (c : DC code) (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (miss : Unit → RC code)
     (hp : PagesOK pages) (hc : CacheOK code c pages k)
     (hm : resultOf code d pc x pages k = .miss → (miss ()).cok k) :
@@ -357,7 +357,7 @@ theorem cok_elim (hcon : Contract code) (d : DecodedOf code) (pc : UInt32) (x : 
   · exact True.intro
   · exact hm rfl
 
-theorem missC_forget (hcon : Contract code) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+theorem missC_forget (hcon : Contract code) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) :
     (missC code pc x pages c minstret mcycle mtime mip minc cnt k).forget k =
       (resultOf code (decodeOf code (rd32 pages pc) k) pc x pages k).elim
@@ -372,7 +372,7 @@ theorem missC_forget (hcon : Contract code) (pc : UInt32) (x : Array UInt32) (pa
   rw [hcon.exec_result]
   exact forget_elim _ _ _ _ _ _ _ _ _ _ _ _ _ fun _ => rfl
 
-theorem missC_cok (hcon : Contract code) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+theorem missC_cok (hcon : Contract code) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (hp : PagesOK pages)
     (hc : CacheOK code c pages k) (ha : pc.toNat % 4 = 0) :
     (missC code pc x pages c minstret mcycle mtime mip minc cnt k).cok k := by
@@ -382,7 +382,7 @@ theorem missC_cok (hcon : Contract code) (pc : UInt32) (x : Array UInt32) (pages
 
 /-- **The simulation step: under `CacheOK`, a step of the cache dispatch is the code's step**, the
 cache dropped. A hit is the decoded word's instruction by `CacheOK`; a miss decodes it. -/
-theorem stepC_sim (hcon : Contract code) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+theorem stepC_sim (hcon : Contract code) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (hc : CacheOK code c pages k) :
     (stepC code pc x pages c minstret mcycle mtime mip minc cnt k).forget k =
       stepOf code pc x pages minstret mcycle mtime mip minc cnt k := by
@@ -403,7 +403,7 @@ theorem stepC_sim (hcon : Contract code) (pc : UInt32) (x : Array UInt32) (pages
   · rfl
 
 /-- **Every fast step keeps `CacheOK`** for its new pages. -/
-theorem stepC_ok (hcon : Contract code) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+theorem stepC_ok (hcon : Contract code) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (hp : PagesOK pages)
     (hc : CacheOK code c pages k) :
     (stepC code pc x pages c minstret mcycle mtime mip minc cnt k).cok k := by
@@ -480,7 +480,7 @@ theorem run_eq (hcon : Contract code) (m : M) (h : Inv m) (n : Nat) :
       exact loopC_eq hcon (n + 1) m #[] h (cacheOK_empty _ _) hd'
 
 /-- The counting loop runs as the loop: the same state, stop reason and steps left. -/
-theorem loopCStats_loopC : ∀ (n : Nat) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+theorem loopCStats_loopC : ∀ (n : Nat) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (slow : Nat),
     ((loopCStats code pc x pages c minstret mcycle mtime mip minc cnt k slow n).1,
       (loopCStats code pc x pages c minstret mcycle mtime mip minc cnt k slow n).2.1,

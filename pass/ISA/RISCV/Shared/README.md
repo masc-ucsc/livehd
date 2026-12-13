@@ -29,7 +29,7 @@ Every route's proofs about registers start from these two lemmas.
 ## Why a plain `BitVec` record
 
 - It is the state that proofs talk about. It has no arrays, machine words or monads.
-- A route's fast state (an `Array UInt32`, loop arguments) is related to it by a `view` function.
+- A route's fast state (a register array, loop arguments) is related to it by a `view` function.
 - Sail's state (hash maps) is related to it by a `toSail` function.
 - Memory is separate: `LIFT.Mem` in `../../Shared` for proofs, `ByteArray` pages for speed.
 

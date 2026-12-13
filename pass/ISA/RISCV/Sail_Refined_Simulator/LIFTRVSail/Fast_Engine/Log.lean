@@ -60,7 +60,7 @@ def csrName : Nat → String
   | 0xB80 => "mcycleh" | 0xB82 => "minstreth" | n => s!"csr{hexW n 3}"
 
 /-- Register `r` (0..31) of a state. -/
-def xOf (m : M) (r : Nat) : UInt32 := rget m.x r.toUInt32
+def xOf (m : M) (r : Nat) : UInt32 := rget m.x (Reg.ofLow r.toUInt32)
 
 def privNum : Priv → Nat
   | .user => 0 | .supervisor => 1 | .machine => 3

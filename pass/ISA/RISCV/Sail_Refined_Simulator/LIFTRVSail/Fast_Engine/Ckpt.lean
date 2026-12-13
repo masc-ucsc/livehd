@@ -189,6 +189,7 @@ def decode (l : List UInt8) : Option M := do
   if n != 33 then none
   let (xs, l) ← decList dec32 n l
   if xs.head? != some 0 then none
+  let x ← if hx : xs.length = 33 then some (⟨xs.toArray, by simp [hx]⟩ : Regs) else none
   let (minstret, l) ← dec64 l
   let (mcycle, l) ← dec64 l
   let (mtime, l) ← dec64 l
@@ -198,7 +199,7 @@ def decode (l : List UInt8) : Option M := do
   let (k, l) ← decK l
   let (pages, l) ← decPages l
   if l != trailer then none
-  some { pc, x := xs.toArray, pages, minstret, mcycle, mtime, mip, minc, cnt, k }
+  some { pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k }
 
 /-- **`save`**: the checkpoint of `m`, as the bytes of a file. -/
 def save (m : M) : ByteArray := ⟨(encode m).toArray⟩

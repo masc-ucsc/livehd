@@ -35,26 +35,25 @@ open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast_Engine LIFTRVSail.Fast_Arch_Proof LIF
 as an instruction of the fast path leaves it so far (`afterExec`). -/
 def cview (m : M) (s : CS) : Machine := afterExec (view m).1 s.npc s.regs s.pages
 
-/-- What compiled code keeps: `Fast_Engine`'s invariant on the state before the instruction, and 33
-registers (with the pending write) with entry 0 zero and well-formed pages in its own state. -/
-def COk (m : M) (s : CS) : Prop := Inv m ∧ s.regs.size = 33 ∧ s.regs[0]? = some 0 ∧ PagesOK s.pages
+/-- What compiled code keeps: `Fast_Engine`'s invariant on the state before the instruction, and
+registers (with the pending write) with entry 0 zero and well-formed pages in its own state. (The
+register file's size is in its type, `Regs`; before LIFT-B it was a conjunct here.) -/
+def COk (m : M) (s : CS) : Prop := Inv m ∧ s.regs.toArray[0]? = some 0 ∧ PagesOK s.pages
 
 theorem cview_start (m : M) : cview m (start m) = preExec m := preExec_after m
 
-theorem cok_start (m : M) (h : Inv m) : COk m (start m) := ⟨h, h.xsize, h.x0, h.pages⟩
+theorem cok_start (m : M) (h : Inv m) : COk m (start m) := ⟨h, h.x0, h.pages⟩
 
-theorem regIdx_lt (r : UInt32) : (regIdx r).toNat < 32 := by
-  unfold regIdx; rw [UInt32.toNat_and]
-  exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+theorem regIdx_lt (r : UInt32) : (regIdx r).val.toNat < 32 := (regIdx r).lt
 
-theorem regIdx_abs (r : UInt32) : (regIdx r).toBitVec.setWidth 5 = r.toBitVec.setWidth 5 := by
+theorem regIdx_abs (r : UInt32) : (regIdx r).val.toBitVec.setWidth 5 = r.toBitVec.setWidth 5 := by
   apply BitVec.eq_of_toNat_eq
-  simp only [regIdx, BitVec.toNat_setWidth, UInt32.toNat_toBitVec, UInt32.toNat_and]
+  simp only [regIdx, Reg.ofLow, BitVec.toNat_setWidth, UInt32.toNat_toBitVec, UInt32.toNat_and]
   rw [show (31 : UInt32).toNat = 2 ^ 5 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod, Nat.mod_mod]
 
 /-- The state `cview` reads memory from: `m` with the pages of `s`. -/
 theorem inv_pages (m : M) (s : CS) (h : COk m s) : Inv { m with pages := s.pages } :=
-  ⟨h.1.xsize, h.1.x0, h.2.2.2, h.1.hb⟩
+  ⟨h.1.x0, h.2.2, h.1.hb⟩
 
 theorem ram_parts (k : K) (a : UInt32) (n : Nat) (mask : UInt32) (hmask : mask = UInt32.ofNat (n - 1))
     (hn : n = 1 ∨ n = 2 ∨ n = 4) (hr : ramOK k a mask = true) :
@@ -143,13 +142,13 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
     rw [BitVec.setWidth_eq]; rfl
   rdReg := fun {m s} (r : UInt32) h => by
     show (rget s.regs (regIdx r)).toBitVec.setWidth 32 = rX_bits (cview m s) ((r : UInt32).toBitVec.setWidth 5)
-    rw [BitVec.setWidth_eq, ← regIdx_abs, rX_bits_view _ s.regs h.2.1 h.2.2.1 rfl _ (regIdx_lt r)]
+    rw [BitVec.setWidth_eq, ← regIdx_abs, rX_bits_view _ s.regs h.2.1 rfl (regIdx r)]
   wrReg := fun {m s} (r v : UInt32) h => by
     -- the new state's registers are `rset s.regs (regIdx r) v` (`CS.regs` with the write pending)
-    refine ⟨⟨h.1, rset_size _ h.2.1 _ _ (regIdx_lt r), rset_zero _ h.2.1 h.2.2.1 _ _ (regIdx_lt r), h.2.2.2⟩, ?_⟩
+    refine ⟨⟨h.1, rset_zero _ h.2.1 _ _, h.2.2⟩, ?_⟩
     show afterExec (view m).1 s.npc (rset s.regs (regIdx r) v) s.pages =
       wX_bits (cview m s) ((r : UInt32).toBitVec.setWidth 5) ((v : UInt32).toBitVec.setWidth 32)
-    rw [BitVec.setWidth_eq, ← regIdx_abs, wX_bits_view _ s.regs h.2.1 rfl _ (regIdx_lt r)]
+    rw [BitVec.setWidth_eq, ← regIdx_abs, wX_bits_view _ s.regs rfl (regIdx r)]
     rfl
   rdMem := fun {m s} n (a : UInt32) v h hv => by
     change rdMemF m.k s.pages n a = some v at hv
@@ -163,7 +162,7 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
       split at hv
       · rename_i hr
         obtain rfl := Option.some.inj hv
-        rw [mem_read_cview m s h a 1 0 rfl (.inl rfl) hr, readBytes_one, ← rd8_view _ h.2.2.2]
+        rw [mem_read_cview m s h a 1 0 rfl (.inl rfl) hr, readBytes_one, ← rd8_view _ h.2.2]
         show _ = Except.ok (((rd8 s.pages a).toUInt32).toBitVec.setWidth 8)
         rw [UInt8.toBitVec_toUInt32, BitVec.setWidth_setWidth_of_le _ (by decide), BitVec.setWidth_eq]
       · simp at hv
@@ -174,7 +173,7 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
       · rename_i hr
         obtain rfl := Option.some.inj hv
         obtain ⟨hal, -, -, -⟩ := ram_parts m.k a 2 1 rfl (.inr (.inl rfl)) hr
-        rw [mem_read_cview m s h a 2 1 rfl (.inr (.inl rfl)) hr, readBytes_two, ← rd16_view _ h.2.2.2 a hal]
+        rw [mem_read_cview m s h a 2 1 rfl (.inr (.inl rfl)) hr, readBytes_two, ← rd16_view _ h.2.2 a hal]
         show _ = Except.ok (((rd16 s.pages a).toUInt32).toBitVec.setWidth 16)
         rw [UInt16.toBitVec_toUInt32, BitVec.setWidth_setWidth_of_le _ (by decide), BitVec.setWidth_eq]
       · simp at hv
@@ -185,7 +184,7 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
       · rename_i hr
         obtain rfl := Option.some.inj hv
         obtain ⟨hal, -, -, -⟩ := ram_parts m.k a 4 3 rfl (.inr (.inr rfl)) hr
-        rw [mem_read_cview m s h a 4 3 rfl (.inr (.inr rfl)) hr, readBytes_four, ← rd32_view _ h.2.2.2 a hal]
+        rw [mem_read_cview m s h a 4 3 rfl (.inr (.inr rfl)) hr, readBytes_four, ← rd32_view _ h.2.2 a hal]
         show _ = Except.ok ((rd32 s.pages a).toBitVec.setWidth 32)
         rw [BitVec.setWidth_eq]
       · simp at hv
@@ -203,8 +202,8 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
       split at hv
       · rename_i hr
         obtain rfl := Option.some.inj hv
-        exact ⟨⟨h.1, h.2.1, h.2.2.1, pagesOK_wr8 _ h.2.2.2 _ _⟩,
-          wr_step m s h a 1 0 rfl (.inl rfl) hr _ _ (viewMem_wr8' _ h.2.2.2 a v)⟩
+        exact ⟨⟨h.1, h.2.1, pagesOK_wr8 _ h.2.2 _ _⟩,
+          wr_step m s h a 1 0 rfl (.inl rfl) hr _ _ (viewMem_wr8' _ h.2.2 a v)⟩
       · simp at hv
     by_cases h2 : n = 2
     · subst h2
@@ -214,8 +213,8 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
       · rename_i hr
         obtain rfl := Option.some.inj hv
         obtain ⟨hal, -, -, -⟩ := ram_parts m.k a 2 1 rfl (.inr (.inl rfl)) hr
-        exact ⟨⟨h.1, h.2.1, h.2.2.1, pagesOK_wr16 _ h.2.2.2 _ hal _⟩,
-          wr_step m s h a 2 1 rfl (.inr (.inl rfl)) hr _ _ (viewMem_wr16' _ h.2.2.2 a hal v)⟩
+        exact ⟨⟨h.1, h.2.1, pagesOK_wr16 _ h.2.2 _ hal _⟩,
+          wr_step m s h a 2 1 rfl (.inr (.inl rfl)) hr _ _ (viewMem_wr16' _ h.2.2 a hal v)⟩
       · simp at hv
     by_cases h4 : n = 4
     · subst h4
@@ -225,8 +224,8 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
       · rename_i hr
         obtain rfl := Option.some.inj hv
         obtain ⟨hal, -, -, -⟩ := ram_parts m.k a 4 3 rfl (.inr (.inr rfl)) hr
-        exact ⟨⟨h.1, h.2.1, h.2.2.1, pagesOK_wr32 _ h.2.2.2 _ hal _⟩,
-          wr_step m s h a 4 3 rfl (.inr (.inr rfl)) hr _ _ (viewMem_wr32' _ h.2.2.2 a hal v)⟩
+        exact ⟨⟨h.1, h.2.1, pagesOK_wr32 _ h.2.2 _ hal _⟩,
+          wr_step m s h a 4 3 rfl (.inr (.inr rfl)) hr _ _ (viewMem_wr32' _ h.2.2 a hal v)⟩
       · simp at hv
     · rw [wrMemF_none _ _ _ _ _ h1 h2 h4] at hv; simp at hv
   rdCsr := fun {m s} n f _ hf => by

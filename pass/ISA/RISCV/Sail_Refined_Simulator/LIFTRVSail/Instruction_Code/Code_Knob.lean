@@ -62,14 +62,14 @@ decode. -/
   | .generated, w, k => fastDecode w (k.misa &&& 0x1000 != 0)
 
 /-- A code's instruction at `pc`, in continuation style (`ExecResult` names the continuations). -/
-@[inline] def execOf {β : Type} : (code : CodeKnob) → DecodedOf code → UInt32 → Array UInt32 → Pages → K →
-    (Unit → β) → (UInt32 → UInt32 → β) → (UInt32 → β) → (UInt32 → UInt32 → UInt32 → β) →
+@[inline] def execOf {β : Type} : (code : CodeKnob) → DecodedOf code → UInt32 → Regs → Pages → K →
+    (Unit → β) → (Reg → UInt32 → β) → (UInt32 → β) → (UInt32 → Reg → UInt32 → β) →
     (Pages → UInt32 → β) → (Unit → β) → (Unit → β) → β
   | .hand => handExec
   | .generated => generatedExec
 
 /-- A code's instruction at `pc`, in direct form. -/
-def resultOf (code : CodeKnob) (d : DecodedOf code) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+def resultOf (code : CodeKnob) (d : DecodedOf code) (pc : UInt32) (x : Regs) (pages : Pages)
     (k : K) : ExecResult :=
   execOf code d pc x pages k (fun _ => .next) .nextWrite .jump .jumpWrite .store (fun _ => .slow)
     (fun _ => .miss)
@@ -78,7 +78,7 @@ def resultOf (code : CodeKnob) (d : DecodedOf code) (pc : UInt32) (x : Array UIn
 reads RAM), its fetch and the code's decoder, then the code's instruction with `Fast_Engine`'s end of a
 step (`fin`: Sail's `minstret` update and the clock) as every retiring continuation; the slow path for
 `slow`, `miss` and a failed guard. -/
-@[inline] def stepOf (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+@[inline] def stepOf (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
   if noIrq mip k && ramOK k pc 3 then
     execOf code (decodeOf code (rd32 pages pc) k) pc x pages k

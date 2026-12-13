@@ -81,7 +81,7 @@ def fokR (k : K) : RC code → Prop
   | .next _ _ _ c _ _ _ _ _ _ => FetchOK code c k
   | .slow _ => True
 
-theorem fok_finC (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
+theorem fok_finC (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (cnt : Bool) (k : K) :
     fokR k (finC code pc x pages c minstret mcycle mtime mip cnt k) = FetchOK code c k := by
   cases cnt <;> rfl
@@ -89,7 +89,7 @@ theorem fok_finC (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) 
 theorem fok_slow (k : K) (r : R) : fokR k (RC.slow r : RC code) = True := rfl
 
 /-- The cache's ends of a step keep `FetchOK`: a store only drops an entry. -/
-theorem fok_elim (hcon : Contract code) (r : ExecResult) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+theorem fok_elim (hcon : Contract code) (r : ExecResult) (pc : UInt32) (x : Regs) (pages : Pages)
     (c : DC code) (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (miss : Unit → RC code)
     (hc : FetchOK code c k) (hm : r = .miss → fokR k (miss ())) :
     fokR k (r.elim (fun _ => finC code (pc + 4) x pages c minstret mcycle mtime mip cnt k)
@@ -107,7 +107,7 @@ theorem fok_elim (hcon : Contract code) (r : ExecResult) (pc : UInt32) (x : Arra
   · exact True.intro
   · exact hm rfl
 
-theorem missC_fok (hcon : Contract code) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+theorem missC_fok (hcon : Contract code) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (hc : FetchOK code c k)
     (hr : ramOK k pc 3 = true) :
     fokR k (missC code pc x pages c minstret mcycle mtime mip minc cnt k) := by
@@ -117,7 +117,7 @@ theorem missC_fok (hcon : Contract code) (pc : UInt32) (x : Array UInt32) (pages
 
 /-- **Every fast step of the cache dispatch keeps `FetchOK`**: a miss fills its pc after the fetch guard
 held; a store only drops an entry. -/
-theorem stepC_fok (hcon : Contract code) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+theorem stepC_fok (hcon : Contract code) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (hc : FetchOK code c k) :
     fokR k (stepC code pc x pages c minstret mcycle mtime mip minc cnt k) := by
   unfold stepC
@@ -141,7 +141,7 @@ def finCtr (k : K) (C : Ctr) : Ctr :=
   else ⟨minstret, C.mcycle, C.mtime, C.mip, minc, true⟩
 
 /-- The cache dispatch's end of a fast step is `finCtr` on the counters. -/
-theorem finC_eq (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (C : Ctr) (k : K) :
+theorem finC_eq (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (C : Ctr) (k : K) :
     finC code pc x pages c C.minstret C.mcycle C.mtime C.mip C.cnt k =
       .next pc x pages c (finCtr k C).minstret (finCtr k C).mcycle (finCtr k C).mtime (finCtr k C).mip
         (finCtr k C).minc (finCtr k C).cnt := by
@@ -352,14 +352,14 @@ theorem budget_le (n : Nat) (mip : UInt32) (mtime : UInt64) (k : K) : (budget n 
 
 /-- The step of the cache dispatch an instruction's result in a block stands for: `cont` is
 `finC (pc + 4)`, `jump t` is `finC t`, `exit` is `finC` with its state, `slow` the slow path. -/
-def BI.res (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
+def BI.res (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) : BI code → RC code
   | .cont x' pages' => finC code (pc + 4) x' pages' c minstret mcycle mtime mip cnt k
   | .jump t x' => finC code t x' pages c minstret mcycle mtime mip cnt k
   | .exit pc' x' pages' c' => finC code pc' x' pages' c' minstret mcycle mtime mip cnt k
   | .slow => .slow (slowF pc x pages minstret mcycle mtime mip minc cnt k)
 
-theorem storeEnd_res (pc : UInt32) (x : Array UInt32) (pages pages' : Pages) (c : DC code)
+theorem storeEnd_res (pc : UInt32) (x : Regs) (pages pages' : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (ea : UInt32) :
     (storeEnd code c (pc + 4) x pages' ea).res pc x pages c minstret mcycle mtime mip minc cnt k =
       finC code (pc + 4) x pages' (cinval code c ea) minstret mcycle mtime mip cnt k := by
@@ -368,7 +368,7 @@ theorem storeEnd_res (pc : UInt32) (x : Array UInt32) (pages pages' : Pages) (c 
 
 /-- **An instruction in a block is the cache's arm**: for an instruction the code knows, the cache
 dispatch's arm (`execOf` with `stepC`'s ends of a step) is the step `execI`'s result stands for. -/
-theorem execI_res (hcon : Contract code) (d : DecodedOf code) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+theorem execI_res (hcon : Contract code) (d : DecodedOf code) (pc : UInt32) (x : Regs) (pages : Pages)
     (c : DC code) (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (miss : Unit → RC code)
     (hd : d ≠ unknownOf code) :
     execOf code d pc x pages k
@@ -448,7 +448,7 @@ theorem blockOK_page {c : DC code} {t : UInt32} (ht : t.toNat % 4 = 0) (hi : pag
   · unfold pageOf
     simp only [hi, ↓reduceDIte]
 /-- The unknown instruction ends a block (`miss` is `slow` in a block). -/
-theorem execI_unknown (hcon : Contract code) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (k : K) :
+theorem execI_unknown (hcon : Contract code) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (k : K) :
     execI code (unknownOf code) pc x pages c k = .slow := by
   unfold execI
   rw [hcon.exec_result, (hcon.result_miss _ _ _ _ _).mpr rfl]
@@ -457,17 +457,17 @@ theorem execI_unknown (hcon : Contract code) (pc : UInt32) (x : Array UInt32) (p
 /-! ## The simulation: a run of blocks is that many steps of the cache dispatch -/
 
 /-- `Cache_Dispatch.loopC` from the counters `C`. -/
-abbrev loopCC (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (C : Ctr) (k : K) (n : Nat) :
+abbrev loopCC (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (C : Ctr) (k : K) (n : Nat) :
     M × Fast_Engine.Stop × Nat :=
   loopC code pc x pages c C.minstret C.mcycle C.mtime C.mip C.minc C.cnt k n
 
 /-- `Cache_Dispatch.stepC` from the counters `C`. -/
-abbrev stepCC (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (C : Ctr) (k : K) : RC code :=
+abbrev stepCC (code : CodeKnob) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (C : Ctr) (k : K) : RC code :=
   stepC code pc x pages c C.minstret C.mcycle C.mtime C.mip C.minc C.cnt k
 
 /-- A fast step of the cache dispatch that ends in `finC` is one turn of `loopC`, the counters by `finCtr`. -/
-theorem loopC_fin {pc : UInt32} {x : Array UInt32} {pages : Pages} {c : DC code} {C : Ctr} {k : K}
-    {pc' : UInt32} {x' : Array UInt32} {pages' : Pages} {c' : DC code} (n : Nat)
+theorem loopC_fin {pc : UInt32} {x : Regs} {pages : Pages} {c : DC code} {C : Ctr} {k : K}
+    {pc' : UInt32} {x' : Regs} {pages' : Pages} {c' : DC code} (n : Nat)
     (h : stepCC code pc x pages c C k = finC code pc' x' pages' c' C.minstret C.mcycle C.mtime C.mip C.cnt k) :
     loopCC code pc x pages c C k (n + 1) = loopCC code pc' x' pages' c' (finCtr k C) k n := by
   simp only [loopCC, stepCC] at h ⊢
@@ -475,7 +475,7 @@ theorem loopC_fin {pc : UInt32} {x : Array UInt32} {pages : Pages} {c : DC code}
 
 /-- **A hit with the guard true**: at a 4-aligned pc whose entry is `d` (a known instruction), with
 `noIrq` true, the cache dispatch's step is the step `execI d`'s result stands for (`FetchOK` gives `ramOK`). -/
-theorem stepC_hit (hcon : Contract code) {pc : UInt32} {x : Array UInt32} {pages : Pages} {c : DC code} {C : Ctr} {k : K} {d : DecodedOf code}
+theorem stepC_hit (hcon : Contract code) {pc : UInt32} {x : Regs} {pages : Pages} {c : DC code} {C : Ctr} {k : K} {d : DecodedOf code}
     (hc : FetchOK code c k) (ha : pc.toNat % 4 = 0) (hd : cget code c pc = d) (hs : d ≠ unknownOf code)
     (hi : noIrq C.mip k = true) :
     stepCC code pc x pages c C k =
@@ -488,19 +488,19 @@ theorem stepC_hit (hcon : Contract code) {pc : UInt32} {x : Array UInt32} {pages
 `N` steps of fuel, that ends in `r` having retired `i = b - r.b` instructions: the budget only went
 down, the cache keeps `FetchOK`, and `loopC` from the start is `loopC` from `r`, with the counters of
 `s + i` steps and `i` steps less fuel. -/
-def SimR (code : CodeKnob) (k : K) (C0 : Ctr) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (b : UInt64)
+def SimR (code : CodeKnob) (k : K) (C0 : Ctr) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (b : UInt64)
     (s N : Nat) (r : SR code) : Prop :=
   r.b ≤ b ∧ FetchOK code r.c k ∧
     loopCC code pc x pages c (adv k s C0) k N =
       loopCC code r.pc r.x r.pages r.c (adv k (s + (b - r.b).toNat) C0) k (N - (b - r.b).toNat)
 
-theorem simR_stay (k : K) (C0 : Ctr) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code) (b : UInt64)
+theorem simR_stay (k : K) (C0 : Ctr) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code) (b : UInt64)
     (s N : Nat) (hc : FetchOK code c k) : SimR code k C0 pc x pages c b s N ⟨pc, x, pages, c, b⟩ := by
   refine ⟨UInt64.le_refl b, hc, ?_⟩
   simp only [UInt64.sub_self, UInt64.toNat_zero, Nat.add_zero, Nat.sub_zero]
 
-theorem simR_step {k : K} {C0 : Ctr} {pc : UInt32} {x : Array UInt32} {pages : Pages} {c : DC code} {b : UInt64}
-    {s N : Nat} {pc' : UInt32} {x' : Array UInt32} {pages' : Pages} {c' : DC code} {r : SR code}
+theorem simR_step {k : K} {C0 : Ctr} {pc : UInt32} {x : Regs} {pages : Pages} {c : DC code} {b : UInt64}
+    {s N : Nat} {pc' : UInt32} {x' : Regs} {pages' : Pages} {c' : DC code} {r : SR code}
     (hb : ¬ b = 0) (hN : 1 ≤ N)
     (hstep : stepCC code pc x pages c (adv k s C0) k =
       finC code pc' x' pages' c' (adv k s C0).minstret (adv k s C0).mcycle (adv k s C0).mtime (adv k s C0).mip
@@ -534,7 +534,7 @@ steps of the cache dispatch's loop: each instruction is a hit of `stepC` whose g
 `FetchOK`), its arm the block's (`execI_res`), its counters one more `fin` (`adv_succ`). -/
 theorem execBlock_sim (hcon : Contract code) (k : K) (C0 : Ctr) (Bud : Nat) (hB : ∀ s, s < Bud → noIrq (adv k s C0).mip k = true) :
     ∀ (nb : Nat) (b : UInt64), b.toNat = nb → ∀ (c : DC code) (p : Array (DecodedOf code)) (e : USize) (he : e ≤ p.usize)
-      (j : USize) (pc : UInt32) (x : Array UInt32) (pages : Pages) (s N : Nat),
+      (j : USize) (pc : UInt32) (x : Regs) (pages : Pages) (s N : Nat),
       FetchOK code c k → BlockOK code c p e j pc → s + nb ≤ Bud → nb ≤ N →
       SimR code k C0 pc x pages c b s N (execBlock code k c p e he j pc x pages b) := by
   intro nb
@@ -609,7 +609,7 @@ theorem execBlock_sim (hcon : Contract code) (k : K) (C0 : Ctr) (Bud : Nat) (hB 
 
 /-- A run of blocks from `pc` (its entry tested, its page looked up) simulates the cache dispatch's loop. -/
 theorem enterBlock_sim (hcon : Contract code) (k : K) (C0 : Ctr) (Bud : Nat) (hB : ∀ s, s < Bud → noIrq (adv k s C0).mip k = true)
-    (c : DC code) (pc : UInt32) (x : Array UInt32) (pages : Pages) (b : UInt64) (N : Nat)
+    (c : DC code) (pc : UInt32) (x : Regs) (pages : Pages) (b : UInt64) (N : Nat)
     (hc : FetchOK code c k) (hbud : b.toNat ≤ Bud) (hN : b.toNat ≤ N) :
     SimR code k C0 pc x pages c b 0 N (enterBlock code k c pc x pages b) := by
   unfold enterBlock withPage
@@ -629,7 +629,7 @@ theorem enterBlock_sim (hcon : Contract code) (k : K) (C0 : Ctr) (Bud : Nat) (hB
 /-- **The loop is the cache dispatch's loop**, from every state whose cache has `FetchOK`: a run of blocks is
 that many steps of `loopC` (`enterBlock_sim`, with the budget below the fuel and `irqBudget`), and the
 step of the cache dispatch after it is `loopC`'s next step. -/
-theorem loopB_eq (hcon : Contract code) : ∀ (n : Nat) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+theorem loopB_eq (hcon : Contract code) : ∀ (n : Nat) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K), FetchOK code c k →
     loopB code pc x pages c minstret mcycle mtime mip minc cnt k n =
       loopC code pc x pages c minstret mcycle mtime mip minc cnt k n := by
@@ -693,7 +693,7 @@ theorem run_eq (hcon : Contract code) (m : M) (h : Inv m) (n : Nat) :
   (run_eq_cache hcon m n).trans (Cache_Dispatch.run_eq hcon m h n)
 
 /-- The counting loop runs as the loop: the same state, stop reason and steps left. -/
-theorem loopBStats_loopB : ∀ (n : Nat) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+theorem loopBStats_loopB : ∀ (n : Nat) (pc : UInt32) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) (slow : Nat),
     ((loopBStats code pc x pages c minstret mcycle mtime mip minc cnt k slow n).1,
       (loopBStats code pc x pages c minstret mcycle mtime mip minc cnt k slow n).2.1,

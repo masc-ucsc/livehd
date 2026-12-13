@@ -162,17 +162,19 @@ theorem decPages_encPages (pages : Pages) (hp : PagesOK pages) (l : List UInt8) 
 
 theorem decode_encode (m : M) (h : Inv m) : decode (encode m) = some m := by
   obtain ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ := m
-  obtain ⟨hx, hx0, hp, hb⟩ := h
-  simp only at hx hx0 hp hb
-  have hxl : x.toList.length = 33 := by simp [hx]
+  obtain ⟨hx0, hp, hb⟩ := h
+  simp only at hx0 hp hb
+  have hxl : x.toList.length = 33 := by simp
   have hhd : x.toList.head? = some 0 := by
-    rw [List.head?_eq_getElem?, Array.getElem?_toList, hx0]
+    rw [List.head?_eq_getElem?, Vector.toList, Array.getElem?_toList, hx0]
   have e := decList_flatMap dec32 enc32 dec32_enc32 x.toList
   rw [hxl] at e
+  have hv : (⟨x.toList.toArray, by simp⟩ : Regs) = x := by
+    apply Vector.toArray_inj.mp; simp [Vector.toList]
   simp only [decode, encode, List.append_assoc, takeN_append, bne_self_eq_false, dec32_enc32, dec64_enc64,
-    decB_encB, decK_encK k hb, decPages_encPages pages hp, hx, e, hhd, Bool.false_eq_true, ↓reduceIte,
-    decN_encN_lt (show 33 < 256 ^ 4 by decide), Option.bind_eq_bind, Option.bind_some,
-    Array.toArray_toList]
+    decB_encB, decK_encK k hb, decPages_encPages pages hp, e, hhd, hxl, Bool.false_eq_true, ↓reduceIte,
+    ↓reduceDIte, decN_encN_lt (show 33 < 256 ^ 4 by decide), Option.bind_eq_bind, Option.bind_some, Vector.size,
+    hv]
 
 /-- **A checkpoint restores the state it saved**: for every state with `Fast_Engine`'s invariant,
 `restore (save m) = .ok m`. -/

@@ -55,13 +55,13 @@ theorem mem_read_pre (m : M) (t : AccessType) (p : physaddr) (n : Nat) :
     mem_read (preExec m) t p n = mem_read (view m).1 t p n := rfl
 
 /-- A load the fast path makes: aligned, in RAM, outside the HTIF window. -/
-theorem vmem_read_ram (m : M) (h : Inv m) (rs : UInt32) (hrs : rs.toNat < 32) (off : BitVec 32) (width : Nat)
+theorem vmem_read_ram (m : M) (h : Inv m) (rs : Reg) (off : BitVec 32) (width : Nat)
     (ea : UInt32) (hea : (rget m.x rs).toBitVec + off = ea.toBitVec) (hal : ea.toNat % width = 0)
     (hw : width = 1 ∨ width = 2 ∨ width = 4) (hge : 0x80000000 ≤ ea.toNat) (hok : hOK m.k ea = true) :
-    vmem_read (preExec m) (rs.toBitVec.setWidth 5) off width .Read = .Ok (readBytes (viewMem m.pages) width ea.toNat) := by
+    vmem_read (preExec m) (rs.val.toBitVec.setWidth 5) off width .Read = .Ok (readBytes (viewMem m.pages) width ea.toNat) := by
   have hlt := ea.toNat_lt
   unfold vmem_read ext_data_get_addr
-  rw [rX_bits_view _ m.x h.xsize h.x0 rfl rs hrs, hea]
+  rw [rX_bits_view _ m.x h.x0 rfl rs, hea]
   have hmis : check_misaligned ea.toBitVec width = false := by
     unfold check_misaligned plat_enable_misaligned_access is_aligned_vaddr
     simp [hal]
@@ -92,16 +92,16 @@ theorem load_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ram
     (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec =
       .LOAD ((rd32 m.pages m.pc).toBitVec.extractLsb 31 20) ((rs1Of (rd32 m.pages m.pc)).toBitVec.setWidth 5)
         ((rdOf (rd32 m.pages m.pc)).toBitVec.setWidth 5) u width)
-    (hal : (rget m.x (rs1Of (rd32 m.pages m.pc)) + immI (rd32 m.pages m.pc)).toNat % width = 0)
-    (hge : 0x80000000 ≤ (rget m.x (rs1Of (rd32 m.pages m.pc)) + immI (rd32 m.pages m.pc)).toNat)
-    (hok : hOK m.k (rget m.x (rs1Of (rd32 m.pages m.pc)) + immI (rd32 m.pages m.pc)) = true)
+    (hal : (rget m.x (rs1R (rd32 m.pages m.pc)) + immI (rd32 m.pages m.pc)).toNat % width = 0)
+    (hge : 0x80000000 ≤ (rget m.x (rs1R (rd32 m.pages m.pc)) + immI (rd32 m.pages m.pc)).toNat)
+    (hok : hOK m.k (rget m.x (rs1R (rd32 m.pages m.pc)) + immI (rd32 m.pages m.pc)) = true)
     (v : UInt32)
     (hv : extend_value u (readBytes (viewMem m.pages) width
-      (rget m.x (rs1Of (rd32 m.pages m.pc)) + immI (rd32 m.pages m.pc)).toNat) = v.toBitVec) :
-    RSpec m (fin (m.pc + 4) (rset m.x (rdOf (rd32 m.pages m.pc)) v)
+      (rget m.x (rs1R (rd32 m.pages m.pc)) + immI (rd32 m.pages m.pc)).toNat) = v.toBitVec) :
+    RSpec m (fin (m.pc + 4) (rset m.x (rdR (rd32 m.pages m.pc)) v)
       m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
-  apply reg_result m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec _ _ (rdOf_lt _)
-  rw [execute_LOAD_eq, vmem_read_ram m h _ (rs1Of_lt _) _ width _ (by rw [← immI_eq, UInt32.toBitVec_add]) hal hw hge hok]
+  apply reg_result m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec _ _
+  rw [execute_LOAD_eq, vmem_read_ram m h (rs1R _) _ width _ (by rw [← immI_eq, UInt32.toBitVec_add]) hal hw hge hok]
   simp only [hv]
 
 theorem sext8_eq (b : UInt8) : (sext8 b).toBitVec = b.toBitVec.signExtend 32 := by

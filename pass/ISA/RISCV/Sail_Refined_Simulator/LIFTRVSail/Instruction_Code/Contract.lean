@@ -28,22 +28,22 @@ open LIFTRVSail.Fast_Engine LIFTRVSail.Fast_Arch_Proof
 
 /-- **The contract of an instruction code** (see the module's header). -/
 structure Contract (code : CodeKnob) : Prop where
-  exec_result : ∀ {β : Type} (d : DecodedOf code) (pc : UInt32) (x : Array UInt32) (pages : Pages) (k : K)
-    (next : Unit → β) (nextWrite : UInt32 → UInt32 → β) (jump : UInt32 → β)
-    (jumpWrite : UInt32 → UInt32 → UInt32 → β) (store : Pages → UInt32 → β) (slow miss : Unit → β),
+  exec_result : ∀ {β : Type} (d : DecodedOf code) (pc : UInt32) (x : Regs) (pages : Pages) (k : K)
+    (next : Unit → β) (nextWrite : Reg → UInt32 → β) (jump : UInt32 → β)
+    (jumpWrite : UInt32 → Reg → UInt32 → β) (store : Pages → UInt32 → β) (slow miss : Unit → β),
     execOf code d pc x pages k next nextWrite jump jumpWrite store slow miss =
       (resultOf code d pc x pages k).elim next nextWrite jump jumpWrite store slow miss
-  result_miss : ∀ (d : DecodedOf code) (pc : UInt32) (x : Array UInt32) (pages : Pages) (k : K),
+  result_miss : ∀ (d : DecodedOf code) (pc : UInt32) (x : Regs) (pages : Pages) (k : K),
     resultOf code d pc x pages k = .miss ↔ d = unknownOf code
   isUnknown_iff : ∀ d : DecodedOf code, isUnknownOf code d = true ↔ d = unknownOf code
-  store_ok : ∀ (d : DecodedOf code) (pc : UInt32) (x : Array UInt32) (pages : Pages) (k : K)
+  store_ok : ∀ (d : DecodedOf code) (pc : UInt32) (x : Regs) (pages : Pages) (k : K)
     (pages' : Pages) (ea : UInt32), resultOf code d pc x pages k = .store pages' ea → PagesOK pages →
     PagesOK pages' ∧ ∀ y, y / 4 ≠ ea.toNat / 4 → viewMem pages' y = viewMem pages y
   step_spec : ∀ m : M, Inv m →
     RSpec m (stepOf code m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k)
 
 /-- The step's arms are `elim` of the direct result (`exec_result` at the step's continuations). -/
-theorem Contract.stepOf_eq {code : CodeKnob} (hc : Contract code) (pc : UInt32) (x : Array UInt32)
+theorem Contract.stepOf_eq {code : CodeKnob} (hc : Contract code) (pc : UInt32) (x : Regs)
     (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) :
     stepOf code pc x pages minstret mcycle mtime mip minc cnt k =
       if noIrq mip k && ramOK k pc 3 then

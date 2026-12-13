@@ -24,8 +24,8 @@ open LIFT LIFTRVSail.Fast_Engine LIFTRVSail.Fast_Arch_Proof LIFTRVSail.Instructi
 
 /-! ## A fast step keeps `k`; a step that stops keeps the state -/
 
-theorem fin_next_k {pc : UInt32} {x : Array UInt32} {pages : Pages} {minstret mcycle mtime : UInt64}
-    {mip : UInt32} {cnt : Bool} {k : K} {pc' : UInt32} {x' : Array UInt32} {pages' : Pages}
+theorem fin_next_k {pc : UInt32} {x : Regs} {pages : Pages} {minstret mcycle mtime : UInt64}
+    {mip : UInt32} {cnt : Bool} {k : K} {pc' : UInt32} {x' : Regs} {pages' : Pages}
     {minstret' mcycle' mtime' : UInt64} {mip' : UInt32} {minc' cnt' : Bool} {k' : K}
     (h : fin pc x pages minstret mcycle mtime mip cnt k = .next pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') :
     k' = k := by
@@ -33,17 +33,17 @@ theorem fin_next_k {pc : UInt32} {x : Array UInt32} {pages : Pages} {minstret mc
   · exact (R.next.inj h).2.2.2.2.2.2.2.2.2.symm
   · exact (R.next.inj h).2.2.2.2.2.2.2.2.2.symm
 
-theorem slowF_ne_next {pc : UInt32} {x : Array UInt32} {pages : Pages} {minstret mcycle mtime : UInt64}
-    {mip : UInt32} {minc cnt : Bool} {k : K} {pc' : UInt32} {x' : Array UInt32} {pages' : Pages}
+theorem slowF_ne_next {pc : UInt32} {x : Regs} {pages : Pages} {minstret mcycle mtime : UInt64}
+    {mip : UInt32} {minc cnt : Bool} {k : K} {pc' : UInt32} {x' : Regs} {pages' : Pages}
     {minstret' mcycle' mtime' : UInt64} {mip' : UInt32} {minc' cnt' : Bool} {k' : K} :
     slowF pc x pages minstret mcycle mtime mip minc cnt k ≠ .next pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k' := by
   unfold slowF
   split <;> intro h <;> cases h
 
 /-- **A step of any code on the fast path leaves `k` unchanged.** -/
-theorem stepOf_next_k {code : CodeKnob} (hc : Contract code) {pc : UInt32} {x : Array UInt32} {pages : Pages}
+theorem stepOf_next_k {code : CodeKnob} (hc : Contract code) {pc : UInt32} {x : Regs} {pages : Pages}
     {minstret mcycle mtime : UInt64} {mip : UInt32} {minc cnt : Bool} {k : K} {pc' : UInt32}
-    {x' : Array UInt32} {pages' : Pages} {minstret' mcycle' mtime' : UInt64} {mip' : UInt32} {minc' cnt' : Bool}
+    {x' : Regs} {pages' : Pages} {minstret' mcycle' mtime' : UInt64} {mip' : UInt32} {minc' cnt' : Bool}
     {k' : K}
     (h : stepOf code pc x pages minstret mcycle mtime mip minc cnt k =
       .next pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') : k' = k := by
@@ -113,7 +113,7 @@ theorem run_eq_runByStep {code : CodeKnob} (hc : Contract code) (m : M) (n : Nat
 /-! ## The instances: `fast`'s and `generated`'s own loops -/
 
 /-- **For the hand code the loop is `Fast_Engine.loop`.** -/
-theorem loop_hand : ∀ (n : Nat) (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
+theorem loop_hand : ∀ (n : Nat) (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K),
     loop .hand pc x pages minstret mcycle mtime mip minc cnt k n =
       Fast_Engine.loop pc x pages minstret mcycle mtime mip minc cnt k n
@@ -128,7 +128,7 @@ theorem loop_hand : ∀ (n : Nat) (pc : UInt32) (x : Array UInt32) (pages : Page
       | stop pc x pages minstret mcycle mtime mip minc cnt k => rfl
 
 /-- **For the generated code the loop is `Generated_Engine.genLoop`.** -/
-theorem loop_generated : ∀ (n : Nat) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+theorem loop_generated : ∀ (n : Nat) (pc : UInt32) (x : Regs) (pages : Pages)
     (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K),
     loop .generated pc x pages minstret mcycle mtime mip minc cnt k n =
       Generated_Engine.genLoop pc x pages minstret mcycle mtime mip minc cnt k n

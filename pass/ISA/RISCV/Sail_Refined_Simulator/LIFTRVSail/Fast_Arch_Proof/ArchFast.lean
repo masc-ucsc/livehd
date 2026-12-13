@@ -65,12 +65,12 @@ theorem runN_view (n : Nat) (m : M) (h : Inv m) :
         rw [← hst]
         exact ih m' (hinv m' hs)
 
-theorem fin_ne_stop {pc : UInt32} {x : Array UInt32} {pages : Pages} {minstret mcycle mtime : UInt64}
+theorem fin_ne_stop {pc : UInt32} {x : Regs} {pages : Pages} {minstret mcycle mtime : UInt64}
     {mip : UInt32} {cnt : Bool} {k : K} {pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k'} :
     fin pc x pages minstret mcycle mtime mip cnt k ≠ .stop pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k' := by
   unfold fin; split <;> simp
 
-theorem slowF_stop {pc : UInt32} {x : Array UInt32} {pages : Pages} {minstret mcycle mtime : UInt64}
+theorem slowF_stop {pc : UInt32} {x : Regs} {pages : Pages} {minstret mcycle mtime : UInt64}
     {mip : UInt32} {minc cnt : Bool} {k : K} {pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k'}
     (h : slowF pc x pages minstret mcycle mtime mip minc cnt k = .stop pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') :
     (⟨pc', x', pages', minstret', mcycle', mtime', mip', minc', cnt', k'⟩ : M) = ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ := by
@@ -125,7 +125,7 @@ theorem pagesOK_empty : PagesOK emptyPages := by
 /-- The start state satisfies the invariant, for pages in shape. -/
 theorem init_inv (entry : UInt32) (tohost : Option UInt64) (pages : Pages) (hp : PagesOK pages) :
     Inv (init entry tohost pages) :=
-  ⟨xOfArch_size _, xOfArch_zero _, hp, rfl⟩
+  ⟨xOfArch_zero _, hp, rfl⟩
 
 /-- `Fast_Engine`'s start state is `Arch_Model.init` on the pages' memory. -/
 theorem view_init (entry : UInt32) (tohost : Option UInt64) (pages : Pages) :
