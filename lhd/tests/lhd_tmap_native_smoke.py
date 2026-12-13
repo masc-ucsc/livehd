@@ -88,11 +88,14 @@ lec('cold', work)
 
 # B: nothing changed, every region is a cache hit.
 explicit = ('--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native')
-code, data = synth('warm', work, *explicit)
+code, data = synth('warm', work, *explicit, '--set', 'synth.depth.report=true')
 assert code == 0, data.get('error')
 warm = data['qor']['abc']
 assert warm['incremental']['hits'] == warm['incremental']['regions'] and warm['incremental']['misses'] == 0, warm['incremental']
 assert warm['total'] == mapped['total'], (warm['total'], mapped['total'])
+unconstrained = data['qor']['sta']['designs'][0]['logic_depth']
+assert not unconstrained['timed'] and 'worst_setup' not in unconstrained, unconstrained
+assert unconstrained['hold']['checks'] == 0 and unconstrained['reg_reg']['endpoints'] > 0, unconstrained
 
 # An explicit request for a missing provider must never fall back to the native default.
 if not json.loads(subprocess.check_output([lhd, 'list', 'options', '^pass.abc.tmap$']))['items']:
@@ -122,6 +125,40 @@ code, data = synth('timed', work_t, '--set', f'synth.sdc={root}/alu.sdc')
 assert code == 0, data.get('error')
 assert data['qor']['abc']['provider'] == 'native', data['qor']['abc']
 lec('timed', work_t)
+
+# Depth recovery compares complete mappings and may retain the original.
+# Replay must select the same netlist regardless of which trials hit caches.
+work_d = root / 'WD'
+depth_args = ('--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.depth.max=4', '--set', 'synth.depth.choices=12',
+              '--set', 'synth.covers=false')
+code, first = synth('depth', work_d, *depth_args)
+assert code == 0, first.get('error')
+depth = json.loads((work_d / 'synth/timing.json').read_text())['designs'][0]['logic_depth']
+assert depth['target'] == 4 and depth['reg_reg']['endpoints'] > 0 and depth['reg_reg']['over'] > 0, depth
+assert depth['timed'] and 'worst_setup' in depth, depth
+hold = depth['hold']
+assert (hold['checks'] == 0) == (hold['wns_ps'] is None) == (hold['tns_ps'] is None), hold
+assert hold['checks'] >= hold['violations'] >= 0, hold
+lec('depth', work_d)
+code, replay = synth('replay', work_d, *depth_args)
+assert code == 0, replay.get('error')
+assert (root / 'depth.v').read_bytes() == (root / 'replay.v').read_bytes()
+assert replay['qor']['abc']['incremental']['misses'] == 0
+
+code, untimed = synth('untimed_depth', root / 'WU', '--set', 'synth.timing=false', '--set', 'pass.usyn.depth_max=4', '--set', 'synth.covers=false')
+assert code == 0, untimed.get('error')
+assert any('untimed maximum' in step for step in untimed['recipe']), untimed['recipe']
+structural = json.loads((root / 'WU/synth/depth.json').read_text())
+assert structural['target'] == 4, structural
+assert not structural['timed'] and 'worst_setup' not in structural and structural['reg_reg']['over'] > 0, structural
+assert structural['hold']['checks'] == 0 and not (root / 'WU/synth/timing.json').exists()
+
+for search in ('care', 'divisors', 'pins'):
+    option = f'synth.depth.{search}'
+    code, result = synth(search, root / search, '--set', 'synth.depth.choices=12', '--set', option + '=true')
+    assert code == 7 and result['error']['class'] == 'unsupported', result.get('error')
+    assert option in result['error']['message'] and not (root / f'{search}.v').exists()
+
 
 # D: an unknown provider.
 bogus = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(root / 'WB'), '--set',

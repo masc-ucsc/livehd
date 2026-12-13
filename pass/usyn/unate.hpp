@@ -77,6 +77,7 @@ struct Budget {
   // How slice() sized this budget from its parent; absorb() reads it.
   struct Origin {
     uint64_t consumed = 0, remaining = 0, cap = unlimited_work, divisor = 1, reserve = 0;
+    uint32_t percent = 100;
   };
   Origin origin{};
 
@@ -89,6 +90,9 @@ struct Budget {
   // resumes the current checkpoint instead of sampling on its first spend, and
   // inherits sticky exhaustion/refusal.
   Budget slice(uint64_t cap, uint64_t divisor = 1, uint64_t reserve = 0) const;
+  // A child with floor(remaining * percent / 100) credits. Its floor must
+  // scale inversely on replay, even when the parent's initial credits change.
+  Budget slice_percent(uint32_t percent) const;
   // Charge a finished child created by slice(). Completed work always
   // transfers, and no admission sample is taken while unwinding; a refusal the
   // child observed stays sticky here. The child's reproduction requirement

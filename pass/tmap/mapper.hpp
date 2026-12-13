@@ -5,11 +5,13 @@
 //
 // Both phases of every node are mapped. A phase is a library cell over a cut, or an inverter on the node's other
 // phase. One delay round picks the fastest cover, area-flow rounds and exact-area rounds then recover area under
-// the required times of the cover before them. No trial networks: one forward pass per round.
+// the required times of the cover before them. Opt-in depth recovery freezes the first cover's bounds,
+// verifies alternative cuts and re-times candidate covers under the same output loads.
 #include <array>
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -34,6 +36,9 @@ struct Subject {
   std::vector<Node> nodes;
   std::vector<uint32_t> sources;  // source nodes in boundary order: the inputs, then the latch outputs
   std::vector<uint32_t> outputs;  // literals in boundary order: the outputs, then the latch inputs
+  // Member literals equal the positive representative and precede it in
+  // topological order. Members are not additional loads on the original DAG.
+  absl::flat_hash_map<uint32_t, std::vector<uint32_t>> choices;
   uint32_t latches = 0;
   // False: add_xor builds three ANDs (for a library with no XOR cell in either phase).
   bool xor_nodes = true;
@@ -82,6 +87,18 @@ struct Map_options {
   std::vector<uint32_t> critical_roots;
   std::vector<float> wire_delay_ps;  // worst measured sink delay of a literal with the same structural identity
   bool cover_wires = false;
+  uint32_t depth_max = 0;
+  // Optional ordinary mapping under the same library and constraints. Only
+  // protected cone replacements may change it during a recovery probe.
+  const Map_options* control = nullptr;
+  double guard = 0.02;
+  double growth = 0.01;
+  std::vector<uint32_t> input_depth, downstream_depth;
+  // Mean wire C (fF) and resistance (ohms) indexed by selected fanout.
+  std::map<unsigned, std::pair<float, float>> wire_by_fanout;
+  bool depth_protect = false;
+  synth::Cut_choices choices;
+  bool adaptive_cuts = false;
   uint32_t wire_cost = 0;  // price of a live net in percent of minimum inverter area
   // After the cover, rewrite small cones of mapped cells across cover boundaries with one or two cells, and absorb
   // inverters into their readers or drivers, when area drops and timing allows (peephole.hpp).
@@ -91,7 +108,24 @@ struct Map_options {
   std::function<bool()> admit;  // polled between nodes; false abandons the mapping
 };
 
+// The same boundary order at every step, including D inputs. Measurements use actual
+// pin loads, before buffering and sizing, so it is possible to isolate recovery losses.
+struct Delay_parts {
+  double launch = 0, logic = 0, wire = 0, buffer = 0;
+};
+struct Cover_stage {
+  std::vector<double> arrival;
+  std::vector<uint32_t> depth;
+  std::vector<Delay_parts> parts;
+  bool rejected = false;
+};
+
 struct Map_stats {
+  Cover_stage fastest, recovered, rewritten;
+  uint32_t restored_outputs = 0;
+  uint32_t windows = 0, alternatives = 0;
+  uint64_t choice_work = 0;
+  bool choices_selected = false;
   uint64_t cuts = 0;
   uint32_t gates = 0, inverters = 0, buffers = 0, depth = 0;
   uint32_t upsized = 0, downsized = 0, swapped = 0;  // sizing moves
@@ -118,6 +152,7 @@ struct Map_result {
 Map_result map(const Subject& subject, const Match_library& library, const Map_options& options);
 
 struct Netlist_timing {
+  std::vector<uint32_t> output_depth;
   double delay = 0;
   int worst_output = -1;
   uint32_t depth = 0;
@@ -127,6 +162,8 @@ struct Netlist_timing {
 // then per latch output (empty: 0), `output_load_ff` per output then per latch input (empty: the reference load),
 // `wire_ff` per cell the wire its output drives besides (empty: none).
 Netlist_timing time_netlist(const synth::Cell_netlist& netlist, const Match_library& library, std::span<const double> arrival,
-                            std::span<const double> output_load_ff, std::span<const double> input_slew_ps = {}, std::span<const double> wire_ff = {});
+                            std::span<const double> output_load_ff, std::span<const double> input_slew_ps = {}, std::span<const double> wire_ff = {},
+                            std::span<const double> wire_delay_ps = {}, uint32_t virtual_fanout = 0, std::span<const uint32_t> input_depth = {},
+                            std::vector<Delay_parts>* parts = nullptr);
 
 }  // namespace livehd::tmap

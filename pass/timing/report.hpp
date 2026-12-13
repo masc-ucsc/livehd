@@ -9,6 +9,7 @@
 #include "core/wire_estimate.hpp"
 #include "engine.hpp"
 #include "hhds/graph.hpp"
+#include "logic_depth.hpp"
 #include "physical_rank.hpp"
 
 namespace livehd::timing::fast {
@@ -61,7 +62,12 @@ struct Report_inputs {
   // Miller correction (Physical_ranker::set_si) as the routed flow timing does. nullptr: none.
   std::shared_ptr<const std::vector<Si_coupling>> si_couplings{};
   Si_options si{};
+  bool report_depth = false;
+  uint32_t depth_max = 0;
+  double fo4_ps = 0;
 };
+// Structural report only, without evaluating STA or inventing a clock.
+std::string structural_depth_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs);
 std::string report_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
                         const std::shared_ptr<const physical::Parasitics>& placed = nullptr);
 
@@ -88,5 +94,7 @@ private:
   struct State;
   std::unique_ptr<State> state_;
 };
+
+Depth_score score_depth(Synth_timing& session, uint32_t limit, bool timed);
 
 }  // namespace livehd::timing::fast

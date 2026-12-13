@@ -9,10 +9,12 @@
 #include <vector>
 
 #include "hhds/graph.hpp"
+#include "lnet.hpp"
 #include "region_qor.hpp"
 
 namespace livehd::synth {
 
+struct Depth_feedback;
 struct Physical_record;  // physical_record.hpp
 
 struct Tmap_options {
@@ -48,6 +50,10 @@ struct Tmap_options {
   float io_load = -1.0f;            // fF on primary outputs; <0: typical input pin
   int boundary_rounds = 1;          // exact re-size rounds, 1..64
   uint32_t cut_limit = 12;          // priority cuts retained per node by the native mapper
+  uint32_t depth_max = 0;
+  bool depth_protect = false;
+  Cut_choices choices;
+  bool adaptive_cuts = false;
   uint32_t wire_cost = 0;           // price of a live net in percent of minimum inverter area
   // The post-cover peephole of the native mapper (pass/tmap; the ABC provider ignores it) that replaces small mapped
   // cones and absorbs inverters when area drops (synth.tmap_peephole; pass.usyn and lhd synth turn it on by default).
@@ -66,6 +72,7 @@ struct Tmap_options {
   std::string cache_directory;  // internal; empty disables mapped reuse
   // What a placement of this design measured at the roots of an earlier mapping. A provider
   // that keeps a cover applies it to a region it maps whose logic is the one that was measured. Null: none.
+  std::shared_ptr<const Depth_feedback> feedback;
   std::shared_ptr<const Physical_record> physical;
   std::optional<double> timing_window_percent;  // recorded timing in cold cover rounds, when selected
 

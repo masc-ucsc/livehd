@@ -451,12 +451,13 @@ struct Planned_cone {
   std::string root;
   std::set<std::string> nodes;  // the cells it replaces: the cone must be the same when it is cut again
   size_t mapped = 0;            // the cells that replace them
-  unsigned candidate = 0;       // which mapping: the provider's (0) or the alternative's (1)
+  unsigned candidate = 0;       // provider (0), area (1), depth (2)
   double wns = 0, tns = 0;      // the design on the what-if timer with this cone and the ones before it, ps
 };
 struct Cone_plan {
   std::vector<Planned_cone> cones;
   unsigned roots = 0, uncut = 0, small = 0, overlapping = 0, unmapped = 0, unchanged = 0, over_budget = 0, unmodelled = 0, slower = 0;
+  unsigned depth_trials = 0, depth_kept = 0, no_room = 0;
   unsigned second = 0;                                                  // of the kept cones, the ones the alternative mapping gave
   std::string unmodelled_why;                                           // what the what-if timer said of the first cone it refused
   double wns_before = 0, tns_before = 0, wns_after = 0, tns_after = 0;  // what-if, ps
@@ -475,7 +476,7 @@ Cone extract_mffc(hhds::Graph& graph, const std::string& root, const Cells& cell
 
 Cone_plan plan_cones(const Result& state, const Options& options, const Cells& cells, const Timing_feedback& timing,
                      const std::set<std::string>& protected_names, const synth::Cone_provider& provider, const synth::Cone_provider& alternative,
-                     timing::Whatif& whatif) {
+                     const synth::Cone_provider& depth, timing::Whatif& whatif) {
   enum class Outcome { kept, unmapped, unchanged, over_budget, unmodelled, slower };
   Cone_plan plan;
   auto& graph = *state.graph;
@@ -577,7 +578,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
       continue;
     }
     std::string tried;
-    const auto attempt = [&](const synth::Cone_provider& mapper) -> Outcome {
+    const auto attempt = [&](const synth::Cone_provider& mapper, bool local_budget = false) -> Outcome {
       std::optional<synth::Cone_mapping> mapping;
       try {
         mapping = mapper(cone.logic, cone.boundary, options.liberty);
@@ -682,6 +683,48 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
       const auto more_cells = static_cast<int64_t>(net.cells.size()) - static_cast<int64_t>(cone.nodes.size());
       if (!admissible(more_cells, more_area)) {
         return Outcome::over_budget;
+      }
+      if (local_budget) {
+        // Only spend the footprint and pin access freed by this cone.
+        // When there is a route grid, enforce the budget independently in
+        // each affected tile. Positions are in the same DEF DBU as net_rc.
+        const auto tile = [&](std::pair<double, double> point) {
+          const auto* grid = state.buffer_plan.get();
+          if (!grid || grid->tile_w <= 0 || grid->tile_h <= 0 || grid->cols <= 0 || grid->rows <= 0) {
+            return 0;
+          }
+          const auto x = std::clamp(static_cast<int>((point.first - grid->x0) / grid->tile_w), 0, grid->cols - 1);
+          const auto y = std::clamp(static_cast<int>((point.second - grid->y0) / grid->tile_h), 0, grid->rows - 1);
+          return y * grid->cols + x;
+        };
+        struct Usage {
+          double area = 0;
+          int64_t pins = 0;
+        };
+        std::map<int, Usage> added;
+        for (auto old : cone.nodes) {
+          const auto* type = cell(old, cells);
+          const auto at = position.find(label(old, type->output));
+          if (at == position.end()) {
+            return Outcome::unmodelled;
+          }
+          auto& usage = added[tile(at->second)];
+          usage.area -= type->area;
+          usage.pins -= static_cast<int64_t>(1 + type->inputs.size());
+        }
+        const auto seeds = seed_positions(cone, *mapping);
+        for (size_t i = 0; i < net.cells.size(); ++i) {
+          const auto& type = mapping->cells.type(net.cells[i].type);
+          auto& usage = added[tile(seeds.at(i))];
+          usage.area += cells.at(type.name).area;
+          usage.pins += static_cast<int64_t>(1 + type.inputs.size());
+        }
+        for (const auto& [index, usage] : added) {
+          if (usage.area > 1e-9 || usage.pins > 0) {
+            ++plan.no_room;
+            return Outcome::over_budget;
+          }
+        }
       }
       const auto mark = whatif.mark();
       std::vector<std::string> fresh;                           // the labels this cone gave a position
@@ -830,6 +873,14 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
       plan.cones.back().candidate = 1;
       ++plan.second;
     }
+    if (outcome != Outcome::kept && depth) {
+      ++plan.depth_trials;
+      if (attempt(depth, true) == Outcome::kept) {
+        outcome = Outcome::kept;
+        plan.cones.back().candidate = 2;
+        ++plan.depth_kept;
+      }
+    }
     switch (outcome) {
       case Outcome::kept       : break;
       case Outcome::unmapped   : ++plan.unmapped; break;
@@ -847,7 +898,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
 }  // namespace
 Repair_result resynthesize_cones(Result initial, const Options& requested, const Evaluate& evaluate, const synth::Cone_provider& provider,
                                  std::optional<Timing_feedback> prior_timing, const Trial_admission& admit_trial, const std::string& stage,
-                                 const synth::Cone_provider& alternative) {
+                                 const synth::Cone_provider& alternative, const synth::Cone_provider& depth) {
   std::optional<Options> resolved_options;
   if (requested.cell_halo) {
     resolved_options = final_cell_options(requested);
@@ -956,7 +1007,7 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
     if (!options.control_ports.empty()) {
       protected_names.merge(detail::protected_buffers(*result.placed.graph, cells, controls, true, options.control_ports));
     }
-    const auto plan = plan_cones(result.placed, options, cells, score, protected_names, provider, alternative, *options.whatif);
+    const auto plan = plan_cones(result.placed, options, cells, score, protected_names, provider, alternative, depth, *options.whatif);
     w.Key("plan");
     w.StartObject();
     for (const auto& [key, count] : {
@@ -974,6 +1025,14 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
     }) {
       w.Key(key);
       w.Uint(count);
+    }
+    if (depth) {
+      w.Key("depth_trials");
+      w.Uint(plan.depth_trials);
+      w.Key("depth_kept");
+      w.Uint(plan.depth_kept);
+      w.Key("depth_no_room");
+      w.Uint(plan.no_room);
     }
     if (!plan.unmodelled_why.empty()) {
       w.Key("unmodelled_reason");
@@ -1035,7 +1094,9 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
             if (names != plan.cones[k].nodes) {
               continue;  // an earlier cone changed what this one reads: it is not the cone that was planned
             }
-            const auto mapping = (plan.cones[k].candidate == 1 ? alternative : provider)(cone.logic, cone.boundary, options.liberty);
+            const auto mapping = (plan.cones[k].candidate == 2   ? depth
+                                  : plan.cones[k].candidate == 1 ? alternative
+                                                                 : provider)(cone.logic, cone.boundary, options.liberty);
             if (!mapping) {
               continue;
             }

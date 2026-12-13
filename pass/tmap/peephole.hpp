@@ -38,6 +38,7 @@ struct Peephole_options {
   uint32_t cones = 48;    // cones grown per root
   uint32_t readers = 4;   // a cell with more reader pins is not drawn into a cone
   bool duplicate = true;  // a cone may keep cells other readers still need (their logic is then duplicated)
+  bool fixed_bounds = false;  // required already includes each output's own guard and any unavoidable miss
   double guard = 0.10;    // the guard band, as a fraction of the latest required time (untimed: at least one level)
 };
 

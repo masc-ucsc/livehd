@@ -620,7 +620,10 @@ All options below use the `pass.usyn.` prefix.
 | `local_divisors`, `local_candidates` | 32, 64; retained local signals (1..256) and witness-guided set trials (0 disables, maximum 4096) |
 | `fast_accept` | true; false continues bounded improvement after a competitive full-cone result |
 | `clock_phases` | 2; accepts 1 or 2, with parallel cells; adds no CMOS state |
-| `work`, `endpoint_work`, `max_nodes` | 4000000000, 16000000, 8000000; deterministic admission (`work` is both the structural allowance, which also pays every region's mandatory import/identity-selection/freeze steps, and the search remainder that region searches share in order, see "Work accounting") |
+| `work`, `endpoint_work`, `max_nodes` | 4000000000, 16000000, 8000000; deterministic admission (`work` is both the structural allowance, which also pays every region's mandatory import/identity-selection/freeze steps, and the search remainder that region searches share, see "Work accounting") |
+| `search_share` | true; a region's search credits are its source-node share of what the earlier regions left, so one heavy region cannot use the whole remainder. false hands every region the whole remainder in order |
+| `selection_reserve` | 50; percent (0..95) of a region's search credits that endpoint selection leaves for pairs, residual rewriting and feedback. 0 lets selection use them all |
+| `stage_work_per_node` | 256; a residual stage on N nodes may use max(`stage_work`, 256 N) work, so the stages reach the whole of a large region. 0 keeps the fixed stage budget |
 | `pair_candidates`, `pair_inputs`, `pair_work` | 32, 16, 16000000; pair retention (0 disables, maximum 4096), joint input cap (1..16), regional pair work |
 | `pair_choices` | 4; distinct static-interface candidates retained per paired endpoint after the initial pair sweep (0 disables, maximum 8) |
 | `pair_trials` | 64; total pair candidates visited, including affected retries and admission failures (1..4096) |
@@ -796,10 +799,12 @@ invocation's process/time admission:
   so a design whose structural work fits `work` never fails for lack of it.
 - Region searches (endpoint selection and its expansion and pricing, pairs,
   residual and feedback) share a search-only remainder. Regions run children
-  first; region *i* starts with `work` minus the search work of regions before
-  it. Preparation, partitioning, translation, emission and the mandatory steps
-  of any region therefore never change a search. A heavy region can leave
-  little for later ones: those degrade instead of failing the design. An
+  first; region *i* may use its source-node share of `work` minus the search
+  work of regions before it (`search_share`; without it, all of that
+  remainder), and what it leaves passes on. Inside a region, endpoint selection
+  leaves `selection_reserve` percent for the later stages. Preparation, partitioning, translation, emission and the mandatory steps
+  of any region therefore never change a search. A region that runs out
+  degrades instead of failing the design. An
   endpoint whose search cannot finish keeps its identity endpoint; a search
   that runs out while pricing its selection keeps its searched endpoints,
   priced structurally when any is a searched cell (a region with no search
@@ -826,7 +831,10 @@ binds the run. Every decision that reads the credits goes through such a call:
 `has()`/`available()` for remaining-work checks, `Credit_share` for a shared
 sub-cap that is compared later (only the answers it gives are recorded), and
 `slice(cap, divisor, reserve)` for a child of `min(cap, (remaining - reserve) /
-divisor)` credits. `absorb()` lifts the child's requirement: an unbound child
+divisor)` credits. Endpoint selection uses `slice_percent(p)` to spend at most
+`floor(remaining * p / 100)` credits, including validation. An unbound selection
+with a floor of `f` needs at least `ceil(100 * f / p)` credits at entry.
+For fixed reserves, `absorb()` lifts the child's requirement: an unbound child
 needs its size to stay at least its floor (`remaining >= reserve +
 divisor*floor` at the slice); a bound child needs its exact size, which a
 cap-limited size keeps for `remaining >= reserve + divisor*cap`, while a

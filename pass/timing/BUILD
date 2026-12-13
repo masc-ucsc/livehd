@@ -13,13 +13,26 @@ filegroup(
         "critical_targets.hpp",
         "engine.cpp",
         "engine.hpp",
+        "logic_depth.cpp",
+        "logic_depth.hpp",
+        "report.cpp",
+        "report.hpp",
         "physical_rank.cpp",
         "physical_rank.hpp",
         "si.cpp",
         "si.hpp",
+        "virtual_tree.hpp",
         "window.hpp",
     ],
     visibility = ["//lhd:__pkg__"],
+)
+
+exports_files(["virtual_tree.hpp"], visibility = ["//pass/tmap:__pkg__"])
+
+cc_library(
+    name = "virtual_tree",
+    hdrs = ["virtual_tree.hpp"],
+    visibility = ["//visibility:public"],
 )
 
 # The common setup window rule as two pure functions, for the selector and for any client that
@@ -45,6 +58,7 @@ cc_library(
     srcs = [
         "cell_types.cpp",
         "engine.cpp",
+        "logic_depth.cpp",
         "netlist.cpp",
         "sdc.cpp",
         "sdc_resolve.cpp",
@@ -56,6 +70,7 @@ cc_library(
     hdrs = [
         "cell_types.hpp",
         "engine.hpp",
+        "logic_depth.hpp",
         "netlist.hpp",
         "sdc.hpp",
         "si.hpp",
@@ -64,7 +79,7 @@ cc_library(
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
-    deps = [":window", "//pass/liberty:timing_model", "//pass/liberty:clock_function"],
+    deps = [":virtual_tree", ":window", "//pass/liberty:timing_model", "//pass/liberty:clock_function"],
 )
 
 # The constraint reader also feeds pass.opentimer, whose reuse cache is salted by these sources.

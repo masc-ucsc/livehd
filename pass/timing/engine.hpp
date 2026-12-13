@@ -147,6 +147,8 @@ struct Wire_model {
 struct Critical_target_policy {
   double window_percent = 10;
   double max_cell_percent = 10;
+  bool include_violations = false;
+  bool record_arcs = false;
 };
 
 struct Critical_arc {
@@ -154,6 +156,8 @@ struct Critical_arc {
   float slack_ps = 0.f;
   float relative_delay = 0.f;
   size_t relation = 0;
+  uint32_t from = no_index, to = no_index;
+  unsigned input_transition = 0, output_transition = 0;
 };
 
 struct Options {
@@ -297,6 +301,8 @@ public:
   [[nodiscard]] float slack(uint32_t pin, uint32_t& group) const;
   [[nodiscard]] float criticality(uint32_t pin) const { return pin_criticality_.empty() ? -1.f : pin_criticality_[pin]; }
   [[nodiscard]] std::span<const Critical_arc> cell_criticality() const { return cell_criticality_; }
+  [[nodiscard]] std::span<const Critical_arc> contributing_arcs() const { return contributing_arcs_; }
+  [[nodiscard]] float setup_budget_ps(uint32_t pin) const;
   [[nodiscard]] std::span<const uint8_t> timed_combinational() const { return timed_combinational_; }
   [[nodiscard]] size_t critical_relations() const { return critical_relations_; }
   [[nodiscard]] bool approximate_criticality() const { return approximate_criticality_; }
@@ -342,6 +348,9 @@ public:
   // next evaluate()). Edits are journaled; rollback(mark) restores every value stored after the mark.
   // A mark is a settled state: mark() settles first.
   [[nodiscard]] size_t mark();
+  // Check the changed setup endpoints of a speculative edit. A failing
+  // endpoint keeps its achieved slack. Positive margins stop at the guard.
+  [[nodiscard]] bool preserves_setup(size_t mark, double guard);
   void rollback(size_t mark);
   // Undo everything and leave edit mode; the engine is then in the state evaluate() left it.
   void end_edits();
@@ -395,6 +404,9 @@ public:
   [[nodiscard]] std::vector<uint32_t> endpoint_pins() const;
   // The delay of a cell arc in a corner for an (input, output) transition pair; NaN when the pair is not an arc.
   [[nodiscard]] float arc_delay(uint32_t cell, uint32_t arc, size_t corner, unsigned in, unsigned out) const;
+  // Replay a specified structural path with the computed arc delays and
+  // slews. Return no estimate if no group has a complete transition chain.
+  [[nodiscard]] std::vector<Path_point> estimate_path(std::span<const uint32_t> pins) const;
   // The worst setup path of the path corner ending at `endpoint` (or at the worst endpoint), start first.
   [[nodiscard]] std::vector<Path_point> worst_path(uint32_t endpoint = no_index) const;
   [[nodiscard]] bool endpoint_path_covers_worst(uint32_t pin) const;
@@ -423,6 +435,9 @@ private:
   };
   [[nodiscard]] Latch_phase latch_phase(uint32_t cell, uint32_t group, bool early = false) const;
   [[nodiscard]] uint32_t launch_group(uint32_t pin, uint32_t clock) const;
+  // The clock whose active edge is this transition (0 rise, 1 fall) at a clock-network pin. An odd number of
+  // inversions from the source swaps the two. no_index: a falling edge without phase tables.
+  [[nodiscard]] uint32_t edge_clock(uint32_t pin, unsigned transition) const;
   [[nodiscard]] float setup_relation(size_t group, size_t clock) const;
   [[nodiscard]] float hold_relation(size_t group, size_t clock) const;
   struct Seed {
@@ -498,6 +513,7 @@ private:
   std::vector<float> arrival_, slew_, required_, early_arrival_, early_slew_, hold_slack_;
   std::vector<float> pin_criticality_;
   std::vector<Critical_arc> cell_criticality_;
+  std::vector<Critical_arc> contributing_arcs_;
   std::vector<uint8_t> timed_combinational_;
   size_t critical_relations_ = 0;
   size_t critical_arc_states_ = 0, critical_scratch_bytes_ = 0;
@@ -514,6 +530,8 @@ private:
   std::vector<Predecessor> predecessor_;
   std::vector<uint8_t> clock_pin_;  // 0 data, 1 inside the clock network, 2 a flop's clock pin
   std::vector<uint8_t> pin_clock_;  // the clock id of a clock-network pin
+  std::vector<uint8_t> clock_inverted_;  // odd negative-unate arcs between the clock source and this pin
+  bool unsupported_ideal_phase_ = false;
   // Per net, per corner.
   std::vector<float> load_, early_load_;
   // Virtual buffer trees, planned once per wire model: per net the buffer levels (0: timed direct) and per net,

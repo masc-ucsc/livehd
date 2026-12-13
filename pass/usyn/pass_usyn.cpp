@@ -15,6 +15,7 @@
 #include <set>
 
 #include "artifact.hpp"
+#include "depth_choices.hpp"
 #include "design_synth.hpp"
 #include "domino_bundle.hpp"
 #include "domino_reference.hpp"
@@ -110,7 +111,7 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!adder) {
     livehd::diag::err("pass.usyn", "invalid-options", "syntax")
         .msg("invalid native USYN adder '{}'", adder_text)
-        .hint("adder=auto|rca|cska|cla|prefix|brent")
+        .hint("adder=auto|rca|cska|cla|prefix|brent|sklansky")
         .emit();
     return false;
   }
@@ -182,7 +183,8 @@ bool read_options(const Eprp_var& var, Options& options) {
       || !read("care_phases", "16", endpoint.care_phases) || !read("local_divisors", "32", endpoint.local_divisors)
       || !read("local_candidates", "64", endpoint.local_candidates) || !read("max_nodes", "8000000", logical.max_nodes) || logical.max_nodes == 0
       || !read("work", "4000000000", options.work) || options.work == 0 || !read("endpoint_work", "16000000", logical.endpoint_work)
-      || logical.endpoint_work == 0 || !read("pair_candidates", "32", logical.pair_candidates) || logical.pair_candidates > 4096
+      || logical.endpoint_work == 0 || !read("selection_reserve", "50", logical.selection_reserve_pct) || logical.selection_reserve_pct > 95
+      || !read("stage_work_per_node", "256", residual.stage_work_per_node) || !read("pair_candidates", "32", logical.pair_candidates) || logical.pair_candidates > 4096
       || !read("pair_trials", "64", logical.pair_trials) || !logical.pair_trials || logical.pair_trials > 4096
       || !read("pair_choices", "4", logical.pair_choices) || logical.pair_choices > 8 || !read("pair_inputs", "16", logical.pair_inputs)
       || logical.pair_inputs == 0 || logical.pair_inputs > 16 || !read("pair_work", "16000000", logical.pair_work) || logical.pair_work == 0
@@ -201,8 +203,9 @@ bool read_options(const Eprp_var& var, Options& options) {
       || !flag("residual", logical.optimize_residual) || !flag("p1", logical.pre_optimize, "false") || !flag("sop_tree", options.design.sop_tree, "false")
       || !flag("multi_rep", options.design.multi_rep, "false") || !flag("cmos_cleanup", options.design.cmos_cleanup, "true")
       || !flag("npn4", residual.npn4, "true") || !flag("sweep", residual.sweep, "false") || !flag("balance", residual.balance, "false")
-      || !flag("mux_balance", residual.mux_balance, "true") || !flag("feedback", logical.feedback) || !flag("fast_accept", endpoint.fast_accept)
-      || !flag("eq_balance", options.design.eq_balance, "true") || !livehd::usyn::valid_endpoint_options(endpoint)
+      || !flag("mux_balance", residual.mux_balance, "true") || !flag("mux_balance_per_chain", residual.mux_balance_per_chain, "false") || !flag("feedback", logical.feedback) || !flag("fast_accept", endpoint.fast_accept)
+      || !flag("eq_balance", options.design.eq_balance, "true") || !flag("search_share", options.design.search_share, "true")
+      || !livehd::usyn::valid_endpoint_options(endpoint)
       || !livehd::usyn::valid_residual_options(residual)) {
     return false;
   }
@@ -274,6 +277,26 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!read("tmap_cut_limit", "12", mapping.cut_limit) || mapping.cut_limit < 1 || mapping.cut_limit > 64) {
     return invalid_option("tmap_cut_limit", "an integer in [1, 64]");
   }
+  for (const auto* key : {"depth_care", "depth_divisors", "depth_pins"}) {
+    bool enabled = false;
+    if (!flag(key, enabled, "false")) {
+      return invalid_option(key, "a boolean");
+    }
+    if (enabled) {
+      livehd::diag::err("pass.usyn", "unsupported-search", "unsupported").msg("pass.usyn.{} is not implemented", key).emit();
+      return false;
+    }
+  }
+  if (!flag("depth_blocks", residual.preserve_blocks, "false")) {
+    return invalid_option("depth_blocks", "a boolean");
+  }
+  if (!read("depth_choices", "0", mapping.choices.limit) || mapping.choices.limit > 1024 || !flag("depth_adaptive", mapping.adaptive_cuts, "false")) {
+    return invalid_option("depth_choices", "0 to 1024 windows per region and a boolean depth_adaptive");
+  }
+  if (!read("depth_max", "0", mapping.depth_max) || !flag("depth_protect", mapping.depth_protect, "false")) {
+    return invalid_option("depth_max/depth_protect", "a non-negative gate count and a boolean");
+  }
+  mapping.depth_protect |= mapping.adaptive_cuts;
   if (!read("tmap_wire_cost", "0", mapping.wire_cost) || mapping.wire_cost > 100) {
     return invalid_option("tmap_wire_cost", "an integer in [0, 100]");
   }
@@ -695,7 +718,8 @@ void Pass_usyn::setup() {
                        "true|false: flatten the private copy and fold state that is constant across instance boundaries "
                        "(default false; the synth.flat_sweep spelling)",
                        "false");
-  m.add_label_optional("adder", "Native arithmetic: auto (Brent-Kung wide sums, comparisons and multiplier carry), rca, cska, cla, prefix or brent", "auto");
+  m.add_label_optional("adder", "Native arithmetic: auto (Brent-Kung wide sums, comparisons and multiplier carry), rca, cska, cla, prefix, brent or sklansky",
+                       "auto");
   m.add_label_optional("tune_profile", "INTERNAL: synth.tune.profile", "auto");
   m.add_label_optional("tune_validate", "INTERNAL: synth.tune.validate", "structural");
   m.add_label_optional("tune_metadata", "INTERNAL class-tagged metadata", "[]");
@@ -734,6 +758,18 @@ void Pass_usyn::setup() {
                        "remainder shared by region searches in order",
                        "4000000000");
   m.add_label_optional("endpoint_work", "Maximum search work per endpoint", "16000000");
+  m.add_label_optional("selection_reserve",
+                       "Percent (0..95) of a region's search work that endpoint selection leaves for pair reselection, residual "
+                       "rewriting and feedback; 0 lets selection use it all",
+                       "50");
+  m.add_label_optional("stage_work_per_node",
+                       "Residual stage budgets grow to this much work per network node, so large regions are rewritten too; "
+                       "0 keeps the fixed stage budget",
+                       "256");
+  m.add_label_optional("search_share",
+                       "Cap each region's search work at its source-node share of the remainder, so every region is searched; "
+                       "false lets regions draw on the shared remainder in order",
+                       "true");
   m.add_label_optional("pair_candidates", "Shared endpoint pairs retained per sharing snapshot (0 disables, up to 4096)", "32");
   m.add_label_optional("pair_trials", "Maximum pair trials including affected revisits and admission failures (1..4096)", "64");
   m.add_label_optional("pair_choices", "Pair alternatives per endpoint and alternate code trials per partition (0 disables, up to 8)", "4");
@@ -774,6 +810,10 @@ void Pass_usyn::setup() {
                        "Rebuild priority-mux chains as order-preserving logarithmic trees when the critical depth drops "
                        "and the estimated cost grows by at most mux_balance_area_pct",
                        "true");
+  m.add_label_optional("mux_balance_per_chain",
+                       "Judge each priority-mux chain on its own: keep a tree only where it is shallower than its chain, and "
+                       "accept when any output gets shallower and none deeper",
+                       "false");
   m.add_label_optional("mux_balance_min_arms", "Shortest priority-mux chain mux_balance rebuilds (2..256)", "3");
   m.add_label_optional("mux_balance_area_pct", "Largest estimated-cost growth mux_balance accepts, in percent (0..1000)", "25");
   m.add_label_optional("balance", "Bounded area-neutral native AND/XOR balancing", "false");
@@ -863,6 +903,14 @@ void Pass_usyn::setup() {
                        "none: ideal driver)",
                        "");
   m.add_label_optional("boundary_rounds", "rounds of the exact tmap boundary re-size (1..64)", "1");
+  m.add_label_optional("depth_care", "reserved for mapped window don't-cares (unsupported)", "false");
+  m.add_label_optional("depth_divisors", "reserved for mapped divisor searches (unsupported)", "false");
+  m.add_label_optional("depth_blocks", "preserve recognized muxes and adder slices in USYN residual searches", "false");
+  m.add_label_optional("depth_pins", "reserved for mapped pin rewiring (unsupported)", "false");
+  m.add_label_optional("depth_choices", "Native timing and depth windows per region (0 to 1024)", "0");
+  m.add_label_optional("depth_adaptive", "Widen priority cuts near timing or depth limits", "false");
+  m.add_label_optional("depth_max", "Native logic depth goal in gates (0 off)", "0");
+  m.add_label_optional("depth_protect", "Protect per-output required times during native recovery", "false");
   m.add_label_optional("tmap_wire_cost", "tmap=native price per live net in percent of inverter area, 0 disables distribution cost", "0");
   m.add_label_optional("tmap_peephole", "tmap=native: replace small mapped cones and absorb inverters after covering when area drops (on by default since 2026-12-11)", "true");
   m.add_label_optional("io_load", "load in fF on a primary output for tmap sizing; negative = one typical input pin", "-1");
@@ -1123,6 +1171,10 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     // add and br_counter paths, so give timed narrow sums Brent-Kung carries too.
     options.design.prefix_sum_min_width = 8;
   }
+  if (options.tmap == "native" && options.mapping.depth_max) {
+    // Only the guarded recovery probe. Its control keeps the normal threshold.
+    options.design.prefix_sum_min_width = 4;
+  }
   if (!options.mapping.library.empty()) {
     const auto digest = file_digest(options.mapping.library);
     if (!digest) {
@@ -1138,6 +1190,20 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   const bool compare = options.tmap != "none" && options.tmap_trials == 2 && (!options.design.logical.pre_optimize || !options.design.multi_rep);
   const auto trial_cap = compare ? (work.remaining - work.remaining / 16) / 2 : work.remaining;
   auto native_work = work.slice(trial_cap);
+  if (options.mapping.choices.limit && options.tmap == "native") {
+    auto& choices = options.mapping.choices;
+    choices.build = usyn::depth_choices;
+    choices.producer = usyn::kUsynSrcSalt;
+    // With two trials the parent already withholds 1/16. Spend at most
+    // 3/4 of that reserve on windows, leaving 1/64 for publication. This
+    // keeps both logical searches identical to their no-choice controls.
+    if (compare) {
+      choices.credits = trial_cap / 20;
+    } else {
+      choices.credits = options.design.choice_reserve = trial_cap / 8;
+    }
+    options.mapping.depth_protect = true;
+  }
   if (!options.design.literal_stats.empty() && options.tmap != "none") {
     options.design.literal_tmap = std::make_shared<livehd::synth::Tmap_options>(options.mapping);
     options.design.literal_tmap_provider = options.tmap;
@@ -1161,6 +1227,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     options.design.measured = options.record;
     options.design.timing_window_percent = options.mapping.timing_window_percent;
   }
+  options.mapping.feedback = var.depth_feedback;
   auto selected = usyn::synthesize_cmos_design(top, options.design, native_work);
   work.absorb(native_work);
   if (!selected.design) {
@@ -1223,7 +1290,8 @@ void Pass_usyn::synthesize(Eprp_var& var) {
             trial.cost = livehd::synth::mapped_cost(*alternative_mapped.design, price_admission, domino_cell_area(*alternative.design));
             if (!trial.cost) {
               trial.reason = "mapped cost unavailable; keep incumbent";
-            } else if (mapped_better(*trial.cost, *first_cost)) {
+            } else if (var.prefer_mapping ? var.prefer_mapping(mapped->library, alternative_mapped.design->library, trial.reason)
+                                          : mapped_better(*trial.cost, *first_cost)) {
               trials.front().selected = false;
               trial.selected = true;
               selected = std::move(alternative);

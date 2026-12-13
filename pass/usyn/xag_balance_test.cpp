@@ -292,6 +292,46 @@ TEST(XagMuxBalance, LongChainBecomesLogarithmicAndStaysExact) {
   EXPECT_LT(after * 2, before) << "12 arms: " << before << " levels before, " << after << " after";
 }
 
+TEST(XagMuxBalance, PerChainKeepsTheWinnersAndLeavesALateSelectChainAsBuilt) {
+  Xag g;
+  auto late = g.input("l0");  // a deep top-priority select: the chain is already two levels from it
+  for (uint32_t i = 1; i < 8; ++i) {
+    late = g.land(late, g.input("l" + std::to_string(i)));
+  }
+  auto lc1 = g.input("lc1"), lc2 = g.input("lc2");
+  auto lv0 = g.input("lv0"), lv1 = g.input("lv1"), lv2 = g.input("lv2"), ld = g.input("ld");
+  const auto loser = g.mux(late, lv0, g.mux(lc1, lv1, g.mux(lc2, lv2, ld)));
+  const auto winner = priority_chain(g, 4);
+  const std::array outputs{loser, winner};
+  const auto loser_level = g.node(loser.id).level, winner_level = g.node(winner.id).level;
+
+  Budget together_work{10000000};
+  const auto together = balance_mux_chains(g, outputs, together_work);
+  equivalent_mux(g, outputs, together, 20000);
+  EXPECT_EQ(together.chains, 2U);
+  EXPECT_GT(together.graph.node(together.outputs[0].id).level, loser_level) << "the tree pays a condition OR on the late select";
+
+  Budget work{10000000};
+  const auto result = balance_mux_chains(g, outputs, work, 2000000, 3, 256, true);
+  equivalent_mux(g, outputs, result, 20000);
+  EXPECT_EQ(result.chains, 1U);
+  EXPECT_EQ(result.arms, 4U);
+  EXPECT_EQ(result.graph.node(result.outputs[0].id).level, loser_level);
+  EXPECT_LT(result.graph.node(result.outputs[1].id).level, winner_level);
+}
+
+TEST(XagMuxBalance, PerChainDefaultJoinsTheTreeWithoutAConditionOr) {
+  Xag g;
+  auto root = priority_chain(g, 12);
+  Budget plain_work{10000000}, work{10000000};
+  const auto plain = balance_mux_chains(g, std::array{root}, plain_work);
+  const auto result = balance_mux_chains(g, std::array{root}, work, 2000000, 3, 256, true);
+  equivalent_mux(g, std::array{root}, result, 20000);
+  EXPECT_EQ(result.chains, 1U);
+  EXPECT_LE(result.graph.node(result.outputs[0].id).level, plain.graph.node(plain.outputs[0].id).level);
+  EXPECT_LT(result.graph.size(), plain.graph.size());
+}
+
 TEST(XagMuxBalance, SharedNestedMuxAndShortChainsStayAsBuilt) {
   Xag g;
   auto c0 = g.input("c0"), c1 = g.input("c1"), c2 = g.input("c2");

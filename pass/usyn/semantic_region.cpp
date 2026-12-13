@@ -194,7 +194,7 @@ Stateful_result synthesize_stateful_region(const synth::Lnet& net, const synth::
     light.window_nodes = std::min(light.window_nodes, 64U);
     light.window_work = std::min(light.window_work, uint64_t{10000});
     light.stage_work = std::min(light.stage_work, uint64_t{1000000});
-    auto trial_work = search.slice(light.stage_work, 16);
+    auto trial_work = search.slice(light.stage_budget(semantic.logic.graph.size()), 16);
     auto trial = clean_cmos_expansion(semantic.logic, light, trial_work);
     search.absorb(trial_work);
     p1_report = std::move(trial.report);

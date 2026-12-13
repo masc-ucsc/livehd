@@ -64,6 +64,25 @@ struct Physical_sample {
   std::map<std::string, std::vector<Port>, std::less<>> ports;  // by region module
 };
 
+// Ephemeral feedback for one recovery pass. Port keys are bit names in the
+// region definition. Reused instances contribute conservative worst cases.
+struct Depth_feedback {
+  struct Port {
+    float arrival = 0, slew = 0, load = 0, required = std::numeric_limits<float>::infinity();
+    uint32_t before = 0, after = 0;
+  };
+  struct Region {
+    std::map<std::string, Port, std::less<>> ports;
+    // Mean total wire capacitance (fF) and resistance (ohms) by fanout.
+    std::map<unsigned, std::pair<float, float>> wire_by_fanout;
+    float launch = 0;
+    bool critical = false;
+  };
+  std::map<std::string, Region, std::less<>> regions;
+  double guard = 0.02;
+  double growth = 0.01;
+};
+
 struct Physical_record {
   static constexpr uint32_t kNoRoot = std::numeric_limits<uint32_t>::max();
 

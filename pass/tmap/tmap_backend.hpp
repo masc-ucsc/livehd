@@ -21,9 +21,14 @@ struct Backend_options : synth::Driver_options {
   uint32_t cut_limit = 12;
   uint32_t flow_rounds = 2, exact_rounds = 2;  // 0 and 0: map for delay alone
   bool sizing = true;                          // size the gates of every region against its budget (sizer.hpp)
+  uint32_t depth_max = 0;
+  bool depth_protect = false;
+  synth::Cut_choices choices;
+  bool adaptive_cuts = false;
   uint32_t wire_cost = 0;                      // price of a live net in percent of minimum inverter area
   bool peephole = false;                       // rewrite small cones after the cover (Map_options::peephole)
   // The workdir physical record: a region with the measured logic is timed and sized with the measured wires.
+  std::shared_ptr<const synth::Depth_feedback> feedback;
   std::shared_ptr<const synth::Physical_record> physical;
   std::optional<double> timing_window_percent;  // recorded timing in cold cover rounds, when selected
 };
@@ -54,6 +59,7 @@ private:
   // Cell_library caches graph declarations on first use. Keep those with the backend that owns the output.
   synth::Cell_library cells_;
   Backend_options base_;
+  uint64_t assigned_ = 0, region_credits_ = 0;
   uint64_t measured_occurrences_ = 0;
   std::shared_ptr<const Match_library> library_;
 };

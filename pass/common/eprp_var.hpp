@@ -22,6 +22,7 @@ namespace livehd::physical {
 struct Parasitics;
 }
 namespace livehd::synth {
+struct Depth_feedback;
 class Io_store;
 }
 
@@ -60,6 +61,10 @@ public:
   // Physical net launch cuts (e.g. reset distribution), shared with placement STA.
   std::set<std::string> physical_timing_cuts;
   std::shared_ptr<livehd::synth::Io_store> synthesis_feedback;
+  // A synthesis driver may price two private candidate libraries before USYN
+  // publishes either. The callback must leave both input libraries unchanged.
+  std::function<bool(hhds::GraphLibrary&, hhds::GraphLibrary&, std::string&)> prefer_mapping;
+  std::shared_ptr<const livehd::synth::Depth_feedback> depth_feedback;
 
   // Optional stable ordering for a mixed forest reconstructed from persisted
   // and freshly parsed units. pass.upass applies it after lambda extraction,

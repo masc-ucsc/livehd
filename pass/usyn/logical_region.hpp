@@ -56,6 +56,9 @@ struct Logical_options {
   Residual_options residual;
   uint32_t max_nodes = 2000000;
   uint64_t endpoint_work = 16000000;
+  // Percent of the credits a region enters endpoint selection with that selection leaves for the stages after
+  // it (pair reselection, residual rewriting, feedback). 0: selection may use them all.
+  uint32_t selection_reserve_pct = 0;
   uint32_t pair_candidates = 32;  // 0 disables coordinated pair reselection
   uint32_t pair_trials = 64;      // total popped candidates, including revisits/admission failures
   uint32_t pair_choices = 4;      // additional interface pool per endpoint (0 disables, maximum 8)

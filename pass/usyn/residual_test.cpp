@@ -8,6 +8,15 @@
 
 namespace livehd::usyn {
 namespace {
+TEST(Residual, StageBudgetNeverWrapsBelowTheRequestedWork) {
+  Residual_options options;
+  EXPECT_EQ(options.stage_budget(1000), options.stage_work);
+  options.stage_work_per_node = 256;
+  EXPECT_EQ(options.stage_budget(100000), 25600000U);
+  options.stage_work_per_node = unlimited_work / 2 + 1;
+  EXPECT_EQ(options.stage_budget(2), unlimited_work);
+}
+
 std::vector<bool> evaluate(const Xag& g, std::span<const Residual_output> outputs, uint32_t assignment) {
   std::vector<bool> values(g.size(), false);
   const auto value = [&](Xsignal signal) { return values[signal.id] != signal.inverted; };
@@ -72,6 +81,21 @@ void check(const Xag& before, std::span<const Residual_output> outputs, const Re
   }
 }
 }  // namespace
+
+TEST(Residual, TransparentAdderAndMuxRemainVisible) {
+  Xag g;
+  const auto a=g.input("a"), b=g.input("b"), c=g.input("c"), s=g.input("s");
+  const auto p=g.lxor(a,b), sum=g.lxor(p,c), carry=g.lor(g.land(a,b),g.land(p,c));
+  const std::array outputs{Residual_output{g.mux(s,sum,carry),true},Residual_output{carry,false}};
+  Residual_options o;
+  o.preserve_blocks=true;
+  o.balance=o.sweep=o.mux_balance=false;
+  Budget work{10000000};
+  const auto result=optimize_residual(g,outputs,o,work);
+  check(g,outputs,result,o);
+  EXPECT_EQ(result.report.rewrite_windows+result.report.resub_windows,0u);
+  EXPECT_EQ(result.report.cost_after,result.report.cost_before);
+}
 
 TEST(Residual, RewriteExposesSharedInputFactoring) {
   Xag g;

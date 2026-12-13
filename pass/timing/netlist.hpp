@@ -46,7 +46,7 @@ public:
 
   // Building. A pin has at most one driver; a second one is reported by `diagnostics` and ignored.
   uint32_t add_cell(uint32_t type);
-  uint32_t add_input_port(std::string name);
+  uint32_t add_input_port(std::string name, bool internal = false);
   uint32_t add_output_port(std::string name, bool internal = false);
   void connect(uint32_t driver_pin, uint32_t sink_pin);
   void finalize();

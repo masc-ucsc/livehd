@@ -350,11 +350,11 @@ bool parse_region_opts_entry(const rapidjson::Value& v, Region_opts& ro, std::st
       }
     } else if (key == "adder") {
       if (!val.IsString()) {
-        return bad("'adder' must be a string (rca|cska|cla|prefix|brent)");
+        return bad("'adder' must be a string (rca|cska|cla|prefix|brent|sklansky)");
       }
       auto a = arith::parse_adder_kind({val.GetString(), val.GetStringLength()});
       if (!a.has_value()) {
-        return bad(std::format("unknown adder '{}' (use rca|cska|cla|prefix|brent)", val.GetString()));
+        return bad(std::format("unknown adder '{}' (use rca|cska|cla|prefix|brent|sklansky)", val.GetString()));
       }
       ro.adder = a.value();
     } else if (key == "barrel") {

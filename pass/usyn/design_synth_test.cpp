@@ -825,6 +825,45 @@ TEST_F(DesignSynth, HeavyRegionsShareTheSearchRemainderAndDegradeInsteadOfFailin
   expect_cold_equivalent(warm, warm_work, design, "lanes");
 }
 
+// With search_share a region's credits are its source-node share of the
+// remainder: a heavy early region cannot take what the regions after it need,
+// and what a region leaves unused flows on to them.
+TEST_F(DesignSynth, SearchShareBoundsARegionBySizeAndPassesOnWhatItLeaves) {
+  constexpr uint64_t limit = 60000000;
+  hhds::GraphLibrary library;
+  const auto design = build_lanes(library, 4);
+  Design_options options;
+  options.search_share = true;
+  Budget work{limit};
+  const auto shared = synthesize_cmos_design(design, options, work);
+  ASSERT_TRUE(shared.design) << shared.reason;
+  EXPECT_EQ(shared.status, Status::feasible);
+  uint64_t searched = 0;
+  for (const auto& region : shared.design->regions) {
+    EXPECT_LE(region.search_credits, limit - searched) << region.module_name;
+    EXPECT_LE(region.search.work, region.search_credits) << region.module_name;
+    searched += region.search.work;
+  }
+  const auto* lane0 = region_of(*shared.design, "lane0");
+  const auto* lane1 = region_of(*shared.design, "lane1");
+  ASSERT_NE(lane0, nullptr);
+  ASSERT_NE(lane1, nullptr);
+  // The first lane no longer starts with the whole limit, and its twin starts with at least as much.
+  EXPECT_LT(lane0->search_credits, limit);
+  EXPECT_GE(lane1->search_credits + 1, lane0->search_credits);
+  EXPECT_FALSE(lane1->selected.selected.endpoints.empty());
+  // The same design and limit reproduce the same credits.
+  hhds::GraphLibrary again_library;
+  Budget again_work{limit};
+  const auto again = synthesize_cmos_design(build_lanes(again_library, 4), options, again_work);
+  ASSERT_TRUE(again.design) << again.reason;
+  ASSERT_EQ(again.design->regions.size(), shared.design->regions.size());
+  for (size_t i = 0; i < shared.design->regions.size(); ++i) {
+    EXPECT_EQ(again.design->regions[i].search_credits, shared.design->regions[i].search_credits);
+    EXPECT_EQ(again.design->regions[i].search, shared.design->regions[i].search);
+  }
+}
+
 // An earlier region whose size and search change changes every later
 // region's search credits. An untouched later region still hits: its record
 // was not bound to its credits and the new credits stay above its floor.

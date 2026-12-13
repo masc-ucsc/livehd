@@ -307,6 +307,70 @@ TEST(Mapper, TimedLibraryMapsAndReportsPicoseconds) {
   }
 }
 
+TEST(Mapper, ProtectSiblingThroughRecoveryAndPeephole) {
+  auto text = test::sized_library();
+  text.insert(text.rfind('}'),
+              test::timed_cell("AND3", 50, 1, {"A", "B", "C"}, {20, 20, 20}, 0, "A&B&C") + test::timed_cell("AND2", 1, 1, {"A", "B"}, {30, 30}, 0, "A&B"));
+  const auto lib = test::timed_library_of(text);
+  Subject g;
+  const auto slow = g.add_source(), a = g.add_source(), b = g.add_source(), c = g.add_source();
+  g.outputs = {slow, g.add_and(g.add_and(a, b), c)};
+  g.latches = 1;  // the second output is a next-state input
+  Map_options o;
+  o.required = {500, 500};
+  o.arrival = {650, 500, 500, 500};
+  o.peephole = true;
+  const auto shared = map(g, lib, o);
+  expect_equivalent(g, shared, lib, 7);
+  EXPECT_GT(time_netlist(shared.netlist, lib, o.arrival, {}).arrival.at(1), 520);
+  o.depth_protect = true;
+  const auto protected_map = map(g, lib, o);
+  expect_equivalent(g, protected_map, lib, 7);
+  EXPECT_EQ(protected_map.stats.fastest.arrival, (std::vector<double>{650, 520}));
+  ASSERT_EQ(protected_map.stats.fastest.parts.size(), 2U);
+  EXPECT_DOUBLE_EQ(protected_map.stats.fastest.parts[1].launch, 500);
+  EXPECT_DOUBLE_EQ(protected_map.stats.fastest.parts[1].logic, 20);
+  std::vector<Delay_parts> parts;
+  std::vector<double> wire_delays(protected_map.netlist.cells.size(), 7.);
+  const auto wired = time_netlist(protected_map.netlist, lib, o.arrival, {}, {}, {}, wire_delays, 0, {}, &parts);
+  EXPECT_DOUBLE_EQ(parts.at(1).wire, 7.);
+  EXPECT_DOUBLE_EQ(parts.at(0).wire, 0.);
+  EXPECT_DOUBLE_EQ(wired.arrival[1], parts[1].launch + parts[1].logic + parts[1].wire + parts[1].buffer);
+  EXPECT_DOUBLE_EQ(time_netlist(protected_map.netlist, lib, o.arrival, {}).arrival.at(1), 520);
+  EXPECT_EQ(protected_map.stats.recovered.depth.at(1), 1U);
+  ASSERT_EQ(protected_map.stats.rewritten.arrival.size(), 2U);
+  EXPECT_TRUE(protected_map.stats.rewritten.rejected || protected_map.stats.rewritten.arrival[1] <= 520);
+  // With time to spare a depth bound is the only reason to keep the large gate.
+  o.required = {1000, 1000};
+  const auto loose = map(g, lib, o);
+  EXPECT_GE(loose.stats.depth, 2U);
+  o.depth_max = 1;
+  const auto shallow = map(g, lib, o);
+  expect_equivalent(g, shallow, lib, 8);
+  EXPECT_EQ(shallow.stats.depth, 1U);
+  EXPECT_GT(shallow.stats.area, loose.stats.area);
+}
+
+TEST(Mapper, BoundedCoversPreserveEveryOutputAndPhase) {
+  const auto lib = test::library_of(test::rich_library());
+  for (uint64_t seed = 1; seed <= 30; ++seed) {
+    auto g = random_subject(seed, 6, 80, 5, true);
+    g.outputs.insert(g.outputs.end(), {g.outputs.front() ^ 1U, g.outputs.front(), 0, Subject::kUndriven});
+    Map_options o;
+    o.target = 3;
+    o.depth_max = 4;
+    o.peephole = true;
+    const auto result = map(g, lib, o);
+    expect_equivalent(g, result, lib, seed);
+    const auto actual = time_netlist(result.netlist, lib, {}, {});
+    ASSERT_EQ(actual.output_depth.size(), g.outputs.size());
+    for (size_t i = 0; i < g.outputs.size(); ++i) {
+      EXPECT_LE(actual.output_depth[i], std::max(4u, result.stats.fastest.depth[i])) << seed;
+      EXPECT_LE(actual.arrival[i], std::max(o.target, result.stats.fastest.arrival[i])) << seed;
+    }
+  }
+}
+
 TEST(Mapper, AreaRecoveryNeverCostsDepthAndRarelyCostsArea) {
   const auto lib = test::library_of(test::rich_library());
   double first = 0, last = 0;

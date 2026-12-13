@@ -137,13 +137,30 @@ Budget Budget::slice(uint64_t cap, uint64_t divisor, uint64_t reserve) const {
   return child;
 }
 
+Budget Budget::slice_percent(uint32_t percent) const {
+  if (!percent || percent > 100) {
+    throw std::invalid_argument("budget percentage must be between 1 and 100");
+  }
+  auto child = slice(unlimited_work);
+  child.origin.percent = percent;
+  child.remaining = static_cast<uint64_t>(static_cast<unsigned __int128>(remaining) * percent / 100);
+  return child;
+}
+
 void Budget::absorb(const Budget& child) {
   // Reproduce the slice decision first: the child's size under other credits
   // is min(cap, (remaining' - reserve) / divisor) at the same consumption.
   const auto& o = child.origin;
   const auto part = o.remaining > o.reserve ? (o.remaining - o.reserve) / o.divisor : 0;
   const auto need = [&](uint64_t size) { return size ? o.consumed + o.reserve + o.divisor * size : 0; };
-  if (!child.bound) {
+  if (o.percent != 100) {
+    if (child.bound) {
+      bound = true;
+    } else if (child.floor) {
+      const auto required = (static_cast<unsigned __int128>(child.floor) * 100 + o.percent - 1) / o.percent;
+      floor = std::max(floor, o.consumed + static_cast<uint64_t>(required));
+    }
+  } else if (!child.bound) {
     floor = std::max(floor, need(child.floor));
   } else if (o.cap <= part) {
     floor = std::max(floor, need(o.cap));

@@ -246,7 +246,9 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
   // it; a hit also replays the region's recorded structural work, so warm
   // structural totals equal cold ones. Both ledgers share process/time
   // admission; any refusal is sticky.
-  uint64_t search_left = work.remaining;
+  // Reserve a separate deterministic allowance for mapping-time windows
+  // before general search consumes the design budget, including cache replay.
+  uint64_t search_left = work.remaining - std::min(work.remaining, options.choice_reserve);
   const auto exhausted = [&] {
     result.status = Status::search_exhausted;
     result.reason = "design preparation budget";
@@ -283,6 +285,8 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
     }
     return result;
   }
+  const uint64_t design_nodes = preparation.source_nodes;  // once per definition, like the regions
+  uint64_t nodes_seen = 0;
   auto output = std::make_unique<Logical_design>();
   auto cache_options = options.cache;
   cache_options.context += options.mux_tree ? "/mux-tree" : "/mux-decode";
@@ -570,7 +574,13 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       fail(Status::invalid, "source target validation failed for " + rb.module_name);
       return;
     }
-    const uint64_t credits = search_left;
+    // The region's allowance. With search_share it is the region's source-node share of what the earlier regions
+    // left; what it does not use stays in the remainder for the regions after it.
+    const uint64_t region_nodes = rb.nodes.size() + 1;
+    const uint64_t nodes_left = std::max(region_nodes, design_nodes - std::min(design_nodes, nodes_seen));
+    nodes_seen += region_nodes;
+    const uint64_t credits
+        = options.search_share ? static_cast<uint64_t>(static_cast<unsigned __int128>(search_left) * region_nodes / nodes_left) : search_left;
     Budget search{credits};
     search.admission = work.admission;
     search.admission_interval = work.admission_interval;
@@ -768,7 +778,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       std::sort(physical->gate_boundaries.begin(), physical->gate_boundaries.end());
       physical->gate_boundaries.erase(std::unique(physical->gate_boundaries.begin(), physical->gate_boundaries.end()), physical->gate_boundaries.end());
     }
-    Budget cmos_search{search_left};
+    Budget cmos_search{options.search_share ? credits - std::min(credits, credit.work) : search_left};
     cmos_search.admission = work.admission;
     cmos_search.admission_interval = work.admission_interval;
     const Cmos_cleanup cleanup{options.logical.residual, &cmos_search, options.sop_tree, options.multi_rep, options.cost_model.get(), options.gate_objective};
@@ -837,6 +847,11 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
             "pass.usyn: register replication: {} candidate(s) past max_fanout {}, {} not Q-critical, {} replicated with {} cop(ies) "
             "({} bit(s), {} moved into a reading color)",
             replicated.candidates, options.max_fanout, replicated.not_critical, replicated.registers, replicated.copies, replicated.bits, replicated.crossing)
+        .emit();
+  }
+  if (options.search_share) {
+    diag::stat("pass.usyn", "search-share", "progress")
+        .msg("pass.usyn: search share over {} source node(s): the regions held {}, {} search credit(s) left", design_nodes, nodes_seen, search_left)
         .emit();
   }
   if (failed) {

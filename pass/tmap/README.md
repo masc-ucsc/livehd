@@ -2,8 +2,7 @@
 
 `pass/tmap` covers a logic network with the combinational cells of a Liberty
 library. It is LiveHD code and links no ABC. It also holds the
-gate sizing that follows the cover. Structural choices and placement-aware
-mapping would build on it.
+gate sizing that follows the cover and accepts structural choices from USYN.
 
 USYN is the default synthesis pass and uses native technology mapping.
 Explicit ABC synthesis still defaults to ABC mapping.
@@ -13,6 +12,58 @@ lhd synth design.v --top top --set synth.liberty=cells.lib --workdir W
 lhd synth design.v --top top --set synth.mapper=abc --set pass.abc.tmap=native \
     --set synth.liberty=cells.lib --workdir W_abc
 ```
+
+## Opt-in depth recovery
+
+```
+lhd synth design.v --top top --workdir W --stats --result-json result.json \
+    --set synth.liberty=cells.lib --set synth.sdc=top.sdc \
+    --set synth.depth.max=24 --set synth.depth.choices=64 \
+    --set synth.fanout.max=12 --set synth.fanout.audit=true
+```
+
+The native USYN flow keeps its ordinary mapping as a control. The following
+settings are experimental. The values in the command are examples.
+
+| Setting | Default | Effect |
+|---|---:|---|
+| `synth.depth.report` | false | Report structural witnesses and setup timing without requesting a mapping change. |
+| `synth.depth.max` | 0 | Soft gate target. Count inverters. Count identity buffers only in stage depth. |
+| `synth.depth.protect` | false | Protect arrival through recovery even when no depth goal is set. |
+| `synth.depth.choices` | 0 | Upper bound on verified windows per region, up to 1024. Search credits may limit this further. |
+| `synth.depth.adaptive_cuts` | false | Widen the priority cut list at critical nodes. |
+| `synth.depth.guard_percent` | 2 | Minimum retained positive slack, capped at the original slack, in percent of setup budget. |
+| `synth.depth.area_percent` | 1 | Maximum whole-design area increase. |
+| `synth.depth.relax` | false | Allow a bounded loss on a non-worst failing endpoint only with compensating WNS, TNS and worst-ten improvements. |
+
+A depth target, protection or choice search enables reporting. Read
+`designs[0].logic_depth` in `W/synth/timing.json` and the
+`synth.depth.accepted` or `synth.depth.rejected` entry in the result recipe.
+Each launch class is counted separately per capture. A structural witness
+follows Boolean support. Its `structural_estimate` replays compatible transitions
+in a single launch group at the path corner using the computed slews. The
+`setup_predecessors` witness follows the actual worst setup path. Missing arcs
+leave the structural delay unavailable. A structural path need not be sensitizable. Check `unsupported`, `timing_cells_complete` and
+`constraints_complete` before interpreting a slack. Use `-d depth-cover,depth-choices`
+on a cold run for per-output stages and choice statistics. The stage breakdown
+separates launch arrival, logic, wire and buffer delay along the latest branch.
+The `hold` section includes ideal-clock checks and reports null slack when no
+endpoints are checked. Its units are ps regardless of Liberty units.
+When STA is disabled or another timing engine is selected, read the structural
+report directly from `W/synth/depth.json`. The untimed comparison ranks the
+longest chain first and reports no setup witness.
+
+The first delay cover fixes the recovery bounds. After fanout repair and sizing,
+the driver checks the original and candidate designs under the same constraints
+and wire model. It keeps the original when the check fails. This additional
+mapping and timing work can be expensive. A depth target remains a goal even
+when all allowed transformations miss it. Report the remaining excess.
+See [experiments and limitations](../../todo/livehd/2f-depth.html#trials).
+
+For SRAM benchmarks use `synth.memory=sram` with
+`synth.memory.require_sram=true`. Set `synth.memory.max_bits` to the first
+array size in bits that must remain a macro. Check `W/synth/sram.txt` and the
+actual number of instances in the mapped hierarchy.
 
 ## Where it plugs in
 

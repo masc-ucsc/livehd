@@ -52,7 +52,7 @@ uint64_t from_bits(const std::vector<B>& v) {
   return r;
 }
 
-constexpr Adder_kind kKinds[] = {Adder_kind::rca, Adder_kind::cska, Adder_kind::cla, Adder_kind::prefix, Adder_kind::brent};
+constexpr Adder_kind kKinds[] = {Adder_kind::rca, Adder_kind::cska, Adder_kind::cla, Adder_kind::prefix, Adder_kind::brent, Adder_kind::sklansky};
 constexpr int kBlocks[] = {1, 2, 3, 4, 8};
 
 }  // namespace
@@ -63,6 +63,7 @@ TEST(abc_arith, parse_and_default_block_size) {
   EXPECT_EQ(parse_adder_kind("cla").value(), Adder_kind::cla);
   EXPECT_EQ(parse_adder_kind("prefix").value(), Adder_kind::prefix);
   EXPECT_EQ(parse_adder_kind("brent").value(), Adder_kind::brent);
+  EXPECT_EQ(parse_adder_kind("sklansky").value(), Adder_kind::sklansky);
   EXPECT_FALSE(parse_adder_kind("nope").has_value());
 
   EXPECT_EQ(parse_mult_kind("array").value(), Mult_kind::array);
@@ -83,7 +84,7 @@ TEST(abc_arith, parse_and_default_block_size) {
 
 TEST(abc_arith, add_all_architectures) {
   ByteOps ops;
-  for (int w : {1, 2, 4, 7, 8, 16, 32}) {
+  for (int w : {1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 32}) {
     uint64_t mask = (uint64_t{1} << w) - 1;
     std::vector<uint64_t> samples = {0, 1, 2, 3, mask, mask / 2, mask / 3, mask - 1};
     for (uint64_t a : samples) {

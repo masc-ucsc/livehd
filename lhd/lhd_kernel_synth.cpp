@@ -89,6 +89,7 @@
 #include "job_manager.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "lhd_synth_lint.hpp"
+#include "option_text.hpp"
 #include "liberty_dff.hpp"
 #include "liberty_text.hpp"
 #include "node_util.hpp"
@@ -135,6 +136,7 @@
 #include "pass/tmap/design_fanout.hpp"
 #include "pass/tmap/design_pairs.hpp"
 #include "pass/tmap/design_sizer.hpp"
+#include "pass/usyn/depth_choices.hpp"
 #include "physical_cache.hpp"
 #include "physical_record.hpp"
 #include "physical_salt.hpp"
@@ -386,6 +388,143 @@ std::string restored_io_report(const std::string& text) {
 
 namespace stage = livehd::domplace::timing;
 // An alternative recipe of the mapper for the same design (synth.covers): the labels it changes.
+// Freeze timing from the actual published control, across every occurrence
+// of each region. An unrelated change must not move the acceptance window.
+void collect_depth_feedback(hhds::GraphLibrary& lib, livehd::timing::fast::Synth_timing& timed, livehd::synth::Depth_feedback& feedback, uint32_t limit,
+                            bool constrained, const livehd::physical::Unplaced_wire& wire) {
+  namespace fast = livehd::timing::fast;
+  const auto& bound = timed.bound();
+  const auto& net = *bound.netlist;
+  const auto& engine = timed.engine();
+  const auto depth = fast::logic_depth(net);
+  const bool use_time = constrained && engine.groups() == 1 && engine.constraints().clocks.size() == 1;
+  std::vector<bool> critical(net.cells());
+  for (const auto& arc : engine.contributing_arcs()) {
+    critical[net.cell_of(arc.to)] = true;
+  }
+  if (limit) {
+    for (const auto& path : depth.endpoints) {
+      if (path.gates <= limit) {
+        continue;
+      }
+      for (const auto pin : depth.trace(net, path)) {
+        critical[net.cell_of(pin)] = true;
+      }
+    }
+  }
+  using Region = livehd::synth::Depth_feedback::Region;
+  struct Definition {
+    Region* data;
+    std::map<unsigned, unsigned> samples;
+    std::multimap<std::string, livehd::synth::Physical_sample::Port, std::less<>> pins;
+  };
+  std::map<hhds::Gid, Definition> defs;
+  for (const auto gid : lib.all_gids()) {
+    const auto graph = lib.get_graph(gid);
+    if (!graph || !graph->get_input_node().attr(livehd::attrs::synth_region).has()) {
+      continue;
+    }
+    auto& def = defs[gid];
+    def.data = &feedback.regions[std::string(graph->get_name())];
+    for (const auto& port : livehd::synth::region_ports(*graph)) {
+      def.pins.emplace(port.cell, port);
+    }
+  }
+  for (uint32_t c = 0; c < net.cells(); ++c) {
+    const auto& node = bound.cell_node[c];
+    if (node.is_invalid()) {
+      continue;
+    }
+    auto found = defs.find(node.get_definition_index().gid);
+    if (found == defs.end()) {
+      continue;
+    }
+    auto& def = found->second;
+    auto& region = *def.data;
+    region.critical |= critical[c] || (!constrained && !limit) || (constrained && engine.contributing_arcs().empty());
+    const auto& type = net.types().type(net.type_of(c));
+    const auto [first, last] = def.pins.equal_range(node.get_name());
+    // Learn a local star model from the footprint-based control. Exclude
+    // port drivers (their load is already a measured boundary condition).
+    if (first == last && !type.sequential && wire.cap_ff_um > 0 && !engine.wire().net_cap_ff.empty()) {
+      for (uint32_t p = 0; p < type.pin_count; ++p) {
+        const auto pin = net.pin(c, p);
+        const auto id = net.net_of(pin);
+        if (id == fast::no_index || net.driver_of(id) != pin) {
+          continue;
+        }
+        const auto count = net.sinks_of(id).size();
+        if (count) {
+          const auto capacitance = engine.wire().net_cap_ff.at(id * net.types().corners());
+          auto& [cap, res] = region.wire_by_fanout[count];
+          cap += (capacitance - cap) / ++def.samples[count];
+          res = cap * wire.res_ohm_um / wire.cap_ff_um;
+        }
+      }
+    }
+    if (first == last && !type.sequential) {
+      continue;
+    }
+    for (uint32_t local = 0; local < type.pin_count; ++local) {
+      const auto pin = net.pin(c, local);
+      const auto& desc = net.pin_type(pin);
+      const bool output = desc.direction == fast::Direction::output;
+      const auto id = net.net_of(pin);
+      if (id == fast::no_index) {
+        continue;
+      }
+      const auto driver = net.driver_of(id);
+      if (driver == fast::no_index) {
+        continue;
+      }
+      const auto arrival = std::max(engine.arrival(pin, 0, 0), engine.arrival(pin, 0, 1));
+      if (use_time && type.sequential && output && std::isfinite(arrival)) {
+        region.launch = std::max(region.launch, arrival);
+      }
+      for (auto it = first; it != last; ++it) {
+        const auto& port = it->second;
+        if (port.output != output || (!output && port.pin != desc.name)) {
+          continue;
+        }
+        // A multi-output driver's port has no unambiguous local output pin
+        // in region_ports. Keep whole-design checks but skip that estimate.
+        if (output && net.types().type(net.type_of(c)).pin_count && [&] {
+              unsigned n = 0;
+              for (uint32_t p = 0; p < type.pin_count; ++p) {
+                n += net.pin_type(net.pin(c, p)).direction == fast::Direction::output;
+              }
+              return n > 1;
+            }()) {
+          continue;
+        }
+        auto& value = region.ports[port.name];
+        if (output) {
+          value.after = std::max(value.after, depth.downstream[driver]);
+          if (!use_time) {
+            continue;
+          }
+          const float slack = engine.slack(pin);
+          if (std::isfinite(slack) && std::isfinite(arrival)) {
+            // Freeze a miss. Divide spare time instead of letting every
+            // region spend the same slack independently.
+            value.required = std::min(value.required, arrival + std::max(slack, 0.f) / std::max<size_t>(1, defs.size()));
+          }
+          value.load = std::max(value.load, engine.net_load_ff(id, 0));
+        } else {
+          for (const auto& step : depth.paths[driver]) {
+            value.before = std::max(value.before, step.gates);
+          }
+          if (!use_time || !std::isfinite(arrival)) {
+            continue;
+          }
+          value.arrival = std::max(value.arrival, arrival);
+          value.slew = std::max({value.slew, engine.slew(pin, 0, 0), engine.slew(pin, 0, 1)});
+        }
+      }
+    }
+  }
+}
+
 struct Cover_recipe {
   std::string                                      name;
   std::vector<std::pair<std::string, std::string>> labels;
@@ -3914,8 +4053,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // ---- the synth.* knobs --------------------------------------------------
   // (`pass.abc.library` is refused for every command by check_known_set_passes:
   // synth.liberty is the one spelling, so no two Liberty readers can disagree.)
-  const auto timing_percent = [&](std::string_view key) {
-    const auto value = synth_set(opts, key, "10");
+  const auto timing_percent = [&](std::string_view key, const char* fallback = "10") {
+    const auto value = synth_set(opts, key, fallback);
     double percent = 0;
     const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), percent);
     if (end != value.data() + value.size() || error != std::errc{} || !std::isfinite(percent) || percent < 0 || percent > 100) {
@@ -3943,6 +4082,49 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const auto mapped_def = synth_set(opts, "input_mapped_def", "");
   const bool input_mapped = !mapped_def.empty() || truthy(synth_set(opts, "input_mapped", "false"));
   const bool mapped_output = input_mapped || mapper_maps_cells(opts, mapper_method);
+  // Resolve the mapper override before deciding whether to run a guarded
+  // trial. The control, candidate, report and placed cones must agree.
+  const auto depth_setting = [&](std::string_view key, std::string_view label, std::string_view fallback) {
+    if (const auto it = usyn_sets.find(label); mapper_method == "pass.usyn" && it != usyn_sets.end()) {
+      return it->second;
+    }
+    return synth_set(opts, key, fallback);
+  };
+  const auto depth_flag = [&](std::string_view key, std::string_view label) {
+    const auto flag = str_tools::parse_bool(depth_setting(key, label, "false"));
+    if (!flag) {
+      throw Lhd_error{"usage", std::format("pass.usyn.{} expects true or false", label), ""};
+    }
+    return *flag;
+  };
+  uint32_t depth_max = 0;
+  const auto depth_text = depth_setting("depth.max", "depth_max", "0");
+  const auto [depth_end, depth_error] = std::from_chars(depth_text.data(), depth_text.data() + depth_text.size(), depth_max);
+  if (depth_error != std::errc{} || depth_end != depth_text.data() + depth_text.size()) {
+    throw Lhd_error{"usage", "invalid synth.depth.max", "expected a nonnegative gate count"};
+  }
+  uint32_t depth_windows = 0;
+  const auto window_text = depth_setting("depth.choices", "depth_choices", "0");
+  const auto [window_end, window_error] = std::from_chars(window_text.data(), window_text.data() + window_text.size(), depth_windows);
+  if (window_error != std::errc{} || window_end != window_text.data() + window_text.size() || depth_windows > 1024) {
+    throw Lhd_error{"usage", "invalid synth.depth.choices", "expected 0 to 1024 windows per region"};
+  }
+  const bool depth_adaptive = depth_flag("depth.adaptive_cuts", "depth_adaptive");
+  const bool depth_blocks = depth_flag("depth.blocks", "depth_blocks");
+  for (const auto* key : {"depth.care", "depth.divisors", "depth.pins"}) {
+    if (truthy(synth_set(opts, key, "false"))) {
+      throw Lhd_error{"unsupported", std::format("synth.{} is not implemented", key), "use synth.depth.choices for fully specified cuts"};
+    }
+  }
+  const bool protect_depth = depth_flag("depth.protect", "depth_protect") || depth_max || depth_windows || depth_adaptive || depth_blocks;
+  if (protect_depth && (!native_tmap || mapper_method != "pass.usyn") && !input_mapped) {
+    throw Lhd_error{"usage", "depth optimization requires the native mapper", "use synth.depth.report for other mappers"};
+  }
+  const bool report_depth = protect_depth || truthy(synth_set(opts, "depth.report", "false"));
+  const auto depth_guard = timing_percent("depth.guard_percent", "2") / 100;
+  const auto depth_area = timing_percent("depth.area_percent", "1") / 100;
+  const bool depth_relax = truthy(synth_set(opts, "depth.relax", "false"));
+
   const auto reset_max = reset_fanout_override(opts);
   const auto icg_text = synth_set(opts, "clock.icg_fanout", "auto");
   uint32_t icg_fanout = 0;
@@ -4608,6 +4790,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // pass/domplace) is opt-in, and every consumer it does not support is an
   // explicit usage error here: no default moves for it.
   const bool domino = domino_profile(usyn_sets);
+  if (protect_depth && domino) {
+    throw Lhd_error{"usage", "depth recovery requires static CMOS mapping", "disable the provisional domino profile"};
+  }
   // Bus order is a default refinement. Multi-row placement can skip it unless the user asked for region refinement.
   const bool region_requested = !synth_set(opts, "place.region.busorder", "").empty() || truthy(synth_set(opts, "place.region.boundarypins", "false"))
                                 || truthy(synth_set(opts, "place.region.pinalign", "false"));
@@ -5404,6 +5589,109 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
 
   // ---- 3. ABC tech-map --------------------------------------------------------
   const std::string qor_path = root + "/qor.json";
+  const auto sram_tech = [&](bool publish) {
+    livehd::synth::Sram_tech tech;
+    // Area, timing, pin loads and voltage scale with the mapped Liberty's smallest NOT
+    // (liberty::tech_proxy); an explicit number overrides one quantity.
+    std::string proxy_why;
+    const auto proxy = livehd::liberty::tech_proxy(liberty, &proxy_why);
+    if (!proxy) {
+      throw Lhd_error{"usage", "synth.memory=sram cannot derive the macro model from " + liberty + ": " + proxy_why, ""};
+    }
+    livehd::synth::scale_to_technology(tech, proxy->not_area, proxy->not_fo4_ps, proxy->not_cin_ff, proxy->voltage);
+    // The macro's pins, rails and blockages on the routing layers of synth.lef (the defaults are asap7's M1-M4): the
+    // edge pins of the left/right sides on the lowest horizontal layer from the third routing layer up, the top/bottom
+    // pins on the lowest vertical one, the rails on the power grid's macro pin layer, the blockage up to the highest.
+    if (const auto lefs = synth_set(opts, "lef", ""); !lefs.empty()) {
+      std::vector<std::string> files;
+      for (const auto f : absl::StrSplit(lefs, ',', absl::SkipEmpty())) {
+        files.emplace_back(f);
+      }
+      const auto lef = livehd::physical::read_lef(files);
+      std::string horizontal, vertical;
+      size_t top_index = 0;
+      for (size_t i = 2; i < lef.routing_layers.size() && (horizontal.empty() || vertical.empty()); ++i) {
+        const auto layer = lef.layers.find(lef.routing_layers[i]);
+        if (layer == lef.layers.end()) {
+          continue;
+        }
+        auto& pick = layer->second.direction == "HORIZONTAL" ? horizontal : vertical;
+        if (pick.empty()) {
+          pick = layer->first;
+          top_index = i;
+        }
+      }
+      if (!horizontal.empty() && !vertical.empty() && (horizontal != tech.lr_layer || vertical != tech.tb_layer)) {
+        const auto grid = lef.manufacturing_grid > 0 ? lef.manufacturing_grid : 0.001;
+        const auto on_grid = [grid](double v) { return std::ceil(v / grid - 1e-9) * grid; };
+        const auto& h = lef.layers.at(horizontal);
+        const auto& v = lef.layers.at(vertical);
+        tech.lr_layer = tech.supply_layer = horizontal;
+        tech.tb_layer = vertical;
+        tech.lr_pitch_um = on_grid(std::max({tech.lr_pitch_um, h.pitch_x, h.pitch_y}));
+        tech.tb_pitch_um = on_grid(std::max({tech.tb_pitch_um, v.pitch_x, v.pitch_y}));
+        tech.lr_width_um = on_grid(std::max(tech.lr_width_um, h.width));
+        tech.tb_width_um = on_grid(std::max(tech.tb_width_um, v.width));
+        tech.lr_len_um = on_grid(std::max(tech.lr_len_um, 3 * tech.lr_pitch_um));
+        tech.tb_len_um = on_grid(std::max(tech.tb_len_um, 3 * tech.tb_pitch_um));
+        tech.supply_pitch_um = on_grid(std::max(tech.supply_pitch_um, 8 * tech.lr_pitch_um));
+        // the rails on the layer the power grid lands on macro PG pins (the profile's macro grid), else beside the pins
+        double supply_width = 2 * h.width;  // a rail: twice the layer's minimum width, at least the via pad below
+        if (const auto* profile = livehd::physical::detect_tech_profile(lef, livehd::physical::Tech_policy::power_grid);
+            profile && !profile->pg.macro_grids.empty() && !profile->pg.macro_grids.front().connect.empty()) {
+          const auto& layer = profile->pg.macro_grids.front().connect.front()[0];
+          if (const auto it = std::ranges::find(lef.routing_layers, layer); it != lef.routing_layers.end()) {
+            tech.supply_layer = layer;
+            tech.supply_vertical = lef.layers.at(layer).direction == "VERTICAL";
+            supply_width = 2 * lef.layers.at(layer).width;
+            const auto index = static_cast<size_t>(it - lef.routing_layers.begin());
+            top_index = std::max(top_index, index);
+            // a rail must hold the via up to the grid: as wide as the rail-layer pad of a LEF via to the layer above
+            if (index + 1 < lef.routing_layers.size()) {
+              const auto& above = lef.routing_layers[index + 1];
+              for (const auto& [via_name, via] : lef.vias) {
+                const auto lower = std::ranges::find_if(via.shapes, [&](const auto& s) { return s.layer == layer; });
+                const bool upper = std::ranges::any_of(via.shapes, [&](const auto& s) { return s.layer == above; });
+                if (lower != via.shapes.end() && upper) {
+                  const auto pad = std::min(lower->rect.xh - lower->rect.xl, lower->rect.yh - lower->rect.yl);
+                  supply_width = std::max(supply_width, pad);
+                }
+              }
+            }
+          }
+        }
+        tech.supply_width_um = on_grid(std::max(tech.supply_width_um, supply_width));
+        tech.obs_layers.assign(lef.routing_layers.begin(), lef.routing_layers.begin() + static_cast<std::ptrdiff_t>(top_index + 1));
+      }
+    }
+    const auto explicit_number = [&](const char* key) -> std::optional<double> {
+      const auto text = synth_set(opts, key, "auto");
+      if (text == "auto") {
+        return std::nullopt;
+      }
+      char* end = nullptr;
+      const auto value = std::strtod(text.c_str(), &end);
+      if (text.empty() || *end != '\0' || !std::isfinite(value) || value <= 0) {
+        throw Lhd_error{"usage", std::format("synth.{} must be auto or a positive number, not '{}'", key, text), ""};
+      }
+      return value;
+    };
+    if (const auto v = explicit_number("memory.um2_per_bit")) {
+      tech.um2_per_bit = *v;
+    }
+    if (const auto v = explicit_number("memory.access_ns")) {
+      tech.clk_to_q_ns = *v;
+    } else if (!(proxy->not_fo4_ps > 0)) {
+      throw Lhd_error{"usage", std::format("synth.memory=sram: the Liberty NOT {} has no delay tables for an FO4 estimate", proxy->not_cell),
+                      "set synth.memory.access_ns"};
+    }
+    tech.min_bits = memory_max_bits(opts);
+    if (publish) {
+      std::fprintf(stderr, "lhd synth: synth.memory=sram: model from %s (%.4g um2, FO4 %.3g ps): %.3g um2/bit, access %.3g ns\n", proxy->not_cell.c_str(),
+                   proxy->not_area, proxy->not_fo4_ps, tech.um2_per_bit, tech.clk_to_q_ns);
+    }
+    return tech;
+  };
   var.synthesis_feedback = io_store;
   std::map<std::string, std::string> io_mapper_options;
   if (steps_resume) {  // the mapped netlist of the recorded run (its entry checkpoint references it)
@@ -5464,6 +5752,21 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     Eprp_var::Eprp_dict labels;
     labels["top"] = top;
     labels["out"] = net_dir;
+    if (truthy(synth_set(opts, "memory.require_sram", "false"))) {
+      if (effective_memory_mode(opts) != "sram" || !mapped_output) {
+        throw Lhd_error{"usage", "synth.memory.require_sram needs mapped output and synth.memory=sram", ""};
+      }
+      const auto minimum = memory_max_bits(opts);
+      std::string errors;
+      for (const auto& g : var.graphs) {
+        if (g) {
+          errors += livehd::synth::check_sram_arrays(*g, minimum);
+        }
+      }
+      if (!errors.empty()) {
+        throw Lhd_error{"unsupported", std::move(errors), "synth.memory.require_sram forbids lowering these arrays to flops"};
+      }
+    }
     labels["qor"] = qor_path;
     // ABC keeps its independent worker setting; USYN uses shared admission.
     labels["threads"] = "0";
@@ -5490,6 +5793,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     merge_mapper_sets(opts, mapper_method, labels);
     // The post-cover peephole of the native mapper (a pass.usyn label).
     if (native_tmap) {  // on by default since 2026-12-11 (owner)
+      if (mapper_method == "pass.usyn") {
+        labels["depth_max"] = depth_text;
+        labels["depth_blocks"] = depth_blocks ? "true" : "false";
+        labels["depth_choices"] = window_text;
+        labels["depth_adaptive"] = depth_adaptive ? "true" : "false";
+        labels["depth_protect"] = protect_depth ? "true" : "false";
+      }
       labels["tmap_wire_cost"] = synth_set(opts, "tmap_wire_cost", "0");
       labels["tmap_peephole"] = truthy(synth_set(opts, "tmap_peephole", "true")) ? "true" : "false";
     }
@@ -5787,6 +6097,39 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           sizing.max_fanout = design_fanout;
           sizing.reset_max = reset_max;
           sized = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(dir), top, in, *cells, sizing);
+          // Area recovery can change the critical path. Re-evaluate the
+          // repaired design and try one bounded pass on its new worst cells.
+          if (var.depth_feedback && sized.wns_after_ps < 0) {
+            in.critical_targets->include_violations = true;
+            in.critical_targets->record_arcs = true;
+            unsigned remaining = 256;
+            sizing.admit = [&] {
+              if (!remaining) {
+                return false;
+              }
+              --remaining;
+              return true;
+            };
+            sizing.delay_sweeps = 1;
+            sizing.area_sweeps = 0;
+            sizing.setup_guard = depth_guard;
+            const auto extra = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(dir), top, in, *cells, sizing);
+            sized.wns_after_ps = extra.wns_after_ps;
+            sized.tns_after_ps = extra.tns_after_ps;
+            sized.area_after = extra.area_after;
+            sized.sweeps += extra.sweeps;
+            sized.trials += extra.trials;
+            if (!extra.reverted) {
+              sized.upsized += extra.upsized;
+              sized.downsized += extra.downsized;
+              sized.swapped += extra.swapped;
+              sized.occurrences += extra.occurrences;
+              sized.hoisted += extra.hoisted;
+              sized.flipped += extra.flipped;
+              sized.dissolved += extra.dissolved;
+              sized.removed += extra.removed;
+            }
+          }
         } catch (const std::exception& error) {
           throw Lhd_error{"unsupported", std::string("design sizing: ") + error.what(), ""};
         }
@@ -5806,17 +6149,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         return sized;
       }
     };
-    // The mapper and the design-level steps, into `dir`.
-    const auto map_design = [&](const Eprp_var::Eprp_dict& with, const std::string& dir, bool publish) {
-      if (publish) {
-        run_step(mapper_method, var, with, opts, res);
-      } else {
-        // A cover that is only measured maps on a copy of the step variable. A label a step sets stays in the variable
-        // for the steps after it, and pass.abc reads its options from there: without the copy a cover ran with the
-        // options of the covers before it as well (`adder=prefix` after `pre=resyn2` was both).
-        auto measured = var;
-        run_step(mapper_method, measured, with, opts, res);
-      }
+    const auto finish_mapping = [&](const std::string& dir, bool publish) {
       const auto regions = apply_region_nesting(dir);  // a nested color becomes a submodule of its parent color
       if (publish && user_workdir && !regions.empty()) {
         ensure_dir(root);
@@ -5856,6 +6189,123 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       }
       return sized;
+    };
+
+    // Reproduce the publication path on disposable libraries. The originals must
+    // remain untouched because the chosen graph will still be refined on publication.
+    auto depth_feedback = std::make_shared<livehd::synth::Depth_feedback>();
+    depth_feedback->guard = depth_guard;
+    depth_feedback->growth = depth_area;
+    bool gathering = false;
+    const auto score_finished = [&](hhds::GraphLibrary& lib) {
+      auto in = design_inputs("depth comparison");
+      if (!liberty_hold.empty()) {
+        for (const auto file : absl::StrSplit(liberty_hold + "," + resolve_macro_liberty(opts), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
+          const auto text = livehd::liberty::read_liberty_file(std::string(file));
+          if (!text) {
+            throw std::runtime_error("cannot read hold corner");
+          }
+          in.hold_liberty_text += *text + "\n";
+        }
+        in.hold_corner_name = liberty_hold;
+      }
+      const auto io = lib.find_io(top);
+      if (!io || !io->get_graph()) {
+        throw std::runtime_error("missing trial top");
+      }
+      size_t fanout_errors = 0;
+      if (repair_fanout) {
+        std::ostream discard(nullptr);
+        const auto audit
+            = livehd::tmap::audit_design_fanout(discard, *io->get_graph(), in, *design_cells("depth audit"), design_fanout,
+                                                {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .virtual_inputs = !realize_input_trees});
+        fanout_errors = audit.over;
+      }
+      if (const auto mode = effective_memory_mode(opts); mode == "sram" || mode == "sram_fit") {
+        std::vector<std::shared_ptr<hhds::Graph>> graphs;
+        for (const auto gid : lib.all_gids()) {
+          if (auto graph = lib.get_graph(gid)) {
+            graphs.push_back(std::move(graph));
+          }
+        }
+        const auto macros = livehd::synth::macro_memories(graphs, sram_tech(false));
+        for (const auto& [name, text] : macros.liberties) {
+          in.liberty_text += text + "\n";
+          if (!in.hold_liberty_text.empty()) {
+            in.hold_liberty_text += text + "\n";
+          }
+        }
+      }
+      if (gathering) {
+        in.critical_targets = target_policy;
+        in.critical_targets->include_violations = true;
+        in.critical_targets->record_arcs = true;
+      }
+      livehd::timing::fast::Synth_timing session(*io->get_graph(), in);
+      if (gathering) {
+        collect_depth_feedback(lib, session, *depth_feedback, depth_max, run_sta && !sdc.empty(), in.wire);
+      }
+      auto score = livehd::timing::fast::score_depth(session, depth_max, run_sta && !sdc.empty());
+      score.fanout = fanout_errors;
+      return score;
+    };
+    const auto score_mapping = [&](hhds::GraphLibrary& source) {
+      const auto path = root + "/depth_trial";
+      livehd::Hhds_graph_library::Scoped_instance instance(path);
+      auto& lib = livehd::Hhds_graph_library::instance(path);
+      if (!livehd::copy_with_callees(lib, source, top)) {
+        throw std::runtime_error("cannot copy mapping trial");
+      }
+      finish_mapping(path, false);
+      return score_finished(lib);
+    };
+    const bool depth_trial = protect_depth && native_tmap && !domino;
+    std::optional<livehd::timing::fast::Depth_score> control_score;
+    const auto enable_comparison = [&] {
+      var.prefer_mapping = [&](hhds::GraphLibrary& incumbent, hhds::GraphLibrary& alternative, std::string& why) {
+        Phase_timer phase(res, "pass.usyn.compare");
+        try {
+          const auto base = score_mapping(incumbent);
+          const auto next = score_mapping(alternative);
+          // Compare both probes against the frozen design, even when the
+          // first probe itself misses a guard. Never ratchet a passing bound.
+          std::string first;
+          const bool eligible = livehd::timing::fast::prefer_depth(*control_score, base, depth_max, depth_guard, depth_area, first, depth_relax);
+          bool keep = livehd::timing::fast::prefer_depth(*control_score, next, depth_max, depth_guard, depth_area, why, depth_relax);
+          if (eligible && keep) {
+            keep = livehd::timing::fast::rank_depth(next) < livehd::timing::fast::rank_depth(base);
+          }
+          why += std::format(" ({} checks, WNS {:.3f} -> {:.3f} ps, TNS {:.3f} -> {:.3f} ps, excess {} -> {}, area {:.2f} -> {:.2f})", base.checks, base.wns,
+                             next.wns, base.tns, next.tns, base.excess, next.excess, base.area, next.area);
+          return keep;
+        } catch (const Lhd_error& error) {
+          why = "retain incumbent: " + error.msg;
+        } catch (const std::runtime_error& error) {
+          why = std::string("retain incumbent: ") + error.what();
+        }
+        return false;
+      };
+    };
+    // Let the ordinary recipe search finish first. Its result (including
+    // tmap_trials selection) is the incumbent under the requested constraints.
+    const auto requested = labels;
+    if (depth_trial) {
+      labels["depth_blocks"] = "false";
+      labels["depth_max"] = labels["depth_choices"] = "0";
+      labels["depth_protect"] = labels["depth_adaptive"] = "false";
+    }
+    // The mapper and the design-level steps, into `dir`.
+    const auto map_design = [&](const Eprp_var::Eprp_dict& with, const std::string& dir, bool publish) {
+      if (publish) {
+        run_step(mapper_method, var, with, opts, res);
+      } else {
+        // A cover that is only measured maps on a copy of the step variable. A label a step sets stays in the variable
+        // for the steps after it, and pass.abc reads its options from there: without the copy a cover ran with the
+        // options of the covers before it as well (`adder=prefix` after `pre=resyn2` was both).
+        auto measured = var;
+        run_step(mapper_method, measured, with, opts, res);
+      }
+      return finish_mapping(dir, publish);
     };
 
     // ---- covers -----------------------------------------------------------
@@ -5900,6 +6350,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       flat_cover = std::none_of(opts.sets.begin(), opts.sets.end(), [](const auto& kv) { return kv.first == "synth.flatten"; });
       covering = !recipes.empty();
     }
+    const auto initial_steps = res.recipe_steps.size(), initial_outputs = res.outputs.size();
     bool mapped = false;
     if (covering) {
       // The first cover is the run's own recipe, in place. Its library is saved and released: when another cover is
@@ -6020,9 +6471,104 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       }
     }
+    if (depth_trial) {
+      Phase_timer phase(res, "synth.depth.recovery");
+      auto with = labels;
+      for (const auto* key : {"depth_max", "depth_choices", "depth_protect", "depth_adaptive", "depth_blocks"}) {
+        with[key] = requested.at(key);
+      }
+      if (labels.contains("cache_dir")) {
+        with["cache_dir"] = labels.at("cache_dir") + "/depth";
+      }
+      const auto probe = [&](const auto& config, const std::string& name) {
+        const auto dir = root + "/cover/" + name;
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        auto trial = config;
+        trial["out"] = dir + "/net";
+        trial["qor"] = dir + "/qor.json";
+        ensure_dir(trial["out"]);
+        livehd::Hhds_graph_library::Scoped_instance scope(trial["out"]);
+        const auto steps = res.recipe_steps.size(), outputs = res.outputs.size();
+        const auto cleanup = [&] {
+          res.recipe_steps.resize(steps);
+          res.outputs.resize(outputs);
+          fs::remove_all(dir, ec);
+        };
+        try {
+          map_design(trial, trial["out"], false);
+          auto score = score_finished(livehd::Hhds_graph_library::instance(trial["out"]));
+          cleanup();
+          return score;
+        } catch (...) {
+          cleanup();
+          throw;
+        }
+      };
+      gathering = true;
+      // Publish the control once. A rejected recovery must not re-run it
+      // (or report cold cache hits from a private probe).
+      {
+        std::optional<livehd::Hhds_graph_library::Scoped_instance> scope;
+        try {
+          scope.emplace(net_dir);
+        } catch (const std::logic_error&) {
+          // A live caller owns this directory. Keep its instance open.
+        }
+        if ((!scope || run_place) && !mapped) {
+          control_score = probe(labels, "depth_control");
+        } else {
+          if (!mapped) {
+            map_design(labels, net_dir, true);
+            livehd::Hhds_graph_library::save(net_dir);
+            mapped = true;
+          }
+          control_score = score_finished(livehd::Hhds_graph_library::instance(net_dir));
+        }
+      }
+      const auto& baseline = *control_score;
+      gathering = false;
+      var.depth_feedback = depth_feedback;
+      enable_comparison();
+      std::string why;
+      bool accept = false;
+      std::optional<livehd::timing::fast::Depth_score> measured;
+      try {
+        measured = probe(with, "depth_candidate");
+        accept = livehd::timing::fast::prefer_depth(baseline, *measured, depth_max, depth_guard, depth_area, why, depth_relax);
+      } catch (const Lhd_error& error) {
+        if (error.cls == "usage") {
+          throw;
+        }
+        why = "trial refused: " + error.msg;
+      } catch (const std::runtime_error& error) {
+        why = std::string("trial refused: ") + error.what();
+      }
+      const auto& candidate = measured ? *measured : baseline;
+      if (accept) {
+        if (mapped) {
+          res.recipe_steps.resize(initial_steps);
+          res.outputs.resize(initial_outputs);
+          std::error_code cleanup;
+          fs::remove_all(net_dir, cleanup);
+          ensure_dir(net_dir);
+          mapped = false;
+        }
+        labels = std::move(with);
+      } else {
+        var.prefer_mapping = {};
+        var.depth_feedback.reset();
+      }
+      const auto merit = baseline.checks ? std::format("WNS {:.3f}->{:.3f} TNS {:.3f}->{:.3f}", baseline.wns, candidate.wns, baseline.tns, candidate.tns)
+                                         : std::format("untimed maximum {}->{}", baseline.deepest, candidate.deepest);
+      res.recipe_steps.emplace_back(std::format("synth.depth.{}={} {} excess {}->{} area {:.2f}->{:.2f}", accept ? "accepted" : "rejected", why, merit,
+                                                baseline.excess, candidate.excess, baseline.area, candidate.area));
+    }
     if (!mapped) {
       map_design(labels, net_dir, true);
     }
+    var.prefer_mapping = {};
+    var.depth_feedback.reset();
     if (mapped_output && !domino && truthy(synth_set(opts, "fanout.audit", "false"))) {
       if (!user_workdir) {
         throw Lhd_error{"usage", "synth.fanout.audit needs a named workdir", "use --workdir DIR"};
@@ -6234,104 +6780,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     throw Lhd_error{"internal", mapper_method + " produced an empty netlist library", ""};
   }
   if (const auto memory_mode = effective_memory_mode(opts); mapped_output && (memory_mode == "sram" || memory_mode == "sram_fit")) {
-    livehd::synth::Sram_tech tech;
-    // Area, timing, pin loads and voltage scale with the mapped Liberty's smallest NOT
-    // (liberty::tech_proxy); an explicit number overrides one quantity.
-    std::string proxy_why;
-    const auto proxy = livehd::liberty::tech_proxy(liberty, &proxy_why);
-    if (!proxy) {
-      throw Lhd_error{"usage", "synth.memory=sram cannot derive the macro model from " + liberty + ": " + proxy_why, ""};
-    }
-    livehd::synth::scale_to_technology(tech, proxy->not_area, proxy->not_fo4_ps, proxy->not_cin_ff, proxy->voltage);
-    // The macro's pins, rails and blockages on the routing layers of synth.lef (the defaults are asap7's M1-M4): the
-    // edge pins of the left/right sides on the lowest horizontal layer from the third routing layer up, the top/bottom
-    // pins on the lowest vertical one, the rails on the power grid's macro pin layer, the blockage up to the highest.
-    if (const auto lefs = synth_set(opts, "lef", ""); !lefs.empty()) {
-      std::vector<std::string> files;
-      for (const auto f : absl::StrSplit(lefs, ',', absl::SkipEmpty())) {
-        files.emplace_back(f);
-      }
-      const auto lef = livehd::physical::read_lef(files);
-      std::string horizontal, vertical;
-      size_t top_index = 0;
-      for (size_t i = 2; i < lef.routing_layers.size() && (horizontal.empty() || vertical.empty()); ++i) {
-        const auto layer = lef.layers.find(lef.routing_layers[i]);
-        if (layer == lef.layers.end()) {
-          continue;
-        }
-        auto& pick = layer->second.direction == "HORIZONTAL" ? horizontal : vertical;
-        if (pick.empty()) {
-          pick = layer->first;
-          top_index = i;
-        }
-      }
-      if (!horizontal.empty() && !vertical.empty() && (horizontal != tech.lr_layer || vertical != tech.tb_layer)) {
-        const auto grid = lef.manufacturing_grid > 0 ? lef.manufacturing_grid : 0.001;
-        const auto on_grid = [grid](double v) { return std::ceil(v / grid - 1e-9) * grid; };
-        const auto& h = lef.layers.at(horizontal);
-        const auto& v = lef.layers.at(vertical);
-        tech.lr_layer = tech.supply_layer = horizontal;
-        tech.tb_layer = vertical;
-        tech.lr_pitch_um = on_grid(std::max({tech.lr_pitch_um, h.pitch_x, h.pitch_y}));
-        tech.tb_pitch_um = on_grid(std::max({tech.tb_pitch_um, v.pitch_x, v.pitch_y}));
-        tech.lr_width_um = on_grid(std::max(tech.lr_width_um, h.width));
-        tech.tb_width_um = on_grid(std::max(tech.tb_width_um, v.width));
-        tech.lr_len_um = on_grid(std::max(tech.lr_len_um, 3 * tech.lr_pitch_um));
-        tech.tb_len_um = on_grid(std::max(tech.tb_len_um, 3 * tech.tb_pitch_um));
-        tech.supply_pitch_um = on_grid(std::max(tech.supply_pitch_um, 8 * tech.lr_pitch_um));
-        // the rails on the layer the power grid lands on macro PG pins (the profile's macro grid), else beside the pins
-        double supply_width = 2 * h.width;  // a rail: twice the layer's minimum width, at least the via pad below
-        if (const auto* profile = livehd::physical::detect_tech_profile(lef, livehd::physical::Tech_policy::power_grid);
-            profile && !profile->pg.macro_grids.empty() && !profile->pg.macro_grids.front().connect.empty()) {
-          const auto& layer = profile->pg.macro_grids.front().connect.front()[0];
-          if (const auto it = std::ranges::find(lef.routing_layers, layer); it != lef.routing_layers.end()) {
-            tech.supply_layer = layer;
-            tech.supply_vertical = lef.layers.at(layer).direction == "VERTICAL";
-            supply_width = 2 * lef.layers.at(layer).width;
-            const auto index = static_cast<size_t>(it - lef.routing_layers.begin());
-            top_index = std::max(top_index, index);
-            // a rail must hold the via up to the grid: as wide as the rail-layer pad of a LEF via to the layer above
-            if (index + 1 < lef.routing_layers.size()) {
-              const auto& above = lef.routing_layers[index + 1];
-              for (const auto& [via_name, via] : lef.vias) {
-                const auto lower = std::ranges::find_if(via.shapes, [&](const auto& s) { return s.layer == layer; });
-                const bool upper = std::ranges::any_of(via.shapes, [&](const auto& s) { return s.layer == above; });
-                if (lower != via.shapes.end() && upper) {
-                  const auto pad = std::min(lower->rect.xh - lower->rect.xl, lower->rect.yh - lower->rect.yl);
-                  supply_width = std::max(supply_width, pad);
-                }
-              }
-            }
-          }
-        }
-        tech.supply_width_um = on_grid(std::max(tech.supply_width_um, supply_width));
-        tech.obs_layers.assign(lef.routing_layers.begin(), lef.routing_layers.begin() + static_cast<std::ptrdiff_t>(top_index + 1));
-      }
-    }
-    const auto explicit_number = [&](const char* key) -> std::optional<double> {
-      const auto text = synth_set(opts, key, "auto");
-      if (text == "auto") {
-        return std::nullopt;
-      }
-      char* end = nullptr;
-      const auto value = std::strtod(text.c_str(), &end);
-      if (text.empty() || *end != '\0' || !std::isfinite(value) || value <= 0) {
-        throw Lhd_error{"usage", std::format("synth.{} must be auto or a positive number, not '{}'", key, text), ""};
-      }
-      return value;
-    };
-    if (const auto v = explicit_number("memory.um2_per_bit")) {
-      tech.um2_per_bit = *v;
-    }
-    if (const auto v = explicit_number("memory.access_ns")) {
-      tech.clk_to_q_ns = *v;
-    } else if (!(proxy->not_fo4_ps > 0)) {
-      throw Lhd_error{"usage", std::format("synth.memory=sram: the Liberty NOT {} has no delay tables for an FO4 estimate", proxy->not_cell),
-                      "set synth.memory.access_ns"};
-    }
-    tech.min_bits = memory_max_bits(opts);
-    std::fprintf(stderr, "lhd synth: synth.memory=sram: model from %s (%.4g um2, FO4 %.3g ps): %.3g um2/bit, access %.3g ns\n", proxy->not_cell.c_str(),
-                 proxy->not_area, proxy->not_fo4_ps, tech.um2_per_bit, tech.clk_to_q_ns);
+    const auto tech = sram_tech(true);
     const auto sram = livehd::synth::macro_memories(net.graphs, tech);
     for (const auto& [module, why] : sram.kept) {
       std::fprintf(stderr, "lhd synth: synth.memory=sram: '%s' stays a native memory instance: %s\n", module.c_str(), why.c_str());
@@ -7130,11 +7579,30 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // the trials before it cannot leave it none. Every flow of every color is one placement and one evaluation.
       Own_allowance color_allowance;
       const livehd::placement::Trial_admission admit_color = [&] { return !place_options.mutation_policy().no_resynthesis && own_allowance(color_allowance); };
-      const auto color_mapper = [](const std::string& provider) {
-        return [provider](const auto& logic, const auto& boundary, const auto& library) { return livehd::synth::map_cone(provider, logic, boundary, library); };
+      const auto color_mapper = [=](const std::string& provider, bool depth = false) -> livehd::synth::Cone_provider {
+        return [=](const auto& logic, const auto& boundary, const auto& library) {
+          if (!depth) {
+            return livehd::synth::map_cone(provider, logic, boundary, library);
+          }
+          auto placed_boundary = boundary;
+          placed_boundary.depth_max = depth_max;
+          placed_boundary.guard = depth_guard;
+          placed_boundary.growth = depth_area;
+          placed_boundary.protect = true;
+          placed_boundary.adaptive_cuts = depth_adaptive;
+          placed_boundary.choices.build = livehd::usyn::depth_choices;
+          placed_boundary.choices.limit = depth_windows;
+          placed_boundary.choices.credits = uint64_t{depth_windows} * 65536;
+          return livehd::synth::map_cone(provider, logic, placed_boundary, library);
+        };
       };
-      const std::vector<std::pair<std::string, livehd::synth::Cone_provider>> color_flows{
-          {cone_provider, color_mapper(color_provider)}, {cone_provider + ".delay", color_mapper(color_provider + ".delay")}};
+      std::vector<std::pair<std::string, livehd::synth::Cone_provider>> color_flows{
+          {           cone_provider,            color_mapper(color_provider)},
+          {cone_provider + ".delay", color_mapper(color_provider + ".delay")}
+      };
+      if (native_tmap && protect_depth) {
+        color_flows.emplace_back("native.depth", color_mapper(color_provider, true));
+      }
       unsigned color_serial = 0;
       std::set<std::string> color_area_done;  // occurrences that already gave area back in this run
       // Set once the IO timing flow exists: whether a region's body was mapped with timing, and met it.
@@ -8879,6 +9347,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                     return livehd::synth::map_cone(cone_provider + ".area", logic, boundary, library);
                   })
                 : livehd::synth::Cone_provider{};
+      const livehd::synth::Cone_provider depth_candidate
+          = native_tmap && protect_depth ? color_mapper(cone_provider + ".area", true) : livehd::synth::Cone_provider{};
       const auto build_clock = [&](bool final) {
         const std::string stage = final ? "final_plan.clock_tree" : "final_plan.clock_tree_initial";
         Phase_timer phase(res, stage);
@@ -9128,18 +9598,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             } else {
               Phase_timer phase(res, "final_plan.resynth");
               resynthesized = livehd::placement::resynthesize_cones(
-                  std::move(placed), place_options, evaluate,
-                  [&cone_provider](const auto& logic, const auto& boundary, const auto& library) {
-                    return livehd::synth::map_cone(cone_provider, logic, boundary, library);
-                  },
-                  std::move(prior),
+                  std::move(placed), place_options, evaluate, color_mapper(cone_provider), std::move(prior),
                   // Cones planned on the incremental timer need one evaluation to bring the
                   // timer to this placement and one per confirmation: they keep that much when the shared budget is
                   // spent.
                   place_options.resynth_mffc
                       ? livehd::placement::Trial_admission([&, base = detailed_count()] { return admit_trial() || detailed_count() - base < 4; })
                       : admit_trial,
-                  "resynth", cone_alternative);
+                  "resynth", cone_alternative, depth_candidate);
               res.recipe_steps.emplace_back("final_plan.resynth");
             }
             placed = std::move(resynthesized.placed);
@@ -9755,11 +10221,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (cones_after_final()) {
           Phase_timer cone_phase(res, "global_router.resynth");
           auto again = livehd::placement::resynthesize_cones(
-              std::move(placed), place_options, evaluate,
-              [&cone_provider](const auto& logic, const auto& boundary, const auto& library) {
-                return livehd::synth::map_cone(cone_provider, logic, boundary, library);
-              },
-              std::move(finalized.timing), [&, base = detailed_count()] { return detailed_count() - base < 4; }, "resynth_final", cone_alternative);
+              std::move(placed), place_options, evaluate, color_mapper(cone_provider), std::move(finalized.timing),
+              [&, base = detailed_count()] { return detailed_count() - base < 4; }, "resynth_final", cone_alternative, depth_candidate);
           placed = std::move(again.placed);
           finalized.timing = std::move(again.timing);
           repair_loop_keep.push_back(std::move(again));
@@ -11569,6 +12032,29 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const std::string timing_path = root + "/timing.json";
   std::string sta_qor = steps_sta_qor;  // --from physical_cache.store: the recorded report, not run again
   const auto report_engine = synth_set(opts, "timing.engine", "fast");
+  if (report_depth && mapped_output && !macro_plan_only && !save_resume && (!run_sta || report_engine != "fast")) {
+    Phase_timer phase(res, "signoff.depth");
+    livehd::timing::fast::Report_inputs inputs;
+    inputs.depth_max = depth_max;
+    inputs.corner_name = liberty;
+    for (const auto path : absl::StrSplit(liberty + "," + extra_libs(), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
+      const auto text = livehd::liberty::read_liberty_file(std::string(path));
+      if (!text) {
+        throw Lhd_error{"io", "the depth report cannot read " + std::string(path), ""};
+      }
+      inputs.liberty_text += *text + "\n";
+    }
+    const auto path = root + "/depth.json";
+    std::ofstream report(path);
+    report << livehd::timing::fast::structural_depth_json(*net.graphs.front()->get_io()->get_library(), top, inputs) << '\n';
+    report.close();
+    if (!report) {
+      throw Lhd_error{"io", "cannot write " + path, ""};
+    }
+    if (user_workdir) {
+      res.outputs.push_back(path);
+    }
+  }
   if (run_sta && !macro_plan_only && report_engine == "fast" && !save_resume) {
     // The native engine (pass/timing): the placed RC after placement, else the synthesis wire estimate.
     {
@@ -11587,6 +12073,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     Phase_timer phase(res, "signoff.timing");
     livehd::timing::fast::Report_inputs in;
+    if (report_depth) {
+      in.report_depth = true;
+      in.depth_max = depth_max;
+      if (const auto proxy = livehd::liberty::tech_proxy(liberty)) {
+        in.fo4_ps = proxy->not_fo4_ps;
+      }
+    }
     in.physical_clock_tree = physical_clock_ready;
     if (use_critical_targets) {
       in.critical_targets = target_policy;
@@ -11659,6 +12152,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           h = livehd::hash_util::fnv1a64(in.hold_corner_name, h);
         }
         h = livehd::hash_util::fnv1a64(in.sdc_text, h);
+        if (in.report_depth) {
+          h = livehd::hash_util::fnv1a64(std::format("logic-depth-v3|{}|{}", in.depth_max, in.fo4_ps), h);
+        }
         if (in.physical_clock_tree) {
           h = livehd::hash_util::fnv1a64("pcrs-propagated-v2", h);
         }
@@ -12002,7 +12498,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     std::error_code ec;
     // A logical-only run does not produce timing: never export a timing.json
     // left by an earlier mapped run in the same workdir.
-    for (const auto& src : {qor_path, run_sta && !macro_plan_only ? timing_path : std::string{}, report_path, clock_structure_path}) {
+    for (const auto& src : {qor_path, run_sta && !macro_plan_only ? timing_path : std::string{},
+                            report_depth && mapped_output && !macro_plan_only && (!run_sta || report_engine != "fast") ? root + "/depth.json" : std::string{},
+                            report_path, clock_structure_path}) {
       if (src.empty()) {
         continue;
       }

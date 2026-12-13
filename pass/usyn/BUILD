@@ -428,6 +428,16 @@ cc_test(
 )
 
 cc_library(
+    name = "depth_choices",
+    srcs = ["depth_choices.cpp"],
+    hdrs = ["depth_choices.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//lhd:__pkg__", "//pass/tmap:__pkg__"],
+    deps = [":usyn_logic", ":usyn_lnet", "//pass/synth:lnet"],
+)
+
+cc_library(
     name = "pass_usyn",
     srcs = glob(
         ["*.cpp"],
@@ -435,6 +445,7 @@ cc_library(
             "*_test.cpp",
             "*_smoke.cpp",
             "measure_synth.cpp",
+            "depth_choices.cpp",
             "design_synth.cpp",
             "artifact.cpp",
             "cmos_cleanup.cpp",
@@ -473,6 +484,7 @@ cc_library(
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
+        ":depth_choices",
         ":native_cost",
         ":usyn_lnet",
         ":usyn_logic",

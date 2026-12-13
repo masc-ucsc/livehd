@@ -35,6 +35,11 @@ the fanout limit of the design (`set_max_fanout`).
 A transparent data latch needs Liberty data-to-Q and opening gate-to-Q arcs and a setup check on the
 closing edge. Its output can follow data during the open phase. The engine carries borrowed time across
 opposite-phase latches using the declared clock waveform. A constant gate selects transparency or storage.
+An odd number of inverting cells between the clock source and a gate or clock pin swaps its edges: an
+active-high latch behind a clock inverter opens on the source fall, and a rising-edge register there
+launches and captures on the source fall (a half-cycle path to and from the registers on the true clock).
+This needs the falling-edge phase tables, which exist when the design holds a latch or a falling-edge
+cell; without them an inverted register clock is reported as an unsupported clock phase.
 
 `Report::unsupported` lists missing device models, unresolved clocks, unsupported clock phases and
 combinational-loop cuts. Timing downstream of a cut is approximate.

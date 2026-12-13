@@ -35,6 +35,7 @@ struct Design_options {
   bool sop_tree = false;
   bool cmos_cleanup = false;
   bool multi_rep = false;
+  uint64_t choice_reserve = 0;
   bool gate_objective = true;
   std::string literal_stats;                          // EXPERIMENT: JSON-lines path (literal_stats.hpp)
   std::shared_ptr<synth::Tmap_options> literal_tmap;  // EXPERIMENT: map the literal-network cones too
@@ -45,6 +46,9 @@ struct Design_options {
   uint64_t cost_model_work = 0;
   bool eq_balance = true;
   uint64_t max_source_nodes = 2000000;
+  // Cap each region's search credits at its source-node share of the remainder, so an early region cannot
+  // starve the regions after it. Off: regions draw on the shared remainder in order.
+  bool search_share = false;
   bool specialize = true;        // pass.specialize on the private copy
   bool state_sweep = false;      // delete unobserved state (synth.state_sweep)
   bool merge_registers = false;  // merge duplicate registers (synth.merge_registers)

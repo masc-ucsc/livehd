@@ -28,9 +28,9 @@ uint32_t Netlist::add_cell(uint32_t type) {
   return cell;
 }
 
-uint32_t Netlist::add_input_port(std::string name) {
+uint32_t Netlist::add_input_port(std::string name, bool internal) {
   const auto cell = add_cell(Cell_types::input_port_type);
-  ports_.push_back({cell, std::move(name), true});
+  ports_.push_back({cell, std::move(name), true, internal});
   return cell;
 }
 

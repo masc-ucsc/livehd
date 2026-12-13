@@ -295,6 +295,24 @@ TEST(BudgetFloor, NestedSlicesPropagateOnlyThroughRemainingLimitedSizes) {
   }
 }
 
+TEST(BudgetFloor, PercentageSliceLiftsTheMinimumAndBindsOnExhaustion) {
+  for (uint64_t credits : {uint64_t{24}, uint64_t{25}, unlimited_work}) {
+    Budget parent{credits};
+    ASSERT_TRUE(parent.spend(7));
+    auto child = parent.slice_percent(30);
+    ASSERT_TRUE(child.spend(5));
+    parent.absorb(child);
+    EXPECT_EQ(parent.credit_floor(), (Credit_floor{12, 24, false, 0}));
+  }
+  Budget short_run{23};
+  ASSERT_TRUE(short_run.spend(7));
+  auto child = short_run.slice_percent(30);
+  EXPECT_FALSE(child.spend(5));
+  short_run.absorb(child);
+  EXPECT_TRUE(short_run.bound);
+  EXPECT_FALSE(short_run.exhausted);
+}
+
 TEST(BudgetFloor, CreditShareAnswersRecordOnlyWhatTheyNeed) {
   {
     Budget b{600};

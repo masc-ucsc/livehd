@@ -15,6 +15,7 @@
 #include "attrs.hpp"
 #include "critical_targets.hpp"
 #include "hhds/attrs/srcid.hpp"
+#include "logic_depth.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/timing_model.hpp"
 #include "physical_rank.hpp"
@@ -173,6 +174,248 @@ void write_setup_path(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engin
   w.EndArray();
 }
 
+void write_logic_depth(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine* engine, const Bound_graph& bound, const Report_inputs& inputs) {
+  const auto& net = *bound.netlist;
+  const auto& types = net.types();
+  const auto depth = logic_depth(net);
+  auto number = [&](const char* key, uint64_t value) {
+    w.Key(key);
+    w.Uint64(value);
+  };
+  auto real = [&](const char* key, double value) {
+    w.Key(key);
+    if (std::isfinite(value)) {
+      w.Double(value);
+    } else {
+      w.Null();
+    }
+  };
+  auto label = [&](const char* key, uint32_t pin) {
+    w.Key(key);
+    w.String(pin_label(bound, pin).c_str());
+  };
+  w.StartObject();
+  // Without an SDC the engine uses a synthetic period to estimate delays.
+  // Keep those estimates separate from constrained setup and hold checks.
+  const bool constrained = engine && !inputs.sdc_text.empty();
+  w.Key("timed");
+  w.Bool(constrained);
+  number("target", inputs.depth_max);
+  number("cycles_cut", depth.loops);
+  number("missing_support", depth.missing_support);
+  real("fo4_ps", inputs.fo4_ps);
+  // Ideal clocks also have hold checks. The full per-pin slack report is
+  // reserved for propagated clocks, but a pre-placement comparison needs
+  // to distinguish a clean corner from one with no checked endpoints.
+  unsigned hold_checks = 0, hold_violations = 0;
+  double hold_wns = std::numeric_limits<double>::infinity(), hold_tns = 0;
+  if (constrained && engine->report().hold_computed) {
+    for (const auto pin : engine->endpoint_pins()) {
+      const auto slack = engine->hold_slack(pin);
+      if (std::isfinite(slack)) {
+        ++hold_checks;
+        hold_violations += slack < 0;
+        hold_wns = std::min<double>(hold_wns, slack);
+        hold_tns += std::min(0.f, slack);
+      }
+    }
+  }
+  w.Key("hold");
+  w.StartObject();
+  number("checks", hold_checks);
+  number("violations", hold_violations);
+  real("wns_ps", hold_wns);
+  real("tns_ps", hold_checks ? hold_tns : std::numeric_limits<double>::infinity());
+  w.EndObject();
+  uint32_t buffers = 0, inverters = 0, to_d = 0, from_q = 0, from_qn = 0;
+  auto data_output = [&](uint32_t pin) {
+    const auto& t = types.type(net.type_of(net.cell_of(pin)));
+    return !t.sequential && !t.memory && !t.clock_gate && !t.latch && net.pin_type(pin).direction == Direction::output;
+  };
+  for (uint32_t c = 0; c < net.cells(); ++c) {
+    const auto id = net.type_of(c);
+    const auto& type = types.type(id);
+    for (uint32_t local = 0; local < type.pin_count; ++local) {
+      const auto& out = types.pin(id, local);
+      if (!out.support || out.support->size() != 1) {
+        continue;
+      }
+      buffers += out.identity;
+      if (!out.inverting) {
+        continue;
+      }
+      ++inverters;
+      const auto n = net.net_of(net.pin(c, out.support->front()));
+      if (n != no_index && net.driver_of(n) != no_index) {
+        const auto driver = net.driver_of(n);
+        const auto& shape = types.type(net.type_of(net.cell_of(driver))).clock_shape;
+        if (shape.kind == liberty::Clock_cell_kind::flip_flop) {
+          if (net.pin_type(driver).negative_state) {
+            ++from_qn;
+          } else {
+            ++from_q;
+          }
+        }
+      }
+      const auto load = net.net_of(net.pin(c, local));
+      if (load != no_index) {
+        to_d += std::ranges::any_of(net.sinks_of(load), [&](uint32_t pin) {
+          const auto& shape = types.type(net.type_of(net.cell_of(pin))).clock_shape;
+          return shape.kind == liberty::Clock_cell_kind::flip_flop && shape.inputs.size() >= 2 && shape.inputs[1] == net.local_of(pin);
+        });
+      }
+    }
+  }
+  number("buffer_outputs", buffers);
+  number("inverter_outputs", inverters);
+  number("inverters_to_d", to_d);
+  number("inverters_from_q", from_q);
+  number("inverters_from_qn", from_qn);
+
+  auto witness = [&](const std::vector<uint32_t>& pins, const std::vector<Path_point>& timed, bool structural) {
+    w.StartObject();
+    w.Key("delay_source");
+    w.String(timed.empty() ? "unavailable" : structural ? "structural_estimate" : "setup_predecessors");
+    const auto launch = std::ranges::find_if(pins, [&](uint32_t p) { return net.pin_type(p).direction == Direction::output; });
+    label("launch", launch == pins.end() ? pins.front() : *launch);
+    label("capture", pins.back());
+    if (engine && net.type_of(net.cell_of(pins.front())) == Cell_types::input_port_type) {
+      const auto name = pin_label(bound, pins.front());
+      for (const auto& entry : engine->constraints().inputs) {
+        if (entry.late && entry.port == name) {
+          real("input_delay_ps", entry.delay_ps);
+          if (inputs.fo4_ps > 0) {
+            real("input_fo4", entry.delay_ps / inputs.fo4_ps);
+          }
+          break;
+        }
+      }
+    }
+    uint32_t gates = 0, buf = 0, inv = 0, crossings = 0;
+    double cells = 0, wires = 0, buffer_ps = 0;
+    uint32_t last = no_index;
+    w.Key("pins");
+    w.StartArray();
+    for (size_t i = 0; i < pins.size(); ++i) {
+      const auto p = pins[i], c = net.cell_of(p);
+      const auto& desc = net.pin_type(p);
+      const bool logic = i && data_output(p);
+      if (logic) {
+        gates += !desc.identity;
+        buf += desc.identity;
+        inv += desc.inverting;
+      }
+      w.StartObject();
+      label("pin", p);
+      if (!bound.cell_node[c].is_invalid()) {
+        w.Key("cell");
+        w.String(types.type(net.type_of(c)).name.c_str());
+        if (c < bound.cell_color.size()) {
+          w.Key("color");
+          w.Int(bound.cell_color[c]);
+          if (last != no_index
+              && (bound.cell_color[c] != bound.cell_color[last]
+                  || (c < bound.cell_context.size() && last < bound.cell_context.size() && bound.cell_context[c] != bound.cell_context[last]))) {
+            ++crossings;
+          }
+          last = c;
+        }
+      }
+      if (!timed.empty()) {
+        real("arrival_ps", timed[i].arrival_ps);
+        w.Key("transition");
+        w.String(timed[i].transition ? "fall" : "rise");
+        if (i) {
+          const double dt = timed[i].arrival_ps - timed[i - 1].arrival_ps;
+          if (desc.direction == Direction::output) {
+            cells += dt;
+          } else {
+            wires += dt;
+          }
+          if (logic && desc.identity) {
+            buffer_ps += dt;
+          }
+        }
+      }
+      w.EndObject();
+    }
+    w.EndArray();
+    number("gates", gates);
+    number("buffers", buf);
+    number("inverters", inv);
+    number("crossings", crossings);
+    if (!timed.empty()) {
+      real("launch_ps", timed.front().arrival_ps);
+      real("cell_ps", cells);
+      real("buffer_ps", buffer_ps);
+      real("wire_ps", wires);
+    }
+    w.EndObject();
+  };
+  std::array<std::vector<const Depth_path*>, 9> groups;
+  for (const auto& p : depth.endpoints) {
+    groups[3 * static_cast<size_t>(p.from) + static_cast<size_t>(p.to)].push_back(&p);
+  }
+  const char* names[] = {"reg_reg", "reg_output", "reg_macro", "input_reg", "input_output", "input_macro", "macro_reg", "macro_output", "macro_macro"};
+  for (size_t g = 0; g < groups.size(); ++g) {
+    auto& paths = groups[g];
+    if (paths.empty()) {
+      continue;
+    }
+    std::stable_sort(paths.begin(), paths.end(), [](auto a, auto b) { return a->gates < b->gates; });
+    w.Key(names[g]);
+    w.StartObject();
+    number("endpoints", paths.size());
+    number("median", paths[paths.size() / 2]->gates);
+    number("p99", paths[paths.size() * 99 / 100]->gates);
+    number("max", paths.back()->gates);
+    uint64_t excess = 0, over = 0;
+    std::vector<uint32_t> stages;
+    for (auto p : paths) {
+      stages.push_back(p->stages);
+      if (inputs.depth_max && p->gates > inputs.depth_max) {
+        ++over;
+        excess += p->gates - inputs.depth_max;
+      }
+    }
+    std::ranges::sort(stages);
+    number("median_stages", stages[stages.size() / 2]);
+    number("p99_stages", stages[stages.size() * 99 / 100]);
+    number("max_stages", stages.back());
+    number("over", over);
+    number("excess", excess);
+    w.Key("deepest");
+    const auto pins = depth.trace(net, *paths.back());
+    witness(pins, engine ? engine->estimate_path(pins) : std::vector<Path_point>{}, true);
+    w.EndObject();
+  }
+  if (!constrained) {
+    w.EndObject();
+    return;
+  }
+  uint32_t worst = no_index;
+  float slack = std::numeric_limits<float>::infinity();
+  for (const auto pin : engine->endpoint_pins()) {
+    const auto s = engine->endpoint_setup_slack(pin);
+    if (s < slack) {
+      worst = pin;
+      slack = s;
+    }
+  }
+  if (worst != no_index && engine->endpoint_path_covers_worst(worst)) {
+    const auto points = engine->worst_path(worst);
+    std::vector<uint32_t> pins;
+    for (const auto& point : points) {
+      pins.push_back(point.pin);
+    }
+    if (!pins.empty()) {
+      w.Key("worst_setup");
+      witness(pins, points, false);
+    }
+  }
+  w.EndObject();
+}
+
 // Setup evidence for the GUI. Walk all checks for coverage, then trace only the worst path.
 void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound, double unit_div) {
   const auto& constraints = engine.constraints();
@@ -242,6 +485,59 @@ std::string setup_summary_json(const Engine& engine, const Bound_graph& bound) {
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
   write_setup_summary(writer, engine, bound, 1.0);
   return buffer.GetString();
+}
+
+Depth_score score_depth(Synth_timing& session, uint32_t limit, bool timed) {
+  Depth_score score;
+  const auto& engine = session.engine();
+  const auto& bound = session.bound();
+  const auto& net = *bound.netlist;
+  const auto depth = logic_depth(net);
+  score.unresolved = depth.missing_support + bound.unmapped_nodes + bound.opaque_cells + bound.unresolved_sinks + bound.multiple_driver_sinks
+                     + bound.undriven_sinks + session.unsupported().size();
+  score.loops = depth.loops + net.loop_pins().size();
+  if (timed) {
+    score.unresolved += engine.report().unclocked_endpoints + engine.report().unsupported_clock_phase;
+  }
+  score.wires = net.nets();
+  for (uint32_t cell = 0; cell < net.cells(); ++cell) {
+    if (bound.cell_node[cell].is_invalid()) {
+      continue;
+    }
+    const auto& type = net.types().type(net.type_of(cell));
+    score.area += type.area;
+    score.macros += type.memory;
+    ++score.cells;
+  }
+  for (const auto& path : depth.endpoints) {
+    auto& value = score.endpoints[pin_label(bound, path.capture)].depth[static_cast<unsigned>(path.from)];
+    if (value) {
+      score.ambiguous = true;
+    }
+    value = path.gates;
+  }
+  if (timed) {
+    for (const auto pin : engine.endpoint_pins()) {
+      const auto setup = engine.endpoint_setup_slack(pin), hold = engine.hold_slack(pin);
+      if (!std::isfinite(setup) && !std::isfinite(hold)) {
+        continue;
+      }
+      auto& end = score.endpoints[pin_label(bound, pin)];
+      if (end.setup || end.hold) {
+        score.ambiguous = true;
+      }
+      end.clock = engine.endpoint_clock(pin);
+      if (std::isfinite(setup)) {
+        end.setup = setup;
+        end.budget = engine.setup_budget_ps(pin);
+      }
+      if (std::isfinite(hold)) {
+        end.hold = hold;
+      }
+    }
+  }
+  score.summarize(limit);
+  return score;
 }
 
 struct Synth_timing::State {
@@ -332,6 +628,22 @@ void Synth_timing::evaluate() {
 Engine& Synth_timing::engine() { return *state_->engine; }
 const Bound_graph& Synth_timing::bound() const { return state_->bound; }
 const std::vector<std::string>& Synth_timing::unsupported() const { return state_->unsupported; }
+
+std::string structural_depth_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs) {
+  const auto liberty = liberty::timing::parse(inputs.liberty_text);
+  const std::array corners{&liberty};
+  const std::array names{inputs.corner_name};
+  const auto types = Cell_types::build(corners, names);
+  const auto io = library.find_io(top);
+  if (!io || !io->get_graph()) {
+    throw std::runtime_error(std::format("depth report: no module {}", top));
+  }
+  const auto bound = bind_hier(*io->get_graph(), types);
+  rapidjson::StringBuffer buffer;
+  rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+  write_logic_depth(writer, nullptr, bound, inputs);
+  return buffer.GetString();
+}
 
 std::string report_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
                         const std::shared_ptr<const physical::Parasitics>& placed) {
@@ -612,6 +924,10 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   if (placed || propagated || !constraints.clocks.empty()) {
     w.Key("setup_summary");
     write_setup_summary(w, engine, bound, unit_div);
+  }
+  if (inputs.report_depth) {
+    w.Key("logic_depth");
+    write_logic_depth(w, &engine, bound, inputs);
   }
   w.Key("max_delay");
   w.Double(ends.empty() ? 0.0 : delay_of(ends.front().first));

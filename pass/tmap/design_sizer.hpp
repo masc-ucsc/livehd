@@ -47,6 +47,7 @@ struct Design_size_options {
   // net in front of it while that net stays at or under the cap. 0: no such move.
   uint32_t max_fanout = 0;
   uint32_t reset_max = 0;  // zero inherits max_fanout
+  double setup_guard = -1;  // non-negative for a protected post-recovery delay sweep
   // Polled before each cell; false stops the pass, which keeps what it accepted.
   std::function<bool()> admit;
 };

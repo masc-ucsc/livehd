@@ -109,7 +109,7 @@ Cmos_cleanup_result clean_cmos_expansion(const Xag_region& source, const Residua
     choice_options.and_cost = options.and_cost;
     choice_options.xor_cost = options.xor_cost;
     choice_options.gate_objective = gate_objective;
-    auto trial_work = search.slice(options.stage_work, 1, 16 * network.graph.size() + 32);
+    auto trial_work = search.slice(options.stage_budget(network.graph.size()), 1, 16 * network.graph.size() + 32);
     auto trial = optimize_choices(network.graph, outputs, choice_options, trial_work, cost_model);
     search.absorb(trial_work);
     result.choices = std::move(trial.report);
@@ -177,7 +177,7 @@ Cmos_cleanup_result clean_cmos_expansion(const Xag_region& source, const Residua
     for (const auto& output : network.outputs) {
       outputs.push_back(output.signal);
     }
-    auto trial_work = search.slice(options.stage_work, 1, 4 * network.graph.size() + outputs.size() + 32);
+    auto trial_work = search.slice(options.stage_budget(network.graph.size()), 1, 4 * network.graph.size() + outputs.size() + 32);
     auto trial = factor_sop(network.graph, outputs, trial_work, options.max_nodes);
     search.absorb(trial_work);
     result.report.sop_roots = trial.roots;

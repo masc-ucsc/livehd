@@ -122,4 +122,12 @@ data = place('plain')
 assert 'final_plan.resynth' in data['recipe'] and 'global_router.resynth' not in data['recipe'], data['recipe']
 report = data['qor']['place']['resynth']
 assert 'resynth_final' not in data['qor']['place'] and 'plan' not in report and 'commits' not in report, report
+# The depth candidate is tried only if neither ordinary cover was kept.
+extra = place('depth', '--set', 'synth.timing.targets=true', '--set', 'synth.timing.window_percent=100',
+              '--set', 'synth.timing.max_cell_percent=100', '--set', 'synth.depth.max=8',
+              '--set', 'synth.depth.choices=16', '--set', 'synth.covers=false')
+detail = extra['qor']['place']['resynth_final']['plan']
+assert 0 < detail['depth_trials'] <= detail['roots'], detail
+assert detail['depth_kept'] + detail['depth_no_room'] <= detail['depth_trials'], detail
+assert detail['kept_alternative'] + detail['depth_kept'] <= detail['kept'], detail
 print('PASS')

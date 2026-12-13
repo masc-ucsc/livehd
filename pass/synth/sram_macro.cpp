@@ -13,6 +13,7 @@
 #include "graph/cell.hpp"
 #include "memory_module.hpp"
 #include "node_util.hpp"
+#include "synth_policy.hpp"
 
 namespace gu = livehd::graph_util;
 
@@ -324,6 +325,27 @@ Shape shape_of_module(const hhds::Graph& g) {
 }  // namespace
 
 std::string sram_macro_refusal(const hhds::Node_class& mem) { return shape_of(mem).refuse; }
+
+std::string check_sram_arrays(const hhds::Graph& graph, uint64_t min_bits) {
+  std::string errors;
+  for (const auto mem : graph.body().nodes()) {
+    if (gu::type_op_of(mem) != Ntype_op::Memory) {
+      continue;
+    }
+    auto shape = shape_of(mem);
+    if (shape.bits && shape.size && min_bits && shape.size <= (min_bits - 1) / shape.bits) {
+      continue;
+    }
+    if (const auto policy = mem.attr(attrs::synth_policy); policy.has() && synth_attr::get(synth_attr::read(policy.get()), "memory", "auto") == "flops") {
+      shape.refuse = "explicit flop implementation";
+    }
+    if (!shape.refuse.empty()) {
+      errors += std::format("memory {}.{} ({} x {}) cannot become an SRAM: {}\n", graph.get_name(), gu::default_instance_name(mem), shape.size, shape.bits,
+                            shape.refuse);
+    }
+  }
+  return errors;
+}
 
 void scale_to_technology(Sram_tech& tech, double not_area, double fo4_ps, double cin_ff, std::optional<double> voltage) {
   using R = Sram_proxy_ratios;

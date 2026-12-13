@@ -278,6 +278,7 @@ cc_library(
         "//pass/tmap:design_fanout",  # fanout trees of the nets that cross regions
         "//pass/tmap:design_sizer",  # whole-design sizing on the shared timing selector
         "//pass/usyn:pass_usyn",
+        "//pass/usyn:depth_choices",
         "//pass/domplace:domino_bundle",
         "//pass/domplace/timing:domino_liberty",
         "//pass/domplace/timing:stage_timing",

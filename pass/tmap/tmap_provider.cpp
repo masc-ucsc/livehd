@@ -84,6 +84,11 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.physical = request.physical;
   options.timing_window_percent = request.timing_window_percent;
   options.cut_limit = request.cut_limit;
+  options.depth_max = request.depth_max;
+  options.feedback = request.feedback;
+  options.depth_protect = request.depth_protect;
+  options.choices = request.choices;
+  options.adaptive_cuts = request.adaptive_cuts;
   options.wire_cost = request.wire_cost;
   options.peephole = request.peephole;
   // The ABC provider's physical tail (boundary re-size, slack-to-area re-map, GIA `pre` steps) has no native
@@ -187,6 +192,10 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
   Backend_options options;
   options.library = liberty;
   options.map_register = false;
+  options.depth_max = boundary.depth_max;
+  options.depth_protect = boundary.protect;
+  options.adaptive_cuts = boundary.adaptive_cuts;
+  options.choices = boundary.choices;
   if (!profile.area_recovery) {
     options.flow_rounds = options.exact_rounds = 0;
   }

@@ -5,8 +5,10 @@
 #include <cmath>
 #include <limits>
 #include <span>
+#include <tuple>
 #include <utility>
 
+#include "pass/timing/virtual_tree.hpp"
 #include "peephole.hpp"
 #include "sizer.hpp"
 
@@ -135,6 +137,17 @@ uint64_t digest(const Subject& subject) {
   mix(static_cast<uint32_t>(subject.outputs.size()));
   for (const auto output : subject.outputs) {
     mix(output);
+  }
+  if (!subject.choices.empty()) {
+    for (uint32_t node = 1; node < subject.nodes.size(); ++node) {
+      if (const auto it = subject.choices.find(node); it != subject.choices.end()) {
+        mix(node);
+        mix(static_cast<uint32_t>(it->second.size()));
+        for (const auto member : it->second) {
+          mix(member);
+        }
+      }
+    }
   }
   mix(subject.latches);
   return hash;
@@ -294,6 +307,25 @@ bool subset(const Cut& a, const Cut& b) {  // leaves(a) within leaves(b); both s
   return true;
 }
 
+// Price only selected readers. The timer and mapper use the same balanced
+// topology. Placement can subsequently choose different strengths and shield
+// the root. Buffers contribute time but no logic depth.
+struct Driver_cost {
+  float load, delay;
+};
+Driver_cost price_tree(const Match_library& lib, uint32_t cap, uint32_t readers, float pins, float wire) {
+  if (cap < 2 || readers <= cap || !lib.buffer() || !lib.timed()) {
+    return {pins + wire, 0};
+  }
+  const auto tree = timing::fast::Virtual_tree::plan(readers, cap, true, 0, 6);
+  const auto& buffer = lib.gate(*lib.buffer());
+  float delay = 0;
+  for (size_t stage = 1; stage <= tree.levels; ++stage) {
+    delay += buffer.loaded_delay(0, lib.reference_slew_ps(), tree.load(stage, buffer.cap[0], pins, wire));
+  }
+  return {tree.load(0, buffer.cap[0], pins, wire), delay};
+}
+
 class Mapper {
 public:
   Mapper(const Subject& subject, const Match_library& library, const Map_options& options)
@@ -318,6 +350,7 @@ private:
     uint32_t cut = kNone;
     const Match* match = nullptr;
     float arr = kInf, cost = kInf;
+    uint32_t depth = 0;
     bool feasible = false;
     [[nodiscard]] bool valid() const { return match != nullptr; }
   };
@@ -333,6 +366,25 @@ private:
   std::vector<Impl> impl_;            // per literal
   std::vector<float> arr_, flow_, req_, est_;
   std::vector<uint32_t> refs_;
+  std::vector<uint32_t> depth_, depth_limit_;  // per literal, independent of path arrival
+  [[nodiscard]] bool protect() const { return opt_.depth_protect || opt_.depth_max; }
+  [[nodiscard]] uint32_t limit_at(size_t i) const {
+    const auto suffix = i < opt_.downstream_depth.size() ? opt_.downstream_depth[i] : 0;
+    return suffix < opt_.depth_max ? opt_.depth_max - suffix : 0;
+  }
+  [[nodiscard]] uint32_t limit_of(uint32_t v) const { return opt_.depth_max ? depth_limit_[v] : kNone; }
+  static uint32_t preceding(uint32_t limit) { return limit == kNone ? kNone : limit == 0 ? 0 : limit - 1; }
+  // The delay cover fixes the baseline. A late or very deep output has no slack to spend.
+  [[nodiscard]] double bound(size_t i, double arrival, uint32_t depth, double fallback) const {
+    if (opt_.depth_max && depth > limit_at(i)) {
+      return arrival;
+    }
+    if (opt_.required.empty() && opt_.target == 0) {
+      return fallback;
+    }
+    const double target = opt_.required.empty() ? opt_.target : opt_.required[i];
+    return std::max(arrival, target - (target > 0 && std::isfinite(target) ? opt_.guard * target : 0));
+  }
   std::vector<uint32_t> stack_;
   std::vector<Cut> fresh_, left_, right_;  // the candidate cuts of the node being enumerated and of its fanins
   double wire_price_ = 0, branch_price_ = 0;
@@ -407,11 +459,22 @@ private:
     }
   }
 
-  [[nodiscard]] float wire_delay(uint32_t literal) const { return literal < opt_.wire_delay_ps.size() ? opt_.wire_delay_ps[literal] : 0.f; }
+  std::vector<float> pin_load_, slew_, branch_delay_, placed_wire_, placed_delay_;
+  void refresh_prices();
+  [[nodiscard]] float wire_delay(uint32_t literal) const {
+    return literal < placed_delay_.size() ? placed_delay_[literal] : literal < opt_.wire_delay_ps.size() ? opt_.wire_delay_ps[literal] : 0.f;
+  }
   [[nodiscard]] float wire_load(uint32_t literal) const {
+    if (literal < placed_wire_.size()) {
+      return placed_wire_[literal];
+    }
     return literal < opt_.wire_ff.size() && opt_.wire_ff[literal] > 0 ? opt_.wire_ff[literal] : opt_.wire_default_ff;
   }
-  [[nodiscard]] float pin_delay(uint32_t literal, const Gate& gate, unsigned pin) const {
+  [[nodiscard]] float pin_delay(uint32_t literal, const Gate& gate, unsigned pin, uint32_t leaf = kNone) const {
+    if (literal < pin_load_.size() && pin_load_[literal] > 0) {
+      const float slew = leaf < slew_.size() ? slew_[leaf] : lib_.reference_slew_ps();
+      return gate.loaded_delay(pin, slew, pin_load_[literal]) + branch_delay_[literal];
+    }
     const float wire = opt_.cover_wires ? wire_load(literal) : 0;
     return wire > 0 ? gate.loaded_delay(pin, lib_.reference_slew_ps(), lib_.reference_load_ff() + wire) : gate.delay[pin];
   }
@@ -419,7 +482,8 @@ private:
     const auto& gate = lib_.gate(match.gate);
     float arr = 0;
     for (unsigned i = 0; i < cut.k; ++i) {
-      arr = std::max(arr, arr_[leaf_lit(cut, match, i)] + wire_delay(leaf_lit(cut, match, i)) + pin_delay(literal, gate, match.leaf_pin[i]));
+      arr = std::max(
+          arr, arr_[leaf_lit(cut, match, i)] + wire_delay(leaf_lit(cut, match, i)) + pin_delay(literal, gate, match.leaf_pin[i], leaf_lit(cut, match, i)));
     }
     return arr;
   }
@@ -452,16 +516,22 @@ private:
 
   // The best cell for one phase of one cut. delay: the earliest. flow/exact: the cheapest that meets `limit`,
   // or the earliest when none does.
-  void consider(Cand& best, uint32_t node, uint32_t cut_id, const Cut& cut, unsigned phase, Mode mode, float limit, float est) {
+  void consider(Cand& best, uint32_t node, uint32_t cut_id, const Cut& cut, unsigned phase, Mode mode, float limit, float est, uint32_t levels) {
     for (const auto& match : lib_.matches(phase ? ~cut.truth : cut.truth, cut.k)) {
       Cand cand;
       cand.cut = cut_id;
       cand.match = &match;
       cand.arr = match_arrival(2 * node + phase, cut, match);
-      cand.feasible = cand.arr <= limit + kEps;
+      if (opt_.depth_max) {
+        for (unsigned i = 0; i < cut.k; ++i) {
+          cand.depth = std::max(cand.depth, depth_[leaf_lit(cut, match, i)] + 1);
+        }
+      }
+      cand.feasible = cand.arr <= limit + kEps && cand.depth <= levels;
       if (mode == Mode::delay) {
         cand.cost = match_flow(cut, match, est);
-        if (!best.valid() || cand.arr < best.arr - kEps || (cand.arr <= best.arr + kEps && cand.cost < best.cost)) {
+        if (!best.valid() || cand.arr < best.arr - kEps
+            || (cand.arr <= best.arr + kEps && (cand.depth < best.depth || (cand.depth == best.depth && cand.cost < best.cost)))) {
           best = cand;
         }
         continue;
@@ -479,29 +549,47 @@ private:
       }
     }
   }
-  [[nodiscard]] Cand best_real(uint32_t node, unsigned phase, Mode mode, float limit) {
+  [[nodiscard]] Cand best_real(uint32_t node, unsigned phase, Mode mode, float limit, uint32_t levels = kNone) {
     Cand best;
     const float est = est_[2 * node + phase];
     for (auto c = cut_begin_[node]; c < cut_begin_[node + 1]; ++c) {
-      consider(best, node, c, cuts_[c], phase, mode, limit, est);
+      consider(best, node, c, cuts_[c], phase, mode, limit, est, std::min(levels, limit_of(2 * node + phase)));
     }
     return best;
   }
   void set_real(uint32_t v, const Cand& cand) {
     impl_[v] = {Kind::gate, cand.cut, cand.match};
     arr_[v] = cand.arr;
+    if (opt_.depth_max) {
+      depth_[v] = cand.depth;
+    }
     flow_[v] = cand.cost;
   }
   void set_inverter(uint32_t v) {
     impl_[v] = {Kind::inverter, kNone, nullptr};
+    if (opt_.depth_max) {
+      depth_[v] = depth_[v ^ 1U] + 1;
+    }
     arr_[v] = arr_[v ^ 1U] + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0);
     flow_[v] = (static_cast<float>(inv_.area) + flow_[v ^ 1U]) / est_[v];
   }
 
+  struct Window {
+    uint32_t node;
+    Cut cut;
+    synth::Cut_choices::Truth truth;
+    synth::Lnet members;
+  };
+  std::vector<Window> windows_;
+  void choose_windows(Map_stats& stats);
+  void try_windows(Map_result& result);
+  void compare_covers(Map_result& result, Map_result& trial, bool local);
   void enumerate(uint32_t node, Mode mode, std::span<const Cut> forced);
   bool select(uint32_t node, Mode mode);
   bool select_exact(uint32_t node);
   void cover();
+  Cover_stage measure(const Map_result& result) const;
+  bool within_bounds(const Cover_stage& stage, std::span<const double> times, const Cover_stage& initial) const;
   void emit(Map_result& result) const;
   [[nodiscard]] bool admitted(uint32_t node) const { return (node & 1023U) != 0 || !opt_.admit || opt_.admit(); }
 };
@@ -562,19 +650,55 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
       fresh_.push_back(merged);
     }
   }
+  // Equivalent members have already been enumerated. Normalize their
+  // complemented phase and import only ordinary cuts over earlier leaves.
+  if (const auto it = g_.choices.find(node); it != g_.choices.end()) {
+    for (const auto member : it->second) {
+      const auto id = member >> 1U;
+      if (id >= node) {
+        continue;
+      }
+      for (auto i = cut_begin_[id]; i < cut_begin_[id + 1]; ++i) {
+        auto cut = cuts_[i];
+        if (cut.k > kMaxLeaves) {
+          continue;
+        }
+        if (member & 1U) {
+          cut.truth = ~cut.truth;
+        }
+        fresh_.push_back(cut);
+      }
+    }
+  }
   struct Ranked {
     uint32_t index;
     float first, second;
   };
+  // Keep the fastest, shallowest and cheapest cut of each polarity. The
+  // two phases compete under the same cut cap, with no extra reference loads.
+  std::array<std::array<Cand, 3>, 2> held{};
+  const bool diversify = opt_.depth_max || opt_.choices.limit;
   std::vector<Ranked> order;
   order.reserve(fresh_.size());
   for (uint32_t c = 1; c < fresh_.size(); ++c) {  // fresh_[0] is the fanin cut (trivial x trivial)
     Ranked rank{c, kInf, kInf};
     for (unsigned phase = 0; phase < 2; ++phase) {
       Cand best;
-      consider(best, node, c, fresh_[c], phase, mode, mode == Mode::delay ? kInf : req_[2 * node + phase], est_[2 * node + phase]);
+      consider(best, node, c, fresh_[c], phase, mode, mode == Mode::delay ? kInf : req_[2 * node + phase], est_[2 * node + phase], limit_of(2 * node + phase));
       if (!best.valid()) {
         continue;
+      }
+      if (diversify) {
+        auto& x = held[phase];
+        if (!x[0].valid() || best.arr < x[0].arr) {
+          x[0] = best;
+        }
+        if (!x[1].valid() || std::tie(best.depth, best.arr) < std::tie(x[1].depth, x[1].arr)) {
+          x[1] = best;
+        }
+        if (!x[2].valid() || best.cost < x[2].cost) {
+          x[2] = best;
+        }
       }
       // delay: (arrival, flow). flow: (flow of a cell in time, arrival), the cells that are late after all of those.
       const float first = mode == Mode::delay ? best.arr : best.feasible ? best.cost : kLate;
@@ -606,7 +730,56 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
       cuts_.push_back(cut);
     }
   }
-  const auto room = cuts_.size() + opt_.cut_limit;
+  auto cap = opt_.cut_limit;
+  if (opt_.adaptive_cuts) {
+    for (const auto lit : n.in) {
+      const auto target = mode == Mode::delay ? static_cast<float>(opt_.target) : std::min(req_[2 * node], req_[2 * node + 1]);
+      const bool late = (target > 0 && arr_[lit] >= target) || (opt_.depth_max && depth_[lit] >= opt_.depth_max);
+      const bool near = (target > 0 && arr_[lit] >= target * .9F) || (opt_.depth_max && depth_[lit] + 3 >= opt_.depth_max);
+      if (late || near) {
+        cap = std::max(cap, late ? std::clamp(4 * opt_.cut_limit, 32U, 64U) : std::clamp(2 * opt_.cut_limit, 16U, 32U));
+      }
+    }
+  }
+  const auto room = cuts_.size() + cap;
+  if (diversify) {
+    const auto reserve = [&](const Cut& cut) {
+      if (cuts_.size() < room && std::none_of(cuts_.begin() + first, cuts_.end(), [&](const Cut& c) { return same(c, cut); })) {
+        cuts_.push_back(cut);
+      }
+    };
+    for (unsigned metric = 0; metric < 3; ++metric) {
+      for (const auto& phases : held) {
+        if (phases[metric].valid()) {
+          reserve(fresh_[phases[metric].cut]);
+        }
+      }
+    }
+    // A 3..5-input function without a cell can still combine with another
+    // branch into a legal six-input gate. Never match a forbidden cell.
+    if (cap >= 6) {
+      const Cut* candidate = nullptr;
+      float fastest = kInf;
+      for (const auto& rank : order) {
+        const auto& cut = fresh_[rank.index];
+        if (rank.first != kInf || cut.k < 3 || cut.k > 5) {
+          continue;
+        }
+        float at = 0;
+        for (unsigned j = 0; j < cut.k; ++j) {
+          const auto input = 2 * cut.leaves[j];
+          at = std::max(at, std::min(arr_[input], arr_[input + 1]));
+        }
+        if (at < fastest || (at == fastest && candidate && cut.k > candidate->k)) {
+          candidate = &cut;
+          fastest = at;
+        }
+      }
+      if (candidate) {
+        reserve(*candidate);
+      }
+    }
+  }
   for (const auto& rank : order) {
     if (cuts_.size() >= room) {
       break;
@@ -652,7 +825,7 @@ bool Mapper::select(uint32_t node, Mode mode) {
       float g = 0;
       if (mode == Mode::delay) {
         g = real[p].arr - inv_arr;
-      } else if (inv_arr <= req_[v] + kEps) {
+      } else if (inv_arr <= req_[v] + kEps && real[p ^ 1U].depth + 1 <= limit_of(v)) {
         g = real[p].feasible ? real[p].cost - inv_flow : kInf;
       }
       if (g > gain + kEps) {
@@ -701,17 +874,25 @@ bool Mapper::select_exact(uint32_t node) {
   if (real[0].valid() && real[1].valid()) {
     offer(2, real[0].feasible && real[1].feasible, (used[0] ? real[0].cost : 0) + (used[1] ? real[1].cost : 0));
   }
+  auto drivers = real;
   for (unsigned p = 0; p < 2; ++p) {
-    const auto& base = real[p ^ 1U];
+    auto& base = drivers[p ^ 1U];
     if (!base.valid()) {
       continue;
     }
-    const bool feasible = base.feasible && base.arr + wire_delay((v0 + p) ^ 1U) + pin_delay(v0 + p, inv_, 0) <= req_[v0 + p] + kEps;
+    const auto inv = v0 + p, driver = inv ^ 1U;
+    const float latest = req_[inv] - wire_delay(driver) - pin_delay(inv, inv_, 0);
+    if (protect() && used[p] && (base.arr > latest + kEps || base.depth + 1 > limit_of(inv))) {
+      // The cheapest standalone driver may be too late for the other phase. Re-price
+      // all retained cuts with the tighter time and depth before discarding sharing.
+      base = best_real(node, p ^ 1U, Mode::exact, std::min(latest, req_[driver]), preceding(limit_of(inv)));
+    }
+    const bool feasible = base.feasible && base.arr + wire_delay(driver) + pin_delay(inv, inv_, 0) <= req_[inv] + kEps && base.depth + 1 <= limit_of(inv);
     offer(static_cast<int>(p), feasible, ((used[0] || used[1]) ? base.cost : 0) + (used[p] ? inv_area : 0));
   }
   for (unsigned p = 0; p < 2; ++p) {
     if (choice == 2 || choice != static_cast<int>(p)) {
-      set_real(v0 + p, real[p]);
+      set_real(v0 + p, choice == 2 ? real[p] : drivers[p]);
     }
   }
   if (choice != 2) {
@@ -731,6 +912,94 @@ bool Mapper::select_exact(uint32_t node) {
 }
 
 // The cover the current choices imply: reference counts from the outputs and required times back from them.
+// Refresh at a round boundary, never during speculative reference changes.
+// Unused cuts draw no current and contribute no pin capacitance.
+void Mapper::refresh_prices() {
+  if (!protect() || !lib_.timed()) {
+    return;
+  }
+  const auto n = refs_.size();
+  pin_load_.assign(n, 0);
+  slew_.assign(n, lib_.reference_slew_ps());
+  branch_delay_.assign(n, 0);
+  if (!opt_.wire_by_fanout.empty()) {
+    placed_wire_.assign(n, 0);
+    placed_delay_.assign(n, 0);
+  }
+  for (size_t i = 0; i < g_.sources.size() && i < opt_.input_slew_ps.size(); ++i) {
+    slew_[2 * g_.sources[i]] = opt_.input_slew_ps[i];
+  }
+  for (size_t i = 0; i < g_.outputs.size(); ++i) {
+    if (driven(g_.outputs[i])) {
+      pin_load_[g_.outputs[i]] += i < opt_.output_load_ff.size() ? opt_.output_load_ff[i] : lib_.reference_load_ff();
+    }
+  }
+  for (uint32_t v = 2; v < n; ++v) {
+    if (!refs_[v]) {
+      continue;
+    }
+    const auto& impl = impl_[v];
+    if (impl.kind == Kind::inverter) {
+      pin_load_[v ^ 1U] += inv_.cap[0];
+    }
+    if (impl.kind != Kind::gate) {
+      continue;
+    }
+    const auto& cut = cuts_[impl.cut];
+    const auto& match = *impl.match;
+    const auto& gate = lib_.gate(match.gate);
+    for (unsigned i = 0; i < cut.k; ++i) {
+      pin_load_[leaf_lit(cut, match, i)] += gate.cap[match.leaf_pin[i]];
+    }
+  }
+  for (uint32_t v = 2; v < n; ++v) {
+    if (!refs_[v]) {
+      continue;
+    }
+    if (!opt_.wire_by_fanout.empty() && impl_[v].kind != Kind::source) {
+      auto it = opt_.wire_by_fanout.lower_bound(refs_[v]);
+      if (it == opt_.wire_by_fanout.end()) {
+        --it;
+      }
+      const auto [cap, res] = it->second;
+      placed_wire_[v] = cap;
+      const float sinks = refs_[v];
+      placed_delay_[v] = .001f * res * (.5f * cap + pin_load_[v]) / (sinks * sinks);
+    }
+    const auto price = price_tree(lib_, branch_cap_, refs_[v], pin_load_[v], wire_load(v));
+    pin_load_[v] = price.load;
+    branch_delay_[v] = price.delay;
+  }
+  for (uint32_t first = 2; first < n; first += 2) {
+    const auto direct = first + (impl_[first].kind == Kind::inverter);
+    for (const auto v : {direct, direct ^ 1U}) {
+      if (!refs_[v]) {
+        continue;
+      }
+      const auto& impl = impl_[v];
+      const auto propagate = [&](const Gate& gate, unsigned pin, uint32_t leaf) {
+        liberty::timing::Query q;
+        q.input_slew_ps = slew_[leaf];
+        q.output_load_ff = pin_load_[v];
+        for (const auto& table : gate.arcs[pin].slew) {
+          slew_[v] = std::max(slew_[v], static_cast<float>(table.lookup(q)));
+        }
+      };
+      if (impl.kind == Kind::inverter) {
+        propagate(inv_, 0, v ^ 1U);
+        arr_[v] = arr_[v ^ 1U] + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0, v ^ 1U);
+      } else if (impl.kind == Kind::gate) {
+        const auto& cut = cuts_[impl.cut];
+        const auto& match = *impl.match;
+        for (unsigned i = 0; i < cut.k; ++i) {
+          propagate(lib_.gate(match.gate), match.leaf_pin[i], leaf_lit(cut, match, i));
+        }
+        arr_[v] = match_arrival(v, cut, match);
+      }
+    }
+  }
+}
+
 void Mapper::cover() {
   std::fill(refs_.begin(), refs_.end(), 0U);
   for (const auto out : g_.outputs) {
@@ -738,9 +1007,12 @@ void Mapper::cover() {
       acquire(out);
     }
   }
+  refresh_prices();
   std::fill(req_.begin(), req_.end(), kInf);
-  // The first cover is the fastest one and fixes the required time of every output for the rounds after it. A
-  // target it misses (or no target) becomes what it reached: the worst miss is added to every output.
+  if (opt_.depth_max) {
+    std::ranges::fill(depth_limit_, kNone);
+  }
+  // Legacy mode shares the worst miss. With protection, freeze each output's own delay-round bound.
   if (out_req_.empty()) {
     for (const auto root : opt_.critical_roots) {
       root_limits_.push_back(arr_.at(root));
@@ -754,12 +1026,16 @@ void Mapper::cover() {
     }
     out_req_.resize(g_.outputs.size());
     for (size_t i = 0; i < g_.outputs.size(); ++i) {
-      out_req_[i] = wanted(i) + miss;
+      const auto out = g_.outputs[i];
+      out_req_[i] = protect() && driven(out) ? static_cast<float>(bound(i, arr_[out], opt_.depth_max ? depth_[out] : 0, miss)) : wanted(i) + miss;
     }
   }
   for (size_t i = 0; i < g_.outputs.size(); ++i) {
     if (const auto out = g_.outputs[i]; driven(out)) {
       req_[out] = std::min(req_[out], out_req_[i]);
+      if (opt_.depth_max) {
+        depth_limit_[out] = std::min(depth_limit_[out], std::max(limit_at(i), depth_[out]));
+      }
     }
   }
   for (size_t i = 0; i < root_limits_.size(); ++i) {
@@ -772,6 +1048,9 @@ void Mapper::cover() {
       if (refs_[v] == 0) {
         continue;
       }
+      if (opt_.depth_max && depth_limit_[v] != kNone) {
+        for_each_leaf(v, [&](uint32_t leaf) { depth_limit_[leaf] = std::min(depth_limit_[leaf], preceding(depth_limit_[v])); });
+      }
       const auto& impl = impl_[v];
       if (impl.kind == Kind::inverter) {
         req_[v ^ 1U] = std::min(req_[v ^ 1U], req_[v] - wire_delay(v ^ 1U) - pin_delay(v, inv_, 0));
@@ -780,7 +1059,7 @@ void Mapper::cover() {
         const auto& gate = lib_.gate(impl.match->gate);
         for (unsigned i = 0; i < cut.k; ++i) {
           const auto leaf = leaf_lit(cut, *impl.match, i);
-          req_[leaf] = std::min(req_[leaf], req_[v] - wire_delay(leaf) - pin_delay(v, gate, impl.match->leaf_pin[i]));
+          req_[leaf] = std::min(req_[leaf], req_[v] - wire_delay(leaf) - pin_delay(v, gate, impl.match->leaf_pin[i], leaf));
         }
       }
     }
@@ -899,10 +1178,489 @@ uint32_t buffer_fanout(synth::Cell_netlist& net, const Match_library& lib, uint3
   return added;
 }
 
+// Re-time all boundary signals on a common load basis. A change to a shared input can
+// make a sibling slower even when each replacement meets the local pin-delay estimate.
+Cover_stage Mapper::measure(const Map_result& result) const {
+  std::vector<double> wire, delays;
+  if (!opt_.wire_by_fanout.empty()) {
+    // Count actual readers in this cover, including new roots introduced by
+    // duplication and choices. Neither subject fanout nor the last cover's
+    // reference counts describe a spliced netlist.
+    const auto& net = result.netlist;
+    std::vector<unsigned> count(net.signals.size());
+    std::vector<double> pins(net.signals.size());
+    std::vector<bool> external(net.signals.size());
+    for (const auto id : net.outputs) {
+      if (id != synth::Cell_netlist::kNone) {
+        external[id] = true;
+      }
+    }
+    for (const auto& latch : net.latches) {
+      if (latch.d != synth::Cell_netlist::kNone) {
+        ++count[latch.d];
+        pins[latch.d] += lib_.reference_load_ff();
+      }
+    }
+    for (const auto& cell : net.cells) {
+      for (unsigned p = 0; p < cell.fanins.size(); ++p) {
+        const auto id = cell.fanins[p];
+        if (id != synth::Cell_netlist::kNone) {
+          ++count[id];
+          pins[id] += lib_.gate(cell.type).cap[p];
+        }
+      }
+    }
+    wire.resize(net.cells.size());
+    delays.resize(net.cells.size());
+    for (size_t i = 0; i < net.cells.size(); ++i) {
+      const auto id = net.cells[i].output;
+      if (!count[id] || external[id]) {
+        continue;
+      }
+      auto it = opt_.wire_by_fanout.lower_bound(count[id]);
+      if (it == opt_.wire_by_fanout.end()) {
+        --it;
+      }
+      const auto [cap, res] = it->second;
+      const double n = count[id];
+      wire[i] = cap;
+      delays[i] = .001 * res * (.5 * cap + pins[id]) / (n * n);
+    }
+  } else if (!opt_.wire_ff.empty() || opt_.wire_default_ff > 0 || !opt_.wire_delay_ps.empty()) {
+    for (const auto root : result.roots) {
+      wire.push_back(wire_load(root));
+      delays.push_back(wire_delay(root));
+    }
+  }
+  std::vector<Delay_parts> parts;
+  auto timing
+      = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wire, delays, opt_.post_fanout, opt_.input_depth, &parts);
+  return {std::move(timing.arrival), std::move(timing.output_depth), std::move(parts)};
+}
+
+bool Mapper::within_bounds(const Cover_stage& stage, std::span<const double> times, const Cover_stage& initial) const {
+  for (size_t i = 0; i < times.size(); ++i) {
+    if (stage.arrival[i] > times[i] + kEps || (opt_.depth_max && stage.depth[i] > std::max(initial.depth[i], limit_at(i)))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Covers share their sources. Walk backward from the requested endpoints.
+// Peephole and fanout repair can leave cells out of topological order.
+Map_result splice_covers(const Map_result& fast, const Map_result& small, const std::vector<bool>& restore, bool share, uint32_t inverter) {
+  using Cells = synth::Cell_netlist;
+  Map_result mixed;
+  auto& net = mixed.netlist;
+  net.sources = fast.netlist.sources;
+  net.latches = fast.netlist.latches;
+  net.outputs.resize(fast.netlist.outputs.size());
+  const size_t inputs = net.sources.size() + net.latches.size();
+  net.signals.assign(fast.netlist.signals.begin(), fast.netlist.signals.begin() + inputs);
+  absl::flat_hash_map<uint32_t, uint32_t> shared;
+  auto endpoint = [](auto& n, size_t i) -> auto& { return i < n.outputs.size() ? n.outputs[i] : n.latches[i - n.outputs.size()].d; };
+  for (const bool delay : {true, false}) {
+    const auto& part = delay ? fast : small;
+    const auto& src = part.netlist;
+    std::vector<uint32_t> dst(src.signals.size(), Cells::kNone);
+    std::vector<bool> live(src.signals.size());
+    for (uint32_t s = 0; s < inputs; ++s) {
+      dst[s] = s;
+    }
+    for (size_t i = 0; i < restore.size(); ++i) {
+      const auto s = endpoint(src, i);
+      if (delay == restore[i] && s != Cells::kNone) {
+        live[s] = true;
+      }
+    }
+    std::vector<uint32_t> stack;
+    for (uint32_t s = 0; s < live.size(); ++s) {
+      if (live[s]) {
+        stack.push_back(s);
+      }
+    }
+    auto first = net.cells.size();
+    while (!stack.empty()) {
+      const auto out = stack.back();
+      stack.pop_back();
+      if (dst[out] != Cells::kNone) {
+        continue;
+      }
+      const auto c = src.signals[out].index;
+      if (!delay && share && part.roots[c] != Map_result::kNoRoot) {
+        if (const auto it = shared.find(part.roots[c]); it != shared.end()) {
+          dst[out] = it->second;
+          continue;
+        }
+      }
+      auto gate = src.cells[c];
+      bool pending = false;
+      for (auto in : gate.fanins) {
+        if (in != Cells::kNone && dst[in] == Cells::kNone) {
+          if (!pending) {
+            stack.push_back(out);
+          }
+          pending = true;
+          stack.push_back(in);
+        }
+      }
+      // Placed what-if timing consumes cells in fanin-first order.
+      if (pending) {
+        continue;
+      }
+      dst[out] = gate.output = static_cast<uint32_t>(net.signals.size());
+      net.signals.push_back({Cells::Kind::cell, static_cast<uint32_t>(net.cells.size())});
+      mixed.stats.inverters += gate.type == inverter;
+      net.cells.push_back(std::move(gate));
+      mixed.roots.push_back(part.roots[c]);
+      if (delay && share && part.roots[c] != Map_result::kNoRoot) {
+        shared.emplace(part.roots[c], dst[out]);
+      }
+    }
+    for (auto i = first; i < net.cells.size(); ++i) {
+      for (auto& in : net.cells[i].fanins) {
+        if (in != Cells::kNone) {
+          in = dst[in];
+        }
+      }
+    }
+    for (size_t i = 0; i < restore.size(); ++i) {
+      if (delay == restore[i]) {
+        const auto s = endpoint(src, i);
+        endpoint(net, i) = s == Cells::kNone ? s : dst[s];
+      }
+    }
+  }
+  return mixed;
+}
+
+using Window_truth = synth::Cut_choices::Truth;
+
+Window_truth input_pattern(unsigned var) {
+  Window_truth result;
+  for (unsigned i = 0; i < result.size(); ++i) {
+    result[i] = (i >> var) & 1U;
+  }
+  return result;
+}
+
+// Expand at most two non-XOR leaves of an ordinary cut. Compose on the
+// independent basis, including signed edges and reconvergent fanins. These
+// larger tables never enter the NP match index.
+void grow_window(const Subject& g, Cut& cut, Window_truth& truth) {
+  if (cut.k != kMaxLeaves) {
+    return;
+  }
+  for (int i = cut.k - 1; i >= 0 && cut.k < 8; --i) {
+    const auto& gate = g.nodes[cut.leaves[i]];
+    if (gate.kind != Subject::Kind::and2) {
+      continue;
+    }
+    const auto [a, b] = gate.in;
+    const auto duplicate = [&](uint32_t lit) { return std::find(cut.leaves.begin(), cut.leaves.begin() + cut.k, lit >> 1U) != cut.leaves.begin() + cut.k; };
+    if (duplicate(a) || duplicate(b)) {
+      continue;
+    }
+    const unsigned high = cut.k++;
+    cut.leaves[i] = a >> 1U;
+    cut.leaves[high] = b >> 1U;
+    const auto old = truth;
+    for (unsigned x = 0; x < truth.size(); ++x) {
+      const unsigned y = (((x >> i) ^ a) & ((x >> high) ^ b)) & 1U;
+      truth[x] = old[(x & ~(1U << i)) | (y << i)];
+    }
+    i = cut.k;  // revisit both new leaves, including the head of a deep chain
+  }
+}
+
+// Select live roots only, before a second cover changes their delay or fanout.
+// Violations of both limits lead. Ties go to the largest downstream arrival.
+void Mapper::choose_windows(Map_stats& stats) {
+  struct Root {
+    uint32_t node;
+    int priority;
+    float slack, arrival;
+  };
+  std::vector<Root> roots;
+  for (uint32_t node = 1; node < g_.nodes.size(); ++node) {
+    Root best{node, -1, kInf, 0};
+    for (const auto v : {2 * node, 2 * node + 1}) {
+      if (!refs_[v] || impl_[v].kind != Kind::gate) {
+        continue;
+      }
+      const auto slack = req_[v] - arr_[v];
+      const bool deep = opt_.depth_max && depth_[v] >= opt_.depth_max;
+      if (!deep && slack > .1F * std::max(1.f, req_[v])) {
+        continue;
+      }
+      const int priority = 2 * static_cast<int>(slack <= kEps) + static_cast<int>(deep);
+      if (priority > best.priority || (priority == best.priority && slack < best.slack)) {
+        best = {node, priority, slack, arr_[v]};
+      }
+    }
+    if (best.priority >= 0) {
+      roots.push_back(best);
+    }
+  }
+  std::stable_sort(roots.begin(), roots.end(),
+                   [](const Root& a, const Root& b) { return std::tuple{-a.priority, a.slack, -a.arrival} < std::tuple{-b.priority, b.slack, -b.arrival}; });
+  auto credits = opt_.choices.credits;
+  for (const auto& root : roots) {
+    if (stats.windows >= opt_.choices.limit || credits < 256) {
+      break;
+    }
+    const auto node = root.node;
+    const Cut* window = nullptr;
+    for (auto i = cut_begin_[node]; i < cut_begin_[node + 1]; ++i) {
+      const auto& cut = cuts_[i];
+      if (cut.k >= 3 && cut.k <= kMaxLeaves && (!window || cut.k > window->k)) {
+        window = &cut;
+      }
+    }
+    if (!window) {
+      continue;
+    }
+    auto expanded = *window;
+    Window_truth truth;
+    for (unsigned x = 0; x < truth.size(); ++x) {
+      truth[x] = (window->truth >> (x % 64)) & 1U;
+    }
+    if (g_.nodes[node].kind == Subject::Kind::and2 && credits >= 65536 && window->k == kMaxLeaves) {
+      grow_window(g_, expanded, truth);
+      credits -= 512;
+    }
+    std::vector<float> arrivals;
+    for (unsigned j = 0; j < expanded.k; ++j) {
+      const auto pos = 2 * expanded.leaves[j];
+      const auto unit = lib_.timed() && inv_.delay[0] > 0 ? inv_.delay[0] : 1.f;
+      arrivals.push_back(std::min(arr_[pos] + wire_delay(pos), arr_[pos + 1] + wire_delay(pos + 1)) / unit);
+    }
+    ++stats.windows;
+    auto choices = opt_.choices.build(truth, arrivals, credits);
+    if (!choices || !choices->latches().empty() || choices->inputs().size() != expanded.k || choices->outputs().empty()) {
+      continue;
+    }
+    windows_.push_back({node, expanded, truth, std::move(*choices)});
+  }
+  stats.choice_work = opt_.choices.credits - credits;
+}
+
+// Insert a member's implementation before the corresponding original node.
+// Every imported edge is strictly backward. Validate truth again on the exact
+// ordered cut after translation, before making the member visible to covering.
+void Mapper::try_windows(Map_result& result) {
+  std::ranges::sort(windows_, {}, &Window::node);
+  Subject graph;
+  graph.xor_nodes = g_.xor_nodes;
+  graph.latches = g_.latches;
+  std::vector<uint32_t> index(g_.nodes.size());
+  auto lit = [&](uint32_t v) { return v == Subject::kUndriven ? v : 2 * index[v >> 1U] + (v & 1U); };
+  auto next = windows_.begin();
+  for (uint32_t node = 1; node < g_.nodes.size(); ++node) {
+    const auto& n = g_.nodes[node];
+    std::vector<uint32_t> members;
+    if (next != windows_.end() && next->node == node) {
+      const auto& cut = next->cut;
+      const auto alt = subject_from_lnet(next->members, g_.xor_nodes);
+      std::vector<uint32_t> ids(alt.nodes.size());
+      std::vector<Window_truth> values(alt.nodes.size());
+      for (unsigned i = 0; i < cut.k; ++i) {
+        ids[alt.sources[i]] = 2 * index[cut.leaves[i]];
+        values[alt.sources[i]] = input_pattern(i);
+      }
+      auto value = [&](uint32_t v) { return v & 1U ? ~values[v >> 1U] : values[v >> 1U]; };
+      auto id = [&](uint32_t v) { return ids[v >> 1U] ^ (v & 1U); };
+      for (uint32_t j = 1; j < alt.nodes.size(); ++j) {
+        const auto& gate = alt.nodes[j];
+        if (gate.kind == Subject::Kind::source) {
+          continue;
+        }
+        const auto [a, b] = gate.in;
+        const bool is_and = gate.kind == Subject::Kind::and2;
+        values[j] = is_and ? value(a) & value(b) : value(a) ^ value(b);
+        ids[j] = is_and ? graph.add_and(id(a), id(b)) : graph.add_xor(id(a), id(b));
+      }
+      for (auto out : alt.outputs) {
+        if (!driven(out) || value(out) != next->truth) {
+          continue;
+        }
+        const auto v = id(out);
+        if (driven(v) && std::ranges::find(members, v) == members.end()) {
+          members.push_back(v);
+        }
+      }
+      ++next;
+    }
+    index[node] = static_cast<uint32_t>(graph.nodes.size());
+    if (n.kind == Subject::Kind::source) {
+      graph.add_source();
+    } else {
+      graph.nodes.push_back({
+          n.kind, {lit(n.in[0]), lit(n.in[1])}
+      });
+    }
+    if (!members.empty()) {
+      result.stats.alternatives += static_cast<uint32_t>(members.size());
+      graph.choices.emplace(index[node], std::move(members));
+    }
+  }
+  if (!result.stats.alternatives) {
+    return;
+  }
+  for (auto out : g_.outputs) {
+    graph.outputs.push_back(lit(out));
+  }
+  auto opts = opt_;
+  opts.choices.build = {};
+  opts.control = nullptr;
+  for (auto& root : opts.critical_roots) {
+    root = lit(root);
+  }
+  const auto remap = [&](std::vector<float>& a) {
+    if (a.empty()) {
+      return;
+    }
+    std::vector<float> b(2 * graph.nodes.size());
+    for (uint32_t v = 0; v < a.size() && v < 2 * index.size(); ++v) {
+      b[lit(v)] = a[v];
+    }
+    a.swap(b);
+  };
+  remap(opts.wire_ff);
+  remap(opts.wire_delay_ps);
+  auto trial = Mapper(graph, lib_, opts).run();
+  if (trial.refused) {
+    result = std::move(trial);
+    return;
+  }
+  if (!trial.ok) {
+    return;
+  }
+  std::vector<uint32_t> reverse(graph.nodes.size(), kNone);
+  for (uint32_t i = 0; i < index.size(); ++i) {
+    reverse[index[i]] = i;
+  }
+  for (auto& v : trial.roots) {
+    if (v != kNone) {
+      const auto original = reverse[v >> 1U];
+      v = original == kNone ? kNone : 2 * original + (v & 1U);
+    }
+  }
+  compare_covers(result, trial, false);
+}
+
+void Mapper::compare_covers(Map_result& result, Map_result& trial, bool local) {
+  const auto base = measure(result), now = measure(trial);
+  std::vector<double> bounds;
+  const auto max = base.arrival.empty() ? 0. : *std::ranges::max_element(base.arrival);
+  for (size_t i = 0; i < base.arrival.size(); ++i) {
+    bounds.push_back(bound(i, base.arrival[i], base.depth[i], max));
+  }
+  const auto rank = [&](const Cover_stage& stage, const Map_stats& stats) {
+    double worst = -kInf, total = 0;
+    uint64_t excess = 0;
+    for (size_t i = 0; i < stage.arrival.size(); ++i) {
+      if (!driven(g_.outputs[i])) {
+        continue;
+      }
+      const auto late = stage.arrival[i] - (opt_.required.empty() ? opt_.target : opt_.required[i]);
+      worst = std::max(worst, late);
+      total += std::max(0., late);
+      if (opt_.depth_max && stage.depth[i] > limit_at(i)) {
+        excess += stage.depth[i] - limit_at(i);
+      }
+    }
+    return std::tuple{worst, total, excess, stats.area, stats.gates};
+  };
+  const auto allowed = result.stats.area * (1.0 + opt_.growth);
+  if ((local && trial.stats.area > allowed) || !within_bounds(now, bounds, base) || rank(now, trial.stats) >= rank(base, result.stats)) {
+    // A single regression outside the critical cone should not discard a
+    // useful split. First restore all off-path outputs, then try just one
+    // improving output. Bound replication and re-time every sibling.
+    if (opt_.max_fanout >= 2) {
+      return;
+    }
+    std::vector<bool> keep(bounds.size(), true);
+    size_t best = bounds.size();
+    double worst = -kInf;
+    for (size_t i = 0; i < bounds.size(); ++i) {
+      if (!driven(g_.outputs[i]) || now.arrival[i] > bounds[i] + kEps) {
+        continue;
+      }
+      const auto late = base.arrival[i] - (opt_.required.empty() ? opt_.target : opt_.required[i]);
+      const bool deep = opt_.depth_max && base.depth[i] > limit_at(i);
+      if (now.arrival[i] + kEps >= base.arrival[i] && !(deep && now.depth[i] < base.depth[i])) {
+        continue;
+      }
+      keep[i] = false;
+      if (late > worst) {
+        best = i;
+        worst = late;
+      }
+    }
+    if (best == bounds.size()) {
+      return;
+    }
+    bool accepted = false;
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+      if (attempt == 2) {
+        std::fill(keep.begin(), keep.end(), true);
+        keep[best] = false;
+      }
+      auto mixed = splice_covers(result, trial, keep, attempt % 2 == 0, lib_.inverter());
+      if (mixed.netlist.cells.size() > result.netlist.cells.size() + std::max<size_t>(4, static_cast<size_t>(result.netlist.cells.size() * opt_.growth))) {
+        continue;
+      }
+      const auto measured = measure(mixed);
+      if (!within_bounds(measured, bounds, base)) {
+        continue;
+      }
+      for (const auto& cell : mixed.netlist.cells) {
+        mixed.stats.area += lib_.cells().type(cell.type).area;
+        mixed.stats.gates += !cell.fanins.empty();
+      }
+      if (local && mixed.stats.area > allowed) {
+        continue;
+      }
+      if (rank(measured, mixed.stats) >= rank(base, result.stats)) {
+        continue;
+      }
+      const auto timing = time_netlist(mixed.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps);
+      mixed.stats.depth = timing.depth;
+      mixed.stats.delay = timing.delay;
+      mixed.stats.worst_output = timing.worst_output;
+      mixed.stats.choices_selected = trial.stats.choices_selected;
+      mixed.stats.choice_work = trial.stats.choice_work;
+      mixed.stats.alternatives = trial.stats.alternatives;
+      mixed.stats.windows = trial.stats.windows;
+      mixed.stats.cuts = trial.stats.cuts;
+      mixed.stats.fastest = result.stats.fastest;
+      mixed.stats.recovered = result.stats.recovered;
+      mixed.stats.rewritten = result.stats.rewritten;
+      mixed.ok = true;
+      trial = std::move(mixed);
+      accepted = true;
+      break;
+    }
+    if (!accepted) {
+      return;
+    }
+  }
+  if (!local) {
+    trial.stats.windows = result.stats.windows;
+    trial.stats.alternatives = result.stats.alternatives;
+    trial.stats.choice_work = result.stats.choice_work;
+    trial.stats.choices_selected = true;
+  }
+  result = std::move(trial);
+}
+
 Map_result Mapper::run() {
   Map_result result;
   const auto nodes = g_.nodes.size();
-  if (std::ranges::any_of(opt_.critical_roots, [nodes](uint32_t root) { return root / 2 >= nodes; }) || g_.sources.size() < g_.latches
+  if (opt_.control == &opt_ || (opt_.control && opt_.control->control)
+      || std::ranges::any_of(opt_.critical_roots, [nodes](uint32_t root) { return root / 2 >= nodes; }) || g_.sources.size() < g_.latches
       || g_.outputs.size() < g_.latches || (!opt_.arrival.empty() && opt_.arrival.size() != g_.sources.size())
       || (!opt_.input_slew_ps.empty() && opt_.input_slew_ps.size() != g_.sources.size())
       || (!opt_.required.empty() && opt_.required.size() != g_.outputs.size())) {
@@ -911,6 +1669,10 @@ Map_result Mapper::run() {
   }
   cut_begin_.assign(nodes + 1, 0);
   impl_.assign(2 * nodes, {});
+  if (opt_.depth_max) {
+    depth_.assign(2 * nodes, 0);
+    depth_limit_.assign(2 * nodes, kNone);
+  }
   arr_.assign(2 * nodes, 0);
   flow_.assign(2 * nodes, 0);
   req_.assign(2 * nodes, kInf);
@@ -946,6 +1708,9 @@ Map_result Mapper::run() {
   for (size_t i = 0; i < g_.sources.size(); ++i) {
     const auto v = 2 * g_.sources[i];
     impl_[v] = {Kind::source, kNone, nullptr};
+    if (opt_.depth_max && i < opt_.input_depth.size()) {
+      depth_[v] = opt_.input_depth[i];
+    }
     arr_[v] = opt_.arrival.empty() ? 0.0F : static_cast<float>(opt_.arrival[i]);
     set_inverter(v + 1);
   }
@@ -975,6 +1740,20 @@ Map_result Mapper::run() {
   }
   result.stats.cuts = cuts_.size();
   cover();
+  if (opt_.choices.build && opt_.choices.credits && opt_.choices.limit) {
+    choose_windows(result.stats);
+  }
+  Map_result baseline;
+  std::vector<double> bounds;
+  if (protect()) {
+    emit(baseline);
+    auto& fastest = result.stats.fastest;
+    fastest = measure(baseline);
+    const auto worst = fastest.arrival.empty() ? 0.0 : *std::ranges::max_element(fastest.arrival);
+    for (size_t i = 0; i < fastest.arrival.size(); ++i) {
+      bounds.push_back(bound(i, fastest.arrival[i], fastest.depth[i], worst));
+    }
+  }
   // --- area recovery under the required times of the cover before it ---
   for (uint32_t round = 0; round < opt_.flow_rounds + opt_.exact_rounds; ++round) {
     const bool exact = round >= opt_.flow_rounds;
@@ -1017,14 +1796,59 @@ Map_result Mapper::run() {
     cover();
   }
   emit(result);
+  const auto restore = [&] {
+    result.netlist = std::move(baseline.netlist);
+    result.roots = std::move(baseline.roots);
+    result.stats.inverters = baseline.stats.inverters;
+  };
+  if (protect()) {
+    auto& recovered = result.stats.recovered;
+    recovered = measure(result);
+    if (!within_bounds(recovered, bounds, result.stats.fastest)) {
+      const auto& initial = result.stats.fastest;
+      std::vector<bool> failed(bounds.size());
+      for (size_t i = 0; i < bounds.size(); ++i) {
+        failed[i] = recovered.arrival[i] > bounds[i] + kEps || (opt_.depth_max && recovered.depth[i] > std::max(initial.depth[i], limit_at(i)));
+        result.stats.restored_outputs += failed[i];
+      }
+      recovered.rejected = true;
+      for (const bool share : {true, false}) {
+        auto mixed = splice_covers(baseline, result, failed, share, lib_.inverter());
+        if (mixed.netlist.cells.size() < baseline.netlist.cells.size() && within_bounds(measure(mixed), bounds, initial)) {
+          baseline = std::move(mixed);
+          recovered.rejected = false;
+          break;
+        }
+      }
+      if (recovered.rejected) {
+        result.stats.restored_outputs = static_cast<uint32_t>(bounds.size());
+      }
+      restore();
+    }
+  }
   if (opt_.peephole) {
+    if (protect()) {
+      baseline.netlist = result.netlist;
+      baseline.roots = result.roots;
+      baseline.stats.inverters = result.stats.inverters;
+    }
     Peephole_options rewrite;
     rewrite.target = opt_.target;
     rewrite.arrival = opt_.arrival;
     rewrite.input_slew_ps = opt_.input_slew_ps;
-    rewrite.required = opt_.required;
+    rewrite.fixed_bounds = protect();
+    rewrite.required = protect() ? bounds : opt_.required;
     rewrite.output_load_ff = opt_.output_load_ff;
     result.stats.peephole = peephole(result.netlist, result.roots, lib_, rewrite);
+    if (protect()) {
+      auto& rewritten = result.stats.rewritten;
+      rewritten = measure(result);
+      if (!within_bounds(rewritten, bounds, result.stats.fastest)) {
+        rewritten.rejected = true;
+        restore();
+        result.stats.peephole = {};
+      }
+    }
     if (result.stats.peephole.rewrites() > 0) {
       result.stats.inverters = 0;
       for (const auto& cell : result.netlist.cells) {
@@ -1036,7 +1860,7 @@ Map_result Mapper::run() {
   result.roots.resize(result.netlist.cells.size(), Map_result::kNoRoot);  // the buffers of a tree realize no node
   // The measured wire of a literal loads the cell that realizes it now.
   std::vector<double> wire;
-  if (!opt_.wire_ff.empty() || opt_.wire_default_ff > 0) {
+  if (!placed_wire_.empty() || !opt_.wire_ff.empty() || opt_.wire_default_ff > 0) {
     wire.assign(result.netlist.cells.size(), 0.0);
     for (size_t c = 0; c < wire.size(); ++c) {
       const auto root = result.roots[c];
@@ -1073,6 +1897,25 @@ Map_result Mapper::run() {
   result.stats.depth = timing.depth;
   result.stats.worst_output = timing.worst_output;
   result.ok = true;
+  if (!windows_.empty()) {
+    try_windows(result);
+  }
+  if (opt_.control) {
+    auto original = Mapper(g_, lib_, *opt_.control).run();
+    if (original.refused) {
+      return original;
+    }
+    if (original.ok) {
+      original.stats.fastest = result.stats.fastest;
+      original.stats.recovered = result.stats.recovered;
+      original.stats.rewritten = result.stats.rewritten;
+      original.stats.windows = result.stats.windows;
+      original.stats.alternatives = result.stats.alternatives;
+      original.stats.choice_work = result.stats.choice_work;
+      compare_covers(original, result, true);
+      return original;
+    }
+  }
   return result;
 }
 
@@ -1081,13 +1924,15 @@ Map_result Mapper::run() {
 Map_result map(const Subject& subject, const Match_library& library, const Map_options& options) { return Mapper(subject, library, options).run(); }
 
 Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library& lib, std::span<const double> arrival, std::span<const double> output_load_ff,
-                            std::span<const double> input_slew_ps, std::span<const double> wire_ff) {
+                            std::span<const double> input_slew_ps, std::span<const double> wire_ff, std::span<const double> wire_delay_ps,
+                            uint32_t virtual_fanout, std::span<const uint32_t> input_depth, std::vector<Delay_parts>* parts) {
   using Cells = synth::Cell_netlist;
   Netlist_timing timing;
   const auto signals = net.signals.size();
   std::vector<double> load(signals, 0), arr(signals, 0), slew(signals, lib.reference_slew_ps());
   std::vector<uint32_t> depth(signals, 0), pending(net.cells.size(), 0);
   std::vector<std::vector<uint32_t>> readers(signals);
+  std::vector<uint32_t> loads(virtual_fanout >= 2 ? signals : 0);
   for (uint32_t c = 0; c < net.cells.size(); ++c) {
     const auto& cell = net.cells[c];
     if (c < wire_ff.size()) {
@@ -1099,6 +1944,9 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
         continue;
       }
       load[s] += lib.gate(cell.type).cap[p];
+      if (!loads.empty()) {
+        ++loads[s];
+      }
       if (net.signals[s].kind == Cells::Kind::cell) {
         ++pending[c];
         readers[s].push_back(c);
@@ -1109,6 +1957,9 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
   const auto outside = [&](uint32_t s) {
     const auto at = boundary++;
     if (s != Cells::kNone) {
+      if (!loads.empty()) {
+        ++loads[s];
+      }
       load[s] += at < output_load_ff.size() ? output_load_ff[at] : lib.reference_load_ff();
     }
   };
@@ -1127,6 +1978,36 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
   }
   for (size_t i = 0; i < net.latches.size() && net.sources.size() + i < arrival.size(); ++i) {
     arr[net.latches[i].q] = arrival[net.sources.size() + i];
+  }
+  for (size_t i = 0; i < input_depth.size() && i < net.sources.size(); ++i) {
+    depth[net.sources[i]] = input_depth[i];
+  }
+  // Account along the actual latest branch, independently of the deepest
+  // branch. A different predecessor can win at each recovery step.
+  std::vector<Delay_parts> costs;
+  if (parts) {
+    parts->clear();
+    costs.resize(signals);
+    for (size_t i = 0; i < signals; ++i) {
+      costs[i].launch = arr[i];
+    }
+  }
+  std::vector<float> trees(loads.size());
+  for (size_t s = 0; s < loads.size(); ++s) {
+    if (loads[s] <= virtual_fanout) {
+      continue;
+    }
+    const auto c = net.signals[s].index;
+    const float wire = net.signals[s].kind == Cells::Kind::cell && c < wire_ff.size() ? wire_ff[c] : 0;
+    const auto cost = price_tree(lib, virtual_fanout, loads[s], load[s] - wire, wire);
+    load[s] = cost.load;
+    trees[s] = cost.delay;
+    if (net.signals[s].kind != Cells::Kind::cell) {
+      arr[s] += cost.delay;
+      if (parts) {
+        costs[s].buffer = cost.delay;
+      }
+    }
   }
   std::vector<uint32_t> ready;
   for (uint32_t c = 0; c < net.cells.size(); ++c) {
@@ -1161,11 +2042,24 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
             out_slew = std::max(out_slew, table.lookup(query));
           }
         }
-        a = std::max(a, arr[in] + delay);
+        if (arr[in] + delay >= a) {
+          a = arr[in] + delay;
+          if (parts) {
+            costs[out] = costs[in];
+            (lib.cells().is_identity(cell.type) ? costs[out].buffer : costs[out].logic) += delay;
+          }
+        }
         s = std::max(s, out_slew);
         d = std::max(d, depth[in] + 1);
       }
-      arr[out] = a;
+      arr[out] = a + (c < wire_delay_ps.size() ? wire_delay_ps[c] : 0.0);
+      if (parts) {
+        costs[out].wire += arr[out] - a;
+        costs[out].buffer += trees.empty() ? 0 : trees[out];
+      }
+      if (!trees.empty()) {
+        arr[out] += trees[out];
+      }
       slew[out] = lib.timed() && s > 0 ? s : lib.reference_slew_ps();
       depth[out] = d;
     }
@@ -1178,6 +2072,10 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
   const auto at = [&](uint32_t s) { return s == Cells::kNone ? 0.0 : arr[s]; };
   for (size_t i = 0; i < net.outputs.size(); ++i) {
     timing.arrival.push_back(at(net.outputs[i]));
+    if (parts) {
+      parts->push_back(net.outputs[i] == Cells::kNone ? Delay_parts{} : costs[net.outputs[i]]);
+    }
+    timing.output_depth.push_back(net.outputs[i] == Cells::kNone ? 0 : depth[net.outputs[i]]);
     if (net.outputs[i] != Cells::kNone) {
       timing.depth = std::max(timing.depth, depth[net.outputs[i]]);
       if (timing.worst_output < 0 || timing.arrival.back() > timing.delay) {
@@ -1188,6 +2086,10 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
   }
   for (const auto& latch : net.latches) {
     timing.arrival.push_back(at(latch.d));
+    if (parts) {
+      parts->push_back(latch.d == Cells::kNone ? Delay_parts{} : costs[latch.d]);
+    }
+    timing.output_depth.push_back(latch.d == Cells::kNone ? 0 : depth[latch.d]);
     timing.delay = std::max(timing.delay, timing.arrival.back());
     if (latch.d != Cells::kNone) {
       timing.depth = std::max(timing.depth, depth[latch.d]);

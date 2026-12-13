@@ -175,10 +175,10 @@ Repair_result repair_buffers(Result initial, const Options& options, const Evalu
 // With Options::resynth_mffc and Options::whatif the fanout-free cones of the shared targets are planned on the
 // incremental timer instead, and the kept ones are confirmed together by one placement and evaluation.
 // `stage` names the report (the qor key and <output_dir>/<stage>.json) and the trial directory. A planned
-// cone whose mapping by `provider` is not kept is mapped by `alternative` and tried once more.
+// cone tries the ordinary provider, then area recovery, then optional depth recovery, stopping at the first gain.
 Repair_result resynthesize_cones(Result initial, const Options& options, const Evaluate& evaluate, const synth::Cone_provider& provider,
                                  std::optional<Timing_feedback> prior = std::nullopt, const Trial_admission& admit_trial = {},
-                                 const std::string& stage = "resynth", const synth::Cone_provider& alternative = {});
+                                 const std::string& stage = "resynth", const synth::Cone_provider& alternative = {}, const synth::Cone_provider& depth = {});
 // Whole-color resynthesis inside the final phase. One call tries up to `max_colors` color occurrences (placement
 // blocks). A timing call takes the failing ones, worst slack first; an area call takes the ones with the most cone
 // area first and keeps a smaller body only without timing loss (area_any: whatever the timing).

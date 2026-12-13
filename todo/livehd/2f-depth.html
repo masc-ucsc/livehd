@@ -16,11 +16,11 @@ code { overflow-wrap: anywhere; }
 </head>
 <body>
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a>
-<a href="#pending">Plan</a><a href="#audit">Code audit</a><a href="#evidence">PicoRV32</a><a href="#unate">Unate logic</a><a href="#policy">Policy</a>
-<a href="#minion">Minion</a><a href="#rc">Wire RC</a><a href="#sources">ABC &amp; mockturtle</a><a href="#tests">Tests</a><a href="#review">Review</a></nav>
+<a href="#pending">Plan</a><a href="#trials">Trials</a><a href="#audit">Code audit</a><a href="#evidence">PicoRV32</a><a href="#unate">Unate logic</a><a href="#policy">Policy</a>
+<a href="#minion">Minion</a><a href="#rc">Wire RC</a><a href="#sources">ABC &amp; mockturtle</a><a href="#tests">Tests</a><a href="#review">Review</a><a href="#further">Further</a></nav>
 <main>
 <h1><strong class="item-id">2f-depth</strong> Flop-to-flop depth and delay</h1>
-<p><span class="status">Reviewed draft · 2026-12-12</span>
+<p><span class="status">In progress · 2026-12-13</span>
 Reduce flop-to-flop delay in USYN and native tmap on failing and near-critical paths.
 Also target paths deeper than <strong>24 logic gates</strong>, even without timing constraints.</p>
 
@@ -29,7 +29,12 @@ Also target paths deeper than <strong>24 logic gates</strong>, even without timi
 <a class="xref" href="2f-fanmap.html">2f-fanmap</a> and late timing feedback with
 <a class="xref" href="2r-realization.html">2r-realization</a>.</p>
 
-<h2 id="pending">Subtasks — pending</h2>
+<p><strong>Current result.</strong> The <a href="#implementation">opt-in implementation</a> compares
+a depth trial with the normal native flow. <a href="#guarded">Guarded trials</a> show an unplaced
+SHA3 gain at the fast corner, small TNS changes on PicoRV32 and remaining deep paths on Minion.
+Keep recovery off by default. Improved mapped depth alone does not establish higher routed frequency.</p>
+
+<h2 id="pending">Plan and remaining validation</h2>
 <p><strong>First determine where delay grows.</strong> Compare the same endpoints after the fastest
 cover, area recovery and peephole. If the initial cover already misses timing, try restructuring.
 If later passes lose margin, fix their timing bounds first. Check the result after fanout repair and sizing.</p>
@@ -172,13 +177,263 @@ If later passes lose margin, fix their timing bounds first. Check the result aft
   </ul></li>
 </ul>
 
-<h2>Subtasks — landed</h2>
-<p>None yet.</p>
+<h2>Remaining work</h2>
+<ul>
+<li>Resolve the unmapped sinks and timing loop cuts on Minion before using its WNS for decisions.
+Retest with the SRAM inventory fixed and verify any design-changing candidate independently.</li>
+<li>Isolate which rewrites change off-path loads or create local density pressure. Compare routed
+outcomes before widening the physical search. Keep the original native and area covers available.</li>
+<li>Complete the remaining combinations in the <a href="#tests">test matrix</a> before considering
+a default change. The results below distinguish structural evidence, timing coverage and equivalence.</li>
+</ul>
+
+<h2 id="implementation">Experimental implementation</h2>
+<p>The <a href="../../pass/tmap/README.md#opt-in-depth-recovery">mapper guide</a> lists the controls.
+Use <code>synth.depth.max=24</code> to try recovery and <code>synth.depth.choices=64</code>
+to add verified alternatives. The default remains off. The recipe records the whole-design decision.
+The historical runs below include rejected candidates so the costs remain visible.</p>
+<ul>
+<li><strong>A and B.</strong> The structural trace replays the deepest chain with a consistent launch
+group and transitions. A missing arc leaves the delay unavailable. Read the actual setup trace
+separately. When STA is disabled, <code>W/synth/depth.json</code> reports structure alone.
+The mapper freezes per-output
+delay and depth budgets through recovery and peephole. It can restore a subset of the original cones.
+Compare each USYN trial against the same ordinary sized design. A passing endpoint must keep its
+guard. A worse failing endpoint is disallowed unless <code>synth.depth.relax=true</code> passes
+the <a href="#acceptance">bounded trade</a>.</li>
+<li><strong>C and D.</strong> USYN builds alternatives on an ordered cut after partitioning.
+The mapper verifies the truth again after translation, then merges earlier members’ cuts.
+The search includes arrival-ordered trees, SOP, DSD, NPN4, BDD and late-select Shannon splits.
+No change to persisted logical artifacts is required. Use <code>-d depth-cover,depth-choices</code>
+on a cache miss to see which windows contributed.</li>
+<li><strong>E.</strong> One recovery pass feeds measured arrival, slew, required time, load and
+remaining depth back to matching region boundaries. The unplaced model groups the control’s
+local metal estimates by region and fanout. Each candidate pays for its own connected readers.
+Placed resynthesis uses measured wire profiles. Only single-clock, single-launch-group timing
+is combined across boundaries. Reused definitions take conservative bounds.
+A changed region signature loses its pin-specific feedback. Every trial still faces full-design checks.</li>
+<li><strong>F and G.</strong> Check placement decisions independently with paired seeds.
+A pre-placement win does not establish a routed frequency gain. The remaining validation matrix
+below still applies.</li>
+</ul>
+<h2 id="trials">Implementation trials · 2026-12-12 to 2026-12-13</h2>
+<h3 id="guarded">Guarded recovery and controls</h3>
+<p>Use the same RTL, memory policy, constraints and 12/18/8 data/reset/clock caps for each pair.
+The native control enables reporting only. Recovery adds <code>synth.depth.max=24</code> and
+<code>synth.depth.choices=64</code> at 12 cuts with the 2% setup guard and 1% area limit.
+The table gives the <strong>published</strong> result after any rollback. Wall time includes
+rejected work. Concurrent runs make the times approximate.</p>
+<div class="table-wrap"><table class="numbers">
+<caption>Unplaced ASAP7 RVT FF, nominal 7 nm local metal, realized inputs, covers off.
+Depth and stages are register to register. Excess counts levels above 24 for recovery rows.
+An asterisk marks incomplete timing coverage.</caption>
+<thead><tr><th>Design / flow</th><th>Median / p99 / max</th><th>Max stages</th><th>Excess</th><th>WNS ps</th><th>TNS ps</th><th>Area µm²</th><th>BUF / INV</th><th>INV to D</th><th>Wall s</th></tr></thead>
+<tbody>
+<tr><td>PicoRV32 · native</td><td>11 / 25 / 25</td><td>26</td><td>—</td><td>−19.14</td><td>−565.04</td><td>1,443.29</td><td>550 / 702</td><td>146</td><td>17</td></tr>
+<tr><td>PicoRV32 · kept</td><td>11 / 25 / 25</td><td>26</td><td>21</td><td>−19.14</td><td>−564.65</td><td>1,443.27</td><td>550 / 702</td><td>146</td><td>52</td></tr>
+<tr><td>PicoRV32 · ABC</td><td>14 / 27 / 28</td><td>30</td><td>—</td><td>1.80</td><td>0.00</td><td>1,398.67</td><td>363 / 918</td><td>54</td><td>8</td></tr>
+<tr><td>Minion · native*</td><td>12 / 56 / 61</td><td>62</td><td>—</td><td>−3,766.29</td><td>−1,043,600.19</td><td>105,568.26</td><td>47,347 / 55,009</td><td>15,515</td><td>225</td></tr>
+<tr><td>Minion · rollback*</td><td>12 / 56 / 61</td><td>62</td><td>233,248</td><td>−3,766.29</td><td>−1,043,600.19</td><td>105,568.26</td><td>47,347 / 55,009</td><td>15,515</td><td>943</td></tr>
+<tr><td>Minion · ABC*</td><td>14 / 38 / 44</td><td>46</td><td>—</td><td>−707.33</td><td>−71,725.07</td><td>104,235.23</td><td>34,221 / 88,394</td><td>9,798</td><td>229</td></tr>
+<tr><td>Ibex · native</td><td>45 / 57 / 57</td><td>61</td><td>—</td><td>−116.09</td><td>−10,737.38</td><td>2,782.01</td><td>2,616 / 1,918</td><td>106</td><td>35</td></tr>
+<tr><td>Ibex · rollback</td><td>45 / 57 / 57</td><td>61</td><td>35,901</td><td>−116.09</td><td>−10,737.38</td><td>2,782.01</td><td>2,616 / 1,918</td><td>106</td><td>119</td></tr>
+<tr><td>Ibex · ABC*</td><td>51 / 63 / 63</td><td>64</td><td>—</td><td>−108.37</td><td>−22,999.22</td><td>2,620.41</td><td>1,854 / 2,857</td><td>4</td><td>48</td></tr>
+<tr><td>Dino · native</td><td>9 / 35 / 37</td><td>39</td><td>—</td><td>261.03</td><td>0.00</td><td>11,799.75</td><td>1,977 / 2,039</td><td>9</td><td>18</td></tr>
+<tr><td>Dino · rollback</td><td>9 / 35 / 37</td><td>39</td><td>2,012</td><td>261.03</td><td>0.00</td><td>11,799.75</td><td>1,977 / 2,039</td><td>9</td><td>52</td></tr>
+<tr><td>Dino · ABC</td><td>13 / 35 / 36</td><td>37</td><td>—</td><td>190.74</td><td>0.00</td><td>12,104.98</td><td>832 / 3,723</td><td>63</td><td>37</td></tr>
+<tr><td>RocketTile · native</td><td>18 / 43 / 51</td><td>51</td><td>—</td><td>−4.46</td><td>−71.28</td><td>130,538.02</td><td>1,659 / 3,396</td><td>830</td><td>27</td></tr>
+<tr><td>RocketTile · rollback</td><td>18 / 43 / 51</td><td>51</td><td>11,347</td><td>−4.46</td><td>−71.28</td><td>130,538.02</td><td>1,659 / 3,396</td><td>830</td><td>74</td></tr>
+<tr><td>RocketTile · ABC</td><td>19 / 41 / 46</td><td>46</td><td>—</td><td>62.85</td><td>0.00</td><td>130,573.88</td><td>767 / 4,348</td><td>155</td><td>59</td></tr>
+<tr><td>SHA3 · native</td><td>11 / 11 / 11</td><td>12</td><td>—</td><td>200.92</td><td>0.00</td><td>2,466.35</td><td>1,453 / 999</td><td>0</td><td>17</td></tr>
+<tr><td>SHA3 · kept</td><td>11 / 11 / 11</td><td>12</td><td>0</td><td>261.54</td><td>0.00</td><td>2,257.54</td><td>1,197 / 1,112</td><td>0</td><td>45</td></tr>
+<tr><td>SHA3 · ABC</td><td>16 / 22 / 22</td><td>22</td><td>—</td><td>285.99</td><td>0.00</td><td>2,478.21</td><td>324 / 2,176</td><td>0</td><td>8</td></tr>
+<tr><td>NVDLA C · native</td><td>4 / 28 / 42</td><td>42</td><td>—</td><td>1,709.16</td><td>0.00</td><td>488,641.07</td><td>12,143 / 16,028</td><td>3,571</td><td>68</td></tr>
+<tr><td>NVDLA C · rollback</td><td>4 / 28 / 42</td><td>42</td><td>3,510</td><td>1,709.16</td><td>0.00</td><td>488,641.07</td><td>12,143 / 16,028</td><td>3,571</td><td>208</td></tr>
+<tr><td>NVDLA C · ABC</td><td>4 / 33 / 50</td><td>50</td><td>—</td><td>1,588.08</td><td>0.00</td><td>489,015.25</td><td>6,880 / 22,487</td><td>2,286</td><td>106</td></tr>
+</tbody></table></div>
+<p><strong>Provenance.</strong> Optimized builds on top of <code>931348dce</code>.
+Executable SHA-256 prefixes are <code>e4b7b94a</code> for the recovery runs, PicoRV32 native,
+SHA3 and NVDLA, <code>14d24294</code> for the other Ibex, Dino and RocketTile runs and Minion ABC,
+<code>99ac80b0</code> for the original Minion control and <code>c64a881b</code> for PicoRV32 ABC.
+Use <code>lhdsuite</code> at <code>1fbeee2</code>, the PicoRV32 and Minion inputs below, and
+the Verilog file lists with each design’s SDC for <code>ibex_suite_top</code>,
+<code>PipelinedDualIssueCPU</code> and <code>RocketTile</code>. Define <code>SYNTHESIS</code>
+for Ibex and RocketTile. HighTide <code>8af1342</code> supplies Chisel-generated SHA3 at 929 ps
+and NVDLA partition C at its supplied constraints with its FakeRAM macros. On macOS, the
+NVDLA generator ran in a scratch tree with GNU cpp, chmod and sed and the same cfgrom and SDP
+fixups as HighTide’s build rule. The benchmark repositories are external to the regression tests.</p>
+<ul>
+<li><strong>SHA3.</strong> With timing protection alone, WNS reached +232.88 ps. With 64 windows and
+no depth limit it reached +238.13 ps. With 24 gates alone, a trial fell to +116.11 ps and
+increased depth excess at <code>dpath.state_0[0]:D</code>. Recovery rejected it.
+With both controls WNS reached +261.54 ps and area fell 8.5%. The maximum register path stayed at 11 gates.
+The excess reduction from 3,264 to 1,065 levels includes other path classes.
+At targets 16 and 20 the combined trial reached the same WNS as 24. At 32 it exceeded the area budget and was rejected.
+Native LEC proved all 1,604 cones equivalent against the mapped control. A direct
+RTL-to-netlist <code>lhd lec</code> run exhausted its memory allowance.
+For an independent check, flatten the original Verilog and the mapped Verilog with Liberty
+simulation models in Yosys. Match every rising-edge state bit by name, using the QN pin
+as the stored value and the cell’s inverted D equation for the next value.
+Cut all 1,600 register bits at once and compare all 1,856 outputs including next state with
+ABC <code>cec</code>. This comparison passed.</li>
+<li><strong>PicoRV32.</strong> The final replay (<code>0b2cd4dc</code>) reproduced the mapped
+Verilog byte for byte. The deepest register path from <code>cpu.mem_do_prefetch:QN</code> to
+<code>cpu.mem_rdata_q[29]:D</code> had 25 gates and an estimated 420.10 ps of cell delay.
+The worst setup path from <code>cpu.latched_branch:QN</code> to <code>cpu.mem_rdata_q[25]:D</code>
+had 23 gates and 503.84 ps of cell delay. Both had one buffer. The 717 hold checks passed with
+18.77 ps minimum slack at the fast corner.</li>
+<li><strong>PicoRV32 ablations.</strong> Protection alone, 24 gates, 24 with choices and 24 with adaptive cuts plus
+choices gave the same WNS and TNS. The extra sizing pass gained 0.39 ps TNS. At 24 gates,
+21 register paths remain one gate over budget. All 125 definitions proved equivalent to the mapped control.
+In an earlier sweep (<code>2308b12a</code>), targets 16, 20, 24 and 32 produced identical netlists.
+The all-endpoint excess changed from 722 to 721 at 16 and held at 286, 96 and 0 for the other three.
+The 2% and 5% guard trials on <code>6d944cd0</code> also tied.</li>
+<li><strong>Minion.</strong> The native control has 12 unmapped logic nodes, 736 unresolved sinks and
+1,907 timing loop cuts. ABC has 4, 152 and 1,320 respectively.
+Neither supports a frequency claim. The eight-input recovery selected
+alternatives in 11 region evaluations. Timing coverage changed and aggregate excess rose from
+234,571 to 236,560 levels. The guard kept the byte-identical control Verilog.
+All three flows retained 47 SRAM instances, 14 distinct types and 70,270 bits.
+Zero audited over-cap nets applies only to resolved connectivity.</li>
+<li><strong>Other rejected trials.</strong> Ibex spent 0.001 ps too much slack on
+<code>instr_addr_o[10]</code>. Dino reduced aggregate excess from 2,012 to 1,804, but worsened
+<code>pipeA_ex_mem.reg_0[198]:D</code>. RocketTile and NVDLA gained about 0.04 and 0.02 ps WNS
+but added depth at <code>core.csr.small_0[5]:D</code> and
+<code>u_NV_NVDLA_csc.u_dl.dat_entry_st[10]:D</code> respectively.</li>
+</ul>
+<h4>Two timing corners</h4>
+<p>With ASAP7 RVT SS for setup and FF for hold (<code>0c42e294</code>), both designs rejected
+the recovery trial. SHA3 setup WNS fell from −284.24 to −331.48 ps. Its retained design passed all
+1,857 hold checks with +35.83 ps worst slack. PicoRV32 setup WNS improved from −518.45 to −485.30 ps,
+but <code>cpu.alu_out_q[0]:D</code> lost 51.18 ps. Its retained design still has 8 failing hold checks
+among 726, with −34.97 ps WNS and −177.93 ps TNS. These are ideal-clock checks.</p>
+<h4>Polarity and sharing</h4>
+<p>Raising only the data cap to 8,192 on PicoRV32 gave native 205 buffers, 530 inverters,
+146 inverters driving D and 115 driven by QN, with −28.06 ps WNS. ABC had 215, 494, 54 and
+167 respectively, with +3.70 ps WNS. At cap 12 the QN counts were 127 and 209.
+A sharing threshold of four reduced native area to 1,436.27 µm² but worsened WNS to −19.36 ps
+and maximum depth to 27. Port bypass saved one buffer at unchanged WNS. Four join trials
+yielded no proposals. Two-way register replication reached −17.28 ps WNS and 24 gates, but
+LEC exhausted its budget with unmatched replica state. Keep replication separate.</p>
+<h4>Physical checks</h4>
+<p>In the SKY130 registered ALU test, replacing the incumbent physical mapper made all four
+seeds slower. Keep the additional cover as a third candidate after native and native.area.
+At seeds 1000–1003 each run attempted 47 depth trials, rejected 16 for local headroom and kept none.
+All eight routes completed with zero findings and zero unrouted nets. The four matched pairs
+had identical extracted WNS and TNS. All eight netlists passed full LEC against RTL.</p>
+<p><strong>SHA3 after detailed routing.</strong> Use the same 929 ps SDC and fast library,
+ASAP7 1× technology and RVT cell LEFs, platform tracks and <code>setRC.tcl</code>, 50% utilization
+and 62% density. Each entry pairs the control and the opt-in flow at the same GP seed.
+All eight routes finished with zero findings, zero unrouted nets, zero estimated nets
+and zero setup and hold TNS.</p>
+<div class="table-wrap"><table class="numbers">
+<caption>Extracted setup WNS, hold WNS after repair, placement HPWL and total wall time.
+Each pair shows control / recovery.</caption>
+<thead><tr><th>Seed</th><th>Setup ps</th><th>Hold ps</th><th>HPWL µm</th><th>Wall s</th></tr></thead>
+<tbody>
+<tr><td>1000</td><td>140.91 / 118.57</td><td>4.27 / 7.77</td><td>95,437 / 95,302</td><td>197 / 315</td></tr>
+<tr><td>1001</td><td>91.73 / 81.60</td><td>2.32 / 10.01</td><td>96,048 / 95,374</td><td>217 / 262</td></tr>
+<tr><td>1002</td><td>136.13 / 161.60</td><td>5.80 / 10.09</td><td>95,660 / 95,839</td><td>228 / 192</td></tr>
+<tr><td>1003</td><td>127.99 / 124.44</td><td>10.07 / 2.88</td><td>95,153 / 95,200</td><td>227 / 283</td></tr>
+</tbody></table></div>
+<p>With physical inputs the early candidate gained 37.94 ps WNS but increased total excess
+from 1,088 to 1,554, including <code>dpath.state_11[46]:D</code>. All four trials rolled back
+to a 16,545-gate mapping before placement. Downstream placement and resynthesis still varied.
+Three pairs lost slack and one gained it. The mean change was −2.64 ps.
+These runs do not isolate the unplaced SHA3 candidate that gained 60.62 ps.</p>
+<p><strong>Regression.</strong> The optimized <code>--config=all</code> run passed 609 tests across
+<code>//lhd/tests:all</code> and <code>//pass/{place,synth,abc,usyn,tmap,timing}:all</code>.
+The timing regression checks 23-, 24-, 25- and 64-gate paths with a buffer,
+including 41 excess levels across two violating captures. The native smoke test checks untimed
+reporting, cold and warm replay and equivalence.
+The SRAM smoke test includes refusal of an array that cannot be implemented as a macro.</p>
+<h3>Unplaced wire estimate and ablations</h3>
+<p>These runs add <code>synth.tech_node_nm=7</code> to the setup below. Footprints are node-scaled
+and wires use nominal local metal. All rows use ASAP7 RVT FF. Only one option varies from the
+control unless listed together. The first build predated the whole-design fallback.</p>
+<div class="table-wrap"><table class="numbers">
+<caption>Whole-design timing in ps. Depth is register-to-register p99 / maximum. Area includes SRAMs.</caption>
+<thead><tr><th>Trial</th><th>Depth</th><th>WNS</th><th>TNS</th><th>Area µm²</th><th>BUF / INV</th><th>INV to D</th></tr></thead>
+<tbody>
+<tr><td>PicoRV32 control</td><td>25 / 25</td><td>−19.14</td><td>−565</td><td>1,443</td><td>550 / 702</td><td>146</td></tr>
+<tr><td>Protected 24</td><td>22 / 23</td><td>+1.65</td><td>0</td><td>1,734</td><td>621 / 1,047</td><td>29</td></tr>
+<tr><td>24 with 64 windows</td><td>22 / 23</td><td>+2.82</td><td>0</td><td>1,705</td><td>652 / 811</td><td>29</td></tr>
+<tr><td>Same with adaptive cuts</td><td>22 / 24</td><td>+0.85</td><td>0</td><td>1,701</td><td>629 / 822</td><td>29</td></tr>
+<tr><td>Register replication limit 2</td><td>23 / 24</td><td>−17.28</td><td>−171</td><td>1,454</td><td>526 / 785</td><td>163</td></tr>
+<tr><td>Port bypass</td><td>25 / 25</td><td>−19.14</td><td>−565</td><td>1,443</td><td>549 / 702</td><td>146</td></tr>
+<tr><td>Kogge–Stone</td><td>25 / 25</td><td>−28.52</td><td>−529</td><td>1,519</td><td>524 / 874</td><td>161</td></tr>
+<tr><td>Sklansky</td><td>25 / 25</td><td>−20.01</td><td>−448</td><td>1,467</td><td>527 / 767</td><td>147</td></tr>
+<tr><td>Minion control</td><td>56 / 61</td><td>−3,766.29</td><td>−1,043,600</td><td>105,568</td><td>47,347 / 55,009</td><td>15,515</td></tr>
+<tr><td>Minion 24 with 64 windows</td><td>50 / 57</td><td>−3,565.43</td><td>−827,620</td><td>117,068</td><td>55,511 / 64,730</td><td>12,933</td></tr>
+<tr><td>Minion 333.333 ps control</td><td>54 / 59</td><td>−3,948.49</td><td>−8,473,529</td><td>112,923</td><td>63,190 / 56,866</td><td>13,457</td></tr>
+</tbody></table></div>
+<p><strong>Interpretation.</strong> Executable <code>99ac80b0</code> except Sklansky
+(<code>623be225</code>) and the stress run (<code>f0f1c6cc</code>). Forcing Brent–Kung
+or flattening reproduced the PicoRV32 control timing and area. The protected 64-window run
+rejected both core choice sets. Reducing <code>pass.usyn.work</code> to 3.5 billion
+with choices disabled reproduced +2.82 ps and 8,802 cells. The two-trial implementation now funds
+choice search out of its existing reserve. Do not credit the split for this gain.
+Keep the 12-cut control. Neither global prefix substitution improved WNS on this design.</p>
+<p><strong>Minion.</strong> The 1 ns control and 64-window trial took 225 and 540 seconds.
+The latter grew area 10.9%, increased unresolved sinks from 736 to 814 and increased timing loop
+cuts from 1,907 to 1,957. It left 11,225 register captures over 24 gates. Reject this trial.
+The 333.333 ps stress run retained the 20% I/O delays and reset exceptions, took 226 seconds
+and kept the same 47 SRAMs. The reported industrial 3 GHz result used TSMC 5 nm.
+The local process, generated memory timing and incomplete STA coverage rule out a direct comparison.</p>
+<h3>Earlier pin-load experiments</h3>
+<p>Use <code>synth.depth.report=true</code> for the diagnostic alone. Read
+<code>designs[0].logic_depth</code> in <code>W/synth/timing.json</code>. Each launch/capture
+class has its own structural witness. The worst setup trace follows the actual STA predecessors.
+Identity buffers count as physical stages. An inverter adds one gate. The same capture can have
+register, input and macro paths. A structural path need not be sensitizable.</p>
+<div class="table-wrap">
+<table class="numbers">
+<caption>Exploratory unplaced ASAP7 RVT FF runs with pin loads only. Depth columns cover register-to-register paths.
+WNS and TNS cover the whole design. Area includes generated SRAMs.</caption>
+<thead><tr><th>Design and build</th><th>Median / p99 / max</th><th>Max stages</th><th>WNS ps</th><th>TNS ps</th><th>BUF / INV</th><th>Area µm²</th><th>Wall s</th></tr></thead>
+<tbody>
+<tr><td>PicoRV32 · report only</td><td>11 / 25 / 25</td><td>26</td><td>−12.83</td><td>−344</td><td>539 / 702</td><td>1,442</td><td>12</td></tr>
+<tr><td>PicoRV32 · protected 24</td><td>10 / 22 / 23</td><td>26</td><td>+6.47</td><td>0</td><td>618 / 1,051</td><td>1,730</td><td>18</td></tr>
+<tr><td>Minion · report only</td><td>12 / 56 / 61</td><td>62</td><td>−3,669.59</td><td>−947,461</td><td>47,215 / 55,008</td><td>105,528</td><td>253</td></tr>
+<tr><td>Minion · protected 24</td><td>12 / 49 / 57</td><td>59</td><td>−3,631.81</td><td>−1,251,882</td><td>55,355 / 64,458</td><td>116,688</td><td>420</td></tr>
+</tbody>
+</table>
+</div>
+<p>Local builds on <code>931348dce</code>, executable SHA-256 prefixes <code>d5845f69</code> (report)
+and <code>d7dc0c9a</code> (protected recovery and whole-design trial comparison).
+The RTL is lhdsuite <code>1fbeee2</code> PicoRV32 Pyrope2 and Minion Verilog.
+SDCs are 500 and 1,000 ps respectively (SHA-256 prefixes <code>dc5f85d8</code> and
+<code>4312882b</code>). Both use the merged library <code>e82bd402</code>, native USYN, two trials,
+12 cuts, sharing hint off, covers off, realized input buffers and 12/18/8 fanout caps.
+Elapsed times include rejected trials and vary with concurrent builds. These are diagnostic runs
+without placement, extracted RC, a separate hold corner or an end-to-end equivalence proof.</p>
+<ul>
+<li><strong>Memory check.</strong> The 256-bit cutoff correctly refused four packed Minion arrays
+with whole-array updates, resets or reads (<code>f2_store_data_lane</code>, <code>ex_gsc_fs</code>,
+<code>s3_data</code>, <code>lru_state_q</code>). Use <code>synth.memory=sram</code>,
+<code>synth.memory.max_bits=257</code> and <code>synth.memory.require_sram=true</code> for this pair.
+Counting instances recursively in emitted Verilog against <code>sram.txt</code> gives 47 Minion
+macros of 14 types, 70,270 bits and 45,504 µm², including eight 128×32 cache banks. PicoRV32 has one
+32×32 2R1W macro. The generated access model is 222 ps.</li>
+<li><strong>Minion timing is incomplete.</strong> The structural walk found no register-only graph
+cycles. The timer cut 1,907 loops in the baseline and 1,022 in the protected trial. Both had 12
+unmapped nodes. Unresolved sink pins rose from 736 to 790. The original worst trace starts at
+<code>vmspagesize_i[1]</code>, crosses an asynchronous SRAM read and 31 transparent latches,
+and ends in the multiplier. The protected design still has 11,275 register endpoints over 24.
+Treat the WNS difference as inconclusive. Coverage and TNS both need attention.</li>
+<li><strong>Keep the original cover available.</strong> Rolling back a full 1,008-output region
+for local misses pushed PicoRV32 to 10,069 cells. Restoring affected cones reduced that to 8,832
+before changing USYN selection. In the protected comparison the smaller alternative lost setup
+at <code>cpu.instr.rd[0]:D</code> (+27.59 to +7.73 ps, below the 10 ps guard). The faster trial still
+costs 20% more total area than the report-only baseline. Minion’s second trial improved TNS slightly
+at unchanged WNS but missed the strict guard by 0.002 ps at the already failing scoreboard bit 48.
+Neither experiment supports a default change.</li>
+</ul>
 
 <h2 id="audit">Code audit — USYN and native tmap</h2>
 <div class="table-wrap">
 <table>
-<caption>Observed behavior and hypotheses to test</caption>
+<caption>Original behavior with depth options disabled and hypotheses to test</caption>
 <thead><tr><th>Where</th><th>Current behavior</th><th>Frequency impact &amp; fix</th></tr></thead>
 <tbody>
 <tr><td><a href="../../pass/tmap/mapper.cpp"><code>Mapper::cover</code></a> and
@@ -600,6 +855,58 @@ Rebuild choices deterministically after logical cache hits. Include the choices 
 in mapped cache identity. Check cold and warm results, preserve <code>tmap=none</code> emission,
 and retain both full trials as controls until the choice handoff matches their coverage.</li>
 </ol>
+
+<h2 id="further">Further improvement options to explore once previous are exhausted</h2>
+<p>Subtasks A–F re-express each cone as a function of its own cut leaves. These four options add
+don't-cares, existing early signals and preserved structure. They come from a 2026-12-12 reading of
+the resynthesis papers listed below. <strong>None has been measured here.</strong> Listed in suggested
+order. Keep each behind an opt-in flag and run the <a href="#g">G checks</a>.</p>
+<ol>
+<li><strong>Window don't-cares, with reconvergence as the filter.</strong>
+<a href="../../pass/usyn/depth_choices.cpp"><code>depth_choices</code></a> takes a fully specified
+truth table and <a href="../../pass/usyn/endpoint.hpp">endpoint search</a> infers no upstream care set.
+Simulate a bounded window around a protected cut. Collect the leaf combinations that never occur.
+Complement the root and resimulate the window fanout to find the unobservable ones. Pass the care mask
+to the existing Shannon, SOP and NPN4 generators. Verify each choice against the window outputs,
+because a check on independent leaves no longer applies. A don't-care gain needs reconvergence in the
+fan-in or through the node. On tree-like cones try balancing only and return the credits, which also
+addresses the <a href="#unate">skipped search</a> in the 574-endpoint region. Rank by arrival and depth
+before size. The size-driven version raised EPFL depth (sqrt 5,057 to 7,277 and ctrl 10 to 17).</li>
+<li><strong>Arrival-first resynthesis over divisors.</strong> Rebuild a late node from existing early
+nodes in the window. Classify each divisor as unate or binate against the target's on-set and off-set
+under the care set from option 1. Try solutions of up to three gates, then decompose recursively with
+no size limit. Admit only divisors that arrive within the node's required time and
+<a href="#b">depth budget</a>. Exclude the target's fanout and fanout-free cone. Put the latest needed
+divisor at the top gate. Add a mux variant whose select can be any early divisor, with care
+<code>c &amp; s</code> and <code>c &amp; ~s</code> for the two branches and the split chosen per branch.
+It targets the <a href="#unate">50 binate PicoRV32 functions</a> where no single input gives unate
+cofactors. Today <a href="../../pass/usyn/residual.cpp">residual resubstitution</a> is cost-first
+(8 inputs, 32 divisors, 2 inserted nodes) with depth as a tie-break and guard. Offer the results as
+<a href="#c">choice members</a> so tmap prices them. Recheck the endpoints behind every newly loaded
+divisor under the <a href="#acceptance">acceptance rule</a>.</li>
+<li><strong>Preserve blocks through USYN as transparent boxes.</strong> Mark full and half adders, mux
+trees and flop enable/reset muxes as don't-touch during XAG rewriting and resubstitution. Keep them in
+simulation so they still supply don't-cares. On 13 industrial designs the source reports TNS 9.8%
+better with black boxes and 11.6% better with transparent ones, with average WNS 3.6% and 1.2% worse.
+<a href="../../pass/synth/arith.hpp"><code>arith.hpp</code></a> emits XOR/majority adders that
+rewriting can break apart, and <a href="../../pass/tmap/README.md">native tmap</a> lists multi-output
+adder cells as pending. First keep the XOR/majority structure for single-output cells, then add the
+adder cells. Compare against the <a href="#e">prefix adder trials</a>. Open question: check whether
+region ports with annotated arrivals go stale the way black-box outputs do.</li>
+<li><strong>Pin-level rewiring under observability don't-cares.</strong> For each arrival-setting pin
+retained in <a href="#b">B</a>, try reconnecting it to an earlier node in its own fan-in when the
+difference is unobservable through that pin's fanout. Only that part of the fanout has to be preserved,
+so it succeeds more often than node resubstitution. It adds no gates and cannot increase logic depth.
+Run it on the mapped netlist in <a href="../../pass/tmap/peephole.cpp">peephole</a> where the arcs are
+real. Recheck the endpoints behind the newly loaded net. It fits the zero-duplication rows of the
+<a href="#policy">selection table</a>.</li>
+</ol>
+<p><strong>Sources.</strong> Options 1 and 2:
+<a href="https://doi.org/10.1109/ASP-DAC52403.2022.9712526">Boolean Rewriting Strikes Back</a> (ASP-DAC 2022) and
+<a href="https://doi.org/10.1109/TCAD.2023.3256341">Heuristic Logic Resynthesis Algorithms at the Core of Peephole Optimization</a>
+(TCAD 2023). Both are size-driven and implemented in mockturtle, so the
+<a href="#g">acknowledgement rule</a> applies when landing them. Options 3 and 4:
+<a href="https://doi.org/10.1109/DAC63849.2025.11132654">Logic Restructuring with Preserved Logic Blocks</a> (DAC 2025).</p>
 </main>
 </body>
 </html>

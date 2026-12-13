@@ -228,6 +228,47 @@ struct Divisor {
   Bits bits{};
 };
 
+// Leave these nodes in the ordinary XAG. They can still be simulated and
+// used as divisors, but are not roots of residual replacement searches.
+std::vector<bool> transparent_blocks(const Xag& g) {
+  using Kind = Xag::Kind;
+  std::vector<bool> keep(g.size());
+  const auto pair = [&](Id i) {
+    const auto [a,b] = g.node(i).inputs;
+    return (uint64_t{std::min(a.id,b.id)} << 32) | std::max(a.id,b.id);
+  };
+  std::unordered_map<uint64_t,Id> sums;
+  for(Id i=1;i<g.size();++i) {
+    if(g.node(i).kind==Kind::xor_gate) sums.emplace(pair(i),i);
+  }
+  for(Id i=1;i<g.size();++i) {
+    const auto& n=g.node(i);
+    if(n.kind==Kind::and_gate) {
+      // Both half adders in a full adder have a sum and a generate term.
+      if(auto it=sums.find(pair(i));it!=sums.end()) keep[i]=keep[it->second]=true;
+      const auto [a,b]=n.inputs;
+      if(g.node(a.id).kind!=Kind::and_gate || g.node(b.id).kind!=Kind::and_gate || !a.inverted || !b.inverted) continue;
+      if(keep[a.id] && keep[b.id]) keep[i]=true;
+      // Sum of products mux, including feedback enables and reset selects.
+      for(auto x:g.node(a.id).inputs) for(auto y:g.node(b.id).inputs) {
+        if(x==~y) keep[i]=keep[a.id]=keep[b.id]=true;
+      }
+    } else if(n.kind==Kind::xor_gate) {
+      // Xag::mux also emits f XOR (s AND (t XOR f)).
+      for(auto arm:n.inputs) {
+        if(g.node(arm.id).kind!=Kind::and_gate) continue;
+        for(auto delta:g.node(arm.id).inputs) {
+          if(g.node(delta.id).kind!=Kind::xor_gate) continue;
+          for(auto f:g.node(delta.id).inputs) {
+            if(f.id==n.inputs[0].id || f.id==n.inputs[1].id) keep[i]=keep[arm.id]=keep[delta.id]=true;
+          }
+        }
+      }
+    }
+  }
+  return keep;
+}
+
 class Sweep {
 public:
   Sweep(const Xag& graph, std::span<const Residual_output> roots, const Residual_options& options, Residual_report& report, Budget& work, bool rewriting)
@@ -237,6 +278,11 @@ public:
     auto plan = schedule(source, outputs, o, total);
     if (!plan || !total.spend(source.size())) {
       return std::nullopt;
+    }
+    std::vector<bool> preserved;
+    if(o.preserve_blocks) {
+      if(!total.spend(2*source.size())) return std::nullopt;
+      preserved=transparent_blocks(source);
     }
     std::vector<Xsignal> map(source.size());
     std::vector<bool> changed(source.size(), false);
@@ -256,7 +302,7 @@ public:
     }
     remaining_nodes = plan->order.size();
     uint64_t attempted = 0, search_work = 0;
-    Credit_share sweep_cap(total, o.stage_work, rewrite ? 3 : 1);
+    Credit_share sweep_cap(total, o.stage_budget(source.size()), rewrite ? 3 : 1);
     const auto translated = [&](Xsignal s) { return s.inverted ? ~map[s.id] : map[s.id]; };
     for (auto id : plan->order) {
       if (!total.spend() || g.size() >= o.max_nodes) {
@@ -279,7 +325,7 @@ public:
       // The window slice is min(caps, (remaining - completion) / 32): nonzero
       // exactly when remaining >= completion + 32.
       const uint64_t completion = 12 * (g.size() + remaining_nodes) + 6 * outputs.size() + source.size() + 32;
-      if (attempted < o.windows && sweep_cap.exceeds(search_work) && total.has(completion + 32) && !total.exhausted) {
+      if ((!o.preserve_blocks || !preserved[id]) && attempted < o.windows && sweep_cap.exceeds(search_work) && total.has(completion + 32) && !total.exhausted) {
         // Leave work for rebuilding the remaining graph and for the next
         // sweep; a local refusal never mutates the input or its boundaries.
         // The cap is min(window_work, sweep_cap - search_work).
@@ -715,7 +761,7 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Residual_out
     for (const auto& output : current->outputs) {
       roots.push_back(output.signal);
     }
-    auto trial_work = work.slice(options.stage_work, 1, 16 * current->graph.size() + 32);
+    auto trial_work = work.slice(options.stage_budget(current->graph.size()), 1, 16 * current->graph.size() + 32);
     auto trial = sweep_xag(current->graph, roots, trial_work, options.max_nodes, options.sweep_inputs, options.sweep_table_words);
     work.absorb(trial_work);
     result.report.sweep_confirmations = trial.confirmations;
@@ -759,7 +805,7 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Residual_out
     // Search has a private slice; leave enough credits to rebuild the incumbent
     // even when the trial reaches its own bound. A complete trial is compacted
     // and priced using only selected-network references, never dead candidates.
-    auto trial_work = work.slice(options.stage_work, 1, 16 * current->graph.size() + 32);
+    auto trial_work = work.slice(options.stage_budget(current->graph.size()), 1, 16 * current->graph.size() + 32);
     auto trial = balance_xag(current->graph, roots, trial_work, options.max_nodes, 128, options.balance_dup_limit);
     work.absorb(trial_work);
     result.report.balance_groups = trial.groups;
@@ -798,8 +844,8 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Residual_out
     for (const auto& output : current->outputs) {
       roots.push_back(output.signal);
     }
-    auto trial_work = work.slice(options.stage_work, 1, 16 * current->graph.size() + 32);
-    auto trial = balance_mux_chains(current->graph, roots, trial_work, options.max_nodes, options.mux_balance_min_arms);
+    auto trial_work = work.slice(options.stage_budget(current->graph.size()), 1, 16 * current->graph.size() + 32);
+    auto trial = balance_mux_chains(current->graph, roots, trial_work, options.max_nodes, options.mux_balance_min_arms, 256, options.mux_balance_per_chain);
     work.absorb(trial_work);
     result.report.mux_chains = trial.chains;
     result.report.mux_arms = trial.arms;
@@ -815,21 +861,25 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Residual_out
       // Unlike AND/XOR balance this trades area for depth (about one OR per
       // arm), so the guard is a depth gain on the critical output, no output
       // deeper, and a bounded relative cost increase.
-      bool depth_ok = true;
+      bool depth_ok = true, any_gain = false;
       uint32_t old_max = 0, new_max = 0;
       for (size_t i = 0; i < outputs.size(); ++i) {
         const auto old_depth = current->graph.node(current->outputs[i].signal.id).level;
         const auto new_depth = next->graph.node(next->outputs[i].signal.id).level;
         depth_ok &= new_depth <= old_depth;
+        any_gain |= new_depth < old_depth;
         old_max = std::max(old_max, old_depth);
         new_max = std::max(new_max, new_depth);
       }
       const auto cost_cap = current->estimated_cost + current->estimated_cost * options.mux_balance_area_pct / 100;
-      if (depth_ok && new_max < old_max && next->estimated_cost <= cost_cap) {
+      // Chains judged one by one already kept only their own depth wins, so a gain on any output counts; judged
+      // together, the deepest output has to gain.
+      const bool gain = options.mux_balance_per_chain ? any_gain : new_max < old_max;
+      if (depth_ok && gain && next->estimated_cost <= cost_cap) {
         std::fill(next->affected.begin(), next->affected.end(), true);
         current = std::move(next);
         ++result.report.mux_wins;
-      } else if (!depth_ok || new_max >= old_max) {
+      } else if (!depth_ok || !gain) {
         ++result.report.depth_rejections;
       } else {
         ++result.report.cost_rejections;

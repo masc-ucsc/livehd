@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "gtest/gtest.h"
+#include "logic_depth.hpp"
 #include "sdc.hpp"
 #include "test_library.hpp"
 
@@ -65,6 +66,157 @@ fast::Constraints single_clock(double period) {
 }
 }  // namespace
 
+TEST(FastEngine, UntimedDepthPrioritizesTheLongestChain) {
+  fast::Depth_score base;
+  base.endpoints["first.D"].depth[0] = 30;
+  base.endpoints["second.D"].depth[0] = 29;
+  base.summarize(24);
+  auto shallower = base;
+  shallower.endpoints["first.D"].depth[0] = 29;
+  shallower.summarize(24);
+  auto smaller = base;
+  smaller.endpoints["second.D"].depth[0] = 20;
+  smaller.summarize(24);
+  EXPECT_LT(fast::rank_depth(shallower), fast::rank_depth(smaller));
+}
+
+TEST(FastEngine, WholeDesignTrialsKeepEverySiblingAndCheckHold) {
+  fast::Depth_score base;
+  base.area = 1000;
+  auto& a = base.endpoints["first.D"];
+  a.budget = 500;
+  a.setup = -100;
+  a.depth[0] = 26;
+  auto& b = base.endpoints["second.D"];
+  b.setup = -10;
+  b.budget = 500;
+  b.hold = 0.1;
+  b.depth[0] = 23;
+  auto& c = base.endpoints["third.D"];
+  c.setup = 30;
+  c.budget = 500;
+  base.summarize(24);
+  auto next = base;
+  auto& x = next.endpoints["first.D"];
+  x.setup = -90;
+  x.depth[0] = 25;
+  auto& y = next.endpoints["second.D"];
+  auto& z = next.endpoints["third.D"];
+  std::string reason;
+  auto accept = [&] {
+    next.summarize(24);
+    return fast::prefer_depth(base, next, 24, .02, .01, reason);
+  };
+  EXPECT_TRUE(accept());
+  y.setup = -10.1;
+  EXPECT_FALSE(accept());
+  EXPECT_TRUE(fast::prefer_depth(base, next, 24, .02, .01, reason, true));
+  y.setup = -11.1;
+  next.summarize(24);
+  EXPECT_FALSE(fast::prefer_depth(base, next, 24, .02, .01, reason, true));
+  y.setup = -10.5;
+  x.setup = -99;
+  next.summarize(24);
+  EXPECT_FALSE(fast::prefer_depth(base, next, 24, .02, .01, reason, true));
+  x.setup = -90;
+  y.setup = -10;
+  y.depth[0] = 25;
+  EXPECT_FALSE(accept());
+  y.depth[0] = 24;
+  y.hold = -.1;
+  EXPECT_FALSE(accept());
+  y.hold = 0;
+  z.setup = 9.9;
+  EXPECT_FALSE(accept());
+  z.setup = 10;
+  EXPECT_TRUE(accept());
+  next.area = 1011;
+  EXPECT_FALSE(accept());
+  next.area = 1010;
+  EXPECT_TRUE(accept());
+  next.endpoints.erase("second.D");
+  EXPECT_FALSE(accept());
+}
+
+TEST(FastEngine, GateLimitExcludesBuffersAndIncludesEveryInverter) {
+  Bench b;
+  const auto start = b.cell("FF");
+  auto prev = start;
+  for (unsigned level = 1; level <= 64; ++level) {
+    const auto inv = b.cell("INV");
+    b.link(prev, level == 1 ? "Q" : "Y", inv, "A");
+    prev = inv;
+    if (level == 12) {
+      prev = b.cell("BUF");
+      b.link(inv, "Y", prev, "A");
+    }
+    if (level == 23 || level == 24 || level == 25 || level == 64) {
+      const auto capture = b.cell("FF");
+      b.link(prev, "Y", capture, "D");
+    }
+  }
+  b.netlist->finalize();
+  const auto depth = fast::logic_depth(*b.netlist);
+  ASSERT_EQ(depth.endpoints.size(), 4U);
+  fast::Depth_score score;
+  for (const auto& p : depth.endpoints) {
+    EXPECT_EQ(p.from, fast::Boundary::reg);
+    EXPECT_EQ(p.to, fast::Boundary::reg);
+    EXPECT_EQ(p.stages, p.gates + 1);
+    const auto trace = depth.trace(*b.netlist, p);
+    EXPECT_EQ(trace.size(), 2 * p.stages + 2);
+    EXPECT_EQ(trace.front(), b.pin(start, "Q"));
+    EXPECT_EQ(trace.back(), p.capture);
+    score.endpoints[std::to_string(p.capture)].depth[0] = p.gates;
+  }
+  score.summarize(24);
+  EXPECT_EQ(score.deepest, 64U);
+  EXPECT_EQ(score.over, 2U);
+  EXPECT_EQ(score.excess, 41U);
+  EXPECT_EQ(depth.downstream[b.pin(start, "Q")], 64U);
+}
+
+TEST(FastEngine, LogicDepthSeparatesBoundaryClassesAndIgnoresUnrelatedInputs) {
+  Bench b({1}, R"(
+  cell(PAIR) {
+    pin(A) {direction: input;} pin(B) {direction: input;}
+    pin(Y) {direction: output; function: "A";}
+    pin(Z) {direction: output; function: "!B";}
+  })");
+  const auto q = b.cell("FF"), end = b.cell("FF"), i = b.cell("INV"), buf = b.cell("BUF"), pair = b.cell("PAIR");
+  const auto pi = b.netlist->add_input_port("in"), po = b.netlist->add_output_port("out");
+  const auto ram = b.netlist->add_output_port("ram:wr", true);
+  b.link(q, "Q", i, "A");
+  b.link(i, "Y", buf, "A");
+  b.link(buf, "Y", pair, "B");
+  b.netlist->connect(b.port_pin(pi), b.pin(pair, "A"));
+  b.link(pair, "Z", end, "D");
+  b.netlist->connect(b.pin(pair, "Y"), b.port_pin(po));
+  b.netlist->connect(b.pin(pair, "Z"), b.port_pin(ram));
+  b.netlist->finalize();
+  const auto depth = fast::logic_depth(*b.netlist);
+  using B = fast::Boundary;
+  ASSERT_EQ(depth.endpoints.size(), 3U);
+  EXPECT_EQ(depth.downstream[b.pin(q, "Q")], 2U);
+  EXPECT_EQ(depth.downstream[b.pin(buf, "Y")], 1U);
+  EXPECT_EQ(depth.downstream[b.port_pin(pi)], 0U);
+  for (const auto& p : depth.endpoints) {
+    const auto pins = depth.trace(*b.netlist, p);
+    if (p.to == B::port) {
+      EXPECT_EQ(p.from, B::port);
+      EXPECT_EQ(p.gates, 0U);
+      EXPECT_EQ(p.stages, 1U);
+      EXPECT_EQ(pins.front(), b.port_pin(pi));
+    } else {
+      EXPECT_EQ(p.from, B::reg);
+      EXPECT_EQ(p.gates, 2U);
+      EXPECT_EQ(p.stages, 3U);
+      EXPECT_EQ(pins.front(), b.pin(q, "Q"));
+      EXPECT_EQ(pins.back(), p.to == B::reg ? b.pin(end, "D") : b.port_pin(ram));
+    }
+  }
+}
+
 TEST(FastEngine, ChainOfInvertersMatchesTheTables) {
   Bench b;
   const auto in = b.netlist->add_input_port("in"), clk = b.netlist->add_input_port("clk"), out = b.netlist->add_output_port("out");
@@ -81,6 +233,16 @@ TEST(FastEngine, ChainOfInvertersMatchesTheTables) {
   fast::Engine engine(*b.netlist, constraints);
   engine.evaluate();
   ASSERT_EQ(engine.report().endpoints, 1u);
+
+  const auto chain = fast::logic_depth(*b.netlist);
+  ASSERT_EQ(chain.endpoints.size(), 1U);
+  auto pins = chain.trace(*b.netlist, chain.endpoints.front());
+  const auto replay = engine.estimate_path(pins);
+  ASSERT_EQ(replay.size(), 6U);
+  EXPECT_NEAR(replay.back().arrival_ps, std::max(engine.arrival(b.port_pin(out), 0, 0), engine.arrival(b.port_pin(out), 0, 1)), 1e-3);
+  EXPECT_NE(replay[1].transition, replay[2].transition);
+  pins.erase(pins.begin() + 1, pins.begin() + 3);
+  EXPECT_TRUE(engine.estimate_path(pins).empty());
 
   for (size_t k = 0; k < 2; ++k) {
     const double scale = b.scales[k];
@@ -243,6 +405,18 @@ TEST(FastEngine, CriticalityIsMeasuredAgainstTheWorstPath) {
   EXPECT_EQ(second.criticality(b.pin(dst_short, "D")), -1.f);
   EXPECT_EQ(second.criticality(b.pin(a1, "Y")), -1.f);
   EXPECT_NEAR(second.criticality(b.pin(dst_long, "D")), 1.0, 1e-4);
+
+  // The narrow window still excludes the shorter path after it starts
+  // failing. The depth pass protects both regardless of the cell work cap.
+  narrow.critical_targets = fast::Critical_target_policy{1, 1, true, true};
+  fast::Engine both(*b.netlist, single_clock(55), narrow);
+  both.evaluate();
+  EXPECT_LT(both.endpoint_setup_slack(b.pin(dst_short, "D")), 0);
+  EXPECT_GT(both.criticality(b.pin(dst_short, "D")), 0.5f);
+  EXPECT_EQ(both.setup_budget_ps(b.pin(dst_short, "D")), 55);
+  EXPECT_TRUE(std::ranges::any_of(both.contributing_arcs(), [&](const auto& arc) {
+    return arc.from == b.pin(a1, "A") && arc.to == b.pin(a1, "Y") && arc.input_transition != arc.output_transition && arc.relation > 0;
+  }));
 
   // When the target is met nothing is rebased: the SDC period is the reference.
   fast::Engine relaxed(*b.netlist, single_clock(1000), options);
@@ -470,8 +644,41 @@ TEST(FastEngine, TransparentLatchesBorrowAcrossOppositePhases) {
   const auto sink = b.pin(low, "D"), endpoint = b.pin(end, "D");
   engine.set_net_wire(b.netlist->net_of(sink), std::array{0.f}, std::array{sink}, std::array{4.f}, std::array{0.f});
   EXPECT_FLOAT_EQ(engine.settled_slack(endpoint), 55 - 7 - 8 - 12);
+  EXPECT_FALSE(engine.preserves_setup(mark, 1.0));
+  EXPECT_TRUE(engine.preserves_setup(mark, 0.0));
   engine.rollback(mark);
   EXPECT_FLOAT_EQ(engine.settled_slack(endpoint), 55 - 3 - 8 - 12);
+}
+
+TEST(FastEngine, LatchBehindClockInverterOpensOnTheOppositePhase) {
+  // Two active-high latches, the second gated by the inverted clock: a master and a slave, never transparent together.
+  const auto arc = [](std::string source, std::string kind, int delay) {
+    return "timing() { related_pin : " + source + "; timing_type : " + kind + "; timing_sense : positive_unate; cell_rise(scalar) { values(\""
+           + std::to_string(delay) + "\"); } cell_fall(scalar) { values(\"" + std::to_string(delay) + "\"); } } ";
+  };
+  Bench b({1}, "cell(HIGH) { latch(IQ,IQN) { enable : \"G\"; data_in : \"D\"; } pin(G) { direction : input; } pin(D) { direction : input; "
+               "timing() { related_pin : G; timing_type : setup_falling; rise_constraint(scalar) { values(\"2\"); } "
+               "fall_constraint(scalar) { values(\"2\"); } } } pin(Q) { direction : output; function : \"IQ\"; "
+                   + arc("D", "combinational", 8) + arc("G", "rising_edge", 5) + "} }");
+  const auto clk = b.netlist->add_input_port("clk");
+  const auto a = b.cell("FF"), high = b.cell("HIGH"), inv = b.cell("INV"), low = b.cell("HIGH"), end = b.cell("FF");
+  b.netlist->connect(b.port_pin(clk), b.pin(a, "CLK"));
+  b.netlist->connect(b.port_pin(clk), b.pin(end, "CLK"));
+  b.netlist->connect(b.port_pin(clk), b.pin(high, "G"));
+  b.netlist->connect(b.port_pin(clk), b.pin(inv, "A"));
+  b.link(inv, "Y", low, "G");
+  b.link(a, "Q", high, "D");
+  b.link(high, "Q", low, "D");
+  b.link(low, "Q", end, "D");
+  b.netlist->finalize();
+  auto c = fast::read_constraints("create_clock -period 100 -waveform {0 45} [get_ports clk]", {}, *b.netlist);
+  fast::Engine engine(*b.netlist, c);
+  engine.evaluate();
+  // The same numbers as an active-low latch on the true clock.
+  EXPECT_FLOAT_EQ(engine.endpoint_setup_slack(b.pin(high, "D")), 45 - 40 - 2);
+  EXPECT_FLOAT_EQ(engine.endpoint_setup_slack(b.pin(low, "D")), 100 - 48 - 2);
+  EXPECT_FLOAT_EQ(engine.endpoint_setup_slack(b.pin(end, "D")), 55 - 3 - 8 - 12);
+  EXPECT_FLOAT_EQ(engine.early_arrival(b.pin(low, "Q"), 0), 5);
 }
 
 TEST(FastEngine, RejectsMalformedPhaseAndRegisterGroupTables) {
@@ -1884,6 +2091,10 @@ TEST(FastEngine, ReportsOddInversionAtSequentialPin) {
   b.link(inv, "Y", ff, "CLK");
   b.netlist->finalize();
   auto c = single_clock(100);
+  fast::Engine ideal(*b.netlist, c);
+  ideal.evaluate();
+  EXPECT_TRUE(ideal.report().unsupported_clock_phase);
+  EXPECT_TRUE(std::ranges::any_of(ideal.report().unsupported, [](const auto& issue) { return issue.find("half-cycle") != std::string::npos; }));
   c.clocks.front().propagated = true;
   fast::Engine timer(*b.netlist, c);
   timer.evaluate();

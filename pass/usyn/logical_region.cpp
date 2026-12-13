@@ -958,7 +958,7 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
   };
   if (!valid_endpoint_options(o.endpoint) || !valid_residual_options(o.residual) || !o.max_nodes || !o.endpoint_work || eligible.size() > source.state.size()
       || (!domains.empty() && domains.size() != source.state.size()) || o.pair_candidates > 4096 || o.pair_choices > 8 || !o.pair_trials || o.pair_trials > 4096
-      || o.pair_inputs == 0 || o.pair_inputs > max_logical_inputs || !o.pair_work) {
+      || o.pair_inputs == 0 || o.pair_inputs > max_logical_inputs || !o.pair_work || o.selection_reserve_pct > 95) {
     result.reason = "invalid logical-region options or eligibility";
     return finish();
   }
@@ -1044,9 +1044,16 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
   // the endpoints the search chose.
   std::vector<bool> fell_back(eligible.size(), false);
   size_t searched = 0;
+  // Charge the whole selection loop against one share. A fixed reserve
+  // computed from today's credits would give a different floor on replay.
+  std::optional<Budget> selection;
+  if (o.selection_reserve_pct) {
+    selection = work.slice_percent(100 - o.selection_reserve_pct);
+  }
+  auto& selection_work = selection ? *selection : work;
   for (size_t i = 0; i < eligible.size(); ++i) {
     const auto si = eligible[i];
-    if (!work.spend()) {
+    if (!selection_work.spend()) {
       // No search credits left: every remaining endpoint keeps its identity.
       for (; i < eligible.size(); ++i) {
         Endpoint_report starved;
@@ -1068,11 +1075,11 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
     Endpoint_result found;
     bool valid = false;
     {
-      Slice search(work, o.endpoint_work, eligible.size() - i + 2);
+      Slice search(selection_work, o.endpoint_work, eligible.size() - i + 2);
       found = select_endpoint(current.logic.graph, source.state[si].d, source.state[si].name, protected_roots, rails, o.endpoint, search.work);
     }  // Charge search before validating its retained incumbent.
     {
-      Slice validation(work, o.endpoint_work);
+      Slice validation(selection_work, o.endpoint_work);
       valid = found.selected && validate_endpoint(current.logic.graph, *found.selected, o.endpoint, validation.work);
     }
     result.report.initial.push_back(found.report);
@@ -1085,6 +1092,9 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
     }
     current.endpoints.push_back(bind(si, *found.selected));
     ++searched;
+  }
+  if (selection) {
+    work.absorb(*selection);
   }
   std::optional<Logical_cost> initial;
   // With no searched endpoint the selection is the identity baseline, whose

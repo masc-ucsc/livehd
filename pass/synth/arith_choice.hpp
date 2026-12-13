@@ -28,6 +28,7 @@ inline constexpr arith::Mult_kind kMultiplierKinds[] = {arith::Mult_kind::tdm, a
     case arith::Adder_kind::cla   : return "cla";
     case arith::Adder_kind::cska  : return "cska";
     case arith::Adder_kind::prefix: return "prefix";
+    case arith::Adder_kind::sklansky: return "sklansky";
     case arith::Adder_kind::brent : return "brent";
   }
   return "rca";

@@ -80,6 +80,9 @@ void scale_to_technology(Sram_tech& tech, double not_area, double fo4_ps, double
 // whole-array update/reset or read, a loader image, an unknown size), or empty when one can.
 [[nodiscard]] std::string sram_macro_refusal(const hhds::Node_class& mem);
 
+// Check on the source graph, before the mapper can lower a large unsupported array.
+[[nodiscard]] std::string check_sram_arrays(const hhds::Graph& graph, uint64_t min_bits);
+
 struct Sram_macro {
   std::string name;
   uint64_t bits = 0, size = 0;

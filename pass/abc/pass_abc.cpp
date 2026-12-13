@@ -333,7 +333,7 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
   m.add_label_optional("verbose", "per-module ABC stats", "false");
   m.add_label_optional("stats", "report one mapped QoR row per (definition, color); incremental rows include resynth=1|0", "false");
   m.add_label_optional("adder",
-                       "auto|rca|cska|cla|prefix|brent: auto starts from rca (untimed) or brent (with a delay budget); it compares "
+                       "auto|rca|cska|cla|prefix|brent|sklansky: auto starts from rca (untimed) or brent (with a delay budget); it compares "
                        "mapped area or critical-path timing, including inlined arithmetic, only under synth.tune.profile=on",
                        "auto");
   m.add_label_optional("tune_profile", "INTERNAL: synth.tune.profile", "auto");
@@ -897,7 +897,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // `auto` starts from rca here; Region_driver picks Brent-Kung per region when that region has a delay budget.
   auto adder = livehd::synth::arith::parse_adder_kind(adder_s == "auto" ? "rca" : adder_s);
   if (!adder.has_value()) {
-    livehd::diag::err("pass.abc", "bad-adder", "io").msg("pass.abc: unknown adder '{}' (use rca|cska|cla|prefix|brent)", adder_s).fatal();
+    livehd::diag::err("pass.abc", "bad-adder", "io").msg("pass.abc: unknown adder '{}' (use rca|cska|cla|prefix|brent|sklansky)", adder_s).fatal();
     return;
   }
   // `auto` starts from the three-greedy column compressor: across the corpus it

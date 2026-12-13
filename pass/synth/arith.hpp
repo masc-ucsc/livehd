@@ -28,7 +28,7 @@
 
 namespace livehd::synth::arith {
 
-enum class Adder_kind { rca, cska, cla, prefix, brent };
+enum class Adder_kind { rca, cska, cla, prefix, brent, sklansky };
 
 inline std::optional<Adder_kind> parse_adder_kind(std::string_view s) {
   if (s == "rca") {
@@ -45,6 +45,9 @@ inline std::optional<Adder_kind> parse_adder_kind(std::string_view s) {
   }
   if (s == "brent") {
     return Adder_kind::brent;
+  }
+  if (s == "sklansky") {
+    return Adder_kind::sklansky;
   }
   return std::nullopt;
 }
@@ -207,7 +210,7 @@ inline Add_result<Bit> cla_add(Ops& ops, const std::vector<Bit>& a, const std::v
 // including non-power-of-two widths and a dynamic incoming carry. This is
 // Boolean construction only; it does not call an optimizer or mapper.
 template <class Bit, class Ops>
-inline Add_result<Bit> prefix_add(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, Bit cin) {
+inline Add_result<Bit> prefix_add(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, Bit cin, bool sklansky = false) {
   const size_t w = a.size();
   Add_result<Bit> r;
   r.sum.resize(w);
@@ -224,8 +227,14 @@ inline Add_result<Bit> prefix_add(Ops& ops, const std::vector<Bit>& a, const std
   for (size_t distance = 1; distance < w; distance *= 2) {
     const auto old_p = p, old_g = g;
     for (size_t i = distance; i < w; ++i) {
-      g[i] = ops.or_(old_g[i], ops.and_(old_p[i], old_g[i - distance]));
-      p[i] = ops.and_(old_p[i], old_p[i - distance]);
+      // Kogge-Stone combines every pair at this distance. Sklansky
+      // broadcasts the last prefix of the low half to the high half.
+      if (sklansky && !(i & distance)) {
+        continue;
+      }
+      const size_t low = sklansky ? (i & ~(distance - 1)) - 1 : i - distance;
+      g[i] = ops.or_(old_g[i], ops.and_(old_p[i], old_g[low]));
+      p[i] = ops.and_(old_p[i], old_p[low]);
     }
   }
   for (size_t i = 0; i < w; ++i) {
@@ -286,6 +295,7 @@ inline Add_result<Bit> build_add(Adder_kind kind, int block_size, Ops& ops, cons
     case Adder_kind::cska  : return cska_add(ops, a, b, cin, block_size);
     case Adder_kind::cla   : return cla_add(ops, a, b, cin, block_size);
     case Adder_kind::prefix: return prefix_add(ops, a, b, cin);
+    case Adder_kind::sklansky: return prefix_add(ops, a, b, cin, true);
     case Adder_kind::brent : return brent_add(ops, a, b, cin);
     case Adder_kind::rca   : break;
   }

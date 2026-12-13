@@ -22,13 +22,18 @@ endmodule
 ''')
 lib = Path('inou/lefdef/tests/data/sky130hd.lib')
 
-def synth(name, *sets, src=source):
+def synth(name, *sets, src=source, refusal=None):
     result = root / (name + '.json')
     cmd = ['lhd/lhd', 'synth', str(src), '--top', 'top', '--workdir', str(root / name), '--result-json', str(result),
            '--emit-dir', f'verilog:{root}/{name}_net', '--set', f'synth.liberty={lib}', '--set', 'synth.timing=false']
     for s in sets:
         cmd += ['--set', s]
     run = subprocess.run(cmd + ['--', '--compat=vcs'], capture_output=True, text=True, timeout=300)
+    if refusal is not None:
+        error = json.loads(result.read_text())['error']
+        assert run.returncode and error['class'] == 'unsupported' and refusal in error['message'], error
+        assert 'require_sram' in error['hint'], error
+        return run.stderr
     assert run.returncode == 0, (run.stdout[-2000:], run.stderr[-2000:])
     return run.stderr
 
@@ -66,6 +71,16 @@ err = synth('small', 'synth.memory=sram', src=small)
 assert '1 memories became macros' in err, err
 err = synth('min', 'synth.memory=sram', 'synth.memory.max_bits=100000', src=small)
 assert 'became macros' not in err, err
+
+# The strict policy fails before mapping an array with a whole-array reset.
+# The identical array without the reset must still become a macro at the cutoff.
+err = synth('strict', 'synth.memory=sram', 'synth.memory.max_bits=2048', 'synth.memory.require_sram=true', src=small)
+assert '1 memories became macros' in err, err
+reset = root / 'reset.v'
+reset.write_text(small.read_text().replace('input clk,', 'input clk, input rst,').replace(
+    'if (we)', 'if (rst) begin for (integer i = 0; i < 64; i = i + 1) mem[i] <= 0; end else if (we)'))
+synth('reset', 'synth.memory=sram', 'synth.memory.max_bits=2048', 'synth.memory.require_sram=true',
+      src=reset, refusal='cannot become an SRAM')
 
 # sram_fit (what synth.memory=auto does with synth.place): a macro only for a fakeram shape -- more than 4096 bits,
 # at least 32 entries, at most 2 ports. The 2 Kib memory, a shallow wide one and a 3-port one fold to flops.

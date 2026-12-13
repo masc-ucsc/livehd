@@ -13,8 +13,17 @@ namespace livehd::tmap {
 std::string Tmap_backend::recipe(const Backend_options& options) {
   auto recipe = std::format("tmap.native-v3|cuts={}|flow={}|exact={}|max_fanout={}{}|size={}", options.cut_limit, options.flow_rounds, options.exact_rounds,
                             options.max_fanout, options.post_fanout != 0 ? (options.post_cap_only ? "/post-cap" : "/post") : "", options.sizing ? 1 : 0);
+  if (options.choices.limit) {
+    recipe += std::format("|choices={}/{}", options.choices.limit, options.choices.producer);
+  }
+  if (options.adaptive_cuts) {
+    recipe += "|adaptive=1";
+  }
   if (options.timing_window_percent) {
     recipe += std::format("|cover_window={}", *options.timing_window_percent);
+  }
+  if (options.depth_max || options.depth_protect) {
+    recipe += std::format("|protect=1|depth={}", options.depth_max);
   }
   if (options.wire_cost) {
     recipe += std::format("|wire_cost={}", options.wire_cost);
@@ -82,6 +91,27 @@ synth::Region_plan Tmap_backend::plan(const synth::Region_ctx& ctx) {
   plan.custom_flow = false;
   plan.preserves_latches = true;  // the cover is combinational: every latch stays as crossed
   plan.recipe = recipe(base_);
+  if (base_.choices.limit) {
+    // Native design mapping has a single lane. Charge the same reservation on
+    // a cache hit as a miss so the next definition sees identical credits.
+    const uint64_t amount = std::min<uint64_t>(uint64_t{base_.choices.limit} * 65536, ctx.physical_boundary ? base_.choices.credits : ctx.input_ge * 256);
+    region_credits_ = std::min(amount, base_.choices.credits - assigned_);
+    assigned_ += region_credits_;
+    plan.recipe += std::format("|choice_work={}", region_credits_);
+  }
+  if (base_.feedback) {
+    plan.recipe += std::format("|guard={}|growth={}", base_.feedback->guard, base_.feedback->growth);
+    if (const auto it = base_.feedback->regions.find(ctx.rb.module_name); it != base_.feedback->regions.end()) {
+      const auto& region = it->second;
+      plan.recipe += std::format("|critical={}|launch={}", region.critical, region.launch);
+      for (const auto& [count, rc] : region.wire_by_fanout) {
+        plan.recipe += std::format("|wire{}={},{}", count, rc.first, rc.second);
+      }
+      for (const auto& [name, port] : region.ports) {
+        plan.recipe += std::format("|{}:{}={},{},{},{},{},{}", name.size(), name, port.arrival, port.slew, port.load, port.required, port.before, port.after);
+      }
+    }
+  }
   if (ctx.flow || ctx.pre) {
     plan.recipe += std::format("|flow_override={}|pre_override={}", ctx.flow.value_or(""), ctx.pre.value_or(""));
   }
@@ -142,6 +172,11 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   options.max_fanout = base_.post_fanout != 0 ? 0 : ctx.options.region_fanout.limit(base_.max_fanout);  // synthesis builds the trees after mapping
   options.size = base_.sizing;
   options.post_fanout = ctx.options.post_fanout;
+  options.depth_max = base_.depth_max;
+  options.depth_protect = base_.depth_protect;
+  options.choices = base_.choices;
+  options.choices.credits = region_credits_;
+  options.adaptive_cuts = base_.adaptive_cuts;
   options.wire_cost = base_.wire_cost;
   options.peephole = base_.peephole;
   options.admit = [&] { return admitted("native-map"); };
@@ -232,6 +267,89 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       }
     }
   }
+  if (const auto* boundary = ctx.physical_boundary; boundary && boundary->protect && library_->timed()) {
+    options.guard = boundary->guard;
+    options.growth = boundary->growth;
+    const auto& wire = boundary->wire;
+    for (const auto& [count, length] : wire.length_um) {
+      if (count && length > 0 && wire.capacitance_ff_um > 0 && wire.resistance_ohm_um >= 0) {
+        options.wire_by_fanout[count] = {length * wire.capacitance_ff_um, length * wire.resistance_ohm_um};
+      }
+    }
+    options.cover_wires |= !options.wire_by_fanout.empty();
+  }
+  std::optional<Map_options> control;
+  if (base_.feedback) {
+    options.guard = base_.feedback->guard;
+    options.growth = base_.feedback->growth;
+    const auto it = base_.feedback->regions.find(ctx.rb.module_name);
+    if (it != base_.feedback->regions.end() && !it->second.critical) {
+      options.depth_max = 0;
+      options.depth_protect = options.adaptive_cuts = false;
+      options.choices = {};
+    } else {
+      control = options;
+      control->depth_max = 0;
+      control->depth_protect = control->adaptive_cuts = false;
+      control->choices = {};
+      options.control = &*control;
+    }
+    if (options.control && ctx.rb.reuse_eligible && it != base_.feedback->regions.end()) {
+      const auto& profile = it->second;
+      const auto lookup = [&](const auto& decl, int bit) -> const synth::Depth_feedback::Port* {
+        const auto key = decl.bits <= 1 ? std::string(decl.name) : std::format("{}[{}]", decl.name, bit);
+        const auto found = profile.ports.find(key);
+        return found == profile.ports.end() ? nullptr : &found->second;
+      };
+      options.input_depth.resize(subject.sources.size());
+      options.downstream_depth.resize(subject.outputs.size());
+      const bool timing = library_->timed() && !options.cover_wires;
+      if (timing && !profile.wire_by_fanout.empty()) {
+        options.wire_by_fanout = profile.wire_by_fanout;
+        options.cover_wires = true;
+      }
+      livehd::diag::info("pass.tmap", "depth-choices", "time")
+          .msg("region {} measured ports {} launch {:.2f} ps", ctx.rb.module_name, profile.ports.size(), profile.launch)
+          .emit();
+      if (timing) {
+        options.arrival.resize(subject.sources.size());
+        options.input_slew_ps.resize(subject.sources.size(), library_->reference_slew_ps());
+        for (size_t i = subject.sources.size() - subject.latches; i < subject.sources.size(); ++i) {
+          options.arrival[i] = profile.launch;
+        }
+      }
+      for (size_t i = 0; i < blast.all_pi_order.size(); ++i) {
+        const auto [kind, index] = blast.all_pi_order[i];
+        if (kind != synth::Pi_kind::region_input) {
+          continue;
+        }
+        const auto [p, bit] = blast.pi_order.at(index);
+        if (const auto* port = lookup(ctx.rb.inputs.at(p), bit)) {
+          options.input_depth.at(i) = port->before;
+          if (timing) {
+            options.arrival.at(i) = port->arrival;
+            if (port->slew > 0) {
+              options.input_slew_ps.at(i) = port->slew;
+            }
+          }
+        }
+      }
+      for (size_t i = 0; i < blast.po_order.size(); ++i) {
+        const auto [p, bit] = blast.po_order[i];
+        if (const auto* port = lookup(ctx.rb.outputs.at(p), bit)) {
+          options.downstream_depth.at(i) = port->after;
+          if (timing && std::isfinite(port->required) && ctx.budget > 0) {
+            options.required.resize(subject.outputs.size(), ctx.budget);
+            options.required.at(i) = port->required;
+            options.output_load_ff.resize(subject.outputs.size(), library_->reference_load_ff());
+            if (port->load > 0) {
+              options.output_load_ff.at(i) = port->load;
+            }
+          }
+        }
+      }
+    }
+  }
   if (!admitted("native-map")) {
     resume();
     return std::nullopt;
@@ -265,6 +383,31 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   q.structure = structure;
   q.cover = std::move(result.roots);
   q.wired = static_cast<int>(result.stats.wired);
+  if (base_.choices.limit) {
+    const auto& s = result.stats;
+    livehd::diag::stat("pass.tmap", "depth-choices", "progress")
+        .msg("region {} windows {} alternatives {} work {}/{} selected {}", ctx.rb.module_name, s.windows, s.alternatives, s.choice_work, region_credits_,
+             s.choices_selected)
+        .emit();
+  }
+  if (livehd::diag::enabled("pass.tmap", "depth-cover")) {
+    const auto& s = result.stats;
+    for (size_t i = 0; i < s.fastest.arrival.size(); ++i) {
+      const auto& last = base_.peephole ? s.rewritten : s.recovered.rejected ? s.fastest : s.recovered;
+      const auto split = [&](const Cover_stage& stage) {
+        const auto& d = stage.parts.at(i);
+        return std::format("{:.3f}/{:.3f}/{:.3f}/{:.3f}", d.launch, d.logic, d.wire, d.buffer);
+      };
+      livehd::diag::info("pass.tmap", "depth-cover", "progress")
+          .msg("region {} output {} {} arrival/depth delay={:.3f}/{} recovery={:.3f}/{}{} peephole={:.3f}/{}{} launch/logic/wire/buffer={} -> {} -> {}",
+               ctx.rb.module_name, i, q.delay_ps ? "ps" : "levels", s.fastest.arrival[i], s.fastest.depth[i], s.recovered.arrival[i], s.recovered.depth[i],
+               s.recovered.rejected ? " rejected"
+               : s.restored_outputs ? std::format(" repaired({})", s.restored_outputs)
+                                    : "",
+               last.arrival[i], last.depth[i], base_.peephole ? (last.rejected ? " rejected" : "") : " off", split(s.fastest), split(s.recovered), split(last))
+          .emit();
+    }
+  }
   if (base_.peephole) {
     livehd::diag::info("pass.tmap", "peephole", "progress")
         .msg("region {}: peephole {} cone(s) to one cell, {} to two, {} shared input and {} output inverter(s) absorbed; {} cell(s) fewer, area {:.2f} -> {:.2f}",

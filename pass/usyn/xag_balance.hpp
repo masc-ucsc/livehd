@@ -54,9 +54,12 @@ struct Mux_balance_result {
 // min_arms stay as built. The rewrite is an exact identity whatever the
 // conditions, so no exclusivity proof is needed. It trades about one OR per
 // arm for logarithmic depth; the caller reprices the full result and decides.
+// per_chain keeps a tree only where it is shallower than the chain it replaces
+// and leaves every other chain as built, so one chain that would lose (a late
+// top-priority select) no longer decides for the whole graph.
 // Same snapshot contract as balance_xag: source order, all ports, no partial
 // publication, fixed work and node bounds.
 Mux_balance_result balance_mux_chains(const Xag& graph, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes = 2000000, uint32_t min_arms = 3,
-                                      uint32_t chain_limit = 256);
+                                      uint32_t chain_limit = 256, bool per_chain = false);
 
 }  // namespace livehd::usyn

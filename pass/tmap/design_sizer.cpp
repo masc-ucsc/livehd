@@ -633,6 +633,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
       // A move is kept when it gains total negative slack without losing worst slack, or the reverse, and puts no
       // pin of the cell over an electrical limit.
       const auto limits = electrical(engine, group);
+      const auto safe = [&](size_t mark) { return options.setup_guard < 0 || engine.preserves_setup(mark, options.setup_guard); };
       const auto gains = [&](float t, float w, float than_tns, float than_wns) {
         return ((t > than_tns + kGain && w >= than_wns - kTie) || (w > than_wns + kGain && t >= than_tns - kTie)) && electrical(engine, group) <= limits;
       };
@@ -658,7 +659,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
             fixed_pins[group] = true;
           } else {
             ++stats.trials;
-            if (const float t = engine.tns(), w = worst(); gains(t, w, tns, wns)) {
+            if (const float t = engine.tns(), w = worst(); gains(t, w, tns, wns) && safe(mark)) {
               rewires.push_back({group, pick->i, pick->j, 0});
               tns = t;
               wns = w;
@@ -689,7 +690,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
           }
           ++stats.trials;
           const float t = engine.tns(), w = worst(), raw = engine.wns();
-          if (met ? raw > met_slack + kGain && t >= tns - kTie && electrical(engine, group) <= limits : gains(t, w, tns, wns)) {
+          if ((met ? raw > met_slack + kGain && t >= tns - kTie && electrical(engine, group) <= limits : gains(t, w, tns, wns)) && safe(mark)) {
             rewires.push_back({group, i, 0, up.levels});
             tns = t;
             wns = w;
@@ -734,7 +735,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
         if (!attempt(engine, group, current, type)) {
           continue;
         }
-        if (const float t = engine.tns(), w = worst(); gains(t, w, best_tns, best_wns)) {
+        if (const float t = engine.tns(), w = worst(); gains(t, w, best_tns, best_wns) && safe(mark)) {
           best = type;
           best_tns = t;
           best_wns = w;

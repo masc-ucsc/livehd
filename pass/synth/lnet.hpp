@@ -18,6 +18,7 @@
 // output reaches. A cover (pass/usyn) is a coarse network over the same
 // boundary: one LUT per gate, with its SOP as side data.
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -141,6 +142,17 @@ private:
 // The combinational outputs of a network in CO order: its outputs, then its
 // latch inputs (kNone for a latch whose input was never set).
 [[nodiscard]] std::vector<Lid> combinational_outputs(const Lnet& net);
+
+// The native mapper asks the logical producer for alternate implementations
+// of a small, ordered cut after partitioning. All outputs must equal the same
+// replicated truth table. No persisted graph or graph node ids cross this API.
+struct Cut_choices {
+  using Truth = std::bitset<256>;  // bounded eight-leaf synthesis, independent of ordinary NP matches
+  using Build = std::function<std::optional<Lnet>(const Truth&, std::span<const float>, uint64_t&)>;
+  Build build;
+  uint64_t producer = 0, credits = 0;
+  uint32_t limit = 0;
+};
 
 struct Strash_options {
   // Keep an XOR as one 2-input node; false builds it from three ANDs.

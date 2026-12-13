@@ -250,8 +250,18 @@ std::optional<Mux_match> match_mux(const Xag& graph, Id id) {
   return std::nullopt;
 }
 
-Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes, uint32_t min_arms,
-                                      uint32_t chain_limit) {
+namespace {
+struct Rebuilt_chain {
+  Id root = 0;
+  uint32_t level = 0;       // of the rebuilt root
+  std::vector<Id> members;  // the root and every nested mux the chain absorbed
+};
+
+// One pass over the graph. A blocked mux neither starts nor continues a chain. With `rebuilt` set, the chain's
+// default joins the tree as its last, unconditional arm, so the merge that absorbs it needs no condition OR and a
+// late top-priority select stays two levels from the root, as in the chain.
+Mux_balance_result mux_round(const Xag& source, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes, uint32_t min_arms, uint32_t chain_limit,
+                             const std::vector<bool>& blocked, std::vector<Rebuilt_chain>* rebuilt) {
   Mux_balance_result result;
   if (!max_nodes || min_arms < 2 || chain_limit < min_arms || source.size() > max_nodes || outputs.size() > max_nodes) {
     return result;
@@ -287,7 +297,7 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
   // the parent mux itself read the arm: f ^ (s & (t ^ f)) reads its else arm
   // twice (outer and inner XOR) and its then arm once.
   const auto owned_mux = [&](Xsignal arm, uint64_t uses) -> std::optional<Mux_match> {
-    if (arm.id == 0 || refs[arm.id] != uses || protected_root[arm.id]) {
+    if (arm.id == 0 || refs[arm.id] != uses || protected_root[arm.id] || blocked[arm.id]) {
       return std::nullopt;
     }
     auto m = match_mux(source, arm.id);
@@ -324,6 +334,7 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
     std::vector<std::pair<Xsignal, Xsignal>> arms;  // (condition, value), highest priority first
     Xsignal fallback;
     bool inverted = false;
+    std::vector<Id> members;
   };
   std::vector<bool> needed(source.size());
   std::unordered_map<Id, Chain> chains;  // lookup only; never iterated
@@ -343,8 +354,9 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
       return result;
     }
     Chain chain;
-    if (auto root = match_mux(source, id)) {
+    if (auto root = blocked[id] ? std::optional<Mux_match>{} : match_mux(source, id)) {
       chain.inverted = root->inverted;
+      chain.members.push_back(id);
       auto current = *root;
       for (;;) {
         if (!work.spend()) {
@@ -358,11 +370,13 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
         }
         if (auto next = owned_mux(current.when_false, current.else_reads)) {
           chain.arms.push_back({current.select, current.when_true});
+          chain.members.push_back(current.when_false.id);
           current = *next;
           continue;
         }
         if (auto next = owned_mux(current.when_true, current.then_reads)) {  // s ? m : f == ~s ? f : m
           chain.arms.push_back({~current.select, current.when_false});
+          chain.members.push_back(current.when_true.id);
           current = *next;
           continue;
         }
@@ -422,11 +436,16 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
     struct Item {
       Xsignal condition, value;
       uint32_t arrival;
+      bool last = false;  // holds the default: its condition is unused
     };
     std::vector<Item> items;
     for (const auto& [c, v] : found->second.arms) {
       const auto tc = translated(c), tv = translated(v);
       items.push_back({tc, tv, std::max(level(tc), level(tv))});
+    }
+    if (rebuilt) {
+      const auto tf = translated(found->second.fallback);
+      items.push_back({tf, tf, level(tf), true});
     }
     // Greedy alphabetic pairing: merge the adjacent pair that is ready first.
     while (items.size() > 1) {
@@ -449,17 +468,21 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
       }
       const auto& hi = items[best];
       const auto& lo = items[best + 1];
-      const auto c = candidate.lor(hi.condition, lo.condition);
+      const bool last = lo.last;
+      const auto c = last ? hi.condition : candidate.lor(hi.condition, lo.condition);
       const auto v = mux2(hi.condition, hi.value, lo.value);
-      items[best] = {c, v, std::max(level(c), level(v))};
+      items[best] = {c, v, last ? level(v) : std::max(level(c), level(v)), last};
       items.erase(items.begin() + static_cast<std::ptrdiff_t>(best) + 1);
     }
     if (!work.spend(3) || candidate.size() + 3 > max_nodes) {
       result.status = Status::search_exhausted;
       return result;
     }
-    const auto root = mux2(items[0].condition, items[0].value, translated(found->second.fallback));
+    const auto root = items[0].last ? items[0].value : mux2(items[0].condition, items[0].value, translated(found->second.fallback));
     map[id] = found->second.inverted ? ~root : root;
+    if (rebuilt) {
+      rebuilt->push_back({id, level(map[id]), std::move(found->second.members)});
+    }
   }
   for (auto output : outputs) {
     result.outputs.push_back(translated(output));
@@ -467,5 +490,35 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
   result.graph = std::move(candidate);
   result.status = Status::feasible;
   return result;
+}
+}  // namespace
+
+Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes, uint32_t min_arms,
+                                      uint32_t chain_limit, bool per_chain) {
+  std::vector<bool> blocked(source.size());
+  if (!per_chain) {
+    return mux_round(source, outputs, work, max_nodes, min_arms, chain_limit, blocked, nullptr);
+  }
+  // A chain whose tree is no shallower than the chain was returns to its built form. That never raises a level
+  // another chain sees, so a few rounds settle; the caller still reprices and checks every output.
+  for (unsigned round = 0;; ++round) {
+    std::vector<Rebuilt_chain> rebuilt;
+    auto result = mux_round(source, outputs, work, max_nodes, min_arms, chain_limit, blocked, &rebuilt);
+    if (result.status != Status::feasible) {
+      return result;
+    }
+    bool again = false;
+    for (const auto& chain : rebuilt) {
+      if (chain.level >= source.node(chain.root).level) {
+        again = true;
+        for (const auto member : chain.members) {
+          blocked[member] = true;
+        }
+      }
+    }
+    if (!again || round == 7) {
+      return result;
+    }
+  }
 }
 }  // namespace livehd::usyn

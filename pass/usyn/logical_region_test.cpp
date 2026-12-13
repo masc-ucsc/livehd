@@ -1482,6 +1482,14 @@ TEST(LogicalRegion, SelectionsReplayIdenticallyAtTheirCreditFloorAndAbove) {
     o.endpoint_work = 4000000;
     o.pair_work = 4000000;
     replay_all(r, std::array{0U, 1U}, o, std::array{0U, 0U});
+    if (seed == 26) {
+      // A percentage reserve changes with the replay credits. The recorded
+      // floor must still reproduce the search at that smaller allowance.
+      for (const auto reserve : {50U, 95U}) {
+        o.selection_reserve_pct = reserve;
+        replay_all(r, std::array{0U, 1U}, o, std::array{0U, 0U});
+      }
+    }
   }
   uint32_t random = 391;
   const auto next = [&] {

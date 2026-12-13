@@ -220,6 +220,54 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
         }
       }
     }
+    if (!reference.sequential && !reference.memory && !reference.latch && inputs.size() <= 9) {
+      for (const auto& name : outputs) {
+        auto& out = types.pins_[type.first_pin + local.at(name)];
+        // The compact truth table ends at six variables. Evaluate the parsed function
+        // of a wider gate only once per type, including both cofactors of each input.
+        const size_t rows = size_t{1} << inputs.size();
+        std::array<uint8_t, 512> values{};
+        if (out.function) {
+          for (size_t i = 0; i < rows; ++i) {
+            values[i] = (*out.function >> i) & 1U;
+          }
+        } else if (const auto tree = liberty::function_tree(reference.pins.at(name).function, inputs)) {
+          std::vector<uint8_t> bits(tree->nodes.size());
+          for (size_t i = 0; i < rows; ++i) {
+            size_t index = 0;
+            for (const auto& n : tree->nodes) {
+              using Op = liberty::Function_node::Op;
+              switch (n.op) {
+                case Op::zero: bits[index] = 0; break;
+                case Op::one : bits[index] = 1; break;
+                case Op::pin : bits[index] = (i >> n.a) & 1U; break;
+                case Op::inv : bits[index] = !bits[n.a]; break;
+                case Op::and2: bits[index] = bits[n.a] & bits[n.b]; break;
+                case Op::or2 : bits[index] = bits[n.a] | bits[n.b]; break;
+                case Op::xor2: bits[index] = bits[n.a] ^ bits[n.b]; break;
+              }
+              ++index;
+            }
+            values[i] = bits[tree->root];
+          }
+        } else {
+          continue;
+        }
+        out.support.emplace();
+        for (size_t j = 0; j < inputs.size(); ++j) {
+          for (size_t i = 0; i < rows; ++i) {
+            if (values[i] != values[i ^ (size_t{1} << j)]) {
+              out.support->push_back(local.at(inputs[j]));
+              break;
+            }
+          }
+        }
+        if (out.support->size() == 1) {
+          out.identity = values[0] == 0;
+          out.inverting = !out.identity;
+        }
+      }
+    }
     constexpr uint64_t positive = 0xaaaaaaaaaaaaaaaaULL, negative = ~positive;
     if (type.sequential && !type.clock_gate && !reference.storage_state.empty()) {
       for (const auto& ck : inputs) {
@@ -240,6 +288,7 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
               continue;
             }
             const bool inverted = (next == negative) ^ (primary == negative || complement == positive);
+            types.pins_[type.first_pin + local.at(q)].negative_state = inverted;
             if (type.clock_shape.output != no_index && inverted) {
               continue;
             }
@@ -457,6 +506,9 @@ size_t Cell_types::bytes() const {
   }
   for (const auto& pin : pins_) {
     total += pin.name.capacity();
+    if (pin.support) {
+      total += of(*pin.support);
+    }
   }
   return total;
 }

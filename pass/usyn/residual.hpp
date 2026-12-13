@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <algorithm>
+
 #include "xag.hpp"
 
 namespace livehd::usyn {
@@ -30,11 +32,22 @@ struct Residual_options {
   uint32_t inserted = 2;
   uint64_t window_work = 100000;
   uint64_t stage_work = 20000000;
+  // Stage budgets grow with the network: a stage on N nodes gets max(stage_work, stage_work_per_node * N), so a
+  // large region is not held to the budget sized for a small one. 0 keeps stage_work alone.
+  uint64_t stage_work_per_node = 0;
+  uint64_t stage_budget(uint64_t nodes) const {
+    if (nodes && stage_work_per_node > unlimited_work / nodes) {
+      return unlimited_work;
+    }
+    return std::max(stage_work, stage_work_per_node * nodes);
+  }
   bool zero_gain = true;  // equal-cost rewrites must reduce depth
   bool npn4 = false;
   bool sweep = false;
   bool balance = false;
+  bool preserve_blocks = false;
   bool mux_balance = false;  // pass.usyn enables it by default
+  bool mux_balance_per_chain = false;  // keep each chain's tree only where that chain gets shallower
   bool rewrite = true;
   bool resubstitute = true;
   // pass.usyn.sat_sweep: simulation-guided SAT sweeping of the final CMOS

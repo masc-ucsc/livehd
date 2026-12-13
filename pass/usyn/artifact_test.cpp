@@ -418,6 +418,7 @@ TEST_F(Artifact, LogicalIdentityIncludesSourceAndPolicyButNoCreditsOrMappingConf
       [](auto& o) { o.feedback = false; },
       [](auto& o) { ++o.residual.depth_slack; },
       [](auto& o) { ++o.residual.window_work; },
+      [](auto& o) { o.residual.preserve_blocks = true; },
       [](auto& o) { o.residual.resubstitute = false; },
   };
   for (const auto& change : changes) {

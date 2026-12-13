@@ -47,6 +47,10 @@ struct Pin_type {
   Direction direction = Direction::input;
   bool clock = false;
   std::optional<uint64_t> function{};
+  // Exact support of the output function in local pin order (including wide gates).
+  std::optional<std::vector<uint16_t>> support{};
+  bool identity = false, inverting = false;
+  bool negative_state = false;  // storage complement relative to the sampled data input
 };
 
 struct Arc {

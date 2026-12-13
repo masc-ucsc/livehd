@@ -323,7 +323,7 @@ void Peephole::rebuild() {
     arr_[cell.output] = a;
     slew_[cell.output] = s > 0 ? s : lib_.reference_slew_ps();
   }
-  // The required times, relaxed by the worst miss as the mapper relaxes its target.
+  // Preserve frozen per-output bounds across every rebuild. Legacy mode shares the worst miss.
   double worst = 0;
   for (const auto s : boundary) {
     if (s != kNone) {
@@ -333,7 +333,7 @@ void Peephole::rebuild() {
   const auto wanted = [&](size_t at) { return at < opt_.required.size() ? opt_.required[at] : opt_.target > 0 ? opt_.target : worst; };
   double miss = 0;
   for (size_t at = 0; at < boundary.size(); ++at) {
-    if (boundary[at] != kNone) {
+    if (!opt_.fixed_bounds && boundary[at] != kNone) {
       miss = std::max(miss, arr_[boundary[at]] - wanted(at));
     }
   }
@@ -348,6 +348,10 @@ void Peephole::rebuild() {
   guard_ = opt_.guard * latest;
   if (!lib_.timed()) {
     guard_ = std::max(guard_, 1.0);
+  }
+  if (opt_.fixed_bounds) {
+    // The bound already contains the guard. Protect inputs exactly at it as well.
+    guard_ = kTimeEps;
   }
   for (auto it = order_.rbegin(); it != order_.rend(); ++it) {
     const auto& cell = net_.cells[*it];

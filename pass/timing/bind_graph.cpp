@@ -654,7 +654,7 @@ private:
     if (const auto found = input_bit_.find(name); found != input_bit_.end()) {
       return found->second;
     }
-    const auto cell = out_.netlist->add_input_port(name);
+    const auto cell = out_.netlist->add_input_port(name, true);
     add_port_row(name);
     const auto start = out_.netlist->pin(cell, 0u);
     if (fanout_) {

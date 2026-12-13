@@ -3,6 +3,13 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 load("//tools:regression.bzl", "cc_test", "py_test")
 
+cc_test(
+    name = "depth_choices_smoke",
+    srcs = ["depth_choices_smoke.cpp", "test_library.hpp"],
+    copts = COPTS,
+    deps = [":mapper", "//pass/usyn:depth_choices", "@googletest//:gtest_main"],
+)
+
 py_test(
     name = "guarded_cuts_test",
     srcs = [
@@ -41,6 +48,7 @@ genrule(
         ":mapper_srcs",
         "//pass/liberty:timing_model_sources",
         "//pass/synth:synth_salt",
+        "//pass/timing:virtual_tree.hpp",
     ],
     outs = ["tmap_salt.hpp"],
     visibility = ["//visibility:public"],  # //lhd:physical_salt hashes it
@@ -71,6 +79,7 @@ cc_library(
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
+        "//pass/timing:virtual_tree",
         "//pass/liberty:clock_function",
         "//pass/liberty:liberty_dff",
         "//pass/liberty:liberty_text",

@@ -4,6 +4,7 @@
 //   fast_timing_probe --lg DIR --top NAME --corner NAME=FILE[,FILE...] [--corner ...]
 //                     --clock-port PORT --period-ps P [--uncertainty-ps U] [--no-input-launch]
 //                     [--input-slew-ps S] [--output-delay-ps D --output-load-ff L] [--opentimer-json FILE]
+//                     [--path TEXT]
 //   fast_timing_probe --lg DIR --top NAME --corner NAME=FILE[,FILE...] --sdc FILE
 //
 // With --sdc the constraints come from the SDC file (run against the bound netlist, in the units of the first
@@ -13,6 +14,7 @@
 // read in place. A corner is one or more Liberty files, concatenated (a `.gz` goes through zcat).
 // With --opentimer-json (the timing.json of `lhd pass opentimer`) the worst slack, the total negative slack
 // and the longest arrival of OpenTimer are printed next to the engine's, as a diagnostic.
+// --path TEXT prints the path to the latest endpoint whose `instance:pin` name contains TEXT.
 #include <sys/resource.h>
 
 #include <algorithm>
@@ -66,7 +68,7 @@ double rss_mb() {
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string lg, top, clock_port, opentimer_json, sdc_file;
+  std::string lg, top, clock_port, opentimer_json, sdc_file, path_filter;
   double period = 0, uncertainty = 0, input_slew = 0, output_delay = 0, output_load = 0;
   bool input_launch = true, outputs = false;
   std::vector<std::string> corner_specs;
@@ -105,6 +107,8 @@ int main(int argc, char** argv) {
       opentimer_json = next();
     } else if (arg == "--sdc") {
       sdc_file = next();
+    } else if (arg == "--path") {
+      path_filter = next();
     } else {
       std::fprintf(stderr, "unknown argument %s\n", arg.c_str());
       return 2;
@@ -263,6 +267,27 @@ int main(int argc, char** argv) {
     longest = std::max(longest, arrival_at(pin));
   }
   std::printf("longest arrival at an endpoint: %.2f ps\n", longest);
+  if (!path_filter.empty()) {
+    const auto label = [&](uint32_t pin) {
+      const auto cell = bound.netlist->cell_of(pin);
+      return bound.cell_node[cell].is_invalid() ? std::string("port") : std::string(bound.name(cell)) + ":" + bound.netlist->pin_type(pin).name;
+    };
+    uint32_t chosen = fast::no_index;
+    for (const auto pin : engine.endpoint_pins()) {
+      if (label(pin).find(path_filter) != std::string::npos && (chosen == fast::no_index || arrival_at(pin) > arrival_at(chosen))) {
+        chosen = pin;
+      }
+    }
+    if (chosen == fast::no_index) {
+      std::printf("path: no endpoint contains %s\n", path_filter.c_str());
+    } else {
+      std::printf("path to %s: slack %.2f ps, clock %s\n", label(chosen).c_str(), engine.endpoint_setup_slack(chosen), engine.endpoint_clock(chosen).c_str());
+      for (const auto& point : engine.worst_path(chosen)) {
+        const auto type = bound.netlist->type_of(bound.netlist->cell_of(point.pin));
+        std::printf("  %9.2f %s %s (%s)\n", point.arrival_ps, point.transition ? "f" : "r", label(point.pin).c_str(), types.type(type).name.c_str());
+      }
+    }
+  }
   if (!opentimer_json.empty()) {
     rapidjson::Document doc;
     const auto text = read_file(opentimer_json);

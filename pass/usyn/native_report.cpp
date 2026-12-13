@@ -23,6 +23,7 @@ const char* adder_name(synth::arith::Adder_kind kind) {
     case synth::arith::Adder_kind::cska  : return "cska";
     case synth::arith::Adder_kind::cla   : return "cla";
     case synth::arith::Adder_kind::prefix: return "prefix";
+    case synth::arith::Adder_kind::sklansky: return "sklansky";
     case synth::arith::Adder_kind::brent : return "brent";
     case synth::arith::Adder_kind::rca   : break;
   }
