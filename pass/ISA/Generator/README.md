@@ -423,6 +423,39 @@ generated; the terms are.
 - **Not done:** the control layer is still written by hand (the plan keeps it so); MRET's and the six CSR kinds' Sail
   equations need their case splits by hand; G5b and G5c.
 
+## G5c stage 1 (done): RV64IMAC in Machine mode, mostly generation
+
+G5c gives LIFT Sail's RV64 model (`../RISCV/Sail_Refined_Simulator/README_RV64.md`, prefix `LIFTRV64Sail`). Stage 1,
+RV64IMAC with Zicsr, Zicntr and Zifencei in Machine mode, reuses G5a's reading unchanged: the intake makes the RV64
+model with a profile (`Sail/intake/generate.sh --profile rv64imac`), the reading reads its `execute_*`, this folder's
+`gen_isem_terms.py --profile rv64imac` writes the terms, and the RV64 `Arch_Model.execute` runs them.
+
+- **The reading with Sail as its own reference.** RV32's reading (G5a) reads under `Rel`, its expressions on
+  `Arch_Model`'s machine. The RV64 configuration (`LIFTRV64Sail/Sail_Bridge/ReadCfg.lean`, `sailRead64`) reads with
+  Sail's state as the reference and the effects: `sailIface64` for both. The terms are syntax, so `Arch_Model` runs
+  the same terms on its own machine. Sail's primitive actions are stepped through by the equations of `SailPrim s`
+  (assumed, about Sail alone) and equations proved for every state; the side condition `ReadSide` is RV32's kind.
+- **No shared change.** `ISem`, `ISemRead`, `ISemTable` and `ISemBridge` are unchanged. The script gained a profile;
+  its rv32imc output is the same. For RV64 it writes one dispatch per table (`semOf0` … `semOf10`, then `semOf`, the
+  first that takes the instruction): Lean's `match` on one long table of rows grows faster than linearly (a 69-row
+  RV64 dispatch took more than 6 GB and was stopped; tables of up to 34 rows build in seconds).
+- **The reservation of LR/SC**, the one piece of RV64IMAC's state outside the pc, registers, memory and CSRs, is read
+  and written at two CSR numbers no instruction reaches (0x8C0, 0x8C1; `check_CSR` refuses them). The intake's RV64
+  patch makes it Sail model state (two registers), so the reading sees writes to it.
+- **No kind is blocked.** 135 kinds are read (101 base, 34 compressed). 126 are proved by the bridge's proof
+  (`sail_read64.<NAME>`); SC.W, SC.D (the proof loop does not split an `if` in a `match` discriminant), the six CSR
+  kinds and MRET (Sail's CSR file and trap return, as RV32's hand proofs) are read and checked, not proved.
+
+| piece | hand-written | generated / read from Sail |
+|---|---|---|
+| Sail's RV64 model | `configs/rv64imac_lift.json`, `patches/sail-riscv-rv64imac/` (A's clauses, the reservation as state), `RiscvExtrasLIFT64.lean` | `Sail/model/LeanRV64IMAC` |
+| instruction bodies (135 kinds) | — | `LIFTRV64Sail/ISemTerms.lean` |
+| per-kind equation, `Arch_Model` side | — | by definition (`semOf.sound`, `sem_<NAME>.disp`) |
+| per-kind equation, Sail side | — (9 kinds not proved) | `sail_read64.<NAME>` (126 kinds), the bridge's proof |
+| configuration | `sailRead64`, `sailIface64`, `SailPrim`, `ReadSide`, the spelling lemmas (RV64's divisions, word shifts, `is_aligned_vaddr`, the AMO compares) | — |
+| rows | the tables of 135 kinds | the dispatches |
+| control layer | `LIFTRV64Sail/Arch_Model/` (fetch, decoder, traps, interrupts, CSR file, memory map, reset), the AMO fault fix-up | — |
+
 ## Can `Arch_Model` itself be generated from Sail's Lean output?
 
 G1 shows that `Arch_Model`'s instructions follow a small set of shapes (state passing, result pairs,
@@ -449,7 +482,8 @@ the decoder) is small and stays written by hand, mirroring Sail by name as now. 
 
 ## When
 
-- G2 is done (above). G5a is done (above); G5b (RV32 for SoomRV) and G5c (RV64) are next in the plan.
+- G2 is done (above). G5a is done (above); G5c stage 1 (RV64IMAC, Machine mode) is done (above); G5b (RV32 for
+  SoomRV) and G5c's later stages are next in the plan.
 - G3 starts with or right after M4 (`Fast_Engine` covers what `Arch_Model` covers).
 - An ISA without a formal spec cannot use the generator. It gets a hand-written `Arch_Model` as its spec,
   or route 2, which derives the model from the RTL and needs no ISA spec.

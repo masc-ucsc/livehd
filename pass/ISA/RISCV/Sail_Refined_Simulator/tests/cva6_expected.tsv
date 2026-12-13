@@ -1,0 +1,106 @@
+# CVA6 cv64a6_imafdc_sv39 (aa4f5a54, Verilator, tests/cva6/) against lift_run64 on riscv-tests: the expected result of
+# cva6_compare.py per program (LIFT G5c stage 1, recorded 2026-12-13). SAME: every event the same up to the explained
+# classes (cva6_compare.py's header). DIFF@<k>: the comparison ends at event <k>, for the reason given, each a core
+# deviation or out of stage 1's scope; none is a LIFT bug.
+# test	expected	class	reason
+rv64mi-p-ld-misaligned	SAME	-	-
+rv64mi-p-lh-misaligned	SAME	-	-
+rv64mi-p-lw-misaligned	SAME	-	-
+rv64mi-p-ma_addr	SAME	-	-
+rv64mi-p-mcsr	SAME	-	-
+rv64mi-p-sbreak	SAME	-	-
+rv64mi-p-sd-misaligned	SAME	-	-
+rv64mi-p-sh-misaligned	SAME	-	-
+rv64mi-p-sw-misaligned	SAME	-	-
+rv64mi-p-zicntr	SAME	-	-
+rv64ua-p-amoadd_d	SAME	-	-
+rv64ua-p-amoadd_w	SAME	-	-
+rv64ua-p-amoand_d	SAME	-	-
+rv64ua-p-amoand_w	SAME	-	-
+rv64ua-p-amomax_d	SAME	-	-
+rv64ua-p-amomaxu_d	SAME	-	-
+rv64ua-p-amomaxu_w	SAME	-	-
+rv64ua-p-amomax_w	SAME	-	-
+rv64ua-p-amomin_d	SAME	-	-
+rv64ua-p-amominu_d	SAME	-	-
+rv64ua-p-amominu_w	SAME	-	-
+rv64ua-p-amomin_w	SAME	-	-
+rv64ua-p-amoor_d	SAME	-	-
+rv64ua-p-amoor_w	SAME	-	-
+rv64ua-p-amoswap_d	SAME	-	-
+rv64ua-p-amoswap_w	SAME	-	-
+rv64ua-p-amoxor_d	SAME	-	-
+rv64ua-p-amoxor_w	SAME	-	-
+rv64ua-p-lrsc	SAME	-	-
+rv64uc-p-rvc	SAME	-	-
+rv64ui-p-add	SAME	-	-
+rv64ui-p-addi	SAME	-	-
+rv64ui-p-addiw	SAME	-	-
+rv64ui-p-addw	SAME	-	-
+rv64ui-p-and	SAME	-	-
+rv64ui-p-andi	SAME	-	-
+rv64ui-p-auipc	SAME	-	-
+rv64ui-p-beq	SAME	-	-
+rv64ui-p-bge	SAME	-	-
+rv64ui-p-bgeu	SAME	-	-
+rv64ui-p-blt	SAME	-	-
+rv64ui-p-bltu	SAME	-	-
+rv64ui-p-bne	SAME	-	-
+rv64ui-p-fence_i	SAME	-	-
+rv64ui-p-jal	SAME	-	-
+rv64ui-p-jalr	SAME	-	-
+rv64ui-p-lb	SAME	-	-
+rv64ui-p-lbu	SAME	-	-
+rv64ui-p-ld	SAME	-	-
+rv64ui-p-lh	SAME	-	-
+rv64ui-p-lhu	SAME	-	-
+rv64ui-p-lui	SAME	-	-
+rv64ui-p-lw	SAME	-	-
+rv64ui-p-lwu	SAME	-	-
+rv64ui-p-ma_data	SAME	-	-
+rv64ui-p-or	SAME	-	-
+rv64ui-p-ori	SAME	-	-
+rv64ui-p-sb	SAME	-	-
+rv64ui-p-sd	SAME	-	-
+rv64ui-p-sh	SAME	-	-
+rv64ui-p-simple	SAME	-	-
+rv64ui-p-sll	SAME	-	-
+rv64ui-p-slli	SAME	-	-
+rv64ui-p-slliw	SAME	-	-
+rv64ui-p-sllw	SAME	-	-
+rv64ui-p-slt	SAME	-	-
+rv64ui-p-slti	SAME	-	-
+rv64ui-p-sltiu	SAME	-	-
+rv64ui-p-sltu	SAME	-	-
+rv64ui-p-sra	SAME	-	-
+rv64ui-p-srai	SAME	-	-
+rv64ui-p-sraiw	SAME	-	-
+rv64ui-p-sraw	SAME	-	-
+rv64ui-p-srl	SAME	-	-
+rv64ui-p-srli	SAME	-	-
+rv64ui-p-srliw	SAME	-	-
+rv64ui-p-srlw	SAME	-	-
+rv64ui-p-sub	SAME	-	-
+rv64ui-p-subw	SAME	-	-
+rv64ui-p-sw	SAME	-	-
+rv64ui-p-xor	SAME	-	-
+rv64ui-p-xori	SAME	-	-
+rv64um-p-div	SAME	-	-
+rv64um-p-divu	SAME	-	-
+rv64um-p-divuw	SAME	-	-
+rv64um-p-divw	SAME	-	-
+rv64um-p-mul	SAME	-	-
+rv64um-p-mulh	SAME	-	-
+rv64um-p-mulhsu	SAME	-	-
+rv64um-p-mulhu	SAME	-	-
+rv64um-p-mulw	SAME	-	-
+rv64um-p-rem	SAME	-	-
+rv64um-p-remu	SAME	-	-
+rv64um-p-remuw	SAME	-	-
+rv64um-p-remw	SAME	-	-
+rv64mi-p-access	DIFF@83	core_deviation	the core fetches at 0x80000000800001f0 (no memory there) with no access fault; Sail and LIFT raise one, and the program passes; on the core it fails (FAIL(2))
+rv64mi-p-breakpoint	DIFF@88	core_deviation	the core has no debug triggers (SDTRIG off): tselect is an illegal CSR and the program fails (FAIL(2)); Sail's configuration has tselect (it reads back complemented: no trigger) and the program passes
+rv64mi-p-csr	DIFF@78	out_of_scope	the program probes User mode through mstatus.MPP; the core has U, stage 1 has not, so the two take the program's two paths
+rv64mi-p-illegal	DIFF@107	out_of_scope	the program tests Supervisor mode (vectored interrupts, TVM, TW) when misa says S; the core has S, stage 1 has not
+rv64mi-p-ma_fetch	DIFF@112	core_deviation	the program clears misa.C; Sail's configuration has a writable misa, the core's misa is read-only, so the two take the program's two paths (a profile setting)
+rv64mi-p-scall	DIFF@80	out_of_scope	the program probes User and Supervisor modes; the core has them, stage 1 has not

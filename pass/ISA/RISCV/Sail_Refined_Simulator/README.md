@@ -3,6 +3,10 @@
 The main route. It turns the official RISC-V spec into a fast simulator, and proves each step of
 the way.
 
+This README is about RV32 (prefix `LIFTRVSail`). The route's second ISA configuration, RV64IMAC in Machine mode
+(milestone G5c, prefix `LIFTRV64Sail`, the Linux CVA6 compared with it commit by commit), has its own README with its
+own "What is proved, and what is not": `README_RV64.md`.
+
 ## What is proved, and what is not
 
 Kept current: any commit that adds, widens or narrows a theorem, or removes an assumption, updates

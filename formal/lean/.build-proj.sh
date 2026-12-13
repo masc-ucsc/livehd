@@ -122,6 +122,7 @@ ROOTS=(
   LIFT.Audit
   LIFTRV.Audit
   LIFTRVSail.Audit
+  LIFTRV64Sail.Audit
   LIFTRVIla.Audit
   LIFTTxn.Audit
 )

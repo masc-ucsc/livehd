@@ -1,0 +1,31 @@
+--- a/corev_apu/tb/ariane_testharness.sv
++++ b/corev_apu/tb/ariane_testharness.sv
+@@ -822,6 +822,16 @@
+     .end_of_test_o(tracer_exit)
+   );
+ 
++  // per-commit RVFI trace (+rvfi_trace=<file>), added for trace comparison
++  rvfi_commit_tracer #(
++    .CVA6Cfg(CVA6Cfg),
++    .rvfi_instr_t(rvfi_instr_t)
++  ) i_rvfi_commit_tracer (
++    .clk_i(clk_i),
++    .rst_ni(rst_ni),
++    .rvfi_i(rvfi_instr)
++  );
++
+ `ifdef SPIKE_TANDEM
+     spike #(
+         .CVA6Cfg ( CVA6Cfg ),
+--- a/corev_apu/tb/ariane_tb.cpp
++++ b/corev_apu/tb/ariane_tb.cpp
+@@ -397,6 +397,9 @@
+     fprintf(stderr, "%s *** SUCCESS *** (tohost = 0) after %ld cycles\n", htif_argv[1], main_time);
+   }
+ 
++  // run SystemVerilog final blocks (flushes the RVFI commit trace)
++  top->final();
++
+   if (dtm) delete dtm;
+   if (jtag) delete jtag;
+ 

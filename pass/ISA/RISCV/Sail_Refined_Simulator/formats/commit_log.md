@@ -78,3 +78,28 @@ Known differences with Spike, each counted by `commit_diff.py` and not reported 
 
 With Sail's C emulator no class applies: the logs are the same (compressed instructions included,
 since M4's C slice).
+
+## RV64 (`lift_run64 <elf> log:commits:<file>`, LIFT G5c stage 1)
+
+The RV64 simulator (`README_RV64.md`) writes the same syntax at 64 bits, plus a line for each trap, so that a core's
+RVFI trace, which reports traps, can be compared with it (`tests/cva6_compare.py`):
+
+```
+core   0: <priv> 0x<pc16> (0x<insn>)[ x<rd> 0x<value16>][ c<number>_<name> 0x<value16>][ mem 0x<addr16>[ 0x<value>]]...
+core   0: <priv> 0x<pc16> (0x<insn>) exception <cause>
+core   0: <priv> 0x<pc16> exception <cause>
+core   0: <priv> 0x<pc16> interrupt <cause>
+```
+
+- `<pc16>`, `<value16>` and `<addr16>` have 16 hex digits; a store's value has 2 digits per byte stored (2, 4, 8 or 16).
+- A retired instruction's items are those of the RV32 log, with RV64's instructions: a word operation, `LD`, `LWU`
+  and `SD` and their compressed forms as the others; an AMO writes its register, then ` mem 0x<addr>` (its read) and
+  ` mem 0x<addr> 0x<value>` (the value it left in memory); LR ` mem 0x<addr>`; an SC that succeeds ` mem 0x<addr>
+  0x<value>`, one that fails no memory item (both write their register). MRET writes `c768_mstatus` (RV64 has no
+  `mstatush`).
+- `exception <cause>`: an instruction that trapped (an illegal instruction, ECALL, EBREAK, a misaligned or faulting
+  access), with Sail's cause code in decimal; with no instruction word, a fetch that failed. `interrupt <cause>`: a
+  step that took an interrupt. None of them retires; their CSR writes (`mepc`, `mcause`, `mtval`, `mstatus`) are not
+  logged.
+- `tests/commit_diff64.py` compares this log with sail_riscv_sim's trace (its trap lines dropped, as Sail's trapped
+  instructions are): the same on all 101 RV64 riscv-tests of `tests/oracle_riscv_tests_rv64.tsv`.

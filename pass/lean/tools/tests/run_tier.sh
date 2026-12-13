@@ -71,7 +71,9 @@
 #          oracle on riscv-tests against tests/oracle_riscv_tests.tsv; lift_sail_loop: Sail's own
 #          generated loop against the oracle's step driver on the same programs; lift_sail_regen: the model
 #          regenerated from Sail RISC-V byte for byte; lift_rv64_sail_oracle, lift_rv64_sail_riscv_tests,
-#          lift_rv64_sail_regen: the same for the RV64IMAC model, LIFT G5c), LIFT's Arch_Model against the Sail model step
+#          lift_rv64_sail_regen: the same for the RV64IMAC model, LIFT G5c; lift_rv64_bridge, lift_rv64_riscv_tests,
+#          lift_rv64_cva6: the RV64 bridge, lift_run64 on riscv-tests against Sail, and the Linux CVA6 against
+#          lift_run64 commit by commit, SKIP without a CVA6 build), LIFT's Arch_Model against the Sail model step
 #          by step (lift_lockstep: lift_lockstep built by lake, the harness's control, the self-tests,
 #          100 random programs and the decoder sweep; lift_lockstep_riscv_tests: riscv-tests, each the
 #          same to its end or up to its first compressed instruction), LIFT's simulator on riscv-tests
@@ -127,6 +129,9 @@
 #                each is a SKIP
 #   SPIKE, SAIL_SIM  the spike and sail_riscv_sim binaries, for lift_fast_diff (full); without them a
 #                SKIP
+#   CVA6_WORK or CVA6_TRACES  a CVA6 cv64a6_imafdc_sv39 Verilator build (pass/ISA/RISCV/
+#                Sail_Refined_Simulator/tests/cva6/build.sh) or the RVFI traces of an earlier run, for
+#                lift_rv64_cva6 (full); without them a SKIP
 #   SAIL_ROOT, SAIL_RISCV, z3 on PATH  the Sail toolchain (Sail/intake/generate.sh), for
 #                lift_sail_regen (full); without them a SKIP. lift_sail_oracle fetches lean-sail
 #                (network on the first run, or LEAN_SAIL_URL)
@@ -434,6 +439,25 @@ if [[ "$TIER" == full ]]; then
       bash "$SR/Sail/intake/check_intake.sh" "$OUT/out_lift_rv64_regen" --profile rv64imac
   else
     record lift_rv64_sail_regen SKIP 0 "SAIL_ROOT and SAIL_RISCV (the Sail toolchain) are not set"
+  fi
+  # LIFT G5c stage 1, RV64IMAC: the bridge (the reading of Sail's RV64 execute, the per-instruction theorems and their
+  # gate lines, the generated terms byte for byte), lift_run64 on RV64 riscv-tests against Sail (verdicts, steps,
+  # minstret; commit logs against sail_riscv_sim's with SAIL_SIM), and the Linux CVA6 against lift_run64 commit by
+  # commit (CVA6_WORK, a build of tests/cva6/build.sh, or CVA6_TRACES; SKIP without them)
+  run_test lift_rv64_bridge '^PASS rv64_bridge_test: .*gate lines with only propext' \
+    bash "$SR/tests/rv64_bridge_test.sh" "$OUT/out_lift_rv64_bridge"
+  if [[ -n "${RISCV_TESTS:-}" && -d "${RISCV_TESTS:-}" ]]; then
+    run_test lift_rv64_riscv_tests '^PASS rv64_riscv_tests: ' env NATROOT="$OUT/natroot_lift64" \
+      bash "$SR/tests/rv64_riscv_tests.sh" "$OUT/out_lift_rv64_rvt"
+    if [[ -n "${CVA6_WORK:-}" || -n "${CVA6_TRACES:-}" ]]; then
+      run_test lift_rv64_cva6 '^PASS rv64_cva6_test: ' env NATROOT="$OUT/natroot_lift64" \
+        bash "$SR/tests/rv64_cva6_test.sh" "$OUT/out_lift_rv64_cva6"
+    else
+      record lift_rv64_cva6 SKIP 0 "CVA6_WORK or CVA6_TRACES (a CVA6 build, tests/cva6/build.sh) is not set"
+    fi
+  else
+    record lift_rv64_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
+    record lift_rv64_cva6 SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
   fi
   if [[ -n "${CENSUS_ROWS:-}" && -n "${STAGE0:-}" ]]; then
     census_traces() {
