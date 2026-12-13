@@ -1,0 +1,11 @@
+# The reset toy with storage (tests/reset_all_test.sh): rstC refines rstCS; the negative control: the map claims m starts at 0
+impl rstC.dcert
+spec rstCS.dcert
+reset 0
+in rst_ni=1
+alpha c q
+alpha m m_o
+init c 0
+init m 0
+chan step sel:sel=0 resp:x allow:ok
+slot step in:go resp:in:x

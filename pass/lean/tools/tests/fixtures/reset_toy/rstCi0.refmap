@@ -1,0 +1,13 @@
+# The reset toy with storage (tests/reset_all_test.sh): the negative control of the invariant's base:
+# an invariant claims m is 0
+impl rstC.dcert
+spec rstCS.dcert
+reset 0
+inv rstCminv0.inv
+in rst_ni=1
+alpha c q
+alpha m m_o
+init c 0
+init m free
+chan step sel:sel=0 resp:x allow:ok
+slot step in:go resp:in:x

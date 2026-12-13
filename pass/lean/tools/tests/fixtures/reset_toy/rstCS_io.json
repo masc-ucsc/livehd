@@ -1,0 +1,24 @@
+{
+  "schema_version": 2,
+  "kind": "lean_design_io",
+  "top": "rstCS",
+  "runtime_input_arity": 3,
+  "inputs": [
+    {"name": "clk", "ordinal": 0, "width": 1, "used_by_model": false},
+    {"name": "sel", "ordinal": 1, "width": 1, "used_by_model": true},
+    {"name": "x", "ordinal": 2, "width": 3, "used_by_model": true}
+  ],
+  "outputs": [
+    {"name": "c_o", "ordinal": 0, "width": 3, "used_by_model": true},
+    {"name": "m_o", "ordinal": 1, "width": 3, "used_by_model": true},
+    {"name": "ok", "ordinal": 2, "width": 1, "used_by_model": true}
+  ],
+  "clocks": [
+    {"name": "clk", "ordinal": 0, "implicit": false}
+  ],
+  "flops": [
+    {"name": "c", "ordinal": 0, "width": 3, "sim": "c"},
+    {"name": "m", "ordinal": 1, "width": 3, "sim": "m"}
+  ],
+  "memories": []
+}

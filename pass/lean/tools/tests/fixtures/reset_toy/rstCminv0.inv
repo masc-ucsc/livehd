@@ -1,0 +1,3 @@
+# rstC invariant, the negative control (tests/reset_all_test.sh): m is 0 (true at power-on with m at
+# its reset value 0, false from a free start, never inductive)
+m0 oneof m=0

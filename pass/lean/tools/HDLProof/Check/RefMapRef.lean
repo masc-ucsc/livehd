@@ -105,6 +105,28 @@ theorem runRefMapOn_parts {rI rS : Sim} {DI DS : DesignCert} {sp : RefMapSpec} {
     exact ⟨RI, RS, Sim.stepper_sound hI, hAI, Sim.stepper_sound hS, hAS, hr⟩
   · cases hr
 
+/-- The refinement-map check from a start with free flops (`runRefMapOfS`), on routes `rI`, `rS`. -/
+def runRefMapOnS (rI rS : Sim) (DI DS : DesignCert) (sp : RefMapSpec) (s1 : StateM) (free : List Nat)
+    (pfIB : ByteArray) (pfIS : List (List ByteArray)) (pfB : ByteArray)
+    (pfS : List (List ByteArray)) : Bool :=
+  admitsWB DI && admitsWB DS &&
+    match rI.stepper DI, rS.stepper DS with
+    | some RI, some RS => runRefMapOfS DI DS RI RS sp s1 free pfIB pfIS pfB pfS
+    | _, _ => false
+
+theorem runRefMapOnS_parts {rI rS : Sim} {DI DS : DesignCert} {sp : RefMapSpec} {s1 : StateM}
+    {free : List Nat} {pfIB pfB : ByteArray} {pfIS pfS : List (List ByteArray)}
+    (h : runRefMapOnS rI rS DI DS sp s1 free pfIB pfIS pfB pfS = true) :
+    ∃ RI RS, MemResidual DI RI ∧ admitsWB DI = true ∧ MemResidual DS RS ∧ admitsWB DS = true
+      ∧ runRefMapOfS DI DS RI RS sp s1 free pfIB pfIS pfB pfS = true := by
+  unfold runRefMapOnS at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨hAI, hAS⟩, hr⟩ := h
+  split at hr
+  · rename_i RI RS hI hS
+    exact ⟨RI, RS, Sim.stepper_sound hI, hAI, Sim.stepper_sound hS, hAS, hr⟩
+  · cases hr
+
 theorem runSpecFactsOn_parts {r : Sim} {DS : DesignCert} {sp : RefMapSpec} {pfF : List ByteArray}
     (h : runSpecFactsOn r DS sp pfF = true) :
     ∃ RS, MemResidual DS RS ∧ admitsWB DS = true ∧ runSpecFactsOf DS RS sp pfF = true := by
@@ -166,6 +188,18 @@ theorem rm_denote (hrI : MemResidual DI RI) (hAI : admitsWB DI = true)
   have hconj := (rm_parts hchk).1
   have hside := (conjT_parts hconj).1
   have hinv := invT_all hrI hAI hconj hins
+  have hR : ∀ n, runtimeFullOKB DI (ins n) (traceM DI s0 ins n) (edgesAll DI) = true :=
+    fun n => runtime_of_invC hside (hinv n).1 (hinv n).2 (hins n)
+  exact fun n => (traceM_denote hAI hR n).2
+
+/-- The same for a check from a start with free flops, on every start `s0` of `s1`. -/
+theorem rm_denoteS {s1 : StateM} {free : List Nat} (hrI : MemResidual DI RI) (hAI : admitsWB DI = true)
+    (hchk : runRefMapOfS DI DS RI RS sp s1 free pfIB pfIS pfB pfS = true) (h0 : StartIn s1 free s0)
+    (hins : ∀ n, (ins n).toList.map BV.width = sp.inv.inW) :
+    ∀ n, outM DI s0 ins n = refOut DI (StateM.denote s0) ins n := by
+  have hconj := (rm_partsS hchk).1
+  have hside := (conjTS_parts hconj).1
+  have hinv := invTS_all hrI hAI hconj h0 hins
   have hR : ∀ n, runtimeFullOKB DI (ins n) (traceM DI s0 ins n) (edgesAll DI) = true :=
     fun n => runtime_of_invC hside (hinv n).1 (hinv n).2 (hins n)
   exact fun n => (traceM_denote hAI hR n).2
@@ -275,13 +309,44 @@ def RefMapCheckedOn (rI rS : Sim) (DI DS : DesignCert) (sp : RefMapSpec) (s0 : S
 def SpecFactsCheckedOn (r : Sim) (DS : DesignCert) (sp : RefMapSpec) : Prop :=
   ∃ pfF, runSpecFactsOn r DS sp pfF = true
 
-/-- What every refinement-map verdict says, the route left out: for some symbolic steps proved
-for the two certificates (`MemResidual`), some proofs pass `runRefMapOf`. -/
+/-- Some proofs pass the refinement-map check from a start with free flops (`runRefMapOfS`), on
+routes `rI`, `rS`: the statement of a theorem file emitted from a run whose start leaves the flops
+without a reset free (`sym_refmap refmap ... init:reset_free`). -/
+def RefMapCheckedOnS (rI rS : Sim) (DI DS : DesignCert) (sp : RefMapSpec) (s1 : StateM)
+    (free : List Nat) : Prop :=
+  ∃ pfIB pfIS pfB pfS, runRefMapOnS rI rS DI DS sp s1 free pfIB pfIS pfB pfS = true
+
+/-- **What every refinement-map verdict says** about the runs from one start `s0`, the route and the
+form of the check left out: the spec runs on its step (`admitsWB`), and on every input stream of the
+declared widths, the map's facts (`RefMapFacts`), the trace is `interpretDesign`'s, and with a causal
+part its causal facts (`RefMapFactsC`) from cycle 0. Every verdict form gives it (`.passes`): a check
+from `s0` itself, and a check from a start with free flops for every start `s0` it covers. -/
 def RefMapPasses (DI DS : DesignCert) (sp : RefMapSpec) (s0 : StateM) : Prop :=
-  ∃ (RI RS : Stepper) (pfIB : ByteArray) (pfIS : List (List ByteArray)) (pfB : ByteArray)
-    (pfS : List (List ByteArray)),
-    MemResidual DI RI ∧ admitsWB DI = true ∧ MemResidual DS RS ∧ admitsWB DS = true
-      ∧ runRefMapOf DI DS RI RS sp s0 pfIB pfIS pfB pfS = true
+  admitsWB DS = true ∧ ∀ ins : Nat → RuntimeInput, (∀ n, (ins n).toList.map BV.width = sp.inv.inW) →
+    RefMapFacts DI DS sp s0 ins
+    ∧ (∀ n, outM DI s0 ins n = refOut DI (StateM.denote s0) ins n)
+    ∧ ∀ c, sp.cz = some c → RefMapFactsC DI sp s0 ins c ∧ sp.R0 = 0
+
+/-- A passing `runRefMapOf` gives the facts. -/
+theorem RefMapPasses.of_check {DI DS : DesignCert} {RI RS : Stepper} {sp : RefMapSpec} {s0 : StateM}
+    {pfIB pfB : ByteArray} {pfIS pfS : List (List ByteArray)} (hrI : MemResidual DI RI)
+    (hAI : admitsWB DI = true) (hrS : MemResidual DS RS) (hAS : admitsWB DS = true)
+    (hc : runRefMapOf DI DS RI RS sp s0 pfIB pfIS pfB pfS = true) : RefMapPasses DI DS sp s0 := by
+  refine ⟨hAS, fun ins hins => ⟨runRefMapOf_sound hrI hAI hrS hAS hc hins, rm_denote hrI hAI hc hins,
+    fun c hcz => ⟨runRefMapOf_sound_c hrI hAI hrS hAS hc hins hcz, ?_⟩⟩⟩
+  have h := (rm_parts hc).2.1
+  unfold sideRM at h
+  simp only [Bool.and_eq_true, hcz, Option.isNone_some, Bool.false_or, beq_iff_eq] at h
+  exact h.2
+
+/-- A passing `runRefMapOfS` gives the facts on every start it covers. -/
+theorem RefMapPasses.of_checkS {DI DS : DesignCert} {RI RS : Stepper} {sp : RefMapSpec}
+    {s1 s0 : StateM} {free : List Nat} {pfIB pfB : ByteArray} {pfIS pfS : List (List ByteArray)}
+    (hrI : MemResidual DI RI) (hAI : admitsWB DI = true) (hrS : MemResidual DS RS)
+    (hAS : admitsWB DS = true) (hc : runRefMapOfS DI DS RI RS sp s1 free pfIB pfIS pfB pfS = true)
+    (h0 : StartIn s1 free s0) : RefMapPasses DI DS sp s0 :=
+  ⟨hAS, fun ins hins => ⟨runRefMapOfS_sound hrI hAI hrS hAS hc h0 hins, rm_denoteS hrI hAI hc h0 hins,
+    fun c hcz => ⟨runRefMapOfS_sound_c hrI hAI hc h0 hins hcz, causal_R0S hc hcz⟩⟩⟩
 
 /-- What every spec-facts verdict says, the route left out. -/
 def SpecFactsPass (DS : DesignCert) (sp : RefMapSpec) : Prop :=
@@ -292,13 +357,22 @@ theorem RefMapChecked.passes {sf wf sfS wfS : Nat} {DI DS : DesignCert} {sp : Re
     {s0 : StateM} (h : RefMapChecked sf wf sfS wfS DI DS sp s0) : RefMapPasses DI DS sp s0 := by
   obtain ⟨pfIB, pfIS, pfB, pfS, h⟩ := h
   obtain ⟨RI, RS, hrI, hAI, hrS, hAS, hc⟩ := runRefMapF_parts h
-  exact ⟨RI, RS, pfIB, pfIS, pfB, pfS, hrI, hAI, hrS, hAS, hc⟩
+  exact RefMapPasses.of_check hrI hAI hrS hAS hc
 
 theorem RefMapCheckedOn.passes {rI rS : Sim} {DI DS : DesignCert} {sp : RefMapSpec}
     {s0 : StateM} (h : RefMapCheckedOn rI rS DI DS sp s0) : RefMapPasses DI DS sp s0 := by
   obtain ⟨pfIB, pfIS, pfB, pfS, h⟩ := h
   obtain ⟨RI, RS, hrI, hAI, hrS, hAS, hc⟩ := runRefMapOn_parts h
-  exact ⟨RI, RS, pfIB, pfIS, pfB, pfS, hrI, hAI, hrS, hAS, hc⟩
+  exact RefMapPasses.of_check hrI hAI hrS hAS hc
+
+/-- **A verdict from a start with free flops passes on every start it covers**: every `s0` of
+`s1`'s shape that agrees with `s1` outside `free` (`StartIn`). -/
+theorem RefMapCheckedOnS.passes {rI rS : Sim} {DI DS : DesignCert} {sp : RefMapSpec}
+    {s1 : StateM} {free : List Nat} (h : RefMapCheckedOnS rI rS DI DS sp s1 free) {s0 : StateM}
+    (h0 : StartIn s1 free s0) : RefMapPasses DI DS sp s0 := by
+  obtain ⟨pfIB, pfIS, pfB, pfS, h⟩ := h
+  obtain ⟨RI, RS, hrI, hAI, hrS, hAS, hc⟩ := runRefMapOnS_parts h
+  exact RefMapPasses.of_checkS hrI hAI hrS hAS hc h0
 
 theorem SpecFactsChecked.passes {sf wf : Nat} {DS : DesignCert} {sp : RefMapSpec}
     (h : SpecFactsChecked sf wf DS sp) : SpecFactsPass DS sp := by
@@ -351,8 +425,9 @@ theorem passes_parts {DI DS : DesignCert} {sp : RefMapSpec} {s0 : StateM}
     (hins : ∀ n, (ins n).toList.map BV.width = sp.inv.inW) :
     admitsWB DS = true ∧ RefMapFacts DI DS sp s0 ins
       ∧ ∀ n, outM DI s0 ins n = refOut DI (StateM.denote s0) ins n := by
-  obtain ⟨RI, RS, _, _, _, _, hrI, hAI, hrS, hAS, hc⟩ := h
-  exact ⟨hAS, runRefMapOf_sound hrI hAI hrS hAS hc hins, rm_denote hrI hAI hc hins⟩
+  obtain ⟨hAS, hf⟩ := h
+  obtain ⟨h1, h2, -⟩ := hf ins hins
+  exact ⟨hAS, h1, h2⟩
 
 /-- The parts of a checked map (fp). -/
 theorem checked_parts {sf wf sfS wfS : Nat} {DI DS : DesignCert} {sp : RefMapSpec} {s0 : StateM}

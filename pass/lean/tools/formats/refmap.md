@@ -4,7 +4,7 @@ A `.refmap` file says how an implementation certificate refines a spec certifica
 stuttering. `proof/sym_refmap.lean` reads it in two modes:
 
 ```bash
-sym_refmap refmap    <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [init:reset] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
+sym_refmap refmap    <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [init:reset|reset_free] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
                      [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]       (with emit:f1: only)
 sym_refmap specfacts <file.refmap> [moore] [jobs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
                      [lit] [litS:<module>=<constant>]                                  (with emit:f1: only)
@@ -47,7 +47,21 @@ The **base** proves that `active` and the `init` constraints hold at cycle `rese
 all-zero state, or with `init:reset` from the power-on state (`initStateOf`: every flop at its reset
 value; the theorem file then defines `s0` as it). The invariant's base starts from the same state, and
 the verdict covers the runs from it: a design whose flops do not all reset to 0 starts where the
-hardware does after a reset. The implementation's **invariant** (`inv`) is proved first, by the
+hardware does after a reset.
+
+With `init:reset_free` the flops without a reset pin (a memory word, a datapath register) are free
+at the start: every other flop is at its reset value, and those hold any value, as after power-on or
+after a reset cycle that leaves them as they were. The invariant's base and the map's base start
+from a template state (`Sym.startT s0 free`: the flops outside `free` are `s0`'s constants, the flops
+in `free` variables), so their obligations hold for every such start (`runConjTOfS`,
+`runRefMapOfS`); the step obligations are the same as with one start. A map whose `init` line gives
+such a flop's spec register a constant then fails its base, and an invariant that fixes such a flop
+fails its base (`COUNTEREXAMPLE (invariant base)`). The verdict covers every start `s0'` that agrees
+with `s0` outside `free` and has its shape (`Sym.StartIn s0 free s0'`): `RefMapCheckedOnS.passes`
+gives `RefMapPasses` for each, the same statement a verdict from one start gives, so every theorem
+about verdicts applies. `Check.ResetAll` relates it to a reset in the middle of a run:
+`resetFreeB` (every flop outside `free` resets asynchronously, active low, on one input; decided)
+and `reset_next_startIn` (after a reset cycle the state is such a start). The implementation's **invariant** (`inv`) is proved first, by the
 conjunctive checker. Every step obligation assumes it at cycle `n`.
 
 The **spec facts** are checked once per spec, independently of any implementation:
@@ -240,7 +254,9 @@ emit a verdict file from a round that has already solved everything.
 
 ## Theorem files
 
-`emit:` writes a Lean file stating the verdict on the routes the run used:
+`emit:` writes a Lean file stating the verdict on the routes the run used (with `init:reset_free`
+always the route form `Check.RefMapCheckedOnS <impl route> <spec route> DI DS spec s0 free`, the
+check `runRefMapOnS`; the file defines `free`, the flops without a reset):
 - **fp on both designs:** `Check.RefMapChecked sf wf sf wf DI DS spec s0`
   (`Check.SpecFactsChecked sf wf DS spec`), the check `runRefMapF` (`runSpecFactsF`) on the
   fused route. `emit:` with no `sim:` runs on fp.

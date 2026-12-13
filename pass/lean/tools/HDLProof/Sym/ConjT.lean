@@ -545,6 +545,117 @@ def runConjTOf (D : DesignCert) (R : Stepper) (sp : ConjTSpec) (s0 : StateM) (pf
     && checkT sp s0 (baseRunC D R sp.plain s0) (stepRunC D R sp.plain)
          (sp.allCases.map fun c => (c, stepRunT D R sp c)) pfB pfS
 
+/-! ## A start with free flops
+
+The state after a reset cycle: every flop that resets holds its reset value, and a flop without a
+reset (a memory word, a datapath register) holds whatever it held before. The base of such a check
+starts from a TEMPLATE state (`startT`): the flops outside `free` are the constants `s1` holds, the
+flops in `free` are variables. A check that passes covers every start `s0` of `s1`'s shape that
+agrees with `s1` outside `free` (`StartIn`). -/
+
+/-- The start template: every flop of `s1` outside `free`, as the constant `s1` holds. -/
+def startT (s1 : StateM) (free : List Nat) : Tmpl :=
+  (s1.flops.toList.zipIdx.filter fun q => !free.contains q.2).map fun q => .cnst q.2 (bv_uint q.1)
+
+/-- `s0` is a start of `s1` with the flops `free` left free: the same memories, the same flop
+widths, and every flop outside `free` holds `s1`'s value. -/
+def StartIn (s1 : StateM) (free : List Nat) (s0 : StateM) : Prop :=
+  s0.mems = s1.mems ∧ s0.flops.toList.map BV.width = s1.flops.toList.map BV.width
+  ∧ ∀ (j : Nat) (b : BV), s1.flops[j]? = some b → j ∉ free → ∃ c, s0.flops[j]? = some c ∧ bv_uint c = bv_uint b
+
+theorem startIn_self (s1 : StateM) (free : List Nat) : StartIn s1 free s1 :=
+  ⟨rfl, rfl, fun _ b hb _ => ⟨b, hb, rfl⟩⟩
+
+theorem startT_holds {s1 s0 : StateM} {free : List Nat} (h : StartIn s1 free s0) :
+    ∀ x ∈ startT s1 free, x.Holds s0.flops := by
+  intro x hx
+  unfold startT at hx
+  obtain ⟨⟨b, j⟩, hq, rfl⟩ := List.mem_map.mp hx
+  rw [List.mem_filter] at hq
+  obtain ⟨hz, hf⟩ := hq
+  have hj : s1.flops[j]? = some b := by
+    have := List.mem_zipIdx_iff_getElem?.mp hz
+    simpa using this
+  have hnf : j ∉ free := by simpa using hf
+  exact h.2.2 j b hj hnf
+
+theorem startIn_stMatches {L : Shape} {s1 s0 : StateM} {free : List Nat} (h : StartIn s1 free s0)
+    (hm : StMatches L s1) : StMatches L s0 := by
+  obtain ⟨hmem, hw, -⟩ := h
+  obtain ⟨hf, hl, hs⟩ := hm
+  refine ⟨hw.trans hf, by rw [hmem]; exact hl, fun j m aw dw h1 h2 => hs j m aw dw (by rw [← hmem]; exact h1) h2⟩
+
+theorem startIn_full {D : DesignCert} {s1 s0 : StateM} {free : List Nat} (h : StartIn s1 free s0)
+    (hf : stateFullOKB D s1 = true) : stateFullOKB D s0 = true := by
+  obtain ⟨hmem, hw, -⟩ := h
+  have hsz : s0.flops.size = s1.flops.size := by
+    have := congrArg List.length hw; simpa using this
+  have hwj : ∀ j : Nat, (s0.flops[j]?).map BV.width = (s1.flops[j]?).map BV.width := by
+    intro j
+    have := congrArg (fun l => l[j]?) hw
+    simpa [List.getElem?_map] using this
+  unfold stateFullOKB stateOKB flopShapeOKB at *
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hf ⊢
+  obtain ⟨⟨h1, h2⟩, h3⟩ := hf
+  refine ⟨⟨by omega, fun idx hi => by rw [hmem]; exact h2 idx hi⟩, fun idx hi => ?_⟩
+  have h3i := h3 idx hi
+  have hj := hwj idx
+  cases hd : D.flops[idx]? with
+  | none => rw [hd] at h3i; simp at h3i
+  | some f =>
+    rw [hd] at h3i
+    cases hb1 : s1.flops[idx]? with
+    | none => rw [hb1] at h3i; simp at h3i
+    | some b1 =>
+      rw [hb1] at h3i hj
+      cases hb0 : s0.flops[idx]? with
+      | none => rw [hb0] at hj; simp at hj
+      | some b0 =>
+        rw [hb0] at hj
+        simp only [Option.map_some, Option.some.injEq] at hj
+        simp only [beq_iff_eq] at h3i ⊢
+        rw [hj]; exact h3i
+
+/-- The base run from the start template. -/
+def baseRunTS (D : DesignCert) (R : Stepper) (sp : ConjTSpec) (s1 : StateM) (free : List Nat) :
+    Except String (List StepO × SymSt) :=
+  unrollO D R sp.fuel sp.asmOut sp.asmIn sp.inW 1 (layoutSize sp.L) (stateVarT sp.L (startT s1 free) 0)
+    ⟨layoutSize sp.L + sp.inW.length, #[]⟩
+
+/-- BASE from the start template: some conjunct fails at cycle 0. -/
+def baseOblTS (sp : ConjTSpec) (s1 : StateM) (free : List Nat) (st : SymSt) (s : StepO) :
+    Option BVLogicalExpr :=
+  (sp.conjs.mapM (holdsE (stateVarT sp.L (startT s1 free) 0) s.2.1)).map fun ps =>
+    coi st (.gate .and s.1 (.not (conjE ps)))
+
+/-- The check over the runs, the base from the start template. -/
+def checkTS (sp : ConjTSpec) (s1 : StateM) (free : List Nat) (rb r0 : Except String (List StepO × SymSt))
+    (runs : List (Case × Except String (List StepO × SymSt))) (pfB : ByteArray)
+    (pfS : List (List ByteArray)) : Bool :=
+  (match rb with
+    | .ok ([s], st) =>
+        scopedB st && (match baseOblTS sp s1 free st s with | some φ => checkUnsat φ pfB | none => false)
+    | _ => false)
+  && (match r0 with
+    | .ok (a :: _, st) => scopedB st && decide (stateShapeOf a.2.2 = some sp.L)
+    | _ => false)
+  && (List.range sp.conjs.length).all fun t =>
+       (sp.casesOf t).zipIdx.all fun (cas, m) =>
+         match findRun runs cas with
+         | some (.ok ([a, b], st)) =>
+             scopedB st && (match stepOblT sp cas st a b t with
+               | some φ => checkUnsat φ ((pfS.getD t []).getD m ByteArray.empty)
+               | none => false)
+         | _ => false
+
+/-- **The conjunctive check from a start with free flops**: `runConjTOf` with the base from the
+start template of `s1` and `free`. -/
+def runConjTOfS (D : DesignCert) (R : Stepper) (sp : ConjTSpec) (s1 : StateM) (free : List Nat)
+    (pfB : ByteArray) (pfS : List (List ByteArray)) : Bool :=
+  sideOKC D sp.plain s1
+    && checkTS sp s1 free (baseRunTS D R sp s1 free) (stepRunC D R sp.plain)
+         (sp.allCases.map fun c => (c, stepRunT D R sp c)) pfB pfS
+
 /-! ## Soundness -/
 
 section
@@ -598,17 +709,20 @@ theorem conjT_parts (h : runConjTOf D R sp s0 pfB pfS = true) :
       | some φ => rw [ho] at h2; exact ⟨φ, rfl, checkUnsat_sound h2.2⟩
     · cases h2
 
-/-- The layout and the memory route's runtime shape hold at EVERY cycle (from
-the plain run, as in `Sym.Conj`). -/
-theorem invT_all (hres : MemResidual D R) (hA : admitsWB D = true)
-    (hchk : runConjTOf D R sp s0 pfB pfS = true) (hins : ∀ n, (ins n).toList.map BV.width = sp.inW) :
+/-- The layout and the memory route's runtime shape hold at every cycle of the run from `s0`, when
+they hold at `s0`: from the plain run (as in `Sym.Conj`), whose side conditions (`s1`'s, of which
+only the parts about the design and the inputs are used) hold. -/
+theorem invT_all_of (hres : MemResidual D R) (hA : admitsWB D = true) {s1 : StateM}
+    (hside : sideOKC D sp.plain s1 = true)
+    (hstepC : ∃ a rest st, stepRunC D R sp.plain = .ok (a :: rest, st) ∧ scopedB st = true
+        ∧ stateShapeOf a.2.2 = some sp.L)
+    (h0 : StMatches sp.L s0 ∧ stateFullOKB D s0 = true)
+    (hins : ∀ n, (ins n).toList.map BV.width = sp.inW) :
     ∀ n, StMatches sp.L (traceM D s0 ins n) ∧ stateFullOKB D (traceM D s0 ins n) = true := by
-  obtain ⟨hside, -, ⟨a, rest, stS, hrun, hsc, hshape⟩, -⟩ := conjT_parts hchk
+  obtain ⟨a, rest, stS, hrun, hsc, hshape⟩ := hstepC
   intro n
   induction n with
-  | zero =>
-      obtain ⟨hm, hf, _⟩ := sideOKC_parts hside
-      exact ⟨stMatchesB_sound hm, hf⟩
+  | zero => exact h0
   | succ n ih =>
       have rt := runtime_of_invC hside ih.1 ih.2 (hins n)
       refine ⟨?_, (resM_spec hA rt).2.2⟩
@@ -626,6 +740,15 @@ theorem invT_all (hres : MemResidual D R) (hA : admitsWB D = true)
           have : i = 0 := by omega
           subst this; simpa using rt)
       exact stateShapeOf_sound facts.2.2 hshape
+
+/-- The layout and the memory route's runtime shape hold at EVERY cycle (from
+the plain run, as in `Sym.Conj`). -/
+theorem invT_all (hres : MemResidual D R) (hA : admitsWB D = true)
+    (hchk : runConjTOf D R sp s0 pfB pfS = true) (hins : ∀ n, (ins n).toList.map BV.width = sp.inW) :
+    ∀ n, StMatches sp.L (traceM D s0 ins n) ∧ stateFullOKB D (traceM D s0 ins n) = true := by
+  obtain ⟨hside, -, hstepC, -⟩ := conjT_parts hchk
+  obtain ⟨hm, hf, _⟩ := sideOKC_parts hside
+  exact invT_all_of hres hA hside hstepC ⟨stMatchesB_sound hm, hf⟩ hins
 
 theorem mapM_holdsE_all {σ : Asg} {s so : SVal} {st : StateM} {outs : Array BV}
     (hr : SRel σ s (StateM.encStateM st)) (ho : SRel σ so (encBVs outs)) :
@@ -651,6 +774,78 @@ theorem hyps_eval {σ : Asg} {s so : SVal} {st : StateM} {outs : Array BV}
       rw [conjE, eval_and, holdsE_sound hr ho k e he, hyps_eval hr ho conjs hall idx es' hes']
       rw [(List.all_eq_true.mp hall) k (List.mem_of_getElem? hk)]
       rfl
+
+/-- **A STEP of the induction**, from the step obligations alone: when every conjunct holds at
+cycle `n` of the run from `s0` and the assumptions hold up to `n + 1`, every conjunct holds at
+`n + 1`. -/
+theorem conjT_step_of (hres : MemResidual D R) (hA : admitsWB D = true) {s1 : StateM}
+    (hside : sideOKC D sp.plain s1 = true)
+    (hstep : ∀ t, t < sp.conjs.length → ∀ cas ∈ sp.casesOf t, ∃ a b st,
+        stepRunT D R sp cas = .ok ([a, b], st) ∧ scopedB st = true
+        ∧ ∃ φ, stepOblT sp cas st a b t = some φ ∧ BVLogicalExpr.Unsat φ)
+    (hins : ∀ n, (ins n).toList.map BV.width = sp.inW)
+    (hinv : ∀ n, StMatches sp.L (traceM D s0 ins n) ∧ stateFullOKB D (traceM D s0 ins n) = true)
+    (n : Nat) (hasm : ∀ j, j ≤ n + 1 → asmBit (outM D s0 ins j) (ins j) sp.asmOut sp.asmIn = true)
+    (hprev : sp.conjs.all (·.holds (traceM D s0 ins n).flops (outM D s0 ins n)) = true) :
+    sp.conjs.all (·.holds (traceM D s0 ins (n + 1)).flops (outM D s0 ins (n + 1))) = true := by
+  have rt : ∀ n, runtimeFullOKB D (ins n) (traceM D s0 ins n) (edgesAll D) = true :=
+    fun n => runtime_of_invC hside (hinv n).1 (hinv n).2 (hins n)
+  have hrange := (sideOKC_parts hside).2.2.2.2.2
+  rw [List.all_eq_true]
+  intro k hk
+  obtain ⟨t, ht, rfl⟩ := List.getElem_of_mem hk
+  cases hgt : sp.conjs[t].holds (traceM D s0 ins (n + 1)).flops (outM D s0 ins (n + 1))
+  case true => rfl
+  case false =>
+  exfalso
+  -- the case the state at cycle n is in
+  obtain ⟨cas, hcasIn, hcase⟩ : ∃ cas ∈ sp.casesOf t, caseHolds (traceM D s0 ins n).flops cas = true := by
+    unfold ConjTSpec.casesOf
+    split
+    · rename_i s hsplit
+      split
+      · rename_i cs hcs
+        have hm := (List.all_eq_true.mp hprev) _ (List.mem_of_getElem? hcs)
+        simp only [ConjK.holds, List.any_eq_true] at hm
+        exact hm
+      · exact ⟨[], List.mem_singleton_self _, rfl⟩
+    · exact ⟨[], List.mem_singleton_self _, rfl⟩
+  obtain ⟨a, b, stS, hrunS, hscS, φ, hφ, huns⟩ := hstep t ht cas hcasIn
+  have hbS := (unrollO_extends 2 _ _ _ _ _ hrunS).1.1
+  let xs := stateVals (traceM D s0 ins n) ++ insVals ins n 2
+  have hxl : xs.length = stS.base := by
+    rw [← hbS, List.length_append, stateVals_length (hinv n).1, insVals_length hins]
+  obtain ⟨hc, hag⟩ := extendSt_agree hxl hscS
+  rw [AgreeAt_append, stateVals_length (hinv n).1, Nat.zero_add] at hag
+  have hT := tmplOf_holds (hinv n).1 hprev hcase
+  have hS := stateVarT_rel (hinv n).1 hag.1 hT
+  have facts := unrollO_sound hrange hres hA hins hc 2 n _ _ _ _ _ hrunS (.refl _)
+    (insVals_agree hins 2 hag.2) hS
+  have f0 := facts 0 (by simp) (fun i hi => by
+    have : i = 0 := by omega
+    subst this; simpa using rt n)
+  have f1 := facts 1 (by simp) (fun i hi => by
+    rcases Nat.lt_or_ge i 1 with h | h
+    · have : i = 0 := by omega
+      subst this; simpa using rt n
+    · have : i = 1 := by omega
+      subst this; simpa using rt (n + 1))
+  simp only [List.getElem_cons_zero, List.getElem_cons_succ, Nat.add_zero] at f0 f1
+  unfold stepOblT at hφ
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hφ
+  obtain ⟨hs, hhs, k', hk', g, hg, rfl⟩ := hφ
+  have hk'eq : k' = sp.conjs[t] := by
+    rw [List.getElem?_eq_getElem ht] at hk'; exact (Option.some.inj hk').symm
+  subst hk'eq
+  have hev := eval_coi hc (body := conjE [a.1, conjE hs, b.1, .not g]) (by
+    rw [eval_conjE]
+    simp only [List.all_cons, List.all_nil, Bool.and_true, eval_not]
+    rw [f0.1, f1.1, hyps_eval hS f0.2.1 sp.conjs hprev _ _ hhs,
+      holdsE_sound f0.2.2 f1.2.1 _ g hg, hgt]
+    have h0 := hasm n (by omega)
+    have h1 := hasm (n + 1) (Nat.le_refl _)
+    simp [h0, h1])
+  rw [huns] at hev; cases hev
 
 /-- **Conjunctive induction with register facts, case splits and substitution
 is sound.** -/
@@ -690,62 +885,109 @@ theorem runConjTOf_sound (hres : MemResidual D R) (hA : admitsWB D = true)
     rw [hunsB] at hev; cases hev
   | succ n ih =>
     intro hasm
-    have hprev := ih (fun j hj => hasm j (by omega))
-    rw [List.all_eq_true]
-    intro k hk
-    obtain ⟨t, ht, rfl⟩ := List.getElem_of_mem hk
-    cases hgt : sp.conjs[t].holds (traceM D s0 ins (n + 1)).flops (outM D s0 ins (n + 1))
+    exact conjT_step_of hres hA hside hstep hins hinv n hasm (ih (fun j hj => hasm j (by omega)))
+
+end
+
+section
+variable {D : DesignCert} {R : Stepper} {sp : ConjTSpec} {s0 : StateM} {pfB : ByteArray}
+  {pfS : List (List ByteArray)} {ins : Nat → RuntimeInput} {s1 : StateM} {free : List Nat}
+
+theorem conjTS_parts (h : runConjTOfS D R sp s1 free pfB pfS = true) :
+    sideOKC D sp.plain s1 = true
+    ∧ (∃ s st, baseRunTS D R sp s1 free = .ok ([s], st) ∧ scopedB st = true
+        ∧ ∃ φ, baseOblTS sp s1 free st s = some φ ∧ BVLogicalExpr.Unsat φ)
+    ∧ (∃ a rest st, stepRunC D R sp.plain = .ok (a :: rest, st) ∧ scopedB st = true
+        ∧ stateShapeOf a.2.2 = some sp.L)
+    ∧ (∀ t, t < sp.conjs.length → ∀ cas ∈ sp.casesOf t, ∃ a b st,
+        stepRunT D R sp cas = .ok ([a, b], st) ∧ scopedB st = true
+        ∧ ∃ φ, stepOblT sp cas st a b t = some φ ∧ BVLogicalExpr.Unsat φ) := by
+  unfold runConjTOfS checkTS at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨hside, ⟨hb, h0⟩, hs⟩ := h
+  refine ⟨hside, ?_, ?_, ?_⟩
+  · split at hb
+    · rename_i s st hrun
+      simp only [Bool.and_eq_true] at hb
+      refine ⟨s, st, hrun, hb.1, ?_⟩
+      cases ho : baseOblTS sp s1 free st s with
+      | none => rw [ho] at hb; exact absurd hb.2 (by simp)
+      | some φ => rw [ho] at hb; exact ⟨φ, rfl, checkUnsat_sound hb.2⟩
+    · cases hb
+  · split at h0
+    · rename_i a rest st hrun
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h0
+      exact ⟨a, rest, st, hrun, h0.1, h0.2⟩
+    · cases h0
+  · intro t ht cas hcas
+    rw [List.all_eq_true] at hs
+    have h1 := hs t (List.mem_range.mpr ht)
+    rw [List.all_eq_true] at h1
+    obtain ⟨m, hmlt, hm⟩ := List.getElem_of_mem hcas
+    have h2 := h1 (cas, m) (List.mem_zipIdx_iff_getElem?.mpr (List.getElem?_eq_some_iff.mpr ⟨hmlt, hm⟩))
+    simp only at h2
+    split at h2
+    · rename_i a b st hfind
+      have hrun := findRun_map (stepRunT D R sp) _ cas _ hfind
+      simp only [Bool.and_eq_true] at h2
+      refine ⟨a, b, st, hrun.symm, h2.1, ?_⟩
+      cases ho : stepOblT sp cas st a b t with
+      | none => rw [ho] at h2; exact absurd h2.2 (by simp)
+      | some φ => rw [ho] at h2; exact ⟨φ, rfl, checkUnsat_sound h2.2⟩
+    · cases h2
+
+/-- The layout and the runtime shape at every cycle of a run from a start of `s1`. -/
+theorem invTS_all (hres : MemResidual D R) (hA : admitsWB D = true)
+    (hchk : runConjTOfS D R sp s1 free pfB pfS = true) (h0 : StartIn s1 free s0)
+    (hins : ∀ n, (ins n).toList.map BV.width = sp.inW) :
+    ∀ n, StMatches sp.L (traceM D s0 ins n) ∧ stateFullOKB D (traceM D s0 ins n) = true := by
+  obtain ⟨hside, -, hstepC, -⟩ := conjTS_parts hchk
+  obtain ⟨hm, hf, _⟩ := sideOKC_parts hside
+  exact invT_all_of hres hA hside hstepC ⟨startIn_stMatches h0 (stMatchesB_sound hm), startIn_full h0 hf⟩ hins
+
+/-- **The conjunctive check from a start with free flops is sound**: on every run from every start
+`s0` of `s1` with the flops `free` free, every conjunct holds at every cycle whose assumptions up to
+it held. -/
+theorem runConjTOfS_sound (hres : MemResidual D R) (hA : admitsWB D = true)
+    (hchk : runConjTOfS D R sp s1 free pfB pfS = true) (h0 : StartIn s1 free s0)
+    (hins : ∀ n, (ins n).toList.map BV.width = sp.inW) :
+    ∀ n, (∀ j, j ≤ n → asmBit (outM D s0 ins j) (ins j) sp.asmOut sp.asmIn = true) →
+      sp.conjs.all (·.holds (traceM D s0 ins n).flops (outM D s0 ins n)) = true := by
+  obtain ⟨hside, ⟨sB, stB, hrunB, hscB, φB, hφB, hunsB⟩, -, hstep⟩ := conjTS_parts hchk
+  have hinv := invTS_all hres hA hchk h0 hins
+  have rt : ∀ n, runtimeFullOKB D (ins n) (traceM D s0 ins n) (edgesAll D) = true :=
+    fun n => runtime_of_invC hside (hinv n).1 (hinv n).2 (hins n)
+  have hrange := (sideOKC_parts hside).2.2.2.2.2
+  intro n
+  induction n with
+  | zero =>
+    intro hasm
+    cases hall : sp.conjs.all (·.holds (traceM D s0 ins 0).flops (outM D s0 ins 0))
     case true => rfl
     case false =>
     exfalso
-    -- the case the state at cycle n is in
-    obtain ⟨cas, hcasIn, hcase⟩ : ∃ cas ∈ sp.casesOf t, caseHolds (traceM D s0 ins n).flops cas = true := by
-      unfold ConjTSpec.casesOf
-      split
-      · rename_i s hsplit
-        split
-        · rename_i cs hcs
-          have hm := (List.all_eq_true.mp hprev) _ (List.mem_of_getElem? hcs)
-          simp only [ConjK.holds, List.any_eq_true] at hm
-          exact hm
-        · exact ⟨[], List.mem_singleton_self _, rfl⟩
-      · exact ⟨[], List.mem_singleton_self _, rfl⟩
-    obtain ⟨a, b, stS, hrunS, hscS, φ, hφ, huns⟩ := hstep t ht cas hcasIn
-    have hbS := (unrollO_extends 2 _ _ _ _ _ hrunS).1.1
-    let xs := stateVals (traceM D s0 ins n) ++ insVals ins n 2
-    have hxl : xs.length = stS.base := by
-      rw [← hbS, List.length_append, stateVals_length (hinv n).1, insVals_length hins]
-    obtain ⟨hc, hag⟩ := extendSt_agree hxl hscS
-    rw [AgreeAt_append, stateVals_length (hinv n).1, Nat.zero_add] at hag
-    have hT := tmplOf_holds (hinv n).1 hprev hcase
-    have hS := stateVarT_rel (hinv n).1 hag.1 hT
-    have facts := unrollO_sound hrange hres hA hins hc 2 n _ _ _ _ _ hrunS (.refl _)
-      (insVals_agree hins 2 hag.2) hS
-    have f0 := facts 0 (by simp) (fun i hi => by
-      have : i = 0 := by omega
-      subst this; simpa using rt n)
-    have f1 := facts 1 (by simp) (fun i hi => by
-      rcases Nat.lt_or_ge i 1 with h | h
-      · have : i = 0 := by omega
-        subst this; simpa using rt n
-      · have : i = 1 := by omega
-        subst this; simpa using rt (n + 1))
-    simp only [List.getElem_cons_zero, List.getElem_cons_succ, Nat.add_zero] at f0 f1
-    unfold stepOblT at hφ
-    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hφ
-    obtain ⟨hs, hhs, k', hk', g, hg, rfl⟩ := hφ
-    have hk'eq : k' = sp.conjs[t] := by
-      rw [List.getElem?_eq_getElem ht] at hk'; exact (Option.some.inj hk').symm
-    subst hk'eq
-    have hev := eval_coi hc (body := conjE [a.1, conjE hs, b.1, .not g]) (by
-      rw [eval_conjE]
-      simp only [List.all_cons, List.all_nil, Bool.and_true, eval_not]
-      rw [f0.1, f1.1, hyps_eval hS f0.2.1 sp.conjs hprev _ _ hhs,
-        holdsE_sound f0.2.2 f1.2.1 _ g hg, hgt]
-      have h0 := hasm n (by omega)
-      have h1 := hasm (n + 1) (Nat.le_refl _)
-      simp [h0, h1])
-    rw [huns] at hev; cases hev
+    have hbB := (unrollO_extends 1 _ _ _ _ _ hrunB).1.1
+    let xs := stateVals (traceM D s0 ins 0) ++ insVals ins 0 1
+    have hxl : xs.length = stB.base := by
+      rw [← hbB, List.length_append, stateVals_length (hinv 0).1, insVals_length hins]; simp
+    obtain ⟨hc, hag⟩ := extendSt_agree hxl hscB
+    rw [AgreeAt_append, stateVals_length (hinv 0).1, Nat.zero_add] at hag
+    have hS := stateVarT_rel (hinv 0).1 hag.1 (startT_holds h0)
+    have facts := unrollO_sound hrange hres hA hins hc 1 0 _ _ _ _ _ hrunB (.refl _)
+      (fun j hj => by simpa using insVals_agree hins 1 hag.2 j hj) hS 0 (by simp)
+      (fun i _ => by simpa using rt i)
+    simp only [List.getElem_cons_zero, Nat.zero_add] at facts
+    unfold baseOblTS at hφB
+    simp only [Option.map_eq_some_iff] at hφB
+    obtain ⟨ps, hps, rfl⟩ := hφB
+    have hev := eval_coi hc (body := .gate .and sB.1 (.not (conjE ps))) (by
+      rw [eval_and, eval_not, facts.1, mapM_holdsE_all hS facts.2.1 _ _ hps]
+      rw [hall]
+      simpa using hasm 0 (Nat.le_refl 0))
+    rw [hunsB] at hev; cases hev
+  | succ n ih =>
+    intro hasm
+    exact conjT_step_of hres hA hside hstep hins hinv n hasm (ih (fun j hj => hasm j (by omega)))
 
 end
 

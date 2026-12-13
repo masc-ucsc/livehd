@@ -216,5 +216,27 @@ namespace HDLProof
 -- The template language's generic family: a coarser point allows what a finer one does.
 #audit_axioms Abstraction.Templates.cap_mono
 #audit_axioms Abstraction.Templates.bag_of_fifo
+-- A start with free flops (the flops without a reset keep any value after a reset): the
+-- conjunctive check and the refinement-map check from the start template, what the step proofs
+-- share with the checks from one start, the route-free statement every verdict gives, and a
+-- reset cycle on a design with flops without a reset.
+#audit_axioms Sym.startT_holds
+#audit_axioms Sym.startIn_stMatches
+#audit_axioms Sym.startIn_full
+#audit_axioms Sym.invT_all_of
+#audit_axioms Sym.conjT_step_of
+#audit_axioms Sym.runConjTOfS_sound
+#audit_axioms Check.rm_step_of
+#audit_axioms Check.rm_step_c_of
+#audit_axioms Check.runRefMapOfS_sound
+#audit_axioms Check.runRefMapOfS_sound_c
+#audit_axioms Check.rm_denoteS
+#audit_axioms Check.RefMapPasses.of_check
+#audit_axioms Check.RefMapPasses.of_checkS
+#audit_axioms Check.RefMapCheckedOnS.passes
+#audit_axioms Check.resetFree_next
+#audit_axioms Check.next_flopsW
+#audit_axioms Check.reset_next_startIn
+#audit_axioms Check.refState_after_reset_free
 
 end HDLProof

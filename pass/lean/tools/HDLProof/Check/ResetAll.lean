@@ -261,4 +261,141 @@ theorem refOut_after_reset {D : DesignCert} {k : Nat} (h : resetAllB D k = true)
   simp only [HDLProof.Sym.refOut]
   rw [refState_after_reset h hi n]
 
+
+/-! ## Flops without a reset
+
+A design may keep some flops without a reset (a memory word, a datapath register): a reset cycle
+returns every other flop to its reset value, and those keep whatever the cycle gives them. After a
+reset cycle the state is then a start of the power-on state with those flops free
+(`Sym.StartIn (initStateOf D) free`), the start a verdict from `runRefMapOfS` covers
+(`refState_after_reset_free`). -/
+
+/-- **Every flop of `D` outside `free` resets asynchronously, active low, on input `k`, and `D` has
+no memory** (`resetAllB` for the flops outside `free`); a flop in `free` may have no reset. A decided
+check of the certificate. -/
+def resetFreeB (D : DesignCert) (k : Nat) (free : List Nat) : Bool :=
+  D.memories.size == 0 && (List.range D.flops.size).all fun j =>
+    free.contains j ||
+      (match D.flops[j]? with
+       | some f => f.asyncReset && f.resetActiveLow &&
+           (match f.resetPin with
+            | some r => pinLowB D k r
+            | none => false)
+       | none => false)
+
+theorem resetFreeB_mems {D : DesignCert} {k : Nat} {free : List Nat} (h : resetFreeB D k free = true) :
+    D.memories = #[] := by
+  unfold resetFreeB at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  exact Array.eq_empty_of_size_eq_zero h.1
+
+theorem resetFreeB_flop {D : DesignCert} {k : Nat} {free : List Nat} (h : resetFreeB D k free = true)
+    {j : Nat} (hj : j < D.flops.size) (hf : j ∉ free) :
+    D.flops[j].asyncReset = true ∧ D.flops[j].resetActiveLow = true ∧ ∃ r, D.flops[j].resetPin = some r
+      ∧ pinLowB D k r = true := by
+  unfold resetFreeB at h
+  simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
+  have hj' := h.2 j hj
+  have hc : free.contains j = false := by simpa using hf
+  rw [hc, Bool.false_or, Array.getElem?_eq_getElem hj] at hj'
+  simp only [Bool.and_eq_true] at hj'
+  obtain ⟨⟨ha, hl⟩, hp⟩ := hj'
+  refine ⟨ha, hl, ?_⟩
+  cases hr : D.flops[j].resetPin with
+  | none => rw [hr] at hp; cases hp
+  | some r => rw [hr] at hp; exact ⟨r, rfl, hp⟩
+
+/-- **A reset cycle, the flops outside `free`**: with input `k` 0, each takes its reset value. -/
+theorem resetFree_next {D : DesignCert} {k : Nat} {free : List Nat} (h : resetFreeB D k free = true)
+    (e : ClockEdges) {i : RuntimeInput} (hi : i[k]? = some (mk_bv 1 0)) (s : RuntimeState)
+    {j : Nat} (hj : j < D.flops.size) (hf : j ∉ free) :
+    (interpretDesign D e i s).nextState.flops[j]? = some (mk_bv D.flops[j].width D.flops[j].resetValue) := by
+  obtain ⟨ha, hl, r, hr, hp⟩ := resetFreeB_flop h hj hf
+  simp only [interpretDesign, Array.getElem?_mapIdx, Array.getElem?_eq_getElem hj, Option.map_some,
+    Option.some.injEq]
+  apply flop_async_reset _ ha
+  simp only [resetOn, hr, hl]
+  have := pinLow_sound hp hi s
+  simp only [stepEnv] at this
+  rw [this]; rfl
+
+/-- A state whose flops have the widths `D` declares. -/
+def FlopsW (D : DesignCert) (s : RuntimeState) : Prop :=
+  s.flops.toList.map BV.width = D.flops.toList.map FlopDesc.width
+
+/-- A step keeps the declared flop widths: a reset or a capture writes a value of the flop's width,
+a hold keeps the stored one. -/
+theorem next_flopsW {D : DesignCert} {s : RuntimeState} (hw : FlopsW D s) (e : ClockEdges)
+    (i : RuntimeInput) : FlopsW D (interpretDesign D e i s).nextState := by
+  unfold FlopsW at hw ⊢
+  have hsz : s.flops.size = D.flops.size := by
+    have := congrArg List.length hw; simpa using this
+  apply List.ext_getElem
+  · simp [interpretDesign]
+  · intro j h1 h2
+    have hjD : j < D.flops.size := by simpa [interpretDesign] using h1
+    have hjs : j < s.flops.size := by omega
+    simp only [interpretDesign, List.getElem_map, Array.getElem_toList, Array.getElem_mapIdx]
+    rw [srcFlopNext_eq]
+    split
+    · simp [mk_bv]
+    · split
+      · simp [bv_resize]
+      · have hwj : s.flops[j].width = D.flops[j].width := by
+          have := congrArg (fun l => l[j]?) hw
+          simpa [List.getElem?_map, Array.getElem?_eq_getElem hjs, Array.getElem?_eq_getElem hjD] using this
+        simp only [flopHeld, Array.getElem?_eq_getElem hjs, Option.getD_some]
+        exact hwj
+
+theorem refState_flopsW {D : DesignCert} {r0 : RuntimeState} (hw : FlopsW D r0)
+    (ins : Nat → RuntimeInput) : ∀ n, FlopsW D (HDLProof.Sym.refState D r0 ins n)
+  | 0 => hw
+  | n + 1 => next_flopsW (refState_flopsW hw ins n) _ _
+
+/-- **A reset cycle on a design with flops without a reset**: with input `k` 0, the next state (as
+a memory-free `StateM`) is a start of the power-on state `initStateOf D` with the flops `free` free,
+and it denotes the next state. -/
+theorem reset_next_startIn {D : DesignCert} {k : Nat} {free : List Nat} (h : resetFreeB D k free = true)
+    (e : ClockEdges) {i : RuntimeInput} (hi : i[k]? = some (mk_bv 1 0)) {s : RuntimeState}
+    (hw : FlopsW D s) :
+    HDLProof.Sym.StartIn (Projection.HwMem.initStateOf D) free
+        ⟨(interpretDesign D e i s).nextState.flops, #[]⟩
+      ∧ Projection.StateM.denote ⟨(interpretDesign D e i s).nextState.flops, #[]⟩
+          = (interpretDesign D e i s).nextState := by
+  have hm := resetFreeB_mems h
+  have hwns := next_flopsW hw e i
+  refine ⟨⟨?_, ?_, ?_⟩, ?_⟩
+  · simp [Projection.HwMem.initStateOf, Projection.HwMem.initMemsOf, hm]
+  · unfold FlopsW at hwns
+    simp only at hwns ⊢
+    rw [hwns]
+    simp [Projection.HwMem.initStateOf, Projection.HwMem.initFlopsOf, Array.toList_map, List.map_map]
+  · intro j b hb hf
+    have hj : j < D.flops.size := by
+      have := Compiler.StateSpec.lt_size_of_getElem? hb
+      simpa [Projection.HwMem.initStateOf, Projection.HwMem.initFlopsOf] using this
+    have hb' : b = mk_bv D.flops[j].width D.flops[j].resetValue := by
+      simp [Projection.HwMem.initStateOf, Projection.HwMem.initFlopsOf, Array.getElem?_map,
+        Array.getElem?_eq_getElem hj] at hb
+      exact hb.symm
+    exact ⟨mk_bv D.flops[j].width D.flops[j].resetValue, resetFree_next h e hi s hj hf, by rw [hb']⟩
+  · simp [Projection.StateM.denote, interpretDesign, hm]
+
+/-- **After a reset cycle, a design with flops without a reset is at a start of its power-on state
+with those flops free**: when input `k` is 0 at cycle `r`, the state at `r + 1` (as a memory-free
+`StateM`) is a start of `initStateOf D` with the flops `free` free, and the run continues from it on
+the inputs shifted by `r + 1`. -/
+theorem refState_after_reset_free {D : DesignCert} {k : Nat} {free : List Nat}
+    (h : resetFreeB D k free = true) {r0 : RuntimeState} (hw : FlopsW D r0)
+    {ins : Nat → RuntimeInput} {r : Nat} (hi : (ins r)[k]? = some (mk_bv 1 0)) :
+    ∃ s0 : Projection.StateM,
+      HDLProof.Sym.StartIn (Projection.HwMem.initStateOf D) free s0
+      ∧ Projection.StateM.denote s0 = HDLProof.Sym.refState D r0 ins (r + 1)
+      ∧ ∀ n, HDLProof.Sym.refState D r0 ins (r + 1 + n)
+          = HDLProof.Sym.refState D (Projection.StateM.denote s0) (fun j => ins (r + 1 + j)) n := by
+  obtain ⟨h1, h2⟩ := reset_next_startIn h (HDLProof.Sym.edgesAll D) hi (refState_flopsW hw ins r)
+  refine ⟨_, h1, h2, fun n => ?_⟩
+  rw [refState_add D r0 ins (r + 1) n, h2]
+  rfl
+
 end HDLProof.Check

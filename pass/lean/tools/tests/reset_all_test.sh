@@ -8,12 +8,22 @@ set -euo pipefail
 #   rstA   every flop resets asynchronously, active low, on rst_ni (input 2); k resets to 5; lhd
 #          drives the reset pins by a 1-bit sign extension of rst_ni (a node, not the input itself)
 #   rstB   the negative control: flop d has no reset
+#   rstC   the counter c resets (to 0), the word m (flop 1) has no reset: a storage word
 #
 #   ResetToy.lean builds: resetAllB rstA 2 decided in the kernel, resetAll_next applied to it (the
 #     next state after a cycle with rst_ni 0 is the reset state, for every state, input and edge),
 #     axioms the standard three; its #guards: resetAllB refuses rstA on another input and rstB on
 #     rst_ni, rstA's reset state is not all-zero (resetZeroB false) and is [0, 5, 0]
 #   a mutated copy whose guard claims rstB passes fails to build (the guards are live)
+#   ResetToy.lean also builds resetFreeB rstC 2 [1] decided and reset_next_startIn applied (after a
+#     reset cycle rstC is at a start of its power-on state with m free); its #guards: rstC refused by
+#     resetAllB, by resetFreeB with m not free, and on another input
+#   sym_refmap refmap ... init:reset_free (the power-on state with the flops without a reset free):
+#     rstCm (m starts free, an `eq` conjunct read from the start template) PROVED, its F1 file on the
+#     literals (RefMapCheckedOnS, `free := [1]`) builds and a use of `.passes` on a start builds;
+#     rstCm0 (the map claims m starts at 0) PROVED with init:reset (m at its power-on value 0) and
+#     COUNTEREXAMPLE (base) with init:reset_free; rstCi0 (an invariant claims m is 0) NOT INDUCTIVE
+#     with init:reset and COUNTEREXAMPLE (invariant base) with init:reset_free
 #   sym_refmap refmap ... init:reset (the verdict from the power-on state): rstA refines rstAS (its
 #     registers as one channel); rstAk0 (k starts at 0) is PROVED from the all-zero state and fails
 #     its base from the power-on state, rstAk5 (k starts at 5) the reverse; rstAk5's F1 file on the
@@ -32,7 +42,7 @@ mkdir -p "$OUT/olean" "$OUT/src" "$OUT/thm"
 lean_in() { # <lean args...>: against .olean-dev and $OUT/olean
   (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev:$OUT/olean" lean "$@")
 }
-for m in RstALit RstBLit; do
+for m in RstALit RstBLit RstCLit RstCSLit; do
   lean_in -R "$FX" -o "$OUT/olean/$m.olean" "$FX/$m.lean" > "$OUT/$m.out" 2>&1 \
     || { tail -5 "$OUT/$m.out"; echo "FAIL: $m.lean"; exit 1; }
 done
@@ -69,4 +79,32 @@ grep -q "def s0 : StateM := Projection.HwMem.initStateOf DI" "$OUT/thm/RstAk5.le
 lean_in -R "$OUT/thm" "$OUT/thm/RstAk5.lean" > "$OUT/RstAk5.out" 2>&1 \
   || { tail -8 "$OUT/RstAk5.out"; echo "FAIL: RstAk5.lean does not build"; exit 1; }
 echo "ok: init:reset: the verdicts from the power-on state, both ways; the F1 file (s0 := initStateOf DI) builds"
-echo "PASS reset_all_test: a reset cycle gives the reset state (resetAll_next) on the toy; rstB and another input refused; init:reset verdicts"
+# a start with free flops (init:reset_free): rstC's word m has no reset
+cp "$FX"/*.inv "$OUT/"
+run1 "REFINEMENT PROVED" rstCm init:reset_free emit:f1:"$OUT/thm/RstCm.lean" lit litI:RstCLit=rstC_designCert litS:RstCSLit=rstCS_designCert
+grep -q "axiom checked : RefMapCheckedOnS (.fp 20000 200) (.fp 20000 200) DI DS spec s0 free" "$OUT/thm/RstCm.lean" || { echo "FAIL: the F1 file's statement is not RefMapCheckedOnS"; exit 1; }
+grep -q "def free : List Nat := \[1\]" "$OUT/thm/RstCm.lean" || { echo "FAIL: the F1 file's free flops are not [1]"; exit 1; }
+lean_in -R "$OUT/thm" -o "$OUT/olean/RstCm.olean" "$OUT/thm/RstCm.lean" > "$OUT/RstCm.out" 2>&1 \
+  || { tail -8 "$OUT/RstCm.out"; echo "FAIL: RstCm.lean does not build"; exit 1; }
+cat > "$OUT/thm/RstCmUse.lean" <<'LEAN'
+import RstCm
+open HDLProof.Check
+/-- The verdict covers every start of the power-on state with `m` free. -/
+theorem rstCm_any {s0 : Projection.StateM}
+    (h : HDLProof.Sym.StartIn RefMapF1.RstCm.s0 RefMapF1.RstCm.free s0) :
+    RefMapPasses RefMapF1.RstCm.DI RefMapF1.RstCm.DS RefMapF1.RstCm.spec s0 :=
+  RefMapF1.RstCm.checked.passes h
+#print axioms rstCm_any
+LEAN
+lean_in -R "$OUT/thm" "$OUT/thm/RstCmUse.lean" > "$OUT/RstCmUse.out" 2>&1 \
+  || { tail -8 "$OUT/RstCmUse.out"; echo "FAIL: RstCmUse.lean does not build"; exit 1; }
+ax=$(tr '\n' ' ' < "$OUT/RstCmUse.out" | grep -o "'rstCm_any' depends on axioms: \[[^]]*\]" | sed 's/.*\[//; s/\]//' \
+  | tr ',' '\n' | sed 's/^ *//' | LC_ALL=C sort | tr '\n' ' ')
+[[ "$ax" == "Classical.choice Quot.sound RefMapF1.RstCm.checked propext " ]] || { echo "FAIL: rstCm_any's axioms: '$ax'"; exit 1; }
+echo "ok: init:reset_free: rstCm's F1 file (RefMapCheckedOnS, free [1]) builds; .passes on any start, axioms the standard three and the verdict"
+run1 "REFINEMENT PROVED" rstCm0 init:reset
+run1 "COUNTEREXAMPLE (base)" rstCm0 init:reset_free
+run1 "NOT INDUCTIVE (invariant)" rstCi0 init:reset
+run1 "COUNTEREXAMPLE (invariant base)" rstCi0 init:reset_free
+echo "ok: init:reset_free leaves m free: the map's and the invariant's claims about m's start fail from it and hold from the power-on value"
+echo "PASS reset_all_test: a reset cycle gives the reset state (resetAll_next) on the toy; rstB and another input refused; init:reset verdicts; flops without a reset free (resetFreeB, init:reset_free)"

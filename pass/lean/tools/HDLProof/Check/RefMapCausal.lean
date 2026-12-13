@@ -60,9 +60,10 @@ theorem passesC_parts {DI DS : DesignCert} {sp : RefMapSpec} {s0 : StateM}
     (hins : ∀ n, (ins n).toList.map BV.width = sp.inv.inW) :
     RefMapFacts DI DS sp s0 ins ∧ RefMapFactsC DI sp s0 ins c
       ∧ (∀ n, outM DI s0 ins n = refOut DI (StateM.denote s0) ins n) ∧ sp.R0 = 0 := by
-  obtain ⟨RI, RS, _, _, _, _, hrI, hAI, hrS, hAS, hc⟩ := h
-  exact ⟨runRefMapOf_sound hrI hAI hrS hAS hc hins, runRefMapOf_sound_c hrI hAI hrS hAS hc hins hcz,
-    rm_denote hrI hAI hc hins, causal_R0 hc hcz⟩
+  obtain ⟨-, hf⟩ := h
+  obtain ⟨h1, h2, h3⟩ := hf ins hins
+  obtain ⟨h4, h5⟩ := h3 c hcz
+  exact ⟨h1, h4, h2, h5⟩
 
 theorem asmBit_split (outs : Array BV) (i : RuntimeInput) (sp : RefMapSpec) :
     asmBit outs i sp.inv.asmOut sp.inv.asmIn = (asmOutBit outs sp.inv.asmOut && inAsmOK i sp.inv.asmIn) := by

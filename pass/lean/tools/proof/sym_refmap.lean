@@ -2,7 +2,7 @@
 `sym_refmap` -- refinement maps: an implementation certificate refines a spec certificate with
 stuttering, and the spec's own facts.
 
-  sym_refmap refmap <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [init:reset] [sim|simS|simI:fp|ir|vc (default vc)] [emit:[f1:|f2:]<file>]
+  sym_refmap refmap <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [init:reset|reset_free] [sim|simS|simI:fp|ir|vc (default vc)] [emit:[f1:|f2:]<file>]
                     [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]
                     [cache] [solver:<cadical>] [work:<dir>]
   sym_refmap specfacts <file.refmap> [moore] [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc (default vc)] [emit:[f1:|f2:]<file>]
@@ -114,8 +114,10 @@ check".
 
 `refmap` proves, in this order:
 - the implementation's invariant (the `inv` conj spec, as `sym_verify conj:`);
-- the base: from the all-zero state through `reset` cycles, the active output and the
-  initial map hold;
+- the base: from the all-zero state (`init:reset`: the power-on state) through `reset` cycles,
+  the active output and the initial map hold; with `init:reset_free` the flops without a reset
+  are free at the start (the base and the invariant's base from the start template
+  `Sym.startT s0 free`);
 - per case of the invariant's split, one obligation per target: comm per spec register group,
   allow and obs per slot, active, and rankLe/rankLt/rankSel per ranked channel; with a causal
   part (`asm_port`, `guar` lines), `asm_port` (the assumption output at `n+1` is its port formula)
@@ -123,7 +125,10 @@ check".
   constants), and the base also checks both at cycle 0 from the input constants alone
   (`runRefMapOf_sound_c`, `RefMapFactsC`).
 The verdict is the verified check `runRefMapOf` (`runRefMapOf_sound`), evaluated over the
-runs built here: `runConjTOf && sideRM && checkRM`, which is `runRefMapOf` by definition.
+runs built here: `runConjTOf && sideRM && checkRM`, which is `runRefMapOf` by definition (with
+`init:reset_free`: `runRefMapOfS`, `runConjTOfS && sideRM && checkRM` over the base run from the
+template, `runRefMapOfS_sound`; its theorem file states `Check.RefMapCheckedOnS`, which covers every
+start `Sym.StartIn s0 free s0'`).
 
 `specfacts` proves the spec's Moore and confluence facts (`runSpecFactsOf`,
 `runSpecFactsOf_sound`). `specfacts ... moore` (the Moore-only mode, for a spec that is not
@@ -496,7 +501,7 @@ the certificates are the Lean literals they name (`litDef`) instead of `certOf` 
 def emitFile (out : System.FilePath) (kind : String) (facts : Bool) (implCert specCert : String)
     (sf wf : Nat) (simI simS : String) (sp : RefMapSpec) (pfs : List ByteArray) (pfDefs : Unit → String)
     (pfArgs : String) (work : System.FilePath) (lits : List Lit := []) (moore : Bool := false)
-    (initReset : Bool := false) : IO Unit := do
+    (initReset : Bool := false) (free : Option (List Nat) := none) : IO Unit := do
   let dir := out.parent.getD "."
   IO.FS.createDirAll dir
   let name := safeName (out.fileStem.getD "verdict")
@@ -517,14 +522,23 @@ def emitFile (out : System.FilePath) (kind : String) (facts : Bool) (implCert sp
   let mo := if moore then "M" else ""
   let stmt := if facts then
       (if allFp then s!"SpecFacts{mo}Checked {sf} {wf} DS spec" else s!"SpecFacts{mo}CheckedOn {simL simS} DS spec")
+    else if free.isSome then s!"RefMapCheckedOnS {simL simI} {simL simS} DI DS spec s0 free"
     else if allFp then s!"RefMapChecked {sf} {wf} {sf} {wf} DI DS spec s0"
     else s!"RefMapCheckedOn {simL simI} {simL simS} DI DS spec s0"
   let check := if facts then
       (if allFp then s!"runSpecFacts{mo}F {sf} {wf} DS spec {pfArgs}" else s!"runSpecFacts{mo}On {simL simS} DS spec {pfArgs}")
+    else if free.isSome then s!"runRefMapOnS {simL simI} {simL simS} DI DS spec s0 free {pfArgs}"
     else if allFp then s!"runRefMapF {sf} {wf} {sf} {wf} DI DS spec s0 {pfArgs}"
     else s!"runRefMapOn {simL simI} {simL simS} DI DS spec s0 {pfArgs}"
   let routes := if facts then s!"sim:{simS}" else s!"impl sim:{simI}, spec sim:{simS}"
-  let s0Def := if facts then "" else if initReset then "/-- The start: the power-on state (`init:reset`: every flop at its reset value). -/
+  let s0Def := if facts then "" else if let some fr := free then s!"/-- The start: the power-on state (`init:reset_free`): every flop with a reset at its reset value;
+the flops without one (`free`) are free, any value (`Sym.StartIn`). -/
+def s0 : StateM := Projection.HwMem.initStateOf DI
+
+/-- The flops without a reset, free at the start. -/
+def free : List Nat := {fr}
+
+" else if initReset then "/-- The start: the power-on state (`init:reset`: every flop at its reset value). -/
 def s0 : StateM := Projection.HwMem.initStateOf DI
 
 " else "def s0 : StateM :=
@@ -713,10 +727,18 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
   -- the refinement map
   -- the start: the all-zero state, or with `init:reset` the power-on state (every flop at its reset
   -- value, `initStateOf`); every check below and the verdict's statement take it as given
-  let initReset := opt "init" == some "reset"
-  if (opt "init").isSome && !initReset then IO.eprintln "init: only init:reset"; return 2
+  -- with `init:reset_free` the flops without a reset are free at the start (any value): the
+  -- invariant's base and the map's base start from the template `Sym.startT s0 free`
+  -- (`runRefMapOfS`), and the verdict covers every start that agrees with `s0` elsewhere
+  let freeStart := opt "init" == some "reset_free"
+  let initReset := opt "init" == some "reset" || freeStart
+  if (opt "init").isSome && !initReset then IO.eprintln "init: only init:reset or init:reset_free"; return 2
   let s0 := if initReset then Projection.HwMem.initStateOf DI else zeroState DI
-  if initReset then say "  start: the power-on state (init:reset: every flop at its reset value)"
+  let free : List Nat := (List.range DI.flops.size).filter fun j => (DI.flops[j]?.map (·.resetPin.isNone)).getD false
+  if freeStart then
+    let fn := free.map fun j => (B.implNames.flopN.getD j (s!"flop{j}", 0)).1
+    say s!"  start: the power-on state with the flops without a reset free (init:reset_free): {fn}"
+  else if initReset then say "  start: the power-on state (init:reset: every flop at its reset value)"
   say s!"  map: {sp.alpha.length} spec registers, {sp.chans.length} channel(s), {sp.slots.length} slot(s), \
 {sp.reqs.length} requirement(s), {sp.groups.length} commutation group(s), reset {sp.R0}"
   unless sideRM DS sp do say "  RESULT: REFUSED (map side conditions: spec shape, alpha/init per register, groups)"; return 4
@@ -727,7 +749,7 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
   let invJob : ConjJob :=
     { D := DI, S := RI, sp := sp.inv, s0, names := B.conjName, flopNames := B.implNames.flopN.map (·.1)
     , inNames := (← ioNames implCert "inputs"), solver, work, jobs, runJobs, cache, filePre := "inv"
-    , ctiPre := "inv_", verbose := false }
+    , ctiPre := "inv_", verbose := false, free := if freeStart then some free else none }
   let (pfIB, pfIS) ← match ← proveConj invJob with
     | .proved pB pS _ _ _ nc => do
         say s!"  invariant: {sp.inv.conjs.length} conjunct(s) PROVED ({nc} clauses)"
@@ -741,7 +763,7 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
     | .solverTask e => do say s!"  RESULT: SOLVER FAILED (invariant task): {e}"; return 5
   let t3 ← IO.monoMsNow
   -- the base
-  let rb := baseRunRM DI RI sp s0
+  let rb := if freeStart then baseRunRMS DI RI sp s0 free else baseRunRM DI RI sp s0
   let pfB ← match rb with
     | .ok (steps, st) =>
         unless scopedB st do say "  RESULT: REFUSED (base definitions not scoped)"; return 4
@@ -843,7 +865,9 @@ implementation state at cycle n:\n{"\n".intercalate ((groupedState flopNames st0
     say s!"  RESULT: NOT A REFINEMENT (step): {failing}"
     return 1
   let pfL := pfs.toList.map (·.toList)
-  let ok ← IO.lazyPure (fun _ => runConjTOf DI RI sp.inv s0 pfIB pfIS && sideRM DS sp && checkRM sp rb runs pfB pfL)
+  let ok ← IO.lazyPure (fun _ =>
+    (if freeStart then runConjTOfS DI RI sp.inv s0 free pfIB pfIS else runConjTOf DI RI sp.inv s0 pfIB pfIS)
+      && sideRM DS sp && checkRM sp rb runs pfB pfL)
   let t6 ← IO.monoMsNow
   say s!"  verified check (runRefMapOf over the runs above; LRAT-check all) in {t6 - t5} ms; total {t6 - t2} ms"
   if ok then
@@ -851,10 +875,10 @@ implementation state at cycle n:\n{"\n".intercalate ((groupedState flopNames st0
       emitFile out kind false implCert specCert sf wf simI simS sp ([pfIB] ++ pfIS.flatten ++ [pfB] ++ pfL.flatten)
         (fun _ => s!"def pfIB : ByteArray := {leanBytes pfIB}\ndef pfIS : List (List ByteArray) := {leanBytesLL pfIS}\n\
 def pfB : ByteArray := {leanBytes pfB}\ndef pfS : List (List ByteArray) := {leanBytesLL pfL}\n")
-        "pfIB pfIS pfB pfS" work lits (initReset := initReset)
+        "pfIB pfIS pfB pfS" work lits (initReset := initReset) (free := if freeStart then some free else none)
       say s!"  {kind.toUpper} theorem file: {out}"
-    say s!"  RESULT: REFINEMENT PROVED (refinement map) -- runRefMapOf_sound: on every run from the \
-{if initReset then "power-on" else "all-zero"} state, the map refines the spec with stuttering from the first refined cycle on"
+    say s!"  RESULT: REFINEMENT PROVED (refinement map) -- {if freeStart then "runRefMapOfS_sound" else "runRefMapOf_sound"}: on every run from the \
+{if freeStart then "power-on state (any value in the flops without a reset)" else if initReset then "power-on state" else "all-zero state"}, the map refines the spec with stuttering from the first refined cycle on"
     return 0
   else
     say "  RESULT: CHECK REJECTED (the verified checker did not accept the proofs)"

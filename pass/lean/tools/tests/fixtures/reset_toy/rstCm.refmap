@@ -1,0 +1,12 @@
+# The reset toy with storage (tests/reset_all_test.sh): rstC refines rstCS; m (no reset) starts free
+impl rstC.dcert
+spec rstCS.dcert
+reset 0
+inv rstCm.inv
+in rst_ni=1
+alpha c q
+alpha m m_o
+init c 0
+init m free
+chan step sel:sel=0 resp:x allow:ok
+slot step in:go resp:in:x

@@ -47,6 +47,9 @@ structure ConjJob where
   /-- re-run each counterexample's two cycles on fp's simulator: its residual (built when first
   needed) and the fuel it was specialized at, for the report -/
   replay    : Option ((Unit → Except String Program) × String) := none
+  /-- the flops the start leaves free (`Sym.startT`, `runConjTOfS`): the base starts from `s0`'s
+  template with these flops as variables; none starts from `s0` itself (`runConjTOf`) -/
+  free      : Option (List Nat) := none
 
 /-- How `proveConj` ended. -/
 inductive ConjEnd where
@@ -74,7 +77,9 @@ def proveConj (J : ConjJob) : IO ConjEnd := do
   unless sideOKC D sp.plain J.s0 do return .refused "side conditions"
   let t1 ← IO.monoMsNow
   -- the base run, the plain step run (layout), and one run per case, in parallel
-  let tb ← IO.asTask (prio := .dedicated) (IO.lazyPure fun _ => baseRunC D J.S sp.plain J.s0)
+  let tb ← IO.asTask (prio := .dedicated) (IO.lazyPure fun _ => match J.free with
+    | none => baseRunC D J.S sp.plain J.s0
+    | some fr => baseRunTS D J.S sp J.s0 fr)
   let tp ← IO.asTask (prio := .dedicated) (IO.lazyPure fun _ => stepRunC D J.S sp.plain)
   let allC := sp.allCases
   -- case runs, `runJobs` at a time (each holds a symbolic run in memory until the final check)
@@ -110,7 +115,9 @@ def proveConj (J : ConjJob) : IO ConjEnd := do
     | .ok _ => return .refused "case run shape"
     | .error e => return .refused s!"case {showCase J.flopNames c}: {e}"
   unless scopedB stB do return .refused "base definitions not scoped"
-  let some φB := baseOblT sp J.s0 stB sB | return .refused "a conjunct could not be read"
+  let some φB := (match J.free with
+    | none => baseOblT sp J.s0 stB sB
+    | some fr => baseOblTS sp J.s0 fr stB sB) | return .refused "a conjunct could not be read"
   let (aB, bbB, satB, ncB) ← solve J.solver J.work s!"{J.filePre}_base" φB (cache := J.cache)
   if J.verbose then say s!"  base: {ncB} clauses; bit-blast+CNF+write {bbB} ms, solver {satB} ms"
   let pfB ← match aB with
