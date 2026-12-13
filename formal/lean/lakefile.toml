@@ -83,6 +83,13 @@ srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
 root = "LIFTRV64Sail.Sail_Oracle.Main"
 moreLeancArgs = ["-O3", "-DNDEBUG"]
 
+# The RV64 Arch_Model's decoder against Sail's (LIFTRV64Sail/Sail_Oracle/Decode.lean): `lift_decode64`.
+[[lean_exe]]
+name = "lift_decode64"
+srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
+root = "LIFTRV64Sail.Sail_Oracle.Decode"
+moreLeancArgs = ["-O3", "-DNDEBUG"]
+
 # The Sail model as a test oracle (LIFTRVSail/Sail_Oracle/Main.lean): `lift_oracle <elf>` or
 # `lift_oracle selftest`.
 [[lean_exe]]

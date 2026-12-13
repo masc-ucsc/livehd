@@ -17,8 +17,8 @@ Status on 2026-12-13 (G5c stage 1):
 | **Per kind, the `Arch_Model` side**: `execute` on the kind is its term run on the machine (`semOf.sound`, by definition; each dispatch row's `disp`, by `rfl`) | proved; the AMOs carry one hand-written fix-up (below) |
 | **Per kind, the Sail side, the reader's proof**: Sail's `execute` equals the kind's term run on Sail's state (`Sail_Bridge.sail_read64.<NAME>`), under `SailPrim s` (equations of Sail's primitive actions on the state `s` the instruction starts from) and the side condition `ReadSide` | **128 of 135 kinds** proved by the bridge's proof (`isem_read_bridge`; SC.W and SC.D after a case on the reservation), kernel-checked, 193 gate lines on the standard axioms (`Sail_Bridge/Audit.lean`); not proved: the six CSR kinds and MRET (`Sail_Bridge/Read.lean`'s header says why) |
 | **`SailPrim`'s equations** (a register read, the pc reads, `jump_to` on an even target, the data loads and stores, LR's and SC's accesses with the reservation, the AMO's physical accesses, the CSR check) | **assumed**, a hypothesis of each theorem: stated about Sail alone, not yet proved from a well-formedness of Sail's state (route 1's RV32 bridge proves its analogues under `Rel`). The equations for every state (`wX_bits`, `set_next_pc`, `writeReg`, the reservation's cancel) are proved |
-| **`Arch_Model` = Sail per instruction** (route 1's RV32 `exec_isem`: both run the same term, and a simulation `Rel` between the two states makes the runs agree, `Stmt.run_sim`) | **not proved on RV64**: the simulation between `Arch_Model`'s machine and Sail's state (`Sim archIface sailIface64 Rel`) is not written. Tested: `lift_run64` and Sail agree on all 101 riscv-tests, step for step (below) |
-| the decoder, fetch, traps, interrupts, the CSR file, the memory map (the control layer, written by hand) | not proved equal to Sail's; tested |
+| **`Arch_Model` = Sail per instruction** (route 1's RV32 `exec_isem`: both run the same term, and a simulation `Rel` between the two states makes the runs agree, `Stmt.run_sim`) | **not proved on RV64**: the simulation between `Arch_Model`'s machine and Sail's state (`Sim archIface sailIface64 Rel`) is not written. Tested: `lift_run64` and Sail agree on all 101 riscv-tests, commit for commit (below) |
+| the decoder, fetch, traps, interrupts, the CSR file, the memory map (the control layer, written by hand) | not proved equal to Sail's; tested: the decoder gives Sail's instruction on 2.9 million decodes (`lift_decode64`: every opcode, funct3 and funct7 with four register choices, 200,000 random words, `misa`'s M and A on and off, every compressed parcel), the rest by the riscv-tests and the CVA6 comparison |
 | Sail's translation of the RISC-V spec into Lean | tested: the oracle against Spike and Sail's C emulator |
 
 The AMO fix-up (`Arch_Model/Exec.lean`): Sail's AMO reads with the access type `ReadWrite`, whose fault is the
@@ -66,7 +66,11 @@ each store adds a layer: riscv-tests run in 0.01 to 2 s each, rv64ua-p-lrsc (6,0
 **riscv-tests** (`tests/rv64_riscv_tests.sh`, `tests/oracle_riscv_tests_rv64.tsv`): on the 101 RV64 programs in scope
 (rv64ui 52, rv64um 13, rv64ua 19, rv64uc 1, rv64mi 16 `-p`), `lift_run64` gives Sail's verdict, steps and minstret on
 every one (100 PASS, rv64ui-p-ma_data FAIL as on Spike and Sail: misaligned accesses trap), and its commit log is
-sail_riscv_sim's on every one (`tests/commit_diff64.py`).
+sail_riscv_sim's on every one (`tests/commit_diff64.py`). Against Spike 1.1.1 (`--isa=rv64imac_zicsr_zifencei_zicntr
+--priv=m --pmpregions=0 --triggers=0`): the same verdict on all 101; on the 85 user-level programs (rv64ui, um, ua, uc)
+the same number of instructions from the entry to the `tohost` write on 83; rv64ua-p-lrsc runs one more retry of its
+LR/SC loop on Spike (Spike's SC failed once, which the spec allows; Sail's and LIFT's did not), and rv64ui-p-ma_data
+takes another path to its failure.
 
 ## CVA6 against LIFT (`tests/rv64_cva6_test.sh`)
 
@@ -99,9 +103,9 @@ sail_riscv_sim's on every one (`tests/commit_diff64.py`).
 | `LIFTRV64Sail/ISemIface.lean`, `LIFTRV64Sail/ISemTerms.lean` | `Arch_Model`'s `ISem` interface (the reservation at two CSR numbers no instruction reaches); the generated terms |
 | `LIFTRV64Sail/Run.lean`, `sim/lift_run64.lean` | the start, the run loop, the commit log; the simulator |
 | `LIFTRV64Sail/Sail_Bridge/` | `Iface` (`sailIface64`), `Prim` (`SailPrim`, the equations for every state), `ReadCfg` (the reading's configuration), `Read` (the tables, the per-kind theorems), `Audit` (lake) |
-| `LIFTRV64Sail/Sail_Oracle/`, `LIFTRV64Sail/SailAudit.lean` | `lift_oracle64`, the model's axiom gate (lake) |
+| `LIFTRV64Sail/Sail_Oracle/`, `LIFTRV64Sail/SailAudit.lean` | `lift_oracle64`, `lift_decode64` (the decoder against Sail's), the model's axiom gate (lake) |
 | `LIFTRV64Sail/Audit.lean` | the Sail-free axiom gate, a root of `.build-proj.sh` |
-| `tests/rv64_*.sh`, `tests/oracle_riscv_tests_rv64.tsv`, `tests/commit_diff64.py`, `tests/cva6_compare.py`, `tests/cva6_expected.tsv`, `tests/cva6/` | the tests (full tier: `lift_rv64_sail_oracle`, `lift_rv64_sail_riscv_tests`, `lift_rv64_sail_regen`, `lift_rv64_bridge`, `lift_rv64_riscv_tests`, `lift_rv64_cva6`, SKIP without a CVA6 build; quick tier: `lift_rv64_sail_intake`, and `.build-proj.sh` builds `LIFTRV64Sail.Audit`) |
+| `tests/rv64_*.sh`, `tests/oracle_riscv_tests_rv64.tsv`, `tests/commit_diff64.py`, `tests/cva6_compare.py`, `tests/cva6_expected.tsv`, `tests/cva6/` | the tests (full tier: `lift_rv64_sail_oracle`, `lift_rv64_sail_riscv_tests`, `lift_rv64_sail_regen`, `lift_rv64_bridge`, `lift_rv64_decode`, `lift_rv64_riscv_tests`, `lift_rv64_cva6`, SKIP without a CVA6 build; quick tier: `lift_rv64_sail_intake`, and `.build-proj.sh` builds `LIFTRV64Sail.Audit`) |
 
 ## Run the oracle and the bridge
 
@@ -129,4 +133,4 @@ python3 ../../pass/ISA/Generator/gen_isem_terms.py --profile rv64imac [--check]
   (Lean's `match` on a long table of rows grows faster than linearly: the generator makes one dispatch per table).
 - **Proofs left from stage 1:** `SailPrim`'s equations from a well-formed Sail state; the simulation between
   `Arch_Model`'s machine and Sail's state (route 1's `sail_sim` at RV64), which gives `Arch_Model` = Sail per
-  instruction; the 7 kinds (CSR, MRET); the decoder against Sail's.
+  instruction; the 7 kinds (CSR, MRET); the decoder proved equal to Sail's (tested today).

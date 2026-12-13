@@ -71,9 +71,10 @@
 #          oracle on riscv-tests against tests/oracle_riscv_tests.tsv; lift_sail_loop: Sail's own
 #          generated loop against the oracle's step driver on the same programs; lift_sail_regen: the model
 #          regenerated from Sail RISC-V byte for byte; lift_rv64_sail_oracle, lift_rv64_sail_riscv_tests,
-#          lift_rv64_sail_regen: the same for the RV64IMAC model, LIFT G5c; lift_rv64_bridge, lift_rv64_riscv_tests,
-#          lift_rv64_cva6: the RV64 bridge, lift_run64 on riscv-tests against Sail, and the Linux CVA6 against
-#          lift_run64 commit by commit, SKIP without a CVA6 build), LIFT's Arch_Model against the Sail model step
+#          lift_rv64_sail_regen: the same for the RV64IMAC model, LIFT G5c; lift_rv64_bridge, lift_rv64_decode,
+#          lift_rv64_riscv_tests, lift_rv64_cva6: the RV64 bridge, the RV64 decoder against Sail's, lift_run64 on
+#          riscv-tests against Sail, and the Linux CVA6 against lift_run64 commit by commit, SKIP without a CVA6
+#          build), LIFT's Arch_Model against the Sail model step
 #          by step (lift_lockstep: lift_lockstep built by lake, the harness's control, the self-tests,
 #          100 random programs and the decoder sweep; lift_lockstep_riscv_tests: riscv-tests, each the
 #          same to its end or up to its first compressed instruction), LIFT's simulator on riscv-tests
@@ -446,6 +447,8 @@ if [[ "$TIER" == full ]]; then
   # commit (CVA6_WORK, a build of tests/cva6/build.sh, or CVA6_TRACES; SKIP without them)
   run_test lift_rv64_bridge '^PASS rv64_bridge_test: .*gate lines with only propext' \
     bash "$SR/tests/rv64_bridge_test.sh" "$OUT/out_lift_rv64_bridge"
+  # the RV64 decoder (hand-written) against Sail's on 2.9 million decodes
+  run_test lift_rv64_decode '^PASS rv64_decode_test: ' bash "$SR/tests/rv64_decode_test.sh" "$OUT/out_lift_rv64_decode"
   if [[ -n "${RISCV_TESTS:-}" && -d "${RISCV_TESTS:-}" ]]; then
     run_test lift_rv64_riscv_tests '^PASS rv64_riscv_tests: ' env NATROOT="$OUT/natroot_lift64" \
       bash "$SR/tests/rv64_riscv_tests.sh" "$OUT/out_lift_rv64_rvt"
