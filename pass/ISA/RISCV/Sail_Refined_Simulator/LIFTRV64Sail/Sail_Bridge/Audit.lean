@@ -18,6 +18,7 @@ import LIFTRV64Sail.Sail_Bridge.Csr
 import LIFTRV64Sail.Sail_Bridge.Trap
 import LIFTRV64Sail.Sail_Bridge.Clock
 import LIFTRV64Sail.Sail_Bridge.PrimRel
+import LIFTRV64Sail.Sail_Bridge.Sim
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -535,3 +536,19 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_amoAddr
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_amoTrans
 #audit_axioms LIFTRV64Sail.Sail_Bridge.SailPrim.of_rel
+-- the simulation between Arch_Model's interface and Sail's (Sim.lean)
+#audit_axioms LIFT.ISem.Stmt.exec_simX
+#audit_axioms LIFT.ISem.Stmt.run_simX
+#audit_axioms LIFTRV64Sail.Sail_Bridge.MemOK.phys
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_rdMem
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_wrMem
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_rdMem
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_wrMem
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_rdCsr_lit
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_wrCsr_lit
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_rdCsr_chk
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_wrCsr_chk
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_xret
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sailSim64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_sim64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_sim64_run
