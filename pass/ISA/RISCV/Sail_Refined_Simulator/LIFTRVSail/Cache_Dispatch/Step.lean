@@ -19,6 +19,10 @@ The dispatch of the engines `fast+cache` (M5b's `cached`) and `generated+cache`:
 Every function takes the code knob; the loops are `@[specialize code]` and everything else `@[inline]`,
 so each engine's loop is compiled for its code alone (`Instruction_Code/Code_Knob.lean`).
 
+The compiled loops step with `stepCF`, `stepC` with the cache entry read where the code's arm matches on it
+(G4's refcount-free fetch: the entry stays borrowed); `stepC_eq_stepCF` (`@[csimp]`) makes them equal, so
+every theorem about `stepC` holds of the code.
+
 **How the ends of a step are compiled.** The compiler (LCNF) makes a lambda handed to the arms one local
 function, and the arms that call it share it as one join point; it expands a partial application of a
 global `@[inline]` function (`finNext …`) at each call instead. M5b's hand-written arms each had their own
@@ -161,6 +165,58 @@ of the word it writes (`cinval`), the slow path's result wrapped in `slow`. -/
       (fun _ => .slow (slowF pc x pages minstret mcycle mtime mip minc cnt k))
       (fun _ => missC code pc x pages c minstret mcycle mtime mip minc cnt k)
   else .slow (slowF pc x pages minstret mcycle mtime mip minc cnt k)
+
+/-! ## The step with the cache entry read in place (G4: the refcount-free fetch)
+
+`stepC` looks the pc up with `cget`, which returns the entry from one of three places (the page's array,
+or `unknownOf code` twice): in the C code the entry reaches the instruction's `match` through a join
+point, which takes it as an owned reference, so its reference count goes up and back down at every step.
+`stepCF` reads the entry where the code's arm matches on it, as a run of blocks does, so it stays
+borrowed; with no entry it calls `missC` straight away (the code's arm on `unknownOf code` is its miss,
+`execOf_unknown`). `stepCF` is `stepC` (`stepC_eq_stepCF`, `@[csimp]`): every cache and block engine's
+compiled loop steps with it, and every theorem about `stepC` holds of that code unchanged. -/
+
+/-- A code's arm on its unknown instruction is the miss. -/
+theorem execOf_unknown {β : Type} (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (k : K)
+    (next : Unit → β) (nextWrite : UInt32 → UInt32 → β) (jump : UInt32 → β)
+    (jumpWrite : UInt32 → UInt32 → UInt32 → β) (store : Pages → UInt32 → β) (slow miss : Unit → β) :
+    execOf code (unknownOf code) pc x pages k next nextWrite jump jumpWrite store slow miss = miss () := by
+  cases code <;> rfl
+
+/-- `stepC`, with the cache entry read where the code's arm matches on it. -/
+@[inline] def stepCF (code : CodeKnob) (pc : UInt32) (x : Array UInt32) (pages : Pages) (c : DC code)
+    (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) : RC code :=
+  if noIrq mip k && ramOK k pc 3 then
+    let i := pageIdx pc
+    if h : i < c.usize then
+      let p := c.uget i (ar_lt h)
+      let j := slotIdx pc
+      if h2 : j < p.usize then
+        execOf code (p.uget j (ar_lt h2)) pc x pages k
+          (finNext code pc x pages c minstret mcycle mtime mip cnt k)
+          (fun rd v => finC code (pc + 4) (rset x rd v) pages c minstret mcycle mtime mip cnt k)
+          (finJump code x pages c minstret mcycle mtime mip cnt k)
+          (fun t rd v => finC code t (rset x rd v) pages c minstret mcycle mtime mip cnt k)
+          (fun pages' ea => finC code (pc + 4) x pages' (cinval code c ea) minstret mcycle mtime mip cnt k)
+          (fun _ => .slow (slowF pc x pages minstret mcycle mtime mip minc cnt k))
+          (fun _ => missC code pc x pages c minstret mcycle mtime mip minc cnt k)
+      else missC code pc x pages c minstret mcycle mtime mip minc cnt k
+    else missC code pc x pages c minstret mcycle mtime mip minc cnt k
+  else .slow (slowF pc x pages minstret mcycle mtime mip minc cnt k)
+
+/-- **`stepC` is `stepCF`**: the compiled code steps with the cache entry read in place. -/
+@[csimp] theorem stepC_eq_stepCF : @stepC = @stepCF := by
+  funext code pc x pages c minstret mcycle mtime mip minc cnt k
+  simp only [stepC, stepCF, cget]
+  by_cases hg : (noIrq mip k && ramOK k pc 3) = true
+  · simp only [hg, ↓reduceIte]
+    by_cases h : pageIdx pc < c.usize
+    · simp only [h, ↓reduceDIte]
+      by_cases h2 : slotIdx pc < (c.uget (pageIdx pc) (ar_lt h)).usize
+      · simp only [h2, ↓reduceDIte]
+      · simp only [h2, ↓reduceDIte, execOf_unknown]
+    · simp only [h, ↓reduceDIte, execOf_unknown]
+  · simp only [hg, Bool.false_eq_true, ↓reduceIte]
 
 /-! ## The run loop -/
 

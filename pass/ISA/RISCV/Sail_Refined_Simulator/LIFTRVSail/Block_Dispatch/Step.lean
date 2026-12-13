@@ -23,7 +23,10 @@ the code's arm (`Instruction_Code.execOf code`) with the block's ends of a step 
   interrupt can become takeable on the fast path (a fast step changes only `mip.MTI`, `Fast_Engine.fin`);
   with MTIE on, the run stops before `mtime` can reach `mtimecmp` (`Arch_Model`'s `tick_clock` every
   second step, `clint_dispatch`: `mip.MTI := mtimecmp ≤ mtime`).
-- **Fuel** is a `UInt64` budget counted down per instruction, at most the run's fuel less one.
+- **Fuel** is a `UInt64` budget counted down per instruction, at most the run's fuel less one. The compiled
+  loop takes it per straight-line part instead (G4's per-block fuel, `execBlockF`): at a block's entry or a
+  jump target, the slots up to the page array's end or the budget's (`limOf`), so an instruction tests only
+  `j < lim`; `enterBlock_eq_enterBlockF` (`@[csimp]`, from `execBlockF_eq`) makes the two equal.
 - **The counters** (`minstret`, `mcycle`, `mtime`, `mip.MTI`, `minc`, the clock's parity) are updated
   once at the end of a run of blocks, by the closed form `adv` of that many `Fast_Engine.fin` updates.
 - **Invalidation as in the cache dispatch.** A store drops the entry of the word it writes when that
@@ -214,6 +217,245 @@ decreasing_by all_goals exact sub_one_lt ‹_›
   if pc &&& 3 == 0 then
     withPage code c pc (fun _ => ⟨pc, x, pages, c, b⟩) fun p e he => execBlock code k c p e he (slotIdx pc) pc x pages b
   else ⟨pc, x, pages, c, b⟩
+
+
+
+
+/-- The straight-line part of a run of blocks from slot `j` of a page array whose entries end at `e`,
+with budget `b`: its end `lim` and the budget `r` left after it. From `j < e`: to the array's end `e`
+when the budget reaches it (`r = b - (e - j)`), else `b` slots on (`r = 0`); from `j ≥ e`: none
+(`lim = e`, `r = b`). -/
+@[inline] def limOf (e j : USize) (b : UInt64) : USize × UInt64 :=
+  if j < e then
+    if (e - j).toUInt64 ≤ b then (e, b - (e - j).toUInt64) else (j + b.toUSize, 0)
+  else (e, b)
+
+theorem usize_lt_size (a : USize) : a.toNat < 2 ^ System.Platform.numBits := a.toNat_lt_two_pow_numBits
+
+/-- `limOf`'s parts: `lim ≤ e`; from `j < e`, `j ≤ lim`, `b = r + (lim - j)` and `lim = e` or `r = 0`;
+from `j ≥ e`, `lim = e` and `r = b`. -/
+theorem limOf_spec (e j : USize) (b : UInt64) :
+    (limOf e j b).1 ≤ e ∧
+    (j < e → j.toNat ≤ (limOf e j b).1.toNat ∧
+      b.toNat = (limOf e j b).2.toNat + ((limOf e j b).1.toNat - j.toNat) ∧
+      ((limOf e j b).1 = e ∨ (limOf e j b).2 = 0)) ∧
+    (¬ j < e → (limOf e j b).1 = e ∧ (limOf e j b).2 = b) := by
+  unfold limOf
+  by_cases h : j < e
+  · have hl := USize.lt_iff_toNat_lt.mp h
+    have hs := USize.toNat_sub_of_le e j (USize.le_of_lt h)
+    have he := usize_lt_size e
+    simp only [h, ↓reduceIte, true_implies, not_true_eq_false, false_implies, and_true]
+    by_cases h2 : (e - j).toUInt64 ≤ b
+    · have h2n := UInt64.le_iff_toNat_le.mp h2
+      rw [USize.toNat_toUInt64] at h2n
+      simp only [h2, ↓reduceIte, USize.le_refl, true_or, and_true, true_and]
+      rw [UInt64.toNat_sub_of_le _ _ h2, USize.toNat_toUInt64]
+      omega
+    · have h2n : b.toNat < (e - j).toNat := by
+        have := UInt64.lt_iff_toNat_lt.mp (UInt64.not_le.mp h2)
+        rwa [USize.toNat_toUInt64] at this
+      have hb : b.toUSize.toNat = b.toNat := by
+        rw [UInt64.toNat_toUSize]; apply Nat.mod_eq_of_lt; omega
+      have hjb : (j + b.toUSize).toNat = j.toNat + b.toNat := by
+        rw [USize.toNat_add, hb]; apply Nat.mod_eq_of_lt; omega
+      simp only [h2, ↓reduceIte, or_true, and_true]
+      refine ⟨USize.le_iff_toNat_le.mpr (by omega), by omega, ?_⟩
+      simp only [UInt64.toNat_zero]
+      omega
+  · simp only [h, ↓reduceIte, USize.le_refl, false_implies, not_false_eq_true, and_self, implies_true]
+
+theorem limOf_le (e j : USize) (b : UInt64) : (limOf e j b).1 ≤ e := (limOf_spec e j b).1
+
+/-- `limOf` keeps the budget: `r + (lim - j) = b`. -/
+theorem limOf_measure (e j : USize) (b : UInt64) :
+    (limOf e j b).2.toNat + ((limOf e j b).1.toNat - j.toNat) = b.toNat := by
+  obtain ⟨hle, h1, h2⟩ := limOf_spec e j b
+  by_cases h : j < e
+  · exact (h1 h).2.1.symm
+  · obtain ⟨he, hr⟩ := h2 h
+    rw [hr, he]
+    have := USize.le_iff_toNat_le.mp (USize.not_lt.mp h)
+    omega
+
+theorem dec_cont {lim j : USize} {r : UInt64} (h : j < lim) :
+    r.toNat + (lim.toNat - (j + 1).toNat) < r.toNat + (lim.toNat - j.toNat) := by
+  have hl := USize.lt_iff_toNat_lt.mp h
+  have := usize_lt_size lim
+  have : (j + 1).toNat = j.toNat + 1 := by
+    rw [USize.toNat_add, USize.toNat_one]; apply Nat.mod_eq_of_lt; omega
+  omega
+
+/-- The budget after an instruction of the straight-line part, as a `UInt64`. -/
+theorem bud_toNat {lim j : USize} {r : UInt64} (h : j < lim) :
+    (r + (lim - j - 1).toUInt64).toNat ≤ r.toNat + (lim.toNat - j.toNat) - 1 := by
+  have hl := USize.lt_iff_toNat_lt.mp h
+  have h1 : (lim - j).toNat = lim.toNat - j.toNat := USize.toNat_sub_of_le _ _ (USize.le_of_lt h)
+  have h2 : (lim - j - 1).toNat = lim.toNat - j.toNat - 1 := by
+    rw [USize.toNat_sub_of_le _ _ (USize.le_iff_toNat_le.mpr (by rw [h1, USize.toNat_one]; omega)), h1, USize.toNat_one]
+  rw [UInt64.toNat_add, USize.toNat_toUInt64, h2]
+  exact Nat.le_trans (Nat.mod_le _ _) (by omega)
+
+theorem dec_jump {lim j : USize} {r : UInt64} (h : j < lim) (e' j' : USize) :
+    (limOf e' j' (r + (lim - j - 1).toUInt64)).2.toNat + ((limOf e' j' (r + (lim - j - 1).toUInt64)).1.toNat - j'.toNat) <
+      r.toNat + (lim.toNat - j.toNat) := by
+  rw [limOf_measure]
+  have := bud_toNat (r := r) h
+  have hl := USize.lt_iff_toNat_lt.mp h
+  omega
+
+/-- **A run of blocks with its budget per straight-line part**: `execBlock`, with the budget taken once
+for each run of slots up to `lim` (`limOf`), so an instruction tests only `j < lim`; the budget is put
+back together (`r + (lim - j)`) where the run ends or jumps. -/
+@[specialize code] def execBlockF (code : CodeKnob) (k : K) (c : DC code) (p : Array (DecodedOf code)) (e : USize)
+    (he : e ≤ p.usize) (lim : USize) (hl : lim ≤ e) (j : USize) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+    (r : UInt64) : SR code :=
+  if h : j < lim then
+    match execI code (p.uget j (lt_of_lt_pageEnd (USize.lt_of_lt_of_le h hl) he)) pc x pages c k with
+    | .cont x pages => execBlockF code k c p e he lim hl (j + 1) (pc + 4) x pages r
+    | .jump t x =>
+      let b' := r + (lim - j - 1).toUInt64
+      if t &&& 3 == 0 then
+        if t >>> 12 == pc >>> 12 then
+          execBlockF code k c p e he (limOf e (slotIdx t) b').1 (limOf_le e _ b') (slotIdx t) t x pages
+            (limOf e (slotIdx t) b').2
+        else withPage code c t (fun _ => ⟨t, x, pages, c, b'⟩)
+          fun p e he => execBlockF code k c p e he (limOf e (slotIdx t) b').1 (limOf_le e _ b') (slotIdx t) t x
+            pages (limOf e (slotIdx t) b').2
+      else ⟨t, x, pages, c, b'⟩
+    | .exit pc x pages c => ⟨pc, x, pages, c, r + (lim - j - 1).toUInt64⟩
+    | .slow => ⟨pc, x, pages, c, r + (lim - j).toUInt64⟩
+  else ⟨pc, x, pages, c, r⟩
+termination_by r.toNat + (lim.toNat - j.toNat)
+decreasing_by
+  · exact dec_cont h
+  · exact dec_jump h _ _
+  · exact dec_jump h _ _
+
+
+/-- What `execBlockF` keeps of the budget `b` of `execBlock`: in a straight-line part (`j ≤ lim`), `b` is
+the budget after it plus the slots left, and the part ends at `e` or with no budget after it; past the
+array's end, `lim = e` and `r = b`. -/
+def FInv (e lim j : USize) (r b : UInt64) : Prop :=
+  (j.toNat ≤ lim.toNat ∧ b.toNat = r.toNat + (lim.toNat - j.toNat) ∧ (lim = e ∨ r = 0)) ∨ (e ≤ j ∧ lim = e ∧ r = b)
+
+theorem limOf_inv (e j : USize) (b : UInt64) : FInv e (limOf e j b).1 j (limOf e j b).2 b := by
+  obtain ⟨_, h1, h2⟩ := limOf_spec e j b
+  by_cases h : j < e
+  · exact Or.inl (h1 h)
+  · exact Or.inr ⟨USize.not_lt.mp h, h2 h⟩
+
+theorem bud_eq {lim j : USize} {r b : UInt64} (h : j < lim) (hb : b.toNat = r.toNat + (lim.toNat - j.toNat)) :
+    r + (lim - j - 1).toUInt64 = b - 1 := by
+  have hl := USize.lt_iff_toNat_lt.mp h
+  have h1 : (lim - j).toNat = lim.toNat - j.toNat := USize.toNat_sub_of_le _ _ (USize.le_of_lt h)
+  have h2 : (lim - j - 1).toNat = lim.toNat - j.toNat - 1 := by
+    rw [USize.toNat_sub_of_le _ _ (USize.le_iff_toNat_le.mpr (by rw [h1, USize.toNat_one]; omega)), h1, USize.toNat_one]
+  have hb1 : (1 : UInt64) ≤ b := UInt64.le_iff_toNat_le.mpr (by simp; omega)
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_add, USize.toNat_toUInt64, h2, UInt64.toNat_sub_of_le _ _ hb1, UInt64.toNat_one]
+  have := b.toNat_lt
+  rw [Nat.mod_eq_of_lt (by omega)]
+  omega
+
+theorem bud_eq0 {lim j : USize} {r b : UInt64} (h : j < lim) (hb : b.toNat = r.toNat + (lim.toNat - j.toNat)) :
+    r + (lim - j).toUInt64 = b := by
+  have h1 : (lim - j).toNat = lim.toNat - j.toNat := USize.toNat_sub_of_le _ _ (USize.le_of_lt h)
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_add, USize.toNat_toUInt64, h1, ← hb]
+  exact Nat.mod_eq_of_lt b.toNat_lt
+
+/-- **`execBlockF` is `execBlock`**, from every split of the budget `FInv` allows. -/
+theorem execBlockF_eq (code : CodeKnob) (k : K) (c : DC code) : ∀ (n : Nat) (p : Array (DecodedOf code)) (e : USize)
+    (he : e ≤ p.usize) (lim : USize) (hl : lim ≤ e) (j : USize) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+    (r b : UInt64), b.toNat = n → FInv e lim j r b →
+      execBlockF code k c p e he lim hl j pc x pages r = execBlock code k c p e he j pc x pages b := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | _ n ih =>
+  intro p e he lim hl j pc x pages r b hn hinv
+  unfold execBlockF execBlock
+  by_cases h : j < lim
+  · have hje : j < e := USize.lt_of_lt_of_le h hl
+    have hl' := USize.lt_iff_toNat_lt.mp h
+    have hb : b.toNat = r.toNat + (lim.toNat - j.toNat) := by
+      rcases hinv with ⟨_, hb, _⟩ | ⟨hej, hle, _⟩
+      · exact hb
+      · subst hle; exact absurd (USize.lt_of_lt_of_le hje hej) (USize.lt_irrefl j)
+    have hb0 : ¬ b = 0 := by
+      intro e0; rw [e0] at hb; simp at hb; omega
+    have hor : lim = e ∨ r = 0 := by
+      rcases hinv with ⟨_, _, ho⟩ | ⟨hej, _, _⟩
+      · exact ho
+      · exact absurd (USize.lt_of_lt_of_le hje hej) (USize.lt_irrefl j)
+    have hbn : (b - 1).toNat = n - 1 := by
+      rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by simp; omega)), UInt64.toNat_one, hn]
+    have hlt : n - 1 < n := by omega
+    simp only [h, hb0, hje, ↓reduceDIte, ↓reduceIte]
+    split
+    · next x' pages' heq =>
+      rw [heq]
+      apply ih (n - 1) hlt _ _ _ _ _ _ _ _ _ _ _ hbn
+      left
+      have : (j + 1).toNat = j.toNat + 1 := by
+        rw [USize.toNat_add, USize.toNat_one]; apply Nat.mod_eq_of_lt; have := usize_lt_size lim; omega
+      refine ⟨by omega, by omega, hor⟩
+    · next t x' heq =>
+      rw [heq]
+      simp only [bud_eq h hb]
+      split
+      · split
+        · exact ih (n - 1) hlt _ _ _ _ _ _ _ _ _ _ _ hbn (limOf_inv _ _ _)
+        · unfold withPage
+          dsimp only
+          split
+          · exact ih (n - 1) hlt _ _ _ _ _ _ _ _ _ _ _ hbn (limOf_inv _ _ _)
+          · rfl
+      · rfl
+    · next pc' x' pages' c' heq =>
+      rw [heq]
+      simp only [bud_eq h hb]
+    · next heq =>
+      rw [heq]
+      simp only [bud_eq0 h hb]
+  · simp only [h, ↓reduceDIte]
+    have hrb : r = b ∧ (b = 0 ∨ ¬ j < e) := by
+      rcases hinv with ⟨hjl, hb, ho⟩ | ⟨hej, hle, hr⟩
+      · have hjeq : j.toNat = lim.toNat := by have := USize.not_lt.mp h; have := USize.le_iff_toNat_le.mp this; omega
+        have hrb : r = b := UInt64.toNat_inj.mp (by omega)
+        refine ⟨hrb, ?_⟩
+        rcases ho with ho | ho
+        · right; subst ho; exact h
+        · left; rw [← hrb, ho]
+      · exact ⟨hr, Or.inr (USize.not_lt.mpr hej)⟩
+    obtain ⟨hrb, hor⟩ := hrb
+    subst hrb
+    by_cases hb0 : r = 0
+    · simp only [hb0, ↓reduceIte]
+    · simp only [hb0, hor.resolve_left hb0, ↓reduceIte, ↓reduceDIte]
+
+/-- `enterBlock` with the budget per straight-line part (`execBlockF`). -/
+@[inline] def enterBlockF (code : CodeKnob) (k : K) (c : DC code) (pc : UInt32) (x : Array UInt32) (pages : Pages)
+    (b : UInt64) : SR code :=
+  if pc &&& 3 == 0 then
+    withPage code c pc (fun _ => ⟨pc, x, pages, c, b⟩) fun p e he =>
+      execBlockF code k c p e he (limOf e (slotIdx pc) b).1 (limOf_le e _ b) (slotIdx pc) pc x pages
+        (limOf e (slotIdx pc) b).2
+  else ⟨pc, x, pages, c, b⟩
+
+/-- **`enterBlock` is `enterBlockF`**: the compiled run loop (`loopB`, `loopBStats`) takes its runs of blocks
+with the budget per straight-line part. -/
+@[csimp] theorem enterBlock_eq_enterBlockF : @enterBlock = @enterBlockF := by
+  funext code k c pc x pages b
+  unfold enterBlock enterBlockF
+  split
+  · unfold withPage
+    dsimp only
+    split
+    · exact (execBlockF_eq code k c _ _ _ _ _ _ _ _ _ _ _ _ rfl (limOf_inv _ _ _)).symm
+    · rfl
+  · rfl
+
 
 /-! ## The run loop -/
 

@@ -323,8 +323,21 @@ composed of knobs (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine_Knobs.lean`, 
   dispatches' loops are `@[specialize code]`; through a class this toolchain's code generator turns the
   continuations into closures allocated at every step (`Instruction_Code/Code_Knob.lean`).
 
-Open: register promotion, profile folding (`misa.C` fixed, above), check hoisting beyond what `block`
-hoists (the guards, the interrupt test, the fuel test and the counters once per run of blocks).
+**The speed passes (2026-12-12).** M5a's ranked items 4 to 7, each measured against the binary before it
+(the server, an idle core pair, 7 interleaved rounds on M0's workloads):
+- landed, each a `@[csimp]` theorem, so the compiled code uses it and no statement changes: reads with one
+  bound check and the page borrowed (`rd16F`, `rd32F`: the refcount-free fetch), writes with one bound check
+  (`wr16F`, `wr32F`: check hoisting), the cache entry read in place (`stepCF`), and per-block fuel
+  (`execBlockF`: the budget taken once per straight-line part of a run of blocks);
+- the measurements: reads alone 1.12 times the binary before (`fast` 1.28, `generated` 1.19, `fast+cache` 1.06, `generated+cache` 0.97, `fast+block` 1.20, `generated+block` 1.04); writes alone 1.05 times the binary before (`fast` 1.00, `generated` 1.00, `fast+cache` 1.12, `generated+cache` 1.01, `fast+block` 0.94, `generated+block` 1.26); the cache entry alone 1.04 times the binary before (`fast` 0.99, `generated` 1.01, `fast+cache` 1.30, `generated+cache` 0.96, `fast+block` 0.82, `generated+block` 1.25); per-block fuel alone 0.99 times the binary before (`fast` 1.00, `generated` 1.00, `fast+cache` 1.02, `generated+cache` 0.98, `fast+block` 0.98, `generated+block` 0.95); the four together 1.16;
+- not done: register promotion (in an interpreter registers are data; the register file without its bound
+  checks, its nearest step, needs its size in the state's type: an unsound prototype measured 1.16 times (geometric mean, 1.03 to 1.38)) and
+  profile folding (a prototype with `misa` fixed measured 1.03 times (geometric mean, 0.75 to 1.35)).
+- The block loops are large (6,000 to 13,000 lines of C), and an unrelated change moves their speed by up to
+  20% either way (register allocation): each pass alone moved some engine down; the four together had the
+  highest mean of the combinations measured, with no engine more than 1% below the binary before them
+  (per-block fuel alone measured 0.99, but on top of the other three it measured 1.01 and took `fast+block`
+  from 0.82 to 1.06 times the binary before them).
 
 ## G5a (done): `Arch_Model`'s instruction bodies read off Sail's own `execute`
 

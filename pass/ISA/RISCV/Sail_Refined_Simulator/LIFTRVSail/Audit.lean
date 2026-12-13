@@ -646,3 +646,34 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.ckpt_fast_state
 #audit_axioms LIFTRVSail.Fast_Engine.Ckpt.save
 #audit_axioms LIFTRVSail.Fast_Engine.Ckpt.restore
+-- G4's speed passes (`Fast_Engine/Mem.lean`, `Cache_Dispatch/Step.lean`, `Block_Dispatch/Step.lean`): each compiled
+-- form equals the form the proofs use (`@[csimp]`), so every existing theorem holds of the compiled code
+#audit_axioms LIFTRVSail.Fast_Engine.pageOff_le
+#audit_axioms LIFTRVSail.Fast_Engine.usize_ofNat_lit
+#audit_axioms LIFTRVSail.Fast_Engine.pageOff_add
+#audit_axioms LIFTRVSail.Fast_Engine.lt_of_add1
+#audit_axioms LIFTRVSail.Fast_Engine.lt_of_add3
+#audit_axioms LIFTRVSail.Fast_Engine.add1_of_add3
+#audit_axioms LIFTRVSail.Fast_Engine.add2_of_add3
+#audit_axioms LIFTRVSail.Fast_Engine.pget_of_lt
+#audit_axioms LIFTRVSail.Fast_Engine.rd16_eq_rd16F
+#audit_axioms LIFTRVSail.Fast_Engine.rd32_eq_rd32F
+#audit_axioms LIFTRVSail.Fast_Engine.usize_upd
+#audit_axioms LIFTRVSail.Fast_Engine.pset_eq_upd
+#audit_axioms LIFTRVSail.Fast_Engine.put16_eq
+#audit_axioms LIFTRVSail.Fast_Engine.put32_eq
+#audit_axioms LIFTRVSail.Fast_Engine.wr16_eq_wr16F
+#audit_axioms LIFTRVSail.Fast_Engine.wr32_eq_wr32F
+#audit_axioms LIFTRVSail.Cache_Dispatch.execOf_unknown
+#audit_axioms LIFTRVSail.Cache_Dispatch.stepC_eq_stepCF
+#audit_axioms LIFTRVSail.Block_Dispatch.limOf_spec
+#audit_axioms LIFTRVSail.Block_Dispatch.limOf_le
+#audit_axioms LIFTRVSail.Block_Dispatch.limOf_measure
+#audit_axioms LIFTRVSail.Block_Dispatch.dec_cont
+#audit_axioms LIFTRVSail.Block_Dispatch.bud_toNat
+#audit_axioms LIFTRVSail.Block_Dispatch.dec_jump
+#audit_axioms LIFTRVSail.Block_Dispatch.limOf_inv
+#audit_axioms LIFTRVSail.Block_Dispatch.bud_eq
+#audit_axioms LIFTRVSail.Block_Dispatch.bud_eq0
+#audit_axioms LIFTRVSail.Block_Dispatch.execBlockF_eq
+#audit_axioms LIFTRVSail.Block_Dispatch.enterBlock_eq_enterBlockF
