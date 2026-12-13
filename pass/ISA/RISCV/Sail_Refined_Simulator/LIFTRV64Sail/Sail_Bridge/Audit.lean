@@ -17,6 +17,7 @@ import LIFTRV64Sail.Sail_Bridge.DecodeCmp
 import LIFTRV64Sail.Sail_Bridge.Csr
 import LIFTRV64Sail.Sail_Bridge.Trap
 import LIFTRV64Sail.Sail_Bridge.Clock
+import LIFTRV64Sail.Sail_Bridge.PrimRel
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -497,3 +498,37 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_dispatch
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_dispatch_rel
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.tick_clock
+-- SailPrim from Rel (PrimRel.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_rX
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_readPC
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_archPc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_nextPc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_priv
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.read_CSR_mstatus
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.read_CSR_misa
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailRdCsr_mstatus
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailRdCsr_misa
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.cE_Zca_misa
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.jump_to
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_jump
+#audit_axioms LIFTRV64Sail.Sail_Bridge.extractLsb_self1
+#audit_axioms LIFTRV64Sail.Sail_Bridge.extractLsb_self2
+#audit_axioms LIFTRV64Sail.Sail_Bridge.extractLsb_self4
+#audit_axioms LIFTRV64Sail.Sail_Bridge.extractLsb_self8
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_vwrite
+#audit_axioms LIFTRV64Sail.Sail_Bridge.mem_read_res
+#audit_axioms LIFTRV64Sail.Sail_Bridge.mem_write_value_con
+#audit_axioms LIFTRV64Sail.Sail_Bridge.aligned_paddr_of
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_vread
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_vreadRes
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_vwriteRes
+#audit_axioms LIFTRV64Sail.Sail_Bridge.RamOK.inRAM
+#audit_axioms LIFTRV64Sail.Sail_Bridge.RamOK.aligned
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.ramOK_mmio
+#audit_axioms LIFTRV64Sail.Sail_Bridge.RamOK.aligned_paddr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_amoEa
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_amoRead
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_amoWrite
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_amoAddr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.prim_amoTrans
+#audit_axioms LIFTRV64Sail.Sail_Bridge.SailPrim.of_rel

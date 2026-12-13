@@ -6,9 +6,9 @@ Route 1's RV32 decoder (`LIFTRVSail/Arch_Model/Decode.lean`) at RV64: the RV64 p
 `encdec_compressed` decode (6-bit shift amounts, `ADDIW`, the `*W` operations, `LD`, `LWU`, `SD`, `C.LD`, `C.SD`,
 `C.ADDIW`, `C.SUBW`, `C.ADDW`, `C.LDSP`, `C.SDSP`; `C.JAL` is RV32 only, its encoding is `C.ADDIW`), and A's: the AMOs
 (word and doubleword; `AMOCAS` needs Zacas and the byte and half-word forms Zabha, both off) and LR/SC, each when
-`misa.A` is set (Sail's `currentlyEnabled Ext_Zaamo`, `Ext_Zalrsc`). Not proved equal to Sail's decoder in stage 1:
-`lift_decode64` (`Sail_Oracle/Decode.lean`, `tests/rv64_decode_test.sh`) compares the two on 2.9 million decodes
-(every opcode, funct3 and funct7, random words, misa's M and A on and off, and every compressed parcel).
+`misa.A` is set (Sail's `currentlyEnabled Ext_Zaamo`, `Ext_Zalrsc`). Proved equal to Sail's decoder for every word
+(`Sail_Bridge/Decode.lean`, `ext_decode_eq`, `ext_decode_compressed_eq`); `lift_decode64` (`Sail_Oracle/Decode.lean`,
+`tests/rv64_decode_test.sh`) also compares the two on 2.9 million decodes.
 
 Facts of this configuration the decoder uses: every 5-bit register field is a register (the E base is off);
 `MUL*` need M or Zmmul, `DIV*` and `REM*` need M (both follow `misa.M`); CSR instructions need Zicsr and `FENCE.I`

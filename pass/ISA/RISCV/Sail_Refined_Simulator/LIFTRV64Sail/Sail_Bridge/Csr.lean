@@ -760,7 +760,7 @@ theorem Rel.prim_check (h : Rel a s) (c : BitVec 12) (p : LIFTRV.Priv) (w : Bool
 theorem Rel.prim_rdCsr (h : Rel a s) (c : BitVec 12) (w : Bool)
     (hc : Sail_Bridge.sailCheck s c (Sail_Bridge.sailPriv s) w = true) :
     LeanRV64IMAC.Functions.read_CSR c s = .ok (Sail_Bridge.sailRdCsr s c) s := by
-  rw [h.checkIface, h.sailPriv] at hc
+  rw [h.checkIface, h.sailPriv_eq] at hc
   have hm := check_CSR_mem hc
   rw [h.rdCsrIface hm]
   exact h.readCsr hm
@@ -769,7 +769,7 @@ theorem Rel.prim_rdCsr (h : Rel a s) (c : BitVec 12) (w : Bool)
 theorem Rel.prim_wrCsr (h : Rel a s) (c : BitVec 12) (v : BitVec 64)
     (hc : Sail_Bridge.sailCheck s c (Sail_Bridge.sailPriv s) true = true) :
     ∃ fv, LeanRV64IMAC.Functions.write_CSR c v s = .ok (.Ok fv) (Sail_Bridge.sailWrCsr s c v) := by
-  rw [h.checkIface, h.sailPriv] at hc
+  rw [h.checkIface, h.sailPriv_eq] at hc
   exact (h.wrCsrIface (check_CSR_write_mem hc) v).1
 
 /-- `SailPrim.mstatus` under `Rel`. -/
