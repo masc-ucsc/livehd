@@ -589,9 +589,9 @@ private:
       journal_.emplace_back([this, driver] { nets_.erase(driver); });
       return;
     }
-    auto old = std::move(it->second);
+    auto previous = std::move(it->second);
     it->second = std::move(sinks);
-    journal_.emplace_back([this, driver, old = std::move(old)] { nets_[driver] = old; });
+    journal_.emplace_back([this, driver, old = std::move(previous)] { nets_[driver] = old; });
   }
   void set_net_of(const std::string& sink, const std::string& driver) {
     std::optional<std::string> old;

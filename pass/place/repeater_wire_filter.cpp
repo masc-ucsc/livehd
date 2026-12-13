@@ -27,13 +27,13 @@ std::function<bool(const physical::Component&)> repeater_wire_filter(const physi
     }
   }
   const physical::Signal_metal_rules rules(tech, frame);
-  std::map<std::string, std::optional<int64_t>> clearances;
+  std::map<std::string, std::optional<int64_t>> layer_clearance;
   for (const auto& layer : wired_layers) {
-    clearances.emplace(layer, rules.clearance(layer));
+    layer_clearance.emplace(layer, rules.clearance(layer));
   }
   using Key = std::tuple<std::string, physical::Orientation, int64_t, int64_t>;
   using Bounds = std::map<std::string, physical::Rect>;
-  return [&tech, dbu = frame.dbu, occupied, clearances = std::move(clearances), cache = std::map<Key, Bounds>{}](const physical::Component& cell) mutable {
+  return [&tech, dbu = frame.dbu, occupied, clearances = std::move(layer_clearance), cache = std::map<Key, Bounds>{}](const physical::Component& cell) mutable {
     const Key key{cell.macro, cell.place.orientation, cell.place.width, cell.place.height};
     auto cached = cache.find(key);
     if (cached == cache.end()) {

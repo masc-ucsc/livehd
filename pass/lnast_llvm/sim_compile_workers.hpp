@@ -50,12 +50,12 @@ public:
       space_.wait_for(lock, std::chrono::milliseconds(10));
     }
     reservation.detach();
-    std::packaged_task<std::invoke_result_t<Fn>()> job([reservation = std::move(reservation), fn = std::forward<Fn>(fn)]() mutable {
-      auto slot = std::move(reservation);
+    std::packaged_task<std::invoke_result_t<Fn>()> job([pending = std::move(reservation), call = std::forward<Fn>(fn)]() mutable {
+      auto slot = std::move(pending);
       slot.attach();
       // Destroy the LLVM context on completion, rather than retaining it
       // in the future's shared callable until every color has submitted.
-      auto work = std::move(fn);
+      auto work = std::move(call);
       return work();
     });
     auto result = job.get_future();
@@ -67,7 +67,7 @@ public:
       workers_.push_back(std::make_unique<livehd::Async_worker>());
       workers_.back()->start([this] { run(); });
     }
-    jobs_.emplace_back([job = std::move(job)]() mutable { job(); });
+    jobs_.emplace_back([task = std::move(job)]() mutable { task(); });
     ++outstanding_;
     lock.unlock();
     ready_.notify_one();

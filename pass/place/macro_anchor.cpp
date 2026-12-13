@@ -82,8 +82,8 @@ void validate_macro_anchor_options(const Macro_anchor_options& o) {
   }
 }
 
-Macro_target_generator native_target_generator(Native_target_config config) {
-  return [config = std::move(config)](dp::Design& physical, bool late) {
+Macro_target_generator native_target_generator(Native_target_config chosen) {
+  return [config = std::move(chosen)](dp::Design& physical, bool late) {
     // Halo padding exactly as place() pads the GP design before its own legalization.
     const auto n = physical.node_x.size();
     dp::Design padded = physical;

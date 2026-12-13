@@ -6482,8 +6482,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       const auto probe = [&](const auto& config, const std::string& name) {
         const auto dir = root + "/cover/" + name;
-        std::error_code ec;
-        fs::remove_all(dir, ec);
+        std::error_code remove_ec;
+        fs::remove_all(dir, remove_ec);
         auto trial = config;
         trial["out"] = dir + "/net";
         trial["qor"] = dir + "/qor.json";
@@ -6493,7 +6493,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const auto cleanup = [&] {
           res.recipe_steps.resize(steps);
           res.outputs.resize(outputs);
-          fs::remove_all(dir, ec);
+          fs::remove_all(dir, remove_ec);
         };
         try {
           map_design(trial, trial["out"], false);
@@ -11800,7 +11800,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           gui_finish.adder_scopes = catalog + "]";
           gui_finish.adder_provider
-              = [trials = std::move(trials)](auto action, const auto& scope, const auto& choice) { return trials->run(action, scope, choice); };
+              = [search = std::move(trials)](auto action, const auto& scope, const auto& choice) { return search->run(action, scope, choice); };
         }
       }
       place_options.arrangement_search_scope = {};  // captures this block's evaluation counters by reference

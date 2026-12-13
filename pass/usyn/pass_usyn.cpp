@@ -1150,9 +1150,9 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     domino_reference = std::make_shared<const livehd::domplace::Domino_reference>(std::move(*reference));
     domino_report = {domino_reference.get(), &options.domino, cmos->name, cmos->area, physical_work.consumed};
     options.design.physical
-        = [reference = domino_reference, model = native_model, select = options.domino, area = cmos->area](
+        = [domino = domino_reference, model = native_model, select = options.domino, area = cmos->area](
               const usyn::Stateful_region& region, std::span<const std::string> names, std::span<const usyn::Physical_hint> gating, usyn::Budget& budget) {
-            return livehd::domplace::select_physical(region, names, select, {reference.get(), model.get(), area}, budget, gating);
+            return livehd::domplace::select_physical(region, names, select, {domino.get(), model.get(), area}, budget, gating);
           };
     // U21: registers on recognized clock gates of the domain become enable
     // registers on the root clock (their gate stays for the CMOS ones).

@@ -560,8 +560,8 @@ struct Initializer_reads : slang::ast::ASTVisitor<Initializer_reads, slang::ast:
   Function_cache& cache;
   slang::ast::EvalContext* caller;
   bool valid = true;
-  Initializer_reads(const Written_locals& written, Function_cache& cache, slang::ast::EvalContext* caller = nullptr)
-      : written(written), cache(cache), caller(caller) {}
+  Initializer_reads(const Written_locals& written_locals, Function_cache& function_cache, slang::ast::EvalContext* caller_context = nullptr)
+      : written(written_locals), cache(function_cache), caller(caller_context) {}
 
   void handle(const slang::ast::ValueExpressionBase& value) {
     valid &= written.contains(&value.symbol) || value.symbol.kind == SymbolKind::Parameter || value.symbol.kind == SymbolKind::EnumValue
@@ -6480,7 +6480,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     case ProceduralBlockKind::Initial: {
       struct Check : slang::ast::ASTVisitor<Check, slang::ast::VisitFlags::AllGood> {
         Slang_context& ctx;
-        explicit Check(Slang_context& ctx) : ctx(ctx) {}
+        explicit Check(Slang_context& context) : ctx(context) {}
         void handle(const slang::ast::ConditionalStatement& branch) {
           if (const auto taken = ctx.const_cond_value(branch)) {
             if (*taken) {

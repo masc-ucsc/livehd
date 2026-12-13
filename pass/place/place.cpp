@@ -10052,15 +10052,15 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     if (final_timing && options.clock_leaf_pull > 0 && (control.max_iterations > 0 || installed_leaves)) {
       leaf_centroids = true;
       const auto& cells = options.technology().cells;
-      std::map<Name, Name> clocks;
-      std::set<Name> gates;
+      std::map<Name, Name> clock_pins;
+      std::set<Name> gate_cells;
       for (const auto* family : {&cells.dffs, &cells.async_dffs}) {
         for (const auto& flop : *family) {
-          clocks.emplace(flop.name, flop.clk_pin);
+          clock_pins.emplace(flop.name, flop.clk_pin);
         }
       }
       for (const auto& gate : cells.icgs) {
-        gates.emplace(gate.name);
+        gate_cells.emplace(gate.name);
       }
       auto clock_library = options.technology().clock_library();
       auto model = std::make_shared<Clock_planning_model>(clock_planning_model(options, *clock_library, tech.dbu, placement_wire_rc(v, v.design, tech, options)));
@@ -10068,7 +10068,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       // Each round regroups the leaves as generated centroids. An authored centroid keeps its members: a flop it owns is left
       // out of the generated group, and a generated group that a hand edit adopted is no longer replaced.
       using Group_fn = std::function<std::vector<dp::CohesionGroup>(const dp::Design&, int)>;
-      auto make_groups = [&, clock_library, model, homes, clocks = std::move(clocks), gates = std::move(gates), installed_leaves, first = true](
+      auto make_groups = [&, clock_library, model, homes, clocks = std::move(clock_pins), gates = std::move(gate_cells), installed_leaves, first = true](
                              const dp::Design& current, int iteration) mutable {
         auto plan = plan_clock_groups(v, current, options, *model, *clock_library, *homes, clocks, gates, installed_leaves, centroid_stage->clock_nodes);
         const auto dropped
@@ -14730,16 +14730,16 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   // post_cts is an ordinary location: its view is built only when a breakpoint is armed there as the flow arrives.
   if (options.gui_post_cts && options.has_physical_clock_tree() && options.gui && final_handoff && !options.optimization_pending
       && options.gui->breakpoint_armed("post_cts")) {
-    auto clock_view = std::make_shared<View>(v);
-    clock_view->fp.rows = placement_rows;
-    clock_view->fp.blockages = placement_blockages;
-    prepare_rows(tech, clock_view->fp);
-    clock_view->fp.components.clear();
-    make_arrays(*clock_view, tech);
-    auto scene = gui_scene(*clock_view, tech, "post_cts", options);
-    auto clock_env = gui_map_environment(*clock_view, tech, options, control);
+    auto post_view = std::make_shared<View>(v);
+    post_view->fp.rows = placement_rows;
+    post_view->fp.blockages = placement_blockages;
+    prepare_rows(tech, post_view->fp);
+    post_view->fp.components.clear();
+    make_arrays(*post_view, tech);
+    auto post_scene = gui_scene(*post_view, tech, "post_cts", options);
+    auto post_env = gui_map_environment(*post_view, tech, options, control);
     result.publish_exploration
-        = [clock_view = std::move(clock_view), scene = std::move(scene), clock_env = std::move(clock_env)](const Result& accepted, const Options& settings) {
+        = [clock_view = std::move(post_view), scene = std::move(post_scene), clock_env = std::move(post_env)](const Result& accepted, const Options& settings) {
             const auto& lef = settings.technology().lef;
             const auto& design = clock_view->design;
             auto session = settings.gui;
@@ -14767,9 +14767,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     prepare_rows(tech, final.fp);
     final.fp.components.clear();
     make_arrays(final, tech);
-    auto scene = gui_scene(final, tech, options.capture_exploration_end ? "placement_end" : "repair_result", options);
-    auto final_env = gui_map_environment(final, tech, options, control);
-    result.publish_exploration = [scene = std::move(scene), design = std::move(final.design), final_env = std::move(final_env),
+    auto end_scene = gui_scene(final, tech, options.capture_exploration_end ? "placement_end" : "repair_result", options);
+    auto end_env = gui_map_environment(final, tech, options, control);
+    result.publish_exploration = [scene = std::move(end_scene), design = std::move(final.design), final_env = std::move(end_env),
                                   controls = std::move(final.ignored)](const Result& accepted, const Options& settings) {
       auto session = settings.gui;
       const auto& x = design.node_x;

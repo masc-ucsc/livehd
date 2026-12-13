@@ -67,10 +67,10 @@ namespace {
 bool setting_enabled(std::string_view value) { return value != "false" && value != "0" && value != "off"; }
 
 auto formal_labels(const Options& opts) {
-  Eprp_var::Eprp_dict labels;
-  merge_sets(opts, "formal", labels);
-  merge_sets(opts, "formal.lec", labels);  // command-specific spelling takes precedence
-  return [labels = std::move(labels)](std::string_view key, std::string_view fallback) {
+  Eprp_var::Eprp_dict merged;
+  merge_sets(opts, "formal", merged);
+  merge_sets(opts, "formal.lec", merged);  // command-specific spelling takes precedence
+  return [labels = std::move(merged)](std::string_view key, std::string_view fallback) {
     auto it = labels.find(std::string{key});
     return it == labels.end() ? std::string{fallback} : it->second;
   };

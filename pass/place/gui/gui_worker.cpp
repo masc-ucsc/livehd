@@ -587,7 +587,8 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
   }
 }
 Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::string id, const Restart_request& base, const std::string& identity, Job_slot slot,
-                             std::string tier, std::string patch, std::string relax, std::string repair_mode, unsigned repair_limit, std::string until)
+                             std::string tier, std::string patch_request, std::string relax_request, std::string repair_mode, unsigned repair_limit,
+                             std::string until_gate)
     : id_(std::move(id)), tier_(std::move(tier)), baseline_(identity), gate_(base.label), slot_(std::move(slot)), start_(std::chrono::steady_clock::now()) {
   foreground_main_seq_ = base.seq;
   foreground_gate_nth_ = base.nth;
@@ -676,10 +677,10 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
     }
     const int child_table = table + 1;
     args.insert(args.begin() + 1, {"--placement-worker", std::to_string(::getpid()), socket_, id_, std::to_string(child_table),
-                                   tier_.empty()                     ? "foreground"
-                                   : tier_ == "T3" && !relax.empty() ? "T3-scoped"
-                                   : until == "end"                  ? "T2-end"
-                                                                     : tier_,
+                                   tier_.empty()                             ? "foreground"
+                                   : tier_ == "T3" && !relax_request.empty() ? "T3-scoped"
+                                   : until_gate == "end"                     ? "T2-end"
+                                                                             : tier_,
                                    std::to_string(repair_limit), repair_mode, std::to_string(cfg.timing_call_limit)});
     std::vector<char*> argv;
     for (auto& arg : args) {
@@ -714,8 +715,8 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
     monitor_ = std::jthread([this, identity, variant = base.recipe_variant, clock_variant = base.clock_variant, placement = base.expected_placement,
                              replay_reference = base.replay_reference, source = cfg.source_identity, build = session_build(cfg.hello), score_config,
                              label = base.label, deadline = deadline_for(cfg, tier_.empty() ? "foreground" : tier_, start_),
-                             memory = uint64_t(cfg.worker_memory_mb) << 20, until = until == "end" ? "placement_end" : std::move(until),
-                             patch = std::move(patch), relax = std::move(relax)](std::stop_token stop) {
+                             memory = uint64_t(cfg.worker_memory_mb) << 20, until = until_gate == "end" ? "placement_end" : std::move(until_gate),
+                             patch = std::move(patch_request), relax = std::move(relax_request)](std::stop_token stop) {
       bool configured = false, patched = false, requested = false, relax_requested = false, repair_started = false;
       bool advanced = false;
       uint64_t departure_frame = 0;

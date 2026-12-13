@@ -550,8 +550,8 @@ std::optional<dp::Result> run_native_gp(const std::string& executable, dp::Desig
       if (has_retained) {
         // The controller can hold a candidate after main advances. The primary
         // remains in the session process tree until its retained owners are reaped.
-        std::thread([pid = ch.pid] {
-          while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
+        std::thread([child = ch.pid] {
+          while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {
           }
         }).detach();
         ch.pid = -1;

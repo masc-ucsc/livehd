@@ -18,4 +18,15 @@ COPTS = [
     "-Wno-error=array-bounds",
     "-Wunused",
     "-Wshadow",
-]
+] + select({
+    # Clang's -Wshadow is narrower than GCC's: GCC also flags a constructor
+    # parameter named like a member it initializes (fp(fp)) and a lambda
+    # parameter or local that shadows an enclosing local the lambda does not
+    # capture. Turn those on for clang too, so a shadow that passes the macOS
+    # build cannot break the Linux GCC one.
+    "@rules_cc//cc/compiler:clang": [
+        "-Wshadow-field-in-constructor",
+        "-Wshadow-uncaptured-local",
+    ],
+    "//conditions:default": [],
+})

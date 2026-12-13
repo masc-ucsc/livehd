@@ -50,7 +50,7 @@ Io_timing_flow::Io_timing_flow(std::shared_ptr<hhds::Graph> source, const Option
     // Keep the source and technology alive without capturing this flow or the
     // store itself. The query sees already accepted rewrites of other colors.
     store_->admit_physical_rewrite
-        = [source = source_, options = options_](auto& candidate, const auto& masters) { return growth_admissible(*source, options, &candidate, masters); };
+        = [graph = source_, settings = options_](auto& candidate, const auto& masters) { return growth_admissible(*graph, settings, &candidate, masters); };
   }
   if (mapper_.attach_store) {
     mapper_.attach_store(store_);

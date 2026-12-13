@@ -937,8 +937,8 @@ struct Scripted_flow {
   Session& s;
   std::atomic<bool>* polling;
   std::jthread thread;
-  Scripted_flow(Session& session, std::vector<std::string> gates, std::atomic<bool>* poll = nullptr) : s(session), polling(poll) {
-    thread = std::jthread([this, gates = std::move(gates)] {
+  Scripted_flow(Session& session, std::vector<std::string> gate_names, std::atomic<bool>* poll = nullptr) : s(session), polling(poll) {
+    thread = std::jthread([this, gates = std::move(gate_names)] {
       const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
       for (const auto& g : gates) {
         s.gate(g, x, y, 4, {});
