@@ -56,8 +56,7 @@ theorem stepOf_generated (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcyc
     (mip : UInt32) (minc cnt : Bool) (k : K) :
     stepOf .generated pc x pages minstret mcycle mtime mip minc cnt k =
       genStepF pc x pages minstret mcycle mtime mip minc cnt k := by
-  unfold stepOf genStepF genStepFM
-  dsimp only [K.withMisa_self]
+  unfold stepOf genStepF
   by_cases hg : (noIrq mip k && ramOK k pc 3) = true
   · simp only [hg, ↓reduceIte]
     have hspec := decode_spec (rd32 pages pc) (k.misa &&& 0x1000 != 0) _ rfl

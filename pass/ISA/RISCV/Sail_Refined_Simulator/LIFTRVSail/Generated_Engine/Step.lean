@@ -51,24 +51,21 @@ and the state is never built. -/
   | _, _ => slow ()
 
 set_option hygiene false in
-/-- An arm of `genStepFM` (and so of `genStepF`), on the context with `kd`: the generated function `f` from `start` (no write pending), in continuation
+/-- An arm of `genStepF`: the generated function `f` from `start` (no write pending), in continuation
 style (`retK`, and the slow path where an access declines), written out in each arm (not shared between
 the arms through a local function holding the registers and pages, which would make every register
 write and store copy them); the ends of a retired step (`done`, `doneR`) and the slow path (`slow`) are
 shared. -/
 local macro "arm " f:term : term =>
-  `($f ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, kd⟩ ⟨pc + 4, x, pages, false, 0, 0⟩
+  `($f ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ ⟨pc + 4, x, pages, false, 0, 0⟩
     (retK done doneR slow) slow)
 
 -- `done`, `doneR` and `slow` are used through the `arm` macro, which the unused-variables linter does
 -- not see
 set_option linter.unusedVariables false in
-/-- One step of `generated` on the state's fields, with the decoder and the generated code reading `misa` from
-`mi` (`kd`, the context's `K`) and everything else from `k` (see `Fast_Engine.stepFM`). `genStepF` is it at
-`mi = k.misa`. -/
-@[inline] def genStepFM (mi pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
+/-- One step of `generated` on the state's fields. -/
+@[inline] def genStepF (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
     (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
-  let kd := k.withMisa mi
   if noIrq mip k && ramOK k pc 3 then
     let w := rd32 pages pc
     -- the end of a step that retired with no register write, shared by the arms
@@ -80,7 +77,7 @@ set_option linter.unusedVariables false in
       fin npc (rset x' rd v) pages' minstret mcycle mtime mip cnt k
     -- the slow path from the state before the step, shared by the arms
     let slow (_ : Unit) : R := slowF pc x pages minstret mcycle mtime mip minc cnt k
-    match fastDecode w (kd.misa &&& 0x1000 != 0) with
+    match fastDecode w (k.misa &&& 0x1000 != 0) with
     | .lui rd imm => arm (gen_LUI imm rd.val)
     | .auipc rd imm => arm (gen_AUIPC imm rd.val)
     | .jal rd imm => arm (gen_JAL imm rd.val)
@@ -129,11 +126,6 @@ set_option linter.unusedVariables false in
     | .fence => arm (gen_FENCE (w >>> 24) (w >>> 20))
     | .slow => slowF pc x pages minstret mcycle mtime mip minc cnt k
   else slowF pc x pages minstret mcycle mtime mip minc cnt k
-
-/-- One step of `generated` on the state's fields. -/
-@[inline] def genStepF (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
-    (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
-  genStepFM k.misa pc x pages minstret mcycle mtime mip minc cnt k
 
 /-- One step of `generated` on the record: `none` when `Arch_Model` stops (a compressed instruction it does not
 model yet). -/

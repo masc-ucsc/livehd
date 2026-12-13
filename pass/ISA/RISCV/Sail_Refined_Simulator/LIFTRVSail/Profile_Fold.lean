@@ -1,31 +1,36 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1: the engines folded to the profile's `misa`
+# LIFT route 1: the engines over the hand-written arms folded to the profile's `misa`
 
 The decoder and the jump check read `misa`: the decoder decodes M only when `misa.M` is on
-(`fastDecode … (k.misa &&& 0x1000 != 0)`), the jump check lets a target with bit 1 set go only when
-`misa.C` is on (`jumpOK`), and the generated code reads `misa` where the `ISem` terms do (the jumps'
-alignment check). Every engine reads it from `K` at every step, a load and a test.
+(`fastDecode … (k.misa &&& 0x1000 != 0)`), and the jump check lets a target with bit 1 set go only when
+`misa.C` is on (`jumpOK`). Every engine reads it from `K` at every step, a load and a test.
 
 Route 1's profile is RV32IMC (`ISA_Profile.lean`: `rv32imc`): `misa` is `profileMisa` (`0x40001104`:
 MXL 1, I, M, C) at reset (`init_misa`), and only a CSR write on the slow path can change it. This
-module gives each of the six knob engines a loop compiled for that value:
-- the step of each engine with the decoder and the instruction code reading `misa` from `mi`, as
-  `kd := k.withMisa mi`, and everything else from `k`: `Fast_Engine.stepFM` and `Generated_Engine.genStepFM`
-  (the step dispatch's `stepF` and `genStepF` are defined as them at `mi = k.misa`), and here `stepCFM` and
-  `execBlockFM`, copies of the cache and block dispatches' compiled steps (`stepCF`, `execBlockF`) with `kd`
-  passed to the instruction code, equal to them at `mi = k.misa` (`stepCFM_eq` by `rfl`, `execBlockFM_eq` by an
-  induction over the same recursion). Called with the literal `profileMisa`, the compiler folds both reads (`kd`
-  is read only through its fields, so it is never built);
-- a loop that steps with them (`loopFP`, `genLoopFP`, `loopCP`, `loopBP`), entered only when the
-  state's `misa` is `profileMisa`, and left for the engine's own loop after any slow step that leaves
-  another `misa` (a fast step never changes `K`: `stepFM_next_k`, `genStepFM_next_k`; so `misa` changes only
-  on a slow step);
-- the engine's run with that test at the start (`runFP`, `genRunFP`, `runCP`, `runBP`), equal to the
-  engine's run (`run_eq_runFP`, `genRun_eq_genRunFP`, `run_eq_runCP`, `run_eq_runBP`) as a `@[csimp]`
-  theorem, so the compiled engines run the folded loops and every theorem about the engines holds of
-  them with its statement unchanged. `Engine.lean` imports this module, so the engines' code is compiled
-  after the theorems.
+module gives each of the three engines over the hand-written arms (`fast`, `fast+cache`, `fast+block`) a loop
+compiled for that value:
+- the step with the decoder and the instruction code reading `misa` from `mi`, as `kd := k.withMisa mi`, and
+  everything else from `k`: `Fast_Engine.stepFM` (the step dispatch's `stepF` is defined as it at
+  `mi = k.misa`), and here `stepCFM` and `execBlockFM`, copies of the cache and block dispatches' compiled steps
+  (`stepCF`, `execBlockF`) with `kd` passed to the instruction code, equal to them at `mi = k.misa`
+  (`stepCFM_eq` by `rfl`, `execBlockFM_eq` by an induction over the same recursion). Called with the literal
+  `profileMisa`, the compiler folds both reads (`kd` is read only through its fields, so it is never built);
+- a loop that steps with them (`loopFP`, `loopCP`, `loopBP`), entered only when the state's `misa` is
+  `profileMisa`, and left for the engine's own loop after any slow step that leaves another `misa` (a fast
+  step never changes `K`: `stepFM_next_k`; so `misa` changes only on a slow step);
+- the engine's run with that test at the start (`runFP`; `runCP` and `runBP`, which take it for the
+  hand-written arms only and run the dispatch's own loop for the generated arms), equal to the engine's run
+  (`run_eq_runFP`, `run_eq_runCP`, `run_eq_runBP`) as a `@[csimp]` theorem, so the compiled engines run these
+  loops and every theorem about the engines holds of them with its statement unchanged. `Engine.lean`
+  imports this module, so the engines' code is compiled after the theorems.
+
+The three engines over the generated arms (`generated`, `generated+cache`, `generated+block`) keep their
+unfolded loops: folded, they ran 2% to 6% slower on M0's workloads (0.98, 0.97 and 0.95 times the unfolded
+loop, beyond the spread of the binary's placement). `runCP` and `runBP` decide by the code, a literal in each
+engine (`Engine.lean`: `cacheDispatchEngine` and `blockDispatchEngine` are `@[inline]`), so the compiled
+`generated+cache` and `generated+block` run `loopC .generated` and `loopB .generated`, and `generated` runs
+`Generated_Engine.genRun` (no swap).
 
 So a program that writes `misa` runs on: the step that writes it is a slow step, after which the folded
 loop hands the state to the general loop. The counting loops (`runStats`, `lift_run stats`) keep the
@@ -35,7 +40,6 @@ The proofs read only the steps' code (no instruction semantics), so this module 
 route: it sits in the engines' import closure, which `fast_lockstep_test.sh` rebuilds on a mutant of
 `Fast_Engine`. Kernel-only, gated in `LIFTRVSail/Audit.lean`.
 -/
-import LIFTRVSail.Generated_Engine.Step
 import LIFTRVSail.Cache_Dispatch.Step
 import LIFTRVSail.Block_Dispatch.Step
 import LIFTRVSail.ISA_Profile
@@ -163,122 +167,6 @@ theorem loopFP_eq : ∀ (n : Nat) (pc : UInt32) (x : Regs) (pages : Pages) (mins
   · exact (loopFP_eq n _ _ _ _ _ _ _ _ _ _ (beq_iff_eq.mp ‹_›)).symm
   · rfl
 
-/-! ## `generated`: the step dispatch over the generated arms -/
-
-section Generated
-
-open LIFT.ISem LIFTRV Generated_Engine
-
-theorem genStepFM_eq (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32)
-    (minc cnt : Bool) (k : K) :
-    genStepFM k.misa pc x pages minstret mcycle mtime mip minc cnt k =
-      Generated_Engine.genStepF pc x pages minstret mcycle mtime mip minc cnt k :=
-  rfl
-
-/-- A generated function's arm that ends on the fast path ends in `fin` with `k`: the compiled code calls the
-arm's continuation (`retK`: `fin` with `k`) or the slow path. -/
-theorem armK_next_k {fm : List FForm} {Γ : List Ty} {t : Stmt isemSig Arch_Model.ExceptionType Γ} {env : REnv Γ}
-    {c : M} {s : CS} {pc : UInt32} {x : Regs} {pages : Pages} {minstret mcycle mtime : UInt64} {mip : UInt32}
-    {minc cnt : Bool} {k : K} {pc' : UInt32} {x' : Regs} {pages' : Pages} {minstret' mcycle' mtime' : UInt64}
-    {mip' : UInt32} {minc' cnt' : Bool} {k' : K}
-    (h : compileRunK fastIface R fm t env c s
-      (retK (fun npc x pages => fin npc x pages minstret mcycle mtime mip cnt k)
-        (fun npc x pages rd v => fin npc (rset x rd v) pages minstret mcycle mtime mip cnt k)
-        (fun _ => slowF pc x pages minstret mcycle mtime mip minc cnt k))
-      (fun _ => slowF pc x pages minstret mcycle mtime mip minc cnt k) =
-        .next pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') : k' = k := by
-  rw [compileRunK_eq] at h
-  split at h
-  · rename_i o s' _
-    cases o
-    · rcases s' with ⟨_, _, _, _ | _, _, _⟩ <;> exact fin_next_k h
-    all_goals exact absurd h slowF_ne_next
-  · exact absurd h slowF_ne_next
-
-/-- A step of `generated` on the fast path keeps `K`. -/
-theorem genStepFM_next_k {mi pc : UInt32} {x : Regs} {pages : Pages} {minstret mcycle mtime : UInt64}
-    {mip : UInt32} {minc cnt : Bool} {k : K} {pc' : UInt32} {x' : Regs} {pages' : Pages}
-    {minstret' mcycle' mtime' : UInt64} {mip' : UInt32} {minc' cnt' : Bool} {k' : K}
-    (h : genStepFM mi pc x pages minstret mcycle mtime mip minc cnt k =
-      .next pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') : k' = k := by
-  unfold genStepFM at h
-  dsimp only at h
-  split at h
-  · generalize fastDecode (rd32 pages pc) ((k.withMisa mi).misa &&& 0x1000 != 0) = d at h
-    cases d <;> first
-      | exact absurd h slowF_ne_next
-      | (simp only [
-      gen_LUI.eq, gen_AUIPC.eq, gen_JAL.eq, gen_JALR.eq, gen_BEQ.eq, gen_BNE.eq, gen_BLT.eq, gen_BGE.eq,
-      gen_BLTU.eq, gen_BGEU.eq, gen_LB.eq, gen_LH.eq, gen_LW.eq, gen_LBU.eq, gen_LHU.eq, gen_SB.eq,
-      gen_SH.eq, gen_SW.eq, gen_ADDI.eq, gen_SLTI.eq, gen_SLTIU.eq, gen_XORI.eq, gen_ORI.eq, gen_ANDI.eq,
-      gen_SLLI.eq, gen_SRLI.eq, gen_SRAI.eq, gen_ADD.eq, gen_SUB.eq, gen_SLL.eq, gen_SLT.eq, gen_SLTU.eq,
-      gen_XOR.eq, gen_SRL.eq, gen_SRA.eq, gen_OR.eq, gen_AND.eq, gen_FENCE.eq, gen_MUL.eq, gen_MULH.eq,
-      gen_MULHSU.eq, gen_MULHU.eq, gen_DIV.eq, gen_DIVU.eq, gen_REM.eq, gen_REMU.eq] at h
-         exact armK_next_k h)
-  · exact absurd h slowF_ne_next
-
-theorem genStepF_next_k {pc : UInt32} {x : Regs} {pages : Pages} {minstret mcycle mtime : UInt64} {mip : UInt32}
-    {minc cnt : Bool} {k : K} {pc' : UInt32} {x' : Regs} {pages' : Pages} {minstret' mcycle' mtime' : UInt64}
-    {mip' : UInt32} {minc' cnt' : Bool} {k' : K}
-    (h : Generated_Engine.genStepF pc x pages minstret mcycle mtime mip minc cnt k =
-      .next pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k') : k' = k :=
-  genStepFM_next_k h
-
-/-- **`generated`'s loop folded to the profile's `misa`** (as `loopFP`). -/
-def genLoopFP (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32)
-    (minc cnt : Bool) (k : K) : Nat → M × Fast_Engine.Stop × Nat
-  | 0 => (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .fuel, 0)
-  | n + 1 =>
-    if k.htif.done then (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .done, n + 1)
-    else match genStepFM profileMisa pc x pages minstret mcycle mtime mip minc cnt k with
-      | .next pc x pages minstret mcycle mtime mip minc cnt k => genLoopFP pc x pages minstret mcycle mtime mip minc cnt k n
-      | .nextS pc x pages minstret mcycle mtime mip minc cnt k =>
-        if k.misa == profileMisa then genLoopFP pc x pages minstret mcycle mtime mip minc cnt k n
-        else Generated_Engine.genLoop pc x pages minstret mcycle mtime mip minc cnt k n
-      | .stop pc x pages minstret mcycle mtime mip minc cnt k =>
-        (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .unsupported, n + 1)
-
-theorem genLoopFP_eq : ∀ (n : Nat) (pc : UInt32) (x : Regs) (pages : Pages) (minstret mcycle mtime : UInt64)
-    (mip : UInt32) (minc cnt : Bool) (k : K), k.misa = profileMisa →
-    genLoopFP pc x pages minstret mcycle mtime mip minc cnt k n =
-      Generated_Engine.genLoop pc x pages minstret mcycle mtime mip minc cnt k n
-  | 0, _, _, _, _, _, _, _, _, _, _, _ => rfl
-  | n + 1, pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k, hk => by
-    simp only [genLoopFP, Generated_Engine.genLoop]
-    split
-    · rfl
-    · have hs : genStepFM profileMisa pc x pages minstret mcycle mtime mip minc cnt k =
-          Generated_Engine.genStepF pc x pages minstret mcycle mtime mip minc cnt k := by
-        rw [← hk]; exact genStepFM_eq ..
-      rw [hs]
-      generalize hr : Generated_Engine.genStepF pc x pages minstret mcycle mtime mip minc cnt k = r
-      cases r with
-      | next pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k' =>
-        have hk' := genStepF_next_k hr
-        subst hk'
-        exact genLoopFP_eq n _ _ _ _ _ _ _ _ _ _ hk
-      | nextS pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k' =>
-        dsimp only
-        split
-        · exact genLoopFP_eq n _ _ _ _ _ _ _ _ _ _ (beq_iff_eq.mp ‹_›)
-        · rfl
-      | stop => rfl
-
-/-- `Generated_Engine.genRun` with the test of `misa` at the start. -/
-@[noinline] def genRunFP (m : M) (n : Nat) : M × Fast_Engine.Stop × Nat :=
-  if m.k.misa == profileMisa then genLoopFP m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
-  else Generated_Engine.genLoop m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
-
-/-- **`generated`'s run is the folded run.** -/
-@[csimp] theorem genRun_eq_genRunFP : @Generated_Engine.genRun = @genRunFP := by
-  funext m n
-  unfold Generated_Engine.genRun genRunFP
-  split
-  · exact (genLoopFP_eq n _ _ _ _ _ _ _ _ _ _ (beq_iff_eq.mp ‹_›)).symm
-  · rfl
-
-end Generated
-
 /-! ## The cache dispatch -/
 
 section Dispatches
@@ -372,22 +260,31 @@ theorem loopCP_eq (code : CodeKnob) : ∀ (n : Nat) (pc : UInt32) (x : Regs) (pa
           · simp only [hm, beq_iff_eq, ↓reduceIte]
       | stop => rfl
 
-/-- `Cache_Dispatch.run` with the test of `misa` at the start. -/
+/-- `Cache_Dispatch.run` with the test of `misa` at the start for the hand-written arms: the folded loop when the
+state's `misa` is the profile's. The generated arms run `loopC` (not folded). -/
 @[inline] def runCP (code : CodeKnob) (m : M) (n : Nat) : M × Fast_Engine.Stop × Nat :=
   if m.k.htif.done && n != 0 then (m, .done, n)
-  else if m.k.misa == profileMisa then
-    loopCP code m.pc m.x m.pages #[] m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
-  else loopC code m.pc m.x m.pages #[] m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
+  else match code with
+    | .hand =>
+      if m.k.misa == profileMisa then
+        loopCP .hand m.pc m.x m.pages #[] m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
+      else loopC .hand m.pc m.x m.pages #[] m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
+    | .generated => loopC .generated m.pc m.x m.pages #[] m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
 
-/-- **The cache dispatch's run is the folded run**: the compiled `fast+cache` and `generated+cache` run `runCP`. -/
+/-- **The cache dispatch's run is `runCP`**: the compiled `fast+cache` runs the folded loop, `generated+cache`
+the cache dispatch's own loop. -/
 @[csimp] theorem run_eq_runCP : @Cache_Dispatch.run = @runCP := by
   funext code m n
   unfold Cache_Dispatch.run runCP
   split
   · rfl
-  · split
-    · exact (loopCP_eq code n _ _ _ _ _ _ _ _ _ _ _ (beq_iff_eq.mp ‹_›)).symm
-    · rfl
+  · cases code with
+    | hand =>
+      dsimp only
+      split
+      · exact (loopCP_eq .hand n _ _ _ _ _ _ _ _ _ _ _ (beq_iff_eq.mp ‹_›)).symm
+      · rfl
+    | generated => rfl
 
 /-! ## The block dispatch -/
 
@@ -548,22 +445,31 @@ theorem loopBP_eq (code : CodeKnob) : ∀ (n : Nat) (pc : UInt32) (x : Regs) (pa
           · simp only [hm, beq_iff_eq, ↓reduceIte]
       | stop pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k' => rfl
 
-/-- `Block_Dispatch.run` with the test of `misa` at the start. -/
+/-- `Block_Dispatch.run` with the test of `misa` at the start for the hand-written arms: the folded loop when the
+state's `misa` is the profile's. The generated arms run `loopB` (not folded). -/
 @[inline] def runBP (code : CodeKnob) (m : M) (n : Nat) : M × Fast_Engine.Stop × Nat :=
   if m.k.htif.done && n != 0 then (m, .done, n)
-  else if m.k.misa == profileMisa then
-    loopBP code m.pc m.x m.pages #[] m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
-  else loopB code m.pc m.x m.pages #[] m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
+  else match code with
+    | .hand =>
+      if m.k.misa == profileMisa then
+        loopBP .hand m.pc m.x m.pages #[] m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
+      else loopB .hand m.pc m.x m.pages #[] m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
+    | .generated => loopB .generated m.pc m.x m.pages #[] m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
 
-/-- **The block dispatch's run is the folded run**: the compiled `fast+block` and `generated+block` run `runBP`. -/
+/-- **The block dispatch's run is `runBP`**: the compiled `fast+block` runs the folded loop, `generated+block`
+the block dispatch's own loop. -/
 @[csimp] theorem run_eq_runBP : @Block_Dispatch.run = @runBP := by
   funext code m n
   unfold Block_Dispatch.run runBP
   split
   · rfl
-  · split
-    · exact (loopBP_eq code n _ _ _ _ _ _ _ _ _ _ _ (beq_iff_eq.mp ‹_›)).symm
-    · rfl
+  · cases code with
+    | hand =>
+      dsimp only
+      split
+      · exact (loopBP_eq .hand n _ _ _ _ _ _ _ _ _ _ _ (beq_iff_eq.mp ‹_›)).symm
+      · rfl
+    | generated => rfl
 
 end Dispatches
 
