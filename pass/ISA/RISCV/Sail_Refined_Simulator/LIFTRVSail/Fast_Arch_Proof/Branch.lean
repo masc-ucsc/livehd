@@ -23,7 +23,7 @@ def takenVal (op : bop) (a b : BitVec 32) : Bool :=
 theorem execute_BTYPE_eq (m : Machine) (imm : BitVec 13) (rs2 rs1 : regidx) (op : bop) :
     execute m (.BTYPE imm rs2 rs1 op) =
       if takenVal op (rX_bits m rs1) (rX_bits m rs2) then jump_to m (m.pc + imm.signExtend 32) else (RETIRE_SUCCESS, m) := by
-  unfold execute execute_BTYPE takenVal; cases op <;> rfl
+  simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_BTYPE takenVal; cases op <;> rfl
 
 theorem zca_eq (a : Machine) : currentlyEnabled a .Ext_Zca = a.csr.misa.getLsbD 2 := by
   unfold currentlyEnabled hartSupports _get_Misa_C
@@ -104,7 +104,7 @@ theorem jal_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramO
     RSpec m (fin t (rset m.x rd (m.pc + 4)) m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   apply fast_retire m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ m.pages
     (rset_size _ h.xsize _ _ hrd) (rset_zero _ h.xsize h.x0 _ _ hrd) h.pages
-  unfold execute execute_JAL
+  simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_JAL
   dsimp only
   rw [show (preExec m).pc = m.pc.toBitVec from rfl, ht, jump_ok _ m.k rfl t hj]
   simp only
@@ -122,7 +122,7 @@ theorem jalr_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ram
       m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   apply fast_retire m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec _ _ m.pages
     (rset_size _ h.xsize _ _ hrd) (rset_zero _ h.xsize h.x0 _ _ hrd) h.pages
-  unfold execute execute_JALR
+  simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_JALR
   dsimp only
   rw [rX_bits_view _ m.x h.xsize h.x0 rfl _ hrs1, ← immI_eq, ← UInt32.toBitVec_add, clear_bit0,
     jump_ok _ m.k rfl _ hj]

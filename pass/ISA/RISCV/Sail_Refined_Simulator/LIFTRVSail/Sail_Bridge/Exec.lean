@@ -71,31 +71,31 @@ theorem add_bit0 (x y : BitVec 32) (hx : x[0] = false) (hy : y[0] = false) : (x 
 theorem exec_nextPC_even (i : Arch_Model.Instr) (hi : classI i = true) (hs : ExecSide a i)
     (hn : a.nextPC[0] = false) : (Arch_Model.execute a i).2.nextPC[0] = false := by
   cases i with
-  | UTYPE imm rd op => cases op <;> simpa [Arch_Model.execute, Arch_Model.execute_UTYPE, Arch_Model.wX_bits] using hn
+  | UTYPE imm rd op => cases op <;> simpa [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_UTYPE, Arch_Model.wX_bits] using hn
   | JAL imm rd =>
-    simp only [Arch_Model.execute, Arch_Model.execute_JAL, arch_jump_to]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JAL, arch_jump_to]
     split <;> simp_all [Arch_Model.wX_bits, Arch_Model.set_next_pc, ExecSide]
   | JALR imm rs1 rd =>
-    simp only [Arch_Model.execute, Arch_Model.execute_JALR, arch_jump_to]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JALR, arch_jump_to]
     split <;> simp_all [Arch_Model.wX_bits, Arch_Model.set_next_pc, update0_bit0]
   | BTYPE imm rs2 rs1 op =>
     simp only [ExecSide] at hs
-    cases op <;> simp only [Arch_Model.execute, Arch_Model.execute_BTYPE, arch_jump_to] <;> split <;> (try split) <;>
+    cases op <;> simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_BTYPE, arch_jump_to] <;> split <;> (try split) <;>
       simp_all [Arch_Model.set_next_pc]
-  | ITYPE imm rs1 rd op => cases op <;> simpa [Arch_Model.execute, Arch_Model.execute_ITYPE, Arch_Model.wX_bits] using hn
-  | SHIFTIOP sh rs1 rd op => cases op <;> simpa [Arch_Model.execute, Arch_Model.execute_SHIFTIOP, Arch_Model.wX_bits] using hn
-  | RTYPE rs2 rs1 rd op => cases op <;> simpa [Arch_Model.execute, Arch_Model.execute_RTYPE, Arch_Model.wX_bits] using hn
+  | ITYPE imm rs1 rd op => cases op <;> simpa [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_ITYPE, Arch_Model.wX_bits] using hn
+  | SHIFTIOP sh rs1 rd op => cases op <;> simpa [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_SHIFTIOP, Arch_Model.wX_bits] using hn
+  | RTYPE rs2 rs1 rd op => cases op <;> simpa [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_RTYPE, Arch_Model.wX_bits] using hn
   | LOAD imm rs1 rd u w =>
     simp only [ExecSide] at hs
     have := arch_vmem_read (a := a) rs1 (imm.signExtend 32) _ rfl w hs.aligned hs.mmio_r hs.phys
-    simp only [Arch_Model.execute, Arch_Model.execute_LOAD, this]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD, this]
     simpa [Arch_Model.wX_bits] using hn
   | STORE imm rs2 rs1 w =>
     simp only [ExecSide] at hs
     have := fun d => arch_vmem_write (a := a) rs1 (imm.signExtend 32) _ rfl w d hs.aligned hs.mmio_w hs.phys
-    simp only [Arch_Model.execute, Arch_Model.execute_STORE, this]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE, this]
     exact hn
-  | FENCE pred succ => simpa [Arch_Model.execute, Arch_Model.execute_FENCE] using hn
+  | FENCE pred succ => simpa [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_FENCE] using hn
   | _ => simp [classI] at hi
 
 end LIFTRVSail.Sail_Bridge

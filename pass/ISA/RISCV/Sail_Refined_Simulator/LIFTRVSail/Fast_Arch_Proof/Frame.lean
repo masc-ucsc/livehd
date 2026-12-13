@@ -127,43 +127,43 @@ theorem execute_mem_base (m : Machine) (i : Instr) (x : Nat) (hc : isC i = false
   cases i with
   | STORE imm rs2 rs1 width =>
     have h := h imm rs2 rs1 width rfl
-    unfold execute execute_STORE
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_STORE
     dsimp only
     have := vmem_write_mem m rs1 (imm.signExtend 32) width
       (((rX_bits m rs2).extractLsb (width * 8 - 1) 0).setWidth (8 * width)) .Write x h
     split <;> rename_i heq <;> rw [heq] at this <;> exact this
   | JAL imm rd =>
-    unfold execute execute_JAL; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_JAL; dsimp only
     have := jump_to_mem m (m.pc + imm.signExtend 32)
     rcases hj : jump_to m (m.pc + imm.signExtend 32) with ⟨r, m'⟩
     rw [hj] at this
     cases r <;> simp_all
   | JALR imm rs1 rd =>
-    unfold execute execute_JALR; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_JALR; dsimp only
     have := jump_to_mem m (updateSubrange (rX_bits m rs1 + imm.signExtend 32) 0 0 0#1)
     rcases hj : jump_to m (updateSubrange (rX_bits m rs1 + imm.signExtend 32) 0 0 0#1) with ⟨r, m'⟩
     rw [hj] at this
     cases r <;> simp_all
   | BTYPE imm rs2 rs1 op =>
-    unfold execute execute_BTYPE; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_BTYPE; dsimp only
     split <;> split
     all_goals first | rfl | exact congrFun (jump_to_mem _ _) x
   | LOAD imm rs1 rd u w =>
-    unfold execute execute_LOAD; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_LOAD; dsimp only
     split <;> rfl
   | MRET =>
-    unfold execute execute_MRET; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_MRET; dsimp only
     split
     · rfl
     · simp only [set_next_pc_mem]; rw [exception_handler_mem]
   | SRET =>
-    unfold execute execute_SRET; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_SRET; dsimp only
     repeat' split
     all_goals first | rfl | exact congrFun (exception_handler_mem _ _ _ _) x
-  | WFI => unfold execute execute_WFI; dsimp only; split <;> (try split) <;> rfl
-  | CSRReg csr rs1 rd op => unfold execute execute_CSRReg; rw [doCSR_mem]
-  | CSRImm csr imm rd op => unfold execute execute_CSRImm; rw [doCSR_mem]
-  | _ => first | (cases hc; done) | rfl
+  | WFI => simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_WFI; dsimp only; split <;> (try split) <;> rfl
+  | CSRReg csr rs1 rd op => simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_CSRReg; rw [doCSR_mem]
+  | CSRImm csr imm rd op => simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_CSRImm; rw [doCSR_mem]
+  | _ => first | (cases hc; done) | (simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; rfl)
 
 theorem execute_mem (m : Machine) (i : Instr) (x : Nat) (h : NotStored m i x) :
     (execute m i).2.mem x = m.mem x := by
@@ -374,42 +374,42 @@ theorem vmem_write_plat (m : Machine) (rs : regidx) (off : BitVec 32) (width : N
 theorem execute_plat_base (m : Machine) (i : Instr) (hc : isC i = false) : (execute m i).2.plat = m.plat := by
   cases i with
   | STORE imm rs2 rs1 width =>
-    unfold execute execute_STORE; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_STORE; dsimp only
     have := vmem_write_plat m rs1 (imm.signExtend 32) width
       (((rX_bits m rs2).extractLsb (width * 8 - 1) 0).setWidth (8 * width)) .Write
     split <;> rename_i heq <;> rw [heq] at this <;> exact this
   | JAL imm rd =>
-    unfold execute execute_JAL; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_JAL; dsimp only
     have := jump_to_plat m (m.pc + imm.signExtend 32)
     rcases hj : jump_to m (m.pc + imm.signExtend 32) with ⟨r, m'⟩
     rw [hj] at this
     cases r <;> simp_all
   | JALR imm rs1 rd =>
-    unfold execute execute_JALR; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_JALR; dsimp only
     have := jump_to_plat m (updateSubrange (rX_bits m rs1 + imm.signExtend 32) 0 0 0#1)
     rcases hj : jump_to m (updateSubrange (rX_bits m rs1 + imm.signExtend 32) 0 0 0#1) with ⟨r, m'⟩
     rw [hj] at this
     cases r <;> simp_all
   | BTYPE imm rs2 rs1 op =>
-    unfold execute execute_BTYPE; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_BTYPE; dsimp only
     split <;> split
     all_goals first | rfl | exact jump_to_plat _ _
   | LOAD imm rs1 rd u w =>
-    unfold execute execute_LOAD; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_LOAD; dsimp only
     split <;> rfl
   | MRET =>
-    unfold execute execute_MRET; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_MRET; dsimp only
     split
     · rfl
     · simp only [set_next_pc_plat]; rw [exception_handler_plat]
   | SRET =>
-    unfold execute execute_SRET; dsimp only
+    simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_SRET; dsimp only
     repeat' split
     all_goals first | rfl | exact exception_handler_plat _ _ _ _
-  | WFI => unfold execute execute_WFI; dsimp only; split <;> (try split) <;> rfl
-  | CSRReg csr rs1 rd op => unfold execute execute_CSRReg; rw [doCSR_plat]
-  | CSRImm csr imm rd op => unfold execute execute_CSRImm; rw [doCSR_plat]
-  | _ => first | (cases hc; done) | rfl
+  | WFI => simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_WFI; dsimp only; split <;> (try split) <;> rfl
+  | CSRReg csr rs1 rd op => simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_CSRReg; rw [doCSR_plat]
+  | CSRImm csr imm rd op => simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_CSRImm; rw [doCSR_plat]
+  | _ => first | (cases hc; done) | (simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; rfl)
 
 /-- **No instruction changes the platform.** -/
 theorem execute_plat (m : Machine) (i : Instr) : (execute m i).2.plat = m.plat := by

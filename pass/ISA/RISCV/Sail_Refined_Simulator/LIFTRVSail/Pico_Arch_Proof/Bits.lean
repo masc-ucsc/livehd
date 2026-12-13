@@ -120,7 +120,7 @@ theorem execute_BTYPE_eq (m : Machine) (imm : BitVec 13) (rs2 rs1 : regidx) (op 
     execute m (.BTYPE imm rs2 rs1 op) =
       if archTaken op (rX_bits m rs1) (rX_bits m rs2) then jump_to m (m.pc + imm.signExtend 32)
       else (RETIRE_SUCCESS, m) := by
-  unfold execute execute_BTYPE archTaken; cases op <;> rfl
+  simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_BTYPE archTaken; cases op <;> rfl
 
 /-- BGE: not less than, signed. -/
 theorem taken_bge (a b : BitVec 32) : archTaken .BGE a b = brTaken .bge a b := by

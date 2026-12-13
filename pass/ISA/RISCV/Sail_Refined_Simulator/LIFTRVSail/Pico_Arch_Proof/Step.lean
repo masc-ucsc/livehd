@@ -166,7 +166,7 @@ theorem G_jal (a : Machine) (hI : ArchInv a) (w : BitVec 32) (hw : rd32 a.mem a.
     (add_bit0 _ _ hI.pc4 (by rw [signExtend_bit0 _ (by omega)]; exact hb0))
   · rw [view_w a h11, hdec]; rfl
   · pico_archtx_tac h11 hext
-  · intro b; unfold execOf; rw [hext]; rfl
+  · intro b; unfold execOf; rw [hext, execute_eq_hand]; rfl
 
 /-- **JALR.** -/
 theorem G_jalr (a : Machine) (hI : ArchInv a) (w : BitVec 32) (hw : rd32 a.mem a.pc = w)
@@ -178,7 +178,7 @@ theorem G_jalr (a : Machine) (hI : ArchInv a) (w : BitVec 32) (hw : rd32 a.mem a
   apply G_jump a hI h11 rd ((rX_bits a rs1 + imm.signExtend 32) &&& ~~~1#32) (clear0_bit0 _)
   · rw [view_w a h11, hdec]; simp only [effect, getX_view, view_pc]
   · pico_archtx_tac h11 hext; rw [ht]
-  · intro b; unfold execOf; rw [hext]
+  · intro b; unfold execOf; rw [hext, execute_eq_hand]
     show execute_JALR (m0 a b) imm rs1 rd = _
     unfold execute_JALR; dsimp only; rw [rX_m0, ht]; rfl
 
@@ -285,7 +285,7 @@ theorem G_load (a : Machine) (hI : ArchInv a) (w : BitVec 32) (hw0 : rd32 a.mem 
         (.Memory_Exception (rX_bits a rs1 + imm.signExtend 32) .E_Load_Addr_Align, m0 a b)
       else (.Retire_Success, wX_bits (m0 a b) rd
         (extend_value u (readBytes a.mem width (rX_bits a rs1 + imm.signExtend 32).toNat))) := by
-    intro b; unfold execOf; rw [hext]
+    intro b; unfold execOf; rw [hext, execute_eq_hand]
     show execute_LOAD (m0 a b) imm rs1 rd u width = _
     unfold execute_LOAD; dsimp only
     rw [vmem_read_pico (m0 a b) hI.plat hI.htif rs1 _ width (width_cases width wd hw)]
@@ -350,7 +350,7 @@ theorem G_store (a : Machine) (hI : ArchInv a) (w : BitVec 32) (hw0 : rd32 a.mem
         (.Memory_Exception (rX_bits a rs1 + imm.signExtend 32) .E_SAMO_Addr_Align, m0 a b)
       else (.Retire_Success, { m0 a b with
         mem := (writeBytes a.mem (rX_bits a rs1 + imm.signExtend 32).toNat width (((rX_bits a rs2).extractLsb (width * 8 - 1) 0).setWidth (8 * width))) }) := by
-    intro b; unfold execOf; rw [hext]
+    intro b; unfold execOf; rw [hext, execute_eq_hand]
     show execute_STORE (m0 a b) imm rs2 rs1 width = _
     unfold execute_STORE; dsimp only
     rw [vmem_write_pico (m0 a b) hI.plat hI.htif rs1 _ width (width_cases width wd hw)]
@@ -445,7 +445,7 @@ def itypeVal (op : iop) (a b : BitVec 32) : BitVec 32 :=
 /-- `execute_ITYPE` with its value named. -/
 theorem execute_ITYPE_eq (m : Machine) (imm : BitVec 12) (rs1 rd : regidx) (op : iop) :
     execute m (.ITYPE imm rs1 rd op) = (RETIRE_SUCCESS, wX_bits m rd (itypeVal op (rX_bits m rs1) (imm.signExtend 32))) := by
-  unfold execute execute_ITYPE itypeVal; cases op <;> rfl
+  simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_ITYPE itypeVal; cases op <;> rfl
 
 /-- `execute_SHIFTIOP`'s value. -/
 def shiftVal (op : sop) (a : BitVec 32) (s : BitVec 5) : BitVec 32 :=
@@ -458,7 +458,7 @@ def shiftVal (op : sop) (a : BitVec 32) (s : BitVec 5) : BitVec 32 :=
 theorem execute_SHIFTIOP_eq (m : Machine) (shamt : BitVec 6) (rs1 rd : regidx) (op : sop) :
     execute m (.SHIFTIOP shamt rs1 rd op) =
       (RETIRE_SUCCESS, wX_bits m rd (shiftVal op (rX_bits m rs1) (shamt.extractLsb 4 0))) := by
-  unfold execute execute_SHIFTIOP shiftVal; cases op <;> rfl
+  simp only [LIFTRVSail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_SHIFTIOP shiftVal; cases op <;> rfl
 
 /-- **LUI.** -/
 theorem G_lui (a : Machine) (hI : ArchInv a) (w : BitVec 32) (hw : rd32 a.mem a.pc = w)

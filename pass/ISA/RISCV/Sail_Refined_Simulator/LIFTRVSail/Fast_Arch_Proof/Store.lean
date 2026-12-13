@@ -130,7 +130,8 @@ theorem execute_STORE_eq (m : Machine) (imm : BitVec 12) (rs2 rs1 : regidx) (wid
       match vmem_write m rs1 (imm.signExtend 32) width
           (((rX_bits m rs2).extractLsb (width * 8 - 1) 0).setWidth (8 * width)) .Write with
       | (.Ok _, m') => (RETIRE_SUCCESS, m')
-      | (.Err e, m') => (e, m') := rfl
+      | (.Err e, m') => (e, m') := by
+  rw [execute_eq_hand]; rfl
 
 /-- A store on the fast path, whose pages after equal `writeBytes` of the stored value. -/
 theorem store_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)

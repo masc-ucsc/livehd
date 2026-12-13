@@ -101,11 +101,11 @@ theorem exec_dev_nextPC (i : Arch_Model.Instr) (hs : DevSide a i) : (Arch_Model.
   cases i with
   | LOAD imm rs1 rd u w =>
     simp only [DevSide] at hs
-    simp only [Arch_Model.execute, Arch_Model.execute_LOAD, arch_vmem_read_dev hs]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD, arch_vmem_read_dev hs]
     rfl
   | STORE imm rs2 rs1 w =>
     simp only [DevSide] at hs
-    simp only [Arch_Model.execute, Arch_Model.execute_STORE, arch_vmem_write_dev hs]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE, arch_vmem_write_dev hs]
     exact mmio_write_nextPC _ _ _
   | _ => exact absurd hs (by simp [DevSide])
 

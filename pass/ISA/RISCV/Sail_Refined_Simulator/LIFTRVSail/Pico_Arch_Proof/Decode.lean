@@ -233,6 +233,7 @@ theorem step_system (a : Machine) (hI : ArchInv a) (w : BitVec 32) (hw : rd32 a.
   unfold wordOK at hwk
   simp only [hop, ↓reduceIte, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hwk
   have hx : isSpecial (ext_decode a w) = false ∧ ∀ b, isRetire (execute (m0 a b) (ext_decode a w)).1 = false := by
+    simp only [execute_eq_hand]
     unfold ext_decode
     simp only [hop]
     split

@@ -6,8 +6,10 @@ Each of Sail's RV32 `execute_C_*` calls a base `execute_*` on transformed fields
 rsd` is `execute_ITYPE (sign_extend imm) rsd rsd ADDI`), and `Arch_Model.execute_C_*` is written the same way.
 So the term of a compressed instruction `c` is the term of its base instruction `Arch_Model.expandC c`, on
 the transformed fields: a row of `semOf`'s table (`ISemTerms.lean`) that already exists. The
-compressed kinds add no row and no term: `semOf` is unchanged, and so are the functions `generated` compiles
-from it.
+compressed kinds add no row to `semOf`: it is unchanged, and so are the functions `generated` compiles
+from it. (Since milestone G5a each compressed kind also has a term of its own, read off Sail's `execute_C_*`,
+in a second dispatch `semOfC`, and `Arch_Model.execute` runs that one: `semOfC.sound`, `Arch_Model/Exec.lean`;
+the theorems below hold through `execute_expandC`.)
 
 - `semOf_expandC_isSome`: every compressed instruction's base instruction has a row (the 27 kinds:
   C.NOP's base instruction is FENCE.I and `C_ILLEGAL`'s is ILLEGAL, the instructions whose `execute`
@@ -15,7 +17,7 @@ from it.
 - `execute_C_eq_isem`: `Arch_Model.execute` on a compressed instruction is that row's term run on `Arch_Model`'s
   machine (`execute_expandC`, then `semOf.sound`), for every machine and every field value.
 -/
-import LIFTRVSail.ISemTerms
+import LIFTRVSail.Arch_Model.Exec
 
 namespace LIFTRVSail.ISem
 

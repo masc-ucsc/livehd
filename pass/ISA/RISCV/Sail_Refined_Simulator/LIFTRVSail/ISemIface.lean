@@ -19,14 +19,18 @@ own `execute`:
   a wait `Enter_Wait WAIT_WFI`, a trap with no value (ECALL) Sail's `Trap` from the privilege its cause
   names (`trapPriv`).
 
-It also holds the lemmas about `Arch_Model`'s own helpers that the reifier rewrites with
-(`ISemTerms.lean`): each says that a helper is one of `ISem`'s operators. The lemmas about Sail's
-operator spellings that do not depend on RISC-V are in `LIFT/ISemOps.lean`.
+It also holds the lemmas about `Arch_Model`'s own helpers that the reifier rewrites with: each says
+that a helper is one of `ISem`'s operators. The lemmas about Sail's operator spellings that do not
+depend on RISC-V are in `LIFT/ISemOps.lean`. Since milestone G5a the instruction terms are read off
+Sail's own `execute_*` (`Sail_Bridge/ISemSailRead.lean`, with these lemmas and Sail's spellings) into the
+generated module `ISemTerms.lean`; `archReify` (below) is the configuration of G1's proof that the
+hand-written bodies of M2.1 (`Arch_Model/Exec_Hand.lean`, the cross-check) are those terms
+(`Arch_Model/Exec.lean`), and its simp set is the base of the reading's.
 -/
 import LIFT.ISemOps
 import LIFT.ISemReify
 import LIFTRV.ISem
-import LIFTRVSail.Arch_Model.Exec
+import LIFTRVSail.Arch_Model.Exec_Hand
 
 namespace LIFTRVSail.ISem
 
@@ -186,9 +190,11 @@ theorem get_Mstatus_TW_eq (m : Machine) :
 
 /-! ## The reifier's configuration for `Arch_Model` -/
 
-/-- What `isem_reify` needs to know about `Arch_Model` (`LIFT/ISemReify.lean`): its widths, causes,
-interface and run function; the helpers to unfold and the lemmas to rewrite with; and the names of
-its register and pc writes and of its memory calls. -/
+/-- What `isem_reify` needs to know about `Arch_Model`'s hand-written bodies (`LIFT/ISemReify.lean`): its
+widths, causes, interface and run function; the helpers to unfold and the lemmas to rewrite with; and the
+names of its register and pc writes and of its memory calls. Since milestone G5a it is the configuration of
+the cross-check (`isem_prove archReify`, `Arch_Model/Exec.lean`), and its simp set is the base of the reading
+of Sail's `execute` (`Sail_Bridge/ISemSailReify.lean`, `ISemSailReadCfg.lean`). -/
 def archReify : LIFT.ISemReify.Config where
   sig := ``LIFTRV.isemSig
   cause := ``ExceptionType
@@ -196,8 +202,8 @@ def archReify : LIFT.ISemReify.Config where
   iface := ``archIface
   run := ``archRun
   simp := #[
-    -- `Arch_Model`'s instructions and the helpers they call
-    ``execute, ``execute_UTYPE, ``execute_JAL, ``execute_JALR, ``execute_BTYPE, ``execute_ITYPE,
+    -- `Arch_Model`'s hand-written instructions and the helpers they call
+    ``execute_hand, ``execute_UTYPE, ``execute_JAL, ``execute_JALR, ``execute_BTYPE, ``execute_ITYPE,
     ``execute_SHIFTIOP, ``execute_RTYPE, ``execute_LOAD, ``execute_STORE, ``execute_FENCE, ``execute_MUL,
     ``execute_DIV, ``execute_REM, ``RETIRE_SUCCESS, ``jump_to, ``currentlyEnabled, ``hartSupports,
     -- the CSR and system instructions (milestone M4)

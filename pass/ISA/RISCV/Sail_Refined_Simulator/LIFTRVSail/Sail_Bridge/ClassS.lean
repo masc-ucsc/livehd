@@ -95,33 +95,33 @@ theorem exec_sys_nextPC_even (i : Arch_Model.Instr) (hi : sysKind i = true) (hn 
     (hr : (Arch_Model.execute a i).1 = .Retire_Success) : (Arch_Model.execute a i).2.nextPC[0] = false := by
   cases i with
   | CSRReg csr rs1 rd op =>
-    simp only [Arch_Model.execute, Arch_Model.execute_CSRReg, Arch_Model.doCSR] at hr ⊢
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_CSRReg, Arch_Model.doCSR] at hr ⊢
     split <;> (try split) <;> simp_all [Arch_Model.wX_bits, write_CSR_nextPC]
   | CSRImm csr imm rd op =>
-    simp only [Arch_Model.execute, Arch_Model.execute_CSRImm, Arch_Model.doCSR] at hr ⊢
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_CSRImm, Arch_Model.doCSR] at hr ⊢
     split <;> (try split) <;> simp_all [Arch_Model.wX_bits, write_CSR_nextPC]
   | MRET =>
-    simp only [Arch_Model.execute, Arch_Model.execute_MRET] at hr ⊢
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_MRET] at hr ⊢
     split
     · simp_all
     · simp only [Arch_Model.set_next_pc, Arch_Model.exception_handler, Arch_Model.get_xepc]
       exact align_pc_bit0 _ _
   | SRET =>
-    simp only [Arch_Model.execute, Arch_Model.execute_SRET] at hr ⊢
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_SRET] at hr ⊢
     split
     · simp_all
     · simp only [Arch_Model.set_next_pc, Arch_Model.exception_handler]; simp
-  | ECALL => simp [Arch_Model.execute, Arch_Model.execute_ECALL] at hr
-  | EBREAK => simp [Arch_Model.execute, Arch_Model.execute_EBREAK] at hr
+  | ECALL => simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_ECALL] at hr
+  | EBREAK => simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_EBREAK] at hr
   | WFI =>
     exfalso
-    simp only [Arch_Model.execute, Arch_Model.execute_WFI] at hr
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_WFI] at hr
     cases hp : a.priv <;> simp only [hp] at hr <;> (try split at hr) <;> simp at hr
   | FENCEI => exact hn
   | FENCE_TSO => exact hn
   | FENCEI_RESERVED => exact hn
   | FENCE_RESERVED => exact hn
-  | ILLEGAL => simp [Arch_Model.execute] at hr
+  | ILLEGAL => simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand] at hr
   | _ => simp [sysKind] at hi
 
 /-! ## A step whose instruction is illegal -/
@@ -284,30 +284,30 @@ theorem exec_sys_wait_nextPC (i : Arch_Model.Instr) (hi : sysKind i = true) (hn 
     (hr : (Arch_Model.execute a i).1 = .Enter_Wait .WAIT_WFI) : (Arch_Model.execute a i).2.nextPC[0] = false := by
   cases i with
   | CSRReg csr rs1 rd op =>
-    simp only [Arch_Model.execute, Arch_Model.execute_CSRReg, Arch_Model.doCSR] at hr ⊢
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_CSRReg, Arch_Model.doCSR] at hr ⊢
     split <;> (try split) <;> simp_all [Arch_Model.wX_bits, write_CSR_nextPC]
   | CSRImm csr imm rd op =>
-    simp only [Arch_Model.execute, Arch_Model.execute_CSRImm, Arch_Model.doCSR] at hr ⊢
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_CSRImm, Arch_Model.doCSR] at hr ⊢
     split <;> (try split) <;> simp_all [Arch_Model.wX_bits, write_CSR_nextPC]
   | MRET =>
-    simp only [Arch_Model.execute, Arch_Model.execute_MRET] at hr ⊢
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_MRET] at hr ⊢
     split <;> simp_all
   | SRET =>
-    simp only [Arch_Model.execute, Arch_Model.execute_SRET] at hr ⊢
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_SRET] at hr ⊢
     split <;> simp_all
-  | ECALL => simp [Arch_Model.execute, Arch_Model.execute_ECALL] at hr
-  | EBREAK => simp [Arch_Model.execute, Arch_Model.execute_EBREAK] at hr
+  | ECALL => simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_ECALL] at hr
+  | EBREAK => simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_EBREAK] at hr
   | WFI =>
     have hm : (Arch_Model.execute a .WFI).2 = a := by
-      simp only [Arch_Model.execute, Arch_Model.execute_WFI]
+      simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_WFI]
       split <;> (try split) <;> rfl
     rw [hm]
     exact hn
-  | FENCEI => simp [Arch_Model.execute, Arch_Model.execute_FENCEI, Arch_Model.RETIRE_SUCCESS] at hr
-  | FENCE_TSO => simp [Arch_Model.execute, Arch_Model.execute_FENCE_TSO, Arch_Model.RETIRE_SUCCESS] at hr
-  | FENCEI_RESERVED => simp [Arch_Model.execute, Arch_Model.execute_FENCEI_RESERVED, Arch_Model.RETIRE_SUCCESS] at hr
-  | FENCE_RESERVED => simp [Arch_Model.execute, Arch_Model.execute_FENCE_RESERVED, Arch_Model.RETIRE_SUCCESS] at hr
-  | ILLEGAL => simp [Arch_Model.execute] at hr
+  | FENCEI => simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_FENCEI, Arch_Model.RETIRE_SUCCESS] at hr
+  | FENCE_TSO => simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_FENCE_TSO, Arch_Model.RETIRE_SUCCESS] at hr
+  | FENCEI_RESERVED => simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_FENCEI_RESERVED, Arch_Model.RETIRE_SUCCESS] at hr
+  | FENCE_RESERVED => simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_FENCE_RESERVED, Arch_Model.RETIRE_SUCCESS] at hr
+  | ILLEGAL => simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand] at hr
   | _ => simp [sysKind] at hi
 
 /-- **A step whose instruction waits** (WFI from Machine): no pending interrupt, a 32-bit instruction fetched

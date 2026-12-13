@@ -18,7 +18,8 @@ def mulVal (op : mul_op) (a b : BitVec 32) : BitVec 32 :=
   if op.high then r.extractLsb 63 32 else r.extractLsb 31 0
 
 theorem execute_MUL_eq (m : Machine) (rs2 rs1 rd : regidx) (op : mul_op) :
-    execute m (.MUL rs2 rs1 rd op) = (RETIRE_SUCCESS, wX_bits m rd (mulVal op (rX_bits m rs1) (rX_bits m rs2))) := rfl
+    execute m (.MUL rs2 rs1 rd op) = (RETIRE_SUCCESS, wX_bits m rd (mulVal op (rX_bits m rs1) (rX_bits m rs2))) := by
+  rw [execute_eq_hand]; rfl
 
 theorem ofInt_toInt_sext (a : BitVec 32) : BitVec.ofInt 64 a.toInt = a.signExtend 64 := by
   apply BitVec.eq_of_toInt_eq
@@ -100,9 +101,11 @@ def remVal (u : Bool) (a b : BitVec 32) : BitVec 32 :=
   to_bits_truncate 32 remainder
 
 theorem execute_DIV_eq (m : Machine) (rs2 rs1 rd : regidx) (u : Bool) :
-    execute m (.DIV rs2 rs1 rd u) = (RETIRE_SUCCESS, wX_bits m rd (divVal u (rX_bits m rs1) (rX_bits m rs2))) := rfl
+    execute m (.DIV rs2 rs1 rd u) = (RETIRE_SUCCESS, wX_bits m rd (divVal u (rX_bits m rs1) (rX_bits m rs2))) := by
+  rw [execute_eq_hand]; rfl
 theorem execute_REM_eq (m : Machine) (rs2 rs1 rd : regidx) (u : Bool) :
-    execute m (.REM rs2 rs1 rd u) = (RETIRE_SUCCESS, wX_bits m rd (remVal u (rX_bits m rs1) (rX_bits m rs2))) := rfl
+    execute m (.REM rs2 rs1 rd u) = (RETIRE_SUCCESS, wX_bits m rd (remVal u (rX_bits m rs1) (rX_bits m rs2))) := by
+  rw [execute_eq_hand]; rfl
 
 theorem toInt_zero_iff (b : UInt32) : (b.toBitVec.toInt == 0) = (b == 0) := by
   rw [Bool.eq_iff_iff]; simp only [beq_iff_eq]

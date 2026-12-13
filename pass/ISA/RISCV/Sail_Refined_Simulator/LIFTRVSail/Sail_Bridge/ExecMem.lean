@@ -61,19 +61,21 @@ theorem MemOK.phys (hm : MemOK a v w) : Arch_Model.within_phys_mem a.plat (v.zer
 
 theorem exec_LOAD (h : Rel a s) (imm : BitVec 12) (rs1 rd : BitVec 5) (u : Bool) (w : Nat)
     (hm : MemOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w) : ExecRel a s (.LOAD imm rs1 rd u w) := by
+  rw [execRel_hand]
   have hs := h.vmem_read rs1 (imm.signExtend 32) _ rfl w hm.width hm.aligned hm.mmio_r hm.ram
   have ha := arch_vmem_read (a := a) rs1 (imm.signExtend 32) _ rfl w hm.aligned hm.mmio_r hm.phys
   have hw4 : w ≤ 4 := by rcases hm.width with rfl | rfl | rfl <;> omega
   refine ⟨setX s rd.toNat (Arch_Model.extend_value u (Arch_Model.readBytes a.mem w (Arch_Model.rX_bits a rs1 + imm.signExtend 32).toNat)),
     ?_, ?_, Frame.wX s rd _⟩
   · sail_simp [Instr.toSail, execute, execute_LOAD, sign_extend, Sail.BitVec.signExtend, hs, wX_bits_eq,
-      Arch_Model.execute, Arch_Model.execute_LOAD, ha, resToSail, LeanRV32IMC.Functions.xlen_bytes, hw4]
+      Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD, ha, resToSail, LeanRV32IMC.Functions.xlen_bytes, hw4]
     rfl
-  · simp only [Arch_Model.execute, Arch_Model.execute_LOAD, ha]
+  · simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD, ha]
     exact h.wX rd _
 
 theorem exec_STORE (h : Rel a s) (imm : BitVec 12) (rs2 rs1 : BitVec 5) (w : Nat)
     (hm : MemOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w) : ExecRel a s (.STORE imm rs2 rs1 w) := by
+  rw [execRel_hand]
   have hs := fun d => h.vmem_write rs1 (imm.signExtend 32) _ rfl w hm.width hm.aligned hm.mmio_w hm.ram d
   have ha := fun d => arch_vmem_write (a := a) rs1 (imm.signExtend 32) _ rfl w d hm.aligned hm.mmio_w hm.phys
   have hw4 : w ≤ 4 := by rcases hm.width with rfl | rfl | rfl <;> omega
@@ -82,9 +84,9 @@ theorem exec_STORE (h : Rel a s) (imm : BitVec 12) (rs2 rs1 : BitVec 5) (w : Nat
     ?_, ?_, Frame.writeBytes h _ w _ hm.ram⟩
   · rcases hm.width with rfl | rfl | rfl <;>
     sail_simp [Instr.toSail, execute, execute_STORE, sign_extend, Sail.BitVec.signExtend, hs, h.rX_bits,
-      Arch_Model.execute, Arch_Model.execute_STORE, ha, resToSail, LeanRV32IMC.Functions.xlen_bytes, hw4] <;>
+      Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE, ha, resToSail, LeanRV32IMC.Functions.xlen_bytes, hw4] <;>
     rfl
-  · simp only [Arch_Model.execute, Arch_Model.execute_STORE, ha]
+  · simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE, ha]
     exact h.writeBytes _ w _
 
 end LIFTRVSail.Sail_Bridge

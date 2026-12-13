@@ -48,8 +48,8 @@ theorem jump_link_rel (h : Rel a s) (t : BitVec 32) (rd : BitVec 5) (link : BitV
 theorem exec_JAL (h : Rel a s) (imm : BitVec 21) (rd : BitVec 5)
     (ht : (a.pc + imm.signExtend 32)[0] = false) : ExecRel a s (.JAL imm rd) := by
   have hj := h.jump_to _ ht
-  unfold ExecRel
-  simp only [Arch_Model.execute, Arch_Model.execute_JAL, arch_jump_to] at hj ⊢
+  rw [execRel_hand]
+  simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JAL, arch_jump_to] at hj ⊢
   split at hj
   · next hc =>
     simp only [hc, ite_true]
@@ -73,8 +73,8 @@ theorem update0_bit0 (t : BitVec 32) : (Arch_Model.updateSubrange t 0 0 0#1)[0] 
 
 theorem exec_JALR (h : Rel a s) (imm : BitVec 12) (rs1 rd : BitVec 5) : ExecRel a s (.JALR imm rs1 rd) := by
   have hj := h.jump_to _ (update0_bit0 (Arch_Model.rX_bits a rs1 + imm.signExtend 32))
-  unfold ExecRel
-  simp only [Arch_Model.execute, Arch_Model.execute_JALR, arch_jump_to] at hj ⊢
+  rw [execRel_hand]
+  simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JALR, arch_jump_to] at hj ⊢
   split at hj
   · next hc =>
     simp only [hc, ite_true]
@@ -94,8 +94,8 @@ theorem exec_JALR (h : Rel a s) (imm : BitVec 12) (rs1 rd : BitVec 5) : ExecRel 
 theorem exec_BTYPE (h : Rel a s) (imm : BitVec 13) (rs2 rs1 : BitVec 5) (op : Arch_Model.bop)
     (ht : (a.pc + imm.signExtend 32)[0] = false) : ExecRel a s (.BTYPE imm rs2 rs1 op) := by
   have hj := h.jump_to _ ht
-  unfold ExecRel
-  simp only [Arch_Model.execute, Arch_Model.execute_BTYPE, arch_jump_to] at hj ⊢
+  rw [execRel_hand]
+  simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_BTYPE, arch_jump_to] at hj ⊢
   split at hj
   · next hc =>
     cases op <;>
@@ -134,8 +134,9 @@ theorem Rel.is_fiom_active (h : Rel a s) : LeanRV32IMC.Functions.is_fiom_active 
     _get_MEnvcfg_FIOM, _get_SEnvcfg_FIOM, Sail.BitVec.extractLsb]
 
 theorem exec_FENCE (h : Rel a s) (pred succ : BitVec 4) : ExecRel a s (.FENCE pred succ) := by
+  rw [execRel_hand]
   refine ⟨s, ?_, h, Frame.refl s⟩
-  sail_simp [Instr.toSail, execute, execute_FENCE, h.is_fiom_active, effective_fence_set, Arch_Model.execute,
+  sail_simp [Instr.toSail, execute, execute_FENCE, h.is_fiom_active, effective_fence_set, Arch_Model.execute_eq_hand, Arch_Model.execute_hand,
     Arch_Model.execute_FENCE, resToSail, Sail.ConcurrencyInterfaceV1.sail_barrier, PreSail.ConcurrencyInterfaceV1.sail_barrier]
 
 end LIFTRVSail.Sail_Bridge

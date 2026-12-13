@@ -49,30 +49,30 @@ set_option maxHeartbeats 4000000
 theorem exec_htif (i : Arch_Model.Instr) (hi : classI i = true) (hs : MemSide a i) :
     (Arch_Model.execute a i).2.htif = a.htif := by
   cases i with
-  | UTYPE imm rd op => cases op <;> simp [Arch_Model.execute, Arch_Model.execute_UTYPE, Arch_Model.wX_bits]
+  | UTYPE imm rd op => cases op <;> simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_UTYPE, Arch_Model.wX_bits]
   | JAL imm rd =>
-    simp only [Arch_Model.execute, Arch_Model.execute_JAL, arch_jump_to]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JAL, arch_jump_to]
     cases hc : (Arch_Model.access (a.pc + imm.signExtend 32) 1 == 1#1 && !Arch_Model.currentlyEnabled a .Ext_Zca) <;>
       simp [hc, Arch_Model.wX_bits, Arch_Model.set_next_pc]
   | JALR imm rs1 rd =>
-    simp only [Arch_Model.execute, Arch_Model.execute_JALR, arch_jump_to]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JALR, arch_jump_to]
     cases hc : (Arch_Model.access (Arch_Model.updateSubrange (Arch_Model.rX_bits a rs1 + imm.signExtend 32) 0 0 0#1) 1 == 1#1 &&
       !Arch_Model.currentlyEnabled a .Ext_Zca) <;> simp [hc, Arch_Model.wX_bits, Arch_Model.set_next_pc]
   | BTYPE imm rs2 rs1 op =>
-    cases op <;> simp only [Arch_Model.execute, Arch_Model.execute_BTYPE, arch_jump_to] <;> split <;> (try split) <;>
+    cases op <;> simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_BTYPE, arch_jump_to] <;> split <;> (try split) <;>
       simp_all [Arch_Model.set_next_pc]
-  | ITYPE imm rs1 rd op => cases op <;> simp [Arch_Model.execute, Arch_Model.execute_ITYPE, Arch_Model.wX_bits]
-  | SHIFTIOP sh rs1 rd op => cases op <;> simp [Arch_Model.execute, Arch_Model.execute_SHIFTIOP, Arch_Model.wX_bits]
-  | RTYPE rs2 rs1 rd op => cases op <;> simp [Arch_Model.execute, Arch_Model.execute_RTYPE, Arch_Model.wX_bits]
+  | ITYPE imm rs1 rd op => cases op <;> simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_ITYPE, Arch_Model.wX_bits]
+  | SHIFTIOP sh rs1 rd op => cases op <;> simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_SHIFTIOP, Arch_Model.wX_bits]
+  | RTYPE rs2 rs1 rd op => cases op <;> simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_RTYPE, Arch_Model.wX_bits]
   | LOAD imm rs1 rd u w =>
     simp only [MemSide] at hs
     have := arch_vmem_read (a := a) rs1 (imm.signExtend 32) _ rfl w hs.aligned hs.mmio_r hs.phys
-    simp [Arch_Model.execute, Arch_Model.execute_LOAD, this, Arch_Model.wX_bits]
+    simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD, this, Arch_Model.wX_bits]
   | STORE imm rs2 rs1 w =>
     simp only [MemSide] at hs
     have := fun d => arch_vmem_write (a := a) rs1 (imm.signExtend 32) _ rfl w d hs.aligned hs.mmio_w hs.phys
-    simp only [Arch_Model.execute, Arch_Model.execute_STORE, this]
-  | FENCE pred succ => simp [Arch_Model.execute, Arch_Model.execute_FENCE]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE, this]
+  | FENCE pred succ => simp [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_FENCE]
   | _ => simp [classI] at hi
 
 /-- `MemSide` holds on the machine the instruction executes on (the same registers and HTIF). -/

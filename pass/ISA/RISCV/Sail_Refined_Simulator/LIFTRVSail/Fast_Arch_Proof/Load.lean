@@ -75,7 +75,8 @@ theorem execute_LOAD_eq (m : Machine) (imm : BitVec 12) (rs1 rd : regidx) (u : B
     execute m (.LOAD imm rs1 rd u width) =
       match vmem_read m rs1 (imm.signExtend 32) width .Read with
       | .Ok data => (RETIRE_SUCCESS, wX_bits m rd (extend_value u data))
-      | .Err e => (e, m) := rfl
+      | .Err e => (e, m) := by
+  rw [execute_eq_hand]; rfl
 
 theorem and_mask_mod (a : UInt32) (k : Nat) (hk : k ≤ 2) (h : a &&& UInt32.ofNat (2 ^ k - 1) = 0) :
     a.toNat % 2 ^ k = 0 := by

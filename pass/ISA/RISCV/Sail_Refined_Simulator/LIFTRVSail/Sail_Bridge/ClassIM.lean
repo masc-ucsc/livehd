@@ -57,12 +57,12 @@ theorem classI_classIM {i : Arch_Model.Instr} (hi : classI i = true) : classIM i
 /-- An M instruction writes only its destination register: `nextPC` is unchanged. -/
 theorem exec_M_nextPC (i : Arch_Model.Instr) (hi : mKind i = true) : (Arch_Model.execute a i).2.nextPC = a.nextPC := by
   match i, hi with
-  | .MUL _ _ _ _, _ | .DIV _ _ _ _, _ | .REM _ _ _ _, _ => rfl
+  | .MUL _ _ _ _, _ | .DIV _ _ _ _, _ | .REM _ _ _ _, _ => (simp only [Arch_Model.execute_eq_hand]; rfl)
 
 /-- An M instruction stores nothing: HTIF is unchanged. -/
 theorem exec_M_htif (i : Arch_Model.Instr) (hi : mKind i = true) : (Arch_Model.execute a i).2.htif = a.htif := by
   match i, hi with
-  | .MUL _ _ _ _, _ | .DIV _ _ _ _, _ | .REM _ _ _ _, _ => rfl
+  | .MUL _ _ _ _, _ | .DIV _ _ _ _, _ | .REM _ _ _ _, _ => (simp only [Arch_Model.execute_eq_hand]; rfl)
 
 theorem mKind_of_classIM {i : Arch_Model.Instr} (hi : classIM i = true) (hc : classI i = false) : mKind i = true := by
   simpa [classIM, hc] using hi

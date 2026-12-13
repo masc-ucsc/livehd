@@ -158,4 +158,11 @@ def ExecRel (a : Arch_Model.Machine) (s : St) (i : Arch_Model.Instr) : Prop :=
   ∃ s', execute (Instr.toSail i) s = EStateM.Result.ok (resToSail (Arch_Model.execute a i).1) s' ∧
     Rel (Arch_Model.execute a i).2 s' ∧ Frame s s'
 
+/-- `ExecRel` with `Arch_Model`'s hand-written bodies (`Arch_Model.execute_eq_hand`, milestone G5a): the form the
+per-family lemmas of M2.4 (`ExecAlu.lean`, `ExecMem.lean`, `ExecCtl.lean`) are proved in. -/
+theorem execRel_hand {a : Arch_Model.Machine} {s : St} {i : Arch_Model.Instr} :
+    ExecRel a s i ↔ ∃ s', execute (Instr.toSail i) s = EStateM.Result.ok (resToSail (Arch_Model.execute_hand a i).1) s' ∧
+      Rel (Arch_Model.execute_hand a i).2 s' ∧ Frame s s' := by
+  simp only [ExecRel, Arch_Model.execute_eq_hand]
+
 end LIFTRVSail.Sail_Bridge

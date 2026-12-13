@@ -8,7 +8,11 @@
 #   3. Sail/intake/fetch_runtime.sh, then lake builds LIFTRVSail.Sail_Bridge.Audit: the bridge and its
 #      `#audit_axioms` lines, each of which fails the build on an axiom beyond the standard three;
 #   4. the build printed every gate line of Audit.lean, each naming only axioms among propext,
-#      Classical.choice and Quot.sound.
+#      Classical.choice and Quot.sound (the build also checks every term of the generated module
+#      LIFTRVSail/ISemTerms.lean against the reading of Sail's execute, milestone G5a:
+#      Sail_Bridge/ISemSailRead.lean);
+#   5. LIFTRVSail/ISemTerms.lean is byte for byte what pass/ISA/Generator/gen_isem_terms.py writes from
+#      that reading (--check).
 # Prints `PASS bridge_test: ...` (exit 0) or `FAIL bridge_test: ...` (exit 1).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -48,4 +52,6 @@ joined=$(awk 'NR > 1 && /^ / { sub(/^ +/, " "); line = line $0; next }
 got=$(grep -cE "Sail_Bridge/Audit\.lean:.*(depends on axioms: \[$std(, $std)*\]|does not depend on any axioms)" <<< "$joined")
 # lake replays a cached build's messages, so the lines are there on a rebuild too
 [[ $want -gt 0 && $got -eq $want ]] || fail "$got of $want gate lines name only standard axioms ($OUT/build.log)"
-echo "PASS bridge_test: $texts; lake built the bridge, $got gate lines with only propext, Classical.choice, Quot.sound"
+python3 "$ROOT/pass/ISA/Generator/gen_isem_terms.py" --check --keep "$OUT/gen_isem" > "$OUT/gen_isem.log" 2>&1 ||
+  fail "LIFTRVSail/ISemTerms.lean is not what gen_isem_terms.py writes ($OUT/gen_isem.log)"
+echo "PASS bridge_test: $texts; lake built the bridge, $got gate lines with only propext, Classical.choice, Quot.sound; ISemTerms.lean is gen_isem_terms.py's reading of Sail"

@@ -1,11 +1,12 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# `isem_random`: the `ISem` terms against `Arch_Model`, run as compiled code on random states
+# `isem_random`: the `ISem` terms against `Arch_Model`'s hand-written bodies, run as compiled code on random states
 
-`LIFTRVSail.ISem.semOf.sound` proves that `Arch_Model.execute` on each of the 62 instruction kinds of
-`archTable` (RV32I and M, and since milestone M4 the CSR and system instructions) equals its `ISem` term
-run on `Arch_Model`'s machine. This program checks the executable path: it runs both, compiled, on random
-machines and random fields, and compares the results.
+Since milestone G5a the 62 instruction kinds of `archTable` (RV32I and M, and since milestone M4 the CSR and
+system instructions) have terms read off Sail's own `execute` (`LIFTRVSail/ISemTerms.lean`, generated), and
+`Arch_Model.execute` runs them. `LIFTRVSail.ISem.execute_hand_eq_isem` proves that M2.1's hand-written bodies
+(`Arch_Model.execute_hand`, the cross-check) equal those terms. This program checks the executable path: it
+runs both, compiled, on random machines and random fields, and compares the results.
 
 - **Machines.** Random registers, half of them near interesting addresses (RAM, the HTIF window at
   `tohost`, the CLINT's `mtimecmp` and `mtime`, the ROM, unmapped space, misaligned by 0 to 3);
@@ -18,13 +19,13 @@ machines and random fields, and compares the results.
   `minstret_increment`, the HTIF state, and memory at every address `x[r] + field + k` (every
   register `r`, every field, `k` in 0..7) and at the devices' addresses.
 - **The dispatch:** `semOf` of each row's instruction runs the row's term (compared the same way).
-- **The control:** six wrong pairs (SLT's `Arch_Model` against SLTU's term, ADD against SUB, BEQ against
+- **The control:** six wrong pairs (SLT's hand-written body against SLTU's term, ADD against SUB, BEQ against
   BNE, LW against LH, CSRRS against CSRRC, MRET against SRET) must each differ on some state.
 
 `isem_random [trials:N] [seed:S]` prints `PASS isem_random: ...` (exit 0) or one `DIFF` line per
 difference and `FAIL isem_random: ...` (exit 1).
 -/
-import LIFTRVSail.ISemTerms
+import LIFTRVSail.Arch_Model.Exec
 
 open LIFT LIFT.ISem LIFTRVSail.Arch_Model LIFTRVSail.ISem LIFTRV
 
@@ -174,8 +175,8 @@ structure Stats where
   traps : Nat := 0
   diffs : Nat := 0
 
-/-- Row `e` on `trials` random states: its `Arch_Model` instruction against its term, and against the
-term `semOf` finds. -/
+/-- Row `e` on `trials` random states: its hand-written `Arch_Model` instruction (`execute_hand`) against its
+term, and against the term `semOf` finds. -/
 def checkRow (e : Entry execute archRun) (trials : Nat) : R (Stats × List String) := do
   let mut st : Stats := {}
   let mut msgs : List String := []
@@ -183,7 +184,7 @@ def checkRow (e : Entry execute archRun) (trials : Nat) : R (Stats × List Strin
     let m ← machine
     let fs ← if e.name.startsWith "CSRR" then envCsr e.Γ else env e.Γ
     let i := e.instr fs
-    let a := execute m i
+    let a := execute_hand m i
     let b := archRun e.t fs m
     st := { st with runs := st.runs + 1 }
     if isRetire a.1 then st := { st with retires := st.retires + 1 } else st := { st with traps := st.traps + 1 }
@@ -200,7 +201,7 @@ def checkRow (e : Entry execute archRun) (trials : Nat) : R (Stats × List Strin
         msgs := s!"DIFF {e.name} trial {t}: semOf's term: {d}" :: msgs
   return (st, msgs)
 
-/-- A wrong pair: `Arch_Model` on row `a`'s instruction against row `b`'s term, with the same fields
+/-- A wrong pair: the hand-written `Arch_Model` on row `a`'s instruction against row `b`'s term, with the same fields
 (the two rows have the same field sorts). True when some state shows a difference. -/
 def caught (a b : Entry execute archRun) (trials : Nat) : R Bool := do
   if h : b.Γ = a.Γ then
@@ -208,7 +209,7 @@ def caught (a b : Entry execute archRun) (trials : Nat) : R Bool := do
       let m ← machine
       let fs ← if a.name.startsWith "CSRR" then envCsr a.Γ else env a.Γ
       let fb : Env b.Γ := h ▸ fs
-      if (diff m (offsets fs) (execute m (a.instr fs)) (archRun b.t fb m)).isSome then return true
+      if (diff m (offsets fs) (execute_hand m (a.instr fs)) (archRun b.t fb m)).isSome then return true
     return false
   else return false
 

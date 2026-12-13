@@ -87,16 +87,17 @@ theorem arch_jump_to_result (t : BitVec 32) :
 nothing else (no `Trap`, `Illegal_Instruction` or `Enter_Wait`). -/
 theorem exec_result_classIM (i : Arch_Model.Instr) (hi : classIM i = true) :
     (Arch_Model.execute a i).1 = .Retire_Success ∨ ∃ v e, (Arch_Model.execute a i).1 = .Memory_Exception v e := by
+  simp only [Arch_Model.execute_eq_hand]
   cases i with
   | UTYPE imm rd op => exact Or.inl rfl
   | JAL imm rd =>
-    simp only [Arch_Model.execute, Arch_Model.execute_JAL]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JAL]
     rcases arch_jump_to_result (a := a) (a.pc + imm.signExtend 32) with hj | hj <;>
       rcases hJ : Arch_Model.jump_to a (a.pc + imm.signExtend 32) with ⟨r, m⟩ <;> rw [hJ] at hj <;> simp only at hj
     · subst hj; exact Or.inl rfl
     · obtain ⟨v, e, rfl⟩ := hj; exact Or.inr ⟨v, e, rfl⟩
   | JALR imm rs1 rd =>
-    simp only [Arch_Model.execute, Arch_Model.execute_JALR]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_JALR]
     rcases arch_jump_to_result (a := a) (Arch_Model.updateSubrange (Arch_Model.rX_bits a rs1 + imm.signExtend 32) 0 0 0#1)
       with hj | hj <;>
       rcases hJ : Arch_Model.jump_to a (Arch_Model.updateSubrange (Arch_Model.rX_bits a rs1 + imm.signExtend 32) 0 0 0#1) with ⟨r, m⟩ <;>
@@ -104,18 +105,18 @@ theorem exec_result_classIM (i : Arch_Model.Instr) (hi : classIM i = true) :
     · subst hj; exact Or.inl rfl
     · obtain ⟨v, e, rfl⟩ := hj; exact Or.inr ⟨v, e, rfl⟩
   | BTYPE imm rs2 rs1 op =>
-    cases op <;> simp only [Arch_Model.execute, Arch_Model.execute_BTYPE] <;> split <;>
+    cases op <;> simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_BTYPE] <;> split <;>
       first | exact arch_jump_to_result _ | exact Or.inl rfl
   | ITYPE imm rs1 rd op => exact Or.inl rfl
   | SHIFTIOP sh rs1 rd op => exact Or.inl rfl
   | RTYPE rs2 rs1 rd op => exact Or.inl rfl
   | LOAD imm rs1 rd u w =>
-    simp only [Arch_Model.execute, Arch_Model.execute_LOAD]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD]
     split
     · exact Or.inl rfl
     · next r he => exact Or.inr (arch_vmem_read_err he)
   | STORE imm rs2 rs1 w =>
-    simp only [Arch_Model.execute, Arch_Model.execute_STORE]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE]
     split
     · exact Or.inl rfl
     · next r m he => exact Or.inr (arch_vmem_write_err he)
@@ -130,11 +131,11 @@ theorem exec_mis_trap (i : Arch_Model.Instr) (hs : MisSide a i) : ∃ v e, (Arch
   cases i with
   | LOAD imm rs1 rd u w =>
     simp only [MisSide] at hs
-    simp only [Arch_Model.execute, Arch_Model.execute_LOAD, arch_vmem_read_mis hs]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD, arch_vmem_read_mis hs]
     exact ⟨_, _, rfl⟩
   | STORE imm rs2 rs1 w =>
     simp only [MisSide] at hs
-    simp only [Arch_Model.execute, Arch_Model.execute_STORE, arch_vmem_write_mis hs]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE, arch_vmem_write_mis hs]
     exact ⟨_, _, rfl⟩
   | _ => exact absurd hs (by simp [MisSide])
 
@@ -144,11 +145,11 @@ theorem exec_fault_trap (i : Arch_Model.Instr) (hs : FaultSide a i) :
   cases i with
   | LOAD imm rs1 rd u w =>
     simp only [FaultSide] at hs
-    simp only [Arch_Model.execute, Arch_Model.execute_LOAD, arch_vmem_read_fault hs]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_LOAD, arch_vmem_read_fault hs]
     exact ⟨_, _, rfl⟩
   | STORE imm rs2 rs1 w =>
     simp only [FaultSide] at hs
-    simp only [Arch_Model.execute, Arch_Model.execute_STORE, arch_vmem_write_fault hs]
+    simp only [Arch_Model.execute_eq_hand, Arch_Model.execute_hand, Arch_Model.execute_STORE, arch_vmem_write_fault hs]
     exact ⟨_, _, rfl⟩
   | _ => exact absurd hs (by simp [FaultSide])
 
