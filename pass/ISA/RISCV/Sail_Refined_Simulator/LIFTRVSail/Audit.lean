@@ -28,6 +28,7 @@ import LIFTRVSail.Generated_Engine.IfaceSound
 import LIFTRVSail.Generated_Engine.Funs
 import LIFTRVSail.Generated_Engine.Sound
 import LIFTRVSail.RTL_Link
+import LIFTRVSail.Pico_Commit
 import LIFTRVSail.Instruction_Code.Hand_Arms_Sound
 import LIFTRVSail.Instruction_Code.Generated_Arms_Sound
 import LIFTRVSail.Step_Dispatch.Sound
@@ -720,3 +721,17 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Block_Dispatch.bud_eq0
 #audit_axioms LIFTRVSail.Block_Dispatch.execBlockF_eq
 #audit_axioms LIFTRVSail.Block_Dispatch.enterBlock_eq_enterBlockF
+-- the `pico` profile at commit level (`Pico_Commit.lean`, milestone M3c): every step of `Pico.ref` is
+-- one of the commit spec's (`hP` before the certificate), its stream is the profile's commit records,
+-- and the records are answered by the image's memory (`hEP` before the certificate)
+#audit_axioms LIFTRVSail.PicoCommit.setX_wv
+#audit_axioms LIFTRVSail.PicoCommit.setX_zero
+#audit_axioms LIFTRVSail.PicoCommit.exec_after
+#audit_axioms LIFTRVSail.PicoCommit.exec_status
+#audit_axioms LIFTRVSail.PicoCommit.step_ok
+#audit_axioms LIFTRVSail.PicoCommit.refines
+#audit_axioms LIFTRVSail.PicoCommit.stream_eq
+#audit_axioms LIFTRVSail.PicoCommit.exec_memJ
+#audit_axioms LIFTRVSail.PicoCommit.loadData_eq
+#audit_axioms LIFTRVSail.PicoCommit.recsOK
+#audit_axioms LIFTRVSail.PicoCommit.obeys

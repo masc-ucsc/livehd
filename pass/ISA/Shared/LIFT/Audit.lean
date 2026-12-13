@@ -19,6 +19,7 @@ import LIFT.ISemGen
 import LIFT.RTL
 import LIFT.RTLLive
 import LIFT.RTLToy
+import LIFT.Commit
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFT.Mem.write_same
@@ -131,3 +132,31 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.RTLToy.ctr_obeys
 #audit_axioms LIFT.RTLToy.ctr_start
 #audit_axioms LIFT.RTLToy.rtl_streams
+-- the commit level (`Commit.lean`, milestone M3c, instance B): one instruction's three events from a
+-- fetch state, a reference's run refines a profile's commit spec and its stream is the reference's
+-- commit records, the certificate's words read back, the memory hypothesis (records answered by a
+-- memory obey its environment, on the spec's events and on the certificate's words)
+#audit_axioms LIFT.Commit.setWidth_setWidth_le
+#audit_axioms LIFT.Commit.insn_step
+#audit_axioms LIFT.Commit.View.step_of
+#audit_axioms LIFT.Commit.View.refines
+#audit_axioms LIFT.Commit.View.annot
+#audit_axioms LIFT.Commit.View.stream
+#audit_axioms LIFT.Commit.ofInts_ints
+#audit_axioms LIFT.Commit.envMemH_push
+#audit_axioms LIFT.Commit.MemIf.after_append
+#audit_axioms LIFT.Commit.MemIf.recsOK_append
+#audit_axioms LIFT.Commit.MemIf.afterRecs_append
+#audit_axioms LIFT.Commit.MemIf.after_events
+#audit_axioms LIFT.Commit.MemIf.obeysA_recs
+#audit_axioms LIFT.Commit.encEnv_push
+#audit_axioms LIFT.Commit.obeysA_encEnv
+#audit_axioms LIFT.Commit.events_ne_idle
+#audit_axioms LIFT.Commit.envMem_eq
+#audit_axioms LIFT.Commit.envInts_eq
+-- through a certificate of the commit spec (`hP` and `hEP` of `fast_rtl_streams`, once per profile)
+#audit_axioms LIFT.Commit.View.step_ofC
+#audit_axioms LIFT.Commit.View.refinesC
+#audit_axioms LIFT.Commit.View.annotC
+#audit_axioms LIFT.Commit.View.streamC
+#audit_axioms LIFT.Commit.View.obeysC
