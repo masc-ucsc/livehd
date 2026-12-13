@@ -327,7 +327,7 @@ def check_chunk_stages():
     alternative = root / 'alternative'
     subprocess.run([exe, 'synth', 'chunk', 'init', '--from-workdir', str(work),
                     '--workdir', str(alternative), '--set', 'synth.place.chunk.target=3',
-                    '--set', 'synth.place.density=0.62'],
+                    '--set', 'synth.place.density=0.62', '--set', 'lhd.jobs=2'],
                    check=True, timeout=25)
     fork = json.loads((alternative/'synth/place/chunk-project.json').read_text())
     parent = json.loads((work/'synth/place/chunk-project.json').read_text())
@@ -335,6 +335,27 @@ def check_chunk_stages():
     assert fork['args'][-2:] == ['--', '-DCHUNK_TEST']
     assert [x for x in fork['args'] if x.startswith('synth.place.density=')] == ['synth.place.density=0.62']
     assert 'synth.place.chunk.target=3' in fork['args'] and 'synth.place.chunk.target=3' not in parent['args']
+    # The managed CLI pipelines required macro handoffs under the local CPU ceiling.
+    directory = alternative
+    expected = [r['id'] for r in cmd('list')]
+    placed = cmd('final', '--workers', '8', '--iterations', '6')
+    assert [r['id'] for r in placed] == expected
+    resources = cmd('resources')
+    wave = resources['latest_wave']
+    # lhd.jobs=2 resolves to min(2, available CPUs).
+    assert not resources['running'] and resources['local_job_limit'] == wave['worker_limit'] in (1, 2), resources
+    assert wave['thread_limit'] == 1 and 1 <= wave['peak_parallel_workers'] <= 2
+    tasks = {(t['home'], t['stage']): t for t in wave['tasks']}
+    assert any(phase == 'macro' for home, phase in tasks), tasks
+    for row in placed:
+        home = row['id']
+        task = tasks[home, 'final']
+        assert row['final']['status'] == 'done' and task['worker_threads'] == 1
+        if row['macro']['status'] == 'done':
+            assert task['requires'] == 'macro' and tasks[home, 'macro']['finished'] <= task['started']
+        else:
+            assert task['requires'] is None
+    assert not cmd('final', '--workers', '2')
     directory = work  # commands discover synth/place from the workspace root
     cmd('macro')
     completed = cmd('final')
@@ -486,6 +507,7 @@ def check_chunk_stages():
                 return json.load(reply)
 
         assert observer(cmd='viewer') == {'interactive': False}
+        assert observer(cmd='resources') == agent(cmd='resources')
         try:
             observer(cmd='keep')
             raise AssertionError('viewer was able to keep a branch')

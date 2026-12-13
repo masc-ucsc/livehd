@@ -18,6 +18,7 @@ from pathlib import Path
 
 from chunk_dispatch import active_jobs
 from chunk_journal import Journal
+from chunk_resources import WorkerAdmission
 from chunk_score import Exterior, priorities, report_score
 
 
@@ -134,44 +135,18 @@ def publish_trial(work, journal, trial, branch, checkpoint, epoch, engine, after
         return receipt
 
 
-class WorkerAdmission:
-    def __init__(self, slots):
-        self.slots = slots
-        self.active_workers = 0
-        self.admission = threading.Condition()
-        self.reserved = 0
-        self.capacity = os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE') // 2
-
-    @contextlib.contextmanager
-    def admit(self, required):
-        required = min(self.capacity, required)
-        with self.admission:
-            self.admission.wait_for(
-                lambda: self.active_workers < self.slots and self.reserved + required <= self.capacity
-            )
-            self.reserved += required
-            self.active_workers += 1
-        try:
-            yield
-        finally:
-            with self.admission:
-                self.reserved -= required
-                self.active_workers -= 1
-                self.admission.notify_all()
-
-
 class LivePlacement:
     def __init__(self, work, workers=None, *, admission=None):
         self.lock = threading.RLock()
-        self.slots = workers or max(1, min(4, os.cpu_count() or 1))
-        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=self.slots)
-        self.admission = admission or WorkerAdmission(self.slots)
-        self.admit = self.admission.admit
+        self.admission = admission or WorkerAdmission(workers or min(4, os.cpu_count() or 1), work.index)
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=self.admission.slots)
         self.bind(work)
 
     def bind(self, work):
         with self.lock:
             self.work = work
+            self.admit = WorkerAdmission(self.admission.slots, work.index, parent=self.admission)
+            self.slots = self.admit.slots
             work.recover_publication()
             results = work.state()['results']
             self.home = next(
@@ -423,6 +398,7 @@ class LivePlacement:
                     density=density if ident == home else None,
                     freeze_macros=frozen,
                     negotiate=not coordinate_io,
+                    thread_limit=self.admit.thread_limit,
                 )
             measured[ident] = result[phase]
             actual = result[phase]['iterations']
@@ -1080,7 +1056,7 @@ class LivePlacement:
                         'projects': 'list registered workspaces; project=ID selects one for this request',
                         'restore-best': 'objective=hpwl|wns recalls the entire best comparable archived placement; undo restores the prior state',
                         'verify-wns': 'local socket: trial=ID branch=NAME openroad=PATH keep=true compares independent placement timing',
-                        'resources': 'producer and worker process-group peaks, coordinator memory and concurrency',
+                        'resources': 'local CPU limit, running placements, latest worker timeline, concurrency and memory peaks',
                         'shapes': 'screen=true projects measured pin spans and boundary slots onto alternative frames',
                         'validate': 'local socket: openroad=PATH, optional trial=ID branch=NAME, route=[FIRST,LAST] and segments=true',
                         'routing': 'summary=true for totals; omit for directional demand, capacity and estimated overflow tiles',

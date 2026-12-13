@@ -452,6 +452,7 @@ std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& b
   d.AddMember("plan_revision", str(std::format("{:016x}", hash_util::fnv1a64(metadata::canonical(current))), d), a)
       .AddMember("memory_context", str(predictor ? predictor->context : plan.predictor.context, d), a)
       .AddMember("plan_key", plan.input_key, a)
+      .AddMember("local_job_limit", livehd::Job_manager::global().ceiling(), a)
       .AddMember("budget_bytes", plan.budget, a)
       .AddMember("require_fit", strict, a)
       .AddMember("adjust_contacts", adjust_contacts, a)
@@ -760,6 +761,7 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
   auto start = Clock::now();
   auto baseline = process_rss(getpid());
   auto job = read_job(input, checksum);
+  int worker_threads = job.threads;  // Admission is per invocation. Keep the original allowance in the next handoff.
   auto& d = job.physical;
   auto report = rec(feedback_class, job.design, job.id);
   auto& a = report.GetAllocator();
@@ -800,6 +802,11 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       stage = r["stage"].GetString();
       need(stage == "macro" || stage == "final", "unknown chunk stage");
       report.AddMember("stage", str(stage, report), a);
+      if (r.HasMember("thread_limit")) {
+        need(r["thread_limit"].IsInt() && r["thread_limit"].GetInt() > 0, "invalid placement worker thread limit");
+        worker_threads = std::min(worker_threads, r["thread_limit"].GetInt());
+      }
+      report.AddMember("worker_threads", worker_threads, a);
       if (r.HasMember("centroids")) {
         need(r["centroids"].IsArray(), "centroids must be an array");
         for (const auto& record : r["centroids"].GetArray()) {
@@ -990,7 +997,7 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       if (!d.cohesion_groups.empty()) {
         o.cohesion_weight = 1.0 / job.dbu;
       }
-      o.num_threads = job.threads;
+      o.num_threads = worker_threads;
       o.max_iterations = job.iterations;
       o.min_iterations = std::min(o.min_iterations, o.max_iterations);
       if (trial_steps >= 0) {

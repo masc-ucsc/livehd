@@ -122,13 +122,13 @@ A failed update leaves the last successful floorplan active.
 
 For machine-readable status and artifact paths, use `list --json`.
 Macro and final process outstanding jobs by default. Supplying one or more IDs explicitly reruns those jobs. `--neighbors` adds one hop of
-homes sharing an edge or overlapping the selected boxes. Workers run sequentially and read only their own
-packets. The macro worker runs native mixed-size placement and legalization. Final seeds the cells from
+homes sharing an edge or overlapping the selected boxes. Without a worker count on the project or command,
+the CLI runs sequentially. Each worker reads its own packet. The macro worker runs native mixed-size placement and legalization. Final seeds the cells from
 that solution, fixes its hard macros and applies the packet's detailed-placement setting. When there is no current macro handoff, final starts from the original packet and places both cells and macros. A native memory's parent-floorplan pose seeds the independent worker, which can move that memory anywhere legal inside its home.
 These stages use the isolated DREAMPlace recipe. Whole-design H2D, timing repair, multi-height cell
 legalization, DEF stitching and CTS are outside this worker flow.
 
-Macro placement (and final run directly from the packet) slides eligible shared contacts along their common boundary to reduce local HPWL. Set `synth.place.macro.pin_adjust=false` to keep planned contacts. The coordinator publishes the accepted coordinates to all incident homes before another worker starts. Die-anchored nets, contacts at disjoint interfaces, manual edits and current neighbor results retain their agreed positions.
+In the sequential CLI path, macro placement (and final run directly from the packet) slides eligible shared contacts along their common boundary to reduce local HPWL. Set `synth.place.macro.pin_adjust=false` to keep planned contacts. The coordinator publishes the accepted coordinates to all incident homes before another worker starts. Die-anchored nets, contacts at disjoint interfaces, manual edits and current neighbor results retain their agreed positions.
 
 `show` reports each port's net index and current die coordinates. Use
 `lhd synth chunk move-io "$id" "$net" --from-macro` to accept the measured local pin centroid
@@ -182,7 +182,7 @@ Moves use die DBU. Add `"fix":"x"` to hold the requested axis. A trial reuses th
 
 The GUI shows accepted, selected, and best metrics for comparable stages. Use the branch selector or open a recorded finding to inspect its measured frame. Density is standard-cell area divided by available bin area after subtracting macro and obstacle coverage. Overflow is excess area above the selected density target divided by total standard-cell area. The GP displacement overlay connects sampled positions before legalization to the returned legal frame. Its movement count and maximum use all owned instances.
 
-**Place design by chunk** runs outstanding local final workers sequentially, validates unique instance ownership and containment, and returns the assembled position manifest. Use `lhd synth chunk assemble --workdir W` to reproduce that manifest from current final results.
+**Place design by chunk** schedules the outstanding local final workers and their individual macro prerequisites, validates unique instance ownership and containment, and returns the assembled position manifest. Use `lhd synth chunk assemble --workdir W` to reproduce that manifest from current final results.
 
 In **Floorplan chunks**, select a physical chunk. Under **Physical homes**, select one or more
 colors or macros to move to another home or split into a named new home. **Fuse** keeps the
@@ -3325,6 +3325,23 @@ The result prints the route rejection reason and search/deadline counters.
 ### Comparing physical chunk placements
 
 Use `lhd synth chunk init --budget 2GB --producer-budget 12GiB --workers 3 --set synth.place.chunk.target=4` with the design's normal sources, physical libraries, clock constraints and synthesis options. The worker budget applies independently to each home. The producer currently builds the mapped physical view for the whole design, then exports indexed incidence data by home. It records process-group peak resident bytes and enforces its separately supplied limit during mapping and export. Set `synth.place.snapshots=true` to retain the physical reference DEF for independent validation.
+
+Set `--set lhd.jobs=4` during export to cap managed placement at four local CPU shares.
+New manifests record the resolved job limit. The CLI with `--workers` and the chunk GUI keep shared contacts frozen.
+They cap concurrent workers by both the worker count and the exported limit, then divide CPU shares evenly among
+worker slots, rounding down. For example, `--workers 3` with eight shares permits up to three two-thread workers.
+A serial DREAMPlace build still uses one thread per worker. The coordinator reserves estimated worker memory against
+half of physical RAM, separately from individual worker limits. Comparison projects and trials in one viewer share
+its primary allowance. Independent CLI launches have separate coordinators. Older manifests retain their previous
+worker and thread settings.
+
+Run `lhd synth chunk final --workers 3` to let each chunk start final placement as soon as its own inputs are ready.
+A chunk with two or more macros and no current placement first runs its macro stage. Other chunks can start directly.
+A changed interface invalidates affected results. Failed prerequisites block their dependent finals.
+The GUI's **Placement worker timeline** and the `resources` command on the CLI, browser and agent socket
+show active placements and the latest completed batch. Its `tasks` include prerequisite workers, start and finish
+times in Unix seconds and the thread allowance used by the solver. Intervals include worker process startup and
+exclude preparation and collection. The batch wall time includes those coordinator costs.
 
 The planner preserves hierarchy near memory-balanced cuts and ranks feasible rectangle assignments by crossing-net span. The exported `chunk_plan.shape_candidates` lists distinct assignments in rank order. Run `shapes --screen` after placement to project measured pin spans and test boundary slots for each frame. Its Pareto ranks identify tradeoffs between missing slots and projected wirelength. With a positive target, `synth.place.chunk.area_weight` from 0 to 1 trades the predicted worker load against occupied area at each hierarchy cut. The worker byte limit applies at every weight. Create a new project from the saved recipe with `lhd synth chunk init --from-workdir W --workdir W_alt --set synth.place.chunk.shape_rank=1`. This copies mapping caches, inherits the budgets, preserves reader arguments and starts an independent placement journal. An area-weight or target override can compare a new ownership partition through the same command.
 

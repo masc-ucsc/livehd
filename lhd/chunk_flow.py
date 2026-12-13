@@ -256,10 +256,9 @@ class Workspace:
         return row
 
     def analysis(self, cmd, req, state=None):
-        state = state if state is not None else self.state()
         if cmd == 'shapes':
             if req.get('screen'):
-                return chunk_interfaces.screen_shapes(self, state, req.get('pitch'))
+                return chunk_interfaces.screen_shapes(self, state if state is not None else self.state(), req.get('pitch'))
             return {
                 'rank': self.plan.get('shape_rank'),
                 'home_order': list(self.chunks),
@@ -270,10 +269,14 @@ class Workspace:
             settings = json.loads(project.read_text()) if project.exists() else {}
             waves = sorted((self.root / 'waves').glob('*.json'), key=lambda path: path.stat().st_mtime, reverse=True)
             return {
+                'ok': True,
                 'budget_bytes': self.index['budget_bytes'],
                 'producer': settings.get('producer'),
+                'local_job_limit': self.index.get('local_job_limit'),
+                'running': {h: job['stage'] for h, job in chunk_dispatch.active_jobs(self.root).items()},
                 'latest_wave': json.loads(waves[0].read_text()) if waves else None,
             }
+        state = state if state is not None else self.state()
         if cmd == 'interfaces':
             proposal = chunk_interfaces.proposal(self, state, req.get('pitch'), req.get('nets'),spread=req.get('spread'),bus_order=req.get('bus_order',False))
             if req.get('apply') and proposal['updates']:
@@ -431,6 +434,7 @@ class Workspace:
         density=None,
         freeze_macros=None,
         negotiate=False,
+        thread_limit=None,
     ):
         result = state["results"].get(k, {})
         job = self.jobs[k].copy()
@@ -468,6 +472,8 @@ class Workspace:
             "freeze_macros": handoff,
             "shared_edges": edges,
         }
+        if thread_limit is not None:
+            job["request"]["thread_limit"] = thread_limit
         if centroids := state.get('centroids', {}).get(k):
             job['request']['centroids'] = centroids
         if layers := state.get("contact_layers", {}).get(k):
@@ -514,7 +520,8 @@ class Workspace:
         manifest.write_text(json.dumps([packet_index]))
         return manifest, edges
 
-    def run(self, stage, ids, neighbors=False, *, seed=None, poses=(), iterations=None, undo=None, live_frames=False, density=None, freeze_macros=None, negotiate=True):
+    def run(self, stage, ids, neighbors=False, *, seed=None, poses=(), iterations=None, undo=None, live_frames=False,
+            density=None, freeze_macros=None, negotiate=True, thread_limit=None):
         selected = self.select(ids, neighbors)
         with self.writer() as (state, lock_fds), open(self.exe, 'rb') as binary:
             # A long placement queue can outlive a rebuild of lhd. Keep using the
@@ -545,6 +552,7 @@ class Workspace:
                     density=density,
                     freeze_macros=freeze_macros,
                     negotiate=negotiate,
+                    thread_limit=thread_limit,
                 )
                 if stage == 'macro' and 'final' in result:
                     result['final'].update(status='stale', reason='macro placement rerun')
@@ -651,7 +659,7 @@ def placement_feedback(directory, request):
 
 def serve(work, page, no_open, viewer=None, workers=None, compare_dirs=(), interactive=False):
     observer_commands = {
-        'activity', 'projects', 'viewer', 'feedback', 'watch', 'list', 'show', 'preview', 'routing', 'floorplan',
+        'activity', 'projects', 'viewer', 'feedback', 'watch', 'resources', 'list', 'show', 'preview', 'routing', 'floorplan',
         'focus', 'select', 'scene', 'metrics', 'overview', 'history', 'next', 'replay', 'view', 'compare',
     }
     token = secrets.token_urlsafe(32)
@@ -910,15 +918,12 @@ def serve(work, page, no_open, viewer=None, workers=None, compare_dirs=(), inter
                             live.home, live.stage, live.view = ids[0], cmd, None
                             live.update()
                     selected = active.select(ids, req.get('neighbors', False))
-                    if cmd == 'final':
-                        required = active.macro_prerequisites(selected, active.state())
-                        if required:
-                            chunk_dispatch.wave(active, 'macro', required, live.slots, live_frames=True, admit=live.admit)
                     answer = chunk_dispatch.wave(
                         active,
                         cmd,
                         [h for h in selected if h in active.jobs] if ids else None,
                         live.slots,
+                        prepare_macros=True,
                         iterations=req.get('iterations'),
                         live_frames=True,
                         admit=live.admit,
@@ -1318,7 +1323,7 @@ def main(exe, page, argv):
     update = cmds.add_parser('update', help='rebuild from the saved source recipe and reconcile chunks')
     for sub in (init, update):
         sub.add_argument('--producer-budget',metavar='SIZE',help='separate process-tree limit for source mapping and export')
-        sub.add_argument('--workers',type=int,help='concurrent GUI placement workers for this project')
+        sub.add_argument('--workers',type=int,help='maximum frozen-contact workers for CLI and GUI placement, capped by lhd.jobs')
         sub.add_argument('--gui', action='store_true', help='pause at the floorplan and open the viewer')
         sub.add_argument('--gui-no-open', action='store_true', help='print GUI access details without opening a browser')
         sub.add_argument('--gui-interactive', action='store_true', help='enable browser placement controls')
@@ -1345,7 +1350,7 @@ def main(exe, page, argv):
             sub.add_argument(
                 "--workers",
                 type=int,
-                help="concurrent workers using frozen shared contacts",
+                help="maximum workers using frozen shared contacts, capped by the exported lhd.jobs limit",
             )
             sub.add_argument("--iterations", type=int)
             sub.add_argument('--cgroup-root',type=Path,help='delegated Linux cgroup v2 directory for hard worker limits')
@@ -1607,14 +1612,12 @@ def main(exe, page, argv):
         )
         if args.cgroup_root and workers is None:
             workers = 1
-        if args.cmd == 'final':
-            required = work.macro_prerequisites(work.select(args.ids, args.neighbors), work.state())
-            if required:
-                if workers is None:
-                    work.run('macro', required)
-                else:
-                    chunk_dispatch.wave(work, 'macro', required, workers, cgroup_root=args.cgroup_root)
         if workers is None:
+            # The serial path negotiates contacts while placing and can invalidate peers.
+            if args.cmd == 'final':
+                required = work.macro_prerequisites(work.select(args.ids, args.neighbors), work.state())
+                if required:
+                    work.run('macro', required)
             value = work.run(
                 args.cmd, args.ids, args.neighbors, iterations=args.iterations
             )
@@ -1624,7 +1627,8 @@ def main(exe, page, argv):
                 if args.ids or args.neighbors
                 else None
             )
-            value=chunk_dispatch.wave(work,args.cmd,ids,workers,iterations=args.iterations,cgroup_root=args.cgroup_root)
+            value = chunk_dispatch.wave(work, args.cmd, ids, workers, prepare_macros=True,
+                                        iterations=args.iterations, cgroup_root=args.cgroup_root)
         if sys.stdout.isatty() and not args.json:
             if not value:
                 print(f'All exported chunks have current {args.cmd} placement.')

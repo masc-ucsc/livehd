@@ -18,6 +18,60 @@ sys.path.insert(0, str(Path("lhd").resolve()))
 from chunk_interfaces import proposal
 
 
+def check_chunk_schedule():
+    from threading import Event
+    from chunk_dispatch import schedule
+    from chunk_resources import WorkerAdmission
+
+    # A comparison project cannot give each worker the whole machine.
+    primary = WorkerAdmission(4, {"local_job_limit": 8})
+    peer = WorkerAdmission(4, {"local_job_limit": 32}, parent=primary)
+    assert (peer.slots, peer.thread_limit) == (4, 2)
+    small = WorkerAdmission(4, {"local_job_limit": 1}, parent=primary)
+    assert (small.slots, small.thread_limit) == (1, 1)
+    assert WorkerAdmission(3, {}).thread_limit is None
+    with small(10):
+        assert primary.reserved == 10
+    assert primary.reserved == 0
+
+    # The slow macro cannot finish until its neighbor has completed both stages.
+    # No assertion depends on which thread the OS runs first.
+    released = Event()
+    finished = set()
+
+    def solve(home, stage):
+        if stage == "macro" and home == "slow":
+            assert released.wait(5), "final placement waited for an unrelated macro"
+        if stage == "final" and home != "direct":
+            assert (home, "macro") in finished
+        finished.add((home, stage))
+        if (home, stage) == ("fast", "final"):
+            released.set()
+        return home
+
+    homes = ["slow", "fast", "direct"]
+    result = schedule(homes, "final", {"slow", "fast"}, 2, solve)
+    assert set(result) == {(h, "final") for h in homes} | {("slow", "macro"), ("fast", "macro")}
+    attempts = []
+
+    def fail(home, stage):
+        attempts.append((home, stage))
+        if home == "bad":
+            raise ValueError("bad handoff")
+        return home
+
+    # A failed macro blocks only its own final. Unrelated queued work still runs.
+    try:
+        schedule(["bad", "good"], "final", {"bad"}, 1, fail)
+        raise AssertionError("failed macro released its dependent")
+    except ValueError as error:
+        assert str(error) == "bad handoff"
+        assert attempts == [("bad", "macro"), ("good", "final")], attempts
+
+
+check_chunk_schedule()
+
+
 def check_interactive_floorplan_launch():
     from chunk_flow import FloorplanWindow
 
@@ -524,6 +578,10 @@ with subprocess.Popen(['lhd/lhd','synth','chunk','gui',*map(str,source),'--worke
         projects = live_request('projects')['projects']
         assert [p['name'] for p in projects] == ['timed-home','measure-gui']
         assert live_request('list',project='1')
+        live_request('macro', ids=[home_a, home_b], iterations=4)
+        resources = live_request('resources')
+        assert not resources['running']
+        assert {t['home'] for t in resources['latest_wave']['tasks']} == {home_a, home_b}
         assert live_request('projects')['selected'] == '0'
         queued = live_request('explore', kind='density', iterations=8)
         assert queued['status']=='queued'

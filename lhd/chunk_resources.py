@@ -11,6 +11,49 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
+class WorkerAdmission:
+    """One slot per placement. All projects in a viewer share the primary budget."""
+
+    def __init__(self, workers, index, parent=None):
+        limit = index.get("local_job_limit")  # Older exports only specified --workers.
+        if workers < 1 or (limit is not None and (type(limit) is not int or limit < 1)):
+            raise ValueError("workers and local job limit must be positive")
+        self.slots = min(workers, limit) if limit else workers
+        self.thread_limit = limit // self.slots if limit else None
+        self.parent = parent
+        if parent and parent.thread_limit:
+            self.thread_limit = min(
+                self.thread_limit or parent.thread_limit, parent.thread_limit
+            )
+        self.available = threading.BoundedSemaphore(self.slots)
+        if not parent:
+            self.condition = threading.Condition()
+            self.reserved = 0
+            self.capacity = (
+                os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 2
+            )
+
+    @contextmanager
+    def __call__(self, required):
+        with self.available:
+            if self.parent:
+                with self.parent(required):
+                    yield
+                return
+            required = min(self.capacity, required)
+            with self.condition:
+                self.condition.wait_for(
+                    lambda: self.reserved + required <= self.capacity
+                )
+                self.reserved += required
+            try:
+                yield
+            finally:
+                with self.condition:
+                    self.reserved -= required
+                    self.condition.notify_all()
+
+
 @contextmanager
 def memory_group(parent, budget):
     """Enter a delegated Linux cgroup before starting the native process tree."""

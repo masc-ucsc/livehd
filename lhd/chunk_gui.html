@@ -11,6 +11,14 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.4rem;bo
 @media(max-width:780px){main{padding:.8rem}.grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"floor" "local" "stages"}}
 #placement{height:50vh;min-height:300px}
 .viewer .flow-control {display:none!important} #feedbackImage img {max-width:80vw;max-height:75vh}
+#schedule summary{cursor:pointer;font-weight:600}
+#schedule p{margin:.45rem 0}
+#timeline{max-height:18rem;overflow:auto}
+#timeline th{position:sticky;top:0;background:white}
+#timeline td:first-child{overflow-wrap:anywhere;max-width:20em}
+#timeline td:last-child{min-width:8em;width:50%}
+#timeline span{display:block;border-radius:3px;min-width:2px;height:.75em;background:#16524c}
+#timeline .macro{background:#a76014}
 </style><main class="viewer">
 <h1>Chunk placement</h1>
 <div class="tools" id="projectChoice" hidden><label>Project <select id="project"></select></label><label><input type="checkbox" id="followProjects" checked> Follow active design</label><output id="activity" aria-live="polite"></output></div>
@@ -27,6 +35,10 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.4rem;bo
 <div class="tools"><label><input type="checkbox" id="ioOrder"> Order bus bits</label>
 <select id="ioSpread" aria-label="IO spacing"><option value="">Project IO spacing</option><option value="yes">Spread tracks</option><option value="no">Nominal tracks</option></select>
 <button id="ioScreen">Check boundary slots</button><button id="ioTrial">Test with local placement</button></div><output id="ioResult"></output></details></section></div>
+<section><details id="schedule"><summary>Placement worker timeline</summary>
+<p id="running"></p><p id="wave"></p>
+<div id="timeline" hidden><table><thead><tr><th>Chunk</th><th>Stage</th><th>Threads</th><th>Seconds</th><th>Worker intervals</th></tr></thead>
+<tbody id="intervals"></tbody></table></div></details></section>
 <section><h2>Questions and feedback</h2>
 <form id="feedbackForm"><label>Note about this view <textarea id="feedbackText" required maxlength="4000" rows="3"></textarea></label>
 <button>Send to agent</button></form><output id="feedbackStatus" aria-live="polite"></output><div id="feedbackNotes"></div>
@@ -88,6 +100,41 @@ async function api(cmd, fields = {}) {
   }
   return result;
 }
+let scheduleBusy=false, lastWave;
+async function showSchedule(){
+  if(scheduleBusy || document.hidden || !$('schedule').open)return;
+  scheduleBusy=true;
+  try{
+    const {running,local_job_limit,latest_wave:w}=await api('resources');
+    const active=Object.entries(running).map(([home,stage])=>home+' ('+stage+')');
+    $('running').textContent=(local_job_limit?'Local CPU limit '+local_job_limit+' · ':'')+
+      (active.length?'Running '+active.join(', '):'No active placement workers');
+    if(lastWave===w?.completed && lastWave!==undefined)return;
+    lastWave=w?.completed;
+    $('wave').textContent=w?'Last '+w.stage+' run · '+w.seconds.toFixed(2)+' s · peak '+w.peak_parallel_workers+
+      (w.worker_limit?' of '+w.worker_limit:'')+' workers':'No completed parallel placements';
+    $('timeline').hidden=!w?.tasks?.length;
+    if(!w?.tasks?.length)return;
+    const start=w.tasks[0].started, span=Math.max(.000001,w.tasks.reduce((end,t)=>Math.max(end,t.finished),start)-start);
+    const rows=document.createDocumentFragment();
+    for(const t of w.tasks){
+      const row=document.createElement('tr'), duration=t.finished-t.started;
+      for(const value of [t.home,t.requires?'final after macro':t.stage,t.worker_threads??'–',duration.toFixed(3)]){
+        row.insertCell().textContent=value;
+      }
+      const bar=document.createElement('span');
+      bar.className=t.stage;
+      bar.style.marginLeft=100*(t.started-start)/span+'%';
+      bar.style.width=100*duration/span+'%';
+      bar.title='Start +'+(t.started-start).toFixed(3)+' s';
+      row.insertCell().append(bar);
+      rows.append(row);
+    }
+    $('intervals').replaceChildren(rows);
+  }catch(e){error(e);}finally{scheduleBusy=false;}
+}
+$('schedule').ontoggle=showSchedule;
+setInterval(showSchedule,1500);
 let routeMaps = null, measuredGrid = null, dbuPerUm=1;
 async function fetchMaps() {
   if ($('mapMode').value) routeMaps = await api('routing');

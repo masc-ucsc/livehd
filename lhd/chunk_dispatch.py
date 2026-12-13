@@ -14,11 +14,12 @@ import sys
 import tempfile
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from functools import lru_cache
 from pathlib import Path
 
-from chunk_resources import memory_group, monitor
+from chunk_resources import WorkerAdmission, memory_group, monitor
 from chunk_score import contribution, refresh_neighbors
 
 
@@ -55,7 +56,11 @@ def dependencies(state, home):
             state["contacts"].get(home),
             state.get("holds", {}).get(home),
             state.get("interface_revision", {}).get(home, 0),
-            *([state["centroids"][home]] if state.get("centroids", {}).get(home) else []),
+            *(
+                [state["centroids"][home]]
+                if state.get("centroids", {}).get(home)
+                else []
+            ),
         ]
     )
 
@@ -72,12 +77,19 @@ def issue(
     seed=None,
     freeze_macros=None,
     live_frames=False,
+    thread_limit=None,
+    require_macro=False,
 ):
     if home not in work.jobs:
         raise ValueError(f"no exported packet for {home}")
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=False)
     with work.writer() as (state, _):
+        # An IO edit between collection and the next dispatch can stale a handoff.
+        if require_macro and work.macro_prerequisites([home], state):
+            raise ValueError(
+                f"{home} needs a current macro handoff before final placement"
+            )
         job_path, _ = work.prepare_job(
             state,
             home,
@@ -89,6 +101,7 @@ def issue(
             seed=seed,
             freeze_macros=freeze_macros,
             live_frames=live_frames,
+            thread_limit=thread_limit,
         )
         base = dependencies(state, home)
     records = json.loads(job_path.read_text())
@@ -293,6 +306,7 @@ def collect(work, folder):
             "timed_nets",
             "peak_rss_bytes",
             "worker_seconds",
+            "worker_threads",
             "over_budget",
             "solver_movable_nodes",
             "cells_legalized",
@@ -367,6 +381,37 @@ def collect(work, folder):
         raise
 
 
+def schedule(homes, stage, prerequisites, workers, solve):
+    """Only the coordinator waits. A completed macro releases its own final task.
+
+    A failure blocks only its own final. Independent tasks still run, then the
+    first error is raised.
+    """
+    ready = deque((h, "macro") for h in homes if h in prerequisites)
+    ready.extend((h, stage) for h in homes if h not in prerequisites)
+    pending = {}
+    results = {}
+    failure = None
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while ready or pending:
+            while ready and len(pending) < workers:
+                task = ready.popleft()
+                pending[pool.submit(solve, *task)] = task
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                home, phase = pending.pop(future)
+                try:
+                    results[home, phase] = future.result()
+                except Exception as error:
+                    failure = failure or error
+                    continue
+                if phase != stage:
+                    ready.append((home, stage))
+    if failure:
+        raise failure
+    return results
+
+
 def wave(
     work,
     stage,
@@ -374,6 +419,7 @@ def wave(
     workers,
     *,
     home_options=None,
+    prepare_macros=False,
     admit=None,
     cgroup_root=None,
     **options,
@@ -381,6 +427,7 @@ def wave(
     if workers < 1:
         raise ValueError("workers must be positive")
     state = work.state()
+    from chunk_flow import atomic_json
     from chunk_journal import Journal
     from chunk_live import revision
     from chunk_score import Exterior
@@ -397,72 +444,109 @@ def wave(
         ]
     )
 
-    def solve(home):
-        from contextlib import nullcontext
+    if not homes:
+        return []
+    if admit is None:
+        admit = WorkerAdmission(workers, work.index)
+    workers = min(workers, admit.slots)
+    thread_limit = admit.thread_limit
+    prerequisites = (
+        set(work.macro_prerequisites(homes, state))
+        if prepare_macros and stage == "final"
+        else set()
+    )
 
-        reservation = (
-            admit(work.jobs[home]["estimated_bytes"]) if admit else nullcontext()
+    def solve(home, phase):
+        # Keep final-only overrides (including iterations and poses) off the
+        # prerequisite. Each stage has a separate reservation and ticket.
+        settings = (
+            options
+            if phase == stage
+            else {"live_frames": options.get("live_frames", False)}
         )
+        overrides = (home_options or {}).get(home, {}) if phase == stage else {}
         with (
-            reservation,
+            admit(work.jobs[home]["estimated_bytes"]),
             tempfile.TemporaryDirectory(dir=work.root, prefix="transfer-") as scratch,
         ):
             path = Path(scratch) / "request"
             issue(
-                work, home, stage, path, **options, **(home_options or {}).get(home, {})
+                work,
+                home,
+                phase,
+                path,
+                thread_limit=thread_limit,
+                require_macro=prepare_macros and phase == "final",
+                **settings,
+                **overrides,
             )
             execute(
                 work.exe,
                 path,
                 cgroup_root=cgroup_root,
                 publish=lambda attempt: published_attempt(
-                    work.root, home, stage, attempt
+                    work.root, home, phase, attempt
                 ),
             )
             return collect(work, path)
 
     start = time.monotonic()
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        rows = list(pool.map(solve, homes))
+    scheduled = schedule(homes, stage, prerequisites, workers, solve)
+    rows = [scheduled[h, stage] for h in homes]
     state = work.state()
     journal.snapshot(revision(state), Exterior(work, state).measure(), state)
-    if rows:
-        from chunk_flow import atomic_json
 
-        events = sorted(
-            (row[stage][key], delta)
-            for row in rows
-            for key, delta in (("started", 1), ("finished", -1))
-            if row[stage].get(key)
-        )
-        active = peak = 0
-        for _, delta in events:
-            active += delta
-            peak = max(peak, active)
-        directory = work.root / "waves"
-        directory.mkdir(exist_ok=True)
-        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        atomic_json(
-            directory / (uuid.uuid4().hex + ".json"),
-            {
-                "stage": stage,
-                "completed": time.time(),
-                "seconds": time.monotonic() - start,
-                "peak_parallel_workers": peak,
-                "coordinator_peak_bytes": usage
-                * (1 if sys.platform == "darwin" else 1024),
-                "homes": {
-                    row["id"]: {
-                        k: row[stage].get(k)
-                        for k in (
-                            "dispatch",
-                            "worker_tree_bytes",
-                            "peak_rss_bytes",
-                            "worker_seconds",
-                        )
+    events = sorted(
+        (row[phase][key], delta)
+        for (_, phase), row in scheduled.items()
+        for key, delta in (("started", 1), ("finished", -1))
+        if row[phase].get(key)
+    )
+    active = peak = 0
+    for _, delta in events:
+        active += delta
+        peak = max(peak, active)
+    directory = work.root / "waves"
+    directory.mkdir(exist_ok=True)
+    usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    atomic_json(
+        directory / (uuid.uuid4().hex + ".json"),
+        {
+            "stage": stage,
+            "completed": time.time(),
+            "seconds": time.monotonic() - start,
+            "worker_limit": workers,
+            "thread_limit": thread_limit,
+            "peak_parallel_workers": peak,
+            "tasks": sorted(
+                (
+                    {
+                        "home": home,
+                        "stage": phase,
+                        "started": row[phase]["started"],
+                        "finished": row[phase]["finished"],
+                        "worker_threads": row[phase].get("worker_threads"),
+                        "requires": "macro"
+                        if phase == "final" and home in prerequisites
+                        else None,
                     }
-                    for row in rows
-                },
+                    for (home, phase), row in scheduled.items()
+                ),
+                key=lambda task: task["started"],
+            ),
+            "coordinator_peak_bytes": usage * (1 if sys.platform == "darwin" else 1024),
+            "homes": {
+                row["id"]: {
+                    k: row[stage].get(k)
+                    for k in (
+                        "dispatch",
+                        "worker_tree_bytes",
+                        "peak_rss_bytes",
+                        "worker_seconds",
+                    )
+                }
+                for row in rows
             },
-        )
+        },
+    )
     return rows
