@@ -2,7 +2,9 @@
 
 This folder holds the RISC-V specification that route 1 is proved against: the RV32IMC
 configuration of [Sail RISC-V](https://github.com/riscv/sail-riscv), translated to Lean by
-[Sail](https://github.com/rems-project/sail)'s Lean backend. It is executable Lean:
+[Sail](https://github.com/rems-project/sail)'s Lean backend. Since LIFT G5c it also holds the RV64IMAC
+configuration, made by the same intake (`--profile rv64imac`; `model/LeanRV64IMAC`, `INTAKE.md`'s last section),
+the reference of route 1's RV64 model (`../LIFTRV64Sail`, `../README_RV64.md`). Both are executable Lean:
 - no `partial def`, `noncomputable`, `axiom` or `sorry`;
 - no loop the kernel cannot unfold: Sail's one `while`, the top-level `loop`, is emitted as a
   total loop with fuel (`loop.while_0`; intake patch `patches/sail/0002`, `INTAKE.md`);
@@ -17,6 +19,7 @@ hash maps in a monad. LIFT's own simulator is `Arch_Model`/`Fast_Engine` next to
 | path | what | origin |
 |---|---|---|
 | `model/LeanRV32IMC.lean`, `model/LeanRV32IMC/` | the generated model, 81 modules, prefix `LeanRV32IMC` | generated, vendored (BSD-2-Clause, `LICENCE.sail-riscv`) |
+| `model/LeanRV64IMAC.lean`, `model/LeanRV64IMAC/` | the RV64IMAC model (LIFT G5c), 85 modules, prefix `LeanRV64IMAC` | generated, vendored (BSD-2-Clause) |
 | `runtime/` | lean-sail, the runtime the model imports (`Sail`) | fetched by `intake/fetch_runtime.sh`, not in git |
 | `intake/` | how the model is made: scripts, configuration, patches, the SMT memo cache | this repository |
 | `LICENCE.sail-riscv`, `LICENSE.sail` | the licences of Sail RISC-V and Sail (both BSD-2-Clause) | upstream |

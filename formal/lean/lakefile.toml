@@ -36,6 +36,12 @@ srcDir = "../../pass/ISA/RISCV/Shared"
 name = "LIFTRVSail"
 srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
 
+# LIFT G5c: RV64IMAC in Machine mode, route 1's second ISA configuration (prefix `LIFTRV64Sail`, the same route
+# folder; pass/ISA/RISCV/Sail_Refined_Simulator/README_RV64.md).
+[[lean_lib]]
+name = "LIFTRV64Sail"
+srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
+
 [[lean_lib]]
 name = "LIFTRVIla"
 srcDir = "../../pass/ISA/RISCV/RTL_Derived_ILA_Simulator"
@@ -60,6 +66,22 @@ srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator/Sail/model"
 leanOptions.weak.linter.style.nameCheck = false
 moreLeanArgs = ["--tstack=400000"]
 moreLeancArgs = ["-fbracket-depth=500"]
+
+# Sail RISC-V's RV64IMAC model as Lean (LIFT G5c stage 1), generated like LeanRV32IMC by the same intake
+# (`Sail/intake/generate.sh --profile rv64imac`). Built by name, never by default.
+[[lean_lib]]
+name = "LeanRV64IMAC"
+srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator/Sail/model"
+leanOptions.weak.linter.style.nameCheck = false
+moreLeanArgs = ["--tstack=400000"]
+moreLeancArgs = ["-fbracket-depth=500"]
+
+# The RV64 Sail model as a test oracle (LIFTRV64Sail/Sail_Oracle/Main.lean): `lift_oracle64 <elf>`.
+[[lean_exe]]
+name = "lift_oracle64"
+srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
+root = "LIFTRV64Sail.Sail_Oracle.Main"
+moreLeancArgs = ["-O3", "-DNDEBUG"]
 
 # The Sail model as a test oracle (LIFTRVSail/Sail_Oracle/Main.lean): `lift_oracle <elf>` or
 # `lift_oracle selftest`.

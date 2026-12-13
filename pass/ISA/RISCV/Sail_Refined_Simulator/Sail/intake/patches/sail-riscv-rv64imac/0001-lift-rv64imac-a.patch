@@ -1,0 +1,52 @@
+diff -ruN a/model/lift/currently_enabled_off.sail b/model/lift/currently_enabled_off.sail
+--- a/model/lift/currently_enabled_off.sail
++++ b/model/lift/currently_enabled_off.sail
+@@ -1,14 +1,10 @@
+ // LIFT M0: currentlyEnabled clauses for the extensions whose modules are not selected.
+ // Each is unsupported in the LIFT config (hartSupports = false), so upstream's clause is false too.
+-function clause currentlyEnabled(Ext_A) = false
++// RV64IMAC profile: A, Zaamo, Zabha, Zacas and Zalrsc are selected (modules Zaamo, Zalrsc), so their clauses are upstream's.
+ function clause currentlyEnabled(Ext_B) = false
+ function clause currentlyEnabled(Ext_H) = false
+ function clause currentlyEnabled(Ext_Sscofpmf) = false
+ function clause currentlyEnabled(Ext_Svinval) = false
+-function clause currentlyEnabled(Ext_Zaamo) = false
+-function clause currentlyEnabled(Ext_Zabha) = false
+-function clause currentlyEnabled(Ext_Zacas) = false
+-function clause currentlyEnabled(Ext_Zalrsc) = false
+ function clause currentlyEnabled(Ext_Zawrs) = false
+ function clause currentlyEnabled(Ext_Zba) = false
+ function clause currentlyEnabled(Ext_Zbb) = false
+diff -ruN a/model/sys/sys_reservation.sail b/model/sys/sys_reservation.sail
+--- a/model/sys/sys_reservation.sail
++++ b/model/sys/sys_reservation.sail
+@@ -17,7 +17,25 @@
+ // transition.  Ideally, the platform should get more visibility into
+ // where cancellation can be performed.
+ 
+-val load_reservation = impure {interpreter: "Platform.load_reservation", c: "load_reservation", lem: "load_reservation"} : physaddrbits -> unit
+-val match_reservation = pure {interpreter: "Platform.match_reservation", lem: "match_reservation", c: "match_reservation"} : physaddrbits -> bool
+-val cancel_reservation = impure {interpreter: "Platform.cancel_reservation", c: "cancel_reservation", lem: "cancel_reservation"} : unit -> unit
+-val valid_reservation = pure {interpreter: "Platform.valid_reservation", c: "valid_reservation", lem: "valid_reservation"} : unit -> bool
++// LIFT (RV64IMAC profile): the reservation as model state, two registers, so that the Lean model, which
++// keeps no platform state outside the model, runs LR/SC as Sail's C emulator does
++// (c_emulator/riscv_platform.cpp: one reservation, set by LR, matched on the whole physical address by SC,
++// cleared by SC and at reset). Upstream declares the four functions as platform externs; Sail's Lean
++// backend has no state for them.
++register lift_reservation_valid : bool
++register lift_reservation : physaddrbits
++
++val load_reservation : physaddrbits -> unit
++function load_reservation(addr) = {
++  lift_reservation = addr;
++  lift_reservation_valid = true
++}
++
++val match_reservation : physaddrbits -> bool
++function match_reservation(addr) = lift_reservation_valid & lift_reservation == addr
++
++val cancel_reservation : unit -> unit
++function cancel_reservation() = lift_reservation_valid = false
++
++val valid_reservation : unit -> bool
++function valid_reservation() = lift_reservation_valid
