@@ -4,7 +4,7 @@
 
 Built by lake (`lake build LIFTRV64Sail.Sail_Bridge.Audit`): the bridge imports Sail's RV64 model. Each line fails
 the build on any axiom beyond `propext`, `Classical.choice` and `Quot.sound` (`Projection/AxiomGate`): no proof gap
-and no native evaluation. The per-instruction theorems (`sail_read64.<NAME>`, the reading's proof, 126 kinds), the
+and no native evaluation. The per-instruction theorems (`sail_read64.<NAME>`, the reading's proof, 128 kinds), the
 equations proved for every state (`Prim.lean`), Sail's spellings (`ReadCfg.lean`) and the monad's rewriting
 (`Iface.lean`).
 -/
@@ -163,6 +163,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.AMOMAXU_D
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.LR_W
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.LR_D
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.SC_W
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.SC_D
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.ECALL
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.EBREAK
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.SRET

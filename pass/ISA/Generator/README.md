@@ -442,16 +442,17 @@ model with a profile (`Sail/intake/generate.sh --profile rv64imac`), the reading
 - **The reservation of LR/SC**, the one piece of RV64IMAC's state outside the pc, registers, memory and CSRs, is read
   and written at two CSR numbers no instruction reaches (0x8C0, 0x8C1; `check_CSR` refuses them). The intake's RV64
   patch makes it Sail model state (two registers), so the reading sees writes to it.
-- **No kind is blocked.** 135 kinds are read (101 base, 34 compressed). 126 are proved by the bridge's proof
-  (`sail_read64.<NAME>`); SC.W, SC.D (the proof loop does not split an `if` in a `match` discriminant), the six CSR
-  kinds and MRET (Sail's CSR file and trap return, as RV32's hand proofs) are read and checked, not proved.
+- **No kind is blocked.** 135 kinds are read (101 base, 34 compressed). 128 are proved by the bridge's proof
+  (`sail_read64.<NAME>`; SC.W and SC.D after a case on the reservation, since the proof loop does not split an `if` in
+  a `match` discriminant); the six CSR kinds and MRET (Sail's CSR file and trap return, as RV32's hand proofs) are
+  read and checked, not proved.
 
 | piece | hand-written | generated / read from Sail |
 |---|---|---|
 | Sail's RV64 model | `configs/rv64imac_lift.json`, `patches/sail-riscv-rv64imac/` (A's clauses, the reservation as state), `RiscvExtrasLIFT64.lean` | `Sail/model/LeanRV64IMAC` |
 | instruction bodies (135 kinds) | — | `LIFTRV64Sail/ISemTerms.lean` |
 | per-kind equation, `Arch_Model` side | — | by definition (`semOf.sound`, `sem_<NAME>.disp`) |
-| per-kind equation, Sail side | — (9 kinds not proved) | `sail_read64.<NAME>` (126 kinds), the bridge's proof |
+| per-kind equation, Sail side | the case on the reservation before SC's proof (7 kinds not proved) | `sail_read64.<NAME>` (128 kinds), the bridge's proof |
 | configuration | `sailRead64`, `sailIface64`, `SailPrim`, `ReadSide`, the spelling lemmas (RV64's divisions, word shifts, `is_aligned_vaddr`, the AMO compares) | — |
 | rows | the tables of 135 kinds | the dispatches |
 | control layer | `LIFTRV64Sail/Arch_Model/` (fetch, decoder, traps, interrupts, CSR file, memory map, reset), the AMO fault fix-up | — |

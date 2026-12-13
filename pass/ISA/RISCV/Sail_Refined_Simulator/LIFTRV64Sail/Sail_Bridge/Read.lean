@@ -11,12 +11,11 @@ reads Sail's `execute` on the kind's instruction into an `ISem` term, with the c
   table);
 - proves Sail's `execute` equal to the term run on Sail's state (`sail_read64.<NAME>`), under `SailPrim` (the
   equations of Sail's primitive actions on the state the instruction starts from, `Prim.lean`) and the reading's
-  side condition `ReadSide`, by the bridge's proof (`isem_read_bridge sailReadProof64`, kernel-checked): 126 kinds.
+  side condition `ReadSide`, by the bridge's proof (`isem_read_bridge sailReadProof64`, kernel-checked): 126 kinds
+  in the tables, and SC.W and SC.D below them (the same proof after a case on the reservation: the loop does not
+  split the `if` on it in Sail's `vmem_write` result, which sits in a `match` discriminant). 128 kinds in all.
 
-**Read and checked, not proved (9 kinds), as route 1's RV32 bridge left MRET and the CSR kinds to hand proofs:**
-- SC.W, SC.D: the proof's loop does not split the `if` on the reservation inside Sail's `vmem_write` result (the
-  `if` sits in a `match` discriminant on Sail's side and under `Prod.fst` on the term's); every case it reaches
-  closes. A hand proof (or a split of `match` discriminants in the shared proof loop) is left for later.
+**Read and checked, not proved (7 kinds), as route 1's RV32 bridge left MRET and the CSR kinds to hand proofs:**
 - CSRRW, CSRRS, CSRRC and their immediate forms, MRET: their terms read Sail's CSR file and trap return as
   `ISem`'s CSR read, write and `xret`; proving them needs `read_CSR`, `write_CSR` and `exception_handler` as
   equations through `sailIface64` (route 1's RV32 `ISemSailSys.lean` does it under `Rel`, by hand).
@@ -153,13 +152,32 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
   | LR_W (aq : Bool) (rl : Bool) (rs1 : BitVec 5) (rd : BitVec 5) => .LOADRES aq rl rs1 4 rd
   | LR_D (aq : Bool) (rl : Bool) (rs1 : BitVec 5) (rd : BitVec 5) => .LOADRES aq rl rs1 8 rd
 
-/-! ## A: SC (Zalrsc), read and checked, not proved (see the module's header) -/
+/-! ## A: SC (Zalrsc), read and checked; proved below with a case on the reservation -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem :
     fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | SC_W (aq : Bool) (rl : Bool) (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .STORECON aq rl rs2 rs1 4 rd
   | SC_D (aq : Bool) (rl : Bool) (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .STORECON aq rl rs2 rs1 8 rd
+
+/-- **SC, proved by a case on the reservation first.** The bridge's proof loop does not split the `if` on the
+reservation in Sail's `vmem_write` result (it sits in a `match` discriminant); given the reservation's test as a
+hypothesis, the same proof closes both cases. The statements are the table's (`sail_read64.<NAME>`). -/
+theorem sail_read64.SC_W (aq rl : Bool) (rs2 rs1 rd : BitVec 5) (s : St) (_ : SailPrim s)
+    (_ : ReadSide s (.STORECON aq rl rs2 rs1 4 rd)) :
+    LeanRV64IMAC.Functions.execute (Instr.toSail (.STORECON aq rl rs2 rs1 4 rd)) s =
+      sailRun64 LIFTRV64Sail.ISem.sem_SC_W (.cons aq (.cons rl (.cons rs2 (.cons rs1 (.cons rd .nil))))) s := by
+  by_cases hc : (sailRdCsr s 2240#12 == 1#64 && sailRdCsr s 2241#12 == sailRdReg s rs1) = true
+  · isem_read_bridge sailReadProof64
+  · isem_read_bridge sailReadProof64
+
+theorem sail_read64.SC_D (aq rl : Bool) (rs2 rs1 rd : BitVec 5) (s : St) (_ : SailPrim s)
+    (_ : ReadSide s (.STORECON aq rl rs2 rs1 8 rd)) :
+    LeanRV64IMAC.Functions.execute (Instr.toSail (.STORECON aq rl rs2 rs1 8 rd)) s =
+      sailRun64 LIFTRV64Sail.ISem.sem_SC_D (.cons aq (.cons rl (.cons rs2 (.cons rs1 (.cons rd .nil))))) s := by
+  by_cases hc : (sailRdCsr s 2240#12 == 1#64 && sailRdCsr s 2241#12 == sailRdReg s rs1) = true
+  · isem_read_bridge sailReadProof64
+  · isem_read_bridge sailReadProof64
 
 /-! ## The CSR instructions, read and checked, not proved (see the module's header) -/
 
