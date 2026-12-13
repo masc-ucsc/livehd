@@ -190,6 +190,9 @@ namespace HDLProof
 #audit_axioms Check.evsFrom_admitted
 #audit_axioms Check.sched_admitted
 #audit_axioms Check.wired_prodRef
+#audit_axioms Check.evalGraphG_notin
+#audit_axioms Check.wireOut_sound
+#audit_axioms Check.piOf_wire
 #audit_axioms Theory.memOK_iff_forall_wordOK
 #audit_axioms Theory.memAfter_proj
 

@@ -779,9 +779,9 @@ sym_refmap refmap impl.refmap jobs:12 [sim:fp|ir|vc] [emit:[f1:|f2:]<file>]
   refines one end-spec certificate, through a combinational glue certificate (`Check.ProdRef`,
   `runProdRefOf_sound`). With `refmap_wireN` and `Check.wired_prodRef`, a wired system of checked
   designs refines the end spec, and its visible events are a trace of the end spec with its
-  internal events hidden. Not covered: a statement about one glue output alone (that an end-spec
-  register is a copy of a component's register) needs the glue certificate read in Lean, which no
-  lemma does yet.
+  internal events hidden. A glue output that passes one input through (`Check.wireOutB`, decided)
+  makes the end spec's register that component flop (`Check.piOf_wire`); other glue outputs are
+  known only through the check's obligations.
 - **Format.** The `.refmap` format, the targets, the results and the theorem files are in
   `pass/lean/tools/formats/refmap.md` (`.prodref` files: "The product check"). Counterexamples go
   to `<work>/cti_<target>.txt`.
