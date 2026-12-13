@@ -288,71 +288,73 @@ the cache dispatch's own loop. -/
 
 /-! ## The block dispatch -/
 
-/-- `Block_Dispatch.execBlockF` (a run of blocks, compiled) with the instruction code reading `misa` from `mi`
-(`kd`, built in each instruction's step and read only through its fields); the recursion keeps `k`. -/
-@[specialize code] def execBlockFM (mi : UInt32) (code : CodeKnob) (k : K) (c : DC code) (p : Array (DecodedOf code)) (e : USize)
-    (he : e ≤ p.usize) (lim : USize) (hl : lim ≤ e) (j : USize) (pc : UInt32) (x : Regs) (pages : Pages)
-    (r : UInt64) : SR code :=
+/-- `Block_Dispatch.execBlockF` (a run of blocks, compiled: the budget as a target slot) with the instruction code
+reading `misa` from `mi` (`kd`, built in each instruction's step and read only through its fields); the recursion
+keeps `k`. Specialized on `mi` as well as on the code, so the compiled run of blocks gets the literal `profileMisa`
+and does not carry `mi` (specialized on the code alone, it carried `mi` as one more loop value). -/
+@[specialize mi code] def execBlockFM (mi : UInt32) (code : CodeKnob) (k : K) (c : DC code) (p : Array (DecodedOf code))
+    (lim : USize) (hl : lim ≤ p.usize) (j : USize) (pc : UInt32) (x : Regs) (pages : Pages) (q : UInt64)
+    (hq : lim.toNat - j.toNat ≤ (budAt q j).toNat) : SR code :=
   let kd := k.withMisa mi
   if h : j < lim then
-    match execI code (p.uget j (lt_of_lt_pageEnd (USize.lt_of_lt_of_le h hl) he)) pc x pages c kd with
-    | .cont x pages => execBlockFM mi code k c p e he lim hl (j + 1) (pc + 4) x pages r
+    match execI code (p.uget j (ar_lt (USize.lt_of_lt_of_le h hl))) pc x pages c kd with
+    | .cont x pages => execBlockFM mi code k c p lim hl (j + 1) (pc + 4) x pages q (hq_cont h hq)
     | .jump t x =>
-      let b' := r + (lim - j - 1).toUInt64
+      let b' := budAt q j - 1
       if t &&& 3 == 0 then
         if t >>> 12 == pc >>> 12 then
-          execBlockFM mi code k c p e he (limOf e (slotIdx t) b').1 (limOf_le e _ b') (slotIdx t) t x pages
-            (limOf e (slotIdx t) b').2
+          execBlockFM mi code k c p (limOf (pageEnd p) (slotIdx t) b').1
+            (USize.le_trans (limOf_le _ _ _) (pageEnd_le p)) (slotIdx t) t x pages ((slotIdx t).toUInt64 + b')
+            (hq_tgt _ _ _)
         else withPage code c t (fun _ => ⟨t, x, pages, c, b'⟩)
-          fun p e he => execBlockFM mi code k c p e he (limOf e (slotIdx t) b').1 (limOf_le e _ b') (slotIdx t) t x
-            pages (limOf e (slotIdx t) b').2
+          fun p e he => execBlockFM mi code k c p (limOf e (slotIdx t) b').1 (USize.le_trans (limOf_le _ _ _) he)
+            (slotIdx t) t x pages ((slotIdx t).toUInt64 + b') (hq_tgt _ _ _)
       else ⟨t, x, pages, c, b'⟩
-    | .exit pc x pages c => ⟨pc, x, pages, c, r + (lim - j - 1).toUInt64⟩
-    | .slow => ⟨pc, x, pages, c, r + (lim - j).toUInt64⟩
-  else ⟨pc, x, pages, c, r⟩
-termination_by r.toNat + (lim.toNat - j.toNat)
+    | .exit pc x pages c => ⟨pc, x, pages, c, budAt q j - 1⟩
+    | .slow => ⟨pc, x, pages, c, budAt q j⟩
+  else ⟨pc, x, pages, c, budAt q j⟩
+termination_by (budAt q j).toNat
 decreasing_by
-  · exact dec_cont h
-  · exact dec_jump h _ _
-  · exact dec_jump h _ _
+  · exact dec_cont h hq
+  · exact dec_tgt h hq _
+  · exact dec_tgt h hq _
 
 
 @[inline] def enterBlockFM (mi : UInt32) (code : CodeKnob) (k : K) (c : DC code) (pc : UInt32) (x : Regs) (pages : Pages)
     (b : UInt64) : SR code :=
   if pc &&& 3 == 0 then
     withPage code c pc (fun _ => ⟨pc, x, pages, c, b⟩) fun p e he =>
-      execBlockFM mi code k c p e he (limOf e (slotIdx pc) b).1 (limOf_le e _ b) (slotIdx pc) pc x pages
-        (limOf e (slotIdx pc) b).2
+      execBlockFM mi code k c p (limOf e (slotIdx pc) b).1 (USize.le_trans (limOf_le _ _ _) he) (slotIdx pc) pc x
+        pages ((slotIdx pc).toUInt64 + b) (hq_tgt _ _ _)
   else ⟨pc, x, pages, c, b⟩
 
 
-/-- `execBlockFM` is `execBlockF` with `k.withMisa mi`, from every split of the budget. -/
+/-- `execBlockFM` is `execBlockF` with `k.withMisa mi`, from every target. -/
 theorem execBlockFM_eq (mi : UInt32) (code : CodeKnob) (k : K) (c : DC code) : ∀ (n : Nat)
-    (p : Array (DecodedOf code)) (e : USize) (he : e ≤ p.usize) (lim : USize) (hl : lim ≤ e) (j : USize)
-    (pc : UInt32) (x : Regs) (pages : Pages) (r : UInt64), r.toNat + (lim.toNat - j.toNat) = n →
-      execBlockFM mi code k c p e he lim hl j pc x pages r =
-        execBlockF code (k.withMisa mi) c p e he lim hl j pc x pages r := by
+    (p : Array (DecodedOf code)) (lim : USize) (hl : lim ≤ p.usize) (j : USize) (pc : UInt32) (x : Regs)
+    (pages : Pages) (q : UInt64) (hq : lim.toNat - j.toNat ≤ (budAt q j).toNat), (budAt q j).toNat = n →
+      execBlockFM mi code k c p lim hl j pc x pages q hq =
+        execBlockF code (k.withMisa mi) c p lim hl j pc x pages q hq := by
   intro n
   induction n using Nat.strongRecOn with
   | _ n ih =>
-  intro p e he lim hl j pc x pages r hn
+  intro p lim hl j pc x pages q hq hn
   unfold execBlockFM execBlockF
   dsimp only
   by_cases h : j < lim
   · simp only [h, ↓reduceDIte]
-    generalize execI code (p.uget j (lt_of_lt_pageEnd (USize.lt_of_lt_of_le h hl) he)) pc x pages c
-      (k.withMisa mi) = res
+    generalize execI code (p.uget j (ar_lt (USize.lt_of_lt_of_le h hl))) pc x pages c (k.withMisa mi) = res
     cases res with
-    | cont x' pages' => exact ih _ (hn ▸ dec_cont h) _ _ _ _ _ _ _ _ _ _ rfl
+    | cont x' pages' => exact ih _ (hn ▸ dec_cont h hq) _ _ _ _ _ _ _ _ _ rfl
     | jump t x' =>
       dsimp only
       split
       · split
-        · exact ih _ (hn ▸ dec_jump h _ _) _ _ _ _ _ _ _ _ _ _ rfl
+        · exact ih _ (hn ▸ dec_tgt h hq _) _ _ _ _ _ _ _ _ _ rfl
         · unfold withPage
           dsimp only
           split
-          · exact ih _ (hn ▸ dec_jump h _ _) _ _ _ _ _ _ _ _ _ _ rfl
+          · exact ih _ (hn ▸ dec_tgt h hq _) _ _ _ _ _ _ _ _ _ rfl
           · rfl
       · rfl
     | exit pc' x' pages' c' => rfl
@@ -367,7 +369,7 @@ theorem enterBlockFM_eq (mi : UInt32) (code : CodeKnob) (k : K) (c : DC code) (p
   · unfold withPage
     dsimp only
     split
-    · exact execBlockFM_eq mi code k c _ _ _ _ _ _ _ _ _ _ _ rfl
+    · exact execBlockFM_eq mi code k c _ _ _ _ _ _ _ _ _ _ rfl
     · rfl
   · rfl
 
