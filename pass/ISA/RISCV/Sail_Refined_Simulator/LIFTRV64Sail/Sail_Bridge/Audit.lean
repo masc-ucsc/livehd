@@ -16,6 +16,7 @@ import LIFTRV64Sail.Sail_Bridge.Decode
 import LIFTRV64Sail.Sail_Bridge.DecodeCmp
 import LIFTRV64Sail.Sail_Bridge.Csr
 import LIFTRV64Sail.Sail_Bridge.Trap
+import LIFTRV64Sail.Sail_Bridge.Clock
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -480,3 +481,19 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.interruptType_bits_eq
 #audit_axioms LIFTRV64Sail.Sail_Bridge.handle_interrupt_nextPC_even
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.handle_interrupt
+-- the parts of a step around the instruction, and the clock, under Rel (Clock.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.counter_priv_filter_bit_zero
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.should_inc_minstret
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.should_inc_mcycle
+#audit_axioms LIFTRV64Sail.Sail_Bridge.findPendingInterrupt_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_dispatchInterrupt_machine
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_zeros_64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_get_MIE
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_get_SIE
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.getPendingSet
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.dispatchInterrupt
+#audit_axioms LIFTRV64Sail.Sail_Bridge.zopz0zIzJ_u_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_clint_dispatch
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_dispatch
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_dispatch_rel
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.tick_clock
