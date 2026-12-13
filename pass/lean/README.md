@@ -775,5 +775,13 @@ sym_refmap refmap impl.refmap jobs:12 [sim:fp|ir|vc] [emit:[f1:|f2:]<file>]
   progress obligations.
 - **Spec facts.** Moore, and confluence of every pair of channels. They are checked once per
   spec and give equal streams for every two implementations of that spec.
+- **Products of specs (`sym_refmap prodref`).** The wired product of several spec certificates
+  refines one end-spec certificate, through a combinational glue certificate (`Check.ProdRef`,
+  `runProdRefOf_sound`). With `refmap_wireN` and `Check.wired_prodRef`, a wired system of checked
+  designs refines the end spec, and its visible events are a trace of the end spec with its
+  internal events hidden. Not covered: a statement about one glue output alone (that an end-spec
+  register is a copy of a component's register) needs the glue certificate read in Lean, which no
+  lemma does yet.
 - **Format.** The `.refmap` format, the targets, the results and the theorem files are in
-  `pass/lean/tools/formats/refmap.md`. Counterexamples go to `<work>/cti_<target>.txt`.
+  `pass/lean/tools/formats/refmap.md` (`.prodref` files: "The product check"). Counterexamples go
+  to `<work>/cti_<target>.txt`.
