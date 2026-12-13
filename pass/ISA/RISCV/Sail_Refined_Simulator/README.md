@@ -662,11 +662,13 @@ MRET's handler, the memory map) stays written by hand.
 - **Cost** (`.build-proj.sh` on the development machine under load): `ISemTerms` builds in 14 s (G1's table and
   proofs: 33 s), `Arch_Model/Exec` (the cross-check) in 25 s (M2.1's bodies: 1.3 s); the bridge's
   `ISemSailRead` (90 readings, 83 proofs) in 50 s with lake (the cost table above).
-- **Speed:** `fast` and `generated` run C byte for byte the same as before (their loops and the generated
-  functions); one A/B round on M0's four workloads (pinned CPU, 5 rounds, medians) put both within 1 to 3% of
-  the old binary for `fast` and 1 to 7% for `generated`, the new binary slower, from the code's placement (the
-  loop function moved within its cache line), not from its code. `arch` and the slow path now interpret the terms
-  (`archRun`) instead of running hand-written functions; M0's workloads take two slow steps each.
+- **Speed:** `fast` and `generated` run C byte for byte the same as before (their loops, the per-step helpers and
+  the generated functions; only each module's initializer call differs). Two A/B rounds on M0's four workloads
+  (pinned CPU, 5 and 7 rounds, medians of `lift_run`'s own timer) put the new binary 1.4 to 3.3% slower for `fast`
+  and 1 to 7% for `generated`. Relinking the old binary's own objects in shuffled orders moves `fast` by up to 3.4%
+  on the same workloads (crc, memcpy), so the difference is within what code placement alone does. `arch` and the
+  slow path now interpret the terms (`archRun`) instead of running hand-written functions; M0's workloads take two
+  slow steps each.
 
 ## The CSR and system instructions (milestone M4)
 

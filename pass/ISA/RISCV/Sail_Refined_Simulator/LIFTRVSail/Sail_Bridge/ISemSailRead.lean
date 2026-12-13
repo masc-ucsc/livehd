@@ -6,8 +6,10 @@ The tables below are the instruction kinds of route 1: the 62 of G1's table (RV3
 instructions) and the 28 compressed ones. For each, `isem_read_table` (`pass/ISA/Shared/LIFT/ISemRead.lean`)
 reads Sail's `execute` on the kind's instruction into an `ISem` term, with the configuration of
 `ISemSailReadCfg.lean`, and
-- checks that the generated module `LIFTRVSail/ISemTerms.lean` holds exactly that term (`sem_<NAME>`): the build
-  fails and prints the term the reading gives when it does not. `pass/ISA/Generator/gen_isem_terms.py` writes that
+- checks that the generated module `LIFTRVSail/ISemTerms.lean` holds that term (`sem_<NAME>`), node for node; for
+  the seven terms with a variable bound by `rdcsr` or `xret` (MRET and the CSR instructions) up to that variable's
+  sort, which the module's source spells through the constructor's signature (`.bv S.xlen`, definitionally the
+  reading's `.bv 32`). The build fails and prints the term the reading gives when the module's is not the reading. `pass/ISA/Generator/gen_isem_terms.py` writes that
   module from these tables (they are its rows), and `Arch_Model.execute` runs its terms (`Arch_Model/Exec.lean`);
 - proves Sail's `execute` equal to the term run on Sail's state (`sail_read.<NAME>`), under `Rel` and the
   reading's side condition `ReadSide`, by the bridge's proof (`isem_read_bridge sailReadProof`, kernel-checked).
