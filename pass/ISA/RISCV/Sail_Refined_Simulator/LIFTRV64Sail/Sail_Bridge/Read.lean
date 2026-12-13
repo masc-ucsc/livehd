@@ -13,12 +13,13 @@ reads Sail's `execute` on the kind's instruction into an `ISem` term, with the c
   equations of Sail's primitive actions on the state the instruction starts from, `Prim.lean`) and the reading's
   side condition `ReadSide`, by the bridge's proof (`isem_read_bridge sailReadProof64`, kernel-checked): 126 kinds
   in the tables, and SC.W and SC.D below them (the same proof after a case on the reservation: the loop does not
-  split the `if` on it in Sail's `vmem_write` result, which sits in a `match` discriminant). 128 kinds in all.
+  split the `if` on it in Sail's `vmem_write` result, which sits in a `match` discriminant). 128 kinds here.
 
-**Read and checked, not proved (7 kinds), as route 1's RV32 bridge left MRET and the CSR kinds to hand proofs:**
-- CSRRW, CSRRS, CSRRC and their immediate forms, MRET: their terms read Sail's CSR file and trap return as
-  `ISem`'s CSR read, write and `xret`; proving them needs `read_CSR`, `write_CSR` and `exception_handler` as
-  equations through `sailIface64` (route 1's RV32 `ISemSailSys.lean` does it under `Rel`, by hand).
+**The six CSR kinds and MRET** (CSRRW, CSRRS, CSRRC and their immediate forms): their terms read Sail's CSR file and
+trap return as `ISem`'s CSR read, write and `xret`. They are read and checked here, and proved in `Sys.lean`, by the
+same proof given Sail's `read_CSR`, `write_CSR` and `exception_handler` as equations through `sailIface64` (the fields
+`SailPrim.rdCsr`, `SailPrim.wrCsr`, `SailPrim.mret`), as route 1's RV32 `ISemSailSys.lean` does under `Rel`. All 135
+kinds are proved.
 
 Built by lake only: it imports the Sail model.
 -/
@@ -179,7 +180,7 @@ theorem sail_read64.SC_D (aq rl : Bool) (rs2 rs1 rd : BitVec 5) (s : St) (_ : Sa
   · isem_read_bridge sailReadProof64
   · isem_read_bridge sailReadProof64
 
-/-! ## The CSR instructions, read and checked, not proved (see the module's header) -/
+/-! ## The CSR instructions, read and checked; proved in `Sys.lean` -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem :
     fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
@@ -199,7 +200,7 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
   | ECALL => .ECALL
   | EBREAK => .EBREAK
 
-/-! ## MRET, read and checked, not proved (see the module's header) -/
+/-! ## MRET, read and checked; proved in `Sys.lean` -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem :
     fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>

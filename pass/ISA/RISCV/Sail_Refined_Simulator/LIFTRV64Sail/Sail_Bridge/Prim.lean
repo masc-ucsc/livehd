@@ -13,7 +13,8 @@ so the equations are about Sail alone. They are:
 - **the fields of `SailPrim s`**, about the state `s` an instruction starts from: the reads of registers, the pc,
   the privilege and `mstatus`; `jump_to` on an even target; the data loads and stores (plain, LR's and SC's) on an
   access whose physical read or write does not fail in Sail's monad (`MemNT`); the AMO's address, translation and
-  physical accesses on RAM; the CSR access check. `SailPrim` is a hypothesis of each per-instruction theorem
+  physical accesses on RAM; the CSR access check; the CSR read and the legalized CSR write of a CSR the check
+  accepts; MRET's handler. `SailPrim` is a hypothesis of each per-instruction theorem
   (`Read.lean`, `sail_read64.<NAME>`); it holds of the states the lockstep test visits (`tests/rv64_*`), and
   the fields proved from a well-formed state (`SailPrim.of_wf`, when present) are listed in `README_RV64.md`.
 
@@ -140,6 +141,14 @@ structure SailPrim (s : St) : Prop where
     mem_write_value (.Physaddr a) w data (aq && rl) rl true s = amoWriteS s a w data
   check : ∀ (c : BitVec 12) (p : LIFTRV.Priv) (w : Bool),
     LeanRV64IMAC.Functions.check_CSR c (privToSail p) w s = .ok (sailCheck s c p w) s
+  /-- Sail's CSR read of a CSR its check accepts: no failure, the state unchanged. -/
+  rdCsr : ∀ (c : BitVec 12) (w : Bool), sailCheck s c (sailPriv s) w = true →
+    LeanRV64IMAC.Functions.read_CSR c s = .ok (sailRdCsr s c) s
+  /-- Sail's legalized CSR write of a CSR its check accepts for a write: `Ok`, in the state `sailIface64` gives. -/
+  wrCsr : ∀ (c : BitVec 12) (v : BitVec 64), sailCheck s c (sailPriv s) true = true →
+    ∃ fv, LeanRV64IMAC.Functions.write_CSR c v s = .ok (.Ok fv) (sailWrCsr s c v)
+  /-- Sail's MRET handler (`exception_handler … CTL_MRET`) does not fail. -/
+  mret : ∃ v s', LeanRV64IMAC.Functions.exception_handler .Machine (ctl_result.CTL_MRET ()) (sailPc s) s = .ok v s'
 
 /-! ## The equations for every state -/
 

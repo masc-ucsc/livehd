@@ -24,7 +24,7 @@ RISC-V is LIFT's first ISA. This folder holds its shared modules and one folder 
 |---|---|---|---|
 | `Shared/` | `LIFTRV` | what both routes share: the RV32 architectural state (`LIFTRV.Arch`), RV32's widths for `ISem` (`LIFTRV.ISem`) | state type and its register lemmas |
 | `Sail_Refined_Simulator/` | `LIFTRVSail` | route 1: Sail's model, refined into a fast interpreter, proved | Sail model and oracle done (M1); `Arch_Model`, the simulator `Fast_Engine` (`lift_run`), the proof that `Fast_Engine` refines `Arch_Model`, and `Arch_Model` = Sail on ClassI done (M2.1 to M2.4, M2); the engines `fast` and `arch` behind one interface, the Sail result once for every engine (M2.5); `Arch_Model`'s 46 RV32I and M instruction kinds as `ISem` terms, each proved equal to `Arch_Model.execute` (G1) |
-| `Sail_Refined_Simulator/` | `LIFTRV64Sail` | route 1 on RV64IMAC, Machine mode (G5c stage 1) | Sail's RV64 model as Lean (intake profile `rv64imac`); `Arch_Model`'s 135 instruction kinds read off Sail's `execute` (128 with the reader's proof); `lift_run64`; riscv-tests and the Linux CVA6 compared with it (`README_RV64.md`) |
+| `Sail_Refined_Simulator/` | `LIFTRV64Sail` | route 1 on RV64IMAC, Machine mode (G5c stage 1) | Sail's RV64 model as Lean (intake profile `rv64imac`); `Arch_Model`'s 135 instruction kinds read off Sail's `execute` (all 135 with the reader's proof); `lift_run64`; riscv-tests and the Linux CVA6 compared with it (`README_RV64.md`) |
 | `RTL_Derived_ILA_Simulator/` | `LIFTRVIla` | route 2: an instruction-level abstraction derived from a core's RTL | expression language only, embedded in `ISem`'s with its value kept (G1) |
 
 ## The two routes

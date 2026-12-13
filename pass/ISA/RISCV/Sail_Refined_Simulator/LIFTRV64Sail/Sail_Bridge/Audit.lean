@@ -4,11 +4,12 @@
 
 Built by lake (`lake build LIFTRV64Sail.Sail_Bridge.Audit`): the bridge imports Sail's RV64 model. Each line fails
 the build on any axiom beyond `propext`, `Classical.choice` and `Quot.sound` (`Projection/AxiomGate`): no proof gap
-and no native evaluation. The per-instruction theorems (`sail_read64.<NAME>`, the reading's proof, 128 kinds), the
+and no native evaluation. The per-instruction theorems (`sail_read64.<NAME>`, the reading's proof, all 135 kinds; the six CSR kinds and MRET with Sail's CSR
+file and trap return, `Sys.lean`), the
 equations proved for every state (`Prim.lean`), Sail's spellings (`ReadCfg.lean`) and the monad's rewriting
 (`Iface.lean`).
 -/
-import LIFTRV64Sail.Sail_Bridge.Read
+import LIFTRV64Sail.Sail_Bridge.Sys
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -165,6 +166,20 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.LR_D
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.SC_W
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.SC_D
+-- the CSR instructions and MRET (Sys.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_is_CSR_accessible_off
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_check_mem
+#audit_axioms LIFTRV64Sail.Sail_Bridge.csr_id_read_callback_ok
+#audit_axioms LIFTRV64Sail.Sail_Bridge.csr_id_write_callback_ok
+#audit_axioms LIFTRV64Sail.Sail_Bridge.SailPrim.write_CSR_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_xret_of
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.CSRRW
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.CSRRS
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.CSRRC
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.CSRRWI
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.CSRRSI
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.CSRRCI
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.MRET
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.ECALL
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.EBREAK
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_read64.SRET
