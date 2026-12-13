@@ -7,7 +7,7 @@
     lift_lockstep control
     lift_lockstep random [count:N] [steps:N] [seed:S] [body:N]
     lift_lockstep decode [count:N] [seed:S]
-    lift_lockstep pico <bin>... [max:N] [fill:KiB]
+    lift_lockstep image <bin>... [base:A] [plat:RB,RS,OB,OS,CB,CS] [reset:PC] [misa:V] [max:N] [fill:KiB] [stop:trap]
 
 `Arch_Model` (`LIFTRVSail/Arch_Model`) is LIFT's plain model of Sail RISC-V's RV32IMC configuration. This
 driver runs it and Sail's own Lean model (`LeanRV32IMC`) side by side on the same program.
@@ -56,14 +56,16 @@ byte) must each be reported as a difference in that field. `random` runs `count`
 (default 100) of `body` instructions (default 1000), seeds `seed`, `seed+1`, … (default 1), each
 for at most `steps` steps (default 2000). `decode` compares `Arch_Model.ext_decode` with Sail's decoder on
 every opcode × funct3 × funct7 (three register choices) and on `count` random words (default
-200000), with `misa.M` on and off, and on the compressed half-word 0.
+200000), with `misa.M` on and off, and on the compressed half-word 0. `image` runs raw program
+images on a platform given on the command line (`startSeqOn`, `Arch_Model.initOn`; section "A raw
+image on a platform given on the command line" below).
 -/
 import LeanRV32IMC
 import HDLProof.Run.Image
 import LIFTRVSail.Sail_Oracle.Regs
 import LIFTRVSail.Sail_Oracle.Start
 import LIFTRVSail.Sail_Oracle.Programs
-import LIFTRVSail.Pico_Arch
+import LIFTRVSail.Fast_Arch_Proof.Loader
 import LIFTRVSail.Arch_Model.Step
 import LIFTRVSail.EngineLockstep
 import LeanSemanticPrimitives.Sim.Engine_Lockstep
@@ -627,62 +629,96 @@ def decode (count seed : Nat) : IO UInt32 := do
   IO.println s!"FAIL lift_lockstep_decode: {bad} of {n + 1} decodes differ"
   return 1
 
-/-! ## The pico platform (milestone M3b, R1-L6)
+/-! ## A raw image on a platform given on the command line
 
-`lift_lockstep pico <bin>...`: each file is a raw program image loaded at address 0. Three models
-run it side by side on the pico platform:
-- Sail's model from `startSeqPico` (`Sail_Oracle/Start.lean`: the platform registers set after
-  `sail_model_init`, reset at 0, `misa` RV32I, no HTIF, no `init_boot_requirements`), the first `fill`
-  KiB of RAM from address 0 zero, then the image;
-- `Arch_Model` from `Pico.archStart`;
-- the `pico` profile (`Pico.next`, what `lift_run profile:pico` runs) from its start, after its
-  reset fetch.
+`lift_lockstep image <bin>... [base:A] [plat:RB,RS,OB,OS,CB,CS] [reset:PC] [misa:V] [max:N] [fill:KiB]
+[stop:trap]`: each file is a raw program image loaded at `base` (default 0x80000000). Two models run it
+side by side on the platform `plat`, Sail's six memory-map registers (RAM base and size, ROM base and
+size, CLINT base and size; default the configuration's, `Platform.lift`), a `Platform` value
+(`Arch_Model/Machine.lean`):
+- Sail's model from `startSeqOn plat reset misa` (`Sail_Oracle/Start.lean`: the platform registers set
+  after `sail_model_init`, the reset pc `reset` (default `base`), `misa` written (default 0x40001104,
+  the reset value), no HTIF, no `init_boot_requirements`), the first `fill` KiB of RAM from `base`
+  zero, then the image;
+- `Arch_Model` from `initOn plat misa reset none mem`, `mem` the image's bytes (0 elsewhere).
 
 After the start and after every step, Sail's state is compared with `Arch_Model`'s (`diffs`, and the
-bytes of the step's store); before every step, the profile's record of the step with `Arch_Model`'s
-(`Pico.archTxs`), and the reset fetch with `Pico.resetTx`. A run ends at the first step that traps
-(the profile halts there), at the first step outside the pico class (`Pico.stepOK` false: reported),
-or at `max` steps. A test of `Pico.trace_eq` and `Sail_Bridge.pico_arch_eq_sail`, not a proof. -/
+bytes of the step's store). A run ends at the first difference, at `max` steps (default 10^6) or,
+with `stop:trap`, after the first step that does not retire (`stepTraps`: a trap, an interrupt).
+Numbers are decimal or `0x` hexadecimal. A test of the bridge on a platform other than the
+configuration's, not a proof. A design repository runs it on its core's platform. -/
 
-/-- One program on the pico platform: `(status, steps, events, line)`; status `SAME`, `OUTSIDE`
-(left the class at the reported step, the same before it), `DIFF` or `ERROR`. -/
-def picoOne (name : String) (bytes : ByteArray) (fillKiB maxSteps : Nat) : String × Nat × Nat × String := Id.run do
-  let img : HDLProof.Run.Image := { segments := #[{ addr := 0, bytes := bytes, memsz := bytes.size }], entry := 0 }
-  let mut st ← match runM LIFTRVSail.Sail_Oracle.startSeqPico (LIFTRVSail.Sail_Oracle.startStateAt 0 img fillKiB) with
+/-- A natural number, decimal or `0x` hexadecimal. -/
+def parseNum (t : String) : Option Nat :=
+  let hex (ds : List Char) : Option Nat :=
+    if ds.isEmpty then none
+    else ds.foldl (fun acc c => acc.bind fun n =>
+      if '0' ≤ c ∧ c ≤ '9' then some (16 * n + (c.toNat - '0'.toNat))
+      else if 'a' ≤ c ∧ c ≤ 'f' then some (16 * n + (c.toNat - 'a'.toNat + 10))
+      else if 'A' ≤ c ∧ c ≤ 'F' then some (16 * n + (c.toNat - 'A'.toNat + 10))
+      else none) (some 0)
+  match t.toList with
+  | '0' :: 'x' :: ds => hex ds
+  | '0' :: 'X' :: ds => hex ds
+  | _ => t.toNat?
+
+/-- The platform of six numbers (RAM base, RAM size, ROM base, ROM size, CLINT base, CLINT size), each
+below 2^34, with the two facts every `Platform` has (RAM ends at or below 2^32; the ROM ends at or below
+2^32 or starts at or above it). -/
+def platOf (v : List Nat) : Except String Arch_Model.Platform :=
+  match v with
+  | [rb, rs, ob, os, cb, cs] =>
+    if [rb, rs, ob, os, cb, cs].any (· ≥ 2 ^ 34) then .error "plat: a value is not below 2^34"
+    else
+      let rb' := BitVec.ofNat 34 rb
+      let rs' := BitVec.ofNat 34 rs
+      let ob' := BitVec.ofNat 34 ob
+      let os' := BitVec.ofNat 34 os
+      if h1 : rb'.toNat + rs'.toNat ≤ 2 ^ 32 then
+        if h2 : ob'.toNat + os'.toNat ≤ 2 ^ 32 ∨ 2 ^ 32 ≤ ob'.toNat then
+          .ok { ram_base := rb', ram_size := rs', rom_base := ob', rom_size := os',
+                clint_base := BitVec.ofNat 34 cb, clint_size := BitVec.ofNat 34 cs,
+                ram_fits := h1, rom_fits := h2 }
+        else .error "plat: the ROM crosses 2^32"
+      else .error "plat: RAM ends above 2^32"
+  | _ => .error "plat: takes six numbers"
+
+/-- `Arch_Model`'s step from `m` does not retire: `run_hart_active` gives anything but a retirement (an
+exception, an illegal instruction, a fetch fault, an interrupt). -/
+def stepTraps (m : Arch_Model.Machine) : Bool :=
+  match (Arch_Model.run_hart_active { m with minstret_increment := Arch_Model.should_inc_minstret m m.priv }).1 with
+  | .Step_Execute .Retire_Success _ => false
+  | _ => true
+
+/-- One raw image on the platform `pl`: `(status, steps, line)`; status `SAME`, `DIFF` or `ERROR`. -/
+def imageOne (name : String) (bytes : ByteArray) (base : Nat) (pl : Arch_Model.Platform) (reset misa : Nat)
+    (fillKiB maxSteps : Nat) (stopTrap : Bool) : String × Nat × String := Id.run do
+  let img : HDLProof.Run.Image := { segments := #[{ addr := base, bytes := bytes, memsz := bytes.size }], entry := base }
+  let mut st ← match runM (LIFTRVSail.Sail_Oracle.startSeqOn pl (BitVec.ofNat 64 reset) (BitVec.ofNat 32 misa))
+      (LIFTRVSail.Sail_Oracle.startStateAt base img fillKiB) with
     | (.ok (), s) => pure s
-    | (.error e, _) => return ("ERROR", 0, 0, s!"{name} ERROR start: {e}")
-  let mut a := Pico.archStart img
+    | (.error e, _) => return ("ERROR", 0, s!"{name} ERROR start: {e}")
+  let mut a := Arch_Model.initOn pl (BitVec.ofNat 32 misa) (BitVec.ofNat 32 reset) none (Fast_Arch_Proof.imageMem img)
   let d0 := diffs st a
   if !d0.isEmpty then
-    return ("DIFF", 0, 0, s!"{name} DIFF step=0 (after the start)\n" ++ "\n".intercalate d0.toList)
-  let (ps0, r0) := Pico.next (Pico.start img none)
-  if r0 != [Pico.resetTx img] then return ("DIFF", 0, 0, s!"{name} DIFF the reset fetch")
-  let mut ps := ps0
+    return ("DIFF", 0, s!"{name} DIFF step=0 (after the start)\n" ++ "\n".intercalate d0.toList)
   let mut cnt := 0
-  let mut events := 1
   for k in [0:maxSteps] do
-    if !Pico.stepOK a then
-      return ("OUTSIDE", k, events, s!"{name} OUTSIDE step={k} pc={hex a.pc.toNat} insn={insnText a}: not in the pico class; the same before it")
-    let tA := Pico.archTxs a
-    let (ps', tP) := Pico.next ps
-    if tA != tP then
-      return ("DIFF", k, events, s!"{name} DIFF step={k} pc={hex a.pc.toNat} insn={insnText a}: the profile's record and Arch_Model's differ")
-    events := events + tA.length
-    let trapped := Pico.archTraps a
+    let trapped := stepTraps a
     let fp := storeFootprint a
     -- Sail: one iteration of the oracle's loop (`try_step`, then `tick_clock` every second step)
     match runM (try_step cnt true) st with
-    | (.error e, _) => return ("ERROR", k, events, s!"{name} ERROR step={k + 1}: Sail: {e}")
+    | (.error e, _) => return ("ERROR", k, s!"{name} ERROR step={k + 1}: Sail: {e}")
     | (.ok w, s1) =>
-      if w then return ("DIFF", k, events, s!"{name} DIFF step={k + 1}: Sail waits")
+      if w then return ("DIFF", k, s!"{name} DIFF step={k + 1}: Sail waits")
       st := s1
     -- Arch_Model: its driver step (the same tick)
     match Arch_Model.driverStep a cnt with
-    | none => return ("ERROR", k, events, s!"{name} ERROR step={k + 1}: Arch_Model stopped")
+    | none => return ("ERROR", k, s!"{name} ERROR step={k + 1}: Arch_Model stopped")
     | some (a', cnt') =>
       if cnt' == 0 then
         match runM (tick_clock ()) st with
-        | (.error e, _) => return ("ERROR", k, events, s!"{name} ERROR step={k + 1} tick_clock: Sail: {e}")
+        | (.error e, _) => return ("ERROR", k, s!"{name} ERROR step={k + 1} tick_clock: Sail: {e}")
         | (.ok _, s2) => st := s2
       a := a'
       cnt := cnt'
@@ -693,33 +729,53 @@ def picoOne (name : String) (bytes : ByteArray) (fillKiB maxSteps : Nat) : Strin
         let ab := (a.mem (ad + j)).toNat
         if sb != ab then d := d.push (EngineLockstep.memLine (ad + j) "sail" sb "arch" ab)
     if !d.isEmpty then
-      return ("DIFF", k + 1, events, s!"{name} DIFF step={k + 1}\n" ++ "\n".intercalate d.toList)
-    if trapped then
-      return ("SAME", k + 1, events, s!"{name} SAME steps={k + 1} events={events} (ends with a trap)")
-    ps := ps'
-  return ("SAME", maxSteps, events, s!"{name} SAME steps={maxSteps} events={events} (max)")
+      return ("DIFF", k + 1, s!"{name} DIFF step={k + 1}\n" ++ "\n".intercalate d.toList)
+    if stopTrap && trapped then
+      return ("SAME", k + 1, s!"{name} SAME steps={k + 1} (ends with a step that does not retire)")
+  return ("SAME", maxSteps, s!"{name} SAME steps={maxSteps} (max)")
 
-/-- `lift_lockstep pico <bin>...`. -/
-def pico (paths : List String) (fillKiB maxSteps : Nat) : IO UInt32 := do
+/-- `lift_lockstep image <bin>...`. -/
+def image (paths : List String) (base : Nat) (pl : Arch_Model.Platform) (reset misa fillKiB maxSteps : Nat)
+    (stopTrap : Bool) : IO UInt32 := do
   let mut bad := 0
   let mut same := 0
-  let mut outside := 0
-  let mut events := 0
   let mut steps := 0
   for p in paths do
     let b ← IO.FS.readBinFile p
-    let (st, k, ev, line) := picoOne ((p.splitOn "/").getLast!) b fillKiB maxSteps
+    let (st, k, line) := imageOne ((p.splitOn "/").getLast!) b base pl reset misa fillKiB maxSteps stopTrap
     IO.println line
     steps := steps + k
-    events := events + ev
-    if st == "SAME" then same := same + 1
-    else if st == "OUTSIDE" then outside := outside + 1
-    else bad := bad + 1
-  IO.println s!"lift_lockstep pico: {paths.length} programs, {same} the same to their end, {outside} the same up to a step outside the class, {bad} different; {steps} steps, {events} events"
-  return (if bad == 0 then 0 else 1)
+    if st == "SAME" then same := same + 1 else bad := bad + 1
+  IO.println s!"lift_lockstep image: {paths.length} programs, {same} the same at every step, {bad} different; {steps} steps"
+  return (if bad == 0 && !paths.isEmpty then 0 else 1)
+
+/-- The options of `image`: `(base, platform, reset, misa, fill, max, stop:trap)`. -/
+def imageOpts (os : List String) : Except String (Nat × Arch_Model.Platform × Nat × Nat × Nat × Nat × Bool) := do
+  let mut base := 0x80000000
+  let mut pl := Arch_Model.Platform.lift
+  let mut reset : Option Nat := none
+  let mut misa := 0x40001104
+  let mut fill := 64
+  let mut maxSteps := 1000000
+  let mut stopTrap := false
+  for o in os do
+    let num (t : String) : Except String Nat := match parseNum t with
+      | some n => .ok n
+      | none => .error s!"bad value in {o}"
+    match o.splitOn ":" with
+    | ["base", v] => base ← num v
+    | ["reset", v] => reset := some (← num v)
+    | ["misa", v] => misa ← num v
+    | ["fill", v] => fill ← num v
+    | ["max", v] => maxSteps ← num v
+    | ["stop", "trap"] => stopTrap := true
+    | ["plat", v] => pl ← platOf (← (v.splitOn ",").mapM num)
+    | _ => throw s!"unknown option {o}"
+  if base ≥ 2 ^ 32 then throw "base: not below 2^32"
+  return (base, pl, reset.getD base, misa, fill, maxSteps, stopTrap)
 
 def usage : String :=
-  "usage: lift_lockstep <elf> [max:N] [fill:KiB] | selftest | control | random [count:N] [steps:N] [seed:S] [body:N] | decode [count:N] [seed:S] | pico <bin>... [max:N] [fill:KiB]"
+  "usage: lift_lockstep <elf> [max:N] [fill:KiB] | selftest | control | random [count:N] [steps:N] [seed:S] [body:N] | decode [count:N] [seed:S] | image <bin>... [base:A] [plat:RB,RS,OB,OS,CB,CS] [reset:PC] [misa:V] [max:N] [fill:KiB] [stop:trap]"
 
 /-- `key:value` options with natural values. -/
 def opts (args : List String) (keys : List String) : Except String (List (String × Nat)) := do
@@ -743,10 +799,10 @@ def main (args : List String) : IO UInt32 := do
     match opts rest ["count", "steps", "seed", "body"] with
     | .ok os => random (getOpt os "count" 100) (getOpt os "steps" 2000) (getOpt os "seed" 1) (getOpt os "body" 1000)
     | .error e => IO.eprintln s!"{e}\n{usage}"; return 2
-  | "pico" :: rest =>
+  | "image" :: rest =>
     let (os, paths) := rest.partition (fun a => (a.splitOn ":").length == 2)
-    match opts os ["max", "fill"] with
-    | .ok os => pico paths (getOpt os "fill" 64) (getOpt os "max" 1000000)
+    match imageOpts os with
+    | .ok (base, pl, reset, misa, fill, maxSteps, stopTrap) => image paths base pl reset misa fill maxSteps stopTrap
     | .error e => IO.eprintln s!"{e}\n{usage}"; return 2
   | "decode" :: rest =>
     match opts rest ["count", "seed"] with

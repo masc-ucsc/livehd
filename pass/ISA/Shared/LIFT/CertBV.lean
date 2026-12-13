@@ -2,10 +2,9 @@
 /-
 # A certificate's reified step read as bit vectors (LIFT milestone M3c)
 
-The base of a certificate's bit-vector model, the scheme of pico_proofs' S.B (LIFT M3b, R1-L2: S's
-`SB/Base.lean`, by the same authors, here made generic). A certificate's step reified by LiveHD's
-reifier (`reify_design_chunked`, `prove_reified_chunked`: `F.correct : F e i st = interpretDesign D e i
-st`) runs compiled bindings over a slot environment (`runBindings`). This module reads that
+The base of a certificate's bit-vector model, for any certificate. A certificate's step reified by
+LiveHD's reifier (`reify_design_chunked`, `prove_reified_chunked`: `F.correct : F e i st =
+interpretDesign D e i st`) runs compiled bindings over a slot environment (`runBindings`). This module reads that
 environment as bit vectors: slot `r` holds `φ r`, and every binding's value is `enc` of a bit-vector
 expression of the slots it reads (its operator's `OpSpec` meaning).
 

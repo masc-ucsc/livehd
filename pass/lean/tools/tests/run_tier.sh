@@ -89,9 +89,10 @@
 #          same as fast at every step; each program cut at half its steps, saved and resumed on
 #          another engine),
 #          LIFT's bridge, Arch_Model equal to the Sail model on ClassI (lift_bridge: lake builds
-#          LIFTRVSail.Sail_Bridge.Audit, every gate line with only the standard axioms), C_pico equal
-#          to the pico profile's commit step (lift_commit_cert: commit_cert_test.sh, lake builds
-#          LIFTRVSail.Pico_Commit_Cert.Audit, every gate line with only the standard axioms), the
+#          LIFTRVSail.Sail_Bridge.Audit, every gate line with only the standard axioms), the commit
+#          level's certificate scheme on C_toy (lift_commit_cert: commit_cert_test.sh, lake builds
+#          LIFT.CommitToyCert.Audit, translation validation and the bit-vector model, every gate line
+#          with only the standard axioms), the
 #          exporter's oracles (pass/lean/Exporter/Frontend/scripts/*_oracle.sh: small designs
 #          exported by lhd, every Lean route on their certificates against iverilog on the source,
 #          and the value gates on the real scanner's certificates), all 21 in one test (about 30
@@ -318,8 +319,8 @@ run_test rtl_toy_test '^PASS rtl_toy_test' env OUT="$OUT/out_rtl_toy" bash "$SCR
 # the toy profile's commit spec C_toy, its mutant fails, LIFT.CommitToy.rtl_streams applied to the verdicts
 run_test rtl_commit_toy_test '^PASS rtl_commit_toy_test' env OUT="$OUT/out_rtl_commit_toy" \
   bash "$SCRIPT_DIR/rtl_commit_toy_test.sh"
-# the commit level's certificates (M3c): C_pico's and C_toy's generated files are their writers', C_pico
-# against a Python transcription of the profile on random states and its control, no forbidden word
+# the commit level's certificates (M3c): C_toy's generated files are toy_cp.py's, its Python semantics
+# against the toy profile's commit spec on every state and its control, no forbidden word
 run_test lift_commit_cert_gen '^PASS commit_cert_test: ' bash "$SR/tests/commit_cert_test.sh" \
   "$OUT/lift_commit_cert_gen" --text-only
 # the wired product of two checked designs (Check.refmap_wire1) on a toy: a producer and a consumer
@@ -427,7 +428,8 @@ if [[ "$TIER" == full ]]; then
   # LIFT route 1's bridge: Arch_Model equal to the Sail model on ClassI, kernel-only, under its axiom gate
   run_test lift_bridge '^PASS bridge_test: .*gate lines with only propext' bash "$SR/tests/bridge_test.sh" \
     "$OUT/out_lift_bridge"
-  # C_pico proved equal to the pico profile's commit step (M3c): lake builds LIFTRVSail.Pico_Commit_Cert.Audit
+  # the commit level's certificate scheme (M3c) on C_toy: lake builds LIFT.CommitToyCert.Audit (translation
+  # validation and certgen's bit-vector model)
   run_test lift_commit_cert '^PASS commit_cert_test: .*gate lines with only propext' \
     bash "$SR/tests/commit_cert_test.sh" "$OUT/out_lift_commit_cert"
   if [[ -n "${SAIL_ROOT:-}" && -n "${SAIL_RISCV:-}" ]]; then

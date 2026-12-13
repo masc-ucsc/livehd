@@ -393,7 +393,7 @@ generated; the terms are.
 - **The cross-check:** M2.1's bodies stay, renamed (`Arch_Model/Exec_Hand.lean`, `execute_hand`). G1's proof
   procedure shows each equal to the generated term (`execute_hand_eq_isem`, `execute_hand_eq_isemC`, by
   `isem_prove_terms`), so `execute = execute_hand` on every instruction (`execute_eq_hand`). The proofs written
-  against the hand-written bodies before G5a (M2.3's fast path, M2.4's per-family lemmas, the pico profile) use
+  against the hand-written bodies before G5a (M2.3's fast path, M2.4's per-family lemmas, a core profile's proof against `Arch_Model`) use
   them through this equation (`execRel_hand` for M2.4's `ExecRel`); no statement changed.
 - **The terms read.** Of the 62, 56 are G1's terms node for node: RV32I, M and the system instructions. So the
   46 kinds `generated` compiles are unchanged, and so are its functions and its code. The six CSR terms read the CSR

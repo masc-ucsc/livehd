@@ -2,7 +2,8 @@
 # lift_oracle64's start: the memory, the registers and Sail's start sequence (LIFT G5c, RV64IMAC)
 
 What `lift_oracle64` (`Sail_Oracle/Main.lean`) runs before its first step: route 1's RV32 oracle start
-(`LIFTRVSail/Sail_Oracle/Start.lean`) on Sail's RV64IMAC model (`LeanRV64IMAC`), without the pico platform.
+(`LIFTRVSail/Sail_Oracle/Start.lean`) on Sail's RV64IMAC model (`LeanRV64IMAC`), without the start on
+another platform (`startSeqOn`).
 - `initMem img fillKiB`: Sail's memory map. The first `fillKiB` KiB of RAM at 0x80000000 are
   zero, then the image's segments are written, one byte at a time. Sail's memory reads fail on a
   byte never written.

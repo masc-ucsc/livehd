@@ -10,7 +10,8 @@
   is the constant;
 - `mem`: every RAM byte is present in Sail's memory map and equals `a`'s byte. RAM is the
   machine's platform's (`inRAM a.plat`: [0x80000000, 0x100000000) on the LIFT platform, [0, 2^32)
-  on the pico platform), which Sail's registers `plat_ram_base` and `plat_ram_size` hold (`o`);
+  on a platform whose RAM is the whole 32-bit space), which Sail's registers `plat_ram_base` and
+  `plat_ram_size` hold (`o`);
 - `inv`: `Arch_Model`'s invariants (`Inv`).
 
 Every other Sail register is a frame: `Rel` says nothing about it, and `Frame s s'` says that a
@@ -129,7 +130,8 @@ theorem expect_x {a a' : Machine} (h : a'.toState = { a.toState with x := a'.x }
   cases r <;> rfl
 
 /-- The RAM of the platform `pl`, as byte addresses: [`ram_base`, `ram_base + ram_size`). On the
-LIFT platform it is [0x80000000, 0x100000000); on the pico platform [0, 0x100000000). Every
+LIFT platform it is [0x80000000, 0x100000000); on a platform whose RAM is the whole 32-bit space
+[0, 0x100000000). Every
 platform's RAM ends at or below 2^32 (`Platform.ram_fits`). -/
 def inRAM (pl : Arch_Model.Platform) (k : Nat) : Prop :=
   pl.ram_base.toNat ≤ k ∧ k < pl.ram_base.toNat + pl.ram_size.toNat

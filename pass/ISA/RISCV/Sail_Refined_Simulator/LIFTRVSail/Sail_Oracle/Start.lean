@@ -12,11 +12,12 @@ start theorem (`Sail_Bridge/Reset.lean`) names:
   `set_pc_reset_address entry`, `enable_htif tohost` (when the program has a `tohost`),
   `init_model` and `init_boot_requirements`.
 
-The pico platform's start (milestone M3b; `Arch_Model.Platform.pico`, `LIFTRVSail/Pico_Arch.lean`):
+The start on another platform (a `Platform` value given by the caller, `Arch_Model/Machine.lean`):
 - `initMemAt base img fillKiB` and `startStateAt base img fillKiB`: the same with the fill from
-  `base` (`initMem` and `startState` fill from 0x80000000). The pico platform's RAM starts at 0;
-- `startSeqPico`: `sail_model_init`, then the pico platform's memory map, the reset pc 0,
-  `init_model`, and `misa` with M and C cleared. No HTIF and no `init_boot_requirements`.
+  `base` (`initMem` and `startState` fill from 0x80000000), for a platform whose RAM starts there;
+- `startSeqOn p resetPc misa`: `sail_model_init`, then `p`'s memory map, the reset pc, `init_model`,
+  and `misa` written. No HTIF and no `init_boot_requirements`. `Arch_Model.initOn p misa` is the
+  machine it is meant to start (every register 0).
 -/
 import LeanRV32IMC
 import HDLProof.Run.Image
@@ -65,33 +66,29 @@ def startSeq (entry : Nat) (tohost : Option Nat) : SailM Unit := do
   init_model ""
   init_boot_requirements ()
 
-/-- `misa` on the pico platform: RV32 (MXL = 01) and I, 0x40000100 (`LIFTRVSail.Pico.misaPico`). It is
-`reset_misa`'s value 0x40001104 with M (bit 12) and C (bit 2) cleared. -/
-def misaPico : BitVec 32 := 0x40000100#32
-
-/-- **The start sequence on the pico platform** (PicoRV32: RAM the whole 32-bit space, reset at 0, RV32I):
+/-- **The start sequence on a platform given by the caller** (`p`: its six memory-map registers), for a
+hart that resets at `resetPc` and whose `misa` is `misa` after the reset:
 - `sail_model_init`, as in `startSeq`;
-- the six memory-map registers take `Arch_Model.Platform.pico`'s values: RAM [0, 2^32), the ROM and
-  the CLINT above 2^32, where no access reaches them;
-- `set_pc_reset_address 0`;
+- the six memory-map registers take `p`'s values (for example RAM over the whole 32-bit space, with
+  the ROM and the CLINT above 2^32, where no access reaches them);
+- `set_pc_reset_address resetPc`;
 - `init_model`: Sail's configuration check (it checks that RAM, ROM and CLINT do not overlap), the
   HTIF registers, and the reset (`reset_misa` gives 0x40001104: RV32, I, M, C);
-- `misa` := `misaPico`, M and C cleared. `misa` is writable in this configuration
-  (`sys_enable_writable_misa`). So this is the state of a hart of this configuration whose software
-  cleared M and C right after reset. A CSR write of 0x40000100 to `misa` legalizes to this value
-  when the next pc is a multiple of 4 (Sail's `legalize_misa`; C may be cleared only then).
-No HTIF: the program ends by trapping, not through `tohost`. No `init_boot_requirements`:
-PicoRV32's registers start at 0, so x10 and x11 stay 0. -/
-def startSeqPico : SailM Unit := do
+- `misa` := `misa`. `misa` is writable in this configuration (`sys_enable_writable_misa`), so with
+  M and C cleared (0x40000100) this is the state of a hart whose software cleared them right after
+  reset; with 0x40001104 it writes the value the reset left.
+No HTIF: a program ends some other way (a trap, a step count). No `init_boot_requirements`: x10
+and x11 stay 0, as in `Arch_Model.initOn`. -/
+def startSeqOn (p : Arch_Model.Platform) (resetPc : BitVec 64) (misa : BitVec 32) : SailM Unit := do
   sail_model_init ()
-  Sail.writeReg Register.plat_ram_base Arch_Model.Platform.pico.ram_base
-  Sail.writeReg Register.plat_ram_size Arch_Model.Platform.pico.ram_size
-  Sail.writeReg Register.plat_rom_base Arch_Model.Platform.pico.rom_base
-  Sail.writeReg Register.plat_rom_size Arch_Model.Platform.pico.rom_size
-  Sail.writeReg Register.plat_clint_base Arch_Model.Platform.pico.clint_base
-  Sail.writeReg Register.plat_clint_size Arch_Model.Platform.pico.clint_size
-  set_pc_reset_address 0#64
+  Sail.writeReg Register.plat_ram_base p.ram_base
+  Sail.writeReg Register.plat_ram_size p.ram_size
+  Sail.writeReg Register.plat_rom_base p.rom_base
+  Sail.writeReg Register.plat_rom_size p.rom_size
+  Sail.writeReg Register.plat_clint_base p.clint_base
+  Sail.writeReg Register.plat_clint_size p.clint_size
+  set_pc_reset_address resetPc
   init_model ""
-  Sail.writeReg Register.misa misaPico
+  Sail.writeReg Register.misa misa
 
 end LIFTRVSail.Sail_Oracle

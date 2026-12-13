@@ -257,17 +257,9 @@ lift_run <elf> [engine:<spelling>] [max:N] [stats] [log:commits:<file>]
   unknown engines.
 - Every engine prints the same line (section 5).
 
-```
-lift_run <elf> profile:pico [max:N] [log:commits:<file>]
-```
-
-- `profile:pico` runs the `pico` profile (`LIFTRVSail/Pico_Profile.lean`, milestone M3b): PicoRV32's
-  RV32I, its own reference `Pico.ref` (state `Pico.State`, not route 1's `RefState`) run step by step
-  by `Pico.engine` (`IsaEngine.ofStep`, contract `engine_sound`). Reset at address 0, the image's
-  segments in memory; a run ends when a trap halts the hart.
-- It prints `<name> HALT(pc=0x…,insn=0x…) steps=<n> retired=<n> time_s=<s>` (or `TIMEOUT`), exit 0 on
-  HALT. `log:commits:` writes one line per retirement (` trap` on the trapping one). `engine:` and
-  `stats` with it exit 2.
+A core's own profile (a `Profile` value with its own reference and an engine built by
+`IsaEngine.ofStep`, with its contract) is run by its repository's driver through this interface
+(`load`, `run`, `logRun`); `lift_run` runs route 1's engines only.
 
 ## 3. What is proved
 

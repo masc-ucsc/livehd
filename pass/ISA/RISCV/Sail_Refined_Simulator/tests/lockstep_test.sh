@@ -8,7 +8,11 @@
 #   4. `lift_lockstep random`: 100 random programs (seeds 1 to 100, 1000 body instructions each,
 #      at most 2000 steps each), the same at every step;
 #   5. `lift_lockstep decode`: Arch_Model's decoder against Sail's on every opcode, funct3 and funct7 and on
-#      200000 random words (seed 1), with misa.M on and off.
+#      200000 random words (seed 1), with misa.M on and off;
+#   6. `lift_lockstep image`: a raw program (addi, addi, sw, lw, ebreak) at address 0 on a platform given on
+#      the command line, RAM the whole 32-bit space, reset 0, misa RV32I (Sail_Oracle.startSeqOn,
+#      Arch_Model.initOn), the same at each of its 5 steps up to the ebreak's trap; and the same bytes at
+#      0x80000000 on the configuration's platform, where the store faults at step 3.
 # Prints `PASS lift_lockstep: ...` (exit 0), else one FAIL line per part that failed (exit 1).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -35,5 +39,9 @@ part control '^PASS lift_lockstep_control: ' control
 part selftest '^PASS lift_lockstep_selftest: ' selftest
 part random '^PASS lift_lockstep_random: ' random count:100 steps:2000 seed:1 body:1000
 part decode '^PASS lift_lockstep_decode: ' decode count:200000 seed:1
+printf '\x93\x00\x50\x00\x13\x81\x70\x00\x23\x20\x20\x02\x83\x21\x00\x02\x73\x00\x10\x00' > "$OUT/image.bin"
+part image0 '^lift_lockstep image: 1 programs, 1 the same at every step, 0 different; 5 steps' image "$OUT/image.bin" \
+  base:0 plat:0,0x100000000,0x100001000,0x1000,0x102000000,0xC0000 reset:0 misa:0x40000100 stop:trap
+part imagelift '^lift_lockstep image: 1 programs, 1 the same at every step, 0 different; 3 steps' image "$OUT/image.bin" stop:trap
 [[ $bad -eq 0 ]] || exit 1
-echo "PASS lift_lockstep: the control, the self-tests, 100 random programs and the decoder sweep (results in $OUT)"
+echo "PASS lift_lockstep: the control, the self-tests, 100 random programs, the decoder sweep and a raw image on two platforms (results in $OUT)"

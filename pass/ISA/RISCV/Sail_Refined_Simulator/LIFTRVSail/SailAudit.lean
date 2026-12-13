@@ -7,7 +7,7 @@ any axiom beyond `propext`, `Classical.choice` and `Quot.sound` (`Projection/Axi
 decoder, the instruction semantics, one step, Sail's top-level loop and its fuel loop
 `loop.while_0` (Sail's `while`, emitted total by the backend patch 0002), the oracle's entry, and
 its start (`Sail_Oracle/Start.lean`: the start memory, the start state, the start sequence, and their
-forms for the pico platform: the fill from any base, the pico start sequence).
+forms for another platform: the fill from any base, the start sequence on a platform given by the caller).
 -/
 import LeanRV32IMC
 import LIFTRVSail.Sail_Oracle.Main
@@ -25,4 +25,4 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Sail_Oracle.startSeq
 #audit_axioms LIFTRVSail.Sail_Oracle.initMemAt
 #audit_axioms LIFTRVSail.Sail_Oracle.startStateAt
-#audit_axioms LIFTRVSail.Sail_Oracle.startSeqPico
+#audit_axioms LIFTRVSail.Sail_Oracle.startSeqOn

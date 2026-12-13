@@ -22,7 +22,7 @@ route 1's.
 
 ## What each core needs
 
-| input | what | for PicoRV32 |
+| input | what | for example (a small multi-cycle RV32I core) |
 |---|---|---|
 | boundary | a test on the state that marks the start of an instruction | the cycle an instruction is launched (`cpu_state == fetch && decoder_trigger`) |
 | view | the architectural state read from the RTL | pc, x1..x31, the latched instruction word |
@@ -48,12 +48,12 @@ theorem P0.fastStep_eq     : P0.fastStep = P0Ila.step
 ```
 
 - **Bus waits.** One obligation shows that the state does not change while the memory is not ready.
-  Then each class's cost is its base count plus the waits. PicoRV32's overlap of shifts with the
+  Then each class's cost is its base count plus the waits. A core that overlaps a shift with the
   next fetch is handled by listing the delayed handshakes.
-- **Link to the ISA spec S.** The ILA is written as an event-stepped certificate, and refinement
-  checking proves ILA ⊑ S. With the RTL's refinement of S, both routes then meet at S.
-- **Model gap.** The refinement outside LiveHD proved its result on a yosys model of the RTL. The
-  Lean simulators use lhd's export. Re-running that refinement on lhd's export closes the gap.
+- **Link to a bus-level ISA spec S.** The ILA is written as an event-stepped certificate, and
+  refinement checking proves ILA ⊑ S. With the RTL's refinement of S, both routes then meet at S.
+- **Model gap.** A refinement proved on a yosys model of the RTL is not one of lhd's export, which
+  the Lean simulators use. Re-running that refinement on lhd's export closes the gap.
 
 ## Comparison with route 1 (at A-M9)
 
@@ -70,14 +70,14 @@ theorem P0.fastStep_eq     : P0.fastStep = P0Ila.step
 | id | content | acceptance |
 |---|---|---|
 | A-M0 | scaffolding | the prefix builds under the axiom gate — done (the gate's own controls are in the quick tier) |
-| A-M1 | exploration on PicoRV32 | every boundary in one class; one cycle count per class |
+| A-M1 | exploration on a first core | every boundary in one class; one cycle count per class |
 | A-M2 | the ILA, interpreted | equals the certificate's traces and cycles on the corpus |
 | A-M3 | the checker and its self-tests | standard axioms; a toy core passes; 4 negative controls fail |
-| A-M4 | PicoRV32 proved | the F1 axiom; `ila_streams` and `ila_timing` build |
+| A-M4 | the first core proved | the F1 axiom; `ila_streams` and `ila_timing` build |
 | A-M5 | bus waits | the proved cost table predicts every interval under random latency |
 | A-M6 | the link to S; the model gap closed | — |
 | A-M7 | the fast code proved | the speed target met |
-| A-M8 | the other PicoRV32 configurations | per-class equality; cycle differences explained |
+| A-M8 | the first core's other configurations | per-class equality; cycle differences explained |
 | A-M9 | the comparison report | — |
 
 ## What is here
@@ -88,4 +88,4 @@ theorem P0.fastStep_eq     : P0.fastStep = P0Ila.step
 | `LIFTRVIla/ISem.lean` | `IExpr` is a fragment of `ISem`'s expressions (`pass/ISA/Shared/LIFT/ISem.lean`): `IExpr.toISem` maps each node to the same `ISem` node (the word and the bus answers to `ISem` expressions the caller gives: a field, a load's value), and `IExpr.toISem_eval` proves the value kept, on any `ISem` state that agrees with the ILA's environment. So an extracted class can be an `ISem` term, for the same back end as route 1's |
 | `LIFTRVIla/Audit.lean` | the axiom gate lines of this prefix's theorems |
 
-Next: A-M1, exploration on PicoRV32's certificate.
+Next: A-M1, exploration on a first core's certificate.

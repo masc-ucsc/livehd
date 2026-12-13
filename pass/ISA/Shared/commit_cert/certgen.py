@@ -4,8 +4,8 @@
 LIFT's commit-level spec (`pass/ISA/Shared/LIFT/Commit.lean`, milestone M3c) has one certificate
 per profile, `C_P`, which the refinement checker (`sym_refmap`) compares a core against. This
 module writes such a certificate from a description in Python (a profile's file, e.g.
-`pass/ISA/RISCV/Sail_Refined_Simulator/commit_cert/pico_cp.py`), so its nodes are the
-description's, one for one, and their Lean meanings are known terms:
+`toy_cp.py` here, or a core's profile in the repository that verifies the core), so its nodes are
+the description's, one for one, and their Lean meanings are known terms:
 
 - `Circ`: the description. Sources (flops, inputs, constants) and nodes, each node one LiveHD
   certificate operator (`LGraphOp`): `Op_Sum` (2: a + b, 1: a - b), `Op_And`, `Op_Or`, `Op_Xor`,
@@ -17,12 +17,13 @@ description's, one for one, and their Lean meanings are known terms:
   literal agree by construction; `sym_refmap emit:f1:... lit` checks it again with its guards.
 - `Circ.io_json(...)`: the `_io.json` sidecar (port and flop names) the `.refmap` files use.
 - `Circ.lean_nodes(...)`, `lean_bind(...)`, `lean_step(...)`: the bit-vector model and its proof,
-  the scheme of pico_proofs' `gen_sl/gen_sb.py` (LIFT M3b, R1-L2) made generic: one `BitVec`
-  definition per node (`v<slot>`, its `OpSpec` meaning; `LIFT/CertBV.lean`), one fact per binding
+  for any certificate: one `BitVec` definition per node (`v<slot>`, its `OpSpec` meaning;
+  `LIFT/CertBV.lean`), one fact per binding
   of the reified step (`BindOK`), and `step_eq`: the reified step on an encoded state is the model's
   outputs and next flops.
-- `Circ.run(...)`: the description evaluated in Python (the certificate's semantics, as
-  `gen_sl/cert.py`), for tests.
+- `Circ.lean_model_files(...)`: those three and the translation validation (`TV`, the reifier's
+  `F.correct`) as the files of one Lean folder, for a profile's state map given as Lean terms.
+- `Circ.run(...)`: the description evaluated in Python (the certificate's semantics), for tests.
 
 Named nodes get Lean aliases (`abbrev <name> := v<slot>`) so that hand proofs can speak of wires.
 """
@@ -275,6 +276,35 @@ class Circ:
         L.append('  }')
         L += ['', f'end {ns_name}', '']
         return '\n'.join(L)
+
+    def lean_model_files(self, lit_ns, lit_const, mod, lean_mod, params, args, flop_expr, input_expr,
+                         enc_mod, input_fn, state_fn, name, hdr, seg=32):
+        """{file name: text} of a certificate's translation validation and bit-vector model, the Lean
+        modules `<lean_mod>.TV`, `.Nodes`, `.Bind` and `.Step` (namespace `mod`). The literal is the
+        module `<lean_mod>` itself (`literal(...)` writes it) and `enc_mod` the profile's state map
+        (its `input_fn` and `state_fn`, given as Lean terms over `params`)."""
+        files = {}
+        files['TV.lean'] = '\n'.join([
+            '/- ' + hdr + ' -/', '/-',
+            f"# {name}'s translation validation", '',
+            f"LiveHD's reifier compiles {name}'s literal to a straight-line function `F` (chunks of at most",
+            f'{seg} bindings) and proves it equal to the reference semantics, in the kernel:',
+            f'`F.correct : ∀ e i st, F e i st = interpretDesign {lit_const} e i st`. Needs Mathlib (lake).', '-/',
+            'import LeanSemanticPrimitives.Compiler.ReifyProof', f'import {lean_mod}', '',
+            'set_option maxRecDepth 1000000', 'set_option maxHeartbeats 0', '', 'open Compiler', '',
+            f'reify_design_chunked {lit_ns}.{lit_const} as {mod}.F size {seg}', '',
+            f'prove_reified_chunked {lit_ns}.{lit_const} as {mod}.F size {seg}', ''])
+        files['Nodes.lean'] = self.lean_nodes(mod, params, args, flop_expr, input_expr,
+            [enc_mod, 'LIFT.CertBVDefs'],
+            hdr + f" {name}'s bit-vector model: one definition per node, its operator's `OpSpec` meaning.")
+        bind, nseg = self.lean_bind(mod, params, args, flop_expr, input_expr, f'{mod}.F', seg,
+            [f'{lean_mod}.Nodes', f'{lean_mod}.TV', 'LIFT.CertBV'],
+            hdr + ' One fact per binding of the reified step (`BindOK`), one per segment (`SegOK`).')
+        files['Bind.lean'] = bind
+        files['Step.lean'] = self.lean_step(mod, params, args, flop_expr, input_expr, f'{mod}.F',
+            f'{lit_ns}.{lit_const}', input_fn, state_fn, nseg, seg, [f'{lean_mod}.Bind'],
+            hdr + f" The reified step on {name}'s encoded states is the bit-vector model (`step_eq`).")
+        return files
 
     def io_json(self, top):
         d = {

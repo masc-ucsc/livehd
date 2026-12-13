@@ -1,5 +1,6 @@
 /-
-SIGNED vs UNSIGNED control for Pico's mask cone.
+SIGNED vs UNSIGNED control for a write-mask cone (a width-1 select under a 32-bit `Op_GetMask`
+window, seen in a real core's register-file write enable).
 
 §63.64 established, kernel-checked, that the cone
 `MuxBool w1 [sel,0,-1] -> GetMask w32 [mux, 0xffffffff]` yields mask **1**, so
@@ -27,7 +28,7 @@ proved `Op_Sext` reproduces the native value exactly, which is why an inserted
 import LeanSemanticPrimitives.Translation.LGraphModel
 
 
-namespace Audit.PicoMaskSigned
+namespace Audit.GetMaskSigned
 
 /-- What the CERTIFICATE computes today: a width-1 operand under a 32-bit
 window gives one bit. -/
@@ -73,4 +74,4 @@ theorem sext_inert_on_zero :
 #print axioms sext_reproduces_native
 #print axioms sext_inert_on_zero
 
-end Audit.PicoMaskSigned
+end Audit.GetMaskSigned

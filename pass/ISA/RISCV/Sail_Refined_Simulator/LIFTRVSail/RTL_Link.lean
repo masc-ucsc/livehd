@@ -6,9 +6,9 @@
 `lift_run engine:<name>` selects (`selectEngine`: `arch` and the six knob engines). The model's
 side (`hP`, `hEP`) is stated about `Arch_Model`'s run from the image (`archStart`) only; the selector's contract and
 the loaded state's invariant (`selectEngine_loaded`) carry it to the selected engine. The spec, the
-map of `Arch_Model`'s runs into it and the design stay quantified: an instance (M3b: PicoRV32 through
-Run 3's spec S; M3c: a commit-level spec through RVFI) supplies `hP` once per spec and `hD` per
-design.
+map of `Arch_Model`'s runs into it and the design stay quantified: an instance (a bus-level spec of a
+core, or the commit-level spec through RVFI, `LIFT/Commit.lean`) supplies `hP` once per spec and `hD`
+per design, in the repository that verifies the design.
 -/
 import LIFTRVSail.EngineSound
 import LIFT.RTL

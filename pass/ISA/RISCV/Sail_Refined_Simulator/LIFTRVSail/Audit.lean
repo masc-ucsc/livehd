@@ -12,8 +12,6 @@ its reset state, and `Fast_Engine`'s step, run loop and start state rest on no a
 `sorry`, no native evaluation).
 -/
 import LIFTRVSail.ISA_Profile
-import LIFTRVSail.Pico_Profile
-import LIFTRVSail.Pico_Arch_Proof
 import LIFTRVSail.Arch_Model.Step
 import LIFTRVSail.Fast_Engine.Step
 import LIFTRVSail.Fast_Engine.Lockstep
@@ -28,29 +26,12 @@ import LIFTRVSail.Generated_Engine.IfaceSound
 import LIFTRVSail.Generated_Engine.Funs
 import LIFTRVSail.Generated_Engine.Sound
 import LIFTRVSail.RTL_Link
-import LIFTRVSail.Pico_Commit
-import LIFTRVSail.Pico_Commit_Arch
 import LIFTRVSail.Instruction_Code.Hand_Arms_Sound
 import LIFTRVSail.Instruction_Code.Generated_Arms_Sound
 import LIFTRVSail.Step_Dispatch.Sound
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFTRVSail.rv32i_eq
--- the `pico` profile's reference (`Pico_Profile.lean`, milestone M3b): its step, its engine's contract,
--- its record answered by the memory, its rules the `pico` profile's
-#audit_axioms LIFTRVSail.Pico.next
-#audit_axioms LIFTRVSail.Pico.decode
-#audit_axioms LIFTRVSail.Pico.engine_sound
-#audit_axioms LIFTRVSail.Pico.exec_mem
-#audit_axioms LIFTRVSail.Pico.next_mem
-#audit_axioms LIFTRVSail.Pico.trace_mem
-#audit_axioms LIFTRVSail.Pico.profile_pico
--- the `pico` profile is `Arch_Model` on the pico platform (`Pico_Arch_Proof.lean`, milestone M3b, R1-L6):
--- the invariant at the start, the step through the view, the reset step and the run
-#audit_axioms LIFTRVSail.Pico.archInv_start
-#audit_axioms LIFTRVSail.Pico.step_eq
-#audit_axioms LIFTRVSail.Pico.next_start
-#audit_axioms LIFTRVSail.Pico.trace_eq
 #audit_axioms LIFTRVSail.Arch_Model.try_step
 #audit_axioms LIFTRVSail.Arch_Model.driverStep
 #audit_axioms LIFTRVSail.Arch_Model.tick_clock
@@ -722,21 +703,3 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Block_Dispatch.bud_eq0
 #audit_axioms LIFTRVSail.Block_Dispatch.execBlockF_eq
 #audit_axioms LIFTRVSail.Block_Dispatch.enterBlock_eq_enterBlockF
--- the `pico` profile at commit level (`Pico_Commit.lean`, milestone M3c): every step of `Pico.ref` is
--- one of the commit spec's (`hP` before the certificate), its stream is the profile's commit records,
--- and the records are answered by the image's memory (`hEP` before the certificate)
-#audit_axioms LIFTRVSail.PicoCommit.setX_wv
-#audit_axioms LIFTRVSail.PicoCommit.setX_zero
-#audit_axioms LIFTRVSail.PicoCommit.exec_after
-#audit_axioms LIFTRVSail.PicoCommit.exec_status
-#audit_axioms LIFTRVSail.PicoCommit.step_ok
-#audit_axioms LIFTRVSail.PicoCommit.refines
-#audit_axioms LIFTRVSail.PicoCommit.stream_eq
-#audit_axioms LIFTRVSail.PicoCommit.exec_memJ
-#audit_axioms LIFTRVSail.PicoCommit.loadData_eq
-#audit_axioms LIFTRVSail.PicoCommit.recsOK
-#audit_axioms LIFTRVSail.PicoCommit.obeys
-#audit_axioms LIFTRVSail.PicoCommit.step_cross
-#audit_axioms LIFTRVSail.PicoCommit.trace_cross
-#audit_axioms LIFTRVSail.PicoCommit.commits_cross
-#audit_axioms LIFTRVSail.PicoCommit.commits_arch

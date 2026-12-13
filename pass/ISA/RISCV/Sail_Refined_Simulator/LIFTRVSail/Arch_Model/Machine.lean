@@ -34,9 +34,10 @@ a run, but a start sequence may set them after `sail_model_init` (Sail's `init_m
 the regions do not overlap). `Machine.plat` holds them, so one `Arch_Model` serves every platform:
 - `Platform.lift`, the configuration's map (`rv32imc_lift.json`: RAM at 0x80000000, 2 GiB; ROM at
   0x1000; CLINT at 0x2000000). It is `Machine.plat`'s default: route 1's engines and `archStart` use it;
-- `Platform.pico`, PicoRV32's (milestone M3b): RAM the whole 32-bit space [0, 2^32), the ROM and
-  the CLINT above it (physical addresses have 34 bits in RV32; a load, store or fetch reaches only
-  the first 2^32).
+- any other map is a `Platform` value given by its user (a design repository defines its core's),
+  for example RAM over the whole 32-bit space [0, 2^32) with the ROM and the CLINT above it
+  (physical addresses have 34 bits in RV32; a load, store or fetch reaches only the first 2^32).
+  `initOn` starts `Arch_Model` on it and `Sail_Oracle.startSeqOn` starts Sail's model on it.
 -/
 import LIFT.Mem
 import LIFTRV.Arch
@@ -99,19 +100,6 @@ def Platform.lift : Platform where
   rom_base := 0x1000#34
   rom_size := 0x1000#34
   clint_base := plat_clint_base
-  clint_size := 0xC0000#34
-  ram_fits := by decide
-  rom_fits := by decide
-
-/-- PicoRV32's map (milestone M3b): RAM is [0, 2^32), every address a load, store or fetch can
-reach; the ROM (4 KiB) and the CLINT (Sail's size) sit above it, at 2^32 + 0x1000 and
-2^32 + 0x2000000, where no access reaches them. -/
-def Platform.pico : Platform where
-  ram_base := 0#34
-  ram_size := 0x100000000#34
-  rom_base := 0x100001000#34
-  rom_size := 0x1000#34
-  clint_base := 0x102000000#34
   clint_size := 0xC0000#34
   ram_fits := by decide
   rom_fits := by decide

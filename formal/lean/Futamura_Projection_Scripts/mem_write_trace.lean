@@ -1,7 +1,7 @@
 /-
 STATIC trace of a certificate's memory-write node.
 
-The 40-cycle reference probe showed Pico's PC advancing 0,4,8,12,16 -- the core
+The 40-cycle reference probe of a core showed its PC advancing 0,4,8,12,16 -- the core
 executes -- while the declared aw5/dw32 memory never commits.  The next
 question is which slot drives that write's ENABLE, and that is a question about
 the certificate's STRUCTURE, not about any execution: it costs nothing to
@@ -68,4 +68,4 @@ def main (args : List String) : IO UInt32 := do
                           | none   => pure ()
         | none => IO.println "    (next image is not a node)"
       return 0
-  | _ => do IO.eprintln "usage: pico_write_trace <cert.dcert>"; return 2
+  | _ => do IO.eprintln "usage: mem_write_trace <cert.dcert>"; return 2

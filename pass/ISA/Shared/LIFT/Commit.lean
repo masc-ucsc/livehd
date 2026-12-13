@@ -2,8 +2,8 @@
 /-
 # LIFT's commit level: one commit record per instruction (milestone M3c, instance B)
 
-`RTL.lean` states LIFT's RTL theorem once for every spec. Instance A (M3b) is PicoRV32's bus-level
-spec S. This file is instance B's spec, the commit level: a core retires one instruction at a
+`RTL.lean` states LIFT's RTL theorem once for every spec. Instance A is a core's own bus-level spec
+(written where the core is verified). This file is instance B's spec, the commit level: a core retires one instruction at a
 time and reports it on an RVFI-style port (RISC-V Formal Interface: `rvfi_valid`, `rvfi_pc_rdata`,
 `rvfi_insn`, `rvfi_rd_addr/wdata`, `rvfi_mem_*`, `rvfi_trap`, `rvfi_pc_wdata`). The spec is one per
 profile, not per core: a second core of the same profile needs only its observation map (its RVFI
@@ -54,7 +54,7 @@ RVFI port into the same five words. `Obs.ofInts` reads them back (`ofInts_ints`)
 `MemIf`: what a fetch and a load read from a memory and what a store writes. `envMem`: the
 environment that answers each fetch and load from the memory after the earlier stores. With
 `prefetch` set, a fetch reads the memory before the previous instruction's store, as a core that
-fetches the next word before an instruction's data access (PicoRV32) does. `envInts` is the same on
+fetches the next word before an instruction's data access does. `envInts` is the same on
 the certificate's words.
 
 ## Through a certificate of the spec (`hP` and `hEP` of `fast_rtl_streams`)

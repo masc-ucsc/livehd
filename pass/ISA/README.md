@@ -8,9 +8,10 @@ this way. Verilator works cycle by cycle instead.
 **Why it can be trusted.** Spike is trusted because it is tested against other simulators. LIFT
 comes with proofs:
 - its RISC-V simulator is proved equal to Sail's official RISC-V model, instruction by instruction;
-- its PicoRV32 profile is proved equal to that model on PicoRV32's platform, and against an ISA spec
-  that PicoRV32's RTL is proved to refine; so Sail's model and PicoRV32's ports agree, and under a
-  memory that answers every request, PicoRV32 shows every event of Sail's run.
+- a core's own profile (defined and proved in the core's repository, on LIFT's generic records and
+  lemmas) can be proved equal to that model on the core's platform, and the core's RTL against the
+  profile; then Sail's model and the core's ports agree, and under a memory that answers every
+  request, the core shows every event of Sail's run.
 
 Together these give: LIFT's list of events equals the RTL's, with the RTL's stall cycles removed.
 That last theorem is proved once, for every design: a design only has to pass one refinement check
@@ -27,14 +28,14 @@ of its own, which the theorem takes as a hypothesis.
                           ▲  proved equal (kernel)
                     Fast_Engine  (the simulator: machine words, a tail-recursive loop) [LIFTRVSail Fast_Engine]
 
-   M3b:             Arch_Model on the pico platform (proved equal to Sail there, kernel)
-                          ▲  proved equal, step by step, on the pico class (kernel)  [LIFTRVSail Pico_Arch_Proof]
-                    the pico profile (PicoRV32's RV32I, its record of port events) [LIFTRVSail Pico_Profile]
-                          │  refines, event by event (kernel; proved outside LiveHD, pico_proofs)
+   M3b:             Arch_Model on a core's platform (a `Platform` value; the bridge holds there, kernel)
+                          ▲  proved equal, step by step, on the core's class (kernel; in the core's repository)
+                    a core's profile (its record of port events; in the core's repository)
+                          │  refines, event by event (kernel; in the core's repository)
                           ▼
-                    ISA spec S of PicoRV32 (a certificate)
+                    a bus-level ISA spec of the core (a certificate)
                           ▲  refined with stuttering (SAT verdict, checked by LiveHD's verified LRAT checker)
-                    PicoRV32 RTL
+                    the core's RTL
 
    route 2:         RTL of a core ──symbolic run, per instruction class──▶ ILA ──▶ fast code
                     (each class proved equal to the RTL by SAT, the fast code proved equal to the ILA)
@@ -57,12 +58,12 @@ ISA spec. The two are compared on speed, proof effort and fidelity.
 | G3 | the verified compiler from `ISem` terms to machine-word code, specialized per instruction kind, as a new engine `generated` | done: the compiler and its theorem, once for every term, by induction on `Expr` and `Stmt` from one lemma per operator and the target's interface lemmas (`Shared/LIFT/ISemCompile.lean`, `compileRun_sound`); its RISC-V target on `Fast_Engine`'s state proved against `Arch_Model` (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Generated_Engine/IfaceSound.lean`); the specializer `isem_gen` (`Shared/LIFT/ISemGen.lean`): one plain function per kind with its kernel-checked proof (`gen_NAME.eq`), for the 46 RV32I and M kinds (`Generated_Engine/Funs.lean`); the engine `generated` (`Fast_Engine`'s decoder, the generated functions, `Fast_Engine`'s slow path) with the engine contract (`generatedEngine_sound`), so `lift_run engine:generated` and every end-to-end theorem about the selected engine hold for it; checked against `arch` and `fast` in the quick tier. Default engine still `fast`. **Speed fixes:** the compiled code in continuation style, proved to be the direct code with its continuations (`compileRunK_eq`), so a branch of `generated`'s step ends in the end of a step with the next pc and builds no state record (per kind on a development machine, indicative: a branch not taken from 0.45 to about 1.0 of `fast`); the decoder's immediates used as it computes them, each form's promise proved (`immI_s`, `immU_f`; jal from 0.95 to about 1.0, lui unchanged at 0.91); each kind's register write handed to one join point of the step (the target's state holds one pending write, `CS.regs`; the compiler and its theorems unchanged, `generatedEngine_sound`'s statement unchanged; out-of-line `lean_array_uset` calls in `generated`'s loop 43 -> 9, `fast` 11; lui 0.95 -> 0.99, divu 0.78 -> 0.99; M0's workloads, `generated` 4 to 7% faster). Speed on the server's census: not yet measured (`Generator/README.md`) |
 | G4 | proved optimization passes as knobs: one engine composed of an instruction code (`fast`: the hand-written arms; `generated`) and a dispatch (step, decode cache, basic blocks), each pass proved once, every combination by instantiation | the knob engine done: the instruction-code contract, stated once and proved for the hand-written arms (their step is `Fast_Engine.stepF`) and the generated arms (their step is `genStepF`); the step, cache and block dispatches, each proved once over any code with it (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Instruction_Code/`, `Step_Dispatch/`, `Cache_Dispatch/`, `Block_Dispatch/`); the selector `lift_run engine:<code>[+<dispatch>]` (`Engine_Knobs.lean`, `knobEngine_sound`), `cached` and `block` its hand instances (`fast+cache`, `fast+block`), and the new engines `generated+cache` and `generated+block`. Speed recovery: the cache and block dispatches end a step in each arm again, as M5b's and M5c's engines did (G4's shared ends cost `fast+cache` and `fast+block` 4 to 5% on `sort`); no statement and no proof changed; `fast+cache` 1.02 to 1.10 times M5b's engine and `fast+block` 0.98 to 1.02 times M5c's on M0's workloads (a development machine, indicative). The speed passes (2026-12-12), each a `@[csimp]` theorem: reads with one bound check and the page borrowed, writes with one bound check, the cache entry in place, per-block fuel; together 1.16 times the binary before them on M0's workloads (geometric mean; `generated+cache` level at 1.00, the other engines 1.06 to 1.33) (the server, census). LIFT-B (2026-12-13), each proved: the register file's size in its type (1.14 times the binary before it on M0's workloads, geometric mean) and the engines folded to the profile's `misa` (1.01 times). Not done: register promotion |
 | M3a | the RTL link, generic: one theorem for every design that passes its refinement check | the theorem proved, once for every spec, ISA reference, engine, design and observation map, with the design's check as a hypothesis: `LIFT.fast_rtl_streams` (`Shared/LIFT/RTL.lean`), on the composition lemma `refmap_compose_exec` (`pass/lean/tools/HDLProof/Check/RefMapExec.lean`); for `lift_run`'s engines, `lift_rtl_streams`. Done: its toy instance proved (`Shared/LIFT/RTLToy.lean`), and in the quick tier a toy design passing its check, its mutant failing it, the theorem applied to the verdicts (`rtl_toy_test`) |
-| M3b | instance A: PicoRV32 at the bus level, through the ISA spec S | R1-L3 and R1-L5 done (2026-12-11): here the `pico` profile as a reference with its record of PicoRV32's port events (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Pico_Profile.lean`, `lift_run profile:pico`) and the generic lemmas that state a run's streams as that record (`Shared/LIFT/RTL.lean`); in pico_proofs, the profile's refinement of S and the theorem that the `pico` engine's record equals PicoRV32 P0's port streams. R1-L6 done (2026-12-11): the profile is `Arch_Model` on the pico platform (`Pico_Arch_Proof.lean`), the bridge holds there (`Sail_Bridge/ClassPico.lean`), and pico_proofs composes Sail's model to P0's ports (`Pico.sail_rtl_trace`), with progress under a just memory (`Pico.sail_rtl_trace_live`, `Shared/LIFT/RTLLive.lean`). Open: S, SL and `Pico_Arch.lean`'s record function and class are not yet checked by the user |
+| M3b | instance A: a core at the bus level, through a bus-level ISA spec | done (2026-12-11): the generic lemmas that state a run's streams as a profile's record of port events (`Shared/LIFT/RTL.lean`), progress under a just memory (`Shared/LIFT/RTLLive.lean`), the platform as a parameter of `Arch_Model` and the bridge (`Arch_Model.Platform`, `Sail_Bridge/Rel.lean`), the facts about a step that a run invariant on another platform needs (`Sail_Bridge/StepFacts.lean`), Sail's start on a platform given by the caller (`Sail_Oracle.startSeqOn`), and `lift_lockstep image` (Sail's model against `Arch_Model` on raw images and a platform given on the command line). A core's profile, its proofs and its RTL link live in the core's repository |
 | M3c | instance B: any core with an RVFI commit port, at the commit level | after M3a |
 | M4 | RV32IMC with CSRs, interrupts, compressed instructions | all its parts done (C the last); open: the ROM, and a theorem without the run's class as a hypothesis. M proved against Sail: its `execute` (G2, `exec_M`), and runs with M instructions from the step lemma to the end-to-end theorem from a program image (`lift_eq_sail_from_image_classIM`, `RISCV/Sail_Refined_Simulator/LIFTRVSail/Sail_Bridge/ClassIM.lean`). Device accesses that succeed (LW, SW at the CLINT and HTIF) proved against Sail, and runs with them from a program image to the program's real end: `lift_run` and Sail's own `loop` stop together at HTIF's `done`, with the same exit code (`lift_eq_sail_to_end_from_image_classIMD`, `Sail_Bridge/ClassIMD.lean`); the ROM not covered (`Rel` relates RAM only). Traps in the step proved against Sail: Sail's trap entry (`handle_exception`: `mcause`, `mepc`, `mtval`, `mstatus`, the privilege, the trap vector) is `Arch_Model`'s, misaligned and faulting loads and stores are proved, and runs whose steps may trap go from a program image to the program's end with Sail (`lift_eq_sail_to_end_from_image_classIMT`, `Sail_Bridge/Trap.lean`, `Sail_Bridge/ClassIMT.lean`). CSR and system instructions: their `execute` proved against Sail through `ISem` (Sail's CSR access check for every CSR number, its reads, writes and legalizations, MRET's return; `exec_sys`, `RISCV/Sail_Refined_Simulator/LIFTRVSail/Sail_Bridge/Csr.lean`, `ISemSailSys.lean`), and as steps: runs of ClassS steps (CSR accesses, ECALL, EBREAK, MRET, WFI, the fences and illegal instructions, besides traps and device accesses) go from a program image to the program's end with Sail (`lift_eq_sail_to_end_from_image_classS`, `Sail_Bridge/ClassS.lean`). Interrupts and fetch faults: a step that takes a pending interrupt (Sail's `handle_interrupt`, through the trap entry) and a step whose fetch fails proved against Sail, and runs with them go from a program image to the program's end with Sail (`lift_eq_sail_to_end_from_image_classSI`, `Sail_Bridge/ClassSI.lean`). Compressed instructions (C): `Arch_Model` decodes and executes them as Sail does (its RV32 C constructors, its compressed decoder, `execute_C_*` as calls of the base instructions, the 16-bit step), `fast` and `generated` through their slow path, and neither `Arch_Model` nor any engine ever stops (`try_step_ne_unsupported`, `selectEngine_ne_unsupported`); proved against Sail: the compressed decoder on every parcel (`ext_decode_compressed_eq`), each compressed instruction's `execute` through its base instruction (`exec_C`, G1 and G2 by the base rows), the compressed step, and runs with compressed instructions from a program image to the program's end with Sail (`lift_eq_sail_to_end_from_image_classSIC`, `RISCV/Sail_Refined_Simulator/LIFTRVSail/Sail_Bridge/ClassSIC.lean`). Not covered: a compressed parcel fetched while C is off, the ROM |
 | M5 | speed: decode cache and basic blocks, each proved | M5b done: the decode cache, as a new engine `cached` (`Fast_Engine`'s state, guards, arms and slow path; an entry per RAM word run, dropped by a store to its word, the whole cache by every slow step; HTIF's `done` tested only after slow steps), proved to run as `Fast_Engine` by a simulation under `CacheOK` (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Cached_Engine/Sound.lean`, `run_eq`), so it has the engine contract (`cachedEngine_sound`); `lift_run engine:fast+cache` (since G4; M5b's word `cached` was a deprecated alias until 2026-12-12), the default still `fast`. M5c done: basic blocks over `cached`'s decode cache, as a new engine `block` (a run of blocks goes through branches not taken and into the targets of taken ones; no guard per instruction, the fetch guard being the cache's; one interrupt and fuel budget per run of blocks, from an mtime bound; the counters once at its end; then `cached`'s step), proved to run as `cached` from every state, so as `Fast_Engine` (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Block_Engine/Sound.lean`, `run_eq_cache`, `execBlock_sim`), so it has the engine contract (`blockEngine_sound`); `lift_run engine:fast+block` (or `block`, a knob spelling), the default still `fast` |
 | M6 | polish: checkpoints, the paged-memory default, format documents, acknowledgements | checkpoints done: `lift-ckpt v1` for the six knob engines, `restore (save m) = .ok m` proved (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Fast_Arch_Proof/Ckpt.lean`, `restore_save`), `lift_run ckpt-in:`/`ckpt-out:`, checkpoints resumed across engines in the quick and full tiers; the paged memory is the only memory of every fast engine (since M2.2); `formats/isa_engine.md` §6 and the server's speeds; LIFT's sources in `docs/acknowledgement.html`. Not done: the long tier's weekly speed rows |
-| route 2 A-M0..A-M9 | the ILA route on PicoRV32 | expression language only |
+| route 2 A-M0..A-M9 | the ILA route on a core's RTL | expression language only |
 | transactions | specs for designs other than CPUs | spec shape only |
 
 What exactly is proved today, under which assumptions, and what is only tested or trusted:
@@ -114,13 +115,14 @@ next.
   loads an image, runs `n` steps, and shows its state as the reference's (`view`). RISC-V's are
   `fast` and `arch`; `lift_run engine:<name>` chooses one. Each proves once that it runs the
   reference, and every result about Sail then holds for it.
-- **Profile:** what one run of `Fast_Engine` implements, for example `rv32imc`, `rv32i` or `pico`
-  (`RISCV/Sail_Refined_Simulator/LIFTRVSail/ISA_Profile.lean`).
+- **Profile:** what one run of `Fast_Engine` implements, for example `rv32imc` or `rv32i`
+  (`RISCV/Sail_Refined_Simulator/LIFTRVSail/ISA_Profile.lean`), or a core's own, a `Profile` value with
+  its own reference and engine, defined in the core's repository.
 - **Certificate (DCERT4):** a design's netlist as LiveHD exports it for its Lean simulators and
   proofs (`pass/lean`).
-- **ISA spec S:** a certificate written in Verilog that defines PicoRV32's RV32I one event at a
-  time: a bus request, or the commit of one instruction. A refinement proof made outside LiveHD
-  ("Run 3") shows that PicoRV32's RTL refines S.
+- **Bus-level ISA spec:** a certificate (written in Verilog, for example) that defines a core's ISA
+  one event at a time: a bus request, or the commit of one instruction. A refinement proof in the
+  core's repository shows that the core's RTL refines it.
 - **Refinement with stuttering:** the RTL's events equal the spec's events, once the cycles in which
   the RTL makes no progress (stalls) are removed.
 - **ILA (instruction-level abstraction):** for each class of instruction, the change it makes to the
@@ -166,8 +168,8 @@ next.
   - a decode cache is the base for basic blocks;
   - natives are built with `-DNDEBUG`.
 
-  A probe of this shape ran RV32I at 145–206 MIPS, against Spike's 239–324 MIPS and PicoRV32 on
-  Verilator at 0.3–1.1 M instructions/s.
+  A probe of this shape ran RV32I at 145–206 MIPS, against Spike's 239–324 MIPS and a small RV32I
+  core on Verilator at 0.3–1.1 M instructions/s.
 - **Sail's model treats memory as present bytes only.** The proofs state that every RAM byte is
   present, rather than patching the runtime.
 
