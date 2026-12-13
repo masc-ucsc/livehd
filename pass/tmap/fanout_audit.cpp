@@ -102,7 +102,7 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast
     const auto source = binding.sources.find(driver);
     const bool primary = source != binding.sources.end() && source->second.primary;
     const bool reset = roles[n] & attrs::signal_reset;
-    const bool clock = (roles[n] & attrs::signal_clock) || cell.clock_gate || std::ranges::any_of(sinks, [&](auto p) { return nl.pin_type(p).clock; });
+    const bool clock = roles[n] & attrs::signal_clock;
     const auto clocks = binding.memory_clocks.find(driver);
     const auto count = sinks.size() + (clocks == binding.memory_clocks.end() ? 0 : clocks->second.size());
     const bool memory_crossing = clocks != binding.memory_clocks.end() && std::ranges::any_of(clocks->second, [&](const auto& pin) {
@@ -112,8 +112,8 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast
       const auto s = nl.cell_of(p);
       return bound.cell_context[c] != bound.cell_context[s] || bound.cell_color[c] != bound.cell_color[s];
     });
-    const bool deferred = primary && (options.virtual_inputs || !inputs.virtual_input_buffer.empty());
-    const auto limit = clock ? 0u : reset && options.reset_max ? options.reset_max : limits[n];
+    const bool deferred = clock ? primary || !options.icg_fanout : primary && (options.virtual_inputs || !inputs.virtual_input_buffer.empty());
+    const auto limit = clock ? (primary ? 0u : options.icg_fanout) : reset && options.reset_max ? options.reset_max : limits[n];
     const auto id = name(driver);
     std::string_view kind = primary                                                     ? "input"
                             : cell.memory || source != binding.sources.end()            ? "memory"

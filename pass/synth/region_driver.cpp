@@ -1424,7 +1424,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
                         opts_.inherited_barrel ? static_cast<int>(*opts_.inherited_barrel) : -1);
   recipe += std::format("|source={}/{}/{}/{}", opts_.source_adder, opts_.source_multiplier, opts_.source_barrel, opts_.source_block);
   // The clock tree is written after mapping and cached with the body.
-  recipe += std::format("|clktree={}/{}", opts_.icg_fanout, design_state_bits_ >= opts_.input_clock_min ? 1 : 0);
+  recipe += std::format("|clktree={}/{}", opts_.icg_fanout, opts_.input_clock_min && design_state_bits_ >= *opts_.input_clock_min ? 1 : 0);
   absl::flat_hash_set<hhds::Pin_class> primary;
   // The root cap of each port whose net other regions read too (fanout_budget.hpp), 0 = the whole cap.
   std::vector<uint32_t> input_share, output_share;
@@ -1804,7 +1804,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
                                      &icg_ladder_,
                                      &latch_ladder_,
                                      opts_.icg_fanout,
-                                     design_state_bits_ >= opts_.input_clock_min,
+                                     opts_.input_clock_min && design_state_bits_ >= *opts_.input_clock_min,
                                      &derived_ports_};
   registers.drop_init = opts_.drop_init;
   registers.port_bypass = opts_.port_bypass;

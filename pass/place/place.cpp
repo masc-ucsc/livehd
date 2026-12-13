@@ -632,6 +632,7 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     if (o.clock_trunk_replant) {  // absent at the default, so existing identities stay valid
       h = hash_text("clock-trunk-replant-v1", h);
     }
+    h = hash_text(std::format("clock-source-fanout:{}", o.clock_source_fanout), h);
     if (o.clock_trunk_fanout > 0) {
       h = hash_text(std::format("clock-trunk-fanout:{}", o.clock_trunk_fanout), h);
     }

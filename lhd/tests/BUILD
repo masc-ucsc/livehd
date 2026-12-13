@@ -3055,6 +3055,7 @@ sh_test(
     size = "small",
     srcs = ["lhd_fanmap_smoke.py"],
     data = [
+        "abc_icg_q.lib",
         "//inou/lefdef:test_data",
         "//inou/prp:abc_tests",
         "//lhd",

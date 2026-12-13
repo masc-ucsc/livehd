@@ -122,7 +122,7 @@ std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const
       return reject("missing_gate_input_driver");
     }
     if (pin == leaf.clk) {
-      if (sinks > 30) {
+      if (sinks > limits.fanout) {
         return reject("clone_input_fanout");
       }
       edit.clock_driver = *source;
@@ -195,8 +195,9 @@ std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const
   }
   const auto& bm = tech.macros.at(old.macro);
   const auto rows = unoccupied_rows(tech, frame);
-  auto direct = limits;
-  direct.fanout = 30;
+  if (leaf.sinks.size() > limits.fanout) {
+    return reject("clone_drive_limit");
+  }
   bool site_found = false;
   const auto fit = [&](const pcrs::Clock_driver& driver) {
     const auto& master = tech.macros.at(driver.master);
@@ -209,7 +210,7 @@ std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const
     const auto [x, y] = placement_pin_offset(master, leaf.output, site->orientation, fp.dbu);
     pcrs::Clock_source source{(site->x + x) / fp.dbu, (site->y + y) / fp.dbu, driver, leaf.sinks};
     try {
-      (void)pcrs::plan_clock_tree({}, {}, direct, source);
+      (void)pcrs::plan_clock_tree({}, {}, limits, source);
     } catch (const pcrs::Clock_infeasible&) {
       return false;
     }

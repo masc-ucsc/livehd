@@ -505,8 +505,9 @@ sizing line after sizing, area the design area after sizing.
   If the region entries alone exceed the cap, a tree at the driver
   distributes those entries. Primary inputs have one budget per bit across
   all occurrences. Wiring nodes can split a bus without buffering cold lanes.
-  Explicitly virtual inputs and clock distribution stay with their respective
-  owners. Reset has a separate limit (`synth.fanout.reset_max`, default 18). When the library's inverter drives a stage of loads
+  Primary clocks stay whole until CTS. Early realization checks derived clock nets across
+  regions, using buffers only. Reset has a separate limit (`synth.fanout.reset_max`, default 18).
+  When the library's inverter drives a stage of data loads
   faster than its buffer, two levels of such a tree are a pair of inverter
   levels and only a level left over is a buffer; every load stays behind an
   even number of inverters.
@@ -570,7 +571,17 @@ It does not guarantee identical paths, hold slack, placed timing or equivalence.
 Use `--set synth.fanout.audit=true` with `--workdir W`. For example,
 `--set synth.fanout.max=12 --set synth.fanout.reset_max=8` limits
 data drivers to 12 loads and reset drivers to eight. A zero reset
-setting inherits the data limit. The clock tree has its own policy.
+setting inherits the data limit.
+
+The independent clock limit is `synth.fanout.clock_max=8` (range 2–30).
+A synthesis-only export realizes the data, reset and gated-clock branches by default.
+`synth.clock.icg_fanout=auto` inherits the clock limit for every stage downstream
+of an ICG or another derived clock. Zero disables that early tree and a numeric
+override of at least two forces it. The primary clock stays ideal before CTS unless
+`synth.clock.icg_input_min` explicitly sets a register-count threshold (zero always).
+With `synth.place.virtual_buffers.realize=false` or a late PCRS tree, automatic
+mode leaves the gated sinks together. PCRS then applies the clock limit to sources
+and, by inheritance, to leaves and trunks. See [PCRS](../place/pcrs/README.md).
 
 - `W/synth/fanout.json` lists drivers, immediate pin loads, color,
   effective limit, origin, deferred trees and timing when available.
@@ -581,7 +592,7 @@ setting inherits the data limit. The clock tree has its own policy.
   direction. Placement alone can still have virtual trees. To inspect
   realized branches before detail, enable placement and routing and
   stop with `--until global_router`. This report counts PCRS reset
-  stages even when their paths participate in normal timing. Before
+  stages even when their paths participate in normal timing and checks clock loads once PCRS installs the tree. Before
   cloning a gate, placement checks the budget on each input driver.
 - `W/synth/place/fanout_routed.json` recounts the routed connections.
   Both physical reports count all excess pin loads. When

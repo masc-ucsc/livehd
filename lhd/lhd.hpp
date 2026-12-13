@@ -1161,7 +1161,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "dropped: balancing exists to move arrivals) or setup (only setup decides; hold is left to the hold repair)"},
     {"clock.tree.arrival_targets", "", Synth_set_option::Kind::file, "JSON object of sink pin names with insertion_ps and wanted_ps"},
     {"clock.tree.rc_fit", "", Synth_set_option::Kind::file, "routed clock RC calibration profile from clock_rc_fit"},
-    {"clock.tree.leaf_fanout", "24", Synth_set_option::Kind::integer, "maximum native clock group size (2 to 30)"},
+    {"clock.tree.leaf_fanout", "auto", Synth_set_option::Kind::file, "maximum native clock group size (2 to 30). auto inherits fanout.clock_max"},
     {"clock.tree.leaf_radius_um", "0", Synth_set_option::Kind::file, "maximum native clock leaf radius in microns (0 disables)"},
     {"clock.tree.trunk_drive_steps", "all", Synth_set_option::Kind::file,
      "faster legal drivers for each native clock stage above the leaves: all (as many as help), or 0 to 64 (0 keeps the smallest)"},
@@ -1190,8 +1190,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "plan, a 324 um unbuffered trunk wire with a 510 ps slew)"},
     {"clock.tree.trunk_fanout", "0", Synth_set_option::Kind::file,
      "most children of a native clock stage above the leaves, 2 to 30 (0: clock.tree.leaf_fanout). A trunk stage with "
-     "the leaf limit drives up to 24 leaves spread over the die on one net (ASAP7 liteeth: 617 um, 255 to 372 ps slew at "
-     "the leaf inputs)"},
+     "the leaf limit drives up to leaf_fanout leaves spread over the die on one net (ASAP7 liteeth at the former 24-leaf "
+     "default: 617 um, 255 to 372 ps slew at the leaf inputs)"},
     {"clock.tree.nets", "true", Synth_set_option::Kind::boolean,
      "keep placement edges on synthesized buffer and inverter clock branches up to clock.tree.leaf_fanout, and on the "
      "installed native clock tree, so clock buffers stay with their loads"},
@@ -2148,11 +2148,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with the virtual-tree model (timing.json designs[0].virtual_buffers). true: also realize them after GP when there "
      "is no global-route realization (the earlier flow). false: never (an error with after_gr). The fanout of the design's "
      "primary inputs is a virtual tree too: a synthesis-only run has no later stage, so auto and true build it there; "
-     "false keeps it virtual and times it with the same model"},
+     "false keeps it virtual and times it with the same model. Early realization also buffers derived clocks under clock.icg_fanout"},
     {"place.virtual_buffers.history", "false", Synth_set_option::Kind::boolean, "Reuse buffer counts, flop positions and routing shortages from this workdir."},
     {"place.pcrs.reset_after_gr", "false", Synth_set_option::Kind::boolean, "Realize PCRS reset distribution after data buffers and route reset nets last."},
     {"clock.tree.after_gr", "false", Synth_set_option::Kind::boolean,
-     "Build and site the clock on the selected global route before realizing data buffers. With the native mapper the gated clocks then stay whole (synth.clock.icg_fanout defaults to 0)."},
+     "Build and site the clock on the selected global route before realizing data buffers. With either mapper the gated clocks then stay whole (synth.clock.icg_fanout auto resolves to 0)."},
     {"place.virtual_buffers.gcell_plan", "auto", Synth_set_option::Kind::auto_boolean,
      "auto follows virtual_buffers.after_gr. Cut data buffer stages on global route vertices and charge them to the gate."},
     {"place.virtual_buffers.alternate_trees", "true", Synth_set_option::Kind::boolean,
@@ -2270,6 +2270,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "trees and keeps 16 for placement. Reset has its own limit (fanout.reset_max, default 18)"},
     {"fanout.audit", "false", Synth_set_option::Kind::boolean,
      "write mapped driver and sink pins, per-color limits, loads and violations to synth/fanout.json in a named workdir"},
+    {"fanout.clock_max", "8", Synth_set_option::Kind::integer,
+     "maximum clock loads per stage (2 to 30). Inherited by early gated-clock trees and PCRS leaf and trunk stages"},
     {"fanout.reset_max", "18", Synth_set_option::Kind::integer,
      "maximum loads per reset driver in mapped synthesis and placement, including PCRS stages. 0 follows fanout.max, "
      "otherwise at least 2. Leaves the data and clock limits unchanged"},
@@ -2421,16 +2423,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "(default 1: pass.lec "
      "cannot prove a mapped cascade of inferred gates yet)"},
     {"clock.icg_fanout", "auto", Synth_set_option::Kind::file,
-     "max register clock pins one clock net drives inside a mapped region (a clock gate's output, a region input another "
-     "region gates): past it the mapper deals the net out through a tree of the library's smallest buffer, either mapper. "
-     "0 leaves the net whole for the clock tree. auto: synth.fanout.max (when at least 2, else 16) in a synthesis-only run, 16 in a placed one, except 0 "
-     "when a later step owns the clock nets (synth.mapper=abc "
-     "with synth.place: CTS; synth.mapper=usyn with clock.tree.after_gr or place.virtual_buffers.after_gr: pcrs groups the "
-     "flops by position)"},
-    {"clock.icg_input_min", "8192", Synth_set_option::Kind::integer,
-     "register bits in the design past which the primary clock net is also dealt out through the clock.icg_fanout tree "
-     "(either mapper). The primary clock port is an ideal driver in a timer, so below this a tree only adds launch "
-     "latency (0 = always buffer it)"},
+     "maximum loads per derived clock driver before CTS. auto inherits fanout.clock_max on early realization and "
+     "leaves gated clocks whole for late realization. 0 disables early buffering, an explicit cap of at least 2 forces it"},
+    {"clock.icg_input_min", "off", Synth_set_option::Kind::file,
+     "opt into a primary clock tree before CTS at this register bit count (0 always, off leaves the primary clock for CTS)"},
     {"sdc", "", Synth_set_option::Kind::file, "PATH -- optional .sdc timing constraints handed to pass.opentimer"},
     {"spef", "", Synth_set_option::Kind::file, "PATH -- optional .spef parasitics handed to pass.opentimer"},
     // Lint (W/lint.json from `lhd compile` and `lhd synth`): synth.lint.<check>.enable plus the thresholds of each check.

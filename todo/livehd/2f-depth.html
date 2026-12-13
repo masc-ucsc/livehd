@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2f-depth — Flop-to-flop depth and delay</title>
+<link rel="stylesheet" href="../todo.css">
+<style>
+[id] { scroll-margin-top: 7rem; }
+.table-wrap { overflow-x: auto; }
+caption { text-align: left; font-weight: 600; margin-bottom: .45rem; }
+.numbers th, .numbers td { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.numbers tr > :first-child { text-align: left; }
+code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a>
+<a href="#pending">Plan</a><a href="#audit">Code audit</a><a href="#evidence">PicoRV32</a><a href="#unate">Unate logic</a><a href="#policy">Policy</a>
+<a href="#minion">Minion</a><a href="#rc">Wire RC</a><a href="#sources">ABC &amp; mockturtle</a><a href="#tests">Tests</a><a href="#review">Review</a></nav>
+<main>
+<h1><strong class="item-id">2f-depth</strong> Flop-to-flop depth and delay</h1>
+<p><span class="status">Reviewed draft · 2026-12-12</span>
+Reduce flop-to-flop delay in USYN and native tmap on failing and near-critical paths.
+Also target paths deeper than <strong>24 logic gates</strong>, even without timing constraints.</p>
+
+<h2>Depends on</h2>
+<p>None. Start with the existing mapper and timer. Coordinate fanout repair with
+<a class="xref" href="2f-fanmap.html">2f-fanmap</a> and late timing feedback with
+<a class="xref" href="2r-realization.html">2r-realization</a>.</p>
+
+<h2 id="pending">Subtasks — pending</h2>
+<p><strong>First determine where delay grows.</strong> Compare the same endpoints after the fastest
+cover, area recovery and peephole. If the initial cover already misses timing, try restructuring.
+If later passes lose margin, fix their timing bounds first. Check the result after fanout repair and sizing.</p>
+<ol>
+<li><a href="#a">A</a> + <a href="#b">B</a> · Measure the whole design and protect endpoints through trial selection.</li>
+<li><a href="#d">D</a> · Try arrival-aware balancing, selective logic duplication and one late-input split.</li>
+<li><a href="#c">C</a> · Map the alternatives together at 12 cuts before widening the search.</li>
+<li><a href="#e">E</a> + <a href="#f">F</a> · Use the remaining critical paths to guide cross-region and physical changes.</li>
+</ol>
+<p>Run the <a href="#g">G checks</a> at every step on PicoRV32 and
+<a href="#minion">Minion with SRAM macros</a>. Keep the current defaults during these experiments.</p>
+<ul class="subtasks">
+<li id="a"><strong>A — Measure depth, stages and polarity overhead across the whole design.</strong>
+  <ul>
+  <li>Trace from launch Q to capture D through the bound hierarchy. Carry depth through ports,
+  colors and reused regions. Keep each instance's path separate. Count only inputs that affect the
+  selected output of a multi-output cell.</li>
+  <li>Report the deepest structural path and the worst setup path separately. Save their launch,
+  capture, cell sequence, region crossings, buffer count, D-input/QN inverter count, cell delay and
+  wire delay. Report primary-input (with SDC input delay expressed in equivalent FO4 levels),
+  primary-output and macro paths separately from flop-to-flop paths.</li>
+  <li>Save per-output arrival and depth after each mapping step. Compare snapshots with the same
+  boundary conditions and delay model. Separate changes in cell, wire and buffer delay. Track endpoint
+  identities across trials even when the worst path changes. Repeat the <a href="#audit">inverter census</a>
+  on PicoRV32 at data/reset/clock caps 12/18/8 before prioritizing polarity work.</li>
+  </ul></li>
+<li id="b"><strong>B — Protect each endpoint during area recovery, peephole and USYN trial selection.</strong>
+  <ul>
+  <li>In <a href="../../pass/tmap/mapper.cpp"><code>Mapper::cover</code></a>, freeze
+  <code>max(wanted[i], delay_arr[i])</code> per constrained output after the first delay cover.
+  Tighten the bounds on passing outputs using the propagated <a href="#acceptance">slack guard</a>. For failing or over-depth
+  outputs, preserve the achieved arrival through recovery. Pass those bounds to
+  <a href="../../pass/tmap/peephole.cpp"><code>Peephole::rebuild</code></a> including latch inputs.
+  Recomputing them from a slower intermediate cover would hide the loss. With no per-output requirements
+  and a zero target, retain the existing worst-arrival fallback.</li>
+  <li>Propagate required time and remaining gate count backward. At a shared node take the
+  tightest constraint of each kind. If seven gates remain before capture, at most 17 of 24
+  can precede them. Pass both budgets through region boundaries.</li>
+  <li>Build the protected endpoint set from <strong>all raw violations (<code>slack &lt; 0</code>) ∪
+  window membership ∪ depth violations</strong> so a deep WNS never pushes smaller negative-slack
+  endpoints out of protection. Retain the pin pair, transition and timing relation for the arcs
+  that set arrival in selected cones, including ties. This feeds <a href="#d">D</a>.</li>
+  <li>For <code>tmap_trials=2</code>, evaluate both bound designs under identical constraints, fanout
+  repair, sizing and RC assumptions. Collect whole-design endpoint slack and depth before
+  <a href="../../pass/usyn/pass_usyn.cpp"><code>mapped_better</code></a> selects the winner.
+  Apply the <a href="#acceptance">acceptance rule</a> before gate count or area. Keep the incumbent
+  if a timed comparison loses coverage. For an untimed design, compare structural depth directly.
+  Measure the cost of evaluating both trials.</li>
+  </ul></li>
+<li id="c"><strong>C — Pass structural choices and delay polarity commitment in native tmap.</strong>
+  <ul>
+  <li>Carry <a href="../../pass/usyn/xag_choice.hpp"><code>Xag_choice</code></a> alternatives
+  through the logical graph and region partition into <code>tmap::Subject</code>. Include NPN4, DSD,
+  SOP, BDD, <a href="#unate">input and output mux alternatives</a>, factored logic and balanced
+  or skewed trees. Verify the leaf correspondence after
+  partitioning, normalize complemented members and reject cyclic choices. Merge non-dominated cuts
+  within each class. Retain the original network as a fallback.</li>
+  <li>Extend <a href="../../pass/tmap/mapper.cpp"><code>Mapper::select_exact</code></a>.
+  It already compares two direct gates with a gate plus an inverter. Keep fastest, shallowest and
+  cheapest matches per phase through the forward pass. Once downstream demand is known, retry the
+  driver under both constraints. Subtract the wire and inverter delay from the opposite phase's
+  deadline and one gate from its depth budget. Take the tighter value of each against the direct
+  phase's own limits. Recompute load and fanout from selected references.</li>
+  <li>Reserve space for useful 3–5-leaf cuts with no legal direct match so a parent can form a
+  legal 6-input cell. Respect <code>dont_use</code>. Compare legal two-stage decompositions with
+  <code>AO/OA + INV</code> using actual input polarities, timing arcs and loads.</li>
+  <li>Use the timer's <a href="#rc">virtual buffer tree</a> for load and delay estimates.
+  Raw subject fanout overcounts unused logic. Include input pin capacitance and slew. Compare the
+  minimum-area representative with a characterized unity-drive variant where available.</li>
+  <li>Measure all choice, polarity and pricing changes at the existing <strong>12-cut limit first</strong>
+  to isolate structural gains from cut-count cost. Then compare adaptive 16–32 cuts near the timing or
+  depth limit and 32–64 on violations, retaining the baseline cover as a fallback.</li>
+  </ul></li>
+<li id="d"><strong>D — Let USYN restructure critical cones using real arc slacks and arrivals.</strong>
+  <ul>
+  <li>Seed XAG arrivals from SDC input delays, register clock-to-Q and upstream region timing.
+  Keep structural depth separate. Pair early inputs first for associative AND, OR and XOR trees.
+  Preserve priority when restructuring mux chains. Compare each trial with the current mapper
+  before adding the <a href="#c">choice handoff</a>.</li>
+  <li>Reserve part of the existing <a href="../../pass/usyn/design_synth.cpp">search budget</a>
+  before general endpoint search spends it. Cover the cost of rebuilding the critical window,
+  generating alternatives and verifying them. If full-region cleanup runs out of credits, try the
+  reserved work on the original validated cone. Return unused credits and keep the incumbent
+  if the trial cannot finish. Account for the reservation on cache replay.</li>
+  <li>Compare the <a href="#unate">three mux and logic arrangements</a> on protected cones.
+  Try the original select and a different leaf chosen by measured arc slack, even when a mux
+  already drives the output. For each candidate, make one <a href="#sources">Shannon split</a>,
+  synthesize both cofactors and prefer unate branches when they map well. Use the deepest
+  contributing branch for untimed trials. Check the mapped result under both budgets.</li>
+  <li>Replace the <a href="../../pass/usyn/residual.cpp">whole-region cost guard</a> with bounded
+  local duplication on protected cones. Keep unrelated logic unchanged and recheck every affected
+  endpoint, including siblings of newly loaded inputs. Try arrival-ordered SOP and factored mux
+  trees on bounded 6–8-input non-XOR windows if simpler balancing leaves long chains.</li>
+  </ul></li>
+<li id="e"><strong>E — Cut region-boundary losses and feed timing back without oscillation.</strong>
+  <ul>
+  <li>After the first three steps, group residual violations by cause. Test the following
+  changes independently and only on paths with supporting evidence.</li>
+  <li>For carry chains, compare prefix implementations on 4–15-bit adders and incrementers, including
+  untimed depth violations. Compare Brent-Kung, Kogge-Stone and Sklansky. Try carry-save compression
+  for chained additions followed by one prefix adder. Preserve widths, signedness and truncations.</li>
+  <li>For overloaded launch Q pins, test
+  <a href="../../pass/synth/register_replicate.hpp"><code>synth.fanout.replicate</code></a>
+  separately from combinational duplication. Include clock, reset, enable and D loads, verify
+  replica equivalence and check setup and hold on both sides of the register.</li>
+  <li>Where region boundaries block profitable cuts, test selective suppression of
+  <a href="../../pass/synth/sharing_hint.cpp"><code>preserve_shared_cones</code></a>,
+  <code>pass.color.synth.join_trials</code> and <code>port_bypass</code> for USYN.
+  If the cap-12 census shows expensive phase crossings, try post-fanout inverter absorption across
+  ports, legal Q/QN alternatives and D-input polarity changes. Recheck all mixed-phase readers.</li>
+  <li>After fanout repair, sizing and full-design STA, follow the critical arcs from B. Narrow the
+  search along earlier inputs and trace depth independently. Trial multi-output cones across soft
+  color boundaries (initially 16–24 inputs and 256–512 nodes). Batch only disjoint changes, including
+  shared drivers and affected endpoints. Alternatively, apportion slack and depth across regions
+  using the same wire model in each. Repair fanout, resize affected cells and their drivers, then
+  recompute STA before accepting the batch.</li>
+  <li>Start with one recovery pass. Stop when no batch improves the objective or the work budget runs out.
+  Record each decision and the remaining violations. Include budgets and RC context in
+  cache keys.</li>
+  </ul></li>
+<li id="f"><strong>F — Carry restructuring into placement and global-route resynthesis.</strong>
+  <ul>
+  <li>Limit cold synthesis changes to selected cones. Check whether small off-path changes still
+  trigger DREAMPlace routability inflation
+  (<a href="../../pass/tmap/README.md#what-the-record-shows-and-what-it-does-not-2026-12-05">measured 8-seed amplification</a>).</li>
+  <li>Upgrade placed cone/color resynthesis (<a href="../../pass/place/resynthesize.cpp"><code>resynthesize.cpp</code></a>,
+  <code>io_resynth</code>, <code>color_resynth</code> and post-GR resynthesis). Compare existing
+  <code>native</code> and <code>native.area</code> covers with arrival-balanced,
+  cofactored and choice-mapped candidates against Steiner or global-route RC, gated by local gcell site and
+  pin headroom (<a class="xref" href="2r-realization.html">2r-realization</a>).</li>
+  </ul></li>
+<li id="g"><strong>G — Verify, ablate and guard defaults.</strong>
+  <ul>
+  <li>Keep every new policy behind opt-in flags until verified across the <a href="#tests">test matrix</a>
+  with matched constraints, fanout limits and placement seeds (4–8 matched global placement seeds per physical trial).
+  Check <code>lhd lec</code> equivalence, setup/hold timing, audited fanout and detailed-route completion
+  (including runtime of rejected trials) before proposing any default change for owner approval. Update
+  <a href="../../docs/acknowledgement.html"><code>acknowledgement.html</code></a> when landing algorithms
+  borrowed from <a href="#sources">ABC or mockturtle</a>.</li>
+  </ul></li>
+</ul>
+
+<h2>Subtasks — landed</h2>
+<p>None yet.</p>
+
+<h2 id="audit">Code audit — USYN and native tmap</h2>
+<div class="table-wrap">
+<table>
+<caption>Observed behavior and hypotheses to test</caption>
+<thead><tr><th>Where</th><th>Current behavior</th><th>Frequency impact &amp; fix</th></tr></thead>
+<tbody>
+<tr><td><a href="../../pass/tmap/mapper.cpp"><code>Mapper::cover</code></a> and
+<a href="../../pass/tmap/peephole.cpp"><code>Peephole::rebuild</code></a></td>
+<td>Both compute one worst <code>miss = max(arr[i] − wanted[i])</code> across all region outputs and add it to
+<em>every</em> output's required time. <code>Peephole::rebuild</code> (on by default) also scales one global
+<code>guard_ = 0.10 * latest</code> from the worst relaxed output.</td>
+<td>Measure whether a slow output causes recovery to spend a sibling's margin. The
+<a href="../../pass/tmap/README.md">routed Ibex regression</a> on four seeds (−73 to −621 ps)
+motivates the check. The cause remains open.</td></tr>
+<tr><td><a href="../../pass/timing/window.hpp"><code>window_limit</code></a> and
+<a href="../../pass/timing/engine.hpp"><code>Critical_arc</code></a></td>
+<td>When worst slack is deep negative (e.g. −100 ps on 500 ps), <code>window_limit</code> is −40 ps, so
+<code>window_score</code> returns −1 for a −10 ps failing sibling (dropping it from
+<code>tmap_backend</code> / <code>design_synth</code> <code>score &gt;= 0</code> checks).
+<code>Critical_arc</code> also drops the winning input/output pin pair and transition.</td>
+<td>Build the protected set from <code>(slack &lt; 0) ∪ window ∪ (depth &gt; max)</code> before capping search
+effort, and retain pin-pair, transition and relation identities (with ties) on <code>Critical_arc</code> so
+restructuring targets the exact arrival-setting edge.</td></tr>
+<tr><td><a href="../../pass/usyn/pass_usyn.cpp"><code>mapped_better</code></a>
+(<code>tmap_trials=2</code>)</td>
+<td>Compares the base network against <code>p1 + multi_rep</code> strictly by fewest combinational gates first,
+then area, using <code>maximum_region_delay</code> only when gates and area tie to 10<sup>−6</sup>.</td>
+<td><a href="../../pass/synth/mapped_cost.hpp"><code>Mapped_cost</code></a> has no whole-design
+endpoint timing or depth. A single gate saved can win despite a critical slowdown. Evaluate both
+designs before ranking them.</td></tr>
+<tr><td><a href="../../pass/usyn/xag_choice.hpp"><code>extract_choices</code></a> and
+<a href="../../pass/usyn/xag_opt.cpp"><code>optimize_choices</code></a></td>
+<td>USYN builds NPN4, DSD, SOP and BDD equivalence classes (<code>Xag_choice</code>) with both area-ranked and
+depth-ranked members, then collapses them to one proxy-scored DAG before tmap runs (<em>"No choices reach tmap"</em>).</td>
+<td>Against ABC without <code>&amp;dch</code>, native tmap is already within 3% unsized area. Passing choice
+classes directly into <code>tmap::Subject</code> lets the mapper pick fast/shallow structures on critical cones
+and compact structures elsewhere in one pass.</td></tr>
+<tr><td><a href="../../pass/tmap/mapper.cpp"><code>Mapper::enumerate</code></a> and
+<code>select</code></td>
+<td>Forward ranking uses the better phase and tracks no logic depth. Unmatched cuts rank at
+<code>kInf</code>. The exact-area round already compares direct and inverted implementations
+but picks each phase's preferred direct match before pricing the inverter.</td>
+<td>A cheaper, slower base gate can hide a faster gate that meets both phases' deadlines.
+Re-evaluate the driver with both constraints. Track whether pruning an unmatched intermediate
+cut loses a legal larger match.</td></tr>
+<tr><td><a href="../../pass/usyn/xag_balance.cpp"><code>balance_xag</code></a> and
+<a href="../../pass/usyn/residual.cpp"><code>optimize_residual</code></a></td>
+<td>Optional XAG balancing starts sources at level zero. It checks estimated total cost
+and each output's XAG depth. It lacks measured input arrivals and mapped loads.</td>
+<td>Check late inputs such as <code>mem_ready</code>. The balanced run lost margin on
+<code>cpu.instr.rs1[1]</code> even before duplication was enabled. Trace the actual changed arcs.</td></tr>
+<tr><td><a href="../../pass/synth/sharing_hint.cpp"><code>preserve_shared_cones</code></a> and
+<a href="../../lhd/lhd_kernel_synth.cpp"><code>join_trials</code></a></td>
+<td><code>tmap_sharing_fanout=16</code> carves shared ≤6-leaf scalar cones into separate colors even on critical
+paths. Only coarse <code>pass.abc</code> enables <code>port_bypass</code> by default. The driver skips
+<code>join_trials</code> for
+<code>pass.usyn</code> despite its region cache.</td>
+<td>Count blocked cut merges and lost inverter absorption at region ports. Compare selective
+joins with the unshared recipe on the same paths.</td></tr>
+<tr><td><a href="2f-fanmap.html#evidence">Polarity &amp; boundary feedback</a>
+(<a href="../../pass/tmap/README.md#physical-record"><code>README.md</code></a>)</td>
+<td>At <strong>data fanout 8192</strong>, PicoRV32 had 149 native inverters feeding D
+versus 54 for ABC, plus 182 native single-use gate → INV pairs with a blocked complement.
+These overlapping counts do not establish their cause. Separate boundary-remap experiments
+regressed TNS from −117 to −299 ns without consistent wire RC and slack allocation.</td>
+<td>Repeat both counts at data fanout 12, identify the timing-critical subset and check legal
+complements. Preserve <code>dont_use</code>. Account for each wire delay and each region's share
+of slack once.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="evidence">Design notes · PicoRV32</h2>
+<blockquote><p><strong>Why measure both?</strong> With duplication enabled, five flop endpoints
+exceeded 24 logic gates and eight missed setup. The two sets had no overlap. The
+<a href="../../pass/tmap/README.md#not-yet">Ibex and Minion sizing study</a> reports 64 and 70
+cells on the worst paths at 1,179 and 1,362 ps. Those counts include both registers. Recount the
+combinational logic before comparing them with the 24-gate target.</p></blockquote>
+<p>These measurements use existing options. <strong>No run enforced a depth target.</strong>
+For each of 608 flop D pins, trace the longest structural path from any flop Q.
+Logic depth counts mapped combinational cells including inverters, excluding identity buffers.
+Total stages also counts those buffers. A multi-input compound gate counts once.</p>
+<div class="table-wrap">
+<table class="numbers">
+<caption>Structural depth and failing setup endpoints</caption>
+<thead><tr><th>Mapping</th><th>Max logic</th><th>Max stages</th><th>Logic &gt;24</th><th>Fail setup</th><th>Both</th></tr></thead>
+<tbody>
+<tr><td>Baseline</td><td>25</td><td>26</td><td>21</td><td>36</td><td>21</td></tr>
+<tr><td>Timing targets</td><td>25</td><td>26</td><td>21</td><td>36</td><td>21</td></tr>
+<tr><td>Targets + balance</td><td>25</td><td>27</td><td>5</td><td>7</td><td>5</td></tr>
+<tr><td>Also allow duplication</td><td>25</td><td>28</td><td>5</td><td>8</td><td>0</td></tr>
+</tbody>
+</table>
+<table class="numbers">
+<caption>Whole-design mapped setup timing and cost</caption>
+<thead><tr><th>Mapping</th><th>WNS (ps)</th><th>TNS (ps)</th><th>Area (µm²)</th><th>BUF + INV</th><th>Time (s)</th></tr></thead>
+<tbody>
+<tr><td>Baseline</td><td>−12.83</td><td>−344.23</td><td>815.34</td><td>1,241</td><td>16.28</td></tr>
+<tr><td>Timing targets</td><td>−12.83</td><td>−344.23</td><td>815.34</td><td>1,241</td><td>16.18</td></tr>
+<tr><td>Targets + balance</td><td>−8.88</td><td>−28.96</td><td>813.04</td><td>1,253</td><td>17.48</td></tr>
+<tr><td>Also allow duplication</td><td>−9.64</td><td>−19.89</td><td>813.48</td><td>1,256</td><td>16.82</td></tr>
+</tbody>
+</table>
+</div>
+<p>The worst baseline setup path ran from <code>cpu.latched_branch</code> to
+<code>cpu.mem_rdata_q[28]</code> through 22 stages, including three buffers or inverters.
+Balancing brought that endpoint to +2.68 ps, but <code>cpu.instr.rs1[1]</code> fell from
++9.93 to −5.83 ps. The worst setup path now started at input <code>mem_ready</code>.
+Tracking only the previous worst path would miss both changes.</p>
+<details><summary>Run conditions and interpretation</summary>
+<p>One cold synthesis per row on the working tree based on <code>de5e93cfa</code> with
+the local clock fanout changes. PicoRV32 Pyrope, ASAP7 RVT FF, 500 ps clock and 20% I/O delays
+as in <a href="../../fanout1.md">fanout1.md</a>. USYN and native tmap, macro memory,
+four jobs, covers off, 12 cuts, sharing fanout 0, data/reset/clock caps 12/18/8,
+realized buffers and fanout audit enabled.</p>
+<p>Successive rows add <code>synth.timing.targets=true</code> with a 10% window,
+<code>pass.usyn.balance=true</code>, then <code>pass.usyn.balance_dup_limit=32</code>.
+The first two netlists were byte-identical. All runs had the same 727 timed setup endpoints
+and zero audited fanout violations. The first table counts flops whose D pin fails setup from
+any launch source. Its overlap column counts endpoints, even when different paths set the two
+limits. Structural paths can be unsensitizable. These trials did not check equivalence, hold
+closure or routed timing.</p>
+</details>
+
+<h2 id="unate">Unate logic and mux placement</h2>
+<p><strong>Which input arrives last?</strong> A late select can benefit from computing two
+functions in parallel and putting the mux at the output. If the select arrives early, input muxes
+can share one logic function. Keep both options and let native tmap also try compound gates.</p>
+<div class="table-wrap">
+<table>
+<caption>Three equivalent choices for the same five inputs</caption>
+<thead><tr><th>Structure</th><th>Expression</th><th>What to measure</th></tr></thead>
+<tbody>
+<tr><td>Input muxes</td><td><code>(s ? a : b) &amp; (s ? c : d)</code></td><td>Shared final logic and two select loads.</td></tr>
+<tr><td>Unate logic first</td><td><code>s ? (a &amp; c) : (b &amp; d)</code></td><td>One select load and the latest of the three mux arcs.</td></tr>
+<tr><td>Factored logic</td><td><code>(s &amp; a &amp; c) | (~s &amp; b &amp; d)</code></td><td>Compound-cell matches and the cost of both select polarities.</td></tr>
+</tbody>
+</table>
+</div>
+<p>USYN's <a href="../../pass/usyn/function.cpp">endpoint synthesis</a> accepts both unate and
+binate functions. A function is unate if each input has a consistent direction of influence.
+A binate input can raise or lower the output depending on the other inputs.
+The domino-derived <a href="../../pass/usyn/literal_stats.cpp"><code>literal_extract</code></a>
+experiment puts muxes before a shared template and defaults off. USYN also has
+<a href="../../pass/usyn/xag_representations.cpp">fixed-order BDD decomposition</a> and
+<a href="../../pass/usyn/sop_factor.cpp">SOP factoring by literal frequency</a>.
+Neither chooses the select by measured arrival.</p>
+
+<h3>What PicoRV32 already does</h3>
+<p>Each of the four runs above gave the same breakdown across 610 register endpoints. There were 231 nontrivial unate functions, 376 binate functions and
+3 trivial functions. <strong>326 of the 376 binate functions</strong> had at least one input
+whose two cofactors were both unate. The remaining 50 need a different decomposition to
+obtain unate branches. This census includes all selected endpoints. The structural depth
+study above counted 608 D pins on flop-to-flop paths.</p>
+<div class="table-wrap">
+<table class="numbers">
+<caption>Setup failures whose selected formula already ends in a mux</caption>
+<thead><tr><th>Mapping</th><th>Failing D pins</th><th>Output mux present</th></tr></thead>
+<tbody>
+<tr><td>Baseline</td><td>36</td><td>27</td></tr>
+<tr><td>Timing targets</td><td>36</td><td>27</td></tr>
+<tr><td>Targets + balance</td><td>7</td><td>3</td></tr>
+<tr><td>Also allow duplication</td><td>8</td><td>8</td></tr>
+</tbody>
+</table>
+</div>
+<p>All eight remaining failures already had a logical output mux. Trace the select and data
+arcs through mapping before deciding which leaf to split. A compound gate can absorb a mux,
+and the select may arrive earlier than the data.</p>
+<p><strong>Search coverage.</strong> In all four runs the 574-endpoint core region reported
+<code>residual rebuild budget</code>, zero choice classes and zero BDD nodes despite
+<code>multi_rep</code> being enabled in the selected trial.
+<a href="../../pass/usyn/cmos_cleanup.cpp">CMOS cleanup</a> can return before choice generation.
+Test the <a href="#d">reserved search budget</a> separately from mux placement so a skipped
+search is distinguishable from a search that found no faster implementation.</p>
+<details><summary>How to reproduce the counts from the saved reports</summary>
+<p>For each endpoint in <code>synth/qor.json.usyn.json</code>, evaluate its final cell formula
+on all independent assignments of its logical inputs. For each input, compare output values as the input changes
+from zero to one. If both directions occur, the function is binate. For each binate function,
+try every input as the select and repeat the test on the two cofactors. Count each qualifying
+endpoint once. Recognize an output mux when opposite
+polarities of one select control the two branches of an OR of products or its dual, with no other
+use of that select in either branch. This describes the formula before CMOS cleanup and mapping.</p>
+<p>Join endpoint names to single-sink D nets in <code>synth/fanout.json</code>. A shared net's
+worst slack cannot identify the failing sink. In each run the negative slacks on single-sink
+D nets sum to the setup TNS in <code>synth/timing.json</code> within 0.001 ps. Use per-pin STA
+if any failures remain unaccounted for. These observations establish search opportunities.
+The timing benefit of changing mux placement still needs measurement.</p>
+</details>
+
+<h2 id="minion">Minion with SRAM macros</h2>
+<p><strong>Run Minion alongside PicoRV32 from the baseline onward.</strong> PicoRV32 is the fast
+diagnostic. Use Minion to test whether critical cones still get search credits and whether depth
+and delay improvements survive on a large design. The designer reports that an industrial
+implementation reached <strong>3 GHz on TSMC 5 nm</strong> (about 333.3 ps per cycle).
+Record the actual library, corner, SRAM models, constraints and timing stage for every local result.
+ASAP7 timing cannot establish the frequency of the TSMC implementation.</p>
+<ol>
+<li>Start with the <a href="2f-fanmap.html">Minion Verilog benchmark</a>, its own SDC and the
+same ASAP7 RVT FF library for both mappers. Pin the RTL, tool build and constraints.
+Measure at the original period first. Run a separate 333.3 ps stress test on the core clock,
+preserving clock relationships, timing exceptions and I/O assumptions. Label the two runs separately.</li>
+<li><strong>Keep large memories as SRAM throughout.</strong> Inventory source arrays by instance,
+width, depth and ports. Preserve existing SRAM instances and their Liberty and LEF views.
+For inferred arrays, start with <code>--set synth.memory=sram --set synth.memory.max_bits=256</code>
+on both benchmarks. This experimental cutoff includes PicoRV32's 1 Kib array. Use identical
+macro timing and geometry across all variants. Generate fresh baselines under this policy.</li>
+<li><strong>Reject any run that expands a large memory into flops.</strong> Check the source
+inventory against <a href="../../lhd/lhd_kernel_synth.cpp"><code>W/synth/sram.txt</code></a>
+for generated macro types and the bound netlist for actual instances, including pre-existing
+macros. Verify capacity, ports and timing coverage again after resynthesis. Investigate missing
+arrays, unsupported memory semantics and unexpected register growth before comparing QoR.
+The <a href="../../pass/synth/memory_module.cpp">fold policy</a> can still lower unsupported arrays
+even in SRAM mode. Report a blocked case if a faithful SRAM model is unavailable.</li>
+<li>Report register-to-register, register-to-SRAM and SRAM-to-register paths separately.
+Keep macro timing arcs in STA and exclude SRAM internals from logic depth. Record SRAM instance
+count, total bits and macro area separately from logic area. Repeat the <a href="#unate">unate
+and mux census</a> on Minion, including search coverage and the slowest remaining paths.</li>
+</ol>
+
+<h2 id="policy">Proposed policy</h2>
+<p>Ship <code>synth.depth.max</code> opt-in first (<code>0</code> = off, preserving current default output
+per the defaults contract), targeting <code>synth.depth.max=24</code> as the candidate default once
+multi-seed routed benchmarks pass. Zero disables only depth-driven optimization. If a legal
+implementation still exceeds the target, report the excess and the reason. Never add a pipeline
+stage or change latency to meet it.</p>
+<p>Reuse <code>synth.timing.targets=true</code> and <code>synth.timing.window_percent</code>
+for timing-driven trials. Because <a href="../../pass/timing/window.hpp"><code>window_limit</code></a>
+can fall below zero when WNS is deep negative (e.g. −40 ps at 10% on a 500 ps budget with −100 ps WNS),
+explicitly construct the protected set from <strong>every negative-slack endpoint
+(<code>slack &lt; 0</code>) ∪ window membership ∪ depth violations</strong> before applying
+<code>synth.timing.max_cell_percent</code> to cap search work — never dropping a skipped violating
+sibling from the acceptance check. Increase search effort as excess levels grow. Give paths that
+violate both limits first access to the duplication budget.</p>
+<p id="duplication"><strong>Duplication budget.</strong> Try area-neutral or area-saving rewrites first
+on paths with comfortable slack. Sweep absolute limits of 0, 4 and 16 extra gates per cone, adding
+a 64-gate trial for timing failures. Independently sweep cumulative area growth limits of 0.25%
+and 1% relative to the original mapped design. Count all accepted changes, including added buffers,
+inverters, replicas and resizing. Recheck the total after each batch. These are experimental values.
+A percentage of a small cone's area can preclude even one useful copy.</p>
+<div class="table-wrap">
+<table>
+<caption>Candidate selection with a 24-gate target</caption>
+<thead><tr><th>Logic depth</th><th>Setup</th><th>First action</th></tr></thead>
+<tbody>
+<tr><td>12</td><td>Comfortable</td><td>Recover area and reduce wires within per-output budgets.</td></tr>
+<tr><td>12</td><td>Failing</td><td>Huffman-bypass late inputs or cofactor one late select, swap/push phase, reduce pin load and wire delay.</td></tr>
+<tr><td>23</td><td>Near deadline</td><td>Prefer a shallower choice cover or D-phase absorption at equal delay. Preserve the timing margin.</td></tr>
+<tr><td>32</td><td>Passing or untimed</td><td>Try area-neutral balancing and phase changes. Allow limited duplication if depth still exceeds 24.</td></tr>
+<tr><td>32</td><td>Failing</td><td>Try a late-input split and targeted duplication at 12 cuts.
+Then widen the search if a useful alternative was pruned.</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>Arrival and depth can favor different trees.</strong> If <code>a</code> arrives last, changing
+<code>(((a &amp; b) &amp; c) &amp; d)</code> to <code>a &amp; (b &amp; (c &amp; d))</code>
+cuts the path from <code>a</code> from three gates to one. The deepest path still has
+three gates. Put the skewed tree, a two-level balanced tree and a single library AND4 in the same
+<code>tmap::Subject</code> choice class, then price all three at the actual input arrivals and output load.</p>
+<p><strong>Area recovery and peephole example.</strong> Suppose two outputs must arrive by 500 ps.
+The fastest cover reaches them at 650 and 520 ps. Today <code>Mapper::cover</code> allows both to
+reach 650 ps. If peephole sees those original arrivals, its 65 ps guard still permits the second
+output to slow to 585 ps. Keep their separate bounds of 650 and 520 ps with
+zero slack give-back on both during recovery and peephole, and keep both on the restructuring list
+until they meet 500 ps.</p>
+<h3 id="acceptance">Acceptance after each trial</h3>
+<ul>
+<li>Require equivalence, consistent endpoint and timing coverage, and legal fanout. Reject new
+setup or hold failures, new depth violations and additional excess at any already deep endpoint.</li>
+<li>For a passing setup endpoint, measure <code>old_slack</code> on the original design
+so repeated batches cannot erode the guard. Require <code>new_slack ≥ min(old_slack, guard)</code>.
+Test guards of 2% and 5% of the applicable setup budget. At 500 ps with a 2% guard, a path
+at +5 ps must retain +5 ps and one at +30 ps must retain at least +10 ps. These are minimum
+bounds. A protected path that already has little slack can still improve.</li>
+<li>Start with no slowdown at failing endpoints. Evaluate a separate relaxation only for
+whole-design restructuring. A non-worst failing endpoint may lose at most
+<code>min(1 ps, 0.2% of its setup budget)</code> if WNS improves, TNS improves by at least
+five times the sum of losses, and the sum of the ten worst endpoint slacks improves.
+Use all endpoints if there are fewer than ten. Keep the recovery bounds in B unchanged.</li>
+<li>Among eligible trials, prefer better setup WNS, then TNS, less total depth excess and fewer
+over-limit endpoints. Break ties by area, wiring cost and gate count. In an untimed design,
+rank depth first and label the result untimed. Keep the incumbent if no trial improves it.</li>
+</ul>
+
+<h2 id="rc">Wire RC by stage</h2>
+<p>For each candidate, propagate the latest input arrival plus that input's wire delay and
+Liberty pin-to-output delay. Propagate depth independently from the deepest contributing input.
+The two inputs can differ. Evaluate the cover with the same wire model used to supply its boundary
+times. Otherwise the mapper can spend wire delay as slack, as seen in the
+<a href="../../pass/tmap/README.md#what-the-record-shows-and-what-it-does-not-2026-12-05">boundary feedback experiment</a>.</p>
+<ul>
+<li><strong>Before placement.</strong> Combine the <a href="../../lhd/lhd_kernel_synth.cpp">unplaced wire estimate</a>
+with the timer's <a href="../../pass/timing/engine.cpp">virtual buffer tree</a>. Share its branch,
+stage-load, slew and repeater calculations. Use the selected cover's actual sink pins and capacitance.
+With cap 12, twelve sinks need no buffer for fanout alone. A long wire can still need a repeater.
+Mark missing RC data explicitly.</li>
+<li><strong>During placement resynthesis.</strong> Use actual boundary times and loads.
+Rebuild Steiner RC for changed nets at candidate locations as in
+<a href="../../pass/place/resynthesize.cpp">placed cone resynthesis</a>. Keep unaffected parasitics
+and respect local gcell site headroom.</li>
+<li><strong>After routing.</strong> Use global-route topology when available and extracted RC
+for final comparison. Invalidate stale wire estimates on changed nets. Charge each load and
+wire delay once, including at region boundaries.</li>
+</ul>
+
+<h2 id="sources">What to borrow from ABC and mockturtle</h2>
+<p>These proposals come from the linked source revisions. Start with the existing 12-cut limit so
+we can measure the effect of better choices separately from the cost of keeping more cuts.</p>
+<ol>
+<li><strong><a href="#b">B</a> · Measure how much timing we give back.</strong>
+In <a href="https://github.com/lsils/mockturtle/blob/a113aa4491ffa6eac8ca99a93d81c365a45358d7/include/mockturtle/algorithms/emap.hpp#L2247-L2262">mockturtle's per-output mode</a>,
+a missed target becomes that output's achieved arrival for area recovery. Record arrival at each
+output after the delay round, area recovery and peephole. Carry the same bounds through both
+recovery steps. When <a href="../../pass/tmap/mapper.hpp">target is zero</a> and per-output requirements
+are absent, keep the delay round's worst arrival as the fallback. If the first cover is already too slow and recovery
+loses little, prioritize restructuring.</li>
+<li><strong><a href="#d">D</a> · Move one late input to the last gate.</strong>
+<a href="https://github.com/berkeley-abc/abc/blob/fbaae01487b05982739a5636df30687f41a10a2d/src/base/abci/abcSpeedup.c#L556-L585">ABC speedup follows critical edges</a>
+in a LUT network and <a href="https://github.com/berkeley-abc/abc/blob/fbaae01487b05982739a5636df30687f41a10a2d/src/base/abci/abcSpeedup.c#L410-L451">adds a mux of cofactors as a choice</a>.
+<a href="https://github.com/lsils/mockturtle/blob/a113aa4491ffa6eac8ca99a93d81c365a45358d7/include/mockturtle/algorithms/balancing/esop_balancing.hpp#L69-L89">Mockturtle's optional ESOP rewrite</a>
+splits on the highest-level leaf. For USYN, trace the least-slack arc back to a contributing leaf.
+For <code>((s &amp; a) | b) ^ c</code>, precompute <code>(a | b) ^ c</code> and <code>b ^ c</code>
+in parallel, then select with <code>s</code>. This works even when the original cone contains no mux.
+Start with one split per trial. Time all three mux arcs including select arrival, pin load and wire RC.
+Keep the original if the mapped mux or the extra loads erase the gain.</li>
+<li><strong><a href="#c">C</a> · Delay the polarity decision.</strong>
+ABC <a href="https://github.com/berkeley-abc/abc/blob/fbaae01487b05982739a5636df30687f41a10a2d/src/aig/gia/giaNf.c#L881-L895">adjusts the truth-table polarity when importing equivalent cuts</a>
+and <a href="https://github.com/berkeley-abc/abc/blob/fbaae01487b05982739a5636df30687f41a10a2d/src/aig/gia/giaNf.c#L1633-L1690">chooses delay or area matches on the backward walk</a>.
+Extend the existing exact-area comparison by retrying the base
+gate under the combined deadline. If a signal is due at 100 ps and its inverse at 95 ps, a 15 ps
+inverter path leaves only 80 ps for the driver. A cheap 90 ps gate misses that bound. A 75 ps gate plus
+the inverter may still beat two direct gates.</li>
+<li><strong><a href="#e">E</a> · Spend search effort on the arcs that set arrival.</strong>
+<a href="https://github.com/berkeley-abc/abc/blob/fbaae01487b05982739a5636df30687f41a10a2d/src/map/scl/sclUpsize.c#L123-L155">ABC's standard-cell sizing walk</a>
+reduces the remaining window as it follows earlier fanins. LiveHD already
+<a href="../../pass/timing/engine.cpp">computes slack per arc</a>, but its
+<a href="../../pass/timing/engine.hpp">Critical_arc</a> summary drops the pin identity.
+For a selected cone, retain the contributing pin pair, transition and timing relation, including
+ties. Trace depth independently so a fast, deep branch remains eligible.</li>
+</ol>
+<p><strong>Window regression to add.</strong> With a 500 ps budget and −100 ps worst slack, the
+<a href="../../pass/timing/window.hpp">current 10% window</a> ends at −40 ps. A sibling at −10 ps
+still fails. Build the protection set from raw violations, window membership and depth excess
+before capping the search. Verify that skipping work on the sibling never drops it from acceptance.</p>
+
+<h2 id="tests">Test and experiment plan</h2>
+<ul>
+<li><strong>Depth &amp; polarity accounting.</strong> Build 23-, 24- and 25-gate chains, a 64-gate chain
+across three regions, and a shared definition at different incoming depths. Add an identity
+buffer, a mid-cone inverter and a D-input inverter next to a Q/QN flop separately. Check logic depth,
+total stages, region-crossing counts and witness paths.</li>
+<li><strong>Mux placement and select choice.</strong> Check all 32 assignments of the
+<a href="#unate">five-input example</a>. Sweep select and data arrivals independently.
+Include an existing output mux with a late data leaf, a cone with no mux and a binate function
+such as three-input parity whose single splits still have binate branches. Verify equivalence
+and compare actual cell arcs, select fanout, wire delay, duplication and depth after mapping.
+Report when different expressions map to the same cover.</li>
+<li><strong>Search coverage.</strong> Reproduce a region where the residual rebuild exhausts
+its allowance. At fixed total work and 12 cuts, compare no reservation, reservation with the
+existing choices, then reservation with timing-guided splits. Count protected cones reached,
+candidates generated, verified, mapped and accepted, and refusals by reason. Check cold and
+warm replay, runtime, WNS/TNS and depth on PicoRV32 and Minion. Track the eight PicoRV32 endpoints
+from the earlier duplication run even if their slack changes under the new memory model.</li>
+<li><strong>Late-input rewrite.</strong> Exhaust all 16 input patterns of the
+<a href="#sources">four-input example</a>. Sweep the arrival of <code>s</code> from early to late,
+then increase the mux select delay and the load on shared <code>b</code>. Check both a measured win
+and a rejection. Repeat with a second endpoint using the complemented result and check its slack.</li>
+<li><strong>Per-output bounds, window protection, choices &amp; <code>dont_use</code> cuts.</strong> Verify a
+2-output region (650 ps and 520 ps against 500 ps) keeps 520 ps through both <code>Mapper::cover</code> and
+<code>Peephole::rebuild</code>, and verify the 500 ps / −100 ps WNS / −10 ps sibling case keeps the −10 ps
+violation in the protected acceptance set while retaining tied <code>Critical_arc</code> pin pairs. Test a
+6-input legal cell whose 5-input sub-cone is <code>dont_use</code> (ASAP7 <code>AOI32xp33</code> pattern) so
+intermediate cut survival forms the 6-input match, plus <code>AO32 + INV</code> splitting into 2 inverting
+stages when legal with the available input phases. Test the <a href="#sources">80 ps driver
+deadline</a> with both direct phases available and with a required inverter.</li>
+<li><strong>Whole-design selection.</strong> Compare two trials where saving one gate improves
+the maximum region delay but worsens an endpoint across two regions. Reject the slower trial.
+Repeat with missing timing coverage, then with both trials untimed and one exceeding 24 gates.
+Inject losses separately during area recovery and peephole and check the per-stage report.</li>
+<li><strong>Slack and area limits.</strong> Test the +5 ps and +30 ps cases at a 10 ps guard,
+including an unchanged +5 ps endpoint. Allow one copy in a small cone, then reject a second
+independent change that would exceed the cumulative area limit after fanout repair.</li>
+<li><strong>Fanout model and polarity census.</strong> Check 11, 12, 13, 144 and 145 sinks at
+cap 12 against the timer with short wires, then add a long-wire repeater case. Compare virtual
+and realized trees. Repeat the PicoRV32 inverter counts for native and ABC at data caps 12 and
+8192 with reset/clock caps 18/8, identical libraries, timing constraints and cover settings.
+Separate D-input inverters, QN readers and blocked complements. Report slack and overlap.</li>
+<li><strong>Timing pressure &amp; arrival-seeded USYN.</strong> Test shallow slow paths, deep fast paths,
+a primary input with 20% SDC input delay (<code>mem_ready</code> pattern), a late mux select cofactored to
+one final mux, priority chains, narrow 8..12-bit adders under untimed depth pressure, and reconvergent
+outputs where global duplication hurts a sibling endpoint unless cone-selective guards are active.
+Exercise missing SDC, false paths, multicycle paths and multiple clocks.</li>
+<li><strong>Mapping, boundaries and RC.</strong> Compare a wide AO2222 or AOI333 with narrower alternatives,
+and check cross-region cone remapping without boundary slack oscillation. Move a replicated load far enough
+to reverse the timing preference. Check virtual and realized fanout, incremental replay and a cold rebuild.
+Prove equivalent outputs and next state with <code>lhd lec</code>.</li>
+<li><strong>Benchmarks.</strong> Use PicoRV32 and <a href="#minion">Minion</a> as the primary pair
+with 12 cuts and data/reset/clock caps of 12/18/8. Extend the comparison to Ibex, Dino, RocketTile
+and HighTide SHA3 / NVDLA. Compare current native, ABC and each subtask
+(B, D, C, E, F) isolated and combined at depth targets off, 16, 20, 24 and 32. Report maximum, p99 and
+median logic/stage depth, total excess levels, D-side inverters, violating endpoints, setup and hold
+WNS/TNS, area, replicas, BUF/INV, wire length, runtime (including rejected trials) and peak memory.
+Route promising cases across 4–8 matched GP seeds and include incomplete or failed routes.</li>
+</ul>
+
+<h2 id="review">Decisions for review</h2>
+<ol>
+<li><strong>Should the 24-gate target count inverters and exclude identity buffers as proposed, or
+should every realized data stage count?</strong><br>
+Count mapped combinational cells including inverters, excluding identity buffers. Report physical
+buffer stages separately. This rewards phase absorption and leaves room for necessary buffering.
+Compare virtual and realized counts before proposing any separate stage limit.</li>
+<li><strong>How much replication should a deep but passing path get?</strong><br>
+Use the <a href="#duplication">absolute per-cone and cumulative design limits</a>. Choose limits
+from the measured depth, timing, area and route tradeoffs. Evaluate register copies separately.</li>
+<li><strong>How much slack can a rewrite spend?</strong><br>
+Start with the <a href="#acceptance">strict acceptance rule</a>. Compare the bounded trade on
+already failing paths as a separate experiment. Report each endpoint that lost margin.</li>
+<li><strong>Should USYN's <code>Xag_choice</code> equivalence classes cross into <code>pass/tmap</code>
+through the persisted <code>.usyn</code> artifact or an in-memory choice-Lnet channel?</strong><br>
+Start with an optional in-memory channel through <code>Lnet</code> and <code>tmap::Subject</code>.
+Rebuild choices deterministically after logical cache hits. Include the choices and their polarity
+in mapped cache identity. Check cold and warm results, preserve <code>tmap=none</code> emission,
+and retain both full trials as controls until the choice handoff matches their coverage.</li>
+</ol>
+</main>
+</body>
+</html>

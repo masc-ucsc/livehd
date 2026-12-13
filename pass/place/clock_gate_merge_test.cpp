@@ -903,7 +903,23 @@ TEST_F(ClockGateMerge, GateDirectlyDrivesFlopsAfterMergeWhenArrivalAndElectrical
   EXPECT_STREQ(limited.report["gate_leaf_trials"][0]["decision"].GetString(), "infeasible_clock_tree");
   EXPECT_EQ(limited.buffers.size(), 2u);
 }
+TEST_F(ClockGateMerge, DefaultClockCapBoundsTheGateAndAllTreeStages) {
+  opts.clock_gate_leaf_trials = 1;
+  opts.clock_gate_clone_trials = 2;
+  const auto run = build(copy_fixture(), 10, 0, 1, copy_sdc);
+  size_t clocks = 0;
+  for (const auto& net : run.placed.floorplan.nets) {
+    if (net.use == "CLOCK") {
+      ++clocks;
+      EXPECT_LE(net.connections.size(), 1u + 8u) << net.name.str();
+    }
+  }
+  EXPECT_GT(clocks, 4u);
+}
+
 TEST_F(ClockGateMerge, LocalCopyPreservesOtherClockLeaves) {
+  // This case needs exactly two leaves on the 28-flop gate to exercise last_gate_leaf.
+  opts.clock_source_fanout = opts.clock_leaf_fanout = 24;
   auto fp = copy_fixture();
   auto control = build(fp, 10, 0, .05, copy_sdc);
   opts.clock_gate_clone_trials = 2;

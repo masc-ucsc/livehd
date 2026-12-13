@@ -224,9 +224,6 @@ std::vector<uint8_t> fanout_roles(const fast::Bound_graph& bound, const fast::Fa
                                   const std::vector<uint32_t>& gate_of) {
   const auto& netlist = *bound.netlist;
   std::vector<uint8_t> roles(netlist.nets());
-  if (binding.roles.empty()) {
-    return roles;
-  }
   std::vector<uint32_t> parent(netlist.nets());
   std::iota(parent.begin(), parent.end(), 0u);
   const auto root = [&](uint32_t n) {
@@ -236,6 +233,8 @@ std::vector<uint8_t> fanout_roles(const fast::Bound_graph& bound, const fast::Fa
     }
     return n;
   };
+  // Of each buffer or inverter cell: its input pin and its output net.
+  std::vector<std::pair<uint32_t, uint32_t>> stage(netlist.cells(), {kNone, kNone});
   for (uint32_t c = 0; c < netlist.cells(); ++c) {
     const auto gate = gate_of[netlist.type_of(c)];
     if (gate == kNone || (!cells.cells().is_identity(gate) && !cells.cells().is_inverter(gate))) {
@@ -245,15 +244,62 @@ std::vector<uint8_t> fanout_roles(const fast::Bound_graph& bound, const fast::Fa
     const auto in = netlist.pin(c, type.inputs.front()), out = netlist.pin(c, type.output);
     if (in != kNone && out != kNone && netlist.net_of(in) != kNone && netlist.net_of(out) != kNone) {
       parent[root(netlist.net_of(out))] = root(netlist.net_of(in));
+      stage[c] = {in, netlist.net_of(out)};
     }
   }
+  // A clock role from the binding seeds the downstream walk below instead of the union: through the union it would
+  // reach a data net that feeds an inverter in front of clock pins.
+  std::vector<uint32_t> clock_seeds;
   for (const auto& [driver, role] : binding.roles) {
     if (const auto n = netlist.net_of(driver); n != kNone) {
-      roles[root(n)] |= role;
+      roles[root(n)] |= role & ~attrs::signal_clock;
+      if (role & attrs::signal_clock) {
+        clock_seeds.push_back(n);
+      }
     }
   }
   for (uint32_t n = 0; n < roles.size(); ++n) {
     roles[n] = roles[root(n)];
+  }
+  // The structure marks clocks too: an ICG output, and a net with a clock pin among its loads. An ICG that drives
+  // only buffers, and the inner stages of its tree, have no clock pin of their own, so the role flows down buffers
+  // and inverters. Up a stage only a net that feeds nothing else is a clock: a data net that also feeds an inverter
+  // in front of latch enables keeps its data cap.
+  std::vector<uint8_t> clock(netlist.nets());
+  std::vector<uint32_t> work;
+  const auto mark = [&](uint32_t n) {
+    if (!clock[n]) {
+      clock[n] = 1;
+      work.push_back(n);
+    }
+  };
+  const auto clock_load = [&](uint32_t pin) {
+    const auto& [in, out] = stage[netlist.cell_of(pin)];
+    return netlist.pin_type(pin).clock || (in == pin && clock[out]);
+  };
+  for (uint32_t n = 0; n < roles.size(); ++n) {
+    const auto driver = netlist.driver_of(n);
+    if ((driver != kNone && netlist.types().type(netlist.type_of(netlist.cell_of(driver))).clock_gate)
+        || std::ranges::any_of(netlist.sinks_of(n), [&](auto pin) { return netlist.pin_type(pin).clock; })) {
+      mark(n);
+    }
+  }
+  std::ranges::for_each(clock_seeds, mark);
+  while (!work.empty()) {
+    const auto n = work.back();
+    work.pop_back();
+    roles[n] |= attrs::signal_clock;
+    for (const auto pin : netlist.sinks_of(n)) {
+      if (const auto& [in, out] = stage[netlist.cell_of(pin)]; in == pin) {
+        mark(out);
+      }
+    }
+    if (const auto driver = netlist.driver_of(n); driver != kNone) {
+      const auto& [in, out] = stage[netlist.cell_of(driver)];
+      if (out == n && !clock[netlist.net_of(in)] && std::ranges::all_of(netlist.sinks_of(netlist.net_of(in)), clock_load)) {
+        mark(netlist.net_of(in));
+      }
+    }
   }
   return roles;
 }
@@ -261,7 +307,7 @@ std::vector<uint8_t> fanout_roles(const fast::Bound_graph& bound, const fast::Fa
 Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string_view top, const fast::Report_inputs& inputs, const Match_library& cells,
                                         uint32_t data_max, Design_fanout_options options) {
   Design_fanout_stats stats;
-  uint32_t max_fanout = std::max(data_max, options.reset_max);
+  uint32_t max_fanout = std::max({data_max, options.reset_max, options.icg_fanout});
   if (max_fanout < 2) {
     return stats;
   }
@@ -339,6 +385,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     const auto& netlist = *bound.netlist;
     std::set<Key> listed; // sinks already in an entry (a second occurrence of
                           // their region)
+    std::set<Key> primary_clock_keys;  // filled before the net loop, read by settle
     // The mapper's cell behind every type of the binding, and its delay as a
     // line over its load.
     const auto &types = netlist.types();
@@ -368,6 +415,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       uint32_t context;
       hhds::Pin_class from, pin;
       float ff;
+      bool entry;  // false: the load stays a load of the net itself (see primary_clock_keys)
     };
     std::vector<Behind> found;
     std::vector<std::pair<Key, uint32_t>> behind;
@@ -746,6 +794,10 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
             add(sink, loads);
             continue;
           }
+          if (is_clock && primary_clock_keys.contains(key_of(inner))) {
+            add(sink, std::max<uint64_t>(1, loads_inside(*inner_ctx)));  // every load inside is a plain load here
+            continue;
+          }
           std::vector<hhds::Pin_class> loads;
           bool wired = false; // a load inside carries the bit further: wiring,
                               // a module instance
@@ -890,6 +942,11 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
            (tree.uses.empty() || tree.uses.front().weight <= max_fanout))) {
         return total;
       }
+      if (is_clock && depth > 0 && primary_clock_keys.contains(key_of(pin))) {
+        // The primary clock reads this pin too: the level above deals out its loads, past the cap when one use has more.
+        left_over |= !dry && total > max_fanout;
+        return total;
+      }
       const auto kept =
           std::clamp<uint64_t>((total + max_fanout - 1) / max_fanout,
                                std::min<uint64_t>(2, tree.budget), tree.budget);
@@ -914,34 +971,73 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     };
     const auto limits = fanout_limits(bound, data_max);
     const auto roles = fanout_roles(bound, binding, cells, gate_of);
+    // The definition pins that carry a primary clock in some occurrence, from its loads up through the module inputs.
+    // A cell there would sit on the primary clock in that occurrence before clock distribution, so a gated clock that
+    // reaches the same definition elsewhere neither enters nor builds a tree there: its tree stays in its own region.
+    if (options.icg_fanout >= 2) {
+      std::set<std::pair<Key, uint32_t>> climbed;
+      for (const auto& [driver, source] : binding.sources) {
+        const auto net = netlist.net_of(driver);
+        if (!source.primary || net == kNone || !(roles[net] & attrs::signal_clock)) {
+          continue;
+        }
+        const auto source_key = key_of(source.pin);
+        for (const auto sink : netlist.sinks_of(net)) {
+          const auto cell = netlist.cell_of(sink);
+          const auto& node = bound.cell_node[cell];
+          if (node.is_invalid()) {
+            continue;
+          }
+          auto from = node.get_sink_pin(netlist.pin_type(sink).name).get_driver_pin();
+          auto ctx = bound.cell_context[cell];
+          while (!from.is_invalid() && key_of(from) != source_key && climbed.emplace(key_of(from), ctx).second) {
+            primary_clock_keys.insert(key_of(from));
+            const auto& path = bound.context_paths[ctx];
+            if (!from.get_master_node().is_input_node() || ctx == 0 || path.empty()) {
+              break;
+            }
+            const auto parent = context_of.find(path_key(ctx, path.size() - 1));
+            const auto graph = library.get_graph(path.back().site_gid);
+            if (parent == context_of.end() || !graph) {
+              break;
+            }
+            const auto inst = graph->get_node(hhds::Class_index{path.back().site_value});
+            if (inst.is_invalid()) {
+              break;
+            }
+            from = inst.get_sink_pin(gu::pin_name_of(from)).get_driver_pin();
+            ctx = parent->second;
+          }
+        }
+      }
+    }
     for (uint32_t net = 0; net < netlist.nets(); ++net) {
       const auto driver = netlist.driver_of(net);
       const auto sinks = netlist.sinks_of(net);
-      const bool reset = (roles[net] & attrs::signal_reset) && !(roles[net] & attrs::signal_clock);
-      max_fanout = reset && options.reset_max ? options.reset_max : limits[net];
-      bool wide = sinks.size() > max_fanout;
-      if (max_fanout < 2 || driver == kNone || sinks.size() < 2 || (!wide && (!buffer_line || !session || reset))) {
+      const bool clock = roles[net] & attrs::signal_clock;
+      const bool reset = !clock && (roles[net] & attrs::signal_reset);
+      max_fanout = clock ? options.icg_fanout : reset && options.reset_max ? options.reset_max : limits[net];
+      if (max_fanout < 2 || driver == kNone) {
+        continue;
+      }
+      const auto clock_pins = binding.memory_clocks.find(driver);
+      const size_t loads = sinks.size() + (clock_pins == binding.memory_clocks.end() ? 0 : clock_pins->second.size());
+      const bool wide = loads > max_fanout;
+      if (loads < 2 || (!wide && (!buffer_line || !session || reset || clock))) {
         continue;
       }
       const auto driver_cell = netlist.cell_of(driver);
       const auto& driver_node = bound.cell_node[driver_cell];
-      bool clock = (roles[net] & attrs::signal_clock) != 0;
-      for (const auto sink : sinks) {
-        clock |= netlist.pin_type(sink).clock;
-      }
       hhds::Pin_class root;
       int root_bit = 0;
       bool bus = false;
       auto ctx = bound.cell_context[driver_cell];
-      if (clock) {
-        continue; // clock trees (including explicitly disabled ICG trees) have their own policy
-      }
       if (const auto at = binding.sources.find(driver); at != binding.sources.end()) {
         if (!wide) {
           continue;
         }
         const auto& source = at->second;
-        if (source.primary && (options.virtual_inputs || !inputs.virtual_input_buffer.empty())) {
+        if (source.primary && (clock || options.virtual_inputs || !inputs.virtual_input_buffer.empty())) {
           continue;
         }
         stats.inputs += source.primary;
@@ -983,9 +1079,11 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         if (from.is_invalid() || key_of(from) == driver_key) {
           continue; // next to the driver
         }
-        const auto key = key_of(from);
+        // A load behind a definition pin of the primary clock counts on its own: no entry takes it.
+        const bool entry = !clock || !primary_clock_keys.contains(key_of(from));
+        const auto key = entry ? key_of(from) : key_of(pin);
         behind.emplace_back(key, bound.cell_context[cell]);
-        found.push_back({key, bound.cell_context[cell], from, pin, ff});
+        found.push_back({key, bound.cell_context[cell], from, pin, ff, entry});
       }
       if (behind.empty() && !wide) {
         continue;
@@ -1021,6 +1119,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         ++stats.weak;
       }
       for (const auto &load : found) {
+        if (!load.entry) {
+          continue;
+        }
         auto &entry = entries[load.key];
         entry.cap = std::min(entry.cap, max_fanout);
         entry.clock |= clock;

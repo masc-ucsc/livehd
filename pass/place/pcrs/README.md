@@ -38,7 +38,7 @@ Supply a JSON object mapping physical clock-net names to activity fractions in [
 `pcrs_clock.json` records the baseline, each survivor, saved area, timing and decision.
 
 With `synth.clock.tree.gate_leaf_trials=1`, PCRS also tries using an integrated gate as the leaf driver for a group
-of 6–30 flops. The existing gate drives the clock pins directly when its characterized fanout, capacitance and
+of six flops up to the clock source limit. The existing gate drives the clock pins directly when its characterized fanout, capacitance and
 slew permit the load and propagated timing passes the same endpoint and arrival checks. Trials run after gate merging.
 `gate_leaf_trials` in the report shows the decision and area saved by each trial, and `gate_leaf_sinks` lists the
 flop pins driven by each accepted gate. The default trial budget is zero.
@@ -87,7 +87,12 @@ The graph and the DEF passed to final legalization contain the same clock connec
 
 Balancing (`synth.clock.tree.balance`, on by default) inserts physical clock buffers on early arms. The planner propagates downstream insertion through integrated and recognized discrete clock gates and characterized clock buffers and inverters. A retained phase pin contributes its downstream delay even when it remains on the existing clock source. A `synth.clock.tree.arrival_targets` JSON object can assign a pin an internal `insertion_ps` and a relative `wanted_ps`. Setting only `wanted_ps` preserves the internal delay from Liberty. Set `insertion_ps` to zero to override it explicitly. Within each chunk the balanced planner groups ordinary pins by downstream plus internal delay minus the requested arrival. The requested range within an ordinary group is at most half the shortest characterized buffer stage. When multiple arrival bands compete in a chunk, ordinary pins can share a leaf only when their modeled pin-to-pin wire-delay spread also fits that window. A coupled phase fork retains one leaf. Leaf fitting still enforces electrical and geometric limits. Explicitly isolated sinks keep dedicated leaves. Different explicit drive requests on a shared balanced leaf split only that leaf. Pins in the same discrete gate fork must request compatible drives. The provisional placement anchors use the same arrival groups. The reported target skew measures the spread of effective arrivals across buffered and retained pins, including downstream and internal insertion and each pin’s requested arrival offset. The scheduler checks a balanced candidate against the nominal tree and keeps the nominal tree when an endpoint, electrical or offset bound fails. If the nominal timing check is unsupported, the scheduler skips the balanced trial. The clock manifest lists the SDC, clock-phase or gate-check reason under `useful_skew.unsupported_checks`.
 
-Set `synth.clock.tree.leaf_fanout` (default 24, range 2–30) and `synth.clock.tree.leaf_radius_um` (default 0, unlimited) to bound grouping. The fanout limit applies to the stages PCRS plans. Pins that stay on the existing source count against that source's own Liberty limits.
+`synth.fanout.clock_max` (default 8, range 2–30) limits the clock source, including each ICG output.
+Retained pins and the root buffer input share that budget. PCRS moves excess retained pins into the tree,
+respecting tighter Liberty limits. The leaf limit `synth.clock.tree.leaf_fanout=auto` inherits the clock cap.
+An explicit value from 2 to 30 sets the leaf size independently. Trunks inherit the leaf limit unless
+`synth.clock.tree.trunk_fanout` tightens it. Set `synth.clock.tree.leaf_radius_um` to bound the leaf radius
+(default 0, unlimited).
 
 Set `synth.clock.tree.max_slew_ps` to bound the estimated transition each planned stage delivers to its loads. At the default of 0 the only bound is the library's `max_transition`, and the planner picks the smallest buffer that meets it, so long trunk stages can run at that limit. A target makes the planner use a stronger buffer or split the group. The existing clock source keeps its library limit. A target that no buffer can meet on a single load fails the build with the usual "no legal clock driver" message.
 

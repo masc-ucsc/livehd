@@ -1452,11 +1452,6 @@ uint64_t memory_max_bits(const Options& opts) {
   return bits;
 }
 
-bool usyn_keeps_gated_clocks_whole(const Options& opts) {
-  return str_tools::parse_bool(synth_set(opts, "place.virtual_buffers.after_gr", "auto")).value_or(false)
-         || str_tools::parse_bool(synth_set(opts, "clock.tree.after_gr", "false")).value_or(false);
-}
-
 void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::Eprp_dict& labels) {
   // Concurrency is lhd.jobs alone (0 = the available CPUs): ABC's worker cap follows it; its RAM admission still
   // gates each worker.
@@ -1496,34 +1491,8 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
       labels["memory"] = "auto";
     }
   }
-  // synth.clock.icg_fanout=auto. A placed netlist goes on to clock-tree synthesis (OpenROAD CTS after the DEF
-  // handoff), which owns every clock net. ABC's clock fanout tree (past synth.clock.icg_input_min register bits even
-  // on the primary clock) splits one clock into hundreds of pre-buffered 16-sink nets that CTS can only balance net
-  // by net: on NVDLA partition_p it left 1 ns of skew and hold repair ran out of buffers (RSZ-0060). The native
-  // placement timer treats clock networks as ideal, so the tree buys placement nothing. With usyn, PCRS groups the
-  // gated-clock sinks by placement in both the mixed and late-clock flows. An explicit cap wins.
-  if (synth_set(opts, "clock.icg_fanout", "auto") == "auto") {
-    if (method == "pass.abc") {
-      const auto place = synth_set(opts, "place", "false");
-      if (!place.empty() && place != "false" && place != "0" && place != "off") {
-        labels["icg_fanout"] = "0";
-      }
-    }
-    if (method == "pass.usyn" && usyn_keeps_gated_clocks_whole(opts)) {
-      labels["icg_fanout"] = "0";
-    }
-    // A synthesis-only netlist keeps its clock tree, and its stages hold the design's fanout cap (synth.fanout.max)
-    // like every other net.
-    const auto place = synth_set(opts, "place", "false");
-    if (!labels.contains("icg_fanout") && (place.empty() || place == "false" || place == "0" || place == "off")) {
-      const auto cap = synth_set(opts, "fanout.max", "16");
-      char* end = nullptr;
-      const auto n = std::strtoul(cap.c_str(), &end, 10);
-      if (end != cap.c_str() && *end == '\0' && n >= 2) {
-        labels["icg_fanout"] = std::to_string(n);
-      }
-    }
-  }
+  // Use the same effective cap in both mappers, the design-wide sweep and the restart manifest.
+  labels.try_emplace("icg_fanout", synth_set(opts, "clock.icg_fanout", "auto"));
   // The shared clock fraction applies when an SDC actually defines a clock.
   // Explicit mapper budgets win; an explicit fraction without a clock is an
   // error, while an untimed/default invocation remains supported.
@@ -1573,10 +1542,6 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
         labels[label] = v;
       }
     }
-  }
-  // synth.clock.icg_fanout=auto was resolved above: the mapper keeps its own default.
-  if (const auto it = labels.find("icg_fanout"); it != labels.end() && it->second == "auto") {
-    labels.erase(it);
   }
   // synth.fanout.trees=auto: the mapper builds no fanout trees. Synthesis deals every wide net out through the balanced
   // tree a virtual buffer node stands for. A synthesis-only run keeps that tree in its netlist; a placed run

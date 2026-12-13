@@ -85,7 +85,7 @@ struct Clock_source {
 };
 
 struct Clock_limits {
-  size_t fanout = 24;
+  size_t fanout = 8;
   double wire_ff_um = 0, wire_ohm_um = 0;
   double radius_um = 0;                                        // optional hard limit for leaf groups
   size_t repeater_sites = std::numeric_limits<size_t>::max();  // absolute placement capacity

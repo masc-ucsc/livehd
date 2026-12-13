@@ -51,6 +51,7 @@ struct Design_fanout_stats {
 
 struct Design_fanout_options {
   uint32_t reset_max = 0;  // zero inherits the data policy
+  uint32_t icg_fanout = 0;  // derived clocks only, zero leaves their loads for CTS
   bool timing = true;      // false binds connectivity without running STA
   bool virtual_inputs = false;
 };

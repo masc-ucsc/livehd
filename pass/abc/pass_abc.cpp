@@ -170,17 +170,8 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
   // delay. A cap of 16 bounds the mapped dino fanouts that originally exposed
   // the extrapolation. Nets driven by NATIVE (unblasted) nodes never reach ABC
   // and keep their fanout regardless.
-  m.add_label_optional("icg_fanout",
-                       "max register clock pins one clock net drives inside a region (a region input or a clock gate's "
-                       "output): past it the net is dealt out through a tree of the library's smallest buffer. One ICG or "
-                       "input on thousands of flops is an unbuffered net that dominates gate-level timing (0 disables; the "
-                       "synth.clock.icg_fanout spelling, whose auto is 0 with synth.place=true: CTS owns the clock nets of a placed netlist)",
-                       "16");
-  m.add_label_optional("icg_input_min",
-                       "register bits in the design past which the primary clock net is also dealt out through the "
-                       "icg_fanout buffer tree. The primary clock port is an ideal driver in a timer, so below this a tree "
-                       "only adds launch latency (0 = always buffer it; the synth.clock.icg_input_min spelling)",
-                       "8192");
+  m.add_label_optional("icg_fanout", "maximum loads per derived clock stage (0 defers to CTS, synth.clock.icg_fanout)", "8");
+  m.add_label_optional("icg_input_min", "primary clock tree threshold in register bits (off defers to CTS, 0 always)", "off");
   m.add_label_optional("max_fanout",
                        "cap the fanout of every net ABC maps, by appending `buffer -N <n>; dnsize {B}` to the "
                        "built-in flows (0 disables the tail, sizing included). A custom `flow` places `{F}` -- the bare "
@@ -948,8 +939,8 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
   // No silent fallback: a mis-typed cap would quietly change every mapped
   // netlist's fanout and, through it, every reported delay.
-  uint64_t icg_fanout = 16;
-  if (auto s = std::string{var.get("icg_fanout", "16")}; !s.empty()) {
+  uint64_t icg_fanout = 8;
+  if (auto s = std::string{var.get("icg_fanout", "8")}; !s.empty()) {
     const char* b = s.data();
     const char* e = s.data() + s.size();
     auto [p, ec] = std::from_chars(b, e, icg_fanout);
@@ -958,12 +949,12 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
       livehd::diag::err("pass.abc", "bad-icg-fanout", "syntax").msg("synth.clock.icg_fanout '{}' must be auto, 0 (off) or an integer >= 2", s).fatal();
     }
   }
-  uint64_t input_clock_min = 8192;
-  if (auto s = std::string{var.get("icg_input_min", "8192")}; !s.empty()) {
+  std::optional<uint32_t> input_clock_min;
+  if (auto s = std::string{var.get("icg_input_min", "off")}; s != "off") {
     const char* b = s.data();
     const char* e = s.data() + s.size();
-    auto [p, ec] = std::from_chars(b, e, input_clock_min);
-    if (ec != std::errc{} || p != e || input_clock_min > std::numeric_limits<uint32_t>::max()) {
+    auto [p, ec] = std::from_chars(b, e, input_clock_min.emplace());
+    if (ec != std::errc{} || p != e) {
       livehd::diag::err("pass.abc", "bad-icg-fanout", "syntax").msg("synth.clock.icg_input_min '{}' is not an integer", s).fatal();
     }
   }
@@ -1125,7 +1116,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   opts.post_fanout = fanout_trees == "post" ? opts.max_fanout : 0;
   opts.post_cap_only = var.get("fanout_cap_only", "false") == "true";
   opts.icg_fanout = static_cast<uint32_t>(icg_fanout);
-  opts.input_clock_min = static_cast<uint32_t>(input_clock_min);
+  opts.input_clock_min = input_clock_min;
   opts.area_relax_pct = static_cast<uint32_t>(area_relax_pct);
   opts.area_flow = area_flow;
   opts.reg_margin = reg_margin;

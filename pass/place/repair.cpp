@@ -19,6 +19,7 @@
 #include <set>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
@@ -2779,6 +2780,14 @@ size_t write_def_fanout(const physical::Floorplan& frame, const Result& state, c
   const auto& tech = options.technology().lef;
   const auto networks = fanout_networks(frame, state, options);
   const auto limits = owner_limits(options, *state.graph);
+  // PCRS bounds the buffers it inserts by the leaf limit (trunk stages only tighter). Every other clock driver
+  // (a port, an ICG, a discrete gate or inverter, a divider flop) is a tree source under the clock source limit.
+  std::unordered_set<std::string> stages;
+  for (auto node : state.graph->body().nodes()) {
+    if (node.attr(attrs::pcrs_clock_buffer).has()) {
+      stages.emplace(node.get_name());
+    }
+  }
   std::unordered_map<std::string_view, const physical::Macro*> components;
   for (const auto& c : frame.components) {
     const auto m = tech.macros.find(c.macro);
@@ -2827,7 +2836,15 @@ size_t write_def_fanout(const physical::Floorplan& frame, const Result& state, c
     }
     const bool clock = networks.clock[i];
     const bool reset = networks.reset[i];
-    auto cap = clock ? 0u : reset ? options.reset_fanout : options.virtual_buffer_fanout;
+    // Before CTS a primary clock has no tree to audit. Once installed, check sources and generated stages.
+    unsigned cap = reset ? options.reset_fanout : options.virtual_buffer_fanout;
+    if (clock) {
+      cap = 0;
+      if (driver && options.has_physical_clock_tree()) {
+        const bool stage = driver->instance != "PIN" && stages.contains(driver->instance.str());
+        cap = stage ? options.clock_leaf_fanout : options.clock_source_fanout;
+      }
+    }
     if (limits && driver && !reset && !clock) {
       if (auto it = limits->find(driver->instance.view()); it != limits->end()) {
         cap = std::min(cap, it->second);
@@ -2840,7 +2857,7 @@ size_t write_def_fanout(const physical::Floorplan& frame, const Result& state, c
       status = "unresolved";
       ++unresolved;
     } else if (cap && loads > cap) {
-      const bool pending = held && !reset;
+      const bool pending = held && !reset && !clock;
       status = pending ? "deferred" : "over";
       deferred += pending;
       ++over;

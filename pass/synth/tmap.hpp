@@ -29,9 +29,9 @@ struct Tmap_options {
   bool boundary = true;         // static + exact boundary re-size
   // A derived clock net (a clock gate's output, a region input another region gates) past this many register clock pins
   // is dealt out through minimum buffers, in netlist order; 0 leaves the net whole for a clock tree built from positions.
-  uint32_t icg_fanout = 16;
+  uint32_t icg_fanout = 8;
   // Register bits in the design past which the primary clock net gets the icg_fanout tree too (synth.clock.icg_input_min).
-  uint32_t input_clock_min = 8192;
+  std::optional<uint32_t> input_clock_min;  // absent leaves the primary clock for CTS
   bool port_bypass = false;     // a region output reads the root of its buffer chain
   // A resetless register with a power-on `initial` value maps to a plain DFF cell and drops the value
   // (synth.drop_init); otherwise it stays a native flop, which physical synthesis cannot place.

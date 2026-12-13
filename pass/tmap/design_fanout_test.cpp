@@ -2,6 +2,7 @@
 #include "design_fanout.hpp"
 
 #include <format>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -708,6 +709,188 @@ TEST(DesignFanout, ResetRoleCrossesRegionsAndInversionEvenWithoutTiming) {
       EXPECT_LE(Design::widest(*top), 3u);
       EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, data_max, policy).nets, 0u);
     }
+  }
+}
+
+TEST(DesignFanout, GatedClockAcrossRegionsLeavesThePrimaryClockWhole) {
+  // The reader definition is instantiated on the gated clock and on the primary clock. With two flops per reader an
+  // entry buffer inside it would put a cell on the primary clock too: the gated tree has to stay in the top.
+  for (const unsigned flops : {1u, 2u}) {
+    for (const unsigned count : {7u, 8u, 9u, 65u}) {
+      SCOPED_TRACE(std::format("{} flops x {} readers", flops, count));
+      Design d;
+      d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), R"(
+        cell(ICG) { area : 2; clock_gating_integrated_cell : latch_posedge;
+          latch(IQ, IQN) { enable : "!CK"; data_in : "EN"; }
+          pin(CK) { direction : input; clock_gate_clock_pin : true; }
+          pin(EN) { direction : input; clock_gate_enable_pin : true; }
+          pin(GCK) { direction : output; clock_gate_out_pin : true; function : "CK & IQ"; } }
+        cell(FF) { area : 4; ff(IQ,IQN) { next_state : "D"; clocked_on : "CLK"; }
+          pin(CLK) { direction : input; clock : true; }
+          pin(D) { direction : input; }
+          pin(Q) { direction : output; function : "IQ"; } }
+      )");
+      auto icg = d.library.create_io("ICG");
+      icg->add_input("CK", 1);
+      icg->add_input("EN", 2);
+      icg->add_output("GCK", 3);
+      auto ff = d.library.create_io("FF");
+      ff->add_input("CLK", 1);
+      ff->add_input("D", 2);
+      ff->add_output("Q", 3);
+      auto reader = d.library.create_io("reader");
+      reader->add_input("clk", 1);
+      for (unsigned f = 0; f < flops; ++f) {
+        reader->add_output(std::format("q{}", f), static_cast<hhds::Port_id>(f + 2));
+      }
+      auto leaf = reader->create_graph();
+      for (unsigned f = 0; f < flops; ++f) {
+        auto state = gu::create_typed_node(*leaf, Ntype_op::Sub);
+        state.set_subnode(ff);
+        state.attr(hhds::attrs::name).set(std::format("s{}", f));
+        leaf->get_input_pin("clk").connect_sink(state.create_sink_pin("CLK"));
+        gu::create_const(*leaf, *Dlop::create_integer(0)).connect_sink(state.create_sink_pin("D"));
+        auto q = state.create_driver_pin("Q");
+        gu::set_ubits(q, 1);
+        q.connect_sink(leaf->get_output_pin(std::format("q{}", f)));
+      }
+
+      auto io = d.library.create_io("top");
+      io->add_input("clk", 1);
+      io->add_input("en", 2);
+      hhds::Port_id port = 3;
+      for (unsigned i = 0; i < 2 * count; ++i) {
+        for (unsigned f = 0; f < flops; ++f) {
+          io->add_output(std::format("y{}_{}", i, f), port++);
+        }
+      }
+      auto top = io->create_graph();
+      auto gate = gu::create_typed_node(*top, Ntype_op::Sub);
+      gate.set_subnode(icg);
+      gate.attr(hhds::attrs::name).set("gate");
+      auto primary = top->get_input_pin("clk");
+      primary.connect_sink(gate.create_sink_pin("CK"));
+      top->get_input_pin("en").connect_sink(gate.create_sink_pin("EN"));
+      auto gated = gate.create_driver_pin("GCK");
+      gu::set_ubits(gated, 1);
+      for (unsigned i = 0; i < 2 * count; ++i) {
+        auto r = gu::create_typed_node(*top, Ntype_op::Sub);
+        r.set_subnode(reader);
+        r.attr(hhds::attrs::name).set(std::format("r{}", i));
+        (i < count ? gated : primary).connect_sink(r.create_sink_pin("clk"));
+        for (unsigned f = 0; f < flops; ++f) {
+          auto output = r.create_driver_pin(std::format("q{}", f));
+          gu::set_ubits(output, 1);
+          output.connect_sink(top->get_output_pin(std::format("y{}_{}", i, f)));
+        }
+      }
+      const tmap::Design_fanout_options policy{.icg_fanout = 8, .timing = false};
+      EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 2, {.timing = false}).buffers, 0u);
+      const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 0, policy);
+      EXPECT_EQ(stats.buffers > 0, count * flops > 8);
+      EXPECT_EQ(stats.inverters, 0u);
+      EXPECT_EQ(stats.over, 0u);
+      // The primary clock still reaches its readers, and inside the shared definition every flop, directly.
+      EXPECT_EQ(primary.out_edges().size(), count + 1);
+      EXPECT_EQ(Design::buffers(*leaf), 0);
+      EXPECT_EQ(leaf->get_input_pin("clk").out_edges().size(), flops);
+      // Every stage of the gated clock drives at most icg_fanout flops or tree cells.
+      const auto stage_loads = [&](const hhds::Pin_class& pin) {
+        size_t loads = 0;
+        for (const auto& edge : pin.out_edges()) {
+          loads += edge.sink.get_master_node().get_name().starts_with("xf") ? 1 : flops;
+        }
+        return loads;
+      };
+      EXPECT_LE(stage_loads(gated), 8u);
+      for (auto node : top->body().nodes()) {
+        if (node.get_name().starts_with("xf")) {
+          for (const auto& pin : node.out_pins()) {
+            EXPECT_LE(stage_loads(pin), 8u) << node.get_name();
+          }
+        }
+      }
+      std::ostringstream out;
+      EXPECT_EQ(tmap::audit_design_fanout(out, *top, d.inputs, d.cells, 0, policy).over, 0u);
+      EXPECT_NE(out.str().find(R"("kind":"icg","role":"clock")"), std::string::npos);
+      EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 0, policy).buffers, 0u);
+    }
+  }
+}
+
+TEST(DesignFanout, ADataNetFeedingAClockInverterKeepsItsDataCap) {
+  // One driver: 20 data loads and an inverter whose output clocks two flops. Only the inverter's output is a clock;
+  // the driver's own net keeps the data cap even when derived clocks are left whole (icg_fanout 0), also when the
+  // mapper tagged the inverter's output as a clock.
+  for (const bool tagged : {false, true}) {
+    Design d;
+    d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), R"(
+    cell(FF) { area : 4; ff(IQ,IQN) { next_state : "D"; clocked_on : "CLK"; }
+      pin(CLK) { direction : input; clock : true; }
+      pin(D) { direction : input; }
+      pin(Q) { direction : output; function : "IQ"; } }
+  )");
+    auto ff = d.library.create_io("FF");
+    ff->add_input("CLK", 1);
+    ff->add_input("D", 2);
+    ff->add_output("Q", 3);
+    constexpr int data_loads = 20;
+    auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    hhds::Port_id port = 2;
+    for (int i = 0; i < data_loads; ++i) {
+      io->add_output(std::format("y{}", i), port++);
+    }
+    for (int f = 0; f < 2; ++f) {
+      io->add_output(std::format("q{}", f), port++);
+    }
+    auto top = io->create_graph();
+    const auto driver = d.cell(*top, "INVx1", "drv");
+    top->get_input_pin("a").connect_sink(driver.create_sink_pin("A"));
+    auto net = driver.create_driver_pin("Y");
+    for (int i = 0; i < data_loads; ++i) {
+      const auto load = d.cell(*top, "INVx1", std::format("l{}", i));
+      net.connect_sink(load.create_sink_pin("A"));
+      load.create_driver_pin("Y").connect_sink(top->get_output_pin(std::format("y{}", i)));
+    }
+    const auto clock_inverter = d.cell(*top, "INVx1", "ckinv");
+    net.connect_sink(clock_inverter.create_sink_pin("A"));
+    auto clock = clock_inverter.create_driver_pin("Y");
+    if (tagged) {
+      gu::add_signal_roles(clock, attrs::signal_clock);
+    }
+    for (int f = 0; f < 2; ++f) {
+      auto state = gu::create_typed_node(*top, Ntype_op::Sub);
+      state.set_subnode(ff);
+      state.attr(hhds::attrs::name).set(std::format("s{}", f));
+      clock.connect_sink(state.create_sink_pin("CLK"));
+      gu::create_const(*top, *Dlop::create_integer(0)).connect_sink(state.create_sink_pin("D"));
+      auto q = state.create_driver_pin("Q");
+      gu::set_ubits(q, 1);
+      q.connect_sink(top->get_output_pin(std::format("q{}", f)));
+    }
+    const tmap::Design_fanout_options policy{.icg_fanout = 0, .timing = false};
+    std::ostringstream before;
+    EXPECT_GT(tmap::audit_design_fanout(before, *top, d.inputs, d.cells, 16, policy).over, 0u);
+    rapidjson::Document report;
+    report.Parse(before.str().c_str());
+    ASSERT_FALSE(report.HasParseError()) << before.str();
+    std::map<std::string, std::string> role;
+    for (const auto& entry : report["nets"].GetArray()) {
+      role[entry["driver"].GetString()] = entry["role"].GetString();
+    }
+    EXPECT_EQ(role["drv.Y"], "data");
+    EXPECT_EQ(role["ckinv.Y"], "clock");
+
+    const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 16, policy);
+    EXPECT_EQ(stats.nets, 1u);
+    EXPECT_GT(stats.buffers, 0u);
+    EXPECT_EQ(stats.over, 0u);
+    EXPECT_LE(net.out_edges().size(), 16u);
+    EXPECT_LE(Design::widest(*top), 16u);
+    EXPECT_EQ(clock.out_edges().size(), 2u);  // the derived clock is left to CTS
+    std::ostringstream after;
+    EXPECT_EQ(tmap::audit_design_fanout(after, *top, d.inputs, d.cells, 16, policy).over, 0u) << after.str();
   }
 }
 

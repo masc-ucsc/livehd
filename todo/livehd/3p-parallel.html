@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TODO 3p-parallel — Parallel synthesis, placement and routing</title>
+<link rel="stylesheet" href="../todo.css">
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a><a href="#work">Milestones</a><a href="#measure">Evaluation</a></nav>
+<main>
+<h1><strong class="item-id">3p</strong> Parallel synthesis, placement and routing</h1>
+<p>Run large designs through detailed routing in one local <code>lhd synth</code> invocation.
+Keep stable physical chunks across stages and schedule independent work as soon as its own inputs are ready.
+Use the same controls for the GUI, scripts and agents. Retain <code>lhd synth chunk</code> for inspection and manual experiments.</p>
+
+<h2>Depends on</h2>
+<ul><li><a class="xref" href="3c-chunking.html">3c</a> supplies the crossing tree and seam verification needed for H. Earlier stages can proceed independently.</li></ul>
+
+<h2 id="work">Subtasks — pending</h2>
+<ul class="subtasks">
+<li><strong>B — Unify admission and observation.</strong>
+<ul><li>Extend the existing job manager across placement, synthesis
+and routing. Give tasks stable IDs, dependencies, resource reservations, progress and a recorded outcome.
+</li><li>Let the browser and socket clients read the same graph, timeline, active workers, wait reasons and replay decisions.
+</li><li>Support asynchronous control, pause, resume and checkpoint selection. Fetch geometry on demand. Headless execution
+must make progress without a viewer.</li></ul></li>
+<li><strong>C — Schedule synthesis by color.</strong>
+<ul><li>Reuse the ABC region lanes and audit USYN admission separately.
+</li><li>Deduplicate compatible regions before dispatch. Preserve deterministic readback, cache hits and per-color timing.
+</li><li>Check the serial and parallel netlists for equivalence.</li></ul></li>
+<li><strong>D — Choose and preserve the floorplan.</strong>
+<ul><li>Extend chunk guidance to accept a partial or complete seed
+and independent preferences or locks on membership, geometry, IO and density. Complete uncovered logic automatically.
+</li><li>Keep explicit targets and compatible prior plans. Rank feasible cuts by runtime imbalance, bytes, area, macro fit,
+pin capacity, crossing wire and critical paths. Diagnose impossible locks. Report changes against the seed.</li></ul></li>
+<li><strong>E — Integrate local placement into the full flow.</strong>
+<ul><li>Reuse one mapped physical view.
+</li><li>Run macro workers concurrently, batch IO proposals from all incident owners and retain bus order and layer constraints.
+</li><li>Measure alternative contacts against equally advanced frozen controls. Start final placement on each stable interface.
+</li><li>Assemble positions with unique ownership, containment and legality checks. Preserve the downstream timing and placement state.</li></ul></li>
+<li><strong>F — Allow bounded speculation and repartitioning.</strong>
+<ul><li>Use spare capacity for one provisional stage ahead.
+</li><li>Keep provisional results private until all consumed revisions validate. Cancel obsolete work at safe points and
+count discarded CPU time. If only B and C change their common interface, preserve A and D.
+</li><li>Adapt speculation to measured rejection rates. Require estimated remaining savings to cover replay, transfer
+and synchronization costs, except when a physical constraint requires repair.</li></ul></li>
+<li><strong>G — Coordinate physical closure.</strong>
+<ul><li>Exchange arrival times, required times and loads.
+</li><li>Run local optimization and affected-color remapping before growth. Keep global clock and route decisions coherent.
+</li><li>Distinguish placement feedback, virtual buffers, realization, legalization and the actual global route gate.
+</li><li>Recheck after sizing, clock and hold edits.</li></ul></li>
+<li><strong>H — Subdivide detailed routing.</strong>
+<ul><li>Reserve crossing tracks and route independent interiors
+with rule-aware conflict halos. Schedule boundary repairs as neighbors finish. Carry out
+<a href="3c-chunking.html">3c cross-chunk routing</a> for shared data trees and feedthroughs.
+</li><li>Verify assembled geometry and connectivity, roll back failed changes and extract setup and hold on the delivered design.</li></ul></li>
+</ul>
+
+<h2>Subtasks — landed</h2>
+<ul class="subtasks">
+<li><strong>A — Managed placement queue and worker timeline.</strong> <span class="status landed">landed</span>
+<ul>
+<li>The <a href="../../pass/place/README.md#comparing-physical-chunk-placements">managed chunk workflow</a>
+runs independent macro and final tasks under the exported local job limit. Each final waits for its own
+required macro handoff. The GUI and <code>resources</code> API share worker intervals and peak concurrency.
+This covers frozen-contact CLI and GUI placement. Ordinary whole-flow placement, speculative execution and
+automatic IO renegotiation remain pending.</li>
+<li>In a local eight-SRAM check with three chunks, <code>lhd.jobs=2</code> and <code>--workers 8</code>,
+the first final worker overlapped the last macro worker by 83 ms. The batch took 0.38 s with two workers at peak.
+This checks scheduling only. Eyeriss and routed performance remain unmeasured.
+The <code>lhd_placement_macro_smoke</code> fixture checks the limits and handoffs.
+<code>lhd_placement_chunks_smoke</code> delays one macro until a peer finishes and exercises failure propagation.</li>
+</ul></li></ul>
+
+<h2>Design notes</h2>
+<h3>First design and partitions</h3>
+<p>Start with HighTide Eyeriss on ASAP7. Compare one physical chunk per group in the 2 × 2 cluster array
+against a fifth region for shared logic. Check actual mapped hierarchy, SRAM inventory and crossing demand before choosing a plan.
+Use smaller designs to measure overhead. Keep external benchmarks out of LiveHD test dependencies.</p>
+<table>
+<thead><tr><th>Work</th><th>Unit of parallelism</th><th>Shared decision</th></tr></thead>
+<tbody>
+<tr><td>Mapping and remapping</td><td>Independent colors or dependent groups of colors</td><td>Boundary timing, reuse, deterministic assembly</td></tr>
+<tr><td>Macro and cell placement</td><td>Physical chunks with fixed exterior and versioned IOs</td><td>Ownership, area, timing and boundary capacity</td></tr>
+<tr><td>Clock and global routing</td><td>Local subtrees and independent regions</td><td>Skew, topology, crossing reservations and the whole-chip capacity check</td></tr>
+<tr><td>Detailed routing</td><td>Adaptive tiles and independent repairs within each chunk</td><td>Crossings, conflicts, connectivity, geometry and extracted timing</td></tr>
+</tbody></table>
+
+<h3>Execution model</h3>
+<p>The coordinator owns the accepted design and dependencies. The local executor owns admission.
+Each machine resolves its own <code>lhd.jobs</code> (zero selects available CPUs) and RAM limits.
+Charge nested threads against the same allowance. Account for the producer, resident design, concurrent workers
+and each worker's independent memory budget. Releasing a task frees its resources immediately.</p>
+<p>Give priority to required work that unblocks other stages. Start long or uncertain work early,
+use measured costs when available and keep dispatching when an estimate is missing.
+Combine small tasks when dispatch dominates. Split a slow task only if the remaining work can be divided safely.
+Changing the job count alone should preserve a good partition and compatible results.</p>
+<p>Keep task inputs immutable. Identify the operation, design, build, configuration, seed, affected region and
+interface revisions. Return artifact references, metrics and progress. Resolve references locally in memory
+or in the workdir. Repeated delivery must be safe. Reject stale results at publication and resume failed attempts
+from the last compatible checkpoint. A future remote executor can fetch missing artifacts, retain local data and expose
+the same operations over REST. Keep networking, service discovery and a distributed store out of this implementation.</p>
+
+<h2>Replay boundaries</h2>
+<table>
+<thead><tr><th>When a change is accepted</th><th>Recompute first</th></tr></thead>
+<tbody>
+<tr><td>Initial floorplan or changed core dimensions</td><td>Replan, allowing splits, joins, reshaping and transfers subject to locks.</td></tr>
+<tr><td>Macro pose or ownership</td><td>Revisit affected chunks and incident ports. Split only if local repair is inadequate.</td></tr>
+<tr><td>Shared contact or timing change</td><td>Update incident owners and affected timing paths. Prefer local refinement during final placement.</td></tr>
+<tr><td>Global congestion</td><td>Demonstrate a bottleneck before adjusting a boundary. Compare with an unchanged control.</td></tr>
+<tr><td>Detailed routing conflict</td><td>Keep physical ownership. Revisit conflicting branches and neighboring tiles only.</td></tr>
+</tbody></table>
+
+<h2 id="measure">Evaluation</h2>
+<p>Pin the build, inputs, seed, clock constraints, utilization, technology, effort and physical plan.
+Sweep <code>lhd.jobs=1,2,4,8,16</code> where available. Compare the same chunk plan serially and in parallel,
+then compare four and five chunks against the existing unchunked flow. Separate cold and warm runs.
+Use both a fixed pre-route DEF and an independently placed netlist with stable colors.
+Include deliberate delays, failed workers, stale IO, duplicate delivery, hard memory limits and a single-chunk control.</p>
+<p>Report wall and CPU time by stage, peak memory, concurrency, idle time, transfer bytes, cache reuse,
+prediction error, retries and wasted speculation. Compare frequency, setup and hold, density, area,
+wirelength, overflow, opens and DRC. Require complete detailed routing and final verification for a closure claim.
+Preserve frequency and density when evaluating runtime gains.</p>
+
+</main>
+</body>
+</html>

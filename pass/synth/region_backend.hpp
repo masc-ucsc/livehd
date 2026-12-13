@@ -59,7 +59,7 @@ struct Driver_options {
   // smallest buffer, `icg_fanout` sinks per buffer, level by level. One net on
   // thousands of flops is unbuffered and dominates every gate-level timing report
   // (minion: a 1.5-2.5 ns ICG output as the whole critical path). 0 disables.
-  uint32_t icg_fanout = 16;
+  uint32_t icg_fanout = 8;
   // synth.fanout.trees=post: a mapped region's data nets past this many loads are dealt out through a balanced tree of the
   // library's smallest buffer after mapping (fanout_trees.hpp), and the mapper builds none. 0: the mapper's own buffering.
   uint32_t post_fanout = 0;
@@ -77,7 +77,7 @@ struct Driver_options {
   // many that the unbuffered port slews every clock pin (minion: 25k flops on one
   // port). Trees are built under a primary clock net only past this many register
   // bits in the source graph; a derived clock (gate output) is always bounded.
-  uint32_t input_clock_min = 8192;
+  std::optional<uint32_t> input_clock_min;  // absent leaves the primary clock for CTS
   // Optional region hook, and its identity in the region-cache recipe (two
   // regions with equal logic but different hook settings never share a body).
   Region_hook region_hook;

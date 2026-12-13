@@ -234,11 +234,11 @@ bool read_options(const Eprp_var& var, Options& options) {
     mapping.post_cap_only = var.get_stage("fanout_cap_only", "false") == "true";
     mapping.input_trees = var.get_stage("input_trees", "false") == "true";
   }
-  if (!read("icg_fanout", "16", mapping.icg_fanout) || mapping.icg_fanout == 1) {
+  if (!read("icg_fanout", "8", mapping.icg_fanout) || mapping.icg_fanout == 1) {
     return invalid_option("icg_fanout", "synth.clock.icg_fanout: auto, 0 (no clock fanout tree) or an integer in [2, 4294967295]");
   }
-  if (!read("icg_input_min", "8192", mapping.input_clock_min)) {
-    return invalid_option("icg_input_min", "synth.clock.icg_input_min: an integer in [0, 4294967295]");
+  if (var.get_stage("icg_input_min", "off") != "off" && !read("icg_input_min", "off", mapping.input_clock_min.emplace())) {
+    return invalid_option("icg_input_min", "synth.clock.icg_input_min: off or an integer in [0, 4294967295]");
   }
   mapping.pre = std::string(var.get_stage("tmap_pre", "&dch -f -C 500"));
   if (mapping.pre == "timing") {
@@ -832,16 +832,8 @@ void Pass_usyn::setup() {
                        "size every tmap region against its partition environment, then re-size each in place against the "
                        "exact stitched loads/drivers (exact re-size needs delay and an NLDM Liberty)",
                        "false");
-  m.add_label_optional("icg_fanout",
-                       "max register clock pins one derived clock net drives inside a tmap region (a clock gate's output, a "
-                       "region input another region gates): past it the net is dealt out, in netlist order, through a tree of "
-                       "the library's smallest buffer. 0 leaves the net whole, for a clock tree that groups the flops by "
-                       "position (synth.clock.tree; the synth.clock.icg_fanout spelling)",
-                       "16");
-  m.add_label_optional("icg_input_min",
-                       "register bits in the design past which the primary clock net is also dealt out through the "
-                       "icg_fanout buffer tree (0 = always buffer it; the synth.clock.icg_input_min spelling)",
-                       "8192");
+  m.add_label_optional("icg_fanout", "maximum loads per derived clock stage (0 defers to CTS, synth.clock.icg_fanout)", "8");
+  m.add_label_optional("icg_input_min", "primary clock tree threshold in register bits (off defers to CTS, 0 always)", "off");
   m.add_label_optional("memory",
                        "false|true|auto: how the mapping step realizes a native memory. false keeps it a native block; true "
                        "lowers it to registers and decode and maps those (synth.memory=flops); auto lowers only storage within "

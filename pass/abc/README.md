@@ -326,9 +326,11 @@ keeps a gate's latch in its AND's color so the two meet in one region.
 DFF / clear / preset cells instead, clocked by the mapped clock logic: the clock
 net crosses ABC as one PO per net (`__dclk<n>`, after the latch-cell POs), the
 read-back wires every cell's clock pin to that mapped net in pass 2b and the
-clock fanout tree buffers it like an ICG output (`icg_fanout`; `lhd synth` with
-`synth.place=true` turns that tree off unless `synth.clock.icg_fanout` is set, because the
-placed netlist goes to CTS, which owns every clock net). It needs a DFF cell and a flow
+clock fanout tree buffers it like an ICG output. As with USYN, early realization uses
+`synth.clock.icg_fanout=auto` to inherit `synth.fanout.clock_max` (default 8).
+When PCRS will build the tree, automatic mode leaves the gated sinks together for placement.
+An explicit zero defers gated clocks, and a value of at least two forces early buffering.
+The primary clock stays whole unless a numeric `synth.clock.icg_input_min` is supplied. It needs a DFF cell and a flow
 that keeps every latch as crossed, like the ICG and async cells; a negedge
 register takes the inverted mapped clock net, while a multi-bit clock stays native.
 With `synth.clock.derived=false`, unsupported gates keep their registers native

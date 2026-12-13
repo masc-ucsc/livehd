@@ -512,30 +512,55 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
     lhd::merge_mapper_sets(opts, method, labels);
     return labels;
   };
-  // A synthesis-only run: the clock tree holds the fanout cap.
-  EXPECT_EQ(merged({}).at("icg_fanout"), "16");
-  EXPECT_EQ(merged({
-                       {"synth.place", "false"}
-  })
-                .at("icg_fanout"),
-            "16");
-  EXPECT_EQ(merged({
-                       {"synth.place", "true"}
-  })
-                .at("icg_fanout"),
-            "0");
-  EXPECT_EQ(merged({
-                       {        "synth.place", "true"},
-                       {"synth.clock.icg_fanout",   "32"}
-  })
-                .at("icg_fanout"),
-            "32");
-  EXPECT_FALSE(merged(
-                   {
-                       {"synth.place", "true"}
-  },
-                   "pass.usyn")
-                   .contains("icg_fanout"));
+  for (const auto* method : {"pass.usyn", "pass.abc"}) {
+    EXPECT_EQ(merged({}, method).at("icg_fanout"), "8");
+    EXPECT_EQ(merged(
+                  {
+                      {"synth.place", "false"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "8");
+    EXPECT_EQ(merged(
+                  {
+                      {"synth.place", "true"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "0");
+    EXPECT_EQ(merged(
+                  {
+                      {           "synth.place", "true"},
+                      {"synth.clock.icg_fanout",   "32"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "32");
+    EXPECT_EQ(merged(
+                  {
+                      {"synth.place.virtual_buffers.realize", "false"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "0");
+    EXPECT_EQ(merged(
+                  {
+                      {                        "synth.place", "true"},
+                      {"synth.place.virtual_buffers.realize", "true"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "8");
+    EXPECT_EQ(merged(
+                  {
+                      {                        "synth.place", "true"},
+                      {"synth.place.virtual_buffers.realize", "true"},
+                      {                   "synth.clock.tree", "true"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "0");
+  }
   // A clock tree built after the global route takes the gated clocks whole; an explicit cap still wins.
   EXPECT_EQ(merged(
                 {
@@ -563,10 +588,10 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
   const auto has    = [&](std::string_view name) {
     return std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; });
   };
-  for (const auto* name : {"synth.clock.gate", "synth.clock.gate_min_bits", "synth.clock.gate_depth", "synth.clock.derived",
-                           "synth.clock.icg_fanout", "synth.clock.icg_input_min", "synth.clock.report", "synth.fanout.max", "synth.fanout.reset_max",
-                           "synth.fanout.trees", "synth.clock.tree", "synth.clock.tree.leaf_fanout", "synth.clock.tree.layers",
-                           "synth.clock.gate_flatten", "synth.clock.quadratic_seed", "synth.clock.route_stage"}) {
+  for (const auto* name :
+       {"synth.clock.gate", "synth.clock.gate_min_bits", "synth.clock.gate_depth", "synth.clock.derived", "synth.clock.icg_fanout", "synth.clock.icg_input_min",
+        "synth.clock.report", "synth.fanout.max", "synth.fanout.reset_max", "synth.fanout.clock_max", "synth.fanout.trees", "synth.clock.tree",
+        "synth.clock.tree.leaf_fanout", "synth.clock.tree.layers", "synth.clock.gate_flatten", "synth.clock.quadratic_seed", "synth.clock.route_stage"}) {
     EXPECT_TRUE(has(name)) << name;
   }
   // The reset distribution stays with pcrs; the domino options stay where they are (experimental).
@@ -632,14 +657,7 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
     EXPECT_EQ(labels.at("derived_clock"), "false");
     EXPECT_EQ(labels.at("max_fanout"), "4");
     EXPECT_EQ(labels.at("fanout_trees"), "mapper");
-    // auto: when nothing later owns the clock nets, the clock tree's stages hold the fanout cap.
-    EXPECT_EQ(merged(
-                  {
-                      {"synth.clock.icg_fanout", "auto"}
-    },
-                  method)
-                  .at("icg_fanout"),
-              "16");
+    // The ICG cap follows the clock policy independently of data and reset.
     EXPECT_EQ(merged(
                   {
                       {"synth.clock.icg_fanout", "auto"},
@@ -647,10 +665,35 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
     },
                   method)
                   .at("icg_fanout"),
-              "12");
+              "8");
+    EXPECT_EQ(merged(
+                  {
+                      {"synth.fanout.clock_max",  "6"},
+                      {"synth.fanout.reset_max", "18"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "6");
+    EXPECT_EQ(merged(
+                  {
+                      {"synth.fanout.clock_max", "6"},
+                      {"synth.clock.icg_fanout", "4"}
+    },
+                  method)
+                  .at("icg_fanout"),
+              "4");
   }
   // auto under a placed ABC run: CTS owns the clock nets.
   EXPECT_EQ(merged({{"synth.place", "true"}, {"synth.clock.icg_fanout", "auto"}}, "pass.abc").at("icg_fanout"), "0");
+}
+
+TEST(LhdOptions, ClockLeafFanoutInheritsTheClockCap) {
+  lhd::Options opts;
+  EXPECT_EQ(lhd::synth_set(opts, "clock.tree.leaf_fanout", "auto"), "8");
+  opts.sets.emplace_back("synth.fanout.clock_max", "5");
+  EXPECT_EQ(lhd::synth_set(opts, "clock.tree.leaf_fanout", "auto"), "5");
+  opts.sets.emplace_back("synth.clock.tree.leaf_fanout", "3");
+  EXPECT_EQ(lhd::synth_set(opts, "clock.tree.leaf_fanout", "auto"), "3");
 }
 
 TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {

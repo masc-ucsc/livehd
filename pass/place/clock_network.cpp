@@ -1522,6 +1522,10 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
           source.driver = source_cell(tech, cell->second, pin->second, placed.prects, drive.input_slew_ps);
         }
       }
+      // Include retained loads and the root input even for an ideal port or a Liberty cell without a fanout limit.
+      if (!source.driver.max_fanout || source.driver.max_fanout > options.clock_source_fanout) {
+        source.driver.max_fanout = options.clock_source_fanout;
+      }
       // Even nearby retained pins can exceed the source's slew limit in aggregate. Move the farthest into
       // the tree one at a time until the source can drive the rest and the tree's first buffer input.
       if (!source.direct.empty() && !drivers.empty()) {
@@ -1730,9 +1734,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
         if (d.gate_leaf) {
           auto source = d.source_model;
           source.direct = d.loads;
-          auto direct_limits = remaining;
-          direct_limits.fanout = 30;
-          d.tree = pcrs::plan_clock_tree({}, drivers, direct_limits, source);
+          d.tree = pcrs::plan_clock_tree({}, drivers, remaining, source);
         } else {
           d.tree = pcrs::plan_clock_tree(d.loads, drivers, remaining, d.source_model, reuse_trial_plans ? &plan_cache[index] : nullptr);
         }
@@ -1902,8 +1904,8 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       for (size_t i = 0; options.clock_gate_leaf_trials && i < plans.size(); ++i) {
         const auto& d = plans[i];
         if (d.merged_into || !d.source_connection || d.source_connection->instance == "PIN" || !d.direct.empty()
-            || std::ranges::any_of(d.loads, [&](const auto& sink) { return sink.chunk != d.source_chunk; }) || d.loads.size() < 6 || d.loads.size() > 30
-            || !fp.nets[d.net_index].wires.empty() || fp.snapshot_ndr.net_rules.contains(d.net)) {
+            || std::ranges::any_of(d.loads, [&](const auto& sink) { return sink.chunk != d.source_chunk; }) || d.loads.size() < 6
+            || d.loads.size() > options.clock_source_fanout || !fp.nets[d.net_index].wires.empty() || fp.snapshot_ndr.net_rules.contains(d.net)) {
           continue;
         }
         const auto gate = gates_by_master.find(instances.at(d.source_connection->instance.str())->macro);
@@ -2079,6 +2081,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       && sdc.unsupported.empty()) {
     gate_search.clone_budget = options.clock_gate_clone_trials;
     gate_search.clone_limits = limits;
+    gate_search.clone_limits.fanout = std::min<size_t>(limits.fanout, options.clock_source_fanout);
     for (const auto& output : tech.cells.drives) {
       if (output.max_fanout && *output.max_fanout > 0) {
         gate_search.input_limits.emplace(std::pair{Name(output.name), Name(output.output)}, *output.max_fanout);
@@ -2205,7 +2208,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
         }
         for (size_t i = 0; i < d.names.size(); ++i) {
           const auto& b = d.tree.branches[i];
-          if (!b.leaf || b.children.size() < 6 || b.children.size() > 30) {
+          if (!b.leaf || b.children.size() < 6 || b.children.size() > gate_search.clone_limits.fanout) {
             continue;
           }
           Clock_clone_leaf leaf{gate_instance.name.str(),

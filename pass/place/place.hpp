@@ -515,7 +515,8 @@ struct Options {
   bool clock_split_scheduled_leaves = false;  // Initial tree for a balanced manual schedule.
   bool clock_incremental_trials = true;
   std::map<std::string, std::pair<std::optional<double>, double>> clock_arrival_targets{};  // insertion override and wanted arrival, ps
-  unsigned clock_leaf_fanout = 24;
+  unsigned clock_source_fanout = 8;                                                         // clock_max also bounds retained pins plus the root buffer
+  unsigned clock_leaf_fanout = 8;
   double clock_leaf_radius_um = 0;
   double clock_max_slew_ps = 0;  // transition target of planned clock stages; 0: library limit
   // Routing layers whose RC (averaged by direction) replaces the platform's clock wire RC: "auto", "M6-M7", "M4,M6" or

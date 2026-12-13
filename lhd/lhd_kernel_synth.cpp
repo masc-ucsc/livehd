@@ -2036,7 +2036,8 @@ livehd::placement::Options placement_options(const Options& opts) {
         }
       }
     }
-    out.clock_leaf_fanout = integer("clock.tree.leaf_fanout", "24");
+    out.clock_source_fanout = integer("fanout.clock_max", "8");
+    out.clock_leaf_fanout = integer("clock.tree.leaf_fanout", "auto");
     out.clock_leaf_radius_um = number("clock.tree.leaf_radius_um", "0");
     if (out.clock_leaf_fanout < 2 || out.clock_leaf_fanout > 30 || out.clock_leaf_radius_um < 0) {
       throw Lhd_error{"usage", "invalid PCRS leaf grouping limits", "fanout must be 2 to 30 and radius nonnegative"};
@@ -2507,8 +2508,29 @@ std::string synth_set(const Options& opts, std::string_view flag, std::string_vi
       v = val;
     }
   }
+  if (flag == "fanout.clock_max") {
+    uint32_t cap = 0;
+    const auto [end, error] = std::from_chars(v.data(), v.data() + v.size(), cap);
+    if (error != std::errc{} || end != v.data() + v.size() || cap < 2 || cap > 30) {
+      throw Lhd_error{"usage", "invalid synth.fanout.clock_max", "expected 2 to 30"};
+    }
+  }
   // Resolve the registered automatic defaults for the driver, mapper and option inspector alike.
   if (v == "auto") {
+    if (flag == "clock.tree.leaf_fanout") {
+      return synth_set(opts, "fanout.clock_max", "8");
+    }
+    if (flag == "clock.icg_fanout") {
+      const auto realize = synth_set(opts, "place.virtual_buffers.realize", "auto");
+      const bool place = truthy(synth_set(opts, "place", "false"));
+      // An early export owns the gated branches. PCRS needs whole sink sets to group by position.
+      if (place
+          && (realize == "auto" || truthy(synth_set(opts, "clock.tree", synth_set(opts, "route", "false")))
+              || truthy(synth_set(opts, "clock.tree.after_gr", "false")) || truthy(synth_set(opts, "place.virtual_buffers.after_gr", "auto")))) {
+        return "0";
+      }
+      return realize == "auto" || truthy(realize) ? synth_set(opts, "fanout.clock_max", "8") : "0";
+    }
     if (flag == "place.virtual_buffers.after_gr") {
       const bool eligible = truthy(synth_set(opts, "route", "false")) && synth_set(opts, "place.mode", "full") == "full"
                             && truthy(synth_set(opts, "place.virtual_buffers", "true")) && truthy(synth_set(opts, "place.legroute", "true"))
@@ -2951,11 +2973,9 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
   if (mapper == "usyn") {
     given.try_emplace("pass.usyn.tmap", kDefaultUsynTmap);
   }
-  if (mapper == "usyn" && usyn_keeps_gated_clocks_whole(opts)) {
-    if (const auto it = given.find("synth.clock.icg_fanout"); it == given.end() || it->second == "auto") {
-      given["synth.clock.icg_fanout"] = "0";  // what merge_mapper_sets resolves auto to here
-    }
-  }
+  given["synth.fanout.clock_max"] = synth_set(opts, "fanout.clock_max", "8");
+  given["synth.clock.icg_fanout"] = synth_set(opts, "clock.icg_fanout", "auto");
+  given["synth.clock.icg_input_min"] = synth_set(opts, "clock.icg_input_min", "off");
   lhd::steps::Option_list out;
   for (const auto& [k, v] : given) {
     if (k.starts_with("synth.")) {
@@ -3924,6 +3944,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const bool input_mapped = !mapped_def.empty() || truthy(synth_set(opts, "input_mapped", "false"));
   const bool mapped_output = input_mapped || mapper_maps_cells(opts, mapper_method);
   const auto reset_max = reset_fanout_override(opts);
+  const auto icg_text = synth_set(opts, "clock.icg_fanout", "auto");
+  uint32_t icg_fanout = 0;
+  const auto [icg_end, icg_error] = std::from_chars(icg_text.data(), icg_text.data() + icg_text.size(), icg_fanout);
+  if (icg_error != std::errc{} || icg_end != icg_text.data() + icg_text.size() || icg_fanout == 1) {
+    throw Lhd_error{"usage", "invalid synth.clock.icg_fanout", "expected auto, 0 or at least 2"};
+  }
   const std::string liberty = mapped_output ? resolve_liberty(opts) : std::string{};
   std::optional<livehd::physical::Unplaced_wire> unplaced_wire;
   const auto wire_estimate = [&]() -> const livehd::physical::Unplaced_wire& {
@@ -5676,7 +5702,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // The trees of a net that crosses regions (synth.fanout.trees=post): each region bounded its own loads when it was
     // mapped, and only the design sees their sum. A placed run leaves these nets to the placer's virtual trees.
     const auto design_fanout = static_cast<uint32_t>(std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10));
-    const bool repair_fanout = !run_place && mapped_output && !domino && (design_fanout >= 2 || reset_max >= 2);
+    const bool repair_fanout = !run_place && mapped_output && !domino && (design_fanout >= 2 || reset_max >= 2 || icg_fanout >= 2);
     // The synthesis report's view of the mapped hierarchy: the Liberty, the constraints and the wire estimate.
     const auto design_inputs = [&](std::string_view what) {
       livehd::timing::fast::Report_inputs in;
@@ -5723,8 +5749,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const auto cells = design_cells("design fanout");
         livehd::tmap::Design_fanout_stats trees;
         try {
-          trees = livehd::tmap::bound_design_fanout(livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout,
-                                                     {.reset_max = reset_max, .timing = run_sta, .virtual_inputs = !realize_input_trees});
+          trees = livehd::tmap::bound_design_fanout(
+              livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout,
+              {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .virtual_inputs = !realize_input_trees});
         } catch (const std::exception& error) {
           throw Lhd_error{"unsupported", std::string("design fanout: ") + error.what(), ""};
         }
@@ -6006,8 +6033,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       const auto in = design_inputs("fanout audit");
       const auto cells = design_cells("fanout audit");
       const auto io = livehd::Hhds_graph_library::instance(net_dir).find_io(top);
-      const auto audit = livehd::tmap::audit_design_fanout(out, *io->get_graph(), in, *cells, design_fanout,
-                                                          {.reset_max = reset_max, .timing = run_sta, .virtual_inputs = !realize_input_trees});
+      const auto audit
+          = livehd::tmap::audit_design_fanout(out, *io->get_graph(), in, *cells, design_fanout,
+                                              {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .virtual_inputs = !realize_input_trees});
       out.close();
       if (!out) {
         throw Lhd_error{"io", "cannot write " + path, "check workdir permissions"};
