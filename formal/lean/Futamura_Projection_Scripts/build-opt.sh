@@ -13,6 +13,12 @@
 # access) are compiled out, and its always-inline helpers are forced inline. Same traces, faster on
 # every census route (Lean_speed_history.tsv step 33). ASSERTS=1 keeps the checks, for a build that
 # stops at the first broken object invariant.
+# On x86-64 every leanc call also adds -mbranches-within-32B-boundaries: the assembler pads so that
+# no jump crosses or ends on a 32-byte boundary. Intel's JCC erratum microcode (Skylake-derived
+# cores, the Cascade Lake servers here among them) keeps such jumps out of the decoded-instruction
+# cache, so without it a hot loop's speed depends on where the linker happens to place it: LIFT's
+# lift_run moved by up to 6% with the same code shifted 16-48 bytes, and with the flag both of its
+# engines ran 12-17% faster and the placement effect was gone (2026-12-12). JCC=0 leaves it out.
 # Each probe links exactly its own import closure (lean_modules.py on the probe alone, in its order),
 # whatever else this invocation builds: the roots below, EXTRA_MODULES and the other probes are
 # built here, so several probes cost one module build, but none of them is linked into a probe
@@ -39,8 +45,12 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 OPT=${OPT:--O2}
-# the flags of every leanc call: OPT, plus -DNDEBUG unless ASSERTS=1
+# the flags of every leanc call: OPT, plus -DNDEBUG unless ASSERTS=1, plus the JCC padding on
+# x86-64 unless JCC=0
 NATFLAGS="$OPT"; [ "${ASSERTS:-0}" = 1 ] || NATFLAGS="$OPT -DNDEBUG"
+if [ "${JCC:-1}" = 1 ] && [ "$(uname -m)" = x86_64 ]; then
+  NATFLAGS="$NATFLAGS -mbranches-within-32B-boundaries"
+fi
 ROOT=${ROOT:?set ROOT to an absolute, project-local build directory}
 OUT="$ROOT/olean"; NAT="$ROOT/nat"
 mkdir -p "$OUT/LeanSemanticPrimitives/Projection/Proto" \
