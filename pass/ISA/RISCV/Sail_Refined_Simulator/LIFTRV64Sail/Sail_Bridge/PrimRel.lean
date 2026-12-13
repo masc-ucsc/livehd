@@ -6,10 +6,12 @@
 Sail's primitive actions on the state `s` an instruction starts from. This module proves each field from `Rel a s`
 (`Rel.lean`), so that the per-instruction theorems hold for every Sail state that holds an `Arch_Model` machine:
 - the reads (a register, the pc, `nextPC`, the privilege, `mstatus`) are `Rel`'s values;
-- the extensions the instruction bodies ask about (S, U, Zicfilp) are off; FIOM is inactive in Machine mode;
+- the extensions the instruction bodies ask about (S, U, Zicfilp) are off; FIOM is inactive (`menvcfg` and `senvcfg`
+  are 0);
 - `jump_to` on an even target: the misalignment test on `misa.C`, then `nextPC` (route 1's RV32 `Rel.jump_to`);
 - the data loads and stores (plain, LR's, SC's) on an access whose physical read or write does not fail in Sail's
-  monad (`MemNT`, `WrNT`): the alignment test, Bare translation (`Rel.translateAddr`), then that one physical access
+  monad (`MemNT`, `WrNT`): the alignment test, Bare translation in Machine mode (`Rel.translateAddr`), then that one
+  physical access
   (the misaligned split loop runs once), whatever device or memory takes it; LR's and SC's access flags change
   nothing on an aligned access;
 - the AMO's address, translation and physical accesses on RAM outside the MMIO windows (`RamOK`): `Rel.mem_read`,
@@ -136,13 +138,13 @@ macro "vw_case" n:num : tactic => `(tactic| (
     obtain ⟨r, s', hr, hr'⟩ := hm data
     by_cases hal : v % BitVec.ofNat 64 $n = 0#64
     · rcases hr' with rfl | rfl <;>
-      vmem_simp [h.rX_bits, hv, h.translateAddr, hal, hr, h.readReg .lift_reservation_valid _ rfl,
+      vmem_simp [h.rX_bits, hv, h.translateAddr hpm, hal, hr, h.readReg .lift_reservation_valid _ rfl,
         h.readReg .lift_reservation _ rfl, extractLsb_self1, extractLsb_self2, extractLsb_self4, extractLsb_self8]
     · first
         | (exfalso; apply hal; apply BitVec.eq_of_toNat_eq; simp [Nat.mod_one]; done)
         | vmem_simp [h.rX_bits, hv, hal]))
 
-theorem Rel.prim_vwrite (h : Rel a s) (rs : BitVec 5) (off : BitVec 64) (w : Nat) (hw : MemW w)
+theorem Rel.prim_vwrite (h : Rel a s) (hpm : a.priv = .machine) (rs : BitVec 5) (off : BitVec 64) (w : Nat) (hw : MemW w)
     (data : BitVec (8 * w)) (hm : WrNT s (sailRdReg s rs + off) w) :
     LeanRV64IMAC.Functions.vmem_write (regidx.Regidx rs) off w data (AccessType.Write Data) false false false s =
       vwriteS s (sailRdReg s rs + off) w data := by
@@ -188,16 +190,16 @@ set_option hygiene false in
 macro "vr_case" n:num : tactic => `(tactic| (
     by_cases hal : v % BitVec.ofNat 64 $n = 0#64
     · cases r with
-      | Ok x => vmem_simp [h.rX_bits, hv, h.translateAddr, hal, hr]
+      | Ok x => vmem_simp [h.rX_bits, hv, h.translateAddr hpm, hal, hr]
       | Err e =>
         have := he e rfl
         subst this
-        vmem_simp [h.rX_bits, hv, h.translateAddr, hal, hr]
+        vmem_simp [h.rX_bits, hv, h.translateAddr hpm, hal, hr]
     · first
         | (exfalso; apply hal; apply BitVec.eq_of_toNat_eq; simp [Nat.mod_one]; done)
         | vmem_simp [h.rX_bits, hv, hal]))
 
-theorem Rel.prim_vread (h : Rel a s) (rs : BitVec 5) (off : BitVec 64) (w : Nat) (hw : MemW w)
+theorem Rel.prim_vread (h : Rel a s) (hpm : a.priv = .machine) (rs : BitVec 5) (off : BitVec 64) (w : Nat) (hw : MemW w)
     (hm : MemNT s (sailRdReg s rs + off) w) :
     LeanRV64IMAC.Functions.vmem_read (regidx.Regidx rs) off w (AccessType.Read Data) false false false s =
       .ok (vreadS s (sailRdReg s rs + off) w) s := by
@@ -215,17 +217,17 @@ macro "vrr_case" n:num : tactic => `(tactic| (
     by_cases hal : v % BitVec.ofNat 64 $n = 0#64
     · have hres := mem_read_res (AccessType.Read Data) v $n aq rl (aligned_paddr_of (by unfold MemW; decide) hal) s
       cases r with
-      | Ok x => vmem_simp [h.rX_bits, hv, h.translateAddr, hal, hres, hr, sailWrCsr, LIFTRV64Sail.ISem.resValidCsr,
+      | Ok x => vmem_simp [h.rX_bits, hv, h.translateAddr hpm, hal, hres, hr, sailWrCsr, LIFTRV64Sail.ISem.resValidCsr,
           LIFTRV64Sail.ISem.resAddrCsr, bits_of_physaddr]
       | Err e =>
         have := he e rfl
         subst this
-        vmem_simp [h.rX_bits, hv, h.translateAddr, hal, hres, hr]
+        vmem_simp [h.rX_bits, hv, h.translateAddr hpm, hal, hres, hr]
     · first
         | (exfalso; apply hal; apply BitVec.eq_of_toNat_eq; simp [Nat.mod_one]; done)
         | vmem_simp [h.rX_bits, hv, hal]))
 
-theorem Rel.prim_vreadRes (h : Rel a s) (rs : BitVec 5) (w : Nat) (aq rl : Bool) (hw : MemW w)
+theorem Rel.prim_vreadRes (h : Rel a s) (hpm : a.priv = .machine) (rs : BitVec 5) (w : Nat) (aq rl : Bool) (hw : MemW w)
     (hm : MemNT s (sailRdReg s rs) w) :
     LeanRV64IMAC.Functions.vmem_read (regidx.Regidx rs) 0#64 w (AccessType.Read Data) aq (aq && rl) true s = vreadResS s (sailRdReg s rs) w := by
   obtain ⟨r, hr, he⟩ := hm
@@ -251,7 +253,7 @@ macro "vwr_case" n:num : tactic => `(tactic| (
       have halp := aligned_paddr_of (by unfold MemW; decide) hal (v := v) (w := $n)
       cases aq <;> cases rl <;> simp only [Bool.and_true, Bool.and_false, Bool.true_and, Bool.false_and] at hcon <;>
       cases hrv : a.res_valid <;> by_cases hra : a.res_addr = v <;> rcases hr' with rfl | rfl <;>
-      vmem_simp [h.rX_bits, hv, h.translateAddr, hal, halp, hcon, hea, hr, h.readReg .lift_reservation_valid _ rfl,
+      vmem_simp [h.rX_bits, hv, h.translateAddr hpm, hal, halp, hcon, hea, hr, h.readReg .lift_reservation_valid _ rfl,
         h.readReg .lift_reservation _ rfl, hrv, hra, extractLsb_self1, extractLsb_self2, extractLsb_self4,
         extractLsb_self8, sailRdCsr, readOr, LIFTRV64Sail.ISem.resValidCsr, LIFTRV64Sail.ISem.resAddrCsr,
         bits_of_physaddr]
@@ -259,7 +261,7 @@ macro "vwr_case" n:num : tactic => `(tactic| (
         | (exfalso; apply hal; apply BitVec.eq_of_toNat_eq; simp [Nat.mod_one]; done)
         | vmem_simp [h.rX_bits, hv, hal]))
 
-theorem Rel.prim_vwriteRes (h : Rel a s) (rs : BitVec 5) (w : Nat) (data : BitVec (8 * w)) (aq rl : Bool) (hw : MemW w)
+theorem Rel.prim_vwriteRes (h : Rel a s) (hpm : a.priv = .machine) (rs : BitVec 5) (w : Nat) (data : BitVec (8 * w)) (aq rl : Bool) (hw : MemW w)
     (hm : WrNT s (sailRdReg s rs) w) :
     LeanRV64IMAC.Functions.vmem_write (regidx.Regidx rs) 0#64 w data (AccessType.Write Data) (aq && rl) rl true s =
       vwriteResS s (sailRdReg s rs) w data := by
@@ -330,16 +332,18 @@ theorem Rel.prim_amoAddr (h : Rel a s) (rs : BitVec 5) (w : Nat) :
   rw [h.sailRdReg_eq]
   sail_simp64 [ext_data_get_addr, h.rX_bits]
 
-theorem Rel.prim_amoTrans (h : Rel a s) (v : BitVec 64) :
+theorem Rel.prim_amoTrans (h : Rel a s) (hpm : a.priv = .machine) (v : BitVec 64) :
     LeanRV64IMAC.Functions.translateAddr (.Virtaddr v) (AccessType.ReadWrite (Data, Data)) s =
       .ok (Sail.Result.Ok (.Physaddr v, ())) s :=
-  h.translateAddr v _
+  h.translateAddr hpm v _
 
 /-! ## `SailPrim` from `Rel` -/
 
-/-- **`SailPrim` holds of every Sail state that holds an `Arch_Model` machine**: each per-instruction theorem
-(`sail_read64.<NAME>`) holds for every such state, under its side condition `ReadSide` alone. -/
-theorem SailPrim.of_rel (h : Rel a s) : SailPrim s where
+/-- **`SailPrim` holds of every Sail state that holds an `Arch_Model` machine in Machine mode**: each per-instruction
+theorem (`sail_read64.<NAME>`) holds for every such state, under its side condition `ReadSide` alone. In User mode
+(reached only by an MRET while `mstatus.MPP` holds its reset value) Sail's translation stops with an internal error
+(`Mem.lean`), so the loads and stores have no equation there. -/
+theorem SailPrim.of_rel (h : Rel a s) (hpm : a.priv = .machine) : SailPrim s where
   rX := h.prim_rX
   readPC := h.prim_readPC
   archPc := h.prim_archPc
@@ -351,12 +355,12 @@ theorem SailPrim.of_rel (h : Rel a s) : SailPrim s where
   elp := h.update_elp_state
   fiom := h.is_fiom_active
   jump := h.prim_jump
-  vread := fun rs off w hw hm => h.prim_vread rs off w hw hm
-  vwrite := fun rs off w data hw hm => h.prim_vwrite rs off w hw data hm
-  vreadRes := fun rs w aq rl hw hm => h.prim_vreadRes rs w aq rl hw hm
-  vwriteRes := fun rs w data aq rl hw hm => h.prim_vwriteRes rs w data aq rl hw hm
+  vread := fun rs off w hw hm => h.prim_vread hpm rs off w hw hm
+  vwrite := fun rs off w data hw hm => h.prim_vwrite hpm rs off w hw data hm
+  vreadRes := fun rs w aq rl hw hm => h.prim_vreadRes hpm rs w aq rl hw hm
+  vwriteRes := fun rs w data aq rl hw hm => h.prim_vwriteRes hpm rs w data aq rl hw hm
   amoAddr := h.prim_amoAddr
-  amoTrans := h.prim_amoTrans
+  amoTrans := h.prim_amoTrans hpm
   amoEa := h.prim_amoEa
   amoRead := fun v w aq rl hw hr => h.prim_amoRead v w aq rl hw hr
   amoWrite := fun v w data aq rl hw hr => h.prim_amoWrite v w data aq rl hw hr

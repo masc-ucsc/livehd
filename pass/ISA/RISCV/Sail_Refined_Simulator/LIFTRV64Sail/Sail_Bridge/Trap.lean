@@ -21,7 +21,8 @@ The models differ in one place: on a reserved `mtvec` mode `Arch_Model` jumps to
 error (`prepare_trap_vector`). `Rel` excludes it (`Inv.mtvec`: the mode is 0 or 1), and no write stores a reserved
 mode (`legalize_tvec` keeps the old one). Sail's other assertions on the path (delegation to Supervisor, the User
 and virtual privileges in `trap_handler`) are unreachable: the delegatee is always Machine. After a trap `Inv`
-holds (Machine mode, MPP 0b11 since the privilege was Machine, MPRV and `mtvec` untouched), and the trap vector is
+holds (Machine mode, MPP the privilege the trap was taken from, Machine or User, MPRV and `mtvec` untouched), and the
+trap vector is
 even (`prepare_trap_vector_even`, `handle_exception_nextPC_even`, `handle_interrupt_nextPC_even`), so the step's
 `tick_pc` keeps `Inv` (`Rel.tickPC`).
 
@@ -125,7 +126,8 @@ theorem get_Mstatus_MIE_eq (v : BitVec 64) :
 /-- **`trap_handler` to Machine, Sail = `Arch_Model`, under `Rel`.** Sail writes `mcause` (the interrupt bit, then the
 cause), `mstatus` (MPIE := MIE, MIE := 0, MPP := the privilege), `mtval`, `mepc` and the privilege, each as
 `Arch_Model` does; its callbacks change nothing; it returns `Arch_Model`'s trap vector. The state is related to
-`Arch_Model`'s machine after the trap (the invariants kept: Machine mode, MPP 0b11, MPRV and `mtvec` untouched). For
+`Arch_Model`'s machine after the trap (the invariants kept: Machine mode, MPP 0b00 or 0b11, MPRV and `mtvec`
+untouched). For
 an exception (`intr` false) and for an interrupt. -/
 theorem Rel.trap_handler (h : Rel a s) (intr : Bool) (c : BitVec 6) (pc : BitVec 64) (info : Option (BitVec 64)) :
     ∃ s', LeanRV64IMAC.Functions.trap_handler .Machine intr c pc info none s =
@@ -151,7 +153,12 @@ theorem Rel.trap_handler (h : Rel a s) (intr : Bool) (c : BitVec 6) (pc : BitVec
     rw [← hms2, ← mprv1]; exact extract_update_disjoint _ 3 3 17 17 _ (by omega) (by omega) (by omega)
   have mprv3 : Arch_Model._get_Mstatus_MPRV ms3 = Arch_Model._get_Mstatus_MPRV a.csr.mstatus := by
     rw [← hms3, ← mprv2]; exact extract_update_disjoint _ 12 11 17 17 _ (by omega) (by omega) (by omega)
-  have hmpp3 : Arch_Model._get_Mstatus_MPP ms3 = 0b11#2 := by rw [mpp3, hinv.priv]; rfl
+  have hmpp3 : Arch_Model._get_Mstatus_MPP ms3 = 0b00#2 ∨ Arch_Model._get_Mstatus_MPP ms3 = 0b11#2 := by
+    rw [mpp3]
+    cases hp : a.priv
+    · exact Or.inl rfl
+    · exact absurd hp hinv.priv
+    · exact Or.inr rfl
   -- `Rel` after each of Sail's eight writes
   have h1 := h.setReg .mcause mc1 (a' := { a with csr := { a.csr with mcause := mc1 } }) rfl (by expect_ne) rfl rfl
     (hinv.congr rfl rfl rfl hinv.pc0)
@@ -174,7 +181,7 @@ theorem Rel.trap_handler (h : Rel a s) (intr : Bool) (c : BitVec 6) (pc : BitVec
     (a' := { a with
       csr := { a.csr with mcause := mc2, mstatus := ms3, mtval := Arch_Model.tval info, mepc := pc },
       priv := .machine }) rfl
-    (by expect_ne) rfl rfl ⟨rfl, hmpp3, mprv3 ▸ hinv.mprv, hinv.mtvec, hinv.pc0⟩
+    (by expect_ne) rfl rfl ⟨machine_ne_supervisor, hmpp3, mprv3 ▸ hinv.mprv, hinv.mtvec, hinv.pc0⟩
   have harch1 : (Arch_Model.trap_handler a .machine intr c pc info).2 =
       { a with
         csr := { a.csr with mcause := mc2, mstatus := ms3, mtval := Arch_Model.tval info, mepc := pc },

@@ -22,9 +22,10 @@ Route 1's RV32 bridge (`LIFTRVSail/Sail_Bridge/Csr.lean`) at RV64. The RV64 `Arc
   `legalize_mstatus` makes MPP 0b11 and MPRV 0 (U and S are off), `legalize_tvec` keeps a direct or vectored mode, the
   pc and the privilege are not written.
 - **MRET** (`Rel.exception_handler_mret`): Sail's `exception_handler … CTL_MRET` (MIE := MPIE, MPIE := 1, the
-  privilege := MPP, MPP := Machine, the `mstatus` callback, `align_pc mepc`) returns `Arch_Model`'s pc in a state
-  related to `Arch_Model`'s machine after MRET. Under `Inv` MPP is Machine, so the privilege stays Machine and MPRV
-  is not touched; `Inv` holds after it.
+  privilege := MPP, MPP := Machine, MPRV := 0 when the new privilege is not Machine, the `mstatus` callback,
+  `align_pc mepc`) returns `Arch_Model`'s pc in a state related to `Arch_Model`'s machine after MRET. Under `Inv` MPP
+  is 0b11 (the privilege becomes Machine) or 0b00, its reset value (the privilege becomes User, and MPRV is written
+  0); `Inv` holds after it.
 
 The CSR callbacks (`csr_id_read_callback`, `csr_id_write_callback`) look the CSR's name up and change nothing
 (`Sys.lean`: `csr_id_read_callback_ok`, `csr_id_write_callback_ok` on the 60 named numbers; `csrAcc64` is among them,
@@ -564,7 +565,7 @@ theorem Rel.writeCsr (h : Rel a s) {c : BitVec 12} (hc : c ∈ csrWritable64) (v
     refine ⟨Arch_Model.legalize_mstatus a a.csr.mstatus v,
       s.setReg .mstatus (Arch_Model.legalize_mstatus a a.csr.mstatus v), ?_,
       h.setReg .mstatus _ (a' := (Arch_Model.write_CSR a 0x300#12 v).2) rfl (by expect_ne) rfl rfl
-        ⟨hinv.priv, hm ▸ legalize_mstatus_mpp _ _ _, hm ▸ legalize_mstatus_mprv _ _ _, hinv.mtvec, hinv.pc0⟩⟩
+        ⟨hinv.priv, Or.inr (hm ▸ legalize_mstatus_mpp _ _ _), hm ▸ legalize_mstatus_mprv _ _ _, hinv.mtvec, hinv.pc0⟩⟩
     csr_write_rw [h.readReg .mstatus _ rfl, h.legalizeMstatus]
   · -- mie
     refine ⟨Arch_Model.legalize_mie a a.csr.mie v, s.setReg .mie (Arch_Model.legalize_mie a a.csr.mie v), ?_,
@@ -634,10 +635,10 @@ theorem Rel.writeCsr (h : Rel a s) {c : BitVec 12} (hc : c ∈ csrWritable64) (v
 theorem csr_name_mstatus : csr_name_map_backwards "mstatus" s = .ok 0x300#12 s := rfl
 
 /-- **Sail's `exception_handler … CTL_MRET` is `Arch_Model`'s, under `Rel`** (for every privilege and pc argument,
-which the MRET branch does not use): MIE := MPIE, MPIE := 1, the privilege := MPP, which is Machine under `Inv`
-(never Sail's internal error on 0b10), MPP := Machine (U is off), MPRV untouched (the privilege is Machine); the
-`mstatus` callback changes nothing; the pc returned is `align_pc mepc`. The state is related to `Arch_Model`'s
-machine after MRET (`Inv` kept: Machine mode, MPP 0b11, MPRV as before). -/
+which the MRET branch does not use): MIE := MPIE, MPIE := 1, the privilege := MPP, which is Machine (MPP 0b11) or User
+(MPP 0b00, its reset value) under `Inv` (never Sail's internal error on 0b10), MPP := Machine (U is off), MPRV := 0
+when the new privilege is User; the `mstatus` callback changes nothing; the pc returned is `align_pc mepc`. The state
+is related to `Arch_Model`'s machine after MRET (`Inv` kept: MPP 0b11, MPRV 0). -/
 theorem Rel.exception_handler_mret (h : Rel a s) :
     ∃ s', (∀ (p : Privilege) (pc : BitVec 64),
         LeanRV64IMAC.Functions.exception_handler p (ctl_result.CTL_MRET ()) pc s =
@@ -669,41 +670,80 @@ theorem Rel.exception_handler_mret (h : Rel a s) :
   have mpp3 : Arch_Model._get_Mstatus_MPP ms3 = 0b11#2 := by
     show ms3.extractLsb 12 11 = _
     rw [← hms3, extract_update_same _ 12 11 _ (by omega) (by omega)]
-  have hb : ms2.extractLsb 12 11 = 3#2 := mpp2.trans hinv.mpp
   -- Sail's register reads before its writes
   have g1 := h.o .mstatus _ rfl
   have g2 := h.o .mepc _ rfl
   have g3 := h.o .cur_privilege _ rfl
-  -- `Rel` after each of Sail's four writes (`mstatus` twice, the privilege, `mstatus`)
+  -- `Rel` after Sail's first two writes (`mstatus` twice)
   have h1 := h.setReg .mstatus ms1 (a' := { a with csr := { a.csr with mstatus := ms1 } }) rfl (by expect_ne) rfl rfl
     ⟨hinv.priv, mpp1 ▸ hinv.mpp, mprv1 ▸ hinv.mprv, hinv.mtvec, hinv.pc0⟩
   have h2 := h1.setReg .mstatus ms2 (a' := { a with csr := { a.csr with mstatus := ms2 } }) rfl (by expect_ne) rfl
     rfl ⟨hinv.priv, mpp2 ▸ hinv.mpp, mprv2 ▸ hinv.mprv, hinv.mtvec, hinv.pc0⟩
-  have h3 := h2.setReg .cur_privilege Privilege.Machine
-    (a' := { a with csr := { a.csr with mstatus := ms2 }, priv := .machine }) rfl (by expect_ne) rfl rfl
-    ⟨rfl, mpp2 ▸ hinv.mpp, mprv2 ▸ hinv.mprv, hinv.mtvec, hinv.pc0⟩
-  have h4 := h3.setReg .mstatus ms3 (a' := { a with csr := { a.csr with mstatus := ms3 }, priv := .machine }) rfl
-    (by expect_ne) rfl rfl ⟨rfl, mpp3, mprv3 ▸ hinv.mprv, hinv.mtvec, hinv.pc0⟩
-  have harch : Arch_Model.exception_handler a a.priv .CTL_MRET a.pc =
-      (Arch_Model.align_pc a a.csr.mepc, { a with csr := { a.csr with mstatus := ms3 }, priv := .machine }) := by
-    have : Arch_Model.privLevel_of_bits (ms2.extractLsb 12 11) = .machine := by rw [hb]; rfl
-    simp only [Arch_Model.exception_handler, Arch_Model.get_xepc, Arch_Model._get_Mstatus_MPIE,
-      Arch_Model._get_Mstatus_MPP, hms1, hms2, this, Arch_Model.currentlyEnabled, Arch_Model.hartSupports,
-      Bool.false_and, Bool.false_eq_true, ite_false, Arch_Model.privLevel_to_bits, hms3, Arch_Model.align_pc,
-      bne_self_eq_false]
-    rfl
-  rw [harch]
-  refine ⟨_, fun p pc => ?_, h4⟩
-  csr_rw [LeanRV64IMAC.Functions.exception_handler, readReg_eq, g1, g2, g3, setReg_get_same, setReg_get_ne, ne_eq,
-    reduceCtorEq, not_false_eq_true, updateSubrange_eq, _get_Mstatus_MPIE, Sail.BitVec.extractLsb, hms1, hms2,
-    _get_Mstatus_MPP, hb, privLevel_bits_forwards, h3.cE_U, LeanRV64IMAC.Functions.privLevel_to_bits,
-    LeanRV64IMAC.Functions.privLevel_bits_backwards, hms3, privToSail, bne, priv_beq, privNat, Nat.reduceBEq,
-    Bool.not_true, hartSupports, long_csr_write_callback, csr_name_write_callback, csr_name_mstatus,
-    sail_extract_xlen, LeanRV64IMAC.Functions.xlen, prepare_xret_target, get_xepc,
-    LeanRV64IMAC.Functions.align_pc, h4.cE_Zca, csr_update0_eq, zeros]
-  simp only [Arch_Model.align_pc, Arch_Model.currentlyEnabled, Arch_Model.hartSupports, Bool.true_and,
-    Bool.not_true, Bool.or_false]
-  cases (Arch_Model._get_Misa_C a.csr.misa == 1#1) <;> rfl
+  rcases hinv.mpp with hb0 | hb3
+  · -- MPP 0b00 (its reset value): the privilege becomes User, then MPP := Machine and MPRV := 0
+    have hb : ms2.extractLsb 12 11 = 0#2 := mpp2.trans hb0
+    generalize hms4 : Arch_Model.updateSubrange ms3 17 17 0#1 = ms4
+    have mpp4 : Arch_Model._get_Mstatus_MPP ms4 = 0b11#2 := by
+      show ms4.extractLsb 12 11 = _
+      rw [← hms4, extract_update_disjoint _ 17 17 12 11 _ (by omega) (by omega) (by omega)]
+      exact mpp3
+    have mprv4 : Arch_Model._get_Mstatus_MPRV ms4 = 0#1 := by
+      show ms4.extractLsb 17 17 = _
+      rw [← hms4, extract_update_same _ 17 17 _ (by omega) (by omega)]
+    have h3 := h2.setReg .cur_privilege Privilege.User
+      (a' := { a with csr := { a.csr with mstatus := ms2 }, priv := .user }) rfl (by expect_ne) rfl rfl
+      ⟨user_ne_supervisor, mpp2 ▸ hinv.mpp, mprv2 ▸ hinv.mprv, hinv.mtvec, hinv.pc0⟩
+    have h4 := h3.setReg .mstatus ms3 (a' := { a with csr := { a.csr with mstatus := ms3 }, priv := .user }) rfl
+      (by expect_ne) rfl rfl ⟨user_ne_supervisor, Or.inr mpp3, mprv3 ▸ hinv.mprv, hinv.mtvec, hinv.pc0⟩
+    have h5 := h4.setReg .mstatus ms4 (a' := { a with csr := { a.csr with mstatus := ms4 }, priv := .user }) rfl
+      (by expect_ne) rfl rfl ⟨user_ne_supervisor, Or.inr mpp4, mprv4, hinv.mtvec, hinv.pc0⟩
+    have harch : Arch_Model.exception_handler a a.priv .CTL_MRET a.pc =
+        (Arch_Model.align_pc a a.csr.mepc, { a with csr := { a.csr with mstatus := ms4 }, priv := .user }) := by
+      have : Arch_Model.privLevel_of_bits (ms2.extractLsb 12 11) = .user := by rw [hb]; rfl
+      simp only [Arch_Model.exception_handler, Arch_Model.get_xepc, Arch_Model._get_Mstatus_MPIE,
+        Arch_Model._get_Mstatus_MPP, hms1, hms2, this, Arch_Model.currentlyEnabled, Arch_Model.hartSupports,
+        Bool.false_and, Bool.false_eq_true, ite_false, Arch_Model.privLevel_to_bits, hms3, Arch_Model.align_pc]
+      simp only [bne, reduceCtorEq, decide_false, Bool.not_false, ite_true, hms4, beq_iff_eq]
+      rfl
+    rw [harch]
+    refine ⟨_, fun p pc => ?_, h5⟩
+    csr_rw [LeanRV64IMAC.Functions.exception_handler, readReg_eq, g1, g2, g3, setReg_get_same, setReg_get_ne, ne_eq,
+      reduceCtorEq, not_false_eq_true, updateSubrange_eq, _get_Mstatus_MPIE, Sail.BitVec.extractLsb, hms1, hms2,
+      _get_Mstatus_MPP, hb, privLevel_bits_forwards, h3.cE_U, LeanRV64IMAC.Functions.privLevel_to_bits,
+      LeanRV64IMAC.Functions.privLevel_bits_backwards, hms3, hms4, privToSail, bne, priv_beq, privNat, Nat.reduceBEq,
+      Bool.not_true, Bool.not_false, hartSupports, long_csr_write_callback, csr_name_write_callback, csr_name_mstatus,
+      sail_extract_xlen, LeanRV64IMAC.Functions.xlen, prepare_xret_target, get_xepc,
+      LeanRV64IMAC.Functions.align_pc, h5.cE_Zca, csr_update0_eq, zeros]
+    simp only [Arch_Model.align_pc, Arch_Model.currentlyEnabled, Arch_Model.hartSupports, Bool.true_and,
+      Bool.not_true, Bool.or_false]
+    cases (Arch_Model._get_Misa_C a.csr.misa == 1#1) <;> rfl
+  · -- MPP 0b11: the privilege stays Machine, MPP := Machine, MPRV untouched
+    have hb : ms2.extractLsb 12 11 = 3#2 := mpp2.trans hb3
+    have h3 := h2.setReg .cur_privilege Privilege.Machine
+      (a' := { a with csr := { a.csr with mstatus := ms2 }, priv := .machine }) rfl (by expect_ne) rfl rfl
+      ⟨machine_ne_supervisor, mpp2 ▸ hinv.mpp, mprv2 ▸ hinv.mprv, hinv.mtvec, hinv.pc0⟩
+    have h4 := h3.setReg .mstatus ms3 (a' := { a with csr := { a.csr with mstatus := ms3 }, priv := .machine }) rfl
+      (by expect_ne) rfl rfl ⟨machine_ne_supervisor, Or.inr mpp3, mprv3 ▸ hinv.mprv, hinv.mtvec, hinv.pc0⟩
+    have harch : Arch_Model.exception_handler a a.priv .CTL_MRET a.pc =
+        (Arch_Model.align_pc a a.csr.mepc, { a with csr := { a.csr with mstatus := ms3 }, priv := .machine }) := by
+      have : Arch_Model.privLevel_of_bits (ms2.extractLsb 12 11) = .machine := by rw [hb]; rfl
+      simp only [Arch_Model.exception_handler, Arch_Model.get_xepc, Arch_Model._get_Mstatus_MPIE,
+        Arch_Model._get_Mstatus_MPP, hms1, hms2, this, Arch_Model.currentlyEnabled, Arch_Model.hartSupports,
+        Bool.false_and, Bool.false_eq_true, ite_false, Arch_Model.privLevel_to_bits, hms3, Arch_Model.align_pc,
+        bne_self_eq_false]
+      rfl
+    rw [harch]
+    refine ⟨_, fun p pc => ?_, h4⟩
+    csr_rw [LeanRV64IMAC.Functions.exception_handler, readReg_eq, g1, g2, g3, setReg_get_same, setReg_get_ne, ne_eq,
+      reduceCtorEq, not_false_eq_true, updateSubrange_eq, _get_Mstatus_MPIE, Sail.BitVec.extractLsb, hms1, hms2,
+      _get_Mstatus_MPP, hb, privLevel_bits_forwards, h3.cE_U, LeanRV64IMAC.Functions.privLevel_to_bits,
+      LeanRV64IMAC.Functions.privLevel_bits_backwards, hms3, privToSail, bne, priv_beq, privNat, Nat.reduceBEq,
+      Bool.not_true, hartSupports, long_csr_write_callback, csr_name_write_callback, csr_name_mstatus,
+      sail_extract_xlen, LeanRV64IMAC.Functions.xlen, prepare_xret_target, get_xepc,
+      LeanRV64IMAC.Functions.align_pc, h4.cE_Zca, csr_update0_eq, zeros]
+    simp only [Arch_Model.align_pc, Arch_Model.currentlyEnabled, Arch_Model.hartSupports, Bool.true_and,
+      Bool.not_true, Bool.or_false]
+    cases (Arch_Model._get_Misa_C a.csr.misa == 1#1) <;> rfl
 
 /-! ## The Zicfilp and FIOM reads of an instruction -/
 

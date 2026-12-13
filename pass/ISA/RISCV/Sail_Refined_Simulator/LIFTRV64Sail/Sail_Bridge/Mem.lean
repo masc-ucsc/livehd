@@ -10,7 +10,11 @@ Route 1's RV32 bridge (`LIFTRVSail/Sail_Bridge/Mem.lean`) at RV64. Sail keeps me
   `arch_writeBytes`), and `Rel` holds after a write (`Rel.writeBytes`);
 - the memory map: Sail's `within_*` tests (on `Int`, from the platform registers) are `Arch_Model`'s (on `Nat`, from
   the configuration's constants);
-- translation is Bare (Machine mode, `MPRV` 0: `Rel.effectivePrivilege`, `Rel.translateAddr`);
+- translation is Bare in Machine mode (`MPRV` 0: `Rel.effectivePrivilege`, `Rel.translateAddr`). In User mode (reached
+  only by an MRET while `mstatus.MPP` holds its reset value 0b00) Sail does not translate Bare: its `translationMode`
+  reads `architecture(Supervisor)`, `mstatus.SXL`, which is 0 with S off, and stops with an internal error
+  (`core/types.sail:61`, "architecture(0b00) is invalid"; `sys/vmem.sail`'s `translationMode`). `Arch_Model`
+  translates Bare there. So the lemmas through translation take Machine mode as a hypothesis;
 - the accesses: `mem_read` and `mem_write_value` on an access to RAM outside the HTIF window, and `vmem_read` and
   `vmem_write` on an aligned one, against `Arch_Model`'s.
 
@@ -236,13 +240,12 @@ theorem Rel.effectivePrivilege (h : Rel a s) (t : AccessType Unit) :
 
 theorem satp_beq_bare : (SATPMode.Bare == SATPMode.Bare) = true := rfl
 
-/-- Translation is Bare: Machine mode never translates. -/
-theorem Rel.translateAddr (h : Rel a s) (v : BitVec 64) (t : AccessType Unit) :
+/-- Translation is Bare in Machine mode (in User mode Sail stops with an internal error, the module header says why). -/
+theorem Rel.translateAddr (h : Rel a s) (hpm : a.priv = .machine) (v : BitVec 64) (t : AccessType Unit) :
     LeanRV64IMAC.Functions.translateAddr (.Virtaddr v) t s =
       EStateM.Result.ok (Sail.Result.Ok (physaddr.Physaddr v, ())) s := by
   have hp := h.readReg .cur_privilege _ rfl
   have he := h.effectivePrivilege t
-  have hpm := h.inv.priv
   simp only [expect, hpm, privToSail] at hp he
   sail_simp64 [LeanRV64IMAC.Functions.translateAddr, h.readReg .mstatus _ rfl, hp, he, translationMode,
     bits_of_virtaddr, init_ext_ptw, zero_extend, Sail.BitVec.zeroExtend, satp_beq_bare]
@@ -290,7 +293,7 @@ theorem phys_of_ram (p : BitVec 64) (w : Nat) (hw : 0 < w)
 
 theorem tmod_nat (m n : Nat) : Int.tmod (m : Int) (n : Int) = ((m % n : Nat) : Int) := rfl
 
-theorem Rel.vmem_read (h : Rel a s) (rs : BitVec 5) (off v : BitVec 64) (hv : Arch_Model.rX_bits a rs + off = v)
+theorem Rel.vmem_read (h : Rel a s) (hpm : a.priv = .machine) (rs : BitVec 5) (off v : BitVec 64) (hv : Arch_Model.rX_bits a rs + off = v)
     (w : Nat) (hw : w = 1 ∨ w = 2 ∨ w = 4 ∨ w = 8) (hal : v.toNat % w = 0)
     (hm : Arch_Model.within_mmio_readable a v w = false) (hb : ∀ k, k < w → inRAM (v.toNat + k)) :
     LeanRV64IMAC.Functions.vmem_read (regidx.Regidx rs) off w (AccessType.Read Data) false false false s =
@@ -300,11 +303,11 @@ theorem Rel.vmem_read (h : Rel a s) (rs : BitVec 5) (off v : BitVec 64) (hv : Ar
   rcases hw with rfl | rfl | rfl | rfl <;> simp at hal' <;>
   sail_simp64 [LeanRV64IMAC.Functions.vmem_read, ext_data_get_addr, h.rX_bits, hv, check_misaligned,
     LeanRV64IMAC.Functions.plat_enable_misaligned_access, is_aligned_vaddr, split_misaligned, misaligned_order,
-    untilFuelM, untilFuelM.go, h.translateAddr, hr, bits_of_virtaddr, Sail.BitVec.toNatInt, hal', tmod_nat,
+    untilFuelM, untilFuelM.go, h.translateAddr hpm, hr, bits_of_virtaddr, Sail.BitVec.toNatInt, hal', tmod_nat,
     sys_misaligned_order_decreasing, Sail.BitVec.addInt, zeros, Sail.BitVec.updateSubrange,
     Sail.BitVec.updateSubrange', Sail.SailME.throw, PreSail.PreSailME.throw]
 
-theorem Rel.vmem_write (h : Rel a s) (rs : BitVec 5) (off v : BitVec 64) (hv : Arch_Model.rX_bits a rs + off = v)
+theorem Rel.vmem_write (h : Rel a s) (hpm : a.priv = .machine) (rs : BitVec 5) (off v : BitVec 64) (hv : Arch_Model.rX_bits a rs + off = v)
     (w : Nat) (hw : w = 1 ∨ w = 2 ∨ w = 4 ∨ w = 8) (hal : v.toNat % w = 0)
     (hm : Arch_Model.within_mmio_writable a v w = false) (hb : ∀ k, k < w → inRAM (v.toNat + k))
     (data : BitVec (8 * w)) :
@@ -316,7 +319,7 @@ theorem Rel.vmem_write (h : Rel a s) (rs : BitVec 5) (off v : BitVec 64) (hv : A
   rcases hw with rfl | rfl | rfl | rfl <;> simp at hal' <;>
   sail_simp64 [LeanRV64IMAC.Functions.vmem_write, vmem_write_addr, ext_data_get_addr, h.rX_bits, hv,
     check_misaligned, LeanRV64IMAC.Functions.plat_enable_misaligned_access, is_aligned_vaddr, split_misaligned,
-    misaligned_order, untilFuelM, untilFuelM.go, h.translateAddr, hr, bits_of_virtaddr, Sail.BitVec.toNatInt, hal',
+    misaligned_order, untilFuelM, untilFuelM.go, h.translateAddr hpm, hr, bits_of_virtaddr, Sail.BitVec.toNatInt, hal',
     tmod_nat, sys_misaligned_order_decreasing, Sail.BitVec.addInt, Sail.SailME.throw, PreSail.PreSailME.throw,
     mem_write_ea, write_kind_of_flags, write_ram_ea, match_reservation, h.readReg .lift_reservation_valid _ rfl,
     h.readReg .lift_reservation _ rfl]

@@ -241,6 +241,9 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.setReg_get_ne
 #audit_axioms LIFTRV64Sail.Sail_Bridge.readReg_eq
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Inv.congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Inv.init
+#audit_axioms LIFTRV64Sail.Sail_Bridge.machine_ne_supervisor
+#audit_axioms LIFTRV64Sail.Sail_Bridge.user_ne_supervisor
 #audit_axioms LIFTRV64Sail.Sail_Bridge.expect_xidx
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.readReg
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.get

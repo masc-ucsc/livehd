@@ -12,8 +12,10 @@ RV64 `Arch_Model`'s machine `a`:
   hart active; the platform's memory map);
 - `mem`: every RAM byte ([0x80000000, 0x100000000), the configuration's RAM) is present in Sail's memory map and
   equals `a`'s byte;
-- `inv`: `Arch_Model`'s invariants in this configuration (`Inv`: Machine mode, `mstatus.MPP` Machine, `MPRV` 0, a
-  direct or vectored trap vector, an even pc).
+- `inv`: what `Arch_Model`'s reachable states keep in this configuration (`Inv`: the privilege is not Supervisor,
+  `mstatus.MPP` is 0b00 or 0b11, `MPRV` 0, a direct or vectored trap vector, an even pc). The reset leaves `mstatus`
+  at 0 (MPP User) in both models, and a first MRET from reset enters User mode in both; `Inv` holds at reset
+  (`Inv.init`).
 
 Every other Sail register is a frame: `Rel` says nothing about it. The lemmas below read registers under `Rel` and
 keep `Rel` across Sail's register writes.
@@ -53,12 +55,14 @@ theorem readReg_eq (r : Register) (s : St) :
 
 /-! ## `Arch_Model`'s invariants in this configuration -/
 
-/-- What the RV64 `Arch_Model`'s states keep in stage 1's configuration (S and U off): the privilege is Machine,
-`mstatus.MPP` is Machine and `mstatus.MPRV` 0 (`legalize_mstatus` and MRET keep them so), the trap vector's mode is
-direct or vectored (`legalize_tvec`), and the pc is even. -/
+/-- What the RV64 `Arch_Model`'s reachable states keep in stage 1's configuration (S and U off; route 1's RV32 `Inv`):
+the privilege is not Supervisor (it is Machine, or User after an MRET while `mstatus.MPP` still holds its reset value
+0b00), `mstatus.MPP` is 0b00 or 0b11 (the reset leaves 0b00; `legalize_mstatus` and MRET write 0b11; a trap writes the
+privilege it was taken from), `mstatus.MPRV` is 0 (`legalize_mstatus` keeps it so), the trap vector's mode is direct
+or vectored (`legalize_tvec`), and the pc is even. -/
 structure Inv (a : Machine) : Prop where
-  priv : a.priv = .machine
-  mpp : Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b11#2
+  priv : a.priv ≠ .supervisor
+  mpp : Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b00#2 ∨ Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b11#2
   mprv : Arch_Model._get_Mstatus_MPRV a.csr.mstatus = 0#1
   mtvec : Arch_Model._get_Mtvec_Mode a.csr.mtvec = 0b00#2 ∨ Arch_Model._get_Mtvec_Mode a.csr.mtvec = 0b01#2
   pc0 : a.pc.getLsbD 0 = false
@@ -71,6 +75,19 @@ theorem Inv.congr {a a' : Machine} (h : Inv a) (hp : a'.priv = a.priv) (hm : a'.
   mprv := hm ▸ h.mprv
   mtvec := ht ▸ h.mtvec
   pc0 := hpc
+
+theorem machine_ne_supervisor : (LIFTRV.Priv.machine) ≠ .supervisor := by decide
+theorem user_ne_supervisor : (LIFTRV.Priv.user) ≠ .supervisor := by decide
+
+/-- **`Inv` at reset**: `Arch_Model.init` (Machine mode, `mstatus` 0 so MPP 0b00 and MPRV 0, `mtvec` 0) on an even
+entry. -/
+theorem Inv.init (entry : BitVec 64) (tohost : Option (BitVec 64)) (mem : LIFT.Mem) (he : entry.getLsbD 0 = false) :
+    Inv (Arch_Model.init entry tohost mem) where
+  priv := machine_ne_supervisor
+  mpp := Or.inl (by simp only [Arch_Model.init]; decide)
+  mprv := by simp only [Arch_Model.init]; decide
+  mtvec := Or.inl (by simp only [Arch_Model.init]; decide)
+  pc0 := he
 
 /-! ## The registers `Rel` fixes, besides x1..x31 -/
 
