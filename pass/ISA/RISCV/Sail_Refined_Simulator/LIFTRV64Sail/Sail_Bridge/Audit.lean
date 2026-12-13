@@ -19,6 +19,7 @@ import LIFTRV64Sail.Sail_Bridge.Trap
 import LIFTRV64Sail.Sail_Bridge.Clock
 import LIFTRV64Sail.Sail_Bridge.PrimRel
 import LIFTRV64Sail.Sail_Bridge.Sim
+import LIFTRV64Sail.Sail_Bridge.Exec
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -552,3 +553,45 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sailSim64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_sim64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_sim64_run
+-- Arch_Model = Sail per instruction, every kind (Exec.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.memNT
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.wrNT
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.ramOK
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.readSide
+#audit_axioms LIFTRV64Sail.Sail_Bridge.exec_noLF
+#audit_axioms LIFTRV64Sail.Sail_Bridge.amoFault_id
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_execute_semOf
+#audit_axioms LIFTRV64Sail.Sail_Bridge.execRel_of_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.acc_CSRRW
+#audit_axioms LIFTRV64Sail.Sail_Bridge.acc_CSRRWI
+#audit_axioms LIFTRV64Sail.Sail_Bridge.acc_CSRRS
+#audit_axioms LIFTRV64Sail.Sail_Bridge.acc_CSRRC
+#audit_axioms LIFTRV64Sail.Sail_Bridge.acc_CSRRSI
+#audit_axioms LIFTRV64Sail.Sail_Bridge.acc_CSRRCI
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf0_sail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf0_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf1_sail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf1_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf2_sail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf2_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf3_sail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf3_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf4_sail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf4_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf5_sail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf5_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf6_sail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf6_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf7_sail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf7_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf8_sail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf8_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf9_sail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf9_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf10_sail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf10_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOfC_sail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOfC_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.orElse_some
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf_rowOK
+#audit_axioms LIFTRV64Sail.Sail_Bridge.exec_isem64
