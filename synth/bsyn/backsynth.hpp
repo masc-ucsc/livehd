@@ -27,6 +27,7 @@ struct Options {
 };
 struct Stats {
   unsigned calls = 0, trials = 0, commits = 0, splits = 0, upstream = 0, paired = 0, windows = 0;
+  unsigned cross_windows = 0, crossed = 0, read_only = 0;
   unsigned rejected = 0, invalid = 0, journaled = 0, matched = 0, fallback = 0;
   size_t anchors = 0;
   unsigned retries = 0, replayed = 0, skipped = 0, stored = 0;

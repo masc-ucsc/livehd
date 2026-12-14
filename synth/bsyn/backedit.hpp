@@ -16,6 +16,12 @@ struct Reader {
   std::string instance, pin;
   bool operator==(const Reader&) const = default;
 };
+// Both seed fingerprints are read dependencies. The consumer and parent
+// wiring are modified. A shared producer with accessible inputs is read only.
+struct Crossing {
+  std::string parent, source, structure, output, input;
+  bool writes_source = false;
+};
 // An edit uses definition names to locate the live cone in a private copy.
 // The last gate is the root. Earlier gates may have external readers.
 struct Edit {
@@ -31,6 +37,7 @@ struct Edit {
   uint64_t companion = 0;
   float priority = 0;
   bool upstream = false;
+  std::optional<Crossing> cross;
 };
 
 struct Cut {
@@ -40,7 +47,8 @@ struct Cut {
 };
 // Compute exact truth over the union of the two supports, independently
 // of the mapper, on the actual pin order of the live cells.
-std::optional<Cut> read_cut(const std::vector<Node>& nodes, const std::vector<Instance>& cone, const tmap::Match_library& cells);
+std::optional<Cut> read_cut(const std::vector<Node>& nodes, const std::vector<Instance>& cone, const tmap::Match_library& cells, Pin input = {});
 std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Backseed& seed, const tmap::Match_library& cells);
-bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_library& cells, unsigned revision, const Backseed* seed = nullptr);
+bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_library& cells, unsigned revision, const Backseed* seed = nullptr,
+             const Backseed* source = nullptr);
 }  // namespace livehd::bsyn

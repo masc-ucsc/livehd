@@ -22,6 +22,12 @@ struct Backseed {
   std::vector<usyn::Xsignal> reverse;
   std::vector<uint32_t> cover, types;
   std::vector<std::vector<uint32_t>> inputs;
+  // Cache hits need only the physical binding and literal bounds. The XAG
+  // and mapper scratch graph belong to cold construction.
+  size_t cached_nodes = 0;
+  size_t subject_size() const { return cached_nodes ? cached_nodes : reverse.size(); }
+  std::string bindings() const;
+  static std::unique_ptr<Backseed> restore(std::string_view data);
   bool bind_cover(const synth::Cell_netlist& net, const tmap::Match_library& lib);
   std::optional<uint32_t> instance(std::string_view name) const;
   usyn::Xsignal signal(uint32_t lit) const {

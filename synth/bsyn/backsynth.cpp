@@ -9,6 +9,7 @@
 #include <set>
 
 #include "backcache.hpp"
+#include "backcross.hpp"
 #include "backedit.hpp"
 #include "diag.hpp"
 #include "graph_library_singleton.hpp"
@@ -62,6 +63,34 @@ class Scheduler {
     return occurrences.at({key.gid, key.value});
   }
 
+  // Only a physical, direct one-bit connection can join two local cuts.
+  // The timer can also trace through bit selects, opaque wrappers and
+  // aliases. Never infer a rewritable port from timing connectivity alone.
+  std::optional<Link> crossing(uint32_t a, uint32_t d) const {
+    if (same(a).size() != 1 || same(d).size() != 1) {
+      return {};
+    }
+    const auto& left = b.context_paths.at(b.cell_context[a]);
+    const auto& right = b.context_paths.at(b.cell_context[d]);
+    if (left.empty() || left.size() != right.size() || left.back().site_gid != right.back().site_gid
+        || !std::equal(left.begin(), left.end() - 1, right.begin())) {
+      return {};
+    }
+    auto parent = b.cell_node[a].get_graph()->get_io()->get_library()->get_graph(left.back().site_gid);
+    auto source = parent->get_node(hhds::Class_index{left.back().site_value});
+    auto target = parent->get_node(hhds::Class_index{right.back().site_value});
+    auto pin = b.cell_node[a].get_driver_pin(cells.cells().type(gate(a)).output);
+    for (const auto& input : cells.cells().type(gate(d)).inputs) {
+      auto sink = b.cell_node[d].get_sink_pin(input);
+      if (!sink.is_invalid() && sink.get_driver_pins().size() == 1) {
+        if (auto link = trace_link(source, target, pin, sink.get_driver_pin())) {
+          return link;
+        }
+      }
+    }
+    return {};
+  }
+
   // A definition edit changes every occurrence. Price its hardest load and
   // tightest launch-specific requirement. Full rebind checks all siblings.
   std::optional<Edit> window(std::span<const uint32_t> path, unsigned transition, unsigned group, bool pair = false, Cut* boundary = nullptr) {
@@ -69,19 +98,41 @@ class Scheduler {
     Edit edit;
     auto& r = edit.request;
     edit.module = b.cell_node[root].get_graph()->get_name();
+    std::optional<Link> link;
+    if (path.size() == 2 && !pair && b.cell_context[path.front()] != b.cell_context[root]) {
+      link = crossing(path.front(), root);
+    }
     std::vector<Node> nodes;
     for (auto c : path) {
-      if (!eligible(c) || b.cell_context[c] != b.cell_context[root]) {
+      if (!eligible(c) || (!link && b.cell_context[c] != b.cell_context[root])) {
         return {};
       }
       nodes.push_back(b.cell_node[c]);
       edit.cone.push_back({std::string(nodes.back().get_name()), gate(c)});
     }
-    auto cut = read_cut(nodes, edit.cone, cells);
+    auto cut = read_cut(nodes, edit.cone, cells, link ? link->in : Pin{});
     if (!cut || cut->leaves.empty()) {
       return {};
     }
-    if (const auto seed = seeds.regions.find(edit.module); seed != seeds.regions.end()) {
+    if (link) {
+      auto source = std::string(nodes.front().get_graph()->get_name());
+      auto a = seeds.regions.find(source), d = seeds.regions.find(edit.module);
+      if (a == seeds.regions.end() || d == seeds.regions.end()) {
+        return {};
+      }
+      edit.structure = d->second->structure;
+      edit.cross = Crossing{std::string(link->driver.get_graph()->get_name()),
+                            source,
+                            a->second->structure,
+                            std::string(link->out.get_pin_name()),
+                            std::string(link->in.get_pin_name()),
+                            !link->shared};
+      edit.support = crossing_support(*cut, edit, *a->second, *d->second, cells, link->in);
+      if (edit.support.size() != cut->leaves.size()) {
+        return {};
+      }
+      ++timer.stats.cross_windows;
+    } else if (const auto seed = seeds.regions.find(edit.module); seed != seeds.regions.end()) {
       edit.structure = seed->second->structure;
       edit.support = support_keys(*cut, edit, *seed->second, cells);
     }
@@ -113,7 +164,7 @@ class Scheduler {
     r.deadline -= target;
     // Physical sources on the boundary are identified through their sink
     // connections. A port can have a driver in another definition.
-    for (unsigned k = 0; k < (r.variables > tmap::kMaxLeaves ? r.variables : cut->values.size() - (pair ? 2 : 1)); ++k) {
+    for (unsigned k = 0; k < (link || r.variables > tmap::kMaxLeaves ? r.variables : cut->values.size() - (pair ? 2 : 1)); ++k) {
       Value value{cut->values[k], -inf, 0, 0};
       for (unsigned i = 0; i < path.size(); ++i) {
         const auto& ins = cut->inputs[i];
@@ -296,7 +347,9 @@ class Scheduler {
       auto candidate = *edit;
       candidate.plan = choice;
       candidate.priority += choice.arrival;
-      isolate(candidate, boundary, path, t, group);
+      if (!edit->cross) {
+        isolate(candidate, boundary, path, t, group);
+      }
       out.sharing.push_back(std::move(candidate));
     }
   }
@@ -668,6 +721,7 @@ public:
     auto endpoints = engine.endpoint_pins();
     std::stable_sort(endpoints.begin(), endpoints.end(), [&](auto a, auto d) { return engine.endpoint_setup_slack(a) < engine.endpoint_setup_slack(d); });
     lanes(endpoints);
+    std::set<std::pair<uint32_t, uint32_t>> crossed;
     unsigned paths = 0;
     for (auto ep : endpoints) {
       if (!std::isfinite(engine.endpoint_setup_slack(ep))) {
@@ -712,6 +766,10 @@ public:
           continue;
         }
         if (!path.empty() && b.cell_context[c] != b.cell_context[path.back()]) {
+          const std::array edge{path.back(), c};
+          if (timer.stats.windows < 512 && crossed.emplace(edge.front(), c).second && work.spend()) {
+            sharing(edge, point.transition, group);
+          }
           path.clear();
         }
         path.push_back(c);
@@ -825,6 +883,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     // transaction, never by the net or cell number after earlier removals.
     const auto attempt = [&](std::string_view omit) {
       std::set<unsigned> live;
+      // A port created or repurposed by an earlier crossing has no
+      // producer transaction in the local cell graph. Carry that dependency
+      // across the two written colors, never through a read-only neighbor.
+      std::set<std::string> stale_ports;
       const auto bound = [&](std::string_view key) {
         if (!key.starts_with("transaction/")) {
           return true;
@@ -839,15 +901,36 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       current = &seed;
       revision = 0;
       for (const auto& edit : records) {
+        const auto skip_boundary = [&] {
+          if (edit.cross) {
+            stale_ports.insert(edit.module);
+            if (edit.cross->writes_source) {
+              stale_ports.insert(edit.cross->source);
+            }
+          }
+        };
+        const Backseed* source = nullptr;
+        if (edit.cross) {
+          const auto& x = *edit.cross;
+          auto it = seeds.regions.find(x.source);
+          if (it == seeds.regions.end() || it->second->structure != x.structure || (x.writes_source && omit == x.source) || stale_ports.contains(x.source)) {
+            skip_boundary();
+            continue;
+          }
+          source = it->second.get();
+        }
         const auto at = seeds.regions.find(edit.module);
-        if (edit.module == omit || at == seeds.regions.end() || at->second->structure != edit.structure || !std::ranges::all_of(edit.support, bound)) {
+        if (edit.module == omit || stale_ports.contains(edit.module) || at == seeds.regions.end() || at->second->structure != edit.structure
+            || !std::ranges::all_of(edit.support, bound)) {
+          skip_boundary();
           continue;
         }
         auto scratch = std::make_unique<Library>();
         if (!copy_with_callees(*scratch, *current, top)) {
           throw std::runtime_error("cannot copy backward replay");
         }
-        if (!install(*scratch, edit, cells, edit.transaction, at->second.get())) {
+        if (!install(*scratch, edit, cells, edit.transaction, at->second.get(), source)) {
+          skip_boundary();
           continue;
         }
         installed.push_back(edit);
@@ -887,6 +970,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       std::set<std::string> colors;
       for (const auto& edit : installed) {
         colors.insert(edit.module);
+        if (edit.cross && edit.cross->writes_source) {
+          colors.insert(edit.cross->source);
+        }
       }
       for (const auto& module : colors) {
         if (colors.size() == 1 || stats.exhausted) {
@@ -1092,6 +1178,12 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       throw std::runtime_error("cannot publish backward mapping");
     }
   }
+  for (const auto& edit : installed) {
+    if (edit.cross) {
+      ++stats.crossed;
+      stats.read_only += !edit.cross->writes_source;
+    }
+  }
   if (stats.commits) {
     cache.save(cells, installed, stats);
   }
@@ -1115,12 +1207,13 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
                        ps(s.worst), ps(s.total), ps(hold), s.area, timed, s.endpoints.size(), s.cuts, s.unresolved, s.unsupported, s.unclocked, s.violations,
                        s.over);
   };
-  stats.report_json = std::format(R"({{"schema_version":1,"seed":{},"selected":{},"windows":{},"trials":{},"calls":{},"work":{},"exhausted":{},)"
-                                  R"("commits":{},"splits":{},"upstream":{},"paired":{},"rejected":{},"invalid":{},"anchors":{},"journaled":{},)"
-                                  R"("matched":{},"fallback":{},"replayed":{},"skipped":{},"reverted":{},"retries":{},"stored":{}}})",
-                                  audit(timer.initial), audit(incumbent), stats.windows, stats.trials, stats.calls, stats.work, stats.exhausted, stats.commits,
-                                  stats.splits, stats.upstream, stats.paired, stats.rejected, stats.invalid, stats.anchors, stats.journaled, stats.matched,
-                                  stats.fallback, stats.replayed, stats.skipped, stats.reverted, stats.retries, stats.stored);
+  stats.report_json = std::format(
+      R"({{"schema_version":1,"seed":{},"selected":{},"windows":{},"trials":{},"calls":{},"work":{},"exhausted":{},)"
+      R"("cross_windows":{},"crossed":{},"read_only_sources":{},"commits":{},"splits":{},"upstream":{},"paired":{},"rejected":{},"invalid":{},"anchors":{},"journaled":{},)"
+      R"("matched":{},"fallback":{},"replayed":{},"skipped":{},"reverted":{},"retries":{},"stored":{}}})",
+      audit(timer.initial), audit(incumbent), stats.windows, stats.trials, stats.calls, stats.work, stats.exhausted, stats.cross_windows, stats.crossed,
+      stats.read_only, stats.commits, stats.splits, stats.upstream, stats.paired, stats.rejected, stats.invalid, stats.anchors, stats.journaled, stats.matched,
+      stats.fallback, stats.replayed, stats.skipped, stats.reverted, stats.retries, stats.stored);
   return stats;
 }
 }  // namespace livehd::bsyn

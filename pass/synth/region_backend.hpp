@@ -82,6 +82,9 @@ struct Driver_options {
   // regions with equal logic but different hook settings never share a body).
   Region_hook region_hook;
   std::string region_hook_recipe;
+  // A changed producer can rename an anonymous port on an unchanged
+  // consumer. Permit exact comparison by pin ID for generated names.
+  bool cache_numeric_ports = false;
   // A hook's decision evidence travels with its region-cache row:
   // evidence_valid(cached_region, evidence) is checked before a cached body is
   // copied, and evidence_replay(current_region, cached_region, evidence) runs

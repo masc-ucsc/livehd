@@ -18,6 +18,7 @@
 #include "gtest/gtest.h"
 #include "hhds/attrs/name.hpp"
 #include "node_util.hpp"
+#include "synth/bsyn/backseed.hpp"
 #include "tmap.hpp"
 #include "tmap_backend.hpp"
 namespace livehd::tmap {
@@ -95,6 +96,35 @@ protected:
     std::filesystem::remove_all(directory);
   }
 };
+
+TEST_F(NativeTmap, ReloadsPreBackwardColorAndPinBindings) {
+  usyn::Budget work{100000000};
+  auto logical = usyn::synthesize_cmos_design(top, {}, work);
+  ASSERT_TRUE(logical.design);
+  synth::Tmap_options options;
+  options.library = "inou/prp/tests/abc/test.lib";
+  options.cache_directory = directory + "/mapping";
+  options.backsynth_seed = "native";
+  unsigned maps = 0;
+  options.admission = [&](std::string_view stage) {
+    maps += stage == "native-map";
+    return true;
+  };
+  auto cold = synth::technology_map("native", logical.design->top, options);
+  ASSERT_TRUE(cold.design) << cold.reason;
+  ASSERT_GT(maps, 0u);
+  const auto& initial = cold.design->backsynth_seeds->regions;
+  ASSERT_FALSE(initial.empty());
+  maps = 0;
+  auto warm = synth::technology_map("native", logical.design->top, options);
+  ASSERT_TRUE(warm.design) << warm.reason;
+  EXPECT_EQ(maps, 0u);
+  const auto& restored = warm.design->backsynth_seeds->regions;
+  ASSERT_EQ(restored.size(), initial.size());
+  for (const auto& [name, seed] : initial) {
+    EXPECT_EQ(restored.at(name)->bindings(), seed->bindings());
+  }
+}
 
 TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
   ASSERT_TRUE(synth::has_tmap_provider("native"));

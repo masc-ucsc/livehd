@@ -319,7 +319,8 @@ hhds::GraphLibrary& Region_cache::cached_pre_lib() {
   return scoped_libraries_ ? scoped_library(scoped_pre_, pre_dir_) : livehd::Hhds_graph_library::instance(pre_dir_);
 }
 
-Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partition::Region_body& rb, hhds::Graph* pre_body, std::string_view recipe) {
+Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partition::Region_body& rb, hhds::Graph* pre_body, std::string_view recipe,
+                                                          bool numeric_ports) {
   Compare_result res;
   auto dbg = [&](const char* why) {
     if (incr_debug()) {
@@ -354,7 +355,7 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
   }
   if (candidates.empty()) {
     dbg("no same-name or same-digest cached row");
-    return loaded_snapshot_ ? loaded_snapshot_->lookup_compare(rb, pre_body, recipe) : res;
+    return loaded_snapshot_ ? loaded_snapshot_->lookup_compare(rb, pre_body, recipe, numeric_ports) : res;
   }
 
   for (const Row* candidate : candidates) {
@@ -382,31 +383,44 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
       dbg("cached pre-body instantiates a child whose interface changed this run");
       continue;
     }
+    bool compare_ids = cross_name;
     if (!cross_name) {
-      // Exact comparison below matches named IO, while replace_body_from
-      // installs the pin table by numeric port id. Equal names/logic alone
-      // do not authorize that copy when partitioning reorders the boundary.
-      // Refuse this candidate until reuse can explicitly transport a port
-      // permutation (including IO attributes and direct feedthroughs).
+      // replace_body_from binds by ID. Require identical port layout.
+      // BSYN may reuse an anonymous boundary whose producer hash moved
+      // only after proving the pre-bodies equal with the SAME positional
+      // comparison used for digest-discovered cross-name matches.
       auto fresh_io = pre_body->get_io();
-      auto same_layout = [](const auto& cached, const auto& fresh) {
+      auto same_layout = [&](const auto& cached, const auto& fresh, std::string_view prefix) {
         if (cached.size() != fresh.size()) {
           return false;
         }
-        absl::flat_hash_map<std::string_view, hhds::Port_id> ports;
+        const auto generated = [&](std::string_view port) {
+          return port.size() == 18 && port.starts_with(prefix) && port.find_first_not_of("0123456789abcdef", 2) == std::string_view::npos;
+        };
+        absl::flat_hash_map<hhds::Port_id, const hhds::GraphIO::DeclaredIoPin*> ports;
         for (const auto& port : cached) {
-          ports.emplace(port.name, port.port_id);
+          ports.emplace(port.port_id, &port);
         }
         for (const auto& port : fresh) {
-          auto it = ports.find(port.name);
-          if (it == ports.end() || it->second != port.port_id) {
+          auto it = ports.find(port.port_id);
+          if (it == ports.end()) {
+            return false;
+          }
+          const auto& old = *it->second;
+          if (old.name != port.name) {
+            if (!numeric_ports || !generated(old.name) || !generated(port.name)) {
+              return false;
+            }
+            compare_ids = true;
+          }
+          if (numeric_ports && (old.bits != port.bits || old.unsign != port.unsign || old.loop_break != port.loop_break)) {
             return false;
           }
         }
         return true;
       };
-      if (!fresh_io || !same_layout(pio->get_input_pin_decls(), fresh_io->get_input_pin_decls())
-          || !same_layout(pio->get_output_pin_decls(), fresh_io->get_output_pin_decls())) {
+      if (!fresh_io || !same_layout(pio->get_input_pin_decls(), fresh_io->get_input_pin_decls(), "i_")
+          || !same_layout(pio->get_output_pin_decls(), fresh_io->get_output_pin_decls(), "o_")) {
         dbg("same-name boundary changed numeric port layout");
         continue;
       }
@@ -416,7 +430,7 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
     // what authorizes reuse.
     livehd::semdiff::Semdiff_options so;
     so.matching_names = true;
-    so.matching_io_names = !cross_name;
+    so.matching_io_names = !compare_ids;
     so.blackbox_subs = livehd::debug::env<"LHD_ABC_INCR_NO_BLACKBOX">() == nullptr;
     so.verbose = incr_debug() && livehd::debug::env<"LHD_ABC_INCR_VERBOSE">() != nullptr;
     if (annotated || has_preroute_exclusions(*cached_pre)) {
@@ -457,7 +471,7 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
       fout.insert(p.name);
     }
     bool ports_match = row.in.size() == fin.size() && row.out.size() == fout.size();
-    if (!cross_name) {
+    if (!compare_ids) {
       for (const auto& s : row.in) {
         ports_match &= fin.contains(s);
       }
@@ -471,7 +485,7 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
 
     res.hit = true;
     res.row = &row;
-    if (!cross_name) {
+    if (!compare_ids) {
       res.crit_output = fout.contains(row.crit_output) ? row.crit_output : std::string{};
     } else if (!row.crit_output.empty()) {
       auto cached_io = cached_pre->get_io();
@@ -501,7 +515,7 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
     return res;
   }
   dbg("cached candidates failed exact comparison");
-  return loaded_snapshot_ ? loaded_snapshot_->lookup_compare(rb, pre_body, recipe) : res;
+  return loaded_snapshot_ ? loaded_snapshot_->lookup_compare(rb, pre_body, recipe, numeric_ports) : res;
 }
 
 // Copy the pre-body's body-less Sub child DECLS into the cache library alongside

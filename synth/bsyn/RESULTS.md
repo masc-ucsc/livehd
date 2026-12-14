@@ -9,6 +9,36 @@ The later [three-core ASAP7 evaluation](lhdsuite_asap7.md) covers changes
 after this tracker sweep. Its timings and revision labels are independent
 of the lhdtrack measurements below.
 
+## Incremental cross-color checks
+
+These checks used the cross-color changes on LiveHD `75502f88e`. The
+[two-color regression](cross_color_smoke.py) maps two cascaded NANDs into
+one three-input master. It checks byte-identical warm Verilog, changes each
+side separately and requires the other side to hit both logical and mapped
+caches. Each result is checked against its compiled source with `lhd lec`.
+
+Additional small Pyrope runs used the same two-NAND shape with a
+three-input Liberty cell implementing `(A B) + C'`.
+
+* With each of `seed=balanced` and `seed=clean`, BSYN installed one
+  crossing. Warm replay produced identical Verilog and each warm
+  result returned `PROVEN-full` against the compiled source.
+* With the intermediate value also driving a top-level output, the record
+  marked the producer as read and the consumer as written. The original
+  NAND still drove the extra output. Warm replay preserved both outputs
+  and returned `PROVEN-full`.
+* With two independent pairs A→B and C→D, the cold run installed two
+  crossings. Replacing A's NAND with XOR made A miss and B, C and D hit.
+  Replay skipped A→B and applied C→D without a search. The assembled
+  result returned `PROVEN-full`.
+
+The [four-core ASAP7 comparison](cross_color_asap7.md) isolates the
+effect of crossing. Minion, PicoRV32, BOOM and Rocket all produced
+byte-identical Verilog with crossing enabled and disabled. All 20 edits
+were local. Finer partitions exposed some eligible windows on PicoRV32
+but no crossing was accepted. The synthetic cases above exercise the
+actual boundary transformation and cache invalidation.
+
 ## Final comparison
 
 **Keep USYN as the default.** BSYN improved unplaced frequency on average.

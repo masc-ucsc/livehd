@@ -30,6 +30,25 @@ its inputs must deliver, with sharing, replication and wire delay priced togethe
 
 <h2 id="pending">Next tasks</h2>
 <ul class="subtasks">
+<li id="cross"><strong>Extend the first cross-color implementation before expanding generator selection.</strong>
+  <ul>
+  <li>The <a href="../../synth/bsyn/cross_color_asap7.md">four-core comparison</a> found no eligible
+  crossings in 687 windows under default partitioning. Count distinct context changes on critical
+  paths and record which check rejected each one before widening the search. Separate missing
+  support bindings from topology restrictions and from candidates that lose on timing.</li>
+  <li>Reproduce the missing support binding on fine-partition PicoRV32 with
+  <code>color.synth.max_gate=2000</code>. One unbound local edit prevents saving the entire
+  three-edit sequence even when crossing is disabled. Require byte-identical replay after fixing
+  the binding without relaxing the validation of changed colors.</li>
+  <li>Measure the limiting paths that cross packed buses, bit selects and nested colors. Extend
+  <a href="../../synth/bsyn/backcross.cpp">scalar link tracing</a> with an explicit correspondence
+  between bits before moving logic through those boundaries. Preserve every untouched lane.</li>
+  <li>For repeated definitions, compare specializing one occurrence with applying a shared edit to
+  every occurrence. Check overlapping A→B→C edits after changing just one color. Require cache hits
+  for unchanged eligible neighbors and equivalence after stitching. Track additional ports, wire
+  cost and the number of useful crossings on arithmetic and memory paths.</li>
+  </ul>
+</li>
 <li id="i"><strong>I — Let BSYN select the implementation of each LGraph node.</strong>
   <ul>
   <li>Keep semantically equivalent generators for adders, multipliers, shifts, register files and
@@ -266,6 +285,14 @@ mapped proofs cover BSYN edits within each generator choice. Equivalence across 
 part of I.</li>
 <li>H has opt-in ordered replay with fresh verification and whole-sequence fallback.
 The optional recovery mode tries omitting each changed color and retimes the combined result.</li>
+<li>BSYN can now fold a pair of gates across a direct, single-bit connection between two singly
+instantiated sibling colors. It checks the combined function, installs the port and wiring changes
+atomically and retimes the design. The workdir stores the original mapped colors with their pin
+bindings separately from the edit log. A crossing records the colors it wrote and which producer
+it only read. An invalid crossing leaves the independently cached bodies available for stitching.
+The <a href="../../synth/bsyn/cross_color_smoke.py">incremental regression</a> changes each side
+in turn and checks the other side's logical and mapped cache hits, plus equivalence to the source.
+See <a href="#cross">remaining boundary cases</a>.</li>
 </ul>
 
 <h2 id="handoff">Design notes — the handoff</h2>

@@ -4,6 +4,7 @@
 #include <charconv>
 #include <chrono>
 #include <format>
+#include <sstream>
 
 #include "cmos_cleanup.hpp"
 #include "xag_balance.hpp"
@@ -205,6 +206,47 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
     if (x.id == seed->literals.size()) {
       seed->literals.push_back(2 * i + unsigned(x.inverted));
     }
+  }
+  return seed;
+}
+
+std::string Backseed::bindings() const {
+  std::ostringstream out;
+  out << "binding1 " << structure << ' ' << subject_size() << ' ' << cover.size();
+  for (size_t i = 0; i < cover.size(); ++i) {
+    out << ' ' << cover[i] << ' ' << types.at(i) << ' ' << inputs.at(i).size();
+    for (auto lit : inputs[i]) {
+      out << ' ' << lit;
+    }
+  }
+  return out.str();
+}
+
+std::unique_ptr<Backseed> Backseed::restore(std::string_view data) {
+  std::istringstream in{std::string(data)};
+  auto seed = std::make_unique<Backseed>();
+  size_t count = 0;
+  std::string tag;
+  if (!(in >> tag >> seed->structure >> seed->cached_nodes >> count) || tag != "binding1" || seed->structure.size() != 16 || !seed->cached_nodes
+      || count > data.size() / 6) {
+    return {};
+  }
+  for (size_t i = 0; i < count; ++i) {
+    uint32_t lit, type, pins;
+    if (!(in >> lit >> type >> pins) || (lit != tmap::Map_result::kNoRoot && lit / 2 >= seed->cached_nodes) || pins > tmap::kMaxGatePins) {
+      return {};
+    }
+    seed->cover.push_back(lit);
+    seed->types.push_back(type);
+    auto& row = seed->inputs.emplace_back(pins);
+    for (auto& input : row) {
+      if (!(in >> input) || input / 2 >= seed->cached_nodes) {
+        return {};
+      }
+    }
+  }
+  if (in.peek() != std::char_traits<char>::eof()) {
+    return {};
   }
   return seed;
 }

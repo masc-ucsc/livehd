@@ -427,6 +427,9 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       livehd::diag::err("pass.tmap", "backseed-binding", "internal").msg("incomplete mapped pin binding for {}", ctx.rb.module_name).emit();
       return std::nullopt;
     }
+    if (base_.evidence_valid) {
+      q.hook_evidence = std::make_shared<const std::string>(seed->bindings());
+    }
     std::lock_guard guard(base_.backsynth_seeds->mutex);
     base_.backsynth_seeds->regions.insert_or_assign(ctx.rb.module_name, std::move(seed));
   }

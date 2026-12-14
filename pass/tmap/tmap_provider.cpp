@@ -15,10 +15,12 @@
 #include "fold_engine.hpp"
 #include "host_mem.hpp"
 #include "memory_module.hpp"
+#include "pass/usyn/usyn_salt.hpp"
 #include "pass_partition.hpp"
 #include "region_driver.hpp"
 #include "sharing_hint.hpp"
 #include "synth/bsyn/backseed.hpp"
+#include "synth/bsyn/bsyn_salt.hpp"
 #include "tmap.hpp"
 #include "tmap_backend.hpp"
 #include "tmap_cache.hpp"
@@ -120,14 +122,27 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   };
   const auto cells = liberty::resolve_dff_cells(options.library, options.dff_cell);
   std::unique_ptr<synth::Tmap_cache> cache;
-  // The mapped-body cache does not carry the immutable Boolean snapshot.
-  output->cache_enabled = !request.cache_directory.empty() && request.backsynth_seed == "off";
+  // Store the mapped body BEFORE any backward edits. The region driver
+  // validates its binding evidence before stitching the body into a new
+  // hierarchy. A missing or corrupt binding remaps just this region.
+  output->cache_enabled = !request.cache_directory.empty();
   if (output->cache_enabled) {
+    if (auto seeds = options.backsynth_seeds) {
+      options.cache_numeric_ports = true;
+      options.region_hook_recipe += std::format("|bsyn={}/{}/{}/{}", bsyn::kBsynSrcSalt, usyn::kUsynSrcSalt, seeds->recipe, options.prove_seed);
+      options.evidence_valid = [](std::string_view, std::string_view bytes) { return bool(bsyn::Backseed::restore(bytes)); };
+      options.evidence_replay = [seeds](std::string_view module, std::string_view, std::string_view bytes) {
+        auto seed = bsyn::Backseed::restore(bytes);
+        std::lock_guard guard(seeds->mutex);
+        seeds->regions.insert_or_assign(std::string(module), std::move(seed));
+      };
+    }
     const auto salt = synth::Region_cache::make_salt(livehd::fold_salt_mix(kTmapSrcSalt), options.library, options.map_register, options.memory_fold,
                                                      options.memory_max_bits,
                                                      liberty::dff_selection_descriptor(cells, options.dff_cell) + "|" + options.region_hook_recipe);
     // Beside the ABC provider's regions, not over them: one workdir can alternate providers and keep both warm.
-    cache = std::make_unique<synth::Tmap_cache>(request.cache_directory + "/native", salt, livehd::cost::configured_budget_bytes(), request.admission);
+    cache = std::make_unique<synth::Tmap_cache>(request.cache_directory + (options.backsynth_seeds ? "/bsyn" : "/native"), salt,
+                                                livehd::cost::configured_budget_bytes(), request.admission);
     output->cache_invalid = cache->invalid();
     if (cache->refused()) {
       return {Tmap_status::refused, {}, "caller refused mapping cache admission"};

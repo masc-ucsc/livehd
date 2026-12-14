@@ -35,7 +35,9 @@ lhd synth design.sv --top top --workdir W --stats \
   A passing endpoint joins only when its driver exceeds an electrical limit.
   Each installed change counts toward commits. The shortlist gives
   another root a turn after two proposals for one root.
-* `backedit.cpp` checks the live cone again and installs on a private copy.
+* [Cross-color edits](#cross-color-edits) can move a two-cell cut into
+  the consuming color. `backedit.cpp` checks the live cone again and
+  installs on a private copy.
   Only cells whose last reader has gone can disappear. The normal fanout
   trees and sizing precede these trials. All readers, setup and hold floors,
   electrical checks, loops and timing coverage participate in full timing.
@@ -73,6 +75,37 @@ search alone selects the direct balanced seed.
 | `def` | Optional prior placement DEF with `synth.lef`. Use matching pin positions and 15 inverse-fanout-weighted sweeps for missing cells. Estimate displacement along each axis from changes in local area. |
 | `replay` | `off` runs the selected search. `only` tries cached edits without searching. `recover` retries a failed replay without one changed color at a time. `resume` also allows new edits. |
 
+## Cross-color edits
+
+The path tracer tries one gate on either side of a direct, scalar link
+between two singly instantiated sibling colors. For example, an AND in A
+and an OR in B can become one AO21 in B. The cut uses a separate pin
+namespace per graph and verifies the combined truth table. With one
+reader, A exports the operands instead of the product. B and the parent
+wiring change in the same transaction. If other readers need the product,
+BSYN can tap A's existing input drivers in the parent and leave A intact.
+The shared case requires the operands to be available at scalar inputs.
+Bus slicing, repeated instances, multiple local readers of the consuming
+port and deeper crossings stay on the local search path.
+
+With a named incremental workdir the native mapper saves each color's
+**pre-edit** body and Boolean pin bindings under `usyn_cache/tmap/bsyn/`
+(or the corresponding mapping choice directory). Every rebuild starts
+with these independent bodies. Changing A can rename B's generated
+boundary ports. B can still hit when the numeric interface, mapping
+recipe and exact structural comparison agree. A changed pin layout or
+failed comparison forces a miss.
+
+The separate `*.edits` record names the parent, both colors, their
+structure fingerprints, the connected ports and the source's `read` or
+`write` role. The consumer is always written. A stale crossing is
+skipped as a unit, along with later edits that rely on its changed
+ports. A read-only source remains eligible for independent replay.
+Rebuilding a neighbor never requires undoing a patch in the saved
+mapped body. The default search runs again on the assembled seed.
+
+## Replay and reporting
+
 A named incremental workdir stores dependency-ordered Boolean transactions under
 `usyn_cache/backsynth/`. BSYN, USYN and native mapper code, Liberty, top and mapping
 recipe identify a file. Each edit validates the subject, support, live masters,
@@ -91,7 +124,10 @@ With `--result-json`, `qor.bsyn.seed` and `qor.bsyn.selected` report setup
 and hold slack, standard-cell area, timed endpoints, cuts, unclocked and
 unresolved counts, electrical violations and excess-fanout net counts. A
 missing slack is null. The enclosing object includes calls, trials, commits,
-journal checks, replay and exhaustion. These describe the backward pass
+journal checks, replay and exhaustion. `cross_windows` counts cross-color
+windows considered during search. `crossed` counts installed crossings,
+including replay, and `read_only_sources` counts the subset that left
+the producer unchanged. These describe the backward pass
 before placement. The per-region mapping report describes the seed. Use the final emitted netlist,
 fanout audit, timing and physical reports for downstream comparisons.
 

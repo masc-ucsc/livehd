@@ -179,6 +179,8 @@ cc_library(
     ],
     hdrs = [
         "tmap_backend.hpp",
+        "//synth/bsyn:bsyn_salt",
+        "//pass/usyn:usyn_salt",
         ":tmap_salt",
     ],
     copts = COPTS,
@@ -304,6 +306,7 @@ cc_test(
     data = ["//inou/prp:abc_tests"],
     deps = [
         ":pass_tmap",
+        "//synth/bsyn:backseed",
         "//core",
         "//graph",
         "//pass/partition:flatten",

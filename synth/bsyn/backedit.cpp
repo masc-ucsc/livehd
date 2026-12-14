@@ -6,6 +6,7 @@
 #include <set>
 
 #include "attr_carry.hpp"
+#include "backcross.hpp"
 #include "cell.hpp"
 #include "hhds/attrs/name.hpp"
 #include "node_util.hpp"
@@ -14,7 +15,10 @@
 namespace livehd::bsyn {
 namespace gu = graph_util;
 
-std::optional<Cut> read_cut(const std::vector<Node>& nodes, const std::vector<Instance>& cone, const tmap::Match_library& cells) {
+std::optional<Cut> read_cut(const std::vector<Node>& nodes, const std::vector<Instance>& cone, const tmap::Match_library& cells, Pin input) {
+  // HHDS class pin IDs are local to a graph. Equal numeric IDs on
+  // opposite sides of a color boundary need not denote the same wire.
+  const auto find_pin = [](const auto& pins, Pin p) { return std::ranges::find_if(pins, [&](Pin q) { return q.get_graph() == p.get_graph() && q == p; }); };
   Cut cut;
   if (nodes.empty() || nodes.size() > 8 || nodes.size() != cone.size()) {
     return {};
@@ -30,7 +34,7 @@ std::optional<Cut> read_cut(const std::vector<Node>& nodes, const std::vector<In
     }
     auto out = nodes[i].get_driver_pin(type.output);
     if (out.is_invalid() || out.out_edges().empty() || gu::signal_roles_of(out) || gu::preroute_net_excluded(out)
-        || std::ranges::find(cut.outputs, out) != cut.outputs.end()) {
+        || find_pin(cut.outputs, out) != cut.outputs.end()) {
       return {};
     }
     cut.outputs.push_back(out);
@@ -43,12 +47,15 @@ std::optional<Cut> read_cut(const std::vector<Node>& nodes, const std::vector<In
       if (sink.is_invalid() || sink.get_driver_pins().size() != 1) {
         return {};
       }
-      const auto p = sink.get_driver_pin();
+      auto p = sink.get_driver_pin();
+      if (i == 1 && !input.is_invalid() && input == p && input.get_graph() == p.get_graph()) {
+        p = cut.outputs.front();
+      }
       if (p.is_invalid() || p.is_const() || gu::signal_roles_of(p) || gu::preroute_net_excluded(p)) {
         return {};
       }
       pins.push_back(p);
-      if (std::ranges::find(cut.outputs, p) == cut.outputs.end() && std::ranges::find(cut.leaves, p) == cut.leaves.end()) {
+      if (find_pin(cut.outputs, p) == cut.outputs.end() && find_pin(cut.leaves, p) == cut.leaves.end()) {
         if (cut.leaves.size() == tmap::kMaxGatePins) {
           return {};
         }
@@ -60,9 +67,9 @@ std::optional<Cut> read_cut(const std::vector<Node>& nodes, const std::vector<In
   for (size_t i = 0; i < nodes.size(); ++i) {
     auto& refs = cut.inputs.emplace_back();
     for (const auto& p : inputs[i]) {
-      auto leaf = std::ranges::find(cut.leaves, p);
+      auto leaf = find_pin(cut.leaves, p);
       const auto index
-          = leaf != cut.leaves.end() ? size_t(leaf - cut.leaves.begin()) : cut.leaves.size() + size_t(std::ranges::find(cut.outputs, p) - cut.outputs.begin());
+          = leaf != cut.leaves.end() ? size_t(leaf - cut.leaves.begin()) : cut.leaves.size() + size_t(find_pin(cut.outputs, p) - cut.outputs.begin());
       if (index >= cut.values.size()) {
         return {};
       }
@@ -123,6 +130,9 @@ std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Ba
       lit = seed.cover[*index];
       const auto io = node.get_subnode_io();
       if (io && lit != tmap::Map_result::kNoRoot) {
+        if (seed.types.at(*index) >= cells.size()) {
+          return {};
+        }
         const auto& original = cells.cells().type(seed.types.at(*index));
         if (io->get_name() != original.name) {
           if (auto twin = cells.cells().inverting_twin(seed.types.at(*index)); twin && cells.gate(*twin).name == io->get_name()) {
@@ -158,7 +168,7 @@ std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Ba
         }
       }
     }
-    if (lit == tmap::Map_result::kNoRoot || lit / 2 >= seed.reverse.size()) {
+    if (lit == tmap::Map_result::kNoRoot || lit / 2 >= seed.subject_size()) {
       return {};
     }
     keys.push_back(std::format("seed/{}/{}/{}/{}", seed.structure, lit, name, port));
@@ -166,7 +176,7 @@ std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Ba
   return keys;
 }
 
-bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_library& cells, unsigned revision, const Backseed* seed) {
+bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_library& cells, unsigned revision, const Backseed* seed, const Backseed* source) {
   auto io = library.find_io(edit.module);
   if (!io || !io->get_graph() || edit.cone.empty()) {
     return false;
@@ -196,21 +206,53 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
     }
   }
   std::vector<Node> nodes;
-  for (const auto& inst : edit.cone) {
+  std::optional<Link> link;
+  if (edit.cross) {
+    const auto& cross = *edit.cross;
+    auto producer = library.find_io(cross.source);
+    if (!producer || !producer->get_graph() || edit.cone.size() != 2 || edit.pair || !edit.move.empty()
+        || edit.request.available.size() != edit.request.variables || edit.cone.front().gate >= cells.size()) {
+      return false;
+    }
+    const auto& first = edit.cone.front();
+    for (auto n : producer->get_graph()->body().nodes()) {
+      if (gu::type_op_of(n) == Ntype_op::Sub && n.get_name() == first.name) {
+        nodes.push_back(n);
+      }
+    }
+    if (nodes.size() != 1 || nodes.front().get_subnode_io()->get_name() != cells.gate(first.gate).name) {
+      return false;
+    }
+    auto output = nodes.front().get_driver_pin(cells.cells().type(first.gate).output);
+    link = bind_link(library, cross, edit.module, output);
+    if (!link) {
+      return false;
+    }
+  }
+  for (const auto& inst : std::span(edit.cone).subspan(nodes.size())) {
     auto found = named.find(inst.name);
     if (found == named.end()) {
       return false;
     }
     nodes.push_back(found->second);
   }
-  const auto cut = read_cut(nodes, edit.cone, cells);
+  const auto cut = read_cut(nodes, edit.cone, cells, link ? link->in : Pin{});
   const auto& r = edit.request;
   if (!cut || r.variables != cut->leaves.size() || cut->values.back() != r.truth || cut->high != r.high || r.available.size() < r.variables
       || r.available.size() >= cut->values.size()) {
     return false;
   }
-  if (seed && (edit.structure != seed->structure || edit.support.empty() || edit.support != support_keys(*cut, edit, *seed, cells))) {
+  if (link && std::ranges::find(cut->inputs.back(), r.variables) == cut->inputs.back().end()) {
     return false;
+  }
+  if (seed) {
+    if (edit.structure != seed->structure || edit.support.empty() || (link && (!source || source->structure != edit.cross->structure))) {
+      return false;
+    }
+    auto keys = link ? crossing_support(*cut, edit, *source, *seed, cells, link->in) : support_keys(*cut, edit, *seed, cells);
+    if (keys != edit.support) {
+      return false;
+    }
   }
   std::vector<Pin> values = cut->leaves;
   for (unsigned i = 0; i < r.available.size(); ++i) {
@@ -306,6 +348,9 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
     }
   } else {
     if (!verify(r, cells, edit.plan)) {
+      return false;
+    }
+    if (link && !route_link(*link, values, revision)) {
       return false;
     }
     for (const auto& step : edit.plan.steps) {

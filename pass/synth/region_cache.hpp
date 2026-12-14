@@ -96,7 +96,8 @@ public:
   // is structurally identical to `pre_body` (semdiff::structural_identical,
   // matching_names), and named ports retain their numeric IDs for body copying.
   // Cross-name candidates instead compare using numeric IO identities.
-  [[nodiscard]] Compare_result lookup_compare(const livehd::partition::Region_body& rb, hhds::Graph* pre_body, std::string_view recipe);
+  [[nodiscard]] Compare_result lookup_compare(const livehd::partition::Region_body& rb, hhds::Graph* pre_body, std::string_view recipe,
+                                              bool numeric_ports = false);
 
   // Snapshot a freshly mapped region: add the metadata row and copy `pre_body`
   // (in `pre_lib`, under `pre_name`) into the cache's pre library -- `pre_lib`

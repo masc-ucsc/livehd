@@ -53,7 +53,7 @@ namespace {
 // With `driven_roots`, an input of a design root (a graph in neither `instantiated`) is a
 // primary input with a real driver (Driver_options::primary_input_trees): its loads are treed.
 absl::flat_hash_set<hhds::Pin_class> primary_fanout_pins(const partition::Region_body& rb, const std::set<std::pair<hhds::Gid, std::string>>& derived_ports,
-                                                         const absl::flat_hash_set<hhds::Gid>* driven_roots_except, std::string* recipe) {
+                                                         const absl::flat_hash_set<hhds::Gid>* driven_roots_except, std::string* recipe, bool numeric_ports) {
   std::vector<hhds::Node_class> stack;
   const auto primary_driver = [&](auto&& self, const hhds::Pin_class& pin, int depth) -> bool {
     if (pin.is_invalid() || depth <= 0) {
@@ -140,7 +140,7 @@ absl::flat_hash_set<hhds::Pin_class> primary_fanout_pins(const partition::Region
     if (primary_driver(primary_driver, port.src_driver, 8)) {
       primary.insert(port.src_driver);
       if (recipe) {
-        *recipe += std::format("|primary={}", port.name);
+        *recipe += numeric_ports ? std::format("|primary-id={}", rb.pre_body->get_input_pin(port.name).get_port_id()) : std::format("|primary={}", port.name);
       }
     }
   }
@@ -1434,7 +1434,8 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     if (opts_.primary_input_trees) {
       recipe += std::format("|pitree={}", instantiated_.contains(rb.src->get_gid()) ? 0 : 1);
     }
-    primary = primary_fanout_pins(rb, derived_ports_, opts_.primary_input_trees ? &instantiated_ : nullptr, incr_ && rb.pre_body ? &recipe : nullptr);
+    primary = primary_fanout_pins(rb, derived_ports_, opts_.primary_input_trees ? &instantiated_ : nullptr, incr_ && rb.pre_body ? &recipe : nullptr,
+                                  opts_.cache_numeric_ports);
     const auto share_of = [&](const hhds::Pin_class& driver) -> uint32_t {
       if (driver.is_invalid() || driver.is_const() || primary.contains(driver)) {
         return 0;  // a primary input keeps the whole cap: each region is one load of its virtual tree
@@ -1475,7 +1476,8 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   for (const auto& port : rb.inputs) {  // module ports a parent's gate drives
     if (!port.src_driver.is_invalid() && gu::is_graph_input_pin(port.src_driver)
         && derived_ports_.contains({rb.src->get_gid(), std::string{port.src_driver.get_pin_name()}})) {
-      recipe += "|derived=" + port.name;
+      recipe += opts_.cache_numeric_ports && rb.pre_body ? std::format("|derived-id={}", rb.pre_body->get_input_pin(port.name).get_port_id())
+                                                         : "|derived=" + port.name;
     }
   }
   std::vector<std::string> local_hints;
@@ -1494,7 +1496,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   if (incr_ != nullptr && livehd::debug::env<"LHD_ABC_INCR_COMPARE_ONLY">() != nullptr) {
     bool hit = false;
     if (pre_g != nullptr) {
-      hit = incr_->lookup_compare(rb, pre_g, recipe).hit;
+      hit = incr_->lookup_compare(rb, pre_g, recipe, opts_.cache_numeric_ports).hit;
       incr_->store_pre(rb, *rb.pre_lib, rb.pre_name, recipe);
     }
     std::print("COMPARE {} {}\n", rb.module_name, !rb.reuse_eligible ? "INELIGIBLE" : (pre_g == nullptr ? "REBUILD-FAIL" : (hit ? "HIT" : "MISS")));
@@ -1513,7 +1515,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   }
   if (incr_ != nullptr && rb.reuse_eligible) {
     if (pre_g != nullptr && !opts_.force_remap) {
-      auto res = incr_->lookup_compare(rb, pre_g, recipe);
+      auto res = incr_->lookup_compare(rb, pre_g, recipe, opts_.cache_numeric_ports);
       std::shared_ptr<const std::string> evidence;
       if (res.hit && opts_.evidence_valid) {
         evidence = incr_->read_evidence(*res.row);

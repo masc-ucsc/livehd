@@ -20,7 +20,7 @@ Cache::Cache(const Options& options, std::string_view top, const synth::Backsynt
   if (options.cache_directory.empty()) {
     return;
   }
-  identity = std::format("bs2 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x}", kBsynSrcSalt, usyn::kUsynSrcSalt, tmap::kTmapSrcSalt, fnv1a64(liberty),
+  identity = std::format("bs3 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x}", kBsynSrcSalt, usyn::kUsynSrcSalt, tmap::kTmapSrcSalt, fnv1a64(liberty),
                          fnv1a64(seeds.recipe), fnv1a64(top));
   file = fs::path(options.cache_directory) / std::format("{:016x}.edits", fnv1a64(identity));
 }
@@ -72,6 +72,11 @@ void Cache::save(const tmap::Match_library& cells, std::span<const Edit> edits, 
       for (auto pin : edit.binding.inputs) {
         os << ' ' << pin;
       }
+    }
+    if (edit.cross) {
+      const auto& x = *edit.cross;
+      os << " cross " << std::quoted(x.parent) << ' ' << (x.writes_source ? "write" : "read") << ' ' << std::quoted(x.source) << ' ' << std::quoted(x.structure)
+         << ' ' << std::quoted(x.output) << " write " << std::quoted(edit.module) << ' ' << std::quoted(x.input);
     }
     os << '\n';
   }
@@ -188,6 +193,17 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
       }
     } else if (!verify(r, cells, edit.plan)) {
       return {};
+    }
+    if (line && line.peek() == ' ') {
+      auto& x = edit.cross.emplace();
+      std::string tag, access, write, consumer;
+      if (!(line >> tag >> std::quoted(x.parent) >> access >> std::quoted(x.source) >> std::quoted(x.structure) >> std::quoted(x.output) >> write
+            >> std::quoted(consumer) >> std::quoted(x.input))
+          || tag != "cross" || (access != "write" && access != "read") || write != "write" || consumer != edit.module || x.source == consumer
+          || x.structure.empty()) {
+        return {};
+      }
+      x.writes_source = access == "write";
     }
     if (!line || edit.cone.empty() || r.available.size() < r.variables || line.peek() != std::char_traits<char>::eof()) {
       return {};

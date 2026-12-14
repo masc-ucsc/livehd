@@ -102,6 +102,92 @@ struct Fixture {
   }
 };
 
+TEST(Backsynth, CrossColorFoldAndAtomicReplay) {
+  using tmap::test::timed_cell;
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), timed_cell("AND2", 1, 1, {"A", "B"}, {25, 25}, 1, "A&B") + timed_cell("OR2", 1, 1, {"A", "B"}, {25, 25}, 1, "A|B")
+                                   + timed_cell("AO21", 2, 1, {"A", "B", "C"}, {5, 5, 5}, 1, "(A&B)|C"));
+  for (bool shared : {false, true}) {
+    Options opts;
+    opts.rounds = 1;
+    opts.cache_directory = (std::filesystem::path(testing::TempDir()) / (shared ? "read" : "write")).string();
+    for (int pass = 0; pass < 6; ++pass) {
+      SCOPED_TRACE(testing::Message() << shared << "/" << pass);
+      Fixture f(shared ? 2 : 1, text, 3);
+      auto color = [&](std::string name, std::string type, Pin x, Pin y, bool changed) {
+        auto io = f.library.create_io(name);
+        io->add_input("x", 1);
+        io->add_input("y", 2);
+        io->add_output("z", 3);
+        for (auto port : {"x", "y", "z"}) {
+          io->set_bits(port, 1);
+        }
+        auto parent = f.top;
+        f.top = io->create_graph();
+        f.make("g0_" + type, type, {f.top->get_input_pin("x"), f.top->get_input_pin("y")}).connect_sink(f.top->get_output_pin("z"));
+        f.top = parent;
+        auto node = gu::create_typed_node(*parent, Ntype_op::Sub);
+        node.set_subnode(io);
+        node.attr(hhds::attrs::name).set("u" + name);
+        x.connect_sink(node.create_sink_pin("x"));
+        y.connect_sink(node.create_sink_pin("y"));
+        auto out = node.create_driver_pin("z");
+        gu::set_ubits(out, 1);
+        auto seed = std::make_unique<Backseed>();
+        seed->structure = changed ? "different" : name;
+        seed->reverse.resize(4);
+        seed->inputs = {
+            {2, 4}
+        };
+        seed->cover = {6};
+        for (unsigned i = 0; i < f.cells.size(); ++i) {
+          if (f.cells.gate(i).name == type) {
+            seed->types.push_back(i);
+          }
+        }
+        f.seeds.regions.emplace(name, std::move(seed));
+        return out;
+      };
+      auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b"), c = f.top->get_input_pin("c");
+      auto product = color("A", "AND2", a, b, pass == 2);
+      if (shared) {
+        product.connect_sink(f.top->get_output_pin("y1"));
+      }
+      color("B", "OR2", pass == 4 ? a : product, c, pass == 3).connect_sink(f.top->get_output_pin("y0"));
+      opts.replay = pass ? Replay::only : Replay::off;
+      opts.max_area = pass == 5 ? 0.5 : 0;
+      auto result = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+      const bool applied = pass < 2;
+      if (!pass) {
+        EXPECT_GT(result.cross_windows, 0u) << result.report_json;
+        ASSERT_EQ(result.stored, 1u) << result.report_json;
+      } else {
+        EXPECT_EQ(result.trials, 0u);
+        EXPECT_EQ(result.replayed, unsigned(applied));
+        EXPECT_EQ(result.skipped, unsigned(pass >= 2 && pass <= 4));
+        EXPECT_EQ(result.reverted, pass == 5);
+      }
+      EXPECT_EQ(result.crossed, unsigned(applied)) << result.report_json;
+      EXPECT_EQ(result.read_only, unsigned(applied && shared));
+      auto left = f.library.find_io("A"), right = f.library.find_io("B");
+      EXPECT_EQ(left->get_output_pin_decls().size(), applied && !shared ? 2u : 1u);
+      EXPECT_EQ(right->get_input_pin_decls().size(), applied ? 3u : 2u);
+      auto term = left->get_graph()->get_output_pin("z").get_driver_pin();
+      if (applied && !shared) {
+        EXPECT_TRUE(gu::is_graph_input_pin(term));
+      } else {
+        EXPECT_EQ(term.get_master_node().get_subnode_io()->get_name(), "AND2");
+      }
+      auto root = right->get_graph()->get_output_pin("z").get_driver_pin().get_master_node();
+      EXPECT_EQ(root.get_subnode_io()->get_name(), applied ? "AO21" : "OR2");
+      if (applied) {
+        EXPECT_GT(result.after, result.before);
+        EXPECT_EQ(root.get_sink_pin("C").get_driver_pin(), right->get_graph()->get_input_pin("y"));
+      }
+    }
+  }
+}
+
 TEST(Backsynth, ThreeBranchesFoldIntoNineInputMaster) {
   using tmap::test::timed_cell;
   auto text = tmap::test::sized_library();
