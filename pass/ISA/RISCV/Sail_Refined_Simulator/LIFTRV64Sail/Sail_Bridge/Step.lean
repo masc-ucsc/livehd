@@ -36,6 +36,7 @@ import LIFTRV64Sail.Sail_Bridge.ExecPc
 import LIFTRV64Sail.Sail_Bridge.DecodeCmp
 import LIFTRV64Sail.Sail_Bridge.Decode
 import LIFTRV64Sail.Sail_Bridge.Clock
+import LIFTRV64Sail.Arch_Facts.Frame
 
 set_option linter.unusedSimpArgs false
 set_option linter.unusedVariables false
@@ -237,50 +238,6 @@ theorem Rel.fetch64 (h : Rel a s) (hf : FetchOK a) :
     · exact absurd hf hal
     · exact h.fetch_al hal hw hw2
 
-theorem low_of_append (ihi ilo : BitVec 16) (hr : ¬ Arch_Model.isRVC ilo = true) :
-    (ihi ++ ilo).extractLsb 1 0 = 0b11#2 := by
-  simp only [Arch_Model.isRVC, Bool.not_eq_true', Bool.not_eq_eq_eq_not, Bool.not_true, beq_eq_false_iff_ne, ne_eq,
-    Decidable.not_not, beq_iff_eq] at hr
-  rw [← hr]
-  apply BitVec.eq_of_getLsbD_eq; intro i hi
-  simp only [BitVec.getLsbD_extractLsb, BitVec.getLsbD_append]
-  have h16 : i < 16 := by omega
-  simp [h16]
-
-/-- A 32-bit instruction's low two bits are 0b11: the fetch returns a word only when its low parcel is not
-compressed. -/
-theorem fetch_base_low {w : BitVec 32} (hf : (Arch_Model.fetch a).1 = .F_Base w) : w.extractLsb 1 0 = 0b11#2 := by
-  unfold Arch_Model.fetch at hf
-  split at hf
-  · simp at hf
-  · rcases h1 : Arch_Model.translateAddr a a.pc .InstructionFetch with ⟨r1, m1⟩
-    rw [h1] at hf
-    cases r1 with
-    | Err e => simp at hf
-    | Ok p1 =>
-      simp only at hf
-      cases h2 : Arch_Model.mem_read m1 .InstructionFetch p1 2 with
-      | Err e => rw [h2] at hf; simp at hf
-      | Ok ilo =>
-        rw [h2] at hf
-        simp only at hf
-        by_cases hr : Arch_Model.isRVC ilo = true
-        · rw [ite_eq_left hr] at hf; simp at hf
-        · rw [ite_eq_right hr] at hf
-          rcases h3 : Arch_Model.translateAddr m1 (m1.pc + 2#64) .InstructionFetch with ⟨r2, m2⟩
-          rw [h3] at hf
-          cases r2 with
-          | Err e => simp at hf
-          | Ok p2 =>
-            simp only at hf
-            cases h4 : Arch_Model.mem_read m2 .InstructionFetch p2 2 with
-            | Err e => rw [h4] at hf; simp at hf
-            | Ok ihi =>
-              rw [h4] at hf
-              simp only [Arch_Model.FetchResult.F_Base.injEq] at hf
-              subst hf
-              exact low_of_append _ _ hr
-
 /-! ## The landing pad: Zicfilp is off -/
 
 theorem Rel.lpad (h : Rel a s) : is_landing_pad_expected () s = .ok false s := by
@@ -379,10 +336,6 @@ theorem XlatW.congrX {m m' : Arch_Model.Machine} (h : SameX m m') {x : BitVec 64
   rw [htm, h.mhc.csr, h.priv] at hm
   have := WalkOK.congr h.mhc _ _ _ (hw hm)
   rw [h.mhc.csr]; exact this
-
-theorem xlatPA_congrX {m m' : Arch_Model.Machine} (h : SameX m m') (x : BitVec 64) (ac : Arch_Model.AccessType) :
-    Arch_Model.xlatPA m' x ac = Arch_Model.xlatPA m x ac := by
-  simp only [Arch_Model.xlatPA, translateAddr_congr h]
 
 theorem LoadOK.congrX {m m' : Arch_Model.Machine} (h : SameX m m') {x : BitVec 64} {w : Nat} (hm : LoadOK m x w) :
     LoadOK m' x w :=

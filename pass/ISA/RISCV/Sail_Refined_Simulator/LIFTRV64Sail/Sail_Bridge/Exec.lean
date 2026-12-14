@@ -31,6 +31,7 @@ import LIFTRV64Sail.Sail_Bridge.Sim
 import LIFTRV64Sail.Sail_Bridge.DecDefs
 import LIFTRV64Sail.Sail_Bridge.Sys
 import LIFTRV64Sail.Arch_Model.Exec
+import LIFTRV64Sail.Arch_Facts.Frame
 
 set_option linter.unusedSimpArgs false
 set_option linter.unusedVariables false
@@ -165,11 +166,6 @@ theorem memOK64.congr_mhc {m m' : Arch_Model.Machine} (h : SameMHC m m') {n : Na
   rcases hm with hm | hm
   · exact Or.inl (hm.congr_mhc h)
   · exact Or.inr (hm.congr_mhc h)
-
-theorem fill_same (m : Arch_Model.Machine) (v : BitVec 64) (ac : Arch_Model.AccessType) :
-    SameMHC m (Arch_Model.translateAddr m v ac).2 := by
-  obtain ⟨t, ht⟩ := translateAddr_frame m v ac
-  rw [ht]; exact ⟨rfl, rfl, rfl⟩
 
 /-- A physical address the bridge's translation gives, as Sail's. -/
 theorem Rel.sailXlat_ok (h : Rel a s) {ac : Arch_Model.AccessType} {x : BitVec 64} (hw : XlatW a x ac) {pa : BitVec 64}
@@ -370,10 +366,6 @@ theorem XlatW_fill_eq (m : Arch_Model.Machine) (v' : BitVec 64) (ac' : Arch_Mode
   · intro hw hm
     exact WalkOK.congr (m := m) (m' := { m with tlb := t }) ⟨rfl, rfl, rfl⟩ _ _ _ (hw hm)
 
-theorem xlatPA_fill_eq (m : Arch_Model.Machine) (v : BitVec 64) (ac : Arch_Model.AccessType) :
-    Arch_Model.xlatPA (Arch_Model.xlatFill m v ac) v ac = Arch_Model.xlatPA m v ac := by
-  simp only [Arch_Model.xlatPA, Arch_Model.xlatFill, translateAddr_idem]
-
 theorem memOK64_fill_eq (m : Arch_Model.Machine) (v : BitVec 64) (ac : Arch_Model.AccessType) (n : Nat)
     (x : BitVec 64) : memOK64 (Arch_Model.xlatFill m v ac) n x = memOK64 m n x := by
   apply propext
@@ -399,14 +391,6 @@ theorem XlatW_resa (m : Arch_Model.Machine) (r : BitVec 64) (v : BitVec 64) (ac 
     XlatW { m with res_addr := r } v ac = XlatW m v ac :=
   propext ⟨fun hw hm => WalkOK.congr (m := { m with res_addr := r }) (m' := m) ⟨rfl, rfl, rfl⟩ _ _ _ (hw hm),
     fun hw hm => WalkOK.congr (m := m) (m' := { m with res_addr := r }) ⟨rfl, rfl, rfl⟩ _ _ _ (hw hm)⟩
-
-theorem xlatPA_resv (m : Arch_Model.Machine) (b : Bool) (v : BitVec 64) (ac : Arch_Model.AccessType) :
-    Arch_Model.xlatPA { m with res_valid := b } v ac = Arch_Model.xlatPA m v ac := by
-  simp only [Arch_Model.xlatPA, translateAddr_congr (m := m) (m' := { m with res_valid := b }) ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩]
-
-theorem xlatPA_resa (m : Arch_Model.Machine) (r : BitVec 64) (v : BitVec 64) (ac : Arch_Model.AccessType) :
-    Arch_Model.xlatPA { m with res_addr := r } v ac = Arch_Model.xlatPA m v ac := by
-  simp only [Arch_Model.xlatPA, translateAddr_congr (m := m) (m' := { m with res_addr := r }) ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩]
 
 /-- Where data translation is Bare, the class holds. -/
 theorem XlatW_bare_eq {m : Arch_Model.Machine} (hb : XlatBare m) (v : BitVec 64) (ac : Arch_Model.AccessType)
@@ -461,16 +445,6 @@ macro "acc_tac" : tactic => `(tactic| (
     HtifOK_resv, HtifOK_resa, XlatBare_resv, XlatBare_resa, XlatW_fill_eq, xlatPA_fill_eq, memOK64_fill_eq,
     memOK64_resv, memOK64_resa, XlatW_resv, XlatW_resa, xlatPA_resv, xlatPA_resa, XlatW_bare_eq, hs]
   try (intros; acc_close)))
-
-/-- A write of no byte that succeeds leaves the machine of its translation's TLB fill (SC's probe). -/
-theorem wr0_fill {m s' : Arch_Model.Machine} {x : BitVec 64} {v : BitVec (8 * 0)}
-    (h : LIFTRV64Sail.ISem.archWrMem m 0 x v = (none, s')) : s' = Arch_Model.xlatFill m x .Write := by
-  unfold Arch_Model.xlatFill
-  simp only [LIFTRV64Sail.ISem.archWrMem, beq_self_eq_true, ite_true] at h
-  rcases hT : Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
-  rw [hT] at h
-  cases r <;> simp at h
-  exact h.symm
 
 set_option hygiene false in
 /-- `AccessOKG` of an SC row: the probe's fill, then the rest of the term on the filled machine. -/
@@ -778,11 +752,6 @@ theorem semOfC_notAMO {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Exce
   cases i <;> first | rfl | (unfold LIFTRV64Sail.ISem.semOfC at hx; simp at hx)
 
 /-! ## `Arch_Model` = Sail on every kind -/
-
-theorem orElse_some {α : Type} {o₁ o₂ : Option α} {x : α} (h : (o₁ <|> o₂) = some x) : o₁ = some x ∨ o₂ = some x := by
-  cases o₁ with
-  | none => exact Or.inr h
-  | some y => exact Or.inl h
 
 /-- A row of `semOf` (the 102 base kinds): the three facts, from one of the twelve tables. -/
 theorem semOf_rowOK (h : Rel a s) {i : Arch_Model.Instr}

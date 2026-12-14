@@ -26,6 +26,7 @@ Built by lake only: it imports the Sail model.
 -/
 import LIFTRV64Sail.Sail_Bridge.PrimRel
 import LIFTRV64Sail.Sail_Bridge.Device
+import LIFTRV64Sail.Arch_Facts.Xlat
 
 set_option linter.unusedSimpArgs false
 set_option linter.unusedVariables false
@@ -353,9 +354,6 @@ theorem tlbToSail_set_some (X : Arch_Model.TLB) (k : Nat) (e : Arch_Model.TLB_En
 theorem tlb_hash_eq (vpn : BitVec 27) : tlb_hash 39 vpn = Arch_Model.tlb_hash vpn := by
   simp [tlb_hash, Arch_Model.tlb_hash, Sail.BitVec.extractLsb, Sail.BitVec.toNatInt]
   omega
-
-theorem tlb_hash_lt (vpn : BitVec 27) : Arch_Model.tlb_hash vpn < 64 := by
-  simp only [Arch_Model.tlb_hash]; exact (vpn.extractLsb 5 0).isLt
 
 theorem tlbToSail_getN (X : Arch_Model.TLB) (k : Nat) (hk : k < 64) :
     (tlbToSail X)[k]! = Option.map entryToSail X[k]! := by

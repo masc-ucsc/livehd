@@ -28,13 +28,15 @@ address in RAM outside the windows) are what `Arch_Model`'s AMO fix-up needs to 
 **The simulation theorem with guards** (`Stmt.run_simG`). The shared `Sim` (`pass/ISA/Shared/LIFT/ISemSim.lean`) takes
 every CSR write at an accepted literal number unconditionally and one access predicate for reads and writes. `SimG`
 guards a literal CSR write by a predicate of `Arch_Model`'s state, the number and the value (`wok`), and takes one access
-predicate for reads (`okR`) and one for writes (`okW`); `Stmt.AccessOKG` asks for them along `Arch_Model`'s run, and
+predicate for reads (`okR`) and one for writes (`okW`); `Stmt.AccessOKG` (`Arch_Facts/Access.lean`) asks for them along
+`Arch_Model`'s run, and
 `Stmt.exec_simG` is the shared `Stmt.exec_sim` with them, proved the same way (by induction on `Stmt`).
 
 Built by lake only: it imports the Sail model.
 -/
 import LIFT.ISemSim
 import LIFTRV64Sail.Sail_Bridge.XlatIdem
+import LIFTRV64Sail.Arch_Facts.Access
 
 set_option linter.unusedSimpArgs false
 
@@ -64,38 +66,6 @@ structure SimG {S : Sig} {C σ₁ σ₂ : Type} (I₁ : Iface S C σ₁) (I₂ :
   wrCsrChk : ∀ {a s} (c : BitVec S.cw) (v : BitVec S.xlen), R a s → I₁.csrOK a c true = true →
     R (I₁.wrCsr a c v) (I₂.wrCsr s c v)
   xret : ∀ {a s}, R a s → (I₂.xret s).1 = (I₁.xret a).1 ∧ R (I₁.xret a).2 (I₂.xret s).2
-
-/-- `Stmt.AccessOK` (`ISemSim.lean`) for `SimG`: a load needs `okR`, a store `okW`, a CSR write at a literal number
-`wok`, a CSR read or write at a computed number the check or the literal sets (and `wok` for a write). -/
-def Stmt.AccessOKG {S : Sig} {C σ : Type} (I : Iface S C σ) (okR okW : σ → Nat → BitVec S.xlen → Prop)
-    (rdC wrC : BitVec S.cw → Bool) (wok : σ → BitVec S.cw → BitVec S.xlen → Prop) (s0 : σ) :
-    {Γ : List Ty} → Env Γ → Stmt S C Γ → σ → Prop
-  | _, _, .ret, _ => True
-  | _, _, .trap _ _, _ => True
-  | _, env, .wreg r v k, s => k.AccessOKG I okR okW rdC wrC wok s0 env (I.wrReg s (r.eval I env s0) (v.eval I env s0))
-  | _, env, .setpc v k, s => k.AccessOKG I okR okW rdC wrC wok s0 env (I.setPc s (v.eval I env s0))
-  | _, env, .wcsr c v k, s =>
-    wok s c (v.eval I env s0) ∧ k.AccessOKG I okR okW rdC wrC wok s0 env (I.wrCsr s c (v.eval I env s0))
-  | _, env, .ite c a b, s =>
-    if (c.eval I env s0 : Bool) then a.AccessOKG I okR okW rdC wrC wok s0 env s
-    else b.AccessOKG I okR okW rdC wrC wok s0 env s
-  | _, env, .load n a k, s =>
-    okR s n (a.eval I env s0) ∧
-      ∀ v, I.rdMem s n (a.eval I env s0) = .ok v → k.AccessOKG I okR okW rdC wrC wok s0 (.cons v env) s
-  | _, env, .store n a v k, s =>
-    okW s n (a.eval I env s0) ∧
-      ∀ s', I.wrMem s n (a.eval I env s0) (v.eval I env s0) = (none, s') → k.AccessOKG I okR okW rdC wrC wok s0 env s'
-  | _, env, .rdcsr c k, s =>
-    ((∃ w, I.csrOK s (c.eval I env s0) w = true) ∨ rdC (c.eval I env s0) = true) ∧
-      k.AccessOKG I okR okW rdC wrC wok s0 (.cons (I.rdCsr s (c.eval I env s0)) env) s
-  | _, env, .wrcsr c v k, s =>
-    (I.csrOK s (c.eval I env s0) true = true ∨
-        (wrC (c.eval I env s0) = true ∧ wok s (c.eval I env s0) (v.eval I env s0))) ∧
-      k.AccessOKG I okR okW rdC wrC wok s0 env (I.wrCsr s (c.eval I env s0) (v.eval I env s0))
-  | _, env, .xret k, s => k.AccessOKG I okR okW rdC wrC wok s0 (.cons (I.xret s).1 env) (I.xret s).2
-  | _, _, .illegal, _ => True
-  | _, _, .wait, _ => True
-  | _, _, .trapAt _ _, _ => True
 
 section
 variable {S : Sig} {C σ₁ σ₂ : Type} {I₁ : Iface S C σ₁} {I₂ : Iface S C σ₂} {R : σ₁ → σ₂ → Prop}
