@@ -5,6 +5,7 @@
 
 #include "backedit.hpp"
 #include "cell.hpp"
+#include "generator.hpp"
 #include "gtest/gtest.h"
 #include "hhds/attrs/name.hpp"
 #include "node_util.hpp"
@@ -13,6 +14,35 @@
 namespace livehd::bsyn {
 namespace {
 namespace gu = graph_util;
+
+TEST(Backsynth, GeneratorRequiresBothNominalAndWholeDesignSpacing) {
+  Generator_score seed{};
+  seed.nominal.worst = seed.nominal.total = -5;
+  seed.nominal.area = 100;
+  seed.nominal.endpoints["critical"] = {-5, 1, {}, {}};
+  seed.nominal.endpoints["sibling"] = {2, 1, {}, {}};
+  auto next = seed;
+  next.nominal.area = 110;
+  next.nominal.worst = next.nominal.total = -1;
+  next.nominal.endpoints.at("critical").setup = -1;
+  next.scaled = next.nominal;
+  std::string why;
+  EXPECT_TRUE(prefer_generator(seed, next, {}, why));
+  next.scaled->endpoints.at("sibling").setup = -0.1f;
+  EXPECT_FALSE(prefer_generator(seed, next, {}, why));
+  EXPECT_NE(why.find("spacing-rejected"), std::string::npos);
+  EXPECT_NE(why.find("new_setup_failures=1 max_floor_loss_ps=0.10000 endpoint=sibling"), std::string::npos);
+  next.scaled->endpoints.at("sibling").setup = 1;
+  next.scaled->endpoints.at("critical").setup = -5.25f;
+  EXPECT_FALSE(prefer_generator(seed, next, {}, why));
+  EXPECT_NE(why.find("new_setup_failures=0 max_floor_loss_ps=0.25000 endpoint=critical"), std::string::npos);
+  next.scaled = next.nominal;
+  next.nominal.violations = 1;
+  EXPECT_TRUE(prefer_generator(seed, next, {}, why));
+  next.nominal.violations = 0;
+  next.nominal.endpoints.erase("sibling");
+  EXPECT_FALSE(prefer_generator(seed, next, {}, why));
+}
 
 TEST(Backsynth, SpacingAndHold) {
   Score seed{};
@@ -40,7 +70,7 @@ TEST(Backsynth, SpacingAndHold) {
   EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
 }
 
-TEST(Backsynth, EqualSpacingElectricalGuard) {
+TEST(Backsynth, ElectricalDiagnosticsDoNotVetoTiming) {
   Score seed{};
   seed.area = 100;
   seed.worst = seed.total = -5;
@@ -52,11 +82,16 @@ TEST(Backsynth, EqualSpacingElectricalGuard) {
   next.area = 101;
   next.worst = next.total = -3;
   EXPECT_TRUE(accept(seed, seed, next, control, control, {}));
-  EXPECT_FALSE(accept(seed, seed, next, control, control, {.strict = true}));
+  EXPECT_TRUE(accept(seed, seed, next, control, control, {.strict = true}));
   next.electrical += 0.001;
-  EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
+  EXPECT_TRUE(accept(seed, seed, next, control, control, {}));
   next.electrical = 0.19;
   ++next.violations;
+  EXPECT_TRUE(accept(seed, seed, next, control, control, {}));
+  next.total = -6;
+  EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
+  next.total = -3;
+  ++next.over;  // a physical unbuffered net still exceeds its requested limit
   EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
 }
 
@@ -100,60 +135,165 @@ struct Fixture {
     gu::set_ubits(out, 1);
     return out;
   }
+  Pin color(std::string name, std::string type, Pin x, Pin y, bool changed) {
+    auto io = library.create_io(name);
+    io->add_input("x", 1);
+    io->add_input("y", 2);
+    io->add_output("z", 3);
+    for (auto port : {"x", "y", "z"}) {
+      io->set_bits(port, 1);
+    }
+    auto parent = top;
+    top = io->create_graph();
+    make("g0_" + type, type, {top->get_input_pin("x"), top->get_input_pin("y")}).connect_sink(top->get_output_pin("z"));
+    top = parent;
+    auto node = gu::create_typed_node(*parent, Ntype_op::Sub);
+    node.set_subnode(io);
+    node.attr(hhds::attrs::name).set("u" + name);
+    x.connect_sink(node.create_sink_pin("x"));
+    y.connect_sink(node.create_sink_pin("y"));
+    auto out = node.create_driver_pin("z");
+    gu::set_ubits(out, 1);
+    auto seed = std::make_unique<Backseed>();
+    seed->structure = changed ? "different" : name;
+    seed->reverse.resize(4);
+    seed->inputs = {
+        {2, 4}
+    };
+    seed->cover = {6};
+    for (unsigned i = 0; i < cells.size(); ++i) {
+      if (cells.gate(i).name == type) {
+        seed->types.push_back(i);
+      }
+    }
+    seeds.regions.emplace(name, std::move(seed));
+    return out;
+  }
 };
 
-TEST(Backsynth, CrossColorFoldAndAtomicReplay) {
+std::string fold_library() {
   using tmap::test::timed_cell;
   auto text = tmap::test::sized_library();
   text.insert(text.rfind('}'), timed_cell("AND2", 1, 1, {"A", "B"}, {25, 25}, 1, "A&B") + timed_cell("OR2", 1, 1, {"A", "B"}, {25, 25}, 1, "A|B")
                                    + timed_cell("AO21", 2, 1, {"A", "B", "C"}, {5, 5, 5}, 1, "(A&B)|C"));
-  for (bool shared : {false, true}) {
-    Options opts;
-    opts.rounds = 1;
-    opts.cache_directory = (std::filesystem::path(testing::TempDir()) / (shared ? "read" : "write")).string();
-    for (int pass = 0; pass < 6; ++pass) {
-      SCOPED_TRACE(testing::Message() << shared << "/" << pass);
-      Fixture f(shared ? 2 : 1, text, 3);
-      auto color = [&](std::string name, std::string type, Pin x, Pin y, bool changed) {
-        auto io = f.library.create_io(name);
-        io->add_input("x", 1);
-        io->add_input("y", 2);
-        io->add_output("z", 3);
-        for (auto port : {"x", "y", "z"}) {
+  return text;
+}
+
+TEST(Backsynth, SharedParentVsSeparateDefinitions) {
+  // One allowed transaction. A shared parent applies one proved edit to
+  // both tied paths. Two specialized definitions can improve only one.
+  for (bool together : {false, true}) {
+    Fixture f(2, fold_library(), 6);
+    auto top = f.top;
+    for (unsigned i = 0; i < 2; ++i) {
+      auto suffix = std::to_string(together ? 0 : i);
+      auto io = f.library.find_io("pair" + suffix);
+      if (!io) {
+        io = f.library.create_io("pair" + suffix);
+        io->add_input("a", 1);
+        io->add_input("b", 2);
+        io->add_input("c", 3);
+        io->add_output("y", 4);
+        for (auto port : {"a", "b", "c", "y"}) {
           io->set_bits(port, 1);
         }
-        auto parent = f.top;
         f.top = io->create_graph();
-        f.make("g0_" + type, type, {f.top->get_input_pin("x"), f.top->get_input_pin("y")}).connect_sink(f.top->get_output_pin("z"));
-        f.top = parent;
-        auto node = gu::create_typed_node(*parent, Ntype_op::Sub);
-        node.set_subnode(io);
-        node.attr(hhds::attrs::name).set("u" + name);
-        x.connect_sink(node.create_sink_pin("x"));
-        y.connect_sink(node.create_sink_pin("y"));
-        auto out = node.create_driver_pin("z");
-        gu::set_ubits(out, 1);
-        auto seed = std::make_unique<Backseed>();
-        seed->structure = changed ? "different" : name;
-        seed->reverse.resize(4);
-        seed->inputs = {
-            {2, 4}
-        };
-        seed->cover = {6};
-        for (unsigned i = 0; i < f.cells.size(); ++i) {
-          if (f.cells.gate(i).name == type) {
-            seed->types.push_back(i);
-          }
-        }
-        f.seeds.regions.emplace(name, std::move(seed));
-        return out;
-      };
-      auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b"), c = f.top->get_input_pin("c");
-      auto product = color("A", "AND2", a, b, pass == 2);
-      if (shared) {
-        product.connect_sink(f.top->get_output_pin("y1"));
+        auto product = f.color("A" + suffix, "AND2", f.top->get_input_pin("a"), f.top->get_input_pin("b"), false);
+        f.color("B" + suffix, "OR2", product, f.top->get_input_pin("c"), false).connect_sink(f.top->get_output_pin("y"));
+        f.top = top;
       }
-      color("B", "OR2", pass == 4 ? a : product, c, pass == 3).connect_sink(f.top->get_output_pin("y0"));
+      auto site = gu::create_typed_node(*top, Ntype_op::Sub);
+      site.set_subnode(io);
+      site.attr(hhds::attrs::name).set("u" + std::to_string(i));
+      for (char c : std::string("abc")) {
+        top->get_input_pin(std::string(1, static_cast<char>(c + 3 * i))).connect_sink(site.create_sink_pin(std::string(1, c)));
+      }
+      auto out = site.create_driver_pin("y");
+      gu::set_ubits(out, 1);
+      out.connect_sink(top->get_output_pin("y" + std::to_string(i)));
+    }
+    Options opts;
+    opts.rounds = 1;
+    auto result = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+    EXPECT_EQ(result.crossed, 1u) << result.report_json;
+    EXPECT_EQ(result.boundary.ports, 2u);
+    EXPECT_GT(result.tns_after, result.tns_before);
+    if (together) {
+      EXPECT_GT(result.after, 0);
+      EXPECT_EQ(result.tns_after, 0);
+    } else {
+      EXPECT_EQ(result.after, result.before);
+      EXPECT_FLOAT_EQ(2 * result.tns_after, result.tns_before);
+    }
+  }
+}
+
+TEST(Backsynth, CrossColorFoldAndAtomicReplay) {
+  auto text = fold_library();
+  for (std::string_view mode : {"write", "read", "packed", "repeated"}) {
+    const bool packed = mode == "packed";
+    const bool shared = mode != "write";
+    Options opts;
+    opts.rounds = 1;
+    opts.cache_directory = (std::filesystem::path(testing::TempDir()) / mode).string();
+    for (int pass = 0; pass < (packed ? 7 : 6); ++pass) {
+      SCOPED_TRACE(testing::Message() << mode << "/" << pass);
+      Fixture f(shared ? 2 : 1, text, 3);
+      auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b"), c = f.top->get_input_pin("c");
+      for (auto port : {"a", "b", "c"}) {
+        f.top->get_io()->set_bits(port, 1);
+      }
+      auto product = f.color("A", "AND2", a, b, pass == 2);
+      if (packed) {
+        // A.z → {product, a} → wrapper.bus[1] → B.x. Keep bit 0 live.
+        // Pass 6 moves the same signal to bit 0, changing only the route.
+        auto wrapper = f.library.create_io("wrapper");
+        wrapper->add_input("bus", 1);
+        wrapper->add_input("side", 2);
+        wrapper->add_output("out", 3);
+        wrapper->set_bits("bus", 2);
+        wrapper->set_bits("side", 1);
+        wrapper->set_bits("out", 1);
+        auto parent = f.top;
+        f.top = wrapper->create_graph();
+        auto select = gu::create_get_mask(*f.top, f.top->get_input_pin("bus"), pass == 4 || pass == 6 ? 0 : 1).create_driver_pin(0);
+        gu::set_ubits(select, 1);
+        f.color("B", "OR2", select, f.top->get_input_pin("side"), pass == 3).connect_sink(f.top->get_output_pin("out"));
+        f.top = parent;
+        auto site = gu::create_typed_node(*parent, Ntype_op::Sub);
+        site.set_subnode(wrapper);
+        site.attr(hhds::attrs::name).set("uw");
+        auto pack = gu::create_typed_node(*parent, Ntype_op::Concat);
+        auto one = gu::create_const(*parent, *Dlop::create_integer(1));
+        (pass == 6 ? a : product).connect_sink(pack.create_sink_pin(0));
+        one.connect_sink(gu::setup_sink_pid(pack, 1));
+        (pass == 6 ? product : a).connect_sink(pack.create_sink_pin(2));
+        one.connect_sink(gu::setup_sink_pid(pack, 3));
+        auto bus = pack.create_driver_pin(0);
+        gu::set_ubits(bus, 2);
+        bus.connect_sink(site.create_sink_pin("bus"));
+        c.connect_sink(site.create_sink_pin("side"));
+        auto out = site.create_driver_pin("out");
+        gu::set_ubits(out, 1);
+        out.connect_sink(parent->get_output_pin("y0"));
+        auto untouched = gu::create_get_mask(*parent, bus, 0).create_driver_pin(0);
+        gu::set_ubits(untouched, 1);
+        untouched.connect_sink(parent->get_output_pin("y1"));
+      } else {
+        if (mode == "repeated") {
+          auto other = gu::create_typed_node(*f.top, Ntype_op::Sub);
+          other.set_subnode(f.library.find_io("A"));
+          other.attr(hhds::attrs::name).set("other");
+          b.connect_sink(other.create_sink_pin("x"));
+          c.connect_sink(other.create_sink_pin("y"));
+          auto out = other.create_driver_pin("z");
+          gu::set_ubits(out, 1);
+          out.connect_sink(f.top->get_output_pin("y1"));
+        } else if (shared) {
+          product.connect_sink(f.top->get_output_pin("y1"));
+        }
+        f.color("B", "OR2", pass == 4 ? a : product, c, pass == 3).connect_sink(f.top->get_output_pin("y0"));
+      }
       opts.replay = pass ? Replay::only : Replay::off;
       opts.max_area = pass == 5 ? 0.5 : 0;
       auto result = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
@@ -164,14 +304,27 @@ TEST(Backsynth, CrossColorFoldAndAtomicReplay) {
       } else {
         EXPECT_EQ(result.trials, 0u);
         EXPECT_EQ(result.replayed, unsigned(applied));
-        EXPECT_EQ(result.skipped, unsigned(pass >= 2 && pass <= 4));
+        EXPECT_EQ(result.skipped, unsigned(pass >= 2 && pass != 5));
         EXPECT_EQ(result.reverted, pass == 5);
       }
       EXPECT_EQ(result.crossed, unsigned(applied)) << result.report_json;
       EXPECT_EQ(result.read_only, unsigned(applied && shared));
       auto left = f.library.find_io("A"), right = f.library.find_io("B");
       EXPECT_EQ(left->get_output_pin_decls().size(), applied && !shared ? 2u : 1u);
-      EXPECT_EQ(right->get_input_pin_decls().size(), applied ? 3u : 2u);
+      EXPECT_EQ(right->get_input_pin_decls().size(), applied ? (packed ? 4u : 3u) : 2u);
+      if (packed) {
+        EXPECT_EQ(result.boundary.ports, applied ? 4u : 0u);
+        EXPECT_EQ(f.library.find_io("wrapper")->get_input_pin_decls().size(), applied ? 4u : 2u);
+        auto top = f.library.find_io("top")->get_graph();
+        auto select = top->get_output_pin("y1").get_driver_pin().get_master_node();
+        auto lanes = gu::concat_lanes(gu::get_driver_of_sink_name(select, "a").get_master_node());
+        ASSERT_EQ(lanes.size(), 2u);
+        EXPECT_EQ(lanes[pass == 6 ? 0 : 1].value, top->get_input_pin("a"));
+        if (!pass) {
+          EXPECT_GT(result.boundary.packed, 0u);
+          EXPECT_GT(result.boundary.nested, 0u);
+        }
+      }
       auto term = left->get_graph()->get_output_pin("z").get_driver_pin();
       if (applied && !shared) {
         EXPECT_TRUE(gu::is_graph_input_pin(term));
@@ -386,6 +539,20 @@ TEST(Backsynth, BindThroughDistributionTree) {
   ASSERT_EQ(keys.size(), 2u);
   EXPECT_TRUE(keys[0].starts_with("seed/before-trees/2/"));
   EXPECT_TRUE(keys[1].starts_with("seed/before-trees/4/"));
+
+  // The post-cover buffer may be the whole edit, with no mapped
+  // downstream gate in the cut to supply a literal.
+  f.top->get_io()->set_bits("a", 1);
+  edit.cone.resize(1);
+  cut = read_cut({nodes.front()}, edit.cone, f.cells);
+  ASSERT_TRUE(cut);
+  keys = support_keys(*cut, edit, seed, f.cells);
+  ASSERT_EQ(keys.size(), 1u);
+  EXPECT_EQ(keys.front(), "input/before-trees/1/a");
+  seed.structure = "changed";
+  EXPECT_NE(keys, support_keys(*cut, edit, seed, f.cells));
+  f.top->get_io()->set_bits("a", 2);
+  EXPECT_TRUE(support_keys(*cut, edit, seed, f.cells).empty());
 }
 
 TEST(Backsynth, ReplayChecksStructureTimingAndLibrary) {

@@ -104,10 +104,13 @@ std::optional<Cut> read_cut(const std::vector<Node>& nodes, const std::vector<In
   return cut;
 }
 
-std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Backseed& seed, const tmap::Match_library& cells) {
+std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Backseed& seed, const tmap::Match_library& cells, Pin skip) {
   std::vector<std::string> keys;
   for (unsigned i = 0; i < cut.leaves.size(); ++i) {
     const auto& leaf = cut.leaves[i];
+    if (!skip.is_invalid() && leaf.get_graph() == skip.get_graph() && leaf == skip) {
+      continue;
+    }
     const auto node = leaf.get_master_node();
     const auto name = std::string(node.get_name());
     // A physical locator disambiguates multiple producers of one value.
@@ -168,6 +171,17 @@ std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Ba
         }
       }
     }
+    // A post-cover buffer can itself be the entire cut. With no mapped
+    // consumer inside the cut, bind a scalar PI to its declared interface.
+    // Recheck the exact declaration on replay, under the same seed digest.
+    if (lit == tmap::Map_result::kNoRoot && gu::is_graph_input_pin(leaf)) {
+      const auto io = leaf.get_graph()->get_io();
+      const auto input = leaf.get_pin_name();
+      if (!input.empty() && io->get_bits(input) == 1 && !seed.structure.empty()) {
+        keys.push_back(std::format("input/{}/{}/{}", seed.structure, leaf.get_port_id(), input));
+        continue;
+      }
+    }
     if (lit == tmap::Map_result::kNoRoot || lit / 2 >= seed.subject_size()) {
       return {};
     }
@@ -223,11 +237,6 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
     if (nodes.size() != 1 || nodes.front().get_subnode_io()->get_name() != cells.gate(first.gate).name) {
       return false;
     }
-    auto output = nodes.front().get_driver_pin(cells.cells().type(first.gate).output);
-    link = bind_link(library, cross, edit.module, output);
-    if (!link) {
-      return false;
-    }
   }
   for (const auto& inst : std::span(edit.cone).subspan(nodes.size())) {
     auto found = named.find(inst.name);
@@ -235,6 +244,24 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
       return false;
     }
     nodes.push_back(found->second);
+  }
+  if (edit.cross) {
+    if (nodes.back().is_invalid() || edit.cone.back().gate >= cells.size()) {
+      return false;
+    }
+    const auto& type = cells.cells().type(edit.cone.back().gate);
+    if (nodes.back().get_subnode_io()->get_name() != type.name || std::ranges::find(type.inputs, edit.cross->input) == type.inputs.end()) {
+      return false;
+    }
+    auto sink = nodes.back().get_sink_pin(edit.cross->input);
+    if (sink.is_invalid() || sink.get_driver_pins().size() != 1) {
+      return false;
+    }
+    auto output = nodes.front().get_driver_pin(cells.cells().type(edit.cone.front().gate).output);
+    link = bind_link(library, *edit.cross, output, sink.get_driver_pin());
+    if (!link) {
+      return false;
+    }
   }
   const auto cut = read_cut(nodes, edit.cone, cells, link ? link->in : Pin{});
   const auto& r = edit.request;

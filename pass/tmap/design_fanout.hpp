@@ -69,6 +69,10 @@ std::vector<uint32_t> fanout_limits(const timing::fast::Bound_graph& bound, uint
 std::vector<uint8_t> fanout_roles(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding,
                                   const Match_library& cells, const std::vector<uint32_t>& gate_of);
 
+// Per-net caps for the unplaced virtual tree model. Clocks retain their own flow.
+std::vector<uint32_t> virtual_data_limits(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,
+                                          uint32_t data_max, uint32_t reset_max);
+
 // Bound the fanout of the nets of the mapped design `top` of `library` that cross regions, in place. `inputs` are the
 // synthesis report's (the Liberty text is what binds the cells); `cells` is the mapper's view of the same Liberty and
 // names the buffer. A cap below two, or a library without a buffer, changes nothing. Throws std::runtime_error when

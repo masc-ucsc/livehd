@@ -895,8 +895,16 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
     stats.tns_after_ps = stats.tns_before_ps;
     return stats;
   }
+  // The timing netlist keeps bypassed tree cells with empty loads. A later
+  // target in the same sweep can still edit their inputs. The graph writer
+  // deletes them at the last use, so retire the whole definition group for
+  // both subsequent rewires and the final drive-strength update.
+  std::vector<bool> removed(groups.size());
   {
     for (const auto& edit : rewires) {
+      if (removed[edit.group]) {
+        continue;
+      }
       const auto node = bound.cell_node[groups[edit.group].front()];
       const auto& names = cells.cells().type(gate_of[original[edit.group]]).inputs;
       if (edit.levels == kDissolve) {  // every load of the buffer onto the driver in front of it
@@ -910,6 +918,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
           load.del_sink(load.get_driver_pin());
           front.connect_sink(load);
         }
+        removed[edit.group] = true;
         buffer.del_node();
         ++stats.removed;
         ++stats.dissolved;
@@ -950,6 +959,10 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
         if (loaded) {
           break;
         }
+        const auto key = cell.get_definition_index();
+        if (auto it = index.find({key.gid, key.value}); it != index.end() && it->second != kNone) {
+          removed[it->second] = true;
+        }
         cell.del_node();
         ++stats.removed;
       }
@@ -957,7 +970,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
   }
   for (uint32_t group = 0; group < groups.size(); ++group) {
     const auto type = netlist.type_of(groups[group].front());
-    if (type == original[group] || dissolved[group]) {
+    if (type == original[group] || removed[group]) {
       continue;
     }
     // A size of the cell, or its input-complemented twin.

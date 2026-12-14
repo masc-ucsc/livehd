@@ -646,6 +646,10 @@ TEST(abc_arith, sn_multiplier_signed_rectangular_and_output_widths) {
                 const auto expected = static_cast<uint64_t>(value(a, aw, as) * value(b, bw, bs));
                 EXPECT_EQ(from_bits(build_mul(Mult_kind::tdm, Adder_kind::brent, 0, ops, to_bits(a, aw), to_bits(b, bw), out_w, as, bs)),
                           expected & ((uint64_t{1} << out_w) - 1));
+                // The CSA branch of blast_region extends each operand to the result width first.
+                const auto lhs = to_bits(static_cast<uint64_t>(value(a, aw, as)), out_w);
+                const auto rhs = to_bits(static_cast<uint64_t>(value(b, bw, bs)), out_w);
+                EXPECT_EQ(from_bits(build_mul(Mult_kind::csa, Adder_kind::brent, 0, ops, lhs, rhs, out_w)), expected & ((uint64_t{1} << out_w) - 1));
               }
             }
           }
@@ -681,6 +685,7 @@ TEST(abc_arith, sn_multiplier_random_wide_and_square) {
           }
         }
         EXPECT_EQ(from_bits(build_mul(Mult_kind::tdm, Adder_kind::brent, 0, ops, to_bits(a, width), to_bits(b, width), 64, sign, sign)), a * b);
+        EXPECT_EQ(from_bits(build_mul(Mult_kind::csa, Adder_kind::brent, 0, ops, to_bits(a, 64), to_bits(b, 64), 64)), a * b);
       }
     }
   }

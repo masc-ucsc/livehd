@@ -568,6 +568,39 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
         }
       }
     }
+    // A color with one nonconstant product is an unambiguous request
+    // target. Resolve the source policy again on the private rebuild.
+    if (options.collect_products && options.auto_multiplier && auto_multiplier && allow_tune && !replay && options.tune_profile != "on"
+        && blast_options.multiplier == synth::arith::Mult_kind::tdm) {
+      unsigned count = 0;
+      bool eligible = false;
+      for (auto n : rb.nodes) {
+        if (gu::type_op_of(n) != Ntype_op::Mult) {
+          continue;
+        }
+        ++count;
+        const auto attr = n.attr(attrs::synth_policy);
+        const auto policy = attr.has() ? synth_attr::read(attr.get()) : synth_attr::Policy{};
+        const auto kind = synth_attr::get(policy, "multiplier");
+        const auto pins = n.inp_sorted_pins();
+        eligible = (kind.empty() || kind == "auto") && pins.size() == 2;
+        for (auto pin : pins) {
+          eligible &= !pin.get_driver_pin().is_const();
+        }
+      }
+      if (count == 1 && eligible) {
+        output->automatic_products.push_back(rb.module_name);
+        if (rb.module_name == options.csa_region) {
+          blast_options.multiplier = synth::arith::Mult_kind::csa;
+          blast = synth::blast_region(rb, blast_options, hooks);
+          if (blast.status != synth::Region_blast::Status::blasted || !blast.source_state) {
+            fail(Status::invalid, "carry-save trial translation failed for " + rb.module_name);
+            return;
+          }
+          output->tried_csa = true;
+        }
+      }
+    }
     // Validate fresh source semantics before any reuse. Cached metadata cannot
     // authorize a target that the current source does not support.
     if (!synth::validate_state_target(*blast.source_state, synth::State_target::cmos)) {

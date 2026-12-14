@@ -312,6 +312,31 @@ TEST(DesignSizer, ACriticalInputMovesAboveItsTreeBuffer) {
   EXPECT_GT(stats.wns_after_ps, stats.wns_before_ps + 20);
 }
 
+TEST(DesignSizer, BypassingTheLastLoadRetiresTheTreeCell) {
+  // The target moves onto the stem first, deleting the branch. The timer
+  // can still move the branch's own input to reduce the load on the side
+  // path. Replaying that second move must not dereference the dead branch.
+  Design d(300);
+  auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  top->add_output("y", 2);
+  top->add_output("z", 3);
+  auto g = top->create_graph();
+  const auto stem = d.cell(*g, "BUFx1", "stem"), branch = d.cell(*g, "BUFx1", "branch");
+  const auto target = d.cell(*g, "INVx1", "target"), side = d.cell(*g, "INVx1", "side");
+  g->get_input_pin("a").connect_sink(stem.create_sink_pin("A"));
+  auto feed = stem.create_driver_pin("Y");
+  feed.connect_sink(branch.create_sink_pin("A"));
+  feed.connect_sink(side.create_sink_pin("A"));
+  branch.create_driver_pin("Y").connect_sink(target.create_sink_pin("A"));
+  target.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
+  side.create_driver_pin("Y").connect_sink(g->get_output_pin("z"));
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 1, .area_sweeps = 0, .max_fanout = 16});
+  EXPECT_EQ(stats.removed, 1u);
+  EXPECT_FALSE(has(*g, "branch"));
+  EXPECT_EQ(driver_of(*g, "target", "A"), "stem");
+}
+
 TEST(DesignSizer, WithoutACapTheTreeStays) {
   Design d(300);
   const auto g = buffered(d);

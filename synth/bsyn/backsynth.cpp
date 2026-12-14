@@ -63,30 +63,32 @@ class Scheduler {
     return occurrences.at({key.gid, key.value});
   }
 
-  // Only a physical, direct one-bit connection can join two local cuts.
-  // The timer can also trace through bit selects, opaque wrappers and
-  // aliases. Never infer a rewritable port from timing connectivity alone.
-  std::optional<Link> crossing(uint32_t a, uint32_t d) const {
-    if (same(a).size() != 1 || same(d).size() != 1) {
-      return {};
+  std::optional<Sites> sites;
+  std::optional<Link> crossing(uint32_t a, uint32_t d) {
+    if (!sites) {
+      sites = child_sites(*b.cell_node[d].get_graph()->get_io()->get_library());
     }
-    const auto& left = b.context_paths.at(b.cell_context[a]);
-    const auto& right = b.context_paths.at(b.cell_context[d]);
-    if (left.empty() || left.size() != right.size() || left.back().site_gid != right.back().site_gid
-        || !std::equal(left.begin(), left.end() - 1, right.begin())) {
-      return {};
-    }
-    auto parent = b.cell_node[a].get_graph()->get_io()->get_library()->get_graph(left.back().site_gid);
-    auto source = parent->get_node(hhds::Class_index{left.back().site_value});
-    auto target = parent->get_node(hhds::Class_index{right.back().site_value});
+    bool repeated = false;
     auto pin = b.cell_node[a].get_driver_pin(cells.cells().type(gate(a)).output);
+    auto& counters = timer.stats.boundary;
     for (const auto& input : cells.cells().type(gate(d)).inputs) {
+      auto p = nl.pin(d, input);
+      if (p == none || nl.net_of(p) == none || nl.driver_of(nl.net_of(p)) != output(a)) {
+        continue;
+      }
       auto sink = b.cell_node[d].get_sink_pin(input);
       if (!sink.is_invalid() && sink.get_driver_pins().size() == 1) {
-        if (auto link = trace_link(source, target, pin, sink.get_driver_pin())) {
+        if (auto link = trace_link(*sites, pin, sink.get_driver_pin(), input, repeated)) {
+          counters.packed += link->packed;
+          counters.nested += link->up.size() != 1 || link->down.size() != 1;
           return link;
         }
       }
+    }
+    if (repeated) {
+      ++counters.repeated;
+    } else {
+      ++counters.wiring;
     }
     return {};
   }
@@ -112,26 +114,25 @@ class Scheduler {
     }
     auto cut = read_cut(nodes, edit.cone, cells, link ? link->in : Pin{});
     if (!cut || cut->leaves.empty()) {
+      timer.stats.boundary.cut += link.has_value();
       return {};
     }
     if (link) {
       auto source = std::string(nodes.front().get_graph()->get_name());
       auto a = seeds.regions.find(source), d = seeds.regions.find(edit.module);
       if (a == seeds.regions.end() || d == seeds.regions.end()) {
+        ++timer.stats.boundary.unbound;
         return {};
       }
       edit.structure = d->second->structure;
-      edit.cross = Crossing{std::string(link->driver.get_graph()->get_name()),
-                            source,
-                            a->second->structure,
-                            std::string(link->out.get_pin_name()),
-                            std::string(link->in.get_pin_name()),
-                            !link->shared};
+      edit.cross = link->record;
+      edit.cross->structure = a->second->structure;
       edit.support = crossing_support(*cut, edit, *a->second, *d->second, cells, link->in);
       if (edit.support.size() != cut->leaves.size()) {
+        ++timer.stats.boundary.unbound;
         return {};
       }
-      ++timer.stats.cross_windows;
+      ++timer.stats.boundary.untimed;
     } else if (const auto seed = seeds.regions.find(edit.module); seed != seeds.regions.end()) {
       edit.structure = seed->second->structure;
       edit.support = support_keys(*cut, edit, *seed->second, cells);
@@ -183,7 +184,14 @@ class Scheduler {
             }
             if (timer.geometry) {
               for (auto other : same(root)) {
-                if (b.cell_context[other] != b.cell_context[c]) {
+                if (link && i == 0) {
+                  // Match physical instances across the selected wire,
+                  // including repeated copies of the common parent.
+                  auto input = nl.pin(other, link->record.input);
+                  if (input == none || nl.net_of(input) != nl.net_of(output(c))) {
+                    continue;
+                  }
+                } else if (b.cell_context[other] != b.cell_context[c]) {
                   continue;
                 }
                 const auto estimate = timer.geometry->path(d, nl.sinks_of(nl.net_of(output(other))), nl.sinks_of(nl.net_of(d)).size());
@@ -225,6 +233,10 @@ class Scheduler {
       } else {
         second = std::max(second, a);
       }
+    }
+    if (link) {
+      --timer.stats.boundary.untimed;
+      ++timer.stats.cross_windows;
     }
     r.speculate = slack < 0 && late - second > 1 && r.variables >= 3;
     edit.priority = slack - arrival;
@@ -350,6 +362,7 @@ class Scheduler {
       if (!edit->cross) {
         isolate(candidate, boundary, path, t, group);
       }
+      timer.stats.boundary.plans += candidate.cross.has_value();
       out.sharing.push_back(std::move(candidate));
     }
   }
@@ -727,14 +740,17 @@ public:
       if (!std::isfinite(engine.endpoint_setup_slack(ep))) {
         continue;
       }
-      if (paths++ >= 12 || !work.available()) {
+      if (paths++ >= 12) {
         break;
       }
       uint32_t group = 0;
       static_cast<void>(engine.slack(ep, group));
       const auto trace = engine.worst_path(ep);
       std::vector<uint32_t> path;
-      if (paths == 1 && engine.endpoint_setup_slack(ep) < 0) {
+      // Keep counting distinct boundary edges after the search credits
+      // run out. These traces must not enqueue more requests.
+      bool searching = work.available() && timer.stats.windows < 512;
+      if (searching && paths == 1 && engine.endpoint_setup_slack(ep) < 0) {
         for (const auto& point : trace) {
           if (!nl.is_driver(point.pin)) {
             continue;
@@ -756,20 +772,33 @@ public:
         }
         path.clear();
       }
+      auto previous = none;
       for (const auto& point : trace) {
         if (!nl.is_driver(point.pin)) {
           continue;
         }
         auto c = nl.cell_of(point.pin);
+        if (previous != none && b.cell_context[previous] != b.cell_context[c] && crossed.emplace(previous, c).second) {
+          auto& counters = timer.stats.boundary;
+          ++counters.edges;
+          if (!eligible(previous) || !eligible(c)) {
+            ++counters.ineligible;
+          } else if (!searching || timer.stats.windows >= 512 || !work.spend()) {
+            ++counters.limited;
+          } else {
+            const std::array edge{previous, c};
+            sharing(edge, point.transition, group);
+          }
+        }
+        previous = c;
+        if (!searching) {
+          continue;
+        }
         if (!eligible(c)) {
           path.clear();
           continue;
         }
         if (!path.empty() && b.cell_context[c] != b.cell_context[path.back()]) {
-          const std::array edge{path.back(), c};
-          if (timer.stats.windows < 512 && crossed.emplace(edge.front(), c).second && work.spend()) {
-            sharing(edge, point.transition, group);
-          }
           path.clear();
         }
         path.push_back(c);
@@ -781,7 +810,8 @@ public:
           continue;
         }
         if (!work.spend(1 + nl.sinks_of(nl.net_of(point.pin)).size()) || timer.stats.windows >= 512) {
-          break;
+          searching = false;
+          continue;
         }
         splits(c, path.size() > 1 ? path[path.size() - 2] : none, point.transition, group);
         joint(c, point.transition, group);
@@ -863,6 +893,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   std::vector<Edit> installed;
   auto* current = &seed;
   Timer timer(*root(seed, top), inputs, cells, options, stats);
+  // A replan that changes virtual buffer area needs a second timing
+  // evaluation for global spacing. Explicit area controls use one call.
+  const unsigned rebind_calls = inputs.virtual_data_limits && !options.placement ? 2 : 1;
   auto incumbent = timer.initial;
   stats.before = incumbent.worst;
   stats.tns_before = incumbent.total;
@@ -904,6 +937,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         const auto skip_boundary = [&] {
           if (edit.cross) {
             stale_ports.insert(edit.module);
+            stale_ports.insert(edit.cross->wrappers.begin(), edit.cross->wrappers.end());
             if (edit.cross->writes_source) {
               stale_ports.insert(edit.cross->source);
             }
@@ -913,7 +947,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         if (edit.cross) {
           const auto& x = *edit.cross;
           auto it = seeds.regions.find(x.source);
-          if (it == seeds.regions.end() || it->second->structure != x.structure || (x.writes_source && omit == x.source) || stale_ports.contains(x.source)) {
+          if (std::ranges::any_of(x.wrappers, [&](const auto& name) { return name == omit || stale_ports.contains(name); }) || it == seeds.regions.end()
+              || it->second->structure != x.structure || (x.writes_source && omit == x.source) || stale_ports.contains(x.source)) {
             skip_boundary();
             continue;
           }
@@ -944,13 +979,13 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         return false;
       }
       // Reserve a fresh rebind (or seed restoration) and publication.
-      if (stats.calls + 3 > options.calls) {
+      if (stats.calls + 3 * rebind_calls > options.calls) {
         stats.exhausted = true;
         return false;
       }
       const auto replay = timer.measure(*root(*kept, top));
       const bool stretch = !options.strict && replay.area > timer.initial.area + 1e-6;
-      if (stretch && stats.calls + 3 > options.calls) {
+      if (stretch && stats.calls + 3 * rebind_calls > options.calls) {
         stats.exhausted = true;
         return false;
       }
@@ -970,8 +1005,11 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       std::set<std::string> colors;
       for (const auto& edit : installed) {
         colors.insert(edit.module);
-        if (edit.cross && edit.cross->writes_source) {
-          colors.insert(edit.cross->source);
+        if (edit.cross) {
+          colors.insert(edit.cross->wrappers.begin(), edit.cross->wrappers.end());
+          if (edit.cross->writes_source) {
+            colors.insert(edit.cross->source);
+          }
         }
       }
       for (const auto& module : colors) {
@@ -1003,7 +1041,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   }
   const bool search = options.replay == Replay::off || options.replay == Replay::resume;
   for (unsigned round = 0; search && round < options.rounds && std::isfinite(incumbent.worst); ++round) {
-    if (stats.calls + 3 > options.calls || !work.available()) {
+    if (stats.calls + 3 * rebind_calls > options.calls || !work.available()) {
       stats.exhausted = true;
       break;
     }
@@ -1029,7 +1067,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     Batch chosen;
     const auto trial = [&](const Edit& edit, std::span<const Edit> others = {}) -> std::optional<Score> {
       // Always reserve one retrace and the final publication check.
-      if (stats.calls + 3 > options.calls) {
+      if (stats.calls + 3 * rebind_calls > options.calls) {
         stats.exhausted = true;
         return {};
       }
@@ -1038,6 +1076,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         throw std::runtime_error("cannot copy backward mapping trial");
       }
       if (!install(*scratch, edit, cells, revision)) {
+        stats.boundary.invalid += edit.cross.has_value();
         ++stats.invalid;
         return {};
       }
@@ -1049,6 +1088,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         }
       }
       ++stats.trials;
+      stats.boundary.timed += edit.cross.has_value();
       auto result = timer.measure(*root(*scratch, top), 0, Timer::Loads::defer);
       livehd::diag::info("pass.tmap", "backward-trial", "time")
           .msg(
@@ -1069,9 +1109,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       // control. Keep its timing for the coupled upstream request.
       if ((result.area > incumbent.area + 1e-6 && result.worst <= incumbent.worst + 0.0001f)
           || (result.area > timer.initial.area + 1e-6 && result.worst <= timer.initial.worst + 0.0001f) || result.total + 0.0001f < incumbent.total
-          || result.over > incumbent.over || result.excess > incumbent.excess || result.violations > incumbent.violations || result.cuts > incumbent.cuts
-          || result.unresolved > incumbent.unresolved || result.unclocked > incumbent.unclocked || result.unsupported > incumbent.unsupported
-          || (options.max_area > 0 && result.area > options.max_area)) {
+          || result.over > incumbent.over || result.excess > incumbent.excess || result.cuts > incumbent.cuts || result.unresolved > incumbent.unresolved
+          || result.unclocked > incumbent.unclocked || result.unsupported > incumbent.unsupported || (options.max_area > 0 && result.area > options.max_area)) {
         ++stats.rejected;
         return result;
       }
@@ -1082,7 +1121,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       if (grew && !options.strict) {
         // The seed is the incumbent until the first commit. One full
         // measurement covers both references at this area and geometry.
-        if (stats.calls + (current == &seed ? 3 : 4) > options.calls) {
+        if (stats.calls + 2 * rebind_calls + (current == &seed ? 1 : 2) > options.calls) {
           stats.exhausted = true;
           return {};
         }
@@ -1139,6 +1178,14 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     }
     kept = std::move(winner);
     current = kept.get();
+    if (chosen.front().cross) {
+      const auto& x = *chosen.front().cross;
+      stats.boundary.search_wire_delta_ff += check.wire_cap_ff - incumbent.wire_cap_ff;
+      diag::info("pass.tmap", "backward-boundary", "time")
+          .msg("{} {} to {} {} ports {} WNS {:+.4f} ps wire {:+.4f} fF", x.source, chosen.front().cone.front().name, chosen.front().module,
+               chosen.front().cone.back().name, x.ports, check.worst - incumbent.worst, check.wire_cap_ff - incumbent.wire_cap_ff)
+          .emit();
+    }
     incumbent = std::move(check);
     for (auto& edit : chosen) {
       edit.transaction = revision++;
@@ -1181,6 +1228,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   for (const auto& edit : installed) {
     if (edit.cross) {
       ++stats.crossed;
+      stats.boundary.ports += edit.cross->ports;
       stats.read_only += !edit.cross->writes_source;
     }
   }
@@ -1202,18 +1250,24 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         hold = std::min(hold, e.hold);
       }
     }
-    return std::format(R"({{"wns_ps":{},"tns_ps":{},"hold_wns_ps":{},"cell_area":{},"timed_endpoints":{},"endpoints":{},)"
+    return std::format(R"({{"wns_ps":{},"tns_ps":{},"hold_wns_ps":{},"cell_area":{},"wire_cap_ff":{},"timed_endpoints":{},"endpoints":{},)"
+                       R"("virtual_trees":{},"virtual_buffers":{},"virtual_area":{},"electrical_excess":{},)"
                        R"("loop_cuts":{},"unresolved":{},"unsupported":{},"unclocked":{},"electrical_violations":{},"fanout_over":{}}})",
-                       ps(s.worst), ps(s.total), ps(hold), s.area, timed, s.endpoints.size(), s.cuts, s.unresolved, s.unsupported, s.unclocked, s.violations,
-                       s.over);
+                       ps(s.worst), ps(s.total), ps(hold), s.area, s.wire_cap_ff, timed, s.endpoints.size(), s.trees, s.buffer_count, s.buffer_area,
+                       s.electrical, s.cuts, s.unresolved, s.unsupported, s.unclocked, s.violations, s.over);
   };
+  const auto& cross = stats.boundary;
+  const auto boundary = std::format(
+      R"({{"edges":{},"ineligible":{},"limited":{},"repeated":{},"nested":{},"packed":{},"ports":{},"search_wire_delta_ff":{},"wiring":{},"cut":{},"unbound":{},"untimed":{},"plans":{},"invalid":{},"timed":{}}})",
+      cross.edges, cross.ineligible, cross.limited, cross.repeated, cross.nested, cross.packed, cross.ports, cross.search_wire_delta_ff, cross.wiring,
+      cross.cut, cross.unbound, cross.untimed, cross.plans, cross.invalid, cross.timed);
   stats.report_json = std::format(
       R"({{"schema_version":1,"seed":{},"selected":{},"windows":{},"trials":{},"calls":{},"work":{},"exhausted":{},)"
-      R"("cross_windows":{},"crossed":{},"read_only_sources":{},"commits":{},"splits":{},"upstream":{},"paired":{},"rejected":{},"invalid":{},"anchors":{},"journaled":{},)"
+      R"("boundary":{},"cross_windows":{},"crossed":{},"read_only_sources":{},"commits":{},"splits":{},"upstream":{},"paired":{},"rejected":{},"invalid":{},"anchors":{},"journaled":{},)"
       R"("matched":{},"fallback":{},"replayed":{},"skipped":{},"reverted":{},"retries":{},"stored":{}}})",
-      audit(timer.initial), audit(incumbent), stats.windows, stats.trials, stats.calls, stats.work, stats.exhausted, stats.cross_windows, stats.crossed,
-      stats.read_only, stats.commits, stats.splits, stats.upstream, stats.paired, stats.rejected, stats.invalid, stats.anchors, stats.journaled, stats.matched,
-      stats.fallback, stats.replayed, stats.skipped, stats.reverted, stats.retries, stats.stored);
+      audit(timer.initial), audit(incumbent), stats.windows, stats.trials, stats.calls, stats.work, stats.exhausted, boundary, stats.cross_windows,
+      stats.crossed, stats.read_only, stats.commits, stats.splits, stats.upstream, stats.paired, stats.rejected, stats.invalid, stats.anchors, stats.journaled,
+      stats.matched, stats.fallback, stats.replayed, stats.skipped, stats.reverted, stats.retries, stats.stored);
   return stats;
 }
 }  // namespace livehd::bsyn

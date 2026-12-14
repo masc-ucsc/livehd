@@ -809,6 +809,8 @@ struct Mapper {
 };
 inline constexpr std::string_view kDefaultSynthMapper = "usyn";
 inline constexpr std::string_view kDefaultUsynTmap = "native";
+inline constexpr std::string_view kDefaultBsynVirtualBuffers = "true";
+inline constexpr std::string_view kDefaultBsynGenerator = "timing";
 inline constexpr Mapper kMappers[] = {
     { "abc",  "pass.abc",  "abc_cache",  "abc", false, false,     ""},
     {"usyn", "pass.usyn", "usyn_cache", "usyn", false,  true, "usyn"},
@@ -2303,6 +2305,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"depth.protect", "false", Synth_set_option::Kind::boolean, "native tmap: protect each endpoint through area recovery and peephole even with depth.max=0"},
     {"tmap_wire_cost", "0", Synth_set_option::Kind::integer,
      "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads and estimated buffer trees in exact area recovery"},
+    {"backsynth.virtual_buffers", kDefaultBsynVirtualBuffers, Synth_set_option::Kind::boolean,
+     "default on for BSYN with fast timing and post-mapping trees. Charge estimated timing and area and defer data buffers to placement"},
+    {"backsynth.generator", kDefaultBsynGenerator, Synth_set_option::Kind::file,
+     "off|timing selects a critical automatic multiplier before window search. Defaults to timing for constrained BSYN with native or usyn seed"},
     {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|sharing|split|upstream"},
     {"backsynth.def", "", Synth_set_option::Kind::file, "optional prior placement DEF for backward timing, requires synth.lef"},
     {"backsynth.calls", "80", Synth_set_option::Kind::integer, "whole-design timer call budget including initial, spacing controls and verification"},
@@ -2311,7 +2317,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.strict", "false", Synth_set_option::Kind::boolean, "protect the unstretched failing endpoint floors during growth"},
     {"backsynth.quadratic_percent", "40", Synth_set_option::Kind::file, "quadratic fraction of synthesis wire delay, in percent"},
     {"backsynth.max_area", "0", Synth_set_option::Kind::file, "optional standard-cell Liberty area ceiling (0 disabled)"},
-    {"backsynth.replay", "off", Synth_set_option::Kind::file, "off|only|recover|resume: replay checked edits, retry without a color on failure (recover), or continue search (resume)"},
+    {"backsynth.replay", "off", Synth_set_option::Kind::file,
+     "off|only|recover|resume: replay checked edits, retry without a color on failure (recover), or continue search (resume)"},
     {"backsynth.prove", "false", Synth_set_option::Kind::boolean, "SAT check every seed boundary, also enabled by backsynth.search=check"},
     {"backsynth.seed", "off", Synth_set_option::Kind::file, "native mapped XAG seed: off|raw|balanced|clean|no_mux|no_resub|usyn|native"},
     {"tmap_peephole", "true", Synth_set_option::Kind::boolean,

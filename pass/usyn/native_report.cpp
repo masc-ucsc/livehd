@@ -132,6 +132,15 @@ std::string native_report(const Logical_design& design, const Design_options& op
   number(w, "adder_block", static_cast<uint64_t>(options.adder_block));
   w.Key("multiplier");
   text(w, multiplier_name(options.multiplier));
+  if (design.tried_csa) {
+    w.Key("multiplier_override");
+    w.StartObject();
+    w.Key("region");
+    text(w, options.csa_region);
+    w.Key("multiplier");
+    text(w, "csa");
+    w.EndObject();
+  }
   w.Key("mux_lowering");
   text(w, options.mux_tree ? "tree" : "decode");
   flag(w, "eq_balance", options.eq_balance);

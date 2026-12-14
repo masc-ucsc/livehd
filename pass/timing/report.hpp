@@ -55,11 +55,14 @@ struct Report_inputs {
   physical::Unplaced_wire wire;
   std::string parasitic_model = "placement_flute";
   std::string hold_liberty_text;  // empty: use the setup corner for hold too
-  // Unplaced timing: the buffer of the virtual tree each primary input's fanout stands for (empty: an input port drives
-  // its loads directly), and the loads per tree driver.
+  // Unplaced timing uses this buffer for primary inputs and, with virtual_data_limits, for internal data nets.
+  // An empty buffer name keeps direct drive.
   std::string virtual_input_buffer;
   uint32_t virtual_input_fanout = 16;
   std::vector<std::string> virtual_input_strengths;  // the other buffer strengths the realization may use
+  // Per-net deferred data fanout. Zero keeps the physical connection
+  // (e.g. a clock). Recompute after every hierarchy rebind.
+  std::function<std::vector<uint32_t>(const Bound_graph&, const Fanout_binding&)> virtual_data_limits;
   std::string hold_corner_name;
   // synth.route.timing_si: the coupling pairs of the routed nets; with them a placed report applies the window-aware
   // Miller correction (Physical_ranker::set_si) as the routed flow timing does. nullptr: none.

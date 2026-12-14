@@ -78,6 +78,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.large_ge = 0;
   options.max_fanout = request.max_fanout;
   options.post_fanout = request.post_trees ? request.max_fanout : 0;
+  options.virtual_data = request.virtual_data;
   options.post_cap_only = request.post_cap_only;
   options.primary_input_trees = request.input_trees;
   options.icg_fanout = request.icg_fanout;
@@ -108,6 +109,9 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       = std::format("native-tmap-v1/sharing-{}/{}{}{}{}{}", request.sharing_fanout, Tmap_backend::recipe(options), request.port_bypass ? "|port_bypass=1" : "",
                     request.drop_init ? "|drop_init=1" : "", request.derived_clock ? "|derived_clock=1" : "",
                     *memory_mode != synth::Memory_fold::Never ? std::format("|memory={}/{}", request.memory, request.memory_max_bits) : std::string{});
+  if (request.virtual_data) {
+    options.region_hook_recipe += "|virtual-data";
+  }
   if (options.backsynth_seeds) {
     options.backsynth_seeds->recipe = std::format("{}|{}|{}|{}/{}/{}|{}|{}|{}|{}", options.region_hook_recipe, request.backsynth_seed,
                                                   static_cast<unsigned>(request.seed_flatten), request.seed_unroll, request.seed_specialize, request.max_fanout,

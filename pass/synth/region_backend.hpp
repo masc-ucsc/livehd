@@ -64,6 +64,7 @@ struct Driver_options {
   // library's smallest buffer after mapping (fanout_trees.hpp), and the mapper builds none. 0: the mapper's own buffering.
   uint32_t post_fanout = 0;
   Region_fanout region_fanout;
+  bool virtual_data = false;  // Retain post_fanout for pricing but defer data tree construction.
   // A placement follows and realizes these trees from positions: synthesis only bounds the nets past the cap.
   bool post_cap_only = false;
   // With post_fanout: also tree the loads of the design's primary inputs (the inputs of a graph no other graph

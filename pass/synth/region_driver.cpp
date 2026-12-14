@@ -1429,7 +1429,9 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // The root cap of each port whose net other regions read too (fanout_budget.hpp), 0 = the whole cap.
   std::vector<uint32_t> input_share, output_share;
   bool shared_net = false;
-  if (opts_.post_fanout >= 2) {
+  if (opts_.virtual_data) {
+    recipe += std::format("|virtual_data={}", opts_.post_fanout);
+  } else if (opts_.post_fanout >= 2) {
     recipe += std::format("|ftree={}{}", opts_.post_cap_only ? "cap" : "load", opts_.post_fanout);
     if (opts_.primary_input_trees) {
       recipe += std::format("|pitree={}", instantiated_.contains(rb.src->get_gid()) ? 0 : 1);
@@ -1763,7 +1765,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   if (!cells) {
     return;  // refused (recorded; work() raises it after stop()) or failed (diagnosed)
   }
-  if (opts_.post_fanout >= 2) {
+  if (!opts_.virtual_data && opts_.post_fanout >= 2) {
     std::vector<uint8_t> exempt(cells->sources.size());
     for (size_t i = 0; i < cells->sources.size() && i < blast.all_pi_order.size(); ++i) {
       const auto origin = blast.all_pi_order[i];

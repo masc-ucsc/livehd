@@ -23,6 +23,8 @@ struct Design_options {
   uint32_t tune_patience = 3;  // consecutive rejects before a region stops (0 = never)
   bool auto_multiplier = false, auto_barrel = true;
   std::string tune_context;
+  bool collect_products = false;
+  std::string csa_region;  // one automatic product on a measured failing path
   synth::Region_opts_map region_opts;
 
   synth::arith::Adder_kind adder = synth::arith::Adder_kind::rca;
@@ -107,6 +109,8 @@ struct Logical_design {
   std::shared_ptr<hhds::Graph> top;
   std::vector<Design_region> regions;
   Logical_cache_stats cache{};
+  std::vector<std::string> automatic_products;
+  bool tried_csa = false;
   // Design_options::gated_fold: folded registers by gate kind, and the gated
   // registers left alone by reason code.
   std::map<std::string, uint64_t> gated_folded, gated_refused;

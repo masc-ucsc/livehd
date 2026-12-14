@@ -146,6 +146,7 @@
 #include "report.hpp"
 #include "satopt_stages.hpp"
 #include "synth/bsyn/backsynth.hpp"
+#include "synth/bsyn/generator.hpp"
 #include "synth_policy.hpp"
 #include "woothash.hpp"
 
@@ -3117,6 +3118,8 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
     // bsyn changes these defaults: record them, so an explicit search=off differs from the implicit upstream search.
     given.try_emplace("synth.backsynth.search", "upstream");
     given.try_emplace("synth.backsynth.seed", "native");
+    given.try_emplace("synth.backsynth.virtual_buffers", kDefaultBsynVirtualBuffers);
+    given.try_emplace("synth.backsynth.generator", kDefaultBsynGenerator);
   }
   given["synth.fanout.clock_max"] = synth_set(opts, "fanout.clock_max", "8");
   given["synth.clock.icg_fanout"] = synth_set(opts, "clock.icg_fanout", "auto");
@@ -3126,7 +3129,8 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
     if (k.starts_with("synth.")) {
       const auto flag = std::string_view(k).substr(6);
       const auto it = std::ranges::find_if(kSynthSetOptions, [&](const auto& o) { return o.name == flag; });
-      if (flag != "mapper" && it != std::end(kSynthSetOptions) && it->default_value == v) {
+      // Keep mapper-specific defaults in the manifest, including across a change to a BSYN default.
+      if (flag != "mapper" && flag != "backsynth.virtual_buffers" && flag != "backsynth.generator" && it != std::end(kSynthSetOptions) && it->default_value == v) {
         continue;
       }
     }
@@ -4830,15 +4834,31 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const auto cost_mode = usyn_sets.find("cost_mode");
   const bool liberty_cost = mapper_method == "pass.usyn" && cost_mode != usyn_sets.end() && (cost_mode->second == "cells" || cost_mode->second == "area");
   const std::string usyn_liberty = (domino || liberty_cost) && liberty.empty() ? resolve_liberty(opts) : liberty;
-  // The primary inputs' fanout is a virtual buffer tree, realized at the last stage the run reaches
+  // BSYN can defer all data trees, including primary inputs, even on a synthesis-only run.
+  // Otherwise primary input fanout is a virtual buffer tree, realized at the last stage the run reaches
   // (synth.place.virtual_buffers.realize=auto): a placed run leaves it to the placement, which realizes it late; a
   // synthesis-only run has no later stage, so synthesis builds it (the netlist compares with another tool's).
   // realize=false keeps it virtual there too, and the synthesis timing (design sizing, covers, timing.json) times every
   // input net past synth.fanout.max as that tree.
-  const bool realize_input_trees = [&] {
-    const auto realize = synth_set(opts, "place.virtual_buffers.realize", "auto");
-    return !run_place && (realize == "auto" || truthy(realize));
-  }();
+  const bool fast_sta = run_sta && synth_set(opts, "timing.engine", "fast") == "fast";
+  const bool can_defer
+      = fast_sta && synth_set(opts, "fanout.trees", "auto") != "mapper" && std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10) >= 2;
+  const auto realize_opt = synth_set(opts, "place.virtual_buffers.realize", "auto");
+  const bool defer_to_place
+      = run_place ? place_options.virtual_buffers && place_options.virtual_repeater_model : realize_opt == "auto" || !truthy(realize_opt);
+  const bool virtual_data = truthy(synth_set(opts, "backsynth.virtual_buffers", bsyn && can_defer && defer_to_place ? kDefaultBsynVirtualBuffers : "false"));
+  if (virtual_data) {
+    if (backseed == "off" || !can_defer) {
+      throw Lhd_error{"usage", "BSYN virtual buffers require a BSYN seed, fast STA, post-mapping trees and a data cap of at least two", ""};
+    }
+    if (run_place && !defer_to_place) {
+      throw Lhd_error{"usage", "BSYN virtual buffers require placement's all-data virtual repeater model", ""};
+    }
+    if (!run_place && !defer_to_place) {
+      throw Lhd_error{"usage", "cannot request both virtual BSYN trees and synthesis-only tree realization", ""};
+    }
+  }
+  const bool realize_input_trees = !virtual_data && !run_place && (realize_opt == "auto" || truthy(realize_opt));
   const auto add_virtual_inputs = [&](livehd::timing::fast::Report_inputs& in) {
     const auto fanout = std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10);
     if (realize_input_trees || fanout < 2 || usyn_liberty.empty()) {
@@ -4846,11 +4866,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     std::string why;
     if (const auto cells = livehd::tmap::shared_match_library(usyn_liberty, why); cells && cells->buffer()) {
+      if (virtual_data) {
+        in.virtual_data_limits = [cells, fanout, reset_max](const auto& bound, const auto& binding) {
+          return livehd::tmap::virtual_data_limits(bound, binding, *cells, static_cast<uint32_t>(fanout), reset_max);
+        };
+      }
       in.virtual_input_buffer = cells->gate(*cells->buffer()).name;
       in.virtual_input_fanout = static_cast<uint32_t>(fanout);
       for (const auto id : cells->sizes(*cells->buffer())) {
         in.virtual_input_strengths.push_back(cells->gate(id).name);
       }
+    } else if (virtual_data) {
+      throw Lhd_error{"usage", "BSYN virtual buffers require a characterized Liberty buffer", why};
     }
   };
   if (domino) {
@@ -4889,6 +4916,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   const bool run_reduce = truthy(synth_set(opts, "reduce", "false"));
   const std::string sdc = synth_set(opts, "sdc", "");
+  const bool can_select = (backseed == "native" || backseed == "usyn") && fast_sta && !sdc.empty() && synth_set(opts, "backsynth.def", "").empty();
+  const auto generator = synth_set(opts, "backsynth.generator", bsyn && can_select ? kDefaultBsynGenerator : "off");
+  if (generator != "off" && generator != "timing") {
+    throw Lhd_error{"usage", "synth.backsynth.generator expects off|timing", ""};
+  }
+  if (generator == "timing" && !can_select) {
+    throw Lhd_error{"usage", "timing-driven multiplier selection requires an unplaced native or usyn BSYN seed, fast STA and an SDC", ""};
+  }
   if (measure_macro && (!run_place || !place_options.full || !run_sta || sdc.empty())) {
     throw Lhd_error{"usage", "macro handoff measurement needs full placement and constrained timing", "enable synth.place, synth.timing and set synth.sdc"};
   }
@@ -5837,9 +5872,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       labels["tmap_wire_cost"] = synth_set(opts, "tmap_wire_cost", "0");
       labels["tmap_peephole"] = truthy(synth_set(opts, "tmap_peephole", "true")) ? "true" : "false";
     }
-    // A placed run carries each fanout tree as one virtual node and realizes it from positions: synthesis only bounds
-    // the nets past the cap. A synthesis-only run builds the trees it keeps from the cell delays.
-    if (run_place) {
+    // BSYN leaves data trees intact for the whole-design timer. Ordinary placed runs bound nets past the cap.
+    if (virtual_data) {
+      labels["virtual_data"] = "true";
+    } else if (run_place) {
       labels["fanout_cap_only"] = "true";
     } else if (realize_input_trees) {
       labels["input_trees"] = "true";  // no later stage realizes the primary inputs' fanout: synthesis does
@@ -6195,7 +6231,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         Phase_timer phase(res, "pass.tmap.pairs");
         const auto in = design_inputs("design pairs");
         const auto cells = design_cells("design pairs");
-        livehd::tmap::Pair_options packing{.timing = run_sta, .buffers = !run_place, .max_fanout = design_fanout};
+        livehd::tmap::Pair_options packing{.timing = run_sta, .buffers = !run_place && !virtual_data, .max_fanout = design_fanout};
         if (run_place) {
           packing.available = [&](const auto& pair) {
             const auto& macros = place_options.technology().lef.macros;
@@ -6341,13 +6377,76 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       labels["depth_max"] = labels["depth_choices"] = "0";
       labels["depth_protect"] = labels["depth_adaptive"] = "false";
     }
+    const auto backward_limits = [&] {
+      livehd::bsyn::Options config;
+      config.max_fanout = design_fanout;
+      config.fanout = {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = true, .virtual_inputs = !realize_input_trees};
+      config.quadratic = timing_percent("backsynth.quadratic_percent", "40") / 100;
+      config.strict = truthy(synth_set(opts, "backsynth.strict", "false"));
+      const auto read_back = [&](const char* key, auto& dest) {
+        const auto text = synth_set(opts, key, std::to_string(dest));
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), dest);
+        if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(double(dest)) || double(dest) < 0) {
+          throw Lhd_error{"usage", std::format("invalid synth.{}", key), ""};
+        }
+      };
+      read_back("backsynth.work", config.work);
+      read_back("backsynth.rounds", config.rounds);
+      read_back("backsynth.max_area", config.max_area);
+      read_back("backsynth.calls", config.calls);
+      return config;
+    };
+    // Price the two proposals through exactly the same fanout repair,
+    // sizing and SRAM preparation as the ordinary seed. Timer snapshots
+    // outlive neither the graphs nor the selected synthesis invocation.
+    std::string generator_decision;
+    const auto generator_trial = [&](hhds::GraphLibrary& base, const std::vector<std::string>& regions, const Eprp_var::Try_multiplier& retry) {
+      Phase_timer phase(res, "pass.tmap.generator");
+      const auto limits = backward_limits();
+      const auto cells = design_cells("multiplier timing");
+      const auto measure = [&](hhds::GraphLibrary& source, double reference) {
+        const auto dir = root + "/generator_trial";
+        livehd::Hhds_graph_library::Scoped_instance scope(dir);
+        auto& lib = livehd::Hhds_graph_library::instance(dir);
+        if (!livehd::copy_with_callees(lib, source, top)) {
+          throw Lhd_error{"internal", "cannot copy generator trial", ""};
+        }
+        finish_mapping(dir, false);
+        auto in = trial_inputs(lib);
+        return livehd::bsyn::measure_generator(*lib.find_io(top)->get_graph(), in, *cells, limits, regions, reference);
+      };
+      auto before = measure(base, 0);
+      bool keep = false;
+      std::string reason = "no eligible region on a failing path";
+      if (!before.region.empty()) {
+        if (auto* alternative = retry(before.region)) {
+          auto after = measure(*alternative, before.nominal.area);
+          keep = livehd::bsyn::prefer_generator(before, after, limits, reason);
+        } else {
+          reason = "no candidate for " + before.region;
+        }
+      }
+      generator_decision = std::move(reason);
+      return keep;
+    };
     // The mapper and the design-level steps, into `dir`.
     const auto map_design = [&](const Eprp_var::Eprp_dict& with, const std::string& dir, bool publish) {
       if (publish) {
         if (backseed != "off") {
           var.backsynth_seeds.reset();
         }
+        if (generator == "timing") {
+          var.choose_multiplier = generator_trial;
+        }
         run_step(mapper_method, var, with, opts, res);
+        var.choose_multiplier = {};
+        if (!generator_decision.empty()) {
+          res.recipe_steps.push_back("synth.backsynth.generator " + generator_decision);
+          if (opts.stats) {
+            std::print("synth[stats]: synth.backsynth.generator {}\n", generator_decision);
+          }
+          generator_decision.clear();
+        }
       } else {
         // A cover that is only measured maps on a copy of the step variable. A label a step sets stays in the variable
         // for the steps after it, and pass.abc reads its options from there: without the copy a cover ran with the
@@ -6634,7 +6733,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         return trial_inputs(timing_copy);
       }();
-      livehd::bsyn::Options config;
+      auto config = backward_limits();
       if (const auto mode = effective_memory_mode(opts); mode == "sram" || mode == "sram_fit") {
         config.prepare_timing = [&](hhds::GraphLibrary& candidate) {
           std::vector<std::shared_ptr<hhds::Graph>> graphs;
@@ -6710,21 +6809,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           throw Lhd_error{"config", std::string("backward placement feedback: ") + e.what(), file};
         }
       }
-      config.max_fanout = design_fanout;
-      config.fanout = {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = true, .virtual_inputs = !realize_input_trees};
-      config.quadratic = timing_percent("backsynth.quadratic_percent", "40") / 100;
-      config.strict = truthy(synth_set(opts, "backsynth.strict", "false"));
-      const auto read_back = [&](const char* key, auto& dest) {
-        const auto text = synth_set(opts, key, std::to_string(dest));
-        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), dest);
-        if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(double(dest)) || double(dest) < 0) {
-          throw Lhd_error{"usage", std::format("invalid synth.{}", key), ""};
-        }
-      };
-      read_back("backsynth.work", config.work);
-      read_back("backsynth.rounds", config.rounds);
-      read_back("backsynth.max_area", config.max_area);
-      read_back("backsynth.calls", config.calls);
       if (config.calls < (config.placement ? 3u : 2u)) {
         throw Lhd_error{"usage", "synth.backsynth.calls must be at least 2 without a DEF or 3 with one", ""};
       }
@@ -12366,6 +12450,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (!in.virtual_input_buffer.empty()) {  // the primary inputs' fanout is timed as virtual trees
           h = livehd::hash_util::fnv1a64(
               std::format("vin|{}|{}|{}", in.virtual_input_buffer, in.virtual_input_fanout, absl::StrJoin(in.virtual_input_strengths, ",")), h);
+        }
+        if (in.virtual_data_limits) {
+          h = livehd::hash_util::fnv1a64(std::format("virtual-data|{}", reset_max), h);
         }
         if (placed_rc && placed_rc->has_virtual_buffers()) {  // the report times these trees with the virtual model
           h = livehd::hash_util::fnv1a64(std::format("virtual|{}|{}", placed_rc->virtual_default.master, placed_rc->virtual_default.fanout), h);

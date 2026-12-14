@@ -1566,6 +1566,8 @@ void Engine::compute_loads() {
 // the root sees b buffer inputs plus its share of the wire, an inner buffer b buffer inputs plus a smaller share,
 // a leaf buffer b sink pins plus its share. The estimate never assumes a wire shorter than the direct net's.
 void Engine::plan_virtual_trees() {
+  virtual_count_ = 0;
+  virtual_area_ = 0;
   if (wire_.net_virtual.empty()) {
     return;
   }
@@ -1768,6 +1770,15 @@ void Engine::plan_virtual_trees() {
     virt_levels_[net] = static_cast<uint8_t>(levels + first);
     virt_buffer_[net] = btype;
     virt_isolated_[net] = isolated;
+    // Count from the leaves back toward the source. A shielding stage
+    // and any single-branch repeaters each cost a full cell.
+    size_t count = first, loads = sinks;
+    for (size_t j = 0; j < levels; ++j) {
+      loads = static_cast<size_t>(std::ceil(loads / tree.branch));
+      count += loads;
+    }
+    virtual_count_ += count;
+    virtual_area_ += static_cast<double>(count) * types_.type(btype).area;
     for (size_t k = 0; k < C; ++k) {
       direct_load_[net * C + k] = load_[net * C + k];
     }

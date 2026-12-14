@@ -1279,6 +1279,24 @@ TEST(FastEngineEdits, VirtualTreeDelaysFollowTheDriverSlewAndRollBack) {
   expect_same_state(engine, reference, pins, "after end_edits");
 }
 
+TEST(FastEngine, VirtualTreeChargesOverloadedDriversBelowTheFanoutLimit) {
+  for (const auto* driver : {"INV", "BUF"}) {
+    Bench b;
+    const auto d = build_fanout(b, driver);
+    auto wire = fanout_wire(b, d);
+    wire.net_virtual[d.net].fanout = 16;
+    fast::Engine engine(*b.netlist, single_clock(400));
+    engine.set_wire(std::move(wire));
+    engine.evaluate();
+    // Six 2 fF pins plus 12 fF of wire exceed INV's 5 fF limit. BUF has no such limit.
+    const bool overloaded = std::string_view(driver) == "INV";
+    EXPECT_EQ(engine.timed_as_tree(d.net), overloaded);
+    EXPECT_EQ(engine.virtual_buffer_count(), overloaded ? 2u : 0u);
+    EXPECT_DOUBLE_EQ(engine.virtual_buffer_area(), overloaded ? 8. : 0.);
+    EXPECT_FLOAT_EQ(engine.net_load_ff(d.net, 0), overloaded ? 15.f : 24.f);
+  }
+}
+
 // With the strengths the realization chooses from, a tree is timed with the fastest one, and behind one stage at
 // the root when that takes the first level's load off a weak source.
 TEST(FastEngine, VirtualTreeTakesTheFastestStrengthAndShieldsAWeakSource) {
@@ -1300,6 +1318,12 @@ TEST(FastEngine, VirtualTreeTakesTheFastestStrengthAndShieldsAWeakSource) {
     engine.evaluate();
     load = engine.net_load_ff(d.net, 0);
     wns = engine.report().wns_ps;
+    EXPECT_EQ(engine.virtual_tree_nets(), 1u);
+    EXPECT_TRUE(engine.timed_as_tree(d.net));
+    // Three leaf buffers and two parents. The weaker source also needs a shield.
+    const size_t count = strengths && std::string_view(driver) == "WINV" ? 6 : 5;
+    EXPECT_EQ(engine.virtual_buffer_count(), count);
+    EXPECT_DOUBLE_EQ(engine.virtual_buffer_area(), count * b.types.type(b.types.find(strengths ? "BUFS" : "BUF")).area);
   };
   float load = 0, wns = 0, plain_load = 0, plain_wns = 0;
   evaluate("WINV", false, plain_load, plain_wns);

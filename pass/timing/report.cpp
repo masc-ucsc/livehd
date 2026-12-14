@@ -555,6 +555,7 @@ struct Synth_timing::State {
   uint32_t virtual_input_type = no_index;  // Report_inputs::virtual_input_buffer; no_index: inputs drive directly
   uint32_t virtual_input_fanout = 16;
   std::vector<uint32_t> virtual_input_strengths;
+  std::vector<uint32_t> virtual_data_limits;
   std::vector<std::string> unsupported;
   std::unique_ptr<Engine> engine;
 };
@@ -578,7 +579,15 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   s.engine.reset();
   s.virtual_input_type = no_index;
   s.virtual_input_strengths.clear();
+  Fanout_binding local;
+  if (inputs.virtual_data_limits && !fanout) {
+    fanout = &local;
+  }
   s.bound = bind_hier(top, s.types, nullptr, fanout);
+  s.virtual_data_limits.clear();
+  if (inputs.virtual_data_limits) {
+    s.virtual_data_limits = inputs.virtual_data_limits(s.bound, *fanout);
+  }
   const Bound_names names(s.bound);
   s.constraints = read_constraints(inputs.sdc_text, s.units, *s.bound.netlist, &names);
   complete_constraints(s.constraints, *s.bound.netlist, inputs.sdc_text.empty(), true, Physical_ranker::Options{}.default_period_ps, inputs.io_load_ff);
@@ -594,6 +603,9 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   s.wire = inputs.wire;
   if (!inputs.virtual_input_buffer.empty() && inputs.virtual_input_fanout >= 2) {
     s.virtual_input_type = s.types.find(inputs.virtual_input_buffer);
+    if (inputs.virtual_data_limits && s.virtual_input_type == no_index) {
+      throw std::runtime_error("virtual buffer absent from timing library");
+    }
     s.virtual_input_fanout = inputs.virtual_input_fanout;
     for (const auto& name : inputs.virtual_input_strengths) {
       if (const auto type = s.types.find(name); type != no_index) {
@@ -615,20 +627,24 @@ void Synth_timing::evaluate(const Wire_adjust& adjust) {
   if (s.wire.active()) {
     wire = star_wire(*s.bound.netlist, s.wire);
   }
-  // The primary inputs' fanout is a virtual buffer tree until it is realized: each input net is timed as that tree
-  // (the engine leaves a net direct while its loads fit one driver).
+  // Mark eligible drivers. The engine decides which nets need trees from their current loads and wire delays.
   if (s.virtual_input_type != no_index) {
     const auto& netlist = *s.bound.netlist;
     for (uint32_t net = 0; net < netlist.nets(); ++net) {
       const auto driver = netlist.driver_of(net);
-      if (driver == no_index || netlist.type_of(netlist.cell_of(driver)) != Cell_types::input_port_type) {
+      if (driver == no_index) {
+        continue;
+      }
+      const bool primary = netlist.type_of(netlist.cell_of(driver)) == Cell_types::input_port_type;
+      const auto limit = net < s.virtual_data_limits.size() ? s.virtual_data_limits[net] : primary ? s.virtual_input_fanout : 0u;
+      if (limit < 2) {
         continue;
       }
       if (wire.net_virtual.empty()) {
         wire.net_virtual.assign(netlist.nets(), Wire_model::Virtual_tree{});
         wire.virtual_strengths = s.virtual_input_strengths;
       }
-      wire.net_virtual[net] = {s.virtual_input_type, s.virtual_input_fanout, true};
+      wire.net_virtual[net] = {s.virtual_input_type, limit, true};
     }
   }
   if (adjust) {
@@ -1058,6 +1074,14 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.Uint64(inputs.virtual_input_fanout);
     w.Key("timed_as_trees");
     w.Uint64(timed.engine->virtual_tree_nets());
+    if (inputs.virtual_data_limits) {
+      w.Key("internal_data");
+      w.Bool(true);
+      w.Key("estimated_buffers");
+      w.Uint64(timed.engine->virtual_buffer_count());
+      w.Key("estimated_area");
+      w.Double(timed.engine->virtual_buffer_area());
+    }
     w.EndObject();
   }
   if (placed && timed.feedback) {

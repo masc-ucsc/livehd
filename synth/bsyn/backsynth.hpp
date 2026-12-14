@@ -27,6 +27,11 @@ struct Options {
 };
 struct Stats {
   unsigned calls = 0, trials = 0, commits = 0, splits = 0, upstream = 0, paired = 0, windows = 0;
+  struct Boundary_stats {
+    unsigned edges = 0, ineligible = 0, limited = 0, repeated = 0, nested = 0, packed = 0, ports = 0, wiring = 0;
+    double search_wire_delta_ff = 0;
+    unsigned cut = 0, unbound = 0, untimed = 0, plans = 0, invalid = 0, timed = 0;
+  } boundary;
   unsigned cross_windows = 0, crossed = 0, read_only = 0;
   unsigned rejected = 0, invalid = 0, journaled = 0, matched = 0, fallback = 0;
   size_t anchors = 0;

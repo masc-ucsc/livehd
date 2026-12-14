@@ -40,7 +40,7 @@ lhd synth design.sv --top top --workdir W --stats \
   installs on a private copy.
   Only cells whose last reader has gone can disappear. The normal fanout
   trees and sizing precede these trials. All readers, setup and hold floors,
-  electrical checks, loops and timing coverage participate in full timing.
+  modeled tree loads, loops and timing coverage participate in full timing.
   A journal ranks eligible single-occurrence splits after comparison with
   a rebuild. Virtual trees, placed wires and multiple corners use rebuilds.
 * For growth, require a worst-slack improvement and nondecreasing TNS.
@@ -48,10 +48,9 @@ lhd synth design.sv --top top --workdir W --stats \
   endpoint keeps zero slack. A failing endpoint keeps the lower of its
   original and stretched slacks against each reference. At equivalent
   timing prefer less master area. The area scale excludes macros.
-  The count of electrical violations cannot increase. When growth changes
-  existing violations on unrelated wires, compare aggregate excess at
-  matching spacing if the control did not add violations. Strict mode
-  retains the original absolute excess limit.
+  Pin slew, capacitance and constrained fanout excess remain diagnostics.
+  The generator, window and replay acceptance checks use the resulting
+  timing. Physical nets outside the virtual model retain their fanout caps.
   Rebind the winner and retrace. Reapply the sequence on the original
   hierarchy, regenerate timing-only SRAM models on a copy and check
   publication. No partial trial is emitted.
@@ -59,34 +58,119 @@ lhd synth design.sv --top top --workdir W --stats \
 ## Options
 
 All names below use the `synth.backsynth.` prefix. `synth.mapper=bsyn` selects
-`seed=native` and `search=upstream` unless explicitly overridden. The
-`synth.mapper=usyn` control leaves both off. With that control an explicit
+`seed=native`, `search=upstream`, `virtual_buffers=true` and `generator=timing`
+by default. The `synth.mapper=usyn` control leaves all four off. With that control an explicit
 search alone selects the direct balanced seed.
 
 | Option | Meaning |
 | --- | --- |
 | `seed` | `native` keeps the ordinary USYN + native cover and its configured peephole pass. `usyn` imports USYN logic with peepholes off. `raw`, `balanced`, `clean`, `no_mux`, `no_resub` use the direct blast and select the amount of XAG cleanup. |
+| `virtual_buffers` | BSYN defers data trees to placement by default. Set `false` for the ordinary fanout flow. |
+| `generator` | BSYN defaults to `timing`, trying one carry-save alternative for an automatic multiplier on a failing path before window search. Use `off` to skip the trial. |
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `sharing`, `split`, `upstream` enable successively more candidates. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
 | `calls`, `rounds`, `work` | 80 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Counts include timing controls, journal trials and reserved publication checks. |
 | `max_area` | Optional hard Liberty area limit on accepted edits. Zero disables it. |
-| `strict` | Protect unstretched failing slacks and electrical excess. |
+| `strict` | Protect unstretched failing setup slacks. |
 | `quadratic_percent` | Quadratic share of unplaced wire delay, 40 by default. A length ratio s scales wire C by s and delay by s × (1 + 0.4 × (s − 1)). |
 | `def` | Optional prior placement DEF with `synth.lef`. Use matching pin positions and 15 inverse-fanout-weighted sweeps for missing cells. Estimate displacement along each axis from changes in local area. |
 | `replay` | `off` runs the selected search. `only` tries cached edits without searching. `recover` retries a failed replay without one changed color at a time. `resume` also allows new edits. |
 
+## Virtual data trees
+
+With `--set synth.mapper=bsyn`, data connections stay intact in the emitted graph by default. The unplaced
+run requires a Liberty buffer, fast STA, the usual post-mapping fanout
+policy and a cap of at least two. With placement, use the all-data
+virtual repeater model. For a synthesis-only export that must already
+contain physical trees, set `--set synth.backsynth.virtual_buffers=false`.
+Explicit mapper-built or synthesis-only realized trees take precedence over
+the implicit default.
+
+* The native mapper keeps the fanout hint for cost estimation. It skips
+  regional data tree construction. The assembled design supplies the
+  actual consumers across colors, including primary inputs, and the
+  driver region's fanout limit. Resets use their own limit. Clocks
+  continue through the clock flow.
+* The fast timer decides which nets need buffering from fanout, load,
+  estimated slew and long wire delay. It selects a characterized buffer
+  strength, considers shielding the source, and times each sink through
+  the estimated stages and its wire share. Global placement and the
+  selected global route can change the number, location and strength of
+  the eventual buffers. Synthesis assumes balanced branching. It does
+  not predict the physical grouping of critical and noncritical sinks.
+* BSYN charges the estimated stages to its area limit and spacing proxy.
+  If their area changes in a window, one extra timing evaluation corrects
+  spacing using the new estimate. A full rebind replans the virtual nets
+  before accepting edits or publishing. Both generator candidates receive
+  the same sizing and timing treatment. A virtual net's original reader
+  count is recorded in `synth/fanout.json` with `virtual=true`. This audit
+  describes the mapped graph before SRAM timing models are added. Use
+  the STA report for the complete timing model's tree count.
+* In `qor.bsyn.seed` and `selected`, `cell_area` includes `virtual_area`.
+  The unplaced final STA report counts only emitted cells in `area` and
+  `cells`. Add `virtual_buffers.estimated_area` and
+  `virtual_buffers.estimated_buffers` once for the projected totals.
+  A placed report with `virtual_buffers.estimate=true` still has
+  outstanding physical realization.
+
+See the [BOOM measurements](virtual_buffers_asap7.md) and the
+[standalone handoff test](virtual_buffer_smoke.py).
+
+## Timing-driven multiplier selection
+
+BSYN enables this trial for the native or USYN seed with fast timing,
+an SDC and no feedback DEF. Other seed modes skip it. Leave
+`synth.multiplier=auto`. An explicit `tdm`, `csa`, `array` or
+`tree` remains pinned. Set `--set synth.backsynth.generator=off` to
+disable the trial. For a single controlled comparison use
+`--set synth.covers=false`.
+
+For each cover considered for publication, time the ordinary mapping after
+fanout repair and sizing. On the worst failing setup path, count combinational
+driver stages by logical definition through the mapper's nested instances.
+Request the most represented eligible definition. It must contain exactly
+one multiply with two variable inputs, using automatic TDM. Honor source
+and region choices, stored tuning results and active tuning. A definition
+is a proxy for the operation and can include unrelated logic. All instances
+of that definition share the trial.
+
+Rebuild with CSA in that definition and use the ordinary logical and
+mapping caches for the design. Compare private copies with identical
+timing inputs, including SRAM models. Require the usual BSYN guards and
+equal endpoint counts. If the design grows, also retime all nets at the
+increased spacing against the original deadlines. Publish the winning
+logical design, mapped graph and seed correspondence together.
+
+`--stats` and the result JSON recipe report the decision. For a setup
+rejection, `setup_losses` counts missed floors. `new_setup_failures`
+counts the subset that passed before the change. `max_floor_loss_ps`
+and `endpoint` identify the largest shortfall. The native report
+records an accepted `arithmetic.multiplier_override` alongside the base
+choice. The `pass.tmap.generator` phase includes the retry and both
+comparisons inside `pass.usyn`. This is seed construction, outside the
+window timer budget. Even `replay=only` reconstructs this seed before
+replaying the window journal. See the [BOOM comparison](generator_asap7.md).
+
 ## Cross-color edits
 
-The path tracer tries one gate on either side of a direct, scalar link
-between two singly instantiated sibling colors. For example, an AND in A
-and an OR in B can become one AO21 in B. The cut uses a separate pin
-namespace per graph and verifies the combined truth table. With one
-reader, A exports the operands instead of the product. B and the parent
-wiring change in the same transaction. If other readers need the product,
-BSYN can tap A's existing input drivers in the parent and leave A intact.
-The shared case requires the operands to be available at scalar inputs.
-Bus slicing, repeated instances, multiple local readers of the consuming
-port and deeper crossings stay on the local search path.
+BSYN considers two adjacent gates on a timed path. For example, an AND in
+A and an OR in B can become one AO21 in B. The tracer checks the physical
+driver at B's input and walks back through graph ports, concatenations,
+constant slices, masked writes and constant shifts. It tracks a single
+bit at every step. The walk can ascend to a common parent and descend to
+the source, with a 128-step bound. Dynamic indices, implicit extension,
+loop ports, additional logic and ambiguous drivers stop the walk.
+
+A private scalar route can carry the first operand in place of the old
+value. Packed or shared paths keep their other readers and lanes. BSYN
+routes the operands on additional scalar ports as needed. If a producer
+can supply all operands from existing scalar input drivers, the parent
+can tap them without changing the producer. This works even for a
+repeated producer. A child whose interface changes must have a single
+site in its parent and no sites elsewhere. A repeated common parent
+then applies the same edit to every occurrence. BSYN checks the combined
+truth table and retimes all occurrences together before committing.
+It does not clone a definition to specialize one instance.
 
 With a named incremental workdir the native mapper saves each color's
 **pre-edit** body and Boolean pin bindings under `usyn_cache/tmap/bsyn/`
@@ -97,8 +181,10 @@ recipe and exact structural comparison agree. A changed pin layout or
 failed comparison forces a miss.
 
 The separate `*.edits` record names the parent, both colors, their
-structure fingerprints, the connected ports and the source's `read` or
-`write` role. The consumer is always written. A stale crossing is
+structure fingerprints, the consumer operand, the route through named
+ports and bit selections, every modified wrapper and the source's
+`read` or `write` role. Replay retraces the connection in a fresh copy
+and checks this record before moving any operands. The consumer is always written. A stale crossing is
 skipped as a unit, along with later edits that rely on its changed
 ports. A read-only source remains eligible for independent replay.
 Rebuilding a neighbor never requires undoing a patch in the saved
@@ -122,12 +208,27 @@ the optimization timer's before/after WNS, TNS and standard-cell area.
 `-d backseed,backseed-proof,backward-trial` adds individual diagnostics.
 With `--result-json`, `qor.bsyn.seed` and `qor.bsyn.selected` report setup
 and hold slack, standard-cell area, timed endpoints, cuts, unclocked and
-unresolved counts, electrical violations and excess-fanout net counts. A
+unresolved counts, electrical violations, aggregate electrical excess,
+virtual trees, estimated buffer counts and area, and excess-fanout net counts. A
 missing slack is null. The enclosing object includes calls, trials, commits,
 journal checks, replay and exhaustion. `cross_windows` counts cross-color
 windows considered during search. `crossed` counts installed crossings,
 including replay, and `read_only_sources` counts the subset that left
-the producer unchanged. These describe the backward pass
+the producer unchanged.
+
+`boundary.edges` counts distinct driver pairs that change contexts on
+the 12 worst timed paths, deduplicated per search round. The disjoint
+outcomes are `ineligible`, `limited` (budget), `repeated`, `wiring`, `cut`,
+`unbound`, `untimed` and `cross_windows`. The `nested` and `packed`
+topology counts overlap. `plans` counts proposed covers. Of those
+shortlisted, `invalid` failed installation and `timed` reached the timer.
+`ports` counts new declarations in installed edits, including replay.
+`seed.wire_cap_ff` and `selected.wire_cap_ff` sum the first corner's
+estimated wire capacitance. `boundary.search_wire_delta_ff` sums changes
+only on newly won crossing rounds. Use `-d backward-boundary` for the
+two gates, port count, slack and wire change of each such round.
+
+These describe the backward pass
 before placement. The per-region mapping report describes the seed. Use the final emitted netlist,
 fanout audit, timing and physical reports for downstream comparisons.
 

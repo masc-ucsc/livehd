@@ -65,6 +65,10 @@ public:
   // A synthesis driver may price two private candidate libraries before USYN
   // publishes either. The callback must leave both input libraries unchanged.
   std::function<bool(hhds::GraphLibrary&, hhds::GraphLibrary&, std::string&)> prefer_mapping;
+  // The driver owns timing. USYN owns both logical and mapped candidates
+  // until the synchronous comparison returns. Only the winner is published.
+  using Try_multiplier = std::function<hhds::GraphLibrary*(const std::string&)>;
+  std::function<bool(hhds::GraphLibrary&, const std::vector<std::string>&, const Try_multiplier&)> choose_multiplier;
   std::shared_ptr<const livehd::synth::Depth_feedback> depth_feedback;
 
   std::shared_ptr<livehd::synth::Backsynth_seeds> backsynth_seeds;

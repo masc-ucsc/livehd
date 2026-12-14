@@ -112,7 +112,9 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast
       const auto s = nl.cell_of(p);
       return bound.cell_context[c] != bound.cell_context[s] || bound.cell_color[c] != bound.cell_color[s];
     });
-    const bool deferred = clock ? primary || !options.icg_fanout : primary && (options.virtual_inputs || !inputs.virtual_input_buffer.empty());
+    const bool deferred_data = session && inputs.virtual_data_limits ? session->engine().timed_as_tree(n)
+                                                                     : primary && (options.virtual_inputs || !inputs.virtual_input_buffer.empty());
+    const bool deferred = clock ? primary || !options.icg_fanout : deferred_data;
     const auto limit = clock ? (primary ? 0u : options.icg_fanout) : reset && options.reset_max ? options.reset_max : limits[n];
     const auto id = name(driver);
     std::string_view kind = primary                                                     ? "input"

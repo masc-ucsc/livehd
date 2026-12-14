@@ -1,10 +1,88 @@
 # Crossing color boundaries on four lhdsuite CPUs
 
+## Nested and packed crossings
+
+**Fine PicoRV32 gained 2.87 ps.** The four default partitions still
+produce byte-identical Verilog to the original scalar-only control.
+Keeping the coarse partition is the better starting point on PicoRV32.
+Its seed alone has 171 ps more slack than the optimized fine result.
+
+| Design | Final WNS (ps) | Cross windows | Cross trials timed | Cross edits | Wall (s) | Verilog SHA-256 prefix |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| PicoRV32, fine 2,000, scalar control | +261.215 | 5 | 0 | 0 | 21.85 | `2564d44156cdb7f4` |
+| PicoRV32, fine 2,000 | +264.086 | 53 | 22 | 1 | 22.02 | `906b412d37f8cc4b` |
+| PicoRV32 | +453.152 | 5 | 3 | 0 | 18.15 | `a742caf4355ae8c4` |
+| Rocket | +110.104 | 1 | 2 | 0 | 46.30 | `ae96733ba4912db4` |
+| Minion, partial timing | −116.428 | 0 | 0 | 0 | 576.61 | `9b877dc95c98c2b7` |
+| BOOM, automatic multiplier | −917.196 | 0 | 0 | 0 | 566.25 | `bed56e11f7c6f761` |
+
+These are the final unplaced STA reports, with the same SDC, ASAP7
+library including nine-input cells, nominal 7 nm wires, six jobs and no
+area limit as the [original runs](#reproduction-and-limits). LiveHD
+`939ca7360` plus the working tree, lhdsuite `1fbeee2`. Optimized binary
+SHA-256 prefixes were `33911def4ce3e9f6` for the scalar control with the
+binding fix, `b593fc2b8d6f8ae7` for PicoRV32 and Rocket, and
+`5d4b577411ac2f89` for Minion and BOOM. The last two used an intermediate
+build before post-budget path counting, capacitance reporting and final
+route checks. Both large jobs overlapped. Wall times include compilation
+of the design, mapping, timing and emission. They do not isolate search.
+
+### Which crossings mattered
+
+* In the scalar control, 51 of 73 fine PicoRV32 boundary pairs failed
+  the sibling check, 11 failed the wiring check and six were ineligible.
+  Five windows yielded ten plans. Five reached installation and failed,
+  so none reached timing.
+* With the extended tracer, 105 pairs appeared across the sampled
+  rounds, including 43 seen after search credits ran out. Six were
+  ineligible and three failed cut construction. Of the 56 traced
+  routes, 41 crossed hierarchy beyond direct siblings and nine used
+  packed wiring. There were 53 usable windows, 79 proposed plans and
+  22 full timing trials with no installation failures. Counts include
+  revisits in later rounds. The two searches followed different paths.
+* A nested memory-control path involving `cpu_mem_do_rinst`,
+  `mem_ready` and `cpu.mem_valid` combined an AO22 and an inverter into
+  an AOI22. The four operands crossed three interfaces, adding 12 scalar
+  port declarations. The full timer charged +0.389 fF of estimated wire
+  capacitance and measured **+17.70 ps** against that round's incumbent.
+  The end-to-end difference versus the scalar search was smaller because
+  the other edits changed too. The final design had one extra cell and
+  0.146 µm² more area than the scalar result. Both kept one over-limit
+  fanout net from the seed.
+* On the default partitions, PicoRV32 and Rocket reached timing without
+  a winning crossing. Minion encountered two ineligible transitions and
+  two wiring failures before exhaustion. Its 716 unresolved sinks and
+  1,959 loop cuts still limit interpretation. BOOM encountered no
+  context changes during the funded search. These results give little
+  reason to increase the global search budget for arithmetic paths.
+
+### Replay and repeated instances
+
+A standalone post-cover buffer driven by a scalar input lacked a mapped
+consumer inside the cut. Binding the input by seed digest, port ID and
+name restored all three scalar-control edits. The extended search also
+stored and replayed all three edits. The warm run took 12.08 s with
+41/41 logical and 277/280 mapped hits, zero trials and byte-identical
+Verilog. Top-level `lhd lec` returned unbounded `proven-full` against a
+fresh mapped USYN seed with the same fine partition and Liberty models.
+No new equivalence claim is made for the other CPUs.
+
+The [regression](cross_color_smoke.py) proves both edits of an A→B→C
+chain and each single-color rebuild against the source. Renamed ports
+can invalidate a crossing even when the color body hits. The
+[one-round comparison](backsynth_test.cpp) uses two tied paths. With
+separate definitions one edit halved negative slack in aggregate and
+left worst slack unchanged. With a shared parent the same edit repaired
+both violations. This compares existing hierarchy choices. Automatic
+cloning of a multiply instantiated consumer remains open.
+
+## Original scalar-only comparison
+
 Enabling crossing produced byte-identical Verilog on all four CPUs.
 BSYN found **no eligible cross-color window** among 687 windows on the
 four default partitions. All 20 installed edits were local. The scheduler
-examines up to 12 worst endpoint paths per round. Crossing currently
-requires a direct one-bit connection between two singly instantiated
+examines up to 12 worst endpoint paths per round. The first version
+required a direct one-bit connection between two singly instantiated
 sibling colors and a stable Boolean binding on both sides. A zero count
 does not tell us whether the sampled paths stayed local or a boundary
 failed one of those checks.
@@ -76,7 +154,7 @@ same additional 13.67 ps from one more local edit. Both reached the
 512-window limit. The 1,000 and 2,000 cases each retained one over-limit
 fanout net from the seed.
 
-There is a replay limitation at 2,000. The default-budget cold run
+The first version had a replay limitation at 2,000. The default-budget cold run
 committed three local edits. Both builds warned `backward-cache-binding`
 for transaction 2 and saved no edits because a stable support binding was
 missing. Replay alone therefore returned the +215.05 ps seed despite

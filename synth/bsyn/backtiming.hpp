@@ -14,7 +14,9 @@ struct Endpoint {
 };
 struct Score {
   float worst, total;
-  double area = 0, electrical = 0;
+  double area = 0, electrical = 0, wire_cap_ff = 0;
+  double buffer_area = 0;
+  size_t buffer_count = 0, trees = 0;
   std::map<std::string, Endpoint> endpoints;
   std::map<std::string, float> loads;
   size_t over = 0, excess = 0, violations = 0, cuts = 0, unresolved = 0, unsupported = 0, unclocked = 0;

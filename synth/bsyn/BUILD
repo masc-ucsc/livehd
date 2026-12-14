@@ -54,8 +54,8 @@ cc_test(
 
 cc_library(
     name = "bsyn",
-    srcs = ["backcache.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "geometry.cpp"],
-    hdrs = ["backcache.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt"],
+    srcs = ["backcache.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "generator.cpp", "geometry.cpp"],
+    hdrs = ["backcache.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "generator.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -96,5 +96,19 @@ py_test(
     name = "cross_color_smoke",
     srcs = ["cross_color_smoke.py"],
     data = ["//inou/prp:abc_tests", "//lhd"],
+    legacy_create_init = 0,
+)
+
+py_test(
+    name = "generator_smoke",
+    srcs = ["generator_smoke.py"],
+    data = ["//inou/lefdef:test_data", "//lhd"],
+    legacy_create_init = 0,
+)
+
+py_test(
+    name = "virtual_buffer_smoke",
+    srcs = ["virtual_buffer_smoke.py"],
+    data = ["//inou/lefdef:test_data", "//lhd"],
     legacy_create_init = 0,
 )

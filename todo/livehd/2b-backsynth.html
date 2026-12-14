@@ -30,23 +30,36 @@ its inputs must deliver, with sharing, replication and wire delay priced togethe
 
 <h2 id="pending">Next tasks</h2>
 <ul class="subtasks">
-<li id="cross"><strong>Extend the first cross-color implementation before expanding generator selection.</strong>
+<li id="tracker"><strong>Align the tracker comparison before tuning BSYN.</strong>
   <ul>
-  <li>The <a href="../../synth/bsyn/cross_color_asap7.md">four-core comparison</a> found no eligible
-  crossings in 687 windows under default partitioning. Count distinct context changes on critical
-  paths and record which check rejected each one before widening the search. Separate missing
-  support bindings from topology restrictions and from candidates that lose on timing.</li>
-  <li>Reproduce the missing support binding on fine-partition PicoRV32 with
-  <code>color.synth.max_gate=2000</code>. One unbound local edit prevents saving the entire
-  three-edit sequence even when crossing is disabled. Require byte-identical replay after fixing
-  the binding without relaxing the validation of changed colors.</li>
-  <li>Measure the limiting paths that cross packed buses, bit selects and nested colors. Extend
-  <a href="../../synth/bsyn/backcross.cpp">scalar link tracing</a> with an explicit correspondence
-  between bits before moving logic through those boundaries. Preserve every untouched lane.</li>
-  <li>For repeated definitions, compare specializing one occurrence with applying a shared edit to
-  every occurrence. Check overlapping A→B→C edits after changing just one color. Require cache hits
-  for unchanged eligible neighbors and equivalence after stitching. Track additional ports, wire
-  cost and the number of useful crossings on arithmetic and memory paths.</li>
+  <li><a href="../../synth/bsyn/tracker_losses.md">Replayed all 74 USYN + BSYN losses</a> from
+  mascm1 run 20261214T075020. Only 48 had one initial color. With the same SDC, output load and 7 nm
+  RC proxy, six losses remained. All six started with a slower cover because
+  <code>seed=usyn</code> disables native peephole rewrites. Preserving them with
+  <code>seed=native</code> gave 52 wins, 18 ties and no losses on the 70 timing-complete rows.</li>
+  <li>Rerun the full tracker including original wins, ties and failures. Pass the SDC to both arms.
+  Compare native USYN against <code>synth.mapper=bsyn synth.backsynth.seed=native</code>.
+  Keep the no-peephole seed as a separate experiment. Pair unloaded OpenSTA with
+  <code>synth.io_load=0</code> on both sides and report matched RC timing separately. Record seed
+  slack, final slack, area, runtime, proof status and timing coverage.</li>
+  <li>Check both clocks and reset exceptions on <code>br_cdc_fifo_ctrl_pop_1r1w</code>.
+  OpenSTA still loses 5.29 ps at zero load while LiveHD reports 185 untimed flops. Audit
+  <code>br_ram_flops</code> and both <code>br_cdc_stable_data</code> variants for missing clocks.
+  Recheck the 0.07 ps loaded <code>br_fifo_flops</code> difference against the same endpoint.</li>
+  </ul>
+</li>
+<li id="cross"><strong>Cross-color follow-up after the <a href="../../synth/bsyn/cross_color_asap7.md#nested-and-packed-crossings">nested and packed experiments</a>.</strong>
+  <ul>
+  <li>Inspect the remaining wiring rejections on the default Rocket and Minion paths. BOOM
+  encountered no boundary before the search budget ran out. Keep the multiplier generator in I
+  ahead of a larger cross-color search budget.</li>
+  <li>On fine PicoRV32, 43 of 105 boundary encounters came after budget exhaustion. Try reserving
+  one request for a high-slack-loss crossing and compare at the same timer-call budget. Keep the
+  coarse seed as the control. Its final WNS still leads by 189 ps.</li>
+  <li>For consumer definitions used at several distinct sites, compare cloning a critical site
+  with proving compatible wiring at all sites. The tied-path fixture favors a shared edit when
+  the common parent repeats. Keep distinct-site writes blocked until replay can identify the
+  affected occurrence and prove the stitched result.</li>
   </ul>
 </li>
 <li id="i"><strong>I — Let BSYN select the implementation of each LGraph node.</strong>
@@ -62,11 +75,32 @@ its inputs must deliver, with sharing, replication and wire delay priced togethe
   instances against the incumbent using the <a href="#checks">acceptance checks</a>. Keep the cheaper
   implementation at equal timing. Bound retries per node and revisit the choice after placement only
   when new timing or geometry justifies it. Count avoided placement iterations and total wall time.</li>
-  <li><strong>Start with BOOM's multiplier.</strong> Compare automatic selection against forced
-  <code>tdm</code> and <code>csa</code> on the isolated multiplier and full tile. Verify both explicit
-  settings survive critical-path feedback. Measure the gain from generator selection separately from
-  subsequent window edits. Prove the alternative against the original operation across signedness,
-  widths and truncation.</li>
+  <li><strong>First multiplier trial implemented.</strong> The
+  <a href="../../synth/bsyn/generator_asap7.md">BOOM comparison</a> separates automatic, pinned TDM,
+  pinned CSA and <code>synth.backsynth.generator=timing</code>. With the native seed this default
+  trial changes one definition containing exactly one automatic product on the worst failing path.
+  It honors explicit choices and retimes all occurrences. Isolated CSA recovered 954.08 ps before
+  window search. On the tile, a 0.00437 increase in aggregate electrical excess originally
+  vetoed the 692.86 ps seed gain. Global CSA changes other products too.</li>
+  <li><strong>Implemented virtual data trees and revised electrical checks.</strong>
+  The <a href="../../synth/bsyn/virtual_buffers_asap7.md">BOOM rerun</a> with ordinary trees
+  accepted the local change and improved final WNS from −917.20 to −250.75 ps.
+  <code>synth.backsynth.virtual_buffers=true</code> defers internal and input trees, charges
+  characterized delay and projected buffer area, and lets placement plan physical branches.
+  The isolated multiplier reached +33.00 ps with the virtual model. On the tile, the local
+  request improved seed WNS from −962.17 to −308.94 ps, but missed 19 setup floors.
+  All 19 endpoints were already late. The largest loss was 0.25281 ps at <code>lsu.REG_1:D</code>.
+  Automatic selection kept TDM at −927.06 ps after window edits. Forced global CSA reached
+  −219.63 ps under the same model.</li>
+  <li><strong>Calibrate the tree estimate and refine generator selection.</strong>
+  Test a small cumulative slack allowance on already late endpoints against the strict rule.
+  Protect passing endpoints, hold and coverage. Require improved WNS and nondecreasing TNS.
+  Compare projected buffers, delay and endpoint floors with the placement and global-route
+  realization, especially for high-fanout selects and SRAM connections. Avoid remapping the
+  169,929-gate unaffected region that missed the cache. Preserve exact operation
+  identity beyond the current single-product definition heuristic. Extend the
+  <a href="../../synth/formal/Multiplier.lean">arithmetic model</a> and small mapped proofs to a
+  checked reduction trace or cross-generator proof for the BOOM operation.</li>
   <li><strong>Generate arithmetic with the target library.</strong> During adder and multiplier
   construction, expose sum and carry together and try binding legal two-output half/full adders before
   decomposition hides the pair. Compare against a generic Boolean implementation with native mapping.
@@ -260,7 +294,8 @@ Track wire delay and the number of synthesis and placement iterations alongside 
 
 <h2 id="landed">Landed work and results</h2>
 <p>The opt-in <a href="../../synth/bsyn/README.md">BSYN package</a> uses the fused
-<code>synth.mapper=bsyn</code> entry point. USYN remains the default. The checklist above is the acceptance
+<code>synth.mapper=bsyn</code> entry point. BSYN defaults to <code>synth.backsynth.virtual_buffers=true</code>
+and <code>synth.backsynth.generator=timing</code> for eligible runs. USYN remains the default mapper. The checklist above is the acceptance
 plan, including evaluation work that is still in progress.</p>
 <ul>
 <li>A–C have direct mapped-state import, balanced and cleaned XAG seeds, the USYN-derived control,
@@ -280,19 +315,20 @@ seeds also use native mapping for the first cover. See <a href="#j">J</a>.</li>
 Enabling two additional nine-input masters alone left USYN WNS unchanged. BSYN improved RocketTile
 from −20.40 to +110.10 ps and Minion from −135.95 to −116.43 ps with partial timing coverage.
 On BoomTile, changing the multiplier to carry-save improved USYN WNS by 715.33 ps. BSYN recovered
-another 19.40 ps. This motivates <a href="#i">generator selection in synthesis</a>. The matched
-mapped proofs cover BSYN edits within each generator choice. Equivalence across generators remains
-part of I.</li>
+another 19.40 ps. The <a href="#i">single-definition trial</a> now accepts the improvement with
+ordinary trees after removing the aggregate electrical veto. Mapped proofs on the large design cover BSYN edits within
+each generator choice. Cross-generator proof on BOOM remains open.</li>
 <li>H has opt-in ordered replay with fresh verification and whole-sequence fallback.
 The optional recovery mode tries omitting each changed color and retimes the combined result.</li>
-<li>BSYN can now fold a pair of gates across a direct, single-bit connection between two singly
-instantiated sibling colors. It checks the combined function, installs the port and wiring changes
-atomically and retimes the design. The workdir stores the original mapped colors with their pin
-bindings separately from the edit log. A crossing records the colors it wrote and which producer
-it only read. An invalid crossing leaves the independently cached bodies available for stitching.
-The <a href="../../synth/bsyn/cross_color_smoke.py">incremental regression</a> changes each side
-in turn and checks the other side's logical and mapped cache hits, plus equivalence to the source.
-See <a href="#cross">remaining boundary cases</a>.</li>
+<li>BSYN checks exact bits across nested colors, packed buses, constant masks and shifts,
+then retimes each shortlisted cover on a private copy. Scalar inputs now bind even when a
+post-cover buffer is the whole cut. The workdir retains independent mapped colors and records
+the source's read/write role, consumer, wrapper changes and lane route separately. Shared parents
+can carry an edit across all occurrences. Repeated producers can supply read-only taps.
+The <a href="../../synth/bsyn/cross_color_smoke.py">incremental regression</a> covers overlapping
+A→B→C edits, one-color changes, cache reuse and stitched equivalence. Fine PicoRV32 stored and
+replayed all three edits byte for byte and gained 2.87 ps over the scalar control. The four
+default partitions retained identical Verilog. See <a href="#cross">remaining boundary cases</a>.</li>
 </ul>
 
 <h2 id="handoff">Design notes — the handoff</h2>
@@ -375,7 +411,9 @@ the timer-call budget). For each reference, protect passing
 setup endpoints at zero and failing ones at the lower of their reference and stretched slack. Enforce the
 tighter of those two floors per endpoint.</p>
 <p>Require improved worst setup slack for growth, nondecreasing total negative slack, preserved hold floors
-and timing coverage, and no new loops or electrical regressions. At equal timing recover area. Roll back
+and timing coverage, and no new loops. Charge sizing and virtual tree costs to timing and area.
+Report electrical counts and excess as diagnostics. Keep fanout limits on physical nets outside
+the virtual model. At equal timing recover area. Roll back
 failed transactions completely. Keep the strict original endpoint floors as a comparison.</p>
 
 <h2 id="evidence">Research basis</h2>

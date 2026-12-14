@@ -304,6 +304,27 @@ std::vector<uint8_t> fanout_roles(const fast::Bound_graph& bound, const fast::Fa
   return roles;
 }
 
+std::vector<uint32_t> virtual_data_limits(const fast::Bound_graph& bound, const fast::Fanout_binding& binding, const Match_library& cells,
+                                          uint32_t data_max, uint32_t reset_max) {
+  const auto& types = bound.netlist->types();
+  std::vector<uint32_t> gates(types.types(), kNone);
+  for (uint32_t g = 0; g < cells.size(); ++g) {
+    if (const auto t = types.find(cells.gate(g).name); t != kNone) {
+      gates[t] = g;
+    }
+  }
+  auto limits = fanout_limits(bound, data_max);
+  const auto roles = fanout_roles(bound, binding, cells, gates);
+  for (size_t i = 0; i < limits.size(); ++i) {
+    if (roles[i] & attrs::signal_clock) {
+      limits[i] = 0;
+    } else if (reset_max && (roles[i] & attrs::signal_reset)) {
+      limits[i] = reset_max;
+    }
+  }
+  return limits;
+}
+
 Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string_view top, const fast::Report_inputs& inputs, const Match_library& cells,
                                         uint32_t data_max, Design_fanout_options options) {
   Design_fanout_stats stats;
@@ -1017,7 +1038,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       const bool clock = roles[net] & attrs::signal_clock;
       const bool reset = !clock && (roles[net] & attrs::signal_reset);
       max_fanout = clock ? options.icg_fanout : reset && options.reset_max ? options.reset_max : limits[net];
-      if (max_fanout < 2 || driver == kNone) {
+      if (max_fanout < 2 || driver == kNone || (inputs.virtual_data_limits && !clock)) {
         continue;
       }
       const auto clock_pins = binding.memory_clocks.find(driver);

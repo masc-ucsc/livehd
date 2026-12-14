@@ -9,6 +9,11 @@ The later [three-core ASAP7 evaluation](lhdsuite_asap7.md) covers changes
 after this tracker sweep. Its timings and revision labels are independent
 of the lhdtrack measurements below.
 
+The [BOOM multiplier experiment](generator_asap7.md) separates timing-driven
+generator selection from the subsequent BSYN window search. The
+[virtual buffer experiment](virtual_buffers_asap7.md) repeats it with
+electrical overruns treated as diagnostics and data trees deferred to placement.
+
 ## Incremental cross-color checks
 
 These checks used the cross-color changes on LiveHD `75502f88e`. The
@@ -32,7 +37,13 @@ three-input Liberty cell implementing `(A B) + C'`.
   Replay skipped A→B and applied C→D without a search. The assembled
   result returned `PROVEN-full`.
 
-The [four-core ASAP7 comparison](cross_color_asap7.md) isolates the
+The [nested and packed crossing runs](cross_color_asap7.md#nested-and-packed-crossings)
+found one winning memory-control edit on fine PicoRV32. Final setup
+slack rose from +261.215 to +264.086 ps. The three edits replayed
+byte for byte and the stitched netlist passed full mapped equivalence.
+All four default partitions retained the earlier Verilog.
+
+The original scalar [four-core ASAP7 comparison](cross_color_asap7.md) isolates the
 effect of crossing. Minion, PicoRV32, BOOM and Rocket all produced
 byte-identical Verilog with crossing enabled and disabled. All 20 edits
 were local. Finer partitions exposed some eligible windows on PicoRV32
@@ -40,6 +51,11 @@ but no crossing was accepted. The synthetic cases above exercise the
 actual boundary transformation and cache invalidation.
 
 ## Final comparison
+
+The later [mascm1 loss analysis](tracker_losses.md) isolates the effects
+of synthesis constraints, output load and native peephole rewriting in
+the published tracker. It covers the 74 configurations that lost to
+USYN, with different inputs and settings from the full sweep below.
 
 **Keep USYN as the default.** BSYN improved unplaced frequency on average.
 It took longer, and the matched routed medians did not improve.

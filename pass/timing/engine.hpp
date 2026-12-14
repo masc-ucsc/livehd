@@ -308,6 +308,9 @@ public:
   [[nodiscard]] bool approximate_criticality() const { return approximate_criticality_; }
   [[nodiscard]] size_t critical_arc_states() const { return critical_arc_states_; }
   // Nets the last timing modeled as a virtual buffer tree (Wire_model::Virtual_tree) instead of a direct drive.
+  [[nodiscard]] size_t virtual_buffer_count() const { return virtual_count_; }
+  [[nodiscard]] double virtual_buffer_area() const { return virtual_area_; }
+  [[nodiscard]] bool timed_as_tree(uint32_t net) const { return virtual_net(net); }
   [[nodiscard]] size_t virtual_tree_nets() const {
     return static_cast<size_t>(std::ranges::count_if(virt_levels_, [](uint8_t levels) { return levels != 0; }));
   }
@@ -537,6 +540,8 @@ private:
   // Virtual buffer trees, planned once per wire model: per net the buffer levels (0: timed direct) and per net,
   // corner and stage 0..levels the load each driver of that stage sees (stage 0 is the root).
   static constexpr size_t max_virtual_levels = 6;
+  size_t virtual_count_ = 0;
+  double virtual_area_ = 0;
   std::vector<uint8_t> virt_levels_;
   std::vector<uint32_t> virt_buffer_;   // [net] the buffer type
   std::vector<uint8_t> virt_isolated_;  // [net] 1: the first level sits at the root and takes no wire

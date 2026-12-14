@@ -32,6 +32,7 @@ struct Tmap_options {
   // buffer and size mapped cells against the delay budget and the partition
   // environment; none restructures the Boolean network the caller hands over.
   uint32_t max_fanout = 16;     // `buffer -N` cap; 0 disables buffering
+  bool virtual_data = false;    // retain the fanout limit for pricing but defer data tree construction
   bool post_cap_only = false;   // with post_trees: a placement realizes the trees, synthesis only bounds the nets past the cap
   bool post_trees = false;      // synth.fanout.trees=post: synthesis builds the fanout trees after mapping, the mapper only sizes
   bool input_trees = false;     // with post_trees: also tree the primary inputs' loads (Driver_options::primary_input_trees)

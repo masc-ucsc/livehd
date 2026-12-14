@@ -24,14 +24,10 @@ double standard_area(const fast::Bound_graph& bound) {
 constexpr float eps = 0.0001f;
 
 bool protects(const Score& ref, const Score& stretched, const Score& next, bool strict) {
-  // The wire proxy also scales capacitance on untouched nets. Keep
-  // violation counts absolute, and compare existing excess at equal
-  // spacing only when growth stretched the original wires.
-  const auto excess
-      = !strict && ref.violations && next.area > ref.area + 1e-6 && stretched.violations <= ref.violations ? stretched.electrical : ref.electrical;
-  if (next.over > ref.over || next.excess > ref.excess || next.violations > ref.violations || next.electrical > excess + 1e-6 || next.cuts > ref.cuts
-      || next.unresolved > ref.unresolved || next.unsupported > ref.unsupported || next.unclocked > ref.unclocked || next.total + eps < ref.total
-      || next.worst + eps < ref.worst) {
+  // Pin limit excursions guide resizing and buffering. Their effect on
+  // timing is priced in the trial. Do not veto a gain on the global sum.
+  if (next.over > ref.over || next.excess > ref.excess || next.cuts > ref.cuts || next.unresolved > ref.unresolved || next.unsupported > ref.unsupported
+      || next.unclocked > ref.unclocked || next.total + eps < ref.total || next.worst + eps < ref.worst) {
     return false;
   }
   for (const auto& [name, e] : ref.endpoints) {
@@ -114,6 +110,12 @@ Score Timer::capture(Loads loads) {
   s.worst = e.wns();
   s.total = e.tns();
   s.area = standard_area(b);
+  if (in.virtual_data_limits) {
+    s.trees = e.virtual_tree_nets();
+    s.buffer_count = e.virtual_buffer_count();
+    s.buffer_area = e.virtual_buffer_area();
+    s.area += s.buffer_area;
+  }
   s.cuts = nl.loop_pins().size();
   s.unresolved = b.unresolved_sinks + b.multiple_driver_sinks + b.undriven_sinks;
   s.unsupported = timing.unsupported().size() + rep.unsupported.size() + nl.untimed_cells();
@@ -149,7 +151,10 @@ Score Timer::capture(Loads loads) {
     const bool primary = src != fanout.sources.end() && src->second.primary;
     const bool clock = roles[n] & attrs::signal_clock;
     const bool reset = roles[n] & attrs::signal_reset;
-    if (primary && (clock || options.fanout.virtual_inputs || !in.virtual_input_buffer.empty())) {
+    if (in.virtual_data_limits && !clock && e.timed_as_tree(n)) {
+      continue;
+    }
+    if (primary && (clock || (!in.virtual_data_limits && (options.fanout.virtual_inputs || !in.virtual_input_buffer.empty())))) {
       continue;
     }
     const auto cap = clock ? options.fanout.icg_fanout : reset && options.fanout.reset_max ? options.fanout.reset_max : limits[n];
@@ -172,6 +177,13 @@ void Timer::record_loads(Score& s) {
   const auto& b = timing.bound();
   const auto& nl = *b.netlist;
   auto& e = timing.engine();
+  // Sum the first corner of the actual wire model, including the
+  // spacing adjustment on unchanged nets. Exclude cell pin loads.
+  const auto& caps = e.wire().net_cap_ff;
+  s.wire_cap_ff = 0;
+  for (size_t n = 0; n < caps.size(); n += e.corners()) {
+    s.wire_cap_ff += caps[n];
+  }
   std::map<uint32_t, std::string_view> ports;
   for (const auto& p : nl.ports()) {
     ports.emplace(p.cell, p.name);
@@ -262,29 +274,35 @@ std::optional<Timer::Rank> Timer::split_rank(uint32_t cell, std::span<const uint
 Score Timer::measure(hhds::Graph& top, double scale_area, Loads loads) {
   ++stats.calls;
   fanout = {};
-  timing.rebind(
-      top, in,
-      [&](const fast::Bound_graph& b, fast::Wire_model& wires) {
-        if (geometry) {
-          geometry->apply(b, wires, scale_area > 0);
-          return;
-        }
-        if (reference <= 0) {
-          return;
-        }
-        const double s = (scale_area > 0 ? scale_area : standard_area(b)) / reference;
-        const double delay = s * (1 + options.quadratic * (s - 1));
-        for (auto& c : wires.net_cap_ff) {
-          c *= s;
-        }
-        for (auto& d : wires.sink_delay_ps) {
-          d *= delay;
-        }
-        for (auto& d : wires.sink_slew_ps) {
-          d *= delay;
-        }
-      },
-      &fanout);
+  double buffer_area = initial.buffer_area;
+  const auto adjust = [&](const fast::Bound_graph& b, fast::Wire_model& wires) {
+    if (geometry) {
+      geometry->apply(b, wires, scale_area > 0);
+      return;
+    }
+    if (reference <= 0) {
+      return;
+    }
+    const double s = (scale_area > 0 ? scale_area : standard_area(b) + buffer_area) / reference;
+    const double delay = s * (1 + options.quadratic * (s - 1));
+    for (auto& c : wires.net_cap_ff) {
+      c *= s;
+    }
+    for (auto& d : wires.sink_delay_ps) {
+      d *= delay;
+    }
+    for (auto& d : wires.sink_slew_ps) {
+      d *= delay;
+    }
+  };
+  timing.rebind(top, in, adjust, &fanout);
+  // One correction for a different buffer budget. The first pass used the
+  // seed's buffer area. Evaluate from fresh unscaled wires both times.
+  if (in.virtual_data_limits && !geometry && scale_area <= 0 && timing.engine().virtual_buffer_area() != buffer_area) {
+    ++stats.calls;
+    buffer_area = timing.engine().virtual_buffer_area();
+    timing.evaluate(adjust);
+  }
   return capture(loads);
 }
 }  // namespace livehd::bsyn

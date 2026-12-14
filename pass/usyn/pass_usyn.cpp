@@ -235,6 +235,7 @@ bool read_options(const Eprp_var& var, Options& options) {
       return invalid_option("fanout_trees", "mapper|post");
     }
     mapping.post_trees = trees == "post";
+    mapping.virtual_data = var.get_stage("virtual_data", "false") == "true";
     mapping.post_cap_only = var.get_stage("fanout_cap_only", "false") == "true";
     mapping.input_trees = var.get_stage("input_trees", "false") == "true";
   }
@@ -852,6 +853,7 @@ void Pass_usyn::setup() {
       "fanout_replicate",
       "registers whose Q drives more than max_fanout loads may get up to this many replicas, each reading the same D, clock, reset, enable and initial value, when the logic after Q is at least two levels deeper than the logic before D (a word-level estimate): one replica per other color that reads the register, moved into it, then the register's own readers split among the rest. Runs before the design is cut into regions; 0 = off",
       "0");
+  m.add_label_optional("virtual_data", "INTERNAL: BSYN times data trees on the assembled hierarchy", "false");
   m.add_label_optional("fanout_cap_only", "INTERNAL with fanout_trees=post: a placement realizes the trees, synthesis only bounds the nets past max_fanout", "false");
   m.add_label_optional("input_trees",
                        "INTERNAL with fanout_trees=post: also tree the loads of the design's primary inputs (lhd synth sets it in a "
@@ -983,10 +985,14 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   options.design.tune_validate = std::string(var.get_stage("tune_validate", "structural"));
   options.design.tune_attempts = static_cast<uint32_t>(std::stoul(std::string(var.get_stage("tune_attempts", "24"))));
   options.design.tune_patience = static_cast<uint32_t>(std::stoul(std::string(var.get_stage("tune_patience", "3"))));
-  options.design.tune_store = std::make_shared<livehd::synth::Tune_store>(
-      std::string(var.get_stage("tune_dir", "")), std::string(var.get_stage("tune_file", "")), std::string(var.get_stage("tune_export", "")),
-      var.get_stage("tune_persist", "true") != "false", options.design.tune_profile != "off", options.design.tune_validate,
-      std::string(var.get_stage("tune_metadata", "[]")), std::string(var.get_stage("tune_design", "")));
+  const auto make_store = [&] {
+    return std::make_shared<livehd::synth::Tune_store>(std::string(var.get_stage("tune_dir", "")), std::string(var.get_stage("tune_file", "")),
+                                                       std::string(var.get_stage("tune_export", "")), var.get_stage("tune_persist", "true") != "false",
+                                                       options.design.tune_profile != "off", options.design.tune_validate,
+                                                       std::string(var.get_stage("tune_metadata", "[]")), std::string(var.get_stage("tune_design", "")));
+  };
+  options.design.tune_store = make_store();
+  options.design.collect_products = bool(var.choose_multiplier);
   const auto requested_top = var.get("top", "");
   std::shared_ptr<hhds::Graph> top;
   for (const auto& graph : var.graphs) {
@@ -1402,6 +1408,60 @@ void Pass_usyn::synthesize(Eprp_var& var) {
         trial.elapsed_ms = elapsed() - trial_start;
         trials.push_back(std::move(trial));
       }
+    }
+  }
+  if (var.choose_multiplier && mapped && !selected.design->automatic_products.empty() && !livehd::diag::sink().has_halting_errors()) {
+    auto candidate = options.design;
+    candidate.tune_store = make_store();
+    usyn::Design_result logical;
+    livehd::synth::Tmap_result physical;
+    usyn::Mapping_trial trial;
+    const auto retry = [&](const std::string& region) -> hhds::GraphLibrary* {
+      if (!candidate.csa_region.empty() || region.empty() || !work.admission()) {
+        return nullptr;
+      }
+      candidate.csa_region = region;
+      // Charge the retry to the remaining structural allowance. Leave
+      // publication credit even if the alternative runs out of work.
+      auto budget = work.slice(trial_cap, 1, work.remaining / 16);
+      const auto retry_start = elapsed();
+      trial.p1 = candidate.logical.pre_optimize;
+      trial.multi_rep = candidate.multi_rep;
+      trial.work_limit = budget.remaining;
+      logical = usyn::synthesize_cmos_design(top, candidate, budget);
+      work.absorb(budget);
+      if (!logical.design || !logical.design->tried_csa || !work.admission()) {
+        return nullptr;
+      }
+      // Like the pre-optimize alternative, map in a private generation so the
+      // trial neither reads nor publishes into the incumbent's tmap stores.
+      auto retry_mapping = options.mapping;
+      if (!retry_mapping.cache_directory.empty()) {
+        retry_mapping.cache_directory = (fs::path(retry_mapping.cache_directory) / "multiplier").string();
+      }
+      physical = livehd::synth::technology_map(options.tmap, logical.design->top, retry_mapping);
+      trial.elapsed_ms = elapsed() - retry_start;
+      trial.work_used = budget.consumed;
+      for (const auto& r : logical.design->regions) {
+        trial.search_used += r.search.work + r.cmos_search.work;
+      }
+      return physical.design ? &physical.design->library : nullptr;
+    };
+    const bool keep = var.choose_multiplier(mapped->library, selected.design->automatic_products, retry);
+    if (physical.design && !trials.empty()) {
+      trial.reason = "timing-driven csa in " + candidate.csa_region;
+      trial.selected = keep;
+      if (keep) {
+        for (auto& t : trials) {
+          t.selected = false;
+        }
+      }
+      trials.push_back(std::move(trial));
+    }
+    if (keep && physical.design) {
+      selected = std::move(logical);
+      mapped = std::move(physical.design);
+      options.design = std::move(candidate);
     }
   }
   if (livehd::diag::sink().has_halting_errors()) {
