@@ -1,5 +1,5 @@
 // The wire toy's producer mutant: the counter wraps at 16, so d_hi becomes 1 at the count 8 and
-// wireA's guarantee (`active !d_hi`) fails (tests/wire_toy_test.sh).
+// wireA's guarantee (`active !d_hi`) fails (tests/refmap_wire_test.sh).
 module wireAm(input clk, input rdy, output v, output [2:0] d_lo, output d_hi,
               output i_c, output [2:0] a_k, output rk, output sl);
   reg vr;

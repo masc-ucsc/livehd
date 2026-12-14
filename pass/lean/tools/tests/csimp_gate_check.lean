@@ -32,7 +32,7 @@ resolve.
 Prints `gated <theorem> at <file>:<line>` for each theorem, one line per problem (`MISSING`,
 `LOCAL`, `UNBUILT`, `UNRESOLVED`), then `PASS csimp_gate: ...` (exit 0) or
 `FAIL csimp_gate: ...` (exit 1). The quick tier runs it through `csimp_gate_check.sh`, which first
-runs it on the negative control `fixtures/csimp_gate/CsimpGateControl.lean`.
+runs it on the negative control `fixtures/csimp_gate_check_test/CsimpGateControl.lean`.
 -/
 import Lean
 

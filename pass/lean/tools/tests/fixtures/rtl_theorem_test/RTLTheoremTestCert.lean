@@ -10,7 +10,7 @@ set_option maxHeartbeats 0
 
 open Compiler
 
-namespace LIFT.RTLToy
+namespace LIFT.RTLTheoremTest
 
 -- closed-term extraction is quadratic on a large array literal (cert_module.py)
 set_option compiler.extract_closed false
@@ -40,4 +40,4 @@ def ctrS_designCert : DesignCert :=
       ]
   }
 
-end LIFT.RTLToy
+end LIFT.RTLTheoremTest

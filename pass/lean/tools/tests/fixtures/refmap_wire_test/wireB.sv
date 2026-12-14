@@ -1,4 +1,4 @@
-// The wire toy's consumer (tests/wire_toy_test.sh): a one-place buffer. It takes a word (in_v &
+// The wire toy's consumer (tests/refmap_wire_test.sh): a one-place buffer. It takes a word (in_v &
 // in_rdy, in_rdy = !full, a register) and offers it (o_v = full) until o_rdy. It stores only the
 // word's low 3 bits, so it refines its spec wireBS only when in_dhi is 0: its assumption
 // `in in_dhi=0`, which the producer wireA guarantees. rk and the sl_* are its rank and selectors.

@@ -374,7 +374,7 @@ what each leaf's `.refmap` must say about the wire:
   an `active` line of the neighbour's map (`active_all`), carried through the wiring to an `in`
   constant (`asmBit_inConst`), or in general `goodR_of_ag` (`Theory.ag_induction`), which needs each
   guarantee at cycle `n` from the assumptions before `n` only (Moore boundaries: registered outputs).
-`tests/wire_toy_test.sh` is the worked example.
+`tests/refmap_wire_test.sh` is the worked example.
 
 `Check.refmap_wireN` (`HDLProof/Check/RefMapWireN.lean`) is the general form: N checked designs
 (`LeafR`) wired by several channels, in both directions, refine `Theory.Spec.prodN` of their

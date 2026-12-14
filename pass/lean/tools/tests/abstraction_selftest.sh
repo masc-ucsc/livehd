@@ -2,7 +2,7 @@
 set -euo pipefail
 # abstraction_selftest.sh: the abstraction driver's tools on its fixtures (fixtures/abstraction_selftest),
 # each with its negative controls. Needs no lhd: the fixtures are port tables (`_io.json`) and
-# manifests; the wire toy's sidecars are fixtures/wire_toy's.
+# manifests; the wire toy's sidecars are fixtures/refmap_wire_test's.
 #
 #   channel inference (scripts/abs_channels.py) on four port tables (fifo_test, slice_test, port_test,
 #     mem_test): a FIFO (push/full, pop/empty,
@@ -10,7 +10,7 @@ set -euo pipefail
 #     request channel and an ID-keyed response channel, a configuration input left over) and a
 #     memory port (req/gnt and a valid-only response): each output equals its .expected file
 #   the manifest checker (proof/sym_abstract.lean manifest, Abstraction.Manifest.check):
-#     wire_toy_test.manifest (the wire toy) MANIFEST OK, its emitted Lean file builds (`wf : M.WF` by the
+#     refmap_wire_test.manifest (the wire toy) MANIFEST OK, its emitted Lean file builds (`wf : M.WF` by the
 #       kernel's `decide` on the checker) and its axioms are the standard three;
 #     chain_test.manifest, written from the inferred channels of the slice and the FIFO and one wire,
 #       MANIFEST OK;
@@ -34,7 +34,7 @@ bash "$SCRIPT_DIR/check_fresh.sh" "$ROOT" || exit 1
 rm -rf -- "$OUT"
 mkdir -p "$OUT"
 cp -r "$FX" "$OUT/abstraction_selftest"
-cp -r "$SCRIPT_DIR/fixtures/wire_toy" "$OUT/wire_toy"
+cp -r "$SCRIPT_DIR/fixtures/refmap_wire_test" "$OUT/wire_toy"
 lean_in() { (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev" lean "$@"); }
 
 # 1. channel inference
@@ -60,7 +60,7 @@ man() { # <manifest> <expect: OK | REFUSED> [<fault substring>] [emit]
   esac
   echo "ok: manifest $m -> $expect${sub:+ ($sub)}"
 }
-man wire_toy_test.manifest OK "" emit
+man refmap_wire_test.manifest OK "" emit
 lean_in "$OUT/AbstractionSelftestManifest.lean" > "$OUT/AbstractionSelftestManifest.out" 2>&1 || { cat "$OUT/AbstractionSelftestManifest.out"; echo "FAIL: AbstractionSelftestManifest.lean"; exit 1; }
 grep -q "'AbstractionSelftest.Manifest.wf' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$OUT/AbstractionSelftestManifest.out" \
   || grep -q "'AbstractionSelftest.Manifest.wf' depends on axioms: \[propext\]" "$OUT/AbstractionSelftestManifest.out" \

@@ -5,7 +5,7 @@
 # compiles cleanly exactly when the gate accepts the standard axioms and
 # refuses `sorryAx`, a user axiom and a `_native` axiom (the native variant
 # admitting only the last), and refuses a user axiom that `#print axioms` misses
-# behind an imported structure (fixtures/axiom_gate_import/AxGateStruct.lean,
+# behind an imported structure (fixtures/axiom_gate_controls_test/AxGateStruct.lean,
 # compiled here to an olean first, in a temporary folder). Needs the gate's
 # olean: run `formal/lean/.build-proj.sh Projection/AxiomGate` first.
 #
@@ -22,7 +22,7 @@ if [ ! -f .olean-dev/LeanSemanticPrimitives/Projection/AxiomGate.olean ]; then
 fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/axiom_gate_controls.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-fx="$R/pass/lean/specialization/tests/fixtures/axiom_gate_import"
+fx="$R/pass/lean/specialization/tests/fixtures/axiom_gate_controls_test"
 mkdir -p "$tmp/fx"
 fxout=$(lean -R "$fx" -o "$tmp/fx/AxGateStruct.olean" "$fx/AxGateStruct.lean" 2>&1) || {
   echo "$fxout"; echo "axiom_gate_controls: FAIL (the import fixture did not compile)"; exit 1; }

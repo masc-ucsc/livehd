@@ -18,7 +18,6 @@ import LIFT.ISemCompile
 import LIFT.ISemGen
 import LIFT.RTL
 import LIFT.RTLLive
-import LIFT.RTLToy
 import LIFT.Commit
 import LeanSemanticPrimitives.Projection.AxiomGate
 
@@ -122,16 +121,6 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.Live.live
 #audit_axioms LIFT.fast_rtl_live_any
 #audit_axioms LIFT.fast_rtl_live
--- the toy instance (`RTLToy.lean`, M3a's self-test): the engine's contract, the toy spec certificate's
--- step evaluated in the kernel, the model's refinement and environment, the start from the map's
--- init, and `fast_rtl_streams` at the toy spec
-#audit_axioms LIFT.RTLToy.ctrEngine_sound
-#audit_axioms LIFT.RTLToy.ctr_interp
-#audit_axioms LIFT.RTLToy.ctr_spec
-#audit_axioms LIFT.RTLToy.ctr_refines
-#audit_axioms LIFT.RTLToy.ctr_obeys
-#audit_axioms LIFT.RTLToy.ctr_start
-#audit_axioms LIFT.RTLToy.rtl_streams
 -- the commit level (`Commit.lean`, milestone M3c, instance B): one instruction's three events from a
 -- fetch state, a reference's run refines a profile's commit spec and its stream is the reference's
 -- commit records, the certificate's words read back, the memory hypothesis (records answered by a

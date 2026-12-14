@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# rtl_toy_test.sh: LIFT's RTL theorem (milestone M3a, `LIFT.fast_rtl_streams`) on a toy design, with
+# rtl_theorem_test.sh: LIFT's RTL theorem (milestone M3a, `LIFT.fast_rtl_streams`) on a toy design, with
 # the existing refinement-map checker (proof/sym_refmap.lean). Needs no lhd: the certificates are
-# lhd's exports, committed in fixtures/rtl_toy/ (the .sv files are their sources).
+# lhd's exports, committed in fixtures/rtl_theorem_test/ (the .sv files are their sources).
 #
 #   ctrS  the toy spec: a 4-bit counter; one channel `step`, always allowed, presents the count
 #   ctrI  the toy design: counts on the cycles where its input `go` is high, holds otherwise
@@ -12,8 +12,8 @@ set -euo pipefail
 #   refmap ctrI      REFINEMENT PROVED (exit 0), emitted as an F1 theorem file on the literals
 #   refmap ctrM      NOT A REFINEMENT (step): [comm c] (exit 1): the negative control
 #   the two theorem files build, their guards tying each literal to its certificate file (the
-#     spec's literal is the one LIFT's gated proof uses, LIFT/RTLToyCert.lean)
-#   Compose.lean     applies LIFT.RTLToy.rtl_streams (gated, kernel-only: the toy model's
+#     spec's literal is the one the test instance's gated proof uses, RTLTheoremTestCert.lean)
+#   Compose.lean     applies LIFT.RTLTheoremTest.rtl_streams (gated, kernel-only: the toy model's
 #                    refinement of ctrS proved by evaluating the certificate) to the two verdicts:
 #                    it builds, its axioms are the standard three and the two verdicts' `checked`;
 #                    and #guards compute ctrI's stream (interpretDesign, from its ports) on two
@@ -23,8 +23,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
-OUT="${OUT:-$ROOT/generated/master_port/rtl_toy_test}"
-FX="$SCRIPT_DIR/fixtures/rtl_toy"
+OUT="${OUT:-$ROOT/generated/master_port/rtl_theorem_test}"
+FX="$SCRIPT_DIR/fixtures/rtl_theorem_test"
 bash "$SCRIPT_DIR/check_fresh.sh" "$ROOT" || exit 1
 rm -rf -- "$OUT"
 mkdir -p "$OUT/thm" "$OUT/olean"
@@ -56,7 +56,18 @@ run1() { # <mode> <expect> <refmap> args...: the last RESULT is exactly <expect>
 # ctrI's literal (the certificate half of lhd's ctrI_Lgraph.lean, cert_module.py)
 lean_in -R "$FX" -o "$OUT/olean/CtrILit.olean" "$FX/CtrILit.lean" > "$OUT/lit.out" 2>&1 \
   || { tail -5 "$OUT/lit.out"; echo "FAIL: CtrILit.lean"; exit 1; }
-LIT_S="litS:LIFT.RTLToyCert=LIFT.RTLToy.ctrS_designCert"
+# the test instance (the spec's literal, the toy model's proofs) and its gate: no library module
+# imports them
+for m in RTLTheoremTestCert RTLTheoremTest RTLTheoremTestAudit; do
+  lean_in -R "$FX" -o "$OUT/olean/$m.olean" "$FX/$m.lean" > "$OUT/$m.out" 2>&1 \
+    || { tail -8 "$OUT/$m.out"; echo "FAIL: $m.lean does not build"; exit 1; }
+done
+want=$(grep -c '^#audit_axioms' "$FX/RTLTheoremTestAudit.lean")
+got=$(tr '\n' ' ' < "$OUT/RTLTheoremTestAudit.out" | grep -oE "depends on axioms: \[[^]]*\]|does not depend on any axioms" \
+  | grep -cE '^(does not depend on any axioms|depends on axioms: \[(propext|Classical\.choice|Quot\.sound)(, (propext|Classical\.choice|Quot\.sound))*\])$')
+[[ $want -gt 0 && $got -eq $want ]] || { echo "FAIL: $got of $want gate lines name only the standard axioms"; exit 1; }
+echo "ok: the test instance builds; its $got gate lines name only the standard axioms"
+LIT_S="litS:RTLTheoremTestCert=LIFT.RTLTheoremTest.ctrS_designCert"
 run1 specfacts "SPEC FACTS PROVED" ctrS emit:f1:"$OUT/thm/SpecF.lean" lit "$LIT_S"
 run1 refmap "REFINEMENT PROVED" ctrI emit:f1:"$OUT/thm/CtrI.lean" lit litI:CtrILit=ctrI_designCert "$LIT_S"
 run1 refmap "NOT A REFINEMENT" ctrM
@@ -72,21 +83,21 @@ echo "ok: the theorem files build (the literals' guards pass)"
 cat > "$OUT/thm/Compose.lean" <<'EOF'
 import SpecF
 import CtrI
-import LIFT.RTLToy
+import RTLTheoremTest
 open HDLProof HDLProof.Check Compiler Projection Projection.MemProjection
 
-/-- `LIFT.RTLToy.rtl_streams` on the two verdicts sym_refmap emitted: the toy engine's stream and
+/-- `LIFT.RTLTheoremTest.rtl_streams` on the two verdicts sym_refmap emitted: the toy engine's stream and
 ctrI's agree, on any inputs of the map's widths on which ctrI answers no response. -/
 theorem toy_streams {ins : Nat → RuntimeInput}
     (hins : ∀ n, (ins n).toList.map BV.width = RefMapF1.CtrI.spec.inv.inW)
     (hED : ImplObeysR RefMapF1.CtrI.DI RefMapF1.CtrI.spec (StateM.denote RefMapF1.CtrI.s0) ins
-      LIFT.RTLToy.ctrEnv)
+      LIFT.RTLTheoremTest.ctrEnv)
     (img : HDLProof.Run.Image) (tohost : Option Nat) :
     ∀ n m, Theory.PrefixAgree
-      ((LIFT.RTLToy.ctrEngine.exec LIFT.RTLToy.ctrEvents (LIFT.RTLToy.ctrEngine.load img tohost)).stream
-        (specOf LIFT.RTLToy.ctrS_designCert RefMapF1.SpecF.spec) 0 n)
+      ((LIFT.RTLTheoremTest.ctrEngine.exec LIFT.RTLTheoremTest.ctrEvents (LIFT.RTLTheoremTest.ctrEngine.load img tohost)).stream
+        (specOf LIFT.RTLTheoremTest.ctrS_designCert RefMapF1.SpecF.spec) 0 n)
       (implStreamR RefMapF1.CtrI.DI RefMapF1.CtrI.spec (StateM.denote RefMapF1.CtrI.s0) ins 0 m) :=
-  LIFT.RTLToy.rtl_streams RefMapF1.SpecF.checked ⟨rfl, rfl, rfl⟩ RefMapF1.CtrI.checked ⟨rfl, rfl, rfl⟩ rfl
+  LIFT.RTLTheoremTest.rtl_streams RefMapF1.SpecF.checked ⟨rfl, rfl, rfl⟩ RefMapF1.CtrI.checked ⟨rfl, rfl, rfl⟩ rfl
     hins (fun _ _ _ => rfl) hED img tohost
 
 #print axioms toy_streams
@@ -105,4 +116,4 @@ ax=$(grep -o "'toy_streams' depends on axioms: \[.*\]" "$OUT/Compose.out" || tru
 want="'toy_streams' depends on axioms: [propext, Classical.choice, Quot.sound, RefMapF1.CtrI.checked, RefMapF1.SpecF.checked]"
 [[ "$ax" == "$want" ]] || { echo "FAIL: Compose.lean's axioms: '$ax'"; exit 1; }
 echo "ok: Compose.lean: rtl_streams applied to the two verdicts; axioms standard + the two checked; ctrI's stream computed on two stall patterns"
-echo "PASS rtl_toy_test: spec facts, the design passes, its mutant fails (comm c), the theorem composes the verdicts"
+echo "PASS rtl_theorem_test: spec facts, the design passes, its mutant fails (comm c), the theorem composes the verdicts"

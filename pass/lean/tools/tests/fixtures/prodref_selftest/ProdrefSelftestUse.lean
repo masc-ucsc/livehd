@@ -10,7 +10,7 @@ FIFO through the map, and its visible events are a hidden trace of the FIFO.
 
 open Compiler Projection HDLProof HDLProof.Check
 
-namespace ProdToyUse
+namespace ProdrefSelftestUse
 
 /-- The wired product of the two buffers' specs refines the two-place FIFO (guarded, with outputs). -/
 theorem toy_prod : Nonempty (Theory.SpecRefinesOG (prodSpec RefMapF1.ProdToy.DSs RefMapF1.ProdToy.ps)
@@ -29,7 +29,7 @@ theorem toy_exec {X : Theory.Exec (Nat → StateM) Nat (List Int)}
       (specOf RefMapF1.ProdToy.DE RefMapF1.ProdToy.ps.E.rm) :=
   (prodRef_exec RefMapF1.ProdToy.checked.passes hX h0 hG).1
 
-end ProdToyUse
+end ProdrefSelftestUse
 
-#print axioms ProdToyUse.toy_prod
-#print axioms ProdToyUse.toy_exec
+#print axioms ProdrefSelftestUse.toy_prod
+#print axioms ProdrefSelftestUse.toy_exec

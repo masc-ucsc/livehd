@@ -27,7 +27,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
 # The drivers under test sit beside this directory, in scripts/.
 SCRIPTS="$HERE/../scripts"
-SRC_CERT="${D3_CONTROL_CERT:-$ROOT/pass/lean/Translation_Validation/tests/fixtures/tiny_sync_ram_Lgraph.lean}"
+SRC_CERT="${D3_CONTROL_CERT:-$ROOT/pass/lean/Translation_Validation/tests/fixtures/d3_proof_test/tiny_sync_ram_Lgraph.lean}"
 LEAN_ROOT="${D3_LEAN_ROOT:-$ROOT/formal/lean}"
 
 fails=0

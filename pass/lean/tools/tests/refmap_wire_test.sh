@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# wire_toy_test.sh: the wired product of two checked designs (Check.refmap_wire1)
+# refmap_wire_test.sh: the wired product of two checked designs (Check.refmap_wire1)
 # on a toy: a producer and a consumer wired by one registered channel. Needs no lhd:
-# the certificates are lhd's exports, committed in fixtures/wire_toy/ (the .sv files are their
+# the certificates are lhd's exports, committed in fixtures/refmap_wire_test/ (the .sv files are their
 # sources; the *Lit.lean files their Lean literals, cert_module.py's output).
 #
 #   wireAS, wireBS   the specs: a counter presenting 0..7 (and a top bit 0) on `put`; a one-place
@@ -18,7 +18,7 @@ set -euo pipefail
 #   refmap wireAm                NOT A REFINEMENT, `active` among the failed targets
 #   refmap wireBm                NOT A REFINEMENT (step): [comm wlo]
 #   the four theorem files build (their guards tie each literal to its certificate file)
-#   WireToy.lean (fixtures/wire_toy) builds: Check.refmap_wire1 applied to the four verdicts, the
+#   RefmapWireTest.lean (fixtures/refmap_wire_test) builds: Check.refmap_wire1 applied to the four verdicts, the
 #     consumer's assumption discharged by the producer's guarantee through the wiring; its axioms are
 #     the standard three and the four verdicts' `checked`
 #
@@ -26,8 +26,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
-OUT="${OUT:-$ROOT/generated/master_port/wire_toy_test}"
-FX="$SCRIPT_DIR/fixtures/wire_toy"
+OUT="${OUT:-$ROOT/generated/master_port/refmap_wire_test}"
+FX="$SCRIPT_DIR/fixtures/refmap_wire_test"
 bash "$SCRIPT_DIR/check_fresh.sh" "$ROOT" || exit 1
 rm -rf -- "$OUT"
 mkdir -p "$OUT/thm" "$OUT/olean"
@@ -80,12 +80,12 @@ for m in SpecFA SpecFB WireA WireB; do
 done
 echo "ok: the theorem files build (the literals' guards pass)"
 
-cp "$FX/WireToy.lean" "$OUT/thm/WireToy.lean"
-lean_in -R "$OUT/thm" "$OUT/thm/WireToy.lean" > "$OUT/WireToy.out" 2>&1 \
-  || { tail -12 "$OUT/WireToy.out"; echo "FAIL: WireToy.lean does not build"; exit 1; }
-ax=$(tr '\n' ' ' < "$OUT/WireToy.out" | grep -o "'WireToy.toy_wired' depends on axioms: \[[^]]*\]" | sed 's/.*\[//; s/\]//' | tr ',' '\n' \
+cp "$FX/RefmapWireTest.lean" "$OUT/thm/RefmapWireTest.lean"
+lean_in -R "$OUT/thm" "$OUT/thm/RefmapWireTest.lean" > "$OUT/RefmapWireTest.out" 2>&1 \
+  || { tail -12 "$OUT/RefmapWireTest.out"; echo "FAIL: RefmapWireTest.lean does not build"; exit 1; }
+ax=$(tr '\n' ' ' < "$OUT/RefmapWireTest.out" | grep -o "'RefmapWireTest.toy_wired' depends on axioms: \[[^]]*\]" | sed 's/.*\[//; s/\]//' | tr ',' '\n' \
   | sed 's/^ *//' | LC_ALL=C sort | tr '\n' ' ')
 want="Classical.choice Quot.sound RefMapF1.SpecFA.checked RefMapF1.SpecFB.checked RefMapF1.WireA.checked RefMapF1.WireB.checked propext "
-[[ "$ax" == "$want" ]] || { echo "FAIL: WireToy.lean's axioms: '$ax'"; exit 1; }
-echo "ok: WireToy.lean: refmap_wire1 applied to the four verdicts, the consumer's assumption from the producer's guarantee; axioms standard + the four checked"
-echo "PASS wire_toy_test: spec facts, both designs pass, both mutants fail, the wired product refines the product of the specs"
+[[ "$ax" == "$want" ]] || { echo "FAIL: RefmapWireTest.lean's axioms: '$ax'"; exit 1; }
+echo "ok: RefmapWireTest.lean: refmap_wire1 applied to the four verdicts, the consumer's assumption from the producer's guarantee; axioms standard + the four checked"
+echo "PASS refmap_wire_test: spec facts, both designs pass, both mutants fail, the wired product refines the product of the specs"

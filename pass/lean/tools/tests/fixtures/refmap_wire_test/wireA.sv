@@ -1,4 +1,4 @@
-// The wire toy's producer (tests/wire_toy_test.sh): a registered channel (v, d_lo, d_hi) carrying the
+// The wire toy's producer (tests/refmap_wire_test.sh): a registered channel (v, d_lo, d_hi) carrying the
 // counts 0, 1, ..., 7, 0, ... A new word is loaded at the start and after each handshake (v & rdy).
 // The counter c has 4 bits and wraps at 8, so d_hi (bit 3 of the word) is 0: the guarantee the
 // consumer wireB assumes (`active !d_hi` in wireA.refmap, `in in_dhi=0` in wireB.refmap).

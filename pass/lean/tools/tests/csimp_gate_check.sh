@@ -3,7 +3,7 @@
 # built into formal/lean/.olean-dev, under every prefix of formal/lean/Futamura_Projection_Scripts/source_roots.tsv) has an
 # #audit_axioms line in a built module (csimp_gate_check.lean: Lean reads the theorems from its
 # csimp extension and resolves the gate lines as the gate does). First the negative control:
-# fixtures/csimp_gate/CsimpGateControl.lean, built into DIR, must FAIL the check with exactly its
+# fixtures/csimp_gate_check_test/CsimpGateControl.lean, built into DIR, must FAIL the check with exactly its
 # four ungated theorems and its `local csimp` reported and its three gated ones not. Writes the
 # logs into DIR (default generated/csimp_gate); prints `PASS csimp_gate: ...` and exits 0, or a
 # FAIL line and exits 1.
@@ -13,7 +13,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 R="$(cd "$HERE/../../../.." && pwd)"
 L="$R/formal/lean"
 D="${1:-$R/generated/csimp_gate}"
-FIX="$HERE/fixtures/csimp_gate"
+FIX="$HERE/fixtures/csimp_gate_check_test"
 mkdir -p "$D/olean"
 fail() { echo "FAIL csimp_gate: $*"; exit 1; }
 

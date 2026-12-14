@@ -10,7 +10,7 @@
     * `sorryAx`, a user axiom, a `_native` one -> printed AND an error
     * `#audit_axioms_native` admits the `_native` axiom and nothing else
     * a user axiom reached only through an imported structure's constructor
-      (fixtures/axiom_gate_import/AxGateStruct.lean): `#print axioms` misses
+      (fixtures/axiom_gate_controls_test/AxGateStruct.lean): `#print axioms` misses
       it (Lean 4.36 reads the structure's incomplete stored axiom set), the
       gate's own walk finds it -> printed AND an error
     * `walkAxioms`, the walk Compiler/ReifyProof's `auditOrThrow`,

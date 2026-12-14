@@ -4,9 +4,9 @@ engine. It loads a certificate, picks knobs, builds the engine, runs cycles with
 prints the outputs, saves a checkpoint, and continues two cycles from that checkpoint.
 
   (cd formal/lean && LEAN_PATH=$PWD/.olean-dev lean --run ../../pass/lean/tools/tests/engine_example.lean \
-     ../../pass/lean/tools/tests/fixtures/ram12.dcert 8 <out.ckpt> [route:ir|vc|ref|fp] [knob options])
+     ../../pass/lean/tools/tests/fixtures/cert_admit_selftest/ram12.dcert 8 <out.ckpt> [route:ir|vc|ref|fp] [knob options])
 
-The stimulus is written for `fixtures/ram12.dcert` (a 12-word RAM with a combinational read):
+The stimulus is written for `fixtures/cert_admit_selftest/ram12.dcert` (a 12-word RAM with a combinational read):
 four writes, then reads of the words written. `run_tier.sh quick` runs it on every route and
 checks the trace, the checkpoint, and that the listing in `engine.md` is this file.
 -/

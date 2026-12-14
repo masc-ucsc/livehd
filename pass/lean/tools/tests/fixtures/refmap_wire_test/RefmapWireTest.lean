@@ -1,4 +1,4 @@
-/- The wire toy (tests/wire_toy_test.sh): the producer wireA and the consumer wireB, wired by one
+/- The wire toy (tests/refmap_wire_test.sh): the producer wireA and the consumer wireB, wired by one
 registered channel (A's v, d_lo, d_hi drive B's in_v, in_dlo, in_dhi; B's in_rdy drives A's rdy),
 refine the wired product of their specs (`Check.refmap_wire1`), from the four verdicts sym_refmap
 emitted: the two specs' facts and the two designs' refinements, F1 axioms on Lean literals.
@@ -18,7 +18,7 @@ import WireB
 import HDLProof.Check.RefMapWire
 open HDLProof HDLProof.Check HDLProof.Kit HDLProof.Sym Compiler Projection Projection.MemProjection
 
-namespace WireToy
+namespace RefmapWireTest
 open RefMapF1
 
 /-- A's start, B's start: the all-zero states the verdicts are about. -/
@@ -113,6 +113,6 @@ theorem toy_wired {insA insB : Nat → RuntimeInput}
     simp only [respOf, portVals, obsOf, slA, slB, List.map_cons, List.map_nil]
     rw [e2, e1]
 
-end WireToy
+end RefmapWireTest
 
-#print axioms WireToy.toy_wired
+#print axioms RefmapWireTest.toy_wired

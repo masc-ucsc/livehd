@@ -2,7 +2,7 @@
 set -euo pipefail
 # reset_all_test.sh: a reset cycle returns every flop to its reset value (Check.ResetAll, for a
 # reset in the middle of a transaction) on a toy. Needs no lhd: the certificates are lhd's
-# exports, committed in fixtures/reset_toy/ (rstA.sv, rstB.sv are their sources; RstALit.lean,
+# exports, committed in fixtures/reset_all_test/ (rstA.sv, rstB.sv are their sources; RstALit.lean,
 # RstBLit.lean their Lean literals, cert_module.py's output).
 #
 #   rstA   every flop resets asynchronously, active low, on rst_ni (input 2); k resets to 5; lhd
@@ -10,12 +10,12 @@ set -euo pipefail
 #   rstB   the negative control: flop d has no reset
 #   rstC   the counter c resets (to 0), the word m (flop 1) has no reset: a storage word
 #
-#   ResetToy.lean builds: resetAllB rstA 2 decided in the kernel, resetAll_next applied to it (the
+#   ResetAllTest.lean builds: resetAllB rstA 2 decided in the kernel, resetAll_next applied to it (the
 #     next state after a cycle with rst_ni 0 is the reset state, for every state, input and edge),
 #     axioms the standard three; its #guards: resetAllB refuses rstA on another input and rstB on
 #     rst_ni, rstA's reset state is not all-zero (resetZeroB false) and is [0, 5, 0]
 #   a mutated copy whose guard claims rstB passes fails to build (the guards are live)
-#   ResetToy.lean also builds resetFreeB rstC 2 [1] decided and reset_next_startIn applied (after a
+#   ResetAllTest.lean also builds resetFreeB rstC 2 [1] decided and reset_next_startIn applied (after a
 #     reset cycle rstC is at a start of its power-on state with m free); its #guards: rstC refused by
 #     resetAllB, by resetFreeB with m not free, and on another input
 #   sym_refmap refmap ... init:reset (the power-on state with the flops without a reset free):
@@ -39,7 +39,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 OUT="${OUT:-$ROOT/generated/master_port/reset_all_test}"
-FX="$SCRIPT_DIR/fixtures/reset_toy"
+FX="$SCRIPT_DIR/fixtures/reset_all_test"
 bash "$SCRIPT_DIR/check_fresh.sh" "$ROOT" || exit 1
 rm -rf -- "$OUT"
 mkdir -p "$OUT/olean" "$OUT/src" "$OUT/thm"
@@ -51,18 +51,18 @@ for m in RstALit RstBLit RstCLit RstCSLit; do
   lean_in -R "$FX" -o "$OUT/olean/$m.olean" "$FX/$m.lean" > "$OUT/$m.out" 2>&1 \
     || { tail -5 "$OUT/$m.out"; echo "FAIL: $m.lean"; exit 1; }
 done
-lean_in -R "$FX" "$FX/ResetToy.lean" > "$OUT/ResetToy.out" 2>&1 \
-  || { tail -12 "$OUT/ResetToy.out"; echo "FAIL: ResetToy.lean does not build"; exit 1; }
-ax=$(tr '\n' ' ' < "$OUT/ResetToy.out" | grep -o "'rstA_next' depends on axioms: \[[^]]*\]" | sed 's/.*\[//; s/\]//' \
+lean_in -R "$FX" "$FX/ResetAllTest.lean" > "$OUT/ResetAllTest.out" 2>&1 \
+  || { tail -12 "$OUT/ResetAllTest.out"; echo "FAIL: ResetAllTest.lean does not build"; exit 1; }
+ax=$(tr '\n' ' ' < "$OUT/ResetAllTest.out" | grep -o "'rstA_next' depends on axioms: \[[^]]*\]" | sed 's/.*\[//; s/\]//' \
   | tr ',' '\n' | sed 's/^ *//' | LC_ALL=C sort | tr '\n' ' ')
 [[ "$ax" == "Classical.choice Quot.sound propext " ]] || { echo "FAIL: rstA_next's axioms: '$ax'"; exit 1; }
-echo "ok: ResetToy.lean: resetAllB rstA decided, resetAll_next applied; axioms standard; the guards hold"
+echo "ok: ResetAllTest.lean: resetAllB rstA decided, resetAll_next applied; axioms standard; the guards hold"
 # the negative control of the guards themselves: a copy claiming that rstB resets everything fails
-sed 's/#guard resetAllB rstB_designCert 2 == false/#guard resetAllB rstB_designCert 2 == true/' "$FX/ResetToy.lean" > "$OUT/src/ResetToyBad.lean"
-if lean_in -R "$FX" "$OUT/src/ResetToyBad.lean" > "$OUT/ResetToyBad.out" 2>&1; then
+sed 's/#guard resetAllB rstB_designCert 2 == false/#guard resetAllB rstB_designCert 2 == true/' "$FX/ResetAllTest.lean" > "$OUT/src/ResetAllTestBad.lean"
+if lean_in -R "$FX" "$OUT/src/ResetAllTestBad.lean" > "$OUT/ResetAllTestBad.out" 2>&1; then
   echo "FAIL: the mutated guard (rstB accepted) built"; exit 1
 fi
-grep -q "did not evaluate to" "$OUT/ResetToyBad.out" || { tail -5 "$OUT/ResetToyBad.out"; echo "FAIL: the mutant failed for another reason"; exit 1; }
+grep -q "did not evaluate to" "$OUT/ResetAllTestBad.out" || { tail -5 "$OUT/ResetAllTestBad.out"; echo "FAIL: the mutant failed for another reason"; exit 1; }
 echo "ok: the mutated guard (rstB accepted) fails to build"
 # sym_refmap from the power-on state (init:reset, init:reset_zero)
 cp "$FX"/*.dcert "$FX"/*_io.json "$FX"/*.refmap "$OUT/"

@@ -26,7 +26,7 @@ pass/lean/Translation_Validation/
               (d3_gen.py) and the scaling benches (d3_bench.sh, d3_bench2.sh)
   tests/      the unit suites (d3_*_test.py), the end-to-end controls
               (*_controls.*), and the fixture certificate
-              (fixtures/tiny_sync_ram_Lgraph.lean)
+              (fixtures/d3_proof_test/tiny_sync_ram_Lgraph.lean)
   evidence/   measurements kept as records (d3_cost_census.tsv,
               scoreboard_cost_ladder.tsv)
 ```

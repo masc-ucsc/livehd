@@ -55,7 +55,7 @@ LEAN_DIR = ROOT / "formal/lean"
 # than passes, when the certificate is absent.
 CERT = pathlib.Path(os.environ.get(
     "D3_PROOF_TEST_CERT",
-    str(ROOT / "pass/lean/Translation_Validation/tests/fixtures/tiny_sync_ram_Lgraph.lean")))
+    str(ROOT / "pass/lean/Translation_Validation/tests/fixtures/d3_proof_test/tiny_sync_ram_Lgraph.lean")))
 CERT_MODULE = os.environ.get("D3_PROOF_TEST_MODULE", "tiny_sync_ram")
 # The reifier the end-to-end leg builds its probe with. `legacy` is
 # `make_proof_probe`'s default and is what the pinned test used, but

@@ -31,21 +31,21 @@
 #          and mode, its known trace and checkpoint, and the document's listing of it), the
 #          certificate format (dcert_version_check: the codec on every version; cert_admit_selftest.sh:
 #          every driver admits DCERT4 and refuses the rest, on certificates built from the committed
-#          fixtures/ram12.dcert; dcert_delta_controls.sh: the one Python certificate reader and its
+#          fixtures/cert_admit_selftest/ram12.dcert; dcert_delta_controls.sh: the one Python certificate reader and its
 #          refusals), the drivers that need no lhd (quick_selftest.sh: dcert2_memroute's self-test and
 #          fixtures, lgraph-sim's command line), the operator corpus on every engine against ref
 #          (opcorpus_test.sh, interpreted), sym_observe_test, LIFT's RTL theorem on a toy design
-#          (rtl_toy_test.sh: the refinement-map check on fixtures/rtl_toy, passing and failing, and
-#          LIFT.RTLToy.rtl_streams applied to the emitted verdicts), the commit level's generic files
+#          (rtl_theorem_test.sh: the refinement-map check on fixtures/rtl_theorem_test, passing and failing, and
+#          LIFT.RTLTheoremTest.rtl_streams applied to the emitted verdicts), the commit level's generic files
 #          (lift_commit_cert_gen: commit_cert_test.sh --text-only), the wired product of two checked
-#          designs (wire_toy_test.sh: fixtures/wire_toy, a producer and a consumer wired by one
+#          designs (refmap_wire_test.sh: fixtures/refmap_wire_test, a producer and a consumer wired by one
 #          registered channel, their mutants failing, Check.refmap_wire1 applied to the four
 #          verdicts, the consumer's assumption from the producer's guarantee), the product check
-#          (prodref_selftest.sh: fixtures/prodref, two buffers whose wired product refines a two-place
+#          (prodref_selftest.sh: fixtures/prodref_selftest, two buffers whose wired product refines a two-place
 #          FIFO on three routes; a wrong wiring, a wrong end spec, a wrong init and a missing guard
 #          fail, an ill-formed wiring is refused, a lying solver is rejected; the F1 file and
 #          ProdRefPasses.toRef / prodRef_exec on it build), a reset cycle (reset_all_test.sh:
-#          fixtures/reset_toy, Check.resetAllB decided and resetAll_next applied, a design with a
+#          fixtures/reset_all_test, Check.resetAllB decided and resetAll_next applied, a design with a
 #          flop without reset refused, sym_refmap's init:reset and init:reset_zero verdicts both
 #          ways, sym_verify's init:reset refused where a flop has no reset), the abstraction
 #          driver's tools (abstraction_selftest.sh: fixtures/abstraction_selftest, channel inference
@@ -243,7 +243,7 @@ for c in native_symbolic fp_symbolic mem_addr_check getmask_fast_check wide_fast
   run_test "$c" '^PASS' lean_check "$c"
 done
 run_test engine_examples '^PASS engine: [1-9][0-9]* runs$' lean_check engine_check 64 --examples
-# formats/engine.md's worked example (tests/engine_example.lean) on fixtures/ram12.dcert, on every
+# formats/engine.md's worked example (tests/engine_example.lean) on fixtures/cert_admit_selftest/ram12.dcert, on every
 # route and mode: each prints the known trace and writes the known checkpoint; and the listing in
 # engine.md is the file between its listing markers
 engine_example() {
@@ -288,7 +288,7 @@ EOF
               "route:fp" "route:fp share:off" "route:fp loop:full" "route:fp fpmem:tree" "route:fp fpmem:chain"; do
     tag=${opts:-default}; tag=${tag//[: ]/_}; n=$((n + 1))
     # shellcheck disable=SC2086
-    if ! lean_check engine_example "$SCRIPT_DIR/fixtures/ram12.dcert" 8 "$d/$tag.ckpt" $opts \
+    if ! lean_check engine_example "$SCRIPT_DIR/fixtures/cert_admit_selftest/ram12.dcert" 8 "$d/$tag.ckpt" $opts \
          > "$d/$tag.out" 2> "$d/$tag.err"; then
       echo "FAIL: [$opts] exited non-zero: $(head -1 "$d/$tag.err")"; bad=1
     elif ! cmp -s "$d/$tag.out" "$d/want.txt"; then
@@ -303,22 +303,22 @@ EOF
 }
 run_test engine_example '^PASS engine_example' engine_example
 run_test quick_selftest '^PASS quick_selftest' env OUT="$OUT/out_quick" bash "$SCRIPT_DIR/quick_selftest.sh"
-run_test dcert_version_check '^PASS dcert_version_check' lean_check dcert_version_check "$SCRIPT_DIR/fixtures/ram12.dcert"
+run_test dcert_version_check '^PASS dcert_version_check' lean_check dcert_version_check "$SCRIPT_DIR/fixtures/cert_admit_selftest/ram12.dcert"
 run_test cert_admit_selftest '^PASS cert_admit_selftest' env OUT="$OUT/out_cert_admit" bash "$SCRIPT_DIR/cert_admit_selftest.sh"
 run_test dcert_delta_controls '^PASS: dcert_delta_controls' bash \
-  "$ROOT/pass/lean/Lgraph_IR_Semantics_Simulator/tests/d4/dcert_delta_controls.sh" "$SCRIPT_DIR/fixtures/ram12.dcert" \
+  "$ROOT/pass/lean/Lgraph_IR_Semantics_Simulator/tests/d4/dcert_delta_controls.sh" "$SCRIPT_DIR/fixtures/cert_admit_selftest/ram12.dcert" \
   "$OUT/out_dcert_delta"
 run_test opcorpus '^PASS opcorpus_test' env OUT="$OUT/out_opcorpus" bash "$SCRIPT_DIR/opcorpus_test.sh"
 run_test sym_observe_test '^PASS sym_observe_test' env OUT="$OUT/out_observe" bash "$SCRIPT_DIR/sym_observe_test.sh"
 # LIFT's RTL theorem on a toy design (milestone M3a): the refinement-map check on the committed toy
-# certificates (the design passes, its mutant fails), and LIFT.RTLToy.rtl_streams applied to the verdicts
-run_test rtl_toy_test '^PASS rtl_toy_test' env OUT="$OUT/out_rtl_toy" bash "$SCRIPT_DIR/rtl_toy_test.sh"
+# certificates (the design passes, its mutant fails), and LIFT.RTLTheoremTest.rtl_streams applied to the verdicts
+run_test rtl_theorem_test '^PASS rtl_theorem_test' env OUT="$OUT/out_rtl_theorem" bash "$SCRIPT_DIR/rtl_theorem_test.sh"
 # the commit level's generic files (M3c): certgen compiles, no forbidden word in the Lean files
 run_test lift_commit_cert_gen '^PASS commit_cert_test: ' bash "$SR/tests/commit_cert_test.sh" \
   "$OUT/lift_commit_cert_gen" --text-only
 # the wired product of two checked designs (Check.refmap_wire1) on a toy: a producer and a consumer
 # wired by one registered channel, their mutants failing, the composed theorem on the four verdicts
-run_test wire_toy_test '^PASS wire_toy_test' env OUT="$OUT/out_wire_toy" bash "$SCRIPT_DIR/wire_toy_test.sh"
+run_test refmap_wire_test '^PASS refmap_wire_test' env OUT="$OUT/out_refmap_wire" bash "$SCRIPT_DIR/refmap_wire_test.sh"
 # the product check (sym_refmap prodref, Check.ProdRef): a wired product of spec certificates refines an
 # end spec; its negative controls (a wrong wiring, a wrong end spec, a wrong init, a missing guard)
 run_test prodref_selftest '^PASS prodref_selftest' env OUT="$OUT/out_prodref" bash "$SCRIPT_DIR/prodref_selftest.sh"

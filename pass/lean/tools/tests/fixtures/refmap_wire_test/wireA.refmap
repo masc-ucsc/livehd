@@ -1,4 +1,4 @@
-# the wire toy's producer wireA against its spec wireAS (tests/wire_toy_test.sh); `active !d_hi` is
+# the wire toy's producer wireA against its spec wireAS (tests/refmap_wire_test.sh); `active !d_hi` is
 # its guarantee to the consumer wireB: the wire's top data bit is 0 at every cycle
 impl wireA.dcert
 spec wireAS.dcert

@@ -2,9 +2,9 @@
 /-
 # A toy instance of `LIFT.fast_rtl_streams` (milestone M3a's self-test)
 
-The spec is a certificate exported by lhd (`pass/lean/tools/tests/fixtures/rtl_toy/ctrS.sv`): a
+The spec is a certificate exported by lhd (`pass/lean/tools/tests/fixtures/rtl_theorem_test/ctrS.sv`): a
 4-bit counter whose one channel, `step`, is always allowed, presents the count and adds 1. Its
-literal is `LIFT.RTLToy.ctrS_designCert` (`LIFT/RTLToyCert.lean`, the certificate half of lhd's
+literal is `LIFT.RTLTheoremTest.ctrS_designCert` (`RTLTheoremTestCert.lean`, the certificate half of lhd's
 `ctrS_Lgraph.lean`, cut by `cert_module.py`), so the kernel can evaluate it.
 
 - `ctrRef`, `ctrEngine`: the executable model, a reference (the count, `Fin 16`) and an engine
@@ -18,13 +18,13 @@ literal is `LIFT.RTLToy.ctrS_designCert` (`LIFT/RTLToyCert.lean`, the certificat
 - **`rtl_streams`**: for every design that passes the refinement-map check against the toy spec
   (`hD`, with a map that starts the count at 0), the engine's stream and the design's agree.
 
-`pass/lean/tools/tests/rtl_toy_test.sh` runs the check on the toy design `ctrI` (passes) and its
+`pass/lean/tools/tests/rtl_theorem_test.sh` runs the check on the toy design `ctrI` (passes) and its
 mutant `ctrM` (fails), and applies `rtl_streams` to the two verdicts `sym_refmap` emits.
 -/
 import LIFT.RTL
-import LIFT.RTLToyCert
+import RTLTheoremTestCert
 
-namespace LIFT.RTLToy
+namespace LIFT.RTLTheoremTest
 
 open HDLProof HDLProof.Sym HDLProof.Kit HDLProof.Check Compiler Projection Projection.MemProjection
   Projection.Hw Projection.HwMem
@@ -213,4 +213,4 @@ theorem rtl_streams {sfF wfF : Nat} {spF : RefMapSpec}
     (ctr_refines hF.passes hff _) hD (sameSpec_trans (sameSpec_symm hff) hfa) hins hg
     (ctr_start hD hfa hinit hins hg) (ctr_obeys _) hED n m 0
 
-end LIFT.RTLToy
+end LIFT.RTLTheoremTest

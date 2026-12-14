@@ -847,7 +847,7 @@ and exits 1, when the build is stale. Every self-test here runs it first.
 
 `pass/lean/tools/tests/engine_example.lean` loads a certificate, picks knobs, builds the engine,
 runs cycles with a stimulus, prints the outputs, saves a checkpoint, and continues two cycles from
-that checkpoint. Its stimulus is written for `tests/fixtures/ram12.dcert`, a 12-word RAM with a
+that checkpoint. Its stimulus is written for `tests/fixtures/cert_admit_selftest/ram12.dcert`, a 12-word RAM with a
 combinational read. The listing below is the file without its header comment.
 `tests/run_tier.sh quick` checks that it still is (test `engine_example`).
 
@@ -952,14 +952,14 @@ Run it interpreted, from `formal/lean`, after `.build-proj.sh` (`OUT` is any scr
 
 ```bash
 LEAN_PATH=$PWD/.olean-dev lean --run ../../pass/lean/tools/tests/engine_example.lean \
-  ../../pass/lean/tools/tests/fixtures/ram12.dcert 8 $OUT/ram12.ckpt
+  ../../pass/lean/tools/tests/fixtures/cert_admit_selftest/ram12.dcert 8 $OUT/ram12.ckpt
 ```
 
 Or natively (`ROOT` is an absolute build folder):
 
 ```bash
 OPT=-O2 ROOT=$ROOT bash Futamura_Projection_Scripts/build-opt.sh ../../pass/lean/tools/tests/engine_example.lean
-$ROOT/nat/engine_example ../../pass/lean/tools/tests/fixtures/ram12.dcert 8 $OUT/ram12.ckpt route:ir
+$ROOT/nat/engine_example ../../pass/lean/tools/tests/fixtures/cert_admit_selftest/ram12.dcert 8 $OUT/ram12.ckpt route:ir
 ```
 
 It prints these lines, and writes the same checkpoint bytes, with every knob setting the test

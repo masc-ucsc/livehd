@@ -4,7 +4,7 @@
   lean --run dcert_version_check.lean <base.dcert> [write:<dir>]
 
 `<base.dcert>` is a DCERT4 certificate that admission accepts (the tests use
-`fixtures/ram12.dcert`, a 12-word RAM of depth 12 and address width 4, exported by lhd).
+`fixtures/cert_admit_selftest/ram12.dcert`, a 12-word RAM of depth 12 and address width 4, exported by lhd).
 
 Checks, each a `FAIL <name>: ...` line when it does not hold:
 - a record with every source tag, every operator code, a flop on clock 1 with an asynchronous

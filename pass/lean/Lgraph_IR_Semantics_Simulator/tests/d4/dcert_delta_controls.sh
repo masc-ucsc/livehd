@@ -29,7 +29,7 @@
 # exit 2 prove nothing if one of them is doing all the work.
 #
 # Usage: dcert_delta_controls.sh <a-real.dcert> [workdir]
-#   pass/lean/tools/tests/fixtures/ram12.dcert (lhd's export of a 12-word RAM, committed) is the
+#   pass/lean/tools/tests/fixtures/cert_admit_selftest/ram12.dcert (lhd's export of a 12-word RAM, committed) is the
 #   real certificate the test tiers pass (run_tier.sh quick).
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

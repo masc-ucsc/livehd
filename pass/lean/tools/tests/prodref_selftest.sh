@@ -2,7 +2,7 @@
 set -euo pipefail
 # prodref_selftest.sh: `sym_refmap prodref` (Check.ProdRef, the end-spec link): a wired
 # product of spec certificates refines an end-spec certificate. Needs no lhd: the certificates are
-# lhd's exports, committed in fixtures/prodref/ (the .sv files are their sources; the *_Lgraph.lean
+# lhd's exports, committed in fixtures/prodref_selftest/ (the .sv files are their sources; the *_Lgraph.lean
 # files their Lean literals, cert_module.py's output).
 #
 #   prBuf            the components' spec: a one-place buffer of 4-bit words (`in`, `out`)
@@ -12,7 +12,7 @@ set -euo pipefail
 #   prEn, prGlueN    an end spec that keeps the low bits only, its glue with an invariant
 #
 #   toy           A -> B (A.out is B.in) refines prE2                     PRODUCT REFINEMENT PROVED
-#                 emitted as an F1 file on the literals, which builds; ProdToyUse.lean builds
+#                 emitted as an F1 file on the literals, which builds; ProdrefSelftestUse.lean builds
 #                 (ProdRefPasses.toRef, prodRef_exec), its axioms the standard three + checked
 #   toy_revwire   a WRONG wiring (B -> A, A.out the pop)                  NOT A REFINEMENT [aout | obs ...]
 #   toy_illwire   an ILL-FORMED wiring (a response word A.out lacks)      REFUSED (exit 4)
@@ -27,7 +27,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 OUT="${OUT:-$ROOT/generated/master_port/prodref_selftest}"
-FX="$SCRIPT_DIR/fixtures/prodref"
+FX="$SCRIPT_DIR/fixtures/prodref_selftest"
 bash "$SCRIPT_DIR/check_fresh.sh" "$ROOT" || exit 1
 rm -rf -- "$OUT"
 mkdir -p "$OUT/fx" "$OUT/thm" "$OUT/olean"
@@ -91,14 +91,14 @@ done
 lean_in -R "$OUT/thm" -o "$OUT/olean/ProdToy.olean" "$OUT/thm/ProdToy.lean" > "$OUT/ProdToy.out" 2>&1 \
   || { tail -8 "$OUT/ProdToy.out"; echo "FAIL: the theorem file ProdToy.lean does not build"; exit 1; }
 echo "ok: the F1 file builds (the literals' guards pass)"
-cp "$FX/ProdToyUse.lean" "$OUT/thm/ProdToyUse.lean"
-lean_in -R "$OUT/thm" "$OUT/thm/ProdToyUse.lean" > "$OUT/ProdToyUse.out" 2>&1 \
-  || { tail -12 "$OUT/ProdToyUse.out"; echo "FAIL: ProdToyUse.lean does not build"; exit 1; }
+cp "$FX/ProdrefSelftestUse.lean" "$OUT/thm/ProdrefSelftestUse.lean"
+lean_in -R "$OUT/thm" "$OUT/thm/ProdrefSelftestUse.lean" > "$OUT/ProdrefSelftestUse.out" 2>&1 \
+  || { tail -12 "$OUT/ProdrefSelftestUse.out"; echo "FAIL: ProdrefSelftestUse.lean does not build"; exit 1; }
 for t in toy_prod toy_exec; do
-  ax=$(tr '\n' ' ' < "$OUT/ProdToyUse.out" | grep -o "'ProdToyUse.$t' depends on axioms: \[[^]]*\]" | sed 's/.*\[//; s/\]//' \
+  ax=$(tr '\n' ' ' < "$OUT/ProdrefSelftestUse.out" | grep -o "'ProdrefSelftestUse.$t' depends on axioms: \[[^]]*\]" | sed 's/.*\[//; s/\]//' \
     | tr ',' '\n' | sed 's/^ *//' | LC_ALL=C sort | tr '\n' ' ')
   want="Classical.choice Quot.sound RefMapF1.ProdToy.checked propext "
-  [[ "$ax" == "$want" ]] || { echo "FAIL: ProdToyUse.$t's axioms: '$ax'"; exit 1; }
+  [[ "$ax" == "$want" ]] || { echo "FAIL: ProdrefSelftestUse.$t's axioms: '$ax'"; exit 1; }
 done
-echo "ok: ProdToyUse.lean: ProdRefPasses.toRef and prodRef_exec on the verdict; axioms standard + checked"
+echo "ok: ProdrefSelftestUse.lean: ProdRefPasses.toRef and prodRef_exec on the verdict; axioms standard + checked"
 echo "PASS prodref_selftest: the product refines its end spec on three routes, a wrong wiring, a wrong end spec, a wrong init and a missing guard fail, an ill-formed wiring is refused, a lying solver is rejected"

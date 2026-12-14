@@ -4,14 +4,14 @@
 # admission refuses, with a message that names the file and the reason (case C4 of the format
 # test plan).
 #
-# Certificates (written by tests/dcert_version_check.lean from tests/fixtures/ram12.dcert, a
+# Certificates (written by tests/dcert_version_check.lean from tests/fixtures/cert_admit_selftest/ram12.dcert, a
 # 12-word RAM exported by lhd; no lhd is needed here), each with ram12's _io.json beside it:
 #   ok4      the DCERT4 base
 #   ok3      the base as DCERT3 (no memory depth)
 #   v2       the base with the DCERT2 magic
 #   v1min    DCERT1, every section empty
 #   v1flop   DCERT1 with one synchronous flop
-#   fpfix    the repo's DCERT1 fixture (specialization/tests/fixtures/fp_reset_polarity_control.dcert)
+#   fpfix    the repo's DCERT1 fixture (tools/tests/fixtures/cert_admit_selftest/fp_reset_polarity_control.dcert)
 #   depth0   a memory of depth 0
 #   noclk    no clock domains
 #   badout   an output reading a slot past the design
@@ -75,12 +75,12 @@ lean_run() { # <file.lean> args...
 }
 
 # ---- certificates
-lean_run "$SCRIPT_DIR/dcert_version_check.lean" "$SCRIPT_DIR/fixtures/ram12.dcert" "write:$FX" \
+lean_run "$SCRIPT_DIR/dcert_version_check.lean" "$SCRIPT_DIR/fixtures/cert_admit_selftest/ram12.dcert" "write:$FX" \
   > "$OUT/fixtures.log" 2>&1 || { cat "$OUT/fixtures.log"; echo "FAIL: the certificates were not written"; exit 1; }
-cp "$ROOT/pass/lean/specialization/tests/fixtures/fp_reset_polarity_control.dcert" "$FX/fpfix.dcert"
+cp "$SCRIPT_DIR/fixtures/cert_admit_selftest/fp_reset_polarity_control.dcert" "$FX/fpfix.dcert"
 for c in $CERTS; do
   [[ -s "$FX/$c.dcert" ]] || { echo "FAIL: no certificate $c"; exit 1; }
-  cp "$SCRIPT_DIR/fixtures/ram12_io.json" "$FX/${c}_io.json"
+  cp "$SCRIPT_DIR/fixtures/cert_admit_selftest/ram12_io.json" "$FX/${c}_io.json"
 done
 # write enable, data 5, write address 4 at cycle 1, read address 4 from cycle 2
 STIM="$FX/stim.txt"
