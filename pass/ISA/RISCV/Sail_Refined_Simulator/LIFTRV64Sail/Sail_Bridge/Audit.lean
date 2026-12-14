@@ -37,6 +37,7 @@ import LIFTRV64Sail.Sail_Bridge.Xlat
 import LIFTRV64Sail.Sail_Bridge.XlatIdem
 import LIFTRV64Sail.Sail_Bridge.Reset
 import LIFTRV64Sail.Sail_Bridge.OracleStart
+import LIFTRV64Sail.Sail_Bridge.EndToEnd
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -1183,3 +1184,6 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.initRegs_atReset_at
 #audit_axioms LIFTRV64Sail.Sail_Bridge.initRegs_atReset
 #audit_axioms LIFTRV64Sail.Sail_Bridge.oracle_start_rel
+-- from a program image to the program's end: the start, then Sail's loop (EndToEnd.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_rel_to_end_from_image64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end_from_image64
