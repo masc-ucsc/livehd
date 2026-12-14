@@ -6,6 +6,7 @@ A word read from a page (`rd32`) is its four bytes of `viewMem`, highest first, 
 fetch and loads assemble them.
 -/
 import LIFTRV32Sail.Fast_Arch_Proof.Mem
+import LIFTRV32Sail.Fast_Engine.Step
 namespace LIFTRV32Sail.Fast_Arch_Proof
 open LIFTRV32Sail Fast_Engine Arch_Model
 

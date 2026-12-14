@@ -6,7 +6,7 @@ Reads and writes of `Fast_Engine`'s pages against `viewMem`, the memory `Arch_Mo
 every page is empty or full (4096 bytes) and the page table covers the 32-bit space. A byte write
 (`wr8`) is `LIFT.Mem.write` on the view.
 -/
-import LIFTRV32Sail.Fast_Engine.Step
+import LIFTRV32Sail.Fast_Engine.Mem
 namespace LIFTRV32Sail.Fast_Arch_Proof
 open LIFTRV32Sail Fast_Engine
 
