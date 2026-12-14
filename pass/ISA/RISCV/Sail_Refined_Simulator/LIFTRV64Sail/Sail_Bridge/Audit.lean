@@ -10,7 +10,7 @@ six CSR kinds and MRET with Sail's CSR file and trap return, `Sys.lean`), the eq
 (`Decode*.lean`), and `SailPrim` proved from `Rel` with the pieces under it (`Rel.lean`, `Mem.lean`, `Csr.lean`,
 `Tlb.lean`, `PrimRel.lean`), trap entry and the clock (`Trap.lean`, `Clock.lean`), the simulation with HTIF
 (`Sim.lean`, `Device.lean`), `Arch_Model` = Sail per instruction (`Exec.lean`, `ExecPc.lean`), the decoders' kinds
-(`DecDefs.lean`, `DecodeCov.lean`), per step (`Step.lean`, `StepRun.lean`) and to the program's end (`RunEnd.lean`), and the Sv39 page walk
+(`DecDefs.lean`, `DecodeCov.lean`), per step (`Step.lean`, `StepRun.lean`) and to the program's end (`RunEnd.lean`), and Sv39 translation
 (`Xlat.lean`).
 -/
 import LIFTRV64Sail.Sail_Bridge.Sys
@@ -853,7 +853,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.run_done_htif
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_loop_to_end
 #audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end64
--- the Sv39 page walk under Rel (Xlat.lean)
+-- Sv39 translation under Rel: the walk, the TLB, translateAddr (Xlat.lean)
 #audit_axioms LIFTRV64Sail.Sail_Bridge.bool_bits_bw
 #audit_axioms LIFTRV64Sail.Sail_Bridge.check_PTE_permission_eq
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.cE_Svrsw
@@ -885,3 +885,41 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.pt_walk1
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.pt_walk2
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.pt_walk
+#audit_axioms LIFTRV64Sail.Sail_Bridge.tlbToSail_set_some
+#audit_axioms LIFTRV64Sail.Sail_Bridge.tlb_hash_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.tlb_hash_lt
+#audit_axioms LIFTRV64Sail.Sail_Bridge.tlbToSail_getN
+#audit_axioms LIFTRV64Sail.Sail_Bridge.match_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.lookup_TLB
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.add_to_TLB0
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.add_to_TLB1
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.add_to_TLB2
+#audit_axioms LIFTRV64Sail.Sail_Bridge.upd_isNone
+#audit_axioms LIFTRV64Sail.Sail_Bridge.flags_hit
+#audit_axioms LIFTRV64Sail.Sail_Bridge.upd_hit
+#audit_axioms LIFTRV64Sail.Sail_Bridge.ppn_hit
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translate_TLB_hit_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.add_to_TLB
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_pt_walk_level
+#audit_axioms LIFTRV64Sail.Sail_Bridge.ite_tt
+#audit_axioms LIFTRV64Sail.Sail_Bridge.upd_walk
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.translate_TLB_miss
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.translate
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translationException_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.effPrivA_acc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sv39_ne_bare
+#audit_axioms LIFTRV64Sail.Sail_Bridge.width_sv39
+#audit_axioms LIFTRV64Sail.Sail_Bridge.satp_asid64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.satp_ppn64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sw64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.asid_sw
+#audit_axioms LIFTRV64Sail.Sail_Bridge.ppn_sw
+#audit_axioms LIFTRV64Sail.Sail_Bridge.invalid_addr_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.bits_va
+#audit_axioms LIFTRV64Sail.Sail_Bridge.get_asid_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.get_ppn_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.get_mxr_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.get_sum_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.translateAddr_sv39
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.translationMode_cases
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.translateAddr_eq

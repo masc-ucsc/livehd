@@ -1,21 +1,26 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, the bridge: the Sv39 page walk under `Rel`
+# LIFT route 1 on RV64, the bridge: Sv39 translation under `Rel`
 
-Sail's Sv39 page walk (`sys/vmem.sail`'s `pt_walk`, generic in the mode's width, here at 39 bits: 9-bit page-number
-parts, 8-byte PTEs) equals `Arch_Model`'s (`Arch_Model/Vmem.lean`'s `pt_walk`) under `Rel`, at every level the walk
-starts from or reaches (2, 1, 0), when every PTE it reads is 8 bytes in RAM outside the CLINT and the HTIF window
-(`WalkOK`, a predicate on `Arch_Model`'s machine alone):
-- the pieces: the PTE read (`Rel.read_pte`: `mem_read_priv` at Supervisor), the PTE's validity (`Rel.pte_is_invalid`;
-  Svnapot, Svpbmt and Svrsw60t59b are off) and its permission check (`check_PTE_permission_eq`, every access type and
-  User or Supervisor privilege);
-- `Rel.pt_walk0`, `Rel.pt_walk1`, `Rel.pt_walk2`, one per level (each level's literal arithmetic evaluated, the
-  superpage's misalignment test and its page number spelled as `Arch_Model`'s: `mis9_eq`, `ppn9_eq`, ...), and
-  `Rel.pt_walk` for every level up to 2.
+Sail's `translateAddr` (`sys/vmem.sail`) equals `Arch_Model`'s (`Arch_Model/Vmem.lean`) under `Rel`, in every translation
+mode the state holds (Bare or Sv39), for every access type: the result, as Sail's (`xaToSail`), and the state with
+`Arch_Model`'s TLB after it (`Rel.translateAddr_eq`), when the Sv39 walk it may take reads only RAM outside the CLINT
+and the HTIF window (`WalkOK`, a predicate on `Arch_Model`'s machine alone). Built from:
+- the walk (`pt_walk` at 39 bits: 9-bit page-number parts, 8-byte PTEs): the PTE read (`Rel.read_pte`: `mem_read_priv`
+  at Supervisor), its validity (`Rel.pte_is_invalid`; Svnapot, Svpbmt and Svrsw60t59b off) and permission check
+  (`check_PTE_permission_eq`, every access type, User or Supervisor), one theorem per level (`Rel.pt_walk0`,
+  `Rel.pt_walk1`, `Rel.pt_walk2`; each level's literal arithmetic evaluated, a superpage's misalignment test and page
+  number spelled as `Arch_Model`'s: `mis9_eq`, `ppn9_eq`, ...) and `Rel.pt_walk`;
+- the TLB (`sys/vmem_tlb.sail`): the lookup (`Rel.lookup_TLB`) and the fill (`Rel.add_to_TLB`, at each level a walk
+  ends at, `arch_pt_walk_level`), through `tlbToSail`;
+- `translate_TLB_hit_eq` (the cached PTE's permission and A/D test, `tlb_get_ppn`), `Rel.translate_TLB_miss` (the walk
+  from level 2, the fill, an A/D update a page fault), `Rel.translate`, and `translateAddr`'s Sv39 branch
+  (`Rel.translateAddr_sv39`: the width 39, `satp`'s ASID and root, the canonical-address test, MXR and SUM, the
+  physical address from the page number and the offset); the Bare branch is `Rel.translateAddr_bare` (`Mem.lean`).
 
-Not here yet: Sail's TLB (`sys/vmem_tlb.sail`'s `lookup_TLB`, `add_to_TLB`), `translate_TLB_hit`,
-`translate_TLB_miss`, `translate` and `translateAddr`'s Sv39 branch (`sys/vmem.sail`) under `Rel`, which with this walk
-give `Arch_Model.translateAddr` = Sail's.
+Not here: the simulation, `exec_isem64` and the step still cover data accesses and fetches where translation is Bare
+(`XlatBare`, `FetchBare`); widening them to Sv39 needs `XlatOK` for Sv39 (a second translation after the TLB fill gives
+the same result: the filled entry hits, or the walk repeats) and the terms' accesses on the filled machine.
 
 Built by lake only: it imports the Sail model.
 -/
@@ -320,5 +325,306 @@ theorem Rel.pt_walk (h : Rel a s) (vpn : BitVec 27) (ac : Arch_Model.AccessType)
   | 0, _ => exact h.pt_walk0 vpn ac p hp mxr sum base global hw
   | 1, _ => exact h.pt_walk1 vpn ac p hp mxr sum base global hw
   | 2, _ => exact h.pt_walk2 vpn ac p hp mxr sum base global hw
+
+/-- A TLB fill through `tlbToSail`. -/
+theorem tlbToSail_set_some (X : Arch_Model.TLB) (k : Nat) (e : Arch_Model.TLB_Entry) :
+    Sail.vectorUpdate (tlbToSail X) k (some (entryToSail e)) = tlbToSail (X.setIfInBounds k (some e)) := by
+  apply Vector.ext
+  intro j hj
+  simp only [Sail.vectorUpdate, Vector.set!_eq_setIfInBounds, tlbToSail, Vector.getElem_map,
+    Vector.getElem_setIfInBounds]
+  split <;> rfl
+
+/-! ## The TLB -/
+
+/-- Sail's TLB index is `Arch_Model`'s. -/
+theorem tlb_hash_eq (vpn : BitVec 27) : tlb_hash 39 vpn = Arch_Model.tlb_hash vpn := by
+  simp [tlb_hash, Arch_Model.tlb_hash, Sail.BitVec.extractLsb, Sail.BitVec.toNatInt]
+  omega
+
+theorem tlb_hash_lt (vpn : BitVec 27) : Arch_Model.tlb_hash vpn < 64 := by
+  simp only [Arch_Model.tlb_hash]; exact (vpn.extractLsb 5 0).isLt
+
+theorem tlbToSail_getN (X : Arch_Model.TLB) (k : Nat) (hk : k < 64) :
+    (tlbToSail X)[k]! = Option.map entryToSail X[k]! := by
+  rw [getElem!_pos (tlbToSail X) k hk, getElem!_pos X k hk]
+  simp [tlbToSail]
+
+theorem match_eq (e : Arch_Model.TLB_Entry) (asid : BitVec 16) (vpn : BitVec 27) :
+    match_TLB_Entry (entryToSail e) asid (sign_extend (m := (57 -i 12)) vpn) =
+      Arch_Model.match_TLB_Entry e asid (vpn.signExtend 45) := by
+  simp [match_TLB_Entry, Arch_Model.match_TLB_Entry, entryToSail, sign_extend, Sail.BitVec.signExtend]
+
+/-- **Sail's TLB lookup is `Arch_Model`'s**, the state unchanged. -/
+theorem Rel.lookup_TLB (h : Rel a s) (asid : BitVec 16) (vpn : BitVec 27) :
+    LeanRV64IMAC.Functions.lookup_TLB 39 asid vpn s =
+      .ok ((Arch_Model.lookup_TLB a asid vpn).map (fun q => (q.1, entryToSail q.2))) s := by
+  have ht := h.readReg .tlb _ rfl
+  dev_rw [LeanRV64IMAC.Functions.lookup_TLB, ht, tlb_hash_eq, tlbToSail_getN a.tlb _ (tlb_hash_lt vpn)]
+  unfold Arch_Model.lookup_TLB
+  dsimp only
+  cases a.tlb[Arch_Model.tlb_hash vpn]! with
+  | none => rfl
+  | some e =>
+    simp only [Option.map_some, match_eq]
+    split <;> rfl
+
+
+/-- **Sail's TLB fill is `Arch_Model`'s**, at each level a walk ends at (0, 1, 2). -/
+theorem Rel.add_to_TLB0 (h : Rel a s) (asid : BitVec 16) (vpn : BitVec 27) (ppn : BitVec 44) (pte : BitVec 64)
+    (pa : BitVec 64) (g : Bool) :
+    LeanRV64IMAC.Functions.add_to_TLB 39 asid vpn ppn pte (.Physaddr pa) 0 g s =
+      .ok () (s.setReg .tlb (tlbToSail (Arch_Model.add_to_TLB a asid vpn ppn pte pa 0 g).tlb)) := by
+  have ht := h.readReg .tlb _ rfl
+  unfold LeanRV64IMAC.Functions.add_to_TLB Arch_Model.add_to_TLB
+  dsimp only [Nat.reduceBEq, decide_false, decide_true, ite_ff, ite_dec39, Int.reduceMul, Int.reduceToNat,
+    Int.reduceSub, Int.cast_ofNat_Int, Nat.reduceMul]
+  dev_rw [ht]
+  rw [← tlbToSail_set_some, tlb_hash_eq]
+  congr 3
+
+theorem Rel.add_to_TLB1 (h : Rel a s) (asid : BitVec 16) (vpn : BitVec 27) (ppn : BitVec 44) (pte : BitVec 64)
+    (pa : BitVec 64) (g : Bool) :
+    LeanRV64IMAC.Functions.add_to_TLB 39 asid vpn ppn pte (.Physaddr pa) 1 g s =
+      .ok () (s.setReg .tlb (tlbToSail (Arch_Model.add_to_TLB a asid vpn ppn pte pa 1 g).tlb)) := by
+  have ht := h.readReg .tlb _ rfl
+  unfold LeanRV64IMAC.Functions.add_to_TLB Arch_Model.add_to_TLB
+  dsimp only [Nat.reduceBEq, decide_false, decide_true, ite_ff, ite_dec39, Int.reduceMul, Int.reduceToNat,
+    Int.reduceSub, Int.cast_ofNat_Int, Nat.reduceMul]
+  dev_rw [ht]
+  rw [← tlbToSail_set_some, tlb_hash_eq]
+  congr 3
+  all_goals done
+
+theorem Rel.add_to_TLB2 (h : Rel a s) (asid : BitVec 16) (vpn : BitVec 27) (ppn : BitVec 44) (pte : BitVec 64)
+    (pa : BitVec 64) (g : Bool) :
+    LeanRV64IMAC.Functions.add_to_TLB 39 asid vpn ppn pte (.Physaddr pa) 2 g s =
+      .ok () (s.setReg .tlb (tlbToSail (Arch_Model.add_to_TLB a asid vpn ppn pte pa 2 g).tlb)) := by
+  have ht := h.readReg .tlb _ rfl
+  unfold LeanRV64IMAC.Functions.add_to_TLB Arch_Model.add_to_TLB
+  dsimp only [Nat.reduceBEq, decide_false, decide_true, ite_ff, ite_dec39, Int.reduceMul, Int.reduceToNat,
+    Int.reduceSub, Int.cast_ofNat_Int, Nat.reduceMul]
+  dev_rw [ht]
+  rw [← tlbToSail_set_some, tlb_hash_eq]
+  congr 3
+  all_goals done
+
+
+/-- `Arch_Model`'s translation result (a page number or a walk error) as Sail's. -/
+def xlToSail : Arch_Model.Result (BitVec 44) Arch_Model.PTW_Error → Sail.Result (BitVec 44 × Unit) (PTW_Error × Unit)
+  | .Ok v => .Ok (v, ())
+  | .Err e => .Err (ptwErrToSail e, ())
+
+theorem upd_isNone (pte : BitVec 64) (ac : Arch_Model.AccessType) :
+    (update_PTE_Bits (k_pte_size := 64) pte (accToSail ac)).isNone = (Arch_Model.update_PTE_Bits pte ac).isNone := by
+  cases ac <;> simp [update_PTE_Bits, Arch_Model.update_PTE_Bits, accToSail, _get_PTE_Flags_D, _get_PTE_Flags_A,
+    Arch_Model._get_PTE_Flags_D, Arch_Model._get_PTE_Flags_A, Sail.BitVec.extractLsb, Mk_PTE_Flags] <;>
+    split <;> simp
+
+theorem flags_hit (e : Arch_Model.TLB_Entry) :
+    Mk_PTE_Flags (Sail.BitVec.extractLsb (tlb_get_pte 8 (entryToSail e)) 7 0) = BitVec.extractLsb 7 0 e.pte := by
+  apply BitVec.eq_of_toNat_eq
+  simp [Mk_PTE_Flags, tlb_get_pte, entryToSail, Sail.BitVec.extractLsb]
+
+theorem upd_hit (e : Arch_Model.TLB_Entry) (ac : Arch_Model.AccessType) :
+    (update_PTE_Bits (tlb_get_pte 8 (entryToSail e)) (accToSail ac)).isNone =
+      (Arch_Model.update_PTE_Bits e.pte ac).isNone := by
+  unfold update_PTE_Bits Arch_Model.update_PTE_Bits
+  rw [flags_hit]
+  cases ac <;> simp [accToSail, _get_PTE_Flags_D, _get_PTE_Flags_A, Arch_Model._get_PTE_Flags_D,
+    Arch_Model._get_PTE_Flags_A, Sail.BitVec.extractLsb] <;> split <;> simp
+
+theorem ppn_hit (e : Arch_Model.TLB_Entry) (vpn : BitVec 27) :
+    tlb_get_ppn 39 (entryToSail e) vpn = Arch_Model.tlb_get_ppn e vpn := by
+  simp [tlb_get_ppn, Arch_Model.tlb_get_ppn, entryToSail, sign_extend, zero_extend, trunc, Sail.BitVec.signExtend,
+    Sail.BitVec.zeroExtend, Sail.BitVec.truncate]
+
+/-- **Sail's translation on a TLB hit is `Arch_Model`'s.** -/
+theorem translate_TLB_hit_eq (asid : BitVec 16) (vpn : BitVec 27) (ac : Arch_Model.AccessType) (p : LIFTRV.Priv)
+    (hp : p ≠ .machine) (mxr sum : Bool) (idx : Nat) (e : Arch_Model.TLB_Entry) (s : St) :
+    LeanRV64IMAC.Functions.translate_TLB_hit 39 asid vpn (accToSail ac) (privToSail p) mxr sum () idx
+        (entryToSail e) s =
+      .ok (xlToSail (Arch_Model.translate_TLB_hit e vpn ac p mxr sum)) s := by
+  unfold LeanRV64IMAC.Functions.translate_TLB_hit Arch_Model.translate_TLB_hit
+  dsimp only [Nat.reduceBEq, decide_false, decide_true, ite_ff, ite_dec39]
+  dev_rw [check_PTE_permission_eq _ _ hp, flags_hit]
+  have hu := upd_hit e ac
+  rcases Bool.eq_false_or_eq_true (Arch_Model.check_PTE_permission ac p mxr sum (BitVec.extractLsb 7 0 e.pte))
+    with hc | hc <;> simp only [hc, ite_true, ite_false, Bool.not_true, Bool.not_false, Bool.false_eq_true]
+  · cases hs : update_PTE_Bits (tlb_get_pte 8 (entryToSail e)) (accToSail ac) <;>
+      cases ha : Arch_Model.update_PTE_Bits e.pte ac <;> rw [hs, ha] at hu <;> simp at hu <;>
+      dev_rw [xlToSail, ppn_hit, plat_enable_dirty_update, LeanRV64IMAC.Functions.not, ptwErrToSail, Bool.not_false]
+  · dev_rw [xlToSail, ptwErrToSail, ext_get_ptw_error]
+
+theorem Rel.add_to_TLB (h : Rel a s) (asid : BitVec 16) (vpn : BitVec 27) (ppn : BitVec 44) (pte : BitVec 64)
+    (pa : BitVec 64) (level : Nat) (hl : level ≤ 2) (g : Bool) :
+    LeanRV64IMAC.Functions.add_to_TLB 39 asid vpn ppn pte (.Physaddr pa) level g s =
+      .ok () (s.setReg .tlb (tlbToSail (Arch_Model.add_to_TLB a asid vpn ppn pte pa level g).tlb)) := by
+  match level, hl with
+  | 0, _ => exact h.add_to_TLB0 asid vpn ppn pte pa g
+  | 1, _ => exact h.add_to_TLB1 asid vpn ppn pte pa g
+  | 2, _ => exact h.add_to_TLB2 asid vpn ppn pte pa g
+
+theorem arch_pt_walk_level (vpn : BitVec 27) (ac : Arch_Model.AccessType) (p : LIFTRV.Priv) (mxr sum : Bool) :
+    ∀ (level : Nat) (base : BitVec 44) (g : Bool) (o : Arch_Model.PTW_Output),
+      Arch_Model.pt_walk a vpn ac p mxr sum base level g = .Ok o → o.level ≤ level := by
+  intro level
+  induction level with
+  | zero =>
+    intro base g o ho
+    rw [Arch_Model.pt_walk] at ho
+    dsimp only at ho
+    repeat' split at ho
+    all_goals (first | (cases ho; done) | (simp only [Arch_Model.Result.Ok.injEq] at ho; subst ho; simp) | skip)
+  | succ l ih =>
+    intro base g o ho
+    rw [Arch_Model.pt_walk] at ho
+    dsimp only at ho
+    repeat' split at ho
+    all_goals (first | (cases ho; done) | (simp only [Arch_Model.Result.Ok.injEq] at ho; subst ho; simp) |
+      (have := ih _ _ _ ho; omega) | skip)
+
+theorem ite_tt {α : Sort _} (x y : α) : (if true = true then x else y) = x := rfl
+
+theorem upd_walk (pte : pte_bits 39) (ac : Arch_Model.AccessType) :
+    (update_PTE_Bits pte (accToSail ac)).isNone = (Arch_Model.update_PTE_Bits pte ac).isNone := by
+  cases ac <;> simp [update_PTE_Bits, Arch_Model.update_PTE_Bits, accToSail, _get_PTE_Flags_D, _get_PTE_Flags_A,
+    Arch_Model._get_PTE_Flags_D, Arch_Model._get_PTE_Flags_A, Sail.BitVec.extractLsb, Mk_PTE_Flags] <;>
+    split <;> simp
+
+/-- **Sail's translation on a TLB miss is `Arch_Model`'s**: the walk from level 2, the fill. -/
+theorem Rel.translate_TLB_miss (h : Rel a s) (asid : BitVec 16) (base : BitVec 44) (vpn : BitVec 27)
+    (ac : Arch_Model.AccessType) (p : LIFTRV.Priv) (hp : p ≠ .machine) (mxr sum : Bool) (hw : WalkOK a vpn base 2) :
+    LeanRV64IMAC.Functions.translate_TLB_miss 39 asid base vpn (accToSail ac) (privToSail p) mxr sum () s =
+      .ok (xlToSail (Arch_Model.translate_TLB_miss a asid base vpn ac p mxr sum).1)
+        (s.setReg .tlb (tlbToSail (Arch_Model.translate_TLB_miss a asid base vpn ac p mxr sum).2.tlb)) := by
+  have hself : s.setReg .tlb (tlbToSail a.tlb) = s := St.setReg_self s .tlb _ h.tlb_get
+  unfold LeanRV64IMAC.Functions.translate_TLB_miss Arch_Model.translate_TLB_miss
+  dsimp only [Nat.reduceBEq, decide_false, decide_true, ite_ff, ite_tt, ite_dec39]
+  dev_rw [h.pt_walk vpn ac p hp mxr sum base 2 (by omega) false hw]
+  have hlev := arch_pt_walk_level (a := a) vpn ac p mxr sum 2 base false
+  cases hwk : Arch_Model.pt_walk a vpn ac p mxr sum base 2 false with
+  | Err f => dev_rw [walkToSail, xlToSail, hself]
+  | Ok o =>
+    have hl := hlev o hwk
+    have hu := upd_walk o.pte ac
+    dev_rw [walkToSail]
+    cases hs : update_PTE_Bits (o.pte : pte_bits 39) (accToSail ac) <;>
+      cases ha : Arch_Model.update_PTE_Bits o.pte ac <;> rw [hs, ha] at hu <;> simp at hu
+    · dev_rw [ha, h.add_to_TLB asid vpn o.ppn o.pte o.pteAddr o.level hl o.global, xlToSail]
+    · dev_rw [ha, xlToSail, ptwErrToSail, plat_enable_dirty_update, LeanRV64IMAC.Functions.not, Bool.not_false,
+        hself]
+
+
+/-- **Sail's `translate` is `Arch_Model`'s**: the lookup, then the hit or the miss. -/
+theorem Rel.translate (h : Rel a s) (asid : BitVec 16) (base : BitVec 44) (vpn : BitVec 27)
+    (ac : Arch_Model.AccessType) (p : LIFTRV.Priv) (hp : p ≠ .machine) (mxr sum : Bool) (hw : WalkOK a vpn base 2) :
+    LeanRV64IMAC.Functions.translate 39 asid base vpn (accToSail ac) (privToSail p) mxr sum () s =
+      .ok (xlToSail (Arch_Model.translate a asid base vpn ac p mxr sum).1)
+        (s.setReg .tlb (tlbToSail (Arch_Model.translate a asid base vpn ac p mxr sum).2.tlb)) := by
+  have hself : s.setReg .tlb (tlbToSail a.tlb) = s := St.setReg_self s .tlb _ h.tlb_get
+  unfold LeanRV64IMAC.Functions.translate Arch_Model.translate
+  dev_rw [h.lookup_TLB asid vpn]
+  cases hl : Arch_Model.lookup_TLB a asid vpn with
+  | none => exact h.translate_TLB_miss asid base vpn ac p hp mxr sum hw
+  | some q =>
+    obtain ⟨i, e⟩ := q
+    dev_rw [Option.map_some, translate_TLB_hit_eq asid vpn ac p hp mxr sum i e s, hself]
+
+/-- `Arch_Model`'s translation result as Sail's `translateAddr`'s. -/
+def xaToSail : Arch_Model.Result (BitVec 64) Arch_Model.ExceptionType → Sail.Result (physaddr × Unit) (ExceptionType × Unit)
+  | .Ok v => .Ok (.Physaddr v, ())
+  | .Err e => .Err (excToSail e, ())
+
+theorem translationException_eq (ac : Arch_Model.AccessType) (f : Arch_Model.PTW_Error) :
+    LeanRV64IMAC.Functions.translationException (accToSail ac) (ptwErrToSail f) =
+      excToSail (Arch_Model.translationException ac f) := by
+  cases ac <;> cases f <;> rfl
+
+theorem effPrivA_acc (ac : Arch_Model.AccessType) (a : Arch_Model.Machine) :
+    effPrivA (accToSail ac) a = Arch_Model.effectivePrivilege ac a.csr.mstatus a.priv := by
+  cases ac <;> rfl
+
+theorem sv39_ne_bare : (SATPMode.Sv39 == SATPMode.Bare) = false := rfl
+theorem width_sv39 (s : St) : satp_mode_width_forwards SATPMode.Sv39 s = .ok 39 s := rfl
+theorem satp_asid64 (v : BitVec 64) : satp_to_asid v = _get_Satp64_Asid v := rfl
+theorem satp_ppn64 (v : BitVec 64) : satp_to_ppn v = _get_Satp64_PPN v := rfl
+theorem sw64 (x : BitVec 64) : BitVec.setWidth (if decide (39 = 32) = true then 32 else 64) x = x := rfl
+theorem asid_sw (x : BitVec 64) :
+    Arch_Model._get_Satp64_Asid (BitVec.setWidth (if decide (39 = 32) = true then 32 else 64) x) =
+      Arch_Model._get_Satp64_Asid x := rfl
+theorem ppn_sw (x : BitVec 64) :
+    Arch_Model._get_Satp64_PPN (BitVec.setWidth (if decide (39 = 32) = true then 32 else 64) x) =
+      Arch_Model._get_Satp64_PPN x := rfl
+theorem invalid_addr_eq (ac : Arch_Model.AccessType) :
+    LeanRV64IMAC.Functions.translationException (accToSail ac) (PTW_Error.PTW_Invalid_Addr ()) =
+      excToSail (Arch_Model.translationException ac .PTW_Invalid_Addr) := by
+  cases ac <;> rfl
+theorem bits_va (v : BitVec 64) : bits_of_virtaddr (.Virtaddr v) = v := rfl
+theorem get_asid_eq (v : BitVec 64) : _get_Satp64_Asid v = Arch_Model._get_Satp64_Asid v := rfl
+theorem get_ppn_eq (v : BitVec 64) : _get_Satp64_PPN v = Arch_Model._get_Satp64_PPN v := rfl
+theorem get_mxr_eq (v : BitVec 64) : _get_Mstatus_MXR v = Arch_Model._get_Mstatus_MXR v := rfl
+theorem get_sum_eq (v : BitVec 64) : _get_Mstatus_SUM v = Arch_Model._get_Mstatus_SUM v := rfl
+
+/-- **Sail's `translateAddr` in Sv39 mode is `Arch_Model`'s**, the state with `Arch_Model`'s TLB after it. -/
+theorem Rel.translateAddr_sv39 (h : Rel a s) (ac : Arch_Model.AccessType) (v : BitVec 64)
+    (hm : Arch_Model.translationMode a (Arch_Model.effectivePrivilege ac a.csr.mstatus a.priv) = .Sv39)
+    (hw : WalkOK a (BitVec.extractLsb 38 12 (BitVec.extractLsb 38 0 v)) (Arch_Model._get_Satp64_PPN a.csr.satp) 2) :
+    LeanRV64IMAC.Functions.translateAddr (.Virtaddr v) (accToSail ac) s =
+      .ok (xaToSail (Arch_Model.translateAddr a v ac).1)
+        (s.setReg .tlb (tlbToSail (Arch_Model.translateAddr a v ac).2.tlb)) := by
+  have hself : s.setReg .tlb (tlbToSail a.tlb) = s := St.setReg_self s .tlb _ h.tlb_get
+  have hmode := h.translationMode (effPrivA (accToSail ac) a)
+  rw [effPrivA_acc, hm] at hmode
+  unfold LeanRV64IMAC.Functions.translateAddr Arch_Model.translateAddr
+  have hp : Arch_Model.effectivePrivilege ac a.csr.mstatus a.priv ≠ .machine := by
+    intro he; rw [he] at hm; simp [Arch_Model.translationMode] at hm
+  dev_rw [h.readReg .mstatus _ rfl, h.readReg .cur_privilege _ rfl, h.effectivePrivilege, effPrivA_acc, hmode, hm,
+    modeToSail, sv39_ne_bare, width_sv39, get_satp]
+  dsimp only [Int.reduceSub, Int.reduceToNat, Nat.reduceSub, Nat.reduceAdd, decide_false, ite_dec39, Nat.reduceBEq,
+    LeanRV64IMAC.Functions.pagesize_bits, Int.cast_ofNat_Int]
+  have z16 : ∀ x : BitVec 16, BitVec.zeroExtend 16 x = x := fun x => BitVec.setWidth_eq x
+  have ppn44 : ∀ x : BitVec 64, BitVec.setWidth 44 (Arch_Model._get_Satp64_PPN x) = Arch_Model._get_Satp64_PPN x :=
+    fun x => BitVec.setWidth_eq _
+  dev_rw [get_satp, h.readReg .satp _ rfl, LeanRV64IMAC.Functions.xlen, Int.reduceBEq, Nat.reduceBEq, Bool.false_or,
+    Bool.or_true, assert_true, bits_va, satp_asid64, satp_ppn64, BitVec.setWidth_eq, zero_extend, Sail.BitVec.zeroExtend,
+    get_asid_eq, get_ppn_eq, get_mxr_eq, get_sum_eq, h.readReg .mstatus _ rfl, sign_extend, Sail.BitVec.signExtend,
+    Sail.BitVec.extractLsb, asid_sw, ppn_sw, z16, ppn44, init_ext_ptw, h.translate _ _ _ ac _ hp _ _ hw]
+  by_cases hv : (v != BitVec.signExtend 64 (BitVec.extractLsb 38 0 v)) = true
+  · dev_rw [hv, xaToSail, invalid_addr_eq, init_ext_ptw, hself]
+  · simp only [hv, Bool.false_eq_true, ite_false]
+    rcases hT : Arch_Model.translate a (Arch_Model._get_Satp64_Asid a.csr.satp) (Arch_Model._get_Satp64_PPN a.csr.satp)
+        (BitVec.extractLsb 38 12 (BitVec.extractLsb 38 0 v)) ac (Arch_Model.effectivePrivilege ac a.csr.mstatus a.priv)
+        (Arch_Model._get_Mstatus_MXR a.csr.mstatus == 1#1) (Arch_Model._get_Mstatus_SUM a.csr.mstatus == 1#1)
+      with ⟨r, m'⟩
+    cases r <;> dev_rw [hT, xlToSail, xaToSail, translationException_eq]
+    rfl
+
+
+/-- Under `Inv`, `Arch_Model`'s translation mode is Bare or Sv39. -/
+theorem Rel.translationMode_cases (h : Rel a s) (p : LIFTRV.Priv) :
+    Arch_Model.translationMode a p = .Bare ∨ Arch_Model.translationMode a p = .Sv39 := by
+  unfold Arch_Model.translationMode
+  split
+  · exact Or.inl rfl
+  · rcases h.inv.satp with hs | hs <;> rw [hs]
+    · exact Or.inl rfl
+    · exact Or.inr rfl
+
+/-- **Sail's `translateAddr` is `Arch_Model`'s, under `Rel`**, in every translation mode the state holds (Bare or
+Sv39), for every access type: the result, as Sail's, and the state with `Arch_Model`'s TLB after it, when the Sv39
+walk it may take reads only RAM outside the windows (`WalkOK`). -/
+theorem Rel.translateAddr_eq (h : Rel a s) (ac : Arch_Model.AccessType) (v : BitVec 64)
+    (hw : Arch_Model.translationMode a (Arch_Model.effectivePrivilege ac a.csr.mstatus a.priv) = .Sv39 →
+      WalkOK a (BitVec.extractLsb 38 12 (BitVec.extractLsb 38 0 v)) (Arch_Model._get_Satp64_PPN a.csr.satp) 2) :
+    LeanRV64IMAC.Functions.translateAddr (.Virtaddr v) (accToSail ac) s =
+      .ok (xaToSail (Arch_Model.translateAddr a v ac).1)
+        (s.setReg .tlb (tlbToSail (Arch_Model.translateAddr a v ac).2.tlb)) := by
+  rcases h.translationMode_cases (Arch_Model.effectivePrivilege ac a.csr.mstatus a.priv) with hm | hm
+  · have hself : s.setReg .tlb (tlbToSail a.tlb) = s := St.setReg_self s .tlb _ h.tlb_get
+    have e := h.translateAddr_bare (accToSail ac) v (by rw [effPrivA_acc]; exact hm)
+    rw [e]
+    simp only [Arch_Model.translateAddr, hm, xaToSail, hself]
+  · exact h.translateAddr_sv39 ac v hm (hw hm)
 
 end LIFTRV64Sail.Sail_Bridge
