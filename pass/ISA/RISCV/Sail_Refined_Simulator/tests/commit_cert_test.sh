@@ -41,8 +41,9 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import toy_cp
 
-def spec(ph, pc, insn, ld, acc, rsp):
-    """(ok, tag, o1..o4, next flops) of LIFT.Commit.spec CommitToy.sem (CommitToy.lean), 2-bit words"""
+def spec(ph, pc, insn, ld, acc, o, rsp):
+    """(ok, tag, o1..o8, next flops) of LIFT.Commit.spec CommitToy.sem 2 (CommitToy.lean), 2-bit words;
+    o is the order (the instructions retired so far, modulo 4)"""
     m = 3
     def ret(w, d):
         if w == 3: return (0, 0, 1, 0)
@@ -50,16 +51,19 @@ def spec(ph, pc, insn, ld, acc, rsp):
         if w == 1: return (1, d, 0, (pc + 1) & m)
         return (0, 0, 0, (pc + 1) & m)
     if ph == 3:
-        return [0, 3, 0, 0, 0, 0], None
+        return [0, 3, 0, 0, 0, 0, 0, 0, 0, 0], None
     if ph == 0:
-        return [1, 0, pc, 0, 0, 0], (1, pc, rsp, ld, acc)
+        # fetch: the pc, the order, mode 3 (M), ixl 1 (32 bits), no interrupt
+        return [1, 0, pc, 0, 0, 0, o, 3, 1, 0], (1, pc, rsp, ld, acc, o)
     if ph == 1:
         a = (acc, 1, 0, 0) if insn == 1 else (pc, 0, 1, acc) if insn == 2 else (0, 0, 0, 0)
-        return [1, 1] + list(a), (2, pc, insn, rsp, acc)
+        r = (0, 0, 0, 0) if insn == 3 else (1, acc, 0, 0)   # every instruction but HALT reads acc as register 1
+        return [1, 1] + list(a) + list(r), (2, pc, insn, rsp, acc, o)
     rd, v, t, pn = ret(insn, ld)
+    o1 = (o + 1) & m   # the retirement counts the instruction
     if t:
-        return [1, 2, 0, 0, 1, 0], (3, 0, 0, 0, 0)
-    return [1, 2, rd & m, v, 0, pn], (0, pn, 0, 0, v if rd == 1 else acc)
+        return [1, 2, 0, 0, 1, 0, 1, 0, 0, 0], (3, 0, 0, 0, 0, o1)
+    return [1, 2, rd & m, v, 0, pn, 0, 0, 0, 0], (0, pn, 0, 0, v if rd == 1 else acc, o1)
 
 def check(c):
     bad = 0
@@ -68,16 +72,17 @@ def check(c):
             for insn in range(4):
                 for ld in range(4):
                     for acc in range(4):
-                        for rsp in range(4):
-                            outs, nxt, _ = c.run([ph, pc, insn, ld, acc], [0, rsp])
-                            want, wn = spec(ph, pc, insn, ld, acc, rsp)
-                            if outs[0] != want[0] or (want[0] and (list(outs) != want or list(nxt) != list(wn))):
-                                bad += 1
+                        for o in range(4):
+                            for rsp in range(4):
+                                outs, nxt, _ = c.run([ph, pc, insn, ld, acc, o], [0, rsp])
+                                want, wn = spec(ph, pc, insn, ld, acc, o, rsp)
+                                if outs[0] != want[0] or (want[0] and (list(outs) != want or list(nxt) != list(wn))):
+                                    bad += 1
     return bad
 
 c = toy_cp.build()
 b = check(c)
-print(f'toy_cp selftest: 4096 states and responses, {b} differences')
+print(f'toy_cp selftest: 16384 states and responses, {b} differences')
 real = c.run
 def wrong(flops, inputs):
     outs, nxt, x = real(flops, inputs)
@@ -93,7 +98,7 @@ PY
 bad=$(grep -n -E '\bsorry\b|native_decide|bv_decide|^\s*axiom\b|implemented_by' "$C"/*.lean \
   "$SH"/LIFT/Commit*.lean "$SH"/LIFT/CertBV*.lean | head -3)
 [[ -z "$bad" ]] || fail "a forbidden word: $bad"
-texts="C_toy's 7 generated files are toy_cp.py's; its Python semantics equal the toy's commit spec on 4096 states and responses, the control caught; no sorry/native_decide/bv_decide/axiom"
+texts="C_toy's 7 generated files are toy_cp.py's; its Python semantics equal the toy's commit spec on 16384 states and responses, the control caught; no sorry/native_decide/bv_decide/axiom"
 if [[ "$MODE" == --text-only ]]; then
   echo "PASS commit_cert_test: $texts (text only)"
   exit 0

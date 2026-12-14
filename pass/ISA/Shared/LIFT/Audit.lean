@@ -141,7 +141,12 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 -- memory obey its environment, on the spec's events and on the certificate's words)
 #audit_axioms LIFT.Commit.setWidth_setWidth_le
 #audit_axioms LIFT.Commit.insn_step
+#audit_axioms LIFT.Commit.View.cref_runN
+#audit_axioms LIFT.Commit.View.cref_trace
+#audit_axioms LIFT.Commit.View.cref_trace_recs
+#audit_axioms LIFT.Commit.View.cengine_sound
 #audit_axioms LIFT.Commit.View.step_of
+#audit_axioms LIFT.Commit.View.cref_step
 #audit_axioms LIFT.Commit.View.refines
 #audit_axioms LIFT.Commit.View.annot
 #audit_axioms LIFT.Commit.View.stream
@@ -159,6 +164,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.Commit.envInts_eq
 -- through a certificate of the commit spec (`hP` and `hEP` of `fast_rtl_streams`, once per profile)
 #audit_axioms LIFT.Commit.View.step_ofC
+#audit_axioms LIFT.Commit.View.cstepC
 #audit_axioms LIFT.Commit.View.refinesC
 #audit_axioms LIFT.Commit.View.annotC
 #audit_axioms LIFT.Commit.View.streamC
@@ -177,5 +183,6 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.CommitToy.mkSt_eq
 #audit_axioms LIFT.CommitToy.toy_spec
 #audit_axioms LIFT.CommitToy.oneToOne
+#audit_axioms LIFT.CommitToy.hstep
 #audit_axioms LIFT.CommitToy.toy_start
 #audit_axioms LIFT.CommitToy.rtl_streams

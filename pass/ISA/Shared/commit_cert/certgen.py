@@ -11,6 +11,9 @@ the description's, one for one, and their Lean meanings are known terms:
   certificate operator (`LGraphOp`): `Op_Sum` (2: a + b, 1: a - b), `Op_And`, `Op_Or`, `Op_Xor`,
   `Op_Not`, `Op_Ror` (reduction or), `Op_EQ`, `Op_ULT`, `Op_SLT`, `Op_SHL`, `Op_SRA`, `Op_MuxBool`,
   `Op_Sext`, `Op_GetMask` (a contiguous bit field). Every operand of a node is an earlier slot.
+- `Circ.commit_outputs(...)`: the commit spec's eight observed words (fetch: pc, order, mode, ixl, intr;
+  mem: the access and the registers read; wb: the retirement and halt) as outputs `o1`..`o8`, each the
+  word of the current phase.
 - `Circ.literal(...)`: the certificate as a Lean literal (`DesignCert`), in lhd's literal form (the
   certificate half of `<top>_Lgraph.lean`, as `cert_module.py` cuts it). Its `.dcert` text is
   `Compiler.CertIO.renderCert` of the literal (`write_dcert.lean` writes it), so the text and the
@@ -187,6 +190,25 @@ class Circ:
         if name:
             self.name(acc, name)
         return acc
+
+    def commit_outputs(self, isF, isM, isX, fetch, mem, wb, w):
+        """The commit spec's observed words o1..o8 (`LIFT/Commit.lean`, `Obs.ints`), as outputs `o1`..`o8` of
+        width `w`: per word, the fetch phase's at fetch (`isF`), the mem phase's at mem (`isM`), the wb
+        phase's at wb (`isX`), else 0. `fetch`: [pc, order, mode, ixl, intr] (words 1, 5, 6, 7, 8); `mem`:
+        [addr, rmask, wmask, wdata, rs1, rs1 value, rs2, rs2 value] (words 1..8); `wb`: [rd, value, trap,
+        pc_next, halt] (words 1..5); each a signal (zero-extended to `w`) or None for 0."""
+        z = self.const(w, 0)
+
+        def fit(x):
+            if x is None:
+                return z
+            return x if x.w == w else self.zext(x, w)
+        fp = (fetch + [None] * 5)[:5]
+        f = [fp[0], None, None, None, fp[1], fp[2], fp[3], fp[4]]
+        m = (mem + [None] * 8)[:8]
+        x = (wb + [None] * 8)[:8]
+        for k in range(8):
+            self.output(f'o{k + 1}', self.mux(isF, self.mux(isM, self.mux(isX, z, fit(x[k])), fit(m[k])), fit(f[k])))
 
     def output(self, name, s):
         self.outputs.append((name, s))

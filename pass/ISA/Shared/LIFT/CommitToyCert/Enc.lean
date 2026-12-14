@@ -3,7 +3,7 @@
 # C_toy's states and events as its certificate sees them
 
 - `phCode`: the phase as C_toy's 2-bit flop `ph`;
-- `flops s`: C_toy's 5 flops of the commit state `s` (ph, pc, insn, ld, acc), each the encoding
+- `flops s`: C_toy's 6 flops of the commit state `s` and its order (ph, pc, insn, ld, acc, ord), each the encoding
   (`OpSpec.enc`) of its field; `encode s`, that state as the refinement checker's spec state;
 - `input r`: the certificate's inputs (clk, rsp) for an event with response `r`.
 
@@ -24,11 +24,11 @@ def phCode : Phase → BitVec 2
   | .halt => 3
 
 /-- C_toy's flops of a commit state, in the certificate's order. -/
-def flops (s : St LIFT.CommitToy.TA 2 2) : List BV :=
-  [enc (phCode s.ph), enc s.a.pc, enc s.insn, enc s.ld, enc s.a.acc]
+def flops (s : St LIFT.CommitToy.TA 2 2 × BitVec 2) : List BV :=
+  [enc (phCode s.1.ph), enc s.1.a.pc, enc s.1.insn, enc s.1.ld, enc s.1.a.acc, enc s.2]
 
 /-- The state map: a commit state as a spec state of the refinement checker. -/
-def encode (s : St LIFT.CommitToy.TA 2 2) : StateM := HDLProof.Kit.flopSt (flops s)
+def encode (s : St LIFT.CommitToy.TA 2 2 × BitVec 2) : StateM := HDLProof.Kit.flopSt (flops s)
 
 /-- The certificate's inputs for an event with response `r`: clk (unused) and rsp. -/
 def input (r : BitVec 2) : RuntimeInput := #[mk_bv 1 0, enc r]

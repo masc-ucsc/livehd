@@ -8,205 +8,292 @@ set_option linter.unusedVariables false
 namespace LIFT.CommitToyCP
 open OpSpec Compiler LIFT.CertBV
 
-def v10 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide ((phCode s.ph) = (0#2)))).setWidth 1
-def v11 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide ((phCode s.ph) = (1#2)))).setWidth 1
-def v12 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide ((phCode s.ph) = (2#2)))).setWidth 1
-def v13 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide ((phCode s.ph) = (3#2)))).setWidth 1
-def v14 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide (s.insn = (0#2)))).setWidth 1
-def v15 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide (s.insn = (1#2)))).setWidth 1
-def v16 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide (s.insn = (2#2)))).setWidth 1
-def v17 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide (s.insn = (3#2)))).setWidth 1
-def v18 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := s.a.pc.setWidth 2 + (1#2).setWidth 2
-def v19 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v16 s rv) ≠ 0#1 then s.a.pc.setWidth 2 else (0#2).setWidth 2
-def v20 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v15 s rv) ≠ 0#1 then s.a.acc.setWidth 2 else (v19 s rv).setWidth 2
-def v21 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v15 s rv) ≠ 0#1 then (1#2).setWidth 2 else (0#2).setWidth 2
-def v22 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v16 s rv) ≠ 0#1 then (1#2).setWidth 2 else (0#2).setWidth 2
-def v23 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v16 s rv) ≠ 0#1 then s.a.acc.setWidth 2 else (0#2).setWidth 2
-def v24 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 1 := orAll 1 [⟨1, (v14 s rv)⟩, ⟨1, (v15 s rv)⟩]
-def v25 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v24 s rv) ≠ 0#1 then (1#2).setWidth 2 else (0#2).setWidth 2
-def v26 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v15 s rv) ≠ 0#1 then s.ld.setWidth 2 else (0#2).setWidth 2
-def v27 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := s.a.acc.setWidth 2 + (1#2).setWidth 2
-def v28 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v14 s rv) ≠ 0#1 then (v27 s rv).setWidth 2 else (v26 s rv).setWidth 2
-def v29 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v17 s rv) ≠ 0#1 then (0#2).setWidth 2 else (v18 s rv).setWidth 2
-def v30 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 1 := ~~~((v13 s rv).setWidth 1)
-def v31 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then (v20 s rv).setWidth 2 else (v25 s rv).setWidth 2
-def v32 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v10 s rv) ≠ 0#1 then s.a.pc.setWidth 2 else (v31 s rv).setWidth 2
-def v33 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (v28 s rv).setWidth 2 else (0#2).setWidth 2
-def v34 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then (v21 s rv).setWidth 2 else (v33 s rv).setWidth 2
-def v35 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := orAll 2 [⟨1, (v17 s rv)⟩]
-def v36 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (v35 s rv).setWidth 2 else (0#2).setWidth 2
-def v37 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then (v22 s rv).setWidth 2 else (v36 s rv).setWidth 2
-def v38 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (v29 s rv).setWidth 2 else (0#2).setWidth 2
-def v39 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then (v23 s rv).setWidth 2 else (v38 s rv).setWidth 2
-def v40 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v17 s rv) ≠ 0#1 then (3#2).setWidth 2 else (0#2).setWidth 2
-def v41 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (v40 s rv).setWidth 2 else (3#2).setWidth 2
-def v42 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then (2#2).setWidth 2 else (v41 s rv).setWidth 2
-def v43 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v10 s rv) ≠ 0#1 then (1#2).setWidth 2 else (v42 s rv).setWidth 2
-def v44 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (v29 s rv).setWidth 2 else s.a.pc.setWidth 2
-def v45 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (0#2).setWidth 2 else s.insn.setWidth 2
-def v46 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v10 s rv) ≠ 0#1 then rv.setWidth 2 else (v45 s rv).setWidth 2
-def v47 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (0#2).setWidth 2 else s.ld.setWidth 2
-def v48 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then rv.setWidth 2 else (v47 s rv).setWidth 2
-def v49 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v24 s rv) ≠ 0#1 then (v28 s rv).setWidth 2 else s.a.acc.setWidth 2
-def v50 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v17 s rv) ≠ 0#1 then (0#2).setWidth 2 else (v49 s rv).setWidth 2
-def v51 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (v50 s rv).setWidth 2 else s.a.acc.setWidth 2
+def v11 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide ((phCode s.1.ph) = (0#2)))).setWidth 1
+def v12 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide ((phCode s.1.ph) = (1#2)))).setWidth 1
+def v13 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide ((phCode s.1.ph) = (2#2)))).setWidth 1
+def v14 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide ((phCode s.1.ph) = (3#2)))).setWidth 1
+def v15 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide (s.1.insn = (0#2)))).setWidth 1
+def v16 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide (s.1.insn = (1#2)))).setWidth 1
+def v17 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide (s.1.insn = (2#2)))).setWidth 1
+def v18 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 1 := (BitVec.ofBool (decide (s.1.insn = (3#2)))).setWidth 1
+def v19 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := s.1.a.pc.setWidth 2 + (1#2).setWidth 2
+def v20 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v17 s rv) ≠ 0#1 then s.1.a.pc.setWidth 2 else (0#2).setWidth 2
+def v21 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v16 s rv) ≠ 0#1 then s.1.a.acc.setWidth 2 else (v20 s rv).setWidth 2
+def v22 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v16 s rv) ≠ 0#1 then (1#2).setWidth 2 else (0#2).setWidth 2
+def v23 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v17 s rv) ≠ 0#1 then (1#2).setWidth 2 else (0#2).setWidth 2
+def v24 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v17 s rv) ≠ 0#1 then s.1.a.acc.setWidth 2 else (0#2).setWidth 2
+def v25 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v18 s rv) ≠ 0#1 then (0#2).setWidth 2 else (1#2).setWidth 2
+def v26 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v18 s rv) ≠ 0#1 then (0#2).setWidth 2 else s.1.a.acc.setWidth 2
+def v27 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 1 := orAll 1 [⟨1, (v15 s rv)⟩, ⟨1, (v16 s rv)⟩]
+def v28 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v27 s rv) ≠ 0#1 then (1#2).setWidth 2 else (0#2).setWidth 2
+def v29 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v16 s rv) ≠ 0#1 then s.1.ld.setWidth 2 else (0#2).setWidth 2
+def v30 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := s.1.a.acc.setWidth 2 + (1#2).setWidth 2
+def v31 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v15 s rv) ≠ 0#1 then (v30 s rv).setWidth 2 else (v29 s rv).setWidth 2
+def v32 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v18 s rv) ≠ 0#1 then (0#2).setWidth 2 else (v19 s rv).setWidth 2
+def v33 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 1 := ~~~((v14 s rv).setWidth 1)
+def v34 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := orAll 2 [⟨1, (v18 s rv)⟩]
+def v35 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := orAll 2 [⟨1, (v18 s rv)⟩]
+def v36 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (v28 s rv).setWidth 2 else (0#2).setWidth 2
+def v37 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (v21 s rv).setWidth 2 else (v36 s rv).setWidth 2
+def v38 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then s.1.a.pc.setWidth 2 else (v37 s rv).setWidth 2
+def v39 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (v31 s rv).setWidth 2 else (0#2).setWidth 2
+def v40 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (v22 s rv).setWidth 2 else (v39 s rv).setWidth 2
+def v41 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then (0#2).setWidth 2 else (v40 s rv).setWidth 2
+def v42 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (v34 s rv).setWidth 2 else (0#2).setWidth 2
+def v43 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (v23 s rv).setWidth 2 else (v42 s rv).setWidth 2
+def v44 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then (0#2).setWidth 2 else (v43 s rv).setWidth 2
+def v45 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (v32 s rv).setWidth 2 else (0#2).setWidth 2
+def v46 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (v24 s rv).setWidth 2 else (v45 s rv).setWidth 2
+def v47 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then (0#2).setWidth 2 else (v46 s rv).setWidth 2
+def v48 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (v35 s rv).setWidth 2 else (0#2).setWidth 2
+def v49 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (v25 s rv).setWidth 2 else (v48 s rv).setWidth 2
+def v50 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then s.2.setWidth 2 else (v49 s rv).setWidth 2
+def v51 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (0#2).setWidth 2 else (0#2).setWidth 2
+def v52 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (v26 s rv).setWidth 2 else (v51 s rv).setWidth 2
+def v53 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then (3#2).setWidth 2 else (v52 s rv).setWidth 2
+def v54 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (0#2).setWidth 2 else (0#2).setWidth 2
+def v55 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (0#2).setWidth 2 else (v54 s rv).setWidth 2
+def v56 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then (1#2).setWidth 2 else (v55 s rv).setWidth 2
+def v57 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (0#2).setWidth 2 else (0#2).setWidth 2
+def v58 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (0#2).setWidth 2 else (v57 s rv).setWidth 2
+def v59 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then (0#2).setWidth 2 else (v58 s rv).setWidth 2
+def v60 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v18 s rv) ≠ 0#1 then (3#2).setWidth 2 else (0#2).setWidth 2
+def v61 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (v60 s rv).setWidth 2 else (3#2).setWidth 2
+def v62 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then (2#2).setWidth 2 else (v61 s rv).setWidth 2
+def v63 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then (1#2).setWidth 2 else (v62 s rv).setWidth 2
+def v64 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (v32 s rv).setWidth 2 else s.1.a.pc.setWidth 2
+def v65 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (0#2).setWidth 2 else s.1.insn.setWidth 2
+def v66 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v11 s rv) ≠ 0#1 then rv.setWidth 2 else (v65 s rv).setWidth 2
+def v67 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (0#2).setWidth 2 else s.1.ld.setWidth 2
+def v68 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v12 s rv) ≠ 0#1 then rv.setWidth 2 else (v67 s rv).setWidth 2
+def v69 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v27 s rv) ≠ 0#1 then (v31 s rv).setWidth 2 else s.1.a.acc.setWidth 2
+def v70 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v18 s rv) ≠ 0#1 then (0#2).setWidth 2 else (v69 s rv).setWidth 2
+def v71 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (v70 s rv).setWidth 2 else s.1.a.acc.setWidth 2
+def v72 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := s.2.setWidth 2 + (1#2).setWidth 2
+def v73 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : BitVec 2 := if (v13 s rv) ≠ 0#1 then (v72 s rv).setWidth 2 else s.2.setWidth 2
 
 /-! The named wires. -/
 
 /-! The bit vector each slot holds, as a certificate value (`phi`). -/
-def phiT_0_1 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (phCode s.ph))
-def phiT_1_2 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc s.a.pc)
-def phiT_2_3 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc s.insn)
-def phiT_1_3 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 2 then phiT_1_2 s rv r else phiT_2_3 s rv r
-def phiT_0_3 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 1 then phiT_0_1 s rv r else phiT_1_3 s rv r
-def phiT_3_4 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc s.ld)
-def phiT_4_5 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc s.a.acc)
-def phiT_5_6 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc rv)
-def phiT_4_6 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_0_1 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (phCode s.1.ph))
+def phiT_1_2 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc s.1.a.pc)
+def phiT_0_2 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 1 then phiT_0_1 s rv r else phiT_1_2 s rv r
+def phiT_2_3 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc s.1.insn)
+def phiT_3_4 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc s.1.ld)
+def phiT_2_4 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 3 then phiT_2_3 s rv r else phiT_3_4 s rv r
+def phiT_0_4 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 2 then phiT_0_2 s rv r else phiT_2_4 s rv r
+def phiT_4_5 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc s.1.a.acc)
+def phiT_5_6 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc s.2)
+def phiT_4_6 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 5 then phiT_4_5 s rv r else phiT_5_6 s rv r
-def phiT_3_6 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 4 then phiT_3_4 s rv r else phiT_4_6 s rv r
-def phiT_0_6 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 3 then phiT_0_3 s rv r else phiT_3_6 s rv r
-def phiT_6_7 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (0#2))
-def phiT_7_8 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (1#2))
-def phiT_8_9 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (2#2))
-def phiT_7_9 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_6_7 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc rv)
+def phiT_7_8 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (0#2))
+def phiT_8_9 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (1#2))
+def phiT_7_9 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 8 then phiT_7_8 s rv r else phiT_8_9 s rv r
-def phiT_6_9 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_6_9 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 7 then phiT_6_7 s rv r else phiT_7_9 s rv r
-def phiT_9_10 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (3#2))
-def phiT_10_11 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v10 s rv))
-def phiT_9_11 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_4_9 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 6 then phiT_4_6 s rv r else phiT_6_9 s rv r
+def phiT_0_9 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 4 then phiT_0_4 s rv r else phiT_4_9 s rv r
+def phiT_9_10 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (2#2))
+def phiT_10_11 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (3#2))
+def phiT_9_11 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 10 then phiT_9_10 s rv r else phiT_10_11 s rv r
-def phiT_11_12 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v11 s rv))
-def phiT_12_13 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v12 s rv))
-def phiT_11_13 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_11_12 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v11 s rv))
+def phiT_12_13 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v12 s rv))
+def phiT_11_13 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 12 then phiT_11_12 s rv r else phiT_12_13 s rv r
-def phiT_9_13 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_9_13 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 11 then phiT_9_11 s rv r else phiT_11_13 s rv r
-def phiT_6_13 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 9 then phiT_6_9 s rv r else phiT_9_13 s rv r
-def phiT_0_13 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 6 then phiT_0_6 s rv r else phiT_6_13 s rv r
-def phiT_13_14 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v13 s rv))
-def phiT_14_15 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v14 s rv))
-def phiT_15_16 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v15 s rv))
-def phiT_14_16 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 15 then phiT_14_15 s rv r else phiT_15_16 s rv r
-def phiT_13_16 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 14 then phiT_13_14 s rv r else phiT_14_16 s rv r
-def phiT_16_17 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v16 s rv))
-def phiT_17_18 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v17 s rv))
-def phiT_18_19 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v18 s rv))
-def phiT_17_19 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 18 then phiT_17_18 s rv r else phiT_18_19 s rv r
-def phiT_16_19 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 17 then phiT_16_17 s rv r else phiT_17_19 s rv r
-def phiT_13_19 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 16 then phiT_13_16 s rv r else phiT_16_19 s rv r
-def phiT_19_20 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v19 s rv))
-def phiT_20_21 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v20 s rv))
-def phiT_21_22 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v21 s rv))
-def phiT_20_22 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_13_14 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v13 s rv))
+def phiT_14_15 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v14 s rv))
+def phiT_13_15 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 14 then phiT_13_14 s rv r else phiT_14_15 s rv r
+def phiT_15_16 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v15 s rv))
+def phiT_16_17 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v16 s rv))
+def phiT_17_18 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v17 s rv))
+def phiT_16_18 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 17 then phiT_16_17 s rv r else phiT_17_18 s rv r
+def phiT_15_18 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 16 then phiT_15_16 s rv r else phiT_16_18 s rv r
+def phiT_13_18 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 15 then phiT_13_15 s rv r else phiT_15_18 s rv r
+def phiT_9_18 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 13 then phiT_9_13 s rv r else phiT_13_18 s rv r
+def phiT_0_18 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 9 then phiT_0_9 s rv r else phiT_9_18 s rv r
+def phiT_18_19 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v18 s rv))
+def phiT_19_20 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v19 s rv))
+def phiT_18_20 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 19 then phiT_18_19 s rv r else phiT_19_20 s rv r
+def phiT_20_21 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v20 s rv))
+def phiT_21_22 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v21 s rv))
+def phiT_20_22 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 21 then phiT_20_21 s rv r else phiT_21_22 s rv r
-def phiT_19_22 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 20 then phiT_19_20 s rv r else phiT_20_22 s rv r
-def phiT_22_23 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v22 s rv))
-def phiT_23_24 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v23 s rv))
-def phiT_22_24 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_18_22 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 20 then phiT_18_20 s rv r else phiT_20_22 s rv r
+def phiT_22_23 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v22 s rv))
+def phiT_23_24 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v23 s rv))
+def phiT_22_24 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 23 then phiT_22_23 s rv r else phiT_23_24 s rv r
-def phiT_24_25 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v24 s rv))
-def phiT_25_26 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v25 s rv))
-def phiT_24_26 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 25 then phiT_24_25 s rv r else phiT_25_26 s rv r
-def phiT_22_26 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 24 then phiT_22_24 s rv r else phiT_24_26 s rv r
-def phiT_19_26 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 22 then phiT_19_22 s rv r else phiT_22_26 s rv r
-def phiT_13_26 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 19 then phiT_13_19 s rv r else phiT_19_26 s rv r
-def phiT_0_26 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 13 then phiT_0_13 s rv r else phiT_13_26 s rv r
-def phiT_26_27 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v26 s rv))
-def phiT_27_28 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v27 s rv))
-def phiT_28_29 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v28 s rv))
-def phiT_27_29 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_24_25 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v24 s rv))
+def phiT_25_26 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v25 s rv))
+def phiT_26_27 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v26 s rv))
+def phiT_25_27 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 26 then phiT_25_26 s rv r else phiT_26_27 s rv r
+def phiT_24_27 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 25 then phiT_24_25 s rv r else phiT_25_27 s rv r
+def phiT_22_27 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 24 then phiT_22_24 s rv r else phiT_24_27 s rv r
+def phiT_18_27 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 22 then phiT_18_22 s rv r else phiT_22_27 s rv r
+def phiT_27_28 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v27 s rv))
+def phiT_28_29 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v28 s rv))
+def phiT_27_29 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 28 then phiT_27_28 s rv r else phiT_28_29 s rv r
-def phiT_26_29 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 27 then phiT_26_27 s rv r else phiT_27_29 s rv r
-def phiT_29_30 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v29 s rv))
-def phiT_30_31 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v30 s rv))
-def phiT_31_32 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v31 s rv))
-def phiT_30_32 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_29_30 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v29 s rv))
+def phiT_30_31 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v30 s rv))
+def phiT_31_32 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v31 s rv))
+def phiT_30_32 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 31 then phiT_30_31 s rv r else phiT_31_32 s rv r
-def phiT_29_32 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_29_32 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 30 then phiT_29_30 s rv r else phiT_30_32 s rv r
-def phiT_26_32 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 29 then phiT_26_29 s rv r else phiT_29_32 s rv r
-def phiT_32_33 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v32 s rv))
-def phiT_33_34 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v33 s rv))
-def phiT_34_35 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v34 s rv))
-def phiT_33_35 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 34 then phiT_33_34 s rv r else phiT_34_35 s rv r
-def phiT_32_35 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 33 then phiT_32_33 s rv r else phiT_33_35 s rv r
-def phiT_35_36 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v35 s rv))
-def phiT_36_37 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v36 s rv))
-def phiT_35_37 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_27_32 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 29 then phiT_27_29 s rv r else phiT_29_32 s rv r
+def phiT_32_33 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v32 s rv))
+def phiT_33_34 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v33 s rv))
+def phiT_32_34 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 33 then phiT_32_33 s rv r else phiT_33_34 s rv r
+def phiT_34_35 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v34 s rv))
+def phiT_35_36 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v35 s rv))
+def phiT_36_37 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v36 s rv))
+def phiT_35_37 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 36 then phiT_35_36 s rv r else phiT_36_37 s rv r
-def phiT_37_38 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v37 s rv))
-def phiT_38_39 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v38 s rv))
-def phiT_37_39 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_34_37 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 35 then phiT_34_35 s rv r else phiT_35_37 s rv r
+def phiT_32_37 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 34 then phiT_32_34 s rv r else phiT_34_37 s rv r
+def phiT_27_37 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 32 then phiT_27_32 s rv r else phiT_32_37 s rv r
+def phiT_18_37 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 27 then phiT_18_27 s rv r else phiT_27_37 s rv r
+def phiT_0_37 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 18 then phiT_0_18 s rv r else phiT_18_37 s rv r
+def phiT_37_38 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v37 s rv))
+def phiT_38_39 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v38 s rv))
+def phiT_37_39 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 38 then phiT_37_38 s rv r else phiT_38_39 s rv r
-def phiT_35_39 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 37 then phiT_35_37 s rv r else phiT_37_39 s rv r
-def phiT_32_39 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 35 then phiT_32_35 s rv r else phiT_35_39 s rv r
-def phiT_26_39 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 32 then phiT_26_32 s rv r else phiT_32_39 s rv r
-def phiT_39_40 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v39 s rv))
-def phiT_40_41 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v40 s rv))
-def phiT_41_42 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v41 s rv))
-def phiT_40_42 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 41 then phiT_40_41 s rv r else phiT_41_42 s rv r
-def phiT_39_42 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 40 then phiT_39_40 s rv r else phiT_40_42 s rv r
-def phiT_42_43 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v42 s rv))
-def phiT_43_44 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v43 s rv))
-def phiT_44_45 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v44 s rv))
-def phiT_43_45 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 44 then phiT_43_44 s rv r else phiT_44_45 s rv r
-def phiT_42_45 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 43 then phiT_42_43 s rv r else phiT_43_45 s rv r
-def phiT_39_45 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 42 then phiT_39_42 s rv r else phiT_42_45 s rv r
-def phiT_45_46 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v45 s rv))
-def phiT_46_47 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v46 s rv))
-def phiT_47_48 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v47 s rv))
-def phiT_46_48 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_39_40 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v39 s rv))
+def phiT_40_41 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v40 s rv))
+def phiT_39_41 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 40 then phiT_39_40 s rv r else phiT_40_41 s rv r
+def phiT_37_41 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 39 then phiT_37_39 s rv r else phiT_39_41 s rv r
+def phiT_41_42 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v41 s rv))
+def phiT_42_43 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v42 s rv))
+def phiT_41_43 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 42 then phiT_41_42 s rv r else phiT_42_43 s rv r
+def phiT_43_44 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v43 s rv))
+def phiT_44_45 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v44 s rv))
+def phiT_45_46 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v45 s rv))
+def phiT_44_46 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 45 then phiT_44_45 s rv r else phiT_45_46 s rv r
+def phiT_43_46 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 44 then phiT_43_44 s rv r else phiT_44_46 s rv r
+def phiT_41_46 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 43 then phiT_41_43 s rv r else phiT_43_46 s rv r
+def phiT_37_46 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 41 then phiT_37_41 s rv r else phiT_41_46 s rv r
+def phiT_46_47 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v46 s rv))
+def phiT_47_48 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v47 s rv))
+def phiT_46_48 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 47 then phiT_46_47 s rv r else phiT_47_48 s rv r
-def phiT_45_48 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 46 then phiT_45_46 s rv r else phiT_46_48 s rv r
-def phiT_48_49 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v48 s rv))
-def phiT_49_50 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v49 s rv))
-def phiT_48_50 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_48_49 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v48 s rv))
+def phiT_49_50 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v49 s rv))
+def phiT_48_50 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 49 then phiT_48_49 s rv r else phiT_49_50 s rv r
-def phiT_50_51 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v50 s rv))
-def phiT_51_52 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v51 s rv))
-def phiT_50_52 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+def phiT_46_50 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 48 then phiT_46_48 s rv r else phiT_48_50 s rv r
+def phiT_50_51 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v50 s rv))
+def phiT_51_52 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v51 s rv))
+def phiT_50_52 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
   if r < 51 then phiT_50_51 s rv r else phiT_51_52 s rv r
-def phiT_48_52 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 50 then phiT_48_50 s rv r else phiT_50_52 s rv r
-def phiT_45_52 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 48 then phiT_45_48 s rv r else phiT_48_52 s rv r
-def phiT_39_52 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 45 then phiT_39_45 s rv r else phiT_45_52 s rv r
-def phiT_26_52 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 39 then phiT_26_39 s rv r else phiT_39_52 s rv r
-def phi (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) (r : Nat) : CertVal :=
-  if r < 26 then phiT_0_26 s rv r else phiT_26_52 s rv r
+def phiT_52_53 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v52 s rv))
+def phiT_53_54 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v53 s rv))
+def phiT_54_55 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v54 s rv))
+def phiT_53_55 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 54 then phiT_53_54 s rv r else phiT_54_55 s rv r
+def phiT_52_55 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 53 then phiT_52_53 s rv r else phiT_53_55 s rv r
+def phiT_50_55 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 52 then phiT_50_52 s rv r else phiT_52_55 s rv r
+def phiT_46_55 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 50 then phiT_46_50 s rv r else phiT_50_55 s rv r
+def phiT_37_55 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 46 then phiT_37_46 s rv r else phiT_46_55 s rv r
+def phiT_55_56 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v55 s rv))
+def phiT_56_57 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v56 s rv))
+def phiT_55_57 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 56 then phiT_55_56 s rv r else phiT_56_57 s rv r
+def phiT_57_58 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v57 s rv))
+def phiT_58_59 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v58 s rv))
+def phiT_57_59 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 58 then phiT_57_58 s rv r else phiT_58_59 s rv r
+def phiT_55_59 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 57 then phiT_55_57 s rv r else phiT_57_59 s rv r
+def phiT_59_60 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v59 s rv))
+def phiT_60_61 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v60 s rv))
+def phiT_59_61 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 60 then phiT_59_60 s rv r else phiT_60_61 s rv r
+def phiT_61_62 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v61 s rv))
+def phiT_62_63 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v62 s rv))
+def phiT_63_64 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v63 s rv))
+def phiT_62_64 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 63 then phiT_62_63 s rv r else phiT_63_64 s rv r
+def phiT_61_64 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 62 then phiT_61_62 s rv r else phiT_62_64 s rv r
+def phiT_59_64 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 61 then phiT_59_61 s rv r else phiT_61_64 s rv r
+def phiT_55_64 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 59 then phiT_55_59 s rv r else phiT_59_64 s rv r
+def phiT_64_65 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v64 s rv))
+def phiT_65_66 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v65 s rv))
+def phiT_64_66 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 65 then phiT_64_65 s rv r else phiT_65_66 s rv r
+def phiT_66_67 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v66 s rv))
+def phiT_67_68 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v67 s rv))
+def phiT_68_69 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v68 s rv))
+def phiT_67_69 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 68 then phiT_67_68 s rv r else phiT_68_69 s rv r
+def phiT_66_69 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 67 then phiT_66_67 s rv r else phiT_67_69 s rv r
+def phiT_64_69 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 66 then phiT_64_66 s rv r else phiT_66_69 s rv r
+def phiT_69_70 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v69 s rv))
+def phiT_70_71 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v70 s rv))
+def phiT_69_71 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 70 then phiT_69_70 s rv r else phiT_70_71 s rv r
+def phiT_71_72 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v71 s rv))
+def phiT_72_73 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v72 s rv))
+def phiT_73_74 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal := CertVal.bv (enc (v73 s rv))
+def phiT_72_74 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 73 then phiT_72_73 s rv r else phiT_73_74 s rv r
+def phiT_71_74 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 72 then phiT_71_72 s rv r else phiT_72_74 s rv r
+def phiT_69_74 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 71 then phiT_69_71 s rv r else phiT_71_74 s rv r
+def phiT_64_74 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 69 then phiT_64_69 s rv r else phiT_69_74 s rv r
+def phiT_55_74 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 64 then phiT_55_64 s rv r else phiT_64_74 s rv r
+def phiT_37_74 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 55 then phiT_37_55 s rv r else phiT_55_74 s rv r
+def phi (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) (r : Nat) : CertVal :=
+  if r < 37 then phiT_0_37 s rv r else phiT_37_74 s rv r
 
 end LIFT.CommitToyCP

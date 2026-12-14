@@ -9,10 +9,11 @@ namespace LIFT.CommitToyCP
 open OpSpec Compiler Projection LIFT.CertBV
 
 /-- The sources of the certificate on an encoded state hold `phi`. -/
-theorem srcs_ok (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) :
+theorem srcs_ok (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) :
     SrcOK (phi s rv) 0 (LIFT.CommitToy.toyC_designCert.sources.toList.map
       (sourceValue (input rv) (StateM.denote (encode s)))) :=
   ⟨src_flop rfl,
+   src_flop rfl,
    src_flop rfl,
    src_flop rfl,
    src_flop rfl,
@@ -24,44 +25,49 @@ theorem srcs_ok (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) :
    src_const (by decide), trivial⟩
 
 /-- After all bindings, the environment holds `phi` on every slot. -/
-theorem env_ok (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) :
+theorem env_ok (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) :
     Ag (phi s rv) (runBindings LIFT.CommitToyCP.F.R.bindings.toList
-      (sourceEnvArr LIFT.CommitToy.toyC_designCert.sources (input rv) (StateM.denote (encode s)))) 52 := by
+      (sourceEnvArr LIFT.CommitToy.toyC_designCert.sources (input rv) (StateM.denote (encode s)))) 74 := by
   have h0 := ag_src (srcs_ok s rv)
   rw [LIFT.CommitToyCP.F.R_bindings_eq]
-  have h1 := ag_pre (n' := 42) LIFT.CommitToyCP.F.preL0 h0 (seg0 s rv) rfl
-  have h2 := ag_pre (n' := 52) LIFT.CommitToyCP.F.preL1 h1 (seg1 s rv) rfl
+  have h1 := ag_pre (n' := 43) LIFT.CommitToyCP.F.preL0 h0 (seg0 s rv) rfl
+  have h2 := ag_pre (n' := 74) LIFT.CommitToyCP.F.preL1 h1 (seg1 s rv) rfl
   exact h2
 
-theorem phi0 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : phi s rv 0 = CertVal.bv (enc (phCode s.ph)) := rfl
-theorem phi30 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : phi s rv 30 = CertVal.bv (enc (v30 s rv)) := rfl
-theorem phi32 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : phi s rv 32 = CertVal.bv (enc (v32 s rv)) := rfl
-theorem phi34 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : phi s rv 34 = CertVal.bv (enc (v34 s rv)) := rfl
-theorem phi37 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : phi s rv 37 = CertVal.bv (enc (v37 s rv)) := rfl
-theorem phi39 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : phi s rv 39 = CertVal.bv (enc (v39 s rv)) := rfl
-theorem phi43 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : phi s rv 43 = CertVal.bv (enc (v43 s rv)) := rfl
-theorem phi44 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : phi s rv 44 = CertVal.bv (enc (v44 s rv)) := rfl
-theorem phi46 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : phi s rv 46 = CertVal.bv (enc (v46 s rv)) := rfl
-theorem phi48 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : phi s rv 48 = CertVal.bv (enc (v48 s rv)) := rfl
-theorem phi51 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : phi s rv 51 = CertVal.bv (enc (v51 s rv)) := rfl
+theorem phi0 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 0 = CertVal.bv (enc (phCode s.1.ph)) := rfl
+theorem phi33 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 33 = CertVal.bv (enc (v33 s rv)) := rfl
+theorem phi38 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 38 = CertVal.bv (enc (v38 s rv)) := rfl
+theorem phi41 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 41 = CertVal.bv (enc (v41 s rv)) := rfl
+theorem phi44 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 44 = CertVal.bv (enc (v44 s rv)) := rfl
+theorem phi47 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 47 = CertVal.bv (enc (v47 s rv)) := rfl
+theorem phi50 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 50 = CertVal.bv (enc (v50 s rv)) := rfl
+theorem phi53 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 53 = CertVal.bv (enc (v53 s rv)) := rfl
+theorem phi56 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 56 = CertVal.bv (enc (v56 s rv)) := rfl
+theorem phi59 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 59 = CertVal.bv (enc (v59 s rv)) := rfl
+theorem phi63 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 63 = CertVal.bv (enc (v63 s rv)) := rfl
+theorem phi64 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 64 = CertVal.bv (enc (v64 s rv)) := rfl
+theorem phi66 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 66 = CertVal.bv (enc (v66 s rv)) := rfl
+theorem phi68 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 68 = CertVal.bv (enc (v68 s rv)) := rfl
+theorem phi71 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 71 = CertVal.bv (enc (v71 s rv)) := rfl
+theorem phi73 (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : phi s rv 73 = CertVal.bv (enc (v73 s rv)) := rfl
 
 theorem fires_C : fires (HDLProof.Sym.edgesAll LIFT.CommitToy.toyC_designCert) 0 = true := rfl
 
 /-- The final environment read as the reified step reads it (outputs and next flops). -/
 def finish (e : ClockEdges) (st : RuntimeState) (c : SlotEnv) : RuntimeResult :=
-  { outputs := #[bv_resize 1 (refBV c 30), bv_resize 2 (refBV c 0), bv_resize 2 (refBV c 32), bv_resize 2 (refBV c 34), bv_resize 2 (refBV c 37), bv_resize 2 (refBV c 39)],
-    nextState := { flops := #[flopNextV 2 (refBV c 43) none none (Int.ofNat 0) false (flopAt st 0) (fires e 0) false, flopNextV 2 (refBV c 44) none none (Int.ofNat 0) false (flopAt st 1) (fires e 0) false, flopNextV 2 (refBV c 46) none none (Int.ofNat 0) false (flopAt st 2) (fires e 0) false, flopNextV 2 (refBV c 48) none none (Int.ofNat 0) false (flopAt st 3) (fires e 0) false, flopNextV 2 (refBV c 51) none none (Int.ofNat 0) false (flopAt st 4) (fires e 0) false], mems := #[] } }
+  { outputs := #[bv_resize 1 (refBV c 33), bv_resize 2 (refBV c 0), bv_resize 2 (refBV c 38), bv_resize 2 (refBV c 41), bv_resize 2 (refBV c 44), bv_resize 2 (refBV c 47), bv_resize 2 (refBV c 50), bv_resize 2 (refBV c 53), bv_resize 2 (refBV c 56), bv_resize 2 (refBV c 59)],
+    nextState := { flops := #[flopNextV 2 (refBV c 63) none none (Int.ofNat 0) false (flopAt st 0) (fires e 0) false, flopNextV 2 (refBV c 64) none none (Int.ofNat 0) false (flopAt st 1) (fires e 0) false, flopNextV 2 (refBV c 66) none none (Int.ofNat 0) false (flopAt st 2) (fires e 0) false, flopNextV 2 (refBV c 68) none none (Int.ofNat 0) false (flopAt st 3) (fires e 0) false, flopNextV 2 (refBV c 71) none none (Int.ofNat 0) false (flopAt st 4) (fires e 0) false, flopNextV 2 (refBV c 73) none none (Int.ofNat 0) false (flopAt st 5) (fires e 0) false], mems := #[] } }
 
 /-- The certificate's outputs on an encoded state, as the model's bit vectors. -/
-def outs (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : Array BV :=
-  #[enc (v30 s rv), enc (phCode s.ph), enc (v32 s rv), enc (v34 s rv), enc (v37 s rv), enc (v39 s rv)]
+def outs (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : Array BV :=
+  #[enc (v33 s rv), enc (phCode s.1.ph), enc (v38 s rv), enc (v41 s rv), enc (v44 s rv), enc (v47 s rv), enc (v50 s rv), enc (v53 s rv), enc (v56 s rv), enc (v59 s rv)]
 /-- The certificate's next flops on an encoded state, as the model's bit vectors. -/
-def nexts (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) : Array BV :=
-  #[enc (v43 s rv), enc (v44 s rv), enc (v46 s rv), enc (v48 s rv), enc (v51 s rv)]
+def nexts (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) : Array BV :=
+  #[enc (v63 s rv), enc (v64 s rv), enc (v66 s rv), enc (v68 s rv), enc (v71 s rv), enc (v73 s rv)]
 
 /-- **The certificate's step on encoded states, as bit vectors**: its outputs and next
 flops are `outs` and `nexts`. -/
-theorem step_eq (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) :
+theorem step_eq (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2) :
     LIFT.CommitToyCP.F (HDLProof.Sym.edgesAll LIFT.CommitToy.toyC_designCert) (input rv) (StateM.denote (encode s))
       = { outputs := outs s rv, nextState := { flops := nexts s rv, mems := #[] } } := by
   have hc := env_ok s rv
@@ -71,7 +77,7 @@ theorem step_eq (s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2) :
             (StateM.denote (encode s)))) := by
     rw [← LIFT.CommitToyCP.F.env_eq]; rfl
   rw [hF]
-  simp only [finish, outs, nexts, ag_ref hc (show 0 < 52 by decide), ag_ref hc (show 30 < 52 by decide), ag_ref hc (show 32 < 52 by decide), ag_ref hc (show 34 < 52 by decide), ag_ref hc (show 37 < 52 by decide), ag_ref hc (show 39 < 52 by decide), ag_ref hc (show 43 < 52 by decide), ag_ref hc (show 44 < 52 by decide), ag_ref hc (show 46 < 52 by decide), ag_ref hc (show 48 < 52 by decide), ag_ref hc (show 51 < 52 by decide)]
-  simp only [phi0, phi30, phi32, phi34, phi37, phi39, phi43, phi44, phi46, phi48, phi51, CertVal.asBV, bv_resize_enc, BitVec.setWidth_eq, fires_C, flopNextV_fire]
+  simp only [finish, outs, nexts, ag_ref hc (show 0 < 74 by decide), ag_ref hc (show 33 < 74 by decide), ag_ref hc (show 38 < 74 by decide), ag_ref hc (show 41 < 74 by decide), ag_ref hc (show 44 < 74 by decide), ag_ref hc (show 47 < 74 by decide), ag_ref hc (show 50 < 74 by decide), ag_ref hc (show 53 < 74 by decide), ag_ref hc (show 56 < 74 by decide), ag_ref hc (show 59 < 74 by decide), ag_ref hc (show 63 < 74 by decide), ag_ref hc (show 64 < 74 by decide), ag_ref hc (show 66 < 74 by decide), ag_ref hc (show 68 < 74 by decide), ag_ref hc (show 71 < 74 by decide), ag_ref hc (show 73 < 74 by decide)]
+  simp only [phi0, phi33, phi38, phi41, phi44, phi47, phi50, phi53, phi56, phi59, phi63, phi64, phi66, phi68, phi71, phi73, CertVal.asBV, bv_resize_enc, BitVec.setWidth_eq, fires_C, flopNextV_fire]
 
 end LIFT.CommitToyCP

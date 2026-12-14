@@ -3,12 +3,13 @@
 
 The toy profile (`LIFT/CommitToy.lean`) is a 2-bit machine: a pc and one register `acc`; an
 instruction is a 2-bit word: 0 INC (acc + 1), 1 LD (acc := the word at address acc), 2 ST (the word at
-address pc := acc), 3 HALT (a trap). C_toy is `LIFT.Commit.spec CommitToy.sem`'s certificate, written by
-certgen (certgen.py) from the description below; `LIFT/CommitToy.lean` proves it equal to the spec on
-every reachable state by evaluating it in the kernel.
+address pc := acc), 3 HALT (a trap). INC, LD and ST read acc (reported as register 1); mode 3, ixl 1,
+no trap handler. C_toy is `LIFT.Commit.spec CommitToy.sem 2`'s certificate (the order in 2 bits), written
+by certgen (certgen.py) from the description below; `LIFT/CommitToyInterp.lean` proves it equal to the
+spec on every state that is not halted by evaluating it in the kernel.
 
-State (flops, in this order): ph (fetch 0, mem 1, wb 2, halt 3), pc, insn, ld, acc.
-Inputs: clk (0, unused), rsp (1). Outputs: ok, tag, o1..o4 (`Obs.ints`'s words).
+State (flops, in this order): ph (fetch 0, mem 1, wb 2, halt 3), pc, insn, ld, acc, ord (the order).
+Inputs: clk (0, unused), rsp (1). Outputs: ok, tag, o1..o8 (`Obs.ints`'s words).
 
   toy_cp.py <outdir>   writes <outdir>/CommitToyCert.lean (the literal, namespace LIFT.CommitToy,
                        constant `toyC_designCert`), <outdir>/toyC_io.json, and the Lean modules of
@@ -28,6 +29,7 @@ def build():
     insn = c.flop('insn', 2)
     ld = c.flop('ld', 2)
     acc = c.flop('acc', 2)
+    ord_ = c.flop('ord', 2)
     c.input('clk', 1)
     rsp = c.input('rsp', 2)
     z2 = c.const(2, 0)
@@ -40,6 +42,9 @@ def build():
     mR = c.mux(oLD, z2, one)
     mW = c.mux(oST, z2, one)
     mD = c.mux(oST, z2, acc)
+    # the register read: acc, as register 1, by every instruction but HALT
+    rs1 = c.mux(oHLT, one, z2)
+    rs1v = c.mux(oHLT, acc, z2)
     # the retirement
     wr = c.or_(oINC, oLD)
     rd = c.mux(wr, z2, one)
@@ -48,23 +53,22 @@ def build():
     pcN = c.mux(trap, pc1, z2)
     c.output('ok', c.not_(isH))
     c.output('tag', ph)
-    c.output('o1', c.mux(isF, c.mux(isM, rd, mAddr), pc))
-    c.output('o2', c.mux(isM, c.mux(isX, z2, val), mR))
-    c.output('o3', c.mux(isM, c.mux(isX, z2, c.zext(trap, 2)), mW))
-    c.output('o4', c.mux(isM, c.mux(isX, z2, pcN), mD))
+    c.commit_outputs(isF, isM, isX, [pc, ord_, c.const(2, 3), one, None],
+                     [mAddr, mR, mW, mD, rs1, rs1v, None, None], [rd, val, c.zext(trap, 2), pcN, c.zext(trap, 2)], 2)
     c.din(ph, c.mux(isF, c.mux(isM, c.mux(isX, c.const(2, 3), c.mux(trap, c.const(2, 0), c.const(2, 3))),
                                      c.const(2, 2)), c.const(2, 1)))
     c.din(pc, c.mux(isX, pc, pcN))
     c.din(insn, c.mux(isF, c.mux(isX, insn, z2), rsp))
     c.din(ld, c.mux(isM, c.mux(isX, ld, z2), rsp))
     c.din(acc, c.mux(isX, acc, c.mux(trap, c.mux(wr, acc, val), z2)))
+    c.din(ord_, c.mux(isX, ord_, c.add(ord_, one)))
     return c.finish()
 
 
 MOD = 'LIFT.CommitToyCP'
 LEAN_MOD = 'LIFT.CommitToyCert'
-PARAMS = '(s : LIFT.Commit.St LIFT.CommitToy.TA 2 2) (rv : BitVec 2)'
-FLOPS = ['(phCode s.ph)', 's.a.pc', 's.insn', 's.ld', 's.a.acc']
+PARAMS = '(s : LIFT.Commit.St LIFT.CommitToy.TA 2 2 × BitVec 2) (rv : BitVec 2)'
+FLOPS = ['(phCode s.1.ph)', 's.1.a.pc', 's.1.insn', 's.1.ld', 's.1.a.acc', 's.2']
 
 
 def enc_file(hdr):
@@ -72,7 +76,7 @@ def enc_file(hdr):
     return '\n'.join([
         '/- ' + hdr + ' -/', '/-', "# C_toy's states and events as its certificate sees them", '',
         "- `phCode`: the phase as C_toy's 2-bit flop `ph`;",
-        "- `flops s`: C_toy's 5 flops of the commit state `s` (ph, pc, insn, ld, acc), each the encoding",
+        "- `flops s`: C_toy's 6 flops of the commit state `s` and its order (ph, pc, insn, ld, acc, ord), each the encoding",
         "  (`OpSpec.enc`) of its field; `encode s`, that state as the refinement checker's spec state;",
         "- `input r`: the certificate's inputs (clk, rsp) for an event with response `r`.", '',
         'Mathlib-free.', '-/',
@@ -81,10 +85,10 @@ def enc_file(hdr):
         "/-- The phase as C_toy's `ph` flop: fetch 0, mem 1, wb 2, halt 3. -/",
         'def phCode : Phase → BitVec 2', '  | .fetch => 0', '  | .mem => 1', '  | .wb => 2', '  | .halt => 3', '',
         "/-- C_toy's flops of a commit state, in the certificate's order. -/",
-        'def flops (s : St LIFT.CommitToy.TA 2 2) : List BV :=',
+        'def flops (s : St LIFT.CommitToy.TA 2 2 × BitVec 2) : List BV :=',
         '  [' + ', '.join(f'enc {e}' for e in FLOPS) + ']', '',
         '/-- The state map: a commit state as a spec state of the refinement checker. -/',
-        'def encode (s : St LIFT.CommitToy.TA 2 2) : StateM := HDLProof.Kit.flopSt (flops s)', '',
+        'def encode (s : St LIFT.CommitToy.TA 2 2 × BitVec 2) : StateM := HDLProof.Kit.flopSt (flops s)', '',
         "/-- The certificate's inputs for an event with response `r`: clk (unused) and rsp. -/",
         'def input (r : BitVec 2) : RuntimeInput := #[mk_bv 1 0, enc r]', '',
         f'end {MOD}', ''])

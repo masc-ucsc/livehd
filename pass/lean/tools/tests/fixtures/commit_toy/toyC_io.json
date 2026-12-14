@@ -53,6 +53,30 @@
       "ordinal": 5,
       "width": 2,
       "used_by_model": true
+    },
+    {
+      "name": "o5",
+      "ordinal": 6,
+      "width": 2,
+      "used_by_model": true
+    },
+    {
+      "name": "o6",
+      "ordinal": 7,
+      "width": 2,
+      "used_by_model": true
+    },
+    {
+      "name": "o7",
+      "ordinal": 8,
+      "width": 2,
+      "used_by_model": true
+    },
+    {
+      "name": "o8",
+      "ordinal": 9,
+      "width": 2,
+      "used_by_model": true
     }
   ],
   "clocks": [
@@ -86,6 +110,11 @@
     {
       "name": "acc",
       "ordinal": 4,
+      "width": 2
+    },
+    {
+      "name": "ord",
+      "ordinal": 5,
       "width": 2
     }
   ],

@@ -6,9 +6,12 @@ set -euo pipefail
 # toyM lhd's exports of the .sv files beside them).
 #
 #   toyC  the toy profile's commit spec (LIFT/CommitToy.lean: a 2-bit pc and register acc; INC, LD,
-#         ST, HALT): one channel, three events per instruction (fetch, mem, wb)
+#         ST, HALT; the order in 2 bits): one channel, three events per instruction (fetch, mem, wb), nine
+#         words each (LIFT/Commit.lean, `Obs.ints`: the order, mode, ixl, intr, the register read, halt
+#         beside the pc, the access and the retirement)
 #   toyI  a toy core with an RVFI-style port: on a cycle where `go` is high it runs the testbench's
-#         instruction word and reports the commit record; other cycles are stalls
+#         instruction word and reports the commit record (with its order, mode, ixl, intr, the register
+#         read and halt); other cycles are stalls
 #   toyM  toyI's mutant: INC adds 2 when acc is 2
 #
 #   specfacts toyC   SPEC FACTS PROVED (exit 0), emitted as an F1 theorem file on the literal
@@ -85,9 +88,9 @@ of the map's widths on which toyI's reported words and load data are the image's
 theorem toy_commit_streams {ins : Nat → RuntimeInput}
     (hins : ∀ n, (ins n).toList.map BV.width = RefMapF1.ToyI.spec.inv.inW) (img : HDLProof.Run.Image)
     (hED : ImplObeysR RefMapF1.ToyI.DI RefMapF1.ToyI.spec (StateM.denote RefMapF1.ToyI.s0) ins
-      (envInts memIf (memOf img))) :
+      (envInts (ow := 2) memIf (memOf img))) :
     ∀ n m, Theory.PrefixAgree
-      (Theory.Spec.chanOf 0 ((toyRef.trace (view.recs sem) (toyRef.start img none) n).map recInts).flatten)
+      (Theory.Spec.chanOf 0 ((cref.trace (view.recs sem) (cref.start img none) n).map recInts).flatten)
       (implStreamR RefMapF1.ToyI.DI RefMapF1.ToyI.spec (StateM.denote RefMapF1.ToyI.s0) ins 0 m) :=
   rtl_streams RefMapF1.SpecC.checked ⟨rfl, rfl, rfl⟩ RefMapF1.ToyI.checked ⟨rfl, rfl, rfl⟩ rfl hins
     (fun _ _ _ => rfl) img hED
@@ -96,9 +99,9 @@ theorem toy_commit_streams {ins : Nat → RuntimeInput}
 
 /-- A four-word program: INC, ST (address 1 := acc), LD (acc := the word at address acc), HALT. -/
 def prog : BitVec 2 → BitVec 2 := fun k => if k = 0 then 0 else if k = 1 then 2 else if k = 2 then 1 else 3
-/-- The toy reference from `prog`, `n` steps: its commit records as C_toy's words. -/
+/-- The toy reference from `prog`, `n` steps: its commit records (with their order) as C_toy's words. -/
 def refWords (n : Nat) : List (List Int × List Int) :=
-  Theory.Spec.chanOf 0 ((toyRef.trace (view.recs sem) ⟨true, 0, 0, prog⟩ n).map recInts).flatten
+  Theory.Spec.chanOf 0 ((cref.trace (view.recs sem) (⟨true, 0, 0, prog⟩, 0) n).map recInts).flatten
 /-- toyI's inputs (clk, dmem, go, imem: toyI_io.json's order) on cycle `c` of a run where `go` is high on
 the cycles `go c`: the testbench answers with the memory's word at the pc and at acc, as the toy
 reference's state after the steps taken so far gives them. -/

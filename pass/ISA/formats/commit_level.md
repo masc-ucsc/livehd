@@ -15,38 +15,49 @@ per core. A core needs only an observation map from its RVFI port and one refine
 
 ## 1. The commit spec
 
-`LIFT.Commit.spec (P : Sem A il xl nb)` is a channel spec (`HDLProof.Theory.Spec`) with one channel
-and three events per instruction. Its state `St` is the phase (`fetch`, `mem`, `wb`, `halt`), the
-architectural state `a : A`, the instruction word and the load data taken so far.
+`LIFT.Commit.spec (P : Sem A il xl nb) ow` is a channel spec (`HDLProof.Theory.Spec`) with one channel
+and three events per instruction. Its state is a commit state `St` (the phase `fetch`, `mem`, `wb`,
+`halt`; the architectural state `a : A`; the instruction word and the load data taken so far) and the
+order: the number of instructions retired so far, modulo `2 ^ ow` (RVFI's `rvfi_order` has 64 bits).
 
 | event | presents (`Obs`) | takes | next phase |
 |---|---|---|---|
-| fetch | the pc (`P.pc a`) | the instruction word | mem |
-| mem | the access `P.acc a insn`: address, read mask, write mask, write data | the load data | wb |
-| wb | the retirement `P.ret a insn ld`: rd, value, trap, next pc | nothing (0) | fetch, or halt on a trap |
+| fetch | `P.fetchOf a order`: the pc (`P.pc a`), the order, the mode (`P.mode a`), ixl (`P.ixl a`), intr (`P.intr a`) | the instruction word | mem |
+| mem | the access `P.acc a insn` (address, read mask, write mask, write data) and the registers read `P.src a insn` (rs1, its value, rs2, its value) | the load data | wb |
+| wb | the retirement `P.ret a insn ld`: rd, value, trap, next pc (halt is the trap) | nothing (0) | fetch, or halt on a trap; the order counts it |
 
 - At wb the architectural state becomes `P.next a insn ld`; on a trap it becomes `P.halted`.
-- In `halt` no event is allowed.
-- A profile gives `Sem`: `pc`, `acc` (the access of a word, `Acc.none` for none), `ret`, `next`,
-  `halted`. The load data is an input of `ret` and `next`, so the spec holds no memory.
-- `Rec`, `Sem.record`: one instruction's commit record (pc, word, access, load data, retirement);
-  `Rec.events` lists its three events.
+- In `halt` no event is allowed. A trap always halts, so no instruction is the first of a trap handler
+  and RVFI's `rvfi_halt` is the trap.
+- A profile gives `Sem`: `pc`, `mode`, `ixl`, `intr`, `src` (the registers a word reads, `Src.none` for
+  none), `acc` (the access of a word, `Acc.none` for none), `ret`, `next`, `halted`. The load data is an
+  input of `ret` and `next`, so the spec holds no memory.
+- `Rec`, `Sem.record`: one instruction's commit record (what fetch presents, word, access, registers
+  read, load data, retirement); `Rec.events` lists its three events.
+- RVFI fields covered: `rvfi_order`, `rvfi_pc_rdata`, `rvfi_insn`, `rvfi_mode`, `rvfi_ixl`, `rvfi_intr`,
+  `rvfi_rs1_addr`/`rdata`, `rvfi_rs2_addr`/`rdata`, `rvfi_mem_*`, `rvfi_rd_addr`/`wdata`, `rvfi_trap`,
+  `rvfi_halt`, `rvfi_pc_wdata`. Not covered: the CSR fields (`rvfi_csr_*`).
 
-**The certificate's words** (`Obs.ints`): five integers per event, `[tag, w1, w2, w3, w4]`.
+**The certificate's words** (`Obs.ints`): nine integers per event, `[tag, w1, ..., w8]`. w1..w4 are the
+first layout's; w5..w8 carry the RVFI fields added after it.
 
-| event | tag | w1 | w2 | w3 | w4 |
-|---|---|---|---|---|---|
-| fetch | 0 | pc | 0 | 0 | 0 |
-| mem | 1 | address | read mask | write mask | write data |
-| wb | 2 | rd | value | trap (0 or 1) | next pc |
+| event | tag | w1 | w2 | w3 | w4 | w5 | w6 | w7 | w8 |
+|---|---|---|---|---|---|---|---|---|---|
+| fetch | 0 | pc | 0 | 0 | 0 | order | mode | ixl | intr (0 or 1) |
+| mem | 1 | address | read mask | write mask | write data | rs1 | rs1 value | rs2 | rs2 value |
+| wb | 2 | rd | value | trap (0 or 1) | next pc | halt (the trap) | 0 | 0 | 0 |
 
 The response is one word: the instruction word at fetch, the load data at mem, 0 at wb.
 
 **The reference's side** (`View`): a reference state maps to a commit state between instructions
 (`View.st`, phase fetch or halt) and gives the word and load data of its next step (`View.ins`).
-`View.StepOK`: one step of the reference is `Sem.after` of that word. From it, for every
-reference: its run refines the spec (`View.refines`), its annotated trace is its records' events
-(`View.annot`), and its stream is its records' words (`View.stream`).
+`View.StepOK`: one step of the reference is `Sem.after` of that word. The view does not count:
+`View.cref R ow` is the reference with the number of instructions its steps retired (the order), and
+`View.map ow` maps its runs into the spec; `View.cengine` is its engine, with the contract. From the
+reference's obligations, the counting reference's run refines the spec (`View.refines`), its annotated
+trace is its records' events (`View.annot`), and its stream is its records' words (`View.stream`).
+`View.cref_trace`, `View.cref_trace_recs`: a record, or a part of the records, that does not read the
+order is the reference's own record.
 
 **The memory hypothesis** (`MemIf`, `envMem`): fetches and loads are answered by a memory.
 `MemIf` says how a record reads and writes it (`fetch`, `load`, `store`), and `prefetch` whether a
@@ -62,12 +73,15 @@ Lean literal, the `.dcert` through `Compiler.CertIO.renderCert`, and `_io.json`)
 
 | | C_toy (`Shared/commit_cert/toy_cp.py`) | a core profile's C_P (for example RV32I) |
 |---|---|---|
-| flops, in order | ph, pc, insn, ld, acc (2 bits each) | ph (2), pc, insn, ld, x1..x31 (32 each) |
+| flops, in order | ph, pc, insn, ld, acc, ord (2 bits each) | ph (2), pc, insn, ld, x1..x31 (32 each), ord (64) |
 | inputs | clk (0, unused), rsp (2) | clk, rsp (32) |
-| outputs | ok (not halted), tag, o1..o4 | the same |
+| outputs | ok (not halted), tag, o1..o8 | the same |
 | literal | `LIFT.CommitToy.toyC_designCert` (`Shared/LIFT/CommitToyCert.lean`) | in the core's repository |
 
-`ph` codes the phase: fetch 0, mem 1, wb 2, halt 3. `o1..o4` are `Obs.ints`'s w1..w4.
+`ph` codes the phase: fetch 0, mem 1, wb 2, halt 3; `ord` is the order. `o1..o8` are `Obs.ints`'s
+w1..w8; `Circ.commit_outputs` builds them from the words of the three phases. Building the order flop
+and the nodes of o5..o8 after every other flop and node keeps the earlier nodes' numbering (their
+slots move by a constant), so a profile's proofs written for the first layout carry over.
 
 **C_P equals the commit step**, per profile (lake, Mathlib), in five parts; certgen writes the first two
 (`Circ.lean_model_files`), and LiveHD's self-test runs them on C_toy (`Shared/LIFT/CommitToyCert/`,
@@ -94,21 +108,25 @@ A core's map is a refinement-map file (`sym_refmap refmap`, `../../lean/tools/pr
 The channel and its three slots read the RVFI record. Every cycle where `rvfi_valid` is 0 is a stutter.
 
 ```
-chan c allow:ok resp:rsp obs:tag,o1,o2,o3,o4 [rank:<rank>/<selector>]
-slot c out:rvfi_valid resp:out:c_insn  obs:out:k0,out:c_pc,out:z,out:z,out:z
-slot c out:rvfi_valid resp:out:c_rdata obs:out:k1,out:c_addr,out:c_rmask,out:c_wmask,out:c_wdata
-slot c out:rvfi_valid resp:out:z       obs:out:k2,out:c_rd,out:c_value,out:c_trap,out:c_pcnext
+chan c allow:ok resp:rsp obs:tag,o1,o2,o3,o4,o5,o6,o7,o8 [rank:<rank>/<selector>]
+slot c out:rvfi_valid resp:out:c_insn  obs:out:k0,out:c_pc,out:z,out:z,out:z,out:c_order,out:c_mode,out:c_ixl,out:c_intr
+slot c out:rvfi_valid resp:out:c_rdata obs:out:k1,out:c_addr,out:c_rmask,out:c_wmask,out:c_wdata,out:c_rs1,out:c_rs1v,out:c_rs2,out:c_rs2v
+slot c out:rvfi_valid resp:out:z       obs:out:k2,out:c_rd,out:c_value,out:c_trap,out:c_pcnext,out:c_halt,out:z,out:z,out:z
 ```
 
 - `k0`, `k1`, `k2` are the constants 0, 1, 2; `z` is 0.
-- `c_pc`, `c_insn`: `rvfi_pc_rdata`, `rvfi_insn`.
+- `c_pc`, `c_insn`: `rvfi_pc_rdata`, `rvfi_insn`; `c_order`, `c_mode`, `c_ixl`, `c_intr`: `rvfi_order`,
+  `rvfi_mode`, `rvfi_ixl`, `rvfi_intr`.
+- `c_rs1`, `c_rs1v`, `c_rs2`, `c_rs2v`: `rvfi_rs1_addr`, `rvfi_rs1_rdata`, `rvfi_rs2_addr`,
+  `rvfi_rs2_rdata`; `c_halt`: `rvfi_halt`.
 - `c_addr`, `c_rmask`, `c_wmask`, `c_wdata`, `c_rdata`: `rvfi_mem_*`, data masked by its byte mask.
 - `c_rd`, `c_value`: `rvfi_rd_addr`, `rvfi_rd_wdata` (0 for rd 0).
 - `c_trap`, `c_pcnext`: `rvfi_trap`, `rvfi_pc_wdata`.
 - On a trap, rd, value and the access are 0 (the commit spec retires nothing on a trap).
 - `alpha` lines map the core's state to C_P's flops between instructions: phase fetch (halt after a
   trap's report), the pc of the next instruction to be reported, the registers before it, insn and
-  ld 0. `init` lines start C_P at pc 0 with every register 0.
+  ld 0, and the order (the core's count of its reports, `rvfi_order`). `init` lines start C_P at pc 0
+  with every register 0 and the order 0.
 - The memory hypothesis is the testbench's: the responses (`c_insn`, `c_rdata`) are the memory's
   (`hED` of `fast_rtl_streams`, with `envInts memIf mem`).
 

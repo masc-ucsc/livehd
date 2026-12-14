@@ -2,7 +2,7 @@
 -- The model comes from the verified compiler; the checks and theorems below
 -- instantiate its generic correctness and all-fire compatibility results.
 -- by `Compiler.compileDesign_correct`.  Slots are dense: sources occupy
--- 0..40 and node i occupies 41+i.
+-- 0..50 and node i occupies 51+i.
 import LeanSemanticPrimitives.Compiler.CertIOCodec
 
 set_option maxRecDepth 1000000
@@ -19,6 +19,7 @@ def toyI_designCert : DesignCert :=
         SourceDesc.flopQ 0 2
       , SourceDesc.flopQ 1 1
       , SourceDesc.flopQ 2 2
+      , SourceDesc.flopQ 3 2
       , SourceDesc.const 1 (0)
       , SourceDesc.const 2 ((Int.ofNat 2))
       , SourceDesc.const 2 ((Int.ofNat 2))
@@ -30,12 +31,14 @@ def toyI_designCert : DesignCert :=
       , SourceDesc.const 1 ((Int.ofNat 1))
       , SourceDesc.const 2 ((Int.ofNat 2))
       , SourceDesc.const 2 ((Int.ofNat 1))
+      , SourceDesc.const 2 ((Int.ofNat 3))
+      , SourceDesc.const 1 (0)
+      , SourceDesc.const 2 (0)
       , SourceDesc.const 1 (0)
       , SourceDesc.const 1 ((Int.ofNat 1))
       , SourceDesc.const 3 ((Int.ofNat 1))
       , SourceDesc.const 2 ((Int.ofNat 2))
       , SourceDesc.const 2 ((Int.ofNat 1))
-      , SourceDesc.const 2 ((Int.ofNat 3))
       , SourceDesc.const 3 ((Int.ofNat 1))
       , SourceDesc.const 2 ((Int.ofNat 2))
       , SourceDesc.const 2 (0)
@@ -47,8 +50,15 @@ def toyI_designCert : DesignCert :=
       , SourceDesc.const 2 ((Int.ofNat 1))
       , SourceDesc.const 2 ((Int.ofNat 1))
       , SourceDesc.const 1 ((-Int.ofNat 1))
+      , SourceDesc.const 3 ((Int.ofNat 1))
+      , SourceDesc.const 2 ((Int.ofNat 2))
       , SourceDesc.const 2 ((Int.ofNat 1))
       , SourceDesc.const 2 ((Int.ofNat 1))
+      , SourceDesc.const 2 (0)
+      , SourceDesc.const 2 (0)
+      , SourceDesc.const 2 ((Int.ofNat 1))
+      , SourceDesc.const 2 ((Int.ofNat 3))
+      , SourceDesc.const 2 (0)
       , SourceDesc.const 2 (0)
       , SourceDesc.const 2 (0)
       , SourceDesc.const 2 ((Int.ofNat 1))
@@ -59,81 +69,97 @@ def toyI_designCert : DesignCert :=
       , SourceDesc.input 1 2
       ]
     nodes    := #[
-        { op := LGraphOp.Op_EQ, width := 1, deps := #[3, 1], origin := 316 }
-      , { op := LGraphOp.Op_And, width := 1, deps := #[38, 41], origin := 84 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[0, 4], origin := 396 }
-      , { op := LGraphOp.Op_EQ, width := 1, deps := #[39, 5], origin := 160 }
-      , { op := LGraphOp.Op_Sext, width := 1, deps := #[44, 6], origin := 700 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[2, 7], origin := 380 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[45, 8], origin := 1000000006 }
-      , { op := LGraphOp.Op_And, width := 2, deps := #[46, 47], origin := 100 }
-      , { op := LGraphOp.Op_EQ, width := 1, deps := #[39, 9], origin := 152 }
-      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[49, 48, 43], origin := 104 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[45, 10], origin := 1000000009 }
-      , { op := LGraphOp.Op_And, width := 2, deps := #[43, 51], origin := 112 }
-      , { op := LGraphOp.Op_Sext, width := 1, deps := #[49, 11], origin := 704 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[40, 12], origin := 364 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[53, 13], origin := 1000000013 }
-      , { op := LGraphOp.Op_And, width := 2, deps := #[54, 55], origin := 116 }
-      , { op := LGraphOp.Op_Ror, width := 1, deps := #[39], origin := 400 }
-      , { op := LGraphOp.Op_EQ, width := 1, deps := #[14, 57], origin := 404 }
-      , { op := LGraphOp.Op_Or, width := 1, deps := #[49, 58], origin := 120 }
-      , { op := LGraphOp.Op_Sext, width := 1, deps := #[59, 15], origin := 708 }
-      , { op := LGraphOp.Op_Sum 2, width := 3, deps := #[16, 0], origin := 344 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[61, 17], origin := 368 }
-      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[57, 62, 54], origin := 96 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[60, 18], origin := 1000000019 }
-      , { op := LGraphOp.Op_And, width := 2, deps := #[63, 64], origin := 128 }
-      , { op := LGraphOp.Op_EQ, width := 1, deps := #[39, 19], origin := 168 }
-      , { op := LGraphOp.Op_Sum 2, width := 3, deps := #[20, 2], origin := 456 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[67, 21], origin := 476 }
-      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[66, 68, 22], origin := 136 }
-      , { op := LGraphOp.Op_Sext, width := 1, deps := #[1, 23], origin := 624 }
-      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[1, 46, 24], origin := 144 }
-      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[1, 43, 25], origin := 148 }
-      , { op := LGraphOp.Op_Sext, width := 1, deps := #[42, 26], origin := 712 }
-      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[59, 43, 63], origin := 192 }
-      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[66, 74, 27], origin := 240 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[73, 28], origin := 1000000030 }
-      , { op := LGraphOp.Op_And, width := 2, deps := #[75, 76], origin := 244 }
-      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[66, 77, 43], origin := 200 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[73, 29], origin := 1000000032 }
-      , { op := LGraphOp.Op_And, width := 2, deps := #[78, 79], origin := 204 }
-      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[42, 43, 80], origin := 224 }
-      , { op := LGraphOp.Op_MuxBool, width := 1, deps := #[66, 70, 30], origin := 248 }
-      , { op := LGraphOp.Op_MuxBool, width := 1, deps := #[42, 70, 82], origin := 220 }
-      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[66, 68, 46], origin := 208 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[73, 31], origin := 1000000035 }
-      , { op := LGraphOp.Op_And, width := 2, deps := #[84, 85], origin := 216 }
-      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[42, 46, 86], origin := 232 }
-      , { op := LGraphOp.Op_Sext, width := 2, deps := #[70, 32], origin := 1000000037 }
+        { op := LGraphOp.Op_EQ, width := 1, deps := #[4, 1], origin := 396 }
+      , { op := LGraphOp.Op_And, width := 1, deps := #[48, 51], origin := 112 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[0, 5], origin := 504 }
+      , { op := LGraphOp.Op_EQ, width := 1, deps := #[49, 6], origin := 200 }
+      , { op := LGraphOp.Op_Sext, width := 1, deps := #[54, 7], origin := 828 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[3, 8], origin := 488 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[55, 9], origin := 1000000006 }
+      , { op := LGraphOp.Op_And, width := 2, deps := #[56, 57], origin := 136 }
+      , { op := LGraphOp.Op_EQ, width := 1, deps := #[49, 10], origin := 160 }
+      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[59, 58, 53], origin := 140 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[55, 11], origin := 1000000009 }
+      , { op := LGraphOp.Op_And, width := 2, deps := #[53, 61], origin := 144 }
+      , { op := LGraphOp.Op_Sext, width := 1, deps := #[59, 12], origin := 832 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[50, 13], origin := 444 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[63, 14], origin := 1000000013 }
+      , { op := LGraphOp.Op_And, width := 2, deps := #[64, 65], origin := 148 }
+      , { op := LGraphOp.Op_EQ, width := 1, deps := #[49, 15], origin := 208 }
+      , { op := LGraphOp.Op_EQ, width := 1, deps := #[16, 67], origin := 152 }
+      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[67, 53, 17], origin := 156 }
+      , { op := LGraphOp.Op_Ror, width := 1, deps := #[49], origin := 464 }
+      , { op := LGraphOp.Op_EQ, width := 1, deps := #[18, 70], origin := 468 }
+      , { op := LGraphOp.Op_Or, width := 1, deps := #[59, 71], origin := 168 }
+      , { op := LGraphOp.Op_Sext, width := 1, deps := #[72, 19], origin := 836 }
+      , { op := LGraphOp.Op_Sum 2, width := 3, deps := #[20, 0], origin := 424 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[74, 21], origin := 448 }
+      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[70, 75, 64], origin := 124 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[73, 22], origin := 1000000022 }
+      , { op := LGraphOp.Op_And, width := 2, deps := #[76, 77], origin := 176 }
+      , { op := LGraphOp.Op_Sum 2, width := 3, deps := #[23, 3], origin := 572 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[79, 24], origin := 592 }
+      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[67, 80, 25], origin := 184 }
+      , { op := LGraphOp.Op_Sext, width := 1, deps := #[1, 26], origin := 736 }
+      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[1, 56, 27], origin := 192 }
+      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[1, 53, 28], origin := 196 }
+      , { op := LGraphOp.Op_Sext, width := 1, deps := #[52, 29], origin := 840 }
+      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[72, 53, 76], origin := 240 }
+      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[67, 86, 30], origin := 292 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[85, 31], origin := 1000000032 }
+      , { op := LGraphOp.Op_And, width := 2, deps := #[87, 88], origin := 296 }
+      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[67, 89, 53], origin := 248 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[85, 32], origin := 1000000034 }
+      , { op := LGraphOp.Op_And, width := 2, deps := #[90, 91], origin := 252 }
+      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[52, 53, 92], origin := 280 }
+      , { op := LGraphOp.Op_MuxBool, width := 1, deps := #[67, 82, 33], origin := 300 }
+      , { op := LGraphOp.Op_MuxBool, width := 1, deps := #[52, 82, 94], origin := 268 }
+      , { op := LGraphOp.Op_Sum 2, width := 3, deps := #[34, 2], origin := 452 }
+      , { op := LGraphOp.Op_MuxBool, width := 3, deps := #[52, 2, 96], origin := 844 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[97, 35], origin := 272 }
+      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[67, 80, 56], origin := 256 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[85, 36], origin := 1000000039 }
+      , { op := LGraphOp.Op_And, width := 2, deps := #[99, 100], origin := 264 }
+      , { op := LGraphOp.Op_MuxBool, width := 2, deps := #[52, 56, 101], origin := 284 }
+      , { op := LGraphOp.Op_Sext, width := 2, deps := #[82, 37], origin := 1000000041 }
       ]
     outputs  := #[
-        { slot := 72, width := 2 }
-      , { slot := 71, width := 2 }
-      , { slot := 88, width := 2 }
-      , { slot := 33, width := 2 }
-      , { slot := 50, width := 2 }
-      , { slot := 39, width := 2 }
+        { slot := 84, width := 2 }
       , { slot := 2, width := 2 }
-      , { slot := 69, width := 2 }
-      , { slot := 59, width := 2 }
-      , { slot := 56, width := 2 }
+      , { slot := 83, width := 2 }
+      , { slot := 103, width := 2 }
+      , { slot := 38, width := 2 }
+      , { slot := 60, width := 2 }
+      , { slot := 67, width := 2 }
       , { slot := 49, width := 2 }
+      , { slot := 39, width := 2 }
+      , { slot := 40, width := 2 }
+      , { slot := 41, width := 2 }
+      , { slot := 2, width := 2 }
+      , { slot := 3, width := 2 }
+      , { slot := 81, width := 2 }
+      , { slot := 72, width := 2 }
       , { slot := 66, width := 2 }
-      , { slot := 65, width := 2 }
-      , { slot := 52, width := 2 }
+      , { slot := 59, width := 2 }
+      , { slot := 68, width := 2 }
+      , { slot := 69, width := 2 }
+      , { slot := 42, width := 2 }
+      , { slot := 43, width := 2 }
+      , { slot := 67, width := 2 }
+      , { slot := 78, width := 2 }
+      , { slot := 62, width := 2 }
+      , { slot := 54, width := 2 }
       , { slot := 44, width := 2 }
-      , { slot := 34, width := 2 }
-      , { slot := 35, width := 2 }
-      , { slot := 36, width := 2 }
-      , { slot := 42, width := 1 }
-      , { slot := 37, width := 2 }
+      , { slot := 45, width := 2 }
+      , { slot := 46, width := 2 }
+      , { slot := 52, width := 1 }
+      , { slot := 47, width := 2 }
       ]
     flops    := #[
-        { width := 2, din := 81, enable := none, resetPin := none, resetValue := (0), resetActiveLow := false, clock := 0, asyncReset := false }
-      , { width := 1, din := 83, enable := none, resetPin := none, resetValue := (0), resetActiveLow := false, clock := 0, asyncReset := false }
-      , { width := 2, din := 87, enable := none, resetPin := none, resetValue := (0), resetActiveLow := false, clock := 0, asyncReset := false }
+        { width := 2, din := 93, enable := none, resetPin := none, resetValue := (0), resetActiveLow := false, clock := 0, asyncReset := false }
+      , { width := 1, din := 95, enable := none, resetPin := none, resetValue := (0), resetActiveLow := false, clock := 0, asyncReset := false }
+      , { width := 2, din := 98, enable := none, resetPin := none, resetValue := (0), resetActiveLow := false, clock := 0, asyncReset := false }
+      , { width := 2, din := 102, enable := none, resetPin := none, resetValue := (0), resetActiveLow := false, clock := 0, asyncReset := false }
       ]
     memories := #[]
     clocks   := #[

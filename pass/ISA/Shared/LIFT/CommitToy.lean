@@ -8,11 +8,14 @@ that passes its refinement-map check against the certificate through an RVFI-sty
 
 - The toy profile: a 2-bit machine, a pc and one register `acc`; an instruction is a 2-bit word:
   0 INC (`acc + 1`), 1 LD (`acc` := the word at address `acc`), 2 ST (the word at address `pc` := `acc`),
-  3 HALT (a trap). `sem : Sem TA 2 2 1`.
+  3 HALT (a trap). `sem : Sem TA 2 2 1`. INC, LD and ST read `acc`, reported as register 1; every
+  instruction runs in mode 3 with ixl 1 and none is a trap handler's first. The order counts in 2 bits
+  (`ow` = 2).
 - `toyRef`, `toyEngine`: the reference (the pc, `acc`, a memory of four 2-bit words, running or
   halted) and the engine (the reference, step by step); `toyEngine_sound`: the contract.
-- `view`, `refines`, `obeys`: the reference's run refines the commit spec and obeys the memory's
-  environment (`View.refines`, `MemIf.obeysA_recs`).
+- `view`, `refines`, `obeys`: the counting reference's run (`view.cref toyRef 2`, the reference with the
+  order) refines the commit spec and obeys the memory's environment (`View.refines`,
+  `MemIf.obeysA_recs`).
 - C_toy (`CommitToyCert.lean`, written by `commit_cert/toy_cp.py`): `CommitToyInterp.lean` evaluates the
   certificate in the kernel on every state and response; `CommitToyRTL.lean`: C_toy refines the commit
   spec (`refinesC`), and **`rtl_streams`**: for every design that passes the check against C_toy, the toy
@@ -45,9 +48,16 @@ def ret (a : TA) (w d : BitVec 2) : Ret 2 :=
   else if w = 1#2 then ⟨1, d, false, a.pc + 1⟩
   else ⟨0, 0, false, a.pc + 1⟩
 
+/-- The register the toy instruction `w` reads: `acc`, as register 1, for INC, LD and ST. -/
+def src (a : TA) (w : BitVec 2) : Src 2 := if w = 3#2 then Src.none else ⟨1, a.acc, 0, 0⟩
+
 /-- **The toy profile at commit level.** -/
 def sem : Sem TA 2 2 1 where
   pc a := a.pc
+  mode _ := 3
+  ixl _ := 1
+  intr _ := false
+  src := src
   acc a w := if w = 1#2 then ⟨a.acc, 1, 0, 0⟩ else if w = 2#2 then ⟨a.pc, 0, 1, a.acc⟩ else Acc.none
   ret := ret
   next a w d := ⟨(ret a w d).pcNext, if (ret a w d).rd = 1#5 then (ret a w d).value else a.acc⟩
@@ -118,10 +128,13 @@ theorem step_ok (r : TState) (hd : toyRef.done r = false) (r' : TState) (hs : to
       · simp [h1, hr]
       · simp [h3, h0, h1, hr]
 
-/-- **The toy reference's run refines the toy profile's commit spec.** -/
-theorem refines (r : TState) : (toyRef.exec view.map r).Refines (spec sem) :=
+/-- The toy reference with the order, counted in 2 bits. -/
+abbrev cref : IsaRef (TState × BitVec 2) := view.cref toyRef 2
+
+/-- **The toy reference's run, with the order, refines the toy profile's commit spec.** -/
+theorem refines (r : TState) (k : BitVec 2) : (cref.exec (view.map 2) (r, k)).Refines (spec sem 2) :=
   View.refines sem (by decide) toyRef view (fun _ => True) (fun s _ hd s' hs => ⟨trivial, step_ok s hd s' hs⟩)
-    trivial
+    trivial k
 
 /-! ## The memory hypothesis -/
 
@@ -137,24 +150,28 @@ def MemJ (r : TState) (p : (BitVec 2 → BitVec 2) × (BitVec 2 → BitVec 2)) :
   r.run = true → r.mem = p.2
 
 theorem recsOK (img : HDLProof.Run.Image) (n : Nat) :
-    memIf.RecsOK (memOf img, memOf img) (toyRef.trace (view.recs sem) (toyRef.start img none) n) := by
-  have h := IsaRef.trace_induct toyRef (view.recs sem)
-    (fun r l => memIf.RecsOK (memOf img, memOf img) l ∧ MemJ r (memIf.afterRecs (memOf img, memOf img) l))
-    (r0 := toyRef.start img none) ⟨trivial, fun _ => rfl⟩
-    (fun r l ⟨hok, hj⟩ hd r' hst => by
-      have hr : r.run = true := by simpa [toyRef] using hd
-      have hs' : r' = exec r := (Option.some.inj hst).symm
-      subst hs'
-      generalize hp : memIf.afterRecs (memOf img, memOf img) l = p at hj
-      obtain ⟨mp, mc⟩ := p
+    memIf.RecsOK (memOf img, memOf img) (cref.trace (view.recs sem) (cref.start img none) n) := by
+  have h := IsaRef.trace_induct cref (view.recs sem)
+    (fun p l => memIf.RecsOK (memOf img, memOf img) l ∧ MemJ p.1 (memIf.afterRecs (memOf img, memOf img) l))
+    (r0 := cref.start img none) ⟨trivial, fun _ => rfl⟩
+    (fun p l ⟨hok, hj⟩ hd p' hst => by
+      obtain ⟨r, k⟩ := p
+      obtain ⟨hst1, -⟩ := view.cref_step toyRef hst
+      have hr : r.run = true := by simpa [cref, View.cref, toyRef] using hd
+      have hs' : p'.1 = exec r := (Option.some.inj hst1).symm
+      generalize hp : memIf.afterRecs (memOf img, memOf img) l = q at hj
+      obtain ⟨mp, mc⟩ := q
       have hm : r.mem = mc := hj hr
-      have hrec : view.recs sem r = [sem.record ⟨r.pc, r.acc⟩ (r.mem r.pc) (loadOf r)] := by
+      have hrec : view.recs sem (r, k) = [sem.record ⟨r.pc, r.acc⟩ k (r.mem r.pc) (loadOf r)] := by
         simp [View.recs, view, hr]
+      show memIf.RecsOK (memOf img, memOf img) (l ++ view.recs sem (r, k)) ∧
+        MemJ p'.1 (memIf.afterRecs (memOf img, memOf img) (l ++ view.recs sem (r, k)))
+      rw [hs']
       rw [hrec]
       refine ⟨(memIf.recsOK_append _ _ _).mpr ⟨hok, ?_⟩, ?_⟩
       · rw [hp]
         refine ⟨?_, ?_, trivial⟩
-        · simp [Sem.record, memIf, hm, sem]
+        · simp [Sem.record, Sem.fetchOf, memIf, hm, sem]
         · simp only [Sem.record, sem, loadOf, memIf, hm]
           by_cases h1 : mc r.pc = 1#2 <;> simp [h1]
           by_cases h2 : mc r.pc = 2#2 <;> simp [h2, Acc.none]
@@ -178,15 +195,15 @@ theorem recsOK (img : HDLProof.Run.Image) (n : Nat) :
   exact h.1
 
 /-- The image's memory as the toy's environment. -/
-def env (img : HDLProof.Run.Image) : Theory.Env Unit (Obs 2 1) (BitVec 2) := envMem memIf (memOf img)
+def env (img : HDLProof.Run.Image) : Theory.Env Unit (Obs 2 1 2) (BitVec 2) := envMem memIf (memOf img)
 
-/-- **The toy reference's run obeys the image's memory.** -/
+/-- **The toy reference's run, with the order, obeys the image's memory.** -/
 theorem obeys (img : HDLProof.Run.Image) :
-    (toyRef.exec view.map (toyRef.start img none)).Obeys (spec sem) (env img) := by
+    (cref.exec (view.map 2) (cref.start img none)).Obeys (spec sem 2) (env img) := by
   intro n
-  rw [Theory.Spec.obeys_iff_annot,
+  rw [show cref.start img none = (toyRef.start img none, 0) from rfl, Theory.Spec.obeys_iff_annot,
     View.annot sem (by decide) toyRef view (fun _ => True) (fun s _ hd s' hs => ⟨trivial, step_ok s hd s' hs⟩)
-      trivial n]
+      trivial 0 n]
   exact MemIf.obeysA_recs memIf (memOf img) _ [] (recsOK img n)
 
 end LIFT.CommitToy
