@@ -1,0 +1,16 @@
+{"system": true, "family_modules": ["fam_relay.py"], "time_limit": 60,
+ "components": [
+  {"name": "q", "family": "buffers", "params": {"streams": [{"name": "f", "fields": [["data", 4]]}]},
+   "faithful": {"order_f": "fifo", "data_f": "unchanged", "cap_f": 2}, "start": {"order_f": "bag", "data_f": "free", "cap_f": 3},
+   "caps": {"cap_f": 3}},
+  {"name": "r", "family": "relay", "params": {"W": 4}, "faithful": {"data": "unchanged"}, "start": {"data": "free"}}],
+ "inputs": [["d_in", 4]],
+ "events": [
+  {"name": "push", "steps": [{"comp": "q", "chan": "push_f", "resp": {"f_data": "in:d_in"}}]},
+  {"name": "mid", "steps": [{"comp": "q", "chan": "pop_f", "resp": {"f_pick": "pick:"}},
+                            {"comp": "r", "chan": "in", "resp": {"x": "q.f_data_o"}}]},
+  {"name": "pop", "steps": [{"comp": "r", "chan": "out"}]}],
+ "goal": {"family": "buffers", "params": {"streams": [{"name": "f", "fields": [["data", 4]]}]},
+          "point": {"order_f": "fifo", "data_f": "unchanged", "cap_f": 3},
+          "slots": [{"chan": "push_f", "event": "push", "resp": ["in:d_in"]},
+                    {"chan": "pop_f", "event": "pop", "obs": ["out:r_y"]}]}}

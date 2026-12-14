@@ -10,12 +10,14 @@ and the tool that does each:
 | candidate abstractions: the template language L | `scripts/abs_dsl.py` (axes, lattices, families; a point's spec certificate, step module, channel lines, readable Lean model); `HDLProof/Abstraction/Templates.lean` (the family `buffers` as a `Theory.Spec`, its order lemmas) | the Lean lemmas yes; the generators no |
 | the RTL x spec product | `scripts/abs_product.py` | no: it decides nothing |
 | storage structures, candidate maps and invariants | `scripts/abs_search.py` | no |
-| the cheap oracle (falsify, mine, replay) | `scripts/abs_sim.py` (Verilator) | no |
+| the cheap oracle (falsify, mine, replay; a protocol-respecting master) | `scripts/abs_sim.py` (Verilator) | no |
 | IC3 seeded with candidate equalities | `scripts/abs_ic3.py` (rIC3) | no |
 | Houdini | `sym_verify conj:<spec> houdini` (`HDLProof/Kit/Houdini.lean`) | the last round's verdict: yes (`runConjTOf_sound_ref`) |
+| repair of a map and invariant from counterexamples | `scripts/abs_repair.py` | no: Houdini and the refinement check decide |
+| progress ranks from templates, chosen per channel | `scripts/abs_rank.py` | no: the final `sym_refmap refmap` decides |
 | the refinement of a chosen point | `sym_refmap refmap` | yes |
-| one component, end to end (family `buffers`) | `scripts/abs_leaf.py` | its verdicts are the checkers' |
-| adequacy: component-level CEGAR | `scripts/abs_cegar.py` | the final vector's check: `sym_verify conj: houdini` |
+| one component, end to end (family `buffers`, with the repair and the rank search) | `scripts/abs_leaf.py` | its verdicts are the checkers' |
+| adequacy: component-level CEGAR (chains of buffers; mixed systems of any families) | `scripts/abs_cegar.py` | the final vector's check: `sym_verify conj: houdini` (chains), IC3 certified by certifaiger (mixed) |
 
 ## Manifests
 
@@ -97,9 +99,21 @@ The generic family `buffers` (independent streams; per stream: order `fifo` < `b
 side, where `cap_mono` and `bag_of_fifo` prove that a coarser point allows every event a finer one
 allows, with the same next state (so soundness is an up-set: a point at least as coarse as a sound
 one is sound). A design family is a Python module registering a `Family` subclass
-(`--family-module`). A `bag` pop presents the entry its response word picks, so the spec is not
-Moore on that channel (`sym_refmap specfacts` refuses it); a bag point is checked as an interface
-constraint in a product (below), not as a certified spec.
+(`--family-module`). In `spec`, a `bag` pop presents the entry its response word picks, so the spec
+is not Moore on that channel (`sym_refmap specfacts` refuses it); that form is used inside products
+(interface constraints, CEGAR's abstract systems), where no spec facts are checked.
+
+**The slot form of a bag** (`Buffers.cert_spec`, `cert_skeleton`; `abs_dsl.py gen --cert`): the
+certified form of a point. A stream at (`bag`, `unchanged`) is stored in `cap` slots, each empty or
+full (`<s>_v_<k>` and the fields `<s>_<f>_<k>`), with one push and one pop channel per slot
+(`push_<s>_<k>`, `pop_<s>_<k>`): a push fills an empty slot, a pop presents and empties a full one.
+Every allow line and presented word reads the state only, and events of different slots commute, so
+the full spec facts hold (Moore and confluence). Merged over the slots, the channels allow what a bag
+of `cap` entries allows. The map identifies slot k with the storage's physical entry k; the
+implementation names the slot an event uses (`push_at`, `pop_at`: a write pointer, a read pointer, a
+stack's top), and the slots of a stream are listed pushes first, or pops first (`pop_first`, a stack
+whose push in the cycle of a pop takes the freed slot). Progress is per slot: a stack refines a bag
+point but starves its bottom slot, whose channels stay unranked (safety only for them).
 
 ## The product and the search
 
@@ -135,6 +149,50 @@ a counterexample from the start is a real trace (refuted, with its witness); non
 is `unknown`, never a verdict. The faithful point is the conjunction of the sound constraints
 (soundness of an AND is soundness of each part, and the order lemmas make soundness an up-set).
 
+**The protocol-respecting master** (`abs_sim.py --master <json>`). Random inputs break a bus's
+handshake rule in the first cycles, so rejection sampling of the assumption reaches no deep state.
+The master drives the inputs instead: per `hold` channel the valid/ready rule (a valid not yet
+accepted stays 1 with the same payload, its payload drawn once when it rises), `fixed` payload words
+and `range`s, `ready` inputs at random, and per `burst` rule a counted stream: a request carries a
+length, beats on another channel follow in request order with `last` exactly on beat length+1 of the
+oldest request (a beat is offered only when such a request is accepted or being offered). The
+assumption is still checked, and a draw it rejects is drawn again. A design's driver writes the JSON
+from the inferred channels and its own rules.
+
+**Repair from counterexamples** (`abs_repair.py`). When Houdini drops the refinement conjunct `ok`
+(or an interface constraint's `ok<p>`), the candidate set holds no inductive strengthening of it.
+Each dropped line has a counterexample to induction (`<work>/cti_r<round>_<line>.txt`: a state where
+every line kept in that round holds, the inputs, the lines false one cycle later). The loop
+(`repair_loop`): rebuild the product with the proposals, run Houdini, until every target line is
+kept or nothing new is proposed. The operators:
+- `split`: a dropped line that is a conjunction, a guarded conjunction (`!g || (A && B)`), or a
+  ternary of conjunctions is replaced by its parts under the same guard (`conjuncts`);
+- `consts`: every flop slice is recorded on simulated runs (`slice_probe`: one observer per slice,
+  `W'(reg >> lo)` over the certificate's flop names; a slice of an unpacked array, which does not
+  build, is dropped); a slice constant on every run, or constant under a guard (a one-bit slice or
+  its negation, a wider slice zero or nonzero) on every run where the guard holds, gives the line
+  `!(guard) || slice == value`; of these, the ones the counterexample's state violates are proposed
+  (per fact, the guards that hold on the most samples), so the counterexample is excluded.
+Lines dropped earlier are offered again in every round (a new line may make them inductive). The
+same operators repair progress: `sym_refmap`'s counterexample of a failed rank obligation
+(`cti_rankLt_<chan>.txt`, read by `read_cti` the same way) is a state the invariant allows where the
+channel is stuck; the constants it violates are added and Houdini is run again. Untrusted search: the
+kept set is Houdini's verdict, the refinement `sym_refmap`'s.
+
+**Ranks from templates** (`abs_rank.py`). A channel's rank obligations (`rankLe`, `rankLt`,
+`rankSel`) read only that channel's rank and selector, so ranks are searched per channel: every
+candidate of every channel is an observer of one observed top, one `.refmap` per candidate index k
+(channel c takes its k-th candidate) is checked, and each channel takes the first k under which none
+of its rank obligations failed; the `.refmap` with the chosen ranks is checked once more (the
+verdict; a channel with no candidate is left unranked: safety only). Templates, from the most
+specific: `zero` (rank 0, waiting on the own requirement), `blocked` (`!ready`, waiting on another
+requirement), `drain` (`ready ? 0 : head - done + 1`: the head entry of a queue needs `head - done`
+more events of another channel), `slot_dist` (a slot-form bag channel on a circular buffer waits
+until the pointer its events use reaches its slot), `head_key` (a keyed output waits until its key is
+at a queue's head), `cost_ahead` (the cost of the entries ahead of a key's first one in a queue of multi-event
+entries, the head's remaining events while a busy flag is set). A family instantiates them on its
+channels and storage structures.
+
 **Component-level CEGAR for adequacy** (`abs_cegar.py`, chains of `buffers` components): the
 components' abstractions wired into one abstract system (each cycle one event, a wire stepping both
 ends, the assumption that the event is allowed), the goal as a spec over the outer events. From the
@@ -144,6 +202,23 @@ that excludes it is taken. Once the goal holds, every one-step coarsening is tri
 goal still holds: the result is locally maximal, each rejected coarsening with its counterexample.
 The final vector is checked by `sym_verify conj: houdini` on the system with the equalities "the
 goal's queue is the components' queues, the later component's first" and the components' own facts.
+
+**CEGAR over mixed systems** (`abs_cegar.py`, a task with `"system": true`; its format in
+`SYS_DOC`): components of any families (a design family's module named in `family_modules`,
+relative to the task), each with its faithful point, its start (the coarse end) and the largest
+value of each numeric axis; events that step one or several components at once (a wire steps both
+ends); each response word routed from the system's inputs or from another component's presented
+word, or, when that component's point presents no such word (free data), from a free input of its
+own (`<comp>.<output>|...`); a bag pop's pick a free input (`pick:`); a register with a free start
+(`free`) loaded from an input at the first cycle. The goal is a point of any family whose slots name
+the events, their words the system's inputs, the components' presented words or the routed words
+(`out:rw_<event>_<comp>_<input>`), a free word when none exists. The loop is the chains': rIC3 on
+the goal; a counterexample is replayed under each one-step refinement of each component's axes
+(kept at least as coarse as its faithful point); the first that excludes it is taken; once the goal
+holds, each one-step coarsening is tried (local maximality). The final vector's goal check is IC3
+with its proof certificate checked by certifaiger (`abs_ic3.py --certify`: rIC3 `--cert`, then
+`certifaiger-check`), a check outside the kernel; adequacy is about the abstract system, not linked
+to the RTL here.
 
 ## Records and tables
 

@@ -18,7 +18,8 @@ Observer outputs (added by `sym_observe.py`), for `sym_verify conj:` (and its `h
   presents the channel's observed words: the refinement's `allow` and `obs` targets, from the start
   state, as one Boolean;
 - `p_asm`: the assumptions (the `asm` formula of the product file);
-- one Boolean per candidate equality `c_<name>`: spec register `<reg>` (in `ss_*`) equals the
+- one Boolean per candidate equality `c_<name>`: spec register `<reg>` at the cycle's start (its copy
+  `ss_*`, or for a `free_init` register in its start cycle the map value it takes there) equals the
   implementation expression `<expr>` (a candidate refinement map, alpha);
 - one Boolean per implementation invariant candidate `i_<name>`.
 A conjunct set that contains `p_ok` and is inductive gives, through its kept equalities, a map
@@ -122,7 +123,7 @@ def build_chain(S, slots, pre, clk, free_init=()):
     for i, sl in enumerate(slots):
         c = chans[sl["chan"]]
         L.append(f"  // slot {i}: {sl['chan']}")
-        L.append(f"  wire f{pre}{i} = {vbool(sl['fire'])};")
+        L.append(f"  wire pfire{pre}_{i} = {vbool(sl['fire'])};")
         conns = []
         selv = {k: v for k, v in c["sel"]}
         resp = dict(zip(c["resp"], sl.get("resp", [])))
@@ -140,16 +141,16 @@ def build_chain(S, slots, pre, clk, free_init=()):
             conns.append(f".{n}(st{pre}{i}_{n})")
             conns.append(f".nx_{n}(nx{pre}{i}_{n})")
         for o in sorted(set([c["allow"].lstrip("!")] + c["obs"])):
-            L.append(f"  wire [{OW[o] - 1}:0] o{pre}{i}_{o};")
-            conns.append(f".{o}(o{pre}{i}_{o})")
+            L.append(f"  wire [{OW[o] - 1}:0] pout{pre}{i}_{o};")
+            conns.append(f".{o}(pout{pre}{i}_{o})")
         L.append(f"  {S['module']} u_step{pre}{i} ({', '.join(conns)});")
         for n, w in regs:
-            L.append(f"  wire [{w - 1}:0] st{pre}{i + 1}_{n} = f{pre}{i} ? nx{pre}{i}_{n} : st{pre}{i}_{n};")
+            L.append(f"  wire [{w - 1}:0] st{pre}{i + 1}_{n} = pfire{pre}_{i} ? nx{pre}{i}_{n} : st{pre}{i}_{n};")
         al = c["allow"]
-        allow = f"!(|o{pre}{i}_{al[1:]})" if al.startswith("!") else f"(|o{pre}{i}_{al})"
-        obs = [f"({vword(wd)} == o{pre}{i}_{o})" for wd, o in zip(sl.get("obs", []), c["obs"])]
-        L.append(f"  wire ok{pre}{i} = !f{pre}{i} || ({' && '.join([allow] + obs)});")
-        oks.append(f"ok{pre}{i}")
+        allow = f"!(|pout{pre}{i}_{al[1:]})" if al.startswith("!") else f"(|pout{pre}{i}_{al})"
+        obs = [f"({vword(wd)} == pout{pre}{i}_{o})" for wd, o in zip(sl.get("obs", []), c["obs"])]
+        L.append(f"  wire pok{pre}_{i} = !pfire{pre}_{i} || ({' && '.join([allow] + obs)});")
+        oks.append(f"pok{pre}_{i}")
     K = len(slots)
     L.append(f"  always @(posedge {clk}) begin")
     for n, _ in regs:
@@ -174,7 +175,8 @@ def build(P):
     obs.append(("p_asm", 1, P.get("asm", "1'b1")))
     for c in P.get("candidates", []):
         pre = c.get("spec", "")
-        obs.append((f"c_{c['name']}", 1, f"ss{pre}_{c['reg']} == {regw[(pre, c['reg'])]}'({c['expr']})"))
+        # the spec state at the cycle's start: the copy, or a free register's map value at the start
+        obs.append((f"c_{c['name']}", 1, f"st{pre}0_{c['reg']} == {regw[(pre, c['reg'])]}'({c['expr']})"))
     for c in P.get("invariants", []):
         obs.append((f"i_{c['name']}", 1, c["expr"]))
     return L, obs, [f"p_ok{sp['prefix']}" for sp in specs]

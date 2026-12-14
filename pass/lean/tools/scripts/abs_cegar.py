@@ -32,6 +32,13 @@ The loop, from the coarse end (every component at bag, free data, the task's lar
    kept set with `p_ok` is an inductive invariant: on every run from the start, G accepts the
    system's outer events).
 Writes <out>/cegar.json (every step) and <out>/adequacy.tsv.
+
+A mixed system (`"system": true`, `sys_main`): components of any families (a design family's module
+loaded from `family_modules`), events that step one or several components at once (a wire steps both
+ends; each response word comes from the system's inputs or from another component's presented word,
+or from a free input when that component's point presents no such word), and a goal of any family
+over the events. The same loop over every component's lattice (each axis it names); the final
+vector's goal check is IC3 with its proof certified by certifaiger (rIC3 `--certify`).
 """
 import copy
 import json
@@ -242,10 +249,333 @@ def replays(task, vec, d, stim):
     return fz.get("p_asm") is None and fz.get("p_ok") is not None
 
 
+# ---------------------------------------------------------------------------------------------
+# mixed systems: components of any families, events that step several of them
+
+
+SYS_DOC = """A mixed system's task (`"system": true`):
+  {"system": true, "family_modules": [<file.py, relative to the task file>...],
+   "components": [{"name": c, "family": <family>, "params": {...}, "faithful": <point>, "start": <point>,
+                   "caps": {<numeric axis>: <largest>}, "axes": [<axes to search>], "free": {<reg>: <input>}}],
+   "inputs": [[<name>, <width>]...],
+   "events": [{"name": e, "steps": [{"comp": c, "chan": <channel>, "resp": {<spec input>: <source>...}}]}],
+   "goal": {"family": <family>, "params": {...}, "point": <point>, "free_init": [{"reg", "cond", "expr"}],
+            "slots": [{"chan": <goal channel>, "event": e, "resp": [<word>...], "obs": [<word>...]}]},
+   "time_limit": <s>}
+A source is `in:<input>`, `<comp>.<output>` (the component's presented word; when its point presents no
+such word, the next alternative after `|` is taken, a free input), or `pick:` (a bag pop's pick: a free
+input of its own). A goal word is `in:<input>` or `out:<comp>_<output>`. A component register named in
+`free` starts at that input's value (cycle 0) and is kept after, as a free start value the map gives."""
+
+
+def load_families(task):
+    for m in task.get("family_modules", []):
+        abs_dsl.load_family_module(os.path.join(task.get("_dir", "."), m))
+
+
+def comp_lattice(c):
+    return abs_dsl.FAMILIES[c["family"]](c["params"]).lattice()
+
+
+def sys_le(c, p, q):
+    return comp_lattice(c).le(p, q)
+
+
+def sys_system(task, vec, d):
+    """The abstract system of a mixed task at `vec` ({comp: point}) and the product with the goal;
+    returns (dcert, io, files)."""
+    os.makedirs(d, exist_ok=True)
+    comps = task["components"]
+    events = task["events"]
+    EW = max(1, len(events).bit_length())
+    ins = [("ev", EW)] + [tuple(x) for x in task.get("inputs", [])]
+    free_words = []
+    mods, L, asm = [], [], []
+    specs = {}
+    for c in comps:
+        fam = abs_dsl.FAMILIES[c["family"]](c["params"])
+        sp = fam.spec(f"cs_{c['name']}", vec[c["name"]])
+        specs[c["name"]] = sp
+        mods.append(sp.step_verilog())
+    outs = {cn: {n: w for n, w, _ in sp.outs} for cn, sp in specs.items()}
+
+    def source(src, w, tag):
+        for alt in src.split("|"):
+            if alt.startswith("in:"):
+                return alt[3:]
+            if alt == "pick:" or alt.startswith("free:"):
+                break
+            cn, o = alt.split(".", 1)
+            if o in outs.get(cn, {}):
+                return f"{cn}_{o}"
+        nm = f"fw_{tag}"
+        free_words.append((nm, w))
+        return nm
+
+    body, routed = [], set()
+    # every component's registers and outputs first: an instance may read another's outputs
+    for c in comps:
+        cn, sp = c["name"], specs[c["name"]]
+        for n, w in sp.regs:
+            body.append(f"  reg [{w - 1}:0] {cn}_{n};")
+            body.append(f"  wire [{w - 1}:0] {cn}_nx_{n};")
+        for n, w, _ in sp.outs:
+            body.append(f"  wire [{w - 1}:0] {cn}_{n};")
+    for c in comps:
+        cn, sp = c["name"], specs[c["name"]]
+        selw = dict(sp.inputs)["sel"]
+        chans = {ch["name"]: int(ch["sel"].split("=")[1]) for ch in sp.chans}
+        noop = (1 << selw) - 1
+        if noop in chans.values():
+            raise SystemExit(f"component {cn}: no free sel value for the stutter")
+        # which channel this component takes in each event, and its response words
+        selx = f"{selw}'d{noop}"
+        for j, e in enumerate(reversed(events)):
+            jj = len(events) - 1 - j
+            for st in e["steps"]:
+                if st["comp"] == cn:
+                    selx = f"(ev == {EW}'d{jj}) ? {selw}'d{chans[st['chan']]} : ({selx})"
+        conns = [f".sel({selx})"]
+        for n, w in sp.inputs:
+            if n == "sel":
+                continue
+            # the word this input takes: from the event that names it (its own free word otherwise)
+            terms, default = [], None
+            for jj, e in enumerate(events):
+                for st in e["steps"]:
+                    if st["comp"] == cn and n in st.get("resp", {}):
+                        src = source(st["resp"][n], w, f"{e['name']}_{cn}_{n}")
+                        # the routed word, for the goal's slots (`out:rw_<event>_<comp>_<input>`)
+                        body.append(f"  wire [{w - 1}:0] rw_{e['name']}_{cn}_{n} = {w}'({src});")
+                        routed.add(f"rw_{e['name']}_{cn}_{n}")
+                        terms.append((jj, src))
+            if not terms:
+                default = source("free:", w, f"{cn}_{n}")
+                conns.append(f".{n}({default})")
+                continue
+            x = f"{w}'d0"
+            for jj, src in reversed(terms):
+                x = f"(ev == {EW}'d{jj}) ? {w}'({src}) : ({x})"
+            conns.append(f".{n}({x})")
+        free = c.get("free", {})
+        for n, w in sp.regs:
+            cur = f"{cn}_{n}" if n not in free else f"(started_q ? {cn}_{n} : {w}'({free[n]}))"
+            conns.append(f".{n}({cur})")
+            conns.append(f".nx_{n}({cn}_nx_{n})")
+        conns += [f".{n}({cn}_{n})" for n, _, _ in sp.outs]
+        body.append(f"  cs_{cn}_step u_{cn} ({', '.join(conns)});")
+        body.append("  always @(posedge clk_i) begin")
+        for n, _ in sp.regs:
+            body.append(f"    {cn}_{n} <= {cn}_nx_{n};")
+        body.append("  end")
+        allow = {ch["name"]: ch["allow"] for ch in sp.chans}
+        for jj, e in enumerate(events):
+            for st in e["steps"]:
+                if st["comp"] == cn:
+                    a = allow[st["chan"]]
+                    a = f"!{cn}_{a[1:]}" if a.startswith("!") else f"(|{cn}_{a})"
+                    asm.append(f"(ev != {EW}'d{jj} || {a})")
+    hdr = ["module abs_sys (", "  input clk_i", "  input rst_ni"]
+    hdr += [f"  input [{w - 1}:0] {n}" for n, w in ins] + [f"  input [{w - 1}:0] {n}" for n, w in free_words]
+    L = [hdr[0], ",\n".join(hdr[1:]), ");", "  reg started_q;", "  always @(posedge clk_i) started_q <= 1'b1;"]
+    L += body
+    L.append(f"  wire ev_ok = (ev < {EW}'d{len(events)}) && " + (" && ".join(asm) or "1'b1") + ";")
+    L += ["// @PRODUCT@", "endmodule"]
+    base = os.path.join(d, "base.sv")
+    open(base, "w").write("\n".join(L) + "\n" + "\n".join(mods))
+    G = task["goal"]
+    g = abs_dsl.FAMILIES[G["family"]](G.get("params", {})).spec("cg_goal", G["point"])
+    gstep = os.path.join(d, "cg_goal_step.sv")
+    open(gstep, "w").write(g.step_verilog())
+    names = [e["name"] for e in events]
+    gw = dict(g.inputs)
+    gw.update({n: w for n, w, _ in g.outs})
+
+    def gword(word, w, tag):
+        """A goal word: the first alternative that exists (`out:<comp>_<output>` of a component whose
+        point presents it, `out:rw_...` a routed word, `in:<input>`), else a free word."""
+        for alt in word.split("|"):
+            if alt.startswith("in:"):
+                return alt
+            if alt.startswith("out:"):
+                nm = alt[4:]
+                if nm in routed or any(nm == f"{cn}_{o}" for cn, os_ in outs.items() for o in os_):
+                    return alt
+        free_words.append((f"gw_{tag}", w))
+        return f"in:gw_{tag}"
+
+    gch = {ch["name"]: ch for ch in g.chans}
+    slots = []
+    for sl in G["slots"]:
+        x = {"chan": sl["chan"], "fire": f"in:ev=={names.index(sl['event'])}"}
+        ch = gch[sl["chan"]]
+        if sl.get("resp"):
+            x["resp"] = [gword(wd, gw[ch["resp"][k]], f"{sl['chan']}_{k}") for k, wd in enumerate(sl["resp"])]
+        if sl.get("obs"):
+            x["obs"] = [gword(wd, gw[ch["obs"][k]], f"{sl['chan']}_o{k}") for k, wd in enumerate(sl["obs"])]
+        slots.append(x)
+    # the free words the goal's slots added become inputs of the system (the module header)
+    hdr2 = [f"  input [{w - 1}:0] {n}" for n, w in free_words if n.startswith("gw_")]
+    if hdr2:
+        text = open(base).read().replace("\n);\n  reg started_q;", ",\n" + ",\n".join(hdr2) + "\n);\n  reg started_q;", 1)
+        open(base, "w").write(text)
+    P = {"spec": g.product_spec(gstep), "clk": "clk_i", "slots": slots, "asm": "ev_ok", "candidates": [], "invariants": [],
+         "free_init": G.get("free_init", [])}
+    json.dump(P, open(os.path.join(d, "product.json"), "w"), indent=1)
+    r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "abs_product.py"), os.path.join(d, "product.json"), base,
+                        "abs_sys", d], capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"abs_product failed: {r.stdout}{r.stderr}")
+    files = os.path.join(d, "files.f")
+    open(files, "w").write(os.path.join(d, "prod.sv") + "\n")
+    LHD = os.environ["LHD"]
+    w = os.path.join(d, "w")
+    shutil.rmtree(w, ignore_errors=True)
+    c1 = subprocess.run([LHD, "compile", os.path.join(d, "prod.sv"), "--reader", "yosys-slang", "--top", "abs_sys",
+                         "--set", "yosys.setundef=zero", "--emit-dir", f"lg:{w}/lg", "--workdir", f"{w}/wc"],
+                        capture_output=True, text=True)
+    c2 = subprocess.run([LHD, "compile", f"lg:{w}/lg", "--top", "abs_sys", "--workdir", f"{w}/we", "--emit-dir",
+                         f"lean:{d}/lean", "--set", "formal.lean.mode=verified_compiler", "--set", "formal.lean.max_width=0"],
+                        capture_output=True, text=True)
+    if c1.returncode or c2.returncode:
+        raise SystemExit(f"lhd failed in {d}: {c1.stdout[-800:]}{c2.stdout[-800:]}")
+    return os.path.join(d, "lean", "abs_sys.dcert"), os.path.join(d, "lean", "abs_sys_io.json"), files
+
+
+def sys_check(task, vec, d, certify=False):
+    """The goal on the mixed system: rIC3 (IC3) on p_ok under p_asm. (verdict, witness, record)."""
+    dc, io, files = sys_system(task, vec, d)
+    tl = str(task.get("time_limit", 120))
+    if certify:
+        # the final vector: plain IC3 with the proof certified by certifaiger (rIC3 --certify)
+        os.makedirs(os.path.join(d, "ic3c"), exist_ok=True)
+        subprocess.run([sys.executable, "-I", os.path.join(HERE, "abs_ic3.py"), "abs_sys", io, os.path.join(d, "ic3c"),
+                        "-F", files, "--props", "p_ok", "--asm", "p_asm", "--hold", "rst_ni=1", "--engine", "ic3",
+                        "--time-limit", tl, "--certify"], capture_output=True, text=True)
+        res = json.load(open(os.path.join(d, "ic3c", "ic3.json")))
+        return res["props"].get("p_ok"), None, res
+    subprocess.run([sys.executable, "-I", os.path.join(HERE, "abs_ic3.py"), "abs_sys", io, os.path.join(d, "ic3"),
+                    "-F", files, "--props", "p_ok", "--asm", "p_asm", "--hold", "rst_ni=1", "--seeded",
+                    "--time-limit", tl], capture_output=True, text=True)
+    res = json.load(open(os.path.join(d, "ic3", "ic3.json")))
+    last = res["rounds"][-1] if res["rounds"] else {"result": "unknown"}
+    if last["result"] == "proved":
+        return "holds", None, res
+    if "p_ok" in res["dropped"]:
+        return "fails", res["dropped"]["p_ok"]["witness"], res
+    return "unknown", None, res
+
+
+def sys_replays(task, vec, d, stim):
+    """Is the abstract trace still a counterexample at `vec`? Its inputs replayed on the refined
+    system (the assumption on every row, p_ok failing). A refined point may present a word the
+    coarse one took from a free input: the replay drives that input as the trace did, or 0."""
+    dc, io, files = sys_system(task, vec, d)
+    out = os.path.join(d, "replay")
+    subprocess.run([sys.executable, "-I", os.path.join(HERE, "abs_sim.py"), "abs_sys", io, out, "-F", files, "--stim", stim,
+                    "--hold", "rst_ni=1", "--watch", "p_asm,p_ok"], capture_output=True, text=True)
+    s = json.load(open(os.path.join(out, "sim.json")))
+    fz = s["first_zero"]
+    return fz.get("p_asm") is None and fz.get("p_ok") is not None
+
+
+def sys_main(task, out):
+    """CEGAR on a mixed system: from each component's start point, refine on counterexamples (one
+    axis step of one component, kept at least as coarse as its faithful point, the first under which
+    the trace is no longer a counterexample), then coarsen to local maximality; the final vector's
+    goal check is IC3 certified by certifaiger."""
+    load_families(task)
+    comps = task["components"]
+    vec = {c["name"]: dict(c["start"]) for c in comps}
+    lat = {c["name"]: comp_lattice(c) for c in comps}
+    axes = {c["name"]: c.get("axes") or list(lat[c["name"]].axes) for c in comps}
+    caps = {c["name"]: c.get("caps", {}) for c in comps}
+
+    def finer(cn, p, ax):
+        f = lat[cn].axes[ax].finer(p[ax])
+        if f is None:
+            return None
+        q = dict(p, **{ax: f})
+        faithful = next(c["faithful"] for c in comps if c["name"] == cn)
+        return q if lat[cn].le(faithful, q) else None
+
+    def coarser(cn, p, ax):
+        A = lat[cn].axes[ax]
+        cv = A.coarser(p[ax])
+        if cv is None or (A.numeric and int(cv) > int(caps[cn].get(ax, cv))):
+            return None
+        return dict(p, **{ax: cv})
+
+    steps, n = [], 0
+    while True:
+        n += 1
+        v, wit, res = sys_check(task, vec, os.path.join(out, f"s{n}"))
+        step = {"step": n, "phase": "refine", "vector": copy.deepcopy(vec), "goal": v, "ic3_wall_s": res["wall_s"], "witness": wit}
+        if v != "fails":
+            steps.append(step)
+            break
+        chosen = None
+        for c in comps:
+            cn = c["name"]
+            for ax in axes[cn]:
+                q = finer(cn, vec[cn], ax)
+                if q is None:
+                    continue
+                trial = dict(copy.deepcopy(vec), **{cn: q})
+                if not sys_replays(task, trial, os.path.join(out, f"s{n}_try_{cn}_{ax}"), wit):
+                    chosen = (cn, ax, q)
+                    break
+            if chosen:
+                break
+        step["refined"] = None if not chosen else {"component": chosen[0], "axis": chosen[1], "to": chosen[2][chosen[1]]}
+        steps.append(step)
+        if not chosen:
+            break
+        vec[chosen[0]] = chosen[2]
+    if steps[-1]["goal"] == "holds":
+        changed = True
+        while changed:
+            changed = False
+            for c in comps:
+                cn = c["name"]
+                for ax in axes[cn]:
+                    q = coarser(cn, vec[cn], ax)
+                    if q is None:
+                        continue
+                    trial = dict(copy.deepcopy(vec), **{cn: q})
+                    n += 1
+                    v, wit, res = sys_check(task, trial, os.path.join(out, f"s{n}"))
+                    steps.append({"step": n, "phase": "coarsen", "component": cn, "axis": ax, "to": q[ax], "vector": trial,
+                                  "goal": v, "witness": wit, "ic3_wall_s": res["wall_s"]})
+                    if v == "holds":
+                        vec = trial
+                        changed = True
+    final = {"vector": vec, "goal_holds": any(s["goal"] == "holds" for s in steps) and steps[-1]["phase"] in ("refine", "coarsen")}
+    if final["goal_holds"]:
+        v, _, res = sys_check(task, vec, os.path.join(out, "final"), certify=True)
+        final["trusted"] = f"IC3 {v}" + (" (certificate checked by certifaiger)" if res.get("certified") else
+                                         f" (certifaiger: {res.get('certified')})")
+        final["certified"] = res.get("certified")
+        final["ic3_wall_s"] = res.get("wall_s")
+    json.dump({"task": task, "steps": steps, "final": final}, open(os.path.join(out, "cegar.json"), "w"), indent=1)
+    with open(os.path.join(out, "adequacy.tsv"), "w") as f:
+        f.write("step\tphase\tvector\tgoal\tchange\twitness\n")
+        for st in steps:
+            vs = " | ".join(f"{cn}:" + ",".join(f"{k}={v}" for k, v in sorted(p.items())) for cn, p in st["vector"].items())
+            ch = st.get("refined") or ({"component": st.get("component"), "axis": st.get("axis"), "to": st.get("to")}
+                                       if st["phase"] == "coarsen" else None)
+            f.write(f"{st['step']}\t{st['phase']}\t{vs}\t{st['goal']}\t{json.dumps(ch)}\t{st.get('witness') or '-'}\n")
+    print(json.dumps(final["vector"]), final.get("trusted", ""))
+    return 0
+
+
 def main(argv):
     task = json.load(open(argv[1]))
+    task["_dir"] = os.path.dirname(os.path.abspath(argv[1]))   # family modules are relative to the task
     out = os.path.abspath(argv[2])
     os.makedirs(out, exist_ok=True)
+    if task.get("system"):
+        return sys_main(task, out)
     comps = task["components"]
     faithful = [c["faithful"] for c in comps]
     capmax = task.get("capmax", 4)

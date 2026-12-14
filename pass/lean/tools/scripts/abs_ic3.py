@@ -2,7 +2,7 @@
 """abs_ic3.py -- IC3 (rIC3) on the RTL x spec product, every candidate a property of its own.
 
   abs_ic3.py <top> <io.json> <out dir> -F <files.f> --props <out>,... [--asm <out>] [--hold <in>=<v>,...]
-             [--engine multi-prop|ic3|bmc | --seeded] [--time-limit <s>] [--define <D>]...
+             [--engine multi-prop|ic3|bmc | --seeded] [--time-limit <s>] [--define <D>]... [--certify]
 
 `--seeded` (the driver's mode): IC3 on the CONJUNCTION of the properties (the first is the product's
 refinement conjunct `p_ok`, the rest candidate equalities and invariants: they strengthen the
@@ -21,6 +21,10 @@ starts every register at 0 (`setundef -zero -init`: the symbolic checkers' all-z
 the design's own assertions and writes an AIGER file whose outputs are the bad states. rIC3 checks
 them: `multi-prop` (default) decides every property, reusing what it learns across them, so the
 candidate equalities "spec register = implementation expression" seed each other's proofs.
+
+`--certify` (plain engines): rIC3 writes its verdict's certificate (`--cert`: the inductive invariant
+of a safe run, the witness of an unsafe one) and `certifaiger-check` checks it against the AIGER
+model; ic3.json records `certified` (certifaiger.log its output).
 
 Per property the result is `proved` (no reachable state violates it: an invariant of the product),
 `refuted` (a trace from the start violates it), or `unknown` (time limit). This is untrusted search:
@@ -172,6 +176,8 @@ def main(argv):
         return 2
     top, io, out = argv[1], argv[2], argv[3]
     files, props, asm, holds, engine, tl, defs = None, [], None, {}, "multi-prop", "600", []
+    certify = "--certify" in argv
+    argv = [a for a in argv if a != "--certify"]
     i = 4
     while i < len(argv):
         a = argv[i]
@@ -239,6 +245,10 @@ def main(argv):
         cmd += ["--time-limit", tl]
     else:
         cmd += ["--end", tl]
+    if certify:
+        # the verdict's certificate (a safe run's inductive invariant, an unsafe run's witness),
+        # checked below by certifaiger
+        cmd[cmd.index("check") + 1:cmd.index("check") + 1] = ["--cert", os.path.join(out, "cert.aig")]
     with open(os.path.join(out, "ric3.log"), "w") as f:
         subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
     text = open(os.path.join(out, "ric3.log")).read()
@@ -258,6 +268,15 @@ def main(argv):
         wall, rss = str(time.time() - t0), "0"
     res = {"props": {p: verdict.get(p, "unknown") for p in props}, "wall_s": float(wall), "maxrss_mb": int(rss) // 1024,
            "aiger": hdr, "engine": engine}
+    if certify:
+        cert = os.path.join(out, "cert.aig")
+        ok = False
+        if os.path.exists(cert):
+            r = subprocess.run([os.path.join(RIC3_TOOLS, "bin", "certifaiger-check"), os.path.join(out, "prod.aig"), cert],
+                               capture_output=True, text=True, env=dict(os.environ, TMPDIR=out))
+            open(os.path.join(out, "certifaiger.log"), "w").write(r.stdout + r.stderr)
+            ok = r.returncode == 0 and "valid witness" in r.stdout
+        res["certified"] = ok
     json.dump(res, open(os.path.join(out, "ic3.json"), "w"), indent=1)
     c = {}
     for v in res["props"].values():

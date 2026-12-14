@@ -1,0 +1,5 @@
+{"hold": [{"name": "a", "valid": "a_valid", "ready": "a_ready", "payload": ["a_len", "a_id"]},
+          {"name": "d", "valid": "d_valid", "ready": "d_ready", "payload": ["d_last", "d_data"]}],
+ "ready": [], "fixed": {}, "range": {},
+ "burst": [{"req": "a", "len": "a_len", "beat": "d", "last": "d_last", "depth": 4}],
+ "p_valid": 0.6, "p_ready": 0.7}
