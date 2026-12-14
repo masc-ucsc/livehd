@@ -333,7 +333,9 @@ composed of knobs (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine_Knobs.lean`, 
 - the measurements: reads alone 1.12 times the binary before (`fast` 1.28, `generated` 1.19, `fast+cache` 1.06, `generated+cache` 0.97, `fast+block` 1.20, `generated+block` 1.04); writes alone 1.05 times the binary before (`fast` 1.00, `generated` 1.00, `fast+cache` 1.12, `generated+cache` 1.01, `fast+block` 0.94, `generated+block` 1.26); the cache entry alone 1.04 times the binary before (`fast` 0.99, `generated` 1.01, `fast+cache` 1.30, `generated+cache` 0.96, `fast+block` 0.82, `generated+block` 1.25); per-block fuel alone 0.99 times the binary before (`fast` 1.00, `generated` 1.00, `fast+cache` 1.02, `generated+cache` 0.98, `fast+block` 0.98, `generated+block` 0.95); the four together 1.16;
 - not done: register promotion (in an interpreter registers are data). Its nearest steps were done on 2026-12-12
   (2026-12-13), each proved: the register file's size in its type (1.14 times the binary before it) and the
-  engines folded to the profile's `misa` (1.01 times; the route README has the numbers per engine).
+  engines folded to the profile's `misa` (1.01 times; the route README has the numbers per engine). On
+  2026-12-14 the folding was kept for the engines over the hand-written arms only, and per-block fuel became a
+  target slot (a run of blocks carries 9 values, as before per-block fuel).
 - The block loops are large (6,000 to 13,000 lines of C), and an unrelated change moves their speed by up to
   20% either way (register allocation): each pass alone moved some engine down; the four together had the
   highest mean of the combinations measured, with no engine more than 1% below the binary before them
