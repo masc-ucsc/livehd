@@ -1187,3 +1187,4 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 -- from a program image to the program's end: the start, then Sail's loop (EndToEnd.lean)
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_rel_to_end_from_image64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end_from_image64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end_from_image64_run

@@ -17,7 +17,10 @@ sequence, then Sail's `loop ()`) ends with `htif_done` and `Arch_Model`'s exit c
   alone), and `n ≤ 2 ^ 62`, Sail's loop's fuel;
 - Sail's start state is the oracle's with the whole RAM filled (`fill` = `ramKiB`; the default fill is 64 KiB, see
   `OracleStart.lean`).
-`driverRun` is `Run.run`'s loop without its page table (`RunEnd.lean`).
+`driverRun` is `Run.run`'s loop without its page table (`RunEnd.lean`). The same over `Run.run` itself, the loop
+`lift_run64` runs with the image's page table (`lift_eq_sail_to_end_from_image64_run`, from `lift_eq_sail_to_end64_run`):
+each step before the end in the class (`RunOKP`), and nothing about the page table, since the fold keeps the memory for
+every step of the class (`fold_step`).
 
 Built by lake only: it imports the Sail model.
 -/
@@ -60,6 +63,27 @@ theorem lift_eq_sail_to_end_from_image64 (img : HDLProof.Run.Image) (tohost : Op
         some (driverRun (LIFTRV64Sail.Run.start img tohost) 0 n).1.htif.exit_code := by
   obtain ⟨s1, hstart, hrel⟩ := oracle_start_rel img tohost heven
   obtain ⟨s', hl, hdone, hexit⟩ := lift_eq_sail_to_end64 img tohost n hn s1 hrel hr hd
+  exact ⟨s', by rw [Start.bind_of hstart]; exact hl, hdone, hexit⟩
+
+/-- **`Arch_Model` = Sail from a program image to the program's end, over the program runner's own loop**
+(`Run.run` from `Run.start img tohost` with the image's page table, the loop `lift_run64` runs; `RunEnd.lean`'s
+`lift_eq_sail_to_end64_run`). Let the image's entry be even. If that run ends with HTIF's `done` within `n ≤ 2 ^ 62`
+steps, each step before the end a step of the class (`RunOKP`, a predicate on `Arch_Model`'s run alone; the page
+table's fold needs nothing more, `fold_step`), then Sail's own start sequence followed by its own `loop ()`, from the
+oracle's start state with the whole RAM filled (`startState img ramKiB`), returns in a state whose `htif_done` is true
+and whose `htif_exit_code` is the run's exit code. -/
+theorem lift_eq_sail_to_end_from_image64_run (img : HDLProof.Run.Image) (tohost : Option Nat)
+    (heven : img.entry % 2 = 0) (n : Nat) (hn : n ≤ 2 ^ 62)
+    (hr : RunOKP n (LIFTRV64Sail.Run.pagesOfImage img) (LIFTRV64Sail.Run.start img tohost) 0)
+    (hd : (LIFTRV64Sail.Run.run (LIFTRV64Sail.Run.pagesOfImage img) (LIFTRV64Sail.Run.start img tohost) 0 n).2.2 =
+      .done) :
+    ∃ s', (LIFTRV64Sail.Sail_Oracle.startSeq img.entry tohost >>= fun _ => loop ())
+          (LIFTRV64Sail.Sail_Oracle.startState img ramKiB) = .ok () s' ∧
+      s'.regs.get? .htif_done = some true ∧
+      s'.regs.get? .htif_exit_code = some (LIFTRV64Sail.Run.run (LIFTRV64Sail.Run.pagesOfImage img)
+        (LIFTRV64Sail.Run.start img tohost) 0 n).1.htif.exit_code := by
+  obtain ⟨s1, hstart, hrel⟩ := oracle_start_rel img tohost heven
+  obtain ⟨s', hl, hdone, hexit⟩ := lift_eq_sail_to_end64_run img tohost n hn s1 hrel hr hd
   exact ⟨s', by rw [Start.bind_of hstart]; exact hl, hdone, hexit⟩
 
 end LIFTRV64Sail.Sail_Bridge
