@@ -874,6 +874,15 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.run_done_htif
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_loop_to_end
 #audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.fold_fields
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.memRAM
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.fold
+#audit_axioms LIFTRV64Sail.Sail_Bridge.fold_htif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.runP_done_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.runP_step
+#audit_axioms LIFTRV64Sail.Sail_Bridge.run_to_endP
+#audit_axioms LIFTRV64Sail.Sail_Bridge.runP_done_htif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end64_run
 -- Sv39 translation under Rel: the walk, the TLB, translateAddr (Xlat.lean)
 #audit_axioms LIFTRV64Sail.Sail_Bridge.bool_bits_bw
 #audit_axioms LIFTRV64Sail.Sail_Bridge.check_PTE_permission_eq
