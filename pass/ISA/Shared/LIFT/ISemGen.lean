@@ -33,8 +33,9 @@ the compiler's own functions (`compileRunK`, `compileK`, `compileE`, the `WK` op
 option helpers),
 `F` and the helpers named after `unfolding` (the target's own dispatchers and the ISA's `Sig`), and the
 projections of plain structures; it reduces `if`s whose condition is closed (the widths, which are
-literals in a closed term) and `match`es on closed values, and folds closed `UInt32` values to
-literals. Everything else, the machine operations and the target's reads and writes, stays as calls.
+literals in a closed term) and `match`es on closed values, folds closed `UInt32` values to
+literals, and specializes inside a projection whose structure is not a constructor (a 64-bit word's
+`toBitVec`, which `whnf` leaves as a projection). Everything else, the machine operations and the target's reads and writes, stays as calls.
 It refuses a term whose code is `none` (a constructor the compiler does not compile) and a result that
 still contains the compiler's functions.
 -/
@@ -111,6 +112,14 @@ partial def peval (allowed : Name → Bool) (e : Lean.Expr) : MetaM Lean.Expr :=
       if let some c ← foldConst e' then return c
       return e'
     else peval allowed e''
+  -- a projection whose structure is not a constructor (`p.toBitVec` of a 64-bit word, which `whnf` gives as a
+  -- projection): the structure is specialized as any argument is
+  | .proj s i b =>
+    let b' ← peval allowed b
+    if b' == b then return e
+    let e' := Lean.Expr.proj s i b'
+    let e'' ← withCanUnfoldPred pred (whnf e')
+    if e'' == e' then return e' else peval allowed e''
   | _ => return e
 
 /-- The sorts of a context `[t₀, …]`. -/

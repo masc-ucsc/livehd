@@ -9,7 +9,7 @@
 #      step) with the configuration Sail/intake/configs/rv64imac_lift.json, on every program (commit_diff64.py: the
 #      same commits, each with its register, CSR and memory items at physical addresses and every PTE its page walks
 #      read).
-# ENGINE=<name> (arch or fast) runs lift_run64 with engine:<name>; unset, lift_run64's default engine (arch).
+# ENGINE=<name> (arch, fast or generated) runs lift_run64 with engine:<name>; unset, lift_run64's default engine (arch).
 # Prints `PASS rv64_riscv_tests: ...` (exit 0) or one `FAIL ...` line per difference (exit 1).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
