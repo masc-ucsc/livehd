@@ -1,9 +1,9 @@
-// abstraction_driver_test.sh: toyq with a redundant flag: `nonempty_q` (set by a push, cleared by a
+// abstraction_driver_test.sh: fifo2_test with a redundant flag: `nonempty_q` (set by a push, cleared by a
 // pop that empties the buffer) drives empty_o instead of the count. The storage templates give the
 // map and the pointer invariant, not the flag's relation to the count, so Houdini drops the
 // refinement conjunct (a counterexample to induction has the flag set at count 0); the repair must
 // find the missing fact among the guarded constants the cheap oracle mines.
-module toyr (input clk_i, input rst_ni, input push_i, input [3:0] data_i, output full_o,
+module flag_fifo_test (input clk_i, input rst_ni, input push_i, input [3:0] data_i, output full_o,
              input pop_i, output empty_o, output [3:0] data_o);
   reg [3:0] mem_q [2];
   reg read_pointer_q, write_pointer_q;

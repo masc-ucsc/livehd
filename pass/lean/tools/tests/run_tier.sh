@@ -49,9 +49,12 @@
 #          ProdRefPasses.toRef / prodRef_exec on it build), a reset cycle (reset_all_test.sh:
 #          fixtures/reset_toy, Check.resetAllB decided and resetAll_next applied, a design with a
 #          flop without reset refused, sym_refmap's init:reset verdicts both ways), the abstraction
-#          driver's tools (abstraction_selftest.sh: fixtures/abstraction, channel inference on four
-#          port tables, the manifest checker accepting two manifests and refusing nine wrong ones by
-#          name, the emitted manifest theorem built by decide), reach_selftest,
+#          driver's tools (abstraction_selftest.sh: fixtures/abstraction_selftest, channel inference
+#          on four port tables, the manifest checker accepting two manifests and refusing nine wrong
+#          ones by name, the emitted manifest theorem built by decide; abstraction_driver_test.sh:
+#          fixtures/abstraction_driver_test, the driver end to end on toy designs: the faithful
+#          search, the counterexample-driven repair, the rank search, the slot form of a bag, the
+#          protocol-respecting master, CEGAR on a chain and on a mixed system), reach_selftest,
 #          judge_selftest, and
 #          one design under lhd sim and cert_run from the same inputs, compared cycle by cycle
 #          (sim_compare_test.sh: scripts/sim_compare.py's stimulus bridge and comparison, and their

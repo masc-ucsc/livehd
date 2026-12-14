@@ -1,7 +1,7 @@
 {
  "schema_version": 1,
  "kind": "io",
- "top": "qfifo",
+ "top": "mem_test",
  "inputs": [
   {
    "name": "clk_i",
@@ -10,53 +10,41 @@
    "used_by_model": true
   },
   {
-   "name": "data_i",
+   "name": "mem_gnt_i",
    "ordinal": 1,
+   "width": 1,
+   "used_by_model": true
+  },
+  {
+   "name": "mem_rdata_i",
+   "ordinal": 2,
    "width": 8,
    "used_by_model": true
   },
   {
-   "name": "pop_i",
-   "ordinal": 2,
-   "width": 1,
-   "used_by_model": true
-  },
-  {
-   "name": "push_i",
+   "name": "mem_rvalid_i",
    "ordinal": 3,
-   "width": 1,
-   "used_by_model": true
-  },
-  {
-   "name": "rst_ni",
-   "ordinal": 4,
    "width": 1,
    "used_by_model": true
   }
  ],
  "outputs": [
   {
-   "name": "data_o",
+   "name": "mem_addr_o",
    "ordinal": 0,
-   "width": 8,
+   "width": 4,
    "used_by_model": true
   },
   {
-   "name": "empty_o",
+   "name": "mem_req_o",
    "ordinal": 1,
    "width": 1,
    "used_by_model": true
   },
   {
-   "name": "full_o",
+   "name": "mem_we_o",
    "ordinal": 2,
    "width": 1,
-   "used_by_model": true
-  },
-  {
-   "name": "usage_o",
-   "ordinal": 3,
-   "width": 2,
    "used_by_model": true
   }
  ],

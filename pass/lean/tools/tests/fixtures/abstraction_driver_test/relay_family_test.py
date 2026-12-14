@@ -1,4 +1,4 @@
-"""abstraction_driver_test.sh: a second template family for the mixed CEGAR test: `relay`, a
+"""abstraction_driver_test.sh: a second template family for the mixed CEGAR test: `relay_test`, a
 one-place relay (a register that takes one word and gives it back), with one axis `data`:
 `unchanged` (the word given back is the word taken) is more precise than `free` (nothing is said
 about it). Channels `in` (allowed when empty) and `out` (allowed when full)."""
@@ -9,14 +9,14 @@ from abs_dsl import Axis, Family, Lattice, Spec, family
 @family
 class Relay(Family):
     """params: {"W": the word's width}; point: {"data": "unchanged" | "free"}."""
-    name = "relay"
+    name = "relay_test"
 
     def lattice(self):
         return Lattice([Axis("data", ["unchanged", "free"])])
 
     def spec(self, name, point):
         W = int(self.params.get("W", 4))
-        sp = Spec(name, [f"abstraction_driver_test.sh: the family relay at data={point['data']}"])
+        sp = Spec(name, [f"abstraction_driver_test.sh: the family relay_test at data={point['data']}"])
         sp.inp("sel", 2)
         sp.inp("x", W)
         sp.reg("full", 1)

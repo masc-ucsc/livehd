@@ -226,3 +226,11 @@ to the RTL here.
 witness); `abs_cegar.py` writes `cegar.json` and `adequacy.tsv` (step, phase, vector, goal holds or
 fails, the change, the witness). A design repository keeps them per component as
 `<component>.lattice.tsv` and per goal as `<goal>.adequacy.tsv`; a rerun must reproduce them.
+
+## Tests
+
+`tests/abstraction_selftest.sh` (fixtures in `tests/fixtures/abstraction_selftest/`: port tables,
+manifests and a Houdini spec, each named `*_test`; no lhd needed) and
+`tests/abstraction_driver_test.sh` (fixtures in `tests/fixtures/abstraction_driver_test/`: toy designs,
+a protocol-respecting master's description, CEGAR tasks and a fixture template family, each named
+`*_test`). No tool imports a fixture; the fixture family is loaded only by the CEGAR task that names it.

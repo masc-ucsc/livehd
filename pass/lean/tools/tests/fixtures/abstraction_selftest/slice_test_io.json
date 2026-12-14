@@ -1,7 +1,7 @@
 {
  "schema_version": 1,
  "kind": "io",
- "top": "qslice",
+ "top": "slice_test",
  "inputs": [
   {
    "name": "clk_i",

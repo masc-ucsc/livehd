@@ -1,9 +1,9 @@
-{"system": true, "family_modules": ["fam_relay.py"], "time_limit": 60,
+{"system": true, "family_modules": ["relay_family_test.py"], "time_limit": 60,
  "components": [
   {"name": "q", "family": "buffers", "params": {"streams": [{"name": "f", "fields": [["data", 4]]}]},
    "faithful": {"order_f": "fifo", "data_f": "unchanged", "cap_f": 2}, "start": {"order_f": "bag", "data_f": "free", "cap_f": 3},
    "caps": {"cap_f": 3}},
-  {"name": "r", "family": "relay", "params": {"W": 4}, "faithful": {"data": "unchanged"}, "start": {"data": "free"}}],
+  {"name": "r", "family": "relay_test", "params": {"W": 4}, "faithful": {"data": "unchanged"}, "start": {"data": "free"}}],
  "inputs": [["d_in", 4]],
  "events": [
   {"name": "push", "steps": [{"comp": "q", "chan": "push_f", "resp": {"f_data": "in:d_in"}}]},

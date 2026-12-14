@@ -1,6 +1,6 @@
 // abstraction_driver_test.sh: a two-entry FIFO (a circular buffer: mem_q, read and write pointers,
 // a count), pushed on push_i & !full_o, popped on pop_i & !empty_o, data unchanged.
-module toyq (input clk_i, input rst_ni, input push_i, input [3:0] data_i, output full_o,
+module fifo2_test (input clk_i, input rst_ni, input push_i, input [3:0] data_i, output full_o,
              input pop_i, output empty_o, output [3:0] data_o);
   reg [3:0] mem_q [2];
   reg read_pointer_q, write_pointer_q;

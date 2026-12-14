@@ -1,7 +1,7 @@
-// abstraction_driver_test.sh: toyq's mutant that pops the NEWEST entry (a stack of two): data is
+// abstraction_driver_test.sh: fifo2_test's mutant that pops the NEWEST entry (a stack of two): data is
 // unchanged and the capacity is 2, but the order is not FIFO. The driver's faithful search must
 // refute `ord` with a real trace and keep `bag`.
-module toyq_lifo (input clk_i, input rst_ni, input push_i, input [3:0] data_i, output full_o,
+module lifo2_test (input clk_i, input rst_ni, input push_i, input [3:0] data_i, output full_o,
                   input pop_i, output empty_o, output [3:0] data_o);
   reg [3:0] mem_q [2];
   reg read_pointer_q, write_pointer_q;

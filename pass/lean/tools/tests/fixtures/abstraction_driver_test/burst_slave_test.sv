@@ -3,7 +3,7 @@
 // output `ok` is a monitor of the master's rules: a valid not yet accepted stays 1 with the same
 // payload (both channels), and a beat that fires has d_last exactly on the request's last beat.
 // Random inputs break the rules within a few cycles; the master (abs_sim.py --master) keeps them.
-module toym (input clk_i, input rst_ni,
+module burst_slave_test (input clk_i, input rst_ni,
              input a_valid, output a_ready, input [1:0] a_len, input [3:0] a_id,
              input d_valid, output d_ready, input d_last, input [7:0] d_data, output ok);
   reg busy_q; reg [1:0] left_q;
