@@ -481,8 +481,9 @@ page walk and Sail's 64-entry TLB, `LIFTRV64Sail/Arch_Model/Vmem.lean`). The ins
   on the fill), S and U enabled as misa's bits (`cES`, `cEU`), FIOM as the privilege and the envcfg CSRs (`fiom`),
   SRET's handler (`sret`, for any privilege argument: the handler reads neither it nor its pc) and SFENCE.VMA's flush
   (`flush`). 27 fields. `XlatOK` states what a term's several translations need of Sail's one: no failure in Sail's
-  monad, a fill that changes only Sail's TLB, a second translation on the fill with the same result and state, and a
-  fault `Arch_Model` names.
+  monad, a fill that writes only Sail's TLB register, a second translation on the fill with the same result and
+  state, a fault `Arch_Model` names, and a physical address with the virtual one's page offset. `SailPrim` is proved
+  from the relation between `Arch_Model`'s machine and Sail's state (`SailPrim.of_rel`, `Sail_Bridge/PrimRel.lean`).
 - **136 kinds, all proved** by the bridge's proof: the new SFENCE.VMA and SRET in the tables, FENCE after a case on
   FIOM (its FIOM-on case collapses by `simp`: every fence set is a barrier), SC after cases on its translation and its
   reservation check.

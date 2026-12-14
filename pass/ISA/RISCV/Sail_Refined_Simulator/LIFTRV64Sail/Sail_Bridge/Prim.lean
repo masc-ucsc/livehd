@@ -79,19 +79,20 @@ fact of Sail's TLB: a translation that walks fills the entry it found, and a sec
 walks to the same leaf and fills the same entry). -/
 
 /-- Sail's translation of `va` for `acc` on `s` does not fail in Sail's monad, and its state (the TLB fill,
-`sailFill`) differs from `s` only in Sail's TLB. -/
+`sailFill`) is `s` with Sail's TLB register set (to its old value when nothing is filled). -/
 def XlatFrame (s : St) (va : BitVec 64) (acc : AccessType Unit) : Prop :=
-  (∃ r, translateAddr (.Virtaddr va) acc s = .ok r (sailFill s va acc)) ∧
-  (sailFill s va acc).mem = s.mem ∧ ∀ r, r ≠ Register.tlb → (sailFill s va acc).regs.get? r = s.regs.get? r
+  ∃ r t, translateAddr (.Virtaddr va) acc s = .ok r (s.setReg Register.tlb t)
 
 /-- **A data access's translation, as the reading needs it**: `XlatFrame`; translating again on the fill gives the
-same result and leaves the fill; and its fault, if any, is one `Arch_Model` names (`excOfSail`, then `excToSail`,
-gives it back: the page faults and the access faults of the access types). -/
+same result and leaves the fill; its fault, if any, is one `Arch_Model` names (`excOfSail`, then `excToSail`, gives
+it back: the page faults and the access faults of the access types); and its physical address keeps the page offset
+(the low 12 bits; LR's and SC's physical accesses check the physical address's alignment). -/
 def XlatOK (s : St) (va : BitVec 64) (acc : AccessType Unit) : Prop :=
   XlatFrame s va acc ∧
   (∀ r, translateAddr (.Virtaddr va) acc s = .ok r (sailFill s va acc) →
     translateAddr (.Virtaddr va) acc (sailFill s va acc) = .ok r (sailFill s va acc)) ∧
-  ∀ e, sailXlat s va acc = .Err e → excToSail (excOfSail e) = e
+  (∀ e, sailXlat s va acc = .Err e → excToSail (excOfSail e) = e) ∧
+  ∀ pa, sailXlat s va acc = .Ok pa → pa.toNat % 4096 = va.toNat % 4096
 
 /-- A load's (and LR's) side condition: its translation for a read is `XlatOK`, and the physical read of `w` bytes at
 the translated address, on the fill, is `MemNT`. -/
