@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2b-backsynth — Backward synthesis and technology mapping</title>
+<link rel="stylesheet" href="../todo.css">
+<style>
+[id] { scroll-margin-top: 8rem; }
+code { overflow-wrap: anywhere; }
+.flow { padding-left: 1.6rem; }
+.flow li { padding: .3rem .6rem; border-left: .2rem solid var(--accent); background: var(--soft); }
+</style>
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a>
+<a href="#pending">Next</a><a href="#landed">Landed</a><a href="#handoff">Handoff</a><a href="#search">Search</a>
+<a href="#replication">Replication</a><a href="#checks">Acceptance</a><a href="#evidence">Studies</a></nav>
+<main>
+<h1><strong class="item-id">2b-backsynth</strong> Backward synthesis and technology mapping</h1>
+<p><span class="status">In progress</span> Reuse USYN to read one LGraph color and build a balanced Boolean baseline.
+Starting at the most timing-critical consumers, choose the final technology cell and synthesize the functions
+its inputs must deliver, with sharing, replication and wire delay priced together.</p>
+
+<h2>Depends on</h2>
+<p>None. Use the existing native mapper and timer for the first complete mapping. Coordinate timing reports with
+<a class="xref" href="2f-depth.html">2f-depth</a>, boundary loads with
+<a class="xref" href="2f-fanmap.html">2f-fanmap</a> and physical feedback with
+<a class="xref" href="2r-realization.html">2r-realization</a>.</p>
+
+<h2 id="pending">Next tasks</h2>
+<ul class="subtasks">
+<li id="i"><strong>I — Let BSYN select the implementation of each LGraph node.</strong>
+  <ul>
+  <li>Keep semantically equivalent generators for adders, multipliers, shifts, register files and
+  memories available until timing can distinguish them. Honor explicit user choices for each operation.
+  For automatic choices, retain the original node, generator and color identity through lowering so a
+  critical pin can be traced back to the operation that produced it.</li>
+  <li>Use available boundary arrivals, required times and loads to pick a fast first implementation
+  for an already critical operation. Otherwise generate the default once and time the mapped design.
+  When the limiting path runs through that node, try a faster alternative immediately in synthesis.
+  Regenerate and remap just the affected color where possible. Retime all affected consumers and
+  instances against the incumbent using the <a href="#checks">acceptance checks</a>. Keep the cheaper
+  implementation at equal timing. Bound retries per node and revisit the choice after placement only
+  when new timing or geometry justifies it. Count avoided placement iterations and total wall time.</li>
+  <li><strong>Start with BOOM's multiplier.</strong> Compare automatic selection against forced
+  <code>tdm</code> and <code>csa</code> on the isolated multiplier and full tile. Verify both explicit
+  settings survive critical-path feedback. Measure the gain from generator selection separately from
+  subsequent window edits. Prove the alternative against the original operation across signedness,
+  widths and truncation.</li>
+  <li><strong>Generate arithmetic with the target library.</strong> During adder and multiplier
+  construction, expose sum and carry together and try binding legal two-output half/full adders before
+  decomposition hides the pair. Compare against a generic Boolean implementation with native mapping.
+  Honor <code>dont_use</code>, check both functions and pin bindings, time each loaded output and
+  charge the physical cell once.</li>
+  <li><strong>Explore register-file write timing.</strong> If the write path is critical, try registering
+  the write address, data, enable and mask, delaying the array write by one cycle and forwarding pending
+  data to matching reads. Merge masked bytes with array data. Preserve visible read latency and the
+  specified read-during-write behavior. Check consecutive writes, same-address collisions, port priority,
+  reset and initialization. Require sequential equivalence including the pending write and retime the
+  read-side bypass before accepting the change.</li>
+  </ul>
+</li>
+<li id="j"><strong>J — Measure how much USYN seed optimization BSYN needs.</strong> Compare
+<code>synth.backsynth.seed=balanced</code>, <code>clean</code> and <code>native</code> on Minion,
+RocketTile and BoomTile with identical generator choices, SDC, Liberty and search budgets. Report seed
+and final slack, area, runtime and equivalence separately. Resolve Minion's missing timing coverage
+before drawing whole-design frequency conclusions.</li>
+<li id="k"><strong>K — Check which edits survive placement.</strong> Feed placed timing back into the
+same search and compare against the unchanged mapping with matched placement seeds and global routing.
+Track wire delay and the number of synthesis and placement iterations alongside WNS and TNS.</li>
+</ul>
+
+<h2 id="criteria">Implementation and validation checklist (A–H)</h2>
+<p>These are the original requirements. See <a href="#landed">landed work and results</a> for current coverage.</p>
+<ul class="subtasks">
+<li id="a"><strong>A — Read one color and preserve its boundary.</strong>
+  <ul>
+  <li>Reconcile <a href="../../pass/usyn/design_synth.cpp">USYN's semantic import</a> with mapped emission.
+  Today <a href="../../pass/synth/region_writer.cpp"><code>Region_writer::write</code></a> rejects
+  <code>blast.logical_state == true</code>, because mapped mode (<code>logical_state = false</code>) resolves
+  Liberty <code>Dff_selection</code> up front (QN D-inversion, <code>Region_blast::icgs</code>, async-reset/preset
+  ladders and <code>Bbox::latch</code> cells) while <a href="../../pass/usyn/semantic_region.hpp"><code>import_semantic_region</code></a>
+  expects logical state and emits unmapped CMOS for a second partition-and-blast pass in
+  <a href="../../pass/tmap/tmap_provider.cpp"><code>tmap_provider.cpp</code></a>. Either import the mapped-mode
+  <code>Region_blast</code> (with <code>capture_state = true</code>) directly into the semantic XAG so
+  <code>Region_writer</code> can write the result without a second LGraph round-trip, or pair
+  <code>Semantic_region</code> with a <code>Dff_selection</code>-aware mapped writer. Keep the source graph read-only.</li>
+  <li>Match the control's region preparation before partitioning, including
+  <a href="../../pass/synth/sharing_hint.cpp"><code>preserve_shared_cones</code></a>
+  (<code>tmap_sharing_fanout=16</code>, or <code>0</code> matched on both arms) and
+  <code>build_memory_modules</code> for lowered flop memories. Retain ordered inputs, Q sources, D roots,
+  outputs, control cones, bit and instance identity, initialization, clock edges and domains. Treat memories,
+  clock gates, opaque blocks and state as boundaries. Preserve all external readers, including other colors
+  and loads on primary inputs.</li>
+  <li>Round-trip one PicoRV32 color with search disabled. Check Boolean equivalence, pin order,
+  state correspondence and every boundary connection before enabling edits.</li>
+  </ul>
+</li>
+<li id="b"><strong>B — Build the balanced XAG starting point.</strong>
+  <ul>
+  <li>Reuse the structurally hashed <a href="../../pass/usyn/xag.hpp">USYN XAG</a> as the only graph.
+  Keep complemented edges and native XOR. Expand an XOR into ANDs only where a cut or a library with no XOR cell
+  needs it.</li>
+  <li>Run <a href="../../pass/usyn/xag_balance.hpp"><code>balance_xag</code></a> over the complete ordered root
+  vector with duplication disabled. Rebind every root after rebuilding. Preserve shared subgraphs, mux priority,
+  arithmetic structure and output phase. Compare raw import + <code>balance_xag</code> against seeding from
+  USYN's post-<code>sat_sweep</code>, <code>mux_balance</code> and <code>cmos_cleanup</code> XAG (and ablate mux
+  balancing and bounded resubstitution separately) so local six-input windows do not have to rediscover global
+  fraiging or priority-mux reductions.</li>
+  <li>Save an immutable, equivalent baseline and its provenance. Hand it directly to the backward pass.
+  Measure the cost of import and balancing independently of the backward search.</li>
+  </ul>
+</li>
+<li id="c"><strong>C — Establish timing and rollback.</strong>
+  <ul>
+  <li>Keep <code>//pass/usyn</code> free of <code>//pass/tmap</code> and <code>//pass/timing</code> dependencies so
+  <code>kUsynSrcSalt</code> stays Liberty- and mapper-independent. Host backward synthesis in
+  <a href="../../synth/bsyn/README.md"><code>synth/bsyn</code></a>.</li>
+  <li>Translate the balanced graph once into <code>tmap::Subject</code>, preserving source order and phase.
+  Add a direct translator that returns the subject literal of every XAG signal. Today the graph reaches the mapper
+  through <a href="../../pass/usyn/xag_lnet.hpp"><code>export_lnet</code></a> and <code>subject_from_lnet</code>,
+  and neither step records that correspondence.
+  Use <code>tmap::map</code> with <code>peephole=false</code> for the seed cover (or explicitly simulate
+  <code>kNoRoot</code> peephole inner cells) so every combinational seed cell keeps an exact subject literal and
+  XAG signal. Bind the assembled hierarchy to <a href="../../pass/timing/README.md">the timing engine</a> via
+  <code>bind_hier</code>. For a region definition instantiated <var>M</var>&nbsp;&gt;&nbsp;1 times, either
+  intersect deadlines, mirror trials and charge <var>M</var>&nbsp;×&nbsp;Δarea across all occurrences, or
+  uniquify the critical occurrence. Keep the balanced functions available alongside their mapped implementations.
+  Verify that a no-edit replay reproduces the same timed endpoints, arrivals, required times, WNS, TNS, loads
+  and area.</li>
+  <li>Pin the exact handoff with post-mapping passes (<code>bound_design_fanout</code> and
+  <code>size_design</code>): maintain <code>synth.fanout.max</code> and <code>synth.fanout.reset_max</code> under
+  <code>synth.fanout.audit=true</code>, and roll back if post-fanout repair or sizing regresses accepted timing.
+  Retain ordinary USYN + native tmap (with <code>synth.tmap_peephole=true</code>) as an independent control.
+  Gate backward synthesis behind opt-in <code>--set synth.backsynth.*</code> options and preserve all current
+  defaults. An exhausted search returns the last verified mapping. An invalid import, missing boundary binding or
+  failed equivalence check must be diagnosed.</li>
+  </ul>
+</li>
+<li id="d"><strong>D — Synthesize and map one backward request.</strong>
+  <ul>
+  <li>Implement the <a href="#search">deadline-driven search</a> first on a single output. Enumerate legal
+  cell functions, pin permutations and phases. Compare direct matching, a cheaper shared producer, factoring,
+  resubstitution and late-input decomposition on the same leaves.</li>
+  <li>Extend to two outputs using one common input binding. Check every output function and independently
+  price each output load. Exercise NAND/NOR pairs and half/full-adder sum/carry. Generalize
+  <a href="../../pass/tmap/paired_cells.hpp"><code>Paired_cell</code></a> beyond 2-input
+  <code>{buffer, inverter, nand2, nor2}</code> to arbitrary two-output truth tables (including 3-input full
+  adders) and accept conditional (<code>when</code>) Liberty timing arcs on XOR/sum pins as
+  <code>Match_library</code> does. Keep a joint cover of ordinary cells available when a physical two-output
+  master is unavailable or marked <code>dont_use</code>.</li>
+  </ul>
+</li>
+<li id="e"><strong>E — Price sharing and bounded upstream replication.</strong>
+  <ul>
+  <li>Track live references, real input capacitance, fanout trees and net master area. Apply the
+  <a href="#replication">replication policy</a> to the winning split. Reprice both sides and the upstream
+  drivers, including every sibling outside the edited window.</li>
+  <li>Use the fanout fit before placement, then source-to-sink half-perimeter wirelength (HPWL) where
+  positions exist. Take one distance per cone input, from its driver pin to the root's sink, and spread it over
+  the candidate's stages for path ranking; for per-net capacitance and per-sink delay on reconvergent candidates
+  in <code>Engine::set_net</code>, use <a href="../../synth/formal/docs/rcpred.md"><code>rcpred.md</code></a>'s
+  <code>1/fanout</code>-weighted virtual-position solve, with a technology-generic fallback from
+  <code>Unplaced_wire</code> / LEF / <code>liberty::tech_proxy</code> when fitted technology constants are absent.
+  With placement hidden, one bounding box per cone put 62% to 65% of cone paths within ×2 of the routed wire
+  delay; per-input distances reached 80% to 84%. Feed back the current geometry and measured loads after
+  placement. Keep a matched unchanged mapping for the <a href="#checks">area and timing checks</a>.</li>
+  </ul>
+</li>
+<li id="f"><strong>F — Install one verified result, then retrace.</strong>
+  <ul>
+  <li>Build candidates privately, check their Boolean functions and run full timing on finalists. Rank trials
+  with the <a href="../../pass/timing/engine.hpp">timing engine's journaled edits</a> (<code>add_cell</code>,
+  <code>set_net</code>, <code>rollback</code>) once they agree with a full rebuild on the same trials. Update
+  or bypass stale <code>Wire_model::Virtual_tree</code> stage loads during journaled <code>set_net</code> /
+  <code>grow_nets</code> edits so deferred-buffer runs match full rebuilds, and catch
+  <code>std::domain_error</code> when chained new cells exhaust fractional topological key room
+  (<code>rollback</code> and fall back to full evaluation). Only a full rebuild with hold and coverage authorizes
+  a commit. Commit one complete transaction, update references, recover area at the attained timing and select
+  the next critical endpoints. Permit overlapping windows during search. Revalidate stale requests before
+  installation.</li>
+  <li>Start with one color at a time. Use whole-design timing for acceptance. Before parallel commits,
+  account for shared producers, boundary loads and combined area. Reuse Boolean results by function and
+  ordered support. Reuse timing decisions only under matching mapping revision, library, constraints,
+  loads, geometry and area scale.</li>
+  <li>Store each installed transaction under <code>&lt;workdir&gt;/usyn_cache/backsynth/</code> (separate from
+  <a href="../../pass/usyn/logical_cache.hpp"><code>logical_cache</code></a>), in commit order: window function,
+  canonical ordered support (<code>(Subject digest, literal)</code> for seed signals and
+  <code>(transaction_id, output_lane)</code> for earlier edits, never raw cell or timer pin indices), chosen
+  cells and pin binding. Salt the record with <code>kUsynSrcSalt</code>, <code>kTmapSrcSalt</code>, Liberty
+  digest and the mapper options that produced its seed. Keep timing out of the color's cache key; a result
+  depends on arrivals and required times that other colors set.</li>
+  </ul>
+</li>
+<li id="g"><strong>G — Compare against the current flow.</strong>
+  <ul>
+  <li>Make the first comparison without placement feedback, so it lines up with the other synthesis flows, then
+  evaluate post-GP placed resynthesis early (where boundary pin coordinates exist and DREAMPlace routability
+  inflation cannot re-scramble small pre-placement netlist diffs). Separate the ABC flow
+  (<code>synth.mapper=abc</code>), ordinary USYN + native tmap, balanced baseline alone, backward search with
+  sharing only, reader splits and upstream copies. Pin <code>synth.covers=false</code> on fixed-cover arms
+  (comparing <code>synth.covers=auto</code> separately), and use 4–8 matched
+  <code>synth.place.gp_seed</code> runs for every placed or routed comparison. Hold inputs, library, SDC, fanout
+  policy, placement settings and total timer calls including spacing controls fixed. Report exhausted budgets
+  and failed checks. Run the ordinary control with the late-input split and bounded duplication of
+  <a class="xref" href="2f-depth.html">2f-depth</a> once they land.</li>
+  <li>Start with PicoRV32, Minion with SRAMs (<code>synth.memory=sram</code>,
+  <code>synth.memory.max_bits=257</code>, <code>synth.memory.require_sram=true</code>) and opposite-edge
+  captures, Ibex, SHA3, Dino, carry-select and shift datapaths. Require nondecreasing STA coverage on Minion
+  given its existing loop cuts and unresolved sinks. Reserve new layouts for validation. Add small,
+  self-contained repository-owned tests (within the 30&nbsp;s target; use <code>*_smoke.{cpp,py}</code> for
+  standalone checks and <code>*_test.cpp</code> only for matching <code>foo.cpp</code> units) for constants,
+  opposite phases, multi-output binding, high fanout, repeated instances and rollback after a failed trial.</li>
+  <li>Require cut truth checks and equivalence proofs: full RTL-to-mapped <code>lhd lec</code> on small/medium
+  designs, and per-definition/per-region LEC plus matched-state combinational SAT miters against the mapped
+  control on large cores where whole-chip RTL-to-netlist <code>lhd lec</code> exhausts memory. Compare endpoint
+  slack, WNS, TNS, hold, electrical violations, audited fanout, depth, master area, replica and buffer counts,
+  peak memory and wall time by stage. Report unplaced, placed and global-route results separately. Report cold
+  search and <a href="#h">warm replay</a> separately once replay exists. Check connectivity and overflow after
+  global routing. Run synthesis regressions with <code>bazel test -c opt --config=all //...</code>.</li>
+  </ul>
+</li>
+<li id="h"><strong>H — Replay recorded edits on later runs.</strong>
+  <ul>
+  <li>Start once <a href="#g">G</a> shows a gain. On a later run with the same workdir, apply each color's recorded
+  transactions in commit order with no search. Skip a transaction whose window function, canonical support or
+  boundary no longer matches, and every later one that reads its result.</li>
+  <li>Check the Boolean function of every replayed window. Then run one full timing check with hold and coverage.
+  Fall back to the seed mapping when the replayed design fails the <a href="#checks">acceptance checks</a> against it.
+  Measure whether dropping colors along the failing endpoints' critical cones (including upstream or side-load
+  colors and area-scale contributors, not just the capture-owning color) keeps most of the gain. A replay never
+  starts a search. An opt-in search may continue from the replayed state and append to the record.</li>
+  <li>Test a warm rerun with no source change (invoking the full command rather than bare <code>lhd synth</code>,
+  which exits early on the <code>manifest.json</code> whole-flow fingerprint, and running twice after any rebuild
+  so build-time salts match), an edit inside one color, an edit in a neighbor that moves a boundary arrival, and
+  a changed library. Compare runtime, WNS, TNS and area against the cold search and the ordinary flow.</li>
+  </ul>
+</li>
+</ul>
+
+<h2 id="landed">Landed work and results</h2>
+<p>The opt-in <a href="../../synth/bsyn/README.md">BSYN package</a> uses the fused
+<code>synth.mapper=bsyn</code> entry point. USYN remains the default. The checklist above is the acceptance
+plan, including evaluation work that is still in progress.</p>
+<ul>
+<li>A–C have direct mapped-state import, balanced and cleaned XAG seeds, the USYN-derived control,
+subject and pin correspondence, an optional SAT miter and no-edit timing checks.</li>
+<li>D–F have truth-checked backward requests, physical pairs, reader splits, one upstream copy,
+spacing controls, private installation, full timing checks and retracing. The journal is restricted to
+eligible reader splits. Placed feedback currently consumes a prior DEF.</li>
+<li>G has <a href="../../synth/bsyn/RESULTS.md">fixed-cover, tracker and physical measurements</a>.
+On 184 timed configurations BSYN improved geometric mean frequency by 3.42% versus native USYN
+and 8.30% versus ABC. All 190 synthesized BSYN netlists passed mapped equivalence to USYN.
+The routed medians on PicoRV32 and Shift32 did not improve. Keep the current default.
+The <a href="../../synth/bsyn/lhdsuite_asap7.md">nine-input ASAP7 study</a> extends the unplaced
+comparison to Minion, RocketTile and BoomTile. It used <code>seed=native</code> (USYN synthesis
+and native mapping) followed by <code>search=upstream</code>. Direct balanced and cleaned XAG
+seeds also use native mapping for the first cover. See <a href="#j">J</a>.</li>
+<li>Implemented sibling cuts, four-stage lookahead, fanout repair and joint resizing of tied lanes.
+Enabling two additional nine-input masters alone left USYN WNS unchanged. BSYN improved RocketTile
+from −20.40 to +110.10 ps and Minion from −135.95 to −116.43 ps with partial timing coverage.
+On BoomTile, changing the multiplier to carry-save improved USYN WNS by 715.33 ps. BSYN recovered
+another 19.40 ps. This motivates <a href="#i">generator selection in synthesis</a>. The matched
+mapped proofs cover BSYN edits within each generator choice. Equivalence across generators remains
+part of I.</li>
+<li>H has opt-in ordered replay with fresh verification and whole-sequence fallback.
+The optional recovery mode tries omitting each changed color and retimes the combined result.</li>
+</ul>
+
+<h2 id="handoff">Design notes — the handoff</h2>
+<ol class="flow">
+<li><strong>Color import</strong> — LGraph region → raw Lnet and source-state table → semantic XAG.</li>
+<li><strong>Baseline</strong> — balance once, keep the Boolean graph and derive a complete mapped seed for timing.</li>
+<li><strong>Backward pass</strong> — timed consumers → final cell and pin binding → input functions and deadlines
+→ verified mapped replacement.</li>
+<li><strong>Publication</strong> — assemble the selected cells, bind hierarchy, verify, emit and retrace.</li>
+</ol>
+<p>Keep a Boolean value separate from its implementations. One value can have several producers, and one
+physical instance can provide several output values. Preserve an explicit correspondence from each balanced
+root and phase to its mapped pin and timer IDs. <a href="../../pass/tmap/mapper.hpp"><code>Map_result::roots</code></a>
+names subject literals in a particular cover. Carry the graph identity and translation to the balanced graph
+with it. Constants, distribution buffers and the inner cells that the
+<a href="../../pass/tmap/peephole.hpp">peephole</a> creates have no root and need explicit handling.</p>
+<p>The current <a href="../../pass/synth/cell_netlist.hpp"><code>Cell_type</code></a> and
+<code>Cell_netlist::Cell</code> describe one output. Reuse
+<a href="../../pass/synth/region_writer.hpp"><code>Region_writer</code></a> for single-output bindings, and
+either extend <code>Cell_type</code> / <code>Cell_netlist</code> / <code>Region_writer</code> to multi-output
+instances or commit verified two-output <code>Sub</code> cells directly into <code>rb.body</code> after
+<code>Region_writer</code>, following the simultaneous binding and rollback pattern in
+<a href="../../pass/tmap/design_pairs.hpp"><code>pack_design_pairs</code></a> over the generalized
+<a href="../../pass/tmap/paired_cells.hpp"><code>Paired_cell</code></a> inventory.
+Carry the exact pair and pin assignment from search through emission. Count area and each shared physical
+input pin once. Preserve the other output even when only one consumer triggered the request. Verify the
+published bindings after sizing and fanout repair, rolling back if either post-pass regresses accepted timing
+or violates fanout caps.</p>
+
+<h2 id="search">Backward requests</h2>
+<p>Schedule from actual endpoint slack, including half-cycle captures. Carry launch group, capture edge,
+rise/fall transition, input arrival and slew, requested phase, output load and deadline. For target slack
+<var>t</var> use the endpoint's own required time. Take the tightest bound across consumers and relevant arcs.</p>
+<pre><code>output deadline = required time − max(t, endpoint floor)
+input deadline  = output deadline − loaded cell arc delay − input wire delay</code></pre>
+<p>Trace the limiting transition to choose the late variable <var>x</var>. On a bounded ordered cut, compute
+<code>F(x=0)</code> and <code>F(x=1)</code>. For each possible final cell and late pin, derive the permissible
+functions of its other pins. Recursively satisfy those requests by reuse or construction. Try wide cells early
+and compare their loaded arcs. Reserve carry-select-style precomputation for clear timing outliers and charge
+both branches. Reuse the <a href="../../pass/tmap/match_library.hpp">native match library</a> for ordinary
+cuts up to six inputs and supported wide groups up to nine. Honor library exclusions and verify wider
+functions over every truth-table word.</p>
+<p>Keep a small diverse shortlist, initially up to six choices for critical requests, fewer near the target
+and a cheap shared choice elsewhere. Generate alternatives lazily. Combine independent pin groups at a common
+slack target and search coupled pins together. Bound new requests, work, memory and timer calls in a dedicated
+<a href="../../pass/usyn/unate.hpp"><code>Budget</code></a> slice (never branching directly on
+<code>remaining</code> or starving USYN's logical search credits) so equal inputs and credits give equal
+results. Only prune
+when a bound covers all completions, including possible logic releases and companion edits.</p>
+
+<h2 id="replication">Sharing and replication</h2>
+<p>Use maximum fanout-free cones to estimate removable area. Allow windows to cross their boundaries. Release
+an instance only after its last reader disappears. Prefer ordinary factoring before duplicating logic.</p>
+<ol>
+<li>Order readers by effective deadline. Try prefix splits with both physical assignments. Equal reader loads
+and interchangeable locations make ordering useful. Unequal loads or placement can favor a noncontiguous
+split. Try moving or swapping a reader when a promising split fails a sibling check.</li>
+<li>Preserve the root search. As an initial experiment, allow 24 root trials per batch plus up to two upstream
+trials for the best eligible split. Try its opposite assignment even if that orientation lost at the root.</li>
+<li>If the extra load on G limits a split F/F′, also try G′ feeding F′. Charge the added load on every input
+of G′. Compare the entire chain against the root winner and the incumbent. Stop ordinary expansion here.
+Reserve deeper or joint trials for exceptional cases, including a failed intermediate step.</li>
+</ol>
+<p>When a late input arrives at L and the next competing input at S, estimated relief R buys at most
+<code>min(R, max(0, L − S))</code> before added cost if the other arrivals and arcs stay fixed.
+Use this for priority when loads or other paths can change. Tied late inputs may need a joint request.</p>
+
+<h2 id="checks">Timing, area and acceptance</h2>
+<p>Before placement, assume each 1% of net standard-cell area growth (relative to reference standard-cell master
+area <var>A</var><sub>0</sub>, excluding SRAM and macro footprints) increases expected two-pin HPWL
+by 1% throughout the design. For length scale <var>s</var> = <var>A</var> / <var>A</var><sub>0</sub> relative to
+the reference, test a wire delay multiplier <code>s × (1 + λ × (s − 1))</code>. Calibrate the quadratic share λ
+by technology and flow. With placement, use pin distances and estimate displacement from added area between pins
+along each axis. Reprice only the change on wires already timed. Refresh the reference when actual geometry
+becomes available.</p>
+<p>Keep any specified hard area limit independent of this timing cost. Leave the optional gate-count
+backstop disabled in the first experiment. Compare each growing candidate to the current and initial
+mapping, each also timed unchanged at the candidate's cumulative scale (charging both spacing-control STA runs to
+the timer-call budget). For each reference, protect passing
+setup endpoints at zero and failing ones at the lower of their reference and stretched slack. Enforce the
+tighter of those two floors per endpoint.</p>
+<p>Require improved worst setup slack for growth, nondecreasing total negative slack, preserved hold floors
+and timing coverage, and no new loops or electrical regressions. At equal timing recover area. Roll back
+failed transactions completely. Keep the strict original endpoint floors as a comparison.</p>
+
+<h2 id="evidence">Research basis</h2>
+<p>The local <a href="../../synth/formal/doc/proposal_alpha.md">proposal</a> and
+<a href="../../synth/formal/README.md">Lean studies</a> record the assumptions and replay procedures.
+<a href="../../synth/formal/docs/rcpred.md">RC prediction</a> and
+<a href="../../synth/formal/docs/area_rc.md">area sensitivity</a> supply the wire models.
+<a href="../../synth/formal/docs/21-replication.md">Study 21</a> found that ordered splits sometimes need
+repair. In <a href="../../synth/formal/docs/22-upstream.md">Study 22</a>, extending the winner in both
+orientations improved worst slack on two of six layouts and tied on four against the 24-root control.
+The follow-up used extra trials. Validate the policy on new layouts with matched total work before
+considering a default change. <a href="../../synth/formal/docs/16-placed.md">Study 16</a> accepted 43 edits
+under unplaced pricing and 11 of them passed the placed comparison. The proposal records that no routed,
+design-wide advantage over USYN + native tmap has been demonstrated yet.</p>
+<p>Credit each consulted paper or tool in <a href="../../docs/acknowledgement.html">the acknowledgements</a>
+in the change that uses it.</p>
+</main>
+<footer>LiveHD TODO · 2b-backsynth</footer>
+</body>
+</html>
