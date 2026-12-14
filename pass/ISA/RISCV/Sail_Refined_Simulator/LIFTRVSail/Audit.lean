@@ -690,6 +690,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Block_Dispatch.limOf_spec
 #audit_axioms LIFTRVSail.Block_Dispatch.limOf_le
 #audit_axioms LIFTRVSail.Block_Dispatch.limOf_sub_le
+#audit_axioms LIFTRVSail.Block_Dispatch.limAt_eq
+#audit_axioms LIFTRVSail.Block_Dispatch.limAt_le
 #audit_axioms LIFTRVSail.Block_Dispatch.budAt_tgt
 #audit_axioms LIFTRVSail.Block_Dispatch.toUInt64_succ
 #audit_axioms LIFTRVSail.Block_Dispatch.budAt_succ
@@ -699,6 +701,6 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Block_Dispatch.hq_tgt
 #audit_axioms LIFTRVSail.Block_Dispatch.dec_cont
 #audit_axioms LIFTRVSail.Block_Dispatch.dec_tgt
-#audit_axioms LIFTRVSail.Block_Dispatch.limOf_tinv
+#audit_axioms LIFTRVSail.Block_Dispatch.limAt_tinv
 #audit_axioms LIFTRVSail.Block_Dispatch.execBlockF_eq
 #audit_axioms LIFTRVSail.Block_Dispatch.enterBlock_eq_enterBlockF

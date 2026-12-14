@@ -303,11 +303,11 @@ and does not carry `mi` (specialized on the code alone, it carried `mi` as one m
       let b' := budAt q j - 1
       if t &&& 3 == 0 then
         if t >>> 12 == pc >>> 12 then
-          execBlockFM mi code k c p (limOf (pageEnd p) (slotIdx t) b').1
-            (USize.le_trans (limOf_le _ _ _) (pageEnd_le p)) (slotIdx t) t x pages ((slotIdx t).toUInt64 + b')
+          execBlockFM mi code k c p (limAt (pageEnd p) (slotIdx t) b')
+            (USize.le_trans (limAt_le _ _ _) (pageEnd_le p)) (slotIdx t) t x pages ((slotIdx t).toUInt64 + b')
             (hq_tgt _ _ _)
         else withPage code c t (fun _ => ⟨t, x, pages, c, b'⟩)
-          fun p e he => execBlockFM mi code k c p (limOf e (slotIdx t) b').1 (USize.le_trans (limOf_le _ _ _) he)
+          fun p e he => execBlockFM mi code k c p (limAt e (slotIdx t) b') (USize.le_trans (limAt_le _ _ _) he)
             (slotIdx t) t x pages ((slotIdx t).toUInt64 + b') (hq_tgt _ _ _)
       else ⟨t, x, pages, c, b'⟩
     | .exit pc x pages c => ⟨pc, x, pages, c, budAt q j - 1⟩
@@ -324,7 +324,7 @@ decreasing_by
     (b : UInt64) : SR code :=
   if pc &&& 3 == 0 then
     withPage code c pc (fun _ => ⟨pc, x, pages, c, b⟩) fun p e he =>
-      execBlockFM mi code k c p (limOf e (slotIdx pc) b).1 (USize.le_trans (limOf_le _ _ _) he) (slotIdx pc) pc x
+      execBlockFM mi code k c p (limAt e (slotIdx pc) b) (USize.le_trans (limAt_le _ _ _) he) (slotIdx pc) pc x
         pages ((slotIdx pc).toUInt64 + b) (hq_tgt _ _ _)
   else ⟨pc, x, pages, c, b⟩
 

@@ -26,7 +26,7 @@ the code's arm (`Instruction_Code.execOf code`) with the block's ends of a step 
 - **Fuel** is a `UInt64` budget counted down per instruction, at most the run's fuel less one. The compiled
   loop keeps it as a target instead (per-block fuel, `execBlockF`): the slot `q` where the budget runs out
   (`j + b`; along a straight-line part `j` counts the steps, so an instruction does not change `q`), and the
-  end `lim` of the straight-line part, the earlier of the page array's end and `q` (`limOf`), computed at a
+  end `lim` of the straight-line part, the earlier of the page array's end and `q` (`limAt`), computed at a
   block's entry and at each jump target, so an instruction tests only `j < lim` and counts nothing down. The
   loop carries `lim` and `q` where `execBlock` carries the array's end and the budget, so it carries no more
   values than `execBlock` (the array's end is recomputed from the array at a jump in the same page);
@@ -282,6 +282,21 @@ theorem limOf_sub_le (e j : USize) (b : UInt64) : (limOf e j b).1.toNat - j.toNa
     have := USize.le_iff_toNat_le.mp (USize.not_lt.mp h)
     omega
 
+/-- `limOf`'s limit alone, the end of the straight-line part from slot `j` with budget `b`: a `USize`, with no
+pair around it, so the compiled run of blocks computes it in registers (taken as `(limOf …).1`, the compiled code
+boxed the limit and built the pair at every jump). -/
+@[inline] def limAt (e j : USize) (b : UInt64) : USize :=
+  if j < e then (if (e - j).toUInt64 ≤ b then e else j + b.toUSize) else e
+
+theorem limAt_eq (e j : USize) (b : UInt64) : limAt e j b = (limOf e j b).1 := by
+  unfold limAt limOf
+  split
+  · split <;> rfl
+  · rfl
+
+theorem limAt_le (e j : USize) (b : UInt64) : limAt e j b ≤ e := by
+  rw [limAt_eq]; exact limOf_le e j b
+
 /-- The budget left at slot `j` of a straight-line part whose budget runs out at slot `q` (its target): `q - j`, in
 `UInt64`, so exact for every budget (`q` is `j + b` modulo 2^64). -/
 @[inline] def budAt (q : UInt64) (j : USize) : UInt64 := q - j.toUInt64
@@ -337,8 +352,8 @@ theorem hq_cont {q : UInt64} {j lim : USize} (h : j < lim) (hq : lim.toNat - j.t
 
 /-- A straight-line part from a target: its slots are within the budget. -/
 theorem hq_tgt (e j : USize) (b : UInt64) :
-    (limOf e j b).1.toNat - j.toNat ≤ (budAt (j.toUInt64 + b) j).toNat := by
-  rw [budAt_tgt]; exact limOf_sub_le e j b
+    (limAt e j b).toNat - j.toNat ≤ (budAt (j.toUInt64 + b) j).toNat := by
+  rw [budAt_tgt, limAt_eq]; exact limOf_sub_le e j b
 
 theorem dec_cont {q : UInt64} {j lim : USize} (h : j < lim) (hq : lim.toNat - j.toNat ≤ (budAt q j).toNat) :
     (budAt q (j + 1)).toNat < (budAt q j).toNat := by
@@ -355,7 +370,7 @@ theorem dec_tgt {q : UInt64} {j lim : USize} (h : j < lim) (hq : lim.toNat - j.t
 /-- **A run of blocks with its budget as a target slot** (per-block fuel): `execBlock`, with the budget kept as the
 slot `q` where it runs out (`q = j + b`, the step count at which the run must stop, counted in the slots of the
 straight-line part, along which `j` counts the steps), so an instruction does not change it, and the end `lim` of
-the straight-line part, the earlier of the page array's end and the target (`limOf`), computed at the block's
+the straight-line part, the earlier of the page array's end and the target (`limAt`), computed at the block's
 entry and at each jump target, so an instruction tests only `j < lim`. The loop carries `lim` and `q` where
 `execBlock` carried the array's end `e` and the budget `b`: no more values. The array's end is recomputed from
 the array (`pageEnd p`) at a jump in the same page, and the budget left (`budAt q j`) where the run ends or jumps,
@@ -371,11 +386,11 @@ the target then rebased to the jump target's slot. The proof arguments `hl` (the
       let b' := budAt q j - 1
       if t &&& 3 == 0 then
         if t >>> 12 == pc >>> 12 then
-          execBlockF code k c p (limOf (pageEnd p) (slotIdx t) b').1
-            (USize.le_trans (limOf_le _ _ _) (pageEnd_le p)) (slotIdx t) t x pages ((slotIdx t).toUInt64 + b')
+          execBlockF code k c p (limAt (pageEnd p) (slotIdx t) b')
+            (USize.le_trans (limAt_le _ _ _) (pageEnd_le p)) (slotIdx t) t x pages ((slotIdx t).toUInt64 + b')
             (hq_tgt _ _ _)
         else withPage code c t (fun _ => ⟨t, x, pages, c, b'⟩)
-          fun p e he => execBlockF code k c p (limOf e (slotIdx t) b').1 (USize.le_trans (limOf_le _ _ _) he)
+          fun p e he => execBlockF code k c p (limAt e (slotIdx t) b') (USize.le_trans (limAt_le _ _ _) he)
             (slotIdx t) t x pages ((slotIdx t).toUInt64 + b') (hq_tgt _ _ _)
       else ⟨t, x, pages, c, b'⟩
     | .exit pc x pages c => ⟨pc, x, pages, c, budAt q j - 1⟩
@@ -395,7 +410,8 @@ def TInv (e lim j : USize) (b : UInt64) : Prop :=
     ((j.toNat ≤ lim.toNat ∧ lim.toNat - j.toNat ≤ b.toNat ∧ (lim = e ∨ b.toNat = lim.toNat - j.toNat)) ∨
       (e ≤ j ∧ lim = e))
 
-theorem limOf_tinv (e j : USize) (b : UInt64) : TInv e (limOf e j b).1 j b := by
+theorem limAt_tinv (e j : USize) (b : UInt64) : TInv e (limAt e j b) j b := by
+  rw [limAt_eq]
   obtain ⟨hle, h1, h2⟩ := limOf_spec e j b
   refine ⟨hle, ?_⟩
   by_cases h : j < e
@@ -448,11 +464,11 @@ theorem execBlockF_eq (code : CodeKnob) (k : K) (c : DC code) : ∀ (n : Nat) (p
       simp only [hb1]
       split
       · split
-        · exact ih (n - 1) hlt _ _ _ _ _ _ _ _ _ _ hbn (budAt_tgt _ _) (limOf_tinv _ _ _)
+        · exact ih (n - 1) hlt _ _ _ _ _ _ _ _ _ _ hbn (budAt_tgt _ _) (limAt_tinv _ _ _)
         · unfold withPage
           dsimp only
           split
-          · exact ih (n - 1) hlt _ _ _ _ _ _ _ _ _ _ hbn (budAt_tgt _ _) (limOf_tinv _ _ _)
+          · exact ih (n - 1) hlt _ _ _ _ _ _ _ _ _ _ hbn (budAt_tgt _ _) (limAt_tinv _ _ _)
           · rfl
       · rfl
     · next pc' x' pages' c' heq =>
@@ -475,12 +491,12 @@ theorem execBlockF_eq (code : CodeKnob) (k : K) (c : DC code) : ∀ (n : Nat) (p
     · simp only [hb0, hor.resolve_left hb0, ↓reduceIte, ↓reduceDIte]
 
 /-- `enterBlock` with the budget as a target slot (`execBlockF`): the target is `slotIdx pc + b`, the first
-straight-line part ends at `limOf`'s limit. -/
+straight-line part ends at `limAt`'s limit. -/
 @[inline] def enterBlockF (code : CodeKnob) (k : K) (c : DC code) (pc : UInt32) (x : Regs) (pages : Pages)
     (b : UInt64) : SR code :=
   if pc &&& 3 == 0 then
     withPage code c pc (fun _ => ⟨pc, x, pages, c, b⟩) fun p e he =>
-      execBlockF code k c p (limOf e (slotIdx pc) b).1 (USize.le_trans (limOf_le _ _ _) he) (slotIdx pc) pc x pages
+      execBlockF code k c p (limAt e (slotIdx pc) b) (USize.le_trans (limAt_le _ _ _) he) (slotIdx pc) pc x pages
         ((slotIdx pc).toUInt64 + b) (hq_tgt _ _ _)
   else ⟨pc, x, pages, c, b⟩
 
@@ -493,7 +509,7 @@ with the budget as a target slot. -/
   · unfold withPage
     dsimp only
     split
-    · exact (execBlockF_eq code k c _ _ _ _ _ _ _ _ _ _ _ rfl (budAt_tgt _ _) (limOf_tinv _ _ _)).symm
+    · exact (execBlockF_eq code k c _ _ _ _ _ _ _ _ _ _ _ rfl (budAt_tgt _ _) (limAt_tinv _ _ _)).symm
     · rfl
   · rfl
 
