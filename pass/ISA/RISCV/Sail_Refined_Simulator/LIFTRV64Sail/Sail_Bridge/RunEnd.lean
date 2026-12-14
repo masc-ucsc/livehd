@@ -6,9 +6,9 @@ Route 1's RV32 `Loop.lean`, `Run.lean` and `RunEnd.lean` at RV64, over `Arch_Mod
 driver step `Arch_Model.driverStep`, `try_step` and `tick_clock` every second step, until HTIF's `done`). `driverRun` is
 `Run.run`'s loop without its page table. The program runner's own loop, `Run.run`, also folds each retired store's
 bytes into a page table and gives the machine the table's memory again (`Run.fold`, for speed); the theorem over it
-(`run_to_endP`, `lift_eq_sail_to_end64_run`) takes, step by step, that the folded machine has the step's bytes on RAM
-(`FoldOK`, part of the class `RunOKP`, a predicate on `Arch_Model`'s run alone). That `Run.fold` always does so is not
-proved here.
+(`run_to_endP`, `lift_eq_sail_to_end64_run`) carries the invariant that the table's pages hold 4096 bytes and its
+memory is the machine's (true at the start: `Run.start` takes `memOfImage`), and the fold keeps the step's memory for
+every step of the class (`fold_step`, `Fold.lean`).
 
 **Sail's loop**, as its Lean backend emits it (`loop.while_0 n`: at most `n` iterations, each checking HTIF's `done`
 first; `loop.while_body_0`: `try_step`, then, unless `done`, the step count for the clock and `tick_clock` every second
@@ -28,6 +28,7 @@ machine (`done`, the same exit code); and Sail's own `loop ()` returns there (`s
 Built by lake only: it imports the Sail model.
 -/
 import LIFTRV64Sail.Sail_Bridge.StepRun
+import LIFTRV64Sail.Sail_Bridge.Fold
 import LIFTRV64Sail.Sail_Bridge.DecodeCov
 import LIFTRV64Sail.Run
 
@@ -274,7 +275,8 @@ theorem Rel.memRAM (h : Rel a s) (mem' : LIFT.Mem) (hm : ∀ k, inRAM k → mem'
     h.inv.congr rfl rfl rfl rfl rfl rfl h.inv.pc0⟩
 
 /-- **The page table holds the step's memory on RAM** (`Run.fold`, a predicate on `Arch_Model`'s run alone): after a
-step from `m` to `m'` with result `st`, the machine the runner continues from has `m'`'s bytes on RAM. -/
+step from `m` to `m'` with result `st`, the machine the runner continues from has `m'`'s bytes on RAM. `fold_step`
+(`Fold.lean`) proves it for every step of the class. -/
 def FoldOK (pages : Std.HashMap Nat ByteArray) (m : Arch_Model.Machine) (st : Arch_Model.Step)
     (m' : Arch_Model.Machine) : Prop :=
   ∀ k, inRAM k → (LIFTRV64Sail.Run.fold pages m st m').2.mem k = m'.mem k
@@ -289,11 +291,11 @@ theorem fold_htif (pages : Std.HashMap Nat ByteArray) (m : Arch_Model.Machine) (
   rw [fold_fields]
 
 /-- **The class of the runner's runs** (a predicate on `Arch_Model`'s run alone): every step of `Run.run` before HTIF's
-end is a step of the class (`StepOK64`) whose page-table fold holds the step's memory on RAM (`FoldOK`). -/
+end is a step of the class (`StepOK64`). The page-table fold needs nothing more (`fold_step`). -/
 def RunOKP : Nat → Std.HashMap Nat ByteArray → Arch_Model.Machine → Nat → Prop
   | 0, _, _, _ => True
   | n + 1, pages, m, cnt => m.htif.done = false →
-      StepOK64 { m with minstret_increment := Arch_Model.should_inc_minstret m m.priv } ∧ FoldOK pages m (Arch_Model.driverStep m cnt).1 (Arch_Model.driverStep m cnt).2.1 ∧
+      StepOK64 { m with minstret_increment := Arch_Model.should_inc_minstret m m.priv } ∧
       RunOKP n (LIFTRV64Sail.Run.fold pages m (Arch_Model.driverStep m cnt).1 (Arch_Model.driverStep m cnt).2.1).1
         (LIFTRV64Sail.Run.fold pages m (Arch_Model.driverStep m cnt).1 (Arch_Model.driverStep m cnt).2.1).2
         (Arch_Model.driverStep m cnt).2.2
@@ -310,17 +312,20 @@ theorem runP_step (pages : Std.HashMap Nat ByteArray) (m : Arch_Model.Machine) (
         (Arch_Model.driverStep m cnt).2.2 n := by
   simp only [LIFTRV64Sail.Run.run, hd, Bool.false_eq_true, ite_false]
 
-/-- **The run theorem over the runner's own loop** (`Run.run`, with its page table). -/
+/-- **The run theorem over the runner's own loop** (`Run.run`, with its page table): from a table whose pages hold 4096
+bytes and whose memory is the machine's. -/
 theorem run_to_endP : ∀ (n : Nat) (pages : Std.HashMap Nat ByteArray) (a : Arch_Model.Machine) (cnt k : Nat) (s : St),
-    Rel a s → RunOKP n pages a cnt → (LIFTRV64Sail.Run.run pages a cnt n).2.2 = .done →
+    Rel a s → LIFTRV64Sail.Run.PagesOK pages → LIFTRV64Sail.Run.memOfPages pages = a.mem → RunOKP n pages a cnt →
+    (LIFTRV64Sail.Run.run pages a cnt n).2.2 = .done →
     ∃ (a' : Arch_Model.Machine) (s' : St) (cnt' : Nat), Rel a' s' ∧
       a'.htif = (LIFTRV64Sail.Run.run pages a cnt n).1.htif ∧ loop.while_0 n (cnt, k) s = .ok (cnt', k) s'
-  | 0, pages, a, cnt, k, s, h, _, hd => by simp [LIFTRV64Sail.Run.run] at hd
-  | n + 1, pages, a, cnt, k, s, h, hr, hd => by
+  | 0, pages, a, cnt, k, s, h, _, _, _, hd => by simp [LIFTRV64Sail.Run.run] at hd
+  | n + 1, pages, a, cnt, k, s, h, hp, hi, hr, hd => by
     by_cases hdn : a.htif.done = true
     · exact ⟨a, s, cnt, h, by rw [runP_done_eq pages a cnt n hdn], loop_while_done h hdn _ _⟩
     · have hdn' : a.htif.done = false := by simpa using hdn
-      obtain ⟨hs, hf, hrest⟩ := hr hdn'
+      obtain ⟨hs, hrest⟩ := hr hdn'
+      obtain ⟨hf, hp', hi'⟩ := fold_step decCov cnt hp hi h.inv.pc0 hs
       have hag := hs.agree decCov
       have hdone := h.readReg .htif_done _ rfl
       simp only [expect, hdn'] at hdone
@@ -340,7 +345,7 @@ theorem run_to_endP : ∀ (n : Nat) (pages : Std.HashMap Nat ByteArray) (a : Arc
             loop_while_done h1 hend]
       · have hend' : (Arch_Model.try_step a).2.htif.done = false := by simpa using hend
         obtain ⟨s1, hb, h1⟩ := loopBody_run h hag hend' cnt k
-        obtain ⟨a', s', cnt', h', hh, hl⟩ := run_to_endP n _ _ _ k s1 (h1.fold hf) hrest hd
+        obtain ⟨a', s', cnt', h', hh, hl⟩ := run_to_endP n _ _ _ k s1 (h1.fold (fun k _ => hf k)) hp' hi' hrest hd
         refine ⟨a', s', cnt', h', hh, ?_⟩
         rw [loop_while_succ]
         csr_rw [loop.while_cond_0, hdone, LeanRV64IMAC.Functions.not, Bool.not_false, hb, hl]
@@ -357,8 +362,8 @@ theorem runP_done_htif : ∀ (n : Nat) (pages : Std.HashMap Nat ByteArray) (m : 
 
 /-- **`Arch_Model` = Sail to the program's end, over the program runner's own loop** (`Run.run` from
 `Run.start img tohost` with the image's page table, as `lift_run64` runs it): if that run ends with HTIF's `done`
-within `n ≤ 2 ^ 62` steps, each step before the end a step of the class whose page-table fold holds the step's memory
-on RAM (`RunOKP`), then from every Sail state related to the start, Sail's own `loop ()` returns in a state whose HTIF
+within `n ≤ 2 ^ 62` steps, each step before the end a step of the class (`RunOKP`: the page-table fold needs nothing
+more, `fold_step`), then from every Sail state related to the start, Sail's own `loop ()` returns in a state whose HTIF
 registers say `done` with `Arch_Model`'s exit code. -/
 theorem lift_eq_sail_to_end64_run (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) (hn : n ≤ 2 ^ 62)
     (s0 : St) (h0 : Rel (LIFTRV64Sail.Run.start img tohost) s0)
@@ -368,7 +373,8 @@ theorem lift_eq_sail_to_end64_run (img : HDLProof.Run.Image) (tohost : Option Na
     ∃ s', loop () s0 = .ok () s' ∧ s'.regs.get? .htif_done = some true ∧
       s'.regs.get? .htif_exit_code = some (LIFTRV64Sail.Run.run (LIFTRV64Sail.Run.pagesOfImage img)
         (LIFTRV64Sail.Run.start img tohost) 0 n).1.htif.exit_code := by
-  obtain ⟨a', s', cnt', h', hh, hl⟩ := run_to_endP n _ _ 0 0 s0 h0 hr hd
+  obtain ⟨a', s', cnt', h', hh, hl⟩ :=
+    run_to_endP n _ _ 0 0 s0 h0 (LIFTRV64Sail.Run.pagesOfImage_ok img) rfl hr hd
   have hend : a'.htif.done = true := by rw [hh]; exact runP_done_htif n _ _ 0 hd
   refine ⟨s', ?_, ?_, ?_⟩
   · rw [loop_eq, show 2 ^ 62 = n + (2 ^ 62 - n) by omega, loop_while_add]
