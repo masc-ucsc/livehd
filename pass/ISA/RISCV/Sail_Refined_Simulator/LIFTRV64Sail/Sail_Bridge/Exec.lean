@@ -17,7 +17,8 @@ Route 1's RV32 `exec_isem` (`LIFTRVSail/Sail_Bridge/ISemSailTerms.lean`) at RV64
 
 **The side condition** (`ExecSide`, on `Arch_Model`'s machine): a jump or branch target is even (Sail's `jump_to`
 asserts it); a load's or store's bytes are in RAM outside the CLINT and the HTIF window (`MemOK`; aligned or not: a
-misaligned access traps in both before it accesses) and translation is Bare (`XlatBare`: Machine mode with `MPRV` 0,
+misaligned access traps in both before it accesses) or 4 bytes in HTIF's window (`HtifOK`: the device's read and
+write, `Device.lean`), and translation is Bare (`XlatBare`: Machine mode with `MPRV` 0,
 or `satp`'s mode Bare); an AMO's address is aligned, in RAM, outside the windows (`AmoArch`), translation Bare. Every
 other kind has none: the CSR instructions, MRET, SRET, SFENCE.VMA, WFI, ECALL and the rest are covered in every
 privilege and translation mode. **The class**: a load, store or AMO under Sv39 translation is not covered, since
@@ -26,6 +27,7 @@ privilege and translation mode. **The class**: a load, store or AMO under Sv39 t
 Built by lake only: it imports the Sail model.
 -/
 import LIFTRV64Sail.Sail_Bridge.Sim
+import LIFTRV64Sail.Sail_Bridge.DecDefs
 import LIFTRV64Sail.Sail_Bridge.Sys
 import LIFTRV64Sail.Arch_Model.Exec
 
@@ -62,36 +64,70 @@ def ExecSide (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
   | .C_J imm => (a.pc + ((imm ++ 0#1).signExtend 21).signExtend 64).getLsbD 0 = false
   | .C_BEQZ imm _ => (a.pc + ((imm ++ 0#1).signExtend 13).signExtend 64).getLsbD 0 = false
   | .C_BNEZ imm _ => (a.pc + ((imm ++ 0#1).signExtend 13).signExtend 64).getLsbD 0 = false
-  | .LOAD imm rs1 _ _ w => MemOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 64) w ∧ XlatBare a
-  | .STORE imm _ rs1 w => MemOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 64) w ∧ XlatBare a
-  | .LOADRES _ _ rs1 w _ => MemOK a (Arch_Model.rX_bits a rs1) w ∧ XlatBare a
-  | .STORECON _ _ _ rs1 w _ => MemOK a (Arch_Model.rX_bits a rs1) w ∧ XlatBare a
+  | .LOAD imm rs1 _ _ w => memOK64 a w (Arch_Model.rX_bits a rs1 + imm.signExtend 64) ∧ XlatBare a
+  | .STORE imm _ rs1 w => memOK64 a w (Arch_Model.rX_bits a rs1 + imm.signExtend 64) ∧ XlatBare a
+  | .LOADRES _ _ rs1 w _ => memOK64 a w (Arch_Model.rX_bits a rs1) ∧ XlatBare a
+  | .STORECON _ _ _ rs1 w _ => memOK64 a w (Arch_Model.rX_bits a rs1) ∧ XlatBare a
   | .AMO _ _ _ _ rs1 w _ => AmoArch a (Arch_Model.rX_bits a rs1) w ∧ XlatBare a
   | .C_LW uimm rsc _ =>
-    MemOK a (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4 ∧
+    memOK64 a 4 (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) ∧
       XlatBare a
   | .C_LD uimm rsc _ =>
-    MemOK a (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8 ∧
+    memOK64 a 8 (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) ∧
       XlatBare a
   | .C_SW uimm rsc1 _ =>
-    MemOK a (Arch_Model.rX_bits a ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4 ∧
+    memOK64 a 4 (Arch_Model.rX_bits a ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) ∧
       XlatBare a
   | .C_SD uimm rsc1 _ =>
-    MemOK a (Arch_Model.rX_bits a ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8 ∧
+    memOK64 a 8 (Arch_Model.rX_bits a ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) ∧
       XlatBare a
-  | .C_LWSP uimm _ => MemOK a (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4 ∧ XlatBare a
-  | .C_LDSP uimm _ => MemOK a (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8 ∧ XlatBare a
-  | .C_SWSP uimm _ => MemOK a (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4 ∧ XlatBare a
-  | .C_SDSP uimm _ => MemOK a (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8 ∧ XlatBare a
+  | .C_LWSP uimm _ => memOK64 a 4 (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) ∧ XlatBare a
+  | .C_LDSP uimm _ => memOK64 a 8 (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) ∧ XlatBare a
+  | .C_SWSP uimm _ => memOK64 a 4 (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) ∧ XlatBare a
+  | .C_SDSP uimm _ => memOK64 a 8 (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) ∧ XlatBare a
   | _ => True
 
 /-! ## The side condition under `Rel` is the reading's -/
 
-theorem Rel.memNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : MemOK a x w) : MemNT s x w :=
-  ⟨_, h.mem_read (AccessType.Read Data) x w hm.mmio_r hm.phys hm.ram, fun _ he => by cases he⟩
+/-- A data read in HTIF's window faults only with the load access fault. -/
+theorem htif_read_err {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) {e : Arch_Model.ExceptionType}
+    (he : Arch_Model.mmio_read a .Read x 4 = .Err e) : e = .E_Load_Access_Fault := by
+  revert he
+  unfold Arch_Model.mmio_read Arch_Model.htif_load
+  simp only [hh.clint, Bool.false_eq_true, ite_false]
+  repeat' split
+  all_goals
+    intro he
+    first
+      | (simp only [Arch_Model.Result.Err.injEq] at he; subst he; rfl)
+      | (simp at he)
 
-theorem Rel.wrNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : MemOK a x w) : WrNT s x w :=
-  fun d => ⟨_, _, h.mem_write_value x w d hm.mmio_w hm.phys, Or.inl rfl⟩
+/-- A data write in HTIF's window succeeds or faults with the store/AMO access fault. -/
+theorem htif_write_res {x : BitVec 64} {n : Nat} (hh : HtifOK a x n) (d : BitVec (8 * 4)) :
+    (Arch_Model.mmio_write a x 4 d).1 = .Ok true ∨ (Arch_Model.mmio_write a x 4 d).1 = .Err .E_SAMO_Access_Fault := by
+  unfold Arch_Model.mmio_write Arch_Model.htif_store
+  simp only [hh.clint, hh.htif, Bool.false_eq_true, ite_false, ite_true]
+  split
+  · exact Or.inr rfl
+  · exact Or.inl rfl
+
+theorem Rel.memNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : memOK64 a w x) : MemNT s x w := by
+  rcases hm with hm | hm
+  · exact ⟨_, h.mem_read (AccessType.Read Data) x w hm.mmio_r hm.phys hm.ram, fun _ he => by cases he⟩
+  · obtain rfl := hm.w4
+    refine ⟨_, h.mem_read_htif hm, fun e he => ?_⟩
+    cases hr : Arch_Model.mmio_read a .Read x 4 with
+    | Ok v => rw [hr] at he; cases he
+    | Err e' => rw [hr] at he; cases he; rw [htif_read_err hm hr]; rfl
+
+theorem Rel.wrNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : memOK64 a w x) : WrNT s x w := by
+  rcases hm with hm | hm
+  · exact fun d => ⟨_, _, h.mem_write_value x w d hm.mmio_w hm.phys, Or.inl rfl⟩
+  · obtain rfl := hm.w4
+    intro d
+    obtain ⟨s', e, -⟩ := h.mem_write_value_htif hm d
+    refine ⟨_, _, e, ?_⟩
+    rcases htif_write_res hm d with hr | hr <;> rw [hr] <;> simp [resultToSail, excToSail]
 
 theorem Rel.ramOK (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : AmoArch a x w) : RamOK s x w :=
   ⟨hm.lo, hm.hi, hm.al, by rw [h.within_mmio_readable, hm.mem.mmio_r], by rw [h.within_mmio_writable, hm.mem.mmio_w]⟩
@@ -113,14 +149,14 @@ theorem Rel.xlatOK_bare (h : Rel a s) (hb : XlatBare a) (t : AccessType Unit) (h
     cases hpa
     rfl
 
-theorem Rel.xlatNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : MemOK a x w) (hb : XlatBare a) : XlatNT s x w := by
+theorem Rel.xlatNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : memOK64 a w x) (hb : XlatBare a) : XlatNT s x w := by
   refine ⟨h.xlatOK_bare hb _ read_ne_fetch x, fun pa hpa => ?_⟩
   rw [h.sailXlat_bare hb _ read_ne_fetch x] at hpa
   cases hpa
   rw [h.sailFill_bare hb _ read_ne_fetch x]
   exact h.memNT hm
 
-theorem Rel.xlatWNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : MemOK a x w) (hb : XlatBare a) :
+theorem Rel.xlatWNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : memOK64 a w x) (hb : XlatBare a) :
     XlatWNT s x w := by
   refine ⟨h.xlatOK_bare hb _ write_ne_fetch x, fun pa hpa => ?_⟩
   rw [h.sailXlat_bare hb _ write_ne_fetch x] at hpa
@@ -159,7 +195,7 @@ def noLF : {Γ : List Ty} → Stmt isemSig64 Arch_Model.ExceptionType Γ → Boo
   | _, .ret | _, .illegal | _, .wait | _, .trapAt _ _ => true
 
 /-- A write the simulation covers succeeds. -/
-theorem arch_wrMem_ok {m : Arch_Model.Machine} {n : Nat} {x : BitVec 64} (hm : memOKW64 m n x) (v : BitVec (8 * n)) :
+theorem arch_wrMem_ok {m : Arch_Model.Machine} {n : Nat} {x : BitVec 64} (hm : memRAMW64 m n x) (v : BitVec (8 * n)) :
     ∃ m', archIface.wrMem m n x v = (none, m') := by
   rcases hm with ⟨hb, rfl | hm⟩
   · refine ⟨m, ?_⟩
@@ -167,11 +203,11 @@ theorem arch_wrMem_ok {m : Arch_Model.Machine} {n : Nat} {x : BitVec 64} (hm : m
     simp only [LIFTRV64Sail.ISem.archWrMem, arch_xlat_bare hb x .Write (by decide), beq_self_eq_true, ite_true]
   · exact ⟨_, arch_wrMem hb hm v⟩
 
-/-- A term whose every access on `Arch_Model`'s run is covered and which has no literal load access or page fault ends
+/-- A term whose every access on `Arch_Model`'s run is in RAM and which has no literal load access or page fault ends
 with neither: its loads and stores do not fault. -/
 theorem exec_noLF {a0 : Arch_Model.Machine} : ∀ {Γ : List Ty} (env : Env Γ)
     (t : Stmt isemSig64 Arch_Model.ExceptionType Γ) (m : Arch_Model.Machine),
-    t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a0 env m → noLF t = true →
+    t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a0 env m → noLF t = true →
     ∀ v, (t.exec archIface a0 env m).1 ≠ .trap .E_Load_Access_Fault v ∧
       (t.exec archIface a0 env m).1 ≠ .trap .E_Load_Page_Fault v
   | _, _, .ret, _, _, _, v => by simp [Stmt.exec]
@@ -230,26 +266,29 @@ def ExecRel (a : Arch_Model.Machine) (s : St) (i : Arch_Model.Instr) : Prop :=
     Rel (Arch_Model.execute a i).2 s'
 
 /-- What the composition needs of an instruction's row (its term `t`, its fields `env`): Sail's `execute` is the term
-run on Sail's state, the term's literal CSR numbers are accepted, its accesses on `Arch_Model`'s run are, and it has no
-literal load access or page fault. -/
+run on Sail's state, the term's literal CSR numbers are accepted, its accesses on `Arch_Model`'s run are, and an AMO's
+are in RAM with no literal load access or page fault (its fix-up after the term idle). -/
 structure RowOK (a : Arch_Model.Machine) (s : St) (i : Arch_Model.Instr) {Γ : List Ty}
     (t : Stmt isemSig64 Arch_Model.ExceptionType Γ) (env : Env Γ) : Prop where
   sail : LeanRV64IMAC.Functions.execute (Instr.toSail i) s = sailRun64 t env s
   csrs : t.csrsIn csrRd64 csrWr64 = true
   acc : t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a env a
-  nolf : noLF t = true
+  ram : i.isAMO = true → t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a env a ∧ noLF t = true
 
 /-- `Arch_Model.execute` on a row of `semOf`: its term run on the machine, the AMO fix-ups idle. -/
 theorem arch_execute_semOf {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hx : semOf i = some x)
     (hpre : Arch_Model.amoPre a i = none)
-    (hacc : x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a) (hn : noLF x.t = true) :
+    (hram : i.isAMO = true →
+      x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) :
     Arch_Model.execute a i = archRun x.t x.env a := by
-  have he := amoFault_id i (x.t.run archIface x.env a).1 (exec_noLF x.env x.t a hacc hn)
   unfold Arch_Model.execute
   rw [hx]
   dsimp only
   split
-  · rw [hpre]; simp only [archRun, he]
+  · next hA =>
+    obtain ⟨hacc, hn⟩ := hram hA
+    have he := amoFault_id i (x.t.run archIface x.env a).1 (exec_noLF x.env x.t a hacc hn)
+    rw [hpre]; simp only [archRun, he]
   · rfl
 
 theorem execRel_of_row (h : Rel a s) {i : Arch_Model.Instr} {Γ : List Ty} {t : Stmt isemSig64 Arch_Model.ExceptionType Γ}
@@ -288,24 +327,60 @@ theorem MemOK_resa (a : Arch_Model.Machine) (v x : BitVec 64) (n : Nat) :
     MemOK { a with res_addr := v } x n ↔ MemOK a x n :=
   ⟨fun h => ⟨h.pos, h.ram, h.mmio_r, h.mmio_w⟩, fun h => ⟨h.pos, h.ram, h.mmio_r, h.mmio_w⟩⟩
 
+theorem HtifOK_resv (a : Arch_Model.Machine) (b : Bool) (x : BitVec 64) (n : Nat) :
+    HtifOK { a with res_valid := b } x n ↔ HtifOK a x n :=
+  ⟨fun h => ⟨h.w4, h.clint, h.htif⟩, fun h => ⟨h.w4, h.clint, h.htif⟩⟩
+
+theorem HtifOK_resa (a : Arch_Model.Machine) (v x : BitVec 64) (n : Nat) :
+    HtifOK { a with res_addr := v } x n ↔ HtifOK a x n :=
+  ⟨fun h => ⟨h.w4, h.clint, h.htif⟩, fun h => ⟨h.w4, h.clint, h.htif⟩⟩
+
 theorem XlatBare_resv (a : Arch_Model.Machine) (b : Bool) : XlatBare { a with res_valid := b } ↔ XlatBare a := Iff.rfl
 
 theorem XlatBare_resa (a : Arch_Model.Machine) (v : BitVec 64) : XlatBare { a with res_addr := v } ↔ XlatBare a :=
   Iff.rfl
 
 set_option hygiene false in
+/-- The access conditions left after `acc_tac`'s evaluation, from the side condition `hs`. -/
+macro "acc_close" : tactic => `(tactic| first
+  | exact hs
+  | exact hs.1
+  | exact ⟨hs.1, fun _ _ => hs.1⟩
+  | exact Or.inl hs.1.mem
+  | exact ⟨Or.inl hs.1.mem, fun _ _ => Or.inl hs.1.mem⟩
+  | exact ⟨hs.1.mem, fun _ _ => hs.1.mem⟩)
+
+set_option hygiene false in
 /-- `AccessOKG` of a row's term from the side condition `hs`: unfold the term, evaluate `AccessOKG` on `Arch_Model`'s
 interface (where translation is Bare the TLB fills and the translations are the identity), and close the access
 conditions with `hs`. -/
 macro "acc_tac" : tactic => `(tactic| (
-  try simp only [ExecSide, BitVec.zeroExtend] at hs
+  try simp only [ExecSide, memOK64, BitVec.zeroExtend] at hs
   isem_unfold
   simp [LIFT.ISem.Stmt.AccessOKG, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, memOKR64, memOKW64,
     wok64, csrWr64, LIFTRV64Sail.ISem.archWrCsr, LIFTRV64Sail.ISem.archWrMem, resValidCsr, resAddrCsr,
     LIFTRV64Sail.ISem.xlatRCsr, LIFTRV64Sail.ISem.xlatRWCsr, LIFTRV64Sail.ISem.resChkCsr, LIFTRV64Sail.ISem.sretCsr,
     LIFTRV64Sail.ISem.sfenceCsr, csrRd64, arch_xlatFill_bare, arch_xlatPA_bare, arch_xlat_bare, MemOK_resv, MemOK_resa,
-    XlatBare_resv, XlatBare_resa, hs]
-  try (intros; first | exact hs | exact hs.1 | exact ⟨hs.1, fun _ _ => hs.1⟩ | exact ⟨hs.1.mem, fun _ _ => hs.1.mem⟩)))
+    HtifOK_resv, HtifOK_resa, XlatBare_resv, XlatBare_resa, hs]
+  try (intros; acc_close)))
+
+set_option hygiene false in
+/-- `AccessOKG` of an AMO row's term with the RAM accesses alone (`memRAMR64`, `memRAMW64`), from its side
+condition. -/
+macro "acc_ram" : tactic => `(tactic| (
+  try simp only [ExecSide] at hs
+  isem_unfold
+  simp [LIFT.ISem.Stmt.AccessOKG, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, memRAMR64, memRAMW64,
+    wok64, csrWr64, LIFTRV64Sail.ISem.archWrCsr, LIFTRV64Sail.ISem.archWrMem, resValidCsr, resAddrCsr,
+    LIFTRV64Sail.ISem.xlatRCsr, LIFTRV64Sail.ISem.xlatRWCsr, LIFTRV64Sail.ISem.resChkCsr, LIFTRV64Sail.ISem.sretCsr,
+    LIFTRV64Sail.ISem.sfenceCsr, csrRd64, arch_xlatFill_bare, arch_xlatPA_bare, arch_xlat_bare, hs]
+  try (intros; first | exact hs.1.mem | exact ⟨hs.1.mem, fun _ _ => hs.1.mem⟩)))
+
+set_option hygiene false in
+/-- The AMO part of a row (`RowOK.ram`): vacuous but for the AMO rows. -/
+macro "amo_tac" : tactic => `(tactic| first
+  | (intro hA; simp [Arch_Model.Instr.isAMO] at hA; done)
+  | (intro _; exact ⟨by acc_ram, rfl⟩))
 
 /-! ### The CSR rows: their accesses follow their check -/
 
@@ -371,9 +446,11 @@ theorem semOf0_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Except
 
 theorem semOf0_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOf0 i = some x) :
-    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true := by
+    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
+      (i.isAMO = true →
+        x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) := by
   unfold semOf0 at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, by amo_tac⟩)
 
 theorem semOf1_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hp : SailPrim s)
     (hr : ReadSide s i) (hx : semOf1 i = some x) :
@@ -383,9 +460,11 @@ theorem semOf1_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Except
 
 theorem semOf1_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOf1 i = some x) :
-    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true := by
+    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
+      (i.isAMO = true →
+        x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) := by
   unfold semOf1 at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, by amo_tac⟩)
 
 theorem semOf2_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hp : SailPrim s)
     (hr : ReadSide s i) (hx : semOf2 i = some x) :
@@ -395,9 +474,11 @@ theorem semOf2_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Except
 
 theorem semOf2_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOf2 i = some x) :
-    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true := by
+    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
+      (i.isAMO = true →
+        x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) := by
   unfold semOf2 at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, by amo_tac⟩)
 
 theorem semOf3_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hp : SailPrim s)
     (hr : ReadSide s i) (hx : semOf3 i = some x) :
@@ -407,9 +488,11 @@ theorem semOf3_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Except
 
 theorem semOf3_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOf3 i = some x) :
-    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true := by
+    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
+      (i.isAMO = true →
+        x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) := by
   unfold semOf3 at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, by amo_tac⟩)
 
 theorem semOf4_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hp : SailPrim s)
     (hr : ReadSide s i) (hx : semOf4 i = some x) :
@@ -419,9 +502,11 @@ theorem semOf4_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Except
 
 theorem semOf4_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOf4 i = some x) :
-    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true := by
+    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
+      (i.isAMO = true →
+        x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) := by
   unfold semOf4 at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, by amo_tac⟩)
 
 theorem semOf5_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hp : SailPrim s)
     (hr : ReadSide s i) (hx : semOf5 i = some x) :
@@ -431,9 +516,11 @@ theorem semOf5_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Except
 
 theorem semOf5_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOf5 i = some x) :
-    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true := by
+    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
+      (i.isAMO = true →
+        x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) := by
   unfold semOf5 at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, by amo_tac⟩)
 
 theorem semOf6_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hp : SailPrim s)
     (hr : ReadSide s i) (hx : semOf6 i = some x) :
@@ -443,9 +530,11 @@ theorem semOf6_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Except
 
 theorem semOf6_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOf6 i = some x) :
-    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true := by
+    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
+      (i.isAMO = true →
+        x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) := by
   unfold semOf6 at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, by amo_tac⟩)
 
 theorem semOf7_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hp : SailPrim s)
     (hr : ReadSide s i) (hx : semOf7 i = some x) :
@@ -455,9 +544,11 @@ theorem semOf7_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Except
 
 theorem semOf7_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOf7 i = some x) :
-    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true := by
+    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
+      (i.isAMO = true →
+        x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) := by
   unfold semOf7 at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, by amo_tac⟩)
 
 theorem semOf8_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hp : SailPrim s)
     (hr : ReadSide s i) (hx : semOf8 i = some x) :
@@ -467,9 +558,11 @@ theorem semOf8_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Except
 
 theorem semOf8_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOf8 i = some x) :
-    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true := by
+    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
+      (i.isAMO = true →
+        x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) := by
   unfold semOf8 at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, by amo_tac⟩)
 
 theorem semOf9_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hp : SailPrim s)
     (hr : ReadSide s i) (hx : semOf9 i = some x) :
@@ -479,9 +572,11 @@ theorem semOf9_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Except
 
 theorem semOf9_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOf9 i = some x) :
-    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true := by
+    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
+      (i.isAMO = true →
+        x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) := by
   unfold semOf9 at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, by amo_tac⟩)
 
 theorem semOf10_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hp : SailPrim s)
     (hr : ReadSide s i) (hx : semOf10 i = some x) :
@@ -491,9 +586,11 @@ theorem semOf10_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Excep
 
 theorem semOf10_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOf10 i = some x) :
-    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true := by
+    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
+      (i.isAMO = true →
+        x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) := by
   unfold semOf10 at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, by amo_tac⟩)
 
 theorem semOf11_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hp : SailPrim s)
     (hr : ReadSide s i) (hx : semOf11 i = some x) :
@@ -504,9 +601,10 @@ theorem semOf11_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Excep
 theorem semOf11_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOf11 i = some x) :
     x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
-      noLF x.t = true := by
+      (i.isAMO = true →
+        x.t.AccessOKG archIface memRAMR64 memRAMW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true) := by
   unfold semOf11 at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, by amo_tac⟩)
 
 theorem semOfC_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hp : SailPrim s)
     (hr : ReadSide s i) (hx : semOfC i = some x) :
@@ -516,10 +614,15 @@ theorem semOfC_sail {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Except
 
 theorem semOfC_row {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hs : ExecSide a i)
     (hx : semOfC i = some x) :
-    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧ noLF x.t = true ∧
+    x.t.csrsIn csrRd64 csrWr64 = true ∧ x.t.AccessOKG archIface memOKR64 memOKW64 csrRd64 csrWr64 wok64 a x.env a ∧
       semOf i = none := by
   unfold semOfC at hx
-  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl, rfl⟩)
+  split at hx <;> first | contradiction | (cases hx; exact ⟨rfl, by first | (acc_tac; done) | acc_csr, rfl⟩)
+
+/-- The compressed kinds are no AMOs. -/
+theorem semOfC_notAMO {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType} (hx : semOfC i = some x) :
+    i.isAMO = false := by
+  cases i <;> first | rfl | (unfold LIFTRV64Sail.ISem.semOfC at hx; simp at hx)
 
 /-! ## `Arch_Model` = Sail on every kind -/
 
@@ -559,9 +662,6 @@ theorem semOf_rowOK (h : Rel a s) {i : Arch_Model.Instr}
   · obtain ⟨c, ac, n⟩ := semOf10_row hs hx; exact ⟨semOf10_sail hp hr hx, c, ac, n⟩
   · obtain ⟨c, ac, n⟩ := semOf11_row hs hx; exact ⟨semOf11_sail hp hr hx, c, ac, n⟩
 
-/-- The kinds: an instruction of `semOf`'s tables (102 base kinds) or of `semOfC`'s (34 compressed). -/
-def covered (i : Arch_Model.Instr) : Prop := (semOf i).isSome = true ∨ (semOfC i).isSome = true
-
 /-- An AMO's side condition says translation is Bare, so its fix-up before the term is idle. -/
 theorem amoPre_of_side {i : Arch_Model.Instr} (hs : ExecSide a i) : Arch_Model.amoPre a i = none := by
   cases i <;> try rfl
@@ -575,10 +675,12 @@ theorem exec_isem64 (h : Rel a s) {i : Arch_Model.Instr} (hi : covered i) (hs : 
   rcases hi with hi | hi
   · obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp hi
     have hr := semOf_rowOK h hs hx
-    exact execRel_of_row h hr (arch_execute_semOf hx (amoPre_of_side hs) hr.acc hr.nolf)
+    exact execRel_of_row h hr (arch_execute_semOf hx (amoPre_of_side hs) hr.ram)
   · obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp hi
-    obtain ⟨c, ac, n, h0⟩ := semOfC_row hs hx
-    have hr : RowOK a s i x.t x.env := ⟨semOfC_sail (SailPrim.of_rel h) (h.readSide hs) hx, c, ac, n⟩
+    obtain ⟨c, ac, h0⟩ := semOfC_row hs hx
+    have hA : i.isAMO = false := semOfC_notAMO hx
+    have hr : RowOK a s i x.t x.env :=
+      ⟨semOfC_sail (SailPrim.of_rel h) (h.readSide hs) hx, c, ac, fun h1 => by rw [hA] at h1; cases h1⟩
     exact execRel_of_row h hr (by simp only [Arch_Model.execute, h0, hx] <;> rfl)
 
 end LIFTRV64Sail.Sail_Bridge

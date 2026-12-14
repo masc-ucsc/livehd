@@ -8,8 +8,9 @@ and no native evaluation. The per-instruction theorems (`sail_read64.<NAME>`, th
 six CSR kinds and MRET with Sail's CSR file and trap return, `Sys.lean`), the equations proved for every state
 (`Prim.lean`), Sail's spellings (`ReadCfg.lean`), the monad's rewriting (`Iface.lean`), the decoders
 (`Decode*.lean`), and `SailPrim` proved from `Rel` with the pieces under it (`Rel.lean`, `Mem.lean`, `Csr.lean`,
-`Tlb.lean`, `PrimRel.lean`), trap entry and the clock (`Trap.lean`, `Clock.lean`), the simulation (`Sim.lean`) and
-`Arch_Model` = Sail per instruction (`Exec.lean`).
+`Tlb.lean`, `PrimRel.lean`), trap entry and the clock (`Trap.lean`, `Clock.lean`), the simulation with HTIF
+(`Sim.lean`, `Device.lean`), `Arch_Model` = Sail per instruction (`Exec.lean`, `ExecPc.lean`), the decoders' kinds
+(`DecDefs.lean`, `DecodeCov.lean`), per step (`Step.lean`, `StepRun.lean`) and to the program's end (`RunEnd.lean`).
 -/
 import LIFTRV64Sail.Sail_Bridge.Sys
 import LIFTRV64Sail.Sail_Bridge.Gen.Xregs
@@ -24,6 +25,13 @@ import LIFTRV64Sail.Sail_Bridge.Trap
 import LIFTRV64Sail.Sail_Bridge.Clock
 import LIFTRV64Sail.Sail_Bridge.Sim
 import LIFTRV64Sail.Sail_Bridge.Exec
+import LIFTRV64Sail.Sail_Bridge.Device
+import LIFTRV64Sail.Sail_Bridge.ExecPc
+import LIFTRV64Sail.Sail_Bridge.Step
+import LIFTRV64Sail.Sail_Bridge.StepRun
+import LIFTRV64Sail.Sail_Bridge.DecDefs
+import LIFTRV64Sail.Sail_Bridge.DecodeCov
+import LIFTRV64Sail.Sail_Bridge.RunEnd
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -629,7 +637,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_dispatch
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.clint_dispatch_rel
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.tick_clock
--- the simulation between Arch_Model's interface and Sail's (Sim.lean)
+-- the simulation between Arch_Model's interface and Sail's, HTIF included (Sim.lean)
 #audit_axioms LIFT.ISem.Expr.eval_simG
 #audit_axioms LIFT.ISem.Stmt.exec_simG
 #audit_axioms LIFT.ISem.Stmt.run_simG
@@ -650,6 +658,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.arch_wrMem
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_rdMem
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_wrMem
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_rdMem_htif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_wrMem_htif
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_rdCsr_lit
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_wrCsr_lit
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_rdCsr_chk
@@ -658,7 +668,34 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sailSimG64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_sim64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_sim64_run
+-- HTIF, the device that ends a program (Device.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.dev_ite_run
+#audit_axioms LIFTRV64Sail.Sail_Bridge.excOfSail_excToSail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.addInt_four64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.readReg_apply64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.htif_load
+#audit_axioms LIFTRV64Sail.Sail_Bridge.htif_base_of
+#audit_axioms LIFTRV64Sail.Sail_Bridge.HtifOK.mmio_r
+#audit_axioms LIFTRV64Sail.Sail_Bridge.HtifOK.mmio_w
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mmio_read_htif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mem_read_htif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.expect_setHtif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.setHtif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.beq_four_eight
+#audit_axioms LIFTRV64Sail.Sail_Bridge.beq_four_four
+#audit_axioms LIFTRV64Sail.Sail_Bridge.addInt_one4
+#audit_axioms LIFTRV64Sail.Sail_Bridge.toNatInt_gt0
+#audit_axioms LIFTRV64Sail.Sail_Bridge.toNatInt_gt2
+#audit_axioms LIFTRV64Sail.Sail_Bridge.one_beq_one
+#audit_axioms LIFTRV64Sail.Sail_Bridge.one_ne_zero8
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.htif_store
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mmio_write_htif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.mem_write_value_htif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_mem_read_htif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_mem_write_htif
 -- Arch_Model = Sail per instruction, every kind (Exec.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.htif_read_err
+#audit_axioms LIFTRV64Sail.Sail_Bridge.htif_write_res
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.memNT
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.wrNT
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.ramOK
@@ -675,6 +712,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.execRel_of_row
 #audit_axioms LIFTRV64Sail.Sail_Bridge.MemOK_resv
 #audit_axioms LIFTRV64Sail.Sail_Bridge.MemOK_resa
+#audit_axioms LIFTRV64Sail.Sail_Bridge.HtifOK_resv
+#audit_axioms LIFTRV64Sail.Sail_Bridge.HtifOK_resa
 #audit_axioms LIFTRV64Sail.Sail_Bridge.XlatBare_resv
 #audit_axioms LIFTRV64Sail.Sail_Bridge.XlatBare_resa
 #audit_axioms LIFTRV64Sail.Sail_Bridge.acc_CSRRW
@@ -709,7 +748,106 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.semOf11_row
 #audit_axioms LIFTRV64Sail.Sail_Bridge.semOfC_sail
 #audit_axioms LIFTRV64Sail.Sail_Bridge.semOfC_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOfC_notAMO
 #audit_axioms LIFTRV64Sail.Sail_Bridge.orElse_some
 #audit_axioms LIFTRV64Sail.Sail_Bridge.semOf_rowOK
 #audit_axioms LIFTRV64Sail.Sail_Bridge.amoPre_of_side
 #audit_axioms LIFTRV64Sail.Sail_Bridge.exec_isem64
+-- nextPC after an instruction, trap results (ExecPc.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.wX_npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.write_CSR_npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translate_frame
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translateAddr_frame
+#audit_axioms LIFTRV64Sail.Sail_Bridge.xlatFill_npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.wrCsr_npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.xret_npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.align_pc_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.xret_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.mret_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sepc_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sepc_even'
+#audit_axioms LIFTRV64Sail.Sail_Bridge.htif_store_npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.wrMem_npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.exec_npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.exec_trapP
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf0_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf1_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf2_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf3_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf4_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf5_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf6_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf7_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf8_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf9_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf10_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf11_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOfC_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf_pc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf_arch
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_execute_covered
+#audit_axioms LIFTRV64Sail.Sail_Bridge.execute_nextPC_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.toResult_trap
+#audit_axioms LIFTRV64Sail.Sail_Bridge.execute_trap
+-- the kinds, and what the step needs of the decoders (DecDefs.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.append_zero_lsb
+-- the decoders make only the kinds (DecodeCov.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf_MUL
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf_CSRReg
+#audit_axioms LIFTRV64Sail.Sail_Bridge.semOf_CSRImm
+#audit_axioms LIFTRV64Sail.Sail_Bridge.decode_ok
+#audit_axioms LIFTRV64Sail.Sail_Bridge.decodeC_ok
+#audit_axioms LIFTRV64Sail.Sail_Bridge.decCov
+-- the fetch and the class of steps (Step.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_xlat_fetch
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.xlat_fetch
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_mem_read_ifetch
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.fetch_mis
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.fetch_al
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.fetch64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_fetch_frame
+#audit_axioms LIFTRV64Sail.Sail_Bridge.low_of_append
+#audit_axioms LIFTRV64Sail.Sail_Bridge.fetch_base_low
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.lpad
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_dispatch_super
+#audit_axioms LIFTRV64Sail.Sail_Bridge.MemOK.npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.AmoArch.npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.HtifOK.congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.memOK64.npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.MemSide.npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sext_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.signExtend_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.c_off_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.side_of_mem
+-- the step theorem (StepRun.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.getPendingSet_priv
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_dispatch_priv
+#audit_axioms LIFTRV64Sail.Sail_Bridge.intr_facts
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.decRegs
+#audit_axioms LIFTRV64Sail.Sail_Bridge.MemOK.congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.memOK64.congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.MemSide.inc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.fetch1_inc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.StepOK64.inc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.exec_facts
+#audit_axioms LIFTRV64Sail.Sail_Bridge.add2_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.add4_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.run_hart_active64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.try_step64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.StepOK64.agree
+-- Sail's loop, the run to the end, from a program image (RunEnd.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.loop_while_zero
+#audit_axioms LIFTRV64Sail.Sail_Bridge.loop_while_succ
+#audit_axioms LIFTRV64Sail.Sail_Bridge.whileFuelM_add
+#audit_axioms LIFTRV64Sail.Sail_Bridge.loop_while_cond_state
+#audit_axioms LIFTRV64Sail.Sail_Bridge.loop_while_add
+#audit_axioms LIFTRV64Sail.Sail_Bridge.loop_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.loop_while_done
+#audit_axioms LIFTRV64Sail.Sail_Bridge.tick_clock_htif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.loopBody_run
+#audit_axioms LIFTRV64Sail.Sail_Bridge.loopBody_end
+#audit_axioms LIFTRV64Sail.Sail_Bridge.run_done_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.run_to_end
+#audit_axioms LIFTRV64Sail.Sail_Bridge.run_done_htif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.sail_loop_to_end
+#audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end64

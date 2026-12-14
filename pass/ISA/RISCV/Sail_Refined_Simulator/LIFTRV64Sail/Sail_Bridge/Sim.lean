@@ -12,8 +12,9 @@ simulation between `Arch_Model`'s `ISem` interface `archIface` (`ISemIface.lean`
   SFENCE.VMA's flush (`Rel.flush_TLB`) everywhere; the reservation's translated address, the TLB fills and SC's check
   where translation is Bare (`wok64`);
 - memory where translation is Bare (`XlatBare`: Machine mode with `MPRV` 0, or `satp`'s mode Bare) and the access is
-  accepted (`MemOK`: its bytes in RAM, outside the CLINT and the HTIF window; a write of 0 bytes, SC's check that its
-  address translates, needs nothing more);
+  accepted (`MemOK`: its bytes in RAM, outside the CLINT and the HTIF window; or `HtifOK`: 4 bytes in HTIF's window,
+  the device's read and write, `Device.lean`; a write of 0 bytes, SC's check that its address translates, needs
+  nothing more);
 - MRET's trap return (`Rel.exception_handler_mret`).
 
 **The class.** Translation is Sail's `translateAddr` on Sail's side and `Arch_Model`'s `translateAddr` (`Vmem.lean`: the
@@ -32,6 +33,7 @@ Built by lake only: it imports the Sail model.
 -/
 import LIFT.ISemSim
 import LIFTRV64Sail.Sail_Bridge.PrimRel
+import LIFTRV64Sail.Sail_Bridge.Device
 
 set_option linter.unusedSimpArgs false
 
@@ -304,12 +306,25 @@ structure MemOK (a : Arch_Model.Machine) (x : BitVec 64) (n : Nat) : Prop where
   mmio_r : Arch_Model.within_mmio_readable a x n = false
   mmio_w : Arch_Model.within_mmio_writable a x n = false
 
-/-- The reads the simulation covers: translation Bare, the bytes `MemOK`. -/
-def memOKR64 (a : Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop := XlatBare a ∧ MemOK a x n
+/-- An access in RAM outside the windows (`MemOK`) or a 4-byte access in HTIF's window (`HtifOK`), in `ISem`'s
+argument order. -/
+def memOK64 (a : Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop := MemOK a x n ∨ HtifOK a x n
 
-/-- The writes the simulation covers: translation Bare, the bytes `MemOK` (or no byte: SC's check that its address
-translates). -/
-def memOKW64 (a : Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop := XlatBare a ∧ (n = 0 ∨ MemOK a x n)
+/-- The reads the simulation covers: translation Bare, the bytes `MemOK` or a 4-byte access in HTIF's window
+(`HtifOK`). -/
+def memOKR64 (a : Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop :=
+  XlatBare a ∧ (MemOK a x n ∨ HtifOK a x n)
+
+/-- The writes the simulation covers: translation Bare, the bytes `MemOK` or a 4-byte access in HTIF's window (or no
+byte: SC's check that its address translates). -/
+def memOKW64 (a : Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop :=
+  XlatBare a ∧ (n = 0 ∨ MemOK a x n ∨ HtifOK a x n)
+
+/-- The reads in RAM alone (an AMO's: its fix-up needs no fault). -/
+def memRAMR64 (a : Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop := XlatBare a ∧ MemOK a x n
+
+/-- The writes in RAM alone, or of no byte. -/
+def memRAMW64 (a : Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop := XlatBare a ∧ (n = 0 ∨ MemOK a x n)
 
 /-- The CSRs the terms read at a literal number: `mstatus` (WFI's TW, SRET's TSR, SFENCE.VMA's TVM), `misa` (the jumps'
 C test, S and U enabled), `sepc` (SRET's return), `menvcfg` and `senvcfg` (FIOM), and the reservation's two numbers
@@ -340,7 +355,7 @@ theorem arch_xlatFill_bare (hb : XlatBare a) (v : BitVec 64) (ac : Arch_Model.Ac
   simp only [Arch_Model.xlatFill, arch_xlat_bare hb v ac hac]
 
 /-- `Arch_Model`'s read of an access the simulation covers: its bytes. -/
-theorem arch_rdMem {n : Nat} {x : BitVec 64} (hm : memOKR64 a n x) :
+theorem arch_rdMem {n : Nat} {x : BitVec 64} (hm : memRAMR64 a n x) :
     archIface.rdMem a n x = .ok (Arch_Model.readBytes a.mem n x.toNat) := by
   show archRdMem a n x = _
   simp only [archRdMem, arch_xlatPA_bare hm.1 x .Read (by decide), Arch_Model.mem_read, Arch_Model.checked_mem_read,
@@ -354,7 +369,7 @@ theorem arch_wrMem {n : Nat} {x : BitVec 64} (hb : XlatBare a) (hm : MemOK a x n
   simp only [archWrMem, arch_xlat_bare hb x .Write (by decide), hn, Bool.false_eq_true, ite_false,
     Arch_Model.mem_write_value, Arch_Model.checked_mem_write, hm.mmio_w, hm.phys, Arch_Model.write_ram, ite_true]
 
-theorem Rel.sail_rdMem (h : Rel a s) {n : Nat} {x : BitVec 64} (hm : memOKR64 a n x) :
+theorem Rel.sail_rdMem (h : Rel a s) {n : Nat} {x : BitVec 64} (hm : memRAMR64 a n x) :
     sailIface64.rdMem s n x = .ok (Arch_Model.readBytes a.mem n x.toNat) := by
   show sailRdMem s n x = _
   simp only [sailRdMem, h.sailXlat_bare hm.1 (AccessType.Read Data) read_ne_fetch,
@@ -367,6 +382,30 @@ theorem Rel.sail_wrMem (h : Rel a s) {n : Nat} {x : BitVec 64} (hb : XlatBare a)
   have hn : (n == 0) = false := by have := hm.pos; simp; omega
   simp only [sailWrMem, h.xlat_bare hb (AccessType.Write Data) write_ne_fetch, hn, Bool.false_eq_true, ite_false,
     h.mem_write_value x n v hm.mmio_w hm.phys]
+
+/-- A 4-byte read in HTIF's window where translation is Bare: Sail's is `Arch_Model`'s (the device's). -/
+theorem Rel.sail_rdMem_htif (h : Rel a s) (hb : XlatBare a) {n : Nat} {x : BitVec 64} (hm : HtifOK a x n) :
+    sailIface64.rdMem s n x = archIface.rdMem a n x := by
+  obtain rfl := hm.w4
+  show sailRdMem s 4 x = archRdMem a 4 x
+  simp only [sailRdMem, archRdMem, h.sailXlat_bare hb (AccessType.Read Data) read_ne_fetch,
+    arch_xlatPA_bare hb x .Read (by decide), h.mem_read_htif hm, arch_mem_read_htif hm]
+  cases Arch_Model.mmio_read a .Read x 4 <;> simp [resultToSail, excOfSail_excToSail]
+
+/-- A 4-byte write in HTIF's window where translation is Bare: Sail's is `Arch_Model`'s (the device's), `Rel` kept. -/
+theorem Rel.sail_wrMem_htif (h : Rel a s) (hb : XlatBare a) {n : Nat} {x : BitVec 64} (hm : HtifOK a x n)
+    (v : BitVec (8 * n)) :
+    (sailIface64.wrMem s n x v).1 = (archIface.wrMem a n x v).1 ∧
+      Rel (archIface.wrMem a n x v).2 (sailIface64.wrMem s n x v).2 := by
+  obtain rfl := hm.w4
+  obtain ⟨s', e, hr⟩ := h.mem_write_value_htif hm v
+  show (sailWrMem s 4 x v).1 = (archWrMem a 4 x v).1 ∧ Rel (archWrMem a 4 x v).2 (sailWrMem s 4 x v).2
+  have h40 : ((4 : Nat) == 0) = false := rfl
+  simp only [sailWrMem, archWrMem, h.xlat_bare hb (AccessType.Write Data) write_ne_fetch,
+    arch_xlat_bare hb x .Write (by decide), h40, Bool.false_eq_true, ite_false, arch_mem_write_htif hm, e]
+  rcases hw : Arch_Model.mmio_write a x 4 v with ⟨r, m'⟩
+  rw [hw] at hr
+  cases r <;> simp [resultToSail, excOfSail_excToSail, hr]
 
 /-! ## The CSR accesses under `Rel` -/
 
@@ -476,15 +515,19 @@ theorem sailSimG64 : SimG archIface sailIface64 Rel memOKR64 memOKW64 csrRd64 cs
     rw [sailIface64_wrReg_eq]
     exact h.wX r v
   wrCsr c v h hc hg := h.sail_wrCsr_lit hc v hg
-  rdMem n x h hm := (h.sail_rdMem hm).trans (arch_rdMem hm).symm
+  rdMem n x h hm := by
+    rcases hm with ⟨hb, hm | hm⟩
+    · exact (h.sail_rdMem ⟨hb, hm⟩).trans (arch_rdMem ⟨hb, hm⟩).symm
+    · exact h.sail_rdMem_htif hb hm
   wrMem n x v h hm := by
-    rcases hm with ⟨hb, rfl | hm⟩
+    rcases hm with ⟨hb, rfl | hm | hm⟩
     · show (sailWrMem _ 0 x v).1 = (archWrMem _ 0 x v).1 ∧ Rel (archWrMem _ 0 x v).2 (sailWrMem _ 0 x v).2
       simp only [sailWrMem, archWrMem, h.xlat_bare hb (AccessType.Write Data) write_ne_fetch,
         arch_xlat_bare hb x .Write (by decide), beq_self_eq_true, ite_true, true_and]
       exact h
     · rw [h.sail_wrMem hb hm, arch_wrMem hb hm]
       exact ⟨rfl, h.writeBytes x.toNat n v⟩
+    · exact h.sail_wrMem_htif hb hm v
   priv h := by
     show (Arch_Model.privLevel_to_bits (sailPriv _)).setWidth 64 = (Arch_Model.privLevel_to_bits _).setWidth 64
     rw [h.sailPriv_eq]
@@ -497,8 +540,8 @@ theorem sailSimG64 : SimG archIface sailIface64 Rel memOKR64 memOKW64 csrRd64 cs
 
 /-- **The simulation theorem for RV64** (route 1's RV32 `sail_sim`, once for every term): from `Rel a s`, a term that
 reads at a literal CSR number only `csrRd64`'s and writes at one only `csrWr64`'s (`csrsIn`), and whose every access on
-`Arch_Model`'s run is covered (translation Bare and the bytes `MemOK`), every translating effect write is where
-translation is Bare, and every CSR access at a computed number passes `Arch_Model`'s check or is at an effect number
+`Arch_Model`'s run is covered (translation Bare, the bytes `MemOK` or in HTIF's window), every translating effect
+write is where translation is Bare, and every CSR access at a computed number passes `Arch_Model`'s check or is at an effect number
 (`AccessOKG`), run on `Arch_Model`'s machine and on Sail's state, ends with the same outcome in states related by
 `Rel`. -/
 theorem sail_sim64 (h : Rel a s) {Γ : List Ty} (t : Stmt isemSig64 Arch_Model.ExceptionType Γ) (env : Env Γ)
