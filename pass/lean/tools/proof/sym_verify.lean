@@ -4,7 +4,7 @@ residual (M3).
 
     sym_verify <cert> [!]<output>[,[!]<output>...] [asm:[!]<output>] [in:<input>=<value>]...
                [k:<n>[,<n>...]] [base] [closed|rebuild] [sim:fp|ir|vc (default vc)] [route:fused|var|plain] [emit:<file>] [sf:<n>] [wf:<n>]
-               [solver:<cadical>] [work:<dir>] [init:zero|reset|ckpt:<file>] [unreach:<ckpt>]
+               [solver:<cadical>] [work:<dir>] [init:zero|reset|reset_zero|ckpt:<file>] [unreach:<ckpt>]
     sym_verify <cert> conj:<spec> [houdini] [asm:...] [in:...] [jobs:<n>] [sim:...] [solver:...] [work:<dir>]
 
 The specializer is `MemFused.projectMemFDesignAt`: the memory interpreter
@@ -28,11 +28,15 @@ Outputs and inputs are named by ordinal or by name (names come from the
 the output is NONZERO (or ZERO, with `!`). Assumptions restrict which cycles
 count: an output (`asm:`), and inputs held at fixed values (`in:`, e.g.
 `in:rst_ni=0` for "reset held"). The initial state is all-zero (flops, memory
-words, defaults) unless `init:` names another: `init:reset` is the power-on state
-(`initStateOf`: every flop at its reset value, every memory at its power-on image, the start
-`cert_trace` and the runners use), `init:ckpt:<file>` an `lhdcert-ckpt v1` checkpoint
-(validated, then `CkptStateM.toStateM`). `emit:` writes the same start into the theorem file.
-`init:` applies to invariants; `conj:` specs start all-zero.
+words, defaults) unless `init:` names another. `init:reset_zero` is one power-on state
+(`initStateOf`: every flop at its reset value, a flop without a reset at the certificate's value,
+its initial value or 0, every memory at its power-on image: the start `cert_trace` and the runners
+use). `init:reset` is the power-on state with the flops without a reset free (any value), as
+`sym_refmap refmap ... init:reset` checks it; k-induction here checks from one state, so
+`init:reset` is accepted only when every flop has a reset (the power-on state is then the one
+state `initStateOf`) and is refused otherwise, naming those flops. `init:ckpt:<file>` is an
+`lhdcert-ckpt v1` checkpoint (validated, then `CkptStateM.toStateM`). `emit:` writes the same
+start into the theorem file. `init:` applies to invariants; `conj:` specs start all-zero.
 
 `unreach:<ckpt>`: after an invariant is PROVED, conclude that no run from the start state
 reaches a state matching the checkpoint (`HDLProof.Reach.not_reachable_of_verdict`, which takes
@@ -584,11 +588,26 @@ def main (args : List String) : IO UInt32 := do
           asmIn := asmIn ++ [(k, v)]
       | _ => IO.eprintln s!"in:<input>=<value>, got {repr tok}"; return 2
     -- the start state: all-zero (the default), the power-on state, or a checkpoint
+    -- `init:reset` leaves the flops without a reset free; this checker has one start state, so it
+    -- takes `init:reset` only when there is no such flop (the power-on state is then `initStateOf`)
+    let noReset : List Nat := (List.range D.flops.size).filter fun j => (D.flops[j]?.map (·.resetPin.isNone)).getD false
     let (s0, start, s0Def, s0Import) ← match opt "init" with
       | none | some "zero" => pure (zeroState D, "all-zero", zeroS0Def, "")
-      | some "reset" =>
-        pure (initStateOf D, "power-on (flops at their reset values, memories at their power-on images)",
+      | some "reset_zero" =>
+        pure (initStateOf D, "power-on (flops at their reset values, the flops without a reset at the certificate's values, memories at their power-on images)",
               "def s0 : StateM := Projection.HwMem.initStateOf D", "")
+      | some "reset" =>
+        if noReset.isEmpty then
+          pure (initStateOf D, "power-on (every flop has a reset: flops at their reset values, memories at their power-on images)",
+                "def s0 : StateM := Projection.HwMem.initStateOf D", "")
+        else do
+          let names ← ioNames cert "flops"
+          let fn := noReset.map fun j => names.getD j s!"flop{j}"
+          say s!"{cert}"
+          say s!"  RESULT: REFUSED (init:reset leaves the flops without a reset free, and k-induction here checks \
+from one state; {noReset.length} flop(s) without a reset: {fn}; init:reset_zero checks from the power-on state with \
+them at the certificate's values)"
+          return 4
       | some x =>
         if x.startsWith "ckpt:" then
           let p := (x.drop 5).toString
@@ -601,7 +620,7 @@ def main (args : List String) : IO UInt32 := do
             pure (CkptStateM.toStateM c, s!"checkpoint (cycle {c.cycle} of {p})",
                   s!"def ckptText : String := {leanStr txt}\n\ndef s0 : StateM := match Compiler.Ckpt.parse ckptText.toUTF8 with\n  | .ok c => Projection.CkptStateM.toStateM c\n  | .error _ => default",
                   "\nimport LeanSemanticPrimitives.Projection.CkptStateM")
-        else do IO.eprintln s!"init:{x} is not one of zero | reset | ckpt:<file>"; return 2
+        else do IO.eprintln s!"init:{x} is not one of zero | reset | reset_zero | ckpt:<file>"; return 2
     -- unreach:<ckpt>: after a proof, conclude that the checkpoint is unreachable
     let unreach ← match opt "unreach" with
       | none => pure none
@@ -656,5 +675,5 @@ flops {D.flops.size} memories {D.memories.size} clocks {D.clocks.size}"
     unless single do say s!"  SUMMARY: none proved: {verdicts}"
     return last
   | _ =>
-    IO.eprintln "usage: sym_verify <cert> [!]<out>[,[!]<out>...] [asm:<output>] [in:<input>=<value>]... [k:<n>[,<n>...]] [base] [closed|rebuild] [sim:fp|ir|vc (default vc)] [route:fused|var|plain] [emit:<file>] [sf:<n>] [wf:<n>] [solver:<cadical>] [work:<dir>] [init:zero|reset|ckpt:<file>] [unreach:<ckpt>]"
+    IO.eprintln "usage: sym_verify <cert> [!]<out>[,[!]<out>...] [asm:<output>] [in:<input>=<value>]... [k:<n>[,<n>...]] [base] [closed|rebuild] [sim:fp|ir|vc (default vc)] [route:fused|var|plain] [emit:<file>] [sf:<n>] [wf:<n>] [solver:<cadical>] [work:<dir>] [init:zero|reset|reset_zero|ckpt:<file>] [unreach:<ckpt>]"
     return 2

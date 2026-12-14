@@ -48,7 +48,8 @@
 #          fail, an ill-formed wiring is refused, a lying solver is rejected; the F1 file and
 #          ProdRefPasses.toRef / prodRef_exec on it build), a reset cycle (reset_all_test.sh:
 #          fixtures/reset_toy, Check.resetAllB decided and resetAll_next applied, a design with a
-#          flop without reset refused, sym_refmap's init:reset verdicts both ways), the abstraction
+#          flop without reset refused, sym_refmap's init:reset and init:reset_zero verdicts both
+#          ways, sym_verify's init:reset refused where a flop has no reset), the abstraction
 #          driver's tools (abstraction_selftest.sh: fixtures/abstraction_selftest, channel inference
 #          on four port tables, the manifest checker accepting two manifests and refusing nine wrong
 #          ones by name, the emitted manifest theorem built by decide; abstraction_driver_test.sh:
@@ -329,8 +330,9 @@ run_test wire_toy_test '^PASS wire_toy_test' env OUT="$OUT/out_wire_toy" bash "$
 # end spec; its negative controls (a wrong wiring, a wrong end spec, a wrong init, a missing guard)
 run_test prodref_selftest '^PASS prodref_selftest' env OUT="$OUT/out_prodref" bash "$SCRIPT_DIR/prodref_selftest.sh"
 # a reset cycle returns every flop to its reset value (Check.ResetAll): the decided check and
-# resetAll_next on a toy, a design with a flop without reset refused, a mutated guard failing, and
-# sym_refmap's verdict from the power-on state (init:reset), passing and failing both ways
+# resetAll_next on a toy, a design with a flop without reset refused, a mutated guard failing,
+# sym_refmap's verdicts from the power-on state (init:reset: the flops without a reset free;
+# init:reset_zero: one state), passing and failing both ways, and sym_verify's init:reset
 run_test reset_all_test '^PASS reset_all_test' env OUT="$OUT/out_reset_all" bash "$SCRIPT_DIR/reset_all_test.sh"
 # the abstraction driver's tools on toys: channel inference, the manifest checker and its controls
 run_test abstraction_selftest '^PASS abstraction_selftest' env OUT="$OUT/out_abstraction" bash "$SCRIPT_DIR/abstraction_selftest.sh"

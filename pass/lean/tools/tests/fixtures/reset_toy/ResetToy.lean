@@ -31,7 +31,7 @@ theorem rstC_reset : resetFreeB rstC_designCert 2 [1] = true := by decide
 
 /-- **A reset cycle of rstC**: with `rst_ni` 0, the next state is a start of the power-on state with
 `m` free (`c` at its reset value, `m` whatever the cycle leaves in it), the start a verdict of
-`sym_refmap refmap ... init:reset_free` covers. -/
+`sym_refmap refmap ... init:reset` covers. -/
 theorem rstC_next (e : ClockEdges) {i : RuntimeInput} (hi : i[2]? = some (mk_bv 1 0)) {s : RuntimeState}
     (hw : FlopsW rstC_designCert s) :
     HDLProof.Sym.StartIn (Projection.HwMem.initStateOf rstC_designCert) [1]

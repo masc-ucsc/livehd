@@ -78,7 +78,9 @@ cert_run <cert> [bind:<file>] [stim:<file>] [edges:all|edges:third|edges:file:<p
   ([`sim/formats/vcd.md`](../../../../sim/formats/vcd.md#the-inputs-of-a-native-vcd-as-a-stimulus)).
 - `edges:` says which clocks fire each cycle, as in `cert_trace`. The default fires every clock.
 - `init:reset` (the default) starts every flop at its reset value and every memory at its
-  power-on image. `init:zero` starts everything at 0. `ckpt-in:` starts from a checkpoint and
+  power-on image. A flop without a reset pin starts at the certificate's value (its initial value,
+  or 0): a run has one start, the one the proof tools' `init:reset_zero` names (their `init:reset`
+  covers every value of such a flop). `init:zero` starts everything at 0. `ckpt-in:` starts from a checkpoint and
   restores the host from its `cert_run host v1` section.
 - `load:<image>` loads a program into the host memory. The type comes from the extension:
   - `.bin` is raw bytes at `@<addr>`.

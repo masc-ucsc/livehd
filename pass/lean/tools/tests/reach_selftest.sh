@@ -15,14 +15,16 @@ set -euo pipefail
 #          end checkpoint is REACHABLE
 #   errors another design's checkpoint (exit 4), a start after the target (exit 2), a
 #          stimulus that does not parse (exit 2)
-#   init   sym_verify's start state (evenpow: a counter that adds 2, power-on value 1): "c is
-#          even" is PROVED from the all-zero start and from a checkpoint with c = 4, and has a
-#          base COUNTEREXAMPLE from the power-on state and from a checkpoint with c = 3; "c is
-#          odd" is PROVED from power-on, and its emitted theorem file (init:reset) compiles, as
-#          does the one from the c = 4 checkpoint; c = 4 at cycle 2 is REACHABLE from all-zero
-#          and NOT MATCHED by the same witness from power-on
+#   init   sym_verify's start state (evenpow: a counter that adds 2, initial value 1, no reset):
+#          "c is even" is PROVED from the all-zero start and from a checkpoint with c = 4, and has
+#          a base COUNTEREXAMPLE from the power-on state with c at its initial value
+#          (init:reset_zero) and from a checkpoint with c = 3; "c is odd" is PROVED from that
+#          power-on state, and its emitted theorem file (init:reset_zero) compiles, as does the
+#          one from the c = 4 checkpoint; init:reset (c free: it has no reset) is REFUSED, naming
+#          c; c = 4 at cycle 2 is REACHABLE from all-zero and NOT MATCHED by the same witness from
+#          ckpt_reach's power-on state (init:reset, c at its initial value)
 #   unreach the invariant excludes a checkpoint (sym_verify unreach:, not_reachable_of_verdict): c = 3
-#          is UNREACHABLE from all-zero ("c is even"), c = 4 from power-on ("c is odd"), both
+#          is UNREACHABLE from all-zero ("c is even"), c = 4 from init:reset_zero ("c is odd"), both
 #          theorem files prove `unreachable`; c = 4 from all-zero is not concluded
 #   routes the ram and even witnesses give the same REACHABLE and NOT MATCHED on route:vc, route:ref,
 #          ir:raw, and vc with opt:off, inc:off, inc:scan, mem:fun; a checkpoint cert_trace wrote
@@ -189,13 +191,17 @@ handmade "$OUT/ep0.ckpt" "$OUT/ep3.ckpt" '/^flops /{f=NR} NR==f+1 && f{$2="3"} 1
 expect 0 "RESULT: INVARIANT PROVED (k=1) -- runInvKOf_sound_ref: on every run from the all-zero state" \
   sv "$EP" '!odd_o' k:1 work:"$OUT/w1"
 expect 0 "on every run from the all-zero state" sv "$EP" '!odd_o' k:1 init:zero work:"$OUT/w2"
-expect 1 "RESULT: COUNTEREXAMPLE (base, replayed)" sv "$EP" '!odd_o' k:1 init:reset work:"$OUT/w3"
+expect 1 "RESULT: COUNTEREXAMPLE (base, replayed)" sv "$EP" '!odd_o' k:1 init:reset_zero work:"$OUT/w3"
 expect 0 "RESULT: INVARIANT PROVED (k=1)" sv "$EP" '!odd_o' k:1 init:ckpt:"$OUT/ep4.ckpt" emit:"$OUT/EvenC4.lean" work:"$OUT/w4"
 expect 1 "RESULT: COUNTEREXAMPLE (base, replayed)" sv "$EP" '!odd_o' k:1 init:ckpt:"$OUT/ep3.ckpt" work:"$OUT/w5"
-expect 0 "on every run from the power-on" sv "$EP" odd_o k:1 init:reset emit:"$OUT/OddReset.lean" work:"$OUT/w6"
+expect 0 "on every run from the power-on" sv "$EP" odd_o k:1 init:reset_zero emit:"$OUT/OddReset.lean" work:"$OUT/w6"
+# init:reset leaves c free (it has no reset): k-induction from one state refuses it, naming c
+expect 4 "RESULT: REFUSED (init:reset leaves the flops without a reset free, and k-induction here checks from one state; 1 flop(s) without a reset: [c]" \
+  sv "$EP" odd_o k:1 init:reset work:"$OUT/w6r"
 expect 2 "" sv "$EP" odd_o k:1 init:ckpt:"$OUT/ram7.ckpt" work:"$OUT/w7"
 # the start is part of the question: c = 4 at cycle 2 is reachable from all-zero, and the same
-# witness misses it from power-on (where c stays odd, PROVED above)
+# witness misses it from ckpt_reach's power-on state (c at its initial value, where c stays odd,
+# PROVED above from init:reset_zero)
 handmade "$OUT/ep0.ckpt" "$OUT/ep4c2.ckpt" '/^cycle /{print "cycle 2"; next} /^flops /{f=NR} NR==f+1 && f{$2="4"} 1'
 expect 0 "RESULT: REACHABLE (cycle 2, 2 steps" reach check "$EP" "$OUT/ep4c2.ckpt" "$OUT/en1.stim" init:zero \
   emit:"$OUT/EpZero.lean"
@@ -204,7 +210,7 @@ expect 1 "RESULT: NOT MATCHED: flop 0 is 0x5" reach check "$EP" "$OUT/ep4c2.ckpt
 expect 0 "UNREACHABLE: $OUT/ep3.ckpt -- not_reachable_of_verdict: no run from the all-zero state" \
   sv "$EP" '!odd_o' k:1 unreach:"$OUT/ep3.ckpt" emit:"$OUT/UnreachC3.lean" work:"$OUT/w8"
 expect 0 "UNREACHABLE: $OUT/ep4.ckpt -- not_reachable_of_verdict: no run from the power-on" \
-  sv "$EP" odd_o k:1 init:reset unreach:"$OUT/ep4.ckpt" emit:"$OUT/UnreachC4.lean" work:"$OUT/w9"
+  sv "$EP" odd_o k:1 init:reset_zero unreach:"$OUT/ep4.ckpt" emit:"$OUT/UnreachC4.lean" work:"$OUT/w9"
 expect 0 "UNREACHABLE NOT CONCLUDED ($OUT/ep4.ckpt): the checkpoint's own state satisfies the property" \
   sv "$EP" '!odd_o' k:1 unreach:"$OUT/ep4.ckpt" work:"$OUT/w10"
 grep -q '^  UNREACHABLE:' "$LOG" && { cat "$LOG"; echo "FAIL: a reachable checkpoint was called unreachable"; exit 1; }

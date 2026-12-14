@@ -126,8 +126,8 @@ step "step 2: the proof, once per pair of designs (sym_verify on the product; Le
 P="$OUT/proof"; mkdir -p "$P"
 run lean "$SCRIPT_DIR/Transport.lean"
 res "Transport.lean" "lean exit $RC; $(grep -c 'does not depend on any axioms' "$LAST" || true) of 2 theorems print 'does not depend on any axioms'"
-drv "$SV" "$OUT/product/top_lean/top.dcert" ok k:1 init:reset emit:"$P/Xpatch.lean" work:"$P/w_product"
-res "prove product k:1 init:reset" "exit $RC: $(grep -oE 'RESULT: .*' "$LAST" | tail -1 || true)"
+drv "$SV" "$OUT/product/top_lean/top.dcert" ok k:1 init:reset_zero emit:"$P/Xpatch.lean" work:"$P/w_product"
+res "prove product k:1 init:reset_zero" "exit $RC: $(grep -oE 'RESULT: .*' "$LAST" | tail -1 || true)"
 # the emitted theorem file, read: the design it embeds, its statement, three corrupted copies
 run python3 "$SCRIPT_DIR/checks.py" thm "$P/Xpatch.lean" "$OUT/product/top_lean/top.dcert" "$OUT/product/top_lean/top_io.json" \
   "$OUT/product_wrong/top_lean/top.dcert" "$P/corrupted"
@@ -179,10 +179,10 @@ for i in 0 1 2 3; do
   fi
 done
 # the control: the same proof attempt on the wrong relation, and a counterexample from power-on
-drv "$SV" "$OUT/product_wrong/top_lean/top.dcert" ok k:1 init:reset work:"$P/w_wrong_k1"
-res "prove product_wrong k:1 init:reset" "exit $RC: $(grep -oE 'RESULT: .*' "$LAST" | tail -1 || true)"
-drv "$SV" "$OUT/product_wrong/top_lean/top.dcert" ok k:3 base init:reset work:"$P/w_wrong_base"
-res "prove product_wrong base k:3 init:reset" "exit $RC: $(grep -oE 'RESULT: .*' "$LAST" | tail -1 || true)"
+drv "$SV" "$OUT/product_wrong/top_lean/top.dcert" ok k:1 init:reset_zero work:"$P/w_wrong_k1"
+res "prove product_wrong k:1 init:reset_zero" "exit $RC: $(grep -oE 'RESULT: .*' "$LAST" | tail -1 || true)"
+drv "$SV" "$OUT/product_wrong/top_lean/top.dcert" ok k:3 base init:reset_zero work:"$P/w_wrong_base"
+res "prove product_wrong base k:3 init:reset_zero" "exit $RC: $(grep -oE 'RESULT: .*' "$LAST" | tail -1 || true)"
 
 # ------------------------------------------------------------------------------------------
 step "step 3: the jump (only A runs; nothing in this step runs B or a product design)"
@@ -319,7 +319,7 @@ for n in A B product product_wrong; do expect "certificate $n" '^written, [0-9]+
 for n in A B product; do expect "inputs $n" "^input ordinals \{0: 'clock', 1: 'din', 2: 'en', 3: 'reset', 4: 'wa', 5: 'we'\} match$"; done
 # step 2
 expect "Transport.lean"    "^lean exit 0; 2 of 2 theorems print 'does not depend on any axioms'$"
-expect "prove product k:1 init:reset" '^exit 0: RESULT: INVARIANT PROVED \(k=1\) -- '
+expect "prove product k:1 init:reset_zero" '^exit 0: RESULT: INVARIANT PROVED \(k=1\) -- '
 expect "theorem file"      "^exit 0: embedded design [0-9]+ bytes sha256 ([0-9a-f]{16}) vs the product's certificate [0-9]+ bytes sha256 \1: identical; .*template, exactly: yes; .*output 0 is \['ok'\]: yes; no assumptions \(asmOut none, asmIn \[\]\): yes; k = 1: yes; .*flop widths \(6\) = spec fws: yes"
 expect "certificate reader" '^exit 0: readCertChecked: ok; 6 flops, 2 memories, 1 outputs, [0-9]+ nodes$'
 expect "certificate reader on non-certificate" '^exit 1: readCertChecked: error '
@@ -327,10 +327,10 @@ expect "lean theorem"      '^exit 0, [0-9]+ s wall; axioms: \[propext, Classical
 for k in badproof wrongdesign baddesign; do
   expect "lean corrupted $k" '^exit [1-9][0-9]*, [0-9]+ s wall; first error: .*native_decide.*false'
 done
-expect "prove product_wrong k:1 init:reset" '^exit 1: RESULT: NOT K-INDUCTIVE \(step\) at k = 1'
+expect "prove product_wrong k:1 init:reset_zero" '^exit 1: RESULT: NOT K-INDUCTIVE \(step\) at k = 1'
 # the shortest counterexample is a write of 0xFF and then a write of any other value; it fails
 # at cycle 2, the last cycle that k = 3 searches
-expect "prove product_wrong base k:3 init:reset" '^exit 1: RESULT: COUNTEREXAMPLE \(base, replayed\): .* at cycle 2 '
+expect "prove product_wrong base k:3 init:reset_zero" '^exit 1: RESULT: COUNTEREXAMPLE \(base, replayed\): .* at cycle 2 '
 # step 3; m_flg at cycles 10, 20, 30 and 40 from tb.stim, whose one write of 0xFF is cycle 9's:
 # set from then on (product); cleared by the next write, cycle 10's (product_wrong)
 mflg() { case $1 in product) echo '1, 1, 1, 1';; product_wrong) echo '1, 0, 0, 0';; esac; }

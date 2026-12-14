@@ -4,7 +4,7 @@ A `.refmap` file says how an implementation certificate refines a spec certifica
 stuttering. `proof/sym_refmap.lean` reads it in two modes:
 
 ```bash
-sym_refmap refmap    <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [init:reset|reset_free] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
+sym_refmap refmap    <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [init:reset|reset_zero] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
                      [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]       (with emit:f1: only)
 sym_refmap specfacts <file.refmap> [moore] [jobs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
                      [lit] [litS:<module>=<constant>]                                  (with emit:f1: only)
@@ -43,20 +43,36 @@ Per cycle `n` from `reset` on, the check proves:
     it names fires);
   - `rankSel`: when it stays, the selector stays and its requirement is enabled.
 
-The **base** proves that `active` and the `init` constraints hold at cycle `reset`, from the
-all-zero state, or with `init:reset` from the power-on state (`initStateOf`: every flop at its reset
-value; the theorem file then defines `s0` as it). The invariant's base starts from the same state, and
-the verdict covers the runs from it: a design whose flops do not all reset to 0 starts where the
-hardware does after a reset.
+The **base** proves that `active` and the `init` constraints hold at cycle `reset`. Its start, and
+the invariant's base's, is one of three:
 
-With `init:reset_free` the flops without a reset pin (a memory word, a datapath register) are free
+| option | the start | the verdict |
+|---|---|---|
+| none | the all-zero state | `RefMapChecked` / `RefMapCheckedOn` from it |
+| `init:reset` | the power-on state: every flop with a reset pin at its reset value, every flop without one free (any value) | `RefMapCheckedOnS ... s0 free`: every such start |
+| `init:reset_zero` | one power-on state (`initStateOf`): every flop at the certificate's reset value, a flop without a reset pin at its initial value or 0 | `RefMapChecked` / `RefMapCheckedOn` from it |
+
+`init:reset` is what a hardware claim needs: silicon gives a flop without a reset any value at
+power-on. `init:reset_zero` is for checks that compare with a simulation, which starts from one
+state (`cert_trace`'s and `cert_run`'s `init:reset` is this state). The spelling `init:reset_free`
+is refused (exit 2) and names `init:reset`. On a design whose flops all have a reset pin the two
+options start from the same state, and the theorem files differ only in their form.
+
+With `init:reset_zero` the theorem file defines `s0` as `initStateOf DI`, and the verdict covers
+the runs from it: a design whose flops do not all reset to 0 starts where the hardware does after
+a reset, if its flops without a reset happen to hold their certificate values.
+
+With `init:reset` the flops without a reset pin (a memory word, a datapath register) are free
 at the start: every other flop is at its reset value, and those hold any value, as after power-on or
 after a reset cycle that leaves them as they were. The invariant's base and the map's base start
 from a template state (`Sym.startT s0 free`: the flops outside `free` are `s0`'s constants, the flops
 in `free` variables), so their obligations hold for every such start (`runConjTOfS`,
 `runRefMapOfS`); the step obligations are the same as with one start. A map whose `init` line gives
 such a flop's spec register a constant then fails its base, and an invariant that fixes such a flop
-fails its base (`COUNTEREXAMPLE (invariant base)`). The verdict covers every start `s0'` that agrees
+fails its base (`COUNTEREXAMPLE (invariant base)`). The template has no memory constants, so these
+base obligations also leave every memory word free: a map or an invariant that needs a memory's
+power-on words fails its base with `init:reset` (the check is sound, not complete, there), and
+`init:reset_zero` gives the memories their images. The verdict covers every start `s0'` that agrees
 with `s0` outside `free` and has its shape (`Sym.StartIn s0 free s0'`): `RefMapCheckedOnS.passes`
 gives `RefMapPasses` for each, the same statement a verdict from one start gives, so every theorem
 about verdicts applies. `Check.ResetAll` relates it to a reset in the middle of a run:
@@ -254,7 +270,7 @@ emit a verdict file from a round that has already solved everything.
 
 ## Theorem files
 
-`emit:` writes a Lean file stating the verdict on the routes the run used (with `init:reset_free`
+`emit:` writes a Lean file stating the verdict on the routes the run used (with `init:reset`
 always the route form `Check.RefMapCheckedOnS <impl route> <spec route> DI DS spec s0 free`, the
 check `runRefMapOnS`; the file defines `free`, the flops without a reset):
 - **fp on both designs:** `Check.RefMapChecked sf wf sf wf DI DS spec s0`

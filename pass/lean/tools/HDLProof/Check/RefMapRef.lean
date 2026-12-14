@@ -311,7 +311,7 @@ def SpecFactsCheckedOn (r : Sim) (DS : DesignCert) (sp : RefMapSpec) : Prop :=
 
 /-- Some proofs pass the refinement-map check from a start with free flops (`runRefMapOfS`), on
 routes `rI`, `rS`: the statement of a theorem file emitted from a run whose start leaves the flops
-without a reset free (`sym_refmap refmap ... init:reset_free`). -/
+without a reset free (`sym_refmap refmap ... init:reset`). -/
 def RefMapCheckedOnS (rI rS : Sim) (DI DS : DesignCert) (sp : RefMapSpec) (s1 : StateM)
     (free : List Nat) : Prop :=
   ∃ pfIB pfIS pfB pfS, runRefMapOnS rI rS DI DS sp s1 free pfIB pfIS pfB pfS = true

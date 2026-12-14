@@ -41,7 +41,8 @@ must get its value from R; nothing is filled in. `lhd_ckpt seal` adds the digest
 `Transport.lean` proves this for any step functions. For a concrete pair, the base fact and the
 square are proved as an invariant of a **product design** (A and B side by side, plus the monitor,
 with an output `ok` that is 1 when B's state equals `R (A's state) h`) by
-`sym_verify ... ok k:1 init:reset`, and its `emit:` theorem is compiled by Lean.
+`sym_verify ... ok k:1 init:reset_zero` (the power-on state the simulators start from,
+`initStateOf`), and its `emit:` theorem is compiled by Lean.
 
 ## Example
 

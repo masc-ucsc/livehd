@@ -19,8 +19,10 @@ checkpoint is reachable in the reference semantics (`refTrace`, iterated `interp
 `route:fp` is refused: its state agrees with `interpretDesign`'s only below each memory's depth.
 The route knobs are `cert_run`'s (`ir:raw` the unstaged step, `runDirect`'s).
 
-* The start is `init:reset` (default: every flop at its reset value, every memory at its
-  power-on image), `init:zero`, or another checkpoint (`init:ckpt:<file>`, its cycle `c0`).
+* The start is `init:reset` (default: every flop at its reset value, a flop without a reset pin
+  at the certificate's value, every memory at its power-on image: one power-on state, the one
+  `sym_refmap`'s and `sym_verify`'s `init:reset_zero` name), `init:zero`, or another checkpoint
+  (`init:ckpt:<file>`, its cycle `c0`).
 * The witness is the ticks of cycles `c0 .. c - 1`, `c` being the target's cycle. Edges:
   `edges:all` (default) fires every clock on every cycle; `edges:third` and `edges:file:` are
   `cert_trace`'s.
