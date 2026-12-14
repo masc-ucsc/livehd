@@ -654,7 +654,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.xlat_bare
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailXlat_bare
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailFill_bare
-#audit_axioms LIFTRV64Sail.Sail_Bridge.MemOK.phys
+#audit_axioms LIFTRV64Sail.Sail_Bridge.XlatW_of_bare
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailXlat_gen
 #audit_axioms LIFTRV64Sail.Sail_Bridge.arch_xlatPA_bare
 #audit_axioms LIFTRV64Sail.Sail_Bridge.arch_xlatFill_bare
 #audit_axioms LIFTRV64Sail.Sail_Bridge.arch_rdMem
@@ -663,6 +664,9 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_wrMem
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_rdMem_htif
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_wrMem_htif
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_rdMem_gen
+#audit_axioms LIFTRV64Sail.Sail_Bridge.HtifOK.congr_mhc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_wrMem_gen
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_rdCsr_lit
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_wrCsr_lit
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sail_rdCsr_chk
@@ -703,8 +707,12 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.wrNT
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.ramOK
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.xlatOK_bare
+#audit_axioms LIFTRV64Sail.Sail_Bridge.memOK64.congr_mhc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.fill_same
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.sailXlat_ok
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.xlatNT
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.xlatWNT
+#audit_axioms LIFTRV64Sail.Sail_Bridge.StoreOK_of_bare
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.amoOK
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.readSide
 #audit_axioms LIFTRV64Sail.Sail_Bridge.arch_wrMem_ok
@@ -713,6 +721,16 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.amoPre_bare
 #audit_axioms LIFTRV64Sail.Sail_Bridge.arch_execute_semOf
 #audit_axioms LIFTRV64Sail.Sail_Bridge.execRel_of_row
+#audit_axioms LIFTRV64Sail.Sail_Bridge.XlatW_fill_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.xlatPA_fill_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.memOK64_fill_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.memOK64_resv
+#audit_axioms LIFTRV64Sail.Sail_Bridge.memOK64_resa
+#audit_axioms LIFTRV64Sail.Sail_Bridge.XlatW_resv
+#audit_axioms LIFTRV64Sail.Sail_Bridge.XlatW_resa
+#audit_axioms LIFTRV64Sail.Sail_Bridge.xlatPA_resv
+#audit_axioms LIFTRV64Sail.Sail_Bridge.xlatPA_resa
+#audit_axioms LIFTRV64Sail.Sail_Bridge.XlatW_bare_eq
 #audit_axioms LIFTRV64Sail.Sail_Bridge.MemOK_resv
 #audit_axioms LIFTRV64Sail.Sail_Bridge.MemOK_resa
 #audit_axioms LIFTRV64Sail.Sail_Bridge.HtifOK_resv
@@ -759,8 +777,6 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 -- nextPC after an instruction, trap results (ExecPc.lean)
 #audit_axioms LIFTRV64Sail.Sail_Bridge.wX_npc
 #audit_axioms LIFTRV64Sail.Sail_Bridge.write_CSR_npc
-#audit_axioms LIFTRV64Sail.Sail_Bridge.translate_frame
-#audit_axioms LIFTRV64Sail.Sail_Bridge.translateAddr_frame
 #audit_axioms LIFTRV64Sail.Sail_Bridge.xlatFill_npc
 #audit_axioms LIFTRV64Sail.Sail_Bridge.wrCsr_npc
 #audit_axioms LIFTRV64Sail.Sail_Bridge.xret_npc
@@ -817,6 +833,10 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.AmoArch.npc
 #audit_axioms LIFTRV64Sail.Sail_Bridge.HtifOK.congr
 #audit_axioms LIFTRV64Sail.Sail_Bridge.memOK64.npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.XlatW.congrX
+#audit_axioms LIFTRV64Sail.Sail_Bridge.xlatPA_congrX
+#audit_axioms LIFTRV64Sail.Sail_Bridge.LoadOK.congrX
+#audit_axioms LIFTRV64Sail.Sail_Bridge.StoreOK.congrX
 #audit_axioms LIFTRV64Sail.Sail_Bridge.MemSide.npc
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sext_even
 #audit_axioms LIFTRV64Sail.Sail_Bridge.signExtend_even
@@ -925,6 +945,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.translationMode_cases
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.translateAddr_eq
 -- a translation twice, XlatOK in Sv39 (XlatIdem.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translate_frame
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translateAddr_frame
 #audit_axioms LIFTRV64Sail.Sail_Bridge.mem_read_congr
 #audit_axioms LIFTRV64Sail.Sail_Bridge.pte_is_invalid_congr
 #audit_axioms LIFTRV64Sail.Sail_Bridge.pt_walk_congr

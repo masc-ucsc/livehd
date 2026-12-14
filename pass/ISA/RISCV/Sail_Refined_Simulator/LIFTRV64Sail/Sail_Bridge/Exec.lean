@@ -18,11 +18,11 @@ Route 1's RV32 `exec_isem` (`LIFTRVSail/Sail_Bridge/ISemSailTerms.lean`) at RV64
 **The side condition** (`ExecSide`, on `Arch_Model`'s machine): a jump or branch target is even (Sail's `jump_to`
 asserts it); a load's or store's bytes are in RAM outside the CLINT and the HTIF window (`MemOK`; aligned or not: a
 misaligned access traps in both before it accesses) or 4 bytes in HTIF's window (`HtifOK`: the device's read and
-write, `Device.lean`), and translation is Bare (`XlatBare`: Machine mode with `MPRV` 0,
-or `satp`'s mode Bare); an AMO's address is aligned, in RAM, outside the windows (`AmoArch`), translation Bare. Every
-other kind has none: the CSR instructions, MRET, SRET, SFENCE.VMA, WFI, ECALL and the rest are covered in every
-privilege and translation mode. **The class**: a load, store or AMO under Sv39 translation is not covered, since
-`Arch_Model`'s Sv39 walk and TLB are not proved equal to Sail's (`Sim.lean`, `README_RV64.md`).
+write, `Device.lean`), at the physical address a translation the bridge covers gives (`LoadOK`, `StoreOK`, `XlatW`:
+Bare, or Sv39 with the walk in RAM); an SC's address in RAM or HTIF's window and an AMO's aligned in RAM, with data
+translation Bare (`XlatBare`). Every other kind has none: the CSR instructions, MRET, SRET, SFENCE.VMA, WFI, ECALL and
+the rest are covered in every privilege and translation mode. **The class**: an SC or AMO under Sv39 translation is not
+covered (`README_RV64.md`).
 
 Built by lake only: it imports the Sail model.
 -/
@@ -54,9 +54,18 @@ structure AmoArch (a : Arch_Model.Machine) (x : BitVec 64) (w : Nat) : Prop wher
   hi : x.toNat + w ≤ 0x100000000
   al : x.toNat % w = 0
 
+/-- **A load's access the bridge covers**: its translation (`XlatW`: Bare, or Sv39 with the walk in RAM), and at the
+physical address it gives, the bytes in RAM outside the windows or 4 bytes in HTIF's window (`memOK64`). -/
+def LoadOK (a : Arch_Model.Machine) (x : BitVec 64) (w : Nat) : Prop :=
+  XlatW a x .Read ∧ ∀ pa, Arch_Model.xlatPA a x .Read = .Ok pa → memOK64 a w pa
+
+/-- **A store's access the bridge covers**, the same for a write. -/
+def StoreOK (a : Arch_Model.Machine) (x : BitVec 64) (w : Nat) : Prop :=
+  XlatW a x .Write ∧ ∀ pa, Arch_Model.xlatPA a x .Write = .Ok pa → memOK64 a w pa
+
 /-- **The side condition of an instruction** on the machine it executes on (route 1's RV32 `ExecSide`): a jump or
-branch target even; a load's or store's bytes in RAM outside the windows (`MemOK`) with translation Bare; an AMO's
-address aligned there (`AmoArch`) with translation Bare. The shapes are `ReadSide`'s (`ReadCfg.lean`) with
+branch target even; a load's (and LR's) or store's access covered (`LoadOK`, `StoreOK`); an SC's bytes in RAM or HTIF's
+window and an AMO's address aligned in RAM, with translation Bare. The shapes are `ReadSide`'s (`ReadCfg.lean`) with
 `Arch_Model`'s pc and registers. -/
 def ExecSide (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
   | .JAL imm _ => (a.pc + imm.signExtend 64).getLsbD 0 = false
@@ -64,27 +73,23 @@ def ExecSide (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
   | .C_J imm => (a.pc + ((imm ++ 0#1).signExtend 21).signExtend 64).getLsbD 0 = false
   | .C_BEQZ imm _ => (a.pc + ((imm ++ 0#1).signExtend 13).signExtend 64).getLsbD 0 = false
   | .C_BNEZ imm _ => (a.pc + ((imm ++ 0#1).signExtend 13).signExtend 64).getLsbD 0 = false
-  | .LOAD imm rs1 _ _ w => memOK64 a w (Arch_Model.rX_bits a rs1 + imm.signExtend 64) ∧ XlatBare a
-  | .STORE imm _ rs1 w => memOK64 a w (Arch_Model.rX_bits a rs1 + imm.signExtend 64) ∧ XlatBare a
-  | .LOADRES _ _ rs1 w _ => memOK64 a w (Arch_Model.rX_bits a rs1) ∧ XlatBare a
+  | .LOAD imm rs1 _ _ w => LoadOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 64) w
+  | .STORE imm _ rs1 w => StoreOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 64) w
+  | .LOADRES _ _ rs1 w _ => LoadOK a (Arch_Model.rX_bits a rs1) w
   | .STORECON _ _ _ rs1 w _ => memOK64 a w (Arch_Model.rX_bits a rs1) ∧ XlatBare a
   | .AMO _ _ _ _ rs1 w _ => AmoArch a (Arch_Model.rX_bits a rs1) w ∧ XlatBare a
   | .C_LW uimm rsc _ =>
-    memOK64 a 4 (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) ∧
-      XlatBare a
+    LoadOK a (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
   | .C_LD uimm rsc _ =>
-    memOK64 a 8 (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) ∧
-      XlatBare a
+    LoadOK a (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
   | .C_SW uimm rsc1 _ =>
-    memOK64 a 4 (Arch_Model.rX_bits a ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) ∧
-      XlatBare a
+    StoreOK a (Arch_Model.rX_bits a ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
   | .C_SD uimm rsc1 _ =>
-    memOK64 a 8 (Arch_Model.rX_bits a ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) ∧
-      XlatBare a
-  | .C_LWSP uimm _ => memOK64 a 4 (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) ∧ XlatBare a
-  | .C_LDSP uimm _ => memOK64 a 8 (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) ∧ XlatBare a
-  | .C_SWSP uimm _ => memOK64 a 4 (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) ∧ XlatBare a
-  | .C_SDSP uimm _ => memOK64 a 8 (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) ∧ XlatBare a
+    StoreOK a (Arch_Model.rX_bits a ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
+  | .C_LWSP uimm _ => LoadOK a (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
+  | .C_LDSP uimm _ => LoadOK a (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
+  | .C_SWSP uimm _ => StoreOK a (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
+  | .C_SDSP uimm _ => StoreOK a (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
   | _ => True
 
 /-! ## The side condition under `Rel` is the reading's -/
@@ -149,20 +154,40 @@ theorem Rel.xlatOK_bare (h : Rel a s) (hb : XlatBare a) (t : AccessType Unit) (h
     cases hpa
     rfl
 
-theorem Rel.xlatNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : memOK64 a w x) (hb : XlatBare a) : XlatNT s x w := by
-  refine ⟨h.xlatOK_bare hb _ read_ne_fetch x, fun pa hpa => ?_⟩
-  rw [h.sailXlat_bare hb _ read_ne_fetch x] at hpa
-  cases hpa
-  rw [h.sailFill_bare hb _ read_ne_fetch x]
-  exact h.memNT hm
+theorem memOK64.congr_mhc {m m' : Arch_Model.Machine} (h : SameMHC m m') {n : Nat} {x : BitVec 64}
+    (hm : memOK64 m n x) : memOK64 m' n x := by
+  rcases hm with hm | hm
+  · exact Or.inl (hm.congr_mhc h)
+  · exact Or.inr (hm.congr_mhc h)
 
-theorem Rel.xlatWNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : memOK64 a w x) (hb : XlatBare a) :
-    XlatWNT s x w := by
-  refine ⟨h.xlatOK_bare hb _ write_ne_fetch x, fun pa hpa => ?_⟩
-  rw [h.sailXlat_bare hb _ write_ne_fetch x] at hpa
-  cases hpa
-  rw [h.sailFill_bare hb _ write_ne_fetch x]
-  exact h.wrNT hm
+theorem fill_same (m : Arch_Model.Machine) (v : BitVec 64) (ac : Arch_Model.AccessType) :
+    SameMHC m (Arch_Model.translateAddr m v ac).2 := by
+  obtain ⟨t, ht⟩ := translateAddr_frame m v ac
+  rw [ht]; exact ⟨rfl, rfl, rfl⟩
+
+/-- A physical address the bridge's translation gives, as Sail's. -/
+theorem Rel.sailXlat_ok (h : Rel a s) {ac : Arch_Model.AccessType} {x : BitVec 64} (hw : XlatW a x ac) {pa : BitVec 64}
+    (hpa : sailXlat s x (accToSail ac) = .Ok pa) : Arch_Model.xlatPA a x ac = .Ok pa := by
+  rw [h.sailXlat_gen ac x hw] at hpa
+  cases hx : Arch_Model.xlatPA a x ac with
+  | Ok q => rw [hx] at hpa; cases hpa; rfl
+  | Err e => rw [hx] at hpa; cases hpa
+
+theorem Rel.xlatNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : LoadOK a x w) : XlatNT s x w := by
+  refine ⟨h.xlatOK .Read x hm.1, fun pa hpa => ?_⟩
+  have hp := h.sailXlat_ok (ac := .Read) hm.1 hpa
+  exact (h.fill .Read x hm.1).2.memNT ((hm.2 pa hp).congr_mhc (fill_same a x .Read))
+
+theorem Rel.xlatWNT (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : StoreOK a x w) : XlatWNT s x w := by
+  refine ⟨h.xlatOK .Write x hm.1, fun pa hpa => ?_⟩
+  have hp := h.sailXlat_ok (ac := .Write) hm.1 hpa
+  exact (h.fill .Write x hm.1).2.wrNT ((hm.2 pa hp).congr_mhc (fill_same a x .Write))
+
+/-- An access in RAM where translation is Bare is a store the bridge covers. -/
+theorem StoreOK_of_bare {x : BitVec 64} {w : Nat} (hm : memOK64 a w x) (hb : XlatBare a) : StoreOK a x w := by
+  refine ⟨XlatW_of_bare hb x .Write (by decide), fun pa hpa => ?_⟩
+  rw [arch_xlatPA_bare hb x .Write (by decide)] at hpa
+  cases hpa; exact hm
 
 theorem Rel.amoOK (h : Rel a s) {x : BitVec 64} {w : Nat} (hm : AmoArch a x w) (hb : XlatBare a) : AmoOK s x w := by
   have hf := h.sailFill_bare hb _ rw_ne_fetch x
@@ -180,8 +205,9 @@ theorem Rel.readSide (h : Rel a s) {i : Arch_Model.Instr} (hs : ExecSide a i) : 
     first
       | exact True.intro
       | with_reducible exact hs
-      | with_reducible exact h.xlatNT hs.1 hs.2
-      | with_reducible exact h.xlatWNT hs.1 hs.2
+      | with_reducible exact h.xlatNT hs
+      | with_reducible exact h.xlatWNT hs
+      | with_reducible exact h.xlatWNT (StoreOK_of_bare hs.1 hs.2)
       | with_reducible exact h.amoOK hs.1 hs.2
 
 /-! ## The AMO fix-up changes nothing on an access in RAM -/
@@ -318,6 +344,61 @@ elab "sail_row" : tactic => withMainContext do
   let thm := mkIdent (`LIFTRV64Sail.Sail_Bridge.sail_read64 ++ Name.mkSimple nm)
   evalTactic (← `(tactic| (apply $thm <;> assumption)))
 
+/-- The class and the physical address on the machine after a translation's fill, as on the machine before. -/
+theorem XlatW_fill_eq (m : Arch_Model.Machine) (v' : BitVec 64) (ac' : Arch_Model.AccessType) (v : BitVec 64)
+    (ac : Arch_Model.AccessType) : XlatW (Arch_Model.xlatFill m v' ac') v ac = XlatW m v ac := by
+  apply propext
+  obtain ⟨t, ht⟩ := translateAddr_frame m v' ac'
+  simp only [Arch_Model.xlatFill, ht]
+  constructor
+  · intro hw hm
+    exact WalkOK.congr (m := { m with tlb := t }) (m' := m) ⟨rfl, rfl, rfl⟩ _ _ _ (hw hm)
+  · intro hw hm
+    exact WalkOK.congr (m := m) (m' := { m with tlb := t }) ⟨rfl, rfl, rfl⟩ _ _ _ (hw hm)
+
+theorem xlatPA_fill_eq (m : Arch_Model.Machine) (v : BitVec 64) (ac : Arch_Model.AccessType) :
+    Arch_Model.xlatPA (Arch_Model.xlatFill m v ac) v ac = Arch_Model.xlatPA m v ac := by
+  simp only [Arch_Model.xlatPA, Arch_Model.xlatFill, translateAddr_idem]
+
+theorem memOK64_fill_eq (m : Arch_Model.Machine) (v : BitVec 64) (ac : Arch_Model.AccessType) (n : Nat)
+    (x : BitVec 64) : memOK64 (Arch_Model.xlatFill m v ac) n x = memOK64 m n x := by
+  apply propext
+  have hs := fill_same m v ac
+  exact ⟨fun h => h.congr_mhc ⟨hs.1.symm, hs.2.symm, hs.3.symm⟩, fun h => h.congr_mhc hs⟩
+
+theorem memOK64_resv (m : Arch_Model.Machine) (b : Bool) (n : Nat) (x : BitVec 64) :
+    memOK64 { m with res_valid := b } n x = memOK64 m n x :=
+  propext ⟨fun h => memOK64.congr_mhc (m := { m with res_valid := b }) (m' := m) ⟨rfl, rfl, rfl⟩ h,
+    fun h => memOK64.congr_mhc (m := m) (m' := { m with res_valid := b }) ⟨rfl, rfl, rfl⟩ h⟩
+
+theorem memOK64_resa (m : Arch_Model.Machine) (v : BitVec 64) (n : Nat) (x : BitVec 64) :
+    memOK64 { m with res_addr := v } n x = memOK64 m n x :=
+  propext ⟨fun h => memOK64.congr_mhc (m := { m with res_addr := v }) (m' := m) ⟨rfl, rfl, rfl⟩ h,
+    fun h => memOK64.congr_mhc (m := m) (m' := { m with res_addr := v }) ⟨rfl, rfl, rfl⟩ h⟩
+
+theorem XlatW_resv (m : Arch_Model.Machine) (b : Bool) (v : BitVec 64) (ac : Arch_Model.AccessType) :
+    XlatW { m with res_valid := b } v ac = XlatW m v ac :=
+  propext ⟨fun hw hm => WalkOK.congr (m := { m with res_valid := b }) (m' := m) ⟨rfl, rfl, rfl⟩ _ _ _ (hw hm),
+    fun hw hm => WalkOK.congr (m := m) (m' := { m with res_valid := b }) ⟨rfl, rfl, rfl⟩ _ _ _ (hw hm)⟩
+
+theorem XlatW_resa (m : Arch_Model.Machine) (r : BitVec 64) (v : BitVec 64) (ac : Arch_Model.AccessType) :
+    XlatW { m with res_addr := r } v ac = XlatW m v ac :=
+  propext ⟨fun hw hm => WalkOK.congr (m := { m with res_addr := r }) (m' := m) ⟨rfl, rfl, rfl⟩ _ _ _ (hw hm),
+    fun hw hm => WalkOK.congr (m := m) (m' := { m with res_addr := r }) ⟨rfl, rfl, rfl⟩ _ _ _ (hw hm)⟩
+
+theorem xlatPA_resv (m : Arch_Model.Machine) (b : Bool) (v : BitVec 64) (ac : Arch_Model.AccessType) :
+    Arch_Model.xlatPA { m with res_valid := b } v ac = Arch_Model.xlatPA m v ac := by
+  simp only [Arch_Model.xlatPA, translateAddr_congr (m := m) (m' := { m with res_valid := b }) ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩]
+
+theorem xlatPA_resa (m : Arch_Model.Machine) (r : BitVec 64) (v : BitVec 64) (ac : Arch_Model.AccessType) :
+    Arch_Model.xlatPA { m with res_addr := r } v ac = Arch_Model.xlatPA m v ac := by
+  simp only [Arch_Model.xlatPA, translateAddr_congr (m := m) (m' := { m with res_addr := r }) ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩]
+
+/-- Where data translation is Bare, the class holds. -/
+theorem XlatW_bare_eq {m : Arch_Model.Machine} (hb : XlatBare m) (v : BitVec 64) (ac : Arch_Model.AccessType)
+    (hac : ac ≠ .InstructionFetch) : XlatW m v ac = True :=
+  propext ⟨fun _ => trivial, fun _ => XlatW_of_bare hb v ac hac⟩
+
 /-- The access conditions do not read the reservation. -/
 theorem MemOK_resv (a : Arch_Model.Machine) (b : Bool) (x : BitVec 64) (n : Nat) :
     MemOK { a with res_valid := b } x n ↔ MemOK a x n :=
@@ -346,6 +427,8 @@ macro "acc_close" : tactic => `(tactic| first
   | exact hs
   | exact hs.1
   | exact ⟨hs.1, fun _ _ => hs.1⟩
+  | exact hs.2
+  | exact hs.2 _ (by assumption)
   | exact Or.inl hs.1.mem
   | exact ⟨Or.inl hs.1.mem, fun _ _ => Or.inl hs.1.mem⟩
   | exact ⟨hs.1.mem, fun _ _ => hs.1.mem⟩)
@@ -355,13 +438,14 @@ set_option hygiene false in
 interface (where translation is Bare the TLB fills and the translations are the identity), and close the access
 conditions with `hs`. -/
 macro "acc_tac" : tactic => `(tactic| (
-  try simp only [ExecSide, memOK64, BitVec.zeroExtend] at hs
+  try simp only [ExecSide, LoadOK, StoreOK, BitVec.zeroExtend] at hs
   isem_unfold
   simp [LIFT.ISem.Stmt.AccessOKG, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, memOKR64, memOKW64,
     wok64, csrWr64, LIFTRV64Sail.ISem.archWrCsr, LIFTRV64Sail.ISem.archWrMem, resValidCsr, resAddrCsr,
     LIFTRV64Sail.ISem.xlatRCsr, LIFTRV64Sail.ISem.xlatRWCsr, LIFTRV64Sail.ISem.resChkCsr, LIFTRV64Sail.ISem.sretCsr,
     LIFTRV64Sail.ISem.sfenceCsr, csrRd64, arch_xlatFill_bare, arch_xlatPA_bare, arch_xlat_bare, MemOK_resv, MemOK_resa,
-    HtifOK_resv, HtifOK_resa, XlatBare_resv, XlatBare_resa, hs]
+    HtifOK_resv, HtifOK_resa, XlatBare_resv, XlatBare_resa, XlatW_fill_eq, xlatPA_fill_eq, memOK64_fill_eq,
+    memOK64_resv, memOK64_resa, XlatW_resv, XlatW_resa, xlatPA_resv, xlatPA_resa, XlatW_bare_eq, hs]
   try (intros; acc_close)))
 
 set_option hygiene false in
@@ -373,7 +457,7 @@ macro "acc_ram" : tactic => `(tactic| (
   simp [LIFT.ISem.Stmt.AccessOKG, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, memRAMR64, memRAMW64,
     wok64, csrWr64, LIFTRV64Sail.ISem.archWrCsr, LIFTRV64Sail.ISem.archWrMem, resValidCsr, resAddrCsr,
     LIFTRV64Sail.ISem.xlatRCsr, LIFTRV64Sail.ISem.xlatRWCsr, LIFTRV64Sail.ISem.resChkCsr, LIFTRV64Sail.ISem.sretCsr,
-    LIFTRV64Sail.ISem.sfenceCsr, csrRd64, arch_xlatFill_bare, arch_xlatPA_bare, arch_xlat_bare, hs]
+    LIFTRV64Sail.ISem.sfenceCsr, csrRd64, arch_xlatFill_bare, arch_xlatPA_bare, arch_xlat_bare, XlatW_bare_eq, hs]
   try (intros; first | exact hs.1.mem | exact ⟨hs.1.mem, fun _ _ => hs.1.mem⟩)))
 
 set_option hygiene false in

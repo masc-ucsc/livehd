@@ -18,9 +18,9 @@ things in the same order:
 **The class of steps** (`StepOK64`, a predicate on `Arch_Model`'s machine alone), in every privilege: Sail's
 interrupt assertion holds (`IntrOK`: S enabled or no interrupt delegated); when no interrupt is pending, a fetch that is
 misaligned or, with the fetch's translation Bare (`FetchBare`: Machine mode or `satp`'s mode Bare), reads its parcels
-from RAM outside the CLINT and the HTIF window (`FetchOK`); and for the instruction the step executes, its loads and
-stores in RAM outside those windows or 4 bytes in HTIF's window, its AMO aligned in RAM, each with the data
-translation Bare (`MemSide`, `XlatBare`). Every result is covered: a retired instruction, a trap of any cause (a
+from RAM outside the CLINT and the HTIF window (`FetchOK`); and for the instruction the step executes, its loads, LRs
+and stores at a physical address a covered translation gives (Bare, or Sv39 with the walk in RAM: `LoadOK`, `StoreOK`),
+in RAM outside those windows or 4 bytes in HTIF's window, its SC and AMO with the data translation Bare (`MemSide`). Every result is covered: a retired instruction, a trap of any cause (a
 misaligned access, an illegal instruction, ECALL, EBREAK, a misaligned jump), delegated to Supervisor or not, MRET,
 SRET, SFENCE.VMA, a CSR access, WFI, an interrupt to Machine or to Supervisor, a misaligned fetch.
 
@@ -238,31 +238,23 @@ def instrOf (a : Arch_Model.Machine) : Option Arch_Model.Instr :=
 instruction from an even pc): loads and stores in RAM outside the windows or 4 bytes in HTIF's window, an AMO aligned
 in RAM, each with the data translation Bare. -/
 def MemSide (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
-  | .LOAD imm rs1 _ _ w => memOK64 a w (Arch_Model.rX_bits a rs1 + imm.signExtend 64) ∧ XlatBare a
-  | .STORE imm _ rs1 w => memOK64 a w (Arch_Model.rX_bits a rs1 + imm.signExtend 64) ∧ XlatBare a
-  | .LOADRES _ _ rs1 w _ => memOK64 a w (Arch_Model.rX_bits a rs1) ∧ XlatBare a
+  | .LOAD imm rs1 _ _ w => LoadOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 64) w
+  | .STORE imm _ rs1 w => StoreOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 64) w
+  | .LOADRES _ _ rs1 w _ => LoadOK a (Arch_Model.rX_bits a rs1) w
   | .STORECON _ _ _ rs1 w _ => memOK64 a w (Arch_Model.rX_bits a rs1) ∧ XlatBare a
   | .AMO _ _ _ _ rs1 w _ => AmoArch a (Arch_Model.rX_bits a rs1) w ∧ XlatBare a
   | .C_LW uimm rsc _ =>
-    memOK64 a 4 (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) ∧
-      XlatBare a
+    LoadOK a (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
   | .C_LD uimm rsc _ =>
-    memOK64 a 8 (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) ∧
-      XlatBare a
+    LoadOK a (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
   | .C_SW uimm rsc1 _ =>
-    memOK64 a 4 (Arch_Model.rX_bits a ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) ∧
-      XlatBare a
+    StoreOK a (Arch_Model.rX_bits a ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
   | .C_SD uimm rsc1 _ =>
-    memOK64 a 8 (Arch_Model.rX_bits a ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) ∧
-      XlatBare a
-  | .C_LWSP uimm _ =>
-    memOK64 a 4 (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) ∧ XlatBare a
-  | .C_LDSP uimm _ =>
-    memOK64 a 8 (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) ∧ XlatBare a
-  | .C_SWSP uimm _ =>
-    memOK64 a 4 (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) ∧ XlatBare a
-  | .C_SDSP uimm _ =>
-    memOK64 a 8 (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) ∧ XlatBare a
+    StoreOK a (Arch_Model.rX_bits a ((1#1 ++ rsc1).setWidth 5) + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
+  | .C_LWSP uimm _ => LoadOK a (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
+  | .C_LDSP uimm _ => LoadOK a (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
+  | .C_SWSP uimm _ => StoreOK a (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
+  | .C_SDSP uimm _ => StoreOK a (Arch_Model.rX_bits a 2#5 + ((uimm ++ 0b000#3).zeroExtend 12).signExtend 64) 8
   | _ => True
 
 /-- **The class of steps** (a predicate on `Arch_Model`'s machine alone), in every privilege: Sail's interrupt
@@ -312,11 +304,34 @@ theorem memOK64.npc {m : Arch_Model.Machine} {x : BitVec 64} {n : Nat} (hm : mem
   · exact Or.inl (hm.npc v)
   · exact Or.inr (hm.congr rfl)
 
+/-- The class of a data access on a machine with the same memory, HTIF, CSRs, privilege and TLB. -/
+theorem XlatW.congrX {m m' : Arch_Model.Machine} (h : SameX m m') {x : BitVec 64} {ac : Arch_Model.AccessType}
+    (hw : XlatW m x ac) : XlatW m' x ac := by
+  intro hm
+  have htm : ∀ q, Arch_Model.translationMode m' q = Arch_Model.translationMode m q := by
+    intro q; simp only [Arch_Model.translationMode, h.mhc.csr]
+  rw [htm, h.mhc.csr, h.priv] at hm
+  have := WalkOK.congr h.mhc _ _ _ (hw hm)
+  rw [h.mhc.csr]; exact this
+
+theorem xlatPA_congrX {m m' : Arch_Model.Machine} (h : SameX m m') (x : BitVec 64) (ac : Arch_Model.AccessType) :
+    Arch_Model.xlatPA m' x ac = Arch_Model.xlatPA m x ac := by
+  simp only [Arch_Model.xlatPA, translateAddr_congr h]
+
+theorem LoadOK.congrX {m m' : Arch_Model.Machine} (h : SameX m m') {x : BitVec 64} {w : Nat} (hm : LoadOK m x w) :
+    LoadOK m' x w :=
+  ⟨hm.1.congrX h, fun pa hp => (hm.2 pa (by rw [← xlatPA_congrX h]; exact hp)).congr_mhc h.mhc⟩
+
+theorem StoreOK.congrX {m m' : Arch_Model.Machine} (h : SameX m m') {x : BitVec 64} {w : Nat} (hm : StoreOK m x w) :
+    StoreOK m' x w :=
+  ⟨hm.1.congrX h, fun pa hp => (hm.2 pa (by rw [← xlatPA_congrX h]; exact hp)).congr_mhc h.mhc⟩
+
 theorem MemSide.npc {m : Arch_Model.Machine} {i : Arch_Model.Instr} (hm : MemSide m i) (v : BitVec 64) :
     MemSide (Arch_Model.set_next_pc m v) i := by
+  have hx : SameX m (Arch_Model.set_next_pc m v) := ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩
   cases i
   all_goals (try (exact True.intro))
-  all_goals first | exact ⟨memOK64.npc hm.1 v, hm.2⟩ | exact ⟨AmoArch.npc hm.1 v, hm.2⟩
+  all_goals first | exact hm.congrX hx | exact ⟨memOK64.npc hm.1 v, hm.2⟩ | exact ⟨AmoArch.npc hm.1 v, hm.2⟩
 
 theorem sext_even {n : Nat} (v : Nat) (x : BitVec n) (hx : x.getLsbD 0 = false) (hn : 0 < n) :
     (x.signExtend v).getLsbD 0 = false := by

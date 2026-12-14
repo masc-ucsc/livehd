@@ -124,20 +124,39 @@ theorem htif_store_npc (m : Arch_Model.Machine) (p : BitVec 64) (w : Nat) (d : B
 /-- A write `memOKW64` accepts leaves `nextPC` alone. -/
 theorem wrMem_npc {m : Arch_Model.Machine} {n : Nat} {x : BitVec 64} (hm : memOKW64 m n x) (v : BitVec (8 * n)) :
     (archIface.wrMem m n x v).2.nextPC = m.nextPC := by
-  rcases hm with ⟨hb, rfl | hm | hm⟩
-  · show (archWrMem m 0 x v).2.nextPC = _
-    simp only [archWrMem, arch_xlat_bare hb x .Write (by decide), beq_self_eq_true, ite_true]
-  · rw [arch_wrMem hb hm]
-  · obtain rfl := hm.w4
-    have e : (Arch_Model.mem_write_value m x 4 v).2.nextPC = m.nextPC := by
-      rw [arch_mem_write_htif hm]
-      unfold Arch_Model.mmio_write
-      simp only [hm.clint, hm.htif, Bool.false_eq_true, ite_false, ite_true]
-      exact htif_store_npc _ _ _ _
-    show (archWrMem m 4 x v).2.nextPC = _
-    have h40 : ((4 : Nat) == 0) = false := rfl
-    simp only [archWrMem, arch_xlat_bare hb x .Write (by decide), h40, Bool.false_eq_true, ite_false]
-    split <;> simp_all
+  show (archWrMem m n x v).2.nextPC = _
+  obtain ⟨t, ht⟩ := translateAddr_frame m x .Write
+  have hpa : ∀ pa, (Arch_Model.translateAddr m x .Write).1 = .Ok pa → n = 0 ∨ memOK64 m n pa := by
+    intro pa hp
+    rcases hm.2 with h0 | h2
+    · exact Or.inl h0
+    · exact Or.inr (h2 pa hp)
+  simp only [archWrMem]
+  generalize hX : Arch_Model.translateAddr m x .Write = X at hpa ht
+  obtain ⟨r, m1⟩ := X
+  simp only at ht
+  subst ht
+  cases r with
+  | Err e => rfl
+  | Ok pa =>
+    simp only
+    by_cases hn : n = 0
+    · subst hn; rfl
+    · have hn' : (n == 0) = false := by simp [hn]
+      simp only [hn', Bool.false_eq_true, ite_false]
+      rcases hpa pa rfl with h0 | hmo
+      · exact absurd h0 hn
+      have hmo' := hmo.congr_mhc (m := m) (m' := { m with tlb := t }) ⟨rfl, rfl, rfl⟩
+      rcases hmo' with hmo' | hmo'
+      · simp only [Arch_Model.mem_write_value, Arch_Model.checked_mem_write, hmo'.mmio_w, hmo'.phys,
+          Arch_Model.write_ram, Bool.false_eq_true, ite_false, ite_true]
+      · obtain rfl := hmo'.w4
+        have e : (Arch_Model.mem_write_value { m with tlb := t } pa 4 v).2.nextPC = m.nextPC := by
+          rw [arch_mem_write_htif hmo']
+          unfold Arch_Model.mmio_write
+          simp only [hmo'.clint, hmo'.htif, Bool.false_eq_true, ite_false, ite_true]
+          exact htif_store_npc _ _ _ _
+        split <;> simp_all
 
 /-- **`nextPC` through a run**: if every access of the run is covered and every `setpc` sets an even pc, an even
 `nextPC` stays even. -/

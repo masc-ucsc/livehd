@@ -95,6 +95,8 @@ theorem MemSide.inc {i : Arch_Model.Instr} (hm : MemSide a i) (b : Bool) :
   cases i
   all_goals (try (exact True.intro))
   all_goals first
+    | exact LoadOK.congrX (m := a) (m' := { a with minstret_increment := b }) ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ hm
+    | exact StoreOK.congrX (m := a) (m' := { a with minstret_increment := b }) ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ hm
     | exact ⟨hm.1.congr rfl, hm.2⟩
     | exact ⟨⟨MemOK.congr hm.1.mem rfl, hm.1.lo, hm.1.hi, hm.1.al⟩, hm.2⟩
 
