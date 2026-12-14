@@ -9,6 +9,7 @@
 #      step) with the configuration Sail/intake/configs/rv64imac_lift.json, on every program (commit_diff64.py: the
 #      same commits, each with its register, CSR and memory items at physical addresses and every PTE its page walks
 #      read).
+# ENGINE=<name> (arch or fast) runs lift_run64 with engine:<name>; unset, lift_run64's default engine (arch).
 # Prints `PASS rv64_riscv_tests: ...` (exit 0) or one `FAIL ...` line per difference (exit 1).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,7 +31,7 @@ while IFS=$'\t' read -r test verdict steps minstret; do
   n=$((n + 1))
   if [[ ! -f "$T/$test" ]]; then echo "FAIL rv64_riscv_tests: no $T/$test"; bad=$((bad + 1)); continue; fi
   d="$OUT/logs/$test"
-  line=$("$X" "$T/$test" "log:commits:$d.lift" 2>&1 | tail -1)
+  line=$("$X" "$T/$test" ${ENGINE:+"engine:$ENGINE"} "log:commits:$d.lift" 2>&1 | tail -1)
   echo "$line" >> "$OUT/runs.txt"
   got=$(awk '{sub("steps=","",$3); sub("minstret=","",$4); print $2, $3, $4}' <<< "$line")
   if [[ "$got" != "$verdict $steps $minstret" ]]; then

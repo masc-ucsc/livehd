@@ -1,37 +1,47 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# lift_run64: LIFT's RV64 simulator (route 1, G5c stage 1)
+# lift_run64: LIFT's RV64 simulator (route 1, G5c)
 
-    lift_run64 <elf> [max:N] [log:commits:<file>] [knob:<setting>]...
+    lift_run64 <elf> [engine:arch|fast] [max:N] [stats] [log:commits:<file>] [knob:<setting>]...
 
-Runs an RV64 ELF on the RV64 `Arch_Model` (`LIFTRV64Sail`): RV64IMAC with Zicsr, Zicntr and Zifencei in Machine
-mode, Sail RISC-V's RV64IMAC configuration (`Sail/intake/configs/rv64imac_lift.json`), whose instruction bodies are
-the `ISem` terms read off Sail's own `execute` (`LIFTRV64Sail/ISemTerms.lean`). One engine, the model itself (a fast
-engine for RV64 is not in stage 1).
+Runs an RV64 ELF on the RV64 `Arch_Model` (`LIFTRV64Sail`): RV64IMAC with Zicsr, Zicntr and Zifencei in Machine,
+Supervisor and User modes with Sv39, Sail RISC-V's RV64IMAC configuration (`Sail/intake/configs/rv64imac_lift.json`),
+whose instruction bodies are the `ISem` terms read off Sail's own `execute` (`LIFTRV64Sail/ISemTerms.lean`).
+Two engines, chosen by `engine:<name>`:
+- `arch` (the default): the model itself, step by step (`Run.run`, with the runner's page table);
+- `fast`: `Fast_Engine` (`LIFTRV64Sail/Fast_Engine/`): flat memory in 4 KiB pages, 64-bit registers, a software TLB
+  over Sail's, a fast path on machine words for RV64IM's instructions that cannot trap, and `Arch_Model`'s own step
+  for everything else. Tested against `arch` and Sail; its contract is not proved yet.
 
 The start is `lift_oracle64`'s (the ELF's segments, the pc at its entry, HTIF at its `tohost` symbol, Sail's reset),
 the loop the oracle's (a step, and the clock every second step). It stops when HTIF reports the end, or after `max`
 steps (default 10^10).
 
-Output, one line, in `lift_run`'s format:
+Output, one line, in `lift_run`'s format, the same for both engines:
 
     <name> <verdict> steps=<n> minstret=<n> time_s=<s> mips=<x>
+
+`stats` adds the engine's counters and the first one's share of the steps: ` fast=<n> slow=<n> fast_pct=<p>` for
+`fast` (the steps on the fast path and on the slow path), ` arch=<n> arch_pct=<p>` for `arch`.
 
 `knob:<setting>` turns off one of Sail's settings for a core profile (`Arch_Model.Profile64`): `misa_ro` (`misa` is
 read-only), `no_triggers` (no `tselect`). A core's profile, kept with that core, lists its knobs.
 
 `<verdict>` is `PASS` (HTIF exit code 0), `FAIL(<code>)` or `TIMEOUT`. Exit 0 on PASS, 1 otherwise, 2 on a usage or
-load error. `log:commits:<file>` writes the commit log (`formats/commit_log.md`, "RV64").
+load error. `log:commits:<file>` writes the commit log (`formats/commit_log.md`, "RV64"), the same text on both
+engines; it runs one step at a time.
 
 Built by `.build-proj.sh` (its imports) and natively by `formal/lean/Futamura_Projection_Scripts/build-opt.sh`
 (with `NO_DEFAULT_ROOTS=1`, only its own modules).
 -/
 import HDLProof.Run.Image
 import LIFTRV64Sail.Run
+import LIFTRV64Sail.Fast_Engine.Log
 
 open LIFTRV64Sail LIFTRV64Sail.Run
 
-def usage : String := "usage: lift_run64 <elf> [max:N] [log:commits:<file>] [knob:misa_ro|no_triggers]..."
+def usage : String :=
+  "usage: lift_run64 <elf> [engine:arch|fast] [max:N] [stats] [log:commits:<file>] [knob:misa_ro|no_triggers]..."
 
 @[noinline] def startIO (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : Arch_Model.Profile64) :
     IO Arch_Model.Machine :=
@@ -60,6 +70,66 @@ partial def logRun (h : IO.FS.Handle) (pages0 : Std.HashMap Nat ByteArray) (m0 :
     left := left - 1
   return (m, left, .fuel)
 
+/-! ## The `fast` engine -/
+
+@[noinline] def fastLoadIO (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : Arch_Model.Profile64) :
+    IO Fast_Engine.M :=
+  pure (Fast_Engine.load img tohost prof)
+
+@[noinline] def fastRunIO (m : Fast_Engine.M) (n : Nat) : IO (Fast_Engine.M × Fast_Engine.Stop × Nat) :=
+  pure (Fast_Engine.run m n)
+
+@[noinline] def fastStatsIO (m : Fast_Engine.M) (n : Nat) : IO (Fast_Engine.M × Fast_Engine.Stop × Nat × Nat) :=
+  pure (Fast_Engine.runStats m n)
+
+/-- What the result line reports of a run: the machine at the end, the steps left, whether HTIF reported the end,
+and the counters for `stats`. -/
+structure Outcome where
+  m        : Arch_Model.Machine
+  left     : Nat
+  done     : Bool
+  counters : List (String × Nat)
+
+/-- The run on the `arch` engine (`Run.run`, or `logRun` with a commit log). -/
+def runArch (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : Arch_Model.Profile64) (maxSteps : Nat)
+    (logFile : Option String) : IO (Outcome × Nat) := do
+  let m0 ← startIO img tohost prof
+  let t0 ← IO.monoNanosNow
+  let (m, left, stop) ← match logFile with
+    | some f =>
+      let h ← IO.FS.Handle.mk f .write
+      let r ← logRun h (pagesOfImage img) m0 maxSteps
+      h.flush
+      pure r
+    | none => runIO (pagesOfImage img) m0 maxSteps
+  let t1 ← IO.monoNanosNow
+  return ({ m := m, left := left, done := stop == .done, counters := [("arch", maxSteps - left)] }, t1 - t0)
+
+/-- The run on the `fast` engine (`Fast_Engine.run`, `runStats` for `stats`, or `logRun` with a commit log). -/
+def runFast (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : Arch_Model.Profile64) (maxSteps : Nat)
+    (stats : Bool) (logFile : Option String) : IO (Outcome × Nat) := do
+  let m0 ← fastLoadIO img tohost prof
+  let t0 ← IO.monoNanosNow
+  let (m, stop, left, slow) ← match logFile with
+    | some f =>
+      let h ← IO.FS.Handle.mk f .write
+      let (m, stop, left) ← Fast_Engine.logRun h.putStrLn m0 maxSteps
+      h.flush
+      pure (m, stop, left, none)
+    | none =>
+      if stats then do
+        let (m, stop, left, slow) ← fastStatsIO m0 maxSteps
+        pure (m, stop, left, some slow)
+      else do
+        let (m, stop, left) ← fastRunIO m0 maxSteps
+        pure (m, stop, left, none)
+  let t1 ← IO.monoNanosNow
+  let steps := maxSteps - left
+  let counters := match slow with
+    | some s => [("fast", steps - s), ("slow", s)]
+    | none => []
+  return ({ m := (Fast_Engine.view m).1, left := left, done := stop == .done, counters := counters }, t1 - t0)
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | [] => IO.eprintln usage; return 2
@@ -67,8 +137,14 @@ def main (args : List String) : IO UInt32 := do
     let mut maxSteps : Nat := 10000000000
     let mut logFile : Option String := none
     let mut prof : Arch_Model.Profile64 := {}
+    let mut engine : String := "arch"
+    let mut stats := false
     for o in opts do
       match o.splitOn ":" with
+      | ["engine", e] =>
+        if e == "arch" || e == "fast" then engine := e
+        else IO.eprintln s!"unknown engine {e} (engines: arch, fast)\n{usage}"; return 2
+      | ["stats"] => stats := true
       | ["max", n] => match n.toNat? with
         | some v => maxSteps := v
         | none => IO.eprintln usage; return 2
@@ -80,22 +156,22 @@ def main (args : List String) : IO UInt32 := do
     let img ← match HDLProof.Run.parseElf b with
       | .ok i => pure i
       | .error e => IO.eprintln s!"{path}: {e}"; return 2
-    let m0 ← startIO img (HDLProof.Run.elfSymbol? b "tohost") prof
-    let t0 ← IO.monoNanosNow
-    let (m, left, stop) ← match logFile with
-      | some f =>
-        let h ← IO.FS.Handle.mk f .write
-        let r ← logRun h (pagesOfImage img) m0 maxSteps
-        h.flush
-        pure r
-      | none => runIO (pagesOfImage img) m0 maxSteps
-    let t1 ← IO.monoNanosNow
-    let steps := maxSteps - left
-    let secs := (t1 - t0).toFloat / 1e9
+    let tohost := HDLProof.Run.elfSymbol? b "tohost"
+    let (o, ns) ← if engine == "fast" then runFast img tohost prof maxSteps stats logFile
+      else runArch img tohost prof maxSteps logFile
+    let m := o.m
+    let steps := maxSteps - o.left
+    let secs := ns.toFloat / 1e9
     let minstret := m.csr.minstret.toNat
-    let verdict := match stop with
-      | .done => if m.htif.exit_code == 0 then "PASS" else s!"FAIL({m.htif.exit_code.toNat})"
-      | .fuel => "TIMEOUT"
+    let verdict :=
+      if o.done then (if m.htif.exit_code == 0 then "PASS" else s!"FAIL({m.htif.exit_code.toNat})")
+      else "TIMEOUT"
     let mips := if secs > 0 then minstret.toFloat / secs / 1e6 else 0
-    IO.println s!"{(path.splitOn "/").getLast!} {verdict} steps={steps} minstret={minstret} time_s={secs} mips={mips}"
+    let mut line := s!"{(path.splitOn "/").getLast!} {verdict} steps={steps} minstret={minstret} time_s={secs} mips={mips}"
+    if stats then
+      for (c, n) in o.counters do line := line ++ s!" {c}={n}"
+      if let some (c, n) := o.counters.head? then
+        let pct := if steps > 0 then n.toFloat * 100 / steps.toFloat else 0
+        line := line ++ s!" {c}_pct={pct}"
+    IO.println line
     return (if verdict == "PASS" then 0 else 1)

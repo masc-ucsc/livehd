@@ -27,6 +27,7 @@ Status on 2026-12-14 (G5c stage 2, and the frame and the fold for every step):
 | **The decoders** (`Arch_Model.ext_decode`, `Arch_Model.ext_decode_compressed`, written by hand) | **proved equal to Sail's for every word**, the state kept: `Sail_Bridge.ext_decode_eq` (every 32-bit word with low bits 0b11; SFENCE.VMA decodes when virtual memory is supported, Sv39 following `misa.S`, `Dec.virtual_memory_supported_eq`) and `Sail_Bridge.ext_decode_compressed_eq` (every 16-bit parcel), under `DecRegs m s`: Sail's `misa` read gives `m`'s, and Sail's `currentlyEnabled Ext_Zicfilp` gives `Arch_Model`'s (`DecRegs.of_regs` builds it from the reads of `misa`, the privilege, `mseccfg`, `menvcfg`, `senvcfg`; in User mode Zicfilp's enable is `senvcfg`'s when `misa.S` is set, else `menvcfg`'s). Kernel-checked, split per opcode group (`Sail_Bridge/Decode{Base,A,B,C,D,Cmp,}.lean`). Also tested: `lift_decode64` on 3.6 million decodes (every opcode, funct3 and funct7 with four register choices, 200,000 random words, `misa`'s M and A on and off with S on and with S off, every compressed parcel) |
 | **The control layer around the instruction** (written by hand): trap entry with delegation, the interrupts, the clock; SRET's and MRET's handlers, the CSR file, SFENCE.VMA's flush (above) | **proved equal to Sail's under `Rel`**: `Trap.lean`: `Rel.exception_delegatee` (Supervisor when the cause's `medeleg` bit is set and S is enabled, never below the current privilege), `Rel.trap_handler_M` and `Rel.trap_handler_S` (the trap to Machine from any privilege, to Supervisor from User or Supervisor with S enabled, as Sail asserts), `Rel.exception_handler_trap`, `Rel.handle_exception` (an exception from the current privilege, delegated or not), `Rel.handle_interrupt_M`, `Rel.handle_interrupt_S`; `Clock.lean`: `should_inc_minstret`, `should_inc_mcycle`, `Rel.getPendingSet` and `Rel.dispatchInterrupt` where Sail's assertion holds (`IntrOK`: S enabled or `mideleg` 0), `clint_dispatch`, `tick_clock`. With `Inv` kept and every trap vector even |
 | the runs outside the class (below the table: translations outside `XlatW`, MMIO beyond HTIF, a fetch from outside RAM, an AMO whose `ReadWrite` translation faults, a misaligned AMO); the memory map's MMIO devices but HTIF, the CLINT's registers among them (the rest of the control layer, written by hand); the log-writing loop `logRun`; a core profile's settings (`Profile64`, Sail's by default; a `knob:` that turns one off is a core's deviation, not Sail's model) | not proved equal to Sail's; tested by the riscv-tests (192 programs, the commit logs with every PTE read, so the TLB's hits and misses too) |
+| **The engine `fast`** (`LIFTRV64Sail/Fast_Engine/`, `lift_run64 engine:fast`: flat memory in pages, 64-bit registers, a software TLB over Sail's, a fast path on machine words, `Arch_Model`'s own step as the slow path; below, "The simulator") | **exists and is tested; its contract is not proved yet** (that `view` of its run is `Arch_Model`'s driver loop, as RV32's `Fast_Arch_Proof` proves for RV32's `fast`). Tested: on the 192 riscv-tests the table's verdict, steps and minstret, with and without the commit log, and the commit log the same text as `engine:arch`'s and the same commits as sail_riscv_sim's on all 192 (`tests/rv64_riscv_tests.sh` with `ENGINE=fast`) |
 | Sail's translation of the RISC-V spec into Lean | tested: the oracle against Spike and Sail's C emulator |
 
 **Per instruction and for the whole machine.** The per-instruction theorem (`exec_isem64`) holds for every one of the
@@ -137,6 +138,7 @@ lists every PTE read, and the riscv-tests comparison checks them against Sail's 
 | the rows | the tables of 136 kinds (`Sail_Bridge/Read.lean`) | the dispatches |
 | control layer | fetch with translation, the decoder, traps and delegation, interrupts, MRET's and SRET's handlers, the CSR file with the S-mode CSRs, Sv39 translation, the page walk and the TLB (`Vmem.lean`), the memory map, reset (`Arch_Model/*.lean`, about 2,300 lines, most of them Sail's types and CSR fields); the AMO fix-ups; the effect numbers (`ISemIface.lean`) | — |
 | the simulator and its log | `Run.lean` (with the page-walk reads of each step), `sim/lift_run64.lean` | — |
+| the engine `fast` | `Fast_Engine/*.lean`: the state and its view, the software TLB, the decoder, the hand-written arms of the fast path | — |
 
 ## The simulator: `lift_run64`
 
@@ -145,13 +147,38 @@ cd ../../../../formal/lean
 NO_DEFAULT_ROOTS=1 ROOT=<dir> bash Futamura_Projection_Scripts/build-opt.sh ../../pass/ISA/RISCV/Sail_Refined_Simulator/sim/lift_run64.lean
 <dir>/nat/lift_run64 $RISCV_TESTS/rv64ui-p-add                  # rv64ui-p-add PASS steps=511 minstret=508 …
 <dir>/nat/lift_run64 prog.elf max:100000 log:commits:prog.log    # the commit log (formats/commit_log.md, "RV64")
+<dir>/nat/lift_run64 prog.elf engine:fast stats                 # the fast engine, with its fast and slow step counts
 ```
 
-One engine, the RV64 `Arch_Model` itself (a fast engine is not in stages 1 and 2: correctness first). The start is
-`lift_oracle64`'s, the loop Sail's driver loop (a step, the clock every second step). `Arch_Model`'s memory is a
+Two engines, chosen by `engine:<name>`, with the same output line and the same commit log; `stats` adds the
+engine's counters (` fast=<n> slow=<n> fast_pct=<p>` for `fast`, ` arch=<n> arch_pct=<p>` for `arch`). The start is
+`lift_oracle64`'s, the loop Sail's driver loop (a step, the clock every second step).
+
+**`engine:arch`** (the default) runs the RV64 `Arch_Model` itself (`Run.run`, `runIO`), the loop the theorems are
+about. `Arch_Model`'s memory is a
 function, so each store adds a layer; the run loop folds each retired store's bytes back into a page table
 (`Run.fold`; only stores, SCs and AMOs write RAM here, and `fold_step_all` proves that the fold keeps the memory for every step). riscv-tests run in 0.01 to 2 s
 each (the `-v-` ones about 1 s: most steps walk a page table, which Sail's TLB does not keep for superpages).
+
+**`engine:fast`** runs `Fast_Engine` (`LIFTRV64Sail/Fast_Engine/`, RV32's `Fast_Engine` at RV64). Its state is the
+pc, the 64-bit registers in a `Vector UInt64 33`, memory in RV32's 4 KiB pages (`LIFTRV32Sail/Fast_Engine/Mem.lean`,
+the 32-bit physical space, which holds RAM, ROM and the MMIO windows; `rd64`/`wr64` added), the counters the fast
+path changes, and `K`: the rest of the RV64 machine (`K.a`: the other CSRs, the privilege, Sail's TLB, the
+reservation, HTIF) with the fields the fast path reads computed from it (`K.hot`, `hotOf`). Translation on the fast
+path is Bare or a hit of a **software TLB** (`Fast_Engine/Tlb.lean`): a copy of Sail's 64-slot TLB, rebuilt from the
+machine at every slow step, keeping each 4 KiB entry of the current ASID with three bits, one per access type, set
+where Sail's hit path passes (`check_PTE_permission`, no A/D update); a hit is Sail's translation and leaves Sail's
+TLB as it is. **The fast path** runs RV64I without SYSTEM, the word forms, LD/LWU/SD, M and its word forms, and FENCE
+when the step cannot trap: no interrupt can be taken, the pc is 4-aligned and translates to plain RAM, a load's or
+store's address translates to an aligned plain RAM access (outside the HTIF window), a jump target is 4-aligned or C
+is on; then the instruction, `minstret` and the clock every second step, on machine words. **The slow path** is
+everything else (A, C, CSR and system instructions, traps, interrupts, page walks, TLB misses, superpages, MMIO): the
+view as `Arch_Model`'s machine, `Arch_Model.driverStep`, and back, with the pages updated at the bytes the step can
+write (`footprint`, the text of the bridge's `foldFoot`). On the riscv-tests 87% of the steps of the `-p-` programs
+take the fast path and 15% of the `-v-` ones (their kernel runs in a 2 MiB page, which Sail's TLB does not keep in
+its slot); on four loops of about 10^8 instructions (count, memcpy, crc, sort) all but the two HTIF stores do, at 24
+to 37 MIPS on a development machine (indicative; `arch` runs them at under 0.1 MIPS). Its contract is not proved yet
+("What is proved", above).
 
 **riscv-tests** (`tests/rv64_riscv_tests.sh`, `tests/oracle_riscv_tests_rv64.tsv`): on the 192 RV64 programs in scope
 (rv64ui 52, rv64um 13, rv64ua 19, rv64uc 1 in `-p-` (physical) and `-v-` (virtual memory: the kernel in Supervisor
@@ -161,6 +188,8 @@ Sail: misaligned accesses trap), and its commit log is sail_riscv_sim's on every
 walk included (`tests/commit_diff64.py`). rv64ui-v-ma_data loops on Sail, Spike and LIFT alike (its misaligned
 accesses trap to Machine mode, whose handler does not emulate them) and is not listed. Against Spike 1.1.1
 (`--isa=rv64imac_zicsr_zifencei_zicntr --priv=msu --pmpregions=0 --triggers=0`): the same verdict on all 192.
+`ENGINE=fast` runs the script on `engine:fast` (`ENGINE=arch`, or unset, on `arch`): the same verdict, steps,
+minstret and commit log on all 192, the log the same text as `arch`'s (first run 2026-12-14).
 
 ## A core against LIFT
 
@@ -186,6 +215,7 @@ core's profile, for its comparison to name.
 | `LIFTRV64Sail/Arch_Model/` | the control layer (`Types`, `Machine`, `Csr`, `Mem`, `Vmem`, `Trap`, `Decode`, `Exec`, `Step`) |
 | `LIFTRV64Sail/ISemIface.lean`, `LIFTRV64Sail/ISemTerms.lean` | `Arch_Model`'s `ISem` interface (translated accesses; the reservation, the TLB fills, SC's check, SRET and SFENCE.VMA at CSR numbers no instruction reaches); the generated terms |
 | `LIFTRV64Sail/Run.lean`, `sim/lift_run64.lean` | the start, the run loop, the commit log; the simulator |
+| `LIFTRV64Sail/Fast_Engine/` | the engine `fast` (`State`, `Mem`, `Tlb`, `Decode`, `Step`, `Log`); not proved yet |
 | `LIFTRV64Sail/Arch_Facts/` | facts of `Arch_Model` alone, Sail-free (plain `lean`, `.build-proj.sh`; the bridge imports them): `Xlat` (translation's frame, idempotence, `translateAddr_rw_fill`), `Pages` (the runner's page table), `Access` (`Stmt.AccessOKG`), `Frame` (an instruction's frame, `execute_frame_all`, `execute_high`), `Fold` (a step's frame, `try_step_frame_all`, `driverStep_high`; the fold, `fold_step_all`; `driverRun` and `run_eq_driverRun`) |
 | `LIFTRV64Sail/Sail_Bridge/` | `Iface` (`sailIface64`), `Prim` (`SailPrim`, the equations for every state), `ReadCfg` (the reading's configuration), `Read` (the tables, the per-kind theorems), `Sys` (the CSR kinds and MRET), `Rel` (the relation to `Arch_Model`'s machine), `Mem` (memory under `Rel`), `Gen/Xregs` (the integer registers index by index, written by `gen_xregs64.py`), `Csr`, `Tlb`, `PrimRel` (`SailPrim.of_rel`), `Trap`, `Clock`, `Device` (HTIF), `Sim` (the simulation), `Exec`, `ExecPc` (per instruction), `Decode*` (the decoders), `DecDefs`, `DecodeCov` (their kinds), `Step`, `StepRun` (per step), `Xlat`, `XlatIdem` (Sv39 translation), `RunEnd`, `Fold` (the run; the fold's facts from `Arch_Facts/` stated for the class), `Reset`, `OracleStart`, `EndToEnd` (the start, and from a program image), `Audit` (lake) |
 | `LIFTRV64Sail/Sail_Oracle/`, `LIFTRV64Sail/SailAudit.lean` | `lift_oracle64`, `lift_decode64` (the decoder against Sail's), the model's axiom gate (lake) |
