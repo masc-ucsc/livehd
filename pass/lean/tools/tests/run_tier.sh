@@ -130,6 +130,8 @@
 #   NATROOT      build-opt.sh ROOT for the native cert_trace and per-design simulators of the census
 #                traces, vref_test, legacy_sig and opcorpus_test (default $OUT/natroot)
 #   verilator on PATH for vref_test and legacy_sig (full); without it each is a SKIP
+#   SYM_NAT      a native root with sym_verify, sym_refmap and cadical for abstraction_driver_test;
+#                unset: they are built under NATROOT (sym_natives) and a failed build is a FAIL
 #   RISCV_TESTS  riscv-tests' build/isa, for lift_sail_riscv_tests, lift_lockstep_riscv_tests,
 #                lift_fast_riscv_tests, lift_fast_diff and lift_engine_riscv_tests (full); without it
 #                each is a SKIP
@@ -334,9 +336,28 @@ if [[ -x "$LHD" ]]; then
   run_test judge_selftest 'judge self-test: all passed' env LHD="$LHD" OUT="$OUT/out_judge" bash "$SCRIPT_DIR/judge_selftest.sh"
   # the abstraction driver's search on toys: the faithful search, the refinement from the kept map,
   # a mutant's refuted order, component-level CEGAR (needs the native tools, Verilator, rIC3)
-  if [[ -n "${SYM_NAT:-}" ]]; then
-    run_test abstraction_driver_test '^PASS abstraction_driver_test' env LHD="$LHD" OUT="$OUT/out_abstraction_driver" \
-      bash "$SCRIPT_DIR/abstraction_driver_test.sh"
+  # SYM_NAT unset: the native sym_verify and sym_refmap are built here, under NATROOT (build-opt.sh is
+  # incremental, so a NATROOT kept between runs rebuilds only what changed), with cadical beside them
+  sym_natives() {
+    local m
+    for m in sym_verify sym_refmap; do
+      (cd "$L" && OPT=-O2 ROOT="$NATROOT" bash Futamura_Projection_Scripts/build-opt.sh \
+        "$ROOT/pass/lean/tools/proof/$m.lean") || return 1
+    done
+    local cad; cad=$(command -v cadical) || { echo "cadical is not on PATH"; return 1; }
+    ln -sfn "$cad" "$NATROOT/nat/cadical"
+    echo "sym natives built under $NATROOT/nat"
+  }
+  SYM_NAT_RUN="${SYM_NAT:-}"
+  if [[ -z "$SYM_NAT_RUN" ]]; then
+    run_test sym_natives '^sym natives built under ' sym_natives
+    grep -q '^sym natives built under ' "$OUT/sym_natives.log" && SYM_NAT_RUN="$NATROOT/nat"
+  fi
+  if [[ -n "$SYM_NAT_RUN" ]]; then
+    run_test abstraction_driver_test '^PASS abstraction_driver_test' env LHD="$LHD" SYM_NAT="$SYM_NAT_RUN" \
+      OUT="$OUT/out_abstraction_driver" bash "$SCRIPT_DIR/abstraction_driver_test.sh"
+  else
+    record abstraction_driver_test FAIL 0 "the native sym_verify and sym_refmap did not build (sym_natives)"
   fi
   # lhd sim and cert_run on one design from the same inputs (sim/formats/vcd.md, trace.md)
   run_test sim_compare_test '^PASS sim_compare_test' env LHD="$LHD" OUT="$OUT/out_sim_compare" bash "$SCRIPT_DIR/sim_compare_test.sh"

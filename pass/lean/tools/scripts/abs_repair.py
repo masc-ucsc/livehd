@@ -382,7 +382,8 @@ def slice_probe(obs_sv, module, io_json, files_f, out, runs, skip=("ss_",)):
     <out>/probe.sv (the top with one observer per slice, `slice_observers`), and returns
     (observers, samples). A slice whose Verilog does not build (a slice of an unpacked array) is
     dropped and the probe rebuilt: Verilator's error names the line, or the declaration of the
-    register it reads."""
+    register it reads, or (when Verilator emits C++ that does not compile) the observer in the
+    quoted C++ line."""
     io = json.load(open(io_json))
     flops = [(f["name"], f["width"]) for f in io["flops"]]
     obs = slice_observers(flops, skip)
@@ -414,6 +415,10 @@ def slice_probe(obs_sv, module, io_json, files_f, out, runs, skip=("ss_",)):
                     continue
                 ids = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", src))
                 bad |= {o[0] for o in obs if split_name(o[3])[0].split(".")[-1] in ids}
+            # a Verilator that emits C++ for the slice and fails in the C++ compiler names the
+            # observer in the quoted C++ line instead (`vlSelfRef.fs3 = ...`)
+            known = {o[0] for o in obs}
+            bad |= {n for n in re.findall(r"vlSelfRef\.(fs\d+)\s*=", log) if n in known}
             if not bad:
                 raise SystemExit(f"slice_probe: the probe does not build (see {sd}/verilator.log)")
             obs = [o for o in obs if o[0] not in bad]
