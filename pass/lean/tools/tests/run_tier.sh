@@ -36,10 +36,8 @@
 #          fixtures, lgraph-sim's command line), the operator corpus on every engine against ref
 #          (opcorpus_test.sh, interpreted), sym_observe_test, LIFT's RTL theorem on a toy design
 #          (rtl_toy_test.sh: the refinement-map check on fixtures/rtl_toy, passing and failing, and
-#          LIFT.RTLToy.rtl_streams applied to the emitted verdicts), LIFT's commit level on a toy core
-#          with an RVFI-style port (rtl_commit_toy_test.sh: fixtures/commit_toy, the core passing, its
-#          mutant failing, LIFT.CommitToy.rtl_streams applied to the verdicts), the commit level's
-#          certificates (lift_commit_cert_gen: commit_cert_test.sh --text-only), the wired product of two checked
+#          LIFT.RTLToy.rtl_streams applied to the emitted verdicts), the commit level's generic files
+#          (lift_commit_cert_gen: commit_cert_test.sh --text-only), the wired product of two checked
 #          designs (wire_toy_test.sh: fixtures/wire_toy, a producer and a consumer wired by one
 #          registered channel, their mutants failing, Check.refmap_wire1 applied to the four
 #          verdicts, the consumer's assumption from the producer's guarantee), the product check
@@ -92,10 +90,10 @@
 #          same as fast at every step; each program cut at half its steps, saved and resumed on
 #          another engine),
 #          LIFT's bridge, Arch_Model equal to the Sail model on ClassI (lift_bridge: lake builds
-#          LIFTRVSail.Sail_Bridge.Audit, every gate line with only the standard axioms), the commit
-#          level's certificate scheme on C_toy (lift_commit_cert: commit_cert_test.sh, lake builds
-#          LIFT.CommitToyCert.Audit, translation validation and the bit-vector model, every gate line
-#          with only the standard axioms), the
+#          LIFTRVSail.Sail_Bridge.Audit, every gate line with only the standard axioms), the base
+#          lemmas of a commit-level certificate's bit-vector model (lift_commit_cert:
+#          commit_cert_test.sh, lake builds LIFT.CertBVAudit, every gate line with only the standard
+#          axioms), the
 #          exporter's oracles (pass/lean/Exporter/Frontend/scripts/*_oracle.sh: small designs
 #          exported by lhd, every Lean route on their certificates against iverilog on the source,
 #          and the value gates on the real scanner's certificates), all 21 in one test (about 30
@@ -315,12 +313,7 @@ run_test sym_observe_test '^PASS sym_observe_test' env OUT="$OUT/out_observe" ba
 # LIFT's RTL theorem on a toy design (milestone M3a): the refinement-map check on the committed toy
 # certificates (the design passes, its mutant fails), and LIFT.RTLToy.rtl_streams applied to the verdicts
 run_test rtl_toy_test '^PASS rtl_toy_test' env OUT="$OUT/out_rtl_toy" bash "$SCRIPT_DIR/rtl_toy_test.sh"
-# LIFT's commit level (milestone M3c) on a toy: a toy core with an RVFI-style port passes its check against
-# the toy profile's commit spec C_toy, its mutant fails, LIFT.CommitToy.rtl_streams applied to the verdicts
-run_test rtl_commit_toy_test '^PASS rtl_commit_toy_test' env OUT="$OUT/out_rtl_commit_toy" \
-  bash "$SCRIPT_DIR/rtl_commit_toy_test.sh"
-# the commit level's certificates (M3c): C_toy's generated files are toy_cp.py's, its Python semantics
-# against the toy profile's commit spec on every state and its control, no forbidden word
+# the commit level's generic files (M3c): certgen compiles, no forbidden word in the Lean files
 run_test lift_commit_cert_gen '^PASS commit_cert_test: ' bash "$SR/tests/commit_cert_test.sh" \
   "$OUT/lift_commit_cert_gen" --text-only
 # the wired product of two checked designs (Check.refmap_wire1) on a toy: a producer and a consumer
@@ -429,8 +422,7 @@ if [[ "$TIER" == full ]]; then
   # LIFT route 1's bridge: Arch_Model equal to the Sail model on ClassI, kernel-only, under its axiom gate
   run_test lift_bridge '^PASS bridge_test: .*gate lines with only propext' bash "$SR/tests/bridge_test.sh" \
     "$OUT/out_lift_bridge"
-  # the commit level's certificate scheme (M3c) on C_toy: lake builds LIFT.CommitToyCert.Audit (translation
-  # validation and certgen's bit-vector model)
+  # the base lemmas of a commit-level certificate's bit-vector model (M3c): lake builds LIFT.CertBVAudit
   run_test lift_commit_cert '^PASS commit_cert_test: .*gate lines with only propext' \
     bash "$SR/tests/commit_cert_test.sh" "$OUT/out_lift_commit_cert"
   if [[ -n "${SAIL_ROOT:-}" && -n "${SAIL_RISCV:-}" ]]; then

@@ -3,8 +3,8 @@
 
 LIFT's commit-level spec (`pass/ISA/Shared/LIFT/Commit.lean`, milestone M3c) has one certificate
 per profile, `C_P`, which the refinement checker (`sym_refmap`) compares a core against. This
-module writes such a certificate from a description in Python (a profile's file, e.g.
-`toy_cp.py` here, or a core's profile in the repository that verifies the core), so its nodes are
+module writes such a certificate from a description in Python (a profile's file, in the
+repository that verifies the core), so its nodes are
 the description's, one for one, and their Lean meanings are known terms:
 
 - `Circ`: the description. Sources (flops, inputs, constants) and nodes, each node one LiveHD

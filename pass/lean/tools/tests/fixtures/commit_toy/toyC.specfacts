@@ -1,4 +1,0 @@
-# LIFT M3c's self-test: the toy profile's commit spec C_toy (written by pass/ISA/Shared/commit_cert/toy_cp.py),
-# its spec facts: one channel, three events per instruction, every output a function of the state
-spec toyC.dcert
-chan c allow:ok resp:rsp obs:tag,o1,o2,o3,o4,o5,o6,o7,o8

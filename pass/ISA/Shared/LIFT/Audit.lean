@@ -20,9 +20,6 @@ import LIFT.RTL
 import LIFT.RTLLive
 import LIFT.RTLToy
 import LIFT.Commit
-import LIFT.CommitToy
-import LIFT.CommitToyInterp
-import LIFT.CommitToyRTL
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFT.Mem.write_same
@@ -169,20 +166,3 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.Commit.View.annotC
 #audit_axioms LIFT.Commit.View.streamC
 #audit_axioms LIFT.Commit.View.obeysC
--- the toy instance of the commit level (`CommitToy*.lean`, M3c's self-test): the toy reference's
--- engine contract, refinement and environment; C_toy evaluated in the kernel on every state; C_toy
--- refines the toy profile's commit spec; `fast_rtl_streams` at C_toy
-#audit_axioms LIFT.CommitToy.toyEngine_sound
-#audit_axioms LIFT.CommitToy.step_ok
-#audit_axioms LIFT.CommitToy.refines
-#audit_axioms LIFT.CommitToy.recsOK
-#audit_axioms LIFT.CommitToy.obeys
-#audit_axioms LIFT.CommitToy.fin3_all
-#audit_axioms LIFT.CommitToy.fin4_all
-#audit_axioms LIFT.CommitToy.toy_interp
-#audit_axioms LIFT.CommitToy.mkSt_eq
-#audit_axioms LIFT.CommitToy.toy_spec
-#audit_axioms LIFT.CommitToy.oneToOne
-#audit_axioms LIFT.CommitToy.hstep
-#audit_axioms LIFT.CommitToy.toy_start
-#audit_axioms LIFT.CommitToy.rtl_streams

@@ -7,10 +7,10 @@ per core. A core needs only an observation map from its RVFI port and one refine
 | part | where | proved how |
 |---|---|---|
 | `CommitSpec P` = `LIFT.Commit.spec P` | `Shared/LIFT/Commit.lean` (generic) | a definition |
-| the profile at commit level, `P : Sem …` | per profile (the toy: `Shared/LIFT/CommitToy.lean`; a core's: in its repository) | from the profile's own `decode`/`effect` |
-| `hP`, `hEP` before the certificate | per profile (the toy: `CommitToy.refines`, `CommitToy.obeys`) | kernel, one obligation per step |
-| C_P, the certificate | written by `certgen` (`Shared/commit_cert/certgen.py`) from a profile's description (the toy: `Shared/commit_cert/toy_cp.py`) | its spec facts by `sym_refmap specfacts` |
-| C_P = the commit spec | per profile: certgen's translation validation and bit-vector model (`Circ.lean_model_files`; the toy: `Shared/LIFT/CommitToyCert/`), then the profile's own agreement proof | translation validation, then a bit-vector model, kernel (the toy also by evaluation, `CommitToyInterp.lean`) |
+| the profile at commit level, `P : Sem …` | per profile, in the core's repository | from the profile's own `decode`/`effect` |
+| `hP`, `hEP` before the certificate | per profile | kernel, one obligation per step |
+| C_P, the certificate | written by `certgen` (`Shared/commit_cert/certgen.py`) from a profile's description | its spec facts by `sym_refmap specfacts` |
+| C_P = the commit spec | per profile: certgen's translation validation and bit-vector model (`Circ.lean_model_files`), then the profile's own agreement proof | translation validation, then a bit-vector model, kernel |
 | α, the observation map | per core, in the core's repository | `sym_refmap refmap`, an F1 verdict |
 
 ## 1. The commit spec
@@ -71,12 +71,12 @@ C_P is the commit spec as a DCERT4 spec certificate. It is written by `certgen`,
 circuit builder (`Shared/commit_cert/certgen.py`: flops, inputs, operators, outputs; it writes the
 Lean literal, the `.dcert` through `Compiler.CertIO.renderCert`, and `_io.json`).
 
-| | C_toy (`Shared/commit_cert/toy_cp.py`) | a core profile's C_P (for example RV32I) |
-|---|---|---|
-| flops, in order | ph, pc, insn, ld, acc, ord (2 bits each) | ph (2), pc, insn, ld, x1..x31 (32 each), ord (64) |
-| inputs | clk (0, unused), rsp (2) | clk, rsp (32) |
-| outputs | ok (not halted), tag, o1..o8 | the same |
-| literal | `LIFT.CommitToy.toyC_designCert` (`Shared/LIFT/CommitToyCert.lean`) | in the core's repository |
+| | a core profile's C_P (for example RV32I) |
+|---|---|
+| flops, in order | ph (2), pc, insn, ld, x1..x31 (32 each), ord (64) |
+| inputs | clk, rsp (32) |
+| outputs | ok (not halted), tag, o1..o8 |
+| literal | in the core's repository |
 
 `ph` codes the phase: fetch 0, mem 1, wb 2, halt 3; `ord` is the order. `o1..o8` are `Obs.ints`'s
 w1..w8; `Circ.commit_outputs` builds them from the words of the three phases. Building the order flop
@@ -84,8 +84,9 @@ and the nodes of o5..o8 after every other flop and node keeps the earlier nodes'
 slots move by a constant), so a profile's proofs written for the first layout carry over.
 
 **C_P equals the commit step**, per profile (lake, Mathlib), in five parts; certgen writes the first two
-(`Circ.lean_model_files`), and LiveHD's self-test runs them on C_toy (`Shared/LIFT/CommitToyCert/`,
-`tests/commit_cert_test.sh`):
+(`Circ.lean_model_files`). LiveHD's own tests no longer run them (its toy instance left LiveHD; a larger
+design will be added to the CI later); `tests/commit_cert_test.sh` gates the base lemmas
+(`Shared/LIFT/CertBVAudit.lean`):
 1. `TV.lean`: the reified step is `interpretDesign`'s on C_P (`F.correct`, translation validation).
 2. `Nodes.lean`, `Bind.lean`, `Step.lean` (generated): on encoded states (the profile's `Enc.lean`) the
    reified step is a bit-vector model, one definition per node (`step_eq`; base lemmas in
@@ -98,9 +99,7 @@ slots move by a constant), so a profile's proofs written for the first layout ca
    state.
 
 The refinement assumes two decidable facts of the certificate (`admitsWB`, `specSideOK`). C_P's spec
-facts verdict (`sym_refmap specfacts`) gives both. C_toy is small enough to be evaluated in the kernel
-on every state (`CommitToyInterp.lean`, `decide +kernel`); its translation validation and bit-vector
-model are gated in `Shared/LIFT/CommitToyCert/Audit.lean` (built by name with lake).
+facts verdict (`sym_refmap specfacts`) gives both.
 
 ## 3. The observation map α from RVFI
 
@@ -130,6 +129,5 @@ slot c out:rvfi_valid resp:out:z       obs:out:k2,out:c_rd,out:c_value,out:c_tra
 - The memory hypothesis is the testbench's: the responses (`c_insn`, `c_rdata`) are the memory's
   (`hED` of `fast_rtl_streams`, with `envInts memIf mem`).
 
-The toy instance (`pass/lean/tools/tests/fixtures/commit_toy/toyI.refmap`) is this map on a toy
-core. A core that writes a register before it reports the instruction on RVFI needs a ghost register
+A core that writes a register before it reports the instruction on RVFI needs a ghost register
 in its map: it keeps the overwritten value until the report.
