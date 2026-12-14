@@ -12,13 +12,18 @@ stands for its low `w` bits (`WK.abs`), so a 12-bit field arrives as the decoder
 conversion, and at the kind's full width (32, 64) the word is the value.
 
 **Operators.** One function per operator: the machine operation at the kind's full width (`UInt32`
-addition, division, `Int32` compare and division, the high products, the arithmetic shift, ...), at
-every width of the kind where it is exact on the low bits (addition, product, the bitwise operators),
-the natural mixed-width forms (sign extension by two shifts, zero extension by a mask, extraction by a
-shift, concatenation, a bit test, a shift by a 5-bit amount); the `BitVec` operation otherwise
-(`WK.ofBV` of the operation on `WK.abs`). One lemma per operator (`WK.*_abs`): the word's value is the
-operation on the values. The widths in a closed term are literals, so the width tests fold away when
-the compiler is specialized (`ISemGen.lean`).
+and `UInt64` addition, division, `Int32` and `Int64` compare and division, the high products, the
+arithmetic shift, ...), at every width of the kind where it is exact on the low bits (addition, product,
+the bitwise operators), the natural mixed-width forms, within a kind and between `UInt32` and `UInt64`
+(sign extension by two shifts or by the machine's 32-to-64-bit one, zero extension by a mask or a
+conversion, extraction by a shift and a truncation to the low word, a bit test, a shift by a 5-bit amount
+at 32 bits and by a 6-bit one at 64), concatenation within `u32`; the `BitVec` operation otherwise
+(`WK.ofBV` of the operation on `WK.abs`). The 64-bit signed compare, arithmetic shift and high products
+are `W64`'s (the high products from the four products of the 32-bit halves), so a term over 64-bit
+registers with 32-bit fields compiles to `UInt32` and `UInt64` operations only. One lemma per operator
+(`WK.*_abs`, and `*_eq` for the helpers): the word's value is the operation on the values. The widths in
+a closed term are literals, so the width tests fold away when the compiler is specialized
+(`ISemGen.lean`).
 
 **Target.** `FIface S C χ τ`: how compiled code reads a context `χ` (the state before the instruction)
 and reads and changes a state `τ`, in machine words. A memory access may decline (`none`: not a plain
@@ -218,6 +223,235 @@ theorem sext32_eq (w : Nat) (hw0 : 0 < w) (hw : w ≤ 32) (a : UInt32) :
     simp [h1, h2, hi, show 32 - 1 - (32 - w) = w - 1 by omega, show w - 1 < w by omega,
       show ¬ (32 - 1 < 32 - w) by omega]
 
+/-! ## The 64-bit machine helpers
+
+The machine forms of the operators at 64 bits that core does not name. They are in their own namespace
+(`W64.slt`, `W64.mulhss`, ...), so that they do not clash with the helpers of the same names an engine defines
+for itself. The high products are computed from the four products of the 32-bit halves (each fits in 64 bits);
+the signed ones subtract the other operand from the unsigned high word when an operand is negative. -/
+
+namespace W64
+
+/-- Sign extension of a 32-bit word to 64 bits. -/
+@[inline] def sx (a : UInt32) : UInt64 := a.toInt32.toInt64.toUInt64
+/-- Signed less-than. -/
+@[inline] def slt (a b : UInt64) : Bool := a.toInt64 < b.toInt64
+/-- Arithmetic shift right by the low 6 bits of `s`. -/
+@[inline] def ashr (a s : UInt64) : UInt64 := (a.toInt64 >>> (s &&& 63).toInt64).toUInt64
+/-- Sign extension from bit `w - 1` to 64 bits (`0 < w ≤ 64`): up, then arithmetically down. -/
+@[inline] def sext (w : Nat) (a : UInt64) : UInt64 :=
+  ashr (a <<< UInt64.ofNat (64 - w)) (UInt64.ofNat (64 - w))
+/-- The high word of the unsigned product, from the four products of the 32-bit halves (each fits in 64 bits):
+the high product, the high halves of the two cross products, and the carry out of the middle column. -/
+@[inline] def mulhuu (a b : UInt64) : UInt64 :=
+  let a0 := a &&& 0xFFFFFFFF
+  let a1 := a >>> 32
+  let b0 := b &&& 0xFFFFFFFF
+  let b1 := b >>> 32
+  let p01 := a0 * b1
+  let p10 := a1 * b0
+  let mid := ((a0 * b0) >>> 32) + (p01 &&& 0xFFFFFFFF) + (p10 &&& 0xFFFFFFFF)
+  a1 * b1 + (p01 >>> 32) + (p10 >>> 32) + (mid >>> 32)
+/-- The high word of the signed × unsigned product: the unsigned one, less `b` when `a` is negative. -/
+@[inline] def mulhsu (a b : UInt64) : UInt64 := mulhuu a b - (if a >>> 63 != 0 then b else 0)
+/-- The high word of the signed product: the unsigned one, less `b` when `a` is negative, less `a` when `b` is. -/
+@[inline] def mulhss (a b : UInt64) : UInt64 :=
+  mulhuu a b - (if a >>> 63 != 0 then b else 0) - (if b >>> 63 != 0 then a else 0)
+
+theorem sx_eq (a : UInt32) : (sx a).toBitVec = a.toBitVec.signExtend 64 := by
+  unfold sx
+  rw [Int64.toBitVec_toUInt64, Int32.toBitVec_toInt64, UInt32.toBitVec_toInt32]
+
+theorem slt_eq (a b : UInt64) : slt a b = a.toBitVec.slt b.toBitVec := by
+  unfold slt
+  have := @Int64.lt_iff_toBitVec_slt a.toInt64 b.toInt64
+  rw [UInt64.toBitVec_toInt64, UInt64.toBitVec_toInt64] at this
+  cases h : a.toBitVec.slt b.toBitVec
+  · simp only [h, Bool.false_eq_true, iff_false] at this; simp [this]
+  · simp only [h, iff_true] at this; simp [this]
+
+theorem ashr_eq (a b : UInt64) : (ashr a b).toBitVec = a.toBitVec.sshiftRight (b.toNat % 64) := by
+  unfold ashr
+  rw [Int64.toBitVec_toUInt64, Int64.toBitVec_shiftRight, UInt64.toBitVec_toInt64, UInt64.toBitVec_toInt64]
+  unfold BitVec.sshiftRight'
+  congr 1
+  have h1 : (b &&& 63).toNat = b.toNat % 64 := by
+    rw [UInt64.toNat_and]; have : (63 : UInt64).toNat = 2 ^ 6 - 1 := rfl; rw [this, Nat.and_two_pow_sub_one_eq_mod]
+  have hm : (b &&& 63).toBitVec.msb = false := by
+    rw [BitVec.msb_eq_decide]; simp only [decide_eq_false_iff_not, Nat.not_le]
+    rw [UInt64.toNat_toBitVec, h1]; omega
+  have hm64 : (64#64 : BitVec 64).msb = false := by decide
+  rw [BitVec.smod_eq]
+  simp only [hm, show BitVec.msb (64 : BitVec 64) = false from hm64]
+  show ((b &&& 63).toBitVec % 64).toNat = _
+  rw [BitVec.toNat_umod, UInt64.toNat_toBitVec, h1]
+  simp
+
+theorem shl_eq (a b : UInt64) : (a <<< b).toBitVec = a.toBitVec <<< (b.toNat % 64) := by
+  rw [UInt64.toBitVec_shiftLeft, BitVec.shiftLeft_eq', BitVec.toNat_umod, UInt64.toNat_toBitVec]; rfl
+
+theorem shr_eq (a b : UInt64) : (a >>> b).toBitVec = a.toBitVec >>> (b.toNat % 64) := by
+  rw [UInt64.toBitVec_shiftRight, BitVec.ushiftRight_eq', BitVec.toNat_umod, UInt64.toNat_toBitVec]; rfl
+
+theorem sext_eq (w : Nat) (hw0 : 0 < w) (hw : w ≤ 64) (a : UInt64) :
+    (sext w a).toBitVec = (a.toBitVec.setWidth w).signExtend 64 := by
+  unfold sext
+  have hs : (UInt64.ofNat (64 - w)).toNat = 64 - w := by
+    rw [UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (by omega)
+  rw [ashr_eq, hs, Nat.mod_eq_of_lt (by omega), shl_eq, hs, Nat.mod_eq_of_lt (by omega)]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [BitVec.getLsbD_sshiftRight, BitVec.getLsbD_signExtend, BitVec.msb_eq_getLsbD_last,
+    BitVec.getLsbD_shiftLeft, BitVec.getLsbD_setWidth]
+  by_cases h1 : i < w
+  · have h2 : 64 - w + i < 64 := by omega
+    have h3 : ¬ (64 - w + i < 64 - w) := by omega
+    simp [h1, h2, h3, hi, show 64 - w + i - (64 - w) = i by omega]
+  · have h2 : ¬ (64 - w + i < 64) := by omega
+    simp [h1, h2, hi, show 64 - 1 - (64 - w) = w - 1 by omega, show w - 1 < w by omega,
+      show ¬ (64 - 1 < 64 - w) by omega]
+
+theorem lt64 {x y : Nat} (hx : x < 2 ^ 32) (hy : y < 2 ^ 32) : x * y < 2 ^ 64 :=
+  calc x * y < 2 ^ 32 * 2 ^ 32 := Nat.mul_lt_mul'' hx hy
+    _ = 2 ^ 64 := rfl
+
+theorem lt128 {x y : Nat} (hx : x < 2 ^ 64) (hy : y < 2 ^ 64) : x * y < 2 ^ 128 :=
+  calc x * y < 2 ^ 64 * 2 ^ 64 := Nat.mul_lt_mul'' hx hy
+    _ = 2 ^ 128 := rfl
+
+/-- The high word's value: the product's bits 64 to 127. -/
+theorem mulhuu_toNat (a b : UInt64) : (mulhuu a b).toNat = a.toNat * b.toNat / 2 ^ 64 := by
+  unfold mulhuu
+  simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_and, UInt64.toNat_shiftRight]
+  have hm : (0xFFFFFFFF : UInt64).toNat = 2 ^ 32 - 1 := rfl
+  have h32 : (32 : UInt64).toNat % 64 = 32 := rfl
+  rw [hm, h32]
+  simp only [Nat.and_two_pow_sub_one_eq_mod, Nat.shiftRight_eq_div_pow]
+  generalize ha : a.toNat = A
+  generalize hb : b.toNat = B
+  have hA : A < 2 ^ 64 := ha ▸ a.toNat_lt
+  have hB : B < 2 ^ 64 := hb ▸ b.toNat_lt
+  have ea := Nat.div_add_mod A (2 ^ 32)
+  have eb := Nat.div_add_mod B (2 ^ 32)
+  have ha0 := Nat.mod_lt A (show 2 ^ 32 > 0 by decide)
+  have hb0 := Nat.mod_lt B (show 2 ^ 32 > 0 by decide)
+  generalize A / 2 ^ 32 = a1 at ea ⊢
+  generalize A % 2 ^ 32 = a0 at ea ha0 ⊢
+  generalize B / 2 ^ 32 = b1 at eb ⊢
+  generalize B % 2 ^ 32 = b0 at eb hb0 ⊢
+  subst ea eb
+  have ha1 : a1 < 2 ^ 32 := by omega
+  have hb1 : b1 < 2 ^ 32 := by omega
+  have l11 : a1 * b1 < 2 ^ 64:= lt64 ha1 hb1
+  have l01 : a0 * b1 < 2 ^ 64:= lt64 ha0 hb1
+  have l10 : a1 * b0 < 2 ^ 64:= lt64 ha1 hb0
+  have l00 : a0 * b0 < 2 ^ 64:= lt64 ha0 hb0
+  have e : (2 ^ 32 * a1 + a0) * (2 ^ 32 * b1 + b0) =
+      2 ^ 64 * (a1 * b1) + 2 ^ 32 * (a0 * b1) + 2 ^ 32 * (a1 * b0) + a0 * b0 := by
+    simp only [Nat.add_mul, Nat.mul_add]
+    rw [show 2 ^ 32 * a1 * (2 ^ 32 * b1) = 2 ^ 64 * (a1 * b1) by
+          rw [Nat.mul_assoc, Nat.mul_left_comm a1, ← Nat.mul_assoc, Nat.mul_comm a1],
+        show 2 ^ 32 * a1 * b0 = 2 ^ 32 * (a1 * b0) from Nat.mul_assoc _ _ _,
+        show a0 * (2 ^ 32 * b1) = 2 ^ 32 * (a0 * b1) by rw [Nat.mul_left_comm]]
+    omega
+  have hP := lt128 hA hB
+  rw [e] at hP ⊢
+  omega
+
+theorem mulhuu_eq (a b : UInt64) : (mulhuu a b).toBitVec = LIFT.ISem.mulhuu a.toBitVec b.toBitVec := by
+  apply BitVec.eq_of_toNat_eq
+  unfold LIFT.ISem.mulhuu
+  rw [UInt64.toNat_toBitVec, mulhuu_toNat, BitVec.extractLsb'_toNat, ← Int.natCast_mul, BitVec.ofInt_natCast,
+    BitVec.toNat_ofNat, UInt64.toNat_toBitVec, UInt64.toNat_toBitVec, Nat.shiftRight_eq_div_pow]
+  have hP := lt128 a.toNat_lt b.toNat_lt
+  rw [show 2 * 64 = 128 from rfl]
+  omega
+
+theorem sign_eq (a : UInt64) : (a >>> 63 != 0) = decide (2 ^ 63 ≤ a.toNat) := by
+  have e : (a >>> 63).toNat = a.toNat / 2 ^ 63 := by
+    rw [UInt64.toNat_shiftRight, show (63 : UInt64).toNat % 64 = 63 from rfl, Nat.shiftRight_eq_div_pow]
+  have hl := a.toNat_lt
+  rw [Bool.eq_iff_iff, bne_iff_ne, ne_eq, decide_eq_true_iff, ← UInt64.toNat_inj, e]
+  show ¬ a.toNat / 2 ^ 63 = 0 ↔ _
+  omega
+
+theorem toNat_cond (c : Bool) (x : UInt64) : (if c then x else 0).toNat = if c then x.toNat else 0 := by
+  cases c <;> rfl
+
+theorem ofInt_toInt_sext128 (a : BitVec 64) : BitVec.ofInt 128 a.toInt = a.signExtend 128 := by
+  apply BitVec.eq_of_toInt_eq
+  rw [BitVec.toInt_ofInt, BitVec.toInt_signExtend_of_le (by decide)]
+  have h1 := BitVec.le_toInt a
+  have h2 := @BitVec.toInt_lt 64 a
+  apply Int.bmod_eq_of_le <;> simp at * <;> omega
+
+theorem mulhss_eq (a b : UInt64) : (mulhss a b).toBitVec = LIFT.ISem.mulhss a.toBitVec b.toBitVec := by
+  apply BitVec.eq_of_toNat_eq
+  unfold mulhss LIFT.ISem.mulhss
+  rw [show 2 * 64 = 128 from rfl, BitVec.ofInt_mul, ofInt_toInt_sext128, ofInt_toInt_sext128,
+    BitVec.extractLsb'_toNat, BitVec.toNat_mul, BitVec.toNat_signExtend, BitVec.toNat_signExtend,
+    BitVec.toNat_setWidth, BitVec.toNat_setWidth, UInt64.toNat_toBitVec, UInt64.toNat_sub, UInt64.toNat_sub,
+    mulhuu_toNat, sign_eq, sign_eq, toNat_cond, toNat_cond, BitVec.msb_eq_decide, BitVec.msb_eq_decide]
+  simp only [UInt64.toNat_toBitVec, Nat.shiftRight_eq_div_pow]
+  have hA := a.toNat_lt
+  have hB := b.toNat_lt
+  generalize a.toNat = A at *
+  generalize b.toNat = B at *
+  have hP := lt128 hA hB
+  rw [Nat.mod_eq_of_lt (show A < 2 ^ 128 by omega), Nat.mod_eq_of_lt (show B < 2 ^ 128 by omega),
+    show 64 - 1 = 63 from rfl]
+  by_cases ha : 2 ^ 63 ≤ A <;> by_cases hb : 2 ^ 63 ≤ B <;>
+    simp only [ha, hb, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true, Nat.add_zero,
+      Nat.add_mul, Nat.mul_add] <;> omega
+
+theorem ofInt_natCast_zext128 (a : BitVec 64) : BitVec.ofInt 128 (a.toNat : Int) = a.setWidth 128 := by
+  rw [BitVec.ofInt_natCast]
+  apply BitVec.eq_of_toNat_eq
+  simp [BitVec.toNat_setWidth]
+
+theorem mulhsu_eq (a b : UInt64) : (mulhsu a b).toBitVec = LIFT.ISem.mulhsu a.toBitVec b.toBitVec := by
+  apply BitVec.eq_of_toNat_eq
+  unfold mulhsu LIFT.ISem.mulhsu
+  rw [show 2 * 64 = 128 from rfl, BitVec.ofInt_mul, ofInt_toInt_sext128, ofInt_natCast_zext128,
+    BitVec.extractLsb'_toNat, BitVec.toNat_mul, BitVec.toNat_signExtend,
+    BitVec.toNat_setWidth, BitVec.toNat_setWidth, UInt64.toNat_toBitVec, UInt64.toNat_sub,
+    mulhuu_toNat, sign_eq, toNat_cond, BitVec.msb_eq_decide]
+  simp only [UInt64.toNat_toBitVec, Nat.shiftRight_eq_div_pow]
+  have hA := a.toNat_lt
+  have hB := b.toNat_lt
+  generalize a.toNat = A at *
+  generalize b.toNat = B at *
+  have hP := lt128 hA hB
+  rw [Nat.mod_eq_of_lt (show A < 2 ^ 128 by omega), Nat.mod_eq_of_lt (show B < 2 ^ 128 by omega),
+    show 64 - 1 = 63 from rfl]
+  by_cases ha : 2 ^ 63 ≤ A <;>
+    simp only [ha, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true, Nat.add_zero,
+      Nat.add_mul] <;> omega
+
+end W64
+
+theorem mask64_toNat (a : UInt64) (w : Nat) (hw : w < 64) :
+    (a &&& UInt64.ofNat (2 ^ w - 1)).toNat = a.toNat % 2 ^ w := by
+  rw [UInt64.toNat_and, UInt64.toNat_ofNat']
+  have : 2 ^ w - 1 < 2 ^ 64 := by
+    have := Nat.pow_lt_pow_right (a := 2) (by decide) hw; omega
+  rw [Nat.mod_eq_of_lt this, Nat.and_two_pow_sub_one_eq_mod]
+
+theorem setWidth_signExtend_of_le {w : Nat} (x : BitVec w) (v n : Nat) (hv : v ≤ n) :
+    (x.signExtend n).setWidth v = x.signExtend v := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [BitVec.getLsbD_setWidth, BitVec.getLsbD_signExtend]
+  simp [hi, show i < n by omega]
+
+/-- Sign extension through a wider width is sign extension. -/
+theorem signExtend_signExtend_of_le {w m : Nat} (x : BitVec w) (h : w ≤ m) (n : Nat) :
+    (x.signExtend m).signExtend n = x.signExtend n := by
+  by_cases hn : m ≤ n
+  · apply BitVec.eq_of_toInt_eq
+    rw [BitVec.toInt_signExtend_of_le hn, BitVec.toInt_signExtend_of_le h,
+      BitVec.toInt_signExtend_of_le (by omega)]
+  · rw [BitVec.signExtend_eq_setWidth_of_le _ (by omega), setWidth_signExtend_of_le _ n m (by omega)]
+
 /-! ## The operators on words, and their lemmas -/
 
 /-- A binary operator that is exact on the low bits (addition, product, and, or, xor): the machine
@@ -300,29 +534,43 @@ theorem WK.cmp_abs {g : (w : Nat) → BitVec w → BitVec w → Bool} {f32 : UIn
   | .bv, _, _, _ => rfl
 
 /-- A shift of `a` (width `w`) by the value of `b` (width `v`): the machine shift when `w = 32` and
-`v = 5` (the machine shift takes the amount's low 5 bits, which here are all of it), else the
-`BitVec` shift. -/
-@[inline] def WK.shift (g : (w : Nat) → BitVec w → Nat → BitVec w) (f32 : UInt32 → UInt32 → UInt32) :
-    (k : WK) → (w : Nat) → (kb : WK) → (v : Nat) → k.T w → kb.T v → k.T w
+`v = 5`, or when `w = 64` and `v = 6` with the amount in a `UInt32` (the machine shift takes the amount's
+low 5 or 6 bits, which here are all of it), else the `BitVec` shift. -/
+@[inline] def WK.shift (g : (w : Nat) → BitVec w → Nat → BitVec w) (f32 : UInt32 → UInt32 → UInt32)
+    (f64 : UInt64 → UInt64 → UInt64) : (k : WK) → (w : Nat) → (kb : WK) → (v : Nat) → k.T w → kb.T v → k.T w
   | .u32, w, .u32, v, a, b =>
     if w = 32 ∧ v = 5 then f32 a b else WK.ofBV .u32 w (g w (WK.abs .u32 w a) (WK.abs .u32 v b).toNat)
+  | .u64, w, .u32, v, a, b =>
+    if w = 64 ∧ v = 6 then f64 a (b : UInt32).toUInt64
+    else WK.ofBV .u64 w (g w (WK.abs .u64 w a) (WK.abs .u32 v b).toNat)
   | k, w, kb, v, a, b => k.ofBV w (g w (k.abs w a) (kb.abs v b).toNat)
 
 theorem WK.shift_abs {g : (w : Nat) → BitVec w → Nat → BitVec w} {f32 : UInt32 → UInt32 → UInt32}
-    (h32 : ∀ a b : UInt32, (f32 a b).toBitVec = g 32 a.toBitVec (b.toNat % 32)) :
+    {f64 : UInt64 → UInt64 → UInt64}
+    (h32 : ∀ a b : UInt32, (f32 a b).toBitVec = g 32 a.toBitVec (b.toNat % 32))
+    (h64 : ∀ a b : UInt64, (f64 a b).toBitVec = g 64 a.toBitVec (b.toNat % 64)) :
     ∀ (k : WK) (w : Nat) (kb : WK) (v : Nat), k.Fits w → ∀ a b,
-      k.abs w (WK.shift g f32 k w kb v a b) = g w (k.abs w a) (kb.abs v b).toNat := by
+      k.abs w (WK.shift g f32 f64 k w kb v a b) = g w (k.abs w a) (kb.abs v b).toNat := by
   intro k w kb v hw a b
   cases k <;> cases kb <;> simp only [WK.shift] <;> try exact WK.abs_ofBV _ w hw _
-  split
-  · rename_i h; obtain ⟨rfl, rfl⟩ := h
-    rw [abs_u32, abs_u32, h32]; congr 1
-  · exact WK.abs_ofBV _ w hw _
+  · split
+    · rename_i h; obtain ⟨rfl, rfl⟩ := h
+      rw [abs_u32, abs_u32, h32]; congr 1
+    · exact WK.abs_ofBV _ w hw _
+  · split
+    · rename_i h; obtain ⟨rfl, rfl⟩ := h
+      rw [abs_u64, abs_u64, h64]; congr 1
+    · exact WK.abs_ofBV _ w hw _
 
-/-- Zero extension (or truncation) from width `w` to `v`: within `u32`, the word itself when `v ≤ w`,
-else the word masked to `w` bits. -/
+/-- Zero extension (or truncation) from width `w` to `v`: the word itself (converted between `UInt32` and
+`UInt64`) when `v ≤ w`, else the word masked to `w` bits (no mask from a full `UInt32`). -/
 @[inline] def WK.zext : (k : WK) → (w : Nat) → (kv : WK) → (v : Nat) → k.T w → kv.T v
   | .u32, w, .u32, v, a => if v ≤ w then a else (a : UInt32) &&& UInt32.ofNat (2 ^ w - 1)
+  | .u32, w, .u64, v, a =>
+    if v ≤ w ∨ 32 ≤ w then (a : UInt32).toUInt64 else ((a : UInt32) &&& UInt32.ofNat (2 ^ w - 1)).toUInt64
+  | .u64, w, .u32, v, a =>
+    if v ≤ w then (a : UInt64).toUInt32 else (a : UInt64).toUInt32 &&& UInt32.ofNat (2 ^ w - 1)
+  | .u64, w, .u64, v, a => if v ≤ w then a else (a : UInt64) &&& UInt64.ofNat (2 ^ w - 1)
   | k, w, kv, v, a => kv.ofBV v ((k.abs w a).setWidth v)
 
 theorem mask_toNat (a : UInt32) (w : Nat) (hw : w < 32) :
@@ -336,19 +584,54 @@ theorem WK.zext_abs : ∀ (k : WK) (w : Nat) (kv : WK) (v : Nat), k.Fits w → k
     kv.abs v (WK.zext k w kv v a) = (k.abs w a).setWidth v := by
   intro k w kv v hw hv a
   cases k <;> cases kv <;> simp only [WK.zext] <;> try exact WK.abs_ofBV _ v hv _
-  simp only [WK.Fits] at hw hv
-  split
-  · rename_i h; simp only [WK.abs]; rw [BitVec.setWidth_setWidth_of_le _ h]
-  · rename_i h
-    apply BitVec.eq_of_toNat_eq
-    simp only [WK.abs, BitVec.toNat_setWidth, UInt32.toNat_toBitVec]
-    rw [mask_toNat a w (by omega)]
+  all_goals simp only [WK.Fits] at hw hv
+  · split
+    · rename_i h; simp only [WK.abs]; rw [BitVec.setWidth_setWidth_of_le _ h]
+    · rename_i h
+      apply BitVec.eq_of_toNat_eq
+      simp only [WK.abs, BitVec.toNat_setWidth, UInt32.toNat_toBitVec]
+      rw [mask_toNat a w (by omega)]
+  · apply BitVec.eq_of_toNat_eq
+    simp only [WK.abs, BitVec.toNat_setWidth, UInt64.toNat_toBitVec, UInt32.toNat_toBitVec]
+    split
+    · rename_i h
+      rw [UInt32.toNat_toUInt64]
+      rcases h with h | h
+      · rw [Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 h)]
+      · rw [Nat.mod_eq_of_lt (show a.toNat < 2 ^ w from Nat.lt_of_lt_of_le a.toNat_lt (Nat.pow_le_pow_right
+          (by decide) h))]
+    · rename_i h
+      rw [UInt32.toNat_toUInt64, mask_toNat a w (by omega)]
+  · apply BitVec.eq_of_toNat_eq
+    simp only [WK.abs, BitVec.toNat_setWidth, UInt64.toNat_toBitVec, UInt32.toNat_toBitVec]
+    split
+    · rename_i h
+      rw [UInt64.toNat_toUInt32, Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 hv),
+        Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 h)]
+    · rename_i h
+      rw [mask_toNat _ w (by omega), UInt64.toNat_toUInt32,
+        Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 (by omega : w ≤ 32))]
+  · split
+    · rename_i h; simp only [WK.abs]; rw [BitVec.setWidth_setWidth_of_le _ h]
+    · rename_i h
+      apply BitVec.eq_of_toNat_eq
+      simp only [WK.abs, BitVec.toNat_setWidth, UInt64.toNat_toBitVec]
+      rw [mask64_toNat a w (by omega)]
 
-/-- Sign extension (or truncation) from width `w` to `v`: within `u32`, the word itself when `v ≤ w`,
-else two shifts (`sext32`). -/
+/-- Sign extension (or truncation) from width `w` to `v`: the word itself (converted between `UInt32` and
+`UInt64`) when `v ≤ w`, else two shifts (`sext32`, `W64.sext`), and from a `UInt32` to a `UInt64` the machine
+sign extension of the 32-bit word (`W64.sx`, after `sext32` below 32 bits). -/
 @[inline] def WK.sext : (k : WK) → (w : Nat) → (kv : WK) → (v : Nat) → k.T w → kv.T v
   | .u32, w, .u32, v, a =>
     if v ≤ w then a else if 0 < w then sext32 w a else WK.ofBV .u32 v ((WK.abs .u32 w a).signExtend v)
+  | .u32, w, .u64, v, a =>
+    if v ≤ w then (a : UInt32).toUInt64 else if 32 ≤ w then W64.sx a
+    else if 0 < w then W64.sx (sext32 w a) else WK.ofBV .u64 v ((WK.abs .u32 w a).signExtend v)
+  | .u64, w, .u32, v, a =>
+    if v ≤ w then (a : UInt64).toUInt32 else if 0 < w then sext32 w (a : UInt64).toUInt32
+    else WK.ofBV .u32 v ((WK.abs .u64 w a).signExtend v)
+  | .u64, w, .u64, v, a =>
+    if v ≤ w then a else if 0 < w then W64.sext w a else WK.ofBV .u64 v ((WK.abs .u64 w a).signExtend v)
   | k, w, kv, v, a => kv.ofBV v ((k.abs w a).signExtend v)
 
 theorem setWidth_signExtend32 {w : Nat} (x : BitVec w) (v : Nat) (hv : v ≤ 32) :
@@ -361,27 +644,96 @@ theorem WK.sext_abs : ∀ (k : WK) (w : Nat) (kv : WK) (v : Nat), k.Fits w → k
     kv.abs v (WK.sext k w kv v a) = (k.abs w a).signExtend v := by
   intro k w kv v hw hv a
   cases k <;> cases kv <;> simp only [WK.sext] <;> try exact WK.abs_ofBV _ v hv _
-  simp only [WK.Fits] at hw hv
-  split
-  · rename_i h; simp only [WK.abs]
-    rw [BitVec.signExtend_eq_setWidth_of_le _ h, BitVec.setWidth_setWidth_of_le _ h]
+  all_goals simp only [WK.Fits] at hw hv
   · split
-    · rename_i _ h0
-      simp only [WK.abs]; rw [sext32_eq w h0 hw, setWidth_signExtend32 _ v hv]
-    · exact WK.abs_ofBV .u32 v hv _
+    · rename_i h; simp only [WK.abs]
+      rw [BitVec.signExtend_eq_setWidth_of_le _ h, BitVec.setWidth_setWidth_of_le _ h]
+    · split
+      · rename_i _ h0
+        simp only [WK.abs]; rw [sext32_eq w h0 hw, setWidth_signExtend32 _ v hv]
+      · exact WK.abs_ofBV .u32 v hv _
+  · split
+    · rename_i h; simp only [WK.abs]
+      rw [UInt32.toBitVec_toUInt64, BitVec.setWidth_setWidth_of_le _ hv,
+        BitVec.signExtend_eq_setWidth_of_le _ h, BitVec.setWidth_setWidth_of_le _ h]
+    · split
+      · rename_i _ h32
+        have : w = 32 := by omega
+        subst this
+        simp only [WK.abs]; rw [W64.sx_eq, setWidth_signExtend_of_le _ v 64 hv, BitVec.setWidth_eq]
+      · split
+        · rename_i _ _ h0
+          simp only [WK.abs]
+          rw [W64.sx_eq, sext32_eq w h0 hw, setWidth_signExtend_of_le _ v 64 hv,
+            signExtend_signExtend_of_le _ hw]
+        · exact WK.abs_ofBV .u64 v hv _
+  · split
+    · rename_i h; simp only [WK.abs]
+      rw [UInt64.toBitVec_toUInt32, BitVec.setWidth_setWidth_of_le _ hv,
+        BitVec.signExtend_eq_setWidth_of_le _ h, BitVec.setWidth_setWidth_of_le _ h]
+    · split
+      · rename_i h h0
+        simp only [WK.abs]
+        rw [sext32_eq w h0 (by omega), setWidth_signExtend32 _ v hv, UInt64.toBitVec_toUInt32,
+          BitVec.setWidth_setWidth_of_le _ (by omega : w ≤ 32)]
+      · exact WK.abs_ofBV .u32 v hv _
+  · split
+    · rename_i h; simp only [WK.abs]
+      rw [BitVec.signExtend_eq_setWidth_of_le _ h, BitVec.setWidth_setWidth_of_le _ h]
+    · split
+      · rename_i _ h0
+        simp only [WK.abs]; rw [W64.sext_eq w h0 hw, setWidth_signExtend_of_le _ v 64 hv]
+      · exact WK.abs_ofBV .u64 v hv _
 
-/-- `len` bits from bit `start`: within `u32` and inside the value, a shift (none from bit 0). -/
+/-- `len` bits from bit `start`: inside the value, a shift (none from bit 0), and from a `UInt64` to a `UInt32`
+its low word. -/
 @[inline] def WK.extract : (k : WK) → (w : Nat) → (start len : Nat) → (kl : WK) → k.T w → kl.T len
   | .u32, w, start, len, .u32, a =>
     if start + len ≤ w then (if start = 0 then a else (a : UInt32) >>> UInt32.ofNat start)
     else WK.ofBV .u32 len ((WK.abs .u32 w a).extractLsb' start len)
+  | .u64, w, start, len, .u32, a =>
+    if start + len ≤ w then
+      (if start = 0 then (a : UInt64).toUInt32 else ((a : UInt64) >>> UInt64.ofNat start).toUInt32)
+    else WK.ofBV .u32 len ((WK.abs .u64 w a).extractLsb' start len)
+  | .u64, w, start, len, .u64, a =>
+    if start + len ≤ w then (if start = 0 then a else (a : UInt64) >>> UInt64.ofNat start)
+    else WK.ofBV .u64 len ((WK.abs .u64 w a).extractLsb' start len)
   | k, w, start, len, kl, a => kl.ofBV len ((k.abs w a).extractLsb' start len)
 
 theorem WK.extract_abs : ∀ (k : WK) (w start len : Nat) (kl : WK), k.Fits w → kl.Fits len → ∀ a,
     kl.abs len (WK.extract k w start len kl a) = (k.abs w a).extractLsb' start len := by
   intro k w start len kl hw hl a
   cases k <;> cases kl <;> simp only [WK.extract] <;> try exact WK.abs_ofBV _ len hl _
-  simp only [WK.Fits] at hw hl
+  all_goals simp only [WK.Fits] at hw hl
+  rotate_left
+  · split
+    · rename_i h
+      apply BitVec.eq_of_getLsbD_eq; intro i hi
+      split
+      · subst_vars
+        simp only [WK.abs, BitVec.getLsbD_setWidth, BitVec.getLsbD_extractLsb', UInt64.toBitVec_toUInt32]
+        simp [hi, show i < w by omega, show i < 32 by omega]
+      · have hs : start < 64 := by omega
+        have e : (UInt64.ofNat start).toNat % 64 = start := by
+          rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : start < 2 ^ 64), Nat.mod_eq_of_lt hs]
+        simp only [WK.abs, BitVec.getLsbD_setWidth, BitVec.getLsbD_extractLsb', UInt64.toBitVec_toUInt32,
+          W64.shr_eq, e, BitVec.getLsbD_ushiftRight]
+        simp [hi, show start + i < w by omega, show i < 32 by omega]
+    · exact WK.abs_ofBV .u32 len hl _
+  · split
+    · rename_i h
+      apply BitVec.eq_of_getLsbD_eq; intro i hi
+      split
+      · subst_vars
+        simp only [WK.abs, BitVec.getLsbD_setWidth, BitVec.getLsbD_extractLsb']
+        simp [hi, show i < w by omega]
+      · have hs : start < 64 := by omega
+        have e : (UInt64.ofNat start).toNat % 64 = start := by
+          rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : start < 2 ^ 64), Nat.mod_eq_of_lt hs]
+        simp only [WK.abs, BitVec.getLsbD_setWidth, BitVec.getLsbD_extractLsb', W64.shr_eq, e,
+          BitVec.getLsbD_ushiftRight]
+        simp [hi, show start + i < w by omega]
+    · exact WK.abs_ofBV .u64 len hl _
   split
   · rename_i h
     apply BitVec.eq_of_getLsbD_eq; intro i hi
@@ -454,9 +806,10 @@ theorem WK.ofBool_abs : ∀ (k : WK), k.Fits 1 → ∀ b, k.abs 1 (WK.ofBool k b
   cases k <;> simp only [WK.ofBool] <;> try exact WK.abs_ofBV _ 1 hk _
   cases b <;> rfl
 
-/-- Bit `i`: within `u32`, a shift and a test of the low bit. -/
+/-- Bit `i`: within `u32` or `u64`, a shift and a test of the low bit. -/
 @[inline] def WK.bit (i : Nat) : (k : WK) → (w : Nat) → k.T w → Bool
   | .u32, w, a => if i < w then ((a : UInt32) >>> UInt32.ofNat i) &&& 1 != 0 else false
+  | .u64, w, a => if i < w then ((a : UInt64) >>> UInt64.ofNat i) &&& 1 != 0 else false
   | k, w, a => (k.abs w a).getLsbD i
 
 theorem and1_ne0 (x : UInt32) : (x &&& 1 != 0) = decide (x.toNat % 2 = 1) := by
@@ -468,19 +821,38 @@ theorem and1_ne0 (x : UInt32) : (x &&& 1 != 0) = decide (x.toNat % 2 = 1) := by
   · have : x &&& 1 = 1 := UInt32.toNat_inj.mp (by rw [h1, h]; rfl)
     rw [this, h]; rfl
 
+theorem and1_ne0_64 (x : UInt64) : (x &&& 1 != 0) = decide (x.toNat % 2 = 1) := by
+  have h1 : (x &&& 1).toNat = x.toNat % 2 := by
+    rw [UInt64.toNat_and, show (1 : UInt64).toNat = 1 from rfl, Nat.and_one_is_mod]
+  rcases Nat.mod_two_eq_zero_or_one x.toNat with h | h
+  · have : x &&& 1 = 0 := UInt64.toNat_inj.mp (by rw [h1, h]; rfl)
+    rw [this, h]; rfl
+  · have : x &&& 1 = 1 := UInt64.toNat_inj.mp (by rw [h1, h]; rfl)
+    rw [this, h]; rfl
+
 theorem WK.bit_abs (i : Nat) : ∀ (k : WK) (w : Nat), k.Fits w → ∀ a, WK.bit i k w a = (k.abs w a).getLsbD i := by
   intro k w hw a
   cases k <;> simp only [WK.bit]
-  simp only [WK.Fits] at hw
-  simp only [WK.abs, BitVec.getLsbD_setWidth]
-  split
-  · rename_i h
-    have hi : i < 32 := by omega
-    rw [and1_ne0, UInt32.toNat_shiftRight, UInt32.toNat_ofNat', Nat.mod_eq_of_lt (by omega : i < 2 ^ 32),
-      Nat.mod_eq_of_lt hi, BitVec.getLsbD, UInt32.toNat_toBitVec, Nat.testBit_eq_decide_div_mod_eq,
-      Nat.shiftRight_eq_div_pow]
-    simp [h]
-  · rename_i h; simp [h]
+  · simp only [WK.Fits] at hw
+    simp only [WK.abs, BitVec.getLsbD_setWidth]
+    split
+    · rename_i h
+      have hi : i < 32 := by omega
+      rw [and1_ne0, UInt32.toNat_shiftRight, UInt32.toNat_ofNat', Nat.mod_eq_of_lt (by omega : i < 2 ^ 32),
+        Nat.mod_eq_of_lt hi, BitVec.getLsbD, UInt32.toNat_toBitVec, Nat.testBit_eq_decide_div_mod_eq,
+        Nat.shiftRight_eq_div_pow]
+      simp [h]
+    · rename_i h; simp [h]
+  · simp only [WK.Fits] at hw
+    simp only [WK.abs, BitVec.getLsbD_setWidth]
+    split
+    · rename_i h
+      have hi : i < 64 := by omega
+      rw [and1_ne0_64, UInt64.toNat_shiftRight, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : i < 2 ^ 64),
+        Nat.mod_eq_of_lt hi, BitVec.getLsbD, UInt64.toNat_toBitVec, Nat.testBit_eq_decide_div_mod_eq,
+        Nat.shiftRight_eq_div_pow]
+      simp [h]
+    · rename_i h; simp [h]
 
 /-! ## The machine forms of the remaining operators -/
 
@@ -559,21 +931,27 @@ def WK.ShlZ : (k : WK) → (w v : Nat) → k.T w → Prop
   | .bv, _, v, a => a >>> v
 
 /-- Sign extension of a word that is already sign-extended (`WK.SExt`): to 32 bits within `u32`, the
-word itself; else `WK.sext`. -/
+word itself; from a `UInt32` to a `UInt64`, the machine sign extension of the word (`W64.sx`); else `WK.sext`. -/
 @[inline] def WK.sextS (k : WK) (w : Nat) (kv : WK) (v : Nat) (a : k.T w) : kv.T v :=
   match k, kv, a with
   | .u32, .u32, a => if v = 32 then (a : UInt32) else WK.sext .u32 w .u32 v a
+  | .u32, .u64, a => W64.sx a
   | k, kv, a => WK.sext k w kv v a
 
 theorem WK.sextS_abs : ∀ (k : WK) (w : Nat) (kv : WK) (v : Nat), k.Fits w → kv.Fits v → ∀ a, WK.SExt k w a →
     kv.abs v (WK.sextS k w kv v a) = (k.abs w a).signExtend v := by
   intro k w kv v hw hv a ha
   cases k <;> cases kv <;> simp only [WK.sextS] <;> try exact WK.sext_abs _ _ _ _ hw hv a
-  split
-  · rename_i h; subst h
+  · split
+    · rename_i h; subst h
+      simp only [WK.abs]
+      rw [BitVec.setWidth_eq]; exact ha
+    · exact WK.sext_abs _ _ _ _ hw hv a
+  · simp only [WK.SExt] at ha
+    simp only [WK.Fits] at hw hv
     simp only [WK.abs]
-    rw [BitVec.setWidth_eq]; exact ha
-  · exact WK.sext_abs _ _ _ _ hw hv a
+    rw [W64.sx_eq, setWidth_signExtend_of_le _ v 64 hv, congrArg (BitVec.signExtend v) ha,
+      signExtend_signExtend_of_le _ hw]
 
 /-- Concatenation with a high part of form `shl v` (its word is the part shifted up by `v`, zeros
 below): within `u32` at 32 bits, the word or-ed with the low part's `v` bits; else `WK.concat` of the
@@ -831,20 +1209,20 @@ def compileE {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (fm : List FForm)
     WK.full2 (fun _ x y => x.srem y) (fun p q => (p.toInt32 % q.toInt32).toUInt32)
       (fun p q => (p.toInt64 % q.toInt64).toUInt64) (WK.of w) w (fa env c s) (fb env c s)
   | _, @Expr.mulhss _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
-    WK.full2 (fun _ x y => mulhss x y) mulhss32 (fun p q => UInt64.ofBitVec (mulhss p.toBitVec q.toBitVec))
+    WK.full2 (fun _ x y => mulhss x y) mulhss32 W64.mulhss
       (WK.of w) w (fa env c s) (fb env c s)
   | _, @Expr.mulhsu _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
-    WK.full2 (fun _ x y => mulhsu x y) mulhsu32 (fun p q => UInt64.ofBitVec (mulhsu p.toBitVec q.toBitVec))
+    WK.full2 (fun _ x y => mulhsu x y) mulhsu32 W64.mulhsu
       (WK.of w) w (fa env c s) (fb env c s)
   | _, @Expr.mulhuu _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
-    WK.full2 (fun _ x y => mulhuu x y) mulhuu32 (fun p q => UInt64.ofBitVec (mulhuu p.toBitVec q.toBitVec))
+    WK.full2 (fun _ x y => mulhuu x y) mulhuu32 W64.mulhuu
       (WK.of w) w (fa env c s) (fb env c s)
   | _, @Expr.shl _ _ w v a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
-    WK.shift (fun _ x n => x <<< n) (· <<< ·) (WK.of w) w (WK.of v) v (fa env c s) (fb env c s)
+    WK.shift (fun _ x n => x <<< n) (· <<< ·) (· <<< ·) (WK.of w) w (WK.of v) v (fa env c s) (fb env c s)
   | _, @Expr.lshr _ _ w v a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
-    WK.shift (fun _ x n => x >>> n) (· >>> ·) (WK.of w) w (WK.of v) v (fa env c s) (fb env c s)
+    WK.shift (fun _ x n => x >>> n) (· >>> ·) (· >>> ·) (WK.of w) w (WK.of v) v (fa env c s) (fb env c s)
   | _, @Expr.ashr _ _ w v a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
-    WK.shift (fun _ x n => x.sshiftRight n) ashr32 (WK.of w) w (WK.of v) v (fa env c s) (fb env c s)
+    WK.shift (fun _ x n => x.sshiftRight n) ashr32 W64.ashr (WK.of w) w (WK.of v) v (fa env c s) (fb env c s)
   | _, @Expr.zext _ _ w v a => (compileE F fm a).map fun fa env c s =>
     WK.zext (WK.of w) w (WK.of v) v (fa env c s)
   | _, @Expr.sext _ _ w v a => match sextVar? fm a with
@@ -864,7 +1242,7 @@ def compileE {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (fm : List FForm)
     WK.cmp (fun _ x y => x.ult y) (fun p q => decide (p < q)) (fun p q => decide (p < q)) (WK.of w) w
       (fa env c s) (fb env c s)
   | _, @Expr.slt _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
-    WK.cmp (fun _ x y => x.slt y) slt32 (fun p q => p.toBitVec.slt q.toBitVec) (WK.of w) w
+    WK.cmp (fun _ x y => x.slt y) slt32 W64.slt (WK.of w) w
       (fa env c s) (fb env c s)
   | _, @Expr.bit _ _ w i a => (compileE F fm a).map fun fa env c s => WK.bit i (WK.of w) w (fa env c s)
   | _, .band a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s => fa env c s && fb env c s
@@ -1079,32 +1457,32 @@ theorem compileE_sound (hF : F.Sound I V Ok) {c : χ} {s : τ} (hs : Ok c s) {Γ
     rw [iha fa ha, ihb fb hb]; rfl
   | mulhss a b iha ihb =>
     intro f h; obtain ⟨fa, fb, ha, hb, rfl⟩ := opt2_some h
-    refine (WK.full2_abs mulhss32_eq (fun a b => UInt64.toBitVec_ofBitVec _) _ _ (WK.of_fits _) _ _).trans ?_
+    refine (WK.full2_abs mulhss32_eq W64.mulhss_eq _ _ (WK.of_fits _) _ _).trans ?_
     show mulhss (Rep.abs (fa env c s)) (Rep.abs (fb env c s)) = _
     rw [iha fa ha, ihb fb hb]; rfl
   | mulhsu a b iha ihb =>
     intro f h; obtain ⟨fa, fb, ha, hb, rfl⟩ := opt2_some h
-    refine (WK.full2_abs mulhsu32_eq (fun a b => UInt64.toBitVec_ofBitVec _) _ _ (WK.of_fits _) _ _).trans ?_
+    refine (WK.full2_abs mulhsu32_eq W64.mulhsu_eq _ _ (WK.of_fits _) _ _).trans ?_
     show mulhsu (Rep.abs (fa env c s)) (Rep.abs (fb env c s)) = _
     rw [iha fa ha, ihb fb hb]; rfl
   | mulhuu a b iha ihb =>
     intro f h; obtain ⟨fa, fb, ha, hb, rfl⟩ := opt2_some h
-    refine (WK.full2_abs mulhuu32_eq (fun a b => UInt64.toBitVec_ofBitVec _) _ _ (WK.of_fits _) _ _).trans ?_
+    refine (WK.full2_abs mulhuu32_eq W64.mulhuu_eq _ _ (WK.of_fits _) _ _).trans ?_
     show mulhuu (Rep.abs (fa env c s)) (Rep.abs (fb env c s)) = _
     rw [iha fa ha, ihb fb hb]; rfl
   | shl a b iha ihb =>
     intro f h; obtain ⟨fa, fb, ha, hb, rfl⟩ := opt2_some h
-    refine (WK.shift_abs u32_shl _ _ _ _ (WK.of_fits _) _ _).trans ?_
+    refine (WK.shift_abs u32_shl W64.shl_eq _ _ _ _ (WK.of_fits _) _ _).trans ?_
     show Rep.abs (fa env c s) <<< (Rep.abs (fb env c s)).toNat = _
     rw [iha fa ha, ihb fb hb]; exact BitVec.shiftLeft_eq'.symm
   | lshr a b iha ihb =>
     intro f h; obtain ⟨fa, fb, ha, hb, rfl⟩ := opt2_some h
-    refine (WK.shift_abs u32_shr _ _ _ _ (WK.of_fits _) _ _).trans ?_
+    refine (WK.shift_abs u32_shr W64.shr_eq _ _ _ _ (WK.of_fits _) _ _).trans ?_
     show Rep.abs (fa env c s) >>> (Rep.abs (fb env c s)).toNat = _
     rw [iha fa ha, ihb fb hb]; exact (BitVec.ushiftRight_eq' _ _).symm
   | ashr a b iha ihb =>
     intro f h; obtain ⟨fa, fb, ha, hb, rfl⟩ := opt2_some h
-    refine (WK.shift_abs ashr32_eq _ _ _ _ (WK.of_fits _) _ _).trans ?_
+    refine (WK.shift_abs ashr32_eq W64.ashr_eq _ _ _ _ (WK.of_fits _) _ _).trans ?_
     show (Rep.abs (fa env c s)).sshiftRight (Rep.abs (fb env c s)).toNat = _
     rw [iha fa ha, ihb fb hb]; rfl
   | zext v a iha =>
@@ -1169,7 +1547,7 @@ theorem compileE_sound (hF : F.Sound I V Ok) {c : χ} {s : τ} (hs : Ok c s) {Γ
     rw [iha fa ha, ihb fb hb]; rfl
   | slt a b iha ihb =>
     intro f h; obtain ⟨fa, fb, ha, hb, rfl⟩ := opt2_some h
-    refine (WK.cmp_abs slt32_eq (fun _ _ => rfl) _ _ _ _).trans ?_
+    refine (WK.cmp_abs slt32_eq W64.slt_eq _ _ _ _).trans ?_
     show (Rep.abs (fa env c s)).slt (Rep.abs (fb env c s)) = _
     rw [iha fa ha, ihb fb hb]; rfl
   | bit i a iha =>

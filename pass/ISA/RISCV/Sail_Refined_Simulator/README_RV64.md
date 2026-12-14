@@ -199,11 +199,12 @@ when the read's translation is Bare or a hit into RAM: the fill then changes not
 `FIface.wrCsr` hook; without it no load compiles. 63 kinds compile (RV64I without SYSTEM, the word forms, LD, LWU,
 SD, M and its word forms, FENCE), each proved equal to the compiler's code by `rfl` (`gen_NAME.eq`); the AMOs, LR/SC
 and the CSR and system instructions are refused and run on the slow path, as on `fast`. On the riscv-tests the
-generated functions take exactly the steps `fast`'s arms take. **Speed**: at 64 bits the compiler computes several
-mixed-width operations with `BitVec` (the sign extension of an immediate or of a 32-bit result, the extraction of a
-word, a shift by a 6-bit amount, a bit test, the signed compare, the high products), so 57 of the 63 functions use
-`BitVec` arithmetic: `generated` runs the four loops at 1.0 to 2.8 MIPS, against `fast`'s 40 to 60 run back to back
-on the same core (indicative). Its contract is not proved yet ("What is proved", above).
+generated functions take exactly the steps `fast`'s arms take. **Speed**: the 63 functions compute on `UInt32` and
+`UInt64` only: the compiler has machine forms at 64 bits (sign and zero extension, extraction, a bit test, a shift by
+a 6-bit amount, the signed compare and the high products, each proved by its lemma), and only a trap's value stays a
+`BitVec`, as the outcome holds it. `generated` runs the four loops at 36 to 72 MIPS (count 70 to 72, crc 60 to 66,
+memcpy 49 to 51, sort 36 to 37), against `fast`'s 55 to 71 run back to back on the same core; with `BitVec` at 64
+bits it ran them at 1.5 to 3.5 (indicative). Its contract is not proved yet ("What is proved", above).
 
 **riscv-tests** (`tests/rv64_riscv_tests.sh`, `tests/oracle_riscv_tests_rv64.tsv`): on the 192 RV64 programs in scope
 (rv64ui 52, rv64um 13, rv64ua 19, rv64uc 1 in `-p-` (physical) and `-v-` (virtual memory: the kernel in Supervisor
