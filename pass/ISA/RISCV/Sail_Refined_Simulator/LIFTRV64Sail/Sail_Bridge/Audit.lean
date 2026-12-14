@@ -713,6 +713,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.xlatNT
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.xlatWNT
 #audit_axioms LIFTRV64Sail.Sail_Bridge.StoreOK_of_bare
+#audit_axioms LIFTRV64Sail.Sail_Bridge.wr0_fill
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.amoOK
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.readSide
 #audit_axioms LIFTRV64Sail.Sail_Bridge.arch_wrMem_ok

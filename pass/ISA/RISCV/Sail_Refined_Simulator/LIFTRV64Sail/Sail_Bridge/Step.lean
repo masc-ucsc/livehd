@@ -20,7 +20,8 @@ interrupt assertion holds (`IntrOK`: S enabled or no interrupt delegated); when 
 misaligned or, with the fetch's translation Bare (`FetchBare`: Machine mode or `satp`'s mode Bare), reads its parcels
 from RAM outside the CLINT and the HTIF window (`FetchOK`); and for the instruction the step executes, its loads, LRs
 and stores at a physical address a covered translation gives (Bare, or Sv39 with the walk in RAM: `LoadOK`, `StoreOK`),
-in RAM outside those windows or 4 bytes in HTIF's window, its SC and AMO with the data translation Bare (`MemSide`). Every result is covered: a retired instruction, a trap of any cause (a
+in RAM outside those windows or 4 bytes in HTIF's window (an SC's too), its AMO with the data translation Bare
+(`MemSide`). Every result is covered: a retired instruction, a trap of any cause (a
 misaligned access, an illegal instruction, ECALL, EBREAK, a misaligned jump), delegated to Supervisor or not, MRET,
 SRET, SFENCE.VMA, a CSR access, WFI, an interrupt to Machine or to Supervisor, a misaligned fetch.
 
@@ -241,7 +242,7 @@ def MemSide (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
   | .LOAD imm rs1 _ _ w => LoadOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 64) w
   | .STORE imm _ rs1 w => StoreOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 64) w
   | .LOADRES _ _ rs1 w _ => LoadOK a (Arch_Model.rX_bits a rs1) w
-  | .STORECON _ _ _ rs1 w _ => memOK64 a w (Arch_Model.rX_bits a rs1) ∧ XlatBare a
+  | .STORECON _ _ _ rs1 w _ => StoreOK a (Arch_Model.rX_bits a rs1) w
   | .AMO _ _ _ _ rs1 w _ => AmoArch a (Arch_Model.rX_bits a rs1) w ∧ XlatBare a
   | .C_LW uimm rsc _ =>
     LoadOK a (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
