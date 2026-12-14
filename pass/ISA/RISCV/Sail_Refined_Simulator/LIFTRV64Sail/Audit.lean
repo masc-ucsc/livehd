@@ -9,6 +9,7 @@ theorems that need Sail's model (the bridge, `Sail_Bridge/`) are gated by `Sail_
 -/
 import LIFTRV64Sail.Run
 import LIFTRV64Sail.Arch_Facts.Fold
+import LIFTRV64Sail.Fast_Arch_Proof.Regs
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the control layer's entry points
@@ -322,3 +323,30 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.driverStep_fst
 #audit_axioms LIFTRV64Sail.Sail_Bridge.driverStep_mem
 #audit_axioms LIFTRV64Sail.Sail_Bridge.fold_fields
+-- the fast engine's register file: two `UInt32` halves per register, so a write allocates nothing; register
+-- numbers with their bound (Fast_Engine/State.lean, Fast_Engine/Tlb.lean, Fast_Arch_Proof/Regs.lean)
+#audit_axioms LIFTRV64Sail.Fast_Engine.and31_lt
+#audit_axioms LIFTRV64Sail.Fast_Engine.Reg.lo_toNat
+#audit_axioms LIFTRV64Sail.Fast_Engine.Reg.hi_toNat
+#audit_axioms LIFTRV64Sail.Fast_Engine.Reg.lo_lt
+#audit_axioms LIFTRV64Sail.Fast_Engine.Reg.hi_lt
+#audit_axioms LIFTRV64Sail.Fast_Engine.slot_lt
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.join_split
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.join_zero
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.Reg.eq_iff
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.Reg.ne_zero_iff
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.Reg.val_ne_zero
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.rget_eq
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.rset_eq
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.rgetN_set2
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.rgetN_rset
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.rget_rset
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.rget_rset_zero
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.viewX_rset
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.rgetN_xOfArch
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.viewX_xOfArch
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.rget_xOfArch_zero
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.regFin_toNat
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.setWidth5_toNat
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.rX_bits_view
+#audit_axioms LIFTRV64Sail.Fast_Arch_Proof.wX_bits_view
