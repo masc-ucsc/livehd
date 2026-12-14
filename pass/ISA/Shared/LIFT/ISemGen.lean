@@ -50,13 +50,14 @@ def compilerNames : List Name :=
   [``compileRunK, ``compileK, ``compileRun, ``compileS, ``compileE, ``sextVar?, ``shlVar?, ``formOf, ``FForm.val,
    ``WK.shr, ``WK.sextS, ``WK.concatS, ``opt2, ``opt3, ``Option.map, ``REnv.get, ``WK.of, ``WK.low2,
    ``WK.low1, ``WK.full2, ``WK.cmp, ``WK.shift, ``WK.zext, ``WK.sext, ``WK.extract, ``WK.concat,
-   ``WK.ofBool, ``WK.bit, ``WK.T, ``Rep, ``Word, ``LIFT.ISem.Sig]
+   ``WK.ofBool, ``WK.bit, ``WK.T, ``Rep, ``Word, ``LIFT.ISem.Sig, ``Expr.litBits?]
 
 /-- The compiler's functions that must not be left in a specialized function. -/
 def residueNames : List Name :=
   [``compileRunK, ``compileK, ``compileRun, ``compileS, ``compileE, ``sextVar?, ``shlVar?, ``formOf, ``FForm.val,
    ``WK.shr, ``WK.sextS, ``WK.concatS, ``opt2, ``opt3, ``REnv.get, ``WK.of, ``WK.low2, ``WK.low1,
-   ``WK.full2, ``WK.cmp, ``WK.shift, ``WK.zext, ``WK.sext, ``WK.extract, ``WK.concat, ``WK.ofBool, ``WK.bit]
+   ``WK.full2, ``WK.cmp, ``WK.shift, ``WK.zext, ``WK.sext, ``WK.extract, ``WK.concat, ``WK.ofBool, ``WK.bit,
+   ``Expr.litBits?]
 
 /-- A closed `UInt32` value as a literal (the kernel checks the `rfl` proof, so the evaluation is not
 trusted). -/

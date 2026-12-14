@@ -82,6 +82,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.ISem.mulhsu32_eq
 #audit_axioms LIFT.ISem.mulhuu32_eq
 #audit_axioms LIFT.ISem.compileE_sound
+-- a CSR write at a literal number compiles when the target makes it (`FIface.wrCsr`): the literal is the number
+#audit_axioms LIFT.ISem.Expr.litBits?_eval
 #audit_axioms LIFT.ISem.compileS_sound
 #audit_axioms LIFT.ISem.compileRun_sound
 -- the code in continuation style (each branch ends in a continuation, no outcome or state built where

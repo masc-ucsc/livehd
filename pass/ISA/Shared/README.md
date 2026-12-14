@@ -133,8 +133,11 @@ control: it fails the build if the tactic proves a wrong pairing. RISC-V route 1
 64, a `BitVec` above; a word stands for its low `w` bits (`WK.abs`). Each operator is one function, the
 machine operation where it is exact and the `BitVec` one otherwise, with one lemma (`WK.*_abs`). A
 target is an `FIface S C χ τ`: a context `χ` (the state before the instruction) and a state `τ`, read
-and changed in machine words, its memory accesses allowed to decline. `compileS t` is the code of a
-term (`none` for a constructor not compiled); `compileRun_sound`: under the target's interface lemmas
+and changed in machine words, its memory accesses allowed to decline. A target may also make a CSR
+write that a term names by a literal number (`FIface.wrCsr`, none by default): an ISA keeps effects
+`ISem` has no statement for at CSR numbers no instruction reaches (RV64: a translation's TLB fill before
+a read), and a target that can make such an effect in machine words names it there; the write may
+decline too. `compileS t` is the code of a term (`none` for a constructor not compiled); `compileRun_sound`: under the target's interface lemmas
 (`FIface.Sound F I V Ok`), when the code returns an outcome and a state, the term run on the view `V`
 gives the same outcome and the view of that state. `compileK t` is the same code in continuation
 style: each branch ends in a continuation, `k o s'` for the outcome and the state after or `kf ()`

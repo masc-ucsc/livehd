@@ -26,9 +26,10 @@ access), and `rdCsr` says which CSRs the target reads (`none`: not compiled). `F
 gives one lemma per operation: on states with `Ok`, the operation is `I`'s on the view `V`.
 
 **The compiler.** `compileE`, `compileS`, `compileRun`. `compileS t` is `none` when `t` has a
-constructor the compiler does not compile (the CSR reads and writes at computed numbers, the trap
-return, the privilege, the CSR access check, a CSR the target does not read): the caller runs such a
-term some other way. The code it gives returns `none` when a memory access declines.
+constructor the compiler does not compile (the CSR reads at computed numbers, the CSR writes but those
+at a literal number the target makes (`FIface.wrCsr`, none by default), the trap return, the privilege,
+the CSR access check, a CSR the target does not read): the caller runs such a term some other way. The
+code it gives returns `none` when a memory access or a CSR write the target makes declines.
 
 **The theorem** (`compileRun_sound`), by induction on `Expr` and `Stmt`: when the code returns an
 outcome and a state, the term run on the view gives the same outcome and the view of that state.
@@ -685,6 +686,11 @@ structure FIface (S : Sig) (C : Type) (χ τ : Type) where
   rdMem : χ → τ → (n : Nat) → Word S.xlen → Option (Word (8 * n))
   wrMem : χ → τ → (n : Nat) → Word S.xlen → Word (8 * n) → Option τ
   rdCsr : BitVec S.cw → Option (χ → τ → Word S.xlen)
+  /-- a write to the CSR `n` that a term names by a literal (`wrcsr (const n) v`), when the target makes it in
+  machine words (`none`, the default: not compiled); the write may decline (`none`), as a memory access may. An
+  ISA keeps effects `ISem` has no statement for at CSR numbers no instruction reaches (RISC-V RV64: the TLB fill
+  of a translation before a read), and a target that can make such an effect directly names it here. -/
+  wrCsr : BitVec S.cw → Option (χ → τ → Word S.xlen → Option τ) := fun _ => none
 
 /-- **The interface lemmas**: on states with `Ok`, each operation of `F` is `I`'s on the view `V`
 (one lemma per operation). -/
@@ -703,8 +709,23 @@ structure FIface.Sound {S : Sig} {C χ τ σ : Type} (F : FIface S C χ τ) (I :
     F.wrMem c s n a v = some s' → Ok c s' ∧ I.wrMem (V c s) n (Word.abs a) (Word.abs v) = (none, V c s')
   rdCsr : ∀ {c s} (n : BitVec S.cw) (f : χ → τ → Word S.xlen), Ok c s → F.rdCsr n = some f →
     Word.abs (f c s) = I.rdCsr (V c s) n
+  /-- a CSR write the target makes is `I`'s on the view; vacuous for a target without one (the default proof) -/
+  wrCsr : ∀ {c s} (n : BitVec S.cw) (f : χ → τ → Word S.xlen → Option τ) (v : Word S.xlen) (s' : τ), Ok c s →
+    F.wrCsr n = some f → f c s v = some s' → Ok c s' ∧ V c s' = I.wrCsr (V c s) n (Word.abs v) := by
+    intro _ _ _ _ _ _ _ h; cases h
 
 /-! ## The compiler -/
+
+/-- The value of an expression that is a literal (`const k`), else `none`: how the compiler finds the CSR number
+of a `wrcsr` at compile time. -/
+def Expr.litBits? {S : Sig} {Γ : List Ty} {w : Nat} : Expr S Γ (.bv w) → Option (BitVec w)
+  | .const k => some k
+  | _ => none
+
+theorem Expr.litBits?_eval {S : Sig} {C σ : Type} {I : Iface S C σ} {Γ : List Ty} {w : Nat} (env : Env Γ) (s : σ) :
+    ∀ (e : Expr S Γ (.bv w)) (k : BitVec w), e.litBits? = some k → e.eval I env s = k := by
+  intro e k h
+  cases e <;> simp_all [Expr.litBits?, Expr.eval]
 
 /-- Both results, or `none`. -/
 @[inline] def opt2 {α β γ : Type} (x : Option α) (y : Option β) (f : α → β → γ) : Option γ :=
@@ -877,7 +898,16 @@ def compileS {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (fm : List FForm)
     | some s' => fk env c s0 s'
     | none => none
   | _, .rdcsr _ _ => none
-  | _, .wrcsr _ _ _ => none
+  | _, .wrcsr n v k =>
+    match n.litBits? with
+    | some cn =>
+      match F.wrCsr cn with
+      | some fw => opt2 (compileE F fm v) (compileS F fm k) fun fv fk env c s0 s =>
+        match fw c s (fv env c s0) with
+        | some s' => fk env c s0 s'
+        | none => none
+      | none => none
+    | none => none
   | _, .xret _ => none
   | _, .illegal => some fun _ _ _ s => some (.illegal, s)
   | _, .wait => some fun _ _ _ s => some (.wait, s)
@@ -915,7 +945,16 @@ def compileK {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (ρ : Type) (fm :
     | some s' => ft env c s0 s' k kf
     | none => kf ()
   | _, .rdcsr _ _ => none
-  | _, .wrcsr _ _ _ => none
+  | _, .wrcsr n v t =>
+    match n.litBits? with
+    | some cn =>
+      match F.wrCsr cn with
+      | some fw => opt2 (compileE F fm v) (compileK F ρ fm t) fun fv ft env c s0 s k kf =>
+        match fw c s (fv env c s0) with
+        | some s' => ft env c s0 s' k kf
+        | none => kf ()
+      | none => none
+    | none => none
   | _, .xret _ => none
   | _, .illegal => some fun _ _ _ s k _ => k .illegal s
   | _, .wait => some fun _ _ _ s k _ => k .wait s
@@ -1248,7 +1287,27 @@ theorem compileS_sound (hF : F.Sound I V Ok) {c : χ} {s0 : τ} (h0 : Ok c s0) :
       rw [hwr]; exact he
     · simp at hr
   | rdcsr _ _ _ => intro fm f env s h; simp [compileS] at h
-  | wrcsr _ _ _ _ => intro fm f env s h; simp [compileS] at h
+  | wrcsr n v k ih =>
+    intro fm f env s h hfm hs o s' hr
+    simp only [compileS] at h
+    split at h
+    · rename_i cn hn
+      split at h
+      · rename_i fw hw
+        obtain ⟨fv, fk, hv, hk, rfl⟩ := opt2_some h
+        simp only at hr
+        split at hr
+        · rename_i s1 hm
+          obtain ⟨hs1, hv1⟩ := hF.wrCsr cn fw (fv env c s0) s1 hs hw hm
+          obtain ⟨hs', he⟩ := ih fm fk env s1 hk hfm hs1 hr
+          refine ⟨hs', ?_⟩
+          simp only [Stmt.exec]
+          rw [Expr.litBits?_eval _ _ n cn hn, ← compileE_sound hF h0 env hfm v fv hv]
+          show k.exec I (V c s0) (env.absF fm) (I.wrCsr (V c s) cn (Word.abs (fv env c s0))) = _
+          rw [← hv1]; exact he
+        · simp at hr
+      · simp at h
+    · simp at h
   | xret _ _ => intro fm f env s h; simp [compileS] at h
   | illegal =>
     intro fm f env s h hfm hs o s' hr
@@ -1329,7 +1388,21 @@ theorem compileK_eq : ∀ (fm : List FForm) {Γ : List Ty} (t : Stmt S C Γ),
     simp only [toK]
     split <;> rfl
   | rdcsr _ _ _ => rfl
-  | wrcsr _ _ _ _ => rfl
+  | wrcsr n v t ih =>
+    simp only [compileK, compileS, ih]
+    cases n.litBits? with
+    | none => rfl
+    | some cn =>
+      simp only
+      cases F.wrCsr cn with
+      | none => rfl
+      | some fw =>
+        simp only
+        cases compileE F fm v <;> cases compileS F fm t <;> try rfl
+        simp only [opt2, Option.map_some, Option.some.injEq]
+        funext env c s0 s k kf
+        simp only [toK]
+        split <;> rfl
   | xret _ _ => rfl
   | illegal => rfl
   | wait => rfl
