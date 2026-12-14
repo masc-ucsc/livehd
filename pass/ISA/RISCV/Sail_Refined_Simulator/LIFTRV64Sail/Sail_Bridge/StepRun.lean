@@ -100,51 +100,6 @@ theorem MemSide.inc {i : Arch_Model.Instr} (hm : MemSide a i) (b : Bool) :
     | exact ⟨hm.1.congr rfl, hm.2⟩
     | exact ⟨⟨MemOK.congr hm.1.mem rfl, hm.1.lo, hm.1.hi, hm.1.al⟩, hm.2⟩
 
-/-- On a fetch the bridge covers, the fetch's result does not look at `minstret_increment`. -/
-theorem fetch1_inc (hf : FetchOK a) (b : Bool) :
-    (Arch_Model.fetch { a with minstret_increment := b }).1 = (Arch_Model.fetch a).1 := by
-  have e1 : Arch_Model.currentlyEnabled { a with minstret_increment := b } .Ext_Zca =
-      Arch_Model.currentlyEnabled a .Ext_Zca := rfl
-  have e2 : ∀ p n, Arch_Model.mem_read { a with minstret_increment := b } .InstructionFetch p n =
-      Arch_Model.mem_read a .InstructionFetch p n := fun _ _ => rfl
-  unfold Arch_Model.fetch
-  simp only [e1]
-  split
-  · rfl
-  · rcases hf with hf | ⟨hfb, -, -⟩
-    · exfalso
-      rename_i hc
-      simp only [Misaligned] at hf
-      simp [hf] at hc
-    · have hfb' : FetchBare { a with minstret_increment := b } := hfb
-      simp only [arch_xlat_fetch hfb, arch_xlat_fetch hfb', e2]
-      cases Arch_Model.mem_read a .InstructionFetch a.pc 2 with
-      | Err e => rfl
-      | Ok ilo =>
-        by_cases hr : Arch_Model.isRVC ilo = true
-        · simp only [hr, ↓reduceIte]
-        · simp only [hr, Bool.false_eq_true, ↓reduceIte, arch_xlat_fetch hfb, arch_xlat_fetch hfb', e2]
-          cases Arch_Model.mem_read a .InstructionFetch (a.pc + 2#64) 2 <;> rfl
-
-/-- The class does not look at `minstret_increment`. -/
-theorem StepOK64.inc (hc : StepOK64 a) (b : Bool) : StepOK64 { a with minstret_increment := b } := by
-  have e1 : Arch_Model.dispatchInterrupt { a with minstret_increment := b } a.priv =
-      Arch_Model.dispatchInterrupt a a.priv := rfl
-  refine ⟨hc.intr, fun hd => ?_, fun i hi => ?_⟩
-  · rcases hc.fetch (e1 ▸ hd) with hm | ⟨hfb, hm, hm2⟩
-    · exact Or.inl hm
-    · exact Or.inr ⟨hfb, hm.congr rfl, fun hr => (hm2 hr).congr rfl⟩
-  · have e3 : instrOf { a with minstret_increment := b } = instrOf a := by
-      unfold instrOf
-      rw [e1]
-      cases hd : Arch_Model.dispatchInterrupt a a.priv with
-      | some q => rfl
-      | none =>
-        simp only
-        rw [fetch1_inc (hc.fetch hd) b]
-        rfl
-    exact (hc.mem i (e3 ▸ hi)).inc b
-
 /-- The facts of an executed instruction (`StepFacts`). -/
 theorem exec_facts {m : Arch_Model.Machine} {i : Arch_Model.Instr} (hi : covered i) (hs : ExecSide m i)
     (hn : m.nextPC.getLsbD 0 = false) (w : BitVec 32) :
@@ -175,75 +130,79 @@ theorem Rel.run_hart_active64 (h : Rel a s) (hc : StepOK64 a) (hdc : DecCov) (n 
     sail_simp64 [LeanRV64IMAC.Functions.run_hart_active, hp, hd, stepToSail]
   | none =>
     rw [hdi] at hd
-    have hf := h.fetch64 (hc.fetch hdi)
-    have hfr := arch_fetch_frame (hc.fetch hdi)
-    have hdec := h.decRegs
-    have hlp := h.lpad
-    have hz' := h.cE_Zca
+    obtain ⟨sf, hf, hrf⟩ := h.fetch64 (hc.fetch hdi)
+    have hmem := hc.mem
+    generalize hmf : (Arch_Model.fetch a).2 = mf at hrf hmem
+    have hdec := hrf.decRegs
+    have hlp := hrf.lpad
+    have hz' := hrf.cE_Zca
+    have hpcf := hrf.readReg .PC _ rfl
     cases hfa : (Arch_Model.fetch a).1 with
     | F_Error e addr =>
-      have hF : Arch_Model.fetch a = (.F_Error e addr, a) := Prod.ext hfa hfr
-      have ha : Arch_Model.run_hart_active a = (.Step_Fetch_Failure addr e, a) := by
+      have hF : Arch_Model.fetch a = (.F_Error e addr, mf) := Prod.ext hfa hmf
+      have ha : Arch_Model.run_hart_active a = (.Step_Fetch_Failure addr e, mf) := by
         simp only [Arch_Model.run_hart_active, hdi, hF]
       rw [ha]; rw [hfa] at hf
-      refine ⟨s, ?_, h, trivial⟩
+      refine ⟨sf, ?_, hrf, trivial⟩
       sail_simp64 [LeanRV64IMAC.Functions.run_hart_active, hp, hd, hf, ext_fetch_hook, fetchToSail, stepToSail]
     | F_RVC h16 =>
-      have hF : Arch_Model.fetch a = (.F_RVC h16, a) := Prod.ext hfa hfr
+      have hF : Arch_Model.fetch a = (.F_RVC h16, mf) := Prod.ext hfa hmf
       rw [hfa] at hf
-      cases hz : Arch_Model.currentlyEnabled a .Ext_Zca
-      · -- C off: an illegal instruction, the machine unchanged
-        have ha : Arch_Model.run_hart_active a = (.Step_Execute .Illegal_Instruction (h16.zeroExtend 32), a) := by
+      cases hz : Arch_Model.currentlyEnabled mf .Ext_Zca
+      · -- C off: an illegal instruction, the machine after the fetch
+        have ha : Arch_Model.run_hart_active a = (.Step_Execute .Illegal_Instruction (h16.zeroExtend 32), mf) := by
           simp only [Arch_Model.run_hart_active, hdi, hF, hz, Bool.false_eq_true, ite_false]
         rw [ha]
         have hdc' := ext_decode_compressed_eq_off hdec hz h16
         rw [hz] at hz'
-        have hfacts : StepFacts (.Step_Execute .Illegal_Instruction (h16.zeroExtend 32)) a := by
+        have hfacts : StepFacts (.Step_Execute .Illegal_Instruction (h16.zeroExtend 32)) mf := by
           simp [StepFacts]
-        refine ⟨s, ?_, h, hfacts⟩
+        refine ⟨sf, ?_, hrf, hfacts⟩
         sail_simp64 [LeanRV64IMAC.Functions.run_hart_active, hp, hd, hf, ext_fetch_hook, fetchToSail, stepToSail,
           sail_instr_announce, hdc', get_config_print_instr, hlp, hz', resToSail, zero_extend, Sail.BitVec.zeroExtend]
       · -- C on: the parcel's instruction, `nextPC` the next parcel
         have hi : instrOf a = some (Arch_Model.ext_decode_compressed h16) := by
-          simp only [instrOf, hdi, hfa, hz, ite_true]
-        have hm := (hc.mem _ hi).npc (a.pc + 2#64)
+          simp only [instrOf, hdi, hF, hz, ite_true]
+        have hm := (hmem _ hi).npc (mf.pc + 2#64)
         have hcov := hdc.cmp h16
-        have h1 : Rel (Arch_Model.set_next_pc a (a.pc + 2#64)) (s.setReg .nextPC (a.pc + 2#64)) := h.setNextPC _
-        have hside : ExecSide (Arch_Model.set_next_pc a (a.pc + 2#64)) (Arch_Model.ext_decode_compressed h16) :=
-          side_of_mem hm h.inv.pc0 hcov.2
+        have h1 : Rel (Arch_Model.set_next_pc mf (mf.pc + 2#64)) (St.setReg sf .nextPC (mf.pc + 2#64)) :=
+          hrf.setNextPC _
+        have hside : ExecSide (Arch_Model.set_next_pc mf (mf.pc + 2#64)) (Arch_Model.ext_decode_compressed h16) :=
+          side_of_mem hm hrf.inv.pc0 hcov.2
         obtain ⟨s2, hx, hr⟩ := exec_isem64 h1 hcov.1 hside
         have ha : Arch_Model.run_hart_active a =
-            (.Step_Execute (Arch_Model.execute (Arch_Model.set_next_pc a (a.pc + 2#64))
+            (.Step_Execute (Arch_Model.execute (Arch_Model.set_next_pc mf (mf.pc + 2#64))
               (Arch_Model.ext_decode_compressed h16)).1 (h16.zeroExtend 32),
-             (Arch_Model.execute (Arch_Model.set_next_pc a (a.pc + 2#64)) (Arch_Model.ext_decode_compressed h16)).2) := by
+             (Arch_Model.execute (Arch_Model.set_next_pc mf (mf.pc + 2#64))
+              (Arch_Model.ext_decode_compressed h16)).2) := by
           simp only [Arch_Model.run_hart_active, hdi, hF, hz, ite_true]
         rw [ha]
         have hdc' := ext_decode_compressed_eq_on hdec hz h16
         rw [hz] at hz'
-        refine ⟨s2, ?_, hr, exec_facts hcov.1 hside (add2_even _ h.inv.pc0) _⟩
+        refine ⟨s2, ?_, hr, exec_facts hcov.1 hside (add2_even _ hrf.inv.pc0) _⟩
         sail_simp64 [LeanRV64IMAC.Functions.run_hart_active, hp, hd, hf, ext_fetch_hook, fetchToSail, stepToSail,
-          sail_instr_announce, hdc', get_config_print_instr, hlp, hz', h.readReg .PC _ rfl, Sail.BitVec.addInt,
+          sail_instr_announce, hdc', get_config_print_instr, hlp, hz', hpcf, Sail.BitVec.addInt,
           BitVec.reduceOfInt, hx, zero_extend, Sail.BitVec.zeroExtend]
     | F_Base w =>
-      have hF : Arch_Model.fetch a = (.F_Base w, a) := Prod.ext hfa hfr
+      have hF : Arch_Model.fetch a = (.F_Base w, mf) := Prod.ext hfa hmf
       rw [hfa] at hf
-      have hi : instrOf a = some (Arch_Model.ext_decode a w) := by
-        simp only [instrOf, hdi, hfa]
-      have hm := (hc.mem _ hi).npc (a.pc + 4#64)
-      have hcov := hdc.base a w (fetch_base_low hfa)
-      have h1 : Rel (Arch_Model.set_next_pc a (a.pc + 4#64)) (s.setReg .nextPC (a.pc + 4#64)) := h.setNextPC _
-      have hside : ExecSide (Arch_Model.set_next_pc a (a.pc + 4#64)) (Arch_Model.ext_decode a w) :=
-        side_of_mem hm h.inv.pc0 hcov.2
+      have hi : instrOf a = some (Arch_Model.ext_decode mf w) := by
+        simp only [instrOf, hdi, hF]
+      have hm := (hmem _ hi).npc (mf.pc + 4#64)
+      have hcov := hdc.base mf w (fetch_base_low hfa)
+      have h1 : Rel (Arch_Model.set_next_pc mf (mf.pc + 4#64)) (St.setReg sf .nextPC (mf.pc + 4#64)) := hrf.setNextPC _
+      have hside : ExecSide (Arch_Model.set_next_pc mf (mf.pc + 4#64)) (Arch_Model.ext_decode mf w) :=
+        side_of_mem hm hrf.inv.pc0 hcov.2
       obtain ⟨s2, hx, hr⟩ := exec_isem64 h1 hcov.1 hside
       have ha : Arch_Model.run_hart_active a =
-          (.Step_Execute (Arch_Model.execute (Arch_Model.set_next_pc a (a.pc + 4#64)) (Arch_Model.ext_decode a w)).1 w,
-           (Arch_Model.execute (Arch_Model.set_next_pc a (a.pc + 4#64)) (Arch_Model.ext_decode a w)).2) := by
+          (.Step_Execute (Arch_Model.execute (Arch_Model.set_next_pc mf (mf.pc + 4#64)) (Arch_Model.ext_decode mf w)).1 w,
+           (Arch_Model.execute (Arch_Model.set_next_pc mf (mf.pc + 4#64)) (Arch_Model.ext_decode mf w)).2) := by
         simp only [Arch_Model.run_hart_active, hdi, hF]
       rw [ha]
       have hdc' := ext_decode_eq hdec w (fetch_base_low hfa)
-      refine ⟨s2, ?_, hr, exec_facts hcov.1 hside (add4_even _ h.inv.pc0) _⟩
+      refine ⟨s2, ?_, hr, exec_facts hcov.1 hside (add4_even _ hrf.inv.pc0) _⟩
       sail_simp64 [LeanRV64IMAC.Functions.run_hart_active, hp, hd, hf, ext_fetch_hook, fetchToSail, stepToSail,
-        sail_instr_announce, hdc', get_config_print_instr, hlp, h.readReg .PC _ rfl, Sail.BitVec.addInt,
+        sail_instr_announce, hdc', get_config_print_instr, hlp, hpcf, Sail.BitVec.addInt,
         BitVec.reduceOfInt, hx, zero_extend, Sail.BitVec.zeroExtend]
 
 /-! ## The step -/
@@ -263,12 +222,13 @@ macro_rules
 
 /-- **The step theorem**: on a step of the class (`StepOK64`), from every Sail state related to the machine, Sail's
 `try_step n true` succeeds, not waiting, in a state related to `Arch_Model.try_step`'s machine. -/
-theorem Rel.try_step64 (h : Rel a s) (hc : StepOK64 a) (hdc : DecCov) (n : Nat) :
+theorem Rel.try_step64 (h : Rel a s)
+    (hc : StepOK64 { a with minstret_increment := Arch_Model.should_inc_minstret a a.priv }) (hdc : DecCov) (n : Nat) :
     ∃ s', LeanRV64IMAC.Functions.try_step n true s = .ok false s' ∧ Rel (Arch_Model.try_step a).2 s' := by
   have hinc := h.should_inc_minstret a.priv
   have hp := h.readReg .cur_privilege _ rfl
   have h1 := h.setMinstretIncrement (Arch_Model.should_inc_minstret a a.priv)
-  have hc1 := hc.inc (Arch_Model.should_inc_minstret a a.priv)
+  have hc1 := hc
   obtain ⟨s2, hrun, h2, hfacts⟩ := h1.run_hart_active64 hc1 hdc n
   have hhs1 := h1.readReg .hart_state _ rfl
   dsimp only [Arch_Model.try_step]
@@ -370,7 +330,8 @@ theorem Rel.try_step64 (h : Rel a s) (hc : StepOK64 a) (hdc : DecCov) (n : Nat) 
         h4.readReg .minstret_increment _ rfl, zero_extend, Sail.BitVec.zeroExtend, he']
 
 /-- A step of the class is one the run can take (`StepAgree64`), given the decoders' coverage. -/
-theorem StepOK64.agree (hc : StepOK64 a) (hdc : DecCov) : StepAgree64 a :=
+theorem StepOK64.agree (hc : StepOK64 { a with minstret_increment := Arch_Model.should_inc_minstret a a.priv })
+    (hdc : DecCov) : StepAgree64 a :=
   fun _ h n => h.try_step64 hc hdc n
 
 end LIFTRV64Sail.Sail_Bridge

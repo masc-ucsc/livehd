@@ -161,7 +161,7 @@ counter `cnt` and fuel `n`, before HTIF's end, is a step of the class (`StepOK64
 def RunOK : Nat → Arch_Model.Machine → Nat → Prop
   | 0, _, _ => True
   | n + 1, m, cnt => m.htif.done = false →
-      StepOK64 m ∧ RunOK n (Arch_Model.driverStep m cnt).2.1 (Arch_Model.driverStep m cnt).2.2
+      StepOK64 { m with minstret_increment := Arch_Model.should_inc_minstret m m.priv } ∧ RunOK n (Arch_Model.driverStep m cnt).2.1 (Arch_Model.driverStep m cnt).2.2
 
 theorem run_done_eq (m : Arch_Model.Machine) (cnt n : Nat) (hd : m.htif.done = true) :
     driverRun m cnt (n + 1) = (m, n + 1, .done) := by
@@ -293,7 +293,7 @@ end is a step of the class (`StepOK64`) whose page-table fold holds the step's m
 def RunOKP : Nat → Std.HashMap Nat ByteArray → Arch_Model.Machine → Nat → Prop
   | 0, _, _, _ => True
   | n + 1, pages, m, cnt => m.htif.done = false →
-      StepOK64 m ∧ FoldOK pages m (Arch_Model.driverStep m cnt).1 (Arch_Model.driverStep m cnt).2.1 ∧
+      StepOK64 { m with minstret_increment := Arch_Model.should_inc_minstret m m.priv } ∧ FoldOK pages m (Arch_Model.driverStep m cnt).1 (Arch_Model.driverStep m cnt).2.1 ∧
       RunOKP n (LIFTRV64Sail.Run.fold pages m (Arch_Model.driverStep m cnt).1 (Arch_Model.driverStep m cnt).2.1).1
         (LIFTRV64Sail.Run.fold pages m (Arch_Model.driverStep m cnt).1 (Arch_Model.driverStep m cnt).2.1).2
         (Arch_Model.driverStep m cnt).2.2

@@ -7,7 +7,8 @@ result of a step at once. `Arch_Model.try_step` and Sail's `try_step n true` (wi
 things in the same order:
 1. `minstret_increment` from the counters' inhibit bit (`Rel.should_inc_minstret`);
 2. a pending interrupt (`Rel.dispatchInterrupt`), else the fetch (`Rel.fetch64`: a misaligned pc traps; else the
-   parcels are read from RAM, the fetch's translation Bare), the decoder (`ext_decode_eq`, `ext_decode_compressed_eq`), `nextPC` the next
+   parcels are translated, with their TLB fills, and read from RAM: `Rel.fetch64` gives a state related to the machine
+   after the fetch), the decoder (`ext_decode_eq`, `ext_decode_compressed_eq`), `nextPC` the next
    instruction, and `execute` (`exec_isem64`, `Exec.lean`);
 3. the result's handler: an interrupt's trap entry, to Machine or to Supervisor (`Rel.handle_interrupt_M`,
    `Rel.handle_interrupt_S`), a fault's (`Rel.handle_exception`, delegated or not), an ECALL's trap
@@ -17,8 +18,9 @@ things in the same order:
 
 **The class of steps** (`StepOK64`, a predicate on `Arch_Model`'s machine alone), in every privilege: Sail's
 interrupt assertion holds (`IntrOK`: S enabled or no interrupt delegated); when no interrupt is pending, a fetch that is
-misaligned or, with the fetch's translation Bare (`FetchBare`: Machine mode or `satp`'s mode Bare), reads its parcels
-from RAM outside the CLINT and the HTIF window (`FetchOK`); and for the instruction the step executes, its loads, LRs
+misaligned or whose translations the bridge covers (`XlatW`: Bare, or Sv39 with the walk in RAM) and whose parcels, at
+the physical addresses they give, are in RAM outside the CLINT and the HTIF window, the second parcel's translation on
+the machine after the first one's TLB fill (`FetchOK`); the instruction runs on the machine after the fetch's fills; and for the instruction the step executes, its loads, LRs
 and stores at a physical address a covered translation gives (Bare, or Sv39 with the walk in RAM: `LoadOK`, `StoreOK`),
 in RAM outside those windows or 4 bytes in HTIF's window (an SC's too), its AMO with the data translation Bare
 (`MemSide`). Every result is covered: a retired instruction, a trap of any cause (a
@@ -60,13 +62,18 @@ def Misaligned (a : Arch_Model.Machine) : Prop :=
 /-- **The fetch's translation is Bare**: Machine mode or `satp`'s mode Bare (`MPRV` does not apply to a fetch). -/
 def FetchBare (a : Arch_Model.Machine) : Prop := Arch_Model.translationMode a a.priv = .Bare
 
-/-- **A fetch the bridge covers**: a misaligned pc (Sail and `Arch_Model` both trap before they read), or, with the
-fetch's translation Bare, the parcels it reads in RAM outside the CLINT and the HTIF window (the second one only when
-the first is not compressed). -/
+/-- **A fetch the bridge covers**: a misaligned pc (Sail and `Arch_Model` both trap before they read), or the pc's
+translation covered (`XlatW`: Bare, or Sv39 with the walk in RAM) and, at the physical address it gives, the parcel in
+RAM outside the CLINT and the HTIF window; when that parcel is not compressed, the same for the second parcel, on the
+machine after the first translation's TLB fill. -/
 def FetchOK (a : Arch_Model.Machine) : Prop :=
   Misaligned a ∨
-    (FetchBare a ∧ MemOK a a.pc 2 ∧
-      (Arch_Model.isRVC (Arch_Model.readBytes a.mem 2 a.pc.toNat) = false → MemOK a (a.pc + 2#64) 2))
+    (XlatW a a.pc .InstructionFetch ∧
+      ∀ pa, Arch_Model.xlatPA a a.pc .InstructionFetch = .Ok pa → MemOK a pa 2 ∧
+        (Arch_Model.isRVC (Arch_Model.readBytes a.mem 2 pa.toNat) = false →
+          XlatW a (a.pc + 2#64) .InstructionFetch ∧
+          ∀ pa2, Arch_Model.xlatPA (Arch_Model.xlatFill a a.pc .InstructionFetch) (a.pc + 2#64) .InstructionFetch =
+            .Ok pa2 → MemOK a pa2 2))
 
 /-- `Arch_Model`'s fetch translation where it is Bare: the address, the machine unchanged. -/
 theorem arch_xlat_fetch (hb : FetchBare a) (v : BitVec 64) :
@@ -110,9 +117,14 @@ theorem Rel.fetch_mis (h : Rel a s) (hal : Misaligned a) :
   sail_simp64 [LeanRV64IMAC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hz,
     sail_access_eq, fetchToSail, excToSail, hb1, h2]
 
-theorem Rel.fetch_al (h : Rel a s) (hfb : FetchBare a) (hal : ¬ Misaligned a) (hm : MemOK a a.pc 2)
-    (hm2 : Arch_Model.isRVC (Arch_Model.readBytes a.mem 2 a.pc.toNat) = false → MemOK a (a.pc + 2#64) 2) :
-    LeanRV64IMAC.Functions.fetch () s = .ok (fetchToSail (Arch_Model.fetch a).1) s := by
+theorem Rel.fetch_al (h : Rel a s) (hal : ¬ Misaligned a) (hw : XlatW a a.pc .InstructionFetch)
+    (hw2 : ∀ pa, Arch_Model.xlatPA a a.pc .InstructionFetch = .Ok pa → MemOK a pa 2 ∧
+        (Arch_Model.isRVC (Arch_Model.readBytes a.mem 2 pa.toNat) = false →
+          XlatW a (a.pc + 2#64) .InstructionFetch ∧
+          ∀ pa2, Arch_Model.xlatPA (Arch_Model.xlatFill a a.pc .InstructionFetch) (a.pc + 2#64) .InstructionFetch =
+            .Ok pa2 → MemOK a pa2 2)) :
+    ∃ s', LeanRV64IMAC.Functions.fetch () s = .ok (fetchToSail (Arch_Model.fetch a).1) s' ∧
+      Rel (Arch_Model.fetch a).2 s' := by
   have hal : (Arch_Model.access a.pc 1 != 0#1 && !Arch_Model.currentlyEnabled a .Ext_Zca) = false := by
     simpa [Misaligned] using hal
   have h0 : a.pc[0] = false := by simpa using h.inv.pc0
@@ -126,51 +138,104 @@ theorem Rel.fetch_al (h : Rel a s) (hfb : FetchBare a) (hal : ¬ Misaligned a) (
     intro h1; rcases hal with h2 | h2
     · simp at h2; exact absurd h2 h1
     · simpa using h2
-  have hr0 := h.mem_read (AccessType.InstructionFetch ()) a.pc 2 hm.mmio_r hm.phys hm.ram
-  have ht0 := h.xlat_fetch hfb a.pc
-  have ht2 := h.xlat_fetch hfb (a.pc + 2#64)
-  cases hrvc : Arch_Model.isRVC (Arch_Model.readBytes a.mem 2 a.pc.toNat)
-  · have hm2 := hm2 hrvc
-    have hr2 := h.mem_read (AccessType.InstructionFetch ()) (a.pc + 2#64) 2 hm2.mmio_r hm2.phys hm2.ram
-    have ha : (Arch_Model.fetch a).1 = .F_Base (Arch_Model.readBytes a.mem 2 (a.pc + 2#64).toNat ++
-        Arch_Model.readBytes a.mem 2 a.pc.toNat) := by
-      unfold Arch_Model.fetch
-      simp only [hc, Bool.false_eq_true, ite_false, arch_xlat_fetch hfb, arch_mem_read_ifetch hm, hrvc,
-        arch_mem_read_ifetch hm2]
-    rw [ha]
-    have hrvc' : LeanRV64IMAC.Functions.isRVC (Arch_Model.readBytes a.mem 2 a.pc.toNat) = false := hrvc
+  have E1 := h.translateAddr_eq .InstructionFetch a.pc hw
+  obtain ⟨hfill1, hrel1⟩ := h.fill .InstructionFetch a.pc hw
+  rw [hfill1] at hrel1
+  simp only [accToSail] at E1
+  have hs1 := fill_same a a.pc .InstructionFetch
+  obtain ⟨t1, ht1⟩ := translateAddr_frame a a.pc .InstructionFetch
+  have hfa : Arch_Model.fetch a =
+      match Arch_Model.translateAddr a a.pc .InstructionFetch with
+      | (.Err e, m) => (.F_Error e m.pc, m)
+      | (.Ok ppclo, m) =>
+        match Arch_Model.mem_read m .InstructionFetch ppclo 2 with
+        | .Err e => (.F_Error e m.pc, m)
+        | .Ok ilo =>
+          if Arch_Model.isRVC ilo then (.F_RVC ilo, m)
+          else
+            match Arch_Model.translateAddr m (m.pc + 2#64) .InstructionFetch with
+            | (.Err e, m') => (.F_Error e (m.pc + 2#64), m')
+            | (.Ok ppchi, m') =>
+              match Arch_Model.mem_read m' .InstructionFetch ppchi 2 with
+              | .Err e => (.F_Error e (m.pc + 2#64), m')
+              | .Ok ihi => (.F_Base (ihi ++ ilo), m') := by
+    unfold Arch_Model.fetch
+    simp only [hc, Bool.false_eq_true, ite_false]
+    try rfl
+  rw [hfa]
+  have hxp : Arch_Model.xlatPA a a.pc .InstructionFetch = (Arch_Model.translateAddr a a.pc .InstructionFetch).1 := rfl
+  have hxf : Arch_Model.xlatFill a a.pc .InstructionFetch = (Arch_Model.translateAddr a a.pc .InstructionFetch).2 := rfl
+  rw [hxp, hxf] at hw2
+  have hwf : ∀ v, XlatW a v .InstructionFetch → XlatW (Arch_Model.translateAddr a a.pc .InstructionFetch).2 v
+      .InstructionFetch := fun v hv => hv.fill a.pc .InstructionFetch
+  generalize Arch_Model.translateAddr a a.pc .InstructionFetch = X1 at E1 hrel1 hs1 ht1 hw2 hwf
+  obtain ⟨r1, m1⟩ := X1
+  simp only at ht1 hrel1 hs1 hw2 hwf E1
+  have hpc : m1.pc = a.pc := by rw [ht1]
+  have hpc1 := hrel1.readReg .PC _ rfl
+  simp only [expect, hpc] at hpc1
+  cases r1 with
+  | Err e =>
+    simp only [hpc]
+    refine ⟨_, ?_, hrel1⟩
     sail_simp64 [LeanRV64IMAC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hz,
-      sail_access_eq, fetchToSail, h0, hal', ht0, hr0, hrvc', Sail.BitVec.addInt, ht2, hr2]
-  · have ha : (Arch_Model.fetch a).1 = .F_RVC (Arch_Model.readBytes a.mem 2 a.pc.toNat) := by
-      unfold Arch_Model.fetch
-      simp only [hc, Bool.false_eq_true, ite_false, arch_xlat_fetch hfb, arch_mem_read_ifetch hm, hrvc, ite_true]
-    rw [ha]
-    have hrvc' : LeanRV64IMAC.Functions.isRVC (Arch_Model.readBytes a.mem 2 a.pc.toNat) = true := hrvc
-    sail_simp64 [LeanRV64IMAC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hz,
-      sail_access_eq, fetchToSail, h0, hal', ht0, hr0, hrvc']
+      sail_access_eq, fetchToSail, h0, hal', E1, xaToSail, hpc1]
+  | Ok pa =>
+    obtain ⟨hm, hrest⟩ := hw2 pa rfl
+    have hm1 := hm.congr_mhc hs1
+    have hr0 := hrel1.mem_read (AccessType.InstructionFetch ()) pa 2 hm1.mmio_r hm1.phys hm1.ram
+    rw [hs1.mem] at hr0
+    simp only [arch_mem_read_ifetch hm1, hs1.mem, hpc]
+    cases hrvc : Arch_Model.isRVC (Arch_Model.readBytes a.mem 2 pa.toNat)
+    · obtain ⟨hW, hm2⟩ := hrest hrvc
+      have hW' := hwf _ hW
+      have E2 := hrel1.translateAddr_eq .InstructionFetch (a.pc + 2#64) hW'
+      obtain ⟨hfill2, hrel2⟩ := hrel1.fill .InstructionFetch (a.pc + 2#64) hW'
+      rw [hfill2] at hrel2
+      simp only [accToSail] at E2
+      have hs2 := fill_same m1 (a.pc + 2#64) .InstructionFetch
+      have hrvc' : LeanRV64IMAC.Functions.isRVC (Arch_Model.readBytes a.mem 2 pa.toNat) = false := hrvc
+      simp only [Bool.false_eq_true, ite_false]
+      have hm2t : ∀ pa2, (Arch_Model.translateAddr m1 (a.pc + 2#64) .InstructionFetch).1 = .Ok pa2 →
+          MemOK a pa2 2 := hm2
+      generalize Arch_Model.translateAddr m1 (a.pc + 2#64) .InstructionFetch = X2 at E2 hrel2 hs2 hm2t
+      obtain ⟨r2, m2⟩ := X2
+      simp only at hrel2 hs2 E2 hm2t
+      cases r2 with
+      | Err e =>
+        refine ⟨_, ?_, hrel2⟩
+        sail_simp64 [LeanRV64IMAC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hz,
+          sail_access_eq, fetchToSail, h0, hal', E1, xaToSail, hpc1, hr0, hrvc', Sail.BitVec.addInt, E2]
+      | Ok pa2 =>
+        have hm2' := ((hm2t pa2 rfl).congr_mhc hs1).congr_mhc hs2
+        have hr2 := hrel2.mem_read (AccessType.InstructionFetch ()) pa2 2 hm2'.mmio_r hm2'.phys hm2'.ram
+        rw [hs2.mem, hs1.mem] at hr2
+        simp only [arch_mem_read_ifetch hm2', hs2.mem, hs1.mem]
+        refine ⟨_, ?_, hrel2⟩
+        sail_simp64 [LeanRV64IMAC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hz,
+          sail_access_eq, fetchToSail, h0, hal', E1, xaToSail, hpc1, hr0, hrvc', Sail.BitVec.addInt, E2, hr2]
+    · have hrvc' : LeanRV64IMAC.Functions.isRVC (Arch_Model.readBytes a.mem 2 pa.toNat) = true := hrvc
+      simp only [ite_true]
+      refine ⟨_, ?_, hrel1⟩
+      sail_simp64 [LeanRV64IMAC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hz,
+        sail_access_eq, fetchToSail, h0, hal', E1, xaToSail, hpc1, hr0, hrvc']
 
-/-- **Sail's fetch is `Arch_Model`'s, under `Rel`**, on a fetch the bridge covers, in every privilege. -/
+/-- **Sail's fetch is `Arch_Model`'s, under `Rel`**, on a fetch the bridge covers, in every privilege and translation
+mode the bridge covers: the result, and a state related to `Arch_Model`'s machine after the fetch (its TLB fills). -/
 theorem Rel.fetch64 (h : Rel a s) (hf : FetchOK a) :
-    LeanRV64IMAC.Functions.fetch () s = .ok (fetchToSail (Arch_Model.fetch a).1) s := by
+    ∃ s', LeanRV64IMAC.Functions.fetch () s = .ok (fetchToSail (Arch_Model.fetch a).1) s' ∧
+      Rel (Arch_Model.fetch a).2 s' := by
   by_cases hal : Misaligned a
-  · exact h.fetch_mis hal
-  · rcases hf with hf | ⟨hfb, hm, hm2⟩
+  · have ha : (Arch_Model.fetch a).2 = a := by
+      unfold Arch_Model.fetch
+      have hc : (Arch_Model.access a.pc 0 != 0#1 ||
+          (Arch_Model.access a.pc 1 != 0#1 && !Arch_Model.currentlyEnabled a .Ext_Zca)) = true := by
+        simp only [Misaligned] at hal; rw [hal, Bool.or_true]
+      rw [hc]; rfl
+    exact ⟨s, h.fetch_mis hal, by rw [ha]; exact h⟩
+  · rcases hf with hf | ⟨hw, hw2⟩
     · exact absurd hf hal
-    · exact h.fetch_al hfb hal hm hm2
-
-/-- On a fetch the bridge covers, `Arch_Model`'s fetch leaves the machine alone (no TLB fill). -/
-theorem arch_fetch_frame (hf : FetchOK a) : (Arch_Model.fetch a).2 = a := by
-  unfold Arch_Model.fetch
-  split
-  · rfl
-  · rcases hf with hf | ⟨hfb, -, -⟩
-    · rename_i hc
-      exfalso
-      simp only [Misaligned] at hf
-      simp [hf] at hc
-    · simp only [arch_xlat_fetch hfb]
-      repeat' split
-      all_goals first | rfl | (rename_i heq; simp only [arch_xlat_fetch hfb, Prod.mk.injEq] at heq; obtain ⟨-, rfl⟩ := heq; rfl) | skip
+    · exact h.fetch_al hal hw hw2
 
 theorem low_of_append (ihi ilo : BitVec 16) (hr : ¬ Arch_Model.isRVC ilo = true) :
     (ihi ++ ilo).extractLsb 1 0 = 0b11#2 := by
@@ -230,10 +295,10 @@ def instrOf (a : Arch_Model.Machine) : Option Arch_Model.Instr :=
   match Arch_Model.dispatchInterrupt a a.priv with
   | some _ => none
   | none =>
-    match (Arch_Model.fetch a).1 with
-    | .F_Error _ _ => none
-    | .F_RVC h => if Arch_Model.currentlyEnabled a .Ext_Zca then some (Arch_Model.ext_decode_compressed h) else none
-    | .F_Base w => some (Arch_Model.ext_decode a w)
+    match Arch_Model.fetch a with
+    | (.F_Error _ _, _) => none
+    | (.F_RVC h, m) => if Arch_Model.currentlyEnabled m .Ext_Zca then some (Arch_Model.ext_decode_compressed h) else none
+    | (.F_Base w, m) => some (Arch_Model.ext_decode m w)
 
 /-- The memory part of the side condition (`ExecSide` without the jump targets, which hold of every decoded
 instruction from an even pc): loads and stores in RAM outside the windows or 4 bytes in HTIF's window, an AMO aligned
@@ -264,7 +329,7 @@ the instruction the step executes. -/
 structure StepOK64 (a : Arch_Model.Machine) : Prop where
   intr : IntrOK a
   fetch : Arch_Model.dispatchInterrupt a a.priv = none → FetchOK a
-  mem : ∀ i, instrOf a = some i → MemSide a i
+  mem : ∀ i, instrOf a = some i → MemSide (Arch_Model.fetch a).2 i
 
 /-- An interrupt delegated to Supervisor is taken from User or Supervisor mode with S enabled (under `IntrOK`: with
 `mideleg` 0 nothing is delegated). -/
