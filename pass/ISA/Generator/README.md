@@ -434,7 +434,8 @@ model with a profile (`Sail/intake/generate.sh --profile rv64imac`), the reading
   `Arch_Model`'s machine. The RV64 configuration (`LIFTRV64Sail/Sail_Bridge/ReadCfg.lean`, `sailRead64`) reads with
   Sail's state as the reference and the effects: `sailIface64` for both. The terms are syntax, so `Arch_Model` runs
   the same terms on its own machine. Sail's primitive actions are stepped through by the equations of `SailPrim s`
-  (assumed, about Sail alone) and equations proved for every state; the side condition `ReadSide` is RV32's kind.
+  (assumed in stage 1, about Sail alone; proved from the relation `Rel` in stage 2, `SailPrim.of_rel`) and equations
+  proved for every state; the side condition `ReadSide` is RV32's kind.
 - **No shared change.** `ISem`, `ISemRead`, `ISemTable` and `ISemBridge` are unchanged. The script gained a profile;
   its rv32imc output is the same. For RV64 it writes one dispatch per table (`semOf0` … `semOf10`, then `semOf`, the
   first that takes the instruction): Lean's `match` on one long table of rows grows faster than linearly (a 69-row
@@ -487,6 +488,12 @@ page walk and Sail's 64-entry TLB, `LIFTRV64Sail/Arch_Model/Vmem.lean`). The ins
 - **136 kinds, all proved** by the bridge's proof: the new SFENCE.VMA and SRET in the tables, FENCE after a case on
   FIOM (its FIOM-on case collapses by `simp`: every fence set is a barrier), SC after cases on its translation and its
   reservation check.
+- **Beyond the reading, by hand under `Rel`**: the per-instruction theorem for all 136 kinds (`exec_isem64`), the
+  step, Sv39 translation, the run over the runner's own loop with its page-table fold, and the start, so that from a
+  program image Sail's own start sequence and loop end as `Arch_Model`'s run does
+  (`lift_eq_sail_to_end_from_image64_run`), for runs whose every step is in the class `StepOK64`.
+  `../RISCV/Sail_Refined_Simulator/README_RV64.md` ("What is proved, and what is not") lists what the class leaves
+  out.
 
 | piece | hand-written | generated / read from Sail |
 |---|---|---|
@@ -495,6 +502,7 @@ page walk and Sail's 64-entry TLB, `LIFTRV64Sail/Arch_Model/Vmem.lean`). The ins
 | per-kind equation, Sail side | the cases before FENCE's, SC's, the CSR kinds' and MRET's proofs; FENCE's FIOM-on case | `sail_read64.<NAME>` (136 kinds), the bridge's proof |
 | configuration | the effect numbers (`ISemIface.lean`, `Sail_Bridge/Iface.lean`), the translation-aware `SailPrim`, `XlatOK`, `XlatNT`, `XlatWNT`, `AmoXlat`, `AmoOK`, SFENCE.VMA's `match` as an `if` | — |
 | control layer | S/U, delegation, SRET, the S-mode CSRs, Sv39 translation, the page walk and the TLB, fetch with translation, the AMO fix-ups | — |
+| the bridge beyond the reading | `Rel`, `SailPrim.of_rel`, the simulation, `exec_isem64`, the step, Sv39 translation, the run with the page-table fold, the start (`LIFTRV64Sail/Sail_Bridge/`) | the integer registers' lemmas (`Sail_Bridge/Gen/Xregs.lean`, `gen_xregs64.py`) |
 
 ## Can `Arch_Model` itself be generated from Sail's Lean output?
 
@@ -523,7 +531,8 @@ the decoder) is small and stays written by hand, mirroring Sail by name as now. 
 ## When
 
 - G2 is done (above). G5a is done (above); G5c stages 1 (RV64IMAC, Machine mode) and 2 (S, U, Sv39) are done
-  (above); G5b (RV32 for SoomRV) and G5c's later stages are next in the plan.
+  (above); G5b (RV32 for SoomRV) and G5c's later stages (F and D, then B, Zcb and
+  Zicond) are next.
 - G3 starts with or right after M4 (`Fast_Engine` covers what `Arch_Model` covers).
 - An ISA without a formal spec cannot use the generator. It gets a hand-written `Arch_Model` as its spec,
   or route 2, which derives the model from the RTL and needs no ISA spec.

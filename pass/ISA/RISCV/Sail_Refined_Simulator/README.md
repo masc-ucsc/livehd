@@ -3,9 +3,9 @@
 The main route. It turns the official RISC-V spec into a fast simulator, and proves each step of
 the way.
 
-This README is about RV32 (prefix `LIFTRVSail`). The route's second ISA configuration, RV64IMAC in Machine mode
-(milestone G5c, prefix `LIFTRV64Sail`), has its own README with its
-own "What is proved, and what is not": `README_RV64.md`.
+This README is about RV32 (prefix `LIFTRVSail`). The route's second ISA configuration, RV64IMAC with Machine,
+Supervisor and User modes and Sv39 (milestone G5c, prefix `LIFTRV64Sail`), has its own README with its own "What is
+proved, and what is not": `README_RV64.md`.
 
 ## What is proved, and what is not
 
