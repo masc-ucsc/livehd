@@ -10,8 +10,8 @@ six CSR kinds and MRET with Sail's CSR file and trap return, `Sys.lean`), the eq
 (`Decode*.lean`), and `SailPrim` proved from `Rel` with the pieces under it (`Rel.lean`, `Mem.lean`, `Csr.lean`,
 `Tlb.lean`, `PrimRel.lean`), trap entry and the clock (`Trap.lean`, `Clock.lean`), the simulation with HTIF
 (`Sim.lean`, `Device.lean`), `Arch_Model` = Sail per instruction (`Exec.lean`, `ExecPc.lean`), the decoders' kinds
-(`DecDefs.lean`, `DecodeCov.lean`), per step (`Step.lean`, `StepRun.lean`) and to the program's end (`RunEnd.lean`), and Sv39 translation
-(`Xlat.lean`, `XlatIdem.lean`).
+(`DecDefs.lean`, `DecodeCov.lean`), per step (`Step.lean`, `StepRun.lean`) and to the program's end (`RunEnd.lean`,
+`Fold.lean`), Sv39 translation (`Xlat.lean`, `XlatIdem.lean`), and the start (`Reset.lean`, `OracleStart.lean`).
 -/
 import LIFTRV64Sail.Sail_Bridge.Sys
 import LIFTRV64Sail.Sail_Bridge.Gen.Xregs
@@ -35,6 +35,8 @@ import LIFTRV64Sail.Sail_Bridge.DecodeCov
 import LIFTRV64Sail.Sail_Bridge.RunEnd
 import LIFTRV64Sail.Sail_Bridge.Xlat
 import LIFTRV64Sail.Sail_Bridge.XlatIdem
+import LIFTRV64Sail.Sail_Bridge.Reset
+import LIFTRV64Sail.Sail_Bridge.OracleStart
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -1092,3 +1094,92 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.driverStep_fst
 #audit_axioms LIFTRV64Sail.Sail_Bridge.driverStep_mem
 #audit_axioms LIFTRV64Sail.Sail_Bridge.fold_step
+-- the start: Sail's start sequence ends related to Arch_Model.init (Reset.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.readReg_isSome
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_writeReg
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.writeReg_apply
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_of
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_of
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_misa
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_mstatus
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_pc_reset_address
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_mcause
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_mseccfg
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_vcsr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_vtype
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_mhartid
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_plat_ram_base
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_plat_ram_size
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_plat_rom_base
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_plat_rom_size
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_plat_clint_base
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_readReg_plat_clint_size
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.bind_pure_apply
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.pure_apply
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.cE_Zicboz
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.cE_Zicbom
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.cE_Sstc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.cE_Zkr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.cE_S_of
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.cE_U_of
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.legalize_senvcfg_zero
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.legalize_menvcfg_zero
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.legalize_mseccfg_zero
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.to_bits_checked_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tbc_0_32
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tbc_0_64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tbc_4096_64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tbc_ram
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tbc_clint_base
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tbc_clint_size
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.legalize_senvcfg_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.legalize_menvcfg_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.legalize_mseccfg_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tbc_0_32_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tbc_0_64_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tbc_4096_64_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tbc_ram_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tbc_clint_base_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tbc_clint_size_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.sail_model_init_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.intRange_loop
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.forIn'_setReg
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.reset_pmp_ex
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.csr_misa
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.csr_mcause
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.csr_mstatus
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.csr_misa_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.csr_mcause_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.csr_mstatus_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.config_is_valid_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.config_is_valid_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.reset_misa_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.reset_misa_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.reset_pmp_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.reset_pmp_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.sail_model_init_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.wX_bind
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.trunc_64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.tlbToSail_empty
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.pc_even
+#audit_axioms LIFTRV64Sail.Sail_Bridge.startSeq_rel
+-- the oracle's start state: its registers, its memory with the whole RAM filled, the start from it (OracleStart.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.pagesOfImage_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.initMemAt_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.zeroPage_size
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.getD_size
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.pstep_ok
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.get!_set!
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.zeroPage_get!
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.memOfPages_pstep
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.MemRel.step
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.MemRel.seg
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.MemRel.segs
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.ite_eq_left_of
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.ite_eq_right_of
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.foldl_insert_range
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Start.MemRel.fill
+#audit_axioms LIFTRV64Sail.Sail_Bridge.initMem_ram
+#audit_axioms LIFTRV64Sail.Sail_Bridge.initRegs_atReset_at
+#audit_axioms LIFTRV64Sail.Sail_Bridge.initRegs_atReset
+#audit_axioms LIFTRV64Sail.Sail_Bridge.oracle_start_rel
