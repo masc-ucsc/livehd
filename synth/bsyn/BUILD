@@ -1,0 +1,93 @@
+# This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//tools:copt_default.bzl", "COPTS")
+load("//tools:regression.bzl", "cc_test", "py_test")
+
+genrule(
+    name = "bsyn_salt",
+    srcs = glob(["*.cpp", "*.hpp"], exclude = ["bsyn_salt.hpp", "*_test.cpp", "*_smoke.cpp"]),
+    outs = ["bsyn_salt.hpp"],
+    visibility = ["//visibility:public"],
+    cmd = "h=$$(cat $(SRCS) | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16); " +
+          "printf '#pragma once\n#include <cstdint>\n" +
+          "namespace livehd::bsyn { inline constexpr uint64_t kBsynSrcSalt = 0x%sULL; }\n' \"$$h\" > $@",
+)
+
+cc_library(
+    name = "backseed",
+    srcs = ["backseed.cpp", "seed_proof.cpp"],
+    hdrs = ["backseed.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pass/tmap:mapper",
+        "//pass/synth",
+        "//pass/usyn:usyn_logic",
+        "@cvc5//:sat_solver",
+        "//pass/usyn:usyn_semantic",
+    ],
+)
+
+cc_test(
+    name = "backseed_test",
+    srcs = ["backseed_test.cpp"],
+    copts = COPTS,
+    deps = [":backseed", "//pass/tmap:mapper", "//pass/tmap:test_library", "@googletest//:gtest_main"],
+)
+
+cc_library(
+    name = "backrequest",
+    srcs = ["backrequest.cpp"],
+    hdrs = ["backrequest.hpp", "backwire.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    deps = ["//pass/tmap:mapper", "//pass/tmap:paired_cells", "//pass/usyn:usyn_logic"],
+)
+
+cc_test(
+    name = "backrequest_test",
+    srcs = ["backrequest_test.cpp"],
+    copts = COPTS,
+    deps = [":backrequest", "//pass/tmap:mapper", "//pass/tmap:test_library", "@googletest//:gtest_main"],
+)
+
+cc_library(
+    name = "bsyn",
+    srcs = ["backcache.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "geometry.cpp"],
+    hdrs = ["backcache.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":backrequest",
+        ":backseed",
+        "//core",
+        "//pass/usyn:usyn_semantic",
+        "//pass/tmap:design_fanout",
+        "//pass/tmap:mapper",
+        "//pass/tmap:paired_cells",
+        "//graph",
+        "//pass/synth",
+        "//pass/timing:bind_graph",
+        "//pass/timing:timing_report",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
+    name = "backsynth_test",
+    srcs = ["backsynth_test.cpp"],
+    copts = COPTS,
+    deps = [":bsyn", "//pass/tmap:mapper", "//graph", "//pass/tmap:test_library", "@googletest//:gtest_main"],
+)
+
+py_test(
+    name = "mapper_smoke",
+    srcs = ["mapper_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+    legacy_create_init = 0,
+)

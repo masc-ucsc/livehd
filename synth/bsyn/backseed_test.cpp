@@ -1,0 +1,96 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "backseed.hpp"
+
+#include "gtest/gtest.h"
+#include "pass/tmap/test_library.hpp"
+#include "truth.hpp"
+
+namespace livehd::bsyn {
+namespace {
+using synth::Lnet;
+
+TEST(Backseed, CompleteBoundary) {
+  Lnet net;
+  auto a = net.add_input("a");
+  auto b = net.add_input("b");
+  net.add_input("unused");
+  auto k = net.add_latch("qn", '1');
+  auto j = net.add_latch("q", '0');
+  auto x = net.add_lut({a, net.latch(k).q}, Lnet::kXor2);
+  auto y = net.add_lut({b, net.latch(j).q}, Lnet::kAnd2);
+  auto nx = net.add_lut({x}, Lnet::kNot);
+  net.set_latch_input(k, nx);
+  net.set_latch_input(j, y);
+  net.add_output(x, "x");
+  net.add_output(nx, "nx");
+  net.add_output(Lnet::kConst0, "zero");
+  net.add_output(y, "reset");
+  synth::Source_state_table table;
+  for (unsigned i = 0; i < 3; ++i) {
+    synth::Source_state s;
+    s.node = 42 + i;
+    s.role = synth::State_role::register_candidate;
+    s.bits = s.stages = 1;
+    s.translated_bits = i < 2;
+    s.neg_clock = i == 0;
+    s.async_reset = true;
+    s.clock.node = 99;
+    s.clock.bits = 1;
+    s.clock.present = true;
+    table.sources.push_back(s);
+  }
+  table.bits.push_back({
+      1, 0, 0, j, "b", {net.latch(j).q, false},
+           {             y, false}
+  });
+  table.bits.push_back({
+      0, 0, 0, k, "a", {net.latch(k).q, false},
+           {            nx,  true}
+  });
+  for (bool native : {true, false}) {
+    auto lib = tmap::test::library_of(native ? tmap::test::rich_library() : tmap::test::nand_library());
+    for (const auto mode : {"native", "raw", "balanced", "clean", "no_mux", "no_resub"}) {
+      usyn::Budget work{usyn::unlimited_work};
+      std::string why;
+      auto seed = build_backseed(net, table, native, mode, work, why);
+      ASSERT_TRUE(seed) << mode << " " << why;
+      const auto& r = seed->region;
+      ASSERT_EQ(r.source.sources.size(), 3u);
+      EXPECT_TRUE(r.source.sources[0].async_reset);
+      EXPECT_EQ(r.state_bits, (std::vector<uint32_t>{1, 0}));
+      EXPECT_NE(r.domains[0], r.domains[1]);
+      EXPECT_EQ(r.logic.state[0].init, '1');
+      EXPECT_EQ(r.logic.state[1].init, '0');
+      EXPECT_EQ(seed->literal(r.logic.state[0].d), seed->subject.outputs[0]);
+      const std::vector<uint64_t> inputs{tmap::kVar[0], tmap::kVar[1], tmap::kVar[2], tmap::kVar[3], tmap::kVar[4]};
+      const uint64_t u = tmap::kVar[0] ^ tmap::kVar[3], v = tmap::kVar[1] & tmap::kVar[4];
+      const std::vector<uint64_t> expected{u, ~u, 0, v, ~u, v};
+      EXPECT_EQ(tmap::test::simulate(seed->subject, inputs), expected);
+      auto mapped = map(seed->subject, lib, {});
+      ASSERT_TRUE(mapped.ok) << mapped.reason;
+      EXPECT_EQ(tmap::test::simulate(mapped.netlist, lib.cells(), inputs), expected);
+      seed->cover = mapped.roots;
+      if (std::string_view(mode) == "native" && !seed->cover.empty()) {
+        // Inner peephole gates need a reconstructed function.
+        seed->cover.front() = tmap::Map_result::kNoRoot;
+      }
+      EXPECT_TRUE(seed->bind_cover(mapped.netlist, lib));
+      for (uint32_t n = 0; n < seed->subject.nodes.size(); ++n) {
+        for (unsigned t = 0; t < 2; ++t) {
+          EXPECT_EQ(seed->literal(seed->signal(2 * n + t)), 2 * n + t);
+        }
+      }
+      EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+      std::swap(mapped.netlist.outputs[0], mapped.netlist.outputs[1]);
+      EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::different);
+    }
+  }
+  std::string why;
+  usyn::Budget none{0}, work{usyn::unlimited_work};
+  EXPECT_FALSE(build_backseed(net, table, true, "balanced", none, why));
+  EXPECT_FALSE(usyn::import_semantic_region(net, table, synth::State_target::cmos, work).region);
+  table.bits[1].latch = j;
+  EXPECT_FALSE(build_backseed(net, table, true, "balanced", work, why));
+}
+}  // namespace
+}  // namespace livehd::bsyn

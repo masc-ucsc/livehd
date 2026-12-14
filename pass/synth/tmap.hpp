@@ -12,9 +12,16 @@
 #include "lnet.hpp"
 #include "region_qor.hpp"
 
+namespace livehd::partition {
+enum class Flatten_mode;
+}
+
 namespace livehd::synth {
 
+struct State_options;
+
 struct Depth_feedback;
+struct Backsynth_seeds;
 struct Physical_record;  // physical_record.hpp
 
 struct Tmap_options {
@@ -58,6 +65,11 @@ struct Tmap_options {
   // The post-cover peephole of the native mapper (pass/tmap; the ABC provider ignores it) that replaces small mapped
   // cones and absorbs inverters when area drops (synth.tmap_peephole; pass.usyn and lhd synth turn it on by default).
   bool peephole = false;
+  std::shared_ptr<const State_options> seed_state;
+  partition::Flatten_mode seed_flatten{};
+  bool seed_unroll = false, seed_specialize = true;
+  std::string backsynth_seed = "off";
+  bool prove_seed = false;
   std::string reg_margin = "auto";  // `auto` or non-negative ps
   uint32_t area_relax_pct = 200;    // slack-to-area `&nf -R` remap cap; 0 disables
   // GIA commands run on the handed-over network just before the mapper, `;`
@@ -80,6 +92,7 @@ struct Tmap_options {
 };
 
 struct Mapped_design {
+  std::shared_ptr<Backsynth_seeds> backsynth_seeds;
   hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> top;
   std::vector<Region_qor> regions;

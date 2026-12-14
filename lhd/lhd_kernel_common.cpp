@@ -1892,8 +1892,8 @@ void check_known_set_passes(const Options& opts) {
                                     "opentimer.*)",
                                     known)};
       }
-      if (opt->kind == Synth_set_option::Kind::mapper && find_mapper(value) == nullptr) {
-        throw Lhd_error{"usage", std::format("synth.mapper expects abc|usyn, got '{}'", value),
+      if (opt->kind == Synth_set_option::Kind::mapper && synth_mapper(value) == nullptr) {
+        throw Lhd_error{"usage", std::format("synth.mapper expects abc|usyn|bsyn, got '{}'", value),
                         value == "synth" ? "the unate-synthesis mapper was renamed: use --set synth.mapper=usyn" : ""};
       }
       if (opt->kind == Synth_set_option::Kind::source_only) {

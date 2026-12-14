@@ -51,6 +51,13 @@ struct Match {
   uint16_t neg = 0;
 };
 
+// Disjoint product/sum groups in canonical order for 7..9 input cuts.
+struct Grouped_shape {
+  uint64_t truth;
+  Match match;
+};
+std::optional<Grouped_shape> grouped_shape(std::span<const uint64_t> words, unsigned pins);
+
 class Match_library {
 public:
   // `timing` may be null (or carry no table for these cells): every pin then has unit delay. nullopt with `why`

@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -15,6 +16,8 @@
 namespace livehd::timing::fast {
 
 class Engine;
+// The same footprint and load estimate is used by full and journaled trials.
+Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate);
 struct Bound_graph;
 struct Fanout_binding;
 // Summarizes an evaluated engine and traces only the worst setup path. Times are in ps.
@@ -84,7 +87,12 @@ public:
   Synth_timing(const Synth_timing&) = delete;
   Synth_timing& operator=(const Synth_timing&) = delete;
 
-  void evaluate();
+  // Reuse the parsed Liberty corners and rebind every occurrence and SDC
+  // object. The caller keeps the same Report_inputs and may adjust only the
+  // newly constructed wires, once, before the full setup and hold evaluation.
+  using Wire_adjust = std::function<void(const Bound_graph&, Wire_model&)>;
+  void rebind(hhds::Graph& top, const Report_inputs& inputs, const Wire_adjust& adjust = {}, Fanout_binding* fanout = nullptr);
+  void evaluate(const Wire_adjust& adjust = {});
   [[nodiscard]] Engine& engine();
   [[nodiscard]] const Bound_graph& bound() const;
   // What the constraint reader and the binding could not honor.

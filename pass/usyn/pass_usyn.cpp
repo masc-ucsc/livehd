@@ -16,6 +16,7 @@
 
 #include "artifact.hpp"
 #include "depth_choices.hpp"
+#include "design_prepare.hpp"
 #include "design_synth.hpp"
 #include "domino_bundle.hpp"
 #include "domino_reference.hpp"
@@ -299,6 +300,17 @@ bool read_options(const Eprp_var& var, Options& options) {
   mapping.depth_protect |= mapping.adaptive_cuts;
   if (!read("tmap_wire_cost", "0", mapping.wire_cost) || mapping.wire_cost > 100) {
     return invalid_option("tmap_wire_cost", "an integer in [0, 100]");
+  }
+  if (!flag("backsynth_prove", mapping.prove_seed, "false")) {
+    return false;
+  }
+  mapping.backsynth_seed = var.get_stage("backsynth_seed", "off");
+  const auto& seed_mode = mapping.backsynth_seed;
+  if (seed_mode != "off"
+      && (options.tmap != "native"
+          || (seed_mode != "native" && seed_mode != "usyn" && seed_mode != "balanced" && seed_mode != "raw" && seed_mode != "clean" && seed_mode != "no_mux"
+              && seed_mode != "no_resub"))) {
+    return invalid_option("backsynth_seed", "off or, with native tmap, raw|balanced|clean|no_mux|no_resub|usyn|native");
   }
   if (const auto v = var.get_stage("tmap_peephole", "true"); v == "true" || v == "false") {
     mapping.peephole = v == "true";
@@ -912,6 +924,8 @@ void Pass_usyn::setup() {
   m.add_label_optional("depth_max", "Native logic depth goal in gates (0 off)", "0");
   m.add_label_optional("depth_protect", "Protect per-output required times during native recovery", "false");
   m.add_label_optional("tmap_wire_cost", "tmap=native price per live net in percent of inverter area, 0 disables distribution cost", "0");
+  m.add_label_optional("backsynth_prove", "Prove the seed against each original mapped blast with shared PI and Q bits", "false");
+  m.add_label_optional("backsynth_seed", "Direct mapped XAG seed with native tmap: off|raw|balanced|clean|no_mux|no_resub|usyn|native", "off");
   m.add_label_optional("tmap_peephole", "tmap=native: replace small mapped cones and absorb inverters after covering when area drops (on by default since 2026-12-11)", "true");
   m.add_label_optional("io_load", "load in fF on a primary output for tmap sizing; negative = one typical input pin", "-1");
   m.add_label_optional("threads", "INTERNAL shared worker setting; USYN currently serializes synthesis", "1");
@@ -1227,7 +1241,92 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     options.design.measured = options.record;
     options.design.timing_window_percent = options.mapping.timing_window_percent;
   }
+  const auto publish = [&](hhds::GraphLibrary& source) {
+    if (!output.empty()) {
+      auto& destination = livehd::Hhds_graph_library::instance(output);
+      if (std::find_if(var.graphs.begin(), var.graphs.end(), [&](const auto& g) { return g && g->get_io()->get_library() == &destination; })
+          != var.graphs.end()) {
+        livehd::diag::err("pass.usyn", "output-is-input", "io").msg("USYN output library must differ from the source library").fatal();
+      }
+      for (const auto gid : destination.all_gids()) {
+        destination.delete_graphio(destination.find_io(gid));
+      }
+      if (!livehd::copy_with_callees(destination, source, top->get_name())) {
+        livehd::diag::err("pass.usyn", "publish-failed", "internal").msg("could not publish USYN output").fatal();
+      }
+    }
+  };
+  const auto record_cover = [&](const livehd::synth::Mapped_design* mapped) {
+    // The covers of the selected mapping go to the workdir physical record: a placement of
+    // this design measures at those roots. A mapper that keeps no cover (ABC) writes nothing.
+    if (mapped && !options.design.cache.directory.empty()
+        && std::any_of(mapped->regions.begin(), mapped->regions.end(), [](const auto& q) { return !q.structure.empty(); })) {
+      const auto directory = options.design.cache.directory.string();
+      // An unreadable record was not loaded for the mapping and starts again here: it is advice, never an input a
+      // result needs.
+      auto record = options.record ? *options.record : livehd::synth::Physical_record{};
+      bool changed = false;
+      int wired = 0;
+      for (const auto& q : mapped->regions) {
+        wired += q.wired;
+        if (!q.structure.empty()) {
+          changed |= record.mapped(q.module, q.structure, q.cover);
+        }
+      }
+      if (wired > 0) {
+        std::print("pass.usyn: {} cell(s) mapped with the wire the workdir physical record measured\n", wired);
+      }
+      try {
+        if (changed) {
+          record.save(directory);
+        }
+      } catch (const std::runtime_error& error) {
+        livehd::diag::warn("pass.usyn", "physical-record", "io").msg("{}", error.what()).emit();
+      }
+    }
+  };
   options.mapping.feedback = var.depth_feedback;
+  if (options.mapping.backsynth_seed != "off") {
+    options.mapping.peephole &= options.mapping.backsynth_seed == "native";
+    if (options.physical != "none" || options.mapping.choices.limit) {
+      livehd::diag::err("pass.usyn", "backsynth-mode", "unsupported").msg("direct XAG seeds require CMOS without depth choices").emit();
+      return;
+    }
+  }
+  if (options.mapping.backsynth_seed != "off" && options.mapping.backsynth_seed != "usyn" && options.mapping.backsynth_seed != "native") {
+    auto& mapping = options.mapping;
+    const auto& d = options.design;
+    const std::string name(top->get_name());
+    mapping.seed_state = std::make_shared<livehd::synth::State_options>(livehd::synth::State_options{.state_sweep = d.state_sweep,
+                                                                                                     .merge_registers = d.merge_registers,
+                                                                                                     .flat_sweep = d.flat_sweep,
+                                                                                                     .clock_gate = d.clock_gate,
+                                                                                                     .clock_gate_min_bits = d.clock_gate_min_bits,
+                                                                                                     .clock_gate_depth = d.clock_gate_depth,
+                                                                                                     .top = name});
+    mapping.seed_flatten = d.flatten;
+    mapping.seed_unroll = d.unroll_carry;
+    mapping.seed_specialize = d.specialize;
+    mapping.admission = [&](std::string_view) { return work.admission(); };
+    auto result = livehd::synth::technology_map(options.tmap, top, mapping);
+    if (!result.design) {
+      livehd::diag::err("pass.usyn", "backseed-refused", "unsupported").msg("direct XAG mapping failed: {}", result.reason).emit();
+      return;
+    }
+    record_cover(result.design.get());
+    var.backsynth_seeds = result.design->backsynth_seeds;
+    // A direct seed has no native decision report: drop an earlier run's, so no reader takes it for this one.
+    std::error_code stale_ec;
+    fs::remove(base + ".usyn.json", stale_ec);
+    fs::remove_all(provenance_path, stale_ec);
+    fs::remove_all(base + ".usyn.artifacts", stale_ec);
+    write_file(base, usyn::mapping_report(*result.design, options.tmap, mapping));
+    publish(result.design->library);
+    livehd::diag::stat("pass.usyn", "backseed", "progress")
+        .msg("{} seed, {} regions in {:.2f} ms", mapping.backsynth_seed, result.design->regions.size(), elapsed())
+        .emit();
+    return;
+  }
   auto selected = usyn::synthesize_cmos_design(top, options.design, native_work);
   work.absorb(native_work);
   if (!selected.design) {
@@ -1312,33 +1411,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     livehd::diag::err("pass.usyn", "publication-refused", "unsupported").msg("{}{}", refusal_prefix(resources), resources.reason).emit();
     return;
   }
-  // The covers of the selected mapping go to the workdir physical record: a placement of
-  // this design measures at those roots. A mapper that keeps no cover (ABC) writes nothing.
-  if (mapped && !options.design.cache.directory.empty()
-      && std::any_of(mapped->regions.begin(), mapped->regions.end(), [](const auto& q) { return !q.structure.empty(); })) {
-    const auto directory = options.design.cache.directory.string();
-    // An unreadable record was not loaded for the mapping and starts again here: it is advice, never an input a
-    // result needs.
-    auto record = options.record ? *options.record : livehd::synth::Physical_record{};
-    bool changed = false;
-    int wired = 0;
-    for (const auto& q : mapped->regions) {
-      wired += q.wired;
-      if (!q.structure.empty()) {
-        changed |= record.mapped(q.module, q.structure, q.cover);
-      }
-    }
-    if (wired > 0) {
-      std::print("pass.usyn: {} cell(s) mapped with the wire the workdir physical record measured\n", wired);
-    }
-    try {
-      if (changed) {
-        record.save(directory);
-      }
-    } catch (const std::runtime_error& error) {
-      livehd::diag::warn("pass.usyn", "physical-record", "io").msg("{}", error.what()).emit();
-    }
-  }
+  record_cover(mapped.get());
   if (options.design.tune_profile == "on" && options.design.tune_validate != "structural") {
     absl::flat_hash_map<hhds::Gid, hhds::Graph*> definitions;
     for (const auto& graph : var.graphs) {
@@ -1527,20 +1600,10 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       }
     }
   }
-  if (!output.empty()) {
-    auto& destination = livehd::Hhds_graph_library::instance(output);
-    auto& source = mapped ? mapped->library : selected.design->library;
-    if (std::find_if(var.graphs.begin(), var.graphs.end(), [&](const auto& g) { return g && g->get_io()->get_library() == &destination; })
-        != var.graphs.end()) {
-      livehd::diag::err("pass.usyn", "output-is-input", "io").msg("USYN output library must differ from the source library").fatal();
-    }
-    for (const auto gid : destination.all_gids()) {
-      destination.delete_graphio(destination.find_io(gid));
-    }
-    if (!livehd::copy_with_callees(destination, source, top->get_name())) {
-      livehd::diag::err("pass.usyn", "publish-failed", "internal").msg("could not publish USYN output").fatal();
-    }
+  if (mapped && mapped->backsynth_seeds) {
+    var.backsynth_seeds = mapped->backsynth_seeds;
   }
+  publish(mapped ? mapped->library : selected.design->library);
   std::print("[pass.usyn] native synthesis: {} region(s), target=cmos, tmap={}, {:.1f} ms\n", selected.design->regions.size(), options.tmap, elapsed());
   if (domino_reference) {
     uint64_t eligible = 0, converted = 0;

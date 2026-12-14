@@ -152,6 +152,7 @@ genrule(
         # The mapper emits the placed netlist and the domino bundle placement reads.
         "//pass/usyn:usyn_salt",
         "//pass/tmap:tmap_salt",
+        "//synth/bsyn:bsyn_salt",
         "//pass/domplace:domplace_salt",
     ] + select({
         # An ABC-removed source checkout has no pass/abc to hash.
@@ -274,6 +275,7 @@ cc_library(
         "//pass/satopt",
         "//pass/liberty:pass_liberty",  # gensim cell models, from LiveHD's own Liberty reader (no ABC)
         "//pass/tmap:pass_tmap",  # the `native` technology-mapping and cone providers (no ABC)
+        "//synth/bsyn:bsyn",
         "//pass/tmap:design_pairs",
         "//pass/tmap:design_fanout",  # fanout trees of the nets that cross regions
         "//pass/tmap:design_sizer",  # whole-design sizing on the shared timing selector

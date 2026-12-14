@@ -1,0 +1,379 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "backrequest.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <map>
+#include <numeric>
+#include <stdexcept>
+
+#include "truth.hpp"
+
+namespace livehd::bsyn {
+namespace {
+constexpr float inf = std::numeric_limits<float>::infinity();
+
+uint64_t compose(uint64_t function, std::span<const unsigned> pins, std::span<const uint64_t> values) {
+  uint64_t out = 0;
+  for (unsigned row = 0; row < 64; ++row) {
+    unsigned index = 0;
+    for (unsigned i = 0; i < pins.size(); ++i) {
+      index |= unsigned((values[pins[i]] >> row) & 1) << i;
+    }
+    out |= ((function >> index) & 1) << row;
+  }
+  return out;
+}
+
+uint64_t cofactor(uint64_t truth, unsigned i, bool high) {
+  const auto lo = high ? (truth >> (1u << i)) & ~tmap::kVar[i] : truth & ~tmap::kVar[i];
+  return lo | (lo << (1u << i));
+}
+
+// A final cell requests the function of each input in its physical phase.
+// A shared subplan is materialized once. Recompute its actual loads before
+// comparing completions, including both paths of a Shannon expansion.
+class Search {
+  const Request& r;
+  const tmap::Match_library& lib;
+  usyn::Budget& work;
+  std::map<uint64_t, std::vector<Plan>> memo;
+  const unsigned base;
+  const size_t limit;
+
+  void price(Plan& plan) const {
+    const size_t n = base + plan.steps.size();
+    std::vector<float> slews(n, lib.reference_slew_ps()), loads(n);
+    loads[plan.output] = r.load;
+    for (unsigned i = 0; i < base; ++i) {
+      slews[i] = r.available[i].slew;
+    }
+    for (const auto& step : plan.steps) {
+      const auto& g = lib.gate(step.gate);
+      plan.area += g.area;
+      for (unsigned k = 0; k < g.pins; ++k) {
+        loads[step.inputs[k]] += g.cap[k];
+      }
+    }
+    std::vector<unsigned> stages(n, 1);
+    plan.deadlines.assign(n, inf);
+    plan.deadlines[plan.output] = r.deadline;
+    for (size_t i = plan.steps.size(); i--;) {
+      const auto& step = plan.steps[i];
+      const auto& g = lib.gate(step.gate);
+      for (unsigned k = 0; k < g.pins; ++k) {
+        const auto a = step.inputs[k];
+        stages[a] = std::max(stages[a], stages[base + i] + 1);
+        float wire = 0;
+        if (a < base) {
+          const auto& v = r.available[a];
+          wire = v.path.distance >= 0 ? v.path.predict(stages[a], g.cap[k]) : v.wire;
+        }
+        plan.deadlines[a] = std::min(plan.deadlines[a], plan.deadlines[base + i] - g.loaded_delay(k, slews[a], loads[base + i]) - wire);
+      }
+    }
+    float margin = inf;
+    for (unsigned i = 0; i < base; ++i) {
+      margin = std::min(margin, plan.deadlines[i] - r.available[i].arrival);
+    }
+    plan.arrival = r.deadline - margin;
+    plan.deadlines.resize(base);
+  }
+
+  unsigned append(Plan& plan, const Step& step) const {
+    const auto it = std::ranges::find(plan.steps, step);
+    const auto ref = base + static_cast<unsigned>(it - plan.steps.begin());
+    if (it == plan.steps.end()) {
+      plan.steps.push_back(step);
+    }
+    return ref;
+  }
+
+  unsigned merge(Plan& dst, const Plan& src) const {
+    std::vector<unsigned> remap;
+    const auto ref = [&](unsigned id) { return id < base ? id : remap.at(id - base); };
+    for (auto s : src.steps) {
+      for (auto& id : s.inputs) {
+        id = ref(id);
+      }
+      remap.push_back(append(dst, s));
+    }
+    return ref(src.output);
+  }
+
+  std::vector<Plan>& request(uint64_t truth) {
+    auto [at, fresh] = memo.try_emplace(truth);
+    auto& plans = at->second;
+    if (!fresh || !work.spend()) {
+      return plans;
+    }
+    const auto offer = [&](Plan p) {
+      if (p.steps.size() > 16 || !work.spend(1 + p.steps.size())) {
+        return;
+      }
+      price(p);
+      if (!std::isfinite(p.arrival)) {
+        return;
+      }
+      if (std::ranges::any_of(plans, [&](const auto& other) { return other.output == p.output && other.steps == p.steps; })) {
+        return;
+      }
+      plans.push_back(std::move(p));
+      std::stable_sort(plans.begin(), plans.end(), [](const Plan& a, const Plan& b) { return std::tie(a.arrival, a.area) < std::tie(b.arrival, b.area); });
+      if (plans.size() > limit) {
+        // Reserve a slot for the cheapest completion, even on a late path.
+        auto cheap = std::min_element(plans.begin(), plans.end(), [](const auto& a, const auto& b) { return a.area < b.area; });
+        if (limit > 1 && cheap == plans.end() - 1) {
+          plans.erase(plans.end() - 2);
+        } else {
+          plans.pop_back();
+        }
+      }
+    };
+    for (unsigned i = 0; i < base; ++i) {
+      if (r.available[i].truth == truth) {
+        offer({{}, i});
+      }
+      if (r.available[i].truth == ~truth) {
+        offer({{{lib.inverter(), {i}}}, base});
+      }
+    }
+    std::vector<uint64_t> args;
+    uint64_t compact = 0;
+    for (unsigned i = 0; i < r.variables; ++i) {
+      if (tmap::depends_on(truth, i)) {
+        args.push_back(tmap::kVar[i]);
+      }
+    }
+    if (args.size() < 2) {
+      return plans;
+    }
+    for (unsigned i = 0; i < 64; ++i) {
+      unsigned index = 0;
+      for (unsigned k = 0; k < args.size(); ++k) {
+        if (i & (1u << k)) {
+          index |= static_cast<unsigned>(std::countr_zero(args[k]));
+        }
+      }
+      compact |= ((truth >> index) & 1) << i;
+    }
+    const auto final_cell = [&](uint64_t function, const std::vector<uint64_t>& needs) {
+      for (bool invert : {false, true}) {
+        for (const auto& match : lib.matches(invert ? ~function : function, static_cast<unsigned>(needs.size()))) {
+          if (!work.spend()) {
+            return;
+          }
+          std::vector<uint64_t> wanted(needs.size());
+          for (unsigned i = 0; i < needs.size(); ++i) {
+            wanted[match.leaf_pin[i]] = (match.neg & (1u << i)) ? ~needs[i] : needs[i];
+          }
+          Plan partial;
+          std::vector<unsigned> pins;
+          for (auto f : wanted) {
+            auto& found = request(f);
+            if (found.empty()) {
+              break;
+            }
+            pins.push_back(merge(partial, found.front()));
+          }
+          if (pins.size() != needs.size()) {
+            continue;
+          }
+          // The NP index merges symmetric pin orders. Recover them for
+          // asymmetric loaded arcs without changing the requested function.
+          std::vector<unsigned> order(pins.size());
+          std::iota(order.begin(), order.end(), 0);
+          do {
+            if (!work.spend(64)) {
+              return;
+            }
+            if (compose(lib.gate(match.gate).truth, order, std::span(tmap::kVar).first(order.size())) != lib.gate(match.gate).truth) {
+              continue;
+            }
+            for (auto id : lib.sizes(match.gate)) {
+              Plan p = partial;
+              Step gate{id, {}};
+              for (auto i : order) {
+                gate.inputs.push_back(pins[i]);
+              }
+              p.output = append(p, gate);
+              if (invert) {
+                p.output = append(p, {lib.inverter(), {p.output}});
+              }
+              offer(std::move(p));
+            }
+          } while (std::next_permutation(order.begin(), order.end()));
+        }
+      }
+    };
+    final_cell(compact, args);
+    // Each recursive request loses the selected variable. Cofactor pairs
+    // give exact late-pin assignments for AND/OR/XOR and mux decompositions.
+    for (unsigned n = 0; n < r.variables && work.available(); ++n) {
+      const unsigned i = (n + r.late) % r.variables;
+      if (!tmap::depends_on(truth, i)) {
+        continue;
+      }
+      const auto x = tmap::kVar[i], lo = cofactor(truth, i, false), hi = cofactor(truth, i, true);
+      if (!lo || !hi) {
+        final_cell(tmap::kVar[0] & tmap::kVar[1], {lo ? ~x : x, lo ? lo : hi});
+      } else if (!~lo || !~hi) {
+        final_cell(tmap::kVar[0] | tmap::kVar[1], {!~lo ? ~x : x, !~lo ? hi : lo});
+      } else if (lo == ~hi) {
+        final_cell(tmap::kVar[0] ^ tmap::kVar[1], {x, lo});
+      } else if (i == r.late && r.speculate) {
+        final_cell((tmap::kVar[0] & tmap::kVar[1]) | (~tmap::kVar[0] & tmap::kVar[2]), {x, hi, lo});
+        if (!(lo & ~hi)) {
+          final_cell((tmap::kVar[0] & tmap::kVar[1]) | tmap::kVar[2], {x, hi, lo});
+        }
+        if (!(hi & ~lo)) {
+          final_cell((tmap::kVar[0] & tmap::kVar[1]) | tmap::kVar[2], {~x, lo, hi});
+        }
+      }
+    }
+    return plans;
+  }
+
+public:
+  Search(const Request& req, const tmap::Match_library& cells, usyn::Budget& budget, size_t count)
+      : r(req), lib(cells), work(budget), base(static_cast<unsigned>(r.available.size())), limit(count) {}
+  std::vector<Plan> run() {
+    if (r.variables <= tmap::kMaxLeaves) {
+      return std::move(request(r.truth));
+    }
+    // Normalize unate input phases before looking up the disjoint groups.
+    const unsigned rows = 1u << r.variables;
+    if (!lib.has_grouped() || !work.spend(rows * r.variables)) {
+      return {};
+    }
+    const auto bit = [&](unsigned x) { return ((x < 64 ? r.truth : r.high[x / 64 - 1]) >> (x % 64)) & 1u; };
+    unsigned neg = 0;
+    for (unsigned i = 0; i < r.variables; ++i) {
+      for (unsigned x = 0; x < rows; ++x) {
+        const auto other = x | (1u << i);
+        if (bit(x) != bit(other)) {
+          neg |= unsigned(bit(x)) << i;
+          break;
+        }
+      }
+    }
+    std::vector<uint64_t> words(rows / 64);
+    for (unsigned x = 0; x < rows; ++x) {
+      words[x / 64] |= bit(x ^ neg) << (x % 64);
+    }
+    auto shape = tmap::grouped_shape(words, r.variables);
+    if (!shape) {
+      return {};
+    }
+    std::vector<Plan> plans;
+    for (bool flip : {false, true}) {
+      for (const auto& m : lib.matches(flip ? ~shape->truth : shape->truth, r.variables)) {
+        for (auto id : lib.sizes(m.gate)) {
+          if (!work.spend(rows)) {
+            return plans;
+          }
+          Plan p;
+          Step step{id, std::vector<unsigned>(r.variables)};
+          for (unsigned i = 0; i < r.variables; ++i) {
+            unsigned leaf = shape->match.leaf_pin[i];
+            step.inputs[m.leaf_pin[i]] = (((m.neg ^ shape->match.neg) >> i) ^ (neg >> leaf)) & 1u ? append(p, {lib.inverter(), {leaf}}) : leaf;
+          }
+          p.output = append(p, step);
+          if (flip) {
+            p.output = append(p, {lib.inverter(), {p.output}});
+          }
+          price(p);
+          plans.push_back(std::move(p));
+          std::stable_sort(plans.begin(), plans.end(), [](const Plan& a, const Plan& b) { return std::tie(a.arrival, a.area) < std::tie(b.arrival, b.area); });
+          if (plans.size() > limit) {
+            plans.pop_back();
+          }
+        }
+      }
+    }
+    return plans;
+  }
+};
+}  // namespace
+
+bool verify(const Request& request, const tmap::Match_library& cells, const Plan& plan) {
+  const unsigned n = request.variables;
+  if (!n || n > tmap::kMaxGatePins || request.available.size() < n || plan.steps.size() > 16 || request.high.size() != std::max(1u, (1u << n) / 64) - 1) {
+    return false;
+  }
+  if (n > tmap::kMaxLeaves
+      || std::ranges::any_of(plan.steps, [&](const auto& s) { return s.gate < cells.size() && cells.gate(s.gate).pins > tmap::kMaxLeaves; })) {
+    if (request.available.size() != n || plan.output >= n + plan.steps.size()) {
+      return false;
+    }
+    for (unsigned x = 0; x < (1u << n); ++x) {
+      unsigned row = x, next = n;
+      for (const auto& s : plan.steps) {
+        if (s.gate >= cells.size() || s.inputs.size() != cells.gate(s.gate).pins) {
+          return false;
+        }
+        unsigned pattern = 0, k = 0;
+        for (auto ref : s.inputs) {
+          if (ref >= next) {
+            return false;
+          }
+          pattern |= ((row >> ref) & 1u) << k++;
+        }
+        row |= unsigned(cells.cells().type(s.gate).evaluate(pattern)) << next++;
+      }
+      if (((row >> plan.output) & 1u) != (((x < 64 ? request.truth : request.high[x / 64 - 1]) >> (x % 64)) & 1u)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  std::vector<uint64_t> values;
+  for (auto v : request.available) {
+    values.push_back(v.truth);
+  }
+  for (const auto& step : plan.steps) {
+    if (step.gate >= cells.size() || step.inputs.size() > 6 || step.inputs.size() != cells.gate(step.gate).pins
+        || std::ranges::any_of(step.inputs, [&](auto i) { return i >= values.size(); })) {
+      return false;
+    }
+    values.push_back(compose(cells.gate(step.gate).truth, step.inputs, values));
+  }
+  return plan.output < values.size() && values[plan.output] == request.truth;
+}
+
+std::vector<Plan> solve(const Request& r, const tmap::Match_library& cells, usyn::Budget& work, size_t limit) {
+  if (!limit || !r.variables || r.variables > tmap::kMaxGatePins || r.high.size() != std::max(1u, (1u << r.variables) / 64) - 1
+      || (r.variables > tmap::kMaxLeaves && r.available.size() != r.variables) || r.available.size() < r.variables || r.late >= r.variables) {
+    return {};
+  }
+  auto plans = Search(r, cells, work, limit).run();
+  for (const auto& p : plans) {
+    if (!verify(r, cells, p)) {
+      throw std::logic_error("backward request failed cut verification");
+    }
+  }
+  return plans;
+}
+
+std::vector<Pair_binding> bind_pair(const tmap::Paired_cell& cell, std::array<uint64_t, 2> functions, unsigned leaves, usyn::Budget& work) {
+  std::vector<Pair_binding> result;
+  if (leaves != cell.inputs.size() || leaves > 6) {
+    return result;
+  }
+  std::vector<unsigned> pins(leaves);
+  std::iota(pins.begin(), pins.end(), 0);
+  do {
+    if (!work.spend(128)) {
+      break;
+    }
+    const auto a = compose(cell.lanes[0].truth, pins, tmap::kVar), b = compose(cell.lanes[1].truth, pins, tmap::kVar);
+    for (unsigned l = 0; l < 2; ++l) {
+      if (a == functions[l] && b == functions[1 - l]) {
+        result.push_back({pins, l});
+      }
+    }
+  } while (std::next_permutation(pins.begin(), pins.end()));
+  return result;
+}
+}  // namespace livehd::bsyn

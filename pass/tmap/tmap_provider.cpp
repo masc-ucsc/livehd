@@ -18,6 +18,7 @@
 #include "pass_partition.hpp"
 #include "region_driver.hpp"
 #include "sharing_hint.hpp"
+#include "synth/bsyn/backseed.hpp"
 #include "tmap.hpp"
 #include "tmap_backend.hpp"
 #include "tmap_cache.hpp"
@@ -38,7 +39,9 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     return {Tmap_status::refused, {}, "caller refused technology-mapping preparation"};
   }
   const std::array roots{top};
-  auto prepared = synth::prepare_design(roots, false, "pass.usyn.tmap");
+  auto prepared = request.seed_state ? synth::prepare_design(roots, request.seed_unroll, "pass.usyn.tmap", nullptr, request.seed_specialize,
+                                                             synth::Loop_reassoc::guarded, *request.seed_state)
+                                     : synth::prepare_design(roots, false, "pass.usyn.tmap");
   if (!prepared) {
     return {Tmap_status::invalid, {}, "technology-mapping preparation failed"};
   }
@@ -90,13 +93,24 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.choices = request.choices;
   options.adaptive_cuts = request.adaptive_cuts;
   options.wire_cost = request.wire_cost;
-  options.peephole = request.peephole;
+  options.backsynth_seed = request.backsynth_seed;
+  options.prove_seed = request.prove_seed;
+  if (request.backsynth_seed != "off") {
+    output->backsynth_seeds = std::make_shared<synth::Backsynth_seeds>();
+    options.backsynth_seeds = output->backsynth_seeds;
+  }
+  options.peephole = request.peephole && (request.backsynth_seed == "off" || request.backsynth_seed == "native");
   // The ABC provider's physical tail (boundary re-size, slack-to-area re-map, GIA `pre` steps) has no native
   // counterpart yet: sizing against the boundary is step 6 of the plan. Those request fields are not read.
   options.region_hook_recipe
       = std::format("native-tmap-v1/sharing-{}/{}{}{}{}{}", request.sharing_fanout, Tmap_backend::recipe(options), request.port_bypass ? "|port_bypass=1" : "",
                     request.drop_init ? "|drop_init=1" : "", request.derived_clock ? "|derived_clock=1" : "",
                     *memory_mode != synth::Memory_fold::Never ? std::format("|memory={}/{}", request.memory, request.memory_max_bits) : std::string{});
+  if (options.backsynth_seeds) {
+    options.backsynth_seeds->recipe = std::format("{}|{}|{}|{}/{}/{}|{}|{}|{}|{}", options.region_hook_recipe, request.backsynth_seed,
+                                                  static_cast<unsigned>(request.seed_flatten), request.seed_unroll, request.seed_specialize, request.max_fanout,
+                                                  request.input_trees, request.post_cap_only, request.icg_fanout, request.reg_margin);
+  }
   // The caller's network is mapped as it stands: no restructuring before the cover.
   options.region_hook = [](const synth::Lnet& net, const synth::Region_ctx&) {
     synth::Region_rewrite result;
@@ -106,7 +120,8 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   };
   const auto cells = liberty::resolve_dff_cells(options.library, options.dff_cell);
   std::unique_ptr<synth::Tmap_cache> cache;
-  output->cache_enabled = !request.cache_directory.empty();
+  // The mapped-body cache does not carry the immutable Boolean snapshot.
+  output->cache_enabled = !request.cache_directory.empty() && request.backsynth_seed == "off";
   if (output->cache_enabled) {
     const auto salt = synth::Region_cache::make_salt(livehd::fold_salt_mix(kTmapSrcSalt), options.library, options.map_register, options.memory_fold,
                                                      options.memory_max_bits,
@@ -137,7 +152,8 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     failed = mapper.admission_refusal() || diag::sink().has_halting_errors();
   };
   const bool partitioned = Pass_partition::build_decomposition(prepared->resolve_graphs, &output->library, top->get_name(), false, build,
-                                                               partition::Flatten_mode::off, mapper.incremental(), {}, 1, prepared->loops.preserved_defs);
+                                                               request.seed_state ? request.seed_flatten : partition::Flatten_mode::off, mapper.incremental(),
+                                                               {}, 1, prepared->loops.preserved_defs);
   mapper.stop();
   if (refused) {
     return {Tmap_status::refused, {}, "caller refused technology-mapping region"};

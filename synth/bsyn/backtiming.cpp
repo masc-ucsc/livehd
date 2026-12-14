@@ -1,0 +1,290 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "backtiming.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <stdexcept>
+
+#include "node_util.hpp"
+
+namespace livehd::bsyn {
+namespace {
+double standard_area(const fast::Bound_graph& bound) {
+  const auto& nl = *bound.netlist;
+  double area = 0;
+  for (uint32_t i = 0; i < nl.cells(); ++i) {
+    const auto& type = nl.types().type(nl.type_of(i));
+    if (!type.memory && bound.cell_node[i].is_valid()) {
+      area += type.area;
+    }
+  }
+  return area;
+}
+constexpr float eps = 0.0001f;
+
+bool protects(const Score& ref, const Score& stretched, const Score& next, bool strict) {
+  // The wire proxy also scales capacitance on untouched nets. Keep
+  // violation counts absolute, and compare existing excess at equal
+  // spacing only when growth stretched the original wires.
+  const auto excess
+      = !strict && ref.violations && next.area > ref.area + 1e-6 && stretched.violations <= ref.violations ? stretched.electrical : ref.electrical;
+  if (next.over > ref.over || next.excess > ref.excess || next.violations > ref.violations || next.electrical > excess + 1e-6 || next.cuts > ref.cuts
+      || next.unresolved > ref.unresolved || next.unsupported > ref.unsupported || next.unclocked > ref.unclocked || next.total + eps < ref.total
+      || next.worst + eps < ref.worst) {
+    return false;
+  }
+  for (const auto& [name, e] : ref.endpoints) {
+    const auto found = next.endpoints.find(name), control = stretched.endpoints.find(name);
+    if (found == next.endpoints.end() || control == stretched.endpoints.end()) {
+      return false;
+    }
+    const auto& n = found->second;
+    if (n.arrivals.size() != e.arrivals.size()) {
+      return false;
+    }
+    for (size_t i = 0; i < e.arrivals.size(); ++i) {
+      if (std::isfinite(e.arrivals[i]) && std::isfinite(e.required[i]) && !(std::isfinite(n.arrivals[i]) && std::isfinite(n.required[i]))) {
+        return false;
+      }
+    }
+    const float floor = e.setup >= 0 ? 0 : strict ? e.setup : std::min(e.setup, control->second.setup);
+    if (std::isfinite(e.setup) && (!std::isfinite(n.setup) || n.setup + eps < floor)) {
+      return false;
+    }
+    if (std::isfinite(e.hold) && (!std::isfinite(n.hold) || n.hold + eps < std::min(0.f, e.hold))) {
+      return false;
+    }
+  }
+  return true;
+}
+}  // namespace
+
+bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options) {
+  if (!std::isfinite(next.worst) || !std::isfinite(next.total) || (options.max_area > 0 && next.area > options.max_area)) {
+    return false;
+  }
+  if (!protects(seed, seed_stretched, next, options.strict) || !protects(current, current_stretched, next, options.strict)) {
+    return false;
+  }
+  if (next.area > seed.area + 1e-6 && next.worst <= seed.worst + eps) {
+    return false;
+  }
+  if (next.worst > current.worst + eps) {
+    return true;
+  }
+  return next.area < current.area - 1e-6 || (next.area <= current.area + 1e-6 && next.total > current.total + eps);
+}
+
+Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Match_library& lib, const Options& limits, Stats& counts)
+    : in(inputs), cells(lib), options(limits), stats(counts), timing(top, inputs, &fanout) {
+  ++stats.calls;
+  const auto& types = timing.bound().netlist->types();
+  gate.assign(types.types(), fast::no_index);
+  for (uint32_t g = 0; g < cells.size(); ++g) {
+    auto t = types.find(cells.gate(g).name);
+    if (t != fast::no_index) {
+      gate[t] = g;
+    }
+  }
+  if (options.placement) {
+    if (options.calls < 3) {
+      throw std::invalid_argument("placed backward synthesis needs at least three timer calls");
+    }
+    geometry.emplace(*options.placement);
+    ++stats.calls;
+    timing.evaluate([&](const auto& bound, auto& wires) { stats.anchors = geometry->apply(bound, wires, false); });
+  }
+  initial = capture();
+  reference = initial.area;
+  if (measure(top) != initial) {
+    throw std::runtime_error("backward seed timing changed on no-edit rebind");
+  }
+}
+
+Score Timer::capture(Loads loads) {
+  const auto& b = timing.bound();
+  const auto& nl = *b.netlist;
+  auto& e = timing.engine();
+  const auto& rep = e.report();
+  if (!rep.hold_computed) {
+    throw std::runtime_error("backward timing requires hold analysis");
+  }
+  Score s{};
+  s.worst = e.wns();
+  s.total = e.tns();
+  s.area = standard_area(b);
+  s.cuts = nl.loop_pins().size();
+  s.unresolved = b.unresolved_sinks + b.multiple_driver_sinks + b.undriven_sinks;
+  s.unsupported = timing.unsupported().size() + rep.unsupported.size() + nl.untimed_cells();
+  s.unclocked = rep.unclocked_endpoints + rep.unclocked_flops;
+  s.violations = rep.slew_violations + rep.capacitance_violations + rep.fanout_violations;
+  s.electrical = rep.electrical_excess;
+  std::map<uint32_t, std::string> ports;
+  for (const auto& p : nl.ports()) {
+    ports.emplace(p.cell, p.name);
+  }
+  for (const auto pin : e.endpoint_pins()) {
+    const auto c = nl.cell_of(pin);
+    const auto name = b.cell_node[c].is_valid() ? std::format("{}:{}", b.name(c), nl.pin_type(pin).name) : "port:" + ports.at(c);
+    auto [at, fresh] = s.endpoints.try_emplace(name, Endpoint{e.endpoint_setup_slack(pin), e.hold_slack(pin), {}, {}});
+    if (!fresh) {
+      throw std::runtime_error("ambiguous backward timing endpoint " + name);
+    }
+    for (size_t group = 0; group < e.groups(); ++group) {
+      for (unsigned t = 0; t < 2; ++t) {
+        at->second.arrivals.push_back(e.arrival(pin, 0, t, group));
+        at->second.required.push_back(e.required(pin, 0, t, group));
+      }
+    }
+  }
+  const auto limits = tmap::fanout_limits(b, options.max_fanout);
+  const auto roles = tmap::fanout_roles(b, fanout, cells, gate);
+  for (uint32_t n = 0; n < nl.nets(); ++n) {
+    const auto d = nl.driver_of(n);
+    if (d == fast::no_index) {
+      continue;
+    }
+    const auto src = fanout.sources.find(d);
+    const bool primary = src != fanout.sources.end() && src->second.primary;
+    const bool clock = roles[n] & attrs::signal_clock;
+    const bool reset = roles[n] & attrs::signal_reset;
+    if (primary && (clock || options.fanout.virtual_inputs || !in.virtual_input_buffer.empty())) {
+      continue;
+    }
+    const auto cap = clock ? options.fanout.icg_fanout : reset && options.fanout.reset_max ? options.fanout.reset_max : limits[n];
+    auto count = nl.sinks_of(n).size();
+    if (auto memory = fanout.memory_clocks.find(d); memory != fanout.memory_clocks.end()) {
+      count += memory->second.size();
+    }
+    if (cap >= 2 && count > cap) {
+      ++s.over;
+      s.excess += count - cap;
+    }
+  }
+  if (loads == Loads::record) {
+    record_loads(s);
+  }
+  return s;
+}
+
+void Timer::record_loads(Score& s) {
+  const auto& b = timing.bound();
+  const auto& nl = *b.netlist;
+  auto& e = timing.engine();
+  std::map<uint32_t, std::string_view> ports;
+  for (const auto& p : nl.ports()) {
+    ports.emplace(p.cell, p.name);
+  }
+  for (uint32_t n = 0; n < nl.nets(); ++n) {
+    const auto d = nl.driver_of(n);
+    if (d == fast::no_index) {
+      continue;
+    }
+    const auto c = nl.cell_of(d);
+    const auto key = b.cell_node[c].is_valid() ? std::format("{}:{}", b.name(c), nl.pin_type(d).name) : std::format("port:{}", ports.at(c));
+    if (!s.loads.emplace(key, e.net_load_ff(n, 0)).second) {
+      throw std::runtime_error("ambiguous backward driver " + key);
+    }
+  }
+}
+
+std::optional<Timer::Rank> Timer::split_rank(uint32_t cell, std::span<const uint32_t> moved, double area) {
+  const auto& nl = *timing.bound().netlist;
+  auto& engine = timing.engine();
+  // set_net cannot change the fanout stages of a deferred buffer tree.
+  // A new net can invalidate the virtual stage arrays even for a data edit.
+  if (geometry || !in.virtual_input_buffer.empty() || engine.virtual_tree_nets() || nl.types().corners() != 1 || moved.empty()) {
+    return {};
+  }
+  auto type = nl.type_of(cell);
+  const auto& master = cells.cells().type(gate.at(type));
+  auto output = nl.pin(cell, master.output);
+  std::map<uint32_t, std::vector<uint32_t>> changed;
+  const auto remember = [&](uint32_t driver) -> auto& {
+    auto [at, added] = changed.try_emplace(driver);
+    if (added) {
+      auto sinks = nl.sinks_of(nl.net_of(driver));
+      at->second.assign(sinks.begin(), sinks.end());
+    }
+    return at->second;
+  };
+  auto& left = remember(output);
+  for (auto p : moved) {
+    if (std::erase(left, p) != 1) {
+      return {};
+    }
+  }
+  if (left.empty()) {
+    return {};
+  }
+  auto undo = engine.mark();
+  ++stats.calls;
+  ++stats.journaled;
+  try {
+    const auto clone = engine.add_cell(type);
+    for (const auto& name : master.inputs) {
+      auto net = nl.net_of(nl.pin(cell, name));
+      remember(nl.driver_of(net)).push_back(nl.pin(clone, name));
+    }
+    const auto connect = [&](uint32_t driver, std::span<const uint32_t> pins) {
+      std::vector<float> zero(pins.size());
+      engine.set_net(driver, pins, std::array{0.f}, zero, zero);
+    };
+    for (const auto& [driver, pins] : changed) {
+      connect(driver, pins);
+    }
+    auto copy = nl.pin(clone, master.output);
+    connect(copy, moved);
+    changed[copy].assign(moved.begin(), moved.end());
+    if (in.wire.active()) {
+      const auto wires = fast::star_wire(nl, in.wire);
+      const double scale = reference > 0 ? area / reference : 1;
+      for (const auto& [driver, pins] : changed) {
+        auto n = nl.net_of(driver);
+        std::vector<float> delays;
+        for (auto p : pins) {
+          delays.push_back(wires.sink_delay_ps[p] * scale * (1 + options.quadratic * (scale - 1)));
+        }
+        engine.set_net_wire(n, std::array{static_cast<float>(wires.net_cap_ff[n] * scale)}, pins, delays, delays);
+      }
+    }
+    Rank result{engine.wns(), engine.tns()};
+    engine.rollback(undo);
+    return result;
+  } catch (const std::domain_error&) {
+    engine.rollback(undo);
+    ++stats.fallback;
+    return {};
+  }
+}
+
+Score Timer::measure(hhds::Graph& top, double scale_area, Loads loads) {
+  ++stats.calls;
+  fanout = {};
+  timing.rebind(
+      top, in,
+      [&](const fast::Bound_graph& b, fast::Wire_model& wires) {
+        if (geometry) {
+          geometry->apply(b, wires, scale_area > 0);
+          return;
+        }
+        if (reference <= 0) {
+          return;
+        }
+        const double s = (scale_area > 0 ? scale_area : standard_area(b)) / reference;
+        const double delay = s * (1 + options.quadratic * (s - 1));
+        for (auto& c : wires.net_cap_ff) {
+          c *= s;
+        }
+        for (auto& d : wires.sink_delay_ps) {
+          d *= delay;
+        }
+        for (auto& d : wires.sink_slew_ps) {
+          d *= delay;
+        }
+      },
+      &fanout);
+  return capture(loads);
+}
+}  // namespace livehd::bsyn

@@ -1,0 +1,91 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "backrequest.hpp"
+
+#include "gtest/gtest.h"
+#include "pass/tmap/test_library.hpp"
+#include "truth.hpp"
+
+namespace livehd::bsyn {
+namespace {
+TEST(Backrequest, LatePinAndDeadlines) {
+  auto lib = tmap::test::timed_library_of(tmap::test::sized_library());
+  Request r{
+      2, {{tmap::kVar[0], 1, 1, 2}, {tmap::kVar[1], 60, 1, 1}},
+       ~(tmap::kVar[0] & tmap::kVar[1]), 100, 1, 1, false
+  };
+  usyn::Budget work{100000};
+  auto plans = solve(r, lib, work, 6);
+  ASSERT_FALSE(plans.empty());
+  const auto& p = plans.front();
+  ASSERT_EQ(p.steps.size(), 1u);
+  EXPECT_EQ(p.steps.front().inputs, (std::vector<unsigned>{1, 0}));
+  EXPECT_NEAR(p.deadlines[1], 87, 0.01);
+  EXPECT_NEAR(p.arrival, 73, 0.01);
+  auto bad = p;
+  bad.steps[0].inputs[0] = 0;
+  EXPECT_FALSE(verify(r, lib, bad));
+}
+
+TEST(Backrequest, ReuseAndDecompose) {
+  auto lib = tmap::test::library_of(tmap::test::rich_library());
+  auto x = tmap::kVar[0], a = tmap::kVar[1], b = tmap::kVar[2], c = tmap::kVar[3];
+  Request r{
+      4, {{x, 50, 1, 0}, {a, 1, 1, 0}, {b, 2, 1, 0}, {c, 2, 1, 0}, {a ^ b, 3, 1, 0}},
+       (x & (a ^ b)) | (~x & (a & c)), 55, 1, 0, true
+  };
+  usyn::Budget work{1000000}, again{1000000}, none{0};
+  auto plans = solve(r, lib, work, 6);
+  ASSERT_FALSE(plans.empty());
+  EXPECT_EQ(plans, solve(r, lib, again, 6));
+  EXPECT_TRUE(solve(r, lib, none, 6).empty());
+  EXPECT_EQ(plans.front().steps.size(), 2u);
+  EXPECT_TRUE(std::isfinite(plans.front().deadlines[4]));
+  EXPECT_EQ(plans.front().arrival, 51);
+}
+
+TEST(Backrequest, GroupedCutChecksEveryWord) {
+  auto text = tmap::test::nand_library();
+  text.insert(text.rfind('}'), tmap::test::cell("AO333", 2, {"A", "B", "C", "D", "E", "F", "G", "H", "I"}, "(A&B&C)|(D&E&F)|(G&H&I)"));
+  auto lib = tmap::test::library_of(text);
+  Request r{};
+  r.variables = 9;
+  r.high.resize(7);
+  for (unsigned i = 0; i < 9; ++i) {
+    r.available.push_back({i < 6 ? tmap::kVar[i] : 0, 1, 1, 0});
+  }
+  for (unsigned x = 0; x < 512; ++x) {
+    if ((x & 73) == 73 || (x & 146) == 146 || (x & 292) == 36) {
+      (x < 64 ? r.truth : r.high[x / 64 - 1]) |= uint64_t{1} << (x % 64);
+    }
+  }
+  usyn::Budget work{100000};
+  auto plans = solve(r, lib, work, 6);
+  ASSERT_FALSE(plans.empty());
+  EXPECT_EQ(plans.front().steps.size(), 2u);
+  for (auto& w : r.high) {
+    w ^= 1;
+    EXPECT_FALSE(verify(r, lib, plans.front()));
+    w ^= 1;
+  }
+  r.high.pop_back();
+  EXPECT_TRUE(solve(r, lib, work, 6).empty());
+}
+TEST(Backrequest, JointPhysicalBinding) {
+  const std::string pins = "pin(a){direction: input;}pin(b){direction: input;}";
+  const std::string text="library(foo){cell(HA){area:1;"+pins+
+    "pin(S){direction: output; function:\"a^b\";}pin(C){direction: output; function:\"a&b\";}}"
+    "cell(FA){area:1;"+pins+"pin(c){direction:input;}pin(S){direction:output;function:\"a^b^c\";}"
+    "pin(C){direction:output;function:\"(a&b)|(a&c)|(b&c)\";}}"
+    "cell(P){area:2;"+pins+"pin(X){direction:output;function:\"!(a&b)\";}pin(Y){direction:output;function:\"!(a|b)\";}}"
+    "cell(skip){area:1;dont_use:true;"+pins+"pin(X){direction:output;function:\"a&b\";}pin(Y){direction:output;function:\"a|b\";}}}";
+  auto pairs = tmap::paired_cells(text, nullptr, true);
+  ASSERT_EQ(pairs.size(), 3u);
+  usyn::Budget work{1000000};
+  auto a = tmap::kVar[0], b = tmap::kVar[1], c = tmap::kVar[2];
+  EXPECT_EQ(bind_pair(pairs[0], {a & b, a ^ b}, 2, work).size(), 2u);
+  EXPECT_EQ(bind_pair(pairs[1], {a ^ b ^ c, (a & b) | (b & c) | (a & c)}, 3, work).size(), 6u);
+  EXPECT_TRUE(bind_pair(pairs[1], {a ^ b ^ c, a & b}, 3, work).empty());
+  EXPECT_EQ(bind_pair(pairs[2], {~(a & b), ~(a | b)}, 2, work).size(), 2u);
+}
+}  // namespace
+}  // namespace livehd::bsyn

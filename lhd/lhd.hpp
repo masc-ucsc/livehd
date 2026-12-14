@@ -821,6 +821,9 @@ inline constexpr Mapper kMappers[] = {
   }
   return nullptr;
 }
+// BSYN uses the USYN region reader and a design-wide timer. It only
+// exists in the fused flow, where a complete hierarchy is available.
+[[nodiscard]] constexpr const Mapper* synth_mapper(std::string_view name) { return find_mapper(name == "bsyn" ? "usyn" : name); }
 [[nodiscard]] constexpr const Mapper* mapper_of_method(std::string_view method) {
   for (const auto& m : kMappers) {
     if (m.method == method) {
@@ -2300,6 +2303,17 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"depth.protect", "false", Synth_set_option::Kind::boolean, "native tmap: protect each endpoint through area recovery and peephole even with depth.max=0"},
     {"tmap_wire_cost", "0", Synth_set_option::Kind::integer,
      "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads and estimated buffer trees in exact area recovery"},
+    {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|sharing|split|upstream"},
+    {"backsynth.def", "", Synth_set_option::Kind::file, "optional prior placement DEF for backward timing, requires synth.lef"},
+    {"backsynth.calls", "80", Synth_set_option::Kind::integer, "whole-design timer call budget including initial, spacing controls and verification"},
+    {"backsynth.rounds", "4", Synth_set_option::Kind::integer, "maximum installed backward transactions"},
+    {"backsynth.work", "4000000", Synth_set_option::Kind::integer, "independent search work credits"},
+    {"backsynth.strict", "false", Synth_set_option::Kind::boolean, "protect the unstretched failing endpoint floors during growth"},
+    {"backsynth.quadratic_percent", "40", Synth_set_option::Kind::file, "quadratic fraction of synthesis wire delay, in percent"},
+    {"backsynth.max_area", "0", Synth_set_option::Kind::file, "optional standard-cell Liberty area ceiling (0 disabled)"},
+    {"backsynth.replay", "off", Synth_set_option::Kind::file, "off|only|recover|resume: replay checked edits, retry without a color on failure (recover), or continue search (resume)"},
+    {"backsynth.prove", "false", Synth_set_option::Kind::boolean, "SAT check every seed boundary, also enabled by backsynth.search=check"},
+    {"backsynth.seed", "off", Synth_set_option::Kind::file, "native mapped XAG seed: off|raw|balanced|clean|no_mux|no_resub|usyn|native"},
     {"tmap_peephole", "true", Synth_set_option::Kind::boolean,
      "native mapper (pass.usyn.tmap=native): after the cover, replace cones of up to five mapped cells by one or two "
      "cells and absorb inverters into their readers or drivers, when area drops without making a cell with little "
@@ -2374,7 +2388,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"tune.min_share", "0.02", Synth_set_option::Kind::file,
      "skip regions below this fraction of the mapped area (area objective); regions are explored most-critical / largest first"},
     {"mapper", kDefaultSynthMapper, Synth_set_option::Kind::mapper,
-     "usyn|abc: register-rooted XAG synthesis with native technology mapping by default (pass.usyn), or ABC synthesis (pass.abc)"},
+     "usyn|abc|bsyn: register-rooted XAG and native mapping (default), ABC, or backward synthesis with native STA and synth.sdc"},
     {"macro_liberty", "", Synth_set_option::Kind::file,
      "comma-separated Liberty files of hard macros (blackbox modules with a MACRO in synth.lef), read by the timers "
      "after synth.liberty"},

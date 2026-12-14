@@ -1,0 +1,308 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "backseed.hpp"
+
+#include <charconv>
+#include <chrono>
+#include <format>
+
+#include "cmos_cleanup.hpp"
+#include "xag_balance.hpp"
+
+namespace livehd::bsyn {
+
+namespace {
+// A native cover may contain new peephole divisors. Rebuild their exact
+// functions in the same subject, then give every added node an XAG value.
+bool mirror(Backseed& seed) {
+  auto& g = seed.subject;
+  auto& logic = seed.region.logic;
+  while (seed.reverse.size() < g.nodes.size()) {
+    auto id = static_cast<uint32_t>(seed.reverse.size());
+    const auto& n = g.nodes[id];
+    if (n.kind == tmap::Subject::Kind::source || n.in[0] / 2 >= id || n.in[1] / 2 >= id) {
+      return false;
+    }
+    auto a = seed.signal(n.in[0]), b = seed.signal(n.in[1]);
+    auto x = n.kind == tmap::Subject::Kind::and2 ? logic.graph.land(a, b) : logic.graph.lxor(a, b);
+    seed.reverse.push_back(x);
+    if (x.id == seed.literals.size()) {
+      seed.literals.push_back(2 * id + unsigned(x.inverted));
+    }
+  }
+  return true;
+}
+}  // namespace
+
+std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
+                                         usyn::Budget& work, std::string& reason) {
+  using Clock = std::chrono::steady_clock;
+  using Kind = usyn::Xag::Kind;
+  auto start = Clock::now();
+  const auto elapsed = [&] {
+    const auto now = Clock::now();
+    const auto ms = std::chrono::duration<double, std::milli>(now - start).count();
+    start = now;
+    return ms;
+  };
+  auto imported = usyn::import_mapped_region(net, source, work);
+  if (!imported.region) {
+    reason = imported.reason;
+    return {};
+  }
+  auto seed = std::make_unique<Backseed>();
+  seed->region = std::move(*imported.region);
+  auto& logic = seed->region.logic;
+  seed->import_ms = elapsed();
+  if (mode == "native") {
+    // Keep the ordinary native mapper's exact graph order, even where
+    // Shannon expansion and semantic import chose different decompositions.
+    auto& g = seed->subject;
+    g = tmap::subject_from_lnet(net, native_xor);
+    auto names = logic.graph.input_names();
+    if (names.size() != g.sources.size() || !work.spend(g.nodes.size())) {
+      reason = "native source count or budget";
+      return {};
+    }
+    logic.graph = usyn::Xag{};
+    logic.original_nodes.clear();
+    seed->reverse.emplace_back();
+    seed->literals.push_back(0);
+    for (size_t i = 0; i < names.size(); ++i) {
+      auto x = logic.graph.input(names[i]);
+      seed->literals.push_back(2 * g.sources[i]);
+      seed->reverse.push_back(x);
+      if (i < logic.inputs.size()) {
+        logic.inputs[i] = x;
+      } else {
+        logic.state[i - logic.inputs.size()].q = x;
+      }
+    }
+    if (!mirror(*seed) || std::ranges::find(g.outputs, tmap::Subject::kUndriven) != g.outputs.end()) {
+      reason = "unbound native subject";
+      return {};
+    }
+    size_t index = 0;
+    for (auto& o : logic.outputs) {
+      o.signal = seed->signal(g.outputs.at(index++));
+    }
+    for (size_t i = 0; i < logic.state.size(); ++i) {
+      const auto& bit = source.bits.at(seed->region.state_bits.at(i));
+      logic.state[i].d = seed->signal(g.outputs.at(index++) ^ uint32_t(bit.d.inverted));
+    }
+    return seed;
+  }
+  if (mode != "raw" && mode != "usyn") {
+    std::vector<usyn::Xsignal> roots;
+    for (const auto& o : logic.outputs) {
+      roots.push_back(o.signal);
+    }
+    for (const auto& s : logic.state) {
+      roots.push_back(s.d);
+    }
+    auto balanced = usyn::balance_xag(logic.graph, roots, work, 2000000, 128, 0);
+    if (balanced.status != usyn::Status::feasible || balanced.outputs.size() != roots.size() || balanced.duplications
+        || balanced.graph.input_names() != logic.graph.input_names()) {
+      reason = "incomplete XAG balance or changed boundary";
+      return {};
+    }
+    logic.graph = std::move(balanced.graph);
+    logic.original_nodes.clear();
+    size_t i = 0;
+    for (auto& o : logic.outputs) {
+      o.signal = balanced.outputs[i++];
+    }
+    for (auto& s : logic.state) {
+      s.d = balanced.outputs[i++];
+    }
+    uint32_t next = 1;
+    for (auto& x : logic.inputs) {
+      x = {next++, false};
+    }
+    for (auto& s : logic.state) {
+      s.q = {next++, false};
+    }
+    seed->balance_ms = elapsed();
+    if (mode != "balanced") {
+      if (mode != "clean" && mode != "no_mux" && mode != "no_resub") {
+        reason = "unknown XAG seed";
+        return {};
+      }
+      usyn::Residual_options options;
+      options.sat_sweep = true;
+      options.mux_balance = mode != "no_mux";
+      options.mux_balance_per_chain = true;
+      options.resubstitute = mode != "no_resub";
+      auto search = work.slice(200000000);
+      auto cleaned = usyn::clean_cmos_expansion(logic, options, search);
+      work.absorb(search);
+      if (search.resource_exhausted || (!cleaned.region && cleaned.status != usyn::Status::search_exhausted)) {
+        reason = cleaned.reason;
+        return {};
+      }
+      if (cleaned.region) {
+        logic = std::move(*cleaned.region);
+      }
+      seed->cleanup_ms = elapsed();
+    }
+  }
+  auto& g = seed->subject;
+  if (logic.inputs.size() != net.inputs().size() || logic.state.size() != net.latches().size() || logic.outputs.size() != net.outputs().size()
+      || !work.spend(logic.graph.size() + logic.outputs.size() + logic.state.size())) {
+    reason = "incomplete XAG translation";
+    return {};
+  }
+  g.xor_nodes = native_xor;
+  g.latches = static_cast<uint32_t>(logic.state.size());
+  seed->literals.resize(logic.graph.size());
+  for (uint32_t id = 1; id < logic.graph.size(); ++id) {
+    const auto& n = logic.graph.node(id);
+    if (n.kind == Kind::source) {
+      const auto i = g.sources.size();
+      if (n.source_index != i || i >= logic.inputs.size() + logic.state.size()
+          || (i < logic.inputs.size() ? logic.inputs[i] : logic.state[i - logic.inputs.size()].q) != usyn::Xsignal{id, false}) {
+        reason = "changed XAG source binding";
+        return {};
+      }
+      seed->literals[id] = g.add_source();
+    } else {
+      const auto a = seed->literal(n.inputs[0]), b = seed->literal(n.inputs[1]);
+      seed->literals[id] = n.kind == Kind::and_gate ? g.add_and(a, b) : g.add_xor(a, b);
+    }
+  }
+  if (g.sources.size() != logic.inputs.size() + logic.state.size()) {
+    reason = "missing XAG source";
+    return {};
+  }
+  for (const auto& o : logic.outputs) {
+    g.outputs.push_back(seed->literal(o.signal));
+  }
+  for (size_t i = 0; i < logic.state.size(); ++i) {
+    // The semantic import normalized D. Restore the selected QN encoding
+    // exactly once, at the boundary consumed by Region_writer.
+    const auto& bit = source.bits.at(seed->region.state_bits.at(i));
+    g.outputs.push_back(seed->literal(logic.state[i].d) ^ uint32_t(bit.d.inverted));
+  }
+  seed->reverse.resize(g.nodes.size());
+  std::vector<bool> known(g.nodes.size());
+  for (unsigned id = 0; id < seed->literals.size(); ++id) {
+    const auto lit = seed->literals[id];
+    if (!known[lit / 2]) {
+      seed->reverse[lit / 2] = {id, bool(lit & 1)};
+    }
+    known[lit / 2] = true;
+  }
+  for (unsigned i = 1; i < g.nodes.size(); ++i) {
+    if (known[i]) {
+      continue;
+    }
+    const auto& node = g.nodes[i];
+    if (node.kind != tmap::Subject::Kind::and2 || !work.spend()) {
+      reason = "unbound subject node";
+      return {};
+    }
+    const auto x = logic.graph.land(seed->signal(node.in[0]), seed->signal(node.in[1]));
+    seed->reverse[i] = x;
+    if (x.id == seed->literals.size()) {
+      seed->literals.push_back(2 * i + unsigned(x.inverted));
+    }
+  }
+  return seed;
+}
+
+std::optional<uint32_t> Backseed::instance(std::string_view name) const {
+  if (!name.starts_with("g")) {
+    return {};
+  }
+  uint32_t index = 0;
+  const auto end = name.data() + name.size();
+  const auto [p, ec] = std::from_chars(name.data() + 1, end, index);
+  if (ec != std::errc{} || p == end || *p != '_' || index >= cover.size()) {
+    return {};
+  }
+  return index;
+}
+
+bool Backseed::bind_cover(const synth::Cell_netlist& net, const tmap::Match_library& lib) {
+  if (net.cells.size() != cover.size() || net.sources.size() + net.latches.size() != subject.sources.size()) {
+    return false;
+  }
+  std::vector<uint32_t> values(net.signals.size(), tmap::Map_result::kNoRoot);
+  size_t next = 0;
+  for (auto input : net.sources) {
+    values.at(input) = 2 * subject.sources.at(next++);
+  }
+  for (auto latch : net.latches) {
+    values.at(latch.q) = 2 * subject.sources.at(next++);
+  }
+  for (size_t i = 0; i < net.cells.size(); ++i) {
+    const auto& c = net.cells[i];
+    types.push_back(c.type);
+    if (cover[i] != tmap::Map_result::kNoRoot && cover[i] / 2 >= reverse.size()) {
+      return false;
+    }
+    values.at(c.output) = cover[i];
+    if (c.type == lib.constant(false) || c.type == lib.constant(true)) {
+      values.at(c.output) = unsigned(c.type == lib.constant(true));
+    }
+  }
+  // The mapped list need not be topological. Resolve each unnamed
+  // inner cell once, refusing cycles or unsupported arity.
+  constexpr auto missing = tmap::Map_result::kNoRoot;
+  std::vector<bool> active(net.cells.size());
+  const auto before = subject.nodes.size();
+  const auto value = [&](auto&& self, uint32_t ref, unsigned depth) -> uint32_t {
+    if (values.at(ref) != missing) {
+      return values[ref];
+    }
+    if (depth > 256 || net.signals.at(ref).kind != synth::Cell_netlist::Kind::cell) {
+      return missing;
+    }
+    const auto index = net.signals.at(ref).index;
+    const auto& c = net.cells.at(index);
+    if (active[index] || c.fanins.empty() || c.fanins.size() > tmap::kMaxGatePins || c.type >= lib.size()) {
+      return missing;
+    }
+    active[index] = true;
+    std::array<uint32_t, tmap::kMaxGatePins> fanins{};
+    for (unsigned i = 0; i < c.fanins.size(); ++i) {
+      fanins[i] = self(self, c.fanins[i], depth + 1);
+      if (fanins[i] == missing) {
+        return missing;
+      }
+    }
+    const auto& type = lib.cells().type(c.type);
+    const auto expand = [&](auto&& go, unsigned pins, unsigned pattern) -> uint32_t {
+      if (!pins) {
+        return unsigned(type.evaluate(pattern));
+      }
+      const auto lo = go(go, pins - 1, pattern);
+      const auto hi = go(go, pins - 1, pattern | (1u << (pins - 1)));
+      return subject.add_mux(fanins[pins - 1], hi, lo);
+    };
+    auto lit = expand(expand, static_cast<unsigned>(c.fanins.size()), 0);
+    active[index] = false;
+    cover[index] = lit;
+    return values[ref] = lit;
+  };
+  for (const auto& c : net.cells) {
+    if (value(value, c.output, 0) == missing) {
+      return false;
+    }
+    auto& row = inputs.emplace_back();
+    for (auto ref : c.fanins) {
+      const auto lit = value(value, ref, 0);
+      if (lit == tmap::Map_result::kNoRoot) {
+        return false;
+      }
+      row.push_back(lit);
+    }
+  }
+  if (before != subject.nodes.size()) {
+    if (!mirror(*this)) {
+      return false;
+    }
+    structure = std::format("{:016x}", tmap::digest(subject));
+  }
+  return true;
+}
+}  // namespace livehd::bsyn

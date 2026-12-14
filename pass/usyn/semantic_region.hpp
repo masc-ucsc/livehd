@@ -52,6 +52,10 @@ constexpr uint32_t logical_search_nodes(uint32_t max_nodes, uint64_t latches, ui
 Semantic_result import_semantic_region(const synth::Lnet& net, const synth::Source_state_table& source, synth::State_target target, Budget& work,
                                        uint32_t max_nodes = 2000000);
 
+// Mapped blast leaves registers without a compatible physical master outside
+// the crossed boundary. Keep those barriers in source, never invent D/Q bits.
+Semantic_result import_mapped_region(const synth::Lnet& net, const synth::Source_state_table& source, Budget& work, uint32_t max_nodes = 2000000);
+
 struct Stateful_region {
   Logical_region selected;
   // Same RAW provenance convention as Semantic_region::source. Current state

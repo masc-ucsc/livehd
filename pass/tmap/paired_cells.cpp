@@ -8,13 +8,13 @@
 
 namespace livehd::tmap {
 namespace {
-std::optional<Lane> lane_of(const liberty::Function_cell& cell, unsigned index, const liberty::timing::Cell* model) {
+std::optional<Lane> lane_of(const liberty::Function_cell& cell, unsigned index, const liberty::timing::Cell* model, bool general) {
   const auto& [name, function] = cell.outputs[index];
   const auto truth = liberty::function_truth(function, cell.inputs);
   if (!truth) {
     return std::nullopt;
   }
-  Lane lane{name, Lane_kind::buffer, {}, cell.max_fanout.at(index).value_or(0)};
+  Lane lane{name, Lane_kind::general, {}, cell.max_fanout.at(index).value_or(0), *truth};
   for (unsigned i = 0; i < cell.inputs.size(); ++i) {
     if (depends_on(*truth, i)) {
       lane.pins.push_back(i);
@@ -28,11 +28,11 @@ std::optional<Lane> lane_of(const liberty::Function_cell& cell, unsigned index, 
     lane.kind = *truth == x ? Lane_kind::buffer : Lane_kind::inverter;
   } else if (lane.pins.size() == 2) {
     const auto a = kVar[lane.pins[0]], b = kVar[lane.pins[1]];
-    if (*truth != ~(a & b) && *truth != ~(a | b)) {
-      return std::nullopt;
+    if (*truth == ~(a & b) || *truth == ~(a | b)) {
+      lane.kind = *truth == ~(a & b) ? Lane_kind::nand2 : Lane_kind::nor2;
     }
-    lane.kind = *truth == ~(a & b) ? Lane_kind::nand2 : Lane_kind::nor2;
-  } else {
+  }
+  if (lane.pins.empty() || (!general && lane.kind == Lane_kind::general)) {
     return std::nullopt;
   }
   if (model) {
@@ -42,8 +42,8 @@ std::optional<Lane> lane_of(const liberty::Function_cell& cell, unsigned index, 
     }
     for (const auto pin : lane.pins) {
       if (!std::ranges::any_of(output->second.arcs, [&](const auto& arc) {
-            return arc.related_pin == cell.inputs[pin] && arc.unsupported.empty() && arc.when.empty() && arc.delay[0] && arc.delay[1] && arc.slew[0]
-                   && arc.slew[1];
+            return arc.related_pin == cell.inputs[pin] && arc.unsupported.empty() && (general || arc.when.empty()) && arc.delay[0] && arc.delay[1]
+                   && arc.slew[0] && arc.slew[1];
           })) {
         return std::nullopt;
       }
@@ -53,10 +53,10 @@ std::optional<Lane> lane_of(const liberty::Function_cell& cell, unsigned index, 
 }
 }  // namespace
 
-std::vector<Paired_cell> paired_cells(const std::string& text, const liberty::timing::Library* timing) {
+std::vector<Paired_cell> paired_cells(const std::string& text, const liberty::timing::Library* timing, bool general) {
   std::vector<Paired_cell> result;
   for (const auto& cell : liberty::scan_function_cells_text(text)) {
-    if (cell.outputs.size() != 2 || cell.inputs.size() > 4 || cell.physical_barrier || !(cell.area > 0)) {
+    if (cell.outputs.size() != 2 || cell.inputs.size() > (general ? 6u : 4u) || cell.physical_barrier || !(cell.area > 0)) {
       continue;
     }
     const liberty::timing::Cell* model = nullptr;
@@ -67,11 +67,19 @@ std::vector<Paired_cell> paired_cells(const std::string& text, const liberty::ti
       }
       model = &at->second;
     }
-    const auto a = lane_of(cell, 0, model), b = lane_of(cell, 1, model);
-    if (!a || !b || a->pins.size() != b->pins.size()) {
+    const auto a = lane_of(cell, 0, model, general), b = lane_of(cell, 1, model, general);
+    if (!a || !b || (!general && a->pins.size() != b->pins.size())) {
       continue;
     }
-    if (cell.inputs.size() == 1) {
+    if (general) {
+      bool bound = true;
+      for (unsigned i = 0; i < cell.inputs.size(); ++i) {
+        bound &= depends_on(a->truth, i) || depends_on(b->truth, i);
+      }
+      if (!bound) {
+        continue;
+      }
+    } else if (cell.inputs.size() == 1) {
       if (a->kind != Lane_kind::buffer && b->kind != Lane_kind::buffer) {
         continue;
       }

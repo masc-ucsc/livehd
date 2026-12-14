@@ -163,6 +163,14 @@ cc_library(
 )
 
 cc_library(
+    name = "test_library",
+    testonly = True,
+    hdrs = ["test_library.hpp"],
+    visibility = ["//synth/bsyn:__pkg__"],
+    deps = [":mapper"],
+)
+
+cc_library(
     name = "pass_tmap",
     srcs = [
         "native_proof.cpp",
@@ -180,6 +188,7 @@ cc_library(
         ":mapper",
         "//core",
         "//graph",
+        "//synth/bsyn:backseed",
         "//pass/aegraph:fold_engine",  # the engine is part of the cache salt
         "//pass/cost:host_mem",
         "//pass/liberty:liberty_dff",

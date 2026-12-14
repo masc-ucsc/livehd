@@ -11,8 +11,8 @@
 
 namespace livehd::usyn {
 
-Semantic_result import_semantic_region(const synth::Lnet& net, const synth::Source_state_table& source, synth::State_target target, Budget& work,
-                                       uint32_t max_nodes) {
+static Semantic_result import_region(const synth::Lnet& net, const synth::Source_state_table& source, synth::State_target target, Budget& work,
+                                     uint32_t max_nodes, bool mapped) {
   Semantic_result result;
   const auto invalid = [&](std::string reason) {
     result.reason = std::move(reason);
@@ -37,6 +37,9 @@ Semantic_result import_semantic_region(const synth::Lnet& net, const synth::Sour
     if (control_bits > max_nodes || !work.spend(control.outputs.size())) {
       return exhausted();
     }
+  }
+  if (mapped && source.logical_boundary) {
+    return invalid("logical state passed to mapped import");
   }
   if (!synth::validate_state_controls(source, net)) {
     return invalid("invalid or incomplete logical state controls");
@@ -92,7 +95,7 @@ Semantic_result import_semantic_region(const synth::Lnet& net, const synth::Sour
     if (counts[i] != s.translated_bits || (counts[i] != 0 && counts[i] != expected)) {
       return invalid("incomplete source state translation");
     }
-    if (s.role == synth::State_role::register_candidate && (expected == 0 || counts[i] != expected)) {
+    if (!mapped && s.role == synth::State_role::register_candidate && (expected == 0 || counts[i] != expected)) {
       return invalid("ordinary register requires complete logical translation: " + s.name);
     }
   }
@@ -104,7 +107,7 @@ Semantic_result import_semantic_region(const synth::Lnet& net, const synth::Sour
   }
   // Size against the logical writer before any search: a region whose
   // emission cannot fit max_nodes is refused here, never after its search.
-  if (logic.graph.size() >= logical_search_nodes(max_nodes, logic.state.size(), source.controls.size(), logic.inputs.size(), logic.outputs.size())) {
+  if (!mapped && logic.graph.size() >= logical_search_nodes(max_nodes, logic.state.size(), source.controls.size(), logic.inputs.size(), logic.outputs.size())) {
     return exhausted();
   }
   Semantic_region region;
@@ -156,6 +159,15 @@ Semantic_result import_semantic_region(const synth::Lnet& net, const synth::Sour
   result.region = std::move(region);
   result.status = Status::feasible;
   return result;
+}
+
+Semantic_result import_semantic_region(const synth::Lnet& net, const synth::Source_state_table& source, synth::State_target target, Budget& work,
+                                       uint32_t max_nodes) {
+  return import_region(net, source, target, work, max_nodes, false);
+}
+
+Semantic_result import_mapped_region(const synth::Lnet& net, const synth::Source_state_table& source, Budget& work, uint32_t max_nodes) {
+  return import_region(net, source, synth::State_target::cmos, work, max_nodes, true);
 }
 
 Stateful_result synthesize_stateful_region(const synth::Lnet& net, const synth::Source_state_table& source, synth::State_target target,

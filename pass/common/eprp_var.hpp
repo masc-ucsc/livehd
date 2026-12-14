@@ -23,6 +23,7 @@ struct Parasitics;
 }
 namespace livehd::synth {
 struct Depth_feedback;
+struct Backsynth_seeds;
 class Io_store;
 }
 
@@ -65,6 +66,8 @@ public:
   // publishes either. The callback must leave both input libraries unchanged.
   std::function<bool(hhds::GraphLibrary&, hhds::GraphLibrary&, std::string&)> prefer_mapping;
   std::shared_ptr<const livehd::synth::Depth_feedback> depth_feedback;
+
+  std::shared_ptr<livehd::synth::Backsynth_seeds> backsynth_seeds;
 
   // Optional stable ordering for a mixed forest reconstructed from persisted
   // and freshly parsed units. pass.upass applies it after lambda extraction,

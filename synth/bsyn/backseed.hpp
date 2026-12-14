@@ -1,0 +1,52 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#pragma once
+
+#include <map>
+#include <memory>
+#include <mutex>
+
+#include "mapper.hpp"
+#include "semantic_region.hpp"
+
+namespace livehd::bsyn {
+
+// The two graphs share values, not node numbers. Expanding an XOR, structural
+// hashing and a complemented representative all break a node-number mapping.
+struct Backseed {
+  usyn::Semantic_region region;
+  tmap::Subject subject;
+  std::vector<uint32_t> literals;
+  uint32_t literal(usyn::Xsignal x) const { return literals.at(x.id) ^ uint32_t(x.inverted); }
+  std::string structure;
+  // Subject node -> XAG signal, also for the interior of expanded XORs.
+  std::vector<usyn::Xsignal> reverse;
+  std::vector<uint32_t> cover, types;
+  std::vector<std::vector<uint32_t>> inputs;
+  bool bind_cover(const synth::Cell_netlist& net, const tmap::Match_library& lib);
+  std::optional<uint32_t> instance(std::string_view name) const;
+  usyn::Xsignal signal(uint32_t lit) const {
+    auto x = reverse.at(lit / 2);
+    return lit & 1 ? ~x : x;
+  }
+  double import_ms = 0, balance_ms = 0, cleanup_ms = 0;
+};
+
+// Compare all PO and D pins on independent PI/Q assignments. An undecided
+// solver run cannot certify a seed.
+enum class Seed_proof { proven, different, invalid, undecided };
+Seed_proof prove_backseed(const synth::Lnet& source, const synth::Cell_netlist& mapped, const synth::Cell_library& cells);
+
+std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
+                                         usyn::Budget& work, std::string& reason);
+
+}  // namespace livehd::bsyn
+
+namespace livehd::synth {
+// One collection per candidate hierarchy. No process-global state or
+// borrowed handles into the private region writer survive the mapping call.
+struct Backsynth_seeds {
+  std::mutex mutex;
+  std::string recipe;
+  std::map<std::string, std::unique_ptr<const bsyn::Backseed>> regions;
+};
+}  // namespace livehd::synth

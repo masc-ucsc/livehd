@@ -51,6 +51,8 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
 std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
                                const std::shared_ptr<const physical::Parasitics>& placed);
 
+}  // namespace
+
 // Until pin positions are available, distribute the estimated total metal equally over the branches.
 // Each branch is a pi section. The driver sees all of its metal and the timer adds Liberty pin loads.
 Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate) {
@@ -135,6 +137,8 @@ Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& esti
   }
   return wire;
 }
+
+namespace {
 std::string pin_label(const Bound_graph& bound, uint32_t pin) {
   const auto& netlist = *bound.netlist;
   const auto cell = netlist.cell_of(pin);
@@ -542,6 +546,7 @@ Depth_score score_depth(Synth_timing& session, uint32_t limit, bool timed) {
 
 struct Synth_timing::State {
   explicit State(Cell_types cell_types) : types(std::move(cell_types)) {}
+  Sdc_units units;
   Cell_types types;  // the netlist points at it
   Bound_graph bound;
   Constraints constraints;
@@ -564,11 +569,18 @@ Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs, Fanout
   const std::array<std::string, 2> corner_names{inputs.corner_name.empty() ? "corner0" : inputs.corner_name, inputs.hold_corner_name};
   const size_t corners = hold ? 2 : 1;
   state_ = std::make_unique<State>(Cell_types::build(std::span(libraries).first(corners), std::span(corner_names).first(corners)));
+  state_->units = {liberty.time_unit_ps, liberty.capacitance_unit_ff};
+  rebind(top, inputs, {}, fanout);
+}
+
+void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const Wire_adjust& adjust, Fanout_binding* fanout) {
   auto& s = *state_;
-  const Sdc_units units{liberty.time_unit_ps, liberty.capacitance_unit_ff};
+  s.engine.reset();
+  s.virtual_input_type = no_index;
+  s.virtual_input_strengths.clear();
   s.bound = bind_hier(top, s.types, nullptr, fanout);
   const Bound_names names(s.bound);
-  s.constraints = read_constraints(inputs.sdc_text, units, *s.bound.netlist, &names);
+  s.constraints = read_constraints(inputs.sdc_text, s.units, *s.bound.netlist, &names);
   complete_constraints(s.constraints, *s.bound.netlist, inputs.sdc_text.empty(), true, Physical_ranker::Options{}.default_period_ps, inputs.io_load_ff);
   if (inputs.physical_clock_tree) {
     for (auto& clock : s.constraints.clocks) {
@@ -589,12 +601,12 @@ Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs, Fanout
       }
     }
   }
-  evaluate();
+  evaluate(adjust);
 }
 
 Synth_timing::~Synth_timing() = default;
 
-void Synth_timing::evaluate() {
+void Synth_timing::evaluate(const Wire_adjust& adjust) {
   auto& s = *state_;
   s.engine.reset();  // the engine of the netlist before the edits
   s.bound.netlist->commit_edits();
@@ -619,7 +631,10 @@ void Synth_timing::evaluate() {
       wire.net_virtual[net] = {s.virtual_input_type, s.virtual_input_fanout, true};
     }
   }
-  if (s.wire.active() || !wire.net_virtual.empty()) {
+  if (adjust) {
+    adjust(s.bound, wire);
+  }
+  if (s.wire.active() || !wire.net_virtual.empty() || !wire.net_cap_ff.empty()) {
     s.engine->set_wire(std::move(wire));
   }
   s.engine->evaluate();

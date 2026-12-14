@@ -14,10 +14,17 @@
 #include "physical_record.hpp"
 #include "region_backend.hpp"
 
+namespace livehd::synth {
+struct Backsynth_seeds;
+}
+
 namespace livehd::tmap {
 
 struct Backend_options : synth::Driver_options {
   uint32_t max_fanout = 16;  // 0: no buffer trees
+  bool prove_seed = false;
+  std::string backsynth_seed = "off";
+  std::shared_ptr<synth::Backsynth_seeds> backsynth_seeds;
   uint32_t cut_limit = 12;
   uint32_t flow_rounds = 2, exact_rounds = 2;  // 0 and 0: map for delay alone
   bool sizing = true;                          // size the gates of every region against its budget (sizer.hpp)

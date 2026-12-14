@@ -13,12 +13,13 @@
 namespace livehd::tmap {
 
 // A two-output combinational master. Each lane records precisely the physical pins that affect that result.
-enum class Lane_kind { buffer, inverter, nand2, nor2 };
+enum class Lane_kind { buffer, inverter, nand2, nor2, general };
 struct Lane {
   std::string output;
   Lane_kind kind;
   std::vector<unsigned> pins;
   double max_fanout = 0;
+  uint64_t truth = 0;  // physical input order, including pins used only by the companion
   bool fits(size_t count) const { return max_fanout <= 0 || count <= max_fanout; }
 };
 struct Paired_cell {
@@ -27,7 +28,7 @@ struct Paired_cell {
   std::vector<std::string> inputs;
   std::array<Lane, 2> lanes;
 };
-std::vector<Paired_cell> paired_cells(const std::string& text, const liberty::timing::Library* timing);
+std::vector<Paired_cell> paired_cells(const std::string& text, const liberty::timing::Library* timing, bool general = false);
 
 struct Pair_stats {
   unsigned candidates = 0, buffers = 0, logic = 0;

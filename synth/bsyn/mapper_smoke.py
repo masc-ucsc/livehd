@@ -1,0 +1,52 @@
+# This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+"""Run the fused BSYN entry point, replay its decisions and prove the emitted graph."""
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+root = Path(os.environ["TEST_TMPDIR"])
+lib = Path("inou/lefdef/tests/data/sky130hd.lib")
+rtl = root / "alu.v"
+rtl.write_text("""module alu(input clk, input [7:0] a, b, input sel, output reg [7:0] y);
+  always @(negedge clk) y <= sel ? a + b : a ^ b;
+endmodule
+""")
+sdc = root / "alu.sdc"
+sdc.write_text("""create_clock -name clk -period 1 [get_ports clk]
+set_input_delay -clock clk 0 [get_ports {sel a* b*}]
+set_output_delay -clock clk 0 [all_outputs]
+""")
+
+
+def run(*args):
+    result = subprocess.run(["lhd/lhd", *args], capture_output=True, text=True)
+    assert not result.returncode, (args, result.stdout[-1400:], result.stderr[-1400:])
+    return result.stdout
+
+
+work = root / "work"
+args = [
+    "synth", rtl, "--top", "alu", "--workdir", work, "--stats",
+    "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}",
+    "--set", "synth.fanout.audit=true", "--set", "synth.backsynth.prove=true", "--set", "synth.covers=false",
+]
+cold = run(*args, "--result-json", root / "cold.json")
+search = json.loads((root / "cold.json").read_text())["qor"]["bsyn"]
+assert search["selected"]["timed_endpoints"] >= search["seed"]["timed_endpoints"] > 0, search
+assert search["selected"]["wns_ps"] >= search["seed"]["wns_ps"] - 0.0001, search
+assert "synth.backsynth.native.upstream" in cold, cold
+commits = int(re.search(r" commits=(\d+)", cold)[1])
+assert f" stored={commits} " in cold, cold
+warm = run(*args, "--set", "synth.backsynth.replay=only", "--result-json", root / "warm.json")
+replay = json.loads((root / "warm.json").read_text())["qor"]["bsyn"]
+assert replay["selected"] == search["selected"], (search, replay)
+assert " trials=0 " in warm and f" replayed={commits} " in warm, warm
+run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
+report = root / "lec.json"
+run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib", f"lg:{root}/cells",
+    "--top", "alu", "--set", "formal.effort=proof", "--workdir", root / "proof", "--result-json", report)
+lec = json.loads(report.read_text())["lec"]
+assert lec["verdict"] == "proven-full" and not lec["bounded"], lec

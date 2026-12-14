@@ -64,6 +64,18 @@ std::optional<Entry> grouped_cell(const liberty::Comb_cell& cell, std::vector<ui
     }
     words[w] = values[tree->root];
   }
+  if (auto shape = grouped_shape(words, pins)) {
+    return Entry{shape->truth, shape->match, static_cast<uint8_t>(pins)};
+  }
+  return std::nullopt;
+}
+}  // namespace
+
+std::optional<Grouped_shape> grouped_shape(std::span<const uint64_t> words, unsigned pins) {
+  if (pins <= kMaxLeaves || pins > kMaxGatePins || words.size() != (1u << (pins - kMaxLeaves))) {
+    return {};
+  }
+  const auto mask = (1u << pins) - 1;
   const auto bit = [&](unsigned x) { return (words[x / 64] >> (x % 64)) & 1U; };
   if (bit(0) == bit(mask)) {
     return std::nullopt;
@@ -97,7 +109,7 @@ std::optional<Entry> grouped_cell(const liberty::Comb_cell& cell, std::vector<ui
       continue;
     }
     std::stable_sort(groups.begin(), groups.end(), [](auto a, auto b) { return std::popcount(a) < std::popcount(b); });
-    Entry entry{0, {}, static_cast<uint8_t>(pins)};
+    Grouped_shape entry{};
     unsigned leaf = 0;
     for (auto group : groups) {
       entry.truth = (entry.truth << 4) | static_cast<unsigned>(std::popcount(group));
@@ -114,7 +126,6 @@ std::optional<Entry> grouped_cell(const liberty::Comb_cell& cell, std::vector<ui
   }
   return std::nullopt;
 }
-}  // namespace
 
 float Gate::loaded_delay(unsigned pin, float slew_ps, float load_ff) const {
   return arcs[pin].delay.empty() ? delay[pin] : worst(arcs[pin].delay, slew_ps, load_ff);

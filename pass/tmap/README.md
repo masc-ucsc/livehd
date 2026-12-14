@@ -6,6 +6,8 @@ gate sizing that follows the cover and accepts structural choices from USYN.
 
 USYN is the default synthesis pass and uses native technology mapping.
 Explicit ABC synthesis still defaults to ABC mapping.
+[Backward synthesis](../../synth/bsyn/README.md) reuses the native cover and
+match library in the opt-in fused flow with `synth.mapper=bsyn`.
 
 ```
 lhd synth design.v --top top --set synth.liberty=cells.lib --workdir W

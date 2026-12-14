@@ -1,0 +1,538 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "backsynth.hpp"
+
+#include <filesystem>
+
+#include "backedit.hpp"
+#include "cell.hpp"
+#include "gtest/gtest.h"
+#include "hhds/attrs/name.hpp"
+#include "node_util.hpp"
+#include "pass/tmap/test_library.hpp"
+
+namespace livehd::bsyn {
+namespace {
+namespace gu = graph_util;
+
+TEST(Backsynth, SpacingAndHold) {
+  Score seed{};
+  seed.worst = -5;
+  seed.total = -7;
+  seed.area = 100;
+  seed.endpoints["early"] = {3, 1, {}, {}};
+  seed.endpoints["late"] = {-5, 1, {}, {}};
+  seed.endpoints["sibling"] = {-2, -1, {}, {}};
+  Score next = seed, control = seed;
+  next.area = 102;
+  next.worst = -3;
+  next.total = -5.2;
+  next.endpoints.at("early").setup = 1;
+  next.endpoints.at("late").setup = -3;
+  next.endpoints.at("sibling").setup = -2.2;
+  control.endpoints.at("sibling").setup = -2.3;
+  EXPECT_TRUE(accept(seed, seed, next, control, control, {}));
+  EXPECT_FALSE(accept(seed, seed, next, control, control, {.strict = true}));
+  EXPECT_FALSE(accept(seed, seed, next, control, seed, {}));
+  EXPECT_FALSE(accept(seed, seed, next, control, control, {.max_area = 101}));
+  next.endpoints.at("sibling").hold = -1.3;
+  EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
+  next.endpoints.erase("sibling");
+  EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
+}
+
+TEST(Backsynth, EqualSpacingElectricalGuard) {
+  Score seed{};
+  seed.area = 100;
+  seed.worst = seed.total = -5;
+  seed.violations = 1;
+  seed.electrical = 0.2;
+  auto control = seed;
+  control.electrical = 0.21;
+  auto next = control;
+  next.area = 101;
+  next.worst = next.total = -3;
+  EXPECT_TRUE(accept(seed, seed, next, control, control, {}));
+  EXPECT_FALSE(accept(seed, seed, next, control, control, {.strict = true}));
+  next.electrical += 0.001;
+  EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
+  next.electrical = 0.19;
+  ++next.violations;
+  EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
+}
+
+struct Fixture {
+  hhds::GraphLibrary library;
+  fast::Report_inputs inputs;
+  tmap::Match_library cells;
+  std::shared_ptr<hhds::Graph> top;
+  synth::Backsynth_seeds seeds;
+  explicit Fixture(unsigned count, const std::string& text = tmap::test::sized_library(), unsigned inputs_count = 2)
+      : cells(tmap::test::timed_library_of(text)) {
+    inputs.liberty_text = text;
+    inputs.sdc_text = "create_clock -name v -period 40\nset_output_delay -clock v 0 [all_outputs]\n";
+    inputs.io_load_ff = 1;
+    inputs.time_unit_ps = 1;
+    auto io = library.create_io("top");
+    for (unsigned i = 0; i < inputs_count; ++i) {
+      io->add_input(std::string(1, static_cast<char>('a' + i)), i + 1);
+    }
+    for (unsigned k = 0; k < count; ++k) {
+      io->add_output("y" + std::to_string(k), k + inputs_count + 1);
+    }
+    top = io->create_graph();
+  }
+  hhds::Pin_class make(std::string name, std::string type, std::vector<hhds::Pin_class> sources) {
+    uint32_t gate = 0;
+    while (gate < cells.size() && cells.gate(gate).name != type) {
+      ++gate;
+    }
+    if (gate == cells.size()) {
+      throw std::runtime_error("missing test master " + type);
+    }
+    auto decl = synth::declare_cell(library, cells.cells().type(gate));
+    auto node = gu::create_typed_node(*top, Ntype_op::Sub);
+    node.set_subnode(decl.io);
+    node.attr(hhds::attrs::name).set(name);
+    for (size_t i = 0; i < sources.size(); ++i) {
+      sources[i].connect_sink(node.create_sink_pin(decl.input_names[i]));
+    }
+    auto out = node.create_driver_pin(decl.output_name);
+    gu::set_ubits(out, 1);
+    return out;
+  }
+};
+
+TEST(Backsynth, ThreeBranchesFoldIntoNineInputMaster) {
+  using tmap::test::timed_cell;
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'),
+              timed_cell("AND3", 2, 1, {"A", "B", "C"}, {25, 25, 25}, 1, "A&B&C") + timed_cell("OR3", 2, 1, {"A", "B", "C"}, {25, 25, 25}, 1, "A|B|C")
+                  + timed_cell("AO333", 4, 1, {"A", "B", "C", "D", "E", "F", "G", "H", "I"}, std::vector<double>(9, 10), 1, "(A&B&C)|(D&E&F)|(G&H&I)"));
+  Fixture f(1, text, 9);
+  std::vector<hhds::Pin_class> terms;
+  for (unsigned i = 0; i < 3; ++i) {
+    std::vector<hhds::Pin_class> pins;
+    for (unsigned k = 0; k < 3; ++k) {
+      pins.push_back(f.top->get_input_pin(std::string(1, static_cast<char>('a' + 3 * i + k))));
+    }
+    terms.push_back(f.make("term" + std::to_string(i), "AND3", pins));
+  }
+  f.make("sum", "OR3", terms).connect_sink(f.top->get_output_pin("y0"));
+  auto result = optimize(f.library, "top", f.inputs, f.cells, f.seeds, {.rounds = 1});
+  EXPECT_EQ(result.commits, 1u);
+  EXPECT_GT(result.after, result.before);
+  EXPECT_EQ(result.area_after, 4);
+  auto out = f.library.find_io("top")->get_graph()->get_output_pin("y0").get_driver_pin();
+  EXPECT_EQ(out.get_master_node().get_subnode_io()->get_name(), "AO333");
+}
+
+TEST(Backsynth, SharedProductWithFullInputDriver) {
+  using tmap::test::timed_cell;
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), timed_cell("AND2", 1, 1, {"A", "B"}, {25, 25}, 1, "A&B") + timed_cell("OR2", 1, 1, {"A", "B"}, {25, 25}, 1, "A|B")
+                                   + timed_cell("AO21", 2, 1, {"A", "B", "C"}, {5, 5, 5}, 1, "(A&B)|C"));
+  Fixture f(3, text, 3);
+  f.inputs.sdc_text += "set_input_delay -clock v 50 [get_ports b]\n";
+  auto inv = f.make("inverter", "INVx1", {f.top->get_input_pin("a")});
+  auto term = f.make("shared", "AND2", {inv, f.top->get_input_pin("b")});
+  auto out = f.make("root", "OR2", {term, f.top->get_input_pin("c")});
+  out.connect_sink(f.top->get_output_pin("y0"));
+  term.connect_sink(f.top->get_output_pin("y1"));
+  inv.connect_sink(f.top->get_output_pin("y2"));
+  auto result = optimize(f.library, "top", f.inputs, f.cells, f.seeds, {.rounds = 1, .max_fanout = 2});
+  EXPECT_EQ(result.commits, 1u);
+  EXPECT_GT(result.after, result.before);
+  auto top = f.library.find_io("top")->get_graph();
+  auto cell = top->get_output_pin("y0").get_driver_pin().get_master_node();
+  ASSERT_EQ(cell.get_subnode_io()->get_name(), "AO21");
+  EXPECT_NE(cell.get_sink_pin("A").get_driver_pin(), top->get_output_pin("y2").get_driver_pin());
+}
+
+TEST(Backsynth, CriticalLoadAtUnaryOutput) {
+  Fixture f(1);
+  f.inputs.io_load_ff = 12;
+  f.make("driver", "INVx1", {f.top->get_input_pin("a")}).connect_sink(f.top->get_output_pin("y0"));
+  auto result = optimize(f.library, "top", f.inputs, f.cells, f.seeds, {.rounds = 1});
+  EXPECT_GT(result.after, result.before);
+  EXPECT_EQ(result.commits, 1u);
+}
+
+TEST(Backsynth, TiedEndpointDriversMustMoveTogether) {
+  Fixture f(2);
+  f.inputs.io_load_ff = 12;
+  f.make("first", "INVx1", {f.top->get_input_pin("a")}).connect_sink(f.top->get_output_pin("y0"));
+  f.make("second", "INVx1", {f.top->get_input_pin("b")}).connect_sink(f.top->get_output_pin("y1"));
+  auto result = optimize(f.library, "top", f.inputs, f.cells, f.seeds, {.rounds = 1});
+  EXPECT_GT(result.after, result.before);
+  EXPECT_EQ(result.commits, 2u);
+}
+
+TEST(Backsynth, PassingLanesRequireElectricalOverload) {
+  for (bool overload : {false, true}) {
+    auto text = tmap::test::sized_library();
+    if (overload) {
+      text.insert(text.find("direction : output;"), "max_capacitance : 5; ");
+    }
+    Fixture f(2, text);
+    f.inputs.sdc_text = "create_clock -name v -period 100\nset_output_delay -clock v 0 [all_outputs]\n";
+    f.inputs.io_load_ff = 12;
+    f.make("first", "INVx1", {f.top->get_input_pin("a")}).connect_sink(f.top->get_output_pin("y0"));
+    f.make("second", "INVx1", {f.top->get_input_pin("b")}).connect_sink(f.top->get_output_pin("y1"));
+    auto result = optimize(f.library, "top", f.inputs, f.cells, f.seeds, {.rounds = 1});
+    EXPECT_GT(result.before, 0);
+    EXPECT_EQ(result.commits, overload ? 2u : 0u);
+  }
+}
+
+TEST(Backsynth, LateInputAcrossFourStages) {
+  using tmap::test::timed_cell;
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), timed_cell("AND2", 1, 1, {"A", "B"}, {5, 5}, 1, "A&B")
+                                   + timed_cell("AND4", 1, 1, {"A", "B", "C", "D"}, {5, 5, 5, 5}, 1, "A&B&C&D")
+                                   + timed_cell("OA21", 2, 1, {"A", "B", "C"}, {15, 15, 15}, 1, "(A|B)&C")
+                                   + timed_cell("AO21", 2, 1, {"A", "B", "C"}, {15, 15, 15}, 1, "(A&B)|C"));
+  Fixture f(1, text, 9);
+  f.inputs.sdc_text += "set_input_delay -clock v 100 [get_ports a]\n";
+  auto x = f.top->get_input_pin("a");
+  for (unsigned i = 0; i < 4; ++i) {
+    auto a = f.top->get_input_pin(std::string(1, static_cast<char>('b' + 2 * i)));
+    auto b = f.top->get_input_pin(std::string(1, static_cast<char>('c' + 2 * i)));
+    x = f.make("stage" + std::to_string(i), "OA21", {a, x, b});
+  }
+  x.connect_sink(f.top->get_output_pin("y0"));
+  auto result = optimize(f.library, "top", f.inputs, f.cells, f.seeds, {.rounds = 1});
+  EXPECT_EQ(result.commits, 1u);
+  EXPECT_GT(result.after - result.before, 40);
+}
+
+TEST(Backsynth, PrivateTrialsAndExhaustion) {
+  Fixture f(1);
+  auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+  auto x = f.make("one", "INVx1", {a});
+  auto y = f.make("two", "INVx1", {x});
+  auto z = f.make("final", "NAND2x1", {b, y});
+  z.connect_sink(f.top->get_output_pin("y0"));
+  Options opts;
+  opts.rounds = 1;
+  opts.calls = 2;
+  auto empty = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+  EXPECT_TRUE(empty.exhausted);
+  EXPECT_EQ(empty.after, empty.before);
+  EXPECT_EQ(empty.calls, 2u);
+  opts.calls = 80;
+  opts.max_area = 0.5;
+  auto refused = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+  EXPECT_GT(refused.rejected, 0u);
+  EXPECT_EQ(refused.commits, 0u);
+  EXPECT_EQ(z, f.top->get_output_pin("y0").get_driver_pin());
+  opts.max_area = 2;
+  auto win = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+  EXPECT_EQ(win.commits, 1u);
+  EXPECT_GT(win.after, win.before);
+  EXPECT_EQ(win.area_after, 2);
+  EXPECT_EQ(win.after, 6);
+  EXPECT_LT(win.area_after, win.area_before);
+  EXPECT_LE(win.calls, opts.calls);
+}
+
+TEST(Backsynth, RepeatedDefinition) {
+  Fixture f(1);
+  auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+  auto x = f.make("one", "INVx1", {a});
+  auto y = f.make("two", "INVx1", {x});
+  f.make("out", "NAND2x1", {b, y}).connect_sink(f.top->get_output_pin("y0"));
+  auto io = f.library.create_io("parent");
+  io->add_input("a", 1);
+  io->add_input("b", 2);
+  io->add_output("x", 3);
+  io->add_output("y", 4);
+  auto parent = io->create_graph();
+  for (std::string name : {"x", "y"}) {
+    auto n = gu::create_typed_node(*parent, Ntype_op::Sub);
+    n.set_subnode(f.library.find_io("top"));
+    n.attr(hhds::attrs::name).set("unit_" + name);
+    parent->get_input_pin("a").connect_sink(n.create_sink_pin("a"));
+    parent->get_input_pin("b").connect_sink(n.create_sink_pin("b"));
+    auto out = n.create_driver_pin("y0");
+    gu::set_ubits(out, 1);
+    out.connect_sink(parent->get_output_pin(name));
+  }
+  Options opts;
+  opts.rounds = 1;
+  // The faster x2 would cost eight across the two occurrences.
+  opts.max_area = 4;
+  auto win = optimize(f.library, "parent", f.inputs, f.cells, f.seeds, opts);
+  EXPECT_EQ(win.commits, 1u);
+  EXPECT_EQ(win.area_before, 8);
+  EXPECT_EQ(win.area_after, 4);
+  EXPECT_GT(win.after, win.before);
+}
+
+TEST(Backsynth, BindThroughDistributionTree) {
+  Fixture f(1);
+  auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+  auto buf = f.make("g1_BUF", "BUFx1", {a});
+  auto inv = f.make("g2_INV", "INVx1", {buf});
+  auto nand = f.make("g0_NAND", "NAND2x1", {inv, b});
+  nand.connect_sink(f.top->get_output_pin("y0"));
+  Backseed seed;
+  seed.structure = "before-trees";
+  seed.cover = {6};
+  seed.reverse.resize(4);
+  seed.inputs = {
+      {3, 4}
+  };
+  Edit edit;
+  std::vector<Node> nodes;
+  for (const auto& out : {buf, inv, nand}) {
+    auto node = out.get_master_node();
+    nodes.push_back(node);
+    unsigned type = 0;
+    while (type < f.cells.size() && f.cells.gate(type).name != node.get_subnode_io()->get_name()) {
+      ++type;
+    }
+    ASSERT_LT(type, f.cells.size());
+    edit.cone.push_back({std::string(node.get_name()), type});
+  }
+  auto cut = read_cut(nodes, edit.cone, f.cells);
+  ASSERT_TRUE(cut);
+  auto keys = support_keys(*cut, edit, seed, f.cells);
+  ASSERT_EQ(keys.size(), 2u);
+  EXPECT_TRUE(keys[0].starts_with("seed/before-trees/2/"));
+  EXPECT_TRUE(keys[1].starts_with("seed/before-trees/4/"));
+}
+
+TEST(Backsynth, ReplayChecksStructureTimingAndLibrary) {
+  const auto setup = [](Fixture& f, std::string digest) {
+    auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+    auto x = f.make("g0_INVx1", "INVx1", {a});
+    auto y = f.make("g1_INVx1", "INVx1", {x});
+    f.make("g2_NAND2x1", "NAND2x1", {b, y}).connect_sink(f.top->get_output_pin("y0"));
+    auto seed = std::make_unique<Backseed>();
+    seed->structure = digest;
+    seed->reverse.resize(4);
+    seed->inputs = {
+        {2},
+        {3},
+        {4, 2}
+    };
+    seed->cover = {3, 2, 6};
+    for (const auto name : {"INVx1", "INVx1", "NAND2x1"}) {
+      for (unsigned i = 0; i < f.cells.size(); ++i) {
+        if (f.cells.gate(i).name == name) {
+          seed->types.push_back(i);
+        }
+      }
+    }
+    f.seeds.regions.emplace("top", std::move(seed));
+  };
+  Fixture cold(1);
+  setup(cold, "original");
+  Options opts;
+  opts.rounds = 1;
+  opts.cache_directory = (std::filesystem::path(testing::TempDir()) / "bsyn-replay").string();
+  auto run = optimize(cold.library, "top", cold.inputs, cold.cells, cold.seeds, opts);
+  ASSERT_EQ(run.stored, 1u);
+  opts.replay = Replay::only;
+  for (unsigned i = 0; i < 4; ++i) {
+    Fixture f(1);
+    setup(f, i == 1 ? "changed" : "original");
+    if (i == 2) {
+      f.inputs.liberty_text += "\n";
+    }
+    opts.max_area = i == 3 ? 1 : 0;
+    auto r = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+    EXPECT_EQ(r.trials, 0u);
+    EXPECT_EQ(r.replayed, unsigned(i == 0));
+    EXPECT_EQ(r.skipped, unsigned(i == 1));
+    EXPECT_EQ(r.reverted, i == 3);
+    EXPECT_EQ(r.after, i == 0 ? run.after : run.before);
+  }
+}
+
+// Two colors see the same two inputs at different pins. Changing only
+// the launch delays invalidates one timing decision while both cuts still
+// match. Dropping that color can keep the independent simplification.
+TEST(Backsynth, ReplayWithMovedArrival) {
+  const auto setup = [](Fixture& f, bool changed) {
+    f.inputs.sdc_text += changed ? "set_input_delay -clock v 50 [get_ports b]\n" : "set_input_delay -clock v 50 [get_ports a]\n";
+    const auto remember = [&](std::string name, std::vector<std::vector<uint32_t>> pins, std::vector<uint32_t> cover) {
+      auto seed = std::make_unique<Backseed>();
+      seed->structure = name;
+      seed->reverse.resize(5);
+      seed->inputs = std::move(pins);
+      seed->cover = std::move(cover);
+      for (const auto& in : seed->inputs) {
+        const auto type = in.size() == 1 ? "INVx1" : "NAND2x1";
+        for (unsigned g = 0; g < f.cells.size(); ++g) {
+          if (f.cells.gate(g).name == type) {
+            seed->types.push_back(g);
+          }
+        }
+      }
+      f.seeds.regions.emplace(name, std::move(seed));
+    };
+    auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+    f.make("g0_NAND2x1", "NAND2x1", {b, a}).connect_sink(f.top->get_output_pin("y0"));
+    remember("top",
+             {
+                 {4, 2}
+    },
+             {6});
+    auto io = f.library.create_io("other");
+    io->add_input("a", 1);
+    io->add_input("b", 2);
+    io->add_output("z", 3);
+    auto outer = f.top;
+    f.top = io->create_graph();
+    auto x = f.make("g0_INVx1", "INVx1", {f.top->get_input_pin("a")});
+    auto y = f.make("g1_INVx1", "INVx1", {x});
+    f.make("g2_NAND2x1", "NAND2x1", {y, f.top->get_input_pin("b")}).connect_sink(f.top->get_output_pin("z"));
+    remember("other",
+             {
+                 {2},
+                 {3},
+                 {2, 4}
+    },
+             {3, 2, 6});
+    f.top = outer;
+    auto n = gu::create_typed_node(*outer, Ntype_op::Sub);
+    n.set_subnode(io);
+    n.attr(hhds::attrs::name).set("neighbor");
+    a.connect_sink(n.create_sink_pin("a"));
+    b.connect_sink(n.create_sink_pin("b"));
+    auto z = n.create_driver_pin("z");
+    gu::set_ubits(z, 1);
+    z.connect_sink(outer->get_output_pin("y1"));
+  };
+  Options opts;
+  opts.max_area = 6;
+  opts.cache_directory = (std::filesystem::path(testing::TempDir()) / "bsyn-neighbor").string();
+  Fixture cold(2);
+  setup(cold, false);
+  auto saved = optimize(cold.library, "top", cold.inputs, cold.cells, cold.seeds, opts);
+  ASSERT_GE(saved.stored, 2u);
+  {
+    Fixture changed(2);
+    setup(changed, false);
+    auto replacement = std::make_unique<Backseed>();
+    replacement->structure = "new";
+    changed.seeds.regions.at("top") = std::move(replacement);
+    opts.replay = Replay::only;
+    const auto partial = optimize(changed.library, "top", changed.inputs, changed.cells, changed.seeds, opts);
+    EXPECT_GT(partial.skipped, 0u);
+    EXPECT_GT(partial.replayed, 0u);
+    EXPECT_GT(partial.after, partial.before);
+    EXPECT_EQ(partial.trials, 0u);
+  }
+  for (const auto replay : {Replay::only, Replay::recover}) {
+    Fixture f(2);
+    setup(f, true);
+    opts.replay = replay;
+    auto r = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+    EXPECT_EQ(r.trials, 0u);
+    EXPECT_LE(r.calls, opts.calls);
+    if (replay == Replay::only) {
+      EXPECT_TRUE(r.reverted);
+      EXPECT_EQ(r.replayed, 0u);
+      EXPECT_EQ(r.after, r.before);
+    } else {
+      EXPECT_GT(r.retries, 0u);
+      EXPECT_GT(r.replayed, 0u);
+      EXPECT_GT(r.skipped, 0u);
+      // The recovered NANDx2 uses the same area as the three original
+      // cells but improves the new critical path by 2 ps.
+      EXPECT_EQ(r.area_after, r.area_before);
+      EXPECT_NEAR(r.after - r.before, 2, 0.001);
+    }
+  }
+}
+
+TEST(Backsynth, PhysicalHalfAdder) {
+  using tmap::test::timed_cell;
+  const std::vector<std::string> pins{"A", "B"};
+  auto text = tmap::test::sized_library();
+  auto pair = timed_cell("HA", 2, 1, pins, {3, 4}, 1, "A^B");
+  auto carry = timed_cell("C", 1, 1, pins, {4, 5}, 1, "A&B");
+  carry.replace(carry.find("pin(Y)"), 6, "pin(CO)");
+  pair.replace(pair.find("pin(Y)"), 6, "pin(S)");
+  pair.insert(pair.rfind('}'), carry.substr(carry.find("pin(CO)"), carry.rfind('}') - carry.find("pin(CO)")));
+  text.insert(text.rfind('}'), timed_cell("XOR", 2, 1, pins, {24, 24}, 4, "A^B") + timed_cell("AND", 2, 1, pins, {20, 20}, 4, "A&B") + pair);
+  for (bool available : {false, true}) {
+    Fixture f(2, text);
+    auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+    f.make("sum", "XOR", {a, b}).connect_sink(f.top->get_output_pin("y0"));
+    f.make("carry", "AND", {b, a}).connect_sink(f.top->get_output_pin("y1"));
+    Options opts;
+    opts.rounds = 1;
+    opts.available = [&](const auto&) { return available; };
+    auto win = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+    EXPECT_EQ(win.paired, unsigned(available));
+    EXPECT_EQ(win.area_after, available ? 2 : 4);
+    auto body = f.library.find_io("top")->get_graph();
+    auto sum = body->get_output_pin("y0").get_driver_pin(), carry_out = body->get_output_pin("y1").get_driver_pin();
+    EXPECT_EQ(sum.get_master_node() == carry_out.get_master_node(), available);
+    if (available) {
+      EXPECT_EQ(sum, sum.get_master_node().get_driver_pin("S"));
+      EXPECT_EQ(carry_out, carry_out.get_master_node().get_driver_pin("CO"));
+    }
+  }
+}
+
+TEST(Backsynth, MeasuredAndVirtualPositions) {
+  Fixture f(1);
+  auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+  auto x = f.make("one", "INVx1", {a});
+  auto y = f.make("two", "INVx1", {x});
+  f.make("out", "NAND2x1", {b, y}).connect_sink(f.top->get_output_pin("y0"));
+  auto placed = std::make_shared<Placement>();
+  placed->fit = Wire_fit::for_node(7, 0, 0);
+  placed->pins = {
+      {    "a",    {0, 1}},
+      {    "b",    {4, 2}},
+      {   "y0",   {12, 1}},
+      {"one:A",    {1, 1}},
+      {"one:Y",  {1.1, 1}},
+      {"out:A",   {11, 1}},
+      {"out:B",   {11, 2}},
+      {"out:Y", {11.1, 1}}
+  };
+  placed->masters = {
+      {"one",   "INVx1"},
+      {"out", "NAND2x1"}
+  };
+  placed->measured_ff[{"top", "one"}] = 0.3;
+  Options opts;
+  opts.placement = placed;
+  opts.rounds = 1;
+  Stats counts;
+  Timer timer(*f.top, f.inputs, f.cells, opts, counts);
+  EXPECT_EQ(counts.anchors, 2u);
+  EXPECT_NEAR(timer.initial.loads.at("one:Y"), 1.3, 1e-4);
+  auto win = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+  EXPECT_GT(win.after, win.before);
+  EXPECT_EQ(win.anchors, 2u);
+  EXPECT_EQ(win.journaled, 0u);
+}
+
+TEST(Backsynth, HighFanout) {
+  Fixture f(32);
+  auto x = f.make("root", "NAND2x1", {f.top->get_input_pin("a"), f.top->get_input_pin("b")});
+  for (unsigned i = 0; i < 32; ++i) {
+    auto out = f.make("load" + std::to_string(i), "INVx1", {x});
+    out.connect_sink(f.top->get_output_pin("y" + std::to_string(i)));
+  }
+  Options opts;
+  opts.mode = Mode::upstream;
+  opts.rounds = 1;
+  auto win = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+  EXPECT_GT(win.trials, 0u);
+  EXPECT_GT(win.after, win.before);
+  EXPECT_EQ(win.splits, 1u);
+  EXPECT_GT(win.journaled, 0u);
+  EXPECT_EQ(win.matched, 1u);
+  EXPECT_EQ(win.fallback, 0u);
+  EXPECT_LE(win.calls, opts.calls);
+}
+}  // namespace
+}  // namespace livehd::bsyn

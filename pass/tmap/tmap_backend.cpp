@@ -7,6 +7,7 @@
 
 #include "diag.hpp"
 #include "region_blast.hpp"
+#include "synth/bsyn/backseed.hpp"
 
 namespace livehd::tmap {
 
@@ -163,7 +164,28 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       ctx.resume_graph();
     }
   };
-  const auto subject = subject_from_lnet(net, library_->maps_xor());
+  std::unique_ptr<bsyn::Backseed> seed;
+  Subject ordinary;
+  if (base_.backsynth_seed != "off") {
+    std::string reason = "missing mapped state snapshot";
+    usyn::Budget work{usyn::unlimited_work};
+    work.admission = [&] { return admitted("backseed"); };
+    if (!blast.logical_state && blast.source_state) {
+      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), base_.backsynth_seed, work, reason);
+    }
+    if (!seed) {
+      resume();
+      livehd::diag::err("pass.tmap", "backseed", "unsupported").msg("region {}: {}", ctx.rb.module_name, reason).emit();
+      return std::nullopt;
+    }
+    livehd::diag::stat("pass.tmap", "backseed", "progress")
+        .msg("region {} seed {} nodes {} import {:.3f} ms balance {:.3f} ms cleanup {:.3f} ms", ctx.rb.module_name, base_.backsynth_seed, seed->literals.size(),
+             seed->import_ms, seed->balance_ms, seed->cleanup_ms)
+        .emit();
+  } else {
+    ordinary = subject_from_lnet(net, library_->maps_xor());
+  }
+  const auto& subject = seed ? seed->subject : ordinary;
   trace("translated");
   Map_options options;
   options.cut_limit = base_.cut_limit;
@@ -355,6 +377,22 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
     return std::nullopt;
   }
   auto result = tmap::map(subject, *library_, options);
+  if (seed && result.ok && base_.prove_seed) {
+    const auto status = bsyn::prove_backseed(net, result.netlist, library_->cells());
+    if (status != bsyn::Seed_proof::proven) {
+      resume();
+      livehd::diag::err("pass.tmap", "backseed-proof", "internal")
+          .msg("region {} failed seed equivalence: {}", ctx.rb.module_name,
+               status == bsyn::Seed_proof::different ? "different"
+               : status == bsyn::Seed_proof::invalid ? "invalid correspondence"
+                                                     : "undecided")
+          .emit();
+      return std::nullopt;
+    }
+    livehd::diag::stat("pass.tmap", "backseed-proof", "progress")
+        .msg("region {} proven: {} PO and {} D bits", ctx.rb.module_name, net.outputs().size(), net.latches().size())
+        .emit();
+  }
   resume();
   if (!result.ok) {
     if (!result.refused) {
@@ -382,6 +420,16 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   q.logic_depth = static_cast<int>(result.stats.depth);
   q.structure = structure;
   q.cover = std::move(result.roots);
+  if (seed && base_.backsynth_seeds) {
+    seed->structure = structure;
+    seed->cover = q.cover;
+    if (!seed->bind_cover(result.netlist, *library_)) {
+      livehd::diag::err("pass.tmap", "backseed-binding", "internal").msg("incomplete mapped pin binding for {}", ctx.rb.module_name).emit();
+      return std::nullopt;
+    }
+    std::lock_guard guard(base_.backsynth_seeds->mutex);
+    base_.backsynth_seeds->regions.insert_or_assign(ctx.rb.module_name, std::move(seed));
+  }
   q.wired = static_cast<int>(result.stats.wired);
   if (base_.choices.limit) {
     const auto& s = result.stats;

@@ -1,0 +1,46 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#pragma once
+
+#include "backrequest.hpp"
+#include "backtiming.hpp"
+
+namespace livehd::bsyn {
+using Node = hhds::Node_class;
+using Pin = hhds::Pin_class;
+struct Instance {
+  std::string name;
+  uint32_t gate;
+  bool operator==(const Instance&) const = default;
+};
+struct Reader {
+  std::string instance, pin;
+  bool operator==(const Reader&) const = default;
+};
+// An edit uses definition names to locate the live cone in a private copy.
+// The last gate is the root. Earlier gates may have external readers.
+struct Edit {
+  std::string module, structure;
+  unsigned transaction = 0;
+  std::vector<std::string> support;
+  std::vector<Instance> cone;
+  Request request{};
+  Plan plan;
+  std::vector<Reader> move;
+  std::optional<tmap::Paired_cell> pair;
+  Pair_binding binding{};
+  uint64_t companion = 0;
+  float priority = 0;
+  bool upstream = false;
+};
+
+struct Cut {
+  std::vector<Pin> leaves, outputs;
+  std::vector<std::vector<unsigned>> inputs;
+  std::vector<uint64_t> values, high;
+};
+// Compute exact truth over the union of the two supports, independently
+// of the mapper, on the actual pin order of the live cells.
+std::optional<Cut> read_cut(const std::vector<Node>& nodes, const std::vector<Instance>& cone, const tmap::Match_library& cells);
+std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Backseed& seed, const tmap::Match_library& cells);
+bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_library& cells, unsigned revision, const Backseed* seed = nullptr);
+}  // namespace livehd::bsyn

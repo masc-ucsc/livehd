@@ -1,0 +1,44 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#pragma once
+
+#include "backseed.hpp"
+#include "design_fanout.hpp"
+#include "geometry.hpp"
+#include "paired_cells.hpp"
+#include "pass/timing/report.hpp"
+
+namespace livehd::bsyn {
+
+enum class Replay { off, only, recover, resume };
+enum class Mode { sharing, split, upstream };
+struct Options {
+  Mode mode = Mode::sharing;
+  unsigned calls = 80, rounds = 4, max_fanout = 0;
+  uint64_t work = 4000000;
+  tmap::Design_fanout_options fanout;
+  double quadratic = 0.4, max_area = 0;
+  bool strict = false;
+  std::string cache_directory;
+  std::shared_ptr<const Placement> placement;
+  Replay replay = Replay::off;
+  std::function<bool(const tmap::Paired_cell&)> available;
+  // SRAM modeling consumes the memory bodies. Apply it to timing copies only.
+  std::function<void(hhds::GraphLibrary&)> prepare_timing;
+};
+struct Stats {
+  unsigned calls = 0, trials = 0, commits = 0, splits = 0, upstream = 0, paired = 0, windows = 0;
+  unsigned rejected = 0, invalid = 0, journaled = 0, matched = 0, fallback = 0;
+  size_t anchors = 0;
+  unsigned retries = 0, replayed = 0, skipped = 0, stored = 0;
+  bool exhausted = false, reverted = false;
+  float before = 0, after = 0, tns_before = 0, tns_after = 0;
+  double area_before = 0, area_after = 0;
+  uint64_t work = 0;
+  std::string report_json;
+};
+
+// Run after trees and sizing, on the hierarchy actually selected. A trial
+// never mutates that hierarchy. Publish only after the final full rebind.
+Stats optimize(hhds::GraphLibrary& library, std::string_view top, const timing::fast::Report_inputs& inputs, const tmap::Match_library& cells,
+               const synth::Backsynth_seeds& seeds, const Options& options);
+}  // namespace livehd::bsyn
