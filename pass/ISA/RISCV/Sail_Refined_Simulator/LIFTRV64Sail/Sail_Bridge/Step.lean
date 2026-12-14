@@ -22,8 +22,8 @@ misaligned or whose translations the bridge covers (`XlatW`: Bare, or Sv39 with 
 the physical addresses they give, are in RAM outside the CLINT and the HTIF window, the second parcel's translation on
 the machine after the first one's TLB fill (`FetchOK`); the instruction runs on the machine after the fetch's fills; and for the instruction the step executes, its loads, LRs
 and stores at a physical address a covered translation gives (Bare, or Sv39 with the walk in RAM: `LoadOK`, `StoreOK`),
-in RAM outside those windows or 4 bytes in HTIF's window (an SC's too), its AMO with the data translation Bare
-(`MemSide`). Every result is covered: a retired instruction, a trap of any cause (a
+in RAM outside those windows or 4 bytes in HTIF's window (an SC's too), its AMO's `ReadWrite` translation covered and
+successful into RAM (`AmoAccOK`) (`MemSide`). Every result is covered: a retired instruction, a trap of any cause (a
 misaligned access, an illegal instruction, ECALL, EBREAK, a misaligned jump), delegated to Supervisor or not, MRET,
 SRET, SFENCE.VMA, a CSR access, WFI, an interrupt to Machine or to Supervisor, a misaligned fetch.
 
@@ -301,14 +301,14 @@ def instrOf (a : Arch_Model.Machine) : Option Arch_Model.Instr :=
     | (.F_Base w, m) => some (Arch_Model.ext_decode m w)
 
 /-- The memory part of the side condition (`ExecSide` without the jump targets, which hold of every decoded
-instruction from an even pc): loads and stores in RAM outside the windows or 4 bytes in HTIF's window, an AMO aligned
-in RAM, each with the data translation Bare. -/
+instruction from an even pc): loads and stores at the physical address a covered translation gives, in RAM outside the
+windows or 4 bytes in HTIF's window; an AMO's `ReadWrite` translation covered and successful, into RAM. -/
 def MemSide (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
   | .LOAD imm rs1 _ _ w => LoadOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 64) w
   | .STORE imm _ rs1 w => StoreOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 64) w
   | .LOADRES _ _ rs1 w _ => LoadOK a (Arch_Model.rX_bits a rs1) w
   | .STORECON _ _ _ rs1 w _ => StoreOK a (Arch_Model.rX_bits a rs1) w
-  | .AMO _ _ _ _ rs1 w _ => AmoArch a (Arch_Model.rX_bits a rs1) w ∧ XlatBare a
+  | .AMO _ _ _ _ rs1 w _ => AmoAccOK a (Arch_Model.rX_bits a rs1) w
   | .C_LW uimm rsc _ =>
     LoadOK a (Arch_Model.rX_bits a ((1#1 ++ rsc).setWidth 5) + ((uimm ++ 0b00#2).zeroExtend 12).signExtend 64) 4
   | .C_LD uimm rsc _ =>
@@ -392,12 +392,17 @@ theorem StoreOK.congrX {m m' : Arch_Model.Machine} (h : SameX m m') {x : BitVec 
     StoreOK m' x w :=
   ⟨hm.1.congrX h, fun pa hp => (hm.2 pa (by rw [← xlatPA_congrX h]; exact hp)).congr_mhc h.mhc⟩
 
+theorem AmoAccOK.congrX {m m' : Arch_Model.Machine} (h : SameX m m') {x : BitVec 64} {w : Nat} (hm : AmoAccOK m x w) :
+    AmoAccOK m' x w := by
+  obtain ⟨hw, pa, hpa, ham⟩ := hm
+  exact ⟨hw.congrX h, pa, by rw [xlatPA_congrX h]; exact hpa, ⟨ham.mem.congr_mhc h.mhc, ham.lo, ham.hi, ham.al⟩⟩
+
 theorem MemSide.npc {m : Arch_Model.Machine} {i : Arch_Model.Instr} (hm : MemSide m i) (v : BitVec 64) :
     MemSide (Arch_Model.set_next_pc m v) i := by
   have hx : SameX m (Arch_Model.set_next_pc m v) := ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩
   cases i
   all_goals (try (exact True.intro))
-  all_goals first | exact hm.congrX hx | exact ⟨memOK64.npc hm.1 v, hm.2⟩ | exact ⟨AmoArch.npc hm.1 v, hm.2⟩
+  all_goals first | exact hm.congrX hx | exact AmoAccOK.congrX hx hm
 
 theorem sext_even {n : Nat} (v : Nat) (x : BitVec n) (hx : x.getLsbD 0 = false) (hn : 0 < n) :
     (x.signExtend v).getLsbD 0 = false := by

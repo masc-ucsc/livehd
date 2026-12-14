@@ -13,7 +13,12 @@ What the reading's `XlatOK` asks of a data access's translation, proved for ever
   walk's, `ppn_fill`, from `walk_ok_spec`), or, for a superpage whose slot differs, the second walk is the first and
   fills the same entry again (`setIfInBounds_twice`);
 - the page offset is kept (`xlat_offset`);
-- `Rel.fill` (Sail's state after the fill holds `Arch_Model`'s machine after it) and `Rel.xlatOK`.
+- `Rel.fill` (Sail's state after the fill holds `Arch_Model`'s machine after it) and `Rel.xlatOK`;
+- **an AMO's read and write after its `ReadWrite` translation**: on the machine after a successful translation for one
+  access type and its fill, a translation for another type whose PTE check the first's implies (`AccSub`: `Read` and
+  `Write` after `ReadWrite`) gives the same physical address and fills nothing more (`translateAddr_sub`,
+  `translateAddr_rw_fill`; the walk with the weaker check finds the same leaf, `pt_walk_sub`; a TLB hit's checks pass,
+  `hit_sub`); under `Rel`, Sail's AMO translation is `AmoXlat` (`Rel.amoXlat`).
 
 Built by lake only: it imports the Sail model.
 -/
@@ -453,5 +458,274 @@ theorem Rel.xlatOK (h : Rel a s) (ac : Arch_Model.AccessType) (v : BitVec 64) (h
       subst hpa
       exact xlat_offset a v ac pa' hx
     | Err e' => rw [hx] at hpa; simp [xaToSail] at hpa
+
+
+/-! ## Another access type after the fill: an AMO's read and write after its `ReadWrite` translation -/
+
+/-- An access type `ac'` whose PTE permission check the check of `ac` implies, whose A/D test passes where `ac`'s does,
+and whose effective privilege is `ac`'s. -/
+structure AccSub (ac ac' : Arch_Model.AccessType) : Prop where
+  chk : ∀ p mxr sum f, Arch_Model.check_PTE_permission ac p mxr sum f = true →
+    Arch_Model.check_PTE_permission ac' p mxr sum f = true
+  upd : ∀ pte, Arch_Model.update_PTE_Bits pte ac = none → Arch_Model.update_PTE_Bits pte ac' = none
+  eff : ∀ ms p, Arch_Model.effectivePrivilege ac' ms p = Arch_Model.effectivePrivilege ac ms p
+
+theorem accSub_rw_read : AccSub .ReadWrite .Read := by
+  refine ⟨?_, ?_, fun _ _ => rfl⟩
+  · intro p mxr sum f h
+    cases p <;> simp_all [Arch_Model.check_PTE_permission, Arch_Model.is_load_store]
+  · intro pte h
+    simp only [Arch_Model.update_PTE_Bits] at h ⊢
+    split at h
+    · cases h
+    · next hc =>
+      rw [ite_eq_right]
+      simp_all
+
+theorem accSub_rw_write : AccSub .ReadWrite .Write := by
+  refine ⟨?_, ?_, fun _ _ => rfl⟩
+  · intro p mxr sum f h
+    cases p <;> simp_all [Arch_Model.check_PTE_permission, Arch_Model.is_load_store]
+  · intro pte h
+    simp only [Arch_Model.update_PTE_Bits] at h ⊢
+    split at h
+    · cases h
+    · next hc =>
+      rw [ite_eq_right]
+      simp_all
+
+theorem pt_walk_sub {ac ac' : Arch_Model.AccessType} (hs : AccSub ac ac') (m : Arch_Model.Machine) (vpn : BitVec 27)
+    (p : LIFTRV.Priv) (mxr sum : Bool) : ∀ (level : Nat) (base : BitVec 44) (g : Bool) (o : Arch_Model.PTW_Output),
+    Arch_Model.pt_walk m vpn ac p mxr sum base level g = .Ok o →
+    Arch_Model.pt_walk m vpn ac' p mxr sum base level g = .Ok o := by
+  intro level
+  induction level with
+  | zero =>
+    intro base g o ho
+    rw [Arch_Model.pt_walk] at ho ⊢
+    dsimp only at ho ⊢
+    split at ho
+    · cases ho
+    · next pte hpte =>
+      split at ho
+      · cases ho
+      · next hinv =>
+        simp only [hinv, Bool.false_eq_true, ite_false]
+        split at ho
+        · cases ho
+        · next hnl =>
+          simp only [hnl, Bool.false_eq_true, ite_false]
+          split at ho
+          · cases ho
+          · next hmis =>
+            simp only [hmis, ite_false]
+            split at ho
+            · cases ho
+            · next hchk =>
+              have hc : Arch_Model.check_PTE_permission ac p mxr sum (BitVec.extractLsb 7 0 (pte.cast (by decide) : BitVec 64)) = true := by
+                simpa using hchk
+              simp only [hs.chk _ _ _ _ hc, Bool.not_true, Bool.false_eq_true, ite_false]
+              exact ho
+  | succ l ih =>
+    intro base g o ho
+    rw [Arch_Model.pt_walk] at ho ⊢
+    dsimp only at ho ⊢
+    split at ho
+    · cases ho
+    · next pte hpte =>
+      split at ho
+      · cases ho
+      · next hinv =>
+        simp only [hinv, Bool.false_eq_true, ite_false]
+        split at ho
+        · next hnl =>
+          simp only [hnl, ite_true]
+          exact ih _ _ _ ho
+        · next hnl =>
+          simp only [hnl, Bool.false_eq_true, ite_false]
+          split at ho
+          · cases ho
+          · next hmis =>
+            simp only [hmis, ite_false]
+            split at ho
+            · cases ho
+            · next hchk =>
+              have hc : Arch_Model.check_PTE_permission ac p mxr sum (BitVec.extractLsb 7 0 (pte.cast (by decide) : BitVec 64)) = true := by
+                simpa using hchk
+              simp only [hs.chk _ _ _ _ hc, Bool.not_true, Bool.false_eq_true, ite_false]
+              exact ho
+
+
+theorem hit_sub {ac ac' : Arch_Model.AccessType} (hs : AccSub ac ac') (ent : Arch_Model.TLB_Entry) (vpn : BitVec 27)
+    (p : LIFTRV.Priv) (mxr sum : Bool) (ppn : BitVec 44)
+    (h : Arch_Model.translate_TLB_hit ent vpn ac p mxr sum = .Ok ppn) :
+    Arch_Model.translate_TLB_hit ent vpn ac' p mxr sum = .Ok ppn := by
+  unfold Arch_Model.translate_TLB_hit at h ⊢
+  dsimp only at h ⊢
+  split at h
+  · cases h
+  · next hc =>
+    have hc' : Arch_Model.check_PTE_permission ac p mxr sum (BitVec.extractLsb 7 0 ent.pte) = true := by simpa using hc
+    simp only [hs.chk _ _ _ _ hc', Bool.not_true, Bool.false_eq_true, ite_false]
+    split at h
+    · next hu => rw [hs.upd _ hu]; exact h
+    · cases h
+
+/-- **A translation for `ac'` after a successful translation for `ac` and its fill** (`AccSub ac ac'`: `ac'`'s check
+follows from `ac`'s) gives the same page number and fills nothing more: a TLB hit stays a hit whose checks pass; a miss
+filled the walk's leaf, which the second lookup finds, or (a superpage whose slot differs) the walk for `ac'` finds the
+same leaf and fills the same entry again. -/
+theorem translate_sub {ac ac' : Arch_Model.AccessType} (hs : AccSub ac ac') (m : Arch_Model.Machine) (asid : BitVec 16)
+    (base : BitVec 44) (vpn : BitVec 27) (p : LIFTRV.Priv) (mxr sum : Bool) (ppn : BitVec 44) (m1 : Arch_Model.Machine)
+    (h : Arch_Model.translate m asid base vpn ac p mxr sum = (.Ok ppn, m1)) :
+    Arch_Model.translate m1 asid base vpn ac' p mxr sum = (.Ok ppn, m1) := by
+  cases hl : Arch_Model.lookup_TLB m asid vpn with
+  | some q =>
+    have e : Arch_Model.translate m asid base vpn ac p mxr sum =
+        (Arch_Model.translate_TLB_hit q.2 vpn ac p mxr sum, m) := by
+      simp only [Arch_Model.translate, hl]
+    rw [e] at h
+    simp only [Prod.mk.injEq] at h
+    obtain ⟨hh, rfl⟩ := h
+    simp only [Arch_Model.translate, hl, hit_sub hs _ _ _ _ _ _ hh]
+  | none =>
+    cases hw : Arch_Model.pt_walk m vpn ac p mxr sum base 2 false with
+    | Err f =>
+      have e : Arch_Model.translate m asid base vpn ac p mxr sum = (.Err f, m) := by
+        simp only [Arch_Model.translate, hl, Arch_Model.translate_TLB_miss, hw]
+      rw [e] at h; simp at h
+    | Ok o =>
+      cases hu : Arch_Model.update_PTE_Bits o.pte ac with
+      | some x =>
+        have e : Arch_Model.translate m asid base vpn ac p mxr sum = (.Err .PTW_PTE_Update, m) := by
+          simp only [Arch_Model.translate, hl, Arch_Model.translate_TLB_miss, hw, hu]
+        rw [e] at h; simp at h
+      | none =>
+        have e : Arch_Model.translate m asid base vpn ac p mxr sum =
+            (.Ok o.ppn, Arch_Model.add_to_TLB m asid vpn o.ppn o.pte o.pteAddr o.level o.global) := by
+          simp only [Arch_Model.translate, hl, Arch_Model.translate_TLB_miss, hw, hu]
+        rw [e] at h
+        simp only [Prod.mk.injEq, Arch_Model.Result.Ok.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨hlev, hchk, hlow⟩ := walk_ok_spec m vpn ac p mxr sum 2 base false o (Nat.le_refl _) hw
+        have hchk' := hs.chk _ _ _ _ hchk
+        have hu' := hs.upd _ hu
+        have hw' := pt_walk_sub hs m vpn p mxr sum 2 base false o hw
+        have hsame : SameMHC m (Arch_Model.add_to_TLB m asid vpn o.ppn o.pte o.pteAddr o.level o.global) :=
+          ⟨rfl, rfl, rfl⟩
+        have hw1 := pt_walk_congr hsame vpn ac' p mxr sum 2 base false
+        unfold Arch_Model.lookup_TLB at hl
+        simp only [Arch_Model.translate, Arch_Model.lookup_TLB, Arch_Model.translate_TLB_miss, hw1, hw', hu']
+        simp only [Arch_Model.add_to_TLB]
+        rw [getElem!_setIfInBounds' _ _ _ _ (tlb_hash_lt vpn)]
+        rw [show (1#45 <<< (o.level * 9)) - 1#45 = lmask o.level from rfl]
+        by_cases hidx : Arch_Model.tlb_hash (vpn &&& ~~~BitVec.truncate 27 (lmask o.level)) = Arch_Model.tlb_hash vpn
+        · rw [ite_eq_left hidx]
+          simp only [match_fill asid vpn o.ppn o.pte o.pteAddr o.level hlev o.global, ite_true,
+            Arch_Model.translate_TLB_hit, hchk', Bool.not_true, Bool.false_eq_true, ite_false, hu',
+            ppn_fill asid vpn o.ppn o.pte o.pteAddr o.level hlev o.global hlow]
+        · rw [ite_eq_right hidx]
+          simp only at hl
+          simp only [hl, setIfInBounds_twice]
+
+/-- **A translation for `ac'` on the machine after a successful translation for `ac`** (`AccSub ac ac'`) gives the
+same physical address and leaves that machine. -/
+theorem translateAddr_sub {ac ac' : Arch_Model.AccessType} (hs : AccSub ac ac') (m : Arch_Model.Machine)
+    (v pa : BitVec 64) (m1 : Arch_Model.Machine) (h : Arch_Model.translateAddr m v ac = (.Ok pa, m1)) :
+    Arch_Model.translateAddr m1 v ac' = (.Ok pa, m1) := by
+  have he := hs.eff m.csr.mstatus m.priv
+  by_cases hb : Arch_Model.translationMode m (Arch_Model.effectivePrivilege ac m.csr.mstatus m.priv) = .Bare
+  · have e : Arch_Model.translateAddr m v ac = (.Ok v, m) := by simp only [Arch_Model.translateAddr, hb]
+    rw [e] at h
+    simp only [Prod.mk.injEq, Arch_Model.Result.Ok.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp only [Arch_Model.translateAddr, he, hb]
+  · by_cases hv : (v != BitVec.signExtend 64 (BitVec.extractLsb 38 0 v)) = true
+    · have e : Arch_Model.translateAddr m v ac =
+          (.Err (Arch_Model.translationException ac .PTW_Invalid_Addr), m) := by
+        unfold Arch_Model.translateAddr; dsimp only; split
+        · exact absurd (by assumption) hb
+        · simp only [hv, ite_true]
+      rw [e] at h; simp at h
+    · rcases hT : Arch_Model.translate m (Arch_Model._get_Satp64_Asid m.csr.satp) (Arch_Model._get_Satp64_PPN m.csr.satp)
+          (BitVec.extractLsb 38 12 (BitVec.extractLsb 38 0 v)) ac (Arch_Model.effectivePrivilege ac m.csr.mstatus m.priv)
+          (Arch_Model._get_Mstatus_MXR m.csr.mstatus == 1#1) (Arch_Model._get_Mstatus_SUM m.csr.mstatus == 1#1)
+        with ⟨r, m2⟩
+      have e : ∀ (m' : Arch_Model.Machine) (ac'' : Arch_Model.AccessType), m'.csr = m.csr → m'.priv = m.priv →
+          Arch_Model.effectivePrivilege ac'' m.csr.mstatus m.priv = Arch_Model.effectivePrivilege ac m.csr.mstatus m.priv →
+          Arch_Model.translateAddr m' v ac'' =
+            match Arch_Model.translate m' (Arch_Model._get_Satp64_Asid m.csr.satp)
+                (Arch_Model._get_Satp64_PPN m.csr.satp) (BitVec.extractLsb 38 12 (BitVec.extractLsb 38 0 v)) ac''
+                (Arch_Model.effectivePrivilege ac m.csr.mstatus m.priv)
+                (Arch_Model._get_Mstatus_MXR m.csr.mstatus == 1#1) (Arch_Model._get_Mstatus_SUM m.csr.mstatus == 1#1) with
+            | (.Ok ppn, m'') => (.Ok ((ppn ++ v.extractLsb 11 0).zeroExtend 64), m'')
+            | (.Err f, m'') => (.Err (Arch_Model.translationException ac'' f), m'') := by
+        intro m' ac'' hc hp hep
+        unfold Arch_Model.translateAddr
+        dsimp only
+        rw [hc, hp, hep]
+        have hnb : Arch_Model.translationMode m' (Arch_Model.effectivePrivilege ac m.csr.mstatus m.priv) ≠ .Bare := by
+          simp only [Arch_Model.translationMode, hc] at hb ⊢; exact hb
+        split
+        · exact absurd (by assumption) hnb
+        · simp only [hv, Bool.false_eq_true, ite_false]
+          rfl
+      rw [e m ac rfl rfl rfl, hT] at h
+      cases r with
+      | Err f => simp at h
+      | Ok ppn =>
+        simp only [Prod.mk.injEq, Arch_Model.Result.Ok.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨t, rfl⟩ := translate_frame _ _ _ _ _ _ _ _ _ _ hT
+        rw [e { m with tlb := t } ac' rfl rfl he, translate_sub hs _ _ _ _ _ _ _ ppn _ hT]
+
+/-- **After an AMO's `ReadWrite` translation and its fill, a translation for a read and one for a write give the same
+physical address and leave the filled machine.** -/
+theorem translateAddr_rw_fill (m : Arch_Model.Machine) (v pa : BitVec 64)
+    (h : Arch_Model.xlatPA m v .ReadWrite = .Ok pa) :
+    Arch_Model.translateAddr (Arch_Model.xlatFill m v .ReadWrite) v .Read = (.Ok pa, Arch_Model.xlatFill m v .ReadWrite) ∧
+      Arch_Model.translateAddr (Arch_Model.xlatFill m v .ReadWrite) v .Write =
+        (.Ok pa, Arch_Model.xlatFill m v .ReadWrite) := by
+  have e : Arch_Model.translateAddr m v .ReadWrite = (.Ok pa, Arch_Model.xlatFill m v .ReadWrite) := by
+    simp only [Arch_Model.xlatPA] at h
+    simp only [Arch_Model.xlatFill, ← h]
+  exact ⟨translateAddr_sub accSub_rw_read m v pa _ e, translateAddr_sub accSub_rw_write m v pa _ e⟩
+
+
+theorem XlatW_rw (a : Arch_Model.Machine) (v : BitVec 64) (ac : Arch_Model.AccessType) (hac : ac ≠ .InstructionFetch) :
+    XlatW a v ac = XlatW a v .ReadWrite := by
+  cases ac <;> first | rfl | exact absurd rfl hac
+
+/-- **An AMO's translation under `Rel`** (`AmoXlat`): where the bridge covers the `ReadWrite` translation (`XlatW`) and
+`Arch_Model`'s succeeds, Sail's succeeds with the same physical address (`amoPA`), on its fill a translation for a read
+and one for a write find that address and leave the fill (`translateAddr_rw_fill`, then `Rel.translateAddr_eq` on the
+fill), and the fill holds `Arch_Model`'s filled machine. -/
+theorem Rel.amoXlat (h : Rel a s) {v pa : BitVec 64} (hw : XlatW a v .ReadWrite)
+    (hpa : Arch_Model.xlatPA a v .ReadWrite = .Ok pa) :
+    AmoXlat s v ∧ amoPA s v = pa ∧
+      Rel (Arch_Model.xlatFill a v .ReadWrite) (sailFill s v (AccessType.ReadWrite (Data, Data))) := by
+  have hT : Arch_Model.translateAddr a v .ReadWrite = (.Ok pa, Arch_Model.xlatFill a v .ReadWrite) := by
+    simp only [Arch_Model.xlatPA] at hpa; simp only [Arch_Model.xlatFill, ← hpa]
+  have E := h.translateAddr_eq .ReadWrite v hw
+  obtain ⟨hfill, hrel⟩ := h.fill .ReadWrite v hw
+  have hx := (h.xlatOK .ReadWrite v hw).1
+  rw [hT] at E hfill hrel
+  simp only [accToSail, xaToSail] at E hfill hrel hx
+  obtain ⟨hR, hW⟩ := translateAddr_rw_fill a v pa hpa
+  have hwR : XlatW (Arch_Model.xlatFill a v .ReadWrite) v .Read :=
+    XlatW.fill (by rw [XlatW_rw a v .Read (by decide)]; exact hw) v .ReadWrite
+  have hwW : XlatW (Arch_Model.xlatFill a v .ReadWrite) v .Write :=
+    XlatW.fill (by rw [XlatW_rw a v .Write (by decide)]; exact hw) v .ReadWrite
+  have ER := hrel.translateAddr_eq .Read v hwR
+  have EW := hrel.translateAddr_eq .Write v hwW
+  rw [hR] at ER
+  rw [hW] at EW
+  simp only [accToSail, xaToSail] at ER EW
+  rw [hfill, St.setReg_setReg] at ER EW
+  have hp : amoPA s v = pa := by simp only [amoPA, sailXlat, E]
+  refine ⟨⟨hx, pa, ?_, ?_, ?_⟩, hp, hrel⟩
+  · rw [hfill]; exact E
+  · rw [hfill]; exact ER
+  · rw [hfill]; exact EW
 
 end LIFTRV64Sail.Sail_Bridge

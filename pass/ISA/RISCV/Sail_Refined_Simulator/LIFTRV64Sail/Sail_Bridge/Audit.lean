@@ -714,6 +714,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.xlatWNT
 #audit_axioms LIFTRV64Sail.Sail_Bridge.StoreOK_of_bare
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.amoOK
+#audit_axioms LIFTRV64Sail.Sail_Bridge.MemOK_fill_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.AmoAccOK.facts
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.readSide
 #audit_axioms LIFTRV64Sail.Sail_Bridge.arch_wrMem_ok
 #audit_axioms LIFTRV64Sail.Sail_Bridge.exec_noLF
@@ -837,6 +839,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.xlatPA_congrX
 #audit_axioms LIFTRV64Sail.Sail_Bridge.LoadOK.congrX
 #audit_axioms LIFTRV64Sail.Sail_Bridge.StoreOK.congrX
+#audit_axioms LIFTRV64Sail.Sail_Bridge.AmoAccOK.congrX
 #audit_axioms LIFTRV64Sail.Sail_Bridge.MemSide.npc
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sext_even
 #audit_axioms LIFTRV64Sail.Sail_Bridge.signExtend_even
@@ -982,3 +985,12 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.XlatW.fill
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.fill
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.xlatOK
+#audit_axioms LIFTRV64Sail.Sail_Bridge.accSub_rw_read
+#audit_axioms LIFTRV64Sail.Sail_Bridge.accSub_rw_write
+#audit_axioms LIFTRV64Sail.Sail_Bridge.pt_walk_sub
+#audit_axioms LIFTRV64Sail.Sail_Bridge.hit_sub
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translate_sub
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translateAddr_sub
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translateAddr_rw_fill
+#audit_axioms LIFTRV64Sail.Sail_Bridge.XlatW_rw
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.amoXlat

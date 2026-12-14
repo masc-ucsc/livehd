@@ -97,8 +97,7 @@ theorem MemSide.inc {i : Arch_Model.Instr} (hm : MemSide a i) (b : Bool) :
   all_goals first
     | exact LoadOK.congrX (m := a) (m' := { a with minstret_increment := b }) ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ hm
     | exact StoreOK.congrX (m := a) (m' := { a with minstret_increment := b }) ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ hm
-    | exact ⟨hm.1.congr rfl, hm.2⟩
-    | exact ⟨⟨MemOK.congr hm.1.mem rfl, hm.1.lo, hm.1.hi, hm.1.al⟩, hm.2⟩
+    | exact AmoAccOK.congrX (m := a) (m' := { a with minstret_increment := b }) ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ hm
 
 /-- The facts of an executed instruction (`StepFacts`). -/
 theorem exec_facts {m : Arch_Model.Machine} {i : Arch_Model.Instr} (hi : covered i) (hs : ExecSide m i)
