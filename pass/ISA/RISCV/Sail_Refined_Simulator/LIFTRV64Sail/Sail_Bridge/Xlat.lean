@@ -24,7 +24,8 @@ the same result: the filled entry hits, or the walk repeats) and the terms' acce
 
 Built by lake only: it imports the Sail model.
 -/
-import LIFTRV64Sail.Sail_Bridge.Sim
+import LIFTRV64Sail.Sail_Bridge.PrimRel
+import LIFTRV64Sail.Sail_Bridge.Device
 
 set_option linter.unusedSimpArgs false
 set_option linter.unusedVariables false
@@ -35,6 +36,17 @@ namespace LIFTRV64Sail.Sail_Bridge
 open PreSail LeanRV64IMAC.Functions
 
 variable {a : Arch_Model.Machine} {s : St}
+
+/-- An access of `n` bytes at `x` to RAM outside the CLINT and the HTIF window (aligned or not: the physical access
+does not test the alignment; the terms trap on a misaligned address before they access). -/
+structure MemOK (a : Arch_Model.Machine) (x : BitVec 64) (n : Nat) : Prop where
+  pos : 0 < n
+  ram : ∀ k, k < n → inRAM (x.toNat + k)
+  mmio_r : Arch_Model.within_mmio_readable a x n = false
+  mmio_w : Arch_Model.within_mmio_writable a x n = false
+
+theorem MemOK.phys {x : BitVec 64} {n : Nat} (hm : MemOK a x n) : Arch_Model.within_phys_mem x n = true :=
+  phys_of_ram x n hm.pos hm.ram
 
 /-- `Arch_Model`'s access type as Sail's. -/
 def accToSail : Arch_Model.AccessType → AccessType Unit

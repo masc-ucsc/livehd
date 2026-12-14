@@ -76,26 +76,6 @@ theorem write_CSR_npc (m : Arch_Model.Machine) (c : BitVec 12) (v : BitVec 64) :
   unfold Arch_Model.write_CSR Arch_Model.set_mtvec Arch_Model.set_xepc Arch_Model.set_stvec
   split <;> (try dsimp only) <;> (try split) <;> rfl
 
-/-- The TLB lookup or walk changes only the TLB. -/
-theorem translate_frame (m : Arch_Model.Machine) (asid : BitVec 16) (base : BitVec 44) (vpn : BitVec 27)
-    (ac : Arch_Model.AccessType) (p : LIFTRV.Priv) (mxr sum : Bool) (r : Arch_Model.Result (BitVec 44) Arch_Model.PTW_Error)
-    (m' : Arch_Model.Machine) (h : Arch_Model.translate m asid base vpn ac p mxr sum = (r, m')) :
-    ∃ t, m' = { m with tlb := t } := by
-  unfold Arch_Model.translate Arch_Model.translate_TLB_miss Arch_Model.add_to_TLB at h
-  repeat' split at h
-  all_goals (simp only [Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; first | exact ⟨m.tlb, rfl⟩ | exact ⟨_, rfl⟩)
-
-/-- A translation changes only the TLB. -/
-theorem translateAddr_frame (m : Arch_Model.Machine) (v : BitVec 64) (ac : Arch_Model.AccessType) :
-    ∃ t, (Arch_Model.translateAddr m v ac).2 = { m with tlb := t } := by
-  unfold Arch_Model.translateAddr
-  dsimp only
-  split
-  · exact ⟨m.tlb, rfl⟩
-  · split
-    · exact ⟨m.tlb, rfl⟩
-    · split <;> (rename_i heq; obtain ⟨t, rfl⟩ := translate_frame _ _ _ _ _ _ _ _ _ _ heq; exact ⟨t, rfl⟩)
-
 theorem xlatFill_npc (m : Arch_Model.Machine) (v : BitVec 64) (ac : Arch_Model.AccessType) :
     (Arch_Model.xlatFill m v ac).nextPC = m.nextPC := by
   obtain ⟨t, ht⟩ := translateAddr_frame m v ac

@@ -32,8 +32,7 @@ predicate for reads (`okR`) and one for writes (`okW`); `Stmt.AccessOKG` asks fo
 Built by lake only: it imports the Sail model.
 -/
 import LIFT.ISemSim
-import LIFTRV64Sail.Sail_Bridge.PrimRel
-import LIFTRV64Sail.Sail_Bridge.Device
+import LIFTRV64Sail.Sail_Bridge.XlatIdem
 
 set_option linter.unusedSimpArgs false
 
@@ -298,14 +297,6 @@ theorem Rel.sailFill_bare (h : Rel a s) (hb : XlatBare a) (t : AccessType Unit) 
 
 /-! ## The accesses the simulation covers -/
 
-/-- An access of `n` bytes at `x` to RAM outside the CLINT and the HTIF window (aligned or not: the physical access
-does not test the alignment; the terms trap on a misaligned address before they access). -/
-structure MemOK (a : Arch_Model.Machine) (x : BitVec 64) (n : Nat) : Prop where
-  pos : 0 < n
-  ram : ∀ k, k < n → inRAM (x.toNat + k)
-  mmio_r : Arch_Model.within_mmio_readable a x n = false
-  mmio_w : Arch_Model.within_mmio_writable a x n = false
-
 /-- An access in RAM outside the windows (`MemOK`) or a 4-byte access in HTIF's window (`HtifOK`), in `ISem`'s
 argument order. -/
 def memOK64 (a : Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop := MemOK a x n ∨ HtifOK a x n
@@ -342,9 +333,6 @@ def csrWr64 (c : BitVec 12) : Bool :=
 where translation is Bare. -/
 def wok64 (a : Arch_Model.Machine) (c : BitVec 12) (_v : BitVec 64) : Prop :=
   (c = resAddrCsr ∨ c = xlatRCsr ∨ c = xlatRWCsr ∨ c = resChkCsr) → XlatBare a
-
-theorem MemOK.phys {x : BitVec 64} {n : Nat} (hm : MemOK a x n) : Arch_Model.within_phys_mem x n = true :=
-  phys_of_ram x n hm.pos hm.ram
 
 theorem arch_xlatPA_bare (hb : XlatBare a) (v : BitVec 64) (ac : Arch_Model.AccessType)
     (hac : ac ≠ .InstructionFetch) : Arch_Model.xlatPA a v ac = .Ok v := by

@@ -11,7 +11,7 @@ six CSR kinds and MRET with Sail's CSR file and trap return, `Sys.lean`), the eq
 `Tlb.lean`, `PrimRel.lean`), trap entry and the clock (`Trap.lean`, `Clock.lean`), the simulation with HTIF
 (`Sim.lean`, `Device.lean`), `Arch_Model` = Sail per instruction (`Exec.lean`, `ExecPc.lean`), the decoders' kinds
 (`DecDefs.lean`, `DecodeCov.lean`), per step (`Step.lean`, `StepRun.lean`) and to the program's end (`RunEnd.lean`), and Sv39 translation
-(`Xlat.lean`).
+(`Xlat.lean`, `XlatIdem.lean`).
 -/
 import LIFTRV64Sail.Sail_Bridge.Sys
 import LIFTRV64Sail.Sail_Bridge.Gen.Xregs
@@ -34,6 +34,7 @@ import LIFTRV64Sail.Sail_Bridge.DecDefs
 import LIFTRV64Sail.Sail_Bridge.DecodeCov
 import LIFTRV64Sail.Sail_Bridge.RunEnd
 import LIFTRV64Sail.Sail_Bridge.Xlat
+import LIFTRV64Sail.Sail_Bridge.XlatIdem
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -923,3 +924,32 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.translateAddr_sv39
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.translationMode_cases
 #audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.translateAddr_eq
+-- a translation twice, XlatOK in Sv39 (XlatIdem.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.mem_read_congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.pte_is_invalid_congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.pt_walk_congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translate_congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translateAddr_congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.mask_bit9
+#audit_axioms LIFTRV64Sail.Sail_Bridge.mask_bit18
+#audit_axioms LIFTRV64Sail.Sail_Bridge.b511
+#audit_axioms LIFTRV64Sail.Sail_Bridge.b262143
+#audit_axioms LIFTRV64Sail.Sail_Bridge.b511g
+#audit_axioms LIFTRV64Sail.Sail_Bridge.b262143g
+#audit_axioms LIFTRV64Sail.Sail_Bridge.walk_ok_spec
+#audit_axioms LIFTRV64Sail.Sail_Bridge.lmask_bits0
+#audit_axioms LIFTRV64Sail.Sail_Bridge.lmask_bits1
+#audit_axioms LIFTRV64Sail.Sail_Bridge.lmask_bits2
+#audit_axioms LIFTRV64Sail.Sail_Bridge.match_fill
+#audit_axioms LIFTRV64Sail.Sail_Bridge.ppn_fill
+#audit_axioms LIFTRV64Sail.Sail_Bridge.setIfInBounds_twice
+#audit_axioms LIFTRV64Sail.Sail_Bridge.getElem!_setIfInBounds'
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translate_idem
+#audit_axioms LIFTRV64Sail.Sail_Bridge.translateAddr_idem
+#audit_axioms LIFTRV64Sail.Sail_Bridge.tlbOfSail_toSail
+#audit_axioms LIFTRV64Sail.Sail_Bridge.MemOK.congr_mhc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.WalkOK.congr
+#audit_axioms LIFTRV64Sail.Sail_Bridge.xlat_offset
+#audit_axioms LIFTRV64Sail.Sail_Bridge.XlatW.fill
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.fill
+#audit_axioms LIFTRV64Sail.Sail_Bridge.Rel.xlatOK
