@@ -3540,6 +3540,10 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // Single-definition queries also need the parent deadline: a native SAT
     // backend may not return to cvc5's cooperative timeout checks.
     auto r = livehd::lec::prove_equal_isolated(ref_by_name[name], impl_by_name[name], o, sub_lib);
+    // Building the collapsed miter can spend the entire induction share
+    // before any solver call. Check the shared clock before restoring the
+    // full deadline so the flat retry still honors the BMC reservation.
+    const bool induction_exhausted = reserve_flat && livehd::work_clock::now() >= o._work_end;
     o.engine = requested_engine;
     o.work_budget = requested_budget;
     o._work_end = requested_end;
@@ -3652,7 +3656,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       oflat.collapse.assign(base.trust.begin(), base.trust.end());
       if (reserve_flat) {
         const int induction_share = std::max(1, requested_budget / 2);
-        const long long spent_s = r.budget_killed ? induction_share : (r.solve_work + 999) / 1000;
+        const long long spent_s = r.budget_killed || induction_exhausted ? induction_share : (r.solve_work + 999) / 1000;
         // The reservation hands BMC what the collapsed induction did not use.
         // A collapsed attempt that gave up early (a box it cannot encode: a
         // register clocked by a boxed clock gate is refused before any solve)
