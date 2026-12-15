@@ -75,6 +75,56 @@ TEST(SolverProfile, LargeBasesPreserveModelsAndContradictions) {
     solver.pop();
   }
 }
+TEST(SolverProfile, SharedSubtermsAcrossAssertionsAndQueries) {
+  cvc5::TermManager tm;
+  cvc5::Solver solver(tm);
+  solver.setLogic("QF_LIA");
+  solver.setOption("incremental", "true");
+  solver.setOption("simplification", "none");
+  solver.setOption("arith-rewrite-equalities", "true");
+  const auto x = tm.mkConst(tm.getIntegerSort(), "x");
+  const auto shared = tm.mkTerm(Kind::EQUAL, {tm.mkTerm(Kind::ADD, {x, tm.mkInteger(1)}), tm.mkInteger(3)});
+  const auto a = tm.mkConst(tm.getBooleanSort(), "a");
+  const auto b = tm.mkConst(tm.getBooleanSort(), "b");
+  solver.assertFormula(tm.mkTerm(Kind::OR, {shared, a}));
+  solver.assertFormula(tm.mkTerm(Kind::OR, {shared, b}));
+  solver.push();
+  solver.assertFormula(tm.mkTerm(Kind::DISTINCT, {x, tm.mkInteger(2)}));
+  solver.assertFormula(tm.mkTerm(Kind::NOT, {b}));
+  EXPECT_TRUE(solver.checkSat().isUnsat());
+  solver.pop();
+  solver.assertFormula(tm.mkTerm(Kind::EQUAL, {x, tm.mkInteger(2)}));
+  solver.assertFormula(tm.mkTerm(Kind::NOT, {a}));
+  EXPECT_TRUE(solver.checkSat().isSat());
+}
+
+TEST(SolverProfile, BitVectorEqualitiesWithDirectAndNestedOccurrences) {
+  cvc5::TermManager tm;
+  const auto x = tm.mkConst(tm.mkBitVectorSort(8), "x");
+  const auto one = tm.mkBitVector(8, 1);
+  const auto add = tm.mkTerm(Kind::BITVECTOR_ADD, {x, one});
+  const auto increment = tm.mkTerm(Kind::BITVECTOR_SUB, {x, tm.mkBitVector(8, 255)});
+  const auto inv = tm.mkTerm(Kind::BITVECTOR_NOT, {x});
+  const auto enable = tm.mkConst(tm.getBooleanSort(), "enable");
+  const auto mux = tm.mkTerm(Kind::ITE, {enable, x, add});
+  for (bool reverse : {false, true}) {
+    auto equal = [&](const cvc5::Term& y) { return reverse ? tm.mkTerm(Kind::EQUAL, {y, x}) : tm.mkTerm(Kind::EQUAL, {x, y}); };
+    cvc5::Solver solver(tm);
+    solver.setLogic("QF_BV");
+    solver.setOption("incremental", "true");
+    solver.setOption("simplification", "none");
+    for (auto term : {add, increment, inv}) {
+      solver.push();
+      solver.assertFormula(equal(term));
+      EXPECT_TRUE(solver.checkSat().isUnsat());
+      solver.pop();
+    }
+    solver.assertFormula(equal(mux));
+    EXPECT_TRUE(solver.checkSatAssuming(enable).isSat());
+    EXPECT_TRUE(solver.checkSatAssuming(tm.mkTerm(Kind::NOT, {enable})).isUnsat());
+  }
+}
+
 TEST(SolverProfile, SamplerUsesFreshSolversWithoutChangingCoverage) {
   cvc5::TermManager tm;
   Fresh_solver solver(tm);

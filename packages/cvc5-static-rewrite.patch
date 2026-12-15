@@ -1,0 +1,126 @@
+diff --git a/src/preprocessing/passes/static_rewrite.h b/src/preprocessing/passes/static_rewrite.h
+--- a/src/preprocessing/passes/static_rewrite.h
++++ b/src/preprocessing/passes/static_rewrite.h
+@@ -15,4 +15,6 @@
+ #ifndef CVC5__PREPROCESSING__PASSES__STATIC_REWRITE_H
+ #define CVC5__PREPROCESSING__PASSES__STATIC_REWRITE_H
++
++#include <unordered_map>
+-
++
+ #include "expr/node.h"
+@@ -46,5 +48,6 @@
+    * Returns the trust node corresponding to the rewrite.
+    */
+-  TrustNode rewriteAssertion(TNode assertion);
++  TrustNode rewriteAssertion(TNode assertion,
++                             std::unordered_map<Node, Node>& visited);
+-
++
+  private:
+diff --git a/src/preprocessing/passes/static_rewrite.cpp b/src/preprocessing/passes/static_rewrite.cpp
+--- a/src/preprocessing/passes/static_rewrite.cpp
++++ b/src/preprocessing/passes/static_rewrite.cpp
+@@ -40,9 +40,19 @@
+     AssertionPipeline* assertions)
+ {
++  // Static rewrites are shared by all assertions in this pipeline. A
++  // per-root walk can revisit an entire unrolling for every output.
++  // Owning keys keep the original DAG alive when assertions are replaced.
++  std::unordered_map<Node, Node> visited;
+   // apply ppRewrite to all equalities in assertions
+   for (std::size_t i = 0, size = assertions->size(); i < size; ++i)
+   {
+     Node assertion = (*assertions)[i];
+-    TrustNode trn = rewriteAssertion(assertion);
++    // Proof generators need fresh rewrite steps per assertion. Bound
++    // retention for pipelines with many independent formulas as well.
++    if (d_tpg != nullptr || visited.size() > (1u << 20))
++    {
++      visited.clear();
++    }
++    TrustNode trn = rewriteAssertion(assertion, visited);
+     if (!trn.isNull())
+     {
+@@ -58,11 +68,11 @@
+ }
+-
++
+-TrustNode StaticRewrite::rewriteAssertion(TNode n)
++TrustNode StaticRewrite::rewriteAssertion(
++    TNode n, std::unordered_map<Node, Node>& visited)
+ {
+   NodeManager* nm = nodeManager();
+   TheoryEngine* te = d_preprocContext->getTheoryEngine();
+-  std::unordered_map<TNode, Node> visited;
+   std::unordered_map<TNode, Node> rewrittenTo;
+-  std::unordered_map<TNode, Node>::iterator it;
++  std::unordered_map<Node, Node>::iterator it;
+   // to ensure all nodes are ref counted
+   std::unordered_set<Node> keep;
+@@ -90,10 +100,10 @@
+     else if (it->second.isNull())
+     {
+-      it = rewrittenTo.find(cur);
+-      if (it != rewrittenTo.end())
++      auto rewrite = rewrittenTo.find(cur);
++      if (rewrite != rewrittenTo.end())
+       {
+         // rewritten form is the rewritten form of what it was rewritten to
+-        Assert(visited.find(it->second) != visited.end());
+-        visited[cur] = visited[it->second];
++        Assert(visited.find(rewrite->second) != visited.end());
++        visited[cur] = visited[rewrite->second];
+         visit.pop_back();
+         continue;
+diff --git a/src/theory/bv/theory_bv_rewrite_rules_normalization.h b/src/theory/bv/theory_bv_rewrite_rules_normalization.h
+--- a/src/theory/bv/theory_bv_rewrite_rules_normalization.h
++++ b/src/theory/bv/theory_bv_rewrite_rules_normalization.h
+@@ -531,11 +531,42 @@
+ inline bool RewriteRule<SolveEq>::applies(TNode node)
+ {
+-  if (node.getKind() != Kind::EQUAL
+-      || (node[0].isVar() && !expr::hasSubterm(node[1], node[0]))
+-      || (node[1].isVar() && !expr::hasSubterm(node[0], node[1])))
++  if (node.getKind() != Kind::EQUAL)
+   {
+     return false;
+   }
+-  return true;
++  if (!node[0].isVar() && !node[1].isVar())
++  {
++    return true;
++  }
++  // A variable can cancel only against a coefficient exposed by apply().
++  // Searching for it under every mux, extract or memory read repeatedly
++  // walks the whole circuit, even though these are opaque to updateCoefMap.
++  const TNode var = node[0].isVar() ? node[0] : node[1];
++  const TNode rhs = node[0].isVar() ? node[1] : node[0];
++  if (rhs == var || (rhs.getKind() == Kind::BITVECTOR_NOT && rhs[0] == var))
++  {
++    return true;
++  }
++  const Kind kind = rhs.getKind();
++  if (kind != Kind::BITVECTOR_ADD && kind != Kind::BITVECTOR_SUB
++      && kind != Kind::BITVECTOR_NEG && kind != Kind::BITVECTOR_MULT)
++  {
++    return false;
++  }
++  const unsigned size = utils::getSize(var);
++  BitVector constant(size, (unsigned)0);
++  std::map<Node, BitVector> coefficients;
++  if (kind == Kind::BITVECTOR_ADD)
++  {
++    for (const Node& term : rhs)
++    {
++      updateCoefMap(term, size, coefficients, constant);
++    }
++  }
++  else
++  {
++    updateCoefMap(rhs, size, coefficients, constant);
++  }
++  return coefficients.find(var) != coefficients.end();
+ }
+-
++

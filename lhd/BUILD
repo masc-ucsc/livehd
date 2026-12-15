@@ -49,6 +49,7 @@ genrule(
         "//packages:cvc5-offline.patch",
         "//packages:cvc5-kissat-fresh.patch",
         "//packages:cvc5-bv-unknown.patch",
+        "//packages:cvc5-static-rewrite.patch",
     ] + select({
         "//:without_abc": [],
         # Salt CEC/full-adder detection when the optional accelerator exists.

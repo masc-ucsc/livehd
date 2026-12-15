@@ -100,6 +100,7 @@ def _source_impl(ctx):
     ctx.patch(ctx.attr.offline_patch, strip = 1)
     ctx.patch(ctx.attr.kissat_patch, strip = 1)
     ctx.patch(ctx.attr.bv_unknown_patch, strip = 1)
+    ctx.patch(ctx.attr.static_rewrite_patch, strip = 1)
     ctx.file("BUILD.bazel", ctx.read(ctx.attr.build_file).replace("@LIVEHD_INPUTS@", str(ctx.attr.inputs_bzl)).replace("@CXX_LIB@", "c++" if ctx.os.name.lower() == "mac os x" else "stdc++"))
 
 _source_repo = repository_rule(
@@ -111,6 +112,7 @@ _source_repo = repository_rule(
         "offline_patch": attr.label(default = "//packages:cvc5-offline.patch"),
         "kissat_patch": attr.label(default = "//packages:cvc5-kissat-fresh.patch"),
         "bv_unknown_patch": attr.label(default = "//packages:cvc5-bv-unknown.patch"),
+        "static_rewrite_patch": attr.label(default = "//packages:cvc5-static-rewrite.patch"),
     },
 )
 

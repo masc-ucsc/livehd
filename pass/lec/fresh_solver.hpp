@@ -153,6 +153,10 @@ private:
   cvc5::Result check(const cvc5::Term* assumption) {
     rebuild(assumption, true);
     checked_ = true;
+    if (livehd::debug::env<"LHD_WORK_TRACE">() != nullptr) {
+      std::fprintf(stderr, "[LHD_WORK] begin %s: %zu assertions, sliced=%d, simplification=%s, static-learning=%s\n", profile_.c_str(), assertions_.size(),
+                   sliced_ ? 1 : 0, solver_->getOption("simplification").c_str(), solver_->getOption("static-learning").c_str());
+    }
     const auto w0 = std::chrono::steady_clock::now();  // STATS (LHD_WORK_TRACE) only
     auto result = solver_->checkSat();
     const auto c0 = charged_;
@@ -293,14 +297,14 @@ private:
     configure_solver(*solver_, solver_profile(profile_), ctx);
     // With thousands of assertions, non-clausal simplification repeatedly
     // substitutes into the whole set of learned equalities. Static learning
-    // on the integer encoding can likewise dominate the check before SAT.
+    // can likewise dominate the check before SAT, even for bit-vectors.
     // Keep all assertions, skipping only these optional preprocessing passes.
     constexpr size_t large_base = 4096;
     if (keep.size() >= large_base && std::count(keep.begin(), keep.end(), true) >= static_cast<std::ptrdiff_t>(large_base)) {
       if (!options_.contains("simplification") && !options_.contains("simplification-mode")) {
         solver_->setOption("simplification", "none");
       }
-      if (ctx.int_blast && !options_.contains("static-learning")) {
+      if (!options_.contains("static-learning")) {
         solver_->setOption("static-learning", "false");
       }
     }
