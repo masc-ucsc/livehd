@@ -1462,6 +1462,32 @@ void inline_all(hhds::Graph* g) {
 
 }  // namespace
 
+// The physical edge into the unused port is present even though resolving
+// the sink through the child produces no occurrence-level fanout.
+TEST(LecBoxes, CollapsedProducerFeedingAnUnusedChildPort) {
+  Transparent_design d;
+  auto producer = d.state("q");
+  auto consumer = d.empty();
+  consumer->get_input_pin("d").connect_sink(consumer->get_output_pin("q"));
+  auto build = [&]() {
+    auto g = d.empty();
+    auto source = d.instance(g.get(), producer, "source");
+    auto sink = d.instance(g.get(), consumer, "sink");
+    auto unused = sink.create_sink_pin(0);
+    unused.del_sink(unused.get_driver_pin());
+    source.create_driver_pin(2).connect_sink(unused);
+    sink.create_driver_pin(2).connect_sink(g->get_output_pin("q"));
+    return g;
+  };
+  auto ref = build();
+  auto impl = build();
+  lec::Lec_options opts;
+  opts.engine = "ind";
+  opts.collapse = {std::string(producer->get_io()->get_name())};
+  const auto result = lec::prove_equal(ref.get(), impl.get(), opts);
+  EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail;
+}
+
 TEST(LecNames, TransparentVirtualPhysicalAndInlineNamesAgree) {
   Transparent_design d;
   auto flat = d.state("foo.bar.q");

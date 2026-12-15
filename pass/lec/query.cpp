@@ -4115,11 +4115,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
       if (graph_util::type_op_of(node) == Ntype_op::Sub && livehd::debug::env<"LHD_LEC_DUMP_COLLAPSE">() != nullptr) {
         auto dsio = node.get_subnode_io();
-        std::fprintf(stderr, "[LEC_COLLAPSE] %s occ-walk sub '%s' def '%s' has_out_edges=%d\n", in_ref ? "ref " : "impl",
-                     std::string(node.get_hier_name()).c_str(), dsio == nullptr ? "?" : std::string(dsio->get_name()).c_str(), node.has_out_edges() ? 1 : 0);
+        std::fprintf(stderr, "[LEC_COLLAPSE] %s occ-walk sub '%s' def '%s' stored_out_edges=%d\n", in_ref ? "ref " : "impl",
+                     std::string(node.get_hier_name()).c_str(), dsio == nullptr ? "?" : std::string(dsio->get_name()).c_str(),
+                     node.base_node().has_out_edges() ? 1 : 0);
       }
-      if (graph_util::type_op_of(node) != Ntype_op::Sub || !node.has_out_edges()) {
-        continue;  // the encoder skips consumer-less nodes before its box path
+      // Match Encoder::encode's stored connectivity check. A wire to an
+      // unused child input has no resolved occurrence fanout, but its
+      // producer still reaches the encoder and needs a correspondence key.
+      if (graph_util::type_op_of(node) != Ntype_op::Sub || !node.base_node().has_out_edges()) {
+        continue;
       }
       auto sio = node.get_subnode_io();
       if (sio == nullptr) {
