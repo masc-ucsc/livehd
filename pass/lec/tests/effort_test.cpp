@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "effort.hpp"
+#include "fresh_solver.hpp"
 
 #include <stdexcept>
 
@@ -40,6 +41,21 @@ struct SamplerFixture : testing::Test {
   }
   cvc5::Term variable(unsigned width, const std::string& name) { return tm.mkConst(tm.mkBitVectorSort(width), name); }
 };
+
+TEST_F(SamplerFixture, FreshReplayWithNoBaseReturnsALiveMismatchModel) {
+  Fresh_solver fresh(tm);
+  fresh.setLogic("QF_BV");
+  fresh.setOption("produce-models", "true");
+  const auto input = variable(16, "a");
+  sampler.add_input(input);
+  const auto bad = tm.mkTerm(Kind::DISTINCT, {input, tm.mkTerm(Kind::BITVECTOR_NOT, {input})});
+  const auto out = sampler.run(fresh, bad, Effort::Quick);
+  ASSERT_TRUE(out.mismatch);
+  ASSERT_TRUE(out.result.isSat());
+  EXPECT_TRUE(fresh.getValue(bad).getBooleanValue());
+  fresh.pop();
+  EXPECT_TRUE(fresh.assertions().empty());
+}
 
 // Two copies of a 2-cycle design: y = a + b per cycle. Equal designs never
 // mismatch; every query is UNSAT and the requested level is reached.

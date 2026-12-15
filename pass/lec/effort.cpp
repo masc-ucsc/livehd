@@ -476,15 +476,15 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
   // CONFIRMS the simulated trace -- every base assertion and `bad`, with the
   // trace substituted, must rewrite to true -- and the witness model comes
   // from the pins alone (Fresh_solver::check_scope).
-  auto confirms = [&]() {
+  auto confirms = [&](const Term_sim::Substitution& sub) {
     if constexpr (!std::is_same_v<Solver, Fresh_solver>) {
       return false;
     } else {
-      const auto sub = sim.substitution();
       std::vector<cvc5::Term> all(base);
       all.push_back(bad);
       cvc5::Solver simp(tm_);
-      auto t = simp.simplify(substitute_all(tm_, tm_.mkTerm(cvc5::Kind::AND, all), sub.from, sub.to));
+      const auto goal = all.size() == 1 ? bad : tm_.mkTerm(cvc5::Kind::AND, all);
+      auto t = simp.simplify(substitute_all(tm_, goal, sub.from, sub.to));
       if (!t.isBooleanValue() && !sub.read_from.empty()) {
         t = simp.simplify(substitute_all(tm_, t, sub.read_from, sub.read_to));
       }
@@ -493,12 +493,11 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
   };
   uint64_t replay_failed = 0;
   auto replay = [&](std::vector<cvc5::Term> pins) {
-    pins.push_back(bad);
     const auto t0 = Clock::now();
     bool scope_only = false;
     if constexpr (std::is_same_v<Solver, Fresh_solver>) {
-      if (confirms()) {
-        const auto sub = sim.substitution();
+      const auto sub = sim.substitution();
+      if (confirms(sub)) {
         absl::flat_hash_set<uint64_t> pinned;
         for (size_t i = 0; i < sub.from.size(); ++i) {
           pinned.insert(sub.from[i].getId());
@@ -516,11 +515,28 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
         scope_only = true;
       }
     }
+    // Once cvc5 has rewritten every base assertion and the mismatch to
+    // true under the pins, do not bit-blast the original unrolling again.
+    // Check the live model too: a witness must reproduce the mismatch.
+    if (!scope_only) {
+      pins.push_back(bad);
+    }
     solver.push();
-    solver.assertFormula(pins.size() == 1 ? pins.front() : tm_.mkTerm(cvc5::Kind::AND, pins));
+    if (!pins.empty()) {
+      solver.assertFormula(pins.size() == 1 ? pins.front() : tm_.mkTerm(cvc5::Kind::AND, pins));
+    }
     cvc5::Result r;
     if constexpr (std::is_same_v<Solver, Fresh_solver>) {
       r = scope_only ? solver.check_scope() : (check ? check(0) : solver.checkSat());
+      if (scope_only && r.isSat()) {
+        const auto value = solver.getValue(bad);
+        if (!value.isBooleanValue() || !value.getBooleanValue()) {
+          ++report.queries;
+          solver.assertFormula(bad);
+          r = check ? check(0) : solver.checkSat();
+          scope_only = false;
+        }
+      }
     } else {
       r = check ? check(0) : solver.checkSat();
     }
