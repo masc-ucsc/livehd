@@ -11,6 +11,10 @@
 #include "tmap.hpp"
 #include "tune_store.hpp"
 
+namespace livehd::ware {
+class Generator;
+}
+
 namespace livehd::usyn {
 
 struct Design_options {
@@ -29,6 +33,7 @@ struct Design_options {
 
   synth::arith::Adder_kind adder = synth::arith::Adder_kind::rca;
   bool auto_sum_adder = true;
+  std::shared_ptr<const ware::Generator> direct;
   int prefix_sum_min_width = 16;
   int adder_block = 0;
   synth::arith::Mult_kind multiplier = synth::arith::Mult_kind::tdm;

@@ -1,0 +1,92 @@
+# Physical ware generators
+
+Use a native mapper and a Liberty file. The default `synth.ware.direct=false`
+keeps the generic flow. To let timing select the circuit in a synthesis-only run,
+
+```sh
+bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
+  --set synth.mapper=bsyn --set synth.liberty=cells.lib --set synth.sdc=top.sdc \
+  --set synth.ware.direct=auto -d ware-direct
+```
+
+For native USYN use `--set synth.mapper=usyn --set pass.usyn.tmap=native`.
+The ABC adapter does not dispatch these generators.
+
+* **auto** offers a ware candidate to the existing whole-design cover search.
+  The generic design runs first. Negative slack, sizing, the cover budget
+  and existing acceptance rules determine whether the alternative runs and wins.
+  This requires synthesis without placement and enabled covers. An opportunity
+  scan can propose a trial that later fails to match any block.
+* **true** invokes the builder on eligible blocks, including during placement.
+  Use `--set synth.covers=false` to isolate this binding. For a direct BSYN
+  comparison also use `--set synth.backsynth.rounds=0`. Explicit arithmetic
+  choices take precedence. A request for a BSYN seed proof uses the normal
+  proof-producing path. Use LEC to verify the emitted direct netlist.
+* **synth.ware.seed** defaults to true. Set it to false to measure the same
+  generated design with the ordinary initial placement. On a fresh cell placement
+  the placer can apply relative positions after the quadratic seed. A supplied
+  start map, restart, previous placement or fixed cell takes precedence.
+  `-d ware-seed` reports how many occurrence groups it initialized.
+* **synth.memory** still determines which memories become flops. Use
+  `--set synth.memory=flops` to request that realization for the comparison.
+  `pass.color.ware_arith=false` prevents extracting a new arithmetic module
+  from a larger region. A standalone operation can be bound in place.
+
+## How to extend the generator
+
+1. [Generator](generator.hpp) operates on the private synthesis copy.
+   `extract` uses the existing ware specializer to share eligible arithmetic
+   definitions and preserve the typed boundary. USYN calls `defer` to carry
+   those operations through its logical graph. BSYN can consume them directly.
+   Memory lowering calls `claim` after specialization and pruning, before RTL
+   expansion. Decline unsupported semantics here. An accepted memory must
+   reach the mapper with its named interface intact.
+2. [The builder](generator.cpp) populates a fresh region with ordinary named
+   instances and explicit bit connections. Single-output matches use the same
+   pin permutations as tmap. The [paired-cell scan](paired_cells.cpp) checks
+   both functions over one physical input order, handles swapped lanes and
+   inverted results, and excludes forbidden masters. Area is charged once
+   per instance. Sizing, fanout handling, virtual trees and STA see the nets.
+   New direct bodies have no generic cut evidence and are rebuilt on an
+   actual mapping invocation. The mapped cache and BSYN recipe distinguish
+   direct and generic runs. Per-occurrence measurement replay remains open.
+3. Each cell carries a logical row and column in `attrs::ware_slot`.
+   [Layout](layout.hpp) packs co-located cells, aligns columns across rows
+   using actual master dimensions and reflects each occurrence to agree
+   with its starting coordinates. This creates no fence or fixed cell.
+4. Add an end-to-end case to [generator_smoke.py](generator_smoke.py) and
+   compare timing on the same RTL. The [RTL directory](rtl/) also contains
+   the original Verilog models. The old `ware/rtl` path is a compatibility
+   symlink for runfiles and existing consumers.
+
+### Supported circuits
+
+* Two equal-width unsigned operands with a full sum including carry. An HA
+  starts the chain. Subsequent FAs share their sum and carry logic.
+* Two unsigned operands with a full product. Partial products feed parallel
+  three-to-two compression stages, followed by the same HA/FA carry chain.
+  Both arithmetic paths require widths of at least two and both paired
+  functions. Signed, truncated and fused arithmetic stay with generic mapping.
+* Power-of-two depth, one rising-edge whole-word write and one or more
+  always-enabled asynchronous reads of committed state. No forwarding,
+  initialization, reset, partial lanes or undefined collision policy. Each
+  storage bit has a stable `_mem[row][bit]` identity. A shared write decoder
+  drives feedback muxes. Four-way local reads use a two-bit predecode and
+  NAND reduction where available. A binary mux tree handles the remaining
+  levels. Without a mux cell the binder builds it from NANDs.
+
+## Fast comparison
+
+```sh
+bazel test -c opt --config=all //synth/ware:all
+python3 synth/ware/compare.py "$LIB" --node 130 --blocks add --widths 4 8 --prove
+python3 synth/ware/compare.py "$LIB" --node 130 --mapper usyn --blocks mul rf --prove
+```
+
+Supply the process node of the selected library. The script prints paired
+generic and direct results. A fallback has its own label. Positive period
+change means slower. `--prove` requires a full, unbounded LEC verdict for
+each direct arm. Tests use repository fixtures, including synthetic cells
+with unfamiliar names, negative phases and a forbidden master.
+
+See [measurements](measurements.md) and the [longer-term proposal](../ware.md).

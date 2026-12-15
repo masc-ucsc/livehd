@@ -116,14 +116,14 @@ std::string describe_affine(const Affine_amount& a) {
   return d;
 }
 
-std::string family(const hhds::Node_class& node, const Ware_policy& policy) {
+std::string family(const hhds::Node_class& node, const Ware_policy& policy, bool direct = false) {
   const auto op = gu::type_op_of(node);
   int width = 0;
   for (auto out_pin : node.out_sorted_pins()) {  // widest driver pin; consumers do not matter
     width = std::max(width, gu::bits_of(out_pin));
   }
   if (policy.arith) {
-    if (op == Ntype_op::Sum && width > 8) {
+    if (op == Ntype_op::Sum && (direct || width > 8)) {
       return "sum";
     }
     if (op == Ntype_op::Mult) {
@@ -409,7 +409,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
 }  // namespace
 
 std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Ware_policy fallback,
-                                                             const std::set<int>& option_colors, bool zero_bits) {
+                                                             const std::set<int>& option_colors, bool zero_bits, const Direct_arithmetic& direct) {
   std::vector<std::shared_ptr<hhds::Graph>> modules;
   for (const auto& graph : graphs) {
     if (!graph || graph->get_input_node().attr(attrs::ware_module).has()) {
@@ -424,9 +424,15 @@ std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<s
     // word mux). Enclosing the shift clones the chain into its body, and the
     // second scan only sees the Sums that still have other readers.
     for (const bool shifts : {true, false}) {
+      if (direct && shifts) {
+        continue;
+      }
       std::vector<std::pair<hhds::Node_class, std::string>> nodes;
       for (auto node : graph->body().nodes()) {
-        auto kind = family(node, policy);
+        if (direct && !direct(node)) {
+          continue;
+        }
+        auto kind = family(node, policy, bool(direct));
         // Keep source-selected operations in their region: sharing an extracted
         // implementation would erase per-operation pins and explicit membership.
         // Only a policy that says something about THIS operation counts: a module

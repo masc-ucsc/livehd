@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "place_internal.hpp"
+#include "synth/ware/layout.hpp"
 
 // The placement of one stage (place_single_frame): frame, seed, DREAMPlace GP, the legroute gate, verdict and repair.
 namespace livehd::placement {
@@ -11793,7 +11794,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         return control.checkpoint(physical, iteration);
       };
     }
-    bool seeded_quadratically = false;
+    bool seeded_quadratically = false, seeded_ware = false;
     bool macro_start_swapped = false;
     bool macro_chunk_fence_logged = false;
     const auto run_main_gp = [&] {
@@ -11875,6 +11876,46 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         seeded_quadratically = true;
         std::fprintf(stderr, "placement: %u quadratic seed rounds before global placement (%s stage%s)\n", options.quadratic_seed_rounds,
                      seed_macro_stage ? "macro" : "final", move_macros ? ", movable macros included" : "");
+      }
+      if (options.ware_seed && !seeded_ware && !seed_macro_stage && !macro_active && !v.centroids && control.max_iterations > 0
+          && !options.previous && !options.timing_seed && !options.placement_area_resume && !options.restart_seed && options.seed_file.empty()) {
+        seeded_ware = true;
+        auto& d = v.design;
+        std::map<std::string_view, std::vector<ware::Site>> groups;
+        for (int i = 0; i < d.num_movable && i < static_cast<int>(v.cells.size()); ++i) {
+          if (d.node_macro[i] || d.legalization_fixed(i) || v.cells[i].node.is_invalid()) {
+            continue;
+          }
+          auto slot = v.cells[i].node.attr(attrs::ware_slot);
+          if (!slot.has()) {
+            continue;
+          }
+          auto name = v.cells[i].name.view();
+          auto pos = name.find_last_of("./");
+          groups[name.substr(0, pos == std::string_view::npos ? 0 : pos)].push_back(
+              {i, slot.get(), d.node_x[i], d.node_y[i], d.node_size_x[i], d.node_size_y[i]});
+        }
+        for (auto& [name, sites] : groups) {
+          ware::arrange(sites, d.layout.xl, d.layout.yl, d.layout.xh, d.layout.yh);
+          for (const auto& ware_pos : sites) {
+            const auto i = ware_pos.index;
+            double xl = d.layout.xl, yl = d.layout.yl, xh = d.layout.xh - ware_pos.width, yh = d.layout.yh - ware_pos.height;
+            if (!d.node_boxes.empty()) {
+              auto& box = d.node_boxes[i];
+              xl = std::max(xl, double(box.xl));
+              yl = std::max(yl, double(box.yl));
+              xh = std::min(xh, double(box.xh));
+              yh = std::min(yh, double(box.yh));
+            }
+            if (xl <= xh && yl <= yh) {
+              d.node_x[i] = std::clamp(ware_pos.x, xl, xh);
+              d.node_y[i] = std::clamp(ware_pos.y, yl, yh);
+            }
+          }
+        }
+        if (!groups.empty()) {
+          diag::stat("pass.place", "ware-seed", "progress").msg("initialized {} movable ware groups", groups.size()).emit();
+        }
       }
       // synth.place.macro.start_def: the macro stage's starting pose (seeded macros, cells after the quadratic seed)
       if (seed_macro_stage && options.macro_start_def && !options.output_dir.empty() && !fs::exists(options.output_dir + "/start.def")) {

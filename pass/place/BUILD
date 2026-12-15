@@ -587,6 +587,7 @@ filegroup(
 genrule(
     name = "place_salt",
     srcs = [
+        "//synth/ware:layout.hpp",
         ":place_srcs",
         ":preroute_srcs",
         "//pass/route:route_tech_srcs",
@@ -1015,6 +1016,7 @@ cc_library(
     copts = COPTS,
     visibility = ["//visibility:public"],
     deps = [
+        "//synth/ware:layout",
         ":row_occupancy",
         ":work_budget",
         "//pass/usyn:usyn_logic",

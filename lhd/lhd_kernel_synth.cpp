@@ -1104,6 +1104,7 @@ livehd::placement::Options placement_options(const Options& opts) {
       throw Lhd_error{"usage", "select a macro seed generator or a saved macro seed state", ""};
     }
   }
+  out.ware_seed = synth_set(opts, "ware.direct", "false") != "false" && truthy(synth_set(opts, "ware.seed", "true"));
   out.seed_file = synth_set(opts, "place.start_map", "");
   if (!out.seed_file.empty()) {
     check_inputs_exist({out.seed_file});
@@ -5526,6 +5527,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       labels["convex"] = "true";
     }
     merge_color_sets(opts, labels);
+    // Coarse colors normally inline all arithmetic. Allow just the operations
+    // accepted by the physical generator to use the shared ware specializer.
+    if (native_tmap && mapper_method == "pass.usyn" && synth_set(opts, "ware.direct", "false") != "false"
+        && (!labels.contains("stop_arith") || truthy(labels.at("stop_arith")))) {
+      labels.try_emplace("ware_arith", "true");
+    }
     labels["liberty"] = liberty;
     if (labels["alg"] != "synth") {
       throw Lhd_error{"usage", std::format("synth always colors with `synth` (got --set color.alg={})", labels["alg"]),
@@ -5885,6 +5892,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           labels["backsynth_seed"] = backseed;
           labels["backsynth_prove"] = backsearch == "check" || truthy(synth_set(opts, "backsynth.prove", "false")) ? "true" : "false";
         }
+        labels.try_emplace("ware_direct", synth_set(opts, "ware.direct", "false") == "true" ? "true" : "false");
         labels["depth_max"] = depth_text;
         labels["depth_blocks"] = depth_blocks ? "true" : "false";
         labels["depth_choices"] = window_text;
@@ -6510,9 +6518,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // A product cover can also change multiple multiplies in one color,
       // where the one-product critical-region retry is inapplicable.
       const bool try_product = native_tmap && mapper_method == "pass.usyn" && automatic("multiplier");
-      if (try_product || (direct && (automatic("adder") || automatic("barrel")))) {
+      const bool try_ware = native_tmap && mapper_method == "pass.usyn" && synth_set(opts, "ware.direct", "false") == "auto";
+      if (try_ware || try_product || (direct && (automatic("adder") || automatic("barrel")))) {
         auto& source = livehd::Hhds_graph_library::instance(lg_dir);
-        bool carry = false, shift = false, product = false, preadd = false, accumulate = false;
+        bool carry = false, shift = false, product = false, preadd = false, accumulate = false, ware = false;
         for (const auto gid : source.all_gids()) {
           auto graph = source.get_graph(gid);
           if (!graph) {
@@ -6521,6 +6530,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           for (const auto& node : graph->body().nodes()) {
             const auto op = livehd::graph_util::type_op_of(node);
             carry |= op == Ntype_op::Sum || op == Ntype_op::LT || op == Ntype_op::GT || op == Ntype_op::Mult;
+            if (try_ware && !ware) {
+              ware = (op == Ntype_op::Memory && labels.contains("memory") && labels.at("memory") != "false")
+                     || ((op == Ntype_op::Sum || (op == Ntype_op::Mult && try_product)) && automatic("adder") && !node.attr(livehd::attrs::synth_policy).has());
+            }
             if (try_product && op == Ntype_op::Mult) {
               const auto attr = node.attr(livehd::attrs::synth_policy);
               const auto policy = attr.has() ? livehd::synth_attr::read(attr.get()) : livehd::synth_attr::Policy{};
@@ -6546,6 +6559,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
           }
+        }
+        if (ware) {
+          recipes.insert(recipes.begin(), Cover_recipe{"ware", {{"ware_direct", "true"}}});
         }
         if (product) {
           recipes.push_back({"dadda", {{"multiplier", "dadda"}}});

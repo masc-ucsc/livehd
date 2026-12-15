@@ -1,7 +1,9 @@
 # Physical ware generators
 
 Design proposal for [backward synthesis tasks I, J and K](../todo/livehd/2b-backsynth.html#i).
-The interfaces below are sketches. No new CLI option or behavior is implied.
+The interfaces below are design sketches. The [implemented subset](ware/README.md)
+and [measurements](ware/measurements.md) describe the available options,
+supported semantics and remaining work.
 
 ## A generated block is a movable group of ordinary cells
 

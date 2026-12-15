@@ -439,7 +439,7 @@ hhds::Pin_class replicate_enable(hhds::Graph& g, const hhds::Pin_class& cond, co
 // own inputs is then read through what each instance drives that input with, so the zeros a parent of `parent`
 // provably feeds still reach the lowering (a usyn region boundary between the enable logic and the memory).
 std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class& mem, bool lower, const fs::path& scratch, const fs::path& rtl_dir,
-                                     bool prune_reads, const std::vector<hhds::Node_class>& instances = {}) {
+                                     bool prune_reads, const std::vector<hhds::Node_class>& instances = {}, const Direct_memory& direct = {}) {
   std::map<int, bool> read;
   std::map<int, std::string> port_names;
   hhds::Pin_class clock;
@@ -627,7 +627,8 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     outputs.push_back({pname, pin});
   }
 
-  if (lower) {
+  const bool generated = lower && direct && reset_input.is_invalid() && observed.empty() && direct(name, inner);
+  if (lower && !generated) {
     // Use the SAME emitter as native generation, including shipped wrappers,
     // INIT, byte enables and collision policies. Only this one memory's body
     // is flattened and mapped to flops; no parent logic enters the operation.
@@ -914,7 +915,8 @@ std::shared_ptr<hhds::Graph> enclose_native_memory(hhds::Graph& parent, const hh
 }
 
 std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Memory_fold pass_mode,
-                                                               uint64_t max_bits, std::vector<Memory_row>* report, bool prune_reads) {
+                                                               uint64_t max_bits, std::vector<Memory_row>* report, bool prune_reads,
+                                                               const Direct_memory& direct) {
   std::vector<std::shared_ptr<hhds::Graph>> modules;
   std::unique_ptr<Scratch> scratch;
   fs::path rtl;
@@ -1122,7 +1124,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
         fs::create_directory_symlink(memory_rtl_dir(), scratch->path / "rtl");
         rtl = scratch->path / "rtl";
       }
-      modules.push_back(enclose(*graph, mem, map, scratch ? scratch->path : fs::path{}, rtl, prune_reads, instances));
+      modules.push_back(enclose(*graph, mem, map, scratch ? scratch->path : fs::path{}, rtl, prune_reads, instances, direct));
     }
   }
   return modules;

@@ -73,6 +73,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::memory_async_reset).set(uint32_t{1});
   src.attr(la::memory_module).set(uint8_t{1});
   src.attr(la::ware_module).set(std::string{"sum/i0:13:1/o0:21:1"});
+  src.attr(la::ware_slot).set(uint64_t{(3ULL << 32) | 5ULL});
   src.attr(la::specialization_origin).set(std::string{"original.module"});
   src.attr(la::aggregate_origin).set(std::string{"origin"});
   src.attr(la::aggregate_source_index).set(uint32_t{2});
@@ -86,7 +87,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::stage_tokens).set(uint8_t{1});
   src.attr(la::physical_open_inputs).set(std::vector<std::string>{"A", "B2"});
   gu::set_match(src, 9);  // the NODE overload of the dual-role `match`
-  static_assert(kNodeTagsStamped == 42, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
+  static_assert(kNodeTagsStamped == 43, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
 
   gu::carry_node_attrs(src, dst);
 
@@ -120,6 +121,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   EXPECT_EQ(dst.attr(la::memory_async_reset).get(), 1u);
   EXPECT_EQ(dst.attr(la::memory_module).get(), 1u);
   EXPECT_EQ(dst.attr(la::ware_module).get(), "sum/i0:13:1/o0:21:1");
+  EXPECT_EQ(dst.attr(la::ware_slot).get(), (3ULL << 32) | 5ULL);
   EXPECT_EQ(dst.attr(la::specialization_origin).get(), "original.module");
   EXPECT_EQ(dst.attr(la::aggregate_origin).get(), "origin");
   EXPECT_EQ(dst.attr(la::physical_open_inputs).get(), (std::vector<std::string>{"A", "B2"}));

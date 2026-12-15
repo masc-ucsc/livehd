@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <optional>
 
+#include "hhds/graph.hpp"
 #include "truth.hpp"
 
 namespace livehd::tmap {
@@ -96,5 +97,27 @@ std::vector<Paired_cell> paired_cells(const std::string& text, const liberty::ti
   }
   std::stable_sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.area < b.area; });
   return result;
+}
+std::shared_ptr<hhds::GraphIO> declare_pair(hhds::GraphLibrary& library, const Paired_cell& pair) {
+  auto io = library.find_io(pair.name);
+  if (!io) {
+    io = library.create_io(pair.name);
+    hhds::Port_id pid = 1;
+    for (const auto& pin : pair.inputs) {
+      io->add_input(pin, pid++);
+      io->set_bits(pin, 1);
+    }
+    for (const auto& lane : pair.lanes) {
+      io->add_output(lane.output, pid++);
+      io->set_bits(lane.output, 1);
+    }
+  } else if (io->get_graph() || io->get_input_pin_decls().size() != pair.inputs.size() || io->get_output_pin_decls().size() != 2
+             || !std::ranges::equal(io->get_input_pin_decls(), pair.inputs,
+                                    [](const auto& decl, const auto& name) { return decl.name == name && decl.bits == 1; })
+             || !std::ranges::equal(io->get_output_pin_decls(), pair.lanes,
+                                    [](const auto& decl, const auto& lane) { return decl.name == lane.output && decl.bits == 1; })) {
+    return nullptr;
+  }
+  return io;
 }
 }  // namespace livehd::tmap

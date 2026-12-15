@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <functional>
 #include <memory>
 #include <set>
 #include <string_view>
@@ -22,6 +23,9 @@ struct Ware_policy {
 };
 // Persisted pass.color options, independent of the stop_* boundary controls.
 Ware_policy ware_policy(const hhds::Graph& graph, Ware_policy fallback = {});
+// A direct mapper can request only the arithmetic operators it can bind,
+// including small sums below the generic exploration threshold.
+using Direct_arithmetic = std::function<bool(const hhds::Node_class&)>;
 // Specialize arithmetic definitions by all operand/result widths and signs.
 // Constants and source section options belong to the specialization as well.
 // The section COLOR is part of the identity only for a color with its own
@@ -37,5 +41,6 @@ Ware_policy ware_policy(const hhds::Graph& graph, Ware_policy fallback = {});
 // least an eighth of the operand's bits are provably 0). The
 // cleared-bit pattern is part of the module's identity.
 std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Ware_policy fallback = {},
-                                                             const std::set<int>& option_colors = {}, bool zero_bits = false);
+                                                             const std::set<int>& option_colors = {}, bool zero_bits = false,
+                                                             const Direct_arithmetic& direct = {});
 }  // namespace livehd::synth

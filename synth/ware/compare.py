@@ -1,0 +1,104 @@
+# This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+"""Compare small mapped blocks under one Liberty, one RC model and one SDC."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+
+def source(kind, width):
+    if kind == "rf":
+        return f"""module m(input clk, input [2:0] a,b,c, input [{width-1}:0] d, input we, output [{width-1}:0] y,z);
+  reg [{width-1}:0] data [0:7];
+  always @(posedge clk) if(we) data[a]<=d;
+  assign y=data[b];
+  assign z=data[c];
+endmodule
+"""
+    op, high = ("+", width) if kind == "add" else ("*", 2*width-1)
+    return f"""module m(input clk, input [{width-1}:0] a,b, output [{high}:0] y);
+  assign y=a{op}b;
+endmodule
+"""
+
+
+def run(args):
+    result = subprocess.run(args, capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError(f"{args}\n{result.stdout[-1400:]}\n{result.stderr[-2000:]}")
+    return result.stderr
+
+
+def prove(lhd, root, lib, rtl, work):
+    cells = root / "cells"
+    if not cells.exists():
+        run([lhd, "pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{cells}", "--workdir", root / "models"])
+    report = work / "proof.json"
+    run([lhd, "lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib", f"lg:{cells}",
+         "--top", "m", "--set", "formal.effort=proof", "--workdir", work / "proof", "--result-json", report])
+    result = json.loads(report.read_text())["lec"]
+    if result["verdict"] != "proven-full" or result["bounded"]:
+        raise RuntimeError(result)
+
+
+def measure(lhd, root, lib, mapper, kind, width, direct, node="auto", verify=False, extra=(), text=None):
+    stem = f"{mapper}_{kind}{width}_{int(direct)}"
+    work = root / stem
+    rtl = root / (stem + ".v")
+    rtl.write_text(text or source(kind, width))
+    sdc = root / (stem + ".sdc")
+    ports = "a* b* c* d* we" if kind == "rf" else "a* b*"
+    sdc.write_text(f"""create_clock -name clk -period 1 [get_ports clk]
+set_input_delay -clock clk 0 [get_ports {{{ports}}}]
+set_output_delay -clock clk 0 [all_outputs]
+""")
+    report = root / (stem + ".json")
+    args = [lhd, "synth", rtl, "--top", "m", "--workdir", work, "--result-json", report,
+            "--stats", "-d", "ware-direct,ware-seed", "--emit", f"verilog:{root}/{stem}.mapped.v"]
+    settings = [f"synth.liberty={lib}", f"synth.sdc={sdc}", f"synth.tech_node_nm={node}", f"synth.mapper={mapper}",
+                "pass.usyn.tmap=native", "synth.memory=flops", "synth.covers=false", f"synth.ware.direct={str(direct).lower()}"]
+    if mapper == "bsyn":
+        settings.append("synth.backsynth.rounds=0")
+    for setting in [*settings, *extra]:
+        args += ["--set", setting]
+    start = time.monotonic()
+    log = run(args)
+    seconds = time.monotonic() - start
+    data = json.loads(report.read_text())["qor"]["sta"]["designs"][0]
+    if not data["timing_cells_complete"] or not data["constraints_complete"]:
+        raise RuntimeError(f"Incomplete STA for {stem}")
+    recipes = [json.loads(line)["message"].split()[1] for line in log.splitlines() if '"code":"ware-direct"' in line]
+    recipe = "+".join(recipes) or ("fallback" if direct else "generic")
+    if verify and direct:
+        prove(lhd, root, lib, rtl, work)
+    summary = data["setup_summary"]
+    return (recipe, data["cells"], data["area"], 1e6/summary["frequency_mhz"], seconds, log)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("liberty", type=Path)
+    parser.add_argument("--lhd", default="bazel-bin/lhd/lhd")
+    parser.add_argument("--node", default="auto", help="process node in nm")
+    parser.add_argument("--mapper", choices=["bsyn", "usyn"], default="bsyn")
+    parser.add_argument("--blocks", nargs="+", choices=["add", "mul", "rf"], default=["add", "mul", "rf"])
+    parser.add_argument("--widths", type=int, nargs="+", default=[4, 8])
+    parser.add_argument("--prove", action="store_true", help="require full RTL equivalence on the direct arm")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        print("block,bits,recipe,cells,area,period_ps,wall_s,delta_period_pct")
+        for kind in args.blocks:
+            for width in args.widths:
+                for direct in (False, True):
+                    recipe, cells, area, period, elapsed, _ = measure(args.lhd, Path(tmp), args.liberty, args.mapper,
+                                                                     kind, width, direct, args.node, args.prove)
+                    if not direct:
+                        base = period
+                    print(f"{kind},{width},{recipe},{cells},{area:.3f},{period:.2f},{elapsed:.3f},{100*(period/base-1):+.1f}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

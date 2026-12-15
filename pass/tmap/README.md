@@ -8,6 +8,8 @@ USYN is the default synthesis pass and uses native technology mapping.
 Explicit ABC synthesis still defaults to ABC mapping.
 [Backward synthesis](../../synth/bsyn/README.md) reuses the native cover and
 match library in the opt-in fused flow with `synth.mapper=bsyn`.
+The [physical ware generators](../../synth/ware/README.md) share the same
+technology catalog and can bind arithmetic and register files before bit blasting.
 
 ```
 lhd synth design.v --top top --set synth.liberty=cells.lib --workdir W
@@ -89,13 +91,13 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 
 | File | Content |
 |---|---|
-| `truth.hpp` | 64-bit truth tables of up to 6 variables |
-| `match_library.{hpp,cpp}` | Liberty cells indexed by the function they compute under every input permutation and input negation |
+| `synth/ware/truth.hpp` | 64-bit truth tables of up to 6 variables |
+| `synth/ware/match_library.{hpp,cpp}` | Liberty cells indexed by the function they compute under every input permutation and input negation |
 | `mapper.{hpp,cpp}` | the subject graph (`Subject`), `subject_from_lnet`, the mapper (`map`) and the netlist timer (`time_netlist`) |
 | `peephole.{hpp,cpp}` | opt-in rewrites of a mapped region across cover boundaries: small cones to one or two cells, absorbed inverters (`peephole`) |
 | `sizer.{hpp,cpp}` | gate sizing and pin swap of one mapped region against the region budget (`size_netlist`) |
 | `design_fanout.cpp`, `fanout_audit.cpp` | hierarchical tree repair and post-edit sink recount |
-| `paired_cells.cpp`, `design_pairs.cpp` | two-output Liberty inventory and atomic mapped graph replacements |
+| `synth/ware/paired_cells.cpp`, `design_pairs.cpp` | two-output Liberty inventory and atomic mapped graph replacements |
 | `design_sizer.{hpp,cpp}` | gate sizing and pin swap of the whole mapped design on the native timer, on the cells [the shared selector](../timing/README.md#setup-targets) selects (`size_design`) |
 | `tmap_backend.{hpp,cpp}` | the `Region_backend`; it reports the cover and reads the workdir physical record |
 | `tmap_provider.cpp` | the `Tmap_provider` and the cone providers |

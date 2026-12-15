@@ -52,6 +52,7 @@ struct Tmap_options {
   // How a native Memory is realized by the mapping step: `false` keeps it a native block (the default),
   // `true` lowers it to registers and decode and maps those, `auto` lowers what no macro could be
   // (memory_module.hpp). The logical synthesis before it always sees a memory as a barrier.
+  bool ware_direct = false;
   std::string memory = "false";
   uint64_t memory_max_bits = 1024;  // the `auto` storage threshold; 0: no limit
   std::string boundary_drive;       // empty: smallest buffer; `none`: ideal driver

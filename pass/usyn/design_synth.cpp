@@ -20,6 +20,7 @@
 #include "node_util.hpp"
 #include "physical_record.hpp"
 #include "synth_policy.hpp"
+#include "synth/ware/generator.hpp"
 #include "usyn_salt.hpp"
 
 namespace livehd::usyn {
@@ -285,6 +286,9 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
     }
     return result;
   }
+  if (options.direct) {
+    options.direct->extract(*prepared);
+  }
   const uint64_t design_nodes = preparation.source_nodes;  // once per definition, like the regions
   uint64_t nodes_seen = 0;
   auto output = std::make_unique<Logical_design>();
@@ -454,6 +458,9 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
         blast_options.source_block = false;
         blast_options.block_size = *ro.block_size;
       }
+    }
+    if (options.direct && auto_adder && allow_tune && gopts->second.empty() && options.direct->defer(rb)) {
+      return;
     }
     // A placed output is the stable link between a mapped root and the word graph. Subject literal
     // indices belong to the later mapping and cannot identify a word operator in this graph.

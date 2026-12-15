@@ -268,23 +268,8 @@ Pair_stats pack_design_pairs(hhds::GraphLibrary& library, std::string_view top, 
             continue;
           }
           ++stats.candidates;
-          auto io = library.find_io(pair.name);
+          auto io = declare_pair(library, pair);
           if (!io) {
-            io = library.create_io(pair.name);
-            hhds::Port_id pid = 1;
-            for (const auto& pin : pair.inputs) {
-              io->add_input(pin, pid++);
-              io->set_bits(pin, 1);
-            }
-            for (const auto& lane : pair.lanes) {
-              io->add_output(lane.output, pid++);
-              io->set_bits(lane.output, 1);
-            }
-          } else if (io->get_graph() || io->get_input_pin_decls().size() != pair.inputs.size() || io->get_output_pin_decls().size() != 2
-                     || !std::ranges::equal(io->get_input_pin_decls(), pair.inputs,
-                                            [](const auto& decl, const auto& name) { return decl.name == name && decl.bits == 1; })
-                     || !std::ranges::equal(io->get_output_pin_decls(), pair.lanes,
-                                            [](const auto& decl, const auto& lane) { return decl.name == lane.output && decl.bits == 1; })) {
             continue;
           }
           if (options.timing && !before) {

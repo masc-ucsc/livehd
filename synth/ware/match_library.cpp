@@ -550,11 +550,12 @@ std::span<const Match> Match_library::tied(uint64_t truth, unsigned leaves) cons
   return {matches_.data() + it->second.begin, it->second.count};
 }
 
-std::shared_ptr<const Match_library> shared_match_library(const std::string& liberty, std::string& why) {
+std::shared_ptr<const Match_library> shared_match_library(const std::string& liberty, std::string& why, bool need_pairs) {
   namespace fs = std::filesystem;
   struct Cached_library {
     fs::file_time_type modified;
     uintmax_t size;
+    bool has_pairs;
     std::shared_ptr<const Match_library> library;
   };
   static std::mutex mutex;
@@ -576,7 +577,8 @@ std::shared_ptr<const Match_library> shared_match_library(const std::string& lib
     why = ec.message();
     return nullptr;
   }
-  if (const auto it = libraries.find(path); it != libraries.end() && it->second.modified == modified && it->second.size == size) {
+  if (const auto it = libraries.find(path);
+      it != libraries.end() && it->second.modified == modified && it->second.size == size && (!need_pairs || it->second.has_pairs)) {
     return it->second.library;
   }
   const auto text = liberty::read_liberty_file(liberty);
@@ -595,8 +597,11 @@ std::shared_ptr<const Match_library> shared_match_library(const std::string& lib
   if (!library) {
     return nullptr;
   }
+  if (need_pairs) {
+    library->pairs_ = paired_cells(*text, timing ? &*timing : nullptr, true);
+  }
   auto shared = std::make_shared<const Match_library>(std::move(*library));
-  libraries.insert_or_assign(path, Cached_library{modified, size, shared});
+  libraries.insert_or_assign(path, Cached_library{modified, size, need_pairs, shared});
   return shared;
 }
 

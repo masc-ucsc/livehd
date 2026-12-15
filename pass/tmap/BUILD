@@ -46,6 +46,7 @@ genrule(
     name = "tmap_salt",
     srcs = [
         ":mapper_srcs",
+        "//synth/ware:sources",
         "//pass/liberty:timing_model_sources",
         "//pass/synth:synth_salt",
         "//pass/timing:virtual_tree.hpp",
@@ -64,7 +65,6 @@ cc_library(
     name = "mapper",
     srcs = [
         "mapper.cpp",
-        "match_library.cpp",
         "peephole.cpp",
         "sizer.cpp",
     ],
@@ -79,6 +79,7 @@ cc_library(
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
+        "//synth/ware:technology",
         "//pass/timing:virtual_tree",
         "//pass/liberty:clock_function",
         "//pass/liberty:liberty_dff",
@@ -92,17 +93,10 @@ cc_library(
 
 cc_library(
     name = "paired_cells",
-    srcs = ["paired_cells.cpp"],
     hdrs = ["paired_cells.hpp"],
-    copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
-    deps = [
-        ":mapper",
-        "//pass/liberty:clock_function",
-        "//pass/liberty:liberty_dff",
-        "//pass/liberty:timing_model",
-    ],
+    deps = ["//synth/ware:technology"],
 )
 
 cc_library(
@@ -191,6 +185,7 @@ cc_library(
         "//core",
         "//graph",
         "//synth/bsyn:backseed",
+        "//synth/ware:generator",
         "//pass/aegraph:fold_engine",  # the engine is part of the cache salt
         "//pass/cost:host_mem",
         "//pass/liberty:liberty_dff",
@@ -205,7 +200,7 @@ cc_test(
     name = "match_library_test",
     size = "small",
     srcs = [
-        "match_library_test.cpp",
+        "//synth/ware:match_library_test.cpp",
         "test_library.hpp",
     ],
     copts = COPTS,

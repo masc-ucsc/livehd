@@ -317,6 +317,7 @@ cc_library(
         ":usyn_logic",
         "//graph",
         "//pass/aegraph:fold_engine",  # the engine is part of the cache salt
+        "//synth/ware:generator",
         "//pass/liberty:liberty_dff",  # the physical cell declaration path
         "//pass/partition:pass_partition",
         "//pass/synth",
@@ -485,6 +486,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":depth_choices",
+        "//synth/ware:generator",
         ":native_cost",
         ":usyn_lnet",
         ":usyn_logic",

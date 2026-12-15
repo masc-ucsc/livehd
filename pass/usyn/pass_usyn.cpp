@@ -37,6 +37,7 @@
 #include "query.hpp"
 #include "resource_budget.hpp"
 #include "synth_policy.hpp"
+#include "synth/ware/generator.hpp"
 #include "tmap.hpp"
 #include "tune_validation.hpp"
 #include "usyn_salt.hpp"
@@ -348,6 +349,9 @@ bool read_options(const Eprp_var& var, Options& options) {
   }
   if (!flag("derived_clock", mapping.derived_clock, "true")) {
     return invalid_option("derived_clock", "true|false");
+  }
+  if (!flag("ware_direct", mapping.ware_direct, "false")) {
+    return invalid_option("ware_direct", "true|false");
   }
   mapping.memory = std::string(var.get_stage("memory", "false"));
   if (!livehd::synth::parse_memory_fold(mapping.memory).has_value()) {
@@ -895,6 +899,7 @@ void Pass_usyn::setup() {
                        "false");
   m.add_label_optional("icg_fanout", "maximum loads per derived clock stage (0 defers to CTS, synth.clock.icg_fanout)", "8");
   m.add_label_optional("icg_input_min", "primary clock tree threshold in register bits (off defers to CTS, 0 always)", "off");
+  m.add_label_optional("ware_direct", "use the native physical ware generators", "false");
   m.add_label_optional("memory",
                        "false|true|auto: how the mapping step realizes a native memory. false keeps it a native block; true "
                        "lowers it to registers and decode and maps those (synth.memory=flops); auto lowers only storage within "
@@ -1378,6 +1383,13 @@ void Pass_usyn::synthesize(Eprp_var& var) {
         .msg("{} seed, {} regions in {:.2f} ms", mapping.backsynth_seed, result.design->regions.size(), elapsed())
         .emit();
     return;
+  }
+  if (options.mapping.ware_direct && options.tmap == "native" && !options.mapping.prove_seed && options.physical == "none" && !options.design.adder_block
+      && options.design.auto_sum_adder && options.design.region_opts.empty()) {
+    std::string why;
+    if (auto library = livehd::tmap::shared_match_library(options.mapping.library, why, true)) {
+      options.design.direct = std::make_shared<livehd::ware::Generator>(std::move(library), std::nullopt, true, options.design.auto_multiplier);
+    }
   }
   auto selected = usyn::synthesize_cmos_design(top, options.design, native_work);
   work.absorb(native_work);

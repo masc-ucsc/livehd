@@ -21,6 +21,7 @@
 #include "sharing_hint.hpp"
 #include "synth/bsyn/backseed.hpp"
 #include "synth/bsyn/bsyn_salt.hpp"
+#include "synth/ware/generator.hpp"
 #include "tmap.hpp"
 #include "tmap_backend.hpp"
 #include "tmap_cache.hpp"
@@ -60,10 +61,27 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   if (!memory_mode) {
     return {Tmap_status::invalid, {}, "technology-mapping memory mode must be false|true|auto, got " + request.memory};
   }
+  const auto cells = liberty::resolve_dff_cells(request.library, {});
+  std::optional<ware::Generator> generator;
+  std::vector<synth::Region_qor> generated;
+  if (request.ware_direct && !request.prove_seed) {
+    std::string why;
+    auto technology = shared_match_library(request.library, why, true);
+    if (technology) {
+      generator.emplace(std::move(technology), cells.base,
+                        !request.seed_arithmetic.adder && !request.seed_arithmetic.block_size.value_or(0) && request.seed_regions.empty(),
+                        !request.seed_arithmetic.multiplier);
+      if (request.seed_state) {
+        generator->extract(*prepared);
+      }
+    }
+  }
   if (*memory_mode != synth::Memory_fold::Never) {
     // prune_reads as pass.abc does by default (memory_prune_reads): constant-0 enable lanes / address bits enter the
     // module as constants and unread dout bits are cleared, so the mapper drops their write and read-mux logic.
-    const auto modules = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, nullptr, true);
+    const auto modules
+        = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, nullptr, true,
+                                      [&](std::string_view name, const hhds::Node_class& memory) { return generator && generator->claim(name, memory); });
     prepared->resolve_graphs.insert(prepared->resolve_graphs.end(), modules.begin(), modules.end());
   }
   auto output = std::make_unique<synth::Mapped_design>();
@@ -128,6 +146,9 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       = std::format("native-tmap-v1/sharing-{}/{}{}{}{}{}", request.sharing_fanout, Tmap_backend::recipe(options), request.port_bypass ? "|port_bypass=1" : "",
                     request.drop_init ? "|drop_init=1" : "", request.derived_clock ? "|derived_clock=1" : "",
                     *memory_mode != synth::Memory_fold::Never ? std::format("|memory={}/{}", request.memory, request.memory_max_bits) : std::string{});
+  if (generator) {
+    options.region_hook_recipe += "|ware-direct-v1";
+  }
   if (request.virtual_data) {
     options.region_hook_recipe += "|virtual-data";
   }
@@ -155,7 +176,6 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     result.logic = net;
     return result;
   };
-  const auto cells = liberty::resolve_dff_cells(options.library, options.dff_cell);
   std::unique_ptr<synth::Tmap_cache> cache;
   // Store the mapped body BEFORE any backward edits. The region driver
   // validates its binding evidence before stitching the body into a new
@@ -199,6 +219,9 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       failed = refused = true;
       return;
     }
+    if (generator && generator->build(rb, generated)) {
+      return;
+    }
     mapper.map_region(rb);
     failed = mapper.admission_refusal() || diag::sink().has_halting_errors();
   };
@@ -220,7 +243,11 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   if (!output->top) {
     return {Tmap_status::invalid, {}, "technology mapping produced no top definition"};
   }
+  if (generator && generator->pending()) {
+    return {Tmap_status::invalid, {}, "unbound generated memory region"};
+  }
   output->regions = mapper.qor();
+  output->regions.insert(output->regions.end(), generated.begin(), generated.end());
   output->delay_ps
       = request.delay_ps > 0 && std::all_of(output->regions.begin(), output->regions.end(), [](const auto& row) { return row.delay <= 0 || row.delay_ps; });
   if (cache) {

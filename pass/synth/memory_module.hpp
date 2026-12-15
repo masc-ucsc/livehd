@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -85,6 +86,10 @@ struct Memory_row {
   std::string reason;
 };
 
+// Invoked only after the memory policy has selected flops. On success the
+// caller owns the mapped body and we retain the native boundary until partition.
+using Direct_memory = std::function<bool(std::string_view, const hhds::Node_class&)>;
+
 // Replace memories selected for lowering with named child modules. Native
 // memories whose cgen form is an inline array are also enclosed in a module.
 // The returned definitions belong to the parents' scratch graph library.
@@ -94,7 +99,8 @@ struct Memory_row {
 // those windows cleared at the module output, so the mapper drops the read mux
 // logic of the bits nobody observes. Off by default.
 std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Memory_fold mode, uint64_t max_bits,
-                                                               std::vector<Memory_row>* report = nullptr, bool prune_reads = false);
+                                                               std::vector<Memory_row>* report = nullptr, bool prune_reads = false,
+                                                               const Direct_memory& direct = {});
 
 // Enclose one Memory node of `parent` in its native instance module (the `cgen_memory_*` shape an
 // inline-array memory gets from build_memory_modules): the node becomes a Sub of a new module in

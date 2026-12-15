@@ -476,6 +476,14 @@ struct ware_module_t {
 };
 inline constexpr ware_module_t ware_module{};
 
+// On a generated leaf only. Logical row and column in its enclosing occurrence.
+// No physical units or placement constraints. Resizing preserves this identity.
+struct ware_slot_t {
+  using value_type = uint64_t;
+  using storage = hhds::flat_storage;
+};
+inline constexpr ware_slot_t ware_slot{};
+
 // On a specialized graph's input node: the original concrete definition.
 // Survives cache/IR reload so a rebuilt base used through a retained clone
 // does not become an accidental new root merely because its callers are warm.
@@ -617,6 +625,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, runtime_check, node, always)              \
   APPLY(X, mem_address_proven, node, always)         \
   APPLY(X, pcrs_stage, node, always)                 \
+  APPLY(X, ware_slot, node, always)                  \
   APPLY(X, ware_module, node, always)                \
   APPLY(X, specialization_origin, node, always)      \
   APPLY(X, memory_module, node, always)              \
