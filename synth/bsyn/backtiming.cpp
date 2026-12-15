@@ -69,6 +69,63 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
   }
   return true;
 }
+
+// First differing field, for the publication-check failure message.
+std::string first_difference(const Score& a, const Score& b) {
+  if (a.worst != b.worst || a.total != b.total) {
+    return std::format("wns {} -> {}, tns {} -> {}", a.worst, b.worst, a.total, b.total);
+  }
+  if (a.area != b.area || a.buffer_area != b.buffer_area || a.buffer_count != b.buffer_count || a.trees != b.trees) {
+    return std::format("area {} -> {}, buffer area {} -> {}, buffers {} -> {}, trees {} -> {}", a.area, b.area, a.buffer_area, b.buffer_area, a.buffer_count,
+                       b.buffer_count, a.trees, b.trees);
+  }
+  if (a.electrical != b.electrical || a.wire_cap_ff != b.wire_cap_ff) {
+    return std::format("electrical {} -> {}, wire cap {} -> {}", a.electrical, b.electrical, a.wire_cap_ff, b.wire_cap_ff);
+  }
+  if (a.over != b.over || a.excess != b.excess || a.violations != b.violations || a.cuts != b.cuts || a.unresolved != b.unresolved
+      || a.unsupported != b.unsupported || a.unclocked != b.unclocked) {
+    return std::format("counts over {}/{} excess {}/{} violations {}/{} cuts {}/{} unresolved {}/{} unsupported {}/{} unclocked {}/{}", a.over, b.over,
+                       a.excess, b.excess, a.violations, b.violations, a.cuts, b.cuts, a.unresolved, b.unresolved, a.unsupported, b.unsupported, a.unclocked,
+                       b.unclocked);
+  }
+  if (a.endpoints.size() != b.endpoints.size()) {
+    return std::format("{} -> {} endpoints", a.endpoints.size(), b.endpoints.size());
+  }
+  for (const auto& [name, e] : a.endpoints) {
+    auto it = b.endpoints.find(name);
+    if (it == b.endpoints.end()) {
+      return std::format("endpoint {} missing", name);
+    }
+    if (!(e == it->second)) {
+      return std::format("endpoint {} setup {} -> {}, hold {} -> {}, budget {} -> {}", name, e.setup, it->second.setup, e.hold, it->second.hold, e.budget_ps,
+                         it->second.budget_ps);
+    }
+  }
+  if (a.loads.size() != b.loads.size()) {
+    return std::format("{} -> {} loads", a.loads.size(), b.loads.size());
+  }
+  const auto values = [](const Score& score) {
+    std::vector<float> out;
+    out.reserve(score.loads.size());
+    for (const auto& [name, load] : score.loads) {
+      out.push_back(load);
+    }
+    std::ranges::sort(out);
+    return out;
+  };
+  const auto va = values(a), vb = values(b);
+  for (size_t i = 0; i < va.size(); ++i) {
+    if (va[i] != vb[i]) {
+      return std::format("load #{} of {} sorted {} -> {}", i, va.size(), va[i], vb[i]);
+    }
+  }
+  return {};
+}
+
+// The kept cover is mapped again to publish it. Cell instance names come
+// from that mapping and may differ from the measured copy's, so loads keyed
+// by driver name are compared by value; everything else must match exactly.
+bool same_cover(const Score& timed, const Score& published) { return first_difference(timed, published).empty(); }
 }  // namespace
 
 float setup_floor(const Endpoint& endpoint, const Score& ref, const Score& next, const Options& options) {
@@ -132,8 +189,9 @@ Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Ma
     reference = covers.base.area;
     reference_buffer_area = covers.base.buffer_area;
     initial = measure(top);
-    if (initial != (covers.winner ? *covers.winner : covers.base)) {
-      throw std::runtime_error("published backward seed differs from the timed cover");
+    const auto& timed = covers.winner ? *covers.winner : covers.base;
+    if (!same_cover(timed, initial)) {
+      throw std::runtime_error("published backward seed differs from the timed cover: " + first_difference(timed, initial));
     }
     return;
   }

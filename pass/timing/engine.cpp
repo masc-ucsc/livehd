@@ -4128,13 +4128,15 @@ float Engine::wns() {
 
 float Engine::tns() {
   settle();
-  float sum = 0;
+  // Double accumulation keeps the float result independent of endpoint
+  // order: two bindings of the same netlist must report the same TNS.
+  double sum = 0;
   for (const auto s : endpoint_slack_) {
     if (s < 0) {
       sum += s;
     }
   }
-  return sum;
+  return static_cast<float>(sum);
 }
 
 float Engine::tns_below(float limit_ps) {
