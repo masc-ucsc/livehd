@@ -288,6 +288,57 @@ TEST(Backsynth, CoversRetainOriginalWireScaleThroughPublication) {
   EXPECT_THROW(optimize(*big, "top", in, *cells, f.seeds, opts), std::runtime_error);
 }
 
+TEST(Backsynth, RepairOnlyTheBlockedCoverThatCanStillWin) {
+  auto text = fold_library();
+  text.insert(text.rfind('}'), tmap::test::timed_cell("INVslow", 1, 1, {"A"}, {100}, 1, "!A"));
+  auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text));
+  // Speed up y0 at the expense of breaking setup on y1. Folding the AND/OR
+  // restores the original floor while leaving the faster inverter in place.
+  const auto circuit = [&](bool fast, bool broken) {
+    Fixture f(2, text, 4);
+    auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b"), c = f.top->get_input_pin("c");
+    f.make("i", fast ? "INVx1" : "INVslow", {f.top->get_input_pin("d")}).connect_sink(f.top->get_output_pin("y0"));
+    auto y = broken ? f.make("o", "OR2", {f.make("a1", "AND2", {a, b}), c}) : f.make("ao", "AO21", {a, b, c});
+    y.connect_sink(f.top->get_output_pin("y1"));
+    auto lib = std::make_unique<hhds::GraphLibrary>();
+    EXPECT_TRUE(copy_with_callees(*lib, f.library, "top"));
+    return lib;
+  };
+  Fixture f(2, text, 4);
+  Options options;
+  options.repair = true;
+  Cover_search search(circuit(false, false), "top", f.inputs, cells, options);
+  const auto blocked = search.consider(circuit(true, true));
+  ASSERT_FALSE(blocked.keep);
+  ASSERT_TRUE(blocked.deferred) << blocked.reason;
+  ASSERT_NE(search.repair(), nullptr);
+  auto choice = std::move(search).finish();
+  ASSERT_TRUE(choice.repaired);
+  EXPECT_GT(choice.repair_calls, 0u);
+  EXPECT_LE(choice.repair_calls, options.calls / 8);
+  EXPECT_LE(choice.work, options.work / 8);
+  options.covers = &choice;
+  auto selected = circuit(true, true);
+  auto stats = optimize(*selected, "top", f.inputs, *cells, f.seeds, options);
+  EXPECT_LE(stats.calls, options.calls);
+  EXPECT_GE(stats.before, 0);
+  options.covers = nullptr;
+  Stats counts;
+  Timer published(*selected->find_io("top")->get_graph(), f.inputs, *cells, options, counts);
+  EXPECT_EQ(published.initial.worst, stats.after);
+
+  Cover_search overtaken(circuit(false, false), "top", f.inputs, cells, options);
+  ASSERT_TRUE(overtaken.consider(circuit(true, true)).deferred);
+  ASSERT_TRUE(overtaken.consider(circuit(true, false)).keep);
+  EXPECT_EQ(overtaken.repair(), nullptr);
+  EXPECT_EQ(std::move(overtaken).finish().repair_calls, 0u);
+  options.calls = 8;
+  Cover_search limited(circuit(false, false), "top", f.inputs, cells, options);
+  ASSERT_TRUE(limited.consider(circuit(true, true)).deferred);
+  EXPECT_EQ(limited.repair(), nullptr);
+  EXPECT_EQ(std::move(limited).finish().repair_calls, 0u);
+}
+
 TEST(Backsynth, SharedParentVsSeparateDefinitions) {
   // One allowed transaction. A shared parent applies one proved edit to
   // both tied paths. Two specialized definitions can improve only one.
@@ -335,6 +386,67 @@ TEST(Backsynth, SharedParentVsSeparateDefinitions) {
       EXPECT_FLOAT_EQ(2 * result.tns_after, result.tns_before);
     }
   }
+}
+
+TEST(Backsynth, AdaptiveReplayRequiresStableTiming) {
+  Options options;
+  options.cache_directory = (std::filesystem::path(testing::TempDir()) / "adaptive").string();
+  options.replay = Replay::adaptive;
+  options.rounds = 1;
+  const auto run = [&](std::string_view variation) {
+    Fixture f(variation == "coverage" ? 3 : 2, fold_library(), 4);
+    auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b"), c = f.top->get_input_pin("c");
+    // Folding across A and B moves the critical path to the independent inverter.
+    auto product = f.color("A", "AND2", a, b, variation == "changed");
+    f.color("B", "OR2", product, c, false).connect_sink(f.top->get_output_pin("y0"));
+    auto source = variation == "path" ? a : f.top->get_input_pin("d");
+    f.make("neighbor", "INVx1", {source}).connect_sink(f.top->get_output_pin("y1"));
+    if (variation == "coverage") {
+      f.make("added", "INVx1", {b}).connect_sink(f.top->get_output_pin("y2"));
+    }
+    if (variation == "clock") {
+      f.inputs.sdc_text = "create_clock -name v -period 41\nset_output_delay -clock v 0 [all_outputs]\n";
+    }
+    if (variation == "load") {
+      f.inputs.io_load_ff = 2;
+    }
+    auto result = optimize(f.library, "top", f.inputs, f.cells, f.seeds, options);
+    EXPECT_LE(result.calls, result.call_limit);
+    EXPECT_LE(result.call_limit, options.calls);
+    return result;
+  };
+  const auto cold = run("");
+  ASSERT_EQ(cold.stored, 1u) << cold.report_json;
+  EXPECT_EQ(cold.call_limit, options.calls);
+  EXPECT_EQ(cold.budget_reason, "no_edits");
+  const auto warm = run("");
+  ASSERT_EQ(warm.replayed, 1u);
+  EXPECT_EQ(warm.budget_reason, "stable");
+  // Seed and replay each charge a measurement and a verification rebind.
+  EXPECT_EQ(warm.call_limit, 4 + (options.calls - 4) / 4);
+  EXPECT_EQ(warm.after, cold.after);
+
+  // Keep using the same journal for every invalidation.
+  options.rounds = 0;
+  for (const auto& [variation, reason] : {
+           std::pair{   "clock",  "constraints"},
+           {    "path", "path_changed"},
+           {    "load",     "wns_loss"},
+           { "changed",      "partial"},
+           {"coverage",     "coverage"}
+  }) {
+    const auto result = run(variation);
+    EXPECT_EQ(result.budget_reason, reason) << variation << result.report_json;
+    EXPECT_EQ(result.call_limit, options.calls);
+  }
+  options.max_area = 0.5;
+  const auto refused = run("");
+  EXPECT_TRUE(refused.reverted);
+  EXPECT_EQ(refused.budget_reason, "rejected");
+  EXPECT_EQ(refused.call_limit, options.calls);
+  options.max_area = 0;
+  options.calls = 8;
+  EXPECT_EQ(run("").call_limit, options.calls);
 }
 
 TEST(Backsynth, CrossColorFoldAndAtomicReplay) {
@@ -831,18 +943,24 @@ TEST(Backsynth, ReplayWithMovedArrival) {
   setup(cold, false);
   auto saved = optimize(cold.library, "top", cold.inputs, cold.cells, cold.seeds, opts);
   ASSERT_GE(saved.stored, 2u);
-  {
+  for (const auto replay : {Replay::only, Replay::adaptive}) {
     Fixture changed(2);
     setup(changed, false);
     auto replacement = std::make_unique<Backseed>();
     replacement->structure = "new";
     changed.seeds.regions.at("top") = std::move(replacement);
-    opts.replay = Replay::only;
-    const auto partial = optimize(changed.library, "top", changed.inputs, changed.cells, changed.seeds, opts);
+    Options reuse = opts;
+    reuse.replay = replay;
+    reuse.rounds = 0;
+    const auto partial = optimize(changed.library, "top", changed.inputs, changed.cells, changed.seeds, reuse);
     EXPECT_GT(partial.skipped, 0u);
     EXPECT_GT(partial.replayed, 0u);
     EXPECT_GT(partial.after, partial.before);
     EXPECT_EQ(partial.trials, 0u);
+    if (replay == Replay::adaptive) {
+      EXPECT_EQ(partial.call_limit, opts.calls);
+      EXPECT_EQ(partial.budget_reason, "partial");
+    }
   }
   for (const auto replay : {Replay::only, Replay::recover}) {
     Fixture f(2);

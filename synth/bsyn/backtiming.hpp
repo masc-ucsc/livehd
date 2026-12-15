@@ -32,12 +32,16 @@ bool accept(const Score& seed, const Score& current, const Score& next, const Sc
             std::string* reason = nullptr);
 bool better(const Score& a, const Score& b);
 
+struct Edit;
 struct Cover_selection {
   Score base;
   std::optional<Score> winner;
   unsigned calls = 0;
   // Already prepared for timing. Only needed when the first cover lost.
   std::unique_ptr<hhds::GraphLibrary> original;
+  uint64_t work = 0;
+  unsigned repair_calls = 0;
+  std::shared_ptr<const Edit> repaired;
 };
 
 class Timer {
@@ -77,6 +81,12 @@ class Cover_search {
   std::shared_ptr<const tmap::Match_library> cells;
   Options limits;
   Stats stats;
+  // Only the fastest rejected cover stays alive. Timing can still be bound to it.
+  std::unique_ptr<Library> deferred;
+  std::vector<std::string> blockers;
+  float deferred_slack = 0, deferred_total = 0;
+  unsigned repair_calls = 0;
+  std::shared_ptr<const Edit> repaired;
   Timer timer;
   std::optional<Score> winner;
 
@@ -100,6 +110,7 @@ public:
     double area;
     bool keep;
     std::string reason;
+    bool deferred = false;
     std::map<std::string, Block> blocks{};  // by the key of the generator's plan
   };
   // The area scale credits a smaller cover with shorter wires, which ranks covers of one design. Wires::nominal also
@@ -107,6 +118,8 @@ public:
   // is compared there, since a shorter input wire alone moves it, and a base that meets its constraints has no slack to
   // gain, so the smaller cover that still meets them with those wires is better.
   Trial consider(std::unique_ptr<Library> candidate, Wires wires = Wires::scaled);
+  // After the ordinary competition, try one truth-checked local edit on the blocking paths.
+  const Score* repair();
   Cover_selection finish() &&;
 };
 }  // namespace livehd::bsyn

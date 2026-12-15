@@ -4278,8 +4278,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const auto mapped_def = synth_set(opts, "input_mapped_def", "");
   const bool input_mapped = !mapped_def.empty() || truthy(synth_set(opts, "input_mapped", "false"));
   const auto replay_mode = synth_set(opts, "backsynth.replay", "off");
-  if (replay_mode != "off" && replay_mode != "only" && replay_mode != "recover" && replay_mode != "resume") {
-    throw Lhd_error{"usage", "synth.backsynth.replay expects off|only|recover|resume", ""};
+  if (replay_mode != "off" && replay_mode != "only" && replay_mode != "recover" && replay_mode != "resume" && replay_mode != "adaptive") {
+    throw Lhd_error{"usage", "synth.backsynth.replay expects off|only|recover|resume|adaptive", ""};
   }
   const auto backsearch = synth_set(opts, "backsynth.search", bsyn ? "upstream" : replay_mode == "off" ? "off" : "sharing");
   if (replay_mode != "off" && (backsearch == "off" || backsearch == "check")) {
@@ -6582,6 +6582,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       config.quadratic = timing_percent("backsynth.quadratic_percent", "40") / 100;
       config.strict = truthy(synth_set(opts, "backsynth.strict", "false"));
       config.tie = truthy(synth_set(opts, "backsynth.tie", "true"));
+      config.repair = truthy(synth_set(opts, "backsynth.repair", "false"));
       config.price_copies = truthy(synth_set(opts, "backsynth.price_copies", "true"));
       const auto read_back = [&](const char* key, auto& dest) {
         const auto text = synth_set(opts, key, std::to_string(dest));
@@ -6636,7 +6637,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const bool price_covers = backsearch != "off" && !depth_trial && synth_set(opts, "backsynth.def", "").empty();
     std::optional<livehd::bsyn::Cover_selection> cover_selection;
     // The mapper and the design-level steps, into `dir`.
-    const auto map_design = [&](const Eprp_var::Eprp_dict& with, const std::string& dir, bool publish) {
+    const auto map_design = [&](const Eprp_var::Eprp_dict& with, const std::string& dir, bool publish, std::string_view cover = {}) {
       if (publish) {
         if (backseed != "off") {
           var.backsynth_seeds.reset();
@@ -6659,11 +6660,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // options of the covers before it as well (`adder=prefix` after `pre=resyn2` was both).
         auto measured = var;
         measured.backsynth_seeds.reset();
+        if (!cover.empty()) {
+          measured.cover_refusal.emplace();
+        }
         if (price_covers && generator == "timing") {
           measured.choose_multiplier = generator_trial;
         }
         run_step(mapper_method, measured, with, opts, res);
         generator_decision.clear();
+        if (measured.cover_refusal && !measured.cover_refusal->empty()) {
+          livehd::diag::outcome("synth", "cover-refused", "unsupported").msg("discarded cover {}: {}", cover, *measured.cover_refusal).emit();
+          return std::optional<livehd::tmap::Design_size_stats>{};
+        }
       }
       return finish_mapping(dir, publish);
     };
@@ -6857,7 +6865,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             tried.front() = {"base", score.worst, score.total, score.area};
           }
           constexpr size_t kNone = std::numeric_limits<size_t>::max();
-          size_t best = 0, kept = kNone;
+          size_t best = 0, kept = kNone, deferred = kNone;
           // Each cover maps with a region cache of its own, so that mapping the kept one again is a lookup. A run
           // without a cache (no workdir, or lhd.incremental=false) gets one for the covers alone, removed with them.
           const bool own_cache = !labels.contains("cache_dir");
@@ -6909,7 +6917,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             std::optional<livehd::bsyn::Cover_search::Trial> priced;
             try {
               livehd::Hhds_graph_library::Scoped_instance trial(with["out"]);
-              stats = map_design(with, with["out"], false);
+              stats = map_design(with, with["out"], false, recipes[i].name);
               if (stats && search) {
                 Phase_timer phase(res, "pass.tmap.backcover");
                 auto copy = timing_copy(with["out"]);
@@ -6936,6 +6944,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
             tried.push_back(priced ? Cover{recipes[i].name, priced->wns, priced->tns, priced->area}
                                    : Cover{recipes[i].name, stats->wns_after_ps, stats->tns_after_ps, stats->area_after});
+            if (priced && priced->deferred) {
+              deferred = i;
+            }
             // Other synthesis modes keep the sizer's one-percent noise threshold.
             const bool better = priced ? priced->keep : tried.back().wns > tried[best].wns + 0.01F * std::abs(tried[best].wns);
             bool more_ware = false;
@@ -6948,16 +6959,24 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
             const bool same_search = recipes[i].ware && (more_ware || (kept != kNone && recipes[kept].ware));
-            if (own_cache && !same_search) {  // only the kept cover's cache is of use
+            if (own_cache && !same_search) {  // retain any cover that can still win
               if (better && kept != kNone) {
                 fs::remove_all(cache_of(recipes[kept]), cover_ec);
-              } else if (!better) {
+              } else if (!better && i != deferred) {
                 fs::remove_all(with["cache_dir"], cover_ec);
               }
             }
             if (better) {
               best = tried.size() - 1;
               kept = i;
+            }
+          }
+          if (deferred != kNone) {
+            Phase_timer phase(res, "pass.tmap.backrepair");
+            if (const auto* repaired = search->repair()) {
+              kept = deferred;
+              best = tried.size();
+              tried.push_back({recipes[kept].name + "+repair", repaired->worst, repaired->total, repaired->area});
             }
           }
           std::string report;
@@ -7123,9 +7142,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (config.cache_directory.empty()) {
           throw Lhd_error{"usage", "backward replay needs a named workdir and lhd.incremental=true", ""};
         }
-        config.replay = replay_mode == "only" ? livehd::bsyn::Replay::only
-                        : replay_mode == "recover" ? livehd::bsyn::Replay::recover
-                                                   : livehd::bsyn::Replay::resume;
+        config.replay = replay_mode == "only"       ? livehd::bsyn::Replay::only
+                        : replay_mode == "recover"  ? livehd::bsyn::Replay::recover
+                        : replay_mode == "adaptive" ? livehd::bsyn::Replay::adaptive
+                                                    : livehd::bsyn::Replay::resume;
       }
       if (const auto file = synth_set(opts, "backsynth.def", ""); !file.empty()) {
         std::vector<std::string> lefs;
@@ -7211,6 +7231,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         summary += std::format(" journaled={} matched={} fallback={}", result.journaled, result.matched, result.fallback);
         summary += std::format(" area_price={:.3f} priced_out={}", result.area_price, result.priced_out);
         summary += std::format(" replayed={} skipped={} stored={} reverted={} retries={}", result.replayed, result.skipped, result.stored, result.reverted, result.retries);
+        if (config.replay == livehd::bsyn::Replay::adaptive) {
+          summary += std::format(" call_limit={} budget_reason={}", result.call_limit, result.budget_reason);
+        }
         res.recipe_steps.push_back(summary);
         if (opts.stats) {
           std::print("synth[stats]: {}\n", summary);

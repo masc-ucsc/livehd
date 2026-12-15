@@ -241,7 +241,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     return {Tmap_status::invalid, {}, "technology mapping produced no top definition"};
   }
   if (generator && generator->pending()) {
-    return {Tmap_status::invalid, {}, "unbound generated memory region"};
+    return {Tmap_status::refused, {}, "unbound generated memory region"};
   }
   output->regions = mapper.qor();
   output->regions.insert(output->regions.end(), generated.begin(), generated.end());

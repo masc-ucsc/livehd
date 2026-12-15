@@ -49,6 +49,9 @@ TEST(UsynMappedChoices, WinnerOwnsItsNativeArtifactsAndWarmTrialsRemainDetermini
   bool refuse_second = false, tie_cost = false;
   ASSERT_TRUE(register_tmap_provider("native", [&](const auto& source, const auto& options) {
     EXPECT_TRUE(!options.admission || options.admission("mock"));
+    if (options.backsynth_seed == "balanced") {
+      return Tmap_result{Tmap_status::refused, {}, "unbound generated memory region"};
+    }
     const bool second = calls++ % 2;
     if (second && refuse_second) {
       return Tmap_result{Tmap_status::refused, {}, "optional map refused"};
@@ -99,5 +102,21 @@ TEST(UsynMappedChoices, WinnerOwnsItsNativeArtifactsAndWarmTrialsRemainDetermini
     EXPECT_EQ(top->get_output_pin("y").get_driver_pin(), output);
   }
   EXPECT_EQ(calls, 8U);
+
+  // Only a private cover trial can recover from a refused direct seed.
+  // A required mapping with exactly the same inputs must still fail.
+  var.dict["tmap_trials"] = "1";
+  var.dict["backsynth_seed"] = "balanced";
+  var.set_stage_labels(var.dict);
+  auto trial = var;
+  trial.cover_refusal.emplace();
+  Pass_usyn::work(trial);
+  ASSERT_FALSE(livehd::diag::sink().has_errors());
+  EXPECT_EQ(*trial.cover_refusal, "unbound generated memory region");
+  EXPECT_EQ(top->get_output_pin("y").get_driver_pin(), output);
+  EXPECT_FALSE(var.cover_refusal);
+  Pass_usyn::work(var);
+  ASSERT_TRUE(livehd::diag::sink().has_halting_errors());
+  EXPECT_EQ(livehd::diag::sink().records().back().code, "backseed-refused");
 }
 }  // namespace

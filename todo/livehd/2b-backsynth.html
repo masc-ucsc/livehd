@@ -173,9 +173,41 @@ its inputs must deliver, with sharing, replication and wire delay priced togethe
 RocketTile and BoomTile with identical generator choices, SDC, Liberty and search budgets. Report seed
 and final slack, area, runtime and equivalence separately. Resolve Minion's missing timing coverage
 before drawing whole-design frequency conclusions.
-<p>In the next experiment, give a promising rejected cover a small repair budget on the endpoints
-that blocked it. Keep the original floors and the same total timer budget. Measure how often
-repair recovers the WNS gain before considering a larger search across seeds.</p></li>
+<p><strong>Implemented opt-in <a href="../../synth/bsyn/repair_asap7.md">repair of rejected covers</a>.</strong>
+<code>synth.backsynth.repair=true</code> spends up to one eighth of the existing calls and work
+on paths blocking one cover after ordinary selection. Five of nine shortlisted arithmetic cases
+spent calls. A 16-bit multiply/XOR gained 55.77 ps WNS at the same 79 calls. Two dot products
+lost a little TNS when failed repairs displaced ordinary trials. Keep repair opt-in. Measure
+whether ranking by the estimated cost of fixing the blocking endpoints improves the hit rate.
+Full proof against the Dadda control passed. The cross-generator proof remains open.</p>
+<p><strong><a href="../../synth/bsyn/repair_asap7.md#cpu-repair-comparison">CPU repair check completed</a>.</strong>
+PicoRV32 at 1,000 and 400 ps, Rocket at 800 ps, Minion and BOOM at 1,000 ps
+emitted byte-identical Verilog with repair on and off. Automatic cover selection left
+no repair to attempt. Forcing Rocket's log shifter exercised eight repair calls
+without improving timing. Keep repair opt-in. Both larger designs now discard a
+refused optional generated memory cover without failing the selected mapping.</p>
+<p><strong>Open.</strong> Trace which generated memories are claimed but never bound by
+the partition builder on Minion and BOOM. Preserve the required-mapping error.
+Explain Minion's changed endpoint sets, 2,908 loop cuts and 220 unresolved sinks
+before comparing its faster clean cover to the balanced baseline.</p>
+<p><strong>First joint partition and seed experiment completed.</strong>
+On a 400 ps PicoRV32 shift edit, the smaller clean partition remapped 946 gates versus 5,737.
+With two edits replayed, a 20-call resume improved WNS by 5.31 ps over full search and took
+5.07 versus 6.03 seconds. With the larger partition no edits replayed and the same cap lost
+7.12 ps. All six incremental mappings matched fresh edited netlists with replay disabled.
+See the <a href="../../synth/bsyn/repair_asap7.md#partition-and-seed">measurements and controls</a>.</p>
+<p><strong>Implemented opt-in <a href="../../synth/bsyn/adaptive_asap7.md">adaptive replay</a>.</strong>
+<code>synth.backsynth.replay=adaptive</code> budgets a quarter of remaining calls after verified
+stable replay. A changed path, worse WNS, changed coverage, constraints or repair status,
+missing or rejected edits retain the configured budget. On the three stable fixed-seed
+PicoRV32 and Rocket edits, 20–24 calls beat search without replay by 0.58–5.31 ps WNS.
+Full resume bought another 1.89–6.66 ps. With automatic covers, PicoRV32 used 37 calls
+and Rocket skipped a stale shift edit and used 80. All six results passed full mapped LEC
+against the corresponding edited controls.</p>
+<p><strong>Next.</strong> Profile the cost of repeating the cover competition before replay.
+Compare local protected joins and selective cleanup of affected colors on more edits.
+Measure full and incremental time, matched endpoint slack, area and equivalence before
+changing defaults.</p></li>
 <li id="k"><strong>K — Check which edits survive placement.</strong> Feed placed timing back into the
 same search and compare against the unchanged mapping with matched placement seeds and global routing.
 Track wire delay and the number of synthesis and placement iterations alongside WNS and TNS.</li>

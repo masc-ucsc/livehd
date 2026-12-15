@@ -85,6 +85,12 @@ assert warm["replayed"] == 1 and warm["trials"] == 0 and warm["selected"] == col
 for path in (root / "cold").glob("*.v"):
     assert path.read_bytes() == (root / "warm" / path.name).read_bytes()
 
+adaptive = synth("adaptive", "~(a & b)", "adaptive")
+assert adaptive["replayed"] == 1 and adaptive["budget_reason"] == "stable", adaptive
+# The warm run also includes publication, which is still pending when the budget is set.
+spent = warm["calls"] - 1
+assert adaptive["calls"] <= adaptive["call_limit"] == spent + (cold["call_limit"] - spent) // 4, adaptive
+
 # Exercise both directions. B's generated IO names change when A changes.
 for changed_id in (1, 2):
     if changed_id == 2:

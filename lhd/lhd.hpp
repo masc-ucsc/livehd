@@ -2335,6 +2335,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.strict", "false", Synth_set_option::Kind::boolean, "protect the unstretched failing endpoint floors during growth"},
     {"backsynth.critical_band_percent", kDefaultBsynCriticalBandPercent, Synth_set_option::Kind::file,
      "protect this percent of each setup budget above WNS when trading late slack for WNS and TNS gains (0 disabled, strict overrides)"},
+    {"backsynth.repair", "false", Synth_set_option::Kind::boolean,
+     "try a local repair of a faster cover blocked by setup floors, within the same timing and work budgets"},
     {"backsynth.price_copies", "true", Synth_set_option::Kind::boolean,
      "charge each reader split its area at the slack one spacing control says the design loses, drop those that cannot pay and "
      "try the rest by what they leave. false ranks without the area charge after checking the journal against a rebuild"},
@@ -2345,7 +2347,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.quadratic_percent", "40", Synth_set_option::Kind::file, "quadratic fraction of synthesis wire delay, in percent"},
     {"backsynth.max_area", "0", Synth_set_option::Kind::file, "optional standard-cell Liberty area ceiling (0 disabled)"},
     {"backsynth.replay", "off", Synth_set_option::Kind::file,
-     "off|only|recover|resume: replay checked edits, retry without a color on failure (recover), or continue search (resume)"},
+     "off|only|recover|resume|adaptive: replay checked edits, retry without a color on failure (recover), continue search (resume), or shorten stable resumes (adaptive)"},
     {"backsynth.prove", "false", Synth_set_option::Kind::boolean, "SAT check every seed boundary, also enabled by backsynth.search=check"},
     {"backsynth.seed", "off", Synth_set_option::Kind::file,
      "mapped XAG seed: off|raw|balanced|clean|no_mux|no_resub|usyn|native. Defaults to balanced for synth.mapper=bsyn"},

@@ -1354,6 +1354,10 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     mapping.admission = [&](std::string_view) { return work.admission(); };
     auto result = livehd::synth::technology_map(options.tmap, top, mapping);
     if (!result.design) {
+      if (var.cover_refusal && result.status == livehd::synth::Tmap_status::refused) {
+        *var.cover_refusal = result.reason.empty() ? "direct XAG mapping refused" : std::move(result.reason);
+        return;
+      }
       livehd::diag::err("pass.usyn", "backseed-refused", "unsupported").msg("direct XAG mapping failed: {}", result.reason).emit();
       return;
     }
