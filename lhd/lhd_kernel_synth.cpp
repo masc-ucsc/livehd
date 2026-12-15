@@ -3113,6 +3113,17 @@ static void synth_command_flow(Options& opts, Result& res) {
 
 // ---- flow steps (lhd/flow_steps.hpp) ------------
 namespace {
+// Keep BSYN's coarse operator policy, but allow cuts away from the middle of deep paths.
+// Use the same defaults for coloring and for restart compatibility.
+constexpr std::pair<const char*, const char*> kBsynCoarseColor[] = {
+    {   "flop_to_flop", "false"},
+    {         "convex",  "true"},
+    {       "max_gate",  "1000"},
+    {      "deep_path",    "30"},
+    {      "deep_side",     "5"},
+    {"boundary_wiring",  "true"},
+};
+
 // The run's effective options for the step manifests: every given key (last value wins), minus a synth.* value equal to
 // its registered default, with the content hash of a file an option names; the sources, -- flags, lg: inputs and top
 // are options of the first step.
@@ -3138,6 +3149,11 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
     given.try_emplace("synth.backsynth.seed", kDefaultBsynSeed);
     given.try_emplace("synth.backsynth.virtual_buffers", kDefaultBsynVirtualBuffers);
     given.try_emplace("synth.backsynth.generator", kDefaultBsynGenerator);
+    if (synth_set(opts, "partition", "coarse") == "coarse") {
+      for (const auto& [key, value] : kBsynCoarseColor) {
+        given.try_emplace(std::format("pass.color.synth.{}", key), value);
+      }
+    }
   }
   // Keep the effective trade policy in the restart key, including for implicit BSYN runs.
   if (mapper == "bsyn" || synth_set(opts, "backsynth.search", "off") != "off" || synth_set(opts, "backsynth.replay", "off") != "off") {
@@ -5526,6 +5542,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     if (mapper_method == "pass.abc" && partition == "coarse") {
       labels["flop_to_flop"] = "false";
       labels["convex"] = "true";
+    } else if (bsyn && partition == "coarse") {
+      for (const auto& [key, value] : kBsynCoarseColor) {
+        labels[key] = value;
+      }
     }
     merge_color_sets(opts, labels);
     // Coarse colors normally inline all arithmetic. Allow just the operations

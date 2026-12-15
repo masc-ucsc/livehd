@@ -2392,10 +2392,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"abc", "", Synth_set_option::Kind::source_only, "no run-wide value; the ABC flow script for the region (run-wide: pass.abc.flow)"},
     {"partition", "coarse", Synth_set_option::Kind::file,
      "auto|fine|coarse: region granularity, independent of the mapper. fine cuts at wide arithmetic/shifters/compares/muxes "
-     "and extracts ware modules (small ABC regions); coarse keeps register-to-register cones and extracts nothing. With "
-     "the ABC mapper coarse cones are bounded softly (pass.color.synth.convex: a region passes max_gate only where no cut "
-     "is free) and region outputs skip the mapper's buffer chains (synth.port_bypass). "
-     "auto = the mapper's own profile (abc: fine, usyn: coarse). Explicit color.* settings still win"},
+     "and extracts ware modules (small ABC regions). Coarse keeps wide operators inside cones. BSYN coarse defaults to "
+     "pass.color.synth.flop_to_flop=false, convex=true, max_gate=1000, deep_path=30, deep_side=5 and boundary_wiring=true. "
+     "ABC coarse uses a soft size bound and skips region output buffer chains (synth.port_bypass). "
+     "Auto uses the mapper profile (ABC fine, USYN and BSYN register-to-register). Explicit pass.color.synth.* settings win"},
     {"tune.profile", "auto", Synth_set_option::Kind::file, "auto replays compatible decisions; on explicitly explores; off ignores stored decisions"},
     {"tune.validate", "structural", Synth_set_option::Kind::file, "structural|region|design: validation required before storing a tuned choice"},
     {"tune.export", "", Synth_set_option::Kind::file, "export compatible synthesis decisions as versioned JSON"},

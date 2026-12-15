@@ -1,7 +1,7 @@
 # Backward synthesis
 
-BSYN is an experimental mapper for the fused `lhd synth` flow. It reads the
-same colors as USYN. The first mapped hierarchy supplies legal implementations,
+BSYN is an experimental mapper for the fused `lhd synth` flow.
+The first mapped hierarchy supplies legal implementations,
 the boundary loads and the paths to improve. The native mapper and the fast
 timer are required. Ordinary USYN remains the default.
 
@@ -10,6 +10,21 @@ lhd synth design.sv --top top --workdir W --stats \
   --set synth.mapper=bsyn --set synth.liberty=cells.lib --set synth.sdc=design.sdc \
   --set synth.fanout.audit=true
 ```
+
+## Color boundaries
+
+BSYN keeps wide operators inside cones with the default `synth.partition=coarse`.
+It uses [convex coloring](../../pass/color/README.md#soft-size-bound-convex)
+with `flop_to_flop=false`, `convex=true`, `max_gate=1000`, `deep_path=30`,
+`deep_side=5` and `boundary_wiring=true`. The target counts predicted AIG
+nodes. Cones can grow larger to keep deep paths together. Consumers see
+packing and slicing at their inputs. The same defaults apply to the direct
+and native seeds.
+
+Override individual settings with `--set pass.color.synth.max_gate=4000`,
+for example. Use `--set synth.partition=auto` to request the original USYN
+register-to-register profile, or `fine` to cut at wide operators. See the
+[ASAP7 partition study](partition_asap7.md) for timing and reuse results.
 
 ## Choosing an architecture
 
