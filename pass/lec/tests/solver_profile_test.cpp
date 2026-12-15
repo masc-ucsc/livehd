@@ -53,6 +53,28 @@ TEST(SolverProfile, ArrayGatingAndFreshAssertionScopes) {
   EXPECT_TRUE(solver.checkSat().isSat());
   EXPECT_EQ(solver.getValue(v).getBitVectorValue(10), "42");
 }
+TEST(SolverProfile, LargeBasesPreserveModelsAndContradictions) {
+  for (const auto* profile : {"internal", "intblast"}) {
+    SCOPED_TRACE(profile);
+    cvc5::TermManager tm;
+    Fresh_solver solver(tm);
+    solver.setLogic("QF_BV");
+    solver.set_profile(profile, {.witness = true});
+    const auto zero = tm.mkBitVector(1, 0);
+    const auto bit = tm.mkBitVectorSort(1);
+    const auto last = tm.mkConst(bit, "last");
+    for (int i = 0; i < 4096; ++i) {
+      solver.assertFormula(tm.mkTerm(Kind::EQUAL, {tm.mkConst(bit), zero}));
+    }
+    solver.assertFormula(tm.mkTerm(Kind::EQUAL, {last, zero}));
+    ASSERT_TRUE(solver.checkSat().isSat());
+    EXPECT_EQ(solver.getValue(last), zero);
+    solver.push();
+    solver.assertFormula(tm.mkTerm(Kind::DISTINCT, {last, zero}));
+    EXPECT_TRUE(solver.checkSat().isUnsat());
+    solver.pop();
+  }
+}
 TEST(SolverProfile, SamplerUsesFreshSolversWithoutChangingCoverage) {
   cvc5::TermManager tm;
   Fresh_solver solver(tm);

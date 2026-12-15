@@ -291,6 +291,19 @@ private:
       ctx.has_mem = false;
     }
     configure_solver(*solver_, solver_profile(profile_), ctx);
+    // With thousands of assertions, non-clausal simplification repeatedly
+    // substitutes into the whole set of learned equalities. Static learning
+    // on the integer encoding can likewise dominate the check before SAT.
+    // Keep all assertions, skipping only these optional preprocessing passes.
+    constexpr size_t large_base = 4096;
+    if (keep.size() >= large_base && std::count(keep.begin(), keep.end(), true) >= static_cast<std::ptrdiff_t>(large_base)) {
+      if (!options_.contains("simplification") && !options_.contains("simplification-mode")) {
+        solver_->setOption("simplification", "none");
+      }
+      if (ctx.int_blast && !options_.contains("static-learning")) {
+        solver_->setOption("static-learning", "false");
+      }
+    }
     // Dynamic caps must win over the profile's initial allowance.
     if (auto it = options_.find("reproducible-resource-limit"); it != options_.end()) {
       solver_->setOption(it->first, it->second);
