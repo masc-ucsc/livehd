@@ -31,6 +31,7 @@ const char* adder_name(synth::arith::Adder_kind kind) {
 }
 const char* multiplier_name(synth::arith::Mult_kind kind) {
   switch (kind) {
+    case synth::arith::Mult_kind::dadda: return "dadda";
     case synth::arith::Mult_kind::array: return "array";
     case synth::arith::Mult_kind::tree : return "tree";
     case synth::arith::Mult_kind::tdm  : return "tdm";

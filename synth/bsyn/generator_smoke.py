@@ -69,6 +69,7 @@ def prove(name):
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
 tdm = synth("tdm", "tdm")
 csa = synth("csa", "csa")
+dadda = synth("dadda", "dadda")
 assert tdm[0] != csa[0]
 auto = synth("auto")
 assert len(auto[2]) == 1 and " accepted " in auto[2][0], auto[2]
@@ -92,13 +93,13 @@ rtl.write_text("""module m(input clk, input signed [3:0] a, input [2:0] b, outpu
   always @(posedge clk) y <= a * $signed({1'b0, b});
 endmodule
 """)
-for method in ("tdm", "csa"):
+for method in ("tdm", "csa", "dadda"):
     synth("mixed_" + method, method)
     prove("mixed_" + method)
 
 # Check source pins independently of CLI pins on the same failing path.
 source = root / "m.prp"
-for method, control in (("auto", csa), ("tdm", tdm), ("csa", csa)):
+for method, control in (("auto", csa), ("tdm", tdm), ("csa", csa), ("dadda", dadda)):
     source.write_text(f"""pub mod m::[timecheck=false,synth.multiplier="{method}"](clk:Clock, a:U6, b:U6) -> (y:U1@[]) {{
   reg r:U1 = 0sb?
   r = (a*b)#[5..=5]

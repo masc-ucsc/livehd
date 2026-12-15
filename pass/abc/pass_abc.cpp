@@ -352,8 +352,7 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
   m.add_label_optional("block_size", "CSKA skip-block / CLA lookahead-group width (0 => auto: W/4|W/2|W)", "0");
   m.add_label_optional("threads", "INTERNAL: maximum concurrent ABC workers, set by the kernel from lhd.jobs; admission uses half of physical RAM", "1");
   m.add_label_optional("multiplier",
-                       "auto|array|tree|csa|tdm (alias sn): partial-product summation; auto trials a balanced tree on critical paths. An explicit "
-                       "multiplier locks its internal adder too",
+                       "auto|array|tree|csa|tdm|dadda (sn aliases tdm). Automatic products start with tdm. An explicit multiplier locks its internal adder too",
                        "auto");
   m.add_label_optional("qor",
                        "write per-region + total QoR JSON (mapped gates/area/critical delay, source-attributed) to this file "
@@ -905,7 +904,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // 0 losses, and a profile=on exploration still tries the others.
   auto multiplier = livehd::synth::arith::parse_mult_kind(mult_s == "auto" ? "tdm" : mult_s);
   if (!multiplier.has_value()) {
-    livehd::diag::err("pass.abc", "bad-multiplier", "io").msg("pass.abc: unknown multiplier '{}' (use auto|array|tree|csa|tdm)", mult_s).fatal();
+    livehd::diag::err("pass.abc", "bad-multiplier", "io").msg("pass.abc: unknown multiplier '{}' (use auto|array|tree|csa|tdm|dadda)", mult_s).fatal();
     return;
   }
   unsigned threads = 1;

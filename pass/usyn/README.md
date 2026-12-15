@@ -613,7 +613,7 @@ All options below use the `pass.usyn.` prefix.
 | `adder_block` | 0; derive CSKA/CLA group width from operating width |
 | `eq_balance` | Balanced equality reductions retain all extension and guard bits. Defaults to true. Setting it to false shares prefixes across equality tests. |
 | `mux_lowering` | `decode`; experimental `tree` for indexed selectors up to 32 bits, preserving sparse/aliased arms. Two-arm predicates keep nonzero semantics; wider selectors retain decode |
-| `multiplier` | `csa`; carry-save partial-product compression with one final addition. `array` uses serial additions; `tree` uses balanced carry-propagating additions |
+| `multiplier` | `auto` starts with `tdm`. Native timing covers can try [Dadda reduction and accumulation](../../synth/bsyn/README.md#timing-driven-multiplier-selection). Pin a family with `tdm`, `dadda`, `csa`, `array` or `tree`. |
 | `logical_inputs`, `stack`, `branches` | 8, 4, 10; gate legality |
 | `cut_inputs`, `window_nodes`, `boundaries` | 16, 100000, 32; analysis limits and retained frontier (at most 12×boundaries+2 move trials; one phase: 8×boundaries+1) |
 | `divisor_partitions` | 32; new functional-divisor partitions, 0 disables, maximum 4096 |

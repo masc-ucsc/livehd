@@ -152,6 +152,130 @@ TEST(XagBalance, ExhaustiveGeneratedGraphsAndDeterministicWork) {
   }
 }
 
+TEST(XagBalance, ChainReadAtEveryStageGetsOnePrefixNetwork) {
+  const auto level = [](const Balance_result& r, size_t output) { return r.graph.node(r.outputs[output].id).level; };
+  for (bool xor_gate : {false, true}) {
+    // stage[i] reads stage[i - 1] and one input, and every stage is an output: a fixed-priority grant.
+    Xag graph;
+    std::vector<Xsignal> stages{graph.input("0")};
+    for (uint32_t i = 1; i < 24; ++i) {
+      const auto input = graph.input(std::to_string(i));
+      stages.push_back(xor_gate ? graph.lxor(~stages.back(), input) : graph.land(stages.back(), ~input));
+    }
+    const std::vector<Xsignal> outputs(stages.begin() + 1, stages.end());
+    const auto same = [&](const Balance_result& r) {
+      ASSERT_EQ(r.status, Status::feasible);
+      ASSERT_EQ(graph.input_names(), r.graph.input_names());
+      std::mt19937 random(11);
+      for (uint32_t i = 0; i < 4000; ++i) {
+        const uint32_t x = (i & 1) ? random() : (random() & random() & random());  // sparse patterns reach the late stages of an AND
+        ASSERT_EQ(evaluate(graph, outputs, x), evaluate(r.graph, r.outputs, x)) << x;
+      }
+    };
+    Budget plain{100000};
+    const auto ripple = balance_xag(graph, outputs, plain);
+    same(ripple);
+    EXPECT_EQ(ripple.chains, 0U);
+    EXPECT_EQ(level(ripple, 22), 23U);
+    for (auto kind : {Chain_prefix::brent, Chain_prefix::sklansky, Chain_prefix::kogge}) {
+      Budget work{100000}, replay{100000};
+      const auto first = balance_xag(graph, outputs, work, 2000000, 128, 0, kind);
+      const auto second = balance_xag(graph, outputs, replay, 2000000, 128, 0, kind);
+      same(first);
+      EXPECT_EQ(first.outputs, second.outputs);
+      EXPECT_EQ(work.credit_floor(), replay.credit_floor());
+      EXPECT_EQ(first.chains, 1U);
+      EXPECT_GT(first.chain_taps, 0U);
+      EXPECT_EQ(first.duplications, 0U);
+      for (size_t i = 0; i < outputs.size(); ++i) {
+        EXPECT_LE(level(first, i), level(ripple, i)) << i;  // no stage ends deeper than the chain had it
+      }
+      EXPECT_LE(level(first, 22), kind == Chain_prefix::brent ? 9U : 6U);  // the first stage is a gate of its own
+      if (kind == Chain_prefix::brent) {
+        EXPECT_LE(first.graph.size(), ripple.graph.size() + 24);  // about one more gate per stage, none copied
+      }
+    }
+  }
+}
+
+TEST(XagBalance, PrefixNetworkLeavesALateOperandAtTheEndAndShortChainsAsWritten) {
+  Xag graph;
+  std::vector<Xsignal> inputs;
+  for (uint32_t i = 0; i < 12; ++i) {
+    inputs.push_back(graph.input(std::to_string(i)));
+  }
+  // Nine early stages, then one operand that arrives after six gates of another operation.
+  std::vector<Xsignal> stages{graph.land(inputs[0], inputs[1])};
+  for (uint32_t i = 2; i < 10; ++i) {
+    stages.push_back(graph.land(stages.back(), inputs[i]));
+  }
+  auto late = inputs[10];
+  for (uint32_t i = 0; i < 6; ++i) {
+    late = graph.lxor(graph.land(late, inputs[i]), inputs[11]);
+  }
+  stages.push_back(graph.land(stages.back(), late));
+  Budget plain{100000}, work{100000};
+  const auto ripple = balance_xag(graph, stages, plain);
+  const auto prefix = balance_xag(graph, stages, work, 2000000, 128, 0, Chain_prefix::kogge);
+  const auto same = [&](const Balance_result& r) {
+    ASSERT_EQ(r.status, Status::feasible);
+    for (uint32_t x = 0; x < (1U << 12); ++x) {
+      ASSERT_EQ(evaluate(graph, stages, x), evaluate(r.graph, r.outputs, x)) << x;
+    }
+  };
+  same(ripple);
+  same(prefix);
+  EXPECT_EQ(prefix.chains, 1U);
+  const auto last = stages.size() - 1;
+  EXPECT_EQ(prefix.graph.node(prefix.outputs[last].id).level, ripple.graph.node(ripple.outputs[last].id).level);
+  EXPECT_LT(prefix.graph.node(prefix.outputs[last - 1].id).level, ripple.graph.node(ripple.outputs[last - 1].id).level);
+  // Seven stages are no chain: the result is the plain balance.
+  const std::vector<Xsignal> few(stages.begin(), stages.begin() + 7);
+  Budget a{100000}, b{100000};
+  const auto short_plain = balance_xag(graph, few, a);
+  const auto short_prefix = balance_xag(graph, few, b, 2000000, 128, 0, Chain_prefix::brent);
+  EXPECT_EQ(short_prefix.chains, 0U);
+  EXPECT_EQ(short_prefix.outputs, short_plain.outputs);
+  EXPECT_EQ(short_prefix.graph.size(), short_plain.graph.size());
+}
+
+TEST(XagBalance, PrefixNetworksAreExactOnGeneratedGraphsWithManyReaders) {
+  std::mt19937 random(977);
+  uint64_t chains = 0;
+  for (uint32_t trial = 0; trial < 150; ++trial) {
+    Xag graph;
+    std::vector<Xsignal> signals;
+    for (uint32_t i = 0; i < 8; ++i) {
+      signals.push_back(graph.input(std::to_string(i)));
+    }
+    const bool mostly_xor = trial & 1;
+    for (uint32_t i = 0; i < 60; ++i) {
+      // Mostly one operation over recent signals, so long chains with readers at many stages appear.
+      auto a = signals[signals.size() - 1 - random() % std::min<size_t>(signals.size(), 3)], b = signals[random() % signals.size()];
+      if (random() % 4 == 0) {
+        a = ~a;
+      }
+      if (random() & 1) {
+        b = ~b;
+      }
+      const bool other = random() % 8 == 0;
+      signals.push_back(mostly_xor != other ? graph.lxor(a, b) : graph.land(a, b));
+    }
+    std::vector<Xsignal> outputs;
+    for (uint32_t i = 0; i < 14; ++i) {
+      outputs.push_back(signals[8 + random() % 60]);
+    }
+    outputs.push_back(~signals.back());
+    for (auto kind : {Chain_prefix::brent, Chain_prefix::sklansky, Chain_prefix::kogge}) {
+      Budget work{1000000};
+      const auto result = balance_xag(graph, outputs, work, 10000, trial % 3 ? 128 : 8, trial % 5 ? 0 : 8, kind);
+      equivalent(graph, outputs, result);
+      chains += result.chains;
+    }
+  }
+  EXPECT_GT(chains, 4U);
+}
+
 TEST(XagBalance, AbsorbedChainNodesAreNotRebuiltAsDeadGroupRoots) {
   // A bounded group stops every eight leaves. Each absorbed chain node must
   // not get a balanced group of its own: the candidate stays linear in size.

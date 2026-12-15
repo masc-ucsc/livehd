@@ -141,5 +141,54 @@ TEST(Backseed, DuplicationShortensASharedChain) {
     }
   }
 }
+
+// A long chain read at every stage is a prefix computation: one network serves all its stages, in a logarithmic
+// number of levels and about two gates per stage, where the chain as written needs one level per stage.
+TEST(Backseed, PrefixNetworkServesAChainReadAtEveryStage) {
+  Lnet net;
+  std::vector<synth::Lid> in;
+  for (unsigned i = 0; i < 17; ++i) {
+    in.push_back(net.add_input("a" + std::to_string(i)));
+  }
+  std::vector<synth::Lid> stage{in[0]};
+  for (unsigned i = 1; i < 16; ++i) {
+    stage.push_back(net.add_lut({stage.back(), in[i]}, Lnet::kAnd2));
+  }
+  net.add_output(stage.back(), "last");
+  for (unsigned i = 1; i < 15; ++i) {
+    net.add_output(net.add_lut({stage[i], in[16]}, Lnet::kXor2), "read" + std::to_string(i));
+  }
+  const synth::Source_state_table table;
+  auto lib = tmap::test::library_of(tmap::test::rich_library());
+  for (const auto chains : {usyn::Chain_prefix::ripple, usyn::Chain_prefix::brent, usyn::Chain_prefix::sklansky, usyn::Chain_prefix::kogge}) {
+    usyn::Budget work{usyn::unlimited_work};
+    std::string why;
+    auto seed = build_backseed(net, table, true, "balanced", work, why, 0, chains);
+    ASSERT_TRUE(seed) << why;
+    const auto& g = seed->subject;
+    std::vector<unsigned> level(g.nodes.size());
+    unsigned ands = 0;
+    for (uint32_t n = 0; n < g.nodes.size(); ++n) {
+      if (g.nodes[n].kind == tmap::Subject::Kind::and2 || g.nodes[n].kind == tmap::Subject::Kind::xor2) {
+        level[n] = 1 + std::max(level[g.nodes[n].in[0] / 2], level[g.nodes[n].in[1] / 2]);
+        ands += g.nodes[n].kind == tmap::Subject::Kind::and2;
+      }
+    }
+    const auto depth = level[g.outputs.front() / 2];
+    if (chains == usyn::Chain_prefix::ripple) {
+      EXPECT_EQ(seed->chains, 0u);
+      EXPECT_EQ(depth, 15u);
+      EXPECT_EQ(ands, 15u);
+    } else {
+      EXPECT_EQ(seed->chains, 1u);
+      EXPECT_GT(seed->chain_taps, 4u);
+      EXPECT_LE(depth, chains == usyn::Chain_prefix::brent ? 7u : 5u);  // the first stage is a gate of its own
+      EXPECT_LE(ands, chains == usyn::Chain_prefix::kogge ? 64u : 32u);
+    }
+    auto mapped = map(seed->subject, lib, {});
+    ASSERT_TRUE(mapped.ok) << mapped.reason;
+    EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+  }
+}
 }  // namespace
 }  // namespace livehd::bsyn

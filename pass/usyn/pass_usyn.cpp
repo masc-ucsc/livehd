@@ -129,7 +129,7 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!multiplier) {
     livehd::diag::err("pass.usyn", "invalid-options", "syntax")
         .msg("invalid native USYN multiplier '{}'", multiplier_text)
-        .hint("multiplier=auto|csa|tree|array|tdm")
+        .hint("multiplier=auto|csa|tree|array|tdm|dadda")
         .emit();
     return false;
   }
@@ -315,6 +315,9 @@ bool read_options(const Eprp_var& var, Options& options) {
   }
   if (!read("backsynth_dup_limit", "0", mapping.seed_duplication) || mapping.seed_duplication > 1024) {
     return invalid_option("backsynth_dup_limit", "an integer in [0, 1024]");
+  }
+  if (!flag("backsynth_prefix", mapping.seed_prefix, "true")) {
+    return invalid_option("backsynth_prefix", "true|false");
   }
   if (const auto v = var.get_stage("tmap_peephole", "true"); v == "true" || v == "false") {
     mapping.peephole = v == "true";
@@ -752,7 +755,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("adder_block", "Native CSKA/CLA group width (0: derive from operating width)", "0");
   m.add_label_optional("multiplier",
                        "Native partial-product summation: auto (tdm by default; explored under synth.tune.profile=on), csa "
-                       "(carry-save), tree, array or tdm (three-greedy column compression)",
+                       "(carry-save), tree, array, dadda or tdm (three-greedy column compression)",
                        "auto");
   m.add_label_optional("mux_lowering", "Indexed mux lowering: decode or experimental tree; predicates retain nonzero semantics", "decode");
   m.add_label_optional("eq_balance", "Balanced equality reduction (default); false keeps the shared-prefix lowering, a deeper chain", "true");
@@ -936,6 +939,10 @@ void Pass_usyn::setup() {
                        "Direct balanced seeds: gates the XAG balance may duplicate to cross shared nodes on the deepest paths (0..1024). "
                        "synth.covers times the result against the seed without it",
                        "0");
+  m.add_label_optional("backsynth_prefix",
+                       "Direct seeds: a chain of one operation read at every stage (a fixed-priority grant) gets one prefix network of the adder "
+                       "architecture. false keeps the chain as written",
+                       "true");
   m.add_label_optional("tmap_peephole", "tmap=native: replace small mapped cones and absorb inverters after covering when area drops (on by default since 2026-12-11)", "true");
   m.add_label_optional("io_load", "load in fF on a primary output for tmap sizing; negative = one typical input pin", "-1");
   m.add_label_optional("threads", "INTERNAL shared worker setting; USYN currently serializes synthesis", "1");

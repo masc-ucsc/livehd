@@ -64,6 +64,10 @@ its inputs must deliver, with sharing, replication and wire delay priced togethe
 </li>
 <li id="i"><strong>I — Let BSYN select the implementation of each LGraph node.</strong>
   <ul>
+  <li><strong>Proposed joint implementation of I, J and K.</strong> Use the
+  <a href="../../synth/ware.md">physical ware generator API</a> to build ordinary mapped
+  cells with a movable relative placement seed. Start with a register file and an adder.
+  Measure direct generation, relative placement and local timing repair separately.</li>
   <li>Keep semantically equivalent generators for adders, multipliers, shifts, register files and
   memories available until timing can distinguish them. Honor explicit user choices for each operation.
   For automatic choices, retain the original node, generator and color identity through lowering so a
@@ -81,8 +85,15 @@ its inputs must deliver, with sharing, replication and wire delay priced togethe
   variable products with TDM, can retry a critical product with CSA, and compares prefix carries
   and reverse variable shifts when eligible. A pinned family stays fixed. Memory selection remains
   a shared size and port decision before mapping. Compare physical memory implementations with
-  timing feedback as a separate step. Test multiple products in one definition and avoid
-  whole-design remaps when a single operator changes.</li>
+  timing feedback as a separate step.</li>
+  <li><strong>Implemented Dadda reduction and local accumulation.</strong>
+  Native USYN and BSYN compare automatic products in the same color together.
+  Try a prefix network for accumulation and Sklansky for a pre-add.
+  The <a href="../../synth/bsyn/datapath_asap7.md">four ASAP7 datapaths</a> show
+  how the endpoint guard affects the choices. A 5% band keeps passing outputs on time
+  and permits trades among already late outputs. The 5% band is now the default.
+  Next, restrict the extra whole-design trials to critical operators and reuse unchanged
+  colors. Check the band after placement on a broader sample to measure its effect on placed timing.</li>
   <li><strong>Rocket diagnosis.</strong> With the same automatic carries and covers disabled at 1 ns,
   array gave −1,884.87 ps WNS and TDM gave +69.32 ps. The direct path exposed a sizer bug.
   Verify direct graph edges before bypassing buffers because the timer can look through masks
@@ -108,7 +119,7 @@ its inputs must deliver, with sharing, replication and wire delay priced togethe
   Automatic selection kept TDM at −927.06 ps after window edits. Forced global CSA reached
   −219.63 ps under the same model.</li>
   <li><strong>Calibrate the tree estimate and refine generator selection.</strong>
-  The opt-in <code>synth.backsynth.critical_band_percent</code> protects a fraction of each
+  The default <code>synth.backsynth.critical_band_percent=5</code> protects 5% of each
   endpoint’s actual setup budget above reference WNS. Require gains in both WNS and TNS to
   relax an already late endpoint outside that band. Keep passing endpoints, hold and coverage
   protected. Investigate the sensitivity to one new violation using technology-specific timing
@@ -340,7 +351,7 @@ the worst 40 ps while improving both WNS and TNS gained 11.83 ps on Rocket and 2
 on PicoRV32 under tight clocks. The <a href="../../synth/bsyn/critical_band_asap7.md">follow-up study</a>
 removed both population limits. Both two-profile pairs passed mapped equivalence. The native
 PicoRV32 gain survived legalization at three utilizations while Rocket lost WNS at all three.
-Keep the rule opt-in. Compare placed finalists and reuse the common state preparation across
+Compare placed finalists and reuse the common state preparation across
 covers. A BOOM performance sample found the balance trial inside constant classification
 during the flat state sweep. The fixed-width rule lost 3.48 ps on BOOM after local search.
 Retain the ordinary search winner as a finalist in future trials. The BOOM multiplier proof remains open.</li>

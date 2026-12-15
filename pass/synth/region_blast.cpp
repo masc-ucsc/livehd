@@ -2169,6 +2169,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   result.blast_total = blast_total;
   const size_t sample_step = std::max<size_t>(1, blast_total / 50);
   size_t blasted = 0;
+  Product_rows<Lid> products;
 
   for (const auto& n : blast_order) {
     if (options.verbose && blasted != 0 && blasted % 1000 == 0) {
@@ -2211,7 +2212,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     }
     auto& slots = bitnet[out_pin];
 
-    blast_comb(n, out_bits, slots, ops, abc_bit, options, rb, region, refuse, refuse_shift_amount, region_output_pins.contains(out_pin));
+    blast_comb(n, out_bits, slots, ops, abc_bit, options, rb, region, refuse, refuse_shift_amount, region_output_pins.contains(out_pin), &products);
     if (op == Ntype_op::Sum) {
       absl::flat_hash_set<hhds::Pin_class> outputs;
       for (const auto& op_pin : n.out_sorted_pins()) {  // the node's driver pins, once each

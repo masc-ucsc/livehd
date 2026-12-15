@@ -3138,6 +3138,10 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
     given.try_emplace("synth.backsynth.virtual_buffers", kDefaultBsynVirtualBuffers);
     given.try_emplace("synth.backsynth.generator", kDefaultBsynGenerator);
   }
+  // Keep the effective trade policy in the restart key, including for implicit BSYN runs.
+  if (mapper == "bsyn" || synth_set(opts, "backsynth.search", "off") != "off" || synth_set(opts, "backsynth.replay", "off") != "off") {
+    given.try_emplace("synth.backsynth.critical_band_percent", kDefaultBsynCriticalBandPercent);
+  }
   given["synth.fanout.clock_max"] = synth_set(opts, "fanout.clock_max", "8");
   given["synth.clock.icg_fanout"] = synth_set(opts, "clock.icg_fanout", "auto");
   given["synth.clock.icg_input_min"] = synth_set(opts, "clock.icg_input_min", "off");
@@ -3147,7 +3151,8 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
       const auto flag = std::string_view(k).substr(6);
       const auto it = std::ranges::find_if(kSynthSetOptions, [&](const auto& o) { return o.name == flag; });
       // Keep mapper-specific defaults in the manifest, including across a change to a BSYN default.
-      if (flag != "mapper" && flag != "backsynth.virtual_buffers" && flag != "backsynth.generator" && it != std::end(kSynthSetOptions) && it->default_value == v) {
+      if (flag != "mapper" && flag != "backsynth.virtual_buffers" && flag != "backsynth.generator" && flag != "backsynth.critical_band_percent"
+          && it != std::end(kSynthSetOptions) && it->default_value == v) {
         continue;
       }
     }
@@ -4080,7 +4085,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // ---- the synth.* knobs --------------------------------------------------
   // (`pass.abc.library` is refused for every command by check_known_set_passes:
   // synth.liberty is the one spelling, so no two Liberty readers can disagree.)
-  const auto timing_percent = [&](std::string_view key, const char* fallback = "10") {
+  const auto timing_percent = [&](std::string_view key, std::string_view fallback = "10") {
     const auto value = synth_set(opts, key, fallback);
     double percent = 0;
     const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), percent);
@@ -6411,7 +6416,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       read_back("backsynth.work", config.work);
       read_back("backsynth.rounds", config.rounds);
       read_back("backsynth.max_area", config.max_area);
-      config.critical_band = timing_percent("backsynth.critical_band_percent", "0") / 100;
+      config.critical_band = timing_percent("backsynth.critical_band_percent", kDefaultBsynCriticalBandPercent) / 100;
       read_back("backsynth.calls", config.calls);
       return config;
     };
@@ -6502,9 +6507,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // map when the operator is absent or its implementation is pinned.
       const bool direct = backseed != "off" && backseed != "native" && backseed != "usyn";
       const auto automatic = [&](const char* key) { return !labels.contains(key) || labels.at(key) == "auto"; };
-      if (direct && (automatic("adder") || automatic("barrel"))) {
+      // A product cover can also change multiple multiplies in one color,
+      // where the one-product critical-region retry is inapplicable.
+      const bool try_product = native_tmap && mapper_method == "pass.usyn" && automatic("multiplier");
+      if (try_product || (direct && (automatic("adder") || automatic("barrel")))) {
         auto& source = livehd::Hhds_graph_library::instance(lg_dir);
-        bool carry = false, shift = false;
+        bool carry = false, shift = false, product = false, preadd = false, accumulate = false;
         for (const auto gid : source.all_gids()) {
           auto graph = source.get_graph(gid);
           if (!graph) {
@@ -6513,7 +6521,24 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           for (const auto& node : graph->body().nodes()) {
             const auto op = livehd::graph_util::type_op_of(node);
             carry |= op == Ntype_op::Sum || op == Ntype_op::LT || op == Ntype_op::GT || op == Ntype_op::Mult;
-            if (!shift && (op == Ntype_op::SHL || op == Ntype_op::SRA)) {
+            if (try_product && op == Ntype_op::Mult) {
+              const auto attr = node.attr(livehd::attrs::synth_policy);
+              const auto policy = attr.has() ? livehd::synth_attr::read(attr.get()) : livehd::synth_attr::Policy{};
+              const auto kind = livehd::synth_attr::get(policy, "multiplier");
+              const auto pins = node.inp_sorted_pins();
+              if ((!kind.empty() && kind != "auto") || pins.size() != 2
+                  || std::any_of(pins.begin(), pins.end(), [](auto pin) { return pin.get_driver_pin().is_const(); })) {
+                continue;
+              }
+              product = true;
+              for (auto pin : pins) {
+                preadd |= livehd::graph_util::type_op_of(pin.get_driver_pin().get_master_node()) == Ntype_op::Sum;
+              }
+              for (const auto& e : node.out_edges()) {
+                accumulate |= livehd::graph_util::type_op_of(e.sink.get_master_node()) == Ntype_op::Sum;
+              }
+            }
+            if (direct && !shift && (op == Ntype_op::SHL || op == Ntype_op::SRA)) {
               for (auto pin : node.inp_sorted_pins()) {
                 if (pin.get_port_id() == 1 && !pin.get_driver_pin().is_const()) {
                   shift = true;
@@ -6522,7 +6547,20 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
           }
         }
-        if (carry && automatic("adder")) {
+        if (product) {
+          recipes.push_back({"dadda", {{"multiplier", "dadda"}}});
+          if (automatic("adder") && accumulate) {
+            recipes.push_back({
+                "dadda_prefix", {{"multiplier", "dadda"}, {"adder", "prefix"}}
+            });
+          }
+          if (automatic("adder") && preadd) {
+            recipes.push_back({
+                "dadda_sklansky", {{"multiplier", "dadda"}, {"adder", "sklansky"}}
+            });
+          }
+        }
+        if (direct && carry && automatic("adder")) {
           recipes.push_back({"prefix", {{"adder", "prefix"}}});
         }
         if (shift && automatic("barrel")) {

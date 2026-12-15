@@ -11,7 +11,15 @@ struct Balance_result {
   std::vector<Xsignal> outputs;
   uint64_t groups = 0;
   uint64_t duplications = 0;
+  uint64_t chains = 0;      // shared chains rebuilt as prefix networks
+  uint64_t chain_taps = 0;  // stages of those chains that the network serves earlier than the chain did
 };
+
+// How a chain of one associative operation that is read at every stage is built. Such a chain is a prefix
+// computation: stage j is the product of the first j operands. `ripple` keeps it as written, so stage j is j gates
+// deep. The others share one prefix network among all stages: Brent-Kung (about two gates per stage, depth 2 log n,
+// small fanout), Sklansky (depth log n, fanout up to n/2) and Kogge-Stone (depth log n, fanout two, n log n gates).
+enum class Chain_prefix : uint8_t { ripple, brent, sklansky, kogge };
 
 // Rebuild an immutable snapshot, balancing associative AND/XOR groups. A shared
 // node or protected root is normally a boundary. Explicit duplication admits
@@ -21,8 +29,14 @@ struct Balance_result {
 // and guard its area/depth before publishing. XOR phases/cancellation are
 // exact identities on independent symbolic leaves, including computed leaves.
 // No incomplete rebuild is published. Source order includes unused inputs.
+// With `chains` other than ripple, a shared node of the same operation on the deepest input of its reader links the
+// two into a chain when no other operand of the reader is deeper: the chain is then what makes the stage late.
+// Chains of at least eight stages get one prefix network, with no gate copied. A stage takes the network's value
+// only where that is shallower than one more gate after the stage before it, so no stage ends deeper than the
+// chain had it and a late operand still enters at the end. A network that leaves the last stage deeper than two
+// thirds of the chain is dropped and the graph rebuilt without it.
 Balance_result balance_xag(const Xag& graph, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes = 2000000, uint32_t group_limit = 128,
-                           uint32_t duplication_limit = 0);
+                           uint32_t duplication_limit = 0, Chain_prefix chains = Chain_prefix::ripple);
 
 // A 2:1 mux recognized in either XAG encoding: the XOR form Xag::mux builds,
 // f ^ (s & (t ^ f)), or the AND/OR form the Lnet import produces,

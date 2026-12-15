@@ -364,7 +364,7 @@ bool parse_region_opts_entry(const rapidjson::Value& v, Region_opts& ro, std::st
       ro.reverse_barrel = std::string_view(val.GetString()) == "reverse";
     } else if (key == "multiplier") {
       if (!val.IsString()) {
-        return bad("'multiplier' must be a string (array|tree|csa|tdm)");
+        return bad("'multiplier' must be a string (array|tree|csa|tdm|dadda)");
       }
       auto m = arith::parse_mult_kind({val.GetString(), val.GetStringLength()});
       if (!m.has_value()) {
@@ -372,7 +372,7 @@ bool parse_region_opts_entry(const rapidjson::Value& v, Region_opts& ro, std::st
         // explicit pick (leaving the key out is what keeps the search on), and
         // parse_mult_kind rejects the spelling -- advertising it made the
         // message name a value this very call refuses.
-        return bad(std::format("unknown multiplier '{}' (use array|tree|csa|tdm)", val.GetString()));
+        return bad(std::format("unknown multiplier '{}' (use array|tree|csa|tdm|dadda)", val.GetString()));
       }
       ro.multiplier = m.value();
     } else if (key == "block_size") {
@@ -2208,7 +2208,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
     if (w.mult) {
       std::stable_sort(candidates.begin(), candidates.end(), [&](const auto& a, const auto& b) {
         const auto rank = [](arith::Mult_kind m) {
-          return m == arith::Mult_kind::tdm ? 0 : m == arith::Mult_kind::csa ? 1 : m == arith::Mult_kind::tree ? 2 : 3;
+          return std::find(std::begin(kMultiplierKinds), std::end(kMultiplierKinds), m);
         };
         const bool a_changes_adder = a.options.adder != w.options.adder;
         const bool b_changes_adder = b.options.adder != w.options.adder;
@@ -2369,15 +2369,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
           "[synth.tune] region={} selected={} validation=structural; source pin hint: ::[synth.adder=\"{}\", "
           "synth.multiplier=\"{}\", synth.barrel=\"{}\"]\n",
           name, tune_options(selected),
-          selected.adder == arith::Adder_kind::rca      ? "rca"
-          : selected.adder == arith::Adder_kind::cla    ? "cla"
-          : selected.adder == arith::Adder_kind::cska   ? "cska"
-          : selected.adder == arith::Adder_kind::prefix ? "prefix"
-                                                        : "brent",
-          selected.multiplier == arith::Mult_kind::array  ? "array"
-          : selected.multiplier == arith::Mult_kind::tree ? "tree"
-          : selected.multiplier == arith::Mult_kind::csa  ? "csa"
-                                                          : "tdm",
+          adder_name(selected.adder), multiplier_name(selected.multiplier),
           selected.reverse_barrel ? "reverse" : "log");
     }
   }

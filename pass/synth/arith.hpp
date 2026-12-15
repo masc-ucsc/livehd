@@ -21,9 +21,11 @@
 // a dispatch arm in abc_map.cpp; nothing else changes.
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace livehd::synth::arith {
@@ -61,7 +63,8 @@ inline std::optional<Adder_kind> parse_adder_kind(std::string_view s) {
 // remain, then one final addition. It uses signed Baugh-Wooley encoding at
 // native operand widths, which is why it also gives a squarer. All reuse the
 // selected adder for carry propagation.
-enum class Mult_kind { array, tree, csa, tdm };
+// Dadda uses the same matrix with parallel, height-limited reduction stages.
+enum class Mult_kind { array, tree, csa, tdm, dadda };
 
 inline std::optional<Mult_kind> parse_mult_kind(std::string_view s) {
   if (s == "tree") {
@@ -72,6 +75,9 @@ inline std::optional<Mult_kind> parse_mult_kind(std::string_view s) {
   }
   if (s == "csa") {
     return Mult_kind::csa;
+  }
+  if (s == "dadda") {
+    return Mult_kind::dadda;
   }
   if (s == "tdm" || s == "sn") {  // `sn` is the deprecated spelling
     return Mult_kind::tdm;
@@ -613,14 +619,8 @@ inline std::vector<Bit> build_affine_shr_prefix(Ops& ops, const std::vector<Bit>
 // retain their native widths; signed extension happens only after multiplication.
 // Mixed signedness is handled by adding a zero sign bit to the unsigned input.
 template <class Bit, class Ops>
-inline std::vector<Bit> tdm_mul(Adder_kind adder, int block_size, Ops& ops, std::vector<Bit> a, std::vector<Bit> b, int out_w, bool a_signed, bool b_signed,
-                                bool squared = false) {
-  if (out_w <= 0) {
-    return {};
-  }
-  if (a.empty() || b.empty()) {
-    return std::vector<Bit>(out_w, ops.zero());
-  }
+inline std::array<std::vector<Bit>, 2> matrix_rows(Mult_kind kind, Ops& ops, std::vector<Bit> a, std::vector<Bit> b, bool a_signed, bool b_signed,
+                                                   bool squared) {
   const bool signed_matrix = a_signed || b_signed;
   if (signed_matrix && !a_signed) {
     a.push_back(ops.zero());
@@ -658,6 +658,45 @@ inline std::vector<Bit> tdm_mul(Adder_kind adder, int block_size, Ops& ops, std:
     push(columns[aw - 1], ops.one(), 0);
     push(columns[bw - 1], ops.one(), 0);
     push(columns[width - 1], ops.one(), 0);
+  }
+  if (kind == Mult_kind::dadda) {
+    // Plan backwards from two rows. In a stage, count the incoming carries
+    // against the height limit but never feed them to a second compressor.
+    size_t height = 0;
+    for (const auto& column : columns) {
+      height = std::max(height, column.size());
+    }
+    std::vector<size_t> targets;
+    for (size_t h = 2; h < height; h += h / 2) {
+      targets.push_back(h);
+    }
+    for (auto stage = targets.rbegin(); stage != targets.rend(); ++stage) {
+      std::vector<Column> next(width + 1);
+      for (size_t i = 0; i < width; ++i) {
+        auto& input = columns[i];
+        auto& output = next[i];
+        while (input.size() + output.size() > *stage) {
+          const bool half = input.size() + output.size() == *stage + 1;
+          const auto x = input.back();
+          input.pop_back();
+          const auto y = input.back();
+          input.pop_back();
+          const auto z = half ? Term{ops.zero(), 0} : input.back();
+          if (!half) {
+            input.pop_back();
+          }
+          auto sum = ops.zero(), carry = ops.zero();
+          full_adder(ops, x.bit, y.bit, z.bit, sum, carry);
+          const auto level = std::max(y.level + 1, z.level);
+          push(output, sum, level + 1);
+          push(next[i + 1], carry, level);
+        }
+        for (const auto& term : input) {
+          push(output, term.bit, term.level);
+        }
+      }
+      columns.swap(next);
+    }
   }
   std::vector<Bit> row0(width, ops.zero()), row1(width, ops.zero());
   for (size_t i = 0; i < width; ++i) {
@@ -702,10 +741,7 @@ inline std::vector<Bit> tdm_mul(Adder_kind adder, int block_size, Ops& ops, std:
       row1[i] = column[1].bit;
     }
   }
-  auto result = build_add(adder, block_size, ops, row0, row1, ops.zero()).sum;
-  const auto fill = signed_matrix ? result.back() : ops.zero();
-  result.resize(out_w, fill);
-  return result;
+  return {std::move(row0), std::move(row1)};
 }
 
 // Unsigned array multiplier `a * b`, result truncated to out_w bits: the sum of
@@ -720,8 +756,18 @@ inline std::vector<Bit> tdm_mul(Adder_kind adder, int block_size, Ops& ops, std:
 template <class Bit, class Ops>
 inline std::vector<Bit> build_mul(Mult_kind kind, Adder_kind adder, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, int out_w,
                                   bool a_signed = false, bool b_signed = false, bool squared = false) {
-  if (kind == Mult_kind::tdm) {
-    return tdm_mul(adder, block_size, ops, a, b, out_w, a_signed, b_signed, squared && a.size() == b.size());
+  if (kind == Mult_kind::tdm || kind == Mult_kind::dadda) {
+    if (out_w <= 0) {
+      return {};
+    }
+    if (a.empty() || b.empty()) {
+      return std::vector<Bit>(out_w, ops.zero());
+    }
+    auto rows = matrix_rows(kind, ops, a, b, a_signed, b_signed, squared && a.size() == b.size() && a_signed == b_signed);
+    auto result = build_add(adder, block_size, ops, rows[0], rows[1], ops.zero()).sum;
+    const auto fill = (a_signed || b_signed) ? result.back() : ops.zero();
+    result.resize(out_w, fill);
+    return result;
   }
   std::vector<std::vector<Bit>> rows;
   int aw = static_cast<int>(a.size());

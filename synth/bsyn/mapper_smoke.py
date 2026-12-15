@@ -105,6 +105,8 @@ assert 2 < priced["cover_calls"] < priced["calls"]
 assert priced["baseline"] == base["baseline"]
 assert priced["seed"]["wns_ps"] >= base["baseline"]["wns_ps"] - 0.0001
 again = covers(80, "only")
+assert covers(80, "only", band=5)["selected"] == priced["selected"]
+assert covers(80, band=5)["selected"] == priced["selected"]
 for key in ("baseline", "seed", "selected"):
     assert again[key] == priced[key], (key, again, priced)
 
@@ -113,4 +115,12 @@ assert trade["baseline"] == priced["baseline"]
 for key in ("wns_ps", "tns_ps"):
     assert trade["selected"][key] >= trade["baseline"][key] - 0.0001, trade
 assert covers(80, "only", band=5.5)["selected"] == trade["selected"]
-assert covers(80, band=0)["selected"] == priced["selected"]
+disabled = covers(80, band=0)
+# This fixture chooses different edits with trading disabled. Both policies
+# must start from the same baseline and replay their own selected graph.
+assert disabled["baseline"] == priced["baseline"]
+assert disabled["selected"] != priced["selected"]
+for key in ("wns_ps", "tns_ps"):
+    assert disabled["selected"][key] >= disabled["baseline"][key] - 0.0001, disabled
+assert covers(80, "only", band=0)["selected"] == disabled["selected"]
+assert covers(80, "only")["selected"] == priced["selected"]

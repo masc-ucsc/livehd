@@ -25,6 +25,7 @@ struct Backend_options : synth::Driver_options {
   bool prove_seed = false;
   std::string backsynth_seed = "off";
   uint32_t backsynth_dup = 0;  // Tmap_options::seed_duplication
+  bool backsynth_prefix = true;  // Tmap_options::seed_prefix
   std::shared_ptr<synth::Backsynth_seeds> backsynth_seeds;
   uint32_t cut_limit = 12;
   uint32_t flow_rounds = 2, exact_rounds = 2;  // 0 and 0: map for delay alone

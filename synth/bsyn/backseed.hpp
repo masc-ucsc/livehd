@@ -7,6 +7,7 @@
 
 #include "mapper.hpp"
 #include "semantic_region.hpp"
+#include "xag_balance.hpp"
 
 namespace livehd::bsyn {
 
@@ -35,6 +36,7 @@ struct Backseed {
     return lit & 1 ? ~x : x;
   }
   double import_ms = 0, balance_ms = 0, cleanup_ms = 0;
+  uint64_t chains = 0, chain_taps = 0;  // shared chains given a prefix network, and their stages it serves
 };
 
 // Compare all PO and D pins on independent PI/Q assignments. An undecided
@@ -43,9 +45,11 @@ enum class Seed_proof { proven, different, invalid, undecided };
 Seed_proof prove_backseed(const synth::Lnet& source, const synth::Cell_netlist& mapped, const synth::Cell_library& cells);
 
 // `duplication` lets the balance of a direct seed cross that many shared gates on the deepest paths. The caller
-// times the mapped result against the seed without it.
+// times the mapped result against the seed without it. `chains` is the network a chain read at every stage gets
+// (a fixed-priority grant, a first-free search): it follows the adder architecture of the run.
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
-                                         usyn::Budget& work, std::string& reason, uint32_t duplication = 0);
+                                         usyn::Budget& work, std::string& reason, uint32_t duplication = 0,
+                                         usyn::Chain_prefix chains = usyn::Chain_prefix::ripple);
 
 }  // namespace livehd::bsyn
 

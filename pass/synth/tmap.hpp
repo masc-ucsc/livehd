@@ -80,6 +80,9 @@ struct Tmap_options {
   // Direct seeds: gates the XAG balance may duplicate to cross shared nodes on the deepest paths (a priority chain
   // read at every stage). 0 keeps every shared node a boundary.
   uint32_t seed_duplication = 0;
+  // Direct seeds: a chain of one operation that is read at every stage gets a prefix network of the adder
+  // architecture. False keeps such chains as written.
+  bool seed_prefix = true;
   bool prove_seed = false;
   std::string reg_margin = "auto";  // `auto` or non-negative ps
   uint32_t area_relax_pct = 200;    // slack-to-area `&nf -R` remap cap; 0 disables

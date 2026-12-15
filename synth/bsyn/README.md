@@ -25,7 +25,7 @@ choice at `auto` to let each flow choose, or pin a family for a comparison.
 | Option | Explicit implementations | Direct BSYN automatic policy |
 | --- | --- | --- |
 | `synth.adder` | `rca`, `cska`, `cla`, `prefix`, `brent`, `sklansky` | Same as USYN. Start with Brent–Kung for sums from 8 bits with a delay budget (16 otherwise), comparisons from 8 bits and product carries. Use ripple below the thresholds. Try prefix on a timing miss. |
-| `synth.multiplier` | `array`, `tree`, `csa`, `tdm` | Start with TDM and try CSA on a critical product under the conditions below. |
+| `synth.multiplier` | `array`, `tree`, `csa`, `tdm`, `dadda` | Start with TDM. Native covers can try Dadda. The BSYN generator can try CSA on a critical product. |
 | `synth.barrel` | `log`, `reverse` | Start with log and offer reverse for variable shifts. |
 | `synth.memory` | `flops`, `macro`, `sram`, `sram_fit` | Shared preprocessing uses port eligibility, size and placement mode. Set `synth.memory.max_bits` for the threshold. |
 
@@ -39,10 +39,22 @@ still apply when generating the individual operations.
 
 * `backseed.cpp` retains the ordered PI, Q, PO and D interfaces, with state
   and clock semantics from the mapped blast. The direct path balances the
-  entire root vector once. A shared node is a boundary of that balance, so
-  a chain read at every stage keeps its length. A duplication allowance
+  entire root vector once. A shared node is a boundary of that balance. A
+  chain of one operation that is read at every stage (a fixed-priority
+  grant) is a prefix computation, so the balance builds it as one prefix
+  network shared by all its stages. No gate is copied, and a stage takes
+  the network's value only where that is shallower than the chain. A chain
+  qualifies with at least eight stages, as a sum does, and only while it
+  is the deepest operand of each stage. A network that leaves the last
+  stage deeper than two thirds of the chain is dropped: wide cells already
+  pack several stages of a chain, so a smaller gain in levels is none once
+  mapped. The topology is the adder
+  architecture: Brent-Kung for automatic and `brent`, Kogge-Stone for
+  `prefix`, Sklansky for `sklansky`, and the chain as written for the
+  ripple kinds. `pass.usyn.backsynth_prefix=false` keeps every chain as
+  written. A duplication allowance
   (`pass.usyn.backsynth_dup_limit`, 0 by default) lets the deepest paths
-  cross such nodes at the cost of the gates copied. See
+  cross the remaining shared nodes at the cost of the gates copied. See
   [Seed alternatives](#seed-alternatives). An XAG value, a subject literal and a particular
   physical producer are distinct. The reverse translation includes expanded
   XORs and inner cells introduced by the native peephole pass.
@@ -122,7 +134,7 @@ search alone selects the direct balanced seed.
 | `calls`, `rounds`, `work` | 80 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
 | `max_area` | Optional hard Liberty area limit on accepted edits. Zero disables it. |
 | `strict` | Protect unstretched failing setup slacks. |
-| `critical_band_percent` | Protect this fraction of each endpoint’s setup budget above WNS, in percent (0–100). Allow trades beyond the band when both WNS and TNS improve. Zero disables this experiment. `strict=true` takes precedence. |
+| `critical_band_percent` | Protect 5% of each endpoint’s setup budget above WNS by default (range 0–100). Allow trades beyond the band when both WNS and TNS improve. Zero disables these trades. `strict=true` takes precedence. |
 | `tie` | `true` by default: offer a proposal in front of every endpoint as late as its own, in one transaction. `false` times every proposal alone. |
 | `quadratic_percent` | Quadratic share of unplaced wire delay, 40 by default. A length ratio s scales wire C by s and delay by s × (1 + 0.4 × (s − 1)). |
 | `def` | Optional prior placement DEF with `synth.lef`. Use matching pin positions and 15 inverse-fanout-weighted sweeps for missing cells. Estimate displacement along each axis from changes in local area. |
@@ -130,7 +142,7 @@ search alone selects the direct balanced seed.
 
 ## Trading slack outside the critical band
 
-The opt-in `synth.backsynth.critical_band_percent` uses each reference
+By default, `synth.backsynth.critical_band_percent=5` uses each reference
 endpoint's setup budget for the limiting transition and launch group.
 The timer includes the launch-to-capture edge relation and any explicit
 path budget. With no finite positive budget the ordinary guard applies.
@@ -140,7 +152,7 @@ For each reference separately, freeze the band edge at
 that edge may trade slack down to the edge if both WNS and TNS improve.
 For example, with 5% and −100 ps WNS, the edge is −60 ps for an 800 ps
 budget and −80 ps for a half cycle of 400 ps. No passing endpoint can
-become late. Zero disables the trade. Strict mode takes precedence.
+become late. Use `--set synth.backsynth.critical_band_percent=0` to disable the trade. Strict mode takes precedence.
 
 The existing spacing allowance remains independent. Hold, coverage,
 fanout and explicit area checks still apply. The comparison uses the
@@ -227,7 +239,10 @@ settings when building the blast. The following recipes change the direct seed.
 | `clean` | `seed=clean` (SAT sweep, per-chain mux balance, resubstitution). Offered for `balanced` only. |
 | `duplicate` | `pass.usyn.backsynth_dup_limit=64`: the balance may copy up to 64 gates, at most four per crossing, to take the deepest paths through shared nodes. Not offered for `raw`. |
 | `flat` | One flattened region. |
-| `prefix` | Try prefix for an automatic carry network when a sum, comparison or product is present. |
+| `dadda` | Try parallel partial-product reduction on unpinned multiplications with two variable operands, including several products in one color. |
+| `dadda_prefix` | Also try a prefix carry network when a product feeds a sum and the adder is automatic. |
+| `dadda_sklansky` | Also try a Sklansky carry network when a sum feeds a product and the adder is automatic. |
+| `prefix` | Try prefix for an automatic carry network when a sum, comparison or product is present. Shared chains follow it (Kogge-Stone). |
 | `reverse` | Reverse the stage order of automatic variable shifts. |
 
 The window search then starts from the kept seed. A design that meets its
@@ -235,8 +250,10 @@ target publishes the seed it asked for. So an explicit `seed=balanced` can
 publish the `clean` seed on a failing design: for a single controlled
 comparison use `--set synth.covers=false`. Forcing the allowance with
 `--set pass.usyn.backsynth_dup_limit=N` (0 to 1024) applies it with no
-comparison. On the tracker corpus that is faster on fixed-priority chains
-and slower elsewhere, which is why it stays an alternative.
+comparison. Fixed-priority chains do not need it: they get a prefix
+network. With those, the allowance is the kept cover on four of 185 tracker
+designs (one 2.9% faster with it, the others within 1%) and slower when
+forced elsewhere, which is why it stays an alternative.
 
 Measured 2026-12-14 before the direct prefix trial on 125 ASAP7 tracker designs at a 400 ps target, with
 `seed=balanced` and the default budget, against the same build without the
@@ -245,10 +262,36 @@ more than 2% faster, 2 slower). Seed alternatives, frequency x1.006 and area
 x0.999 over all designs, from the designs that miss the target (two of them
 19% and 23% faster). Pin-pair cells, frequency x1.003 and area x0.969.
 
+Measured 2026-12-14 on 185 ASAP7 tracker designs at the same target and
+budget, against the same build with `pass.usyn.backsynth_prefix=false`:
+shared-chain prefix networks, frequency x1.019 and area x0.997 (17 designs
+more than 1% faster, 1 slower and still meeting the target). FIFOs x1.059,
+arbiters and priority encoders x1.115 with 4% less area, sums and products
+unchanged. A minimum of three or four stages instead of eight is slower
+over the corpus (x0.996, x0.997), and six gains 0.2% with one design 8%
+slower. Without the two-thirds rule the corpus is the same within 0.1%,
+and picorv32 (three chains, a quarter to a third shallower) is 0.7%
+slower.
+
 ## Timing-driven multiplier selection
 
+The Dadda covers above are available to both native USYN and BSYN.
+They run only when the primary mapping misses timing and cover search
+is enabled. Each is a whole-design trial. The adder choice in a combined
+trial applies across unpinned operators. BSYN still prices wire growth and
+checks endpoint floors. See the [ASAP7 datapath comparison](datapath_asap7.md).
+
+Dadda reduces the partial-product matrix in parallel stages. It uses the
+same signed encoding and squaring shortcut as TDM. When an unsigned
+product fits at full precision and its sole use is a positive term of a
+local sum, the two remaining rows go straight into the sum. This saves
+one carry propagation for each such product. Exports, shared products,
+signed or narrowed results and source policies retain the product boundary.
+
+### Single-product CSA retry
+
 BSYN enables this trial for every seed with fast timing, an SDC and no
-feedback DEF. Leave `synth.multiplier=auto`. An explicit `tdm`, `csa`, `array` or
+feedback DEF. Leave `synth.multiplier=auto`. An explicit `tdm`, `dadda`, `csa`, `array` or
 `tree` remains pinned. Set `--set synth.backsynth.generator=off` to
 disable the trial. For a single controlled comparison use
 `--set synth.covers=false`.

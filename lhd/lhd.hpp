@@ -812,6 +812,7 @@ inline constexpr std::string_view kDefaultUsynTmap = "native";
 inline constexpr std::string_view kDefaultBsynSeed = "balanced";
 inline constexpr std::string_view kDefaultBsynVirtualBuffers = "true";
 inline constexpr std::string_view kDefaultBsynGenerator = "timing";
+inline constexpr std::string_view kDefaultBsynCriticalBandPercent = "5";
 inline constexpr Mapper kMappers[] = {
     { "abc",  "pass.abc",  "abc_cache",  "abc", false, false,     ""},
     {"usyn", "pass.usyn", "usyn_cache", "usyn", false,  true, "usyn"},
@@ -2233,7 +2234,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "electrical checks and hold are not worse. Refunds growth allowance"},
     {"adder", "auto", Synth_set_option::Kind::file,
      "shared default: auto|rca|cska|cla|prefix|brent|sklansky (auto: rca untimed, brent with a delay budget in pass.abc); source pins override it"},
-    {"multiplier", "auto", Synth_set_option::Kind::file, "shared default: auto|array|tree|csa|tdm"},
+    {"multiplier", "auto", Synth_set_option::Kind::file, "shared default: auto|array|tree|csa|tdm|dadda"},
     {"barrel", "auto", Synth_set_option::Kind::file, "shared default: auto|log|reverse"},
     {"block_size", "auto", Synth_set_option::Kind::file, "shared CSKA/CLA block width; auto derives it from the operand width"},
     {"area_relax", "100", Synth_set_option::Kind::integer,
@@ -2316,7 +2317,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.rounds", "4", Synth_set_option::Kind::integer, "maximum installed backward transactions"},
     {"backsynth.work", "4000000", Synth_set_option::Kind::integer, "independent search work credits"},
     {"backsynth.strict", "false", Synth_set_option::Kind::boolean, "protect the unstretched failing endpoint floors during growth"},
-    {"backsynth.critical_band_percent", "0", Synth_set_option::Kind::file,
+    {"backsynth.critical_band_percent", kDefaultBsynCriticalBandPercent, Synth_set_option::Kind::file,
      "protect this percent of each setup budget above WNS when trading late slack for WNS and TNS gains (0 disabled, strict overrides)"},
     {"backsynth.tie", "true", Synth_set_option::Kind::boolean,
      "offer a plan in front of every endpoint as late as the one it was found for, in the same transaction (a bus of equal bits)"},

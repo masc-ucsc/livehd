@@ -171,7 +171,17 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
     usyn::Budget work{usyn::unlimited_work};
     work.admission = [&] { return admitted("backseed"); };
     if (!blast.logical_state && blast.source_state) {
-      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), base_.backsynth_seed, work, reason, base_.backsynth_dup);
+      // A chain read at every stage takes the carry network of the region: Brent-Kung unless its adder is pinned.
+      using Adder = synth::arith::Adder_kind;
+      auto chains = usyn::Chain_prefix::ripple;
+      if (base_.backsynth_prefix) {
+        const auto& region_options = ctx.options;
+        chains = region_options.auto_adder || region_options.adder == Adder::brent ? usyn::Chain_prefix::brent
+                 : region_options.adder == Adder::prefix                           ? usyn::Chain_prefix::kogge
+                 : region_options.adder == Adder::sklansky                         ? usyn::Chain_prefix::sklansky
+                                                                                   : usyn::Chain_prefix::ripple;
+      }
+      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), base_.backsynth_seed, work, reason, base_.backsynth_dup, chains);
     }
     if (!seed) {
       resume();
@@ -179,8 +189,8 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       return std::nullopt;
     }
     livehd::diag::stat("pass.tmap", "backseed", "progress")
-        .msg("region {} seed {} nodes {} import {:.3f} ms balance {:.3f} ms cleanup {:.3f} ms", ctx.rb.module_name, base_.backsynth_seed, seed->literals.size(),
-             seed->import_ms, seed->balance_ms, seed->cleanup_ms)
+        .msg("region {} seed {} nodes {} chains {} taps {} import {:.3f} ms balance {:.3f} ms cleanup {:.3f} ms", ctx.rb.module_name, base_.backsynth_seed,
+             seed->literals.size(), seed->chains, seed->chain_taps, seed->import_ms, seed->balance_ms, seed->cleanup_ms)
         .emit();
   } else {
     ordinary = subject_from_lnet(net, library_->maps_xor());

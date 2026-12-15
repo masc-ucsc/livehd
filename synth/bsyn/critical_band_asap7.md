@@ -7,8 +7,8 @@ placement can eliminate a wire delay.
 
 ## Current option and direct architecture selection
 
-Use `--set synth.backsynth.critical_band_percent=5` to test a band
-of 5% of each reference endpoint's setup budget. The default is zero.
+BSYN now defaults to `synth.backsynth.critical_band_percent=5`.
+Use `--set synth.backsynth.critical_band_percent=0` to reproduce the disabled control.
 This example protects 5% of the launch-to-capture interval above WNS.
 A half-cycle capture gets half the width of a full-cycle capture on
 the same clock. Unknown budgets keep the ordinary guard. The timer
@@ -77,9 +77,8 @@ files were placed independently at 30% requested utilization with seed 1
 using the procedure below. Both were legal, converged and fully timed.
 WNS improved from −986.98 to −904.64 ps, but TNS fell from −557,696
 to −597,005 ps. Total HPWL rose from 280,744 to 320,628 µm. Wall times
-were 1,219 and 1,229 s respectively. This single pair points to a WNS
-versus TNS trade after placement. It does not justify relaxing the
-default.
+were 1,219 and 1,229 s respectively. This single pair shows why the 5% default still needs
+validation against both WNS and TNS after placement.
 
 ## Historical fixed-width experiment
 
@@ -213,7 +212,7 @@ the worst path changed from a frontend queue to the fragmenter. The sum
 of timing increments between adjacent pins on different instances on
 the worst path rose from about 290 to 812 ps even while total HPWL fell.
 At 35%, both worst paths involved the queue and the corresponding sum
-rose from about 160 to 394 ps. The increments are timing estimates. Keep the trade opt-in. Recheck the finalists with placement feedback
+rose from about 160 to 394 ps. The increments are timing estimates. Recheck the finalists with placement feedback
 before committing to an alternative based on a small predicted gain.
 
 ## A separate budget for new failures

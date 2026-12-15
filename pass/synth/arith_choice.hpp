@@ -20,7 +20,8 @@ inline constexpr arith::Adder_kind kAdderKinds[]
     = {arith::Adder_kind::rca, arith::Adder_kind::cla, arith::Adder_kind::cska, arith::Adder_kind::prefix, arith::Adder_kind::brent};
 
 // tdm first: it is the strongest default candidate for wide non-constant products.
-inline constexpr arith::Mult_kind kMultiplierKinds[] = {arith::Mult_kind::tdm, arith::Mult_kind::csa, arith::Mult_kind::tree, arith::Mult_kind::array};
+inline constexpr arith::Mult_kind kMultiplierKinds[]
+    = {arith::Mult_kind::tdm, arith::Mult_kind::dadda, arith::Mult_kind::csa, arith::Mult_kind::tree, arith::Mult_kind::array};
 
 [[nodiscard]] inline std::string_view adder_name(arith::Adder_kind kind) {
   switch (kind) {
@@ -36,6 +37,7 @@ inline constexpr arith::Mult_kind kMultiplierKinds[] = {arith::Mult_kind::tdm, a
 
 [[nodiscard]] inline std::string_view multiplier_name(arith::Mult_kind kind) {
   switch (kind) {
+    case arith::Mult_kind::dadda: return "dadda";
     case arith::Mult_kind::array: return "array";
     case arith::Mult_kind::tree : return "tree";
     case arith::Mult_kind::csa  : return "csa";

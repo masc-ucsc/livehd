@@ -644,7 +644,7 @@ The option namespace matches the command path (`lhd pass abc`); after the
 | `barrel` | `auto` trials reversed mux stages; explicit `log`/`reverse` fixes stage order | `auto` |
 | `threads` | maximum ABC workers (`0` = automatic cap of 8 or available CPUs when fewer); `lhd synth` sets this through `abc.threads`, which defaults to `0` | `1` |
 | `block_size` | CSKA/CLA block width (`synth.block_size`; `auto` derives it from the width) | `auto` |
-| `multiplier` | `auto` starts with serial partial-product addition and trials balanced `tree`; explicit `array`/`tree`/`csa`/`tdm` (alias `sn`) locks the multiplier and its internal adder | `auto` |
+| `multiplier` | `auto` starts with `tdm`. An explicit `array`, `tree`, `csa`, `tdm` (alias `sn`) or `dadda` locks the multiplier family | `auto` |
 | `delay` / `load` | the timing BUDGET in ps / the load: `{D}` / `{L}` expand to the full flag (`-D <val>` / `-L <val>`) when set, to nothing when empty — `&nf {D}` needs `-D`, a bare value is silently ignored by ABC. `delay` is also the target the built-in objective sizes to and judges the area candidate against (see below); `{B}` is the per-region budget (`delay` minus `reg_margin` when the region holds flops) as `-D <ps>` | empty |
 | `synth.area_relax` | max percent of a MET delay budget to trade back for area, via ABC's `&nf -R` (bounded by the real slack too); `0` disables that remap — see below; shared with pass.usyn | `100` |
 | `area_flow` | AREA command string: empty = the former baseline (`&fraig`/`dc2`/`&dch`/`&nf`); used without delay or as a second candidate after meeting a delay budget. Built-ins append `buffer -N {F}; dnsize {B}`, adding `upsize {B}` before `dnsize` for a timed candidate. `none` disables only the second candidate. Custom strings run verbatim (`{D}`/`{L}`/`{F}`/`{B}` substituted, no tail appended); explicit `flow` takes precedence | empty |
@@ -1081,7 +1081,7 @@ adder. Mixed operands add a zero sign guard to the unsigned operand. The
 seven-AND full-adder and scheduling follow ABC's `snBlast.h` / WLC algorithm.
 Select `adder=brent` to match SN's final adder. The compiler default and auto
 multiplier candidates remain unchanged; `array`, `tree`, and `csa` remain
-available. An explicit `tdm` choice performs no multiplier trials. `x*x` with `tdm` uses a squarer that places each symmetric partial product once.
+available. Use `--set synth.multiplier=dadda` for [parallel reduction and accumulation](../../synth/bsyn/README.md#timing-driven-multiplier-selection). An explicit `tdm` choice performs no multiplier trials. `x*x` with `tdm` uses a squarer that places each symmetric partial product once.
 
 After baseline mapping and boundary sizing, the enabled ware families compare
 alternative implementations of adders/comparisons, multipliers, and runtime barrel shifters.

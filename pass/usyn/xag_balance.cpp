@@ -2,13 +2,23 @@
 #include "xag_balance.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
+#include <optional>
 #include <queue>
 #include <unordered_map>
 
 namespace livehd::usyn {
-Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes, uint32_t group_limit,
-                           uint32_t duplication_limit) {
+namespace {
+struct Prefix_gain {
+  std::vector<Id> members;
+  uint32_t chain = 0;    // level of the last stage with one gate per stage
+  uint32_t network = 0;  // its level as built
+};
+
+// One pass over the graph. A blocked node does not continue a chain. `gains` gets one entry per chain built.
+Balance_result balance_round(const Xag& source, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes, uint32_t group_limit,
+                             uint32_t duplication_limit, Chain_prefix chains, const std::vector<bool>& blocked, std::vector<Prefix_gain>& gains) {
   Balance_result result;
   if (!max_nodes || group_limit < 2 || duplication_limit > 1024 || source.size() > max_nodes || outputs.size() > max_nodes) {
     return result;
@@ -112,11 +122,133 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
       }
     }
   }
+  // A group that reads a shared group of its own operation on its deepest input continues that group's chain. Each
+  // group keeps one such link, and a group read by several keeps the reader with the longest chain above it, so the
+  // chains are disjoint paths. `stage` numbers a group along its chain from one; zero leaves it an ordinary group.
+  struct Chain {
+    std::vector<Xsignal> operand;                  // per stage: its own leaves combined, in the new graph
+    std::vector<Xsignal> prefix;                   // per stage: the network's product of the operands so far
+    std::unordered_map<uint64_t, Xsignal> blocks;  // lookup only; never iterated
+  };
+  constexpr uint32_t kMinStages = 8;  // as sums: a shorter chain stays as written
+  std::vector<Id> link(chains == Chain_prefix::ripple ? 0 : source.size());
+  std::vector<uint32_t> chain_of(link.size()), stage(link.size());
+  std::vector<Chain> built;
+  if (!link.empty()) {
+    std::vector<Id> reader(source.size());
+    std::vector<uint32_t> above(source.size());
+    for (size_t end = source.size(); end > 1; --end) {
+      const auto id = static_cast<Id>(end - 1);
+      const auto& node = source.node(id);
+      if (!needed[id] || node.kind == Xag::Kind::source || node.kind == Xag::Kind::constant) {
+        continue;
+      }
+      const auto& leaves = groups[id].leaves;
+      if (!work.spend(leaves.size() + 1)) {
+        result.status = Status::search_exhausted;
+        return result;
+      }
+      Id deepest = 0;
+      for (auto leaf : leaves) {
+        const auto& child = source.node(leaf.id);
+        if (leaf.inverted || child.kind != node.kind) {
+          continue;
+        }
+        if (!deepest || child.level > source.node(deepest).level || (child.level == source.node(deepest).level && leaf.id > deepest)) {
+          deepest = leaf.id;
+        }
+      }
+      // The chain must be what makes this stage late: with a later operand of its own, a network over the chain
+      // would not make the stage earlier.
+      for (auto leaf : leaves) {
+        if (deepest && (leaf.id == deepest ? leaf.inverted : source.node(leaf.id).level > source.node(deepest).level)) {
+          deepest = 0;
+        }
+      }
+      if (deepest && (blocked[id] || std::ranges::count(leaves, deepest, &Xsignal::id) != 1)) {
+        deepest = 0;
+      }
+      link[id] = deepest;
+      ++above[id];
+      if (deepest && above[id] > above[deepest]) {
+        above[deepest] = above[id];
+        reader[deepest] = id;
+      }
+    }
+    for (Id id = 1; id < source.size(); ++id) {
+      if (link[id] && reader[link[id]] != id) {
+        link[id] = 0;
+      }
+    }
+    for (Id id = 1; id < source.size(); ++id) {
+      if (link[id] || !reader[id] || above[id] < kMinStages) {
+        continue;
+      }
+      built.emplace_back();
+      uint32_t at = 0;
+      gains.emplace_back();
+      for (Id member = id; member; member = reader[member]) {
+        chain_of[member] = static_cast<uint32_t>(built.size());
+        stage[member] = ++at;
+        gains.back().members.push_back(member);
+      }
+    }
+  }
   // Phase 2, in source order: rebuild every needed root from its translated
   // leaves (lower ids, so already built) by arrival-time pairing.
   Xag candidate;
   std::vector<Xsignal> map(source.size());
   const auto translated = [&](Xsignal signal) { return signal.inverted ? ~map[signal.id] : map[signal.id]; };
+  bool refused = false;
+  const auto combine = [&](Xag::Kind kind, Xsignal a, Xsignal b) {
+    if (refused || !work.spend() || candidate.size() >= max_nodes) {
+      refused = true;
+      return a;
+    }
+    return kind == Xag::Kind::and_gate ? candidate.land(a, b) : candidate.lxor(a, b);
+  };
+  // Brent-Kung and Kogge-Stone: the product of the 2^t operands that end at stage j (fewer at the start of the
+  // chain for Kogge-Stone). Sklansky: the product of the operands from stage a to stage j.
+  const auto block = [&](auto&& self, Chain& chain, Xag::Kind kind, uint32_t j, uint32_t t) -> Xsignal {
+    if (t == 0) {
+      return chain.operand[j - 1];
+    }
+    const uint32_t half = 1U << (t - 1);
+    if (j <= half) {
+      return self(self, chain, kind, j, t - 1);
+    }
+    const auto key = (uint64_t{j} << 8) | t;
+    if (auto found = chain.blocks.find(key); found != chain.blocks.end()) {
+      return found->second;
+    }
+    const auto value = combine(kind, self(self, chain, kind, j - half, t - 1), self(self, chain, kind, j, t - 1));
+    chain.blocks.emplace(key, value);
+    return value;
+  };
+  const auto range = [&](auto&& self, Chain& chain, Xag::Kind kind, uint32_t a, uint32_t j) -> Xsignal {
+    if (a == j) {
+      return chain.operand[a - 1];
+    }
+    const auto key = (uint64_t{a} << 32) | j;
+    if (auto found = chain.blocks.find(key); found != chain.blocks.end()) {
+      return found->second;
+    }
+    const uint32_t first = std::bit_floor(j - a);  // the largest power of two below the count
+    const auto value = combine(kind, self(self, chain, kind, a, a + first - 1), self(self, chain, kind, a + first, j));
+    chain.blocks.emplace(key, value);
+    return value;
+  };
+  const auto prefix = [&](Chain& chain, Xag::Kind kind, uint32_t j) {
+    if (chains == Chain_prefix::sklansky) {
+      return range(range, chain, kind, 1, j);
+    }
+    if (chains == Chain_prefix::kogge) {
+      return block(block, chain, kind, j, static_cast<uint32_t>(std::bit_width(j - 1)));
+    }
+    const uint32_t low = j & (~j + 1);
+    const auto top = block(block, chain, kind, j, static_cast<uint32_t>(std::countr_zero(j)));
+    return j == low ? top : combine(kind, chain.prefix[j - low - 1], top);
+  };
   for (Id id = 1; id < source.size(); ++id) {
     if (!work.spend()) {
       result.status = Status::search_exhausted;
@@ -135,10 +267,13 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
       result.status = Status::search_exhausted;
       return result;
     }
+    const uint32_t at = chain_of.empty() ? 0 : stage[id];
     std::vector<Xsignal> leaves;
     leaves.reserve(group.leaves.size());
     for (auto leaf : group.leaves) {
-      leaves.push_back(translated(leaf));
+      if (at < 2 || leaf.id != link[id]) {  // a later stage combines its own leaves; the chain supplies the rest
+        leaves.push_back(translated(leaf));
+      }
     }
     const auto phase = group.phase;
     std::vector<Xsignal>{}.swap(group.leaves);
@@ -186,13 +321,105 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
     if (leaves.size() > 2) {
       ++result.groups;
     }
+    if (at) {
+      auto& chain = built[chain_of[id] - 1];
+      auto& gain = gains[chain_of[id] - 1];
+      const auto level = [&](Xsignal signal) { return candidate.node(signal.id).level; };
+      chain.operand.push_back(map[id]);
+      gain.chain = at > 1 ? std::max(gain.chain, level(map[id])) + 1 : level(map[id]);
+      if (at > 1) {
+        const auto before = map[link[id]];
+        chain.prefix.push_back(prefix(chain, node.kind, at));
+        if (!refused && level(chain.prefix.back()) < std::max(level(before), level(map[id])) + 1) {
+          map[id] = chain.prefix.back();
+          ++result.chain_taps;
+        } else {
+          map[id] = combine(node.kind, before, map[id]);
+        }
+        if (refused) {
+          result.status = Status::search_exhausted;
+          return result;
+        }
+      } else {
+        chain.prefix.push_back(map[id]);
+      }
+      gain.network = level(map[id]);
+    }
   }
+  result.chains = built.size();
   for (auto output : outputs) {
     result.outputs.push_back(translated(output));
+  }
+  if (!built.empty()) {
+    // A stage that kept the chain leaves the network's gate for it unread. Publish the live cone only.
+    if (!work.spend(2 * candidate.size())) {
+      result.outputs.clear();
+      result.status = Status::search_exhausted;
+      return result;
+    }
+    std::vector<bool> read(candidate.size());
+    for (auto output : result.outputs) {
+      read[output.id] = true;
+    }
+    for (size_t end = candidate.size(); end > 1; --end) {
+      const auto& n = candidate.node(static_cast<Id>(end - 1));
+      if (read[end - 1] && n.kind != Xag::Kind::source) {
+        read[n.inputs[0].id] = read[n.inputs[1].id] = true;
+      }
+    }
+    Xag compact;
+    std::vector<Xsignal> moved(candidate.size());
+    const auto at = [&](Xsignal signal) { return signal.inverted ? ~moved[signal.id] : moved[signal.id]; };
+    for (Id id = 1; id < candidate.size(); ++id) {
+      const auto& n = candidate.node(id);
+      if (n.kind == Xag::Kind::source) {
+        moved[id] = compact.input(candidate.input_names()[n.source_index]);
+      } else if (read[id]) {
+        moved[id] = n.kind == Xag::Kind::and_gate ? compact.land(at(n.inputs[0]), at(n.inputs[1])) : compact.lxor(at(n.inputs[0]), at(n.inputs[1]));
+      }
+    }
+    for (auto& output : result.outputs) {
+      output = at(output);
+    }
+    candidate = std::move(compact);
   }
   result.graph = std::move(candidate);
   result.status = Status::feasible;
   return result;
+}
+}  // namespace
+
+Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes, uint32_t group_limit,
+                           uint32_t duplication_limit, Chain_prefix chains) {
+  // Percent. A network that leaves the last stage of its chain deeper than two thirds of the chain is rebuilt without
+  // that chain: wide cells already pack several stages of a chain, so a smaller gain in levels is none once mapped.
+  constexpr uint32_t kGain = 67;
+  std::vector<bool> blocked(source.size());
+  std::optional<Balance_result> complete;
+  for (unsigned round = 0;; ++round) {
+    std::vector<Prefix_gain> gains;
+    auto result = balance_round(source, outputs, work, max_nodes, group_limit, duplication_limit, chains, blocked, gains);
+    // A later round only drops chains. Keep the last complete rebuild when one runs out of work.
+    if (result.status != Status::feasible) {
+      return complete ? std::move(*complete) : result;
+    }
+    bool again = false;
+    for (const auto& gain : gains) {
+      if (uint64_t{gain.network} * 100 > uint64_t{gain.chain} * kGain) {
+        again = true;
+        for (const auto member : gain.members) {
+          blocked[member] = true;
+        }
+      }
+    }
+    if (!again) {
+      return result;
+    }
+    complete = std::move(result);
+    if (round == 3) {
+      chains = Chain_prefix::ripple;  // other chains keep forming from the pieces: none then
+    }
+  }
 }
 
 std::optional<Mux_match> match_mux(const Xag& graph, Id id) {

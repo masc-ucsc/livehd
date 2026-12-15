@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "absl/container/btree_map.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/node_hash_map.h"
 #include "affine_amount.hpp"
 #include "arith.hpp"
@@ -234,10 +235,14 @@ public:
   }
 };
 
+// Keep an unsigned product in carry-save form up to its only local sum.
+template <class Bit>
+using Product_rows = absl::flat_hash_map<hhds::Pin_class, std::array<std::vector<Bit>, 2>>;
+
 template <class Ops, class ReadBit, class Slots, class Refuse, class RefuseShift>
 void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops, const ReadBit& abc_bit, const Blast_options& defaults,
                 const livehd::partition::Region_body& rb, const absl::flat_hash_set<hhds::Node_class>& region, const Refuse& refuse,
-                const RefuseShift& refuse_shift_amount, bool preserve_output = false) {
+                const RefuseShift& refuse_shift_amount, bool preserve_output = false, Product_rows<decltype(ops.zero())>* pending_rows = nullptr) {
   // Resolve optional choices from the original options: copying disengaged
   // optional payloads before value_or triggers GCC's uninitialized analysis.
   auto sum_adder = defaults.sum_adder.value_or(defaults.adder);
@@ -616,6 +621,15 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     std::vector<arith::Sum_operand<Bit>> operands;
     for (const auto& in_pin : n.inp_sorted_pins()) {
       const auto in_drv = in_pin.get_driver_pin();
+      if (pending_rows && !pending_rows->empty()) {
+        if (auto product = pending_rows->find(in_drv); product != pending_rows->end()) {
+          for (auto& row : product->second) {
+            operands.push_back({std::move(row)});
+          }
+          pending_rows->erase(product);
+          continue;
+        }
+      }
       // Every operand has its OWN sink pid; the add/subtract bank is the pid's
       // PARITY (Ntype::sink_bank, graph/cell.hpp).
       arith::Sum_operand<Bit> operand;
@@ -1040,7 +1054,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     } else if (constant_product) {
       acc = std::move(*constant_product);
     } else {
-      if (opts_.multiplier == arith::Mult_kind::tdm && ds.size() > 1) {
+      if ((opts_.multiplier == arith::Mult_kind::tdm || opts_.multiplier == arith::Mult_kind::dadda) && ds.size() > 1) {
         const auto signed_operand = [&](const hhds::Pin_class& d) { return d.is_const() ? gu::const_of(d).is_negative() : !gu::is_unsign(d); };
         const auto native_bits = [&](const hhds::Pin_class& d) {
           std::vector<Bit> v(std::min(eff_width(d), out_w));
@@ -1053,6 +1067,25 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         bool acc_signed = signed_operand(ds[0]);
         // x * x: the squarer places each symmetric partial product once.
         const bool squared = ds.size() == 2 && ds[0] == ds[1];
+        // No carry can escape the native width of an unsigned product.
+        // Truncation or sign extension before a wider sum would break that
+        // identity. Keep those boundaries, exports and shared products intact.
+        if (pending_rows && opts_.multiplier == arith::Mult_kind::dadda && !preserve_output && ds.size() == 2 && !ds[0].is_const() && !ds[1].is_const()
+            && !acc_signed && !signed_operand(ds[1]) && gu::is_unsign(out_pin) && eff_width(ds[0]) + eff_width(ds[1]) <= out_w && !policy_attribute.has()) {
+          size_t users = 0;
+          for (const auto& e : out_pin.out_edges()) {
+            const auto sink = e.sink.get_master_node();
+            if (!region.contains(sink) || gu::type_op_of(sink) != Ntype_op::Sum || Ntype::sink_bank(Ntype_op::Sum, e.sink.get_port_id()) != 0) {
+              users = 0;
+              break;
+            }
+            ++users;
+          }
+          if (users == 1) {
+            pending_rows->emplace(out_pin, arith::matrix_rows(opts_.multiplier, ops, std::move(acc), native_bits(ds[1]), false, false, squared));
+            return;
+          }
+        }
         for (size_t k = 1; k < ds.size(); ++k) {
           const bool rhs_signed = signed_operand(ds[k]);
           const auto rhs = native_bits(ds[k]);

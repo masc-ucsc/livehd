@@ -85,8 +85,9 @@ TEST(Backsynth, CriticalBandRequiresBothGainsAndProtectsBothReferences) {
   };
   const auto seed = score(-100, -80, -40);
   const auto next = score(-75, -70, -60);
-  const Options band{.critical_band = 0.05};
-  EXPECT_FALSE(accept(seed, seed, next, seed, seed, {}));
+  const Options band{};
+  EXPECT_DOUBLE_EQ(band.critical_band, 0.05);
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, {.critical_band = 0}));
   EXPECT_TRUE(accept(seed, seed, next, seed, seed, band));
   EXPECT_FALSE(accept(seed, seed, next, seed, seed, {.strict = true, .critical_band = 0.05}));
   EXPECT_FALSE(accept(seed, seed, next, seed, seed, {.critical_band = 0.05125}));
