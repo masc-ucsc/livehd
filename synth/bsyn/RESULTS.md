@@ -293,7 +293,7 @@ not substitute for that calculation.
 ```sh
 lhd --set lhd.incremental=false synth --reader slang --top add \
   --emit-dir lg:netlist --workdir W --result-json synth.json --stats \
-  --set synth.mapper=bsyn --set synth.liberty="$LIB" --set synth.delay=400 \
+  --set synth.mapper=bsyn --set synth.backsynth.seed=native --set synth.liberty="$LIB" --set synth.delay=400 \
   --set pass.usyn.tmap=native --set pass.satopt=false --set synth.sdc="$SDC" \
   -- -F "$FILELIST" -DSYNTHESIS -DBR_PPA_SYNTHESIS
 ```

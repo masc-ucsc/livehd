@@ -107,7 +107,7 @@ invocation, fresh workdirs, default covers, 7 nm unplaced RC, no area
 cap, no placement or routing. Each row used these mapper options.
 
 ```
---set synth.mapper=bsyn --set pass.usyn.tmap=native
+--set synth.mapper=bsyn --set synth.backsynth.seed=native --set pass.usyn.tmap=native
 --set synth.backsynth.replay=off --set synth.fanout.audit=true
 ```
 

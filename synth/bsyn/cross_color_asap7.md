@@ -104,7 +104,7 @@ warm BSYN graphs returned unbounded `proven-full` against mapped USYN
 using the Liberty logic models. This comparison starts at the mapped
 seed. It does not prove equivalence to RTL.
 
-For Minion and BOOM, USYN is the current BSYN seed and ABC comes from
+For Minion and BOOM, USYN was the BSYN seed in this study and ABC comes from
 the [earlier sweep](lhdsuite_asap7.csv). These two designs have no fresh
 equivalence verdict in this comparison. Minion has 716 unresolved items,
 1,959 loop cuts and 12 unmapped logic nodes. Its WNS is a

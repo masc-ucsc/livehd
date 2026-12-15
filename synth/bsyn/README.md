@@ -13,11 +13,11 @@ lhd synth design.sv --top top --workdir W --stats \
 
 ## Choosing an architecture
 
-For a direct run, add `--set synth.backsynth.seed=balanced` to the command
-above. The default `native` seed runs USYN logic synthesis. Both paths
-use the native technology mapper and the BSYN timing search. The direct
-path uses the shared region driver and the pass.usyn entry point, skipping
-USYN logic synthesis and ABC.
+The command above starts from the direct balanced XAG by default.
+It uses the shared region driver and the pass.usyn entry point, skipping
+USYN logic synthesis and ABC. To reproduce the earlier USYN-based runs,
+add `--set synth.backsynth.seed=native`. Both paths use the native
+technology mapper and the BSYN timing search.
 
 ABC, USYN and direct BSYN take the same architecture options. Leave the
 choice at `auto` to let each flow choose, or pin a family for a comparison.
@@ -108,7 +108,7 @@ still apply when generating the individual operations.
 ## Options
 
 All names below use the `synth.backsynth.` prefix. `synth.mapper=bsyn` selects
-`seed=native`, `search=upstream`, `virtual_buffers=true` and `generator=timing`
+`seed=balanced`, `search=upstream`, `virtual_buffers=true` and `generator=timing`
 by default. The `synth.mapper=usyn` control leaves all four off. With that control an explicit
 search alone selects the direct balanced seed.
 

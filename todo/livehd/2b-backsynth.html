@@ -315,7 +315,9 @@ Track wire delay and the number of synthesis and placement iterations alongside 
 
 <h2 id="landed">Landed work and results</h2>
 <p>The opt-in <a href="../../synth/bsyn/README.md">BSYN package</a> uses the fused
-<code>synth.mapper=bsyn</code> entry point. BSYN defaults to <code>synth.backsynth.virtual_buffers=true</code>
+<code>synth.mapper=bsyn</code> entry point. Its default <code>synth.backsynth.seed=balanced</code>
+builds the direct XAG. Select <code>synth.backsynth.seed=native</code> for the earlier USYN-based baseline.
+BSYN defaults to <code>synth.backsynth.virtual_buffers=true</code>
 and <code>synth.backsynth.generator=timing</code> for eligible runs. USYN remains the default mapper. The checklist above is the acceptance
 plan, including evaluation work that is still in progress.</p>
 <ul>

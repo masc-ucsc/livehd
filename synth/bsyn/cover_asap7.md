@@ -49,7 +49,7 @@ of the four ordinary runs actually compared alternative mappings.
 ## Triggering the cover comparison
 
 The first two pairs change the seed to direct balanced synthesis. The
-last two use the default native seed with a shorter period and the SDC's
+last two use the then-default native seed with a shorter period and the SDC's
 original I/O percentages. The arrows compare the same two builds as above.
 
 | Design | WNS ps | TNS ps | Projected standard area µm² | Wall s |

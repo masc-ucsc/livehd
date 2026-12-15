@@ -6,8 +6,8 @@ Total negative slack (TNS) closer to zero is better. All slack is in ps.
 
 ## Results with all six nine-input masters
 
-The best measured slack came from `--set synth.mapper=bsyn` on Rocket
-and Minion, with `--set synth.multiplier=csa` added on BOOM. ABC still
+The best measured slack came from `--set synth.mapper=bsyn` with
+`--set synth.backsynth.seed=native` on Rocket and Minion, with `--set synth.multiplier=csa` added on BOOM. ABC still
 beats BSYN on BOOM with automatic multiplier selection. Minion has
 incomplete timing in every run. The default settings remain unchanged.
 

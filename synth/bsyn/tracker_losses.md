@@ -39,7 +39,7 @@ inputs the corresponding counts were 32/11/5 and 33/15/0.
 The [provider](../../pass/tmap/tmap_provider.cpp) disables the native
 peephole rewrites for `synth.backsynth.seed=usyn`. The tracker explicitly
 requests this variant. `seed=native` preserves the normal USYN cover and
-is already the default for `synth.mapper=bsyn` in LiveHD. On every row,
+was the default for `synth.mapper=bsyn` in this study. On every row,
 the native seed matched ordinary USYN's area and WNS within 0.01 µm² and
 0.001 ps, and the tracker seed matched its own search-off control.
 Upstream search beat its tracker seed 57 times and tied 17 times.

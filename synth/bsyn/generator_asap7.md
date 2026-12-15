@@ -84,7 +84,7 @@ workdir, `-DSYNTHESIS`, `--stats`, the default covers, no area cap, no
 placement or routing, and these common settings.
 
 ```
---set synth.mapper=bsyn --set pass.usyn.tmap=native
+--set synth.mapper=bsyn --set synth.backsynth.seed=native --set pass.usyn.tmap=native
 --set synth.memory=sram --set synth.memory.max_bits=257
 --set synth.tech_node_nm=7 --set synth.fanout.audit=true
 --set lhd.jobs=6 --set lhd.incremental=true --set synth.backsynth.replay=off
