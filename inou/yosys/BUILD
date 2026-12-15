@@ -118,7 +118,7 @@ filegroup(
 
 # State-name recovery and budget scheduling belong to the external solver;
 # the lhd CLI equivalence test covers the default CVC5 driver separately.
-_STATE_MATCH_GROUPS = ["temporary", "packed", "encoding", "memory", "rtl", "bank", "loop", "init_names", "poweron", "budget"]
+_STATE_MATCH_GROUPS = ["temporary", "packed", "encoding", "memory", "rtl", "bank", "loop", "init_names", "poweron", "unreset", "budget"]
 
 [
     sh_test(

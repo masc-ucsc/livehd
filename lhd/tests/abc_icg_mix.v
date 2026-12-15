@@ -46,8 +46,9 @@ module abc_icg_mix(input clk, input rst_n, input en0, input en1, input en2, inpu
   reg [1:0] c;  // ungated
   always @(posedge clk) c <= c + a;
 
-  reg [1:0] e;  // on the chained gate
-  always @(posedge g2) e <= e - d;
+  reg [1:0] e;  // on the chained gate; defined after two writes, so a wrong
+               // chain clock is observable under X power-on (Verilog) semantics
+  always @(posedge g2) e <= {e[0] ^ d[1], d[0]};
 
   reg [1:0] f;  // negedge register on a gated clock
   always @(negedge g1) f <= f ^ b;

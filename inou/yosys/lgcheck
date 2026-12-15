@@ -1374,7 +1374,38 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
     2>lgcheck_bmc.err >lgcheck_bmc.log
   bmc_status=$?
 
-  if grep -q "model found: FAIL" lgcheck_bmc.log; then
+  bmc_unconfirmed=""
+  if grep -q "model found: FAIL" lgcheck_bmc.log && [ "$bmc_init" = "-set-init-zero" ]; then
+    # Zero power-on state is a choice, not Verilog semantics: an unreset
+    # register starts X, and a netlist that stores it inverted (QN-mapped
+    # flops in an xlsynth/abc netlist) starts at the opposite value under the
+    # shared zero fill. Accept the counterexample only when it survives an
+    # X power-on: every uninitialized state undefined, gold X ignored (the
+    # miter's -ignore_gold_x), and the trigger itself required DEFINED 1 at
+    # the checked step so sat's X pessimism cannot refute either. A defined
+    # mismatch there holds for EVERY power-on state: a real refutation.
+    bmc_confirm_cmds=""
+    for ((t = bmc_start; t < bmc_start + LGCHECK_BMC_STEPS; t++)); do
+      bmc_confirm_cmds+="sat -seq ${t} ${BMC_RESET_STMT} -set-at ${t} trigger 1 -set-def-at ${t} trigger -prove trigger 0 -set-init-undef -enable_undef -set-def-inputs -show-ports miter; "
+    done
+    run_equiv_yosys --bmc -p "$(prepared_top_pair memory)
+                 miter -equiv -flatten -make_outputs -ignore_gold_x gold gate miter
+                 opt_dff -nodffe -nosdff miter
+                 clk2fflogic
+                 opt_clean
+                 async2sync
+                 dffunmap; proc; opt_clean
+                 hierarchy -top miter
+                 ${bmc_confirm_cmds}
+                 " \
+      2>lgcheck_bmc_x.err >lgcheck_bmc_x.log
+    if ! grep -q "model found: FAIL" lgcheck_bmc_x.log; then
+      bmc_unconfirmed=1
+    else
+      cp lgcheck_bmc_x.log lgcheck_bmc.log
+    fi
+  fi
+  if [ -z "$bmc_unconfirmed" ] && grep -q "model found: FAIL" lgcheck_bmc.log; then
     echo "WARN: bounded check found a mismatch within ${LGCHECK_BMC_STEPS} steps (see lgcheck_bmc.log)."
     echo "FAIL: circuits are not equivalent ${GATE} vs ${GOLD} with top:${fm_top}"
     exit 1
@@ -1393,7 +1424,9 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
   # bounded window". It is useful evidence, but it is NOT an equivalence proof:
   # a divergence can first appear at N+1. Keep going to the common
   # INCONCLUSIVE result; only the structural/inductive engines above may exit 0.
-  if [ "$(grep -c 'no model found: SUCCESS' lgcheck_bmc.log)" -eq "${LGCHECK_BMC_STEPS}" ]; then
+  if [ -n "$bmc_unconfirmed" ]; then
+    echo "INFO: the zero power-on counterexample (lgcheck_bmc.log) does not survive an X power-on (lgcheck_bmc_x.log); it depends on unreset state."
+  elif [ "$(grep -c 'no model found: SUCCESS' lgcheck_bmc.log)" -eq "${LGCHECK_BMC_STEPS}" ]; then
     echo "BMC: found no counterexample within ${LGCHECK_BMC_STEPS} steps top:${fm_top}; this bounded result is not a proof."
     if [ "$LGCHECK_INDUCT_AFTER_BMC" = 1 ] && [ -z "$bmc_defined_outputs" ]; then
       # Use the SAME global-clock model, defined inputs, initialization, and

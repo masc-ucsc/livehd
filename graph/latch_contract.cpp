@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -1464,6 +1465,200 @@ void drop_named_sink(const hhds::Node_class& n, std::string_view pin) {
   }
 }
 
+// The two non-constant operands of a one-bit And (a constant odd operand is the
+// slang reader's 1-bit width mask, i.e. identity); nullopt for anything else.
+std::optional<std::pair<hhds::Pin_class, hhds::Pin_class>> and2_operands(const hhds::Pin_class& p) {
+  if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p) || gu::bits_of(p) != 1) {
+    return std::nullopt;
+  }
+  const auto n = p.get_master_node();
+  if (gu::type_op_of(n) != Ntype_op::And) {
+    return std::nullopt;
+  }
+  std::vector<hhds::Pin_class> ops;
+  for (const auto& in : gu::inp_sink_drivers(n)) {
+    if (in.driver.is_const()) {
+      const auto& c = gu::const_of(in.driver);
+      if (!c.has_unknowns() && c.is_just_i64() && (c.to_just_i64() & 1) != 0) {
+        continue;
+      }
+      return std::nullopt;
+    }
+    if (gu::bits_of(in.driver) != 1) {
+      return std::nullopt;
+    }
+    ops.push_back(in.driver);
+  }
+  if (ops.size() != 2) {
+    return std::nullopt;
+  }
+  return std::make_pair(ops[0], ops[1]);
+}
+
+// The one non-constant operand of a one-bit `x & 1` (width mask); invalid
+// otherwise.
+hhds::Pin_class and1_operand(const hhds::Pin_class& p) {
+  if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p) || gu::bits_of(p) != 1 || gu::type_op_of(p.get_master_node()) != Ntype_op::And) {
+    return {};
+  }
+  hhds::Pin_class x;
+  int values = 0;
+  for (const auto& in : gu::inp_sink_drivers(p.get_master_node())) {
+    if (in.driver.is_const()) {
+      const auto& c = gu::const_of(in.driver);
+      if (!c.has_unknowns() && c.is_just_i64() && (c.to_just_i64() & 1) != 0) {
+        continue;
+      }
+      return {};
+    }
+    x = in.driver;
+    ++values;
+  }
+  return values == 1 && gu::bits_of(x) == 1 ? x : hhds::Pin_class{};
+}
+
+// Do `a` and `b` carry the same one-bit value up to identity wrappers and
+// double inversions?
+bool same_phase(const hhds::Pin_class& a, const hhds::Pin_class& b) {
+  const auto pa = resolve_phase(a);
+  const auto pb = resolve_phase(b);
+  return !pa.net.is_invalid() && !pb.net.is_invalid() && pa.inverted == pb.inverted && pa.net.get_class_index() == pb.net.get_class_index();
+}
+
+// x for a one-bit `EQ(x, 0)` / `Not(x)`; invalid otherwise (read-only).
+hhds::Pin_class not_operand(const hhds::Pin_class& p) {
+  if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p)) {
+    return {};
+  }
+  const auto n = p.get_master_node();
+  const auto op = gu::type_op_of(n);
+  if (op != Ntype_op::EQ && op != Ntype_op::Not) {
+    return {};
+  }
+  hhds::Pin_class x;
+  int values = 0;
+  bool zero = false;
+  for (const auto& in : gu::inp_sink_drivers(n)) {
+    if (op == Ntype_op::EQ && !zero && const_is(in.driver, 0)) {
+      zero = true;
+      continue;
+    }
+    x = in.driver;
+    ++values;
+  }
+  if (values != 1 || (op == Ntype_op::EQ && !zero) || x.is_const() || gu::bits_of(x) != 1) {
+    return {};
+  }
+  return x;
+}
+
+// The gate-level level-reset window (see lift_latch_level_resets): window
+// `!(!gate & !rst)` (resolved: an inverted two-operand And) and data
+// `V & !rst`, with `!rst` shared (up to wrappers and double inversions) by
+// both Ands and nothing else shared.
+struct Gate_level_reset {
+  hhds::Pin_class not_rst, not_gate, value;
+  bool set = false;      // reset value 1 (data `V | rst`); with a pin `value`, it holds !V
+  int const_value = -1;  // 0/1: V is that constant and `value` is unused
+};
+std::optional<Gate_level_reset> match_gate_level_reset(const hhds::Pin_class& enable, const hhds::Pin_class& din) {
+  if (enable.is_invalid() || din.is_invalid()) {
+    return std::nullopt;
+  }
+  const auto wph = resolve_phase(enable, /*stop_at_clock_cell=*/true);
+  if (!wph.inverted) {
+    return std::nullopt;
+  }
+  const auto win = and2_operands(wph.net);
+  if (!win) {
+    return std::nullopt;
+  }
+  const auto din_ph = resolve_phase(din);
+  int matches = 0;
+  Gate_level_reset m;
+  // A CONSTANT data bit (`0 & !rst`, a tied-off write data bit): the latch
+  // only ever stores that constant, so its value cannot say which window
+  // operand is the reset. Both splits are exact (open on either term stores
+  // the constant); take the gate to be the one operand whose literal is an
+  // And (a gated clock), the reset the other.
+  const int const_din = [&]() {
+    if (din_ph.net.is_invalid()) {
+      return -1;
+    }
+    if (din_ph.net.is_const()) {
+      const auto& c = gu::const_of(din_ph.net);
+      return c.has_unknowns() || !c.is_just_i64() ? -1 : static_cast<int>((c.to_just_i64() & 1) ^ (din_ph.inverted ? 1 : 0));
+    }
+    if (gu::is_graph_input_pin(din_ph.net) || gu::bits_of(din_ph.net) != 1 || gu::type_op_of(din_ph.net.get_master_node()) != Ntype_op::And) {
+      return -1;
+    }
+    for (const auto& in : gu::inp_sink_drivers(din_ph.net.get_master_node())) {
+      if (const_is(in.driver, 0)) {
+        return din_ph.inverted ? 1 : 0;
+      }
+    }
+    return -1;
+  }();
+  if (const_din >= 0) {
+    auto is_and_literal = [](const hhds::Pin_class& p) {
+      const auto ph = resolve_phase(p);
+      return !ph.net.is_invalid() && !ph.net.is_const() && !gu::is_graph_input_pin(ph.net) && gu::type_op_of(ph.net.get_master_node()) == Ntype_op::And;
+    };
+    const bool a_and = is_and_literal(win->first);
+    const bool b_and = is_and_literal(win->second);
+    if (a_and == b_and) {
+      return std::nullopt;
+    }
+    m = {a_and ? win->second : win->first, a_and ? win->first : win->second, {}};
+    m.const_value = const_din;
+    m.set = const_din == 1;
+    return m;
+  }
+  if (const auto dat = and2_operands(din_ph.net)) {
+    // `V & !rst` resets to 0; its inverted twin `!(!V & !rst)` = `V | rst` sets.
+    for (const auto& [wr, wg] : {
+             std::pair{ win->first, win->second},
+             std::pair{win->second,  win->first}
+    }) {
+      for (const auto& [dr, dv] : {
+               std::pair{ dat->first, dat->second},
+               std::pair{dat->second,  dat->first}
+      }) {
+        if (same_phase(wr, dr) && !same_phase(wg, dv)) {
+          ++matches;
+          m = {wr, wg, dv};
+        }
+      }
+    }
+    m.set = din_ph.inverted;
+  } else {
+    // A CONSTANT V folded away: the data is the reset literal alone, `!rst`
+    // (V = 1, resets to 0) or `rst` (V = 0, sets), possibly under a 1-bit
+    // width mask (`x & 1`).
+    auto lit = din_ph;
+    if (const auto one = and1_operand(din_ph.net); !one.is_invalid()) {
+      lit = resolve_phase(one);
+      lit.inverted = lit.inverted != din_ph.inverted;
+    }
+    for (const auto& [wr, wg] : {
+             std::pair{ win->first, win->second},
+             std::pair{win->second,  win->first}
+    }) {
+      const auto rph = resolve_phase(wr);
+      if (!lit.net.is_invalid() && !rph.net.is_invalid() && lit.net.get_class_index() == rph.net.get_class_index()) {
+        ++matches;
+        m = {wr, wg, {}};
+        m.const_value = lit.inverted == rph.inverted ? 1 : 0;  // din == !rst: V = 1
+        m.set = m.const_value == 0;
+      }
+    }
+  }
+  if (matches != 1 || same_phase(m.not_rst, m.not_gate)) {
+    return std::nullopt;
+  }
+  return m;
+}
+
 bool known_nonzero(const hhds::Pin_class& p) {
   if (!p.is_const()) {
     return false;
@@ -1473,6 +1668,8 @@ bool known_nonzero(const hhds::Pin_class& p) {
 }
 }  // namespace
 
+bool is_gate_level_reset_window(const hhds::Pin_class& enable, const hhds::Pin_class& din) { return match_gate_level_reset(enable, din).has_value(); }
+
 int lift_latch_level_resets(hhds::Graph* g) {
   if (g == nullptr) {
     return 0;
@@ -1481,6 +1678,9 @@ int lift_latch_level_resets(hhds::Graph* g) {
     hhds::Node_class latch;
     hhds::Pin_class rst, gate, open_value;
     bool active_low = false;
+    bool negate_gate = false;   // `gate` holds g's complement: enable = !gate
+    bool negate_value = false;  // `open_value` holds V's complement: din = !open_value
+    int const_value = -1;       // 0/1: din is that constant (open_value unused)
     Dlop reset_value;
     std::vector<hhds::Node_class> chain;
   };
@@ -1494,7 +1694,47 @@ int lift_latch_level_resets(hhds::Graph* g) {
     // a one-operand Or, ...) the rest of the pass trusts; an INVERTED result
     // would make the window the mux's complement, which is not this shape.
     const auto wph = resolve_phase(gu::get_driver_of_sink_name(n, "enable"), /*stop_at_clock_cell=*/true);
-    if (wph.inverted || gu::get_driver_of_sink_name(n, "posclk").is_known_false()) {
+    if (gu::get_driver_of_sink_name(n, "posclk").is_known_false()) {
+      continue;
+    }
+    if (wph.inverted) {
+      // THE GATE-LEVEL SPELLING of the same latch, as a mapped netlist reaches
+      // the checker once its cells are spliced (minion's write-commit latch on
+      // a reset-less Liberty latch cell, usyn): the window is
+      // `!(!gate & !rst)` = `gate | rst` and the data `V & !rst` (reset value
+      // 0) or `!(!V & !rst)` = `V | rst` (1). One-bit latches only; lifted as
+      // `reset_pin = !rst` with `negreset`, `enable = gate`.
+      if (gu::bits_of(n.get_driver_pin(0)) != 1) {
+        continue;
+      }
+      const auto gm = match_gate_level_reset(gu::get_driver_of_sink_name(n, "enable"), gu::get_driver_of_sink_name(n, "din"));
+      if (!gm) {
+        continue;
+      }
+      const auto not_rst = gm->not_rst;
+      const auto not_gate = gm->not_gate;
+      const auto value = gm->value;
+      Lift l;
+      l.latch = n;
+      l.rst = not_rst;
+      l.active_low = true;
+      l.open_value = value;
+      l.negate_value = gm->set && gm->const_value < 0;
+      l.const_value = gm->const_value;
+      if (l.negate_value) {
+        if (auto vp = not_operand(value); !vp.is_invalid()) {
+          l.open_value = vp;
+          l.negate_value = false;
+        }
+      }
+      l.reset_value = *Dlop::create_integer(gm->set ? 1 : 0);
+      if (auto gp = not_operand(not_gate); !gp.is_invalid()) {
+        l.gate = gp;
+      } else {
+        l.gate = not_gate;
+        l.negate_gate = true;
+      }
+      lifts.push_back(std::move(l));
       continue;
     }
     const auto em = two_arm_mux(wph.net);
@@ -1578,14 +1818,32 @@ int lift_latch_level_resets(hhds::Graph* g) {
     if (!fold) {
       continue;
     }
-    lifts.push_back({n, em->sel, gate, v_pin, rst_arm == 0, rv, chain});
+    lifts.push_back({n, em->sel, gate, v_pin, rst_arm == 0, false, false, -1, rv, chain});
   }
   for (auto& l : lifts) {  // never mutate while iterating the body
-    const auto din = rebuild_bit_select(*g, l.chain, l.open_value);
+    auto open_value = l.open_value;
+    if (l.const_value >= 0) {
+      open_value = gu::create_const(*g, *Dlop::create_integer(l.const_value));
+    } else if (l.negate_value) {
+      auto eq = gu::create_typed_node(*g, Ntype_op::EQ);
+      open_value.connect_sink(gu::setup_sink_pid(eq, 0));
+      gu::create_const(*g, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_pid(eq, 0));
+      open_value = eq.create_driver_pin(0);
+      gu::set_bits(open_value, 1);
+    }
+    const auto din = rebuild_bit_select(*g, l.chain, open_value);
     drop_named_sink(l.latch, "din");
     din.connect_sink(gu::setup_sink_by_name(l.latch, "din"));
     drop_named_sink(l.latch, "enable");
-    l.gate.connect_sink(gu::setup_sink_by_name(l.latch, "enable"));
+    auto gate = l.gate;
+    if (l.negate_gate) {
+      auto eq = gu::create_typed_node(*g, Ntype_op::EQ);
+      gate.connect_sink(gu::setup_sink_pid(eq, 0));
+      gu::create_const(*g, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_pid(eq, 0));
+      gate = eq.create_driver_pin(0);
+      gu::set_bits(gate, 1);
+    }
+    gate.connect_sink(gu::setup_sink_by_name(l.latch, "enable"));
     l.rst.connect_sink(gu::setup_sink_by_name(l.latch, "reset_pin"));
     gu::create_const(*g, l.reset_value).connect_sink(gu::setup_sink_by_name(l.latch, "initial"));
     gu::create_const(*g, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_by_name(l.latch, "async"));
@@ -1895,7 +2153,7 @@ uint8_t latch_window_at(const Node& latch, const Pin& root, bool level, const st
 // Window `!G` -- or `!G & rest`, a gate-complement window with data enables --
 // for a gate output G, and every reader of Q masked by G itself. See the header.
 template <typename Node, typename Pin>
-bool gated_latch_masked_off_impl(const Node& latch) {
+bool gated_latch_masked_off_impl(const Node& latch, const std::function<bool(const Node&)>& comb_cell) {
   if (latch.is_invalid() || gu::type_op_of(latch) != Ntype_op::Latch) {
     return false;
   }
@@ -1992,6 +2250,9 @@ bool gated_latch_masked_off_impl(const Node& latch) {
       }
       return latch_window_at(sn, g, /*level=*/false) == kCan0 ? 1 : 0;
     }
+    if (op == Ntype_op::Sub && comb_cell && !gu::is_graph_output_pin(sink) && comb_cell(sn)) {
+      return -1;  // a purely combinational cell (a mapped netlist's gate): walk through it
+    }
     if (op == Ntype_op::Fflop || op == Ntype_op::Memory || op == Ntype_op::Sub || gu::is_graph_output_pin(sink)) {
       return 0;  // state, an instance or a primary output observes Q directly
     }
@@ -2007,7 +2268,11 @@ bool gated_latch_masked_off_impl(const Node& latch) {
       return node.get_occurrence_index();
     }
   };
-  constexpr int kMaxCone = 4096;
+  // A mapped netlist spells the reader cone in one-bit cells: minion's
+  // multiplier operand latch (mpcnd_1p) feeds a Booth/Wallace array of well
+  // over 4096 gates before its falling-edge flops. The walk is linear in the
+  // cone, so the bound only guards against runaway cost.
+  constexpr int kMaxCone = 1 << 17;
   std::vector<Pin> work{q};
   absl::flat_hash_set<decltype(node_key(latch))> seen;
   int visits = 0;
@@ -2039,9 +2304,11 @@ bool gated_latch_masked_off_impl(const Node& latch) {
 
 }  // namespace
 
-bool gated_latch_masked_off(const hhds::Node_class& latch) { return gated_latch_masked_off_impl<hhds::Node_class, hhds::Pin_class>(latch); }
+bool gated_latch_masked_off(const hhds::Node_class& latch) { return gated_latch_masked_off_impl<hhds::Node_class, hhds::Pin_class>(latch, {}); }
 
-bool gated_latch_masked_off(const hhds::Occurrence_node& latch) { return gated_latch_masked_off_impl<hhds::Occurrence_node, hhds::Occurrence_pin>(latch); }
+bool gated_latch_masked_off(const hhds::Occurrence_node& latch, const std::function<bool(const hhds::Occurrence_node&)>& comb_cell) {
+  return gated_latch_masked_off_impl<hhds::Occurrence_node, hhds::Occurrence_pin>(latch, comb_cell);
+}
 
 bool gated_latch_closed_at(const hhds::Node_class& latch, const hhds::Pin_class& root, bool closed_level) {
   return latch_window_at(latch, root, closed_level) == kCan0;

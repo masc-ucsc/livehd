@@ -91,4 +91,16 @@ struct Lib_cell_prep_result {
 [[nodiscard]] Lib_cell_prep_result inline_clock_latch_enable_cells(const Lib_cell_models& sub_lib, hhds::Graph* top,
                                                                    const std::function<bool(const hhds::Graph*)>& is_boxed = {});
 
+// Splice every body-less `--lib` LATCH cell instance (a model holding exactly
+// one one-bit latch, active-high, its enable and data read straight from two
+// input ports) whose enable and data drivers in `g` form the gate-level
+// level-reset window `!(!gate & !rst)` / `V & !rst`
+// (latch_contract.hpp is_gate_level_reset_window). A reset-less Liberty latch
+// cell forces an RTL latch's level reset into that shape; spliced, the latch
+// sits in `g`'s body where lift_latch_level_resets puts the reset back on
+// reset_pin, which the phase schedule models. The spliced latch is named
+// after its instance (inline_sub_instance name_state) so state pairing keeps
+// its key. Nothing else is touched.
+[[nodiscard]] Lib_cell_prep_result inline_level_reset_latch_cells(const Lib_cell_models& sub_lib, hhds::Graph* g);
+
 }  // namespace livehd::lec
