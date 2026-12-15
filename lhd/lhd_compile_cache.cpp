@@ -878,26 +878,38 @@ std::vector<std::string> clean_units(const std::vector<Source_unit>& units, cons
   return clean;
 }
 
-// The one dotted-prefix ownership rule: `unit` owns `unit` and `unit.<x>`.
-bool name_within_unit(std::string_view name, std::string_view unit) {
-  return name == unit || (name.size() > unit.size() + 1 && name.substr(0, unit.size()) == unit && name[unit.size()] == '.');
+// compile_cache_unit_keys retains the sorted order of unit_body_keys.
+// Avoid scanning the entire source closure for every graph in the cache.
+auto find_unit(std::string_view name, const Result& res) {
+  const auto& keys = res.compile_cache_unit_keys;
+  const auto it = std::lower_bound(keys.begin(), keys.end(), name, [](const auto& row, std::string_view key) { return row.first < key; });
+  return it != keys.end() && it->first == name ? it : keys.end();
 }
 
 std::string owner_of(std::string_view artifact, const Result& res) {
-  std::string owner;
-  for (const auto& [unit, _] : res.compile_cache_unit_keys) {
-    if (name_within_unit(artifact, unit) && unit.size() > owner.size()) {
-      owner = unit;
+  // Try the exact name and then the longest dotted prefix with a nonempty suffix.
+  if (const auto it = find_unit(artifact, res); it != res.compile_cache_unit_keys.end()) {
+    return it->first;
+  }
+  auto prefix = artifact;
+  while (!prefix.empty()) {
+    const auto dot = prefix.rfind('.');
+    if (dot == std::string_view::npos) {
+      break;
+    }
+    prefix = prefix.substr(0, dot);
+    if (dot + 1 < artifact.size()) {
+      if (const auto it = find_unit(prefix, res); it != res.compile_cache_unit_keys.end()) {
+        return it->first;
+      }
     }
   }
-  return owner;
+  return {};
 }
 
 std::string key_of(std::string_view owner, const Result& res) {
-  for (const auto& [unit, key] : res.compile_cache_unit_keys) {
-    if (unit == owner) {
-      return key;
-    }
+  if (const auto it = find_unit(owner, res); it != res.compile_cache_unit_keys.end()) {
+    return it->second;
   }
   return {};
 }
@@ -2624,8 +2636,13 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
     }
   }
   if (stable_layout) {
+    bool inventory_changed = false;
     for (const auto& unit : units) {
       const auto& old = prior.units.at(unit.name);
+      // A comment can change the snapshot without changing any manifest
+      // field. Compare the recorded metadata before republishing the file.
+      inventory_changed |= old.semantic_hash != unit.semantic_hash || old.interface_hash != unit.interface_hash || old.path != unit.path
+                           || old.imports != unit.imports || old.import_bindings != unit.import_bindings;
       // ORDER IS LOAD-BEARING: publish the compact LNAST before its source
       // snapshot. A crash between the two then leaves NEW tree + OLD snapshot,
       // which the hit path refuses (byte mismatch -> honest reparse). The
@@ -2649,7 +2666,9 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
         }
       }
     }
-    publish_inventory();
+    if (inventory_changed) {
+      publish_inventory();
+    }
     (void)opts;
     (void)res;
     return;
@@ -2892,6 +2911,9 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
   const auto inventory = read_graph_inventory(res);
   if (inventory) {
     for (const auto& row : inventory->rows) {
+      if (row.inlined.empty()) {
+        continue;
+      }
       const auto caller = owner_of(row.name, res);
       if (caller.empty()) {
         continue;

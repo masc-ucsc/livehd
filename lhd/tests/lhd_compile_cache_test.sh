@@ -102,7 +102,9 @@ SIDE_SNAPSHOT_INODE=$(inode "$SCOPE/pyrope/$SIDE_SNAPSHOT") || fail "missing sid
 LEAF_LNAST_INODE=$(inode "$SCOPE/ln/${LEAF_SNAPSHOT%.prp}/tree.bin") || fail "missing leaf compact LNAST"
 
 # Byte-identical warm run: no parser redo and no lower/recipe/formal work.
+INVENTORY_INODE=$(inode "$SCOPE/inventory.json") || fail "missing cold inventory"
 compile "$W/warm.json"
+[ "$(inode "$SCOPE/inventory.json")" = "$INVENTORY_INODE" ] || fail "warm compile republished identical inventory"
 [ "$(field "$W/warm.json" incremental.compile.misses)" = 0 ] || fail "warm compile reported a miss"
 [ "$(field "$W/warm.json" incremental.compile.hits)" -ge 6 ] || fail "warm compile did not restore parse+graph units"
 has_phase "$W/warm.json" pass.upass && fail "warm compile reran upass"
@@ -158,6 +160,7 @@ p = Path(__import__('sys').argv[1])
 p.write_text("// comment-only edit\n" + p.read_text())
 PY
 compile "$W/comment.json"
+[ "$(inode "$SCOPE/inventory.json")" = "$INVENTORY_INODE" ] || fail "comment compile republished identical inventory"
 [ "$(field "$W/comment.json" incremental.compile.misses)" = 1 ] || fail "comment edit did not reparse exactly one file"
 has_phase "$W/comment.json" pass.upass && fail "comment edit unnecessarily reran upass"
 [ "$("$LHD" tool diff "lg:$W/cold_lg" "lg:$W/lg" --structural -q)" = identical ] || fail "comment-hit lg differs structurally from cold"
