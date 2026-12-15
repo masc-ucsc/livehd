@@ -54,7 +54,31 @@ def check_register_names():
     assert "registers ref 4/4 paired (100.0%), impl 4/4 — ref pairs by name 4, by structure 0" in stats, stats
 
 
+def color_profile(directory):
+    groups = json.loads((directory / "synth/synth_groups.json").read_text())
+    top = next(d for d in groups["definitions"] if d["module"] == groups["top"])
+    params = top["coloring"]["params"]
+    return {key: params[key] for key in ("mapper", "flop_to_flop", "convex", "max_gate", "deep_path", "deep_side", "boundary_wiring")}
+
+
+def partition(mapper, *settings):
+    directory = root / "colors"
+    run("synth", rtl, "--top", "alu", "--workdir", directory, "--stats", "--until", "pass.color",
+        "--set", f"synth.mapper={mapper}", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}",
+        *(arg for setting in settings for arg in ("--set", setting)))
+    return color_profile(directory)
+
+
 cold = run(*args, "--result-json", root / "cold.json")
+protected = dict(mapper="usyn", flop_to_flop=False, convex=True, max_gate=1000, deep_path=30, deep_side=5, boundary_wiring=True)
+assert color_profile(work) == protected
+assert partition("bsyn", "synth.partition=coarse", "synth.backsynth.seed=native") == protected
+assert partition("bsyn", "pass.color.synth.max_gate=4000") == dict(protected, max_gate=4000)
+ordinary = dict(mapper="usyn", flop_to_flop=True, convex=False, max_gate=30000, deep_path=60, deep_side=10, boundary_wiring=False)
+assert partition("bsyn", "synth.partition=auto") == ordinary
+assert partition("usyn") == ordinary
+assert partition("bsyn", "synth.partition=fine") == dict(ordinary, mapper="abc", flop_to_flop=False)
+assert partition("abc") == dict(ordinary, flop_to_flop=False, convex=True)
 check_register_names()
 search = json.loads((root / "cold.json").read_text())["qor"]["bsyn"]
 assert search["selected"]["timed_endpoints"] >= search["seed"]["timed_endpoints"] > 0, search

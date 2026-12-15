@@ -181,7 +181,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
                  : region_options.adder == Adder::sklansky                         ? usyn::Chain_prefix::sklansky
                                                                                    : usyn::Chain_prefix::ripple;
       }
-      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), base_.backsynth_seed, work, reason, base_.backsynth_dup, chains);
+      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), base_.backsynth_seed, work, reason, chains);
     }
     if (!seed) {
       resume();

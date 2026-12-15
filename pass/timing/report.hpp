@@ -72,6 +72,9 @@ struct Report_inputs {
   std::string virtual_input_buffer;
   uint32_t virtual_input_fanout = 16;
   std::vector<std::string> virtual_input_strengths;  // the other buffer strengths the realization may use
+  // Time each of those trees with its most urgent loads on the root, as the realization builds it
+  // (Wire_model::virtual_deadline). false: every load behind all the levels of a balanced tree.
+  bool virtual_deadline = false;
   // Per-net deferred data fanout. Zero keeps the physical connection
   // (e.g. a clock). Recompute after every hierarchy rebind.
   std::function<std::vector<uint32_t>(const Bound_graph&, const Fanout_binding&)> virtual_data_limits;

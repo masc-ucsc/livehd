@@ -519,6 +519,23 @@ void write_pretty_qor(const std::string& qor_json, bool stats) {
     } else if (kind == "technology-map") {
       rendered = write_pretty_tmap(d, stats);
     } else if (kind == "synth") {
+      if (d.HasMember("place") && d["place"].IsObject() && d["place"].HasMember("global_route")) {
+        const auto& route = d["place"]["global_route"];
+        std::print("  global route {}  buffers {} ({})", json_str(route, "verdict"), json_str(route, "buffer_realization"),
+                   route["inserted_buffers"].GetUint());
+        if (route.HasMember("capacity")) {
+          const auto& capacity = route["capacity"];
+          std::print("  overflow {} tracks on {} edges  disconnected {}", capacity["overflow_tracks"].GetUint64(), capacity["overflow_edges"].GetUint64(),
+                     capacity["unrouted"].GetUint64());
+        }
+        if (route.HasMember("power_grid_budget") && !route["power_grid_budget"].GetBool()) {
+          std::print("  congestion excludes power grid");
+        }
+        if (route["timing_excludes_ties"].GetBool()) {
+          std::print("  timing and congestion exclude {} untied loads", route["untied_loads"].GetUint64());
+        }
+        std::print("\n");
+      }
       // Logical selection, optional mapping and optional STA have separate
       // reports. Render each just as its standalone pass would.
       rendered = true;

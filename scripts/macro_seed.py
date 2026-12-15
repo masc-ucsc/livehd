@@ -85,14 +85,20 @@ def trial(options, study, name, seed, state=None):
         row["input_state"] = str(state)
     try:
         data = json.loads(result.read_text())
+        qor = data.get("qor", {}).get("place", {})
+        gate = qor.get("legroute", {}).get("failure", {}).get("failed")
+        route = qor.get("global_route", {})
+        row["route_gate"] = route.get("verdict", {True: "failed", False: "passed", None: "unmeasured"}[gate])
+        if route:
+            row["global_route"] = route
         if rc or data["status"] != "pass":
             raise ValueError(data.get("error", {}).get("message", "incomplete synth"))
         row["design"] = data["qor"]["top"]
-        qor = data["qor"]["place"]
-        unit = {"s": 1e12, "ms": 1e9, "us": 1e6, "ns": 1e3, "ps": 1, "fs": 1e-3}[qor["time_unit"]]
-        row.update(wns_ps=qor["wns"] * unit, tns_ps=qor["tns"] * unit, hpwl_um=qor.get("hpwl_um"))
-        gate = qor.get("legroute", {}).get("failure", {}).get("failed")
-        row["route_gate"] = {True: "failed", False: "passed", None: "unmeasured"}[gate]
+        if data.get("steps", {}).get("stopped_after") == "global_router":
+            row.update(wns_ps=route.get("wns_ps"), tns_ps=route.get("tns_ps"), hpwl_um=qor.get("hpwl_um"))
+        else:
+            unit = {"s": 1e12, "ms": 1e9, "us": 1e6, "ns": 1e3, "ps": 1, "fs": 1e-3}[qor["time_unit"]]
+            row.update(wns_ps=qor["wns"] * unit, tns_ps=qor["tns"] * unit, hpwl_um=qor.get("hpwl_um"))
         if not all(finite(row[k]) for k in ("wns_ps", "tns_ps")):
             raise ValueError("unconstrained or nonfinite slack")
         if name != "free":

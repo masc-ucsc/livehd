@@ -44,12 +44,10 @@ struct Backseed {
 enum class Seed_proof { proven, different, invalid, undecided };
 Seed_proof prove_backseed(const synth::Lnet& source, const synth::Cell_netlist& mapped, const synth::Cell_library& cells);
 
-// `duplication` lets the balance of a direct seed cross that many shared gates on the deepest paths. The caller
-// times the mapped result against the seed without it. `chains` is the network a chain read at every stage gets
-// (a fixed-priority grant, a first-free search): it follows the adder architecture of the run.
+// A direct seed never copies a gate. `chains` is the network a chain read at every stage gets (a fixed-priority
+// grant, a first-free search): it follows the adder architecture of the run.
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
-                                         usyn::Budget& work, std::string& reason, uint32_t duplication = 0,
-                                         usyn::Chain_prefix chains = usyn::Chain_prefix::ripple);
+                                         usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains = usyn::Chain_prefix::ripple);
 
 }  // namespace livehd::bsyn
 

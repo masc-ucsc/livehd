@@ -21,6 +21,7 @@ struct Technology {
   liberty::Cell_library cells;
   uint64_t content_hash = 0;
   Technology(const std::vector<std::string>& paths, const std::string& lib, const std::array<std::string, 2>& ties = {});
+  void check_clock_sinks(const std::map<std::string, std::string>& instances, std::string extra_liberty) const;
   std::shared_ptr<const liberty::timing::Library> clock_library(std::string extra_liberty = {}) const;
 
 private:

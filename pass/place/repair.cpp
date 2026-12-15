@@ -84,7 +84,16 @@ std::vector<Pin> sinks(Pin driver) {
   }
   return result;
 }
-Inventory inventory(const Options& options, const physical::Technology& tech) {
+Inventory inventory(const Options& options, const physical::Technology& tech, const physical::Floorplan* frame) {
+  Multirow_options controls;
+  controls.access = options.row_access ? &*options.row_access : nullptr;
+  controls.templates = &options.multirow_templates;
+  if (!frame) {
+    frame = options.previous.get();
+  }
+  if (frame) {
+    controls.core_origins = first_core_rows(*frame);
+  }
   Inventory result;
   const routing::Row_pin_access access(tech, options.legroute_options.route_layers);
   for (auto cell : options.technology().cells.combinational) {
@@ -94,7 +103,8 @@ Inventory inventory(const Options& options, const physical::Technology& tech) {
     const auto& macro = tech.macros.at(cell.name);
     std::vector<std::string_view> pins(cell.inputs.begin(), cell.inputs.end());
     pins.emplace_back(cell.output);
-    if (!macro.klass.starts_with("CORE") || !access.allows(macro, pins)) {
+    if (!macro.klass.starts_with("CORE") || !access.allows(macro, pins)
+        || (frame && !frame->rows.empty() && !has_compatible_rows(tech, *frame, cell.name, controls))) {
       continue;
     }
     result.emplace(cell.name, std::move(cell));
@@ -2001,9 +2011,9 @@ static auto owner_limits(const Options& options, hhds::Graph& graph) {
   return limits;
 }
 
-Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds::Graph& graph) {
+Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds::Graph& graph, const physical::Floorplan* frame) {
   const auto& tech = options.technology().lef;
-  const auto cells = inventory(options, tech);
+  const auto cells = inventory(options, tech, frame);
   const Buffer* best = nullptr;
   for (const auto& [name, cell] : cells) {
     if (identity(cell) && !matches_dont_use(name, options) && (!cell.max_fanout || *cell.max_fanout >= 2) && (!best || cell.area < best->area)) {
@@ -2526,7 +2536,7 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
   using namespace detail;
   const auto start = std::chrono::steady_clock::now();
   const auto& tech = options.technology().lef;
-  const auto cells = inventory(options, tech);
+  const auto cells = inventory(options, tech, &initial.floorplan);
   if (!options.full || !initial.graph) {
     throw std::invalid_argument("a window edit needs a legal full placement");
   }
@@ -3131,7 +3141,7 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
     return result;
   }
   const auto& tech = options.technology().lef;
-  const auto cells = inventory(options, tech);
+  const auto cells = inventory(options, tech, &result.placed.floorplan);
   const bool protect_reset = options.reset_after_gr || !pcrs_active(options);
   const auto protected_names
       = protected_buffers(*result.placed.graph, cells, scan_special_pins(options.technology().cells, protect_reset), protect_reset, options.control_ports);
@@ -3582,9 +3592,9 @@ struct Floorplan_library {
   Special_pins special;
   const std::vector<liberty::Output_drive>& drives;
 };
-static Floorplan_library read_floorplan_library(const Options& options) {
+static Floorplan_library read_floorplan_library(const Options& options, const physical::Floorplan& frame) {
   const auto& technology = options.technology();
-  return {technology.lef, inventory(options, technology.lef), scan_special_pins(technology.cells, true), technology.cells.drives};
+  return {technology.lef, inventory(options, technology.lef, &frame), scan_special_pins(technology.cells, true), technology.cells.drives};
 }
 std::set<std::string> reset_timing_cuts(const Result& state) {
   std::set<std::string> cuts;
@@ -3809,7 +3819,7 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
 }
 Floorplan_resize resize_floorplan(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
                                   const std::function<void(Result&)>& refresh, const std::map<std::string, double>* width_limits) {
-  return resize_floorplan(state, options, before, evaluate, refresh, read_floorplan_library(options), width_limits);
+  return resize_floorplan(state, options, before, evaluate, refresh, read_floorplan_library(options, state.floorplan), width_limits);
 }
 Floorplan_resize resize_at_global_route(Result& placed, const Options& options, const Timing_feedback& before, const Evaluate& evaluate) {
   if (!placed.buffer_plan || !placed.stable_global_route || before.ranking_only || !before.has_pins()) {
@@ -3826,7 +3836,7 @@ Floorplan_resize resize_at_global_route(Result& placed, const Options& options, 
     state.parasitics = placed.parasitics;
     refresh_changed_parasitics(state, placed.floorplan, options);
   };
-  const auto library = read_floorplan_library(options);
+  const auto library = read_floorplan_library(options, placed.floorplan);
   auto sized = resize_floorplan(trial, options, before, evaluate, refresh, library, &widths, 32);
   sized.batches = sized.proposed != 0;
   if (!sized.accepted && sized.proposed > 4) {
@@ -3840,7 +3850,7 @@ Floorplan_resize resize_at_global_route(Result& placed, const Options& options, 
   }
   auto guide_options = options;
   auto& routing = guide_options.legroute_options;
-  routing.buffer_drive = global_buffer_drive(options, *trial.graph);
+  routing.buffer_drive = global_buffer_drive(options, *trial.graph, &trial.floorplan);
   routing.retained_guides = placed.buffer_plan;
   routing.keep_edge_capacity = true;
   routing.rescue_pops = options.legroute_rescue_pops;
@@ -3858,7 +3868,7 @@ Floorplan_resize resize_at_global_route(Result& placed, const Options& options, 
 }
 Floorplan_resize repair_floorplan(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
                                   const std::function<void(Result&)>& refresh) {
-  const auto scanned = read_floorplan_library(options);
+  const auto scanned = read_floorplan_library(options, state.floorplan);
   const auto& tech = scanned.tech;
   const auto& cells = scanned.cells;
   auto result = resize_floorplan(state, options, before, evaluate, refresh, scanned);
@@ -4265,7 +4275,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
   Repair_result result;
   result.placed = std::move(initial);
   const auto& tech = options.technology().lef;
-  const auto cells = inventory(options, tech);
+  const auto cells = inventory(options, tech, &result.placed.floorplan);
   auto score = prior_timing && !prior_timing->ranking_only ? std::move(*prior_timing) : evaluate(result.placed);
   // With pass.pcrs a reset is data behind its tree: repair splits the tree's long nets and resizes its cells like
   // any other, on real RC and slack (pcrs sizes for load, and knows neither the wire resistance nor the slack).

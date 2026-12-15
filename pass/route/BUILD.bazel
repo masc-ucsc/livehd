@@ -71,3 +71,11 @@ cc_test(
     data = ["//inou/lefdef:test_data"],
     deps = [":route", ":route_tech", "//inou/lefdef:inou_lefdef", "@googletest//:gtest_main"],
 )
+
+cc_test(
+    name = "lhdfake2n_smoke",
+    size = "small",
+    srcs = ["lhdfake2n_smoke.cpp"],
+    data = ["//tech/lhdfake2n:base", "//tech/lhdfake2n:mixed", "//tech/lhdfake2n:renamed"],
+    deps = [":route", ":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:multirow", "@googletest//:gtest_main"],
+)

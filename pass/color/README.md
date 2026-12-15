@@ -2,7 +2,10 @@
 
 `lhd synth` uses `pass.color.synth.mode=cones`. Colors partition mapped
 regions and are also reused as placement groups. The predicted-AIG budget
-(`max_gate`, default 30000) measures synthesis work, not SRAM area.
+(`max_gate`) measures synthesis work. It defaults to 30000 except for the
+[BSYN coarse profile](../../synth/bsyn/README.md#color-boundaries), which
+uses 1000 with convex merging, 30% path and 5% side thresholds, and
+boundary wiring. Explicit `pass.color.synth.*` settings take precedence.
 
 Clock and reset control closures are protected when `ctrl_cones` is enabled
 (the ABC profile). Their roles come from native state pins and Liberty

@@ -69,7 +69,7 @@ struct Repair_result {
 // rebuild these trees on timing like any other.
 void refresh_changed_parasitics(Result& placed, const physical::Floorplan& before, const Options& options);
 void sync_signal_terminal_nets(physical::Floorplan& frame);
-Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds::Graph& graph);
+Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds::Graph& graph, const physical::Floorplan* frame = nullptr);
 void add_fork_drives(const Options& options, Legroute_options::Buffer_drive& drive);
 struct Physical_size;
 // Recheck the buffer budget on the clocked frame. Only movable logic may relieve a local site or pin shortage.

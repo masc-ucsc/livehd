@@ -1812,6 +1812,9 @@ void Engine::compute_loads() {
 void Engine::plan_virtual_trees() {
   virtual_count_ = 0;
   virtual_area_ = 0;
+  virt_kept_.clear();
+  virt_kept_count_ = 0;
+  virt_ordered_ = false;
   if (wire_.net_virtual.empty()) {
     return;
   }
@@ -1824,242 +1827,344 @@ void Engine::plan_virtual_trees() {
   virt_levels_.assign(netlist_.nets(), 0);
   virt_buffer_.assign(netlist_.nets(), no_index);
   virt_isolated_.assign(netlist_.nets(), 0);
+  virt_cells_.assign(netlist_.nets(), 0);
   virt_delay_.assign(arrival_.size(), std::numeric_limits<float>::quiet_NaN());
   virt_stage_load_.assign(netlist_.nets() * C * stride, 0.f);
   direct_load_.assign(netlist_.nets() * C, 0.f);
   for (uint32_t net = 0; net < nets; ++net) {
-    const auto &vt = wire_.net_virtual[net];
-    if (vt.buffer_type == no_index || vt.buffer_type >= types_.types()) {
+    plan_virtual_tree(net, false);
+  }
+  total_virtual_trees();
+}
+
+void Engine::total_virtual_trees() {
+  virtual_count_ = 0;
+  virtual_area_ = 0;
+  for (size_t net = 0; net < virt_cells_.size(); ++net) {
+    if (const auto count = virt_cells_[net]) {
+      virtual_count_ += count;
+      virtual_area_ += static_cast<double>(count) * types_.type(virt_buffer_[net]).area;
+    }
+  }
+}
+
+// One net of plan_virtual_trees. A replan keeps the decision that the net is a
+// tree and plans it again around the sinks now kept on its root.
+Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
+  const size_t C = corners_, stride = max_virtual_levels + 1;
+  const auto& vt = wire_.net_virtual[net];
+  if (vt.buffer_type == no_index || vt.buffer_type >= types_.types()) {
+    return {};
+  }
+  const auto driver = netlist_.driver_of(net);
+  if (driver == no_index || clock_pin_[driver] != 0) {
+    return {};
+  }
+  const auto dcell = netlist_.cell_of(driver);
+  const auto dtype = netlist_.type_of(dcell);
+  const bool port_driver = dtype == Cell_types::input_port_type;
+  if (dtype == Cell_types::output_port_type || (port_driver && !vt.allow_repeaters)) {
+    return {};
+  }
+  const auto dlocal = netlist_.local_of(driver);
+  // The buffer's input pin and its one delay arc.
+  const Arc* barc = nullptr;
+  for (const auto& arc : types_.arcs(vt.buffer_type)) {
+    if (arc.kind == Arc_kind::combinational) {
+      barc = &arc;
+      break;
+    }
+  }
+  if (!barc) {
+    return {};
+  }
+  // The sinks the tree reaches, and those kept on the root (order_virtual_trees).
+  size_t sinks = 0, kept = 0;
+  float sink_cap[32]{}, kept_cap[32]{};
+  float far_wire = 0;
+  for (const auto sink : netlist_.sinks_of(net)) {
+    if (netlist_.untimed(sink)) {
       continue;
     }
-    const auto driver = netlist_.driver_of(net);
-    if (driver == no_index || clock_pin_[driver] != 0) {
+    const bool keep = sink < virt_kept_.size() && virt_kept_[sink] != 0;
+    ++(keep ? kept : sinks);
+    const auto type = netlist_.type_of(netlist_.cell_of(sink));
+    for (size_t k = 0; k < C; ++k) {
+      (keep ? kept_cap : sink_cap)[k] += type == Cell_types::output_port_type ? port_load_[netlist_.cell_of(sink)]
+                                                                              : std::max(types_.pin_cap(type, netlist_.local_of(sink), k, 0),
+                                                                                         types_.pin_cap(type, netlist_.local_of(sink), k, 1));
+    }
+    far_wire = std::max(far_wire, wire_delay(sink, 0));
+  }
+  const auto fanout = std::max<uint32_t>(2, vt.fanout);
+  if (sinks == 0 || (!replan && !vt.allow_repeaters && sinks <= fanout)) {
+    return {};
+  }
+  // Over the driver's limits as a direct net?
+  // The global planner also splits high-fanout primary inputs and strong
+  // drivers that meet their Liberty limits. Use the same discrete fanout
+  // threshold for them.
+  bool over = replan || (vt.allow_repeaters && sinks > fanout);
+  for (size_t k = 0; !port_driver && k < C && !over; ++k) {
+    const float load = load_[net * C + k];
+    const float cap_lim = types_.max_capacitance(dtype, dlocal, k);
+    const float tran_lim = types_.max_transition(dtype, dlocal, k);
+    if (cap_lim != inf && cap_lim > 0 && load > cap_lim) {
+      over = true;
+      break;
+    }
+    if (tran_lim == inf || tran_lim <= 0) {
       continue;
     }
-    const auto dcell = netlist_.cell_of(driver);
-    const auto dtype = netlist_.type_of(dcell);
-    const bool port_driver = dtype == Cell_types::input_port_type;
-    if (dtype == Cell_types::output_port_type ||
-        (port_driver && !vt.allow_repeaters)) {
-      continue;
-    }
-    const auto dlocal = netlist_.local_of(driver);
-    // The buffer's input pin and its one delay arc.
-    const Arc *barc = nullptr;
-    for (const auto &arc : types_.arcs(vt.buffer_type)) {
-      if (arc.kind == Arc_kind::combinational) {
-        barc = &arc;
-        break;
-      }
-    }
-    if (!barc) {
-      continue;
-    }
-    size_t sinks = 0;
-    float sink_cap[32]{};
-    float far_wire = 0;
-    for (const auto sink : netlist_.sinks_of(net)) {
-      if (netlist_.untimed(sink)) {
+    for (const auto& arc : types_.arcs_into(dtype, dlocal)) {
+      if (!arc_enabled(dcell, arc)) {
         continue;
       }
-      ++sinks;
-      const auto type = netlist_.type_of(netlist_.cell_of(sink));
-      for (size_t k = 0; k < C; ++k) {
-        sink_cap[k] +=
-            type == Cell_types::output_port_type
-                ? port_load_[netlist_.cell_of(sink)]
-                : std::max(types_.pin_cap(type, netlist_.local_of(sink), k, 0),
-                           types_.pin_cap(type, netlist_.local_of(sink), k, 1));
-      }
-      far_wire = std::max(far_wire, wire_delay(sink, 0));
-    }
-    const auto fanout = std::max<uint32_t>(2, vt.fanout);
-    if (sinks == 0 || (!vt.allow_repeaters && sinks <= fanout)) {
-      continue;
-    }
-    // Over the driver's limits as a direct net?
-    // The global planner also splits high-fanout primary inputs and strong
-    // drivers that meet their Liberty limits. Use the same discrete fanout
-    // threshold for them.
-    bool over = vt.allow_repeaters && sinks > fanout;
-    for (size_t k = 0; !port_driver && k < C && !over; ++k) {
-      const float load = load_[net * C + k];
-      const float cap_lim = types_.max_capacitance(dtype, dlocal, k);
-      const float tran_lim = types_.max_transition(dtype, dlocal, k);
-      if (cap_lim != inf && cap_lim > 0 && load > cap_lim) {
-        over = true;
-        break;
-      }
-      if (tran_lim == inf || tran_lim <= 0) {
+      if (!timed_arc(arc)) {
         continue;
       }
-      for (const auto &arc : types_.arcs_into(dtype, dlocal)) {
-        if (!arc_enabled(dcell, arc)) {
+      for (unsigned t = 0; t < 2 && !over; ++t) {
+        const auto slew_table = types_.table(arc, k, 1, t);
+        if (slew_table == no_index) {
           continue;
         }
-        if (!timed_arc(arc)) {
-          continue;
-        }
-        for (unsigned t = 0; t < 2 && !over; ++t) {
-          const auto slew_table = types_.table(arc, k, 1, t);
-          if (slew_table == no_index) {
-            continue;
-          }
-          const float out = std::max(
-              0.f, types_.lookup(slew_table, Query{10.f, load, 0.f, 0.f}));
-          const float far =
-              ramp_through_pole(out, far_wire, types_.slew_measure(k)).second;
-          over = out > tran_lim || far > tran_lim;
-        }
-        break; // the first timed arc stands for the drive
+        const float out = std::max(0.f, types_.lookup(slew_table, Query{10.f, load, 0.f, 0.f}));
+        const float far = ramp_through_pole(out, far_wire, types_.slew_measure(k)).second;
+        over = out > tran_lim || far > tran_lim;
       }
+      break;  // the first timed arc stands for the drive
     }
-    // Compare the direct Elmore delay of the longest branch of the extracted
-    // Steiner RC tree to the cost of driving repeated segments. For m equal
-    // segments the wire delay scales as 1/m and each added stage costs one
-    // characterized loaded buffer delay.
-    size_t repeaters = 0;
-    if (vt.allow_repeaters && far_wire > 0) {
-      const auto table = types_.table(*barc, 0, 0, 0);
-      if (table != no_index) {
-        const float cin =
-            std::max(types_.pin_cap(vt.buffer_type, barc->from, 0, 0),
-                     types_.pin_cap(vt.buffer_type, barc->from, 0, 1));
-        const float stage = types_.lookup(
-            table, Query{0.f, cin + sink_cap[0] / sinks, 0.f, 0.f});
-        float best_delay = far_wire;
-        for (size_t m = 2; stage > 0 && m <= max_virtual_levels + 1; ++m) {
-          const float delay = far_wire / m + (m - 1) * stage;
-          if (delay < best_delay) {
-            best_delay = delay;
-            repeaters = m - 1;
-          }
+  }
+  // Compare the direct Elmore delay of the longest branch of the extracted
+  // Steiner RC tree to the cost of driving repeated segments. For m equal
+  // segments the wire delay scales as 1/m and each added stage costs one
+  // characterized loaded buffer delay.
+  size_t repeaters = 0;
+  if (vt.allow_repeaters && far_wire > 0) {
+    const auto table = types_.table(*barc, 0, 0, 0);
+    if (table != no_index) {
+      const float cin = std::max(types_.pin_cap(vt.buffer_type, barc->from, 0, 0), types_.pin_cap(vt.buffer_type, barc->from, 0, 1));
+      const float stage = types_.lookup(table, Query{0.f, cin + sink_cap[0] / sinks, 0.f, 0.f});
+      float best_delay = far_wire;
+      for (size_t m = 2; stage > 0 && m <= max_virtual_levels + 1; ++m) {
+        const float delay = far_wire / m + (m - 1) * stage;
+        if (delay < best_delay) {
+          best_delay = delay;
+          repeaters = m - 1;
         }
-      }
-    }
-    if (!over && !repeaters) {
-      continue;
-    }
-    const auto tree =
-        Virtual_tree::plan(static_cast<double>(sinks), fanout,
-                           vt.allow_repeaters, repeaters, max_virtual_levels);
-    const auto levels = tree.levels;
-    const auto stage_load = [&](size_t k, float cin, size_t j) {
-      const float wire_cap =
-          wire_.net_cap_ff.empty() ? 0.f : wire_.net_cap_ff[net * C + k];
-      return tree.load(j, cin, sink_cap[k], wire_cap);
-    };
-    const auto input_cap = [&](uint32_t type, const Arc &arc, size_t k) {
-      return std::max(types_.pin_cap(type, arc.from, k, 0),
-                      types_.pin_cap(type, arc.from, k, 1));
-    };
-    // The realization picks the strength of each stage and shields a weak
-    // source behind one buffer at the root. Time the tree the same way: of the
-    // strengths it may use, with and without that stage, the one whose
-    // characterized delays (the source into its load, then every buffer level)
-    // add up to the least.
-    auto btype = vt.buffer_type;
-    bool isolated = false;
-    if (vt.allow_repeaters && !wire_.virtual_strengths.empty()) {
-      const Arc *darc = nullptr;
-      for (const auto &arc : port_driver ? std::span<const Arc>{}
-                                         : types_.arcs_into(dtype, dlocal)) {
-        if (arc_enabled(dcell, arc) && timed_arc(arc)) {
-          darc = &arc;
-          break;
-        }
-      }
-      const auto through = [&](const Arc &arc, float slew, float load) {
-        float delay = 0, out = 0;
-        for (unsigned t = 0; t < 2; ++t) {
-          const Query q{slew, load, 0.f, 0.f};
-          if (const auto table = types_.table(arc, 0, 0, t);
-              table != no_index) {
-            delay = std::max(delay, types_.lookup(table, q));
-          }
-          if (const auto table = types_.table(arc, 0, 1, t);
-              table != no_index) {
-            out = std::max(out, types_.lookup(table, q));
-          }
-        }
-        return std::pair{delay, out};
-      };
-      float best = inf;
-      const auto consider = [&](uint32_t type) {
-        if (type >= types_.types()) {
-          return;
-        }
-        const Arc *arc = nullptr;
-        for (const auto &a : types_.arcs(type)) {
-          if (a.kind == Arc_kind::combinational) {
-            arc = &a;
-            break;
-          }
-        }
-        if (!arc || types_.table(*arc, 0, 0, 0) == no_index) {
-          return;
-        }
-        const float cin = input_cap(type, *arc, 0);
-        const float cap_lim = types_.max_capacitance(type, arc->to, 0);
-        for (unsigned shield = 0; shield < 2; ++shield) {
-          if (shield && (!darc || levels >= max_virtual_levels)) {
-            break;
-          }
-          float slew = 10.f, delay = 0;
-          if (darc) {
-            std::tie(delay, slew) =
-                through(*darc, slew, shield ? cin : stage_load(0, cin, 0));
-          }
-          for (size_t j = shield ? 0 : 1; j <= levels; ++j) {
-            const float load = stage_load(0, cin, j);
-            const auto [d, sl] = through(*arc, slew, load);
-            delay +=
-                d +
-                (cap_lim != inf && cap_lim > 0 && load > cap_lim ? 1e6f : 0.f);
-            slew = sl;
-          }
-          if (delay < best) {
-            best = delay;
-            btype = type;
-            barc = arc;
-            isolated = shield != 0;
-          }
-        }
-      };
-      consider(vt.buffer_type);
-      for (const auto type : wire_.virtual_strengths) {
-        if (type != vt.buffer_type) {
-          consider(type);
-        }
-      }
-    }
-    const size_t first = isolated ? 1 : 0;
-    virt_levels_[net] = static_cast<uint8_t>(levels + first);
-    virt_buffer_[net] = btype;
-    virt_isolated_[net] = isolated;
-    // Count from the leaves back toward the source. A shielding stage
-    // and any single-branch repeaters each cost a full cell.
-    size_t count = first, loads = sinks;
-    for (size_t j = 0; j < levels; ++j) {
-      loads = static_cast<size_t>(std::ceil(loads / tree.branch));
-      count += loads;
-    }
-    virtual_count_ += count;
-    virtual_area_ += static_cast<double>(count) * types_.type(btype).area;
-    for (size_t k = 0; k < C; ++k) {
-      direct_load_[net * C + k] = load_[net * C + k];
-    }
-    for (size_t k = 0; k < C; ++k) {
-      const float cin = input_cap(btype, *barc, k);
-      if (isolated) {
-        virt_stage_load_[(net * C + k) * stride] = cin;
-      }
-      for (size_t j = 0; j <= levels; ++j) {
-        virt_stage_load_[(net * C + k) * stride + j + first] =
-            stage_load(k, cin, j);
       }
     }
   }
+  if (!over && !repeaters) {
+    return {};
+  }
+  const auto tree = Virtual_tree::plan(static_cast<double>(sinks), fanout, vt.allow_repeaters, repeaters, max_virtual_levels);
+  const auto levels = tree.levels;
+  const auto stage_load = [&](size_t k, float cin, size_t j) {
+    const float wire_cap = wire_.net_cap_ff.empty() ? 0.f : wire_.net_cap_ff[net * C + k];
+    return tree.load(j, cin, sink_cap[k], wire_cap) + (j == 0 ? kept_cap[k] : 0.f);
+  };
+  const auto input_cap
+      = [&](uint32_t type, const Arc& arc, size_t k) { return std::max(types_.pin_cap(type, arc.from, k, 0), types_.pin_cap(type, arc.from, k, 1)); };
+  // The realization picks the strength of each stage and shields a weak
+  // source behind one buffer at the root. Time the tree the same way: of the
+  // strengths it may use, with and without that stage, the one whose
+  // characterized delays (the source into its load, then every buffer level)
+  // add up to the least.
+  auto btype = vt.buffer_type;
+  bool isolated = false;
+  // What the chosen tree costs by the same sum: the source into its load, and
+  // from the source's input to a sink behind every level.
+  Virtual_plan plan{true, 0.f, 0.f, static_cast<uint32_t>(tree.branch)};
+  {
+    const bool select = vt.allow_repeaters && !wire_.virtual_strengths.empty();
+    const Arc* darc = nullptr;
+    for (const auto& arc : port_driver ? std::span<const Arc>{} : types_.arcs_into(dtype, dlocal)) {
+      if (arc_enabled(dcell, arc) && timed_arc(arc)) {
+        darc = &arc;
+        break;
+      }
+    }
+    const auto through = [&](const Arc& arc, float slew, float load) {
+      float delay = 0, out = 0;
+      for (unsigned t = 0; t < 2; ++t) {
+        const Query q{slew, load, 0.f, 0.f};
+        if (const auto table = types_.table(arc, 0, 0, t); table != no_index) {
+          delay = std::max(delay, types_.lookup(table, q));
+        }
+        if (const auto table = types_.table(arc, 0, 1, t); table != no_index) {
+          out = std::max(out, types_.lookup(table, q));
+        }
+      }
+      return std::pair{delay, out};
+    };
+    float best = inf;
+    const auto consider = [&](uint32_t type) {
+      if (type >= types_.types()) {
+        return;
+      }
+      const Arc* arc = nullptr;
+      for (const auto& a : types_.arcs(type)) {
+        if (a.kind == Arc_kind::combinational) {
+          arc = &a;
+          break;
+        }
+      }
+      if (!arc || types_.table(*arc, 0, 0, 0) == no_index) {
+        return;
+      }
+      const float cin = input_cap(type, *arc, 0);
+      const float cap_lim = types_.max_capacitance(type, arc->to, 0);
+      for (unsigned shield = 0; shield < 2; ++shield) {
+        // A sink kept on the root reads the source itself: no shield then.
+        if (shield && (!select || !darc || kept != 0 || levels >= max_virtual_levels)) {
+          break;
+        }
+        float slew = 10.f, delay = 0;
+        if (darc) {
+          std::tie(delay, slew) = through(*darc, slew, shield ? cin : stage_load(0, cin, 0));
+        }
+        const float source = delay;
+        for (size_t j = shield ? 0 : 1; j <= levels; ++j) {
+          const float load = stage_load(0, cin, j);
+          const auto [d, sl] = through(*arc, slew, load);
+          delay += d + (cap_lim != inf && cap_lim > 0 && load > cap_lim ? 1e6f : 0.f);
+          slew = sl;
+        }
+        if (delay < best) {
+          best = delay;
+          btype = type;
+          barc = arc;
+          isolated = shield != 0;
+          plan.source_ps = source;
+          plan.sink_ps = delay;
+        }
+      }
+    };
+    consider(vt.buffer_type);
+    for (const auto type : select ? std::span<const uint32_t>{wire_.virtual_strengths} : std::span<const uint32_t>{}) {
+      if (type != vt.buffer_type) {
+        consider(type);
+      }
+    }
+  }
+  const size_t first = isolated ? 1 : 0;
+  virt_levels_[net] = static_cast<uint8_t>(levels + first);
+  virt_buffer_[net] = btype;
+  virt_isolated_[net] = isolated;
+  // Count from the leaves back toward the source. A shielding stage
+  // and any single-branch repeaters each cost a full cell.
+  size_t count = first, loads = sinks;
+  for (size_t j = 0; j < levels; ++j) {
+    loads = static_cast<size_t>(std::ceil(loads / tree.branch));
+    count += loads;
+  }
+  virt_cells_[net] = static_cast<uint32_t>(count);
+  for (size_t k = 0; !replan && k < C; ++k) {
+    direct_load_[net * C + k] = load_[net * C + k];
+  }
+  for (size_t k = 0; k < C; ++k) {
+    const float cin = input_cap(btype, *barc, k);
+    if (isolated) {
+      virt_stage_load_[(net * C + k) * stride] = cin;
+    }
+    for (size_t j = 0; j <= levels; ++j) {
+      virt_stage_load_[(net * C + k) * stride + j + first] = stage_load(k, cin, j);
+    }
+  }
+  return plan;
+}
+
+// Deadline order (Wire_model::virtual_deadline). The realization sorts the
+// loads of a tree by how urgent each is and leaves the most urgent on the
+// source, where they see no buffer level. With the slacks of the pass just
+// run, a tree with a failing sink keeps the count of its most urgent sinks
+// that is best for it: the kept ones behind the source alone, into a load that
+// now includes their pins, and the rest behind the smaller tree, by the sums
+// that choose the strength of a tree. Best is the worst failing slack, then
+// their total, and no sink that met its requirement may miss it. None kept is
+// the balanced tree. Returns true when a tree changed: the timing is then
+// stale.
+bool Engine::order_virtual_trees() {
+  if (!wire_.virtual_deadline || virt_ordered_ || virt_levels_.empty()) {
+    return false;
+  }
+  virt_ordered_ = true;
+  virt_kept_.assign(netlist_.pins(), 0);
+  struct Load {
+    float slack;
+    uint32_t pin;
+  };
+  std::vector<Load> loads;
+  bool changed = false;
+  const auto nets = std::min<size_t>(netlist_.nets(), wire_.net_virtual.size());
+  for (uint32_t net = 0; net < nets; ++net) {
+    if (!virtual_net(net)) {
+      continue;
+    }
+    loads.clear();
+    for (const auto sink : netlist_.sinks_of(net)) {
+      if (!netlist_.untimed(sink)) {
+        loads.push_back({clock_pin_[sink] == 0 ? slack(sink) : inf, sink});
+      }
+    }
+    std::ranges::stable_sort(loads, {}, &Load::slack);
+    if (loads.size() < 2 || !(loads.front().slack < 0)) {
+      continue;  // no sink to gain from the order
+    }
+    const size_t fanout = std::max<uint32_t>(2, wire_.net_virtual[net].fanout);
+    auto plan = plan_virtual_tree(net, true);
+    if (!plan.tree) {
+      continue;
+    }
+    // The failing slacks with `keep` sinks on the root: the worst and the
+    // total, or nothing when a sink that passed would fail.
+    const float balanced = plan.sink_ps;
+    const auto score = [&](const Virtual_plan& now, size_t keep) -> std::optional<std::pair<float, double>> {
+      float worst = 0;
+      double total = 0;
+      for (size_t i = 0; i < loads.size(); ++i) {
+        const float next = loads[i].slack - ((i < keep ? now.source_ps : now.sink_ps) - balanced);
+        if (next < 0 && !(loads[i].slack < 0)) {
+          return {};
+        }
+        if (next < 0) {
+          worst = std::min(worst, next);
+          total += next;
+        }
+      }
+      return std::pair{worst, total};
+    };
+    auto best = *score(plan, 0);
+    size_t best_keep = 0;
+    const size_t most = std::min(loads.size() - 1, fanout - 1);
+    size_t marked = 0;
+    while (marked < most) {
+      virt_kept_[loads[marked++].pin] = 1;
+      plan = plan_virtual_tree(net, true);
+      if (!plan.tree) {
+        break;
+      }
+      if (marked + plan.branch > fanout) {
+        continue;  // the root has no slot left for these
+      }
+      if (const auto now = score(plan, marked); now && (now->first > best.first + 0.01f || (now->first >= best.first && now->second > best.second + 0.01))) {
+        best = *now;
+        best_keep = marked;
+      }
+    }
+    for (size_t i = best_keep; i < marked; ++i) {
+      virt_kept_[loads[i].pin] = 0;
+    }
+    plan_virtual_tree(net, true);
+    if (best_keep) {
+      compute_net_load(net);
+      virt_kept_count_ += best_keep;
+      changed = true;
+    }
+  }
+  total_virtual_trees();
+  return changed;
 }
 
 // The tree delay to one sink as its arrival last used it. The forward pass
@@ -2109,6 +2214,12 @@ std::pair<float, float> Engine::virtual_sink(uint32_t net, uint32_t sink,
     return j < first ? 0.f : std::min(direct / segments, r_share * load);
   };
   const auto &ramp = *virt_ramp_[k];
+  if (sink < virt_kept_.size() && virt_kept_[sink] != 0) {
+    // Kept on the root: its whole path in one stage, into the root's load.
+    const float load = virt_stage_load_[(static_cast<size_t>(net) * C + k) * stride];
+    const float r_path = net_total > 0 ? 2.f * direct / net_total : 0.f;
+    return ramp(slew, std::min(direct, r_path * load));
+  }
   float delay = 0;
   for (size_t j = 1; j <= levels; ++j) {
     const auto [dw, sw] = ramp(slew, stage_tau(j - 1));
@@ -2931,6 +3042,12 @@ void Engine::evaluate() {
   seed_endpoints(false);
   backward();
   required_rebased_ = false;
+  if (order_virtual_trees()) {  // the first pass timed the balanced trees
+    rank();
+    seed_endpoints(false);
+    backward();
+    required_rebased_ = false;
+  }
   forward_early();
   check_hold();
   check_electrical();

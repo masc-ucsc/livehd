@@ -571,24 +571,138 @@ double max_input_cap(const liberty::timing::Pin& pin) {
   return cap;
 }
 
-std::vector<pcrs::Clock_driver> clock_drivers(const Technology& tech, const liberty::timing::Library& timing, std::string_view route_layers) {
-  const routing::Row_pin_access access(tech.lef, route_layers);
-  std::vector<pcrs::Clock_driver> drivers;
+std::vector<pcrs::Clock_driver> clock_drivers(const Options& options, const liberty::timing::Library& timing, const physical::Floorplan& fp) {
+  const auto& tech = options.technology();
+  const routing::Row_pin_access access(tech.lef, options.legroute_options.route_layers);
+  Multirow_options controls;
+  controls.access = options.row_access ? &*options.row_access : nullptr;
+  controls.templates = &options.multirow_templates;
+  controls.core_origins = first_core_rows(fp);
+  std::vector<pcrs::Clock_driver> drivers, pairs;
+  std::string rejected;
   for (const auto& cell : tech.cells.combinational) {
-    if (cell.inputs.size() != 1 || cell.physical_barrier || liberty::cell_truth(cell) != 0xaaaaaaaaaaaaaaaaULL) {
+    if (cell.inputs.size() != 1) {
+      continue;
+    }
+    const auto truth = liberty::cell_truth(cell);
+    const bool invert = truth == 0x5555555555555555ULL;
+    if (!invert && truth != 0xaaaaaaaaaaaaaaaaULL) {
+      continue;
+    }
+    const auto reject = [&](std::string_view why) { rejected += std::format("; {}: {}", cell.name, why); };
+    if (cell.physical_barrier || detail::matches_dont_use(cell.name, options)
+        || (!options.clock_tree_cells.empty() && !options.clock_tree_cells.contains(cell.name))) {
+      reject("usage restriction");
       continue;
     }
     const auto master = tech.lef.macros.find(cell.name);
-    if (master == tech.lef.macros.end() || !master->second.klass.starts_with("CORE")
-        || !access.allows(master->second, {cell.inputs.front(), cell.output})) {
+    if (master == tech.lef.macros.end() || !master->second.klass.starts_with("CORE")) {
+      reject("missing LEF CORE master");
       continue;
     }
-    drivers.push_back({cell.name, cell.inputs.front(), cell.output, max_input_cap(timing.cells.at(cell.name).pins.at(cell.inputs.front())),
-                       cell.max_capacitance_ff.value_or(0), cell.area, cell.resistance_ohm, cell.max_transition_ps.value_or(0),
-                       static_cast<size_t>(std::max(0.0, cell.max_fanout.value_or(0))), cell.intrinsic_ps});
-    pcrs::characterize_clock_driver(drivers.back(), timing.cells.at(cell.name));
+    if (!fp.rows.empty() && !has_compatible_rows(tech.lef, fp, cell.name, controls)) {
+      reject("incompatible rows for site " + master->second.site);
+      continue;
+    }
+    if (!master->second.pins.contains(cell.inputs.front()) || !master->second.pins.contains(cell.output)
+        || !access.allows(master->second, {cell.inputs.front(), cell.output})) {
+      reject("missing or inaccessible LEF pins");
+      continue;
+    }
+    const auto model = timing.cells.find(cell.name);
+    if (model == timing.cells.end() || !model->second.pins.contains(cell.inputs.front())) {
+      reject("missing timing model");
+      continue;
+    }
+    pcrs::Clock_driver driver{cell.name,
+                              cell.inputs.front(),
+                              cell.output,
+                              max_input_cap(model->second.pins.at(cell.inputs.front())),
+                              cell.max_capacitance_ff.value_or(0),
+                              cell.area,
+                              cell.resistance_ohm,
+                              cell.max_transition_ps.value_or(0),
+                              static_cast<size_t>(std::max(0.0, cell.max_fanout.value_or(0))),
+                              cell.intrinsic_ps};
+    pcrs::characterize_clock_driver(driver, model->second);
+    if (driver.arcs.empty()) {
+      reject("missing rise/fall delay or slew");
+      continue;
+    }
+    if (!invert) {
+      drivers.push_back(std::move(driver));
+      continue;
+    }
+    // A fallback stage is a pair. Charge the first inverter for driving the second, then
+    // characterize the second at that slew. Materialize both before naming or timing the tree.
+    double slew = 0, delay = 0;
+    for (const auto& arc : driver.arcs) {
+      const liberty::timing::Query query{driver.reference_slew_ps, driver.input_ff};
+      slew = std::max(slew, arc.slew.lookup(query));
+      delay = std::max(delay, arc.delay.lookup(query));
+    }
+    if ((driver.max_load_ff && driver.input_ff > driver.max_load_ff) || (driver.max_slew_ps && slew > driver.max_slew_ps)
+        || (driver.input_max_slew_ps && slew > driver.input_max_slew_ps)) {
+      reject("inverter cannot drive its mate");
+      continue;
+    }
+    pcrs::characterize_clock_driver(driver, model->second, slew);
+    driver.paired_input_delay_ps = delay;
+    driver.area_um2 *= 2;
+    for (auto& arc : driver.arcs) {
+      for (auto& value : arc.delay.values) {
+        value += delay;
+      }
+    }
+    pairs.push_back(std::move(driver));
   }
-  return drivers;
+  if (drivers.empty() && pairs.empty() && options.clock_tree) {
+    for (const auto& name : tech.cells.dont_use) {
+      rejected += "; " + name + ": dont_use";
+    }
+    for (const auto& name : options.clock_tree_cells) {
+      if (!timing.cells.contains(name)) {
+        rejected += "; " + name + ": absent from Liberty";
+      }
+    }
+    throw std::invalid_argument("no eligible clock buffers or inverter pairs" + rejected);
+  }
+  return drivers.empty() ? std::move(pairs) : std::move(drivers);
+}
+
+void expand_clock_pairs(pcrs::Clock_tree& tree, const std::vector<pcrs::Clock_driver>& drivers) {
+  if (drivers.empty() || drivers.front().paired_input_delay_ps < 0) {
+    return;
+  }
+  std::vector<pcrs::Clock_branch> expanded;
+  for (auto& branch : tree.branches) {
+    const auto& driver = drivers.at(branch.driver);
+    if (!branch.leaf) {
+      for (auto& child : branch.children) {
+        child = child * 2 + 1;
+      }
+    }
+    const auto delay = driver.paired_input_delay_ps;
+    branch.cell_delay_ps -= delay;
+    branch.delay_ps -= delay;
+    branch.input_arrival_ps += delay;
+    expanded.push_back(std::move(branch));
+    auto& out = expanded.back();
+    pcrs::Clock_branch input{out.driver, out.x_um, out.y_um, driver.input_ff, 0, false, {expanded.size() - 1}, delay, driver.reference_slew_ps};
+    input.cell_delay_ps = delay;
+    input.input_arrival_ps = out.input_arrival_ps - delay;
+    expanded.push_back(std::move(input));
+  }
+  tree.branches = std::move(expanded);
+  for (auto& root : tree.roots) {
+    root = root * 2 + 1;
+  }
+  for (auto& [name, index] : tree.chunk_entries) {
+    index = index * 2 + 1;
+  }
+  if (tree.source_root) {
+    *tree.source_root = *tree.source_root * 2 + 1;
+  }
 }
 
 const liberty::timing::Pin& load_pin(const liberty::timing::Library& timing, const physical::Component& instance, const physical::Connection& conn) {
@@ -1031,8 +1145,9 @@ std::string Clock_chunk_homes::home(const physical::Connection& pin, const std::
   return locate(macro, key, pos);
 }
 
-Clock_planning_model clock_planning_model(const Options& options, const liberty::timing::Library& timing, double dbu, const Net_wire_rc& wires) {
-  const auto& tech = options.technology();
+Clock_planning_model clock_planning_model(const Options& options, const liberty::timing::Library& timing, const physical::Floorplan& fp,
+                                          const Net_wire_rc& wires) {
+  const double dbu = fp.dbu;
 
   const auto& rc = wires.clock;
   const auto scaled = [&](const std::array<double, 2>& factors) {
@@ -1054,7 +1169,7 @@ Clock_planning_model clock_planning_model(const Options& options, const liberty:
   limits.dbu_per_um = dbu;
   limits.directional_rc = per_um(rc);
 
-  return {clock_drivers(tech, timing, options.legroute_options.route_layers), wires, leaf_rc, trunk_rc, limits};
+  return {clock_drivers(options, timing, fp), wires, leaf_rc, trunk_rc, limits};
 }
 
 std::set<std::string> build_clock_tree(Result& placed, const Options& options, const std::vector<std::string>& macro_libraries, std::string_view sdc_text) {
@@ -1168,7 +1283,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   auto clock_wire = technology_net_wire_rc(tech.lef, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
                                            options.rc_pessimism, tech.cells.contents, options.clock_rc_layers(), context);
   clock_wire.clock = Wire_rc(dominant_clock_rc(clock_wire, fp));  // the tree is planned with the clock nets' NDR spacing
-  auto [drivers, wires, leaf_rc, trunk_rc, limits] = clock_planning_model(options, timing, fp.dbu, clock_wire);
+  auto [drivers, wires, leaf_rc, trunk_rc, limits] = clock_planning_model(options, timing, fp, clock_wire);
   const double hold_margin_ps = options.clock_skew_hold_margin_ps ? *options.clock_skew_hold_margin_ps : pcrs::clock_stage_delay_ps(drivers, limits);
   limits.leaf_drive_steps = options.clock_leaf_drive_steps;
   if (!fp.rows.empty()) {
@@ -1190,7 +1305,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   [[maybe_unused]] size_t upsized_sources = 0;  // plain buffers at the root of a large gated subtree, given the strongest drive
   // A plain buffer at the root of a gated subtree may have been sized for a data load.
   // Before planning the tree, give a source with at least 64 sinks the strongest buffer with the same pins.
-  if (options.clock_source_upsize) {
+  if (options.clock_source_upsize && !drivers.empty() && drivers.front().paired_input_delay_ps < 0) {
     for (size_t ni = 0; ni < fp.nets.size(); ++ni) {
       const auto& net = fp.nets[ni];
       if (ni >= roles.clock_nets.size() || !roles.clock_nets[ni] || net.connections.size() < 65) {
@@ -1748,6 +1863,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
         visited[index] = 2;
         return;
       }
+      expand_clock_pairs(d.tree, drivers);
       remaining.repeater_sites -= d.tree.wire_repeaters + d.tree.balance_buffers + d.tree.schedule_buffers;
       assign_clock_names(d, previous, nodes, buffers);
       const auto record_latency = [&](const auto& pins, const auto& arrivals) {
@@ -2345,7 +2461,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
         std::tie(hold_repair.halo_x_dbu, hold_repair.halo_y_dbu) = placement_cell_halo(options, site, fp.dbu);
       }
       for (const auto& driver : drivers) {
-        if (!detail::matches_dont_use(driver.master, options)) {
+        if (driver.paired_input_delay_ps < 0 && !detail::matches_dont_use(driver.master, options)) {
           hold_repair.drivers.push_back(&driver);
         }
       }

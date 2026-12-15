@@ -1072,6 +1072,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.fp.auto.tolerance", "0.05", Synth_set_option::Kind::file, "fp=auto: relative flop-count and memory-area mismatch still matching two copies (0..1)"},
     {"place.final", "true", Synth_set_option::Kind::boolean, "after floorplan/macro placement, fix macros and place cells without centroid anchors"},
     {"place.final.iterations", "0", Synth_set_option::Kind::integer, "final cell GP cap; zero uses place.iterations"},
+    {"place.row_patterns", "", Synth_set_option::Kind::file,
+     "bottom-up row access by master, e.g. REG=HV,BANK=HVH (horizontal on the first site row, vertical on the next)"},
     {"place.legalize", "false", Synth_set_option::Kind::boolean,
      "enable pre-route standard-cell legalization and detail in the final placement stage (native row legalization includes Abacus); routing otherwise owns the sites"},
     {"place.fp.snap", "true", Synth_set_option::Kind::boolean, "snap floorplan centroid targets; false freezes the original GP means"},
@@ -1172,6 +1174,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"clock.tree.leaf_radius_um", "0", Synth_set_option::Kind::file, "maximum native clock leaf radius in microns (0 disables)"},
     {"clock.tree.trunk_drive_steps", "all", Synth_set_option::Kind::file,
      "faster legal drivers for each native clock stage above the leaves: all (as many as help), or 0 to 64 (0 keeps the smallest)"},
+    {"clock.tree.cells", "", Synth_set_option::Kind::file,
+     "comma-separated allowed Liberty buffer or inverter masters for CTS (empty discovers all eligible cells)"},
     {"clock.tree.layers", "auto", Synth_set_option::Kind::file,
      "routing layers whose RC, averaged by direction, is the native clock wire RC: auto (the two highest layers the wire_rc file characterizes), a range like M6-M7, a list like M4,M6, or empty for the platform's set_wire_rc -clock"},
     {"clock.tree.max_slew_ps", "400", Synth_set_option::Kind::file,
@@ -2279,6 +2283,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "maximum cell and register data loads per driver: the synthesis fanout trees (any mapped driver, logic gates "
      "included), the virtual buffer trees and their realization, including primary inputs. 0 disables synthesis data "
      "trees and keeps 16 for placement. Reset has its own limit (fanout.reset_max, default 18)"},
+    {"fanout.deadline", "false", Synth_set_option::Kind::boolean,
+     "time an unplaced virtual buffer tree with its most urgent loads on the driver, as its realization builds it. false times "
+     "every load behind all the levels of a balanced tree"},
     {"fanout.audit", "false", Synth_set_option::Kind::boolean,
      "write mapped driver and sink pins, per-color limits, loads and violations to synth/fanout.json in a named workdir"},
     {"fanout.clock_max", "8", Synth_set_option::Kind::integer,
@@ -2322,6 +2329,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.strict", "false", Synth_set_option::Kind::boolean, "protect the unstretched failing endpoint floors during growth"},
     {"backsynth.critical_band_percent", kDefaultBsynCriticalBandPercent, Synth_set_option::Kind::file,
      "protect this percent of each setup budget above WNS when trading late slack for WNS and TNS gains (0 disabled, strict overrides)"},
+    {"backsynth.price_copies", "true", Synth_set_option::Kind::boolean,
+     "charge each reader split its area at the slack one spacing control says the design loses, drop those that cannot pay and "
+     "try the rest by what they leave. false ranks without the area charge after checking the journal against a rebuild"},
+    {"backsynth.critical_band_passing", "false", Synth_set_option::Kind::boolean,
+     "let an endpoint that meets its requirement trade slack by the same band when WNS and TNS both improve"},
     {"backsynth.tie", "true", Synth_set_option::Kind::boolean,
      "offer a plan in front of every endpoint as late as the one it was found for, in the same transaction (a bus of equal bits)"},
     {"backsynth.quadratic_percent", "40", Synth_set_option::Kind::file, "quadratic fraction of synthesis wire delay, in percent"},
@@ -2392,10 +2404,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"abc", "", Synth_set_option::Kind::source_only, "no run-wide value; the ABC flow script for the region (run-wide: pass.abc.flow)"},
     {"partition", "coarse", Synth_set_option::Kind::file,
      "auto|fine|coarse: region granularity, independent of the mapper. fine cuts at wide arithmetic/shifters/compares/muxes "
-     "and extracts ware modules (small ABC regions); coarse keeps register-to-register cones and extracts nothing. With "
-     "the ABC mapper coarse cones are bounded softly (pass.color.synth.convex: a region passes max_gate only where no cut "
-     "is free) and region outputs skip the mapper's buffer chains (synth.port_bypass). "
-     "auto = the mapper's own profile (abc: fine, usyn: coarse). Explicit color.* settings still win"},
+     "and extracts ware modules (small ABC regions). Coarse keeps wide operators inside cones. BSYN coarse defaults to "
+     "pass.color.synth.flop_to_flop=false, convex=true, max_gate=1000, deep_path=30, deep_side=5 and boundary_wiring=true. "
+     "ABC coarse uses a soft size bound and skips region output buffer chains (synth.port_bypass). "
+     "Auto uses the mapper profile (ABC fine, USYN and BSYN register-to-register). Explicit pass.color.synth.* settings win"},
     {"tune.profile", "auto", Synth_set_option::Kind::file, "auto replays compatible decisions; on explicitly explores; off ignores stored decisions"},
     {"tune.validate", "structural", Synth_set_option::Kind::file, "structural|region|design: validation required before storing a tuned choice"},
     {"tune.export", "", Synth_set_option::Kind::file, "export compatible synthesis decisions as versioned JSON"},

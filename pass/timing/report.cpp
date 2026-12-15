@@ -553,6 +553,7 @@ struct Synth_timing::State {
   physical::Unplaced_wire wire;
   uint32_t virtual_input_type = no_index;  // Report_inputs::virtual_input_buffer; no_index: inputs drive directly
   uint32_t virtual_input_fanout = 16;
+  bool virtual_deadline = false;
   std::vector<uint32_t> virtual_input_strengths;
   std::vector<uint32_t> virtual_data_limits;
   std::vector<std::string> unsupported;
@@ -629,6 +630,7 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
       throw std::runtime_error("virtual buffer absent from timing library");
     }
     s.virtual_input_fanout = inputs.virtual_input_fanout;
+    s.virtual_deadline = inputs.virtual_deadline;
     for (const auto& name : inputs.virtual_input_strengths) {
       if (const auto type = s.types->find(name); type != no_index) {
         s.virtual_input_strengths.push_back(type);
@@ -665,6 +667,7 @@ void Synth_timing::evaluate(const Wire_adjust& adjust) {
       if (wire.net_virtual.empty()) {
         wire.net_virtual.assign(netlist.nets(), Wire_model::Virtual_tree{});
         wire.virtual_strengths = s.virtual_input_strengths;
+        wire.virtual_deadline = s.virtual_deadline;
       }
       wire.net_virtual[net] = {s.virtual_input_type, limit, true};
     }
@@ -1096,6 +1099,11 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.Uint64(inputs.virtual_input_fanout);
     w.Key("timed_as_trees");
     w.Uint64(timed.engine->virtual_tree_nets());
+    if (inputs.virtual_deadline) {
+      // The most urgent loads of those trees, timed on the driver as the realization leaves them.
+      w.Key("loads_on_root");
+      w.Uint64(timed.engine->virtual_kept_sinks());
+    }
     if (inputs.virtual_data_limits) {
       w.Key("internal_data");
       w.Bool(true);

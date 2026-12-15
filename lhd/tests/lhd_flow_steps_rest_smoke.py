@@ -18,7 +18,7 @@ import subprocess
 
 root = Path(os.environ['TEST_TMPDIR']) / 'flow_steps_rest'
 root.mkdir()
-data = Path('inou/lefdef/tests/data').absolute()
+data = Path('tech/lhdfake2n/base').absolute()
 lhd = str(Path('lhd/lhd').absolute())
 source = root / 'dut.v'
 source.write_text('''module dut(input clk, input [15:0] a, input [15:0] b, output reg [16:0] y);
@@ -35,7 +35,7 @@ sdc.write_text('create_clock -name clk -period 3.6 [get_ports clk]\n')
 
 def flow(w):
     return [lhd, 'synth', str(source), '--top', 'dut', '-q',
-            '--set', f'synth.liberty={data}/sky130hd.lib', '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef',
+            '--set', f'synth.liberty={data}/cells.lib', '--set', f'synth.lef={data}/tech.lef,{data}/cells.lef',
             '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.route=true',
             '--set', 'synth.place.grid.density=8', '--set', 'synth.place.iterations=80', '--set', 'lhd.steps=light',
             '--workdir', str(w)]

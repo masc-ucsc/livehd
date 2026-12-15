@@ -24,7 +24,6 @@ struct Backend_options : synth::Driver_options {
   uint32_t max_fanout = 16;  // 0: no buffer trees
   bool prove_seed = false;
   std::string backsynth_seed = "off";
-  uint32_t backsynth_dup = 0;  // Tmap_options::seed_duplication
   bool backsynth_prefix = true;  // Tmap_options::seed_prefix
   std::shared_ptr<synth::Backsynth_seeds> backsynth_seeds;
   uint32_t cut_limit = 12;

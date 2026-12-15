@@ -72,6 +72,7 @@ struct Clock_driver {
   };
   std::vector<Arc> arcs{};
   double reference_slew_ps = 0;
+  double paired_input_delay_ps = -1;  // nonnegative for a polarity-preserving two-inverter stage
 };
 void characterize_clock_driver(Clock_driver& driver, const liberty::timing::Cell& cell, std::optional<double> input_slew_ps = {});
 

@@ -44,7 +44,7 @@ const Buffer* buffer(Node n, const Inventory& cells);
 bool fixed(Node n);
 Pin output(Node n, const Buffer& cell);
 std::vector<Pin> sinks(Pin driver);
-Inventory inventory(const Options& options, const physical::Technology& tech);
+Inventory inventory(const Options& options, const physical::Technology& tech, const physical::Floorplan* frame = nullptr);
 Special_pins scan_special_pins(const std::string& libs, bool protect_reset);
 Special_pins scan_special_pins(const liberty::Cell_library& library, bool protect_reset);
 std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cells, const Special_pins& special, bool protect_reset,

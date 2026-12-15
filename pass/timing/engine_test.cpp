@@ -1297,6 +1297,48 @@ TEST(FastEngine, VirtualTreeChargesOverloadedDriversBelowTheFanoutLimit) {
   }
 }
 
+// Deadline order keeps the late sink of a tree on the driver, where the realization leaves it. It changes nothing
+// when every sink meets its requirement, and it never makes a passing sink fail.
+TEST(FastEngine, VirtualTreeKeepsTheLateSinkOnTheRoot) {
+  const auto evaluate = [](Bench& b, Fanout_design& d, float period, bool deadline) {
+    d = build_fanout(b, "BUF");
+    const size_t C = b.scales.size();
+    auto wire = fanout_wire(b, d);
+    wire.virtual_deadline = deadline;
+    wire.net_virtual[d.net].fanout = 4;  // two branches, and room for two sinks next to them
+    const auto late = b.netlist->sinks_of(d.loads[3]).front();
+    for (size_t k = 0; k < C; ++k) {
+      wire.sink_delay_ps[late * C + k] = 60.f;
+    }
+    auto engine = std::make_unique<fast::Engine>(*b.netlist, single_clock(period));
+    engine->set_wire(std::move(wire));
+    engine->evaluate();
+    return engine;
+  };
+  constexpr float relaxed = 10000;
+  Bench wide, tight, ordered, same;
+  Fanout_design d, e;
+  const float spare = evaluate(wide, d, relaxed, false)->report().wns_ps;
+  ASSERT_GT(spare, 0);
+  const float period = relaxed - spare - 5;  // the late path misses by 5 ps in the balanced tree
+  const auto balanced = evaluate(tight, d, period, false);
+  const auto kept = evaluate(ordered, e, period, true);
+  EXPECT_NEAR(balanced->report().wns_ps, -5, 0.01);
+  EXPECT_EQ(balanced->virtual_kept_sinks(), 0u);
+  EXPECT_EQ(kept->virtual_kept_sinks(), 1u);
+  EXPECT_TRUE(kept->timed_as_tree(e.net));
+  EXPECT_LT(kept->arrival(e.sinks[3], 0, 0), balanced->arrival(d.sinks[3], 0, 0));
+  EXPECT_GT(kept->report().wns_ps, balanced->report().wns_ps);
+  for (size_t i = 0; i < e.sinks.size(); ++i) {
+    if (balanced->slack(d.sinks[i]) >= 0) {
+      EXPECT_GE(kept->slack(e.sinks[i]), 0) << i;
+    }
+  }
+  const auto meets = evaluate(same, e, relaxed, true);
+  EXPECT_EQ(meets->virtual_kept_sinks(), 0u);
+  EXPECT_FLOAT_EQ(meets->report().wns_ps, spare);
+}
+
 // With the strengths the realization chooses from, a tree is timed with the fastest one, and behind one stage at
 // the root when that takes the first level's load off a weak source.
 TEST(FastEngine, VirtualTreeTakesTheFastestStrengthAndShieldsAWeakSource) {

@@ -41,6 +41,7 @@ class Scheduler {
   const synth::Backsynth_seeds& seeds;
   const std::vector<tmap::Paired_cell>& pairs;
   usyn::Budget& work;
+  std::optional<float> area_price;
   const fast::Bound_graph& b;
   const fast::Netlist& nl;
   fast::Engine& engine;
@@ -905,8 +906,18 @@ class Scheduler {
   }
 
 public:
-  Scheduler(Timer& tm, const synth::Backsynth_seeds& snapshots, const std::vector<tmap::Paired_cell>& masters, usyn::Budget& budget)
-      : timer(tm), seeds(snapshots), pairs(masters), work(budget), b(tm.timing.bound()), nl(*b.netlist), engine(tm.timing.engine()), cells(tm.cells) {
+  // `price`: what the worst slack pays for the design growing by its own area, in ps. None: splits are not priced.
+  Scheduler(Timer& tm, const synth::Backsynth_seeds& snapshots, const std::vector<tmap::Paired_cell>& masters, usyn::Budget& budget,
+            std::optional<float> price = {})
+      : timer(tm)
+      , seeds(snapshots)
+      , pairs(masters)
+      , work(budget)
+      , area_price(price)
+      , b(tm.timing.bound())
+      , nl(*b.netlist)
+      , engine(tm.timing.engine())
+      , cells(tm.cells) {
     for (uint32_t c = 0; c < nl.cells(); ++c) {
       if (b.cell_node[c].is_invalid()) {
         continue;
@@ -1081,9 +1092,8 @@ public:
     std::stable_sort(out.splits.begin(), out.splits.end(), [](const auto& a, const auto& d) { return a.root.priority < d.root.priority; });
     // Journal only affected nets, at a fixed design-wide spacing. Rank
     // a bounded pool. A reused definition requires a full hierarchy trial.
-    auto& stats = timer.stats;
-    const auto limit = std::min<size_t>(out.splits.size(), 16);
-    for (size_t i = 0; i < limit && stats.calls + 12 <= timer.options.calls; ++i) {
+    const auto limit = std::min<size_t>(out.splits.size(), area_price ? 64 : 16);
+    for (size_t i = 0; i < limit && (area_price || timer.stats.calls + 12 <= timer.options.calls); ++i) {
       auto& item = out.splits[i];
       if (same(item.cell).size() != 1) {
         continue;
@@ -1102,6 +1112,17 @@ public:
       if (moved.size() == item.root.move.size()) {
         item.rank = timer.split_rank(item.cell, moved, area);
       }
+      if (item.rank && area_price) {
+        // The journal kept the spacing. Charge the copy for its own area.
+        item.rank->first -= *area_price * static_cast<float>(cells.gate(gate(item.cell)).area / area);
+      }
+    }
+    if (area_price) {
+      // Growth has to improve the worst slack: a copy that does not is refused whatever else it does. Its slot goes
+      // to another proposal. The rest lead with the one that leaves the most.
+      const float worst = engine.wns();
+      timer.stats.priced_out += static_cast<unsigned>(std::erase_if(out.splits, [&](const Split& s) { return s.rank && s.rank->first <= worst + 0.0001f; }));
+      std::stable_sort(out.splits.begin(), out.splits.end(), [](const auto& a, const auto& d) { return a.rank > d.rank; });
     }
     return std::move(out);
   }
@@ -1334,17 +1355,34 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     }
   }
   const bool search = options.replay == Replay::off || options.replay == Replay::resume;
+  // One exchange rate between area and time for this design: the slack lost when the same netlist is spaced for 1%
+  // more area. Every copy is charged its own area at that rate before it may spend a trial.
+  std::optional<float> area_price;
+  if (search && options.price_copies && !timer.geometry && options.mode != Mode::sharing && options.rounds && incumbent.area > 0
+      && std::isfinite(incumbent.worst) && incumbent.worst < 0
+      && stats.calls + 1 + 4 * rebind_calls <= options.calls) {
+    constexpr double grown = 0.01;
+    const auto spaced = timer.measure(*root(*current, top), incumbent.area * (1 + grown), Timer::Loads::defer);
+    if (std::isfinite(spaced.worst)) {
+      area_price = std::max(0.f, incumbent.worst - spaced.worst) / static_cast<float>(grown);
+      stats.area_price = *area_price;
+    }
+    if (timer.measure(*root(*current, top)) != incumbent) {
+      throw std::runtime_error("backward timing changed after the spacing control");
+    }
+  }
   for (unsigned round = 0; search && round < options.rounds && std::isfinite(incumbent.worst); ++round) {
     if (stats.calls + 3 * rebind_calls > options.calls || !work.available()) {
       stats.exhausted = true;
       break;
     }
     auto round_work = work.slice(usyn::unlimited_work, options.rounds - round);
-    auto batch = Scheduler(timer, seeds, pairs, round_work).run(incumbent.area);
+    auto batch = Scheduler(timer, seeds, pairs, round_work, area_price).run(incumbent.area);
     work.absorb(round_work);
     // Check the first successful journal against a newly bound hierarchy
     // before relying on its ordering in this revision.
-    if (auto check = std::ranges::find_if(batch.splits, [](const auto& split) { return split.rank.has_value(); }); check != batch.splits.end()) {
+    // A priced rank is already an estimate of the grown design: it orders trials and proves nothing.
+    if (auto check = std::ranges::find_if(batch.splits, [](const auto& split) { return split.rank.has_value(); }); !area_price && check != batch.splits.end()) {
       Library fresh;
       if (copy_with_callees(fresh, *current, top) && install(fresh, check->root, cells, revision)) {
         const auto score = timer.measure(*root(fresh, top), incumbent.area, Timer::Loads::defer);

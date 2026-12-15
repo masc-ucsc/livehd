@@ -263,6 +263,26 @@ gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options
   }
   return hints;
 }
+// When the downstream flow adds the PDN later, reserve the same rails and
+// stripes in the gate and in a new verdict after editing the signal trees.
+void place_impl::budget_planned_grid(const ph::Technology& tech, const ph::Floorplan& frame, const ph::Tech_profile* profile, Legroute_power& power) {
+  if (!profile
+      || std::ranges::any_of(frame.special_nets, [](const ph::Net& net) { return (net.use == "POWER" || net.use == "GROUND") && !net.wires.empty(); })) {
+    return;
+  }
+  try {
+    const auto planned = plan_power_grid(tech, frame, power_grid_profile(*profile));
+    power.obstacles.reserve(power.obstacles.size() + planned.metal.size());
+    for (const auto& metal : planned.metal) {
+      power.obstacles.push_back({metal.layer, metal.rect});
+    }
+    power.planned = !planned.metal.empty();
+  } catch (const std::exception&) {
+    power.obstacles.clear();
+    power.planned = false;
+  }
+}
+
 Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const Options& options) {
   const auto& tech = options.technology().lef;
   auto frame = placed;
@@ -275,6 +295,17 @@ Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const
     lopt.macro_halo_x_dbu = macro_halo(hx, tech.dbu, rows.front().step);
     lopt.macro_halo_y_dbu = macro_halo(hy, tech.dbu, rows.front().height);
   }
-  return legroute_plan(tech, frame, timing::Feedback{}, real_capacity_options(lopt), {}, physical::detect_tech_profile(tech), options.legroute_plan.net_pops);
+  Legroute_power power;
+  const physical::Tech_profile* profile = nullptr;
+  try {
+    profile = &placement_tech_profile(tech, options);
+  } catch (const std::invalid_argument&) {
+    // An unregistered technology supplies its routing stack in LEF.
+  }
+  budget_planned_grid(tech, frame, profile, power);
+  if (!profile || !profile->provides(physical::Tech_policy::route)) {
+    profile = physical::detect_tech_profile(tech);
+  }
+  return legroute_plan(tech, frame, timing::Feedback{}, real_capacity_options(lopt), power, profile, options.legroute_plan.net_pops);
 }
 }  // namespace livehd::placement

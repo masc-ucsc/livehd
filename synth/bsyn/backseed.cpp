@@ -35,7 +35,7 @@ bool mirror(Backseed& seed) {
 }  // namespace
 
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
-                                         usyn::Budget& work, std::string& reason, uint32_t duplication, usyn::Chain_prefix chains) {
+                                         usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains) {
   using Clock = std::chrono::steady_clock;
   using Kind = usyn::Xag::Kind;
   auto start = Clock::now();
@@ -101,10 +101,9 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
       roots.push_back(s.d);
     }
     // A shared node is a boundary of the balance. A chain read at every stage is a prefix computation and gets one
-    // prefix network for all its stages. With a duplication allowance the deepest paths also cross shared nodes, at
-    // the cost of the gates copied. Timing decides between the alternatives.
-    auto balanced = usyn::balance_xag(logic.graph, roots, work, 2000000, 128, duplication, chains);
-    if (balanced.status != usyn::Status::feasible || balanced.outputs.size() != roots.size() || balanced.duplications > duplication
+    // prefix network for all its stages. Nothing is copied here: copies are timed one at a time on the mapped design.
+    auto balanced = usyn::balance_xag(logic.graph, roots, work, 2000000, 128, 0, chains);
+    if (balanced.status != usyn::Status::feasible || balanced.outputs.size() != roots.size() || balanced.duplications
         || balanced.graph.input_names() != logic.graph.input_names()) {
       reason = "incomplete XAG balance or changed boundary";
       return {};

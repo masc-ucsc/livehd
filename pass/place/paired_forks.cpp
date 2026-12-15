@@ -174,7 +174,7 @@ gcell::Buffer_assignments detail::deferred_forks(const Result& state, const Opti
   if (grid.empty() || std::ranges::none_of(frame.nets, candidate)) {
     return plans;
   }
-  const auto drive = global_buffer_drive(options, *state.graph);
+  const auto drive = global_buffer_drive(options, *state.graph, &frame);
   if (drive.forks.empty() || !drive.max_cells) {
     return plans;
   }
@@ -328,7 +328,7 @@ unsigned pack_virtual_forks(Repair_result& result, const Options& options, const
   if (pairs.empty()) {
     return 0;
   }
-  const auto cells = inventory(options, tech.lef);
+  const auto cells = inventory(options, tech.lef, &result.placed.floorplan);
   // The plan stores the two branch names separately so its original guides are still usable on rollback.
   const bool planned = options.plan_global_buffers && result.placed.buffer_plan && !result.placed.buffer_plan->buffers.empty();
   std::map<std::string, std::pair<std::string, const gcell::Buffer_assignment::Fork*>> partners;

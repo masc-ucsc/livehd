@@ -301,6 +301,21 @@ division and remainder by zero as X (`pass/lec/encode.cpp`: value 0 with an
 all-ones x-mask), so this is one legal refinement and `lhd lec` does not constrain
 it. Runtime divisors and non-power-of-two constants are supported.
 
+## Register startup
+
+A technology can declare `livehd_power_on : 0;` or `livehd_power_on : 1;`
+inside a plain Liberty FF cell. This LiveHD attribute guarantees the power-on
+value at the selected physical Q output. It is independent of the next-state
+function. Both region writers use the transformed bit value when the mapper
+changes a register's encoding. The generated logic model carries the same
+initial value. A reset input alone gives no power-on guarantee.
+
+Without a matching implementation, synthesis preserves the bit in a native
+register and physical handoff diagnoses the register. Explicit
+`synth.drop_init=true` allows mapping to an ordinary FF and reports the
+number of affected bits with diagnostic `dff-init-dropped`. The
+[synthetic technology](../../tech/lhdfake2n/README.md) exercises these cases.
+
 ## Fanout buffering and placement
 
 With `synth.fanout.trees=auto` (the default, `post` inside the mappers) the

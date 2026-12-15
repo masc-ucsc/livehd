@@ -991,10 +991,20 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     }
     return std::nullopt;
   };
-  // resetless power-on init: such a bit must keep a native flop so the value
-  // survives (a plain DFF cell has no init pin)
-  // (synth.drop_init maps it to a plain DFF cell and drops the value instead.)
-  auto needs_native = [&](int k) -> bool { return !registers.drop_init && source_init_bit(k).has_value(); };
+  // Never infer a power-on guarantee from a reset pin. The initial value
+  // describes the visible Q, including on inverted-output implementations.
+  auto startup_cell = [&](int k) -> const liberty::Dff_cell* {
+    const auto bit = source_init_bit(k);
+    if (bit && registers.startup && dff) {
+      for (const auto& c : *registers.startup) {
+        if (c.power_on == *bit) {
+          return &c;
+        }
+      }
+    }
+    return nullptr;
+  };
+  auto needs_native = [&](int k) -> bool { return !registers.drop_init && source_init_bit(k) && !startup_cell(k); };
   // The asynchronous-reset register latch k belongs to (Seq_flop::async_reset),
   // or null. Only reachable with the latch count preserved: the guard in pass
   // 1c refuses a reshaped set that carries one.
@@ -1012,6 +1022,11 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     if (async_owner(k) != nullptr) {
       const auto& l = areset_ladder(async_value(k));
       return !l.empty() && l.front().q_inverted;
+    }
+    if (!registers.drop_init) {
+      if (const auto* cell = startup_cell(k)) {
+        return cell->q_inverted;
+      }
     }
     return dff.has_value() && dff->q_inverted;
   };
@@ -1181,7 +1196,8 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   std::vector<Pending_reset> pending_clocks;
   int clock_inv_cells = 0;
   int reset_inv_cells = 0;
-  bool init_dropped = false;  // a concrete power-on init lost to a plain DFF cell
+  bool init_dropped = false;
+  size_t discarded_bits = 0;
   if (map_register && !flops.empty()) {
     // src external driver -> body driver pin (region input port, or recreated const)
     absl::flat_hash_map<hhds::Pin_class, std::string> src_in_to_name;
@@ -1491,7 +1507,11 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
         const auto& ladder = af != nullptr ? areset_ladder(aval) : dff_ladder;
         I(!ladder.empty());  // the blaster crossed an async register only when its cell exists
         const auto r = rung_for_fanout(static_cast<int>(readers[qnet]), ladder.size());
-        const auto& cell = ladder[r];
+        const auto* startup = !af && !registers.drop_init ? startup_cell(k) : nullptr;
+        const auto& cell = startup ? *startup : ladder[r];
+        if (registers.drop_init && source_init_bit(k) && cell.power_on != *source_init_bit(k)) {
+          ++discarded_bits;
+        }
         auto sub = gu::create_typed_node(*body, Ntype_op::Sub);
         sub.set_subnode(io_for(cell));
         sub.attr(hhds::attrs::name).set(owner.empty() ? std::format("g{}_{}", k, cell.name) : unique_flop_name(owner));
@@ -1637,6 +1657,11 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
               rb.module_name, dup_names, dup_first)
           .emit();
     }
+  }
+  if (discarded_bits) {
+    livehd::diag::warn("pass.synth", "dff-init-dropped", "unsupported")
+        .msg("region '{}': synth.drop_init=true discarded power-on values for {} register bits", rb.module_name, discarded_bits)
+        .emit();
   }
   if (init_dropped) {
     livehd::diag::warn("pass.abc", "dff-init-kept-native", "unsupported")

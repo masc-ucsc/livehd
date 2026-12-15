@@ -3,6 +3,7 @@
 
 #include <array>
 #include <fstream>
+#include <set>
 #include <stdexcept>
 
 #include "hash_util.hpp"
@@ -45,6 +46,64 @@ std::shared_ptr<const liberty::timing::Library> Technology::clock_library(std::s
                                                                                        : liberty::timing::parse(cells.contents + extra_liberty));
   clock_libraries_.emplace(std::move(extra_liberty), parsed);
   return parsed;
+}
+
+// One representative instance per used master. A clock attribute alone is
+// insufficient: the timer also needs a propagation arc or a sampling check.
+void Technology::check_clock_sinks(const std::map<std::string, std::string>& instances, std::string extra_liberty) const {
+  const auto lib = clock_library(std::move(extra_liberty));
+  for (const auto& [name, instance] : instances) {
+    const auto macro = lef.macros.find(name);
+    const auto model = lib->cells.find(name);
+    const auto fail = [&](const std::string& reason) { throw std::invalid_argument("clock sink " + instance + " (" + name + "): " + reason); };
+    std::set<std::string> clocks, characterized;
+    if (macro != lef.macros.end()) {
+      for (const auto& [pin, port] : macro->second.pins) {
+        if (port.use == "CLOCK" && port.direction == "INPUT") {
+          clocks.insert(pin);
+        }
+      }
+    }
+    if (model != lib->cells.end()) {
+      const auto& cell = model->second;
+      for (const auto& [pin, port] : cell.pins) {
+        if (port.clock && port.direction == "input") {
+          clocks.insert(pin);
+        }
+        for (const auto& arc : port.arcs) {
+          const bool edge = arc.type == "rising_edge" || arc.type == "falling_edge";
+          const bool check = arc.type.starts_with("setup_") || arc.type.starts_with("hold_");
+          if (edge || (check && cell.sequential && !cell.latch)) {
+            clocks.insert(arc.related_pin);
+          }
+          if (((edge || cell.clock_gate) && (arc.delay[0] || arc.delay[1])) || (check && (arc.constraint[0] || arc.constraint[1]))) {
+            characterized.insert(arc.related_pin);
+          }
+        }
+      }
+      for (const auto& expr : cell.state_clocks) {
+        const auto pin = expr.substr(expr.starts_with('!') ? 1 : 0);
+        if (cell.pins.contains(pin)) {
+          clocks.insert(pin);
+        }
+      }
+      if (clocks.empty() && cell.sequential && !cell.latch && !cell.memory) {
+        fail("no characterized Liberty clock pin");
+      }
+    }
+    for (const auto& pin : clocks) {
+      if (macro == lef.macros.end()) {
+        fail("missing LEF master");
+      }
+      const auto port = macro->second.pins.find(pin);
+      if (port == macro->second.pins.end() || port->second.direction != "INPUT" || port->second.shapes.empty()) {
+        fail("missing LEF clock input or geometry for " + pin);
+      }
+      if (model == lib->cells.end() || !model->second.pins.contains(pin) || model->second.pins.at(pin).direction != "input" || !characterized.contains(pin)) {
+        fail("missing characterized Liberty clock pin " + pin);
+      }
+    }
+  }
 }
 
 const Technology& Options::technology() const {

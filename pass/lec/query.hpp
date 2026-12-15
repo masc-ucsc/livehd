@@ -118,16 +118,11 @@ struct Query_result {
   bool packed_scalar_step_proven = false;
   bool packed_scalar_base_proven = false;
 
-  // The PARENT SIGKILLed a forked RACER at its wall deadline (the ind|bmc
-  // race deadline, race_deadline_ms): the verdict is a witness-free Undecided
-  // that already spent its whole wall budget. A driver must not answer it
-  // with a further re-solve (flat retry, int-blast retry) -- a query that ran
-  // out of TIME only runs out again, and every retry would add another full
-  // deadline to the run. (The isolated worker's hard_timeout_mult backstop
-  // keeps its own, pre-existing retry policy.) Parent-side only: never set
-  // inside a child, so not on the wire.
+  // The query exhausted its allowance, including during encoding or while
+  // queued. Workers serialize this flag so drivers can avoid spending the
+  // same budget again on a retry.
   bool budget_killed = false;
-  // Narrower: the IND racer itself was wall-killed (make_undecided keeps
+  // Narrower: the IND racer itself exhausted its allowance (make_undecided keeps
   // budget_killed = either leg). The int-blast retry exists to turn an ind
   // SOLVER give-up into a proof, so it gates on this one: a bmc-only wall kill
   // leaves ind's give-up genuine, and the retry's own race trusts an ind

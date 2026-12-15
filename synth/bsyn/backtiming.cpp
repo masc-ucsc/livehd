@@ -131,15 +131,13 @@ bool same_cover(const Score& timed, const Score& published) { return first_diffe
 float setup_floor(const Endpoint& endpoint, const Score& ref, const Score& next, const Options& options) {
   // Freeze both WNS and the launch/capture relation on the reference.
   // No positive, finite budget means no additional slack to trade.
-  if (endpoint.setup >= 0) {
-    return 0;
-  }
-  if (!options.strict && options.critical_band > 0 && endpoint.budget_ps > 0 && std::isfinite(endpoint.budget_ps)
+  const float held = std::min(endpoint.setup, 0.f);
+  if (!options.strict && options.critical_band > 0 && (held < 0 || options.band_passing) && endpoint.budget_ps > 0 && std::isfinite(endpoint.budget_ps)
       && next.worst > ref.worst + eps && next.total > ref.total + eps) {
     const float edge = ref.worst + static_cast<float>(options.critical_band * endpoint.budget_ps);
-    return std::min(endpoint.setup, edge);
+    return std::min(held, edge);
   }
-  return endpoint.setup;
+  return held;
 }
 
 bool better(const Score& a, const Score& b) { return std::tuple{a.worst, a.total, -a.area} > std::tuple{b.worst, b.total, -b.area}; }
@@ -238,7 +236,7 @@ Score Timer::capture(Loads loads) {
     if (!fresh) {
       throw std::runtime_error("ambiguous backward timing endpoint " + name);
     }
-    if (options.critical_band > 0 && !options.strict && at->second.setup < 0) {
+    if (options.critical_band > 0 && !options.strict && (at->second.setup < 0 || options.band_passing)) {
       at->second.budget_ps = e.setup_budget_ps(pin);
     }
     for (size_t group = 0; group < e.groups(); ++group) {
@@ -312,9 +310,7 @@ void Timer::record_loads(Score& s) {
 std::optional<Timer::Rank> Timer::split_rank(uint32_t cell, std::span<const uint32_t> moved, double area) {
   const auto& nl = *timing.bound().netlist;
   auto& engine = timing.engine();
-  // set_net cannot change the fanout stages of a deferred buffer tree.
-  // A new net can invalidate the virtual stage arrays even for a data edit.
-  if (geometry || !in.virtual_input_buffer.empty() || engine.virtual_tree_nets() || nl.types().corners() != 1 || moved.empty()) {
+  if (geometry || nl.types().corners() != 1 || moved.empty()) {
     return {};
   }
   auto type = nl.type_of(cell);
@@ -338,15 +334,31 @@ std::optional<Timer::Rank> Timer::split_rank(uint32_t cell, std::span<const uint
   if (left.empty()) {
     return {};
   }
+  // set_net cannot replan a tree. Splitting only removes loads from the old output,
+  // but two or more inputs of the clone can add loads to the same driver.
+  if (engine.timed_as_tree(nl.net_of(output))) {
+    return {};
+  }
+  const auto& trees = engine.wire().net_virtual;
+  for (const auto& name : master.inputs) {
+    const auto pin = nl.pin(cell, name);
+    const auto net = pin == fast::no_index ? fast::no_index : nl.net_of(pin);
+    if (net == fast::no_index || nl.driver_of(net) == fast::no_index || engine.timed_as_tree(net)) {
+      return {};
+    }
+    auto& pins = remember(nl.driver_of(net));
+    if (net < trees.size() && trees[net].buffer_type != fast::no_index && pins.size() >= trees[net].fanout) {
+      return {};
+    }
+    // append_cell places the clone's pins immediately after the existing pins.
+    pins.push_back(nl.pins() + nl.local_of(pin));
+  }
   auto undo = engine.mark();
-  ++stats.calls;
+  // Without trees the count below is part of the timer budget. A priced pool is bounded on its own.
+  stats.calls += !options.price_copies;
   ++stats.journaled;
   try {
     const auto clone = engine.add_cell(type);
-    for (const auto& name : master.inputs) {
-      auto net = nl.net_of(nl.pin(cell, name));
-      remember(nl.driver_of(net)).push_back(nl.pin(clone, name));
-    }
     const auto connect = [&](uint32_t driver, std::span<const uint32_t> pins) {
       std::vector<float> zero(pins.size());
       engine.set_net(driver, pins, std::array{0.f}, zero, zero);

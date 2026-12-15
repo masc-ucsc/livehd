@@ -109,6 +109,16 @@ TEST(Backsynth, CriticalBandRequiresBothGainsAndProtectsBothReferences) {
   auto loss = next;
   loss.endpoints.at("passing").setup = -1;
   EXPECT_FALSE(accept(seed, seed, loss, seed, seed, band));
+  // On request a passing endpoint trades by the same band: 40 ps above the worst of the reference, no further.
+  const Options passing{.band_passing = true};
+  auto from = seed, to = loss;
+  from.endpoints.at("passing").budget_ps = to.endpoints.at("passing").budget_ps = 800;
+  EXPECT_TRUE(accept(from, from, to, from, from, passing));
+  EXPECT_FALSE(accept(from, from, to, from, from, {.strict = true, .band_passing = true}));
+  EXPECT_FLOAT_EQ(setup_floor(from.endpoints.at("passing"), from, to, passing), -60);
+  EXPECT_FLOAT_EQ(setup_floor(from.endpoints.at("passing"), from, to, band), 0);
+  to.endpoints.at("passing").setup = -61;
+  EXPECT_FALSE(accept(from, from, to, from, from, passing));
   // The generator should report only the new failure. The other loss is allowed by the band.
   Generator_score before{}, after{};
   before.nominal = seed;
@@ -924,6 +934,35 @@ TEST(Backsynth, MeasuredAndVirtualPositions) {
   EXPECT_EQ(win.journaled, 0u);
 }
 
+TEST(Backsynth, SplitCountsEveryClonedInputOnTheSameDriver) {
+  Fixture f(2);
+  const auto a = f.top->get_input_pin("a");
+  const auto root = f.make("root", "NAND2x1", {a, a});
+  for (unsigned i = 0; i < 2; ++i) {
+    f.make("load" + std::to_string(i), "INVx1", {root}).connect_sink(f.top->get_output_pin("y" + std::to_string(i)));
+  }
+  f.inputs.virtual_input_buffer = "BUFx1";
+  Options opts;
+  for (const unsigned limit : {3u, 4u}) {
+    f.inputs.virtual_input_fanout = limit;
+    Stats stats;
+    Timer timer(*f.top, f.inputs, f.cells, opts, stats);
+    const auto& bound = timer.timing.bound();
+    const auto& nl = *bound.netlist;
+    uint32_t cell = 0;
+    while (cell < nl.cells() && bound.name(cell) != "root") {
+      ++cell;
+    }
+    ASSERT_LT(cell, nl.cells());
+    const auto sinks = nl.sinks_of(nl.net_of(nl.pin(cell, "Y")));
+    ASSERT_EQ(sinks.size(), 2u);
+    // The clone adds two loads to a. Only a four-load limit keeps the input direct.
+    const auto rank = timer.split_rank(cell, sinks.first(1), timer.initial.area);
+    EXPECT_EQ(rank.has_value(), limit == 4);
+    EXPECT_EQ(stats.journaled, limit == 4 ? 1u : 0u);
+  }
+}
+
 TEST(Backsynth, HighFanout) {
   Fixture f(32);
   auto x = f.make("root", "NAND2x1", {f.top->get_input_pin("a"), f.top->get_input_pin("b")});
@@ -935,7 +974,10 @@ TEST(Backsynth, HighFanout) {
   opts.mode = Mode::upstream;
   opts.rounds = 1;
   opts.tie = false;
+  opts.price_copies = false;
   auto win = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+  EXPECT_EQ(win.area_price, 0.f);
+  EXPECT_EQ(win.priced_out, 0u);
   EXPECT_GT(win.trials, 0u);
   EXPECT_GT(win.after, win.before);
   EXPECT_EQ(win.splits, 1u);
@@ -943,6 +985,41 @@ TEST(Backsynth, HighFanout) {
   EXPECT_EQ(win.matched, 1u);
   EXPECT_EQ(win.fallback, 0u);
   EXPECT_LE(win.calls, opts.calls);
+  // With wires a larger design is slower, and every copy pays for its area at the rate the spacing control measured.
+  Fixture p(32);
+  p.inputs.wire.cap_ff_um = 1;
+  p.inputs.wire.fanout_um[1] = 0.1;
+  auto z = p.make("root", "NAND2x1", {p.top->get_input_pin("a"), p.top->get_input_pin("b")});
+  for (unsigned i = 0; i < 32; ++i) {
+    p.make("load" + std::to_string(i), "INVx1", {z}).connect_sink(p.top->get_output_pin("y" + std::to_string(i)));
+  }
+  opts.price_copies = true;
+  auto priced = optimize(p.library, "top", p.inputs, p.cells, p.seeds, opts);
+  EXPECT_GT(priced.area_price, 0.f);
+  EXPECT_EQ(priced.splits, 1u);
+  EXPECT_GT(priced.journaled, 0u);
+  EXPECT_GT(priced.after, priced.before);
+  EXPECT_LE(priced.calls, opts.calls);
+  // Four readers behind long wires: a copy is a large share of this design, and spreading it costs more than the
+  // copy gains. It is dropped without a trial.
+  // The bounded pricing pool is independent of the remaining full timer calls.
+  for (const auto calls : {12u, opts.calls}) {
+    Fixture q(4);
+    q.inputs.wire.cap_ff_um = 1;
+    q.inputs.wire.fanout_um[1] = 10;
+    auto w = q.make("root", "NAND2x1", {q.top->get_input_pin("a"), q.top->get_input_pin("b")});
+    for (unsigned i = 0; i < 4; ++i) {
+      q.make("load" + std::to_string(i), "INVx1", {w}).connect_sink(q.top->get_output_pin("y" + std::to_string(i)));
+    }
+    auto limits = opts;
+    limits.calls = calls;
+    auto dear = optimize(q.library, "top", q.inputs, q.cells, q.seeds, limits);
+    EXPECT_GT(dear.area_price, 0.f);
+    EXPECT_GT(dear.priced_out, 0u);
+    EXPECT_LE(dear.calls, calls);
+    EXPECT_EQ(dear.splits, 0u);
+    EXPECT_GE(dear.after, dear.before);
+  }
   // The loads are equally late, and each can ask for a root of its own. Tied, they share the copies up to the
   // fanout limit: the split and a stronger root in one transaction, for less slack left than the split alone.
   Fixture g(32);

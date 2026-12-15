@@ -93,6 +93,7 @@ public:
   void set_dff_cells(const liberty::Dff_selection& sel) {
     dff_ = sel.base;
     dff_ladder_ = sel.ladder;
+    startup_ = sel.startup;
     areset_ladder_[0] = sel.areset_ladder[0];
     areset_ladder_[1] = sel.areset_ladder[1];
     icg_ladder_ = sel.icg_ladder;
@@ -176,6 +177,7 @@ private:
   // Below ~8 loads x1 is the FASTEST rung (73 vs 80 ps clk->Q against DFFHQx4
   // per the NLDM tables) and 97% of registers sit there.
   std::vector<liberty::Dff_cell> dff_ladder_;
+  std::vector<liberty::Dff_cell> startup_;
   // The asynchronous clear (index 0) / preset (index 1) register cells, each
   // a drive ladder like dff_ladder_ (liberty::Dff_selection::areset_ladder).
   // Empty: an async-reset register needing that value stays a native flop.

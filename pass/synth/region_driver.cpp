@@ -273,6 +273,7 @@ void Region_driver::ensure_dff_cells() {
   auto sel = liberty::resolve_dff_cells(startup_opts_.library, startup_opts_.dff_cell);
   dff_ = sel.base;
   dff_ladder_ = sel.ladder;
+  startup_ = sel.startup;
   areset_ladder_[0] = sel.areset_ladder[0];
   areset_ladder_[1] = sel.areset_ladder[1];
   icg_ladder_ = sel.icg_ladder;
@@ -981,6 +982,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
           worker->instances_ = instances_;
           worker->dff_ = dff_;
           worker->dff_ladder_ = dff_ladder_;
+          worker->startup_ = startup_;
           worker->areset_ladder_[0] = areset_ladder_[0];
           worker->areset_ladder_[1] = areset_ladder_[1];
           worker->icg_ladder_ = icg_ladder_;
@@ -1829,6 +1831,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
                                      opts_.input_clock_min && design_state_bits_ >= *opts_.input_clock_min,
                                      &derived_ports_};
   registers.drop_init = opts_.drop_init;
+  registers.startup = &startup_;
   registers.port_bypass = opts_.port_bypass;
   writer_.set_outlib(outlib_);
   writer_.set_flat(flat_);

@@ -314,9 +314,6 @@ bool read_options(const Eprp_var& var, Options& options) {
               && seed_mode != "no_resub"))) {
     return invalid_option("backsynth_seed", "off or, with native tmap, raw|balanced|clean|no_mux|no_resub|usyn|native");
   }
-  if (!read("backsynth_dup_limit", "0", mapping.seed_duplication) || mapping.seed_duplication > 1024) {
-    return invalid_option("backsynth_dup_limit", "an integer in [0, 1024]");
-  }
   if (!flag("backsynth_prefix", mapping.seed_prefix, "true")) {
     return invalid_option("backsynth_prefix", "true|false");
   }
@@ -940,10 +937,6 @@ void Pass_usyn::setup() {
   m.add_label_optional("tmap_wire_cost", "tmap=native price per live net in percent of inverter area, 0 disables distribution cost", "0");
   m.add_label_optional("backsynth_prove", "Prove the seed against each original mapped blast with shared PI and Q bits", "false");
   m.add_label_optional("backsynth_seed", "Direct mapped XAG seed with native tmap: off|raw|balanced|clean|no_mux|no_resub|usyn|native", "off");
-  m.add_label_optional("backsynth_dup_limit",
-                       "Direct balanced seeds: gates the XAG balance may duplicate to cross shared nodes on the deepest paths (0..1024). "
-                       "synth.covers times the result against the seed without it",
-                       "0");
   m.add_label_optional("backsynth_prefix",
                        "Direct seeds: a chain of one operation read at every stage (a fixed-priority grant) gets one prefix network of the adder "
                        "architecture. false keeps the chain as written",

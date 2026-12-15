@@ -25,6 +25,13 @@ module generic_mem_byte_lanes (
   wire [15:0] n2 = {be[1] ? d[15:8] : p2[a[0]][15:8], be[0] ? d[7:0] : p2[a[0]][7:0]};
   wire [23:0] n3 = {be[2] ? d[23:16] : p3[a][23:16], be[1] ? d[15:8] : p3[a][15:8], be[0] ? d[7:0] : p3[a][7:0]};
 
+  // Match the Pyrope memories' power-on contents as well as their synchronous reset.
+  integer i;
+  initial begin
+    for (i = 0; i < 2; i = i + 1) begin o2[i] = 16'd0; p2[i] = 16'd0; end
+    for (i = 0; i < 4; i = i + 1) begin o3[i] = 24'd0; p3[i] = 24'd0; end
+  end
+
   integer k;
   always @(posedge clock) begin
     if (reset) begin

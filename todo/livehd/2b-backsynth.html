@@ -50,12 +50,29 @@ its inputs must deliver, with sharing, replication and wire delay priced togethe
 </li>
 <li id="cross"><strong>Cross-color follow-up after the <a href="../../synth/bsyn/cross_color_asap7.md#nested-and-packed-crossings">nested and packed experiments</a>.</strong>
   <ul>
-  <li>Inspect the remaining wiring rejections on the default Rocket and Minion paths. BOOM
-  encountered no boundary before the search budget ran out. Keep the multiplier generator in I
-  ahead of a larger cross-color search budget.</li>
-  <li>On fine PicoRV32, 43 of 105 boundary encounters came after budget exhaustion. Try reserving
-  one request for a high-slack-loss crossing and compare at the same timer-call budget. Keep the
-  coarse seed as the control. Its final WNS still leads by 189 ps.</li>
+  <li><strong>Enabled <a href="../../synth/bsyn/partition_asap7.md">smaller convex partitions</a>
+  by default for coarse BSYN.</strong> Use <code>synth.partition=auto</code> for the prior control.
+  At 1 GHz on ASAP7, protecting deep paths and exposing boundary wiring with a soft 1,000 target
+  cut the largest mapped region from 6,288 to 3,151 gates on PicoRV32 and 15,497 to 6,839 on Rocket.
+  WNS improved by 12 and 49 ps. BOOM went from 134,243 to 40,993 gates in its largest region
+  and gained 42 ps, with setup violations remaining. Shift edits on PicoRV32 and Rocket missed
+  86% and 56% fewer mapped gates, but Rocket took longer to rebuild. Reducing only the coarse
+  target left the PicoRV32 mapping unchanged.</li>
+  <li><strong>Tested a reserved crossing at the same budget.</strong> Keep the normal scheduler.
+  On fine PicoRV32 the existing crossing gained 14.9 ps over local edits alone. Reserving a request
+  added nothing there or on the tested protected 1,000 partitions. It gained 5.4 ps on a more aggressive
+  PicoRV32 split that still lost to coarse.</li>
+  <li>Use matched endpoints and clock edges to decide which splits to keep. Start with the smaller
+  partition where timing holds. Compare a larger protected join for a tight path and retain the
+  larger color when coverage or timing is uncertain. Check Minion's changing loop cuts and unresolved
+  sinks before using its slack. Measure actual missed gates and full rebuild time over more edits,
+  then check another library and placed timing before extending the policy to other mappers.</li>
+  <li>Finish mapped equivalence across partitions. PicoRV32 proved in full. Rocket exhausted the
+  proof budget in both hierarchical and flat runs. BOOM with boundary wiring off proved 166 of
+  167 definitions. Decompose the remaining top checks and cover the wired BOOM and Minion cases.</li>
+  <li>On native-seed Rocket, distinguish a route that turns back up after entering a child from
+  a missing direct binding after an edit. Balanced Minion showed repeated-site blocks and budget
+  exhaustion. Recheck the historical native Minion route before extending the tracer.</li>
   <li>For consumer definitions used at several distinct sites, compare cloning a critical site
   with proving compatible wiring at all sites. The tied-path fixture favors a shared edit when
   the common parent repeats. Keep distinct-site writes blocked until replay can identify the
