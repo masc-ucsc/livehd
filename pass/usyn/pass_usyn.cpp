@@ -65,7 +65,7 @@ struct Options {
   livehd::synth::Tmap_options mapping;
   std::string tmap = kDefaultTmap;
   uint64_t work = 4000000000;
-  uint32_t tmap_trials = 2;
+  uint32_t tmap_trials = 1;
   // The workdir physical record. It is always kept up to date; a mapping reads it only with
   // record_wires.
   std::shared_ptr<const livehd::synth::Physical_record> record;
@@ -198,7 +198,7 @@ bool read_options(const Eprp_var& var, Options& options) {
       || !read("sat_sweep_conflicts", "100", residual.sat_sweep_conflicts) || !read("sat_sweep_calls", "2000", residual.sat_sweep_calls)
       || !read("sat_sweep_work", "200000000", residual.sat_sweep_work) || !flag("sat_sweep", residual.sat_sweep, "true")
       || !read("mux_balance_min_arms", "3", residual.mux_balance_min_arms) || !read("mux_balance_area_pct", "25", residual.mux_balance_area_pct)
-      || !read("tmap_sharing_fanout", "16", options.mapping.sharing_fanout) || !read("tmap_trials", "2", options.tmap_trials) || !options.tmap_trials
+      || !read("tmap_sharing_fanout", "16", options.mapping.sharing_fanout) || !read("tmap_trials", "1", options.tmap_trials) || !options.tmap_trials
       || options.tmap_trials > 2 || (options.mapping.sharing_fanout && (options.mapping.sharing_fanout < 2 || options.mapping.sharing_fanout > 4096))
       || !read("delay", "0", options.mapping.delay_ps) || !std::isfinite(options.mapping.delay_ps) || options.mapping.delay_ps < 0
       || !flag("residual", logical.optimize_residual) || !flag("p1", logical.pre_optimize, "false") || !flag("sop_tree", options.design.sop_tree, "false")
@@ -638,9 +638,10 @@ void Pass_usyn::setup() {
                        "LiveHD mapper of pass/tmap, no ABC: cut-based delay cover, area recovery and gate sizing against the region budget)",
                        kDefaultTmap);
   m.add_label_optional("tmap_trials",
-                       "At most two complete native networks: 2 also tries p1+multi_rep and keeps fewer actual mapped gates; "
-                       "shares native work and process/time limits; tmap=none runs one network",
-                       "2");
+                       "At most two complete native networks: 1 (default) runs only the requested profile; 2 also tries "
+                       "p1+multi_rep and keeps fewer actual mapped gates, sharing native work and process/time limits; "
+                       "tmap=none runs one network",
+                       "1");
   m.add_label_optional("target", "Output target; currently cmos retains original state", "cmos");
   m.add_label_optional("physical",
                        "Opt-in provisional physical profile: none, or domino_provisional (one-phase domino stages beside "

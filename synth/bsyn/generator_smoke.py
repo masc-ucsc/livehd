@@ -21,7 +21,7 @@ def run(*args):
     assert not result.returncode, (args, result.stdout[-1200:], result.stderr[-1200:])
 
 
-def synth(name, method="auto", period=0.1, area=0, replay="off", source=rtl, generator=None):
+def synth(name, method="auto", period=0.1, area=0, replay="off", source=rtl, generator=None, compare=True):
     work = root / name
     work.mkdir(exist_ok=True)
     sdc = work / "m.sdc"
@@ -33,6 +33,7 @@ set_output_delay -clock clk 0 [all_outputs]
     run("synth", source, "--top", "m", "--workdir", work, "--stats", "--result-json", work / "r.json",
         "--emit", f"verilog:{work}/m.v", "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}",
         "--set", f"synth.sdc={sdc}", "--set", "synth.covers=false", "--set", "synth.backsynth.rounds=0",
+        *(["--set", "pass.usyn.tmap_trials=2"] if compare else []),
         *(["--set", f"synth.backsynth.generator={generator}"] if generator else []), "--set", f"synth.multiplier={method}",
         "--set", f"synth.backsynth.max_area={area}", "--set", f"synth.backsynth.replay={replay}")
     report = json.loads((work / "r.json").read_text())
@@ -40,12 +41,17 @@ set_output_delay -clock clk 0 [all_outputs]
     native = json.loads((work / "synth/qor.json.usyn.json").read_text())
     arithmetic = native["arithmetic"]
     selected = [t for t in native["mapping_trials"] if t["selected"]]
-    assert len(selected) == 1, selected
+    # USYN records the winner only when it compares mapping profiles.
+    if compare:
+        assert len(selected) == 1, selected
+    else:
+        assert native["mapping_trials"] == [], native["mapping_trials"]
     if method != "auto":
         assert not trials and arithmetic["multiplier"] == method, (trials, arithmetic)
     if any(" accepted " in t for t in trials):
         region = "m.m" if source.suffix == ".prp" else "m"
-        assert selected[0]["reason"] == f"timing-driven csa in {region}", selected
+        if compare:
+            assert selected[0]["reason"] == f"timing-driven csa in {region}", selected
         assert arithmetic["multiplier_override"] == {"region": region, "multiplier": "csa"}, arithmetic
     else:
         assert "multiplier_override" not in arithmetic, arithmetic
@@ -72,6 +78,9 @@ disabled = synth("disabled", generator="off")
 assert not disabled[2] and disabled[:2] == tdm[:2], disabled
 assert synth("auto", replay="only")[:2] == auto[:2]
 prove("auto")
+single = synth("single", compare=False)
+assert len(single[2]) == 1 and " accepted " in single[2][0], single[2]
+prove("single")
 limited = synth("limited", area=1)
 assert limited[:2] == tdm[:2] and " rejected " in limited[2][0], limited[2]
 prove("limited")

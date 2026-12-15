@@ -4862,7 +4862,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const auto realize_opt = synth_set(opts, "place.virtual_buffers.realize", "auto");
   const bool defer_to_place
       = run_place ? place_options.virtual_buffers && place_options.virtual_repeater_model : realize_opt == "auto" || !truthy(realize_opt);
-  const bool virtual_data = truthy(synth_set(opts, "backsynth.virtual_buffers", bsyn && can_defer && defer_to_place ? kDefaultBsynVirtualBuffers : "false"));
+  const bool virtual_data = truthy(synth_set(opts, "backsynth.virtual_buffers", bsyn && backseed != "off" && can_defer && defer_to_place ? kDefaultBsynVirtualBuffers : "false"));
   if (virtual_data) {
     if (backseed == "off" || !can_defer) {
       throw Lhd_error{"usage", "BSYN virtual buffers require a BSYN seed, fast STA, post-mapping trees and a data cap of at least two", ""};
@@ -6446,6 +6446,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       generator_decision = std::move(reason);
       return keep;
     };
+    // Unplaced backward synthesis can price the covers on one common area
+    // scale. DEF feedback and explicit depth recovery have their own controls.
+    const bool price_covers = backsearch != "off" && !depth_trial && synth_set(opts, "backsynth.def", "").empty();
+    std::optional<livehd::bsyn::Cover_selection> cover_selection;
     // The mapper and the design-level steps, into `dir`.
     const auto map_design = [&](const Eprp_var::Eprp_dict& with, const std::string& dir, bool publish) {
       if (publish) {
@@ -6470,7 +6474,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // options of the covers before it as well (`adder=prefix` after `pre=resyn2` was both).
         auto measured = var;
         measured.backsynth_seeds.reset();
+        if (price_covers && generator == "timing") {
+          measured.choose_multiplier = generator_trial;
+        }
         run_step(mapper_method, measured, with, opts, res);
+        generator_decision.clear();
       }
       return finish_mapping(dir, publish);
     };
@@ -6480,13 +6488,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // after the trees and the sizing differs by design. When the sized design misses its constraints
     // (synth.covers=auto), the alternative recipes are mapped and sized too, each in its own directory, and the design
     // keeps the one that ends with the best slack. A synthesis-only run: a placed one repairs timing from positions.
-    // The work is bounded by the cell count, never by a clock.
-    constexpr size_t kCoverCells = 100000;
-    // A recipe may map the design as one region (synth.flatten): a region boundary keeps a shared decode, a reused
-    // module or a small control cone apart from the logic that reads it. One region of the whole design is the
-    // mapper's largest job, so the bound is tighter; a design that is one region already, or a run that chose its
-    // hierarchy (synth.flatten), has none of these to try.
-    constexpr size_t kFlatCells = 20000;
+    // BSYN prices covers at any population against its timer budget and optional area ceiling.
+    // Only recipes evaluated by the sizer alone use population limits, with a tighter one for flattening.
+    constexpr size_t kSizerCoverCells = 100000;
+    constexpr size_t kSizerFlatCells = 20000;
     std::vector<Cover_recipe> recipes;
     bool covering = false, flat_cover = false;
     if (const auto covers = synth_set(opts, "covers", "auto"); size_design && !run_place && covers != "false") {
@@ -6569,17 +6574,42 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             one_region = modules < 2;
           }
         }
+        const auto timing_copy = [&](const std::string& path) {
+          auto copy = std::make_unique<hhds::GraphLibrary>();
+          if (!livehd::copy_with_callees(*copy, livehd::Hhds_graph_library::instance(path), top)) {
+            throw Lhd_error{"internal", "cannot copy backward synthesis cover", ""};
+          }
+          return copy;
+        };
+        std::optional<livehd::bsyn::Cover_search> search;
+        if (price_covers && base) {
+          const auto limits = backward_limits();
+          // Leave room for at least one candidate and the publication check.
+          if (limits.calls >= livehd::bsyn::Cover_search::minimum_calls(virtual_data)) {
+            Phase_timer phase(res, "pass.tmap.backcover");
+            auto copy = timing_copy(net_dir);
+            auto in = trial_inputs(*copy);
+            search.emplace(std::move(copy), top, std::move(in), design_cells("backward covers"), limits);
+          }
+        }
         livehd::Hhds_graph_library::save(net_dir);
         scope.reset();
         mapped = true;
-        flat_cover = flat_cover && base && !one_region && base->population <= kFlatCells;
-        if (base && base->wns_after_ps < 0 && base->population <= kCoverCells) {
+        flat_cover = flat_cover && !one_region && (price_covers || (base && base->population <= kSizerFlatCells));
+        const bool try_covers = price_covers ? search && search->initial().worst < 0 : base && base->population <= kSizerCoverCells && base->wns_after_ps < 0;
+        if (try_covers) {
           struct Cover {
             std::string name;
-            float       wns, tns;
-            double      area;
+            float wns, tns;
+            double area;
           };
-          std::vector<Cover> tried{{"base", base->wns_after_ps, base->tns_after_ps, base->area_after}};
+          std::vector<Cover> tried{
+              {"base", base->wns_after_ps, base->tns_after_ps, base->area_after}
+          };
+          if (search) {
+            const auto& score = search->initial();
+            tried.front() = {"base", score.worst, score.total, score.area};
+          }
           constexpr size_t kNone = std::numeric_limits<size_t>::max();
           size_t best = 0, kept = kNone;
           // Each cover maps with a region cache of its own, so that mapping the kept one again is a lookup. A run
@@ -6590,7 +6620,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const auto is_flat = [](const Cover_recipe& recipe) {
             return std::any_of(recipe.labels.begin(), recipe.labels.end(), [](const auto& label) { return label.first == "flatten"; });
           };
-          for (size_t i = 0; i < recipes.size() && tried[best].wns < 0; ++i) {
+          for (size_t i = 0; i < recipes.size() && (search ? search->can_try() : tried[best].wns < 0); ++i) {
             if (!flat_cover && is_flat(recipes[i])) {
               continue;
             }
@@ -6606,18 +6636,38 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             with["cache_dir"] = cache_of(recipes[i]);
             ensure_dir(with["out"]);
             std::optional<livehd::tmap::Design_size_stats> stats;
+            std::optional<livehd::bsyn::Cover_search::Trial> priced;
             try {
               livehd::Hhds_graph_library::Scoped_instance trial(with["out"]);
               stats = map_design(with, with["out"], false);
+              if (stats && search) {
+                Phase_timer phase(res, "pass.tmap.backcover");
+                auto copy = timing_copy(with["out"]);
+                // SRAM modeling consumes memory bodies. The timing session
+                // already holds the baseline's macro libraries and corners.
+                livehd::timing::fast::Report_inputs macros;
+                add_memory_macros(*copy, macros);
+                try {
+                  priced = search->consider(std::move(copy));
+                } catch (const std::runtime_error&) {  // a cover the backward timer cannot bind is no cover
+                  stats.reset();
+                }
+                if (priced && opts.stats) {
+                  std::print("synth[stats]: backward cover {} WNS {:.3f} ps TNS {:.3f} ps area {:.4f} {}\n", recipes[i].name, priced->wns, priced->tns,
+                             priced->area, priced->reason);
+                }
+              }
             } catch (const Lhd_error&) {  // a recipe the mapper refuses on this design is no cover
+              stats.reset();
             }
             fs::remove_all(dir, cover_ec);
             if (!stats) {
               continue;
             }
-            tried.push_back({recipes[i].name, stats->wns_after_ps, stats->tns_after_ps, stats->area_after});
-            // One percent of the violation is inside the timer's noise: the earlier cover stays.
-            const bool better = tried.back().wns > tried[best].wns + 0.01F * std::abs(tried[best].wns);
+            tried.push_back(priced ? Cover{recipes[i].name, priced->wns, priced->tns, priced->area}
+                                   : Cover{recipes[i].name, stats->wns_after_ps, stats->tns_after_ps, stats->area_after});
+            // Other synthesis modes keep the sizer's one-percent noise threshold.
+            const bool better = priced ? priced->keep : tried.back().wns > tried[best].wns + 0.01F * std::abs(tried[best].wns);
             if (own_cache) {  // only the kept cover's cache is of use
               if (better && kept != kNone) {
                 fs::remove_all(cache_of(recipes[kept]), cover_ec);
@@ -6651,6 +6701,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             mapped = false;
           }
           res.recipe_steps.emplace_back(std::format("synth.covers.tried={}.kept={}", tried.size(), tried[best].name));
+        }
+        if (search) {
+          cover_selection = std::move(*search).finish();
         }
       }
     }
@@ -6767,6 +6820,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         return trial_inputs(timing_copy);
       }();
       auto config = backward_limits();
+      if (cover_selection) {
+        config.covers = &*cover_selection;
+      }
       if (const auto mode = effective_memory_mode(opts); mode == "sram" || mode == "sram_fit") {
         config.prepare_timing = [&](hhds::GraphLibrary& candidate) {
           std::vector<std::shared_ptr<hhds::Graph>> graphs;

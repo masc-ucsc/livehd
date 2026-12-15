@@ -28,11 +28,12 @@ def run(*args):
 
 
 work = root / "work"
-args = [
+common = [
     "synth", rtl, "--top", "alu", "--workdir", work, "--stats",
     "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}",
-    "--set", "synth.fanout.audit=true", "--set", "synth.backsynth.prove=true", "--set", "synth.covers=false",
+    "--set", "synth.fanout.audit=true", "--set", "synth.backsynth.prove=true",
 ]
+args = [*common, "--set", "synth.covers=false"]
 cold = run(*args, "--result-json", root / "cold.json")
 search = json.loads((root / "cold.json").read_text())["qor"]["bsyn"]
 assert search["selected"]["timed_endpoints"] >= search["seed"]["timed_endpoints"] > 0, search
@@ -64,3 +65,29 @@ def direct(adder):
 ripple = direct("rca")
 assert direct("prefix") != ripple
 assert direct("rca") == ripple
+
+# With exactly the two mandatory calls, do not map unpriced alternatives.
+# Allow enough calls to measure covers, then replay on the same reference.
+sdc.write_text(sdc.read_text().replace("-period 1 ", "-period 0.01 "))
+
+
+def covers(calls, replay="off"):
+    out = root / "covers.json"
+    run(*common, "--set", "synth.backsynth.seed=balanced", "--set", f"synth.backsynth.calls={calls}",
+        "--set", f"synth.backsynth.replay={replay}", "--result-json", out)
+    data = json.loads(out.read_text())
+    b = data["qor"]["bsyn"]
+    assert b["calls"] <= calls and b["baseline"]["wns_ps"] < 0, b
+    assert any(s.startswith("synth.covers.tried=") for s in data["recipe"]) == (calls > 2)
+    return b
+
+
+base = covers(2)
+assert base["cover_calls"] == 0 and base["baseline"] == base["seed"] == base["selected"]
+priced = covers(80)
+assert 2 < priced["cover_calls"] < priced["calls"]
+assert priced["baseline"] == base["baseline"]
+assert priced["seed"]["wns_ps"] >= base["baseline"]["wns_ps"] - 0.0001
+again = covers(80, "only")
+for key in ("baseline", "seed", "selected"):
+    assert again[key] == priced[key], (key, again, priced)

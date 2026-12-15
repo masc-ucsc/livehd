@@ -25,7 +25,8 @@ sizes the gates of each region against its budget, and reads `delay`,
 regions are cached under `usyn_cache/tmap/native`, beside the ABC provider's.
 
 USYN2 defaults enable NPN4 rewriting, final CMOS cleanup and complete shared-cone
-mapping boundaries at fanout 16. With mapping, `tmap_trials=2` compares the base
+mapping boundaries at fanout 16. With mapping, the default `tmap_trials=1` runs only
+the base native network; `tmap_trials=2` compares the base
 native network with a second network using P1 cleanup and bounded SOP/DSD/BDD/XAG
 choices. Both use the same mapping provider, Liberty and constraints. Selection
 minimizes actual combinational gate count weighted by hierarchy instances, then
@@ -629,7 +630,7 @@ All options below use the `pass.usyn.` prefix.
 | `pair_trials` | 64; total pair candidates visited, including affected retries and admission failures (1..4096) |
 | `static_and`, `static_xor`, `static_not` | 2, 4, 1; positive provisional costs |
 | `p1`, `multi_rep` | false in the incumbent; the optional mapped trial enables both. P1 cleanup before endpoint selection is capped at 1M work and 1/16 of remaining search credits; multi-representation SOP/DSD/BDD choices preserve the incumbent |
-| `tmap_trials` | 2; bounded mapped incumbent/choices comparison; 1 runs only the requested profile |
+| `tmap_trials` | 1; runs only the requested profile; 2 adds the bounded mapped incumbent/choices comparison |
 | `tmap_pre` | `&dch -f -C 500`; `;`-separated ABC GIA commands on the logic handed to the mapper, just before `&nf` (empty maps it as is). Two sequences have names: `timing` is pass.abc's depth-first restructuring (SOP balancing between two rounds of LUT mapping with choices, without its `&mfs`, which took 145 of 171 s on the lhdsuite fma for the same slack) and `depth` is the SOP balancing alone followed by the default choices. With an unreachable period over the 184 lhdsuite designs at ASAP7, `timing` alone is 5.7% faster for 7.4% more area and `depth` 2.9% for 3.8%, each losing on a good share of the designs (XOR trees double in area), so neither is the default: `synth.covers` tries them, paired with the other recipes, when the design misses its SDC |
 | `tmap_cells` | `unit`; the delay of a cell in the mapper's cover. `unit` counts every cell as one level: the smallest area, and the least delay when the levels are alike. `timed` gives each cell its own delay (the gain-100 GENLIB of the Liberty): faster when the unit cover leans on two-stage AND-OR cells, and larger (lhdsuite at ASAP7 with an unreachable period: +8% frequency, +21% area). `synth.covers` tries its recipes with `timed` |
 | `tmap_sharing_fanout` | 16; shared scalar-cone mapping boundary, 0 disables, otherwise threshold 2..4096; suppressed by explicit whole-module flattening; no DOMINO boundaries are pinned |

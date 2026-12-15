@@ -144,11 +144,13 @@ assert proof['verdict'] == 'proven-full' and not proof['bounded'], proof
 # Warm replay in the same workdir: every logical and mapped region is a cache
 # hit, the bundle is byte-identical and the placement is restored.
 cold_bundle = {name: (bundle / name).read_bytes() for name in ('domino_models.json', 'domino_cells.lef')}
-trials = len(usyn['mapping_trials'])
+# The cold run's logical misses are the regions a warm replay must reuse
+# (mapping_trials stays empty unless pass.usyn.tmap_trials=2 compares two).
+logical = usyn['cache']['misses']
 
 
 def logical_hit(qor):
-    return qor['usyn']['cache']['reused'] == trials and qor['usyn']['cache']['misses'] == 0
+    return qor['usyn']['cache']['reused'] == logical and qor['usyn']['cache']['misses'] == 0
 
 
 def mapped_hit(qor):
@@ -156,7 +158,7 @@ def mapped_hit(qor):
     return logical_hit(qor) and incremental['misses'] == 0 and incremental['hits'] == incremental['regions']
 
 
-assert usyn['cache']['misses'] == trials and cold['abc']['incremental']['hits'] == 0, (usyn['cache'], cold['abc'])
+assert logical > 0 and usyn['cache']['stored'] == logical and cold['abc']['incremental']['hits'] == 0, (usyn['cache'], cold['abc'])
 warm = run('warm', select_all)
 assert mapped_hit(warm), (warm['usyn']['cache'], warm['abc']['incremental'])
 assert {name: (bundle / name).read_bytes() for name in cold_bundle} == cold_bundle

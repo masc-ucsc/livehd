@@ -11,6 +11,7 @@ namespace livehd::bsyn {
 
 enum class Replay { off, only, recover, resume };
 enum class Mode { sharing, split, upstream };
+struct Cover_selection;
 struct Options {
   Mode mode = Mode::sharing;
   unsigned calls = 80, rounds = 4, max_fanout = 0;
@@ -26,6 +27,8 @@ struct Options {
   std::function<bool(const tmap::Paired_cell&)> available;
   // SRAM modeling consumes the memory bodies. Apply it to timing copies only.
   std::function<void(hhds::GraphLibrary&)> prepare_timing;
+  // The first sized cover sets the unplaced spacing reference for this invocation.
+  const Cover_selection* covers = nullptr;
 };
 struct Stats {
   unsigned calls = 0, trials = 0, commits = 0, splits = 0, upstream = 0, paired = 0, windows = 0;

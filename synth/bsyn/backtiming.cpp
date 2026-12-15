@@ -23,16 +23,22 @@ double standard_area(const fast::Bound_graph& bound) {
 }
 constexpr float eps = 0.0001f;
 
-bool protects(const Score& ref, const Score& stretched, const Score& next, bool strict) {
+bool protects(const Score& ref, const Score& stretched, const Score& next, bool strict, std::string* reason = nullptr) {
   // Pin limit excursions guide resizing and buffering. Their effect on
   // timing is priced in the trial. Do not veto a gain on the global sum.
   if (next.over > ref.over || next.excess > ref.excess || next.cuts > ref.cuts || next.unresolved > ref.unresolved || next.unsupported > ref.unsupported
       || next.unclocked > ref.unclocked || next.total + eps < ref.total || next.worst + eps < ref.worst) {
+    if (reason) {
+      *reason = next.total + eps < ref.total ? "TNS" : next.worst + eps < ref.worst ? "WNS" : "fanout or coverage";
+    }
     return false;
   }
   for (const auto& [name, e] : ref.endpoints) {
     const auto found = next.endpoints.find(name), control = stretched.endpoints.find(name);
     if (found == next.endpoints.end() || control == stretched.endpoints.end()) {
+      if (reason) {
+        *reason = "missing " + name;
+      }
       return false;
     }
     const auto& n = found->second;
@@ -46,9 +52,15 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, bool 
     }
     const float floor = e.setup >= 0 ? 0 : strict ? e.setup : std::min(e.setup, control->second.setup);
     if (std::isfinite(e.setup) && (!std::isfinite(n.setup) || n.setup + eps < floor)) {
+      if (reason) {
+        *reason = std::format("setup {} {:.3f} -> {:.3f} floor {:.3f}", name, e.setup, n.setup, floor);
+      }
       return false;
     }
     if (std::isfinite(e.hold) && (!std::isfinite(n.hold) || n.hold + eps < std::min(0.f, e.hold))) {
+      if (reason) {
+        *reason = std::format("hold {} {:.3f} -> {:.3f}", name, e.hold, n.hold);
+      }
       return false;
     }
   }
@@ -56,11 +68,15 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, bool 
 }
 }  // namespace
 
-bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options) {
+bool better(const Score& a, const Score& b) { return std::tuple{a.worst, a.total, -a.area} > std::tuple{b.worst, b.total, -b.area}; }
+
+bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options,
+            std::string* reason) {
   if (!std::isfinite(next.worst) || !std::isfinite(next.total) || (options.max_area > 0 && next.area > options.max_area)) {
     return false;
   }
-  if (!protects(seed, seed_stretched, next, options.strict) || !protects(current, current_stretched, next, options.strict)) {
+  if (!protects(seed, seed_stretched, next, options.strict, reason)
+      || ((&seed != &current || &seed_stretched != &current_stretched) && !protects(current, current_stretched, next, options.strict, reason))) {
     return false;
   }
   if (next.area > seed.area + 1e-6 && next.worst <= seed.worst + eps) {
@@ -91,8 +107,22 @@ Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Ma
     ++stats.calls;
     timing.evaluate([&](const auto& bound, auto& wires) { stats.anchors = geometry->apply(bound, wires, false); });
   }
+  // The winning cover may be larger than the original. Its nominal binding
+  // is only a starting point. Verify the actual publication at the scale
+  // used in the competition, including the original virtual-buffer budget.
+  if (limits.covers) {
+    const auto& covers = *limits.covers;
+    reference = covers.base.area;
+    reference_buffer_area = covers.base.buffer_area;
+    initial = measure(top);
+    if (initial != (covers.winner ? *covers.winner : covers.base)) {
+      throw std::runtime_error("published backward seed differs from the timed cover");
+    }
+    return;
+  }
   initial = capture();
   reference = initial.area;
+  reference_buffer_area = initial.buffer_area;
   if (measure(top) != initial) {
     throw std::runtime_error("backward seed timing changed on no-edit rebind");
   }
@@ -274,7 +304,7 @@ std::optional<Timer::Rank> Timer::split_rank(uint32_t cell, std::span<const uint
 Score Timer::measure(hhds::Graph& top, double scale_area, Loads loads) {
   ++stats.calls;
   fanout = {};
-  double buffer_area = initial.buffer_area;
+  double buffer_area = reference_buffer_area;
   const auto adjust = [&](const fast::Bound_graph& b, fast::Wire_model& wires) {
     if (geometry) {
       geometry->apply(b, wires, scale_area > 0);
@@ -304,5 +334,57 @@ Score Timer::measure(hhds::Graph& top, double scale_area, Loads loads) {
     timing.evaluate(adjust);
   }
   return capture(loads);
+}
+
+Cover_search::Cover_search(std::unique_ptr<Library> base, std::string name, fast::Report_inputs in, std::shared_ptr<const tmap::Match_library> lib,
+                           Options options)
+    : baseline(std::move(base))
+    , top(std::move(name))
+    , inputs(std::move(in))
+    , cells(std::move(lib))
+    , limits(std::move(options))
+    , timer(*baseline->find_io(top)->get_graph(), inputs, *cells, limits, stats) {}
+
+bool Cover_search::can_try() const {
+  // One candidate, at most one stretched control, then bind and verify
+  // the selected graph. Virtual trees can need a second spacing pass.
+  return stats.calls + minimum_calls(bool(inputs.virtual_data_limits)) - 2 <= limits.calls;
+}
+
+Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate) {
+  if (!can_try()) {
+    throw std::logic_error("no timing budget for another cover");
+  }
+  // A failed measurement can leave the timer bound to either graph. Keep both alive.
+  retired = std::move(bound);
+  bound = std::move(candidate);
+  auto score = timer.measure(*bound->find_io(top)->get_graph());
+  retired.reset();
+  const auto& base = timer.initial;
+  std::optional<Score> stretched;
+  Trial trial{score.worst, score.total, score.area, false, "timing or coverage"};
+  if (score.endpoints.size() != base.endpoints.size()) {
+    trial.reason = "endpoint count";
+  } else if (!better(score, winner ? *winner : base)) {
+    trial.reason = "rank";
+  } else if (limits.max_area > 0 && score.area > limits.max_area) {
+    trial.reason = "area limit";
+  } else {
+    if (!limits.strict && score.area > base.area + 1e-6) {
+      stretched = timer.measure(*baseline->find_io(top)->get_graph(), score.area, Timer::Loads::defer);
+    }
+    const auto& control = stretched ? *stretched : base;
+    if (accept(base, base, score, control, control, limits, &trial.reason)) {
+      trial.keep = true;
+      trial.reason = "leading";
+      winner = std::move(score);
+    }
+  }
+  return trial;
+}
+
+Cover_selection Cover_search::finish() && {
+  auto original = winner ? std::move(baseline) : nullptr;
+  return {std::move(timer.initial), std::move(winner), stats.calls, std::move(original)};
 }
 }  // namespace livehd::bsyn

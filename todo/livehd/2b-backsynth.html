@@ -118,7 +118,10 @@ its inputs must deliver, with sharing, replication and wire delay priced togethe
 <code>synth.backsynth.seed=balanced</code>, <code>clean</code> and <code>native</code> on Minion,
 RocketTile and BoomTile with identical generator choices, SDC, Liberty and search budgets. Report seed
 and final slack, area, runtime and equivalence separately. Resolve Minion's missing timing coverage
-before drawing whole-design frequency conclusions.</li>
+before drawing whole-design frequency conclusions.
+<p>In the next experiment, give a promising rejected cover a small repair budget on the endpoints
+that blocked it. Keep the original floors and the same total timer budget. Measure how often
+repair recovers the WNS gain before considering a larger search across seeds.</p></li>
 <li id="k"><strong>K — Check which edits survive placement.</strong> Feed placed timing back into the
 same search and compare against the unchanged mapping with matched placement seeds and global routing.
 Track wire delay and the number of synthesis and placement iterations alongside WNS and TNS.</li>
@@ -300,6 +303,19 @@ plan, including evaluation work that is still in progress.</p>
 <ul>
 <li>A–C have direct mapped-state import, balanced and cleaned XAG seeds, the USYN-derived control,
 subject and pin correspondence, an optional SAT miter and no-edit timing checks.</li>
+<li>Unplaced BSYN now compares <a href="../../synth/bsyn/README.md#seed-alternatives">seed alternatives</a>
+against the first sized design. Search and replay retain its area and endpoint floors. On a 32-bit
+<code>q = a &amp; (~a + 1)</code> probe with nine-input ASAP7, 40 ps virtual clock and no area cap,
+the native seed went from −83.84 to −46.63 ps with prefix and finished at −46.29 ps.
+The balanced seed's prefix trial improved WNS from −90.03 to −43.72 ps but pushed
+<code>q[2]</code> from +1.89 to −0.83 ps. It was rejected and the run finished at −89.35 ps.
+Both runs replayed exactly and passed full mapped equivalence. See <a href="#j">J</a>.</li>
+<li>Unplaced BSYN now tries alternatives on a timing miss at any design size, including flat recipes
+when the hierarchy is open. The <a href="../../synth/bsyn/cover_asap7.md">four-CPU comparison</a>
+separates the original population limits from the new behavior. A 266,400-cell check reached
+the unshared cover and a 26,640-cell check reached the flat cover. Next, measure critical
+slack shortfall against the incumbent's fixed threshold and validate the tradeoffs after
+placement. Keep wire uncertainty separate from redistributing slack on less critical paths.</li>
 <li>D–F have truth-checked backward requests, physical pairs, reader splits, one upstream copy,
 spacing controls, private installation, full timing checks and retracing. The journal is restricted to
 eligible reader splits. Placed feedback currently consumes a prior DEF.</li>

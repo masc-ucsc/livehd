@@ -423,13 +423,15 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
 A mapper covers the logic against a delay model that does not see loads, so
 which of its recipes ends fastest after the trees and the sizing differs by
 design. In a synthesis-only run whose sized design misses the SDC
-(`synth.covers=auto`, at most 100000 timed cells), `lhd synth` maps and sizes
-the design with each alternative recipe of the mapper as well and keeps the one
-with the best setup slack; the kept recipe is then mapped again as the run's
-own, so the reports and the records are those of its settings. Each cover maps
+(`synth.covers=auto`), `lhd synth` maps and sizes alternative recipes.
+[BSYN's unplaced cover search](../../synth/bsyn/README.md#seed-alternatives)
+works at any design size, subject to the timer budget and optional area
+limit. Comparisons using only the sizer run up to 100,000 timed combinational
+cells and stop at the first passing cover. The chosen recipe is mapped
+again so the reports and records reflect its settings. Each cover maps
 with a region cache of its own (one made for the covers when the run has
 none), which makes that last mapping a lookup. Each recipe costs one more
-mapping; the trials stop at the first cover that meets the SDC.
+mapping.
 
 The recipes are in `cover_recipes` (`lhd/lhd_kernel_synth.cpp`). The mapper
 skips any recipe that would override an explicit option.
@@ -452,8 +454,9 @@ skips any recipe that would override an explicit option.
 - **One region.** A `flat_` recipe maps the design as one region
   (`synth.flatten`), since a region boundary keeps a shared decode, a reused
   module or a small control cone apart from the logic that reads it. It is
-  tried when the mapped design has more than one region and at most 20000
-  cells, and the run did not set `synth.flatten`.
+  tried when the mapped design has more than one region and the run did
+  not set `synth.flatten`. Comparisons using the sizer alone limit this
+  trial to 20,000 timed combinational cells.
 
 They were chosen from a wider set measured together on the lhdsuite designs at
 ASAP7 with an unreachable period (185 designs; 32 USYN and 16 ABC candidates,

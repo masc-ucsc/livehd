@@ -2334,10 +2334,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "placed run sizes from positions). Only the cells in the window are sized, at most synth.timing.max_cell_percent of "
      "them"},
     {"covers", "auto", Synth_set_option::Kind::file,
-     "auto|false: alternative covers of a synthesis-only run. When the sized design misses its constraints (and holds at "
-     "most 100000 timed cells), the mapper's alternative recipes are mapped and sized too and the design keeps the one "
-     "that ends with the best setup slack; each recipe costs one more mapping. A recipe whose option the run sets is not "
-     "tried. Needs the design sizing (synth.design_size)"},
+     "auto|false: try alternative mappings when the sized, unplaced design misses timing. BSYN prices covers at any "
+     "design size within its timer budget and optional area limit. Sizer-only comparisons allow up to 100000 timed cells "
+     "(20000 for flattening). Each recipe costs another mapping and respects explicit options. Requires synth.design_size"},
     {"fanout.trees", "auto", Synth_set_option::Kind::file,
      "auto|post|mapper: auto selects post. After mapping, synthesis buffers internal data nets, placing sinks with deeper "
      "downstream logic on shallower branches. Input trees follow place.virtual_buffers.realize in both modes. "

@@ -1114,13 +1114,14 @@ std::shared_ptr<hhds::Graph> root(Library& lib, std::string_view name) {
   }
   return io->get_graph();
 }
-bool better(const Score& a, const Score& b) { return std::tuple{a.worst, a.total, -a.area} > std::tuple{b.worst, b.total, -b.area}; }
 }  // namespace
 
 Stats optimize(Library& library, std::string_view top, const fast::Report_inputs& inputs, const tmap::Match_library& cells, const synth::Backsynth_seeds& seeds,
                const Options& options) {
   Stats stats;
-  if (options.calls < 2) {
+  const unsigned cover_calls = options.covers ? options.covers->calls : 0;
+  stats.calls = cover_calls;
+  if (options.calls < cover_calls + 2) {
     throw std::invalid_argument("backward synthesis needs at least two timing calls");
   }
   usyn::Budget work{options.work};
@@ -1142,6 +1143,27 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   // evaluation for global spacing. Explicit area controls use one call.
   const unsigned rebind_calls = inputs.virtual_data_limits && !options.placement ? 2 : 1;
   auto incumbent = timer.initial;
+  // The first cover still supplies endpoint floors when a different cover
+  // starts the search. Replay and fresh edits must use the same controls.
+  auto* baseline = options.covers && options.covers->original ? options.covers->original.get() : &seed;
+  const auto& reference = baseline == &seed ? timer.initial : options.covers->base;
+  const auto admissible = [&](Library& incumbent_graph, const Score& next) {
+    const bool same = &incumbent_graph == baseline;
+    std::optional<Score> original, previous;
+    if (!options.strict && (next.area > reference.area + 1e-6 || next.area > incumbent.area + 1e-6)) {
+      if (stats.calls + 2 * rebind_calls + (same ? 1 : 2) > options.calls) {
+        stats.exhausted = true;
+        return false;
+      }
+      original = timer.measure(*root(*baseline, top), next.area, Timer::Loads::defer);
+      if (!same) {
+        previous = timer.measure(*root(incumbent_graph, top), next.area, Timer::Loads::defer);
+      }
+    }
+    const auto& first = original ? *original : reference;
+    const auto& last = previous ? *previous : same ? first : incumbent;
+    return accept(reference, incumbent, next, first, last, options);
+  };
   stats.before = incumbent.worst;
   stats.tns_before = incumbent.total;
   stats.area_before = incumbent.area;
@@ -1259,19 +1281,16 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         return false;
       }
       const auto replay = timer.measure(*root(*kept, top));
-      const bool stretch = !options.strict && replay.area > timer.initial.area + 1e-6;
-      if (stretch && stats.calls + 3 * rebind_calls > options.calls) {
-        stats.exhausted = true;
+      // The graph under test is private. The incumbent is the selected seed.
+      if (!admissible(seed, replay)) {
         return false;
       }
-      // Seed and incumbent are identical on replay. Their stretched control
-      // is exactly the same experiment, including the geometry.
-      const auto& control = stretch ? timer.measure(*root(seed, top), replay.area) : timer.initial;
-      if (!accept(timer.initial, timer.initial, replay, control, control, options)) {
+      auto rebound = timer.measure(*root(*kept, top));
+      if (rebound != replay) {
         return false;
       }
-      incumbent = timer.measure(*root(*kept, top));
-      return incumbent == replay;
+      incumbent = std::move(rebound);
+      return true;
     };
     bool ok = attempt({});
     if (!ok && kept && options.replay == Replay::recover) {
@@ -1306,7 +1325,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       kept.reset();
       current = &seed;
       revision = 0;
-      if (stats.calls < options.calls) {
+      if (stats.calls + rebind_calls <= options.calls) {
         incumbent = timer.measure(*root(seed, top));
       } else {
         incumbent = timer.initial;
@@ -1385,11 +1404,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       if (!better(result, best)) {
         return reject();
       }
-      const bool grew = result.area > incumbent.area + 1e-6 || result.area > timer.initial.area + 1e-6;
       // A failed necessary condition cannot be rescued by a spacing
       // control. Keep its timing for the coupled upstream request.
       if ((result.area > incumbent.area + 1e-6 && result.worst <= incumbent.worst + 0.0001f)
-          || (result.area > timer.initial.area + 1e-6 && result.worst <= timer.initial.worst + 0.0001f) || result.total + 0.0001f < incumbent.total
+          || (result.area > reference.area + 1e-6 && result.worst <= reference.worst + 0.0001f) || result.total + 0.0001f < incumbent.total
           || result.over > incumbent.over || result.excess > incumbent.excess || result.cuts > incumbent.cuts || result.unresolved > incumbent.unresolved
           || result.unclocked > incumbent.unclocked || result.unsupported > incumbent.unsupported || (options.max_area > 0 && result.area > options.max_area)) {
         return reject();
@@ -1397,22 +1415,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       // Ranking and guards need the engine's actual loads, but only an
       // installable result needs a named snapshot for the rebind check.
       timer.record_loads(result);
-      std::optional<Score> seed_control, now_control;
-      if (grew && !options.strict) {
-        // The seed is the incumbent until the first commit. One full
-        // measurement covers both references at this area and geometry.
-        if (stats.calls + 2 * rebind_calls + (current == &seed ? 1 : 2) > options.calls) {
-          stats.exhausted = true;
-          return {};
-        }
-        seed_control = timer.measure(*root(seed, top), result.area, Timer::Loads::defer);
-        if (current != &seed) {
-          now_control = timer.measure(*root(*current, top), result.area, Timer::Loads::defer);
-        }
-      }
-      const auto& original = seed_control ? *seed_control : timer.initial;
-      const auto& previous = now_control ? *now_control : current == &seed ? original : incumbent;
-      if (!accept(timer.initial, incumbent, result, original, previous, options)) {
+      if (!admissible(*current, result)) {
         return reject();
       }
       best = result;
@@ -1547,12 +1550,13 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       cross.edges, cross.ineligible, cross.limited, cross.repeated, cross.nested, cross.packed, cross.ports, cross.search_wire_delta_ff, cross.wiring,
       cross.cut, cross.unbound, cross.untimed, cross.plans, cross.invalid, cross.timed);
   stats.report_json = std::format(
-      R"({{"schema_version":1,"seed":{},"selected":{},"windows":{},"trials":{},"calls":{},"work":{},"tie_work":{},"exhausted":{},)"
+      R"({{"schema_version":1,"baseline":{},"cover_calls":{},"seed":{},"selected":{},"windows":{},"trials":{},"calls":{},"work":{},"tie_work":{},"exhausted":{},)"
       R"("boundary":{},"cross_windows":{},"crossed":{},"read_only_sources":{},"commits":{},"splits":{},"upstream":{},"paired":{},"tied":{},"rejected":{},"invalid":{},"anchors":{},"journaled":{},)"
       R"("matched":{},"fallback":{},"replayed":{},"skipped":{},"reverted":{},"retries":{},"stored":{}}})",
-      audit(timer.initial), audit(incumbent), stats.windows, stats.trials, stats.calls, stats.work, stats.tie_work, stats.exhausted, boundary,
-      stats.cross_windows, stats.crossed, stats.read_only, stats.commits, stats.splits, stats.upstream, stats.paired, stats.tied, stats.rejected, stats.invalid,
-      stats.anchors, stats.journaled, stats.matched, stats.fallback, stats.replayed, stats.skipped, stats.reverted, stats.retries, stats.stored);
+      audit(options.covers ? options.covers->base : timer.initial), cover_calls, audit(timer.initial), audit(incumbent), stats.windows, stats.trials,
+      stats.calls, stats.work, stats.tie_work, stats.exhausted, boundary, stats.cross_windows, stats.crossed, stats.read_only, stats.commits, stats.splits,
+      stats.upstream, stats.paired, stats.tied, stats.rejected, stats.invalid, stats.anchors, stats.journaled, stats.matched, stats.fallback, stats.replayed,
+      stats.skipped, stats.reverted, stats.retries, stats.stored);
   return stats;
 }
 }  // namespace livehd::bsyn

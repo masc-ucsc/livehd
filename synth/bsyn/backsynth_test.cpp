@@ -6,6 +6,7 @@
 #include "backedit.hpp"
 #include "cell.hpp"
 #include "generator.hpp"
+#include "graph_library_singleton.hpp"
 #include "gtest/gtest.h"
 #include "hhds/attrs/name.hpp"
 #include "node_util.hpp"
@@ -177,6 +178,50 @@ std::string fold_library() {
   text.insert(text.rfind('}'), timed_cell("AND2", 1, 1, {"A", "B"}, {25, 25}, 1, "A&B") + timed_cell("OR2", 1, 1, {"A", "B"}, {25, 25}, 1, "A|B")
                                    + timed_cell("AO21", 2, 1, {"A", "B", "C"}, {5, 5, 5}, 1, "(A&B)|C"));
   return text;
+}
+
+TEST(Backsynth, CoversRetainOriginalWireScaleThroughPublication) {
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), tmap::test::timed_cell("INVbig", 8, 1, {"A"}, {9}, 3, "!A"));
+  auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text));
+  const auto circuit = [&](const std::string& type) {
+    Fixture f(1, text);
+    f.make("out", type, {f.top->get_input_pin("a")}).connect_sink(f.top->get_output_pin("y0"));
+    auto lib = std::make_unique<hhds::GraphLibrary>();
+    EXPECT_TRUE(copy_with_callees(*lib, f.library, "top"));
+    return lib;
+  };
+  Fixture f(1, text);
+  auto& in = f.inputs;
+  in.io_load_ff = 10;
+  in.wire.cap_ff_um = 1;
+  in.wire.fanout_um[1] = 1;
+  Options opts;
+  opts.rounds = 0;
+  opts.calls = 8;
+  Cover_search search(circuit("INVx1"), "top", in, cells, opts);
+  auto big = circuit("INVbig");
+  Stats counts;
+  Timer nominal(*big->find_io("top")->get_graph(), in, *cells, opts, counts);
+  ASSERT_GT(nominal.initial.worst, search.initial().worst);
+  auto slow = search.consider(circuit("INVbig"));
+  EXPECT_FALSE(slow.keep);
+  EXPECT_LT(slow.wns, search.initial().worst);
+  auto fast = search.consider(circuit("INVx2"));
+  ASSERT_TRUE(fast.keep);
+  EXPECT_FALSE(search.can_try());
+  auto selection = std::move(search).finish();
+  ASSERT_TRUE(selection.winner);
+  EXPECT_GT(selection.base.wire_cap_ff, 0);
+  EXPECT_DOUBLE_EQ(selection.winner->wire_cap_ff, 2 * selection.base.wire_cap_ff);
+  opts.covers = &selection;
+  auto chosen = circuit("INVx2");
+  auto result = optimize(*chosen, "top", in, *cells, f.seeds, opts);
+  EXPECT_EQ(result.before, fast.wns);
+  EXPECT_EQ(result.after, fast.wns);
+  EXPECT_EQ(result.calls, selection.calls + 2);
+  EXPECT_LE(result.calls, opts.calls);
+  EXPECT_THROW(optimize(*big, "top", in, *cells, f.seeds, opts), std::runtime_error);
 }
 
 TEST(Backsynth, SharedParentVsSeparateDefinitions) {

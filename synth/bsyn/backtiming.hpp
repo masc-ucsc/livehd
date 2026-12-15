@@ -22,7 +22,17 @@ struct Score {
   size_t over = 0, excess = 0, violations = 0, cuts = 0, unresolved = 0, unsupported = 0, unclocked = 0;
   bool operator==(const Score&) const = default;
 };
-bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options);
+bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options,
+            std::string* reason = nullptr);
+bool better(const Score& a, const Score& b);
+
+struct Cover_selection {
+  Score base;
+  std::optional<Score> winner;
+  unsigned calls = 0;
+  // Already prepared for timing. Only needed when the first cover lost.
+  std::unique_ptr<hhds::GraphLibrary> original;
+};
 
 class Timer {
 public:
@@ -47,6 +57,38 @@ public:
 
 private:
   Score capture(Loads loads = Loads::record);
-  double reference = 0;
+  double reference = 0, reference_buffer_area = 0;
+};
+
+// Reuse one parsed timing library across covers. Keep the baseline for
+// spacing controls and the last graph alive for as long as it is bound.
+class Cover_search {
+  using Library = hhds::GraphLibrary;
+  // retired: the graph bound before the current trial, alive until the new binding succeeds.
+  std::unique_ptr<Library> baseline, bound, retired;
+  std::string top;
+  fast::Report_inputs inputs;
+  std::shared_ptr<const tmap::Match_library> cells;
+  Options limits;
+  Stats stats;
+  Timer timer;
+  std::optional<Score> winner;
+
+public:
+  Cover_search(std::unique_ptr<Library> base, std::string name, fast::Report_inputs in, std::shared_ptr<const tmap::Match_library> lib, Options options);
+  Cover_search(const Cover_search&) = delete;
+  Cover_search& operator=(const Cover_search&) = delete;
+  const Score& initial() const { return timer.initial; }
+  // Two baseline calls plus one trial, a spacing control and publication.
+  static unsigned minimum_calls(bool virtual_data) { return virtual_data ? 8 : 6; }
+  bool can_try() const;
+  struct Trial {
+    float wns, tns;
+    double area;
+    bool keep;
+    std::string reason;
+  };
+  Trial consider(std::unique_ptr<Library> candidate);
+  Cover_selection finish() &&;
 };
 }  // namespace livehd::bsyn

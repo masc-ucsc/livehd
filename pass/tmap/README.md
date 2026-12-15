@@ -414,8 +414,8 @@ it.
 
 ## Measured (2026-12-05)
 
-asap7 RVT FF, `synth.mapper=usyn`, the lhdsuite SDC of each core, default
-`tmap_trials=2`. Area is combinational cell area, delay the worst path of
+asap7 RVT FF, `synth.mapper=usyn`, the lhdsuite SDC of each core, `tmap_trials=2`
+(the default then). Area is combinational cell area, delay the worst path of
 `lhd` STA after mapping (no placement), time the mapping of all regions.
 The timing columns are from after the two timer fixes listed under design
 sizing below.

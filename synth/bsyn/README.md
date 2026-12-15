@@ -95,7 +95,7 @@ search alone selects the direct balanced seed.
 | `generator` | BSYN defaults to `timing`, trying one carry-save alternative for an automatic multiplier on a failing path before window search. Use `off` to skip the trial. |
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `sharing`, `split`, `upstream` enable successively more candidates. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
-| `calls`, `rounds`, `work` | 80 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Counts include timing controls, journal trials and reserved publication checks. |
+| `calls`, `rounds`, `work` | 80 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
 | `max_area` | Optional hard Liberty area limit on accepted edits. Zero disables it. |
 | `strict` | Protect unstretched failing setup slacks. |
 | `tie` | `true` by default: offer a proposal in front of every endpoint as late as its own, in one transaction. `false` times every proposal alone. |
@@ -145,13 +145,37 @@ See the [BOOM measurements](virtual_buffers_asap7.md) and the
 
 ## Seed alternatives
 
+For unplaced backward search, the first mapped and sized design sets the
+reference area for the whole run. That area includes the estimated virtual
+buffers and excludes macros. If its WNS is negative, `synth.covers` evaluates
+alternative mappings with the same BSYN timer at any design size. This
+includes flattening when the hierarchy is open and multiple regions exist.
+Each alternative requires mapping and sizing the design again. The call
+budget bounds BSYN timing evaluations only. Set `synth.covers=false` to
+skip these alternatives while retaining local backward edits. A cover 20% larger than the
+reference pays 1.20× wire capacitance and 1.296× wire delay at the default
+quadratic share. If it wins, the next edit and replay still use the original
+area. The selected cover never resets the scale.
+
+Each alternative must preserve setup and hold floors, endpoint coverage,
+physical fanout limits and TNS against the first cover. Area growth must
+improve WNS. Among eligible covers, prefer better WNS, then better TNS,
+then lower area. A new setup failure can reject a large WNS gain. Use
+`--stats` to see each trial and the first blocking endpoint. BSYN checks
+the winning graph again at publication, then spends the remaining calls on
+that graph alone. The comparison reserves room for publication and skips
+alternatives if fewer than eight calls are available at entry with virtual
+data buffers, or six without them. Ordinary mapping, sizing and multiplier
+generation keep their own budgets.
+
+This comparison uses the existing synthesis-only cover limits. Placement,
+prior DEF feedback, explicit depth recovery and runs with backward search
+disabled retain their existing selection paths.
+
 A direct seed (`raw`, `balanced`, `clean`, `no_mux`, `no_resub`) maps the
 blast after its own cleanup. It skips USYN logic rewriting. The region driver
 still honors explicit adder, block size, multiplier, barrel and per-region
-settings when building the blast. When the sized
-seed misses its timing target, `synth.covers` times alternatives that change
-the seed itself, each mapped and sized on its own, and keeps the best one
-that is at least 1% better:
+settings when building the blast. The following recipes change the direct seed.
 
 | Cover | Change |
 | --- | --- |
@@ -268,7 +292,10 @@ rebuild can exit before synthesis.
 `--stats` prints work, timer calls, rejected trials, commits, replay counts and
 the optimization timer's before/after WNS, TNS and standard-cell area.
 `-d backseed,backseed-proof,backward-trial` adds individual diagnostics.
-With `--result-json`, `qor.bsyn.seed` and `qor.bsyn.selected` report setup
+With `--result-json`, `qor.bsyn.baseline` describes the first cover,
+`qor.bsyn.seed` the input to window search and `qor.bsyn.selected` its
+result. Without a cover comparison, baseline and seed coincide.
+`qor.bsyn.cover_calls` is included in `qor.bsyn.calls`. All three scores report setup
 and hold slack, standard-cell area, timed endpoints, cuts, unclocked and
 unresolved counts, electrical violations, aggregate electrical excess,
 virtual trees, estimated buffer counts and area, and excess-fanout net counts. A
@@ -290,9 +317,11 @@ estimated wire capacitance. `boundary.search_wire_delta_ff` sums changes
 only on newly won crossing rounds. Use `-d backward-boundary` for the
 two gates, port count, slack and wire change of each such round.
 
-These describe the backward pass
-before placement. The per-region mapping report describes the seed. Use the final emitted netlist,
-fanout audit, timing and physical reports for downstream comparisons.
+These scores describe the backward pass before placement. The per-region
+mapping report describes the seed. Standalone STA evaluates the emitted
+netlist at its own nominal spacing. Its WNS can differ from the BSYN score,
+which includes growth relative to the first cover. Use the same STA settings
+on all emitted netlists for comparisons across mappers.
 
 Run `bazel test -c opt --config=all //synth/bsyn:all`. The
 [implementation plan](../../todo/livehd/2b-backsynth.html) tracks validation

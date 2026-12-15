@@ -1451,7 +1451,7 @@ std::map<std::string, Bus_type> bus_types(const std::string& scope) {
 // wanted == nullptr is the RAM inventory: every cell with a memory() group.
 // Otherwise the interface of exactly the NAMED cells that have no memory()
 // group (standard cells a design instantiates by name): pins and buses, their
-// directions, and which outputs are clock-edge registered. No behavior is read.
+// directions, and which outputs are state boundaries. No behavior is lowered.
 // Only the wanted cells are stored and parsed; the rest of the library goes by.
 class Interface_visitor : public Liberty_visitor {
 public:
@@ -1522,6 +1522,30 @@ public:
           result.address_bits = *address_bits;
           result.word_bits = *word_bits;
         }
+        // A latch Q has combinational D->Q timing arcs, and an asynchronous
+        // flop Q also has clear/preset arcs. Those tables do not make either
+        // output combinational for graph scheduling. Recognize direct state
+        // functions per output; another output of the cell may bypass state.
+        std::set<std::string> state_variables;
+        if (wanted != nullptr) {
+          for (const auto* kind : {"ff", "latch", "ff_bank", "latch_bank"}) {
+            std::string state_args;
+            for (auto state_open = find_group(cell, kind, 0, state_args); state_open != std::string::npos;
+                 state_open = find_group(cell, kind, state_open + 1, state_args)) {
+              if (!shallow(cell, state_open)) {
+                continue;
+              }
+              std::istringstream arguments(state_args);
+              std::string variable;
+              for (int i = 0; i < 2 && std::getline(arguments, variable, ','); ++i) {
+                variable = unquote_trim(variable);
+                if (is_bare_ident(variable)) {
+                  state_variables.insert(std::move(variable));
+                }
+              }
+            }
+          }
+        }
         std::vector<std::string> address_names;
         const auto local = bus_types(cell);
         // Declaration order across scalar pins, buses and bundle members (each member is a scalar port).
@@ -1574,7 +1598,11 @@ public:
               saw_edge |= edge;
               only_edges &= edge;
             }
-            port.clocked = saw_edge && only_edges;
+            std::string state;
+            bool inverted = false;
+            const bool state_output = !state_variables.empty() && scalar_attr(header, "three_state").empty()
+                                      && parse_next_state(scalar_attr(header, "function"), state, inverted) && state_variables.contains(state);
+            port.clocked = state_output || (saw_edge && only_edges);
           }
           if (port.bus) {
             // The innermost scope wins: a cell-level type shadows the library's.
@@ -1859,8 +1887,8 @@ public:
     cell.name = unquote_trim(args);
     cell.area = parse_area(body);
     const auto own = top_level_only(body);
-    cell.physical_barrier = scalar_attr(own, "is_isolation_cell") == "true" || scalar_attr(own, "is_level_shifter") == "true"
-                            || scalar_attr(own, "always_on") == "true";
+    cell.physical_barrier
+        = scalar_attr(own, "is_isolation_cell") == "true" || scalar_attr(own, "is_level_shifter") == "true" || scalar_attr(own, "always_on") == "true";
     const auto known = [&](const std::string& name) {
       return std::find(cell.inputs.begin(), cell.inputs.end(), name) != cell.inputs.end()
              || std::ranges::any_of(cell.outputs, [&](const auto& out) { return out.first == name; });
