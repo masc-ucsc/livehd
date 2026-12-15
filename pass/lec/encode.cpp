@@ -1464,7 +1464,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     return out;
   };
 
-  // A sampled miter supplies its total deadline. For a standalone per-encode allowance,
+  // A miter supplies its total deadline. For a standalone per-encode allowance,
   // a recursive call inherits its parent's deadline.
   auto exhausted = [&]() -> Encoded& {
     out.budget_exhausted = true;

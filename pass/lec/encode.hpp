@@ -660,24 +660,17 @@ public:
   // with). Default nullptr: no taps, zero cost. The set must outlive the encoder.
   void set_port_taps(const absl::flat_hash_set<std::string>* insts) { port_taps_ = insts; }
 
-  // Budget-aware encode: a wall-clock budget, in SECONDS, bounding each
-  // top-level encode() call. encode() is where deep/late hierarchical parents can
-  // spend minutes flattening the instance tree BEFORE cvc5 is ever called (the
-  // `while(progress)` fixpoint), so the per-checkSat `tlimit-per` never bounds it.
-  // Each top-level encode() call (sub_depth_==0) gets a fresh `seconds`-long
-  // budget; the recursive Sub-flatten re-entry inherits the parent's deadline
-  // (so a slow subtree still counts against its parent, not a fresh clock). On
-  // overrun the encode bails via the same ok=false/error path a structural
-  // failure uses, which the query layer maps to a sound Verdict::Undecided (a
-  // budget-out is never a wrong verdict). 0 (the default) = no encode budget.
-  // Mirrors Lec_options::timeout, so encode and each checkSat share one knob.
+  // Count encoder work separately from the solver. A deep hierarchy can
+  // spend its allowance flattening the design before the first solver call.
+  // Recursive Sub-flatten re-entry inherits the parent deadline. An overrun
+  // reports budget_exhausted to the caller and cannot yield a proof.
   // Work allowance of one top-level encode() in work units (livehd::work_clock
   // seconds); 0 = none. The node walk charges kEncodeUnitsPerNode per node.
   void set_encode_budget(int work_units) {
     budget_work_ = work_units;
     deadline_ = {};
   }
-  // An absolute allowance shared across frames and both sides of a sampled miter.
+  // An absolute allowance shared across frames and both sides of a miter.
   void set_encode_deadline(livehd::work_clock::time_point deadline) {
     budget_work_ = 0;
     deadline_ = deadline;

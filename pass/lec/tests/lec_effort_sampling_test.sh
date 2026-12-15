@@ -92,6 +92,10 @@ ck "opcode bug at quick-check: REFUTED-cex, exit 10" '[ "$RC" -eq 10 ] && echo "
 run alt.v --set formal.bound=2048 --set formal.work_budget=1
 ck "sampled preparation stops at its work budget" '[ "$RC" -eq 0 ] && echo "$OUT" | grep -q "^lec: .*TIMEOUT-budget.*encode work_budget exhausted"'
 
+# Proof engines must stop during encoding too, before the first solver call.
+run alt.v --set formal.effort=proof --set formal.engine=bmc --set formal.bound=2048 --set formal.work_budget=1
+ck "BMC preparation stops at its work budget" '[ "$RC" -eq 0 ] && echo "$OUT" | grep -q "^lec: .*TIMEOUT-budget.*encode work_budget exhausted"'
+
 if [ $fail -ne 0 ]; then echo "lec_effort_sampling_test: FAILED"; exit 1; fi
 echo "lec_effort_sampling_test: PASSED"
 exit 0

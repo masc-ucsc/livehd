@@ -5371,9 +5371,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         continue;
       }
       Encoder denc(tm);
-      if (is_sampled(opts.effort)) {
-        denc.set_encode_deadline(query_deadline);
-      }
+      denc.set_encode_deadline(query_deadline);
       denc.set_sub_lib(sub_lib);
       denc.set_name_alias(&name_alias);
       denc.set_collapse_defs(collapse_ptr);
@@ -5469,11 +5467,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       return res;
     }
     Encoder enc(tm);
-    if (sample_effort) {
-      // All reset and trace frames share the sampler's work budget. Stop building a miter
-      // when no work remains to run even one vector.
-      enc.set_encode_deadline(query_deadline);
-    }
+    // Stop before allocating more frames once the shared allowance is spent.
+    // A proof check, like sampling, cannot use an unrolling it has no work left to solve.
+    enc.set_encode_deadline(query_deadline);
     enc.set_sub_lib(sub_lib);
     enc.set_name_alias(&name_alias);
     enc.set_collapse_defs(collapse_ptr);
@@ -8654,6 +8650,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // reports Unknown and leaves the refutation to BMC-from-reset.
   if (ind_use_plan && (ind_ref_plan.multi || ind_impl_plan.multi)) {
     Encoder penc(tm);
+    penc.set_encode_deadline(query_deadline);
     penc.set_sub_lib(sub_lib);
     penc.set_name_alias(&name_alias);
     penc.set_collapse_defs(collapse_ptr);
@@ -8720,6 +8717,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         penc.set_undef_read_free(false);
         if (!sre.ok || !sie.ok) {
           solver.pop();
+          if (sre.budget_exhausted || sie.budget_exhausted) {
+            res.verdict = Verdict::Undecided;
+            res.detail += "; " + (sre.budget_exhausted ? sre.error : sie.error);
+            return res;
+          }
           step_proven = false;
           break;
         }
@@ -9151,6 +9153,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   }
 
   Encoder enc(tm);
+  enc.set_encode_deadline(query_deadline);
   enc.set_sub_lib(sub_lib);
   enc.set_name_alias(&name_alias);
   enc.set_collapse_defs(collapse_ptr);
@@ -9274,7 +9277,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (!re.ok) {
     res.verdict = Verdict::Undecided;
     res.unsupported = re.unsupported;
-    res.detail += "; ref encode failed: " + re.error;
+    res.detail += re.budget_exhausted ? "; " + re.error : "; ref encode failed: " + re.error;
     return res;
   }
   enc.set_box_keys(&impl_box_keys);
@@ -9286,7 +9289,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (!ie.ok) {
     res.verdict = Verdict::Undecided;
     res.unsupported = ie.unsupported;
-    res.detail += "; impl encode failed: " + ie.error;
+    res.detail += ie.budget_exhausted ? "; " + ie.error : "; impl encode failed: " + ie.error;
     return res;
   }
 
