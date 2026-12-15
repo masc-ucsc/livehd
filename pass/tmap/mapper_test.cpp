@@ -435,6 +435,33 @@ TEST(Mapper, FindsComplexCellsAndXors) {
   }
 }
 
+TEST(Mapper, ASelectReadsOneCellOnBothPhasesAndSharesTheComplement) {
+  const auto lib = test::library_of(test::compound_library());
+  Subject g;
+  g.xor_nodes = lib.maps_xor();
+  const auto s = g.add_source();
+  std::vector<uint32_t> a, b;
+  for (unsigned i = 0; i < 4; ++i) {
+    a.push_back(g.add_source());
+    b.push_back(g.add_source());
+  }
+  for (unsigned i = 0; i < 4; ++i) {
+    g.outputs.push_back(g.add_mux(s, a[i], b[i]) ^ (i & 1U));  // both output phases
+  }
+  const auto mapped = map(g, lib, {});
+  expect_equivalent(g, mapped, lib, 11);
+  // One cell per bit and one inverter for the select: four NAND2-based muxes would take twelve cells and more.
+  EXPECT_EQ(count_cells(mapped, lib, "AO22") + count_cells(mapped, lib, "AOI22") + count_cells(mapped, lib, "OAI22"), 4U);
+  EXPECT_EQ(count_cells(mapped, lib, "INV"), 1U);
+  EXPECT_EQ(mapped.netlist.cells.size(), 5U);
+  // A two-level select tree: random arms, every phase.
+  for (uint64_t seed = 0; seed < 20; ++seed) {
+    const auto tree = random_subject(seed, 7, 24, 3, lib.maps_xor());
+    expect_equivalent(tree, map(tree, lib, {}), lib, seed);
+    expect_equivalent(tree, map(tree, lib, {.peephole = true}), lib, seed);
+  }
+}
+
 TEST(Mapper, BothPhasesShareOneCellAndAnInverter) {
   const auto lib = test::library_of(test::nand_library());
   Subject g;

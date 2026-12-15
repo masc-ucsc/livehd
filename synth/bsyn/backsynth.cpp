@@ -32,6 +32,7 @@ struct Split {
 struct Requests {
   Batch lanes;
   Batch sharing;
+  std::vector<Batch> tied;  // per sharing proposal: the same plan on the roots of tied endpoints
   std::vector<Split> splits;
 };
 
@@ -47,6 +48,28 @@ class Scheduler {
   Requests out;
   std::map<std::pair<hhds::Gid, hhds::Nid>, std::vector<uint32_t>> occurrences;
   std::set<std::pair<std::string, std::string>> visited;
+  // Where a proposal's window sits on the traced path, to find the same window in front of a tied endpoint.
+  struct Origin {
+    uint32_t endpoint;
+    size_t stage;  // the root among the drivers of the traced path, launch first
+    unsigned transition, group;
+    float slack;  // of the root before the proposal
+    std::vector<uint32_t> cone;
+  };
+  struct Twin {
+    Edit edit;
+    std::vector<uint32_t> cone;
+  };
+  std::vector<Origin> origins;
+  std::vector<uint32_t> ranked;                      // timed endpoints, worst first
+  std::map<uint32_t, std::vector<uint32_t>> chains;  // per traced endpoint, the drivers of its worst path
+  std::map<std::pair<uint32_t, uint32_t>, std::optional<Twin>> twins;
+  uint32_t at_endpoint = none;
+  size_t at_stage = 0;
+  unsigned at_transition = 0, at_group = 0;
+  // Tying spends its own credits: the windows of a round can use all of the round's, and a shortlist that
+  // cannot move its endpoints alone would then be timed for nothing.
+  usyn::Budget tie{200000};
 
   uint32_t gate(uint32_t c) const { return timer.gate[nl.type_of(c)]; }
   bool eligible(uint32_t c) const {
@@ -61,6 +84,165 @@ class Scheduler {
   const std::vector<uint32_t>& same(uint32_t c) const {
     const auto key = b.cell_node[c].get_definition_index();
     return occurrences.at({key.gid, key.value});
+  }
+
+  uint32_t origin(std::span<const uint32_t> cone) {
+    if (!timer.options.tie || at_endpoint == none) {
+      return ~0u;
+    }
+    origins.push_back({
+        at_endpoint, at_stage, at_transition, at_group, engine.slack(output(cone.back())), {cone.begin(), cone.end()}
+    });
+    return static_cast<uint32_t>(origins.size() - 1);
+  }
+  // Two cells of one function, whatever their strength.
+  bool alike(uint32_t a, uint32_t d) const {
+    return a != none && d != none && gate(a) != none && gate(d) != none && cells.sizes(gate(a)).data() == cells.sizes(gate(d)).data();
+  }
+  uint32_t source(uint32_t c, const std::string& pin) const {
+    const auto p = nl.pin(c, pin);
+    const auto net = p == none ? none : nl.net_of(p);
+    const auto d = net == none ? none : nl.driver_of(net);
+    return d == none ? none : nl.cell_of(d);
+  }
+  // The cells that stand to `root` as the cone stands to its own root: the same functions on the same pins.
+  // An inner cell can be the cone's own (one select complement in front of every bit of a bus).
+  std::optional<std::vector<uint32_t>> mirror(std::span<const uint32_t> cone, uint32_t root) const {
+    std::vector<uint32_t> twin(cone.size(), none);
+    twin.back() = root;
+    for (size_t i = cone.size(); i--;) {
+      const auto a = cone[i], t = twin[i];
+      if (t == none || !alike(a, t) || !eligible(t) || b.cell_context[t] != b.cell_context[root]) {
+        return {};
+      }
+      if (const auto at = std::ranges::find(cone, t); at != cone.end() && (i + 1 == cone.size() || static_cast<size_t>(at - cone.begin()) != i)) {
+        return {};
+      }
+      const auto& pins = cells.cells().type(gate(a)).inputs;
+      const auto& twin_pins = cells.cells().type(gate(t)).inputs;
+      const auto head = cone.first(i);
+      for (size_t j = 0; j < pins.size() && j < twin_pins.size(); ++j) {
+        const auto at = std::ranges::find(head, source(a, pins[j]));
+        if (at == head.end()) {
+          continue;
+        }
+        auto& slot = twin[static_cast<size_t>(at - head.begin())];
+        const auto d = source(t, twin_pins[j]);
+        if (d == none || (slot != none && slot != d)) {
+          return {};
+        }
+        slot = d;
+      }
+    }
+    auto distinct = twin;
+    std::ranges::sort(distinct);
+    if (std::ranges::adjacent_find(distinct) != distinct.end()) {
+      return {};
+    }
+    return twin;
+  }
+  // The window in front of `endpoint` that the origin's window is in front of its own: walk back from the
+  // endpoint through the pins the traced path used.
+  const std::optional<Twin>& twin(uint32_t id, uint32_t endpoint) {
+    auto [it, fresh] = twins.try_emplace({id, endpoint});
+    if (!fresh || !tie.spend(64)) {
+      return it->second;
+    }
+    const auto o = origins[id];
+    const auto& chain = chains.at(o.endpoint);
+    const auto net = nl.net_of(endpoint);
+    const auto d = net == none ? none : nl.driver_of(net);
+    auto c = d == none ? none : nl.cell_of(d);
+    for (size_t i = chain.size(); --i > o.stage;) {
+      if (!alike(chain[i], c)) {
+        return it->second;
+      }
+      const auto& pins = cells.cells().type(gate(chain[i])).inputs;
+      const auto& twin_pins = cells.cells().type(gate(c)).inputs;
+      size_t j = 0;
+      while (j < pins.size() && source(chain[i], pins[j]) != chain[i - 1]) {
+        ++j;
+      }
+      if (j >= pins.size() || j >= twin_pins.size()) {
+        return it->second;
+      }
+      c = source(c, twin_pins[j]);
+    }
+    if (c == none || c == o.cone.back() || !eligible(c)
+        || (!seeds.regions.empty() && !seeds.regions.contains(std::string(b.cell_node[c].get_graph()->get_name())))) {
+      return it->second;
+    }
+    auto cone = mirror(o.cone, c);
+    if (!cone) {
+      return it->second;
+    }
+    const auto keep = at_endpoint;
+    at_endpoint = none;
+    auto edit = window(*cone, o.transition, o.group);
+    at_endpoint = keep;
+    if (edit && !edit->cross) {
+      it->second = Twin{std::move(*edit), std::move(*cone)};
+    }
+    return it->second;
+  }
+  // Endpoints as late as the proposal can make its own keep the worst slack where it is: the area of a lone
+  // edit then buys nothing, and its trial is refused. Offer the same plan in front of each of them in the same
+  // trial. Every member is an ordinary truth-checked edit of its own cone.
+  Batch followers(const Edit& lead) {
+    Batch group;
+    if (!timer.options.tie || lead.origin >= origins.size() || lead.cross || lead.pair || !lead.move.empty() || lead.plan.steps.empty()) {
+      return group;
+    }
+    const auto o = origins[lead.origin];
+    const float reach = engine.endpoint_setup_slack(o.endpoint) + std::max(0.f, o.slack - lead.priority) + 1.f;
+    const unsigned share = timer.options.max_fanout >= 2 ? timer.options.max_fanout : 16;
+    std::vector<std::vector<uint32_t>> cones{o.cone};
+    std::set<std::pair<std::string, std::string>> roots{
+        {lead.module, lead.cone.back().name}
+    };
+    const auto& r = lead.request;
+    for (auto ep : ranked) {
+      if (group.size() >= 63 || !tie.spend(8) || engine.endpoint_setup_slack(ep) > reach) {
+        break;
+      }
+      if (ep == o.endpoint) {
+        continue;
+      }
+      const auto& other = twin(lead.origin, ep);
+      if (!other) {
+        continue;
+      }
+      const auto& q = other->edit.request;
+      if (q.variables != r.variables || q.truth != r.truth || q.high != r.high || q.available.size() != r.available.size()
+          || !std::ranges::equal(q.available, r.available, {}, &Value::truth, &Value::truth)
+          || roots.contains({other->edit.module, other->edit.cone.back().name})) {
+        continue;
+      }
+      // Members may share an inner cell in the same place. Any other overlap would let one edit change the
+      // cone another was checked against.
+      const auto& mine = other->cone;
+      const bool apart = std::ranges::all_of(cones, [&](const auto& theirs) {
+        for (size_t i = 0; i < mine.size(); ++i) {
+          const auto at = std::ranges::find(theirs, mine[i]);
+          if (at != theirs.end() && (i + 1 == mine.size() || at + 1 == theirs.end() || static_cast<size_t>(at - theirs.begin()) != i)) {
+            return false;
+          }
+        }
+        return true;
+      });
+      if (!apart || !verify(q, cells, lead.plan)) {
+        continue;
+      }
+      roots.emplace(other->edit.module, other->edit.cone.back().name);
+      cones.push_back(mine);
+      auto member = other->edit;
+      member.plan = lead.plan;
+      member.priority = lead.priority;
+      member.group = static_cast<unsigned>(group.size()) + 1;
+      member.share = share;
+      group.push_back(std::move(member));
+    }
+    return group;
   }
 
   std::optional<Sites> sites;
@@ -330,6 +512,7 @@ class Scheduler {
         if (verify(updated->request, cells, plan)) {
           updated->priority = candidate.priority;
           updated->plan = std::move(plan);
+          updated->origin = origin(extended);
           candidate = std::move(*updated);
         }
         return;
@@ -344,6 +527,7 @@ class Scheduler {
       return;
     }
     ++timer.stats.windows;
+    edit->origin = origin(path);
     auto budget = work.slice(60000);
     auto& r = edit->request;
     auto choices = solve(r, cells, budget, engine.slack(output(path.back())) < 0 ? 6 : 2);
@@ -449,6 +633,7 @@ class Scheduler {
       edit->plan.steps.push_back({best, cut.inputs.front()});
       edit->plan.output = r.variables;
       edit->priority = engine.slack(output(c)) + fastest - original;
+      edit->origin = origin(std::array{c});
       choices.push_back(std::move(*edit));
     }
   }
@@ -553,6 +738,7 @@ class Scheduler {
     if (verify(edit->request, cells, plan)) {
       edit->priority
           += edit->request.available[late].arrival + cells.gate(plan.steps.back().gate).loaded_delay(0, edit->request.available[late].slew, edit->request.load);
+      edit->origin = origin(path);
       out.sharing.push_back(std::move(*edit));
     }
   }
@@ -733,7 +919,17 @@ public:
   Requests run(double area) {
     auto endpoints = engine.endpoint_pins();
     std::stable_sort(endpoints.begin(), endpoints.end(), [&](auto a, auto d) { return engine.endpoint_setup_slack(a) < engine.endpoint_setup_slack(d); });
-    lanes(endpoints);
+    if (timer.options.tie) {
+      lanes(endpoints);
+      for (auto ep : endpoints) {
+        if (ranked.size() >= 128) {
+          break;
+        }
+        if (std::isfinite(engine.endpoint_setup_slack(ep))) {
+          ranked.push_back(ep);
+        }
+      }
+    }
     std::set<std::pair<uint32_t, uint32_t>> crossed;
     unsigned paths = 0;
     for (auto ep : endpoints) {
@@ -746,6 +942,18 @@ public:
       uint32_t group = 0;
       static_cast<void>(engine.slack(ep, group));
       const auto trace = engine.worst_path(ep);
+      if (timer.options.tie) {
+        auto& chain = chains[ep];
+        chain.clear();
+        for (const auto& point : trace) {
+          if (nl.is_driver(point.pin)) {
+            chain.push_back(nl.cell_of(point.pin));
+          }
+        }
+      }
+      at_endpoint = ep;
+      at_group = group;
+      size_t stage = 0;
       std::vector<uint32_t> path;
       // Keep counting distinct boundary edges after the search credits
       // run out. These traces must not enqueue more requests.
@@ -755,6 +963,8 @@ public:
           if (!nl.is_driver(point.pin)) {
             continue;
           }
+          at_stage = stage++;
+          at_transition = point.transition;
           auto c = nl.cell_of(point.pin);
           if (!eligible(c) || (!seeds.regions.empty() && !seeds.regions.contains(std::string(b.cell_node[c].get_graph()->get_name())))) {
             path.clear();
@@ -773,10 +983,13 @@ public:
         path.clear();
       }
       auto previous = none;
+      stage = 0;
       for (const auto& point : trace) {
         if (!nl.is_driver(point.pin)) {
           continue;
         }
+        at_stage = stage++;
+        at_transition = point.transition;
         auto c = nl.cell_of(point.pin);
         if (previous != none && b.cell_context[previous] != b.cell_context[c] && crossed.emplace(previous, c).second) {
           auto& counters = timer.stats.boundary;
@@ -820,7 +1033,9 @@ public:
           sharing(std::span(path).last(k), point.transition, group);
         }
       }
+      at_endpoint = none;
     }
+    at_endpoint = none;
     std::stable_sort(out.sharing.begin(), out.sharing.end(), [](const auto& a, const auto& d) { return a.priority < d.priority; });
     // A divisor can recur in several nested cuts. Give other roots
     // a turn before spending the shortlist on near-identical bindings.
@@ -832,7 +1047,37 @@ public:
     for (auto& edit : rest) {
       first.push_back(std::move(edit));
     }
-    out.sharing = std::move(first);
+    // Tie the shortlist to the endpoints it cannot move alone. A proposal that an earlier one already carries as
+    // a member would time the same transaction again: it waits behind the others.
+    const auto key = [](const Edit& edit) {
+      auto text = std::format("{}", edit.plan.output);
+      for (const auto& step : edit.plan.steps) {
+        text += std::format("|{}", step.gate);
+        for (auto input : step.inputs) {
+          text += std::format(",{}", input);
+        }
+      }
+      return std::tuple{edit.module, edit.cone.back().name, std::move(text)};
+    };
+    std::set<std::tuple<std::string, std::string, std::string>> carried;
+    out.sharing.clear();
+    rest.clear();
+    for (auto& edit : first) {
+      if (!timer.options.tie || out.sharing.size() >= 24 || !carried.contains(key(edit))) {
+        out.tied.push_back(out.sharing.size() < 24 ? followers(edit) : Batch{});
+        for (const auto& member : out.tied.back()) {
+          carried.insert(key(member));
+        }
+        out.sharing.push_back(std::move(edit));
+      } else {
+        rest.push_back(std::move(edit));
+      }
+    }
+    for (auto& edit : rest) {
+      out.sharing.push_back(std::move(edit));
+    }
+    out.tied.resize(out.sharing.size());
+    timer.stats.tie_work += tie.consumed;
     std::stable_sort(out.splits.begin(), out.splits.end(), [](const auto& a, const auto& d) { return a.root.priority < d.root.priority; });
     // Journal only affected nets, at a fixed design-wide spacing. Rank
     // a bounded pool. A reused definition requires a full hierarchy trial.
@@ -933,7 +1178,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       kept.reset();
       current = &seed;
       revision = 0;
-      for (const auto& edit : records) {
+      for (size_t i = 0; i < records.size(); ++i) {
+        const auto& edit = records[i];
         const auto skip_boundary = [&] {
           if (edit.cross) {
             stale_ports.insert(edit.module);
@@ -960,17 +1206,46 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
           skip_boundary();
           continue;
         }
-        auto scratch = std::make_unique<Library>();
-        if (!copy_with_callees(*scratch, *current, top)) {
-          throw std::runtime_error("cannot copy backward replay");
+        // A tied bus can have 64 members. Reuse one private copy for consecutive members
+        // in the same definition, with the same binding checks as individual replay.
+        size_t end = i + 1;
+        while (!edit.cross && !edit.group && end < records.size()) {
+          const auto& next = records[end];
+          if (next.cross || next.group != end - i || next.transaction != edit.transaction + next.group || next.module != edit.module
+              || next.structure != edit.structure || !std::ranges::all_of(next.support, bound)) {
+            break;
+          }
+          ++end;
         }
-        if (!install(*scratch, edit, cells, edit.transaction, at->second.get(), source)) {
+        const auto apply = [&](size_t stop) -> std::unique_ptr<Library> {
+          auto scratch = std::make_unique<Library>();
+          if (!copy_with_callees(*scratch, *current, top)) {
+            throw std::runtime_error("cannot copy backward replay");
+          }
+          for (size_t j = i; j < stop; ++j) {
+            if (!install(*scratch, records[j], cells, records[j].transaction, at->second.get(), source)) {
+              return {};
+            }
+          }
+          return scratch;
+        };
+        auto scratch = apply(end);
+        if (!scratch && end > i + 1) {
+          // A failed install may have written the scratch graph. Retry this
+          // member alone and let the loop check the others independently.
+          end = i + 1;
+          scratch = apply(end);
+        }
+        if (!scratch) {
           skip_boundary();
           continue;
         }
-        installed.push_back(edit);
-        live.insert(edit.transaction);
-        revision = edit.transaction + 1;
+        for (size_t j = i; j < end; ++j) {
+          installed.push_back(records[j]);
+          live.insert(records[j].transaction);
+        }
+        i = end - 1;
+        revision = records[i].transaction + 1;
         kept = std::move(scratch);
         current = kept.get();
       }
@@ -1098,11 +1373,17 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
               result.electrical - incumbent.electrical, int64_t(result.cuts) - int64_t(incumbent.cuts),
               int64_t(result.unresolved) - int64_t(incumbent.unresolved), 1 + others.size())
           .emit();
-      // A trial cannot win after losing the lexicographic comparison.
-      // Still return its score for coupled upstream replication.
-      if (!better(result, best)) {
+      // A split needs its score for coupled upstream replication even when rejected.
+      // A rejected group must leave the lead eligible for a separate trial.
+      const auto reject = [&]() -> std::optional<Score> {
         ++stats.rejected;
-        return result;
+        if (!others.empty()) {
+          return {};
+        }
+        return std::move(result);
+      };
+      if (!better(result, best)) {
+        return reject();
       }
       const bool grew = result.area > incumbent.area + 1e-6 || result.area > timer.initial.area + 1e-6;
       // A failed necessary condition cannot be rescued by a spacing
@@ -1111,8 +1392,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
           || (result.area > timer.initial.area + 1e-6 && result.worst <= timer.initial.worst + 0.0001f) || result.total + 0.0001f < incumbent.total
           || result.over > incumbent.over || result.excess > incumbent.excess || result.cuts > incumbent.cuts || result.unresolved > incumbent.unresolved
           || result.unclocked > incumbent.unclocked || result.unsupported > incumbent.unsupported || (options.max_area > 0 && result.area > options.max_area)) {
-        ++stats.rejected;
-        return result;
+        return reject();
       }
       // Ranking and guards need the engine's actual loads, but only an
       // installable result needs a named snapshot for the rebind check.
@@ -1133,13 +1413,12 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       const auto& original = seed_control ? *seed_control : timer.initial;
       const auto& previous = now_control ? *now_control : current == &seed ? original : incumbent;
       if (!accept(timer.initial, incumbent, result, original, previous, options)) {
-        ++stats.rejected;
-      } else {
-        best = result;
-        winner = std::move(scratch);
-        chosen = {edit};
-        chosen.insert(chosen.end(), others.begin(), others.end());
+        return reject();
       }
+      best = result;
+      winner = std::move(scratch);
+      chosen = {edit};
+      chosen.insert(chosen.end(), others.begin(), others.end());
       return result;
     };
     std::optional<Score> split_score;
@@ -1151,7 +1430,12 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       if (n == 0 && batch.lanes.size() > 1) {
         trial(batch.lanes.front(), std::span(batch.lanes).subspan(1));
       } else if (k < batch.sharing.size() && (n % 2 == 0 || j >= batch.splits.size())) {
-        trial(batch.sharing[k++]);
+        const auto& lead = batch.sharing[k];
+        const auto& tied = batch.tied[k++];
+        // A failed install or a rejected group can still have a profitable lead.
+        if (!trial(lead, tied) && !tied.empty() && !stats.exhausted) {
+          trial(lead);
+        }
       } else if (j < batch.splits.size()) {
         const auto& candidate = batch.splits[j++];
         auto score = trial(candidate.root);
@@ -1193,6 +1477,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       stats.splits += !edit.move.empty();
       stats.upstream += edit.upstream;
       stats.paired += edit.pair.has_value();
+      stats.tied += edit.group != 0;
       installed.push_back(std::move(edit));
     }
   }
@@ -1262,12 +1547,12 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       cross.edges, cross.ineligible, cross.limited, cross.repeated, cross.nested, cross.packed, cross.ports, cross.search_wire_delta_ff, cross.wiring,
       cross.cut, cross.unbound, cross.untimed, cross.plans, cross.invalid, cross.timed);
   stats.report_json = std::format(
-      R"({{"schema_version":1,"seed":{},"selected":{},"windows":{},"trials":{},"calls":{},"work":{},"exhausted":{},)"
-      R"("boundary":{},"cross_windows":{},"crossed":{},"read_only_sources":{},"commits":{},"splits":{},"upstream":{},"paired":{},"rejected":{},"invalid":{},"anchors":{},"journaled":{},)"
+      R"({{"schema_version":1,"seed":{},"selected":{},"windows":{},"trials":{},"calls":{},"work":{},"tie_work":{},"exhausted":{},)"
+      R"("boundary":{},"cross_windows":{},"crossed":{},"read_only_sources":{},"commits":{},"splits":{},"upstream":{},"paired":{},"tied":{},"rejected":{},"invalid":{},"anchors":{},"journaled":{},)"
       R"("matched":{},"fallback":{},"replayed":{},"skipped":{},"reverted":{},"retries":{},"stored":{}}})",
-      audit(timer.initial), audit(incumbent), stats.windows, stats.trials, stats.calls, stats.work, stats.exhausted, boundary, stats.cross_windows,
-      stats.crossed, stats.read_only, stats.commits, stats.splits, stats.upstream, stats.paired, stats.rejected, stats.invalid, stats.anchors, stats.journaled,
-      stats.matched, stats.fallback, stats.replayed, stats.skipped, stats.reverted, stats.retries, stats.stored);
+      audit(timer.initial), audit(incumbent), stats.windows, stats.trials, stats.calls, stats.work, stats.tie_work, stats.exhausted, boundary,
+      stats.cross_windows, stats.crossed, stats.read_only, stats.commits, stats.splits, stats.upstream, stats.paired, stats.tied, stats.rejected, stats.invalid,
+      stats.anchors, stats.journaled, stats.matched, stats.fallback, stats.replayed, stats.skipped, stats.reverted, stats.retries, stats.stored);
   return stats;
 }
 }  // namespace livehd::bsyn

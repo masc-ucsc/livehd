@@ -43,6 +43,40 @@ TEST(Backrequest, ReuseAndDecompose) {
   EXPECT_EQ(plans.front().arrival, 51);
 }
 
+TEST(Backrequest, SelectOnATiedPinPair) {
+  auto lib = tmap::test::library_of(tmap::test::compound_library());
+  auto s = tmap::kVar[0], a = tmap::kVar[1], b = tmap::kVar[2], c = tmap::kVar[3], d = tmap::kVar[4], t = tmap::kVar[5];
+  // No mux cell: the AO22 reads the select and one shared complement.
+  Request r{
+      3, {{s, 1, 1, 0}, {a, 1, 1, 0}, {b, 1, 1, 0}},
+       (s & a) | (~s & b), 100, 1, 0, false
+  };
+  usyn::Budget work{1000000};
+  auto plans = solve(r, lib, work, 6);
+  ASSERT_FALSE(plans.empty());
+  const auto& p = plans.front();
+  ASSERT_EQ(p.steps.size(), 2u);
+  EXPECT_EQ(p.steps.front().gate, lib.inverter());
+  EXPECT_EQ(lib.gate(p.steps.back().gate).name, "AO22");
+  EXPECT_EQ(std::ranges::count(p.steps.back().inputs, 0u), 1);
+  EXPECT_EQ(std::ranges::count(p.steps.back().inputs, 3u), 1);
+  // A 4:1 select with no late operand: both arms in parallel, then one cell, with one complement per select.
+  Request wide{
+      6,
+      {{s, 1, 1, 0}, {a, 1, 1, 0}, {b, 1, 1, 0}, {c, 1, 1, 0}, {d, 1, 1, 0}, {t, 1, 1, 0}},
+      (t & ((s & a) | (~s & b))) | (~t & ((s & c) | (~s & d))),
+      100,
+      1,
+      0,
+      false
+  };
+  usyn::Budget more{4000000};
+  plans = solve(wide, lib, more, 6);
+  ASSERT_FALSE(plans.empty());
+  const auto best = std::ranges::min_element(plans, {}, [](const Plan& plan) { return plan.steps.size(); });
+  EXPECT_EQ(best->steps.size(), 5u);  // three select cells and the two complements
+}
+
 TEST(Backrequest, GroupedCutChecksEveryWord) {
   auto text = tmap::test::nand_library();
   text.insert(text.rfind('}'), tmap::test::cell("AO333", 2, {"A", "B", "C", "D", "E", "F", "G", "H", "I"}, "(A&B&C)|(D&E&F)|(G&H&I)"));

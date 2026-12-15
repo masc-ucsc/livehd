@@ -2,6 +2,7 @@
 #include "backedit.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <format>
 #include <set>
 
@@ -113,6 +114,21 @@ std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Ba
     }
     const auto node = leaf.get_master_node();
     const auto name = std::string(node.get_name());
+    // A later edit can resize/split a cell built by an earlier transaction. There is then no seed
+    // consumer to identify which bit of a bus drives it. Bind the exact slice to the declared input.
+    if (gu::type_op_of(node) == Ntype_op::Get_mask && gu::bits_of(leaf) == 1 && !seed.structure.empty()) {
+      const auto range = gu::bit_range(node);
+      const auto bus = gu::get_driver_of_sink_name(node, "a");
+      if (range && range->second - range->first == 1 && !bus.is_invalid() && gu::is_graph_input_pin(bus)) {
+        const auto& ports = bus.get_graph()->get_io()->get_input_pin_decls();
+        const auto port = std::ranges::find_if(ports, [&](const auto& p) { return p.port_id == bus.get_port_id(); });
+        if (port == ports.end() || port->loop_break || range->second > static_cast<int>(port->bits)) {
+          return {};
+        }
+        keys.push_back(std::format("input-bit/{}/{}/{}/{}/{}", seed.structure, port->port_id, port->bits, range->first, port->name));
+        continue;
+      }
+    }
     // A physical locator disambiguates multiple producers of one value.
     // Never persist graph handles, net numbers or timing pin indices.
     auto port = std::string(gu::pin_name_of(leaf));
@@ -380,7 +396,56 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
     if (link && !route_link(*link, values, revision)) {
       return false;
     }
-    for (const auto& step : edit.plan.steps) {
+    // The members of a tied transaction ask for the same cells. One that reads only nets they have in common (a
+    // select and its complement in front of every bit of a bus) is built once and read by up to `share` of them.
+    // Only cells of this transaction qualify: their load is part of the trial being timed. A member keeps its own
+    // root. The name slot of the step is consumed either way, so later edits name the same cells whether the
+    // step was shared or built.
+    const auto shared = [&](const Step& step) -> std::optional<Pin> {
+      if (!edit.share || !edit.group || edit.group > revision || step.inputs.empty()) {
+        return {};
+      }
+      const auto& type = cells.cells().type(step.gate);
+      std::optional<Pin> best;
+      std::string best_name;
+      for (auto edge : values[step.inputs[0]].out_edges()) {
+        const auto reader = edge.sink.get_master_node();
+        if (reader.is_invalid() || gu::type_op_of(reader) != Ntype_op::Sub) {
+          continue;
+        }
+        const std::string name(reader.get_name());
+        if (!name.starts_with("bs") || (best && best_name <= name)) {
+          continue;
+        }
+        unsigned owner = 0;
+        const auto end = name.data() + name.size();
+        const auto [stop, error] = std::from_chars(name.data() + 2, end, owner);
+        const auto master = reader.get_subnode_io();
+        if (error != std::errc{} || stop == end || *stop != '_' || owner >= revision || owner + edit.group < revision || !master
+            || master->get_name() != type.name) {
+          continue;
+        }
+        bool same = true;
+        for (unsigned k = 0; same && k < step.inputs.size(); ++k) {
+          const auto sink = reader.get_sink_pin(type.inputs[k]);
+          same = !sink.is_invalid() && sink.get_driver_pins().size() == 1 && sink.get_driver_pin() == values[step.inputs[k]];
+        }
+        auto out = reader.get_driver_pin(type.output);
+        if (!same || out.is_invalid() || out.out_edges().size() >= edit.share) {
+          continue;
+        }
+        best = out;
+        best_name = name;
+      }
+      return best;
+    };
+    for (unsigned at = 0; at < edit.plan.steps.size(); ++at) {
+      const auto& step = edit.plan.steps[at];
+      if (auto built = at + r.available.size() == edit.plan.output ? std::nullopt : shared(step)) {
+        values.push_back(*built);
+        ++id;
+        continue;
+      }
       auto decl = synth::declare_cell(library, cells.cells().type(step.gate));
       auto n = create(decl.io);
       for (unsigned k = 0; k < step.inputs.size(); ++k) {

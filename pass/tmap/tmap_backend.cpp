@@ -171,7 +171,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
     usyn::Budget work{usyn::unlimited_work};
     work.admission = [&] { return admitted("backseed"); };
     if (!blast.logical_state && blast.source_state) {
-      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), base_.backsynth_seed, work, reason);
+      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), base_.backsynth_seed, work, reason, base_.backsynth_dup);
     }
     if (!seed) {
       resume();

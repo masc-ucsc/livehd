@@ -409,7 +409,12 @@ private:
   std::vector<float> root_limits_;
   std::vector<float> out_req_;  // per output, set by the first cover
 
-  [[nodiscard]] static uint32_t leaf_lit(const Cut& cut, const Match& match, unsigned i) { return 2 * cut.leaves[i] + (((match.neg ^ cut.neg) >> i) & 1U); }
+  // The pins a match reads: one per cut leaf, then the extra pin of a tied match, which reads its leaf once more.
+  [[nodiscard]] static unsigned pins_of(const Cut& cut, const Match& match) { return cut.k + (match.tied() ? 1U : 0U); }
+  [[nodiscard]] static uint32_t leaf_lit(const Cut& cut, const Match& match, unsigned i) {
+    const unsigned leaf = i < cut.k ? i : match.tie;
+    return 2 * cut.leaves[leaf] + (((match.neg >> i) ^ (cut.neg >> leaf)) & 1U);
+  }
   template <class F>
   void for_each_leaf(uint32_t v, F&& f) const {
     const auto& impl = impl_[v];
@@ -417,7 +422,7 @@ private:
       f(v ^ 1U);
     } else if (impl.kind == Kind::gate) {
       const auto& cut = cuts_[impl.cut];
-      for (unsigned i = 0; i < cut.k; ++i) {
+      for (unsigned i = 0; i < pins_of(cut, *impl.match); ++i) {
         f(leaf_lit(cut, *impl.match, i));
       }
     }
@@ -481,7 +486,7 @@ private:
   [[nodiscard]] float match_arrival(uint32_t literal, const Cut& cut, const Match& match) const {
     const auto& gate = lib_.gate(match.gate);
     float arr = 0;
-    for (unsigned i = 0; i < cut.k; ++i) {
+    for (unsigned i = 0; i < pins_of(cut, match); ++i) {
       arr = std::max(
           arr, arr_[leaf_lit(cut, match, i)] + wire_delay(leaf_lit(cut, match, i)) + pin_delay(literal, gate, match.leaf_pin[i], leaf_lit(cut, match, i)));
     }
@@ -489,7 +494,7 @@ private:
   }
   [[nodiscard]] float match_flow(const Cut& cut, const Match& match, float est) const {
     auto flow = static_cast<float>(lib_.gate(match.gate).area);
-    for (unsigned i = 0; i < cut.k; ++i) {
+    for (unsigned i = 0; i < pins_of(cut, match); ++i) {
       flow += flow_[leaf_lit(cut, match, i)];
     }
     return flow / est;
@@ -497,7 +502,8 @@ private:
   // The area a match would add to the cover as it stands.
   [[nodiscard]] float match_exact(const Cut& cut, const Match& match) {
     double area = gate_cost(lib_.gate(match.gate));
-    for (unsigned i = 0; i < cut.k; ++i) {
+    const unsigned pins = pins_of(cut, match);
+    for (unsigned i = 0; i < pins; ++i) {
       const auto leaf = leaf_lit(cut, match, i);
       if (refs_[leaf]++ == 0) {
         area += acquire(leaf);
@@ -505,7 +511,7 @@ private:
         area += branch_cost(refs_[leaf]);
       }
     }
-    for (unsigned i = 0; i < cut.k; ++i) {
+    for (unsigned i = 0; i < pins; ++i) {
       const auto leaf = leaf_lit(cut, match, i);
       if (--refs_[leaf] == 0) {
         release(leaf);
@@ -517,13 +523,13 @@ private:
   // The best cell for one phase of one cut. delay: the earliest. flow/exact: the cheapest that meets `limit`,
   // or the earliest when none does.
   void consider(Cand& best, uint32_t node, uint32_t cut_id, const Cut& cut, unsigned phase, Mode mode, float limit, float est, uint32_t levels) {
-    for (const auto& match : lib_.matches(phase ? ~cut.truth : cut.truth, cut.k)) {
+    for (const auto& match : lib_.matches_or_tied(phase ? ~cut.truth : cut.truth, cut.k)) {
       Cand cand;
       cand.cut = cut_id;
       cand.match = &match;
       cand.arr = match_arrival(2 * node + phase, cut, match);
       if (opt_.depth_max) {
-        for (unsigned i = 0; i < cut.k; ++i) {
+        for (unsigned i = 0; i < pins_of(cut, match); ++i) {
           cand.depth = std::max(cand.depth, depth_[leaf_lit(cut, match, i)] + 1);
         }
       }
@@ -948,7 +954,7 @@ void Mapper::refresh_prices() {
     const auto& cut = cuts_[impl.cut];
     const auto& match = *impl.match;
     const auto& gate = lib_.gate(match.gate);
-    for (unsigned i = 0; i < cut.k; ++i) {
+    for (unsigned i = 0; i < pins_of(cut, match); ++i) {
       pin_load_[leaf_lit(cut, match, i)] += gate.cap[match.leaf_pin[i]];
     }
   }
@@ -991,7 +997,7 @@ void Mapper::refresh_prices() {
       } else if (impl.kind == Kind::gate) {
         const auto& cut = cuts_[impl.cut];
         const auto& match = *impl.match;
-        for (unsigned i = 0; i < cut.k; ++i) {
+        for (unsigned i = 0; i < pins_of(cut, match); ++i) {
           propagate(lib_.gate(match.gate), match.leaf_pin[i], leaf_lit(cut, match, i));
         }
         arr_[v] = match_arrival(v, cut, match);
@@ -1057,7 +1063,7 @@ void Mapper::cover() {
       } else if (impl.kind == Kind::gate) {
         const auto& cut = cuts_[impl.cut];
         const auto& gate = lib_.gate(impl.match->gate);
-        for (unsigned i = 0; i < cut.k; ++i) {
+        for (unsigned i = 0; i < pins_of(cut, *impl.match); ++i) {
           const auto leaf = leaf_lit(cut, *impl.match, i);
           req_[leaf] = std::min(req_[leaf], req_[v] - wire_delay(leaf) - pin_delay(v, gate, impl.match->leaf_pin[i], leaf));
         }
@@ -1104,8 +1110,9 @@ void Mapper::emit(Map_result& result) const {
         ++result.stats.inverters;
       } else if (impl.kind == Kind::gate) {
         const auto& cut = cuts_[impl.cut];
-        std::vector<uint32_t> fanins(cut.k);
-        for (unsigned i = 0; i < cut.k; ++i) {
+        const unsigned pins = pins_of(cut, *impl.match);
+        std::vector<uint32_t> fanins(pins);
+        for (unsigned i = 0; i < pins; ++i) {
           fanins[impl.match->leaf_pin[i]] = signal[leaf_lit(cut, *impl.match, i)];
         }
         signal[v] = add_cell(impl.match->gate, std::move(fanins), v);

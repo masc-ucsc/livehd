@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "match_library.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -19,8 +20,8 @@ uint64_t match_function(const Match_library& lib, const Match& match, unsigned l
   uint64_t out = 0;
   for (unsigned x = 0; x < 64; ++x) {
     unsigned pins = 0;
-    for (unsigned i = 0; i < leaves; ++i) {
-      const unsigned bit = ((x >> i) ^ (static_cast<unsigned>(match.neg) >> i)) & 1U;
+    for (unsigned i = 0; i < leaves + (match.tied() ? 1U : 0U); ++i) {
+      const unsigned bit = ((x >> (i < leaves ? i : match.tie)) ^ (static_cast<unsigned>(match.neg) >> i)) & 1U;
       pins |= bit << match.leaf_pin[i];
     }
     out |= ((gate.truth >> pins) & 1U) << x;
@@ -46,6 +47,45 @@ TEST(MatchLibrary, EveryMatchComputesTheFunctionItIsIndexedUnder) {
   }
   EXPECT_EQ(seen, lib.match_count());
   EXPECT_GT(funcs, 40U);
+}
+
+TEST(MatchLibrary, TiedPinsCoverOnlyFunctionsWithoutACell) {
+  const auto lib = test::library_of(test::compound_library());
+  const uint64_t mux = (kVar[0] & kVar[1]) | (~kVar[0] & kVar[2]);
+  EXPECT_TRUE(lib.matches(mux, 3).empty());
+  EXPECT_TRUE(lib.matches(~mux, 3).empty());
+  ASSERT_FALSE(lib.tied(mux, 3).empty());
+  ASSERT_FALSE(lib.tied(~mux, 3).empty());
+  // Cheapest first: an inverting cell on complemented arms before the AO22 on the arms as they are.
+  EXPECT_EQ(lib.gate(lib.tied(mux, 3).front().gate).area, 3);
+  EXPECT_TRUE(std::ranges::any_of(lib.tied(mux, 3), [&](const Match& m) { return lib.gate(m.gate).name == "AO22" && m.neg == (1U << 3); }));
+  EXPECT_TRUE(std::ranges::any_of(lib.tied(~mux, 3), [&](const Match& m) { return lib.gate(m.gate).name == "AOI22" && m.neg == (1U << 3); }));
+  // The select on any leaf, the arms in either order and phase.
+  EXPECT_FALSE(lib.tied((kVar[2] & ~kVar[0]) | (~kVar[2] & kVar[1]), 3).empty());
+  // a & (b | c) has no cell here either, but nothing reads a leaf in both phases to make it.
+  EXPECT_TRUE(lib.tied(kVar[0] & (kVar[1] | kVar[2]), 3).empty());
+  size_t seen = 0;
+  for (unsigned leaves = 2; leaves <= 4; ++leaves) {
+    for (uint64_t low = 0; low < (uint64_t{1} << (1U << leaves)); ++low) {
+      const auto truth = replicate(low, leaves);
+      const auto tied = lib.tied(truth, leaves);
+      EXPECT_TRUE(tied.empty() || lib.matches(truth, leaves).empty()) << low;
+      for (const auto& match : tied) {
+        ASSERT_TRUE(match.tied());
+        ASSERT_EQ(lib.gate(match.gate).pins, leaves + 1);
+        ASSERT_LT(match.tie, leaves);
+        ASSERT_NE((match.neg >> match.tie) & 1U, (match.neg >> leaves) & 1U);  // the two pins read opposite phases
+        ASSERT_EQ(match_function(lib, match, leaves), truth) << lib.gate(match.gate).name << " leaves=" << leaves;
+        ++seen;
+      }
+    }
+  }
+  EXPECT_EQ(seen, lib.tied_count());
+  EXPECT_GT(seen, 0U);
+  // A library with a mux cell needs no tie for it.
+  const auto rich = test::library_of(test::rich_library());
+  EXPECT_FALSE(rich.matches(mux, 3).empty());
+  EXPECT_TRUE(rich.tied(mux, 3).empty());
 }
 
 TEST(MatchLibrary, ClassesKeepTheSmallestCellAndTheMapperMoves) {

@@ -367,6 +367,102 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
       }
     }
   }
+  // --- one leaf on two pins, in opposite phases, for the functions no cell computes on distinct leaves ---
+  // The library enumeration above is closed under permutation and negation, so one lookup of the tied function
+  // decides for all of its variants. Both phases of the leaf are enumerated: which pin of the pair is the extra one
+  // makes no difference.
+  struct Tied_slot {
+    uint64_t truth;
+    uint8_t leaves, tie;
+    uint16_t neg;
+    bool operator==(const Tied_slot&) const = default;
+  };
+  struct Tied_hash {
+    size_t operator()(const Tied_slot& s) const {
+      return static_cast<size_t>((s.truth * 0x9E3779B97F4A7C15ULL) ^ (s.truth >> 31) ^ (uint64_t{s.leaves} << 20) ^ (uint64_t{s.tie} << 16) ^ s.neg);
+    }
+  };
+  absl::flat_hash_map<Tied_slot, Match, Tied_hash> best_tied;
+  {
+    absl::flat_hash_map<Key, bool, Key_hash> direct;
+    for (const auto& [slot, match] : best) {
+      direct.try_emplace(Key{slot.truth, slot.leaves}, true);
+    }
+    for (const auto& [key, id] : classes) {
+      const unsigned pins = key.first;
+      if (pins < 3 || pins > kMaxLeaves || !std::isfinite(pin_delay_sum[id])) {
+        continue;
+      }
+      const unsigned k = pins - 1;
+      for (unsigned own = 0; own < pins; ++own) {
+        for (unsigned extra = own + 1; extra < pins; ++extra) {
+          Match match;
+          match.gate = id;
+          unsigned leaf = 0;
+          for (unsigned pin = 0; pin < pins; ++pin) {
+            if (pin == own) {
+              match.tie = static_cast<uint8_t>(leaf);
+            }
+            if (pin != extra) {
+              match.leaf_pin[leaf++] = static_cast<uint8_t>(pin);
+            }
+          }
+          match.leaf_pin[k] = static_cast<uint8_t>(extra);
+          match.neg = static_cast<uint16_t>(1U << k);
+          uint64_t truth = 0;
+          for (unsigned x = 0; x < (1U << k); ++x) {
+            unsigned pattern = (((x >> match.tie) & 1U) ^ 1U) << extra;
+            for (unsigned i = 0; i < k; ++i) {
+              pattern |= ((x >> i) & 1U) << match.leaf_pin[i];
+            }
+            truth |= ((key.second >> pattern) & 1U) << x;
+          }
+          truth = replicate(truth, k);
+          bool full = !direct.contains(Key{truth, static_cast<uint8_t>(k)});
+          for (unsigned i = 0; i < k && full; ++i) {
+            full = depends_on(truth, i);
+          }
+          if (!full) {
+            continue;
+          }
+          const auto record = [&] {
+            const Tied_slot slot{truth, static_cast<uint8_t>(k), match.tie, static_cast<uint16_t>(match.neg & ((1U << k) - 1))};
+            const auto [it, fresh] = best_tied.emplace(slot, match);
+            if (!fresh && cheaper(match, it->second)) {
+              it->second = match;
+            }
+          };
+          const auto negations = [&] {
+            record();
+            for (unsigned step = 1; step < (1U << k); ++step) {
+              const auto bit = static_cast<unsigned>(std::countr_zero(step));
+              truth = flip_var(truth, bit);
+              match.neg = static_cast<uint16_t>(match.neg ^ (1U << bit) ^ (bit == match.tie ? 1U << k : 0U));
+              record();
+            }
+          };
+          negations();
+          std::array<unsigned, kMaxLeaves> count{};
+          for (unsigned i = 1; i < k;) {
+            if (count[i] < i) {
+              const unsigned a = i % 2 == 0 ? 0 : count[i];
+              truth = swap_vars(truth, a, i);
+              std::swap(match.leaf_pin[a], match.leaf_pin[i]);
+              const unsigned na = (match.neg >> a) & 1U, ni = (match.neg >> i) & 1U;
+              match.neg = static_cast<uint16_t>((match.neg & ~((1U << a) | (1U << i))) | (ni << a) | (na << i));
+              match.tie = static_cast<uint8_t>(match.tie == a ? i : match.tie == i ? a : match.tie);
+              negations();
+              ++count[i];
+              i = 1;
+            } else {
+              count[i] = 0;
+              ++i;
+            }
+          }
+        }
+      }
+    }
+  }
   std::vector<Entry> entries;
   for (const auto& entry : grouped) {
     // A wide function with incomplete timing arcs cannot displace a characterized cover.
@@ -391,15 +487,37 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     }
     return a.match.neg < b.match.neg;
   });
-  lib.matches_.reserve(entries.size());
-  for (const auto& entry : entries) {
-    auto& range = lib.index_[Key{entry.truth, entry.leaves}];
-    if (range.count == 0) {
-      range.begin = static_cast<uint32_t>(lib.matches_.size());
-    }
-    ++range.count;
-    lib.matches_.push_back(entry.match);
+  std::vector<Entry> tied;
+  tied.reserve(best_tied.size());
+  for (const auto& [slot, match] : best_tied) {
+    tied.push_back({slot.truth, match, slot.leaves});
   }
+  std::sort(tied.begin(), tied.end(), [&](const Entry& a, const Entry& b) {
+    if (a.leaves != b.leaves) {
+      return a.leaves < b.leaves;
+    }
+    if (a.truth != b.truth) {
+      return a.truth < b.truth;
+    }
+    if (a.match.gate != b.match.gate) {
+      return cheaper(a.match, b.match);
+    }
+    return std::tie(a.match.neg, a.match.tie) < std::tie(b.match.neg, b.match.tie);
+  });
+  lib.matches_.reserve(entries.size() + tied.size());
+  const auto index = [&](const std::vector<Entry>& list, auto& into) {
+    for (const auto& entry : list) {
+      auto& range = into[Key{entry.truth, entry.leaves}];
+      if (range.count == 0) {
+        range.begin = static_cast<uint32_t>(lib.matches_.size());
+      }
+      ++range.count;
+      lib.matches_.push_back(entry.match);
+    }
+  };
+  index(entries, lib.index_);
+  index(tied, lib.tied_index_);
+  lib.tied_count_ = tied.size();
   if (lib.matches(kAnd2, 2).empty() && lib.matches(~kAnd2, 2).empty()) {
     why = "the library has no cell for a two-input AND in either phase";
     return std::nullopt;
@@ -419,6 +537,14 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
 std::span<const Match> Match_library::matches(uint64_t truth, unsigned leaves) const {
   const auto it = index_.find(Key{truth, static_cast<uint8_t>(leaves)});
   if (it == index_.end()) {
+    return {};
+  }
+  return {matches_.data() + it->second.begin, it->second.count};
+}
+
+std::span<const Match> Match_library::tied(uint64_t truth, unsigned leaves) const {
+  const auto it = tied_index_.find(Key{truth, static_cast<uint8_t>(leaves)});
+  if (it == tied_index_.end()) {
     return {};
   }
   return {matches_.data() + it->second.begin, it->second.count};

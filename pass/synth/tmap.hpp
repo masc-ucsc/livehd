@@ -67,9 +67,16 @@ struct Tmap_options {
   // cones and absorbs inverters when area drops (synth.tmap_peephole; pass.usyn and lhd synth turn it on by default).
   bool peephole = false;
   std::shared_ptr<const State_options> seed_state;
+  // Direct seeds bypass USYN's logical region driver. Carry explicit lowerings
+  // to the driver that actually blasts the design, leaving auto choices open.
+  Region_opts seed_arithmetic;
+  Region_opts_map seed_regions;
   partition::Flatten_mode seed_flatten{};
   bool seed_unroll = false, seed_specialize = true;
   std::string backsynth_seed = "off";
+  // Direct seeds: gates the XAG balance may duplicate to cross shared nodes on the deepest paths (a priority chain
+  // read at every stage). 0 keeps every shared node a boundary.
+  uint32_t seed_duplication = 0;
   bool prove_seed = false;
   std::string reg_margin = "auto";  // `auto` or non-negative ps
   uint32_t area_relax_pct = 200;    // slack-to-area `&nf -R` remap cap; 0 disables

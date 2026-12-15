@@ -50,3 +50,17 @@ run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib",
     "--top", "alu", "--set", "formal.effort=proof", "--workdir", root / "proof", "--result-json", report)
 lec = json.loads(report.read_text())["lec"]
 assert lec["verdict"] == "proven-full" and not lec["bounded"], lec
+
+
+# Direct seeds build the arithmetic before the window search. Switch carry
+# networks in the same workdir to catch both dropped flags and stale reuse.
+def direct(adder):
+    net = root / "direct.v"
+    run(*args, "--set", "synth.backsynth.seed=balanced", "--set", "synth.backsynth.rounds=0",
+        "--set", f"synth.adder={adder}", "--emit", f"verilog:{net}")
+    return net.read_bytes()
+
+
+ripple = direct("rca")
+assert direct("prefix") != ripple
+assert direct("rca") == ripple

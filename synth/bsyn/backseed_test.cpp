@@ -92,5 +92,54 @@ TEST(Backseed, CompleteBoundary) {
   table.bits[1].latch = j;
   EXPECT_FALSE(build_backseed(net, table, true, "balanced", work, why));
 }
+
+// Every stage of a priority chain is read, so every stage is a boundary of the balance and the last one keeps
+// the length of the chain. A duplication allowance lets the deepest path cross those boundaries.
+TEST(Backseed, DuplicationShortensASharedChain) {
+  Lnet net;
+  std::vector<synth::Lid> in;
+  for (unsigned i = 0; i < 6; ++i) {
+    in.push_back(net.add_input("a" + std::to_string(i)));
+  }
+  std::vector<synth::Lid> stage{in[0]};
+  for (unsigned i = 1; i < 5; ++i) {
+    stage.push_back(net.add_lut({stage.back(), in[i]}, Lnet::kAnd2));
+  }
+  net.add_output(stage.back(), "last");
+  for (unsigned i = 1; i < 4; ++i) {
+    net.add_output(net.add_lut({stage[i], in[5]}, Lnet::kXor2), "read" + std::to_string(i));
+  }
+  const synth::Source_state_table table;
+  // Gates between the sources and the first output.
+  const auto depth = [](const tmap::Subject& g) {
+    std::vector<unsigned> level(g.nodes.size());
+    for (uint32_t n = 0; n < g.nodes.size(); ++n) {
+      if (g.nodes[n].kind == tmap::Subject::Kind::and2 || g.nodes[n].kind == tmap::Subject::Kind::xor2) {
+        level[n] = 1 + std::max(level[g.nodes[n].in[0] / 2], level[g.nodes[n].in[1] / 2]);
+      }
+    }
+    return level[g.outputs.front() / 2];
+  };
+  auto lib = tmap::test::library_of(tmap::test::rich_library());
+  const std::vector<uint64_t> inputs(tmap::kVar.begin(), tmap::kVar.begin() + 6);
+  std::vector<uint64_t> expected;
+  for (uint32_t duplication : {0u, 64u}) {
+    usyn::Budget work{usyn::unlimited_work};
+    std::string why;
+    auto seed = build_backseed(net, table, true, "balanced", work, why, duplication);
+    ASSERT_TRUE(seed) << why;
+    const auto values = tmap::test::simulate(seed->subject, inputs);
+    auto mapped = map(seed->subject, lib, {});
+    ASSERT_TRUE(mapped.ok) << mapped.reason;
+    EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+    if (!duplication) {
+      expected = values;
+      EXPECT_EQ(depth(seed->subject), 4u);
+    } else {
+      EXPECT_EQ(values, expected);
+      EXPECT_EQ(depth(seed->subject), 3u);
+    }
+  }
+}
 }  // namespace
 }  // namespace livehd::bsyn

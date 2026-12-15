@@ -536,7 +536,21 @@ struct Cover_recipe {
 std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var::Eprp_dict& labels, bool native_tmap) {
   std::vector<Cover_recipe> recipes;
   std::string cells;
-  if (native_tmap && mapper == "pass.usyn") {
+  const auto seed = labels.find("backsynth_seed");
+  const bool direct_seed = seed != labels.end() && seed->second != "off" && seed->second != "native" && seed->second != "usyn";
+  if (native_tmap && mapper == "pass.usyn" && direct_seed) {
+    // A direct seed maps the blast as balanced: the USYN labels below never reach it. Its alternatives change the
+    // seed itself. `clean` adds the SAT sweep, the per-chain mux balance and resubstitution. `duplicate` lets the
+    // balance cross shared nodes on the deepest paths, which shortens a chain every stage of which is read (a fixed
+    // priority grant). The diagnostic seeds (raw, no_mux, no_resub) keep the cleanup they asked for.
+    if (seed->second == "balanced") {
+      recipes.push_back({"clean", {{"backsynth_seed", "clean"}}});
+    }
+    if (seed->second != "raw") {
+      recipes.push_back({"duplicate", {{"backsynth_dup_limit", "64"}}});
+    }
+    recipes.push_back({"flat", {{"flatten", "true"}}});
+  } else if (native_tmap && mapper == "pass.usyn") {
     // Native mapping never runs the GIA scripts or uses ABC's unit/timed cell selector.
     // Keep each distinct change to the USYN subject graph once.
     recipes = {
@@ -576,9 +590,11 @@ std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var:
         {"flat_resyn2_prefix", {{"pre", "resyn2"}, {"adder", "prefix"}, {"flatten", "true"}}},
     };
   }
-  // `flatten` is in every run's labels: whether the run chose it is the caller's test (synth.flatten).
+  // `flatten` is in every run's labels: whether the run chose it is the caller's test (synth.flatten). So is the seed
+  // of a BSYN run, and only the default direct seed has an alternative above.
   std::erase_if(recipes, [&](const Cover_recipe& recipe) {
-    return std::any_of(recipe.labels.begin(), recipe.labels.end(), [&](const auto& label) { return label.first != "flatten" && labels.contains(label.first); });
+    return std::any_of(recipe.labels.begin(), recipe.labels.end(),
+                       [&](const auto& label) { return label.first != "flatten" && label.first != "backsynth_seed" && labels.contains(label.first); });
   });
   if (!cells.empty() && !labels.contains(cells)) {
     for (auto& recipe : recipes) {
@@ -6383,6 +6399,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       config.fanout = {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = true, .virtual_inputs = !realize_input_trees};
       config.quadratic = timing_percent("backsynth.quadratic_percent", "40") / 100;
       config.strict = truthy(synth_set(opts, "backsynth.strict", "false"));
+      config.tie = truthy(synth_set(opts, "backsynth.tie", "true"));
       const auto read_back = [&](const char* key, auto& dest) {
         const auto text = synth_set(opts, key, std::to_string(dest));
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), dest);
@@ -6474,6 +6491,22 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     bool covering = false, flat_cover = false;
     if (const auto covers = synth_set(opts, "covers", "auto"); size_design && !run_place && covers != "false") {
       recipes = cover_recipes(mapper_method, labels, native_tmap);
+      // Direct seeds bypass USYN balancing, but the blast still chooses a carry network.
+      // Only pay for another cover when a sum is present and its architecture is open.
+      if ((backseed == "balanced" || backseed == "clean") && !labels.contains("adder")) {
+        auto& source = livehd::Hhds_graph_library::instance(lg_dir);
+        for (const auto gid : source.all_gids()) {
+          auto graph = source.get_graph(gid);
+          if (!graph) {
+            continue;
+          }
+          const auto nodes = graph->body().nodes();
+          if (std::any_of(nodes.begin(), nodes.end(), [](const auto& node) { return livehd::graph_util::type_op_of(node) == Ntype_op::Sum; })) {
+            recipes.push_back({"prefix", {{"adder", "prefix"}}});
+            break;
+          }
+        }
+      }
       if (native_tmap && labels.at("tmap_wire_cost") != "0") {
         recipes.insert(recipes.begin(), Cover_recipe{"unpriced", {{"tmap_wire_cost", "0"}}});
       }
@@ -6835,10 +6868,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         backsynth_report = std::move(result.report_json);
         auto summary = std::format(
             "synth.backsynth.{}.{} windows={} trials={} calls={} work={} exhausted={} rejected={} invalid={} commits={} splits={} upstream={} paired={} WNS={:.3f}->{:.3f} TNS={:.3f}->{:.3f} area={:.4f}->{:.4f}",
-            backseed, backsearch, result.windows, result.trials, result.calls, result.work, result.exhausted, result.rejected, result.invalid, result.commits,
-            result.splits, result.upstream, result.paired, result.before, result.after, result.tns_before, result.tns_after, result.area_before,
-            result.area_after);
-        summary += std::format(" anchors={}", result.anchors);
+            labels.at("backsynth_seed"), backsearch, result.windows, result.trials, result.calls, result.work, result.exhausted, result.rejected,
+            result.invalid, result.commits, result.splits, result.upstream, result.paired, result.before, result.after, result.tns_before, result.tns_after,
+            result.area_before, result.area_after);
+        summary += std::format(" anchors={} tied={} tie_work={}", result.anchors, result.tied, result.tie_work);
         summary += std::format(" journaled={} matched={} fallback={}", result.journaled, result.matched, result.fallback);
         summary += std::format(" replayed={} skipped={} stored={} reverted={} retries={}", result.replayed, result.skipped, result.stored, result.reverted, result.retries);
         res.recipe_steps.push_back(summary);

@@ -15,13 +15,22 @@ lhd synth design.sv --top top --workdir W --stats \
 
 * `backseed.cpp` retains the ordered PI, Q, PO and D interfaces, with state
   and clock semantics from the mapped blast. The direct path balances the
-  entire root vector once. An XAG value, a subject literal and a particular
+  entire root vector once. A shared node is a boundary of that balance, so
+  a chain read at every stage keeps its length. A duplication allowance
+  (`pass.usyn.backsynth_dup_limit`, 0 by default) lets the deepest paths
+  cross such nodes at the cost of the gates copied. See
+  [Seed alternatives](#seed-alternatives). An XAG value, a subject literal and a particular
   physical producer are distinct. The reverse translation includes expanded
   XORs and inner cells introduced by the native peephole pass.
 * `backrequest.cpp` builds a bounded set of actual cells for a truth table
   and ordered support. It checks ordinary functions over 64 bits and grouped
   functions over up to 512 rows. Two-output cells use one pin permutation.
-  Internal divisors are functions of the same leaves.
+  Internal divisors are functions of the same leaves. A function with no
+  cell of its own can take a cell with a pin pair on one operand and its
+  complement (a select on an AO22 in a library with no mux). That operand
+  must be a value at hand. The complement is one inverter, and the cell
+  keeps the pin order of its match. At the request itself, a select on any
+  operand between arms of at most three inputs builds both arms in parallel.
 * `backsynth.cpp` traces actual setup endpoints including launch groups and
   limiting transitions. It checks drive strengths along the worst failing
   path before recursive search. Four consecutive AO21 or OA21 stages can
@@ -33,7 +42,24 @@ lhd synth design.sv --top top --workdir W --stats \
   of one upstream request. One slot can test a group of up to 16 unary
   drivers together, so tied endpoints can improve in the same trial.
   A passing endpoint joins only when its driver exceeds an electrical limit.
-  Each installed change counts toward commits. The shortlist gives
+  Each installed change counts toward commits.
+* Equal bits of a bus are equally late. A proposal for one of them leaves the
+  worst slack where the others hold it, so a lone edit that adds area is
+  refused. For each of the first 24 proposals the scheduler looks, among the
+  128 worst endpoints, for those as late as the proposal can make its own. From
+  each it walks back through the pins the traced path used and takes the cells
+  that stand to that root as the cone stands to its own: the same functions on
+  the same pins. A member is an ordinary edit: its own window, the same
+  request truths, the plan verified again. Up to 64 members install in one
+  trial and commit or fail together. `tied` counts the members after the
+  first. Members may share an inner cell of the cone in the same position
+  (one select complement). A new inner cell that reads only nets the
+  members have in common is built once and read by up to `synth.fanout.max`
+  of them (16 when unlimited). Every member builds its own root. If the group
+  fails to install or loses the timing comparison, the scheduler tries the
+  lead alone within the remaining timer budget. A proposal an earlier one
+  already carries as a member waits behind the others. Tying spends its
+  own 200,000 credits per round, reported as `tie_work` separately from the window search. The shortlist gives
   another root a turn after two proposals for one root.
 * [Cross-color edits](#cross-color-edits) can move a two-cell cut into
   the consuming color. `backedit.cpp` checks the live cone again and
@@ -72,6 +98,7 @@ search alone selects the direct balanced seed.
 | `calls`, `rounds`, `work` | 80 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Counts include timing controls, journal trials and reserved publication checks. |
 | `max_area` | Optional hard Liberty area limit on accepted edits. Zero disables it. |
 | `strict` | Protect unstretched failing setup slacks. |
+| `tie` | `true` by default: offer a proposal in front of every endpoint as late as its own, in one transaction. `false` times every proposal alone. |
 | `quadratic_percent` | Quadratic share of unplaced wire delay, 40 by default. A length ratio s scales wire C by s and delay by s × (1 + 0.4 × (s − 1)). |
 | `def` | Optional prior placement DEF with `synth.lef`. Use matching pin positions and 15 inverse-fanout-weighted sweeps for missing cells. Estimate displacement along each axis from changes in local area. |
 | `replay` | `off` runs the selected search. `only` tries cached edits without searching. `recover` retries a failed replay without one changed color at a time. `resume` also allows new edits. |
@@ -115,6 +142,38 @@ the implicit default.
 
 See the [BOOM measurements](virtual_buffers_asap7.md) and the
 [standalone handoff test](virtual_buffer_smoke.py).
+
+## Seed alternatives
+
+A direct seed (`raw`, `balanced`, `clean`, `no_mux`, `no_resub`) maps the
+blast after its own cleanup. It skips USYN logic rewriting. The region driver
+still honors explicit adder, block size, multiplier, barrel and per-region
+settings when building the blast. When the sized
+seed misses its timing target, `synth.covers` times alternatives that change
+the seed itself, each mapped and sized on its own, and keeps the best one
+that is at least 1% better:
+
+| Cover | Change |
+| --- | --- |
+| `clean` | `seed=clean` (SAT sweep, per-chain mux balance, resubstitution). Offered for `balanced` only. |
+| `duplicate` | `pass.usyn.backsynth_dup_limit=64`: the balance may copy up to 64 gates, at most four per crossing, to take the deepest paths through shared nodes. Not offered for `raw`. |
+| `flat` | One flattened region. |
+| `prefix` | Try a prefix carry network on designs containing a sum for `balanced` or `clean`. An explicit adder setting suppresses this trial. |
+
+The window search then starts from the kept seed. A design that meets its
+target publishes the seed it asked for. So an explicit `seed=balanced` can
+publish the `clean` seed on a failing design: for a single controlled
+comparison use `--set synth.covers=false`. Forcing the allowance with
+`--set pass.usyn.backsynth_dup_limit=N` (0 to 1024) applies it with no
+comparison. On the tracker corpus that is faster on fixed-priority chains
+and slower elsewhere, which is why it stays an alternative.
+
+Measured 2026-12-14 before the direct prefix trial on 125 ASAP7 tracker designs at a 400 ps target, with
+`seed=balanced` and the default budget, against the same build without the
+feature: tied transactions, frequency x1.073 and area x1.05 (39 designs
+more than 2% faster, 2 slower). Seed alternatives, frequency x1.006 and area
+x0.999 over all designs, from the designs that miss the target (two of them
+19% and 23% faster). Pin-pair cells, frequency x1.003 and area x0.969.
 
 ## Timing-driven multiplier selection
 
@@ -193,9 +252,12 @@ mapped body. The default search runs again on the assembled seed.
 ## Replay and reporting
 
 A named incremental workdir stores dependency-ordered Boolean transactions under
-`usyn_cache/backsynth/`. BSYN, USYN and native mapper code, Liberty, top and mapping
-recipe identify a file. Each edit validates the subject, support, live masters,
-readers and function. Timing is always checked again. A stale edit and dependent
+`usyn_cache/backsynth/`. BSYN, USYN and native mapper code, Liberty, top, mapping
+recipe and `tie` identify a file. Each edit validates the subject, support, live masters,
+readers and function. Packed input bits bind to the port declaration and bit index.
+Tied edits in one definition share a private copy on replay. If a member fails
+validation, BSYN discards that copy and retries the edits individually.
+Timing is always checked again. A stale edit and dependent
 uses are skipped. By default a failed combined replay restores the seed. Recovery
 tests all changed colors in name order until a subset passes or the timer
 budget runs out. This includes side loads, upstream drivers and area changes.

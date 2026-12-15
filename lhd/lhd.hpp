@@ -2315,6 +2315,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.rounds", "4", Synth_set_option::Kind::integer, "maximum installed backward transactions"},
     {"backsynth.work", "4000000", Synth_set_option::Kind::integer, "independent search work credits"},
     {"backsynth.strict", "false", Synth_set_option::Kind::boolean, "protect the unstretched failing endpoint floors during growth"},
+    {"backsynth.tie", "true", Synth_set_option::Kind::boolean,
+     "offer a plan in front of every endpoint as late as the one it was found for, in the same transaction (a bus of equal bits)"},
     {"backsynth.quadratic_percent", "40", Synth_set_option::Kind::file, "quadratic fraction of synthesis wire delay, in percent"},
     {"backsynth.max_area", "0", Synth_set_option::Kind::file, "optional standard-cell Liberty area ceiling (0 disabled)"},
     {"backsynth.replay", "off", Synth_set_option::Kind::file,

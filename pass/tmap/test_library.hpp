@@ -27,6 +27,12 @@ inline std::string rich_library() {
          + cell("XOR2", 4, {"A", "B"}, "A^B") + cell("AOI21", 3, {"A1", "A2", "B"}, "!((A1&A2)|B)") + cell("MUX2", 5, {"A", "B", "S"}, "(S&B)|(!S&A)")
          + cell("NAND4", 4, {"A", "B", "C", "D"}, "!(A&B&C&D)") + "}\n";
 }
+// No mux cell: a select needs a cell that reads it in both phases (Match_library::tied).
+inline std::string compound_library() {
+  return "library(compound) {\n" + cell("INV", 1, {"A"}, "!A") + cell("NAND2", 2, {"A", "B"}, "!(A&B)") + cell("NOR2", 2, {"A", "B"}, "!(A|B)")
+         + cell("AO22", 4, {"A1", "A2", "B1", "B2"}, "(A1&A2)|(B1&B2)") + cell("AOI22", 3, {"A1", "A2", "B1", "B2"}, "!((A1&A2)|(B1&B2))")
+         + cell("OAI22", 3, {"A1", "A2", "B1", "B2"}, "!((A1|A2)&(B1|B2))") + cell("AO221", 5, {"A1", "A2", "B1", "B2", "C"}, "(A1&A2)|(B1&B2)|C") + "}\n";
+}
 inline std::string nand_library() { return "library(nand) {\n" + cell("INV", 1, {"A"}, "!A") + cell("NAND2", 2, {"A", "B"}, "!(A&B)") + "}\n"; }
 
 inline Match_library library_of(const std::string& text) {

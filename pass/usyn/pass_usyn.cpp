@@ -313,6 +313,9 @@ bool read_options(const Eprp_var& var, Options& options) {
               && seed_mode != "no_resub"))) {
     return invalid_option("backsynth_seed", "off or, with native tmap, raw|balanced|clean|no_mux|no_resub|usyn|native");
   }
+  if (!read("backsynth_dup_limit", "0", mapping.seed_duplication) || mapping.seed_duplication > 1024) {
+    return invalid_option("backsynth_dup_limit", "an integer in [0, 1024]");
+  }
   if (const auto v = var.get_stage("tmap_peephole", "true"); v == "true" || v == "false") {
     mapping.peephole = v == "true";
   } else {
@@ -928,6 +931,10 @@ void Pass_usyn::setup() {
   m.add_label_optional("tmap_wire_cost", "tmap=native price per live net in percent of inverter area, 0 disables distribution cost", "0");
   m.add_label_optional("backsynth_prove", "Prove the seed against each original mapped blast with shared PI and Q bits", "false");
   m.add_label_optional("backsynth_seed", "Direct mapped XAG seed with native tmap: off|raw|balanced|clean|no_mux|no_resub|usyn|native", "off");
+  m.add_label_optional("backsynth_dup_limit",
+                       "Direct balanced seeds: gates the XAG balance may duplicate to cross shared nodes on the deepest paths (0..1024). "
+                       "synth.covers times the result against the seed without it",
+                       "0");
   m.add_label_optional("tmap_peephole", "tmap=native: replace small mapped cones and absorb inverters after covering when area drops (on by default since 2026-12-11)", "true");
   m.add_label_optional("io_load", "load in fF on a primary output for tmap sizing; negative = one typical input pin", "-1");
   m.add_label_optional("threads", "INTERNAL shared worker setting; USYN currently serializes synthesis", "1");
@@ -1311,6 +1318,17 @@ void Pass_usyn::synthesize(Eprp_var& var) {
                                                                                                      .clock_gate_depth = d.clock_gate_depth,
                                                                                                      .top = name});
     mapping.seed_flatten = d.flatten;
+    if (!d.auto_sum_adder) {
+      mapping.seed_arithmetic.adder = d.adder;
+    }
+    if (!d.auto_multiplier) {
+      mapping.seed_arithmetic.multiplier = d.multiplier;
+    }
+    if (!d.auto_barrel) {
+      mapping.seed_arithmetic.reverse_barrel = d.reverse_barrel;
+    }
+    mapping.seed_arithmetic.block_size = d.adder_block;
+    mapping.seed_regions = d.region_opts;
     mapping.seed_unroll = d.unroll_carry;
     mapping.seed_specialize = d.specialize;
     mapping.admission = [&](std::string_view) { return work.admission(); };

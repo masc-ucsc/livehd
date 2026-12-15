@@ -159,14 +159,24 @@ class Search {
       compact |= ((truth >> index) & 1) << i;
     }
     const auto final_cell = [&](uint64_t function, const std::vector<uint64_t>& needs) {
+      const auto leaves = static_cast<unsigned>(needs.size());
       for (bool invert : {false, true}) {
-        for (const auto& match : lib.matches(invert ? ~function : function, static_cast<unsigned>(needs.size()))) {
+        // A cell with a pin pair on one operand and its complement covers a function with no cell of its own.
+        // Both readers come from the same request, so the complement is built once and shared. The operand must
+        // be a value at hand (a select): the complement of a function still to be built is a second request for
+        // every cell tried, at every level below.
+        for (const auto& match : lib.matches_or_tied(invert ? ~function : function, leaves)) {
+          if (match.tied()
+              && std::ranges::none_of(r.available, [&](const auto& value) { return value.truth == needs[match.tie] || value.truth == ~needs[match.tie]; })) {
+            continue;
+          }
           if (!work.spend()) {
             return;
           }
-          std::vector<uint64_t> wanted(needs.size());
-          for (unsigned i = 0; i < needs.size(); ++i) {
-            wanted[match.leaf_pin[i]] = (match.neg & (1u << i)) ? ~needs[i] : needs[i];
+          std::vector<uint64_t> wanted(leaves + (match.tied() ? 1 : 0));
+          for (unsigned i = 0; i < wanted.size(); ++i) {
+            const auto need = needs[i < leaves ? i : match.tie];
+            wanted[match.leaf_pin[i]] = (match.neg & (1u << i)) ? ~need : need;
           }
           Plan partial;
           std::vector<unsigned> pins;
@@ -177,11 +187,13 @@ class Search {
             }
             pins.push_back(merge(partial, found.front()));
           }
-          if (pins.size() != needs.size()) {
+          if (pins.size() != wanted.size()) {
             continue;
           }
           // The NP index merges symmetric pin orders. Recover them for
           // asymmetric loaded arcs without changing the requested function.
+          // A tied cell keeps the order of its match: it is one pin wider than the function, and its
+          // orders would cost several times the request it completes.
           std::vector<unsigned> order(pins.size());
           std::iota(order.begin(), order.end(), 0);
           do {
@@ -203,7 +215,7 @@ class Search {
               }
               offer(std::move(p));
             }
-          } while (std::next_permutation(order.begin(), order.end()));
+          } while (!match.tied() && std::next_permutation(order.begin(), order.end()));
         }
       }
     };
@@ -230,6 +242,26 @@ class Search {
         if (!(hi & ~lo)) {
           final_cell((tmap::kVar[0] & tmap::kVar[1]) | tmap::kVar[2], {~x, lo, hi});
         }
+      }
+    }
+    // A select on any other operand is an ordinary decomposition of the requested function: both arms in
+    // parallel, one cell after them. Only at the request itself, and only between small arms (a value, a gate
+    // of two, a select of its own): every arm is a request, and wide arms on every operand would spend the
+    // window's credits on forms that seldom win.
+    const auto small = [&](uint64_t f) {
+      unsigned support = 0;
+      for (unsigned k = 0; k < r.variables; ++k) {
+        support += tmap::depends_on(f, k);
+      }
+      return support <= 3;
+    };
+    for (unsigned i = 0; truth == r.truth && i < r.variables && work.available(); ++i) {
+      if ((i == r.late && r.speculate) || !tmap::depends_on(truth, i)) {
+        continue;
+      }
+      const auto lo = cofactor(truth, i, false), hi = cofactor(truth, i, true);
+      if (lo && hi && ~lo && ~hi && lo != ~hi && small(lo) && small(hi)) {
+        final_cell((tmap::kVar[0] & tmap::kVar[1]) | (~tmap::kVar[0] & tmap::kVar[2]), {tmap::kVar[i], hi, lo});
       }
     }
     return plans;

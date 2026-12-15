@@ -41,6 +41,11 @@ struct Edit {
   float priority = 0;
   bool upstream = false;
   std::optional<Crossing> cross;
+  // One transaction can install the same plan on tied roots. Member `group` (the first is 0) reuses a cell an
+  // earlier member built with the same master on the same nets, while that cell has fewer than `share` readers.
+  // Every member builds its own root.
+  unsigned group = 0, share = 0;
+  uint32_t origin = ~0u;  // scheduler bookkeeping: the window the proposal came from. Not stored.
 };
 
 struct Cut {

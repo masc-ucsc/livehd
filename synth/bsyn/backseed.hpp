@@ -42,8 +42,10 @@ struct Backseed {
 enum class Seed_proof { proven, different, invalid, undecided };
 Seed_proof prove_backseed(const synth::Lnet& source, const synth::Cell_netlist& mapped, const synth::Cell_library& cells);
 
+// `duplication` lets the balance of a direct seed cross that many shared gates on the deepest paths. The caller
+// times the mapped result against the seed without it.
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
-                                         usyn::Budget& work, std::string& reason);
+                                         usyn::Budget& work, std::string& reason, uint32_t duplication = 0);
 
 }  // namespace livehd::bsyn
 

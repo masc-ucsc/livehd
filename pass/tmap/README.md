@@ -110,8 +110,15 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    strength after covering. Each class is entered under every input permutation
    and input negation. A lookup
    takes a truth table and a leaf count and returns the cells that compute it,
-   with the pin of each leaf and the leaves that must be complemented. The
-   parsed library is reused while its path, size and modification time match.
+   with the pin of each leaf and the leaves that must be complemented.
+   A function no cell computes can still have a *tied* match: a cell of
+   three to six pins with one pin pair on the same leaf in both phases
+   (`s·a + !s·b` on an AO22, for a library with no mux). These are enumerated
+   for every pin pair of every class, kept only where no ordinary match
+   exists, and returned by a separate lookup. The mapper offers them after
+   the ordinary matches of a cut: the leaf is read on both phases of its
+   node, so readers on the same select share one inverter.
+   The parsed library is reused while its path, size and modification time match.
    For seven through nine inputs, the mapper evaluates the full Liberty
    function in 64-row blocks. It accepts disjoint AND groups feeding an OR,
    their duals and either output phase. Every row must match and every input

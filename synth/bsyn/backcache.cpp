@@ -20,8 +20,9 @@ Cache::Cache(const Options& options, std::string_view top, const synth::Backsynt
   if (options.cache_directory.empty()) {
     return;
   }
-  identity = std::format("bs4 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x}", kBsynSrcSalt, usyn::kUsynSrcSalt, tmap::kTmapSrcSalt, fnv1a64(liberty),
-                         fnv1a64(seeds.recipe), fnv1a64(top));
+  // A tie-disabled control must not replay a group recorded by the default search, including unary lanes.
+  identity = std::format("bs5 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} tie={}", kBsynSrcSalt, usyn::kUsynSrcSalt, tmap::kTmapSrcSalt, fnv1a64(liberty),
+                         fnv1a64(seeds.recipe), fnv1a64(top), options.tie);
   file = fs::path(options.cache_directory) / std::format("{:016x}.edits", fnv1a64(identity));
 }
 
@@ -40,7 +41,7 @@ void Cache::save(const tmap::Match_library& cells, std::span<const Edit> edits, 
       return;
     }
     os << edit.transaction << ' ' << std::quoted(edit.module) << ' ' << std::quoted(edit.structure) << ' ' << r.variables << ' ' << r.truth << ' '
-       << edit.companion << ' ' << edit.upstream;
+       << edit.companion << ' ' << edit.upstream << ' ' << edit.group << ' ' << edit.share;
     for (auto word : r.high) {
       os << ' ' << word;
     }
@@ -127,7 +128,8 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
     std::istringstream line(row);
     Edit edit;
     auto& r = edit.request;
-    if (!(line >> edit.transaction >> std::quoted(edit.module) >> std::quoted(edit.structure) >> r.variables >> r.truth >> edit.companion >> edit.upstream)
+    if (!(line >> edit.transaction >> std::quoted(edit.module) >> std::quoted(edit.structure) >> r.variables >> r.truth >> edit.companion >> edit.upstream
+          >> edit.group >> edit.share)
         || !r.variables || r.variables > tmap::kMaxGatePins || edit.transaction > 100000
         || (!result.empty() && edit.transaction <= result.back().transaction)) {
       return {};

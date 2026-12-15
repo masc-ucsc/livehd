@@ -97,7 +97,18 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.adaptive_cuts = request.adaptive_cuts;
   options.wire_cost = request.wire_cost;
   options.backsynth_seed = request.backsynth_seed;
+  options.backsynth_dup = request.seed_duplication;
   options.prove_seed = request.prove_seed;
+  if (request.seed_state) {
+    const auto& arith = request.seed_arithmetic;
+    options.auto_adder = !arith.adder;
+    options.adder = arith.adder.value_or(options.adder);
+    options.auto_multiplier = !arith.multiplier;
+    options.multiplier = arith.multiplier.value_or(options.multiplier);
+    options.auto_barrel = !arith.reverse_barrel;
+    options.reverse_barrel = arith.reverse_barrel.value_or(options.reverse_barrel);
+    options.block_size = arith.block_size.value_or(options.block_size);
+  }
   if (request.backsynth_seed != "off") {
     output->backsynth_seeds = std::make_shared<synth::Backsynth_seeds>();
     options.backsynth_seeds = output->backsynth_seeds;
@@ -116,6 +127,14 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     options.backsynth_seeds->recipe = std::format("{}|{}|{}|{}/{}/{}|{}|{}|{}|{}", options.region_hook_recipe, request.backsynth_seed,
                                                   static_cast<unsigned>(request.seed_flatten), request.seed_unroll, request.seed_specialize, request.max_fanout,
                                                   request.input_trees, request.post_cap_only, request.icg_fanout, request.reg_margin);
+    if (request.seed_duplication) {
+      options.backsynth_seeds->recipe += std::format("|dup={}", request.seed_duplication);
+    }
+    if (request.seed_state) {
+      options.backsynth_seeds->recipe += std::format("|arith={}/{}/{}/{}", options.auto_adder ? -1 : static_cast<int>(options.adder),
+                                                     options.auto_multiplier ? -1 : static_cast<int>(options.multiplier),
+                                                     options.auto_barrel ? -1 : static_cast<int>(options.reverse_barrel), options.block_size);
+    }
   }
   // The caller's network is mapped as it stands: no restructuring before the cover.
   options.region_hook = [](const synth::Lnet& net, const synth::Region_ctx&) {
@@ -156,6 +175,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   mapper.set_outlib(&output->library);
   mapper.set_dff_cells(cells);
   mapper.set_incr(cache ? cache->regions() : nullptr);
+  mapper.set_region_opts(request.seed_regions);
   mapper.prepare_region_opts(prepared->resolve_graphs);
   bool failed = false;
   bool refused = false;

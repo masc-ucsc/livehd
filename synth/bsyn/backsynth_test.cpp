@@ -406,6 +406,38 @@ TEST(Backsynth, TiedEndpointDriversMustMoveTogether) {
   EXPECT_EQ(result.commits, 2u);
 }
 
+TEST(Backsynth, UntiedControlDoesNotGroupUnaryDriversOrReplayThem) {
+  Options opts;
+  opts.rounds = 1;
+  opts.cache_directory = (std::filesystem::path(testing::TempDir()) / "unary-ties").string();
+  const auto run = [&] {
+    Fixture f(2);
+    f.inputs.io_load_ff = 12;
+    auto seed = std::make_unique<Backseed>();
+    seed->structure = "both";
+    seed->reverse.resize(3);
+    for (unsigned i = 0; i < 2; ++i) {
+      const auto id = std::to_string(i);
+      f.make("g" + id + "_INVx1", "INVx1", {f.top->get_input_pin(i ? "b" : "a")}).connect_sink(f.top->get_output_pin("y" + id));
+      seed->inputs.push_back({2 + 2 * i});
+      seed->types.push_back(f.cells.inverter());
+      seed->cover.push_back(3 + 2 * i);
+    }
+    f.seeds.regions.emplace("top", std::move(seed));
+    return optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+  };
+  ASSERT_EQ(run().stored, 2u);
+  opts.replay = Replay::only;
+  EXPECT_EQ(run().replayed, 2u);
+  opts.tie = false;
+  EXPECT_EQ(run().replayed, 0u);
+  opts.replay = Replay::off;
+  auto control = run();
+  EXPECT_EQ(control.commits, 0u);
+  EXPECT_EQ(control.tie_work, 0u);
+  EXPECT_EQ(control.after, control.before);
+}
+
 TEST(Backsynth, PassingLanesRequireElectricalOverload) {
   for (bool overload : {false, true}) {
     auto text = tmap::test::sized_library();
@@ -505,6 +537,31 @@ TEST(Backsynth, RepeatedDefinition) {
   EXPECT_EQ(win.area_before, 8);
   EXPECT_EQ(win.area_after, 4);
   EXPECT_GT(win.after, win.before);
+}
+
+TEST(Backsynth, PackedInputBindingFollowsTheExactBit) {
+  Fixture f(3);
+  f.top->get_io()->set_bits("a", 2);
+  Backseed seed;
+  seed.structure = "packed";
+  const auto keys = [&](int bit, unsigned index) {
+    auto selected = gu::create_get_mask(*f.top, f.top->get_input_pin("a"), bit).create_driver_pin(0);
+    gu::set_ubits(selected, 1);
+    const auto name = "bs" + std::to_string(index) + "_0";
+    auto out = f.make(name, "INVx1", {selected});
+    out.connect_sink(f.top->get_output_pin("y" + std::to_string(index)));
+    Edit edit;
+    edit.cone.push_back({name, f.cells.inverter()});
+    auto cut = read_cut({out.get_master_node()}, edit.cone, f.cells);
+    EXPECT_TRUE(cut);
+    return cut ? support_keys(*cut, edit, seed, f.cells) : std::vector<std::string>{};
+  };
+  const auto first = keys(0, 0);
+  ASSERT_EQ(first.size(), 1u);
+  EXPECT_EQ(first, keys(0, 1));
+  const auto other = keys(1, 2);
+  ASSERT_EQ(other.size(), 1u);
+  EXPECT_NE(first, other);
 }
 
 TEST(Backsynth, BindThroughDistributionTree) {
@@ -778,6 +835,7 @@ TEST(Backsynth, HighFanout) {
   Options opts;
   opts.mode = Mode::upstream;
   opts.rounds = 1;
+  opts.tie = false;
   auto win = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
   EXPECT_GT(win.trials, 0u);
   EXPECT_GT(win.after, win.before);
@@ -786,6 +844,156 @@ TEST(Backsynth, HighFanout) {
   EXPECT_EQ(win.matched, 1u);
   EXPECT_EQ(win.fallback, 0u);
   EXPECT_LE(win.calls, opts.calls);
+  // The loads are equally late, and each can ask for a root of its own. Tied, they share the copies up to the
+  // fanout limit: the split and a stronger root in one transaction, for less slack left than the split alone.
+  Fixture g(32);
+  auto y = g.make("root", "NAND2x1", {g.top->get_input_pin("a"), g.top->get_input_pin("b")});
+  for (unsigned i = 0; i < 32; ++i) {
+    g.make("load" + std::to_string(i), "INVx1", {y}).connect_sink(g.top->get_output_pin("y" + std::to_string(i)));
+  }
+  opts.tie = true;
+  auto tied = optimize(g.library, "top", g.inputs, g.cells, g.seeds, opts);
+  EXPECT_EQ(tied.tied, 31u);
+  EXPECT_GT(tied.after, win.after);
+  EXPECT_LE(tied.area_after, tied.area_before + 6);
+}
+TEST(Backsynth, RejectedTiedTrialStillTriesTheCriticalRoot) {
+  Fixture f(2);
+  f.inputs.sdc_text += "set_input_delay -clock v 31 [get_ports a]\nset_input_delay -clock v 16 [get_ports b]\n";
+  f.make("first", "INVx1", {f.top->get_input_pin("a")}).connect_sink(f.top->get_output_pin("y0"));
+  auto weak = f.make("weak", "INVx1", {f.top->get_input_pin("b")});
+  f.make("other", "INVx1", {weak}).connect_sink(f.top->get_output_pin("y1"));
+  // The endpoints are one ps apart. Upsizing both overloads the second driver's input source.
+  const auto result = optimize(f.library, "top", f.inputs, f.cells, f.seeds, {.rounds = 1});
+  EXPECT_EQ(result.commits, 1u);
+  EXPECT_EQ(result.tied, 0u);
+  EXPECT_GT(result.tie_work, 0u);
+  EXPECT_NEAR(result.after - result.before, 1, 0.001);
+}
+
+TEST(Backsynth, TiedRootsTakeOnePlanInOneTransaction) {
+  using tmap::test::timed_cell;
+  auto text = tmap::test::sized_library();
+  // The fold is faster and larger. On one bit alone it leaves the worst slack where the other bits hold it, so
+  // the area buys nothing and the lone trial is refused.
+  text.insert(text.rfind('}'), timed_cell("AND2", 1, 1, {"A", "B"}, {25, 25}, 1, "A&B") + timed_cell("OR2", 1, 1, {"A", "B"}, {25, 25}, 1, "A|B")
+                                   + timed_cell("AO21", 3, 1, {"A", "B", "C"}, {5, 5, 5}, 1, "(A&B)|C"));
+  const auto setup = [](Fixture& f, bool stale = false) {
+    for (auto pin : {"a", "b", "c"}) {
+      f.top->get_io()->set_bits(pin, 1);
+    }
+    for (unsigned k = 0; k < 3; ++k) {
+      const auto id = std::to_string(k);
+      auto term = f.make("term" + id, "AND2", {f.top->get_input_pin("a"), f.top->get_input_pin("b")});
+      f.make(stale && k == 1 ? "moved" : "root" + id, "OR2", {term, f.top->get_input_pin("c")}).connect_sink(f.top->get_output_pin("y" + id));
+    }
+    auto seed = std::make_unique<Backseed>();
+    seed->structure = "tied";
+    f.seeds.regions.emplace("top", std::move(seed));
+  };
+  Fixture f(3, text, 3);
+  setup(f);
+  Options opts;
+  opts.rounds = 1;
+  opts.cache_directory = (std::filesystem::path(testing::TempDir()) / "tied-fold").string();
+  auto result = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+  EXPECT_EQ(result.commits, 3u);
+  EXPECT_EQ(result.tied, 2u);
+  EXPECT_GT(result.after, result.before);
+  auto top = f.library.find_io("top")->get_graph();
+  for (unsigned k = 0; k < 3; ++k) {
+    EXPECT_EQ(top->get_output_pin("y" + std::to_string(k)).get_driver_pin().get_master_node().get_subnode_io()->get_name(), "AO21");
+  }
+  ASSERT_EQ(result.stored, 3u);
+  opts.replay = Replay::only;
+  Fixture warm(3, text, 3);
+  setup(warm);
+  auto replay = optimize(warm.library, "top", warm.inputs, warm.cells, warm.seeds, opts);
+  EXPECT_EQ(replay.replayed, 3u);
+  EXPECT_EQ(replay.after, result.after);
+  // A missing middle member leaves two valid edits. They no longer buy WNS, so the timer restores the seed.
+  Fixture changed(3, text, 3);
+  setup(changed, true);
+  auto stale = optimize(changed.library, "top", changed.inputs, changed.cells, changed.seeds, opts);
+  EXPECT_EQ(stale.skipped, 1u);
+  EXPECT_TRUE(stale.reverted);
+  EXPECT_EQ(stale.after, result.before);
+}
+
+TEST(Backsynth, TiedMembersShareAComplementUpToItsFanout) {
+  Fixture f(3, tmap::test::sized_library(), 4);
+  const auto gate = [&](std::string_view name) {
+    uint32_t type = 0;
+    while (type < f.cells.size() && f.cells.gate(type).name != name) {
+      ++type;
+    }
+    return type;
+  };
+  const auto inv = gate("INVx1"), nand = gate("NAND2x1");
+  ASSERT_LT(std::max(inv, nand), f.cells.size());
+  auto select = f.top->get_input_pin("a");
+  std::vector<Edit> edits;
+  for (unsigned k = 0; k < 3; ++k) {
+    const auto id = std::to_string(k);
+    auto root = f.make("root" + id, "NAND2x1", {select, f.top->get_input_pin(std::string(1, static_cast<char>('b' + k)))});
+    root.connect_sink(f.top->get_output_pin("y" + id));
+    Edit edit;
+    edit.module = "top";
+    edit.cone.push_back({"root" + id, nand});
+    auto cut = read_cut({root.get_master_node()}, edit.cone, f.cells);
+    ASSERT_TRUE(cut);
+    ASSERT_EQ(cut->leaves.size(), 2u);
+    const unsigned s = cut->leaves[0] == select ? 0 : 1;
+    auto& r = edit.request;
+    r.variables = 2;
+    r.truth = cut->values.back();
+    r.available = {
+        {cut->values[0], 0, 0, 0},
+        {cut->values[1], 0, 0, 0}
+    };
+    // The select through two inverters, then the same gate: three cells, two of them a member can share.
+    edit.plan.steps = {
+        { inv,        {s}},
+        { inv,        {2}},
+        {nand, {3, 1 - s}}
+    };
+    edit.plan.output = 4;
+    edit.group = k;
+    edit.share = 2;
+    ASSERT_TRUE(verify(r, f.cells, edit.plan));
+    edits.push_back(std::move(edit));
+  }
+  for (unsigned k = 0; k < 3; ++k) {
+    ASSERT_TRUE(install(f.library, edits[k], f.cells, 3 + k));
+  }
+  const auto driver = [](Node n, const char* pin) { return std::string(n.get_sink_pin(pin).get_driver_pin().get_master_node().get_name()); };
+  const auto out = [&](const char* port) { return f.top->get_output_pin(port).get_driver_pin().get_master_node(); };
+  // The second member reads the first one's pair of inverters. Its own cell keeps the name it would have had.
+  EXPECT_EQ(out("y0").get_name(), "bs3_2");
+  EXPECT_EQ(out("y1").get_name(), "bs4_2");
+  EXPECT_EQ(driver(out("y1"), "A"), "bs3_1");
+  // That fills the second inverter (share = 2), so the third member builds one on the still open first.
+  EXPECT_EQ(out("y2").get_name(), "bs5_2");
+  EXPECT_EQ(driver(out("y2"), "A"), "bs5_1");
+  unsigned inverters = 0;
+  for (auto n : f.top->body().nodes()) {
+    if (gu::type_op_of(n) != Ntype_op::Sub) {
+      continue;
+    }
+    inverters += n.get_subnode_io()->get_name() == "INVx1";
+    if (n.get_name() == "bs5_1") {
+      EXPECT_EQ(driver(n, "A"), "bs3_0");
+    }
+  }
+  EXPECT_EQ(inverters, 3u);
+  // A member of another transaction never reads them.
+  auto late = edits[2];
+  late.cone = {
+      {"bs5_2", nand}
+  };
+  late.group = 1;
+  ASSERT_TRUE(install(f.library, late, f.cells, 9));
+  EXPECT_EQ(driver(out("y2"), "A"), "bs9_1");
 }
 }  // namespace
 }  // namespace livehd::bsyn

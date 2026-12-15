@@ -18,6 +18,8 @@ struct Options {
   tmap::Design_fanout_options fanout;
   double quadratic = 0.4, max_area = 0;
   bool strict = false;
+  // Offer a proposal in front of every endpoint as late as its own, in one transaction.
+  bool tie = true;
   std::string cache_directory;
   std::shared_ptr<const Placement> placement;
   Replay replay = Replay::off;
@@ -27,6 +29,7 @@ struct Options {
 };
 struct Stats {
   unsigned calls = 0, trials = 0, commits = 0, splits = 0, upstream = 0, paired = 0, windows = 0;
+  unsigned tied = 0;  // commits that repeated a plan on a tied root in the same transaction
   struct Boundary_stats {
     unsigned edges = 0, ineligible = 0, limited = 0, repeated = 0, nested = 0, packed = 0, ports = 0, wiring = 0;
     double search_wire_delta_ff = 0;
@@ -39,7 +42,7 @@ struct Stats {
   bool exhausted = false, reverted = false;
   float before = 0, after = 0, tns_before = 0, tns_after = 0;
   double area_before = 0, area_after = 0;
-  uint64_t work = 0;
+  uint64_t work = 0, tie_work = 0;
   std::string report_json;
 };
 
