@@ -6038,6 +6038,28 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (pit == ref_state.end()) {
           continue;
         }
+        // An eliminated bit (empty slot) of a reference register with no
+        // initial value has an undefined power-on value: synthesis may fold a
+        // reset-less register bit that is only ever written with a constant
+        // (pass/synth state sweep), so the reference keeps it '?' until its
+        // first write, as for a reset-less design's power-on state. A write
+        // clears the plane, so a reset or real load still checks the bit.
+        if (opts.gold_x != "zero" && !side_initial[0].contains(pkey)) {
+          const int w = pit->second.width;
+          std::string dropped(static_cast<size_t>(w), '0');
+          bool any = false;
+          for (size_t i = 0; i < bits.size() && static_cast<int>(i) < w; ++i) {
+            if (bits[i].empty()) {
+              dropped[static_cast<size_t>(w) - 1 - i] = '1';
+              any = true;
+            }
+          }
+          if (any) {
+            const auto mask = tm.mkBitVector(static_cast<uint32_t>(w), dropped, 2);
+            auto& x = pit->second.x_mask;
+            x = x.isNull() ? mask : tm.mkTerm(cvc5::Kind::BITVECTOR_OR, {x, mask});
+          }
+        }
         // COPY: the loop below inserts into ref_state, which may rehash and
         // invalidate `pit` — every later bit would then read a dangling Val.
         const Val parent = pit->second;

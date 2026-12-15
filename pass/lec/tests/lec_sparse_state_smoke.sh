@@ -167,4 +167,50 @@ PYBANK
 sed 's/<= d\[1\]/<= ~d[1]/' "$WORK/memory_good.v" > "$WORK/memory_bad.v"
 check memory_bank memory_ref memory_good auto proven-full
 check memory_bank_transition memory_ref memory_bad auto refuted-cex
+# picorv32 mem_addr: a reset-less, init-less register whose low bits are only
+# ever written with zero. Synthesis folds those bits (undefined power-on), so the
+# netlist keeps cells for the upper bits only. Under a reset elsewhere in the
+# design the sampled engine used to start the ref's eliminated bits at random
+# values and refute at the first checked step; they are '?' until written.
+cat > "$WORK/fold_ref.v" <<'VERILOG'
+module dut(input clk, input rst, input en, input [3:0] d, output [3:0] y, output v);
+  reg [3:0] addr;
+  reg valid;
+  always @(posedge clk) begin
+    if (en) addr <= {d[3:2], 2'b00};
+    valid <= rst ? 1'b0 : 1'b1;
+  end
+  assign y = addr;
+  assign v = valid;
+endmodule
+VERILOG
+cat > "$WORK/fold_good.v" <<'VERILOG'
+module dut(input clk, input rst, input en, input [3:0] d, output [3:0] y, output v);
+  reg \addr[3].flop_16 , \addr[2].flop_16 , \valid.flop_16 ;
+  always @(posedge clk) begin
+    if (en) \addr[3].flop_16 <= d[3];
+    if (en) \addr[2].flop_16 <= d[2];
+    \valid.flop_16 <= rst ? 1'b0 : 1'b1;
+  end
+  assign y = {\addr[3].flop_16 , \addr[2].flop_16 , 2'b00};
+  assign v = \valid.flop_16 ;
+endmodule
+VERILOG
+sed "s/2'b00};$/2'b01};/" "$WORK/fold_good.v" > "$WORK/fold_bad.v"
+sample() {
+  local tag=$1 impl=$2 expected=$3 rc=0
+  "$LHD" lec --set formal.effort=test --ref "verilog:$WORK/fold_ref.v" --impl "verilog:$WORK/$impl.v" --top dut \
+    --set formal.lec.semdiff=none --set formal.lec.hier=false --set lhd.incremental=false \
+    --workdir "$WORK/$tag" --result-json "$WORK/$tag.json" > "$WORK/$tag.log" 2>&1 || rc=$?
+  python3 - "$WORK/$tag.json" "$expected" "$rc" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]));v=r.get('lec',{}).get('verdict','')
+if sys.argv[2]=='ok':
+    assert not v.startswith('refuted') and sys.argv[3]=='0', r
+else:
+    assert v=='refuted-cex' and sys.argv[3]=='10', r
+PY
+}
+sample fold_sampled fold_good ok
+sample fold_sampled_bug fold_bad refuted
 echo 'PASS: sparse state and memory correspondence prove retained storage and detect real differences'

@@ -1353,9 +1353,16 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
   # compares constant-one GOLD against zero-initialized GATE and manufactures
   # a counterexample (br_amba_axil_msi's pop_data[3:0]).  `-keepdc` keeps the
   # two equivalent machines intact before the shared initialization policy is
-  # applied by SAT.
+  # applied by SAT.  Once both sides are flattened into the one miter module,
+  # `opt_dff -nodffe -nosdff` folds every resetless, init-less register whose
+  # next state is a constant -- on BOTH sides alike -- so a side that already
+  # folded it (LiveHD's state sweep: undefined power-on, constant writes) and a
+  # side that kept the flop compare the same machine.  A register that is NOT
+  # constant-written is untouched, so a wrong fold still diverges after the
+  # first write.
   run_equiv_yosys --bmc -p "$(prepared_top_pair memory)
                miter -equiv -flatten -make_outputs -ignore_gold_x gold gate miter
+               opt_dff -nodffe -nosdff miter
                clk2fflogic
                opt_clean
                async2sync

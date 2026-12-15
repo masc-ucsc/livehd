@@ -272,6 +272,15 @@ sh_test(
     data = [":scripts"],
 )
 
+# A resetless, init-less register written only with a constant may be folded
+# by synthesis; the bounded check must not refute that refinement, while a
+# wrong constant or a data-loaded register still refutes.
+sh_test(
+    name = "lgcheck_const_fold_init_test",
+    srcs = ["tests/yosys_const_fold_init_test.sh"],
+    data = [":scripts"],
+)
+
 # The temporal-induction stage must not constrain a conventionally named reset
 # inside its checked window (a vacuous base case PROVED f^d == f+d when the
 # port was named rst). Non-equivalent pairs refute with and without the name.
