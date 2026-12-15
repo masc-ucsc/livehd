@@ -10,6 +10,7 @@ namespace fast = timing::fast;
 struct Endpoint {
   float setup, hold;
   std::vector<float> arrivals, required;
+  float budget_ps = 0;  // setup relation for the worst launch group and transition
   bool operator==(const Endpoint&) const = default;
 };
 struct Score {
@@ -22,6 +23,8 @@ struct Score {
   size_t over = 0, excess = 0, violations = 0, cuts = 0, unresolved = 0, unsupported = 0, unclocked = 0;
   bool operator==(const Score&) const = default;
 };
+// Setup floor before the independent spacing allowance, also used to explain a rejected generator.
+float setup_floor(const Endpoint& endpoint, const Score& ref, const Score& next, const Options& options);
 bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options,
             std::string* reason = nullptr);
 bool better(const Score& a, const Score& b);

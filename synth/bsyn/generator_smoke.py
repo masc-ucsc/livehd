@@ -31,7 +31,7 @@ set_input_delay -clock clk 0 [get_ports {{a* b*}}]
 set_output_delay -clock clk 0 [all_outputs]
 """)
     run("synth", source, "--top", "m", "--workdir", work, "--stats", "--result-json", work / "r.json",
-        "--emit", f"verilog:{work}/m.v", "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}",
+        "--emit", f"verilog:{work}/m.v", "--set", "synth.mapper=bsyn", "--set", "synth.backsynth.seed=native", "--set", f"synth.liberty={lib}",
         "--set", f"synth.sdc={sdc}", "--set", "synth.covers=false", "--set", "synth.backsynth.rounds=0",
         *(["--set", "pass.usyn.tmap_trials=2"] if compare else []),
         *(["--set", f"synth.backsynth.generator={generator}"] if generator else []), "--set", f"synth.multiplier={method}",

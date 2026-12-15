@@ -90,7 +90,7 @@ bool prefer_generator(const Generator_score& base, const Generator_score& next, 
     std::string_view worst_endpoint;
     for (const auto& [name, e] : a.endpoints) {
       if (auto it = score.endpoints.find(name); it != score.endpoints.end()) {
-        const auto floor = std::min(0.f, e.setup);
+        const auto floor = setup_floor(e, a, score, options);
         if (std::isfinite(e.setup) && it->second.setup + 0.0001f < floor) {
           ++setup;
           new_failures += e.setup >= 0;

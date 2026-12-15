@@ -594,7 +594,8 @@ std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var:
   // of a BSYN run, and only the default direct seed has an alternative above.
   std::erase_if(recipes, [&](const Cover_recipe& recipe) {
     return std::any_of(recipe.labels.begin(), recipe.labels.end(),
-                       [&](const auto& label) { return label.first != "flatten" && label.first != "backsynth_seed" && labels.contains(label.first); });
+                       [&](const auto& label) { return label.first != "flatten" && label.first != "backsynth_seed" && labels.contains(label.first)
+                              && !(label.first == "adder" && labels.at(label.first) == "auto"); });
   });
   if (!cells.empty() && !labels.contains(cells)) {
     for (auto& recipe : recipes) {
@@ -3133,7 +3134,7 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
   if (mapper == "bsyn") {
     // bsyn changes these defaults: record them, so an explicit search=off differs from the implicit upstream search.
     given.try_emplace("synth.backsynth.search", "upstream");
-    given.try_emplace("synth.backsynth.seed", "native");
+    given.try_emplace("synth.backsynth.seed", kDefaultBsynSeed);
     given.try_emplace("synth.backsynth.virtual_buffers", kDefaultBsynVirtualBuffers);
     given.try_emplace("synth.backsynth.generator", kDefaultBsynGenerator);
   }
@@ -4118,7 +4119,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   if (replay_mode != "off" && (backsearch == "off" || backsearch == "check")) {
     throw Lhd_error{"usage", "replay requires an active backsynth search mode", ""};
   }
-  const auto backseed = synth_set(opts, "backsynth.seed", bsyn ? "native" : backsearch == "off" ? "off" : "balanced");
+  const auto backseed = synth_set(opts, "backsynth.seed", bsyn ? kDefaultBsynSeed : backsearch == "off" ? "off" : "balanced");
   if (backsearch == "off" && !synth_set(opts, "backsynth.def", "").empty()) {
     throw Lhd_error{"usage", "synth.backsynth.def requires backward timing", "select synth.mapper=bsyn or enable synth.backsynth.search"};
   }
@@ -4932,13 +4933,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   const bool run_reduce = truthy(synth_set(opts, "reduce", "false"));
   const std::string sdc = synth_set(opts, "sdc", "");
-  const bool can_select = (backseed == "native" || backseed == "usyn") && fast_sta && !sdc.empty() && synth_set(opts, "backsynth.def", "").empty();
+  const bool can_select = backseed != "off" && fast_sta && !sdc.empty() && synth_set(opts, "backsynth.def", "").empty();
   const auto generator = synth_set(opts, "backsynth.generator", bsyn && can_select ? kDefaultBsynGenerator : "off");
   if (generator != "off" && generator != "timing") {
     throw Lhd_error{"usage", "synth.backsynth.generator expects off|timing", ""};
   }
   if (generator == "timing" && !can_select) {
-    throw Lhd_error{"usage", "timing-driven multiplier selection requires an unplaced native or usyn BSYN seed, fast STA and an SDC", ""};
+    throw Lhd_error{"usage", "timing-driven multiplier selection requires an unplaced BSYN seed, fast STA and an SDC", ""};
   }
   if (measure_macro && (!run_place || !place_options.full || !run_sta || sdc.empty())) {
     throw Lhd_error{"usage", "macro handoff measurement needs full placement and constrained timing", "enable synth.place, synth.timing and set synth.sdc"};
@@ -6410,6 +6411,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       read_back("backsynth.work", config.work);
       read_back("backsynth.rounds", config.rounds);
       read_back("backsynth.max_area", config.max_area);
+      config.critical_band = timing_percent("backsynth.critical_band_percent", "0") / 100;
       read_back("backsynth.calls", config.calls);
       return config;
     };
@@ -6496,20 +6498,35 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     bool covering = false, flat_cover = false;
     if (const auto covers = synth_set(opts, "covers", "auto"); size_design && !run_place && covers != "false") {
       recipes = cover_recipes(mapper_method, labels, native_tmap);
-      // Direct seeds bypass USYN balancing, but the blast still chooses a carry network.
-      // Only pay for another cover when a sum is present and its architecture is open.
-      if ((backseed == "balanced" || backseed == "clean") && !labels.contains("adder")) {
+      // Direct seeds change the blast itself. Avoid another whole-design
+      // map when the operator is absent or its implementation is pinned.
+      const bool direct = backseed != "off" && backseed != "native" && backseed != "usyn";
+      const auto automatic = [&](const char* key) { return !labels.contains(key) || labels.at(key) == "auto"; };
+      if (direct && (automatic("adder") || automatic("barrel"))) {
         auto& source = livehd::Hhds_graph_library::instance(lg_dir);
+        bool carry = false, shift = false;
         for (const auto gid : source.all_gids()) {
           auto graph = source.get_graph(gid);
           if (!graph) {
             continue;
           }
-          const auto nodes = graph->body().nodes();
-          if (std::any_of(nodes.begin(), nodes.end(), [](const auto& node) { return livehd::graph_util::type_op_of(node) == Ntype_op::Sum; })) {
-            recipes.push_back({"prefix", {{"adder", "prefix"}}});
-            break;
+          for (const auto& node : graph->body().nodes()) {
+            const auto op = livehd::graph_util::type_op_of(node);
+            carry |= op == Ntype_op::Sum || op == Ntype_op::LT || op == Ntype_op::GT || op == Ntype_op::Mult;
+            if (!shift && (op == Ntype_op::SHL || op == Ntype_op::SRA)) {
+              for (auto pin : node.inp_sorted_pins()) {
+                if (pin.get_port_id() == 1 && !pin.get_driver_pin().is_const()) {
+                  shift = true;
+                }
+              }
+            }
           }
+        }
+        if (carry && automatic("adder")) {
+          recipes.push_back({"prefix", {{"adder", "prefix"}}});
+        }
+        if (shift && automatic("barrel")) {
+          recipes.push_back({"reverse", {{"barrel", "reverse"}}});
         }
       }
       if (native_tmap && labels.at("tmap_wire_cost") != "0") {

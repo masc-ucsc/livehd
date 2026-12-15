@@ -116,6 +116,39 @@ struct Blast_options {
   uint32_t logical_max_nodes = 2000000;
 };
 
+// Both the native logical path and the direct XAG path start from the same
+// width policy. Explicit per-node choices are resolved later in the blast.
+inline void automatic_carries(Blast_options& options, int sum_min_width) {
+  options.adder = arith::Adder_kind::rca;
+  options.sum_adder = options.multiplier_adder = options.comparator_adder = arith::Adder_kind::brent;
+  options.sum_adder_min_width = sum_min_width;
+  options.comparator_adder_min_width = 8;
+}
+
+// A region name can target a single unpinned two-input product unambiguously.
+inline bool automatic_product(const partition::Region_body& rb) {
+  bool found = false;
+  for (auto node : rb.nodes) {
+    if (blast_gu::type_op_of(node) != Ntype_op::Mult) {
+      continue;
+    }
+    const auto attr = node.attr(attrs::synth_policy);
+    const auto policy = attr.has() ? synth_attr::read(attr.get()) : synth_attr::Policy{};
+    const auto kind = synth_attr::get(policy, "multiplier");
+    const auto pins = node.inp_sorted_pins();
+    if (found || (!kind.empty() && kind != "auto") || pins.size() != 2) {
+      return false;
+    }
+    for (auto pin : pins) {
+      if (pin.get_driver_pin().is_const()) {
+        return false;
+      }
+    }
+    found = true;
+  }
+  return found;
+}
+
 // Sparse wiring is shared as well as Boolean cells: resolving one demanded
 // bit must agree on negative masks, concat windows, and sign extension.
 template <class Bit>

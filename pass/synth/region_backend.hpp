@@ -160,6 +160,10 @@ struct Driver_options {
   std::optional<bool> inherited_barrel;
   uint64_t tune_salt = 0;
   bool force_remap = false;
+  // Direct XAG seeds use the width policy before mapping. A timing retry
+  // changes only its selected region, after source and region overrides.
+  std::optional<int> sum_min_width;
+  std::function<bool(const std::string&)> select_csa;
   bool auto_adder = true;
   bool auto_multiplier = true;
   bool auto_barrel = true;

@@ -63,7 +63,7 @@ def synth(label, expression, replay, consumer="~(t & c)", third=None):
 """)
     report = root / f"{label}.json"
     run("synth", rtl, "--top", "fold", "--workdir", work, "--stats", "--result-json", report,
-        "--set", "synth.mapper=bsyn", "--set", "synth.partition=fine", "--set", "synth.covers=false",
+        "--set", "synth.mapper=bsyn", "--set", "synth.backsynth.seed=native", "--set", "synth.partition=fine", "--set", "synth.covers=false",
         "--set", "synth.flat_sweep=false", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}",
         "--set", "synth.fanout.audit=true", "--set", f"synth.backsynth.replay={replay}",
         "--emit-dir", f"verilog:{root / label}")

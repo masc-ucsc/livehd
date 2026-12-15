@@ -11,6 +11,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -432,6 +433,7 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
   struct Above {
     uint32_t net = kNone; // the net the input moves to
     uint8_t levels = 0;
+    uint32_t last = kNone; // last tree cell crossed
     uint32_t twin = kNone; // above a lone inverter: the cell's type with that
                            // input complemented
   };
@@ -489,6 +491,22 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
     const auto pin = netlist.pin(cell, cells.cells().type(gate).inputs.front());
     return pin == kNone ? kNone : netlist.net_of(pin);
   };
+  // Timing flattens masks, concats and other wiring. Replay can only walk
+  // direct graph edges. Track accepted pin changes until we publish them,
+  // once per definition even when the timer has multiple occurrences.
+  const auto input_key = [&](uint32_t c, unsigned i) {
+    const auto key = bound.cell_node[c].get_definition_index();
+    return std::tuple{key.gid, key.value, i};
+  };
+  std::map<decltype(input_key(0, 0)), hhds::Node_class> pending;
+  const auto source_of = [&](uint32_t c, unsigned i) {
+    if (auto it = pending.find(input_key(c, i)); it != pending.end()) {
+      return it->second;
+    }
+    const auto &port = cells.cells().type(gate_of[netlist.type_of(c)]).inputs[i];
+    const auto driver = bound.cell_node[c].get_sink_pin(port).get_driver_pin();
+    return driver.is_invalid() ? hhds::Node_class{} : driver.get_master_node();
+  };
   const auto above = [&](uint32_t c, uint32_t pin, unsigned i) -> Above {
     const auto net = netlist.net_of(pin);
     if (options.max_fanout < 2 || net == kNone) {
@@ -502,10 +520,11 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
     const auto home = definition_of(c);
     const auto kind = tree_kind(first);
     if (kind == 0 || definition_of(first) != home ||
-        bound.cell_context[first] != bound.cell_context[c]) {
+        bound.cell_context[first] != bound.cell_context[c] ||
+        source_of(c, i) != bound.cell_node[first]) {
       return {};
     }
-    Above up{input_net(first), 1};
+    Above up{input_net(first), 1, first};
     if (kind < 0) {
       if (up.net == kNone || netlist.driver_of(up.net) == kNone) {
         return {};
@@ -514,8 +533,9 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
       // input-complemented twin.
       const auto second = netlist.cell_of(netlist.driver_of(up.net));
       if (tree_kind(second) < 0 && definition_of(second) == home &&
-          bound.cell_context[second] == bound.cell_context[c]) {
-        up = {input_net(second), 2};
+          bound.cell_context[second] == bound.cell_context[c] &&
+          source_of(first, 0) == bound.cell_node[second]) {
+        up = {input_net(second), 2, second};
       } else if (const auto twin = twin_of(netlist.type_of(c), i);
                  twin != kNone) {
         up.twin = twin;
@@ -781,6 +801,9 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
             ++stats.trials;
             if (const float t = engine.tns(), w = worst();
                 gains(t, w, tns, wns) && safe(mark)) {
+              const auto a = source_of(cell, pick->i);
+              pending.insert_or_assign(input_key(cell, pick->i), source_of(cell, pick->j));
+              pending.insert_or_assign(input_key(cell, pick->j), a);
               rewires.push_back({group, pick->i, pick->j, 0});
               tns = t;
               wns = w;
@@ -815,6 +838,7 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
                          electrical(engine, group) <= limits
                    : gains(t, w, tns, wns)) &&
               safe(mark)) {
+            pending.insert_or_assign(input_key(cell, i), source_of(up.last, 0));
             rewires.push_back({group, i, 0, up.levels});
             tns = t;
             wns = w;

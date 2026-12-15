@@ -405,11 +405,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       // tree here (picorv32 6840 vs 7727 cells, 1050 vs 1092 ps; dino 19345 vs
       // 19878, 1594 vs 1671 ps), because the mapper cannot recover the area of
       // the redundant prefix cells.
-      blast_options.sum_adder = synth::arith::Adder_kind::brent;
-      blast_options.sum_adder_min_width = options.prefix_sum_min_width;
-      blast_options.multiplier_adder = synth::arith::Adder_kind::brent;
-      blast_options.comparator_adder = synth::arith::Adder_kind::brent;
-      blast_options.comparator_adder_min_width = 8;
+      synth::automatic_carries(blast_options, options.prefix_sum_min_width);
     }
     // The mapper receives a fresh logical graph with its own color ids. Resolve the source
     // region here and carry the policy with its nodes into either technology provider.
@@ -572,23 +568,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
     // target. Resolve the source policy again on the private rebuild.
     if (options.collect_products && options.auto_multiplier && auto_multiplier && allow_tune && !replay && options.tune_profile != "on"
         && blast_options.multiplier == synth::arith::Mult_kind::tdm) {
-      unsigned count = 0;
-      bool eligible = false;
-      for (auto n : rb.nodes) {
-        if (gu::type_op_of(n) != Ntype_op::Mult) {
-          continue;
-        }
-        ++count;
-        const auto attr = n.attr(attrs::synth_policy);
-        const auto policy = attr.has() ? synth_attr::read(attr.get()) : synth_attr::Policy{};
-        const auto kind = synth_attr::get(policy, "multiplier");
-        const auto pins = n.inp_sorted_pins();
-        eligible = (kind.empty() || kind == "auto") && pins.size() == 2;
-        for (auto pin : pins) {
-          eligible &= !pin.get_driver_pin().is_const();
-        }
-      }
-      if (count == 1 && eligible) {
+      if (synth::automatic_product(rb)) {
         output->automatic_products.push_back(rb.module_name);
         if (rb.module_name == options.csa_region) {
           blast_options.multiplier = synth::arith::Mult_kind::csa;

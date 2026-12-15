@@ -11,6 +11,30 @@ lhd synth design.sv --top top --workdir W --stats \
   --set synth.fanout.audit=true
 ```
 
+## Choosing an architecture
+
+For a direct run, add `--set synth.backsynth.seed=balanced` to the command
+above. The default `native` seed runs USYN logic synthesis. Both paths
+use the native technology mapper and the BSYN timing search. The direct
+path uses the shared region driver and the pass.usyn entry point, skipping
+USYN logic synthesis and ABC.
+
+ABC, USYN and direct BSYN take the same architecture options. Leave the
+choice at `auto` to let each flow choose, or pin a family for a comparison.
+
+| Option | Explicit implementations | Direct BSYN automatic policy |
+| --- | --- | --- |
+| `synth.adder` | `rca`, `cska`, `cla`, `prefix`, `brent`, `sklansky` | Same as USYN. Start with Brent–Kung for sums from 8 bits with a delay budget (16 otherwise), comparisons from 8 bits and product carries. Use ripple below the thresholds. Try prefix on a timing miss. |
+| `synth.multiplier` | `array`, `tree`, `csa`, `tdm` | Start with TDM and try CSA on a critical product under the conditions below. |
+| `synth.barrel` | `log`, `reverse` | Start with log and offer reverse for variable shifts. |
+| `synth.memory` | `flops`, `macro`, `sram`, `sram_fit` | Shared preprocessing uses port eligibility, size and placement mode. Set `synth.memory.max_bits` for the threshold. |
+
+The memory choice precedes seed construction. There is no timing retry
+between flops and SRAM. ABC and USYN retain their own search policies,
+including optional profiling with `synth.tune.profile=on`. A fixed family
+disables the corresponding automatic trial. Color and source policies
+still apply when generating the individual operations.
+
 ## Selection and verification
 
 * `backseed.cpp` retains the ordered PI, Q, PO and D interfaces, with state
@@ -71,7 +95,7 @@ lhd synth design.sv --top top --workdir W --stats \
   a rebuild. Virtual trees, placed wires and multiple corners use rebuilds.
 * For growth, require a worst-slack improvement and nondecreasing TNS.
   Re-evaluate the seed and incumbent at the proposed spacing. A passing
-  endpoint keeps zero slack. A failing endpoint keeps the lower of its
+  endpoint must stay passing. By default a failing endpoint keeps the lower of its
   original and stretched slacks against each reference. At equivalent
   timing prefer less master area. The area scale excludes macros.
   Pin slew, capacitance and constrained fanout excess remain diagnostics.
@@ -98,10 +122,31 @@ search alone selects the direct balanced seed.
 | `calls`, `rounds`, `work` | 80 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
 | `max_area` | Optional hard Liberty area limit on accepted edits. Zero disables it. |
 | `strict` | Protect unstretched failing setup slacks. |
+| `critical_band_percent` | Protect this fraction of each endpoint’s setup budget above WNS, in percent (0–100). Allow trades beyond the band when both WNS and TNS improve. Zero disables this experiment. `strict=true` takes precedence. |
 | `tie` | `true` by default: offer a proposal in front of every endpoint as late as its own, in one transaction. `false` times every proposal alone. |
 | `quadratic_percent` | Quadratic share of unplaced wire delay, 40 by default. A length ratio s scales wire C by s and delay by s × (1 + 0.4 × (s − 1)). |
 | `def` | Optional prior placement DEF with `synth.lef`. Use matching pin positions and 15 inverse-fanout-weighted sweeps for missing cells. Estimate displacement along each axis from changes in local area. |
 | `replay` | `off` runs the selected search. `only` tries cached edits without searching. `recover` retries a failed replay without one changed color at a time. `resume` also allows new edits. |
+
+## Trading slack outside the critical band
+
+The opt-in `synth.backsynth.critical_band_percent` uses each reference
+endpoint's setup budget for the limiting transition and launch group.
+The timer includes the launch-to-capture edge relation and any explicit
+path budget. With no finite positive budget the ordinary guard applies.
+
+For each reference separately, freeze the band edge at
+`WNS + setup_budget × percent / 100`. An already late endpoint above
+that edge may trade slack down to the edge if both WNS and TNS improve.
+For example, with 5% and −100 ps WNS, the edge is −60 ps for an 800 ps
+budget and −80 ps for a half cycle of 400 ps. No passing endpoint can
+become late. Zero disables the trade. Strict mode takes precedence.
+
+The existing spacing allowance remains independent. Hold, coverage,
+fanout and explicit area checks still apply. The comparison uses the
+original design and the current winner. It grants no credit for presumed
+RC improvement. See the [ASAP7 comparison](critical_band_asap7.md) for
+the earlier fixed-width study and the percentage reruns.
 
 ## Virtual data trees
 
@@ -182,7 +227,8 @@ settings when building the blast. The following recipes change the direct seed.
 | `clean` | `seed=clean` (SAT sweep, per-chain mux balance, resubstitution). Offered for `balanced` only. |
 | `duplicate` | `pass.usyn.backsynth_dup_limit=64`: the balance may copy up to 64 gates, at most four per crossing, to take the deepest paths through shared nodes. Not offered for `raw`. |
 | `flat` | One flattened region. |
-| `prefix` | Try a prefix carry network on designs containing a sum for `balanced` or `clean`. An explicit adder setting suppresses this trial. |
+| `prefix` | Try prefix for an automatic carry network when a sum, comparison or product is present. |
+| `reverse` | Reverse the stage order of automatic variable shifts. |
 
 The window search then starts from the kept seed. A design that meets its
 target publishes the seed it asked for. So an explicit `seed=balanced` can
@@ -201,9 +247,8 @@ x0.999 over all designs, from the designs that miss the target (two of them
 
 ## Timing-driven multiplier selection
 
-BSYN enables this trial for the native or USYN seed with fast timing,
-an SDC and no feedback DEF. Other seed modes skip it. Leave
-`synth.multiplier=auto`. An explicit `tdm`, `csa`, `array` or
+BSYN enables this trial for every seed with fast timing, an SDC and no
+feedback DEF. Leave `synth.multiplier=auto`. An explicit `tdm`, `csa`, `array` or
 `tree` remains pinned. Set `--set synth.backsynth.generator=off` to
 disable the trial. For a single controlled comparison use
 `--set synth.covers=false`.
@@ -213,7 +258,8 @@ fanout repair and sizing. On the worst failing setup path, count combinational
 driver stages by logical definition through the mapper's nested instances.
 Request the most represented eligible definition. It must contain exactly
 one multiply with two variable inputs, using automatic TDM. Honor source
-and region choices, stored tuning results and active tuning. A definition
+and region choices. The USYN logical path also honors stored tuning
+results and active tuning. A definition
 is a proxy for the operation and can include unrelated logic. All instances
 of that definition share the trial.
 

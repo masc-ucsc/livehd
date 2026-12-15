@@ -104,7 +104,14 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     options.auto_adder = !arith.adder;
     options.adder = arith.adder.value_or(options.adder);
     options.auto_multiplier = !arith.multiplier;
-    options.multiplier = arith.multiplier.value_or(options.multiplier);
+    options.multiplier = arith.multiplier.value_or(synth::arith::Mult_kind::tdm);
+    options.sum_min_width = request.seed_sum_min_width;
+    if (request.collect_products && options.auto_multiplier) {
+      options.select_csa = [&](const std::string& name) {
+        output->automatic_products.push_back(name);
+        return name == request.csa_region;
+      };
+    }
     options.auto_barrel = !arith.reverse_barrel;
     options.reverse_barrel = arith.reverse_barrel.value_or(options.reverse_barrel);
     options.block_size = arith.block_size.value_or(options.block_size);
@@ -131,6 +138,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       options.backsynth_seeds->recipe += std::format("|dup={}", request.seed_duplication);
     }
     if (request.seed_state) {
+      options.backsynth_seeds->recipe += std::format("|carry={}|csa={}", request.seed_sum_min_width, request.csa_region);
       options.backsynth_seeds->recipe += std::format("|arith={}/{}/{}/{}", options.auto_adder ? -1 : static_cast<int>(options.adder),
                                                      options.auto_multiplier ? -1 : static_cast<int>(options.multiplier),
                                                      options.auto_barrel ? -1 : static_cast<int>(options.reverse_barrel), options.block_size);

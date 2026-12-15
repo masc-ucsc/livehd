@@ -71,6 +71,59 @@ TEST(Backsynth, SpacingAndHold) {
   EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
 }
 
+TEST(Backsynth, CriticalBandRequiresBothGainsAndProtectsBothReferences) {
+  const auto score = [](float worst, float near, float other) {
+    Score s{};
+    s.area = 100;
+    s.worst = worst;
+    s.total = worst + near + other;
+    s.endpoints["worst"] = {worst, 1, {}, {}, 800};
+    s.endpoints["near"] = {near, 1, {}, {}, 800};
+    s.endpoints["other"] = {other, 1, {}, {}, 800};
+    s.endpoints["passing"] = {2, 1, {}, {}};
+    return s;
+  };
+  const auto seed = score(-100, -80, -40);
+  const auto next = score(-75, -70, -60);
+  const Options band{.critical_band = 0.05};
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, {}));
+  EXPECT_TRUE(accept(seed, seed, next, seed, seed, band));
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, {.strict = true, .critical_band = 0.05}));
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, {.critical_band = 0.05125}));
+  // At 5%, the same endpoint protects 40 ps on a full cycle, 20 on a half.
+  auto half = seed;
+  half.endpoints.at("other").budget_ps = 400;
+  EXPECT_FLOAT_EQ(setup_floor(half.endpoints.at("other"), half, next, band), -80);
+  half.endpoints.at("other").budget_ps = 0;
+  EXPECT_FALSE(accept(half, half, next, half, half, band));
+  const auto scaled = score(-50, -40, -20);
+  auto shorter = scaled.endpoints.at("other");
+  shorter.budget_ps = 400;
+  EXPECT_FLOAT_EQ(setup_floor(shorter, scaled, score(-37.5, -35, -30), band), -30);
+  EXPECT_FALSE(accept(seed, seed, score(-90, -70, -60), seed, seed, band));   // equal TNS
+  EXPECT_FALSE(accept(seed, seed, score(-100, -45, -60), seed, seed, band));  // equal WNS
+  EXPECT_FALSE(accept(seed, seed, score(-85, -81, -41), seed, seed, band));   // inside band
+  const auto current = score(-95, -79, -39);
+  EXPECT_FALSE(accept(seed, current, next, seed, current, band));  // current edge is -55
+  auto loss = next;
+  loss.endpoints.at("passing").setup = -1;
+  EXPECT_FALSE(accept(seed, seed, loss, seed, seed, band));
+  // The generator should report only the new failure. The other loss is allowed by the band.
+  Generator_score before{}, after{};
+  before.nominal = seed;
+  after.nominal = loss;
+  std::string why;
+  EXPECT_FALSE(prefer_generator(before, after, band, why));
+  EXPECT_NE(why.find("setup_losses=1 "), std::string::npos);
+  EXPECT_NE(why.find("endpoint=passing"), std::string::npos);
+  loss = next;
+  loss.endpoints.at("other").hold = -1;
+  EXPECT_FALSE(accept(seed, seed, loss, seed, seed, band));
+  loss = next;
+  loss.area = 101;
+  EXPECT_FALSE(accept(seed, seed, loss, seed, seed, {.max_area = 100, .critical_band = 0.05}));
+}
+
 TEST(Backsynth, ElectricalDiagnosticsDoNotVetoTiming) {
   Score seed{};
   seed.area = 100;

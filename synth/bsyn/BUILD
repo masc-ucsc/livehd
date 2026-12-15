@@ -100,6 +100,13 @@ py_test(
 )
 
 py_test(
+    name = "architecture_smoke",
+    srcs = ["architecture_smoke.py"],
+    data = ["//inou/lefdef:test_data", "//lhd"],
+    legacy_create_init = 0,
+)
+
+py_test(
     name = "generator_smoke",
     srcs = ["generator_smoke.py"],
     data = ["//inou/lefdef:test_data", "//lhd"],

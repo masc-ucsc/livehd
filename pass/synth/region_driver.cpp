@@ -619,7 +619,10 @@ bool Region_driver::apply_region_overrides(const livehd::partition::Region_body&
     if (ro.multiplier.has_value()) {
       opts_.multiplier = *ro.multiplier;
       opts_.auto_multiplier = false;
-      opts_.auto_adder = false;
+      // Direct XAG uses independent width-based carries even with a pinned product.
+      if (!opts_.sum_min_width) {
+        opts_.auto_adder = false;
+      }
     }
     std::print("[pass.abc] region '{}': color {} options override applied ({})\n", rb.module_name, rb.color, src);
   };
@@ -716,7 +719,8 @@ bool Region_driver::apply_region_overrides(const livehd::partition::Region_body&
     }
     if (opts_.source_multiplier && !opts_.auto_multiplier && synth_attr::get(p, "multiplier") == "auto") {
       opts_.inherited_multiplier = opts_.multiplier;
-      opts_.multiplier = arith::Mult_kind::array;
+      // Direct XAG seeds start an automatic product from TDM, as at the top.
+      opts_.multiplier = opts_.sum_min_width ? arith::Mult_kind::tdm : arith::Mult_kind::array;
       opts_.auto_multiplier = true;
     }
     if (opts_.source_barrel && !opts_.auto_barrel && synth_attr::get(p, "barrel") == "auto") {
@@ -1327,6 +1331,13 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   if (!ware_trial_) {
     (void)apply_region_overrides(rb, overrides);
   }
+  // Resolve and record eligible products even on a hit in the region cache.
+  // Coarse coloring keeps operators inline (ware_arith=false). Inline
+  // products are still eligible unless the region or source pins them.
+  if (opts_.select_csa && opts_.auto_multiplier && opts_.ware && opts_.multiplier == arith::Mult_kind::tdm
+      && automatic_product(rb) && opts_.select_csa(rb.module_name)) {
+    opts_.multiplier = arith::Mult_kind::csa;
+  }
   report_stamp.fanout = opts_.region_fanout;
   if (!ware_trial_) {
     auto key = tune_key(rb, opts_, overrides.flow.value_or(""), overrides.load.value_or("") + "|pre=" + overrides.pre.value_or(""), opts_.tune_salt);
@@ -1422,6 +1433,10 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   recipe += std::format("|inherited={}/{}/{}", opts_.inherited_adder ? static_cast<int>(*opts_.inherited_adder) : -1,
                         opts_.inherited_multiplier ? static_cast<int>(*opts_.inherited_multiplier) : -1,
                         opts_.inherited_barrel ? static_cast<int>(*opts_.inherited_barrel) : -1);
+  if (opts_.sum_min_width) {
+    recipe += std::format("|direct={}/{}/{}/{}/{}", opts_.auto_adder, static_cast<int>(opts_.adder), static_cast<int>(opts_.multiplier),
+                          opts_.block_size, opts_.reverse_barrel);
+  }
   recipe += std::format("|source={}/{}/{}/{}", opts_.source_adder, opts_.source_multiplier, opts_.source_barrel, opts_.source_block);
   // The clock tree is written after mapping and cached with the body.
   recipe += std::format("|clktree={}/{}", opts_.icg_fanout, opts_.input_clock_min && design_state_bits_ >= *opts_.input_clock_min ? 1 : 0);
@@ -1641,6 +1656,9 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   blast_options.inherited_multiplier = opts_.inherited_multiplier;
   blast_options.inherited_barrel = opts_.inherited_barrel;
   blast_options.adder = opts_.adder;
+  if (opts_.auto_adder && opts_.sum_min_width) {
+    automatic_carries(blast_options, *opts_.sum_min_width);
+  }
   blast_options.block_size = opts_.block_size;
   blast_options.multiplier = opts_.multiplier;
   blast_options.reverse_barrel = opts_.reverse_barrel;

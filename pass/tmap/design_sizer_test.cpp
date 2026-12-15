@@ -270,14 +270,22 @@ TEST(SynthTiming, APrimaryInputFanoutIsTimedAsItsVirtualTree) {
 
 namespace {
 // a -> buffer -> inverter -> y: the buffer stands for one level of a fanout tree.
-std::shared_ptr<hhds::Graph> buffered(Design& d) {
+std::shared_ptr<hhds::Graph> buffered(Design& d, bool with_alias = false) {
   auto top = d.library.create_io("top");
   top->add_input("a", 1);
   top->add_output("y", 2);
   auto g = top->create_graph();
   const auto buffer = d.cell(*g, "BUFx1", "t0_BUFx1"), inv = d.cell(*g, "INVx1", "g1_INVx1");
   g->get_input_pin("a").connect_sink(buffer.create_sink_pin("A"));
-  buffer.create_driver_pin("Y").connect_sink(inv.create_sink_pin("A"));
+  auto feed = buffer.create_driver_pin("Y");
+  if (with_alias) {
+    const auto alias = gu::create_typed_node(*g, Ntype_op::Or);
+    alias.attr(hhds::attrs::name).set("alias");
+    feed.connect_sink(alias.create_sink_pin(0));
+    feed = alias.create_driver_pin(0);
+    gu::set_ubits(feed, 1);
+  }
+  feed.connect_sink(inv.create_sink_pin("A"));
   inv.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
   return g;
 }
@@ -310,6 +318,15 @@ TEST(DesignSizer, ACriticalInputMovesAboveItsTreeBuffer) {
   EXPECT_FALSE(has(*g, "t0_"));
   EXPECT_LT(stats.wns_after_ps, 300);
   EXPECT_GT(stats.wns_after_ps, stats.wns_before_ps + 20);
+}
+
+TEST(DesignSizer, TimingAliasIsNotADirectBufferEdge) {
+  Design d(300);
+  const auto g = buffered(d, true);
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.area_sweeps = 0, .max_fanout = 16});
+  EXPECT_LT(stats.wns_before_ps, 0);
+  EXPECT_EQ(stats.hoisted, 0u);
+  EXPECT_EQ(driver_of(*g, "g1_", "A"), "alias");
 }
 
 TEST(DesignSizer, BypassingTheLastLoadRetiresTheTreeCell) {

@@ -23,7 +23,7 @@ double standard_area(const fast::Bound_graph& bound) {
 }
 constexpr float eps = 0.0001f;
 
-bool protects(const Score& ref, const Score& stretched, const Score& next, bool strict, std::string* reason = nullptr) {
+bool protects(const Score& ref, const Score& stretched, const Score& next, const Options& options, std::string* reason = nullptr) {
   // Pin limit excursions guide resizing and buffering. Their effect on
   // timing is priced in the trial. Do not veto a gain on the global sum.
   if (next.over > ref.over || next.excess > ref.excess || next.cuts > ref.cuts || next.unresolved > ref.unresolved || next.unsupported > ref.unsupported
@@ -50,7 +50,10 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, bool 
         return false;
       }
     }
-    const float floor = e.setup >= 0 ? 0 : strict ? e.setup : std::min(e.setup, control->second.setup);
+    float floor = setup_floor(e, ref, next, options);
+    if (!options.strict && e.setup < 0) {
+      floor = std::min(floor, control->second.setup);
+    }
     if (std::isfinite(e.setup) && (!std::isfinite(n.setup) || n.setup + eps < floor)) {
       if (reason) {
         *reason = std::format("setup {} {:.3f} -> {:.3f} floor {:.3f}", name, e.setup, n.setup, floor);
@@ -68,6 +71,20 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, bool 
 }
 }  // namespace
 
+float setup_floor(const Endpoint& endpoint, const Score& ref, const Score& next, const Options& options) {
+  // Freeze both WNS and the launch/capture relation on the reference.
+  // No positive, finite budget means no additional slack to trade.
+  if (endpoint.setup >= 0) {
+    return 0;
+  }
+  if (!options.strict && options.critical_band > 0 && endpoint.budget_ps > 0 && std::isfinite(endpoint.budget_ps)
+      && next.worst > ref.worst + eps && next.total > ref.total + eps) {
+    const float edge = ref.worst + static_cast<float>(options.critical_band * endpoint.budget_ps);
+    return std::min(endpoint.setup, edge);
+  }
+  return endpoint.setup;
+}
+
 bool better(const Score& a, const Score& b) { return std::tuple{a.worst, a.total, -a.area} > std::tuple{b.worst, b.total, -b.area}; }
 
 bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options,
@@ -75,8 +92,8 @@ bool accept(const Score& seed, const Score& current, const Score& next, const Sc
   if (!std::isfinite(next.worst) || !std::isfinite(next.total) || (options.max_area > 0 && next.area > options.max_area)) {
     return false;
   }
-  if (!protects(seed, seed_stretched, next, options.strict, reason)
-      || ((&seed != &current || &seed_stretched != &current_stretched) && !protects(current, current_stretched, next, options.strict, reason))) {
+  if (!protects(seed, seed_stretched, next, options, reason)
+      || ((&seed != &current || &seed_stretched != &current_stretched) && !protects(current, current_stretched, next, options, reason))) {
     return false;
   }
   if (next.area > seed.area + 1e-6 && next.worst <= seed.worst + eps) {
@@ -162,6 +179,9 @@ Score Timer::capture(Loads loads) {
     auto [at, fresh] = s.endpoints.try_emplace(name, Endpoint{e.endpoint_setup_slack(pin), e.hold_slack(pin), {}, {}});
     if (!fresh) {
       throw std::runtime_error("ambiguous backward timing endpoint " + name);
+    }
+    if (options.critical_band > 0 && !options.strict && at->second.setup < 0) {
+      at->second.budget_ps = e.setup_budget_ps(pin);
     }
     for (size_t group = 0; group < e.groups(); ++group) {
       for (unsigned t = 0; t < 2; ++t) {

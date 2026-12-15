@@ -1329,6 +1329,8 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       mapping.seed_arithmetic.reverse_barrel = d.reverse_barrel;
     }
     mapping.seed_arithmetic.block_size = d.adder_block;
+    mapping.seed_sum_min_width = d.prefix_sum_min_width;
+    mapping.collect_products = d.collect_products && d.auto_multiplier;
     mapping.seed_regions = d.region_opts;
     mapping.seed_unroll = d.unroll_carry;
     mapping.seed_specialize = d.specialize;
@@ -1337,6 +1339,24 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     if (!result.design) {
       livehd::diag::err("pass.usyn", "backseed-refused", "unsupported").msg("direct XAG mapping failed: {}", result.reason).emit();
       return;
+    }
+    if (var.choose_multiplier && !result.design->automatic_products.empty() && !livehd::diag::sink().has_halting_errors()) {
+      livehd::synth::Tmap_result trial;
+      const auto retry = [&](const std::string& region) -> hhds::GraphLibrary* {
+        if (region.empty() || trial.design || !work.admission()) {
+          return nullptr;
+        }
+        auto alternate = mapping;
+        alternate.csa_region = region;
+        if (!alternate.cache_directory.empty()) {
+          alternate.cache_directory = (fs::path(alternate.cache_directory) / "multiplier").string();
+        }
+        trial = livehd::synth::technology_map(options.tmap, top, alternate);
+        return trial.design ? &trial.design->library : nullptr;
+      };
+      if (var.choose_multiplier(result.design->library, result.design->automatic_products, retry) && trial.design) {
+        result = std::move(trial);
+      }
     }
     record_cover(result.design.get());
     var.backsynth_seeds = result.design->backsynth_seeds;

@@ -70,6 +70,9 @@ struct Tmap_options {
   // Direct seeds bypass USYN's logical region driver. Carry explicit lowerings
   // to the driver that actually blasts the design, leaving auto choices open.
   Region_opts seed_arithmetic;
+  int seed_sum_min_width = 16;
+  bool collect_products = false;
+  std::string csa_region;
   Region_opts_map seed_regions;
   partition::Flatten_mode seed_flatten{};
   bool seed_unroll = false, seed_specialize = true;
@@ -100,6 +103,7 @@ struct Tmap_options {
 };
 
 struct Mapped_design {
+  std::vector<std::string> automatic_products;
   std::shared_ptr<Backsynth_seeds> backsynth_seeds;
   hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> top;

@@ -52,7 +52,8 @@ check_register_names()
 search = json.loads((root / "cold.json").read_text())["qor"]["bsyn"]
 assert search["selected"]["timed_endpoints"] >= search["seed"]["timed_endpoints"] > 0, search
 assert search["selected"]["wns_ps"] >= search["seed"]["wns_ps"] - 0.0001, search
-assert "synth.backsynth.native.upstream" in cold, cold
+assert "synth.backsynth.balanced.upstream" in cold, cold
+assert not (work / "synth/qor.json.usyn.json").exists()
 commits = int(re.search(r" commits=(\d+)", cold)[1])
 assert f" stored={commits} " in cold, cold
 warm = run(*args, "--set", "synth.backsynth.replay=only", "--result-json", root / "warm.json")
@@ -85,9 +86,10 @@ assert direct("rca") == ripple
 sdc.write_text(sdc.read_text().replace("-period 1 ", "-period 0.01 "))
 
 
-def covers(calls, replay="off"):
+def covers(calls, replay="off", band=None):
     out = root / "covers.json"
     run(*common, "--set", "synth.backsynth.seed=balanced", "--set", f"synth.backsynth.calls={calls}",
+        *(["--set", f"synth.backsynth.critical_band_percent={band}"] if band is not None else []),
         "--set", f"synth.backsynth.replay={replay}", "--result-json", out)
     data = json.loads(out.read_text())
     b = data["qor"]["bsyn"]
@@ -105,3 +107,10 @@ assert priced["seed"]["wns_ps"] >= base["baseline"]["wns_ps"] - 0.0001
 again = covers(80, "only")
 for key in ("baseline", "seed", "selected"):
     assert again[key] == priced[key], (key, again, priced)
+
+trade = covers(80, band=5.5)
+assert trade["baseline"] == priced["baseline"]
+for key in ("wns_ps", "tns_ps"):
+    assert trade["selected"][key] >= trade["baseline"][key] - 0.0001, trade
+assert covers(80, "only", band=5.5)["selected"] == trade["selected"]
+assert covers(80, band=0)["selected"] == priced["selected"]

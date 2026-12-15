@@ -809,6 +809,7 @@ struct Mapper {
 };
 inline constexpr std::string_view kDefaultSynthMapper = "usyn";
 inline constexpr std::string_view kDefaultUsynTmap = "native";
+inline constexpr std::string_view kDefaultBsynSeed = "balanced";
 inline constexpr std::string_view kDefaultBsynVirtualBuffers = "true";
 inline constexpr std::string_view kDefaultBsynGenerator = "timing";
 inline constexpr Mapper kMappers[] = {
@@ -2308,13 +2309,15 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.virtual_buffers", kDefaultBsynVirtualBuffers, Synth_set_option::Kind::boolean,
      "default on for BSYN with fast timing and post-mapping trees. Charge estimated timing and area and defer data buffers to placement"},
     {"backsynth.generator", kDefaultBsynGenerator, Synth_set_option::Kind::file,
-     "off|timing selects a critical automatic multiplier before window search. Defaults to timing for constrained BSYN with native or usyn seed"},
+     "off|timing selects a critical automatic multiplier before window search. Defaults to timing for every constrained BSYN seed without a DEF"},
     {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|sharing|split|upstream"},
     {"backsynth.def", "", Synth_set_option::Kind::file, "optional prior placement DEF for backward timing, requires synth.lef"},
     {"backsynth.calls", "80", Synth_set_option::Kind::integer, "whole-design timer call budget including initial, spacing controls and verification"},
     {"backsynth.rounds", "4", Synth_set_option::Kind::integer, "maximum installed backward transactions"},
     {"backsynth.work", "4000000", Synth_set_option::Kind::integer, "independent search work credits"},
     {"backsynth.strict", "false", Synth_set_option::Kind::boolean, "protect the unstretched failing endpoint floors during growth"},
+    {"backsynth.critical_band_percent", "0", Synth_set_option::Kind::file,
+     "protect this percent of each setup budget above WNS when trading late slack for WNS and TNS gains (0 disabled, strict overrides)"},
     {"backsynth.tie", "true", Synth_set_option::Kind::boolean,
      "offer a plan in front of every endpoint as late as the one it was found for, in the same transaction (a bus of equal bits)"},
     {"backsynth.quadratic_percent", "40", Synth_set_option::Kind::file, "quadratic fraction of synthesis wire delay, in percent"},
@@ -2322,7 +2325,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.replay", "off", Synth_set_option::Kind::file,
      "off|only|recover|resume: replay checked edits, retry without a color on failure (recover), or continue search (resume)"},
     {"backsynth.prove", "false", Synth_set_option::Kind::boolean, "SAT check every seed boundary, also enabled by backsynth.search=check"},
-    {"backsynth.seed", "off", Synth_set_option::Kind::file, "native mapped XAG seed: off|raw|balanced|clean|no_mux|no_resub|usyn|native"},
+    {"backsynth.seed", "off", Synth_set_option::Kind::file,
+     "mapped XAG seed: off|raw|balanced|clean|no_mux|no_resub|usyn|native. Defaults to balanced for synth.mapper=bsyn"},
     {"tmap_peephole", "true", Synth_set_option::Kind::boolean,
      "native mapper (pass.usyn.tmap=native): after the cover, replace cones of up to five mapped cells by one or two "
      "cells and absorb inverters into their readers or drivers, when area drops without making a cell with little "

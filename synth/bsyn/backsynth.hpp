@@ -19,6 +19,7 @@ struct Options {
   tmap::Design_fanout_options fanout;
   double quadratic = 0.4, max_area = 0;
   bool strict = false;
+  double critical_band = 0;  // fraction of each setup budget protected above WNS, zero disables trades
   // Offer a proposal in front of every endpoint as late as its own, in one transaction.
   bool tie = true;
   std::string cache_directory;
