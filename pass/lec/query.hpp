@@ -1136,6 +1136,15 @@ struct Verify_result {
          || std::any_of(r.unmatched_impl.begin(), r.unmatched_impl.end(), [](const std::string& n) { return is_port_cut_name(n); });
 }
 
+// A collapsed boundary can survive on just one side after optimization.
+// The portfolio stops on this structural mismatch so the driver can
+// spend the remaining budget on a miter without speculative boxes.
+[[nodiscard]] inline bool has_unmatched_box(const Query_result& r) {
+  const auto box = [](const std::string& n) { return n.starts_with("bbin:") || n.starts_with("bbox:"); };
+  return r.verdict == Verdict::Undecided
+         && (std::any_of(r.unmatched_ref.begin(), r.unmatched_ref.end(), box) || std::any_of(r.unmatched_impl.begin(), r.unmatched_impl.end(), box));
+}
+
 // A bmc divergence on a COMMON output whose only unmatched cut points are the
 // box points (bbin:/bbox:) of boxes that exist on ONE side -- a tech-mapped
 // netlist checked without its cell models, an undefined or trusted cell. Such

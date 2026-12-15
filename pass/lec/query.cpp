@@ -2469,14 +2469,9 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
   // the other arms only spent the wall allowance that retry needs --
   // matched_filter_4's collapsed top burned ~9 s of bmc arms in a debug build
   // and left its flat retry too little time to prove.
-  auto one_sided_box = [](const Query_result& r) {
-    const auto box = [](const std::string& n) { return n.starts_with("bbin:") || n.starts_with("bbox:"); };
-    return r.verdict == Verdict::Undecided
-           && (std::any_of(r.unmatched_ref.begin(), r.unmatched_ref.end(), box) || std::any_of(r.unmatched_impl.begin(), r.unmatched_impl.end(), box));
-  };
   auto bounded_winner = [&](const Race_result<Query_result>& race) {
     for (size_t i = 0; i < arms.size(); ++i) {
-      if (race.done[i] && one_sided_box(race.results[i])) {
+      if (race.done[i] && has_unmatched_box(race.results[i])) {
         return static_cast<int>(i);  // an early STOP, not a verdict (see the winner handling below)
       }
     }
@@ -2527,8 +2522,8 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
   Cvc5_stats total = carried;
   long long solve_work = spent;
   std::vector<Portfolio_arm_stats> reports;
-  // An early stop on one-sided box points (see one_sided_box) is not a winner.
-  const bool box_stop = race.winner >= 0 && one_sided_box(race.results[race.winner]);
+  // An early stop on one-sided box points (see has_unmatched_box) is not a winner.
+  const bool box_stop = race.winner >= 0 && has_unmatched_box(race.results[race.winner]);
   for (size_t i = 0; i < arms.size(); ++i) {
     auto& r = race.results[i];
     if (box_stop && !race.done[i]) {

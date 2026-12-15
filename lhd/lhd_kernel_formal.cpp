@@ -3608,8 +3608,11 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // A wall kill reports no solver accounting and is not a cheap give-up.
     // Only a deliberately shortened collapsed attempt has reserved recovery
     // time: its kill must not suppress the remaining flat/BMC attempt.
+    // A one-sided box stops the whole portfolio regardless of how long
+    // the matched cones took. No engine can pair it on this miter, so
+    // retry without speculative boxes even after an expensive first leg.
     const bool unknown_under_collapse = r.verdict == Verdict::Undecided && !coll.empty() && (!r.budget_killed || reserve_flat)
-                                        && (!force_flat[def_ix].empty() || cheap_unknown || netlist_cmp);
+                                        && (!force_flat[def_ix].empty() || cheap_unknown || netlist_cmp || livehd::lec::has_unmatched_box(r));
     //    (c) ABSORBING a known refutation and coming back PROVEN. This is the one
     //        place a wrong PROVEN silently converts a DEFINITE counterexample into
     //        a run-level pass, so it gets the same flat confirmation (a) already

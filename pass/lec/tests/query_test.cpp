@@ -1733,6 +1733,20 @@ TEST(LecOutcome, TimeLimitedArmDecidesOverCrashedArm) {
   EXPECT_EQ(lec::query_outcome(folded, false), Outcome::Timeout_budget);
 }
 
+TEST(LecOutcome, UnmatchedBoxRequestsAnUncollapsedMiter) {
+  lec::Query_result r;
+  r.verdict = Verdict::Undecided;
+  r.unmatched_impl = {"extra", "nxt:reg"};
+  EXPECT_FALSE(lec::has_unmatched_box(r));
+  r.unmatched_ref = {"bbin:child#o0:en"};
+  EXPECT_TRUE(lec::has_unmatched_box(r));
+  r.unmatched_ref.clear();
+  r.unmatched_impl.push_back("bbox:child#o0");
+  EXPECT_TRUE(lec::has_unmatched_box(r));
+  r.verdict = Verdict::Proven;
+  EXPECT_FALSE(lec::has_unmatched_box(r));
+}
+
 TEST(LecOutcome, InterfaceVacuousAndBoundedDepth) {
   using lec::Outcome;
   lec::Query_result r;
