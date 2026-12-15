@@ -68,9 +68,10 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     std::string why;
     auto technology = shared_match_library(request.library, why, true);
     if (technology) {
-      generator.emplace(std::move(technology), cells.base,
-                        !request.seed_arithmetic.adder && !request.seed_arithmetic.block_size.value_or(0) && request.seed_regions.empty(),
-                        !request.seed_arithmetic.multiplier);
+      generator.emplace(
+          std::move(technology), cells.base,
+          (!request.seed_arithmetic.adder || request.ware_over_adder) && !request.seed_arithmetic.block_size.value_or(0) && request.seed_regions.empty(),
+          !request.seed_arithmetic.multiplier || request.ware_over_multiplier, ware::Plan(request.ware_plan));
       if (request.seed_state) {
         generator->extract(*prepared);
       }

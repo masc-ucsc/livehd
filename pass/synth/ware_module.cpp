@@ -20,12 +20,16 @@
 #include "bit_facts.hpp"
 #include "coloring_info.hpp"
 #include "fnv1a.hpp"
+#include "hhds/attrs/name.hpp"
 #include "node_util.hpp"
 #include "synth_policy.hpp"
 #include "synthesis_cost.hpp"
 
 namespace livehd::synth {
 namespace gu = graph_util;
+namespace {
+constexpr std::string_view kRecipeMark = "/recipe:";
+}
 
 Ware_policy ware_policy(const hhds::Graph& graph, Ware_policy policy) {
   const auto doc = coloring_info::read(graph);
@@ -177,7 +181,7 @@ std::string section_info(hhds::Graph& graph, int color, Ware_policy policy) {
 }
 
 std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class& node, const std::string& kind, Ware_policy policy,
-                                     const std::set<int>& option_colors, bool zero_bits) {
+                                     const std::set<int>& option_colors, bool zero_bits, const Direct_ware& direct) {
   // Sink-port ascending by contract (the pin chain is kept sorted), which is the
   // whole of the order now. The sort_drivers_within_pin call that used to follow
   // is GONE: it imposed a deterministic order on the SEVERAL DRIVERS OF ONE SINK
@@ -261,6 +265,9 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     descriptor += std::format("/color:{}", color);
   }
   descriptor += info;
+  if (!direct.recipe.empty()) {
+    descriptor += std::string(kRecipeMark) + direct.recipe;
+  }
   const auto hash = livehd::hash_util::fnv1a64(descriptor);
   auto* lib = parent.get_io()->get_library();
   const auto base = std::format("__ware_{}_{:016x}", kind, hash);
@@ -365,6 +372,9 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   inst.set_subnode(io);
   gu::carry_node_attrs(node, inst);
   gu::carry_srcid(node, inst);
+  if (!direct.instance.empty()) {
+    inst.attr(hhds::attrs::name).set(direct.instance);
+  }
   if (auto sid = node.attr(hhds::attrs::srcid); sid.has() && sid.get() != 0) {
     const auto span = parent.source_locator().resolve_spans(static_cast<hhds::SourceId>(sid.get())).primary;
     if (!span.is_null()) {
@@ -408,6 +418,16 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
 }
 }  // namespace
 
+std::string ware_recipe(const hhds::Graph& module) {
+  const auto a = module.get_input_node().attr(attrs::ware_module);
+  if (!a.has()) {
+    return {};
+  }
+  const std::string descriptor(a.get());
+  const auto at = descriptor.rfind(kRecipeMark);
+  return at == std::string::npos ? std::string{} : descriptor.substr(at + kRecipeMark.size());
+}
+
 std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Ware_policy fallback,
                                                              const std::set<int>& option_colors, bool zero_bits, const Direct_arithmetic& direct) {
   std::vector<std::shared_ptr<hhds::Graph>> modules;
@@ -427,10 +447,20 @@ std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<s
       if (direct && shifts) {
         continue;
       }
-      std::vector<std::pair<hhds::Node_class, std::string>> nodes;
+      struct Candidate {
+        hhds::Node_class node;
+        std::string kind;
+        Direct_ware direct;
+      };
+      std::vector<Candidate> nodes;
       for (auto node : graph->body().nodes()) {
-        if (direct && !direct(node)) {
-          continue;
+        Direct_ware choice;
+        if (direct) {
+          auto wanted = direct(node);
+          if (!wanted) {
+            continue;
+          }
+          choice = std::move(*wanted);
         }
         auto kind = family(node, policy, bool(direct));
         // Keep source-selected operations in their region: sharing an extracted
@@ -470,11 +500,11 @@ std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<s
           continue;
         }
         if (!kind.empty() && (kind == "shl" || kind == "sra") == shifts) {
-          nodes.emplace_back(node, kind);
+          nodes.emplace_back(node, kind, std::move(choice));
         }
       }
-      for (const auto& [node, kind] : nodes) {
-        auto child = enclose(*graph, node, kind, policy, option_colors, zero_bits);
+      for (const auto& [node, kind, choice] : nodes) {
+        auto child = enclose(*graph, node, kind, policy, option_colors, zero_bits, choice);
         if (std::find(modules.begin(), modules.end(), child) == modules.end()) {
           modules.push_back(child);
         }

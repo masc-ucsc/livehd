@@ -109,13 +109,14 @@ def check_recipes(mapper, own):
 def check_native():
     # A priced native cover keeps an unpriced control. A native provider does
     # not run ABC's GIA recipes, so a change to those options alone is no trial.
+    # The ALU adds, so the default synth.ware.direct=auto offers generated blocks.
     work, out, steps = synth('native_price', 'usyn', 'tight', '--set', 'pass.usyn.tmap=native',
                              '--set', 'synth.tmap_wire_cost=20', '--set', 'synth.fanout.audit=true')
     covers = COVERS.search(out)
     assert covers, out[-3000:]
     names = re.findall(r'(\w+) wns ', covers.group(3))
     assert names[:2] == ['base', 'unpriced'] and len(names) == len(set(names)), names
-    assert set(names) - {'base', 'unpriced', 'flat_unshared'} == {'unshared', 'balance', 'prefix'}, names
+    assert set(names) - {'base', 'unpriced', 'flat_unshared'} == {'unshared', 'balance', 'prefix', 'ware'}, names
     assert steps == [f'synth.covers.tried={len(names)}.kept={covers.group(2)}'], steps
     audit = json.loads((work / 'synth/fanout.json').read_text())
     assert not audit['checked']['over'] and not audit['unresolved'], audit['checked']

@@ -1,23 +1,31 @@
 # Physical ware generators
 
-Use a native mapper and a Liberty file. The default `synth.ware.direct=false`
-keeps the generic flow. To let timing select the circuit in a synthesis-only run,
+Use a native mapper and a Liberty file. The default `synth.ware.direct=auto` lets
+timing select the circuit in a synthesis-only run. `synth.ware.direct=false` keeps
+the generic flow. BSYN searches per block:
 
 ```sh
 bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   --set synth.mapper=bsyn --set synth.liberty=cells.lib --set synth.sdc=top.sdc \
-  --set synth.ware.direct=auto -d ware-direct
+  -d ware-direct
 ```
 
 For native USYN use `--set synth.mapper=usyn --set pass.usyn.tmap=native`.
 The ABC adapter does not dispatch these generators.
 
-* **auto** offers a ware candidate to the existing whole-design cover search.
-  The generic design runs first. Negative slack, sizing, the cover budget
-  and existing acceptance rules determine whether the alternative runs and wins.
-  This requires synthesis without placement and enabled covers. An opportunity
-  scan can propose a trial that later fails to match any block.
+* **auto** chooses a recipe per block with the whole-design cover timer (BSYN).
+  The generic design and the ordinary covers run first. The search then starts
+  with every adder and product at its smallest recipe. Each round moves only the
+  blocks with negative slack one step up: `ripple`, `carry4`, `carry1`, and
+  finally `logic`, which returns the operation to the mapper. Register files get
+  one trial on the best plan. At most six rounds run, within the cover budget.
+  Every plan is timed as a whole design, so a fast block whose area or load
+  hurts other paths does not win by itself. When the generic design already
+  meets its constraints, the smallest plan that still meets them wins.
+  This requires synthesis without placement and enabled covers. USYN without
+  the cover timer tries one whole-design cover with the smallest recipes.
 * **true** invokes the builder on eligible blocks, including during placement.
+  Every block uses `ripple` unless `pass.usyn.ware_plan` says otherwise.
   Use `--set synth.covers=false` to isolate this binding. For a direct BSYN
   comparison also use `--set synth.backsynth.rounds=0`. Explicit arithmetic
   choices take precedence. A request for a BSYN seed proof uses the normal
@@ -27,10 +35,30 @@ The ABC adapter does not dispatch these generators.
   the placer can apply relative positions after the quadratic seed. A supplied
   start map, restart, previous placement or fixed cell takes precedence.
   `-d ware-seed` reports how many occurrence groups it initialized.
+* **pass.usyn.ware_plan** sets recipes by hand, as `key=recipe,...`. The key is
+  an instance name such as `_g_mult_0`, `@module` for an operation that is a
+  whole module, `memory` for all register files, or `*` for the rest.
+  `*=carry4` measures one recipe everywhere.
+* **synth.wire_spread** defaults to false. It changes the length estimate of
+  every unplaced net with several sinks, generated or not. See
+  [wire length](measurements.md#wire-length-before-placement).
 * **synth.memory** still determines which memories become flops. Use
   `--set synth.memory=flops` to request that realization for the comparison.
   `pass.color.ware_arith=false` prevents extracting a new arithmetic module
   from a larger region. A standalone operation can be bound in place.
+
+## Instance names
+
+A generated cell is named `_g_<role>_r<row>_c<column>_<serial>`, for example
+`_g_csa_r3_c17_42`. Roles are `pp` (partial product), `csa` (compression),
+`cpa` (carry chain), `cla` (lookahead), `dec` (decoder), `hold` (storage
+feedback) and `rd<port>` (read path). An operation inside a larger module is an
+instance `_g_add_<n>` or `_g_mult_<n>`, so the path of a cell names its block.
+Operations keep their number under every plan. Storage bits keep
+`_mem[row][bit]`, which equivalence checking pairs by name. Names survive
+Verilog and DEF, where attributes do not. [identity.hpp](identity.hpp) writes
+and parses them. The cover search uses them to find the slack of each block.
+The sizer does not read them yet.
 
 ## How to extend the generator
 
@@ -62,9 +90,13 @@ The ABC adapter does not dispatch these generators.
 ### Supported circuits
 
 * Two equal-width unsigned operands with a full sum including carry. An HA
-  starts the chain. Subsequent FAs share their sum and carry logic.
-* Two unsigned operands with a full product. Partial products feed parallel
-  three-to-two compression stages, followed by the same HA/FA carry chain.
+  starts the chain. Subsequent FAs share their sum and carry logic. `carryN`
+  cuts the chain into groups of N bits and takes each group's carry from a
+  prefix tree of NAND, NOR, AOI21 and OAI21 cells in alternating phases. A
+  library without one of the four falls back to `ripple`.
+* Two unsigned operands with a full product. Partial products feed stages that
+  reduce the columns to 6, 4, 3 and 2 bits, followed by the same carry chain
+  and its recipes.
   Both arithmetic paths require widths of at least two and both paired
   functions. Signed, truncated and fused arithmetic stay with generic mapping.
 * Power-of-two depth, one rising-edge whole-word write and one or more

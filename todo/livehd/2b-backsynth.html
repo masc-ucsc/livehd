@@ -84,11 +84,13 @@ its inputs must deliver, with sharing, replication and wire delay priced togethe
   <li><strong>Done for the first I, J and K experiments.</strong> The
   <a href="../../synth/ware/README.md">shared ware generators</a> bind unsigned full-width
   adders, products and single-write asynchronous-read register files in BSYN and native USYN.
-  <code>synth.ware.direct=auto</code> tries a timed cover on a setup miss.
-  <a href="../../synth/ware/measurements.md">SKY130 and ASAP7 measurements</a> favor local
-  register-file reads. Dedicated adder cells saved area but lost timing as ripple chains.</li>
-  <li><strong>Next.</strong> Compare grouped carry and generic final addition after paired
-  compression. Price per occurrence at the affected register-file ports, retain a free
+  <code>synth.ware.direct=auto</code> picks ripple, grouped carry or mapper logic per block by
+  slack, and recovers area when timing is met. Instance names identify each generated block.
+  <a href="../../synth/ware/measurements.md">SKY130 and ASAP7 measurements</a> cover the recipes,
+  the selection and the unplaced wire estimate.</li>
+  <li><strong>Next.</strong> Accept signed, constant, truncated and unequal-width operands: picorv32
+  has one eligible adder. Let the sizer skip generated blocks with slack and size paired cells.
+  Judge <code>synth.wire_spread</code> on routed timing over more designs. Price per occurrence at the affected register-file ports, retain a free
   placement control and replay winning local repairs. The first relative seeds gave mixed
   results. Track the <a href="../../synth/ware.md">remaining generator design</a> here.</li>
   <li>Keep semantically equivalent generators for adders, multipliers, shifts, register files and

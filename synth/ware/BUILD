@@ -54,6 +54,7 @@ cc_library(
     hdrs = ["generator.hpp"],
     copts = COPTS,
     deps = [
+        ":identity",
         ":technology",
         "//core",
         "//graph",
@@ -67,6 +68,11 @@ cc_library(
 cc_library(
     name = "layout",
     hdrs = ["layout.hpp"],
+)
+
+cc_library(
+    name = "identity",
+    hdrs = ["identity.hpp"],
 )
 
 exports_files([
@@ -86,6 +92,16 @@ py_test(
     ],
     imports = ["."],
     legacy_create_init = 0,
+)
+
+cc_test(
+    name = "identity_smoke",
+    srcs = ["identity_smoke.cpp"],
+    copts = COPTS,
+    deps = [
+        ":identity",
+        "@googletest//:gtest_main",
+    ],
 )
 
 cc_test(

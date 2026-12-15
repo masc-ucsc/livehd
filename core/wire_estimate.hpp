@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <iterator>
@@ -21,6 +22,12 @@ inline double footprint_wire_length(size_t fanout, double endpoint_area_um2, dou
   return (2.0 / 3.0) * std::sqrt(double(fanout) * endpoint_area_um2 / utilization);
 }
 
+// The endpoints of a shared net are not neighbors: each one sits with the cells it feeds. Let the region grow by one
+// endpoint footprint per sink, up to the area of all cells. A net with one sink keeps its footprint.
+inline double spread_footprint(double endpoint_area_um2, size_t fanout, double design_area_um2) {
+  return std::max(endpoint_area_um2, std::min(design_area_um2, endpoint_area_um2 * double(fanout)));
+}
+
 // Each sink gets an equal-length pi section, with half its metal capacitance at each end.
 struct Estimated_branch {
   double resistance_ohm, half_cap_ff;
@@ -34,6 +41,7 @@ inline Estimated_branch estimated_branch(double total_um, size_t fanout, double 
 struct Unplaced_wire {
   double cap_ff_um = 0, res_ohm_um = 0;
   double utilization = 1;
+  bool spread = false;  // spread_footprint for a net with several sinks
   std::map<std::string, double, std::less<>> master_area_um2;
   double reference_area_um2 = 0, reference_liberty_area = 0;
   std::map<unsigned, double> fanout_um;

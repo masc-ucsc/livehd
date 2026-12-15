@@ -350,6 +350,15 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!flag("ware_direct", mapping.ware_direct, "false")) {
     return invalid_option("ware_direct", "true|false");
   }
+  mapping.ware_plan = std::string(var.get_stage("ware_plan", ""));
+  if (!flag("ware_over_adder", mapping.ware_over_adder, "false") || !flag("ware_over_multiplier", mapping.ware_over_multiplier, "false")) {
+    return invalid_option("ware_over_adder, ware_over_multiplier", "true|false");
+  }
+  try {
+    static_cast<void>(livehd::ware::Plan(mapping.ware_plan));
+  } catch (const std::invalid_argument& error) {
+    return invalid_option("ware_plan", error.what());
+  }
   mapping.memory = std::string(var.get_stage("memory", "false"));
   if (!livehd::synth::parse_memory_fold(mapping.memory).has_value()) {
     return invalid_option("memory", "false|true|auto");
@@ -897,6 +906,9 @@ void Pass_usyn::setup() {
   m.add_label_optional("icg_fanout", "maximum loads per derived clock stage (0 defers to CTS, synth.clock.icg_fanout)", "8");
   m.add_label_optional("icg_input_min", "primary clock tree threshold in register bits (off defers to CTS, 0 always)", "off");
   m.add_label_optional("ware_direct", "use the native physical ware generators", "false");
+  m.add_label_optional("ware_over_adder", "generate adders although an adder kind is set (direct seeds)", "false");
+  m.add_label_optional("ware_over_multiplier", "generate multipliers although a multiplier kind is set (direct seeds)", "false");
+  m.add_label_optional("ware_plan", "recipe of each generated operation: key=ripple|carryN|logic, comma separated, * for all others", "");
   m.add_label_optional("memory",
                        "false|true|auto: how the mapping step realizes a native memory. false keeps it a native block; true "
                        "lowers it to registers and decode and maps those (synth.memory=flops); auto lowers only storage within "
@@ -1381,7 +1393,8 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       && options.design.auto_sum_adder && options.design.region_opts.empty()) {
     std::string why;
     if (auto library = livehd::tmap::shared_match_library(options.mapping.library, why, true)) {
-      options.design.direct = std::make_shared<livehd::ware::Generator>(std::move(library), std::nullopt, true, options.design.auto_multiplier);
+      options.design.direct = std::make_shared<livehd::ware::Generator>(std::move(library), std::nullopt, true, options.design.auto_multiplier,
+                                                                        livehd::ware::Plan(options.mapping.ware_plan));
     }
   }
   auto selected = usyn::synthesize_cmos_design(top, options.design, native_work);

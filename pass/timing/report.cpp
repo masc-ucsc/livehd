@@ -93,6 +93,15 @@ Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& esti
       area[i] *= std::max<size_t>(type.sequential ? 4 : 1, inputs);
     }
   }
+  double design_area = 0;
+  if (estimate.spread) {
+    for (uint32_t cell = 0; cell < netlist.cells(); ++cell) {
+      const auto type = netlist.type_of(cell);
+      if (type != Cell_types::input_port_type && type != Cell_types::output_port_type) {
+        design_area += area[type];
+      }
+    }
+  }
   std::vector<uint32_t> counted(netlist.cells(), no_index);
   for (uint32_t net = 0; net < netlist.nets(); ++net) {
     const auto sinks = netlist.sinks_of(net);
@@ -120,7 +129,11 @@ Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& esti
     for (const auto sink : sinks) {
       count(netlist.cell_of(sink));
     }
-    const double length = estimate.length(sinks.size(), physical::endpoint_footprint(footprint, cells, ports, estimate.reference_area_um2));
+    auto region = physical::endpoint_footprint(footprint, cells, ports, estimate.reference_area_um2);
+    if (estimate.spread) {
+      region = physical::spread_footprint(region, sinks.size(), design_area);
+    }
+    const double length = estimate.length(sinks.size(), region);
     const float wire_cap = length * estimate.cap_ff_um;
     const auto branch = physical::estimated_branch(length, sinks.size(), estimate.res_ohm_um, estimate.cap_ff_um);
     for (size_t k = 0; k < C; ++k) {

@@ -1,6 +1,9 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <limits>
+#include <map>
+
 #include "backsynth.hpp"
 #include "pass/timing/bind_graph.hpp"
 
@@ -84,14 +87,26 @@ public:
   const Score& initial() const { return timer.initial; }
   // Two baseline calls plus one trial, a spacing control and publication.
   static unsigned minimum_calls(bool virtual_data) { return virtual_data ? 8 : 6; }
-  bool can_try() const;
+  // wires: what Trial times, see consider.
+  enum class Wires { scaled, nominal };
+  bool can_try(Wires wires = Wires::scaled) const;
+  // A block a physical generator built: the worst slack through any of its occurrences.
+  struct Block {
+    float slack = std::numeric_limits<float>::infinity();
+    bool storage = false;
+  };
   struct Trial {
     float wns, tns;
     double area;
     bool keep;
     std::string reason;
+    std::map<std::string, Block> blocks{};  // by the key of the generator's plan
   };
-  Trial consider(std::unique_ptr<Library> candidate);
+  // The area scale credits a smaller cover with shorter wires, which ranks covers of one design. Wires::nominal also
+  // times the candidate with the wires of the base, as the report does, for a cover that mostly gives back area: hold
+  // is compared there, since a shorter input wire alone moves it, and a base that meets its constraints has no slack to
+  // gain, so the smaller cover that still meets them with those wires is better.
+  Trial consider(std::unique_ptr<Library> candidate, Wires wires = Wires::scaled);
   Cover_selection finish() &&;
 };
 }  // namespace livehd::bsyn

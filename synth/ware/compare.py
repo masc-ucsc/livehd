@@ -29,7 +29,7 @@ def run(args):
     result = subprocess.run(args, capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError(f"{args}\n{result.stdout[-1400:]}\n{result.stderr[-2000:]}")
-    return result.stderr
+    return result.stdout + result.stderr
 
 
 def prove(lhd, root, lib, rtl, work):
@@ -86,16 +86,23 @@ def main():
     parser.add_argument("--mapper", choices=["bsyn", "usyn"], default="bsyn")
     parser.add_argument("--blocks", nargs="+", choices=["add", "mul", "rf"], default=["add", "mul", "rf"])
     parser.add_argument("--widths", type=int, nargs="+", default=[4, 8])
+    parser.add_argument("--recipes", nargs="+", default=[""], help="direct recipes to compare: ripple, carryN (N bits per group)")
+    parser.add_argument("--set", action="append", default=[], help="extra option for every run, as key=value")
     parser.add_argument("--prove", action="store_true", help="require full RTL equivalence on the direct arm")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         print("block,bits,recipe,cells,area,period_ps,wall_s,delta_period_pct")
         for kind in args.blocks:
             for width in args.widths:
-                for direct in (False, True):
-                    recipe, cells, area, period, elapsed, _ = measure(args.lhd, Path(tmp), args.liberty, args.mapper,
-                                                                     kind, width, direct, args.node, args.prove)
-                    if not direct:
+                recipes = args.recipes[:1] if kind == "rf" else args.recipes
+                for index, choice in enumerate((None, *recipes)):
+                    # Each arm owns its compile, mapping, timing and proof caches.
+                    root = Path(tmp) / f"{kind}_{width}_{index}"
+                    root.mkdir()
+                    plan = [f"pass.usyn.ware_plan=*={choice}"] if choice else []
+                    recipe, cells, area, period, elapsed, _ = measure(args.lhd, root, args.liberty, args.mapper, kind, width,
+                                                                     choice is not None, args.node, args.prove, [*plan, *args.set])
+                    if choice is None:
                         base = period
                     print(f"{kind},{width},{recipe},{cells},{area:.3f},{period:.2f},{elapsed:.3f},{100*(period/base-1):+.1f}", flush=True)
 

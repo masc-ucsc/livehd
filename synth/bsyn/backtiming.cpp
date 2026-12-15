@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "node_util.hpp"
+#include "synth/ware/identity.hpp"
 
 namespace livehd::bsyn {
 namespace {
@@ -435,27 +436,86 @@ Cover_search::Cover_search(std::unique_ptr<Library> base, std::string name, fast
     , limits(std::move(options))
     , timer(*baseline->find_io(top)->get_graph(), inputs, *cells, limits, stats) {}
 
-bool Cover_search::can_try() const {
+bool Cover_search::can_try(Wires wires) const {
   // One candidate, at most one stretched control, then bind and verify
   // the selected graph. Virtual trees can need a second spacing pass.
-  return stats.calls + minimum_calls(bool(inputs.virtual_data_limits)) - 2 <= limits.calls;
+  return stats.calls + minimum_calls(bool(inputs.virtual_data_limits)) - 2 + (wires == Wires::nominal ? 1 : 0) <= limits.calls;
 }
 
-Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate) {
-  if (!can_try()) {
+namespace {
+// The instance a generator named when the operation has one, else the module it fills.
+std::map<std::string, Cover_search::Block> block_slack(fast::Synth_timing& timing) {
+  const auto& bound = timing.bound();
+  const auto& nl = *bound.netlist;
+  auto& engine = timing.engine();
+  std::map<std::string, Cover_search::Block> blocks;
+  for (uint32_t c = 0; c < nl.cells(); ++c) {
+    if (!bound.cell_node[c].is_valid()) {
+      continue;
+    }
+    const auto name = bound.name(c);
+    const auto id = ware::identify(name);
+    if (!id) {
+      continue;
+    }
+    std::string key;
+    auto path = name.substr(0, name.rfind(ware::kIdentityPrefix));
+    if (const auto at = path.rfind(ware::kIdentityPrefix); at != std::string_view::npos) {
+      path.remove_prefix(at);
+      key = path.substr(0, path.find('.'));
+    } else {
+      key = std::format("@{}", bound.cell_node[c].get_graph()->get_name());
+    }
+    auto& block = blocks[key];
+    block.storage |= id->role == "hold";
+    for (auto pin = nl.first_pin(c); pin < nl.first_pin(c) + nl.types().type(nl.type_of(c)).pin_count; ++pin) {
+      if (nl.is_driver(pin)) {
+        if (const auto slack = engine.slack(pin); std::isfinite(slack)) {
+          block.slack = std::min(block.slack, slack);
+        }
+      }
+    }
+  }
+  return blocks;
+}
+}  // namespace
+
+Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, Wires wires) {
+  if (!can_try(wires)) {
     throw std::logic_error("no timing budget for another cover");
   }
   // A failed measurement can leave the timer bound to either graph. Keep both alive.
   retired = std::move(bound);
   bound = std::move(candidate);
+  const bool met = wires == Wires::nominal && timer.initial.worst >= 0;
+  std::optional<Score> nominal;
+  std::map<std::string, Block> blocks;
+  if (wires == Wires::nominal) {
+    nominal = timer.measure(*bound->find_io(top)->get_graph(), timer.initial.area, Timer::Loads::defer);
+    blocks = block_slack(timer.timing);
+  }
   auto score = timer.measure(*bound->find_io(top)->get_graph());
   retired.reset();
   const auto& base = timer.initial;
+  const auto& incumbent = winner ? *winner : base;
+  // Ordinary covers need no copies of the endpoint and load maps. Keep the scaled score intact for publication.
+  std::optional<Score> adjusted;
+  if (nominal && !met) {
+    adjusted = score;
+    for (auto& [name, endpoint] : adjusted->endpoints) {
+      if (const auto at = nominal->endpoints.find(name); at != nominal->endpoints.end()) {
+        endpoint.hold = at->second.hold;
+      }
+    }
+  }
+  const auto& ranked = met ? *nominal : adjusted ? *adjusted : score;
   std::optional<Score> stretched;
   Trial trial{score.worst, score.total, score.area, false, "timing or coverage"};
   if (score.endpoints.size() != base.endpoints.size()) {
     trial.reason = "endpoint count";
-  } else if (!better(score, winner ? *winner : base)) {
+  } else if (met && (!std::isfinite(nominal->worst) || nominal->worst < 0 || nominal->total < 0)) {
+    trial.reason = std::format("misses by {:.3f} ps with the wires of the report", -nominal->worst);
+  } else if (met ? ranked.area >= incumbent.area - 1e-6 : !better(ranked, incumbent)) {
     trial.reason = "rank";
   } else if (limits.max_area > 0 && score.area > limits.max_area) {
     trial.reason = "area limit";
@@ -464,12 +524,21 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate) {
       stretched = timer.measure(*baseline->find_io(top)->get_graph(), score.area, Timer::Loads::defer);
     }
     const auto& control = stretched ? *stretched : base;
-    if (accept(base, base, score, control, control, limits, &trial.reason)) {
+    // With timing met, compare area among nominally passing covers. The winner's scaled slack is for replay only.
+    std::optional<Score> passing;
+    if (met) {
+      passing = base;
+      passing->worst = 0;
+      nominal->worst = 0;
+    }
+    const auto& reference = met ? *passing : base;
+    if (accept(reference, reference, ranked, control, control, limits, &trial.reason)) {
       trial.keep = true;
       trial.reason = "leading";
       winner = std::move(score);
     }
   }
+  trial.blocks = std::move(blocks);
   return trial;
 }
 

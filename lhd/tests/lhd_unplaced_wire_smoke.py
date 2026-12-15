@@ -66,6 +66,18 @@ wider.write_text(re.sub(r'(\bSIZE\s+)([.\d]+)(\s+BY\s+)', lambda m: m[1] + str(4
                         (tech / 'cells.lef').read_text()))
 assert run(f'lef={tech}/tech.lef,{wider}')[1] > delay
 
+# Spread moves only nets with several sinks, and a cached report of the other model is not reused. The region stops at
+# the area of all cells, so the shared net needs unrelated ones around it.
+single = run(lefs)[1]
+design.write_text('module dut(input a, input [7:0] b, input [63:0] c, d, output [7:0] y, output [63:0] z); '
+                  'assign y = b & {8{a}}; assign z = c & d; endmodule\n')
+packed = run(lefs)[1]
+spread, spread_delay, cache = run(lefs, 'wire_spread=true')
+assert spread_delay > packed and cache['misses'] == 1
+assert spread['reference_area_um2'] == physical['reference_area_um2']
+design.write_text('module dut(input a, b, c, output y); assign y = (a ^ b) & c; endmodule\n')
+assert math.isclose(run(lefs, 'wire_spread=true')[1], single)
+
 liberty.write_text(original)
 curve, _, _ = run(warning=True)
 assert curve['model'] == curve['rc_source'] == 'liberty_wire_load'

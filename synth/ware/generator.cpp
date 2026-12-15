@@ -3,13 +3,17 @@
 
 #include <algorithm>
 #include <bit>
+#include <charconv>
 #include <format>
 #include <limits>
+#include <ranges>
+#include <stdexcept>
 
 #include "attr_carry.hpp"
 #include "diag.hpp"
 #include "hhds/attrs/name.hpp"
 #include "node_util.hpp"
+#include "synth/ware/identity.hpp"
 #include "synthesis_cost.hpp"
 #include "ware_module.hpp"
 
@@ -37,8 +41,43 @@ Stage find_stage(std::span<const tmap::Paired_cell> cells, unsigned inputs) {
   return {};
 }
 
-Generator::Generator(std::shared_ptr<const tmap::Match_library> library, std::optional<liberty::Dff_cell> dff, bool allow_add, bool allow_mult)
-    : tech(std::move(library)), flop(std::move(dff)), products(allow_mult) {
+unsigned Plan::group(std::string_view recipe) {
+  if (!recipe.starts_with(kCarry)) {
+    return 0;
+  }
+  recipe.remove_prefix(kCarry.size());
+  unsigned bits = 0;
+  const auto [end, error] = std::from_chars(recipe.data(), recipe.data() + recipe.size(), bits);
+  return error == std::errc{} && end == recipe.data() + recipe.size() && bits <= 16 ? bits : 0;
+}
+
+Plan::Plan(std::string_view text) {
+  while (!text.empty()) {
+    const auto entry = text.substr(0, text.find(','));
+    text.remove_prefix(std::min(text.size(), entry.size() + 1));
+    const auto cut = entry.rfind('=');
+    if (cut == 0 || cut == std::string_view::npos) {
+      throw std::invalid_argument("a ware plan entry is key=recipe, got '" + std::string(entry) + "'");
+    }
+    const auto recipe = entry.substr(cut + 1);
+    if (recipe != kRipple && recipe != kLogic && !group(recipe)) {
+      throw std::invalid_argument("a ware recipe is ripple, carryN or logic, got '" + std::string(recipe) + "'");
+    }
+    choice.insert_or_assign(std::string(entry.substr(0, cut)), std::string(recipe));
+  }
+}
+
+std::string_view Plan::recipe(std::string_view key, std::string_view family) const {
+  for (const auto name : {key, family, std::string_view("*")}) {
+    if (const auto it = choice.find(name); it != choice.end()) {
+      return it->second;
+    }
+  }
+  return kRipple;
+}
+
+Generator::Generator(std::shared_ptr<const tmap::Match_library> library, std::optional<liberty::Dff_cell> dff, bool allow_add, bool allow_mult, Plan choices)
+    : tech(std::move(library)), flop(std::move(dff)), products(allow_mult), plan(std::move(choices)) {
   if (allow_add) {
     half = find_stage(tech->pairs(), 2);
     full = find_stage(tech->pairs(), 3);
@@ -158,10 +197,11 @@ struct Builder {
   const tmap::Match_library& tech;
   synth::Region_qor& qor;
   unsigned row = 0, column = 0;
+  std::string_view role = "ware";
   Node cell(const std::shared_ptr<hhds::GraphIO>& io, double area, std::string name = {}) {
     auto n = gu::create_typed_node(graph, Ntype_op::Sub);
     n.set_subnode(io);
-    n.attr(hhds::attrs::name).set(name.empty() ? std::format("ware_{}_{}", qor.gates, io->get_name()) : name);
+    n.attr(hhds::attrs::name).set(name.empty() ? instance_name(role, row, column, qor.gates) : name);
     n.attr(attrs::ware_slot).set((uint64_t{row} << 32) | column);
     ++qor.gates;
     qor.area += area;
@@ -211,10 +251,138 @@ struct Builder {
     auto out = pin(n, desc.output_name);
     return binding.invert ? inv(out) : out;
   }
-  bool arithmetic(const partition::Region_body& rb, Stage half, Stage full, bool products) {
-    if (!eligible(rb, half, full, products, tech)) {
+  // A signal in either phase. The other one costs an inverter the first time something reads it.
+  struct Phased {
+    Pin pos, neg;
+    [[nodiscard]] bool none() const { return pos.is_invalid() && neg.is_invalid(); }
+  };
+  Pin read(Phased& s, bool complement) {
+    auto& wanted = complement ? s.neg : s.pos;
+    if (wanted.is_invalid()) {
+      wanted = inv(complement ? s.pos : s.neg);
+    }
+    return wanted;
+  }
+  // The carries of a row of column pairs. Generate and propagate alternate phase at every level, so each level is one
+  // inverting gate, and a subtree serves every carry that needs it.
+  struct Lookahead {
+    Builder& build;
+    struct Gates {
+      Binding nand, nor, aoi, oai;
+      [[nodiscard]] bool complete() const { return nand.match && nor.match && aoi.match && oai.match; }
+    } gates;
+    std::vector<std::pair<Pin, Pin>> columns;  // the second is invalid in a column with one bit
+    unsigned first = 0;                        // product columns below the final carry chain are already complete
+    std::map<std::pair<size_t, size_t>, Phased> generated{}, propagated{};
+
+    static Gates bind(const tmap::Match_library& tech) {
+      const auto a = kVar[0], b = kVar[1], c = kVar[2];
+      return {bind_gate(tech, ~(a & b), 2), bind_gate(tech, ~(a | b), 2), bind_gate(tech, ~(a | (b & c)), 3), bind_gate(tech, ~(a & (b | c)), 3)};
+    }
+    // Where [low, high) divides: prefixes of every length then share their low parts.
+    static size_t middle(size_t low, size_t high) { return low + std::bit_floor(high - low - 1); }
+    static bool positive_is_cheaper(std::initializer_list<const Phased*> inputs) {
+      int missing = 0;
+      for (const auto* s : inputs) {
+        missing += int(s->pos.is_invalid()) - int(s->neg.is_invalid());
+      }
+      return missing <= 0;
+    }
+    Phased& propagate(size_t low, size_t high) {
+      auto [at, fresh] = propagated.try_emplace({low, high});
+      auto& out = at->second;
+      if (!fresh) {
+        return out;
+      }
+      if (high == low + 1) {
+        const auto [a, b] = columns[low];
+        if (b.is_invalid()) {
+          out.pos = a;
+        } else {
+          build.column = first + low;
+          out.neg = build.gate(gates.nor, {a, b});
+        }
+        return out;
+      }
+      const auto mid = middle(low, high);
+      auto& upper = propagate(mid, high);
+      auto& lower = propagate(low, mid);
+      const bool direct = positive_is_cheaper({&upper, &lower});
+      const auto u = build.read(upper, !direct), l = build.read(lower, !direct);
+      build.column = first + high - 1;
+      (direct ? out.neg : out.pos) = build.gate(direct ? gates.nand : gates.nor, {u, l});
+      return out;
+    }
+    // Nothing when no carry can leave [low, high).
+    Phased& generate(size_t low, size_t high) {
+      auto [at, fresh] = generated.try_emplace({low, high});
+      auto& out = at->second;
+      if (!fresh) {
+        return out;
+      }
+      if (high == low + 1) {
+        const auto [a, b] = columns[low];
+        if (!b.is_invalid()) {
+          build.column = first + low;
+          out.neg = build.gate(gates.nand, {a, b});
+        }
+        return out;
+      }
+      const auto mid = middle(low, high);
+      auto& upper = generate(mid, high);
+      auto& lower = generate(low, mid);
+      if (lower.none()) {
+        return out = upper;
+      }
+      auto& through = propagate(mid, high);
+      const bool direct = upper.none() ? positive_is_cheaper({&through, &lower}) : positive_is_cheaper({&upper, &through, &lower});
+      const auto p = build.read(through, !direct), l = build.read(lower, !direct);
+      const auto g = upper.none() ? Pin{} : build.read(upper, !direct);
+      build.column = first + high - 1;
+      auto& result = direct ? out.neg : out.pos;
+      result = upper.none() ? build.gate(direct ? gates.nand : gates.nor, {p, l}) : build.gate(direct ? gates.aoi : gates.oai, {g, p, l});
+      return out;
+    }
+  };
+  bool arithmetic(const partition::Region_body& rb, Stage half, Stage full, bool products, std::string_view recipe) {
+    if (recipe == Plan::kLogic || !eligible(rb, half, full, products, tech)) {
       return false;
     }
+    Lookahead look{*this, Lookahead::bind(tech), {}};
+    const unsigned group = look.gates.complete() ? Plan::group(recipe) : 0;
+    // Add one or two bits per column, from `column` on, with the pins of the result in `bits`. The carry out of the last
+    // column is returned. Groups after the first take their carry from the lookahead tree.
+    const auto carry_chain = [&](auto& compress, std::vector<std::pair<Pin, Pin>> pairs, std::vector<Pin>& bits) {
+      const auto first = column;
+      const auto chain_row = row;
+      look.first = first;
+      look.columns = std::move(pairs);
+      Pin carry;
+      for (size_t i = 0; i < look.columns.size(); ++i) {
+        if (group && i && i % group == 0) {
+          role = "cla";
+          row = chain_row + 1;
+          auto& g = look.generate(0, i);
+          carry = g.none() ? Pin{} : read(g, false);
+        }
+        role = "cpa";
+        row = chain_row;
+        column = first + i;
+        auto [a, b] = look.columns[i];
+        if (b.is_invalid()) {
+          std::swap(b, carry);
+        }
+        if (b.is_invalid()) {  // one bit and no carry
+          bits.push_back(a);
+          carry = {};
+          continue;
+        }
+        auto stage = compress(a, b, carry);
+        bits.push_back(stage.first);
+        carry = stage.second;
+      }
+      return carry;
+    };
     const auto& out = rb.outputs.front();
     const auto& a = rb.inputs[0];
     const auto& b = rb.inputs[1];
@@ -239,17 +407,21 @@ struct Builder {
     std::vector<Pin> bits;
     if (gu::type_op_of(out.src_driver.get_master_node()) == Ntype_op::Sum) {
       qor.ware_selected = "paired-add";
-      Pin carry;
+      std::vector<std::pair<Pin, Pin>> pairs;
       for (int i = 0; i < a.bits; ++i) {
-        column = i;
-        auto stage = compress(bit(a.name, i), bit(b.name, i), carry);
-        bits.push_back(stage.first);
-        carry = stage.second;
+        pairs.emplace_back(bit(a.name, i), bit(b.name, i));
       }
+      const auto carry = carry_chain(compress, std::move(pairs), bits);
       bits.push_back(carry);
     } else {
-      std::vector<std::vector<Pin>> columns(out.bits);
+      // A partial bit and the paired cells in front of it.
+      struct Term {
+        Pin pin;
+        unsigned level;
+      };
+      std::vector<std::vector<Term>> columns(out.bits);
       qor.ware_selected = "paired-product";
+      role = "pp";
       const auto land = bind_gate(tech, and2, 2);
       std::vector<Pin> rhs;
       for (int j = 0; j < b.bits; ++j) {
@@ -260,37 +432,58 @@ struct Builder {
         row = i;
         for (int j = 0; j < b.bits; ++j) {
           column = i + j;
-          columns[column].push_back(gate(land, {x, rhs[j]}));
+          columns[column].push_back({gate(land, {x, rhs[j]}), 0});
         }
       }
-      // Wallace reduction. Each stage consumes only the previous stage's
-      // bits. Both lanes share one master, carry always advances one column.
-      while (std::ranges::any_of(columns, [](const auto& c) { return c.size() > 2; })) {
+      role = "csa";
+      // Plan the column heights backward from two: 2, 3, 4, 6, 9, ... Each stage only reduces what is over its height,
+      // counting the carries that arrive in the same stage, so the depth grows with the logarithm of the width. Without
+      // half adders a carry into a column of two costs one more stage per column.
+      size_t height = 0;
+      for (const auto& c : columns) {
+        height = std::max(height, c.size());
+      }
+      std::vector<size_t> targets;
+      for (size_t h = 2; h < height; h += h / 2) {
+        targets.push_back(h);
+      }
+      for (const auto target : targets | std::views::reverse) {
         ++row;
-        std::vector<std::vector<Pin>> next(columns.size());
+        std::vector<std::vector<Term>> next(columns.size());
         for (column = 0; column < columns.size(); ++column) {
-          const auto& c = columns[column];
+          auto& in = columns[column];
+          auto& reduced = next[column];
+          std::ranges::stable_sort(in, {}, &Term::level);
           size_t j = 0;
-          for (; j + 2 < c.size(); j += 3) {
-            auto [sum, carry] = compress(c[j], c[j + 1], c[j + 2]);
-            next[column].push_back(sum);
-            next.at(column + 1).push_back(carry);
+          while (in.size() - j + reduced.size() > target) {
+            const bool two = in.size() - j + reduced.size() == target + 1;
+            const auto level = in.at(j + (two ? 1 : 2)).level + 1;
+            auto [sum, carry] = compress(in[j].pin, in[j + 1].pin, two ? Pin{} : in[j + 2].pin);
+            j += two ? 2 : 3;
+            reduced.push_back({sum, level});
+            next.at(column + 1).push_back({carry, level});
           }
-          next[column].insert(next[column].end(), c.begin() + j, c.end());
+          reduced.insert(reduced.end(), in.begin() + j, in.end());
         }
         columns.swap(next);
       }
       ++row;
-      for (column = 0; column < columns.size(); ++column) {
-        auto& c = columns[column];
-        if (c.size() == 1) {
-          bits.push_back(c.front());
-        } else {
-          auto [sum, carry] = compress(c.at(0), c.at(1), c.size() == 3 ? c[2] : Pin{});
-          bits.push_back(sum);
-          columns.at(column + 1).push_back(carry);
-        }
+      column = 0;
+      while (columns[column].size() == 1) {
+        bits.push_back(columns[column++].front().pin);
       }
+      // The top column holds only the carry of the one below it when compression left it empty.
+      std::vector<std::pair<Pin, Pin>> pairs;
+      for (size_t i = column; i < columns.size() && !columns[i].empty(); ++i) {
+        pairs.emplace_back(columns[i][0].pin, columns[i].size() == 2 ? columns[i][1].pin : Pin{});
+      }
+      const auto carry = carry_chain(compress, std::move(pairs), bits);
+      if (bits.size() < columns.size()) {
+        bits.push_back(carry);
+      }
+    }
+    if (group) {
+      qor.ware_selected += std::format("-carry{}", group);
     }
     publish(out.name, bits);
     return true;
@@ -313,6 +506,7 @@ struct Builder {
     for (int i = 0; i < spec.bits; ++i) {
       data.push_back(bit("wr_din_0", i));
     }
+    role = "dec";
     // Decode shared prefixes once. Row and column are logical positions,
     // not physical coordinates. Leave high-fanout nets visible to the tree planner.
     for (int stride = spec.rows / 2; stride; stride /= 2) {
@@ -328,6 +522,7 @@ struct Builder {
       select = std::move(next);
     }
     std::vector<std::vector<Pin>> columns(spec.bits);
+    role = "hold";
     for (int r = 0; r < spec.rows; ++r) {
       row = r;
       column = 0;
@@ -351,6 +546,8 @@ struct Builder {
     }
     const bool local = spec.rows >= 4 && nand4.match && !nand4.invert;
     for (int port = 0; port < spec.reads; ++port) {
+      const auto read_role = std::format("rd{}", port);
+      role = read_role;
       auto values = columns;
       // A four-word local read shares the low-bit decoder over the columns.
       // Only bind it when the library actually offers the four-input reduction.
@@ -416,36 +613,46 @@ void Generator::extract(synth::Prepared_design& design) const {
       graphs.push_back(graph);
     }
   }
-  const auto accept = [&](const Node& n) {
+  size_t operations = 0;
+  const auto accept = [&](const Node& n) -> std::optional<synth::Direct_ware> {
     const auto op = gu::type_op_of(n);
     if ((op != Ntype_op::Sum && (op != Ntype_op::Mult || !products || !bind_gate(*tech, and2, 2).match)) || n.attr(attrs::synth_policy).has()) {
-      return false;
+      return {};
     }
     auto edges = n.inp_pins_snapshot();
     if (edges.size() != 2) {
-      return false;
+      return {};
     }
     const auto a = edges[0].get_driver_pin(), b = edges[1].get_driver_pin();
     if (a == b || a.is_const() || b.is_const() || !gu::is_unsign(a) || !gu::is_unsign(b)) {
-      return false;
+      return {};
     }
     const int64_t x = gu::bits_of(a), y = gu::bits_of(b);
     if (x < 2 || y < 2) {
-      return false;
+      return {};
     }
     if (op == Ntype_op::Sum && (x != y || Ntype::sink_bank(op, edges[0].get_port_id()) || Ntype::sink_bank(op, edges[1].get_port_id()))) {
-      return false;
+      return {};
     }
     const auto out = n.get_driver_pin(0);
-    return !out.is_invalid() && gu::is_unsign(out) && gu::bits_of(out) == (op == Ntype_op::Mult ? x + y : x + 1)
-           && gu::masked_output_width(n) >= unsigned(gu::bits_of(out));
+    if (out.is_invalid() || !gu::is_unsign(out) || gu::bits_of(out) != (op == Ntype_op::Mult ? x + y : x + 1)
+        || gu::masked_output_width(n) < unsigned(gu::bits_of(out))) {
+      return {};
+    }
+    // Number every candidate, whatever its recipe, so a name means the same operation under every plan.
+    auto instance = std::format("{}{}_{}", kIdentityPrefix, op == Ntype_op::Mult ? "mult" : "add", operations++);
+    const auto recipe = plan.recipe(instance);
+    if (recipe == Plan::kLogic) {
+      return {};
+    }
+    return synth::Direct_ware{std::string(recipe), std::move(instance)};
   };
   auto children = synth::build_ware_modules(graphs, {}, {}, false, accept);
   design.resolve_graphs.insert(design.resolve_graphs.end(), children.begin(), children.end());
 }
 
 bool Generator::defer(const partition::Region_body& rb) const {
-  if (!eligible(rb, half, full, products, *tech)) {
+  if (recipe_of(rb) == Plan::kLogic || !eligible(rb, half, full, products, *tech)) {
     return false;
   }
   const auto& out = rb.outputs.front();
@@ -462,8 +669,13 @@ bool Generator::defer(const partition::Region_body& rb) const {
   return true;
 }
 
+std::string Generator::recipe_of(const partition::Region_body& rb) const {
+  auto recorded = synth::ware_recipe(*rb.src);
+  return recorded.empty() ? std::string(plan.recipe(std::format("@{}", rb.module_name))) : recorded;
+}
+
 bool Generator::claim(std::string_view name, const Node& memory) {
-  if (!flop || flop->latch || flop->is_async() || !bind_gate(*tech, and2, 2).match) {
+  if (plan.recipe(std::format("@{}", name), Plan::kMemory) == Plan::kLogic || !flop || flop->latch || flop->is_async() || !bind_gate(*tech, and2, 2).match) {
     return false;
   }
   auto spec = decode(memory);
@@ -480,7 +692,7 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   if (auto it = memories.find(rb.module_name); it != memories.end()) {
     builder.regfile(it->second, *flop);
     memories.erase(it);
-  } else if (!builder.arithmetic(rb, half, full, products)) {
+  } else if (!builder.arithmetic(rb, half, full, products, recipe_of(rb))) {
     return false;
   }
   diag::stat("pass.tmap", "ware-direct", "progress").msg("{} {} {} cells area {:.4f}", q.module, q.ware_selected, q.gates, q.area).emit();

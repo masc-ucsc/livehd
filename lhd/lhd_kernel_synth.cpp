@@ -41,6 +41,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cerrno>
 #include <charconv>
@@ -89,10 +90,10 @@
 #include "job_manager.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "lhd_synth_lint.hpp"
-#include "option_text.hpp"
 #include "liberty_dff.hpp"
 #include "liberty_text.hpp"
 #include "node_util.hpp"
+#include "option_text.hpp"
 #include "pass.hpp"
 #include "route_checkpoint.hpp"
 #if LIVEHD_WITH_ABC
@@ -528,8 +529,59 @@ void collect_depth_feedback(hhds::GraphLibrary& lib, livehd::timing::fast::Synth
 }
 
 struct Cover_recipe {
-  std::string                                      name;
+  std::string name;
   std::vector<std::pair<std::string, std::string>> labels;
+  bool ware = false;  // generated blocks: each trial can propose the next one (Ware_search)
+};
+// Which recipe each generated block gets (ware::Plan). Operators start at their smallest one, and only those a failing
+// path crosses move to the next faster one, at the end to the mapper's own logic. Register files start in the mapper's
+// hands, since the generated one is faster but not smaller in every library, and get one trial on the best plan.
+class Ware_search {
+  std::map<std::string, std::string> chosen;
+  std::string kept;  // the best plan so far, without its register files
+  bool registers, final_trial = false;
+
+  static constexpr std::array<std::string_view, 4> ladder{"ripple", "carry4", "carry1", "logic"};
+  [[nodiscard]] std::string operators() const {
+    std::string plan;
+    for (const auto& [key, recipe] : chosen) {
+      if (recipe != ladder.front()) {
+        plan += std::format(",{}={}", key, recipe);
+      }
+    }
+    return plan;
+  }
+
+public:
+  using Blocks = std::map<std::string, livehd::bsyn::Cover_search::Block>;
+  explicit Ware_search(bool has_registers) : kept(",*=logic"), registers(has_registers) {}
+  std::string first(bool has_operators) {
+    final_trial = !has_operators;
+    return final_trial ? "memory=ripple,*=logic" : "memory=logic";
+  }
+  // The plan to time after the last one, whose blocks these are. Nothing: the search is over.
+  std::optional<std::string> next(const Blocks& blocks, bool last_is_best) {
+    if (final_trial) {
+      return {};
+    }
+    if (last_is_best) {
+      kept = operators();
+    }
+    bool moved = false, generated = false;
+    for (const auto& [key, block] : blocks) {
+      auto& recipe = chosen.try_emplace(key, ladder.front()).first->second;
+      if (!block.storage && block.slack < 0 && recipe != ladder.back()) {
+        recipe = *std::next(std::ranges::find(ladder, recipe));
+        moved = true;
+      }
+      generated |= recipe != ladder.back();
+    }
+    if (moved && generated) {  // without a generated block the plan is the cover it started from
+      return "memory=logic" + operators();
+    }
+    final_trial = true;
+    return registers ? std::optional{"memory=ripple" + kept} : std::nullopt;
+  }
 };
 // Try alternative mapper recipes when the design misses its constraints. Skip recipes that would override a user setting.
 // See pass/synth/README.md for the timing model and measurements used to select the recipes.
@@ -816,6 +868,7 @@ livehd::physical::Unplaced_wire synth_wire_estimate(const Options& opts, const s
   if (wire.utilization == 0) {
     wire.utilization = placement_number(opts, "place.area_search.start", "0.8");
   }
+  wire.spread = truthy(synth_set(opts, "wire_spread", "false"));
   if (wire.utilization <= 0 || wire.utilization > 1) {
     throw Lhd_error{"usage", "unplaced wire estimation requires a cell utilization in (0,1]", "check synth.place.utilization"};
   }
@@ -1101,7 +1154,7 @@ livehd::placement::Options placement_options(const Options& opts) {
       throw Lhd_error{"usage", "select a macro seed generator or a saved macro seed state", ""};
     }
   }
-  out.ware_seed = synth_set(opts, "ware.direct", "false") != "false" && truthy(synth_set(opts, "ware.seed", "true"));
+  out.ware_seed = synth_set(opts, "ware.direct", kDefaultWareDirect) != "false" && truthy(synth_set(opts, "ware.seed", "true"));
   out.seed_file = synth_set(opts, "place.start_map", "");
   if (!out.seed_file.empty()) {
     check_inputs_exist({out.seed_file});
@@ -5643,7 +5696,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     merge_color_sets(opts, labels);
     // Coarse colors normally inline all arithmetic. Allow just the operations
     // accepted by the physical generator to use the shared ware specializer.
-    if (native_tmap && mapper_method == "pass.usyn" && synth_set(opts, "ware.direct", "false") != "false"
+    if (native_tmap && mapper_method == "pass.usyn" && synth_set(opts, "ware.direct", kDefaultWareDirect) != "false"
         && (!labels.contains("stop_arith") || truthy(labels.at("stop_arith")))) {
       labels.try_emplace("ware_arith", "true");
     }
@@ -6006,7 +6059,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           labels["backsynth_seed"] = backseed;
           labels["backsynth_prove"] = backsearch == "check" || truthy(synth_set(opts, "backsynth.prove", "false")) ? "true" : "false";
         }
-        labels.try_emplace("ware_direct", synth_set(opts, "ware.direct", "false") == "true" ? "true" : "false");
+        labels.try_emplace("ware_direct", synth_set(opts, "ware.direct", kDefaultWareDirect) == "true" ? "true" : "false");
         labels["depth_max"] = depth_text;
         labels["depth_blocks"] = depth_blocks ? "true" : "false";
         labels["depth_choices"] = window_text;
@@ -6624,8 +6677,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // Only recipes evaluated by the sizer alone use population limits, with a tighter one for flattening.
     constexpr size_t kSizerCoverCells = 100000;
     constexpr size_t kSizerFlatCells = 20000;
+    constexpr unsigned kWareRounds = 6;
     std::vector<Cover_recipe> recipes;
-    bool covering = false, flat_cover = false;
+    bool covering = false, flat_cover = false, has_operators = false, has_memory = false;
     if (const auto covers = synth_set(opts, "covers", "auto"); size_design && !run_place && covers != "false") {
       recipes = cover_recipes(mapper_method, labels, native_tmap);
       // Direct seeds change the blast itself. Avoid another whole-design
@@ -6635,10 +6689,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // A product cover can also change multiple multiplies in one color,
       // where the one-product critical-region retry is inapplicable.
       const bool try_product = native_tmap && mapper_method == "pass.usyn" && automatic("multiplier");
-      const bool try_ware = native_tmap && mapper_method == "pass.usyn" && synth_set(opts, "ware.direct", "false") == "auto";
+      const bool try_ware = native_tmap && mapper_method == "pass.usyn" && synth_set(opts, "ware.direct", kDefaultWareDirect) == "auto";
       if (try_ware || try_product || (direct && (automatic("adder") || automatic("barrel")))) {
         auto& source = livehd::Hhds_graph_library::instance(lg_dir);
-        bool carry = false, shift = false, product = false, preadd = false, accumulate = false, ware = false;
+        bool carry = false, shift = false, product = false, preadd = false, accumulate = false;
         for (const auto gid : source.all_gids()) {
           auto graph = source.get_graph(gid);
           if (!graph) {
@@ -6647,9 +6701,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           for (const auto& node : graph->body().nodes()) {
             const auto op = livehd::graph_util::type_op_of(node);
             carry |= op == Ntype_op::Sum || op == Ntype_op::LT || op == Ntype_op::GT || op == Ntype_op::Mult;
-            if (try_ware && !ware) {
-              ware = (op == Ntype_op::Memory && labels.contains("memory") && labels.at("memory") != "false")
-                     || ((op == Ntype_op::Sum || (op == Ntype_op::Mult && try_product)) && automatic("adder") && !node.attr(livehd::attrs::synth_policy).has());
+            if (try_ware) {
+              has_memory |= op == Ntype_op::Memory && labels.contains("memory") && labels.at("memory") != "false";
+              has_operators
+                  |= (op == Ntype_op::Sum || (op == Ntype_op::Mult && try_product)) && automatic("adder") && !node.attr(livehd::attrs::synth_policy).has();
             }
             if (try_product && op == Ntype_op::Mult) {
               const auto attr = node.attr(livehd::attrs::synth_policy);
@@ -6676,9 +6731,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
           }
-        }
-        if (ware) {
-          recipes.insert(recipes.begin(), Cover_recipe{"ware", {{"ware_direct", "true"}}});
         }
         if (product) {
           recipes.push_back({"dadda", {{"multiplier", "dadda"}}});
@@ -6722,6 +6774,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             recipe.labels.emplace_back("mfs", "false");
           }
         }
+      }
+      if (has_operators || has_memory) {  // last: the search starts from the cover that won
+        recipes.push_back({"ware", {{"ware_direct", "true"}}, true});
       }
       flat_cover = std::none_of(opts.sets.begin(), opts.sets.end(), [](const auto& kv) { return kv.first == "synth.flatten"; });
       covering = !recipes.empty();
@@ -6784,7 +6839,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         scope.reset();
         mapped = true;
         flat_cover = flat_cover && !one_region && (price_covers || (base && base->population <= kSizerFlatCells));
-        const bool try_covers = price_covers ? search && search->initial().worst < 0 : base && base->population <= kSizerCoverCells && base->wns_after_ps < 0;
+        // Generated blocks can also give back area on a design that already meets its constraints.
+        const bool met = search && search->initial().worst >= 0;
+        const bool recover = met && std::ranges::any_of(recipes, &Cover_recipe::ware);
+        const bool try_covers = price_covers ? search && (!met || recover) : base && base->population <= kSizerCoverCells && base->wns_after_ps < 0;
         if (try_covers) {
           struct Cover {
             std::string name;
@@ -6803,14 +6861,38 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           // Each cover maps with a region cache of its own, so that mapping the kept one again is a lookup. A run
           // without a cache (no workdir, or lhd.incremental=false) gets one for the covers alone, removed with them.
           const bool own_cache = !labels.contains("cache_dir");
-          const auto cache_of
-              = [&](const Cover_recipe& recipe) { return own_cache ? root + "/cover_cache/" + recipe.name : labels.at("cache_dir") + "/cover_" + recipe.name; };
+          const auto cache_of = [&](const Cover_recipe& recipe) {
+            // The plans of one search differ in a few blocks: share every other region.
+            const std::string name = recipe.ware ? "ware" : recipe.name;
+            return own_cache ? root + "/cover_cache/" + name : labels.at("cache_dir") + "/cover_" + name;
+          };
+          Ware_search blocks(has_memory);
+          unsigned ware_rounds = 1;
+          // What every plan of the search shares: the cover it starts from, and the generator over the kinds it set.
+          std::vector<std::pair<std::string, std::string>> ware_base;
           const auto is_flat = [](const Cover_recipe& recipe) {
             return std::any_of(recipe.labels.begin(), recipe.labels.end(), [](const auto& label) { return label.first == "flatten"; });
           };
-          for (size_t i = 0; i < recipes.size() && (search ? search->can_try() : tried[best].wns < 0); ++i) {
-            if (!flat_cover && is_flat(recipes[i])) {
+          using Wires = livehd::bsyn::Cover_search::Wires;
+          const auto ware_wires = [](const Cover_recipe& recipe) { return recipe.ware ? Wires::nominal : Wires::scaled; };
+          for (size_t i = 0; i < recipes.size() && (search ? search->can_try(ware_wires(recipes[i])) : tried[best].wns < 0); ++i) {
+            if ((!flat_cover && is_flat(recipes[i])) || (met && !recipes[i].ware)) {
               continue;
+            }
+            if (recipes[i].ware && ware_base.empty()) {
+              if (search && kept != kNone) {
+                ware_base = recipes[kept].labels;
+                for (const std::string kind : {"adder", "multiplier"}) {
+                  if (std::ranges::contains(recipes[kept].labels, kind, &std::pair<std::string, std::string>::first)) {
+                    ware_base.emplace_back("ware_over_" + kind, "true");
+                  }
+                }
+              }
+              ware_base.emplace_back("ware_direct", "true");
+              recipes[i].labels = ware_base;
+              if (search) {
+                recipes[i].labels.emplace_back("ware_plan", blocks.first(has_operators));
+              }
             }
             const auto dir = root + "/cover/" + recipes[i].name;
             std::error_code cover_ec;
@@ -6836,7 +6918,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 livehd::timing::fast::Report_inputs macros;
                 add_memory_macros(*copy, macros);
                 try {
-                  priced = search->consider(std::move(copy));
+                  priced = search->consider(std::move(copy), ware_wires(recipes[i]));
                 } catch (const std::runtime_error&) {  // a cover the backward timer cannot bind is no cover
                   stats.reset();
                 }
@@ -6856,7 +6938,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                    : Cover{recipes[i].name, stats->wns_after_ps, stats->tns_after_ps, stats->area_after});
             // Other synthesis modes keep the sizer's one-percent noise threshold.
             const bool better = priced ? priced->keep : tried.back().wns > tried[best].wns + 0.01F * std::abs(tried[best].wns);
-            if (own_cache) {  // only the kept cover's cache is of use
+            bool more_ware = false;
+            if (priced && recipes[i].ware && ware_rounds < kWareRounds) {
+              if (auto plan = blocks.next(priced->blocks, better)) {
+                more_ware = true;
+                auto with_plan = ware_base;
+                with_plan.emplace_back("ware_plan", std::move(*plan));
+                recipes.push_back({std::format("ware{}", ++ware_rounds), std::move(with_plan), true});
+              }
+            }
+            const bool same_search = recipes[i].ware && (more_ware || (kept != kNone && recipes[kept].ware));
+            if (own_cache && !same_search) {  // only the kept cover's cache is of use
               if (better && kept != kNone) {
                 fs::remove_all(cache_of(recipes[kept]), cover_ec);
               } else if (!better) {
@@ -12802,6 +12894,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                        h);
         for (const auto& [master, area] : w.master_area_um2) {
           h = livehd::hash_util::fnv1a64(std::format("{}:{}", master, area), h);
+        }
+        if (w.spread) {
+          h = livehd::hash_util::fnv1a64("wire-spread", h);
         }
         if (!in.virtual_input_buffer.empty()) {  // the primary inputs' fanout is timed as virtual trees
           h = livehd::hash_util::fnv1a64(std::format("vin|{}|{}|{}|{}", in.virtual_input_buffer, in.virtual_input_fanout,
