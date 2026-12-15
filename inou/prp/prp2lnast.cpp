@@ -14243,11 +14243,34 @@ Lnast_node Prp2lnast::tuple_to_node(TSNode n, bool /*is_square*/, bool field_typ
 // an `import` inside a comment or string is never a keyword token and is ignored.
 namespace {
 
-std::vector<std::string> scan_import_tokens(prpparse::Source_buffer buf) {
+std::vector<std::string> scan_import_tokens(prpparse::Source_buffer buf, bool dependency_only = false) {
   using namespace prpparse;
   std::vector<std::string> out;
 
-  std::vector<Token> toks = Lexer(buf).tokenize();  // throws Parse_error on an unterminated string
+  std::vector<Token> toks;
+  if (dependency_only) {
+    // The final byte occurrence may be trivia, a string, or part of an
+    // identifier. Accept a prefix only when the real lexer confirms the
+    // exact keyword and a complete literal call ending at the split point.
+    const std::string_view text(buf.data(), buf.size());
+    const auto last = text.rfind("import");
+    if (last == std::string_view::npos) {
+      return {};
+    }
+    const auto end = text.find(')', last);
+    if (end != std::string_view::npos) {
+      toks = Lexer(buf).tokenize_range(0, static_cast<uint32_t>(end + 1));
+      const auto n = toks.size();  // includes EOF
+      if (n < 5 || toks[n - 5].start_byte != last || !toks[n - 5].is_kw(Keyword::kw_import) || !toks[n - 4].is(Token_kind::lparen)
+          || !(toks[n - 3].is(Token_kind::string) || toks[n - 3].is(Token_kind::istring)) || !toks[n - 2].is(Token_kind::rparen)
+          || toks[n - 2].end_byte != end + 1) {
+        toks.clear();
+      }
+    }
+  }
+  if (toks.empty()) {
+    toks = Lexer(buf).tokenize();
+  }
 
   auto strip = [](std::string_view t) -> std::string {
     if (t.size() >= 2 && (t.front() == '"' || t.front() == '\'') && t.back() == t.front()) {
@@ -14310,6 +14333,10 @@ std::vector<std::string> Prp2lnast::scan_imports(const std::string& path) { retu
 
 std::vector<std::string> Prp2lnast::scan_imports(std::string_view path, std::string_view source) {
   return scan_import_tokens(prpparse::Source_buffer(std::string(path), std::string(source)));
+}
+
+std::vector<std::string> Prp2lnast::imports_for_run_id(std::string_view path, std::string_view source) {
+  return scan_import_tokens(prpparse::Source_buffer(std::string(path), std::string(source)), /*dependency_only=*/true);
 }
 
 // ---------------- Factory hook ----------------

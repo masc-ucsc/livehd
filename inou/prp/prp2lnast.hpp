@@ -1373,4 +1373,7 @@ public:
   // compile uses this after its one-shot source snapshot so dependency
   // discovery and the later parse observe exactly the same file contents.
   static std::vector<std::string> scan_imports(std::string_view path, std::string_view source);
+  // Dependency discovery for the run ID only. May skip lexing a trailing
+  // body with no import keywords. The parser owns syntax diagnostics.
+  static std::vector<std::string> imports_for_run_id(std::string_view path, std::string_view source);
 };

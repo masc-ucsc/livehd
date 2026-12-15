@@ -42,8 +42,13 @@ namespace {
 void append_file_content(std::string& buf, const std::string& path) {
   // A missing file appends nothing: the run itself reports missing_file with a
   // proper diagnostic.
-  if (auto content = livehd::file_utils::read_file(path)) {
-    buf += *content;
+  // A graph library contains many files. Stream each into the existing
+  // hash input without allocating a growing stringstream per file.
+  std::ifstream input(path, std::ios::binary);
+  char block[32768];
+  while (input) {
+    input.read(block, sizeof(block));
+    buf.append(block, static_cast<size_t>(input.gcount()));
   }
 }
 
@@ -202,7 +207,7 @@ std::vector<Prp_import_row> prp_import_closure(const std::vector<std::pair<std::
     }
     std::vector<std::string> imports;
     try {
-      imports = Prp2lnast::scan_imports(importer, *bytes);
+      imports = Prp2lnast::imports_for_run_id(importer, *bytes);
     } catch (...) {
       continue;
     }

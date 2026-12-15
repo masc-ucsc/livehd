@@ -66,6 +66,16 @@ mk_tree "$W/c" 3
 cmp -s "$W/a/t.prp" "$W/c/t.prp" || fail "harness files differ (test setup)"
 [ "$base" != "$(rid "$W/c")" ] || fail "two designs sharing a byte-identical harness share a run_id"
 
+# A later lookalike inside trivia must neither add a dependency nor hide
+# the earlier real one. Both sources share exactly the same importer.
+for d in a c; do
+  echo '// import("unrelated.unused")' >> "$W/$d/t.prp"
+done
+with_comment=$(rid "$W/a")
+[ "$with_comment" != "$(rid "$W/c")" ] || fail "comment hid the transitive import"
+echo "// more" >> "$W/a/unrelated.prp"
+[ "$with_comment" = "$(rid "$W/a")" ] || fail "comment introduced a dependency"
+
 # lec: the side role is part of the run; swapping --impl and --ref is another
 # proof (a direction-sensitive one when either side carries assumptions).
 cp "$W/a/leaf.prp" "$W/other_leaf.prp"
