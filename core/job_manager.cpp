@@ -204,6 +204,14 @@ struct Job_manager::Shared {
     pid_t owner = 0, parent = 0;
   };
   std::array<Entry, slots> entries{};
+  // A helper can run a nested race on inherited capacity without owning
+  // any slot. Its process group must stay runnable to reap the racers,
+  // including an exited racer whose reservation still blocks admission.
+  struct Dispatcher {
+    pid_t group = 0, owner = 0;
+  };
+  std::array<Dispatcher, slots> dispatchers{};
+  unsigned untracked_dispatchers = 0;
   void reap_dead() {
     active = 0;
     reserved = 0;
@@ -523,6 +531,14 @@ bool Job_manager::suspend_child(pid_t child) {
     return false;
   }
   Lock lock(shared_->lock);
+  if (shared_->untracked_dispatchers) {
+    return false;
+  }
+  for (const auto& d : shared_->dispatchers) {
+    if (d.group == child && process_alive(d.owner)) {
+      return false;
+    }
+  }
   ::kill(-child, SIGSTOP);  // the child leads its own group (fork_race kill_tree)
   ::kill(child, SIGSTOP);   // and a child whose setpgid failed
   siginfo_t info{};
@@ -539,6 +555,23 @@ Job_manager::Yield::Yield(Job_manager& manager) : manager_(manager) {
   Lock lock(manager_.shared_->lock);
   manager_.shared_->reap_dead();
   const auto self = getpid();
+  if (self != manager_.shared_->root) {
+    // Serialize registration with suspend_child, before yielding or
+    // acquiring any reservation. A cancelled dispatcher may never unwind.
+    auto& table = manager_.shared_->dispatchers;
+    auto it = std::find_if(table.begin(), table.end(), [](const auto& d) { return !d.owner; });
+    if (it == table.end()) {
+      it = std::find_if(table.begin(), table.end(), [](const auto& d) { return !process_alive(d.owner); });
+    }
+    if (it == table.end()) {
+      // Inherited work can exceed the number of reservations. Defer
+      // preemption until every dispatcher is accounted for again.
+      ++manager_.shared_->untracked_dispatchers;
+    } else {
+      *it = {getpgrp(), self};
+      dispatcher_ = static_cast<int>(it - table.begin());
+    }
+  }
   auto pause = [&](unsigned id) {
     auto& e = manager_.shared_->entries[id];
     e.active = false;
@@ -591,6 +624,14 @@ Job_manager::Yield::~Yield() {
   for (const auto& [id, generation] : tickets_) {
     while (!manager_.resume(id, generation)) {
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  }
+  if (manager_.nested()) {
+    Lock lock(manager_.shared_->lock);
+    if (dispatcher_ >= 0) {
+      manager_.shared_->dispatchers[dispatcher_] = {};
+    } else {
+      --manager_.shared_->untracked_dispatchers;
     }
   }
 }

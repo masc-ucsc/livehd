@@ -87,8 +87,8 @@ public:
   // direct child of the caller) and wait until the leader has stopped. The stop
   // is sent and observed while holding the admission lock, so a stopped child
   // can never be holding that lock (a stopped holder would wedge every process
-  // sharing this manager). Returns false when the child exited instead; it is
-  // left unreaped for the caller's normal wait.
+  // sharing this manager). Returns false if the group is dispatching nested
+  // work or the child exited (left unreaped for the caller's normal wait).
   bool suspend_child(pid_t child);
   class Yield {
   public:
@@ -99,6 +99,7 @@ public:
 
   private:
     Job_manager& manager_;
+    int dispatcher_ = -1;
     std::vector<std::pair<unsigned, uint64_t>> tickets_;
   };
 

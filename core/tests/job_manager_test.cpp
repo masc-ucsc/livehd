@@ -153,4 +153,63 @@ TEST(JobManager, YieldDoesNotPausePeerProcessLeases) {
   peer.complete();
 }
 
+// A nested scheduler can live in a helper in the racer's process group.
+// Its workers run in other groups. Stopping the scheduler would strand
+// their reservations until a slot becomes free to resume the scheduler.
+TEST(JobManager, TimeSliceLeavesNestedDispatcherAbleToReapWorkers) {
+  Job_manager manager(roomy);
+  manager.configure(2);
+  int ready[2], proceed[2];
+  ASSERT_EQ(pipe(ready), 0);
+  ASSERT_EQ(pipe(proceed), 0);
+  auto racer = manager.acquire(Job_class::formal_arm);
+  const auto child = fork();
+  ASSERT_GE(child, 0);
+  if (child == 0) {
+    close(ready[0]);
+    close(proceed[1]);
+    if (setpgid(0, 0) != 0) {
+      _exit(1);
+    }
+    const auto helper = fork();
+    if (helper == 0) {
+      char go;
+      {
+        Job_manager::Yield dispatch(manager);
+        auto worker = manager.acquire(Job_class::formal_arm);
+        if (write(ready[1], "a", 1) != 1 || read(proceed[0], &go, 1) != 1) {
+          _exit(1);
+        }
+      }
+      _exit(write(ready[1], "b", 1) == 1 && read(proceed[0], &go, 1) == 1 ? 0 : 1);
+    }
+    close(ready[1]);
+    close(proceed[0]);
+    int status = 0;
+    _exit(helper > 0 && waitpid(helper, &status, 0) == helper && WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 1);
+  }
+  racer.adopt(child);
+  close(ready[1]);
+  close(proceed[0]);
+  char phase;
+  for (const auto expected : {'a', 'b'}) {
+    if (read(ready[0], &phase, 1) != 1) {
+      ADD_FAILURE() << "helper exited before phase " << expected;
+      break;
+    }
+    EXPECT_EQ(phase, expected);
+    const bool stopped = manager.suspend_child(child);
+    EXPECT_EQ(stopped, expected == 'b');
+    if (stopped) {
+      kill(-child, SIGCONT);
+    }
+    EXPECT_EQ(write(proceed[1], "x", 1), 1);
+  }
+  close(proceed[1]);
+  close(ready[0]);
+  int status = 0;
+  ASSERT_EQ(waitpid(child, &status, 0), child);
+  EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 }  // namespace
