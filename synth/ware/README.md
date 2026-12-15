@@ -1,12 +1,13 @@
 # Physical ware generators
 
-Use a native mapper and a Liberty file. The default `synth.ware.direct=false`
-keeps the generic flow. To let timing select the circuit in a synthesis-only run,
+Use a native mapper and a Liberty file. The default `synth.ware.direct=auto` lets
+timing select the circuit in a synthesis-only run. `synth.ware.direct=false` keeps
+the generic flow. BSYN searches per block:
 
 ```sh
 bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   --set synth.mapper=bsyn --set synth.liberty=cells.lib --set synth.sdc=top.sdc \
-  --set synth.ware.direct=auto -d ware-direct
+  -d ware-direct
 ```
 
 For native USYN use `--set synth.mapper=usyn --set pass.usyn.tmap=native`.

@@ -810,7 +810,7 @@ struct Mapper {
 inline constexpr std::string_view kDefaultSynthMapper = "usyn";
 inline constexpr std::string_view kDefaultUsynTmap = "native";
 inline constexpr std::string_view kDefaultBsynSeed = "balanced";
-inline constexpr std::string_view kDefaultWareDirect = "false";
+inline constexpr std::string_view kDefaultWareDirect = "auto";
 inline constexpr std::string_view kDefaultBsynVirtualBuffers = "true";
 inline constexpr std::string_view kDefaultBsynGenerator = "timing";
 inline constexpr std::string_view kDefaultBsynCriticalBandPercent = "5";

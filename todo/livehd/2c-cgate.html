@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2c-cgate — Timing-aware clock gating</title>
+<link rel="stylesheet" href="../todo.css">
+<style>
+[id] { scroll-margin-top: 8rem; }
+code, td { overflow-wrap: anywhere; }
+@media (max-width: 600px) { nav { position: static; } }
+</style>
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a>
+<a href="#pending">Roadmap</a><a href="#fill">0b?</a><a href="#node">Clock_cell</a><a href="#source">RTL</a><a href="#verify">Sim &amp; LEC</a><a href="#baseline">Evidence</a>
+<a href="#cts">CTS references</a><a href="#checks">Acceptance</a></nav>
+<main>
+<h1><strong class="item-id">2c-cgate</strong> Timing-aware clock gating</h1>
+<p><span class="status">Draft</span> Write an optional hold in the source as <code>0b?</code> (<code>'x</code> in Verilog)
+and translate it once into a second, optional enable on LGraph’s <code>Clock_cell</code>. Keep ordinary flops unchanged. Let BSYN optimize both controls and PCRS drop the optional term
+on a late leaf while preserving every required update and hold.</p>
+
+<h2>Depends on</h2>
+<p>None. Start with the current mapper, timer and clock planner. Coordinate the search budget with
+<a class="xref" href="2b-backsynth.html">2b-backsynth</a>, control-path depth with
+<a class="xref" href="2f-depth.html">2f-depth</a>, enable loads with
+<a class="xref" href="2f-fanmap.html">2f-fanmap</a> and the point of physical commitment with
+<a class="xref" href="2r-realization.html">2r-realization</a>.</p>
+
+<h2 id="pending">Subtasks — pending</h2>
+<ul class="subtasks">
+<li id="fill"><strong>First — Add the <code>0b?</code> fill literal.</strong>
+  <ul>
+  <li>A language change, separate from clock gating, to do before the other subtasks. It gives a register
+  value that does not matter a short, type-neutral spelling:
+  <code>payload = if valid_in { d } else { 0b? }</code>.</li>
+  <li><strong>Meaning.</strong> <code>0b?</code> has no sign. It sets every bit of the destination to unknown,
+  each bit independent, for an unsigned, signed or Bool destination. On a tuple, fill every field
+  (<strong>proposed</strong>, today the docs allow only <code>nil</code> there). The arms of an <code>if</code> or
+  <code>match</code> expression take the type of the destination. Without a destination type
+  (<code>0b? + 1</code>, <code>mut t = 0b?</code>) it is a compile error.</li>
+  <li><strong>Only that spelling.</strong> <code>0b10?</code>, <code>0b??</code> and <code>0b1</code> stay disallowed because
+  they are confusing. Keep the diagnostic that asks for <code>0ub</code> or <code>0sb</code>.</li>
+  <li><strong>Retire the <code>0sb?</code> fill.</strong> <code>0sb?</code> becomes plain 0 or -1 and <code>0sb</code> literals get
+  the ordinary range check. For a <code>U8</code>:
+  <table>
+  <thead><tr><th>Literal</th><th>Possible values</th><th>Today</th><th>New result</th></tr></thead>
+  <tbody>
+  <tr><td><code>0sb0101</code></td><td>5</td><td>Accepted</td><td>Accept, the top bit is 0</td></tr>
+  <tr><td><code>0sb0?0</code></td><td>0 or 2</td><td>Accepted</td><td>Accept, the top bit is 0</td></tr>
+  <tr><td><code>0sb?</code></td><td>0 or -1</td><td>Accepted, fills 8 bits</td><td>Error, suggest <code>0b?</code></td></tr>
+  <tr><td><code>0sb?1</code></td><td>1 or -1</td><td>Accepted, fills the upper bits</td><td>Error</td></tr>
+  <tr><td><code>0sb1</code>, <code>0sb1?</code></td><td>Always negative</td><td>Accepted, unlike <code>-1</code></td><td>Error</td></tr>
+  </tbody></table>
+  An explicit <code>wrap</code> or <code>sat</code> keeps its own rule.</li>
+  <li><strong>Gaps this closes.</strong> The fill in
+  <a href="../../upass/runner/upass_runner.cpp">resolve_x_fill</a> covers a plain store to an unsigned destination.
+  An if-expression arm and a signed destination keep a one-bit <code>0sb?</code> today.</li>
+  <li><strong>Order.</strong>
+    <ol>
+    <li>Accept <code>0b?</code> in the <code>tree-sitter-pyrope</code> grammar,
+    <a href="../../inou/prp/prp2lnast.cpp">prp2lnast</a>, HLOP’s <code>from_pyrope</code> and the fill. Update the code
+    that compares the literal text <code>"0sb?"</code> and the docs that say bare <code>0b</code> is always invalid.
+    Clock gating needs only this step.</li>
+    <li>Make Pyrope code generation emit it. The <a href="../../upass/prp_writer/lnast_prp_writer.cpp">Pyrope writer</a>
+    already finds an all-unknown value as wide as its typed destination and prints <code>0sb?</code>
+    (<code>x_poison_shorthand</code>). Print <code>0b?</code> there and for a raw register, and cover the places that
+    still print a long run. Generated <code>pyrope</code> directories change when they are regenerated. Do not edit
+    them by hand.</li>
+    <li>Convert the hand-kept sources: the <code>pyrope2</code> directories of <code>lhdsuite</code> and
+    <code>lhdtrack</code>, and the <code>.prp</code> files here.
+    <ul>
+    <li><strong>Long runs of <code>?</code>.</strong> On 2026-12-15 that was 1,209 literals with at least seven unknown digits in a row, in 24
+    <code>lhdsuite</code> files, 1,172 of them under <code>xiangshan/Mini16/pyrope2</code>. <code>lhdtrack</code> had none.
+    Replace a literal only when it is all <code>?</code> and exactly as wide as its typed destination. A shorter run
+    has known zeros above it and must stay.</li>
+    <li><strong>Short <code>0sb?</code>.</strong> Convert these to <code>0b?</code> as well: 6,957 in 127
+    <code>lhdsuite</code> <code>pyrope2</code> files and 199 in 117 files here. Review the ones with no typed destination
+    (a comparison, a <code>match</code> pattern, an untyped <code>mut</code>) and the tests of <code>0sb?</code> itself
+    instead of replacing them blindly.</li>
+    </ul>
+    Run each rewritten design’s existing LEC.</li>
+    <li>After the conversion and the regeneration, enable the error for a <code>0sb</code> literal that can be negative
+    and goes to an unsigned destination. Change
+    <a href="../../inou/prp/tests/comptime/valid_unknown_bits.prp">valid_unknown_bits</a> and
+    <a href="../../inou/prp/tests/p2v2p/wrap_bit_pattern_index.prp">wrap_bit_pattern_index</a>, which assign a negative
+    <code>0sb</code> pattern to a <code>U8</code>.</li>
+    </ol></li>
+  <li><strong>Tests.</strong> Cover each row above, a width over 64 bits, signed, Bool and tuple destinations, both
+  expression forms, a missing destination type and a writer round trip. Check that simulation draws each bit
+  separately. Prove a gated and an ungated payload against one <code>0b?</code> source with LEC.</li>
+  </ul>
+</li>
+<li id="A"><strong>A — Add the optional input to Clock_cell and translate <code>0b?</code> into it.</strong>
+  <ul>
+  <li>Implement the <a href="#node">two-input contract</a> and test it with hand-built graphs first.
+  Check old graphs, sink lookup and persistence, constant enables and all four input combinations.
+  Then add the <a href="#translate">translation from <code>0b?</code></a> and the
+  <a href="#verify">verification modes</a>. Land B’s constant-enable fix first.
+  Test a shared signal with different roles on two registers and two module occurrences.</li>
+  <li>Capture the <a href="#contract">original transition</a> on the synthesis copy before collapse or factoring.
+  Use source occurrence, stage and bit identities. Track parent clock, edge, reset and initialization,
+  full enable, common factors, residual, data and test controls. Preserve a rebuildable cone or an
+  immutable reference to it. A pin name alone cannot reconstruct logic removed during mapping.</li>
+  <li>Extend the mapping between <a href="../../pass/synth/source_state.hpp">source state</a>,
+  region outputs, mapped cells and physical clones. Keep one origin per sink even after merging.
+  Carry the record through cached and uncached builds. Invalidate affected mappings and proofs when
+  the predicate, bit membership or library changes. Keep simulation’s private inference independent.</li>
+  <li>First demonstrate a round trip on one positive-edge bank. Factor the enable, restore just half
+  the bits to the parent clock and prove the mixed result against the original. Keep explicit gates
+  fixed in this trial. Leave unsupported cases on their original implementation.</li>
+  </ul>
+</li>
+<li id="B"><strong>B — Reproduce the late path and identify where it stops improving.</strong>
+  <ul>
+  <li>Run the <a href="#baseline">two small controls</a> first. Trace each enable from the source register
+  through inference, region outputs, mapped pins, timing and BSYN. Record the first stage that makes
+  a control constant, duplicates it or loses its timing check. Count always-open gates separately.</li>
+  <li>Fix the always-open gate in <a href="#baseline">clock_gate_share</a> as its own change. Split nested ANDs into
+  conjuncts and never pick a shared term that only says reset is inactive. Make
+  <a href="../../lhd/tests/lhd_clock_gate_test.sh">the test</a> check each gate’s enable, since it counts gates today.</li>
+  <li>Add a predicted insertion delay for each gate before judging its deadline. A gate sits above the flops, so its
+  clock arrives earlier than theirs. An ideal clock gives the enable too much time.</li>
+  <li>Add a repository-local <a href="#fixture">deep-control fixture</a>. Report each control’s logic depth,
+  fanout, arrival, required time, setup and hold slack, edge, corner, path rank and region crossings.
+  Distinguish missing checks, finite but unvisited paths, ineligible drivers, exhausted search, rejected
+  edits and accepted edits. Trace both the seed and final netlist.</li>
+  <li>Exit when a test shows a late, nonconstant control after mapping and explains whether BSYN saw it,
+  could edit it and improved it. A missing timing arc needs a coverage fix before search tuning.</li>
+  </ul>
+</li>
+<li id="C"><strong>C — Suggest source edits in a separate analysis.</strong>
+  <ul>
+  <li>Use an explicit analysis command on elaborated RTL with source spans. Normal synthesis consumes
+  the result and never launches this search. Run C independently of the BSYN and PCRS milestones.</li>
+  <li>Look for a redundant write when D equals Q, a masked payload overwritten before use, and a
+  conditional write whose guard mixes stall and validity. Try a cheap existing signal first. Check
+  all readers, downstream state, side effects, stalls, flushes and reset. A valid-looking name
+  supplies no proof. Produce a counterexample or an inconclusive result on rejection.</li>
+  <li>Emit a reviewable diff and a report with file and span, occurrence and bits, retained hold,
+  proposed open condition, proof scope and expected suppressed edges if activity exists.
+  Propose a <code>0b?</code> arm, or the <a href="#rewrite">guard rewrite</a> when the conditions are mixed.
+  For generated or ambiguous source, emit a bound suggestion without editing the shared definition.</li>
+  <li>Recompile the proposed change, compare gated and ungated forms to the original, and rerun the
+  analysis to check the diff is idempotent. Test a stalled live token, an escaping stale payload,
+  a stale proof, and two individually safe edits whose combination is unsafe.</li>
+  <li>Consider inline recognition only for a fixed local pattern with a constant amount of work per
+  visited register, such as an existing self-feedback mux. No additional cone walks, simulation,
+  SAT or observability search in routine synthesis. Measure wall time, CPU and memory with recognition
+  off and on across small and large designs. Keep it separate unless the overhead is negligible.</li>
+  </ul>
+</li>
+<li id="D"><strong>D — Optimize the logic feeding the check.</strong>
+  <ul>
+  <li>After B, use the actual endpoint and deadline for each <a href="#paths">control form</a>.
+  Follow the timing path across region outputs into its producer. Keep clock distribution and storage
+  outside combinational rewrites. Carry enable provenance to the feedback mux when the mapper folds
+  the enable into D.</li>
+  <li>Compare the existing worst-path search with one that gives the worst failing control cone a turn
+  within the same total budget. Deduplicate paths through the same shared logic. Try balancing,
+  placing a late operand nearer the output, equivalent cell and pin choices, and local replication
+  for distant loads. Price the changed input load, wire and every other reader.</li>
+  <li>Require an improvement on a reducible case with identical endpoint coverage. Keep a deliberately
+  late, irreducible case for F. Report which existing BSYN mechanism suffices before adding a new one.</li>
+  </ul>
+</li>
+<li id="E"><strong>E — Choose gated leaves while building the tree.</strong>
+  <ul>
+  <li>Start with existing characterized integrated clock gates (ICGs) and private flop sinks.
+  Give placement prediction and final PCRS the same candidate generator. Partition by parent waveform,
+  compatible enable and test function, reset obligations, chunk home and arrival band. Within a group
+  use actual clock-pin positions, capacitance, fanout, radius, slew and available sites.</li>
+  <li>Compare the current gated subtree with a partition into local gates <em>before</em> fitting the parent
+  branches. Each selected ICG replaces the leaf buffer. Its CK is a sink of the parent tree, its GCLK
+  directly drives the assigned flops, and its enable is routed as data. Include the gate’s CK load,
+  insertion and downstream arrival range when balancing siblings. Permit ordinary and gated leaves
+  on the same parent. Refit a residual subtree when only some groups move.</li>
+  <li>Choose a legal site and equivalent drive for each gate. Charge all copies to enable and test nets.
+  Compare a site near the flops with one closer to the enable driver. Reject a split that shifts the
+  critical path to another copy. Keep coupled discrete gate forks intact. Preserve fixed cells,
+  protected nets, generated-clock boundaries and macro leaves.</li>
+  <li>Test one compact group, two distant groups and a leaf with no legal gate site. Verify one clock
+  driver per sink, no redundant leaf buffer, complete parent balance and identical graph, DEF and
+  <code>pcrs_clock.json</code> connectivity. Use the current late trials as a separate control.</li>
+  </ul>
+</li>
+<li id="F"><strong>F — Let timing move work between the data and clock paths.</strong>
+  <ul>
+  <li>Combine A, D and E. Before committing clock or signal routes, feed predicted leaf loads and clock arrivals
+  back to the affected BSYN regions. First compare both inputs active with just the optional input
+  bypassed. If the required term still limits timing, compare a shorter shared predicate with late
+  terms restored to D, and the full ungated implementation. A separate power-only condition may be
+  removed directly when its fallback already implements the original transition.</li>
+  <li>Rebuild the affected data logic, parent tree, remaining gated branches and enable buffers together.
+  Relegalize, propagate clocks and retime all readers. Do this for both early and after-global-route
+  clock realization. Invalidate stale routing demand, timing and placement records. Bound the trials,
+  avoid revisiting a partition and restore the entire incumbent on failure.</li>
+  <li>Exercise one group where the fast choice drops the gate, one where restoring a wide data mux is
+  slower, and one where only the far leaf should be ungated. Preserve a required hold in all three.
+  Record the decision and limiting pin for each alternative.</li>
+  </ul>
+</li>
+<li id="G"><strong>G — Qualify the combined flow.</strong>
+  <ul>
+  <li>Run the <a href="#checks">comparison matrix</a> through detailed routing. Report how many
+  eligible bits pass proof, reach active gated leaves and save clock edges.
+  Include zero-benefit and rejected cases. Keep new behavior opt-in and preserve existing defaults.</li>
+  <li>When implementing ideas drawn from the local tools below, add credit in
+  <a href="../../docs/acknowledgement.html">acknowledgements</a> with the feature.</li>
+  </ul>
+</li>
+</ul>
+
+<h2>Subtasks — landed</h2>
+<p>None yet.</p>
+
+<h2 id="node">One optional input on the LGraph clock gate</h2>
+<p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
+latches and memories keep their existing interfaces. The source says which registers have the freedom,
+and no flop acquires another hardware pin. No <code>?</code> remains in the register’s data path, so simulation,
+verification, synthesis and code generation all read the same explicit pair of enables. A library ICG still sees a single functional enable
+plus its existing test interface.</p>
+<pre><code>Clock_cell(clk_ref, en=E, clock_gate_optional_enable=P)
+
+keep optional gating      effective_enable = E &amp; P
+bypass optional gating    effective_enable = E
+verification model        effective_enable = E &amp; (P | bypass)</code></pre>
+<p><code>E</code> is the required enable, currently spelled <code>en</code> on the node.
+<code>P</code> is an additional permission to pass the edge. Both are one bit and an absent input
+means one. An existing graph therefore behaves identically. Sample the selected expression at the
+original safe phase. Only verification needs a variable <code>bypass</code>. Physical synthesis
+chooses statically and emits no bypass mux.</p>
+<table>
+<thead><tr><th>E</th><th>P</th><th>Keep</th><th>Bypass</th><th>Reason</th></tr></thead>
+<tbody>
+<tr><td>0</td><td>0 or 1</td><td>Hold</td><td>Hold</td><td>A blocked parent edge stays blocked.</td></tr>
+<tr><td>1</td><td>0</td><td>Hold</td><td>Pass</td><td>Only here may the payload differ.</td></tr>
+<tr><td>1</td><td>1</td><td>Pass</td><td>Pass</td><td>The ordinary register update rule applies.</td></tr>
+</tbody></table>
+<ul>
+<li>With <code>E=1, P=0</code> the register value is a don’t-care in the specification. An implementation
+realizes it as a hold (keep) or a normal load (bypass).</li>
+<li>For optional gating alone create a plain <code>Clock_cell</code> with <code>E=1</code> on
+the selected clock branch. When introducing a gate above a synchronous reset with priority,
+use <code>E=R | required</code> and <code>P=R | optional</code>. This gives
+<code>R | (required &amp; optional)</code>. Respect the original parent clock, scan overrides and
+sampling edge. Start with plain positive-edge gates. Exclude mixed-phase and divided clocks.</li>
+<li>Preserve E and P separately through inference, simplification, partitioning, caching and
+cloning. Keep a mapping to both cones when a trial lowers their AND to an ICG or latch D.
+An existing gate recovered from RTL or a mapped netlist has only E unless matching intent survives.
+An expression that happens to be an AND does not identify an optional term.</li>
+<li>Merge only compatible required functions and optional choices. Two gates with identical
+<code>E &amp; P</code> can have different E. Do not delete a flop enable implied only by P.
+Do not fold <code>P=0</code> into a permanently stopped clock or discard a gate with absent E
+and nontrivial P. If P is bypassed, remove a plain gate only when E is always open and all
+clock and test obligations permit it.</li>
+<li><a href="../../graph/cell.cpp">Clock_cell pin IDs</a> already assign <code>clk_ref</code> to 2
+and <code>en</code> to 4. <a href="../../graph/cell.hpp">get_sink_pid</a> maps names starting
+with c directly to 2. Reserve a new ID and resolve <code>clock_gate_optional_enable</code>
+by exact name before that shortcut, or use <code>optional_en</code> internally with a typed
+accessor. Test distinct round trips in debug and optimized builds. Keep old IDs stable.</li>
+</ul>
+
+<h3 id="verify">Simulation and LEC</h3>
+<ul>
+<li>Teach <a href="../../graph/latch_contract.cpp">clock_cell_cone</a> and the shared clock model to
+retain both roles. Audit <a href="../../pass/lg2lnast/pass_lg2lnast.cpp">simulation lowering</a>,
+<a href="../../pass/single_edge/pass_single_edge.cpp">single-edge normalization</a>,
+<a href="../../pass/lec/phase_sched.cpp">phase scheduling</a>,
+<a href="../../inou/cgen/cgen_verilog.cpp">Verilog emission</a> and synthesis expansion. Include the two largest
+users, <a href="../../pass/lec/encode.cpp">the LEC encoder</a> and
+<a href="../../upass/tolg/upass_tolg.cpp">tolg</a>, and <code>clock_never_ticks</code> in
+<a href="../../pass/cprop/cprop.cpp">cprop</a>, which turns a constant-false enable into a stopped clock.
+No consumer may silently treat P as required or ignore E.</li>
+<li>The LEC encoder refuses a gate whose reference clock is another gate. Merge an optional gate below an explicit one
+into a single cell on the root clock, ANDing E with E and P with P.</li>
+<li>When Pyrope or Verilog is written back from a graph that still has P, print the source form, a
+<code>0b?</code> or <code>'x</code> arm, so the round trip keeps the freedom.</li>
+<li>Run native simulation on identical stimuli with optional gating always applied, always bypassed
+and randomly bypassed. Draw one reproducible choice per group per eligible parent edge. Share
+that choice across its sinks and preserve it across checkpoint/replay. Randomize bypass, never
+the source signal itself. Compare observable traces, reset, wake-up and the first valid read.
+A difference in an unobserved payload is allowed.</li>
+<li>For LEC, treat the register as unknown after an <code>E=1, P=0</code> edge on the reference side. Encode
+the choice actually built on the implementation side. Measured on a 32-bit payload with a valid bit:
+<table>
+<thead><tr><th>Implementation</th><th>Reference</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Gated or ungated</td><td>Don’t-care arm</td><td><code>proven-full</code> in about 0.3 s</td></tr>
+<tr><td>Gated</td><td>Plain load</td><td><code>proven-bounded</code>, 6 cycles</td></tr>
+</tbody></table>
+The second row lacks the invariant that payloads match while valid is set.
+<code>formal.lec.valid_qualified</code> has that relation for recognized fluid flops only. Extend it for subtask C,
+which must compare a proposed edit with the original source.</li>
+<li>As a stress test, also compare the applied and bypassed designs to the original. Then quantify a fresh
+free bypass bit at each decision and edge against an ungated reference with shared inputs and
+compatible initial state. This catches failures after a mixture of holds and updates that two
+fixed modes can miss. Prove each independent clone choice or keep the group coupled. Include
+negative tests that suppress a required write or expose stale data on a later cycle.</li>
+</ul>
+
+<h2 id="source">How an author expresses intent</h2>
+<p><strong>Decided 2026-12-15.</strong> The language says “this value does not matter”. There is no gating attribute and
+no optional argument on <code>Clock(...)</code>. Keep the conditional assignment for every required hold.</p>
+<p>For example, a stalled pipeline must retain a live payload. On an advancing cycle with no incoming
+token, the payload can be anything because all reads are masked until it is replaced.
+The valid bit itself must still clear on that cycle.</p>
+<h3>Pyrope</h3>
+<pre><code>reg full:Bool = false
+reg payload:U32 = 0
+if advance {                                  // required
+  full = valid_in
+  payload = if valid_in { d } else { 0b? }    // optional
+}</code></pre>
+<h3>SystemVerilog through Slang</h3>
+<pre><code>always_ff @(posedge clk) begin
+  if (rst) begin
+    full &lt;= 0;
+    payload &lt;= 0;
+  end else if (advance) begin
+    full &lt;= valid_in;
+    payload &lt;= valid_in ? d : 'x;
+  end
+end</code></pre>
+<p>Here <code>advance</code> is functional on both registers. <code>valid_in</code> is functional data
+for <code>full</code> and a gating opportunity only for <code>payload</code>. A guard without a <code>0b?</code> arm,
+such as <code>if advance and valid_in { payload = d }</code>, is a required hold and is never dropped.</p>
+
+<h3 id="translate">Translation into Clock_cell</h3>
+<pre><code>source      D = valid_in ? d : 0b?     flop enable = advance
+LGraph      D = d                      flop enable = advance
+            clock = Clock_cell(clk, en=1, clock_gate_optional_enable = reset | valid_in)</code></pre>
+<ul>
+<li>Do it once in the common compile pipeline so every flow sees the same graph.
+<a href="../../pass/enableopt/README.md">enableopt</a> is the proposed place. It already owns register holds, and the
+mux still has its unknown arm there. No earlier pass may resolve that arm. A future
+<code>Mux(s, a, ?) → a</code> rule must leave a register’s data input alone until this has run.</li>
+<li>Match a whole register with one known arm. Combine nested unknown arms into one condition. Share one cell among
+registers with the same parent clock, condition and reset behavior.</li>
+<li>When there is no match (part of a word, a negative edge, a latch or a memory), use the known arm and create no
+gate. Do not leave the choice to mapping. Today synthesis appears to resolve the arm to 0, which took 103 logic cells
+for the example above against 69 for the plain load.</li>
+<li>A <code>0b?</code> that does not reach a register’s data input keeps its ordinary meaning.</li>
+<li>Remove the cell and keep the load if its group stays below the minimum gate size after E is merged in.</li>
+<li>Group by this cell before the greedy inference runs. In the example, inference prefers <code>advance</code>, which
+covers 33 bits, over <code>valid_in</code>, which covers 32, and leaves the payload condition as per-bit logic. Merge a
+shared required enable into the existing cell’s E instead of stacking a second gate.</li>
+</ul>
+
+<h3 id="rewrite">When the source already mixes the two conditions</h3>
+<p>Suppose the old payload write is <code>if advance and valid_in { payload = d }</code>.
+The compiler must honor both conditions. A separate tool can propose the example above, which keeps
+<code>advance</code> as the guard and moves <code>valid_in</code> into a <code>0b?</code> arm.
+Prove the relaxed write against the original before offering this rewrite. If the payload is exposed
+while empty, drives a side effect or can become live without replacement, keep the original guard.</p>
+
+<h3>Who vouches for the freedom</h3>
+<ul>
+<li>A <code>0b?</code> written by the author is the specification. Synthesis uses it without a proof.</li>
+<li>LEC against that source cannot catch a wrong <code>0b?</code>. In a test, a payload exposed at an output while
+invalid still proved. Simulation has to draw random values on those edges, and subtask C has to prove each proposed
+edit against the original source.</li>
+<li>Report the source span, the number of optional groups, how many were kept, bypassed or not matched and why.
+Cover the <code>E=1, P=0</code> case in verification so a pass is never vacuous.</li>
+<li>The freedom applies to each bit and each edge, so PCRS may ungate one clone of a gate and keep another.</li>
+</ul>
+
+<h2 id="contract">Which decisions may timing undo?</h2>
+<table>
+<thead><tr><th>Origin</th><th>Requirement</th><th>Legal timing response</th></tr></thead>
+<tbody>
+<tr><td>Functional enable</td><td>On a disabled edge, Q must hold unless a higher-priority action applies.</td>
+<td>Keep a native enable or feedback mux, or implement the hold with a proven clock gate. Restore the full hold before removing that gate.</td></tr>
+<tr><td>Optional suppression</td><td>The original update and skipping it give the same observable behavior, including future cycles.</td>
+<td>Relax or drop the suppression and resume the original update. Preserve every independent functional enable.</td></tr>
+<tr><td>Explicit or opaque gated clock</td><td>The missing edge itself may be observable. There may be other sinks, test behavior or a stopped parent.</td>
+<td>Preserve its waveform and control. Allow equivalent distribution edits only with verified bindings and timing. Exclude bypass from the initial scope.</td></tr>
+</tbody></table>
+<p>For one rising-edge bank let <code>R</code> be an active synchronous reset, <code>A</code> a cheap common
+term and <code>B</code> a late condition. Each row must implement the first row at every parent edge.
+When the gate is closed, Q holds.</p>
+<table>
+<thead><tr><th>Choice</th><th>Open gate when</th><th>Value on a delivered edge</th></tr></thead>
+<tbody>
+<tr><td>Ungated reference</td><td>Always</td><td><code>R ? 0 : ((A &amp; B) ? D : Q)</code></td></tr>
+<tr><td>Factor both</td><td><code>R | (A &amp; B)</code></td><td><code>R ? 0 : D</code></td></tr>
+<tr><td>Move B off the gate</td><td><code>R | A</code></td><td><code>R ? 0 : (B ? D : Q)</code></td></tr>
+</tbody></table>
+<p>Opening the second row permanently loses state when <code>R=0, A=0, D≠Q</code>. Use this as a
+negative proof test. Asynchronous resets keep their independent pin, polarity and recovery/removal
+requirements. A synchronous reset inside an explicit gated domain still obeys that domain’s edges.
+Do not force an authored stopped clock open. Preserve scan and test overrides in every supported mode.</p>
+
+<h2 id="baseline">What LiveHD does today</h2>
+<p>Source review on 2026-12-15, LiveHD <code>e413ead1c</code> with local changes.</p>
+<ul>
+<li><a href="../../pass/enableopt/README.md">enableopt</a> handles state feedback.
+<a href="../../pass/synth/design_prepare.cpp">Synthesis preparation</a> runs
+<a href="../../graph/clock_gate.cpp">collapse and inference</a> before expanding plain clock cells.
+The greedy group starts with the term covering most bits and moves <em>all</em> shared conjuncts to the gate.
+This can put a late term on the clock path. The
+<a href="../../lhd/lhd_kernel_synth.cpp">driver</a> defaults to inference with a usable ICG ladder,
+16 bits and depth one. Disabling inference leaves explicit clock behavior to preserve.</li>
+<li><a href="../../pass/place/clock_network.cpp">Clock handoff</a> already supports merge, direct gate leaf,
+raise and <a href="../../pass/place/clock_clone.cpp">clone</a> trials. Their budgets default to zero.
+The initial tree disables these trials. Direct leaf candidates start at six flops in one chunk, and
+<a href="../../pass/place/clock_schedule.cpp">clone trials</a> operate on existing leaves after scheduling.
+The new decision is which functions and sink groups should become leaves during
+<a href="../../pass/place/pcrs/clock_tree.cpp">partitioning</a>. PCRS already builds a spatial tree.
+This proposal needs no new global H-tree generator.</li>
+<li>Record resolved <code>synth.clock.icg_fanout</code>. Auto can defer branch buffering to PCRS for
+placement, while an early export can partition the sinks before geometry is known. Reuse the
+<a href="../../pass/place/pcrs/README.md">clock census, leaf prediction, arrival bands, hold reserve
+and activity input</a>. Do not infer functional interchangeability from a census group alone.</li>
+</ul>
+
+<h3 id="paths">Where to look for missing BSYN work</h3>
+<p><a href="../../pass/synth/region_blast.cpp">Region blast</a> carries ICG enables as extra logic
+outputs. <a href="../../pass/synth/region_writer.cpp">Read-back</a> binds those outputs to the cell.
+The <a href="../../pass/timing/engine.cpp">timer</a> creates endpoints from clocked setup checks.
+<a href="../../synth/bsyn/backtiming.cpp">BSYN scoring</a> sees those endpoints.
+<a href="../../synth/bsyn/backsynth.cpp">Request generation</a> sorts by setup slack, traces up to 12
+finite paths per pass and limits the window search to 512. One drive and prefix search runs only on
+the first failing path. The separate <a href="../../pass/timing/logic_depth.cpp">structural depth report</a>
+excludes ICG and latch endpoints. A missing depth row cannot establish a skipped timing path.</p>
+<table>
+<thead><tr><th>Realization</th><th>Trace from the launch through enable logic to…</th></tr></thead>
+<tbody>
+<tr><td>Integrated gate</td><td>The characterized EN setup and hold checks relative to local CK. Check test enable where applicable. CK-to-GCLK delay alone provides no EN deadline.</td></tr>
+<tr><td>Discrete gate</td><td>The enable latch D at its closing edge, or the opposite-edge storage flop D with its actual phase budget. Check the fork and output gating safety separately.</td></tr>
+<tr><td>Register enable</td><td>The actual CE check if present, otherwise the mux select through to each D endpoint. Include the feedback and other shared readers.</td></tr>
+</tbody></table>
+
+<h3>Small controls already available</h3>
+<p>Unplaced experiments with one local executable (SHA-256 prefix <code>a0bee21406a28e22</code>).
+Use <a href="../../lhd/tests/sky130_fixture.py">seq_library</a> for Sky130HD with sequential cells,
+<code>synth.mapper=bsyn</code>, <code>synth.covers=false</code>, <code>synth.clock.gate=true</code>,
+<code>synth.clock.gate_min_bits=8</code>, <code>synth.clock.report=true</code> and
+<code>lhd.incremental=false</code>. Use a 2 ns clock, 0.30 ns data and control input delays and
+0.10 ns output delay. The wire model was Liberty wire load.</p>
+<ul>
+<li><a href="../../lhd/tests/clock_gate_chain.prp">cg_chain</a> had worst setup at <code>r2[5]:D</code>
+(+1029.6 ps). Moving only input <code>b</code> to 1.95 ns made the NAND–inverter path to
+<code>latch_112__icg:GATE</code> worst (−160.5 ps). BSYN reported −160.5 ps before and after,
+33 trials and zero commits across the design. This demonstrates a visible deadline. It does not
+identify which proposals targeted the enable or reproduce deep logic.</li>
+<li><a href="../../lhd/tests/clock_gate_share.v">clock_gate_share</a> mapped three ICGs. The 16-bit
+group’s enable was constant one in both BSYN and USYN, confirmed in the census and emitted Verilog.
+The other two gates each drove eight flops. BSYN with inference off had zero gates. The gated BSYN
+netlist proved <code>proven-full</code> against its source graph. The always-open group saves no clock edges.
+The cause is in <a href="../../graph/clock_gate.cpp">conjuncts_of</a>. The compiled enable is
+<code>rst==0 &amp; (en_b &amp; en_a)</code> and only one AND level is split, so the two registers appear to share just
+<code>rst==0</code>. ORing the reset back in gives a constant one.</li>
+</ul>
+
+<h2 id="fixture">A synthetic case that can distinguish the causes</h2>
+<p>Launch independent terms from flops on the parent clock. Feed a 32-bit bank with an early common
+term, a 16-stage priority decode and a per-lane residual. Use changing payloads with shallow data
+logic so the control dominates. Make one late operand enter near the bottom of a reducible chain.
+Compare an equivalent balanced form and a dependent priority chain. Verify actual mapped depth and
+sensitization after folding. Increase independent terms if optimization erases the stress case.</p>
+<ul>
+<li>Vary one factor at a time. Compare one region with a forced boundary, one sink group with two
+distant groups and an otherwise identical case with at least 12 competing data endpoints. Include
+an ordinary data consumer of the control. Verify each intended mapped form before comparing it.</li>
+<li>Exercise ICG, explicit latch-plus-gate, sampled enable and ungated feedback implementations.
+Use characterized setup and hold arcs. The <a href="../../lhd/tests/lhd_clock_gate_test.sh">existing
+inference test</a> disables timing and its ICG library has setup-only controls. Reuse the
+<a href="../../pass/timing/engine_test.cpp">gate timing tests</a> for missing-check and phase cases.</li>
+<li>Drive reset while disabled, a stopped outer clock, wake-up, feedback from a gated flop, and scan
+override. Include a library without an eligible ICG. Test disallowed edits with a missing hold arc,
+fixed gate and cross-home discrete fork. Keep all regression inputs in this repository.</li>
+</ul>
+
+<h2 id="cts">Ideas from the local CTS implementations</h2>
+<h3>OpenROAD <code>a23c06afea</code></h3>
+<p>In <code>openroad/cts/src/TritonCTS.cpp</code>, <code>predictSinkClusters</code> previews groups without
+cloning. <code>registerClockPins</code> restricts the transformation to movable gates with suitable
+private loads. <code>partitionClockPins</code> bisects along the longer axis until groups fit.
+<code>splitClockGatesToClusters</code> runs before tree construction.
+<code>HTreeBuilder.cpp</code> separates gate sinks from ordinary first-level clustering, so the parent
+tree drives the gate directly. Equivalent gate sizing estimates wire and pin load. Borrow the shared
+prediction and construction step, then apply PCRS’s electrical, placement and propagated timing checks.</p>
+<p>Separately, <code>openroad/cgt/src/ClockGating.cpp</code> reuses accepted conditions, screens by
+simulation and checks with SAT before reducing the condition set. Use that order for cheap candidates
+in C. A local no-change proof covers a held value. Discarding a different value needs a proof about
+future observation.</p>
+<h3>RustEDA/modules/RustROAD <code>8d17fbb</code></h3>
+<p><code>crates/rustroad-workspace/src/clock.rs</code> offers Hilbert ordering, per-level fanout and
+drive, placement-seed reuse and <code>root_at_driver</code>. Compare Hilbert grouping with PCRS’s
+spatial split at fixed membership limits, especially around macros. Try a driver-side root on the
+remaining shared subtree where an ICG is weak. Compare with PCRS’s existing source-buffer choice.</p>
+<p><code>single_driver_clock_gate_root</code> requires one signal input and one output, so it cannot
+discover an ordinary CK+EN gate. <code>crates/rustroad-resizer/src/family.rs</code> excludes clock
+gates from generic resizing. Borrow the multi-corner check pattern in
+<code>crates/rustroad-cli/tests/resize.rs</code> for setup improvements with hold reserve.
+Use a dedicated Liberty-equivalence test for ICG swaps.</p>
+
+<h2 id="checks">Acceptance and comparison</h2>
+<ol>
+<li><strong>Prove behavior first.</strong> In qualification, require full sequential equivalence
+against the original for the ungated, factored, partially restored and final emitted designs.
+Use an observation-based miter when optional payload bits may differ. Compare all visible outputs
+and effects over time, including future valid cycles. Extend the
+<a href="../../lhd/tests/lhd_lec_pcrs_gate_edits.py">PCRS gate-edit proof</a> to actual selected
+netlists. Pair it with phase and pulse checks. A timeout, bounded result, unsupported model or
+unexplained state mismatch blocks acceptance. Keep the previous verified design.</li>
+<li><strong>Isolate the gain.</strong> Compare inference off, current inference, current PCRS trials,
+BSYN control optimization alone, joint leaf construction alone and the combined flow with fallback.
+Use the same build, library, SDC, partition settings, loads, activity, seed, work and area budgets.
+For topology trials hold placed flop coordinates fixed first, then repeat full placement. Record
+any changes in membership. Compare mapped timing, propagated post-CTS timing and routed RC separately.</li>
+<li><strong>Protect timing.</strong> Compare setup and hold WNS/TNS, violating counts and per-pin
+slack by corner and edge. Map each removed gate check to its restored D or CE obligations, and each
+clone to its original controls. Require complete coverage, no new failures, no worse existing violations,
+the PCRS hold reserve, clock-arrival bounds and legal slew, load, fanout and pulse width.
+Report skew, insertion, enable depth and wire length. Reject unverified timing for these edits.</li>
+<li><strong>Measure useful gating.</strong> Count edges actually suppressed per leaf on matched traces.
+Compare switched capacitance of trunk, gated branches, flops, extra ICG inputs, enable logic, buffers
+and restored muxes. Label estimates and unknown activity. A gate count or default activity is insufficient
+evidence of power saved. Favor frequency, then savings at comparable area and density. Report wall time,
+CPU time and peak memory, including rollback costs.</li>
+<li><strong>Verify the handoff.</strong> Require legal placement, consistent exported connectivity,
+zero opens and clean detailed-route checks for a physical win. Confirm deterministic cold and warm
+decisions and invalidation after a one-bit enable edit. Run focused tests and
+<code>bazel test --config=all //...</code> for the implementation. Store logs and measurements under
+<code>repros/</code>.</li>
+</ol>
+</main>
+<footer>LiveHD TODO · 2c-cgate</footer>
+</body>
+</html>
