@@ -789,7 +789,7 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
       if (std::ranges::find(order, out.cuts[k - 1].lower) >= lo && std::ranges::find(order, c.upper) <= hi) {
         c.below.stack = false;
         if (!c.below.same_net) {
-          c.below.same_net.emplace();
+          c.below.same_net = ph::Cut_cross_spacing::Distances{};
         }
       }
     }
