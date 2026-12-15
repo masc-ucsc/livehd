@@ -1959,7 +1959,10 @@ uint64_t forward_kind_key(const Side& s, const hhds::Node_class& node) {
   return s.blackbox_subs && is_anonymous_sub(node) ? hcombine(k, sub_iface_key(node)) : k;
 }
 
-Side analyze(hhds::Graph* g, const Semdiff_options& opts, const absl::flat_hash_map<hhds::Class_index, uint64_t>* state_seeds = nullptr) {
+// Only a two-sided comparison needs the sets of candidate matches. Cache
+// digests consume the per-node signatures and the traversal order directly.
+Side analyze(hhds::Graph* g, const Semdiff_options& opts, const absl::flat_hash_map<hhds::Class_index, uint64_t>* state_seeds = nullptr,
+             bool collect_matches = true) {
   Side s;
   s.g = g;
   s.matching_io_names = opts.matching_io_names;
@@ -1988,86 +1991,49 @@ Side analyze(hhds::Graph* g, const Semdiff_options& opts, const absl::flat_hash_
     }
   }
 
-  // ---- Forward pass: inputs/consts -> outputs (topological). A node is ready
-  // when every fanin signal already has a forward signature.
-  for (auto node : g->body().nodes(hhds::Node_order::forward)) {
-    if (identity_get_mask_input(node)) {
-      s.transparent.push_back(node);
-      continue;
-    }
-    s.order.push_back(node);
-    auto ci = node.get_class_index();
-
-    if (s.fsig.contains(ci)) {  // pre-seeded state cell
-      s.fvals.insert(s.fsig[ci]);
-      continue;
-    }
-    if (is_persistent_state(node)) {
-      continue;  // unseeded state cell => forward frontier
-    }
-
+  // A bit-level DAG can contain word-level cycles, leaving some fanins
+  // unavailable on the first traversal. Only those nodes need another visit.
+  const auto sign_forward = [&](const hhds::Node_class& node) {
     absl::flat_hash_map<int, std::vector<uint64_t>> by_port;
+    const auto op = gu::type_op_of(node);
     const bool ready = for_each_inp_operand(node, [&](const hhds::Pin_class& sink, const hhds::Pin_class& driver) {
       uint64_t dsig = 0;
       if (!resolve_driver(s, driver, dsig)) {
         return false;
       }
-      by_port[Ntype::sink_bank(gu::type_op_of(node), sink.get_port_id())].push_back(dsig);
+      by_port[Ntype::sink_bank(op, sink.get_port_id())].push_back(dsig);
       return true;
     });
-    if (!ready) {
-      continue;  // past a frontier => no forward signature
+    if (ready) {
+      const auto h = fold_operands(forward_kind_key(s, node), by_port);
+      s.fsig.emplace(node.get_class_index(), h);
+      if (collect_matches) {
+        s.fvals.insert(h);
+      }
     }
-    uint64_t h = fold_operands(forward_kind_key(s, node), by_port);
-    s.fsig[ci] = h;
-    s.fvals.insert(h);
+    return ready;
+  };
+  std::vector<hhds::Node_class> pending;
+  for (auto node : g->body().nodes(hhds::Node_order::forward)) {
+    if (identity_get_mask_input(node)) {
+      if (collect_matches) {
+        s.transparent.push_back(node);
+      }
+      continue;
+    }
+    s.order.push_back(node);
+    if (auto seeded = s.fsig.find(node.get_class_index()); seeded != s.fsig.end()) {
+      if (collect_matches) {
+        s.fvals.insert(seeded->second);
+      }
+    } else if (!is_persistent_state(node) && !sign_forward(node)) {
+      pending.push_back(node);
+    }
   }
 
-  // ---- Forward fixpoint. forward_class emits in the WORD-LEVEL graph's order,
-  // which can be cyclic even when the region is acyclic once cut points (seeded
-  // Subs / state cells) act as sources -- e.g. a packed struct read+written by
-  // disjoint Get_mask/Set_mask ranges is a word-level self-loop but a bit-level
-  // DAG. In that order a node may be visited before its fanin was signed and left
-  // a frontier, spuriously stranding its (and its cone's) obligations as
-  // cut_unknown. Re-sweep until no new signature appears: an order-only frontier
-  // resolves once its inputs are ready; a node in a GENUINE combinational loop
-  // never does and correctly stays a frontier. The result is order-invariant
-  // (each fsig is a pure fold of its inputs' fsigs), so both compare sides
-  // converge identically. The cap MUST scale with node count: a chain visited in
-  // reverse by forward_class resolves one node per sweep, so up to |order| sweeps
-  // are needed; a fixed cap would stop two same-structure sides at DIFFERENT
-  // partial states (different nid order) and desync their decidability. The
-  // no-change break is the real terminator (monotone: sweeps only add fsigs); +8
-  // is slack.
-  for (size_t iter = 0, cap = s.order.size() + 8; iter < cap; ++iter) {
-    bool changed = false;
-    for (const auto& node : s.order) {
-      auto ci = node.get_class_index();
-      if (s.fsig.contains(ci)) {
-        continue;
-      }
-      if (is_persistent_state(node)) {
-        continue;  // const already signed; unseeded state is a real frontier
-      }
-      absl::flat_hash_map<int, std::vector<uint64_t>> by_port;
-      const bool ready = for_each_inp_operand(node, [&](const hhds::Pin_class& sink, const hhds::Pin_class& driver) {
-        uint64_t dsig = 0;
-        if (!resolve_driver(s, driver, dsig)) {
-          return false;
-        }
-        by_port[Ntype::sink_bank(gu::type_op_of(node), sink.get_port_id())].push_back(dsig);
-        return true;
-      });
-      if (!ready) {
-        continue;
-      }
-      s.fsig[ci] = fold_operands(forward_kind_key(s, node), by_port);
-      s.fvals.insert(s.fsig[ci]);
-      changed = true;
-    }
-    if (!changed) {
-      break;
-    }
+  // Preserve forward order on each sweep. Each successful sweep removes
+  // at least one node. A genuine loop stops when no signature can be added.
+  while (!pending.empty() && std::erase_if(pending, sign_forward) != 0) {
   }
 
   // ---- Backward pass: outputs -> inputs (reverse topological). A node is ready
@@ -2076,8 +2042,10 @@ Side analyze(hhds::Graph* g, const Semdiff_options& opts, const absl::flat_hash_
     auto node = *it;
     auto ci = node.get_class_index();
 
-    if (s.bsig.contains(ci)) {  // pre-seeded state cell
-      s.bvals.insert(s.bsig[ci]);
+    if (auto seeded = s.bsig.find(ci); seeded != s.bsig.end()) {
+      if (collect_matches) {
+        s.bvals.insert(seeded->second);
+      }
       continue;
     }
     if (is_persistent_state(node)) {
@@ -2111,7 +2079,9 @@ Side analyze(hhds::Graph* g, const Semdiff_options& opts, const absl::flat_hash_
     }
     uint64_t h = fold_operands(node_kind_key(node), by_port);
     s.bsig[ci] = h;
-    s.bvals.insert(h);
+    if (collect_matches) {
+      s.bvals.insert(h);
+    }
   }
 
   return s;
@@ -3778,15 +3748,6 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
     return d;
   }
 
-  // Refuse anonymous state cells up front (see semdiff.hpp): their state_key
-  // falls back to the per-run debug nid, which is neither stable across
-  // processes nor safely replaceable by a constant.
-  for (auto node : g->body().nodes(hhds::Node_order::forward)) {
-    if (!snapshot && is_persistent_state(node) && state_key(g, node).starts_with("f:")) {
-      return d;  // valid=false — not digestable, callers skip the cache
-    }
-  }
-
   Semdiff_options opts;
   opts.matching_names = true;  // state cells keyed by hierarchical name — lec's
   opts.matching_io_names = matching_io_names;
@@ -3823,7 +3784,11 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
   for (auto node : g->body().nodes(hhds::Node_order::forward)) {
     const auto op = gu::type_op_of(node);
     if (is_persistent_state(node)) {
-      seeds.emplace(node.get_class_index(), hcombine(hstr("\x01state"), hstr(state_key(g, node))));
+      const auto key = state_key(g, node);
+      if (!snapshot && key.starts_with("f:")) {
+        return {};  // anonymous state has only a snapshot-local debug nid
+      }
+      seeds.emplace(node.get_class_index(), hcombine(hstr("\x01state"), hstr(key)));
     } else if (op == Ntype_op::Sub) {
       uint64_t seed = 0;
       if (!node.get_name().empty()) {
@@ -3837,7 +3802,7 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
       }
     }
   }
-  Side s = analyze(g, opts, &seeds);
+  Side s = analyze(g, opts, &seeds, /*collect_matches=*/false);
   // A persisted copy has the same node indices as the source graph. Where a
   // feedback cone has no canonical forward identity, use that local index and
   // fold *all* incoming edges below. This identity is private to the compile
@@ -3852,7 +3817,7 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
       }
     }
     if (seeds.size() != seeded) {
-      s = analyze(g, opts, &seeds);
+      s = analyze(g, opts, &seeds, /*collect_matches=*/false);
     }
   }
 
