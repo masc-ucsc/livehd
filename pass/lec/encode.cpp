@@ -301,6 +301,42 @@ static Clock_cell_use<Pin> clock_cell_on(Pin p) {
   return r;
 }
 
+// The enable of a spelled-out clock gate on a Memory's clock_pin: `clk & en`
+// (width masks peeled) with exactly one operand resolving to a clock input and
+// exactly one other non-constant operand. Invalid when the clock is any other
+// shape, including an AND of two clocks or of a clock and several enables.
+template <typename Pin>
+static Pin memory_icg_enable(Pin p) {
+  p = peel_clock_width(p);
+  if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p) || !resolve_clk_input(p).is_invalid()) {
+    return {};
+  }
+  auto n = p.get_master_node();
+  if (gu::type_op_of(n) != Ntype_op::And) {
+    return {};
+  }
+  int clocks = 0;
+  Pin en;
+  int enables = 0;
+  for (const auto& sink : n.inp_sorted_pins()) {
+    for (const auto& driver : sink.get_driver_pins()) {
+      if (driver.is_const()) {
+        if (driver.is_known_false()) {
+          return {};  // a clock ANDed with 0 never commits: not an ICG
+        }
+        continue;
+      }
+      if (!resolve_clk_input(driver).is_invalid()) {
+        ++clocks;
+      } else {
+        en = driver;
+        ++enables;
+      }
+    }
+  }
+  return clocks == 1 && enables == 1 ? en : Pin{};
+}
+
 // Guard-side classifier for a Memory's clock_pin driver: TRUE iff nothing in
 // the clock's shape contradicts the "every write lands once per step" model.
 // Acceptable lanes: unconnected, a constant (a tied-off port), a graph clock
@@ -2087,6 +2123,17 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             }
             // invalid => an identity cell: commits every step
             mc.commit_en[mc.clocks.single ? 0 : static_cast<size_t>(raw) / Ntype::Memory_port_stride] = cc.en;
+            continue;
+          }
+          // A spelled-out ICG, `clk & en` (a mapped netlist's latch-based gate
+          // reaches here as And(clock input, latch Q)): the same contract as a
+          // Clock_cell -- the write commits on the reference edge iff `en`
+          // holds this step -- and the same fold the flops get (the And-ICG
+          // branch of the next-state encoding). Exactly one operand must be a
+          // clock input and exactly one other non-constant operand the enable;
+          // any other shape still falls through to the refusal below.
+          if (auto en = memory_icg_enable(driver); !en.is_invalid()) {
+            mc.commit_en[mc.clocks.single ? 0 : static_cast<size_t>(raw) / Ntype::Memory_port_stride] = en;
             continue;
           }
           if (!memory_clock_shape_ok(driver)) {
