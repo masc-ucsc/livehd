@@ -3155,7 +3155,7 @@ sh_test(
     timeout = "moderate",
     srcs = ["lhd_flow_steps_smoke.py"],
     data = [
-        "//inou/lefdef:test_data",
+        "//tech/lhdfake2n:base",
         "//lhd",
     ],
 )
@@ -3168,7 +3168,7 @@ sh_test(
     timeout = "moderate",
     srcs = ["lhd_flow_steps_route_smoke.py"],
     data = [
-        "//inou/lefdef:test_data",
+        "//tech/lhdfake2n:base",
         "//lhd",
     ],
 )
@@ -3193,7 +3193,7 @@ sh_test(
     timeout = "moderate",
     srcs = ["lhd_flow_steps_placed_smoke.py"],
     data = [
-        "//inou/lefdef:test_data",
+        "//tech/lhdfake2n:base",
         "//lhd",
     ],
 )
@@ -3206,7 +3206,7 @@ sh_test(
     timeout = "moderate",
     srcs = ["lhd_flow_steps_rest_smoke.py"],
     data = [
-        "//inou/lefdef:test_data",
+        "//tech/lhdfake2n:base",
         "//lhd",
     ],
 )
@@ -3260,7 +3260,7 @@ sh_test(
     name = "lhd_unplaced_wire_smoke",
     size = "small",
     srcs = ["lhd_unplaced_wire_smoke.py"],
-    data = ["//inou/lefdef:test_data", "//lhd"],
+    data = ["//tech/lhdfake2n:base", "//lhd"],
 )
 
 # Exercise SDC loops, multiple clocks, exceptions and driving cells through both placement timers.
@@ -3270,7 +3270,7 @@ sh_test(
     timeout = "short",
     srcs = ["lhd_fast_timing_sdc_smoke.py"],
     data = [
-        "//inou/lefdef:test_data",
+        "//tech/lhdfake2n:base",
         "//lhd",
     ],
 )

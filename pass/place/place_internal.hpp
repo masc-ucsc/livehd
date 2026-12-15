@@ -162,6 +162,7 @@ void resolve_macro_halo_in_place(Options& options, double row_height);          
 // effective_halo of options whose macro halo is macro_halo.
 std::pair<double, double> effective_halo(const Options& options, std::pair<double, double> macro_halo);                                             // place.cpp
 int64_t macro_halo(double microns, int64_t dbu, int64_t pitch);                                                                                     // place.cpp
+void budget_planned_grid(const ph::Technology&, const ph::Floorplan&, const ph::Tech_profile*, Legroute_power&);
 const ph::Tech_profile& placement_tech_profile(const ph::Technology& tech, const Options& options);                                                 // place.cpp
 std::shared_ptr<hhds::GraphIO> constant_cell_io(hhds::GraphLibrary& library, const std::string& master_name, const liberty::Constant_cell* model);  // place.cpp
 std::string pin_name(Pin pin);                                                                                                                      // place.cpp

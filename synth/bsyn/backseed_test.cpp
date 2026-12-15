@@ -94,8 +94,8 @@ TEST(Backseed, CompleteBoundary) {
 }
 
 // Every stage of a priority chain is read, so every stage is a boundary of the balance and the last one keeps
-// the length of the chain. A duplication allowance lets the deepest path cross those boundaries.
-TEST(Backseed, DuplicationShortensASharedChain) {
+// the length of the chain. A short chain gets no prefix network and no gate is copied to shorten it.
+TEST(Backseed, ShortSharedChainKeepsItsGates) {
   Lnet net;
   std::vector<synth::Lid> in;
   for (unsigned i = 0; i < 6; ++i) {
@@ -121,24 +121,17 @@ TEST(Backseed, DuplicationShortensASharedChain) {
     return level[g.outputs.front() / 2];
   };
   auto lib = tmap::test::library_of(tmap::test::rich_library());
-  const std::vector<uint64_t> inputs(tmap::kVar.begin(), tmap::kVar.begin() + 6);
-  std::vector<uint64_t> expected;
-  for (uint32_t duplication : {0u, 64u}) {
+  for (const auto chains : {usyn::Chain_prefix::ripple, usyn::Chain_prefix::brent}) {
     usyn::Budget work{usyn::unlimited_work};
     std::string why;
-    auto seed = build_backseed(net, table, true, "balanced", work, why, duplication);
+    auto seed = build_backseed(net, table, true, "balanced", work, why, chains);
     ASSERT_TRUE(seed) << why;
-    const auto values = tmap::test::simulate(seed->subject, inputs);
     auto mapped = map(seed->subject, lib, {});
     ASSERT_TRUE(mapped.ok) << mapped.reason;
     EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
-    if (!duplication) {
-      expected = values;
-      EXPECT_EQ(depth(seed->subject), 4u);
-    } else {
-      EXPECT_EQ(values, expected);
-      EXPECT_EQ(depth(seed->subject), 3u);
-    }
+    EXPECT_EQ(seed->chains, 0u);
+    EXPECT_EQ(depth(seed->subject), 4u);
+    EXPECT_EQ(std::ranges::count(seed->subject.nodes, tmap::Subject::Kind::and2, &tmap::Subject::Node::kind), 4);
   }
 }
 
@@ -163,7 +156,7 @@ TEST(Backseed, PrefixNetworkServesAChainReadAtEveryStage) {
   for (const auto chains : {usyn::Chain_prefix::ripple, usyn::Chain_prefix::brent, usyn::Chain_prefix::sklansky, usyn::Chain_prefix::kogge}) {
     usyn::Budget work{usyn::unlimited_work};
     std::string why;
-    auto seed = build_backseed(net, table, true, "balanced", work, why, 0, chains);
+    auto seed = build_backseed(net, table, true, "balanced", work, why, chains);
     ASSERT_TRUE(seed) << why;
     const auto& g = seed->subject;
     std::vector<unsigned> level(g.nodes.size());

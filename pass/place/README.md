@@ -1622,10 +1622,35 @@ QoR reports `estimated_macros`; OpenTimer reports
 zero and data/address captures at the clock boundary, with external wire RC and
 no internal memory delay. This does not provide characterized memory timing.
 
-An initialized, resetless flop that stays native also gets a physical proxy.
-Its footprint estimates the area of the equivalent number of library flop bits.
-The saved graph and emitted Verilog keep the power-on value. The proxy
-supplies placement geometry without a characterized startup or timing model.
+The synthesis driver checks physical clock sinks before placement. A
+resetless register with a known startup value requires a matching Liberty
+`livehd_power_on` guarantee. A native register with no physical implementation
+stops the handoff. `synth.drop_init=true` explicitly permits losing a startup
+value and emits `dff-init-dropped` for affected bits. The memory proxy mode
+above remains available for geometry estimates.
+
+Fresh floorplans reserve separate bands for used CORE sites on a common
+placement lattice. Multi-row anchors must fit consecutive rows with legal
+orientations, power rails and access. A technology may supply extra access
+constraints with `--set synth.place.row_patterns=REG=HV,BANK=HVH`. List one
+horizontal or vertical access class per local row, bottom first. The first
+row for each site is horizontal and successive rows alternate. A flipped
+cell reverses the local row order. The automatic boundary-pin and bus-order
+mesh yields to multi-row anchoring and records the reason in diagnostics.
+
+`synth.clock.tree.cells` optionally restricts CTS to a comma-separated list
+of Liberty master names. Row eligibility, pin access, characterization and
+usage restrictions still apply. With only inverting drivers available, CTS
+uses pairs to deliver the original polarity.
+
+For a pre-detail checkpoint, use `--set synth.route=true --until global_router`.
+In `--result-json`, `steps.stopped_after` records the completed stage.
+`qor.place.global_route` records the real-capacity verdict, violations,
+power-grid budget, untied loads, planned and inserted tree roots and WNS
+when constrained. The verdict can be `passed`, `failed` or `not_checked`.
+A failed gate can write a checkpoint with buffer realization blocked.
+After late insertion the report retains the pre-edit verdict and checks the
+changed design again. Detailed routing has its own result.
 
 Full placement uses slack-weighted placement by default
 (`synth.place.timing_driven=true`). Set it to `false` for geometric/debug

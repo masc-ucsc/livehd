@@ -1,0 +1,105 @@
+# lhdfake2n
+
+Use this synthetic technology for technology-independent synthesis, timing,
+placement and routing regressions. All views come from [generate.py](generate.py).
+It runs with the Python standard library and has no external PDK inputs.
+
+```sh
+bazel build -c opt //lhd //tech/lhdfake2n:all
+bazel test -c opt --config=all //tech/lhdfake2n:all //pass/route:lhdfake2n_smoke
+```
+
+In a Bazel test, add `//tech/lhdfake2n:base` to `data` and open
+`tech/lhdfake2n/base/cells.lib`, `tech.lef` and `cells.lef` in that directory.
+Read the technology LEF first. For an independent copy with another naming seed,
+run `python3 tech/lhdfake2n/generate.py /tmp/mycells --profile mixed --seed 47`.
+
+| Target | Masters | Intended use |
+| --- | ---: | --- |
+| `base` | 49 | Single-height cells, four usable buffer strengths, two timing engines and full flow replay |
+| `single` | 46 | B17 is the sole usable noninverting single-output buffer |
+| `tall` | 54 | B99 spans two rows and eight sites. B06 spans eight rows and sixteen sites. BANK4 holds four bits in three rows. POR0 and POR1 guarantee startup values. |
+| `tracks` | 52 | One placement row equals one 28 nm M2 pitch. B99, B06 and BANK4 span two, eight and three routing tracks. Ordinary logic spans six tracks. |
+| `mixed` | 51 | B06 spans two reed rows and FD2 spans two fern rows. Both sites have the same dimensions. Only M1 through M3 have a one-via stack limit. |
+| `renamed` | 51 | The mixed case with seed 19. Master and site names change and cell declarations are reordered. |
+
+Each target generates the three library views above, functional Verilog in
+`cells.v`, and one five-instance circuit as mapped `lane.v`, placed `lane.def`
+and a 500 ps constraint in `lane.sdc`. The mapped and placed forms share a
+connectivity description. The DEF supplies legal row bands, tracks and M4 ports.
+The Verilog lets the tool generate its own rows.
+
+## Reproduce fresh floorplan generation
+
+Run from the repository root after building. Change `mixed` to `base` for the
+single-height control or `renamed` to repeat with opaque names.
+
+```sh
+t=bazel-bin/tech/lhdfake2n/mixed
+bazel-bin/lhd/lhd synth "$t/lane.v" --top lane --workdir "$(mktemp -d)" \
+  --set synth.input_mapped=true --set compile.slang.liberty_cells=true \
+  --set synth.liberty="$t/cells.lib" --set synth.lef="$t/tech.lef,$t/cells.lef" \
+  --set synth.sdc="$t/lane.sdc" --set synth.place=true --set synth.place.legalize=true
+```
+
+The generated DEF has separate row bands for reed and fern. In the mapped
+example, optimization may bypass the output buffer. The fresh-floorplan
+test puts it on the clock branch to exercise both multi-row masters together.
+Use `--set synth.route=true --until global_router` for the global routing
+checkpoint. Read `qor.place.global_route.verdict` in the result JSON to check
+real capacity independently of the step status.
+
+## What the regressions measure
+
+- `rows_smoke` checks the generated site, orientation and placement grid for
+  both naming schemes. It exercises three-row access metadata, catches
+  impossible heights and access patterns, and runs a mixed-height register
+  bus through the automatic mesh fallback and global routing.
+- `clocks_smoke` follows inverter paths from all 32 sinks to the clock
+  input. It checks a single-size library, a missing site, a forbidden
+  master and a tree with both two-row and eight-row buffers. In `tall`,
+  eight FD2 clock pins total 40 fF before wire load.
+- `startup_smoke` maps four initialized bits through each enabled mapper,
+  tests a missing startup guarantee, exercises explicit init dropping and
+  checks failures for missing physical and timing pins.
+- `capacity_smoke` checks one overflowing edge with no disconnected nets.
+  A second pair of runs checks the same planned tree with insertion blocked
+  by capacity and with successful insertion and a fresh capacity verdict.
+
+* [views_smoke.cpp](views_smoke.cpp) checks the footprint area, direction and
+  clock binding of every Liberty cell against LEF. It checks horizontal
+  ROWPATTERN phase and orientation, and blocks the only access point of one
+  HA pin with a neighbouring cut while leaving the other pin accessible.
+* [logic_smoke.py](logic_smoke.py) proves instantiated AND8, FA and HA against
+  independent RTL using both Verilog and Liberty models. It proves the synthesized
+  implementations for USYN, BSYN and (when enabled) ABC too. A virtual
+  clock constrains the combinational logic for backward search. The mapper
+  may decompose a function. A separate mapped
+  import checks clocked STA through the HA sum output under each profile.
+* [lhdfake2n_smoke.cpp](../../pass/route/lhdfake2n_smoke.cpp) displaces the two
+  double-height cells, checks rail phase and site compatibility, and removes
+  one required row to test atomic rejection. It then routes the original DEF,
+  checks all eight nets and reads back the vias. C2 has a parallel enclosure
+  and a spacing table against C1. The router must use the padded landing.
+  M4 needs two cuts from below, so only the upright bar class qualifies.
+  The deck also includes a width-qualified EXCEPTEXTRACUT enclosure, end-of-line
+  rules, a cut obstruction, split pin shapes and a PRL spacing table.
+  [The focused cut tests](../../pass/route/cut_rules_route_test.cpp) isolate
+  individual rule variants.
+
+At a 16 ps input slew the lowest rising delays among permitted buffers are
+9 ps for B17 at 1 fF, 14.2 ps for B03 at 4 fF, 24.6 ps for B99 at 16 fF
+and 37.4 ps for B06 at 48 fF. B00 beats all four but carries `dont_use`.
+The NAND2 B arc adds 18 ps and the FA sum adds 12 ps over carry. These are
+lookup checks. Physical eligibility and the actual choice made by CTS require
+a placed tree and its load.
+
+## Scale and limitations
+
+The public [GT2N platform used by HighTide](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/tree/3f8ab4ebeb3a886a88fc0774b176c77a18905718/flow/platforms/gt2n)
+informed the scale. The synthetic site is 48 by 168 nm with a 1 nm grid,
+six frontside metals, a 0.5 fF minimum inverter input and approximately
+0.1 fF/µm local wire capacitance. Cell geometry, functions, rules and 3 by 4
+slew/load tables are generated locally. There are no transistors or process
+models. Use the numbers for controlled comparisons within the fixture.
+Power pins model rail alignment. The placed example has no routed power grid.

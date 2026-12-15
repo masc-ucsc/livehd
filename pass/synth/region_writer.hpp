@@ -56,6 +56,7 @@ public:
     // Resetless power-on init values are dropped (plain DFF cell) instead of kept
     // on a native flop; synth.drop_init.
     bool drop_init = false;
+    const std::vector<liberty::Dff_cell>* startup = nullptr;
     // A region output reads the signal at the ROOT of the identity-buffer chain
     // that leads to it. The mapper sees every output as one unit load with one
     // required time, so a high-fanout net is buffered as a chain with the port

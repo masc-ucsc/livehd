@@ -794,6 +794,13 @@ std::optional<Dff_cell> parse_cell(const std::string& name, const std::string& b
   }
   Dff_cell c;
   c.name = name;
+  const auto startup = scalar_attr(top_level_only(body), "livehd_power_on");
+  if (!startup.empty()) {
+    if (is_async || (startup != "0" && startup != "1")) {
+      throw std::invalid_argument("livehd_power_on requires a plain FF and a Q value of 0 or 1: " + name);
+    }
+    c.power_on = startup == "1";
+  }
   c.d_pin = next_pin;
   c.clk_pin = clocked_on;
   c.q_pin = out_pin;
@@ -842,7 +849,7 @@ bool rank_less(const Dff_cell& a, const Dff_cell& b) {
 bool same_shape(const Dff_cell& a, const Dff_cell& b) {
   return a.d_pin == b.d_pin && a.clk_pin == b.clk_pin && a.q_pin == b.q_pin && a.q_inverted == b.q_inverted && a.reset0_pin == b.reset0_pin
          && a.reset0_low == b.reset0_low && a.reset1_pin == b.reset1_pin && a.reset1_low == b.reset1_low && a.both_value == b.both_value && a.latch == b.latch
-         && a.en_low == b.en_low;
+         && a.en_low == b.en_low && a.power_on == b.power_on;
 }
 
 // A `latch_posedge*` integrated clock gate (Icg_cell). The Liberty's
@@ -1989,6 +1996,7 @@ Cell_library::Cell_library(const std::string& lib_files, const std::set<std::str
                                                                               Drive_visitor{}};
   scan_liberty_text(contents, scan);
   auto& state = scan.get<Cell_scan_visitor>().out;
+  dont_use = std::move(state.dont_use);
   dffs = std::move(state.dffs);
   async_dffs = std::move(state.async);
   latches = std::move(state.latches);
@@ -2159,6 +2167,9 @@ Dff_selection select_cells(Cell_scan scan, std::string_view prefer) {
     for (const auto* candidates : {&scan.dffs, &scan.async}) {
       for (const auto& c : *candidates) {
         if (c.name == prefer) {
+          if (c.power_on >= 0) {
+            sel.startup.push_back(c);
+          }
           sel.base = c;
           sel.ladder.push_back(c);
           return sel;
@@ -2166,6 +2177,16 @@ Dff_selection select_cells(Cell_scan scan, std::string_view prefer) {
       }
     }
     return sel;
+  }
+  for (const auto& c : scan.dffs) {
+    if (c.power_on >= 0) {
+      sel.startup.push_back(c);
+    }
+  }
+  std::stable_sort(sel.startup.begin(), sel.startup.end(), rank_less);
+  // Keep startup-only variants out of ordinary drive substitutions.
+  if (sel.startup.size() < scan.dffs.size()) {
+    std::erase_if(scan.dffs, [](const auto& c) { return c.power_on >= 0; });
   }
   // A library such as GT2n has only clear/preset flops. The region writer
   // holds every unused control inactive for a plain register.
@@ -2199,6 +2220,9 @@ std::vector<Dff_cell> selection_cells(const Dff_selection& sel) {
     add(*sel.base);
   }
   for (const auto& c : sel.ladder) {
+    add(c);
+  }
+  for (const auto& c : sel.startup) {
     add(c);
   }
   for (const auto& l : sel.areset_ladder) {
@@ -2240,11 +2264,18 @@ std::string dff_descriptor(const Dff_cell& dff) {
     return std::format("{}:{}:{}{}:{}:{}:latch:r0={}{}:r1={}{}", dff.name, dff.d_pin, dff.en_low ? "!" : "", dff.clk_pin, dff.q_pin, dff.q_inverted ? 1 : 0,
                        dff.reset0_pin, dff.reset0_low ? "/L" : "", dff.reset1_pin, dff.reset1_low ? "/L" : "");
   }
-  return std::format("{}:{}:{}:{}:{}", dff.name, dff.d_pin, dff.clk_pin, dff.q_pin, dff.q_inverted ? 1 : 0);
+  auto key = std::format("{}:{}:{}:{}:{}", dff.name, dff.d_pin, dff.clk_pin, dff.q_pin, dff.q_inverted ? 1 : 0);
+  if (dff.power_on >= 0) {
+    key += std::format(":init={}", dff.power_on);
+  }
+  return key;
 }
 
 std::string dff_selection_descriptor(const Dff_selection& sel, std::string_view fallback) {
   std::string d = sel.base.has_value() ? dff_descriptor(*sel.base) : std::string{fallback};
+  for (const auto& c : sel.startup) {
+    d += "|startup=" + dff_descriptor(c);
+  }
   for (int v = 0; v < 2; ++v) {
     if (sel.areset_ladder[v].empty()) {
       continue;
@@ -2415,6 +2446,9 @@ void emit_dff_model(hhds::GraphLibrary& outlib, const Dff_cell& dff) {
     gu::set_unsign(din);
   }
   din.connect_sink(gu::setup_sink_by_name(F, "din"));
+  if (dff.power_on >= 0) {
+    gu::create_const(*body, *Dlop::create_integer(dff.power_on)).connect_sink(gu::setup_sink_by_name(F, "initial"));
+  }
   if (dff.is_async()) {
     // The state is the q_pin value (see above), and reset0/reset1 are stated in
     // q_pin terms, so the reset loads the forced value straight into the state.

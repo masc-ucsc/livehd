@@ -67,10 +67,8 @@ still apply when generating the individual operations.
   architecture: Brent-Kung for automatic and `brent`, Kogge-Stone for
   `prefix`, Sklansky for `sklansky`, and the chain as written for the
   ripple kinds. `pass.usyn.backsynth_prefix=false` keeps every chain as
-  written. A duplication allowance
-  (`pass.usyn.backsynth_dup_limit`, 0 by default) lets the deepest paths
-  cross the remaining shared nodes at the cost of the gates copied. See
-  [Seed alternatives](#seed-alternatives). An XAG value, a subject literal and a particular
+  written. The other shared nodes stay boundaries: a direct seed copies no
+  gate. See [Copies](#copies). An XAG value, a subject literal and a particular
   physical producer are distinct. The reverse translation includes expanded
   XORs and inner cells introduced by the native peephole pass.
 * `backrequest.cpp` builds a bounded set of actual cells for a truth table
@@ -118,8 +116,9 @@ still apply when generating the individual operations.
   Only cells whose last reader has gone can disappear. The normal fanout
   trees and sizing precede these trials. All readers, setup and hold floors,
   modeled tree loads, loops and timing coverage participate in full timing.
-  A journal ranks eligible single-occurrence splits after comparison with
-  a rebuild. Virtual trees, placed wires and multiple corners use rebuilds.
+  A journal times eligible single-occurrence splits to rank them. A net that
+  is or would become a virtual tree, placed wires and multiple corners use
+  rebuilds.
 * For growth, require a worst-slack improvement and nondecreasing TNS.
   Re-evaluate the seed and incumbent at the proposed spacing. A passing
   endpoint must stay passing. By default a failing endpoint keeps the lower of its
@@ -150,6 +149,8 @@ search alone selects the direct balanced seed.
 | `max_area` | Optional hard Liberty area limit on accepted edits. Zero disables it. |
 | `strict` | Protect unstretched failing setup slacks. |
 | `critical_band_percent` | Protect 5% of each endpoint’s setup budget above WNS by default (range 0–100). Allow trades beyond the band when both WNS and TNS improve. Zero disables these trades. `strict=true` takes precedence. |
+| `critical_band_passing` | `false` by default. `true` lets an endpoint that meets its requirement trade slack by the same band, under the same two conditions. |
+| `price_copies` | Defaults to `true`. Charge each reader split for its area and rank by what is left. See [Copies](#copies). With `false`, rank without the area charge when a full rebuild confirms the journal estimate. |
 | `tie` | `true` by default: offer a proposal in front of every endpoint as late as its own, in one transaction. `false` times every proposal alone. |
 | `quadratic_percent` | Quadratic share of unplaced wire delay, 40 by default. A length ratio s scales wire C by s and delay by s × (1 + 0.4 × (s − 1)). |
 | `def` | Optional prior placement DEF with `synth.lef`. Use matching pin positions and 15 inverse-fanout-weighted sweeps for missing cells. Estimate displacement along each axis from changes in local area. |
@@ -167,13 +168,32 @@ For each reference separately, freeze the band edge at
 that edge may trade slack down to the edge if both WNS and TNS improve.
 For example, with 5% and −100 ps WNS, the edge is −60 ps for an 800 ps
 budget and −80 ps for a half cycle of 400 ps. No passing endpoint can
-become late. Use `--set synth.backsynth.critical_band_percent=0` to disable the trade. Strict mode takes precedence.
+become late, unless `critical_band_passing=true` gives it the same edge. Use `--set synth.backsynth.critical_band_percent=0` to disable the trade. Strict mode takes precedence.
 
 The existing spacing allowance remains independent. Hold, coverage,
 fanout and explicit area checks still apply. The comparison uses the
 original design and the current winner. It grants no credit for presumed
 RC improvement. See the [ASAP7 comparison](critical_band_asap7.md) for
 the earlier fixed-width study and the percentage reruns.
+
+## Copies
+
+Logic is copied in one place, the window search, as one timed transaction per
+copy. There is no limit on the number of copies. A copy has to earn its area.
+
+One spacing control before the first round times the unchanged design spread
+over 1% more area. The worst slack it loses, per unit of relative area, is the
+exchange rate of that design and target. It needs no tuning for the design
+size, as a cell is a smaller share of a larger design.
+
+Each round journals up to 64 reader splits at fixed spacing and charges each
+one its own area at that rate. A split that then does not improve the worst
+slack is dropped before it takes a trial. The others are tried in the order of
+what they leave. The rate only filters and orders: each trial is still timed
+and accepted as any other edit. These journal timings are not timer calls of
+the budget. A split the journal cannot time keeps its structural order.
+`--stats` prints the rate (`area_price`, ps for the whole area) and the
+splits dropped (`priced_out`).
 
 ## Virtual data trees
 
@@ -197,6 +217,12 @@ the implicit default.
   selected global route can change the number, location and strength of
   the eventual buffers. Synthesis assumes balanced branching. It does
   not predict the physical grouping of critical and noncritical sinks.
+  `synth.fanout.deadline=true` times the most urgent sinks of a tree with a
+  failing sink on the driver instead, as the realization leaves them, when no
+  passing sink is predicted to fail. It is off by default. It moves the slack
+  of every sink of a tree, and the guard on passing endpoints then refuses
+  covers worth far more than the loss. Use it with
+  `critical_band_passing=true`.
 * BSYN charges the estimated stages to its area limit and spacing proxy.
   If their area changes in a window, one extra timing evaluation corrects
   spacing using the new estimate. A full rebind replans the virtual nets
@@ -252,7 +278,6 @@ settings when building the blast. The following recipes change the direct seed.
 | Cover | Change |
 | --- | --- |
 | `clean` | `seed=clean` (SAT sweep, per-chain mux balance, resubstitution). Offered for `balanced` only. |
-| `duplicate` | `pass.usyn.backsynth_dup_limit=64`: the balance may copy up to 64 gates, at most four per crossing, to take the deepest paths through shared nodes. Not offered for `raw`. |
 | `flat` | One flattened region. |
 | `dadda` | Try parallel partial-product reduction on unpinned multiplications with two variable operands, including several products in one color. |
 | `dadda_prefix` | Also try a prefix carry network when a product feeds a sum and the adder is automatic. |
@@ -263,12 +288,9 @@ settings when building the blast. The following recipes change the direct seed.
 The window search then starts from the kept seed. A design that meets its
 target publishes the seed it asked for. So an explicit `seed=balanced` can
 publish the `clean` seed on a failing design: for a single controlled
-comparison use `--set synth.covers=false`. Forcing the allowance with
-`--set pass.usyn.backsynth_dup_limit=N` (0 to 1024) applies it with no
-comparison. Fixed-priority chains do not need it: they get a prefix
-network. With those, the allowance is the kept cover on four of 185 tracker
-designs (one 2.9% faster with it, the others within 1%) and slower when
-forced elsewhere, which is why it stays an alternative.
+comparison use `--set synth.covers=false`. No alternative copies shared
+logic: fixed-priority chains get a prefix network, and the window search
+makes the other copies one at a time.
 
 Measured 2026-12-14 before the direct prefix trial on 125 ASAP7 tracker designs at a 400 ps target, with
 `seed=balanced` and the default budget, against the same build without the

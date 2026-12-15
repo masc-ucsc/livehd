@@ -182,6 +182,7 @@ struct Dff_cell {
   // (create_dff_io: d=1, enable=2, q=3, reset0=4, reset1=5) applies.
   bool latch = false;
   bool en_low = false;
+  int power_on = -1;  // Guaranteed initial value at q_pin, -1 if unspecified.
   [[nodiscard]] bool is_async() const { return !reset0_pin.empty() || !reset1_pin.empty(); }
   [[nodiscard]] const std::string& reset_pin(bool value) const { return value ? reset1_pin : reset0_pin; }
   [[nodiscard]] bool reset_low(bool value) const { return value ? reset1_low : reset0_low; }
@@ -252,7 +253,7 @@ std::vector<std::string> scan_dont_use_cells(const std::string& lib_files);
 std::optional<Dff_cell> find_dff_cell(const std::string& lib_files, std::string_view prefer = "");
 
 // The drive ladder of `base`: every plain posedge flop with the SAME d/clk/q
-// pin names and the same output polarity (ASAP7: DFFHQNx1 0.2916 < DFFHQNx2
+// pin names, output polarity and power-on value (ASAP7: DFFHQNx1 0.2916 < DFFHQNx2
 // 0.30618 < DFFHQNx3 0.32076), sorted by area ascending, `base` included.
 // pass.abc picks a rung by the Q net's mapped fanout: ABC's `buffer -N` tail
 // never buffers a latch output (a CI), so a high-fanout register would
@@ -299,6 +300,7 @@ inline std::optional<Wire_load_model> default_wire_load(const std::string& lib_f
 struct Dff_selection {
   std::optional<Dff_cell> base;
   std::vector<Dff_cell> ladder;
+  std::vector<Dff_cell> startup;  // Plain DFFs with explicit power-on guarantees.
   // Every cell marked `dont_use : true`, in file order: the set ABC's reader
   // skips (so no rung above names one); pass.abc reports it once per run.
   std::vector<std::string> dont_use;
@@ -398,6 +400,7 @@ struct Cell_library {
   size_t file_reads = 0;
   std::string contents;
   std::vector<Dff_cell> dffs, async_dffs, latches;
+  std::vector<std::string> dont_use;
   std::vector<Icg_cell> icgs;
   std::vector<Comb_cell> combinational;
   std::vector<Constant_cell> constants;

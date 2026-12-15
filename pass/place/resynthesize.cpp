@@ -914,7 +914,7 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
   Repair_result result;
   result.placed = std::move(initial);
   const auto& technology = options.technology();
-  const auto cells = detail::inventory(options, technology.lef);
+  const auto cells = detail::inventory(options, technology.lef, &result.placed.floorplan);
   const auto controls = detail::scan_special_pins(technology.cells, /*protect_reset=*/true);
   auto score = prior_timing && !prior_timing->ranking_only ? std::move(*prior_timing) : evaluate(result.placed);
   std::optional<std::string> capture_root;
@@ -2026,7 +2026,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
   Repair_result result;
   result.placed = std::move(initial);
   const auto& technology = options.technology();
-  const auto cells = detail::inventory(options, technology.lef);
+  const auto cells = detail::inventory(options, technology.lef, &result.placed.floorplan);
   const auto controls = detail::scan_special_pins(technology.cells, /*protect_reset=*/true);
   auto score = prior_timing && !prior_timing->ranking_only ? std::move(*prior_timing) : evaluate(result.placed);
   const bool timing_goal = request.goal == Color_request::Goal::timing;
@@ -2369,7 +2369,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
               check.legroute_options.retained_tile_width = result.placed.buffer_plan->tile_w;
             }
             if (options.buffers_after_gr) {
-              check.legroute_options.buffer_drive = global_buffer_drive(options, *placed.graph);
+              check.legroute_options.buffer_drive = global_buffer_drive(options, *placed.graph, &placed.floorplan);
             }
             check.legroute_options.retained_guides.reset();
             Legroute_plan_report report;

@@ -727,6 +727,23 @@ TEST(CombEquiv, AndCommutativeProven) {
   EXPECT_EQ(r.verdict, Verdict::Proven) << r.detail;
 }
 
+TEST(CombEquiv, IntBlastDoesNotRetryAnExhaustedSingleEngine) {
+  hhds::GraphLibrary lib;
+  auto ref = build_binop(lib, "ref", Ntype_op::And, 4);
+  auto impl = build_binop(lib, "impl", Ntype_op::And, 4);
+  lec::Lec_options opts;
+  lec::Query_result exhausted;
+  exhausted.verdict = Verdict::Undecided;
+  exhausted.budget_killed = true;
+  exhausted.detail = "encode work_budget exhausted";
+  for (const auto engine : {"ind", "bmc"}) {
+    opts.engine = engine;
+    const auto result = lec::int_blast_retry(ref.get(), impl.get(), opts, exhausted);
+    EXPECT_EQ(result.verdict, Verdict::Undecided) << result.detail;
+    EXPECT_EQ(result.detail, exhausted.detail);
+  }
+}
+
 TEST(CombEquiv, AndVsOrRefuted) {
   hhds::GraphLibrary lib;
   auto ref = build_binop(lib, "ref", Ntype_op::And, 4);

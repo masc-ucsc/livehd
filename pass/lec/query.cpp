@@ -7020,6 +7020,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (!re.ok) {
         res.verdict = Verdict::Undecided;
         res.unsupported = re.unsupported;
+        // Out of the shared work allowance: a re-solve runs out again (Query_result::budget_killed).
+        res.budget_killed = re.budget_exhausted;
         if (re.budget_exhausted && sample_effort) {
           res.sampling.requested = opts.effort;
         }
@@ -7037,6 +7039,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (!ie.ok) {
         res.verdict = Verdict::Undecided;
         res.unsupported = ie.unsupported;
+        res.budget_killed = ie.budget_exhausted;
         if (ie.budget_exhausted && sample_effort) {
           res.sampling.requested = opts.effort;
         }
@@ -8723,6 +8726,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           solver.pop();
           if (sre.budget_exhausted || sie.budget_exhausted) {
             res.verdict = Verdict::Undecided;
+            res.budget_killed = true;
             res.detail += "; " + (sre.budget_exhausted ? sre.error : sie.error);
             return res;
           }
@@ -9281,6 +9285,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (!re.ok) {
     res.verdict = Verdict::Undecided;
     res.unsupported = re.unsupported;
+    res.budget_killed = re.budget_exhausted;
     res.detail += re.budget_exhausted ? "; " + re.error : "; ref encode failed: " + re.error;
     return res;
   }
@@ -9293,6 +9298,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (!ie.ok) {
     res.verdict = Verdict::Undecided;
     res.unsupported = ie.unsupported;
+    res.budget_killed = ie.budget_exhausted;
     res.detail += ie.budget_exhausted ? "; " + ie.error : "; impl encode failed: " + ie.error;
     return res;
   }
@@ -13453,14 +13459,12 @@ Query_result int_blast_retry(hhds::Graph* ref, hhds::Graph* impl, const Lec_opti
   // Only a SOLVER give-up earns the retry: unsupported/nothing-compared
   // decided nothing and no re-solve can change them (same encoder, same design),
   // so re-spending min_work there would be pure waste.
-  // Nor does an Unknown whose IND leg was WALL-KILLED: it already spent its whole
-  // wall deadline (Query_result::ind_budget_killed), and a re-solve would add
-  // another one. A bmc-only wall kill does NOT block it: ind's Unknown was then a
-  // genuine solver give-up -- exactly what this retry exists for -- and the
-  // retry's race trusts an ind Proven at once, so a stuck bmc cannot hold it past
-  // the retry's own (min_work-sized) deadline.
+  // A single engine that exhausted its budget (even during encoding) has no
+  // solver give-up to retry. In a portfolio, a BMC-only timeout still leaves
+  // a genuine induction give-up eligible for the retry.
+  const bool single_engine = opts.engine != "auto" && opts.portfolio == "auto";
   if (is_sampled(opts.effort) || opts.int_blast != "auto" || first.verdict != Verdict::Undecided || first.unsupported || first.nothing_compared
-      || first.ind_budget_killed) {
+      || first.ind_budget_killed || (single_engine && first.budget_killed)) {
     return first;
   }
   // The min_work floor is the retry's WHOLE budget (the user's soft total is

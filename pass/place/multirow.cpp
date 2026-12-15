@@ -80,6 +80,63 @@ bool multirow_start_allowed(const ph::Technology& tech, const ph::Floorplan& fp,
   return multirow_start_master(tech, fp, start_row, master, options) == master;
 }
 
+bool has_compatible_rows(const ph::Technology& tech, const ph::Floorplan& fp, const std::string& master, const Multirow_options& options) {
+  const auto& m = tech.macros.at(master);
+  const auto w = std::llround(m.width * fp.dbu), h = std::llround(m.height * fp.dbu);
+  if (w <= 0 || h <= 0) {
+    return false;
+  }
+  const auto k = multirow_rows(tech, m);
+  for (size_t i = 0; i < fp.rows.size(); ++i) {
+    const auto& r = fp.rows[i];
+    const auto site = tech.sites.find(r.site);
+    if (site == tech.sites.end() || r.step <= 0 || w > r.count * r.step) {
+      continue;
+    }
+    if (!k) {
+      if (std::llround(site->second.height * fp.dbu) != h) {
+        continue;
+      }
+      if (m.site.empty() || m.site == r.site) {
+        if (w % r.step == 0 && ph::orientation_allowed(m, r.orientation)) {
+          return true;
+        }
+      } else {
+        int64_t x = r.x;
+        for (const auto& [child, orientation] : site->second.row_pattern) {
+          if (auto o = ph::row_site_at(tech, r, m, x, w, fp.dbu); o && ph::orientation_allowed(m, *o)) {
+            return true;
+          }
+          x += std::llround(tech.sites.at(child).width * fp.dbu);
+        }
+      }
+      continue;
+    }
+    if (m.site != r.site || w % r.step || !ph::orientation_allowed(m, r.orientation)) {
+      continue;
+    }
+    // A cut row can have several segments. Intersect site intervals across the full span.
+    std::vector<multirow_internal::Interval> slots{
+        {r.x, r.x + r.count * r.step}
+    };
+    for (size_t j = 1; j < k && !slots.empty(); ++j) {
+      const auto y = r.y + int64_t(j) * (h / int64_t(k));
+      std::vector<multirow_internal::Interval> next;
+      for (const auto& above : fp.rows) {
+        if (above.y == y && above.site == r.site && above.step == r.step && (above.x - r.x) % r.step == 0) {
+          next.emplace_back(above.x, above.x + above.count * r.step);
+        }
+      }
+      std::sort(next.begin(), next.end());
+      slots = multirow_internal::intersect(slots, next);
+    }
+    if (std::ranges::any_of(slots, [&](const auto& gap) { return gap.second - gap.first >= w; }) && multirow_start_allowed(tech, fp, i, master, options)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 Multirow_report anchor_multirow_cells(const ph::Technology& tech, ph::Floorplan& fp, const Multirow_options& options) {
   multirow_internal::require_controls(tech, fp, options);
   std::vector<size_t> cells;

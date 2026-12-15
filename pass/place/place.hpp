@@ -317,6 +317,8 @@ struct Options {
   std::string pg = "none";    // opt-in native power-grid profile
   Region_options region;      // detail-final region mesh shared by busorder/boundarypins/pinalign
   Boundary_pin_options boundarypins;
+  bool automatic_boundary_mesh = false;
+  std::set<std::string> clock_tree_cells;  // optional technology allowlist, exact Liberty names
   Cell_jump_options cell_jump;   // diagnostic: extend a supplied distance-one seed
   bool vanished_memory = false;  // final-GP centered memory growth and local-pressure ramp
   double vanished_memory_local_floor = 0;

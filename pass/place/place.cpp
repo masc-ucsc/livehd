@@ -566,6 +566,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     h = hash_text(std::format("timing-rank-weights:{}:{}:{}", o.timing_min_weight, o.timing_max_weight, o.timing_smoothing), h);
   }
   // Always part of the identity: the slack-relative weights replaced the rank weights as the default.
+  for (const auto& name : o.clock_tree_cells) {
+    h = hash_text("clock-cell:" + name, h);
+  }
   if (o.clock_tree) {
     if (o.clock_tree_nets) {
       h = hash_text("mapped-clock-leaf-edges-v1", h);
@@ -754,7 +757,10 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     h = hash_text("row-access:" + o.row_access->identity(), h);
   }
   for (const auto& [master, t] : o.multirow_templates) {
-    h = hash_text(std::format("multirow-template:{}:{}:{}", master, ph::row_access_name(t.half[0]), ph::row_access_name(t.half[1])), h);
+    h = hash_text("multirow-template:" + master, h);
+    for (const auto access : t.half) {
+      h = hash_text(ph::row_access_name(access), h);
+    }
     if (!t.rail_twin.empty()) {
       h = hash_text("multirow-rail-twin-v1:" + t.rail_twin, h);
     }
@@ -5783,7 +5789,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       if (!macro.has_size) {
         throw std::runtime_error("placed LEF macro has no SIZE: " + name);
       }
-      if (site_name.empty() && !macro.site.empty()) {
+      if (site_name.empty() && macro.klass.starts_with("CORE") && !macro.site.empty()) {
         site_name = macro.site;
       }
       auto instance = std::string(node.get_name());
@@ -6163,6 +6169,92 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   }
   // Rows this run may still regenerate: fresh ones, or a private cached frame
   // (a cache must never make a placement fail that a cold run would accept).
+  // Keep a separate contiguous band per site. A site's name carries physical rules
+  // even when several sites share one lattice. Reserve complete stacks for the
+  // tallest masters, and enough columns for all instances at the requested density.
+  struct Site_demand {
+    int64_t span = 1, sites = 0;
+    bool flip = true;
+    std::string master;
+  };
+  std::map<std::string, Site_demand> site_demand;
+  std::set<std::string> required_masters;
+  for (const auto& c : v.cells) {
+    const auto& m = tech.macros.at(c.macro);
+    if (!m.klass.starts_with("CORE") || m.site.empty()) {
+      continue;
+    }
+    // Sub-row objects may be left as wished positions for the router. They
+    // cannot be anchored by the native row solver.
+    if (options.route_handoff && c.place.height < rh) {
+      continue;
+    }
+    const auto s = tech.sites.find(m.site);
+    if (options.floorplan.empty() && !options.previous
+        && (s == tech.sites.end() || std::llround(s->second.width * tech.dbu) != sw || std::llround(s->second.height * tech.dbu) != rh || c.place.width % sw
+            || c.place.height % rh)) {
+      throw std::invalid_argument(std::format("master {} requires site {} and height {} DBU, incompatible with available {} rows ({} x {} DBU)", c.macro,
+                                              m.site, c.place.height, site_name, sw, rh));
+    }
+    auto& need = site_demand[m.site];
+    if (need.master.empty() || c.place.height / rh > need.span) {
+      need.master = c.macro;
+      need.span = std::max<int64_t>(1, c.place.height / rh);
+    }
+    const int64_t padding = c.place.height > rh ? 2 * options.terminal_legalize_options.padding_sites : 0;
+    max_width = std::max<int64_t>(max_width, c.place.width + padding * sw);
+    need.sites += (c.place.width / sw + padding) * (c.place.height / rh);
+    need.flip &= m.symmetry_x;
+    required_masters.emplace(c.macro);
+  }
+  const auto band_rows = [&](int64_t columns, bool grow) {
+    std::map<std::string, int64_t> bands;
+    int64_t total = 0;
+    for (const auto& [site_id, need] : site_demand) {
+      auto count = std::max<int64_t>(need.span, std::ceil(need.sites / (columns * (grow ? options.density : 1.))));
+      if (need.flip && count % 2 && site_demand.size() > 1 && grow) {
+        ++count;
+      }
+      bands[site_id] = count;
+      total += count;
+    }
+    return std::pair{bands, total};
+  };
+  const auto compatible = [&](const ph::Floorplan& frame, bool diagnose) {
+    if (frame.rows.empty()) {
+      return false;
+    }
+    const auto controls = anchor_controls(options, options.terminal_legalize_options, first_core_rows(frame));
+    for (const auto& master : required_masters) {
+      const auto& m = tech.macros.at(master);
+      if (has_compatible_rows(tech, frame, master, controls)) {
+        continue;
+      }
+      if (!diagnose) {
+        return false;
+      }
+      std::set<std::string> names;
+      std::string available;
+      for (const auto& row : frame.rows) {
+        if (names.insert(row.site).second) {
+          available += " " + row.site;
+        }
+      }
+      std::string pattern;
+      if (const auto it = options.multirow_templates.find(master); it != options.multirow_templates.end()) {
+        for (const auto access : it->second.half) {
+          pattern += access == ph::Row_access::horizontal ? "H" : "V";
+        }
+      }
+      throw std::runtime_error(std::format("master {} requires {} consecutive {} rows with compatible orientation, rails and access {}; available:{}", master,
+                                           std::max<size_t>(1, multirow_rows(tech, m)), m.site, pattern, available));
+    }
+    return true;
+  };
+  if (cached_reference && !compatible(*previous, false)) {
+    previous.reset();
+    cached_reference = false;
+  }
   const auto install_tracks = [&](ph::Floorplan& frame) {
     if (!options.tracks_file.empty()) {
       apply_routing_tracks(tech, frame, file_text(options.tracks_file));
@@ -6189,6 +6281,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       const double core_area = std::max(area / options.utilization, (occupancy_area - std_area) * macro_growth + std_area / options.density);
       columns = std::max<int64_t>(std::ceil(std::sqrt(core_area * options.aspect) / sw), (max_width + sw - 1) / sw);
       rows = std::max<int64_t>({2, static_cast<int64_t>(std::ceil(core_area / (columns * sw * rh))), (max_height + rh - 1) / rh});
+      if (site_demand.size() > 1) {
+        rows = std::max(rows, band_rows(columns, true).second);
+      }
       // Keep the same usable core area inside a die margin (ORFS CORE_MARGIN, default 1 um): the edge rails
       // and their vias stay inside the die, so a downstream power grid reaches them, and IO pins on the die
       // edge get room to escape. The native power grid needs at least a site/row. Explicit frames are never
@@ -6279,17 +6374,30 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         throw std::runtime_error("a mapped cell or macro halo does not fit in the fixed core");
       }
     }
-    // Alternating N/FS rows require X-symmetric row cells, as in sky130HD. A block
-    // macro (a memory, a hard macro) never sits in a row, so it does not decide
-    // the flip: all-N rows would leave every two-row cell without shared rails.
-    const bool flip = std::all_of(v.cells.begin(), v.cells.end(), [&](const auto& c) {
-      const auto& m = tech.macros.at(c.macro);
-      return !m.klass.starts_with("CORE") || m.symmetry_x;
-    });
-    for (int64_t row = 0; row < rows; ++row) {
-      v.fp.rows.push_back(
-          {"ROW_" + std::to_string(row), site_name, origin_x, origin_y + row * rh, columns, sw, flip && row % 2 ? Orientation::FS : Orientation::N});
+    const bool grow = options.die.empty() && options.core.empty();
+    auto [bands, reserved] = band_rows(columns, grow);
+    if (site_demand.size() <= 1) {
+      bands[site_name] = rows;
+    } else {
+      if (reserved > rows) {
+        std::string required;
+        for (const auto& [name, need] : site_demand) {
+          required += std::format(" {} ({} x {})", need.master, bands.at(name), name);
+        }
+        throw std::runtime_error(std::format("fixed core has {} rows, requires{} before placement", rows, required));
+      }
+      const auto largest = std::ranges::max_element(site_demand, {}, [](const auto& entry) { return entry.second.sites; });
+      bands[largest->first] += rows - reserved;
     }
+    for (const auto& [name, count] : bands) {
+      const bool flip = !site_demand.contains(name) || site_demand.at(name).flip;
+      for (int64_t i = 0; i < count; ++i) {
+        const auto row = int64_t(v.fp.rows.size());
+        v.fp.rows.push_back(
+            {"ROW_" + std::to_string(row), name, origin_x, origin_y + row * rh, columns, sw, flip && row % 2 ? Orientation::FS : Orientation::N});
+      }
+    }
+    compatible(v.fp, true);
   } else {
     v.fp = *imported_frame;
     if (v.fp.design != graph.get_name()) {
@@ -7798,7 +7906,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   // While optimization is pending (timing-driven placement, resize, repair follow) only the dedicated
   // refine_regions call refines: it runs once on the timing-driven result, then timing gets a chance to react.
   const bool refine_here = !options.optimization_pending || options.region_refine;
-  const bool boundary_active = options.boundarypins.enabled && options.full && !options.fp_place && refine_here
+  const bool multiheight = (options.boundarypins.enabled || options.boundarypins.align)
+                           && std::ranges::any_of(v.cells, [&](const auto& c) { return is_multirow_core(tech, tech.macros.at(c.macro)); });
+  const bool boundary_active = !multiheight && options.boundarypins.enabled && options.full && !options.fp_place && refine_here
                                && !(options.placement_area_resume && options.legroute) && options.completed_stage == Placement_stage::final
                                && !options.timing_seed && !options.retain_placement && !options.analyze_colors_only;
   const bool refinement_active = boundary_active;
@@ -7846,7 +7956,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       refuse("satlegalize treats multi-height cells as immutable");
     }
     if (options.boundarypins.enabled || options.boundarypins.align) {
-      refuse("the detail-final region mesh (busorder, boundarypins) needs single-row cells");
+      if (!options.automatic_boundary_mesh) {
+        refuse("the explicitly selected region mesh (busorder, boundarypins) needs single-row cells");
+      }
+      livehd::diag::outcome("pass.place", "multirow-refinement", "progress")
+          .msg("skipping the boundarypins and busorder mesh: {} movable multi-row cells require anchoring", multirow_cells)
+          .emit();
     }
     if (!options.multirow_eco) {
       if (!defer_multirow_edits && (options.previous || !options.changed_cells.empty() || options.legalize_cells)) {
@@ -10064,7 +10179,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         gate_cells.emplace(gate.name);
       }
       auto clock_library = options.technology().clock_library();
-      auto model = std::make_shared<Clock_planning_model>(clock_planning_model(options, *clock_library, tech.dbu, placement_wire_rc(v, v.design, tech, options)));
+      auto model = std::make_shared<Clock_planning_model>(clock_planning_model(options, *clock_library, v.fp, placement_wire_rc(v, v.design, tech, options)));
       auto homes = std::make_shared<Clock_chunk_homes>(options.accepted_chunk_plan);
       // Each round regroups the leaves as generated centroids. An authored centroid keeps its members: a flop it owns is left
       // out of the generated group, and a generated group that a hand edit adopted is no longer replaced.
@@ -10357,7 +10472,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     }
     std::optional<Legroute_options::Buffer_drive> prepared_drive;
     if (options.preparing_buffers() && (options.virtual_repeater_model || options.plan_global_buffers || options.clock_after_gr)) {
-      prepared_drive = global_buffer_drive(options, graph);
+      prepared_drive = global_buffer_drive(options, graph, &v.fp);
     }
     // No area is set aside here for the buffers that realization adds later. Fixed rectangles taken at this point
     // sit where the trees were before the seed and never follow the cells, and holding them took the cell-space
@@ -10421,23 +10536,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         supply->nondefault_rules = std::move(grid.nondefault_rules);
         supply->snapshot_ndr = std::move(grid.snapshot_ndr);
         power.generated_grid = std::move(supply);
-      } else if (profile && std::ranges::none_of(frame.special_nets, [](const ph::Net& net) {
-                   return (net.use == "POWER" || net.use == "GROUND") && !net.wires.empty();
-                 })) {
-        // No native grid and none in the DEF: the flow adds its PDN later (ORFS pdngen). Budget the profile's planned
-        // rails and stripes as routing obstacles so the plan's capacity matches what global routing will see; the
-        // planned geometry is never exported. A profile without a power-grid strategy keeps the PG-less capacity.
-        try {
-          const auto planned = plan_power_grid(tech, frame, power_grid_profile(*profile));
-          power.obstacles.reserve(power.obstacles.size() + planned.metal.size());
-          for (const auto& metal : planned.metal) {
-            power.obstacles.push_back({metal.layer, metal.rect});
-          }
-          power.planned = !planned.metal.empty();
-        } catch (const std::exception&) {
-          power.obstacles.clear();
-          power.planned = false;
-        }
+      } else {
+        budget_planned_grid(tech, frame, profile, power);
       }
       return profile && profile->provides(ph::Tech_policy::route) ? profile : ph::detect_tech_profile(tech);
     };
@@ -14332,6 +14432,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     json.AddMember("gp_stop_reason", rapidjson::Value(stop_reason, allocator), allocator);
     json.AddMember("route_model", cache.hit ? rapidjson::Value(rapidjson::kNullType) : rapidjson::Value(dp::route_model_name(metrics.route_model), allocator),
                    allocator);
+    json.AddMember("untied_loads", uint64_t(untied_loads[0] + untied_loads[1]), allocator);
     json.AddMember("cells_legalized", options.full && !provisional_cells && !options.timing_seed && !options.retain_placement, allocator);
     if (plan_outcome) {
       // The selected legroute plan round and what its global route could not fit (0 everywhere: the route fits).

@@ -200,23 +200,14 @@ grep -q 'in force (UNCHECKED assume_nocheck' "$OUT" || fail "the nocheck constra
 grep -q 'under 1 UNCHECKED assume(s)' "$OUT" || fail "the headline must disclose the unchecked assume count: $(cat "$OUT")"
 
 # ---------------------------------------------------------------------------
-# 3. Per-obligation timeout isolation: a 32-bit multiply identity blows the 2s
-#    budget and goes TIMEOUT-budget at its first checked cycle; the easy sibling is
-#    still checked on its own (it never "gives up").
-#
-#    `distrib` is DELIBERATELY undecidable-in-practice, not merely under-budgeted:
-#    it is a bit-vector multiplier-distributivity miter, (a*b)*((a*c)+1) ==
-#    a*a*b*c + a*b, which is TRUE mod 2^32 (so no counterexample exists) but whose
-#    bit-blasted proof is exponential in the operand width. Measured: at u4 it
-#    PROVES inductively in 0.7s; at u8 it already times out against a 120s
-#    per-query budget; at u32 it still times out at 120s (240s wall). Raising the
-#    budget does not move it — that is the point of the fixture.
-#
-#    TIMEOUT-budget (exit 0 + warning) while easy obligations are still checked
-#    independently.
+# 3. Per-obligation timeout isolation. Six-bit operands exhaust the one-unit
+#    work budget on the first checked cycle of this true multiply identity.
+#    Five-bit operands prove within budget. Use one monolithic check so a
+#    failed case split cannot repeat the same expensive solver work.
+#    The easy sibling must still reach a checked cycle independently.
 # ---------------------------------------------------------------------------
 cat >"$W/hard.prp" <<'EOF'
-mod hard(a:U32, b:U32, c:U32, en:Bool) -> (o:U8@[0]) {
+mod hard(a:U6, b:U6, c:U6, en:Bool) -> (o:U8@[0]) {
   reg acc:U8 = 0
   o = acc
   assert(a + b == b + a, "easy")
@@ -231,7 +222,7 @@ EOF
 #     and it must point at the budget knob so the user can retry.
 WDU="$W/wd_report_unknown"
 mkdir -p "$WDU"
-verify hard hard --top hard --set formal.engine=bmc --set formal.bound=2 \
+verify hard hard --top hard --set formal.engine=bmc --set formal.split=none --set formal.bound=2 \
   --set formal.work_budget=1 --workdir "$WDU"
 [ "$RC" -eq 0 ] || fail "a TIMEOUT-budget run exits 0 with a warning (got rc=$RC): $(cat "$OUT")"
 grep -q "^formal verify: 'hard.hard' TIMEOUT-budget" "$OUT" || fail "the run must say it was UNDECIDED (TIMEOUT-budget): $(cat "$OUT")"

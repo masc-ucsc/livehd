@@ -115,7 +115,6 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.adaptive_cuts = request.adaptive_cuts;
   options.wire_cost = request.wire_cost;
   options.backsynth_seed = request.backsynth_seed;
-  options.backsynth_dup = request.seed_duplication;
   options.backsynth_prefix = request.seed_prefix;
   options.prove_seed = request.prove_seed;
   if (request.seed_state) {
@@ -156,9 +155,6 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     options.backsynth_seeds->recipe = std::format("{}|{}|{}|{}/{}/{}|{}|{}|{}|{}", options.region_hook_recipe, request.backsynth_seed,
                                                   static_cast<unsigned>(request.seed_flatten), request.seed_unroll, request.seed_specialize, request.max_fanout,
                                                   request.input_trees, request.post_cap_only, request.icg_fanout, request.reg_margin);
-    if (request.seed_duplication) {
-      options.backsynth_seeds->recipe += std::format("|dup={}", request.seed_duplication);
-    }
     if (request.seed_prefix) {
       options.backsynth_seeds->recipe += "|chains=prefix";
     }

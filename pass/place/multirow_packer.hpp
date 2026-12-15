@@ -49,7 +49,7 @@ inline Refusal start_refusal(const ph::Macro& m, const std::string& master, size
     return Refusal::none;
   }
   if (rows != t->second.half.size()) {
-    throw std::invalid_argument("multirow row-access template needs a two-row master: " + master);
+    throw std::invalid_argument("multirow row-access template length differs from master height: " + master);
   }
   return ph::row_access_matches(*options.access, band, o, t->second.half) ? Refusal::none : Refusal::access;
 }

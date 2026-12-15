@@ -22,8 +22,9 @@ Cache::Cache(const Options& options, std::string_view top, const synth::Backsynt
   }
   // A tie-disabled control must not replay a group recorded by the default search, including unary lanes.
   // Nor may a run with another critical band: its edits fail the other run's acceptance and the replay is lost.
-  identity = std::format("bs5 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} tie={} band={}", kBsynSrcSalt, usyn::kUsynSrcSalt, tmap::kTmapSrcSalt,
-                         fnv1a64(liberty), fnv1a64(seeds.recipe), fnv1a64(top), options.tie, options.strict ? 0.0 : options.critical_band);
+  identity = std::format("bs5 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} tie={} price={} band={}/{}", kBsynSrcSalt, usyn::kUsynSrcSalt, tmap::kTmapSrcSalt,
+                         fnv1a64(liberty), fnv1a64(seeds.recipe), fnv1a64(top), options.tie, options.price_copies, options.strict ? 0.0 : options.critical_band,
+                         !options.strict && options.band_passing);
   file = fs::path(options.cache_directory) / std::format("{:016x}.edits", fnv1a64(identity));
 }
 

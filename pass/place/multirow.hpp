@@ -33,12 +33,12 @@ namespace livehd::placement {
 // it has one (a geometry template of the same function, pins and footprint
 // with the other rail stack), else the start is refused.
 
-// Row-access classes of a master's local row halves, bottom half first, and
+// Row-access classes of a master's local rows, bottom row first, and
 // its rail twin: the master to use on starts whose PG rails are the other
 // parity (empty: none). A twin has the same SITE, size, SYMMETRY and signal
 // pins; only its PG rails differ.
 struct Multirow_template {
-  std::array<physical::Row_access, 2> half;
+  std::vector<physical::Row_access> half;
   std::string rail_twin = {};
 };
 struct Multirow_options {
@@ -99,6 +99,8 @@ std::optional<std::string> multirow_start_master(const physical::Technology&, co
                                                  const Multirow_options&);
 // multirow_start_master gives `master` itself.
 bool multirow_start_allowed(const physical::Technology&, const physical::Floorplan&, size_t start_row, const std::string& master, const Multirow_options&);
+// A structural eligibility check before inserting a new master. Occupancy is decided by legalization.
+bool has_compatible_rows(const physical::Technology&, const physical::Floorplan&, const std::string& master, const Multirow_options& = {});
 // Anchor every movable multi-row CORE cell the options admit, widest first,
 // then by name. Each
 // takes the legal pose nearest its current one (Manhattan distance), within

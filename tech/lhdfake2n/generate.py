@@ -1,0 +1,571 @@
+"""Generate lhdfake2n test views. Integer geometry in nm, delays in ps and loads in fF."""
+
+import argparse
+import re
+from dataclasses import dataclass, replace
+from hashlib import sha256
+from pathlib import Path
+
+SITE, ROW = 48, 168
+
+
+@dataclass(frozen=True)
+class Cell:
+    name: str
+    inputs: str
+    outputs: dict[str, str]
+    sites: int
+    delay: float = 5
+    slope: float = 2
+    cap: float = 0.5
+    rows: int = 1
+    site: str = "reed"
+    ff: str = ""
+    forbidden: bool = False
+    power_on: int = -1
+    pitch: int = ROW
+
+
+def catalog(profile):
+    if profile == "tracks":
+        # Quantize in M2 pitches. Ordinary logic keeps its six-track footprint.
+        for cell in catalog("tall"):
+            if cell.name in ("FD2", "T0F"):
+                continue
+            rows = {"T0": 1, "T1": 1, "B99": 2, "B06": 8, "BANK4": 3}.get(cell.name, 6)
+            yield replace(cell, rows=rows, site="reed", pitch=METALS[1][0])
+        return
+    mixed = profile == "mixed"
+    yield Cell("T0", "", {"Y": "0"}, 1)
+    yield Cell("T1", "", {"Y": "1"}, 1)
+    for name, size, delay, slope, cap in [
+        ("I32", 2, 2.5, 2.6, 0.5),
+        ("I09", 3, 4, 1, 0.95),
+        ("I61", 5, 6, 0.5, 2),
+    ]:
+        yield Cell(name, "A", {"Y": "!A"}, size, delay, slope, cap)
+    # Minima change at about 2, 9 and 27 fF. The last buffer needs a pair of rows in the mixed library.
+    for name, size, delay, slope, cap in [
+        ("B17", 3, 4, 3, 0.45),
+        ("B03", 4, 7, 1.3, 0.8),
+        ("B99", 6, 13, 0.6, 1.6),
+        ("B06", 10, 21, 0.3, 2.8),
+    ]:
+        if profile == "single" and name != "B17":
+            continue
+        rows = 2 if mixed and name == "B06" else 1
+        if profile == "tall" and name in ("B99", "B06"):
+            height, width, site = (2, 8, "reed") if name == "B99" else (8, 16, "fern")
+            yield Cell(name, "A", {"Y": "A"}, width, delay, slope, cap, height, site)
+        else:
+            yield Cell(name, "A", {"Y": "A"}, size // rows, delay, slope, cap, rows)
+    yield Cell("B00", "A", {"Y": "A"}, 2, 1, 0.1, 0.25, forbidden=True)
+    for op, symbol in [("AND", "&"), ("OR", "|"), ("XOR", "^")]:
+        for n in [2, 3, 4] if op == "XOR" else [2, 3, 4, 6, 8]:
+            pins = "ABCDEFGH"[:n]
+            for inv in [False, True]:
+                expr = symbol.join(pins)
+                name = ("XNOR" if op == "XOR" else "N" + op) if inv else op
+                yield Cell(
+                    f"{name}{n}",
+                    pins,
+                    {"Y": f"!({expr})" if inv else expr},
+                    n + (1 if inv else 2),
+                    2 + n + (0 if inv else 2),
+                )
+    yield Cell("AOI21", "ABC", {"Y": "!((A&B)|C)"}, 4)
+    yield Cell("OAI22", "ABCD", {"Y": "!((A|B)&(C|D))"}, 6)
+    yield Cell("MUX2", "ABS", {"Y": "(!S&A)|(S&B)"}, 5)
+    yield Cell("MUX4", "ABCDST", {"Y": "(!T&!S&A)|(!T&S&B)|(T&!S&C)|(T&S&D)"}, 9)
+    yield Cell("HA", "AB", {"S": "A^B", "CO": "A&B"}, 6)
+    yield Cell("FA", "ABC", {"CO": "(A&B)|(B&C)|(A&C)", "S": "A^B^C"}, 9)
+    yield Cell("PAIR", "ABCD", {"Y": "!(A&B)", "Z": "!(C&D)"}, 6)
+    yield Cell("FORK", "A", {"Y": "A", "Z": "A"}, 5)
+    yield Cell("BOTH", "AB", {"Y": "A&B", "Z": "!(A&B)"}, 5)
+    for name, pins, ff in [
+        ("FD", "DK", "K"),
+        ("FDN", "DK", "!K"),
+        ("FDR", "DKR", "K"),
+        ("FDQ", "DK", "K"),
+    ]:
+        outputs = {"Q": "IQ", "QN": "IQN"} if name == "FDQ" else {"Q": "IQ"}
+        yield Cell(name, pins, outputs, 8 if name == "FD" else 10, 12, ff=ff)
+    if profile == "tall":
+        for value in (0, 1):
+            yield Cell(f"POR{value}", "DK", {"Q": "IQ"}, 11, 14, ff="K", power_on=value)
+        yield Cell(
+            "BANK4",
+            "ABCDK",
+            dict(zip("WXYZ", ["IA", "IB", "IC", "ID"])),
+            14,
+            13,
+            rows=3,
+            ff="K",
+        )
+    if mixed or profile == "tall":
+        yield Cell("T0F", "", {"Y": "0"}, 1, site="fern")
+        # A leaf of eight heavy clock sinks crosses the B99/B06 delay crossover.
+        yield Cell(
+            "FD2",
+            "DK",
+            {"Q": "IQ"},
+            6,
+            9,
+            cap=5 if profile == "tall" else 0.5,
+            rows=2,
+            site="fern",
+            ff="K",
+        )
+
+
+def table(kind, delay, slope):
+    # Repeat the axes on each arc for readers that don't inherit template indices.
+    data = []
+    for slew in (2, 16, 80):
+        row = ", ".join(
+            f"{(delay + slope * load + 0.125 * slew) / 1000:.7f}"
+            for load in (0.5, 4, 16, 64)
+        )
+        data.append(f'"{row}"')
+    return f"""      {kind}(grid) {{
+        index_1("0.002, 0.016, 0.080");
+        index_2("0.0005, 0.004, 0.016, 0.064");
+        values({", ".join(data)});
+      }}"""
+
+
+def arc(cell, pin, out, expr):
+    delay = cell.delay
+    if cell.name == "NAND2" and pin == "B":
+        delay += 18
+    if out in ("S", "Z", "QN"):
+        delay += 12
+    if pin in "ST":
+        delay += 6
+    if cell.ff and pin == "R":
+        kind = "clear"
+        sense = "positive_unate"
+    elif cell.ff:
+        kind = "falling_edge" if cell.ff == "!K" else "rising_edge"
+        sense = "non_unate"
+    else:
+        kind = "combinational"
+        sense = "negative_unate" if expr.startswith("!") else "positive_unate"
+        if "^" in expr or pin in "ST":
+            sense = "non_unate"
+        elif cell.name.startswith("MUX"):
+            sense = "positive_unate"
+    return f'''    timing() {{
+      related_pin : "{pin}";
+      timing_type : {kind};
+      timing_sense : {sense};
+{table("cell_rise", delay, cell.slope)}
+{table("cell_fall", delay * 0.85, cell.slope * 0.95)}
+{table("rise_transition", 2, cell.slope * 1.25)}
+{table("fall_transition", 1.5, cell.slope * 1.15)}
+    }}'''
+
+
+def liberty(cell):
+    text = [
+        f"cell({cell.name}) {{",
+        f"  area : {cell.sites * SITE * cell.rows * cell.pitch / 1e6:.6f};",
+    ]
+    if cell.forbidden:
+        text.append("  dont_use : true;")
+    if cell.power_on >= 0:
+        text.append(f"  livehd_power_on : {cell.power_on};")
+    if cell.name == "BANK4":
+        for pin in "ABCD":
+            text.append(
+                f'  ff(I{pin},I{pin}N) {{ next_state : "{pin}"; clocked_on : "K"; }}'
+            )
+    elif cell.ff:
+        clear = ' clear : "!R";' if "R" in cell.inputs else ""
+        text.append(
+            f'  ff(IQ,IQN) {{ next_state : "D"; clocked_on : "{cell.ff}";{clear} }}'
+        )
+    for pin in cell.inputs:
+        text += [
+            f"  pin({pin}) {{",
+            "    direction : input;",
+            f"    capacitance : {cell.cap / 1000:.6f};",
+        ]
+        if pin == "K":
+            text.append("    clock : true;")
+        if cell.ff and pin != "K":
+            edge = "falling" if cell.ff == "!K" else "rising"
+            checks = (
+                [("setup", "0.008"), ("hold", "0.002")]
+                if pin != "R"
+                else [("recovery", "0.010"), ("removal", "0.003")]
+            )
+            for check, value in checks:
+                text.append(f'''    timing() {{
+      related_pin : "K";
+      timing_type : {check}_{edge};
+      rise_constraint(scalar) {{ values("{value}"); }}
+      fall_constraint(scalar) {{ values("{value}"); }}
+    }}''')
+        text.append("  }")
+    for out, expr in cell.outputs.items():
+        text += [
+            f"  pin({out}) {{",
+            "    direction : output;",
+            f'    function : "{expr}";',
+            f"    max_capacitance : {0.048 / cell.slope:.6f};",
+        ]
+        for pin in cell.inputs:
+            if (cell.ff and pin in "KR") or (not cell.ff and pin in expr):
+                text.append(arc(cell, pin, out, expr))
+        text.append("  }")
+    return "\n".join(text + ["}"])
+
+
+HEADER = """library(lhdfake2n) {
+  delay_model : table_lookup;
+  time_unit : "1ns";
+  voltage_unit : "1V";
+  current_unit : "1mA";
+  pulling_resistance_unit : "1kohm";
+  capacitive_load_unit(1,pf);
+  nom_voltage : 0.72;
+  nom_temperature : 25;
+  default_input_pin_cap : 0.0005;
+  default_output_pin_cap : 0;
+  default_inout_pin_cap : 0;
+  default_fanout_load : 1;
+  default_max_transition : 0.120;
+  wire_load("local") {
+    capacitance : 0.0001;
+    resistance : 0.4;
+    slope : 0.25;
+    fanout_length(1, 0.35);
+    fanout_length(2, 0.60);
+    fanout_length(4, 1.10);
+  }
+  default_wire_load : "local";
+  lu_table_template(grid) {
+    variable_1 : input_net_transition;
+    variable_2 : total_output_net_capacitance;
+    index_1("0.002, 0.016, 0.080");
+    index_2("0.0005, 0.004, 0.016, 0.064");
+  }"""
+
+
+def verilog(cell):
+    ports = [f"input {p}" for p in cell.inputs] + [f"output {p}" for p in cell.outputs]
+    lines = [f"module {cell.name}({', '.join(ports)});"]
+    if cell.name == "BANK4":
+        for pin in "ABCD":
+            lines += [f"  reg I{pin};", f"  always @(posedge K) I{pin} <= {pin};"]
+    elif cell.ff:
+        edge = "negedge" if cell.ff == "!K" else "posedge"
+        reset = " or negedge R" if "R" in cell.inputs else ""
+        lines.append("  reg IQ;")
+        if cell.power_on >= 0:
+            lines.append(f"  initial IQ = 1'b{cell.power_on};")
+        lines.append(f"  always @({edge} K{reset})")
+        if reset:
+            lines.append("    if (!R) IQ <= 1'b0; else IQ <= D;")
+        else:
+            lines.append("    IQ <= D;")
+        if "QN" in cell.outputs:
+            lines.append("  wire IQN = !IQ;")
+    for out, expr in cell.outputs.items():
+        lines.append(f"  assign {out} = {expr};")
+    return "\n".join(lines + ["endmodule"])
+
+
+LEF = """VERSION 5.8 ;
+BUSBITCHARS "[]" ;
+DIVIDERCHAR "/" ;"""
+# Preferred pitch, wire width, sheet resistance (ohms per square).
+METALS = [(24, 12, 6), (28, 12, 5), (32, 12, 5), (48, 24, 3), (48, 24, 3), (56, 24, 2)]
+
+
+def um(n):
+    return f"{n / 1000:.3f}"
+
+
+def rect(*coords):
+    return "RECT " + " ".join(map(um, coords)) + " ;"
+
+
+def technology(mixed, row):
+    lines = [
+        LEF,
+        """UNITS
+  DATABASE MICRONS 1000 ;
+END UNITS
+MANUFACTURINGGRID 0.001 ;
+PROPERTYDEFINITIONS
+  LAYER LEF58_CUTCLASS STRING ;
+  LAYER LEF58_ENCLOSURE STRING ;
+  LAYER LEF58_SPACINGTABLE STRING ;
+END PROPERTYDEFINITIONS""",
+    ]
+    for name in ["reed", "fern"] if mixed else ["reed"]:
+        lines.append(f"""SITE {name}
+  CLASS CORE ;
+  SYMMETRY Y ;
+  SIZE {um(SITE)} BY {um(row)} ;
+END {name}""")
+    if mixed:
+        lines.append("""SITE weave
+  CLASS CORE ;
+  SIZE 0.384 BY 0.168 ;
+  ROWPATTERN reed N reed FN reed N reed FN fern N fern FN fern N fern FN ;
+END weave""")
+    for i, (pitch, width, resistance) in enumerate(METALS, 1):
+        lines.append(f"""LAYER M{i}
+  TYPE ROUTING ;
+  DIRECTION {"VERTICAL" if i % 2 else "HORIZONTAL"} ;
+  PITCH {um(pitch)} ;
+  OFFSET {um(pitch // 2)} ;
+  WIDTH {um(width)} ;
+  SPACING {um(width // 2 + 2)} ;
+  RESISTANCE RPERSQ {resistance} ;
+  CAPACITANCE CPERSQDIST 0.001 ;
+  EDGECAPACITANCE 0.000045 ;""")
+        if i == 4:
+            lines.append("  MINIMUMCUT 2 WIDTH 0.020 FROMBELOW ;")
+        if i == 5:
+            lines.append("  SPACING 0.018 ENDOFLINE 0.030 WITHIN 0.024 ;")
+        lines.append(f"END M{i}")
+        if i == len(METALS):
+            break
+        lines += [
+            f"LAYER C{i}",
+            "  TYPE CUT ;",
+            "  WIDTH 0.010 ;",
+            "  SPACING 0.010 ;",
+            '  PROPERTY LEF58_CUTCLASS "CUTCLASS dot WIDTH 0.010 ;" ;',
+        ]
+        if i == 1:
+            lines.append(
+                '  PROPERTY LEF58_SPACINGTABLE "SPACINGTABLE PRL 0 MAXXY CUTCLASS dot dot 0.010 0.012 ;" ;'
+            )
+        elif i == 2:
+            lines += [
+                '  PROPERTY LEF58_ENCLOSURE "ENCLOSURE CUTCLASS dot 0.001 0.001 ;" ;',
+                '  PROPERTY LEF58_ENCLOSURE "ENCLOSURE CUTCLASS dot ABOVE 0.003 0.003 PARALLEL 0 -0.006 WITHIN 0.012 0.028 BELOWENCLOSURE 0.012 ;" ;',
+                '  PROPERTY LEF58_SPACINGTABLE "SPACINGTABLE LAYER C1 CUTCLASS dot dot 0.010 0.012 ;" ;',
+            ]
+        elif i == 3:
+            lines += [
+                '  PROPERTY LEF58_CUTCLASS "CUTCLASS bar WIDTH 0.010 LENGTH 0.020 CUTS 2 ORIENT VERTICAL ;" ;',
+                '  PROPERTY LEF58_ENCLOSURE "ENCLOSURE CUTCLASS bar BELOW END 0.002 SIDE 0.001 ;" ;',
+                '  PROPERTY LEF58_ENCLOSURE "ENCLOSURE CUTCLASS bar ABOVE 0.002 0.002 WIDTH 0.024 EXCEPTEXTRACUT 0.014 PRL ;" ;',
+            ]
+        elif i == 4:
+            lines.append(
+                '  PROPERTY LEF58_ENCLOSURE "ENCLOSURE CUTCLASS dot EOL 0.026 0.006 0.004 ;" ;'
+            )
+        lines.append(f"END C{i}")
+    if mixed:
+        lines.append("MAXVIASTACK 1 RANGE M1 M3 ;")
+    # Half-widths of landing, cut and landing. C2 prefers the wider landing near parallel wires.
+    for i, via, lower, cut, upper in [
+        (1, "hop12", (6, 8), (5, 5), (8, 6)),
+        (2, "hop23", (8, 6), (5, 5), (6, 8)),
+        (2, "hop23_pad", (8, 6), (5, 5), (8, 8)),
+        (3, "hop34", (6, 8), (5, 5), (8, 12)),
+        (3, "hop34_bar", (6, 12), (5, 10), (8, 12)),
+        (4, "hop45", (12, 12), (5, 5), (12, 12)),
+        (5, "hop56", (12, 12), (5, 5), (12, 12)),
+    ]:
+        lines.append(f"VIA {via} DEFAULT")
+        for layer, (x, y) in [(f"M{i}", lower), (f"C{i}", cut), (f"M{i + 1}", upper)]:
+            lines += [f"  LAYER {layer} ;", "    " + rect(-x, -y, x, y)]
+        lines.append(f"END {via}")
+    return "\n".join(lines + ["END LIBRARY", ""])
+
+
+def abstract(cell):
+    row = cell.pitch
+    w, h = cell.sites * SITE, cell.rows * row
+    lines = [
+        f"MACRO {cell.name}",
+        "  CLASS CORE ;",
+        "  ORIGIN 0 0 ;",
+        f"  SIZE {um(w)} BY {um(h)} ;",
+        "  SYMMETRY X Y ;",
+        f"  SITE {cell.site} ;",
+    ]
+    # One M1 column per signal. A split output and a single-track input exercise alternative access.
+    for i, pin in enumerate([*cell.inputs, *cell.outputs]):
+        direction = "INPUT" if pin in cell.inputs else "OUTPUT"
+        lines += [
+            f"  PIN {pin}",
+            f"    DIRECTION {direction} ;",
+            f"    USE {'CLOCK' if pin == 'K' else 'SIGNAL'} ;",
+            "    PORT",
+            "      LAYER M1 ;",
+        ]
+        x = (
+            36 + SITE * i
+            if pin in cell.inputs
+            else w - 36 - SITE * (len(cell.inputs) + len(cell.outputs) - 1 - i)
+        )
+        # In the track-height deck the rails are on M2. Use a continuous
+        # M1 landing so that the via enclosure can extend past one pitch.
+        spans = (
+            [(y + 32, y + row - 32) for y in range(0, h, row)]
+            if row == ROW
+            else [(4, h - 4)]
+        )
+        if row == ROW and cell.name == "FA" and pin == "S":
+            spans = [(32, 53), (115, 136)]
+        if row == ROW and cell.name == "HA" and pin == "A":
+            spans = [(60, 80)]
+        lines += ["        " + rect(x - 6, lo, x + 6, hi) for lo, hi in spans]
+        lines += ["    END", f"  END {pin}"]
+    for pin, use, positions in [
+        ("VSS", "GROUND", range(0, h + 1, 2 * row)),
+        ("VDD", "POWER", range(row, h + 1, 2 * row)),
+    ]:
+        lines += [
+            f"  PIN {pin}",
+            "    DIRECTION INOUT ;",
+            f"    USE {use} ;",
+            "    SHAPE ABUTMENT ;",
+            "    PORT",
+            "      LAYER M1 ;" if row == ROW else "      LAYER M2 ;",
+        ]
+        # In the tight deck, abutment stubs leave the M2 pin-access columns open.
+        edges = [(0, w)] if row == ROW else [(0, 12), (w - 12, w)]
+        lines += [
+            "        " + rect(left, y - 6, right, y + 6)
+            for y in positions
+            for left, right in edges
+        ]
+        lines += ["    END", f"  END {pin}"]
+    if cell.name == "FA":
+        lines += [
+            "  OBS",
+            "    LAYER M1 ;",
+            "      " + rect(162, 32, 174, 136),
+            "    LAYER C1 SPACING 0.012 ;",
+            "      " + rect(162, 60, 174, 80),
+            "  END",
+        ]
+    return "\n".join(lines + [f"END {cell.name}"])
+
+
+# One connectivity description for the placed DEF and the mapped Verilog
+# that exercises fresh floorplan generation without the placement hints.
+def lane(mixed):
+    return [
+        ("a", "I32", 192, 168, "FS", {"A": "state", "Y": "inverted"}),
+        (
+            "b",
+            "HA",
+            2496,
+            0,
+            "N",
+            {"A": "inverted", "B": "data", "S": "half", "CO": "carry"},
+        ),
+        ("c", "B06" if mixed else "B17", 480, 336, "N", {"A": "half", "Y": "sum"}),
+        (
+            "d",
+            "FD2" if mixed else "FD",
+            2880,
+            672,
+            "N",
+            {"D": "carry", "K": "clock_net", "Q": "state"},
+        ),
+        ("e", "B17", 1440, 1176, "FS", {"A": "clk", "Y": "clock_net"}),
+    ]
+
+
+def mapped(mixed):
+    lines = [
+        "module lane(input clk, input data, output sum);",
+        "  wire state, inverted, half, carry, clock_net;",
+    ]
+    for instance, master, _, _, _, pins in lane(mixed):
+        ports = ", ".join(f".{pin}({net})" for pin, net in pins.items())
+        lines.append(f"  {master} {instance}({ports});")
+    return "\n".join(lines + ["endmodule", ""])
+
+
+def floorplan(mixed, row):
+    lines = [
+        """VERSION 5.8 ;
+DIVIDERCHAR "/" ;
+BUSBITCHARS "[]" ;
+DESIGN lane ;
+UNITS DISTANCE MICRONS 1000 ;
+DIEAREA ( 0 0 ) ( 3840 1344 ) ;"""
+    ]
+    for i in range(1344 // row):
+        site = "fern" if mixed and i in (4, 5) else "reed"
+        lines.append(
+            f"ROW r{i} {site} 0 {i * row} {'FS' if i % 2 else 'N'} DO 80 BY 1 STEP {SITE} 0 ;"
+        )
+    for i, (pitch, _, _) in enumerate(METALS, 1):
+        axis, length = ("X", 3840) if i % 2 else ("Y", 1344)
+        lines.append(
+            f"TRACKS {axis} {pitch // 2} DO {length // pitch} STEP {pitch} LAYER M{i} ;"
+        )
+    cells = lane(mixed)
+    lines.append(f"COMPONENTS {len(cells)} ;")
+    nets = {}
+    for instance, master, x, y, orientation, pins in cells:
+        orientation = "FS" if (y // row) % 2 else "N"
+        lines.append(f"- {instance} {master} + PLACED ( {x} {y} ) {orientation} ;")
+        for pin, net in pins.items():
+            nets.setdefault(net, []).append(f"( {instance} {pin} )")
+    lines += ["END COMPONENTS", "PINS 3 ;"]
+    for port, direction, x, y in [
+        ("clk", "INPUT", 24, 1224),
+        ("data", "INPUT", 24, 216),
+        ("sum", "OUTPUT", 3816, 408),
+    ]:
+        lines.append(
+            f"- {port} + NET {port} + DIRECTION {direction} + USE SIGNAL + LAYER M4 ( -24 -12 ) ( 24 12 ) + FIXED ( {x} {y} ) N ;"
+        )
+        nets[port].append(f"( PIN {port} )")
+    lines += ["END PINS", f"NETS {len(nets)} ;"]
+    lines += [f"- {net} {' '.join(connections)} ;" for net, connections in nets.items()]
+    lines += ["END NETS", "END DESIGN"]
+    return "\n".join(lines) + "\n"
+
+
+def generate(directory, profile, seed=None):
+    cells = list(catalog(profile))
+    mixed = profile == "mixed"
+    names = {}
+    if seed is not None:
+        for name in [c.name for c in cells] + ["reed", "fern", "weave"]:
+            names[name] = "u" + sha256(f"{seed}/{name}".encode()).hexdigest()[:12]
+        cells.sort(key=lambda c: names[c.name])
+    directory.mkdir(parents=True, exist_ok=True)
+    for filename, body in [
+        ("cells.lib", "\n".join([HEADER, *map(liberty, cells), "}", ""])),
+        ("cells.v", "\n".join(map(verilog, cells)) + "\n"),
+        ("tech.lef", technology(mixed or profile == "tall", cells[0].pitch)),
+        ("cells.lef", "\n".join([LEF, *map(abstract, cells), "END LIBRARY", ""])),
+        ("lane.def", floorplan(mixed, cells[0].pitch)),
+        ("lane.v", mapped(mixed)),
+        ("lane.sdc", "create_clock -period 0.5 [get_ports clk]\n"),
+    ]:
+        if names:
+            body = re.sub(r"\b\w+\b", lambda m: names.get(m[0], m[0]), body)
+        (directory / filename).write_text(body)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "--profile",
+        choices=["base", "mixed", "single", "tall", "tracks"],
+        default="base",
+    )
+    parser.add_argument(
+        "--seed", type=int, help="rename masters and sites and reorder cells"
+    )
+    args = parser.parse_args()
+    generate(args.directory, args.profile, args.seed)

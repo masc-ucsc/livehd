@@ -283,7 +283,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     }
   }
   const auto& tech = options.technology().lef;
-  const auto cells = detail::inventory(options, tech);
+  const auto cells = detail::inventory(options, tech, &routed);
   // The delay cell: the named master, else the smallest-area single-input buffer the Liberty and the LEF both have.
   const detail::Buffer* buffer = nullptr;
   for (const auto& [name, cell] : cells) {

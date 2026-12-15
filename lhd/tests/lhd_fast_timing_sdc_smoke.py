@@ -129,19 +129,19 @@ create_generated_clock -name fwd -source [get_ports core_clk] -divide_by 1 [get_
 set_max_delay 4.0 -from [get_ports {b*}] -to [get_ports {sum*}]
 set_max_delay 5.0 -to [get_ports {xdom*}]
 
-set_driving_cell -lib_cell sky130_fd_sc_hd__dfxtp_1 -pin Q $non_clock_inputs
+set_driving_cell -lib_cell FD -pin Q $non_clock_inputs
 set_load [expr 4.0 * 0.002] [all_outputs]
 set_max_fanout 16 [current_design]
 set_wire_load_mode enclosed
 ''')
-lib = Path('inou/lefdef/tests/data')
+lib = Path('tech/lhdfake2n/base')
 
 
 def run(engine):
     work = root / engine
     diagnostics = root / f'{engine}.jsonl'
     proc = subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'mini', '--workdir', str(work),
-                           '--set', f'synth.liberty={lib}/sky130hd.lib', '--set', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef',
+                           '--set', f'synth.liberty={lib}/cells.lib', '--set', f'synth.lef={lib}/tech.lef,{lib}/cells.lef',
                            '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', f'synth.timing.engine={engine}',
                            '--set', 'synth.place.timing_profile=true', '--emit', f'diagnostics:{diagnostics}', '-q'],
                           capture_output=True, text=True)
@@ -187,7 +187,7 @@ unplaced = root / 'unplaced'
 single_clock = root / 'single_clock.sdc'
 single_clock.write_text('create_clock -name core -period 10 [get_ports clk]\n')
 proc = subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'sync2', '--workdir', str(unplaced),
-                       '--set', f'synth.liberty={lib}/sky130hd.lib', '--set', f'synth.sdc={single_clock}',
+                       '--set', f'synth.liberty={lib}/cells.lib', '--set', f'synth.sdc={single_clock}',
                        '--set', 'synth.timing=true', '--set', 'synth.timing.engine=fast', '--set', 'synth.place=false', '-q'],
                       capture_output=True, text=True)
 assert proc.returncode == 0, (proc.stdout[-3000:], proc.stderr[-3000:])

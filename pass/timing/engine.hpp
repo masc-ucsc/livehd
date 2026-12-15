@@ -173,6 +173,10 @@ struct Wire_model {
     bool allow_repeaters = false;
   };
   std::vector<Virtual_tree> net_virtual; // [net]; empty: no virtual nets
+  // Time each tree with its most urgent sinks on the root, as the realization
+  // builds it: evaluate() times the balanced trees, orders the sinks of each by
+  // their required times, and times the design again.
+  bool virtual_deadline = false;
   // Crosstalk (si.hpp, synth.route.timing_si): per net, the capacitance added
   // to its late (setup) load and to its early (hold) load on top of net_cap_ff,
   // in every corner: the coupling to its routed neighbours rescaled by their
@@ -393,6 +397,8 @@ public:
   [[nodiscard]] bool timed_as_tree(uint32_t net) const {
     return virtual_net(net);
   }
+  // Sinks the deadline order left on the roots of their trees.
+  [[nodiscard]] size_t virtual_kept_sinks() const { return virt_kept_count_; }
   [[nodiscard]] size_t virtual_tree_nets() const {
     return static_cast<size_t>(std::ranges::count_if(
         virt_levels_, [](uint8_t levels) { return levels != 0; }));
@@ -655,6 +661,14 @@ private:
   transition_loads(uint32_t net, size_t corner, bool early) const;
   // Virtual buffer trees (see Wire_model::Virtual_tree).
   void plan_virtual_trees();
+  struct Virtual_plan {
+    bool tree = false;
+    float source_ps = 0, sink_ps = 0;  // the source alone; through every level
+    uint32_t branch = 0;               // tree cells on the root
+  };
+  Virtual_plan plan_virtual_tree(uint32_t net, bool replan);
+  void total_virtual_trees();
+  bool order_virtual_trees();
   [[nodiscard]] bool virtual_net(uint32_t net) const {
     return net < virt_levels_.size() && virt_levels_[net] != 0;
   }
@@ -716,6 +730,11 @@ private:
   std::vector<uint32_t> virt_buffer_;  // [net] the buffer type
   std::vector<uint8_t> virt_isolated_; // [net] 1: the first level sits at the
                                        // root and takes no wire
+  std::vector<uint32_t> virt_cells_;   // [net] the cells of its tree
+  std::vector<uint8_t> virt_kept_;     // [pin] 1: a sink kept on the root of
+                                       // its tree; empty: none
+  size_t virt_kept_count_ = 0;
+  bool virt_ordered_ = false;          // the deadline order ran for this wire model
   std::vector<float> virt_delay_;      // [index(pin, slot, t)] the tree delay a
                                        // sink's arrival used; NaN: none
   std::vector<float> virt_stage_load_; // [(net * corners + corner) *

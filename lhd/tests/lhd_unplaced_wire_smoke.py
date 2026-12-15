@@ -8,11 +8,11 @@ import subprocess
 from pathlib import Path
 
 root = Path(os.environ['TEST_TMPDIR'])
-tech = Path('inou/lefdef/tests/data')
+tech = Path('tech/lhdfake2n/base')
 liberty = root / 'cells.lib'
 design = root / 'dut.v'
 design.write_text('module dut(input a, b, c, output y); assign y = (a ^ b) & c; endmodule\n')
-original = (tech / 'sky130hd.lib').read_text()
+original = (tech / 'cells.lib').read_text()
 no_curve = re.sub(r'default_wire_load\s*:[^;]+;', '', original)
 with_node = no_curve.replace('{', '{\n technology_node_nm : 20;', 1)
 
@@ -56,15 +56,15 @@ assert (signal['resistance_ohm_um'], signal['capacitance_ff_um']) == (8, 6)
 nominal, _, _ = run(warning=True)
 assert nominal['rc_source'] == 'nominal_local_metal' and nominal['capacitance_ff_um'] > 0
 assert run('wire_rc=0')[0]['model'] == 'disabled'
-lefs = f'lef={tech}/sky130hd.tlef,{tech}/sky130hd.lef'
+lefs = f'lef={tech}/tech.lef,{tech}/cells.lef'
 physical, delay, _ = run(lefs)
 assert physical['model'] == 'lef_footprints' and physical['rc_source'] == 'LEF'
 assert run(lefs, 'place.utilization=0.75')[1] < delay
 assert run(lefs, 'tech_node_nm=80')[1] == delay
 wider = root / 'wide.lef'
 wider.write_text(re.sub(r'(\bSIZE\s+)([.\d]+)(\s+BY\s+)', lambda m: m[1] + str(4 * float(m[2])) + m[3],
-                        (tech / 'sky130hd.lef').read_text()))
-assert run(f'lef={tech}/sky130hd.tlef,{wider}')[1] > delay
+                        (tech / 'cells.lef').read_text()))
+assert run(f'lef={tech}/tech.lef,{wider}')[1] > delay
 
 liberty.write_text(original)
 curve, _, _ = run(warning=True)
