@@ -57,7 +57,7 @@ cc_test(
         srcs = ["physical_smoke.py"],
         main = "physical_smoke.py",
         legacy_create_init = 0,
-        args = [case, "usyn"] + select({
+        args = [case, "usyn", "bsyn"] + select({
             "//:without_abc": [],
             "//conditions:default": ["abc"],
         }),
