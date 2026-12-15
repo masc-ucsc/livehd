@@ -34,7 +34,21 @@ common = [
     "--set", "synth.fanout.audit=true", "--set", "synth.backsynth.prove=true",
 ]
 args = [*common, "--set", "synth.covers=false"]
+run("compile", rtl, "--top", "alu", "--emit-dir", f"lg:{root}/ref", "--workdir", root / "compile")
+run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
+
+
+def check_register_names():
+    # The eight mapped bits must reconstruct the original y register even
+    # with structural pairing disabled. The separate LEC below proves it.
+    stats = run("pass", "semdiff", "--ref", f"lg:{root}/ref", "--impl", f"lg:{work}/synth/net",
+                "--lib", f"lg:{root}/cells", "--top", "alu", "--stats",
+                "--set", "pass.semdiff.state_pairing=false")
+    assert "registers ref 1/1 paired (100.0%), impl 1/1 — ref pairs by name 1, by structure 0" in stats, stats
+
+
 cold = run(*args, "--result-json", root / "cold.json")
+check_register_names()
 search = json.loads((root / "cold.json").read_text())["qor"]["bsyn"]
 assert search["selected"]["timed_endpoints"] >= search["seed"]["timed_endpoints"] > 0, search
 assert search["selected"]["wns_ps"] >= search["seed"]["wns_ps"] - 0.0001, search
@@ -45,7 +59,7 @@ warm = run(*args, "--set", "synth.backsynth.replay=only", "--result-json", root 
 replay = json.loads((root / "warm.json").read_text())["qor"]["bsyn"]
 assert replay["selected"] == search["selected"], (search, replay)
 assert " trials=0 " in warm and f" replayed={commits} " in warm, warm
-run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
+check_register_names()
 report = root / "lec.json"
 run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib", f"lg:{root}/cells",
     "--top", "alu", "--set", "formal.effort=proof", "--workdir", root / "proof", "--result-json", report)
