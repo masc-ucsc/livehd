@@ -810,6 +810,7 @@ struct Mapper {
 inline constexpr std::string_view kDefaultSynthMapper = "usyn";
 inline constexpr std::string_view kDefaultUsynTmap = "native";
 inline constexpr std::string_view kDefaultBsynSeed = "balanced";
+inline constexpr std::string_view kDefaultWareDirect = "false";
 inline constexpr std::string_view kDefaultBsynVirtualBuffers = "true";
 inline constexpr std::string_view kDefaultBsynGenerator = "timing";
 inline constexpr std::string_view kDefaultBsynCriticalBandPercent = "5";
@@ -1792,6 +1793,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "wire resistance and capacitance per micron: auto uses technology LEF, then the Liberty wire-load model or a nominal local metal estimate when the node is known. "
      "Supply R,C in ohm/um,fF/um, 0 for ideal wires, or a set_layer_rc/set_wire_rc file. Unplaced lengths use cell footprints and utilization, "
      "the Liberty fanout curve, or node-scaled inverter footprints in that order"},
+    {"wire_spread", "false", Synth_set_option::Kind::boolean,
+     "unplaced estimate of a net with several sinks: grow the region its endpoints occupy with its fanout, up to the area of all "
+     "cells. false packs the endpoints together, several times short of placement on wide nets. Applies to cell footprint lengths, not to "
+     "a Liberty fanout curve"},
     {"timing.targets", "false", Synth_set_option::Kind::boolean, "enable the shared native setup criticality selector"},
     {"timing.window_percent", "10", Synth_set_option::Kind::file,
      "setup target window as a percent of the larger of requested and achieved period per timing relation [0,100]"},
@@ -2312,8 +2317,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"depth.report", "false", Synth_set_option::Kind::boolean, "report structural gate depth, physical stages, and timing witnesses across the bound design"},
     {"depth.max", "0", Synth_set_option::Kind::integer, "native tmap logic depth goal in gates (0 off). Also protects timing during area recovery"},
     {"depth.protect", "false", Synth_set_option::Kind::boolean, "native tmap: protect each endpoint through area recovery and peephole even with depth.max=0"},
-    {"ware.direct", "false", Synth_set_option::Kind::auto_boolean,
-     "native register files, adders and products: true binds eligible blocks directly, auto tries a timed synthesis cover on negative slack"},
+    {"ware.direct", kDefaultWareDirect, Synth_set_option::Kind::auto_boolean,
+     "native register files, adders and products: true binds every eligible block with its smallest recipe. auto times whole-design "
+     "covers and moves only blocks on failing paths to faster recipes. It also runs when the design meets timing, to save area"},
     {"ware.seed", "true", Synth_set_option::Kind::boolean, "initialize movable generated cells in relative row and bit order"},
     {"tmap_wire_cost", "0", Synth_set_option::Kind::integer,
      "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads and estimated buffer trees in exact area recovery"},

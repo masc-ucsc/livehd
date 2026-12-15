@@ -72,6 +72,7 @@ cc_library(
         "//pass/timing:bind_graph",
         "//pass/timing:timing_report",
         "//pass/timing:virtual_tree",
+        "//synth/ware:identity",
         "@hhds//hhds:graph",
     ],
 )

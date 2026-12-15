@@ -53,6 +53,10 @@ struct Tmap_options {
   // `true` lowers it to registers and decode and maps those, `auto` lowers what no macro could be
   // (memory_module.hpp). The logical synthesis before it always sees a memory as a barrier.
   bool ware_direct = false;
+  std::string ware_plan;  // the recipe of each generated operation (ware::Plan), empty: the default recipe
+  // Generate adders or multipliers although seed_arithmetic names their kind: a cover chose that kind for the operations
+  // the plan leaves to the mapper. A kind the user pinned keeps the generator off.
+  bool ware_over_adder = false, ware_over_multiplier = false;
   std::string memory = "false";
   uint64_t memory_max_bits = 1024;  // the `auto` storage threshold; 0: no limit
   std::string boundary_drive;       // empty: smallest buffer; `none`: ideal driver

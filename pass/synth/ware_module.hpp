@@ -2,6 +2,7 @@
 #pragma once
 #include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <vector>
@@ -24,8 +25,15 @@ struct Ware_policy {
 // Persisted pass.color options, independent of the stop_* boundary controls.
 Ware_policy ware_policy(const hhds::Graph& graph, Ware_policy fallback = {});
 // A direct mapper can request only the arithmetic operators it can bind,
-// including small sums below the generic exploration threshold.
-using Direct_arithmetic = std::function<bool(const hhds::Node_class&)>;
+// including small sums below the generic exploration threshold. The recipe is part
+// of the module's identity: equal shapes with equal recipes share one module. The
+// instance name identifies the operation in the mapped hierarchy.
+struct Direct_ware {
+  std::string recipe, instance;
+};
+using Direct_arithmetic = std::function<std::optional<Direct_ware>(const hhds::Node_class&)>;
+// The recipe build_ware_modules recorded on a module, empty without one.
+std::string ware_recipe(const hhds::Graph& module);
 // Specialize arithmetic definitions by all operand/result widths and signs.
 // Constants and source section options belong to the specialization as well.
 // The section COLOR is part of the identity only for a color with its own
