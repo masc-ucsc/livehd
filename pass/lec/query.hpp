@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -645,11 +646,9 @@ struct Lec_options {
   std::string _split_name;
   std::vector<uint64_t> _split_values;
 
-  // Cone digests already known PROVEN (from the driver's verdict cache). Read
-  // side of the cone cache: the set is loaded ONCE by the driver and rides the
-  // by-value Lec_options copy into every fork, so a worker never touches the
-  // cache file -- it just checks membership. A hit skips abc for that cone.
-  absl::flat_hash_set<std::string> _cone_cache;
+  // One immutable snapshot per run. Per-definition options and solver
+  // retries share it while the driver records new proofs separately.
+  std::shared_ptr<const absl::flat_hash_set<std::string>> _cone_cache;
   bool _isolated_worker = false;  // one global-pool job: no concurrent solver forks
   // Preserve BMC's original share when a collapsed induction attempt precedes
   // flat auto recovery. 0 uses the ordinary half-budget reservation.

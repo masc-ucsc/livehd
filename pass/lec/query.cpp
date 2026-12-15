@@ -10676,7 +10676,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     int cache_hits = 0;
     for (size_t i = 0; i < ind_diffs.size(); ++i) {
       digests[i] = cone_digest(ind_diffs[i].second);
-      if (!digests[i].empty() && opts._cone_cache.contains(digests[i])) {
+      if (!digests[i].empty() && opts._cone_cache && opts._cone_cache->contains(digests[i])) {
         verdicts[i] = Cone_verdict::Proven;
         cached[i] = true;
         ++cache_hits;

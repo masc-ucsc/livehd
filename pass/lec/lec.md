@@ -332,9 +332,9 @@ information.
     budget only re-attacks the residue. Measured on dino: a starved run proved
     8/26 cones and reported undecided; the next run at full budget replayed those 8
     from cache and reached PROVEN.
-  The engine may run in a forked worker, so it never touches the cache file: the
-  driver hands it the PROVEN set by value (`Lec_options::_cone_cache`) and
-  collects what it newly proved (`Query_result::cone_proven`).
+  The driver snapshots the PROVEN set once. Workers share that immutable
+  snapshot (`Lec_options::_cone_cache`) and return new proofs in
+  `Query_result::cone_proven`. Only the driver accesses the cache file.
   A term with no cross-process identity (an unnamed symbol prints as
   `var_<allocation-id>`) is deliberately **undigestable** — it is re-proven every
   run rather than risk one digest standing for two different obligations.

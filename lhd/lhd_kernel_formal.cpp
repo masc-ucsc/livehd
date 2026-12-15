@@ -13,6 +13,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <regex>
@@ -6387,11 +6388,11 @@ void lec_command(Options& opts, Result& res) {
     // already exist.
     ensure_dir(opts.workdir);
     vcache = std::make_unique<livehd::formal::Verdict_cache>(opts.workdir, livehd::fold_salt_mix(livehd::kFormalSrcSalt));
-    // Read side of the cone cache: hand the engine the whole PROVEN digest set
-    // ONCE, by value. It rides the Lec_options copy into every forked worker,
-    // so no worker ever opens this file -- it just checks membership and skips
-    // abc for a cone whose obligation is already settled.
-    o._cone_cache = vcache->cone_digests();
+    // Keep the worker view separate from the driver's mutable cache. Copying
+    // the set with every Lec_options would cost O(definitions * cached cones).
+    if (!vcache->cone_digests().empty()) {
+      o._cone_cache = std::make_shared<const absl::flat_hash_set<std::string>>(vcache->cone_digests());
+    }
   };
   if (!sampled_effort) {
     open_verdict_cache();

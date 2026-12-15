@@ -116,10 +116,9 @@ public:
   bool skip_budget_exhausted(const std::string& key, int budget_units) const;
   void note_budget_exhausted(const std::string& key, Budget_attempt a);
 
-  // Cone verdicts (lec.cones): the whole PROVEN digest set is handed to the
-  // engine by value (Lec_options::_cone_cache) because the engine may run in a
-  // forked worker that must not touch this file; it reports back what it newly
-  // proved (Query_result::cone_proven) and the driver notes it here.
+  // The driver snapshots proven cones before dispatch. Workers share that
+  // immutable snapshot and return new proofs in Query_result::cone_proven.
+  // Only the driver updates the live set and persists changes.
   const absl::flat_hash_set<std::string>& cone_digests() const { return cones_; }
   void                                    note_cone_proven(const std::string& digest);
 
