@@ -69,8 +69,12 @@ none of them.
 | **B** | eligible definitions or the whole design | finalized LGraphs and their elaboration metadata | elaboration and graph passes for restored definitions |
 
 The source scan reads each Pyrope file once. It compares the bytes with the saved
-snapshot and reuses the import list on an exact match. Changed bytes go through
-the fast import scanner and parser. The resolved paths supply reverse dependency
+snapshot and reuses the import list on an exact match. A file ending in a
+newline also qualifies when the entire saved prefix matches, its length agrees
+with `pyrope/sizes.json` and only blank lines or line comments were appended. This
+preserves all existing token offsets. The new snapshot still includes the
+appended bytes. Other edits go through the fast import scanner and parser.
+The resolved paths supply reverse dependency
 edges, including multiple import spellings for one file. An interface change
 invalidates transitive importers. A body change also invalidates callers that
 contain an inlined copy.
@@ -95,7 +99,7 @@ compile(seeds, workdir, options):
     # ---- capture: walk the import closure, deciding per file ----
     for each source unit u reachable from seeds:
         u.bytes ← read u
-        if prior has u  and  u.bytes == snapshot(u):
+        if prior has u and its snapshot matches (allowing the suffix above):
             u.state   ← HIT             # skip the parser entirely
             u.lnast   ← reference to the cached tree, decoded on demand
             u.imports ← the cached import list

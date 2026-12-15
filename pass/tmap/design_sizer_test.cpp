@@ -81,6 +81,25 @@ std::string cell_of(hhds::Graph& g, std::string_view prefix) {
 }
 }  // namespace
 
+TEST(DesignSizer, ReuseCellsButRebindConstraintsAndCheckBothCorners) {
+  Design d(300);
+  const auto graph = d.chain("INVx1", "INVx1");
+  d.inputs.library_cache = std::make_shared<timing::fast::Synth_library_cache>();
+  timing::fast::Synth_timing first(*graph, d.inputs);
+  d.inputs.sdc_text = "create_clock -name v -period 350\n";
+  timing::fast::Synth_timing second(*graph, d.inputs);
+  EXPECT_EQ(&first.bound().netlist->types(), &second.bound().netlist->types());
+  EXPECT_NEAR(second.engine().wns() - first.engine().wns(), 50, 0.01);
+  d.inputs.liberty_text += " ";
+  timing::fast::Synth_timing changed(*graph, d.inputs);
+  EXPECT_NE(&changed.bound().netlist->types(), &first.bound().netlist->types());
+  d.inputs.hold_liberty_text = d.text;
+  d.inputs.hold_corner_name = "early";
+  timing::fast::Synth_timing hold(*graph, d.inputs);
+  EXPECT_NE(&hold.bound().netlist->types(), &changed.bound().netlist->types());
+  EXPECT_NEAR(first.engine().wns(), -124, 0.5);
+}
+
 TEST(DesignSizer, AViolatingPathTakesTheSmallestSizeThatMeetsIt) {
   // 14 + 410 ps against 300: the last inverter drives 100 fF. x2 meets it (18 + 210); x4 would only add slack.
   Design d(300);

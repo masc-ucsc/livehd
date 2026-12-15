@@ -4882,6 +4882,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
   }
   const bool realize_input_trees = !virtual_data && !run_place && (realize_opt == "auto" || truthy(realize_opt));
+  const auto timing_libraries = std::make_shared<livehd::timing::fast::Synth_library_cache>();
   const auto add_virtual_inputs = [&](livehd::timing::fast::Report_inputs& in) {
     const auto fanout = std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10);
     if (realize_input_trees || fanout < 2 || usyn_liberty.empty()) {
@@ -6116,6 +6117,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // The synthesis report's view of the mapped hierarchy: the Liberty, the constraints and the wire estimate.
     const auto design_inputs = [&](std::string_view what) {
       livehd::timing::fast::Report_inputs in;
+      in.library_cache = timing_libraries;
       for (const auto path : absl::StrSplit(liberty + "," + resolve_macro_liberty(opts), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
         auto text = livehd::liberty::read_liberty_file(std::string(path));
         if (!text) {
@@ -12514,6 +12516,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     Phase_timer phase(res, "signoff.timing");
     livehd::timing::fast::Report_inputs in;
+    in.library_cache = timing_libraries;
     if (report_depth) {
       in.report_depth = true;
       in.depth_max = depth_max;

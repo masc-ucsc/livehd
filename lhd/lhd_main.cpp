@@ -10,6 +10,7 @@
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern char** environ;
@@ -85,6 +86,24 @@ struct Bench_guard {
   ~Bench_guard() { (void)finish(); }
 };
 
+// External front ends recurse over the SOURCE expression nest on the main
+// thread (slang's constant evaluator: one frame chain per `((x << 1) | y)`
+// level). Their depth follows the design, not LiveHD's own code, so do not let
+// a default 8 MiB soft limit decide which designs compile. Linux grows the main
+// stack on demand up to the CURRENT soft limit, so raising it here takes effect
+// for this process; the hard limit is never exceeded.
+void raise_main_stack_limit() {
+#ifdef __linux__
+  constexpr rlim_t kWanted = rlim_t{256} * 1024 * 1024;
+  rlimit rl{};
+  if (::getrlimit(RLIMIT_STACK, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur >= kWanted) {
+    return;
+  }
+  rl.rlim_cur = rl.rlim_max == RLIM_INFINITY ? kWanted : std::min(kWanted, rl.rlim_max);
+  (void)::setrlimit(RLIMIT_STACK, &rl);
+#endif
+}
+
 std::filesystem::path executable_path(const char* argv0) {
   std::error_code ec;
   auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
@@ -94,6 +113,7 @@ std::filesystem::path executable_path(const char* argv0) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  raise_main_stack_limit();
   Bench_guard bench_guard;
   std::error_code bench_dir_error;
   if (const char* dir = livehd::debug::env<"LHD_BENCH_CHILDREN">(); dir != nullptr && std::filesystem::is_directory(dir, bench_dir_error)) {

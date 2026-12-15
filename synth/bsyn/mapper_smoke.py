@@ -11,7 +11,14 @@ root = Path(os.environ["TEST_TMPDIR"])
 lib = Path("inou/lefdef/tests/data/sky130hd.lib")
 rtl = root / "alu.v"
 rtl.write_text("""module alu(input clk, input [7:0] a, b, input sel, output reg [7:0] y);
-  always @(negedge clk) y <= sel ? a + b : a ^ b;
+  reg [7:0] operand_q, mix_q;
+  reg valid_q;
+  always @(negedge clk) begin
+    operand_q <= a;
+    mix_q <= a ^ b;
+    valid_q <= sel;
+    y <= valid_q ? operand_q + b : mix_q;
+  end
 endmodule
 """)
 sdc = root / "alu.sdc"
@@ -39,12 +46,12 @@ run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workd
 
 
 def check_register_names():
-    # The eight mapped bits must reconstruct the original y register even
-    # with structural pairing disabled. The separate LEC below proves it.
+    # The 25 mapped bits must reconstruct the three internal registers and
+    # the output by name alone. The separate LEC below proves equivalence.
     stats = run("pass", "semdiff", "--ref", f"lg:{root}/ref", "--impl", f"lg:{work}/synth/net",
                 "--lib", f"lg:{root}/cells", "--top", "alu", "--stats",
                 "--set", "pass.semdiff.state_pairing=false")
-    assert "registers ref 1/1 paired (100.0%), impl 1/1 — ref pairs by name 1, by structure 0" in stats, stats
+    assert "registers ref 4/4 paired (100.0%), impl 4/4 — ref pairs by name 4, by structure 0" in stats, stats
 
 
 cold = run(*args, "--result-json", root / "cold.json")

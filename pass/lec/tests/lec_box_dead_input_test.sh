@@ -146,5 +146,32 @@ else
   echo "ok: dropping a nonzero constant box output still refutes"
 fi
 
+# 6) A leaf drives a local port in both instances. Only the second port
+# reaches a top output. The encoder walks both leaves, so the correspondence
+# builder must register both even when the first has no flattened consumer.
+cat >"$W/nested_ref.v" <<'V'
+module leaf(input clk, input [3:0] a, output reg [3:0] q);
+  always @(posedge clk) q <= a;
+endmodule
+module middle(input clk, input [3:0] a, output [3:0] y, output [3:0] extra);
+  leaf pipe(.clk(clk), .a(a), .q(extra));
+  assign y = a + 4'd1;
+endmodule
+module top(input clk, input [3:0] a, output [3:0] y, output [3:0] z);
+  middle first(.clk(clk), .a(a), .y(y), .extra());
+  middle second(.clk(clk), .a(y), .y(), .extra(z));
+endmodule
+V
+cp "$W/nested_ref.v" "$W/nested_impl.v"
+run nested nested_ref.v nested_impl.v --set formal.lec.hier=false --collapse leaf
+if [ "$RC" -ne 0 ] || [ "$VERDICT" != proven-full ]; then
+  echo "FAIL: nested leaf rc=$RC verdict=$VERDICT (want proven-full)"; tail -5 "$W/nested.log"; fail=1
+fi
+sed 's/second(.clk(clk), .a(y)/second(.clk(clk), .a(a)/' "$W/nested_ref.v" >"$W/nested_bad.v"
+run nested_bad nested_ref.v nested_bad.v --set formal.lec.hier=false --collapse leaf
+if [ "$RC" -ne 10 ] || [ "$VERDICT" != refuted-cex ]; then
+  echo "FAIL: changed live leaf rc=$RC verdict=$VERDICT (want refuted-cex, 10)"; tail -5 "$W/nested_bad.log"; fail=1
+fi
+
 if [ "$fail" -eq 0 ]; then echo "PASS: lec_box_dead_input_test"; else echo "FAIL: lec_box_dead_input_test"; fi
 exit "$fail"

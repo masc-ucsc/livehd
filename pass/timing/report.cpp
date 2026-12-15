@@ -545,9 +545,8 @@ Depth_score score_depth(Synth_timing& session, uint32_t limit, bool timed) {
 }
 
 struct Synth_timing::State {
-  explicit State(Cell_types cell_types) : types(std::move(cell_types)) {}
   Sdc_units units;
-  Cell_types types;  // the netlist points at it
+  std::shared_ptr<const Cell_types> types;  // the netlist points at it
   Bound_graph bound;
   Constraints constraints;
   Options options;
@@ -561,16 +560,39 @@ struct Synth_timing::State {
 };
 
 Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs, Fanout_binding* fanout) {
-  const auto liberty = liberty::timing::parse(inputs.liberty_text);
-  std::optional<liberty::timing::Library> hold;
-  if (!inputs.hold_liberty_text.empty()) {
-    hold.emplace(liberty::timing::parse(inputs.hold_liberty_text));
+  state_ = std::make_unique<State>();
+  const auto& cache = inputs.library_cache;
+  {
+    std::unique_lock<std::mutex> lock;
+    if (cache) {
+      lock = std::unique_lock(cache->mutex);
+    }
+    if (cache && cache->types && cache->setup_name == inputs.corner_name && cache->hold_name == inputs.hold_corner_name && cache->setup == inputs.liberty_text
+        && cache->hold == inputs.hold_liberty_text) {
+      state_->types = cache->types;
+      state_->units = cache->units;
+    } else {
+      const auto liberty = liberty::timing::parse(inputs.liberty_text);
+      std::optional<liberty::timing::Library> hold;
+      if (!inputs.hold_liberty_text.empty()) {
+        hold.emplace(liberty::timing::parse(inputs.hold_liberty_text));
+      }
+      const std::array<const liberty::timing::Library*, 2> libraries{&liberty, hold ? &*hold : nullptr};
+      const std::array<std::string, 2> corner_names{inputs.corner_name.empty() ? "corner0" : inputs.corner_name, inputs.hold_corner_name};
+      const size_t corners = hold ? 2 : 1;
+      state_->types = std::make_shared<const Cell_types>(Cell_types::build(std::span(libraries).first(corners), std::span(corner_names).first(corners)));
+      state_->units = {liberty.time_unit_ps, liberty.capacitance_unit_ff};
+      if (cache) {
+        cache->types.reset();  // no stale hit if allocating a new key fails
+        cache->setup = inputs.liberty_text;
+        cache->hold = inputs.hold_liberty_text;
+        cache->setup_name = inputs.corner_name;
+        cache->hold_name = inputs.hold_corner_name;
+        cache->units = state_->units;
+        cache->types = state_->types;
+      }
+    }
   }
-  const std::array<const liberty::timing::Library*, 2> libraries{&liberty, hold ? &*hold : nullptr};
-  const std::array<std::string, 2> corner_names{inputs.corner_name.empty() ? "corner0" : inputs.corner_name, inputs.hold_corner_name};
-  const size_t corners = hold ? 2 : 1;
-  state_ = std::make_unique<State>(Cell_types::build(std::span(libraries).first(corners), std::span(corner_names).first(corners)));
-  state_->units = {liberty.time_unit_ps, liberty.capacitance_unit_ff};
   rebind(top, inputs, {}, fanout);
 }
 
@@ -583,7 +605,7 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   if (inputs.virtual_data_limits && !fanout) {
     fanout = &local;
   }
-  s.bound = bind_hier(top, s.types, nullptr, fanout);
+  s.bound = bind_hier(top, *s.types, nullptr, fanout);
   s.virtual_data_limits.clear();
   if (inputs.virtual_data_limits) {
     s.virtual_data_limits = inputs.virtual_data_limits(s.bound, *fanout);
@@ -602,13 +624,13 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   s.options.critical_targets = inputs.critical_targets;
   s.wire = inputs.wire;
   if (!inputs.virtual_input_buffer.empty() && inputs.virtual_input_fanout >= 2) {
-    s.virtual_input_type = s.types.find(inputs.virtual_input_buffer);
+    s.virtual_input_type = s.types->find(inputs.virtual_input_buffer);
     if (inputs.virtual_data_limits && s.virtual_input_type == no_index) {
       throw std::runtime_error("virtual buffer absent from timing library");
     }
     s.virtual_input_fanout = inputs.virtual_input_fanout;
     for (const auto& name : inputs.virtual_input_strengths) {
-      if (const auto type = s.types.find(name); type != no_index) {
+      if (const auto type = s.types->find(name); type != no_index) {
         s.virtual_input_strengths.push_back(type);
       }
     }

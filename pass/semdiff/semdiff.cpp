@@ -2038,6 +2038,7 @@ Side analyze(hhds::Graph* g, const Semdiff_options& opts, const absl::flat_hash_
 
   // ---- Backward pass: outputs -> inputs (reverse topological). A node is ready
   // when every fanout signal already has a backward signature.
+  std::vector<hhds::Pin_class> structural_sinks;
   for (auto it = s.order.rbegin(); it != s.order.rend(); ++it) {
     auto node = *it;
     auto ci = node.get_class_index();
@@ -2055,7 +2056,7 @@ Side analyze(hhds::Graph* g, const Semdiff_options& opts, const absl::flat_hash_
     bool ready = true;
     bool any = false;
     absl::flat_hash_map<int, std::vector<uint64_t>> by_port;
-    std::vector<hhds::Pin_class> structural_sinks;
+    structural_sinks.clear();
     for (const auto& e : node.out_edges()) {
       collect_structural_sinks(e.sink, structural_sinks);
     }

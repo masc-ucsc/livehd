@@ -73,6 +73,7 @@ struct Source_unit {
   uint64_t semantic_hash{0};
   uint64_t interface_hash{0};
   bool exact_snapshot_match{false};
+  bool reuse_parse{false};
   bool snapshot_unavailable{false};
   bool exact_prior_match{false};
   bool exact_interface_match{false};
@@ -81,6 +82,7 @@ struct Source_unit {
 };
 
 struct Prior_unit {
+  uint64_t snapshot_bytes{0};
   uint64_t semantic_hash{0};
   uint64_t interface_hash{0};
   std::string snapshot_file;
@@ -422,9 +424,30 @@ std::optional<std::string> try_slurp(const std::string& path) {
   return text;
 }
 
-enum class File_compare { equal, different, unavailable };
+enum class File_compare { equal, appended_comments, different, unavailable };
 
-File_compare compare_file_bytes(const std::string& path, std::string_view bytes) {
+// A successfully parsed file ending at a line boundary can only gain
+// whitespace or line comments here. Leave all other edits to the parser.
+bool only_comment_lines(std::string_view suffix) {
+  while (!suffix.empty()) {
+    const auto end = suffix.find('\n');
+    auto line = suffix.substr(0, end);
+    const auto first = line.find_first_not_of(" \t");
+    if (first != std::string_view::npos && !line.substr(first).starts_with("//")) {
+      return false;
+    }
+    if (line.find_first_of("\r\0", 0, 2) != std::string_view::npos) {
+      return false;
+    }
+    if (end == std::string_view::npos) {
+      break;
+    }
+    suffix.remove_prefix(end + 1);
+  }
+  return true;
+}
+
+File_compare compare_file_bytes(const std::string& path, std::string_view bytes, uint64_t snapshot_bytes) {
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs.is_open()) {
     return File_compare::unavailable;
@@ -434,8 +457,17 @@ File_compare compare_file_bytes(const std::string& path, std::string_view bytes)
   if (end < 0) {
     return File_compare::unavailable;
   }
-  if (static_cast<uint64_t>(end) != bytes.size()) {
-    return File_compare::different;
+  const auto size = static_cast<uint64_t>(end);
+  if (size != snapshot_bytes) {
+    return File_compare::unavailable;  // A truncated snapshot cannot authorize prefix reuse.
+  }
+  auto result = File_compare::equal;
+  if (size != bytes.size()) {
+    if (size == 0 || size > bytes.size() || bytes[size - 1] != '\n' || !only_comment_lines(bytes.substr(size))) {
+      return File_compare::different;
+    }
+    result = File_compare::appended_comments;
+    bytes = bytes.substr(0, size);
   }
   ifs.seekg(0, std::ios::beg);
   std::array<char, 64 * 1024> chunk;
@@ -451,7 +483,7 @@ File_compare compare_file_bytes(const std::string& path, std::string_view bytes)
     }
     offset += count;
   }
-  return File_compare::equal;
+  return result;
 }
 
 std::string normalized_user_path(std::string_view p) { return fs::path(p).lexically_normal().string(); }
@@ -515,9 +547,10 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
       if (prior != nullptr) {
         const auto old = prior->units.find(unit.name);
         if (old != prior->units.end() && old->second.path == unit.path) {
-          const auto comparison = compare_file_bytes(scope + "/pyrope/" + old->second.snapshot_file, unit.bytes);
-          if (comparison == File_compare::equal) {
-            unit.exact_snapshot_match = true;
+          const auto comparison = compare_file_bytes(scope + "/pyrope/" + old->second.snapshot_file, unit.bytes, old->second.snapshot_bytes);
+          if (comparison == File_compare::equal || comparison == File_compare::appended_comments) {
+            unit.exact_snapshot_match = comparison == File_compare::equal;
+            unit.reuse_parse = true;
             unit.imports = old->second.imports;
           } else {
             if (comparison == File_compare::unavailable) {
@@ -539,7 +572,7 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
           }
         }
       }
-      if (!unit.exact_snapshot_match) {
+      if (!unit.reuse_parse) {
         try {
           unit.imports = Prp2lnast::scan_imports(unit.path, unit.bytes);
         } catch (...) {
@@ -590,8 +623,8 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
           }
         }
       }
-      if (unit.exact_snapshot_match && prior->units.at(name).import_bindings != unit.import_bindings) {
-        unit.exact_snapshot_match = false;
+      if (unit.reuse_parse && prior->units.at(name).import_bindings != unit.import_bindings) {
+        unit.reuse_parse = false;
       }
       out.push_back(std::move(unit));
     }
@@ -612,8 +645,7 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
     std::set<std::string> dirty;
     std::vector<std::string> work;
     for (const auto& unit : out) {
-      if (!unit.exact_snapshot_match && (had_templates.contains(unit.name) || prp_type_alias::might_have_templates(unit.bytes))
-          && dirty.insert(unit.name).second) {
+      if (!unit.reuse_parse && (had_templates.contains(unit.name) || prp_type_alias::might_have_templates(unit.bytes)) && dirty.insert(unit.name).second) {
         work.push_back(unit.name);
       }
     }
@@ -626,7 +658,7 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
       }
       for (const auto& importer : it->second) {
         if (const auto u = by_name.find(importer); u != by_name.end()) {
-          u->second->exact_snapshot_match = false;
+          u->second->reuse_parse = false;
         }
         if (dirty.insert(importer).second) {
           work.push_back(importer);
@@ -644,7 +676,7 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
       by_name.emplace(unit.name, &unit);
     }
     for (const auto& unit : out) {
-      if (unit.exact_snapshot_match || (!had_combs.contains(unit.name) && unit.bytes.find("comb") == std::string::npos)) {
+      if (unit.reuse_parse || (!had_combs.contains(unit.name) && unit.bytes.find("comb") == std::string::npos)) {
         continue;
       }
       const auto it = importers.find(unit.name);
@@ -653,7 +685,7 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
       }
       for (const auto& importer : it->second) {
         if (const auto u = by_name.find(importer); u != by_name.end() && u->second->bytes.find("fluid") != std::string::npos) {
-          u->second->exact_snapshot_match = false;
+          u->second->reuse_parse = false;
         }
       }
     }
@@ -1162,6 +1194,23 @@ Prior_cache load_prior(const std::string& scope, const std::string& context) {
       || !doc["context"].IsString() || context != doc["context"].GetString() || !doc.HasMember("units") || !doc["units"].IsArray()) {
     return prior;
   }
+  // Snapshot lengths change on comment edits even when every semantic
+  // inventory field stays the same. Keep them with the snapshots.
+  const auto sizes = try_slurp(scope + "/pyrope/sizes.json");
+  if (!sizes) {
+    return {};
+  }
+  rapidjson::Document lengths;
+  lengths.Parse(sizes->data(), sizes->size());
+  if (lengths.HasParseError() || !lengths.IsObject()) {
+    return {};
+  }
+  std::map<std::string, uint64_t> by_snapshot;
+  for (const auto& entry : lengths.GetObject()) {
+    if (!entry.value.IsUint64() || !by_snapshot.emplace(entry.name.GetString(), entry.value.GetUint64()).second) {
+      return {};
+    }
+  }
   for (const auto& u : doc["units"].GetArray()) {
     if (!u.IsObject() || !u.HasMember("name") || !u["name"].IsString() || !u.HasMember("semantic_hash") || !u["semantic_hash"].IsUint64()
         || !u.HasMember("interface_hash") || !u["interface_hash"].IsUint64() || !u.HasMember("snapshot") || !u["snapshot"].IsString() || !u.HasMember("path")
@@ -1172,6 +1221,11 @@ Prior_cache load_prior(const std::string& scope, const std::string& context) {
     unit.semantic_hash = u["semantic_hash"].GetUint64();
     unit.interface_hash = u["interface_hash"].GetUint64();
     unit.snapshot_file = u["snapshot"].GetString();
+    const auto length = by_snapshot.find(unit.snapshot_file);
+    if (length == by_snapshot.end()) {
+      return {};
+    }
+    unit.snapshot_bytes = length->second;
     unit.path = u["path"].GetString();
     for (const auto& import : u["imports"].GetArray()) {
       if (!import.IsString()) {
@@ -2608,6 +2662,20 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
       throw Lhd_error{"config", std::format("could not atomically publish {}/inventory.json", scope), "check --workdir permissions"};
     }
   };
+  auto publish_lengths = [&](const fs::path& dir) {
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+    writer.StartObject();
+    for (const auto& unit : units) {
+      writer.Key(unit.snapshot_file.c_str());
+      writer.Uint64(unit.bytes.size());
+    }
+    writer.EndObject();
+    const auto file = (dir / "sizes.json").string();
+    if (const auto error = livehd::file_utils::write_file_atomic(file, std::string_view{buffer.GetString(), buffer.GetSize()})) {
+      throw Lhd_error{"config", std::format("could not publish snapshot lengths {}: {}", file, error.message()), ""};
+    }
+  };
   auto write_snapshot = [&](const Source_unit& unit, const fs::path& path) {
     std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
     if (!ofs.is_open()) {
@@ -2637,8 +2705,10 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
   }
   if (stable_layout) {
     bool inventory_changed = false;
+    bool lengths_changed = false;
     for (const auto& unit : units) {
       const auto& old = prior.units.at(unit.name);
+      lengths_changed |= old.snapshot_bytes != unit.bytes.size();
       // A comment can change the snapshot without changing any manifest
       // field. Compare the recorded metadata before republishing the file.
       inventory_changed |= old.semantic_hash != unit.semantic_hash || old.interface_hash != unit.interface_hash || old.path != unit.path
@@ -2665,6 +2735,9 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
           throw Lhd_error{"config", std::format("could not atomically publish compile snapshot for {}", unit.path), ""};
         }
       }
+    }
+    if (lengths_changed) {
+      publish_lengths(scope + "/pyrope");
     }
     if (inventory_changed) {
       publish_inventory();
@@ -2744,6 +2817,7 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
   // ln/ before pyrope/ for the same tearing reason as the stable path above:
   // a crash between the two renames must leave the OLD snapshots in place so
   // the next run misses honestly instead of pairing new bytes with old trees.
+  publish_lengths(py_new);
   replace_dir(ln_new, scope + "/ln");
   replace_dir(py_new, scope + "/pyrope");
 
@@ -2848,9 +2922,9 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
       }
       if (prior.compatible) {
         const auto row = prior.units.find(unit.name);
-        if (row != prior.units.end() && unit.exact_snapshot_match) {
-          // Exact byte equality with the preserved snapshot authorizes input
-          // reuse. A Tier-B-only consumer does not
+        if (row != prior.units.end() && unit.reuse_parse) {
+          // The complete snapshot matched byte for byte, and any appended
+          // lines have no tokens. A Tier-B-only consumer does not
           // deserialize the cached forest: the header probe checks the stored
           // tree's OWN semantic hash against the inventory row, so a torn or
           // concurrently-republished generation can never pair new bytes with

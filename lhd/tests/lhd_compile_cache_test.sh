@@ -174,6 +174,32 @@ has_phase "$W/comment.json" pass.upass && fail "comment edit unnecessarily reran
 cmp "$W/src/leaf.prp" "$SCOPE/pyrope/$LEAF_SNAPSHOT" >/dev/null \
   || fail "comment update did not publish the exact hermetic source snapshot"
 
+# Appending whole comment lines leaves every prior token and offset intact.
+printf '\n  // import("not_a_dependency")\n// trailing comment\n' >> "$W/src/leaf.prp"
+compile "$W/append.json"
+[ "$(field "$W/append.json" incremental.compile.misses)" = 0 ] || fail "appended comments caused a reparse"
+cmp "$W/src/leaf.prp" "$SCOPE/pyrope/$LEAF_SNAPSHOT" || fail "appended comments missing from snapshot"
+[ "$("$LHD" tool diff "lg:$W/cold_lg" "lg:$W/lg" --structural -q)" = identical ] || fail "append changed graphs"
+
+# A truncated cache object can look exactly like a clean prefix.
+python3 - "$SCOPE/pyrope/$LEAF_SNAPSHOT" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+p.write_bytes(p.read_bytes().removesuffix(b"// trailing comment\n"))
+PY
+compile "$W/truncated.json"
+[ "$(field "$W/truncated.json" incremental.compile.refused)" -ge 1 ] || fail "accepted truncated source"
+cmp "$W/src/leaf.prp" "$SCOPE/pyrope/$LEAF_SNAPSHOT" || fail "truncated snapshot not repaired"
+
+# A token after a line comment must still reach the parser.
+cp "$W/src/leaf.prp" "$W/saved_leaf.prp"
+printf '// comment\npub comb broken(\n' >> "$W/src/leaf.prp"
+if "$LHD" compile "$W/src/top.prp" --top top --emit-dir "lg:$W/lg" --workdir "$W/w" -q; then
+  fail "invalid source after a comment was ignored"
+fi
+cp "$W/saved_leaf.prp" "$W/src/leaf.prp"
+
 # Context identity is exact manifest data, not a 64-bit authorization hash.
 # A mismatched descriptor refuses the entire proposal and rebuilds the scope.
 python3 - "$SCOPE/inventory.json" <<'PY'

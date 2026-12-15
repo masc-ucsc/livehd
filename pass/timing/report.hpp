@@ -2,6 +2,7 @@
 #pragma once
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +23,17 @@ struct Bound_graph;
 struct Fanout_binding;
 // Summarizes an evaluated engine and traces only the worst setup path. Times are in ps.
 std::string setup_summary_json(const Engine&, const Bound_graph&);
+
+// One entry per synthesis invocation. Fanout repair, sizing, backward
+// trials and signoff may share immutable cells, never graph bindings or
+// constraints. A macro substitution can change either corner mid-flow.
+class Synth_library_cache {
+  friend class Synth_timing;
+  std::mutex mutex;
+  std::string setup, hold, setup_name, hold_name;
+  Sdc_units units;
+  std::shared_ptr<const Cell_types> types;
+};
 
 // The synthesis timing report (`lhd synth`'s timing.json) from the fast engine (the same Physical_ranker placement
 // ranks with): the mapped design `top` of `library`, flattened in memory when it is hierarchical (a scratch def,
@@ -71,6 +83,7 @@ struct Report_inputs {
   bool report_depth = false;
   uint32_t depth_max = 0;
   double fo4_ps = 0;
+  std::shared_ptr<Synth_library_cache> library_cache;
 };
 // Structural report only, without evaluating STA or inventing a clock.
 std::string structural_depth_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs);

@@ -249,7 +249,8 @@ Register_replicate_stats replicate_registers(hhds::Graph* graph, const Register_
     uint32_t made = 0;
     const auto replica = [&](int32_t color, const std::vector<Reader*>& moved) {
       auto copy = gu::create_typed_node(*graph, Ntype_op::Flop);
-      for (auto sink : flop.inp_sorted_pins()) {
+      // Connecting the copy mutates the body: iterate a snapshot.
+      for (const auto& sink : flop.inp_pins_snapshot()) {
         const auto to = gu::setup_sink_pid(copy, sink.get_port_id());
         for (auto drv : sink.get_driver_pins()) {
           drv.connect_sink(to);
