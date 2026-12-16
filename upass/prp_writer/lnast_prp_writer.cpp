@@ -2070,6 +2070,9 @@ void Lnast_prp_writer::write_module() {
         print_indent();
         os << "mut " << nm;
         if (!decl.ty.empty()) {
+          // The nested declaration is suppressed. Its stores still inherit
+          // the width printed here, including stores in sibling branches.
+          note_fill_type(nm, decl.ty);
           os << ":" << decl.ty;
         }
         const bool is_bool = decl.ty == "Bool" || (decl.ty.empty() && bool_names_.contains(nm));
@@ -2138,6 +2141,7 @@ void Lnast_prp_writer::write_module() {
         const bool as_const = const_nil_wire_.count(nm) != 0u;
         os << (as_const ? "const " : "wire ") << nm;
         if (const auto& ty = nested_wire_decl[nm]; !ty.empty()) {
+          note_fill_type(nm, ty);
           os << ":" << ty;
         }
         if (as_const) {
@@ -5435,15 +5439,52 @@ bool Lnast_prp_writer::is_x_poison_of_width(Lnast_nid val_nid, int bits) const {
 
 std::string Lnast_prp_writer::x_poison_shorthand(Lnast_nid val_nid, std::string_view lhs) const {
   const auto it = emitted_fill_bits_.find(lhs);
-  if (it == emitted_fill_bits_.end()) {
+  if (it == emitted_fill_bits_.end() || val_nid.is_invalid()) {
     return {};
   }
   // Slang seeds partial writes and arrays with an unsized X. Only the
   // Verilog importer owns that convention. A Pyrope signed digit has a sign.
-  if (lnast->is_verilog_origin() && !val_nid.is_invalid() && Lnast_ntype::is_const(lnast->get_type(val_nid)) && lnast->get_name(val_nid) == "0sb?") {
+  if (lnast->is_verilog_origin() && Lnast_ntype::is_const(lnast->get_type(val_nid)) && lnast->get_name(val_nid) == "0sb?") {
     return "0b?";
   }
-  if (it->second <= 0 || x_poison_width(val_nid) != it->second) {
+  const int bits = it->second;
+  if (bits <= 0) {
+    return {};
+  }
+  // Follow only the temporary that render_value itself would substitute.
+  // A named wire can be read in several places and must stay shared.
+  if (Lnast_ntype::is_ref(lnast->get_type(val_nid))) {
+    const auto raw = lnast->get_name(val_nid);
+    const auto name = strip_prefix(raw);
+    if (bool_inline_.contains(name)) {
+      return {};
+    }
+    if (const auto value = value_inline_.find(name); value != value_inline_.end()) {
+      val_nid = value->second;
+    } else if (is_foldable(raw)) {
+      val_nid = fold_info_.at(std::string(raw)).def_node;
+      if (Lnast_ntype::is_store(lnast->get_type(val_nid))) {
+        val_nid = lnast->get_sibling_next(lnast->get_child(val_nid));
+        if (val_nid.is_invalid() || !lnast->is_last_child(val_nid)) {
+          return {};
+        }
+      }
+    } else {
+      return {};
+    }
+  }
+  // Slang sizes a mux arm with a slice. Require both the literal and
+  // the zero-based slice to span the destination. A shorter literal has
+  // known upper zeros even when the slice is exactly as wide as the port.
+  if (lnast->get_type(val_nid) == Lnast_ntype::Lnast_ntype_get_mask) {
+    const auto src = lnast->get_sibling_next(lnast->get_child(val_nid));
+    if (x_poison_width(src) != bits) {
+      return {};
+    }
+    const auto window = selection_window(*lnast, lnast->get_sibling_next(src));
+    return window && window->first == 0 && window->second == bits - 1 ? "0b?" : "";
+  }
+  if (x_poison_width(val_nid) != bits) {
     return {};
   }
   return "0b?";
@@ -5521,7 +5562,7 @@ void Lnast_prp_writer::note_port_width(std::string_view name, std::string_view t
   }
 }
 
-void Lnast_prp_writer::note_emitted_type(std::string_view name, std::string_view type_txt, int alias_ubits) {
+int Lnast_prp_writer::note_fill_type(std::string_view name, std::string_view type_txt, int alias_ubits) {
   int w = alias_ubits;
   if (type_txt.size() >= 2 && (type_txt.front() == 'U' || type_txt.front() == 'S') && type_txt.size() <= 7
       && std::all_of(type_txt.begin() + 1, type_txt.end(), [](unsigned char c) { return c >= '0' && c <= '9'; })) {
@@ -5534,6 +5575,11 @@ void Lnast_prp_writer::note_emitted_type(std::string_view name, std::string_view
   } else {
     emitted_fill_bits_.erase(std::string(name));
   }
+  return w;
+}
+
+void Lnast_prp_writer::note_emitted_type(std::string_view name, std::string_view type_txt, int alias_ubits) {
+  const int w = note_fill_type(name, type_txt, alias_ubits);
   if (w > 0 && (alias_ubits > 0 || type_txt.starts_with("U"))) {
     emitted_ubits_.insert_or_assign(std::string(name), w);
   } else {
@@ -8619,7 +8665,8 @@ void Lnast_prp_writer::write_value_stmt() {
     }
   }
   print(" = ");
-  print(render_def_rhs(cur, /*operand_ctx=*/false));
+  const auto fill = current_ntype() == Lnast_ntype::Lnast_ntype_get_mask ? x_poison_shorthand(cur, lhs) : std::string{};
+  print(fill.empty() ? render_def_rhs(cur, /*operand_ctx=*/false) : fill);
 }
 
 void Lnast_prp_writer::write_range() {

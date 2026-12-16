@@ -10,6 +10,15 @@ an explicit `lhd compile --reader yosys ... --emit-dir lg:comparison/`
 for importer debugging. Compare those graphs against a native Slang `lhd lec`
 run; Yosys is an additional cross-check, not a substitute for native coverage.
 
+Packed locals, forward wire accumulators and scalar combinational outputs
+start with a destination-typed `0b?` fill when they need an unknown seed.
+A signed local keeps its declared range through partial writes. For
+example, an undriven `logic signed [88:0]` output gets 89 unknown digits.
+The Pyrope writer also uses the short spelling for an exact-width fill
+inside a typed mux arm, including one reached through an inlined temporary.
+An unsigned literal with fewer unknown digits than its destination still
+has known high zeros and keeps those digits on re-emission.
+
 Clocked blocking assignments keep a process-local current value: later
 statements see earlier writes, and the process commits the final value to its
 registers. Integral-element unpacked arrays use a current array snapshot while

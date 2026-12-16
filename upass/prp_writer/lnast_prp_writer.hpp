@@ -836,6 +836,7 @@ private:
   // width, so a width-taking `0b?` re-parses to the same value. Zero denotes
   // a typed array, eligible only for the importer's whole-array X seed.
   absl::flat_hash_map<std::string, int> emitted_fill_bits_;
+  int note_fill_type(std::string_view name, std::string_view type_txt, int alias_ubits = 0);
   // ...and, of those, the ones printed `:uN`: N. What the recompile types the
   // name as, which is what a `~` of it flips (user ruling 26) -- unlike
   // port_bits_, which also holds widths the output never prints (a compiler

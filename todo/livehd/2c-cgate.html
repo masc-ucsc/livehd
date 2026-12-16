@@ -250,6 +250,19 @@ checks measured tree memory while waiting. Both guarded Minion repeats stopped w
 <code>timeout-memory</code>. Neither generated tree was applied. See
 <code>repros/2c-cgate/fill/rtl9/</code>. Other generated trees still need review. Keep the
 stricter signed-literal range check deferred until migration is complete.</li>
+<li id="typed-fills"><strong>Signed fills and generated mux arms.</strong>
+The <a href="../../inou/slang/tests/scalar_initial_no_reset_test.sh">Slang regression</a>
+checks independent unknown bits on an undriven 89-bit signed port and the untouched lanes of
+a signed temporary. The <a href="../../upass/prp_writer/lnast_prp_writer_test.cpp">Pyrope writer</a>
+shortens full-width fills through hoisted declarations and inlined arms. Narrower patterns keep
+their known high zeros. All 246 focused tests and all 4,546 optimized regression tests passed.
+Nine regenerated <code>lhdsuite</code> tops passed full RTL proofs with the same trusted Gemmini
+memories. Local commit <code>9f78ac4</code> updates 32 generated files and five manifests.
+The new Minion and Mini16 generations proved equivalent to the previous Pyrope generations
+across 187 and 85 definitions respectively, with no trusted modules. Direct RTL checks proved
+all nine changed non-root Minion units and 26 of 28 for Mini16. Minion’s multiplier passed
+phase induction after expanding its datapath. Both complete RTL proofs are still outstanding.
+See <code>repros/2c-cgate/fill/hoist/README.md</code> and <code>repros/2c-cgate/all37.log</code>.</li>
 <li><strong>B, reset-only sharing.</strong> Both BSYN and USYN now map <code>en_a | rst</code> on the
 16-bit group. The 8-bit gates still use <code>en_a</code> and <code>en_c</code>. All six mapped comparisons
 (before and after, including BSYN with inference off) proved fully. Unplaced BSYN setup slack

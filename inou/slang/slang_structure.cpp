@@ -3308,9 +3308,9 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
       // no driver are X, not zero. Keep it as one packed accumulator (dynamic
       // element access is the flat_port shift/mask path) and poison every bit;
       // the element stores below replace only the bits they actually drive.
-      // Declared width + the width-taking `0sb?` wildcard, not a flat_bits-long
+      // Declared width + the `0b?` fill, not a flat_bits-long
       // run of `?` (these buses reach 1024 bits). Same value either way.
-      builder_.create_declare_stmts(name, "mut", int_max_str(static_cast<int>(flat_bits), false), int_min_str(static_cast<int>(flat_bits), false), "0sb?");
+      builder_.create_declare_stmts(name, "mut", int_max_str(static_cast<int>(flat_bits), false), int_min_str(static_cast<int>(flat_bits), false), "0b?");
     }
     clear_pending_loc();
     return true;
@@ -3809,33 +3809,12 @@ void Slang_context::declare_value_symbol(const slang::ast::ValueSymbol& sym, boo
 
   set_pending_loc(sym.location);
   {
-    // An UNSIGNED local's DECLARED range coexists with the x poison, which is
-    // why it states its type: `0sb?` is the WIDTH-TAKING wildcard (see
-    // uPass_runner::resolve_x_fill), so it fills exactly the declared width and
-    // lands INSIDE the envelope the range states — where the old width-matched
-    // `0ub????…` literal read as -1 to the range check.
-    //
-    // A SIGNED local declares NO range, because no initializer can match one.
-    // The fill refuses a signed destination and there is nothing to fill TO:
-    // Dlop has no bounded-width all-unknown signed value — the sign bit is
-    // itself the unknown, so an honest x sign-extends without bound and
-    // Dlop::get_signed_bits() can only bound it (at 65). Narrowing the poison to the
-    // declared width instead would make the sign bit a KNOWN 0: the net of a
-    // signed local holds its SIGN-EXTENDED value (every store is fit_wrap'd,
-    // every read is the plain net), so a non-negative `0ub????` pattern is the
-    // silent 0 the poison exists to prevent. Declaring `s4` around the
-    // unbounded unknown would state an envelope its own initializer cannot sit
-    // in; the range comes back the day Dlop can carry a width-bounded signed
-    // unknown. Sign is not lost by omitting it — the importer sexts at every
-    // operation (fit_wrap).
-    if (ti.is_signed) {
-      builder_.create_declare_stmts(name, "mut", "", "");
-    } else {
-      builder_.create_declare_stmts(name, "mut", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
-    }
+    // The fill takes the declared width and sign. Keep both on a partial
+    // write so its untouched lanes also survive a Pyrope round trip.
+    builder_.create_declare_stmts(name, "mut", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
     // An undriven variable with a constant initializer holds it (see the
     // driver census in lower_members); everything else starts as the poison.
-    builder_.create_assign_stmts(name, undriven != undriven_init_.end() ? undriven->second : std::string("0sb?"));
+    builder_.create_assign_stmts(name, undriven != undriven_init_.end() ? undriven->second : std::string("0b?"));
   }
   clear_pending_loc();
 }
@@ -6054,7 +6033,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   }
 
   // X-default poison-init for every COMBINATIONAL (non-reg) output: emit
-  // `out = 0sb?` / `0ub?…?` before any driver. A legal Verilog output the body
+  // `out = 0b?` before any driver. A legal Verilog output the body
   // never drives defaults to X — this makes that explicit (Pyrope would
   // otherwise reject an undriven output). A real driver supersedes it (the
   // coalescer DSE-drops it, or a conditional drive folds it to the mux ELSE arm
@@ -6085,14 +6064,8 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     std::sort(couts.begin(), couts.end(), sym_emit_less);
     for (const auto* sym : couts) {
       set_pending_loc(sym->location);
-      // `0sb?` is the WIDTH-TAKING wildcard (uPass_runner::resolve_x_fill): the
-      // `?` replicates into the destination's DECLARED width — for a port, its
-      // io_meta type — and stops there. Same value as a `bits`-long run of `?`,
-      // but minion has 512- and 1024-bit combinational outputs and one such
-      // literal is a kilobyte of LNAST text. The signed arm was already this
-      // form (a signed destination has no bounded-width all-unknown Dlop to
-      // narrow to, so the fill deliberately leaves it alone).
-      builder_.create_assign_stmts(sym_lname_.at(sym), "0sb?");
+      // The port type supplies the width, including wide signed outputs.
+      builder_.create_assign_stmts(sym_lname_.at(sym), "0b?");
       clear_pending_loc();
     }
     // M7: every COMB bundle OUTPUT port drives a local per-field SHADOW
@@ -6172,17 +6145,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     // read back as a SECOND `mut tmp = …` (redeclaration). As a declare init it
     // is rendered once by write_declare, which marks the name declared so the
     // accumulating writes reassign without a `mut` prefix.
-    // An UNSIGNED accumulator states its width in the DECLARE and poisons with
-    // the width-taking wildcard: `mut tmp:uN = 0sb?` is the same value as the
-    // width-matched `0ub????…` literal (upass fills the `?` to the declared
-    // width) and does not put N `?` on the line — some of these buses are 1024
-    // bits wide. A SIGNED one keeps the untyped form: the fill is unsigned-only
-    // (Dlop has no bounded-width all-unknown signed value to narrow to).
-    if (ti.is_signed) {
-      builder_.create_declare_stmts(tmp, "mut", "", "", "0sb?");
-    } else {
-      builder_.create_declare_stmts(tmp, "mut", int_max_str(ti.bits, false), int_min_str(ti.bits, false), "0sb?");
-    }
+    builder_.create_declare_stmts(tmp, "mut", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed), "0b?");
     builder_.create_declare_stmts(foo, "wire", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
     clear_pending_loc();
     declared_.insert(wsym);  // suppress the lazy wire declare

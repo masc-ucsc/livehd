@@ -485,6 +485,28 @@ pub comb rt_fill() -> (full:U9, part:U9, neg:S8, flag:Bool) {
   EXPECT_NE(output.find("flag = 0b?"), std::string::npos) << output;
 }
 
+TEST(LnastPrpWriter, HoistedFillUsesDeclaredWidth) {
+  const auto output = round_trip("rt_nested", R"prp(
+pub comb rt_nested(en:Bool) -> (a:U9, b:U9, c:S9) {
+  a = 0
+  b = 0
+  c = 0
+  if en {
+    mut full:U9 = 0ub?????????
+    mut part:U9 = 0ub????
+    mut neg:S9 = 0sb?????????
+    a = full
+    b = part
+    c = neg
+  }
+}
+)prp");
+  EXPECT_LT(output.find("mut full:U9"), output.find("if en")) << output;
+  EXPECT_NE(output.find("full = 0b?"), std::string::npos) << output;
+  EXPECT_NE(output.find("part = 0ub????"), std::string::npos) << output;
+  EXPECT_NE(output.find("neg = 0b?"), std::string::npos) << output;
+}
+
 // ── Test 13: round-trip — comb block with params emits as a lambda ───────────
 // A comb block with parameters is represented as a func_def node in LNAST.
 // write_func_def() now serialises it back as a `comb name(...) -> (...) { body }`

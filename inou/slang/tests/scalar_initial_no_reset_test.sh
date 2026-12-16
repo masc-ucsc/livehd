@@ -42,6 +42,56 @@ SV
   || fail "packed temporary did not round trip"
 grep -q 'mut tmp:U16 = 0b?$' "$W/wild/wild.prp" || fail "partial writes lost their typed fill"
 
+# A signed packed local also needs its width before the first lane write.
+# The final lane controls the sign of the widened 80-bit result.
+cat >"$W/wide_seed.sv" <<'SV'
+module wide_seed(input logic [17:0] d, input logic en, output logic signed [79:0] y,
+                 output logic signed [88:0] undriven, output logic signed [79:0] partial);
+  logic signed [3:0][17:0] lane;
+  logic signed [79:0] tmp;
+  always_comb begin
+    for (int i=0;i<4;i++) lane[i] = i == 3 && en ? ~d : d;
+    y = lane;
+    if (en) tmp = y;
+    partial = tmp;
+  end
+endmodule
+SV
+"$LHD" compile verilog --top wide_seed --emit-dir "pyrope:$W/signed" --emit "verilog:$W/signed.v" --workdir "$W/signedwork" -q -- "$W/wide_seed.sv" \
+  || fail "signed packed temporary did not compile"
+grep -q 'mut lane:S72 ' "$W/signed/wide_seed.prp" || fail "signed lane seed lost its declared width"
+grep -Eq '^ +((mut )?lane:S72|lane) = 0b\?$' "$W/signed/wide_seed.prp" || fail "signed lane seed lost its fill"
+# A single signed unknown bit widened to the port width would correlate
+# every output bit. Check the independent digits before the round trip.
+for width in 80 89; do
+  grep -Eq "${width}'sb[?]{${width}};" "$W/signed.v" || fail "signed $width-bit fill collapsed to a single sign bit"
+done
+"$LHD" lec --ref "verilog:$W/wide_seed.sv" --impl "pyrope:$W/signed/wide_seed.prp" --top wide_seed \
+  --set formal.effort=proof --workdir "$W/signedlec" --result-json "$W/signed.json" || fail "signed packed round trip failed"
+grep -q '"verdict":"proven-full"' "$W/signed.json" || fail "signed packed round trip was not proved"
+
+# The default is inlined from an SSA temporary for y, and sized by a
+# get_mask for z. The partial literal in h retains four known high zeros.
+cat >"$W/arm.sv" <<'SV'
+module arm(input logic [7:0] d, input logic en, output logic [7:0] y, z, h);
+  logic [7:0] tmp;
+  always_comb begin
+    tmp = 'x;
+    if (en) tmp = d;
+    y = tmp;
+    z = en ? d : 'x;
+    h = en ? d : 8'b0000xxxx;
+  end
+endmodule
+SV
+"$LHD" compile verilog --top arm --emit-dir "pyrope:$W/arm" --workdir "$W/armwork" -q -- "$W/arm.sv" \
+  || fail "sized mux arms did not compile"
+[ "$(grep -Fc 'else { 0b? }' "$W/arm/arm.prp")" -eq 2 ] || fail "full-width mux arms were not compacted"
+grep -Fq 'else { 0ub????#[0..<8] }' "$W/arm/arm.prp" || fail "partial mux arm lost known high bits"
+"$LHD" lec --ref "verilog:$W/arm.sv" --impl "pyrope:$W/arm/arm.prp" --top arm --set formal.effort=proof \
+  --workdir "$W/armlec" --result-json "$W/arm.json" || fail "mux arm round trip failed"
+grep -q '"verdict":"proven-full"' "$W/arm.json" || fail "mux arm round trip was not proved"
+
 # A declaration initializer and an initial-block assignment are power-on
 # contents, with no invented reset. Both the Pyrope round trip and Verilog
 # output must retain that distinction from reset_q below.

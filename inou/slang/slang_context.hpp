@@ -146,7 +146,7 @@ struct Slang_module_state {
   absl::flat_hash_set<const slang::ast::Symbol*>              output_syms_;
   // Non-bundle OUTPUT ports: the ones the body-top X-default poison-init loop
   // covers (a bundle output gets per-FIELD poison instead). The poison store is
-  // the width-taking `0sb?` wildcard, so no width/signedness is kept here.
+  // the destination-typed `0b?` fill, so no width/signedness is kept here.
   absl::flat_hash_set<const slang::ast::Symbol*>              output_info_;
   absl::flat_hash_set<const slang::ast::Symbol*>              reg_syms_;  // clocked state vars
   // for-header counters with no observable use outside their owning loops.

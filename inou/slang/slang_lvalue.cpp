@@ -1563,7 +1563,7 @@ std::string Slang_context::lower_unpacked_read(const slang::ast::Expression& exp
   // An out-of-range row reads X. The element reads sit under the check too, so
   // none of them addresses past the memory.
   auto result = fresh_local("array_value");
-  builder_.create_declare_stmts(result, "mut", mask_text(static_cast<int>(count * mi.elem_bits)), "0", "0sb?");
+  builder_.create_declare_stmts(result, "mut", mask_text(static_cast<int>(count * mi.elem_bits)), "0", "0b?");
   note_out_of_range(addr, "memory read outside the array");
   if (addr.in_range != "false") {
     If_in_range guard(builder_, addr.in_range);
