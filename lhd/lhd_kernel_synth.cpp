@@ -126,6 +126,7 @@
 #include "pass/place/post_route_hold.hpp"
 #include "pass/place/post_route_size.hpp"
 #include "pass/place/preroute_host.hpp"
+#include "pass/place/rcx.hpp"
 #include "pass/place/repair.hpp"
 #include "pass/place/resize_engine.hpp"
 #include "pass/place/routed_rc.hpp"
@@ -156,6 +157,7 @@
 #include "synth/bsyn/generator.hpp"
 #include "synth/bsyn/wire_profile.hpp"
 #include "synth_policy.hpp"
+#include "synth_rcx.hpp"
 #include "woothash.hpp"
 
 extern char** environ;
@@ -306,6 +308,22 @@ void write_wire_ledger(const std::vector<Wire_ledger_row>& rows, const std::stri
 // Signoff needs the actual aggressor/victim pairs. The graph carries ground RC,
 // while the detailed router computes these separately from the final tracks.
 using Route_si = std::vector<livehd::timing::fast::Si_coupling>;
+std::shared_ptr<Route_si> rcx_pairs(const livehd::rcx::Snapshot& snapshot) {
+  auto pairs = std::make_shared<Route_si>();
+  for (size_t i = 0; i < snapshot.nets.size(); ++i) {
+    const auto& n = snapshot.nets[i];
+    std::map<size_t, double> totals;
+    for (const auto& c : n.coupling) {
+      if (i < c.other_net) {
+        totals[c.other_net] += c.ff;
+      }
+    }
+    for (const auto& [j, cap] : totals) {
+      pairs->push_back({n.tree.driver, snapshot.nets[j].tree.driver, float(cap)});
+    }
+  }
+  return pairs;
+}
 void save_route_si(const fs::path& path, const Route_si& pairs) {
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
@@ -2677,7 +2695,8 @@ livehd::placement::Options placement_options(const Options& opts) {
   }
 
   if (const auto path = synth_set(opts, "route.timing_coupling", "");
-      !path.empty() && (!out.clock_rc_layers().empty() || truthy(synth_set(opts, "route", "false")))) {
+      !path.empty() && (!out.clock_rc_layers().empty() || truthy(synth_set(opts, "route", "false")) || !synth_set(opts, "place.rcx", "").empty()
+                        || !synth_set(opts, "gr.rcx", "").empty() || !synth_set(opts, "rcx", "").empty())) {
     try {
       out.clock_coupling = std::make_shared<livehd::placement::Wire_coupling>(livehd::placement::read_wire_coupling(path));
     } catch (const std::exception& e) {
@@ -4729,8 +4748,29 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   place_options.wl_resynth = truthy(synth_set(opts, "place.wl_resynth", optimization_default));
   // Routing as the last stage: the router owns the final cell sites, so placement keeps the wished positions.
   const bool run_route = truthy(synth_set(opts, "route", "false"));
+  const auto synth_rcx = synth_set(opts, "rcx", "");
+  const auto place_rcx = synth_set(opts, "place.rcx", "");
+  const auto gr_rcx = synth_set(opts, "gr.rcx", "");
+  const auto dr_rcx = synth_set(opts, "dr.rcx", "");
+  const bool physical_rcx = !place_rcx.empty() || !gr_rcx.empty() || !dr_rcx.empty();
+  const bool rcx_timing = run_sta && (physical_rcx || !synth_rcx.empty());
+  if (!synth_rcx.empty() && !mapped_output) {
+    throw Lhd_error{"usage", "synth.rcx requires mapped cells", "select a technology mapper"};
+  }
+  if (!dr_rcx.empty() && !run_route) {
+    throw Lhd_error{"usage", "synth.dr.rcx requires detailed routing", "set synth.route=true"};
+  }
+  if (physical_rcx && !run_place) {
+    throw Lhd_error{"usage", "physical RC extraction requires placement", "set synth.place=true"};
+  }
+  std::set<fs::path> rcx_paths;
+  for (const auto* path : {&synth_rcx, &place_rcx, &gr_rcx, &dr_rcx}) {
+    if (!path->empty() && !rcx_paths.insert(fs::absolute(*path).lexically_normal()).second) {
+      throw Lhd_error{"usage", "duplicate SPEF destination", *path};
+    }
+  }
   if (run_route) {
-    if (!run_place || !run_sta || !place_options.full || !place_options.final_cells || isolated) {
+    if (!run_place || (!run_sta && !physical_rcx) || !place_options.full || !place_options.final_cells || isolated) {
       throw Lhd_error{"usage", "synth.route requires full placement with synth.timing", "add synth.place=true"};
     }
     if (!place_options.clock_tree && place_options.floorplan.empty()) {
@@ -5314,7 +5354,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   // Timing weights are the normal full-placement objective. Synthesis-only
   // and GP-only commands do not enter the full-placement refinement loop.
-  bool run_timing_place = !isolated && truthy(synth_set(opts, "place.timing_driven", run_place && place_options.full ? "true" : "false"));
+  const bool geometry_only_rcx = physical_rcx && !run_sta;
+  bool run_timing_place = !isolated && truthy(synth_set(opts, "place.timing_driven", run_place && place_options.full && !geometry_only_rcx ? "true" : "false"));
   const bool macro_plan_only = run_place && place_options.full && !place_options.final_cells;
   const bool measure_macro = truthy(synth_set(opts, "place.macro.measure", "false"));
   const bool prepare_final_input = !macro_plan_only || measure_macro;
@@ -5438,13 +5479,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     throw Lhd_error{"usage", "macro handoff measurement needs full placement and constrained timing", "enable synth.place, synth.timing and set synth.sdc"};
   }
   const std::string spef = synth_set(opts, "spef", "");
+  if (!synth_rcx.empty() && !spef.empty()) {
+    throw Lhd_error{"usage", "synth.spef input cannot be combined with synth.rcx", "choose the external or the predicted RC network"};
+  }
   if (run_place && !spef.empty()) {
     throw Lhd_error{"usage", "synth.spef cannot be combined with generated placement RC", ""};
   }
   // Native stage timing of the final placement: opt-in and
   // report-only, with or without the domino profile, never cached.
   const bool run_stage_timing = truthy(synth_set(opts, "place.stage_timing", "false"));
-  place_options.allow_missing_wire_rc = !run_sta && !run_timing_place && !run_resize && !run_resynth && !run_stage_timing;
+  place_options.allow_missing_wire_rc = !physical_rcx && !run_sta && !run_timing_place && !run_resize && !run_resynth && !run_stage_timing;
   const bool stage_timing_complete = truthy(synth_set(opts, "place.stage_timing.require_complete", "false"));
   double stage_timing_uncertainty = 0;
   {
@@ -5905,7 +5949,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
 
   std::unique_ptr<Physical_cache> physical_cache;
   // An interactive (or replayed) session must run the placement: no whole-flow physical replay, no placement cache.
-  if (!planning && user_workdir && opts.incremental && run_place && place_options.full && !gui_session) {
+  // A completed physical replay retains only the last tree, without intermediate guides or coupling nodes.
+  if (!planning && user_workdir && opts.incremental && run_place && place_options.full && !gui_session && !physical_rcx && !rcx_timing) {
     auto dependencies = place_options.lefs;
     std::string libraries = sta_liberty + "," + resolve_macro_liberty(opts);
     std::replace(libraries.begin(), libraries.end(), ',', ' ');
@@ -8087,6 +8132,56 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
   }
 
+  const auto export_rcx = [&](const std::string& path, const std::function<livehd::rcx::Snapshot()>& extract) {
+    try {
+      const auto snapshot = extract();
+      for (const auto& [reason, count] : snapshot.fallback) {
+        livehd::diag::warn("synth.rcx", "rcx-fallback", "time").msg("{}: {} nets retained prior RC ({})", path, count, reason).emit();
+      }
+      if (path.empty()) {
+        return;  // Timing feedback without a dump at this stage.
+      }
+      std::ostringstream bytes;
+      livehd::rcx::write_spef(bytes, top, snapshot);
+      if (auto ec = livehd::file_utils::write_file_atomic(path, bytes.view())) {
+        throw Lhd_error{"io", "cannot write SPEF " + path, ec.message()};
+      }
+      res.outputs.emplace_back(path);
+    } catch (const std::exception& error) {
+      throw Lhd_error{"unsupported", "cannot extract SPEF " + path, error.what()};
+    }
+  };
+  if (!synth_rcx.empty()) {
+    export_rcx(synth_rcx, [&] {
+      const auto& estimate = wire_estimate();
+      if (estimate.reference_area_um2 <= 0 && estimate.fanout_um.empty()) {
+        throw Lhd_error{"config", "synth.rcx needs a wire length estimate", "supply synth.lef or synth.tech_node_nm and enable wire RC"};
+      }
+      const std::vector<std::string> files = absl::StrSplit(synth_set(opts, "lef", ""), ',', absl::SkipEmpty());
+      const auto tech = files.empty() ? livehd::physical::Technology{} : livehd::physical::read_lef(files);
+      const auto fit = backsynth_wire_fit(opts, tech, liberty, estimate);
+      const auto io = net.graphs.front()->get_io()->get_library()->find_io(top);
+      if (!io || !io->get_graph()) {
+        throw Lhd_error{"internal", "mapped top missing for synth.rcx", top};
+      }
+      std::string contents;
+      const std::vector<std::string> corners = absl::StrSplit(liberty + "," + extra_libs(), ',', absl::SkipEmpty());
+      for (const auto& file : corners) {
+        auto text = livehd::liberty::read_liberty_file(file);
+        if (!text) {
+          throw Lhd_error{"io", "cannot read Liberty for synth.rcx", file};
+        }
+        contents += *text + "\n";
+      }
+      auto snapshot = livehd::rcx::synthesis(*io->get_graph(), contents, estimate, fit);
+      if (rcx_timing && !run_place) {
+        auto rc = std::make_shared<livehd::physical::Parasitics>();
+        snapshot.apply(*rc, livehd::physical::Parasitics::Stage::synthesis);
+        net.physical_rc = std::move(rc);
+      }
+      return snapshot;
+    });
+  }
   std::string clock_structure_path;
   if (truthy(synth_set(opts, "clock.report", "false"))) {
     if (!mapped_output) {
@@ -11700,6 +11795,65 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         write_wire_ledger(wire_ledger, root + "/place/wire_ledger.json");
         global_router_step.done();
       }
+      const auto stage_rc = [&]() -> const livehd::physical::Parasitics& {
+        if (!placed.parasitics) {
+          throw Lhd_error{"unsupported", "no physical nets for SPEF extraction", "check the placement and wire RC inputs"};
+        }
+        return *placed.parasitics;
+      };
+      const auto apply_rcx = [&](const livehd::rcx::Snapshot& snapshot, livehd::physical::Parasitics::Stage stage) {
+        auto rc = std::make_shared<livehd::physical::Parasitics>(stage_rc());
+        snapshot.apply(*rc, stage);
+        placed.parasitics = std::move(rc);
+        placed.graph->get_input_node().attr(livehd::attrs::placement_rc).set(livehd::physical::serialize_parasitics(stage_rc()));
+      };
+      livehd::rcx::Early_rc early;
+      if (!place_rcx.empty() || !gr_rcx.empty() || rcx_timing) {
+        place_options.legroute_options.keep_layer_capacity = true;
+        export_rcx(place_rcx, [&] {
+          const auto& tech = place_options.technology().lef;
+          early.wire
+              = livehd::placement::technology_wire_rc(tech, place_options.liberty, place_options.tech_rc_file, place_options.resistance_ohm_um,
+                                                      place_options.capacitance_ff_um, place_options.rc_pessimism, place_options.technology().cells.contents);
+          early.cap_scale = std::sqrt(place_options.rc_pessimism);
+          if (place_options.capacitance_ff_um < 0) {
+            early.layers = livehd::placement::technology_route_rc(tech, place_options.liberty, place_options.tech_rc_file);
+          }
+          if (place_options.clock_coupling) {
+            static_cast<livehd::placement::Wire_coupling&>(early.layers) = *place_options.clock_coupling;
+          }
+          livehd::placement::Layer_capacity_grid grid;
+          try {
+            grid = livehd::placement::placement_capacity(tech, placed.floorplan, place_options.legroute_options);
+          } catch (const std::invalid_argument& e) {
+            livehd::diag::warn("synth.rcx", "rcx-capacity", "time").msg("Keeping nominal placement capacitance: {}", e.what()).emit();
+          }
+          auto snapshot = livehd::rcx::placed(placed.floorplan, stage_rc(), placed.pin_locations, grid, early);
+          // The next stage also needs the adjusted trees for single-tile nets when STA is disabled.
+          if ((rcx_timing || !gr_rcx.empty()) && !route_resume) {
+            apply_rcx(snapshot, livehd::physical::Parasitics::Stage::placement);
+          }
+          return snapshot;
+        });
+      }
+      const auto export_gr = [&](const livehd::gcell::Hints& hints, const livehd::placement::Layer_capacity_grid& grid) {
+        export_rcx(gr_rcx, [&] {
+          auto snapshot = livehd::rcx::global_route(placed.floorplan, place_options.technology().lef, stage_rc(), hints, grid, early);
+          if (rcx_timing) {
+            apply_rcx(snapshot, livehd::physical::Parasitics::Stage::global_route);
+            if (!run_route && fast_sta && synth_set(opts, "route.timing_si", "1") != "0") {
+              route_si_couplings = rcx_pairs(snapshot);
+            }
+          }
+          return snapshot;
+        });
+      };
+      // With GCell binding reuse the exact handoff below, including retained routes.
+      if (!gr_rcx.empty() && (!run_route || !truthy(synth_set(opts, "route.gcell_bind", "true")) || (flow_steps && flow_steps->plan().until == legal_entry))) {
+        livehd::placement::Legroute_plan_report global;
+        const auto hints = livehd::placement::global_route_hints(placed.floorplan, place_options, &global);
+        export_gr(hints, global.capacity_grid);
+      }
       const bool audit_def = truthy(synth_set(opts, "fanout.audit", "false"));
       const auto recount = [&](const livehd::physical::Floorplan& frame, bool routed) {
         const auto path = root + (routed ? "/place/fanout_routed.json" : "/place/fanout.json");
@@ -12043,6 +12197,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             place_options.legroute_options.retained_guides = placed.buffer_plan;
           }
           auto hints = std::make_shared<livehd::gcell::Hints>(livehd::placement::global_route_hints(placed.floorplan, place_options, &global));
+          if (!gr_rcx.empty() || rcx_timing) {
+            export_gr(*hints, global.capacity_grid);
+            if (rcx_timing && !request.pin_slack.empty()) {
+              const auto feedback = evaluate(placed);
+              for (auto& pin : request.pin_slack) {
+                if (const auto* timed = feedback.find_label(pin.pin); timed && timed->slack && std::isfinite(*timed->slack)) {
+                  pin.slack_ps = *timed->slack * feedback.time_unit_ps;
+                }
+              }
+            }
+          }
           hints->reset_nets = placed.late_reset_nets;
           if (learn_realization) {
             learned.grid = {hints->x0, hints->y0, hints->tile_w, hints->tile_h, hints->cols, hints->rows};
@@ -12163,7 +12328,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         livehd::routing::Outcome result;
         // The routed timing reads routed.def back: the router hands on the text and the parse its verify made of it.
         livehd::routing::Delivered_def delivered_route;
-        livehd::routing::Delivered_def* const hand_off = synth_set(opts, "route.timing", "true") != "false" && placed.parasitics ? &delivered_route : nullptr;
+        livehd::routing::Delivered_def* const hand_off
+            = run_sta && synth_set(opts, "route.timing", "true") != "false" && placed.parasitics ? &delivered_route : nullptr;
         bool repaired_def = false;      // a post-route step replaced the routed DEF: the route's own check is not of what is delivered
         if (route_state.from >= 210) {  // a restart after detail_router.route: its Outcome and routed.def as the router wrote them
           result = std::move(route_state.outcome);
@@ -12347,13 +12513,45 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
         std::ofstream(route_dir / "stats.json") << result.stats << '\n';
+        std::optional<livehd::rcx::Snapshot> extracted;
+        const auto extract_dr = [&](const livehd::physical::Floorplan& frame) {
+          const auto& tech = place_options.technology().lef;
+          auto model = livehd::placement::technology_route_rc(tech, place_options.liberty, place_options.tech_rc_file);
+          if (place_options.clock_coupling) {
+            static_cast<livehd::placement::Wire_coupling&>(model) = *place_options.clock_coupling;
+          }
+          livehd::rcx::Access access;
+          if (!repaired_def) {
+            for (const auto& n : result.access) {
+              auto& pins = access[n.net];
+              for (const auto& pin : n.pins) {
+                pins.push_back({pin.pin, pin.layer, pin.x, pin.y});
+              }
+            }
+          }
+          extracted = livehd::rcx::detailed_route(frame, tech, stage_rc(), std::move(model), access);
+          if (rcx_timing) {
+            apply_rcx(*extracted, livehd::physical::Parasitics::Stage::detailed_route);
+          }
+        };
+        const auto publish_dr = [&] {
+          export_rcx(dr_rcx, [&] {
+            if (!extracted) {
+              extract_dr(livehd::physical::read_def(request.output_def));
+            }
+            return std::move(*extracted);
+          });
+        };
         if (flow_steps && !legal_stop && route_state.from < 210 && !flow_steps->before_from("detail_router.timing")) {
           save_route_entry("detail_router.timing", &result, nullptr);
         }
+        result.access.insert(result.access.end(), clock_access.begin(), clock_access.end());
         if (flow_steps && !legal_stop) {
+          if (!dr_rcx.empty() && flow_steps->plan().until == "detail_router.route") {
+            publish_dr();
+          }
           flow_steps->stop_after("detail_router.route");  // --until detail_router.route: routed.def is written
         }
-        result.access.insert(result.access.end(), clock_access.begin(), clock_access.end());
         // Use reported pin landings where available. When all nets have jogs or stubs the
         // access list can be empty, but derive_route_pins can still recover them from DEF.
         std::optional<double> route_wns, route_tns;
@@ -12395,6 +12593,25 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               route_tracks = livehd::placement::route_tracks(rtech, routed_fp);
             }
             const auto extract_routed_rc = [&] {
+              if (rcx_timing) {
+                extract_dr(routed_fp);
+                rc_unrouted = extracted->fallback.contains("unrouted") ? extracted->fallback.at("unrouted") : 0;
+                rc_loop_nets = std::ranges::count_if(extracted->nets, [](const auto& n) { return !n.parallel.empty(); });
+                rc_routed = int64_t(extracted->nets.size()) - int64_t(extracted->failed.size()) - rc_unrouted;
+                rc_kept = int64_t(stage_rc().nets.size()) - rc_routed;
+                rc_fallback.clear();
+                for (const auto& [reason, count] : extracted->fallback) {
+                  if (reason != "unrouted") {
+                    rc_fallback[reason] = count;
+                  }
+                }
+                std::ofstream tsv(route_dir / "rc_fallback.tsv");
+                tsv << "net\treason\n";
+                for (const auto& [name, reason] : extracted->failed) {
+                  tsv << name << '\t' << reason << '\n';
+                }
+                return;
+              }
               const livehd::physical::Route_components components(routed_fp);
               rc_routed = rc_unrouted = rc_loop_nets = 0;
               rc_kept = static_cast<int64_t>(placed.parasitics->nets.size());
@@ -12486,7 +12703,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
               placed.parasitics = std::make_shared<livehd::physical::Parasitics>(std::move(rc));
             };
-            if (route_state.routed_rc) {  // a restart after the extraction: the entry's routed RC is placed.parasitics
+            if (route_state.routed_rc && !rcx_timing) {  // a restart after the extraction: the entry's routed RC is placed.parasitics
               rc_routed = route_state.rc_routed;
               rc_kept = route_state.rc_kept;
               rc_unrouted = route_state.rc_unrouted;
@@ -12502,6 +12719,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             const auto si_rounds = std::strtol(synth_set(opts, "route.timing_si", "1").c_str(), nullptr, 10);
             const auto extract_si = [&] {
               const auto si_start = std::chrono::steady_clock::now();
+              if (extracted) {
+                auto pairs = rcx_pairs(*extracted);
+                route_si_fp_pairs = pairs->size();
+                route_si_couplings = pairs;
+                ensure_fast_ranker();
+                fast_ranker->set_si(std::move(pairs), {static_cast<unsigned>(si_rounds)});
+                route_si_couplings_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - si_start).count();
+                return;
+              }
               // Without synth.route.timing_coupling the pairs come from an estimated profile: per adjacent track a quarter
               // of the layer C (so both neighbours occupied are the layer C the extraction charges, the ratio of the
               // picorv32 estimate in pass/timing/README.md). Only the crosstalk uses it; the extraction keeps the layer C.
@@ -12641,6 +12867,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             };
             write_route_timing();
             if (flow_steps) {
+              if (!dr_rcx.empty() && flow_steps->plan().until == "detail_router.timing") {
+                publish_dr();
+              }
               flow_steps->stop_after("detail_router.timing");  // --until detail_router.timing: the routed timing files are written
             }
             bool post_size_changed = false;  // fb no longer times the routed design
@@ -12721,6 +12950,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               finish_sizing();
             }
             if (flow_steps) {
+              if (!dr_rcx.empty() && flow_steps->plan().until == "detail_router.post_size") {
+                if (repaired_def) {
+                  extract_dr(routed_fp);
+                }
+                publish_dr();
+              }
               flow_steps->stop_after("detail_router.post_size");
             }
             // Post-route hold repair on the routed RC (synth.route.hold_repair, pass/place/post_route_hold).
@@ -12806,6 +13041,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (post_size_enabled && late_resize) {
               finish_sizing();
             }
+            if (rcx_timing && repaired_def && !clock_audit) {
+              extract_routed_rc();
+              if (route_si_couplings) {
+                extract_si();
+              }
+              fb = evaluate(placed);
+              write_route_timing();
+            }
             if (clock_audit) {
               // A rejected repair can leave the ranker on the last trial. Bind the delivered design again.
               if (!fast_ranker) {
@@ -12859,6 +13102,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           } catch (const livehd::routing::Watchdog_error& e) {  // never a skipped step: the run fails
             throw Lhd_error{"internal", e.what(), "a livelock or a bug: see " + route_dir.string() + "; synth.route.watchdog_s"};
           } catch (const std::exception& e) {
+            if (rcx_timing) {
+              throw Lhd_error{"unsupported", "detailed RC timing failed", e.what()};
+            }
             if (clock_audit) {
               throw Lhd_error{"internal", "clock audit requires completed route timing", e.what()};
             }
@@ -12962,6 +13208,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         if (!legal_stop) {
           routed_def = request.output_def;
+          if (!dr_rcx.empty() || rcx_timing) {
+            publish_dr();
+          }
           if (place_options.buffers_after_gr || audit_def) {
             const auto final_frame = livehd::physical::read_def(routed_def);
             if (audit_def) {

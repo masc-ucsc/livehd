@@ -92,7 +92,7 @@ public:
          Fanout_binding* fanout = nullptr, Region_binding* regions = nullptr)
       : top_(top), types_(types), out_(out), hier_(hier), constants_(constants), fanout_(fanout), regions_(regions) {}
 
-  void run() {
+  void run(Output_aliases* aliases = nullptr) {
     auto& netlist = *out_.netlist;
     out_.root = top_.get_gid();
     if (hier_) {
@@ -168,6 +168,28 @@ public:
         continue;
       }
       connect(0, pin.get_driver_pins(), output.bit, netlist.pin(output.cell, 0u), [&] { return output.name; });
+    }
+    if (aliases) {
+      aliases->clear();
+      for (uint32_t ctx = 1; ctx < contexts_.size(); ++ctx) {
+        const auto& context = contexts_[ctx];
+        for (const auto& port : context.inst.get_subnode_io()->get_output_pin_decls()) {
+          const auto pin = context.inst.get_driver_pin(port.port_id);
+          if (pin.is_invalid()) {
+            continue;
+          }
+          const auto width = std::max(1, int(port.bits));
+          for (int bit = 0; bit < width; ++bit) {
+            const auto source = resolve(context.parent, pin, bit, 0);
+            if (source.kind == Terminal::Kind::driver) {
+              auto [it, fresh] = aliases->try_emplace(source.pin, Output_alias{ctx, port.port_id, bit, width});
+              if (!fresh && context.steps.size() < contexts_[it->second.context].steps.size()) {
+                it->second = {ctx, port.port_id, bit, width};
+              }
+            }
+          }
+        }
+      }
     }
     // Memory endpoints: every runtime bit a memory samples (address, write data, enable, whole-array update,
     // its enable and the reset), checked like an output with no delay. A constant bit has nothing to check.
@@ -712,7 +734,7 @@ Bound_graph bind_graph(const hhds::Graph& flat, const Cell_types& types) {
 Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types) { return bind_hier(top, types, nullptr); }
 
 Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash_map<uint32_t, bool>* constants, Fanout_binding* fanout,
-                      Region_binding* regions) {
+                      Region_binding* regions, Output_aliases* aliases) {
   if (constants) {
     constants->clear();
   }
@@ -726,7 +748,7 @@ Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash
   if (regions) {
     *regions = {};
   }
-  Binder(top, types, out, true, constants, fanout, regions).run();
+  Binder(top, types, out, true, constants, fanout, regions).run(aliases);
   return out;
 }
 

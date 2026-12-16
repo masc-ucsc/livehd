@@ -81,6 +81,10 @@ static void write_parasitics(Buffer& buffer, const Parasitics& rc) {
   w.String(rc.identity.c_str());
   w.Key("approximate");
   w.Bool(rc.approximate);
+  if (rc.stage != Parasitics::Stage::placement) {
+    w.Key("model");
+    w.String(rc.model());
+  }
   w.Key("timing_cuts");
   w.StartArray();
   for (const auto& driver : rc.timing_cuts) {
@@ -196,6 +200,16 @@ static Parasitics parse_parasitics(std::string_view text, bool full_precision) {
   Parasitics result;
   result.identity = json["identity"].GetString();
   result.approximate = json["approximate"].GetBool();
+  if (json.HasMember("model")) {
+    require(json["model"].IsString());
+    for (auto stage : {Parasitics::Stage::synthesis, Parasitics::Stage::global_route, Parasitics::Stage::detailed_route}) {
+      result.stage = stage;
+      if (json["model"] == result.model()) {
+        break;
+      }
+    }
+    require(json["model"] == result.model());
+  }
   if (json["version"].GetInt() >= 3 || json.HasMember("timing_cuts")) {
     require(json.HasMember("timing_cuts") && json["timing_cuts"].IsArray());
     for (const auto& driver : json["timing_cuts"].GetArray()) {

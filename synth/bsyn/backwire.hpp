@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 
 namespace livehd::bsyn {
 // rcpred: one wire delay model for every technology. Equation, inputs and
@@ -27,6 +28,15 @@ struct Wire_fit {
   double k_branch = .083;  // other branches' wire, per other sink, in this sink's wire length
 
   double length(double distance) const { return stretch * std::max(0., distance); }
+  struct Prediction {
+    double tracks, resistance_ohm, wire_ff, delay_ps;
+  };
+  // A single cell-to-load hop in microns. Known fanout may supply the sum
+  // of the other loads in fF. Otherwise assume like loads.
+  Prediction predict(double x0, double y0, double x1, double y1, double pin_ff, size_t fanout = 1, std::optional<double> other_ff = {}) const {
+    const auto len = length(std::abs(x1 - x0) / pitch_x + std::abs(y1 - y0) / pitch_y);
+    return {len, k_via * via + r * len, c * len, other_ff ? delay(len, fanout, pin_ff, *other_ff) : delay_like(len, fanout, pin_ff)};
+  }
   // Elmore delay (ps) to one sink at routed length `len` with its pin load
   // `pin` (fF), when `other_pin` (fF) is the pin load of the other count - 1
   // sinks.

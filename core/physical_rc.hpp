@@ -68,6 +68,16 @@ struct Parasitics {
   Virtual_root virtual_default{};
   std::vector<std::string> virtual_strengths{};
   [[nodiscard]] bool has_virtual_buffers() const { return !virtual_roots.empty() || !virtual_default.master.empty(); }
+  enum class Stage { placement, synthesis, global_route, detailed_route };
+  Stage stage = Stage::placement;
+  const char* model() const {
+    switch (stage) {
+      case Stage::synthesis     : return "rcpred";
+      case Stage::global_route  : return "global_route_gcell";
+      case Stage::detailed_route: return "detailed_route_rcx";
+      default                   : return "placement_flute";
+    }
+  }
 };
 std::string serialize_parasitics(const Parasitics& rc);
 Parasitics deserialize_parasitics(std::string_view text);

@@ -26,6 +26,13 @@ namespace lhd {
 // check_known_set_passes still emits the standard unknown-pass error. Uses
 // only the constexpr kSetPasses table, so it is safe before init_engine().
 std::string canonical_set_key(std::string_view key, std::string_view ctx) {
+  const auto rc_key = key.starts_with("lhd.") ? key.substr(4) : key;
+  if (rc_key == "synth.place.rcs") {
+    return "synth.place.rcx";
+  }
+  if (rc_key == "synth.rcx" || rc_key == "synth.place.rcx" || rc_key == "synth.gr.rcx" || rc_key == "synth.dr.rcx") {
+    return std::string(rc_key);
+  }
   if (key == "pass.satopt") {
     return std::string{key};
   }

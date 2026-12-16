@@ -64,6 +64,32 @@ delay = (k_via * via + r * len)
 The constants barely move when any one technology is left out of the fit,
 so a new node needs no refit.
 
+## Querying a driver and one sink
+
+`fit.predict(x0, y0, x1, y1, pin_ff, fanout, other_ff)` takes positions in
+microns. It returns the stretched distance in tracks, path resistance in
+ohms, wire capacitance in fF and predicted delay in ps. Fanout counts
+all sinks and defaults to one. Omit the sum of the other pins' loads to
+use like loads. A known sum of zero is distinct from an omitted sum.
+
+`synth.rcx=PATH` writes the prediction before placement. The same footprint,
+utilization and Liberty fanout estimate as synthesis timing supplies the
+total length. Dividing by the square root of fanout recovers the estimated
+endpoint distance. Half goes on each axis. The common trunk carries
+`k_other` of the resistance. Each leaf carries `k_branch / k_other` of
+the path's wire capacitance, and the junction capacitance supplies the
+remaining wire delay. The driver holds the unused balance of the total
+metal capacitance. It affects the cell load without changing the branch
+Elmore moments. For very large fanout, if the equivalent branches and
+half a path of driver capacitance exceed the metal budget, their sum
+replaces the square root of fanout as the length divisor. With each
+library load applied once this gives the
+equation above, even for unequal pin loads. A point-to-point connection
+uses a single pi section. See [physical snapshots](../../pass/place/README.md#parasitic-extraction).
+
+The [PicoRV32 ASAP7 study](rcpred_picorv32.md) compares predicted and
+extracted SPEFs, including fanout and the tails of the load errors.
+
 ## Custom fits outside the repo
 
 `synth.wire_fit=FILE` names a JSON file. Its members replace the derived

@@ -40,9 +40,23 @@ struct Route_tracks {
   int64_t adjacent(const physical::Technology&, int64_t dbu, const std::string& layer, bool horizontal) const;
 };
 Route_tracks route_tracks(const physical::Technology&, const physical::Floorplan&);
+// Just the track steps for extractors that already index their wire spans.
+Route_tracks route_track_steps(const physical::Floorplan&);
+// Optional detailed extraction. Keep the node ids of the unioned, split metal and
+// parallel resistors omitted from the timing tree. Charge only ground C here.
+struct Route_geometry {
+  struct Span {
+    std::string layer;
+    bool horizontal;
+    int64_t cross, lo, hi;
+    unsigned from, to;
+  };
+  std::vector<Span> spans;
+  std::vector<physical::Rc_edge> parallel;
+};
 physical::Rc_net routed_rc(const physical::Technology&, const physical::Floorplan&, const physical::Net&, const std::string& driver,
                            const std::vector<Route_rc_pin>&, const Route_technology_rc&, const physical::Route_components* = nullptr,
-                           size_t* loops_broken = nullptr, const Route_tracks* tracks = nullptr);
+                           size_t* loops_broken = nullptr, const Route_tracks* tracks = nullptr, Route_geometry* geometry = nullptr);
 // The coupling capacitance between pairs of routed nets (synth.route.timing_si, crosstalk): for each pair of nets whose
 // metal runs on adjacent tracks of a layer the coupling profile characterizes, that layer's coupling_ff_um times their
 // parallel overlap in um. It is the coupling part routed_rc already adds to each of the two nets as ground capacitance

@@ -1,0 +1,9 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#pragma once
+#include "core/wire_estimate.hpp"
+#include "hhds/graph.hpp"
+#include "pass/place/rcx.hpp"
+
+namespace livehd::rcx {
+Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physical::Unplaced_wire& estimate, const bsyn::Wire_fit& fit);
+}  // namespace livehd::rcx

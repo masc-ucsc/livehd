@@ -7,6 +7,84 @@ plans chunks before native full placement. A small design can use one chunk. To 
 single chunk at the floorplan GUI gate, set `synth.place.fp=chunks`. Set it to `false` to
 bypass floorplanning, or `centroid` to use the older centroid experiment.
 
+## Parasitic extraction
+
+Request any combination of the four SPEF outputs on a mapped synthesis run.
+The filenames are independent. For example, a routed run can save all four.
+
+```sh
+lhd synth chip.v --top chip --workdir work \
+  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
+  --set synth.wire_rc=rc.tcl --set synth.place=true --set synth.route=true \
+  --set synth.rcx=mapped.spef --set synth.place.rcs=placed.spef \
+  --set synth.gr.rcx=global.spef --set synth.dr.rcx=routed.spef
+```
+
+The four output keys also accept the prefix `lhd.synth.`. The alternate
+spelling `synth.place.rcx` selects the same output as `synth.place.rcs`.
+An external `synth.spef` is an input. Leave it unset when generating RC.
+
+| Output | Interconnect model | Matching design |
+|---|---|---|
+| `synth.rcx` | [rcpred](../../synth/bsyn/rcpred.md), using density and fanout before placement | Mapped Verilog before physical edits |
+| `synth.place.rcx` | Placed Steiner trees with local track demand | Placed DEF |
+| `synth.gr.rcx` | Assigned GCell edges with expected coupling between nets, plus pin access stubs | Global router handoff DEF |
+| `synth.dr.rcx` | Final routed metal, vias and adjacent-track coupling | Delivered routed DEF after sizing and hold repair |
+
+The global router assigns wires to horizontal and vertical GCell edges.
+Specific metals and vias become known during detailed routing. For an edge,
+let `t_l` be the smaller usable track count in the two tiles on metal `l`
+in the edge direction, after obstacles. Let `T` be their sum across layers.
+The estimate distributes wires uniformly among those tracks. This gives
+each layer a share `t_l / T` of the ground capacitance weighting. For
+`N` wires on that edge, the expected coupling per wire per micron is
+
+```text
+min(1, (N - 1) / (T - 1)) * sum_l(2 * (t_l - 1) * adjacent_l) / T
+```
+
+Only layers with tracks contribute. A lone wire or a single track has
+zero coupling. This accounts for both ends of each layer's track array.
+The global SPEF distributes that charge equally among the other wires
+on the edge, half at each end. Pin access stubs retain directional
+resistance. When layer capacities are known they charge only the ground
+component, using the local profile or half the nominal directional C.
+Single-tile and unguided nets keep the placement estimate. Requesting a
+global snapshot with placement alone runs the guide builder.
+
+Placement alone uses the capacity grid without global routing. Each
+Steiner segment contributes its length in each tile and direction, with
+equal weight for the two possible L bends. Other nets' parallel length
+divided by tile length replaces `N - 1` in the same estimate. The placement
+SPEF folds this expected load into ground capacitance. Where the stack
+or capacity is unavailable, the nominal wire capacitance remains.
+
+SPEF uses distributed nets, ohms and fF. Load data comes from Liberty.
+Load each file with `read_spef` after linking its matching design. The
+physical snapshots use DEF net and instance names. Reusing the routed
+netlist for earlier stages can leave pins unmatched after buffer insertion.
+Only nets with a modeled driver participate.
+For an external placement timing check, use
+`synth.place.virtual_buffers.realize=true` to include the buffers in
+the DEF. An external timer cannot reconstruct LiveHD's virtual repeaters.
+
+All three physical stages use `synth.route.timing_coupling` for ground
+and per-neighbor capacitance per micron. For a layer without a profile,
+half its effective C goes to ground and one quarter per occupied neighbor.
+The detailed extractor unions overlapping wires, splits at contacts,
+scales resistance by width and retains parallel resistors in SPEF.
+It also applies the profile's via capacitance.
+The coupling model covers parallel overlap one track pitch away on the
+same layer. It omits cross-layer and distant fringe coupling. A failed or
+open net keeps its previous estimate with a diagnostic.
+
+With timing enabled the report uses the latest RC network and records its
+model under `designs[0].parasitics` in `synth/timing.json`. The timers need a
+tree, so they retain the minimum-resistance spanning tree and charge each
+incident coupling once. Fast timing can then adjust that charge using the
+switching windows. The detailed SPEF keeps explicit two-node capacitors.
+Set `synth.timing=false` to request the files without the signoff report.
+
 ## Source layout
 
 The placer's steps are named by flow category (`flow_trace.hpp`: fp_plan, macro_plan, final_plan, global_router,

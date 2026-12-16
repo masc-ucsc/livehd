@@ -547,7 +547,10 @@ void Pass_opentimer::time_work(Eprp_var& var) {
       scratch_lib = g->get_io()->get_library();
       scratch_name = pass.report_module_ + "__ot_flat_tmp";
       livehd::partition::Flat_origin_map origins;
-      scratch = livehd::partition::flatten_hierarchy(g.get(), scratch_lib, scratch_name, pass.critical_ ? &origins : nullptr);
+      // Match bind_hier's disambiguation of identical cell names in
+      // different anonymous regions when attaching predicted RC.
+      const bool named_rc = pass.physical_rc_ && pass.physical_rc_->stage == livehd::physical::Parasitics::Stage::synthesis;
+      scratch = livehd::partition::flatten_hierarchy(g.get(), scratch_lib, scratch_name, pass.critical_ ? &origins : nullptr, false, {}, {}, named_rc);
       for (const auto& [node, origin] : origins) {
         pass.timing_origins_[timing_node_key(node)] = origin.src_node;
       }
@@ -2667,7 +2670,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
     if (render) {
       j += std::format(",\"case_analysis\":{{\"constant_nets\":{},\"disabled_arcs\":{},\"narrowed_arcs\":{},\"disabled_conditional_arcs\":{}}}",
                        case_constants_, case_disabled_, case_narrowed_, case_conditions_);
-      j += std::format(",\"parasitics\":{{\"model\":\"placement_flute\",\"identity\":\"{}\",\"approximate\":{},\"nets\":{}}}", physical_rc_->identity,
+      j += std::format(",\"parasitics\":{{\"model\":\"{}\",\"identity\":\"{}\",\"approximate\":{},\"nets\":{}}}", physical_rc_->model(), physical_rc_->identity,
                        physical_rc_->approximate, physical_rc_->nets.size());
       if (const auto wns = timer.report_wns(ot::MAX); wns && std::isfinite(*wns)) {
         j += std::format(",\"wns\":{:.9g}", *wns);

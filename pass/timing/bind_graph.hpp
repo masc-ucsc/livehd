@@ -104,8 +104,16 @@ struct Region_binding {
   std::vector<Output> outputs;
   absl::flat_hash_map<uint32_t, uint32_t> first;  // netlist sink pin -> outputs, nearest first
 };
+// A driver may leave a module on multiple ports, including unused bus lanes.
+// The linked Verilog net is named by its first outermost alias.
+struct Output_alias {
+  uint32_t context;
+  hhds::Port_id port;
+  int bit, width;
+};
+using Output_aliases = absl::flat_hash_map<uint32_t, Output_alias>;
 Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash_map<uint32_t, bool>* constants, Fanout_binding* fanout = nullptr,
-                      Region_binding* regions = nullptr);
+                      Region_binding* regions = nullptr, Output_aliases* aliases = nullptr);
 
 // The names of a bound graph for the constraint reader: instances by their name in the graph, nets by the name
 // of the pin that drives them (the name the Verilog writer gives the wire: the pin's own name, or the name of

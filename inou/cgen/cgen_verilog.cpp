@@ -4948,6 +4948,20 @@ void Cgen_verilog::create_locals(std::shared_ptr<File_output> fout, hhds::Graph*
 
 std::string Cgen_verilog::output_filename(std::string_view name) { return livehd::unit_file_stem(name) + ".v"; }
 
+Cgen_verilog::Declarations Cgen_verilog::declarations(hhds::Graph* graph) {
+  Cgen_verilog gen("");
+  auto scratch = std::make_shared<File_output>("");
+  scratch->abort();  // Gather the declaration tables without writing Verilog.
+  gen.structural_wiring_ = structural_wiring_graph(graph);
+  gen.create_module_io(scratch, graph);
+  gen.reserve_instance_names(graph);
+  gen.create_locals(scratch, graph);
+  // A register file lowered to flops remains a module instance, but
+  // sub_instance_name reserves its reversible name in the memory table.
+  gen.sub_instance_names_.merge(gen.memory_instance_names_);
+  return {std::move(gen.sub_instance_names_), std::move(gen.pin2var)};
+}
+
 std::string Cgen_verilog::do_from_graph(const std::shared_ptr<hhds::Graph>& graph) {
   livehd::graph_util::require_sized_design(*graph, "inou.cgen.verilog");
   LHD_BENCH("pass", "cgen.verilog", graph->get_name());

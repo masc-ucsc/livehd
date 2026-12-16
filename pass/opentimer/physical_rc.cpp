@@ -54,6 +54,9 @@ void Pass_opentimer::validate_physical_rc(const std::shared_ptr<hhds::Graph>& gr
   for (const auto& net : physical_rc_->nets) {
     livehd::physical::validate_rc_tree(net);
   }
+  if (physical_rc_->stage == livehd::physical::Parasitics::Stage::synthesis) {
+    return;  // No placement exists. apply_physical_rc still checks every pin against the timed netlist.
+  }
   std::map<std::string, Ann_place> positions;
   std::map<std::string, std::string> masters;
   for (auto node : graph->body().nodes()) {
@@ -151,6 +154,15 @@ void Pass_opentimer::apply_physical_rc(const std::shared_ptr<hhds::Graph>& graph
     if (const auto colon = physical.rfind(':'); colon != std::string::npos) {
       if (auto it = instances.find(physical.substr(0, colon)); it != instances.end()) {
         return it->second + physical.substr(colon);
+      }
+      // The hierarchical binder keeps a wrapper on registers named
+      // like individual port bits. Flattening reserves the bus base name
+      // and can drop that wrapper. Still check the pin and net below.
+      if (physical_rc_->stage == livehd::physical::Parasitics::Stage::synthesis && !hier_mode_) {
+        const auto logical = livehd::graph_util::logical_hier_name(std::string_view(physical).substr(0, colon));
+        if (auto it = instances.find(logical); it != instances.end()) {
+          return it->second + physical.substr(colon);
+        }
       }
     }
     return physical;

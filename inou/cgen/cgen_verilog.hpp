@@ -239,6 +239,11 @@ private:
   void             note_module(const std::shared_ptr<File_output>& fout);
 
 public:
+  struct Declarations {
+    absl::flat_hash_map<hhds::Class_index, std::string> instances, wires;
+  };
+  // Identifiers as emitted, including collisions and early sink declarations.
+  static Declarations declarations(hhds::Graph* graph);
   static std::string output_filename(std::string_view name);
   std::string do_from_graph(const std::shared_ptr<hhds::Graph>& graph);
 

@@ -90,7 +90,7 @@ int64_t covered(const Route_tracks::Line& line, int64_t lo, int64_t hi, uint32_t
 }
 }  // namespace
 Route_tracks route_tracks(const ph::Technology& tech, const ph::Floorplan& fp) {
-  Route_tracks out;
+  auto out = route_track_steps(fp);
   std::map<std::string, std::pair<std::string, std::string>> via_metals;
   const auto metals_of = [&](const ph::Route_via& v) -> const std::pair<std::string, std::string>* {
     auto found = via_metals.find(v.name);
@@ -137,6 +137,10 @@ Route_tracks route_tracks(const ph::Technology& tech, const ph::Floorplan& fp) {
   for (auto& [key, line] : out.lines) {
     std::ranges::sort(line.spans);
   }
+  return out;
+}
+Route_tracks route_track_steps(const ph::Floorplan& fp) {
+  Route_tracks out;
   std::map<std::pair<std::string, bool>, std::vector<int64_t>> coords;
   for (const auto& t : fp.tracks) {
     if (!t.supported() || (t.axis != "X" && t.axis != "Y")) {
@@ -236,7 +240,11 @@ std::vector<Route_coupling> route_couplings(const ph::Technology& tech, const ph
   return out;
 }
 ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Net& net, const std::string& driver, const std::vector<Route_rc_pin>& pins,
-                     const Route_technology_rc& rc, const ph::Route_components* components, size_t* loops_broken, const Route_tracks* tracks) {
+                     const Route_technology_rc& rc, const ph::Route_components* components, size_t* loops_broken, const Route_tracks* tracks,
+                     Route_geometry* geometry) {
+  if (geometry) {
+    *geometry = {};
+  }
   std::optional<ph::Route_components> local;
   if (!components) {
     local.emplace(fp);
@@ -573,7 +581,11 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
       throw std::invalid_argument("missing routed layer RC: " + s.layer);
     }
     double c_per_um = found->second.c;
-    if (const auto k = coupled ? rc.coupling_ff_um.find(s.layer) : rc.coupling_ff_um.end(); k != rc.coupling_ff_um.end()) {
+    if (geometry) {
+      if (const auto k = rc.coupling_ff_um.find(s.layer); k != rc.coupling_ff_um.end()) {
+        c_per_um = k->second.first;
+      }
+    } else if (const auto k = coupled ? rc.coupling_ff_um.find(s.layer) : rc.coupling_ff_um.end(); k != rc.coupling_ff_um.end()) {
       const int64_t pitch = tracks->adjacent(tech, fp.dbu, s.layer, s.horizontal);
       double occupied = 0;
       if (pitch > 0 && s.hi > s.lo) {
@@ -595,6 +607,9 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
     for (size_t i = 1; i < split.size(); ++i) {
       const auto length = double(split[i].first - split[i - 1].first) / fp.dbu;
       const auto a = split[i - 1].second, b = split[i].second;
+      if (geometry) {
+        geometry->spans.push_back({s.layer, s.horizontal, s.cross, split[i - 1].first, split[i].first, a, b});
+      }
       const double nominal_width = tech.layers.at(s.layer).width * fp.dbu;
       if (!std::isfinite(nominal_width) || nominal_width <= 0) {
         throw std::invalid_argument("invalid routed layer nominal width");
@@ -610,7 +625,7 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
   }
   for (const auto& v : vias) {
     out.edges.push_back({points.at(v.a), points.at(v.b), v.resistance});
-    if (coupled) {
+    if (coupled || geometry) {
       out.nodes[points.at(v.a)].capacitance_ff += rc.via_ff;
     }
   }
@@ -741,6 +756,8 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
     for (size_t i = 0; i < out.edges.size(); ++i) {
       if (keep[i]) {
         tree.push_back(out.edges[i]);
+      } else if (geometry) {
+        geometry->parallel.push_back(out.edges[i]);
       }
     }
     out.edges = std::move(tree);

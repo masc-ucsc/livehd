@@ -25,7 +25,7 @@ struct Steiner_net {
 // vertical C} per micron (ohm, fF). Throws on a bad driver or coordinates out of the FLUTE range. `approximate` is
 // set when the work-bounded fallback built the tree.
 Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size_t driver_index, const std::array<double, 4>& per_um, double dbu,
-                        bool* approximate = nullptr);
+                        bool* approximate = nullptr, std::vector<std::pair<int, int>>* coordinates = nullptr);
 // One net of a fixed connectivity layout. Junctions follow the terminal coordinates
 // that defined their horizontal and vertical tracks in the original Steiner tree.
 class Moving_steiner_net {

@@ -429,6 +429,20 @@ static void measure_forks(const physical::Technology& tech, const physical::Floo
   }
 }
 
+static Layer_capacity_grid take_capacity(lr::Grid& g) {
+  Layer_capacity_grid result{g.x0, g.y0, g.tile_w, g.tile_h, g.cols, g.rows, {}};
+  for (size_t i = 0; i < g.layers.size(); ++i) {
+    result.layers.push_back({g.layers[i].name, g.layers[i].horizontal, std::move(g.cap[i])});
+  }
+  return result;
+}
+
+Layer_capacity_grid placement_capacity(const physical::Technology& tech, physical::Floorplan& fp, const Legroute_options& requested) {
+  const auto options = resolved_legroute_options(requested, physical::detect_tech_profile(tech, physical::Tech_policy::route));
+  auto grid = lr::build_grid(lr::build_design(tech, fp, {}, options), {});
+  return take_capacity(grid);
+}
+
 Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::Floorplan& fp, const timing::Feedback& timing, const Legroute_options& requested,
                                    const Legroute_power& power, const physical::Tech_profile* profile, size_t net_pops, Legroute_congestion* congestion,
                                    std::ostream* tree_report, gcell::Hints* hints, Legroute_cut_check* cut) {
@@ -1593,6 +1607,9 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
   out.topology_disconnected = routes.topology_disconnected;
   out.rescue_attempts = routes.rescue_attempts;
   out.rescue_connected = routes.rescue_connected;
+  if (options.keep_layer_capacity && hints) {
+    out.capacity_grid = take_capacity(g);
+  }
   out.seconds = lr::seconds_since(start);
   return out;
 }

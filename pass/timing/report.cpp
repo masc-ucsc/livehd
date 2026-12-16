@@ -53,15 +53,9 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
 
 }  // namespace
 
-// Until pin positions are available, distribute the estimated total metal equally over the branches.
-// Each branch is a pi section. The driver sees all of its metal and the timer adds Liberty pin loads.
-Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate) {
+template <class F>
+static void visit_lengths(const Netlist& netlist, const physical::Unplaced_wire& estimate, F visit) {
   const auto& types = netlist.types();
-  const size_t C = types.corners();
-  Wire_model wire;
-  wire.net_cap_ff.assign(netlist.nets() * C, 0.f);
-  wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
-  wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
   // A partial cell LEF can calibrate Liberty's relative area units from masters common to both views.
   std::vector<double> scales;
   for (const auto& [name, footprint] : estimate.master_area_um2) {
@@ -133,7 +127,25 @@ Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& esti
     if (estimate.spread) {
       region = physical::spread_footprint(region, sinks.size(), design_area);
     }
-    const double length = estimate.length(sinks.size(), region);
+    visit(net, estimate.length(sinks.size(), region));
+  }
+}
+
+void visit_wire_lengths(const Netlist& netlist, const physical::Unplaced_wire& estimate, const std::function<void(uint32_t, double)>& visit) {
+  visit_lengths(netlist, estimate, visit);
+}
+
+// Until pin positions are available, distribute the estimated total metal equally over the branches.
+// Each branch is a pi section. The driver sees all of its metal and the timer adds Liberty pin loads.
+Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate) {
+  const auto& types = netlist.types();
+  const size_t C = types.corners();
+  Wire_model wire;
+  wire.net_cap_ff.assign(netlist.nets() * C, 0.f);
+  wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
+  wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
+  visit_lengths(netlist, estimate, [&](uint32_t net, double length) {
+    const auto sinks = netlist.sinks_of(net);
     const float wire_cap = length * estimate.cap_ff_um;
     const auto branch = physical::estimated_branch(length, sinks.size(), estimate.res_ohm_um, estimate.cap_ff_um);
     for (size_t k = 0; k < C; ++k) {
@@ -147,7 +159,7 @@ Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& esti
         wire.sink_slew_ps[static_cast<size_t>(sink) * C + k] = delay;
       }
     }
-  }
+  });
   return wire;
 }
 
@@ -1739,7 +1751,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.Key("parasitics");
     w.StartObject();
     w.Key("model");
-    w.String(inputs.parasitic_model.c_str());
+    w.String(placed->stage == physical::Parasitics::Stage::placement ? inputs.parasitic_model.c_str() : placed->model());
     w.Key("identity");
     w.String(placed->identity.c_str());
     w.Key("approximate");

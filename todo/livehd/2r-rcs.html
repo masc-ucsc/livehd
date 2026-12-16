@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TODO 2r-rcs — Stage-specific RC extraction</title>
+<link rel="stylesheet" href="../todo.css">
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
+<main>
+<h1><strong class="item-id">2r-rcs</strong> Stage-specific RC extraction</h1>
+<p>Export the RC network known at each synthesis stage as SPEF for external timing and power analysis.
+Let callers query the path from a driver to a particular load while accounting for the other loads.</p>
+<h2 id="histograms">PicoRV32 on ASAP7 · error histograms</h2>
+<p>These histograms compare 12,066 identical nets against detailed routing. Synthesis here
+uses the final cells and connectivity with all coordinates withheld. The placement and
+global-route columns use that same connectivity. The 36 nets without routed wires are excluded.</p>
+<p><strong>464 nets</strong> reached twice the load predicted with fanout spread.
+Of these, 386 had just one sink. At four times the prediction, 115 of 116 had one sink.
+See the <a href="../../synth/bsyn/rcpred_picorv32.md">timing results, experiment and limitations</a>.</p>
+<section id="rc-errors">
+<label>Measure <select id="measure">
+<option>Total load C · ratio</option><option>Wire C · ratio</option><option>Maximum path R · ratio</option>
+<option>Missing C · fF</option><option>Missing R · Ω</option></select></label>
+<label>Fanout <select id="fanout"><option>All nets</option><option>1</option><option>2–4</option><option>5–8</option><option>9–16</option></select></label>
+<p id="caption" aria-live="polite"></p>
+<div style="overflow:auto"><table><thead><tr><th>DR vs estimate</th><th>Synthesis</th><th>Synth + spread</th><th>Placement</th><th>Global route</th></tr></thead>
+<tbody id="counts"></tbody></table></div>
+<p>Each bar spans the fraction of selected nets in that bin. Orange marks low estimates,
+blue marks high estimates. Bins include their lower boundary. Wire C includes each incident
+coupling once. Load adds nominal Liberty sink capacitance. R is the largest shortest-path
+resistance from the driver to any sink. Use the signed differences to check the scale
+of errors on short wires.</p>
+</section>
+<style>
+#rc-errors label {display:inline-block; margin-right:1rem}
+#rc-errors select {background:var(--bg); color:var(--fg); border:1px solid var(--border); padding:.4rem; border-radius:.3rem; font:inherit}
+#rc-errors td {min-width:8rem; font-variant-numeric:tabular-nums; text-align:right}
+#rc-errors small {color:var(--muted)}
+#rc-errors i {display:block; height:.4rem; background:var(--ink); margin-top:.25rem}
+</style>
+<script>
+// Stage, fanout group, metric, bin. Counts from the matched SPEF CSVs.
+const counts = [
+  [
+    [[0,0,6319,274,263,271,115],[2893,1388,1175,262,335,435,754],[201,640,3959,942,468,561,471],[0,0,0,6400,511,160,135,36],[0,0,747,4309,1271,754,113,48]],
+    [[0,0,2825,153,159,93,1],[405,904,885,191,188,255,403],[0,9,1032,639,623,537,391],[0,0,1,2617,279,167,153,14],[0,0,5,1147,1236,681,126,36]],
+    [[0,0,485,87,43,4,0],[0,24,175,104,68,119,129],[0,0,1,4,56,346,212],[0,0,3,254,176,82,85,19],[0,0,0,1,37,447,110,24]],
+    [[0,0,498,362,107,7,0],[0,0,18,21,67,451,417],[0,0,0,0,1,72,901],[0,0,1,19,77,218,376,283],[0,0,0,0,0,145,393,436]]
+  ],
+  [
+    [[0,0,6319,274,263,271,115],[2893,1388,1175,262,335,435,754],[201,640,3959,942,468,561,471],[0,0,0,6400,511,160,135,36],[0,0,747,4309,1271,754,113,48]],
+    [[0,0,2876,131,148,75,1],[1213,966,388,93,101,191,279],[0,102,1586,470,405,383,285],[0,0,461,2266,202,152,138,12],[0,0,80,1557,880,569,112,33]],
+    [[0,142,410,47,18,2,0],[247,131,71,27,52,69,22],[0,2,154,101,113,159,90],[0,217,154,73,63,49,49,14],[0,0,17,80,144,269,91,18]],
+    [[0,17,880,72,5,0,0],[91,312,233,83,163,91,1],[0,1,19,40,116,529,269],[186,192,122,65,70,66,198,75],[0,0,1,6,27,295,349,296]]
+  ],
+  [
+    [[0,1,7137,100,4,0,0],[167,468,1954,952,1210,1739,752],[0,83,216,209,494,1258,4982],[0,0,3,7031,171,29,8,0],[20,85,97,122,6186,731,1,0]],
+    [[0,0,3215,15,1,0,0],[5,105,1408,789,669,251,4],[0,78,175,140,275,1526,1037],[1,0,5,3010,188,21,6,0],[1,102,50,55,1978,1044,1,0]],
+    [[0,0,619,0,0,0,0],[0,224,254,118,22,1,0],[0,7,79,42,119,196,176],[3,24,204,235,136,15,2,0],[0,25,7,9,53,519,6,0]],
+    [[0,0,974,0,0,0,0],[0,0,686,280,8,0,0],[0,2,287,295,321,68,1],[0,0,0,80,620,232,42,0],[1,19,15,23,50,781,85,0]]
+  ],
+  [
+    [[15,1445,5724,56,2,0,0],[1999,824,1440,533,738,1165,543],[369,939,1180,487,319,576,3372],[0,0,1143,5939,125,27,8,0],[21,348,1023,1015,4507,327,1,0]],
+    [[0,243,2981,6,1,0,0],[1114,670,900,245,185,114,3],[56,535,916,449,400,450,425],[1,0,979,2118,113,18,2,0],[2,177,546,643,1422,440,1,0]],
+    [[0,0,619,0,0,0,0],[36,358,219,5,1,0,0],[0,16,145,99,92,95,172],[3,29,377,171,29,8,2,0],[0,31,23,43,104,412,6,0]],
+    [[0,0,974,0,0,0,0],[6,121,843,4,0,0,0],[0,4,346,337,248,39,0],[0,37,398,316,167,51,5,0],[1,24,29,26,80,742,71,1]]
+  ]
+]
+const measure = document.getElementById('measure')
+const fanout = document.getElementById('fanout')
+function draw() {
+  const m = measure.selectedIndex
+  const group = fanout.selectedIndex
+  const cuts = m === 3 ? [-2,-1,-.25,.25,1,2,5] : m === 4 ? [-500,-100,-25,25,100,500,1000] : [.5,.8,1.25,1.5,2,4]
+  const columns = counts.map(stage => stage.filter((_,g) => !group || g+1 === group)
+    .map(g => g[m]).reduce((a,b) => a.map((n,i) => n+b[i])))
+  const total = columns[0].reduce((a,b) => a+b)
+  const title = m < 3 ? 'DR divided by prediction. Above 1× means the prediction was low.'
+                      : 'DR minus prediction. Positive values mean the prediction was low.'
+  document.getElementById('caption').textContent = total.toLocaleString('en-US')+' nets. '+title
+  const center = m < 3 ? 2 : 3
+  const rows = []
+  for (let i=0; i<=cuts.length; ++i) {
+    const label = i===0 ? '&lt; '+cuts[0] : i===cuts.length ? '≥ '+cuts[i-1] : cuts[i-1]+' to '+cuts[i]
+    const color = i<center ? '#4286cb' : i===center ? '#26937d' : '#d6742c'
+    let row = '<tr style="--ink:'+color+'"><th scope="row">'+label+'</th>'
+    for (const column of columns) {
+      const count = column[i]
+      const pct = 100*count/total
+      row += '<td>'+count.toLocaleString('en-US')+' <small>'+pct.toFixed(2)+'%</small><i style="width:'+pct+'%"></i></td>'
+    }
+    rows.push(row+'</tr>')
+  }
+  document.getElementById('counts').innerHTML = rows.join('')
+}
+measure.onchange = fanout.onchange = draw
+draw()
+</script>
+<h2>Depends on</h2>
+<p>None.</p>
+<h2>Subtasks — pending</h2>
+<p>Compare against a calibrated extraction deck for each process. The initial coupling model covers parallel
+neighbors one track apart on the same layer. Cross-layer fringe capacitance remains unmodeled.</p>
+<h2>Subtasks — landed</h2>
+<ul class="subtasks">
+<li><strong>A — Prediction and queries.</strong><ul><li><code>Wire_fit::predict</code> takes endpoint coordinates,
+pin load and optional fanout data. <code>lhd.synth.rcx</code> uses the mapped design's density and fanout estimates.</li></ul></li>
+<li><strong>B — Placement and global routing.</strong><ul><li><code>lhd.synth.place.rcs</code> exports placed Steiner trees.
+Parallel Steiner demand against each tile’s usable metal tracks estimates coupling as a grounded load.
+<code>lhd.synth.gr.rcx</code> uses GCell edges and pin access distances where a guide exists.
+It weights possible neighbor pairs by available tracks on each layer and exports explicit expected coupling.</li></ul></li>
+<li><strong>C — Detailed routing.</strong><ul><li><code>lhd.synth.dr.rcx</code> uses routed tracks, wire widths,
+vias and explicit coupling capacitors. Timing uses the latest network, including the incident coupling at each node.</li></ul></li>
+<li><strong>D — Export and verification.</strong><ul><li>OpenSTA in OpenROAD read the Sky130 synthesis SPEF against
+mapped Verilog with complete annotation. The physical files matched the corresponding DEFs with no partial
+annotations. Only four unused complementary tie outputs had no network.</li></ul></li>
+</ul>
+<p>See the <a href="../../pass/place/README.md">flow instructions</a> and
+<a href="../../synth/bsyn/rcpred.md">predictor equations</a>.</p>
+</main>
+</body>
+</html>

@@ -170,6 +170,7 @@ struct Legroute_options {
   double real_share = 0;
   // Use one minus the profile's global-routing layer adjustment when the capacity share is automatic.
   bool share_from_profile = false;
+  bool keep_layer_capacity = false;  // RCX needs the spatial distribution, not just the totals.
 };
 // The options legroute_plan routes with: share_from_profile applied.
 Legroute_options resolved_legroute_options(const Legroute_options&, const physical::Tech_profile*);
@@ -195,6 +196,19 @@ struct Legroute_power {
   // candidate placements. Expand the metal directly into the grid's track ledger.
   std::shared_ptr<const physical::Floorplan> generated_grid;
 };
+
+// Usable tracks after obstructions. Indexed by row * cols + column.
+struct Layer_capacity_grid {
+  int64_t x0 = 0, y0 = 0, tile_w = 0, tile_h = 0;
+  int cols = 0, rows = 0;
+  struct Layer {
+    std::string name;
+    bool horizontal;
+    std::vector<int16_t> tracks;
+  };
+  std::vector<Layer> layers;
+};
+Layer_capacity_grid placement_capacity(const physical::Technology&, physical::Floorplan&, const Legroute_options&);
 
 // One global route of a placement on the tile grid. Endpoints are the physical pins of the cells where they are
 // (legal or not). Overflow is demand over the admitted capacity of a tile edge; it is this router's estimate, not a
@@ -232,6 +246,7 @@ struct Legroute_plan_report {
     size_t capacity_tracks = 0;
   };
   std::vector<Layer> layers;
+  Layer_capacity_grid capacity_grid;
   size_t search_pops = 0, search_limited = 0;
   size_t pattern_attempts = 0, pattern_completed = 0, pattern_fallbacks = 0;
   // Of the nets that cross a gcell edge: how many ended as maze trees because no straight, L or Z route of their tree

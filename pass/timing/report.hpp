@@ -20,6 +20,8 @@ namespace livehd::timing::fast {
 class Engine;
 // The same footprint and load estimate is used by full and journaled trials.
 Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate);
+// Same density, footprint and Liberty fanout policy as star_wire. No placed attributes are read.
+void visit_wire_lengths(const Netlist& netlist, const physical::Unplaced_wire& estimate, const std::function<void(uint32_t, double)>& visit);
 struct Bound_graph;
 struct Fanout_binding;
 // Summarizes an evaluated engine and traces only the worst setup path. Times are in ps.

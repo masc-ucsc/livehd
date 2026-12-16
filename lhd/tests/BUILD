@@ -3383,6 +3383,13 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_rcx_smoke",
+    size = "small",
+    srcs = ["lhd_rcx_smoke.py"],
+    data = ["//inou/lefdef:test_data", "//lhd"],
+)
+
+sh_test(
     name = "lhd_route_stage_smoke",
     size = "small",
     timeout = "moderate",

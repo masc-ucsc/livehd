@@ -2523,6 +2523,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"clock.icg_input_min", "off", Synth_set_option::Kind::file,
      "opt into a primary clock tree before CTS at this register bit count (0 always, off leaves the primary clock for CTS)"},
     {"sdc", "", Synth_set_option::Kind::file, "PATH -- optional .sdc timing constraints handed to pass.opentimer"},
+    {"rcx", "", Synth_set_option::Kind::file, "PATH -- write the density-based synthesis prediction as SPEF"},
+    {"place.rcx", "", Synth_set_option::Kind::file, "PATH -- write placed Steiner RC as SPEF (also place.rcs)"},
+    {"gr.rcx", "", Synth_set_option::Kind::file, "PATH -- write global-route GCell RC as SPEF"},
+    {"dr.rcx", "", Synth_set_option::Kind::file, "PATH -- write detailed-route RC including coupling as SPEF"},
     {"spef", "", Synth_set_option::Kind::file, "PATH -- optional .spef parasitics handed to pass.opentimer"},
     // Lint (W/lint.json from `lhd compile` and `lhd synth`): synth.lint.<check>.enable plus the thresholds of each check.
     {"lint.combloop.enable", "true", Synth_set_option::Kind::boolean, "lint: record combinational loops (comb-loop, comb-loop-through-loop) in lint.json"},

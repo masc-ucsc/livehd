@@ -254,6 +254,22 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [":technology_rc", "//core", "//inou/lefdef:index_union_find", "//inou/lefdef:inou_lefdef"],
 )
+cc_library(
+    name = "rcx",
+    srcs = ["rcx.cpp"],
+    hdrs = ["rcx.hpp"],
+    copts = COPTS,
+    visibility = ["//visibility:public"],
+    deps = [":routed_rc", ":gcell_hints", ":legroute", ":steiner_topology", "//synth/bsyn:wire_profile"],
+)
+
+cc_test(
+    name = "rcx_test",
+    srcs = ["rcx_test.cpp"],
+    copts = COPTS,
+    deps = [":rcx", ":late_timing", "@googletest//:gtest_main"],
+)
+
 cc_test(
     name = "routed_rc_test",
     srcs = ["routed_rc_test.cpp"],

@@ -375,9 +375,10 @@ static void build_steiner_net(
 }
 Steiner_net steiner_net(const std::vector<std::pair<double, double>> &pins,
                         size_t driver, const std::array<double, 4> &per_um,
-                        double dbu, bool *approximate) {
+                        double dbu, bool *approximate,
+                        std::vector<std::pair<int, int>> *coordinates) {
   Steiner_net rc;
-  build_steiner_net(pins, driver, per_um, dbu, approximate, nullptr, rc);
+  build_steiner_net(pins, driver, per_um, dbu, approximate, coordinates, rc);
   return rc;
 }
 
