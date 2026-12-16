@@ -46,6 +46,11 @@ struct Design_fanout_stats {
   uint32_t splits = 0;   // copies of wiring nodes (a bus read by more instances than the cap) that took a group of its uses
   uint32_t inputs = 0;  // over-cap primary data bits included in nets
   uint32_t resets = 0;  // over-cap reset nets (can include inputs)
+  // With `realize`, what the virtual trees promised: compare it with the timing of the built ones.
+  float estimated_wns_ps = 0, estimated_tns_ps = 0;
+  double estimated_tree_area = 0;
+  size_t estimated_buffers = 0;
+  double tree_area = 0;     // of the cells added
   uint32_t bit_splits = 0;  // bus bits read by more instances than the cap, buffered once per group of the bus's uses
 };
 
@@ -54,6 +59,9 @@ struct Design_fanout_options {
   uint32_t icg_fanout = 0;  // derived clocks only, zero leaves their loads for CTS
   bool timing = true;      // false binds connectivity without running STA
   bool virtual_inputs = false;
+  // The netlist leaves synthesis: build the trees the mapping kept virtual (Report_inputs::virtual_data_limits), the
+  // primary inputs' included. The loads keep the order of the slacks the virtual trees gave them.
+  bool realize = false;
 };
 
 struct Fanout_audit {

@@ -415,6 +415,18 @@ public:
   [[nodiscard]] bool timed_as_tree(uint32_t net) const {
     return virtual_net(net);
   }
+  // The tree a net is timed as: what its realization should build.
+  struct Planned_tree {
+    uint32_t buffer = no_index; // a Cell_types index; no_index: a direct net
+    uint32_t branch = 0;        // loads of each stage
+    bool isolated = false; // one buffer between the driver and the first stage
+  };
+  [[nodiscard]] Planned_tree planned_tree(uint32_t net) const {
+    return virtual_net(net) ? Planned_tree{virt_buffer_[net],
+                                           virt_branch_[net],
+                                           virt_isolated_[net] != 0}
+                            : Planned_tree{};
+  }
   // Sinks the deadline order left on the roots of their trees.
   [[nodiscard]] size_t virtual_kept_sinks() const { return virt_kept_count_; }
   [[nodiscard]] size_t virtual_tree_nets() const {
@@ -795,6 +807,7 @@ private:
   std::vector<uint8_t> virt_isolated_; // [net] 1: the first level sits at the
                                        // root and takes no wire
   std::vector<uint32_t> virt_cells_;   // [net] the cells of its tree
+  std::vector<uint32_t> virt_branch_; // [net] loads of each stage
   std::vector<uint8_t> virt_kept_;     // [pin] 1: a sink kept on the root of
                                        // its tree; empty: none
   size_t virt_kept_count_ = 0;
@@ -880,7 +893,7 @@ private:
   struct Virtual_undo {
     Wire_model::Virtual_tree options;
     uint8_t levels, isolated;
-    uint32_t buffer, cells;
+    uint32_t buffer, cells, branch;
     std::vector<float> stage_load, direct_load;
     size_t count;
     double area;

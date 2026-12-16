@@ -1840,6 +1840,7 @@ void Engine::plan_virtual_trees() {
   virt_buffer_.assign(netlist_.nets(), no_index);
   virt_isolated_.assign(netlist_.nets(), 0);
   virt_cells_.assign(netlist_.nets(), 0);
+  virt_branch_.assign(netlist_.nets(), 0);
   virt_delay_.assign(arrival_.size(), std::numeric_limits<float>::quiet_NaN());
   virt_stage_load_.assign(netlist_.nets() * C * stride, 0.f);
   direct_load_.assign(netlist_.nets() * C, 0.f);
@@ -2064,6 +2065,7 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
   virt_levels_[net] = static_cast<uint8_t>(levels + first);
   virt_buffer_[net] = btype;
   virt_isolated_[net] = isolated;
+  virt_branch_[net] = static_cast<uint32_t>(tree.branch);
   // Count from the leaves back toward the source. A shielding stage
   // and any single-branch repeaters each cost a full cell.
   size_t count = first, loads = sinks;
@@ -4592,6 +4594,7 @@ void Engine::rollback(size_t to) {
       virt_isolated_[net] = old.isolated;
       virt_buffer_[net] = old.buffer;
       virt_cells_[net] = old.cells;
+      virt_branch_[net] = old.branch;
       std::ranges::copy(old.stage_load, virt_stage_load_.begin() + static_cast<std::ptrdiff_t>(net * C * stride));
       std::ranges::copy(old.direct_load, direct_load_.begin() + static_cast<std::ptrdiff_t>(net * C));
       virtual_count_ = old.count;
@@ -4849,6 +4852,7 @@ void Engine::grow_virtual(size_t nets) {
   virt_buffer_.resize(nets, no_index);
   virt_isolated_.resize(nets, 0);
   virt_cells_.resize(nets, 0);
+  virt_branch_.resize(nets, 0);
   virt_stage_load_.resize(nets * corners_ * (max_virtual_levels + 1), 0.f);
   direct_load_.resize(nets * corners_, 0.f);
 }
@@ -4857,7 +4861,7 @@ void Engine::save_virtual(uint32_t net) {
   const size_t C = corners_, stride = max_virtual_levels + 1;
   const auto stage = virt_stage_load_.begin() + static_cast<std::ptrdiff_t>(net * C * stride);
   const auto direct = direct_load_.begin() + static_cast<std::ptrdiff_t>(net * C);
-  virtual_undo_.push_back({wire_.net_virtual[net], virt_levels_[net], virt_isolated_[net], virt_buffer_[net], virt_cells_[net],
+  virtual_undo_.push_back({wire_.net_virtual[net], virt_levels_[net], virt_isolated_[net], virt_buffer_[net], virt_cells_[net], virt_branch_[net],
                            {stage, stage + static_cast<std::ptrdiff_t>(C * stride)}, {direct, direct + static_cast<std::ptrdiff_t>(C)},
                            virtual_count_, virtual_area_});
   journal_.push_back({Undo_kind::virtual_plan, 0, 0, net});

@@ -5420,7 +5420,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       = fast_sta && synth_set(opts, "fanout.trees", "auto") != "mapper" && std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10) >= 2;
   const auto realize_opt = synth_set(opts, "place.virtual_buffers.realize", "auto");
   const bool defer_to_place
-      = run_place ? place_options.virtual_buffers && place_options.virtual_repeater_model : realize_opt == "auto" || !truthy(realize_opt);
+      = run_place ? place_options.virtual_buffers && place_options.virtual_repeater_model : true;
   const bool virtual_data = truthy(synth_set(opts, "backsynth.virtual_buffers", bsyn && backseed != "off" && can_defer && defer_to_place ? kDefaultBsynVirtualBuffers : "false"));
   if (virtual_data) {
     if (backseed == "off" || !can_defer) {
@@ -5429,15 +5429,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     if (run_place && !defer_to_place) {
       throw Lhd_error{"usage", "BSYN virtual buffers require placement's all-data virtual repeater model", ""};
     }
-    if (!run_place && !defer_to_place) {
-      throw Lhd_error{"usage", "cannot request both virtual BSYN trees and synthesis-only tree realization", ""};
-    }
   }
+  // A synthesis-only run works with virtual trees until its netlist is final, then builds them: no later stage will.
+  const bool realize_at_end = virtual_data && !run_place && (realize_opt == "auto" || truthy(realize_opt));
+  bool trees_built = false;
   const bool realize_input_trees = !virtual_data && !run_place && (realize_opt == "auto" || truthy(realize_opt));
   const auto timing_libraries = std::make_shared<livehd::timing::fast::Synth_library_cache>();
   const auto add_virtual_inputs = [&](livehd::timing::fast::Report_inputs& in) {
     const auto fanout = std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10);
-    if (realize_input_trees || fanout < 2 || usyn_liberty.empty()) {
+    if (realize_input_trees || trees_built || fanout < 2 || usyn_liberty.empty()) {
       return;
     }
     std::string why;
@@ -7838,6 +7838,26 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
     }
     var.backsynth_seeds.reset();
+    if (realize_at_end && mapped_output) {
+      Phase_timer phase(res, "pass.tmap.realize");
+      const auto in = design_inputs("fanout trees");
+      const auto cells = design_cells("fanout trees");
+      livehd::tmap::Design_fanout_stats built;
+      try {
+        built = livehd::tmap::bound_design_fanout(livehd::Hhds_graph_library::instance(net_dir), top, in, *cells, design_fanout,
+                                                  {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .realize = true});
+      } catch (const std::exception& error) {
+        throw Lhd_error{"unsupported", std::string("fanout trees: ") + error.what(), ""};
+      }
+      trees_built = true;  // everything after this times the cells
+      auto summary = std::format("synth.fanout.realized nets={} buffers={} inverters={} area={:.4f} over={} estimated: buffers={} area={:.4f} WNS={:.3f} TNS={:.3f}",
+                                 built.nets, built.buffers, built.inverters, built.tree_area, built.over, built.estimated_buffers, built.estimated_tree_area,
+                                 built.estimated_wns_ps, built.estimated_tns_ps);
+      res.recipe_steps.push_back(summary);
+      if (opts.stats) {
+        std::print("synth[stats]: {}\n", summary);
+      }
+    }
     if (mapped_output && !domino && truthy(synth_set(opts, "fanout.audit", "false"))) {
       if (!user_workdir) {
         throw Lhd_error{"usage", "synth.fanout.audit needs a named workdir", "use --workdir DIR"};
