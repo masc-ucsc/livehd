@@ -77,7 +77,72 @@ def far_leaf(folder, trial, minimum):
     return {"from": trial["mode"], "gate": gate, "driver": driver, "distance_dbu": distance, "bits": members}
 
 
-def audit_bank(folder, qor, trial):
+def verify_copies(folder, donor, members, pins, audit):
+    """Cross-check accepted PCRS edits with the final timing graph and DEF."""
+    tree = read(folder / "pcrs_clock.json")
+    copies = {}
+    for edit in tree["gate_partition_trials"]:
+        if edit["decision"] == "accepted":
+            name = edit["copy"]
+            require(edit["gate"] == donor and name != donor and name not in copies, f"ambiguous donor for {name}")
+            copies[name] = edit
+    require(set(members) == {donor, *copies}, "gate without accepted partition")
+    nets = {}
+    text = (folder / "route/routed.def").read_text()
+    for line in text.partition("\nNETS ")[2].partition("END NETS")[0].splitlines():
+        if line.startswith("- "):
+            for cell, port in re.findall(r"\( (\S+) (\S+) \)", line.partition("+")[0]):
+                if cell in members or cell in pins:
+                    pin = f"{cell}:{port}"
+                    require(pin not in nets, f"ambiguous DEF connection {pin}")
+                    nets[pin] = line.split(maxsplit=2)[1]
+    # PCRS may change drive strength, but every non-clock input, including
+    # any tied test pin, must still use the donor's control net.
+    inputs = {}
+    for p in audit["pins"]:
+        if p["gate"] and not p["clock_pin"]:
+            name, _, port = p["pin"].rpartition(":")
+            inputs.setdefault(name, {})[port] = nets[p["pin"]]
+    require(
+        {net["source_instance"] for net in tree["networks"] if "partitioned_from" in net} == copies.keys(), "unexpected partition"
+    )
+    for name, bits in members.items():
+        require(inputs[name] == inputs[donor], f"changed gate inputs at {name}")
+        (net,) = [n for n in tree["networks"] if n["source_instance"] == name]
+        require(net["sinks"] == len(bits), f"wrong PCRS sink count at {name}")
+        if name in copies:
+            edit = copies[name]
+            require(net["partitioned_from"] == donor and edit["master"] == net["source_master"], f"wrong PCRS donor at {name}")
+            require(edit["sinks"] == len(bits) and not net["branches"] and not net["root_buffer"], f"buffered copy at {name}")
+        if name in copies or "gate_leaf_sinks" in net:
+            direct = [pins[bit] for bit in bits]
+            require(sorted(net["gate_leaf_sinks"]) == sorted(direct), f"wrong PCRS direct sinks at {name}")
+            driver = nets[name + ":" + net["source_pin"]]
+            require(all(nets[pin] == driver for pin in direct), f"wrong DEF gate branch at {name}")
+
+
+def gate_members(folder, function, gates, drivers, pins, restored, allow_copies, audit):
+    """One mapped output may have several physical copies, each with its own checked enable."""
+    (output,) = function["gates"]
+    donor, _, port = output.rpartition(":")
+    controls = {pin.rpartition(":")[0]: pin for pin in gates}
+    require(donor in controls and len(controls) == len(gates), "expected one enable per physical gate")
+    require(allow_copies or len(controls) == 1, "multiple gate controls")
+    require(function["flop_clock_pins"] == len(drivers) - len(restored), "partial gate coverage")
+    outputs = {name + ":" + port: name for name in controls}
+    members = {name: [] for name in controls}
+    for bit, chain in drivers.items():
+        gates_on_path = [outputs[pin] for pin in chain if pin in outputs]
+        require(len(gates_on_path) == int(bit not in restored), f"wrong clock branch at {bit}")
+        if gates_on_path:
+            members[gates_on_path[0]].append(bit)
+    require(all(members.values()), "empty gated branch")
+    if len(members) > 1:
+        verify_copies(folder, donor, members, pins, audit)
+    return controls[donor], {controls[name]: sorted(bits) for name, bits in members.items()}
+
+
+def audit_bank(folder, qor, trial, allow_copies=False):
     """Match a single D per CLK. Never compare extrema of different endpoint sets."""
     route = folder / "route"
     place = qor["place"]
@@ -134,7 +199,7 @@ def audit_bank(folder, qor, trial):
     worst = design["setup_summary"]["worst_setup"]
     require(math.isclose(finite(worst["slack_ps"]), setup, rel_tol=1e-12), "inconsistent final timing")
     clocks, data, gates, arrivals = set(), set(), set(), {}
-    drivers, gate_clocks = {}, set()
+    drivers, gate_clocks, pins = {}, {}, {}
     pulse_checks = 0
     corners = None
     for pin in audit["pins"]:
@@ -148,11 +213,13 @@ def audit_bank(folder, qor, trial):
         if pin["clock_pin"]:
             require(pin["propagated"] and pin["clock"] == domain["clock"], f"unpropagated clock {name}")
             if pin["gate"]:
-                gate_clocks.add(instance)
+                require(instance not in gate_clocks, f"duplicate gate clock {name}")
+                gate_clocks[instance] = {}
             else:
                 require(instance not in clocks, f"duplicate clock {name}")
                 clocks.add(instance)
                 drivers[instance] = pin["clock_drivers"]
+                pins[instance] = name
             for c in pin["corners"]:
                 require(c["supported"], f"unsupported clock at {name}")
                 checked = False
@@ -163,9 +230,12 @@ def audit_bank(folder, qor, trial):
                         require(finite(wave["slack_ps"]) >= 0, f"pulse violation {name}")
                         pulse_checks += 1
                         checked = True
-                    if not pin["gate"]:
-                        for edge in ("early_ps", "late_ps"):
-                            arrivals[name, c["name"], phase, edge] = finite(wave[edge])
+                    for edge in ("early_ps", "late_ps"):
+                        value = finite(wave[edge])
+                        if pin["gate"]:
+                            gate_clocks[instance].setdefault(c["name"], {})[phase + "_" + edge] = value
+                        else:
+                            arrivals[name, c["name"], phase, edge] = value
                 require(checked, f"missing pulse check {name}")
         elif not pin["fixed"]:
             require(pin["complete"], f"incomplete input {name}")
@@ -179,8 +249,7 @@ def audit_bank(folder, qor, trial):
                 require(math.isclose(min(slacks), finite(pin[check + "_ps"]), rel_tol=1e-12), f"inconsistent {check} at {name}")
                 require(min(slacks) >= (setup if check == "setup" else hold) - 1e-9, f"unaccounted {check} at {name}")
     require(pulse_checks == audit["pulse_checks"] and clocks and clocks == data, "incomplete register coverage")
-    require(len(gates) <= 1, "multiple gate controls")
-    require({name.rpartition(":")[0] for name in gates} == gate_clocks, "unmatched gate clock")
+    require({name.rpartition(":")[0] for name in gates} == gate_clocks.keys(), "unmatched gate clock")
     structure = read(folder / "pcrs_clock_structure.json")
     (physical,) = structure["domains"]
     functions = structure["gating_functions"]
@@ -194,17 +263,16 @@ def audit_bank(folder, qor, trial):
         "expected a single rising-edge bank",
     )
     restored = set(trial.get("parent_bits", []))
-    require(len(functions) == len(gates) and restored <= clocks, "inconsistent gate or restored clocks")
+    require(len(functions) == int(bool(gates)) and restored <= clocks, "inconsistent gate or restored clocks")
     require(not restored or (gates and restored < clocks), "missing residual gate")
-    if gates:
-        (function,) = functions
-        (output,) = function["gates"]
-        require(output.rpartition(":")[0] == next(iter(gates)).rpartition(":")[0], "changed gate identity")
-        require(function["flop_clock_pins"] == len(clocks - restored), "partial gate coverage")
     for instance, chain in drivers.items():
         require(chain and chain[-1] == physical["root"], f"missing clock root at {instance}")
-        if gates:
-            require(chain.count(output) == int(instance not in restored), f"wrong clock branch at {instance}")
+    control, members = None, {}
+    if gates:
+        control, members = gate_members(folder, functions[0], gates, drivers, pins, restored, allow_copies, audit)
+    trial["gate_arrivals"] = gate_clocks
+    trial["gate_members"] = members
+    trial["control_origin"] = dict.fromkeys(members, control)
     trial["clock_drivers"] = drivers
     path = (route / "worst_path.txt").read_text().strip().split(" -> ")
     require(len(path) >= 2 and path[0] and path[-1], "missing limiting path")
@@ -219,7 +287,7 @@ def audit_bank(folder, qor, trial):
         setup_tns_ps=finite(audit["setup_tns_ps"]),
         hold_tns_ps=finite(domain["hold_tns_ps"]),
         worst_path=path,
-        control=next(iter(gates), None),
+        control=control,
         data=sorted(i + ":D" for i in data),
         pulse_checks=pulse_checks,
         unspecified_phases=audit["unspecified_phases"],
@@ -227,9 +295,9 @@ def audit_bank(folder, qor, trial):
         clock=domain["clock"],
     )
     trial["limiting_hold"] = min((p["hold_ps"], p["pin"]) for p in audit["pins"] if not p["clock_pin"] and not p["fixed"])
-    if path[-1] in gates:
-        (control,) = [entry for entry in qor["bsyn"]["clock_controls"] if entry["pin"] == path[-1]]
-        require(control["selected"]["checks_complete"], "incomplete BSYN control checks")
+    if path[-1] in gates or len(gates) > 1:
+        (mapped,) = [entry for entry in qor["bsyn"]["clock_controls"] if entry["pin"] == control]
+        require(mapped["selected"]["checks_complete"], "incomplete BSYN control checks")
     return arrivals
 
 
@@ -238,6 +306,18 @@ def qualify(trial, arrivals, baseline, original, fraction, reserve):
         require(trial[key] == baseline[key], f"changed {key}")
     require(arrivals.keys() == original.keys(), "changed clock pins or corners")
     shift, pin = max((abs(value - original[key]), key) for key, value in arrivals.items())
+    # An added physical gate inherits its original CK arrival bound, even
+    # if downstream buffering hides the shift at the flop clock pins.
+    if len(trial["gate_members"]) > 1:
+        donor = baseline["control"].rpartition(":")[0]
+        reference = baseline["gate_arrivals"][donor]
+        for name, corners in trial["gate_arrivals"].items():
+            require(corners.keys() == reference.keys(), f"changed gate corners at {name}")
+            for corner, edges in corners.items():
+                for edge, value in edges.items():
+                    displacement = abs(value - reference[corner][edge])
+                    if displacement > shift:
+                        shift, pin = displacement, (name, corner, edge)
     trial.update(shift_ps=shift, shift_at=pin)
     # A loop cut for tree extraction is useful for comparing alternatives, but
     # cannot certify either the reference arrivals or a replacement.
@@ -314,6 +394,7 @@ class Search:
             "synth.sdc",
             "synth.clock.tree.after_gr",
             "synth.clock.tree.gated_leaves",
+            "synth.clock.tree.gate_copies",
             "synth.clock.tree.skew_period_fraction",
             "synth.clock.gate_min_bits",
             "synth.clock.tree.leaf_pull",
@@ -334,6 +415,11 @@ class Search:
         for key in ("synth.liberty", "synth.sdc", "synth.lef"):
             require(key in self.settings, f"missing --set {key}")
             self.settings[key] = ",".join(self.snapshot(file) for file in self.settings[key].split(","))
+        self.copy_limit = int(self.settings.get("synth.clock.tree.gate_copies", 1))
+        require(self.copy_limit >= 1, "expected a positive gate copy budget")
+        require(
+            self.copy_limit == 1 or int(self.settings["synth.clock.tree.gated_leaves"]) > 0, "enable gated leaves to copy gates"
+        )
         self.fraction = finite(float(self.settings["synth.clock.tree.skew_period_fraction"]))
         require(0 <= self.fraction <= 1 and finite(self.args.hold_ps) >= 0, "invalid clock bound")
         self.report.update(settings=self.settings, common=self.common, try_far_leaf=self.args.far_leaf)
@@ -402,8 +488,9 @@ class Search:
         require(proc.returncode == 0 and data["status"] == "pass", f"{label} failed, see {result}")
         return data
 
-    def attempt(self, mode, late=None, leaf=None):
-        folder = self.run / mode
+    def attempt(self, mode, late=None, leaf=None, extra_copies=False):
+        label = mode + "_copies" if extra_copies else mode
+        folder = self.run / label
         folder.mkdir()
         settings = {
             **self.settings,
@@ -412,7 +499,9 @@ class Search:
         }
         if late:
             settings["synth.clock.data_input"] = late
-        trial = {"mode": mode, "late": late, "reject": []}
+        if not extra_copies and self.copy_limit > 1:
+            settings.pop("synth.clock.tree.gate_copies")
+        trial = {"mode": label, "late": late, "copy_limit": self.copy_limit if extra_copies else 1, "reject": []}
         if leaf:
             trial["parent_bits"] = leaf["bits"]
             settings["synth.clock.parent_bits"] = ",".join(leaf["bits"])
@@ -442,7 +531,7 @@ class Search:
             )
             full_proof(proof)
             trial["proof"] = proof["lec"]["verdict"]
-            work = self.root / "work" / mode / "synth" / "synth"
+            work = self.root / "work" / label / "synth" / "synth"
             (folder / "route").mkdir()
             for name in ("routed.def", "stats.json", "clock_audit.json", "worst_path.txt", "findings.tsv", "feedback.tsv"):
                 shutil.copy2(work / "route" / name, folder / "route" / name)
@@ -450,22 +539,28 @@ class Search:
                 shutil.copy2(work / "route/si.json", folder / "route")
             for name in ("timing.json", "pcrs_clock_structure.json"):
                 shutil.copy2(work / name, folder)
-            arrivals = audit_bank(folder, result["qor"], trial)
-            if mode == "keep":
+            copies = self.args.far_leaf or self.copy_limit > 1
+            if copies:
+                shutil.copy2(work / "place/pcrs_clock.json", folder)
+                partitions = read(folder / "pcrs_clock.json")["gate_partition_trials"]
+                trial["donor_groups"] = max((p["donor_groups"] for p in partitions), default=0)
+            arrivals = audit_bank(folder, result["qor"], trial, copies)
+            if label == "keep":
                 self.baseline, self.original = trial, arrivals
             if mode == "ungated":
                 require(not trial["control"], "remaining gate on ungated path")
             qualify(trial, arrivals, self.baseline, self.original, self.fraction, self.args.hold_ps)
-            trial["restored_checks"] = (
-                {self.baseline["control"]: trial["data"]} if mode in {"short", "ungated"} and self.baseline["control"] else {}
-            )
-            if leaf:
-                trial["restored_checks"] = {self.baseline["control"]: [bit + ":D" for bit in leaf["bits"]]}
+            restored = set(leaf["bits"] if leaf else (self.baseline["clock_drivers"] if mode in {"short", "ungated"} else []))
+            trial["restored_checks"] = {
+                pin: [bit + ":D" for bit in bits if bit in restored]
+                for pin, bits in self.baseline["gate_members"].items()
+                if restored.intersection(bits)
+            }
             trial["sha256"] = {str(p.relative_to(folder)): digest(p) for p in sorted(folder.rglob("*")) if p.is_file()}
             return trial
         except (KeyError, OSError, ValueError, TypeError) as error:
             trial["reject"].append(str(error))
-            if mode == "keep":
+            if label == "keep":
                 raise
             return None
         finally:
@@ -474,9 +569,9 @@ class Search:
     def search(self):
         self.prepare()
         keep = self.attempt("keep")
-        if keep["control"] == keep["worst_path"][-1]:
+        if keep["worst_path"][-1] in keep["gate_members"]:
             required = self.attempt("bypass") if self.optional else keep
-            if required and required["control"] == required["worst_path"][-1]:
+            if required and required["worst_path"][-1] in required["gate_members"]:
                 late = required["worst_path"][0]
                 if re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", late):
                     self.attempt("short", late)
@@ -491,6 +586,14 @@ class Search:
                     except (ValueError, KeyError, OSError, TypeError) as error:
                         self.report["far_leaf_error"] = str(error)
             self.attempt("ungated")
+        # The pre-route choice can lose after routing. Always keep the
+        # one-copy candidates in the comparison. Only revisit an arm when
+        # its donor has another group that PCRS could actually move.
+        if self.copy_limit > 1:
+            for trial in list(self.report["trials"]):
+                if trial.get("donor_groups", 0) > 2:
+                    leaf = self.report["far_leaf"] if trial["mode"] == "parent" else None
+                    self.attempt(trial["mode"], trial["late"], leaf, extra_copies=True)
         viable = [t for t in self.report["trials"] if not t["reject"]]
         require(viable, "no implementation meets proof, timing and routing requirements")
         require(self.report["compiler"] == digest(self.binary) and self.report["driver"] == digest(Path(__file__)), "build changed")

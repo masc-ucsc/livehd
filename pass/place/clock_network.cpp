@@ -2120,48 +2120,46 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
           if (model != gate_drivers.end()) {
             auto groups = pcrs::plan_gated_leaves(d.loads, model->second, limits, options.clock_source_fanout);
             if (groups.size() > 1 && !policy.no_resynthesis && !detail::matches_dont_use(cell.macro.str(), options)) {
-              // Move the farthest group. The incumbent stays at its legal
-              // source and serves the remaining groups through a fresh tree.
-              auto far = std::ranges::max_element(
-                  groups, {}, [&](const auto& group) { return std::abs(group.x_um - d.source_model.x_um) + std::abs(group.y_um - d.source_model.y_um); });
-              Gate_partition_trial split;
-              split.donor = i;
-              split.parent = parent->second;
-              split.gate = cell.name.str();
-              split.clk = gate->second->clk_pin;
-              split.enable = gate->second->en_pin;
-              split.test = gate->second->test_pin;
-              split.cell.name = std::format("__pcrs_leaf_{:016x}", hash_util::fnv1a64(d.net));
-              split.cell.macro = cell.macro;
-              split.members = far->children;
-              std::ranges::sort(split.members);
-              split.direct_residual = groups.size() == 2;
-              for (size_t k = 0; k < d.loads.size(); ++k) {
-                const auto& sink = d.loads[k];
-                split.clock_sinks.push_back(sink.name);
-                if (!std::ranges::binary_search(split.members, k) && limits.radius_um
-                    && std::abs(d.source_model.x_um - sink.x_um) + std::abs(d.source_model.y_um - sink.y_um) > limits.radius_um) {
-                  split.direct_residual = false;
+              // Keep the nearest group on the donor. Each accepted copy
+              // becomes part of the incumbent for the next group.
+              std::ranges::stable_sort(groups, std::greater{}, [&](const auto& group) {
+                return std::abs(group.x_um - d.source_model.x_um) + std::abs(group.y_um - d.source_model.y_um);
+              });
+              const auto base = std::format("__pcrs_leaf_{:016x}", hash_util::fnv1a64(d.net));
+              const auto drives = equivalent_drives(*gate->second);
+              for (size_t rank = 0; rank + 1 < groups.size() && rank < options.clock_gate_copies; ++rank) {
+                Gate_partition_trial split;
+                split.donor = i;
+                split.parent = parent->second;
+                split.gate = cell.name.str();
+                split.clk = gate->second->clk_pin;
+                split.enable = gate->second->en_pin;
+                split.test = gate->second->test_pin;
+                split.cell.name = rank ? std::format("{}_{}", base, rank + 1) : base;
+                split.groups = groups.size();
+                for (auto k : groups[rank].children) {
+                  split.member_pins.push_back(d.loads.at(k).graph_pin);
                 }
-              }
-              for (const auto& name : {split.gate, split.cell.name.str()}) {
-                split.clock_sinks.push_back(name + ":" + split.clk);
-                split.controls.push_back(name + ":" + split.enable);
-                if (!split.test.empty()) {
-                  split.controls.push_back(name + ":" + split.test);
+                std::ranges::sort(split.member_pins);
+                for (const auto& name : {split.gate, split.cell.name.str()}) {
+                  split.clock_sinks.push_back(name + ":" + split.clk);
+                  split.controls.push_back(name + ":" + split.enable);
+                  if (!split.test.empty()) {
+                    split.controls.push_back(name + ":" + split.test);
+                  }
                 }
-              }
-              const auto offer = [&](const Name& master) {
-                split.cell.macro = master;
-                for (bool toward_enable : {false, true}) {
-                  split.toward_enable = toward_enable;
-                  gate_search.partitions.push_back(split);
-                }
-              };
-              offer(cell.macro);
-              for (const auto& drive : equivalent_drives(*gate->second)) {
-                if (gate_drivers.contains(drive.master) && (!drive.max_fanout || split.members.size() <= drive.max_fanout)) {
-                  offer(drive.master);
+                const auto offer = [&](const Name& master) {
+                  split.cell.macro = master;
+                  for (bool toward_enable : {false, true}) {
+                    split.toward_enable = toward_enable;
+                    gate_search.partitions.push_back(split);
+                  }
+                };
+                offer(cell.macro);
+                for (const auto& drive : drives) {
+                  if (gate_drivers.contains(drive.master) && (!drive.max_fanout || split.member_pins.size() <= drive.max_fanout)) {
+                    offer(drive.master);
+                  }
                 }
               }
               ++planned;
@@ -2320,16 +2318,37 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       frame.components.at(index).place = pose;
     }
     std::map<size_t, size_t> added_inputs;
+    size_t remaining = edit.groups;
     for (const auto* accepted : partitions) {
+      if (accepted->donor == edit.donor) {
+        --remaining;
+        const auto name = accepted->cell.name.str();
+        edit.clock_sinks.push_back(name + ":" + edit.clk);
+        edit.controls.push_back(name + ":" + edit.enable);
+        if (!edit.test.empty()) {
+          edit.controls.push_back(name + ":" + edit.test);
+        }
+      }
       frame.components.push_back(accepted->cell);
       for (const auto& input : accepted->inputs) {
         ++added_inputs[input.second];
       }
     }
     Point center{};
-    for (auto i : edit.members) {
-      center.first += donor.loads.at(i).x_um * fp.dbu / edit.members.size();
-      center.second += donor.loads.at(i).y_um * fp.dbu / edit.members.size();
+    size_t matched = 0;
+    edit.direct_residual = remaining == 2;
+    for (const auto& sink : donor.loads) {
+      edit.clock_sinks.push_back(sink.name);
+      if (edit.contains(sink.graph_pin)) {
+        ++matched;
+        center.first += sink.x_um * fp.dbu / edit.member_pins.size();
+        center.second += sink.y_um * fp.dbu / edit.member_pins.size();
+      } else if (limits.radius_um && std::abs(donor.source_model.x_um - sink.x_um) + std::abs(donor.source_model.y_um - sink.y_um) > limits.radius_um) {
+        edit.direct_residual = false;
+      }
+    }
+    if (!matched || matched != edit.member_pins.size() || matched >= donor.loads.size()) {
+      return reject("changed_gate_members");
     }
     // Check accumulated control fanout, including the case of tied test and
     // functional enables. The parent clock is rebuilt independently below.
@@ -2401,9 +2420,8 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       return Point{site->x + x, site->y + y};
     };
     const auto out = position(donor.source_connection->pin.str());
-    if (limits.radius_um && std::ranges::any_of(edit.members, [&](size_t i) {
-          const auto& sink = donor.loads.at(i);
-          return std::abs(out.first / fp.dbu - sink.x_um) + std::abs(out.second / fp.dbu - sink.y_um) > limits.radius_um;
+    if (limits.radius_um && std::ranges::any_of(donor.loads, [&](const auto& sink) {
+          return edit.contains(sink.graph_pin) && std::abs(out.first / fp.dbu - sink.x_um) + std::abs(out.second / fp.dbu - sink.y_um) > limits.radius_um;
         })) {
       return reject("gate_radius");
     }
@@ -2412,12 +2430,26 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     for (const auto& [pin, index] : edit.inputs) {
       const auto pos = position(pin);
       auto lo = pin_position(edit.gate + ":" + pin), hi = lo;
-      for (const auto& c : fp.nets[index].connections) {
-        const auto p = pin_position(physical::connection_label(c));
+      const auto extend = [&](Point p) {
         lo.first = std::min(lo.first, p.first);
         lo.second = std::min(lo.second, p.second);
         hi.first = std::max(hi.first, p.first);
         hi.second = std::max(hi.second, p.second);
+      };
+      for (const auto& c : fp.nets[index].connections) {
+        extend(pin_position(physical::connection_label(c)));
+      }
+      // Earlier accepted copies already paid for their extension of
+      // this control net. Only charge the additional bounding box.
+      for (const auto* copy : partitions) {
+        for (const auto& [port, net] : copy->inputs) {
+          if (net != index) {
+            continue;
+          }
+          const auto& placement = copy->cell.place;
+          const auto [x, y] = placement_pin_offset(tech.lef.macros.at(copy->cell.macro), port, placement.orientation, fp.dbu);
+          extend({placement.x + x, placement.y + y});
+        }
       }
       edit.control_ff += max_input_cap(timing.cells.at(edit.cell.macro.str()).pins.at(pin))
                          + (wires.signal.horizontal_c * std::abs(pos.first - std::clamp(pos.first, lo.first, hi.first))
@@ -2465,7 +2497,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     donor.pins.clear();
     const auto& original_gate = before_partition->second;
     for (size_t i = 0; i < original_gate.loads.size(); ++i) {
-      auto& target = std::ranges::binary_search(edit.members, i) ? local : donor;
+      auto& target = edit.contains(original_gate.loads[i].graph_pin) ? local : donor;
       target.loads.push_back(original_gate.loads[i]);
       target.sinks.push_back(original_gate.sinks[i]);
       target.pins.push_back(original_gate.pins[i]);
@@ -3343,7 +3375,9 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     writer.Key("location");
     writer.String(trial.toward_enable ? "toward_enable" : "near_sinks");
     writer.Key("sinks");
-    writer.Uint64(trial.members.size());
+    writer.Uint64(trial.member_pins.size());
+    writer.Key("donor_groups");
+    writer.Uint64(trial.groups);
     writer.Key("master");
     writer.String(trial.cell.macro.c_str());
     if (trial.cell.place.is_valid()) {

@@ -345,8 +345,8 @@ It compares sites near the group and toward the enable driver, checks the added 
 loads and tests only equivalent drives. On two distant four-flop groups, the
 <a href="../../pass/place/clock_gate_merge_test.cpp">physical test</a> checks every pin against
 the graph, floorplan and report. A zero offset allowance and an entirely blocked floorplan
-both restore the original connections. Multiple new copies of a single donor in one pass
-and changes across chunk boundaries remain outside this search.</li>
+both restore the original connections. See the <a href="#gate-copies">multi-copy comparison</a> for larger donors.
+Changes across chunk boundaries remain outside this search.</li>
 <li><strong>F, matched alternatives.</strong> With a 2 ns clock and a 1.95 ns input,
 all 24 independently built designs passed full sequential proof and detailed routing.
 Early clock construction on eight bits gave −95 ps setup with both inputs and +987 ps
@@ -657,12 +657,79 @@ formal caches. Each immediate repeat hit both. See
 <code>far1/controls.log</code>, <code>far1/invalidation.log</code> and
 <code>run_far_selection.py</code>. This covers one unsigned register bank
 with a single gate. Selection still reruns the full flow after detailed
-routing. Fixed-placement comparisons, pre-route region feedback, multiple
-physical gate copies and general source occurrence tracking remain open.</p>
+routing. The next comparison covers fixed flop locations and physical gate copies.
+Pre-route region feedback and general source occurrence tracking remain open.</p>
 <p>All 18 focused targets passed. The new regression took 5.3 s.
 <code>bazel test -c opt --config=all //...</code> passed all 4,540 tests
 in 237 s with the published pins (4,159 executed, 381 cached). See
 <code>repros/2c-cgate/far1/focused.log</code> and <code>repros/2c-cgate/all23.log</code>.</p>
+
+<h3 id="gate-copies">E and F, checking multiple copies of one gate</h3>
+<p>With gated leaves enabled, <code>synth.clock.tree.gate_copies=K</code>
+lets PCRS try up to K groups per donor in decreasing distance order.
+The default remains one. The <a href="../../pass/place/clock_network.cpp">planner</a>
+retains the nearest group and identifies moved pins by graph ID across
+successive edits. A later trial accounts for all accepted gate sites, control
+loads and clock inputs. Each accepted copy inherits the original CK displacement
+bound. A rejection leaves earlier accepted groups in place.</p>
+
+<p>The <a href="../../lhd/tests/clock_gate_copies.py">routed regression</a>
+checks the timing graph against DEF, the accepted donors and the exact direct
+sinks in <code>pcrs_clock.json</code>. On 16 flops the copied enable was
+critical. The search traced it to the original BSYN pin and charged its eight
+restored D checks to that copy. Reusing the 28-bit placement for this 16-bit
+bank initially left 30 nets unrouted. The gated leaf placement descriptor now
+includes port names and widths. That change suppresses the incompatible
+coordinate seed and the rerun routed cleanly.</p>
+
+<p>On 26 flops after global routing, allowing a second copy initially displaced
+a faster one-copy candidate. The second route had a cut RC loop. The search
+now keeps all one-copy candidates and separately tries the requested larger
+budget only for donors with more than two groups. The following alternatives
+restore seven bits to the parent. Both start with −55.50 ps mapped setup.
+Every flop has identical fixed coordinates in both route inputs and outputs.
+The second row is diagnostic only because of the RC cut.</p>
+<table>
+<thead><tr><th>Copies</th><th>PCRS setup / hold ps</th><th>Routed setup / hold ps</th><th>Rising skew ps</th><th>Area µm²</th><th>Wire µm</th><th>fF/cycle</th></tr></thead>
+<tbody>
+<tr><td>One</td><td>+484.80 / −70.56</td><td>+475.64 / +30.74</td><td>159.82</td><td>990.95</td><td>1832</td><td>316.69</td></tr>
+<tr><td>Two</td><td>+252.47 / +44.85</td><td>+234.50 / +27.77</td><td>291.16</td><td>888.35</td><td>1844</td><td>291.92</td></tr>
+</tbody></table>
+<p>Both suppressed 722 of 1,664 possible flop edges on the same 64-cycle
+trace. Switched capacitance uses extracted loads and settled transitions.
+The verified one-copy design won over keeping the shared gate (+432.31 ps).
+On 28 bits with early clocks, the two-copy candidate routed without cuts,
+with three direct groups of seven flops and seven restored bits. It met
+setup and hold (+237.72 / +82.07 ps), but keeping the original gate gave
++435.85 ps setup and lower estimated switched load (263.62 versus
+299.18 fF/cycle). No two-copy candidate won this comparison.</p>
+
+<p>Six cases paired one and two allowed copies on 16, 26 and 28 bits, with
+early and late construction, a 3 ns period, 20% displacement bound and 80%
+hold repair area allowance. All 60 cold designs passed full sequential proof,
+independent DEF verification and clock connectivity checks. Two warm repeats
+matched membership, timing, DEF and decisions and reused the proofs.
+The larger budget preserved every original candidate and decision. Both
+budgets rejected the late 28-bit case because of a reference RC loop.
+Changing the budget from two to one and back in a single synthesis workdir
+missed the physical cache each time. Immediate repeats hit and matched the
+corresponding DEF and timing audit.</p>
+<p>The median cold / second warm wall times were 1.84 / 0.65 s with one copy
+and 2.79 / 0.91 s with two allowed. Median summed child CPU times were
+1.79 / 0.41 and 3.00 / 0.66 s respectively. Median peak child RSS was about
+131 / 60 MiB. The 26- and 28-bit checkpoint reruns started from identical
+clock entry frames and reproduced the routed DEFs and audits. Only the late
+pairs held all final flop locations fixed. The early pairs moved 25 of 26
+and 28 of 28 flops between alternatives. See
+<code>repros/2c-cgate/copies2/{data,branches,frames,runs}.csv</code>,
+<code>copies2/verified.log</code> and <code>run_gate_copies.py</code>.
+The comparisons cover a single logical gate and the fixture corner. A
+fixed legal layout for early construction, multiple independent controls
+and pre-route decisions across regions remain open.</p>
+<p>All 19 focused targets passed. The copy regression took 12.1 s.
+<code>bazel test -c opt --config=all //...</code> passed 4,541 tests
+in 251 s (4,174 executed, 367 cached). See <code>copies2/focused.log</code>
+and <code>repros/2c-cgate/all24.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

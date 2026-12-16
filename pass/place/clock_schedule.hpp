@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <algorithm>
 #include <functional>
 #include <limits>
 #include <map>
@@ -92,7 +93,11 @@ struct Gate_leaf_trial : Clock_gate_trial {
 struct Gate_partition_trial : Clock_gate_trial {
   size_t donor = 0, parent = 0;
   std::string gate, clk, enable, test;
-  std::vector<size_t> members;
+  size_t groups = 0;
+  // A previous accepted copy changes the donor's load indices. Keep the
+  // sorted physical graph pin IDs until all groups have been evaluated.
+  std::vector<uint64_t> member_pins;
+  bool contains(uint64_t pin) const { return std::ranges::binary_search(member_pins, pin); }
   std::vector<std::pair<std::string, size_t>> inputs;
   physical::Component cell;
   std::optional<Clock_bound_violation> bound;

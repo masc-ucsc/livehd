@@ -952,7 +952,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     auto remaining = std::span(gates->partitions);
     while (!remaining.empty()) {
       const auto& group = remaining.front();
-      const auto next = std::ranges::find_if(remaining, [&](const auto& edit) { return edit.donor != group.donor; });
+      const auto next = std::ranges::find_if(remaining, [&](const auto& edit) { return edit.donor != group.donor || edit.cell.name != group.cell.name; });
       auto choices = remaining.first(next - remaining.begin());
       remaining = remaining.subspan(choices.size());
       const auto old_clk = group.gate + ":" + group.clk;

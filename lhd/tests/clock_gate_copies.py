@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+# This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+"""Follow two accepted private copies through mapping, detailed routing and warm replay."""
+
+import json
+import os
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "lhd/tests")
+from sky130_fixture import seq_library
+
+root = Path(os.environ["TEST_TMPDIR"])
+compiler = Path("lhd/lhd").resolve()
+lib, lef = seq_library(root)
+tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
+source = root / "fill_payload.prp"
+sdc = root / "signals.sdc"
+sdc.write_text(
+    "create_clock -name clk -period 3 [get_ports clk]\n"
+    "set_input_delay -clock clk 0.55 [get_ports {advance d rst}]\n"
+    "set_input_delay -clock clk 2.45 [get_ports valid_in]\n"
+    "set_output_delay -clock clk 0.1 [all_outputs]\n"
+)
+options = [
+    f"synth.liberty={lib}",
+    f"synth.lef={tech},{lef}",
+    f"synth.sdc={sdc}",
+    "synth.covers=false",
+    "synth.clock.gate_min_bits=4",
+    "synth.clock.tree.leaf_pull=1",
+    "synth.place.iterations=80",
+    "synth.place.grid.density=8",
+    "synth.place.pcrs.reset_pipeline=false",
+    "synth.route.hold_max_area_frac=0.80",
+    "synth.clock.tree.skew_period_fraction=0.20",
+]
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def search(bits, copies, hit, late=False, winner="keep"):
+    text = f"""pub mod top(advance:Bool, clk:Clock, d:U{bits}, rst:Reset, valid_in:Bool) -> (q:U{bits}@[]) {{
+  reg payload:U{bits}:[clock_pin=clk, reset_pin=rst] = 0
+  if advance and valid_in {{ payload = d }}
+  q = payload
+}}
+"""
+    source.write_text(text)
+    settings = [*options, f"synth.clock.tree.after_gr={str(late).lower()}"] + (
+        [f"synth.clock.tree.gate_copies={copies}"] if copies else []
+    )
+    proc = subprocess.run(
+        [
+            compiler,
+            "synth",
+            "clock-fallback",
+            source,
+            "--top",
+            "top",
+            "--workdir",
+            root,
+            "--far-leaf",
+            *[item for option in settings for item in ("--set", option)],
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    path = Path(proc.stdout.strip())
+    result = read(path)
+    assert proc.returncode == 0 and result["selected"] == winner, (proc.stderr, result)
+    trials = {t["mode"]: t for t in result["trials"]}
+    expected = {"keep", "short", "parent", "ungated"}
+    if copies:
+        expected.update({"keep_copies", "short_copies", "parent_copies"})
+    assert set(trials) == expected, trials
+    for trial in trials.values():
+        assert trial["physical_hit"] == hit and trial["proof"] == "proven-full", trial
+        assert "sha256" in trial, trial["reject"]
+    return path.parent, trials
+
+
+def check_partition(folder, trial, copies):
+    members = trial["gate_members"]
+    assert len(members) == 1 + copies
+    assert set(trial["control_origin"]) == set(members)
+    assert set(trial["control_origin"].values()) == {trial["control"]}
+    tree = read(folder / "pcrs_clock.json")
+    accepted = [p for p in tree["gate_partition_trials"] if p["decision"] == "accepted"]
+    assert len(accepted) == copies and all(p["control_load_ff"] > 0 for p in accepted)
+    assert len({p["copy"] for p in accepted}) == copies
+    for part in accepted:
+        assert part["gate"] + ":GATE" == trial["control"]
+        assert part["copy"] + ":GATE" in members
+    bits = [*trial.get("parent_bits", []), *(bit for branch in members.values() for bit in branch)]
+    assert len(bits) == len(set(bits)) and set(bits) == set(trial["clock_drivers"])
+    return accepted
+
+
+# On the original 28-bit bank all copy sites violate the hold margin.
+# Moving the far leaf back to D creates a 21-bit residual with two legal copies.
+for i in range(3):
+    folder, trials = search(28, 2, bool(i))
+    keep_tree = read(folder / "keep_copies/pcrs_clock.json")
+    rejected = keep_tree["gate_partition_trials"]
+    assert len(rejected) == 4 and all(p["decision"] == "hold_margin" for p in rejected)
+    assert len(trials["keep"]["gate_members"]) == 1
+    parent = trials["parent_copies"]
+    assert not parent["reject"] and parent["setup_ps"] < trials["keep"]["setup_ps"]
+    assert len(parent["parent_bits"]) == 7 and all(len(v) == 7 for v in parent["gate_members"].values())
+    accepted = check_partition(folder / "parent_copies", parent, 2)
+    assert [p["direct_residual"] for p in accepted] == [False, True]
+    snapshot = (parent["gate_members"], parent["sha256"]["route/routed.def"], parent["sha256"]["route/clock_audit.json"])
+    if i == 0:
+        cold = snapshot
+    else:
+        assert cold == snapshot
+
+# A donor mismatch cannot be excused by correct counts or a successful proof.
+audit_bank = runpy.run_path("lhd/clock_fallback.py")["audit_bank"]
+bad = root / "bad"
+bad.mkdir()
+for name in ("route", "timing.json", "pcrs_clock_structure.json"):
+    (bad / name).symlink_to(folder / "parent_copies" / name)
+tree = read(folder / "parent_copies/pcrs_clock.json")
+copy = next(n for n in tree["networks"] if "partitioned_from" in n)
+copy["partitioned_from"] = "wrong"
+(bad / "pcrs_clock.json").write_text(json.dumps(tree))
+try:
+    audit_bank(bad, read(folder / "parent_copies/synth.json")["qor"], {"parent_bits": parent["parent_bits"]}, True)
+except ValueError as exc:
+    assert "wrong PCRS donor" in str(exc), exc
+else:
+    raise AssertionError("accepted an unrelated gate")
+
+# The default arm stays available without rebuilding the original placement.
+folder, trials = search(28, None, True)
+single = trials["parent"]
+assert not check_partition(folder / "parent", single, 1)[0]["direct_residual"]
+assert single["sha256"]["route/routed.def"] != cold[1]
+
+# A copied pin can end the worst path. Charge its D replacements to that
+# branch, and keep the donor's original controls for the other half.
+folder, trials = search(16, None, False)
+assert "pass.place.seed" not in read(folder / "keep/synth.json")["recipe"]
+keep = trials["keep"]
+(copy,) = check_partition(folder / "keep", keep, 1)
+pin = copy["copy"] + ":GATE"
+assert keep["worst_path"][-1] == pin != keep["control"]
+assert keep["gate_members"][pin] == trials["parent"]["parent_bits"]
+assert trials["parent"]["restored_checks"] == {pin: [b + ":D" for b in keep["gate_members"][pin]]}
+assert set(trials["ungated"]["restored_checks"]) == set(keep["gate_members"])
+
+
+# After global routing, the second copy encounters a cut RC loop.
+# Preserve the faster one-copy result and its complete generation.
+folder, trials = search(26, 2, False, late=True, winner="parent")
+assert "rc_loop_nets" in trials["parent_copies"]["reject"]
+assert trials["parent"]["setup_ps"] > trials["keep"]["setup_ps"]
+assert (root / "clock_fallback/selected").resolve() == folder / "parent"

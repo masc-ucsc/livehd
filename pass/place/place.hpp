@@ -508,7 +508,7 @@ struct Options {
   // Most balance padding per arm, ps. -2 (auto): clock_skew_period_fraction of the shortest clock period; -1: no limit.
   double clock_pad_limit_ps = -1;
   unsigned clock_leaf_drive_steps = 0, clock_skew_rounds = 0, clock_gate_merge_trials = 0, clock_gate_leaf_trials = 0, clock_gate_clone_trials = 0,
-           clock_gate_raise_trials = 0, clock_gated_leaves = 0;
+           clock_gate_raise_trials = 0, clock_gated_leaves = 0, clock_gate_copies = 1;
   bool clock_source_fork = false;
   bool clock_balance = false;
   bool clock_balance_unverified = false;  // keep the balanced tree when no check can score it

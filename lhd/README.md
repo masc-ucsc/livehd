@@ -67,14 +67,32 @@ inference. There are at most four designs by default.
 
 Add `--far-leaf` to try one more design when the required control is still
 critical. The search groups flops by their final clock driver and chooses
-the leaf buffer farthest from the gate by Manhattan distance between DEF
-component origins. It skips a leaf if moving it would leave fewer than
-`synth.clock.gate_min_bits` gated flops. Direct gate loads stay on the
-gate. The `parent` trial restores the selected bits to the parent clock
+the leaf buffer or local gate copy farthest from the original gate by
+Manhattan distance between DEF component origins. It skips a leaf if moving it would leave fewer than
+`synth.clock.gate_min_bits` gated flops. Direct loads of the original
+gate stay on it. The `parent` trial restores the selected bits to the parent clock
 with their original full enable, then remaps and routes the whole bank.
 The audit follows every clock pin back to its input port and checks which
 paths still cross the gate. Inspect `far_leaf`, `parent_bits`, `clock_drivers`
 and `restored_checks` in the selection report.
+
+With `--far-leaf` or `--set synth.clock.tree.gate_copies=2`, the search
+can also verify a mapped gate split by PCRS. The copy budget defaults to
+one group per original gate. Each copied enable must have its own timing
+checks. The search checks the recorded donor, shared control nets and
+direct clock connections against the routed design. A copied pin can
+trigger a new trial. The report maps physical enable pins back to the
+BSYN control in `control_origin` and lists their flops in `gate_members`.
+The candidate directory also includes `pcrs_clock.json`.
+
+For a copy budget greater than one, the search keeps the one-copy
+comparison intact. For each gated candidate with at least three leaf
+groups, it also routes and proves a separate `_copies` candidate using
+the requested budget. The highest qualifying setup slack across both
+sets wins. An optional input, a far leaf and multiple copies together
+can lead to at most nine candidates. A change in
+top-level port names or widths prevents using an older placement as
+a seed when gated leaf planning is enabled.
 
 To build a specific trial directly, pass e.g.
 `--set 'synth.clock.parent_bits=payload[0],payload[3]'` to `lhd synth`.
@@ -84,9 +102,8 @@ to 1024 bits and requires a known constant initialization when present.
 The direct option builds the candidate. Use the search for proof and
 timing qualification.
 
-The search requires one D pin per
-clocked flop, at most one shared gate control, and matched register names and
-timing corners. A cut RC loop disqualifies a candidate. A loop in the reference
+The search requires one D pin per clocked flop, at most one logical gate
+function and matched register names and timing corners. A cut RC loop disqualifies a candidate. A loop in the reference
 prevents certification of any arrival comparison. Designs with missing
 checks, estimated RC, routing violations,
 negative setup or insufficient hold slack are ineligible. The default hold

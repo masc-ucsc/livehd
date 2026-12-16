@@ -1954,6 +1954,17 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_gate_copies",
+    size = "small",
+    srcs = ["clock_gate_copies.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "optional_clock_gate",
     size = "small",
     srcs = ["optional_clock_gate.py"],

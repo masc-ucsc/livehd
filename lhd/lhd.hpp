@@ -1156,6 +1156,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "maximum gated subtrees to try feeding before distribution where all downstream sinks share the gate"},
     {"clock.tree.gated_leaves", "0", Synth_set_option::Kind::integer,
      "maximum private integrated gates to fit as local leaves before balancing their parent tree (0 disables)"},
+    {"clock.tree.gate_copies", "1", Synth_set_option::Kind::integer,
+     "maximum private leaf groups to try copying per donor with clock.tree.gated_leaves, in decreasing distance from the donor"},
     {"clock.tree.gate_leaf_trials", "0", Synth_set_option::Kind::integer,
      "maximum integrated clock gate outputs to time as direct drivers of local flop groups"},
     {"clock.tree.gate_merge_trials", "0", Synth_set_option::Kind::integer,

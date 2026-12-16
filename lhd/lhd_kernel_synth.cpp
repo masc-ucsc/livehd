@@ -344,12 +344,27 @@ std::shared_ptr<const Route_si> load_route_si(const fs::path& path) {
   return pairs;
 }
 
-std::string physical_descriptor(const Options& opts, const livehd::placement::Options& place_options, const std::string& top) {
+std::string physical_descriptor(const Options& opts, const livehd::placement::Options& place_options, const std::string& top, const hhds::GraphIO& io) {
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.StartArray();
   w.Uint64(kPhysicalSrcSalt);
   w.String(top.c_str());
+  // The physical cache also supplies coordinates and clock groups after
+  // a compiled-design miss. Keep that reuse across logic edits, but do
+  // not seed a differently sized gated bank from the previous interface.
+  if (place_options.clock_gated_leaves) {
+    const auto ports = [&](const auto& decls) {
+      w.StartArray();
+      for (const auto& port : decls) {
+        w.String(std::string(port.name).c_str());
+        w.Uint64(port.bits);
+      }
+      w.EndArray();
+    };
+    ports(io.get_input_pin_decls());
+    ports(io.get_output_pin_decls());
+  }
   const std::array<std::string_view, 7> metadata_classes{"livehd.physical.power_grid",   "livehd.placement.hints",          "livehd.placement.state",
                                                          "livehd.placement.constraints", "livehd.placement.chunk_guidance", "livehd.placement.chunk_plan",
                                                          placement_timing_weights_class};
@@ -2265,6 +2280,11 @@ livehd::placement::Options placement_options(const Options& opts) {
       throw Lhd_error{"usage", "invalid synth.clock.tree.gated_leaves", "use a nonnegative budget and enable clock synthesis"};
     }
     out.clock_gated_leaves = static_cast<unsigned>(gated_leaves);
+    const auto copies = integer("clock.tree.gate_copies", "1");
+    if (copies < 1 || (copies > 1 && !gated_leaves)) {
+      throw Lhd_error{"usage", "invalid synth.clock.tree.gate_copies", "use a positive count and enable synth.clock.tree.gated_leaves to try multiple copies"};
+    }
+    out.clock_gate_copies = static_cast<unsigned>(copies);
     out.clock_gate_leaf_trials = static_cast<unsigned>(integer("clock.tree.gate_leaf_trials", "0"));
     if (out.clock_gate_leaf_trials && !out.clock_tree) {
       throw Lhd_error{"usage", "positive synth.clock.tree.gate_leaf_trials requires synth.clock.tree=true", ""};
@@ -5743,8 +5763,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         dependencies.push_back(path);
       }
     }
-    physical_cache = std::make_unique<Physical_cache>(fs::path(opts.workdir) / "physical_cache", lg_dir, physical_descriptor(opts, place_options, top),
-                                                      std::move(dependencies));
+    physical_cache = std::make_unique<Physical_cache>(fs::path(opts.workdir) / "physical_cache", lg_dir,
+                                                      physical_descriptor(opts, place_options, top, *top_g->get_io()), std::move(dependencies));
   }
 
   // A small hierarchical design often maps better flat (constants and logic fold across instance ports, one

@@ -62,10 +62,17 @@ The `planned_gate_leaf` operation in `pcrs_clock.json` lists the participating
 gates and reports cost once per parent.
 
 For multiple groups, PCRS tries moving the farthest one to a local copy.
+Use `synth.clock.tree.gate_copies=K` with a positive gated leaf budget to
+try up to K groups per donor (default one). The nearest group stays with
+the donor. PCRS tries the rest in order of decreasing Manhattan distance
+to the donor. Membership uses physical graph pin IDs so moving one group
+cannot change which flops the next group contains. A rejected move leaves
+earlier accepted copies in place. Each new trial includes their sites,
+fanout, clock loads, control nets and timing checks.
 It compares free sites near the flops and toward the enable driver for
 the original gate and permitted, functionally equivalent sizes. The
 residual group can use the original gate directly. Larger residual
-subtrees get fresh buffers. PCRS refits the parent with both CK loads,
+subtrees get fresh buffers. PCRS refits the parent with all CK loads,
 routes the copied controls as data and rechecks all timing endpoints.
 New controls must meet setup and the hold reserve. The CK displacement
 limit uses the donor's original arrival. The cost includes the copy's

@@ -580,7 +580,7 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                               o.clock_gate_clone_trials, o.clock_leaf_fanout, o.clock_leaf_radius_um),
                   h);
     if (o.clock_gated_leaves) {
-      h = hash_text(std::format("clock-gated-leaves-v1:{}", o.clock_gated_leaves), h);
+      h = hash_text(std::format("clock-gated-leaves-v2:{}:{}", o.clock_gated_leaves, o.clock_gate_copies), h);
     }
     if (o.clock_hold_batch) {  // absent at the default, so existing identities stay valid
       h = hash_text(std::format("clock-hold-batch:{}", o.clock_hold_target_ps), h);
