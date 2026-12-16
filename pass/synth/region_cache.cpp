@@ -1003,20 +1003,17 @@ uint64_t Region_cache::make_salt(uint64_t engine_salt, std::string_view library_
   // tag is bumped to keep this history honest (v8 values never coexist).
   // v10: the DFF item is the RESOLVED cell descriptor (name:d:clk:q:inverted),
   // and a mapped body may hold QN-cell Subs whose latch carried ~D; a v9 cache
-  // keyed on the empty raw option could serve DFFHQx4 bodies under the QN pick.
+  // keyed on the empty raw option could reuse a true-output cell for an inverted-output selection.
   // v11: mapped gate instances are named by the neutral cell index
   // (g<index>_<cell>, region_writer.cpp), no longer by ABC object ids.
   uint64_t h = fnv1a64("abc-incr-v11");
   h = combine64(h, engine_salt);
   std::ifstream f{std::string{library_path}, std::ios::binary};
   if (f) {
-    // Block reads, never istreambuf_iterator: the iterator form goes through
-    // the streambuf one character at a time, which on the 46 MB merged ASAP7
-    // Liberty costs 143 ms against 9 ms for a read. And never the whole file:
-    // a Liberty with CCS tables is gigabytes, and this ran with all of it in
-    // memory. FNV-1a chains (the hash of a text is the hash of its parts in
-    // order), so the salt is the one the single read gave and existing caches
-    // stay valid.
+    // Block reads, never istreambuf_iterator: the iterator form goes through the streambuf one character at a time, which on
+    // a large merged Liberty costs 143 ms against 9 ms for a read. And never the whole file: a Liberty with CCS tables is
+    // gigabytes, and this ran with all of it in memory. FNV-1a chains (the hash of a text is the hash of its parts in order),
+    // so the salt is the one the single read gave and existing caches stay valid.
     std::vector<char> block(size_t{4} << 20);
     uint64_t content = fnv1a64(std::string_view{});
     while (f) {

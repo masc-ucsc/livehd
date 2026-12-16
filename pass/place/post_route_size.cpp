@@ -894,10 +894,8 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     const bool wns_up = after.wns && score.wns && *after.wns > *score.wns + eps;
     const bool wns_same = after.wns && score.wns && std::abs(*after.wns - *score.wns) <= eps;
     const bool tns_up = after.tns && score.tns && *after.tns > *score.tns + eps;
-    // Setup WNS up, else TNS up at the same WNS; never more electrical violations. A round that only lowers the flow
-    // timer's violation count is not kept: the reroute is not free (ASAP7 liteeth: 2 cells for 19 fewer counted
-    // violations, none in OpenSTA, and 5 more end-of-line markers in OpenROAD's checker, a rule the router's verify
-    // does not model).
+    // Setup WNS up, else TNS up at the same WNS; never more electrical violations. A round that only lowers the flow timer's
+    // violation count is not kept: the reroute is not free.
     const bool area_win = io.grid && wns_same && after.tns && score.tns && *after.tns + eps >= *score.tns && delta_area < -eps;
     const bool hold_ok = !io.grid || !score.hold_wns || (after.hold_wns && *after.hold_wns + eps >= std::min(io.hold_target_ps / score.time_unit_ps, *score.hold_wns));
     const bool worth_growth = !io.grid || delta_area <= eps || (wns_up && (*after.wns - *score.wns) * score.time_unit_ps >= 0.1);

@@ -1,4 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "inou/lefdef/tests/policy.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -904,11 +905,11 @@ TEST(LegroutePlan, LocalSoftKeepsGcellTermsOutOfTheResidual) {
 namespace livehd::placement {
 TEST(LegroutePlan, RealShareAndProfileShareFollowTheOrfsLayerAdjustment) {
   // The capacity check and share_from_profile both use the share left by the platform's routing layer adjustment.
-  const auto& asap7 = physical::tech_profile("asap7");
-  const auto& sky = physical::tech_profile("sky130hd");
+  const auto& staggered = physical::fixture::profile("staggered");
+  const auto& sky = physical::fixture::profile("wide");
   Legroute_options o;
   o.capacity_share = .75;
-  EXPECT_DOUBLE_EQ(legroute_real_share(o, &asap7), .75);
+  EXPECT_DOUBLE_EQ(legroute_real_share(o, &staggered), .75);
   EXPECT_DOUBLE_EQ(legroute_real_share(o, &sky), .8);
   EXPECT_DOUBLE_EQ(legroute_real_share(o, nullptr), .75);
   o.real_share = .9;
@@ -916,7 +917,7 @@ TEST(LegroutePlan, RealShareAndProfileShareFollowTheOrfsLayerAdjustment) {
   EXPECT_DOUBLE_EQ(resolved_legroute_options(o, &sky).capacity_share, .75);  // off: unchanged
   o.share_from_profile = true;
   EXPECT_DOUBLE_EQ(resolved_legroute_options(o, &sky).capacity_share, .8);
-  EXPECT_DOUBLE_EQ(resolved_legroute_options(o, &asap7).capacity_share, .75);
+  EXPECT_DOUBLE_EQ(resolved_legroute_options(o, &staggered).capacity_share, .75);
   EXPECT_DOUBLE_EQ(resolved_legroute_options(o, nullptr).capacity_share, .75);
   const auto verdict = real_capacity_options(o);  // real_share .9 explicit: the verdict routes at it
   EXPECT_TRUE(verdict.pg_partial_tracks);
@@ -931,15 +932,15 @@ TEST(LegroutePlan, RealShareAndProfileShareFollowTheOrfsLayerAdjustment) {
 
 TEST(LegroutePlan, PartialPowerTracksFromTheProfileOnSky130Only) {
   // An explicit setting overrides the technology profile's partial-track policy.
-  const auto& asap7 = physical::tech_profile("asap7");
-  const auto& sky = physical::tech_profile("sky130hd");
+  const auto& staggered = physical::fixture::profile("staggered");
+  const auto& sky = physical::fixture::profile("wide");
   Legroute_options o;
   EXPECT_FALSE(resolved_legroute_options(o, &sky).pg_partial_tracks);  // not asked: unchanged
   o.pg_partial_from_profile = true;
   EXPECT_TRUE(resolved_legroute_options(o, &sky).pg_partial_tracks);
-  EXPECT_FALSE(resolved_legroute_options(o, &asap7).pg_partial_tracks);
+  EXPECT_FALSE(resolved_legroute_options(o, &staggered).pg_partial_tracks);
   EXPECT_FALSE(resolved_legroute_options(o, nullptr).pg_partial_tracks);
   o.pg_partial_tracks = true;
-  EXPECT_TRUE(resolved_legroute_options(o, &asap7).pg_partial_tracks);
+  EXPECT_TRUE(resolved_legroute_options(o, &staggered).pg_partial_tracks);
 }
 }  // namespace livehd::placement

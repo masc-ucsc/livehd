@@ -49,14 +49,11 @@ struct Memory_skip {
 std::vector<Memory_cell> scan_memory_cells(const std::string& lib_files, std::vector<Memory_skip>* skipped = nullptr);
 std::vector<Memory_cell> scan_memory_cells_text(const std::string& contents, std::vector<Memory_skip>* skipped = nullptr);
 std::string memory_cell_declarations(const std::vector<Memory_cell>& cells);
-// The pin/bus/bundle interface of exactly the NAMED non-RAM cells (standard
-// cells a design instantiates by name), in the same typed form so they reuse
-// memory_cell_declarations/declare_memory_cells. A `bundle` is one scalar pin
-// per member, in `members` order, with the bundle's direction unless the
-// member states its own (ASAP7 DFFHQNV2Xx1: CLK, D0, D1, QN0, QN1); the bundle
-// name is not a port, and neither is a pin nested in a `test_cell`. Names that are absent, are RAMs
-// (the memory inventory owns those) or cannot be represented are left out, the
-// latter two reported in `skipped`. Nothing about the cell's behavior is read.
+// The pin/bus/bundle interface of exactly the NAMED non-RAM cells (standard cells a design instantiates by name), in the same
+// typed form so they reuse memory_cell_declarations/declare_memory_cells. A `bundle` is one scalar pin per member, in
+// `members` order, with the bundle's direction unless the member states its own; the bundle name is not a port, and neither
+// is a pin nested in a `test_cell`. Names that are absent, are RAMs (the memory inventory owns those) or cannot be
+// represented are left out, the latter two reported in `skipped`. Nothing about the cell's behavior is read.
 std::vector<Memory_cell> scan_logic_cells(const std::string& lib_files, const std::set<std::string>& names, std::vector<Memory_skip>* skipped = nullptr);
 // Declare each RAM as a body-less GraphIO. A body-less declaration already in
 // `library` (a reused lg: dir) is kept when it matches and replaced when the
@@ -130,40 +127,26 @@ struct Constant_cell {
 std::vector<Constant_cell> scan_constant_cells(const std::string& lib_files);
 
 struct Dff_cell {
-  std::string name;     // Liberty cell name (e.g. sky130_fd_sc_hd__dfxtp_1)
+  std::string name;     // Liberty cell name
   std::string d_pin;    // data input pin  (Liberty ff `next_state`, sign stripped)
   std::string clk_pin;  // clock input pin (Liberty ff `clocked_on`, posedge)
   std::string q_pin;    // output pin used as Q (see q_inverted)
-  // Cell semantics: q_pin(t+1) = q_inverted ? !d_pin(t) : d_pin(t). ASAP7's only
-  // plain posedge flops below the x4 drive are the QN family (`ff (IQN,IQNN)
-  // {next_state : "!D"}` + `pin (QN) {function : "IQN"}`): DFFHQNx1 is 0.2916
-  // um^2 against DFFHQx4's 0.3645, -20% per flop suite-wide, so the inverted
-  // output has to be a first-class pick and the read-back owns the inversion.
+  // Cell semantics: q_pin(t+1) = q_inverted ? !d_pin(t) : d_pin(t). Read-back compensates for the inversion when selecting a
+  // complemented output.
   bool q_inverted = false;
   double area = 0;  // Liberty `area` (0 when the cell body has none)
-  int n_out = 0;    // output-pin count (1 for a Q-only dfxtp, 2 for a Q/Q_N dfxbp)
-  // The register overhead a mapped region's combinational delay has to leave
-  // room for, in PICOSECONDS (scaled from the library's `time_unit`), read off
-  // the cell's own `timing()` groups: `clk_to_q_ps` = the larger of the Q pin's
-  // CLK `rising_edge` `cell_rise`/`cell_fall` tables at (zero clock slew, the
-  // middle load), `setup_ps` = the larger of the D pin's CLK `setup_rising`
-  // `rise_constraint`/`fall_constraint` tables at the table center. Those
-  // entries are calibrated against OpenSTA's full-path numbers on the lhdtrack
-  // netlists (see liberty_dff.cpp Table_pick): ASAP7 DFFHQNx1 73.0 + 10.9 =
-  // 83.9 ps against 75-87 measured, sky130 dfxtp_1 328 + 200 = 528 ps against
-  // 250-440. Zero when the cell has no such tables (the hermetic test
-  // Liberties): no margin is then subtracted. pass.abc's `reg_margin=auto` =
-  // clk_to_q_ps + setup_ps.
+  int n_out = 0;    // output-pin count (1 for Q only, 2 for complementary outputs)
+  // The register overhead a mapped region's combinational delay has to leave room for, in PICOSECONDS (scaled from the
+  // library's `time_unit`), read off the cell's own `timing()` groups: `clk_to_q_ps` = the larger of the Q pin's CLK
+  // `rising_edge` `cell_rise`/`cell_fall` tables at (zero clock slew, the middle load), `setup_ps` = the larger of the D
+  // pin's CLK `setup_rising` `rise_constraint`/`fall_constraint` tables at the table center. Zero when a timing table is
+  // missing. pass.abc uses clk_to_q_ps + setup_ps for reg_margin=auto.
   double clk_to_q_ps = 0;
   double setup_ps = 0;
-  // Asynchronous clear/preset, stated in terms of the OUTPUT pin the netlist
-  // uses as Q (q_pin), never in the Liberty's clear/preset vocabulary: when
-  // asserted, `reset0_pin` forces q_pin to 0 and `reset1_pin` forces it to 1.
-  // The two differ exactly when q_pin shows the complement state var. ASAP7's
-  // DFFASRHQNx1 (`ff(IQN,IQNN) {clear:"!SETN"; preset:"!RESETN"}`, QN=IQN) is
-  // therefore reset0=SETN, reset1=RESETN, both active low; sky130 dfrtp_1
-  // (`clear:"!RESET_B"`, Q=IQ) is reset0=RESET_B. `*_low` = asserted at 0.
-  // Empty on a plain flop (scan_dff_cells / resolve_dff_cells base+ladder).
+  // Asynchronous clear/preset, stated in terms of the OUTPUT pin the netlist uses as Q (q_pin), never in the Liberty's
+  // clear/preset vocabulary: when asserted, `reset0_pin` forces q_pin to 0 and `reset1_pin` forces it to 1. The two differ
+  // exactly when q_pin shows the complement state var. `*_low` = asserted at 0. Empty on a plain flop (scan_dff_cells /
+  // resolve_dff_cells base+ladder).
   std::string reset0_pin;
   bool reset0_low = false;
   std::string reset1_pin;
@@ -172,14 +155,11 @@ struct Dff_cell {
   // shows: L=0, H=1), -1 when the library leaves it unstated or N/T/X.
   // pass.abc never asserts both; the model (emit_dff_model) needs a value.
   int both_value = -1;
-  // A transparent LATCH cell (a Liberty `latch(IQ,IQN) {data_in; enable}`
-  // group) rather than a flop: `clk_pin` is then its ENABLE pin, `d_pin` its
-  // data_in, and the cell is transparent while clk_pin is 1 (`en_low` false:
-  // ASAP7 DHLx1, sky130 dlxtp GATE) or 0 (`en_low` true: `enable : "!CLK"`,
-  // ASAP7 DLLx1, sky130 dlxtn GATE_N). q_inverted / reset0 / reset1 keep their
-  // flop meaning (q_pin shows !D while transparent; a reset pin forces q_pin
-  // to 0 / 1 with priority over the enable). The same IO port convention
-  // (create_dff_io: d=1, enable=2, q=3, reset0=4, reset1=5) applies.
+  // A transparent LATCH cell (a Liberty `latch(IQ,IQN) {data_in; enable}` group) rather than a flop: `clk_pin` is then its
+  // ENABLE pin, `d_pin` its data_in, and the cell is transparent while clk_pin is 1 (`en_low` false) or 0 (`en_low` true).
+  // q_inverted / reset0 / reset1 keep their flop meaning (q_pin shows !D while transparent; a reset pin forces q_pin to 0 / 1
+  // with priority over the enable). The same IO port convention (create_dff_io: d=1, enable=2, q=3, reset0=4, reset1=5)
+  // applies.
   bool latch = false;
   bool en_low = false;
   int power_on = -1;  // Guaranteed initial value at q_pin, -1 if unspecified.
@@ -188,15 +168,11 @@ struct Dff_cell {
   [[nodiscard]] bool reset_low(bool value) const { return value ? reset1_low : reset0_low; }
 };
 
-// An INTEGRATED CLOCK GATE cell: `clock_gating_integrated_cell :
-// latch_posedge[_precontrol|_postcontrol]` -- the enable (OR the test pin) is
-// held by a latch transparent while CLK is LOW, and the gated clock is
-// `CLK & latch`. So its output rises only on a CLK rise whose enable was
-// sampled high, which is exactly the latch-based gate RTL spells as
-// `always_latch if (!clk) en_l = en; assign gclk = clk & en_l;`. ASAP7:
-// ICGx1_ASAP7_75t_R (CLK, ENA, SE -> GCLK); sky130: dlclkp_1 (CLK, GATE ->
-// GCLK) and sdlclkp_1 (+ SCE). Pins are identified by the Liberty's own
-// clock_gate_{clock,enable,test,out}_pin attributes, never by spelling.
+// An INTEGRATED CLOCK GATE cell: `clock_gating_integrated_cell : latch_posedge[_precontrol|_postcontrol]` -- the enable (OR
+// the test pin) is held by a latch transparent while CLK is LOW, and the gated clock is `CLK & latch`. So its output rises
+// only on a CLK rise whose enable was sampled high, which is exactly the latch-based gate RTL spells as `always_latch if
+// (!clk) en_l = en; assign gclk = clk & en_l;`. Pins are identified by Liberty clock_gate_{clock,enable,test,out}_pin
+// attributes.
 struct Icg_cell {
   std::string name;
   std::string clk_pin;   // clock_gate_clock_pin
@@ -226,12 +202,9 @@ std::set<std::string> sequential_cell_names_text(const std::string& contents);
 // Single-bit ff masters, including either clock edge and scan/enable cells.
 std::set<std::string> single_bit_flop_names(const std::string& lib_files);
 
-// Every plain POSEDGE D-flop in the whitespace-separated Liberty file list: a
-// cell with an `ff(){}` group whose `clocked_on` is a bare pin (posedge, not
-// `!CLK` -- that is what keeps ASAP7's negedge DFFLQ* / sky130's dfrtn out),
-// `next_state` a bare pin or its complement (`!D`, `D'`, `(!D)`; no scan/enable
-// logic), no async clear/preset, exactly one data + one clock input, and a Q
-// (preferred) or QN output. File order; unranked.
+// Every plain POSEDGE D-flop in the whitespace-separated Liberty file list: a cell with an `ff(){}` group whose `clocked_on`
+// is a bare pin, `next_state` a bare pin or its complement (`!D`, `D'`, `(!D)`; no scan/enable logic), no async clear/preset,
+// exactly one data + one clock input, and a Q (preferred) or QN output. File order; unranked.
 std::vector<Dff_cell> scan_dff_cells(const std::string& lib_files);
 // Every posedge D-flop that is plain except for an asynchronous clear and/or
 // preset -- each a bare input pin or its complement (`!RESET_B`, `RN'`),
@@ -243,22 +216,15 @@ std::vector<Dff_cell> scan_async_dff_cells(const std::string& lib_files);
 // resolve_dff_cells fills Dff_selection::dont_use from the same pass).
 std::vector<std::string> scan_dont_use_cells(const std::string& lib_files);
 
-// The plain-flop query. With `prefer` empty the candidates are ranked
-// (area asc, n_out asc, non-inverted Q first, name asc): area is the one
-// number a technology library states about a flop, so it is the primary key
-// (ASAP7 DFFHQNx1 over DFFHQx4; sky130 dfxtp_1 over dfxbp_1 and the x2/x4
-// drives) and the rest only break exact ties deterministically. When `prefer`
-// names a cell only that cell is considered. Returns nullopt when nothing
-// qualifies.
+// The plain-flop query. With `prefer` empty the candidates are ranked (area asc, n_out asc, non-inverted Q first, name asc):
+// area is the one number a technology library states about a flop, so it is the primary key and the rest only break exact
+// ties deterministically. When `prefer` names a cell only that cell is considered. Returns nullopt when nothing qualifies.
 std::optional<Dff_cell> find_dff_cell(const std::string& lib_files, std::string_view prefer = "");
 
-// The drive ladder of `base`: every plain posedge flop with the SAME d/clk/q
-// pin names, output polarity and power-on value (ASAP7: DFFHQNx1 0.2916 < DFFHQNx2
-// 0.30618 < DFFHQNx3 0.32076), sorted by area ascending, `base` included.
-// pass.abc picks a rung by the Q net's mapped fanout: ABC's `buffer -N` tail
-// never buffers a latch output (a CI), so a high-fanout register would
-// otherwise sit on the weakest drive (measured br_amba_axi2axil 542 -> 637
-// ps on x1 alone; x3 574).
+// The drive ladder of `base`: every plain posedge flop with the SAME d/clk/q pin names, output polarity and power-on value,
+// sorted by area ascending, `base` included. pass.abc picks a rung by the Q net's mapped fanout: ABC's `buffer -N` tail never
+// buffers a latch output (a CI), so a high-fanout register would otherwise sit on the weakest drive (measured
+// br_amba_axi2axil 542 -> 637 ps on x1 alone; x3 574).
 std::vector<Dff_cell> find_dff_ladder(const std::string& lib_files, const Dff_cell& base);
 
 // The technology proxy the built-in physical defaults are expressed in, so

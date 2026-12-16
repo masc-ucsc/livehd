@@ -1574,11 +1574,11 @@ struct Router {
     pin_layer = stack.pin_layer;
     grid = stack.grid;
     stat["layers_unused_for_via_pads"] = int64_t(stack.unused.size());
-    // WARNING: a non-zero count means the routed layout can violate the technology LEF. Each note is a cut rule the
-    // router knows about and does not enforce: the side overhang of an EOL enclosure that a default via cannot meet
-    // on a default wire (ASAP7 V5), or LEF58_MAXSPACING on the only via of a layer (lonely vias are counted in
-    // vias_alone_<layer>, not repaired). The vias stay in use because dropping them would end the stack below that
-    // layer. Sign-off DRC has to cover these; see apply_cut_rules in route_tech.cpp.
+    // WARNING: a non-zero count means the routed layout can violate the technology LEF. Each note is a cut rule the router
+    // knows about and does not enforce: the side overhang of an EOL enclosure that a default via cannot meet on a default
+    // wire, or LEF58_MAXSPACING on the only via of a layer (lonely vias are counted in vias_alone_<layer>, not repaired). The
+    // vias stay in use because dropping them would end the stack below that layer. Sign-off DRC has to cover these; see
+    // apply_cut_rules in route_tech.cpp.
     stat["cut_rules_not_enforced"] = int64_t(stack.notes.size());
     for (auto& sp : stack.layers) {
       Layer ly;
@@ -5142,8 +5142,7 @@ struct Router {
     return false;
   }
   bool cand_usable(int ni, const Cand& cd) const { return cand_ok(ni, cd) && (!cd.v1 || pad_escapes(ni, cd)); }
-  // Does `c` have 3 or more M1 signal pins on close columns sharing a tight band of M2 tracks (e.g. AO222x2, AO221x1,
-  // AO32x1, OR4x1)? Computed from the LEF pin geometry alone so no technology cell names are hardcoded.
+  // Use LEF pin geometry to identify nearby signal columns competing for the same escape tracks.
   bool is_shared_track_cell(int c) const {
     // A two-pin cell still needs enough landing choices for each pin.
     if (off_rows(c) || gap_width.contains(c) || (cinfo[c].pins.size() < 3 && !esc_pad_only && !pin_one_track)) {

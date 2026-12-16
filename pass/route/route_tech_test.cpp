@@ -1,4 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "inou/lefdef/tests/policy.hpp"
 #include "pass/route/route_tech.hpp"
 
 #include <string>
@@ -13,10 +14,11 @@ using livehd::physical::Technology;
 using livehd::routing::derive_tech_stack;
 
 namespace {
-// The rules of ASAP7 M2 and M4 as its technology LEF states them, with the vias around them.
-Technology asap7_like() {
+// The rules of staggered M2 and M4 as its technology LEF states them, with the vias around them.
+Technology staggered_like() {
   Technology t;
-  t.sites["asap7sc7p5t"] = {0.054, 0.27, true};
+  t.policy = livehd::physical::parse_tech_policy(livehd::physical::fixture::staggered);
+  t.sites["staggered_row"] = {0.054, 0.27, true};
   t.routing_layers = {"M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"};
   const auto metal = [&](const char* name, bool horizontal, double width, double pitch, double area) -> auto& {
     auto& l = t.layers[name];
@@ -90,7 +92,7 @@ Technology asap7_like() {
 }  // namespace
 
 TEST(RouteTech, RowPinAccessUsesReachableMetalAndEachRequiredPort) {
-  auto tech = asap7_like();
+  auto tech = staggered_like();
   livehd::physical::Macro master;
   master.klass = "CORE";
   master.width = master.height = 1;
@@ -134,7 +136,7 @@ TEST(RouteTech, RowPinAccessUsesReachableMetalAndEachRequiredPort) {
 }
 
 TEST(RouteTech, RowPinViaFitsAcrossAbuttingRectanglesAndClearsBothLandingsAndCut) {
-  const auto tech = asap7_like();
+  const auto tech = staggered_like();
   livehd::routing::Row_pin_access access(tech, {});
   livehd::physical::Macro master;
   master.klass = "CORE";
@@ -176,8 +178,8 @@ TEST(RouteTech, RowPinViaFitsAcrossAbuttingRectanglesAndClearsBothLandingsAndCut
 
 // The numbers the router used to carry as a table, measured with OpenROAD's checker on two-wire layouts, follow from
 // the LEF: width, end-to-end, corner spacing, minimum length, extension past a via, spacing from wide metal.
-TEST(RouteTech, Asap7LimitsMatchTheCalibratedTable) {
-  const auto stack = derive_tech_stack(asap7_like(), 1000, [](const std::string& name, bool) { return name != "M8"; });
+TEST(RouteTech, StaggeredLimitsMatchTheCalibratedTable) {
+  const auto stack = derive_tech_stack(staggered_like(), 1000, [](const std::string& name, bool) { return name != "M8"; });
   EXPECT_EQ(stack.pin_layer, "M1");
   ASSERT_EQ(stack.layers.size(), 6u);
   const int expected[6][6] = {
@@ -220,7 +222,7 @@ TEST(RouteTech, Asap7LimitsMatchTheCalibratedTable) {
 }
 
 TEST(RouteTech, WrongDirectionSpacingSeparatesWireEndsUnlessTheyAreEndOfLineEdges) {
-  auto tech = asap7_like();
+  auto tech = staggered_like();
   auto& rules = tech.layers.at("M2").rules;
   rules.spacing.push_back({.05, {}, {}, livehd::physical::Wrong_direction_spacing{}});
   const auto e2e = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }).layers.at(0).e2e; };
@@ -232,7 +234,7 @@ TEST(RouteTech, WrongDirectionSpacingSeparatesWireEndsUnlessTheyAreEndOfLineEdge
 }
 
 TEST(RouteTech, MinimumCutEndsTheSingleCutStackBelowTheWideLayer) {
-  auto tech = asap7_like();
+  auto tech = staggered_like();
   const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };
   // Default M6 wires (32 nm) are wider than the rule width: every via up to M6 needs two cuts.
   tech.layers.at("M6").rules.minimum_cut.push_back({2, .03, "FROMBELOW"});
@@ -249,7 +251,7 @@ TEST(RouteTech, MinimumCutEndsTheSingleCutStackBelowTheWideLayer) {
 }
 
 TEST(RouteTech, CutClassOrientCutsAndMaxSpacingDecideTheVia) {
-  auto tech = asap7_like();
+  auto tech = staggered_like();
   const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };
   auto& v5 = tech.cut_layers.at("V5").properties;  // the cut of VIA56 is 24 x 32 nm, upright
   // ORIENT names the only direction the long side of the cut may have.
@@ -293,7 +295,7 @@ TEST(RouteTech, CutClassOrientCutsAndMaxSpacingDecideTheVia) {
 }
 
 TEST(RouteTech, CutSpacingTableWithAParallelRunHeaderSetsTheCutSpacing) {
-  auto tech = asap7_like();
+  auto tech = staggered_like();
   const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };
   ASSERT_EQ(stack().cuts.at(4).name, "V5");
   EXPECT_EQ(stack().cuts.at(4).space, 34);
@@ -327,14 +329,14 @@ TEST(RouteTech, InterLayerCutSpacingIsBetweenNeighbouringCutLayersOfTheStack) {
   const char* const own = "SPACINGTABLE DEFAULT 0.034 CUTCLASS Vx Vx - - ;";
   {
     // No rule: no cut layer looks at the one below.
-    const auto stack = stack_of(asap7_like());
+    const auto stack = stack_of(staggered_like());
     for (const auto& cut : stack.cuts) {
       EXPECT_TRUE(cut.below.empty()) << cut.name;
     }
   }
   {
     // The classic rule, on a layer without classes against one without: every pair, and no stacking without STACK.
-    auto tech = asap7_like();
+    auto tech = staggered_like();
     tech.cut_layers.at("V2").qualified_spacing.push_back(Cut_spacing{.distance = .021, .other_layer = "V1"});
     auto stack = stack_of(tech);
     ASSERT_EQ(stack.cuts.at(1).name, "V2");
@@ -354,7 +356,7 @@ TEST(RouteTech, InterLayerCutSpacingIsBetweenNeighbouringCutLayersOfTheStack) {
   }
   {
     // The spacing is that of the classes of the two default vias.
-    auto tech = asap7_like();
+    auto tech = staggered_like();
     tech.cut_layers.at("V4").properties["LEF58_CUTCLASS"].push_back("CUTCLASS Wide WIDTH 0.048 ;");
     tech.cut_layers.at("V5").properties["LEF58_SPACINGTABLE"] = {own, "SPACINGTABLE SAMENET LAYER V4 NOSTACK CUTCLASS Vx Vx 0.036 0.044 Wide 0.060 0.080 ;"};
     const auto stack = stack_of(tech);
@@ -365,7 +367,7 @@ TEST(RouteTech, InterLayerCutSpacingIsBetweenNeighbouringCutLayersOfTheStack) {
   }
   {
     // A table names the cut layer right below, nothing else; a class of its rows is one of that layer.
-    auto tech = asap7_like();
+    auto tech = staggered_like();
     auto& v5 = tech.cut_layers.at("V5").properties["LEF58_SPACINGTABLE"];
     v5 = {own, "SPACINGTABLE LAYER V3 CUTCLASS Vx Vx 0.040 0.050 ;"};
     refused(tech, "V5 has a spacing table against V3, which is not the cut layer below it");
@@ -378,7 +380,7 @@ TEST(RouteTech, InterLayerCutSpacingIsBetweenNeighbouringCutLayersOfTheStack) {
   }
   {
     // WARNING: a classic rule against a metal, or a cut layer further down, is not enforced. It is reported.
-    auto tech = asap7_like();
+    auto tech = staggered_like();
     tech.cut_layers.at("V2").qualified_spacing.push_back(Cut_spacing{.distance = .021, .other_layer = "M2"});
     auto stack = stack_of(tech);
     EXPECT_TRUE(stack.cuts.at(1).below.empty());
@@ -399,7 +401,7 @@ TEST(RouteTech, InterLayerCutSpacingIsBetweenNeighbouringCutLayersOfTheStack) {
 }
 
 TEST(RouteTech, CutEnclosureLengthensTheWireUnderTheViaOrRulesTheViaOut) {
-  auto tech = asap7_like();
+  auto tech = staggered_like();
   const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };
   const auto m5_ext = [&] {
     const auto s = stack();
@@ -470,7 +472,7 @@ TEST(RouteTech, CutEnclosureLengthensTheWireUnderTheViaOrRulesTheViaOut) {
   cut = stack();
   EXPECT_EQ(cut.layers.back().name, "M4");
   EXPECT_NE(cut.blocked.find("CONCAVECORNERS"), std::string::npos) << cut.blocked;
-  // ASAP7 states an EOL enclosure its own default via cannot meet beside the cut. The overhang toward the wire end
+  // staggered states an EOL enclosure its own default via cannot meet beside the cut. The overhang toward the wire end
   // is kept (the pad has it), the rest is reported.
   enclosure.clear();
   tech.cut_layers.at("V4").properties.erase("LEF58_ENCLOSURE");
@@ -487,7 +489,7 @@ TEST(RouteTech, CutEnclosureLengthensTheWireUnderTheViaOrRulesTheViaOut) {
 }
 
 TEST(RouteTech, WidthMapSelectsNamedNondefaultViaAtTheWidthBoundary) {
-  auto tech = asap7_like();
+  auto tech = staggered_like();
   tech.vias["VIA23_MAP"] = tech.vias.at("VIA23");
   tech.vias.at("VIA23_MAP").is_default = false;
   tech.width_via_rules["V2"].push_back({
@@ -542,11 +544,11 @@ TEST(RouteTech, Sky130StackComesFromTheLef) {
 TEST(RouteTech, Sky130ProfileStackEqualsTheLefStack) {
   const auto lef = livehd::physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
   auto profiled = lef;
-  profiled.macros["sky130_fd_sc_hd__tapvpwrvgnd_1"];  // what detects the profile in the full library
+  profiled.policy = livehd::physical::parse_tech_policy(livehd::physical::fixture::wide);
   ASSERT_EQ(livehd::physical::detect_tech_profile(lef), nullptr);
   const auto* profile = livehd::physical::detect_tech_profile(profiled);
   ASSERT_NE(profile, nullptr);
-  EXPECT_EQ(profile->name, "sky130hd");
+  EXPECT_EQ(profile->name, "wide");
   for (bool keep : {false, true}) {
     for (const char* missing : {"", "met4", "met5"}) {
       SCOPED_TRACE(std::string(keep ? "keep " : "drop ") + missing);
@@ -578,7 +580,7 @@ TEST(RouteTech, Sky130ProfileStackEqualsTheLefStack) {
 }
 
 TEST(RouteTech, PinGeometryAndConnectedTracksSelectTheStack) {
-  auto tech = asap7_like();
+  auto tech = staggered_like();
   auto& cell = tech.macros["gate"];
   cell.klass = "CORE";
   cell.pins["in"] = {"INPUT", "SIGNAL", {{"M2", {0, 0, .05, .01}}}};
@@ -620,24 +622,26 @@ TEST(RouteTech, PinGeometryAndConnectedTracksSelectTheStack) {
 
 TEST(RouteTech, ProfileSignalLayersBoundTheDefaultStack) {
   const auto all = [](const std::string&, bool) { return true; };
-  const auto profiled = derive_tech_stack(asap7_like(), 1000, all, true);
+  const auto profiled = derive_tech_stack(staggered_like(), 1000, all, true);
   EXPECT_EQ(profiled.layers.back().name, "M8");  // above the profile's M2:M7: geometry, not signal routing
   EXPECT_EQ(profiled.layers.at(profiled.signal_end - 1).name, "M7");
-  auto bare = asap7_like();
+  auto bare = staggered_like();
+  bare.policy.reset();
   bare.sites.clear();  // no profile: every connected layer carries signals
   const auto unbounded = derive_tech_stack(bare, 1000, all, true);
   EXPECT_EQ(unbounded.signal_end, int(unbounded.layers.size()));
-  EXPECT_EQ(derive_tech_stack(asap7_like(), 1000, all, true, "M2:M8").signal_end, int(profiled.layers.size()));
+  EXPECT_EQ(derive_tech_stack(staggered_like(), 1000, all, true, "M2:M8").signal_end, int(profiled.layers.size()));
 }
 
 TEST(RouteTech, SignalRoutingLayersFollowRouteLayersThenProfileThenCellPins) {
   using livehd::routing::signal_routing_layers;
   using Names = std::vector<std::string>;
-  EXPECT_EQ(signal_routing_layers(asap7_like()), (Names{"M2", "M3", "M4", "M5", "M6", "M7"}));
-  EXPECT_EQ(signal_routing_layers(asap7_like(), "M3:M5"), (Names{"M3", "M4", "M5"}));
-  EXPECT_THROW(signal_routing_layers(asap7_like(), "M5:M3"), std::runtime_error);
+  EXPECT_EQ(signal_routing_layers(staggered_like()), (Names{"M2", "M3", "M4", "M5", "M6", "M7"}));
+  EXPECT_EQ(signal_routing_layers(staggered_like(), "M3:M5"), (Names{"M3", "M4", "M5"}));
+  EXPECT_THROW(signal_routing_layers(staggered_like(), "M5:M3"), std::runtime_error);
   // No profile: a backside stack listed first stays out; the stack starts at the cell signal-pin metal.
-  auto backside = asap7_like();
+  auto backside = staggered_like();
+  backside.policy.reset();
   backside.sites.clear();
   backside.routing_layers.insert(backside.routing_layers.begin(), {"BM2", "BM1"});
   backside.layers["BM2"] = {.width = .1, .direction = "HORIZONTAL", .pitch_y = .2};
@@ -651,7 +655,7 @@ TEST(RouteTech, SignalRoutingLayersFollowRouteLayersThenProfileThenCellPins) {
 }
 
 TEST(RouteTech, ViaPadFitUsesTheMergedPreferredDefTracks) {
-  const auto tech = asap7_like();
+  const auto tech = staggered_like();
   const auto all = [](const std::string&, bool) { return true; };
   std::vector<livehd::physical::Track> tracks = {
       {"Y", "M2", 18,  3, 96},
@@ -667,7 +671,7 @@ TEST(RouteTech, ViaPadFitUsesTheMergedPreferredDefTracks) {
 }
 
 TEST(RouteTech, DeepStackKeepsEightConnectedLayers) {
-  auto tech = asap7_like();
+  auto tech = staggered_like();
   for (unsigned i = 8; i <= 10; ++i) {
     const auto upper = "M" + std::to_string(i + 1);
     tech.routing_layers.push_back(upper);

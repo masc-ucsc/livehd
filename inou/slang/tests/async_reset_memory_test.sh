@@ -179,7 +179,7 @@ module tb;
   end
 endmodule
 SV
-  iverilog -g2012 -I ware/rtl -s tb -o "$W/event_sim" "$W/out.v" "$W/reference.v" "$W/tb.v" \
+  iverilog -g2012 -I tech/rtl -s tb -o "$W/event_sim" "$W/out.v" "$W/reference.v" "$W/tb.v" \
     || fail "event-level bench did not build"
   vvp -n "$W/event_sim" || fail "the emitted Verilog differs from the source between clock edges"
 else

@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for
 // details.
 #include "physical.hpp"
+#include "tech_profile.hpp"
 
 #include <zlib.h>
 
@@ -104,9 +105,8 @@ int site_cb(lefrCallbackType_e, lefiSite *site, lefiUserData data) {
   c.tech.sites[site->name()] = std::move(def);
   return 0;
 }
-// Rectangles of one pin or of one macro's obstructions. A compiled memory lists
-// a few million (sky130 OpenRAM: 0.45 M rectangles and 43 k chamfered
-// polygons); the bound stops a runaway ITERATE, not a large abstract.
+// Rectangles of one pin or of one macro's obstructions. A compiled memory lists a few million; the bound stops a runaway
+// ITERATE, not a large abstract.
 constexpr size_t max_geometry_pieces = 8000000;
 // Strips per diagonal polygon edge. A longer edge (an inductor turn, a guard
 // ring corner) gets taller strips: that only widens the enclosure of an
@@ -2387,6 +2387,12 @@ Technology read_lef(const std::vector<std::string> &paths) {
     }
   }
   read_width_via_rules(c.tech);
+  if (const auto it = c.tech.library_rules.find("LHD_POLICY"); it != c.tech.library_rules.end()) {
+    if (it->second.size() != 1) {
+      throw std::invalid_argument("multiple LEF LHD_POLICY definitions");
+    }
+    c.tech.policy = parse_tech_policy(it->second.front());
+  }
   return std::move(c.tech);
 }
 namespace {

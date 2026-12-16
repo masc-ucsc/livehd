@@ -37,7 +37,7 @@ settings = [
     "synth.clock.tree.leaf_pull=1",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
-    "synth.route.hold_max_area_frac=0.80",
+    "synth.dr.hold_max_area_frac=0.80",
     "synth.clock.tree.after_gr=false",
 ]
 
@@ -52,12 +52,12 @@ def search(delay, limit, expected, warm=False, reserve=10, preview=False):
     work = root / str(delay)
     link = work / "clock_fallback/selected"
     prior = link.resolve()
-    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--pass-limit", str(limit)]
+    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--set", f"synth.clock.fallback.pass_limit={limit}"]
     cmd.extend(["--set", f"synth.place.iterations={84 if preview else 80}"])
     if preview:
-        cmd.append("--plan-first")
+        cmd.extend(["--set", "synth.clock.fallback.plan_first=true"])
     if reserve != 10:
-        cmd.extend(["--hold-ps", str(reserve)])
+        cmd.extend(["--set", f"synth.clock.fallback.hold_ps={reserve}"])
     proc = subprocess.run(
         cmd + [arg for flag in settings for arg in ("--set", flag)], cwd=root, text=True, capture_output=True, check=False
     )

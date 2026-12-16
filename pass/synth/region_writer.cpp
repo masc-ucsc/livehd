@@ -1040,14 +1040,10 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // compute ~f without touching any other consumer. Pass 1b absorbs the
   // inversion there: a root inverter is dropped (the net aliases to the
   // inverter's input), any other root gate is swapped for its inverting twin
-  // when the library has one (twin_index_; AND2x2 -> NAND2xp33 is a saving,
-  // AOI21xp33 -> AO21x1 costs 0.0146, both below INVx1's 0.0437), and what it
+  // when the library has one (twin_index_), and what it
   // could not absorb gets one inverter on D in pass 2b. Exact under any flow
   // (it is a local rewrite of the MAPPED netlist, not of the machine ABC
-  // optimized). yosys keeps the inversion on the Q side as an INV cell that
-  // survives on ~40% of ASAP7 flops; the D side has fanout 1, so a min-size
-  // cell always suffices and the register's own drive ladder carries the Q
-  // fanout.
+  // optimized). An inverter on D drives one pin, while the register's own drive ladder carries the Q fanout.
   absl::flat_hash_set<uint32_t> qn_dnet;
   absl::flat_hash_set<uint32_t> qn_absorbed;  // subset whose driver now computes ~f
   if (dff.has_value()) {
@@ -1434,9 +1430,8 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
         return false;
       }
       auto rung_for_fanout = [&](int fanout, size_t rungs) -> size_t {
-        // <=8 loads: x1 (the fastest rung there per the NLDM tables, and 97%
-        // of registers); <=16: x2; above: x3 -- clamped to the ladder the
-        // library has (test.lib / sky130 have one rung; ASAP7 three).
+        // Use the first drive rung for up to 8 loads, the second for up to 16, and the third beyond that, capped by the
+        // available ladder.
         const size_t want = fanout <= 8 ? 0 : (fanout <= 16 ? 1 : 2);
         return std::min(want, rungs - 1);
       };
@@ -1714,8 +1709,8 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // A QN cell whose D-cone root could not absorb the inversion (pass 1b: the
   // root feeds other logic too, is a port / another register's Q, or has no
   // inverting twin) gets one min-size inverter here, on the D side: fanout 1,
-  // so INVx1 always suffices, and the register's own drive ladder carries the
-  // Q fanout. Still 0.2916 + 0.0437 against DFFHQx4's 0.3645.
+  // so the smallest inverter drives a single data input. The register's own
+  // drive ladder carries the Q fanout.
   int qn_inv_cells = 0;
   double qn_inv_area = 0;
   for (auto& rd : dff_recon) {

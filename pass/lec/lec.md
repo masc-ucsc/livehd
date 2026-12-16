@@ -210,7 +210,7 @@ information.
   `fflop_pipe` against its Pyrope fluid body becomes structurally identical, no
   solver call). A candidate that fails the proof stays an instance, with an
   `fflop-not-collapsed` warning naming the verdict. A negedge implementation
-  (`ware/fluid/stage_flop_retry.v`: negedge q, posedge valid/shadow) is
+  (`tech/rtl/fluid/stage_flop_retry.v`: negedge q, posedge valid/shadow) is
   equivalent to fflop.v only when the inputs it samples at the fall change right
   after the posedge, so it is checked per instance: every def input that
   reaches a negedge flop combinationally (the retry stage: qRetry, into

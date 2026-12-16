@@ -116,7 +116,7 @@ size_t find_group(const std::string& s, std::string_view keyword, size_t from, s
   return std::string::npos;
 }
 
-// A line break also terminates an unquoted scalar in some ASAP7 libraries.
+// A line break also terminates an unquoted scalar in some libraries.
 std::string_view scalar_value(std::string_view body, size_t start) {
   while (start < body.size() && std::isspace(static_cast<unsigned char>(body[start]))) {
     ++start;
@@ -197,12 +197,9 @@ bool is_bare_ident(std::string_view s) {
   return true;
 }
 
-// A `next_state` that is one pin or its complement: `D`, `!D`, `D'`, `(!D)`,
-// `!(D)`, `(D)'`, spaces anywhere. Sets `pin` and `inverted`; false for any
-// other expression (scan muxes like `(SE*SI)+(!SE*D)`, enables, constants).
-// ASAP7 spells every QN flop's next state as "!D": the cell stores !D and
-// exposes it on QN, i.e. QN(t+1) = !D(t) -- an ideal D flop whose one output is
-// inverted -- so the complement is not a different flop, just a sign to carry.
+// A `next_state` that is one pin or its complement: `D`, `!D`, `D'`, `(!D)`, `!(D)`, `(D)'`, spaces anywhere. Sets `pin` and
+// `inverted`; false for any other expression (scan muxes like `(SE*SI)+(!SE*D)`, enables, constants). Carry a complemented
+// next state through the output polarity calculation.
 bool parse_next_state(std::string_view expr, std::string& pin, bool& inverted) {
   std::string s;
   for (char c : expr) {
@@ -578,22 +575,8 @@ std::vector<std::vector<double>> table_values(const std::string& table_body) {
   return rows;
 }
 
-// Which entry of a timing table stands for the flop overhead. Calibrated
-// against OpenSTA's full-path numbers on the lhdtrack netlists (ASAP7:
-// OpenSTA minus ABC's SCL comb delay = 75-87 ps on br_arb_rr / br_counter_incr
-// with DFFHQNx1; sky130 dfxtp_1: 250-440 ps):
-//  - clk->Q: row 0 (index_1 = the clock's input slew; an STA run clocks the
-//    launch flop off an IDEAL clock, zero slew, clamped to the first row) at
-//    the middle load column (a mapped register drives a few gates, not the
-//    table's minimum load). DFFHQNx1 73.0 ps, dfxtp_1 328 ps.
-//  - setup: the table's center (a moderate data slew against a moderate
-//    clock slew; the two PDKs disagree on which axis is which, and the center
-//    is neutral to that). DFFHQNx1 10.9 ps, dfxtp_1 200 ps.
-// Together 83.9 ps / 528 ps against the 75-87 / 250-440 measured: a margin
-// that errs on the safe side of the period by a few percent rather than
-// handing back a region that misses it by the flop it cannot see. The first
-// entry (min slew, min load: 46.9 + 10.2 = 57 ps) measured 18-28 ps short on
-// both sequential ASAP7 designs.
+// Estimate flop overhead from the timing tables. The ideal clock selects the first slew row for clock-to-Q. Use the middle
+// load column for a register driving several gates. Sample setup at the table center so either slew axis order works.
 enum class Table_pick : uint8_t { zero_slew_mid_load, center };
 
 std::optional<double> table_entry(const std::string& table_body, Table_pick pick) {
@@ -659,10 +642,8 @@ std::optional<Dff_cell> parse_cell(const std::string& name, const std::string& b
   std::string ff_body = body.substr(ff_open + 1, ff_close - (ff_open + 1));
   std::string next_state = scalar_attr(ff_body, "next_state");
   std::string clocked_on = scalar_attr(ff_body, "clocked_on");
-  // Plain posedge D-flop only: one D pin (either phase), a bare POSEDGE clock
-  // -- `!CLK` is a negedge flop (ASAP7 DFFLQNx1 is otherwise identical to
-  // DFFHQNx1, and mapping a posedge register onto it would be a miscompile) --
-  // and no async clear/preset (those need a reset-cell mapping we do not do).
+  // Plain posedge D-flop only: one D pin (either phase), a bare POSEDGE clock -- `!CLK` is a negedge flop -- and no async
+  // clear/preset (those need a reset-cell mapping we do not do).
   std::string next_pin;
   bool next_inv = false;
   if (!parse_next_state(next_state, next_pin, next_inv) || !is_bare_ident(clocked_on)) {
@@ -766,7 +747,7 @@ std::optional<Dff_cell> parse_cell(const std::string& name, const std::string& b
       }
     }
   }
-  // Prefer the non-inverted output (a dfxbp exposes both; Q keeps the netlist
+  // Prefer the non-inverted output (when both are available, Q keeps the netlist
   // free of a read-back inversion), else the inverted one, else the sole
   // output of a cell whose function names neither state var.
   bool out_inv = false;
@@ -805,9 +786,7 @@ std::optional<Dff_cell> parse_cell(const std::string& name, const std::string& b
   c.d_pin = next_pin;
   c.clk_pin = clocked_on;
   c.q_pin = out_pin;
-  // The two signs compose: ASAP7 DFFHQNx1 stores !D and shows the state
-  // (inverted once); a hypothetical `ff(IQ,IQN){next_state:"D"}` with only a
-  // QN=IQN output is inverted once too; dfxtp/dfxbp (D, Q=IQ) not at all.
+  // Combine the next-state and output inversions. Two inversions cancel.
   c.q_inverted = next_inv != out_inv;
   c.area = parse_area(body);
   c.n_out = n_output;
@@ -954,14 +933,10 @@ std::optional<Icg_cell> parse_icg_cell(const std::string& name, const std::strin
   return c;
 }
 
-// A transparent data LATCH cell (Dff_cell::latch): a `latch(IQ,IQN)` group
-// whose data_in and enable are each one pin or its complement (`enable :
-// "!CLK"` is the active-low flavour, ASAP7 DLLx1 / sky130 dlxtn GATE_N), an
-// optional bare clear/preset, and an output whose function is a state var.
-// Every input must be one of those pins: a scan latch (an SE/SI pair), an
-// extra enable or a sleep pin is a shape the mapper does not drive. Isolation
-// / level-shifter / clock-gate cells hold a latch too but are not data
-// latches, and never qualify.
+// A transparent data LATCH cell (Dff_cell::latch): a `latch(IQ,IQN)` group whose data_in and enable are each one pin or its
+// complement, an optional bare clear/preset, and an output whose function is a state var. Every input must be one of those
+// pins: a scan latch (an SE/SI pair), an extra enable or a sleep pin is a shape the mapper does not drive. Isolation /
+// level-shifter / clock-gate cells hold a latch too but are not data latches, and never qualify.
 std::optional<Dff_cell> parse_latch_cell(const std::string& name, const std::string& body) {
   const std::string top = top_level_only(body);
   auto is_true = [](std::string v) {
@@ -2111,9 +2086,7 @@ Dff_selection select_cells(Cell_scan scan, std::string_view prefer) {
       }
     }
     std::stable_sort(same.begin(), same.end(), icg_rank_less);
-    // A drive ladder only where area strictly grows (an equal-area sibling --
-    // ASAP7's five 0.69984 um^2 `*DC` cells -- says nothing about drive), and
-    // at most five rungs (x1..x5 on ASAP7, dlclkp_1/2/4 on sky130).
+    // A drive ladder only where area strictly grows, and at most five rungs.
     for (const auto& c : same) {
       if (sel.icg_ladder.size() == 5 || (!sel.icg_ladder.empty() && !(c.area > sel.icg_ladder.back().area))) {
         break;
@@ -2195,8 +2168,7 @@ Dff_selection select_cells(Cell_scan scan, std::string_view prefer) {
   if (sel.startup.size() < scan.dffs.size()) {
     std::erase_if(scan.dffs, [](const auto& c) { return c.power_on >= 0; });
   }
-  // A library such as GT2n has only clear/preset flops. The region writer
-  // holds every unused control inactive for a plain register.
+  // Some libraries have only clear/preset flops. The region writer holds every unused control inactive for a plain register.
   const auto& cells = scan.dffs.empty() ? scan.async : scan.dffs;
   const auto rank = scan.dffs.empty() ? async_rank_less : rank_less;
   const auto best = std::min_element(cells.begin(), cells.end(), rank);
@@ -2432,20 +2404,13 @@ void emit_dff_model(hhds::GraphLibrary& outlib, const Dff_cell& dff) {
   }
   hhds::Pin_class din = body->get_input_pin(dff.d_pin);
   if (dff.q_inverted) {
-    // A QN cell shows the complement of what it latched (QN = !IQN, IQN <- D)
-    // and pass.abc's read-back wires that QN pin as the register's Q, feeding
-    // the D pin ~f. Two models are functionally identical from the first clock
-    // on -- Not(Flop(D)) (the Liberty's own wording) and Flop(Not(D)) -- but
-    // they differ in WHICH bit the model's state cell holds, and pass/lec keys
-    // its cut correspondence on exactly that: the impl's `<reg>[<bit>]` /
-    // `<mem>._mem[i][<bit>]` model flop SHARES its power-on symbol with the
-    // source register or memory entry (query.cpp bit-blast + memory-bank
-    // bridges), so the state must BE the value the netlist observes at the pin.
-    // Not(Flop(D)) shared the complement: every resetless register read before
-    // its first write refuted at cycle 0 under ASAP7's DFFHQNx1 while the same
-    // netlist proved under sky130's dfxtp_1 (br_fifo_flops pyrope-vs-netlist
-    // REFUTED at the staging-buffer counter cut; br_ram_flops_tile 16x32 with
-    // EnableReset=0). Hence Flop(Not(D)): the state is the QN pin.
+    // A QN cell shows the complement of what it latched (QN = !IQN, IQN <- D) and pass.abc's read-back wires that QN pin as
+    // the register's Q, feeding the D pin ~f. Two models are functionally identical from the first clock on -- Not(Flop(D))
+    // (the Liberty's own wording) and Flop(Not(D)) -- but they differ in WHICH bit the model's state cell holds, and pass/lec
+    // keys its cut correspondence on exactly that: the impl's `<reg>[<bit>]` / `<mem>._mem[i][<bit>]` model flop SHARES its
+    // power-on symbol with the source register or memory entry (query.cpp bit-blast + memory-bank bridges), so the state must
+    // BE the value the netlist observes at the pin. Use Flop(Not(D)) so resetless reads before the first write share the
+    // observed power-on bit.
     auto N = gu::create_typed_node(*body, Ntype_op::Not);
     din.connect_sink(gu::setup_sink_by_name(N, "a"));
     din = N.create_driver_pin(0);

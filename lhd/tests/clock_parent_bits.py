@@ -43,7 +43,7 @@ options = [
     "synth.place.iterations=80",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
-    "synth.route.hold_max_area_frac=0.80",
+    "synth.dr.hold_max_area_frac=0.80",
     "synth.clock.tree.after_gr=true",
     "synth.clock.tree.skew_period_fraction=0.20",
 ]
@@ -99,7 +99,7 @@ for iteration in range(3):
             "top",
             "--workdir",
             root,
-            "--far-leaf",
+            "--set", "synth.clock.fallback.far_leaf=true",
             *[item for option in options for item in ("--set", option)],
         ],
         cwd=root,

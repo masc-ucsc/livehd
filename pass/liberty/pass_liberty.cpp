@@ -404,15 +404,12 @@ void Pass_liberty::gensim(Eprp_var& var) {
     }
   }
 
-  // The loop above models combinational cells only. Scan the Liberty text for the plain posedge D-flop pass.abc
-  // picks and emit a `q = Flop(clk, d)` model -- `Flop(Not(d))` for a QN cell,
-  // the state IS the pin (see emit_dff_model) -- so its mapped-DFF Subs resolve
-  // for LEC/sim. The whole drive ladder is modeled: pass.abc instantiates any
-  // rung by Q-net fanout (DFFHQNx1/x2/x3 on ASAP7), and an unmodeled rung would
-  // leave the LEC a blackbox. So are the asynchronous clear/preset cells
-  // pass.abc maps async-reset registers onto (Flop with async reset_pin), and
-  // the transparent data-latch cells it maps level-sensitive latches onto
-  // (Latch(din, enable), see emit_dff_model).
+  // The loop above models combinational cells only. Scan the Liberty text for the plain posedge D-flop pass.abc picks and
+  // emit a `q = Flop(clk, d)` model -- `Flop(Not(d))` for a QN cell, the state IS the pin (see emit_dff_model) -- so its
+  // mapped-DFF Subs resolve for LEC/sim. The whole drive ladder is modeled: pass.abc instantiates any rung by Q-net fanout,
+  // and an unmodeled rung would leave the LEC a blackbox. So are the asynchronous clear/preset cells pass.abc maps
+  // async-reset registers onto (Flop with async reset_pin), and the transparent data-latch cells it maps level-sensitive
+  // latches onto (Latch(din, enable), see emit_dff_model).
   const auto dff_sel = livehd::liberty::resolve_dff_cells(files);
   // The integrated clock-gate cells pass.abc maps latch+AND clock gates onto
   // (statetable cells): Latch(!CLK, en|test) & CLK.
@@ -424,10 +421,8 @@ void Pass_liberty::gensim(Eprp_var& var) {
                  icg.test_pin.empty() ? "" : " | ", icg.test_pin, icg.area);
     }
   }
-  // The ladder is what the mapper picks; a design may still instantiate any
-  // other recognized gate by name (`sky130_fd_sc_hd__sdlclkp_1`, with its test
-  // enable, under compile.slang.liberty_cells). Model those too, or the LEC
-  // sees a body-less ICG instance and cannot encode the registers it clocks.
+  // The ladder is what the mapper picks; a design may still instantiate any other recognized gate by name. Model those too,
+  // or the LEC sees a body-less ICG instance and cannot encode the registers it clocks.
   for (const auto& icg : livehd::liberty::scan_icg_cells(files)) {
     if (outlib.find_io(icg.name)) {
       continue;

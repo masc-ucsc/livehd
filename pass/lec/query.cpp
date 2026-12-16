@@ -6311,8 +6311,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // a deterministic FUNCTION of the bank's free init, never a constant:
       // equal designs prove and a divergent written value still refutes on the
       // write path. SOUND only as a total tie, which the finder guarantees.
-      // Measured on the lhdtrack lec_netlist flow with memory=true
-      // (register_max_bits=0, ASAP7): br_ram_flops_tile refuted both cvc5
+      // Measured on the lhdtrack lec_netlist flow with memory=true: br_ram_flops_tile refuted both cvc5
       // obligations at checked step 1 (rd_data ref=0xFFFFFFFF impl=0xFFFFFFFE
       // on a read of never-written entry 0 right after reset) and proves with
       // this tie. The inductive engine has its own twin below (the flop-cut

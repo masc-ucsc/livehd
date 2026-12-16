@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-// Post-route hold repair on routed RC (synth.route.hold_repair, off by default).
+// Post-route hold repair on routed RC (synth.dr.hold_repair, off by default).
 //
 // After the route and its extraction, endpoints whose hold slack is below the target get delay cells (chains of the
 // smallest buffer) between them and their driver, as OpenROAD's repair does after its route, port paths included:
@@ -77,7 +77,7 @@ struct Post_route_hold_io {
   std::string dir;
   unsigned rounds = 3;
   Hold_plan_options plan;
-  // synth.route.hold_keep_wns: the setup margin is at least the design's setup WNS before the repair, so a delayed pin
+  // synth.dr.hold_keep_wns: the setup margin is at least the design's setup WNS before the repair, so a delayed pin
   // never becomes more critical than the worst path and the clock period the design reaches does not change.
   bool keep_wns = true;
   bool capture_after_shared = false;  // follow a kept launch-side delay with endpoint-local repair
@@ -86,19 +86,19 @@ struct Post_route_hold_io {
   double setup_tolerance_ps = 1;      // setup WNS a round may lose to the reroute of its neighbours
   double max_area_frac = 0.05;        // delay cells add at most this share of the cell area (0: no cap)
   std::string buffer = "auto";        // delay cell master; auto: the smallest-area buffer the Liberty offers
-  bool on_incomplete = false;         // synth.route.hold_on_incomplete: repair a route with unrouted nets too
-  // synth.route.hold_skip_unfixable: no repair when the worst hold deficit (target less the hold WNS) exceeds what the
+  bool on_incomplete = false;         // synth.dr.hold_on_incomplete: repair a route with unrouted nets too
+  // synth.dr.hold_skip_unfixable: no repair when the worst hold deficit (target less the hold WNS) exceeds what the
   // longest chain can add (max_chain times the delay cell's estimate): a clock-latency problem buffers cannot close.
   bool skip_unfixable = false;
-  // synth.route.hold_min_gain_ps / hold_min_gain_frac: after a kept round that raised the hold WNS by less than
+  // synth.dr.hold_min_gain_ps / hold_min_gain_frac: after a kept round that raised the hold WNS by less than
   // min_gain_ps and cut the failing endpoints by less than min_gain_frac of them, no further round (0: off).
   double min_gain_ps = 0;
   double min_gain_frac = 0;
 };
-// synth.route.hold_skip_unfixable: true when the worst deficit (target_ps - hold_wns_ps) is larger than max_chain cells
+// synth.dr.hold_skip_unfixable: true when the worst deficit (target_ps - hold_wns_ps) is larger than max_chain cells
 // of delay_ps each can add.
 bool hold_deficit_unfixable(double hold_wns_ps, double target_ps, unsigned max_chain, double delay_ps);
-// synth.route.hold_min_gain_*: true when a kept round gained too little to run another (both thresholds missed).
+// synth.dr.hold_min_gain_*: true when a kept round gained too little to run another (both thresholds missed).
 bool hold_round_stalled(double wns_before_ps, double wns_after_ps, size_t failing_before, size_t failing_after, double min_gain_ps, double min_gain_frac);
 struct Post_route_hold_result {
   bool changed = false;

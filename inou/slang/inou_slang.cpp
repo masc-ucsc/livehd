@@ -27,7 +27,7 @@ static Pass_plugin sample("inou.verilog", Inou_slang::setup);
 namespace {
 namespace fs = std::filesystem;
 
-// Locate LiveHD's built-in `ware/rtl` Verilog library: the cgen_memory_*.v RAM
+// Locate LiveHD's built-in `tech/rtl` Verilog library: the cgen_memory_*.v RAM
 // wrappers that cgen emits ``\`include "cgen_memory_<R>rd_<W>wr.v"`` lines for.
 // cgen-generated Verilog read back through --reader slang (e.g. the `lhd lec`
 // re-check path) must find these, so the directory is added to slang's include
@@ -44,15 +44,15 @@ std::optional<std::string> find_ware_rtl_dir() {
   // when livehd is the ROOT module, but `livehd+` (bzlmod canonical name) or
   // `livehd` when livehd is a DEPENDENCY -- which is how lhdsuite/lhdtrack
   // consume it, and the layout this used to miss silently. A plain source/exec
-  // root holds `ware/rtl` directly. Same probe list as inou.yosys's bundled
+  // root holds `tech/rtl` directly. Same probe list as inou.yosys's bundled
   // script resolver and pass.abc's memory_rtl_dir, for the same reason.
   auto under = [&](const fs::path& base) -> std::optional<std::string> {
     for (const char* ws : {"livehd+", "_main", "livehd"}) {
-      if (fs::path cand = base / ws / "ware" / "rtl"; is_ware_rtl(cand)) {
+      if (fs::path cand = base / ws / "tech" / "rtl"; is_ware_rtl(cand)) {
         return cand.string();
       }
     }
-    if (fs::path direct = base / "ware" / "rtl"; is_ware_rtl(direct)) {
+    if (fs::path direct = base / "tech" / "rtl"; is_ware_rtl(direct)) {
       return direct.string();
     }
     return std::nullopt;
@@ -278,9 +278,9 @@ void Inou_slang::work(Eprp_var& var) {
   // Default include search path: the
   // directory of every input source file (the documented "verilog paths"
   // default — lets a source ``\`include`` a header sitting next to a sibling
-  // input), then LiveHD's built-in `ware/rtl` library (so cgen-generated
+  // input), then LiveHD's built-in `tech/rtl` library (so cgen-generated
   // Verilog, whose memories ``\`include "cgen_memory_*.v"``, reads back without
-  // the caller spelling out `-I ware/rtl`). slang searches a quoted include's
+  // the caller spelling out `-I tech/rtl`). slang searches a quoted include's
   // own directory first, so these are pure fallbacks and never shadow a local
   // file. De-duplicated to keep the argv tidy.
   std::vector<std::string> inc_dirs;

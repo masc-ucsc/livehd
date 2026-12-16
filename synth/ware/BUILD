@@ -21,7 +21,7 @@ filegroup(
 
 filegroup(
     name = "rtl",
-    srcs = glob(["rtl/*.v"]),
+    srcs = ["//tech:rtl"],
 )
 
 # One technology catalog for cuts, direct generators and paired-cell rewrites.
@@ -93,10 +93,8 @@ exports_files([
             "generator_fixture.py",
             name + ".py",
         ],
-        data = [
-            "//inou/lefdef:test_data",
-            "//lhd",
-        ],
+        data = ["//lhd"],
+        deps = ["//tech/lhdfake2n:catalog"],
         imports = ["."],
         legacy_create_init = 0,
     )
@@ -140,8 +138,8 @@ py_test(
     ],
     data = [
         "memory_map.html",
-        "//inou/lefdef:test_data",
         "//lhd",
+        "//tech/lhdfake2n:base",
     ],
     imports = ["."],
     legacy_create_init = 0,
@@ -157,8 +155,8 @@ py_test(
     ],
     data = [
         "memory_map.html",
-        "//inou/lefdef:test_data",
         "//lhd",
+        "//tech/lhdfake2n:base",
     ],
     imports = ["."],
     legacy_create_init = 0,
@@ -168,10 +166,10 @@ py_test(
     name = "memory_smoke",
     srcs = [
         "compare.py",
+        "generator_fixture.py",
         "memory_smoke.py",
     ],
     data = [
-        "//inou/lefdef:test_data",
         "//inou/prp:tests/equiv/async_mem_reset_demoted.prp",
         "//inou/prp:tests/equiv/generic_mem_byte_lanes.prp",
         "//inou/prp:tests/equiv/mem_init_tuple.prp",
@@ -183,6 +181,7 @@ py_test(
         "//lhd",
         "//tech/lhdfake2n:base",
     ],
+    deps = ["//tech/lhdfake2n:catalog"],
     imports = ["."],
     legacy_create_init = 0,
 )

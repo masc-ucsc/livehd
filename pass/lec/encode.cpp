@@ -389,7 +389,7 @@ static bool memory_clock_shape_ok(Pin p, int depth = 0) {
   // A WIDTH MASK on the clock, not a clock gate. cgen emits every net read as
   // `net & MASK`, so routing a design out to Verilog and back turns a plain
   // `.clk(clock)` port binding into `And(clock, 1'h1)` -- and the memory inside
-  // ware/rtl/cgen_memory_*.v (the graph Memory cell's own Verilog body, which
+  // tech/rtl/cgen_memory_*.v (the graph Memory cell's own Verilog body, which
   // every emitted design instantiates) is reached through exactly that edge. A
   // non-zero constant ANDed with a 1-bit clock is the identity, so the shape
   // stays legal; recurse into the single data operand.
@@ -2141,7 +2141,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           }
         } else if (is_clock) {
           // DERIVED-BY-LOGIC only. A tech-mapped netlist routes the clock through
-          // a BUFFER CELL (`.clk(g118_BUFx1_2)`), which is a `Sub` and resolves to
+          // a clock buffer, which is a `Sub` and resolves to
           // no input either -- but it is the same clock, and refusing it would
           // reject every mapped design. So: refuse when any lane of the clock is
           // ordinary combinational LOGIC in this graph (an And gate, an inverter,

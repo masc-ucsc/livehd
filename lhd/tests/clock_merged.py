@@ -55,7 +55,7 @@ settings = [
     "synth.place.iterations=100",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
-    "synth.route.hold_max_area_frac=0.80",
+    "synth.dr.hold_max_area_frac=0.80",
     "synth.clock.tree.after_gr=false" if early else "synth.clock.tree.after_gr=true",
     "synth.clock.tree.skew_period_fraction=0.20",
 ]
@@ -71,7 +71,7 @@ def search():
         "top",
         "--workdir",
         root,
-        "--far-leaf",
+        "--set", "synth.clock.fallback.far_leaf=true",
         *[arg for opt in settings for arg in ("--set", opt)],
     ]
     proc = subprocess.run(cmd, cwd=root, text=True, capture_output=True, check=False)

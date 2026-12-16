@@ -22,7 +22,7 @@ cc_library(
     name = "route_tech",
     srcs = ["route_tech.cpp", "row_pin_access.cpp"],
     hdrs = ["route_tech.hpp"],
-    visibility = ["//lhd:__pkg__", "//pass/place:__subpackages__", "//tools:__pkg__"],
+    visibility = ["//lhd:__pkg__", "//pass/place:__subpackages__", "//tools:__pkg__", "//tools/routefirst:__pkg__"],
     deps = ["//inou/lefdef:inou_lefdef"],
 )
 
@@ -54,7 +54,7 @@ cc_test(
     name = "route_tech_test",
     srcs = ["route_tech_test.cpp"],
     data = ["//inou/lefdef:test_data"],
-    deps = [":route_tech", "@googletest//:gtest_main"],
+    deps = ["//inou/lefdef:test_policy", ":route_tech", "@googletest//:gtest_main"],
 )
 
 cc_test(

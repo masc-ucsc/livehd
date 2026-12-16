@@ -103,6 +103,7 @@ cc_test(
     copts = COPTS,
     data = ["//inou/lefdef:test_data"],
     deps = [
+        "//inou/lefdef:test_policy",
         ":pass_opentimer",
         "//pass/place:place",
         "//pass/place:preroute_timing",

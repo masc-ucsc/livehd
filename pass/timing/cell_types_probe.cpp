@@ -5,7 +5,7 @@
 //   cell_types_probe NAME=FILE[,FILE...] [NAME=FILE[,FILE...] ...]
 //
 // A corner is one or more Liberty files (a `.gz` file is read through zcat); the files of one corner are
-// concatenated, so the cells of a split library (asap7's AO, INVBUF, OA, SIMPLE, SEQ) form one corner.
+// concatenated, so the cells of a split library form one corner.
 #include <algorithm>
 #include <chrono>
 #include <cmath>

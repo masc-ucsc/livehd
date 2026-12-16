@@ -243,6 +243,7 @@ cc_test(
     copts = COPTS,
     data = ["//inou/lefdef:test_data"],
     deps = [
+        "//inou/lefdef:test_policy",
         ":domino_geometry",
         "@googletest//:gtest_main",
     ],

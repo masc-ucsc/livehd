@@ -82,8 +82,8 @@ std::map<uint64_t, std::string> memory_proxies(hhds::Graph& graph, physical::Tec
       if (!std::isfinite(flop_area)) {
         throw std::runtime_error("state proxy needs a positive-area flop in synth.liberty");
       }
-      // Pins go on signal routing metals only (route.layers, else the technology profile's): a LEF can list metals
-      // signals never use first (GT2N's backside stack), and a pin there is out of the router's reach.
+      // Pins go on signal routing metals only (route.layers, else the technology profile's): a LEF can list metals signals
+      // never use first, and a pin there is out of the router's reach.
       signal_layers = routing::signal_routing_layers(tech, route_layers);
       if (signal_layers.empty()) {
         throw std::runtime_error("memory proxy needs a routing layer");
@@ -268,9 +268,8 @@ void align_memory_proxy_pins(physical::Technology& tech, const physical::Floorpl
           continue;
         }
         const auto first_track = phase + steps * pitch;
-        // Bound storage by pin count, not macro size. Include enough early
-        // tracks to fit every pin, plus neighbors of the desired even spacing.
-        // All interleaved patterns participate, including ASAP7's M2 rows.
+        // Bound storage by pin count, not macro size. Include enough early tracks to fit every pin, plus neighbors of the
+        // desired even spacing. All interleaved patterns participate, including multiple offsets on one metal.
         auto point = first_track;
         for (size_t i = 0; i < rectangles.size(); ++i) {
           add(point);

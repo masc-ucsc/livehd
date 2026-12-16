@@ -777,11 +777,9 @@ void Pass_opentimer::emit_boundary_warning() const {
 }
 
 void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
-  // The Liberty parse is DEFERRED to here (a ~0.7 s sky130 read the STA reuse
-  // cache must not pay on a hit), and this is the first place that needs it:
-  // the queued cell names are validated against the loaded library. Every
-  // caller — time_work and power_work — goes through here, so no caller has to
-  // remember. Idempotent.
+  // The Liberty parse is DEFERRED to here, and this is the first place that needs it: the queued cell names are validated
+  // against the loaded library. Every caller — time_work and power_work — goes through here, so no caller has to remember.
+  // Idempotent.
   ensure_libs();
 
   LHD_BENCH("pass", "OPENTIMER_build_circuit");

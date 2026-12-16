@@ -375,7 +375,8 @@ END weave""")
         (4, "hop45", (12, 12), (5, 5), (12, 12)),
         (5, "hop56", (12, 12), (5, 5), (12, 12)),
     ]:
-        lines.append(f"VIA {via} DEFAULT")
+        # Synthetic via resistance in ohms, inversely proportional to cut area.
+        lines += [f"VIA {via} DEFAULT", f"  RESISTANCE {12 * 25 / (cut[0] * cut[1]):g} ;"]
         for layer, (x, y) in [(f"M{i}", lower), (f"C{i}", cut), (f"M{i + 1}", upper)]:
             lines += [f"  LAYER {layer} ;", "    " + rect(-x, -y, x, y)]
         lines.append(f"END {via}")

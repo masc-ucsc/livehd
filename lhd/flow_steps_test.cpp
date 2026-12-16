@@ -25,8 +25,8 @@ Option_list opts(std::string legroute = "4") {
   return {
       {                         "synth.liberty", "a.lib#0011"},
       {"synth.place.legroute.plan.local_rounds",     legroute},
-      {                      "synth.route.seed",       "1000"},
-      {               "synth.route.hold_repair",       "true"},
+      {                         "synth.dr.seed",       "1000"},
+      {                  "synth.dr.hold_repair",       "true"},
       {                             "lhd.stats",       "true"}
   };
 }
@@ -47,11 +47,13 @@ TEST(Flow_steps, TableIsOrderedAndNamed) {
 
 TEST(Flow_steps, OptionReaders) {
   EXPECT_EQ(option_reader("synth.route").first_reader, "compile");
-  EXPECT_EQ(option_reader("synth.route.seed").first_reader, "detail_router.route");
-  EXPECT_EQ(option_reader("synth.route.hold_repair").first_reader, "detail_router.hold_repair");
-  EXPECT_EQ(option_reader("synth.route.hi_cost").first_reader, "global_router");
+  EXPECT_EQ(option_reader("synth.gr.layer_adjustment").first_reader, "fp_plan.boundary_resynth");
+  EXPECT_EQ(option_reader("synth.dr.spef").first_reader, "fp_plan.boundary_resynth");
+  EXPECT_EQ(option_reader("synth.dr.seed").first_reader, "detail_router.route");
+  EXPECT_EQ(option_reader("synth.dr.hold_repair").first_reader, "detail_router.hold_repair");
+  EXPECT_EQ(option_reader("synth.dr.hi_cost").first_reader, "global_router");
   EXPECT_EQ(option_reader("synth.route.layers").first_reader, "fp_plan.boundary_resynth");
-  EXPECT_EQ(option_reader("synth.route.trunk_min_rows").first_reader, "global_router");
+  EXPECT_EQ(option_reader("synth.dr.trunk_min_rows").first_reader, "global_router");
   EXPECT_EQ(option_reader("synth.clock.route_trunk_discount").first_reader, "global_router");
   EXPECT_EQ(option_reader("synth.route.timing_coupling").first_reader, "fp_plan.boundary_resynth");
   EXPECT_EQ(option_reader("synth.clock.route_stage").first_reader, "global_router");

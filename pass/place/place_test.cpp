@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
+#include "inou/lefdef/tests/policy.hpp"
 #include "place.hpp"
 
 #include <algorithm>
@@ -2155,8 +2156,8 @@ END )" << name
     EXPECT_LT(gap_y, rh) << name;
   }
 }
-// macro.pdn=auto never turns a power-grid channel the core cannot hold into a failure. A NanGate45-like stack (the
-// nangate45 power-grid profile is detected from the site) needs 6.79 um between macros side by side and 35.94 um
+// macro.pdn=auto never turns a power-grid channel the core cannot hold into a failure. A vertical-like stack (the
+// vertical power-grid profile comes from the policy LEF) needs 6.79 um between macros side by side and 35.94 um
 // (any phase) / 23.94 um (aligned) between stacked ones. A wide and a tall macro in a 40 x 119 um core pass the
 // necessary area/axis check at the gap level, yet with the gap channel they fit neither side by side nor stacked:
 // macro legalization fails, auto retries with the aligned channel (where the pair can stack) and then the metal
@@ -2166,7 +2167,7 @@ END )" << name
 TEST(Placement, MacroPdnAutoDegradesWhenTheChannelCannotBeLegalized) {
   const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "macro_pdn_degrade";
   std::filesystem::create_directories(root);
-  const auto lef = root / "ng45_like.lef";
+  const auto lef = root / "vertical_like.lef";
   std::ofstream output(lef);
   output << "VERSION 5.8 ;\nUNITS\n DATABASE MICRONS 2000 ;\nEND UNITS\nMANUFACTURINGGRID 0.005 ;\n";
   for (int i = 1; i <= 7; ++i) {
@@ -2174,8 +2175,9 @@ TEST(Placement, MacroPdnAutoDegradesWhenTheChannelCannotBeLegalized) {
     output << std::format("LAYER metal{0}\n TYPE ROUTING ;\n DIRECTION {1} ;\n PITCH {2} ;\n WIDTH {3} ;\n SPACING {3} ;\nEND metal{0}\n", i,
                           i % 2 ? "HORIZONTAL" : "VERTICAL", 4 * spacing, spacing);
   }
-  output << "SITE FreePDK45_38x28_10R_NP_162NW_34O\n CLASS CORE ; SYMMETRY Y ; SIZE 0.19 BY 1.4 ;\nEND "
-            "FreePDK45_38x28_10R_NP_162NW_34O\n";
+  output << physical::fixture::properties(physical::fixture::vertical);
+  output << "SITE vertical_row\n CLASS CORE ; SYMMETRY Y ; SIZE 0.19 BY 1.4 ;\nEND "
+            "vertical_row\n";
   for (const auto& [name, w, h] : {
            std::tuple{"wide_ram", 24., 20.},
            std::tuple{"tall_ram",  6., 40.}
@@ -4873,8 +4875,8 @@ TEST(Placement, AutomaticHaloUsesPlacementRowHeightAndPreservesOverrides) {
   }
   graph->get_output_pin("y").connect_driver(signal);
   for (const auto& [name, width, height] : {
-           std::tuple{    "asap7", .054,  .270},
-           std::tuple{"nangate45", .190, 1.400},
+           std::tuple{    "staggered", .054,  .270},
+           std::tuple{"vertical", .190, 1.400},
            std::tuple{ "sky130hd", .460, 2.720}
   }) {
     SCOPED_TRACE(name);
@@ -8512,14 +8514,12 @@ TEST(Placement, CutRowsRequireActualSiteCoverageAndUseSegmentOrientations) {
 TEST(Placement, HandoffTapsAreFixedPhysicalOnlyTerminalObstacles) {
   const auto dir = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "handoff_taps";
   std::filesystem::create_directories(dir);
-  // Synthetic profile master on the repository fixture's site. Production uses
-  // the actual ASAP7 master, verified independently against OpenROAD.
+  // Synthetic well tap on the fixture's site.
   const auto lef = dir / "tap.lef";
-  std::ofstream(lef) << R"(VERSION 5.8 ;
-MACRO TAPCELL_ASAP7_75t_R
+  std::ofstream(lef) << "VERSION 5.8 ;\n" << physical::fixture::properties(physical::fixture::staggered) << R"(MACRO row_anchor
  CLASS CORE WELLTAP ; ORIGIN 0 0 ; SIZE 0.92 BY 2.72 ;
  SYMMETRY X Y ; SITE unithd ;
-END TAPCELL_ASAP7_75t_R
+END row_anchor
 MACRO handoff_ram
  CLASS BLOCK ; ORIGIN 0 0 ; SIZE 9.2 BY 5.44 ; SYMMETRY X Y ;
 END handoff_ram
@@ -8571,7 +8571,7 @@ END LIBRARY
   EXPECT_NO_THROW(check_legality(tech, result.floorplan, options));
   size_t taps = 0;
   for (const auto& c : result.floorplan.components) {
-    if (c.macro == "TAPCELL_ASAP7_75t_R") {
+    if (c.macro == "row_anchor") {
       EXPECT_EQ(c.place.status, physical::Status::LOCKED);
       ++taps;
     }
@@ -8583,9 +8583,9 @@ END LIBRARY
   imported_options.handoff_taps = false;
   EXPECT_NO_THROW(check_legality(tech, result.floorplan, imported_options));
   auto overlapping = result.floorplan;
-  auto tap = std::find_if(overlapping.components.begin(), overlapping.components.end(), [](const auto& c) { return c.macro == "TAPCELL_ASAP7_75t_R"; });
+  auto tap = std::find_if(overlapping.components.begin(), overlapping.components.end(), [](const auto& c) { return c.macro == "row_anchor"; });
   ASSERT_NE(tap, overlapping.components.end());
-  auto second_tap = std::find_if(std::next(tap), overlapping.components.end(), [](const auto& c) { return c.macro == "TAPCELL_ASAP7_75t_R"; });
+  auto second_tap = std::find_if(std::next(tap), overlapping.components.end(), [](const auto& c) { return c.macro == "row_anchor"; });
   ASSERT_NE(second_tap, overlapping.components.end());
   second_tap->place = tap->place;
   EXPECT_THROW(check_legality(tech, overlapping, imported_options), std::runtime_error);
@@ -8596,24 +8596,23 @@ END LIBRARY
   EXPECT_EQ(snapshot.components.size(), result.floorplan.components.size());
   EXPECT_TRUE(std::filesystem::exists(options.output_dir + "/handoff_taps.json"));
 }
-// nangate45 provides only power-grid/handoff policy (no routing policy): its
-// taps must still resolve when the profile is detected from the LEF site.
+// vertical provides only power-grid/handoff policy (no routing policy): its
+// taps must still resolve when the policy is supplied in the LEF.
 TEST(Placement, HandoffTapsResolveAPowerGridOnlyProfile) {
-  const auto dir = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "handoff_taps_ng45";
+  const auto dir = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "handoff_taps_vertical";
   std::filesystem::create_directories(dir);
   const auto lef = dir / "tap.lef";
-  std::ofstream(lef) << R"(VERSION 5.8 ;
-SITE FreePDK45_38x28_10R_NP_162NW_34O
+  std::ofstream(lef) << "VERSION 5.8 ;\n" << physical::fixture::properties(physical::fixture::vertical) << R"(SITE vertical_row
  CLASS CORE ; SYMMETRY Y ; SIZE 0.19 BY 1.4 ;
-END FreePDK45_38x28_10R_NP_162NW_34O
-MACRO TAPCELL_X1
+END vertical_row
+MACRO small_anchor
  CLASS CORE WELLTAP ; ORIGIN 0 0 ; SIZE 0.46 BY 2.72 ;
  SYMMETRY X Y ; SITE unithd ;
-END TAPCELL_X1
+END small_anchor
 END LIBRARY
 )";
   hhds::GraphLibrary source, flat;
-  auto io = source.create_io("handoff_taps_ng45");
+  auto io = source.create_io("handoff_taps_vertical");
   io->add_input("a", 0);
   io->set_bits("a", 1);
   io->add_output("y", 0);
@@ -8646,8 +8645,8 @@ END LIBRARY
   options.terminal_legalize_options.critical_fraction = 0;
   options.output_dir = (dir / "out").string();
   Result result;
-  ASSERT_NO_THROW(result = place(*graph, flat, options));  // auto-detects nangate45 from the site
-  EXPECT_TRUE(std::ranges::any_of(result.floorplan.components, [](const auto& c) { return c.macro == "TAPCELL_X1"; }));
+  ASSERT_NO_THROW(result = place(*graph, flat, options));  // auto-detects vertical from the site
+  EXPECT_TRUE(std::ranges::any_of(result.floorplan.components, [](const auto& c) { return c.macro == "small_anchor"; }));
 }
 }  // namespace livehd::placement
 

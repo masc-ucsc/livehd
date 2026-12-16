@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // Synthetic, repeatable read-only request workload over a supplied mapped DEF.
+#include "tools/frame_policy.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -155,7 +156,7 @@ int main(int argc, char** argv) {
     const auto bitmap_seconds = seconds(phase);
     phase = Clock::now();
     const ph::Signal_metal_rules rules(tech, frame);
-    const auto profile = pl::signal_route_profile(ph::resolve_tech_profile(tech), tech);
+    const auto profile = livehd::routing::frame_policy(tech, frame);
     const auto rules_seconds = seconds(phase);
     phase = Clock::now();
     std::unique_ptr<pl::Pin_escape_guard> escapes;

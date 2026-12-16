@@ -26,6 +26,8 @@ TEST(LhdFake2n, MatchingFootprintsAndPins) {
     SCOPED_TRACE(profile);
     const auto dir = root + profile + "/";
     const auto tech = ph::read_lef({dir + "tech.lef", dir + "cells.lef"});
+    EXPECT_DOUBLE_EQ(tech.vias.at("hop23_pad").resistance, 12.0);
+    EXPECT_DOUBLE_EQ(tech.vias.at("hop34_bar").resistance, 6.0);
     const auto library = timing(profile);
     ASSERT_EQ(tech.macros.size(), library.cells.size());
     for (const auto& [name, cell] : library.cells) {

@@ -43,10 +43,15 @@ def prepare(args):
         metadata.write_text(json.dumps([{'class': 'livehd.placement.hints', 'design': top, 'id': 'rtlmp',
                                          'schema_version': 1, 'templates': [{'module': top, 'groups': groups,
                                          'hints': [{'id': name, 'kind': 'cluster', 'group': name} for name in groups]}]}], indent=2) + '\n')
-    tech = task / 'lef/NangateOpenCellLibrary.tech.lef'
-    lefs = [tech, *sorted(p for p in tech.parent.glob('*.lef') if p != tech)]
-    stdlib = task / 'lib/NangateOpenCellLibrary_typical.lib'
-    macro_libs = sorted(p for p in stdlib.parent.glob('*.lib') if p != stdlib)
+    lef_files = sorted((task / 'lef').glob('*.lef'))
+    libs = sorted((task / 'lib').glob('*.lib'))
+    tech = [p for p in lef_files if re.search(r'\bTYPE\s+ROUTING\s*;', p.read_text(), re.I)]
+    logic = [p for p in libs if re.search(r'\bfunction\s*:', p.read_text(), re.I)]
+    if len(tech) != 1 or len(logic) != 1:
+        raise ValueError('expected one technology LEF and one standard-cell Liberty in the benchmark')
+    lefs = [*tech, *(p for p in lef_files if p != tech[0])]
+    stdlib = logic[0]
+    macro_libs = [p for p in libs if p != stdlib]
     flags = {'synth.input_mapped_def': floorplan, 'synth.place.policy.fast': 'true', 'compile.slang.liberty_cells': 'true',
              'synth.place': 'true', 'synth.place.io_resynth': '0', 'synth.place.resize': 'false',
              'synth.place.resynth': 'false', 'synth.sdc': task / 'constraint.sdc',

@@ -77,7 +77,7 @@ options = [
     "synth.place.iterations=80",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
-    "synth.route.hold_max_area_frac=0.80",
+    "synth.dr.hold_max_area_frac=0.80",
 ]
 expected = {f"payload[{i}]:CLK" for i in range(4)}
 for tag, budget in (("cold", 4), ("warm", 4), ("cached", 4), ("disabled", 0), ("restored", 4)):

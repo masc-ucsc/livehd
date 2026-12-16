@@ -146,7 +146,7 @@ module tb;
 endmodule
 SV
 for mode in "$mode"; do
-  iverilog -g2012 -I ware/rtl -s tb -o "$W/$mode-sim" "$W/$mode.v" "$W/models.v" "$W/reference.v" "$W/tb.v"
+  iverilog -g2012 -I tech/rtl -s tb -o "$W/$mode-sim" "$W/$mode.v" "$W/models.v" "$W/reference.v" "$W/tb.v"
   vvp "$W/$mode-sim"
 done
 echo 'PASS: emitted memory initialization and writes match explicit expected values in the selected mode; Icarus agrees over 128 cycles'

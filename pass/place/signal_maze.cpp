@@ -792,9 +792,8 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       return false;
     }
     if (a.shape.layer != b.shape.layer) {
-      // The supported ASAP7 cut rules have only same-layer spacing. cuts_for()
-      // rejects unsupported qualifiers/properties through signal_cut_spacing;
-      // inter-layer or stacked-via restrictions must not be silently ignored.
+      // The supported cut rules have only same-layer spacing. cuts_for() rejects unsupported qualifiers/properties through
+      // signal_cut_spacing; inter-layer or stacked-via restrictions must not be silently ignored.
       return true;
     }
     ++trace.self_cut_checks;
@@ -1258,9 +1257,8 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       if (stage.expired()) {
         return out;
       }
-      // ASAP7 RECTONLY applies to the connected metal polygon, not each
-      // emitted primitive. A local wide patch on a narrow wire makes a step;
-      // widen the complete collinear interval instead and recheck its extent.
+      // RECTONLY applies to the connected metal polygon, not each emitted primitive. A local wide patch on a narrow wire
+      // makes a step; widen the complete collinear interval instead and recheck its extent.
       double width = widths[l];
       for (const auto& [patch, origin] : patches) {
         if (patch.layer != layers[l] || (horizontal[l] ? origin.y : origin.x) != c) {

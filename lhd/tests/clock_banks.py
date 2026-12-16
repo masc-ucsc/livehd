@@ -56,7 +56,7 @@ def search(bits, optional, late=1, fraction=0.20):
         "synth.place.iterations=80",
         "synth.place.grid.density=8",
         "synth.place.pcrs.reset_pipeline=false",
-        "synth.route.hold_max_area_frac=0.80",
+        "synth.dr.hold_max_area_frac=0.80",
         f"synth.clock.tree.skew_period_fraction={fraction}",
         "synth.clock.tree.after_gr=" + str(not optional).lower(),
     ]
@@ -70,10 +70,10 @@ def search(bits, optional, late=1, fraction=0.20):
             "top",
             "--workdir",
             root,
-            "--far-leaf",
+            "--set", "synth.clock.fallback.far_leaf=true",
             # The required-enable case has a faster parent trial in
             # fastbuild, but only 11 ps of hold slack in both builds.
-            *([] if optional else ["--hold-ps", "15"]),
+            *([] if optional else ["--set", "synth.clock.fallback.hold_ps=15"]),
             *[item for setting in settings for item in ("--set", setting)],
         ],
         cwd=root,

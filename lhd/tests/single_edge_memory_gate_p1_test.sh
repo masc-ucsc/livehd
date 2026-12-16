@@ -121,11 +121,11 @@ module tb;
 endmodule
 VEOF
 
-# The emitted memory instantiates `cgen_memory_*.v` from ware/rtl (a bazel data
+# The emitted memory instantiates `cgen_memory_*.v` from tech/rtl (a bazel data
 # dep of this test, so it is present under runfiles as well as in a checkout).
-RTL_INC="ware/rtl"
-[ -d "$RTL_INC" ] || RTL_INC="$(cd "$(dirname "$0")/../.." && pwd)/ware/rtl"
-[ -d "$RTL_INC" ] || fail "could not locate ware/rtl for the cgen memory primitives"
+RTL_INC="tech/rtl"
+[ -d "$RTL_INC" ] || RTL_INC="$(cd "$(dirname "$0")/../.." && pwd)/tech/rtl"
+[ -d "$RTL_INC" ] || fail "could not locate tech/rtl for the cgen memory primitives"
 
 run_iv() { # <label> <source.v>
   iverilog -g2012 -I "$RTL_INC" -o "$W/$1.vvp" "$2" "$W/norm.v" "$W/tb.v" >"$W/iv_$1.log" 2>&1 \

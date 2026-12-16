@@ -156,7 +156,7 @@ std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cel
   std::set<std::string> protected_names;
   // Protection is keyed by instance name, but control trees pass through unnamed wiring nodes. Every unnamed node
   // keyed as "" made one shared entry: once any control tree crossed an unnamed node, every buffer driven by ANY
-  // unnamed node was protected, and repair could never touch it (litepci: a BUFx2 driving a 2 mm, 8-SRAM data net).
+  // unnamed node was protected, and repair could never touch it.
   const auto key = [](const Node& n) {
     const auto name = n.get_name();
     return name.empty() ? std::format("#unnamed:{}", n.get_debug_nid()) : std::string(name);
@@ -2385,7 +2385,7 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     const auto targets = sinks(output(original, *cell));
     // A buffer at a port of its module binds that port for the mapper. In the flattened copy only the design's own
     // ports still have one: with virtual buffer trees, a buffer at the boundary of an inner module is tree buffering
-    // like any other and is bypassed (picorv32 routed: its BUFx6f were 13% of the worst path).
+    // like any other and is bypassed.
     // The flattening leaves wiring (a single-input OR, a sign extension) where an instance port was: look through it.
     const auto wiring = [](Node n) {
       const auto op = gu::type_op_of(n);
@@ -4542,8 +4542,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
                                          edit.stress > 1 ? edit.stress - 1 : 0.0);
           // Setup-violating drivers first, worst slack first; then the rest by electrical excess. The growth
           // allowance is spent in this order, and a critical net can be inside its driver's cap and slew
-          // ratings: a 115-load net on a BUFx24 has no "excess", so by excess alone it queued behind every net
-          // that had some, critical or not, and the allowance was gone before it was reached (eyeriss, -18 ns).
+          // ratings. Ranking only by excess can exhaust the allowance before reaching those critical nets.
           const bool violating = slack < 0;
           return std::tuple{!violating, violating ? slack : -excess, violating ? -excess : slack};
         };

@@ -90,7 +90,7 @@ options = [
     "synth.place.iterations=80",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
-    "synth.route.hold_max_area_frac=0.80",
+    "synth.dr.hold_max_area_frac=0.80",
 ]
 for tag, shorten in (("shared", False), ("short", True), ("warm", True), ("repeat", True), ("restore", False)):
     flags = options + (["synth.clock.data_input=valid_in"] if shorten else [])

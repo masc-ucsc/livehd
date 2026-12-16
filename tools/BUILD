@@ -302,23 +302,30 @@ cc_binary(
     deps = ["//inou/lefdef:inou_lefdef", "//pass/place:power_grid", "//pass/route:route_tech"],
 )
 
+cc_library(
+    name = "frame_policy",
+    hdrs = ["frame_policy.hpp"],
+    visibility = ["//tools/routefirst:__pkg__"],
+    deps = ["//inou/lefdef:inou_lefdef", "//pass/route:route_tech"],
+)
+
 cc_binary(
     name = "pin_access",
     srcs = ["pin_access.cpp"],
     copts = COPTS,
-    deps = ["//inou/lefdef:inou_lefdef", "@rapidjson"],
+    deps = [":frame_policy", "//inou/lefdef:inou_lefdef", "@rapidjson"],
 )
 
 cc_binary(
     name = "signal_route",
     srcs = ["signal_route.cpp"],
     copts = COPTS,
-    deps = ["//pass/place:signal_router", "//pass/place:routed_rc", "//pass/place:satlegalize", "//pass/place:place", "//inou/lefdef:inou_lefdef"],
+    deps = [":frame_policy", "//pass/place:signal_router", "//pass/place:routed_rc", "//pass/place:satlegalize", "//pass/place:place", "//inou/lefdef:inou_lefdef"],
 )
 
 cc_binary(
     name = "signal_route_bench",
     srcs = ["signal_route_bench.cpp"],
     copts = COPTS,
-    deps = ["//pass/place:signal_router", "//inou/lefdef:inou_lefdef", "@rapidjson"],
+    deps = [":frame_policy", "//pass/place:signal_router", "//inou/lefdef:inou_lefdef", "@rapidjson"],
 )

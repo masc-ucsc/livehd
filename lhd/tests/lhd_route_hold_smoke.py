@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""synth.route.hold_repair: hold repair after the route on the routed RC.
+"""synth.dr.hold_repair: hold repair after the route on the routed RC.
 
 A tiny Sky130HD design routed twice from the same placement: without the repair, and with it at a hold target far
 above what the design has (300 ps), so endpoints fail and get delay chains. The repair must keep the route complete,
@@ -46,17 +46,17 @@ def run(name, extra=()):
 # On by default (2026-12-02). A design whose routed hold already meets the target skips the repair at no cost (no
 # re-timing, no router call): the report says so and the design is unchanged. The inputs of this design fail hold by
 # ~350 ps at the default 10 ps target, so a target below that shows the skip.
-skip = run('skip', ['--set', 'synth.route.hold_target_ps=-1000'])
+skip = run('skip', ['--set', 'synth.dr.hold_target_ps=-1000'])
 skipped = json.loads((root / 'skip/synth/route/post_hold.json').read_text())
 assert skipped.get('stop') == 'hold met' and 'rounds' not in skipped, skipped
 assert '__pcrs_hold_' not in (root / 'skip_def/out.def').read_text(), 'no delay cell when hold is met'
-off = run('off', ['--set', 'synth.route.hold_repair=false'])
+off = run('off', ['--set', 'synth.dr.hold_repair=false'])
 assert not (root / 'off/synth/route/post_hold.json').exists(), 'hold_repair=false: no report'
 
 # This test library has no via resistance, so every net routed again is timed on the star estimate and the far-away
 # setup WNS moves by a few ps: hold_keep_wns=false keeps only the 10 ps margin for the check below.
-fixed = run('fixed', ['--set', 'synth.route.hold_target_ps=300',
-                      '--set', 'synth.route.hold_repair_rounds=2', '--set', 'synth.route.hold_keep_wns=false'])
+fixed = run('fixed', ['--set', 'synth.dr.hold_target_ps=300',
+                      '--set', 'synth.dr.hold_repair_rounds=2', '--set', 'synth.dr.hold_keep_wns=false'])
 route = fixed['qor']['place']['route']
 assert route['complete'] and route['unrouted'] == 0 and route['findings'] == 0, route
 report = json.loads((root / 'fixed/synth/route/post_hold.json').read_text())
@@ -78,8 +78,8 @@ print('ok', report['added_cells'], first)
 # The last accepted round must already have timed the delivered wires.
 for stage in ('early', 'late'):
     settings = ['synth.clock.tree=true', f'synth.clock.tree.after_gr={str(stage == "late").lower()}',
-                'synth.clock.audit=true', f'synth.dr.rcx={root}/{stage}.spef', 'synth.route.hold_target_ps=100',
-                'synth.route.hold_keep_wns=false', 'synth.route.hold_max_area_frac=0.8']
+                'synth.clock.audit=true', f'synth.dr.spef={root}/{stage}.spef', 'synth.dr.hold_target_ps=100',
+                'synth.dr.hold_keep_wns=false', 'synth.dr.hold_max_area_frac=0.8']
     design = run(stage, [arg for option in settings for arg in ('--set', option)])
     route = design['qor']['place']['route']
     assert route['complete'] and not route['findings'] and not route['unrouted'], route

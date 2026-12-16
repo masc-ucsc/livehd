@@ -764,7 +764,7 @@ echo "ok: the gate is folded into a full-width write enable and the clock is reb
 
 # THE SIMULATION LEG LIVES OUTSIDE THIS TEST, deliberately. The normalized
 # memory instantiates `cgen_memory_multiclock_1rd_1wr`, which lives in
-# ware/rtl and is not on this test's data path; and the fixture that does host
+# tech/rtl and is not on this test's data path; and the fixture that does host
 # memory differentials, lhd/tests/single_edge_memory_slot_test.sh, is in NO
 # bazel target and is currently RED for a pre-existing reason (its flop legs
 # report SINGLE_EDGE_MEM_DIFF_FAIL errs=78 against the COMMITTED source, with

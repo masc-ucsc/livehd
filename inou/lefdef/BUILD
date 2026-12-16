@@ -76,14 +76,14 @@ cc_test(
     name = "pin_access_test",
     srcs = ["pin_access_test.cpp"],
     copts = COPTS,
-    deps = [":inou_lefdef", "@googletest//:gtest_main"],
+    deps = [":inou_lefdef", ":test_policy", "@googletest//:gtest_main"],
 )
 
 cc_test(
     name = "tech_profile_test",
     srcs = ["tech_profile_test.cpp"],
     copts = COPTS,
-    deps = [":inou_lefdef", "@googletest//:gtest_main"],
+    deps = [":inou_lefdef", ":test_policy", "@googletest//:gtest_main"],
 )
 
 cc_test(
@@ -141,4 +141,12 @@ cc_test(
     srcs = ["interval_occupancy_smoke.cpp"],
     copts = COPTS,
     deps = [":inou_lefdef", "@googletest//:gtest_main"],
+)
+
+cc_library(
+    name = "test_policy",
+    testonly = True,
+    hdrs = ["tests/policy.hpp"],
+    visibility = ["//visibility:public"],
+    deps = [":inou_lefdef"],
 )

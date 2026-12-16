@@ -42,7 +42,7 @@ options = [
     "synth.clock.tree.leaf_pull=1",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
-    "synth.route.hold_max_area_frac=0.80",
+    "synth.dr.hold_max_area_frac=0.80",
     "synth.clock.tree.skew_period_fraction=0.20",
 ]
 
@@ -57,7 +57,7 @@ def run(*args, failure=False, iterations=80):
         "top",
         "--workdir",
         root,
-        "--far-leaf",
+        "--set", "synth.clock.fallback.far_leaf=true",
         "--set",
         f"synth.place.iterations={iterations}",
         *[item for setting in options for item in ("--set", setting)],
@@ -92,7 +92,7 @@ def check_placement():
     seed = free / "keep"
     reference = locations(seed / "route/routed.def", False)
     assert locations(free / "parent/route/routed.def", False) != reference
-    opts = ["--fixed-flops", seed, "--set", "synth.clock.tree.gate_copies=2"]
+    opts = ["--set", f"synth.clock.fallback.fixed_flops={seed}", "--set", "synth.clock.tree.gate_copies=2"]
     cold = None
     for repeat in range(3):
         folder, result = run(*opts)
@@ -162,7 +162,7 @@ def check_placement():
     audit = json.loads((seed / "route/clock_audit.json").read_text())
     audit["pins"] = [p for p in audit["pins"] if p["pin"] != "payload[0]:CLK"]
     (bad / "route/clock_audit.json").write_text(json.dumps(audit))
-    _, result = run("--fixed-flops", bad, failure=True)
+    _, result = run("--set", f"synth.clock.fallback.fixed_flops={bad}", failure=True)
     assert result["selected"] is None and "changed fixed flop membership" in result["error"], result
     assert not result["trials"][0]["physical_hit"]
     assert selected.resolve() == saved
@@ -173,10 +173,10 @@ def check_renamed():
     # the direct outputs identify all 16 positions in the original DEF.
     text = source_text.replace("U26", "U16")
     source.write_text(text)
-    free, _ = run("--pass-limit", "1", "--set", "synth.backsynth.replay=off", iterations=70)
+    free, _ = run("--set", "synth.clock.fallback.pass_limit=1", "--set", "synth.backsynth.replay=off", iterations=70)
     seed = free / "keep"
     source.write_text(text.replace("payload", "renamed"))
-    opts = ["--fixed-flops", seed, "--pass-limit", "1"]
+    opts = ["--set", f"synth.clock.fallback.fixed_flops={seed}", "--set", "synth.clock.fallback.pass_limit=1"]
     folder, report = run(*opts, iterations=70)
     (trial,) = report["trials"]
     assert report["selected"] == "buffered" and trial["proof"] == "proven-full"
@@ -214,7 +214,7 @@ def check_arrival():
     options.remove("synth.clock.tree.skew_period_fraction=0.20")
     for period, winner in ((3.2, "buffered"), (3.4, "keep")):
         sdc.write_text(original.replace("period 3 ", f"period {period} "))
-        folder, result = run("--fixed-flops", seed, iterations=70)
+        folder, result = run("--set", f"synth.clock.fallback.fixed_flops={seed}", iterations=70)
         assert (folder / "fixed.def").read_bytes() == frame.read_bytes()
         trials = {t["mode"]: t for t in result["trials"]}
         incumbent, candidate = trials["buffered"], trials["keep"]

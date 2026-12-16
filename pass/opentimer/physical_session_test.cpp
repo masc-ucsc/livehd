@@ -1,4 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "inou/lefdef/tests/policy.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -1396,7 +1397,8 @@ TEST_F(PhysicalSession, RepeaterProposalUsesRoutingRcAndOnlyAddsLegallyFixedCell
   tight.parasitics = std::make_shared<ph::Parasitics>(*state.parasitics);
   tight.parasitics->nets[1].wire_length_um = 1e6;
   pl::Preroute_options stage_options;
-  stage_options.tech_profile = "asap7";
+  tech.policy = ph::parse_tech_policy(ph::fixture::staggered);
+  stage_options.tech_profile = "staggered";
   stage_options.capacity.layers = {layer};
   stage_options.per_net_work = 100000000;
   stage_options.timing.work = livehd::placement::Work_budget("test", 100000000);
@@ -1554,7 +1556,8 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
   design.net_weights = {1};
   design.build_maps();
   pl::Preroute_options opt;
-  opt.tech_profile = "asap7";  // The synthetic M1/M2/V1 fixture follows its routing layers.
+  tech.policy = ph::parse_tech_policy(ph::fixture::staggered);
+  opt.tech_profile = "staggered";  // The synthetic M1/M2/V1 fixture follows its routing layers.
   opt.per_net_work = 100000000;
   opt.capacity = {
       fp.die, 1, 1, {"M2", "M3"},
@@ -1782,7 +1785,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
   };
   pg_input.floorplan.rows.push_back({"r", "site", 972, 1000, 40, 54, ph::Orientation::N});
   auto deferred_options = straight_options;
-  deferred_options.deferred_pg = pl::power_grid_profile("pg_asap7", pg_tech);
+  deferred_options.deferred_pg = pl::power_grid_profile(ph::fixture::profile("staggered"));
   deferred_options.deferred_pg->stripes.clear();
   deferred_options.deferred_pg->connect = {{{"M1", "M2"}}};
   deferred_options.deferred_pg->macro_grids.clear();

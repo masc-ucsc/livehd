@@ -8,7 +8,7 @@
 #                        --sources-from filelist.f [--cycles 60] [--jobs 4]
 #
 # WHY THE INTERSECTION MATTERS. LiveHD\'s emission also contains its own memory
-# library (ware/rtl/cgen_memory_*.v), which the original design never had.
+# library (tech/rtl/cgen_memory_*.v), which the original design never had.
 # Verilating one of those against the original resolves it to a MISSING-MODULE
 # stub whose outputs are all zero, so it "mismatches" and means nothing —
 # measured: 28 such rows before this filter, every one noise. Sweeping only the

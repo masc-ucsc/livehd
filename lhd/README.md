@@ -41,6 +41,19 @@ thresholds are `synth.lint.<check>.<knob>` options, accepted by both
 (`bits`, `width`, `max_ports`). `lhd list options synth.lint` lists them
 with their defaults.
 
+## Routing options and parasitic files
+
+Use `--set synth.route=true` to run routing. Shared options under
+`synth.route.` control the signal layer range (`layers`), coupling input
+(`timing_coupling`) and crosstalk iterations (`timing_si`). Global routing
+uses `synth.gr.layer_adjustment` and `synth.gr.fastroute`. Detailed routing
+uses `synth.dr.*`, including `seed`, `work_limit`, `post_size` and `hold_repair`.
+
+The four SPEF outputs are `synth.map.spef`, `synth.place.spef`,
+`synth.gr.spef` and `synth.dr.spef`. The input is `synth.spef`.
+See [extraction](../pass/place/README.md#parasitic-extraction) for a full
+command and [technology inputs](../tech/README.md) for LEF policy and RC files.
+
 ## Comparing clock controls for a register bank
 
 Use `lhd synth clock-fallback` for a self-contained Pyrope, Verilog or SystemVerilog
@@ -62,12 +75,12 @@ against that reference with models generated from the same Liberty.
 For a single `.v` or `.sv` file the command uses Slang for every
 reference graph and synthesis trial. Include files outside the snapshot
 are rejected. By default these files use only required enables. Add
-`--optional-gates` to compare keeping and bypassing optional gates
+`--set synth.clock.fallback.optional_gates=true` to compare keeping and bypassing optional gates
 from full-width unknown arms such as `payload <= valid_in ? d : 'x;`.
 An enclosing `if (advance)` still controls every load. Pyrope already
 tries this comparison for `0b?` fills.
 
-`--split-optional` and `--split-bits` each enable that comparison and
+`--set synth.clock.fallback.split_optional=true` and `--set synth.clock.fallback.split_bits=true` each enable that comparison and
 request independent word or bit choices respectively. Each grouping
 needs its own free-bypass proof against the original source. In
 `selection.json`, `try_optional` records the requested search and
@@ -75,17 +88,17 @@ needs its own free-bypass proof against the original source. In
 
 ```sh
 lhd synth clock-fallback bank.sv --top bank --workdir W \
-  --split-optional --split-bits --rcx \
+  --set synth.clock.fallback.split_optional=true --set synth.clock.fallback.split_bits=true --set synth.dr.spef=winner.spef \
   --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
   --set synth.sdc=bank.sdc
 ```
 
 If an enable limits both setup and hold, preserving all setup slack
 can prevent hold repair. For a design with positive setup slack, try
-`--set synth.route.hold_keep_wns=false`. Apply the same policy to every
-candidate in the comparison. `synth.route.hold_setup_margin_ps` sets the
-setup floor for delayed pins and `synth.route.hold_target_ps` sets the
-repair target. Both default to 10 ps. The separate `--hold-ps` reserve
+`--set synth.dr.hold_keep_wns=false`. Apply the same policy to every
+candidate in the comparison. `synth.dr.hold_setup_margin_ps` sets the
+setup floor for delayed pins and `synth.dr.hold_target_ps` sets the
+repair target. Both default to 10 ps. The separate `--set synth.clock.fallback.hold_ps=N` reserve
 still applies to final extracted timing. Use fresh workdirs to compare
 policies and check which endpoints limit the final result.
 
@@ -96,7 +109,7 @@ while keeping the default final reserve.
 lhd synth clock-fallback bank.sv --top bank --workdir W \
   --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
   --set synth.sdc=bank.sdc --set synth.backsynth.clock_balance=true \
-  --set synth.route.hold_keep_wns=false --set synth.route.hold_target_ps=25
+  --set synth.dr.hold_keep_wns=false --set synth.dr.hold_target_ps=25
 ```
 
 An output register can acquire different physical names across regions
@@ -166,7 +179,7 @@ inverted and compound conditions. A final trial disables new gate
 inference. This gives up to four candidates for one control or five for
 multiple controls before adding leaf trials.
 
-Add `--split-optional` to try bypassing one register in a shared group.
+Add `--set synth.clock.fallback.split_optional=true` to try bypassing one register in a shared group.
 The search ranks complete words by their farthest flop's Manhattan
 distance from the critical gate in the DEF. Before trying the `word`
 alternative, it recompiles the source with `compile.clock.optional_gates=split`
@@ -175,16 +188,16 @@ A missing or inconclusive proof disqualifies that alternative. Inspect
 `far_word`, `split_choices.json`, `bypass_bits` and the final mapped proof.
 An existing gate without a separate optional pin cannot be split this way.
 
-Add `--split-bits` to try the most distant half of an eligible word.
+Add `--set synth.clock.fallback.split_bits=true` to try the most distant half of an eligible word.
 Both halves must meet `synth.clock.gate_min_bits`. The search measures
 distance from the limiting gate in the placement, recompiles with
 `compile.clock.optional_gates=bits`, and proves independent choices before
 synthesizing the subset. Inspect `far_bits`, `bits_choices.json` and the
-`bits` trial. This can run alongside `--split-optional` under the same
+`bits` trial. This can run alongside `--set synth.clock.fallback.split_optional=true` under the same
 pass limit. Both edits still need full proof of the routed implementation
 and must meet the timing, arrival, placement and routing checks.
 
-Add `--feedback` to compare one more implementation with all enables kept.
+Add `--set synth.clock.fallback.feedback=true` to compare one more implementation with all enables kept.
 It sets `synth.backsynth.clock_feedback=true` for that trial. The trial uses
 one extra BSYN and placement pass per core size. It stops at the final PCRS
 tree before routing the clocks, either early or after global planning.
@@ -209,10 +222,14 @@ reserve during BSYN. Final timing uses the rebuilt physical clock network.
 The standalone setting runs a single candidate. Use `clock-fallback` to
 compare it with other implementations and require proof before selection.
 
-Use `--rcx` on `lhd synth clock-fallback` to estimate signal loads from
+Use `--set synth.dr.spef=winner.spef` on `lhd synth clock-fallback` to estimate signal loads from
 placement track demand in PCRS and BSYN, then extract coupling from the
 delivered metal for every routed candidate. The trial directory includes
 `routed.spef` and the selection report records the routed RC identity.
+Only the verified winner is copied to the requested file. Keep that path
+outside the search directory and separate from the inputs. To use calibrated
+rules, add `--set synth.rcx_rules=extraction.rules`. The search snapshots
+the rules alongside the Liberty, LEF and SDC inputs.
 The search requires complete extraction, full sequential proof and a
 verified route with the same setup, hold and pulse checks as usual.
 Each run rebuilds placement and routing to regenerate the SPEF. Earlier
@@ -229,10 +246,10 @@ libraries or constraints invalidates both forms of reuse. These trials
 ignore the standalone placement cache so it cannot skip global placement
 after the timing inputs change.
 
-Use `lhd synth clock-fallback ... --plan-first` to rank alternatives on
+Use `lhd synth clock-fallback ... --set synth.clock.fallback.plan_first=true` to rank alternatives on
 provisional PCRS trees. This mode sets `synth.backsynth.replay=off` and
 rejects other replay policies. It considers optional bypass even when a
-different path limits setup. With `--feedback`, it also tries BSYN feedback
+different path limits setup. With `--set synth.clock.fallback.feedback=true`, it also tries BSYN feedback
 on each changed gated control while retaining the original attempts.
 A higher copy limit can be redundant. The search skips its route only
 when the same control and feedback policy have identical provisional DEF
@@ -261,23 +278,23 @@ available pass. It costs one pass and must pass the usual proof, routing
 and timing checks. A `buffered` reference disables gated leaves, so its
 timing does not change the order of trials for trees with gated leaves.
 
-A winning `--split-optional` word trial gets
+A winning `--set synth.clock.fallback.split_optional=true` word trial gets
 one further comparison when a faster forecast failed only the hold check.
 The report names this alternative in `hold_challenger`. The same pass limit
 applies. If the budget is exhausted the attempt appears under
 `pass_budget.skipped` and the verified word stays eligible.
 A preview cannot qualify a design. The search can
 miss a better alternative and repeated placement can cost more than a
-warm routed comparison. Omit `--plan-first` for the usual search.
+warm routed comparison. Omit `--set synth.clock.fallback.plan_first=true` for the usual search.
 
-Use `--pass-limit N` to share one limit across the entire search. Each
+Use `--set synth.clock.fallback.pass_limit=N` to share one limit across the entire search. Each
 preview or routed trial uses one BSYN and placement pass, plus one more
 if it needs a feedback pilot. Charge those passes before launching the
 trial, even on a cache hit or failure. This mode disables area restarts
 and adaptive BSYN replay. A trial that needs a larger core fails. The
 `pass_budget` entry in `selection.json` records the limit, charged passes
 and skipped choices. A skipped two-pass trial can leave room for a
-one-pass trial. With `--plan-first`, allow at least four passes. The
+one-pass trial. With `--set synth.clock.fallback.plan_first=true`, allow at least four passes. The
 preview stage reserves two passes for routing the reference and an
 ordinary alternative. The usual search needs at least one pass.
 
@@ -306,7 +323,7 @@ lists the D pins for parent-clock bits or a restored data term. For a
 shortened predicate, `late_loads` traces the input through combinational
 cells to the D pins. A late input still reaching a gate disqualifies that trial.
 
-Add `--far-leaf` to try one more design when the required control is still
+Add `--set synth.clock.fallback.far_leaf=true` to try one more design when the required control is still
 critical. The search groups the critical donor's flops by their final clock driver and chooses
 the leaf buffer or local gate copy farthest from the original gate by
 Manhattan distance between DEF component origins. It skips a leaf if moving it would leave fewer than
@@ -348,11 +365,11 @@ a seed when gated leaf planning is enabled.
 
 ### Comparing topologies at fixed locations
 
-Pass `--fixed-flops DIR` to `lhd synth clock-fallback` to hold every flop
+Pass `--set synth.clock.fallback.fixed_flops=DIR` to `lhd synth clock-fallback` to hold every flop
 and I/O port at its legal position from a previous routed trial. For
 example, run the command above with `--set synth.backsynth.replay=off`
 and then repeat it in a new workdir with
-`--fixed-flops W/clock_fallback/selected`. A specific trial directory
+`--set synth.clock.fallback.fixed_flops=W/clock_fallback/selected`. A specific trial directory
 such as `W/clock_fallback/run-XYZ/keep` works too. Use the same input,
 clock constraints, technology and budgets in both runs.
 
@@ -474,7 +491,7 @@ names and timing corners. A cut RC loop disqualifies a candidate. A loop in the 
 prevents certification of any arrival comparison. Designs with missing
 checks, estimated RC, routing violations,
 negative setup or insufficient hold slack are ineligible. The default hold
-reserve here is 10 ps (`--hold-ps N`). The maximum displacement of each early
+reserve here is 10 ps (`--set synth.clock.fallback.hold_ps=N`). The maximum displacement of each early
 and late clock arrival on each edge is 5% of the period by default
 (`--set synth.clock.tree.skew_period_fraction=0.05`). Among qualifying
 designs the highest routed setup slack wins. An exact tie keeps the earlier
@@ -484,7 +501,7 @@ To protect each endpoint across fallback alternatives, add
 `--set synth.clock.tree.skew_hold_margin_ps=auto` or specify a
 nonnegative margin in ps. PCRS already uses this setting within its own
 tree search. Passing it explicitly extends that check to the comparison
-between implementations, alongside the absolute `--hold-ps` requirement.
+between implementations, alongside the absolute `--set synth.clock.fallback.hold_ps=N` requirement.
 With `auto`, the comparison reads the delay of the fastest legal buffer
 stage from the PCRS report. Every trial must use the same margin.
 
@@ -554,7 +571,7 @@ Per-pass BSYN limits can be set with `synth.backsynth.calls`,
 Other accepted settings are `synth.clock.tree.gated_leaves` (four here),
 `synth.clock.tree.leaf_pull`, `synth.covers`, `synth.place.iterations`,
 `synth.place.grid.density`, `synth.place.pcrs.reset_pipeline`,
-`synth.route.hold_max_area_frac`, `lhd.jobs`, `lhd.ram_max_gb` and
+`synth.dr.hold_max_area_frac`, `lhd.jobs`, `lhd.ram_max_gb` and
 `lhd.incremental`. The last three apply to every child command.
 
 ## Detailed routing

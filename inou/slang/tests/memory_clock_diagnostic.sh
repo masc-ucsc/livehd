@@ -73,7 +73,7 @@ module tb;
   end
 endmodule
 SV
-      iverilog -g2012 -I ware/rtl -s tb -o "$W/$kind-sim" "$W/$kind-out.v" "$W/$kind-ref.v" "$W/$kind-tb.v"
+      iverilog -g2012 -I tech/rtl -s tb -o "$W/$kind-sim" "$W/$kind-out.v" "$W/$kind-ref.v" "$W/$kind-tb.v"
       vvp -n "$W/$kind-sim"
     fi
   elif [ "$kind" = different ]; then
@@ -169,7 +169,7 @@ module tb;
   end
 endmodule
 SV
-      iverilog -g2012 -I ware/rtl -s tb -o "$W/negative-sim" "$W/negative-out.v" "$W/negative-ref.v" "$W/negative-tb.v"
+      iverilog -g2012 -I tech/rtl -s tb -o "$W/negative-sim" "$W/negative-out.v" "$W/negative-ref.v" "$W/negative-tb.v"
       vvp -n "$W/negative-sim"
     else
       echo "note: external-simulator leg skipped (set LHD_EXTERNAL_SIM=1)"

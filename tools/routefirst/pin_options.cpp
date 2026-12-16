@@ -7,6 +7,7 @@
 
 #include "inou/lefdef/pin_access.hpp"
 #include "inou/lefdef/routing_occupancy.hpp"
+#include "tools/frame_policy.hpp"
 
 namespace ph = livehd::physical;
 
@@ -20,7 +21,8 @@ int main(int argc, char** argv) {
   try {
     const auto tech = ph::read_lef({argv + first + 2, argv + argc});
     const auto fp = ph::read_def_snapshot(argv[first], &tech);
-    const auto& policy = ph::tech_profile("asap7").route;
+    const auto layers = livehd::routing::frame_policy(tech, fp).access;
+    std::cout << "escape_layer " << layers.escape << '\n';
     const auto occupied = ph::routing_occupancy(tech, fp, fp.dbu);
     const ph::Signal_metal_rules rules(tech, fp);
     std::unordered_map<std::string, const ph::Component*> cells;
@@ -39,7 +41,7 @@ int main(int argc, char** argv) {
           continue;
         }
         const auto& cell = *cells.at(terminal.instance.str());
-        const auto access = ph::enumerate_pin_access(tech, fp, cell, terminal.pin.str(), occupied, rules, 4096, net.name.str(), policy.access);
+        const auto access = ph::enumerate_pin_access(tech, fp, cell, terminal.pin.str(), occupied, rules, 4096, net.name.str(), layers);
         if (filter) {
           for (const auto& [reason, count] : access.rejected) {
             std::cerr << cell.name << '\t' << terminal.pin << '\t' << reason << '\t' << count << '\n';

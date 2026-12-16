@@ -684,7 +684,7 @@ sh_test(
     srcs = ["tests/lec_valid_qualified_test.sh"],
     data = [
         "//lhd",
-        "//ware/fluid:fluid_rtl",
+        "//tech/rtl/fluid:fluid_rtl",
     ],
     tags = ["no-sandbox"],  # fluid-flop payloads compared only under their valid; real bugs still refute
 )

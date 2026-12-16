@@ -1,4 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "inou/lefdef/tests/policy.hpp"
 #include "satlegalize.hpp"
 
 #include <algorithm>
@@ -247,7 +248,7 @@ TEST(Satlegalize, LiftedM2WitnessRequiresLegalViasAndClearInstalledCorridor) {
   const Satlegalize_alignment pair{0, 1, "A", "A"};
   const physical::Signal_metal_rules rules(tech, fp);
   physical::Shape witness;
-  const auto* vias = &physical::tech_profile("asap7");
+  const auto* vias = &physical::fixture::profile("staggered");
   EXPECT_FALSE(satlegalize_aligned(tech, fp, pair, a, b, {0, 1}, &witness, &rules));
   ASSERT_TRUE(satlegalize_aligned(tech, fp, pair, a, b, {0, 1}, &witness, &rules, vias));
   EXPECT_EQ(witness.layer, "M2");

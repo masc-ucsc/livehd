@@ -95,7 +95,7 @@ assert any('stopped after detail_router.hold_repair' in r for r in only['recipe'
 assert (synth / 'route/routed.def').read_bytes() == ref_files['route/routed.def']
 assert (w / 'steps/210-detail_router.timing/entry/routed.def').exists()
 
-# R5: synth.route.seed is read by detail_router.route: refused after it, accepted by it (not run here)
-changed = run([lhd, 'step', 'detail_router.timing', '--workdir', str(w), '--set', 'synth.route.seed=7'], 'r5', code=14)
-assert 'synth.route.seed=7' in changed['error']['message'] and 'detail_router.route' in changed['error']['message'], changed['error']
+# R5: synth.dr.seed is read by detail_router.route: refused after it, accepted by it (not run here)
+changed = run([lhd, 'step', 'detail_router.timing', '--workdir', str(w), '--set', 'synth.dr.seed=7'], 'r5', code=14)
+assert 'synth.dr.seed=7' in changed['error']['message'] and 'detail_router.route' in changed['error']['message'], changed['error']
 print('flow steps route smoke: ok')

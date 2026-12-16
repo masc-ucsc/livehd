@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
+#include "inou/lefdef/tests/policy.hpp"
 #include "power_grid.hpp"
 
 #include <algorithm>
@@ -35,9 +36,9 @@ ph::Floorplan frame() {
   return f;
 }
 }  // namespace
-TEST(PowerGrid, Asap7RailAndStripePlanningBeforeVias) {
+TEST(PowerGrid, StaggeredRailAndStripePlanningBeforeVias) {
   const auto t = technology();
-  const auto plan = plan_power_grid(t, frame(), power_grid_profile("pg_asap7", t));
+  const auto plan = plan_power_grid(t, frame(), power_grid_profile(ph::fixture::profile("staggered")));
   EXPECT_EQ(plan.core, (ph::Rect{2700, 2700, 15552, 15660}));
   EXPECT_EQ(plan.rail_count.at("M1"), 49);
   EXPECT_EQ(plan.rail_count.at("M2"), 49);
@@ -73,8 +74,8 @@ TEST(PowerGrid, TwoRowMastersDoNotDefineTheRowRails) {
     };
     m.pins[inner] = {"INOUT", use(inner), {{"M1", {0, .261, .486, .279}}}};
   }
-  const auto plan = plan_power_grid(t, frame(), power_grid_profile("pg_asap7", t));
-  const auto expected = plan_power_grid(reference, frame(), power_grid_profile("pg_asap7", reference));
+  const auto plan = plan_power_grid(t, frame(), power_grid_profile(ph::fixture::profile("staggered")));
+  const auto expected = plan_power_grid(reference, frame(), power_grid_profile(ph::fixture::profile("staggered")));
   EXPECT_EQ(plan.rail_count, expected.rail_count);
   EXPECT_EQ(plan.metal.size(), expected.metal.size());
   // A one-row cell with one polarity on both edges is still refused.
@@ -83,7 +84,7 @@ TEST(PowerGrid, TwoRowMastersDoNotDefineTheRowRails) {
       "M1", {0, -.009, .108, .009}
   });
   shorted.macros.at("cell").pins.erase("VSS");
-  EXPECT_THROW(plan_power_grid(shorted, frame(), power_grid_profile("pg_asap7", shorted)), std::invalid_argument);
+  EXPECT_THROW(plan_power_grid(shorted, frame(), power_grid_profile(ph::fixture::profile("staggered"))), std::invalid_argument);
 }
 TEST(PowerGrid, RowRailsUseInstantiatedMastersBeforeLibraryAlternatives) {
   auto t = technology();
@@ -93,7 +94,7 @@ TEST(PowerGrid, RowRailsUseInstantiatedMastersBeforeLibraryAlternatives) {
   spare.pins.at("VSS").shapes.front().rect = {0, -.005, .108, .005};
   auto fp = frame();
   fp.components.push_back({"selected", "cell", {}});
-  const auto profile = power_grid_profile("pg_asap7", t);
+  const auto profile = power_grid_profile(ph::fixture::profile("staggered"));
   const auto plan = plan_power_grid(t, fp, profile);
   const auto it = std::ranges::find_if(plan.metal, [](const auto& m) { return m.followpin; });
   ASSERT_NE(it, plan.metal.end());
@@ -113,7 +114,7 @@ TEST(PowerGrid, ShortRowsReceiveSupplementalFeeders) {
     fp.rows[i].x = 6000;
     fp.rows[i].count = 20;
   }
-  const auto profile = power_grid_profile("pg_asap7", tech);
+  const auto profile = power_grid_profile(ph::fixture::profile("staggered"));
   const auto plan = plan_power_grid(tech, fp, profile);
   const auto baseline = plan_power_grid(tech, frame(), profile);
   EXPECT_GT(plan.stripe_count.at("M5"), baseline.stripe_count.at("M5"));
@@ -150,7 +151,7 @@ TEST(PowerGrid, SplitRowsAndMacroHalosCutTheMetal) {
   f.rows.clear();
   f.rows.push_back({"left", "site", 2700, 2700, 20, 54, ph::Orientation::N});
   f.rows.push_back({"right", "site", 4860, 2700, 20, 54, ph::Orientation::N});
-  auto p = power_grid_profile("pg_asap7", t);
+  auto p = power_grid_profile(ph::fixture::profile("staggered"));
   p.stripes.clear();
   auto plan = plan_power_grid(t, f, p);
   EXPECT_EQ(plan.rail_count.at("M1"), 4);
@@ -168,7 +169,7 @@ TEST(PowerGrid, SplitRowsAndMacroHalosCutTheMetal) {
   Ann_place loc(2900, 8000, 1000, 1000);
   loc.status = ph::Status::LOCKED;
   f.components.push_back({"mem", "ram", loc});
-  p = power_grid_profile("pg_asap7", t);
+  p = power_grid_profile(ph::fixture::profile("staggered"));
   plan = plan_power_grid(t, f, p);
   const ph::Rect halo{900, 6000, 5900, 11000};
   for (const auto& s : plan.metal) {
@@ -203,7 +204,7 @@ TEST(PowerGrid, SplitRowsAndMacroHalosCutTheMetal) {
 TEST(PowerGrid, RejectsUnsupportedInputsAndBoundaryRailClipping) {
   auto t = technology();
   auto f = frame();
-  auto p = power_grid_profile("pg_asap7", t);
+  auto p = power_grid_profile(ph::fixture::profile("staggered"));
   EXPECT_THROW(power_grid_profile("auto", t), std::invalid_argument);
   EXPECT_THROW(power_grid_profile("missing", t), std::invalid_argument);
   auto bad = p;
@@ -233,7 +234,7 @@ TEST(PowerGrid, ChannelSkipAndGapPreserveRailsAndRejectSlivers) {
   rule.spacing = {
       {.04, {}, {}}
   };
-  auto p = power_grid_profile("pg_asap7", tech);
+  auto p = power_grid_profile(ph::fixture::profile("staggered"));
   const auto base = plan_power_grid(tech, frame(), p);
   p.channels = {
       {"M5", "skip", {2.94, 0, 3.06, 18}}

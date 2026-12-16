@@ -17,12 +17,12 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." 2>/dev/null && pwd)"
 MODEL=""
-for c in "${TEST_SRCDIR:-}/_main/ware/rtl/cgen_memory_2rd_1wr.v" \
-         "$ROOT/ware/rtl/cgen_memory_2rd_1wr.v" "ware/rtl/cgen_memory_2rd_1wr.v"; do
+for c in "${TEST_SRCDIR:-}/_main/tech/rtl/cgen_memory_2rd_1wr.v" \
+         "$ROOT/tech/rtl/cgen_memory_2rd_1wr.v" "tech/rtl/cgen_memory_2rd_1wr.v"; do
   [ -r "$c" ] && { MODEL="$c"; break; }
 done
 if [ -z "$MODEL" ]; then
-  echo "SKIP-REASON: ware/rtl/cgen_memory_2rd_1wr.v not in runfiles"
+  echo "SKIP-REASON: tech/rtl/cgen_memory_2rd_1wr.v not in runfiles"
   echo "SKIPPED: mem_multiread_hold_test -- no case executed. NOT acceptance."
   exit 0
 fi

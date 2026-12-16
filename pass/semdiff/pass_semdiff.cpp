@@ -44,7 +44,7 @@ void Pass_semdiff::setup() {
                        "");
   m.add_label_optional("fflop",
                        "collapse every fluid flop into one Fflop cell on both sides first (graph/fflop.hpp): an instance "
-                       "of a fluid-flop module (Verilog fflop of ware/fluid, a Pyrope fluid stage's ___fstage_*/___fflop_* "
+                       "of a fluid-flop module (Verilog fflop of tech/rtl/fluid, a Pyrope fluid stage's ___fstage_*/___fflop_* "
                        "lambda, or \"fluid\" in the def or instance name) whose def lhd lec proves equivalent to fflop.v. "
                        "Default: on when the run does not save the libraries back (save=0, the --stats default)",
                        "");

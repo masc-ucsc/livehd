@@ -25,9 +25,7 @@ struct Select_options {
   uint32_t area_margin_pct = 0;
 };
 
-// The area tie tolerance of Policy::area, in um^2: it absorbs only floating
-// rounding of equal Liberty sums (an ASAP7 site is ~0.0146 um^2, a sky130 HD
-// site ~1.2 um^2).
+// The area tie tolerance of Policy::area, in um^2: it absorbs only floating rounding of equal Liberty sums.
 inline constexpr double kAreaTieUm2 = 1e-6;
 
 struct Select_context {

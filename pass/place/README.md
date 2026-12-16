@@ -36,20 +36,19 @@ The filenames are independent. For example, a routed run can save all four.
 lhd synth chip.v --top chip --workdir work \
   --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
   --set synth.wire_rc=rc.tcl --set synth.place=true --set synth.route=true \
-  --set synth.rcx=mapped.spef --set synth.place.rcs=placed.spef \
-  --set synth.gr.rcx=global.spef --set synth.dr.rcx=routed.spef
+  --set synth.map.spef=mapped.spef --set synth.place.spef=placed.spef \
+  --set synth.gr.spef=global.spef --set synth.dr.spef=routed.spef
 ```
 
-The four output keys also accept the prefix `lhd.synth.`. The alternate
-spelling `synth.place.rcx` selects the same output as `synth.place.rcs`.
+The four output keys also accept the prefix `lhd.synth.`.
 An external `synth.spef` is an input. Leave it unset when generating RC.
 
 | Output | Interconnect model | Matching design |
 |---|---|---|
-| `synth.rcx` | [rcpred](../../synth/bsyn/rcpred.md), using density and fanout before placement | Mapped Verilog before physical edits |
-| `synth.place.rcx` | Placed Steiner trees with local track demand | Placed DEF |
-| `synth.gr.rcx` | Assigned GCell edges with expected coupling between nets, plus pin access stubs | Global router handoff DEF |
-| `synth.dr.rcx` | Final routed metal, vias and adjacent-track coupling | Delivered routed DEF after sizing and hold repair |
+| `synth.map.spef` | [rcpred](../../synth/bsyn/rcpred.md), using density and fanout before placement | Mapped Verilog before physical edits |
+| `synth.place.spef` | Placed Steiner trees with local track demand | Placed DEF |
+| `synth.gr.spef` | Assigned GCell edges with expected coupling between nets, plus pin access stubs | Global router handoff DEF |
+| `synth.dr.spef` | Final routed metal, vias and adjacent-track coupling | Delivered routed DEF after sizing and hold repair |
 
 The global router assigns wires to horizontal and vertical GCell edges.
 Specific metals and vias become known during detailed routing. For an edge,
@@ -111,7 +110,7 @@ Add `--set synth.rcx_rules=process.rules` to the example above to use
 nominal-width OpenRCX calibration tables. Choose either this option or
 `synth.route.timing_coupling`. The deck uses LEF routing order, starting
 at metal 1. Keep `synth.wire_rc` for the synthesis and early resistance
-models and via resistance. Synthesis alone can combine `synth.rcx` and
+models and via resistance. Synthesis alone can combine `synth.map.spef` and
 `synth.rcx_rules` with the routing and cell LEFs. The deck calibrates
 [rcpred](../../synth/bsyn/rcpred.md#equation) while cell areas and fanout
 still supply the distance estimate.
@@ -1123,13 +1122,12 @@ before macro alignment. It accepts literal `make_tracks LAYER -x_offset N
 -x_pitch N -y_offset N -y_pitch N` records in microns, with comments and line
 continuations; it does not execute Tcl. Every record requires all four values.
 An explicit file replaces imported tracks. Otherwise an imported DEF grid is preserved.
-For an ASAP7 design without tracks, LiveHD uses its platform grid, including the
-seven M2 row phases, before legalization and DEF export. Other technologies
-without a platform grid fall back to LEF pitch and offset. File contents are
+Without imported tracks, LiveHD uses the [supplied policy](../../tech/README.md#optional-physical-policy)
+track patterns when present, then LEF pitch and offset. File contents are
 included in placement-cache identity. Tracks are exported in DEF and must be
 preserved by the downstream flow rather than regenerated after changing DIEAREA.
 This matters when platform track offsets differ from technology LEF offsets.
-At final placement, movable IO pins use the registered horizontal/vertical edge
+At final placement, movable IO pins use the supplied horizontal/vertical edge
 layers when both track grids are present, even without a native power grid.
 The handoff sizes and spaces the pin metal for routing; fixed IOs keep their
 supplied shapes and locations.
@@ -1310,7 +1308,7 @@ a number or `[x, y]`, and its `"halo"` also accepts `[x, y]`.
 
 After track alignment, the default macro legalizer checks whether a movable macro's halo leaves less than one usable row (top/bottom) or site (left/right) opposite a placed perimeter signal pin. It tries an inward move that preserves the routing phase, sizing local buffer space from the number of pins facing the macro. It skips blocked moves and keeps fixed macros and the selected power-grid alignment. This screens a common source of post-CTS placement failures; detailed placement and routing still require downstream checks.
 
-Final placement automatically anchors standard cells that span whole consecutive rows of their LEF site, such as GT2N flip-flops. The detailed router keeps those poses and seats the remaining movable cells. The macro stage leaves multi-row cell positions provisional. The default bus-order refinement and LegRoute's placement refinement rounds are skipped when movable multi-row cells need anchoring.
+Final placement automatically anchors standard cells that span whole consecutive rows of their LEF site. The detailed router keeps those poses and seats the remaining movable cells. The macro stage leaves multi-row cell positions provisional. The default bus-order refinement and LegRoute's placement refinement rounds are skipped when movable multi-row cells need anchoring.
 
 The `legalize` gate, edit mode and the terminal repair trials need legal cell sites: add `--set synth.place.legalize=true`. Without it (the default) the session lists them as unavailable. Pre-routing (`synth.place.preroute`, `synth.place.satlegalize.route`) requires it too.
 
@@ -1319,19 +1317,14 @@ With `--gui --set synth.route=true`, the `route` gate shows the placement before
 #### Native power grid
 
 A full placement with `synth.clock.tree=true` selects the power-grid strategy
-from the input LEFs when a registered power-grid profile matches. With other clock
+from a [LIBRARY LHD_POLICY property](../../tech/README.md#optional-physical-policy) with a grid in the input LEFs. With other clock
 flows, `--set synth.place.pg=auto` requests the native grid. `synth.place.pg=off`
 keeps grid construction external. The native grid includes handoff taps and uses the
 profile's supply layers, connections and strap dimensions. Followpin rails use the narrowest compatible edge pin among the one-row standard cells instantiated on each site. A site with no such instance uses the library masters for that site. Setting
 `synth.place.handoff.taps=false` suppresses automatic selection with native CTS.
 
-| Technology | Core strap layers | Default pitch on each layer (µm) |
-| --- | --- | --- |
-| ASAP7 | M5, M6 | 5.40, 5.40 |
-| Nangate45 | metal4, metal7 | 56.00, 30.00 |
-| SKY130HD | met4, met5 | 27.14, 27.20 |
-
-Pass an ordinary metadata file as a positional argument to tune the grid. This ASAP7
+Supply the layer names, pitch, spacing and tap master in the policy LEF.
+Pass an ordinary metadata file as a positional argument to tune the grid. This
 example changes the M5 pitch to 4.32 µm for one design.
 
 ```json
@@ -1660,7 +1653,7 @@ A centroid is a point that pulls its members during placement. It is a record of
  "position":{"mode":"at","x_um":120,"y_um":80},
  "layout":{"kind":"row","gap_x_um":0.5},
  "strength":0.1,
- "clock":{"drive":"BUFx4_ASAP7_75t_R","arrival_ps":140}}
+ "clock":{"drive":"clock_buffer","arrival_ps":140}}
 ```
 
 - `members` are instances of any kind (flops, cells, memories, macros), named relative to the scope, or other centroids (`{"centroid": id}`), which nest to any depth. A member lives in one centroid; `share` (0, 1] scales the part of its area that counts in the pull.
@@ -2315,7 +2308,7 @@ fatal on a fixed die/core. The grid starts at the lowest LEF routing metal with 
 routing metal when no such geometry is available. It follows the detailed router's eligible single-cut vias.
 The first reachable metal is the escape layer. `synth.place.legroute.route_escape` controls whether its tracks
 contribute through-wire capacity. `synth.route.layers=LOW:HIGH` bounds that capacity and detailed signal wires. Unset, the
-technology profile's signal metals bound them (ASAP7: M2 to M7, as ORFS; the LEF does not mark M8/M9 as power-only).
+supplied signal-layer policy bounds them when present. Otherwise the router uses the connected stack.
 With two routing metals, the estimate uses both, including when a pitch-only LEF supplies no vias.
 Capacity requires a horizontal and a vertical metal. With DEF TRACKS the grid uses supported patterns in each
 layer's preferred direction. Before TRACKS exist, it estimates their density from LEF pitch and offset. On a generated core the

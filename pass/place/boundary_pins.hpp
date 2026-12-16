@@ -8,7 +8,7 @@ inline constexpr double kBoundaryDisplacementRows = 75;
 struct Boundary_pin_options {
   bool enabled = false, split = true, order = false, align = false;
   unsigned iterations = 50;
-  // -1 = auto: kBoundaryDisplacementRows placement-row heights (asap7: 75 x 0.27 = 20.25 um)
+  // -1 = auto: kBoundaryDisplacementRows placement-row heights
   double max_displacement_um = -1;
   // With order: GP iterations at the original crossings before the bus order is chosen, so the order follows where
   // the settled cells pull (0 orders at once).

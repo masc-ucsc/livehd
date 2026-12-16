@@ -12,7 +12,7 @@ from memory_map import components
 from wire_fit import read_lef
 
 root = Path(os.environ["TEST_TMPDIR"])
-tech = Path("inou/lefdef/tests/data")
+tech = Path("tech/lhdfake2n/base")
 rtl = root / "m.v"
 rtl.write_text("""module m(input clk, input [2:0] a,b,c, input [3:0] d, input we, output [3:0] y,z,
 input [8:0] ra, wa, input [15:0] wd, output reg [15:0] q);
@@ -28,7 +28,7 @@ endmodule
 sdc = root / "m.sdc"
 sdc.write_text("create_clock -name clk -period 10 [get_ports clk]\n")
 flags = ["synth.mapper=bsyn", "synth.backsynth.rounds=0", "synth.covers=false", "synth.ware.direct=smallest",
-         f"synth.liberty={tech}/sky130hd.lib", f"synth.lef={tech}/sky130hd.tlef,{tech}/sky130hd.lef",
+         f"synth.liberty={tech}/cells.lib", f"synth.lef={tech}/tech.lef,{tech}/cells.lef",
          f"synth.sdc={sdc}", "synth.memory=sram", "synth.place=true",
          "synth.place.policy.fast=true", "synth.place.iterations=60", "synth.place.grid.density=8",
          "synth.place.macro.arrangement_search=false", "synth.place.macro.measure=true", "synth.place.legalize=true", "synth.place.legroute=false"]
@@ -74,7 +74,7 @@ _, held, released = read(place / "out.def")
 assert sram == held
 assert packed.keys() == released.keys() == read(control / "out.def")[2].keys()
 assert sum("._mem[" in name for name, master in packed) == 64
-masters = read_lef([tech / "sky130hd.lef", place.parent / "sram.lef"])
+masters = read_lef([tech / "cells.lef", place.parent / "sram.lef"])
 (_, master), (x, y) = sram
 w, h, _ = masters[master]
 rects = [(x, y, x + round(w * units), y + round(h * units))]

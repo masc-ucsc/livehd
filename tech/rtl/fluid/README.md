@@ -1,4 +1,4 @@
-# ware/fluid — fluid (valid/retry) flop RTL
+# tech/rtl/fluid — fluid (valid/retry) flop RTL
 
 Reference Verilog for LiveHD's fluid flop, the `Fflop` LGraph cell
 (`graph/cell.hpp`).

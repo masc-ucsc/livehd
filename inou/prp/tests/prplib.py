@@ -882,7 +882,7 @@ class PrpRunner:
         One relative spelling covers both cwds this harness runs in: the repo
         root and a bazel sh_test's runfiles root (`//inou/yosys:scripts` is a
         `deps` of every prp-equiv-* target, so both files are staged there).
-        lgcheck resolves its own yosys and ware/rtl include RELATIVE TO CWD, and
+        lgcheck resolves its own yosys and tech/rtl include RELATIVE TO CWD, and
         it is run from the pair's scratch dir, so pass the binary explicitly.
         """
         lgcheck = os.environ.get('LHD_LGCHECK') or 'inou/yosys/lgcheck'

@@ -24,7 +24,7 @@ protected:
     write("place/pcrs_clock.json", "{\"mode\":\"tree\"}");
     write("place/pcrs_clock.sdc", "set_propagated_clock [all_clocks]\n");
     write("place/preroute.json", "{\"accepted_nets\":1,\"vias\":2}");
-    write("place/power_grid.json", "{\"profile\":\"pg_asap7\",\"channels\":[]}");
+    write("place/power_grid.json", "{\"profile\":\"pg_fixture\",\"channels\":[]}");
     write("place/route_options.json", "{\"global_model\":\"auto\"}");
     write("place/sat_route_grid.json", "{\"bins_x\":128,\"horizontal\":[0.5]}");
     write("place/sat_route_guard.json", "{\"accepted\":true}");

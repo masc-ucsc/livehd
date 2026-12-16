@@ -284,8 +284,8 @@ Pin_access physical_pin_access(const Design& d, const Grid& g, const Pin& pin) {
     auto hi = int64_t(std::floor((across_hi - L.offset) / L.pitch));
     const auto middle = int64_t(std::llround(((across_lo + across_hi) / 2 - L.offset) / L.pitch));
     if (lo > hi) {
-      // A pin no wider than one wire (Sky130 SRAM pins: 0.30 um on met3, the wire width) holds a whole-width track only
-      // when one is centred on it. The nearest track stands for it; the detailed router jogs onto the pin.
+      // A pin no wider than one wire holds a whole-width track only when one is centred on it. The nearest track stands for
+      // it; the detailed router jogs onto the pin.
       lo = hi = middle;
     }
     const double track = g.track_coord(int(layer), std::clamp(middle, lo, hi));

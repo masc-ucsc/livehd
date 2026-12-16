@@ -327,7 +327,7 @@ cc_test(
     name = "signal_router_test",
     srcs = ["signal_router_test.cpp"],
     copts = COPTS,
-    deps = [":signal_router", ":routed_rc", "@googletest//:gtest_main"],
+    deps = ["//inou/lefdef:test_policy", ":signal_router", ":routed_rc", "@googletest//:gtest_main"],
 )
 
 cc_test(
@@ -350,14 +350,14 @@ cc_test(
     name = "power_grid_test",
     srcs = ["power_grid_test.cpp"],
     copts = COPTS,
-    deps = [":power_grid", "@googletest//:gtest_main"],
+    deps = ["//inou/lefdef:test_policy", ":power_grid", "@googletest//:gtest_main"],
 )
 
 cc_test(
     name = "power_grid_rules_test",
     srcs = ["power_grid_rules_test.cpp"],
     copts = COPTS,
-    deps = [":power_grid", "@googletest//:gtest_main"],
+    deps = ["//inou/lefdef:test_policy", ":power_grid", "@googletest//:gtest_main"],
 )
 
 cc_test(
@@ -371,7 +371,7 @@ cc_test(
     name = "power_grid_export_test",
     srcs = ["power_grid_export_test.cpp"],
     copts = COPTS,
-    deps = [":power_grid", "@googletest//:gtest_main", "@rapidjson"],
+    deps = ["//inou/lefdef:test_policy", ":power_grid", "@googletest//:gtest_main", "@rapidjson"],
 )
 
 cc_library(
@@ -1140,6 +1140,7 @@ cc_test(
     copts = COPTS,
     data = ["//inou/lefdef:test_data"],
     deps = [
+        "//inou/lefdef:test_policy",
         ":place",
         ":preroute",
         "//pass/opentimer:pass_opentimer",
@@ -1415,7 +1416,7 @@ cc_test(
     size = "small",
     srcs = ["legroute_grid_test.cpp"],
     copts = COPTS,
-    deps = [":legroute_test_frame", "@googletest//:gtest_main"],
+    deps = ["//inou/lefdef:test_policy", ":legroute_test_frame", "@googletest//:gtest_main"],
 )
 cc_test(
     name = "legroute_clock_test",
@@ -1435,7 +1436,7 @@ cc_test(
     size = "small",
     srcs = ["legroute_plan_test.cpp"],
     copts = COPTS,
-    deps = [":legroute_test_frame", "@googletest//:gtest_main", "@rapidjson"],
+    deps = ["//inou/lefdef:test_policy", ":legroute_test_frame", "@googletest//:gtest_main", "@rapidjson"],
 )
 cc_test(
     name = "legroute_failure_test",
@@ -1468,7 +1469,7 @@ cc_test(
     name = "satlegalize_test",
     srcs = ["satlegalize_test.cpp"],
     copts = COPTS,
-    deps = [":prects_networks", ":satlegalize", "@googletest//:gtest_main"],
+    deps = ["//inou/lefdef:test_policy", ":prects_networks", ":satlegalize", "@googletest//:gtest_main"],
 )
 
 cc_test(
@@ -1515,7 +1516,7 @@ cc_test(
     size = "small",
     srcs = ["routing_tracks_test.cpp"],
     copts = COPTS,
-    deps = [":place", "@googletest//:gtest_main"],
+    deps = ["//inou/lefdef:test_policy", ":place", "@googletest//:gtest_main"],
 )
 
 cc_library(
@@ -1630,7 +1631,7 @@ cc_test(
     name = "pin_escape_guard_test",
     srcs = ["pin_escape_guard_test.cpp"],
     copts = COPTS,
-    deps = [":signal_router", "@googletest//:gtest_main"],
+    deps = ["//inou/lefdef:test_policy", ":signal_router", "@googletest//:gtest_main"],
 )
 
 cc_test(

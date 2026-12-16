@@ -18,7 +18,7 @@ namespace livehd::liberty {
 // definition is kept, and a later different one is reported in `warnings`.
 //
 // The merged group keeps the header of the corner's first library and appends the groups of the others. A table
-// template another library defines under the same name with other axes (asap7 SEQ/SIMPLE: delay_template_7x7)
+// template another library defines under the same name with other axes
 // is renamed for that library, so each table keeps the axes its own library gave it.
 struct Liberty_source {
   std::string path, text;

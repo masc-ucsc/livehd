@@ -142,10 +142,8 @@ The sizer does not read them yet.
    the initial placement. All cells remain movable.
 4. Add an end-to-end case to [generator_smoke.py](generator_smoke.py),
    [adder_smoke.py](adder_smoke.py), [product_smoke.py](product_smoke.py)
-   or [memory_smoke.py](memory_smoke.py)
-   and compare timing on the same RTL. The [RTL directory](rtl/) also contains
-   the original Verilog models. The old `ware/rtl` path is a compatibility
-   symlink for runfiles and existing consumers.
+   or [memory_smoke.py](memory_smoke.py) and compare timing on the same RTL.
+   The original Verilog models live in [tech/rtl](../../tech/rtl/).
 
 ### Supported circuits
 

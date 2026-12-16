@@ -172,7 +172,7 @@ public:
   void set_si(std::shared_ptr<const std::vector<Si_coupling>> couplings, Si_options options = {});
   [[nodiscard]] const Si_statistics& si_statistics() const { return si_stats_; }
   [[nodiscard]] Engine::Hold_path worst_hold_path(uint32_t endpoint) { return engine_->worst_hold_path(endpoint); }
-  // Post-route hold repair (synth.route.hold_repair): per endpoint label (after an evaluate()), the physical driver labels
+  // Post-route hold repair (synth.dr.hold_repair): per endpoint label (after an evaluate()), the physical driver labels
   // of the nets its worst hold path may start from: the output pins of the launch flop of that path found in its fan-in cone
   // at most `depth` cells back; for a path from a port, the input port its earliest arrival starts at
   // (Engine::hold_port_origin), else every input port of the cone. Empty for an unknown label or an empty cone.

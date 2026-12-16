@@ -196,11 +196,8 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "in a synthesis-only run unless synth.place.virtual_buffers.realize=false); otherwise their fanout stays "
                        "a virtual buffer tree",
                        "false");
-  // A delay target is a BUDGET. ABC's own `&nf -D` is a no-op for the mapper
-  // (giaNf.c reads MapDelayTarget, which `-D` never writes), so without this the
-  // built-in flow always maps for MINIMUM delay -- which is right for a tight
-  // ASAP7 target and pure waste under a relaxed sky130 one, where the mapped
-  // region beats its clock by an order of magnitude and pays area for it.
+  // A delay target is a BUDGET. ABC's own `&nf -D` is a no-op for the mapper (giaNf.c reads MapDelayTarget, which `-D` never
+  // writes), so without this the built-in flow always maps for MINIMUM delay, wasting area under relaxed timing.
   m.add_label_optional("area_relax",
                        "max percent of measured timing SLACK to trade back for area: when the mapped region beats its "
                        "delay budget, pass.abc re-maps with ABC's `&nf -R <pct>` relaxation (a percentage of the "
@@ -218,14 +215,11 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "verbatim with {D}/{L}/{F}/{B} substituted). The candidate is kept only when it also meets the "
                        "budget with less SCL area. The timed comparison requires an NLDM Liberty",
                        "");
-  // ABC's SCL timer sees one region's combinational cone; the period OpenSTA
-  // checks also pays the launch flop's clk->Q and the capture flop's setup (69
-  // ps of a 400 ps ASAP7 period on br_arb_rr), so a region sized to the full
-  // period misses it by exactly that.
+  // ABC's SCL timer sees one region's combinational cone; the period OpenSTA checks also pays the launch flop's clk->Q and
+  // the capture flop's setup, so a region sized to the full period misses it by exactly that.
   m.add_label_optional("reg_margin",
                        "register overhead subtracted from `delay` to form a flop-bearing region's budget: `auto` = the "
-                       "mapped DFF cell's clk->Q + setup read off its Liberty timing tables (ASAP7 DFFHQNx1 57 ps, "
-                       "sky130 dfxtp_1 372 ps), a number = that many ps, 0 = no margin",
+                       "mapped DFF cell's clk->Q + setup from the Liberty tables, a number = that many ps, 0 = no margin",
                        "auto");
 
   m.add_label_optional("large_flow",

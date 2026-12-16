@@ -244,7 +244,7 @@ for d in "${DESIGNS[@]}"; do
     # in a wrapper, so neither run is initialized by name: the stimulus fills
     # every entry first, and any x left must match exactly.
     sim "$R" rtl0 tb_noinit.v "$OUT/$src"
-    sim "$R" cgen tb_noinit.v -I "$ROOT/ware/rtl" "$R"/v1/*.v
+    sim "$R" cgen tb_noinit.v -I "$ROOT/tech/rtl" "$R"/v1/*.v
     diff "$R/rtl0.txt" "$R/cgen.txt" > "$R/diff_cgen.txt" \
       || { head -4 "$R/diff_cgen.txt"; echo "FAIL: $top ($reader): lhd's emitted Verilog differs from the source"; exit 1; }
     nx=$(grep -c x "$R/rtl0.txt" || true)

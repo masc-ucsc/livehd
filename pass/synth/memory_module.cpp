@@ -88,7 +88,7 @@ fs::path memory_rtl_dir() {
     }
   }
   for (const auto& root : roots) {
-    auto dir = root / "ware/rtl";
+    auto dir = root / "tech/rtl";
     if (fs::is_regular_file(dir / "cgen_memory_1rd_1wr.v")) {
       return fs::absolute(dir);
     }
@@ -100,9 +100,9 @@ fs::path memory_rtl_dir() {
     if (!tried.empty()) {
       tried += ", ";
     }
-    tried += (root / "ware/rtl").string();
+    tried += (root / "tech/rtl").string();
   }
-  diag::err("pass.abc", "memory-rtl", "io").msg("could not locate ware/rtl/cgen_memory_*.v for memory lowering").note(std::format("probed: {}", tried)).fatal();
+  diag::err("pass.abc", "memory-rtl", "io").msg("could not locate tech/rtl/cgen_memory_*.v for memory lowering").note(std::format("probed: {}", tried)).fatal();
   return {};
 }
 
@@ -765,10 +765,10 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
           gu::create_const(*lowered, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_by_name(node, "async"));
           continue;
         }
-        // A synchronous reset is the entry's highest-priority write: D = rst ? lane : D (and it overrides the
-        // enable), so the mapper sees it inside the entry's next-state cone. The flop keeps no `initial`: on a
-        // reset flop it was the reset value, never a power-on value (one would keep the flop off the DFF cells). As a flop reset_pin it was applied
-        // outside that cone -- a whole-array clear folded into the reset mapped 25% larger on sky130hd.
+        // A synchronous reset is the entry's highest-priority write: D = rst ? lane : D (and it overrides the enable), so the
+        // mapper sees it inside the entry's next-state cone. The flop keeps no `initial`: on a reset flop it was the reset
+        // value, never a power-on value (one would keep the flop off the DFF cells). As a flop reset_pin it was applied
+        // outside that cone.
         auto q = node.get_driver_pin(0);
         auto din_sink = gu::setup_sink_by_name(node, "din");
         const auto din = din_sink.get_driver_pin();
@@ -793,9 +793,8 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
         if (en.is_invalid()) {
           next = mux(rst, data, lane_pin);
         } else {
-          // enable = en | rst, D = (en & !rst) ? din : lane: per entry, the shape a clear loop written as the
-          // lowest-priority write port lowers to (D = hit ? din : 0). A shared `rst ? lane : din` word instead
-          // fans out to every entry and mapped ~7% larger on asap7; dropping the enable pin mapped ~15% larger.
+          // enable = en | rst, D = (en & !rst) ? din : lane: per entry, the shape a clear loop written as the lowest-priority
+          // write port lowers to (D = hit ? din : 0). A shared `rst ? lane : din` word instead fans out to every entry.
           if (quiet.is_invalid()) {
             auto inv = gu::create_typed_node(*lowered, Ntype_op::Not);
             gu::setup_sink_pid(inv, 0).connect_driver(rst);
@@ -1067,12 +1066,12 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
                                   : tag + "becomes a macro");
       } else if (mode == Memory_fold::Auto) {
         // `many_ports` deliberately OVERRIDES memory_max_bits. It is a
-        // MACRO-REALIZABILITY fact, not a budget: ware/rtl ships cgen_memory_*
+        // MACRO-REALIZABILITY fact, not a budget: tech/rtl ships cgen_memory_*
         // only up to 4rd_2wr, so there is no macro for an over-3-port array and
         // keeping it native emits an instantiation of a module that does not
         // exist. Measured 2026-09-16: dropping this override made dino's
         // netlist reference `cgen_memory_4rd_32wr_nofwd`, which is not in
-        // ware/rtl -- an unsynthesizable netlist.
+        // tech/rtl -- an unsynthesizable netlist.
         //
         // The cost is real and is NOT fixed here: folding dino's 32x64 36-port
         // regfile bit-blasts it into ~15409 nodes, and because

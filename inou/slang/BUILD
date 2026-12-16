@@ -371,7 +371,7 @@ sh_test(
     data = [
         "tests/sv/async_reset_memory.v",
         "//lhd",
-        "//ware:cgen_memory_rtl",
+        "//tech:cgen_memory_rtl",
     ],
     # The optional event-level leg finds iverilog/vvp on PATH.
     env_inherit = ["PATH"],
@@ -388,7 +388,7 @@ sh_test(
     data = glob(["tests/async_reset_memory_align/*"]) + [
         "tests/async_reset_memory_align.py",
         "//lhd",
-        "//ware:cgen_memory_rtl",
+        "//tech:cgen_memory_rtl",
     ],
     # python3 for the declaration and certificate comparisons.
     env_inherit = ["PATH"],
@@ -448,7 +448,7 @@ sh_test(
     data = [
         "//lhd",
         "//tools:native_sim.py",
-        "//ware:cgen_memory_rtl",
+        "//tech:cgen_memory_rtl",
     ],
     # `lhd sim` finds the host C++ compiler (and LHD_EXTERNAL_SIM iverilog) on PATH.
     env_inherit = ["PATH"],

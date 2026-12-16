@@ -64,7 +64,7 @@ def main():
       "with remaining inputs, complements or constants (exact bounded search, every hit re-verified over all input "
       "assignments). The literal network is reported separately as 2:1 mux count; it is not charged to the DOMINO gate, "
       "because it settles in the otherwise idle first half. Selection and netlists are unchanged.</p>")
-    w("<p>Setup: lhdsuite Pyrope sources, <code>lhd synth --set synth.mapper=usyn</code>, asap7 at 1000&nbsp;ps, "
+    w("<p>Setup: lhdsuite Pyrope sources, <code>lhd synth --set synth.mapper=usyn</code>, "
       "<code>pass.satopt=false</code>, <code>pass.usyn.tmap_trials=1</code>, "
       "<code>pass.usyn.literal_stats=FILE</code>. DOMINO cost is usyn's proxy: formula transistors + 5 per Domino / 8 per "
       "DominoLatch.</p>")
@@ -124,7 +124,7 @@ def main():
         w("</table>")
 
     if any(t for _, _, t in cores):
-        w("<h2>(b) Technology-mapped cones (asap7, 1000 ps)</h2>")
+        w("<h2>(b) Technology-mapped cones</h2>")
         w("<p>Per region, the analyzed cells were emitted twice as standalone combinational networks -- as selected today, and "
           "as literal network + template -- and mapped with the same tmap. Cone-local: shared logic and the rest of the "
           "region are excluded.</p>")

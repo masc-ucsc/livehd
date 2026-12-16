@@ -34,8 +34,8 @@ settings = [
     "synth.covers=false",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
-    "synth.route.hold_max_area_frac=0.80",
-    "synth.route.hold_target_ps=25",
+    "synth.dr.hold_max_area_frac=0.80",
+    "synth.dr.hold_target_ps=25",
     "synth.backsynth.clock_balance=true",
     "synth.backsynth.calls=80",
     "synth.backsynth.work=4000000",
@@ -46,7 +46,7 @@ settings = [
 def search(rtl, work, limit, *args, success=True):
     link = work / "clock_fallback/selected"
     prior = link.resolve()
-    cmd = [compiler, "synth", "clock-fallback", rtl, "--top", source.stem, "--workdir", work, "--pass-limit", str(limit)]
+    cmd = [compiler, "synth", "clock-fallback", rtl, "--top", source.stem, "--workdir", work, "--set", f"synth.clock.fallback.pass_limit={limit}"]
     cmd.extend(item for setting in settings for item in ("--set", setting))
     proc = subprocess.run([*cmd, *args], cwd=root, capture_output=True, text=True, check=False)
     assert proc.stdout.strip(), proc.stderr
@@ -65,7 +65,7 @@ def search(rtl, work, limit, *args, success=True):
     return result
 
 
-trade = ["--set", "synth.route.hold_keep_wns=false"]
+trade = ["--set", "synth.dr.hold_keep_wns=false"]
 if sys.argv[1:] == ["policy"]:
     # A fresh workdir for each policy isolates the hold change from prior placement.
     cold = search(source, root / "repair", 1, *trade)
@@ -73,7 +73,7 @@ if sys.argv[1:] == ["policy"]:
     assert not keep["physical_hit"] and keep["setup_ps"] > 0 and keep["hold_ps"] >= 10
     assert len(keep["gate_members"]) == 1 and keep["pulse_checks"] == 133
     # Changing only the acceptance threshold must recheck the warm result.
-    strict = search(source, root / "repair", 1, *trade, "--hold-ps", "1000", success=False)
+    strict = search(source, root / "repair", 1, *trade, "--set", "synth.clock.fallback.hold_ps=1000", success=False)
     (failed,) = strict["trials"]
     assert failed["physical_hit"] and failed["reject"] == ["hold"]
     assert failed["sha256"]["route/routed.def"] == keep["sha256"]["route/routed.def"]

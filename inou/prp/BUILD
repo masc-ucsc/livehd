@@ -983,7 +983,7 @@ _PRPLEC_GROUPED = [
 #
 # This tier — and ONLY this tier — then asks a SECOND engine the same question:
 # `inou/yosys/lgcheck` (yosys equiv) on the two Verilog TEXTS, which is what the
-# `//inou/yosys:scripts` dep below stages (lgcheck + yosys2 + ware/rtl). It
+# `//inou/yosys:scripts` dep below stages (lgcheck + yosys2 + tech/rtl). It
 # catches the one failure mode no native-side test can: a native LEC that
 # reports PROVEN while checking nothing. A yosys REFUTATION fails the target;
 # an inconclusive or spent-budget result is tolerated (yosys' SAT does not

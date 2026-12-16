@@ -5,10 +5,11 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 
 root = Path(os.environ["TEST_TMPDIR"])
-data = Path("inou/lefdef/tests/data")
+data = Path("tech/lhdfake2n/base")
 source = root / "chip.v"
 source.write_text("""
 module chip(input clk, input [7:0] a, b, output reg [8:0] y);
@@ -26,8 +27,8 @@ sdc.write_text("create_clock -name clk -period 5 [get_ports clk]\n")
 def run(name, *settings, steps=()):
     work = root / name
     cmd = ["lhd/lhd", "synth", str(source), "--top", "chip", "-q", "--workdir", str(work),
-           "--set", f"synth.liberty={data}/sky130hd.lib",
-           "--set", f"synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef"]
+           "--set", f"synth.liberty={data}/cells.lib",
+           "--set", f"synth.lef={data}/tech.lef,{data}/cells.lef"]
     if "synth.timing=false" not in settings:
         cmd.extend(["--set", f"synth.sdc={sdc}"])
     for setting in settings:
@@ -70,56 +71,75 @@ def check(path):
 
 
 syn, untimed, place, gr, dr = [root / (stage + ".spef") for stage in ("syn", "untimed", "place", "gr", "dr")]
-initial = run("mapped", f"lhd.synth.rcx={syn}")
+initial = run("mapped", f"lhd.synth.map.spef={syn}")
 assert initial["parasitics"]["model"] == "rcpred"
 assert check(syn)[0] == initial["parasitics"]["nets"]
-run("off", "synth.timing=false", f"synth.rcx={untimed}")
+
+
+def replay_mapped():
+    report = root / "replay.json"
+    subprocess.run([Path("lhd/lhd").resolve(), "synth", "--result-json", report, "-q"], cwd=root / "mapped/synth", check=True)
+    result = json.loads(report.read_text())
+    assert str(syn) in result["outputs"]
+    return result["recipe"][0].startswith("synth: up to date")
+
+
+original = syn.read_bytes()
+assert replay_mapped()
+syn.write_text("stale output\n")
+assert not replay_mapped() and syn.read_bytes() == original
+syn.unlink()
+assert not replay_mapped() and syn.read_bytes() == original
+assert replay_mapped()
+run("off", "synth.timing=false", f"synth.map.spef={untimed}")
 # Timing-driven mapping can select different buffers. Check each netlist
 # independently and require repeatable estimates for the same mapped input.
 assert check(untimed)[0] > 0
 repeat = root / "repeat.spef"
-run("repeat", f"synth.rcx={repeat}")
+run("repeat", f"synth.map.spef={repeat}")
 assert repeat.read_bytes() == syn.read_bytes()
 fit = root / "slow.json"
 fit.write_text('{"r_ohm_per_track":100}')
-slow = run("slow", f"synth.wire_fit={fit}", f"synth.rcx={repeat}")
+slow = run("slow", f"synth.wire_fit={fit}", f"synth.map.spef={repeat}")
 assert slow["setup_summary"]["worst_setup"]["slack_ps"] < initial["setup_summary"]["worst_setup"]["slack_ps"]
 physical = ["synth.place=true", "synth.place.iterations=80", "synth.place.grid.density=8"]
-placed = run("placed", *physical, f"synth.place.rcx={place}")
+placed = run("placed", *physical, f"synth.place.spef={place}")
 assert placed["parasitics"]["model"] == "placement_flute"
 assert check(place)[0] == placed["parasitics"]["nets"]
-global_only = run("global", *physical, f"synth.gr.rcx={gr}")
+global_only = run("global", *physical, f"synth.gr.spef={gr}")
 assert global_only["parasitics"]["model"] == "global_route_gcell"
 global_nets, expected_pairs = check(gr)
 assert global_nets == global_only["parasitics"]["nets"] and expected_pairs
 # A previous SPEF at the requested output path must not change the restart key.
 checkpoint = root / "checkpoint.spef"
-run("checkpoint", *physical, "synth.route=true", f"synth.gr.rcx={checkpoint}", steps=("--until", "global_router"))
+run("checkpoint", *physical, "synth.route=true", f"synth.gr.spef={checkpoint}", steps=("--until", "global_router"))
 assert check(checkpoint)[0]
 checkpoint.write_text("stale output\n")
-run("checkpoint", *physical, "synth.route=true", f"synth.gr.rcx={checkpoint}", steps=("--from", "global_router", "--until", "global_router"))
+run("checkpoint", *physical, "synth.route=true", f"synth.gr.spef={checkpoint}", steps=("--from", "global_router", "--until", "global_router"))
 assert check(checkpoint)[0]
 # The per-metal profile must reach both estimates even without detailed routing.
+metals = re.findall(r"^LAYER (\S+)\n  TYPE ROUTING ;\n.*?^  WIDTH (\S+) ;", (data / "tech.lef").read_text(), re.M | re.S)
+assert metals
 uncoupled = root / "uncoupled.json"
 uncoupled.write_text(json.dumps({"layers": {
     layer: {"ground_ff_um": 0.1, "coupling_ff_um": 0.0}
-    for layer in ["li1", "met1", "met2", "met3", "met4", "met5"]
+    for layer, _ in metals
 }}))
 profile = f"synth.route.timing_coupling={uncoupled}"
-plain_place = run("plain_place", *physical, profile, f"synth.place.rcx={repeat}")
+plain_place = run("plain_place", *physical, profile, f"synth.place.spef={repeat}")
 assert plain_place["parasitics"]["identity"] != placed["parasitics"]["identity"]
 assert repeat.read_bytes() != place.read_bytes()
-plain_gr = run("plain_gr", *physical, profile, f"synth.gr.rcx={repeat}")
+plain_gr = run("plain_gr", *physical, profile, f"synth.gr.spef={repeat}")
 assert plain_gr["parasitics"]["identity"] != global_only["parasitics"]["identity"]
 assert not check(repeat)[1]
 final = run("route", *physical, "synth.route=true", f"lhd.synth.place.rcs={place}",
-            f"lhd.synth.gr.rcx={gr}", f"lhd.synth.dr.rcx={dr}")
+            f"lhd.synth.gr.spef={gr}", f"lhd.synth.dr.spef={dr}")
 assert final["parasitics"]["model"] == "detailed_route_rcx"
 assert not check(place)[1] and check(gr)[1]
 assert place.read_bytes() != gr.read_bytes()
 count, pairs = check(dr)
 assert count == final["parasitics"]["nets"] and pairs
-run("untimed_route", *physical, "synth.timing=false", "synth.route=true", f"synth.dr.rcx={untimed}")
+run("untimed_route", *physical, "synth.timing=false", "synth.route=true", f"synth.dr.spef={untimed}")
 assert check(untimed)[1]
 assert not (root / "untimed_route/synth/timing.json").exists()
 
@@ -127,18 +147,20 @@ assert not (root / "untimed_route/synth/timing.json").exists()
 rules = root / "test.rules"
 with rules.open("w") as f:
     print("Extraction Rules for OpenRCX\nDensityModel 0", file=f)
-    for i, width in enumerate((.17, .14, .14, .30, .30, 1.60), 1):
+    for i, (_, width) in enumerate(metals, 1):
         print(f"Metal {i} RESOVER 0\nDIST count 1 width {width}\n0 0 0 0.001\nEND DIST", file=f)
         print(f"Metal {i} OVER 0\nDIST count 2 width {width}\n0.1 0.0001 0.00002 0\n2 0 0.00005 0\nEND DIST", file=f)
     print("END DensityModel 0", file=f)
-deck_syn = run("deck_syn", f"synth.rcx_rules={rules}", f"synth.rcx={repeat}")
+deck_syn = run("deck_syn", f"synth.rcx_rules={rules}", f"synth.map.spef={repeat}")
 assert deck_syn["parasitics"]["model"] == "rcpred"
 assert check(repeat)[0] == deck_syn["parasitics"]["nets"]
 assert repeat.read_bytes() != syn.read_bytes()
 deck_fit = json.loads((root / "deck_syn/synth/wire_fit.json").read_text())
 assert deck_fit["k_turn"] == 1 and deck_fit["access_tracks"] == 4
+# Clock planning can use the same deck without requesting a signal SPEF.
+run("deck_clock", *physical, "synth.clock.tree.rcx=true", f"synth.rcx_rules={rules}")
 calibrated = run("deck", *physical, "synth.route=true", f"lhd.synth.rcx_rules={rules}",
-                 f"synth.place.rcx={place}", f"synth.gr.rcx={gr}", f"synth.dr.rcx={repeat}")
+                 f"synth.place.spef={place}", f"synth.gr.spef={gr}", f"synth.dr.spef={repeat}")
 assert check(place)[0] and check(gr)[1] and check(repeat)[1]
 assert calibrated["parasitics"]["model"] == "detailed_route_rcx"
 assert calibrated["parasitics"]["identity"] != final["parasitics"]["identity"]
@@ -157,8 +179,8 @@ module chip(input clk, input [15:0] a, b, c, output reg [16:0] y, output reg p);
   end
 endmodule
 """)
-fast = run("regions", f"synth.rcx={syn}")
-opentimer = run("opentimer", "synth.timing.engine=opentimer", f"synth.rcx={repeat}")
+fast = run("regions", f"synth.map.spef={syn}")
+opentimer = run("opentimer", "synth.timing.engine=opentimer", f"synth.map.spef={repeat}")
 assert opentimer["parasitics"]["model"] == "rcpred"
 assert opentimer["parasitics"]["identity"] == fast["parasitics"]["identity"]
 
@@ -171,6 +193,6 @@ module chip(input clk, we, input [4:0] r, w, input [7:0] d, output [7:0] y);
   assign y = mem[r];
 endmodule
 """)
-regfile = run("regfile", "synth.memory=flops", f"synth.rcx={repeat}")
+regfile = run("regfile", "synth.memory=flops", f"synth.map.spef={repeat}")
 assert check(repeat)[0] == regfile["parasitics"]["nets"]
 assert "__lhdmem_" in repeat.read_text()

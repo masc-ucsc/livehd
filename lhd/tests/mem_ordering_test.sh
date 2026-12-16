@@ -101,8 +101,8 @@ check 'ordering="none"'     ':[ordering="none"]'    0 3
 # The shipped wrapper must actually CARRY the UNDEF parameter — an override
 # against a module that lacks it is a hard elaboration error in every reader, so
 # a wrapper/cgen skew would surface far from here.
-if ! grep -q 'UNDEF' ware/rtl/cgen_memory_2rd_1wr.v 2>/dev/null; then
-  echo "FAIL: ware/rtl/cgen_memory_2rd_1wr.v has no UNDEF parameter but cgen emits .UNDEF()"
+if ! grep -q 'UNDEF' tech/rtl/cgen_memory_2rd_1wr.v 2>/dev/null; then
+  echo "FAIL: tech/rtl/cgen_memory_2rd_1wr.v has no UNDEF parameter but cgen emits .UNDEF()"
   rc=1
 else
   echo "ok: shipped wrapper carries UNDEF"
@@ -125,7 +125,7 @@ else
 fi
 
 # Same-address multi-write forwarding priority. Every model that resolves a
-# collision must agree that the LAST program write wins: the ware/rtl wrappers
+# collision must agree that the LAST program write wins: the tech/rtl wrappers
 # (chain checks high->low), cgen_sim (ascending overwrite), the lec encoder
 # (ascending STORE fold) and pass.abc/mem_lower (ascending mux fold, whose
 # outermost mux is the winner). mem_lower disagreed until 2026-07-27 — it folded

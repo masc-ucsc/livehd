@@ -60,7 +60,7 @@ settings = [
     "place.iterations=80",
     "place.grid.density=8",
     "place.pcrs.reset_pipeline=false",
-    "route.hold_max_area_frac=0.80",
+    "dr.hold_max_area_frac=0.80",
     "backsynth.replay=off",
     "place.area_restarts=0",
 ]

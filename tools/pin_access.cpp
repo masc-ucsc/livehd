@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // Diagnostic access enumeration on a complete physical frame, not a pre-router.
+#include "tools/frame_policy.hpp"
 #include "inou/lefdef/pin_access.hpp"
 
 #include <algorithm>
@@ -45,7 +46,7 @@ int main(int argc, char** argv) {
     }
     const auto tech = ph::read_lef(lefs);
     const auto fp = ph::read_def(def);
-    const auto& access = ph::resolve_tech_profile(tech).route.access;
+    const auto access = livehd::routing::frame_policy(tech, fp).access;
     std::set<std::string> requested(instances.begin(), instances.end());
     if (requested.size() != instances.size() || requested.contains("")) {
       throw std::invalid_argument("empty or duplicate instance");

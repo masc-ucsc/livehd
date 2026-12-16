@@ -5,10 +5,12 @@ import os
 from pathlib import Path
 
 from compare import measure
+from tech.lhdfake2n.generate import HEADER, catalog, liberty
 
 
-def pair(name, pins, functions, forbidden=False):
-    cell = f"cell({name}) {{ area: 1;\n"
+def pair(name, pins, functions, forbidden=False, delay=0.02):
+    # The added cells occupy one synthetic site. Delays use the catalog's ns unit.
+    cell = f"cell({name}) {{ area: 0.008;\n"
     if forbidden:
         cell += "dont_use: true;\n"
     for pin in pins:
@@ -18,16 +20,22 @@ def pair(name, pins, functions, forbidden=False):
         for pin in pins:
             cell += f'timing() {{ related_pin: "{pin}"; timing_sense: non_unate;\n'
             for table in ["cell_rise", "cell_fall", "rise_transition", "fall_transition"]:
-                cell += f'{table}(ware_test) {{ values("0.1, 0.2", "0.2, 0.3"); }}\n'
+                cell += f'{table}(ware_test) {{ values("{delay}, {2 * delay}", "{2 * delay}, {3 * delay}"); }}\n'
             cell += "}\n"
         cell += "}\n"
     return cell + "}\n"
 
 
 root = Path(os.environ["TEST_TMPDIR"])
-base = Path("inou/lefdef/tests/data/sky130hd.lib")
+# Restrict the base to single-output gates so only the supplied pairs
+# can implement half and full adders. The clear-only variant tests reset ties.
+cells = {cell.name: cell for cell in catalog("base")}
+gates = ["T0", "T1", "I32", "B17", "NAND2", "NOR2", "XOR2"]
+logic = "\n".join([HEADER, *(liberty(cells[name]) for name in gates)])
+base = root / "base.lib"
+base.write_text(logic + "\n" + liberty(cells["FD"]) + "\n}\n")
 lib = root / "test.lib"
-text = base.read_text().rstrip()[:-1] + """
+tables = """
 lu_table_template(ware_test) {
   variable_1: input_net_transition;
   variable_2: total_output_net_capacitance;
@@ -38,12 +46,14 @@ lu_table_template(ware_test) {
 # A single-output library with only clearable registers. A plain write or
 # synchronous read requires the otherwise unused active-low clear to be high.
 single = root / "single.lib"
-single.write_text(text.replace('ff ("IQ","IQ_N") {', 'pin (RN) { direction: input; } ff ("IQ","IQ_N") { clear: "!RN";')
+single.write_text(logic + "\n" + liberty(cells["FDR"]) + tables
                   + pair("combine", "pqr", [("w", "p | (q & r)")]) + "}\n")
+text = base.read_text().rstrip()[:-1] + tables
 half = [("hi", "x & y"), ("lo", "x ^ y")]
 full = [("par", "!(x ^ y ^ z)"), ("next", "!((x&y)|(y&z)|(x&z))")]
 text += pair("forbidden", "xy", half, True)
-text += pair("two", "xy", half)
+# A slow half-adder carry gives lookahead a speed advantage over ripple.
+text += pair("two", "xy", half, delay=0.08)
 text += pair("three", "zxy", full)
 no_lookahead = root / "pairs_only.lib"
 no_lookahead.write_text(text + "}\n")

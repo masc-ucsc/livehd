@@ -227,7 +227,7 @@ def main():
     ap.add_argument('--work', default='/tmp/v2v_diff')
     ap.add_argument('--gen-incdir', action='append', default=[],
                     help="include dir for the GENERATED side; LiveHD's emission `\u0060include`s its own "
-                         "memory library, so this normally needs <livehd>/ware/rtl (repeatable)")
+                         "memory library, so this normally needs <livehd>/tech/rtl (repeatable)")
     args = ap.parse_args()
 
     if args.cycles <= 0:
@@ -239,7 +239,7 @@ def main():
         return 77
 
     if not args.gen_incdir:
-        default_rtl = os.path.join(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), *['..'] * 4)), 'ware', 'rtl')
+        default_rtl = os.path.join(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), *['..'] * 4)), 'tech', 'rtl')
         if os.path.isdir(default_rtl):
             args.gen_incdir = [default_rtl]
 
@@ -292,7 +292,7 @@ def main():
             # modules, every one of them a build failure.
             #   78 = the GENERATED model would not build. Usually a submodule
             #        LiveHD instantiates but did not emit (its own
-            #        ware/rtl/cgen_memory_*.v library).
+            #        tech/rtl/cgen_memory_*.v library).
             #   79 = the ORIGINAL would not build STANDALONE. Usually a
             #        PARAMETERIZED module: LiveHD emits it post-elaboration with
             #        resolved widths, while the original at its default

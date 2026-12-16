@@ -10,7 +10,7 @@ from compare_spef import index, read
 from fit_ware import fit, local, samples
 
 root = Path(os.environ["TEST_TMPDIR"])
-tech = Path("inou/lefdef/tests/data")
+tech = Path("tech/lhdfake2n/base")
 source = root / "bank.v"
 source.write_text("""
 module m(input clk, we, input [2:0] a, b, input [7:0] d, output [7:0] y);
@@ -31,8 +31,8 @@ def predict(name, *args):
     work = root / name
     cmd = ["lhd/lhd", "synth", str(source), "--top", "m", "-q", "--workdir", str(work)]
     for flag in ("synth.mapper=bsyn", "synth.memory=flops", "synth.covers=false", "synth.ware.direct=smallest",
-                 f"synth.sdc={sdc}", f"synth.lef={tech}/sky130hd.tlef,{tech}/sky130hd.lef",
-                 f"synth.liberty={tech}/sky130hd.lib", f"synth.rcx={spef}", *args):
+                 f"synth.sdc={sdc}", f"synth.lef={tech}/tech.lef,{tech}/cells.lef",
+                 f"synth.liberty={tech}/cells.lib", f"synth.map.spef={spef}", *args):
         cmd.extend(["--set", flag])
     subprocess.run(cmd, check=True)
     if args:

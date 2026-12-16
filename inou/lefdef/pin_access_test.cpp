@@ -1,4 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "inou/lefdef/tests/policy.hpp"
 #include "pin_access.hpp"
 
 #include <algorithm>
@@ -51,12 +52,12 @@ Floorplan frame() {
   f.components.push_back({"u0", "cell", place});
   return f;
 }
-const Pin_access_layers& asap7_access() { return tech_profile("asap7").route.access; }
+const Pin_access_layers& staggered_access() { return fixture::profile("staggered").route.access; }
 }  // namespace
 TEST(PinAccess, FitsLowerPinAndBuildsMinimumAreaOnTrackEscape) {
   const auto tech = technology();
   const auto fp = frame();
-  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, asap7_access());
+  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, staggered_access());
   ASSERT_EQ(r.points.size(), 6);
   EXPECT_FALSE(r.exhausted);
   for (const auto& p : r.points) {
@@ -78,7 +79,7 @@ TEST(PinAccess, WidthMapSelectsNondefaultViaAcrossAdjacentPinShapes) {
       {.018, .018},
       "Mapped", false, false
   });
-  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, asap7_access());
+  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, staggered_access());
   ASSERT_FALSE(r.points.empty());
   for (const auto& p : r.points) {
     EXPECT_EQ(p.via, "Mapped");
@@ -87,7 +88,7 @@ TEST(PinAccess, WidthMapSelectsNondefaultViaAcrossAdjacentPinShapes) {
 TEST(PinAccess, UnrelatedViaLayersPreserveAccessCandidatesAndBudgets) {
   auto tech = technology();
   const auto fp = frame();
-  const auto before = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 6, asap7_access());
+  const auto before = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 6, staggered_access());
   tech.layers["M3"] = tech.layers.at("M1");
   tech.routing_layers.push_back("M3");
   tech.cut_layers["V2"] = tech.cut_layers.at("V1");
@@ -96,7 +97,7 @@ TEST(PinAccess, UnrelatedViaLayersPreserveAccessCandidatesAndBudgets) {
       {"M3", {-.014, -.009, .014, .009}},
       {"V2", {-.009, -.009, .009, .009}}
   };
-  const auto after = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 6, asap7_access());
+  const auto after = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 6, staggered_access());
   ASSERT_FALSE(before.points.empty());
   ASSERT_EQ(before.points.size(), after.points.size());
   EXPECT_EQ(before.examined, after.examined);
@@ -117,7 +118,7 @@ TEST(PinAccess, ForeignMetalAndCutsRemoveOnlyAffectedCandidates) {
       {"M2", {1050, 1036, 1100, 1054}},
       {"V1", {1018, 1072, 1036, 1090}}
   };
-  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", obstacles, Signal_metal_rules(tech, fp), 1000, asap7_access());
+  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", obstacles, Signal_metal_rules(tech, fp), 1000, staggered_access());
   ASSERT_EQ(r.points.size(), 4);
   for (const auto& p : r.points) {
     EXPECT_NE(p.y, 1045);
@@ -131,13 +132,13 @@ TEST(PinAccess, PinUnionDoesNotCreateFalseGapsOrFillRealHoles) {
       {"M1", {.018, .027, .036, .134}},
       {"M1", {.018, .134, .036, .243}}
   };
-  auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, asap7_access());
+  auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, staggered_access());
   EXPECT_EQ(r.points.size(), 6);
   tech.macros["cell"].pins["A"].shapes = {
       {"M1", {.018, .027, .036, .110}},
       {"M1", {.018, .112, .036, .243}}
   };
-  r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, asap7_access());
+  r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, staggered_access());
   EXPECT_EQ(r.points.size(), 5);
   EXPECT_TRUE(std::none_of(r.points.begin(), r.points.end(), [](const auto& p) { return p.y == 1117; }));
 }
@@ -148,20 +149,20 @@ TEST(PinAccess, MirroringAndUnsupportedInputs) {
       {"M1", {.018, .027, .036, .207}}
   };
   fp.components[0].place.orientation = Orientation::FS;
-  auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, asap7_access());
+  auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, staggered_access());
   ASSERT_EQ(r.points.size(), 5);
   EXPECT_EQ(r.points.front().y, 1081);
   tech.cut_layers["V1"].unsupported.insert("qualified SPACING");
-  r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, asap7_access());
+  r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, staggered_access());
   EXPECT_TRUE(r.points.empty());
   EXPECT_TRUE(r.rejected.contains("unsupported V1 cut rules"));
 }
 TEST(PinAccess, BudgetBoundsEnumeration) {
   const auto tech = technology();
   const auto fp = frame();
-  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 6, asap7_access());
+  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 6, staggered_access());
   EXPECT_LE(r.examined, 6);
-  const auto limited = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 5, asap7_access());
+  const auto limited = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 5, staggered_access());
   EXPECT_TRUE(limited.exhausted);
   EXPECT_LE(limited.examined, 5);
 }
@@ -172,14 +173,14 @@ TEST(PinAccess, WidePinUsesTrackCrossingsAndCenter) {
       {"M1", {.018, .027, .090, .243}}
   };
   fp.tracks.push_back({"X", "M1", 1027, 2, 36});
-  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, asap7_access());
+  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, staggered_access());
   ASSERT_EQ(r.points.size(), 18);
   EXPECT_EQ(r.examined, 18);
   for (const auto& p : r.points) {
     EXPECT_TRUE(p.x == 1027 || p.x == 1054 || p.x == 1063);
   }
   fp.tracks.back().step = 0;
-  const auto bad = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, asap7_access());
+  const auto bad = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, staggered_access());
   EXPECT_TRUE(bad.points.empty());
   EXPECT_TRUE(bad.rejected.contains("unsupported M1 tracks"));
 }
@@ -194,8 +195,8 @@ TEST(PinAccess, IndexedAndFullScanChecksAgreeAndSameNetCutsStillBlock) {
   Routing_occupancy index(64);
   index.insert({obstacles[0], "foreign"});
   index.insert({obstacles[1], "self"});
-  const auto flat = enumerate_pin_access(tech, fp, fp.components[0], "A", obstacles, rules, 1000, asap7_access());
-  const auto indexed = enumerate_pin_access(tech, fp, fp.components[0], "A", index, rules, 1000, "self", asap7_access());
+  const auto flat = enumerate_pin_access(tech, fp, fp.components[0], "A", obstacles, rules, 1000, staggered_access());
+  const auto indexed = enumerate_pin_access(tech, fp, fp.components[0], "A", index, rules, 1000, "self", staggered_access());
   ASSERT_EQ(indexed.points.size(), flat.points.size());
   EXPECT_EQ(indexed.rejected, flat.rejected);
   for (size_t i = 0; i < flat.points.size(); ++i) {
@@ -211,7 +212,7 @@ TEST(PinAccess, DefViaCannotShadowValidatedLefTemplate) {
       "VIA12", {{"M1", {-100, -100, 100, 100}}, {"M2", {-100, -100, 100, 100}}, {"V1", {-50, -50, 50, 50}}},
        {}
   });
-  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, asap7_access());
+  const auto r = enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, staggered_access());
   EXPECT_TRUE(r.points.empty());
   EXPECT_EQ(r.rejected.at("DEF overrides LEF access via"), 1);
 }

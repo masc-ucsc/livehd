@@ -24,9 +24,7 @@ struct Route_rc_pin {
 // The routed metal centerlines of every net of a floorplan, per line (layer, horizontal, cross coordinate in DBU): spans
 // sorted by their low end, with the index of their net in Floorplan::nets. The input of the coupling-aware wire
 // capacitance: with Route_technology_rc::coupling_ff_um and these tracks, a wire's capacitance per micron is its layer's
-// ground part plus the coupling part times the occupied fraction of its two adjacent tracks (0 to 2). On ASAP7 the
-// constant layer C of the platform file is 0.87 to 1.36 times RCX's on routed nets (dense sha3 to sparse liteeth); the
-// occupancy model is within 3% on six designs.
+// ground part plus the coupling part times the occupied fraction of its two adjacent tracks (0 to 2).
 struct Route_tracks {
   struct Line {
     std::vector<std::tuple<int64_t, int64_t, uint32_t>> spans;  // lo, hi, net index

@@ -518,8 +518,8 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
     return "warpspace (density warp of FP centroids, macro pulls and terminal cell targets) was removed; drop the setting";
   }
   if (method == "synth" && flag == "route.time_limit") {
-    return "no routed result may depend on time (owner rule 2026-12-02): use --set synth.route.work_limit=<search "
-           "expansions> for a deterministic cap (2,000,000 expansions per old CPU second) or synth.route.watchdog_s=<s> "
+    return "no routed result may depend on time (owner rule 2026-12-02): use --set synth.dr.work_limit=<search "
+           "expansions> for a deterministic cap (2,000,000 expansions per old CPU second) or synth.dr.watchdog_s=<s> "
            "for a livelock guard that fails the run";
   }
   if (method == "synth" && (flag == "place.legroute.stop_short" || flag == "route.short_route_anyway")) {

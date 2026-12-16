@@ -113,7 +113,7 @@ local repository override; do not edit Bazel's fetched external copies.
 - `pass/abc/`: the ABC backend and `pass.abc` — the only synthesis code that includes or calls ABC
 - `pass/usyn/`: native register-rooted XAG synthesis (`pass.usyn`, `synth.mapper=usyn`), including logical region reuse; independent of ABC except optional technology mapping through the ABC provider
 - `pass/tmap/`: the native technology mapper (priority cuts, NP matching against Liberty, delay then area rounds); no ABC. Registers the `native` mapping and cone providers (`pass.usyn.tmap=native`, opt-in); see `pass/tmap/README.md`
-- `ware/rtl/`: Memory RTL modules (`cgen_memory_*.v`, `cgen_memory_multiclock_*.v`)
+- `tech/rtl/`: Memory RTL modules (`cgen_memory_*.v`, `cgen_memory_multiclock_*.v`)
 
 ## Tree library
 
@@ -326,7 +326,7 @@ false loop is a structural repair, not a default, and stays.)
 ### Memory cell types
 - Modern Yosys produces `$mem_v2` (not `$mem`). Match both: `cell->type == "$mem" || cell->type == "$mem_v2"`.
 - Do NOT use `strncmp("$mem", 4)` — it catches `$memrd`/`$memwr`/`$meminit` which have different port structures.
-- Memory RTL modules are in `ware/rtl/cgen_memory_*.v`. The `multiclock` variants have per-port clock inputs instead of a shared `clk`.
+- Memory RTL modules are in `tech/rtl/cgen_memory_*.v`. The `multiclock` variants have per-port clock inputs instead of a shared `clk`.
 
 ### Never modify a driver while it is executing
 

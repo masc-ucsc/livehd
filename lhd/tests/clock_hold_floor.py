@@ -49,15 +49,15 @@ def run(margin, edit, winner, rcx=False):
         f"synth.place.iterations={70 if rcx else 41}",
         "synth.place.grid.density=8",
         "synth.place.pcrs.reset_pipeline=false",
-        "synth.route.hold_max_area_frac=0.8",
+        "synth.dr.hold_max_area_frac=0.8",
         f"synth.clock.tree.skew_hold_margin_ps={margin}",
     ]
     # After the polarity edit, keep and bypass bracket the 9 ps reserve.
     # The limiting pin differs from the one that loses both edge margins.
     reserve = "9" if edit else "5"
-    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--plan-first", "--hold-ps", reserve]
+    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--set", "synth.clock.fallback.plan_first=true", "--set", f"synth.clock.fallback.hold_ps={reserve}"]
     if rcx:
-        cmd.append("--rcx")
+        cmd.extend(["--set", "synth.dr.spef=winner.spef"])
     proc = subprocess.run(
         cmd + [arg for flag in settings for arg in ("--set", flag)], cwd=root, text=True, capture_output=True, check=False
     )

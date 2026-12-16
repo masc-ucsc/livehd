@@ -208,7 +208,7 @@ if grep -Eq '^cgen_memory_[^[:space:]]+[[:space:]]+\\[^[:space:]]+ ' "$W/dotted_
   fail "case 4: memory wrapper kept an escaped instance identifier"
 fi
 "$LHD" compile "$W/dotted_impl.v" --reader yosys-slang --top dotted_mem \
-  --emit-dir "lg:$W/dotted_lg" --workdir "$W/w_dotted_read" -- -I ware/rtl >"$W/dotted_read.log" 2>&1 \
+  --emit-dir "lg:$W/dotted_lg" --workdir "$W/w_dotted_read" -- -I tech/rtl >"$W/dotted_read.log" 2>&1 \
   || { tail -5 "$W/dotted_read.log"; fail "case 4: yosys-slang could not read dotted-memory cgen output"; }
 echo "ok: dotted memory paths use simple wrapper instance identifiers"
 

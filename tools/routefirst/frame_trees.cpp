@@ -38,11 +38,11 @@ int main(int argc, char** argv) {
     double slack;
     bool clock;
     while (ranks >> std::quoted(label) >> slack >> clock) {
-      auto& pin = timing.pins[label];
+      auto& pin = timing.pin(label);
       pin.slack = slack;
       pin.clock = clock;
     }
-    if (!ranks.eof() || timing.pins.empty()) {
+    if (!ranks.eof() || !timing.has_pins()) {
       throw std::runtime_error("cannot read saved pin timing");
     }
     pl::Legroute_power infrastructure;
@@ -61,14 +61,14 @@ int main(int argc, char** argv) {
       infrastructure.obstacles.insert(infrastructure.obstacles.end(), shapes.begin(), shapes.end());
       return true;
     });
-    const auto& profile = ph::tech_profile("asap7");
+    const auto* profile = ph::detect_tech_profile(tech);
     pl::Legroute_options options;
-    options.capacity_share = .75;
+    options.capacity_share = profile && profile->route_layer_adjustment > 0 ? 1 - profile->route_layer_adjustment : .75;
     options.route_escape = true;
     options.global_pattern = true;
     options.clock_charge = false;
     std::ofstream trees(argv[4]);
-    const auto result = pl::legroute_plan(tech, frame, timing, options, infrastructure, &profile, 2000, nullptr, &trees);
+    const auto result = pl::legroute_plan(tech, frame, timing, options, infrastructure, profile, 2000, nullptr, &trees);
     if (!trees || result.pg_missing) {
       throw std::runtime_error("incomplete frame or missing tree output");
     }

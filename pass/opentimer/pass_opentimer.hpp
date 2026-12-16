@@ -138,8 +138,8 @@ protected:
   // Every timing file as given (Liberty + sdc/spef/vcd), for the STA reuse
   // cache's environment hash: it keys on file CONTENT, so it needs the paths.
   std::vector<std::string> timing_file_list;
-  // read_celllib is DEFERRED (a 12 MB sky130 parse) so a cache hit never pays
-  // it -- the same lazy-startup rule pass.abc applies to Abc_Start/read_lib.
+  // read_celllib is DEFERRED so a cache hit never pays it -- the same lazy-startup rule pass.abc applies to
+  // Abc_Start/read_lib.
   std::vector<std::string> lib_file_list;
   std::vector<std::string> extra_lib_file_list;  // both-corner cell libraries (extra_libs)
   bool libs_loaded_ = false;

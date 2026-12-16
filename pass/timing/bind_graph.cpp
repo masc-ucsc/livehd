@@ -369,7 +369,7 @@ private:
   }
 
   // An unnamed wrapper (a mapped region) adds nothing to the logical path, so the gates of two regions can share a
-  // name (`g238_NAND2x1`). A flattened copy keeps the wrapper's physical scope (`__flat___<site>.`) on exactly the
+  // name (`g238_gate`). A flattened copy keeps the wrapper's physical scope (`__flat___<site>.`) on exactly the
   // cells whose logical name is taken more than once (Flattener::drop_unneeded_transparent_scopes); so does this
   // binding, and a name is one cell: in a report, in Bound_names and in Critical_targets::find(name). A name nothing
   // else has stays the logical one a constraint file writes.

@@ -6,7 +6,7 @@
 #
 # A fluid flop's payload is don't-care while its valid is clear (owner ruling
 # 2026-11-30: fflop.v's payload while invalid is don't-care). Two correct
-# two-stage fluid pipelines (ware/fluid/fflop.v instances, collapsed into Fflop
+# two-stage fluid pipelines (tech/rtl/fluid/fflop.v instances, collapsed into Fflop
 # cells by `lhd pass fflop` and expanded back by lec) that differ ONLY in the
 # payload they load for an absent token are not provable by full-equality
 # induction: the inductive step starts from equal payloads and the absent-token
@@ -28,7 +28,7 @@ if [ ! -x "$LHD" ]; then
   if [ -x ./lhd/lhd ]; then LHD=./lhd/lhd; else
     echo "FAIL: could not find the lhd binary in $(pwd)"; exit 1; fi
 fi
-FFLOP=ware/fluid/fflop.v
+FFLOP=tech/rtl/fluid/fflop.v
 [ -f "$FFLOP" ] || { echo "FAIL: $FFLOP not found in $(pwd)"; exit 1; }
 
 WORK="${TEST_TMPDIR:-/tmp/lecvq}/lec_valid_qualified"

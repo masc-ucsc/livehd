@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// Two fluid flops (ware/fluid/fflop.v) in a pipeline: the Verilog twin of
+// Two fluid flops (tech/rtl/fluid/fflop.v) in a pipeline: the Verilog twin of
 // fflop_pipe.prp (a fluid body with fflop=true). Instance names t1/t2 are the
 // Pyrope stage names, so the Fflop cells of both pair by name.
 module fflop_pipe(input clock, input reset,

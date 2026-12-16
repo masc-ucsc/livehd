@@ -89,10 +89,10 @@ struct Tech_stack {
 bool pin_shapes_horizontal(const physical::Technology& tech, const std::string& pin_layer);
 // Half-open indices in LEF order for an inclusive LOW:HIGH constraint. Empty limits select the whole stack.
 std::pair<std::size_t, std::size_t> signal_layer_range(const std::vector<std::string>& order, std::string_view limits);
-// The LEF routing layers signal wires may use, bottom-up in LEF order: the inclusive LOW:HIGH `limits` (route.layers),
-// else the detected technology profile's signal metals (the router's default), else every layer from the lowest
-// standard-cell signal-pin metal up. Pick "the first horizontal routing layer" for pins from here, not from
-// Technology::routing_layers: a LEF can list metals signals never use (GT2N lists its backside metals first).
+// The LEF routing layers signal wires may use, bottom-up in LEF order: the inclusive LOW:HIGH `limits` (route.layers), else
+// the detected technology profile's signal metals (the router's default), else every layer from the lowest standard-cell
+// signal-pin metal up. Pick "the first horizontal routing layer" for pins from here, not from Technology::routing_layers: a
+// LEF can list metals signals never use.
 std::vector<std::string> signal_routing_layers(const physical::Technology& tech, std::string_view limits = {});
 // Through-wire metals for global capacity. On stacks with a dedicated pin layer, escape is the first
 // reachable metal above it. Two-metal estimates use both directions, including the pin metal.

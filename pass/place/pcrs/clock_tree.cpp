@@ -356,8 +356,7 @@ public:
         }
       }
 
-      // A far source drives a root buffer beside it; repeaters carry the trunk from there to the old root (Sky130HD
-      // liteeth: two clock ports 2.8 and 4.3 mm from their roots, whose single trunk wires did not route).
+      // A far source drives a root buffer beside it; repeaters carry the trunk from there to the old root.
       if (limits.source_root_um > 0 && top.size() == 1 && source->direct.empty()) {
         const auto& head = tree.branches.at(top.front().id);
         if (std::abs(head.x_um - source->x_um) + std::abs(head.y_um - source->y_um) > limits.source_root_um) {
@@ -1420,8 +1419,8 @@ private:
         continue;
       }
       chain.area = children.size() * chain.depth * driver.area_um2 + (source ? 0 : drivers[root->driver].area_um2);
-      // The repeaters are trunk stages: with faster trunk drivers asked for, a chain of the same depth is chosen by its delay at
-      // the wire lengths it will see, not by area (Sky130HD: a buf_1 at the slew limit took 330 ps per 300 um).
+      // The repeaters are trunk stages: with faster trunk drivers asked for, a chain of the same depth is chosen by its delay
+      // at the wire lengths it will see, not by area.
       if ((source && limits.minimize_source_latency) || (limits.trunk_drive_steps && limits.source_buffer)) {
         // These repeaters are common to every planned sink. Compare drivers at
         // the wire lengths they will actually see, including their load on the
@@ -1632,9 +1631,8 @@ private:
           ++right;
         }
         if (left == lo && right == hi) {
-          // The whole group is one fork and no legal leaf driver reaches its pins (Sky130 NVDLA partition_c: a gated
-          // clock's buffer the placer left 5.1 mm from the three latches it shares a fork with). A fork the caller
-          // found unfit at its placed pins is cut by position like an oversize fork, and listed for the report.
+          // The whole group is one fork and no legal leaf driver reaches its pins. A fork the caller found unfit at its
+          // placed pins is cut by position like an oversize fork, and listed for the report.
           auto what = std::format("{} ({} pins spanning {:.1f} by {:.1f} um)", name.str(), n, b.xh - b.xl, b.yh - b.yl);
           if (!limits.cut_forks.contains(name)) {
             throw Clock_fork_infeasible("no legal common clock leaf for discrete gate fork " + what);

@@ -628,7 +628,7 @@ int describe_command(const Options& opts) {
   }
   if (name == "synth clock-fallback") {
     print_json_line(
-        R"json({"schema_version":1,"name":"synth clock-fallback","description":"Compare routed clock controls for single-clock Pyrope, Verilog and SystemVerilog banks and publish a fully proved implementation.","examples":["lhd synth clock-fallback bank.prp --top top --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.sdc=bank.sdc","lhd synth clock-fallback bank.sv --top top --workdir W --optional-gates --split-optional --split-bits --rcx --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.sdc=bank.sdc"]})json");
+        R"json({"schema_version":1,"name":"synth clock-fallback","description":"Compare routed clock controls for single-clock Pyrope, Verilog and SystemVerilog banks and publish a fully proved implementation.","examples":["lhd synth clock-fallback bank.prp --top top --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.sdc=bank.sdc","lhd synth clock-fallback bank.sv --top top --workdir W --set synth.clock.fallback.optional_gates=true --set synth.clock.fallback.split_optional=true --set synth.clock.fallback.split_bits=true --set synth.dr.spef=winner.spef --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.sdc=bank.sdc"]})json");
     return 0;
   }
   if (name == "synth chunk") {
@@ -1042,7 +1042,7 @@ int help_pass(const std::string& sub) {
         "\n"
         "usage: lhd pass fflop [--top M] lg:DIR --emit-dir lg:OUT/\n"
         "  Every instance of a fluid-flop module becomes ONE Fflop cell (graph/fflop.hpp,\n"
-        "  the behaviour of ware/fluid/fflop.v): the Verilog module fflop and its\n"
+        "  the behaviour of tech/rtl/fluid/fflop.v): the Verilog module fflop and its\n"
         "  parameter specializations, its Pyrope translation, and the ___fstage_* lambda\n"
         "  of a Pyrope fluid stage. A tuple payload is concatenated, first leaf most\n"
         "  significant. Commands that do not model the cell (sim, synth, cgen, lec)\n"
@@ -1916,19 +1916,15 @@ int help_command(const Options& opts) {
         "lhd synth clock-fallback FILE --top TOP --workdir DIR\n"
         "  --set synth.liberty=FILE --set synth.lef=TECH,CELLS --set synth.sdc=FILE\n"
         "  Compare BSYN implementations of a self-contained .prp, .v or .sv top with one rising-edge clock.\n"
-        "  --feedback adds a BSYN trial using the clock arrivals and control loads predicted by PCRS.\n"
-        "  --plan-first compares predicted controls before routing the reference and ranked alternatives.\n"
-        "  --rcx uses placement RCX for clock plans and extracts a routed SPEF for each timed candidate.\n"
-        "  --pass-limit N bounds BSYN and placement passes including previews and feedback pilots.\n"
-        "  --fixed-flops DIR holds flop and port locations from a previous routed trial directory.\n"
-        "  --optional-gates tries optional gates for Verilog and SystemVerilog fills (already enabled for Pyrope).\n"
-        "  --split-optional and --split-bits enable this search and prove independent word or bit choices.\n"
-        "  --far-leaf adds a trial restoring the most distant clock leaf to the parent clock.\n"
+        "  --set synth.dr.spef=FILE uses placement RCX and exports the selected routed SPEF.\n"
         "  Publish a fully proved, timed design under DIR/clock_fallback/selected or leave it unchanged.\n"
-        "  Use --set synth.clock.tree.after_gr=true for late clock construction, --hold-ps N for the hold reserve (10 ps).\n"
+        "  Use --set synth.clock.tree.after_gr=true for late clock construction.\n"
         "  Add --set synth.clock.tree.skew_hold_margin_ps=auto or a number to protect each endpoint across trials.\n"
-        "  Use --set synth.route.hold_keep_wns=false to allow hold repair to spend positive setup slack.\n"
+        "  Use --set synth.dr.hold_keep_wns=false to allow hold repair to spend positive setup slack.\n"
         "  See lhd/README.md for supported settings and the selection report.\n");
+    for (const auto& opt : kClockFallbackOptions) {
+      std::print("  --set synth.clock.fallback.{}={}  {}\n", opt.name, opt.default_value.empty() ? "VALUE" : opt.default_value, opt.help);
+    }
     return 0;
   }
   if (topic == "synth" && sub == "chunk") {

@@ -89,7 +89,7 @@ ohms, wire capacitance in fF and predicted delay in ps. Fanout counts
 all sinks and defaults to one. Omit the sum of the other pins' loads to
 use like loads. A known sum of zero is distinct from an omitted sum.
 
-`synth.rcx=PATH` writes the prediction before placement. The same footprint,
+`synth.map.spef=PATH` writes the prediction before placement. The same footprint,
 utilization and Liberty fanout estimate as synthesis timing supplies the
 total length. Dividing by the square root of fanout recovers the estimated
 endpoint distance. Half goes on each axis. The common trunk carries
@@ -131,7 +131,7 @@ it needs to be in LiveHD.
 * The model members are `stretch`, `k_via`, `k_other`, `k_branch`,
   `k_turn` and `access_tracks`.
 * Optional `ware_stretch` contains positive length multipliers for
-  generated local nets in `synth.rcx`, as described below.
+  generated local nets in `synth.map.spef`, as described below.
 * Members whose names start with `_` are comments and are ignored.
 * Any other member, a negative or non-finite value, or a pitch that is not
   positive is an error.
@@ -164,7 +164,7 @@ same design's global or detailed route.
 python3 synth/bsyn/fit_ware.py synth.spef gr.spef --out ware.json
 ```
 
-Supply `--set synth.wire_fit=ware.json --set synth.rcx=predicted.spef`
+Supply `--set synth.wire_fit=ware.json --set synth.map.spef=predicted.spef`
 on a separate run. Keep the same unplaced length model when comparing.
 The script matches a unique driver and complete sink set on both sides,
 using the hierarchy normalization in `compare_spef.py`. It skips changed

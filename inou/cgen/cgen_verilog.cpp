@@ -986,7 +986,7 @@ void Cgen_verilog::process_latch(std::shared_ptr<File_output> fout, const hhds::
 }
 
 // Generate a cgen_memory_[multiclock_]<R>rd_<W>wr module mirroring the static
-// ware/rtl wrapper templates, for (R,W,clock) shapes ware/rtl does not ship
+// tech/rtl wrapper templates, for (R,W,clock) shapes tech/rtl does not ship
 // (e.g. a register file that reads out all entries -> many read ports, or a
 // multi-clock RF). Semantics match the templates exactly: port-order write
 // priority (the highest enabled write port wins a same-address collision, i.e.
@@ -1001,7 +1001,7 @@ std::string Cgen_verilog::gen_mem_wrapper(const std::string& mod_name, int n_rd,
   s += absl::StrCat("`ifndef ", guard, "\n`define ", guard, "\nmodule ", mod_name, "\n");
   // FWD is the per-(read,write) matrix (bit k*n_wr+j) and can exceed a plain
   // integer parameter's 32 bits, so it is explicitly sized to THIS shape's
-  // n_rd*n_wr (floored at 256 to match the shipped ware/rtl templates). A
+  // n_rd*n_wr (floored at 256 to match the shipped tech/rtl templates). A
   // wide register file (many read and write sites) runs the matrix past 256
   // bits, and a fixed width would silently drop the high read-port rows.
   // ... but the direct-read specialization reads NEITHER matrix, and its whole
@@ -1762,7 +1762,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
     const int eff_rd = n_rd_ports > 0 ? n_rd_ports : 1;
     const int eff_wr = n_wr_ports;
 
-    // ware/rtl carries a fixed wrapper family; anything beyond it (e.g. a
+    // tech/rtl carries a fixed wrapper family; anything beyond it (e.g. a
     // many-ported register file) needs a new cgen_memory_<R>rd_<W>wr.v
     // variant.
     const bool have_wrapper = single_clock ? ((eff_rd >= 1 && eff_rd <= 4 && eff_wr >= 1 && eff_wr <= 2) || (eff_rd == 1 && (eff_wr == 3 || eff_wr == 4)))
@@ -1791,7 +1791,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
       name += "_nofwd";
     }
 
-    // ware/rtl ships a fixed wrapper family; for any other (R,W,clock) shape
+    // tech/rtl ships a fixed wrapper family; for any other (R,W,clock) shape
     // (e.g. a register file reading out all entries, or a multi-clock RF)
     // generate the wrapper module inline instead of `include`ing a missing file.
     // Dedup per file so two same-shape memories do not re-define the module.

@@ -143,6 +143,11 @@ TEST(LhdOptions, SatoptCommandDefaultsAndExplicitOverrides) {
 }
 
 TEST(LhdOptions, SynthCommandAndPassKeepSeparateNamespaces) {
+  EXPECT_EQ(lhd::canonical_set_key("synth.route.hold_target_ps", "synth"), "synth.dr.hold_target_ps");
+  EXPECT_EQ(lhd::canonical_set_key("synth.route.layers", "synth"), "synth.route.layers");
+  EXPECT_EQ(lhd::canonical_set_key("synth.place.route.layer_adjustment", "synth"), "synth.gr.layer_adjustment");
+  EXPECT_EQ(lhd::canonical_set_key("lhd.synth.rcx_rules", "synth"), "synth.rcx_rules");
+  EXPECT_EQ(lhd::canonical_set_key("synth.dr.rcx", "synth"), "synth.dr.spef");
   EXPECT_EQ(lhd::canonical_set_key("synth.potato", "synth"), "synth.potato");
   EXPECT_EQ(lhd::canonical_set_key("synth.mapper", "pass.usyn"), "synth.mapper");
   EXPECT_EQ(lhd::canonical_set_key("recipes", "pass.usyn"), "pass.usyn.recipes");
@@ -751,7 +756,7 @@ TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {
   EXPECT_EQ(resolved(data), "true");
   EXPECT_EQ(resolved("place.virtual_buffers.gcell_plan"), "true");
   EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), "true");
-  EXPECT_EQ(resolved("route.gcell_repair"), "true");
+  EXPECT_EQ(resolved("dr.gcell_repair"), "true");
   Eprp_var::Eprp_dict labels;
   lhd::merge_mapper_sets(opts, "pass.usyn", labels);
   EXPECT_EQ(labels.at("icg_fanout"), "0");
@@ -769,11 +774,11 @@ TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {
     EXPECT_EQ(resolved(data), "false") << key;
     EXPECT_EQ(resolved("place.virtual_buffers.gcell_plan"), "false") << key;
     EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), held ? "true" : "false") << key;
-    EXPECT_EQ(resolved("route.gcell_repair"), "false") << key;
+    EXPECT_EQ(resolved("dr.gcell_repair"), "false") << key;
     opts.sets.pop_back();
   }
-  opts.sets.emplace_back("synth.route.gcell_bind", "false");
-  EXPECT_EQ(resolved("route.gcell_repair"), "false");
+  opts.sets.emplace_back("synth.dr.gcell_bind", "false");
+  EXPECT_EQ(resolved("dr.gcell_repair"), "false");
   EXPECT_EQ(resolved(data), "true");
   opts.sets.emplace_back("synth.place.virtual_buffers.after_gr", "auto");
   EXPECT_NO_THROW(lhd::check_known_set_passes(opts));
@@ -1031,32 +1036,32 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                            "synth.place.io_resynth",     "5"},
            {               "synth.clock.tree.compact_gate_forks",  "true"},
            {            "synth.clock.tree.time_inverted_capture", "false"},
-           {                             "synth.route.post_size", "false"},
-           {                      "synth.route.post_size_rounds",     "2"},
-           {                   "synth.route.retry_failed_branch", "false"},
-           {                     "synth.route.port_access_retry", "false"},
-           {                  "synth.route.retry_branch_history",     "0"},
-           {                            "synth.route.pocket_rip",     "0"},
-           {                       "synth.route.access_patterns", "false"},
-           {                      "synth.route.shared_pin_first",     "0"},
-           {                   "synth.route.post_size_target_ps",     "0"},
-           {                       "synth.route.post_size_cells",   "100"},
-           {                           "synth.route.hold_repair",  "true"},
-           {                    "synth.route.hold_repair_rounds",     "3"},
-           {                    "synth.route.hold_on_incomplete", "false"},
-           {                   "synth.route.hold_skip_unfixable", "false"},
-           {                      "synth.route.hold_min_gain_ps",     "0"},
-           {                    "synth.route.hold_min_gain_frac",     "0"},
-           {                        "synth.route.hold_target_ps",    "10"},
-           {                  "synth.route.hold_setup_margin_ps",    "10"},
-           {                        "synth.route.hold_max_chain",    "16"},
-           {                        "synth.route.hold_min_share",     "2"},
-           {                        "synth.route.hold_max_cells",     "0"},
-           {                   "synth.route.hold_route_attempts",     "3"},
-           {                         "synth.route.hold_keep_wns",  "true"},
-           {                    "synth.route.hold_max_area_frac",  "0.05"},
-           {               "synth.route.hold_setup_tolerance_ps",     "1"},
-           {                           "synth.route.hold_buffer",  "auto"}
+           {                                "synth.dr.post_size", "false"},
+           {                         "synth.dr.post_size_rounds",     "2"},
+           {                      "synth.dr.retry_failed_branch", "false"},
+           {                        "synth.dr.port_access_retry", "false"},
+           {                     "synth.dr.retry_branch_history",     "0"},
+           {                               "synth.dr.pocket_rip",     "0"},
+           {                          "synth.dr.access_patterns", "false"},
+           {                         "synth.dr.shared_pin_first",     "0"},
+           {                      "synth.dr.post_size_target_ps",     "0"},
+           {                          "synth.dr.post_size_cells",   "100"},
+           {                              "synth.dr.hold_repair",  "true"},
+           {                       "synth.dr.hold_repair_rounds",     "3"},
+           {                       "synth.dr.hold_on_incomplete", "false"},
+           {                      "synth.dr.hold_skip_unfixable", "false"},
+           {                         "synth.dr.hold_min_gain_ps",     "0"},
+           {                       "synth.dr.hold_min_gain_frac",     "0"},
+           {                           "synth.dr.hold_target_ps",    "10"},
+           {                     "synth.dr.hold_setup_margin_ps",    "10"},
+           {                           "synth.dr.hold_max_chain",    "16"},
+           {                           "synth.dr.hold_min_share",     "2"},
+           {                           "synth.dr.hold_max_cells",     "0"},
+           {                      "synth.dr.hold_route_attempts",     "3"},
+           {                            "synth.dr.hold_keep_wns",  "true"},
+           {                       "synth.dr.hold_max_area_frac",  "0.05"},
+           {                  "synth.dr.hold_setup_tolerance_ps",     "1"},
+           {                              "synth.dr.hold_buffer",  "auto"}
   }) {
     const auto option = std::find_if(listed.begin(), listed.end(), [&](const auto& o) { return o.name == key; });
     ASSERT_NE(option, listed.end()) << key;
@@ -1338,15 +1343,14 @@ TEST(LhdOptions, RetiredRouteExperimentsAreRefused) {
     EXPECT_FALSE(std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == "synth." + std::string(name); }));
     EXPECT_FALSE(lhd::retired_set_hint("synth", name).empty());
   }
-  // recover_shift_first (phase 4, 2026-12-02): Sky130 liteeth seed 1 went from 1 to 8 unrouted (the shift sweep spent
-  // the transaction budget before the move step); sha3 -7.7 mean over three seeds was within 2 std
+  // The retired shift sweep could exhaust the transaction budget before the move step.
   EXPECT_FALSE(lhd::retired_set_hint("synth", "route.recover_shift_first").empty());
-  EXPECT_TRUE(lhd::retired_set_hint("synth", "route.seed").empty());
+  EXPECT_TRUE(lhd::retired_set_hint("synth", "dr.seed").empty());
   // Owner rule 2026-12-02: no routed result may depend on time; the CPU-seconds limit is refused with the counter and
   // the watchdog that replace it, and neither of those is retired.
-  EXPECT_NE(lhd::retired_set_hint("synth", "route.time_limit").find("route.work_limit"), std::string_view::npos);
-  EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "synth.route.work_limit"; }));
-  EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "synth.route.watchdog_s"; }));
+  EXPECT_NE(lhd::retired_set_hint("synth", "route.time_limit").find("dr.work_limit"), std::string_view::npos);
+  EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "synth.dr.work_limit"; }));
+  EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "synth.dr.watchdog_s"; }));
   EXPECT_FALSE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "synth.route.time_limit"; }));
   EXPECT_FALSE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "route.time_limit"; }));
   EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "route.work_limit"; }));

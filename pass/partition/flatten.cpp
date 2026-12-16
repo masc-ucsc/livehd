@@ -733,7 +733,7 @@ std::shared_ptr<hhds::Graph> Flattener::run(std::string_view flat_name) {
 // logical name (transparent components dropped) is unique in the flat graph does not need it, and keeping it
 // breaks every name-based reference downstream: an SDC `get_pins pcie_us/user_clk`, a set_false_path to a
 // register, a macro placement script. Rename exactly those cells; a logical name two cells share (the ABC gates
-// of two regions, `g238_NAND2x1`) keeps the physical scope on both, so no name ever collides.
+// of two regions, `g238_gate`) keeps the physical scope on both, so no name ever collides.
 // A cell that was in the top already keeps its name even if its twin is gone: flattening an edited netlist again must
 // not rename a cell the edit never touched.
 // Placement groups cells by the region they came from, read off that scope when a cell has no Placement_block: a

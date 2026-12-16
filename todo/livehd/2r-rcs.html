@@ -168,12 +168,12 @@ show why agreement on total C alone is insufficient to fit early loads.</p>
 <h2>Subtasks — landed</h2>
 <ul class="subtasks">
 <li><strong>A — Prediction and queries.</strong><ul><li><code>Wire_fit::predict</code> takes endpoint coordinates,
-pin load and optional fanout data. <code>lhd.synth.rcx</code> uses the mapped design's density and fanout estimates.</li></ul></li>
-<li><strong>B — Placement and global routing.</strong><ul><li><code>lhd.synth.place.rcs</code> exports placed Steiner trees.
+pin load and optional fanout data. <code>lhd.synth.map.spef</code> uses the mapped design's density and fanout estimates.</li></ul></li>
+<li><strong>B — Placement and global routing.</strong><ul><li><code>synth.place.spef</code> exports placed Steiner trees.
 Parallel Steiner demand against each tile’s usable metal tracks estimates coupling as a grounded load.
-<code>lhd.synth.gr.rcx</code> uses GCell edges and pin access distances where a guide exists.
+<code>lhd.synth.gr.spef</code> uses GCell edges and pin access distances where a guide exists.
 It weights possible neighbor pairs by available tracks on each layer and exports explicit expected coupling.</li></ul></li>
-<li><strong>C — Detailed routing.</strong><ul><li><code>lhd.synth.dr.rcx</code> uses routed tracks, wire widths,
+<li><strong>C — Detailed routing.</strong><ul><li><code>lhd.synth.dr.spef</code> uses routed tracks, wire widths,
 vias and explicit coupling capacitors. Timing uses the latest network, including the incident coupling at each node.</li></ul></li>
 <li><strong>D — Export and verification.</strong><ul><li>OpenSTA in OpenROAD read the Sky130 synthesis SPEF against
 mapped Verilog with complete annotation. The physical files matched the corresponding DEFs with no partial

@@ -284,12 +284,9 @@ void Abc_backend::resolve_boundary_defaults() {
     }
     drive_cell_ = SC_LibCell(scl, id);
   } else {
-    // The smallest ORDINARY buffer: the stand-in for "some upstream gate or
-    // flop". A library's buffer class also holds its delay lines (sky130
-    // dlygate4sd3_1 is what the class representative resolves to), so rank
-    // every single-input non-inverting cell by delay at a moderate load and
-    // keep the smallest one within twice the fastest -- a buffer, never a
-    // delay element. Falls back to the inverter class.
+    // The smallest ORDINARY buffer: the stand-in for "some upstream gate or flop". A library's buffer class also holds its
+    // delay lines, so rank every single-input non-inverting cell by delay at a moderate load and keep the smallest one within
+    // twice the fastest -- a buffer, never a delay element. Falls back to the inverter class.
     SC_Cell* best = nullptr;
     float best_dly = std::numeric_limits<float>::infinity();
     std::vector<std::pair<SC_Cell*, float>> cands;

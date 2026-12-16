@@ -53,7 +53,7 @@ genrule(
         "//core:metadata_srcs",
         "//graph",
         "//core:bus_name_srcs",  # per-bit register names (x[i])
-        "//ware:cgen_memory_rtl",
+        "//tech:cgen_memory_rtl",
         "//inou/cgen:memory_generator_srcs",
         "//inou/yosys:memory_import_srcs",
         "//pass/aegraph:pass_aegraph",  # the engine the fold sites dispatch to (fold_body)

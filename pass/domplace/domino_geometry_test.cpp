@@ -1,4 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "inou/lefdef/tests/policy.hpp"
 #include "domino_geometry.hpp"
 
 #include <algorithm>
@@ -35,7 +36,7 @@ const ph::Route_policy kSky130Route{
     {"li1", "met1", "mcon"},
     "met2", "via", {}
 };
-// ASAP7-like M1 (vertical pins) / M2 (horizontal escape) / V1 stack as in
+// staggered-like M1 (vertical pins) / M2 (horizontal escape) / V1 stack as in
 // pin_access_test, plus vertical M3. The 54 nm site against the 36 nm vertical
 // pitch gives two site x-phases.
 ph::Technology synthetic() {
@@ -216,12 +217,9 @@ TEST(DominoGeometry, RoutePolicyFallsBackToTheLefStackWithoutAProfile) {
   auto short_stack = synthetic();
   short_stack.routing_layers.pop_back();
   EXPECT_THROW(domino_route_policy(short_stack, &source), std::invalid_argument);
-  // A registered profile's LEF takes that profile's route policy.
-  ASSERT_FALSE(ph::tech_profiles().empty());
-  const auto& profile = ph::tech_profiles().front();
-  ASSERT_FALSE(profile.detect_sites.empty());
   auto known = synthetic();
-  known.sites[profile.detect_sites.front()];
+  known.policy = ph::parse_tech_policy(ph::fixture::staggered);
+  const auto& profile = *known.policy;
   const auto profiled = domino_route_policy(known, &source);
   EXPECT_EQ(source, "tech-profile:" + profile.name);
   EXPECT_EQ(profiled.access.pin, profile.route.access.pin);

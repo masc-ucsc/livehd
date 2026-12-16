@@ -357,22 +357,19 @@ struct Options {
     // tile_max_ratio), accumulating over rounds, within tile_budget of the movable area (a 1 / tile_budget_parts share
     // per round); rounds go on until the route fits, tile_patience rounds gain less than 0.5%, the budget is spent or
     // tile_rounds is reached, and the best round is kept. "pressure": the cells of the nets under pressure (default).
-    std::string inflate = "tile";  // Sky130 sha3 656 -> 459, liteeth 175 -> 120 unrouted against pressure (2026-11-29)
+    std::string inflate = "tile";
     double tile_min_congestion = .95, tile_exponent = 2, tile_max_ratio = 3, tile_budget = .90;
     unsigned tile_budget_parts = 18, tile_patience = 5, tile_rounds = 30;
-    // HPWL in the acceptance of a round, tile loop: accept_hpwl > 0 rejects a round whose HPWL is
-    // over accept_hpwl times the best HPWL measured so far unless its residual fell by at least the same share, and
-    // stops the loop (the best measured round stays). 0: off. tile_cell_max > 0 caps a cell's accumulated tile
-    // inflation ratio (cells otherwise grow by up to tile_max_ratio per round, compounding: NVDLA p x410, two area
-    // retries, HPWL 1.18M vs 0.77M at 16). 16 (2026-12-02): bit-identical on the ten designs at the
-    // default seed; binds on some Sky130 seeds within noise. 0: no cap. Either way a widened cell stays within half
-    // the core width (hard feasibility, place.cpp).
+    // HPWL in the acceptance of a round, tile loop: accept_hpwl > 0 rejects a round whose HPWL is over accept_hpwl times the
+    // best HPWL measured so far unless its residual fell by at least the same share, and stops the loop (the best measured
+    // round stays). 0: off. tile_cell_max > 0 caps a cell's accumulated tile inflation ratio. 0 disables the cap. A widened
+    // cell must still fit within half the core width.
     double accept_hpwl = 1.03, tile_cell_max = 16;
     // With Legroute_options::local_soft: once the route fits, up to local_rounds more rounds spread the gcells over a
     // local limit (bounded local spreading; best with accept_hpwl). 0: the loop stops when the route fits.
     unsigned local_rounds = 4;
-    // accept_hpwl_fits: the HPWL test applies only once a round fits (residual 0); rounds that clear a residual are
-    // judged by the residual alone (Sky130 sha3: the test stopped growth that was clearing track overflow)
+    // accept_hpwl_fits: the HPWL test applies only once a round fits (residual 0); rounds that clear a residual are judged by
+    // the residual alone
     bool accept_hpwl_fits = true;
     // local_select: with Legroute_options::local_soft, the rounds are still ranked (selection, accept_hpwl, patience)
     // by the full residual, per-gcell terms included; local_soft then only decides when the loop may stop
@@ -461,7 +458,7 @@ struct Options {
   bool wished = false;
   // synth.place.wished_spread_new_only: on wished positions, the spread of an edit's pile (spread_wished_edits) moves only
   // the cells the edit added, not a cell of the previous placement that it lists as changed with its master unchanged (a
-  // buffer tree's driver flop): spreading those moved Sky130 sha3 flops 200 to 350 um away from their D-pin driver.
+  // buffer tree's driver flop). This keeps an existing flop close to its data driver.
   bool wished_spread_new_only = false;
   bool clock_tree = false;
   // A retained clock sink (one that must see its gate's edge on the existing source) farther than this from the source
@@ -787,10 +784,8 @@ struct Options {
   // Reach of the local (short-range) spreading in average movable cell sides; > 0 replaces local_density_range,
   // which is in local-grid pitches and so scales with the die, not with the technology's cells.
   double local_density_reach = 1.5;
-  // Pairwise short-range cell repulsion in GP (DREAMPlace cell_repulsion_*): weight relative to the ordinary force,
-  // reach in multiples of the summed cell radii, first global step. Weight 0: off.
-  // weight 1.5 (tried 2026-11-30 for denser-looking Sky130 cells) cut pre-legal overlap by a third but left more nets
-  // unrouted: Sky130 sha3 186 against 130, liteeth 94 against 55, same binary
+  // Pairwise short-range cell repulsion in GP (DREAMPlace cell_repulsion_*): weight relative to the ordinary force, reach in
+  // multiples of the summed cell radii, first global step. Weight 0: off.
   double cell_repulsion_weight = 1, cell_repulsion_reach = 1.5;
   int cell_repulsion_start = 100;
   double local_density_target = -1;      // -1 inherits the global density target
@@ -804,8 +799,8 @@ struct Options {
   // standard-cell pins per um^2 the routability estimate allows per bin (track_capacity.hpp lef_pin_capacity_um2);
   // -1 auto (from the LEF pitches), 0 leaves standard-cell pins out
   double route_pin_capacity = -1;
-  // FastRoute layer adjustment the routability estimate shares with OpenROAD: RUDY capacity is (1 - this) of the LEF
-  // tracks, as `set_global_routing_layer_adjustment` reduces FastRoute's (ORFS asap7: 0.25)
+  // FastRoute layer adjustment the routability estimate shares with OpenROAD: RUDY capacity is (1 - this) of the LEF tracks,
+  // as `set_global_routing_layer_adjustment` reduces FastRoute's
   double route_layer_adjustment = .25;
   bool tile_spread = true;  // share routing-tile whitespace after cell legalization (tile_spread.hpp)
   bool routability_charge_compensation = true;

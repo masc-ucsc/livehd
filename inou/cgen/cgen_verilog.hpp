@@ -181,7 +181,7 @@ private:
   void               process_flop(std::shared_ptr<File_output> fout, const hhds::Node_class& node);
   void               process_latch(std::shared_ptr<File_output> fout, const hhds::Node_class& node);
   // Generate a cgen_memory_[multiclock_]<R>rd_<W>wr module body for a (R,W,clock)
-  // shape that ware/rtl does not ship, mirroring the static wrapper templates.
+  // shape that tech/rtl does not ship, mirroring the static wrapper templates.
   static std::string gen_mem_wrapper(const std::string& mod_name, int n_rd, int n_wr, bool single_clock, bool no_collision_bypass);
   void               process_memory(std::shared_ptr<File_output> fout, const hhds::Node_class& node);
   void               process_mux(std::shared_ptr<File_output> fout, const hhds::Node_class& node);

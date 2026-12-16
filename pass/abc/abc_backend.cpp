@@ -155,22 +155,14 @@ constexpr std::string_view kAreaSizeTail = "; upsize {B}; dnsize {B}";
 // area-recovery pass can replay exactly it -- and nothing else -- after `&undo`.
 constexpr std::string_view kMapCmd = "&nf {D}";
 
-// The MAPPED-network hand-back both built-in flows END with. `-o` matters:
-// when `&put` rebuilds the logic network it "decouples" every CO driver
-// (Abc_NtkFromCellMappedGia -> Abc_NtkLogicMakeSimpleCos): a CI feeding a CO
-// gets a buffer, and a gate feeding two or more COs gets -- WITHOUT `-o` -- a
-// duplicate of itself, a real second cell (2,802 exact-duplicate comb cells on
-// the lhdtrack asap7 corpus against yosys's 92; br_amba_axi_demux 171 of them)
-// or -- WITH `-o` -- a CO-only buffer. The read-back aliases every such buffer
-// away (identity-buffer bypass in map_region, see is_identity_gate), so `-o`
-// turns the duplicates into nothing at all. Measured with the bypass in place,
-// br_amba_axi_demux asap7: 2,704 -> 2,533 ABC cells, 158.6 -> 146.7 um^2 of
-// ABC comb area (sky130 11,482 -> 9,990), ABC's own and OpenTimer's delay
-// unchanged. The cost: a gate that used to be duplicated now drives every one
-// of those COs itself (fanout still capped by the `buffer -N` tail), so a
-// whole-netlist STA can see a heavier driver. The unmapped `&put` in the middle
-// of the flow is unaffected (an AIG has no CO decoupling). The area-recovery
-// remap replays exactly this step after `&undo`, so it is spelled once.
+// The MAPPED-network hand-back both built-in flows END with. `-o` matters: when `&put` rebuilds the logic network it
+// "decouples" every CO driver (Abc_NtkFromCellMappedGia -> Abc_NtkLogicMakeSimpleCos): a CI feeding a CO gets a buffer, and a
+// gate feeding two or more COs gets -- WITHOUT `-o` -- a duplicate of itself, a real second cell or -- WITH `-o` -- a CO-only
+// buffer. The read-back aliases every such buffer away (identity-buffer bypass in map_region, see is_identity_gate), so `-o`
+// turns the duplicates into nothing at all. The cost: a gate that used to be duplicated now drives every one of those COs
+// itself (fanout still capped by the `buffer -N` tail), so a whole-netlist STA can see a heavier driver. The unmapped `&put`
+// in the middle of the flow is unaffected (an AIG has no CO decoupling). The area-recovery remap replays exactly this step
+// after `&undo`, so it is spelled once.
 constexpr std::string_view kPutCmd = "&put -o";
 
 // The remap in map_region assumes the built-in flow ENDS with the mapper step
@@ -403,11 +395,10 @@ bool Abc_backend::start_session() {
   // user `--set pass.abc.flow="resyn2"` resolves. Best-effort: a malformed alias
   // would only fail later when used in `flow`, so do not abort the run here.
   install_abc_aliases(frame);
-  // What `read_lib -s` loads, without ABC reading the Liberty (abc_scl.hpp): pass/liberty streams the file, ABC's
-  // reader sees only the part it looks at, once per library, and every session loads the result.
-  // -s skips multi-output cells (sky130 fa/ha/...): the gate read-back speaks
-  // single-output Mio gates only — a multi-output supergate would previously
-  // read back as a null-pData node and silently collapse its cone to const0.
+  // What `read_lib -s` loads, without ABC reading the Liberty (abc_scl.hpp): pass/liberty streams the file, ABC's reader sees
+  // only the part it looks at, once per library, and every session loads the result. -s skips multi-output cells: the gate
+  // read-back speaks single-output Mio gates only — a multi-output supergate would previously read back as a null-pData node
+  // and silently collapse its cone to const0.
   std::string why;
   const auto image = scl_image(base_.library, base_.liberty_cache, why);
   if (image == nullptr || !load_scl(frame, *image, base_.library, why, base_.timed_cells)) {
@@ -440,8 +431,7 @@ bool Abc_backend::start_session() {
       livehd::diag::err("pass.abc", "lib-no-buffer", "unsupported")
           .msg("Liberty library '{}' has no {}: ABC cannot technology-map against it", base_.library, what)
           .hint(
-              "pass a Liberty that contains both a buffer and an inverter; a vendor library split across views (ASAP7 keeps "
-              "them in its *_INVBUF_* view and its flops in *_SEQ_*) goes in synth.liberty as a comma-separated list of its views")
+              "provide both a buffer and an inverter. List split Liberty views together in synth.liberty, separated by commas")
           .fatal();
       return false;
     }
@@ -451,18 +441,13 @@ bool Abc_backend::start_session() {
   }
 
   if (timing_requested_) {
-    // The mapper covers against the GENLIB load_scl installed and the SCL steps -- the `buffer`/`upsize`/`dnsize`
-    // tails and the `stime`-shaped QoR timer, all of which walk `pAbc->pLibScl`'s per-pin NLDM surfaces -- own every
-    // physical decision. By default that GENLIB is `read_lib -s`'s unit-delay one (every pin 1.00: `&nf` minimizes
-    // logic depth on the smallest cells). `cells=timed` installs the gain-100 one
-    // (`Abc_SclInstallGenlib(scl, 0, 100, fUseAll=1, 0)`), where each cell has its own delay. Neither is the better
-    // default. Timed is faster: a level of the unit cover may be a two-stage AND-OR cell at three times the delay of
-    // a NAND, and over the lhdsuite designs with an unreachable period the timed cover ends 8% ahead in frequency,
-    // after trees and sizing. It is larger: +21% area there, and with a period to meet, over 15 lhdtrack designs,
-    // 1.63x yosys's area on ASAP7 (unit + `dnsize -D`: 1.24x) and 1.15x on sky130 for the same number of periods
-    // met. So unit is the default and timed is what `synth.covers` turns to when the period is missed. What the SCL
-    // path needs is 2-D tables; a scalar-only Liberty keeps the unbuffered, unsized mapping (see the tail strip in
-    // map_region) and says so once.
+    // The mapper covers against the GENLIB load_scl installed and the SCL steps -- the `buffer`/`upsize`/`dnsize` tails and
+    // the `stime`-shaped QoR timer, all of which walk `pAbc->pLibScl`'s per-pin NLDM surfaces -- own every physical decision.
+    // By default that GENLIB is `read_lib -s`'s unit-delay one (every pin 1.00: `&nf` minimizes logic depth on the smallest
+    // cells). `cells=timed` installs the gain-100 one (`Abc_SclInstallGenlib(scl, 0, 100, fUseAll=1, 0)`), where each cell
+    // has its own delay. The timed cover trades area for delay when synth.covers misses the period. What the SCL path needs
+    // is 2-D tables; a scalar-only Liberty keeps the unbuffered, unsized mapping (see the tail strip in map_region) and says
+    // so once.
     if (lib_has_nldm_timing(static_cast<SC_Lib*>(Abc_FrameReadLibScl()))) {
       scl_timing_ok_ = true;
     } else {
@@ -754,12 +739,8 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
   // candidate's tail (`upsize {B}; dnsize {B}`) needs no strip: the candidate
   // only runs under scl_timing_ok_, which is the same predicate.
   if (region_.max_fanout != 0) {
-    // Same predicate the SCL gate uses. `vTempls` was a proxy for it and is
-    // wrong in BOTH directions: the Liberty reader consumes the templates while
-    // building the per-pin surfaces, so ASAP7 leaves it empty (the tail was
-    // silently dropped and fanout left uncapped), while a scalar-only Liberty
-    // that merely declares a template passed it and drove the SCL timer into
-    // its abort.
+    // Use the same SCL capability check here. The reader can consume templates while building surfaces, and a scalar-only
+    // library can declare unused templates.
     const auto* scl = static_cast<const SC_Lib*>(Abc_FrameReadLibScl());
     const bool able = lib_has_nldm_timing(scl);
     const std::string tail = subst_flow(std::string{region_.post_fanout != 0 ? kSizeTail : kBufferTail});

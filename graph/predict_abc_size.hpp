@@ -14,7 +14,7 @@
 //
 // WHAT this is. A stable heuristic read off the STRUCTURE of pass.abc's default
 // bit blast (the arms in pass/abc/abc_map.cpp and the builders in
-// pass/abc/abc_arith.hpp), scaled by a per-op sky130 fixture: and/or/xor/mux2
+// pass/abc/abc_arith.hpp), scaled by per-operation fixture measurements: and/or/xor/mux2
 // ~1 gate/bit, eq 1.35, lt 2.6, add 5.5, mux4 3.1, mul ~5.9*a*b, shifts ~1.15
 // per (bit x amount-bit), flops 0 plus ~1/bit per folded enable/reset mux.
 // It is NOT an exact count and does not try to be: ABC folds constants while

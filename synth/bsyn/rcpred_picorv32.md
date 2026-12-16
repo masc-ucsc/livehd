@@ -115,7 +115,7 @@ For the synthesis handoff, the mapped graph was saved before placement
 with `--until fp_plan.frame` and its SPEF regenerated after fixing hierarchy
 aliases. For the frozen comparison use `lg:WORK/synth/net` from the routed
 run with `synth.input_mapped=true`, `synth.design_size=false`, no placement,
-`synth.rcx=frozen.spef` and `--emit verilog:frozen.v`. Repeat with spread.
+`synth.map.spef=frozen.spef` and `--emit verilog:frozen.v`. Repeat with spread.
 Link each synthesis SPEF against its emitted Verilog, place and GR against
 the matching placed DEF, DR against the routed DEF. Use `read_spef`,
 `report_parasitic_annotation`, `report_worst_slack` and `report_tns`.

@@ -342,10 +342,9 @@ Domino_variant_geometry generate_domino_macro(const usyn::Physical_cell_interfac
   const auto sw = ref.site_width;
   const auto h = ref.row_height;
   const auto a_reg = to_dbu(reg->second.width, dbu, register_cell + " width") * to_dbu(reg->second.height, dbu, register_cell + " height");
-  // 600 * A_domino is integral in DBU^2 (x is a multiple of 1/6 and the
-  // per-pair percent scales x * A_NOT only), so the site count is exact:
-  // 32.5312 um^2 on sky130 is 13 two-row sites, never 14. At 100% this is
-  // 100 * (6 * A_domino), which leaves every default width and area unchanged.
+  // 600 * A_domino is integral in DBU^2 (x is a multiple of 1/6 and the per-pair percent scales x * A_NOT only), so the site
+  // count is exact: 32.5312 um^2 in the test fixture is 13 two-row sites, never 14. At 100% this is 100 * (6 * A_domino),
+  // which leaves every default width and area unchanged.
   const auto pct = int64_t{reference_cells.pair_area_pct};
   if (pct <= 0) {
     refuse("the per-pair area percent must be positive");

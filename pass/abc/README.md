@@ -428,7 +428,7 @@ part of the code salt.
 ### Memory modules (`memory=auto` by default)
 
 Every memory retains a named instance boundary. With `memory=false`, ordinary
-memories instantiate the appropriate `ware/rtl/cgen_memory_*` implementation.
+memories instantiate the appropriate `tech/rtl/cgen_memory_*` implementation.
 Whole-array/update forms, whose RTL was previously emitted inline, are enclosed
 in a specialized memory module too.
 

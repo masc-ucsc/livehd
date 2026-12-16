@@ -6,7 +6,7 @@
  * Verilog memory module with forwarding/latency/masking parameters.
  *
  * STALE -- DO NOT RUN. This has drifted far from the shipped
- * ware/rtl/cgen_memory_*.v and running it OVERWRITES them with semantically
+ * tech/rtl/cgen_memory_*.v and running it OVERWRITES them with semantically
  * different modules: it names the clock `clock` (not `clk`), treats FWD as a
  * scalar boolean instead of the per-(read,write) MATRIX, has no INIT/INIT_EN,
  * no UNDEF collision matrix, no multiclock variant, and resolves a
@@ -14,12 +14,12 @@
  * references it.
  *
  * The two live generators are:
- *   ware/rtl/cgen_memory_*.v            -- hand-maintained, shipped, `include`d
+ *   tech/rtl/cgen_memory_*.v            -- hand-maintained, shipped, `include`d
  *                                          by cgen output and read back by
  *                                          slang/yosys/iverilog
  *   inou/cgen/cgen_verilog.cpp
  *     Cgen_verilog::gen_mem_wrapper()   -- emits a matching module inline for
- *                                          any (R,W,clock) shape ware/rtl does
+ *                                          any (R,W,clock) shape tech/rtl does
  *                                          not ship
  * Keep those two in lockstep; this file is kept only for history.
  */

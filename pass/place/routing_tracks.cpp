@@ -208,7 +208,7 @@ void apply_default_routing_tracks(const physical::Technology& tech, physical::Fl
   if (!fp.tracks.empty()) {
     return;
   }
-  const auto* profile = physical::detect_tech_profile(tech, physical::Tech_policy::power_grid);
+  const auto* profile = tech.policy.get();
   if (fp.dbu <= 0 || fp.dbu != tech.dbu || fp.die.xh <= fp.die.xl || fp.die.yh <= fp.die.yl) {
     if (!profile || profile->routing_grids.empty()) {
       return;

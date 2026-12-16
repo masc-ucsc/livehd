@@ -899,11 +899,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // the LEC encodes, ITE(rst, init, ITE(en, din, q))), so it crosses ABC like
   // any other next-state logic and maps to a plain DFF cell; its `initial` is
   // the reset value, realized on D, never a power-on value (cvc5 + lgyosys both
-  // prove the folded netlist against the reset_pin+initial source). Keeping
-  // sync-reset registers native cost br_delay's Pyrope flow 32 native flops
-  // that yosys's normalize then mapped to DFFHQNx1 + 64 INVx1 + 24 extra HB1
-  // (18.196 vs 17.729 um^2, 114.5 vs 102.8 ps on ASAP7), and left every
-  // reset-cone node native with fanout 77-113 (br_amba_axi_demux 2045 ps).
+  // prove the folded netlist against the reset_pin+initial source).
   absl::flat_hash_set<hhds::Node_class> clk_demoted;
   // Derived-clock registers kept native, keyed by the precise reason.
   std::map<std::string, absl::flat_hash_set<hhds::Node_class>> clk_demoted_by;

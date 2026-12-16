@@ -27,11 +27,31 @@ namespace lhd {
 // only the constexpr kSetPasses table, so it is safe before init_engine().
 std::string canonical_set_key(std::string_view key, std::string_view ctx) {
   const auto rc_key = key.starts_with("lhd.") ? key.substr(4) : key;
-  if (rc_key == "synth.place.rcs") {
-    return "synth.place.rcx";
+  // Normalize legacy recipe keys before validation, hashing and restart checks.
+  // Standalone route.* is a separate command namespace.
+  if (rc_key == "synth.rcx" || rc_key == "synth.map.spef") {
+    return "synth.map.spef";
   }
-  if (rc_key == "synth.rcx" || rc_key == "synth.rcx_rules" || rc_key == "synth.place.rcx" || rc_key == "synth.gr.rcx" || rc_key == "synth.dr.rcx") {
+  if (rc_key == "synth.rcx_rules") {
     return std::string(rc_key);
+  }
+  if (rc_key == "synth.place.rcs" || rc_key == "synth.place.rcx" || rc_key == "synth.place.spef") {
+    return "synth.place.spef";
+  }
+  if (rc_key == "synth.gr.rcx" || rc_key == "synth.gr.spef") {
+    return "synth.gr.spef";
+  }
+  if (rc_key == "synth.dr.rcx" || rc_key == "synth.dr.spef") {
+    return "synth.dr.spef";
+  }
+  if (key == "synth.place.route.layer_adjustment" || key == "synth.place.route.fastroute") {
+    return "synth.gr." + std::string(key.substr(std::string_view{"synth.place.route."}.size()));
+  }
+  if (key.starts_with("synth.route.") && key != "synth.route.spef") {
+    const auto candidate = "dr." + std::string(key.substr(std::string_view{"synth.route."}.size()));
+    if (std::ranges::any_of(kSynthSetOptions, [&](const auto& opt) { return opt.name == candidate; })) {
+      return "synth." + candidate;
+    }
   }
   if (key == "pass.satopt") {
     return std::string{key};
@@ -293,6 +313,9 @@ std::vector<Set_option> list_set_options() {
   }
   for (const auto& setting : route_settings) {
     out.push_back(Set_option{std::format("route.{}", setting.name), "route", "", std::string(setting.help)});
+  }
+  for (const auto& opt : kClockFallbackOptions) {
+    out.push_back(Set_option{std::format("synth.clock.fallback.{}", opt.name), "synth clock-fallback", std::string(opt.default_value), std::string(opt.help)});
   }
   // The `synth.*` command namespace (synth_command), same single-source rule.
   for (const auto& s : kSynthSetOptions) {

@@ -3,7 +3,7 @@
 These tools reproduce the frame check and the positions-only experiment of the
 first route-first plan (2026-11-23, through commit 4d31a8b7e). That experiment kept
 OpenROAD as the data router and is superseded by `rf_route` below. The runs use a
-site-legal ASAP7 DEF with complete PG, legal frozen PCRS anchors and independently
+site-legal DEF with complete PG, legal frozen PCRS anchors and independently
 connected FIXED clock/reset wires. Each ordinary data net remains available to
 the signal router, including nets at flop D and Q pins.
 
@@ -16,12 +16,12 @@ bazel build -c opt //tools/routefirst:pin_options //tools/routefirst:frame_trees
 
 To redistribute existing whitespace, run the native pin-access oracle through
 the F1 driver. Use the same technology and cell LEFs that produced the placement.
-The driver handles single-height horizontal rows, reads the M2 tip spacing and
+The driver handles single-height horizontal rows, reads the escape-layer tip spacing and
 site pitch, and preserves cell order, all firm anchors and routed geometry.
 
 ```sh
 python3 tools/routefirst/place_for_access.py \
-  --def frozen.def --lef asap7_tech.lef --lef asap7_cells.lef \
+  --def frozen.def --lef tech.lef --lef cells.lef \
   --oracle bazel-bin/tools/routefirst/pin_options --out trial
 ```
 
@@ -36,7 +36,7 @@ the cell, pin, net, search exhaustion flag and feasible escape intervals.
 The filtered invocation also reports rejected accesses on standard error.
 
 ```sh
-bazel-bin/tools/routefirst/pin_options --net net_497 frozen.def access.tsv asap7_tech.lef asap7_cells.lef
+bazel-bin/tools/routefirst/pin_options --net net_497 frozen.def access.tsv tech.lef cells.lef
 ```
 
 To replay the original timing priorities on the frozen frame, pass the selected
@@ -47,7 +47,7 @@ tile. Tree edges carry tile IDs in the grid described by the JSON report.
 
 ```sh
 bazel-bin/tools/routefirst/frame_trees frozen.def legroute_plan0/input.def legroute_plan0/timing.tsv \
-  trees.tsv capacity.json asap7_tech.lef asap7_cells.lef
+  trees.tsv capacity.json tech.lef cells.lef
 ```
 
 Check the finished DEF against actual library pins. Every multi-terminal
@@ -57,7 +57,7 @@ routed ODB and DEF. In the partial-FIXED experiment OpenROAD reported a routed
 design while the far ends of 37 nets remained open.
 
 ```sh
-bazel-bin/tools/routefirst/check_connections routed.def nets.tsv asap7_tech.lef asap7_cells.lef
+bazel-bin/tools/routefirst/check_connections routed.def nets.tsv tech.lef cells.lef
 ```
 
 Run-specific command lines, source hashes, independently checked marker
@@ -96,7 +96,7 @@ OpenROAD's checker on two-wire layouts.
 
 ```sh
 bazel build -c opt //lhd
-bazel-bin/lhd/lhd route def:frame.def lef:asap7_tech.lef lef:asap7_cells.lef timing:legroute_plan0/timing.tsv \
+bazel-bin/lhd/lhd route def:frame.def lef:tech.lef lef:cells.lef timing:legroute_plan0/timing.tsv \
   --set route.hweight=1.05 --set route.via_cost=120 --set route.pd_alpha=0.3 --set route.budget=300000 \
   --set route.shift=3 --set route.shift_reach=6 --set route.chain=4 --set route.flop_reach=2 \
   --set route.ripup=3 --set route.rip_width=6 --set route.final_passes=6 --set route.crit_frac=1 \
@@ -337,7 +337,7 @@ prints its table).
 
 ### Independent routing workers and agent feedback
 
-For an ASAP7 LiveHD post-PCRS DEF, run a grid of separate native routers and route
+For a LiveHD post-PCRS DEF, run a grid of separate native routers and route
 the assembled design with the same binary. The inputs are the unrouted legalized
 `out.def` and the LEFs exported beside it. Supply the tech LEF first.
 

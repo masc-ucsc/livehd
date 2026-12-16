@@ -34,7 +34,7 @@ settings = [
     "synth.clock.tree.leaf_pull=1",
     "synth.place.iterations=80",
     "synth.place.pcrs.reset_pipeline=false",
-    "synth.route.hold_max_area_frac=0.80",
+    "synth.dr.hold_max_area_frac=0.80",
     "synth.backsynth.replay=off",
 ]
 
@@ -53,7 +53,7 @@ def run(label, after, *args, limit=8, rtl=source):
     args = (*args, "--set", f"synth.place.grid.density={6 if label == 'plan' else 8}")
     sdc.write_text(constraints.replace("D0_DELAY", "0.56" if wide else "0.55"))
     if wide:
-        args = (*args, "--hold-ps", "12")
+        args = (*args, "--set", "synth.clock.fallback.hold_ps=12")
     cmd = [
         compiler,
         "synth",
@@ -63,8 +63,7 @@ def run(label, after, *args, limit=8, rtl=source):
         "top",
         "--workdir",
         root / label,
-        "--pass-limit",
-        str(limit),
+        "--set", f"synth.clock.fallback.pass_limit={limit}",
         *args,
     ]
     for setting in settings + [f"synth.clock.tree.after_gr={after}"]:
@@ -73,7 +72,7 @@ def run(label, after, *args, limit=8, rtl=source):
     assert proc.returncode == 0, proc.stderr
     folder = Path(proc.stdout.strip()).parent
     report = read(folder / "selection.json")
-    optional = rtl.suffix == ".prp" or any(flag in args for flag in ("--optional-gates", "--split-optional", "--split-bits"))
+    optional = rtl.suffix == ".prp" or any(flag in args for flag in ("synth.clock.fallback.optional_gates=true", "synth.clock.fallback.split_optional=true", "synth.clock.fallback.split_bits=true"))
     assert report["try_optional"] == optional
     for graph in (("models", "ref_off", "ref_keep") if optional else ("models", "ref_off")):
         assert report["proof_graphs"][graph] == driver["artifact_hashes"](folder / graph)
@@ -136,7 +135,7 @@ endmodule
 def check_slang():
     rtl = root / "banks.sv"
     rtl.write_text(sv)
-    folder, report, trials = run("flat", "false", "--rcx", "--split-optional", "--split-bits", rtl=rtl)
+    folder, report, trials = run("flat", "false", "--set", "synth.dr.spef=winner.spef", "--set", "synth.clock.fallback.split_optional=true", "--set", "synth.clock.fallback.split_bits=true", rtl=rtl)
     assert report["reader"] == "slang" and report["optional"]
     assert set(trials) == {"keep", "word", "bits", "bypass", "ungated"}
     for mode, label, count in (("keep", "choices", 1), ("split", "split_choices", 2), ("bits", "bits_choices", 32)):
@@ -162,8 +161,8 @@ def check_verilog():
     # Switch the search on and off in one workdir. A proof against a
     # coupled gate cannot leak into the required-only default.
     for enabled in (False, True, False):
-        options = ["--optional-gates"] if enabled else []
-        folder, report, trials = run("flat", "false", "--rcx", *options, rtl=rtl)
+        options = ["--set", "synth.clock.fallback.optional_gates=true"] if enabled else []
+        folder, report, trials = run("flat", "false", "--set", "synth.dr.spef=winner.spef", *options, rtl=rtl)
         assert report["reader"] == "slang" and report["try_optional"] == report["optional"] == enabled
         if enabled:
             assert set(trials) == {"keep", "bypass", "ungated"}
@@ -208,7 +207,7 @@ def check_words():
     _, original, baseline = run("flat", "false")
     assert "word" not in baseline and original["selected"] == "keep"
     for warm in (False, True):
-        folder, report, trials = run("flat", "false", "--split-optional")
+        folder, report, trials = run("flat", "false", "--set", "synth.clock.fallback.split_optional=true")
         assert report["selected"] == "word" and report["far_word"]["proof"] == "proven-full"
         assert report["proof_graphs"]["ref_split"] == driver["artifact_hashes"](folder / "ref_split")
         assert {"choices.json", "split_choices.json"} <= report["choice_proofs"].keys()
@@ -229,7 +228,7 @@ def check_preview():
     # A preview can select the same edit. The routed choice still needs a proof.
     source.write_text(flat.replace("U16", "U12"))
     for limit in (6, 7):
-        folder, report, trials = run("plan", "true", "--split-optional", "--plan-first", limit=limit)
+        folder, report, trials = run("plan", "true", "--set", "synth.clock.fallback.split_optional=true", "--set", "synth.clock.fallback.plan_first=true", limit=limit)
         previews = {t["mode"]: t for t in report["previews"]}
         assert trials["word"]["bypass_bits"] == previews["word"]["bypass_bits"]
         check_loads(folder / "word", trials["word"])
@@ -248,7 +247,7 @@ def check_preview():
 
 def check_subset(label, size):
     # Each scalar needs a free choice even after proving a shared guard.
-    folder, report, trials = run(label, "false", "--split-bits")
+    folder, report, trials = run(label, "false", "--set", "synth.clock.fallback.split_bits=true")
     proof = read(folder / "bits_choices.json")
     assert report["proof_graphs"]["ref_bits"] == driver["artifact_hashes"](folder / "ref_bits")
     assert {"choices.json", "bits_choices.json"} <= report["choice_proofs"].keys()
@@ -265,7 +264,7 @@ def check_banks():
     # Two calls can have separate logical gates even with the same actuals.
     # Bypass the limiting occurrence and keep the other child gated.
     source.write_text(banks)
-    folder, report, trials = run("pair", "false", "--split-optional")
+    folder, report, trials = run("pair", "false", "--set", "synth.clock.fallback.split_optional=true")
     assert "word" not in trials and len(trials["local"]["bypass_bits"]) == 12
     check_loads(folder / "local", trials["local"])
 
@@ -278,7 +277,7 @@ def check_bits():
 
     # Giving PCRS more room to balance the siblings can let a half word
     # outperform the word. Recheck every alternative under the same bound.
-    folder, report, trials = run("both", "false", "--split-optional", "--split-bits",
+    folder, report, trials = run("both", "false", "--set", "synth.clock.fallback.split_optional=true", "--set", "synth.clock.fallback.split_bits=true",
                                  "--set", "synth.clock.tree.skew_period_fraction=0.07")
     assert report["selected"] == "bits"
     assert trials["bits"]["setup_ps"] > trials["word"]["setup_ps"] > trials["keep"]["setup_ps"]

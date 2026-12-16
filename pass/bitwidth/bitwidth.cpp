@@ -961,7 +961,7 @@ void Bitwidth::process_memory(hhds::Node_class& node) {
       // memory needs. Keep the existing range. (The removed
       // `I(get_sbits() <= addr_sbits)` here wrongly aborted on that common
       // unsigned-address case; e.g. a 2-entry mem with a u1 address, and
-      // several ware/rtl barrel-shifter / BTB designs.)
+      // several tech/rtl barrel-shifter / BTB designs.)
     }
   }
 

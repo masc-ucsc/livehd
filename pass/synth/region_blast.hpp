@@ -92,18 +92,11 @@ struct Seq_flop {
   // into a plain DFF cell (measured: abc_flat_names lost `a.r`/`b.r`).
   bool has_init = false;
   Dlop init_val;
-  // The latch carries ~next_state and the read-back wires the DFF cell's QN
-  // pin as Q. Set only for an init-less register mapped to a QN-only cell
-  // under the BUILT-IN flow: the inversion the QN cell needs then lands in
-  // the mapper's own phase assignment (`&nf` costs both phases of every
-  // node), which is where it is cheapest in aggregate -- +52 um^2 of comb
-  // over the 10-test asap7 set (mixed per test: br_credit_sender -6.8,
-  // br_arb_rr +3.3, br_ram_flops +28) against ~560 um^2 of flop savings,
-  // where the flow-independent read-back absorption (pass 1b twin swap /
-  // D inverter) costs ~0.03 per flop (~+230 um^2). The encoding is exact only
-  // under combinational transformations (the machine ABC sees is
-  // BO' = ~F(BO, x)), hence the flow gate; every other latch keeps the honest
-  // next state and takes the read-back path.
+  // The latch carries ~next_state and the read-back wires the DFF cell's QN pin as Q. Set only for an init-less register
+  // mapped to a QN-only cell under the BUILT-IN flow: the inversion the QN cell needs then lands in the mapper's own phase
+  // assignment (`&nf` costs both phases of every node). The encoding is exact only under combinational transformations (the
+  // machine ABC sees is BO' = ~F(BO, x)), hence the flow gate; every other latch keeps the honest next state and takes the
+  // read-back path.
   bool d_inverted = false;
   std::vector<uint32_t> latch;  // per-bit Lnet latch index
   std::vector<Lid> qbits;       // this stage, including hidden pipeline stages

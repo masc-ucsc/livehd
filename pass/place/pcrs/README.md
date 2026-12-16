@@ -54,7 +54,7 @@ was available. `rcx_fallback_nets_total` counts signal nets that kept
 nominal capacitance because their Steiner geometry could not be recovered,
 summed over trial extractions. The preview reports the RC identity in
 `clock_rc`. Final acceptance uses the delivered route. The
-[`clock-fallback --rcx` search](../../../lhd/README.md) rejects incomplete
+[`clock-fallback --set synth.dr.spef=winner.spef` search](../../../lhd/README.md) rejects incomplete
 extraction and saves a separate detailed SPEF for each routed trial.
 
 With a physical PCRS tree and timed RCX, post-route hold repair and

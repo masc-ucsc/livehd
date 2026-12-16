@@ -190,8 +190,8 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
       const auto pin_node = graph.add();
       bool metal = false;
       for (const auto& s : shapes) {
-        // A cut inside a pin (ASAP7 XOR/XNOR/ICG: a V1 joining the pin's M1 and M2 parts) is internal to the cell:
-        // the pin is one node already, so the cut adds nothing a route can land on.
+        // A cut inside a pin is internal to the cell: the pin is one node already, so the cut adds nothing a route can land
+        // on.
         if (tech.cut_layers.contains(s.layer) && !s.rect.empty()) {
           continue;
         }

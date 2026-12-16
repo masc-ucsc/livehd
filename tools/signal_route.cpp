@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // Geometry-only diagnostic: output is for independent checking, not flow handoff.
+#include "tools/frame_policy.hpp"
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
@@ -121,7 +122,7 @@ int main(int argc, char** argv) {
       return checked.connected ? 0 : 2;
     }
     const auto occupancy = ph::routing_occupancy(tech, fp, fp.dbu);
-    const auto profile = livehd::placement::signal_route_profile(ph::resolve_tech_profile(tech), tech);
+    const auto profile = livehd::routing::frame_policy(tech, fp);
     livehd::placement::Signal_router router(tech, fp, occupancy, profile);
     const pl::Work_budget budget("signal_route", static_cast<uint64_t>(work));
     if (probe) {

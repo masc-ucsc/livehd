@@ -1,4 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "inou/lefdef/tests/policy.hpp"
 #include "signal_router.hpp"
 
 #include <limits>
@@ -75,7 +76,7 @@ struct Fixture {
     }
     fp.nets.push_back(net);
   }
-  Signal_route_profile profile() const { return signal_route_profile(tech_profile("asap7"), tech); }
+  Signal_route_profile profile() const { return signal_route_profile(fixture::profile("staggered"), tech); }
 };
 }  // namespace
 TEST(SignalRouter, ProfileAndNetRequestDoNotDependOnAsapLayerNames) {
@@ -999,7 +1000,7 @@ TEST(SignalRouter, MazeUsesUpperLayersAcrossLowerLayerBarrier) {
   EXPECT_NEAR(actual_r, expected_r + 10 * result.geometry->vias, 1e-9);
   EXPECT_NEAR(rc.wire_length_um, result.geometry->wire_length_um, 1e-9);
   EXPECT_NO_THROW(physical::validate_rc_tree(rc));
-  // Model the ASAP7 V5 EOL condition: nominal-width metal cannot enclose
+  // Model the staggered V5 EOL condition: nominal-width metal cannot enclose
   // the cut. The only remaining detour must emit wider legal paths.
   for (const auto layer : {"M5", "M6"}) {
     f.tech.layers[layer].rules.properties["LEF58_WIDTHTABLE"] = {"WIDTHTABLE .018 .090 ;"};

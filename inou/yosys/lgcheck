@@ -379,12 +379,12 @@ gate_read_cmds() {
 echo "checking GATE:$GATE (top:${GATE_TOP}) vs GOLD:$GOLD (top:${GOLD_TOP}) directory:$PWD"
 
 # cgen output `include`s memory models (cgen_memory_*.v) that live in
-# ware/rtl. Resolve the directory relative to this script (works both in a
+# tech/rtl. Resolve the directory relative to this script (works both in a
 # repo checkout and inside bazel runfiles) with a cwd-relative fallback.
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 VLG_INC=""
 SLANG_INC=""
-for d in "${SELF_DIR}/../../ware/rtl" "ware/rtl"; do
+for d in "${SELF_DIR}/../../tech/rtl" "tech/rtl"; do
   if [ -d "$d" ]; then
     VLG_INC="-I$d"
     SLANG_INC="-I $d"
@@ -395,9 +395,9 @@ if [ "${VLG_INC}" = "" ]; then
   for f in "${GATE}" "${GOLD}"; do
     d="$(cd "$(dirname "$f")" >/dev/null 2>&1 && pwd)"
     while [ "$d" != "/" ] && [ "$d" != "" ]; do
-      if [ -d "$d/ware/rtl" ]; then
-        VLG_INC="-I$d/ware/rtl"
-        SLANG_INC="-I $d/ware/rtl"
+      if [ -d "$d/tech/rtl" ]; then
+        VLG_INC="-I$d/tech/rtl"
+        SLANG_INC="-I $d/tech/rtl"
         break
       fi
       d="$(dirname "$d")"

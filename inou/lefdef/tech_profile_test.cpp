@@ -2,68 +2,66 @@
 #include "tech_profile.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
 #include <set>
 
 #include "gtest/gtest.h"
+#include "inou/lefdef/tests/policy.hpp"
 
 namespace livehd::physical {
-TEST(TechProfile, ExplicitNamesAndStrategyAliasesSelectOneEntry) {
-  const Technology empty;
-  ASSERT_FALSE(tech_profiles().empty());
-  for (const auto& profile : tech_profiles()) {
-    EXPECT_EQ(&tech_profile(profile.name), &profile);
-    if (profile.provides(Tech_policy::power_grid)) {
-      EXPECT_EQ(&tech_profile(profile.pg.name), &profile);
-      EXPECT_EQ(&resolve_tech_profile(empty, profile.name, Tech_policy::power_grid), &profile);
-    } else {
-      EXPECT_THROW(resolve_tech_profile(empty, profile.name, Tech_policy::power_grid), std::invalid_argument);
-    }
-    if (profile.provides(Tech_policy::route)) {
-      EXPECT_EQ(&resolve_tech_profile(empty, profile.name), &profile);
-    } else {
-      EXPECT_THROW(resolve_tech_profile(empty, profile.name), std::invalid_argument);
-    }
-  }
-  EXPECT_THROW(tech_profile("missing"), std::invalid_argument);
-  EXPECT_THROW(tech_profile("auto"), std::invalid_argument);
-  EXPECT_THROW(resolve_tech_profile(empty, "missing"), std::invalid_argument);
-}
-TEST(TechProfile, AutoDetectionRequiresAProfileSiteOrMacro) {
+TEST(TechProfile, PolicyIsLocalToTheSuppliedTechnology) {
   Technology tech;
+  tech.sites["row"];
+  tech.macros["row_anchor"];
   EXPECT_EQ(detect_tech_profile(tech), nullptr);
   EXPECT_THROW(resolve_tech_profile(tech), std::invalid_argument);
-  tech.sites["unithd"];
-  tech.macros["INVx1"];
-  EXPECT_THROW(resolve_tech_profile(tech), std::invalid_argument);
-  for (const auto& profile : tech_profiles()) {
-    const bool routes = profile.provides(Tech_policy::route);
-    const bool power_grid = profile.provides(Tech_policy::power_grid);
-    for (const auto& site : profile.detect_sites) {
-      auto with_site = tech;
-      with_site.sites[site];
-      EXPECT_EQ(detect_tech_profile(with_site, Tech_policy::power_grid), power_grid ? &profile : nullptr) << site;
-      if (power_grid) {
-        EXPECT_EQ(&resolve_tech_profile(with_site, "auto", Tech_policy::power_grid), &profile) << site;
-      }
-      // A routing consumer never sees a profile without a routing policy.
-      EXPECT_EQ(detect_tech_profile(with_site), routes ? &profile : nullptr) << site;
-    }
-    for (const auto& macro : profile.detect_macros) {
-      auto with_macro = tech;
-      with_macro.macros[macro];
-      EXPECT_EQ(detect_tech_profile(with_macro, Tech_policy::power_grid), power_grid ? &profile : nullptr) << macro;
-      EXPECT_EQ(detect_tech_profile(with_macro), routes ? &profile : nullptr) << macro;
+  for (const auto& p : fixture::policies()) {
+    tech.policy = p;
+    EXPECT_EQ(&resolve_tech_profile(tech), p.get());
+    EXPECT_EQ(&resolve_tech_profile(tech, p->name), p.get());
+    EXPECT_EQ(detect_tech_profile(tech), p.get());
+    EXPECT_THROW(resolve_tech_profile(tech, "missing"), std::invalid_argument);
+    if (p->provides(Tech_policy::power_grid)) {
+      EXPECT_EQ(&resolve_tech_profile(tech, p->pg.name, Tech_policy::power_grid), p.get());
+      EXPECT_EQ(&resolve_tech_profile(tech, "auto", Tech_policy::power_grid), p.get());
+    } else {
+      EXPECT_EQ(detect_tech_profile(tech, Tech_policy::power_grid), nullptr);
+      EXPECT_THROW(resolve_tech_profile(tech, p->name, Tech_policy::power_grid), std::invalid_argument);
     }
   }
 }
-TEST(TechProfile, EveryRegistryEntryIsSelfConsistent) {
+TEST(TechProfile, ExtraLefIsLocalAndOrderIndependent) {
+  const auto dir = std::string(std::getenv("TEST_TMPDIR"));
+  const auto cells = dir + "/cells.lef";
+  const auto rules = dir + "/rules.lef";
+  std::ofstream(cells) << "VERSION 5.8 ;\nSITE row\n CLASS CORE ; SIZE 0.2 BY 1.0 ;\nEND row\nEND LIBRARY\n";
+  std::ofstream(rules) << "VERSION 5.8 ;\n" << fixture::properties(fixture::front) << "END LIBRARY\n";
+  for (const auto& lef : {read_lef({cells, rules}), read_lef({rules, cells})}) {
+    ASSERT_TRUE(lef.sites.contains("row"));
+    EXPECT_EQ(resolve_tech_profile(lef).route.access.escape, "M2");
+    EXPECT_EQ(detect_tech_profile(lef, Tech_policy::power_grid), nullptr);
+  }
+  EXPECT_THROW(read_lef({rules, cells, rules}), std::invalid_argument);
+  EXPECT_FALSE(read_lef({cells}).policy);
+}
+TEST(TechProfile, InvalidPropertiesAreRejected) {
+  for (const auto* bad : {"", "NAME auto; IO A B; ROUTE p a q b r a b", "NAME x; IO X X; ROUTE p a q b r a b", "NAME x; IO A B; ROUTE a b c d e b b",
+                          "NAME x; IO A B; GRID grid a power ground p"}) {
+    EXPECT_THROW(parse_tech_policy(bad), std::invalid_argument) << bad;
+  }
+  for (const auto* bad : {"FOO", "NAME y", "TRACK l 0 0 0 1", "MACRO_STRIPE x 1 1 1 1", "CAPACITY 0 0 1"}) {
+    EXPECT_THROW(parse_tech_policy(std::string(fixture::front) + bad + ";"), std::invalid_argument) << bad;
+  }
+}
+TEST(TechProfile, EachSuppliedPolicyIsSelfConsistent) {
   std::set<std::string> names;
-  for (const auto& p : tech_profiles()) {
+  for (const auto& ptr : fixture::policies()) {
+    const auto& p = *ptr;
     SCOPED_TRACE(p.name);
     EXPECT_FALSE(p.name.empty() || p.name == "auto");
     EXPECT_TRUE(names.insert(p.name).second);
     EXPECT_TRUE(p.pg.name.empty() || p.pg.name == p.name || names.insert(p.pg.name).second);
-    EXPECT_FALSE(p.detect_sites.empty() && p.detect_macros.empty());
     const auto& r = p.route;
     if (p.provides(Tech_policy::route)) {
       EXPECT_FALSE(r.access.pin.empty() || r.access.escape.empty() || r.access.cut.empty());
@@ -127,9 +125,8 @@ TEST(TechProfile, EveryRegistryEntryIsSelfConsistent) {
     EXPECT_TRUE(pg.unsupported.empty());
   }
 }
-// The ASAP7 strategy keeps the transcription of grid_strategy-M1-M2-M5-M6.tcl.
-TEST(TechProfile, Asap7StrategyMatchesOrfsScript) {
-  const auto& pg = tech_profile("asap7").pg;
+TEST(TechProfile, StaggeredStrategyMatchesInput) {
+  const auto& pg = fixture::profile("staggered").pg;
   EXPECT_EQ(pg.followpin_layers, (std::vector<std::string>{"M1", "M2"}));
   ASSERT_EQ(pg.stripes.size(), 2u);
   EXPECT_EQ(pg.stripes[0].layer, "M5");
@@ -148,13 +145,11 @@ TEST(TechProfile, Asap7StrategyMatchesOrfsScript) {
                                 {"M4", "M5"}
     }));
   }
-  EXPECT_TRUE(tech_profile("asap7").provides(Tech_policy::route));
+  EXPECT_TRUE(fixture::profile("staggered").provides(Tech_policy::route));
 }
-// NanGate45 follows flow/platforms/nangate45/grid_strategy-M1-M4-M7.tcl and config.mk (metal1 pins, signals on
-// metal2 and up; the detailed router's eight layers stop at metal9).
-TEST(TechProfile, Nangate45StrategyMatchesOrfsScript) {
-  const auto& p = tech_profile("pg_nangate45");
-  EXPECT_EQ(p.name, "nangate45");
+TEST(TechProfile, VerticalStrategyMatchesInput) {
+  const auto& p = fixture::profile("pg_vertical");
+  EXPECT_EQ(p.name, "vertical");
   EXPECT_TRUE(p.provides(Tech_policy::route));
   EXPECT_TRUE(p.provides(Tech_policy::power_grid));
   EXPECT_EQ(p.route.access.pin, "metal1");
@@ -191,14 +186,14 @@ TEST(TechProfile, Nangate45StrategyMatchesOrfsScript) {
   EXPECT_DOUBLE_EQ(rotated->stripes[0].pitch, 40);
   EXPECT_EQ(rotated->connect.front(), (std::array<std::string, 2>{"metal4", "metal6"}));
   Technology tech;
-  tech.sites["FreePDK45_38x28_10R_NP_162NW_34O"];
+  tech.policy = fixture::policies().at(1);
   EXPECT_EQ(detect_tech_profile(tech, Tech_policy::power_grid), &p);
   EXPECT_EQ(detect_tech_profile(tech), &p);
   EXPECT_EQ(&resolve_tech_profile(tech), &p);
 }
 TEST(TechProfile, OverlappingMacroGridOrientationsAreRejected) {
   // Two macro grids that both claim N: the first match must not silently win.
-  auto pg = tech_profile("nangate45").pg;
+  auto pg = fixture::profile("vertical").pg;
   ASSERT_EQ(pg.macro_grids.size(), 2u);
   EXPECT_NO_THROW(pg.macro_grid(Orientation::N));
   pg.macro_grids[1].orientations.push_back(Orientation::N);

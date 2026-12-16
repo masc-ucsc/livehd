@@ -199,8 +199,8 @@ cc_library(
     ],
 )
 
-# The DFF-cell parse/rank contract on synthetic Liberty text shaped like the
-# PDKs pass.abc maps against (ASAP7 QN family, sky130 dfxtp/dfxbp), the negedge
+# The DFF-cell parse/rank contract on synthetic Liberty text covers
+# true, inverted and complementary outputs, the negedge
 # and clear/preset rejections, and the area ranking.
 cc_test(
     name = "liberty_dff_test",

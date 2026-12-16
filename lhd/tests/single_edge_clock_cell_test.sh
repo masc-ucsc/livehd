@@ -123,9 +123,9 @@ if [ -z "${LHD_EXTERNAL_SIM:-}" ]; then
 fi
 command -v iverilog >/dev/null 2>&1 && command -v vvp >/dev/null 2>&1 \
   || fail "LHD_EXTERNAL_SIM is set but iverilog/vvp are not on PATH"
-RTL_INC="ware/rtl"
-[ -d "$RTL_INC" ] || RTL_INC="$(cd "$(dirname "$0")/../.." && pwd)/ware/rtl"
-[ -d "$RTL_INC" ] || fail "could not locate ware/rtl for the cgen memory primitives"
+RTL_INC="tech/rtl"
+[ -d "$RTL_INC" ] || RTL_INC="$(cd "$(dirname "$0")/../.." && pwd)/tech/rtl"
+[ -d "$RTL_INC" ] || fail "could not locate tech/rtl for the cgen memory primitives"
 
 # <name> <clock> <inputs: name:width ...> -- <outputs: name:width ...>
 # Inputs change at the negedge; outputs are compared just before each posedge,

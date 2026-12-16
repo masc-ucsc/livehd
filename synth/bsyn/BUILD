@@ -163,8 +163,8 @@ py_test(
         "fit_ware_smoke.py",
     ],
     data = [
-        "//inou/lefdef:test_data",
         "//lhd",
+        "//tech/lhdfake2n:base",
     ],
     imports = ["."],
     legacy_create_init = 0,

@@ -467,8 +467,7 @@ void compile_eol_enclosures(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu
         throw std::invalid_argument("unsupported EOL enclosure syntax");
       }
       Cut_rule_set::Eol_enclosure rule;
-      // The threshold need not lie on the manufacturing grid (ASAP7 uses 24.25 nm); rounding it would change the
-      // strict boundary test.
+      // The threshold need not lie on the manufacturing grid; rounding it would change the strict boundary test.
       rule.eol_width = number(w[i++]) * dbu;
       if (i < w.size() && (w[i] == "ABOVE" || w[i] == "BELOW")) {
         rule.side = w[i++] == "ABOVE";

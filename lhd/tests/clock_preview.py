@@ -28,7 +28,7 @@ options = [
     "synth.place.iterations=80",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
-    "synth.route.hold_max_area_frac=0.80",
+    "synth.dr.hold_max_area_frac=0.80",
 ]
 
 
@@ -39,7 +39,7 @@ def read(path):
 def run(work, winner, *args):
     selected = work / "clock_fallback/selected"
     previous = selected.resolve()
-    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--plan-first", "--workdir", work]
+    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--set", "synth.clock.fallback.plan_first=true", "--workdir", work]
     result = subprocess.run(
         cmd + [item for opt in options for item in ("--set", opt)] + list(args),
         cwd=root,
@@ -87,7 +87,7 @@ sdc.write_text(
     "set_output_delay -clock clk 0.1 [all_outputs]\n"
 )
 for repeat in range(2):
-    plans, trials, folder = run(root, "short", "--feedback")
+    plans, trials, folder = run(root, "short", "--set", "synth.clock.fallback.feedback=true")
     assert list(trials) == ["keep", "short_feedback", "short"]
     assert not plans["short_feedback"]["risks"] and plans["short_feedback"]["setup_ps"] > plans["short"]["setup_ps"]
     assert trials["short_feedback"]["reject"] == ["hold"] and trials["short_feedback"]["hold_ps"] < 0
@@ -106,7 +106,7 @@ nominal = plans["keep"]
 original = read(folder / "preview_keep/pcrs_clock.json")["useful_skew"]
 for run_number, incremental in enumerate(("true", "true", "false")):
     estimates, routes, extracted = run(
-        root / "rcx", "short_feedback", "--feedback", "--rcx", "--set", "synth.clock.tree.incremental_trials=" + incremental
+        root / "rcx", "short_feedback", "--set", "synth.clock.fallback.feedback=true", "--set", "synth.dr.spef=winner.spef", "--set", "synth.clock.tree.incremental_trials=" + incremental
     )
     assert estimates["keep"]["frame_sha256"] == nominal["frame_sha256"]
     assert estimates["keep"]["setup_ps"] != nominal["setup_ps"]
@@ -124,6 +124,8 @@ for run_number, incremental in enumerate(("true", "true", "false")):
         assert rc["model"] == "detailed_route_rcx" and not rc["approximate"]
         assert rc["identity"] == trial["rcx_identity"]
         spef = (extracted / name / "routed.spef").read_bytes()
+        if name == "short_feedback":
+            assert (root / "winner.spef").read_bytes() == spef
         assert spef.count(b"*D_NET ") == rc["nets"] > 0
         assert hashlib.sha256(spef).hexdigest() == trial["sha256"]["routed.spef"]
         signatures[name] = [trial["sha256"][path] for path in ("route/routed.def", "route/clock_audit.json", "routed.spef")]
@@ -134,13 +136,13 @@ for run_number, incremental in enumerate(("true", "true", "false")):
         assert (signatures, hashes) == reference
 
 # Failure must leave the prior generation intact, even when every preview completed.
-plans, trials, _ = run(root, None, "--hold-ps", "2000")
+plans, trials, _ = run(root, None, "--set", "synth.clock.fallback.hold_ps=2000")
 assert all("hold" in t["reject"] for t in trials.values())
 assert (root / "clock_fallback/selected").resolve() == folder / "short"
 
 # There is room to route the forecast winner but its hold violation exhausts
 # the budget. A preview alone must never displace the previous selection.
-plans, trials, failed = run(root, None, "--feedback", "--pass-limit", "10")
+plans, trials, failed = run(root, None, "--set", "synth.clock.fallback.feedback=true", "--set", "synth.clock.fallback.pass_limit=10")
 budget = read(failed / "selection.json")["pass_budget"]
 assert budget["charged"] == budget["limit"] == 10
 assert list(trials) == ["keep", "short_feedback"] and trials["short_feedback"]["reject"] == ["hold"]
@@ -148,7 +150,7 @@ assert {"mode": "short", "preview": False, "passes": 1} in budget["skipped"]
 assert (root / "clock_fallback/selected").resolve() == folder / "short"
 
 # A skipped pilot still leaves room for a cheaper alternative and both routes.
-plans, trials, limited = run(root, "short", "--feedback", "--pass-limit", "4")
+plans, trials, limited = run(root, "short", "--set", "synth.clock.fallback.feedback=true", "--set", "synth.clock.fallback.pass_limit=4")
 report = read(limited / "selection.json")
 assert list(plans) == list(trials) == ["keep", "short"]
 assert report["pass_budget"]["charged"] == 4 and report["settings"]["synth.place.area_restarts"] == "0"
@@ -169,7 +171,7 @@ sdc.write_text(
     "set_input_delay -clock clk 2.45 [get_ports permit1]\n"
     "set_output_delay -clock clk 0.1 [all_outputs]\n"
 )
-plans, trials, folder = run(root / "pair", "local", "--feedback", "--set", "synth.clock.tree.after_gr=true")
+plans, trials, folder = run(root / "pair", "local", "--set", "synth.clock.fallback.feedback=true", "--set", "synth.clock.tree.after_gr=true")
 assert list(trials) == ["keep", "local"] and {"local_feedback", "bypass", "ungated"} <= plans.keys()
 assert "arrival" in plans["ungated"]["risks"]
 assert set(trials["local"]["bypass_bits"]) == {f"payload1[{i}]" for i in range(12)}

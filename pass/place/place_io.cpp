@@ -91,11 +91,9 @@ std::pair<std::string, std::string> automatic_io_layers(const ph::Technology& te
                       ? signal.end()
                       : std::find_if(std::next(horizontal), signal.end(), [&](const auto& name) { return tech.layers.at(name).direction == "VERTICAL"; });
   std::string vertical_layer = vertical == signal.end() ? layer : *vertical;
-  // A registered technology names its IO pin layers (OpenROAD's IO_PLACER_H / IO_PLACER_V): the lowest layers are the
-  // cell rows' (asap7 M2 tracks follow the rows), so pins there are off the routing grid the router reaches them on.
-  try {
-    const auto* route = options.route_handoff ? ph::detect_tech_profile(tech, ph::Tech_policy::route) : nullptr;
-    const auto& profile = route ? *route : placement_tech_profile(tech, options);
+  // Prefer the supplied pair when both layers belong to the active signal stack.
+  if (tech.policy) {
+    const auto& profile = *tech.policy;
     const auto is = [&](const std::string& name, const char* direction) {
       const auto it = tech.layers.find(name);
       return it != tech.layers.end() && it->second.direction == direction && std::ranges::find(signal, name) != signal.end();
@@ -104,8 +102,6 @@ std::pair<std::string, std::string> automatic_io_layers(const ph::Technology& te
       layer = profile.io_pin_layers[0];
       vertical_layer = profile.io_pin_layers[1];
     }
-  } catch (const std::invalid_argument&) {
-    // an unregistered technology keeps the LEF's lowest routing layers
   }
   return {layer, vertical_layer};
 }

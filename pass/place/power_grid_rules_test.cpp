@@ -1,4 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "inou/lefdef/tests/policy.hpp"
 #include "power_grid_rules.hpp"
 
 #include <algorithm>
@@ -9,9 +10,9 @@
 namespace livehd::placement {
 namespace {
 namespace ph = physical;
-// A NanGate45-like stack: metal1..metal7 alternating H/V, 0.27 um spacing on metal4..6, 0.4 on metal7, and a
+// A vertical-like stack: metal1..metal7 alternating H/V, 0.27 um spacing on metal4..6, 0.4 on metal7, and a
 // memory that blocks metal1..metal4 (PG pins on metal4).
-ph::Technology ng45_like() {
+ph::Technology vertical_like() {
   ph::Technology t;
   t.dbu = 2000;
   for (int i = 1; i <= 7; ++i) {
@@ -39,9 +40,9 @@ ph::Technology ng45_like() {
 }
 }  // namespace
 
-TEST(PowerGridRules, Nangate45StrategyNeedsAlignedMetal7AcrossStackedMacros) {
-  const auto t = ng45_like();
-  const auto& pg = ph::tech_profile("nangate45").pg;
+TEST(PowerGridRules, VerticalStrategyNeedsAlignedMetal7AcrossStackedMacros) {
+  const auto t = vertical_like();
+  const auto& pg = ph::fixture::profile("vertical").pg;
   const auto rules = pg_macro_rules(t, pg, {"ram", "inv"});
   // Stacked macros (gap along y): the metal4 strap segment between them is fed only by a metal7 strap of its net.
   const auto& y = rules.gap[1];
@@ -68,7 +69,7 @@ TEST(PowerGridRules, Nangate45StrategyNeedsAlignedMetal7AcrossStackedMacros) {
   EXPECT_THROW(pg_macro_rules(t, pg, {"missing"}), std::invalid_argument);
 }
 
-TEST(PowerGridRules, Asap7StrategyStrapsPassOverMacrosSoStackedMacrosAreFree) {
+TEST(PowerGridRules, StaggeredStrategyStrapsPassOverMacrosSoStackedMacrosAreFree) {
   ph::Technology t;
   const char* dirs[] = {"HORIZONTAL", "HORIZONTAL", "VERTICAL", "HORIZONTAL", "VERTICAL", "HORIZONTAL", "VERTICAL"};
   for (int i = 1; i <= 7; ++i) {
@@ -86,7 +87,7 @@ TEST(PowerGridRules, Asap7StrategyStrapsPassOverMacrosSoStackedMacrosAreFree) {
         "M" + std::to_string(i), {0, 0, 10, 10}
     });
   }
-  const auto rules = pg_macro_rules(t, ph::tech_profile("asap7").pg, {"ram"});
+  const auto rules = pg_macro_rules(t, ph::fixture::profile("staggered").pg, {"ram"});
   // M5 straps run over the macros (M1-M4 blocked): no isolated strap segment in a horizontal channel.
   EXPECT_EQ(rules.gap[1].kind, Pg_gap_rule::Kind::none);
   // Rails (M1/M2) in a vertical channel need M5 feeders.
@@ -98,8 +99,8 @@ TEST(PowerGridRules, Asap7StrategyStrapsPassOverMacrosSoStackedMacrosAreFree) {
 }
 
 TEST(PowerGridRules, EdgeLatticeAllowsOnlyEdgesWithAStrapGroupBelow) {
-  const auto t = ng45_like();
-  const auto rules = pg_macro_rules(t, ph::tech_profile("nangate45").pg, {"ram"});
+  const auto t = vertical_like();
+  const auto rules = pg_macro_rules(t, ph::fixture::profile("vertical").pg, {"ram"});
   // dbu 1000, channel 22.4 um, strap origin 0.
   const auto align = pg_macro_alignment(rules, {7000, 22400}, {0, 0}, 1000);
   ASSERT_FALSE(align.axis[0].has_value());
@@ -131,8 +132,8 @@ TEST(PowerGridRules, EdgeLatticeAllowsOnlyEdgesWithAStrapGroupBelow) {
   EXPECT_TRUE(l.fits(16300 - 30000, 2700));
 }
 
-TEST(PowerGridRules, Nangate45MacroGridStrapsCoverEachMacro) {
-  auto t = ng45_like();
+TEST(PowerGridRules, VerticalMacroGridStrapsCoverEachMacro) {
+  auto t = vertical_like();
   t.sites.emplace("core", ph::Site{.19, 1.4, true});
   auto& c = t.macros["inv"];
   c.site = "core";
@@ -149,7 +150,8 @@ TEST(PowerGridRules, Nangate45MacroGridStrapsCoverEachMacro) {
   Ann_place loc(100000, 100000, 115140, 266000);
   loc.status = ph::Status::FIXED;
   f.components.push_back({"mem", "ram", loc});
-  const auto p = power_grid_profile("nangate45", t);
+  t.policy = ph::parse_tech_policy(ph::fixture::vertical);
+  const auto p = power_grid_profile("vertical", t);
   const auto plan = plan_power_grid(t, f, p);
   // Macro-grid metal5/metal6 straps: optional, pitch origin at the macro corner, length over the PG pin box.
   const ph::Rect pins{100000 + 3920, 100000 + 4200, 100000 + 7840, 100000 + 261800};
@@ -208,11 +210,11 @@ namespace livehd::placement {
 TEST(PowerGridRules, FeederSpacingFollowsTheGeneratorWithoutLefRules) {
   // Without LEF spacing rules the generator keeps the metal4 strap family's spacing (27.52 um) between feeders; the
   // channel rule must reserve the same room, not zero spacing.
-  auto t = ng45_like();
+  auto t = vertical_like();
   for (auto& [name, layer] : t.layers) {
     layer.rules.spacing.clear();
   }
-  const auto& pg = ph::tech_profile("nangate45").pg;
+  const auto& pg = ph::fixture::profile("vertical").pg;
   const auto rules = pg_macro_rules(t, pg, {"ram"});
   const auto& feeder = rules.gap[0];
   ASSERT_EQ(feeder.kind, Pg_gap_rule::Kind::feeder);
@@ -220,13 +222,13 @@ TEST(PowerGridRules, FeederSpacingFollowsTheGeneratorWithoutLefRules) {
   EXPECT_NEAR(feeder.margin, 2 + 27.52, 1e-9);
   EXPECT_NEAR(feeder.any_phase, 2 * (2 + 27.52) + 3 * .48 + 3 * 27.52, 1e-9);
   // With a LEF rule the tighter one wins, as in the generator.
-  EXPECT_DOUBLE_EQ(pg_feeder_spacing(ng45_like().layers.at("metal4"), pg.stripes[0]), .27);
+  EXPECT_DOUBLE_EQ(pg_feeder_spacing(vertical_like().layers.at("metal4"), pg.stripes[0]), .27);
 }
 
 TEST(PowerGridRules, VirtualMemoryProxiesBlockEveryLayerAsInTheGenerator) {
   // The generator keeps every layer off a synthesized memory proxy; the rules must see the same blockage as for a
   // real macro obstructing the whole stack.
-  auto t = ng45_like();
+  auto t = vertical_like();
   auto& proxy = t.macros["proxy"];
   proxy.klass = "BLOCK";
   proxy.width = 50;
@@ -240,7 +242,7 @@ TEST(PowerGridRules, VirtualMemoryProxiesBlockEveryLayerAsInTheGenerator) {
         "metal" + std::to_string(i), {0, 0, 50, 50}
     });
   }
-  const auto& pg = ph::tech_profile("nangate45").pg;
+  const auto& pg = ph::fixture::profile("vertical").pg;
   const auto from_proxy = pg_macro_rules(t, pg, {"proxy"});
   const auto from_full = pg_macro_rules(t, pg, {"full"});
   for (int axis = 0; axis < 2; ++axis) {
@@ -261,7 +263,7 @@ TEST(PowerGridRules, StrategyForeignToTheLefStatesNoRule) {
   });
   t.layers["M1"].direction = "HORIZONTAL";  // M2..M6 missing
   t.routing_layers = {"M1"};
-  const auto rules = pg_macro_rules(t, physical::tech_profile("asap7").pg, {"ram"});
+  const auto rules = pg_macro_rules(t, physical::fixture::profile("staggered").pg, {"ram"});
   EXPECT_EQ(rules.gap[0].kind, Pg_gap_rule::Kind::none);
   EXPECT_EQ(rules.gap[1].kind, Pg_gap_rule::Kind::none);
 }
@@ -270,7 +272,7 @@ TEST(PowerGridRules, StrategyForeignToTheLefStatesNoRule) {
 namespace livehd::placement {
 // macro.pdn levels: gap keeps the any-phase spacing, align the aligned one plus a tenth of the feed pitch, off none.
 TEST(PowerGridRules, MacroLevelsWeakenFromGapToAlignToOff) {
-  const auto rules = pg_macro_rules(ng45_like(), physical::tech_profile("nangate45").pg, {"ram"});
+  const auto rules = pg_macro_rules(vertical_like(), physical::fixture::profile("vertical").pg, {"ram"});
   const auto& y = rules.gap[1];
   EXPECT_NEAR(pg_macro_requirement(y, Pg_macro_level::gap), y.any_phase, 1e-9);
   EXPECT_NEAR(pg_macro_requirement(y, Pg_macro_level::align), y.aligned + y.period / 10, 1e-9);
@@ -343,7 +345,7 @@ TEST(PowerGridRules, MacroBoxesFitIsANecessaryPackingCondition) {
           {10, 10}
   },
       20, 20));
-  // NanGate45 ariane136 at the gap level (DBU 2000): 136 fakeram45_256x16 with the native footprint 64.03 x 166.6 um in
+  // vertical ariane136 at the gap level (DBU 2000): 136 fakeram45_256x16 with the native footprint 64.03 x 166.6 um in
   // the 1436.2 x 1436.4 um core: 22 columns x 8 tiers can hold them, so the check passes (the heuristic legalizer
   // may still fail, which is when macro.pdn=auto degrades by retrying).
   std::vector<Pg_macro_box> ariane(136, Pg_macro_box{128060, 333200});
@@ -358,12 +360,13 @@ namespace livehd::placement {
 // like no pg; a named profile is used as given. Default macro.pdn=auto used to look "auto" up as a profile name and
 // throw "unknown technology profile: auto" in every pg=auto placement.
 TEST(PowerGridRules, MacroStrategyResolvesPgAutoFromTheLef) {
-  auto t = ng45_like();
-  t.sites["FreePDK45_38x28_10R_NP_162NW_34O"] = {.19, 1.4, true};
-  const auto* ng45 = &ph::tech_profile("nangate45").pg;
-  EXPECT_EQ(pg_macro_strategy(t, "auto"), ng45);
-  EXPECT_EQ(pg_macro_strategy(t, "none"), ng45);
-  EXPECT_EQ(pg_macro_strategy(t, "nangate45"), ng45);
+  auto t = vertical_like();
+  t.sites["vertical_row"] = {.19, 1.4, true};
+  t.policy = ph::parse_tech_policy(ph::fixture::vertical);
+  const auto* vertical = &t.policy->pg;
+  EXPECT_EQ(pg_macro_strategy(t, "auto"), vertical);
+  EXPECT_EQ(pg_macro_strategy(t, "none"), vertical);
+  EXPECT_EQ(pg_macro_strategy(t, "vertical"), vertical);
   EXPECT_THROW(pg_macro_strategy(t, "bogus"), std::invalid_argument);
   EXPECT_EQ(pg_macro_strategy(ph::Technology{}, "auto"), nullptr);  // nothing detected
 }

@@ -83,10 +83,10 @@ if [ -z "${LHD_EXTERNAL_SIM:-}" ]; then
 fi
 command -v iverilog >/dev/null 2>&1 && command -v vvp >/dev/null 2>&1 \
   || fail "LHD_EXTERNAL_SIM is set but iverilog/vvp is not on PATH"
-# the netlist `include`s the cgen memory primitive (ware/rtl/cgen_memory_<r>rd_<w>wr.v)
-RTL_INC="ware/rtl"
-[ -d "$RTL_INC" ] || RTL_INC="$(cd "$(dirname "$0")/../../.." && pwd)/ware/rtl"
-[ -d "$RTL_INC" ] || fail "could not locate ware/rtl for the cgen memory primitives"
+# the netlist `include`s the cgen memory primitive (tech/rtl/cgen_memory_<r>rd_<w>wr.v)
+RTL_INC="tech/rtl"
+[ -d "$RTL_INC" ] || RTL_INC="$(cd "$(dirname "$0")/../../.." && pwd)/tech/rtl"
+[ -d "$RTL_INC" ] || fail "could not locate tech/rtl for the cgen memory primitives"
 perl -pe 's/^module mem_past_depth\b/module mem_past_depth_s/' "$T/mem_past_depth.sv" >"$W/src_s.v"
 cat >"$W/tb.v" <<'EOF'
 module tb;

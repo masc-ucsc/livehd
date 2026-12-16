@@ -1096,7 +1096,7 @@ sh_test(
     name = "mem_multiread_hold_test",
     size = "small",
     srcs = ["mem_multiread_hold_test.sh"],
-    data = ["//ware:cgen_memory_rtl"],
+    data = ["//tech:cgen_memory_rtl"],
     tags = ["no-sandbox"],  # drives iverilog or verilator
 )
 
@@ -1151,7 +1151,7 @@ sh_test(
     # read directly (the UNDEF-parameter skew check).
     data = _FLOW_DATA + [
         "//inou/prp:abc_tests",
-        "//ware:cgen_memory_rtl",
+        "//tech:cgen_memory_rtl",
     ],
 )
 
@@ -1193,7 +1193,7 @@ sh_test(
     srcs = ["single_edge_memory_gate_p1_test.sh"],
     data = [
         "//lhd",
-        "//ware:cgen_memory_rtl",
+        "//tech:cgen_memory_rtl",
     ],
 )
 
@@ -1219,7 +1219,7 @@ sh_test(
     srcs = ["single_edge_clock_cell_test.sh"],
     data = [
         "//lhd",
-        "//ware:cgen_memory_rtl",
+        "//tech:cgen_memory_rtl",
     ],
 )
 
@@ -1234,7 +1234,7 @@ sh_test(
     srcs = ["single_edge_memory_negedge_slot_test.sh"],
     data = [
         "//lhd",
-        "//ware:cgen_memory_rtl",
+        "//tech:cgen_memory_rtl",
     ],
 )
 
@@ -1739,7 +1739,7 @@ test_suite(
 ) for suffix, mapper in _MAPPERS]
 
 # Asynchronous-reset registers map onto the Liberty's clear/preset flop cells
-# (sky130-shaped single-pin cells and an ASAP7-shaped dual QN cell), proven by
+# (single-output cells and a dual inverted-output cell), proven by
 # the graph-native LEC and by lgyosys on the Verilog netlist + gensim models;
 # a flipped reset value and an async-made-sync reset must refute.
 [sh_test(
@@ -1755,8 +1755,7 @@ test_suite(
 
 
 # Latch-based clock gates map onto the Liberty's integrated clock-gate cell and
-# their registers onto DFF / clear / preset cells clocked by it (sky130- and
-# ASAP7-shaped hermetic libraries): graph LEC proves, lgcheck does not refute,
+# their registers onto DFF / clear / preset cells clocked by it (two hermetic libraries): graph LEC proves, lgcheck does not refute,
 # broken twins refute, and the OR flavour / an ICG-less library keep native
 # gates. The OR flavour checks mapped registers and the explicit native fallback.
 _ICG_CASES = [
@@ -2423,8 +2422,7 @@ sh_test(
 
 # Level-sensitive data latches map onto the Liberty's transparent latch cells
 # (both enable polarities, a QN-only cell, clear/preset reset latches or a
-# folded reset, latches enabled by an ICG output) with sky130- and
-# ASAP7-shaped hermetic libraries: graph LEC proves, lgcheck does not refute,
+# folded reset, latches enabled by an ICG output) with two hermetic libraries: graph LEC proves, lgcheck does not refute,
 # broken twins refute, and a latch-less library keeps them native.
 [sh_test(
     name = "lhd_abc_latch_test" + suffix,
@@ -2793,7 +2791,7 @@ sh_test(
     ],
 )
 
-# The fluid flop cell (graph/fflop.hpp): a Verilog pipeline of ware/fluid fflop
+# The fluid flop cell (graph/fflop.hpp): a Verilog pipeline of tech/rtl/fluid fflop
 # instances vs the Pyrope fluid stages of a `fflop=true` body pair 100% in
 # semdiff and are LEC PROVEN; `lhd pass fflop` is proved equal to its input and
 # emits through the expansion; a mutant fflop is refuted.
@@ -2827,7 +2825,7 @@ sh_test(
         "fflop_pipe.v",
         "//inou/prp:abc_tests",
         "//lhd",
-        "//ware/fluid:fluid_rtl",
+        "//tech/rtl/fluid:fluid_rtl",
     ],
 )
 
@@ -3036,7 +3034,7 @@ sh_test(
     data = _FLOW_DATA + ["//inou/prp:abc_tests"],
 )
 
-# A Liberty bundle (multi-bit cell: ASAP7 DFFHQNV2X) is one scalar port per member: the instance binds through
+# A Liberty bundle (multi-bit cell) is one scalar port per member: the instance binds through
 # the slang reader, survives mapping and is timed through its member arcs.
 sh_test(
     name = "lhd_liberty_bundle_test",
@@ -3133,7 +3131,7 @@ sh_test(
     data = _FLOW_DATA + [
         "//inou/prp:abc_tests",
         "//tools:native_sim.py",
-        "//ware:cgen_memory_rtl",
+        "//tech:cgen_memory_rtl",
     ],
     env = {"NATIVE_MODE": mode},
 ) for suffix, mode in [
@@ -3433,7 +3431,7 @@ sh_test(
     name = "lhd_rcx_smoke",
     size = "small",
     srcs = ["lhd_rcx_smoke.py"],
-    data = ["//inou/lefdef:test_data", "//lhd"],
+    data = ["//tech/lhdfake2n:base", "//lhd"],
 )
 
 sh_test(

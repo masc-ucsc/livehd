@@ -8,6 +8,7 @@
 #include <iosfwd>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -409,6 +410,7 @@ struct Max_via_stack {
   std::string bottom, top;  // empty for all routing layers
   friend bool operator==(const Max_via_stack&, const Max_via_stack&) = default;
 };
+struct Tech_profile;
 struct Technology {
   int64_t                          dbu = 1000;
   std::map<std::string, Site>      sites;
@@ -436,6 +438,7 @@ struct Technology {
   std::map<std::string, std::vector<std::string>>    library_rules{};
   std::map<std::string, std::vector<Width_via_rule>> width_via_rules{};  // indexed by cut layer
   std::optional<Max_via_stack> max_via_stack{};
+  std::shared_ptr<const Tech_profile> policy{};  // Optional LIBRARY LHD_POLICY property supplied by a technology LEF.
 };
 // Resolve the library-wide default when using a macro obstruction for DRC.
 Obstruction_rule       effective_obs_rule(const Technology&, const Shape&);
@@ -443,9 +446,9 @@ Obstruction_rule       effective_obs_rule(const Technology&, const Shape&);
 // is not a positive integral DBU within the signed 32-bit range.
 std::optional<int64_t> manufacturing_grid_dbu(const Technology&, int64_t dbu);
 // The routers' base: the index in Technology::routing_layers of the lowest metal with a standard-cell signal pin (CORE
-// macros; power pins and virtual proxies excluded), lowered so that two metals stay above it (cells with pins only on
-// upper metals); 0 when no cell has a pin. A LEF can list metals below it that cell signals never reach (GT2N lists its
-// backside metals first), so choices relative to the bottom of the stack count from here.
+// macros; power pins and virtual proxies excluded), lowered so that two metals stay above it (cells with pins only on upper
+// metals); 0 when no cell has a pin. A LEF can list metals below it that cell signals never reach, so choices relative to the
+// bottom of the stack count from here.
 size_t routing_stack_base(const Technology&);
 // Like manufacturing_grid_dbu, but empty when LEF leaves the grid unspecified.
 std::optional<int64_t> explicit_manufacturing_grid_dbu(const Technology&, int64_t dbu);

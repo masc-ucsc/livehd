@@ -7,13 +7,10 @@
 #include "dreamplace/native/placement.hpp"
 
 namespace livehd::placement {
-// The `region` partition role (synth.place.region.*): irregular rectangles of
-// the detail-final phase, aligned to fixed macro edges and IO bus spans, each
-// holding at most max_cells movable cells. Unlike the uniform GP `grid` and
-// the legalization `bin`s, a region has explicit cell membership; crossings,
-// virtual pins and bus order live on its edges. Built once per detail-final
-// phase and shared by bus order, boundary pins and pin alignment.
-// merge_um=auto: placement-row heights (asap7: 20 x 0.27 = 5.4 um).
+// The `region` partition role (synth.place.region.*): irregular rectangles of the detail-final phase, aligned to fixed macro
+// edges and IO bus spans, each holding at most max_cells movable cells. Unlike the uniform GP `grid` and the legalization
+// `bin`s, a region has explicit cell membership; crossings, virtual pins and bus order live on its edges. Built once per
+// detail-final phase and shared by bus order, boundary pins and pin alignment. merge_um=auto: placement-row heights.
 inline constexpr double kRegionMergeRows = 20;
 struct Region_options {
   unsigned max_cells = 10000;  // split along the longest side until met, then merge back under the cap

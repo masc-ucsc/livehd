@@ -893,7 +893,7 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     if (l.pg_partial_tracks || l.share_from_profile || l.global_rip_window || l.real_share > 0) {  // p5g capacity model
       h = hash_text(std::format("legroute-p5g:{}:{}:{}:{}", l.pg_partial_tracks, l.share_from_profile, l.global_rip_window, l.real_share), h);
     }
-    if (l.pg_partial_from_profile) {  // place.legroute.pg_partial_tracks=auto: the profile decides (sky130hd on)
+    if (l.pg_partial_from_profile) {  // place.legroute.pg_partial_tracks=auto: the profile decides
       h = hash_text("legroute-pg-partial:profile", h);
     }
     const auto& p = o.legroute_plan;
@@ -2451,13 +2451,10 @@ void make_arrays(View& v, const ph::Technology& tech) {
       throw std::invalid_argument("invalid physical net weight");
     }
     d.net_weights.push_back(weight);
-    // Pre-CTS nets remain in DEF/STA, but have no placement edges. A reset or
-    // rail tree's nets (reset_tree.hpp) keep theirs: the tree bounds each of
-    // them to its fanout, and without them its buffers would sit wherever the
-    // density pushes them. They stay out of repair and criticality.
-    // The same holds for the nets of an installed PCRS clock tree, in the rounds after it is built: a clock buffer with
-    // no edge drifts with the density alone (Sky130 liteeth: 253 buffers moved 122 mm in total, up to 2.8 mm, by the
-    // global-route rounds after the final tree).
+    // Pre-CTS nets remain in DEF/STA, but have no placement edges. A reset or rail tree's nets (reset_tree.hpp) keep theirs:
+    // the tree bounds each of them to its fanout, and without them its buffers would sit wherever the density pushes them.
+    // They stay out of repair and criticality. The same holds for the nets of an installed PCRS clock tree, in the rounds
+    // after it is built: a clock buffer with no edge drifts with the density alone.
     const auto clock_buffer = [&](const Endpoint& e) {
       if (!v.clock_tree_nets || e.instance == "PIN") {
         return false;
@@ -3338,10 +3335,9 @@ void capture(View& v, const ph::Technology& tech, bool full) {
 }
 }  // namespace place_impl
 namespace {
-// synth.clock.tree.trunk_replant (route handoff): the GP rounds of final legalization move an installed clock tree's
-// buffers with ordinary net edges, and a chain of trunk buffers slides along its two-pin nets toward the source (ASAP7
-// liteeth: the root repeater 415 um off its plan, leaving a 324 um trunk wire with a 510 ps slew). Each trunk buffer (one
-// that drives another tree buffer) goes back to the position the stage started from (where the tree planned it), shifted
+// synth.clock.tree.trunk_replant (route handoff): the GP rounds of final legalization move an installed clock tree's buffers
+// with ordinary net edges, and a chain of trunk buffers slides along its two-pin nets toward the source. Each trunk buffer
+// (one that drives another tree buffer) goes back to the position the stage started from (where the tree planned it), shifted
 // by the mean move of the loads at the frontier below it (leaf buffers, gates, flops), so the trunk follows its sinks but
 // keeps its planned spacing. The leaves stay where GP put them. The router gives every buffer its site.
 struct Trunk_replant {
@@ -3451,8 +3447,8 @@ void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell
   for (const auto& [driver, sinks] : v.nets) {
     const auto label = driver.label();
     const bool tie = driver.instance != "PIN" && masters.contains(v.cells[v.cell.at(driver.instance)].macro);
-    // Clock nets belong to the clock tree, except a tie on a clock pin: the tree has no domain for a constant, so the
-    // tie is placed here like any other (Sky130HD NVDLA partition_a: 544 of 550 ties drive flop clock pins).
+    // Clock nets belong to the clock tree, except a tie on a clock pin: the tree has no domain for a constant, so the tie is
+    // placed here like any other.
     if (v.ignored.pins.contains(label) && !tie) {
       continue;
     }
@@ -3487,9 +3483,8 @@ void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell
     return;
   }
   if (wished) {
-    // Wished positions (route handoff): a tie cell goes where its one load is, on the nearest row, without a free
-    // site; the router gives it one. Left where it was seeded it can sit millimetres from its load (Sky130HD NVDLA
-    // partition_a: tie cells at the die corner feeding clock repeaters 1.2 to 2.4 mm away, the last five unrouted nets).
+    // Wished positions (route handoff): a tie cell goes where its one load is, on the nearest row, without a free site; the
+    // router gives it one. Left where it was seeded it can sit millimetres from its load.
     const auto& first = v.fp.rows.front();
     const auto rh = std::llround(tech.sites.at(first.site).height * tech.dbu);
     for (const auto& [index, sinks] : targets) {
@@ -3830,9 +3825,8 @@ Region_options region_options_with_tracks(const ph::Technology& tech, const ph::
     ro.merge_um = kRegionMergeRows * site->second.height;
   }
   if (ro.cut == "ratio" && ro.h_tracks_per_um <= 0 && ro.v_tracks_per_um <= 0) {
-    // Counted from the cell-pin metal, not the bottom of the LEF (GT2N lists its backside metals first): the pin
-    // layer and the escape above it carry no through wires, nor do the metals above the next five or outside the
-    // signal layers (route.layers, else the profile's).
+    // Counted from the cell-pin metal, not the bottom of the LEF: the pin layer and the escape above it carry no through
+    // wires, nor do the metals above the next five or outside the signal layers (route.layers, else the profile's).
     const auto signal = routing::signal_routing_layers(tech, route_layers);
     const auto pin = ph::routing_stack_base(tech);
     for (size_t k = pin + 2; k < std::min(pin + 7, tech.routing_layers.size()); ++k) {
@@ -5279,8 +5273,7 @@ static double checkpoint_movement(const dp::Design& physical, const std::vector<
 // is coalesced so the whole solve, not just its start, is timed.
 // Movable standard cells whose centre lies inside a fixed hard macro (cells added after global placement, or left by
 // it) move to the nearest point just outside that macro. A pin there is unreachable: the macro takes the tiles' routing
-// capacity on its layers (Sky130HD liteeth: 152 cells over the SRAMs, 314 nets the global route could not connect;
-// ASAP7 liteeth: 429, mostly clock buffers). Returns the cells moved.
+// capacity on its layers. Returns the cells moved.
 static size_t evict_from_macros(dp::Design& d, double target_density) {
   std::vector<size_t> blocks;
   for (size_t i = size_t(d.num_movable); i < d.node_x.size(); ++i) {
@@ -5292,8 +5285,8 @@ static size_t evict_from_macros(dp::Design& d, double target_density) {
     return 0;
   }
   const auto& l = d.layout;
-  // A bin grid of the cells' area, so an evicted cell walks out past the bins already at the target density instead
-  // of piling on the macro edge (Sky130HD liteeth: bins over 1.0 went from 2 to 13 when cells only stepped out).
+  // A bin grid of the cells' area, so an evicted cell walks out past the bins already at the target density instead of piling
+  // on the macro edge.
   double row_h = 0;
   for (int i = 0; i < d.num_movable; ++i) {
     if (d.node_macro.empty() || !d.node_macro[size_t(i)]) {
@@ -6324,13 +6317,11 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   } else if (options.floorplan.empty()) {
     int64_t columns = 0, rows = 0, origin_x = 0, origin_y = 0;
     if (options.die.empty() && options.core.empty()) {
-      // A large halo can consume the complete minimum-width frame. Reserve
-      // density capacity for padded macros as well as the real standard cells.
-      // The density is the standard cells' spread target (ORFS PLACE_DENSITY): it divides their area only, while the
-      // padded macros take their own area. Dividing the macros too made ASAP7 liteeth's core 1.73x ORFS's at the same
-      // utilization (five SRAMs over a 0.3 density).
-      // A push-back to a lower utilization (the legalizer could not close the core) grows the padded macros' share by
-      // the same ratio: two haloed macros that fit by area but not side by side otherwise never get a larger core.
+      // A large halo can consume the complete minimum-width frame. Reserve density capacity for padded macros as well as the
+      // real standard cells. The density is the standard cells' spread target (ORFS PLACE_DENSITY): it divides their area
+      // only, while the padded macros take their own area. A push-back to a lower utilization (the legalizer could not close
+      // the core) grows the padded macros' share by the same ratio: two haloed macros that fit by area but not side by side
+      // otherwise never get a larger core.
       const double std_area = std::max(0.0, area - macro_area);
       const double macro_growth
           = std::max(1.0, (options.requested_utilization > 0 ? options.requested_utilization : options.utilization) / options.utilization);
@@ -6509,8 +6500,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     if (free_area > 0) {
       const double held = std::min(1., (area - macro_area) / free_area);
       if (options.density < 1.15 * held) {
-        // Just above what the frame holds: a routability restart that lowered the target (sky130 sha3: 0.372 in a
-        // frame holding 0.333) must not come back at held + a quarter of the rest (0.50), denser than it asked for.
+        // Just above what the frame holds: a routability restart that lowered the target must not come back at held + a
+        // quarter of the rest (0.50), denser than it asked for.
         const double raised = std::min({1.15 * held, held + .25 * (1 - held), std::nextafter(1.0, 0.0)});
         livehd::diag::outcome("pass.place", "place-density", "progress")
             .msg("synth.place.density={:.3f} is too low for a fixed frame holding {:.3f}; using {:.3f}", options.density, held, raised)
@@ -7709,9 +7700,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   control.num_threads = options.threads;
   control.dynamic_bins = options.dynamic_bins;
   if (options.auto_bins && !options.dynamic_bins && v.fp.rows.size() >= 2 && options.bins > 0) {
-    // grid.density_mode=auto: the fixed grid unless its bin is taller than 8 rows, where clumps of small cells hide
-    // inside one bin (Sky130HD liteeth: 64 bins on a 3.1 mm die are 48 um; GP met its overflow goal while 20 um windows
-    // held up to 5.8 times their area). Then the grid is sized from the movable area, as in dynamic mode.
+    // grid.density_mode=auto: the fixed grid unless its bin is taller than 8 rows, where clumps of small cells hide inside
+    // one bin. Then the grid is sized from the movable area, as in dynamic mode.
     const double row = double(std::abs(v.fp.rows[1].y - v.fp.rows[0].y));
     const double side = std::max(double(v.fp.die.xh - v.fp.die.xl), double(v.fp.die.yh - v.fp.die.yl));
     control.dynamic_bins = row > 0 && side / options.bins > 8 * row;
@@ -10898,7 +10888,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
             && (full || (options.legroute_options.local_soft && plan.placed_local_residual() > 0 && round < options.legroute_plan.local_rounds));
       // plan.local_select (with local_soft): the rounds are still ranked (selection, plan.accept_hpwl, patience) by the
       // full residual, the per-gcell terms included; local_soft then only decides when the loop may stop. Without it a
-      // compact round with gcells over the local limits wins (Asap7 minimax: routed WNS -146 ps against -113 estimated)
+      // compact round with gcells over the local limits wins
       const bool local_select = options.legroute_options.local_soft && options.legroute_plan.local_select;
       const size_t select_residual = local_select ? plan.routing_residual() + plan.local_residual() : plan_residual;
       std::fprintf(stderr,
@@ -10908,8 +10898,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
                    round, plan.signals, plan.timed_signals, plan.unrouted, plan.search_limited, plan.topology_disconnected, plan.overflow_edges,
                    plan.overflow_tracks, plan.overflow_tracks_h, plan.overflow_tracks_v, plan.search_pops, plan.seconds);
       gate_route_seconds += plan.seconds;
-      // Of the nets that cross a gcell edge, the ones whose tree no straight, L or Z route could make. They end
-      // unrouted 9 to 26 times as often as the rest (Sky130 sha3, liteeth), and a placement that routes has few.
+      // Of the nets that cross a gcell edge, the ones whose tree no straight, L or Z route could make. They end unrouted 9 to
+      // 26 times as often as the rest, and a placement that routes has few.
       std::fprintf(stderr, "legroute plan %u: %zu of %zu crossing nets needed the maze, in %zu gcells\n", round, plan.maze_nets, plan.crossing_nets,
                    plan.maze_gcells);
       // The cut check (2.2), on the tile map of this route: a report (the gate log, the ledger).
@@ -11149,8 +11139,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           if (c < lp.tile_min_congestion) {
             continue;
           }
-          // the most timing-critical cells (top 10% by timing weight) keep their size, as in the pressure mode: the
-          // loop without it cost Sky130 liteeth 5.5 ns
+          // the most timing-critical cells (top 10% by timing weight) keep their size, as in the pressure mode: preserve the
+          // timing-critical paths
           if (weight[size_t(i)] >= guard) {
             ++tile_guarded;
             continue;
@@ -11624,19 +11614,16 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       const size_t plan_edges = 2 * size_t(std::max(1, selected_report.cols)) * size_t(std::max(1, selected_report.rows));
       const bool area_helps = selected_report.search_limited > 0 || selected_report.overflow_edges * 500 > plan_edges
                               || selected_report.topology_disconnected * 10 > selected_report.signals;
-      // With hard macros a larger core means a new macro plan, and the cells are placed again around macros that moved:
-      // on liteeth (ASAP7 and Sky130HD) the restarted placement had 30 times the overflow of the one it replaced. Until
+      // With hard macros a larger core means a new macro plan, and the cells are placed again around macros that moved. Until
       // that restart keeps the better of the two, a macro design continues with the placement it has.
       const bool has_macros = std::any_of(v.cells.begin(), v.cells.end(), [&](const auto& c) {
         const auto m = tech.macros.find(c.macro);
         return m != tech.macros.end() && ph::hard_macro(m->second);
       });
-      // Short of tracks: in both directions, overflow on at least short_edges of the direction's gcell
-      // edges and a routed demand over capacity of at least short_demand (the whole grid is short, not a pocket), or a
-      // tenth of the nets without a route. One direction is not enough: ASAP7 sha3 placements with H at 0.86 to 0.91 and
-      // 43 to 47% of the H edges over (V 0.47) routed every net; every Sky130 sha3 run (134 to 538 unrouted) has both
-      // directions at 0.90 or more. The core that would fit: the grid's area grown until the worst demand ratio reaches
-      // short_demand and the worst cut fits (both fall with the square root of the area at the same netlist).
+      // Short of tracks: in both directions, overflow on at least short_edges of the direction's gcell edges and a routed
+      // demand over capacity of at least short_demand (the whole grid is short, not a pocket), or a tenth of the nets without
+      // a route. The core that would fit: the grid's area grown until the worst demand ratio reaches short_demand and the
+      // worst cut fits (both fall with the square root of the area at the same netlist).
       const auto shortage = legroute_shortage(selected_report, selected_where.measured ? &selected_cut : nullptr, options.legroute_short_demand,
                                               options.legroute_short_edges, tech.dbu);
       const bool short_h = shortage.short_h, short_v = shortage.short_v, short_nets = shortage.short_nets;
@@ -12281,9 +12268,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         const auto seeded = options.placement_macro_replan ? 0 : live_session->seed_movable(v.design, session_identities());
         remap_recovery = !options.placement_macro_replan && seeded * 10 < size_t(v.design.num_movable) * 7;
         minimum = std::max(50u, options.legroute_plan.min_iterations);
-        // The core grew: a feedback round's 100 steps leave the added room nearly empty (sky130 sha3 ended at overflow
-        // 0.36). 400 held steps spread it (0.20) and keep the wirelength (route-first left 874 unrouted); a full
-        // unheld GP converged to 0.1 but at +13% HPWL and left 1,853.
+        // Give placement time to spread into the larger core while holding the existing wiring close to its previous length.
         gp.max_iterations = gp.schedule_iterations = int(std::max({minimum, options.legroute_plan.iterations, 400u}));
         gp.min_iterations = int(minimum);
         verify_physical_gp_input(v.design);

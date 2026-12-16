@@ -161,11 +161,10 @@ std::optional<std::string> apply_cut_rules(Tech_cut& c, const ph::Technology& te
         }
       }
       if (!reach) {
-        // WARNING: this accepts a via that does not meet the rule as written. An EOL statement can ask for more metal
-        // beside the cut than a default wire has (ASAP7 does for its own default vias). The wire can still give the
-        // overhang toward its end; the side overhang is waived and reported (Tech_stack::notes, the router's
-        // cut_rules_not_enforced), not enforced. Only the EOL form gets this: any other statement the via cannot
-        // meet rules it out below.
+        // WARNING: this accepts a via that does not meet the rule as written. An EOL statement can ask for more metal beside
+        // the cut than a default wire has. The wire can still give the overhang toward its end; the side overhang is waived
+        // and reported (Tech_stack::notes, the router's cut_rules_not_enforced), not enforced. Only the EOL form gets this:
+        // any other statement the via cannot meet rules it out below.
         query.eol_end_overhang_only = true;
         if (!fit()) {
           return "the " + *s.layer + " wire and pad of " + c.via + " are narrower than the enclosure " + c.name + " requires";

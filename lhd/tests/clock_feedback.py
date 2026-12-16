@@ -32,7 +32,7 @@ options = [
     "synth.clock.tree.leaf_pull=1",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
-    "synth.route.hold_max_area_frac=0.80",
+    "synth.dr.hold_max_area_frac=0.80",
     "synth.clock.tree.skew_period_fraction=0.20",
 ]
 
@@ -53,8 +53,8 @@ def search(late, iterations=80):
             "top",
             "--workdir",
             root,
-            "--far-leaf",
-            "--feedback",
+            "--set", "synth.clock.fallback.far_leaf=true",
+            "--set", "synth.clock.fallback.feedback=true",
             *[item for opt in flags for item in ("--set", opt)],
         ],
         cwd=root,

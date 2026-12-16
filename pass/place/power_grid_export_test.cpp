@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
+#include "inou/lefdef/tests/policy.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -17,6 +18,7 @@ namespace {
 namespace ph = physical;
 ph::Technology technology() {
   ph::Technology t;
+  t.policy = ph::parse_tech_policy(ph::fixture::staggered);
   t.sites.emplace("site", ph::Site{.054, .270, true});
   t.routing_layers = {"M1", "M2"};
   t.layers["M1"].direction = "VERTICAL";
@@ -49,7 +51,7 @@ ph::Floorplan frame() {
   return f;
 }
 Pg_profile profile(const ph::Technology& t) {
-  auto p = power_grid_profile("pg_asap7", t);
+  auto p = power_grid_profile("pg_staggered", t);
   p.stripes.clear();
   p.connect = {{{"M1", "M2"}}};
   p.pin_layer = "M2";
@@ -57,7 +59,7 @@ Pg_profile profile(const ph::Technology& t) {
 }
 }  // namespace
 TEST(PowerGrid, JsonOverridesOnlyNamedStrapDimensions) {
-  const auto& tech = ph::tech_profile("asap7");
+  const auto& tech = ph::fixture::profile("staggered");
   rapidjson::Document data;
   data.Parse(R"({"schema_version":1,"stripes":{"M5":{"pitch":4.32,"offset":0.54}}})");
   const auto tuned = tuned_power_grid(tech, data);

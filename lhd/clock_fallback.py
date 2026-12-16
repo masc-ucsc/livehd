@@ -1137,11 +1137,45 @@ def flags(settings):
     return [item for key, value in settings.items() for item in ("--set", f"{key}={value}")]
 
 
+def search_options(binary, args):
+    # Use the CLI registry for names and defaults. Driver controls never
+    # reach a trial's synthesis recipe or its incremental cache key.
+    prefix = "synth.clock.fallback."
+    result = subprocess.run([binary, "list", "options", "^" + re.escape(prefix)], capture_output=True, text=True, check=True)
+    defaults = {o["name"]: o["default"] for o in json.loads(result.stdout)["items"]}
+    settings = {}
+    for flag in args.set:
+        key, sep, value = flag.partition("=")
+        require(key and sep and value, f"expected KEY=VALUE, got {flag}")
+        settings[key] = value
+    disabled = settings.get(prefix + "optional_gates") == "false"
+    for key, default in defaults.items():
+        name = key.removeprefix(prefix)
+        value = settings.pop(key, default)
+        if name == "pass_limit":
+            require(not value or value.isdecimal(), f"expected integer for {key}")
+            value = int(value) if value else None
+        elif name == "hold_ps":
+            value = finite(float(value))
+        elif name == "fixed_flops":
+            value = Path(value) if value else None
+        elif name == "optional_gates" and value == "auto":
+            value = args.source.suffix == ".prp"
+        else:
+            require(value in ("true", "false"), f"expected true or false for {key}")
+            value = value == "true"
+        setattr(args, name, value)
+    require(not disabled or not (args.split_optional or args.split_bits),
+            "split choices require optional gates")
+    args.spef = settings.pop("synth.dr.spef", None)
+    args.settings = settings
+
+
 class Search:
     def __init__(self, binary, args, root):
         self.binary = binary
         self.args = args
-        self.rcx = getattr(args, "rcx", False)
+        self.rcx = bool(args.spef)
         self.root = root
         self.run = Path(tempfile.mkdtemp(prefix="run-", dir=root))
         self.report = {
@@ -1197,7 +1231,7 @@ class Search:
         pyrope = suffix == ".prp"
         # Slang banks historically used required gates only. Opt in to
         # the shared choice explicitly or as part of proving a split.
-        self.try_optional = pyrope or self.args.optional_gates or self.args.split_optional or self.args.split_bits
+        self.try_optional = self.args.optional_gates or self.args.split_optional or self.args.split_bits
         self.report["try_optional"] = self.try_optional
         self.source = self.snapshot(self.args.source)
         self.report["source"] = self.source
@@ -1208,6 +1242,12 @@ class Search:
         allowed = {
             "synth.liberty",
             "synth.lef",
+            "synth.wire_rc",
+            "synth.rcx_rules",
+            "synth.route.layers",
+            "synth.route.timing_coupling",
+            "synth.gr.layer_adjustment",
+            "synth.gr.fastroute",
             "synth.sdc",
             "synth.backsynth.clock_balance",
             "synth.backsynth.replay",
@@ -1227,27 +1267,34 @@ class Search:
             "synth.place.iterations",
             "synth.place.grid.density",
             "synth.place.pcrs.reset_pipeline",
-            "synth.route.hold_keep_wns",
-            "synth.route.hold_max_area_frac",
-            "synth.route.hold_setup_margin_ps",
-            "synth.route.hold_target_ps",
+            "synth.dr.hold_keep_wns",
+            "synth.dr.hold_max_area_frac",
+            "synth.dr.hold_setup_margin_ps",
+            "synth.dr.hold_target_ps",
         }
-        for flag in self.args.set:
-            key, sep, value = flag.partition("=")
-            require(sep and value, f"expected KEY=VALUE, got {flag}")
+        for key, value in self.args.settings.items():
             if key in {"lhd.jobs", "lhd.ram_max_gb", "lhd.incremental"}:
                 self.common[key] = value
             else:
                 require(key in allowed, f"unsupported clock-fallback setting {key}")
                 self.settings[key] = value
         if self.rcx:
-            require(self.settings.get("synth.clock.tree.rcx", "true") == "true", "--rcx requires placement RCX")
+            require(self.settings.get("synth.clock.tree.rcx", "true") == "true", "synth.dr.spef requires placement RCX")
             self.settings["synth.clock.tree.rcx"] = "true"
             self.report["rcx"] = True
+            self.report["spef"] = str(Path(self.args.spef).absolute())
         for key in ("synth.liberty", "synth.sdc", "synth.lef"):
             require(key in self.settings, f"missing --set {key}")
             self.settings[key] = ",".join(self.snapshot(file) for file in self.settings[key].split(","))
-        for key in ("synth.route.hold_target_ps", "synth.route.hold_setup_margin_ps"):
+        if "synth.rcx_rules" in self.settings:
+            require(self.settings.get("synth.clock.tree.rcx") == "true", "synth.rcx_rules requires placement RCX")
+        for key in ("synth.rcx_rules", "synth.route.timing_coupling", "synth.gr.fastroute"):
+            if key in self.settings:
+                self.settings[key] = self.snapshot(self.settings[key])
+        wire = self.settings.get("synth.wire_rc", "auto")
+        if wire not in ("auto", "0") and "," not in wire:
+            self.settings["synth.wire_rc"] = self.snapshot(wire)
+        for key in ("synth.dr.hold_target_ps", "synth.dr.hold_setup_margin_ps"):
             if key in self.settings:
                 value = finite(float(self.settings[key]))
                 require(value >= 0, f"negative {key}")
@@ -1257,7 +1304,7 @@ class Search:
             self.settings["synth.backsynth.replay"] = "off"
         if self.args.pass_limit is not None:
             minimum = 4 if self.args.plan_first else 1
-            require(self.args.pass_limit >= minimum, f"expected --pass-limit of at least {minimum}")
+            require(self.args.pass_limit >= minimum, f"expected synth.clock.fallback.pass_limit of at least {minimum}")
             require(self.settings.get("synth.backsynth.replay", "off") == "off", "pass limit requires backsynth.replay=off")
             self.settings["synth.backsynth.replay"] = "off"
             # An area restart would silently repeat both the pilot and the final search.
@@ -1291,6 +1338,11 @@ class Search:
             frame.write_text(self.frame)
             self.settings["synth.place.floorplan"] = self.snapshot(frame)
             self.report["fixed_flops"] = {"count": len(names), "sha256": digest(frame)}
+        if self.rcx:
+            path = Path(self.args.spef)
+            output = path.parent.resolve() / path.name
+            require(str(output.resolve()) not in self.report["inputs"], "SPEF output would replace an input")
+            require(not output.is_relative_to(self.root), "SPEF output must be outside the managed clock_fallback directory")
         self.copy_limit = int(self.settings.get("synth.clock.tree.gate_copies", 1))
         require(self.copy_limit >= 1, "expected a positive gate copy budget")
         require(
@@ -1430,7 +1482,8 @@ class Search:
             inputs = {(folder / name).resolve() for name in data["inputs"]}
             allowed = {Path(self.source)}
             if args[0] == "synth":
-                for key in ("synth.liberty", "synth.lef", "synth.sdc", "synth.place.floorplan"):
+                for key in ("synth.liberty", "synth.lef", "synth.sdc", "synth.place.floorplan",
+                            "synth.rcx_rules", "synth.wire_rc", "synth.route.timing_coupling", "synth.gr.fastroute"):
                     if key in self.settings:
                         allowed.update(map(Path, self.settings[key].split(",")))
             require(Path(self.source) in inputs and inputs <= allowed, "expected self-contained Verilog or SystemVerilog without includes")
@@ -1537,7 +1590,7 @@ class Search:
                 self.plans[label] = (mode, late, leaf, extra_copies, reprice)
                 return trial
             if self.rcx:
-                settings["synth.dr.rcx"] = "routed.spef"
+                settings["synth.dr.spef"] = "routed.spef"
             result = self.call(
                 folder, "synth", "synth", *self.rtl, "--top", self.args.top, *flags(settings), "--stats", "--emit-dir", "lg:net"
             )
@@ -1580,7 +1633,7 @@ class Search:
                 shutil.copy2(work / "route/si.json", folder / "route")
             for name in ("timing.json", "pcrs_clock_structure.json"):
                 shutil.copy2(work / name, folder)
-            # The first gate copy is legal even without --far-leaf or an
+            # The first gate copy is legal even without far_leaf or an
             # increased copy budget. Verify its donor and direct sinks too.
             shutil.copy2(work / "place/pcrs_clock.json", folder)
             timed_files = {
@@ -1774,6 +1827,20 @@ class Search:
             # Workdirs are mutable. Publish only this generation's independent net, DEF, audit and proof together.
             pending = self.run / "pending"
             pending.symlink_to(winner.relative_to(self.root))
+            if self.rcx:
+                # Each candidate writes privately. Only publish the winner,
+                # even when several trials share one requested output path.
+                output = Path(self.args.spef)
+                output.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as stream:
+                    temp = Path(stream.name)
+                try:
+                    shutil.copyfile(winner / "routed.spef", temp)
+                    trial = next(t for t in self.report["trials"] if t["mode"] == winner.name)
+                    require(digest(temp) == trial["sha256"]["routed.spef"], "verified SPEF changed before publication")
+                    os.replace(temp, output)
+                finally:
+                    temp.unlink(missing_ok=True)
             os.replace(pending, self.root / "selected")
         except (KeyError, ValueError, TypeError, OSError) as error:
             self.report.update(selected=None, error=str(error), seconds=time.monotonic() - start)
@@ -1784,32 +1851,13 @@ class Search:
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="lhd synth clock-fallback", description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, prog="lhd synth clock-fallback", description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--workdir", type=Path, required=True)
     parser.add_argument("--top", required=True)
-    parser.add_argument("--rcx", action="store_true", help="use placement RCX for clock plans and extract a routed SPEF per candidate")
-    parser.add_argument("--feedback", action="store_true", help="also try BSYN with a pre-route PCRS clock plan")
-    parser.add_argument("--pass-limit", type=int, help="cap BSYN and placement passes across previews, feedback pilots and routes")
-    parser.add_argument(
-        "--plan-first", action="store_true", help="rank predicted controls before routing the reference and alternatives"
-    )
-    parser.add_argument("--fixed-flops", type=Path, help="hold flop and port locations from a previous routed trial directory")
-    parser.add_argument(
-        "--optional-gates", action="store_true", help="try optional gates for Verilog and SystemVerilog fills (already enabled for Pyrope)"
-    )
-    parser.add_argument(
-        "--split-optional",
-        action="store_true",
-        help="prove independent choices and try bypassing the farthest word of a shared optional gate",
-    )
-    parser.add_argument(
-        "--split-bits", action="store_true", help="prove independent bit choices and try bypassing the most distant half of one optional word"
-    )
-    parser.add_argument("--far-leaf", action="store_true", help="try restoring the farthest eligible clock leaf to the parent")
-    parser.add_argument("--hold-ps", type=float, default=10)
     parser.add_argument("--set", action="append", default=[])
     args = parser.parse_args(sys.argv[2:])
+    search_options(Path(sys.argv[1]), args)
     root = args.workdir.resolve() / "clock_fallback"
     root.mkdir(exist_ok=True, parents=True)
     with (root / "lock").open("a") as lock:

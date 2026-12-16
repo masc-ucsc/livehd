@@ -9,7 +9,7 @@ from pathlib import Path
 from compare import measure
 from memory_map import report
 
-tech = Path("inou/lefdef/tests/data")
+tech = Path("tech/lhdfake2n/base")
 root = Path(os.environ["TEST_TMPDIR"])
 source = """module bank(input clk, input [2:0] a,b, input [3:0] d, input we, output [3:0] y);
   reg [3:0] data [0:7];
@@ -28,8 +28,8 @@ for seed in ("false", "true"):
     work = root / seed
     work.mkdir()
     flags = ["synth.place.macro.ware_rf=true", "synth.flatten=false", "synth.place=true", "synth.place.legalize=true", "synth.place.iterations=80",
-             "synth.place.grid.density=8", f"synth.lef={tech}/sky130hd.tlef,{tech}/sky130hd.lef", f"synth.ware.seed={seed}"]
-    recipe, _, _, _, _, log = measure("lhd/lhd", work, tech / "sky130hd.lib", "bsyn", "rf", 4, True, verify=True, extra=flags, text=source)
+             "synth.place.grid.density=8", f"synth.lef={tech}/tech.lef,{tech}/cells.lef", f"synth.ware.seed={seed}"]
+    recipe, _, _, _, _, log = measure("lhd/lhd", work, tech / "cells.lib", "bsyn", "rf", 4, True, verify=True, extra=flags, text=source)
     assert recipe == "register-file-binary", recipe
     assert ("initialized 2 movable ware groups" in log) == (seed == "true"), log[-800:]
     place = json.loads((work / "bsyn_rf4_1.json").read_text())["qor"]["place"]
@@ -39,7 +39,7 @@ for seed in ("false", "true"):
     if seed == "false":
         continue
     view = work / "placed.html"
-    report(work / "bsyn_rf4_1/synth/place/out.def", [tech / "sky130hd.lef"], view, "test", "placed")
+    report(work / "bsyn_rf4_1/synth/place/out.def", [tech / "cells.lef"], view, "test", "placed")
     with view.with_suffix(".csv").open() as rows:
         banks = {r["instance"]: r for r in csv.DictReader(rows)}
     assert set(banks) == {"l.data", "r.data"}, banks
@@ -48,7 +48,7 @@ for seed in ("false", "true"):
     # A fresh mapping after an edit reads the port times of the previously
     # placed bank even though it has no cut literals in the physical record.
     edited = source.replace("z=v^d", "z=v|d")
-    recipe, _, _, _, _, log = measure("lhd/lhd", work, tech / "sky130hd.lib", "bsyn", "rf", 4, True,
+    recipe, _, _, _, _, log = measure("lhd/lhd", work, tech / "cells.lib", "bsyn", "rf", 4, True,
                                       verify=True, extra=[*flags, "synth.ware.direct=auto"], text=edited)
     assert recipe == "register-file-binary", recipe
     measured = [int(line.split("measured_ports=")[1].split('"')[0]) for line in log.splitlines() if '"code":"ware-direct"' in line]

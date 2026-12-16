@@ -24,7 +24,7 @@ on a late leaf while preserving every required update and hold.</p>
 <h2 id="current">Status on 2026-12-16</h2>
 <p><a href="#slang-fallback">Verilog and SystemVerilog clock fallback</a>
 can now prove and compare a shared optional gate, independent words
-and independent bits. Use <code>--optional-gates</code> for a shared
+and independent bits. Use <code>--set synth.clock.fallback.optional_gates=true</code> for a shared
 choice or request a split. The existing defaults are unchanged.</p>
 <p><a href="#fill-sinks">Optional fills on partial writes, latches
 and persistent memory writes</a> now select the known data without
@@ -52,7 +52,7 @@ implementations, early-tree hold rose from 85.02 and 72.25 ps to
 102.27 and 106.80 ps. Both met the experimental 100 ps target at
 the cost of three and one additional delay cells respectively.</p>
 <p><a href="#clock-rcx">Placement RCX</a> now reaches PCRS trials and
-BSYN clock feedback. The opt-in <code>clock-fallback --rcx</code> search
+BSYN clock feedback. The opt-in <code>clock-fallback --set synth.dr.spef=winner.spef</code> search
 checks the delivered metal and saves each candidate’s SPEF. On five
 matched candidates setup prediction improved on average, while hold
 prediction and individual pin errors were mixed.</p>
@@ -736,7 +736,7 @@ DEFs and coupling files for all 144 trials. Median cold and second warm times we
 <code>auto4/comparison.log</code> and <code>auto4/data.csv</code>.</p>
 
 <h3 id="far-leaf">A and F, returning one distant leaf to the parent clock</h3>
-<p><code>lhd synth clock-fallback --far-leaf</code> adds one trial if the required
+<p><code>lhd synth clock-fallback --set synth.clock.fallback.far_leaf=true</code> adds one trial if the required
 gate control still ends the critical path. The <a href="../../lhd/clock_fallback.py">driver</a>
 groups flops by their routed clock driver and ranks eligible leaf buffers by
 Manhattan distance from the gate using DEF component origins.
@@ -938,7 +938,7 @@ in 263 s (4,435 executed, 107 cached). See <code>multi1/focused.log</code>
 and <code>repros/2c-cgate/all25.log</code>.</p>
 
 <h3 id="feedback">F and G — Pre-route PCRS feedback into BSYN</h3>
-<p>With <code>lhd synth clock-fallback --feedback</code>, one extra candidate
+<p>With <code>lhd synth clock-fallback --set synth.clock.fallback.feedback=true</code>, one extra candidate
 keeps both controls and sets <code>synth.backsynth.clock_feedback=true</code>.
 A provisional pass stops at the final PCRS tree before clock routing, either
 early or after global planning. BSYN rebinds the predicted sink arrivals and
@@ -1295,10 +1295,10 @@ passed 4,545 tests in 238 s (4,177 executed and 368 cached). See
 <code>repros/2c-cgate/all34.log</code>.</p>
 
 <h3 id="plan-first">F and G — Ranking clock controls before routing</h3>
-<p>The opt-in <a href="../../lhd/README.md"><code>clock-fallback --plan-first</code> search</a>
+<p>The opt-in <a href="../../lhd/README.md"><code>clock-fallback --set synth.clock.fallback.plan_first=true</code> search</a>
 compares provisional PCRS trees before routing. It routes the reference and tries alternatives
 in predicted order until one meets the routed checks and improves setup or replaces a failing
-reference. <code>--feedback</code> also tries BSYN with timing from a pilot tree on each changed
+reference. <code>--set synth.clock.fallback.feedback=true</code> also tries BSYN with timing from a pilot tree on each changed
 gated control. The <a href="../../lhd/tests/clock_preview.py">regression</a> catches a forecast
 that missed a hold violation. The search discarded the +133 ps setup result, recovered +114 ps
 setup and +116 ps hold without feedback, and preserved the selection when a later search failed.</p>
@@ -1330,7 +1330,7 @@ See the <a href="#pass-budget">matched search limits</a> below. Local cross-regi
 and broader occurrence coverage remain open.</p>
 
 <h3 id="pass-budget">F and G — Comparing searches under the same limits</h3>
-<p>The opt-in <a href="../../lhd/README.md"><code>--pass-limit</code></a> charges every preview,
+<p>The opt-in <a href="../../lhd/README.md"><code>--set synth.clock.fallback.pass_limit=N</code></a> charges every preview,
 route and feedback pilot before execution, including failed trials and cache hits. It disables
 adaptive replay and area retries. <code>clock_pilot_bsyn</code> reports the extra BSYN work.
 The <a href="../../lhd/tests/clock_preview.py">rollback test</a> exhausts the budget after a
@@ -1442,7 +1442,7 @@ The <a href="../../lhd/tests/optional_clock_proof.py">proof test</a> exposes a c
 that a shared choice hid. The valid source passes full induction with four independent
 choices across two instances. Native simulation reproduces all four streams after
 <a href="../../lhd/tests/optional_clock_bypass.py">checkpoint restart</a>.</p>
-<p>The new <code>clock-fallback --split-optional</code> trial picks the register containing
+<p>The new <code>clock-fallback --set synth.clock.fallback.split_optional=true</code> trial picks the register containing
 the farthest flop of the limiting donor. It separately proves the independent choices before
 trying to bypass that word. Two calls of the same definition can also bypass separate complete
 groups on a private synthesis copy. The <a href="../../lhd/tests/clock_split_words.py">routed test</a>
@@ -1596,7 +1596,7 @@ checkpoint replay. The <a href="../../lhd/tests/optional_clock_proof.py">free
 choice check</a> proved the original design with all 32 decisions. It
 also found a counterexample on an XOR of two bits loaded with the same
 value. One shared choice had hidden this error through the bounded window.</p>
-<p><code>lhd synth clock-fallback --split-bits</code> tests a noncontiguous
+<p><code>lhd synth clock-fallback --set synth.clock.fallback.split_bits=true</code> tests a noncontiguous
 subset after proving independent choices against the original. Both halves
 must meet the gate minimum. It ranks the bits in a word by Manhattan
 distance from the limiting gate and tries bypassing the farthest half.
@@ -2088,8 +2088,8 @@ skipped the choice proof and refused split requests. The
 <a href="../../lhd/clock_fallback.py">driver</a> now uses the same
 source snapshot and reader for every proof and synthesis candidate.
 On a self-contained <code>.v</code> or <code>.sv</code> file,
-<code>--optional-gates</code> tries a shared decision.
-<code>--split-optional</code> and <code>--split-bits</code> also
+<code>--set synth.clock.fallback.optional_gates=true</code> tries a shared decision.
+<code>--set synth.clock.fallback.split_optional=true</code> and <code>--set synth.clock.fallback.split_bits=true</code> also
 request independent decisions. The <a href="../../lhd/tests/clock_split_words.py">tests</a>
 check switching back to the default in the same workdir, prove one,
 two and 32 free choices, and trace both controls through the routed DEF.</p>
@@ -2391,7 +2391,7 @@ and the individual pin errors answer different questions.</p>
 <tr><td>Gate checks</td><td>7</td><td>36.70</td><td>46.20</td><td>3.18</td><td>2.79</td></tr>
 <tr><td>All matched endpoints</td><td>151</td><td>54.75</td><td>60.79</td><td>17.82</td><td>19.12</td></tr>
 </tbody></table>
-<p>With <code>lhd synth clock-fallback --plan-first --feedback --rcx</code>,
+<p>With <code>lhd synth clock-fallback --set synth.clock.fallback.plan_first=true --set synth.clock.fallback.feedback=true --set synth.dr.spef=winner.spef</code>,
 the early bank selected <code>short_feedback</code> with 107.76 ps setup
 and 15.00 ps hold. A 20 ps reserve rejected that candidate and selected
 <code>short</code> with 97.30 ps setup and 139.49 ps hold. At 2,000 ps
@@ -2881,7 +2881,7 @@ capacity. The router stopped before detailed routing, so neither
 attempt has a physical result or a proof. With setup tradeoff the
 buffered candidate won. With the default policy none qualified.</p>
 <p>At 2.9 ns with free placement, early tree construction and
-<code>synth.route.hold_keep_wns=false</code>, the retained gate met
+<code>synth.dr.hold_keep_wns=false</code>, the retained gate met
 setup and hold. Its 1,184 skipped payload edges still left an estimated
 825.95 fF/cycle across the design, above the ungated 804.85 fF/cycle.
 The shortened control skipped 416 edges and reached 649.63 fF/cycle,
@@ -2975,7 +2975,7 @@ the worst hold moved to a different pin at 25.53 ps.</p>
 <tr><td>Direct</td><td>Allow setup tradeoff</td><td>8 / 8</td><td>603.26–1,024.18</td><td>20.47–35.71</td></tr>
 <tr><td>With pilot</td><td>Allow setup tradeoff</td><td>8 / 8</td><td>290.27–752.51</td><td>19.53–26.76</td></tr>
 </tbody></table>
-<p>The paired runs differed only in <code>synth.route.hold_keep_wns</code>.
+<p>The paired runs differed only in <code>synth.dr.hold_keep_wns</code>.
 It remains true by default. Setting it to false cost a median 78.49 ps
 of setup slack, two extra repair cells and 0.54 estimated fF/cycle
 across the 16 balanced pairs. The direct search finished 161–446 ps
@@ -3146,7 +3146,7 @@ suite passed.</p>
 The routed minimum was 0.76 ps at <code>payload0[11]:D</code>,
 below the 10 ps reserve. Setup ended on bank 1. The previous search
 spent its last pass bypassing both optional predicates, which also
-failed. With the same four passes, <code>--plan-first</code> used the
+failed. With the same four passes, <code>--set synth.clock.fallback.plan_first=true</code> used the
 routed capture pin to bypass bank 0 alone. Both banks retained the
 required advance and reset conditions.</p>
 <table><thead><tr><th>Optional predicate bypassed</th>

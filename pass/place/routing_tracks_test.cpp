@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
+#include "inou/lefdef/tests/policy.hpp"
 #include "routing_tracks.hpp"
 
 #include <algorithm>
@@ -15,7 +16,7 @@ TEST(RoutingTracks, AutomaticIoShapesReachStaggeredTracksOnEveryDieEdge) {
   tech.layers["M2"].width = .018;
   physical::Floorplan fp;
   fp.die = {1000, 2000, 20000, 22000};
-  // ASAP7's staggered M2 Y grids are unrelated to the 54-DBU site pitch.
+  // staggered's staggered M2 Y grids are unrelated to the 54-DBU site pitch.
   fp.tracks.push_back({"X", "M2", 1009, 528, 36});
   for (int offset : {45, 81, 117, 153, 189, 225, 270}) {
     fp.tracks.push_back({"Y", "M2", 2000 + offset, 74, 270});
@@ -160,8 +161,9 @@ TEST(RoutingTracks, DefaultPlatformGridPreservesImportedTracksAndMakesSramPinsAc
   fp.dbu = 1000;
   fp.die = {0, 0, 250000, 250000};
   apply_default_routing_tracks(tech, fp);
-  EXPECT_TRUE(fp.tracks.empty());  // Layer names alone do not imply ASAP7.
-  tech.sites["asap7sc7p5t"] = {.054, .270, true};
+  EXPECT_TRUE(fp.tracks.empty());  // Layer names alone do not imply staggered.
+  tech.policy = physical::parse_tech_policy(physical::fixture::staggered);
+  tech.sites["staggered_row"] = {.054, .270, true};
   fp.tracks.push_back({"X", "M3", 21, 42, 36});
   const auto imported = fp.tracks;
   apply_default_routing_tracks(tech, fp);
@@ -180,8 +182,8 @@ TEST(RoutingTracks, DefaultPlatformGridPreservesImportedTracksAndMakesSramPinsAc
   m.klass = "BLOCK";
   m.width = m.height = 1;
   m.pins["clock"] = {"INPUT", "SIGNAL", {{"M3", {.207, 0, .225, .054}}}};
-  fp.rows.push_back({"row", "asap7sc7p5t", 0, 0, 4600, 54, physical::Orientation::N});
-  fp.rows.push_back({"last", "asap7sc7p5t", 0, 249480, 4600, 54, physical::Orientation::N});
+  fp.rows.push_back({"row", "staggered_row", 0, 0, 4600, 54, physical::Orientation::N});
+  fp.rows.push_back({"last", "staggered_row", 0, 249480, 4600, 54, physical::Orientation::N});
   Ann_place pose(36000, 36000, 1000, 1000);
   pose.status = Ann_place::Status::FIXED;
   std::vector<physical::Component> cells{
@@ -212,6 +214,21 @@ TEST(RoutingTracks, MalformedOrExecutableInputLeavesExistingGridUnchanged) {
         "make_tracks M3 -x_offset .0001 -x_pitch .036 -y_offset .009 -y_pitch .036"}) {
     EXPECT_THROW(apply_routing_tracks(tech, fp, bad), std::invalid_argument) << bad;
     EXPECT_EQ(fp.tracks, original);
+  }
+}
+
+TEST(RoutingTracks, RoutingPolicyDoesNotRequireAPowerGrid) {
+  physical::Technology tech;
+  tech.layers["wire"].width = .012;
+  tech.policy = physical::parse_tech_policy("NAME example; IO wire other; ROUTE pad wire first other next wire other; TRACK wire .012 .024 .012 .024;");
+  physical::Floorplan frame;
+  frame.dbu = tech.dbu;
+  frame.die = {0, 0, 240, 240};
+  apply_default_routing_tracks(tech, frame);
+  ASSERT_EQ(frame.tracks.size(), 2u);
+  for (const auto& t : frame.tracks) {
+    EXPECT_EQ(t.start, 12);
+    EXPECT_EQ(t.step, 24);
   }
 }
 

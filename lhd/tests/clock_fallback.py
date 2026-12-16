@@ -36,7 +36,7 @@ options = [
     "synth.clock.tree.leaf_pull=1",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
-    "synth.route.hold_max_area_frac=0.8",
+    "synth.dr.hold_max_area_frac=0.8",
 ]
 work = root / "search"
 selected = work / "clock_fallback/selected"
@@ -263,19 +263,8 @@ class DamagedHandoff(driver["Search"]):
                 (folder / "pcrs_clock.json").write_text("{}")
 
 
-args = SimpleNamespace(
-    top="top",
-    source=source,
-    set=settings(),
-    hold_ps=10,
-    pass_limit=None,
-    fixed_flops=None,
-    far_leaf=False,
-    feedback=False,
-    plan_first=False,
-    split_bits=False,
-    split_optional=False,
-)
+args = SimpleNamespace(top="top", source=source, set=settings())
+driver["search_options"](compiler, args)
 for damage in ("open", "def", "net", "stale", "replaced", "reference", "margin"):
     search = DamagedHandoff(compiler, args, selected.parent)
     search.damage = damage
@@ -326,12 +315,12 @@ loose = compare("ungated", *late)
 assert loose["ungated"]["control"] is None
 assert loose["ungated"]["setup_ps"] > loose["bypass"]["setup_ps"]
 previous = selected.resolve()
-rejected = compare(None, *late, "--hold-ps", "2000")
+rejected = compare(None, *late, "--set", "synth.clock.fallback.hold_ps=2000")
 assert list(rejected) == list(loose) and all("hold" in t["reject"] and t["physical_hit"] for t in rejected.values())
 assert selected.resolve() == previous
 # Invert the one-bit validity input. Force rejection even if the new timing closes.
 write(optional.replace("if valid_in", "if not valid_in"))
-failed = compare(None, *late, "--hold-ps", "2000")
+failed = compare(None, *late, "--set", "synth.clock.fallback.hold_ps=2000")
 assert not failed["keep"]["physical_hit"]
 assert all(t["estimated_nets"] or "hold" in t["reject"] for t in failed.values())
 assert selected.resolve() == previous

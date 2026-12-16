@@ -250,10 +250,12 @@ def main():
     if args.threads is not None and args.threads < 1:
         parser.error("threads must be positive")
     task, work, flow = args.design.resolve(), args.workdir.resolve(), args.flow.resolve()
-    templates = flow / 'skills/skills_Nangate45'
-    stages = [templates / stage / 'template' / filename for stage, filename in [
-        ('0.init', 'floorplan.tcl'), ('2.detail_place', 'detail_place.tcl'),
-        ('3.post_detail_placement', 'cts_route.tcl')]]
+    required = ['0.init/template/floorplan.tcl', '2.detail_place/template/detail_place.tcl',
+                '3.post_detail_placement/template/cts_route.tcl']
+    candidates = [p for p in (flow / 'skills').glob('skills_*') if all((p / name).is_file() for name in required)]
+    if len(candidates) != 1:
+        parser.error('expected one complete set of placement and routing templates under flow/skills')
+    stages = [candidates[0] / name for name in required]
     recipes = runpy.run_path(str(flow/'macroflow/recipes.py'))
     metrics = runpy.run_path(str(flow/'macroflow/metrics.py'))['parse_metrics']
     source = json.loads(args.coords.read_text())

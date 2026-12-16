@@ -42,6 +42,7 @@ bazel-bin/lhd/lhd synth "$t/lane.v" --top lane --workdir "$(mktemp -d)" \
   --set synth.sdc="$t/lane.sdc" --set synth.place=true --set synth.place.legalize=true
 ```
 
+The technology LEF gives square cuts 12 ohms and double-area bar cuts 6 ohms for routed extraction.
 The generated DEF has separate row bands for reed and fern. In the mapped
 example, optimization may bypass the output buffer. The fresh-floorplan
 test puts it on the clock branch to exercise both multi-row masters together.

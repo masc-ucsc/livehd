@@ -273,8 +273,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
                                        const std::vector<Verify_record>& baseline, const Timing_feedback& before, const Post_route_hold_io& io) {
   Post_route_hold_result out;
   out.timing = before;
-  // A route that left nets unrouted fails anyway: its hold repair costs router calls (Sky130 Ternip, 13 unrouted: 293 s
-  // and nothing kept) and changes nothing that decides the result (synth.route.hold_on_incomplete=true repairs it).
+  // A route that left nets unrouted fails anyway: its hold repair costs router calls and changes nothing that decides the
+  // result (synth.dr.hold_on_incomplete=true repairs it).
   if (!io.on_incomplete) {
     if (const auto left = unrouted_nets(routed); left > 0) {
       out.report = std::format(R"({{"stop":"route incomplete","unrouted":{}}})", left);
@@ -304,9 +304,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
   for (const auto c : buffer->input_capacitance_ff) {
     cin = std::max(cin, c);
   }
-  // A chain cell drives the next one and a short wire: its estimated delay (the timer decides after the route). Against
-  // setup a chain is charged 1.3 times that: the routed chains of ASAP7 sha3 take 15 to 19 ps a BUFx2 on the setup
-  // corner against an estimate of 14.8 ps.
+  // A chain cell drives the next one and a short wire: its estimated delay (the timer decides after the route). Against setup
+  // a chain is charged 1.3 times that.
   const double estimate = buffer->intrinsic_ps + buffer->resistance_ohm * (cin + 0.5) * 1e-3;
   const std::vector<Delay_cell> delay_cells{
       {buffer->name, estimate, buffer->area, 1.3 * estimate}
@@ -340,8 +339,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
   }
   unsigned padding = options.terminal_legalize_options.padding_sites;
   int64_t halo_x = 0, halo_y = 0;
-  // synth.route.hold_skip_unfixable: a deficit beyond the longest chain is a clock-latency problem (Sky130 liteeth and
-  // NVDLA a, -1.7 to -2.5 ns: 507 and 682 s of hold rounds); decided on the routed timing, before any re-timing.
+  // synth.dr.hold_skip_unfixable: a deficit beyond the longest chain is a clock-latency problem; decided on the routed
+  // timing, before any re-timing.
   if (io.skip_unfixable && before.hold_wns && hold_deficit_unfixable(ps(before, *before.hold_wns), io.plan.target_ps, io.plan.max_chain, estimate)) {
     out.report = std::format(R"({{"stop":"unfixable","hold_wns_ps":{:.2f},"target_ps":{:g},"max_chain_ps":{:.2f}}})", ps(before, *before.hold_wns),
                              io.plan.target_ps, double(std::max(1u, io.plan.max_chain)) * estimate);
@@ -350,13 +349,13 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
   }
   // Timed again here: the start nets come from the engine state of the last evaluation, which must be this one.
   Timing_feedback score = io.starts ? evaluate(placed) : before;
-  // synth.route.hold_keep_wns: a delayed pin keeps at least the design's setup WNS of before the repair (the clock period
+  // synth.dr.hold_keep_wns: a delayed pin keeps at least the design's setup WNS of before the repair (the clock period
   // the design reaches does not change), and never less than the margin.
   auto plan = io.plan;
   if (io.keep_wns && score.wns) {
     plan.setup_margin_ps = std::max(plan.setup_margin_ps, ps(score, *score.wns));
   }
-  // synth.route.hold_max_area_frac: the delay cells may add at most this share of the placed standard-cell area.
+  // synth.dr.hold_max_area_frac: the delay cells may add at most this share of the placed standard-cell area.
   double cell_area_um2 = 0;
   for (const auto& c : routed.components) {
     if (const auto m = tech.macros.find(c.macro.str()); m != tech.macros.end() && m->second.klass.starts_with("CORE")) {
@@ -572,8 +571,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     }();
     // The clock and the setup-critical nets (driver slack within 30 ps of the floor) keep their metal: no new cell goes under
     // their wires on the two lowest routing layers (its pins could not be reached there without moving them), and they are
-    // never routed again for a new cell. A reroute of a critical net is a detour on the worst path (ASAP7 sha3: setup WNS
-    // 334 to 280 ps after 950 cells).
+    // never routed again for a new cell. A reroute of a critical net is a detour on the worst path.
     std::set<std::string> fix_net_names;
     for (const auto& f : fixes) {
       fix_net_names.insert(pnets[f.net].name);

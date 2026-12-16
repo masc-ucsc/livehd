@@ -89,8 +89,7 @@ Pass_opentimer::Pass_opentimer(const Eprp_var& var) : Pass("pass.opentimer", var
       timing_file_list.emplace_back(f);
     }
     if (str_tools::ends_with(f, ".lib")) {
-      // DEFERRED to ensure_libs(): parsing sky130 is ~0.7 s and a STA cache hit
-      // needs neither the library nor the timer.
+      // DEFERRED to ensure_libs(): a STA cache hit needs neither the library nor the timer.
       lib_file_list.emplace_back(f);
       n_lib_read++;
     } else if (str_tools::ends_with(f, ".spef")) {
@@ -200,18 +199,13 @@ void Pass_opentimer::ensure_libs() {
   // names against the loaded library at queue time. The design is still empty,
   // so no timing propagation is needed.
   timer.update_netlist();
-  // A transparent LATCH cell (pass.abc maps level-sensitive latches onto the
-  // Liberty's own: ASAP7 DHLx1/DLLx1, sky130 dlxtp/dlxtn) carries a
-  // combinational data->Q arc beside its enable->Q edge arc. OpenTimer times
-  // that arc like a gate's, chaining every latch pipeline end to end through
-  // the transparent windows (minion: a 50 ns path through ~600 latch cells,
-  // Q->D hold loops included). The native Latch these cells replace is a hard
-  // path boundary here (transparency and time borrowing are not modeled; see
-  // the 4th phase in opentimer.cpp), so keep that convention for the cell:
-  // drop the data->Q arc, and a latch cell ends a path at its D setup check
-  // and launches one from its enable edge, exactly like a flop cell. The cells
-  // are recognized by that arc shape (an output with an edge-triggered arc AND
-  // a combinational arc from a different pin), before any gate is inserted.
+  // A transparent LATCH cell carries a combinational data->Q arc beside its enable->Q edge arc. OpenTimer times that arc like
+  // a gate's, chaining every latch pipeline end to end through the transparent windows (minion: a 50 ns path through ~600
+  // latch cells, Q->D hold loops included). The native Latch these cells replace is a hard path boundary here (transparency
+  // and time borrowing are not modeled; see the 4th phase in opentimer.cpp), so keep that convention for the cell: drop the
+  // data->Q arc, and a latch cell ends a path at its D setup check and launches one from its enable edge, exactly like a flop
+  // cell. The cells are recognized by that arc shape (an output with an edge-triggered arc AND a combinational arc from a
+  // different pin), before any gate is inserted.
   for (const auto corner : {ot::MIN, ot::MAX}) {
     const auto& lib = timer.celllib(corner);
     if (!lib) {

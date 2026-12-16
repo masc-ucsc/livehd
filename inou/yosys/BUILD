@@ -41,7 +41,7 @@ sh_library(
         "power_on.py",
         "rtlil_children.py",
         "rtlil_split_port_adapter.py",
-        "//ware:cgen_memory_rtl",
+        "//tech:cgen_memory_rtl",
     ],
     visibility = ["//visibility:public"],
 )
@@ -189,7 +189,7 @@ sh_test(
         "tests/mem_past_depth.sv",
         "tests/mem_past_depth_ref.sv",
         "//lhd",
-        "//ware:cgen_memory_rtl",
+        "//tech:cgen_memory_rtl",
     ],
     deps = [":scripts"],
 )

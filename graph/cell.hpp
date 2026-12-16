@@ -107,7 +107,7 @@ enum class Ntype_op : uint8_t {
   Memory,
   Flop,   // Asynchronous & sync reset flop
   Latch,  // Latch
-  Fflop,  // Fluid flop: one fflop.v (ware/fluid/fflop.v); sinks valid/clock_pin/din/flush/stop/reset_pin,
+  Fflop,  // Fluid flop: one fflop.v (tech/rtl/fluid/fflop.v); sinks valid/clock_pin/din/flush/stop/reset_pin,
           // drivers q (0), qValid (1), dinRetry (2). Semantics and expand(): graph/fflop.hpp
   Sub,    // Sub module instance. Conservatively loop-last at the op level; the
           // per-instance hhds cut bit is cleared when the child body is pure.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F1 experiment on a legal, single-height ASAP7 PCRS handoff with firm protected cells."""
+"""F1 experiment on a legal, single-height PCRS handoff with firm protected cells."""
 
 import argparse
 import json
@@ -91,18 +91,15 @@ def run(args):
         raise ValueError('Expected an OpenROAD or LiveHD COMPONENTS section')
     dbu = int(re.search(r'UNITS DISTANCE MICRONS (\d+)', src)[1])
     masters = {}
-    tip = None
+    tips = {}
     for lef in args.lef:
         text = lef.read_text()
         for name, width, height in re.findall(r'^MACRO\s+(\S+).*?^\s*SIZE\s+([.\d]+)\s+BY\s+([.\d]+)', text, re.S | re.M):
             masters[name] = round(float(width) * dbu), round(float(height) * dbu)
-        metal = re.search(r'^LAYER M2\s*\n(.*?)^END M2$', text, re.S | re.M)
-        if metal:
-            rule = re.search(r'EOLKEEPOUT\s+[.\d]+\s+EXTENSION\s+[.\d]+\s+[.\d]+\s+([.\d]+)\s+CORNERONLY', metal[1])
+        for layer, body in re.findall(r'^LAYER\s+(\S+)\s*\n(.*?)^END\s+\1\s*$', text, re.S | re.M):
+            rule = re.search(r'EOLKEEPOUT\s+[.\d]+\s+EXTENSION\s+[.\d]+\s+[.\d]+\s+([.\d]+)\s+CORNERONLY', body)
             if rule:
-                tip = round(float(rule[1]) * dbu)
-    if not tip:
-        raise ValueError('Missing ASAP7 M2 end-of-line extension')
+                tips[layer] = round(float(rule[1]) * dbu)
     bands = defaultdict(list)
     for x, y, count, step in ROW.findall(src):
         x, y, count, step = map(int, (x, y, count, step))
@@ -171,6 +168,11 @@ def run(args):
         return read_options(data)
 
     initial = assess(args.layout, 'baseline')
+    log = (args.out / 'baseline.log').read_text()
+    escape = re.search(r'^escape_layer (\S+)$', log, re.M)
+    if not escape or not tips.get(escape[1]):
+        raise ValueError('Missing end-of-line extension for the pin escape layer')
+    tip = tips[escape[1]]
     before = {cell: local_cost(initial, cell, adj, tip) for cell, adj in neighbors.items()}
 
     def trial(item):

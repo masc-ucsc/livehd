@@ -53,12 +53,12 @@ settings = [
     "synth.place.iterations=80",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
-    "synth.route.hold_max_area_frac=0.80",
+    "synth.dr.hold_max_area_frac=0.80",
     f"synth.clock.tree.after_gr={str(not preview).lower()}",
     "synth.backsynth.replay=off",
 ]
 cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", root]
-cmd += ["--plan-first", "--pass-limit", "5"] if preview else ["--pass-limit", "2"]
+cmd += ["--set", "synth.clock.fallback.plan_first=true", "--set", "synth.clock.fallback.pass_limit=5"] if preview else ["--set", "synth.clock.fallback.pass_limit=2"]
 cmd.extend(item for option in settings for item in ("--set", option))
 for warm in (False, True):
     proc = subprocess.run(cmd, cwd=root, text=True, capture_output=True, check=False)

@@ -1,9 +1,9 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-"""Self-contained ASAP7 shared-track multi-metal (M1/M2/M3) mux-crossbar generator.
+"""Self-contained shared-track multi-metal (M1/M2/M3) mux-crossbar generator.
 
 Reproduces the multi-metal pin-escape bottleneck seen in NVDLA/partition_o:
 - 54 nm site, 270 nm row height (alternating N and FS), 1000 DBU/um
-- Non-uniform ASAP7 M2 tracks per row: followpin rail at 0, signal tracks at {45, 81, 117, 153, 189, 225}
+- Non-uniform M2 tracks per row: followpin rail at 0, signal tracks at {45, 81, 117, 153, 189, 225}
 - M3 vertical pitch 36 nm (so alternate 54 nm gate columns sit off-M3 and must jog +/-18 nm on M2)
 - AO222x2 (4 consecutive 54 nm inner pins restricted to {81, 117, 153}), AO221x1 (5 consecutive 54 nm pins on
   {81, 117, 153}), AO32x1, OR4x1, BUFx2, and DFFHQNx1 cells
@@ -14,11 +14,11 @@ import argparse
 import pathlib
 import random
 
-ASAP7_TECH_LEF = """VERSION 5.8 ;
+TECH_LEF = """VERSION 5.8 ;
 BUSBITCHARS "[]" ;
 DIVIDERCHAR "/" ;
 UNITS DATABASE MICRONS 1000 ; END UNITS
-SITE asap7sc7p5t CLASS CORE ; SIZE 0.054 BY 0.270 ; END asap7sc7p5t
+SITE shared_track_site CLASS CORE ; SIZE 0.054 BY 0.270 ; END shared_track_site
 LAYER M1 TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.036 ; WIDTH 0.018 ; END M1
 LAYER V1 TYPE CUT ; END V1
 LAYER M2 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.036 ; WIDTH 0.018 ; END M2
@@ -65,9 +65,9 @@ END VIA67
 END LIBRARY
 """
 
-ASAP7_CELLS_LEF = """VERSION 5.8 ;
+CELLS_LEF = """VERSION 5.8 ;
 MACRO AO222x2
- CLASS CORE ; ORIGIN 0 0 ; SIZE 0.648 BY 0.270 ; SYMMETRY X Y ; SITE asap7sc7p5t ;
+ CLASS CORE ; ORIGIN 0 0 ; SIZE 0.648 BY 0.270 ; SYMMETRY X Y ; SITE shared_track_site ;
  PIN C1 DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.072 0.070 0.090 0.164 ; END END C1
  PIN C2 DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.126 0.070 0.144 0.164 ; END END C2
  PIN B2 DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.180 0.070 0.198 0.164 ; END END B2
@@ -82,7 +82,7 @@ MACRO AO222x2
 END AO222x2
 
 MACRO AO221x1
- CLASS CORE ; ORIGIN 0 0 ; SIZE 0.540 BY 0.270 ; SYMMETRY X Y ; SITE asap7sc7p5t ;
+ CLASS CORE ; ORIGIN 0 0 ; SIZE 0.540 BY 0.270 ; SYMMETRY X Y ; SITE shared_track_site ;
  PIN B1 DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.072 0.070 0.090 0.164 ; END END B1
  PIN B2 DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.126 0.070 0.144 0.164 ; END END B2
  PIN C  DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.180 0.070 0.198 0.164 ; END END C
@@ -96,7 +96,7 @@ MACRO AO221x1
 END AO221x1
 
 MACRO AO32x1
- CLASS CORE ; ORIGIN 0 0 ; SIZE 0.432 BY 0.270 ; SYMMETRY X Y ; SITE asap7sc7p5t ;
+ CLASS CORE ; ORIGIN 0 0 ; SIZE 0.432 BY 0.270 ; SYMMETRY X Y ; SITE shared_track_site ;
  PIN A3 DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.126 0.070 0.144 0.200 ; END END A3
  PIN A2 DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.180 0.070 0.198 0.200 ; END END A2
  PIN A1 DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.234 0.070 0.252 0.200 ; END END A1
@@ -110,7 +110,7 @@ MACRO AO32x1
 END AO32x1
 
 MACRO OR4x1
- CLASS CORE ; ORIGIN 0 0 ; SIZE 0.378 BY 0.270 ; SYMMETRY X Y ; SITE asap7sc7p5t ;
+ CLASS CORE ; ORIGIN 0 0 ; SIZE 0.378 BY 0.270 ; SYMMETRY X Y ; SITE shared_track_site ;
  PIN D DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.126 0.106 0.144 0.236 ; END END D
  PIN C DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.180 0.070 0.198 0.236 ; END END C
  PIN B DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.234 0.070 0.252 0.236 ; END END B
@@ -123,7 +123,7 @@ MACRO OR4x1
 END OR4x1
 
 MACRO BUFx2
- CLASS CORE ; ORIGIN 0 0 ; SIZE 0.162 BY 0.270 ; SYMMETRY X Y ; SITE asap7sc7p5t ;
+ CLASS CORE ; ORIGIN 0 0 ; SIZE 0.162 BY 0.270 ; SYMMETRY X Y ; SITE shared_track_site ;
  PIN A DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.018 0.070 0.036 0.200 ; END END A
  PIN Y DIRECTION OUTPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.108 0.036 0.126 0.234 ; END END Y
  PIN VDD DIRECTION INOUT ; USE POWER ; PORT LAYER M1 ; RECT 0 0.261 0.162 0.279 ; END END VDD
@@ -131,7 +131,7 @@ MACRO BUFx2
 END BUFx2
 
 MACRO DFFHQNx1
- CLASS CORE ; ORIGIN 0 0 ; SIZE 0.432 BY 0.270 ; SYMMETRY X Y ; SITE asap7sc7p5t ;
+ CLASS CORE ; ORIGIN 0 0 ; SIZE 0.432 BY 0.270 ; SYMMETRY X Y ; SITE shared_track_site ;
  PIN CLK DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.072 0.070 0.090 0.200 ; END END CLK
  PIN D   DIRECTION INPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.180 0.070 0.198 0.200 ; END END D
  PIN QN  DIRECTION OUTPUT ; USE SIGNAL ; PORT LAYER M1 ; RECT 0.360 0.036 0.378 0.234 ; END END QN
@@ -147,8 +147,8 @@ WIDTH = {"AO222x2": 648, "AO221x1": 540, "AO32x1": 432, "OR4x1": 378, "BUFx2": 1
 def build_shared_track_bundle(out_dir: pathlib.Path, *, bits: int = 8, prelegal: bool = False, seed: int = 11):
     """Write a self-contained DEF/LEF/timing bundle modeling a 2-stage shared-track mux crossbar."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "tech.lef").write_text(ASAP7_TECH_LEF)
-    (out_dir / "cells.lef").write_text(ASAP7_CELLS_LEF)
+    (out_dir / "tech.lef").write_text(TECH_LEF)
+    (out_dir / "cells.lef").write_text(CELLS_LEF)
     (out_dir / "lefs.json").write_text('["tech.lef","cells.lef"]\n')
     rng = random.Random(seed)
 
@@ -162,7 +162,7 @@ def build_shared_track_bundle(out_dir: pathlib.Path, *, bits: int = 8, prelegal:
     ry1 = y0 + n_rows * 270
 
     rows = [
-        f"ROW ROW_{r} asap7sc7p5t {x0} {y0 + r * 270} {'N' if r % 2 == 0 else 'FS'} DO {sites_per_row} BY 1 STEP 54 0 ;"
+        f"ROW ROW_{r} shared_track_site {x0} {y0 + r * 270} {'N' if r % 2 == 0 else 'FS'} DO {sites_per_row} BY 1 STEP 54 0 ;"
         for r in range(n_rows)
     ]
     tracks = [

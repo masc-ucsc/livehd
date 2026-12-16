@@ -170,12 +170,8 @@ private:
   // when map_register is off or the library has no DFF cell — the read-back then
   // keeps flops native. Resolved once (or handed in by set_dff_cells).
   std::optional<liberty::Dff_cell> dff_;
-  // Drive ladder of dff_ (same pins/polarity, area ascending, dff_ first). The
-  // read-back picks a rung per register by its Q net's mapped fanout because a
-  // fanout buffering tail never buffers a latch output: on ASAP7 a fanout-45
-  // register on DFFHQNx1 cost br_amba_axi2axil 542 -> 637 ps; x3 holds 574.
-  // Below ~8 loads x1 is the FASTEST rung (73 vs 80 ps clk->Q against DFFHQx4
-  // per the NLDM tables) and 97% of registers sit there.
+  // Drive ladder of dff_ (same pins/polarity, area ascending, dff_ first). The read-back picks a rung per register by its Q
+  // net's mapped fanout because a fanout buffering tail never buffers a latch output.
   std::vector<liberty::Dff_cell> dff_ladder_;
   std::vector<liberty::Dff_cell> startup_;
   // The asynchronous clear (index 0) / preset (index 1) register cells, each

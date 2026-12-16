@@ -7,7 +7,7 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
-# The runner's dry-run plan on the in-repo sky130 fixture, a real run of
+# The runner's dry-run plan on the in-repo physical fixture, a real run of
 # arms 1 and 3 on both core modes, and a warm rerun.
 sh_test(
     name = "arms_smoke",

@@ -2,7 +2,7 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
 # The fluid flop cell (graph/fflop.hpp). fflop_pipe.v instantiates the Verilog
-# fflop of ware/fluid twice; fflop_pipe.prp is the same pipeline as a fluid body
+# fflop of tech/rtl/fluid twice; fflop_pipe.prp is the same pipeline as a fluid body
 # (each fluid stage is one fluid flop by default). Checks: semdiff pairs the two designs' fluid flops 100% (by
 # name, after collapsing them into Fflop cells), lhd lec proves them equal, the
 # explicit collapse (lhd pass fflop) is proved equal to its input and simulates
@@ -11,7 +11,7 @@
 set -u
 
 LHD=lhd/lhd
-FF=ware/fluid/fflop.v
+FF=tech/rtl/fluid/fflop.v
 V=lhd/tests/fflop_pipe.v
 P=lhd/tests/fflop_pipe.prp
 W="${TEST_TMPDIR:-/tmp/lhd_fflop_$$}"
@@ -110,12 +110,12 @@ grep -q "___fflop" "$W/on.v" || fail "the default lowering does not instantiate 
 # (No LEC between the two: they differ only in an absent token's payload, which
 # the register lowering holds and fflop.v reloads; r exposes it while invalid.)
 
-# 6. A mascrtl retry stage (ware/fluid/stage_flop_retry.v: negedge q, posedge
+# 6. A mascrtl retry stage (tech/rtl/fluid/stage_flop_retry.v: negedge q, posedge
 #    valid/shadow) is a fluid flop when every input it samples at the fall comes
 #    from a posedge flop or a fluid flop: then it is proved against fflop.v with
 #    registered inputs/outputs (negedge flops retimed, graph/fflop.cpp).
-SF=ware/fluid/stage_flop_retry.v
-RC=ware/fluid/retry_common.v
+SF=tech/rtl/fluid/stage_flop_retry.v
+RC=tech/rtl/fluid/retry_common.v
 perl -0pe 's/module stage_flop_retry/module fluid_retry_stage/; s/\n\s*,input\s+ReclkIOType\s+rci[^\n]*//; s/\n\s*,output\s+ReclkIOType\s+rco[^\n]*//; s/always \@\(posedge clk\) begin\s*if \(\(rci\.cmd == Reclock_Clear\) \|\| reset\) begin\s*rco\.cmd <= 0;\s*end\s*end//' \
   "$SF" >"$W/fluid_retry_stage.v"
 grep -q "rci\|rco" "$W/fluid_retry_stage.v" && fail "the reclock ports were not removed"

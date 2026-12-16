@@ -537,11 +537,9 @@ public:
     // Yosys do, with a `liberty-memory-port-truncation` WARNING instead of the
     // default error (which refuses to discard address/data bits).
     bool                             liberty_allow_truncation  = false;
-    // compile.slang.liberty_cells (default true): a module instantiated by name that no
-    // source defines but the selected Liberty does (a standard cell such as
-    // `BUFx2_ASAP7_75t_R`, as in Xilinx-primitive stubs for ASIC flows) is bound
-    // as a typed, opaque cell with the pins and directions the Liberty states,
-    // exactly like a RAM macro. `liberty_files` is the selected library list.
+    // compile.slang.liberty_cells (default true): a module instantiated by name that no source defines but the selected
+    // Liberty does is bound as a typed, opaque cell with the pins and directions the Liberty states, exactly like a RAM
+    // macro. `liberty_files` is the selected library list.
     bool                             liberty_cells = true;
     std::string                      liberty_files;
     // Opt-in (compile.slang.blackbox_attribute): a module carrying the Yosys attribute `(* blackbox *)` is

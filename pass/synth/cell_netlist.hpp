@@ -68,15 +68,12 @@ public:
     float unloaded_ps = 0;
     float slope = 0;  // ps per fF
   };
-  // Choose the fanout buffer (select_fanout_buffer at `stage_load_ff`), and give every cell its Tree_drive from the
-  // backend's delay of the cell at a load (pin 0) and its input capacitance. Without this call the trees are built by
-  // load count alone.
-  //
-  // `edge_cost`, for a backend whose `stage_delay` is behind an ideal input edge: what a real edge adds to the unloaded
-  // delay of a cell. The tree numbers stay the ideal ones (the planner is calibrated on buffers so timed), except that a
-  // tree inverter is charged its edge cost less half the fanout buffer's: an inverter is one stage where a buffer is
-  // two, a chain of inverters meets a real edge at every stage, and uncharged a pair of them looks as fast as the
-  // buffer it loses to (ASAP7: an ideal-edge inverter is 2 ps unloaded, 8 ps behind a real one).
+  // Choose the fanout buffer (select_fanout_buffer at `stage_load_ff`), and give every cell its Tree_drive from the backend's
+  // delay of the cell at a load (pin 0) and its input capacitance. Without this call the trees are built by load count alone.
+  // `edge_cost`, for a backend whose `stage_delay` is behind an ideal input edge: what a real edge adds to the unloaded delay
+  // of a cell. The tree numbers stay the ideal ones (the planner is calibrated on buffers so timed), except that a tree
+  // inverter is charged its edge cost less half the fanout buffer's: an inverter is one stage where a buffer is two, a chain
+  // of inverters meets a real edge at every stage, and uncharged a pair of them looks as fast as the buffer it loses to.
   void characterize_trees(const std::function<float(uint32_t id, float load_ff)>& stage_delay, const std::function<float(uint32_t id)>& input_ff,
                           float stage_load_ff, const std::function<float(uint32_t id)>& edge_cost = {});
   [[nodiscard]] bool has_tree_drives() const { return !tree_buffers_.empty(); }

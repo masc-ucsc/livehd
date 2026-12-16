@@ -319,7 +319,7 @@ bool pg_macro_boxes_fit(const std::vector<Pg_macro_box>& boxes, int64_t core_w, 
 const ph::Pg_strategy* pg_macro_strategy(const ph::Technology& tech, std::string_view pg) {
   // pg=auto enables the native grid with the LEF-detected profile: the same strategy as no pg.
   if (pg != "none" && pg != "off" && pg != "auto") {
-    const auto& profile = ph::tech_profile(pg);
+    const auto& profile = ph::resolve_tech_profile(tech, pg, ph::Tech_policy::power_grid);
     return profile.provides(ph::Tech_policy::power_grid) ? &profile.pg : nullptr;
   }
   const auto* profile = ph::detect_tech_profile(tech, ph::Tech_policy::power_grid);

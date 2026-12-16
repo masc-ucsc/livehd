@@ -6,7 +6,7 @@ cc_binary(
     name = "pin_options",
     srcs = ["pin_options.cpp"],
     tags = ["manual"],
-    deps = ["//inou/lefdef:inou_lefdef"],
+    deps = ["//inou/lefdef:inou_lefdef", "//tools:frame_policy"],
 )
 
 filegroup(

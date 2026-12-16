@@ -1,4 +1,4 @@
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
 load("//tools:regression.bzl", "cc_test", "py_test")
 
 py_binary(
@@ -65,3 +65,10 @@ cc_test(
     )
     for case in ["rows", "clocks", "startup", "capacity"]
 ]
+
+py_library(
+    name = "catalog",
+    testonly = True,
+    srcs = ["generate.py"],
+    visibility = ["//synth/ware:__pkg__"],
+)

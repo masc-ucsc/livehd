@@ -800,6 +800,19 @@ struct Synth_set_option {
   std::string_view help;
 };
 
+// Scoped to the search driver. Ordinary synthesis rejects these settings.
+inline constexpr Synth_set_option kClockFallbackOptions[] = {
+    {"feedback", "false", Synth_set_option::Kind::boolean, "try BSYN with clock arrivals and control loads predicted by PCRS"},
+    {"plan_first", "false", Synth_set_option::Kind::boolean, "rank predicted controls before routing the reference and alternatives"},
+    {"optional_gates", "auto", Synth_set_option::Kind::auto_boolean, "compare keep and bypass for register fills (auto enables Pyrope only)"},
+    {"split_optional", "false", Synth_set_option::Kind::boolean, "prove independent word choices and try a word bypass"},
+    {"split_bits", "false", Synth_set_option::Kind::boolean, "prove independent bit choices and try a partial bypass"},
+    {"far_leaf", "false", Synth_set_option::Kind::boolean, "try restoring the farthest eligible clock leaf to the parent"},
+    {"fixed_flops", "", Synth_set_option::Kind::file, "hold flop and port locations from this routed trial directory"},
+    {"pass_limit", "", Synth_set_option::Kind::integer, "cap BSYN and placement passes across all trials (minimum 4 with plan_first)"},
+    {"hold_ps", "10", Synth_set_option::Kind::file, "minimum final hold reserve in ps"},
+};
+
 // The technology mappers (abc_cleanup.md section 6): `synth.mapper=<name>` in
 // `lhd synth`, `lhd pass <name>` standalone. Every mapper-specific decision of
 // the kernel reads this table.
@@ -1026,10 +1039,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "under 2x their spacing max(channel, 2*halo) apart, or a body under 2x halo from the core edge) by sliding the "
      "macro toward its core edge onto its track lattice; a channel between two faces that both have signal pins stays"},
     {"place.macro.row_strip", "auto", Synth_set_option::Kind::file,
-     "with a technology profile that cuts placement rows around macros at handoff (asap7: 2 um, OpenROAD tapcell "
-     "MACRO_ROWS_HALO), macro-to-macro spacing on both axes is at least 2x that halo plus this usable strip, so the "
-     "channel rows left downstream can hold CTS and repair buffers (half of it remains between a macro and the core "
-     "edge): auto (twice the placement halo on that axis), 0 (off) or X microns; "
+     "with a technology profile that cuts placement rows around macros at handoff, macro-to-macro spacing on both axes is at "
+     "least 2x that halo plus this usable strip, so the channel rows left downstream can hold CTS and repair buffers (half of "
+     "it remains between a macro and the core edge): auto (twice the placement halo on that axis), 0 (off) or X microns; "
      "degrades to the plain spacing when the macros cannot fit the core"},
     {"place.macro.refine.rounds", "0", Synth_set_option::Kind::file,
      "after native macro legalization (edge snap, dead-space collapse), resume macro-stage GP for refine.iterations "
@@ -1135,10 +1147,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with clock.tree.leaf_pull: most flops of one leaf-pull group; a larger group keeps its nearest members; 0: no bound"},
     {"clock.tree.gate_pull", "2", Synth_set_option::Kind::file,
      "pull, in inverse microns, of one centroid per clock gate (an ICG, or a discrete gate and its latch) with the flops it "
-     "clocks, from the netlist, active from the start of final cell GP (the same unit as clock.tree.leaf_pull); 0 forms "
-     "none. Needs clock.tree (without it the default is off). 2 since 2026-12-04 (owner): ASAP7 mean MHz over 3 "
-     "placement seeds, off to 2: liteeth 893 to 976, NVDLA partition_m 971 to 998 and ternip 1327 to 1357 (the last two "
-     "better on every seed)"},
+     "clocks, from the netlist, active from the start of final cell GP (the same unit as clock.tree.leaf_pull); 0 forms none. "
+     "Needs clock.tree (without it the default is off)"},
     {"clock.tree.gate_pull_max", "0", Synth_set_option::Kind::integer,
      "with clock.tree.gate_pull: a gate clocking more flops than this forms no centroid; 0: no bound"},
     {"clock.tree.hold_area_um2", "0", Synth_set_option::Kind::file,
@@ -1152,10 +1162,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "(0 to 1; 0: the absolute budget alone)"},
     {"clock.tree.hold_max_cells", "0", Synth_set_option::Kind::integer, "with clock.tree.hold_area_um2 > 0: most hold buffers inserted (0: no count cap)"},
     {"place.pcrs.reset_follow_sinks", "false", Synth_set_option::Kind::boolean,
-     "with the timed clock search (clock.tree.balance): reset-pipeline flops (pass.pcrs) take their own clock leaves, delayed to "
-     "the earliest clock arrival of the flops their Q reaches (behind a clock gate too), exempt from "
-     "clock.tree.skew_period_fraction and kept when timing improves; false: ordinary sinks of their clock net (Sky130HD sha3: "
-     "97 such flops on the ungated trunk at 0.9 ns, their sinks behind a gate at 2.9 ns, hold -1.25 ns)"},
+     "with the timed clock search (clock.tree.balance): reset-pipeline flops (pass.pcrs) take their own clock leaves, delayed "
+     "to the earliest clock arrival of the flops their Q reaches (behind a clock gate too), exempt from "
+     "clock.tree.skew_period_fraction and kept when timing improves; false: ordinary sinks of their clock net"},
     {"clock.tree.hold_target_ps", "0", Synth_set_option::Kind::file,
      "with clock.tree.hold_batch: hold slack in ps the repair aims for at each endpoint (a margin over the placement "
      "estimate), also kept as setup slack at every repaired endpoint"},
@@ -1205,26 +1214,22 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "only bound)"},
     {"clock.tree.source_upsize", "true", Synth_set_option::Kind::boolean,
      "a plain buffer at the root of a gated clock subtree of 64 or more sinks takes the library's strongest buffer with the "
-     "same pins (Sky130HD NVDLA partition_a: two clkbuf_1 from IO resynthesis drove 4,353 and 4,097 sinks; post-route WNS "
-     "-2.78 to -2.45 ns)"},
+     "same pins"},
     {"clock.tree.source_buffer", "true", Synth_set_option::Kind::boolean,
      "a weak existing clock source (a discrete or integrated gate, a small synthesized buffer) gets a native buffer beside "
      "it when that reaches the domain's root sooner than the source driving the wire itself (an ideal port keeps its wire), and "
      "a clock repeater chain of a given depth is chosen by its delay rather than its area"},
     {"clock.tree.source_root_um", "500", Synth_set_option::Kind::file,
      "a native clock source (port or driving cell) farther than this many microns from its tree's root drives a new root "
-     "buffer, placed on the closest free legal site to the source, and repeaters carry the trunk to the old root (0: off, "
-     "the source drives the whole wire). On since 2026-11-30 (same-binary matrix, six designs on two technologies: Sky130 "
-     "liteeth 70 -> 51 unrouted and 6 -> 2 DRC markers, Ternip 11 -> 4, sha3 and ASAP7 unchanged, NVDLA a setup 114 -> 107 MHz)"},
+     "buffer, placed on the closest free legal site to the source, and repeaters carry the trunk to the old root (0: off, the "
+     "source drives the whole wire)"},
     {"clock.tree.trunk_replant", "false", Synth_set_option::Kind::boolean,
      "with the route handoff: after final legalization's global placement rounds, put each native clock trunk buffer (one "
-     "driving another tree buffer) back where the tree planned it, shifted by the mean move of the loads below it, before "
-     "the router sites it (those rounds pull the trunk toward the source: ASAP7 liteeth, a root repeater 415 um off its "
-     "plan, a 324 um unbuffered trunk wire with a 510 ps slew)"},
+     "driving another tree buffer) back where the tree planned it, shifted by the mean move of the loads below it, before the "
+     "router sites it"},
     {"clock.tree.trunk_fanout", "0", Synth_set_option::Kind::file,
-     "most children of a native clock stage above the leaves, 2 to 30 (0: clock.tree.leaf_fanout). A trunk stage with "
-     "the leaf limit drives up to leaf_fanout leaves spread over the die on one net (ASAP7 liteeth at the former 24-leaf "
-     "default: 617 um, 255 to 372 ps slew at the leaf inputs)"},
+     "most children of a native clock stage above the leaves, 2 to 30 (0: clock.tree.leaf_fanout). A trunk stage with the "
+     "leaf limit drives up to leaf_fanout leaves spread over the die on one net"},
     {"clock.tree.nets", "true", Synth_set_option::Kind::boolean,
      "keep placement edges on synthesized buffer and inverter clock branches up to clock.tree.leaf_fanout, and on the "
      "installed native clock tree, so clock buffers stay with their loads"},
@@ -1232,14 +1237,13 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "clock balancing treats the enable latch or opposite-edge enable flop of a discrete clock gate as arriving with the "
      "gate's own clock pin (its gating check), so its arm is not padded up to the flops below the gate"},
     {"clock.tree.compact_gate_forks", "true", Synth_set_option::Kind::boolean,
-     "move outlying movable gates or phase cells toward their fork when its clock pins cannot share an electrically legal leaf "
-     "(Sky130HD NVDLA partition_c: a gated clock's buffer left 5.1 mm from its fork by global placement); a fork still "
-     "without a common leaf is cut by position in the final build, with a WARNING and the network's cut_forks"},
+     "move outlying movable gates or phase cells toward their fork when its clock pins cannot share an electrically legal "
+     "leaf; a fork still without a common leaf is cut by position in the final build, with a WARNING and the network's "
+     "cut_forks"},
     {"clock.tree.score_half_cycle", "false", Synth_set_option::Kind::boolean,
      "clock trials are timed without the endpoints an inverted clock branch reaches (opposite-edge flops, negative latches, "
-     "gate enable storage: the fast timer times every sequential pin on the rising edge), instead of leaving the trial unscored "
-     "and keeping the balanced tree unverified (Sky130HD NVDLA partition_a, OpenSTA propagated: setup -0.81 to -0.39 ns, "
-     "hold -2.40 to -1.62 ns, 22 to 51 DRC markers from the router's slack-ordered nets)"},
+     "gate enable storage: the fast timer times every sequential pin on the rising edge), instead of leaving the trial "
+     "unscored and keeping the balanced tree unverified"},
     {"clock.tree.time_inverted_capture", "false", Synth_set_option::Kind::boolean,
      "score verified rising-launch to inverted-capture paths with the primary clock waveform in PCRS trials; omit ambiguous phase paths"},
     {"clock.tree.windows", "false", Synth_set_option::Kind::boolean,
@@ -1247,8 +1251,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "solve of the least leaf delays over every endpoint's worst launch/capture leaf pair, kept when timing improves"},
     {"clock.tree.pad_limit_ps", "off", Synth_set_option::Kind::file,
      "most delay clock balancing adds to one arm, in ps: off pads each early arm up to the latest one, auto is "
-     "synth.clock.tree.skew_period_fraction of the shortest clock period (Sky130HD NVDLA partition_a, OpenSTA propagated: "
-     "setup -2.39 ns, hold -3.30 ns, 17 DRC markers with off; -1.24 ns, -2.11 ns, 44 markers with auto)"},
+     "synth.clock.tree.skew_period_fraction of the shortest clock period"},
     {"clock.tree.leaf_drive_steps", "0", Synth_set_option::Kind::integer,
      "with PCRS clock synthesis, try this many faster legal leaf driver sizes (0 keeps the smallest)"},
     {"place.pcrs.reset_pipeline", "true", Synth_set_option::Kind::boolean,
@@ -1429,8 +1432,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.grid.density", "64", Synth_set_option::Kind::integer, "GP density-grid bins per axis (the uniform force grid)"},
     {"place.grid.density_mode", "auto", Synth_set_option::Kind::file,
      "fixed uses grid.density; dynamic sizes the grid from movable area up to grid.density_max (OpenROAD style); auto is "
-     "fixed unless a bin would be taller than 8 rows, then dynamic (Sky130HD liteeth: 5,133 to 458 unrouted at the same "
-     "density; sha3 stays fixed); macro picks 32..64 bins from the physical macro size"},
+     "fixed unless a bin would be taller than 8 rows, then dynamic; macro picks 32..64 bins from the physical macro size"},
     {"place.grid.density_max", "512", Synth_set_option::Kind::integer, "dynamic density-grid cap per axis (power of two, 32..1024)"},
     {"place.grid.route", "inherit", Synth_set_option::Kind::file,
      "routing grid per axis for RUDY/RSMT, macro channel pressure, native legalization/detailed placement, terminal "
@@ -1469,12 +1471,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.stop_overflow", "0.1", Synth_set_option::Kind::file, "native GP overflow stopping threshold in [0,1], also used by FP timing density gating"},
     {"place.initial_density_weight", "0.01", Synth_set_option::Kind::file, "positive initial density-force multiplier before native gradient normalization"},
     {"place.quadratic_seed_rounds", "5", Synth_set_option::Kind::integer,
-     "bound-to-bound wirelength relaxation rounds on movable standard cells before global placement (0 disables). 5 since "
-     "2026-12-04 (provisional, HighTide all designs, one run each unless noted): ASAP7 NVDLA partition_o (199,088 overflow "
-     "tracks at the gate without it) and partition_c route completely with it, Sky130 sha3 196 to 130 open nets, ASAP7 "
-     "floonoc 766 to 1275 MHz; no complete design lost a net over 27 off/on pairs; frequency about even on ASAP7 and "
-     "nangate45 and +7% on Sky130 (geometric means); known costs: ASAP7 liteeth -9% MHz (mean of 4 placement seeds), "
-     "ASAP7 litepci 57 to 79 real DRC markers"},
+     "bound-to-bound wirelength relaxation rounds on movable standard cells before global placement (0 disables)"},
     {"clock.quadratic_seed", "0", Synth_set_option::Kind::file,
      "cohesion weight of the pre-CTS clock/reset distribution nets of at most 64 pins (clock-gate leaves) in the "
      "quadratic seed, not divided by the net degree; keeps a gated register bank with its clock gate. 0 = ignored, "
@@ -1500,7 +1497,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "movable-cell cap per detail-final region rectangle (shared by region.busorder, region.boundarypins, region.pinalign)"},
     {"place.region.merge_um", "auto", Synth_set_option::Kind::file,
      "merge region cut lines from macro edges and IO bus spans within this distance in microns; auto = 20 placement-row "
-     "heights (asap7: 5.4)"},
+     "heights"},
     {"place.region.cut", "macro", Synth_set_option::Kind::file,
      "region cut lines: macro = every macro edge and IO bus span first, then the longest side split at its middle; ratio = "
      "no forced line, each split takes the axis and position whose children have the lowest worst internal cut over the "
@@ -1521,8 +1518,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "optimize virtual pins along their original rectangle edge with monotone bus order"},
     {"place.region.boundarypins.iterations", "50", Synth_set_option::Kind::integer, "extra final GP iterations with frozen boundary pins"},
     {"place.region.boundarypins.max_displacement_um", "auto", Synth_set_option::Kind::file,
-     "maximum extra GP movement per axis in microns, reduced by timing criticality; auto = 75 placement-row heights "
-     "(asap7: 20.25)"},
+     "maximum extra GP movement per axis in microns, reduced by timing criticality; auto = 75 placement-row heights"},
     {"place.region.boundarypins.settle_iterations", "20", Synth_set_option::Kind::integer,
      "with order: GP iterations at the original crossings before each bus is ordered by where its cells pull"},
     {"place.region.boundarypins.pitch_um", "auto", Synth_set_option::Kind::file,
@@ -1593,9 +1589,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "within half the core width); 0: no cap"},
     {"place.legroute.plan.max_inflate", "1.5", Synth_set_option::Kind::file, "with legroute: maximum virtual cell-width inflation per feedback round"},
     {"place.legroute.capacity_share", "auto", Synth_set_option::Kind::file,
-     "with legroute: share in (0,1] of an edge's tracks (after power, macros, blockages and the clock charge) the "
-     "global router may use; auto: 1 - synth.place.route.layer_adjustment, the derate FastRoute's "
-     "set_global_routing_layer_adjustment applies (ORFS asap7: 0.75)"},
+     "with legroute: share in (0,1] of an edge's tracks (after power, macros, blockages and the clock charge) the global "
+     "router may use; auto: 1 - synth.gr.layer_adjustment, the derate FastRoute's set_global_routing_layer_adjustment applies"},
     {"place.legroute.route_escape", "true", Synth_set_option::Kind::boolean,
      "include the first via-connected metal above the standard-cell pins in global routing capacity; two-metal stacks use both layers"},
     {"place.legroute.local_soft", "keep_hard_pins", Synth_set_option::Kind::file,
@@ -1606,17 +1601,16 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with legroute: the most cell area a gcell may hold, over its placeable area; a gcell over it counts against the "
      "placement and the placement loop spreads it; 0: no limit"},
     {"place.legroute.internal_pin_limit", "auto", Synth_set_option::Kind::file,
-     "with legroute: most connected pins per placeable site of a gcell whose nets stay inside it; auto: the technology's "
-     "value, set so that about 5% of the gcells of its benchmark placements reach it (Sky130HD 0.10, ASAP7 0.14); 0: none"},
+     "with legroute: most connected pins per placeable site of a gcell whose nets stay inside it; auto: the technology "
+     "profile's value; 0: none"},
     {"place.legroute.external_pin_limit", "auto", Synth_set_option::Kind::file,
-     "with legroute: most connected pins per placeable site of a gcell whose nets leave it; auto: the technology's value "
-     "(Sky130HD 0.20, ASAP7 0.25, about 5% of the gcells); 0: none"},
+     "with legroute: most connected pins per placeable site of a gcell whose nets leave it; auto: the technology's value; 0: "
+     "none"},
     {"place.legroute.hard_pin_limit", "11", Synth_set_option::Kind::file,
-     "with legroute: hard pins a gcell may hold. A hard pin is a connected input pin no taller than one track of the "
-     "lowest routed layer (one landing); more than the limit in a gcell counts against the placement and the placement "
-     "loop spreads that gcell (Sky130 sha3: a limit of 8 left 334 unrouted nets against 182 without one). Given per area "
-     "of a gcell 2 rows by 2 flops and scaled to the gcell size (22 at the default 4 x 2). auto: half the lowest routed "
-     "layer's tracks across the gcell; 0: no limit"},
+     "with legroute: hard pins a gcell may hold. A hard pin is a connected input pin no taller than one track of the lowest "
+     "routed layer (one landing); more than the limit in a gcell counts against the placement and the placement loop spreads "
+     "that gcell. Given per area of a gcell 2 rows by 2 flops and scaled to the gcell size (22 at the default 4 x 2). auto: "
+     "half the lowest routed layer's tracks across the gcell; 0: no limit"},
     {"place.legroute.maze_gate_share", "off", Synth_set_option::Kind::file,
      "with legroute: the gate's second counter. Nets whose tree no straight, L or Z route could make (the maze made it) "
      "count against the placement beyond this share of the nets that cross a gcell edge (for example 0.0025); off: not counted"},
@@ -1644,19 +1638,19 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "overflowing straight path. A net "
      "that comes back over an edge starts its next search one window larger once the rounds stop cutting overflow"},
     {"place.legroute.capacity_model", "legacy", Synth_set_option::Kind::file,
-     "with legroute: legacy | real. real: power-grid shapes shorter than a gcell (via landings) take tracks in "
-     "proportion to the length they cover, and with capacity_share=auto the routed share is 1 - the technology "
-     "profile's ORFS layer adjustment (sky130hd 0.80, asap7 0.75) instead of the asap7 0.75 fallback"},
+     "with legroute: legacy | real. real: power-grid shapes shorter than a gcell (via landings) take tracks in proportion to "
+     "the length they cover, and with capacity_share=auto the routed share is 1 - the supplied policy's layer "
+     "adjustment with a fallback of 0.75"},
     {"place.legroute.pg_partial_tracks", "auto", Synth_set_option::Kind::file,
-     "with legroute: auto | true | false. true: the steering route's power-grid shapes shorter than a gcell (via "
-     "landings) take tracks in proportion to the length they cover (one part of capacity_model=real, which sets it). "
-     "auto: the technology profile decides (sky130hd true, asap7 false)"},
+     "with legroute: auto | true | false. true: the steering route's power-grid shapes shorter than a gcell (via landings) "
+     "take tracks in proportion to the length they cover (one part of capacity_model=real, which sets it). auto: the "
+     "technology profile decides"},
     {"place.legroute.share_from_profile", "false", Synth_set_option::Kind::boolean,
-     "with legroute and capacity_share=auto: the steering route's share is 1 - the technology profile's ORFS layer "
-     "adjustment (sky130hd 0.80) instead of the asap7 0.75 fallback (one part of capacity_model=real, which sets it)"},
+     "with legroute and capacity_share=auto: the steering route's share is 1 - the supplied policy's layer adjustment "
+     "with a fallback of 0.75 (one part of capacity_model=real, which sets it)"},
     {"place.legroute.real_share", "auto", Synth_set_option::Kind::file,
-     "with legroute: the edge share of the REAL capacity check (the gate report's route_full_gcells; over it an edge "
-     "cannot be routed); auto = 1 - the profile's ORFS layer adjustment (sky130hd 0.80, asap7 0.75), else capacity_share"},
+     "with legroute: the edge share of the REAL capacity check (the gate report's route_full_gcells; over it an edge cannot "
+     "be routed); auto = 1 - the supplied policy's layer adjustment, else capacity_share"},
     {"place.post_density_factor", "4", Synth_set_option::Kind::file,
      "maximum additional GP iterations as a multiple of the first geometry/density-converged iteration; 0 restores density-only "
      "stopping"},
@@ -1709,22 +1703,18 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.route.model", "rsmt", Synth_set_option::Kind::file, "route estimator: off, rudy, rsmt, auto (one-way rudy to rsmt)"},
     {"place.route.degree", "40", Synth_set_option::Kind::integer, "maximum FLUTE net degree (2..1000); larger nets use weighted RUDY"},
     {"place.route.accuracy", "3", Synth_set_option::Kind::integer, "FLUTE accuracy (1..10)"},
-    {"place.route.layer_adjustment", "auto", Synth_set_option::Kind::file,
-     "share of the LEF routing tracks the routability estimate withholds, as OpenROAD's "
-     "set_global_routing_layer_adjustment does for FastRoute: auto (the value in place.route.fastroute, else 0.25, the "
-     "ORFS asap7 setting) or a number in [0, 1)"},
-    {"place.route.fastroute", "", Synth_set_option::Kind::file,
+    {"gr.layer_adjustment", "auto", Synth_set_option::Kind::file,
+     "fraction of tracks withheld from global routing capacity, in [0, 1). auto reads gr.fastroute or uses 0.25"},
+    {"gr.fastroute", "", Synth_set_option::Kind::file,
      "ORFS FASTROUTE_TCL (platforms/<pdk>/fastroute.tcl) whose set_global_routing_layer_adjustment sets "
-     "place.route.layer_adjustment=auto"},
+     "gr.layer_adjustment=auto"},
     {"place.tile_spread", "true", Synth_set_option::Kind::boolean,
      "after cell legalization, inside each routing tile (the global router's GCell: 15 pitches of the 4th routing "
      "layer) and row, spread the cells evenly over the free sites instead of abutting them, and line up the pins of "
      "cells that share a net with a cell in the row below"},
     {"place.route.pin_capacity", "auto", Synth_set_option::Kind::file,
-     "standard-cell pins per um^2 a routability bin holds before its cells inflate (dense flop arrays and mux trees "
-     "fail detailed-route pin access although their wires are short): auto (on advanced nodes, first horizontal and "
-     "vertical layers above the pin layer at a pitch <= 50 nm: 0.3 x sqrt of their tracks/um, ~8.3 on asap7; off on "
-     "older nodes), a number, or 0 to ignore cell pins"},
+     "pin capacity per square micron before routability inflation. auto uses track density when both lower routing pitches "
+     "are at most 50 nm. 0 disables pin inflation"},
     {"place.fp.route.model", "inherit", Synth_set_option::Kind::file, "route estimator override: inherit, off, rudy, rsmt, auto"},
     {"place.fp.route.switch", "0.05", Synth_set_option::Kind::file, "RUDY mean route overflow at or below which auto latches RSMT"},
     {"place.fp.route.target", "0.000000001", Synth_set_option::Kind::file, "active mean route overflow success level (nonnegative, <= switch)"},
@@ -1820,7 +1810,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "the Liberty fanout curve, or node-scaled inverter footprints in that order"},
     {"wire_fit", "", Synth_set_option::Kind::file,
      "BSYN wire delay model with synth.backsynth.def (synth/bsyn/rcpred.md): a JSON fit whose members override the model derived from "
-     "synth.lef and synth.wire_rc. For synth.rcx, ware_stretch scales local generated wire lengths by role and fanout. "
+     "synth.lef and synth.wire_rc. For synth.map.spef, ware_stretch scales local generated wire lengths by role and fanout. "
      "A fit with every per-technology input skips the derivation. Each run writes the fit it used to "
      "<workdir>/synth/wire_fit.json"},
     {"wire_spread", "false", Synth_set_option::Kind::boolean,
@@ -1848,7 +1838,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.handoff.taps", "false", Synth_set_option::Kind::boolean,
      "technology-profile fixed tap/endcap generation and cut rows; requires fresh final terminal legalization"},
     {"place.pg", "none", Synth_set_option::Kind::file,
-     "native grid after final legalization: auto detects the LEF profile (default with native CTS on supported nodes); none/off disables it"},
+     "native grid after final legalization: auto reads LIBRARY LHD_POLICY from the supplied LEFs, none/off disables it"},
     {"place.pg.channel.patches", "", Synth_set_option::Kind::file,
      "experimental PG channels: semicolon-separated style,layer,xl,yl,xh,yh in microns; style skip or gap; empty disables"},
     {"place.pg.macro_pin_overlap", "false", Synth_set_option::Kind::boolean,
@@ -1859,7 +1849,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.preroute", "false", Synth_set_option::Kind::boolean, "signal pre-routing after final placement and repair"},
     {"place.preroute.capacity", "0.30", Synth_set_option::Kind::file, "maximum fraction of usable tracks reserved per layer and gcell, 0..1"},
     {"place.preroute.setup_margin", "auto", Synth_set_option::Kind::file,
-     "minimum pre-route setup slack in ps; auto = 1.5 FO4 of the Liberty's smallest NOT cell (asap7: 18)"},
+     "minimum pre-route setup slack in ps; auto = 1.5 FO4 of the Liberty's smallest NOT cell"},
     {"place.preroute.hold_margin", "auto", Synth_set_option::Kind::file, "minimum hold slack in ps; auto = two HOLD_BUF delays"},
     {"place.preroute.hold_buffer", "auto", Synth_set_option::Kind::file, "Liberty hold buffer; auto uses the profile default"},
     {"place.preroute.nominal_slew", "auto", Synth_set_option::Kind::file,
@@ -1915,75 +1905,69 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "route the placed design as a last stage of this command: placement hands the router its "
      "wished positions and the router gives the cells their sites, so nothing legalizes before it. Needs full placement with "
      "timing and turns the native clock tree on (an imported floorplan keeps its own). The delivered DEF is the routed one"},
-    {"route.abacus", "false", Synth_set_option::Kind::boolean, "use Abacus positions as site-selection targets during detailed routing"},
-    {"route.work_limit", "0", Synth_set_option::Kind::file,
+    {"dr.abacus", "false", Synth_set_option::Kind::boolean, "use Abacus positions as site-selection targets during detailed routing"},
+    {"dr.work_limit", "0", Synth_set_option::Kind::file,
      "with route: search expansions one run of the routing loop may spend; the nets not reached stay unrouted (reason "
      "work_limit). Deterministic: the same count on any machine and load. Replaces the retired CPU-seconds "
-     "route.time_limit at 2,000,000 expansions per old CPU second; 0 is no limit (route.retry_frac and "
-     "route.repair_retries decide when the router moves on)"},
-    {"route.watchdog_s", "86400", Synth_set_option::Kind::file,
+     "route.time_limit at 2,000,000 expansions per old CPU second; 0 is no limit (dr.retry_frac and "
+     "dr.repair_retries decide when the router moves on)"},
+    {"dr.watchdog_s", "86400", Synth_set_option::Kind::file,
      "with route: wall seconds one run of a routing loop (signal, clock stage, post-route repairs) or one SAT pick may "
      "take before the run FAILS with an error naming the stage and the counters (pops, expansions, nets routed). A "
      "livelock guard only: it never changes a routed result; 0 is off"},
-    {"route.retry_frac", "2", Synth_set_option::Kind::file,
-     "with route: route-first stops after this many repeated route calls per net and hands what is left to the repair "
-     "passes (ASAP7 designs that route complete use 0.11 to 0.15; Sky130HD sha3 about 1.8)"},
-    {"route.repair_retries", "2", Synth_set_option::Kind::file,
-     "with route: the repair passes stop after this many repeated route calls per net handed to them (route.repair_floor "
-     "covers the few-net case: ASAP7 sha3 used 397 for 16 nets, Sky130HD NVDLA partition_a 2,093 for 17; Sky130HD sha3 "
-     "spent 2,900 s on 38,941 for 1,791 and lost nets). With these budgets the run is deterministic; route.watchdog_s "
-     "only guards against a bug"},
-    {"route.post_size", "false", Synth_set_option::Kind::boolean,
-     "with route and route.timing: post-route in-place sizing on the routed RC (B9). Drivers over max "
-     "transition/capacitance and drivers on the worst setup paths get a larger cell of the same function that fits in "
-     "place (same width, or free sites to its right); only their nets (and nets near changed cell geometry) are routed "
-     "again; the router verifies the whole design; cells whose nets fail or get a new finding go back; a round is kept "
-     "only with no new unrouted net or finding and better setup; route/post_size.json. Off by default (the last user-approved value). "
-     "Measured on six P&R runs: no net lost, OpenROAD DRC equal or one better, Sky130 NVDLA a +143 ps OpenSTA WNS, "
-     "neutral elsewhere, 3-5 min on the congested Sky130 designs; its rip-kept repair step is still unmeasured"},
-    {"route.post_size_rounds", "2", Synth_set_option::Kind::file,
-     "with route.post_size: sizing rounds at most (each routes the batch, then at most three more router calls to repair it)"},
-    {"route.post_size_target_ps", "0", Synth_set_option::Kind::integer,
-     "with route.post_size: target routed setup slack in picoseconds for candidate selection"},
-    {"route.post_size_cells", "100", Synth_set_option::Kind::file, "with route.post_size: cells resized per round at most, by gain per touched net"},
-    {"route.hold_repair", "true", Synth_set_option::Kind::boolean,
+    {"dr.retry_frac", "2", Synth_set_option::Kind::file,
+     "with route: route-first stops after this many repeated route calls per net and hands what is left to the repair passes"},
+    {"dr.repair_retries", "2", Synth_set_option::Kind::file,
+     "maximum repeated route calls per net handed to repair, subject to the minimum budget set by dr.repair_floor"},
+    {"dr.post_size", "false", Synth_set_option::Kind::boolean,
+     "with route and dr.timing: post-route in-place sizing on the routed RC (B9). Drivers over max transition/capacitance and "
+     "drivers on the worst setup paths get a larger cell of the same function that fits in place (same width, or free sites "
+     "to its right); only their nets (and nets near changed cell geometry) are routed again; the router verifies the whole "
+     "design; cells whose nets fail or get a new finding go back; a round is kept only with no new unrouted net or finding "
+     "and better setup; route/post_size.json. Off by default (the last user-approved value)"},
+    {"dr.post_size_rounds", "2", Synth_set_option::Kind::file,
+     "with dr.post_size: sizing rounds at most (each routes the batch, then at most three more router calls to repair it)"},
+    {"dr.post_size_target_ps", "0", Synth_set_option::Kind::integer,
+     "with dr.post_size: target routed setup slack in picoseconds for candidate selection"},
+    {"dr.post_size_cells", "100", Synth_set_option::Kind::file, "with dr.post_size: cells resized per round at most, by gain per touched net"},
+    {"dr.hold_repair", "true", Synth_set_option::Kind::boolean,
      "with route: repair hold after the route on the routed RC: chains of the smallest buffer between failing "
      "endpoints and their driver, one shared chain at the start net (launch flop output or input port) of several failing "
      "endpoints, each delay bounded by the setup slack of the pins it delays; only the cut nets are routed again; a round is kept "
      "only with no new unrouted net or finding, better hold and setup WNS not below min(before, margin); route/post_hold.json"},
-    {"route.hold_repair_rounds", "3", Synth_set_option::Kind::integer, "with route.hold_repair: repair rounds at most (each plans, routes and re-times)"},
-    {"route.hold_target_ps", "10", Synth_set_option::Kind::file, "with route.hold_repair: the hold slack (ps, flow timer) every endpoint should reach"},
-    {"route.hold_setup_margin_ps", "10", Synth_set_option::Kind::file, "with route.hold_repair: setup slack (ps) every delayed pin keeps"},
-    {"route.hold_max_chain", "16", Synth_set_option::Kind::integer, "with route.hold_repair: delay cells per chain at most"},
-    {"route.hold_min_share", "2", Synth_set_option::Kind::integer, "with route.hold_repair: failing endpoints a shared chain at their start net must serve"},
-    {"route.hold_capture_after_shared", "false", Synth_set_option::Kind::boolean,
+    {"dr.hold_repair_rounds", "3", Synth_set_option::Kind::integer, "with dr.hold_repair: repair rounds at most (each plans, routes and re-times)"},
+    {"dr.hold_target_ps", "10", Synth_set_option::Kind::file, "with dr.hold_repair: the hold slack (ps, flow timer) every endpoint should reach"},
+    {"dr.hold_setup_margin_ps", "10", Synth_set_option::Kind::file, "with dr.hold_repair: setup slack (ps) every delayed pin keeps"},
+    {"dr.hold_max_chain", "16", Synth_set_option::Kind::integer, "with dr.hold_repair: delay cells per chain at most"},
+    {"dr.hold_min_share", "2", Synth_set_option::Kind::integer, "with dr.hold_repair: failing endpoints a shared chain at their start net must serve"},
+    {"dr.hold_capture_after_shared", "false", Synth_set_option::Kind::boolean,
      "after a shared launch-side delay is accepted, repair any remaining hold deficit at each affected endpoint"},
-    {"route.hold_max_cells", "0", Synth_set_option::Kind::integer, "with route.hold_repair: delay cells per round at most (0: no cap)"},
-    {"route.hold_protect_fanout", "0", Synth_set_option::Kind::integer,
-     "with route.hold_repair: preserve existing routed signal nets with at least this many loads (0 disables)"},
-    {"route.hold_route_attempts", "3", Synth_set_option::Kind::integer,
+    {"dr.hold_max_cells", "0", Synth_set_option::Kind::integer, "with dr.hold_repair: delay cells per round at most (0: no cap)"},
+    {"dr.hold_protect_fanout", "0", Synth_set_option::Kind::integer,
+     "with dr.hold_repair: preserve existing routed signal nets with at least this many loads (0 disables)"},
+    {"dr.hold_route_attempts", "3", Synth_set_option::Kind::integer,
      "maximum localized route attempts per hold-repair round, dropping the fixes implicated by each new finding"},
-    {"route.hold_keep_wns", "true", Synth_set_option::Kind::boolean,
-     "with route.hold_repair: every delayed pin keeps at least the design's setup WNS of before the repair (and the margin), so "
+    {"dr.hold_keep_wns", "true", Synth_set_option::Kind::boolean,
+     "with dr.hold_repair: every delayed pin keeps at least the design's setup WNS of before the repair (and the margin), so "
      "the frequency the design reaches does not change; false: only the margin"},
-    {"route.hold_max_area_frac", "0.05", Synth_set_option::Kind::file,
-     "with route.hold_repair: the delay cells add at most this share of the placed standard-cell area (0: no cap)"},
-    {"route.hold_setup_tolerance_ps", "1", Synth_set_option::Kind::file,
-     "with route.hold_repair: setup WNS (ps) a round may lose below its floor and still be kept"},
-    {"route.hold_on_incomplete", "false", Synth_set_option::Kind::boolean,
-     "with route.hold_repair: repair hold also when the route left nets unrouted; false skips the repair then "
+    {"dr.hold_max_area_frac", "0.05", Synth_set_option::Kind::file,
+     "with dr.hold_repair: the delay cells add at most this share of the placed standard-cell area (0: no cap)"},
+    {"dr.hold_setup_tolerance_ps", "1", Synth_set_option::Kind::file,
+     "with dr.hold_repair: setup WNS (ps) a round may lose below its floor and still be kept"},
+    {"dr.hold_on_incomplete", "false", Synth_set_option::Kind::boolean,
+     "with dr.hold_repair: repair hold also when the route left nets unrouted; false skips the repair then "
      "(route/post_hold.json: route incomplete), since such a route fails anyway and the repair only spends router calls"},
-    {"route.hold_skip_unfixable", "false", Synth_set_option::Kind::boolean,
-     "with route.hold_repair: no repair when the worst hold deficit (hold_target_ps less the routed hold WNS) exceeds what the "
+    {"dr.hold_skip_unfixable", "false", Synth_set_option::Kind::boolean,
+     "with dr.hold_repair: no repair when the worst hold deficit (hold_target_ps less the routed hold WNS) exceeds what the "
      "longest chain adds (hold_max_chain times the delay cell's estimate): a clock-latency problem buffers cannot close "
      "(route/post_hold.json: unfixable)"},
-    {"route.hold_min_gain_ps", "0", Synth_set_option::Kind::file,
-     "with route.hold_repair: after a kept round that raised the hold WNS by less than this (ps) and cut the failing endpoints by less than hold_min_gain_frac of them, no further round (0: off)"},
-    {"route.hold_min_gain_frac", "0", Synth_set_option::Kind::file,
-     "with route.hold_repair: the failing-endpoint share a round must cut to run another when its hold WNS gain is below hold_min_gain_ps (0: off)"},
-    {"route.hold_buffer", "auto", Synth_set_option::Kind::file,
-     "with route.hold_repair: the delay cell; auto: the smallest-area buffer of the Liberty that is not dont_use"},
-    {"route.timing", "true", Synth_set_option::Kind::boolean,
+    {"dr.hold_min_gain_ps", "0", Synth_set_option::Kind::file,
+     "with dr.hold_repair: after a kept round that raised the hold WNS by less than this (ps) and cut the failing endpoints by less than hold_min_gain_frac of them, no further round (0: off)"},
+    {"dr.hold_min_gain_frac", "0", Synth_set_option::Kind::file,
+     "with dr.hold_repair: the failing-endpoint share a round must cut to run another when its hold WNS gain is below hold_min_gain_ps (0: off)"},
+    {"dr.hold_buffer", "auto", Synth_set_option::Kind::file,
+     "with dr.hold_repair: the delay cell; auto: the smallest-area buffer of the Liberty that is not dont_use"},
+    {"dr.timing", "true", Synth_set_option::Kind::boolean,
      "with route: extract the RC of the routed nets from their wires (layer RC of the platform file) and time the design on "
      "it; qor route.wns_ps/tns_ps, and the timing reported after routing is post-route"},
     {"route.timing_coupling", "", Synth_set_option::Kind::file,
@@ -1994,176 +1978,162 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "nets, counted at a fixed Miller factor of 1, is rescaled per net by the switching windows of each pair (up to 2x for setup "
      "when the neighbour can switch the opposite way at the same time, down to 0x for hold when it can switch the same way); the "
      "windows come from the timing itself, so this many window rounds at most (0: off). qor route.si"},
-    {"route.sat_repair", "12", Synth_set_option::Kind::file,
+    {"dr.sat_repair", "12", Synth_set_option::Kind::file,
      "with route: in a repair pass that starts with few leftovers (route.sat_left), a SAT solver picks one of several routes "
-     "for up to this many small nets around a failed pin (0: off). Sky130HD NVDLA partition_a: the last 2 nets in 51 s"},
-    {"route.joint_rows", "2", Synth_set_option::Kind::integer,
-     "with route: legalize while routing gives a cell a site within this many rows of its placed row. With 2 a quarter "
-     "of the cells of Sky130 sha3 end in the next gcell (a gcell is two rows tall); 1 routed more on one placement (sha3 "
-     "115 against 137, liteeth 57 against 63) and not on another (full flow 136 against 130, liteeth 55 both)"},
-    {"route.atomic", "1", Synth_set_option::Kind::file,
-     "with route: recovery 2 as transactions. Each repair of a failed net (slide its cell, move it to one of the nearest "
-     "free sites, reserve its pins, rip what closes it in) runs with its whole rip-up chain and is kept only when more "
-     "nets are routed, else undone exactly, so these passes cannot lose a net; when one gains nothing the queue of "
-     "rip-ups (kept by route.keep_best) has the passes left. 0: only the queue. Recovery from the routed DEFs of Sky130HD "
-     "liteeth and sha3: 45 and 210 unrouted with the queue, 35 and 151 with transactions (CPU 1,325 and 700 s against "
-     "1,333 and 1,617 s)"},
+     "for up to this many small nets around a failed pin (0: off)"},
+    {"dr.joint_rows", "2", Synth_set_option::Kind::integer,
+     "with route: legalize while routing gives a cell a site within this many rows of its placed row"},
+    {"dr.atomic", "1", Synth_set_option::Kind::file,
+     "with route: recovery 2 as transactions. Each repair of a failed net (slide its cell, move it to one of the nearest free "
+     "sites, reserve its pins, rip what closes it in) runs with its whole rip-up chain and is kept only when more nets are "
+     "routed, else undone exactly, so these passes cannot lose a net; when one gains nothing the rip-up queue gets the remaining passes. 0: only the queue"},
     {"clock.route_stage", "false", Synth_set_option::Kind::boolean,
      "with route: the clock stage. After the final solve the router sites only the clocked cells (flops, clock gates, "
      "clock buffers) and routes only the clock nets; those cells and wires are fixed, the final solve and its global "
      "route run again around them, and the signal route moves combinational cells only"},
-    {"route.gcell_bind", "true", Synth_set_option::Kind::boolean,
-     "with route: bind route-first to the global route. The final placement is global-routed once more and its gcells "
-     "are handed to the router: route-first searches a net only in the gcells of its global route and sites a cell only "
-     "in its gcell; what fails that way goes to route/gcell_fail.tsv per gcell and kind, and the recovery passes are free. "
-     "Same binary, on and off: Sky130HD sha3 196 against 337 unrouted nets, liteeth 40 against 55; the runs that route "
-     "completely keep their timing and CPU"},
-    {"route.gcell_repair", "auto", Synth_set_option::Kind::auto_boolean,
+    {"dr.gcell_bind", "true", Synth_set_option::Kind::boolean,
+     "with route: bind route-first to the global route. The final placement is global-routed once more and its gcells are "
+     "handed to the router: route-first searches a net only in the gcells of its global route and sites a cell only in its "
+     "gcell; what fails that way goes to route/gcell_fail.tsv per gcell and kind, and the recovery passes are free"},
+    {"dr.gcell_repair", "auto", Synth_set_option::Kind::auto_boolean,
      "auto enables repair with late data buffers and gcell binding. Check detailed routes against live global edge reservations and reroute affected waiting nets on a conflict"},
-    {"route.gcell_margin", "1", Synth_set_option::Kind::file, "with route.gcell_bind: gcells a net's search may leave its global route by"},
-    {"route.gcell_cell_margin", "1", Synth_set_option::Kind::file, "with route.gcell_bind: gcells a cell's site may leave its gcell by"},
-    {"route.upper_wide_pads", "true", Synth_set_option::Kind::boolean,
+    {"dr.gcell_margin", "1", Synth_set_option::Kind::file, "with dr.gcell_bind: gcells a net's search may leave its global route by"},
+    {"dr.gcell_cell_margin", "1", Synth_set_option::Kind::file, "with dr.gcell_bind: gcells a cell's site may leave its gcell by"},
+    {"dr.upper_wide_pads", "true", Synth_set_option::Kind::boolean,
      "Allow an upper routing layer when its via pad needs clearance on the adjacent track below"},
-    {"route.recover_expansion_ratio", "2", Synth_set_option::Kind::file,
+    {"dr.recover_expansion_ratio", "2", Synth_set_option::Kind::file,
      "with route: search expansions all repair passes together may spend, in multiples of pass 0's (deterministic); 0: no limit. "
      "2 since 2026-11-30, measured after the retry pass (recover_expansion_after_retry)"},
-    {"route.recover_expansion_after_retry", "1", Synth_set_option::Kind::file,
-     "with route.recover_expansion_ratio: 1 measures the ratio against pass 0 plus the retry pass (pass 1, never capped) and "
+    {"dr.recover_expansion_after_retry", "1", Synth_set_option::Kind::file,
+     "with dr.recover_expansion_ratio: 1 measures the ratio against pass 0 plus the retry pass (pass 1, never capped) and "
      "caps only the passes after it; 0: against pass 0, all repair passes"},
-    {"route.post_atomic_stop", "40", Synth_set_option::Kind::file,
+    {"dr.post_atomic_stop", "40", Synth_set_option::Kind::file,
      "with route: a repair pass of plain rip-up chains ends, with the passes, as soon as it has this many routed nets fewer "
-     "than at its start, checked between chains (route.keep_best keeps the better state); 0: off. 40 since 2026-11-30 (same "
-     "binary with the cap above: unrouted equal on all ten runs, route expansions -17% sha3, -32% liteeth, -62% Ternip)"},
-    {"route.recover_total", "0", Synth_set_option::Kind::file,
+     "than at its start, checked between chains. The router retains the better state. 0 disables the limit"},
+    {"dr.recover_total", "0", Synth_set_option::Kind::file,
      "with route: search all recovery transactions may spend, in net budgets per net left; 0 keeps "
      "the router's 0.5"},
-    {"route.recover_expand", "0", Synth_set_option::Kind::file,
+    {"dr.recover_expand", "0", Synth_set_option::Kind::file,
      "with route: search expansions all recovery repairs of one failed net may spend, in per-call budgets; 0 keeps the "
      "router's 8"},
-    {"route.recover_calls", "0", Synth_set_option::Kind::file,
+    {"dr.recover_calls", "0", Synth_set_option::Kind::file,
      "with route: route calls all recovery repairs of one failed net may make in a pass; 0 keeps the router's 512"},
-    {"route.recover_victims", "0", Synth_set_option::Kind::file, "with route: most nets one crossing repair of the recovery may rip; 0 keeps the router's 8"},
-    {"route.txn_calls", "0", Synth_set_option::Kind::file,
+    {"dr.recover_victims", "0", Synth_set_option::Kind::file, "with route: most nets one crossing repair of the recovery may rip; 0 keeps the router's 8"},
+    {"dr.txn_calls", "0", Synth_set_option::Kind::file,
      "with route: route calls one recovery transaction (its whole rip-up chain) may make; 0 keeps the router's 64"},
-    {"route.budget_retry_mult", "10", Synth_set_option::Kind::file,
+    {"dr.budget_retry_mult", "10", Synth_set_option::Kind::file,
      "with route: a connection whose search ended on its budget gets this many times the budget on its next attempts "
-     "(deterministic); 0 or 1: off. 10 since 2026-12-01 (every Sky130 liteeth leftover routes with 10 times the budget)"},
-    {"route.guide_heur", "true", Synth_set_option::Kind::boolean,
-     "with route.gcell_bind: a bound connection's search heuristic is the larger of the distance to its aim and the walk "
+     "(deterministic); 0 or 1: off"},
+    {"dr.guide_heur", "true", Synth_set_option::Kind::boolean,
+     "with dr.gcell_bind: a bound connection's search heuristic is the larger of the distance to its aim and the walk "
      "along its global route's gcells less two gcells (a guided search)"},
-    {"route.search_closed", "true", Synth_set_option::Kind::boolean,
-     "with route: a search state whose moves were expanded is not reopened by a cheaper arrival (a weighted search keeps "
-     "its weight as the bound). On since 2026-12-01 with route.guide_heur, route.budget_retry_mult 10 and route.leftover_tube 2: the "
-     "default search re-expanded 63% of its states; Sky130 liteeth 23 -> 0 unrouted and 3,078 -> 834 s of wall, sha3 194 -> 202, "
-     "Ternip 3 -> 3, the complete designs at 0"},
-    {"route.leftover_tube", "2", Synth_set_option::Kind::file,
-     "with route.gcell_bind: in the repair passes a net with gcell hints first searches inside its gcells widened by this "
-     "many (guided with route.guide_heur), then in the unbound windows; 0: off"},
+    {"dr.search_closed", "true", Synth_set_option::Kind::boolean,
+     "with route: a search state whose moves were expanded is not reopened by a cheaper arrival (a weighted search keeps its "
+     "weight as the bound)"},
+    {"dr.leftover_tube", "2", Synth_set_option::Kind::file,
+     "with dr.gcell_bind: in the repair passes a net with gcell hints first searches inside its gcells widened by this "
+     "many (guided with dr.guide_heur), then in the unbound windows; 0: off"},
     {"route.layers", "", Synth_set_option::Kind::file,
-     "inclusive LOW:HIGH signal-wire range for global capacity and detailed routing; lower layers remain available for pin access. "
-     "Empty: the technology profile's signal metals (ASAP7 M2:M7, as ORFS; the metals above stay as geometry), else every connected layer"},
-    {"route.trunk_min_rows", "32", Synth_set_option::Kind::integer,
+     "inclusive LOW:HIGH signal-wire range for global capacity and detailed routing; lower layers remain available for pin "
+     "access. Empty: the technology profile's signal metals, else every connected layer"},
+    {"dr.trunk_min_rows", "32", Synth_set_option::Kind::integer,
      "minimum projected branch span in standard-cell row heights for an ordinary signal to receive an upper-metal discount"},
-    {"route.hi_cost", "1", Synth_set_option::Kind::file,
+    {"dr.hi_cost", "1", Synth_set_option::Kind::file,
      "relative upper-metal wire cost; a price advantage over local metal requires lower wire-plus-via delay, and ordinary signals must span trunk_min_rows"},
     {"clock.route_trunk_discount", "0", Synth_set_option::Kind::file,
      "additional fraction off clock wire cost on a higher layer with better wire-plus-via delay (0 to 1); clocks have no row minimum"},
-    {"route.port_access_retry", "false", Synth_set_option::Kind::boolean, "retry nearby terminals with distinct via approaches before widening the search"},
-    {"route.retry_failed_branch", "false", Synth_set_option::Kind::boolean,
+    {"dr.port_access_retry", "false", Synth_set_option::Kind::boolean, "retry nearby terminals with distinct via approaches before widening the search"},
+    {"dr.retry_failed_branch", "false", Synth_set_option::Kind::boolean,
      "on a routing retry, visit the Steiner branch of the last trapped sink before its siblings"},
-    {"route.retry_branch_history", "0", Synth_set_option::Kind::integer, "visit branches to this many recently trapped sinks first on a routing retry"},
-    {"route.pin_window_probes", "0", Synth_set_option::Kind::integer, "maximum diagnostic eight-sink searches for post-route pin windows (0 disables)"},
-    {"route.pin_window_terminals", "0", Synth_set_option::Kind::integer,
+    {"dr.retry_branch_history", "0", Synth_set_option::Kind::integer, "visit branches to this many recently trapped sinks first on a routing retry"},
+    {"dr.pin_window_probes", "0", Synth_set_option::Kind::integer, "maximum diagnostic eight-sink searches for post-route pin windows (0 disables)"},
+    {"dr.pin_window_terminals", "0", Synth_set_option::Kind::integer,
      "try a fixed-placement window around every terminal when the open nets have at most this many connections (0 disables)"},
-    {"route.pin_window_batch_terminals", "0", Synth_set_option::Kind::integer,
+    {"dr.pin_window_batch_terminals", "0", Synth_set_option::Kind::integer,
      "select batches of open nets up to this many terminals for fixed-placement repair, smallest nets first; "
      "preserve every previously connected net (requires pin_window_trials, 0 uses ordinary windows)"},
-    {"route.pin_window_handoff_terminals", "0", Synth_set_option::Kind::integer,
+    {"dr.pin_window_handoff_terminals", "0", Synth_set_option::Kind::integer,
      "skip plain rip-up after stalled atomic repair when every open net has a failed pin and their combined connections fit this limit (requires verified pin-window trials, 0 disables)"},
-    {"route.pin_window_endpoint_batch", "0", Synth_set_option::Kind::integer,
+    {"dr.pin_window_endpoint_batch", "0", Synth_set_option::Kind::integer,
      "group this many open nets at a time for fixed-placement endpoint repair, protecting clocks and handoff wires; "
      "pin_window_trials bounds reroutes and pin_window_joint_checks combines alternatives (0 disables)"},
-    {"route.pin_window_joint_checks", "0", Synth_set_option::Kind::integer,
+    {"dr.pin_window_joint_checks", "0", Synth_set_option::Kind::integer,
      "maximum full-layout checks when choosing compatible wires across pin-window trials (0 disables)"},
-    {"route.pin_window_trials", "0", Synth_set_option::Kind::integer,
+    {"dr.pin_window_trials", "0", Synth_set_option::Kind::integer,
      "maximum fixed-placement reroutes around blocked pin sites after detailed routing (0 disables)"},
-    {"route.pin_window_first_pass", "false", Synth_set_option::Kind::boolean,
+    {"dr.pin_window_first_pass", "false", Synth_set_option::Kind::boolean,
      "run route-first, then verified pin-window DP before ordinary recovery; a non-clean result falls back to the standard full route (requires pin-window trials)"},
-    {"route.pin_window_timing_margin_ps", "0", Synth_set_option::Kind::file,
+    {"dr.pin_window_timing_margin_ps", "0", Synth_set_option::Kind::file,
      "with pin-window trials and joint checks, gather alternatives for placed endpoints within this setup/hold slack margin and select by a wire-RC delay proxy (0 disables)"},
-    {"route.pocket_rip", "0", Synth_set_option::Kind::integer,
+    {"dr.pocket_rip", "0", Synth_set_option::Kind::integer,
      "try rerouting up to this many wires that bound a trapped pin's reachable region before moving its cell"},
-    {"route.access_patterns", "false", Synth_set_option::Kind::boolean,
+    {"dr.access_patterns", "false", Synth_set_option::Kind::boolean,
      "reserve joint pin escapes on shared-track cells during detailed routing, in addition to reservations required by the technology"},
-    {"route.shared_pin_first", "0", Synth_set_option::Kind::integer,
+    {"dr.shared_pin_first", "0", Synth_set_option::Kind::integer,
      "route data nets with at least this many sinks on shared-track cells ahead of other data nets"},
-    {"route.detour_max", "3", Synth_set_option::Kind::file,
-     "with route: a connection's path may be at most this many times the larger of its guide way and "
-     "the distance between its ends, plus one gcell; a longer path is a failure of the connection like the others "
-     "(every pass and transaction is judged with it); 0: off. 3 since 2026-12-02 (owner): Sky130 sha3 over three placements 84/76/53 to "
-     "115/95/108 MHz with unrouted, DRC and wire inside the spread (largest connection detour 74 times, now 3.0); 2 costs sha3 12 nets"},
-    {"route.detour_slack_ps", "1", Synth_set_option::Kind::file,
-     "with route.detour_max: a net whose pre-route slack is below this many ps gets half the excess "
+    {"dr.detour_max", "3", Synth_set_option::Kind::file,
+     "with route: a connection's path may be at most this many times the larger of its guide way and the distance between its "
+     "ends, plus one gcell; a longer path is a failure of the connection like the others (every pass and transaction is "
+     "judged with it); 0: off"},
+    {"dr.detour_slack_ps", "1", Synth_set_option::Kind::file,
+     "with dr.detour_max: a net whose pre-route slack is below this many ps gets half the excess "
      "(1 + (detour_max - 1) / 2); 0: no tighter bound"},
-    {"route.detour_waive_after", "2", Synth_set_option::Kind::integer,
-     "with route.detour_max: a net whose attempts ended on the bound this many times is routed without it in the repair "
-     "passes after the retry (an open net is worse than a long way); 0: never waived. 2 since 2026-12-04: ASAP7 floonoc "
-     "left one reset net open after six attempts that each found a path over the bound"},
-    {"route.seed", "0", Synth_set_option::Kind::integer,
+    {"dr.detour_waive_after", "2", Synth_set_option::Kind::integer,
+     "with dr.detour_max: a net whose attempts ended on the bound this many times is routed without it in the repair passes "
+     "after the retry (an open net is worse than a long way); 0: never waived"},
+    {"dr.seed", "0", Synth_set_option::Kind::integer,
      "with route: salt of the router's main net order among nets whose order key ties; 0 keeps their "
      "input order (today's result), any other value a hashed order of the net index and the seed"},
-    {"route.elastic", "0", Synth_set_option::Kind::file,
+    {"dr.elastic", "0", Synth_set_option::Kind::file,
      "with route: in route-first, a net that failed on a pin of a settled cell moves that cell (or the "
      "cell at the other end of the failed connection) up to this many sites along its row, or one row up or down, inside "
      "its gcell; the cell's own nets are ripped and routed again after the failed net, kept only when it routes and none "
      "is lost (never a foreign net, never a cell with a critical routed net); 0: off"},
-    {"route.elastic_moves", "4", Synth_set_option::Kind::file, "with route.elastic: free sites tried per failed net, nearest first"},
-    {"route.verify_repair", "0", Synth_set_option::Kind::file,
+    {"dr.elastic_moves", "4", Synth_set_option::Kind::file, "with dr.elastic: free sites tried per failed net, nearest first"},
+    {"dr.verify_repair", "0", Synth_set_option::Kind::file,
      "with route: rounds of rerouting disconnected signal wires and signal nets with geometry violations after verification. "
      "Keep a round only when total findings drop, geometry violations do not increase and no connection is lost. 0 disables repair"},
-    {"route.via_reduce", "2", Synth_set_option::Kind::file,
+    {"dr.via_reduce", "2", Synth_set_option::Kind::file,
      "with route: passes of a post-route via reduction: routed signal nets of at most 10 pins with at least 2 vias per pin "
      "are routed again one at a time, every other net fixed (never a clock or PCRS net), with vias priced higher; a new "
      "route stays only with fewer vias and bounded added wire, and the pass is undone when the verify's geometry "
      "findings grow; 0: off"},
-    {"route.via_reduce_cost", "0", Synth_set_option::Kind::file, "with route.via_reduce: the via price multiple of its searches; 0 keeps the router's 2"},
-    {"route.via_reduce_wire", "0", Synth_set_option::Kind::file,
-     "with route.via_reduce: wire a removed via may add, in plain via costs (route.via_cost); 0 keeps the router's 1"},
-    {"route.via_reduce_work", "0", Synth_set_option::Kind::file,
-     "with route.via_reduce: search expansions of all its passes, in multiples of the route's (deterministic); 0 keeps "
+    {"dr.via_reduce_cost", "0", Synth_set_option::Kind::file, "with dr.via_reduce: the via price multiple of its searches; 0 keeps the router's 2"},
+    {"dr.via_reduce_wire", "0", Synth_set_option::Kind::file,
+     "with dr.via_reduce: wire a removed via may add, in plain via costs (dr.via_cost); 0 keeps the router's 1"},
+    {"dr.via_reduce_work", "0", Synth_set_option::Kind::file,
+     "with dr.via_reduce: search expansions of all its passes, in multiples of the route's (deterministic); 0 keeps "
      "the router's 0.1"},
-    {"route.via_reduce_slack_ps", "0", Synth_set_option::Kind::file,
-     "with route.via_reduce: a net whose pin slack is below this many ps may lose vias but never add wire (0: the "
+    {"dr.via_reduce_slack_ps", "0", Synth_set_option::Kind::file,
+     "with dr.via_reduce: a net whose pin slack is below this many ps may lose vias but never add wire (0: the "
      "violating nets)"},
-    {"route.via_cost", "120", Synth_set_option::Kind::file,
+    {"dr.via_cost", "120", Synth_set_option::Kind::file,
      "with route: the detailed router's cost of a via, in DBU of wire on a 36-unit first-layer pitch (scaled with it)"},
-    {"route.m2_cost", "0", Synth_set_option::Kind::file,
+    {"dr.m2_cost", "0", Synth_set_option::Kind::file,
      "with route: relative wire cost of the first routed layer; 0 keeps the router's (1.6, or 1.2 on four routed layers "
      "or fewer)"},
-    {"route.m3_cost", "0", Synth_set_option::Kind::file,
+    {"dr.m3_cost", "0", Synth_set_option::Kind::file,
      "with route: relative wire cost of the second routed layer; 0 keeps the router's (1.1, or 1.0 on four routed layers "
      "or fewer)"},
-    {"route.ladder", "2", Synth_set_option::Kind::file,
-     "with route: search attempts route-first gives a connection before it fails it to repair (0: all 12; the repair "
-     "passes always use 12). On Sky130HD sha3 attempts 4-12 spent a third of the search for 0.2% of the paths; 2 left "
-     "644 unrouted in 756 s where 12 left 874 in 2,111 s"},
-    {"route.repair_floor", "0.2", Synth_set_option::Kind::file,
-     "with route: the repair passes may always use this many repeated route calls per net of the whole design, however "
-     "few nets they are handed (ASAP7 liteeth: 0.1 left 27 source-blocked pins, 0.15 and up none)"},
-    {"route.pin_guard", "10", Synth_set_option::Kind::file,
-     "with route: pitches a met1/met2-level wire pays for crossing a landing of another net's unrouted pin, times 1 / the "
-     "landings that pin has left (route.pin_guard of lhd route); 0 is off. Measured at 10: Sky130HD NVDLA partition_a 51 to 5 "
-     "unrouted nets, sha3 3,737 to 1,818, liteeth 2,456 to 4,596; ASAP7 complete and 10 to 25% faster"},
-    {"route.pin_guard_span", "0", Synth_set_option::Kind::file,
-     "with route.pin_guard: nets whose pin box is wider (half perimeter, um) pay no guard; 0 is every net"},
+    {"dr.ladder", "2", Synth_set_option::Kind::file,
+     "with route: search attempts route-first gives a connection before it fails it to repair (0: all 12; the repair passes "
+     "always use 12)"},
+    {"dr.repair_floor", "0.2", Synth_set_option::Kind::file,
+     "with route: the repair passes may always use this many repeated route calls per net of the whole design, however few "
+     "nets they are handed"},
+    {"dr.pin_guard", "10", Synth_set_option::Kind::file,
+     "with route: pitches a lower-layer wire pays for crossing a landing of another net's unrouted pin, times 1 / the "
+     "landings that pin has left (route.pin_guard of lhd route); 0 is off"},
+    {"dr.pin_guard_span", "0", Synth_set_option::Kind::file,
+     "with dr.pin_guard: nets whose pin box is wider (half perimeter, um) pay no guard; 0 is every net"},
     {"place.wished", "false", Synth_set_option::Kind::boolean,
      "one legalization: global placement, sizing, buffering and the resynthesis steps keep "
      "the positions global placement wished for, with no legalization or legal local move between them, and the final "
      "solve legalizes once when place.legalize=true. Otherwise the router owns the cell sites"},
     {"place.wished_spread_new_only", "false", Synth_set_option::Kind::boolean,
-     "on wished positions, an edit's pile is spread out of over-full bins moving only the cells the edit added: a cell of "
-     "the previous placement the edit lists with its master unchanged (a buffer tree's driver) stays where it is; false "
-     "also moves those (Sky130 sha3 with place.pcrs.reset_follow_sinks: tree drivers moved 200 to 350 um)"},
+     "on wished positions, an edit's pile is spread out of over-full bins moving only the cells the edit added: a cell of the "
+     "previous placement the edit lists with its master unchanged (a buffer tree's driver) stays where it is; false also "
+     "moves those"},
     {"place.color_resynth", "false", Synth_set_option::Kind::boolean,
      "whole-color resynthesis inside the final phase: after the first sizing and buffering, a color (one placement block) "
      "on a failing path is mapped again against the arrival and required times placement measured at its boundary, proved "
@@ -2218,43 +2188,34 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.virtual_buffers.after_gr", "auto", Synth_set_option::Kind::auto_boolean,
      "auto enables late data buffers in full routing with buffer edits, virtual buffers and a real-capacity gate. Hold data buffer edits until the selected global route passes its real-capacity verdict"},
     {"place.virtual_buffers.route_fanout", "0", Synth_set_option::Kind::integer,
-     "a virtual buffer tree whose net has more loads than this is realized after GP even when its driver could carry "
-     "the net alone: one net with a hundred pins is routed as one unit and fails as one (sky130 sha3: 20 of its 26 "
-     "nets over 100 pins stayed unrouted), but the 830 buffers it added left 810 unrouted against 587 and ASAP7 sha3 lost "
-     "160 ps: off by default. Port-driven trees too. 0: drive limits only"},
+     "realize virtual buffer trees above this load count after global placement, including port-driven nets. 0 uses drive "
+     "limits alone"},
     {"place.resize.engine", "legacy", Synth_set_option::Kind::file,
      "new|legacy: new = path-based sizing/buffering evaluated on the incremental what-if timer (FP checkpoints and after "
      "legal placement); legacy = the batch sizing/forest sweeps"},
     {"place.resize.design_rules", "false", Synth_set_option::Kind::boolean,
-     "legacy resize: before timing repair, a design-rule pass (as OpenROAD's repair_design) sizes, then buffers, only "
-     "the drivers that break max transition, max capacitance or max fanout, with the synth.place.growth.electrical "
-     "allowance whatever the setup slack (Sky130 sha3: placement violations 480 -> 151 nets, routed 924 -> 711, but "
-     "+17% cell area and 38 more unrouted nets, so off by default)"},
+     "legacy resize: before timing repair, a design-rule pass (as OpenROAD's repair_design) sizes, then buffers, only the "
+     "drivers that break max transition, max capacitance or max fanout, with the synth.place.growth.electrical allowance "
+     "whatever the setup slack"},
     {"place.repair_electrical.any_wns", "true", Synth_set_option::Kind::boolean,
      "legacy resize: run the electrical cleanup before the final global route (final_plan.repair_electrical, "
-     "growth.electrical allowance) also when setup fails; false keeps it to placements whose setup is met. On with "
-     "place.repair_electrical.sizing since 2026-11-30 (Sky130 sha3 260 -> 199 unrouted, 84 -> 115 MHz; a no-op on the other designs)"},
+     "growth.electrical allowance) also when setup fails; false keeps it to placements whose setup is met"},
     {"place.repair_electrical.sizing", "true", Synth_set_option::Kind::boolean,
      "legacy resize: the electrical cleanup first sizes the drivers that break max transition, max capacitance or max "
      "fanout (smallest drive within the limits), then buffers the ones left, before its timing tree sweep"},
     {"place.repair_electrical.fanout_limit", "200", Synth_set_option::Kind::integer,
      "legacy resize: first step of the electrical cleanup: every signal net with more sinks than this, port-driven ones "
      "included, is split into real buffers on Steiner clusters of at most fanout_limit.cluster sinks (growth.electrical "
-     "allowance) and kept whatever the setup estimate (the placement timer sees an input port as an ideal driver: Sky130 "
-     "sha3 left its 717-sink port net io_aindex[0] unbuffered when the electrical tree batch was refused, 13 ns on one "
-     "cell). 0: off. 200 since 2026-12-01: on the ten-run control it changes nothing except ASAP7 NVDLA a (DRC 269 to 225); 128 "
-     "loses nets (Sky130 Ternip 3 to 15)"},
+     "allowance) and kept whatever the setup estimate. 0: off"},
     {"place.repair_electrical.fanout_limit.cluster", "32", Synth_set_option::Kind::integer,
      "with place.repair_electrical.fanout_limit: the most sinks per buffer of a split net"},
     {"place.repair_electrical.split_wire_um", "0", Synth_set_option::Kind::file,
      "also split a signal net whose estimated Steiner wire length exceeds this many microns and whose sinks exceed one "
      "fanout_limit.cluster. Uses the same electrical growth allowance and clock exclusions. Zero disables the wire limit."},
     {"place.resize.pick", "cover", Synth_set_option::Kind::file,
-     "fastest|cover: the cell legacy gate sizing gives a setup-violating driver. fastest = the lowest-delay cell (the "
-     "largest drive); cover = the smallest cell whose gain covers the slack deficit, else the best gain per added area "
-     "among the cells with at least half the largest gain, so the growth allowance reaches more drivers (Sky130 NVDLA a: "
-     "OpenSTA WNS -2.32 -> -0.81 ns; Sky130 sha3 ideal-clock WNS -3.78 -> -0.82 ns, with 16 more unrouted nets: the "
-     "default by user decision, unrouted nets are to be solved on their own)"},
+     "fastest|cover: the cell legacy gate sizing gives a setup-violating driver. fastest = the lowest-delay cell (the largest "
+     "drive); cover = the smallest cell whose gain covers the slack deficit, else the best gain per added area among the "
+     "cells with at least half the largest gain, so the growth allowance reaches more drivers"},
     {"place.resize.vt_swap", "false", Synth_set_option::Kind::boolean,
      "engine=new: allow same-footprint, same-function swaps across Liberty files (multi-VT); default keeps each cell's file"},
     {"place.resize.dont_use", "", Synth_set_option::Kind::file,
@@ -2460,10 +2421,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "comma-separated Liberty files of hard macros (blackbox modules with a MACRO in synth.lef), read by the timers "
      "after synth.liberty"},
     {"memory.um2_per_bit", "auto", Synth_set_option::Kind::file,
-     "generated SRAM macro area per stored bit, um2; auto = 11 areas of the synth.liberty smallest NOT cell (asap7: 0.48)"},
+     "generated SRAM macro area per stored bit, um2; auto = 11 areas of the synth.liberty smallest NOT cell"},
     {"memory.access_ns", "auto", Synth_set_option::Kind::file,
-     "generated SRAM macro read delay (clock to data, or address to data for an asynchronous read), ns; auto = 18 FO4 of "
-     "the synth.liberty smallest NOT cell (asap7: 0.22). Setup/hold, pin loads and voltage scale with the same cell"},
+     "generated SRAM macro read delay (clock to data, or address to data for an asynchronous read), ns; auto = 18 FO4 of the "
+     "synth.liberty smallest NOT cell. Setup/hold, pin loads and voltage scale with the same cell"},
     {"memory.require_sram", "false", Synth_set_option::Kind::boolean,
      "with memory=sram, reject inferred arrays at or above memory.max_bits that cannot become SRAM macros before flop lowering"},
     {"memory.max_bits", "auto", Synth_set_option::Kind::file,
@@ -2511,9 +2472,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "gates merge). The common part is the safe one to gate: pushing it back into per-register enables later is the easy "
      "direction"},
     {"clock.gate_min_bits", "16", Synth_set_option::Kind::integer,
-     "synth.clock.gate: the fewest register bits a new gate must cover (a gate replaces one enable mux per bit; lhdtrack on "
-     "sky130: "
-     "16 keeps the -5% area and loses almost nothing, 8 adds a few small designs that get larger)"},
+     "minimum register bits per inferred clock gate. Each covered bit saves one enable mux"},
     {"clock.gate_depth", "1", Synth_set_option::Kind::integer,
      "synth.clock.gate: how many gates may be chained clock -> gate -> gate -> register, each factoring the next shared conjunct "
      "(default 1: pass.lec "
@@ -2532,11 +2491,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"clock.icg_input_min", "off", Synth_set_option::Kind::file,
      "opt into a primary clock tree before CTS at this register bit count (0 always, off leaves the primary clock for CTS)"},
     {"sdc", "", Synth_set_option::Kind::file, "PATH -- optional .sdc timing constraints handed to pass.opentimer"},
-    {"rcx", "", Synth_set_option::Kind::file, "PATH -- write the density-based synthesis prediction as SPEF"},
+    {"map.spef", "", Synth_set_option::Kind::file, "PATH -- write the density-based synthesis prediction as SPEF"},
+    {"place.spef", "", Synth_set_option::Kind::file, "PATH -- write placed Steiner RC as SPEF"},
+    {"gr.spef", "", Synth_set_option::Kind::file, "PATH -- write global-route GCell RC as SPEF"},
+    {"dr.spef", "", Synth_set_option::Kind::file, "PATH -- write detailed-route RC including coupling as SPEF"},
     {"rcx_rules", "", Synth_set_option::Kind::file, "PATH -- use nominal-width OpenRCX rules for rcpred and physical RCX"},
-    {"place.rcx", "", Synth_set_option::Kind::file, "PATH -- write placed Steiner RC as SPEF (also place.rcs)"},
-    {"gr.rcx", "", Synth_set_option::Kind::file, "PATH -- write global-route GCell RC as SPEF"},
-    {"dr.rcx", "", Synth_set_option::Kind::file, "PATH -- write detailed-route RC including coupling as SPEF"},
     {"spef", "", Synth_set_option::Kind::file, "PATH -- optional .spef parasitics handed to pass.opentimer"},
     // Lint (W/lint.json from `lhd compile` and `lhd synth`): synth.lint.<check>.enable plus the thresholds of each check.
     {"lint.combloop.enable", "true", Synth_set_option::Kind::boolean, "lint: record combinational loops (comb-loop, comb-loop-through-loop) in lint.json"},

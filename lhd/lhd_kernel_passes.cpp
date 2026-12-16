@@ -88,7 +88,7 @@ void semdiff_command(Options& opts, Result& res) {
   const bool stats = opts.stats;
   const bool hier = truthy("hier", "1");
   // --set pass.semdiff.fflop=true: every instance of a fluid-flop module (the
-  // Verilog fflop of ware/fluid, its translation, a Pyrope fluid stage's
+  // Verilog fflop of tech/rtl/fluid, its translation, a Pyrope fluid stage's
   // generated lambda) becomes one Fflop cell on both sides first, so the two
   // designs pair fluid flop to fluid flop (graph/fflop.hpp; in memory only).
   // Default: on whenever the run does not write the libraries back.
@@ -1295,7 +1295,7 @@ void pass_command(Options& opts, Result& res) {
     }
   } else if (sub == "fflop") {
     // Fluid flops (graph/fflop.hpp): every instance of a fluid-flop module --
-    // the Verilog `fflop` of ware/fluid and its specializations, its Pyrope
+    // the Verilog `fflop` of tech/rtl/fluid and its specializations, its Pyrope
     // translation, the generated `___fstage_*` lambda of a Pyrope fluid stage
     // -- becomes ONE Fflop cell, written to a new lg: library. The input is
     // loaded raw (not through load_lg_into_var, which expands Fflop cells).

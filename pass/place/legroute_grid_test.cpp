@@ -1,4 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "inou/lefdef/tests/policy.hpp"
 #include <algorithm>
 #include <numeric>
 
@@ -13,7 +14,7 @@ TEST(LegrouteGrid, LefGeometrySetsCapacityWithAnyProfile) {
   Fixture f;
   f.cell("dff", 0, 0);
   const auto reference = legroute_plan(f.tech, f.fp, f.timing, {});
-  auto profile = physical::tech_profile("nangate45");
+  auto profile = physical::fixture::profile("vertical");
   for (bool has_route_policy : {false, true}) {
     profile.route = {};
     if (has_route_policy) {

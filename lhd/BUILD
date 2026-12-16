@@ -419,7 +419,7 @@ cc_binary(
         "chunk_journal.py",
         "chunk_gui.html",
         "@dreamplace//thirdparty/flute:flute",
-        "//ware:cgen_memory_rtl",
+        "//tech:cgen_memory_rtl",
     ] + select({
         "//:without_abc": [],
         "//conditions:default": ["//inou/yosys:scripts"],

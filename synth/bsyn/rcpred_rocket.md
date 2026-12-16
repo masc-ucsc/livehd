@@ -39,7 +39,7 @@ Only routed nets enter the error tables below.
 Use `-d rcx-color --emit diagnostics:owners.jsonl` with synthesis RCX
 on the hierarchical mapped graph. Repeat into `flat.jsonl` on the frozen
 physical graph using `synth.input_mapped=true`, `synth.design_size=false`
-and `synth.rcx=flat.spef`. Save a second prediction with
+and `synth.map.spef=flat.spef`. Save a second prediction with
 `synth.wire_spread=true`. Keep the same mapping, seed, libraries and
 constraints. Stable region IDs join the two runs. A design-local region
 ID cannot be used to compare different mappings.

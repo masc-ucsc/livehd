@@ -143,7 +143,7 @@ elif verb == "stim":   # stim <io.json> <steps> <dir> <top>
                 f.write(f"at {k} " + " ".join(str(e[c]) for c in clocks) + "\n")
         # The testbench: inputs at t+1, outputs shown at t+4, the step's clocks rise at t+5.
         # The DUT's memory array and flop start at 0, as the certificate's start state does.
-        # cgen writes the memory as an inline packed array (whole-array) or as a ware/rtl
+        # cgen writes the memory as an inline packed array (whole-array) or as a tech/rtl
         # wrapper instance holding `data[SIZE]`.
         v = open(f"{d}/{top}_cgen.v").read()
         packed = re.findall(r"^reg \[\d+:0\]\[\d+:0\] (\w+);", v, re.M)
@@ -214,7 +214,7 @@ for top in wa2w pl2w; do
   # ---- iverilog on the cgen Verilog -------------------------------------------------
   sched=$(py stim "$IO" "$STEPS" "$d" "$top") || { echo "$sched"; exit 1; }
   for tb in tb tb_all; do
-    (cd "$d" && iverilog -g2012 -I "$ROOT/ware/rtl" -o $tb.vvp ${top}_cgen.v $tb.v > $tb.iverilog.log 2>&1 && vvp $tb.vvp | grep '^STEP' > rtl_$tb.txt) \
+    (cd "$d" && iverilog -g2012 -I "$ROOT/tech/rtl" -o $tb.vvp ${top}_cgen.v $tb.v > $tb.iverilog.log 2>&1 && vvp $tb.vvp | grep '^STEP' > rtl_$tb.txt) \
       || { cat "$d/$tb.iverilog.log"; echo "FAIL: $top iverilog $tb"; exit 1; }
     [[ $(wc -l < "$d/rtl_$tb.txt") -eq $STEPS ]] || { echo "FAIL: $top iverilog $tb: not $STEPS steps"; exit 1; }
     grep -q x "$d/rtl_$tb.txt" && { grep -m2 x "$d/rtl_$tb.txt"; echo "FAIL: $top: iverilog read x"; exit 1; }

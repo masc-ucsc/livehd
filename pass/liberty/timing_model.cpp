@@ -158,9 +158,8 @@ class Parser {
       advance();
       if (is(":")) {
         advance();
-        // Liberty simple attributes have one scalar/string value. Several
-        // shipped ASAP7 libraries omit its trailing semicolon (notably area).
-        // Do not consume the following group while looking for that semicolon.
+        // Liberty simple attributes have one scalar/string value. Several libraries omit its trailing semicolon (notably
+        // area). Do not consume the following group while looking for that semicolon.
         if ((!token.quoted && token.text.empty()) || is("}") || is("{") || is(";")) {
           throw std::invalid_argument("missing Liberty attribute value: " + key);
         }

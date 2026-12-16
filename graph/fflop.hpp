@@ -12,7 +12,7 @@
 #include "hhds/graph.hpp"
 
 // The fluid flop (`Ntype_op::Fflop`, graph/cell.hpp): ONE cell is one
-// fflop.v (ware/fluid/fflop.v, USE_SELF_W2R1). Two entries, the main `q`
+// fflop.v (tech/rtl/fluid/fflop.v, USE_SELF_W2R1). Two entries, the main `q`
 // and the `shadowq`, a valid for each, all on the posedge:
 //
 //   c1 = qValid & stop                  (resend: the token out is retried)
@@ -31,7 +31,7 @@
 // behaviour (owner ruling 2026-11-30) when the inputs change after the posedge.
 //
 // Producers: collapse_instances() turns an instance of a fluid-flop module
-// (the Verilog `fflop` of ware/fluid and its parameter specializations, the
+// (the Verilog `fflop` of tech/rtl/fluid and its parameter specializations, the
 // Pyrope translation of it, and the generated `___fstage_*` lambda of a
 // Pyrope `fluid stage[1]`) into one cell. Consumers that do not model the
 // cell call expand(), which rebuilds the fflop.v decomposition above in plain

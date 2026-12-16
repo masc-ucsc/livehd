@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from compare import run
+from generator_fixture import base
 
 
 def check(technology, lib, cases):
@@ -32,7 +33,8 @@ def check(technology, lib, cases):
         assert proof["verdict"] == "proven-full" and not proof["bounded"], (name, proof)
 
 
-check("sky", Path("inou/lefdef/tests/data/sky130hd.lib"),
+# Exercise the same generator with only plain flip-flops available.
+check("plain", base,
       [("mem_ordering_old", 1), ("mem_ordering_program", 1),
        ("mem_pending_reset_restore", 1), ("generic_mem_byte_lanes", 4)])
 
