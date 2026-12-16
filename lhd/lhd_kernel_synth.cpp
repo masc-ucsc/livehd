@@ -1,13 +1,11 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // `lhd synth`: the one-shot synthesis flow.
 //
-//   compile -> optional pass.color reduce -> pass.color synth -> pass.abc -> pass.opentimer
+//   compile -> pass.color synth -> pass.abc -> pass.opentimer
 //
-// over ONE in-memory design. Reduction is experimental and disabled by default.
-// The steps, including optional reduction, run by hand as
+// over ONE in-memory design. The steps run by hand as
 //
 //   lhd compile cpu.prp --top Cpu --emit-dir lg:L --workdir W
-//   lhd pass color reduce --top Cpu.Cpu lg:L --workdir W
 //   lhd pass color synth --top Cpu.Cpu lg:L --workdir W
 //   lhd pass abc   --top Cpu.Cpu lg:L --emit-dir lg:N --workdir W
 //   lhd pass opentimer --top Cpu.Cpu lg:N cells.lib --workdir W
@@ -138,6 +136,7 @@
 #include "pass/route/route.hpp"
 #include "pass/semdiff/semdiff.hpp"
 #include "pass/synth/clock_trial.hpp"
+#include "pass/synth/design_prepare.hpp"
 #include "pass/synth/region_qor.hpp"
 #include "pass/synth/sram_macro.hpp"
 #include "pass/timing/physical_rank.hpp"
@@ -623,11 +622,13 @@ struct Cover_recipe {
 };
 // Which recipe each generated block gets (ware::Plan). Operators start at their smallest one, and only those a failing
 // path crosses move to the next faster one, at the end to the mapper's own logic. Register files start in the mapper's
-// hands, since the generated one is faster but not smaller in every library, and get one trial on the best plan.
+// hands and get one trial on the best plan: their smallest circuit when the design meets its constraints, else their
+// fastest.
 class Ware_search {
   std::map<std::string, std::string> chosen;
   std::string kept;  // the best plan so far, without its register files
   bool registers, final_trial = false;
+  std::string memory;  // "memory=<recipe>" of the register file trial
 
   static constexpr std::array<std::string_view, 4> ladder{"ripple", "carry4", "carry1", "logic"};
   [[nodiscard]] std::string operators() const {
@@ -642,10 +643,10 @@ class Ware_search {
 
 public:
   using Blocks = std::map<std::string, livehd::bsyn::Cover_search::Block>;
-  explicit Ware_search(bool has_registers) : kept(",*=logic"), registers(has_registers) {}
+  Ware_search(bool has_registers, bool met) : kept(",*=logic"), registers(has_registers), memory(met ? "memory=smallest" : "memory=fastest") {}
   std::string first(bool has_operators) {
     final_trial = !has_operators;
-    return final_trial ? "memory=ripple,*=logic" : "memory=logic";
+    return final_trial ? memory + ",*=logic" : "memory=logic";
   }
   // The plan to time after the last one, whose blocks these are. Nothing: the search is over.
   std::optional<std::string> next(const Blocks& blocks, bool last_is_best) {
@@ -668,9 +669,32 @@ public:
       return "memory=logic" + operators();
     }
     final_trial = true;
-    return registers ? std::optional{"memory=ripple" + kept} : std::nullopt;
+    return registers ? std::optional{memory + kept} : std::nullopt;
   }
 };
+// Does any operation or memory of the compiled design pin ::[synth.ware.direct=smallest|fastest|false]?
+bool source_ware_pins(const std::string& lg_dir) {
+  auto& source = livehd::Hhds_graph_library::instance(lg_dir);
+  for (const auto gid : source.all_gids()) {
+    const auto graph = source.get_graph(gid);
+    if (!graph) {
+      continue;
+    }
+    for (const auto& node : graph->body().nodes()) {
+      const auto op = livehd::graph_util::type_op_of(node);
+      if (op != Ntype_op::Sum && op != Ntype_op::Mult && op != Ntype_op::Memory) {
+        continue;
+      }
+      if (const auto a = node.attr(livehd::attrs::synth_policy); a.has()) {
+        const auto pin = livehd::synth_attr::get(livehd::synth_attr::read(a.get()), "ware.direct", "auto");
+        if (pin != "auto") {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
 // Try alternative mapper recipes when the design misses its constraints. Skip recipes that would override a user setting.
 // See pass/synth/README.md for the timing model and measurements used to select the recipes.
 std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var::Eprp_dict& labels, bool native_tmap) {
@@ -4483,8 +4507,9 @@ std::unique_ptr<livehd::synth::Clock_trial> input_clock_trial(const Options& opt
     throw Lhd_error{"usage", "clock trials need a positive synth.clock.gate_min_bits", ""};
   }
   const auto input = synth_set(opts, "clock.data_input", "");
-  if (!input.empty() && (!graph.get_io()->has_input(input) || graph.get_io()->get_bits(input) != 1)) {
-    throw Lhd_error{"usage", std::format("synth.clock.data_input needs one scalar input on the selected top, got '{}'", input), ""};
+  livehd::clock_gate::Clock_gate_options selection;
+  if (!input.empty() && !selection.select_data_input(graph, input)) {
+    throw Lhd_error{"usage", std::format("synth.clock.data_input needs one scalar input or indexed bus bit on the selected top, got '{}'", input), ""};
   }
   const auto original = hierarchical ? livehd::synth::Clock_source::capture_hierarchy(graph) : livehd::synth::Clock_source::capture(graph);
   const bool merge_registers = synth_set(opts, "merge_registers", "true") == "true";
@@ -4706,6 +4731,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   const bool run_place = truthy(synth_set(opts, "place", "false"));
   auto place_options = run_place ? placement_options(opts) : livehd::placement::Options{};
+  const auto fixed_outputs = synth_set(opts, "clock.fixed_outputs", "");
+  if (!fixed_outputs.empty() && (place_options.floorplan.empty() || !truthy(synth_set(opts, "clock.report", "false")))) {
+    throw Lhd_error{"usage", "synth.clock.fixed_outputs requires a fixed floorplan and clock report",
+                    "enable synth.place, synth.place.floorplan and synth.clock.report"};
+  }
   place_options.shared_timing_targets = use_critical_targets;
   place_options.timing_window_percent = target_policy.window_percent;
   place_options.timing_max_cell_percent = target_policy.max_cell_percent;
@@ -5461,7 +5491,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   if (!mapped_output && truthy(synth_set(opts, "timing", ""))) {
     throw Lhd_error{"usage", "logical-only USYN has no cells to time", "use tmap=abc, tmap=native or synth.timing=false"};
   }
-  const bool run_reduce = truthy(synth_set(opts, "reduce", "false"));
   const std::string sdc = synth_set(opts, "sdc", "");
   const bool planning = forecast || truthy(synth_set(opts, "clock.preview", "false"));
   if (planning && (!bsyn || input_mapped || !build_pcrs_clock || !fast_sta || sdc.empty() || gui_session || backsearch == "off" || backsearch == "check")) {
@@ -5570,8 +5599,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   } catch (const std::exception&) {
     throw Lhd_error{"usage", "synth.place.io_resynth expects a percent in [0,100]", "0 disables whole-color feedback"};
   }
-  if (input_mapped && (io_resynth_percent > 0 || domino || run_reduce)) {
-    throw Lhd_error{"usage", "synth.input_mapped cannot use mapping, cone reduction or whole-color feedback options", ""};
+  if (input_mapped && (io_resynth_percent > 0 || domino)) {
+    throw Lhd_error{"usage", "synth.input_mapped cannot use mapping or whole-color feedback options", ""};
   }
   if (explicit_io_resynth && io_resynth_percent > 0 && !user_workdir) {
     throw Lhd_error{"usage", "synth.place.io_resynth needs --workdir", "use a separate workdir for each placement configuration"};
@@ -6042,57 +6071,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     run_satopt_step(var, std::move(labels), opts, res, forced);
   }
 
-  // ---- 2. repeated-cone reduction + coloring ---------------------------------
+  // ---- 2. coloring ------------------------------------------------------------
   // Always `synth`: the per-(def, color) regions are what keep a large design
   // inside pass.abc's memory admission and what its incremental reuse is keyed
   // on. The colors live on the in-memory graphs only — <root>/lg is NOT
   // rewritten: the coloring is seeded and deterministic, pass.abc digests
   // region CONTENT, and <root>/lg stays exactly the compile's output.
-  if (run_reduce && !steps_resume) {
-    Eprp_var::Eprp_dict labels;
-    labels["seed"] = opts.seed;
-    labels["top"] = top;
-    labels["min_nodes"] = "1";
-    labels["max_nodes"] = "2";
-    labels["min_count"] = "3";
-    labels["min_win"] = "1";
-    merge_sets(opts, "pass.color", labels);
-    labels["alg"] = "reduce";  // forced AFTER merge: a user --set color.alg never re-targets this step
-    if (opts.stats) {
-      labels["stats"] = "true";
-    }
-    run_step("pass.color", var, labels, opts, res);
-
-    // reduce creates content-addressed pat_* definitions in the same in-memory
-    // GraphLibrary. Eprp_var is a snapshot from before that rewrite, so append
-    // the new definitions before synth coloring. A separate `lhd pass color`
-    // command naturally reloads them from disk; the fused command must expose
-    // the identical graph set without saving/reloading the compiled cache.
-    absl::flat_hash_set<hhds::Gid> loaded;
-    loaded.reserve(var.graphs.size());
-    for (const auto& g : var.graphs) {
-      if (g) {
-        loaded.insert(g->get_gid());
-      }
-    }
-    auto& lib = livehd::Hhds_graph_library::instance(lg_dir);
-    for (const auto gid : lib.all_gids()) {
-      if (!loaded.contains(gid)) {
-        if (auto g = lib.get_graph(gid)) {
-          var.add(g);
-        }
-      }
-    }
-  }
   if (!input_mapped && !steps_resume) {
     Eprp_var::Eprp_dict labels;
     labels["alg"] = "synth";
     labels["seed"] = opts.seed;
     labels["top"] = top;
-    // Arithmetic maps with the logic of its color. Only the operations the physical generator accepts use the shared
-    // ware specializer. An explicit pass.color.ware_* wins.
-    labels["ware_arith"] = native_tmap && mapper_method == "pass.usyn" && synth_set(opts, "ware.direct", kDefaultWareDirect) != "false" ? "true" : "false";
-    labels["ware_cmp"] = labels["ware_shift"] = "false";
     merge_sets(opts, "pass.color", labels);
     labels["liberty"] = liberty;
     if (labels["alg"] != "synth") {
@@ -6456,7 +6445,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           labels["backsynth_seed"] = backseed;
           labels["backsynth_prove"] = backsearch == "check" || truthy(synth_set(opts, "backsynth.prove", "false")) ? "true" : "false";
         }
-        labels.try_emplace("ware_direct", synth_set(opts, "ware.direct", kDefaultWareDirect) == "true" ? "true" : "false");
+        // smallest|fastest bind every eligible block with that circuit. Under auto|false only the blocks whose source
+        // pins ::[synth.ware.direct=smallest|fastest] are generated in the run's own map (auto's trials add the rest).
+        const auto ware_mode = synth_set(opts, "ware.direct", kDefaultWareDirect);
+        const bool ware_all = ware_mode == "smallest" || ware_mode == "fastest";
+        const bool ware_pins = !ware_all && source_ware_pins(lg_dir);
+        labels.try_emplace("ware_direct", ware_all || ware_pins ? "true" : "false");
+        if (ware_all || ware_pins) {
+          labels.try_emplace("ware_plan", ware_all ? std::format("*={}", ware_mode) : std::string("*=logic"));
+        }
         labels["depth_max"] = depth_text;
         labels["depth_blocks"] = depth_blocks ? "true" : "false";
         labels["depth_choices"] = window_text;
@@ -6519,6 +6516,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const auto design_inputs = [&](std::string_view what) {
       livehd::timing::fast::Report_inputs in;
       in.library_cache = timing_libraries;
+      in.threads = std::max(1u, livehd::Job_manager::global().ceiling());
       for (const auto path : absl::StrSplit(liberty + "," + resolve_macro_liberty(opts), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
         auto text = livehd::liberty::read_liberty_file(std::string(path));
         if (!text) {
@@ -6591,7 +6589,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (repair_fanout && !result.sized) {
         check_cover_memory(result.worker);
         Mapping_phase phase(res, result.worker, "pass.tmap.fanout");
-        const auto in = design_inputs("design fanout");
+        auto in = design_inputs("design fanout");
+        if (result.worker) {
+          in.threads = 1;  // concurrent covers share the job budget
+        }
         const auto cells = design_cells("design fanout");
         try {
           trees = livehd::tmap::bound_design_fanout(
@@ -6623,6 +6624,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         check_cover_memory(result.worker);
         Mapping_phase phase(res, result.worker, "pass.tmap.size");
         auto in = design_inputs("design sizing");
+        if (result.worker) {
+          in.threads = 1;
+        }
         // Only the most critical cells move: those in the window, at most synth.timing.max_cell_percent of them. A
         // clock the design cannot meet puts every cell in violation, and sizing them all spends area off the paths that
         // set the period (crc32 ASAP7 under a 200 ps clock: 61% of the cells were selected).
@@ -6932,6 +6936,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
         auto in = trial_inputs(lib);
+        if (initial.worker) {
+          in.threads = 1;
+        }
         return livehd::bsyn::measure_generator(*lib.find_io(top)->get_graph(), in, *cells, limits, regions, reference);
       };
       auto before = measure(base, nullptr, winner);
@@ -6977,6 +6984,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     std::mutex source_lock;
     std::shared_ptr<hhds::Graph> cover_source;
     std::string baseline_history;
+    // Every mapping below starts from the same colored source: prepare it once. Dropped with the last cover.
+    if (!var.preparation) {
+      var.preparation = std::make_shared<livehd::synth::Preparation_memo>();
+    }
     const auto map_design = [&](const Eprp_var::Eprp_dict& with, const std::string& dir, bool publish, std::string_view cover = {},
                                 Candidate* candidate = nullptr, bool worker = false, std::shared_ptr<const livehd::synth::Cone_plan> cones = {}) {
       Refinement initial;
@@ -7044,6 +7055,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
           }
           measured.graphs = {input.find_io(top)->get_graph()};
+          measured.preparation.reset();
           // The coordinator owns the process-wide log for the entire group.
           // Direct seeds write the mapping report without a provenance archive.
           Mapping_phase phase(res, true, mapper_method);
@@ -7307,7 +7319,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             const std::string name = recipe.ware ? "ware" : recipe.cache.empty() ? recipe.name : recipe.cache;
             return own_cache ? root + "/cover_cache/" + name : labels.at("cache_dir") + "/cover_" + name;
           };
-          Ware_search blocks(has_memory);
+          Ware_search blocks(has_memory, met);
           unsigned ware_rounds = 1;
           // What every plan of the search shares: the cover it starts from, and the generator over the kinds it set.
           std::vector<std::pair<std::string, std::string>> ware_base;
@@ -7799,6 +7811,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         };
       }
       try {
+        var.preparation.reset();
         auto result = livehd::bsyn::optimize(lib, top, in, *cells, *var.backsynth_seeds, config);
         backsynth_report = std::move(result.report_json);
         auto summary = std::format(
@@ -8202,6 +8215,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       contents += '\n';
     }
     const auto report = livehd::pcrs::clock_census(**found, contents);
+    if (!fixed_outputs.empty()) {
+      try {
+        place_options.fixed_output_names = livehd::pcrs::fixed_output_names(report, fixed_outputs);
+      } catch (const std::invalid_argument& error) {
+        throw Lhd_error{"usage", error.what(), "check synth.clock.fixed_outputs against the seed DEF"};
+      }
+    }
     clock_structure_path = root + "/pcrs_clock_structure.json";
     std::ofstream out(clock_structure_path);
     out << report << '\n';
@@ -13716,6 +13736,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     Phase_timer phase(res, "signoff.timing");
     livehd::timing::fast::Report_inputs in;
     in.library_cache = timing_libraries;
+    in.threads = std::max(1u, livehd::Job_manager::global().ceiling());
     if (report_depth) {
       in.report_depth = true;
       in.depth_max = depth_max;

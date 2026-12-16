@@ -16,7 +16,7 @@ pub mod core::[synth.delay=400, synth.abc_pre="dc2"](...) -> (...) { ... }   // 
 pub comb alu::[synth.adder="cla"](a:U64, b:U64, op:U4) -> (r:U64) { ... }
 {::[synth.color="lane0", synth.adder="brent"] x = (a + b)#[0..<16] }                  // block
 const next::[synth.adder="prefix"] = count + 1                                        // one declaration
-{::[synth=(color="lane", grow=false)] ... }                                           // tuple form
+{::[synth=(color="lane", adder="brent")] ... }                                        // tuple form
 reg rf:[32]U64:[synth.memory="flops"] = 0                                             // one memory
 ```
 
@@ -27,7 +27,6 @@ reg rf:[32]U64:[synth.memory="flops"] = 0                                       
 | `multiplier` | `auto` `array` `tree` `csa` `tdm` | Mult |
 | `barrel` | `auto` `log` `reverse` | runtime shifters |
 | `color` | name or integer | explicit group: these cells form one region |
-| `grow` | `false` | an explicit group does not absorb neighbouring logic |
 | `delay` | ps | the region's timing budget |
 | `abc_pre` | `;`-separated allow-listed ABC steps | optimization before the region's mapper (abc mapper only) |
 | `abc` | ABC script | the region's whole flow (overrides `abc_pre`) |
@@ -38,7 +37,7 @@ Rules:
 
 * `lhd describe synth.<key>` documents each key. Each has a same-named run-wide
   option (`--set synth.adder=cla`) except the source-only ones (`color`,
-  `grow`, `ware`, `abc`). A source attribute overrides the run-wide value, and
+  `ware`, `abc`). A source attribute overrides the run-wide value, and
   an inner scope overrides an outer one, so a `--set` does not move a pinned
   module.
 * An operation-specific key only affects cells it applies to (`adder` on a

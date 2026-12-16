@@ -225,6 +225,8 @@ struct Options {
   std::shared_ptr<const physical::Floorplan> restart_seed;
   Placement_stage completed_stage = Placement_stage::final;
   std::vector<std::string> lefs;
+  // Mapped instance to fixed DEF instance, witnessed by a direct flop output on both sides.
+  std::map<std::string, std::string> fixed_output_names;
   std::string floorplan, output_dir, cache_dir;
   // `floorplan` is the frame this run generated itself, written out so that an incremental trial (a resize, a repair
   // batch, the two-row ECO) re-places inside it. Such a re-entry keeps the density controls its reference placement

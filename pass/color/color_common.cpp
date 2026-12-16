@@ -39,43 +39,16 @@ Union_find same_color_components(hhds::Graph* g, const Node2Id& node2id) {
   return uf;
 }
 
-// Re-number node2id so that each maximal connected region of equal-id nodes
-// gets a distinct fresh id. Two same-id nodes are connected when an edge runs
-// directly between them.
-Node2Id split_continuous(hhds::Graph* g, const Node2Id& node2id) {
-  auto uf = same_color_components(g, node2id);
-
-  absl::flat_hash_map<hhds::Node_class, int> root2new;
-  int next = 1;
-  Node2Id out;
-  out.reserve(node2id.size());
-  for (const auto& [n, id] : node2id) {
-    (void)id;
-    auto root = uf.find(n);
-    auto it = root2new.find(root);
-    if (it == root2new.end()) {
-      it = root2new.emplace(root, next++).first;
-    }
-    out[n] = it->second;
-  }
-  return out;
-}
-
 }  // namespace
 
 bool has_seeded_coloring(hhds::Graph* g) { return coloring_info::seeded(coloring_info::read(*g)); }
 
-int apply_coloring(hhds::Graph* g, const Node2Id& node2id_in, const Color_opts& opts, Def_color_sizes* sizes) {
-  const Node2Id local = opts.continuous ? split_continuous(g, node2id_in) : node2id_in;
-  const Node2Id& node2id = opts.continuous ? local : node2id_in;
-
+int apply_coloring(hhds::Graph* g, const Node2Id& node2id, Def_color_sizes* sizes) {
   // Source-seeded colors (block attributes, coloring_info
   // algorithm=="block-attr" or a carried "seeded":true): user block regions
   // beat any algorithm run by default — keep them, and shift the
   // algorithm-minted ids (every algorithm starts at 1) above the max seeded
-  // id so region ids never collide. `keep_colored` keeps its explicit
-  // meaning for the 2p iterative flow (preserve ANY pre-existing color on
-  // nodes the algorithm leaves uncolored).
+  // id so region ids never collide.
   const bool seeded = has_seeded_coloring(g);
   int base = 0;
   if (seeded) {
@@ -130,15 +103,8 @@ int apply_coloring(hhds::Graph* g, const Node2Id& node2id_in, const Color_opts& 
     if (it != node2id.end()) {
       set_color(n, it->second + base);
       tally(it->second + base);
-    } else if (opts.keep_colored && has_color(n) && color_of(n) != 0) {
-      // keep_colored left a pre-existing color ON THE GRAPH, and pass.partition
-      // reads the graph -- so this node IS in a region and must be counted as
-      // one, or the report contradicts what partition goes on to emit.
-      tally(color_of(n));
     } else {
-      if (!opts.keep_colored) {
-        del_color(n);
-      }
+      del_color(n);
       if (sizes != nullptr) {
         ++sizes->uncolored;
       }

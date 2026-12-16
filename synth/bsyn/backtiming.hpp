@@ -53,6 +53,16 @@ public:
   std::optional<Rank> split_rank(uint32_t cell, std::span<const uint32_t> moved, double area);
   enum class Loads { record, defer };
   Score measure(hhds::Graph& top, double scale_area = 0, Loads loads = Loads::record);
+  // The wire spacing of a design of `area`: its length over the one of the reference. Areas within `Options::respace`
+  // of the reference keep the wires as they are. A design that grows by one gate does not move every other one, and an
+  // edit then times only the paths it touches. The search charges the area itself (Options::price_copies).
+  double spread(double area) const;
+  // The capacitance and delay factors of the wires in the bound graph.
+  std::pair<double, double> spacing() const { return {scale, scale * (1 + options.quadratic * (scale - 1))}; }
+  double spaced() const { return scale; }
+  // Time the bound graph with its wires spaced for exactly this factor.
+  Score respace(double factor, Loads loads = Loads::defer);
+  void each_endpoint(const std::function<void(uint32_t, const std::string&)>& visit) const;
   // Materialize the load snapshot before rebinding to a spacing control.
   void record_loads(Score& score);
   const fast::Report_inputs& in;
@@ -67,7 +77,8 @@ public:
 
 private:
   Score capture(Loads loads = Loads::record);
-  double reference = 0, reference_buffer_area = 0;
+  void space(fast::Wire_model& wires) const;
+  double reference = 0, reference_buffer_area = 0, scale = 1;
 };
 
 // Reuse one parsed timing library across covers. Keep the baseline for

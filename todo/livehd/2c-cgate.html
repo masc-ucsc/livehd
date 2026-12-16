@@ -34,10 +34,16 @@ mapping, placement and detailed routing on the tested banks. The
 recognizes <a href="#source-alternatives">alternative producers</a>.
 It can now <a href="#shared-calls">prove a proposal for a named call</a>
 while leaving its shared definition unchanged.
-The <a href="#control-recheck">priority comparison</a> closed setup
-on all 16 balanced routes and none of the 16 unbalanced controls.
+After <a href="#priority-batches">batched backward timing</a>, balancing
+closed setup on all 16 priority routes. Eight also met hold with the default
+repair policy. Allowing repair to spend positive setup slack brought
+all 16 inside the timing limits.
 The 32 gated bits skipped 1,184 of 2,048 edges in the 64-cycle trace.
 Direct BSYN search beat feedback under equal budgets.
+The <a href="#priority-fallback">end-to-end fallback comparison</a>
+also checks fixed positions across a register rename. Gating reduced
+clock edges but raised total estimated switched load in the measured
+2.9 ns early-tree case.
 The <a href="#gate-arrival">arrival limits</a> and
 <a href="#tree-audit">clock-tree checks</a> also apply when the search
 leaves only one gate. The <a href="#two-corners">two-corner check</a>
@@ -56,7 +62,9 @@ and rejects proofs that trust definitions or exclude memories.
 Explicitly setting the <a href="#endpoint-hold">PCRS hold margin</a>
 now protects individual pins through fallback as well.
 The direct search follows a <a href="#capture-recovery">failed data
-check</a> to its capture gate even when another bank limits setup.</p>
+check</a> to its capture gate even when another bank limits setup.
+The <a href="#route-recovery">planned search</a> can now recover a
+bank whose hold violation appeared only after routing.</p>
 <p>Large-design validation now focuses on <code>mixed_soc</code>.
 XiangShan, including Mini16, is outside the remaining scope.
 The <a href="#control-generation">earlier results</a> document which
@@ -2365,6 +2373,158 @@ margin before accepting an edit that requires that reserve. The
 A comment reused all 65 mappings and STA. The local output edit
 reused 64 mappings and built two, up from one. Delay stayed at 390.85 ps.</p>
 
+<h3 id="priority-fallback">F–G — Routed priority control and renamed output state</h3>
+<p><a href="../../lhd/clock_fallback.py">Clock fallback</a> now accepts
+a self-contained Verilog or SystemVerilog source through Slang.
+All trials use the same snapshotted input and Liberty models. A required
+enable can be shortened only with its residual condition restored on D.
+The optional-fill split modes still require Pyrope.</p>
+<p>The observed output register of
+<a href="../../lhd/tests/clock_gate_priority.v">the priority fixture</a>
+moves between a synthesis region and the top. The mapped clock census
+and audited physical connectivity can identify a renamed flop by a
+direct connection from the same output pin to the same port. During
+fixed placement, both placement passes use the original physical name.
+The <a href="../../lhd/tests/clock_fixed_flops.py">fixed-frame check</a>
+renames all 16 flops and separately corrupts one seed connection.
+With no direct witness the original name must match. Retimed or
+unnamed state still needs a separate correspondence proof.</p>
+<p>Twenty searches covered early and late trees, two periods, free
+and fixed placement, both repair policies and four preview searches.
+All 20 retained-control trials matched standalone synthesis in routed
+DEF and clock audit. Across 41 cold routes and 82 repeats, every
+mapped trial passed full sequential proof and DEF verification. All
+five shortened controls missed setup and hold. All eight ungated
+trials also exceeded the clock-arrival bound. Eleven searches chose
+the retained gate, seven kept the buffered tree, and both 2.9 ns early
+searches preserving WNS declined to publish a winner. Warm repeats
+reproduced each decision. Median wall time fell from 3.29 s cold to
+0.87 s on the second repeat. A one-bit enable edit forced a new
+route and proof. A 1 ns hold requirement rejected the cached winner
+without replacing the prior verified result.</p>
+<p>A separate replay of five previously failing ungated placements
+used the older coordinates. All five preserved the frame. Three
+routed and passed full proof but missed timing. For both late
+2.9 ns attempts, pin demand in grid cell (5, 0) reached 120% of
+capacity. The router stopped before detailed routing, so neither
+attempt has a physical result or a proof. With setup tradeoff the
+buffered candidate won. With the default policy none qualified.</p>
+<p>At 2.9 ns with free placement, early tree construction and
+<code>synth.route.hold_keep_wns=false</code>, the retained gate met
+setup and hold. Its 1,184 skipped payload edges still left an estimated
+825.95 fF/cycle across the design, above the ungated 804.85 fF/cycle.
+The shortened control skipped 416 edges and reached 649.63 fF/cycle,
+but missed setup by 294.32 ps and hold by 563.28 ps. The estimate
+counts rising transitions and excludes glitches and leakage. See
+<a href="../../lhd/tests/clock_priority_fallback.py">the regression</a>
+and <code>repros/2c-cgate/priority_fallback/README.md</code>.</p>
+
+<h3 id="priority-batches">D–G — Priority enable after batched backward timing</h3>
+<p>Rechecked the comparison below on <code>d348e7d70</code> after
+the additional color and ware changes through <code>793ad7b3c</code>.
+All 64 placements, routed DEFs, final clock audits and activity
+traces matched the previous build. In 32 clock plans only
+<code>chunk_plan_revision</code> changed. All 28 focused tests passed,
+including the color tests and fixed-placement arrival checks.
+See <code>repros/2c-cgate/gate_arrival/upstream_compare.log</code>.</p>
+<p>The follow-up reproduced all 60 fallback decisions and all
+123 routed trial results, including the two warm repeats of each
+cold trial. See <code>repros/2c-cgate/priority_fallback/compare_results.log</code>.
+The final <code>bazel test -c opt --config=all //...</code> passed
+all 4,567 tests in 641.72 s, with 4,355 executed and 212 cached.
+The earlier fastbuild run on the preceding base timed out in
+<code>ring_32</code>. The unchanged command passed all 4,568 applicable
+tests on retry, with that test taking 176.2 s. On the new optimized
+build it took 33.1 s. The new base removed two old color-option tests.
+See <code>repros/2c-cgate/all88.log</code>, <code>all88b.log</code>
+and <code>all90.log</code>.</p>
+<p>After merging <code>51fe1417c</code> the priority cone still maps into
+two regions. The new search changed 24 of 32 routed DEFs under each
+repair policy. Both SDCs, the HDL and the technology stayed the same.
+Each row covers two periods (2.9 and 2.5 ns), early and late tree
+construction, and independent and fixed placement. Qualification
+includes the 10 ps hold reserve and the 5% arrival limit.</p>
+<table><thead><tr><th>Balanced search</th><th>Hold policy</th>
+<th>Qualified</th><th>Routed setup range, ps</th><th>Routed hold range, ps</th></tr></thead>
+<tbody>
+<tr><td>Direct</td><td>Preserve WNS</td><td>6 / 8</td><td>615.22–1,088.12</td><td>−23.06 to 25.04</td></tr>
+<tr><td>With pilot</td><td>Preserve WNS</td><td>2 / 8</td><td>398.92–831.00</td><td>−67.84 to 23.06</td></tr>
+<tr><td>Direct</td><td>Allow setup tradeoff</td><td>8 / 8</td><td>617.09–1,011.35</td><td>20.62–27.02</td></tr>
+<tr><td>With pilot</td><td>Allow setup tradeoff</td><td>8 / 8</td><td>290.27–752.51</td><td>19.77–27.62</td></tr>
+</tbody></table>
+<p>All 32 unbalanced controls missed setup. With balancing, the
+opt-in repair policy spent a median 77.63 ps of setup slack and
+added two cells. Direct search finished 195–458 ps ahead of the
+pilot on setup under the same budget. Both policies suppressed
+1,184 payload edges. The median change in estimated switched load
+from allowing repair to spend slack was +0.02 fF/cycle.</p>
+<p>For direct balanced search with the default repair policy, median
+whole-design timing calls dropped from 77 to 13. Local trials also
+consume work. Median cold wall time for synthesis, route verification
+and proof fell from 1.91 to 1.47 s while CPU time rose from 1.57 to
+1.66 s. These timings include machine load. Each of the 64 routes
+passed full sequential proof, placement and route verification. Two
+warm repeats reproduced each cold DEF and clock audit. Inverting
+the ready condition invalidated both routing and proof for each
+repair policy.</p>
+<p>New seed layouts moved 148 of 171 flop and port positions at
+2.9 ns and 155 at 2.5 ns. Another 32 routes reused the original
+coordinates. All 16 balanced decisions on those frames were unchanged,
+with 2/8 qualified by default and 8/8 when spending setup slack.
+The new fixed frames gave 4/8 and 8/8. Free placement improved from
+3/8 to 4/8 under the default policy. See
+<code>repros/2c-cgate/gate_arrival/colors.md</code> for the commands,
+budgets and separate comparisons.</p>
+
+<h3 id="priority-colors">D–G — Hold on the priority enable after the color merge</h3>
+<p>The <a href="#control-recheck">earlier priority results</a> used
+three synthesis regions. The current build used two. At both 2.5 and
+2.9 ns, all unbalanced controls still failed setup. With balancing,
+the default hold repair preserved setup WNS and left ten failures at
+<code>latch_1048__icg:GATE</code> and one at <code>q0[3]:D</code>.
+In the 2.9 ns early free-placement case, the gate limited both setup
+and hold. The repair planner had a 1,085.42 ps setup floor. Lowering
+that floor to the existing 10 ps margin reduced routed setup from
+1,085.41 to 1,009.81 ps. Gate hold rose from −21.58 to 53.13 ps and
+the worst hold moved to a different pin at 25.53 ps.</p>
+<table><thead><tr><th>Balanced search</th><th>Hold policy</th>
+<th>Qualified</th><th>Routed setup range, ps</th><th>Routed hold range, ps</th></tr></thead>
+<tbody>
+<tr><td>Direct</td><td>Preserve WNS</td><td>3 / 8</td><td>666.20–1,096.18</td><td>−562.75 to 35.71</td></tr>
+<tr><td>With pilot</td><td>Preserve WNS</td><td>2 / 8</td><td>405.94–831.00</td><td>−67.84 to 23.17</td></tr>
+<tr><td>Direct</td><td>Allow setup tradeoff</td><td>8 / 8</td><td>603.26–1,024.18</td><td>20.47–35.71</td></tr>
+<tr><td>With pilot</td><td>Allow setup tradeoff</td><td>8 / 8</td><td>290.27–752.51</td><td>19.53–26.76</td></tr>
+</tbody></table>
+<p>The paired runs differed only in <code>synth.route.hold_keep_wns</code>.
+It remains true by default. Setting it to false cost a median 78.49 ps
+of setup slack, two extra repair cells and 0.54 estimated fF/cycle
+across the 16 balanced pairs. The direct search finished 161–446 ps
+ahead of the pilot at the same budget. Each of the 32 pairs had
+identical pre-route placement, mapped timing and propagated setup.
+Both policies used a 25 ps repair target, 10 ps qualification reserve
+and 5% arrival bound. The comparison isolates the repair policy on
+the merged code. Other changes since the earlier build can also
+affect the difference from those results.</p>
+<p>All 64 routed designs passed full sequential proof, final placement
+and DEF checks, and all 8,512 pulse checks. Two warm repeats matched
+each cold route. A one-bit edit to ready invalidated routing and proof
+for both policies. See <code>repros/2c-cgate/gate_arrival/colors.md</code>.</p>
+<p>Fastbuild exposed two color issues. The word-reset fixture wired a
+shift as a multi-input operator, and copying a shift amount across colors
+invalidated the live input iterator. The fixture now names the two shift
+operands and the copy takes an input snapshot. After rebuilding, all 64
+priority cases reproduced the same placements, routed DEFs, activity
+and clock audits.</p>
+<p>The arrival regression now replays a
+<a href="../../lhd/tests/clock_fixed_arrival.def">fixed 16-flop frame</a>.
+Independent placements shifted arrivals by 157.79 ps in fastbuild and
+161.94 ps in optimized mode. With matching coordinates both measured
+161.94 ps, rejected the copy at 3.2 ns and accepted it at 3.4 ns.
+The full fastbuild run passed all 4,565 applicable tests in 715.58 s.
+The optimized run passed all 4,566 in 329.13 s, including the
+optimization-only constant propagation contract. Logs are in
+<code>repros/2c-cgate/all85.log</code> and <code>all86.log</code>.</p>
+
 <h3 id="proof-inputs">F–G — Proof scope and shared inputs</h3>
 <p>Previously a changed reference, model library or free-bypass
 result could survive the check of the winning directory. On warm
@@ -2492,6 +2652,47 @@ and 9,964 hold slacks matched every route. All 18 focused tests and
 4,565 tests in the optimized regression passed. See
 <code>repros/2c-cgate/direct_hold/README.md</code> for the comparisons,
 costs and input traces.</p>
+<p>The cross-build regression uses 410 ps to make the starting
+hold slack negative in both builds. At 380 ps it asks for a 40 ps
+reserve because local hold reaches 37.45 ps in fastbuild. The table
+above uses the default reserve. The separate endpoint test at 49
+placement iterations reproduces a 0.087 ps loss at one D pin in both
+builds. All four focused fastbuild tests and the updated optimized
+suite passed.</p>
+
+<h3 id="route-recovery">F and G — When a clean preview misses a hold failure</h3>
+<p>With two 12-bit banks, a 3 ns clock, 432 ps control delay and
+84 placement iterations, the early tree forecast 13.31 ps hold.
+The routed minimum was 0.76 ps at <code>payload0[11]:D</code>,
+below the 10 ps reserve. Setup ended on bank 1. The previous search
+spent its last pass bypassing both optional predicates, which also
+failed. With the same four passes, <code>--plan-first</code> used the
+routed capture pin to bypass bank 0 alone. Both banks retained the
+required advance and reset conditions.</p>
+<table><thead><tr><th>Optional predicate bypassed</th>
+<th>Setup / hold, ps</th><th>Area, µm²</th><th>Wire, µm</th>
+<th>Edges skipped out of 1,536</th><th>Estimated fF/cycle</th></tr></thead>
+<tbody>
+<tr><td>Neither</td><td>738.54 / 0.76</td><td>770.74</td><td>1,243.27</td><td>912</td><td>234.68</td></tr>
+<tr><td>Bank 0</td><td>766.44 / 41.81</td><td>755.72</td><td>1,155.19</td><td>624</td><td>289.92</td></tr>
+<tr><td>Both</td><td>752.22 / −1.38</td><td>715.69</td><td>1,220.05</td><td>336</td><td>320.39</td></tr>
+</tbody></table>
+<p>The selected trial shifted clock arrival by 26.12 ps against a
+150 ps limit. It skipped no edges on the busy trace and 1,488 on the
+idle trace. After global routing, the preview already found bank 0
+and the search routed it once. The new retry applies only to a routed
+<code>keep</code> reference. Inferring the retry from a buffered tree
+displaced a qualifying bypass at seven passes in the fixed placement
+comparison. Keeping the buffered order preserved 71.30 ps early and
+74.08 ps late hold at the same limit.</p>
+<p>Across 33 free-placement searches, all 69 routed trials passed
+full sequential proof and independent DEF verification. Timing checks
+included 6,852 setup and 6,852 hold transitions and 3,426 pulse checks.
+The six failed searches all used the previous driver. Two warm repeats
+matched each cold decision. Changing a permit invalidated mapping proof
+and routing. Placement history can still change which trial wins after
+an edit. A forced failure preserved all 24 files of the previous winner.
+See <code>repros/2c-cgate/route_recovery/README.md</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

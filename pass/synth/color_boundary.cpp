@@ -163,7 +163,7 @@ hhds::Pin_class copy_link(hhds::Graph& g, const hhds::Pin_class& link, const hhd
   const auto node = link.get_master_node();
   auto twin = gu::create_typed_node(g, gu::type_op_of(node));
   gu::set_color(twin, color);
-  for (const auto& sink : node.inp_sorted_pins()) {
+  for (const auto& sink : node.inp_pins_snapshot()) {
     for (const auto& drv : sink.get_driver_pins()) {
       (drv == from ? to : drv).connect_sink(twin.create_sink_pin(sink.get_port_id()));
     }

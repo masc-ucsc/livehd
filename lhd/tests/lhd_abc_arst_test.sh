@@ -74,8 +74,7 @@ run_lib() {
   # ~rst_n in another region, where the tracer must stop at the boundary.
   # Keep the normal default-off SATOPT policy; no cleanup pass is a prerequisite.
   run compile "$SRC" --reader slang --top "$TOP" --emit-dir lg:"$d/ref" --workdir "$d/Wc"
-  run pass color flat --top "$TOP" lg:"$d/ref" --set color.ware_arith=false \
-    --set color.ware_cmp=false --set color.ware_shift=false --workdir "$d/Wcolor"
+  run pass color flat --top "$TOP" lg:"$d/ref" --workdir "$d/Wcolor"
   run pass "$MAPPER" --top "$TOP" lg:"$d/ref" --emit-dir lg:"$d/net" \
     --emit-dir verilog:"$d/netv" --emit diagnostics:"$d/diag.jsonl" \
     --set synth.liberty="$lib" --set synth.flatten=true "$@" --workdir "$d/W"

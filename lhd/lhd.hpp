@@ -785,12 +785,12 @@ consteval bool sim_tune_registry_ok() {
 static_assert(sim_tune_registry_ok(), "sim.tune.* holds only speed knobs (a tv1 key unless manual) plus the tuner controls");
 
 // The `synth.*` command-namespace options (consumed by synth_command -- the
-// one-shot compile -> pass.color reduce -> pass.color synth -> pass.abc ->
+// one-shot compile -> pass.color synth -> pass.abc ->
 // pass.opentimer flow --
 // not pass labels). Same contract as kSimSetOptions: this array is the single
 // source of truth for --set validation, `lhd list options`, and the
 // `lhd synth --help` options block. Pass-level tuning still rides the pass
-// namespaces (`--set synth.adder=cla`, `--set color.hier=false`, ...).
+// namespaces (`--set synth.adder=cla`, `--set color.reuse_min_ge=0`, ...).
 struct Synth_set_option {
   // `source_only`: a source attribute with no run-wide value; --set is refused.
   enum class Kind { boolean, auto_boolean, file, integer, mapper, source_only };
@@ -1108,6 +1108,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "stop at the provisional PCRS tree and report predicted clock checks and the limiting path before routing"},
     {"clock.report", "false", Synth_set_option::Kind::boolean,
      "write the mapped hierarchy clock structure and RTL feedback to pcrs_clock_structure.json and include BSYN gate timing in the result"},
+    {"clock.fixed_outputs", "", Synth_set_option::Kind::file,
+     "fixed flop frame only: JSON map of direct output ports to instance:pin in the seed DEF, requires clock.report"},
     {"clock.tree", "false", Synth_set_option::Kind::boolean, "build the physical PCRS clock for timing and repair, then rebuild it before final legalization"},
     {"clock.tree.retained_reach", "250", Synth_set_option::Kind::file,
      "um: a retained clock sink (one kept on its existing source to see its gate's edge) farther than this from the "
@@ -2336,9 +2338,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"depth.report", "false", Synth_set_option::Kind::boolean, "report structural gate depth, physical stages, and timing witnesses across the bound design"},
     {"depth.max", "0", Synth_set_option::Kind::integer, "native tmap logic depth goal in gates (0 off). Also protects timing during area recovery"},
     {"depth.protect", "false", Synth_set_option::Kind::boolean, "native tmap: protect each endpoint through area recovery and peephole even with depth.max=0"},
-    {"ware.direct", kDefaultWareDirect, Synth_set_option::Kind::auto_boolean,
-     "native register files, adders and products: true binds every eligible block with its smallest recipe. auto times whole-design "
-     "covers and moves only blocks on failing paths to faster recipes. It also runs when the design meets timing, to save area"},
+    {"ware.direct", kDefaultWareDirect, Synth_set_option::Kind::file,
+     "auto|false|smallest|fastest: generated register files, adders and products. smallest binds every eligible block with its "
+     "smallest circuit, fastest with its fastest one. auto times whole-design covers and moves only blocks on failing paths to "
+     "faster circuits; it also runs when the design meets timing, to save area. false keeps the generic mapping"},
     {"ware.seed", "true", Synth_set_option::Kind::boolean, "initialize movable generated cells in relative row and bit order"},
     {"tmap_wire_cost", "0", Synth_set_option::Kind::integer,
      "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads and estimated buffer trees in exact area recovery"},
@@ -2349,7 +2352,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|sharing|split|upstream"},
     {"backsynth.def", "", Synth_set_option::Kind::file, "optional prior placement DEF for backward timing, requires synth.lef"},
     {"backsynth.calls", "80", Synth_set_option::Kind::integer, "whole-design timer call budget including initial, spacing controls and verification"},
-    {"backsynth.rounds", "4", Synth_set_option::Kind::integer, "maximum installed backward transactions"},
+    {"backsynth.rounds", "4", Synth_set_option::Kind::integer, "backward search rounds, each installing one verified batch of edits"},
     {"backsynth.work", "4000000", Synth_set_option::Kind::integer, "independent search work credits"},
     {"backsynth.strict", "false", Synth_set_option::Kind::boolean, "protect the unstretched failing endpoint floors during growth"},
     {"backsynth.critical_band_percent", kDefaultBsynCriticalBandPercent, Synth_set_option::Kind::file,
@@ -2430,10 +2433,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"preroute_exclude", "", Synth_set_option::Kind::source_only,
      "no run-wide value; true excludes the annotated scope's mapped nets from LiveHD pre-routing; not a synthesis optimization "
      "lock"},
-    {"grow", "", Synth_set_option::Kind::source_only, "no run-wide value; false keeps an explicit group from absorbing neighbouring cones"},
     {"ware", "", Synth_set_option::Kind::source_only,
      "no run-wide value; true|false whether the region's arithmetic/shift modules are explored; run-wide control is "
-     "synth.tune.profile and pass.color.ware_*"},
+     "synth.tune.profile"},
     {"abc", "", Synth_set_option::Kind::source_only, "no run-wide value; the ABC flow script for the region (run-wide: pass.abc.flow)"},
     {"tune.profile", "auto", Synth_set_option::Kind::file, "auto replays compatible decisions; on explicitly explores; off ignores stored decisions"},
     {"tune.validate", "structural", Synth_set_option::Kind::file, "structural|region|design: validation required before storing a tuned choice"},
@@ -2470,9 +2472,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"timing", "true", Synth_set_option::Kind::boolean,
      "time the mapped netlist (synth.timing.engine; timing.json under --workdir/synth, the critical path in the "
      "report). false stops after the technology map"},
-    {"reduce", "false", Synth_set_option::Kind::boolean,
-     "experimental: can reduce synthesis time but degrade QoR (area and depth). Extract repeated one- and two-node "
-     "combinational cones into shared definitions before coloring; disabled by default"},
     {"specialize", "true", Synth_set_option::Kind::boolean,
      "run pass.specialize on the mapper's private copy after pass.color: a constant instance input is folded into a "
      "content-named copy of its state-free callee, and a constant a callee returns reaches its parent. false keeps "
@@ -2516,7 +2515,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"clock.parent_bits", "", Synth_set_option::Kind::file,
      "restore these comma-separated source bits (e.g. payload[0],payload[3]) to the parent clock and full data enable in a single gated bank"},
     {"clock.data_input", "", Synth_set_option::Kind::file,
-     "keep conjuncts driven by this scalar top input on the required data enable during clock inference"},
+     "keep conjuncts driven by this top input or bus bit (e.g. valid[1]) on the required data enable during clock inference"},
     {"clock.icg_fanout", "auto", Synth_set_option::Kind::file,
      "maximum loads per derived clock driver before CTS. auto inherits fanout.clock_max on early realization and "
      "leaves gated clocks whole for late realization. 0 disables early buffering, an explicit cap of at least 2 forces it"},
@@ -2567,6 +2566,8 @@ struct Synth_set_rename {
   std::string_view old_name, hint;
 };
 inline constexpr Synth_set_rename kSynthSetRenames[] = {
+    {"reduce", "the repeated-cone extraction was removed (2026-12-16); drop the setting"},
+    {"grow", "an explicit synth.color group always takes the cones next to it (2026-12-16); drop the setting"},
     // Every memory and disk limit is in GiB, fractions included (2026-12-16).
     {"place.explore.memory_mb", "use --set synth.place.explore.memory_gb=<GiB>|auto (the old value / 1024)"},
     {"place.explore.session_memory_mb", "use --set synth.place.explore.session_memory_gb=<GiB>|auto (the old value / 1024)"},

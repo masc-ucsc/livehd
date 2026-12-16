@@ -1025,8 +1025,7 @@ void harvest_sta_incremental(Result& res, std::string_view sta_json);
 // or accepting a numeric prefix of a malformed value.
 int  parse_macro_anchor_dead_space_refreshes(std::string_view text);
 std::vector<double> parse_macro_anchor_milestones(std::string_view text);
-// `lhd synth`: compile -> pass.color reduce -> pass.color synth -> pass.abc ->
-// pass.opentimer over
+// `lhd synth`: compile -> pass.color synth -> pass.abc -> pass.opentimer over
 // ONE in-memory design (lhd_kernel_synth.cpp).
 void                route_command(Options& opts, Result& res);
 void                synth_command(Options& opts, Result& res);

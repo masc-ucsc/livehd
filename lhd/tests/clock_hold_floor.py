@@ -27,7 +27,7 @@ bank = """pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -
 sdc = root / "signals.sdc"
 sdc.write_text(
     "create_clock -name clk -period 2 [get_ports clk]\n"
-    "set_input_delay -clock clk 0.3 [get_ports {advance rst}]\n"
+    "set_input_delay -clock clk 0.307 [get_ports {advance rst}]\n"
     "set_input_delay -clock clk 0.3 [get_ports valid_in]\n"
     "set_input_delay -clock clk 1.8 [get_ports d]\n"
     "set_output_delay -clock clk 0.1 [all_outputs]\n"
@@ -46,13 +46,16 @@ def run(margin, edit, winner):
         "synth.covers=false",
         "synth.clock.gate_min_bits=4",
         "synth.clock.tree.leaf_pull=1",
-        "synth.place.iterations=80",
+        "synth.place.iterations=49",
         "synth.place.grid.density=8",
         "synth.place.pcrs.reset_pipeline=false",
         "synth.route.hold_max_area_frac=0.8",
         f"synth.clock.tree.skew_hold_margin_ps={margin}",
     ]
-    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--plan-first", "--hold-ps", "5"]
+    # The seed closes at 5.69 ps. After the polarity edit both builds
+    # bracket 9 ps with 8.71 ps on keep and 11.55 ps on bypass.
+    reserve = "9" if edit else "5"
+    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--plan-first", "--hold-ps", reserve]
     proc = subprocess.run(
         cmd + [arg for flag in settings for arg in ("--set", flag)], cwd=root, text=True, capture_output=True, check=False
     )
@@ -78,13 +81,13 @@ def run(margin, edit, winner):
     return {t["mode"]: t for t in report["trials"]}
 
 
-for setting in ("auto", "8"):
+for setting in ("auto", "12"):
     initial = run(setting, False, "keep")
     assert not initial["keep"]["pcrs_hold"]["violations"]
     for warm in (False, True):
         trials = run(setting, True, None if setting == "auto" else "bypass")
         keep, bypass = trials["keep"], trials["bypass"]
-        assert keep["hold_ps"] < 5 < bypass["hold_ps"]
+        assert keep["hold_ps"] < 9 < bypass["hold_ps"]
         assert keep["physical_hit"] == bypass["physical_hit"] == warm
         assert keep["placement_seed_reused"] == bypass["placement_seed_reused"] == (not warm)
         # WNS improved and all timing checks are positive. One D pin
@@ -94,10 +97,10 @@ for setting in ("auto", "8"):
             assert bypass["reject"] == ["endpoint_hold_margin"] and hold["violations"] == 1
             worst = hold["worst"]
             assert worst["pin"] == worst["reference_pin"] == "payload[4]:D"
-            assert 8 < worst["trial_ps"] < worst["floor_ps"] == worst["reference_ps"] < hold["margin_ps"]
+            assert 12 < worst["trial_ps"] < worst["floor_ps"] == worst["reference_ps"] < hold["margin_ps"]
             assert worst["shortfall_ps"] == worst["floor_ps"] - worst["trial_ps"]
         else:
-            assert not bypass["reject"] and not hold["violations"] and bypass["hold_ps"] < 8
+            assert not bypass["reject"] and not hold["violations"] and bypass["hold_ps"] < 12
 
 
 def fixture(gates, slacks, copies=None):

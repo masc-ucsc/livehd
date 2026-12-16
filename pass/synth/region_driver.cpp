@@ -559,20 +559,11 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
     if (!g || graph_region_opts_.contains(g.get())) {
       continue;
     }
-    graph_ware_policy_.emplace(g.get(), ware_policy(*g, {startup_opts_.ware_arith, startup_opts_.ware_cmp, startup_opts_.ware_shift}));
     graph_region_opts_.emplace(g.get(), graph_region_options(*g));
   }
 }
 
 bool Region_driver::apply_region_overrides(const livehd::partition::Region_body& rb, Backend_overrides& overrides) {
-  auto policy_it = graph_ware_policy_.find(rb.src);
-  if (policy_it == graph_ware_policy_.end()) {
-    policy_it = graph_ware_policy_.emplace(rb.src, ware_policy(*rb.src, {opts_.ware_arith, opts_.ware_cmp, opts_.ware_shift})).first;
-  }
-  const auto policy = policy_it->second;
-  opts_.ware_arith = policy.arith;
-  opts_.ware_cmp = policy.cmp;
-  opts_.ware_shift = policy.shift;
   bool flow_overridden = false;
   auto apply = [&](const Region_opts& ro, std::string_view src) {
     if (ro.ware.has_value()) {
@@ -974,7 +965,6 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
           worker->incr_ = incr_;
           worker->region_opts_cli_ = region_opts_cli_;
           worker->graph_region_opts_ = graph_region_opts_;
-          worker->graph_ware_policy_ = graph_ware_policy_;
           worker->design_state_bits_ = design_state_bits_;
           worker->derived_ports_ = derived_ports_;
           worker->instantiated_ = instantiated_;
@@ -1163,7 +1153,7 @@ std::string tune_key(const partition::Region_body& rb, const Driver_options& opt
   // Equal arithmetic cones can belong to differently constrained regions.
   // The ID alone is not semantic, but ware/flow/load are part of the policy:
   // a selected implementation must never leak into a disabled sibling.
-  recipe += std::format("|ware={}/{}/{}/{}|flow={}|load={}", options.ware, options.ware_arith, options.ware_cmp, options.ware_shift, flow, load);
+  recipe += std::format("|ware={}|flow={}|load={}", options.ware, flow, load);
   for (const auto& hint : hints) {
     recipe += hint;
   }
@@ -1336,8 +1326,8 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     }
   }
   // Resolve and record eligible products even on a hit in the region cache.
-  // Coarse coloring keeps operators inline (ware_arith=false). Inline
-  // products are still eligible unless the region or source pins them.
+  // Operators map with the logic of their color. Inline products are
+  // eligible unless the region or source pins them.
   if (opts_.select_csa && opts_.auto_multiplier && opts_.ware && opts_.multiplier == arith::Mult_kind::tdm
       && automatic_product(rb) && opts_.select_csa(rb.module_name)) {
     opts_.multiplier = arith::Mult_kind::csa;
@@ -1978,10 +1968,9 @@ void Region_driver::remember_ware(const livehd::partition::Region_body& rb, cons
       const auto v = synth_attr::get(hints, key);
       return !v.empty() && v != "auto";
     };
-    w.add |= options.auto_adder && !pinned("adder")
-             && ((options.ware_arith && op == Ntype_op::Sum) || (options.ware_cmp && (op == Ntype_op::LT || op == Ntype_op::GT)));
-    w.mult |= options.ware_arith && options.auto_multiplier && !pinned("multiplier") && op == Ntype_op::Mult;
-    w.barrel |= options.ware_shift && options.auto_barrel && !pinned("barrel") && (op == Ntype_op::SHL || op == Ntype_op::SRA);
+    w.add |= options.auto_adder && !pinned("adder") && (op == Ntype_op::Sum || op == Ntype_op::LT || op == Ntype_op::GT);
+    w.mult |= options.auto_multiplier && !pinned("multiplier") && op == Ntype_op::Mult;
+    w.barrel |= options.auto_barrel && !pinned("barrel") && (op == Ntype_op::SHL || op == Ntype_op::SRA);
   }
   if ((!w.add && !w.mult && !w.barrel) || (options.large_ge && ge >= options.large_ge)) {
     return;

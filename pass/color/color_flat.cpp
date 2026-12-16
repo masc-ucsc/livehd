@@ -3,15 +3,11 @@
 #include "color_flat.hpp"
 
 #include <print>
+#include <utility>
 
 namespace livehd::color {
 
-Color_flat::Color_flat(Color_opts opts_) : opts(opts_) {
-  // "One color for everything" is incompatible with the per-region continuous
-  // split, so force it off regardless of how the driver was invoked (keeps
-  // direct callers -- e.g. unit tests -- honest too).
-  opts.continuous = false;
-}
+Color_flat::Color_flat(Color_opts opts_) : opts(std::move(opts_)) {}
 
 void Color_flat::label(hhds::Graph* g) {
   Node2Id node2id;
@@ -22,7 +18,7 @@ void Color_flat::label(hhds::Graph* g) {
     node2id[n] = 1;  // single region for the whole def
   }
 
-  int n_colors = apply_coloring(g, node2id, opts, opts.sizes);
+  int n_colors = apply_coloring(g, node2id, opts.sizes);
   if (opts.verbose) {
     std::print(stderr, "[color.flat] {} -> {} color\n", g->get_name(), n_colors);
   }

@@ -165,6 +165,7 @@ std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Ba
     // Follow the tree inside the cut to a mapped consumer, transporting
     // the phase through any unary stages. Never infer a multi-input root.
     if (lit == tmap::Map_result::kNoRoot) {
+      bool clash = false;
       std::vector<int> phase(cut.leaves.size() + cut.inputs.size(), -1);
       phase[i] = 0;
       for (unsigned k = 0; k < cut.inputs.size(); ++k) {
@@ -177,14 +178,15 @@ std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Ba
               continue;
             }
             const auto candidate = seed.inputs[*at][pos] ^ static_cast<uint32_t>(polarity);
-            if (lit != tmap::Map_result::kNoRoot && candidate != lit) {
-              return {};
-            }
+            clash |= lit != tmap::Map_result::kNoRoot && candidate != lit;
             lit = candidate;
           }
         } else if (pins.size() == 1 && phase[pins[0]] >= 0 && (cells.cells().is_identity(inst.gate) || cells.cells().is_inverter(inst.gate))) {
           phase[cut.leaves.size() + k] = phase[pins[0]] ^ int(cells.cells().is_inverter(inst.gate));
         }
+      }
+      if (clash) {
+        lit = tmap::Map_result::kNoRoot;
       }
     }
     // A post-cover buffer can itself be the entire cut. With no mapped
@@ -199,6 +201,12 @@ std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Ba
       }
     }
     if (lit == tmap::Map_result::kNoRoot || lit / 2 >= seed.subject_size()) {
+      // A cell that sizing or fanout added after the cover, in front of a cone that has no mapped gate. Its name in this
+      // structure identifies it. The exact truth of the live cone is checked on every install in any case.
+      if (gu::type_op_of(node) == Ntype_op::Sub && !name.empty() && !seed.structure.empty()) {
+        keys.push_back(std::format("cell/{}/{}/{}/{}", seed.structure, node.get_subnode_io()->get_name(), name, port));
+        continue;
+      }
       return {};
     }
     keys.push_back(std::format("seed/{}/{}/{}/{}", seed.structure, lit, name, port));
@@ -206,7 +214,8 @@ std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Ba
   return keys;
 }
 
-bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_library& cells, unsigned revision, const Backseed* seed, const Backseed* source) {
+bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_library& cells, unsigned revision, const Backseed* seed, const Backseed* source,
+             std::vector<std::string>* found_support) {
   auto io = library.find_io(edit.module);
   if (!io || !io->get_graph() || edit.cone.empty()) {
     return false;
@@ -293,7 +302,12 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
       return false;
     }
     auto keys = link ? crossing_support(*cut, edit, *source, *seed, cells, link->in) : support_keys(*cut, edit, *seed, cells);
-    if (keys != edit.support) {
+    if (found_support) {
+      if (keys.size() != r.variables) {
+        return false;
+      }
+      *found_support = std::move(keys);
+    } else if (keys != edit.support) {
       return false;
     }
   }

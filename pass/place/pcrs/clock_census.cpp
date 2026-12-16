@@ -8,11 +8,13 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <tuple>
 
 #include "hhds/attrs/srcid.hpp"
 #include "pass/liberty/liberty_dff.hpp"
 #include "pass/timing/bind_graph.hpp"
+#include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 
@@ -362,6 +364,27 @@ class Census {
   // Snapshot the mapped side before the tree adds or moves gates. Record
   // ungated state too, so restoring a clock never loses its D obligation.
   void write_state(Writer& w) const {
+    // A region change can move a flop into the top, where its instance
+    // name can collide with its own output. Record only direct Q-to-port
+    // connections so the physical audit can check both ends of a rename.
+    w.Key("state_outputs");
+    w.StartArray();
+    for (const auto& port : net.ports()) {
+      if (port.input || port.internal) {
+        continue;
+      }
+      const auto pin = driver(net.pin(port.cell, 0));
+      if (pin == no_index || masters[net.type_of(net.cell_of(pin))].kind != Master::Kind::flop) {
+        continue;
+      }
+      w.StartObject();
+      w.Key("port");
+      w.String(port.name.c_str());
+      w.Key("driver");
+      w.String(label(pin).c_str());
+      w.EndObject();
+    }
+    w.EndArray();
     w.Key("mapped_state");
     w.StartArray();
     for (uint32_t cell = 0; cell < net.cells(); ++cell) {
@@ -800,5 +823,45 @@ std::string clock_census(hhds::Graph& top, const std::string& text) {
   }
   const auto usable = gate_masters > dont_use ? liberty::scan_icg_cells_text(text) : std::vector<liberty::Icg_cell>{};
   return Census(graph, roles, constants, regions).json(top.get_name(), gate_masters, dont_use, usable);
+}
+
+std::map<std::string, std::string> fixed_output_names(const std::string& report, const std::string& seed) {
+  rapidjson::Document frame, census;
+  if (frame.Parse(seed.c_str()).HasParseError() || !frame.IsObject()) {
+    throw std::invalid_argument("invalid fixed output map");
+  }
+  std::map<std::string, std::string> drivers, forward, reverse;
+  for (const auto& pair : frame.GetObject()) {
+    if (!pair.value.IsString() || !pair.name.GetStringLength() || std::string_view(pair.name.GetString()).size() != pair.name.GetStringLength()
+        || !drivers.emplace(pair.name.GetString(), pair.value.GetString()).second) {
+      throw std::invalid_argument("invalid or duplicate fixed output");
+    }
+    const std::string_view driver(pair.value.GetString());
+    const auto colon = driver.rfind(':');
+    if (driver.size() != pair.value.GetStringLength() || colon == std::string_view::npos || colon == 0 || colon + 1 == driver.size()) {
+      throw std::invalid_argument("expected instance:pin for fixed output");
+    }
+  }
+  census.Parse(report.c_str());
+  for (const auto& row : census["state_outputs"].GetArray()) {
+    const auto it = drivers.find(row["port"].GetString());
+    if (it == drivers.end()) {
+      continue;
+    }
+    const std::string current(row["driver"].GetString());
+    const auto& prior = it->second;
+    const auto pin = current.rfind(':');
+    const auto terminal = prior.rfind(':');
+    if (pin == std::string::npos || current.substr(pin) != prior.substr(terminal)) {
+      continue;
+    }
+    const auto from = current.substr(0, pin);
+    const auto to = prior.substr(0, terminal);
+    if (forward.emplace(from, to).first->second != to || reverse.emplace(to, from).first->second != from) {
+      throw std::invalid_argument("inconsistent fixed flop output connections");
+    }
+  }
+  std::erase_if(forward, [](const auto& pair) { return pair.first == pair.second; });
+  return forward;
 }
 }  // namespace livehd::pcrs

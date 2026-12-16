@@ -17,24 +17,19 @@ namespace livehd::synth {
 // changes a result); filled by build_ware_modules, one entry per distinct line.
 std::vector<hhds::Source_span> ware_sites(std::string_view module);
 
-struct Ware_policy {
-  bool arith = true;
-  bool cmp = true;
-  bool shift = true;
-};
-// Persisted pass.color options, independent of the stop_* boundary controls.
-Ware_policy ware_policy(const hhds::Graph& graph, Ware_policy fallback = {});
 // A direct mapper can request only the arithmetic operators it can bind,
 // including small sums below the generic exploration threshold. The recipe is part
 // of the module's identity: equal shapes with equal recipes share one module. The
 // instance name identifies the operation in the mapped hierarchy.
 struct Direct_ware {
   std::string recipe, instance;
+  bool source = false;  // the operation's own ::[synth.ware.direct] chose it: its other source pins do not keep it in place
 };
 using Direct_arithmetic = std::function<std::optional<Direct_ware>(const hhds::Node_class&)>;
 // The recipe build_ware_modules recorded on a module, empty without one.
 std::string ware_recipe(const hhds::Graph& module);
-// Specialize arithmetic definitions by all operand/result widths and signs.
+// Move each large operator (adders, multipliers, dividers, wide comparisons and runtime shifts, or what `direct` accepts)
+// into a module of its own, specialized by all operand/result widths and signs.
 // Constants and source section options belong to the specialization as well.
 // The section COLOR is part of the identity only for a color with its own
 // options (an embedded coloring_info region_opts entry, or one listed in
@@ -48,7 +43,6 @@ std::string ware_recipe(const hhds::Graph& module);
 // the mapper sees the constants the module boundary would otherwise hide (only when at
 // least an eighth of the operand's bits are provably 0). The
 // cleared-bit pattern is part of the module's identity.
-std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Ware_policy fallback = {},
-                                                             const std::set<int>& option_colors = {}, bool zero_bits = false,
-                                                             const Direct_arithmetic& direct = {});
+std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, const std::set<int>& option_colors = {},
+                                                             bool zero_bits = false, const Direct_arithmetic& direct = {});
 }  // namespace livehd::synth

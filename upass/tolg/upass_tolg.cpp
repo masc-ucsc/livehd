@@ -3717,7 +3717,7 @@ private:
   livehd::synth_attr::Policy frame_call_;
   // Keys that only mean something on particular operations (a key with a
   // membership meaning is never "unused").
-  static bool synth_key_needs_op(const std::string& key) { return !(key == "color" || key == "grow" || key == "ware" || key == "abc" || key == "delay"); }
+  static bool synth_key_needs_op(const std::string& key) { return !(key == "color" || key == "ware" || key == "abc" || key == "delay"); }
   void warn_unused_synth(const std::string& key, const livehd::synth_attr::Hint& hint, std::string_view srcid, std::string_view where) {
     auto d = locate_srcid(srcid, livehd::diag::Severity::warning, "synth-attr-unused", "unsupported",
                           std::format("synth.{}={} has no effect: nothing in {} is a {}", key, hint.value, where,
@@ -4340,11 +4340,11 @@ private:
           Synth_frame frame{cur_synth_, frame_call_, std::move(used_synth_), cur_srcid_, scope};
           used_synth_.clear();
           // What a Sub instance would carry from its surroundings: membership
-          // (color/grow, and the path an enclosing inlined call already built).
+          // (color, and the path an enclosing inlined call already built).
           // Operation pins (adder, ...) stay in cur_synth_ and apply to the
           // spliced cells, which are lexically part of this scope.
           livehd::synth_attr::Policy ambient;
-          for (const auto* key : {"color", "grow", "preroute_exclude", "_path"}) {
+          for (const auto* key : {"color", "preroute_exclude", "_path"}) {
             if (auto it = cur_synth_.find(key); it != cur_synth_.end()) {
               ambient.emplace(*it);
             }

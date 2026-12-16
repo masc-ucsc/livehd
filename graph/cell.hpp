@@ -324,8 +324,8 @@ public:
   //
   // WHY parity rather than "adds below a split point": the split point would
   // have to be stored somewhere or recomputed, and every graph->graph copy that
-  // preserves pids (legalize, flatten, inline_sub, occurrence materialize,
-  // color_reduce) would have to preserve it too. Parity is carried by the pid
+  // preserves pids (legalize, flatten, inline_sub, occurrence materialize)
+  // would have to preserve it too. Parity is carried by the pid
   // itself, so a copy that preserves pids preserves the bank for free.
   //
   // The NAME of a banked sink is its BANK's name ("as"/"bs") for every pid in

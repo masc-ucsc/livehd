@@ -1212,20 +1212,19 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
   // Extract before partitioning: a lowered memory remains a named instance,
   // even when its parent is flattened. The child body comes from cgen RTL.
-  livehd::synth::Ware_policy ware_policy;
-  for (const auto& graph : scratch_graphs) {
-    if (graph && graph->get_name() == top) {
-      ware_policy = livehd::synth::ware_policy(*graph);
-      break;
+  // An operator maps with the logic of its color. It gets a module of its own
+  // only when something works on that module: the ware trials, which compare
+  // its architectures, or the replay of their stored choices.
+  const auto extract_ware = [&]() -> std::vector<std::shared_ptr<hhds::Graph>> {
+    if (!opts.ware_trials && !opts.tune_store->has_decisions()) {
+      return {};
     }
-  }
-  opts.ware_arith = ware_policy.arith;
-  opts.ware_cmp = ware_policy.cmp;
-  opts.ware_shift = ware_policy.shift;
-  std::set<int> option_colors;
-  for (const auto& [color, ro] : region_opts) {
-    option_colors.insert(color);
-  }
+    std::set<int> option_colors;
+    for (const auto& [color, ro] : region_opts) {
+      option_colors.insert(color);
+    }
+    return livehd::synth::build_ware_modules(scratch_graphs, option_colors, ware_zero_bits);
+  };
   // Order matters only for memory_prune_reads: it reads the shapes that feed a
   // memory's ports (a cprop `cond * lanes` enable, a constant lane pattern),
   // which a ware extraction would turn into an opaque instance. Without it the
@@ -1234,9 +1233,9 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   std::vector<std::shared_ptr<hhds::Graph>> memory_modules, ware_modules;
   if (memory_prune_reads) {
     memory_modules = livehd::synth::build_memory_modules(scratch_graphs, opts.memory_fold, opts.memory_max_bits, &memory_table, true);
-    ware_modules = livehd::synth::build_ware_modules(scratch_graphs, ware_policy, option_colors, ware_zero_bits);
+    ware_modules = extract_ware();
   } else {
-    ware_modules = livehd::synth::build_ware_modules(scratch_graphs, ware_policy, option_colors, ware_zero_bits);
+    ware_modules = extract_ware();
     memory_modules = livehd::synth::build_memory_modules(scratch_graphs, opts.memory_fold, opts.memory_max_bits, &memory_table);
   }
   resolve_graphs.insert(resolve_graphs.end(), ware_modules.begin(), ware_modules.end());

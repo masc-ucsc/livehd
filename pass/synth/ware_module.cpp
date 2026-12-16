@@ -31,21 +31,6 @@ namespace {
 constexpr std::string_view kRecipeMark = "/recipe:";
 }
 
-Ware_policy ware_policy(const hhds::Graph& graph, Ware_policy policy) {
-  const auto doc = coloring_info::read(graph);
-  if (const auto* params = coloring_info::member(doc, "params")) {
-    const auto read = [&](const char* key, bool& setting) {
-      if (const auto* value = coloring_info::member(*params, key); value && value->IsBool()) {
-        setting = value->GetBool();
-      }
-    };
-    read("ware_arith", policy.arith);
-    read("ware_cmp", policy.cmp);
-    read("ware_shift", policy.shift);
-  }
-  return policy;
-}
-
 namespace {
 std::mutex g_sites_mutex;
 std::map<std::string, std::vector<hhds::Source_span>> g_sites;
@@ -120,31 +105,29 @@ std::string describe_affine(const Affine_amount& a) {
   return d;
 }
 
-std::string family(const hhds::Node_class& node, const Ware_policy& policy, bool direct = false) {
+std::string family(const hhds::Node_class& node, bool direct) {
   const auto op = gu::type_op_of(node);
   int width = 0;
   for (auto out_pin : node.out_sorted_pins()) {  // widest driver pin; consumers do not matter
     width = std::max(width, gu::bits_of(out_pin));
   }
-  if (policy.arith) {
-    if (op == Ntype_op::Sum && (direct || width > 8)) {
-      return "sum";
-    }
-    if (op == Ntype_op::Mult) {
-      return "mult";
-    }
-    if (op == Ntype_op::Div) {
-      return "div";
-    }
+  if (op == Ntype_op::Sum && (direct || width > 8)) {
+    return "sum";
   }
-  if (policy.cmp && (op == Ntype_op::LT || op == Ntype_op::GT)) {
+  if (op == Ntype_op::Mult) {
+    return "mult";
+  }
+  if (op == Ntype_op::Div) {
+    return "div";
+  }
+  if (op == Ntype_op::LT || op == Ntype_op::GT) {
     for (auto in_pin : node.inp_sorted_pins()) {
       if (gu::bits_of(in_pin.get_driver_pin()) > 8) {
         return op == Ntype_op::LT ? "lt" : "gt";
       }
     }
   }
-  if (policy.shift && width > 8 && (op == Ntype_op::SHL || op == Ntype_op::SRA)) {
+  if (width > 8 && (op == Ntype_op::SHL || op == Ntype_op::SRA)) {
     auto amount = gu::get_driver_of_sink_name(node, "b");
     auto value = gu::get_driver_of_sink_name(node, "a");
     if (!amount.is_invalid() && !amount.is_const() && !value.is_const()) {
@@ -156,15 +139,10 @@ std::string family(const hhds::Node_class& node, const Ware_policy& policy, bool
 
 // Keep just this section's mapping options, not graph counts, source names or
 // neighboring colors. Unrelated edits must not rename a width specialization.
-std::string section_info(hhds::Graph& graph, int color, Ware_policy policy) {
+std::string section_info(hhds::Graph& graph, int color) {
   rapidjson::Document info;
   info.SetObject();
   auto& alloc = info.GetAllocator();
-  rapidjson::Value params(rapidjson::kObjectType);
-  params.AddMember("ware_arith", policy.arith, alloc);
-  params.AddMember("ware_cmp", policy.cmp, alloc);
-  params.AddMember("ware_shift", policy.shift, alloc);
-  info.AddMember("params", params, alloc);
   const auto source = coloring_info::read(graph);
   if (const auto* regions = coloring_info::member(source, "region_opts")) {
     const auto key = std::to_string(color);
@@ -180,8 +158,8 @@ std::string section_info(hhds::Graph& graph, int color, Ware_policy policy) {
   return {buffer.GetString(), buffer.GetSize()};
 }
 
-std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class& node, const std::string& kind, Ware_policy policy,
-                                     const std::set<int>& option_colors, bool zero_bits, const Direct_ware& direct) {
+std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class& node, const std::string& kind, const std::set<int>& option_colors,
+                                     bool zero_bits, const Direct_ware& direct) {
   // Sink-port ascending by contract (the pin chain is kept sorted), which is the
   // whole of the order now. The sort_drivers_within_pin call that used to follow
   // is GONE: it imposed a deterministic order on the SEVERAL DRIVERS OF ONE SINK
@@ -260,7 +238,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   // NUMBER (unstable across edits); the body keeps the first color, which by
   // construction has no override either.
   const auto color = gu::node_color_of(node);
-  const auto info = section_info(parent, color, policy);
+  const auto info = section_info(parent, color);
   if (info.find("\"region_opts\"") != std::string::npos || option_colors.contains(color)) {
     descriptor += std::format("/color:{}", color);
   }
@@ -428,14 +406,13 @@ std::string ware_recipe(const hhds::Graph& module) {
   return at == std::string::npos ? std::string{} : descriptor.substr(at + kRecipeMark.size());
 }
 
-std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Ware_policy fallback,
-                                                             const std::set<int>& option_colors, bool zero_bits, const Direct_arithmetic& direct) {
+std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, const std::set<int>& option_colors,
+                                                             bool zero_bits, const Direct_arithmetic& direct) {
   std::vector<std::shared_ptr<hhds::Graph>> modules;
   for (const auto& graph : graphs) {
     if (!graph || graph->get_input_node().attr(attrs::ware_module).has()) {
       continue;
     }
-    auto policy = ware_policy(*graph, fallback);
     // Shifts first: a word select's amount chain (`(index << 6) + 64`) may
     // hold a wide Sum that is itself a ware family. Enclosed first, that Sum
     // became an opaque instance and the shift's affine amount was lost -- the
@@ -462,20 +439,22 @@ std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<s
           }
           choice = std::move(*wanted);
         }
-        auto kind = family(node, policy, bool(direct));
+        auto kind = family(node, bool(direct));
         // Keep source-selected operations in their region: sharing an extracted
         // implementation would erase per-operation pins and explicit membership.
         // Only a policy that says something about THIS operation counts: a module
         // default such as `synth.multiplier` is stamped on every node, and must
         // not stop an unrelated shifter or comparator from being extracted
         // (br_mux_bin: 913 cells plain, 5627 once any attribute was present).
-        if (const auto a = node.attr(attrs::synth_policy); a.has() && !kind.empty()) {
+        if (choice.source) {
+          // ::[synth.ware.direct] on this operation asked for the generated circuit.
+        } else if (const auto a = node.attr(attrs::synth_policy); a.has() && !kind.empty()) {
           const auto hints = synth_attr::read(a.get());
           const auto has = [&](std::string_view key) {
             const auto it = hints.find(std::string(key));
             return it != hints.end() && !it->second.value.empty() && it->second.value != "auto";
           };
-          bool pinned = has("color") || has("grow") || has("ware") || has("abc") || has("delay");
+          bool pinned = has("color") || has("ware") || has("abc") || has("delay");
           if (kind == "sum" || kind == "div" || kind == "lt" || kind == "gt") {
             pinned = pinned || has("adder") || has("block_size");
           } else if (kind == "mult") {
@@ -494,7 +473,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<s
         }
       }
       for (const auto& [node, kind, choice] : nodes) {
-        auto child = enclose(*graph, node, kind, policy, option_colors, zero_bits, choice);
+        auto child = enclose(*graph, node, kind, option_colors, zero_bits, choice);
         if (std::find(modules.begin(), modules.end(), child) == modules.end()) {
           modules.push_back(child);
         }

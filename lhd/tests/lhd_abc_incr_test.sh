@@ -200,7 +200,8 @@ lec_gate() {  # $1 = net tag, $2 = lg tag, $3 = label
 # this fixture from 8 regions to 2). What this test is about is the hit/miss
 # SPLIT, so `N` is read from the cold run and every later count is expressed
 # against it. The invariants: cold = all miss, warm = all hit, and a one-def
-# edit = exactly TWO misses (specialized adder plus its wrapper).
+# edit = exactly one miss for ABC (the edited color) and two for the USYN
+# technology map (the combiner plus its wrapper).
 #
 # MAPPER=usyn follows the same (default, abc-cut) coloring: pass.usyn's
 # flatten=auto keeps its regions, and the register-to-register USYN profile
@@ -307,16 +308,16 @@ else
 fi
 
 # --- 3. edit top's combiner; sequential child logic must still hit ----------
-# Specializing the new constant changes the ware definition AND the wrapper's
-# callee identity. Both must miss; the unrelated sequential region must hit.
+# ABC maps the adder with its color: only that region misses. USYN's technology
+# map also holds the wrapper, whose callee identity changed.
 # The recompile reallocates every nid; the child defs' regions must hit anyway.
 sed 's/o = a + b/o = a + b + 1/' "$FIX" > "$W/dut.prp"
 grep -q "o = a + b + 1" "$W/dut.prp" || fail "edit did not apply"
 compile_and_color lg1
 abc_incr lg1 net2
 if [ "$MAPPER" = abc ]; then
-  expect_incr "$((N - 2))" 2 "top-only edit"
-  expect_resynth "$N" 2 "top-only edit"
+  expect_incr "$((N - 1))" 1 "top-only edit"
+  expect_resynth "$N" 1 "top-only edit"
   [ "$(incr_field abc_started)" = 1 ] || fail "adder edit did not start ABC"
 else
   # Technology-map tier: the re-selected combiner region and the wrapper whose
@@ -333,7 +334,7 @@ else
   python3 -c 'import json, sys; assert not json.load(open(sys.argv[1]))["regions"][-1]["cache_reused"]' "$NATIVE" \
     || fail "top-only edit: the native miss was not the last (edited combiner) region"
 fi
-lec_gate net2 lg1 "edited design ($((N - 2)) cached + 2 fresh regions)"
+lec_gate net2 lg1 "edited design (cached and fresh regions)"
 
 # --- 4. the edited design is now cached too ----------------------------------
 abc_incr lg1 net3

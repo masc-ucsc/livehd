@@ -197,7 +197,8 @@ Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Ma
     const auto& covers = *limits.covers;
     reference = covers.base.area;
     reference_buffer_area = covers.base.buffer_area;
-    initial = measure(top);
+    const bool same = spread(standard_area(timing.bound()) + (in.virtual_data_limits ? timing.engine().virtual_buffer_area() : 0)) == 1;
+    initial = same && !geometry ? capture() : measure(top);
     const auto& timed = covers.winner ? *covers.winner : covers.base;
     if (!same_cover(timed, initial)) {
       throw std::runtime_error("published backward seed differs from the timed cover: " + first_difference(timed, initial));
@@ -207,8 +208,49 @@ Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Ma
   initial = capture();
   reference = initial.area;
   reference_buffer_area = initial.buffer_area;
-  if (measure(top) != initial) {
-    throw std::runtime_error("backward seed timing changed on no-edit rebind");
+}
+
+double Timer::spread(double area) const {
+  if (reference <= 0) {
+    return 1;
+  }
+  const double ratio = area / reference;
+  return std::abs(ratio - 1) <= options.respace ? 1 : ratio;
+}
+
+void Timer::space(fast::Wire_model& wires) const {
+  const auto [load, delay] = spacing();
+  if (scale == 1) {
+    return;
+  }
+  for (auto& c : wires.net_cap_ff) {
+    c *= load;
+  }
+  for (auto& d : wires.sink_delay_ps) {
+    d *= delay;
+  }
+  for (auto& d : wires.sink_slew_ps) {
+    d *= delay;
+  }
+}
+
+Score Timer::respace(double factor, Loads loads) {
+  ++stats.calls;
+  scale = factor;
+  timing.evaluate([&](const fast::Bound_graph&, fast::Wire_model& wires) { space(wires); });
+  return capture(loads);
+}
+
+void Timer::each_endpoint(const std::function<void(uint32_t, const std::string&)>& visit) const {
+  const auto& b = timing.bound();
+  const auto& nl = *b.netlist;
+  std::map<uint32_t, std::string_view> ports;
+  for (const auto& p : nl.ports()) {
+    ports.emplace(p.cell, p.name);
+  }
+  for (const auto pin : const_cast<fast::Synth_timing&>(timing).engine().endpoint_pins()) {
+    const auto c = nl.cell_of(pin);
+    visit(pin, b.cell_node[c].is_valid() ? std::format("{}:{}", b.name(c), nl.pin_type(pin).name) : std::format("port:{}", ports.at(c)));
   }
 }
 
@@ -236,13 +278,7 @@ Score Timer::capture(Loads loads) {
   s.unclocked = rep.unclocked_endpoints + rep.unclocked_flops;
   s.violations = rep.slew_violations + rep.capacitance_violations + rep.fanout_violations;
   s.electrical = rep.electrical_excess;
-  std::map<uint32_t, std::string> ports;
-  for (const auto& p : nl.ports()) {
-    ports.emplace(p.cell, p.name);
-  }
-  for (const auto pin : e.endpoint_pins()) {
-    const auto c = nl.cell_of(pin);
-    const auto name = b.cell_node[c].is_valid() ? std::format("{}:{}", b.name(c), nl.pin_type(pin).name) : "port:" + ports.at(c);
+  each_endpoint([&](uint32_t pin, const std::string& name) {
     auto [at, fresh] = s.endpoints.try_emplace(name, Endpoint{e.endpoint_setup_slack(pin), e.hold_slack(pin), {}, {}});
     if (!fresh) {
       throw std::runtime_error("ambiguous backward timing endpoint " + name);
@@ -256,7 +292,7 @@ Score Timer::capture(Loads loads) {
         at->second.required.push_back(e.required(pin, 0, t, group));
       }
     }
-  }
+  });
   const auto limits = tmap::fanout_limits(b, options.max_fanout);
   const auto roles = tmap::fanout_roles(b, fanout, cells, gate);
   for (uint32_t n = 0; n < nl.nets(); ++n) {
@@ -382,14 +418,14 @@ std::optional<Timer::Rank> Timer::split_rank(uint32_t cell, std::span<const uint
     changed[copy].assign(moved.begin(), moved.end());
     if (in.wire.active()) {
       const auto wires = fast::star_wire(nl, in.wire);
-      const double scale = reference > 0 ? area / reference : 1;
+      const double factor = spread(area);
       for (const auto& [driver, pins] : changed) {
         auto n = nl.net_of(driver);
         std::vector<float> delays;
         for (auto p : pins) {
-          delays.push_back(wires.sink_delay_ps[p] * scale * (1 + options.quadratic * (scale - 1)));
+          delays.push_back(wires.sink_delay_ps[p] * factor * (1 + options.quadratic * (factor - 1)));
         }
-        engine.set_net_wire(n, std::array{static_cast<float>(wires.net_cap_ff[n] * scale)}, pins, delays, delays);
+        engine.set_net_wire(n, std::array{static_cast<float>(wires.net_cap_ff[n] * factor)}, pins, delays, delays);
       }
     }
     Rank result{engine.wns(), engine.tns()};
@@ -405,34 +441,30 @@ std::optional<Timer::Rank> Timer::split_rank(uint32_t cell, std::span<const uint
 Score Timer::measure(hhds::Graph& top, double scale_area, Loads loads) {
   ++stats.calls;
   fanout = {};
-  double buffer_area = reference_buffer_area;
   const auto adjust = [&](const fast::Bound_graph& b, fast::Wire_model& wires) {
     if (geometry) {
       geometry->apply(b, wires, scale_area > 0);
       return;
     }
-    if (reference <= 0) {
-      return;
-    }
-    const double s = (scale_area > 0 ? scale_area : standard_area(b) + buffer_area) / reference;
-    const double delay = s * (1 + options.quadratic * (s - 1));
-    for (auto& c : wires.net_cap_ff) {
-      c *= s;
-    }
-    for (auto& d : wires.sink_delay_ps) {
-      d *= delay;
-    }
-    for (auto& d : wires.sink_slew_ps) {
-      d *= delay;
-    }
+    space(wires);
   };
-  timing.rebind(top, in, adjust, &fanout);
-  // One correction for a different buffer budget. The first pass used the
-  // seed's buffer area. Evaluate from fresh unscaled wires both times.
-  if (in.virtual_data_limits && !geometry && scale_area <= 0 && timing.engine().virtual_buffer_area() != buffer_area) {
-    ++stats.calls;
-    buffer_area = timing.engine().virtual_buffer_area();
-    timing.evaluate(adjust);
+  // The first pass uses the seed's buffer area.
+  timing.rebind(
+      top, in,
+      [&](const fast::Bound_graph& b, fast::Wire_model& wires) {
+        scale = geometry ? 1 : spread(scale_area > 0 ? scale_area : standard_area(b) + reference_buffer_area);
+        adjust(b, wires);
+      },
+      &fanout);
+  // One correction for a different buffer budget. Evaluate from fresh
+  // unscaled wires both times.
+  if (in.virtual_data_limits && !geometry && scale_area <= 0) {
+    const auto actual = spread(standard_area(timing.bound()) + timing.engine().virtual_buffer_area());
+    if (actual != scale) {
+      ++stats.calls;
+      scale = actual;
+      timing.evaluate(adjust);
+    }
   }
   return capture(loads);
 }

@@ -2,6 +2,7 @@
 #include "clock_gate.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <map>
 #include <optional>
 #include <set>
@@ -534,7 +535,8 @@ struct Context {
   Clock_gate_stats& stats;
   const Admit& admit;
   std::vector<Parent_move>* moves;
-  absl::flat_hash_set<uint64_t> data_ids{};
+  // A known lane through width-preserving logic, or all lanes after mixing.
+  absl::flat_hash_map<uint64_t, std::optional<int>> data_ids{};
   bool refused = false;
 };
 
@@ -1034,6 +1036,33 @@ std::optional<Clock_gate_stats> collapse_clock_gates(std::span<const std::shared
   return stats;
 }
 
+bool Clock_gate_options::select_data_input(hhds::Graph& graph, std::string_view input) {
+  const auto io = graph.get_io();
+  if (io->has_input(input) && io->get_bits(input) == 1) {
+    data_term = graph.get_input_pin(input);
+    data_bit.reset();
+    return true;
+  }
+  const auto open = input.rfind('[');
+  if (!input.ends_with(']') || open == std::string_view::npos || open == 0) {
+    return false;
+  }
+  const auto port = input.substr(0, open);
+  const auto index = input.substr(open + 1, input.size() - open - 2);
+  if (index.empty() || (index.size() > 1 && index.front() == '0') || index.front() == '-') {
+    return false;
+  }
+  int bit = 0;
+  const auto [end, error] = std::from_chars(index.data(), index.data() + index.size(), bit);
+  if (error != std::errc{} || end != index.data() + index.size() || !io->has_input(port) || io->get_bits(port) <= 1
+      || static_cast<uint32_t>(bit) >= io->get_bits(port)) {
+    return false;
+  }
+  data_term = graph.get_input_pin(port);
+  data_bit = bit;
+  return true;
+}
+
 static std::optional<Clock_gate_stats> factor(std::span<const std::shared_ptr<hhds::Graph>> definitions, const Clock_gate_options& options, const Admit& admit,
                                               std::vector<Parent_move>* moves) {
   auto stats = moves ? std::optional<Clock_gate_stats>{Clock_gate_stats{}} : collapse_clock_gates(definitions, admit);
@@ -1080,22 +1109,46 @@ static std::optional<Clock_gate_stats> factor(std::span<const std::shared_ptr<hh
       // (including their polarity) at every level of inference. An enable
       // derived from a register's Q belongs to a different timing path.
       absl::InlinedVector<Pin, 16> pending{options.data_term};
-      ctx.data_ids.insert(pin_id(options.data_term));
+      ctx.data_ids.emplace(pin_id(options.data_term), options.data_bit);
       while (!pending.empty()) {
         const auto pin = pending.back();
         pending.pop_back();
+        const auto lane = ctx.data_ids.at(pin_id(pin));
         for (const auto& edge : pin.out_edges()) {
           if (!admit_(admit, "clock-gate-data-input")) {
             return std::nullopt;
           }
           const auto node = edge.sink.get_master_node();
-          if (!gu::is_computed_comb_op(gu::type_op_of(node))) {
+          const auto op = gu::type_op_of(node);
+          if (!gu::is_computed_comb_op(op)) {
             continue;
           }
           const auto out = node.get_driver_pin(0);
-          if (!out.is_invalid() && ctx.data_ids.insert(pin_id(out)).second) {
-            pending.push_back(out);
+          if (out.is_invalid()) {
+            continue;
           }
+          std::optional<int> next;
+          if (lane && op == Ntype_op::Get_mask && edge.sink.get_port_id() == 0) {
+            if (const auto range = gu::bit_range(node)) {
+              if (*lane < range->first || *lane >= range->second) {
+                continue;
+              }
+              next = *lane - range->first;
+            }
+          } else if (lane && (op == Ntype_op::Not || op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor) && gu::bits_of(pin) > 0
+                     && gu::bits_of(pin) == gu::bits_of(out)) {
+            next = lane;
+          }
+          // If paths reconverge at different positions or a cell mixes
+          // lanes, keep the whole term on D. Each pin widens at most once.
+          const auto [it, inserted] = ctx.data_ids.try_emplace(pin_id(out), next);
+          if (!inserted) {
+            if (!it->second || it->second == next) {
+              continue;
+            }
+            it->second.reset();
+          }
+          pending.push_back(out);
         }
       }
       for (const auto& r : regs) {
@@ -1140,11 +1193,11 @@ std::optional<Clock_gate_stats> infer_clock_gates(std::span<const std::shared_pt
 std::optional<std::vector<Parent_move>> factor_input_clocks(const std::shared_ptr<hhds::Graph>& graph, uint32_t min_bits, const Admit& admit,
                                                             std::string_view data_input) {
   std::vector<Parent_move> moves;
-  if (!graph || (!data_input.empty() && (!graph->get_io()->has_input(data_input) || graph->get_io()->get_bits(data_input) != 1))) {
+  Clock_gate_options options{.min_bits = min_bits, .depth = 1};
+  if (!graph || (!data_input.empty() && !options.select_data_input(*graph, data_input))) {
     return std::nullopt;
   }
-  const auto term = data_input.empty() ? Pin{} : graph->get_input_pin(data_input);
-  if (!factor({&graph, 1}, {.min_bits = min_bits, .depth = 1, .data_term = term}, admit, &moves)) {
+  if (!factor({&graph, 1}, options, admit, &moves)) {
     return std::nullopt;
   }
   return moves;

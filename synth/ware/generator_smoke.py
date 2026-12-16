@@ -2,6 +2,7 @@
 """Exercise both adapters with unfamiliar pin names and both arithmetic phases."""
 
 import json
+import subprocess
 import os
 import re
 from pathlib import Path
@@ -71,7 +72,7 @@ for mapper in ("usyn", "bsyn"):
     net = check(mapper, "add", "paired-add", rtl=mixed)
     assert "module __ware_sum_" in net
     check(mapper, "add", "paired-add-carry1", "pass.usyn.ware_plan=*=logic,_g_add_0=carry1", rtl=mixed)
-    check(mapper, "add", "fallback", "pass.color.ware_arith=false", rtl=mixed)
+    check(mapper, "add", "fallback", "synth.ware.direct=false", rtl=mixed)
 check("bsyn", "add", "fallback", rtl=source("add", 4).replace("a+b", "a-b"))
 
 # The frontend keeps these two output registers outside the asynchronous
@@ -85,6 +86,17 @@ check("bsyn", "rf", "register-file-binary", rtl=sync)
 masked = source("rf", 4).replace("if(we) data[a]<=d;",
                                  "begin if(we) data[a][1:0]<=d[1:0]; if(d[0]) data[a][3:2]<=d[3:2]; end")
 check("bsyn", "rf", "fallback", rtl=masked)
+
+# A source attribute decides for its own block and wins over synth.ware.direct.
+for mapper in ("usyn", "bsyn"):
+    for pin, option, expected in (("false", "synth.ware.direct=smallest", "fallback"),
+                                  ("fastest", "synth.ware.direct=false", "register-file-binary")):
+        pinned = source("rf", 4).replace("  reg [3:0] data", f'  (* \\synth.ware.direct = "{pin}" *) reg [3:0] data')
+        check(mapper, "rf", expected, option, rtl=pinned)
+    check(mapper, "add", "paired-add-carry1", "synth.ware.direct=fastest")
+refused = subprocess.run(["lhd/lhd", "synth", root / "usyn_add4_1.v", "--top", "m", "--set", "synth.ware.direct=true"],
+                         capture_output=True, text=True)
+assert refused.returncode and "smallest" in refused.stdout + refused.stderr, refused.stdout[-600:]
 
 # Force a setup miss. The physical candidate must be offered to the same
 # cover timer as ordinary recipes. Verify the graph that actually won.

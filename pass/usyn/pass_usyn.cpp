@@ -915,7 +915,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("ware_direct", "use the native physical ware generators", "false");
   m.add_label_optional("ware_over_adder", "generate adders although an adder kind is set (direct seeds)", "false");
   m.add_label_optional("ware_over_multiplier", "generate multipliers although a multiplier kind is set (direct seeds)", "false");
-  m.add_label_optional("ware_plan", "recipe of each generated operation: key=ripple|carryN|logic, comma separated, * for all others", "");
+  m.add_label_optional("ware_plan", "recipe of each generated operation: key=smallest|fastest|ripple|carryN|logic, comma separated, * for all others", "");
   m.add_label_optional("memory",
                        "false|true|auto: how the mapping step realizes a native memory. false keeps it a native block; true "
                        "lowers it to registers and decode and maps those (synth.memory=flops); auto lowers only storage within "
@@ -1360,6 +1360,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     mapping.collect_products = d.collect_products && d.auto_multiplier;
     mapping.seed_regions = d.region_opts;
     mapping.cone_plan = var.cone_plan;
+    mapping.preparation = var.preparation;
     mapping.seed_unroll = d.unroll_carry;
     mapping.seed_specialize = d.specialize;
     mapping.seed_boundary_bits = d.boundary_bits;

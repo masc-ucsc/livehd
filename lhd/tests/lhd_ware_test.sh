@@ -36,7 +36,7 @@ def run(*args):
 PROFILE = ('--set', 'synth.tune.profile=on')  # trials run only on explicit request
 
 def synth(name, src, lib, *opts):
-    j = run('synth', '--set', 'synth.mapper=abc', src, '--top', 'top', '--set', f'synth.liberty={lib}', '--set', 'synth.timing=false', '--set', 'pass.color.ware_arith=true', '--set', 'pass.color.ware_cmp=true', '--set', 'pass.color.ware_shift=true',
+    j = run('synth', '--set', 'synth.mapper=abc', src, '--top', 'top', '--set', f'synth.liberty={lib}', '--set', 'synth.timing=false',
             '--workdir', w/name, '--emit', f'verilog:{w/name}_mapped.v', '--emit-dir', f'lg:{w/name}-net', *opts)
     return j['qor']['abc']['regions']
 
@@ -80,6 +80,9 @@ def section_area():
     warm = synth('auto', src, test_lib, *PROFILE)
     assert (w/'auto_mapped.v').read_bytes() == net, 'warm result changed'
     assert trials(warm) == trials(auto)
+    # A default run replays the stored choices: the same modules and netlist, no trials.
+    replay = synth('auto', src, test_lib)
+    assert trials(replay) == 0 and (w/'auto_mapped.v').read_bytes() == net, replay
     fixed = synth('fixed', src, test_lib, '--set', 'synth.adder=rca')
     assert trials(fixed) == 0 and depth(fixed) == depth(base), fixed
     # Per-color selectors suppress searching too, including an explicit RCA.

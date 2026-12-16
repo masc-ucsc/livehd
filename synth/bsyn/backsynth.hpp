@@ -18,6 +18,7 @@ struct Options {
   uint64_t work = 4000000;
   tmap::Design_fanout_options fanout;
   double quadratic = 0.4, max_area = 0;
+  double respace = 0.01;  // area change, as a fraction, below which the wires keep their length
   bool strict = false;
   bool repair = false;          // spend at most an eighth of each search budget on a blocked cover
   double critical_band = 0.05;  // fraction of each setup budget protected above WNS, zero disables trades

@@ -556,11 +556,10 @@ and area at each stage. Separate each cell's origin from the function it now ser
 <ul>
 <li><strong>Source first.</strong> Extend the <a href="../../core/synth_policy.hpp">synthesis attribute vocabulary</a>
 so a Pyrope block marked with <code>synth.color</code> can carry a fanout rule alongside its synthesis
-options. Preserve named and numeric groups, repeated snippets, nested scopes, declaration attributes and
-<code>grow=false</code>. Follow <a href="../../lhd/tests/lhd_synth_attributes_smoke.py">the source policy tests</a>.
+options. Preserve named and numeric groups, repeated snippets, nested scopes and declaration attributes. Follow <a href="../../lhd/tests/lhd_synth_attributes_smoke.py">the source policy tests</a>.
 A color-wide limit must agree across its annotated members, even when their operation-specific adder choices
 differ. Diagnose conflicting pins at their source spans. For example, extend the existing
-<code>synth=(color="lane",grow=false)</code> fixture with a limit of 8 on one snippet. Verify that
+<code>synth=(color="lane")</code> fixture with a limit of 8 on one snippet. Verify that
 both snippets in <code>lane</code> inherit 8 while <code>other</code> keeps the design limit of 16.</li>
 <li><strong>Same policy through the driver.</strong> Extend <code>synth.region_opts</code> and the
 <a href="../../pass/synth/region_driver.cpp">region override path</a> with the same validated value.

@@ -233,6 +233,9 @@ struct Options {
   // Pre-CTS only. Reserve the delay from a gate to its receiving
   // registers on setup. Never credit this estimate to hold.
   bool predict_gate_insertion = false;
+  // Threads of the levelized walks of rank() and evaluate(). The result is the
+  // same for every count. Edit sessions use one.
+  unsigned threads = 1;
 };
 
 struct Clock_report {
@@ -542,6 +545,16 @@ public:
                    std::span<const float> cap_ff,
                    std::span<const float> delay_ps,
                    std::span<const float> slew_ps);
+  // Group the edits until the next query: without it each edit call propagates
+  // the one before it. The caller may set it only while the edits of a group
+  // leave every pin with a place in the order (add_cell and set_net do).
+  void group_edits(bool on) { grouped_ = on; }
+  // Plan the virtual trees of the nets an edit changes again (balanced: the
+  // urgent sinks evaluate() kept on a root stay there, new ones join the tree).
+  // Off, such a net keeps the plan of its old sinks.
+  void replan_edited_trees(bool on) { replan_edits_ = on; }
+  // Give `net` the tree options of another net, whose driver it replaces.
+  void inherit_tree(uint32_t net, uint32_t from);
   // Number of clock pins reevaluated by the most recent clock-subtree edit.
   [[nodiscard]] size_t last_clock_edit_pins() const { return clock_edit_pins_; }
   // Propagate the pending edits; every query below does it first.
@@ -687,7 +700,8 @@ private:
   void seed_endpoints(bool rebased, bool refresh = false);
   [[nodiscard]] float endpoint_seed(size_t endpoint, size_t slot,
                                     unsigned transition) const;
-  void recompute_arrival(uint32_t pin);
+  bool recompute_arrival(uint32_t pin);
+  template <class Visit> void sweep(bool backward, const Visit &visit);
   void recompute_required(uint32_t pin);
   [[nodiscard]] float endpoint_budget(size_t endpoint, size_t group,
                                       uint32_t clock = no_index) const;
@@ -839,7 +853,8 @@ private:
     cell_type,
     netlist_edit,
     grow_cells,
-    grow_nets
+    grow_nets,
+    virtual_plan
   };
   struct Undo {
     Undo_kind kind;
@@ -860,7 +875,26 @@ private:
   std::vector<Heap_entry> fwd_heap_, bwd_heap_;
   std::vector<uint32_t> touched_endpoints_;
   std::vector<uint8_t> queued_, endpoint_touched_;
-  bool delay_changed_ = false;
+  bool grouped_ = false, replan_edits_ = false;
+  std::vector<uint32_t> fwd_group_, bwd_group_; // dirty pins of an open group
+  struct Virtual_undo {
+    Wire_model::Virtual_tree options;
+    uint8_t levels, isolated;
+    uint32_t buffer, cells;
+    std::vector<float> stage_load, direct_load;
+    size_t count;
+    double area;
+  };
+  std::vector<Virtual_undo> virtual_undo_;
+  void grow_virtual(size_t nets);
+  void save_virtual(uint32_t net);
+  void replan_tree(uint32_t net);
+  void begin_group() {
+    begin_edits();
+    if (!grouped_) {
+      settle();
+    }
+  }
   void begin_edits();
   void shrink_cells(size_t cells, uint32_t pins);
   void shrink_nets(size_t nets);

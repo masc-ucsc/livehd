@@ -361,12 +361,13 @@ void Netlist::levelize() {
     }
   }
   loop_pins_.clear();
+  level_start_.clear();
   uint32_t cursor = 0;  // every pin below it is queued
   // The pins in dependency order. When none is ready the rest sit on combinational loops: one pin of the
   // loop is released as if its remaining fan-in were done (the arcs into it from pins not yet ordered are
   // cut), and the walk goes on. The pin is the one with the fewest arcs still waiting among the first few
   // that wait, so a loop is cut where it has been entered most; the rule only depends on the netlist.
-  for (size_t head = 0;;) {
+  for (size_t head = 0, level_end = 0;;) {
     if (head == order_.size()) {
       while (cursor < pin_count && queued[cursor]) {
         ++cursor;
@@ -387,6 +388,10 @@ void Netlist::levelize() {
       waiting[best] = 0;
       queued[best] = 1;
       order_.push_back(best);
+    }
+    if (head == level_end) {  // the queue holds exactly what the pins of the level before released
+      level_start_.push_back(static_cast<uint32_t>(head));
+      level_end = order_.size();
     }
     const uint32_t p = order_[head++];
     if (pin_net_[p] != no_index && net_driver_[pin_net_[p]] == p) {

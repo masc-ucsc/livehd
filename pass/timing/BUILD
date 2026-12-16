@@ -79,7 +79,7 @@ cc_library(
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
-    deps = [":virtual_tree", ":window", "//pass/liberty:timing_model", "//pass/liberty:clock_function"],
+    deps = [":virtual_tree", ":window", "//core", "//pass/liberty:timing_model", "//pass/liberty:clock_function"],
 )
 
 # The constraint reader also feeds pass.opentimer, whose reuse cache is salted by these sources.

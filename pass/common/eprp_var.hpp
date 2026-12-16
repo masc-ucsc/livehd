@@ -26,6 +26,7 @@ namespace livehd::synth {
 struct Depth_feedback;
 struct Backsynth_seeds;
 struct Cone_plan;
+class Preparation_memo;
 class Io_store;
 }
 
@@ -75,6 +76,8 @@ public:
 
   std::shared_ptr<livehd::synth::Backsynth_seeds> backsynth_seeds;
   std::shared_ptr<const livehd::synth::Cone_plan> cone_plan;
+  // The source prepared once for every mapping of one command. Never shared with a concurrent worker.
+  std::shared_ptr<livehd::synth::Preparation_memo> preparation;
   // Engaged only on the private copy used to price an optional cover.
   // A refused mapping returns its reason here instead of failing the selected design.
   std::optional<std::string> cover_refusal;
@@ -117,6 +120,7 @@ public:
 
   void clear() {
     cone_plan.reset();
+    preparation.reset();
     cover_refusal.reset();
     pyrope_type_layouts.reset();
     physical_timing_session.reset();

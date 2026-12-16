@@ -126,6 +126,11 @@ public:
     }
   }
   bool imported() const { return imported_; }
+  // Stored or imported choices exist for this run to replay.
+  bool has_decisions() {
+    std::lock_guard lock(mutex_);
+    return !decisions_.empty();
+  }
   std::string find(const std::string& key) {
     std::lock_guard lock(mutex_);
     auto it = decisions_.find(key);

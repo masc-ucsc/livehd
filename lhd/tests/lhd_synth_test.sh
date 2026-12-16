@@ -163,7 +163,6 @@ for p in pass.color "pass.$MAPPER" signoff.timing lg.save; do has_phase "$W/r.js
 [ "$(jget "$W/r.json" incremental.compile.enabled)" = true ] || fail "compile tier not enabled under a user --workdir"
 [ "$(jget "$W/r.json" qor.abc.incremental.hits)" = 0 ] || fail "cold run reported abc hits"
 [ "$(jget "$W/r.json" qor.abc.incremental.misses)" = "$TREGIONS" ] || fail "cold run: every one of the $TREGIONS regions must miss, got '$(jget "$W/r.json" qor.abc.incremental.misses)'"
-grep -q 'pass.color [^"]*alg:reduce' "$W/r.json" && fail "default synthesis must skip experimental reduction"
 # the envelope's ONE `incremental` member carries both tiers (what a stats report builder reads)
 [ "$(jget "$W/r.json" incremental.abc.misses)" = "$TREGIONS" ] || fail "incremental.abc not mirrored into the envelope: $(head -c 600 "$W/r.json")"
 [ "$(jget "$W/r.json" incremental.abc.regions)" = "$TREGIONS" ] || fail "incremental.abc.regions wrong"
@@ -561,14 +560,6 @@ spawn help_check '^usage: lhd synth' "lhd synth --help has no usage line" synth 
 spawn help_check '"name":"synth"' "lhd help synth (json) is not the synth record" help synth --diag-fmt json
 spawn help_check '"name":"synth"' "lhd describe synth missing" describe synth
 spawn help_check '"report"' "report: missing from the emit-kind vocabulary" list emit-kinds
-
-# Experimental extraction remains available through an explicit opt-in.
-group_reduce() {
-  local RJ="$W/reduce.json"
-  run "${SYNTH[@]}" --set synth.reduce=true --set synth.timing=false --workdir "$W/reduce-opt-in"
-  grep -q 'pass.color [^"]*alg:reduce' "$RJ" || fail "synth.reduce=true must enable extraction"
-}
-spawn group_reduce
 
 rc=0
 if [ "${LHD_TEST_SERIAL:-0}" != 1 ]; then

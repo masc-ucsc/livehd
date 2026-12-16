@@ -47,7 +47,7 @@ settings = [
     "synth.covers=false",
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
-    "synth.place.iterations=80",
+    "synth.place.iterations=60",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.route.hold_max_area_frac=0.8",
@@ -94,6 +94,9 @@ def run(scale, warm, damage=None, late_data=False):
         "--workdir",
         root,
         "--plan-first",
+        # Late data leaves bypass at 9.65 or 10.15 ps across builds.
+        # Keep both below the reserve while keep has over 24 ps.
+        *(["--hold-ps", "15"] if late_data else []),
         *[arg for value in settings for arg in ("--set", value)],
     ]
     proc = subprocess.run(cmd, cwd=root, text=True, capture_output=True, check=False)

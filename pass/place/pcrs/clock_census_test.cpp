@@ -30,10 +30,24 @@ library(unit) {
 }
 )lib";
 
+TEST(ClockCensus, FixedFlopOutputs) {
+  using livehd::pcrs::fixed_output_names;
+  const std::string census = R"({"state_outputs":[{"port":"y","driver":"new:Q"},{"port":"z","driver":"new:Q"}]})";
+  const auto names = fixed_output_names(census, R"({"y":"old:Q","z":"old:Q"})");
+  ASSERT_EQ(names.size(), 1u);
+  EXPECT_EQ(names.at("new"), "old");
+  EXPECT_TRUE(fixed_output_names(census, R"({"y":"old:QN","other":"old:Q"})").empty());
+  EXPECT_TRUE(fixed_output_names(census, R"({"z":"new:Q"})").empty());
+  EXPECT_THROW(fixed_output_names(census, R"({"y":"old:Q","z":"other:Q"})"), std::invalid_argument);
+  EXPECT_THROW(fixed_output_names(census, R"({"y":"old:Q","y":"old:Q"})"), std::invalid_argument);
+  EXPECT_THROW(fixed_output_names(census, R"({"y":"old"})"), std::invalid_argument);
+  EXPECT_THROW(fixed_output_names(census, "null"), std::invalid_argument);
+}
+
 struct Fixture {
   hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> top;
-  Fixture() {
+  explicit Fixture(bool outputs = false) {
     for (const auto& [name, inputs] : std::map<std::string, std::vector<std::string>>{
              {  "FF",      {"C", "D"}},
              {"GATE", {"C", "E", "T"}},
@@ -52,6 +66,10 @@ struct Fixture {
     io->add_input("clk", 1);
     io->add_input("en", 2);
     io->add_input("extra", 3);
+    if (outputs) {
+      io->add_output("observed", 4);
+      io->add_output("inverted", 5);
+    }
     top = io->create_graph();
   }
   hhds::Node_class cell(const char* master, const std::string& name) {
@@ -70,6 +88,24 @@ struct Fixture {
   }
   std::string analyze() { return livehd::pcrs::clock_census(*top, cells); }
 };
+
+TEST(ClockCensus, OnlyDirectFlopOutputsIdentifyState) {
+  Fixture f(true);
+  auto ff = f.cell("FF", "observed");
+  f.top->get_input_pin("clk").connect_sink(ff.create_sink_pin("C"));
+  f.top->get_input_pin("en").connect_sink(ff.create_sink_pin("D"));
+  auto q = ff.create_driver_pin("Q");
+  q.connect_sink(f.top->get_output_pin("observed"));
+  auto inv = f.cell("INV", "inv");
+  q.connect_sink(inv.create_sink_pin("A"));
+  inv.create_driver_pin("Y").connect_sink(f.top->get_output_pin("inverted"));
+  rapidjson::Document report;
+  report.Parse(f.analyze().c_str());
+  ASSERT_FALSE(report.HasParseError());
+  ASSERT_EQ(report["state_outputs"].Size(), 1u);
+  EXPECT_STREQ(report["state_outputs"][0]["port"].GetString(), "observed");
+  EXPECT_STREQ(report["state_outputs"][0]["driver"].GetString(), "observed:Q");
+}
 
 TEST(ClockCensus, SharedDriverKeepsEachRegionOccurrenceAndOutput) {
   Fixture f;

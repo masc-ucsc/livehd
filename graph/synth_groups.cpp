@@ -127,7 +127,6 @@ void specialize_calls(std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
 bool seed_groups(hhds::Graph* g) {
   struct Group {
     int color = 0;
-    bool grow = true;
     std::string name;
     std::vector<Node> anchors;
   };
@@ -171,9 +170,6 @@ bool seed_groups(hhds::Graph* g) {
         }
         b.hint("one color is one ABC run: give the scopes the same value or different synth.color names").fatal();
       }
-    }
-    if (auto it = p.find("grow"); it != p.end()) {
-      group.grow &= text(it->second.value) != "false";
     }
     explicit_ids[node] = id;
   }
@@ -241,9 +237,6 @@ bool seed_groups(hhds::Graph* g) {
   // Stable group order resolves shared unannotated ownership. Repeated IDs
   // always retain one group, including disconnected roots and soft overflow.
   for (auto& [id, group] : groups) {
-    if (!group.grow) {
-      continue;
-    }
     auto claim = [&](const std::vector<Node>& roots) {
       absl::flat_hash_set<Node> seen;
       std::vector<Node> walk = roots;
@@ -378,7 +371,7 @@ bool seed_groups(hhds::Graph* g) {
     if (entries.size() > 1) {
       entries += ",";
     }
-    entries += quote(std::to_string(group.color)) + ":{\"path\":" + id + ",\"name\":" + quote(group.name) + ",\"grow\":" + (group.grow ? "true" : "false")
+    entries += quote(std::to_string(group.color)) + ":{\"path\":" + id + ",\"name\":" + quote(group.name)
                + ",\"anchors\":" + std::to_string(group.anchors.size()) + "}";
     // Cheap connectivity warning: disconnected components of the owned group.
     absl::flat_hash_set<Node> visited;

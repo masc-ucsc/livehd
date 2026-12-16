@@ -27,7 +27,7 @@ constexpr std::string_view kErrorClasses
     = R"json(["usage","syntax","internal","equiv_fail","signal","timeout","missing_file","config","dependency","unsupported","assert","compile","unroutable"])json";
 
 constexpr std::string_view kJsonSynthCommand
-    = R"json({"schema_version":1,"name":"synth","description":"Positional JSON files supply class-tagged placement hints and tuning records. One-shot synthesis: compile sources or ln:/lg: IR -> optional color reduce -> color synth -> selected mapper -> optional placement -> optional OpenTimer STA. synth.mapper=usyn and pass.usyn.tmap=native are the defaults. Select synth.mapper=abc for ABC synthesis, synth.mapper=bsyn for backward synthesis with an SDC, or pass.usyn.tmap=abc for ABC mapping only. pass.usyn.tmap=none emits complete logical CMOS with original registers, needs no Liberty, and skips STA; an explicit synth.timing=true is rejected in that mode. synth.place=true enables native CPU DREAMPlace with synth.lef (tech LEF then cell/macro LEFs); full mode emits legal DEF and GP mode emits approximate timing without DEF. Placement RC is passed directly to STA and persists with the flat graph. synth.place defaults false; synth.place.resize defaults true during full placement with OpenTimer. Mapped output requires synth.liberty for mapping and STA. --workdir keeps compiled lg/, output net/, and reports under synth/. Compile, ABC-mapper, native USYN logical and mapped-region, and STA reuse obey lhd.incremental. Without --workdir only requested emits and the printed report survive. Input lg: is never rewritten. qor contains kind=synth, abc (technology-map: mapper abc|usyn; null for logical-only), optional sta, and for USYN the native decision report under usyn (also <qor>.usyn.json). USYN counts describe definition regions, not physical instance totals. --stats adds region estimates and mapping/timing rows. Unset pass.satopt runs only satopt's memory stage, ahead of either mapper and only on a design with a memory (whole-array clears folded into the reset); pass.satopt=true runs every stage, pass.satopt=false none. Options that `lhd describe synth.<flag>` marks as a source attribute can also be pinned in the source with ::[synth.<flag>=value] on a module, block, call or declaration; the pin wins over --set. --gui (with synth.place=true) serves the live placement on 127.0.0.1 with a token and opens a viewer with selection, layers, trial comparison and feedback for the local agent. --gui-interactive enables manual placement controls; every action is traced to <workdir>/synth/place/gui_trace.jsonl and replays in batch with synth.place.gui.replay. See pass/place/README.md.","args":{"required":[{"name":"files","type":"path[] and/or ln:DIR|lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"workdir","type":"path"},{"name":"emit-dir","type":"lg:DIR/ (logical or mapped netlist) | verilog:DIR/ | report:DIR/ | def:DIR/ (full placement)"},{"name":"emit","type":"verilog:PATH (logical or mapped netlist)"},{"name":"stats","type":"flag"},{"name":"gui","type":"flag"},{"name":"gui-interactive","type":"flag"},{"name":"gui-port","type":"int"},{"name":"gui-no-open","type":"flag"},{"name":"gui-resume","type":"label:nth (set by the page)"},{"name":"gui-replay","type":"path (set by the page)"},{"name":"gui-replay-seq","type":"int (set by the page)"},{"name":"gui-token","type":"string (set by the page)"},{"name":"gui-trace","type":"path"},{"name":"reader","type":"enum","values":["slang"],"default":"slang"},{"name":"set","type":"synth.flag=value | abc.flag=value | pass.usyn.flag=value | color.flag=value | opentimer.flag=value | compile.<pass>.flag=value","repeatable":true},{"name":"result-json","type":"path"},{"name":"list-steps","type":"flag (the flow steps of --workdir and their status)"},{"name":"from","type":"step: restart at it from its entry checkpoint (lhd.steps=light run)"},{"name":"until","type":"step: stop after it"},{"name":"only","type":"step: --from S --until S (also lhd step S --workdir W)"},{"name":"strict-binary","type":"flag (a checkpoint of another binary is an error)"}]},"inputs":["pyrope","verilog","ln","lg"],"outputs":["lg","verilog","report","def"],"examples":["lhd synth cpu.prp --top Cpu --set synth.liberty=cells.lib --workdir W","lhd synth cpu.sv --top cpu --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.place=true --set lhd.steps=light; lhd synth --workdir W --from signoff.timing","lhd synth cpu.sv --top cpu --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.place=true --gui","lhd synth cpu.prp --top Cpu --set synth.liberty=cells.lib --workdir W --stats --result-json r.json","lhd synth lg:cpu_lg --top Cpu --set synth.liberty=cells.lib --emit-dir lg:net --emit-dir report:rep","lhd synth cpu.prp --top Cpu --set synth.liberty=cells.lib --set synth.timing=false","lhd synth cpu.prp --top Cpu --set synth.liberty=cells.lib --workdir W --set lhd.incremental=false","lhd synth cpu.sv --top cpu --set synth.liberty=cells.lib --set synth.adder=cla --emit verilog:net.v","lhd synth cpu.sv --top cpu --set synth.mapper=usyn --set synth.liberty=cells.lib --workdir W","lhd synth cpu.sv --top cpu --set synth.mapper=usyn --set pass.usyn.tmap=none --emit verilog:logical.v"]})json";
+    = R"json({"schema_version":1,"name":"synth","description":"Positional JSON files supply class-tagged placement hints and tuning records. One-shot synthesis: compile sources or ln:/lg: IR -> color synth -> selected mapper -> optional placement -> optional OpenTimer STA. synth.mapper=usyn and pass.usyn.tmap=native are the defaults. Select synth.mapper=abc for ABC synthesis, synth.mapper=bsyn for backward synthesis with an SDC, or pass.usyn.tmap=abc for ABC mapping only. pass.usyn.tmap=none emits complete logical CMOS with original registers, needs no Liberty, and skips STA; an explicit synth.timing=true is rejected in that mode. synth.place=true enables native CPU DREAMPlace with synth.lef (tech LEF then cell/macro LEFs); full mode emits legal DEF and GP mode emits approximate timing without DEF. Placement RC is passed directly to STA and persists with the flat graph. synth.place defaults false; synth.place.resize defaults true during full placement with OpenTimer. Mapped output requires synth.liberty for mapping and STA. --workdir keeps compiled lg/, output net/, and reports under synth/. Compile, ABC-mapper, native USYN logical and mapped-region, and STA reuse obey lhd.incremental. Without --workdir only requested emits and the printed report survive. Input lg: is never rewritten. qor contains kind=synth, abc (technology-map: mapper abc|usyn; null for logical-only), optional sta, and for USYN the native decision report under usyn (also <qor>.usyn.json). USYN counts describe definition regions, not physical instance totals. --stats adds region estimates and mapping/timing rows. Unset pass.satopt runs only satopt's memory stage, ahead of either mapper and only on a design with a memory (whole-array clears folded into the reset); pass.satopt=true runs every stage, pass.satopt=false none. Options that `lhd describe synth.<flag>` marks as a source attribute can also be pinned in the source with ::[synth.<flag>=value] on a module, block, call or declaration; the pin wins over --set. --gui (with synth.place=true) serves the live placement on 127.0.0.1 with a token and opens a viewer with selection, layers, trial comparison and feedback for the local agent. --gui-interactive enables manual placement controls; every action is traced to <workdir>/synth/place/gui_trace.jsonl and replays in batch with synth.place.gui.replay. See pass/place/README.md.","args":{"required":[{"name":"files","type":"path[] and/or ln:DIR|lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"workdir","type":"path"},{"name":"emit-dir","type":"lg:DIR/ (logical or mapped netlist) | verilog:DIR/ | report:DIR/ | def:DIR/ (full placement)"},{"name":"emit","type":"verilog:PATH (logical or mapped netlist)"},{"name":"stats","type":"flag"},{"name":"gui","type":"flag"},{"name":"gui-interactive","type":"flag"},{"name":"gui-port","type":"int"},{"name":"gui-no-open","type":"flag"},{"name":"gui-resume","type":"label:nth (set by the page)"},{"name":"gui-replay","type":"path (set by the page)"},{"name":"gui-replay-seq","type":"int (set by the page)"},{"name":"gui-token","type":"string (set by the page)"},{"name":"gui-trace","type":"path"},{"name":"reader","type":"enum","values":["slang"],"default":"slang"},{"name":"set","type":"synth.flag=value | abc.flag=value | pass.usyn.flag=value | color.flag=value | opentimer.flag=value | compile.<pass>.flag=value","repeatable":true},{"name":"result-json","type":"path"},{"name":"list-steps","type":"flag (the flow steps of --workdir and their status)"},{"name":"from","type":"step: restart at it from its entry checkpoint (lhd.steps=light run)"},{"name":"until","type":"step: stop after it"},{"name":"only","type":"step: --from S --until S (also lhd step S --workdir W)"},{"name":"strict-binary","type":"flag (a checkpoint of another binary is an error)"}]},"inputs":["pyrope","verilog","ln","lg"],"outputs":["lg","verilog","report","def"],"examples":["lhd synth cpu.prp --top Cpu --set synth.liberty=cells.lib --workdir W","lhd synth cpu.sv --top cpu --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.place=true --set lhd.steps=light; lhd synth --workdir W --from signoff.timing","lhd synth cpu.sv --top cpu --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.place=true --gui","lhd synth cpu.prp --top Cpu --set synth.liberty=cells.lib --workdir W --stats --result-json r.json","lhd synth lg:cpu_lg --top Cpu --set synth.liberty=cells.lib --emit-dir lg:net --emit-dir report:rep","lhd synth cpu.prp --top Cpu --set synth.liberty=cells.lib --set synth.timing=false","lhd synth cpu.prp --top Cpu --set synth.liberty=cells.lib --workdir W --set lhd.incremental=false","lhd synth cpu.sv --top cpu --set synth.liberty=cells.lib --set synth.adder=cla --emit verilog:net.v","lhd synth cpu.sv --top cpu --set synth.mapper=usyn --set synth.liberty=cells.lib --workdir W","lhd synth cpu.sv --top cpu --set synth.mapper=usyn --set pass.usyn.tmap=none --emit verilog:logical.v"]})json";
 
 void print_json_line(std::string_view s) {
   std::fwrite(s.data(), 1, s.size(), stdout);
@@ -628,7 +628,7 @@ int describe_command(const Options& opts) {
   }
   if (name == "synth clock-fallback") {
     print_json_line(
-        R"json({"schema_version":1,"name":"synth clock-fallback","description":"Compare routed clock controls for single-clock Pyrope banks and publish a fully proved implementation.","examples":["lhd synth clock-fallback bank.prp --top top --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.sdc=bank.sdc"]})json");
+        R"json({"schema_version":1,"name":"synth clock-fallback","description":"Compare routed clock controls for single-clock Pyrope, Verilog and SystemVerilog banks and publish a fully proved implementation.","examples":["lhd synth clock-fallback bank.prp --top top --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.sdc=bank.sdc"]})json");
     return 0;
   }
   if (name == "synth chunk") {
@@ -677,7 +677,7 @@ int describe_command(const Options& opts) {
   }
   if (name == "pass") {
     print_json_line(
-        R"json({"schema_version":1,"name":"pass","description":"Run a single graph pass over lg: inputs. Subcommands: color <alg> (acyclic|synth|path|mincut|flat|reduce node coloring/rewrite), partition (region->module Sub split), single_edge (edge normalization: latches/negedge -> posedge flops, verification only), fflop (fluid-flop module instances -> one Fflop cell each), satopt (bounded proof-backed logic simplification, committed), abc (combinational ABC tech-map), usyn (native register-rooted synthesis with optional tmap), opentimer (OpenTimer STA on a tech-mapped module -> timing.json), formal (single-design property checks: proven obligations marked in place; `lhd describe \"pass formal\"`), liberty gensim <file.lib> (Liberty -> sim models), semdiff (structural diff/match of two lg: libraries via --ref/--impl; `lhd describe \"pass semdiff\"`), analyze (read-only structural diagnosis: comb loops, clock endpoints, coloring validity), lg2lnast (prototype graph -> ordinary front-end LNAST: --emit-dir ln:DIR or lnast-dump:DIR; combinational cells, flops, sub instances)","args":{"required":[{"name":"subcommand","type":"enum","values":["color","partition","single_edge","fflop","satopt","abc","usyn","opentimer","formal","liberty","semdiff","analyze","lg2lnast"]},{"name":"inputs","type":"lg:DIR","positional":true,"repeatable":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"},{"name":"ref","type":"lg:DIR (semdiff)"},{"name":"impl","type":"lg:DIR (semdiff)"}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass color acyclic --top m lg:dir","lhd pass abc --top m lg:dir --emit-dir lg:net --set synth.liberty=cells.lib","lhd pass liberty gensim cells.lib --emit-dir lg:models","lhd pass semdiff --ref lg:gold --impl lg:opt --top adder"]})json");
+        R"json({"schema_version":1,"name":"pass","description":"Run a single graph pass over lg: inputs. Subcommands: color <alg> (acyclic|cgen|synth|path|mincut|flat|clear node coloring), partition (region->module Sub split), single_edge (edge normalization: latches/negedge -> posedge flops, verification only), fflop (fluid-flop module instances -> one Fflop cell each), satopt (bounded proof-backed logic simplification, committed), abc (combinational ABC tech-map), usyn (native register-rooted synthesis with optional tmap), opentimer (OpenTimer STA on a tech-mapped module -> timing.json), formal (single-design property checks: proven obligations marked in place; `lhd describe \"pass formal\"`), liberty gensim <file.lib> (Liberty -> sim models), semdiff (structural diff/match of two lg: libraries via --ref/--impl; `lhd describe \"pass semdiff\"`), analyze (read-only structural diagnosis: comb loops, clock endpoints, coloring validity), lg2lnast (prototype graph -> ordinary front-end LNAST: --emit-dir ln:DIR or lnast-dump:DIR; combinational cells, flops, sub instances)","args":{"required":[{"name":"subcommand","type":"enum","values":["color","partition","single_edge","fflop","satopt","abc","usyn","opentimer","formal","liberty","semdiff","analyze","lg2lnast"]},{"name":"inputs","type":"lg:DIR","positional":true,"repeatable":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"},{"name":"ref","type":"lg:DIR (semdiff)"},{"name":"impl","type":"lg:DIR (semdiff)"}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass color acyclic --top m lg:dir","lhd pass abc --top m lg:dir --emit-dir lg:net --set synth.liberty=cells.lib","lhd pass liberty gensim cells.lib --emit-dir lg:models","lhd pass semdiff --ref lg:gold --impl lg:opt --top adder"]})json");
     return 0;
   }
   if (name == "pass usyn") {
@@ -795,11 +795,11 @@ void print_general_help() {
       "               lhd compile x.prp --emit-dir ln:x_lns/      # pre-elaborate for importers\n"
       "               lhd compile ln:x_lns/ --emit verilog:net.v  # synth from IR\n"
       "               lhd compile lg:foo_lgs/ --emit-dir lg:foo_opt_lgs/\n"
-      "  synth      one-shot synthesis: compile -> optional reduce -> color synth -> tech-map -> STA (QoR + timing)\n"
+      "  synth      one-shot synthesis: compile -> color synth -> tech-map -> STA (QoR + timing)\n"
       "               lhd synth cpu.prp --top Cpu --set synth.liberty=cells.lib --workdir W          # reports in W/synth/, incremental on re-run\n"
       "               lhd synth lg:cpu_lg --top Cpu --set synth.liberty=cells.lib --emit-dir lg:net --stats\n"
       "  route [chunk|repair|verify] def:PLACED --workdir DIR   (native detailed routing)\n"
-      "  synth clock-fallback FILE.prp --top TOP --workdir DIR   (lhd synth clock-fallback --help)\n"
+      "  synth clock-fallback FILE --top TOP --workdir DIR   (lhd synth clock-fallback --help)\n"
       "  synth chunk init | update | plan | list | show | macro | final | move-io | gui   (lhd synth chunk --help)\n"
       "  sim        build + run a native simulation of a Pyrope design's `test` blocks (dynamic verify)\n"
       "               lhd sim foo.prp                  # build + run every test block\n"
@@ -968,10 +968,9 @@ int help_pass(const std::string& sub) {
     std::print(
         "lhd pass color <alg> — node coloring over an lg: library (in place)\n"
         "\n"
-        "usage: lhd pass color [acyclic|cgen|synth|path|mincut|flat|reduce|clear] --top M lg:DIR\n"
+        "usage: lhd pass color [acyclic|cgen|synth|path|mincut|flat|clear] --top M lg:DIR\n"
         "  alg defaults to acyclic. The coloring is written back into the input lg:. With\n"
-        "  --top the whole instance hierarchy is colored (each unique def once); set\n"
-        "  pass.color.hier=false to limit it to the top def.\n"
+        "  --top the whole instance hierarchy is colored (each unique def once).\n"
         "\n"
         "flags:\n"
         "  --top M                    select the root module\n"
@@ -1001,14 +1000,7 @@ int help_pass(const std::string& sub) {
         "  mincut   two-way split of the def along a VieCut global minimum edge cut\n"
         "           (--set iters, mincut_alg, and the kernel --seed)\n"
         "  flat     one single color for the entire selected hierarchy — the coloring\n"
-        "           equivalent of flattening the design (ignores pass.color.continuous)\n"
-        "  reduce   NOT a labeling: finds repeated combinational cones (>= --set min_count\n"
-        "           occurrences of >= --set min_nodes nodes, alpha-blind structural match;\n"
-        "           constants may differ per site — a divergent literal becomes a const\n"
-        "           input port, the unrolled-loop shape) and REWRITES the library in place:\n"
-        "           each pattern becomes one shared `pat_<digest>` def instantiated at\n"
-        "           every site. --set min_win requires an estimated per-site Verilog line\n"
-        "           win before a cone is extracted (0 = extract on node count alone)\n"
+        "           equivalent of flattening the design\n"
         "  clear    remove any existing coloring\n"
         "\n"
         "--stats is the shared kernel flag — every pass that has a report reads it (also\n"
@@ -1329,8 +1321,7 @@ int help_pass(const std::string& sub) {
       "usage: lhd pass <subcommand> [args] [--top M] lg:DIR [--emit-dir lg:OUT/]\n"
       "\n"
       "subcommands (run `lhd pass <subcommand> --help` for each one's --set options):\n"
-      "  color <alg>          acyclic|synth|path|mincut|flat coloring; reduce = repeated-\n"
-      "                       cone extraction into shared pat_* defs (all in place)\n"
+      "  color <alg>          acyclic|cgen|synth|path|mincut|flat coloring (in place)\n"
       "  partition            region -> module Sub split (-> new lg:)\n"
       "  single_edge          latches + negedge state -> posedge flops (verification only; -> new lg:)\n"
       "  fflop                fluid-flop module instances -> one Fflop cell each (-> new lg:)\n"
@@ -1381,7 +1372,7 @@ constexpr std::string_view kJsonPyropeOverview
     = R"json({"schema_version":1,"name":"pyrope","description":"Pyrope developer tools (language-adjacent, not the compile/synth flow)","subcommands":[{"name":"style","summary":"suggest loops for repeated statement blocks using Tree-sitter"},{"name":"fmt","summary":"format Pyrope source (clang-format-like): -i in place, else stdout"},{"name":"lsp","summary":"the Pyrope LSP server over stdio (JSON-RPC; .prp only)"}],"examples":["lhd pyrope fmt -i foo.prp","lhd pyrope lsp"]})json";
 
 constexpr std::string_view kJsonPassColor
-    = R"json({"schema_version":1,"name":"pass color","description":"Node coloring over an lg: library, in place: acyclic|cgen|synth|path|mincut|flat|reduce|clear (alg defaults to acyclic). flat gives the whole --top hierarchy one color (the flatten equivalent). The coloring is written back into the input lg:","args":{"required":[{"name":"alg","type":"enum","values":["acyclic","cgen","synth","path","mincut","flat","reduce","clear"],"default":"acyclic","positional":true},{"name":"inputs","type":"lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"set","type":"pass.color.flag=value","repeatable":true}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass color acyclic --top m lg:dir","lhd pass color flat --top m lg:dir"]})json";
+    = R"json({"schema_version":1,"name":"pass color","description":"Node coloring over an lg: library, in place: acyclic|cgen|synth|path|mincut|flat|clear (alg defaults to acyclic). flat gives the whole --top hierarchy one color (the flatten equivalent). The coloring is written back into the input lg:","args":{"required":[{"name":"alg","type":"enum","values":["acyclic","cgen","synth","path","mincut","flat","clear"],"default":"acyclic","positional":true},{"name":"inputs","type":"lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"set","type":"pass.color.flag=value","repeatable":true}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass color acyclic --top m lg:dir","lhd pass color flat --top m lg:dir"]})json";
 
 constexpr std::string_view kJsonPassPartition
     = R"json({"schema_version":1,"name":"pass partition","description":"Split a design into region -> module Subs (LEC-equivalent). --emit-dir lg: (must differ from the input) receives the partitioned library","args":{"required":[{"name":"inputs","type":"lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"},{"name":"set","type":"pass.partition.flag=value","repeatable":true}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass partition --top m lg:dir --emit-dir lg:parts"]})json";
@@ -1922,18 +1913,19 @@ int help_command(const Options& opts) {
   }
   if (topic == "synth" && sub == "clock-fallback") {
     std::print(
-        "lhd synth clock-fallback FILE.prp --top TOP --workdir DIR\n"
+        "lhd synth clock-fallback FILE --top TOP --workdir DIR\n"
         "  --set synth.liberty=FILE --set synth.lef=TECH,CELLS --set synth.sdc=FILE\n"
-        "  Compare BSYN implementations of a self-contained Pyrope top with one rising-edge clock.\n"
+        "  Compare BSYN implementations of a self-contained .prp, .v or .sv top with one rising-edge clock.\n"
         "  --feedback adds a BSYN trial using the clock arrivals and control loads predicted by PCRS.\n"
         "  --plan-first compares predicted controls before routing the reference and ranked alternatives.\n"
         "  --pass-limit N bounds BSYN and placement passes including previews and feedback pilots.\n"
         "  --fixed-flops DIR holds flop and port locations from a previous routed trial directory.\n"
-        "  --split-optional proves independent choices and tries bypassing the farthest word of a shared optional gate.\n"
+        "  --split-optional and --split-bits prove independent word or bit choices for Pyrope optional gates.\n"
         "  --far-leaf adds a trial restoring the most distant clock leaf to the parent clock.\n"
         "  Publish a fully proved, timed design under DIR/clock_fallback/selected or leave it unchanged.\n"
         "  Use --set synth.clock.tree.after_gr=true for late clock construction, --hold-ps N for the hold reserve (10 ps).\n"
         "  Add --set synth.clock.tree.skew_hold_margin_ps=auto or a number to protect each endpoint across trials.\n"
+        "  Use --set synth.route.hold_keep_wns=false to allow hold repair to spend positive setup slack.\n"
         "  See lhd/README.md for supported settings and the selection report.\n");
     return 0;
   }
@@ -1955,12 +1947,11 @@ int help_command(const Options& opts) {
   if (topic == "synth") {
     std::print(
         "{}",
-        "lhd synth — compile -> optional reduce -> color synth -> selected mapper -> optional STA\n"
+        "lhd synth — compile -> color synth -> selected mapper -> optional STA\n"
         "\n"
         "usage: lhd synth [--top M] [--workdir W] <file.prp|file.sv|lg:DIR|ln:DIR ...> [--emit-dir lg:NET] [--stats] [--gui]\n"
-        "  The five manual steps over ONE in-memory design:\n"
+        "  The four manual steps over ONE in-memory design:\n"
         "    lhd compile X --top M --emit-dir lg:L        (sources, ln:, lg:, mixed — as `lhd compile`)\n"
-        "    lhd pass color reduce --top M lg:L             (opt-in synth.reduce=true; experimental, can degrade QoR)\n"
         "    lhd pass color synth --top M lg:L --set synth.liberty=cells.lib\n"
         "    lhd pass usyn --top M lg:L --emit-dir lg:NET --set synth.liberty=cells.lib\n"
         "    lhd pass opentimer --top M lg:NET cells.lib    (STA; synth.timing=false skips it)\n"
@@ -2010,7 +2001,7 @@ int help_command(const Options& opts) {
         "                             (see `lhd list options synth`; `lhd describe synth.place.gui.poll`)\n"
         "  --reader                   the Verilog front end (slang by default)\n"
         "  --set synth.flag=value     the flow knobs (below); pass tuning rides the pass namespaces:\n"
-        "                             --set synth.adder=cla  --set color.hier=false  --set opentimer.hier=false\n"
+        "                             --set synth.adder=cla  --set color.reuse_min_ge=0  --set opentimer.hier=false\n"
         "  [source attribute] knobs: also pin them in the source with ::[synth.flag=value] on a module,\n"
         "                             block, call or declaration; the pin wins over --set. `lhd describe\n"
         "                             synth.flag` documents both spellings\n"

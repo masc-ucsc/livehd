@@ -14,6 +14,7 @@
 #include "hhds/attrs/name.hpp"
 #include "node_util.hpp"
 #include "synth/ware/identity.hpp"
+#include "synth_policy.hpp"
 #include "synthesis_cost.hpp"
 #include "ware_module.hpp"
 
@@ -42,6 +43,9 @@ Stage find_stage(std::span<const tmap::Paired_cell> cells, unsigned inputs) {
 }
 
 unsigned Plan::group(std::string_view recipe) {
+  if (recipe == kFastest) {
+    return 1;
+  }
   if (!recipe.starts_with(kCarry)) {
     return 0;
   }
@@ -60,8 +64,8 @@ Plan::Plan(std::string_view text) {
       throw std::invalid_argument("a ware plan entry is key=recipe, got '" + std::string(entry) + "'");
     }
     const auto recipe = entry.substr(cut + 1);
-    if (recipe != kRipple && recipe != kLogic && !group(recipe)) {
-      throw std::invalid_argument("a ware recipe is ripple, carryN or logic, got '" + std::string(recipe) + "'");
+    if (recipe != kRipple && recipe != kLogic && recipe != kSmallest && !group(recipe)) {
+      throw std::invalid_argument("a ware recipe is smallest, fastest, ripple, carryN or logic, got '" + std::string(recipe) + "'");
     }
     choice.insert_or_assign(std::string(entry.substr(0, cut)), std::string(recipe));
   }
@@ -73,7 +77,16 @@ std::string_view Plan::recipe(std::string_view key, std::string_view family) con
       return it->second;
     }
   }
-  return kRipple;
+  return kSmallest;
+}
+
+std::string direct_pin(const hhds::Node_class& node) {
+  const auto a = node.attr(attrs::synth_policy);
+  if (!a.has()) {
+    return {};
+  }
+  auto pin = synth_attr::get(synth_attr::read(a.get()), "ware.direct");
+  return pin == "auto" ? std::string{} : pin;
 }
 
 Generator::Generator(std::shared_ptr<const tmap::Match_library> library, std::optional<liberty::Dff_cell> dff, bool allow_add, bool allow_mult, Plan choices)
@@ -160,6 +173,13 @@ std::optional<Register_file> decode(const Node& memory) {
   return Register_file{int(rows), int(bits), reads};
 }
 
+// A source policy on an operation keeps it with the generic mapping (an adder kind, a color...), unless the policy
+// itself asks for a generated circuit. ::[synth.ware.direct=false] always keeps it.
+bool unpinned_or_generated(const Node& n) {
+  const auto pin = direct_pin(n);
+  return pin.empty() ? !n.attr(attrs::synth_policy).has() : pin != "false";
+}
+
 bool eligible(const partition::Region_body& rb, Stage half, Stage full, bool products, const tmap::Match_library& tech) {
   if (!half.cell || !full.cell || rb.inputs.size() != 2 || rb.outputs.size() != 1 || rb.nodes.size() != 1) {
     return false;
@@ -167,7 +187,7 @@ bool eligible(const partition::Region_body& rb, Stage half, Stage full, bool pro
   const auto& out = rb.outputs.front();
   auto sum = out.src_driver.get_master_node();
   const auto op = gu::type_op_of(sum);
-  if ((op != Ntype_op::Sum && (op != Ntype_op::Mult || !products || !bind_gate(tech, and2, 2).match)) || sum.attr(attrs::synth_policy).has() || out.sign) {
+  if ((op != Ntype_op::Sum && (op != Ntype_op::Mult || !products || !bind_gate(tech, and2, 2).match)) || out.sign || !unpinned_or_generated(sum)) {
     return false;
   }
   const auto& a = rb.inputs[0];
@@ -616,7 +636,7 @@ void Generator::extract(synth::Prepared_design& design) const {
   size_t operations = 0;
   const auto accept = [&](const Node& n) -> std::optional<synth::Direct_ware> {
     const auto op = gu::type_op_of(n);
-    if ((op != Ntype_op::Sum && (op != Ntype_op::Mult || !products || !bind_gate(*tech, and2, 2).match)) || n.attr(attrs::synth_policy).has()) {
+    if ((op != Ntype_op::Sum && (op != Ntype_op::Mult || !products || !bind_gate(*tech, and2, 2).match)) || !unpinned_or_generated(n)) {
       return {};
     }
     auto edges = n.inp_pins_snapshot();
@@ -641,13 +661,14 @@ void Generator::extract(synth::Prepared_design& design) const {
     }
     // Number every candidate, whatever its recipe, so a name means the same operation under every plan.
     auto instance = std::format("{}{}_{}", kIdentityPrefix, op == Ntype_op::Mult ? "mult" : "add", operations++);
-    const auto recipe = plan.recipe(instance);
+    const auto pin = direct_pin(n);
+    const auto recipe = pin.empty() ? std::string(plan.recipe(instance)) : pin;
     if (recipe == Plan::kLogic) {
       return {};
     }
-    return synth::Direct_ware{std::string(recipe), std::move(instance)};
+    return synth::Direct_ware{recipe, std::move(instance), !pin.empty()};
   };
-  auto children = synth::build_ware_modules(graphs, {}, {}, false, accept);
+  auto children = synth::build_ware_modules(graphs, {}, false, accept);
   design.resolve_graphs.insert(design.resolve_graphs.end(), children.begin(), children.end());
 }
 
@@ -671,15 +692,30 @@ bool Generator::defer(const partition::Region_body& rb) const {
 
 std::string Generator::recipe_of(const partition::Region_body& rb) const {
   auto recorded = synth::ware_recipe(*rb.src);
-  return recorded.empty() ? std::string(plan.recipe(std::format("@{}", rb.module_name))) : recorded;
+  if (!recorded.empty()) {
+    return recorded;
+  }
+  // A one-operator region bound in place: its operation's own attribute wins over the plan.
+  if (rb.outputs.size() == 1) {
+    if (auto pin = direct_pin(rb.outputs.front().src_driver.get_master_node()); !pin.empty()) {
+      return pin == "false" ? std::string(Plan::kLogic) : pin;
+    }
+  }
+  return std::string(plan.recipe(std::format("@{}", rb.module_name)));
 }
 
-bool Generator::claim(std::string_view name, const Node& memory) {
-  if (plan.recipe(std::format("@{}", name), Plan::kMemory) == Plan::kLogic || !flop || flop->latch || flop->is_async() || !bind_gate(*tech, and2, 2).match) {
+bool Generator::claim(std::string_view name, const Node& memory, const Node& source) {
+  const auto pin = direct_pin(source);
+  const auto recipe = pin.empty() ? std::string(plan.recipe(std::format("@{}", name), Plan::kMemory)) : pin;
+  if (recipe == Plan::kLogic || recipe == "false" || !flop || flop->latch || flop->is_async() || !bind_gate(*tech, and2, 2).match) {
     return false;
   }
   auto spec = decode(memory);
-  return spec && memories.emplace(name, *spec).second;
+  if (!spec) {
+    return false;
+  }
+  spec->fast = recipe == Plan::kFastest;
+  return memories.emplace(name, *spec).second;
 }
 
 bool Generator::build(const partition::Region_body& rb, std::vector<synth::Region_qor>& report) {

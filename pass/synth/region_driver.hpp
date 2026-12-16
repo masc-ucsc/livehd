@@ -202,12 +202,10 @@ private:
   uint32_t next_region_id_ = 1;  // report-only key stamped on mapped region graphs
   Region_opts_map region_opts_cli_;
   std::map<std::string, float> region_delay_targets_;
-  // coloring_info "region_opts" parse cache, one entry per source graph.
+  // coloring_info "region_opts" parse cache, one entry per source graph. A
+  // large module can produce hundreds of regions, so reparsing its JSON in
+  // every apply_region_overrides call is needlessly quadratic in metadata size.
   std::map<const hhds::Graph*, Region_opts_map> graph_region_opts_;
-  // The same coloring_info carries the three ware-family switches. A large
-  // module can produce hundreds of regions, so reparsing its JSON in every
-  // apply_region_overrides call is needlessly quadratic in metadata size.
-  std::map<const hhds::Graph*, Ware_policy> graph_ware_policy_;
   // (module, input port) a parent drives from a cell: a derived clock inside the module.
   std::set<std::pair<hhds::Gid, std::string>> derived_ports_;
   // Graphs some other graph instantiates. The rest are the design's roots: their inputs are primary inputs.

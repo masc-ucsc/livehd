@@ -19,12 +19,6 @@ using livehd::graph_util::node_color_of;
 
 namespace {
 
-Color_opts flat_opts() {
-  Color_opts o;
-  o.hier = false;
-  return o;
-}
-
 }  // namespace
 
 // A small combinational cone: every partitionable node must get a nonzero color.
@@ -51,7 +45,7 @@ TEST(ColorAcyclic, AllNodesColored) {
   xr.create_driver_pin(0).connect_sink(mux.create_sink_pin(2));
   mux.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
 
-  Color_acyclic labeler(flat_opts(), /*cutoff=*/1, /*merge_en=*/true);
+  Color_acyclic labeler(Color_opts{}, /*cutoff=*/1, /*merge_en=*/true);
   labeler.label(g.get());
 
   int colored = 0;
@@ -89,7 +83,7 @@ TEST(ColorAcyclic, IndependentConesDifferentSharedWithinCone) {
   g->get_input_pin("b").connect_sink(not1.create_sink_pin(0));
   not1.create_driver_pin(0).connect_sink(g->get_output_pin("y1"));
 
-  Color_acyclic labeler(flat_opts(), /*cutoff=*/1, /*merge_en=*/false);
+  Color_acyclic labeler(Color_opts{}, /*cutoff=*/1, /*merge_en=*/false);
   labeler.label(g.get());
 
   auto c_and0 = node_color_of(and0);

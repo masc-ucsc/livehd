@@ -98,9 +98,7 @@ top = 'abc_ware_attr.abc_ware_attr'
 
 def run(*args):
     result = w/'result.json'
-    # Ware policy is independent of the mapper default.
-    flags = ['--set', 'pass.color.ware_arith=true', '--set', 'pass.color.ware_cmp=true', '--set', 'pass.color.ware_shift=true'] if args[0] == 'synth' else []
-    p = subprocess.run([lhd, *map(str,args), *flags, '-q', '--result-json',str(result)], capture_output=True, text=True, timeout=120)
+    p = subprocess.run([lhd, *map(str,args), '-q', '--result-json',str(result)], capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, (args, p.stdout, p.stderr, result.read_text())
     return json.loads(result.read_text())
 
@@ -112,8 +110,9 @@ def synth(name, attrs, *opts, explore=True):
             '--workdir',d/'work','--emit-dir',f'lg:{d}/net', '--emit',f'verilog:{d}/mapped.v',
             *(('--set','synth.tune.profile=on') if explore else ()),*opts)
     rows = j['qor']['abc']['regions']
-    assert len(rows)==2 and all(r['color']==2 for r in rows), rows
-    rows=[r for r in rows if r['module'].startswith('__ware_lt_')]
+    # The comparison gets a module of its own only when its architectures are explored.
+    assert len(rows)==(2 if explore else 1) and all(r['color']==2 for r in rows), rows
+    rows=[r for r in rows if r['module'].startswith('__ware_lt_') or not explore]
     assert len(rows)==1, rows
     logs = '\n'.join(p.read_text() for p in (d/'work/logs').glob('*.log'))
     assert 'QoR unavailable' not in logs, logs

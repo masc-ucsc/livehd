@@ -12,8 +12,7 @@
 //
 // The algorithms (acyclic, cgen, synth, path, mincut, flat) each compute a
 // per-node color id over a single graph def and then hand the result to
-// apply_coloring, which performs the optional continuous (per-region) split and
-// writes the flat per-definition color.
+// apply_coloring, which writes the flat per-definition color.
 
 #include <cstdint>
 #include <string>
@@ -37,7 +36,7 @@ using Node2Id = absl::flat_hash_map<hhds::Node_class, int>;
 using livehd::graph_util::synthesis_ge_weight;
 
 // Union-find over node identities (a region = connected component of same-color
-// nodes). Shared by the continuous per-region split (apply_coloring) and the
+// nodes). Shared by the coloring descriptor (region counts) and the
 // partition pass; keep the single definition here so the two never drift.
 //
 // find() is ITERATIVE (path halving). It walks a chain as long as the design is
@@ -102,18 +101,10 @@ struct Def_color_sizes {
   uint64_t uncolored = 0;      // ... that it left without a color
 };
 
-// Per-pass options shared by every algorithm. `hier` selects whether the pass
-// driver colors the whole instance hierarchy (every unique def) or only the
-// given graph. Structural algorithms write one color per definition.
-// `continuous` splits each color into one id per maximal
-// connected same-color region. `keep_colored` preserves pre-existing colors on
-// nodes the algorithm leaves uncolored (the 2p iterative flow).
+// Per-pass options shared by every algorithm.
 struct Color_opts {
   absl::flat_hash_set<std::string> memory_cells;  // Liberty cells that are RAMs (synth)
-  bool hier = true;
   bool verbose = false;
-  bool continuous = false;
-  bool keep_colored = false;
 
   // `--stats` sink for the def currently being colored, or nullptr. It rides on
   // the options so every algorithm reports without each one growing a
@@ -134,16 +125,14 @@ struct Color_opts {
   return op != Ntype_op::IO && op != Ntype_op::Invalid;
 }
 
-// Write `node2id` onto `g`'s regular nodes. Applies the continuous split when
-// requested, then writes the flat per-definition color. Nodes
-// absent from node2id are cleared (unless keep_colored leaves an existing
-// color in place). Returns the number of distinct color ids written; fills
+// Write `node2id` onto `g`'s regular nodes as the flat per-definition color.
+// Nodes absent from node2id are cleared. Returns the number of distinct color ids written; fills
 // `sizes` when non-null.
 // Source-SEEDED colors (block attributes: coloring_info
 // algorithm=="block-attr", or "seeded":true carried by a later rebuild) win
 // over the algorithm: seeded nodes keep their color and algorithm ids shift
 // above the max seeded id.
-int apply_coloring(hhds::Graph* g, const Node2Id& node2id, const Color_opts& opts, Def_color_sizes* sizes = nullptr);
+int apply_coloring(hhds::Graph* g, const Node2Id& node2id, Def_color_sizes* sizes = nullptr);
 
 // True when g's active coloring carries source-seeded block regions.
 [[nodiscard]] bool has_seeded_coloring(hhds::Graph* g);

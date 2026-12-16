@@ -86,9 +86,10 @@ struct Memory_row {
   std::string reason;
 };
 
-// Invoked only after the memory policy has selected flops. On success the
-// caller owns the mapped body and we retain the native boundary until partition.
-using Direct_memory = std::function<bool(std::string_view, const hhds::Node_class&)>;
+// Invoked only after the memory policy has selected flops, with the module name, the specialized
+// memory the module holds and the source memory (its attributes). On success the caller owns the
+// mapped body and we retain the native boundary until partition.
+using Direct_memory = std::function<bool(std::string_view, const hhds::Node_class&, const hhds::Node_class&)>;
 
 // Replace memories selected for lowering with named child modules. Native
 // memories whose cgen form is an inline array are also enclosed in a module.

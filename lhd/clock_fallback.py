@@ -1,5 +1,5 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-"""Bounded clock-control search for single-clock Pyrope register banks."""
+"""Bounded clock-control search for single-clock Pyrope, Verilog and SystemVerilog register banks."""
 
 import argparse
 import fcntl
@@ -204,10 +204,8 @@ def check_signal_nets(text, nets, audit):
         require(len(group) == 1 and ports.get(next(iter(group))) == "INPUT", f"unexpected DEF connections on {name}")
 
 
-def routed_nets(folder, pins, drivers, audit):
-    """Match each consecutive pair on the timing path against routed DEF."""
+def def_connections(text):
     nets, ports = {}, {}
-    text = (folder / "route/routed.def").read_text()
     for line in text.partition("\nNETS ")[2].partition("END NETS")[0].splitlines():
         if line.startswith("- "):
             for cell, port in re.findall(r"\( (\S+) (\S+) \)", line.partition("+")[0]):
@@ -215,6 +213,13 @@ def routed_nets(folder, pins, drivers, audit):
                 require(pin not in nets, f"ambiguous DEF connection {pin}")
                 nets[pin] = line.split(maxsplit=2)[1]
                 ports.setdefault(cell, set()).add(pin)
+    return nets, ports
+
+
+def routed_nets(folder, pins, drivers, audit):
+    """Match each consecutive pair on the timing path against routed DEF."""
+    text = (folder / "route/routed.def").read_text()
+    nets, ports = def_connections(text)
     # Pairwise path checks alone also succeed if two complete branches
     # are shorted together. Every output along a clock path owns one net.
     sources = {"PIN:" + chain[-1] for chain in drivers.values()}
@@ -446,6 +451,28 @@ def target_control(trial):
     return setup_gate
 
 
+def routed_bypass(reference, previews):
+    """Recover one timing-limited donor that the forecasts did not isolate."""
+    # The fixed-frame buffered control disables gated leaves. It cannot
+    # diagnose a miss in the keep forecast, which permits those leaves.
+    if reference["mode"] != "keep":
+        return None
+    failures = set(reference["reject"])
+    if not failures or not failures <= {"setup", "hold", "endpoint_hold_margin"}:
+        return None
+    if len(reference["controls"]) < 2 or not target_control(reference):
+        return None
+    if "recovery" not in reference and "setup" not in failures:
+        # A passing gate setup path cannot identify an unrelated hold failure.
+        return None
+    bits = group_bits(reference, reference["control"])
+    # A word or bit trial can already cover the entire donor. Compare the
+    # actual sinks, since placement can renumber gates or create copies.
+    if any(sorted(t.get("bypass_bits", [])) == bits for t in previews):
+        return None
+    return bits
+
+
 def corner_id(name):
     # Each command has a private workdir. Match merged and slimmed
     # Liberty artifacts there by content, independent of the trial path.
@@ -621,6 +648,64 @@ def audit_checks(audit, trial):
     return arrivals, gates, pins
 
 
+def output_drivers(audit):
+    drivers = {}
+    for driver, *sinks in audit["signal_nets"]:
+        for sink in sinks:
+            if sink.startswith("PIN:"):
+                port = sink[4:]
+                require(port not in drivers, f"multiple drivers at {sink}")
+                drivers[port] = driver
+    return drivers
+
+
+def physical_state(structure, audit, trial):
+    """Join a renamed instance only via a direct flop output in both netlists."""
+    ports = structure.get("state_outputs", [])
+    if not ports:
+        return structure
+    flops = {row["instance"] for row in structure["mapped_state"] if row["kind"] == "flop"}
+    clocks = trial["clock_drivers"].keys()
+    drivers = output_drivers(audit)
+    aliases, outputs, seen = {}, {}, set()
+    for row in ports:
+        port = row["port"]
+        mapped, _, pin = row["driver"].rpartition(":")
+        placed, _, terminal = drivers.get(port, "").rpartition(":")
+        require(mapped in flops and pin and port not in seen, f"invalid mapped flop output {port}")
+        seen.add(port)
+        # An intervening output buffer or inverter supplies no direct
+        # evidence. Keep the usual exact instance match in that case.
+        if placed not in clocks or pin != terminal:
+            continue
+        if mapped != placed:
+            require(mapped not in clocks and placed not in flops, f"conflicting state at {port}")
+            require(aliases.setdefault(mapped, placed) == placed, f"ambiguous physical state at {port}")
+        outputs[port] = placed + ":" + pin
+    trial["state_outputs"] = outputs
+    if not aliases:
+        return structure
+    require(len(set(aliases.values())) == len(aliases), "multiple mapped flops share one physical state")
+    trial["physical_aliases"] = aliases
+
+    def physical(pin):
+        instance, sep, local = pin.rpartition(":")
+        return aliases.get(instance, instance) + sep + local
+
+    # Work on the decoded census only. Retain the original names in the
+    # signed-off file and the exact correspondence in the selection report.
+    for row in structure["mapped_state"]:
+        row["instance"] = aliases.get(row["instance"], row["instance"])
+        for item in row["inputs"]:
+            item["pin"] = physical(item["pin"])
+            if "driver" in item:
+                item["driver"] = physical(item["driver"])
+    for function in structure["gating_functions"]:
+        for output, sinks in function["flop_pins_by_gate"].items():
+            function["flop_pins_by_gate"][output] = [physical(pin) for pin in sinks]
+    return structure
+
+
 def bind_mapped_state(structure, trial, pins):
     """Join placed sinks to mapped clock and data pins, retaining the port bit at every region crossing."""
     cells, outputs = {}, {}
@@ -752,7 +837,7 @@ def audit_bank(folder, qor, trial, allow_copies=False):
     check_propagation(design, audit)
     worst = design["setup_summary"]["worst_setup"]
     final_path = check_setup_path(audit, worst, trial)
-    structure = read(folder / "pcrs_clock_structure.json")
+    structure = physical_state(read(folder / "pcrs_clock_structure.json"), audit, trial)
     (physical,) = structure["domains"]
     functions = structure["gating_functions"]
     require(
@@ -857,6 +942,7 @@ def preview_bank(qor, trial, structure):
     """Resolve projected gate pins to BSYN donors through the physical clock chains."""
     require(qor["kind"] == "clock_preview", "expected provisional PCRS timing")
     arrivals, gates, pins = audit_checks(qor["clock_audit"], trial)
+    structure = physical_state(structure, qor["clock_audit"], trial)
     worst = qor["setup_summary"]["worst_setup"]
     path = check_setup_path(qor["clock_audit"], worst, trial)
     copies = qor["copies"]
@@ -872,23 +958,47 @@ def preview_bank(qor, trial, structure):
             members[branch[0]].append(bit)
     require(all(members.values()), "empty predicted branch")
     trial.update(control_origin=origins, gate_members={pin: sorted(bits) for pin, bits in members.items()})
-    if trial.get("late") and "pcrs_hold" in trial:
+    if trial.get("late"):
         trial["late_loads"] = timed_data_loads(qor["clock_audit"], pins, gates, trial["late"])
     bind_mapped_state(structure, trial, pins)
     bind_controls(qor, trial, path)
     return arrivals
 
 
+def match_state(trial, baseline):
+    """Return reference-to-trial renames proved by matching top-level outputs."""
+    before, after = baseline["clock_drivers"].keys(), trial["clock_drivers"].keys()
+    if before == after:
+        return {}
+    missing, added = before - after, after - before
+    aliases = {}
+    for port, driver in baseline.get("state_outputs", {}).items():
+        old, _, pin = driver.rpartition(":")
+        new, _, terminal = trial.get("state_outputs", {}).get(port, "").rpartition(":")
+        if not new or (old not in missing and new not in added):
+            continue
+        require(old in missing and new in added and pin == terminal, f"conflicting state output {port}")
+        require(aliases.setdefault(old, new) == new, f"ambiguous replacement of {old}")
+    require(
+        aliases.keys() == missing and set(aliases.values()) == added and len(before) == len(after),
+        "changed state without a unique output correspondence",
+    )
+    trial["state_replacements"] = aliases
+    return aliases
+
+
 def bind_replacements(trial, baseline):
+    aliases = match_state(trial, baseline)
+    inherited = {pin: [aliases.get(b, b) for b in bits] for pin, bits in baseline["gate_members"].items()}
     current = {bit: pin for pin, bits in trial["gate_members"].items() for bit in bits}
     trial["replacement_controls"] = {
-        pin: sorted({current[b] for b in bits if b in current}) for pin, bits in baseline["gate_members"].items()
+        pin: sorted({current[b] for b in bits if b in current}) for pin, bits in inherited.items()
     }
     restored = set(trial["clock_drivers"]) - current.keys()
     restored.update(pin.rpartition(":")[0] for pin in trial.get("late_loads", []))
     trial["restored_checks"] = {
         pin: [bit + ":D" for bit in bits if bit in restored]
-        for pin, bits in baseline["gate_members"].items()
+        for pin, bits in inherited.items()
         if restored.intersection(bits)
     }
 
@@ -901,11 +1011,12 @@ def check_hold_floors(trial, baseline):
     before, after = baseline["pcrs_hold"]["slack_ps"], report["slack_ps"]
     ordinary = set(baseline["data"] + baseline["outputs"])
     require(before.keys() == ordinary | baseline["gate_members"].keys(), "incomplete reference hold checks")
-    require(after.keys() == ordinary | trial["gate_members"].keys(), "incomplete trial hold checks")
+    require(after.keys() == set(trial["data"] + trial["outputs"]) | trial["gate_members"].keys(), "incomplete trial hold checks")
+    renamed = {old + ":D": new + ":D" for old, new in trial.get("state_replacements", {}).items()}
     comparisons = []
     for source, slack in before.items():
         if source in ordinary:
-            targets = [source]
+            targets = [renamed.get(source, source)]
         else:
             targets = trial["replacement_controls"][source] + trial["restored_checks"].get(source, [])
             require(targets, f"missing replacement checks for {source}")
@@ -933,13 +1044,21 @@ def check_hold_floors(trial, baseline):
 
 
 def assess_timing(trial, arrivals, baseline, original, fraction, reserve):
-    for key in ("period_ps", "source_high_ps", "clock", "data", "outputs"):
+    for key in ("period_ps", "source_high_ps", "clock", "outputs"):
         require(trial[key] == baseline[key], f"changed {key}")
+    aliases = trial.get("state_replacements", {})
+    if aliases:
+        data = {old + ":D": new + ":D" for old, new in aliases.items()}
+        clocks = {baseline["mapped_state"][old]["clock_pin"]: trial["mapped_state"][new]["clock_pin"] for old, new in aliases.items()}
+        original = {(clocks.get(pin, pin), *rest): value for (pin, *rest), value in original.items()}
+        require(trial["data"] == sorted(data.get(pin, pin) for pin in baseline["data"]), "changed data")
+    else:
+        require(trial["data"] == baseline["data"], "changed data")
     require(arrivals.keys() == original.keys(), "changed clock pins or corners")
     shift, pin = max((abs(value - original[key]), key) for key, value in arrivals.items())
     # The gate's clock can move farther than the flops even for a single
     # donor. Match each physical gate to every branch it inherited.
-    original_gate = {bit: pin.rpartition(":")[0] for pin, bits in baseline["gate_members"].items() for bit in bits}
+    original_gate = {aliases.get(bit, bit): pin.rpartition(":")[0] for pin, bits in baseline["gate_members"].items() for bit in bits}
     for pin_name, bits in trial["gate_members"].items():
         name = pin_name.rpartition(":")[0]
         corners = trial["gate_arrivals"][name]
@@ -1030,9 +1149,14 @@ class Search:
         return str(target)
 
     def prepare(self):
-        require(self.args.source.suffix == ".prp", "expected one Pyrope source")
+        suffix = self.args.source.suffix
+        require(suffix in {".prp", ".v", ".sv"}, "expected one Pyrope, Verilog or SystemVerilog source")
+        pyrope = suffix == ".prp"
+        require(pyrope or not (self.args.split_optional or self.args.split_bits), "optional gate splitting requires Pyrope")
         self.source = self.snapshot(self.args.source)
         self.report["source"] = self.source
+        self.rtl = [self.source] if pyrope else [self.source, "--reader", "slang"]
+        self.report["reader"] = "pyrope" if pyrope else "slang"
         self.report["compiler"] = digest(self.binary)
         self.report["driver"] = digest(Path(__file__))
         allowed = {
@@ -1055,7 +1179,10 @@ class Search:
             "synth.place.iterations",
             "synth.place.grid.density",
             "synth.place.pcrs.reset_pipeline",
+            "synth.route.hold_keep_wns",
             "synth.route.hold_max_area_frac",
+            "synth.route.hold_setup_margin_ps",
+            "synth.route.hold_target_ps",
         }
         for flag in self.args.set:
             key, sep, value = flag.partition("=")
@@ -1068,6 +1195,11 @@ class Search:
         for key in ("synth.liberty", "synth.sdc", "synth.lef"):
             require(key in self.settings, f"missing --set {key}")
             self.settings[key] = ",".join(self.snapshot(file) for file in self.settings[key].split(","))
+        for key in ("synth.route.hold_target_ps", "synth.route.hold_setup_margin_ps"):
+            if key in self.settings:
+                value = finite(float(self.settings[key]))
+                require(value >= 0, f"negative {key}")
+                self.settings[key] = str(value)
         if self.args.plan_first:
             require(self.settings.get("synth.backsynth.replay", "off") == "off", "clock previews require backsynth.replay=off")
             self.settings["synth.backsynth.replay"] = "off"
@@ -1092,7 +1224,17 @@ class Search:
             names = [p["pin"].rpartition(":")[0] for p in audit["pins"] if p["clock_pin"] and not p["gate"]]
             self.fixed = set(names)
             require(self.fixed and len(self.fixed) == len(names) and not audit["unclocked_flops"], "incomplete seed clock pins")
-            self.frame = flop_frame(Path(self.snapshot(route / "routed.def")), self.fixed, seed=True)
+            seed = Path(self.snapshot(route / "routed.def"))
+            self.frame = flop_frame(seed, self.fixed, seed=True)
+            # A coordinate-only seed still needs an exact name match. A
+            # routed seed can identify a renamed register by its output.
+            if audit.get("signal_nets"):
+                text = seed.read_text()
+                nets, _ = def_connections(text)
+                check_signal_nets(text, nets, audit)
+                outputs = {k: v for k, v in output_drivers(audit).items() if v.rpartition(":")[0] in self.fixed}
+                if outputs:
+                    self.settings["synth.clock.fixed_outputs"] = json.dumps(outputs, sort_keys=True, separators=(",", ":"))
             frame = self.run / "fixed.def"
             frame.write_text(self.frame)
             self.settings["synth.place.floorplan"] = self.snapshot(frame)
@@ -1116,21 +1258,23 @@ class Search:
         self.record_graph("models")
         (model,) = models["inputs"]
         self.report["model_corner"] = corner_id(model)
-        for mode in ("off", "keep"):
+        # Slang has no optional fill choices. Keep a single immutable RTL
+        # reference for every mapped proof, including the ungated trial.
+        for mode in (("off", "keep") if pyrope else ("off",)):
+            options = ["--set", f"compile.clock.optional_gates={mode}"] if pyrope else []
             self.call(
                 self.run,
                 mode,
                 "compile",
-                self.source,
+                *self.rtl,
                 "--top",
                 self.args.top,
-                "--set",
-                f"compile.clock.optional_gates={mode}",
+                *options,
                 "--emit-dir",
                 "lg:ref_" + mode,
             )
             self.record_graph("ref_" + mode)
-        result = self.prove_choices("keep", "choices")
+        result = self.prove_choices("keep", "choices") if pyrope else None
         self.optional = result is not None
         if self.optional:
             full_proof(result)
@@ -1241,6 +1385,17 @@ class Search:
         ):
             return None
         require(proc.returncode == 0 and data["status"] == "pass", f"{label} failed, see {result}")
+        if args[0] in ("compile", "synth") and self.report["reader"] == "slang":
+            # Slang may report both relative and absolute spellings. Check
+            # each invocation in case preprocessing adds an input only for
+            # synthesis. Never sign off a file outside the saved inputs.
+            inputs = {(folder / name).resolve() for name in data["inputs"]}
+            allowed = {Path(self.source)}
+            if args[0] == "synth":
+                for key in ("synth.liberty", "synth.lef", "synth.sdc", "synth.place.floorplan"):
+                    if key in self.settings:
+                        allowed.update(map(Path, self.settings[key].split(",")))
+            require(Path(self.source) in inputs and inputs <= allowed, "expected self-contained Verilog or SystemVerilog without includes")
         return data
 
     def check_corners(self, trial):
@@ -1268,8 +1423,10 @@ class Search:
         trial["route_verify"] = route
         require(route["complete"] is True and route["unrouted"] == 0 and route["violations"] == {}, f"failed DEF readback: {route}")
 
-    def attempt(self, mode, late=None, leaf=None, extra_copies=False, reprice=False):
+    def attempt(self, mode, late=None, leaf=None, extra_copies=False, reprice=False, *, routed_bits=None):
         label = mode + "_copies" if extra_copies else mode
+        if routed_bits is not None:
+            label = "routed_local"
         if reprice:
             label += "_feedback"
         feedback = mode == "feedback" or reprice
@@ -1285,13 +1442,10 @@ class Search:
             budget["charged"] += cost
         folder = self.run / ("preview_" + label if self.planning else label)
         folder.mkdir()
-        settings = {
-            **self.settings,
-            "synth.clock.gate": "false" if mode == "ungated" else "true",
-            "compile.clock.optional_gates": ("keep" if mode in {"buffered", "keep", "local", "feedback"} else "bypass")
-            if self.optional
-            else "off",
-        }
+        settings = {**self.settings, "synth.clock.gate": "false" if mode == "ungated" else "true"}
+        if self.report["reader"] == "pyrope":
+            policy = "keep" if mode in {"buffered", "keep", "local", "feedback"} else "bypass"
+            settings["compile.clock.optional_gates"] = policy if self.optional else "off"
         if mode == "buffered":
             settings["synth.clock.tree.gated_leaves"] = "0"
         if feedback:
@@ -1302,7 +1456,7 @@ class Search:
             settings.pop("synth.clock.tree.gate_copies")
         trial = {"mode": label, "late": late, "copy_limit": self.copy_limit if extra_copies else 1, "reject": []}
         if mode == "local":
-            trial["bypass_bits"] = group_bits(self.keep, self.keep["control"])
+            trial["bypass_bits"] = routed_bits if routed_bits is not None else group_bits(self.keep, self.keep["control"])
             regs = sorted({re.sub(r"\[\d+\]$", "", bit) for bit in trial["bypass_bits"]})
             settings["synth.clock.bypass_regs"] = ",".join(regs)
         if mode == "bits":
@@ -1321,7 +1475,7 @@ class Search:
         try:
             if self.planning:
                 settings["synth.clock.preview"] = "true"
-                result = self.call(folder, "synth", "synth", self.source, "--top", self.args.top, *flags(settings), "--stats")
+                result = self.call(folder, "synth", "synth", *self.rtl, "--top", self.args.top, *flags(settings), "--stats")
                 work = self.root / "work" / folder.name / "synth/clock_preview/synth/place"
                 shutil.copy2(work.parent / "pcrs_clock_structure.json", folder)
                 shutil.copy2(work / "pcrs_clock.json", folder)
@@ -1334,14 +1488,13 @@ class Search:
                 trial["audit_sha256"] = hashlib.sha256(audit).hexdigest()
                 if self.baseline is None:
                     self.baseline, self.original = trial, arrivals
-                if "pcrs_hold" in trial:
-                    bind_replacements(trial, self.baseline)
+                bind_replacements(trial, self.baseline)
                 assess_timing(trial, arrivals, self.baseline, self.original, self.fraction, self.args.hold_ps)
                 trial["risks"], trial["reject"] = trial["reject"], []
                 self.plans[label] = (mode, late, leaf, extra_copies, reprice)
                 return trial
             result = self.call(
-                folder, "synth", "synth", self.source, "--top", self.args.top, *flags(settings), "--stats", "--emit-dir", "lg:net"
+                folder, "synth", "synth", *self.rtl, "--top", self.args.top, *flags(settings), "--stats", "--emit-dir", "lg:net"
             )
             if "synth.backsynth.clock_feedback" in settings:
                 prediction = result["qor"]["clock_feedback"]
@@ -1392,6 +1545,14 @@ class Search:
             self.check_corners(trial)
             if self.fixed:
                 require(trial["clock_drivers"].keys() == self.fixed, "changed fixed flop membership")
+                if trial.get("physical_aliases"):
+                    outputs = json.loads(self.settings.get("synth.clock.fixed_outputs", "{}"))
+                    for placed in trial["physical_aliases"].values():
+                        require(
+                            any(driver.rpartition(":")[0] == placed and outputs.get(port) == driver
+                                for port, driver in trial["state_outputs"].items()),
+                            f"unverified fixed state at {placed}",
+                        )
                 shutil.copy2(work / "place/out.def", folder / "placed.def")
                 for path in (folder / "placed.def", folder / "route/routed.def"):
                     require(flop_frame(path, self.fixed) == self.frame, f"changed fixed flop or port placement in {path}")
@@ -1440,7 +1601,7 @@ class Search:
                 # predicate. A data path can still motivate a leaf move.
                 path = required["worst_path"]
                 late = path[0]
-                if path[-1] in required["gate_members"] and re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", late):
+                if path[-1] in required["gate_members"] and re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*(?:\[(?:0|[1-9][0-9]*)\])?", late):
                     self.attempt("short", late)
                 if self.args.far_leaf:
                     try:
@@ -1500,16 +1661,29 @@ class Search:
                 continue
             alternatives.append(trial)
         alternatives.sort(key=lambda t: (bool(t["risks"]), -t["setup_ps"]))
-        self.report["route_order"] = [reference] + [t["mode"] for t in alternatives]
+        order = [t["mode"] for t in alternatives]
         incumbent = self.attempt(reference)
-        for index, prediction in enumerate(alternatives):
-            trial = self.attempt(*self.plans[prediction["mode"]])
+        recovery = routed_bypass(incumbent, previews.values()) if self.optional else None
+        if recovery:
+            # Preserve clean forecasts first. Try the newly identified bank
+            # before spending the remaining budget on predicted violations.
+            index = next((i for i, t in enumerate(alternatives) if t["risks"]), len(order))
+            order.insert(index, "routed_local")
+        self.report["route_order"] = [reference, *order]
+        for index, name in enumerate(order):
+            if name == "routed_local":
+                trial = self.attempt("local", routed_bits=recovery)
+            else:
+                trial = self.attempt(*self.plans[name])
             if trial and not trial["reject"] and (incumbent["reject"] or trial["setup_ps"] > incumbent["setup_ps"]):
                 # A preview cannot see routed hold repair. Before accepting a
                 # split word, spend at most one more trial on a faster variant
                 # whose only forecast risk was hold. Never revisit a route.
-                if self.plans[prediction["mode"]][0] in {"word", "bits"}:
-                    for other in alternatives[index + 1 :]:
+                if name in self.plans and self.plans[name][0] in {"word", "bits"}:
+                    for other_name in order[index + 1 :]:
+                        if other_name not in previews:
+                            continue
+                        other = previews[other_name]
                         only_hold = other["risks"] and set(other["risks"]) <= {"hold", "endpoint_hold_margin"}
                         if only_hold and other["setup_ps"] > trial["setup_ps"]:
                             self.report["hold_challenger"] = other["mode"]

@@ -22,9 +22,8 @@ source = root / "instances.v"
 reference = root / "reference.v"
 library = "inou/prp/tests/abc/test.lib"
 mode = sys.argv[1] if len(sys.argv) > 1 else "default"
-if mode not in ("default", "definitions", "occurrences") or len(sys.argv) > 2:
-    raise SystemExit("usage: lhd_synth_instances_smoke.py [default|definitions|occurrences]")
-per_definition = mode == "definitions"
+if mode not in ("default", "occurrences") or len(sys.argv) > 2:
+    raise SystemExit("usage: lhd_synth_instances_smoke.py [default|occurrences]")
 per_occurrence = mode == "occurrences"
 
 
@@ -75,8 +74,6 @@ base = ["synth", str(source), "--top", "top", "--set", "compile.upass.inline=fal
         "--set", "synth.flat_sweep=false", "--set", "synth.mapper=usyn", "--set", "synth.liberty=" + library, "--set", "synth.timing=false",
         # The fixture is smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
         "--set", "pass.color.reuse_min_ge=0"]
-if per_definition:
-    base += ["--set", "pass.color.hier=false"]
 
 
 def keys(report):
@@ -183,8 +180,4 @@ if per_occurrence:
     untouched = [row for row in edited_report["regions"] if row["cache_key"] in cold_keys]
     assert untouched and all(row["cache_reused"] for row in untouched), evidence
 assert reused, evidence
-if per_definition:
-    # The unedited FLIP=0 specialization is renamed once the FLIP=1 one
-    # appears; its decision must still come from the cold entry.
-    assert any(row["module"] not in keys(cold_report) for row in reused), evidence
 print("shared-instance synthesis and independent flat-oracle LEC passed:", root)

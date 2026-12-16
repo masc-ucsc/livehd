@@ -113,6 +113,8 @@ public:
   [[nodiscard]] bool is_driver(uint32_t pin) const { return pin_net_[pin] != no_index && net_driver_[pin_net_[pin]] == pin; }
   // The pins in dependency order, and the pins at which a combinational loop was cut.
   [[nodiscard]] std::span<const uint32_t> order() const { return order_; }
+  // Where each level of order() begins: a pin depends only on pins of earlier levels.
+  [[nodiscard]] std::span<const uint32_t> level_starts() const { return level_start_; }
   [[nodiscard]] const std::vector<uint32_t>& loop_pins() const { return loop_pins_; }
   [[nodiscard]] const std::vector<std::string>& diagnostics() const { return diagnostics_; }
   // Pins of cells the engine does not time (latches, memories, clock gates): never reached, never an endpoint.
@@ -131,7 +133,7 @@ private:
   std::vector<uint32_t> cell_type_, first_pin_, pin_cell_;
   std::vector<Port> ports_;
   std::vector<std::pair<uint32_t, uint32_t>> connections_;  // (driver, sink) while building
-  std::vector<uint32_t> pin_net_, net_driver_, net_sink_start_, net_sinks_, order_, loop_pins_;
+  std::vector<uint32_t> pin_net_, net_driver_, net_sink_start_, net_sinks_, order_, level_start_, loop_pins_;
   std::vector<uint8_t> untimed_;
   std::vector<std::string> diagnostics_;
   size_t untimed_cells_ = 0;

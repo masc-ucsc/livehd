@@ -43,8 +43,8 @@ with their defaults.
 
 ## Comparing clock controls for a register bank
 
-Use `lhd synth clock-fallback` for a self-contained Pyrope top with a single
-rising-edge clock and one or more register banks. The command runs the BSYN mapper
+Use `lhd synth clock-fallback` for a self-contained Pyrope, Verilog or SystemVerilog
+top with a single rising-edge clock and one or more register banks. The command runs the BSYN mapper
 and PCRS clock construction through detailed routing. By default it
 places each candidate independently. Ordinary `lhd synth` has no extra search.
 
@@ -58,6 +58,39 @@ The reference preserves the source's unspecified values. If compilation
 produces optional gates, LEC must first prove that bypassing them on arbitrary
 cycles is safe. Every mapped candidate needs a full, unbounded sequential proof
 against that reference with models generated from the same Liberty.
+
+For a single `.v` or `.sv` file the command uses Slang for both the
+reference and every synthesis trial. Include files outside the snapshot
+are rejected. The search compares inferred gates, changes to the
+required enable with the residual logic on D, and the ungated design.
+The `--split-optional` and `--split-bits` options require Pyrope.
+
+If an enable limits both setup and hold, preserving all setup slack
+can prevent hold repair. For a design with positive setup slack, try
+`--set synth.route.hold_keep_wns=false`. Apply the same policy to every
+candidate in the comparison. `synth.route.hold_setup_margin_ps` sets the
+setup floor for delayed pins and `synth.route.hold_target_ps` sets the
+repair target. Both default to 10 ps. The separate `--hold-ps` reserve
+still applies to final extracted timing. Use fresh workdirs to compare
+policies and check which endpoints limit the final result.
+
+For example, this comparison permits hold repair to use setup slack
+while keeping the default final reserve.
+
+```sh
+lhd synth clock-fallback bank.sv --top bank --workdir W \
+  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
+  --set synth.sdc=bank.sdc --set synth.backsynth.clock_balance=true \
+  --set synth.route.hold_keep_wns=false --set synth.route.hold_target_ps=25
+```
+
+An output register can acquire different physical names across regions
+or when its instance and port have the same name. `physical_aliases`
+records the mapped-to-placed names. `state_replacements` records the
+reference-to-trial names. A rename requires an unambiguous direct flop
+connection to the same output port, with the same output pin, in both
+the mapped census and the physical netlist. The clock arrival, D hold
+floor and restored gate checks follow that correspondence.
 
 For separate setup and hold views, pass a comma-separated list with
 `--set synth.liberty=fast.lib,logic.lib,gate.lib`. The normal synthesis
@@ -161,7 +194,20 @@ The reference runs first through routing and proof. Alternatives with no
 predicted timing or displacement issues come first, then the rest, with
 higher projected setup slack first in each group. The search stops at the
 first qualifying improvement or, if the reference fails timing, the first
-qualifying replacement. A winning `--split-optional` word trial gets
+qualifying replacement.
+
+If the routed `keep` reference fails only timing, the failing capture
+pin can identify a gate that the previews missed. For a design with
+multiple independent controls, `route_order` may then include one
+`routed_local` trial without a preview. It bypasses the optional predicate
+for that control, including its physical copies. The search skips it if
+a preview already covered the same bits. It follows the clean forecasts
+and precedes those with predicted violations, so it can use the last
+available pass. It costs one pass and must pass the usual proof, routing
+and timing checks. A `buffered` reference disables gated leaves, so its
+timing does not change the order of trials for trees with gated leaves.
+
+A winning `--split-optional` word trial gets
 one further comparison when a faster forecast failed only the hold check.
 The report names this alternative in `hold_challenger`. The same pass limit
 applies. If the budget is exhausted the attempt appears under
@@ -261,6 +307,11 @@ from the specified directory. It builds `fixed.def` from the die, rows,
 flop masters, positions and orientations, and port geometry. This reads
 LiveHD's single-line DEF records for register banks. Other cells, nets
 and routes are built afresh. Remapping may renumber the nets at the ports.
+For a routed seed the driver checks the audit against the DEF connections
+and passes a JSON map of output ports to flop pins in
+`synth.clock.fixed_outputs`. Placement restores a changed instance name
+on its private graph only when the port and direct output pin agree.
+A seed with coordinates alone requires exact instance names.
 Each trial must match the fixed frame in both `placed.def` and
 `route/routed.def` and have the same set of timed flops. Check
 `fixed_flops` and each trial's `fixed_frame_sha256` in the selection report.

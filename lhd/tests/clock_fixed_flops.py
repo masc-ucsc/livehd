@@ -37,6 +37,7 @@ options = [
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",
+    "synth.backsynth.calls=10",  # a short search: the winners below depend on single cells
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
     "synth.place.grid.density=8",
@@ -167,29 +168,65 @@ def check_placement():
     assert selected.resolve() == saved
 
 
+def check_renamed():
+    # Isolate the buffered trial. Only the register name changes, and
+    # the direct outputs identify all 16 positions in the original DEF.
+    text = source_text.replace("U26", "U16")
+    source.write_text(text)
+    free, _ = run("--pass-limit", "1", "--set", "synth.backsynth.replay=off", iterations=70)
+    seed = free / "keep"
+    source.write_text(text.replace("payload", "renamed"))
+    opts = ["--fixed-flops", seed, "--pass-limit", "1"]
+    folder, report = run(*opts, iterations=70)
+    (trial,) = report["trials"]
+    assert report["selected"] == "buffered" and trial["proof"] == "proven-full"
+    assert trial["physical_aliases"] == {f"renamed[{i}]": f"payload[{i}]" for i in range(16)}
+    assert trial["fixed_frame_sha256"] == report["fixed_flops"]["sha256"]
+    assert trial["route_verify"] == {"complete": True, "unrouted": 0, "violations": {}}
+
+    # A changed output in the seed audit cannot override the routed DEF.
+    audit = seed / "route/clock_audit.json"
+    data = json.loads(audit.read_text())
+    for net in data["signal_nets"]:
+        if "PIN:q[1]" in net:
+            net[net.index("PIN:q[1]")] = "PIN:q[0]"
+    audit.write_text(json.dumps(data))
+    _, rejected = run(*opts, iterations=70, failure=True)
+    assert "wrong DEF connections" in rejected["error"] and not rejected["trials"]
+    assert selected.resolve() == folder / "buffered"
+
+
 def check_arrival():
     # An acceptable predicted shift can exceed the routed bound. The
     # unpartitioned clock must remain available for this first copy too.
     source.write_text(source_text.replace("U26", "U16"))
-    # One fixed frame with a measured 162 ps shift straddles the two limits.
+    # Free placement moves the flops enough to change this decision across
+    # build modes. Replay the same 16-bit parent trial at both periods.
     options.append("synth.clock.tree.gate_copies=2")
     original = sdc.read_text()
-    small, _ = run("--set", "synth.backsynth.replay=off", iterations=70)
+    seed = root / "arrival"
+    route = seed / "route"
+    route.mkdir(parents=True)
+    frame = Path("lhd/tests/clock_fixed_arrival.def").resolve()
+    (route / "routed.def").symlink_to(frame)
+    pins = [{"pin": f"payload[{bit}]:CLK", "clock_pin": True, "gate": False} for bit in range(16)]
+    (route / "clock_audit.json").write_text(json.dumps({"pins": pins, "unclocked_flops": []}))
     options.remove("synth.clock.tree.skew_period_fraction=0.20")
     for period, winner in ((3.2, "buffered"), (3.4, "keep")):
         sdc.write_text(original.replace("period 3 ", f"period {period} "))
-        folder, result = run("--fixed-flops", small / "parent", iterations=70)
+        folder, result = run("--fixed-flops", seed, iterations=70)
+        assert (folder / "fixed.def").read_bytes() == frame.read_bytes()
         trials = {t["mode"]: t for t in result["trials"]}
         incumbent, candidate = trials["buffered"], trials["keep"]
         assert len(incumbent["gate_members"]) == 1 and len(candidate["gate_members"]) == 2
         assert incumbent["proof"] == candidate["proof"] == "proven-full"
         assert not incumbent["reject"] and candidate["setup_ps"] > incumbent["setup_ps"]
-        assert 160 < candidate["shift_ps"] < 170
+        assert 160 < candidate["shift_ps"] < 170, candidate["shift_ps"]
         assert candidate["reject"] == (["arrival"] if winner == "buffered" else [])
         assert result["selected"] == winner and selected.resolve() == folder / winner
 
 
 if __name__ == "__main__":
-    checks = {"placement": check_placement, "arrival": check_arrival}
+    checks = {"placement": check_placement, "arrival": check_arrival, "renamed": check_renamed}
     for case in sys.argv[1:] or checks:
         checks[case]()

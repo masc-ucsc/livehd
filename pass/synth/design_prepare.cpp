@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "design_prepare.hpp"
 
+#include <format>
 #include <optional>
 #include <string_view>
 #include <unordered_set>
@@ -11,6 +12,7 @@
 #include "debug_env.hpp"
 #include "diag.hpp"
 #include "flat_state.hpp"
+#include "graph_library_singleton.hpp"
 #include "latch_contract.hpp"
 #include "node_util.hpp"
 #include "pass_partition.hpp"
@@ -493,33 +495,31 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   // synth.clock.gate: tidy the existing gates and factor the enables registers share into new ones, before the Clock_cells are
   // spelled structurally below. After the carried loops are prepared: registers a loop expansion mints share enables too.
   if (state.clock_gate) {
-    hhds::Pin_class data_term;
+    clock_gate::Clock_gate_options gating{.min_bits = state.clock_gate_min_bits, .depth = state.clock_gate_depth};
     if (!state.clock_data_input.empty()) {
       for (const auto& root : result->roots) {
         if (!root || (!state.top.empty() && root->get_name() != state.top)) {
           continue;
         }
-        if (!data_term.is_invalid() || !root->get_io()->has_input(state.clock_data_input) || root->get_io()->get_bits(state.clock_data_input) != 1) {
-          data_term = {};
+        if (!gating.data_term.is_invalid() || !gating.select_data_input(*root, state.clock_data_input)) {
+          gating.data_term = {};
           break;
         }
-        data_term = root->get_input_pin(state.clock_data_input);
       }
-      if (data_term.is_invalid()) {
+      if (gating.data_term.is_invalid()) {
         diag::err(from_pass, "clock-data-input", "syntax")
-            .msg("synth.clock.data_input needs one scalar input on the selected top, got '{}'", state.clock_data_input)
+            .msg("synth.clock.data_input needs one scalar input or indexed bus bit on the selected top, got '{}'", state.clock_data_input)
             .emit();
         return {};
       }
     }
-    const auto gated
-        = clock_gate::infer_clock_gates(result->definitions, {.min_bits = state.clock_gate_min_bits, .depth = state.clock_gate_depth, .data_term = data_term},
-                                        [budget](std::string_view stage, uint64_t work) { return admit_preparation(budget, stage, work); });
+    const auto gated = clock_gate::infer_clock_gates(result->definitions, gating,
+                                                     [budget](std::string_view stage, uint64_t work) { return admit_preparation(budget, stage, work); });
     if (!gated) {
       return {};
     }
     result->gating = *gated;
-    if (!data_term.is_invalid()) {
+    if (!gating.data_term.is_invalid()) {
       diag::stat(from_pass, "clock-data-input", "progress")
           .msg("kept '{}' on the data enable of {} register bit(s)", state.clock_data_input, gated->data_bits)
           .emit();
@@ -566,6 +566,111 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
     return {};
   }
   return result;
+}
+
+namespace {
+// Structure by the library's own mutation count. An attribute write does not advance it, so the attributes the passes
+// between two mappings can set (the region of a node, its instance-path regions and the synthesis policy) are read.
+std::string preparation_key(std::span<const std::shared_ptr<hhds::Graph>> sources, bool unroll_carry, bool specialize, Loop_reassoc reassociate,
+                            const State_options& state) {
+  auto key = std::format("{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}", unroll_carry, specialize, static_cast<int>(reassociate), state.state_sweep, state.merge_registers,
+                         state.flat_sweep, state.clock_gate, state.clock_gate_min_bits, state.clock_gate_depth, state.clock_data_input, state.top);
+  for (const auto& source : sources) {
+    if (!source || !source->get_io() || !source->get_io()->get_library()) {
+      return {};
+    }
+    const auto* library = source->get_io()->get_library();
+    uint64_t hash = 0;
+    const auto mix = [&](uint64_t value) { hash = (hash ^ value) * 0x9E3779B97F4A7C15ull, hash ^= hash >> 29; };
+    for (const auto& graph : source->definitions().graphs()) {
+      mix(std::hash<std::string_view>{}(graph->get_name()));
+      for (const auto node : graph->body().nodes()) {
+        mix(node.get_debug_nid());
+        mix(static_cast<uint64_t>(gu::color_of(node)));
+        if (const auto policy = node.attr(attrs::synth_policy); policy.has()) {
+          mix(std::hash<std::string_view>{}(policy.get()));
+        }
+      }
+      // The store has no fixed order: add the entries up.
+      uint64_t paths = 0;
+      if (const auto* store = graph->find_attr_store(attrs::hier_color)) {
+        for (const auto& [path, color] : *store) {
+          paths += (hhds::Hier_attr_key_hash{}(path) + static_cast<uint64_t>(color) * 0x9E3779B97F4A7C15ull) * 0xBF58476D1CE4E5B9ull;
+        }
+      }
+      mix(paths);
+    }
+    key += std::format("|{}/{}/{}/{:016x}", static_cast<const void*>(library), library->mutation_epoch(), source->get_name(), hash);
+  }
+  return key;
+}
+
+std::unique_ptr<Prepared_design> clone(Prepared_design& from) {
+  auto to = std::make_unique<Prepared_design>();
+  for (const auto gid : from.library.all_gids()) {
+    const std::string name(from.library.find_io(gid)->get_name());
+    if (!to->library.find_io(name) && !copy_with_callees(to->library, from.library, name)) {
+      return {};
+    }
+  }
+  bool complete = true;
+  const auto bodies = [&](const std::vector<std::shared_ptr<hhds::Graph>>& list) {
+    std::vector<std::shared_ptr<hhds::Graph>> result;
+    for (const auto& graph : list) {
+      const auto io = graph ? to->library.find_io(graph->get_name()) : nullptr;
+      result.push_back(io ? io->get_graph() : nullptr);
+      complete &= !graph || result.back();
+    }
+    return result;
+  };
+  to->roots = bodies(from.roots);
+  to->definitions = bodies(from.definitions);
+  to->resolve_graphs = bodies(from.resolve_graphs);
+  to->loops.shared_bodies = bodies(from.loops.shared_bodies);
+  for (const auto gid : from.loops.preserved_defs) {
+    const auto io = from.library.find_io(gid);
+    const auto copy = io ? to->library.find_io(io->get_name()) : nullptr;
+    complete &= copy != nullptr;
+    if (copy) {
+      to->loops.preserved_defs.insert(copy->get_gid());
+    }
+  }
+  to->loops.independent = from.loops.independent;
+  to->loops.carried = from.loops.carried;
+  to->loops.expanded = from.loops.expanded;
+  to->reassoc = from.reassoc;
+  to->merged = from.merged;
+  to->sweep = from.sweep;
+  to->gating = from.gating;
+  return complete ? std::move(to) : nullptr;
+}
+}  // namespace
+
+Preparation_memo::Preparation_memo() = default;
+Preparation_memo::~Preparation_memo() = default;
+
+std::unique_ptr<Prepared_design> Preparation_memo::prepare(std::span<const std::shared_ptr<hhds::Graph>> sources, bool unroll_carry, std::string_view from_pass,
+                                                           bool specialize, Loop_reassoc reassociate_loops, const State_options& state) {
+  auto key = preparation_key(sources, unroll_carry, specialize, reassociate_loops, state);
+  if (!key.empty() && kept_ && key == key_) {
+    if (auto copy = clone(*kept_)) {
+      ++reused_;
+      return copy;
+    }
+  }
+  kept_.reset();
+  auto fresh = prepare_design(sources, unroll_carry, from_pass, nullptr, specialize, reassociate_loops, state);
+  if (!fresh || key.empty()) {
+    return fresh;
+  }
+  // The first mapping works on a copy too, so every mapping starts from the same bytes.
+  auto copy = clone(*fresh);
+  if (!copy) {
+    return fresh;
+  }
+  kept_ = std::move(fresh);
+  key_ = std::move(key);
+  return copy;
 }
 
 }  // namespace livehd::synth

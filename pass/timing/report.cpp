@@ -53,113 +53,133 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
 
 }  // namespace
 
-template <class F>
-static void visit_lengths(const Netlist& netlist, const physical::Unplaced_wire& estimate, F visit) {
+// Until pin positions are available, distribute the estimated total metal equally over the branches.
+// Each branch is a pi section. The driver sees all of its metal and the timer adds Liberty pin loads.
+Star_estimate::Star_estimate(const Netlist& netlist, const physical::Unplaced_wire& wire) : estimate_(wire) {
   const auto& types = netlist.types();
   // A partial cell LEF can calibrate Liberty's relative area units from masters common to both views.
   std::vector<double> scales;
-  for (const auto& [name, footprint] : estimate.master_area_um2) {
+  for (const auto& [name, footprint] : wire.master_area_um2) {
     const auto master = types.find(name);
     if (master != no_index && types.type(master).area > 0) {
       scales.push_back(footprint / types.type(master).area);
     }
   }
-  double area_scale = estimate.reference_liberty_area > 0 ? estimate.reference_area_um2 / estimate.reference_liberty_area : 0;
+  double area_scale = wire.reference_liberty_area > 0 ? wire.reference_area_um2 / wire.reference_liberty_area : 0;
   if (!scales.empty()) {
     const auto mid = scales.begin() + scales.size() / 2;
     std::nth_element(scales.begin(), mid, scales.end());
     area_scale = *mid;
   }
-  std::vector<double> area(types.types(), estimate.reference_area_um2);
-  for (size_t i = 0; i < area.size(); ++i) {
+  area_.assign(types.types(), wire.reference_area_um2);
+  for (size_t i = 0; i < area_.size(); ++i) {
     const auto& type = types.type(i);
-    if (const auto master = estimate.master_area_um2.find(type.name); master != estimate.master_area_um2.end()) {
-      area[i] = master->second;
+    if (const auto master = wire.master_area_um2.find(type.name); master != wire.master_area_um2.end()) {
+      area_[i] = master->second;
     } else if (area_scale > 0 && type.area > 0) {
-      area[i] = area_scale * type.area;
-    } else if (estimate.length_source == "node_scaled_footprints") {
+      area_[i] = area_scale * type.area;
+    } else if (wire.length_source == "node_scaled_footprints") {
       // Without area ratios, count one inverter footprint per logic input. A master/slave flop
       // has at least two cross-coupled inverter pairs.
       size_t inputs = 0;
       for (uint32_t local = 0; local < type.pin_count; ++local) {
         inputs += types.pin(i, local).direction == Direction::input;
       }
-      area[i] *= std::max<size_t>(type.sequential ? 4 : 1, inputs);
+      area_[i] *= std::max<size_t>(type.sequential ? 4 : 1, inputs);
     }
   }
-  double design_area = 0;
-  if (estimate.spread) {
+  if (wire.spread) {
     for (uint32_t cell = 0; cell < netlist.cells(); ++cell) {
       const auto type = netlist.type_of(cell);
       if (type != Cell_types::input_port_type && type != Cell_types::output_port_type) {
-        design_area += area[type];
+        design_area_ += area_[type];
       }
     }
   }
-  std::vector<uint32_t> counted(netlist.cells(), no_index);
+}
+
+double Star_estimate::length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks) {
+  size_t cells = 0, ports = 0;
+  double footprint = 0;
+  // The order of the sinks fixes the rounding of the sum: each cell counts where it first appears.
+  if (stamp_.size() < netlist.cells()) {
+    stamp_.resize(netlist.cells(), 0);
+  }
+  ++mark_;
+  const auto count = [&](uint32_t cell) {
+    if (stamp_[cell] == mark_) {
+      return;
+    }
+    stamp_[cell] = mark_;
+    const auto type = netlist.type_of(cell);
+    if (type == Cell_types::input_port_type || type == Cell_types::output_port_type) {
+      ++ports;
+    } else {
+      ++cells;
+      footprint += area_[type];
+    }
+  };
+  count(netlist.cell_of(driver));
+  for (const auto sink : sinks) {
+    count(netlist.cell_of(sink));
+  }
+  auto region = physical::endpoint_footprint(footprint, cells, ports, estimate_.reference_area_um2);
+  if (estimate_.spread) {
+    region = physical::spread_footprint(region, sinks.size(), design_area_);
+  }
+  return estimate_.length(sinks.size(), region);
+}
+
+void visit_wire_lengths(const Netlist& netlist, const physical::Unplaced_wire& estimate, const std::function<void(uint32_t, double)>& visit) {
+  Star_estimate star(netlist, estimate);
+  for (uint32_t net = 0; net < netlist.nets(); ++net) {
+    const auto sinks = netlist.sinks_of(net);
+    const auto driver = netlist.driver_of(net);
+    if (!sinks.empty() && driver != no_index) {
+      visit(net, star.length(netlist, driver, sinks));
+    }
+  }
+}
+
+void Star_estimate::net(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks, std::span<float> cap_ff, std::span<float> delay_ps) {
+  const auto& types = netlist.types();
+  const size_t C = types.corners();
+  const double length = this->length(netlist, driver, sinks);
+  const float wire_cap = length * estimate_.cap_ff_um;
+  const auto branch = physical::estimated_branch(length, sinks.size(), estimate_.res_ohm_um, estimate_.cap_ff_um);
+  for (size_t k = 0; k < C; ++k) {
+    cap_ff[k] = wire_cap;
+    for (size_t i = 0; i < sinks.size(); ++i) {
+      const auto type = netlist.type_of(netlist.cell_of(sinks[i]));
+      const auto local = netlist.local_of(sinks[i]);
+      const double pin_cap = std::max(types.pin_cap(type, local, k, 0), types.pin_cap(type, local, k, 1));
+      delay_ps[i * C + k] = (branch.resistance_ohm / 1000) * (pin_cap + branch.half_cap_ff);
+    }
+  }
+}
+
+Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate) {
+  const size_t C = netlist.types().corners();
+  Wire_model wire;
+  wire.net_cap_ff.assign(netlist.nets() * C, 0.f);
+  wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
+  wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
+  Star_estimate star(netlist, estimate);
+  std::vector<float> delay;
   for (uint32_t net = 0; net < netlist.nets(); ++net) {
     const auto sinks = netlist.sinks_of(net);
     const auto driver = netlist.driver_of(net);
     if (sinks.empty() || driver == no_index) {
       continue;
     }
-    const auto driver_cell = netlist.cell_of(driver);
-    size_t cells = 0, ports = 0;
-    double footprint = 0;
-    const auto count = [&](uint32_t cell) {
-      if (counted[cell] == net) {
-        return;
+    delay.resize(sinks.size() * C);
+    star.net(netlist, driver, sinks, std::span(wire.net_cap_ff).subspan(net * C, C), delay);
+    for (size_t i = 0; i < sinks.size(); ++i) {
+      for (size_t k = 0; k < C; ++k) {
+        wire.sink_delay_ps[static_cast<size_t>(sinks[i]) * C + k] = wire.sink_slew_ps[static_cast<size_t>(sinks[i]) * C + k] = delay[i * C + k];
       }
-      counted[cell] = net;
-      const auto type = netlist.type_of(cell);
-      if (type == Cell_types::input_port_type || type == Cell_types::output_port_type) {
-        ++ports;
-      } else {
-        ++cells;
-        footprint += area[type];
-      }
-    };
-    count(driver_cell);
-    for (const auto sink : sinks) {
-      count(netlist.cell_of(sink));
     }
-    auto region = physical::endpoint_footprint(footprint, cells, ports, estimate.reference_area_um2);
-    if (estimate.spread) {
-      region = physical::spread_footprint(region, sinks.size(), design_area);
-    }
-    visit(net, estimate.length(sinks.size(), region));
   }
-}
-
-void visit_wire_lengths(const Netlist& netlist, const physical::Unplaced_wire& estimate, const std::function<void(uint32_t, double)>& visit) {
-  visit_lengths(netlist, estimate, visit);
-}
-
-// Until pin positions are available, distribute the estimated total metal equally over the branches.
-// Each branch is a pi section. The driver sees all of its metal and the timer adds Liberty pin loads.
-Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate) {
-  const auto& types = netlist.types();
-  const size_t C = types.corners();
-  Wire_model wire;
-  wire.net_cap_ff.assign(netlist.nets() * C, 0.f);
-  wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
-  wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
-  visit_lengths(netlist, estimate, [&](uint32_t net, double length) {
-    const auto sinks = netlist.sinks_of(net);
-    const float wire_cap = length * estimate.cap_ff_um;
-    const auto branch = physical::estimated_branch(length, sinks.size(), estimate.res_ohm_um, estimate.cap_ff_um);
-    for (size_t k = 0; k < C; ++k) {
-      wire.net_cap_ff[net * C + k] = wire_cap;
-      for (const auto sink : sinks) {
-        const auto type = netlist.type_of(netlist.cell_of(sink));
-        const auto local = netlist.local_of(sink);
-        const double pin_cap = std::max(types.pin_cap(type, local, k, 0), types.pin_cap(type, local, k, 1));
-        const float delay = (branch.resistance_ohm / 1000) * (pin_cap + branch.half_cap_ff);
-        wire.sink_delay_ps[static_cast<size_t>(sink) * C + k] = delay;
-        wire.sink_slew_ps[static_cast<size_t>(sink) * C + k] = delay;
-      }
-    }
-  });
   return wire;
 }
 
@@ -1239,6 +1259,7 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   s.unsupported = s.constraints.unsupported;
   s.unsupported.insert(s.unsupported.end(), s.bound.unsupported.begin(), s.bound.unsupported.end());
   s.options.setup_corners = 1;
+  s.options.threads = std::max(1u, inputs.threads);
   s.clock_plan = inputs.clock_plan;
   if (s.clock_plan) {
     s.clock_plan->bind(s.bound, s.constraints);
@@ -1751,7 +1772,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.Key("parasitics");
     w.StartObject();
     w.Key("model");
-    w.String(placed->stage == physical::Parasitics::Stage::placement ? inputs.parasitic_model.c_str() : placed->model());
+    w.String(inputs.parasitic_model.c_str());
     w.Key("identity");
     w.String(placed->identity.c_str());
     w.Key("approximate");

@@ -77,9 +77,12 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     return {Tmap_status::refused, {}, "caller refused technology-mapping preparation"};
   }
   const std::array roots{top};
-  auto prepared = request.seed_state ? synth::prepare_design(roots, request.seed_unroll, "pass.usyn.tmap", nullptr, request.seed_specialize,
-                                                             synth::Loop_reassoc::guarded, *request.seed_state)
-                                     : synth::prepare_design(roots, false, "pass.usyn.tmap");
+  auto prepared = request.seed_state && request.preparation
+                      ? request.preparation->prepare(roots, request.seed_unroll, "pass.usyn.tmap", request.seed_specialize, synth::Loop_reassoc::guarded,
+                                                     *request.seed_state)
+                  : request.seed_state ? synth::prepare_design(roots, request.seed_unroll, "pass.usyn.tmap", nullptr, request.seed_specialize,
+                                                               synth::Loop_reassoc::guarded, *request.seed_state)
+                                       : synth::prepare_design(roots, false, "pass.usyn.tmap");
   if (!prepared) {
     return {Tmap_status::invalid, {}, "technology-mapping preparation failed"};
   }
@@ -117,9 +120,9 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     // prune_reads as pass.abc does by default (memory_prune_reads): constant-0 enable lanes / address bits enter the
     // module as constants and unread dout bits are cleared, so the mapper drops their write and read-mux logic.
     const auto modules = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, nullptr, true,
-                                                     [&](std::string_view name, const hhds::Node_class& memory) {
+                                                     [&](std::string_view name, const hhds::Node_class& memory, const hhds::Node_class& source) {
                                                        register_file = true;  // a lowered array, not an SRAM macro
-                                                       return generator && generator->claim(name, memory);
+                                                       return generator && generator->claim(name, memory, source);
                                                      });
     prepared->resolve_graphs.insert(prepared->resolve_graphs.end(), modules.begin(), modules.end());
   }

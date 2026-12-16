@@ -60,7 +60,6 @@ genrule(
         "//pass/cprop:pass_cprop",
         "//pass/enableopt:pass_enableopt",
         "//pass/bitwidth:pass_bitwidth",
-        "//pass/color:pass_color",  # shared pattern identity
         "//pass/liberty:liberty_dff_srcs",
         "//pass/formal",  # memory and selector proof semantics
         "//pass/partition:partition_srcs",

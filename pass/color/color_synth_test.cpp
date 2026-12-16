@@ -93,10 +93,7 @@ public:
     return from;
   }
   // These graphs are small, so each test but those of rule 6 keeps the small colors apart.
-  void color(Color_opts opts = {}, uint64_t small_size = 0) {
-    opts.hier = false;
-    Color_synth(std::move(opts), {.small_size = small_size}).label(&graph());
-  }
+  void color(Color_opts opts = {}, uint64_t small_size = 0) { Color_synth(std::move(opts), {.small_size = small_size}).label(&graph()); }
 
 private:
   std::shared_ptr<hhds::GraphIO> io_;
@@ -464,7 +461,11 @@ TEST(ColorSynth, AWordWithAResetBitIsData) {
     n.input("b", 8);
     n.outputs(3);
     const auto word = n.chain(n.in("a"), n.in("b"), 12);
-    const auto bit = n.op2(Ntype_op::SRA, 1, word, n.konst(2));
+    const auto bit = n.node(Ntype_op::SRA, 1,
+                            {
+                                {"a",       word},
+                                {"b", n.konst(2)}
+    });
     const auto q0 = n.node(Ntype_op::Flop, 8,
                            {
                                {"din", n.xor2(word, n.in("a"))}

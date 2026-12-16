@@ -53,18 +53,6 @@ sh_test(
 )
 
 sh_test(
-    name = "lhd_synth_instance_defs_smoke",
-    srcs = ["lhd_synth_instances_smoke.py"],
-    args = ["definitions"],
-    data = [
-        "//inou/prp:abc_tests",
-        "//lhd",
-        "//pass/usyn:measure_synth",
-    ],
-    tags = ["pnr-full"],
-)
-
-sh_test(
     name = "lhd_synth_instance_colors_smoke",
     srcs = ["lhd_synth_instances_smoke.py"],
     args = ["occurrences"],
@@ -1509,18 +1497,6 @@ sh_test(
     data = _FLOW_DATA + ["//inou/prp:hier_tests"],
 )
 
-# `pass.color reduce`: repeated combinational cones become ONE shared def
-# instantiated at every site (in-place rewrite, fewer total nodes). The test
-# that matters is end-to-end: a pat_* module appears, instantiated at every
-# occurrence, and the reduced library is LEC-equivalent to the original; plus
-# idempotence, the min_count gate, and the --emit-dir refusal.
-sh_test(
-    name = "lhd_color_reduce_test",
-    size = "large",
-    srcs = ["lhd_color_reduce_test.sh"],
-    data = _FLOW_DATA,
-)
-
 # `lhd pass abc` technology-maps a colored combinational design to a
 # standard-cell netlist (blackbox Sub cells), `pass liberty gensim` models each
 # cell, and the netlist is LEC-equivalent to the original logic (+ a negative
@@ -1862,6 +1838,19 @@ sh_test(
     ],
 )
 
+[sh_test(
+    name = "clock_priority_fallback" + suffix,
+    size = "small",
+    srcs = ["clock_priority_fallback.py"],
+    args = args,
+    data = [
+        "clock_gate_priority.v",
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+) for suffix, args in [("", []), ("_policy", ["policy"])]]
+
 sh_test(
     name = "optional_clock_bypass",
     size = "small",
@@ -1949,6 +1938,18 @@ sh_test(
 )
 
 [sh_test(
+    name = "clock_bus_input" + suffix,
+    size = "small",
+    srcs = ["clock_bus_input.py"],
+    args = args,
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+) for suffix, args in [("", []), ("_preview", ["preview"])]]
+
+[sh_test(
     name = "clock_fallback" + suffix,
     size = "small",
     srcs = ["clock_fallback.py"],
@@ -1960,16 +1961,17 @@ sh_test(
     ],
 ) for suffix, args in [("", []), ("_controls", ["controls"])]]
 
-sh_test(
-    name = "clock_capture",
+[sh_test(
+    name = "clock_capture" + suffix,
     size = "small",
     srcs = ["clock_capture.py"],
+    args = args,
     data = [
         "sky130_fixture.py",
         "//inou/lefdef:test_data",
         "//lhd",
     ],
-)
+) for suffix, args in [("", []), ("_preview", ["preview"])]]
 
 sh_test(
     name = "clock_hold_floor",
@@ -2063,11 +2065,24 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_fixed_outputs",
+    size = "small",
+    srcs = ["clock_fixed_flops.py"],
+    args = ["renamed"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "clock_fixed_arrival",
     size = "small",
     srcs = ["clock_fixed_flops.py"],
     args = ["arrival"],
     data = [
+        "clock_fixed_arrival.def",
         "sky130_fixture.py",
         "//inou/lefdef:test_data",
         "//lhd",
@@ -2580,7 +2595,7 @@ sh_test(
 )
 
 # --set namespace = command path + context-relative key
-# abbreviation (all five forms of pass.color.continuous behave identically).
+# abbreviation (all five forms of pass.color.cutoff behave identically).
 sh_test(
     name = "lhd_set_path_test",
     size = "large",

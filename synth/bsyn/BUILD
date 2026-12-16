@@ -71,8 +71,8 @@ cc_test(
 
 cc_library(
     name = "bsyn",
-    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "generator.cpp", "geometry.cpp"],
-    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "generator.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt"],
+    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "backtrial.cpp", "generator.cpp", "geometry.cpp"],
+    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "backtrial.hpp", "generator.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -90,6 +90,8 @@ cc_library(
         "//pass/timing:timing_report",
         "//pass/timing:virtual_tree",
         "//synth/ware:identity",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/container:flat_hash_set",
         "@hhds//hhds:graph",
     ],
 )

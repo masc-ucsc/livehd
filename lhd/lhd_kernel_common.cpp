@@ -1883,6 +1883,10 @@ void check_known_set_passes(const Options& opts) {
       if (flag == "memory" && value != "auto" && value != "flops" && value != "macro" && value != "sram" && value != "sram_fit") {
         throw Lhd_error{"usage", std::format("synth.memory expects auto|flops|macro|sram|sram_fit, got '{}'", value), ""};
       }
+      if (flag == "ware.direct" && value != "auto" && value != "false" && value != "smallest" && value != "fastest") {
+        throw Lhd_error{"usage", std::format("synth.ware.direct expects auto|false|smallest|fastest, got '{}'", value),
+                        value == "true" ? "true was renamed: smallest binds every eligible block with its smallest circuit, fastest with its fastest" : ""};
+      }
       if (flag == "memory.max_bits") {
         Options probe;
         probe.sets.emplace_back("synth.memory.max_bits", value);

@@ -48,6 +48,10 @@ struct Clock_gate_options {
   // Keep every conjunct driven combinationally by this input on the data
   // enable at every level. Stop at state and instance boundaries.
   hhds::Pin_class data_term{};
+  std::optional<int> data_bit{};
+
+  // Accept an exact scalar port or one indexed bit of a top-level bus.
+  [[nodiscard]] bool select_data_input(hhds::Graph& graph, std::string_view input);
 };
 
 struct Clock_gate_stats {
