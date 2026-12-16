@@ -47,7 +47,7 @@ def run(*args):
     assert result.returncode == 0, (args, result.stdout[-1200:], result.stderr[-1200:])
 
 
-def synth(label, expression, replay, consumer="~(t & c)", third=None):
+def synth(label, expression, replay=None, consumer="~(t & c)", third=None, *, incremental=True):
     ports = ",d:U1" if third else ""
     intermediate = "\n  mut u:U1 = 0" if third else ""
     result = f"u = {consumer}\n  }}\n  {{::[color=3]\n    y = {third}" if third else f"y = {consumer}"
@@ -65,7 +65,9 @@ def synth(label, expression, replay, consumer="~(t & c)", third=None):
     run("synth", rtl, "--top", "fold", "--workdir", work, "--stats", "--result-json", report,
         "--set", "synth.mapper=bsyn", "--set", "synth.backsynth.seed=native", "--set", "synth.partition=fine", "--set", "synth.covers=false",
         "--set", "synth.flat_sweep=false", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}",
-        "--set", "synth.fanout.audit=true", "--set", f"synth.backsynth.replay={replay}",
+        "--set", "synth.fanout.audit=true",
+        *(("--set", f"synth.backsynth.replay={replay}") if replay is not None else ()),
+        *(("--set", "lhd.incremental=false") if not incremental else ()),
         "--emit-dir", f"verilog:{root / label}")
     run("lec", "--impl", f"lg:{work}/synth/net", "--ref", f"lg:{work}/synth/lg", "--lib", f"lg:{root}/models",
         "--top", "fold.fold", "--set", "formal.effort=proof", "--workdir", root / f"proof-{label}",
@@ -76,7 +78,8 @@ def synth(label, expression, replay, consumer="~(t & c)", third=None):
 
 
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/models", "--workdir", root / "lib")
-cold = synth("cold", "~(a & b)", "off")
+cold = synth("cold", "~(a & b)")
+assert cold["budget_reason"] == "no_edits" and cold["replayed"] == 0, cold
 assert cold["crossed"] == cold["stored"] == 1 and cold["selected"]["wns_ps"] > cold["seed"]["wns_ps"], cold
 record, = (work / "usyn_cache/backsynth").glob("*.edits")
 assert all(f'write "fold.fold__c{i}"' in record.read_text() for i in (1, 2))
@@ -90,6 +93,15 @@ assert adaptive["replayed"] == 1 and adaptive["budget_reason"] == "stable", adap
 # The warm run also includes publication, which is still pending when the budget is set.
 spent = warm["calls"] - 1
 assert adaptive["calls"] <= adaptive["call_limit"] == spent + (cold["call_limit"] - spent) // 4, adaptive
+
+# A populated incremental workdir needs no replay flag. Both opt-outs must
+# honor a cold search even with a matching journal on disk.
+automatic = synth("automatic", "~(a & b)")
+assert automatic == adaptive, (automatic, adaptive)
+disabled = synth("disabled", "~(a & b)", incremental=False)
+assert disabled["stored"] == disabled["replayed"] == 0 and disabled["budget_reason"] == "configured", disabled
+fresh = synth("fresh", "~(a & b)", "off")
+assert fresh["replayed"] == 0 and fresh["stored"] == 1 and fresh["budget_reason"] == "configured", fresh
 
 # Exercise both directions. B's generated IO names change when A changes.
 for changed_id in (1, 2):

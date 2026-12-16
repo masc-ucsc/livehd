@@ -687,6 +687,37 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
   EXPECT_EQ(merged({{"synth.place", "true"}, {"synth.clock.icg_fanout", "auto"}}, "pass.abc").at("icg_fanout"), "0");
 }
 
+TEST(LhdOptions, AdaptiveReplayFollowsIncrementalBsynSearch) {
+  lhd::Options opts;
+  opts.command = "synth";
+  const auto replay = [&] { return lhd::synth_set(opts, "backsynth.replay", "auto"); };
+  opts.sets.emplace_back("synth.mapper", "bsyn");
+  EXPECT_EQ(replay(), "off");
+  opts.workdir = "work";
+  EXPECT_EQ(replay(), "adaptive");
+  opts.workdir_scratch = true;
+  EXPECT_EQ(replay(), "off");
+  opts.workdir_scratch = false;
+  opts.incremental = false;
+  EXPECT_EQ(replay(), "off");
+  opts.incremental = true;
+  for (const auto& [key, value] : {
+           std::pair{          "synth.mapper",  "usyn"},
+           {          "synth.mapper",   "abc"},
+           {"synth.backsynth.search",   "off"},
+           {"synth.backsynth.search", "check"},
+           {"synth.backsynth.rounds",     "0"}
+  }) {
+    opts.sets.emplace_back(key, value);
+    EXPECT_EQ(replay(), "off") << key << "=" << value;
+    opts.sets.pop_back();
+  }
+  opts.sets.emplace_back("synth.backsynth.replay", "off");
+  EXPECT_EQ(replay(), "off");
+  opts.sets.emplace_back("synth.backsynth.replay", "resume");
+  EXPECT_EQ(replay(), "resume");
+}
+
 TEST(LhdOptions, ClockLeafFanoutInheritsTheClockCap) {
   lhd::Options opts;
   EXPECT_EQ(lhd::synth_set(opts, "clock.tree.leaf_fanout", "auto"), "8");

@@ -99,6 +99,7 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 | `design_fanout.cpp`, `fanout_audit.cpp` | hierarchical tree repair and post-edit sink recount |
 | `synth/ware/paired_cells.cpp`, `design_pairs.cpp` | two-output Liberty inventory and atomic mapped graph replacements |
 | `design_sizer.{hpp,cpp}` | gate sizing and pin swap of the whole mapped design on the native timer, on the cells [the shared selector](../timing/README.md#setup-targets) selects (`size_design`) |
+| `size_plan.{hpp,cpp}` | incremental BSYN sizing decisions by mapped definition, with one-edge boundary selection |
 | `tmap_backend.{hpp,cpp}` | the `Region_backend`; it reports the cover and reads the workdir physical record |
 | `tmap_provider.cpp` | the `Tmap_provider` and the cone providers |
 | `test_library.hpp` | test support: small libraries and bit-parallel simulation |
@@ -222,6 +223,9 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    sizes the whole mapped design again after mapping (`design_sizer.hpp`,
    phase `pass.tmap.size`): the hierarchy is timed in place by `pass/timing`
    with the SDC and the synthesis wire estimate, as the timing report times it.
+   - *Incremental BSYN.* A timing-checked [sizing plan](../../synth/bsyn/README.md#reusing-design-sizing)
+     restores previous choices on matching definitions. Only changed definitions and
+     immediate boundary cells are open to new choices. Timing still includes every occurrence.
    - *Which cells.* A delay sweep visits the `violating()` cells of
      `Critical_targets`, in rank order. There is no second selector and no
      option of its own: `synth.timing.window_percent` and

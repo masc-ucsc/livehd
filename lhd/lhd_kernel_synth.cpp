@@ -2743,6 +2743,15 @@ std::string synth_set(const Options& opts, std::string_view flag, std::string_vi
   }
   // Resolve the registered automatic defaults for the driver, mapper and option inspector alike.
   if (v == "auto") {
+    if (flag == "backsynth.replay") {
+      // A matching journal determines whether there is anything to replay.
+      // Directory contents must not change the policy in the restart key.
+      if (!opts.incremental || opts.workdir.empty() || opts.workdir_scratch || synth_set(opts, "mapper", kDefaultSynthMapper) != "bsyn") {
+        return "off";
+      }
+      const auto search = synth_set(opts, "backsynth.search", "upstream");
+      return search == "off" || search == "check" || synth_set(opts, "backsynth.rounds", "4") == "0" ? "off" : "adaptive";
+    }
     if (flag == "clock.tree.leaf_fanout") {
       return synth_set(opts, "fanout.clock_max", "8");
     }
@@ -3213,6 +3222,7 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
   if (mapper == "bsyn") {
     // bsyn changes these defaults: record them, so an explicit search=off differs from the implicit upstream search.
     given.try_emplace("synth.backsynth.search", "upstream");
+    given["synth.backsynth.replay"] = synth_set(opts, "backsynth.replay", "auto");
     given.try_emplace("synth.backsynth.seed", kDefaultBsynSeed);
     given.try_emplace("synth.backsynth.virtual_buffers", kDefaultBsynVirtualBuffers);
     given.try_emplace("synth.backsynth.generator", kDefaultBsynGenerator);
@@ -4277,9 +4287,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const auto color_provider = cone_provider + ".color";
   const auto mapped_def = synth_set(opts, "input_mapped_def", "");
   const bool input_mapped = !mapped_def.empty() || truthy(synth_set(opts, "input_mapped", "false"));
-  const auto replay_mode = synth_set(opts, "backsynth.replay", "off");
+  const auto replay_mode = synth_set(opts, "backsynth.replay", "auto");
   if (replay_mode != "off" && replay_mode != "only" && replay_mode != "recover" && replay_mode != "resume" && replay_mode != "adaptive") {
-    throw Lhd_error{"usage", "synth.backsynth.replay expects off|only|recover|resume|adaptive", ""};
+    throw Lhd_error{"usage", "synth.backsynth.replay expects auto|off|only|recover|resume|adaptive", ""};
   }
   const auto backsearch = synth_set(opts, "backsynth.search", bsyn ? "upstream" : replay_mode == "off" ? "off" : "sharing");
   if (replay_mode != "off" && (backsearch == "off" || backsearch == "check")) {
@@ -6318,14 +6328,20 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       return cells;
     };
     // The design-level steps on the mapped hierarchy in `dir`: the trees of the nets that cross regions, then the sizing.
-    // `publish` records and prints them as the run's own; a cover that is only measured stays silent. Returns what the
-    // sizing ended with, nothing when the design is not sized.
-    const auto refine = [&](const std::string& dir, bool publish) -> std::optional<livehd::tmap::Design_size_stats> {
-      if (repair_fanout) {
+    // Keep the metadata the winning trial needs to publish without re-running either operation.
+    size_t full_sizes = 0, local_sizes = 0, replay_sizes = 0, generator_reuses = 0;
+    struct Refinement {
+      std::string history;
+      std::vector<livehd::partition::Region_entry> regions;
+      livehd::tmap::Design_fanout_stats trees;
+      std::optional<livehd::tmap::Design_size_stats> sized;
+    };
+    const auto refine = [&](const std::string& dir, bool publish, Refinement& result) {
+      auto& trees = result.trees;
+      if (repair_fanout && !result.sized) {
         Phase_timer phase(res, "pass.tmap.fanout");
         const auto in = design_inputs("design fanout");
         const auto cells = design_cells("design fanout");
-        livehd::tmap::Design_fanout_stats trees;
         try {
           trees = livehd::tmap::bound_design_fanout(
               livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout,
@@ -6333,9 +6349,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         } catch (const std::exception& error) {
           throw Lhd_error{"unsupported", std::string("design fanout: ") + error.what(), ""};
         }
+      }
+      if (repair_fanout) {
         if (publish) {
-          res.recipe_steps.emplace_back(std::format("synth.tmap.fanout.nets={}.buffers={}.over={}.inputs={}.resets={}.data_cap={}.reset_cap={}",
-                                                    trees.nets, trees.buffers, trees.over, trees.inputs, trees.resets, design_fanout,
+          res.recipe_steps.emplace_back(std::format("synth.tmap.fanout.nets={}.buffers={}.over={}.inputs={}.resets={}.data_cap={}.reset_cap={}", trees.nets,
+                                                    trees.buffers, trees.over, trees.inputs, trees.resets, design_fanout,
                                                     reset_max ? reset_max : design_fanout));
         }
         if (publish && opts.stats) {
@@ -6348,9 +6366,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       }
       if (!size_design) {
-        return std::nullopt;
+        return;
       }
-      {
+      if (!result.sized) {
         Phase_timer phase(res, "pass.tmap.size");
         auto in = design_inputs("design sizing");
         // Only the most critical cells move: those in the window, at most synth.timing.max_cell_percent of them. A
@@ -6358,13 +6376,22 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // set the period (crc32 ASAP7 under a 200 ps clock: 61% of the cells were selected).
         in.critical_targets = target_policy;
         const auto cells = design_cells("design sizing");
-        livehd::tmap::Design_size_stats sized;
+        auto& sized = result.sized.emplace();
         try {
           // The fanout cap bounds the nets the sizer's tree moves may grow.
           livehd::tmap::Design_size_options sizing;
           sizing.max_fanout = design_fanout;
           sizing.reset_max = reset_max;
+          sizing.history = result.history;
+          sizing.cross_boundary = backsearch != "off" && backsearch != "check";
           sized = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(dir), top, in, *cells, sizing);
+          if (sized.reused == 0) {
+            ++full_sizes;
+          } else if (sized.searched) {
+            ++local_sizes;
+          } else {
+            ++replay_sizes;
+          }
           // Area recovery can change the critical path. Re-evaluate the
           // repaired design and try one bounded pass on its new worst cells.
           if (var.depth_feedback && sized.wns_after_ps < 0) {
@@ -6401,11 +6428,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         } catch (const std::exception& error) {
           throw Lhd_error{"unsupported", std::string("design sizing: ") + error.what(), ""};
         }
-        if (publish) {
-          res.recipe_steps.emplace_back(
-              std::format("synth.tmap.size.up={}.down={}.swap={}{}", sized.upsized, sized.downsized, sized.swapped, sized.reverted ? ".reverted" : ""));
-        }
-        if (publish && opts.stats) {
+      }
+      if (publish) {
+        const auto& sized = *result.sized;
+        res.recipe_steps.emplace_back(
+            std::format("synth.tmap.size.up={}.down={}.swap={}{}", sized.upsized, sized.downsized, sized.swapped, sized.reverted ? ".reverted" : ""));
+        if (opts.stats) {
+          if (!result.history.empty()) {
+            std::print("synth[stats]: sizing scope: {} reused, {} boundary, {} searched definition cells\n", sized.reused, sized.boundary, sized.searched);
+          }
           std::print(
               "synth[stats]: design sizing: {} of {} timed cells in the window, {} selected ({} violating); {} sweep(s), "
               "{} trial(s); {} cell(s) up, {} down ({} occurrence(s)), {} pin swap(s), {} input(s) up a tree ({} flipped), {} buffer(s) dissolved, {} tree cell(s) gone{}; wns {:.1f} -> {:.1f} ps, "
@@ -6414,18 +6445,22 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               sized.occurrences, sized.swapped, sized.hoisted, sized.flipped, sized.dissolved, sized.removed, sized.reverted ? ", reverted" : "",
               sized.wns_before_ps, sized.wns_after_ps, sized.tns_before_ps, sized.tns_after_ps, sized.area_before, sized.area_after);
         }
-        return sized;
       }
     };
-    const auto finish_mapping = [&](const std::string& dir, bool publish) {
-      const auto regions = apply_region_nesting(dir);  // a nested color becomes a submodule of its parent color
+    const bool pack_pairs = native_tmap && !domino && truthy(synth_set(opts, "tmap_pairs", "false"));
+    const auto finish_mapping = [&](const std::string& dir, bool publish, Refinement result = {}) {
+      auto& regions = result.regions;
+      if (!result.sized) {
+        regions = apply_region_nesting(dir);  // a nested color becomes a submodule of its parent color
+      }
       if (publish && user_workdir && !regions.empty()) {
         ensure_dir(root);
         write_color_index(regions, root + "/color_index.json");
         res.outputs.push_back(root + "/color_index.json");
       }
-      auto sized = refine(dir, publish);
-      if (native_tmap && !domino && truthy(synth_set(opts, "tmap_pairs", "false"))) {
+      refine(dir, publish, result);
+      if (pack_pairs) {
+        auto& sized = result.sized;
         Phase_timer phase(res, "pass.tmap.pairs");
         const auto in = design_inputs("design pairs");
         const auto cells = design_cells("design pairs");
@@ -6456,7 +6491,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                     pairs.buffers, pairs.saved, pairs.reverted ? ".reverted" : ""));
         }
       }
-      return sized;
+      return result;
     };
 
     // Reproduce the publication path on disposable libraries. The originals must
@@ -6602,34 +6637,58 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // Price the two proposals through exactly the same fanout repair,
     // sizing and SRAM preparation as the ordinary seed. Timer snapshots
     // outlive neither the graphs nor the selected synthesis invocation.
-    std::string generator_decision;
-    const auto generator_trial = [&](hhds::GraphLibrary& base, const std::vector<std::string>& regions, const Eprp_var::Try_multiplier& retry) {
+    // USYN publishes exactly the candidate selected by this callback. Keep its
+    // refined hierarchy until that one map returns. Its raw region cache, seed
+    // bindings and mapping reports still come from the ordinary publication.
+    struct Generator_result {
+      std::string decision;
+      Refinement refinement;
+      std::unique_ptr<hhds::GraphLibrary> library;
+    };
+    const auto generator_trial = [&](Generator_result& winner, const std::string& history, hhds::GraphLibrary& base, const std::vector<std::string>& regions,
+                                     const Eprp_var::Try_multiplier& retry) {
       Phase_timer phase(res, "pass.tmap.generator");
       const auto limits = backward_limits();
       const auto cells = design_cells("multiplier timing");
-      const auto measure = [&](hhds::GraphLibrary& source, double reference) {
+      const auto measure = [&](hhds::GraphLibrary& source, double reference, Generator_result& result) {
         const auto dir = root + "/generator_trial";
         livehd::Hhds_graph_library::Scoped_instance scope(dir);
         auto& lib = livehd::Hhds_graph_library::instance(dir);
         if (!livehd::copy_with_callees(lib, source, top)) {
           throw Lhd_error{"internal", "cannot copy generator trial", ""};
         }
-        finish_mapping(dir, false);
+        Refinement trial;
+        if (!history.empty()) {
+          trial.history = history + (&source == &base ? ".base" : ".csa");
+        }
+        result.refinement = finish_mapping(dir, false, std::move(trial));
+        // Snapshot before SRAM modeling consumes memory bodies. Depth probes
+        // and pair packing have their own publication steps.
+        if (result.refinement.sized && !depth_trial && !pack_pairs) {
+          result.library = std::make_unique<hhds::GraphLibrary>();
+          if (!livehd::copy_with_callees(*result.library, lib, top)) {
+            throw Lhd_error{"internal", "cannot retain sized generator trial", ""};
+          }
+        }
         auto in = trial_inputs(lib);
         return livehd::bsyn::measure_generator(*lib.find_io(top)->get_graph(), in, *cells, limits, regions, reference);
       };
-      auto before = measure(base, 0);
+      auto before = measure(base, 0, winner);
       bool keep = false;
       std::string reason = "no eligible region on a failing path";
       if (!before.region.empty()) {
         if (auto* alternative = retry(before.region)) {
-          auto after = measure(*alternative, before.nominal.area);
+          Generator_result candidate;
+          auto after = measure(*alternative, before.nominal.area, candidate);
           keep = livehd::bsyn::prefer_generator(before, after, limits, reason);
+          if (keep) {
+            winner = std::move(candidate);
+          }
         } else {
           reason = "no candidate for " + before.region;
         }
       }
-      generator_decision = std::move(reason);
+      winner.decision = std::move(reason);
       return keep;
     };
     // Unplaced backward synthesis can price the covers on one common area
@@ -6638,21 +6697,32 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     std::optional<livehd::bsyn::Cover_selection> cover_selection;
     // The mapper and the design-level steps, into `dir`.
     const auto map_design = [&](const Eprp_var::Eprp_dict& with, const std::string& dir, bool publish, std::string_view cover = {}) {
+      Refinement initial;
+      if (bsyn && size_design && user_workdir && opts.incremental && !run_place && !depth_trial && !pack_pairs && with.contains("cache_dir")) {
+        // A cover's publication uses its own region cache. Ware plans share
+        // that directory, so distinguish their sizing decisions explicitly.
+        auto key = lhd::steps::hash_bytes(top);
+        if (with.contains("ware_plan")) {
+          key = lhd::steps::hash_bytes(with.at("ware_plan"), key);
+        }
+        initial.history = std::format("{}/sizing/{:016x}", with.at("cache_dir"), key);
+      }
+      Generator_result winner;
+      const auto choose = [&](auto& base, const auto& regions, const auto& retry) { return generator_trial(winner, initial.history, base, regions, retry); };
       if (publish) {
         if (backseed != "off") {
           var.backsynth_seeds.reset();
         }
         if (generator == "timing") {
-          var.choose_multiplier = generator_trial;
+          var.choose_multiplier = choose;
         }
         run_step(mapper_method, var, with, opts, res);
         var.choose_multiplier = {};
-        if (!generator_decision.empty()) {
-          res.recipe_steps.push_back("synth.backsynth.generator " + generator_decision);
+        if (!winner.decision.empty()) {
+          res.recipe_steps.push_back("synth.backsynth.generator " + winner.decision);
           if (opts.stats) {
-            std::print("synth[stats]: synth.backsynth.generator {}\n", generator_decision);
+            std::print("synth[stats]: synth.backsynth.generator {}\n", winner.decision);
           }
-          generator_decision.clear();
         }
       } else {
         // A cover that is only measured maps on a copy of the step variable. A label a step sets stays in the variable
@@ -6664,16 +6734,27 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           measured.cover_refusal.emplace();
         }
         if (price_covers && generator == "timing") {
-          measured.choose_multiplier = generator_trial;
+          measured.choose_multiplier = choose;
         }
         run_step(mapper_method, measured, with, opts, res);
-        generator_decision.clear();
         if (measured.cover_refusal && !measured.cover_refusal->empty()) {
           livehd::diag::outcome("synth", "cover-refused", "unsupported").msg("discarded cover {}: {}", cover, *measured.cover_refusal).emit();
           return std::optional<livehd::tmap::Design_size_stats>{};
         }
       }
-      return finish_mapping(dir, publish);
+      if (winner.library) {
+        Phase_timer phase(res, "pass.tmap.size_reuse");
+        ++generator_reuses;
+        auto& destination = livehd::Hhds_graph_library::instance(dir);
+        for (const auto gid : destination.all_gids()) {
+          destination.delete_graphio(destination.find_io(gid));
+        }
+        if (!livehd::copy_with_callees(destination, *winner.library, top)) {
+          throw Lhd_error{"internal", "cannot publish sized generator trial", ""};
+        }
+        return finish_mapping(dir, publish, std::move(winner.refinement)).sized;
+      }
+      return finish_mapping(dir, publish, std::move(initial)).sized;
     };
 
     // ---- covers -----------------------------------------------------------
@@ -7101,6 +7182,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     if (!mapped) {
       map_design(labels, net_dir, true);
+    }
+    if (bsyn && size_design && opts.stats) {
+      std::print("synth[stats]: sizing calls: {} full, {} local, {} replay only, {} generator results reused\n",
+                 full_sizes, local_sizes, replay_sizes, generator_reuses);
     }
     var.prefer_mapping = {};
     var.depth_feedback.reset();

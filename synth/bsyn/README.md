@@ -155,7 +155,7 @@ search alone selects the direct balanced seed.
 | `tie` | `true` by default: offer a proposal in front of every endpoint as late as its own, in one transaction. `false` times every proposal alone. |
 | `quadratic_percent` | Quadratic share of unplaced wire delay, 40 by default. A length ratio s scales wire C by s and delay by s × (1 + 0.4 × (s − 1)). |
 | `def` | Optional prior placement DEF with `synth.lef`. Use matching pin positions and 15 inverse-fanout-weighted sweeps for missing cells. Estimate displacement along each axis from changes in local area. |
-| `replay` | `off` runs the selected search. `only` tries cached edits without searching. `recover` retries a failed replay without one changed color at a time. `resume` also allows new edits. `adaptive` shortens that search after a stable replay. |
+| `replay` | `auto` (default) selects `adaptive` for incremental BSYN searches. `off` skips replay. `only` tries cached edits without searching. `recover` retries a failed replay without one changed color at a time. `resume` also allows new edits. `adaptive` shortens that search after a stable replay. |
 
 ## Trading slack outside the critical band
 
@@ -361,6 +361,45 @@ comparisons inside `pass.usyn`. This is seed construction, outside the
 window timer budget. Even `replay=only` reconstructs this seed before
 replaying the window journal. See the [BOOM comparison](generator_asap7.md).
 
+## Reusing design sizing
+
+See the [Rocket and PicoRV32 measurements](sizing_asap7.md) for sizing
+time, search scope, mapped slack and equivalence checks.
+
+When a multiplier trial selects the original mapping or its alternative,
+the driver keeps that candidate immediately after fanout repair and sizing,
+before constructing the SRAM timing models. Publication consumes this
+private copy and the corresponding color index and statistics. The
+ordinary region cache still holds the original mapped bodies. Depth
+recovery and pair packing retain their separate publication steps.
+
+Unplaced incremental BSYN saves a sizing plan under each mapping cache's
+`sizing/` directory. Separate plans cover different ware choices and
+multiplier candidates. A plan records the ordered pin swaps and tree
+edits and the final drive strengths for each definition. The build,
+Liberty, SDC, load, wire model and sizing settings enter the checksum.
+The connection signatures include the resolved virtual fanout limit
+on each net, so a change in net role can reopen affected cells even
+when the global cap stays fixed.
+
+On the next mapping, the sizer binds and times the current hierarchy.
+It checks each saved move on the live pins and legal cell variants.
+It searches changed definitions, plus the immediate cells on the other
+side of their nets when cross-color search is enabled. Changes to
+connections between otherwise reusable definitions also reopen just the
+boundary cells. This expansion stops after one edge. All occurrences of
+a shared definition still take the same decision. A fully matched plan
+needs no sizing sweeps. The timer still recomputes delays on the entire
+design. If a move cannot be replayed or the usual final WNS/TNS check
+fails, the sizer discards the trial and runs the full search.
+
+`--stats` reports full, local and replay-only sizing calls, along with
+generator results reused directly. In the scope line, boundary cells
+count both as reused starting points and as cells open to search.
+`pass.tmap.size` measures the actual sizing calls. `pass.tmap.size_reuse`
+measures publication of a retained generator result. Sizing plans follow
+`lhd.incremental` independently of the later Boolean edit journal.
+
 ## Cross-color edits
 
 BSYN considers two adjacent gates on a timed path. For example, an AND in
@@ -416,8 +455,16 @@ Recovery never proposes new edits. For a warm measurement
 run the **full** command with `--set synth.backsynth.replay=only`. A bare workdir
 rebuild can exit before synthesis.
 
-For an incremental edit, use `--set synth.backsynth.replay=adaptive` with
-the same named workdir. On a cold run it searches normally. On reuse,
+For incremental BSYN, reuse the same `--workdir` after an RTL edit.
+The first run searches normally and saves accepted edits. Later runs
+automatically try adaptive replay if a matching journal exists. A missing
+or incompatible journal leaves the full search budget available.
+The automatic policy skips replay for scratch runs, other mappers,
+disabled or check-only searches, and zero rounds. To skip only the
+BSYN journal on input, set `synth.backsynth.replay=off`. To disable reuse
+across all stages in a named workdir, set `lhd.incremental=false`.
+
+On reuse,
 BSYN installs the journal on the new seed, retimes the result and verifies
 it with a fresh bind. A complete, accepted replay qualifies for a shorter
 search when all of the following hold.

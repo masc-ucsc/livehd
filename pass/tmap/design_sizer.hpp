@@ -33,6 +33,7 @@
 // (Report_inputs::critical_targets) nothing is selected and nothing changes: there is no second selector.
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <string_view>
 
 #include "hhds/graph.hpp"
@@ -50,6 +51,9 @@ struct Design_size_options {
   double setup_guard = -1;  // non-negative for a protected post-recovery delay sweep
   // Polled before each cell; false stops the pass, which keeps what it accepted.
   std::function<bool()> admit;
+  // Private to a mapping recipe and generator candidate. Empty for a cold, nonincremental run.
+  std::string history;
+  bool cross_boundary = false;
 };
 
 struct Design_size_stats {
@@ -59,6 +63,7 @@ struct Design_size_stats {
   size_t sizable = 0;  // definition cells with more than one drive strength
   uint32_t sweeps = 0;
   uint64_t trials = 0;
+  size_t reused = 0, boundary = 0, searched = 0;  // definition cells, independent of occurrence count
   // Definition cells that end larger or smaller than they started, and the cell occurrences they stand for.
   uint32_t upsized = 0, downsized = 0;
   uint32_t swapped = 0;  // pin pairs of a definition cell that traded nets

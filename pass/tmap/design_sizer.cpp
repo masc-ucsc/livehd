@@ -8,6 +8,7 @@
 #include <format>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -20,6 +21,7 @@
 #include "design_fanout.hpp"
 #include "pass/timing/bind_graph.hpp"
 #include "pass/timing/critical_targets.hpp"
+#include "size_plan.hpp"
 #include "truth.hpp"
 
 namespace livehd::tmap {
@@ -68,10 +70,10 @@ bool same_ports(const hhds::GraphIO &io, const synth::Cell_type &type) {
 
 } // namespace
 
-Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
-                              const fast::Report_inputs &inputs,
-                              const Match_library &cells,
-                              const Design_size_options &options) {
+static std::optional<Design_size_stats>
+try_sizing(hhds::GraphLibrary &library, std::string_view top,
+           const fast::Report_inputs &inputs, const Match_library &cells,
+           const Design_size_options &options, bool replay) {
   Design_size_stats stats;
   if (!inputs.critical_targets) {
     return stats;
@@ -414,13 +416,6 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
   // that traded nets, or one input that moved `levels` tree cells up (1: above
   // a buffer, 2: above an inverter pair). Kept in the order the timer took
   // them: a move reads the connections the moves before it left.
-  struct Rewire {
-    uint32_t group = 0;
-    uint8_t i = 0, j = 0;
-    uint8_t levels = 0; // 0: a trade of pins i and j; kDissolve: the group is a
-                        // buffer whose loads all move up
-  };
-  constexpr uint8_t kDissolve = 255;
   std::vector<bool> dissolved(groups.size());
   std::vector<bool> fixed_pins(groups.size()); // a trade was refused
   std::vector<Rewire> rewires;
@@ -702,6 +697,87 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
     return !stats.stopped;
   };
 
+  // Replay only checked operations on the disposable timer. No cached
+  // graph or timing value is installed. A refused operation discards the
+  // whole session before the first write to the graph.
+  const Size_plan plan(bound, groups, session.engine().wire(), inputs, options,
+                       replay);
+  stats.reused = plan.reused;
+  stats.boundary = plan.boundary;
+  stats.searched = groups.size() - stats.reused + stats.boundary;
+  if (plan.reused) {
+    auto &engine = session.engine();
+    for (const auto &edit : plan.connections) {
+      const auto group = edit.group;
+      const auto cell = groups[group].front();
+      if (dissolved[group]) {
+        return std::nullopt;
+      }
+      if (edit.levels == kDissolve) {
+        if (!dissolve(engine, group)) {
+          return std::nullopt;
+        }
+        dissolved[group] = true;
+      } else if (edit.levels == 0) {
+        const auto &pairs = alike_of[group];
+        const auto pick =
+            std::find_if(pairs.begin(), pairs.end(), [&](const Alike &pair) {
+              return pair.i == edit.i && pair.j == edit.j;
+            });
+        if (fixed_pins[group] || pick == pairs.end() ||
+            !trade(engine, group, pick->a, pick->b)) {
+          return std::nullopt;
+        }
+        const auto a = source_of(cell, edit.i);
+        pending.insert_or_assign(input_key(cell, edit.i),
+                                 source_of(cell, edit.j));
+        pending.insert_or_assign(input_key(cell, edit.j), a);
+      } else {
+        const auto &ports = cells.cells().type(gate_of[netlist.type_of(cell)]);
+        if (edit.i >= ports.inputs.size()) {
+          return std::nullopt;
+        }
+        const auto pin = netlist.pin(cell, ports.inputs[edit.i]);
+        if (pin == kNone) {
+          return std::nullopt;
+        }
+        const auto up = above(cell, pin, edit.i);
+        if (up.levels != edit.levels ||
+            !hoist(engine, group, netlist.local_of(pin), edit.i, up)) {
+          return std::nullopt;
+        }
+        pending.insert_or_assign(input_key(cell, edit.i),
+                                 source_of(up.last, 0));
+        if (up.twin != kNone) {
+          fixed_pins[group] = true;
+          ++stats.flipped;
+        }
+      }
+      engine.accept_edits();
+      rewires.push_back(edit);
+    }
+    for (const auto &[group, name] : plan.sizes) {
+      const auto type = types.find(name);
+      const auto from = netlist.type_of(groups[group].front());
+      if (type == from) {
+        continue;
+      }
+      if (type == kNone || ladder_of[from] == kNone ||
+          ladder_of[from] != ladder_of[type]) {
+        return std::nullopt;
+      }
+      try {
+        for (const auto c : groups[group]) {
+          netlist.retype(c, type);
+        }
+      } catch (const std::invalid_argument &) {
+        return std::nullopt;
+      }
+    }
+    // Rebuild wire capacitances and select targets on the assembled design.
+    session.evaluate();
+  }
+
   // ---- Delay: the selected cells on a violating path.
   for (uint32_t sweep = 0; sweep < options.delay_sweeps && !stats.stopped;
        ++sweep) {
@@ -731,6 +807,9 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
           std::count_if(targets.cells().begin(), targets.cells().end(),
                         [](const auto &t) { return t.violating(); }));
     }
+    if (plan.reused && !stats.searched) {
+      break;
+    }
     ++stats.sweeps;
     uint32_t moved = 0;
     std::vector<bool> visited(groups.size());
@@ -740,6 +819,7 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
       }
       const auto found = index.find({target.node.gid, target.node.value});
       if (found == index.end() || found->second == kNone ||
+          !plan.active(found->second) || dissolved[found->second] ||
           visited[found->second]) {
         continue;
       }
@@ -922,7 +1002,8 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
   }
   const auto guard = static_cast<float>(
       period * inputs.critical_targets->window_percent / 100);
-  for (uint32_t sweep = 0; sweep < options.area_sweeps && !stats.stopped;
+  for (uint32_t sweep = 0;
+       stats.searched && sweep < options.area_sweeps && !stats.stopped;
        ++sweep) {
     session.evaluate();
     auto &engine = session.engine();
@@ -939,7 +1020,8 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
     std::vector<uint32_t> order;
     for (uint32_t group = 0; group < groups.size(); ++group) {
       const auto current = netlist.type_of(groups[group].front());
-      bool free = ladder_of[current] != kNone &&
+      bool free = plan.active(group) && !(plan.reused && dissolved[group]) &&
+                  ladder_of[current] != kNone &&
                   ladders[ladder_of[current]].front().type != current;
       for (const auto c : groups[group]) {
         if (!free) {
@@ -1002,7 +1084,8 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
     if (options.max_fanout >= 2) {
       for (uint32_t group = 0; group < groups.size() && !stats.stopped;
            ++group) {
-        if (dissolved[group] || tree_kind(groups[group].front()) != 1) {
+        if (!plan.active(group) || dissolved[group] ||
+            tree_kind(groups[group].front()) != 1) {
           continue;
         }
         bool clear = true;
@@ -1055,7 +1138,9 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
   }
 
   // ---- The result, timed from scratch; a pass that lost is undone.
-  session.evaluate();
+  if (stats.searched) {
+    session.evaluate();
+  }
   stats.wns_after_ps = session.engine().wns();
   stats.tns_after_ps = session.engine().tns();
   if (std::min(0.f, stats.wns_after_ps) <
@@ -1066,6 +1151,9 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
       for (const auto c : groups[group]) {
         netlist.retype(c, original[group]);
       }
+    }
+    if (plan.reused) {
+      return std::nullopt;
     }
     stats.reverted = true;
     stats.wns_after_ps = stats.wns_before_ps;
@@ -1187,7 +1275,21 @@ Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
     }
   }
   stats.area_after = area();
+  if (!stats.stopped) {
+    plan.save(rewires, groups, original, netlist);
+  }
   return stats;
+}
+
+Design_size_stats size_design(hhds::GraphLibrary &library, std::string_view top,
+                              const fast::Report_inputs &inputs,
+                              const Match_library &cells,
+                              const Design_size_options &options) {
+  if (auto sized = try_sizing(library, top, inputs, cells, options, true)) {
+    return *sized;
+  }
+  // Replace stale advice with the result of the full search.
+  return try_sizing(library, top, inputs, cells, options, false).value();
 }
 
 } // namespace livehd::tmap

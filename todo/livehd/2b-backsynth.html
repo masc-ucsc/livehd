@@ -196,15 +196,26 @@ With two edits replayed, a 20-call resume improved WNS by 5.31 ps over full sear
 5.07 versus 6.03 seconds. With the larger partition no edits replayed and the same cap lost
 7.12 ps. All six incremental mappings matched fresh edited netlists with replay disabled.
 See the <a href="../../synth/bsyn/repair_asap7.md#partition-and-seed">measurements and controls</a>.</p>
-<p><strong>Implemented opt-in <a href="../../synth/bsyn/adaptive_asap7.md">adaptive replay</a>.</strong>
-<code>synth.backsynth.replay=adaptive</code> budgets a quarter of remaining calls after verified
+<p><strong>Automatic <a href="../../synth/bsyn/adaptive_asap7.md">adaptive replay</a> for incremental BSYN.</strong>
+Reusing a named workdir automatically tries its matching edit journal.
+Fresh runs keep the full budget. <code>synth.backsynth.replay=off</code> skips journal reuse.
+Adaptive search budgets a quarter of remaining calls after verified
 stable replay. A changed path, worse WNS, changed coverage, constraints or repair status,
 missing or rejected edits retain the configured budget. On the three stable fixed-seed
 PicoRV32 and Rocket edits, 20–24 calls beat search without replay by 0.58–5.31 ps WNS.
 Full resume bought another 1.89–6.66 ps. With automatic covers, PicoRV32 used 37 calls
 and Rocket skipped a stale shift edit and used 80. All six results passed full mapped LEC
 against the corresponding edited controls.</p>
-<p><strong>Next.</strong> Profile the cost of repeating the cover competition before replay.
+<p><strong><a href="../../synth/bsyn/sizing_asap7.md">Sizing reuse and local search measured</a>.</strong>
+Keep the sized multiplier winner through publication. On Rocket this removes eight of 19
+sizing calls. Save the ordered pin and tree edits and final strengths per mapped
+definition. Recheck them on the current graph, then search changed definitions and
+one edge into neighboring colors. Preserve whole-design timing and fall back on
+a failed replay. The Rocket and PicoRV32 shift edits needed zero full sizing searches.
+Unchanged reruns needed no new sizing trials. <code>--stats</code> reports full, local,
+replay-only and directly reused results.</p>
+<p><strong>Next.</strong> Avoid repeating identical cover competitions before replay.
+Measure the remaining bind, generator pricing and full timing costs separately.
 Compare local protected joins and selective cleanup of affected colors on more edits.
 Measure full and incremental time, matched endpoint slack, area and equivalence before
 changing defaults.</p></li>

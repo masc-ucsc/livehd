@@ -1,0 +1,262 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "size_plan.hpp"
+
+#include <algorithm>
+#include <filesystem>
+#include <format>
+#include <iomanip>
+#include <set>
+#include <sstream>
+
+#include "core/file_utils.hpp"
+#include "core/hash_util.hpp"
+#include "tmap_salt.hpp"
+
+namespace livehd::tmap {
+namespace {
+using hash_util::combine64;
+using hash_util::fnv1a64;
+using namespace timing::fast;
+
+// Keep logic identity independent of the order of *other* colors in the
+// binding. Changes in the timing environment invalidate all sizing decisions.
+uint64_t timing_key(const Report_inputs& in, const Design_size_options& options) {
+  const auto& t = *in.critical_targets;
+  const auto& w = in.wire;
+  auto key = fnv1a64(in.liberty_text, kTmapSrcSalt);
+  key = combine64(key, fnv1a64(in.sdc_text));
+  key = combine64(key, fnv1a64(in.hold_liberty_text));
+  key = combine64(key, in.physical_clock_tree);
+  key = combine64(key, bool(in.virtual_data_limits));
+  key = fnv1a64(std::format("{} {} {} {} {}", in.io_load_ff, in.time_unit_ps, in.virtual_input_buffer, in.virtual_input_fanout, in.virtual_deadline), key);
+  key = fnv1a64(std::format(" {} {} {} {} {}", options.delay_sweeps, options.area_sweeps, options.max_fanout, options.reset_max, options.cross_boundary), key);
+  key = fnv1a64(std::format(" {} {} {} {}", t.window_percent, t.max_cell_percent, t.include_violations, t.record_arcs), key);
+  key = fnv1a64(
+      std::format(" {} {} {} {} {} {} {}", w.cap_ff_um, w.res_ohm_um, w.utilization, w.spread, w.slope_um, w.reference_area_um2, w.reference_liberty_area),
+      key);
+  for (const auto& name : in.virtual_input_strengths) {
+    key = combine64(key, fnv1a64(name));
+  }
+  for (const auto& [fanout, length] : w.fanout_um) {
+    key = fnv1a64(std::format(" {} {}", fanout, length), key);
+  }
+  for (const auto& [master, area] : w.master_area_um2) {
+    key = fnv1a64(std::format(" {} {}", master, area), key);
+  }
+  return key;
+}
+}  // namespace
+
+Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_model& wire, const Report_inputs& in, const Design_size_options& options,
+                     bool replay) {
+  if (options.history.empty() || options.admit || options.setup_guard >= 0 || groups.empty()) {
+    return;
+  }
+  path = options.history;
+  policy = timing_key(in, options);
+  const auto& netlist = *bound.netlist;
+  const auto& types = netlist.types();
+  std::vector<uint32_t> owner(netlist.cells(), no_index);
+  std::map<hhds::Gid, std::vector<uint32_t>> definitions;
+  std::vector<uint64_t> identity(netlist.cells());
+  // Hierarchical report names add/remove a synthetic wrapper whenever
+  // *another* definition gains/loses a namesake. Use definition-local
+  // identities here so that an unrelated edit cannot flush every color.
+  for (uint32_t c = 0; c < netlist.cells(); ++c) {
+    const auto& node = bound.cell_node[c];
+    const auto name = node.is_invalid() ? fnv1a64(bound.name(c)) : combine64(fnv1a64(node.get_graph()->get_name()), fnv1a64(node.get_name()));
+    identity[c] = combine64(name, fnv1a64(types.type(netlist.type_of(c)).name));
+  }
+  for (uint32_t g = 0; g < groups.size(); ++g) {
+    auto& members = definitions[bound.cell_node[groups[g].front()].get_definition_index().gid];
+    for (auto c : groups[g]) {
+      owner[c] = g;
+      identity[c] = combine64(identity[c], members.size());
+    }
+    members.push_back(g);
+  }
+  keys.resize(groups.size());
+  // Keep the crossing signature separate. A new master in A must not
+  // invalidate *all* of B just because one pin of B reads it.
+  crossing.resize(groups.size());
+  const auto local = [&](uint32_t a, uint32_t b) { return bound.cell_context.empty() || bound.cell_context[a] == bound.cell_context[b]; };
+  const auto endpoint = [&](uint32_t pin) {
+    const auto c = netlist.cell_of(pin);
+    auto key = combine64(identity[c], netlist.local_of(pin));
+    // The callback can assign a different tree limit after a change in
+    // net roles, even if the global cap and Liberty are unchanged.
+    const auto net = netlist.net_of(pin);
+    if (net < wire.net_virtual.size() && wire.net_virtual[net].buffer_type != no_index) {
+      key = combine64(key, wire.net_virtual[net].fanout);
+    }
+    return key;
+  };
+  for (auto& [gid, members] : definitions) {
+    const auto& first = bound.cell_node[groups[members.front()].front()];
+    auto hash = fnv1a64(first.get_graph()->get_name());
+    for (auto g : members) {
+      hash = combine64(hash, groups[g].size());
+      for (auto c : groups[g]) {
+        const auto& type = types.type(netlist.type_of(c));
+        hash = combine64(hash, identity[c]);
+        for (uint32_t i = 0; i < type.pin_count; ++i) {
+          const auto pin = netlist.pin(c, i), net = netlist.net_of(pin);
+          const auto driver = net == no_index ? no_index : netlist.driver_of(net);
+          if (driver == no_index) {
+            hash = combine64(hash, no_index);
+          } else if (driver == pin) {
+            for (auto sink : netlist.sinks_of(net)) {
+              auto& signature = local(c, netlist.cell_of(sink)) ? hash : crossing[g];
+              signature = combine64(signature, endpoint(sink));
+            }
+          } else {
+            auto& signature = local(c, netlist.cell_of(driver)) ? hash : crossing[g];
+            signature = combine64(signature, combine64(i, endpoint(driver)));
+          }
+        }
+      }
+    }
+    for (uint32_t i = 0; i < members.size(); ++i) {
+      keys[members[i]] = {hash, i};
+    }
+    if (!modules.try_emplace(hash, std::move(members)).second) {
+      path.clear();
+      return;
+    }
+  }
+
+  if (!replay) {
+    return;
+  }
+  const auto data = file_utils::read_file(path);
+  if (!data) {
+    return;
+  }
+  // The checksum also binds the plan to the sizer build and timing policy.
+  const auto end = data->find('\n');
+  if (end == std::string::npos || data->substr(0, end) != std::to_string(fnv1a64(std::string_view(*data).substr(end + 1), policy))) {
+    return;
+  }
+  std::istringstream stream(data->substr(end + 1));
+  std::set<uint64_t> hits;
+  std::vector<uint64_t> previous(groups.size());
+  std::vector<Rewire> moves;
+  std::vector<std::pair<uint32_t, std::string>> drives;
+  char op;
+  while (stream >> op) {
+    uint64_t module;
+    uint32_t index;
+    if (!(stream >> module >> index)) {
+      return;
+    }
+    const auto found = modules.find(module);
+    if (op == 'M') {
+      if (found != modules.end() && index == found->second.size()) {
+        hits.insert(module);
+      }
+      continue;
+    }
+    const bool hit = hits.contains(module);
+    if (hit && index >= found->second.size()) {
+      return;
+    }
+    if (op == 'C') {
+      uint64_t signature;
+      if (!(stream >> signature)) {
+        return;
+      }
+      if (hit) {
+        previous[found->second[index]] = signature;
+      }
+    } else if (op == 'R') {
+      unsigned a, b, levels;
+      if (!(stream >> a >> b >> levels) || a > 255 || b > 255 || levels > 255) {
+        return;
+      }
+      if (hit) {
+        moves.push_back({found->second[index], uint8_t(a), uint8_t(b), uint8_t(levels)});
+      }
+    } else if (op == 'S') {
+      std::string type;
+      if (!(stream >> std::quoted(type))) {
+        return;
+      }
+      if (hit) {
+        drives.emplace_back(found->second[index], std::move(type));
+      }
+    } else {
+      return;
+    }
+  }
+  if (hits.empty() || !stream.eof()) {
+    return;
+  }
+  connections = std::move(moves);
+  sizes = std::move(drives);
+  search.resize(groups.size());
+  for (uint32_t g = 0; g < groups.size(); ++g) {
+    search[g] = !hits.contains(keys[g].first);
+    reused += !search[g];
+  }
+  if (!options.cross_boundary) {
+    return;
+  }
+  // One edge only. Never feed a newly opened boundary back into this walk.
+  const auto dirty = search;
+  for (uint32_t g = 0; g < groups.size(); ++g) {
+    if (!dirty[g] && previous[g] != crossing[g]) {
+      ++boundary;
+      search[g] = true;
+    }
+  }
+  for (uint32_t n = 0; n < netlist.nets(); ++n) {
+    const auto driver = netlist.driver_of(n);
+    if (driver == no_index) {
+      continue;
+    }
+    const auto a = owner[netlist.cell_of(driver)];
+    if (a == no_index) {
+      continue;
+    }
+    for (auto sink : netlist.sinks_of(n)) {
+      const auto b = owner[netlist.cell_of(sink)];
+      if (b != no_index && dirty[a] != dirty[b]) {
+        const auto clean = dirty[a] ? b : a;
+        boundary += !search[clean];
+        search[clean] = true;
+      }
+    }
+  }
+}
+
+void Size_plan::save(const std::vector<Rewire>& edits, const Groups& groups, const std::vector<uint32_t>& original, const Netlist& netlist) const {
+  if (path.empty() || (reused == groups.size() && !boundary)) {
+    return;
+  }
+  std::ostringstream out;
+  for (const auto& [key, members] : modules) {
+    out << "M " << key << ' ' << members.size() << '\n';
+  }
+  for (const auto& e : edits) {
+    const auto [key, ordinal] = keys[e.group];
+    out << "R " << key << ' ' << ordinal << ' ' << unsigned(e.i) << ' ' << unsigned(e.j) << ' ' << unsigned(e.levels) << '\n';
+  }
+  for (uint32_t g = 0; g < groups.size(); ++g) {
+    if (crossing[g]) {
+      out << "C " << keys[g].first << ' ' << keys[g].second << ' ' << crossing[g] << '\n';
+    }
+    const auto type = netlist.type_of(groups[g].front());
+    if (type != original[g]) {
+      const auto [key, ordinal] = keys[g];
+      out << "S " << key << ' ' << ordinal << ' ' << std::quoted(netlist.types().type(type).name) << '\n';
+    }
+  }
+  const auto body = std::move(out).str();
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+  if (!ec) {
+    (void)file_utils::write_file_atomic(path, std::to_string(fnv1a64(body, policy)) + "\n" + body);
+  }
+}
+
+}  // namespace livehd::tmap

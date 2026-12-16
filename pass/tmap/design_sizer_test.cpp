@@ -2,6 +2,7 @@
 #include "design_sizer.hpp"
 
 #include <format>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -451,5 +452,107 @@ TEST(DesignSizer, AReceiverAbsorbsALoneInverterWithItsTwin) {
   EXPECT_EQ(cell_of(*g, "g1_"), "XNOR2x1");
   for (const auto pin : {"A", "B"}) {
     EXPECT_NE(driver_of(*g, "g1_", pin), "n0_INVx1");
+  }
+}
+
+TEST(DesignSizer, ReuseSizesOnlyWithTheSameTimerAndAnIntactPlan) {
+  const tmap::Design_size_options opts{.history = testing::TempDir() + "/sizing/chain"};
+  const auto size = [&](double period) {
+    Design d(period);
+    const auto graph = d.chain("INVx1", "INVx1");
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, opts);
+    EXPECT_EQ(cell_of(*graph, "g1_"), period == 300 ? "INVx2" : "INVx1");
+    timing::fast::Synth_timing written(*graph, d.inputs);
+    EXPECT_NEAR(written.engine().wns(), stats.wns_after_ps, 0.01);
+    return stats;
+  };
+  EXPECT_GT(size(300).trials, 0u);
+  const auto same = size(300);
+  EXPECT_EQ(same.trials, 0u);
+  EXPECT_EQ(same.searched, 0u);
+  EXPECT_EQ(same.reused, 2u);
+  EXPECT_EQ(size(600).reused, 0u);
+  std::ofstream(opts.history) << "truncated";
+  EXPECT_EQ(size(600).reused, 0u);
+}
+
+TEST(DesignSizer, ReplayTracksPerNetVirtualFanout) {
+  const tmap::Design_size_options opts{.history = testing::TempDir() + "/sizing/virtual"};
+  const auto size = [&](uint32_t limit) {
+    Design d(300);
+    d.chain("INVx1", "INVx1");
+    d.inputs.virtual_input_buffer = "BUFx1";
+    d.inputs.virtual_data_limits = [limit](const auto& bound, const auto&) { return std::vector<uint32_t>(bound.netlist->nets(), limit); };
+    return tmap::size_design(d.library, "top", d.inputs, d.cells, opts);
+  };
+  EXPECT_EQ(size(8).reused, 0u);
+  EXPECT_EQ(size(8).reused, 2u);
+  EXPECT_EQ(size(4).reused, 0u);
+}
+
+TEST(DesignSizer, ReplayRemovesTheDissolvedBuffer) {
+  const tmap::Design_size_options opts{.max_fanout = 16, .history = testing::TempDir() + "/sizing/dissolve"};
+  for (bool warm : {false, true}) {
+    Design d(2000);
+    const auto graph = buffered(d);
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, opts);
+    EXPECT_EQ(stats.dissolved, 1u);
+    EXPECT_EQ(stats.removed, 1u);
+    EXPECT_FALSE(has(*graph, "t0_"));
+    EXPECT_EQ(stats.searched == 0, warm);
+    EXPECT_EQ(stats.trials == 0, warm);
+  }
+}
+
+TEST(DesignSizer, ReplayRemovesTheBypassedBuffer) {
+  const tmap::Design_size_options opts{.max_fanout = 16, .history = testing::TempDir() + "/sizing/tree"};
+  for (bool warm : {false, true}) {
+    Design d(300);
+    const auto graph = buffered(d);
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, opts);
+    EXPECT_EQ(stats.hoisted, 1u);
+    EXPECT_EQ(stats.removed, 1u);
+    EXPECT_FALSE(has(*graph, "t0_"));
+    EXPECT_EQ(stats.searched == 0, warm);
+    EXPECT_EQ(stats.trials == 0, warm);
+  }
+}
+
+TEST(DesignSizer, ReopenOnlyTheFirstCellAcrossAChangedBoundary) {
+  // A -> B -> C. Change the cell driving the output of A. Even though B has
+  // two cells, the only one to reopen is its first, never C.
+  for (bool cross : {false, true}) {
+    const tmap::Design_size_options opts{.history = testing::TempDir() + (cross ? "/sizing/cross" : "/sizing/local"), .cross_boundary = cross};
+    for (bool edit : {false, true}) {
+      Design d(300);
+      auto top = d.library.create_io("top");
+      top->add_input("a", 1);
+      top->add_output("y", 2);
+      const auto g = top->create_graph();
+      auto prev = g->get_input_pin("a");
+      for (std::string name : {"A", "B", "C"}) {
+        auto stage = d.library.create_io(name);
+        stage->add_input("a", 1);
+        stage->add_output("y", 2);
+        const auto sg = stage->create_graph();
+        const auto a = d.cell(*sg, "INVx1", "first");
+        const auto b = d.cell(*sg, edit && name == "A" ? "INVx2" : "INVx1", "last");
+        sg->get_input_pin("a").connect_sink(a.create_sink_pin("A"));
+        a.create_driver_pin("Y").connect_sink(b.create_sink_pin("A"));
+        b.create_driver_pin("Y").connect_sink(sg->get_output_pin("y"));
+        auto node = gu::create_typed_node(*g, Ntype_op::Sub);
+        node.set_subnode(stage);
+        node.attr(hhds::attrs::name).set("u" + name);
+        prev.connect_sink(node.create_sink_pin(1));
+        prev = node.create_driver_pin(2);
+      }
+      prev.connect_sink(g->get_output_pin("y"));
+      const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, opts);
+      EXPECT_EQ(stats.reused, edit ? 4u : 0u);
+      EXPECT_EQ(stats.boundary, edit && cross ? 1u : 0u);
+      EXPECT_EQ(stats.searched, edit ? (cross ? 3u : 2u) : 6u);
+      EXPECT_EQ(stats.upsized, 1u);
+      EXPECT_GE(stats.wns_after_ps, 0);
+    }
   }
 }

@@ -1,10 +1,10 @@
 # How much search is useful after replay?
 
-Use `--set synth.backsynth.replay=adaptive` to reduce the cost of
-incremental synthesis when the same edits recover the previous critical
-path. Use `resume` to spend the full budget looking for additional slack.
-Both modes start with a verified replay and search on the current graph.
-The default remains `off`.
+BSYN automatically tries adaptive replay when a named incremental workdir
+has a compatible edit journal. Use `synth.backsynth.replay=resume` to spend
+the full budget looking for additional slack or `off` to reproduce the
+original search control. Both adaptive and resume verify the edits and
+search on the current graph.
 
 When the verified replay matches the saved timing signature, spend a
 quarter of the **remaining** calls, rounded down. Reserve enough for
@@ -73,6 +73,18 @@ against their edited off controls. With the fixed-seed results that
 makes six proofs. These runs used the build before the change to how
 the driver reports a refused generated memory cover. Neither design
 encountered that refusal.
+
+### Automatic replay check
+
+Repeated the 400 ps PicoRV32 edit in three separate workdirs on optimized
+build `c86bd3314fa5ac66`. The only policy change was omitting the replay
+setting, setting it to `adaptive`, or setting it to `off` for both runs.
+All three cold netlists matched byte for byte. After the edit, automatic
+and explicit adaptive replay emitted identical Verilog and used 37 calls.
+The automatic result passed full mapped LEC against the 79-call off control.
+Final WNS improved from −124.00 to −117.23 ps and TNS from −8,852.72 to
+−8,638.71 ps. Area grew by 0.175 µm². The single concurrent runs took
+28.70 s for automatic, 28.65 s for explicit adaptive and 30.57 s for off.
 
 ## Budget controls
 

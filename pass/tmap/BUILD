@@ -139,7 +139,7 @@ cc_library(
 #.
 cc_library(
     name = "design_sizer",
-    srcs = ["design_sizer.cpp"],
+    srcs = ["design_sizer.cpp", "size_plan.cpp", "size_plan.hpp", ":tmap_salt"],
     hdrs = ["design_sizer.hpp"],
     copts = COPTS,
     includes = ["."],
@@ -147,6 +147,8 @@ cc_library(
     deps = [
         ":design_fanout",
         ":mapper",
+        "//core",
+        "//core:file_utils",
         "//graph",
         "//pass/synth",
         "//pass/timing:bind_graph",

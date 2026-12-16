@@ -19,6 +19,7 @@ endmodule
 def run(*args):
     result = subprocess.run(["lhd/lhd", *args], capture_output=True, text=True)
     assert not result.returncode, (args, result.stdout[-1200:], result.stderr[-1200:])
+    return result.stdout
 
 
 def synth(name, method="auto", period=0.1, area=0, replay="off", source=rtl, generator=None, compare=True):
@@ -30,7 +31,7 @@ def synth(name, method="auto", period=0.1, area=0, replay="off", source=rtl, gen
 set_input_delay -clock clk 0 [get_ports {{a* b*}}]
 set_output_delay -clock clk 0 [all_outputs]
 """)
-    run("synth", source, "--top", "m", "--workdir", work, "--stats", "--result-json", work / "r.json",
+    log = run("synth", source, "--top", "m", "--workdir", work, "--stats", "--result-json", work / "r.json",
         "--emit", f"verilog:{work}/m.v", "--set", "synth.mapper=bsyn", "--set", "synth.backsynth.seed=native", "--set", f"synth.liberty={lib}",
         "--set", f"synth.sdc={sdc}", "--set", "synth.covers=false", "--set", "synth.backsynth.rounds=0",
         *(["--set", "pass.usyn.tmap_trials=2"] if compare else []),
@@ -38,6 +39,12 @@ set_output_delay -clock clk 0 [all_outputs]
         "--set", f"synth.backsynth.max_area={area}", "--set", f"synth.backsynth.replay={replay}")
     report = json.loads((work / "r.json").read_text())
     trials = [r for r in report["recipe"] if r.startswith("synth.backsynth.generator ")]
+    phases = [p["name"] for p in report["phases"]]
+    # The winner has already been sized, even if the generator found no
+    # eligible alternative. Explicit controls size just once at publication.
+    assert phases.count("pass.tmap.size_reuse") == bool(trials), (trials, phases)
+    assert phases.count("pass.tmap.size") == 1 + any(" accepted " in t or " rejected " in t for t in trials), (trials, phases)
+    assert len([r for r in report["recipe"] if r.startswith("synth.tmap.size.")]) == 1
     native = json.loads((work / "synth/qor.json.usyn.json").read_text())
     arithmetic = native["arithmetic"]
     selected = [t for t in native["mapping_trials"] if t["selected"]]
@@ -46,6 +53,10 @@ set_output_delay -clock clk 0 [all_outputs]
         assert len(selected) == 1, selected
     else:
         assert native["mapping_trials"] == [], native["mapping_trials"]
+    if replay == "only":
+        # Both the original and alternate have compatible plans. Their
+        # winning result is then published with no third sizing call.
+        assert "sizing calls: 0 full, 0 local, 2 replay only, 1 generator results reused" in log, log
     if method != "auto":
         assert not trials and arithmetic["multiplier"] == method, (trials, arithmetic)
     if any(" accepted " in t for t in trials):
