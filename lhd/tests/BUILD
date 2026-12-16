@@ -1951,6 +1951,17 @@ sh_test(
 ) for suffix, args in [("", []), ("_controls", ["controls"])]]
 
 sh_test(
+    name = "clock_hold_floor",
+    size = "small",
+    srcs = ["clock_hold_floor.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "clock_corners",
     size = "small",
     srcs = ["clock_corners.py"],

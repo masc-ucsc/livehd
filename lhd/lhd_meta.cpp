@@ -1933,6 +1933,7 @@ int help_command(const Options& opts) {
         "  --far-leaf adds a trial restoring the most distant clock leaf to the parent clock.\n"
         "  Publish a fully proved, timed design under DIR/clock_fallback/selected or leave it unchanged.\n"
         "  Use --set synth.clock.tree.after_gr=true for late clock construction, --hold-ps N for the hold reserve (10 ps).\n"
+        "  Add --set synth.clock.tree.skew_hold_margin_ps=auto or a number to protect each endpoint across trials.\n"
         "  See lhd/README.md for supported settings and the selection report.\n");
     return 0;
   }

@@ -50,7 +50,9 @@ source edge even when the mapped flop uses an inverted clock.
 The <a href="#handoff">final handoff</a> checks routed data and control
 connections as well as clock branches, including on cache hits.
 It also checks the <a href="#proof-inputs">shared proof inputs</a>
-and rejects proofs that trust definitions or exclude memories.</p>
+and rejects proofs that trust definitions or exclude memories.
+Explicitly setting the <a href="#endpoint-hold">PCRS hold margin</a>
+now protects individual pins through fallback as well.</p>
 <p>Large-design validation now focuses on <code>mixed_soc</code>.
 XiangShan, including Mini16, is outside the remaining scope.
 The <a href="#control-generation">earlier results</a> document which
@@ -2388,6 +2390,43 @@ with no trusted definitions or ignored memories. The last proof took
 220.28 seconds and peaked at 965.64 MiB. Physical results above cover
 the controller only. See <code>repros/2c-cgate/postmerge/README.md</code>
 for measurements and reproduction commands.</p>
+
+<h3 id="endpoint-hold">F–G — Hold margins across implementations</h3>
+<p>Pass <code>--set synth.clock.tree.skew_hold_margin_ps=auto</code>
+or a number to <code>lhd synth clock-fallback</code> to extend the PCRS
+check across trials. The default absolute hold threshold stays at 10 ps.
+The new check also protects each endpoint up to the requested margin
+or its prior slack, whichever is lower. It follows the bits of a split
+or merged gate, checks every restored D pin and gives a new copy the
+full margin. Previews warn about risks. Only routed timing can qualify
+the winner.</p>
+<p>On an eight-bit bank with a 5 ps absolute threshold, inverting
+advance changed the placement. Bypass improved worst hold slack from
+4.03 to 7.86 ps but lowered <code>payload[4]:D</code> from 10.38 to
+8.50 ps. The automatic 114.23 ps margin caught that loss. No other
+candidate met all requirements, so the driver failed and preserved
+the prior selection. An explicit 8 ps margin accepted bypass. Two
+warm repeats reproduced each decision.</p>
+<p>With two timing views and the default absolute threshold, bypass
+met setup at 387.86 ps but lost margin at seven data pins. The
+automatic check selected the original gate at 377.39 ps setup and
+19.15 ps hold. It skipped 304 of 512 clock edges on the mixed trace,
+against 112 for bypass. Estimated switched load fell from 114.61 to
+82.98 fF/cycle. On the busy trace both skipped zero edges and keeping
+the gate cost 1.19 fF/cycle more.</p>
+<p>At fixed positions on 26 bits, independently recomputing 3,108
+hold comparisons across 48 routes reproduced every decision. Before
+global routing, the three-gate alternative raised final worst hold
+slack from 72.76 to 77.00 ps while losing 0.71 ps on one D pin.
+Both early and late construction retained the buffered gate, skipping
+988 of 1,664 clock edges. The fixed experiment used a 20% arrival
+bound. Separate free-placement trials used the default 5% bound with
+and without BSYN feedback. Across 54 searches all 176 routed candidates
+passed full sequential proof and independent route verification.
+The endpoint margin was the only rejection reason in 26 trials,
+including repeats. All 15 focused checks and 4,563 tests in the
+optimized full regression passed. See
+<code>repros/2c-cgate/hold_floor/README.md</code> for costs and scope.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

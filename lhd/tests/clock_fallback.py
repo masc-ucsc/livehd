@@ -247,6 +247,8 @@ class DamagedHandoff(driver["Search"]):
         if self.damage == "stale" and trial["mode"] == "ungated":
             # A subsequent trial must not be able to replace the winning proof.
             (self.run / "short/proof.json").write_text("{}")
+        if self.damage == "reference" and trial["mode"] == "ungated":
+            (self.run / "keep/route/clock_audit.json").write_text("{}")
         if self.damage in ("ref_off/library.txt", "ref_keep/library.txt", "models/library.txt", "choices.json") and trial["mode"] == "ungated":
             (self.run / self.damage).write_text("{}")
         super().verify_route(folder, trial)
@@ -256,6 +258,8 @@ class DamagedHandoff(driver["Search"]):
                     stream.write("\n")
             if self.damage == "net":
                 (folder / "net/unproved.lg").write_text("changed")
+            if self.damage == "margin":
+                (folder / "pcrs_clock.json").write_text("{}")
 
 
 args = SimpleNamespace(
@@ -271,13 +275,13 @@ args = SimpleNamespace(
     split_bits=False,
     split_optional=False,
 )
-for damage in ("open", "def", "net", "stale", "replaced"):
+for damage in ("open", "def", "net", "stale", "replaced", "reference", "margin"):
     search = DamagedHandoff(compiler, args, selected.parent)
     search.damage = damage
     try:
         search.publish()
     except ValueError as exc:
-        expected = "changed before publication" if damage == "stale" else "no implementation meets"
+        expected = "changed before publication" if damage in ("stale", "reference") else "no implementation meets"
         assert expected in str(exc), exc
     else:
         raise AssertionError(f"published {damage} result")
@@ -288,7 +292,7 @@ for damage in ("open", "def", "net", "stale", "replaced"):
     if damage == "open":
         assert short["route_verify"]["unrouted"] == 1 and not short["route_verify"]["complete"]
         assert any("failed DEF readback" in reason for reason in short["reject"])
-    elif damage in ("def", "net", "replaced"):
+    elif damage in ("def", "net", "replaced", "margin"):
         assert short["route_verify"]["complete"]
         assert any("changed during verification" in reason for reason in short["reject"])
 

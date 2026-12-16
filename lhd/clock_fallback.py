@@ -239,9 +239,8 @@ def routed_nets(folder, pins, drivers, audit):
 
 
 def control_loads(nets, design, data, gates, source):
-    """Trace a top input to routed D and enable pins, stopping at state."""
+    """Trace a top input through the routed DEF and its physical pin directions."""
     outputs, readers = {}, {}
-    stops = set(data) | {name.rpartition(":")[0] for name in gates}
     for p in design["physical_pins"]:
         pin = p["pin"]
         cell = pin.rpartition(":")[0]
@@ -251,7 +250,25 @@ def control_loads(nets, design, data, gates, source):
             outputs.setdefault(cell, []).append(nets[pin])
         else:
             readers.setdefault(nets[pin], []).append(pin)
-    pending = [nets["PIN:" + source]]
+    return trace_loads(outputs, readers, data, gates, nets["PIN:" + source])
+
+
+def timed_data_loads(audit, data, gates, source):
+    """Trace a restored term even during a preview, before there is a routed DEF."""
+    outputs, readers = {}, {}
+    for driver, *sinks in audit["signal_nets"]:
+        require(driver not in readers, f"duplicate timed driver {driver}")
+        readers[driver] = sinks
+        if not driver.startswith("PIN:"):
+            outputs.setdefault(driver.rpartition(":")[0], []).append(driver)
+    loads = trace_loads(outputs, readers, data, gates, "PIN:" + source)
+    require(loads and gates.isdisjoint(loads), "late input did not move to data")
+    return loads
+
+
+def trace_loads(outputs, readers, data, gates, net):
+    stops = set(data) | {name.rpartition(":")[0] for name in gates}
+    pending = [net]
     visited, endpoints = set(), set()
     while pending:
         net = pending.pop()
@@ -439,6 +456,8 @@ def check_endpoints(audit, trial):
         trial[check + "_violations"] = len(violations)
         trial["limiting_" + check] = worst
     trial["outputs"] = sorted(p["pin"] for p in audit["outputs"])
+    if "pcrs_hold" in trial:
+        trial["pcrs_hold"]["slack_ps"] = {p["pin"]: p["hold_ps"] for p in rows}
 
 
 def check_setup_path(audit, worst, trial):
@@ -728,8 +747,8 @@ def audit_bank(folder, qor, trial, allow_copies=False):
     origins, members = gate_members(folder, functions, gates, drivers, pins, restored, allow_copies, audit, nets)
     if trial.get("late"):
         loads = control_loads(nets, design, clocks, gates, trial["late"])
+        require(loads == timed_data_loads(audit, clocks, gates, trial["late"]), "changed late input loads")
         trial["late_loads"] = loads
-        require(loads and gates.isdisjoint(loads), "late input did not move to data")
     trial["gate_members"] = members
     trial["control_origin"] = origins
     bind_mapped_state(structure, trial, pins)
@@ -827,9 +846,64 @@ def preview_bank(qor, trial, structure):
             members[branch[0]].append(bit)
     require(all(members.values()), "empty predicted branch")
     trial.update(control_origin=origins, gate_members={pin: sorted(bits) for pin, bits in members.items()})
+    if trial.get("late") and "pcrs_hold" in trial:
+        trial["late_loads"] = timed_data_loads(qor["clock_audit"], pins, gates, trial["late"])
     bind_mapped_state(structure, trial, pins)
     bind_controls(qor, trial, path)
     return arrivals
+
+
+def bind_replacements(trial, baseline):
+    current = {bit: pin for pin, bits in trial["gate_members"].items() for bit in bits}
+    trial["replacement_controls"] = {
+        pin: sorted({current[b] for b in bits if b in current}) for pin, bits in baseline["gate_members"].items()
+    }
+    restored = set(trial["clock_drivers"]) - current.keys()
+    restored.update(pin.rpartition(":")[0] for pin in trial.get("late_loads", []))
+    trial["restored_checks"] = {
+        pin: [bit + ":D" for bit in bits if bit in restored]
+        for pin, bits in baseline["gate_members"].items()
+        if restored.intersection(bits)
+    }
+
+
+def check_hold_floors(trial, baseline):
+    """Carry PCRS endpoint floors through a split, merge or restoration to D."""
+    report = trial["pcrs_hold"]
+    margin = report["margin_ps"]
+    require(margin == baseline["pcrs_hold"]["margin_ps"], "changed PCRS hold margin")
+    before, after = baseline["pcrs_hold"]["slack_ps"], report["slack_ps"]
+    ordinary = set(baseline["data"] + baseline["outputs"])
+    require(before.keys() == ordinary | baseline["gate_members"].keys(), "incomplete reference hold checks")
+    require(after.keys() == ordinary | trial["gate_members"].keys(), "incomplete trial hold checks")
+    comparisons = []
+    for source, slack in before.items():
+        if source in ordinary:
+            targets = [source]
+        else:
+            targets = trial["replacement_controls"][source] + trial["restored_checks"].get(source, [])
+            require(targets, f"missing replacement checks for {source}")
+        for pin in targets:
+            # PCRS gives a newly added copy the full reserve. Existing
+            # checks below it can keep their slack but may not lose any.
+            new_copy = pin not in before and pin in trial["gate_members"] and trial["control_origin"][pin] != pin
+            floor = margin if new_copy else min(margin, slack)
+            comparisons.append((floor - after[pin], source, pin, floor))
+    require({pin for _, _, pin, _ in comparisons} == after.keys(), "unmatched trial hold checks")
+    # Same tolerance as pass/place/clock_bounds.hpp.
+    failures = sum(loss > 1e-4 for loss, *_ in comparisons)
+    report.update(checks=len(comparisons), violations=failures)
+    if failures:
+        loss, source, pin, floor = max(comparisons)
+        report["worst"] = {
+            "reference_pin": source,
+            "pin": pin,
+            "reference_ps": before[source],
+            "floor_ps": floor,
+            "trial_ps": after[pin],
+            "shortfall_ps": loss,
+        }
+        trial["reject"].append("endpoint_hold_margin")
 
 
 def assess_timing(trial, arrivals, baseline, original, fraction, reserve):
@@ -857,6 +931,8 @@ def assess_timing(trial, arrivals, baseline, original, fraction, reserve):
         trial["reject"].append("setup")
     if trial["hold_ps"] < reserve or trial["hold_tns_ps"] < 0:
         trial["reject"].append("hold")
+    if "pcrs_hold" in trial:
+        check_hold_floors(trial, baseline)
     if shift > fraction * trial["period_ps"]:
         trial["reject"].append("arrival")
 
@@ -946,6 +1022,7 @@ class Search:
             "synth.clock.tree.gated_leaves",
             "synth.clock.tree.gate_copies",
             "synth.clock.tree.skew_period_fraction",
+            "synth.clock.tree.skew_hold_margin_ps",
             "synth.clock.gate_min_bits",
             "synth.clock.tree.leaf_pull",
             "synth.covers",
@@ -1001,6 +1078,10 @@ class Search:
         )
         self.fraction = finite(float(self.settings["synth.clock.tree.skew_period_fraction"]))
         require(0 <= self.fraction <= 1 and finite(self.args.hold_ps) >= 0, "invalid clock bound")
+        self.hold_margin = self.settings.get("synth.clock.tree.skew_hold_margin_ps")
+        if self.hold_margin not in (None, "auto"):
+            self.hold_margin = finite(float(self.hold_margin))
+            require(self.hold_margin >= 0, "negative PCRS hold margin")
         self.report.update(settings=self.settings, common=self.common, try_far_leaf=self.args.far_leaf, feedback=self.args.feedback)
         # Resolve the same mapping corner as synthesis, including lists in
         # which the fastest view comes first.
@@ -1141,6 +1222,15 @@ class Search:
         require(names[0] == self.report["model_corner"], "timing and proof libraries disagree")
         require(names == self.report.setdefault("timing_corners", names), "changed timing corners")
 
+    def read_clock_plan(self, folder, trial):
+        tree = read(folder / "pcrs_clock.json")
+        trial["donor_groups"] = max((p["donor_groups"] for p in tree["gate_partition_trials"]), default=0)
+        if self.hold_margin is not None:
+            margin = finite(tree["useful_skew"]["hold_margin_ps"])
+            require(margin >= 0 and self.hold_margin in ("auto", margin), "invalid PCRS hold margin")
+            require(margin == self.report.setdefault("pcrs_hold_margin_ps", margin), "changed PCRS hold margin")
+            trial["pcrs_hold"] = {"margin_ps": margin}
+
     def verify_route(self, folder, trial):
         # Reopen the exported geometry, including data and reset nets. The
         # router's in-memory checks cannot detect damage during DEF handoff.
@@ -1208,17 +1298,18 @@ class Search:
                 result = self.call(folder, "synth", "synth", self.source, "--top", self.args.top, *flags(settings), "--stats")
                 work = self.root / "work" / folder.name / "synth/clock_preview/synth/place"
                 shutil.copy2(work.parent / "pcrs_clock_structure.json", folder)
+                shutil.copy2(work / "pcrs_clock.json", folder)
+                self.read_clock_plan(folder, trial)
                 arrivals = preview_bank(result["qor"], trial, read(folder / "pcrs_clock_structure.json"))
                 self.check_corners(trial)
-                for name in ("preview.def", "pcrs_clock.json"):
-                    shutil.copy2(work / name, folder)
+                shutil.copy2(work / "preview.def", folder)
                 trial["frame_sha256"] = digest(folder / "preview.def")
                 audit = json.dumps(result["qor"]["clock_audit"], sort_keys=True).encode()
                 trial["audit_sha256"] = hashlib.sha256(audit).hexdigest()
-                partitions = read(folder / "pcrs_clock.json")["gate_partition_trials"]
-                trial["donor_groups"] = max((p["donor_groups"] for p in partitions), default=0)
                 if self.baseline is None:
                     self.baseline, self.original = trial, arrivals
+                if "pcrs_hold" in trial:
+                    bind_replacements(trial, self.baseline)
                 assess_timing(trial, arrivals, self.baseline, self.original, self.fraction, self.args.hold_ps)
                 trial["risks"], trial["reject"] = trial["reject"], []
                 self.plans[label] = (mode, late, leaf, extra_copies, reprice)
@@ -1266,9 +1357,11 @@ class Search:
             # The first gate copy is legal even without --far-leaf or an
             # increased copy budget. Verify its donor and direct sinks too.
             shutil.copy2(work / "place/pcrs_clock.json", folder)
-            routed_sha = digest(folder / "route/routed.def")
-            partitions = read(folder / "pcrs_clock.json")["gate_partition_trials"]
-            trial["donor_groups"] = max((p["donor_groups"] for p in partitions), default=0)
+            timed_files = {
+                name: digest(folder / name)
+                for name in ("route/routed.def", "route/clock_audit.json", "timing.json", "pcrs_clock.json", "pcrs_clock_structure.json")
+            }
+            self.read_clock_plan(folder, trial)
             arrivals = audit_bank(folder, result["qor"], trial, allow_copies=True)
             self.check_corners(trial)
             if self.fixed:
@@ -1281,21 +1374,12 @@ class Search:
                 self.baseline, self.original = trial, arrivals
             if mode == "ungated":
                 require(not trial["controls"], "remaining gate on ungated path")
+            bind_replacements(trial, self.baseline)
             qualify(trial, arrivals, self.baseline, self.original, self.fraction, self.args.hold_ps)
-            current = {bit: pin for pin, bits in trial["gate_members"].items() for bit in bits}
-            trial["replacement_controls"] = {
-                pin: sorted({current[b] for b in bits if b in current}) for pin, bits in self.baseline["gate_members"].items()
-            }
-            restored = set(trial["clock_drivers"]) - current.keys()
-            restored.update(pin.rpartition(":")[0] for pin in trial.get("late_loads", []))
-            trial["restored_checks"] = {
-                pin: [bit + ":D" for bit in bits if bit in restored]
-                for pin, bits in self.baseline["gate_members"].items()
-                if restored.intersection(bits)
-            }
             self.verify_route(folder, trial)
             trial["sha256"] = artifact_hashes(folder)
-            require(trial["sha256"]["route/routed.def"] == routed_sha, "DEF changed during verification")
+            for name, sha in timed_files.items():
+                require(trial["sha256"].get(name) == sha, f"{name} changed during verification")
             require(trial["sha256"]["proof.json"] == proof_sha, "proof changed during verification")
             checked_net = {p[4:]: sha for p, sha in trial["sha256"].items() if p.startswith("net/")}
             require(checked_net == net, "mapped netlist changed during verification")
@@ -1397,7 +1481,8 @@ class Search:
                 # whose only forecast risk was hold. Never revisit a route.
                 if self.plans[prediction["mode"]][0] in {"word", "bits"}:
                     for other in alternatives[index + 1 :]:
-                        if other["risks"] == ["hold"] and other["setup_ps"] > trial["setup_ps"]:
+                        only_hold = other["risks"] and set(other["risks"]) <= {"hold", "endpoint_hold_margin"}
+                        if only_hold and other["setup_ps"] > trial["setup_ps"]:
                             self.report["hold_challenger"] = other["mode"]
                             self.attempt(*self.plans[other["mode"]])
                             break
@@ -1419,6 +1504,9 @@ class Search:
         # Stable trial order keeps the more selective gate on exact timing ties.
         winner = max(viable, key=lambda t: t["setup_ps"])
         self.check_proof_inputs()
+        if winner is not self.baseline:
+            reference = self.run / self.baseline["mode"]
+            require(artifact_hashes(reference) == self.baseline["sha256"], "clock reference changed before publication")
         # Later candidates can spend several seconds routing. Publish
         # exactly the files that passed the winning trial's checks.
         folder = self.run / winner["mode"]
