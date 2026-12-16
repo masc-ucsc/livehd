@@ -1386,6 +1386,23 @@ See <code>repros/2c-cgate/split_words/final1/</code> and <code>check_limit.log</
 All 14 focused tests passed. The optimized regression passed all 4,547 tests in 287 s,
 4,163 executed (<code>repros/2c-cgate/all42.log</code>).</p>
 
+<h3 id="decision-spans">Source locations for optional decisions, 2026-12-16</h3>
+<p>The <a href="../../pass/enableopt/README.md">decision records</a> identify each
+register word, its width and the reason for sharing, splitting, bypassing or
+leaving a partial unknown unmatched. A shared gate carries the first member’s
+location. In the <a href="../../lhd/tests/optional_clock_gate.py">regression</a>,
+a 32-bit word retained its line through factoring at a 16-bit minimum and through
+bypass at a 33-bit minimum. The mapping report distinguishes an unused gate
+from a bypassed one. Gate numbers are local to a graph.</p>
+<p>A cold compile without statistics, a cache hit with <code>--stats</code>
+and a cache hit with <code>-d optional-clock-decision</code> produced identical
+records for three source lines and the module totals. Only the debug run printed
+them to stderr. With translation off there were no decision records.
+See <code>repros/2c-cgate/clock_decisions/README.md</code> and
+<code>replay.log</code>. All 14 focused tests passed. The full optimized
+regression passed all 4,547 tests in 320 s, 4,445 executed and 102 cached
+(<code>repros/2c-cgate/all43.log</code>).</p>
+
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
 latches and memories keep their existing interfaces. The source says which registers have the freedom,

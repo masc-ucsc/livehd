@@ -12,6 +12,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/container/inlined_vector.h"
+#include "attr_carry.hpp"
 #include "diag.hpp"
 #include "node_util.hpp"
 
@@ -329,26 +330,32 @@ struct Reg {
 };
 
 // A register this pass may touch, or nullopt.
-std::optional<Reg> eligible(const Node& node) {
+std::optional<Reg> eligible(const Node& node, std::string_view* reason = nullptr) {
+  const auto reject = [reason](std::string_view why) -> std::optional<Reg> {
+    if (reason) {
+      *reason = why;
+    }
+    return {};
+  };
   if (gu::type_op_of(node) != Ntype_op::Flop) {
-    return std::nullopt;
+    return reject("not-flop");
   }
   const auto q = node.get_driver_pin(0);
   if (q.is_invalid() || gu::bits_of(q) <= 0) {
-    return std::nullopt;
+    return reject("unknown-width");
   }
   const auto clk = gu::get_driver_of_sink_name(node, "clock_pin");
   if (clk.is_invalid() || clk.is_const()) {
-    return std::nullopt;
+    return reject("missing-or-constant-clock");
   }
   const auto posclk = gu::get_driver_of_sink_name(node, "posclk");
   if (!posclk.is_invalid() && !const_known_true(posclk)) {
-    return std::nullopt;  // a negative edge (or a dynamic polarity): no plain gate fits
+    return reject("unsupported-edge");  // a negative edge (or a dynamic polarity): no plain gate fits
   }
   for (const char* name : {"pipe_min", "pipe_max"}) {
     const auto p = gu::get_driver_of_sink_name(node, name);
     if (!p.is_invalid() && !(p.is_const() && gu::const_of(p).is_just_i64() && gu::const_of(p).to_just_i64() == 1)) {
-      return std::nullopt;
+      return reject("pipeline-depth");
     }
   }
   Reg r;
@@ -360,27 +367,27 @@ std::optional<Reg> eligible(const Node& node) {
   bool is_async = false;
   if (!async.is_invalid()) {
     if (!async.is_const()) {
-      return std::nullopt;  // a dynamic async flag
+      return reject("dynamic-async");  // a dynamic async flag
     }
     is_async = const_known_true(async);
   }
   // An asynchronous reset does not depend on the clock. A synchronous one wins over the enable, so the gate must stay open for it.
   if (!reset.is_invalid() && !is_async) {
     if (reset.is_const() || !one_bit(reset)) {
-      return std::nullopt;
+      return reject("unsupported-reset");
     }
     r.reset = reset;
     const auto neg = gu::get_driver_of_sink_name(node, "negreset");
     if (!neg.is_invalid()) {
       if (!neg.is_const()) {
-        return std::nullopt;
+        return reject("dynamic-reset-polarity");
       }
       r.negreset = const_known_true(neg);
     }
   }
   auto conj = conjuncts_of(gu::get_driver_of_sink_name(node, "enable"));
   if (!conj) {
-    return std::nullopt;
+    return reject("unsupported-enable");
   }
   r.conj = std::move(*conj);
   // On a synchronous reset edge the enable is irrelevant. Its inactive
@@ -659,6 +666,7 @@ void gate_level(Context& c, std::vector<Reg*> regs, Pin clk, Pin reset_active, u
         enable = c.build.all_of({required, enable});
       }
       gclk = c.build.gate(gu::get_driver_of_sink_name(parent, "clk_ref"), enable, gu::get_driver_of_sink_name(parent, "clock_gate_optional_enable"));
+      gu::carry_srcid(parent, gclk.get_master_node());
     } else {
       gclk = c.build.gate(clk, enable);
     }
@@ -730,6 +738,10 @@ bool bypass_optional_group(hhds::Graph& graph, std::span<const std::string_view>
   if (output.out_edges().size() != matched.size()) {
     return false;
   }
+  diag::outcome("pass.synth", "optional-clock-map", "progress")
+      .at(gu::source_span_of(gate))
+      .msg("module={} gate={} words={} action=bypass reason=selected-group", graph.get_name(), gate.get_debug_nid(), matched.size())
+      .emit();
   remove_optional(gate);
   return true;
 }
@@ -748,9 +760,16 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
       bypass.push_back(node);
     }
   }
+  // The compile cache replays decisions even when -d is added to a warm
+  // invocation. Record each choice once and keep the traversal trace opt-in.
+  uint64_t kept = 0, groups = 0, bypassed = 0, unmatched = 0;
   // An imported lg: may already carry the choice as a clock pin instead
   // of an X arm on D. Drop P only, preserving the parent and required E.
   for (auto gate : bypass) {
+    diag::outcome("pass.enableopt", "optional-clock-decision", "progress")
+        .at(gu::source_span_of(gate))
+        .msg("module={} gate={} action=bypass reason=imported-group", graph.get_name(), gate.get_debug_nid())
+        .emit();
     remove_optional(gate);
   }
   Builder build(graph);
@@ -772,6 +791,18 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
       return c.is_numeric() && c.has_unknowns() && c.get_mask_op(0, width)->same_repr(*Dlop::unknown(width));
     };
     auto data = gu::get_driver_of_sink_name(flop, "din");
+    Node origin;
+    const auto decision = [&](std::string_view action, std::string_view reason, Pin gate = {}) {
+      auto span = gu::source_span_of(origin);
+      if (span.file.empty()) {
+        span = gu::source_span_of(flop);
+      }
+      diag::outcome("pass.enableopt", "optional-clock-decision", "progress")
+          .at(std::move(span))
+          .msg("module={} register={} bits={} action={} reason={} gate={}", graph.get_name(), gu::wire_name(q), width, action, reason,
+               gate.is_invalid() ? "-" : std::to_string(gate.get_master_node().get_debug_nid()))
+          .emit();
+    };
     std::vector<std::pair<Pin, bool>> path;
     absl::flat_hash_set<hhds::Class_index> visited;
     while (!data.is_invalid() && !data.is_const() && !gu::is_graph_input_pin(data)) {
@@ -805,22 +836,35 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
       if (!one_bit(sel) || lo.is_invalid() || hi.is_invalid()) {
         break;
       }
-      const bool x_low = fill(lo);
+      const bool x_low = fill(lo), x_high = fill(hi);
+      if (path.empty()) {
+        origin = mux;
+      }
       if (trace) {
         livehd::diag::info("pass.enableopt", "optional-clock", "progress")
             .msg("{} select {} low {} high {} X-low {} X-high {}", gu::debug_name(flop), gu::debug_name(sel.get_master_node()),
                  lo.is_const() ? std::string(gu::const_of(lo).to_pyrope()) : gu::debug_name(lo.get_master_node()),
-                 hi.is_const() ? std::string(gu::const_of(hi).to_pyrope()) : gu::debug_name(hi.get_master_node()), x_low, fill(hi))
+                 hi.is_const() ? std::string(gu::const_of(hi).to_pyrope()) : gu::debug_name(hi.get_master_node()), x_low, x_high)
             .emit();
       }
-      if (x_low == fill(hi)) {
+      if (x_low == x_high) {
+        const auto partial = [](const Pin& p) { return p.is_const() && gu::const_of(p).is_numeric() && gu::const_of(p).has_unknowns(); };
+        if (path.empty() && (x_low || partial(lo) || partial(hi))) {
+          ++unmatched;
+          decision("unmatched", x_low ? "both-arms-unknown" : "partial-unknown");
+        }
         break;
       }
       visited.insert(mux.get_class_index());
       path.emplace_back(sel, x_low);
       data = x_low ? hi : lo;
     }
-    if (path.empty() || (!data.is_const() && !gu::is_graph_input_pin(data) && visited.contains(data.get_master_node().get_class_index()))) {
+    if (path.empty()) {
+      continue;
+    }
+    if (!data.is_const() && !gu::is_graph_input_pin(data) && visited.contains(data.get_master_node().get_class_index())) {
+      ++unmatched;
+      decision("unmatched", "cyclic-data");
       continue;
     }
     // Reconnect this sink only. A shared mux may have observable users.
@@ -828,13 +872,18 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
     din.del_sink();
     data.connect_sink(din);
     if (mode == Fill_mode::Bypass) {
+      ++bypassed;
+      decision("bypass", "requested");
       continue;
     }
-    const auto reg = eligible(flop);
+    std::string_view reason;
+    const auto reg = eligible(flop, &reason);
     if (trace) {
       livehd::diag::info("pass.enableopt", "optional-clock", "progress").msg("{} gate eligible {}", gu::debug_name(flop), reg.has_value()).emit();
     }
     if (!reg) {
+      ++bypassed;
+      decision("bypass", reason);
       continue;
     }
     auto root = reg->clk;
@@ -842,11 +891,15 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
     if (!gu::is_graph_input_pin(root)) {
       const auto parent = root.get_master_node();
       if (!plain_cell(parent)) {
+        ++bypassed;
+        decision("bypass", "unsupported-parent");
         continue;
       }
       required = gu::get_driver_of_sink_name(parent, "en");
       root = gu::get_driver_of_sink_name(parent, "clk_ref");
       if (!gu::is_graph_input_pin(root)) {
+        ++bypassed;
+        decision("bypass", "nested-parent");
         continue;
       }
     }
@@ -859,11 +912,13 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
       optional = build.either(optional, reg->negreset ? build.negated(reg->reset) : reg->reset);
     }
     Pin selected;
+    bool created = true;
     if (mode == Fill_mode::Split) {
       selected = build.gate(root, required, optional);
     } else {
       const auto key = std::pair{reg->clk.get_class_index(), optional.get_class_index()};
       auto [it, fresh] = shared.try_emplace(key);
+      created = fresh;
       if (fresh) {
         it->second = build.gate(root, required, optional);
       }
@@ -872,6 +927,22 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
     auto clock = gu::setup_sink_by_name(flop, "clock_pin");
     clock.del_sink();
     selected.connect_sink(clock);
+    if (created) {
+      // The group points to the first matched mux. Each member's decision
+      // below still carries its own source location.
+      const auto cell = selected.get_master_node();
+      gu::carry_srcid(flop, cell);
+      gu::carry_srcid(origin, cell);
+    }
+    ++kept;
+    groups += created;
+    decision("keep", mode == Fill_mode::Split ? "split" : created ? "new" : "shared", selected);
+  }
+  if (kept || bypassed || unmatched || !bypass.empty()) {
+    diag::outcome("pass.enableopt", "optional-clock-decision", "progress")
+        .msg("module={} groups_created={} words_kept={} words_bypassed={} words_unmatched={} imported_groups_bypassed={}", graph.get_name(), groups, kept,
+             bypassed, unmatched, bypass.size())
+        .emit();
   }
 }
 

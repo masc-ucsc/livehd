@@ -45,7 +45,24 @@ zero-extended short unknown is insufficient permission to gate a word.
   and compare to the original with `formal.lec.free_bypass=true`. A proof
   that used one shared decision covers only that grouping.
 
-Use `-d optional-clock` to inspect matching. The end-to-end test
+Use `--emit diagnostics:decisions.jsonl` for the decisions. The
+`optional-clock-decision` records give the definition, source register,
+width, action and reason, plus the guard mux location when available.
+The summary counts created groups, kept words, bypassed words and
+unmatched words. A mixed unknown pattern stays on D. The records cover
+direct mux arms and the width-preserving slices this pass recognizes.
+They count words in each definition before specialization.
+
+During synthesis, `optional-clock-map` reports an explicit group bypass
+and each plain optional gate's membership after factoring. It distinguishes
+unused gates, groups below `synth.clock.gate_min_bits` and eligible groups.
+Unused cells can remain when factoring moved every sink to a replacement.
+Gate numbers are local to the graph at that step. A new group carries the
+location of its first matched arm. A member's compile record retains its own
+location. Inspect the final routed audit for physical gate membership.
+
+Use `-d optional-clock-decision,optional-clock-map` to see decisions on
+stderr, or `-d optional-clock` for the traversal trace. The end-to-end test
 `bazel test -c opt --config=all //lhd/tests:optional_clock_gate` covers
 mode changes in one workdir, native simulation, Verilog round trips
 and source and mapped proofs. See [native random bypass](../../sim/README.md#optional-clock-gates)

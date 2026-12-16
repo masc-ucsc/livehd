@@ -44,7 +44,7 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
       cells.push_back(n);
     }
   }
-  uint64_t done = 0;
+  uint64_t done = 0, kept = 0, bypassed = 0, empty = 0;
   for (auto n : cells) {
     if (!admit_preparation(budget, "clock-cell-expand", 16)) {
       return {};
@@ -78,12 +78,22 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
         }
         bits += gu::bits_of(sink.get_driver_pin(0));
       }
+      const auto action = !bits ? "drop" : bits < min_bits ? "bypass" : "keep";
+      const auto reason = !bits ? "unused" : bits < min_bits ? "below-minimum" : "eligible";
+      diag::outcome("pass.synth", "optional-clock-map", "progress")
+          .at(gu::source_span_of(n))
+          .msg("module={} gate={} bits={} minimum={} action={} reason={}", g->get_name(), n.get_debug_nid(), bits, min_bits, action, reason)
+          .emit();
       if (bits == 0) {
+        ++empty;
         n.del_node();
         continue;
       }
       if (bits < min_bits) {
         choice = latch_contract::Optional_gate_mode::Bypass;
+        ++bypassed;
+      } else {
+        ++kept;
       }
     }
     const auto en = latch_contract::clock_cell_enable(*g, n, choice);
@@ -119,6 +129,11 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
     }
     n.del_node();
     ++done;
+  }
+  if (kept || bypassed || empty) {
+    diag::outcome("pass.synth", "optional-clock-map", "progress")
+        .msg("module={} groups_kept={} groups_bypassed={} groups_unused={}", g->get_name(), kept, bypassed, empty)
+        .emit();
   }
   return done;
 }

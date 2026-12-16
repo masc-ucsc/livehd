@@ -26,7 +26,9 @@ sdc.write_text("create_clock -name clk -period 2 [get_ports clk]\n"
 def run(label, *args, work=None, expected=0):
     report = root / (label + ".json")
     cmd = [compiler, *args, "--workdir", root / ("w_" + (work or label)), "--result-json", report]
-    proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+    proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, check=False)
+    if "-d" not in cmd:
+        assert "optional-clock-decision" not in proc.stderr and "optional-clock-map" not in proc.stderr
     assert proc.returncode == expected, (cmd, proc.returncode, proc.stdout[-1500:], proc.stderr[-1500:])
     return json.loads(report.read_text())
 
@@ -80,6 +82,93 @@ run("slang", "compile", v, "--reader", "slang", "--top", "top", "--set", setting
 sv, = (root / "slang_v").glob("*.v")
 assert " : 'x" in sv.read_text() and "clock_cell" in sv.read_text(), sv.read_text()
 prove("slang_keep", "off", "slang")
+
+
+# The decision follows the fill mux through factoring. A warm replay
+# requested with -d must still have the cold run's decisions and spans.
+def decisions(label, code):
+    records = (json.loads(line) for line in (root / (label + ".jsonl")).read_text().splitlines())
+    return [r for r in records if r["code"] == code]
+
+
+control = root / "control.prp"
+control.write_text("""pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -> (a:U8@[], b:U8@[], c:U8@[]) {
+  reg first:U8:[clock_pin=clk, reset_pin=rst] = 0
+  reg second:U8:[clock_pin=clk, reset_pin=rst] = 0
+  reg mixed:U8:[clock_pin=clk, reset_pin=rst] = 0
+  if advance {
+    first = if valid_in { d } else { 0b? }
+    second = if valid_in { d ^ 1 } else { 0b? }
+    mixed = if valid_in { d } else { 0ub0??????? }
+  }
+  a = first
+  b = second
+  c = mixed
+}
+""")
+for mode in ("keep", "split", "bypass", "off"):
+    for repeat in (False, True):
+        label = f"decisions_{mode}_{repeat}"
+        debug = ["-d", "optional-clock-decision"] if repeat else []
+        result = run(
+            label,
+            "compile",
+            control,
+            "--top",
+            "top",
+            "--set",
+            setting + mode,
+            "--emit-dir",
+            "lg:" + label,
+            "--emit",
+            "diagnostics:" + label + ".jsonl",
+            *debug,
+            work="decisions_" + mode,
+        )
+        records = decisions(label, "optional-clock-decision")
+        if repeat:
+            assert not result["recipe"] and [(r["span"], r["message"]) for r in records] == cold
+        else:
+            cold = [(r["span"], r["message"]) for r in records]
+        if mode == "off":
+            assert not records
+            continue
+        words = {r["span"]["start_line"]: r["message"] for r in records if r["span"]}
+        assert set(words) == {6, 7, 8}
+        assert "register=mixed bits=8 action=unmatched reason=partial-unknown" in words[8]
+        groups = {"keep": 1, "split": 2, "bypass": 0}[mode]
+        assert any(f"groups_created={groups}" in r["message"] and "words_unmatched=1" in r["message"] for r in records)
+        ids = {words[i].split("gate=")[1] for i in (6, 7)}
+        assert len(ids - {"-"}) == groups
+        if mode == "bypass":
+            assert all("action=bypass reason=requested" in words[i] for i in (6, 7))
+
+for minimum, action in ((16, "keep reason=eligible"), (33, "bypass reason=below-minimum")):
+    label = f"threshold_{minimum}"
+    run(
+        label,
+        "synth",
+        source,
+        "--top",
+        "top",
+        "--set",
+        setting + "keep",
+        "--set",
+        "synth.mapper=bsyn",
+        "--set",
+        "synth.covers=false",
+        "--set",
+        f"synth.liberty={lib}",
+        "--set",
+        f"synth.sdc={sdc}",
+        "--set",
+        f"synth.clock.gate_min_bits={minimum}",
+        "--emit",
+        "diagnostics:" + label + ".jsonl",
+    )
+    matching = [r for r in decisions(label, "optional-clock-map") if f"bits=32 minimum={minimum} action={action}" in r["message"]]
+    assert matching and all(r["span"]["start_line"] == 12 and Path(r["span"]["file"]).name == source.name for r in matching)
+
 # The validity bit clears on an empty advance, the live payload stalls,
 # reset wins with advance low, and a fresh payload arrives on wake-up.
 bench = """
