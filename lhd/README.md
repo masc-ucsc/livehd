@@ -63,7 +63,28 @@ The first design keeps all enables. When a BSYN gate control ends the worst
 routed setup path, the search tries bypassing the optional condition if present.
 If a gate is still critical and its path starts at a scalar input, the next
 trial leaves that input on the data enable. A final trial disables new gate
-inference. There are at most four designs. The search requires one D pin per
+inference. There are at most four designs by default.
+
+Add `--far-leaf` to try one more design when the required control is still
+critical. The search groups flops by their final clock driver and chooses
+the leaf buffer farthest from the gate by Manhattan distance between DEF
+component origins. It skips a leaf if moving it would leave fewer than
+`synth.clock.gate_min_bits` gated flops. Direct gate loads stay on the
+gate. The `parent` trial restores the selected bits to the parent clock
+with their original full enable, then remaps and routes the whole bank.
+The audit follows every clock pin back to its input port and checks which
+paths still cross the gate. Inspect `far_leaf`, `parent_bits`, `clock_drivers`
+and `restored_checks` in the selection report.
+
+To build a specific trial directly, pass e.g.
+`--set 'synth.clock.parent_bits=payload[0],payload[3]'` to `lhd synth`.
+This requires one unsigned positive-edge register in a single unmapped
+graph, a library ICG and one level of inference. The split supports up
+to 1024 bits and requires a known constant initialization when present.
+The direct option builds the candidate. Use the search for proof and
+timing qualification.
+
+The search requires one D pin per
 clocked flop, at most one shared gate control, and matched register names and
 timing corners. A cut RC loop disqualifies a candidate. A loop in the reference
 prevents certification of any arrival comparison. Designs with missing

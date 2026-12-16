@@ -166,6 +166,43 @@ std::string pin_label(const Bound_graph& bound, uint32_t pin) {
   return std::format("{}:{}", bound.name(cell), netlist.pin_type(pin).name);
 }
 
+// Nearest driver first. Only report a complete, unambiguous physical
+// path to an input port. A generated root or a multi-clock mux needs a
+// separate interpretation and cannot certify a single-bank split.
+std::vector<uint32_t> clock_drivers(const Bound_graph& bound, const Engine& engine, uint32_t sink) {
+  const auto& net = *bound.netlist;
+  std::vector<uint32_t> drivers;
+  for (;;) {
+    const auto wire = net.net_of(sink);
+    const auto driver = wire == no_index ? no_index : net.driver_of(wire);
+    if (driver == no_index || !engine.clock_network(driver) || std::ranges::find(drivers, driver) != drivers.end()) {
+      return {};
+    }
+    drivers.push_back(driver);
+    const auto cell = net.cell_of(driver);
+    if (bound.cell_node[cell].is_invalid()) {
+      return drivers;
+    }
+    const auto& type = net.types().type(net.type_of(cell));
+    if (!type.clock_gate && (type.sequential || type.memory || type.latch)) {
+      return {};
+    }
+    sink = no_index;
+    for (uint32_t local = 0; local < type.pin_count; ++local) {
+      const auto pin = net.pin(cell, local);
+      if (net.pin_type(pin).direction == Direction::input && engine.clock_network(pin)) {
+        if (sink != no_index) {
+          return {};
+        }
+        sink = pin;
+      }
+    }
+    if (sink == no_index) {
+      return {};
+    }
+  }
+}
+
 void write_setup_path(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound, uint32_t endpoint, double unit_div) {
   const auto& netlist = *bound.netlist;
   const auto& types = netlist.types();
@@ -615,6 +652,12 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
         } else {
           w.Key("clock");
           w.String(engine.clock_at(pin).name.c_str());
+          w.Key("clock_drivers");
+          w.StartArray();
+          for (const auto driver : clock_drivers(bound, engine, pin)) {
+            w.String(pin_label(bound, driver).c_str());
+          }
+          w.EndArray();
           w.Key("corners");
           w.StartArray();
           for (size_t k = 0; k < engine.corners(); ++k) {

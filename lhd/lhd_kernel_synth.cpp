@@ -78,6 +78,7 @@
 #include "attrs.hpp"
 #include "coloring_info.hpp"
 #include "compile_salt.hpp"
+#include "core/bus_name.hpp"
 #include "core/hash_util.hpp"
 #include "core/job_manager.hpp"
 #include "core/worker_pool.hpp"
@@ -135,6 +136,7 @@
 #include "pass/route/pin_windows.hpp"
 #include "pass/route/route.hpp"
 #include "pass/semdiff/semdiff.hpp"
+#include "pass/synth/clock_trial.hpp"
 #include "pass/synth/region_qor.hpp"
 #include "pass/synth/sram_macro.hpp"
 #include "pass/timing/physical_rank.hpp"
@@ -4367,6 +4369,52 @@ std::string density_cause(const std::exception& e) {
   }
   return {};
 }
+
+// A parent-clock trial always starts from the compiled transition. Never
+// reconstruct a hold from the residual D cone of an already gated register.
+std::unique_ptr<livehd::synth::Clock_trial> parent_clock_trial(const Options& opts, const hhds::Graph& graph, std::string_view bits) {
+  const auto text = synth_set(opts, "clock.gate_min_bits", "16");
+  uint32_t minimum = 0;
+  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), minimum);
+  if (error != std::errc{} || end != text.data() + text.size() || !minimum) {
+    throw Lhd_error{"usage", "synth.clock.parent_bits needs a positive synth.clock.gate_min_bits", ""};
+  }
+  const auto original = livehd::synth::Clock_source::capture(graph);
+  if (!original || original->states().sources.size() != 1 || !original->states().clocks.empty()) {
+    throw Lhd_error{"unsupported", "synth.clock.parent_bits needs one register bank", ""};
+  }
+  const auto& source = original->states().sources.front();
+  if (source.role != livehd::synth::State_role::register_candidate || source.name.empty() || source.bits > 1024 || source.bits <= minimum) {
+    throw Lhd_error{"unsupported", "synth.clock.parent_bits needs a named register wider than synth.clock.gate_min_bits", ""};
+  }
+  std::vector<bool> selected(source.bits);
+  uint32_t count = 0;
+  for (;;) {
+    const auto comma = bits.find(',');
+    const auto name = bits.substr(0, comma);
+    const auto piece = livehd::bus_name::parse_bus_piece(name);
+    if (!piece || piece->base != source.name || piece->index < 0 || piece->index >= source.bits || selected[piece->index]
+        || livehd::bus_name::bit(source.name, piece->index) != name) {
+      throw Lhd_error{"usage", std::format("unknown or repeated source bit '{}' in synth.clock.parent_bits", name), "select distinct bits of " + source.name};
+    }
+    selected[piece->index] = true;
+    ++count;
+    if (comma == std::string_view::npos) {
+      break;
+    }
+    bits.remove_prefix(comma + 1);
+  }
+  if (count > source.bits - minimum) {
+    throw Lhd_error{"usage", "synth.clock.parent_bits leaves fewer gated bits than synth.clock.gate_min_bits", ""};
+  }
+  const auto restore = [&](const auto&, const auto&, uint32_t bit) { return selected.at(bit); };
+  auto trial = original->build(minimum, restore, {}, synth_set(opts, "clock.data_input", ""));
+  if (!trial || trial->bits.size() != source.bits) {
+    throw Lhd_error{"unsupported", "synth.clock.parent_bits could not split this register and preserve its transition", ""};
+  }
+  return trial;
+}
+
 void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd::placement::Placement_session>& placement_session, bool placement_area_resume,
                         unsigned legroute_area_restarts_used) {
   const double gui_invocation_start_s = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -5485,6 +5533,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   livehd::diag::sink().set_step("synth");
 
+  std::unique_ptr<livehd::synth::Clock_trial> clock_trial;
   Eprp_var var;
   load_lg_into_var(lg_dir, var);
   if (var.graphs.empty()) {
@@ -5507,6 +5556,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     flow_steps->stop_after("compile");
   }
   const std::string top{top_g->get_name()};
+  if (const auto bits = synth_set(opts, "clock.parent_bits", ""); !bits.empty() && !steps_resume) {
+    if (input_mapped || var.graphs.size() != 1 || synth_set(opts, "clock.gate", "true") != "true" || synth_set(opts, "clock.gate_depth", "1") != "1"
+        || liberty.empty() || livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty()) {
+      throw Lhd_error{"usage", "synth.clock.parent_bits requires a single unmapped graph, one level of clock gating and a Liberty ICG", ""};
+    }
+    clock_trial = parent_clock_trial(opts, *top_g, bits);
+    var.graphs.front() = clock_trial->root;
+    res.recipe_steps.emplace_back("synth.clock.parent_bits=" + bits);
+  }
   if (run_place) {
     const auto records = opts.metadata ? opts.metadata->select("livehd.physical.power_grid", top) : std::vector<const rapidjson::Value*>{};
     const auto pg = synth_set(opts, "place.pg", "");
@@ -6176,11 +6234,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // Clock gating needs the Liberty's integrated clock-gate cell: without one the gated registers' clock would be computed
     // logic and the registers would stay native flops (no mapped DFF, no timing). The library decides, the user can still say
     // false.
-    labels["clock_gate"]
-        = synth_set(opts, "clock.gate", "true") == "true" && !livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty() ? "true" : "false";
+    // A mixed trial already contains the selected gate. Running inference again could re-gate the restored bits.
+    const bool infer_gates
+        = !clock_trial && synth_set(opts, "clock.gate", "true") == "true" && !livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty();
+    labels["clock_gate"] = infer_gates ? "true" : "false";
     labels["clock_gate_min_bits"] = synth_set(opts, "clock.gate_min_bits", "16");
     labels["clock_gate_depth"] = synth_set(opts, "clock.gate_depth", "1");
-    if (auto input = synth_set(opts, "clock.data_input", ""); !input.empty()) {
+    if (auto input = synth_set(opts, "clock.data_input", ""); !clock_trial && !input.empty()) {
       labels["clock_data_input"] = input;
     }
     // Each mapper receives its own labels. Native USYN does not inherit

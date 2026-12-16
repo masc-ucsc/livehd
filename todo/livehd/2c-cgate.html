@@ -354,7 +354,7 @@ with the optional input removed. A required late term moved to data behind the e
 gave +108 ps setup and +126 ps hold. At 32 bits this choice failed both checks.
 After global routing, eight bits had only +1.4 ps hold, below the 10 ps reserve.
 See <code>repros/2c-cgate/f5_*/</code>. These are source-level comparisons.
-Automatic selection, partial restoration by location and rollback remain open.</li>
+See the later <a href="#far-leaf">single-bank search</a> for automatic selection and rollback.</li>
 <li><strong>F, two independent banks.</strong> Four hand-built choices per design exercised
 independent optional controls with one late input. All 16 routed cases passed full sequential proof.
 With eight bits per bank and early construction, bypassing only the late control changed setup
@@ -402,7 +402,7 @@ nets and zero findings. See <code>repros/2c-cgate/fixed8/</code> and <code>fixed
 </tbody></table>
 <p>Edge counts evaluate the routed clock logic on a deterministic stimulus. Power, pulse
 integrity and full timing coverage remain unqualified. Trials on other control forms,
-multiple copies per donor and per-leaf fallback remain open.</p>
+multiple copies per donor and per-leaf fallback for this workload remain open.</p>
 <p><strong>Reuse and regression.</strong> All twelve emitted designs in the 80% cold and
 warm comparison proved fully. The first repeat hit the compile and mapping caches but changed
 the placement. For keep, setup moved from +654.0 to +646.9 ps. The third run hit the physical
@@ -584,8 +584,7 @@ second warm times were 1.17 and 0.53 s. Median summed child CPU times were
 1.17 and 0.32 s. Median peak child RSS was 121 and 57 MiB. These small designs
 use the 80% hold repair area allowance. See <code>auto3/runs.csv</code> and
 <code>run_matrix_selection.py</code>. The search reruns full placement and routing.
-Pre-route feedback to affected BSYN regions, fixed-placement comparisons and
-restoring only the far leaf remain open.</p>
+Pre-route feedback to affected BSYN regions and fixed-placement comparisons remain open.</p>
 
 <p><strong>Replay and proof recovery.</strong> Completed physical cache hits now
 restore the routed coupling pairs. The final audit resets switching windows and
@@ -609,6 +608,61 @@ The decisions, timing and trace counts matched the earlier run, with byte-identi
 DEFs and coupling files for all 144 trials. Median cold and second warm times were
 1.36 and 0.53 s. See <code>repros/2c-cgate/auto4/verified.log</code>,
 <code>auto4/comparison.log</code> and <code>auto4/data.csv</code>.</p>
+
+<h3 id="far-leaf">A and F, returning one distant leaf to the parent clock</h3>
+<p><code>lhd synth clock-fallback --far-leaf</code> adds one trial if the required
+gate control still ends the critical path. The <a href="../../lhd/clock_fallback.py">driver</a>
+groups flops by their routed clock driver and ranks eligible leaf buffers by
+Manhattan distance from the gate using DEF component origins.
+<code>synth.clock.parent_bits</code> rebuilds that subset from the
+<a href="../../pass/synth/clock_trial.cpp">original register transition</a>.
+The other bits keep the gate. Each restored bit needs its own D check.
+The <a href="../../lhd/tests/clock_parent_bits.py">regression</a> checks every clock
+path against DEF and rejects a different subset with the same population.</p>
+
+<p>On the early 19-bit bank with a 2.5 ns period and 2.45 ns input delay,
+only restoring the six flops on the far leaf met setup and the 10 ps hold reserve.
+All four routes had complete extracted RC without loop cuts. The experiment used
+the explicit 20% arrival bound, the 80% hold repair area allowance and independent
+placement per trial. The 64-cycle trace measures settled transitions with extracted
+loads. The fF/cycle column estimates switched capacitance.</p>
+<table>
+<thead><tr><th>Control</th><th>Setup ps</th><th>Hold ps</th><th>Area µm²</th><th>Wire µm</th><th>Suppressed edges</th><th>fF/cycle</th></tr></thead>
+<tbody>
+<tr><td>Shared</td><td>−63.78</td><td>62.81</td><td>581.81</td><td>949</td><td>722</td><td>169.23</td></tr>
+<tr><td>Late term on D</td><td>−187.41</td><td>176.32</td><td>870.84</td><td>1669</td><td>266</td><td>265.53</td></tr>
+<tr><td>Far leaf on parent</td><td>+27.56</td><td>10.05</td><td>675.65</td><td>1261</td><td>494</td><td>215.17</td></tr>
+<tr><td>Ungated</td><td>−415.87</td><td>385.89</td><td>789.51</td><td>1807</td><td>0</td><td>269.02</td></tr>
+</tbody></table>
+<p>The 19-bit winner increased rising-edge skew from 9.71 to 185.51 ps
+(434.39 to 619.90 ps arrival). The gate still limited setup and bit 14
+limited hold. After global routing on 17 bits, restoring five flops gave
++39.32 ps setup and +56.21 ps hold, with 456 suppressed edges.
+The short and ungated alternatives there failed setup and had RC loop cuts.
+Exchanging early and late construction on these two widths exposed loop cuts
+in the reference routes, blocking both selections. At 3 ns the 18-bit late
+case chose the mixed design and the 26-bit early case kept the original gate.
+Repeating all six with the default 5% bound rejected every mixed trial on
+arrival displacement. With the extra trial disabled, all 18 common DEFs,
+limiting paths and setup and hold results matched the 20% experiment.</p>
+
+<p>Across the six searches all 24 cold implementations passed full sequential proof,
+independent DEF verification and clock path comparison. Both warm runs matched
+every decision, DEF and timing audit and reused all 24 proofs. Median cold
+and second warm wall times were 1.43 and 0.63 s, summed child CPU 1.41 and
+0.40 s, and peak child RSS 113 and 59 MiB. Swapping one member, inverting
+the predicate and changing ICG clock capacitance each missed physical and
+formal caches. Each immediate repeat hit both. See
+<code>repros/2c-cgate/far1/{data,branches,runs}.csv</code>,
+<code>far1/controls.log</code>, <code>far1/invalidation.log</code> and
+<code>run_far_selection.py</code>. This covers one unsigned register bank
+with a single gate. Selection still reruns the full flow after detailed
+routing. Fixed-placement comparisons, pre-route region feedback, multiple
+physical gate copies and general source occurrence tracking remain open.</p>
+<p>All 18 focused targets passed. The new regression took 5.3 s.
+<code>bazel test -c opt --config=all //...</code> passed all 4,540 tests
+in 237 s with the published pins (4,159 executed, 381 cached). See
+<code>repros/2c-cgate/far1/focused.log</code> and <code>repros/2c-cgate/all23.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

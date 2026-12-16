@@ -588,10 +588,11 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
   const auto has    = [&](std::string_view name) {
     return std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; });
   };
-  for (const auto* name : {"synth.clock.gate", "synth.clock.gate_min_bits", "synth.clock.gate_depth", "synth.clock.data_input", "synth.clock.derived",
-                           "synth.clock.icg_fanout", "synth.clock.icg_input_min", "synth.clock.report", "synth.clock.audit", "synth.fanout.max",
-                           "synth.fanout.reset_max", "synth.fanout.clock_max", "synth.fanout.trees", "synth.clock.tree", "synth.clock.tree.leaf_fanout",
-                           "synth.clock.tree.layers", "synth.clock.gate_flatten", "synth.clock.quadratic_seed", "synth.clock.route_stage"}) {
+  for (const auto* name : {"synth.clock.gate",        "synth.clock.gate_min_bits", "synth.clock.gate_depth",     "synth.clock.data_input",
+                           "synth.clock.parent_bits", "synth.clock.derived",       "synth.clock.icg_fanout",     "synth.clock.icg_input_min",
+                           "synth.clock.report",      "synth.clock.audit",         "synth.fanout.max",           "synth.fanout.reset_max",
+                           "synth.fanout.clock_max",  "synth.fanout.trees",        "synth.clock.tree",           "synth.clock.tree.leaf_fanout",
+                           "synth.clock.tree.layers", "synth.clock.gate_flatten",  "synth.clock.quadratic_seed", "synth.clock.route_stage"}) {
     EXPECT_TRUE(has(name)) << name;
   }
   // The reset distribution stays with pcrs; the domino options stay where they are (experimental).

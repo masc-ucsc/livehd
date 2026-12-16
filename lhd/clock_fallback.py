@@ -43,6 +43,40 @@ def full_proof(result):
     require(proof["verdict"] == "proven-full" and proof["bounded"] is False, f"insufficient proof: {proof['verdict']}")
 
 
+def far_leaf(folder, trial, minimum):
+    """Rank complete leaf nets by the routed placement of driver and ICG."""
+    gate = trial["control"].rpartition(":")[0]
+    leaves = {}
+    for bit, path in trial["clock_drivers"].items():
+        driver = path[0].rpartition(":")[0]
+        if driver and driver != gate:
+            leaves.setdefault(driver, []).append(bit)
+    if not leaves:
+        return None
+    # Only read origins from our own DEF writer. Connectivity comes from
+    # the propagated netlist, including changes during routing and repair.
+    positions = {}
+    component = re.compile(r"^- (\S+) \S+ \+ (?:PLACED|FIXED) \( (-?\d+) (-?\d+) \)")
+    for line in (folder / "route/routed.def").read_text().splitlines():
+        if line == "END COMPONENTS":
+            break
+        match = component.match(line)
+        if match:
+            name, x, y = match.groups()
+            require(name not in positions, f"duplicate DEF component {name}")
+            positions[name] = (int(x), int(y))
+    gx, gy = positions[gate]
+    options = []
+    for driver, members in leaves.items():
+        x, y = positions[driver]
+        if len(trial["data"]) - len(members) >= minimum:
+            options.append((abs(x - gx) + abs(y - gy), driver, sorted(members)))
+    if not options:
+        return None
+    distance, driver, members = max(options)
+    return {"from": trial["mode"], "gate": gate, "driver": driver, "distance_dbu": distance, "bits": members}
+
+
 def audit_bank(folder, qor, trial):
     """Match a single D per CLK. Never compare extrema of different endpoint sets."""
     route = folder / "route"
@@ -100,6 +134,7 @@ def audit_bank(folder, qor, trial):
     worst = design["setup_summary"]["worst_setup"]
     require(math.isclose(finite(worst["slack_ps"]), setup, rel_tol=1e-12), "inconsistent final timing")
     clocks, data, gates, arrivals = set(), set(), set(), {}
+    drivers, gate_clocks = {}, set()
     pulse_checks = 0
     corners = None
     for pin in audit["pins"]:
@@ -112,9 +147,12 @@ def audit_bank(folder, qor, trial):
         require(names and names == corners and len(names) == len(pin["corners"]), f"incomplete corners at {name}")
         if pin["clock_pin"]:
             require(pin["propagated"] and pin["clock"] == domain["clock"], f"unpropagated clock {name}")
-            if not pin["gate"]:
+            if pin["gate"]:
+                gate_clocks.add(instance)
+            else:
                 require(instance not in clocks, f"duplicate clock {name}")
                 clocks.add(instance)
+                drivers[instance] = pin["clock_drivers"]
             for c in pin["corners"]:
                 require(c["supported"], f"unsupported clock at {name}")
                 checked = False
@@ -142,6 +180,7 @@ def audit_bank(folder, qor, trial):
                 require(min(slacks) >= (setup if check == "setup" else hold) - 1e-9, f"unaccounted {check} at {name}")
     require(pulse_checks == audit["pulse_checks"] and clocks and clocks == data, "incomplete register coverage")
     require(len(gates) <= 1, "multiple gate controls")
+    require({name.rpartition(":")[0] for name in gates} == gate_clocks, "unmatched gate clock")
     structure = read(folder / "pcrs_clock_structure.json")
     (physical,) = structure["domains"]
     functions = structure["gating_functions"]
@@ -154,7 +193,19 @@ def audit_bank(folder, qor, trial):
         and not structure["state_instances_without_clock_pin"],
         "expected a single rising-edge bank",
     )
-    require(len(functions) == len(gates) and all(g["flop_clock_pins"] == len(clocks) for g in functions), "partial gate coverage")
+    restored = set(trial.get("parent_bits", []))
+    require(len(functions) == len(gates) and restored <= clocks, "inconsistent gate or restored clocks")
+    require(not restored or (gates and restored < clocks), "missing residual gate")
+    if gates:
+        (function,) = functions
+        (output,) = function["gates"]
+        require(output.rpartition(":")[0] == next(iter(gates)).rpartition(":")[0], "changed gate identity")
+        require(function["flop_clock_pins"] == len(clocks - restored), "partial gate coverage")
+    for instance, chain in drivers.items():
+        require(chain and chain[-1] == physical["root"], f"missing clock root at {instance}")
+        if gates:
+            require(chain.count(output) == int(instance not in restored), f"wrong clock branch at {instance}")
+    trial["clock_drivers"] = drivers
     path = (route / "worst_path.txt").read_text().strip().split(" -> ")
     require(len(path) >= 2 and path[0] and path[-1], "missing limiting path")
     require(worst["endpoint"] == path[-1], "inconsistent limiting endpoint")
@@ -285,7 +336,7 @@ class Search:
             self.settings[key] = ",".join(self.snapshot(file) for file in self.settings[key].split(","))
         self.fraction = finite(float(self.settings["synth.clock.tree.skew_period_fraction"]))
         require(0 <= self.fraction <= 1 and finite(self.args.hold_ps) >= 0, "invalid clock bound")
-        self.report.update(settings=self.settings, common=self.common)
+        self.report.update(settings=self.settings, common=self.common, try_far_leaf=self.args.far_leaf)
         self.call(self.run, "models", "pass", "liberty", "gensim", self.settings["synth.liberty"], "--emit-dir", "lg:models")
         for mode in ("off", "keep"):
             self.call(
@@ -351,7 +402,7 @@ class Search:
         require(proc.returncode == 0 and data["status"] == "pass", f"{label} failed, see {result}")
         return data
 
-    def attempt(self, mode, late=None):
+    def attempt(self, mode, late=None, leaf=None):
         folder = self.run / mode
         folder.mkdir()
         settings = {
@@ -362,6 +413,9 @@ class Search:
         if late:
             settings["synth.clock.data_input"] = late
         trial = {"mode": mode, "late": late, "reject": []}
+        if leaf:
+            trial["parent_bits"] = leaf["bits"]
+            settings["synth.clock.parent_bits"] = ",".join(leaf["bits"])
         self.report["trials"].append(trial)
         start = time.monotonic()
         try:
@@ -405,6 +459,8 @@ class Search:
             trial["restored_checks"] = (
                 {self.baseline["control"]: trial["data"]} if mode in {"short", "ungated"} and self.baseline["control"] else {}
             )
+            if leaf:
+                trial["restored_checks"] = {self.baseline["control"]: [bit + ":D" for bit in leaf["bits"]]}
             trial["sha256"] = {str(p.relative_to(folder)): digest(p) for p in sorted(folder.rglob("*")) if p.is_file()}
             return trial
         except (KeyError, OSError, ValueError, TypeError) as error:
@@ -424,6 +480,16 @@ class Search:
                 late = required["worst_path"][0]
                 if re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", late):
                     self.attempt("short", late)
+                if self.args.far_leaf:
+                    try:
+                        leaf = far_leaf(
+                            self.run / required["mode"], required, int(self.settings.get("synth.clock.gate_min_bits", 16))
+                        )
+                        self.report["far_leaf"] = leaf
+                        if leaf:
+                            self.attempt("parent", leaf=leaf)
+                    except (ValueError, KeyError, OSError, TypeError) as error:
+                        self.report["far_leaf_error"] = str(error)
             self.attempt("ungated")
         viable = [t for t in self.report["trials"] if not t["reject"]]
         require(viable, "no implementation meets proof, timing and routing requirements")
@@ -458,6 +524,7 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("--workdir", type=Path, required=True)
     parser.add_argument("--top", required=True)
+    parser.add_argument("--far-leaf", action="store_true", help="try restoring the farthest eligible clock leaf to the parent")
     parser.add_argument("--hold-ps", type=float, default=10)
     parser.add_argument("--set", action="append", default=[])
     args = parser.parse_args(sys.argv[2:])
