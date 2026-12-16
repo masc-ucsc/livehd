@@ -12927,10 +12927,24 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               flow_steps->stop_after("detail_router.timing");  // --until detail_router.timing: the routed timing files are written
             }
             bool post_size_changed = false;  // fb no longer times the routed design
+            // A reroute changes coupling on untouched neighbours too. Use the
+            // same pin access, RC and SI windows as a repaired clock handoff.
+            // Keep the published snapshot and its pairs until a trial wins.
+            livehd::placement::Route_trial_rcx trial_rcx;
+            if (rcx_timing && build_pcrs_clock) {
+              trial_rcx = [&](const livehd::physical::Floorplan& frame, livehd::physical::Parasitics& rc) {
+                const auto snapshot = livehd::rcx::detailed_route(frame, rtech, rc, model);
+                snapshot.apply(rc, livehd::physical::Parasitics::Stage::detailed_route);
+                if (!rc.approximate && route_si_couplings) {
+                  fast_ranker->set_si(rcx_pairs(snapshot), {static_cast<unsigned>(si_rounds)});
+                }
+              };
+            }
             // Post-route in-place sizing on the routed RC (synth.route.post_size; B9 first version, pass/place/post_route_size).
             auto finish_sizing = [&] {
               Phase_timer post_phase(res, late_resize ? "detail_router.final_size" : "detail_router.post_size");
               livehd::placement::Post_route_size_io io;
+              io.extract_rcx = trial_rcx;
               io.model = model;
               io.dir = route_dir.string();
               io.grid = late_resize ? (request.gcell_hints ? request.gcell_hints.get() : placed.buffer_plan.get()) : nullptr;
@@ -13025,6 +13039,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             } else if (hold_wanted) {
               Phase_timer hold_phase(res, "detail_router.hold_repair");
               livehd::placement::Post_route_hold_io io;
+              io.extract_rcx = trial_rcx;
+              if (trial_rcx && route_si_couplings) {
+                // Start hold from the accepted sizing result, even if the
+                // ranker last evaluated a rejected swap.
+                if (post_size_changed) {
+                  extract_routed_rc();
+                  extract_si();
+                } else {
+                  fast_ranker->set_si(route_si_couplings, {static_cast<unsigned>(si_rounds)});
+                }
+              }
               io.model = model;
               io.dir = route_dir.string();
               const auto number

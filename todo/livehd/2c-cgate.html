@@ -22,16 +22,24 @@ and translate it once into a second, optional enable on LGraph’s <code>Clock_c
 on a late leaf while preserving every required update and hold.</p>
 
 <h2 id="current">Status on 2026-12-16</h2>
+<p><a href="#repair-rcx">Routed PCRS repairs</a> now use the same
+extraction as the delivered design. On the two Mixed SoC tracker
+implementations, early-tree hold rose from 85.02 and 72.25 ps to
+102.27 and 106.80 ps. Both met the experimental 100 ps target at
+the cost of three and one additional delay cells respectively.</p>
 <p><a href="#clock-rcx">Placement RCX</a> now reaches PCRS trials and
 BSYN clock feedback. The opt-in <code>clock-fallback --rcx</code> search
 checks the delivered metal and saves each candidate’s SPEF. On five
 matched candidates setup prediction improved on average, while hold
 prediction and individual pin errors were mixed.</p>
-<p>After <a href="#small-colors">joining small synthesis colors</a>,
-the half-restored 16-bit bank maps in three regions, down from 20.
-On the new placement two eight-bit gates now meet the default 5%
-clock-arrival bound. On the original placement the buffered gate still
-wins. On the <a href="#tracker-colors">Gemmini tracker</a>, joining
+<p>With <a href="#repair-matrix">detailed RCX on fixed flops</a>,
+the 16-bit bank keeps one buffered gate under the default 5% arrival
+bound. Two gates improve setup but shift arrival by over 150 ps.
+In the earlier comparison without RCX,
+<a href="#small-colors">joining small synthesis colors</a> reduced the
+half-restored bank from 20 regions to three. Two eight-bit gates met
+the default bound on the new placement. On the original placement
+the buffered gate won. On the <a href="#tracker-colors">Gemmini tracker</a>, joining
 regions improved setup but required more hold repair in both versions.</p>
 <p>The opt-in path runs from a typed fill through simulation, proof,
 mapping, placement and detailed routing on the tested banks. The
@@ -2049,6 +2057,78 @@ three affected tests and reused the other available results. The new
 test took 2.6 s optimized and 3.6 s in fastbuild. See
 <code>repros/2c-cgate/source_or/README.md</code>, <code>all58.log</code>
 and <code>all59.log</code>.</p>
+
+<h3 id="repair-rcx">E–G — Timing the routed repair before accepting it</h3>
+<p>After integrating the wire-only color fix at <code>154fc5ce6</code>,
+both <a href="#tracker-colors">Gemmini tracker</a> runs with timed RCX
+reported the 100 ps hold target met during repair. Final extraction
+missed it by 14.98 and 27.75 ps. Repair had priced the new wires
+with a different capacitance model and reused old coupling pairs.
+With a PCRS tree and timed RCX,
+<a href="../../pass/place/post_route_hold.cpp">hold repair</a> and
+<a href="../../pass/place/post_route_size.cpp">sizing</a> now re-extract
+each routed candidate, restart the crosstalk calculation and reject
+incomplete extraction. The default flow without RCX is unchanged.</p>
+<table><thead><tr><th>6 ns tracker, 100 ps hold target</th>
+<th>Hold at repair / delivery, ps</th><th>Delivered setup, ps</th>
+<th>Delay cells</th><th>Added area, µm²</th></tr></thead><tbody>
+<tr><td>Chisel, early before</td><td>100.06 / 85.02</td><td>3383.74</td><td>86</td><td>322.81</td></tr>
+<tr><td>Chisel, early after</td><td>102.27 / 102.27</td><td>3383.53</td><td>89</td><td>334.07</td></tr>
+<tr><td>Guarded Pyrope, early before</td><td>103.41 / 72.25</td><td>3553.09</td><td>72</td><td>270.26</td></tr>
+<tr><td>Guarded Pyrope, early after</td><td>106.80 / 106.80</td><td>3553.09</td><td>73</td><td>274.01</td></tr>
+<tr><td>Chisel, late after</td><td>107.12 / 107.12</td><td>3565.00</td><td>96</td><td>360.35</td></tr>
+<tr><td>Guarded Pyrope, late after</td><td>108.50 / 108.50</td><td>3468.01</td><td>112</td><td>420.40</td></tr>
+</tbody></table>
+<p>All four updated cases needed two accepted rounds. The last accepted
+RC identity matched final extraction. Both repeats reproduced the
+DEF, SPEF, repair and clock audit. Each route passed independent
+verification and full sequential equivalence to its own input graph,
+with 37 timed endpoints, zero setup and hold TNS and 55 clean pulse
+checks. These runs allow repair to spend setup slack. Preserving all
+setup slack left both designs with negative hold. In that control the
+guarded design rejected its last edit and delivered the preceding
+round’s RC identity and slacks. The
+<a href="../../lhd/tests/lhd_route_hold_smoke.py">regression</a> checks
+early and late repair against the delivered clock audit.</p>
+<p>Evidence is in <code>repros/2c-cgate/rcx_hold/</code>.
+The comparison covers one block of Mixed SoC at one corner.
+Whole-design extraction adds work per candidate. Its cost on larger
+designs remains unmeasured.</p>
+
+<h3 id="repair-matrix">D–G — Fixed and free placement with detailed RCX</h3>
+<p>Repeated the <a href="#small-colors">16-bit comparison</a> on the
+same 3 ns clock. The six alternatives ran with both early and late PCRS,
+on the restored parent’s fixed coordinates and also with free
+placement. All 24 routes passed full sequential proof, independent
+route verification and complete extraction. All had zero setup and hold
+TNS. The table shows early PCRS on the fixed frame with the experimental
+20% arrival bound. Switched load is an estimate from the same 64-cycle
+settled trace. It excludes glitches and leakage.</p>
+<table><thead><tr><th>Fixed, early</th><th>Gates</th><th>Setup, ps</th>
+<th>Hold, ps</th><th>Area, µm²</th><th>Switched fF/cycle</th></tr></thead>
+<tbody>
+<tr><td>Inference off</td><td>0</td><td>385.70</td><td>412.47</td><td>658.13</td><td>213.26</td></tr>
+<tr><td>Current inference</td><td>1</td><td>439.34</td><td>45.58</td><td>487.97</td><td>138.98</td></tr>
+<tr><td>Earlier PCRS trials</td><td>1</td><td>343.23</td><td>148.79</td><td>484.21</td><td>136.52</td></tr>
+<tr><td>BSYN alone</td><td>1</td><td>439.34</td><td>45.58</td><td>487.97</td><td>138.98</td></tr>
+<tr><td>Direct leaves alone</td><td>2</td><td>474.49</td><td>200.35</td><td>494.22</td><td>143.57</td></tr>
+<tr><td>Combined</td><td>2</td><td>474.49</td><td>200.35</td><td>494.22</td><td>143.57</td></tr>
+</tbody></table>
+<p>All gated alternatives suppressed 608 of 1,024 edges. On all four
+frames BSYN alone reproduced the current DEF. The combined result
+matched direct leaves alone. Against current inference the two leaves
+gained 35.14–38.82 ps of setup at 6.26 µm² more area and 2.61–4.80
+more switched fF/cycle. With the <strong>default</strong> 150 ps limit,
+the fixed-frame shifts of 152.41 ps early and 152.91 ps late rejected
+the split. Both searches kept the buffered gate on all three runs.</p>
+<p>The relaxed comparison searched 28 alternatives across six searches
+and repeated each twice. All 84 proofs passed and the DEF, audit and
+SPEF hashes repeated. The 90 <a href="#clock-rcx">earlier RCX checks</a>
+reproduced timing, area, wire and activity. The six broken holds still
+failed proof. See <code>repros/2c-cgate/rcx_hold/README.md</code> for
+reports and replay commands. <code>bazel test -c opt --config=all //...</code>
+passed all 4,572 tests, 4,209 executed and 363 cached, in 280.2 s.
+See <code>repros/2c-cgate/all98.log</code>.</p>
 
 <h3 id="clock-rcx">D–G — Timing clock trials with extracted wire loads</h3>
 <p>After pulling through <code>8765f1510</code>, placement RCX ran only

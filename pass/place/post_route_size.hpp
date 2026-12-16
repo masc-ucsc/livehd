@@ -35,11 +35,15 @@ struct Route_check {
 // Changed pin/OBS influence regions in placed DBU, including changes to layer rules.
 std::vector<physical::Shape> resize_route_keepouts(const physical::Technology&, const physical::Signal_metal_rules&, const physical::Macro& before,
                                                    const physical::Macro& after, const Ann_place&, int64_t dbu);
+// Rebuild the trial's complete RC and coupling view before timing. A trial that
+// leaves approximate parasitics must roll back without consulting the timer.
+using Route_trial_rcx = std::function<void(const physical::Floorplan&, physical::Parasitics&)>;
 struct Post_route_size_io {
   // Route the nets listed one per line in `only` (their wires already stripped in `fp`; an empty list routes nothing),
   // every other net keeping its metal and every cell its site; write `out_def`; verify the WHOLE written design and
   // return every finding (an unrouted net is a "no-wires" finding).
   std::function<Route_check(physical::Floorplan fp, const std::string& only, const std::string& out_def)> route;
+  Route_trial_rcx extract_rcx;
   Route_technology_rc model;
   std::string dir;             // where the round files go
   unsigned rounds = 2;         // route calls at most

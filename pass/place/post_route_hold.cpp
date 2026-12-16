@@ -890,111 +890,124 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     // --- RC of the nets routed again (and of the new ones) from their wires
     auto saved_rc = placed.parasitics;
     auto rc = std::make_shared<ph::Parasitics>(*placed.parasitics);
-    std::unordered_map<std::string, size_t> net_of_driver;
-    for (size_t i = 0; i < rc->nets.size(); ++i) {
-      net_of_driver.emplace(rc->nets[i].driver.str(), i);
-    }
     std::string extract_error;
     size_t star_nets = 0;
-    double r_um = 0, c_um = 0;  // mean characterized layer RC, ohm/um and fF/um
-    {
-      size_t n = 0;
-      for (const auto& [layer, lrc] : io.model.layers) {
-        if (lrc.r > 0 && lrc.c > 0) {
-          r_um += lrc.r;
-          c_um += lrc.c;
-          ++n;
-        }
+    if (io.extract_rcx) {
+      // The extractor matches DEF nets by driver. Register the new outputs
+      // only on the trial copy. A missing wire cannot inherit an old tree.
+      for (const auto& edit : applied) {
+        rc->nets.emplace_back().driver = ph::connection_label(std::string(edit.cell.get_name()), buffer->output);
       }
-      if (n) {
-        r_um /= double(n);
-        c_um /= double(n);
+      io.extract_rcx(result, *rc);
+      if (rc->approximate) {
+        extract_error = "incomplete trial RCX";
       }
-    }
-    const ph::Route_components components_after(result);
-    const auto star_estimate = [&](const ph::Net& net, const std::string& drv) {
-      ph::Rc_net star;
-      const auto where = [&](const ph::Connection& c) -> std::optional<std::pair<double, double>> {
-        if (c.instance == "PIN") {
-          const auto t = std::ranges::find(result.terminals, c.pin.view(), &ph::Terminal::name);
-          return t == result.terminals.end() ? std::nullopt
-                                             : std::optional<std::pair<double, double>>{
-                                                   {double(t->x), double(t->y)}
-          };
-        }
-        const auto it = components_after.find(c.instance.str());
-        if (it == components_after.end() || !tech.macros.contains(it->second->macro.str())) {
-          return std::nullopt;
-        }
-        const auto* comp = it->second;
-        const auto [dx, dy] = placement_pin_offset(tech.macros.at(comp->macro.str()), c.pin.str(), comp->place.orientation, result.dbu);
-        return std::pair<double, double>{double(comp->place.x) + dx, double(comp->place.y) + dy};
-      };
-      std::optional<std::pair<double, double>> root;
-      for (const auto& c : net.connections) {
-        if (ph::connection_label(c) == drv) {
-          root = where(c);
-        }
+      report += std::format(R"(,"trial_rc":"{}")", rc->identity);
+    } else {
+      std::unordered_map<std::string, size_t> net_of_driver;
+      for (size_t i = 0; i < rc->nets.size(); ++i) {
+        net_of_driver.emplace(rc->nets[i].driver.str(), i);
       }
-      if (!root) {
-        return star;
-      }
-      star.driver = Pin_label(drv);
-      star.nodes.push_back({Pin_label(drv), 0});
-      for (const auto& c : net.connections) {
-        const auto label = ph::connection_label(c);
-        if (label == drv) {
-          continue;
-        }
-        const auto at = where(c);
-        const double um = at ? (std::abs(at->first - root->first) + std::abs(at->second - root->second)) / double(result.dbu) : 0;
-        star.nodes.front().capacitance_ff += .5 * um * c_um;
-        star.nodes.push_back({Pin_label(label), .5 * um * c_um});
-        star.edges.push_back({0, static_cast<unsigned>(star.nodes.size() - 1), std::max(1e-3, um * r_um)});
-        star.wire_length_um += um;
-      }
-      return star;
-    };
-    {
-      // synth.route.timing_coupling: the re-extracted nets see the occupancy of the routed result, as the route's own
-      // extraction did
-      std::optional<Route_tracks> tracks;
-      if (!io.model.coupling_ff_um.empty()) {
-        tracks = route_tracks(tech, result);
-      }
-      for (const auto& net : result.nets) {
-        if (!only.contains(net.name.str()) || net.wires.empty()) {
-          continue;
-        }
-        std::string drv;
-        for (const auto& c : net.connections) {
-          if (is_driver(components_after, c)) {
-            drv = ph::connection_label(c);
+      double r_um = 0, c_um = 0;  // mean characterized layer RC, ohm/um and fF/um
+      {
+        size_t n = 0;
+        for (const auto& [layer, lrc] : io.model.layers) {
+          if (lrc.r > 0 && lrc.c > 0) {
+            r_um += lrc.r;
+            c_um += lrc.c;
+            ++n;
           }
         }
-        if (drv.empty()) {
-          continue;
+        if (n) {
+          r_um /= double(n);
+          c_um /= double(n);
         }
-        ph::Rc_net rc_net;
-        try {
-          const auto pins = derive_route_pins(tech, result, net, &components_after);
-          rc_net = routed_rc(tech, result, net, drv, pins, io.model, &components_after, nullptr, tracks ? &*tracks : nullptr);
-          ph::validate_rc_tree(rc_net);
-        } catch (const std::exception& e) {
-          // As the route's own extraction does, a net the routed RC cannot read is timed on an estimate: a star from the
-          // driver over the pins' Manhattan distances, with the mean layer RC of the platform file.
-          ++star_nets;
-          rc_net = star_estimate(net, drv);
+      }
+      const ph::Route_components components_after(result);
+      const auto star_estimate = [&](const ph::Net& net, const std::string& drv) {
+        ph::Rc_net star;
+        const auto where = [&](const ph::Connection& c) -> std::optional<std::pair<double, double>> {
+          if (c.instance == "PIN") {
+            const auto t = std::ranges::find(result.terminals, c.pin.view(), &ph::Terminal::name);
+            return t == result.terminals.end() ? std::nullopt
+                                               : std::optional<std::pair<double, double>>{
+                                                     {double(t->x), double(t->y)}
+            };
+          }
+          const auto it = components_after.find(c.instance.str());
+          if (it == components_after.end() || !tech.macros.contains(it->second->macro.str())) {
+            return std::nullopt;
+          }
+          const auto* comp = it->second;
+          const auto [dx, dy] = placement_pin_offset(tech.macros.at(comp->macro.str()), c.pin.str(), comp->place.orientation, result.dbu);
+          return std::pair<double, double>{double(comp->place.x) + dx, double(comp->place.y) + dy};
+        };
+        std::optional<std::pair<double, double>> root;
+        for (const auto& c : net.connections) {
+          if (ph::connection_label(c) == drv) {
+            root = where(c);
+          }
         }
-        if (rc_net.nodes.empty()) {
-          extract_error = net.name.str() + ": no RC";
-          break;
+        if (!root) {
+          return star;
         }
-        if (const auto it = net_of_driver.find(drv); it != net_of_driver.end()) {
-          rc->nets[it->second] = std::move(rc_net);
-        } else {
-          net_of_driver.emplace(drv, rc->nets.size());
-          rc->nets.push_back(std::move(rc_net));
+        star.driver = Pin_label(drv);
+        star.nodes.push_back({Pin_label(drv), 0});
+        for (const auto& c : net.connections) {
+          const auto label = ph::connection_label(c);
+          if (label == drv) {
+            continue;
+          }
+          const auto at = where(c);
+          const double um = at ? (std::abs(at->first - root->first) + std::abs(at->second - root->second)) / double(result.dbu) : 0;
+          star.nodes.front().capacitance_ff += .5 * um * c_um;
+          star.nodes.push_back({Pin_label(label), .5 * um * c_um});
+          star.edges.push_back({0, static_cast<unsigned>(star.nodes.size() - 1), std::max(1e-3, um * r_um)});
+          star.wire_length_um += um;
+        }
+        return star;
+      };
+      {
+        // synth.route.timing_coupling: the re-extracted nets see the occupancy of the routed result, as the route's own
+        // extraction did
+        std::optional<Route_tracks> tracks;
+        if (!io.model.coupling_ff_um.empty()) {
+          tracks = route_tracks(tech, result);
+        }
+        for (const auto& net : result.nets) {
+          if (!only.contains(net.name.str()) || net.wires.empty()) {
+            continue;
+          }
+          std::string drv;
+          for (const auto& c : net.connections) {
+            if (is_driver(components_after, c)) {
+              drv = ph::connection_label(c);
+            }
+          }
+          if (drv.empty()) {
+            continue;
+          }
+          ph::Rc_net rc_net;
+          try {
+            const auto pins = derive_route_pins(tech, result, net, &components_after);
+            rc_net = routed_rc(tech, result, net, drv, pins, io.model, &components_after, nullptr, tracks ? &*tracks : nullptr);
+            ph::validate_rc_tree(rc_net);
+          } catch (const std::exception& e) {
+            // As the route's own extraction does, a net the routed RC cannot read is timed on an estimate: a star from the
+            // driver over the pins' Manhattan distances, with the mean layer RC of the platform file.
+            ++star_nets;
+            rc_net = star_estimate(net, drv);
+          }
+          if (rc_net.nodes.empty()) {
+            extract_error = net.name.str() + ": no RC";
+            break;
+          }
+          if (const auto it = net_of_driver.find(drv); it != net_of_driver.end()) {
+            rc->nets[it->second] = std::move(rc_net);
+          } else {
+            net_of_driver.emplace(drv, rc->nets.size());
+            rc->nets.push_back(std::move(rc_net));
+          }
         }
       }
     }

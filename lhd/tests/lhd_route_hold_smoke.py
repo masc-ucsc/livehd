@@ -72,3 +72,25 @@ assert first['setup_wns_after_ps'] >= min(first['setup_wns_ps'], margin) - 1, fi
 delivered = (root / 'fixed_def/out.def').read_text()
 assert '__pcrs_hold_' in delivered, 'the delay cells are in the delivered DEF'
 print('ok', report['added_cells'], first)
+
+# PCRS on both sides of global routing. With timed RCX, a hold trial
+# changes the coupling of neighbouring nets as well as the new chains.
+# The last accepted round must already have timed the delivered wires.
+for stage in ('early', 'late'):
+    settings = ['synth.clock.tree=true', f'synth.clock.tree.after_gr={str(stage == "late").lower()}',
+                'synth.clock.audit=true', f'synth.dr.rcx={root}/{stage}.spef', 'synth.route.hold_target_ps=100',
+                'synth.route.hold_keep_wns=false', 'synth.route.hold_max_area_frac=0.8']
+    design = run(stage, [arg for option in settings for arg in ('--set', option)])
+    route = design['qor']['place']['route']
+    assert route['complete'] and not route['findings'] and not route['unrouted'], route
+    folder = root / stage / 'synth'
+    repair = json.loads((folder / 'route/post_hold.json').read_text())
+    accepted = [r for r in repair['rounds'] if r.get('kept')]
+    assert accepted and all(not r['star_rc_nets'] for r in accepted), repair
+    rc = json.loads((folder / 'timing.json').read_text())['designs'][0]['parasitics']
+    assert rc['model'] == 'detailed_route_rcx' and not rc['approximate'], rc
+    assert accepted[-1]['trial_rc'] == rc['identity']
+    domain, = json.loads((folder / 'route/clock_audit.json').read_text())['domains']
+    for check in ('hold', 'setup'):
+        assert abs(domain[check + '_wns_ps'] - accepted[-1][check + '_wns_after_ps']) <= 0.0051, (repair, domain)
+    assert domain['hold_wns_ps'] >= 100 and domain['setup_wns_ps'] > 0, domain

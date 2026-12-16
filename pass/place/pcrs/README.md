@@ -57,6 +57,18 @@ summed over trial extractions. The preview reports the RC identity in
 [`clock-fallback --rcx` search](../../../lhd/README.md) rejects incomplete
 extraction and saves a separate detailed SPEF for each routed trial.
 
+With a physical PCRS tree and timed RCX, post-route hold repair and
+cell sizing extract the whole trial DEF before scoring an edit. Moving
+one wire can change the coupling on a neighbour that kept its metal.
+The timer starts fresh switching windows on those pairs when signal
+integrity analysis is enabled. A missing tree, fallback or cut loop
+rejects the edit. The accepted DEF is extracted again for handoff.
+`route/post_hold.json` and `route/post_size.json` record the extraction
+identity as `trial_rc` for each timed attempt. Compare the last accepted
+edit with `timing.json` under `designs[0].parasitics.identity`. Final
+sizing can follow hold repair. Check the final slacks even when an
+earlier round met the requested hold target.
+
 ### Gated leaves
 
 With `synth.clock.tree.gated_leaves=N`, placement prediction and PCRS both partition

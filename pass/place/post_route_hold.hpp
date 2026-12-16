@@ -72,6 +72,7 @@ struct Post_route_hold_io {
   // The start-net driver labels of each endpoint (Physical_ranker::hold_starts on the last evaluation); may be empty.
   std::function<std::vector<std::vector<std::string>>(const std::vector<std::string>& endpoints)> starts;
 
+  Route_trial_rcx extract_rcx;
   Route_technology_rc model;
   std::string dir;
   unsigned rounds = 3;

@@ -819,52 +819,60 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     auto extract = touched;
     auto saved_rc = placed.parasitics;
     auto rc = std::make_shared<ph::Parasitics>(*placed.parasitics);
-    std::unordered_map<std::string, size_t> net_of_pin;
-    for (size_t i = 0; i < rc->nets.size(); ++i) {
-      for (const auto& node : rc->nets[i].nodes) {
-        if (!node.pin.empty()) {
-          net_of_pin.emplace(node.pin.str(), i);
-        }
-      }
-    }
-    std::string extract_error;
-    std::optional<Route_tracks> tracks;
-    if (!io.model.coupling_ff_um.empty()) {
-      tracks = route_tracks(tech, result);
-      if (!changed_wires.empty()) {
-        add_coupled_neighbors(tech, routed, route_tracks(tech, routed), changed_wires, extract);
-        add_coupled_neighbors(tech, result, *tracks, changed_wires, extract);
-      }
-    }
-    {
-      const ph::Route_components components(result);
-      for (const auto& net : result.nets) {
-        if (!extract.contains(net.name.str()) || net.wires.empty()) {
-          continue;
-        }
-        size_t idx = SIZE_MAX;
-        for (const auto& c : net.connections) {
-          if (const auto f = net_of_pin.find(ph::connection_label(c)); f != net_of_pin.end()) {
-            idx = f->second;
-            break;
-          }
-        }
-        if (idx == SIZE_MAX) {
-          continue;
-        }
-        try {
-          const auto pins = derive_route_pins(tech, result, net, &components);
-          rc->nets[idx] = routed_rc(tech, result, net, rc->nets[idx].driver.str(), pins, io.model, &components, nullptr, tracks ? &*tracks : nullptr);
-        } catch (const std::exception& e) {
-          extract_error = net.name.str() + ": " + e.what();
-          break;
-        }
-      }
-    }
     for (auto& c : rc->cells) {
       if (auto it = updated.find(c.name); it != updated.end()) {
         c.master = picks[it->second].to->name;
         c.width = std::llround(tech.macros.at(c.master).width * routed.dbu);
+      }
+    }
+    std::string extract_error;
+    if (io.extract_rcx) {
+      io.extract_rcx(result, *rc);
+      if (rc->approximate) {
+        extract_error = "incomplete trial RCX";
+      }
+      report += std::format(R"(,"trial_rc":"{}")", rc->identity);
+    } else {
+      std::unordered_map<std::string, size_t> net_of_pin;
+      for (size_t i = 0; i < rc->nets.size(); ++i) {
+        for (const auto& node : rc->nets[i].nodes) {
+          if (!node.pin.empty()) {
+            net_of_pin.emplace(node.pin.str(), i);
+          }
+        }
+      }
+      std::optional<Route_tracks> tracks;
+      if (!io.model.coupling_ff_um.empty()) {
+        tracks = route_tracks(tech, result);
+        if (!changed_wires.empty()) {
+          add_coupled_neighbors(tech, routed, route_tracks(tech, routed), changed_wires, extract);
+          add_coupled_neighbors(tech, result, *tracks, changed_wires, extract);
+        }
+      }
+      {
+        const ph::Route_components components(result);
+        for (const auto& net : result.nets) {
+          if (!extract.contains(net.name.str()) || net.wires.empty()) {
+            continue;
+          }
+          size_t idx = SIZE_MAX;
+          for (const auto& c : net.connections) {
+            if (const auto f = net_of_pin.find(ph::connection_label(c)); f != net_of_pin.end()) {
+              idx = f->second;
+              break;
+            }
+          }
+          if (idx == SIZE_MAX) {
+            continue;
+          }
+          try {
+            const auto pins = derive_route_pins(tech, result, net, &components);
+            rc->nets[idx] = routed_rc(tech, result, net, rc->nets[idx].driver.str(), pins, io.model, &components, nullptr, tracks ? &*tracks : nullptr);
+          } catch (const std::exception& e) {
+            extract_error = net.name.str() + ": " + e.what();
+            break;
+          }
+        }
       }
     }
     Timing_feedback after;
