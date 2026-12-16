@@ -614,8 +614,8 @@ node/wire names prefixed with the dotted instance path, srcids/colors carried)
 and ONE decomposition runs on the flat def. A single resulting region — the
 `pass.color flat` case — is emitted directly under the top's own name and port
 list. Preserved memory and arithmetic ware definitions remain child modules.
-For a single netlist module, disable the three `color.ware_*` options when
-coloring and use a design without preserved memory modules. All other
+For a single netlist module, do not explore (`synth.tune.profile`) and use a
+design without preserved memory modules. All other
 cross-module `get_mask`/`set_mask` bus-packing glue disappears with the module
 boundaries. STA can flatten preserved implementations for timing; native
 memories and external IP retain their opaque PI/PO cuts. `auto` flattens exactly when
@@ -667,9 +667,8 @@ The option namespace matches the command path (`lhd pass abc`); after the
 Technology mapping requires a Liberty cell library. Set `synth.liberty=cells.lib`
 on the command line or in the config file. The CLI passes the resolved library
 to the ABC pass through its internal `library` label.
-Automatic ware selection has no global flag either — it is per family
-(`color.ware_arith`, `color.ware_cmp`, `color.ware_shift`), per Pyrope
-synthesis section, or per color through `region_opts` (see below).
+Automatic ware selection runs only with `synth.tune.profile=on`, and a Pyrope
+synthesis section or a `region_opts` entry can leave its color out (see below).
 
 When a delay target is requested (`delay`, or a `region_opts` `delay` supplied
 through `--set`) and the Liberty contains 2-D NLDM slew/load tables, the SCL
@@ -1039,13 +1038,11 @@ headroom, so physical-footprint admission remains a separate check.
 
 ### Automatic ware selection
 
-`color.ware_arith`, `color.ware_cmp`, and `color.ware_shift` default to true.
-They preserve large adders (>8 result bits), multipliers/dividers, wide LT/GT
-comparisons (>8 operand bits), and runtime SHL/SRA shifters (>8 result bits)
-as separate optimizable modules. Constant shifts remain wiring. Each control
-is independent of its `color.stop_*` counterpart: stopping a color does not
-require a ware module, and a ware module is preserved even with stopping off.
-The color pass persists the choices for a later standalone `pass abc` invocation.
+By default an operator maps with the logic of its color. `pass abc` moves
+operators into modules of their own only when something works on those modules:
+the trials of `synth.tune.profile=on` or the replay of their stored choices. Then every large adder (>8 result bits), multiplier, divider,
+wide LT/GT comparison (>8 operand bits) and runtime SHL/SRA shifter (>8 result
+bits) is extracted. Constant shifts remain wiring. The coloring has no say in it.
 
 Ware definitions use native LGraph operators and GraphIO port declarations.
 Each input and output has its own width and signedness; Sum retains every
@@ -1073,7 +1070,7 @@ Select `adder=brent` to match SN's final adder. The compiler default and auto
 multiplier candidates remain unchanged; `array`, `tree`, and `csa` remain
 available. Use `--set synth.multiplier=dadda` for [parallel reduction and accumulation](../../synth/bsyn/README.md#timing-driven-multiplier-selection). An explicit `tdm` choice performs no multiplier trials. `x*x` with `tdm` uses a squarer that places each symmetric partial product once.
 
-After baseline mapping and boundary sizing, the enabled ware families compare
+After baseline mapping and boundary sizing, the ware trials compare
 alternative implementations of adders/comparisons, multipliers, and runtime barrel shifters.
 Arithmetic can remain inlined: its containing color is the trial unit. Explicit
 global or per-color `adder`, `block_size`, `multiplier`, and `barrel` selectors
@@ -1105,9 +1102,6 @@ does not miss a better combination with another. Reports expose
 `ware_trials` and `ware_selected`; logs record the objective, delay, area, and
 each acceptance decision.
 
-`--set color.ware_arith=false`, `color.ware_cmp=false`, and
-`color.ware_shift=false` disable extraction and automatic trials for their
-respective families. The former global `abc.ware` option has been removed.
 Explicit architecture selectors still map through ABC. Pyrope section `ware`
 and `synth.region_opts` remain section-specific trial permissions.
 `large_ge` bounds trial admission, and

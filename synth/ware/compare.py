@@ -62,7 +62,9 @@ set_output_delay -clock clk 0 [all_outputs]
                 "pass.usyn.tmap=native", "synth.memory=flops", "synth.covers=false", f"synth.ware.direct={str(direct).lower()}"]
     if mapper == "bsyn":
         settings.append("synth.backsynth.rounds=0")
-    for setting in [*settings, *extra]:
+    # An extra setting replaces the default of the same key.
+    pinned = {setting.split("=", 1)[0] for setting in extra}
+    for setting in [*(s for s in settings if s.split("=", 1)[0] not in pinned), *extra]:
         args += ["--set", setting]
     start = time.monotonic()
     log = run(args)

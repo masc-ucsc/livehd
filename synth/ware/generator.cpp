@@ -647,7 +647,7 @@ void Generator::extract(synth::Prepared_design& design) const {
     }
     return synth::Direct_ware{std::string(recipe), std::move(instance)};
   };
-  auto children = synth::build_ware_modules(graphs, {}, {}, false, accept);
+  auto children = synth::build_ware_modules(graphs, {}, false, accept);
   design.resolve_graphs.insert(design.resolve_graphs.end(), children.begin(), children.end());
 }
 

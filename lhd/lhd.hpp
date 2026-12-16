@@ -785,12 +785,12 @@ consteval bool sim_tune_registry_ok() {
 static_assert(sim_tune_registry_ok(), "sim.tune.* holds only speed knobs (a tv1 key unless manual) plus the tuner controls");
 
 // The `synth.*` command-namespace options (consumed by synth_command -- the
-// one-shot compile -> pass.color reduce -> pass.color synth -> pass.abc ->
+// one-shot compile -> pass.color synth -> pass.abc ->
 // pass.opentimer flow --
 // not pass labels). Same contract as kSimSetOptions: this array is the single
 // source of truth for --set validation, `lhd list options`, and the
 // `lhd synth --help` options block. Pass-level tuning still rides the pass
-// namespaces (`--set synth.adder=cla`, `--set color.hier=false`, ...).
+// namespaces (`--set synth.adder=cla`, `--set color.reuse_min_ge=0`, ...).
 struct Synth_set_option {
   // `source_only`: a source attribute with no run-wide value; --set is refused.
   enum class Kind { boolean, auto_boolean, file, integer, mapper, source_only };
@@ -2430,10 +2430,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"preroute_exclude", "", Synth_set_option::Kind::source_only,
      "no run-wide value; true excludes the annotated scope's mapped nets from LiveHD pre-routing; not a synthesis optimization "
      "lock"},
-    {"grow", "", Synth_set_option::Kind::source_only, "no run-wide value; false keeps an explicit group from absorbing neighbouring cones"},
     {"ware", "", Synth_set_option::Kind::source_only,
      "no run-wide value; true|false whether the region's arithmetic/shift modules are explored; run-wide control is "
-     "synth.tune.profile and pass.color.ware_*"},
+     "synth.tune.profile"},
     {"abc", "", Synth_set_option::Kind::source_only, "no run-wide value; the ABC flow script for the region (run-wide: pass.abc.flow)"},
     {"tune.profile", "auto", Synth_set_option::Kind::file, "auto replays compatible decisions; on explicitly explores; off ignores stored decisions"},
     {"tune.validate", "structural", Synth_set_option::Kind::file, "structural|region|design: validation required before storing a tuned choice"},
@@ -2470,9 +2469,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"timing", "true", Synth_set_option::Kind::boolean,
      "time the mapped netlist (synth.timing.engine; timing.json under --workdir/synth, the critical path in the "
      "report). false stops after the technology map"},
-    {"reduce", "false", Synth_set_option::Kind::boolean,
-     "experimental: can reduce synthesis time but degrade QoR (area and depth). Extract repeated one- and two-node "
-     "combinational cones into shared definitions before coloring; disabled by default"},
     {"specialize", "true", Synth_set_option::Kind::boolean,
      "run pass.specialize on the mapper's private copy after pass.color: a constant instance input is folded into a "
      "content-named copy of its state-free callee, and a constant a callee returns reaches its parent. false keeps "
@@ -2563,6 +2559,8 @@ struct Synth_set_rename {
   std::string_view old_name, hint;
 };
 inline constexpr Synth_set_rename kSynthSetRenames[] = {
+    {"reduce", "the repeated-cone extraction was removed (2026-12-16); drop the setting"},
+    {"grow", "an explicit synth.color group always takes the cones next to it (2026-12-16); drop the setting"},
     // Every memory and disk limit is in GiB, fractions included (2026-12-16).
     {"place.explore.memory_mb", "use --set synth.place.explore.memory_gb=<GiB>|auto (the old value / 1024)"},
     {"place.explore.session_memory_mb", "use --set synth.place.explore.session_memory_gb=<GiB>|auto (the old value / 1024)"},

@@ -93,10 +93,7 @@ public:
     return from;
   }
   // These graphs are small, so each test but those of rule 6 keeps the small colors apart.
-  void color(Color_opts opts = {}, uint64_t small_size = 0) {
-    opts.hier = false;
-    Color_synth(std::move(opts), {.small_size = small_size}).label(&graph());
-  }
+  void color(Color_opts opts = {}, uint64_t small_size = 0) { Color_synth(std::move(opts), {.small_size = small_size}).label(&graph()); }
 
 private:
   std::shared_ptr<hhds::GraphIO> io_;

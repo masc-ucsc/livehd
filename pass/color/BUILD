@@ -70,7 +70,6 @@ cc_test(
         "color_flat_test.cpp",
         "color_mincut_test.cpp",
         "color_path_test.cpp",
-        "color_reduce_test.cpp",
         "color_synth_test.cpp",
     ],
     copts = COPTS,

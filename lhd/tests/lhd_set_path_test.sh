@@ -4,7 +4,7 @@
 # The --set/--config option namespace matches the command path
 # (`lhd pass color` -> pass.color.*), and a key may drop any leading segment
 # the command words to its LEFT already supply. All forms below set the same
-# canonical pass.color.continuous and must behave identically; a fully
+# canonical pass.color.cutoff and must behave identically; a fully
 # qualified key works anywhere, an abbreviated one only once the command
 # context to its left supplies the dropped prefix.
 
@@ -35,21 +35,21 @@ ok() {
 D="lg:$W/lg"
 
 # 1. before the command word: must be fully qualified (no left context).
-ok "before-cmd, full"        --set pass.color.continuous=true pass color acyclic --top "$TOP" "$D"
+ok "before-cmd, full"        --set pass.color.cutoff=2 pass color acyclic --top "$TOP" "$D"
 # 2. after `pass`: fully qualified still works.
-ok "after-pass, full"        pass --set pass.color.continuous=true color acyclic --top "$TOP" "$D"
+ok "after-pass, full"        pass --set pass.color.cutoff=2 color acyclic --top "$TOP" "$D"
 # 3. after `pass`: drop the `pass.` the command supplied.
-ok "after-pass, drop pass."  pass --set color.continuous=true color acyclic --top "$TOP" "$D"
+ok "after-pass, drop pass."  pass --set color.cutoff=2 color acyclic --top "$TOP" "$D"
 # 4. after `pass color`: fully qualified.
-ok "after-sub, full"         pass color --set pass.color.continuous=true acyclic --top "$TOP" "$D"
+ok "after-sub, full"         pass color --set pass.color.cutoff=2 acyclic --top "$TOP" "$D"
 # 5. after `pass color`: drop the whole `pass.color.` prefix.
-ok "after-sub, drop all"     pass color acyclic --top "$TOP" --set continuous=true "$D"
+ok "after-sub, drop all"     pass color acyclic --top "$TOP" --set cutoff=2 "$D"
 # 6. after `pass color`: drop just `pass.`.
-ok "after-sub, drop pass."   pass color acyclic --top "$TOP" --set color.continuous=true "$D"
+ok "after-sub, drop pass."   pass color acyclic --top "$TOP" --set color.cutoff=2 "$D"
 
 # Negative: an abbreviated key before any command word cannot resolve.
 rm -rf "$W/lg"; cp -r "$W/lg0" "$W/lg"
-"$LHD" --set continuous=true pass color acyclic --top "$TOP" "$D" -q --result-json "$W/rn.json" >/dev/null 2>&1 \
+"$LHD" --set cutoff=2 pass color acyclic --top "$TOP" "$D" -q --result-json "$W/rn.json" >/dev/null 2>&1 \
   && fail "abbreviated key before the command word must error"
 grep -qE "unknown pass|expects pass.flag" "$W/rn.json" || fail "neg: wrong error: $(cat "$W/rn.json")"
 echo "ok: abbreviation before command word rejected"
@@ -64,10 +64,10 @@ echo "ok: unknown flag rejected with command-path pass name"
 # run_id must not depend on how the key was abbreviated (same canonical key,
 # same input path -> same content hash). Use the same path for both.
 rm -rf "$W/lg"; cp -r "$W/lg0" "$W/lg"
-"$LHD" pass color acyclic --top "$TOP" --set pass.color.continuous=true "$D" -q --result-json "$W/rA.json" >/dev/null 2>&1 \
+"$LHD" pass color acyclic --top "$TOP" --set pass.color.cutoff=2 "$D" -q --result-json "$W/rA.json" >/dev/null 2>&1 \
   || fail "run_id A run failed: $(cat "$W/rA.json" 2>/dev/null)"
 rm -rf "$W/lg"; cp -r "$W/lg0" "$W/lg"
-"$LHD" pass color acyclic --top "$TOP" --set continuous=true "$D" -q --result-json "$W/rB.json" >/dev/null 2>&1 \
+"$LHD" pass color acyclic --top "$TOP" --set cutoff=2 "$D" -q --result-json "$W/rB.json" >/dev/null 2>&1 \
   || fail "run_id B run failed: $(cat "$W/rB.json" 2>/dev/null)"
 idA=$(sed 's/.*"run_id":"\([^"]*\)".*/\1/' "$W/rA.json")
 idB=$(sed 's/.*"run_id":"\([^"]*\)".*/\1/' "$W/rB.json")
@@ -77,7 +77,7 @@ echo "ok: run_id stable across abbreviation"
 # --config table uses the command-path namespace too ([pass.color]).
 cat >"$W/c.toml" <<EOF
 [pass.color]
-continuous = true
+cutoff = 2
 EOF
 rm -rf "$W/lg"; cp -r "$W/lg0" "$W/lg"
 "$LHD" pass color acyclic --top "$TOP" --config "$W/c.toml" "$D" -q --result-json "$W/rcfg.json" >/dev/null 2>&1 \

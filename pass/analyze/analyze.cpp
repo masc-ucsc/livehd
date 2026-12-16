@@ -482,9 +482,7 @@ void check_colors(hhds::Graph* g, std::string_view def_name, bool node_graph_cyc
   // never saves the library — the colours it writes die with the process.
   livehd::color::clear_coloring(g);
 
-  livehd::color::Color_opts copts;
-  copts.hier = false;
-  livehd::color::Color_acyclic alg(copts, 1, /*merge_en=*/false);
+  livehd::color::Color_acyclic alg({}, 1, /*merge_en=*/false);
   alg.label(g);
 
   absl::flat_hash_map<int, int> part_size;

@@ -5,8 +5,8 @@
 # a module boundary hides from the mapper what the parent knows about a value.
 #
 #   1. zb_shift: a word select over a 40-bit vector with ONE live 8-bit lane (the
-#      other four are 0 by a constant left shift). The barrel shifter is extracted
-#      into a ware module; with ware_zero_bits the module is told which operand bits
+#      other four are 0 by a constant left shift). With synth.tune.profile=on the
+#      barrel shifter is extracted into a ware module; with ware_zero_bits the module is told which operand bits
 #      are provably 0 and maps to far fewer cells (fixture: 2,645 -> 721 with the
 #      ASAP7 library, a clear drop with the hermetic one).
 #   4. zb_select: a word select by a full 32-bit index: the amount `idx * 32` has five low
@@ -88,8 +88,9 @@ for claim in shift mem select lanes shared; do
   top="zb_$claim"
   case "$claim" in
     shift|select)
-      map_design "$W/${claim}_off" "$top"
-      map_design "$W/${claim}_on" "$top" --set pass.abc.ware_zero_bits=true
+      # The shifter gets a module of its own only to explore its architectures.
+      map_design "$W/${claim}_off" "$top" --set synth.tune.profile=on
+      map_design "$W/${claim}_on" "$top" --set synth.tune.profile=on --set pass.abc.ware_zero_bits=true
       ;;
     mem|lanes)
       map_design "$W/${claim}_off" "$top" --set synth.memory=flops --set pass.abc.memory_prune_reads=false

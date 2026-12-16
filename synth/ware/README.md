@@ -44,8 +44,8 @@ The ABC adapter does not dispatch these generators.
   [wire length](measurements.md#wire-length-before-placement).
 * **synth.memory** still determines which memories become flops. Use
   `--set synth.memory=flops` to request that realization for the comparison.
-  `pass.color.ware_arith=false` prevents extracting a new arithmetic module
-  from a larger region. A standalone operation can be bound in place.
+  An operation the generator accepts gets a module of its own when it sits in
+  a larger region. A standalone operation is bound in place.
 
 ## Instance names
 

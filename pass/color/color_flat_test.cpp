@@ -21,12 +21,6 @@ using livehd::graph_util::node_color_of;
 
 namespace {
 
-Color_opts base_opts() {
-  Color_opts o;
-  o.hier = false;
-  return o;
-}
-
 int distinct_colors(hhds::Graph* g) {
   absl::flat_hash_set<int> cs;
   for (auto n : g->body().nodes(hhds::Node_order::forward)) {
@@ -77,41 +71,11 @@ TEST(ColorFlat, IndependentConesOneColor) {
   g->get_input_pin("d").connect_sink(sy.create_sink_pin(1));
   sy.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
 
-  Color_flat(base_opts()).label(g.get());
+  Color_flat(Color_opts{}).label(g.get());
 
   EXPECT_EQ(1, distinct_colors(g.get())) << "disconnected cones must still share one flat color";
   EXPECT_EQ(2, colored_node_cnt(g.get())) << "both regular nodes are colored";
   EXPECT_EQ(node_color_of(sx), node_color_of(sy));
-}
-
-// `continuous` must NOT re-split the flat color into per-region ids: two
-// disconnected sub-circuits stay one color even with continuous requested.
-TEST(ColorFlat, ContinuousForcedOff) {
-  auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_flat_test");
-  auto gio = lib.create_io("flat_continuous");
-  gio->add_input("a", 8);
-  gio->add_input("b", 8);
-  gio->add_input("c", 8);
-  gio->add_input("d", 8);
-  gio->add_output("x", 9);
-  gio->add_output("y", 9);
-  auto g = gio->create_graph();
-
-  auto sx = create_typed_node(*g, Ntype_op::Sum);  // island 1
-  g->get_input_pin("a").connect_sink(sx.create_sink_pin(0));
-  g->get_input_pin("b").connect_sink(sx.create_sink_pin(1));
-  sx.create_driver_pin(0).connect_sink(g->get_output_pin("x"));
-
-  auto sy = create_typed_node(*g, Ntype_op::Sum);  // island 2 (no edge to island 1)
-  g->get_input_pin("c").connect_sink(sy.create_sink_pin(0));
-  g->get_input_pin("d").connect_sink(sy.create_sink_pin(1));
-  sy.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
-
-  Color_opts o = base_opts();
-  o.continuous = true;  // Color_flat must ignore this
-  Color_flat(o).label(g.get());
-
-  EXPECT_EQ(1, distinct_colors(g.get())) << "flat ignores continuous: two islands, still one color";
 }
 
 // A deeper connected cone (fan-out, multiple levels) is also a single color.
@@ -140,7 +104,7 @@ TEST(ColorFlat, ConnectedLogicOneColor) {
   q.create_driver_pin(0).connect_sink(o.create_sink_pin(1));
   o.create_driver_pin(0).connect_sink(g->get_output_pin("o"));
 
-  Color_flat(base_opts()).label(g.get());
+  Color_flat(Color_opts{}).label(g.get());
 
   EXPECT_EQ(1, distinct_colors(g.get()));
   EXPECT_EQ(4, colored_node_cnt(g.get())) << "every regular node is colored";

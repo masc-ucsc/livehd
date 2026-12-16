@@ -2,10 +2,8 @@
 
 #include "pass_color.hpp"
 
-#include <algorithm>
 #include <charconv>
 #include <cstdint>
-#include <cstdlib>
 #include <format>
 #include <functional>
 #include <print>
@@ -14,20 +12,17 @@
 #include <system_error>
 #include <unordered_set>
 
-#include "absl/strings/numbers.h"
-#include "absl/strings/str_split.h"
 #include "clock_gate.hpp"
 #include "color_acyclic.hpp"
 #include "color_cgen.hpp"
 #include "color_common.hpp"
-#include "fflop.hpp"
 #include "color_flat.hpp"
 #include "color_mincut.hpp"
 #include "color_path.hpp"
-#include "color_reduce.hpp"
 #include "color_stats.hpp"
 #include "color_synth.hpp"
 #include "diag.hpp"
+#include "fflop.hpp"
 #include "flatten.hpp"
 #include "liberty_dff.hpp"
 #include "node_util.hpp"
@@ -42,11 +37,10 @@ static Pass_plugin sample("pass_color", Pass_color::setup);
 Pass_color::Pass_color(const Eprp_var& var) : Pass("pass.color", var) {}
 
 void Pass_color::setup() {
-  Eprp_method m("pass.color", "Hierarchical node coloring (acyclic|cgen|synth|path|mincut|flat|reduce|clear)", &Pass_color::color);
-  m.add_label_optional("alg", "algorithm: acyclic|cgen|synth|path|mincut|flat|reduce|clear", "acyclic");
+  Eprp_method m("pass.color", "Hierarchical node coloring (acyclic|cgen|synth|path|mincut|flat|clear)", &Pass_color::color);
+  m.add_label_optional("alg", "algorithm: acyclic|cgen|synth|path|mincut|flat|clear", "acyclic");
   // The top module is the shared kernel `--top` flag (lhd plumbs it into the
   // `top` label), not a per-pass --set option.
-  m.add_label_optional("hier", "color every unique def in the hierarchy (else only the top)", "true");
   m.add_label_optional("verbose", "print per-graph coloring statistics", "false");
   m.add_label_optional("liberty", "INTERNAL: the Liberty whose memory cells get their own color (synth.liberty)", "");
   m.add_label_optional("stats",
@@ -55,18 +49,14 @@ void Pass_color::setup() {
                        "`--stats` is the CLI sugar for the same knob; verbose adds the per-def table",
                        "false");
 
-  m.add_label_optional("continuous", "split each color into one id per connected region", "false");
-  m.add_label_optional("keep_colored", "preserve pre-existing colors on nodes the algorithm leaves uncolored", "false");
   m.add_label_optional("cutoff", "acyclic: small-partition node-count merge cutoff", "1");
   m.add_label_optional("merge", "acyclic: enable same/one-parent partition merging", "false");
   // The mincut RNG seed is the shared kernel `lhd.seed` (lhd plumbs it into the
   // `seed` label), not a per-pass --set option.
   m.add_label_optional("iters", "mincut: how many times to run the cut", "1");
   m.add_label_optional("mincut_alg", "mincut: VieCut algorithm (vc, cactus, ...)", "vc");
-  // What the synthesis partition does is decided by the logic alone (color_synth.hpp); it has no options.
-  m.add_label_optional("ware_arith", "keep large (>8 bits) adders, multipliers and dividers as separate optimizable ware modules", "true");
-  m.add_label_optional("ware_cmp", "keep wide (>8 bits) comparisons (LT/GT) as separate optimizable ware modules", "true");
-  m.add_label_optional("ware_shift", "keep runtime shifters (SHL/SRA) as separate width-specialized ware modules", "true");
+  // What the synthesis partition does is decided by the logic alone (color_synth.hpp). Its one option is which repeated
+  // modules keep their own implementation.
   m.add_label_optional("reuse_min_ge",
                        "synth: a module instantiated more than once is mapped once and reused only when it holds at least "
                        "this many gate equivalents (its own logic plus the modules under it). A smaller one dissolves into "
@@ -74,20 +64,6 @@ void Pass_color::setup() {
                        "reused (lhd lec pairs it by instance). 0 reuses every repeated module",
                        "64");
   m.add_label_optional("instance", "path: comma-separated seed instance names (forward-only)", "");
-  m.add_label_optional("min_count", "reduce: occurrences a repeated subgraph needs before it is extracted as a shared def", "3");
-  m.add_label_optional("min_nodes", "reduce: smallest cone (in nodes) worth extracting", "3");
-  m.add_label_optional("max_nodes",
-                       "reduce: split maximal fanout-free cones into disjoint sub-cones of at most this many nodes "
-                       "before similarity matching (0 = keep maximal cones)",
-                       "0");
-  m.add_label_optional("max_pattern_ge",
-                       "reduce: reject a shared pattern above this many MAPPABLE gate-equivalents (0 disables). "
-                       "Bounds tiny but extremely wide arithmetic cones that max_nodes cannot see",
-                       "20000");
-  m.add_label_optional("min_win",
-                       "reduce: required PER-SITE Verilog line win (estimated lines saved minus the instance's "
-                       "ports+2). 0 disables the guard and extracts on node count alone",
-                       "1");
   register_pass(m);
 }
 
@@ -95,26 +71,8 @@ namespace {
 
 bool parse_bool(std::string_view v) { return v != "false" && v != "0" && !v.empty(); }
 
-// A size-window bound. A silent fallback here is a wrong ANSWER rather than a
-// wrong flag: `max=200O00` (letter O) parsed leniently would read as 200, and
-// pass.color would happily shred the design into thousands of tiny regions and
-// report success. Same shape as pass.abc's memory refusal.
-uint64_t parse_ge_bound(const Eprp_var& var, std::string_view label, std::string_view dflt) {
-  const auto s = std::string{var.get(label, std::string{dflt})};
-  uint64_t v = 0;
-  auto* b = s.data();
-  auto* e = s.data() + s.size();
-  if (auto [p, ec] = std::from_chars(b, e, v); ec != std::errc{} || p != e) {
-    livehd::diag::err("pass.color", "bad-size-window", "io")
-        .msg("pass.color: {} must be a non-negative integer of gate-equivalents, got '{}'", label, s)
-        .hint("0 disables that half of the window")
-        .fatal();
-  }
-  return v;
-}
-
-// A plain non-negative integer label (counts). Same no-silent-fallback rule as
-// parse_ge_bound: a mis-typed `min_count=3O` must not quietly become something.
+// A plain non-negative integer label (counts). No silent fallback: a mis-typed
+// `reuse_min_ge=3O` must not quietly become something else.
 uint64_t parse_count(const Eprp_var& var, std::string_view label, std::string_view dflt) {
   const auto s = std::string{var.get(label, std::string{dflt})};
   uint64_t v = 0;
@@ -127,14 +85,8 @@ uint64_t parse_count(const Eprp_var& var, std::string_view label, std::string_vi
 }
 
 // JSON object string of the algorithm parameters (for the metadata blob).
-std::string params_json(std::string_view alg, const Color_opts& opts, const Eprp_var& var, bool hier_flat) {
-  std::string s = "{";
-  s += std::format("\"hier\":{},", opts.hier);
-  s += std::format("\"continuous\":{},", opts.continuous);
-  s += std::format("\"keep_colored\":{}", opts.keep_colored);
-  s += std::format(",\"ware_arith\":{},\"ware_cmp\":{},\"ware_shift\":{}", parse_bool(var.get("ware_arith", "true")), parse_bool(var.get("ware_cmp", "true")),
-                   parse_bool(var.get("ware_shift", "true")));
-
+std::string params_json(std::string_view alg, const Eprp_var& var, bool hier_flat) {
+  std::string s;
   if (alg == "acyclic") {
     s += std::format(",\"cutoff\":{},\"merge\":{}", var.get("cutoff", "1"), parse_bool(var.get("merge", "false")));
   } else if (alg == "synth") {
@@ -143,7 +95,7 @@ std::string params_json(std::string_view alg, const Color_opts& opts, const Eprp
     // disconnected clouds, which it must not split back into one module each.
     s += ",\"boundary_wiring\":true,\"packed\":true";
     // pass.partition / pass.abc key `flatten=auto` off this: the colors describe the FLAT design and only mean what
-    // they say once the hierarchy is inlined again. A single-def top, or `hier=false`, needs no re-flatten.
+    // they say once the hierarchy is inlined again. A single-def top needs no re-flatten.
     if (hier_flat) {
       s += ",\"hier_flat\":true";
     }
@@ -152,9 +104,7 @@ std::string params_json(std::string_view alg, const Color_opts& opts, const Eprp
   } else if (alg == "path") {
     s += std::format(",\"instance\":\"{}\"", var.get("instance", ""));
   }
-  // `reduce` never reaches here: it neither writes colors nor coloring_info.
-  s += "}";
-  return s;
+  return std::format("{{{}}}", s.empty() ? s : s.substr(1));
 }
 
 // Can `top` be colored through a virtual flat view? Recursive hierarchy must
@@ -241,28 +191,18 @@ void Pass_color::color(Eprp_var& var) {
     return;
   }
 
-  if (alg != "acyclic" && alg != "cgen" && alg != "synth" && alg != "path" && alg != "mincut" && alg != "flat" && alg != "reduce") {
-    livehd::diag::err("pass.color", "bad-alg", "unsupported")
-        .msg("unknown algorithm '{}' (expected acyclic|cgen|synth|path|mincut|flat|reduce|clear)", alg)
-        .fatal();
+  if (alg != "acyclic" && alg != "cgen" && alg != "synth" && alg != "path" && alg != "mincut" && alg != "flat") {
+    livehd::diag::err("pass.color", "bad-alg", "unsupported").msg("unknown algorithm '{}' (expected acyclic|cgen|synth|path|mincut|flat|clear)", alg).fatal();
   }
 
   Color_opts opts;
-  opts.hier = parse_bool(var.get("hier", "true"));
   opts.verbose = parse_bool(var.get("verbose", "false"));
   const bool stats = parse_bool(var.get("stats", "false"));
-  opts.continuous = parse_bool(var.get("continuous", "false"));
-  opts.keep_colored = parse_bool(var.get("keep_colored", "false"));
   if (const std::string library{var.get("liberty", "")}; !library.empty()) {
     for (const auto& cell : livehd::liberty::scan_memory_cells(library)) {
       opts.memory_cells.insert(cell.name);
     }
   }
-  // `flat` is "one color for everything"; the per-region continuous split would undo that.
-  if (alg == "flat") {
-    opts.continuous = false;
-  }
-
   // gid -> graph, so the hierarchy walk can resolve sub-def bodies.
   absl::flat_hash_map<hhds::Gid, hhds::Graph*> gid2graph;
   hhds::Graph* top_g = nullptr;
@@ -294,80 +234,6 @@ void Pass_color::color(Eprp_var& var) {
           .hint("color into smaller regions (pass.color synth) and check them individually")
           .emit();
     }
-  }
-
-  // `reduce` is not a per-def labeling: it mines repeated cones ACROSS defs,
-  // then rewrites the library in place (shared pattern defs + instance
-  // splices). It owns its own orchestration and reporting, so it branches off
-  // before the per-def color_def machinery.
-  if (alg == "reduce") {
-    std::vector<hhds::Graph*> defs;
-    if (top_g != nullptr && opts.hier) {
-      absl::flat_hash_set<hhds::Gid> todo;
-      todo.insert(top_g->get_gid());
-      for (auto inst : top_g->grouped_hierarchy().instances()) {
-        todo.insert(inst.get_target_gid());
-      }
-      for (auto gid : todo) {
-        if (auto it = gid2graph.find(gid); it != gid2graph.end()) {
-          defs.push_back(it->second);
-        }
-      }
-    } else if (top_g != nullptr) {
-      defs.push_back(top_g);
-    } else {
-      for (const auto& g : var.graphs) {
-        if (g) {
-          defs.push_back(g.get());
-        }
-      }
-    }
-    // Deterministic def order => deterministic representative selection.
-    std::sort(defs.begin(), defs.end(), [](hhds::Graph* a, hhds::Graph* b) { return a->get_name() < b->get_name(); });
-
-    Reduce_opts ropts;
-    ropts.min_count = parse_count(var, "min_count", "3");
-    ropts.min_nodes = parse_count(var, "min_nodes", "3");
-    ropts.max_nodes = parse_count(var, "max_nodes", "0");
-    ropts.max_pattern_ge = parse_ge_bound(var, "max_pattern_ge", "20000");
-    ropts.min_win = parse_count(var, "min_win", "1");
-    ropts.verbose = opts.verbose;
-    if (ropts.min_count < 2) {
-      livehd::diag::err("pass.color", "bad-count", "io")
-          .msg("pass.color: reduce min_count must be at least 2 (got {}): a pattern seen once has nothing to share", ropts.min_count)
-          .fatal();
-      return;
-    }
-    if (ropts.min_nodes < 1) {
-      livehd::diag::err("pass.color", "bad-count", "io").msg("pass.color: reduce min_nodes must be at least 1 (got 0)").fatal();
-      return;
-    }
-    if (ropts.max_nodes != 0 && ropts.max_nodes < ropts.min_nodes) {
-      livehd::diag::err("pass.color", "bad-count", "io")
-          .msg("pass.color: reduce max_nodes ({}) must be 0 or at least min_nodes ({})", ropts.max_nodes, ropts.min_nodes)
-          .fatal();
-      return;
-    }
-
-    Reduce_stats rst;
-    if (!color_reduce(defs, ropts, &rst)) {
-      return;  // diag already emitted; the library may be half-transformed
-    }
-    if (stats || opts.verbose) {
-      // stderr on purpose: run_step dup2's fd 1 into the log file.
-      std::print(stderr,
-                 "[color.reduce] defs {} ({} seeded skipped); {} cones >= {} nodes; {} patterns x {} sites "
-                 "({} const params); nodes -{} +{} (net {:+}); dropped: {} verify, {} port-heavy, {} oversize, {} dup-edge, "
-                 "{} reuse-fragile\n",
-                 rst.defs_scanned, rst.defs_skipped_seeded, rst.cones, ropts.min_nodes, rst.patterns, rst.occurrences, rst.promoted_consts, rst.nodes_deleted,
-                 rst.nodes_created, static_cast<int64_t>(rst.nodes_created) - static_cast<int64_t>(rst.nodes_deleted), rst.verify_dropped,
-                 rst.port_heavy_skipped, rst.oversize_skipped, rst.dup_edge_skipped, rst.reuse_refused);
-    }
-    // NO coloring_info rewrite: reduce neither reads nor writes node colors,
-    // and clobbering the descriptor of a prior coloring (e.g. synth's
-    // "packed":true, which pass.partition keys its anchor union off) would
-    // corrupt a downstream partition run. The library rewrite IS the output.
-    return;
   }
 
   // Declared here because the virtual-flatten path below fills both: it colors
@@ -515,7 +381,7 @@ void Pass_color::color(Eprp_var& var) {
   auto retained_bodies = loop_bodies;
   retained_bodies.insert(reused_bodies.begin(), reused_bodies.end());
   bool virtual_flat = false;
-  if (alg == "synth" && opts.hier && top_g != nullptr && gid2graph.size() > 1) {
+  if (alg == "synth" && top_g != nullptr && gid2graph.size() > 1) {
     auto* lib = top_g->get_io() ? top_g->get_io()->get_library() : nullptr;
     std::string why;
     if (lib != nullptr && !hierarchy_is_flattenable(top_g, gid2graph, &why)) {
@@ -542,8 +408,7 @@ void Pass_color::color(Eprp_var& var) {
       // Colors are only meaningful as the flat coloring, so the descriptor is
       // built from the FLAT graph (accurate region/instance counts per color)
       // while it still exists.
-      flat_info
-          = preserve_seeded_info(flat.get(), build_coloring_info_json(flat.get(), top_g->get_name(), alg, params_json(alg, opts, var, /*hier_flat=*/true)));
+      flat_info = preserve_seeded_info(flat.get(), build_coloring_info_json(flat.get(), top_g->get_name(), alg, params_json(alg, var, /*hier_flat=*/true)));
 
       // Write back. Clear first: a def node whose flat clone was dropped (dead
       // logic the flattener did not reach) must not keep a stale color from an
@@ -616,7 +481,7 @@ void Pass_color::color(Eprp_var& var) {
     for (auto gid : retained_bodies) {
       color_def(gid2graph.at(gid));
     }
-  } else if (top_g != nullptr && opts.hier) {
+  } else if (top_g != nullptr) {
     // Top-driven hierarchical walk: color the top plus every unique sub-def
     // reachable through the instance hierarchy (hhds hier_range yields one
     // Hier_instance per subnode at every depth). Each unique def is colored
@@ -632,8 +497,6 @@ void Pass_color::color(Eprp_var& var) {
         color_def(it->second);
       }
     }
-  } else if (top_g != nullptr) {
-    color_def(top_g);  // single-level (hier=false)
   } else {
     for (const auto& g : var.graphs) {
       if (g) {
@@ -654,7 +517,7 @@ void Pass_color::color(Eprp_var& var) {
     // deleted; top_g's own body holds only the top's share of each color and
     // would under-report every one of them.
     const auto info = preserve_seeded_info(
-        top_g, flat_info.empty() ? build_coloring_info_json(top_g, top.empty() ? top_g->get_name() : top, alg, params_json(alg, opts, var, false)) : flat_info);
+        top_g, flat_info.empty() ? build_coloring_info_json(top_g, top.empty() ? top_g->get_name() : top, alg, params_json(alg, var, false)) : flat_info);
     set_coloring_info(top_g, info);
   }
 }

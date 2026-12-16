@@ -28,8 +28,6 @@ for ALG in acyclic cgen synth path mincut flat; do
   run compile verilog "$V0" --top "$TOP" --emit-dir lg:"$D/lg" --workdir "$D/w1"
   run pass color "$ALG" --top "$TOP" lg:"$D/lg" --workdir "$D/w2"
   echo "PASS: color $ALG ran"
-  # continuous mode (per-region split) must also run
-  run pass color "$ALG" --top "$TOP" --set color.continuous=true lg:"$D/lg" --workdir "$D/w3"
   # clear must remove the coloring
   run pass color clear --top "$TOP" lg:"$D/lg" --workdir "$D/w4"
 done
@@ -37,11 +35,11 @@ done
 echo "PASS: all pass.color algorithms run through the lhd CLI"
 
 # `flat` must yield exactly ONE color across the WHOLE hierarchy (the flatten
-# equivalent) -- both the top and every sub-def, even with continuous requested.
+# equivalent) -- both the top and every sub-def.
 FD="$W/flat_one"
 mkdir -p "$FD"
 run compile verilog "$V0" --top "$TOP" --emit-dir lg:"$FD/lg" --workdir "$FD/w1"
-run pass color flat --top "$TOP" --set color.continuous=true lg:"$FD/lg" --workdir "$FD/w2"
+run pass color flat --top "$TOP" lg:"$FD/lg" --workdir "$FD/w2"
 NCOL=$("$LHD" tool --diag-fmt pretty cat --top "$TOP" lg:"$FD/lg" 2>/dev/null | grep -o 'color=[0-9]*' | sort -u | wc -l | tr -d ' ')
 [ "$NCOL" = "1" ] || fail "flat must leave a single color across the hierarchy, got $NCOL distinct"
 echo "PASS: flat colors the whole hierarchy with one color"

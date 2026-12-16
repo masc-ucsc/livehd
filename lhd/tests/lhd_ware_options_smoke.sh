@@ -22,7 +22,7 @@ def lec(name, src):
     assert verdict.startswith('proven-'), (name, verdict)
 run('pass','liberty','gensim',lib,'--emit-dir',f'lg:{w}/models')
 
-# The 5 sources are shared by the ware combinations below; write them once.
+# The 5 sources are shared by the combinations below; write them once.
 SOURCES = [('arith','a+b+c-d','sum'),('cmp','a<b','lt'),('cmp','a>b','gt'),
            ('shift','a>>s','sra'),('shift','a<<s','shl')]
 for kind,expr,macro in SOURCES:
@@ -30,19 +30,19 @@ for kind,expr,macro in SOURCES:
         f'module top(input signed [16:0] a, input [10:0] b, input [8:0] c,d, input [5:0] s, output [{0 if kind=="cmp" else 16}:0] y); assign y={expr}; endmodule\n')
 
 def combo(job):
-    kind,macro,ware = job
+    macro,explore = job
     src=w/f'{macro}.v'
-    name=f'{macro}-{ware}'
+    name=f'{macro}-{explore}'
     args=['synth','--set','synth.mapper=abc',src,'--top','top','--set',f'synth.liberty={lib}','--set','synth.timing=false',
-          '--set','lhd.jobs=1','--set',f'color.ware_{kind}={ware}',
+          '--set','lhd.jobs=1',
           '--workdir',w/name,'--emit-dir',f'lg:{w}/{name}-net','--emit',f'verilog:{w}/{name}.v']
-    if ware=='true':
+    if explore:
         args+=['--set','synth.tune.profile=on']  # candidate trials/cache run only on explicit request
     run(*args)
     net=(w/f'{name}.v').read_text()
-    assert (f'__ware_{macro}_' in net)==(ware=='true'), (name,net)
+    assert (f'__ware_{macro}_' in net)==explore, (name,net)
     lec(name, src)
-    if ware=='true':
+    if explore:
         before={p:p.read_text() for p in (w/name/'logs').glob('*.log')}
         run(*args)
         assert (w/f'{name}.v').read_text()==net, name
@@ -65,7 +65,7 @@ def narrow(job):
 # Every case below is independent (its own workdir, its own emitted netlist), so
 # they run concurrently; each `lhd` is pinned to lhd.jobs=1 and the BUILD
 # target reserves the fan-out with a cpu: tag.
-jobs=[(k,m,wa) for k,_,m in SOURCES for wa in ('true','false')]
+jobs=[(m,x) for _,_,m in SOURCES for x in (True,False)]
 narrows=[(d,c,a,sh,sg) for d,c,a in ((257,9,'s'),(17,32,'s'),(4,32,"32'd128"))
          for sh in ('>>>','<<') for sg in ('','signed')]
 with ThreadPoolExecutor(max_workers=int(os.environ.get('WARE_SMOKE_JOBS','8'))) as pool:
@@ -77,5 +77,5 @@ p=subprocess.run([lhd,'synth',str(src),'--set','abc.ware=false','-q'],capture_ou
 assert p.returncode != 0, p.stdout
 error=json.loads(p.stdout)['error']
 assert error['class']=='usage' and "unknown flag 'ware'" in error['message'] and 'pass.abc' in error['message'], error
-print('PASS: independent ware controls, mixed operand widths, hierarchy, equivalence and warm replay')
+print('PASS: extraction only to explore, mixed operand widths, hierarchy, equivalence and warm replay')
 PY

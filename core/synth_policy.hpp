@@ -27,7 +27,7 @@ using Policy = std::map<std::string, Hint>;
 // `synth.<key>` command option (kSynthSetOptions in lhd/lhd.hpp), so
 // `lhd describe synth.<key>` documents the attribute and `--set synth.<key>=`
 // sets the run-wide default the attribute overrides. Options with no global
-// meaning (color, grow, ware, abc) exist as source-only entries.
+// meaning (color, ware, abc) exist as source-only entries.
 // lhd_options_test pins the correspondence; validate() below rejects any key
 // not listed here.
 struct Attr_spec {
@@ -40,9 +40,6 @@ inline constexpr Attr_spec kAttributes[] = {
      "any cell or scope: exclude its mapped nets from LiveHD pre-routing; not "
      "an optimization lock"                                                                               },
     {           "color",            "\"g\"",           "any cell: group membership (a name or an integer)"},
-    {            "grow",            "false",
-     "any cell: false keeps an explicit group from absorbing neighbouring "
-     "cones"                                                                                              },
     {           "adder",          "\"cla\"",                                      "Sum, LT, GT, Mult, Div"},
     {      "multiplier",          "\"tdm\"",                                                        "Mult"},
     {          "barrel",      "\"reverse\"",                                                    "SHL, SRA"},
@@ -151,7 +148,7 @@ inline void validate(std::string_view key, std::string_view value) {
     }
     return;
   }
-  if (key == "grow" || key == "ware" || key == "preroute_exclude") {
+  if (key == "ware" || key == "preroute_exclude") {
     if (!d.IsBool()) {
       bad();
     }
@@ -231,7 +228,7 @@ inline Policy read(std::string_view s) {
 // arithmetic pin has no meaning on a mux or an AND. Stamping it anyway makes
 // the cell look source-anchored to every later pass (it stops being merged or
 // extracted with its neighbours), so an unrelated attribute changed the result
-// of a design full of 1-bit mux gates. Membership keys (color, grow, ware, abc,
+// of a design full of 1-bit mux gates. Membership keys (color, ware, abc,
 // delay) apply everywhere; instances only take membership (see below). `Op` is
 // Ntype_op; a template so core stays graph-independent.
 template <class Op>
@@ -241,7 +238,7 @@ template <class Op>
     // own body, not the callees: only group membership rides on an instance. An
     // explicit call-site attribute is stamped on the instance separately and
     // keeps every key.
-    return key == "color" || key == "grow" || key == "preroute_exclude";
+    return key == "color" || key == "preroute_exclude";
   }
   if (key == "adder" || key == "block_size") {
     return op == Op::Sum || op == Op::LT || op == Op::GT || op == Op::Mult || op == Op::Div;

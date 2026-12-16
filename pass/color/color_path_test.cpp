@@ -18,12 +18,6 @@ using livehd::graph_util::node_color_of;
 
 namespace {
 
-Color_opts flat_opts() {
-  Color_opts o;
-  o.hier = false;
-  return o;
-}
-
 }  // namespace
 
 // A single flop with one combinational predecessor and one successor: all three
@@ -45,7 +39,7 @@ TEST(ColorPath, SingleFlop) {
   flop.create_driver_pin(0).connect_sink(sm.create_sink_pin(0));
   sm.create_driver_pin(0).connect_sink(g->get_output_pin("out"));
 
-  Color_path labeler(flat_opts());
+  Color_path labeler(Color_opts{});
   labeler.label(g.get());
 
   auto fc = node_color_of(flop);
@@ -68,7 +62,7 @@ TEST(ColorPath, BackToBackFlops) {
   f1.create_driver_pin(0).connect_sink(f2.create_sink_pin(0));
   f2.create_driver_pin(0).connect_sink(g->get_output_pin("out"));
 
-  Color_path labeler(flat_opts());
+  Color_path labeler(Color_opts{});
   labeler.label(g.get());
 
   auto c1 = node_color_of(f1);
@@ -95,7 +89,7 @@ TEST(ColorPath, IndependentFlops) {
   g->get_input_pin("inp2").connect_sink(f2.create_sink_pin(0));
   f2.create_driver_pin(0).connect_sink(g->get_output_pin("out2"));
 
-  Color_path labeler(flat_opts());
+  Color_path labeler(Color_opts{});
   labeler.label(g.get());
 
   auto c1 = node_color_of(f1);

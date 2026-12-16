@@ -7,7 +7,6 @@
 #include "absl/container/flat_hash_set.h"
 #include "attr_carry.hpp"
 #include "bitwidth.hpp"
-#include "color_reduce.hpp"
 #include "coloring_info.hpp"
 #include "diag.hpp"
 #include "fold_body.hpp"
@@ -327,7 +326,7 @@ bool cleanup_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
             return false;
           }
           auto child = gu::type_op_of(node) == Ntype_op::Sub ? node.get_subnode_graph() : nullptr;
-          if (!child || (!livehd::color::is_pattern_def_name(child->get_name()) && !parallel_defs.contains(child->get_gid()))) {
+          if (!child || !parallel_defs.contains(child->get_gid())) {
             continue;
           }
           for (const auto& in_pin : node.inp_sorted_pins()) {

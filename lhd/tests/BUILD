@@ -53,18 +53,6 @@ sh_test(
 )
 
 sh_test(
-    name = "lhd_synth_instance_defs_smoke",
-    srcs = ["lhd_synth_instances_smoke.py"],
-    args = ["definitions"],
-    data = [
-        "//inou/prp:abc_tests",
-        "//lhd",
-        "//pass/usyn:measure_synth",
-    ],
-    tags = ["pnr-full"],
-)
-
-sh_test(
     name = "lhd_synth_instance_colors_smoke",
     srcs = ["lhd_synth_instances_smoke.py"],
     args = ["occurrences"],
@@ -1509,18 +1497,6 @@ sh_test(
     data = _FLOW_DATA + ["//inou/prp:hier_tests"],
 )
 
-# `pass.color reduce`: repeated combinational cones become ONE shared def
-# instantiated at every site (in-place rewrite, fewer total nodes). The test
-# that matters is end-to-end: a pat_* module appears, instantiated at every
-# occurrence, and the reduced library is LEC-equivalent to the original; plus
-# idempotence, the min_count gate, and the --emit-dir refusal.
-sh_test(
-    name = "lhd_color_reduce_test",
-    size = "large",
-    srcs = ["lhd_color_reduce_test.sh"],
-    data = _FLOW_DATA,
-)
-
 # `lhd pass abc` technology-maps a colored combinational design to a
 # standard-cell netlist (blackbox Sub cells), `pass liberty gensim` models each
 # cell, and the netlist is LEC-equivalent to the original logic (+ a negative
@@ -2580,7 +2556,7 @@ sh_test(
 )
 
 # --set namespace = command path + context-relative key
-# abbreviation (all five forms of pass.color.continuous behave identically).
+# abbreviation (all five forms of pass.color.cutoff behave identically).
 sh_test(
     name = "lhd_set_path_test",
     size = "large",

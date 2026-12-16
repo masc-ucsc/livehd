@@ -150,9 +150,6 @@ struct Driver_options {
   // CSKA/CLA block width (0 => auto from the operating width).
   arith::Adder_kind adder = arith::Adder_kind::rca;
   bool ware = true;  // source-section permission, not a global CLI option
-  bool ware_arith = true;
-  bool ware_cmp = true;
-  bool ware_shift = true;
   bool source_adder = true, source_multiplier = true, source_barrel = true, source_block = true;
   // Freeze inherited concrete defaults while a local explicit auto is tuned.
   std::optional<arith::Adder_kind> inherited_adder;

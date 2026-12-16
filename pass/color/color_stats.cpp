@@ -60,9 +60,8 @@ void Color_stats::add(std::string_view def, const Def_color_sizes& sizes, uint64
 
 std::vector<uint64_t> Color_stats::sizes_desc(bool by_ge) const {
   auto sorted = partitions_;
-  // Sort by (size desc, def, color): color ids are minted from hash-map
-  // iteration in the continuous split, so an id-ordered report would not be
-  // reproducible run to run.
+  // Sort by (size desc, def, color): color ids carry no meaning, and the ties
+  // must still print in one order.
   std::sort(sorted.begin(), sorted.end(), [by_ge](const Partition& a, const Partition& b) {
     const uint64_t as = by_ge ? a.ge : a.nodes;
     const uint64_t bs = by_ge ? b.ge : b.nodes;

@@ -20,12 +20,6 @@ using livehd::graph_util::node_color_of;
 
 namespace {
 
-Color_opts flat_opts() {
-  Color_opts o;
-  o.hier = false;
-  return o;
-}
-
 }  // namespace
 
 // VieCut colors every non-const/non-IO node with a nonzero partition id.
@@ -56,7 +50,7 @@ TEST(ColorMincut, AllNodesColored) {
   sum.create_driver_pin(0).connect_sink(mux.create_sink_pin(2));
   mux.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
 
-  Color_mincut labeler(flat_opts(), /*iters=*/1, /*seed=*/0, "vc");
+  Color_mincut labeler(Color_opts{}, /*iters=*/1, /*seed=*/0, "vc");
   labeler.label(g.get());
 
   int total = 0;

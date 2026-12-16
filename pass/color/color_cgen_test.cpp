@@ -21,12 +21,6 @@ using livehd::graph_util::node_color_of;
 
 namespace {
 
-Color_opts flat_opts() {
-  Color_opts o;
-  o.hier = false;
-  return o;
-}
-
 int distinct_colors(hhds::Graph* g) {
   absl::flat_hash_set<int> cs;
   for (auto n : g->body().nodes(hhds::Node_order::forward)) {
@@ -64,7 +58,7 @@ TEST(ColorCgen, IndependentOutputsTwoColors) {
   g->get_input_pin("d").connect_sink(sy.create_sink_pin(1));
   sy.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
 
-  Color_cgen(flat_opts()).label(g.get());
+  Color_cgen(Color_opts{}).label(g.get());
 
   EXPECT_EQ(2, distinct_colors(g.get()));
   EXPECT_NE(node_color_of(sx), node_color_of(sy)) << "the two output cones must differ";
@@ -98,7 +92,7 @@ TEST(ColorCgen, FanoutDoesNotFragmentSingleOutput) {
   q.create_driver_pin(0).connect_sink(o.create_sink_pin(1));
   o.create_driver_pin(0).connect_sink(g->get_output_pin("o"));
 
-  Color_cgen(flat_opts()).label(g.get());
+  Color_cgen(Color_opts{}).label(g.get());
 
   EXPECT_EQ(1, distinct_colors(g.get())) << "all logic feeds the single output -> one cone, despite the fan-out";
 }
@@ -130,7 +124,7 @@ TEST(ColorCgen, SharedSubconeGetsOwnColor) {
   g->get_input_pin("d").connect_sink(sy.create_sink_pin(1));
   sy.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
 
-  Color_cgen(flat_opts()).label(g.get());
+  Color_cgen(Color_opts{}).label(g.get());
 
   EXPECT_EQ(3, distinct_colors(g.get()));
   EXPECT_NE(node_color_of(t), node_color_of(sx)) << "shared t must differ from x-exclusive logic";

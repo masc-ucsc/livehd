@@ -25,7 +25,6 @@ def synth(name, source, *settings):
     # The section policies and ware statistics below exercise the ABC flow.
     if not any(v.startswith("synth.mapper=") for v in settings):
         settings = ["synth.mapper=abc", *settings]
-        settings += [f"pass.color.ware_{kind}=true" for kind in ("arith", "cmp", "shift")]
     return run("synth", source, "-d", "pass.abc,synth-target-unreachable", "--top", name, "--workdir", work / name,
                "--emit-dir", "lg:" + str(work / (name + "-net")),
                "--set", "synth.liberty=" + lib, "--set", timer,
@@ -33,7 +32,7 @@ def synth(name, source, *settings):
 
 guided = work / "guided.prp"
 guided.write_text('''pub comb guided::[timecheck=false](a:U16,b:U16,c:U16)->(x:U16,y:U16,z:U16) {
- {::[synth=(color="lane",grow=false),synth.fanout.max=8,synth.adder="brent"] x=(a+b)#[0..=15] }
+ {::[synth=(color="lane"),synth.fanout.max=8,synth.adder="brent"] x=(a+b)#[0..=15] }
  {::[synth.color="lane",synth.adder="rca"] y=(b+c)#[0..=15] }
  mut right::[synth.color="other",synth.adder="cla"]=(a+c)#[0..=15]
  z=right
@@ -231,7 +230,7 @@ bad_doc, bad_log = run("synth", work / "rank_full.prp", "--top", "rank_full", "-
 assert "min_share" in (json.dumps(bad_doc) + bad_log), (bad_doc, bad_log)
 
 # A malformed value and a removed key are both errors.
-for bad_attr, code in [("synth.grow=1", "synth-value"), ("synth.stop_arith=true", "synth-value")]:
+for bad_attr, code in [('synth.ware="maybe"', "synth-value"), ("synth.grow=false", "synth-value"), ("synth.stop_arith=true", "synth-value")]:
     bad = work / "bad_stop.prp"
     bad.write_text('pub comb bad_stop::[timecheck=false](a:U8)->(y:U8) { {::[' + bad_attr + '] y=a+1 } }')
     _, log = run("compile", bad, "--workdir", work / "bad_stop", ok=False)

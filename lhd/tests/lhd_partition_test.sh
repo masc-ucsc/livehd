@@ -4,7 +4,7 @@
 # End-to-end test for `lhd pass color` + `lhd pass partition`:
 #
 #   verilog -> lg
-#   lhd pass color <alg> --set color.continuous=true   (in-place coloring)
+#   lhd pass color <alg>                              (in-place coloring)
 #   lhd pass partition --emit-dir lg:dir2              (one module per region + new top)
 #   lg:dir2 -> verilog
 #   lhd lec  (partitioned verilog vs the original): LEC-equivalent
@@ -34,8 +34,8 @@ for ALG in acyclic synth; do
   mkdir -p "$D"
   # 1. compile to an optimized lg
   run compile verilog "$V0" --top "$TOP" --emit-dir lg:"$D/lg" --workdir "$D/w1"
-  # 2. color in place (continuous => one region per color, the partition contract)
-  run pass color "$ALG" --top "$TOP" --set color.continuous=true lg:"$D/lg" --workdir "$D/w2"
+  # 2. color in place
+  run pass color "$ALG" --top "$TOP" lg:"$D/lg" --workdir "$D/w2"
   # 3. partition into a fresh library
   run pass partition --top "$TOP" lg:"$D/lg" --emit-dir lg:"$D/lg2" --workdir "$D/w3"
   # 4. emit verilog from the partitioned library (verbatim, no re-opt)
@@ -58,7 +58,7 @@ done
 SD="$W/stats"
 mkdir -p "$SD"
 run compile verilog "$V0" --top "$TOP" --emit-dir lg:"$SD/lg" --workdir "$SD/w1"
-run pass color acyclic --top "$TOP" --set color.continuous=true lg:"$SD/lg" --workdir "$SD/w2"
+run pass color acyclic --top "$TOP" lg:"$SD/lg" --workdir "$SD/w2"
 run pass partition --top "$TOP" lg:"$SD/lg" --workdir "$SD/w3"
 echo "PASS: partition stats-only mode"
 

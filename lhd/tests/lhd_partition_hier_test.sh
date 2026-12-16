@@ -118,16 +118,14 @@ echo "PASS: changed transition behind transparent region wrappers is refuted"
 # The single-region optimization: a def that IS one region is emitted directly
 # under its own name -- no `<def>__c<id>` wrapper whose only body is one region
 # instance. The purely combinational hier_comb has no wall and no shared logic,
-# so every def there is exactly one region. `hier=false` keeps it a PER-DEF coloring: it
-# colours the top body alone (one region) and leaves the children uncolored (one
-# color-0 region each), which is the shape this optimization is about. With the
-# hierarchical default the colours would span defs and partition would flatten.
+# so every def there is exactly one region. Left uncolored, each def is one color-0 region,
+# which is the shape this optimization is about. `synth` colors span defs and
+# partition would flatten.
 # The hierarchy and the LEC must survive it too.
 FD="$W/onecolor"
 mkdir -p "$FD"
 run compile "inou/prp/tests/pyrope/hier_comb.prp" --top hier_comb.top --emit-dir lg:"$FD/lg" --workdir "$FD/w1"
 run compile lg:"$FD/lg" --top hier_comb.top --emit verilog:"$FD/ref.v" --workdir "$FD/w2"
-run pass color synth --top hier_comb.top --set color.hier=false lg:"$FD/lg" --workdir "$FD/w3"
 run pass partition --top hier_comb.top lg:"$FD/lg" --emit-dir lg:"$FD/lg2" --workdir "$FD/w4"
 run compile lg:"$FD/lg2" --top hier_comb.top --emit verilog:"$FD/part.v" --workdir "$FD/w5"
 grep -q "^module adder" "$FD/part.v" || fail "one region: child def 'adder' dropped (hierarchy lost)"

@@ -200,7 +200,7 @@ void Color_path::label(hhds::Graph* g) {
     }
   }
 
-  int n_colors = apply_coloring(g, node2id, opts, opts.sizes);
+  int n_colors = apply_coloring(g, node2id, opts.sizes);
   if (opts.verbose) {
     std::print(stderr, "[color.path] {} -> {} paths\n", g->get_name(), n_colors);
   }

@@ -98,9 +98,6 @@ for entry in 'synth.mapper:usyn' 'pass.usyn.tmap:native' 'pass.abc.tmap:abc' 'lh
   description=$("$LHD" describe "$flag") || fail "cannot describe $flag"
   echo "$description" | grep -q "\"default\":\"$expected\"" || fail "$flag default must be $expected: $description"
 done
-description=$("$LHD" describe synth.reduce) || fail "cannot describe synth.reduce"
-echo "$description" | grep -q '"default":"false"' || fail "synth.reduce must default false: $description"
-echo "$description" | grep -q 'experimental.*synthesis time.*QoR' || fail "synth.reduce tradeoff missing: $description"
 # ONE incremental switch (lhd.incremental); the per-tier cache flags are gone.
 echo "$out" | grep -q '"name":"lhd.incremental","method":"lhd","default":"true"' || fail "lhd.incremental missing/wrong: $out"
 echo "$out" | grep -q '"name":"compile.cache"' && fail "compile.cache must be gone (use lhd.incremental): $out"
@@ -159,11 +156,10 @@ echo "$out" | grep -q '"name":"pass.color.top"' && fail "per-pass pass.color.top
 echo "$out" | grep -q '"name":"pass.abc.top"' && fail "per-pass pass.abc.top must be gone (use --top): $out"
 echo "$out" | grep -q '"name":"pass.partition.top"' && fail "per-pass pass.partition.top must be gone (use --top): $out"
 # The synthesis partition has no options: pass.color.synth.* is gone, and so are synth.partition and synth.stop_*. The
-# Liberty label is kernel plumbing. ware_* is what pass.abc honors under any coloring.
-echo "$out" | grep -q '"name":"pass.color.ware_arith","method":"pass.color","default":"true"' || fail "pass.color.ware_arith default true missing: $out"
-echo "$out" | grep -Eq '"name":"pass.color.(synth\.[a-z_]+|mode|max_gate|min_ge|max_ge|stop_mux|ctrl_cones|liberty)"' \
+# Liberty label is kernel plumbing.
+echo "$out" | grep -Eq '"name":"pass.color.(synth\.[a-z_]+|ware_[a-z]+|hier|continuous|keep_colored|min_count|min_nodes|max_nodes|max_pattern_ge|min_win|mode|max_gate|min_ge|max_ge|stop_mux|ctrl_cones|liberty)"' \
   && fail "removed synthesis partition options must not be listed: $out"
-echo "$out" | grep -Eq '"name":"synth.(partition|stop_[a-z]+)"' && fail "removed synth partition options must not be listed: $out"
+echo "$out" | grep -Eq '"name":"synth.(partition|reduce|grow|stop_[a-z]+)"' && fail "removed synth partition options must not be listed: $out"
 for gone in pass.color.synth.max_gate pass.color.synth.mode synth.partition synth.stop_arith; do
   "$LHD" pass color synth "$PRP" --set "$gone=1" --workdir "$W/gone" -q >"$W/gone.json" 2>&1 && fail "$gone must be rejected"
   grep -q "synthesis partition has" "$W/gone.json" || fail "$gone must say why it is gone: $(cat "$W/gone.json")"

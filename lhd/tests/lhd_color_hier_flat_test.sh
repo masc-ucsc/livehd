@@ -74,16 +74,4 @@ for entry in "${DESIGNS[@]}"; do
   echo "PASS: $FIX coloured across '$CHILD' virtually and stayed LEC-equivalent"
 done
 
-# hier=false is the escape hatch: colour the top body alone, no flat view, and
-# therefore no hier_flat marker for the downstream passes to act on.
-D="$W/off"
-mkdir -p "$D"
-run compile "inou/prp/tests/pyrope/hier_comb.prp" --top hier_comb.top --emit-dir lg:"$D/lg" --workdir "$D/w1"
-run pass color synth --top hier_comb.top --set color.hier=false lg:"$D/lg" --workdir "$D/w2"
-run compile lg:"$D/lg" --top hier_comb.top --emit verilog:"$D/off.v" --workdir "$D/w3"
-grep -q "^ *adder " "$D/off.v" || fail "hier=false rewrote the hierarchy"
-run pass partition --top hier_comb.top lg:"$D/lg" --emit verilog:"$D/off_part.v" --workdir "$D/w4"
-grep -q "^ *adder " "$D/off_part.v" || fail "hier=false still made partition flatten the hierarchy"
-echo "PASS: hier=false colours the top body alone and leaves the hierarchy to partition"
-
 echo "PASS: all pass.color virtual-flattening flows"

@@ -1,13 +1,11 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // `lhd synth`: the one-shot synthesis flow.
 //
-//   compile -> optional pass.color reduce -> pass.color synth -> pass.abc -> pass.opentimer
+//   compile -> pass.color synth -> pass.abc -> pass.opentimer
 //
-// over ONE in-memory design. Reduction is experimental and disabled by default.
-// The steps, including optional reduction, run by hand as
+// over ONE in-memory design. The steps run by hand as
 //
 //   lhd compile cpu.prp --top Cpu --emit-dir lg:L --workdir W
-//   lhd pass color reduce --top Cpu.Cpu lg:L --workdir W
 //   lhd pass color synth --top Cpu.Cpu lg:L --workdir W
 //   lhd pass abc   --top Cpu.Cpu lg:L --emit-dir lg:N --workdir W
 //   lhd pass opentimer --top Cpu.Cpu lg:N cells.lib --workdir W
@@ -5421,7 +5419,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   if (!mapped_output && truthy(synth_set(opts, "timing", ""))) {
     throw Lhd_error{"usage", "logical-only USYN has no cells to time", "use tmap=abc, tmap=native or synth.timing=false"};
   }
-  const bool run_reduce = truthy(synth_set(opts, "reduce", "false"));
   const std::string sdc = synth_set(opts, "sdc", "");
   const bool planning = forecast || truthy(synth_set(opts, "clock.preview", "false"));
   if (planning && (!bsyn || input_mapped || !build_pcrs_clock || !fast_sta || sdc.empty() || gui_session || backsearch == "off" || backsearch == "check")) {
@@ -5527,8 +5524,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   } catch (const std::exception&) {
     throw Lhd_error{"usage", "synth.place.io_resynth expects a percent in [0,100]", "0 disables whole-color feedback"};
   }
-  if (input_mapped && (io_resynth_percent > 0 || domino || run_reduce)) {
-    throw Lhd_error{"usage", "synth.input_mapped cannot use mapping, cone reduction or whole-color feedback options", ""};
+  if (input_mapped && (io_resynth_percent > 0 || domino)) {
+    throw Lhd_error{"usage", "synth.input_mapped cannot use mapping or whole-color feedback options", ""};
   }
   if (explicit_io_resynth && io_resynth_percent > 0 && !user_workdir) {
     throw Lhd_error{"usage", "synth.place.io_resynth needs --workdir", "use a separate workdir for each placement configuration"};
@@ -5998,57 +5995,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     run_satopt_step(var, std::move(labels), opts, res, forced);
   }
 
-  // ---- 2. repeated-cone reduction + coloring ---------------------------------
+  // ---- 2. coloring ------------------------------------------------------------
   // Always `synth`: the per-(def, color) regions are what keep a large design
   // inside pass.abc's memory admission and what its incremental reuse is keyed
   // on. The colors live on the in-memory graphs only — <root>/lg is NOT
   // rewritten: the coloring is seeded and deterministic, pass.abc digests
   // region CONTENT, and <root>/lg stays exactly the compile's output.
-  if (run_reduce && !steps_resume) {
-    Eprp_var::Eprp_dict labels;
-    labels["seed"] = opts.seed;
-    labels["top"] = top;
-    labels["min_nodes"] = "1";
-    labels["max_nodes"] = "2";
-    labels["min_count"] = "3";
-    labels["min_win"] = "1";
-    merge_sets(opts, "pass.color", labels);
-    labels["alg"] = "reduce";  // forced AFTER merge: a user --set color.alg never re-targets this step
-    if (opts.stats) {
-      labels["stats"] = "true";
-    }
-    run_step("pass.color", var, labels, opts, res);
-
-    // reduce creates content-addressed pat_* definitions in the same in-memory
-    // GraphLibrary. Eprp_var is a snapshot from before that rewrite, so append
-    // the new definitions before synth coloring. A separate `lhd pass color`
-    // command naturally reloads them from disk; the fused command must expose
-    // the identical graph set without saving/reloading the compiled cache.
-    absl::flat_hash_set<hhds::Gid> loaded;
-    loaded.reserve(var.graphs.size());
-    for (const auto& g : var.graphs) {
-      if (g) {
-        loaded.insert(g->get_gid());
-      }
-    }
-    auto& lib = livehd::Hhds_graph_library::instance(lg_dir);
-    for (const auto gid : lib.all_gids()) {
-      if (!loaded.contains(gid)) {
-        if (auto g = lib.get_graph(gid)) {
-          var.add(g);
-        }
-      }
-    }
-  }
   if (!input_mapped && !steps_resume) {
     Eprp_var::Eprp_dict labels;
     labels["alg"] = "synth";
     labels["seed"] = opts.seed;
     labels["top"] = top;
-    // Arithmetic maps with the logic of its color. Only the operations the physical generator accepts use the shared
-    // ware specializer. An explicit pass.color.ware_* wins.
-    labels["ware_arith"] = native_tmap && mapper_method == "pass.usyn" && synth_set(opts, "ware.direct", kDefaultWareDirect) != "false" ? "true" : "false";
-    labels["ware_cmp"] = labels["ware_shift"] = "false";
     merge_sets(opts, "pass.color", labels);
     labels["liberty"] = liberty;
     if (labels["alg"] != "synth") {

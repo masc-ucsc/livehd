@@ -451,7 +451,7 @@ TEST(WareModule, ColorNamesTheModuleOnlyWithSectionOptions) {
       gu::set_ubits(out, 16);
       out.connect_sink(g->get_output_pin("y" + std::to_string(k)));
     }
-    return livehd::synth::build_ware_modules({g}, {}, option_colors);
+    return livehd::synth::build_ware_modules({g}, option_colors);
   };
   {
     hhds::GraphLibrary lib;
@@ -465,20 +465,6 @@ TEST(WareModule, ColorNamesTheModuleOnlyWithSectionOptions) {
     hhds::GraphLibrary lib;
     EXPECT_EQ(build(lib, {}, R"({"params":{},"region_opts":{"9":{"adder":"cla"}}})").size(), 2u);
   }
-}
-
-TEST(WareModule, PolicyFallbackAndExplicitFalse) {
-  hhds::GraphLibrary lib;
-  auto g = lib.create_io("policy")->create_graph();
-  auto policy = livehd::synth::ware_policy(*g, {false, true, false});
-  EXPECT_FALSE(policy.arith);
-  EXPECT_TRUE(policy.cmp);
-  EXPECT_FALSE(policy.shift);
-  g->get_input_node().attr(livehd::attrs::coloring_info).set(R"({"params":{"ware_arith":false,"ware_cmp":false,"ware_shift":true}})");
-  policy = livehd::synth::ware_policy(*g);
-  EXPECT_FALSE(policy.arith);
-  EXPECT_FALSE(policy.cmp);
-  EXPECT_TRUE(policy.shift);
 }
 
 // The synthesis tuning validation pins engine=ind with no escalation behind it

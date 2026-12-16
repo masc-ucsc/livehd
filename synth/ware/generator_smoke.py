@@ -71,7 +71,7 @@ for mapper in ("usyn", "bsyn"):
     net = check(mapper, "add", "paired-add", rtl=mixed)
     assert "module __ware_sum_" in net
     check(mapper, "add", "paired-add-carry1", "pass.usyn.ware_plan=*=logic,_g_add_0=carry1", rtl=mixed)
-    check(mapper, "add", "fallback", "pass.color.ware_arith=false", rtl=mixed)
+    check(mapper, "add", "fallback", "synth.ware.direct=false", rtl=mixed)
 check("bsyn", "add", "fallback", rtl=source("add", 4).replace("a+b", "a-b"))
 
 # The frontend keeps these two output registers outside the asynchronous

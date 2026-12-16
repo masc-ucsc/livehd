@@ -3,11 +3,9 @@
 
 // Flat coloring: mark every partitionable node in the def with a single color
 // (id 1). The pass driver runs this per unique def in the hierarchy, so under
-// `--top` the whole instance tree (or just the top def when pass.color.hier=false)
-// ends up one color -- the coloring equivalent of flattening the design into a
-// single region. `pass.color.continuous` is forced off here: splitting the lone
-// color back into connected regions would defeat the "everything is one color"
-// intent. (Source-seeded block regions still win, per apply_coloring.)
+// `--top` the whole instance tree ends up one color -- the coloring equivalent of
+// flattening the design into a single region. (Source-seeded block regions still
+// win, per apply_coloring.)
 
 #include "color_common.hpp"
 #include "hhds/graph.hpp"

@@ -986,9 +986,7 @@ void Color_synth::label(hhds::Graph* g) {
   partition.run();
   auto colors = partition.colors();
   keep_clock_gates_whole(g, colors);
-  Color_opts o = opts;
-  o.continuous = false;  // a color may hold several clouds: two endpoints that share logic a third color holds
-  const int n_colors = apply_coloring(g, colors, o, o.sizes);
+  const int n_colors = apply_coloring(g, colors, opts.sizes);
   if (opts.verbose) {
     std::print(stderr, "[color.synth] {}: {} color(s), {} wall operator(s), {} overlapping cone(s) joined\n", g->get_name(), n_colors, partition.n_walls(),
                partition.n_joins());

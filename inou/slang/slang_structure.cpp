@@ -1689,7 +1689,7 @@ livehd::synth_attr::Policy Slang_context::synth_attributes(std::span<const slang
         emit_unsupported(attr->location, "synth-value", "synthesis attribute must have a known integer/string value");
         continue;
       }
-      if (key == "grow" || key == "ware" || key == "preroute_exclude") {
+      if (key == "ware" || key == "preroute_exclude") {
         value = *v ? "true" : "false";
       } else {
         value = std::to_string(*v);

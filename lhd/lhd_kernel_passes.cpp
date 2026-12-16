@@ -960,14 +960,6 @@ void pass_command(Options& opts, Result& res) {
   }
   if (sub == "color") {
     std::string alg = opts.files.size() > 1 ? opts.files[1] : std::string{"acyclic"};
-    if (alg == "reduce" && find_slot(opts.emit_dirs, "lg") != nullptr) {
-      // reduce is not a region labeling: it rewrites lg_in in place (shared
-      // pattern defs + instance splices), so fusing pass.partition over its
-      // leftover colors would shred the reduced defs into modules. Refuse
-      // BEFORE the pass runs -- after it, the library is already rewritten.
-      throw Lhd_error{"usage", "color reduce rewrites the input lg: in place; --emit-dir lg: is not supported",
-                      "copy the lg: dir first if you need the original; run `lhd pass partition` separately for region modules"};
-    }
     Eprp_var var;
     load_lg_into_var(lg_in, var);
     if (var.graphs.empty()) {
@@ -990,11 +982,6 @@ void pass_command(Options& opts, Result& res) {
       livehd::Hhds_graph_library::save(lg_in);  // in-place coloring
     }
     res.outputs.push_back(lg_in);
-    if (alg == "reduce" && wants_verilog) {
-      graph_out = Typed_path{"lg", lg_in};
-      finish_graph_output();
-      return;
-    }
 
     // `--emit-dir lg:OUT` fuses pass.partition: emit the per-(def,color) module
     // library straight from this run, so a coloring that produces regions (synth,
