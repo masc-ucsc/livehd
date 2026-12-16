@@ -1799,6 +1799,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "wire resistance and capacitance per micron: auto uses technology LEF, then the Liberty wire-load model or a nominal local metal estimate when the node is known. "
      "Supply R,C in ohm/um,fF/um, 0 for ideal wires, or a set_layer_rc/set_wire_rc file. Unplaced lengths use cell footprints and utilization, "
      "the Liberty fanout curve, or node-scaled inverter footprints in that order"},
+    {"wire_fit", "", Synth_set_option::Kind::file,
+     "BSYN wire delay model with synth.backsynth.def (synth/bsyn/rcpred.md): a JSON fit whose members override the model derived from "
+     "synth.lef and synth.wire_rc. A fit with every per-technology input skips the derivation. Each run writes the fit it used to "
+     "<workdir>/synth/wire_fit.json"},
     {"wire_spread", "false", Synth_set_option::Kind::boolean,
      "unplaced estimate of a net with several sinks: grow the region its endpoints occupy with its fanout, up to the area of all "
      "cells. false packs the endpoints together, several times short of placement on wide nets. Applies to cell footprint lengths, not to "

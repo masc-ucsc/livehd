@@ -322,7 +322,7 @@ Track wire delay and the number of synthesis and placement iterations alongside 
   <li>Use the fanout fit before placement, then source-to-sink half-perimeter wirelength (HPWL) where
   positions exist. Take one distance per cone input, from its driver pin to the root's sink, and spread it over
   the candidate's stages for path ranking; for per-net capacitance and per-sink delay on reconvergent candidates
-  in <code>Engine::set_net</code>, use <a href="../../synth/formal/docs/rcpred.md"><code>rcpred.md</code></a>'s
+  in <code>Engine::set_net</code>, use <a href="../../synth/bsyn/rcpred.md"><code>rcpred.md</code></a>'s
   <code>1/fanout</code>-weighted virtual-position solve, with a technology-generic fallback from
   <code>Unplaced_wire</code> / LEF / <code>liberty::tech_proxy</code> when fitted technology constants are absent.
   With placement hidden, one bounding box per cone put 62% to 65% of cone paths within ×2 of the routed wire
@@ -551,7 +551,7 @@ failed transactions completely. Keep the strict original endpoint floors as a co
 <h2 id="evidence">Research basis</h2>
 <p>The local <a href="../../synth/formal/doc/proposal_alpha.md">proposal</a> and
 <a href="../../synth/formal/README.md">Lean studies</a> record the assumptions and replay procedures.
-<a href="../../synth/formal/docs/rcpred.md">RC prediction</a> and
+<a href="../../synth/bsyn/rcpred.md">RC prediction</a> and
 <a href="../../synth/formal/docs/area_rc.md">area sensitivity</a> supply the wire models.
 <a href="../../synth/formal/docs/21-replication.md">Study 21</a> found that ordered splits sometimes need
 repair. In <a href="../../synth/formal/docs/22-upstream.md">Study 22</a>, extending the winner in both

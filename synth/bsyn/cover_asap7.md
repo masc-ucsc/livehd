@@ -129,7 +129,7 @@ gained 26.66 ps WNS and 846.73 ps TNS in the same round.
 
 ## What one uncertain wire can buy
 
-[rcpred](../formal/docs/rcpred.md) fits the spread of whole paths.
+[rcpred](rcpred.md) fits the spread of whole paths.
 At zero supplied distance its ASAP7 gate-sink formula gives estimated
 wire delays of 0.133, 0.295 and 0.513 ps for fanouts 1, 2 and 4.
 Applying the path RMS formula to those single stages gives 0.258, 0.500

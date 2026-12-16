@@ -152,6 +152,7 @@
 #include "satopt_stages.hpp"
 #include "synth/bsyn/backsynth.hpp"
 #include "synth/bsyn/generator.hpp"
+#include "synth/bsyn/wire_profile.hpp"
 #include "synth_policy.hpp"
 #include "woothash.hpp"
 
@@ -824,6 +825,68 @@ Wire_rc_setting wire_rc_setting(const Options& opts) {
   check_inputs_exist({text});
   out.file = text;
   return out;
+}
+
+// BSYN wire model (synth/bsyn/rcpred.md). synth.wire_fit overrides the fit
+// derived from the routing LEF and the RC file of synth.wire_rc; a file with
+// every per-technology input needs no derivation. Without a derivable signal
+// pair, distances stay in microns with the synthesis wire R and C. The fit is
+// written to <workdir>/synth/wire_fit.json for reuse as an external fit.
+livehd::bsyn::Wire_fit backsynth_wire_fit(const Options& opts, const livehd::physical::Technology& tech, const std::string& liberty,
+                                          const livehd::physical::Unplaced_wire& wire) {
+  const auto file = synth_set(opts, "wire_fit", "");
+  livehd::bsyn::Wire_profile profile;
+  profile.fit.r = std::max(0., wire.res_ohm_um);
+  profile.fit.c = std::max(0., wire.cap_ff_um);
+  profile.source = "synthesis wire RC in microns";
+  bool complete = false;
+  const auto read = [&](const livehd::bsyn::Wire_fit& base) {
+    try {
+      return livehd::bsyn::read_wire_fit(file, base, &complete);
+    } catch (const std::runtime_error& error) {
+      throw Lhd_error{"config", error.what(), "see synth/bsyn/rcpred.md for the members of synth.wire_fit"};
+    }
+  };
+  if (!file.empty()) {
+    check_inputs_exist({file});
+    profile.fit = read(profile.fit);
+  }
+  if (!complete) {
+    std::string why;
+    try {
+      const auto rc = livehd::placement::technology_route_rc(tech, liberty, wire_rc_setting(opts).file);
+      const auto uniform = wire.res_ohm_um >= 0 && wire.cap_ff_um >= 0 ? std::optional{livehd::placement::Layer_rc{wire.res_ohm_um, wire.cap_ff_um}}
+                                                                       : std::nullopt;
+      if (auto derived = livehd::bsyn::derive_wire_profile(tech, rc, &why, uniform)) {
+        profile = std::move(*derived);
+      }
+    } catch (const std::runtime_error& error) {
+      why = error.what();
+    }
+    if (!why.empty()) {
+      livehd::diag::warn("synth", "backsynth-wire-fit", "time")
+          .msg("BSYN wire model not derived: {}. Distances in microns with the synthesis wire RC", why)
+          .emit();
+    }
+    if (!file.empty()) {
+      profile.fit = read(profile.fit);
+      profile.source += " + " + file;
+    }
+  } else {
+    profile.source = file;
+  }
+  const auto& f = profile.fit;
+  livehd::diag::outcome("synth", "backsynth-wire-fit", "time")
+      .msg("BSYN wire model from {}: pair {} {}, {:.4g} um/track, {:.4g} ohm and {:.4g} fF per track, via {:.4g} ohm", profile.source, profile.lower,
+           profile.upper, f.pitch_x, f.r, f.c, f.via)
+      .emit();
+  if (!opts.workdir.empty() && !opts.workdir_scratch) {
+    std::error_code ec;
+    const auto dir = fs::path(opts.workdir) / "synth";
+    fs::create_directories(dir, ec);
+    std::ofstream(dir / "wire_fit.json") << livehd::bsyn::wire_fit_json(profile);
+  }
+  return profile.fit;
 }
 
 // Native stage timing of the final placed netlist: the same timer for every
@@ -7512,16 +7575,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             throw std::runtime_error("bad DEF units");
           }
           auto placed = std::make_shared<livehd::bsyn::Placement>();
-          const auto pins = steps_pin_locations(frame, livehd::physical::read_lef(lefs));
+          const auto tech = livehd::physical::read_lef(lefs);
+          const auto pins = steps_pin_locations(frame, tech);
           for (const auto& [label, xy] : pins) {
             placed->pins.emplace(label.str(), std::pair{xy.first / frame.dbu, xy.second / frame.dbu});
           }
           for (const auto& c : frame.components) {
             placed->masters.emplace(std::string(c.name), std::string(c.macro));
           }
-          const double node = synth_set(opts, "tech_node_nm", "auto") == "auto" ? livehd::liberty::wire_load_library(usyn_liberty).node_nm.value_or(0)
-                                                                                : placement_number(opts, "tech_node_nm", "");
-          placed->fit = livehd::bsyn::Wire_fit::for_node(node, in.wire.res_ohm_um, in.wire.cap_ff_um);
+          placed->fit = backsynth_wire_fit(opts, tech, usyn_liberty, in.wire);
           if (!config.cache_directory.empty()) {
             auto record = livehd::synth::Physical_record::load((fs::path(opts.workdir) / mapper->cache_dir).string());
             for (const auto& [module, region] : record.regions) {

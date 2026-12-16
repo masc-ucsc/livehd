@@ -1028,7 +1028,7 @@ TEST(Backsynth, MeasuredAndVirtualPositions) {
   auto y = f.make("two", "INVx1", {x});
   f.make("out", "NAND2x1", {b, y}).connect_sink(f.top->get_output_pin("y0"));
   auto placed = std::make_shared<Placement>();
-  placed->fit = Wire_fit::for_node(7, 0, 0);
+  placed->fit = Wire_fit{.pitch_x = .036, .pitch_y = .036, .r = 1.5, .c = .006, .via = 34};  // fixture: a 7 nm-like signal pair
   placed->pins = {
       {    "a",    {0, 1}},
       {    "b",    {4, 2}},

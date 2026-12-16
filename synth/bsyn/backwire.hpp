@@ -3,38 +3,52 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 namespace livehd::bsyn {
-// Distances in routing tracks. Parameters and scope in synth/formal/docs/rcpred.md.
-// Unrecognized technologies use microns and the normal synthesis R and C.
+// rcpred: one wire delay model for every technology. Equation, inputs and
+// validation in rcpred.md next to this file.
+//
+// Distances are routing tracks of the signal pair: the two routing layers
+// above the standard-cell signal pin layer. Per-technology inputs come from
+// the tech LEF and the RC file (wire_profile.hpp) or an external JSON
+// (read_wire_fit), never from a table in the code. The global constants are
+// dimensionless and shared by all technologies; an external fit may override
+// them too.
 struct Wire_fit {
-  double pitch_x = 1, pitch_y = 1, r0 = 0, r = 0, c = 0, other = 0, beta = 0.5;
-  double stretch = 1, span = 0, path_stretch = 1, path_span = 0;
+  // Per technology.
+  double pitch_x = 1, pitch_y = 1;  // um per track along x and y
+  double r = 0, c = 0;              // ohm and fF per track on the signal pair
+  double via = 0;                   // ohm: pin layer up to the pair and across it
+  // Global constants.
+  double stretch = .99;    // routed length over Manhattan distance
+  double k_via = 1.6;      // via stacks per driver-to-sink path
+  double k_other = .83;    // share of the other sinks' pin load behind this sink's path
+  double k_branch = .083;  // other branches' wire, per other sink, in this sink's wire length
 
-  static Wire_fit for_node(double nm, double res, double cap) {
-    if (nm == 7) {
-      return {.036, .036, 51.9, 1.677, .0035, .79 * .48, .44, 1.34, 44.1, 1.15, 92.3};
-    }
-    if (nm == 130) {
-      return {.46, .34, 24.4, .764, .0267, .99 * 2.32, .50, 1.35, 23.1, 1.38, 44.1};
-    }
-    return {1, 1, 0, res, cap};
+  double length(double distance) const { return stretch * std::max(0., distance); }
+  // Elmore delay (ps) to one sink at routed length `len` with its pin load
+  // `pin` (fF), when `other_pin` (fF) is the pin load of the other count - 1
+  // sinks.
+  double delay(double len, size_t count, double pin, double other_pin) const {
+    const double others = k_other * other_pin + double(count ? count - 1 : 0) * k_branch * c * len;
+    return (k_via * via + r * len) * (.5 * c * len + pin + others) / 1000;
   }
-  double length(double distance, size_t count, bool path = false) const {
-    return (path ? path_stretch : stretch) * distance + (path ? path_span : span) * std::sqrt(std::min<size_t>(256, count));
-  }
-  double delay(double d, size_t count, double pin) const { return (r0 + r * d) * (.5 * c * d + pin + other * std::pow(count ? count - 1 : 0, beta)) / 1000; }
+  // The same, before the other sinks are known: they load like this one.
+  double delay_like(double len, size_t count, double pin) const { return delay(len, count, pin, double(count ? count - 1 : 0) * pin); }
 };
 struct Path_wire {
   Wire_fit fit;
   double distance = -1;
   size_t fanout = 1;
+  // A path of `stages` cells spans `distance` tracks: the first wire has the
+  // driver's fanout, the rest are point to point.
   float predict(unsigned stages, float pin) const {
     if (!stages || distance < 0) {
       return 0;
     }
-    const auto share = distance / stages;
-    return fit.delay(fit.length(share, fanout, true), fanout, pin) + (stages - 1) * fit.delay(fit.length(share, 1, true), 1, pin);
+    const auto share = fit.length(distance / stages);
+    return fit.delay_like(share, fanout, pin) + (stages - 1) * fit.delay_like(share, 1, pin);
   }
 };
 }  // namespace livehd::bsyn

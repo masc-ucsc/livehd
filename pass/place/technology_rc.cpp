@@ -102,7 +102,7 @@ std::string_view liberty_header(std::string_view text) {
   return text;
 }
 Units header_units(std::string_view header) {
-  static const std::regex resistance(R"rc(pulling_resistance_unit\s*:\s*"([^"]+)")rc"),
+  static const std::regex resistance(R"rc(pulling_resistance_unit\s*:\s*"?([0-9.]*[a-zA-Z]+)"?)rc"),
       capacitance(R"rc(capacitive_load_unit\s*\(\s*([0-9.eE+\-]+)\s*,\s*"?([a-zA-Z]+)"?\s*\))rc");
   Units result;
   std::match_results<std::string_view::const_iterator> match;

@@ -53,6 +53,23 @@ cc_test(
 )
 
 cc_library(
+    name = "wire_profile",
+    srcs = ["wire_profile.cpp"],
+    hdrs = ["wire_profile.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [":backrequest", "//inou/lefdef:inou_lefdef", "//pass/place:technology_rc", "@rapidjson"],
+)
+
+cc_test(
+    name = "wire_profile_test",
+    srcs = ["wire_profile_test.cpp"],
+    copts = COPTS,
+    deps = [":wire_profile", "//inou/lefdef:inou_lefdef", "//pass/place:technology_rc", "@googletest//:gtest_main"],
+)
+
+cc_library(
     name = "bsyn",
     srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "generator.cpp", "geometry.cpp"],
     hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "generator.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt"],

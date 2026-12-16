@@ -177,14 +177,23 @@ size_t Geometry::apply(const fast::Bound_graph& bound, fast::Wire_model& wires, 
       continue;
     }
     const auto& fit = layout.fit;
+    const auto load = [&](uint32_t p, unsigned k) {
+      const auto t = nl.type_of(nl.cell_of(p)), local = nl.local_of(p);
+      return std::max(types.pin_cap(t, local, k, 0), types.pin_cap(t, local, k, 1));
+    };
+    std::vector<double> pin_total(corners, 0.);
+    for (auto p : sinks) {
+      for (unsigned k = 0; k < corners; ++k) {
+        pin_total[k] += load(p, k);
+      }
+    }
     double total = 0;
     for (auto p : sinks) {
-      auto len = fit.length(distance(pins[d], pins[p]), sinks.size());
+      auto len = fit.length(distance(pins[d], pins[p]));
       total += len;
-      const auto t = nl.type_of(nl.cell_of(p)), local = nl.local_of(p);
       for (unsigned k = 0; k < corners; ++k) {
-        double load = std::max(types.pin_cap(t, local, k, 0), types.pin_cap(t, local, k, 1));
-        wires.sink_delay_ps[p * corners + k] = wires.sink_slew_ps[p * corners + k] = fit.delay(len, sinks.size(), load);
+        const double pin = load(p, k);
+        wires.sink_delay_ps[p * corners + k] = wires.sink_slew_ps[p * corners + k] = fit.delay(len, sinks.size(), pin, std::max(0., pin_total[k] - pin));
       }
     }
     // Shared routing grows slower than a star. When the same seed driver
