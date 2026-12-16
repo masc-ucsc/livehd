@@ -2515,7 +2515,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"clock.parent_bits", "", Synth_set_option::Kind::file,
      "restore these comma-separated source bits (e.g. payload[0],payload[3]) to the parent clock and full data enable in a single gated bank"},
     {"clock.data_input", "", Synth_set_option::Kind::file,
-     "keep conjuncts driven by this scalar top input on the required data enable during clock inference"},
+     "keep conjuncts driven by this top input or bus bit (e.g. valid[1]) on the required data enable during clock inference"},
     {"clock.icg_fanout", "auto", Synth_set_option::Kind::file,
      "maximum loads per derived clock driver before CTS. auto inherits fanout.clock_max on early realization and "
      "leaves gated clocks whole for late realization. 0 disables early buffering, an explicit cap of at least 2 forces it"},

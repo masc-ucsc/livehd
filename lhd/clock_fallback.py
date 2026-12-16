@@ -958,7 +958,7 @@ def preview_bank(qor, trial, structure):
             members[branch[0]].append(bit)
     require(all(members.values()), "empty predicted branch")
     trial.update(control_origin=origins, gate_members={pin: sorted(bits) for pin, bits in members.items()})
-    if trial.get("late") and "pcrs_hold" in trial:
+    if trial.get("late"):
         trial["late_loads"] = timed_data_loads(qor["clock_audit"], pins, gates, trial["late"])
     bind_mapped_state(structure, trial, pins)
     bind_controls(qor, trial, path)
@@ -1601,7 +1601,7 @@ class Search:
                 # predicate. A data path can still motivate a leaf move.
                 path = required["worst_path"]
                 late = path[0]
-                if path[-1] in required["gate_members"] and re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", late):
+                if path[-1] in required["gate_members"] and re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*(?:\[(?:0|[1-9][0-9]*)\])?", late):
                     self.attempt("short", late)
                 if self.args.far_leaf:
                     try:

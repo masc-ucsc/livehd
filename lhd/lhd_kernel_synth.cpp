@@ -4488,8 +4488,9 @@ std::unique_ptr<livehd::synth::Clock_trial> input_clock_trial(const Options& opt
     throw Lhd_error{"usage", "clock trials need a positive synth.clock.gate_min_bits", ""};
   }
   const auto input = synth_set(opts, "clock.data_input", "");
-  if (!input.empty() && (!graph.get_io()->has_input(input) || graph.get_io()->get_bits(input) != 1)) {
-    throw Lhd_error{"usage", std::format("synth.clock.data_input needs one scalar input on the selected top, got '{}'", input), ""};
+  livehd::clock_gate::Clock_gate_options selection;
+  if (!input.empty() && !selection.select_data_input(graph, input)) {
+    throw Lhd_error{"usage", std::format("synth.clock.data_input needs one scalar input or indexed bus bit on the selected top, got '{}'", input), ""};
   }
   const auto original = hierarchical ? livehd::synth::Clock_source::capture_hierarchy(graph) : livehd::synth::Clock_source::capture(graph);
   const bool merge_registers = synth_set(opts, "merge_registers", "true") == "true";

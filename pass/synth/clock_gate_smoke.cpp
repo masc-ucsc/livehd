@@ -125,6 +125,35 @@ void expect_equivalent(const std::function<void(Fixture&)>& build, uint32_t min_
   EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail << " " << result.witness;
 }
 
+TEST(ClockGate, LateBusBitFollowsNestedSlices) {
+  Fixture f;
+  const auto slice = [&](const hhds::Pin_class& pin, int lo, int hi) {
+    auto mask = gu::create_get_mask(*f.graph, pin, lo, hi);
+    auto out = mask.create_driver_pin(0);
+    gu::set_bits(out, hi - lo);
+    gu::set_unsign(out);
+    return out;
+  };
+  const auto high = slice(f.in("d"), 4, 8);
+  const auto late = slice(high, 0, 1);
+  const auto early = slice(high, 1, 2);
+  auto left = f.reg(f.bit(Ntype_op::And, {f.in("a"), late}), f.in("clk"));
+  auto right = f.reg(f.bit(Ntype_op::And, {f.in("c"), early}), f.in("clk"));
+  f.out("q0", left);
+  f.out("q1", right);
+  f.tie_unused_outputs();
+  Clock_gate_options options{.min_bits = 8, .depth = 3};
+  for (const auto* input : {"d", "d[]", "d[04]", "d[-0]", "d[8]", "d[4:5]", "d[999999999999]", "q0[1]", "a[0]"}) {
+    EXPECT_FALSE(options.select_data_input(*f.graph, input)) << input;
+  }
+  ASSERT_TRUE(options.select_data_input(*f.graph, "d[4]"));
+  auto stats = infer_clock_gates({&f.graph, 1}, options);
+  ASSERT_TRUE(stats);
+  EXPECT_EQ(stats->data_bits, 8u);
+  EXPECT_EQ(gu::get_driver_of_sink_name(left, "enable"), late);
+  EXPECT_TRUE(gu::get_driver_of_sink_name(right, "enable").is_invalid());
+}
+
 TEST(ClockGate, LateRequiredInputStaysOnDataAtEveryDepth) {
   Fixture ref;
   const auto ab = ref.bit(Ntype_op::And, {ref.in("a"), ref.in("b")});

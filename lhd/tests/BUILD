@@ -1938,6 +1938,18 @@ sh_test(
 )
 
 [sh_test(
+    name = "clock_bus_input" + suffix,
+    size = "small",
+    srcs = ["clock_bus_input.py"],
+    args = args,
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+) for suffix, args in [("", []), ("_preview", ["preview"])]]
+
+[sh_test(
     name = "clock_fallback" + suffix,
     size = "small",
     srcs = ["clock_fallback.py"],

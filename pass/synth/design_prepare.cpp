@@ -495,33 +495,31 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   // synth.clock.gate: tidy the existing gates and factor the enables registers share into new ones, before the Clock_cells are
   // spelled structurally below. After the carried loops are prepared: registers a loop expansion mints share enables too.
   if (state.clock_gate) {
-    hhds::Pin_class data_term;
+    clock_gate::Clock_gate_options gating{.min_bits = state.clock_gate_min_bits, .depth = state.clock_gate_depth};
     if (!state.clock_data_input.empty()) {
       for (const auto& root : result->roots) {
         if (!root || (!state.top.empty() && root->get_name() != state.top)) {
           continue;
         }
-        if (!data_term.is_invalid() || !root->get_io()->has_input(state.clock_data_input) || root->get_io()->get_bits(state.clock_data_input) != 1) {
-          data_term = {};
+        if (!gating.data_term.is_invalid() || !gating.select_data_input(*root, state.clock_data_input)) {
+          gating.data_term = {};
           break;
         }
-        data_term = root->get_input_pin(state.clock_data_input);
       }
-      if (data_term.is_invalid()) {
+      if (gating.data_term.is_invalid()) {
         diag::err(from_pass, "clock-data-input", "syntax")
-            .msg("synth.clock.data_input needs one scalar input on the selected top, got '{}'", state.clock_data_input)
+            .msg("synth.clock.data_input needs one scalar input or indexed bus bit on the selected top, got '{}'", state.clock_data_input)
             .emit();
         return {};
       }
     }
-    const auto gated
-        = clock_gate::infer_clock_gates(result->definitions, {.min_bits = state.clock_gate_min_bits, .depth = state.clock_gate_depth, .data_term = data_term},
-                                        [budget](std::string_view stage, uint64_t work) { return admit_preparation(budget, stage, work); });
+    const auto gated = clock_gate::infer_clock_gates(result->definitions, gating,
+                                                     [budget](std::string_view stage, uint64_t work) { return admit_preparation(budget, stage, work); });
     if (!gated) {
       return {};
     }
     result->gating = *gated;
-    if (!data_term.is_invalid()) {
+    if (!gating.data_term.is_invalid()) {
       diag::stat(from_pass, "clock-data-input", "progress")
           .msg("kept '{}' on the data enable of {} register bit(s)", state.clock_data_input, gated->data_bits)
           .emit();
