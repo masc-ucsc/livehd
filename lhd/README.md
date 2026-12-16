@@ -83,10 +83,17 @@ by SHA-256 across workdirs.
 
 The first design keeps all enables. When a BSYN gate control ends the worst
 routed setup path, the search tries bypassing the optional condition if present.
+It also tries recovery when a gated data pin fails setup or hold, or a
+gate fails hold. The search follows the limiting pin to its physical
+capture gate and then to the original BSYN control, including through
+PCRS copies. The trial's `recovery` record identifies the check, pin
+and gate. For instance, a hold failure at one bank can trigger a local
+bypass even when the worst setup path ends at another bank's D pin.
+An explicit PCRS endpoint margin can trigger the same comparison.
 With independent controls, the `local` trial first tries bypassing only the
 optional predicate of the critical gate. All its physical copies follow the
-same decision. The `bypass` trial removes all optional predicates. If a gate
-is still critical and its path starts at a scalar input, the `short` trial
+same decision. The `bypass` trial removes all optional predicates. If the
+worst setup path still ends at a gate and starts at a scalar input, the `short` trial
 leaves each conjunct driven by that input on the data enable, including
 inverted and compound conditions. A final trial disables new gate
 inference. This gives up to four candidates for one control or five for

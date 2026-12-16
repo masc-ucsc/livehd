@@ -420,6 +420,32 @@ def group_bits(trial, control):
     return sorted(bit for pin, bits in trial["gate_members"].items() if trial["control_origin"][pin] == control for bit in bits)
 
 
+def target_control(trial):
+    """Follow a failed capture check to its physical gate and BSYN donor."""
+    setup_gate = trial["worst_path"][-1] in trial["gate_members"]
+    failures = trial.get("risks", trial["reject"])
+    if setup_gate and "setup" in failures:
+        return True
+    for check in ("setup", "hold", "endpoint_hold_margin"):
+        if check not in failures:
+            continue
+        if check == "endpoint_hold_margin":
+            pin = trial["pcrs_hold"]["worst"]["pin"]
+        else:
+            pin = trial["limiting_" + check][1]
+        # A control check can be on a PCRS copy. For a D check follow
+        # the capture branch, never the source of the data path.
+        gate = pin if pin in trial["gate_members"] else None
+        if pin in trial["data"]:
+            bit = pin.removesuffix(":D")
+            gate = next((g for g, bits in trial["gate_members"].items() if bit in bits), None)
+        if gate:
+            trial["control"] = trial["control_origin"][gate]
+            trial["recovery"] = {"check": check, "pin": pin, "gate": gate}
+            return True
+    return setup_gate
+
+
 def corner_id(name):
     # Each command has a private workdir. Match merged and slimmed
     # Liberty artifacts there by content, independent of the trial path.
@@ -1401,7 +1427,7 @@ class Search:
         keep = self.keep
         if self.args.feedback and keep["controls"]:
             self.attempt("feedback")
-        if keep["worst_path"][-1] in keep["gate_members"] or (self.planning and keep["controls"]):
+        if target_control(keep) or (self.planning and keep["controls"]):
             if self.optional and len(keep["controls"]) > 1 and keep["control"]:
                 self.attempt("local")
             if self.optional and self.args.split_optional and keep["control"]:
@@ -1409,9 +1435,12 @@ class Search:
             if self.optional and self.args.split_bits and keep["control"]:
                 self.split_group(keep, "bits")
             required = self.attempt("bypass") if self.optional else keep
-            if required and required["worst_path"][-1] in required["gate_members"]:
-                late = required["worst_path"][0]
-                if re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", late):
+            if required and target_control(required):
+                # Only a real setup path into a gate identifies a late
+                # predicate. A data path can still motivate a leaf move.
+                path = required["worst_path"]
+                late = path[0]
+                if path[-1] in required["gate_members"] and re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", late):
                     self.attempt("short", late)
                 if self.args.far_leaf:
                     try:

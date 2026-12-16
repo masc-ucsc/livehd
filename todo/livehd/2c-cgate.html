@@ -54,7 +54,9 @@ connections as well as clock branches, including on cache hits.
 It also checks the <a href="#proof-inputs">shared proof inputs</a>
 and rejects proofs that trust definitions or exclude memories.
 Explicitly setting the <a href="#endpoint-hold">PCRS hold margin</a>
-now protects individual pins through fallback as well.</p>
+now protects individual pins through fallback as well.
+The direct search follows a <a href="#capture-recovery">failed data
+check</a> to its capture gate even when another bank limits setup.</p>
 <p>Large-design validation now focuses on <code>mixed_soc</code>.
 XiangShan, including Mini16, is outside the remaining scope.
 The <a href="#control-generation">earlier results</a> document which
@@ -2451,6 +2453,45 @@ All four focused tests ran and passed. The full optimized regression
 reported 4,564 cached passes. See
 <code>repros/2c-cgate/shared_site/README.md</code> for measurements
 and proof records.</p>
+
+<h3 id="capture-recovery">F and G — Recover a failing capture branch</h3>
+<p>On <a href="../../lhd/tests/clock_capture.py">two 12-bit banks</a>
+at 3 ns, the direct search stopped after one route because setup
+ended at <code>payload1[4]:D</code>. Hold failed at
+<code>payload0[11]:D</code>. The
+<a href="../../lhd/clock_fallback.py">search</a> now traces a failing
+capture pin back through the physical gate to the BSYN control. A data
+path can trigger a bypass or leaf comparison. Only a setup path into
+the gate identifies a predicate to move back to D.</p>
+<p>With three passes and the default 10 ps hold reserve, bypassing
+only bank 0 won at 420 ps of control input delay. At 380 ps it missed
+the reserve and bypassing both won. The active-low advance condition
+and synchronous reset stayed required. Both early comparisons used
+the same free-placement settings and the old and new reference DEFs
+matched. The mixed trace had 1,536 possible clock edges.</p>
+<table><thead><tr><th>Optional predicate bypassed</th>
+<th>Setup / hold at 420 ps</th><th>Setup / hold at 380 ps</th>
+<th>Edges skipped</th><th>Estimated fF/cycle at 420 ps</th></tr></thead>
+<tbody>
+<tr><td>Neither</td><td>745.36 / −2.64</td><td>745.36 / −42.64</td><td>912</td><td>234.32</td></tr>
+<tr><td>Bank 0</td><td>756.86 / 49.22</td><td>756.86 / 9.22</td><td>624</td><td>288.06</td></tr>
+<tr><td>Both</td><td>749.99 / −12.29</td><td>749.98 / 91.81</td><td>336</td><td>320.57</td></tr>
+</tbody></table>
+<p>Fixing the 24 flops and all ports at their locations from the run
+that bypassed both predicates changed the outcome at 420 ps. Local bypass failed hold
+before and after global routing. Bypassing both passed at 71.30 and
+74.08 ps hold. In a separate free-placement test with late external
+data, bypassing both improved early setup from −14.50 to 0.76 ps
+and late setup from −3.86 to 23.15 ps.</p>
+<p>Across 52 searches including repeats, 100 routes passed unbounded
+sequential proof and independent DEF checks. Two warm repeats matched
+the cold decisions and routed DEFs. Inverting one permit invalidated
+both physical and proof results. A one-pass failure kept the last
+verified selection. Recomputing the timing summaries from 9,964 setup
+and 9,964 hold slacks matched every route. All 18 focused tests and
+4,565 tests in the optimized regression passed. See
+<code>repros/2c-cgate/direct_hold/README.md</code> for the comparisons,
+costs and input traces.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
