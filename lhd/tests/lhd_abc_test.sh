@@ -333,9 +333,10 @@ run pass partition --top abc_feedthrough.abc_feedthrough lg:"$FT/lg" --emit-dir 
   || fail "pass abc on the feed-through design -> $(cat "$FT/r.json" 2>/dev/null)"
 ft_total=$(grep -o '"total":{[^}]*}' "$FT/r.json" | head -1)
 echo "$ft_total" | grep -q '"gates":1,' || fail "feed-through design must map to exactly one real gate: $ft_total"
-# The explicit synth coloring above gives 4 D-side + 4 Q-side register
-# feed-throughs and the shared XOR's second CO. All nine are plain wires.
-echo "$ft_total" | grep -q '"bypassed":9' || fail "expected 9 bypassed identity buffers (4 D + 4 Q + shared XOR output): $ft_total"
+# The synth coloring maps the registers and the XOR, both small, in one region:
+# 4 D-side + 4 Q-side register feed-throughs and the shared XOR's two outputs.
+# All ten are plain wires.
+echo "$ft_total" | grep -q '"bypassed":10' || fail "expected 10 bypassed identity buffers (4 D + 4 Q + 2 shared XOR outputs): $ft_total"
 run compile lg:"$FT/net" --top abc_feedthrough.abc_feedthrough --emit-dir verilog:"$FT/netv" --workdir "$FT/w5"
 ! grep -hq "^BUFx1 " "$FT/netv/"*.v || fail "a feed-through wire became a BUFx1 buffer cell"
 # One count over the WHOLE netlist: `grep -hc` over several files prints one

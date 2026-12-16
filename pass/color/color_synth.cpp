@@ -137,6 +137,7 @@ private:
   void build_cones();
   [[nodiscard]] bool is_cut(uint32_t driver, uint32_t reader) const;
   void join_overlapping();
+  void join_small();
 };
 
 uint32_t Partition::only_input(uint32_t i) const {
@@ -806,10 +807,96 @@ void Partition::join_overlapping() {
   }
 }
 
+// Rule 6. Every small color takes the neighbor it exchanges the most bits with, all of them at once, until none is left
+// with a neighbor. Each choice looks at the colors around one color only, so a remote edit does not change it.
+void Partition::join_small() {
+  const auto n = static_cast<uint32_t>(size());
+  const auto color_at = [&](uint32_t i) { return i == kNone || cone_[i] == kNone || seeded_[i] ? kNone : join_[cone_[i]]; };
+  std::vector<uint64_t> held(n, 0);
+  std::vector<uint8_t> fixed(n, 0), used(n, 0);  // fixed: a wall, the reset color or the clock color
+  for (uint32_t i = 0; i < n; ++i) {
+    if (const auto c = color_at(i); c != kNone) {
+      held[c] = sat_add(held[c], size_[i]);
+      used[c] = 1;
+      fixed[c] = fixed[c] | static_cast<uint8_t>(is_wall(i) || control_[c] != 0);
+    }
+  }
+  std::vector<uint32_t> into(n);
+  for (uint32_t i = 0; i < n; ++i) {
+    into[i] = i;
+  }
+  const auto is_small = [&](uint32_t c) { return used[c] && into[c] == c && !fixed[c] && held[c] < rules_.small_size; };
+  const auto join = [&](uint32_t a, uint32_t b) {
+    a = find(into, a);
+    b = find(into, b);
+    if (a == b) {
+      return false;
+    }
+    if (b < a) {
+      std::swap(a, b);
+    }
+    into[b] = a;
+    held[a] = sat_add(held[a], held[b]);
+    ++joins_;
+    return true;
+  };
+  for (bool joined = true; joined;) {
+    joined = false;
+    absl::flat_hash_map<std::pair<uint32_t, uint32_t>, uint64_t> bits;  // small color, neighbor -> bits that cross
+    for (uint32_t i = 0; i < n; ++i) {
+      auto here = color_at(i);
+      if (here == kNone || fixed[here]) {
+        continue;
+      }
+      here = find(into, here);
+      for (const auto& f : fanin(i)) {
+        auto from = color_at(f.node);
+        if (from == kNone || fixed[from] || is_control(i, f)) {
+          continue;
+        }
+        from = find(into, from);
+        if (from != here) {
+          const auto width = std::max<uint64_t>(1, bits_[f.node]);
+          for (const auto& [a, b] : {
+                   std::pair{here, from},
+                   std::pair{from, here}
+          }) {
+            if (is_small(a)) {
+              bits[{a, b}] += width;
+            }
+          }
+        }
+      }
+    }
+    std::vector<std::pair<uint64_t, uint32_t>> best(n, {0, kNone});
+    for (const auto& [edge, width] : bits) {
+      auto& b = best[edge.first];
+      if (width > b.first || (width == b.first && edge.second < b.second)) {
+        b = {width, edge.second};
+      }
+    }
+    for (uint32_t c = 0; c < n; ++c) {
+      joined = (best[c].second != kNone && join(c, best[c].second)) || joined;
+    }
+  }
+  // The rest touches only walls, ports and the clock and reset colors. It shares nothing, so it costs nothing to map together.
+  uint32_t rest = kNone;
+  for (uint32_t c = 0; c < n; ++c) {
+    if (is_small(c)) {
+      rest = rest == kNone ? c : rest;
+      join(rest, c);
+    }
+  }
+  for (auto& c : join_) {
+    c = find(into, c);
+  }
+}
+
 void Partition::run() {
   group_walls();
   build_cones();
   join_overlapping();
+  join_small();
 }
 
 // Ids count up in topological order, so the same graph always gets the same ones.
