@@ -215,8 +215,7 @@ on a late leaf while preserving every required update and hold.</p>
 
 <h2 id="progress">Verified locally on 2026-12-15</h2>
 <p>The earlier runs used local parser, formatter and HLOP overrides. LiveHD now pins
-the parser and formatter at <code>09b9ca0</code>. The HLOP fill change is
-<code>fc07061</code>. The commands, build hashes, logs and per-design results are under
+the parser and formatter at <code>09b9ca0</code> and HLOP at <code>fc07061</code>. The commands, build hashes, logs and per-design results are under
 <code>repros/2c-cgate/</code> in the working checkout.</p>
 <ul>
 <li><strong>Fill.</strong> The exact <code>0b?</code> spelling takes its type from the store through
@@ -595,6 +594,21 @@ candidate. On macOS a killed solver could retain the job manager lock while
 waiting to be reaped. Recovery now recognizes that state. The focused lock test
 passed 15 runs and all 17 focused targets passed. See <code>lock15.log</code>
 and <code>fallback7.log</code>.</p>
+
+<p><strong>Published dependencies, 2026-12-15.</strong> With the new parser and
+the old HLOP pin, 441 tests failed, including generated Pyrope round trips
+that rejected <code>0b?</code>. Changing only HLOP fixed all 441. The comparison
+run missed the nested-if wall-time ratio once. Eight unchanged repeats passed.
+With both published pins, <code>bazel test -c opt --config=all //...</code>
+passed all 4,539 tests without overrides (4,193 executed, 346 cached).
+The clock fallback test took 13.1 s. See <code>repros/2c-cgate/all20.log</code>
+through <code>all22.log</code> and <code>aeg_stress.log</code>.</p>
+<p>The same published build repeated all 16 searches with two warm runs each.
+All 144 mapped proofs and all 24 proofs of arbitrary optional bypasses passed.
+The decisions, timing and trace counts matched the earlier run, with byte-identical
+DEFs and coupling files for all 144 trials. Median cold and second warm times were
+1.36 and 0.53 s. See <code>repros/2c-cgate/auto4/verified.log</code>,
+<code>auto4/comparison.log</code> and <code>auto4/data.csv</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
